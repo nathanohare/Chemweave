@@ -24,6 +24,7 @@ const STRIPS = 200;
  */
 export function inkFixes(fills: readonly InkFill[], texts: readonly InkText[], covers: (fill: number, x: number, y: number) => boolean = () => true): { whiten: Set<number>; blacken: Set<number> } {
   const whiten = new Set<number>(), blacken = new Set<number>();
+  if (!fills.length || !texts.length) { texts.forEach((t, k) => { if (t.white) blacken.add(k); }); return { whiten, blacken }; }
   // (the fills by the strips of the page they reach, so the words of a sheet aren't each compared with every cell's fill)
   let top = Infinity, bottom = -Infinity;
   for (const f of fills) { top = Math.min(top, f.y1); bottom = Math.max(bottom, f.y2); }

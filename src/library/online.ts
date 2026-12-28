@@ -284,7 +284,8 @@ const ZOTERO_MOST = 1_000_000;
 /** Read every page of a Zotero list (it gives at most 100 at a time). */
 async function zoteroAll(base: string, link: ZoteroLink, query: string, get: WebGet): Promise<Json[]> {
   const out: Json[] = [];
-  for (let start = 0; start < ZOTERO_MOST; start += 100) {
+  // (up to and with the page after the last: a library of just so many items is read whole)
+  for (let start = 0; start <= ZOTERO_MOST; start += 100) {
     // (the key goes in Zotero's own header, so it is never part of an address shown in a message or kept in a log)
     const url = `${ZOTERO_API}/${link.library}/${base}?format=json&limit=100&start=${start}${query}`;
     let page: unknown;
@@ -294,7 +295,8 @@ async function zoteroAll(base: string, link: ZoteroLink, query: string, get: Web
       const why = hideKey(e instanceof Error ? e.message : String(e), link.key);
       throw new Error(/\b40[13]\b/.test(why) ? 'Zotero refused the key: check it at zotero.org/settings/keys (it needs "Allow library access") and the library number.' : `Could not reach Zotero: ${why}`);
     }
-    const items = arr(page) as Json[];
+    if (!Array.isArray(page)) throw new Error('Zotero sent something other than a list of items. Try again later.');
+    const items = page as Json[];
     out.push(...items);
     if (items.length < 100) return out;
   }
@@ -365,17 +367,24 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
   let added = 0, updated = 0, version = link.version;
   const refs = lib.references.slice();
   const ids = new Set(refs.map((r) => r.id));
+  // (where each reference is, and those of each DOI not from Zotero, first to last: looked up, not searched for, for each item)
+  const placeOf = new Map(refs.map((r, i) => [r, i]));
+  const byDoi = new Map<string, LibReference[]>();
+  for (const r of refs) {
+    const doi = r.zotero ? '' : r.doi.toLowerCase(), had = byDoi.get(doi);
+    if (had) had.push(r); else if (doi) byDoi.set(doi, [r]);
+  }
   for (const item of got.items) {
     version = Math.max(version, Number(item.version) || 0);
     const key = str(item.key);
     const known = byKey.get(key);
     // the same paper already in the library (by DOI): it becomes the Zotero item's, keeping what it had here
     const doi = known ? '' : fromZotero(item, colIds).doi.toLowerCase();
-    const same = doi ? refs.find((x) => !x.zotero && x.doi.toLowerCase() === doi) : undefined;
+    const same = doi ? byDoi.get(doi)?.shift() : undefined;
     const was = known ?? same;
     const r = fromZotero(item, colIds, was, others);
     r.zotero = { ...r.zotero!, key, version: Number(item.version) || 0, library: link.library };
-    const place = was ? refs.indexOf(was) : -1;
+    const place = (was && placeOf.get(was)) ?? -1;
     if (place >= 0) refs[place] = r;
     else {
       // (two references with one id would be saved as one)
@@ -383,6 +392,7 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
       ids.add(r.id);
       refs.push(r);
     }
+    placeOf.set(r, place >= 0 ? place : refs.length - 1);
     byKey.set(key, r);
     if (!counted.has(key)) {
       counted.add(key);

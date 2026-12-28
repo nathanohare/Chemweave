@@ -27,6 +27,7 @@ import { layoutTable, emptyTable } from '../src/table';
 import { askMo } from '../src/ui/mo-dialog';
 import { DiagramPane } from '../src/ui/diagram-pane';
 import { inkFixes, type InkFill, type InkText } from '../src/ui/print-ink';
+import { StylePanel } from '../src/ui/style-panel';
 import { editTabStops } from '../src/ui/tabs-dialog';
 import { dragTile } from '../src/ui/tile-drag';
 import { openTurn3d } from '../src/ui/turn3d-dialog';
@@ -90,6 +91,17 @@ describe('a second finger while an icon is dragged', () => {
     send('pointerup', 1, 600, 600);
     expect(drop.mock.calls).toEqual([[{ kind: 'out' }]]);
   });
+  it('nor does a press on an icon that stopping the first takes off the list', () => {
+    const { grid, tiles, send, press, drop, click, cancel } = pressed();
+    cancel.mockImplementation(() => grid.replaceChildren());
+    send('pointermove', 1, 10, 0);
+    press(1, 1);
+    expect(tiles[1].isConnected).toBe(false);
+    send('pointermove', 1, 500, 500);
+    send('pointerup', 1, 500, 500);
+    expect(drop).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
+  });
 });
 
 /** A library's folder, in memory. */
@@ -113,6 +125,14 @@ describe('a library file whose items don’t say when they were changed', () => 
     await lib.saveNow();
     expect(parseLibrary(p.text).references.map((r) => r.title)).toEqual(['New title']);
     expect(lib.now.references.map((r) => r.title)).toEqual(['New title']);
+  });
+  it('gives an id that two have to the one that says when it was added', () => {
+    const own = { ...blankRef('article', 'r1'), title: 'Own', added: 5, modified: 5 };
+    for (const references of [[bare('r1', 'Bare'), own], [own, bare('r1', 'Bare')]]) {
+      const got = parseLibrary(JSON.stringify({ version: 1, references, compounds: [], collections: [], deleted: {} })).references;
+      expect(got).toHaveLength(2);
+      expect(got.find((x) => x.id === 'r1')!.title).toBe('Own');
+    }
   });
 });
 
@@ -143,6 +163,23 @@ describe('a Zotero library of more than 100,000 items', () => {
     );
     expect(got.items).toHaveLength(100_101);
   });
+  it('is not taken as read when Zotero sends something else in the middle', async () => {
+    const full = JSON.stringify(Array.from({ length: 100 }, () => ({})));
+    const get = async (url: string) => (url.includes('/collections') ? '[]' : /start=0/.test(url) ? full : '{"error":"busy"}');
+    await expect(fetchZotero({ library: 'users/1', key: 'k', version: 0 }, get)).rejects.toThrow('other than a list');
+  });
+  it('is brought in without every item looking at every reference', () => {
+    const items = Array.from({ length: 30_000 }, (_, i) => ({ key: `K${i}`, version: 1, data: { itemType: 'journalArticle', title: `T${i}`, DOI: `10.1000/${i}` } }));
+    // (two of one DOI here: the first is the item's, and a second item with that DOI gets the second)
+    const mine = [...Array.from({ length: 20_000 }, (_, i) => ({ ...blankRef('article', `r${i}`), doi: `10.1000/${i}` })), { ...blankRef('article', 'twin'), doi: '10.1000/7' }];
+    items.push({ key: 'AGAIN', version: 1, data: { itemType: 'journalArticle', title: 'again', DOI: '10.1000/7' } });
+    const t = performance.now();
+    const got = applyZotero({ ...emptyLibrary(), references: mine }, { collections: [], items }, { library: 'users/1', key: 'k', version: 0 });
+    expect(performance.now() - t).toBeLessThan(4000);
+    expect(got.lib.references).toHaveLength(30_001);
+    expect(got.lib.references[7].zotero!.key).toBe('K7');
+    expect(got.lib.references.find((x) => x.id === 'twin')!.zotero!.key).toBe('AGAIN');
+  });
 });
 
 describe('a picture’s atom read with no place in it', () => {
@@ -154,6 +191,7 @@ describe('a picture’s atom read with no place in it', () => {
   it('is said', async () => {
     expect((await read(['C', 'C'], 3)).problems.join(' ')).toMatch(/^An atom was read without a place/);
     expect((await read(['C', 'C', 'O'], 3)).problems).toEqual([]);
+    expect((await read([], 3)).problems.join(' ')).toMatch(/^3 atoms were read without a place(?!.*No structure)/);
   });
 });
 
@@ -170,8 +208,16 @@ describe('a shift searched for in a table of your own', () => {
     ['7.16 (C6D6), 2.50 in DMSO-d6, 400 MHz', [7.16, 2.5]], ['128.5 (2C), 130.1', [128.5, 130.1]], ['7.26 H, δH7.10', [7.26, 7.1]], ['-0.05', [-0.05]],
     ['4.12 (2H, q, J 7.1, OCH2), 1.26 (3H, t, J 7.1 Hz)', [4.12, 1.26]], ['7.26 (dd, J1 = 8.2, J2 = 1.5)', [7.26]], ['7.26 (dd, J = 8.0, 1.5, 1H)', [7.26]],
     ['1.85 (m, 2H-3), 2.17 (s, 2×CH3), 2.31 (s, 6H, 2 CH3)', [1.85, 2.17, 2.31]], ['172C, δC170, δH7', [172, 170, 7]],
+    ['7.30 (d, J 8 Hz), δ = 6.85 (s)', [7.3, 6.85]], ['7.26(d,J 7),4.12(q,J=7)', [7.26, 4.12]], ['7.26 (d, J = 7.1-7.4, 2H), 4.12 (m, 6–8 Hz)', [7.26, 4.12]],
+    ['2.50 in (CD3)2SO, 128.5 (2 C), 7.10 (H-2,6), 1.20 (CH3-1)', [2.5, 128.5, 7.1, 1.2]], ['7.26 (dd, J12 = 8.2, JC,H = 1.5, Jab = 2)', [7.26]], ['1.25 (d, 3J(H,H) = 7, 3J (H,F) = 4)', [1.25]],
   ])('reads %s', (cell, shifts) => {
     expect(cellShiftRanges(cell)).toEqual(shifts.map((x) => [x, x]));
+  });
+  it('is found in a cell with a very long number without a wait', () => {
+    const t = performance.now();
+    cellShiftRanges('1'.repeat(200_000));
+    cellShiftRanges('J'.repeat(60_000));
+    expect(performance.now() - t).toBeLessThan(2000);
   });
 });
 
@@ -190,6 +236,12 @@ describe('Make Editable on a picture full of faint specks', () => {
     const at = (x: number, y: number) => rest.data[(y * W + x) * 4];
     expect([at(520, 600), at(560, 600), at(576, 600), at(592, 600)]).toEqual([255, 255, 255, 255]);
     expect(at(592, 645)).toBe(0);
+  });
+  it('ends when the bonds it read are next to nothing long', () => {
+    const data = new Uint8ClampedArray(40 * 40 * 4).fill(255);
+    data.set([0, 0, 0, 255], (20 * 40 + 20) * 4);
+    for (const bondPx of [1e-20, 1e-300]) leftover({ width: 40, height: 40, data }, [{ atoms: [[20, 20], [20, 20]], bonds: [], labelled: [true, true], bondPx, lineWidthPx: 1 }]);
+    expect(data[(20 * 40 + 20) * 4]).toBe(0);
   });
 });
 
@@ -275,6 +327,10 @@ describe('an energy typed with a point at its end', () => {
     expect(now()[1]).toBe(5);
     box.dispatchEvent(new Event('change', { bubbles: true }));
     expect(now()[1]).toBe(12);
+    box.value = '1.2.';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(now()[1]).toBe(12);
   });
 });
 
@@ -295,6 +351,21 @@ describe('π Below σ for two atoms whose orbitals don’t mix', () => {
     expect(pane('Li', 'F')).toBe(false);
     document.body.replaceChildren();
     expect(pane('C', 'O')).toBe(true);
+    // (and in the Style panel)
+    const inPanel = (left: string, right: string) => {
+      document.body.replaceChildren();
+      const doc = new Doc(ACS_1996), section = document.createElement('section'), body = document.createElement('div');
+      section.append(body);
+      document.body.append(section);
+      let id = 0;
+      doc.edit('Add', () => { id = putPlate(doc, POINTS, plate(left, right), { x: 100, y: 100 }); });
+      const p = new StylePanel(section, body, doc, () => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([id]) }) as never, () => {});
+      p.refresh();
+      expect(section.textContent).toContain('Two Atoms');
+      return section.textContent!.includes('π Below σ');
+    };
+    expect(inPanel('Li', 'F')).toBe(false);
+    expect(inPanel('C', 'O')).toBe(true);
   });
 });
 
@@ -349,6 +420,8 @@ describe('a vector picture in the journal check', () => {
     const im = { kind: 'image', src: 'data:image/svg+xml;base64,PHN2Zy8+', x: 0, y: 0, w: 144, h: 72, px: { w: 144, h: 72 } } as Extract<Item, { kind: 'image' }>;
     expect(pictureDpi(im, 1)).toBeNull();
     expect(pictureDpi({ ...im, src: 'data:image/png;base64,' }, 1)).toBeCloseTo(72, 5);
+    // (one that is only a wrapping for a photo is)
+    expect(pictureDpi({ ...im, src: `data:image/svg+xml;base64,${btoa('<svg><image href="data:image/png;base64,AA"/></svg>')}` }, 1)).toBeCloseTo(72, 5);
   });
 });
 

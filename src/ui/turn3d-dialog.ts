@@ -93,7 +93,8 @@ export function openTurn3d(host: Turn3dHost, shape: Turn3dShape): Promise<Turn3d
         angle[a.key] = v; slider.value = box.value = String(v); show();
       });
       box.addEventListener('input', () => {
-        // (an empty box turns nothing)
+        // (an empty box turns nothing; one with something typed that is no number yet, a minus, leaves it as it is)
+        if (box.validity?.badInput) return;
         const v = box.value.trim() ? parseFloat(box.value) : 0;
         if (!Number.isFinite(v)) return;
         angle[a.key] = v;

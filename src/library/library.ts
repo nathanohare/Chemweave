@@ -278,7 +278,8 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
     // hold, not by their order, which another computer's copy of the library can have the other way round: both
     // copies give each the same id, and merged they are two items, not three)
     const first = new Map<string, T>(), shared = new Set<string>();
-    const addedAt = (x: T): number => (x as { added?: number }).added ?? 0;
+    // (one that doesn't say when it was added is no older than one that does)
+    const addedAt = (x: T): number => (x as { added?: number }).added || Infinity;
     for (const x of xs) {
       if (!counted(x)) continue;
       const had = first.get(x.id);

@@ -199,7 +199,7 @@ export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = []): Pi
     const glyph = (m: Mark) => m.x2 - m.x1 < 0.9 * unit && m.y2 - m.y1 < 0.9 * unit;
     // (those still there, by the square of the picture their middle is in: a letter's width apart and none wider, two
     // that join are in the same square or in two side by side, so a page of specks isn't compared each with each)
-    const size = 1.3 * unit, across = Math.ceil(W / size) + 1;
+    const size = Math.max(1, 1.3 * unit), across = Math.ceil(W / size) + 1;
     const squareOf = (m: Mark): [number, number] => [Math.floor((m.x1 + m.x2) / 2 / size), Math.floor((m.y1 + m.y2) / 2 / size)];
     const squares = new Map<number, number[]>();
     const from: Mark[] = [];

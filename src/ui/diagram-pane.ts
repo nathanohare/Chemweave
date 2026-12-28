@@ -108,15 +108,16 @@ function inUnit(v: number, ratio: number, perHartree: number): number {
   const got = v * ratio, kcal = perHartree / HARTREE['kcal/mol'];
   for (let d = 0; d < 12; d++) {
     const out = Number(got.toFixed(d));
-    if (Math.abs(out - got) < (d <= 4 ? 1e-6 : 1e-7) * kcal) return out;
+    if (Math.abs(out - got) < (d <= 4 ? 1e-6 : 1e-7) * kcal && (out !== 0 || got === 0)) return out;
   }
   return got;
 }
 
-/** Whether species `k` has the only energies of the diagram: without it nothing would be drawn. */
-function lastEnergy(d: EnergyData, k: number): boolean {
-  const has = (own: boolean) => d.paths.some((p) => p.points.some((q, i) => (i === k) === own && q.g !== null && isFinite(q.g)));
-  return has(true) && !has(false);
+/** The species that has the only energies of the diagram (without it nothing would be drawn), or -1. */
+function lastEnergy(d: EnergyData): number {
+  const having = new Set<number>();
+  for (const p of d.paths) p.points.forEach((q, i) => { if (q.g !== null && isFinite(q.g)) having.add(i); });
+  return having.size === 1 ? [...having][0] : -1;
 }
 
 /** Convert an `EnergyData`'s finite energies when switching between kcal/mol, kJ/mol and eV. */
@@ -153,7 +154,7 @@ function convertEnergyUnit(d: EnergyData, nextUnit: string): Partial<EnergyData>
 /** Parse a typed energy string (accepting Unicode minus `−` / `–` and decimal comma). `done`: typing is over, so "12." is 12. */
 function parseEnergyInput(raw: string, done = false): { valid: boolean; value: number | null; incomplete: boolean } {
   let s = raw.trim().replace(/[−–]/g, '-').replace(/,/g, '.');
-  if (done && /\d\.$/.test(s)) s = s.slice(0, -1);
+  if (done && /^[^.]*\d\.$/.test(s)) s = s.slice(0, -1);
   if (!s) return { valid: true, value: null, incomplete: false };
   if (s === '-' || s === '+' || s === '.' || s === '-.' || s === '+.' || /\.$/.test(s)) {
     return { valid: false, value: null, incomplete: true };
@@ -1101,7 +1102,7 @@ export class DiagramPane {
             if (!cur) return;
             const curN = Math.max(0, ...cur.paths.map((p) => p.points.length));
             if (curN <= 2) return;
-            if (lastEnergy(cur, k)) return;
+            if (lastEnergy(cur) === k) return;
             // (energies read from files stay measured from the same species, though it is the one removed)
             const paths = cur.paths.map(({ zero: _zero, ...p }, j) => {
               const points = p.points.filter((_, idx) => idx !== k);
@@ -1502,6 +1503,7 @@ export class DiagramPane {
       if (enHead) enHead.textContent = `Energy (${d.unit})`;
       const p = d.paths[pIdx];
       const n = Math.max(0, ...d.paths.map((x) => x.points.length));
+      const only = lastEnergy(d);
       for (let k = 0; k < n; k++) {
         const pt = p?.points[k];
         const lblIn = this.el.querySelector<HTMLInputElement>(`input[data-dp-field="en-label-${k}"]`);
@@ -1513,7 +1515,7 @@ export class DiagramPane {
         }
         const del = this.el.querySelector<HTMLButtonElement>(`button[data-dp-act="remove-species"][aria-label="Remove species ${k + 1}"]`);
         if (del) {
-          del.disabled = lastEnergy(d, k);
+          del.disabled = only === k;
           del.title = del.disabled ? 'A diagram needs at least one energy' : 'Remove species';
         }
       }

@@ -16,6 +16,7 @@
 import type { Item, Seg } from './render/vector';
 import { turnedCorners, type Rect } from './geom';
 import { cropFraction } from './render/crop';
+import { fromDataUrl } from './render/images';
 import { colorChannels } from './render/css-color';
 
 const MM = 72 / 25.4;
@@ -301,11 +302,16 @@ export function isColour(c: string | undefined): boolean {
 
 const invisible = (c: string | undefined) => { const ch = channels(c); return !!ch && ch[3] < 0.02; };
 
+/** Whether an SVG picture has a picture of pixels in it. */
+function holdsPhoto(src: string): boolean {
+  try { return /<(?:\w{1,20}:)?image\b/i.test(new TextDecoder().decode(fromDataUrl(src).bytes)); } catch { return true; }
+}
+
 /** A picture's resolution at the size it prints (dots per inch), from its own pixels: the lower of
  *  across and down, so a picture stretched one way only is judged by the way it is stretched. */
 export function pictureDpi(it: Extract<Item, { kind: 'image' }>, scale: number): number | null {
-  // (an SVG has no pixels: its size in them says nothing of how sharp it prints)
-  if (/^data:image\/svg/i.test(it.src)) return null;
+  // (an SVG has no pixels: its size in them says nothing of how sharp it prints, unless it holds a photo)
+  if (/^data:image\/svg/i.test(it.src) && !holdsPhoto(it.src)) return null;
   if (!it.px || !(it.px.w > 0) || !(it.w > 0)) return null;
   const c = it.crop;
   const keepW = c ? cropFraction(Math.max(0, c.l), Math.max(0, c.r)) : 1;
@@ -490,14 +496,15 @@ export function preflight(all: Item[], box: Rect, journal: JournalRules, sizeId:
   const images = items.filter((it): it is Extract<Item, { kind: 'image' }> => it.kind === 'image');
   const photoDpi = journal.dpi.photo ?? journal.dpi.colour;
   if (images.length && photoDpi) {
-    const low = images.map((im) => ({ im, dpi: pictureDpi(im, scale) })).filter((x) => x.dpi !== null && x.dpi < photoDpi - 0.5);
+    const known = images.map((im) => ({ im, dpi: pictureDpi(im, scale) })).filter((x) => x.dpi !== null);
+    const low = known.filter((x) => x.dpi! < photoDpi - 0.5);
     if (low.length) {
       issues.push({
         rule: 'pictures', level: 'error', where: boxesOf(low.map((x) => x.im)),
         title: `${low.length} picture${low.length > 1 ? 's' : ''} below ${photoDpi} dpi at the printed size (lowest ${Math.round(Math.min(...low.map((x) => x.dpi!)))} dpi)`,
         detail: 'Put in a copy of the picture with more pixels (the original photo or spectrum, not a screenshot), or show it smaller.',
       });
-    } else issues.push({ rule: 'pictures', level: 'ok', title: `Pictures in it: ${photoDpi} dpi or more at the printed size` });
+    } else if (known.length) issues.push({ rule: 'pictures', level: 'ok', title: `Pictures in it: ${photoDpi} dpi or more at the printed size` });
   }
 
   // ------------------------------------------------ colour, and how to send it
