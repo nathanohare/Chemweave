@@ -203,6 +203,7 @@ describe('a chemistry formula typed over in Excel', () => {
     const s = await reopened((x) => { x.setInput(8, 0, 'CCO'); x.setInput(0, 1, '=MW($A$9)'); x.setInput(1, 1, '7'); }, { B1: '7', B2: '46.069' });
     expect([at(s, 0, 1), at(s, 1, 1)]).toEqual(['7', '=MW($A$9)']);
   });
+  // no source needed: any two numbers will do, as above
   it('but not where the number typed is one that is still in its own cell', async () => {
     const s = await reopened((x) => { x.setInput(0, 0, 'CCO'); x.setInput(0, 1, '=MW($A$1)'); x.setInput(1, 1, '7'); x.setInput(4, 1, '46.069'); }, { B1: '7' });
     expect([at(s, 0, 1), at(s, 1, 1), at(s, 4, 1)]).toEqual(['7', '7', '46.069']);
