@@ -81,7 +81,9 @@ export function holdsAnotherShift(more: string): boolean {
   if (!/\d\.\d/.test(more)) more = more.replace(/(\d),(?=\d)/g, '$1.');
   const rest = more.replace(/(?:\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:,|and|&)\s{0,3}){0,8}\d{1,3}(?:\.\d{1,3})?\s{0,3}Hz/g, ' Hz').replace(/J[^=(),;]{0,14}=\s{0,3}((?:\d{1,3}(?:\.\d{1,3})?(?![\d.]|\s?H(?!z))\s{0,3}(?:,|and|&)?\s{0,3}){1,8})/g, (w: string, values: string, at: number, all: string) => {
     // (or the multiplicity typed after the values, "J = 8.0, 1.5, dd, 2H": it says how many they are)
-    const after = /^\s{0,3}([dtq]{2,5})(?![A-Za-z])/.exec(all.slice(at + w.length, at + w.length + 10))?.[1];
+    // (not one that has a J of its own after it: that one is the next peak's)
+    const rest = all.slice(at + w.length);
+    const after = /J[^=(),;]{0,14}=/.test(rest) ? undefined : /^\s{0,3}([dtq]{2,5})(?![A-Za-z])/.exec(rest.slice(0, 10))?.[1];
     const said = couplingsSaid(all.slice(0, at)) || (after?.length ?? 0), typed = [...values.matchAll(/\d{1,3}(?:\.\d{1,3})?/g)];
     let n = said || typed.length;
     // (with no multiplicity to say how many, the last of several right before a letter or a count of H is a shift's)
@@ -366,7 +368,8 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
     .replace(FORMULA_COUNT, (_w: string, before: string, n: string) => before + String.fromCharCode(0x2080 + Number(n)));
   // (an isomer's number before its bracket, "Rotamer 1 (80.1)", as a circled one, so that it is no shift: unreadGroups gives it back as typed)
   text = text.replace(/([Mm]ajor|[Mm]inor|[Rr]otamer|[Dd]iastereomer|[Ii]somer|[Cc]onformer)\s{1,3}(1\d|20|[1-9])\s{0,3}(?=[([]\s{0,3}[−-]?\d)/g, (_w: string, name: string, n: string) => `${name} ${String.fromCharCode(0x245f + Number(n))} `);
-  if (BRACKETED_SHIFT_START.test(text)) {
+  // (a whole shift too, "2×Boc (28)": the count before a group is no shift)
+  if (/[([]\s{0,3}[−-]?\d/.test(text)) {
     for (const [re, to] of LABELS) text = text.replace(re, to);
   }
   text = text.replace(RANGE_IN_WORDS, (w: string, pre: string, a: string, b: string, multiplet?: string, bare?: string) => (Math.abs(Number(a.replace(',', '.')) - Number(b.replace(',', '.'))) <= (multiplet ? 5 : bare !== undefined ? 1 : 3) ? `${pre}${a}–${b}` : w))
@@ -400,7 +403,7 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
   const outside = outsideBrackets();
   text = text.replace(OTHERS_IN_BRACKET, (w: string, pre: string, label: string, at: number, all: string) => (outside(all, at + pre.length) && (!pre.startsWith('δ') || /^\s{0,3}[,;]/.test(all.slice(at + w.length, at + w.length + 4))) && (NO_ATOM.test(label) || NOT_A_GROUP.test(label) || findSolvent(label) || (isSolventName(label) && /^\s{0,3}(?:$|[.;\n])/.test(all.slice(at + w.length, at + w.length + 4)))) ? pre : w));
   // (the isomers' ratio, "rotamers (60.0/40.0)", is no shift)
-  text = text.replace(/[,;]\s{0,3}(?:[Rr]ota|[Dd]iastereo|[Ii]so|[Cc]onfor)mers\s{0,3}\(\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3}[/:]\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3}\)(?=\s{0,3}(?:[,;]|\.(?!\d)|$))/g, (w: string, a: string, b: string, at: number, all: string) => (Math.abs(Number(a) + Number(b) - 100) < 0.6 && outside(all, at) ? '' : w));
+  text = text.replace(/[,;]\s{0,3}(?:[Rr]ota|[Dd]iastereo|[Ii]so|[Cc]onfor)mers\s{0,3}\(\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3}[/:]\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3}\)(?=\s{0,3}(?:[,;\n]|\.(?!\d)|$))/g, (w: string, a: string, b: string, at: number, all: string) => (Math.abs(Number(a) + Number(b) - 100) < 0.6 && outside(all, at) ? '' : w));
   const unwrap = (w: string, pre: string, group: string, inside: string, at: number): string | null => {
     const from = at + pre.length, formula = FORMULA_NAME.test(group) || LABELED_CARBON.test(group);
     if (!(formula || GROUPS.test(group)) || !inCarbonList(text, from, carbon)) return null;

@@ -277,3 +277,12 @@ describe('after the two readers were joined with later changes', () => {
     read(`${C}170.0, 14.1; rotamers (60.0/40.0). Data for the major isomer.`, [170, 14.1]);
   });
 });
+
+describe('counts before a group and a ratio at a line’s end', () => {
+  it('a count before a group with a whole shift is no shift', () => {
+    read(`${C}170.0, 2×Boc (28), 14.1.`, [170, 28, 14.1]);
+  });
+  it('an isomer ratio at the end of a line is no pair of shifts', () => {
+    expect(parsePeakReport(`${C}170.0, 14.1, rotamers (60.0/40.0)\nHRMS (ESI) m/z 100.`).lists[0].peaks.map((p) => p.value)).toEqual([170, 14.1]);
+  });
+});
