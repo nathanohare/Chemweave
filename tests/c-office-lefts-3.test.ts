@@ -72,7 +72,8 @@ describe('a chart from an Excel file with automatic colors', () => {
       wb.edit('chart', () => wb.sheet.setCharts([made]));
       wb.setTheme({ ...DEFAULT_THEME, name: 'Lab', colors: DEFAULT_THEME.colors.map((c, i) => (i === 4 ? '#aa0000' : i === 5 ? '#00aa00' : c)) });
       let f: Files = unzipSync(await writeXlsx(wb, PICTURES));
-      f = change(f, 'xl/charts/chart1.xml', (x) => x.replace(/<c:ser>.*?<\/c:ser>/gs, (ser) => ser.replace(/<c:dPt>.*?<\/c:dPt>/gs, '').replace(/<c:spPr>.*?<\/c:spPr>/gs, '')));
+      // (no color of its own on any series or slice, as openpyxl writes them)
+      f['xl/charts/chart1.xml'] = strToU8(strFromU8(f['xl/charts/chart1.xml']).replace(/<c:ser>.*?<\/c:ser>/gs, (ser) => ser.replace(/<c:dPt>.*?<\/c:dPt>/gs, '').replace(/<c:spPr>.*?<\/c:spPr>/gs, '')));
       f = change(f, 'xl/drawings/drawing1.xml', (x) => x.replace(/name="Chart [^"]*"/, 'name="Made in Excel"'));
       const got = (await readXlsx(zipSync(f))).book, c = got.sheet.charts[0];
       expect(chartPalette(c).slice(0, 2), kind).toEqual(['#aa0000', '#00aa00']);
