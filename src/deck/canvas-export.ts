@@ -59,7 +59,17 @@ export interface SplitSlide {
  * `index` counts its slides from 0 (of `count`), `via` marks the slide a fly-over passes through.
  * The first carries `keep`, the canvas slide itself, so it comes back whole.
  */
-export interface CanvasPart { uid: string; index: number; count: number; via?: boolean; keep?: CanvasKeep }
+export interface CanvasPart {
+  uid: string; index: number; count: number; via?: boolean; keep?: CanvasKeep;
+  /** The keyframe's window on the canvas, which this slide is that window scaled to the slide. */
+  view?: Rect;
+  /** Whether any part is drawn where its animations left it (moved along a path, or grown, turned or faded), so a place on the slide is not that part's place on the canvas. A part not shown yet is simply not there, which moves nothing. */
+  moved?: boolean;
+  /** Which keyframe of the canvas this page shows; the pages of a canvas slide hold more than its keyframes (a fly-over, a return stop). */
+  key?: number;
+  /** Where the keyframe's title sits on the page, when it was given one: a box made for this page, with nothing of its own on the canvas. */
+  titleBox?: Rect;
+}
 
 /** A canvas slide as kept in its first slide's tag: everything that isn't saved as the slide itself. */
 export interface CanvasKeep {
@@ -304,6 +314,16 @@ export function hiddenAt(parts: Part[], segs: Anim[][], j: number, between = fal
 }
 
 /**
+ * Where a keyframe's title is written on its own page: a box of the Title Only layout, holding text
+ * that is the keyframe's name and no part of the canvas, so nothing on the canvas lies behind it.
+ */
+function keyframeTitleBox(title: string | undefined, master: Master, size: SlideSize): Rect | undefined {
+  if (!title || !hasLayout(master, 'title-only')) return undefined;
+  const f = layoutFrames('title-only', size, master).find((x) => x.ph === 'title');
+  return f ? { x1: f.x, y1: f.y, x2: f.x + f.w, y2: f.y + f.h } : undefined;
+}
+
+/**
  * hiddenAt for a slide's text played a paragraph at a time too: a text box goes only when none of its paragraphs
  * shows; else each paragraph not showing is a part of its own (`para`). `whole` are the slide's parts.
  */
@@ -410,7 +430,9 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
       anims: [...first.anims, ...stop.anims].map((a) => (a.effect === 'path' && a.path && k.zoom !== 1 ? { ...a, path: scalePath(a.path, 1 / k.zoom) } : a)),
       transition: trans,
       canvas: undefined,
-      part: { uid, index: 0, count: 0 },
+      // (`moving`, this keyframe's own motion paths, has not played yet: those parts are drawn where
+      // they are on the canvas, and are kept whole only so the window doesn't cut them; they move nothing)
+      part: { uid, index: 0, count: 0, key: stop.key, view: keyRect(k, size), moved: !!(shifts.length || first.held.length), ...(() => { const t = keyframeTitleBox(k.title, master, size); return t ? { titleBox: t } : {}; })() },
     });
   });
   // the canvas slide's own timing moves on from its last keyframe

@@ -266,7 +266,9 @@ const stable = (v: unknown): string =>
 /** The print a kept structure picture is found by: the drawing wherever it stands, and the style it is drawn in. */
 export function picturePrint(doc: Doc, sel: Selection): { print: string; x: number; y: number } {
   const p = olePrint(doc, sel);
-  return { ...p, print: `${p.print}.${bytesHash(new TextEncoder().encode(stable(doc.style)))}` };
+  // (the bonds drawn as single ones under a π orbital, which stays a shape of the slide's own and so isn't in the drawing: orbital-follow.ts)
+  const sigma = doc.hasSigmaBonds ? [...doc.bonds.values()].filter((b) => sel.atoms.has(b.a1) && sel.atoms.has(b.a2)).flatMap((b, i) => (b.sigma ? [i] : [])) : [];
+  return { ...p, print: `${p.print}.${bytesHash(new TextEncoder().encode(stable(doc.style)))}${sigma.length ? `.s${sigma.join()}` : ''}` };
 }
 
 // ---------------------------------------------------------------- the drawing inside its picture

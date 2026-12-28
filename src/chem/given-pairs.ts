@@ -8,8 +8,8 @@ import { carboxylateBeside, oneCharge } from '../label-charge';
 import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
-import { stereoSense } from './stereo';
+import { bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph, halfOfDimer } from './labels';
+import { stereoSense, notCovalent } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
 /** The main-group metals whose adducts files can't hold with coordination bonds: beryllium, aluminum, gallium, indium, tin and lead (as ADDUCT_MOST in molfile.ts). */
@@ -138,10 +138,20 @@ export const metalZ = (a: { z: number; label?: string | null; group?: string }):
 /** The halogens past fluorine, whose second bond the engine reads as a pair given. */
 const HALOGENS: ReadonlySet<number> = new Set([17, 35, 53]);
 
-/** The bonds a metal has: those drawn to it, and those in its label (the two methyls of AlMe2, the hydrogens of AlH2). */
+/**
+ * The bonds a metal has: those drawn to it, and those in its label (the two methyls of AlMe2, the
+ * hydrogens of AlH2). A contact or a partial bond (notCovalent) is no bond of its own, so drawing
+ * one on an aluminum does not make an ate complex of it.
+ */
 export function bondsAt(doc: Doc, m: Atom): number {
+  const drawn = (doc.adj.get(m.id) ?? []).filter((bid) => { const b = doc.bonds.get(bid); return !!b && !notCovalent(b); }).length;
+  return drawn + labelBondsAt(m);
+}
+
+/** The bonds a metal's label holds at its first atom: the two methyls of AlMe2, the hydrogens of AlH2. */
+export function labelBondsAt(m: Atom): number {
   const g = atomLabelGraph(m, 1);
-  return doc.degree(m.id) + (g ? g.bonds.filter((x) => x.a === 0 || x.b === 0).length + (g.atoms[0]?.hCount ?? 0) : 0);
+  return g ? g.bonds.filter((x) => x.a === 0 || x.b === 0).length + (g.atoms[0]?.hCount ?? 0) : 0;
 }
 
 /**
@@ -233,6 +243,14 @@ export function signedTextValences(doc: Doc, a: Atom, text: string): number[] {
 /** Is a label's atom a carbene's C, written with no hydrogens and its two bonds off the metal `own` (IMes, a CAAC)? */
 const isCarbene = (a: MiniGraph['atoms'][number], own: number): boolean => a.z === 6 && !a.charge && own === 2 && a.hCount === 0;
 
+/** The atom half of a dimer shares with the other: its first halide, else the oxygen or sulfur of an alkoxide or thiolate; -1 for none (a carboxylate's two oxygens may each hold a metal). */
+function sharedAtom(half: MiniGraph, metal: number): number {
+  const next = (i: number) => half.bonds.flatMap((b) => (b.a === i ? [{ to: b.b, order: b.order }] : b.b === i ? [{ to: b.a, order: b.order }] : []));
+  const on = next(metal).filter((x) => x.order === 1 && !half.atoms[x.to].charge && !half.atoms[x.to].dummy).map((x) => x.to);
+  const halide = on.find((i) => [17, 35, 53].includes(half.atoms[i].z)) ?? on.find((i) => half.atoms[i].z === 9);
+  return halide ?? on.find((i) => [8, 16].includes(half.atoms[i].z) && next(i).every((x) => x.to === metal || !next(x.to).some((y) => y.order === 2 && [8, 16].includes(half.atoms[y.to].z)))) ?? -1;
+}
+
 /**
  * A formula's graph with each neutral ligand written in it (dppe, en, cod, PPh3) given to its
  * metal as a lone pair, not a shared bond, so the atom giving it has the H it has as a free
@@ -254,7 +272,17 @@ export const LONE_PAIR: ReadonlySet<number> = new Set([7, 8, 9, 15, 16, 17, 33, 
 export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; later?: ReadonlyMap<number, number>; chelates?: boolean | 'element'; sideOn?: boolean } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
-  if (!NICKNAMES[body]) body = metalFormula(body);
+  // (a dimer in brackets, [Rh(CO)2Cl]2: the ligands of each half on its own metal)
+  const whole = NICKNAMES[body] ? body : metalFormula(body);
+  const half = whole === '(RhCl(COD))2' || g.atoms.length % 2 ? null : halfOfDimer(body), n = g.atoms.length / 2;
+  if (half && g.bonds.every((b) => b.a < n === b.b < n)) {
+    const [a, b] = [0, n].map((from) => { const own = { atoms: g.atoms.slice(from, from + n), bonds: g.bonds.filter((x) => x.a < n === !from).map((x) => ({ ...x, a: x.a - from, b: x.b - from })) }; return givenPairs(own, half, opts) ?? own; });
+    const metal = g.atoms.findIndex((x) => isMetal(x.z) && !x.dummy), shared = opts.files && !g.bonds.some((x) => x.a < n !== x.b < n) ? sharedAtom(a, metal) : -1;
+    // (in a file, the halide, alkoxide or thiolate each half shares has a coordination bond to the other metal too, as (RhCl(COD))2 below)
+    const bridges = shared < 0 ? [] : [{ a: shared, b: metal + n, order: 9 as const }, { a: shared + n, b: metal, order: 9 as const }];
+    return { atoms: [...a.atoms, ...b.atoms], bonds: [...a.bonds, ...b.bonds.map((x) => ({ ...x, a: x.a + n, b: x.b + n })), ...bridges] };
+  }
+  body = whole;
   const names = ligandTokens(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
   const free = new Set(names.map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
   const starts = tokenStarts(g, body);

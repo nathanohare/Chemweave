@@ -175,7 +175,7 @@ async function info(inputs: string[], o: Opts): Promise<number> {
         // (what a Word or PowerPoint reader noted about the file's own text is shown, not a failure)
         for (const n of notes ?? []) log(`Note: ${n}`);
         if (empty?.length) log(`Note: ${emptyNote(x, empty)}`);
-        for (const d of drawings) results.push({ input: x, ...(await describe(d)), text: captionTexts(d.doc) });
+        for (const d of drawings) results.push({ input: x, ...(await describe(d)), text: d.unseen ? [] : captionTexts(d.doc) });
       } else if (!typed && IN_EXTENSIONS.includes(ext)) {
         // (text ending in a file extension Chemweave reads was meant as a file)
         throw new Error('file not found.');

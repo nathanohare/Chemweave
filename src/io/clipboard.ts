@@ -56,7 +56,7 @@ import { copiedDrawing, extractDrawing } from './extract-drawing';
 export { copiedDrawing, extractDrawing };
 import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, dataUrl, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
-import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
+import { cxSmiles, isReactionSmiles, reactionSmiles, type SpeciesSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
 import { captionSpecies, placeSpecies, stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
@@ -674,8 +674,7 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
   if (!steps.length) return null;
   const lines: string[] = [];
   for (const step of steps) {
-    const parts: Record<'reactants' | 'agents' | 'products', string[]> = { reactants: [], agents: [], products: [] };
-    let shared = true;
+    const parts: Record<'reactants' | 'agents' | 'products', SpeciesSmiles[]> = { reactants: [], agents: [], products: [] };
     for (const w of stepMembers(part, step.roles, items, m)) {
       if (w.role === 'Conditions') continue;
       const ex = smilesMolfile(part, new Set(w.atoms), w.species);
@@ -684,16 +683,16 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
       if (polymer === null) return null;
       // (the and/or groups as the drawing names them, so one spanning two species stays one group; outside review of #1078)
       let sm = polymer?.trim();
-      // (its and/or groups are numbered as its own)
-      if (sm && hasStereoGroups(sm)) shared = false;
+      // (a polymer is written on its own, so its and/or groups are numbered as its own: it alone is renamed)
+      let own = !!sm && hasStereoGroups(sm);
       sm ??= (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
-      // (its groups couldn't be named so: asked again, and the reaction's groups numbered species by species)
-      if (!sm) { sm = (await smilesMaker!(ex.molblock).catch(() => null))?.trim(); if (sm) shared = false; }
+      // (this one's groups couldn't be named so: asked again, and this one's are numbered as its own)
+      if (!sm) { sm = (await smilesMaker!(ex.molblock).catch(() => null))?.trim(); if (sm) own = true; }
       if (!sm) return null;
-      parts[w.role === 'Starting material' ? 'reactants' : w.role === 'Reagent' ? 'agents' : 'products'].push(sm);
+      parts[w.role === 'Starting material' ? 'reactants' : w.role === 'Reagent' ? 'agents' : 'products'].push({ smiles: sm, own });
     }
     if (!parts.reactants.length && !parts.products.length) return null;
-    lines.push(reactionSmiles(parts, shared));
+    lines.push(reactionSmiles(parts, true));
   }
   return lines.join('\n');
 }

@@ -220,8 +220,8 @@ describe('Save As in a browser onto a file open in another tab', () => {
       const counter = { saved: 0, changes: 0 };
       const load = async (at: string) => ({
         './si/project': { SiProject: { open: async () => project }, SiProjectError: Error },
-        './si/unpack-memory': { unpackToMemory: () => ({ renamed: [] }), SiUnpackError: Error },
-        './si/packed': { siFileStem: (n: string) => n, asSiFile: (n: string) => n, ChangeCounter: function () { return counter; }, renamedNote: () => '' },
+        './si/unpack-memory': { unpackToMemory: () => ({ renamed: [], leftBeside: [] }), SiUnpackError: Error },
+        './si/packed': { siFileStem: (n: string) => n, asSiFile: (n: string) => n, ChangeCounter: function () { return counter; }, renamedNote: () => '', leftBesideNote: () => '' },
         './si/folder': { MemoryFolder: Object }, './si/ids': {},
       } as Record<string, unknown>)[at];
       const nothing = () => {};

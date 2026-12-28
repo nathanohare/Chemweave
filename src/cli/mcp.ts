@@ -89,7 +89,7 @@ const TOOLS: Tool[] = [
       // (only this page is read and described; "index" is each record's place in the whole file, so it doesn't change when one before it can't be read)
       const { drawings, unread, total, empty, notes } = await readDrawings(path, await pagedInput(path), { offset, limit });
       const shown = [];
-      for (const d of drawings) shown.push({ index: d.index, ...(await describe(d)), text: captionTexts(d.doc) });
+      for (const d of drawings) shown.push({ index: d.index, ...(await describe(d)), text: d.unseen ? [] : captionTexts(d.doc) });
       const note = unreadNote(path, unread);
       return JSON.stringify({
         drawings: shown,

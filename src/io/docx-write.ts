@@ -34,6 +34,9 @@ import { Package, REL, NS, xml, xmlAttr, hex6, emu, MediaFiles, bytesHash, struc
 import { fragment, wordTableScan } from './native-print';
 import { contentsAlt } from '../accessibility';
 
+/** Whether an object is hidden in Word's Selection Pane: nothing is then said of what it shows. */
+const unseen = (o: DocObject): boolean => !!floatOf(o)?.hidden || !!(o as { wordPr?: { hidden?: boolean } }).wordPr?.hidden;
+
 /** A drawing's contents without the atoms hidden in the Selection Pane: their alt text is not written. */
 const shownContents = <C extends { atoms: { ole?: { hidden?: boolean } }[] }>(c: C): C => ({ ...c, atoms: c.atoms.filter((a) => !a.ole?.hidden) });
 import { THEMES, THEME_COLORS, THEME_FONTS, type DocDesign } from '../document/themes';
@@ -2381,7 +2384,7 @@ class DocxWriter {
     const pic = await this.drawingPicture(o, false);
     if (!pic) return null;
     const smiles = await this.smilesOf(o, t.drawingStyle);
-    const alt = o.alt?.trim() || contentsAlt(shownContents(o.contents)) || structureAltText(smiles) || '';
+    const alt = o.alt?.trim() || contentsAlt(shownContents(o.contents)) || (unseen(o) ? '' : structureAltText(smiles) || '');
     this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png: bytesHash(pic.png), cdx: bytesHash(cdx), alt, ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
     const size = shownSize({ w: pic.w, h: pic.h }, o.scale, this.textW);
     const img = this.media(main, pic.png, 'png');
@@ -2517,7 +2520,7 @@ class DocxWriter {
     const ext = blipEffectsXml(fx) + (exts ? `<a:extLst>${exts}</a:extLst>` : '');
     const srcRect = crop && (crop.l || crop.t || crop.r || crop.b)
       ? `<a:srcRect l="${Math.round(crop.l * 100000)}" t="${Math.round(crop.t * 100000)}" r="${Math.round(crop.r * 100000)}" b="${Math.round(crop.b * 100000)}"/>` : '';
-    const alt = o.kind === 'drawing' ? o.alt?.trim() || contentsAlt(shownContents(o.contents)) || structureAltText(smiles) : o.kind === 'picture' ? o.alt?.trim() : '';
+    const alt = o.kind === 'drawing' ? o.alt?.trim() || contentsAlt(shownContents(o.contents)) || (unseen(o) ? '' : structureAltText(smiles)) : o.kind === 'picture' ? o.alt?.trim() : '';
     const descr = alt ? ` descr="${xmlAttr(alt)}"` : '';
     if (o.kind === 'drawing' && this.model.drawings[id]) this.model.drawings[id].alt = alt ?? '';
     const look = lookOf(o);

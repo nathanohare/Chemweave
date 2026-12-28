@@ -608,7 +608,7 @@ describe('11. main.ts forwards markNeeded to readCells', () => {
     expect(body).toMatch(/readCells:\s*\(\s*e\s*,\s*markNeeded\s*\)\s*=>\s*readCells\(\s*e\s*,\s*markNeeded\s*\)/);
     // and readCells judges the clipboard's HTML with copyMarkIn (tested in 11c)
     const read = main.slice(main.indexOf('async function readCells('));
-    expect(read.slice(0, read.indexOf('\n}\n'))).toMatch(/mark = copyMarkIn\(html\)/);
+    expect(read.slice(0, read.indexOf('\n}\n'))).toMatch(/mark = \{ \.\.\.copyMarkIn\(html\)/);
   });
 });
 

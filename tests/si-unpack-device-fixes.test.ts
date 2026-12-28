@@ -144,7 +144,7 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
     expect(strFromU8(folder.files.get('__NUL/b.txt')!)).toBe('from-nul-b');
     expect(strFromU8(folder.files.get('__NUL/c.txt')!)).toBe('from-nul-c');
     expect(folder.files.has('_NUL/b.txt')).toBe(false);
-    expect(folder.renamed).toEqual(['NUL/b.txt → __NUL/b.txt', 'NUL/c.txt → __NUL/c.txt']);
+    expect(folder.renamed).toEqual(['NUL/b.txt\u0000__NUL/b.txt', 'NUL/c.txt\u0000__NUL/c.txt']);
   });
 
   it('keeps nested renamed folders separate from existing sibling folders and files in either order', () => {
@@ -207,7 +207,7 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
     expect(strFromU8(folder.files.get('sections/_a.txt')!)).toBe('second');
     expect(strFromU8(folder.files.get('sections/Note.txt')!)).toBe('upper');
     expect(strFromU8(folder.files.get('sections/_note.txt')!)).toBe('lower');
-    expect(folder.renamed).toEqual(['sections/a.txt → sections/_a.txt', 'sections/note.txt → sections/_note.txt']);
+    expect(folder.renamed).toEqual(['sections/a.txt\u0000sections/_a.txt', 'sections/note.txt\u0000sections/_note.txt']);
   });
 
   it('keeps entries written with a leading "./", as the desktop app does', () => {
@@ -266,7 +266,7 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
     });
     const folder = unpackToMemory(bytes, 'Example.zip');
     expect(folder.files.has('sections/_aux.cdxml')).toBe(true);
-    expect(folder.renamed).toEqual(['Example SI/sections/aux.cdxml → Example SI/sections/_aux.cdxml']);
+    expect(folder.renamed).toEqual(['Example SI/sections/aux.cdxml\u0000Example SI/sections/_aux.cdxml']);
   });
 
   it('matches rename note wording to the reason for renaming', () => {

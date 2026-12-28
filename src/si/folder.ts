@@ -161,6 +161,8 @@ export class MemoryFolder implements SiFolder {
   renamed: string[] = [];
   /** The project's own folder in that file ("" at its top, or the one folder there): the paths in `renamed` start above it. */
   renamedRoot = '';
+  /** Names that sat beside the project's folder in that file and were left there: a project file (.chemsi) or a Word snapshot, which a project keeps neither of. */
+  leftBeside: string[] = [];
   constructor(readonly where = 'memory') {}
   /** Each file's `change` number, by its bytes: new bytes for a path, or bytes written again, are a change. */
   private changes = new WeakMap<Uint8Array, number>();
