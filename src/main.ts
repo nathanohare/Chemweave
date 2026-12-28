@@ -5044,7 +5044,8 @@ const liveHost: LiveHost = {
     const frags = replace ? chosenLeft() : [];
     const old = frags.flatMap((f) => [...f]);
     // (with the ions typed as text that are read with them, so a salt put in place of a salt has its counterion once)
-    const ions = assistantIonsEach(doc, frags, editor.measure()).flat();
+    // (read from the drawing as shown, as the SMILES of the selected structures were: a hidden repeat bracket counts for neither)
+    const ions = assistantIonsEach(withoutHidden(doc), frags, editor.measure()).flat();
     let at = pastePoint();
     if (old.length) {
       const xs = old.map((id) => doc.atoms.get(id)!.x), ys = old.map((id) => doc.atoms.get(id)!.y);
@@ -20791,7 +20792,7 @@ async function rGroupTable(): Promise<void> {
   const wrongWith = (label: string) => (c: Contents): string | null => {
     const failed = new Set<string>(), wrong = drawnGroupProblem(c);
     if (!wrong) withGroups(core, ids, { [label]: { drawing: groupOnly(c) } }, failed);
-    return wrong ?? (failed.size ? `This group can't take the place of ${label}: check the bond from the attachment point. It can't be a wedge where the structure's own bond to ${label} is one, or a double bond where the structure has no hydrogen to give up.` : null);
+    return wrong ?? (failed.size ? `This group can't take the place of ${label}: check the bond from the attachment point. It can't be a wedge where the structure's own bond to ${label} is one, or make more bonds than the structure's or the group's atom has hydrogens to give up for.` : null);
   };
   // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
   const massesOf = (values: GroupValue[][]): Promise<RowMass[]> => {
@@ -20948,9 +20949,12 @@ async function expandGeneric(): Promise<void> {
     picks = rest;
   }
   if (picks.every((p) => p.every((v) => v === ''))) { flash('Nothing to expand: type at least one choice.'); return; }
-  const variants = picks.map((p) => buildVariant(doc, ids, sites, p));
+  // (a drawn group that can't take its R label's place, as at a double bond: that compound is left out, and said)
+  const refused = picks.map(() => new Set<string>());
+  const variants = picks.map((p, i) => buildVariant(doc, ids, sites, p, refused[i]));
   // structures that come out the same (Me on either of two equivalent positions) are drawn once
-  let keep = variants.map((_, i) => i).filter((i) => variants[i].atoms.size);
+  let keep = variants.map((_, i) => i).filter((i) => variants[i].atoms.size && !refused[i].size);
+  const unfit = refused.filter((r) => r.size).length, unfitAt = [...new Set(refused.flatMap((r) => [...r]))].join(', ');
   let unchecked = 0, failed = false;
   if (got.dedupe === 'true') {
     // (with the chiral flag each copy is drawn with: a racemate marked Rac is one too)
@@ -20974,7 +20978,7 @@ async function expandGeneric(): Promise<void> {
       return true;
     });
   }
-  if (!keep.length) { flash('Nothing to draw: every choice left the structure empty.'); return; }
+  if (!keep.length) { flash(unfit ? `Nothing to draw: the drawn group can't take the place of ${unfitAt}. Change it in the R-Group Table and expand again.` : 'Nothing to draw: every choice left the structure empty.', 8000); return; }
   rGroupLast.prefix = got.prefix;
   // the source's box with its labels, so the copies start clear of it and level with its top
   const coreAtoms = new Set(ids);
@@ -20998,9 +21002,10 @@ async function expandGeneric(): Promise<void> {
   for (const a of made.flat()) editor.sel.atoms.add(a);
   editor.changed();
   if (made[0]?.length) editor.reveal('atom', made[0][0]);
-  const dropped = picks.length - keep.length;
+  const dropped = picks.length - keep.length - unfit;
   const notes = [
     dropped ? `omitted ${dropped} duplicate or empty structure${dropped === 1 ? '' : 's'}` : '',
+    unfit ? `left out ${unfit} whose drawn group can't take the place of ${unfitAt}` : '',
     unchecked ? `${unchecked} couldn't be checked (an unknown label, or too many bonds to an atom)` : '',
     failed ? 'the chemistry engine wasn\'t ready, so repeats weren\'t looked for' : '',
   ].filter((t) => t);
