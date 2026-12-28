@@ -112,7 +112,7 @@ import { labelHydrogens, labelWithoutCharge } from '../chem/hydrogen-count';
 import { moveBelow, placeNumber } from './number-place';
 import type { TextsUnder } from '../chem/scheme-layout';
 import { ionCharge, netCharge } from '../chem/species';
-import { chargeBeside } from '../label-charge';
+import { chargeBeside, labelCharge } from '../label-charge';
 import { canMarkH, dropStaleHMarks, removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
@@ -157,7 +157,7 @@ import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, leadingMetal, statedH, SYMBOLS } from '../chem/elements';
-import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
+import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, withMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
 import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
 import { tokenize, addNicknames, isBuiltInNickname, isElementName, sameNicknameSmiles, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE, isReservedNickname } from '../chem/labels';
@@ -473,6 +473,24 @@ function massAndLabel(text: string): { mass: number; label: string } | null {
 }
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**
+ * Whether the one lowered digit before a label's sign, a count (O₂- and O₂− are superoxide: IUPAC Red Book 2005, Table IX), is read as
+ * the charge's once it is on the line, `plain` (O2-, oxide). Not the last of several lowered digits, SO₄₂-: no sulfate has 42 oxygens.
+ */
+function countReadAsCharge(label: string, plain: string): boolean {
+  const signs = /[^\d₀-₉][₀-₉]([+\-−–]{1,9})$/.exec(label)?.[1].length;
+  return !!signs && Math.abs(labelCharge(plain)) > signs;
+}
+/**
+ * A label typed with Subscript on some of its characters (`lowered`, by their places): the count before its sign as a lowered
+ * character of its own where it would be read as the charge's on the line (O2- with its 2 lowered is O₂-); any other label as it is.
+ */
+function withLoweredCount(text: string, lowered: (at: number) => boolean): string {
+  const at = /\d[+\-−–]{1,9}$/.exec(text)?.index;
+  if (at === undefined || !lowered(at)) return text;
+  const own = text.slice(0, at) + SMALL[Number(text[at])] + text.slice(at + 1);
+  return countReadAsCharge(own, text) ? own : text;
+}
+/**
  * A label pasted with small Unicode digits and signs (BH₄⁻, SO₄²⁻), as it is typed (BH4-, SO42-), where it reads as a formula so; any
  * other as it is, and one with raised digits anywhere but in its charge (C²H₃, O¹³CH₃, PR¹₂, R¹), which are no counts. A metal
  * whose symbol is a group's name too (Pr³⁺, Ac³⁺) stays raised: ionOfOne reads it so, and Pr3+ is a propyl.
@@ -484,6 +502,7 @@ function plainFormula(text: string): string {
   const plain = plainScripts(t), g = labelGraph(plain) || labelGraph(plain, 1);
   // (one read as a count or another charge once it is typed on the line isn't what it says: N³⁻ is no azide, O₂⁻ no oxide)
   const said = /([⁰¹²³⁴-⁹]*)([⁺⁻])$/.exec(t), charge = said ? (said[2] === '⁺' ? 1 : -1) * (said[1] ? Number(plainScripts(said[1])) : 1) : 0;
+  if (countReadAsCharge(t, plain)) return text;
   return g && (!said || netCharge(g) === charge) ? plain : text;
 }
 
@@ -10566,9 +10585,12 @@ export class Editor {
   private applyTypedLabel(id: number, text: string, marks?: string): void {
     const doc = this.doc;
     const styled = styleLabel(text, marks);
-    const sm = styled.marks ?? '';
+    let sm = styled.marks ?? '';
+    const label = withLoweredCount(styled.label, (at) => readMark(sm[at]).pos === 'down');
+    // (a lowered character needs no mark to lower it again)
+    if (label !== styled.label) sm = [...sm].map((m, i) => (label[i] === styled.label[i] ? m : withMark(m, { pos: 'auto' }))).join('');
     // a label with a look of its own (an italic N, a bold Br) stays as typed, so it keeps it
-    this.applyLabel(id, styled.label, false, anyMarks(sm));
+    this.applyLabel(id, label, false, anyMarks(sm));
     const now = doc.atoms.get(id)!;
     const m = now.label !== null && anyMarks(sm) ? sm : undefined;
     if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
@@ -11451,7 +11473,12 @@ export class Editor {
       } else if (!empty) {
         doc.edit('Caption', () => { const nc = doc.addCaption({ ...fields, x: res.x, y: res.y, runs: fields.runs!, justify: res.justify }); made = nc.id; opts?.done?.(nc.id); });
         // only an atom label, typed at a bond end: it becomes that atom (Undo brings the text back)
-        if (!wrap && !opts?.done) this.labelFromText(made, plainText(res.runs).trim(), at);
+        if (!wrap && !opts?.done) {
+          const typed = plainText(res.runs), text = typed.trim(), lead = typed.length - typed.trimStart().length;
+          const sub = res.runs.flatMap((r) => Array<boolean>(r.text.length).fill(!!r.sub));
+          // (O2- with its 2 lowered is superoxide, which no bond's end is: it stays text)
+          this.labelFromText(made, withLoweredCount(text, (i) => sub[i + lead]), at);
+        }
       }
       const done = empty ? 0 : cur?.id ?? made;
       // on a slide, the text box stays selected when typing stops (Esc, or a click on the ribbon),

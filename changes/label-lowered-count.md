@@ -1,0 +1,1 @@
+Fixed: Canvas: an atom label with a lowered count before an ordinary minus or plus, such as O₂- or O₂−, keeps it as a count: it is superoxide, two oxygens with one charge, and no longer oxide. The same goes for a 2 lowered with Subscript in O2-.
