@@ -3,7 +3,7 @@
 // RANK, LARGE and SMALL. The older names (STDEVP, VARP, TTEST, TINV, PERCENTILE…) give the same
 // results as the new ones, as in Excel.
 
-import { Arg, Block, FnDef, array, asBlock, at, numArg, numbers, omitted, optBool, optNumber, meanOf, pairs, scalar } from './args';
+import { MAX_BLOCK, Arg, Block, FnDef, array, asBlock, at, numArg, numbers, omitted, optBool, optNumber, meanOf, pairs, scalar } from './args';
 import { devSq, leastSquares, normCdf, normInv, normPdf, percentile, tCdf, tInv, tPdf, tTail } from './stats';
 import { CellError, ERR, Value, isError, sigFigs15, toBool } from './values';
 
@@ -155,6 +155,9 @@ const confidence = (t: boolean): FnDef => ({
 
 // ---------------------------------------------------------------- LINEST and LOGEST
 
+/** The most variables LINEST and LOGEST fit: the sums of each with each other grow with their square. */
+const MAX_PREDICTORS = 1000;
+
 /** The known y's and x's of LINEST: x is one column of values per variable. */
 function fitData(args: Arg[]): { y: number[]; xs: number[][]; k: number } | CellError {
   const Y = asBlock(args[0]);
@@ -182,6 +185,10 @@ function fitData(args: Arg[]): { y: number[]; xs: number[][]; k: number } | Cell
     }
     return { y, xs, k: 1 };
   }
+  // (before they are read: whole columns by hundreds of columns are more numbers than memory holds)
+  const k = Y.w === 1 && X.h === n ? X.w : Y.h === 1 && X.w === n ? X.h : 0;
+  if (k > MAX_PREDICTORS) return ERR.num(`More than ${MAX_PREDICTORS.toLocaleString('en-US')} variables (sets of x values)`);
+  if (k * n > MAX_BLOCK) return ERR.num('Too many x values to fit');
   if (Y.w === 1 && X.h === n) {
     for (let i = 0; i < n; i++) {
       const row: number[] = [];

@@ -143,7 +143,7 @@ function measureGraph(g: ReadGraph, p: Pixels, frame: ReadFrame, ptPerPx: number
 export function editableFromMolfile(molblock: string, p: Pixels, ptPerPx: number, choice: StyleChoice, ds: DocStyle, presets: StylePreset[]): Editable {
   const doc = new Doc();
   doc.style = { ...ds };
-  doc.edit('Make Editable', () => { addMolfile(doc, molblock, 0, 0); });
+  doc.edit('Make Editable', () => { addMolfile(doc, molblock, 0, 0, { either: true }); });
   const atoms = [...doc.atoms.values()];
   const xs = atoms.map((a) => a.x), ys = atoms.map((a) => a.y);
   const bw = atoms.length ? Math.max(...xs) - Math.min(...xs) : 0, bh = atoms.length ? Math.max(...ys) - Math.min(...ys) : 0;

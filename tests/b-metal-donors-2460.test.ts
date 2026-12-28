@@ -99,7 +99,8 @@ describe('the ligands of a metal written one after another, without brackets', (
   it.each([
     ['AlEt2OH', 'CC[Al](O)CC'], ['AlEt2OAc', 'CC[Al](CC)OC(C)=O'], ['AuSiPr', '[Au]SC(C)C'], ['AuSiPr-', '[Au-]SC(C)C'], ['AlEt2OTBDMS', 'CC[Al](CC)O[Si](C)(C)C(C)(C)C'],
     ['PdPPh3OTMS', `C[Si](C)(C)O[Pd].${PPH3}`], ['PdPPh3OsBu', `CCC(C)O[Pd].${PPH3}`], ['AuPPh3SiMe3', `C[Si](C)(C)[Au].${PPH3}`],
-    ['PdPPh3NO3', `O=[N+]([O-])O[Pd].${PPH3}`], ['Ag(PPh3)NO3', `O=[N+]([O-])O[Ag].${PPH3}`], ['AgNO3(PPh3)', `O=[N+]([O-])O[Ag].${PPH3}`], ['PdMeNO3', 'C[Pd]O[N+](=O)[O-]'], ['CuNO3', '[Cu]O[N+](=O)[O-]'], ['CuClO4(MeCN)4', 'CC#N.CC#N.CC#N.CC#N.[Cu]OCl(=O)(=O)=O'], ['Pd(PPh3)ClO4', `O=Cl(=O)(=O)[O-].[Pd+].${PPH3}`], ['Pd(PPh3)2(ClO4)2', `O=Cl(=O)(=O)O[Pd]OCl(=O)(=O)=O.${PPH3}.${PPH3}`],
+    ['PdPPh3NO3', `O=[N+]([O-])O[Pd].${PPH3}`], ['Ag(PPh3)NO3', `O=[N+]([O-])O[Ag].${PPH3}`], ['AgNO3(PPh3)', `O=[N+]([O-])O[Ag].${PPH3}`], ['PdMeNO3', 'C[Pd]O[N+](=O)[O-]'], ['CuNO3', '[Cu]O[N+](=O)[O-]'], // (four nitriles fill copper(I): the perchlorate is beside the cation, G. J. Kubas, Inorg. Synth. 1979, 19, 90)
+    ['CuClO4(MeCN)4', 'CC#N.CC#N.CC#N.CC#N.[Cu+].[O-]Cl(=O)(=O)=O'], ['Pd(PPh3)ClO4', `O=Cl(=O)(=O)[O-].[Pd+].${PPH3}`], ['Pd(PPh3)2(ClO4)2', `O=Cl(=O)(=O)O[Pd]OCl(=O)(=O)=O.${PPH3}.${PPH3}`],
     ['PtMe(Cl)(Me2S=O)', 'CS(C)=O.C[Pt][Cl]'], ['Pd(MeCO2)2', 'CC(=O)O[Pd]OC(C)=O'], ['Pd(PhCO2)2', 'O=C(O[Pd]OC(=O)c1ccccc1)c1ccccc1'],
   ])('%s', reads);
 
