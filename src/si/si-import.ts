@@ -1613,7 +1613,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       else value.adduct = '[M−H]−';
     }
     // ("[M]" printed with no charge is the ion as it is, [M]−: with none typed it would be read as [M−H]−)
-    if (!value.adduct && charges === 1 && !'+-−'.includes(signed || 'x') && negativeEsi(ion) && /\[\s?M\s?\](?!\s?[+\-−–⁺⁻\d])/.test(piece)
+    if (!value.adduct && charges === 1 && !'+-−'.includes(signed || 'x') && negativeEsi(ion) && /\[\s?M\s?\](?!\s?(?:\d\s?)?[+\-−–⁺⁻])/.test(piece)
       // (not where the mass found is a proton less than the one printed)
       && !(value.found && calcd && Math.abs(Number(value.found) - Number(calcd)) > 0.5)) value.adduct = '[M]−';
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {

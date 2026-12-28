@@ -206,6 +206,8 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   // (the end of the last temperature that is no melting point: water lost, a glass transition)
   let notMelting = 0, notMeltingAt = NaN, notMeltingUnit = '';
   let deniedTo = 0;
+  /** The last temperature that is a condition, not a value. */
+  let passed: { end: number; unit: string; c: number } | null = null;
   for (const m of p.matchAll(TEMP)) {
     const at = m.index ?? 0, end = at + m[0].length;
     // a digit inside a word or number ("C3", "1,1-"), a pressure, or a bare number that isn't first
@@ -223,7 +225,8 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     if (!unit && (!/^\s*(?:$|[;,(]|@|at\b)/i.test(p.slice(end)) || /^,\d/.test(p.slice(end)))) continue;
     // (nor one it is said not to decompose at, "no decomposition below 150 °C")
     if (deniedAt(p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, deniedTo, p.lastIndexOf(';', at) + 1, at - 200), at)) || (deniedTo && WITH_DENIED.test(p.slice(deniedTo, at)))) { deniedTo = end; continue; }
-    if (isCondition(p, at, end, unit, boiling)) continue;
+    // (nor the same temperature in its other unit, "steam distills at 99 °C (210 °F)")
+    if (isCondition(p, at, end, unit, boiling) || (boiling && passed && unit && passed.unit !== unit && /^\s?[(/=,]\s?$/.test(p.slice(passed.end, at)) && Math.abs(passed.c - toCelsius(m[1], unit)) <= 1.5)) { passed = { end, unit, c: toCelsius(m[1], unit || 'C') }; continue; }
     // a temperature it loses its water at, or a glass transition, is no melting point
     if (kind === 'mp') {
       const lead = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, notMelting, p.lastIndexOf(';', at) + 1, p.lastIndexOf('. ', at) + 1), at);
@@ -268,9 +271,9 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   // "77 °F (25 °C)", "98 °F, 37 °C", "588 K (315 °C)": the source's own °C is taken rather than worked out
   if (h.unit === 'F' || h.unit === 'K') {
     const next = hits[hits.indexOf(h) + 1];
-    // (not the next reading, "473.15 K at 760 mm Hg; 30 °C at 5 mm Hg": one at another pressure, or a far one after a semicolon)
+    // (not the next reading, "473.15 K at 760 mm Hg; 30 °C at 5 mm Hg": one at another pressure, or a far one that is not in brackets)
     if (next && next.unit === 'C' && /^[\s(),;=/]*(?:[<>]\s*)?$/i.test(p.slice(h.end, next.at)) && !(next.mmHg !== null && h.mmHg !== null && next.mmHg !== h.mmHg)
-      && (!p.slice(h.end, next.at).includes(';') || Math.abs(toCelsius(h.a, h.unit) - toCelsius(next.a, next.unit)) <= 10)) h = next;
+      && (/^\s*\(/.test(p.slice(h.end, next.at)) || Math.abs(toCelsius(h.a, h.unit) - toCelsius(next.a, next.unit)) <= 10)) h = next;
   }
   let a = toCelsius(h.a, h.unit), b = h.b === undefined ? null : toCelsius(h.b, h.unit);
   // "120 to 110" or "170-2": the first number alone

@@ -34,14 +34,8 @@ describe('NMR lists', () => {
     expect(si('19F NMR δ −62.1, −110.2, lit. δ −62.3, −110.5')).toEqual([-62.1, -110.2]);
     // (a hyphen between two shifts is still a range's)
     expect(check('13C NMR δ 30.0-31.0 (m), 25.0, lit. δ 30.2, 25.1')).toEqual([[30.5, 25]]);
-  });
-
-  it('leaves out a literature list with a δH before each of its shifts', () => {
-    reads('1H NMR δ 7.26 (s, 1H), 2.10 (s, 3H); lit. δH 7.30 (s, 1H), δH 2.12 (s, 3H)', [7.26, 2.1]);
-    // (the report's own next shift and another list stay)
-    expect(si('13C NMR δC 128.6; lit. δC 128.5, δC 128.3, δC 21.0')).toEqual([128.6, 128.3, 21]);
-    expect(si('1H NMR δH 7.26 (s, 1H); lit. δH 7.30, δH 2.10 (s, 3H)')).toEqual([7.26, 2.1]);
-    expect(check('13C NMR δC 170.5, 21.0; lit. δC 170.6, δC 21.1; δH 7.26 (s, 1H)')).toEqual([[170.5, 21], [7.26]]);
+    // (one with a space before it only, too)
+    expect(si('13C NMR δ 55.0, 31.0 -30.0 (m), lit. δ 30.6, 21.0')).toContain(21);
   });
 
   it('reads the first shift after a heading with the nucleus last and no colon', () => {
@@ -64,6 +58,7 @@ describe('NMR lists', () => {
     reads('13C NMR (101 MHz, CDCl3) δ 315.2, 130.4, 21.5; (Z)-isomer: 312.6, 129.8', [315.2, 130.4, 21.5, 312.6, 129.8]);
     // (a mass spectrum's numbers still end the list)
     reads('13C NMR (101 MHz, CDCl3) δ 170.4, 130.4, 21.5; minor isomer LCMS 312.6, 129.8', [170.4, 130.4, 21.5]);
+    reads('13C NMR (101 MHz, CDCl3) δ 170.4, 130.4, 21.5; minor isomer (LCMS): 312.6, 129.8', [170.4, 130.4, 21.5]);
     reads('13C NMR (101 MHz, CDCl3) δ 170.4, 130.4, 21.5; minor isomer 312.6 (M+), 129.8', [170.4, 130.4, 21.5]);
   });
 });
@@ -73,6 +68,8 @@ describe('Import SI', () => {
     const hrms = imported('HRMS (ESI-) m/z: [M] calcd for C6F6 185.9904, found 185.9900.').hrms;
     expect(hrmsAdduct(hrms)).toBe('[M]−');
     expect(hrms.formula).toBe('C6F6');
+    // (the ion after the formula, before the number)
+    expect(hrmsAdduct(imported('HRMS (ESI-) m/z: calcd for C6F6 [M] 185.9904, found 185.9900.').hrms)).toBe('[M]−');
     // (with no ion printed it stays the deprotonated one)
     expect(hrmsAdduct(imported('HRMS (ESI-) m/z: calcd for C6F6 185.9904, found 185.9900.').hrms)).toBe('[M−H]−');
   });
@@ -89,6 +86,7 @@ describe('Import SI', () => {
     expect(rowFields({ dr: '0,1:99,7' }).dr).toBe('0.1:99.7');
     expect(rowFields({ dr: '0,1:99,9' }).dr).toBe('0.1:99.9');
     // (an ee and an er with only a comma between them are still two values)
+    expect(rowFields({ 'ee / er': '2,51:49,2' })).not.toMatchObject({ er: '2.51:49.2' });
     expect(rowFields({ er: '94,97:3' }).er).toBe('97:3');
     expect(rowFields({ er: '0,50:50' }).er).toBe('50:50');
   });
@@ -120,7 +118,7 @@ describe('melting and boiling points', () => {
     both('Does not decompose but darkens at 200 °C; bp 250 °C', 250);
     // (not where steam or an azeotrope does)
     both('Soluble in water. Distills at 120 °C', 120);
-    both('Steam distills at 99 °C', null);
+    for (const t of ['Steam distills at 99 °C', 'Steam distills at 99 °C (210 °F)', 'Steam-distills at 99 °C', 'Distills at 98 °C (with steam)', 'Distills at 98 °C (208 °F) with steam', 'The azeotrope with water distills at 85 °C (185 °F)']) both(t, null);
     both('Water azeotrope distills at 85 °C; bp 110 °C', 110);
   });
 
@@ -141,6 +139,7 @@ describe('melting and boiling points', () => {
   it('takes no reading at another pressure for the °C of one in K or °F', () => {
     both('473.15 K at 760 mm Hg; 30 Celsius at 0.5 mm Hg', 200);
     both('392 °F at 760 mm Hg; 30 °C at 5 mm Hg', 200);
+    expect(tempCell('473.15 K at 760 mm Hg, 30 °C at reduced pressure', 'bp')?.value).toBe(200);
     // (the same temperature in °C is still taken as the source gives it)
     expect(tempCell('392 °F (200 °C) at 760 mm Hg', 'bp')?.value).toBe(200);
   });

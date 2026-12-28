@@ -240,7 +240,12 @@ function readings(text: string): Reading[] {
       // temperature something else was measured at or happens at, not a boiling point; "decomposes at 200 °C" is read, as the Physical Constants table reads it)
       if (/(?:^|[^a-z])(?:at|@) ?$/i.test(before) && !/(?:boils|distill?s|subl[a-z]{0,6}|decomp(?:oses)?|(?:boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition|explodes|\bb\.?p\.?|boiling point) (?:at|@) ?$/i.test(before)) continue;
       // (nor "triple point (graphite-liquid-gas), 4492 °C")
-      if (/triple point/i.test(before) || denied || DISTILLS_WITH.test(before) || (/\bdistill?s (?:at|@) ?$/i.test(before) && WITH_STEAM.test(clause.slice(m.index + m[0].length)))) continue;
+      if (/triple point/i.test(before) || denied) continue;
+      if (DISTILLS_WITH.test(before) || (/\bdistill?s (?:at|@) ?$/i.test(before) && WITH_STEAM.test(clause.slice(m.index + m[0].length)))) {
+        // (nor the same in its other unit, "steam distills at 99 °C (210 °F)")
+        while (k + 1 < all.length && all[k + 1][3].toUpperCase() !== unit && Math.abs(toC(toNum(all[k + 1][1]), all[k + 1][3].toUpperCase()) - c) <= 1.5) k++;
+        continue;
+      }
       if (k && /^ ?\/ ?$/.test(before) && all[k - 1][3].toUpperCase() === unit) continue;
       // (passing over the same value in another unit, "212 °F (100 °C) at 760 mm Hg")
       let n = k + 1;

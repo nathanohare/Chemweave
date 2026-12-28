@@ -426,9 +426,9 @@ export const plainDegrees = (text: string): string => text
   .replace(/(\d ?|°\s?|deg(?:rees?)?\s?)(?:Celsius|Fahrenheit|Kelvin)(?![a-z])/gi, (m, d: string) => d + m[d.length].toUpperCase());
 
 /** What distills with something else, or is not the compound: its temperature is no boiling point of the compound's, "steam distills at 99 °C", "the azeotrope with water distills at 85 °C". */
-export const DISTILLS_WITH = /(?:\b(?:steam|azeotrop\w{0,6})\b[^;.,]{0,60}\s|\bsolvents? )distill?s (?:at|@) ?$/i;
+export const DISTILLS_WITH = /(?:\b(?:steam|azeotrop\w{0,6})\b[^;.,]{0,60}[\s-]|\bsolvents? )distill?s (?:at|@) ?$/i;
 /** The same said after its temperature: "distills at 98 °C with steam". */
-export const WITH_STEAM = /^ ?(?:with |as an? |in |\()(?:steam|water|azeotrop)/i;
+export const WITH_STEAM = /^ ?(?:\([^()]{1,30}\) ?)?(?:\(?with |as an? |in |\()(?:steam|water|azeotrop)/i;
 /** Right after a temperature, what makes it how fast something was heated, no temperature of its own: "10 °C/min", "10 K min-1", "2 °C per minute". */
 export const HEATING_RATE = /^ ?(?:(?:\/|per) ?(?:min(?:ute)?|MIN|sec(?:ond)?|hour|hr?|s)(?![A-Za-z\d-]|\.[A-Za-z])|(?:[·⋅] ?|\.(?=min))?(?:min|s|h) ?(?:[-−–] ?1(?!\d)|⁻¹))/;
 

@@ -1,5 +1,4 @@
 Fixed: Check NMR Data and SI Project: literature shifts below zero after a comma, as in "30.0, −5.0, lit. δ 30.1, −5.1", are no longer read as measured ones.
-Fixed: Check NMR Data and SI Project: a literature list with δH or δC before each of its shifts, "lit. δH 7.30, δH 2.12", is left out whole, not only up to its second shift.
 Fixed: Check NMR Data and SI Project: a heading written as "NMR 13C 170.5, 60.2", with no colon after it, no longer loses its first shift.
 Fixed: Check NMR Data and SI Project: "C1 – 130.0 (m)" is read as carbon 1 at 130.0 ppm, not as a range from 1 to 130.
 Fixed: Check NMR Data and SI Project: in a 13C list, the shifts of a second isomer are read when its first one is over 260 ppm, as a carbene's is; they were left out without a message.
