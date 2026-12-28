@@ -2,7 +2,7 @@
 // an arrow's chosen roles (reaction steps, a Smart Scheme's order) and a frame's members.
 
 import { mapSpeciesAtoms, type Attachment, type Doc, type Frame, type Glue, type MorphStep, type Pin, type StepRoles } from '../model';
-import { structureKey } from '../design/newman';
+import { isHeldKey, structureKey } from '../design/newman';
 import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
 
 export interface IdMaps {
@@ -49,7 +49,7 @@ export function remapFrames(doc: Doc, maps: IdMaps): void {
       const arrows = d.mark?.arrows.map((x) => maps.arrows.get(x)), shapes = d.mark?.shapes.map((x) => maps.shapes.get(x));
       const mark = d.mark && arrows!.every((x) => x !== undefined) && shapes!.every((x) => x !== undefined) ? { ...d.mark, arrows: arrows as number[], shapes: shapes as number[] } : undefined;
       const { mark: _m, ...rest } = d;
-      doc.updateShape(id, { newman: { ...rest, link: { atoms, front, back, key: d.link.key && structureKey(doc, atoms) }, ...(mark ? { mark } : {}) } });
+      doc.updateShape(id, { newman: { ...rest, link: { atoms, front, back, key: d.link.key && (isHeldKey(d.link.key) ? d.link.key : structureKey(doc, atoms)), ...(isHeldKey(d.link.key) && d.link.pieces !== undefined ? { pieces: d.link.pieces } : {}) }, ...(mark ? { mark } : {}) } });
     }
   }
 }

@@ -160,7 +160,13 @@ export function watchObjectFile(o: {
     let goneAt = 0, saving = newer || !!failed;
     const settle = async (): Promise<boolean> => {
       for (;;) { // bounded: by `limit`
-        const now = await o.stamp();
+        // (an error says nothing of the file: looked at again, and at the end not taken for finished)
+        const now = await o.stamp().catch(() => null);
+        if (now === null) {
+          if (late || Date.now() >= limit) return late;
+          await new Promise((r) => { setTimeout(r, BRING_IN_EVERY_MS); });
+          continue;
+        }
         if (late || (now === seen && now !== failed)) return true;
         if (now) { goneAt = 0; saving = true; } else {
           goneAt ||= Date.now();

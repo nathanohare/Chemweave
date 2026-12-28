@@ -378,7 +378,7 @@ import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice, ScanRan } from './ui/newman-chart-tab';
 import { NOT_RELAXED } from './chem/conformer-rank';
-import { newmanCentres, newmanTextSize, parseNewmanPrefs, staleNewman, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
+import { newmanCentres, newmanTextSize, heldNewman, parseNewmanPrefs, staleNewman, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
 import { depthCues, sheetTurn } from './editor/perspective';
 import { times, turnX, turnZ } from './chem/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
@@ -3982,6 +3982,13 @@ function redoWaitingNewman(): void {
       if (taken.has(id)) continue;
       newmanTaken.set(newmanSeen, taken.add(id));
       newmanWhenShown(newmanSeen, id);
+    }
+    // (one that has other things in its frame isn't drawn again by itself, which would take them away: said instead)
+    for (const id of heldNewman(doc)) {
+      const taken = newmanTaken.get(newmanSeen) ?? new Set<number>();
+      if (taken.has(id)) continue;
+      newmanTaken.set(newmanSeen, taken.add(id));
+      flash('A Newman projection here is older than the last change to its structure. It was left as it is because something else lies in its frame.', 9000);
     }
   }
   const ids = newmanLater.get(doc.contentsKey);
@@ -9517,13 +9524,15 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
     discard();
     return `Could not open ${written.name}: ${String(e)}`;
   }
-  const stamp = async () => { const s = await stampOf({ kind: 'path', path }); return s ? `${s.modified}:${s.size}` : ''; };
+  // (an error is no missing file: the watch looks again, and closing doesn't take the save for finished)
+  const stamp = async () => { const s = await invoke<{ modified: number; size: number } | null>('file_stamp', { path }); return s ? `${s.modified}:${s.size}` : ''; };
   watchObjectFile({
     stamp, read: () => readRef({ kind: 'path', path }), gone: discard,
     // (one that comes in after all, its tab kept open, is no longer missed; one the document couldn't take is, and why was said)
     changed: async (b) => {
       missed = true;
       missed = (await changed(b)) === false;
+      return !missed;
     },
     alive: () => ws.tabs.includes(ws.heirOf(tab)), owner: () => ws.heirOf(tab),
     emptyOk: TEXT_OBJECT_FILE.test(written.name), whole: (b) => wholeObjectFile(written.name, b), steady: ZIPPED_OFFICE.test(written.name) ? 0 : WATCH_EVERY_MS,
@@ -9533,7 +9542,7 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
       const said = `The last changes to ${written.name} could not be brought into the document. They are in ${path}.`;
       return closing ? showError(said) : flash(said, 12000);
     },
-  }, await stamp());
+  }, await stamp().catch(() => ''));
   return null;
 }
 

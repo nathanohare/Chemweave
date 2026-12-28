@@ -3,6 +3,7 @@
 // AutoSave and Work on a Copy, objects open in their own programs, the library, crystals, R-group tables, Newman projections and the
 // Assistant: coordinators #2585. One describe for each line of changes/c-slides-1-2585.md, in its order.
 
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const disk = new Map<string, { data: Uint8Array; modified: number }>();
@@ -278,6 +279,24 @@ describe('an embedded object saved in its program as its tab closes', () => {
       await vi.advanceTimersByTimeAsync(3000);
       expect(missed.mock.calls).toEqual([[true]]);
       gone();
+      // (a file that can't be looked at isn't one that is gone)
+      missed.mockClear();
+      let down = false;
+      const share = watch.watchObjectFile({ stamp: async () => { if (down) throw new Error('no answer'); return 's1'; }, read: async () => null, changed: () => {}, alive: () => true, missed }, 's1');
+      down = true;
+      void watch.bringInObjectSaves();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(missed).not.toHaveBeenCalled();
+      down = false;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(missed).not.toHaveBeenCalled();
+      down = true;
+      void watch.bringInObjectSaves();
+      await vi.advanceTimersByTimeAsync(watch.BRING_IN_MS + 1000);
+      expect(missed.mock.calls).toEqual([[true]]);
+      share();
+      // (and the app hands on what the document said)
+      expect(readFileSync('src/main.ts', 'utf8')).toMatch(/missed = \(await changed\(b\)\) === false;\n\s+return !missed;/);
     } finally { vi.useRealTimers(); }
   });
   it('is left alone once its document is closed', async () => {
@@ -433,6 +452,15 @@ describe('a Newman projection saved before its structure\'s last change was draw
     const doc = readCdxml(writeCdxml(fresh())).doc, br = [...doc.atoms.values()].find((a) => a.z === 17)!.id;
     doc.edit('Element', () => doc.updateAtom(br, { z: 35 }));
     expect(stale(doc)).toBe(1);
+    // (one with something else put inside its frame isn't drawn again by itself, which would take that away; it stays
+    // known as out of date, in a copy and in the next file too)
+    const f = [...d.shapes.values()].find((s) => s.newman)!;
+    d.edit('Note', () => d.addCaption({ x: (f.x1 + f.x2) / 2, y: (f.y1 + f.y2) / 2, runs: [{ text: '1' }] }));
+    const again = (from: Doc) => readCdxml(writeCdxml(from)).doc, held = again(again(d));
+    const all = (o: Doc) => [newman.staleNewman(o).length, newman.heldNewman(o).length];
+    expect([all(held), all(again(held)), all(extractDrawing(held, null))]).toEqual([[0, 1], [0, 1], [0, 1]]);
+    held.edit('Copy', () => remapFrames(held, { atoms: same(held.atoms.keys()), captions: same(held.captions.keys()), arrows: same(held.arrows.keys()), shapes: same(held.shapes.keys()) } as never));
+    expect(all(held)).toEqual([0, 1]);
   });
 });
 
