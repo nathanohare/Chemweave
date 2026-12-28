@@ -377,7 +377,7 @@ function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
   // (a proton's label with its shift and details in brackets, "H-2 (7.26, d, J = 8.0 Hz)", as the shift with its details, as the SI Project reads it)
   if (nuc === '1H') {
     const outside = outsideBrackets();
-    body = body.replace(/(^\s*|[,;]\s*)(?:CH[23]?|NH2?|OH|[A-Z][a-z]?)-?\d{1,2}[a-z'′″]{0,2}\s{0,3}\(\s{0,3}(-?\d{1,2}\.\d{1,3}(?:\s?[-‒–—−]\s?-?\d{1,2}\.\d{1,3})?)\s{0,3}(?:ppm\s{0,3})?,\s{0,3}((?:[^()]|\([^()]{0,40}\)){1,120})\)/g, (w: string, pre: string, v: string, more: string, at: number, all: string) => (outside(all, at) ? `${pre}${v} (${more})` : w));
+    body = body.replace(/(^\s*|[,;]\s*)(?:CH[23]?|NH2?|OH|(?!T[12]\s{0,3}\()[A-Z][a-z]?)-?\d{1,2}[a-z'′″]{0,2}\s{0,3}\(\s{0,3}(-?\d{1,2}\.\d{1,3}(?:\s?[-‒–—−]\s?-?\d{1,2}\.\d{1,3})?)\s{0,3}(?:ppm\s{0,3})?,\s{0,3}((?:[^()]|\([^()]{0,40}\)){1,120})\)/g, (w: string, pre: string, v: string, more: string, at: number, all: string) => (outside(all, at) ? `${pre}${v} (${more})` : w));
   }
   // (and a carbon's with a multiplicity, "C-2 (128.4, d, J = 8.0 Hz)")
   else {

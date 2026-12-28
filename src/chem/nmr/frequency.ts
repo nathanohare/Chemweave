@@ -202,7 +202,7 @@ const ownShifts = (text: string): number[] => [...text.replace(/\((?:[^()]|\([^(
 function literatureListEnd(text: string, at: number, measured: number[] = []): number {
   let depth = 0, k = 0;
   const goesOn = (end: number): boolean => {
-    const m = ++k < measured.length ? /^;\s{0,3}([-−]?\d{1,3})(?:[.,](\d{1,3}))?(?![\d.])/.exec(text.slice(end, end + 13)) : null;
+    const m = ++k < measured.length ? /^;\s{0,3}([-−]?\d{1,3})(?:[.,](\d{1,3}))?(?!\d|\.\d)/.exec(text.slice(end, end + 13)) : null;
     return !!m && Math.abs(Number(`${m[1].replace('−', '-')}.${m[2] ?? 0}`) - measured[k]) <= (measured.some((x) => x > 15) ? 1 : 0.1);
   };
   for (let end = at; end < text.length; end++) {

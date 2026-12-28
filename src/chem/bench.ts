@@ -354,6 +354,8 @@ export function readPressure(texts: string[]): number | null {
   return readPressureAt(texts)?.kPa ?? null;
 }
 
+/** A text that starts with a pressure below zero, "-5 kPa"; not with a temperature, "-10 °C: 2 kPa". */
+const NEGATIVE_FIRST = /^\s{0,9}[−-]\s?\d[\d.,]{0,20}(?:\s?(?:to|[-–−])\s?[\d.,]{1,20})?(?:\s?[xX×]\s?10\s?\^?\s?[-+−]?\d{1,3}|e[-+−]?\d{1,3})?\s{0,3}\[?\s?(?:mm|torr|[hkM]?Pa|atm|m?bar|psi)/i;
 /**
  * A vapor pressure in kPa, the temperature it was measured at (°C, null when the text doesn't say)
  * and the < > ~ written before it: "20.8 mm Hg at 25 °C", "0.03 atm (20 °C)", "<0.01 mm Hg". A
@@ -367,7 +369,7 @@ export function readPressureAt(texts: string[], smiles = ''): { kPa: number; at:
     const r = readVaporPressure(raw, true);
     if (!r || waterVapor(kPaOf(r.v, r.unit) / 0.133322, smiles)) continue;
     // (a number written negative is kept so, "-5 kPa": it is no pressure, and is not to look like one)
-    const got = { kPa: kPaOf(/^\s*[−-]/.test(raw) ? -r.low : r.low, r.unit), at: r.atC, q: r.q };
+    const got = { kPa: kPaOf(NEGATIVE_FIRST.test(raw) ? -r.low : r.low, r.unit), at: r.atC, q: r.q };
     if (r.q !== '<' && r.q !== '>') return got;
     limit ??= got;
   }

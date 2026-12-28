@@ -316,7 +316,7 @@ export function pastConditions(text: string): string {
 /** The word gas or vapor as the state a density is of, not the start of another word ("gas-free", "vapor-tight"). */
 const STATE = /^(?:(?:as|in|for|of|the|an?|cold|dry|relative|saturated) ){0,3}(?:gas(?:eous|es)?|vapou?rs?)(?:[ -]phase| state)?( density| specific gravity)?(?![-\w])/i;
 /** What a gas's density is compared with, at the start of a text. */
-const AGAINST_AIR = /^(?:(?:vs\.?|versus|against|(?:relative|rel\.?|compared|referred|with respect) (?:to|with)) ?(?:(?:dry|atmospheric) )?air\b(?!-free)|(?:taking )?air ?(?:[=:]|equals|as|is)? ?1(?:\.0{1,6})?(?!\d|\.\d)|air ?[)\]]|(?:times )?that of air\b(?!-free)|times (?:(?:lighter|heavier|denser) than|as (?:heavy|dense|light) as) (?:dry )?air\b(?!-free)|(?:H2|hydrogen) ?= ?1(?:\.0{1,6})?(?!\d|\.\d))/i;
+const AGAINST_AIR = /^(?:(?:vs\.?|versus|against|(?:relative|rel\.?|compared|referred|with respect) (?:to|with)) ?(?:(?:dry|atmospheric) )?(?:air|nitrogen|hydrogen|oxygen|helium|argon|methane|carbon dioxide|[NHO][2₂]|CO[2₂])\b(?!-free)|(?:taking )?air ?(?:[=:]|equals|as|is)? ?1(?:\.0{1,6})?(?!\d|\.\d)|air ?[)\]]|(?:times )?that of air\b(?!-free)|times (?:(?:lighter|heavier|denser) than|as (?:heavy|dense|light) as) (?:dry )?air\b(?!-free)|(?:H2|hydrogen) ?= ?1(?:\.0{1,6})?(?!\d|\.\d))/i;
 /** Whether the text after "vapor density" gives something of its own, a number or words ("(air = 1): 3.2", ": approx. 1.6", ": no data"): not only what it was measured at or against. */
 function saysItsOwn(rest: string): boolean {
   // (up to the next part, or the bracket that closes round it; "vapor density, air = 1: 1.6" goes on)
@@ -481,12 +481,17 @@ export function anotherSubstance(after: string, name = ''): boolean {
 }
 
 /** The same for a density, which may only name a solution's strength: "1.07 (10% aq.)", "1.07 (1 M)". After a melting point such a remark is what it was recrystallized from, "120 °C (from 50% aq. EtOH)". */
-export const anotherDensity = (after: string, name = ''): boolean => anotherSubstance(after, name) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution);
+export function anotherDensity(text: string, name = ''): boolean {
+  const pure = OWN_PURE.exec(text), after = pure ? pure[0] : text;
+  return anotherSubstance(after, name) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution);
+}
+/** A value said to be the pure compound's, up to the next value with a unit, whose remarks are its own: the " (pure)" of "0.98 g/mL (pure), 1.07 g/mL (1 M)". */
+const OWN_PURE = /^[^;,%/]{0,40}\b(?:pure|neat|undiluted|anhydrous)\b[^;,%/]{0,40}(?:, ?[^;,()%]{1,20}\))?(?=, ?(?:[<>~≈] ?)?\d{1,4}(?:\.\d{1,6})? ?k?g ?\/)/i;
 
 /** What makes a percentage in the brackets of a density's label a solution's: "(10% solution, 20 °C)", "(30% aq.)", "(10% w/v)", "(50% in ethanol)"; "(100% solution)" and "(99% purity)" are the compound itself. */
 const SOLUTION_WORDS = /\b(?:solutions?|solns?|aq|aqueous|w\/v|wt\/vol|v\/v|in water)\b|% ?(?:w\/w |by (?:weight|volume) )?in [a-z]/i;
 /** The same said without a percentage: "(1 M solution)", "(1M aq. NaOH)", "(1.5 M)", "(1 mol/L)", "(saturated solution)", "(saturated aqueous)"; not "(Et3N)" or the company, "(3M, 1995)". */
-const OF_STRENGTH = /(?:^|[^A-Za-z\d.])\d{1,3}(?:\.\d{1,3})? ?[MN](?![\w/]|, ?(?:19|20)\d\d)/;
+const OF_STRENGTH = /(?:^|[^A-Za-z\d.])\d{1,3}(?:\.\d{1,6})? ?[MN](?![\w/]|, ?(?:19|20)\d\d)/;
 const STRENGTH_WORDS = /\d ?(?:mol ?\/ ?l|molar|normal(?! (?:atm|press|cond|temp))|molal)(?![\w/])|\bsaturated\b[^()[\]]{0,30}\b(?:solutions?|solns?|aq|aqueous)\b/i;
 /** Only that it is one: "(aq.)", "[solution]", "(aqueous solution)". */
 const ONLY_SOLUTION = /^[([] ?(?:aq(?:ueous)?\.?|(?:aq(?:ueous|\.)? )?(?:solution|soln\.?)) ?[)\]]$/i;
@@ -502,7 +507,8 @@ export function solutionDensity(before: string): boolean {
     if (!ofSolution(m[0])) continue;
     // (only the value's own label: another number after the bracket is another value, "(10% solution) 1.07, pure 0.98")
     const rest = label.slice(m.index + m[0].length);
-    if (!rest.includes(';') && !hasNumber(rest.replace(/\b\d{1,2}(?:\.\d)? ?\/ ?\d{1,2}(?:\.\d)?(?![\d.])/g, ''))) return true;
+    // (nor the temperature with no unit of "(10% solution) at 25: 1.08")
+    if (!rest.includes(';') && !hasNumber(rest.replace(/(?:\bat|@) ?\d{1,3}(?:\.\d{1,2})?(?= ?[:=,)] ?$)/, '').replace(/\b\d{1,2}(?:\.\d)? ?\/ ?\d{1,2}(?:\.\d)?(?![\d.])/g, ''))) return true;
   }
   return false;
 }
