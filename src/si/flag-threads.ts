@@ -132,16 +132,6 @@ export function setOlderApart(f: FlagFile, open: (compound: string, field: strin
     if (!reopened) { reopened = new Map(); for (const a of Object.keys(f.notes)) { const on = parseAnchor(a); if (on?.kind === 'note') { const k = compoundAnchor(on.id, on.field), l = reopened.get(k); if (l) l.push(a); else reopened.set(k, [a]); } } }
     return reopened.get(main) ?? [];
   };
-  for (const [a, t] of Object.entries(f.threads)) {
-    // (one set apart here, opened again by one person while another changed what it says: both wrote a thread the other
-    // had not seen, so nothing asks. The open one is still as it was when set apart, as its ID says; what the resolved
-    // one says is kept as an answer to it, so that neither is lost)
-    const old = t.resolved, on = old ? parseAnchor(a) : null, now = on?.kind === 'note' ? f.notes[a] : undefined;
-    if (!old || on?.kind !== 'note' || !now || !isOne(old.flag, now) || old.flag.comment === now.comment || on.note !== apartId(now)) continue;
-    any = true;
-    if (old.flag.comment.trim() && !t.replies.some((x) => x.text === old.flag.comment && x.by === old.flag.by && x.at === old.flag.at)) t.replies.push({ text: old.flag.comment, by: old.flag.by, at: old.flag.at });
-    delete t.resolved;
-  }
   for (const [main, t] of Object.entries(f.threads)) {
     const old = t.resolved, at = old ? parseAnchor(main) : null, now = at?.kind === 'compound' ? open(at.id, at.field) : null;
     if (!old || at?.kind !== 'compound' || !now || isOne(old.flag, now)) continue;

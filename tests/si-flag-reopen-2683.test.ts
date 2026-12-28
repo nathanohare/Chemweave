@@ -1,32 +1,8 @@
-// Shared SI projects: what one person wrote on a resolved comment stays with that comment when another opens it, or
-// another comment of the field, at the same time.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+// Shared SI projects: an answer to a resolved comment stays with that comment.
+import { describe, expect, it } from 'vitest';
 import { parseFlagFile, setOlderApart } from '../src/si/flag-threads';
 import { C } from './si-merge-helpers';
-import { settle } from './si-share-cloud';
 import { two } from './si-share-program';
-
-const later = (): void => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.now() + 2000); };
-afterEach(() => { vi.useRealTimers(); });
-
-describe('a resolved comment opened by one person while another changes it', () => {
-  it('keeps the change', async () => {
-    const t = await two(), { a, b } = t;
-    const sync = async (): Promise<void> => { for (let i = 0; i < 3; i++) for (const p of [a, b]) { await p.live.save(); settle(t.cloud); } };
-    await a.project.setFlag(a.project.compound(C), 'yield', true, 'first'); later();
-    await b.project.setFlag(b.project.compound(C), 'yield', true, 'second');
-    await b.project.resolveFlag(`c:${C}/yield`, true);
-    await sync(); later();
-    const of = (p: typeof a) => p.project.allFlags().find((f) => f.flag.comment.startsWith('second'))!;
-    await a.project.resolveFlag(of(a).anchor, false); later();
-    await b.project.editFlagNote(of(b).anchor, null, 'second, changed');
-    await sync();
-    for (const p of [a, b]) expect(p.project.allFlags().flatMap((f) => [f.flag.comment, ...f.thread.replies.map((r) => r.text)]).sort()).toEqual(['first', 'second', 'second, changed']);
-    // (who changed it is not recorded: the kept text is signed as the comment is, not as whoever resolved it)
-    const got = of(a), kept = got.thread.replies.find((r) => r.text === 'second, changed')!;
-    expect([kept.by, kept.at]).toEqual([got.flag.by, got.flag.at]);
-  });
-});
 
 describe('an answer to a resolved comment', () => {
   const open = { comment: 'new', by: 'B', at: '2026-01-02T00:00:00' };
