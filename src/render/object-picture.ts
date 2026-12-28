@@ -172,7 +172,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       if (cw <= 0 || ch <= 0) continue;
       const st = s.shownStyleAt(r, c), edges = shownBorders(s, r, c);
       if (st?.fill) fills.push(`<rect x="${left}" y="${top}" width="${cw}" height="${ch}" fill="${esc(st.fill)}"/>`);
-      for (const [side, d] of [['top', `M${left} ${top + 0.5}h${cw}`], ['bottom', `M${left} ${bottom + 0.5}h${cw}`], ['left', `M${left + 0.5} ${top}v${ch}`], ['right', `M${right + 0.5} ${top}v${ch}`]] as const) {
+      for (const [side, d] of [['top', `M${left} ${top + 0.5}h${cw}`], ['bottom', `M${left} ${bottom < H ? bottom + 0.5 : H - 0.5}h${cw}`], ['left', `M${left + 0.5} ${top}v${ch}`], ['right', `M${right < W ? right + 0.5 : W - 0.5} ${top}v${ch}`]] as const) {
         const b = edges?.[side];
         if (b) borders.push(`<path d="${d}" stroke="${esc(b.color ?? '#000')}" stroke-width="${b.style === 'thick' ? 3 : b.style === 'medium' ? 2 : 1}"/>`);
       }

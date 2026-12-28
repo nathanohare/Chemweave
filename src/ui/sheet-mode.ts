@@ -3443,8 +3443,8 @@ export class SheetMode {
     // (two workbooks keep their own lists of changes, so this is one step in each: Undo in a workbook takes back its part)
     if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => {
       sh.clear(cutClip.range, 'all');
-      // (its merged cells and rules went along too)
-      if (b.extras) pasteExtras(sh, { ...blockExtras(sh, cutClip.range), merges: [], conditional: [], validation: [] }, { rows: cutClip.range.r2 - cutClip.range.r1 + 1, cols: cutClip.range.c2 - cutClip.range.c1 + 1 }, { row: cutClip.range.r1, col: cutClip.range.c1 }, { merges: true, conditional: true, validation: true });
+      // (its merged cells and rules went along too, unless there were too many pieces to paste: then they stay here)
+      if (b.extras && whole) pasteExtras(sh, { ...blockExtras(sh, cutClip.range), merges: [], conditional: [], validation: [] }, { rows: cutClip.range.r2 - cutClip.range.r1 + 1, cols: cutClip.range.c2 - cutClip.range.c1 + 1 }, { row: cutClip.range.r1, col: cutClip.range.c1 }, { merges: true, conditional: true, validation: true });
     })) {
       say.unshift('Pasted here, and cleared from the other workbook. Undo in each workbook takes back its part.');
     }

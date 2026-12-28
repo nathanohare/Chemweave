@@ -951,10 +951,10 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
   return target;
 }
 
-/** Does a copied block hold something to see at a place: typing, a structure, or a value shown with no cell of its own (a spilled one, a property's)? */
+/** Does a copied block hold something to see at a place: typing, a structure, a picture, or a value shown with no cell of its own (a spilled one, a property's)? */
 export function blockHolds(b: CellBlock, i: number, j: number): boolean {
   const x = b.cells[i]?.[j];
-  return !!x?.input || !!x?.structure || (b.shown?.[i]?.[j] ?? '') !== '';
+  return !!x?.input || !!x?.structure || !!x?.rich || (b.shown?.[i]?.[j] ?? '') !== '';
 }
 
 /** The merged cells of a block that several cells pasted over it would leave something unseen under (`holds`: is there something at a row and column of the block). */

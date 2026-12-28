@@ -8,8 +8,10 @@ import type { Selection } from '../src/editor/editor';
 import { structuresLeft, withoutLeftOut } from '../src/io/extract-drawing';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
+import { headDonations } from '../src/chem/given-pairs';
 import { toMolfile } from '../src/chem/molfile';
 import { structureAltText } from '../src/io/ooxml';
+import { cellsPicture } from '../src/render/object-picture';
 import { pasteSpecial, type PasteSpecialOptions } from '../src/sheet/data-tools';
 import { fPdf, tPdf } from '../src/sheet/stats';
 import type { Range } from '../src/sheet/refs';
@@ -33,6 +35,10 @@ describe('a merged block whose first cell had lines before the merge', () => {
       s.setBorders(R(0, 0, 1, 1), 'outside', 'thick');
     });
     expect([shownBorders(s, 0, 0)?.right?.style, shownBorders(s, 0, 0)?.bottom?.style]).toEqual(['thick', 'thick']);
+    // (the picture has them inside its edges, where a line past them is cut off)
+    const pic = cellsPicture(wb)!, svg = decodeURIComponent(escape(atob(pic.src.split(',')[1]))), [w, h] = [...svg.matchAll(/(?:width|height)="([\d.]+)"/g)].map((m) => +m[1]), ends = [...svg.matchAll(/<path d="M([\d.]+) ([\d.]+)[hv]/g)].map((m) => [+m[1], +m[2]]);
+    expect(ends).toContainEqual([0, h - 0.5]);
+    expect(ends).toContainEqual([w - 0.5, 0]);
     // (with no line on its last cells, the first cell's is the block's, as in a file that has only that one)
     wb.edit('t', () => { s.setBorders(R(5, 0), 'outside', 'thin'); s.merge(R(5, 0, 6, 1)); });
     expect(shownBorders(s, 5, 0)?.right?.style).toBe('thin');
@@ -69,6 +75,9 @@ describe('F.DIST\'s density with more degrees of freedom than can be multiplied'
     expect(fPdf(3, 2, Number.MAX_VALUE)).toBeCloseTo(Math.exp(-3), 12);
     expect(fPdf(1e-3, 2, Number.MAX_VALUE)).toBeCloseTo(Math.exp(-1e-3), 12);
     expect(fPdf(3, Number.MAX_VALUE, 2)).toBeCloseTo(Math.exp(-1 / 3) / 9, 12);
+    // (one of them past where it is taken as without end, the other large too: about the normal density at its top, √(d1/4π); and an F next to 0)
+    expect(fPdf(1, 1e100 / 2 ** 160 + 2 ** 122, 2 ** 400) / Math.sqrt((1e100 / 2 ** 160 + 2 ** 122) / (4 * Math.PI))).toBeCloseTo(1, 10);
+    expect(fPdf(1e-250, 2, 1e200)).toBeCloseTo(1, 12);
     // (Student's t is the normal distribution then: 1.3.6.6.4)
     expect(tPdf(1, Number.MAX_VALUE)).toBeCloseTo(Math.exp(-0.5) / Math.sqrt(2 * Math.PI), 12);
   });
@@ -116,6 +125,34 @@ describe('ChemDraw files: a ligand on a metal with a charge typed in its text', 
   it('opens as it was on a metal with a label of its own, whichever comes first in the file', () => {
     for (const first of [true, false]) expect(ligand(readCdxml(writeCdxml(drawn('H2NCH2CH2NH3+', 0, 7, 'PtCl3', first))).doc), `${first}`).toEqual(['H2NCH2CH2NH3+', 0]);
   });
+  it('opens as it was beside a metal label with a charge of its own', () => {
+    for (const first of [true, false]) for (const metal of ['PtCl3-', 'ZnCl3-']) expect(ligand(readCdxml(writeCdxml(drawn('H2NCH2CH2NH3+', 0, 7, metal, first))).doc), `${metal} ${first}`).toEqual(['H2NCH2CH2NH3+', 0]);
+  });
+  it('opens as it was where the line is said to meet the N at the metal by its place in the text', () => {
+    const doc = drawn('H2NCH2CH2NH3+', 0, 7, 78), a = [...doc.atoms.values()].find((x) => x.label === 'H2NCH2CH2NH3+')!, b = [...doc.bonds.values()][0];
+    doc.edit('at', () => { doc.updateBond(b.id, b.a1 === a.id ? { beginAttach: 2 } : { endAttach: 2 }); });
+    expect(ligand(readCdxml(writeCdxml(doc)).doc)).toEqual(['H2NCH2CH2NH3+', 0]);
+  });
+  it('is read in a moment on a label with very many lines', () => {
+    const doc = new Doc();
+    doc.edit('new', () => {
+      const l = doc.addAtom(0, 0, 7, { label: 'H2NCH2CH2NH3+' }).id;
+      for (let i = 0; i < 3000; i++) doc.addBond(l, doc.addAtom(20 * Math.cos(i), 20 * Math.sin(i), 78).id, 1);
+    });
+    const a = [...doc.atoms.values()][0], t = performance.now();
+    expect(headDonations(doc, a).size).toBe(0);
+    expect(performance.now() - t).toBeLessThan(1000); // budget: a few ms; every line with every other took seconds
+  });
+  it('opens as it was with only a contact at its charged end', () => {
+    for (const display of ['hydrogen', 'ionic'] as const) {
+      const doc = new Doc();
+      doc.edit('new', () => {
+        const l = doc.addAtom(0, 0, 7, { label: 'H2NCH2CH2NH3+' }).id;
+        doc.addBond(l, doc.addAtom(60, 0, 8).id, 1, display, { beginAttach: 11 });
+      });
+      expect(ligand(readCdxml(writeCdxml(doc)).doc), display).toEqual(['H2NCH2CH2NH3+', 0]);
+    }
+  });
   it('stays on the atom at the metal where the file has it there', () => {
     // (the inner atom that joins the rest given the charge of the last one)
     const xml = writeCdxml(drawn('H2NCH2CH2NH3+', 0, 7, 78)), d = new DOMParser().parseFromString(xml, 'text/xml');
@@ -149,5 +186,23 @@ describe('a cut pasted into another workbook where something else is to be said 
     const before = flashes.length;
     await mode.paste(null);
     expect(flashes.slice(before).at(-1)).toMatch(/^Pasted here, and cleared from the other workbook\..*Some merged cells now cover other values/);
+  });
+  it('keeps the merged cells there when they are too many to paste', async () => {
+    const clip: { own?: string; text?: string } = {};
+    const { mode, wb } = rig(['Sheet1'], {
+      writeCells: async (own: string, text: string) => { clip.own = own; clip.text = text; },
+      readCells: async () => ({ own: clip.own, text: clip.text }),
+    });
+    const n = 5001, a = wb.sheets[0], from = new Workbook(['Other']), merges = Array.from({ length: n }, (_, r) => R(r, 0, r, 1));
+    for (const s of [a, from.sheets[0]]) s.wb.edit('t', () => { s.setInput(0, 0, '1'); s.setMerges(merges); });
+    mode.view.select(R(0, 0, n - 1, 1), { r: 0, c: 0 });
+    await mode.copy(true);
+    (mode as unknown as { clip: { sheet: unknown } }).clip.sheet = from.sheets[0];
+    mode.view.select(R(0, 3), { r: 0, c: 3 });
+    await mode.paste(null);
+    expect(a.shownText(0, 3)).toBe('1');
+    expect(a.merges.length).toBe(n);
+    expect(from.sheets[0].shownText(0, 0)).toBe('');
+    expect(from.sheets[0].merges.length).toBe(n);
   });
 });

@@ -8,7 +8,7 @@ import { carboxylateBeside, oneCharge } from '../label-charge';
 import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelAtomAt, labelDonates, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
@@ -164,16 +164,23 @@ export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (
     .filter((b) => !engineGives || wanted.get(b) !== 0);
 }
 
+/** The most lines to one label looked at for the pairs it gives. */
+const MOST_LINES = 64;
+
 /**
  * Lines from a label's first atom to a metal that take none of the donor's valence: a drawn dative
  * bond, or a line along which the label gives its lone pair (labelGivesPair, as in a file, and bridgingPairs).
  */
 export function headDonations(doc: Doc, a: Atom): Set<number> {
   const out = new Set<number>(), plain: Bond[] = [];
-  if (!a.label) return out;
+  // (a label a file gives very many bonds is no ligand, and each of its lines looks at all of them)
+  if (!a.label || (doc.adj.get(a.id)?.length ?? 0) > MOST_LINES) return out;
+  const ext = doc.valenceSum(a.id);
   for (const id of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(id)!;
-    const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+    const i = b.a1 === a.id ? b.beginAttach : b.endAttach;
+    // (a character past the first can be the first atom's too: the N of H2NCH2CH2NH3+)
+    const at = i && otherIsMetal(doc, b, a.id) ? labelAtomAt(a.label, ext, i, b.display === 'dative' ? 0 : b.order, true) : i;
     if (!at && otherIsMetal(doc, b, a.id) && (b.display === 'dative' || labelGivesPair(doc, a, b, { files: true }))) out.add(b.id);
     else if (!at && otherIsMetal(doc, b, a.id) && !outsideValence(b)) plain.push(b);
   }

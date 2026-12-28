@@ -96,7 +96,7 @@ export function betaInc(x: number, a: number, b: number, /** 1 − x, where it i
 }
 
 /** Degrees of freedom past which no answer changes: with more, the numbers on the way to one are too large to hold. */
-const most = (df: number): number => Math.min(df, 1e100);
+const most = (df: number): number => Math.min(df, 2 ** 332); // (about 10^100; a power of two, so a ratio to it loses no digit)
 
 /** Student's t: the chance of a value at or below t, with df degrees of freedom (df need not be whole). */
 export function tCdf(t: number, df: number): number {
@@ -164,6 +164,8 @@ export function fPdf(f: number, d1: number, d2: number): number {
   if (f === 0) return d1 < 2 ? Infinity : d1 === 2 ? 1 : 0;
   // (beside one far smaller; with both so large the density grows with them)
   if (Math.min(d1, d2) < 1e60) { d1 = most(d1); d2 = most(d2); }
+  // (chi-square's with d2 without end, where the ratio below is too small to hold)
+  if (d1 < 1000 && d2 >= 1e30) return chiPdf(d1 * f, d1) * d1;
   // (by their ratio: their sum can be too large to hold)
   const q = (d1 / d2) * f;
   return q === Infinity ? 0 : betaFront(q / (1 + q), 1 / (1 + q), d1 / 2, d2 / 2) / f;
