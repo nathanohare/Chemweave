@@ -2715,6 +2715,8 @@ class Reader {
    */
   private altNew(el: Element, c: Element, doc: Doc, shapes: Shape[], atoms: Atom[]): void {
     const alt = c.getAttribute('descr')?.trim() || undefined;
+    // (what is hidden is saved without one: its own stays as the tags brought it back)
+    if (!alt && /^(?:1|true)$/.test(c.getAttribute('hidden') ?? '')) return;
     const chemdraw = el.localName === 'graphicFrame' && !!this.tagsOf(this.curPath, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.oleCdx];
     if (el.localName === 'sp' || el.localName === 'cxnSp') {
       // (an equation has its box's, equation())
