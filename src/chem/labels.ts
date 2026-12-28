@@ -22,6 +22,7 @@ import { anyMarks, readMark, withMark } from './label-marks';
 import { dimerUnit } from '../text/charge-digits';
 import { notAfter } from '../regex-behind';
 import { pushAll } from '../io/min-max';
+import { netCharge } from '../label-charge';
 
 /** The signs that write a bond in a label, and its order. */
 const BOND_SIGNS: Record<string, number> = { '=': 2, '#': 3, '≡': 3 };
@@ -6179,7 +6180,7 @@ function acylOver(g: MiniGraph, charge: number): OverValent[] {
 function solventMolecule(label: string): boolean {
   if (/^(?:[HNO]2|CO2?|SO2|N?O\d?|N2O)$/.test(label) || !labelDonates(label)) return false;
   const r = buildLabel(label, 0), g = r.g;
-  if (!g || r.over.length || g.atoms.some((a) => a.dummy || isMetal(a.z)) || g.atoms.reduce((t, a) => t + a.charge, 0)) return false;
+  if (!g || r.over.length || g.atoms.some((a) => a.dummy || isMetal(a.z)) || netCharge(g)) return false;
   return g.atoms.every((a, i) => {
     if (a.hCount === undefined || a.aromatic || a.charge) return true;
     const used = valenceOfBonds(g.bonds.filter((b) => b.a === i || b.b === i).map((b) => b.order), a.z) + a.hCount;
@@ -6207,7 +6208,7 @@ function solvatedAlkali(label: string, ext: number, charge: number): MiniGraph |
   // (an ion with something else in brackets, K(NO3)2+ or Li(O2)+: not read)
   if (from === parts.length) return m[5] && !m[4] && parts.every((x) => x.startsWith('(')) ? null : undefined;
   const anion = parts.slice(0, from).join('') + m[4], plus = !!m[5] || charge === 1;
-  if ((from && m[4]) || ext || !!anion === plus || (charge && (m[5] || charge !== 1)) || parts.slice(from).some((x) => Number(/\d*$/.exec(x)![0] || 1) > (x.includes('crown') ? 3 : 12))) return null;
+  if ((from && m[4]) || ext || !!anion === plus || (charge && (m[5] || charge !== 1)) || parts.slice(from).some((x) => Number(x.slice(x.lastIndexOf(')') + 1) || 1) > (x.includes('crown') ? 3 : 12))) return null;
   // (a nitrate as its ion: as a formula its nitrogen has a bond too many)
   const nitrate = anion === 'NO3' && parseSmiles(`[${m[1]}+].[O-][N+](=O)[O-]`);
   const salt = nitrate ? { g: nitrate, over: [], doubt: undefined } : anion ? buildLabel(m[1] + anion, 0) : null, on = buildLabel(metalFormula(`Mg${parts.slice(from).join('')}`), 0).g;
