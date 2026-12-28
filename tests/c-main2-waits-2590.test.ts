@@ -11,6 +11,7 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { AccessibilityPane } from '../src/ui/accessibility-pane';
+import { DROP_SLIDE_LEFT } from '../src/ui/window-drop';
 
 HTMLCanvasElement.prototype.getContext = (() => null) as never;
 
@@ -27,7 +28,10 @@ describe('a structure the Assistant proposes in place of one being edited', () =
   it('is not written over an edit made while the engine read the proposal', () => {
     const key = run<() => string>('replaceTargetNow', body('function replaceTargetNow('), {
       replaceTargetKey: (sel: Iterable<number>) => [...sel].join(','),
-      editor: { sel: { atoms: [1] } },
+      // (the ions typed beside the structures go with them when one is replaced, so they are part of it too)
+      assistantIonsEach: () => [[{ id: 7, runs: [{ text: 'Cl−' }] }]],
+      plainText: (runs: { text: string }[]) => runs.map((r) => r.text).join(''),
+      editor: { sel: { atoms: [1] }, measure: () => null },
       chosenLeft: () => [[1, 2]],
       doc: (() => {
         const d = new Doc();
@@ -39,6 +43,7 @@ describe('a structure the Assistant proposes in place of one being edited', () =
     expect(was).toContain('a1:6');
     // (the element, the charge, the bond order and how the bond is drawn are all part of it)
     expect(was).toMatch(/b1-2:1:/);
+    expect(was).toContain('c7:Cl−');
     // (and the command compares it before and after the wait)
     const did = body('async function applyAssistantAction(');
     expect(did).toContain('const picked = replaceTargetNow();');
@@ -63,14 +68,25 @@ describe('a command that reads the clipboard first', () => {
     const sheet = main.slice(main.indexOf("  'paste-smiles': async () => {"));
     const one = sheet.slice(0, sheet.indexOf('\n  },\n'));
     expect(one).toContain('const spot = sheetMode.pasteSpot();');
-    expect(one).toContain("if (!sheetMode.atPasteSpot(spot)) { flash('The structure was not pasted: another cell is chosen now. Choose the cell and try again.', 6000); return; }");
+    expect(one).toContain("if (!sheetMode.atPasteSpot(spot)) { flash('The structure was not pasted: another cell or sheet is showing now. Choose the cell and try again.', 6000); return; }");
     expect(one.indexOf('const spot = sheetMode.pasteSpot();')).toBeLessThan(one.indexOf('await readClipboardText()'));
+    // (and the same spot is asked about again after the engine has read the text, in structureFromText)
+    expect(one).toContain('await sheetMode.structureFromText(text, spot);');
+    // (the document pastes where the cursor was, not where it has been moved to)
+    const docOne = main.slice(main.indexOf("  'paste-smiles': async () => {\n    const file = docMode?.file;"));
+    const docCmd = docOne.slice(0, docOne.indexOf('\n  },\n'));
+    expect(docCmd).toContain("const spot = docMode?.pasteSpot() ?? '';");
+    expect(docCmd.indexOf("const spot = docMode?.pasteSpot() ?? '';")).toBeLessThan(docCmd.indexOf('await readClipboardText()'));
+    expect(docCmd.indexOf('await textToStructure(text, docStyle())')).toBeLessThan(docCmd.indexOf('if (!docMode.atPasteSpot(spot))'));
+    expect(docCmd.indexOf('if (!docMode.atPasteSpot(spot))')).toBeLessThan(docCmd.indexOf('docMode.insertObject('));
   });
 
   it('drops a picture on the slide it was dropped on', () => {
     const drop = body('async function dropFiles(');
     expect(drop).toContain('let onCanvas = doc.contentsKey;');
-    expect(drop).toContain("if (doc.contentsKey !== onCanvas) { failed.push({ name: f.name, why: DROP_TAB_LEFT }); continue; }");
+    // (its own reason: no tab changed, the person turned to another slide)
+    expect(drop).toContain("if (doc.contentsKey !== onCanvas) { failed.push({ name: f.name, why: DROP_SLIDE_LEFT }); continue; }");
+    expect(DROP_SLIDE_LEFT).toContain('another slide came up');
     // (and a file of the drop that opens a tab makes that the drawing the rest are dropped on)
     expect(drop.split('onCanvas = doc.contentsKey;').length).toBe(4);
   });
@@ -101,9 +117,10 @@ describe('a 3-D model and the structure it was built from', () => {
     const before = key([1, 2]);
     // (the same atoms, with a numbered repeat bracket over them: another compound, so another key)
     expect(key([1, 2])).not.toBe(before);
-    // (and Place on Page asks again whether the structure has a numbered repeat group now)
+    // (and Place on Page says the structure changed, before it refuses a model of every unit)
     const model = body('async function show3dModel(');
-    expect(model).toContain('if (oneUnit || hasNumbered(doc, doc.fragmentOf(root)))');
+    expect(model).toContain('compoundKey(doc.fragmentOf(root)) !== key');
+    expect(model.indexOf('compoundKey(doc.fragmentOf(root)) !== key')).toBeLessThan(model.indexOf('if (oneUnit) {'));
   });
 });
 
@@ -135,5 +152,14 @@ describe('the Accessibility pane left open while another file comes up', () => {
     // (and once it has been checked again, its own items work)
     buttons()[0].click();
     expect(went).toBe(2);
+  });
+
+  it('is keyed by the file, so its own Go to it and an edit don’t make the list stale', () => {
+    const where = body('  where: () =>', '\n  say:');
+    // (a presentation: the deck, not the slide the pane's own Go to it turns to)
+    expect(where).toContain('deckNow() ? whoId(deckNow()!)');
+    expect(where.indexOf('deckNow()')).toBeLessThan(where.indexOf('whoId(doc.contentsKey)'));
+    // (a document: the file, not its text, which every edit replaces)
+    expect(where).toContain('whoId(ws.active.document ?? ws.active)');
   });
 });

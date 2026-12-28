@@ -4988,6 +4988,25 @@ export class DocumentMode {
 
   // ---------------------------------------------------------------- figures
 
+  /**
+   * Where an object inserted now would go: the text box, note or table cell being typed into, and
+   * the place in its text. A command that reads the clipboard or waits for the chemistry engine
+   * takes it before the wait and asks again after, so the structure is not left where the cursor
+   * has since moved to.
+   */
+  pasteSpot(): string {
+    const f = this.file;
+    if (!f) return '';
+    const b = f.box;
+    const where = b ? `${b.id}${b.hf ? `h${b.hf.kind}${b.hf.page}` : ''}${b.cell ? `c${b.cell.r},${b.cell.c}` : ''}` : '';
+    return `${where}|${(b?.ed ?? f.ed).anchor},${(b?.ed ?? f.ed).focus}`;
+  }
+
+  /** Whether an object inserted now would still go where `spot` says (pasteSpot). */
+  atPasteSpot(spot: string): boolean {
+    return !!this.file && this.pasteSpot() === spot;
+  }
+
   /** Put an object into the text at the caret (in place of the selection), and pick it (kind null: part of the step of Undo before). Its id, which a protected document that turned it away does not have. */
   insertObject(o: DocObject, kind: string | null = 'Insert', look: Partial<rt.RunStyle> = {}): number {
     const f = this.file!;

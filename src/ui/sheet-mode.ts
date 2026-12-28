@@ -123,10 +123,10 @@ const FILTER_LIST_MAX = 1000;
 /** The header of each Hammett column (σm and σp show their m and p as italic subscripts). */
 const HAMMETT_HEADS: Record<HammettColumn, string> = { group: 'Group', sigma: 'σ', F: 'F', R: 'R', sm: 'σm', sp: 'σp' };
 
-/** What a paste found on the clipboard, as far as a sheet cares. */
 /** Where a structure pasted into the spreadsheet would go: the workbook, the sheet and the cell. */
 export interface PasteSpot { book: Workbook | null; sheet: string; r: number; c: number }
 
+/** What a paste found on the clipboard, as far as a sheet cares. */
 export interface ClipboardCells {
   /** Cells copied in this app (as JSON). */
   own?: string;
@@ -2493,11 +2493,10 @@ export class SheetMode {
     if (notes.length) this.host.flash('Note: ' + notes.join(' '), 9000);
   }
 
-  /** Edit > Paste Special > Paste SMILES: a SMILES string, molfile or name drawn as a structure in the active cell. */
   /**
-   * Where a structure pasted now would go: the workbook, the sheet and the cell, as one string. A
-   * command that reads the clipboard first takes it before the read and again after, so a cell or
-   * a sheet chosen meanwhile is not written into.
+   * Where a structure pasted now would go: the workbook, the sheet and the cell. A command that
+   * reads the clipboard first takes it before the read and asks again after, so a cell or a sheet
+   * chosen meanwhile is not written into.
    */
   pasteSpot(): PasteSpot {
     const v = this.view, s = v.sheet, wb = this.book;
@@ -2512,7 +2511,8 @@ export class SheetMode {
     return !!now.book && now.book === spot.book && now.sheet === spot.sheet && now.r === spot.r && now.c === spot.c;
   }
 
-  async structureFromText(text: string): Promise<void> {
+  /** Edit > Paste Special > Paste SMILES: a SMILES string, molfile or name drawn as a structure in the active cell. */
+  async structureFromText(text: string, spot?: PasteSpot): Promise<void> {
     const v = this.view;
     const s = v.sheet;
     const wb = this.book;
@@ -2522,6 +2522,8 @@ export class SheetMode {
     if (this.refusesStructure(s, r, c)) return;
     const res = await this.host.toStructure(text, wb.drawingStyle);
     if ('error' in res) { this.host.flash(res.error, 9000); return; }
+    // (another cell or sheet chosen while the engine read the text: the same refusal as for one chosen while the clipboard was read)
+    if (spot && !this.atPasteSpot(spot)) { this.host.flash('The structure was not pasted: another cell or sheet is showing now. Choose the cell and try again.', 6000); return; }
     // (the sheet may have changed during the look-up: the structure goes where it was asked for, if it still can)
     if (this.refusesStructure(s, r, c)) return;
     if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
