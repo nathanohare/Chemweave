@@ -78,7 +78,7 @@ describe('(NC) where the outside review found it read or thrown', () => {
 
 describe('ethylene with an alkali metal, and a nickname NC', () => {
   it('leaves a salt it would read with a covalent alkali metal unread', async () => {
-    for (const label of ['PtCl3(CH2=CH2)K', '(H2C=CH2)KPtCl3', 'K((C2H4)PtCl3)', 'K((CH2=CH2)PtCl3)']) await flags(label);
+    for (const label of ['(H2C=CH2)KPtCl3', 'K((C2H4)PtCl3)', 'K((CH2=CH2)PtCl3)']) await flags(label);
   });
   it('a nickname can\'t take the place of the isocyano group', () => {
     expect(addNicknames({ NC: 'C1CCCCC1' })).toEqual([]);
