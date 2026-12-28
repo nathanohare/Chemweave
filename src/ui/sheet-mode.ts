@@ -110,7 +110,7 @@ import { NOTHING_TO_COPY } from '../editor/can-run';
 import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
-import { COPY_MARK, rememberCopiedCells, type CopiedCells } from '../io/table-clip';
+import { COPY_MARK, copiedCellsWereText, rememberCopiedCells, type CopiedCells } from '../io/table-clip';
 import { trimEndNewlines } from '../text/space-runs';
 
 
@@ -139,6 +139,8 @@ export interface ClipboardCells {
   foreign?: boolean;
   /** The mark of the copy made here that the clipboard's HTML carries (see COPY_MARK), when it was read for it. */
   copyId?: string;
+  /** The clipboard has no HTML at all beside its text: a copy made here puts its table there too, unless the browser refused it (writeCells). */
+  noHtml?: boolean;
   picture?: boolean;
 }
 
@@ -252,7 +254,7 @@ export class SheetMode {
   private dashShown: Sheet | null = null;
   /** The last cells copied here: pasting the same text back uses these (formulas, structures and formats kept). */
   /** `edits`: the workbook's count of changes when it was copied (a change since ends a cut). */
-  private clip: { text: string; own: string; id: string; block: CellBlock; sheet: Sheet; range: Range; cut: boolean; cells: Map<number, Cell>; edits: number; sort: SortMade | null } | null = null;
+  private clip: { text: string; own: string; id: string; block: CellBlock; sheet: Sheet; range: Range; cut: boolean; cells: Map<number, Cell>; edits: number; sort: SortMade | null; /** The browser could put only the text on the clipboard: there is no table of ours there to know it by. */ textOnly?: boolean } | null = null;
   /** Why commands cannot run here, the costly answers kept until the sheet or selection changes. */
   readonly canRun = new SheetCanRun();
 
@@ -2943,6 +2945,8 @@ export class SheetMode {
       const n = rowList.length * colList.length;
       // only the text went on the clipboard, which can't be told from the same text copied elsewhere: a paste
       // would never move the cells, so this is a copy
+      // (a copy the browser could put there as text alone is known by its text, since no table of ours is there to carry the mark)
+      if (took === 'text') { if (this.clip?.id === id) this.clip = { ...this.clip, textOnly: true }; copiedCellsWereText(id); }
       if (cut && took === 'text') {
         if (this.clip?.id === id) this.clip = { ...this.clip, cut: false, ...(whole ? {} : { block: keepExtras(pickBlock(s.copy(R), R, rowList, colList), s, R, sel) }) };
         this.host.flash('The browser put only text on the clipboard, so the cells were copied, not cut: paste them, then delete the originals.', 8000);
@@ -3215,7 +3219,10 @@ export class SheetMode {
     // its text is the same; text another program put there is never taken for a cut or copy made here
     // (the mark of a copy made here can survive in a table changed in another program and copied back: its text must be the same too)
     const sameText = got.text !== undefined && normalizeEol(got.text) === normalizeEol(this.clip?.text ?? '');
-    const ours = this.clip && !got.foreign && (got.own !== undefined ? got.own === this.clip.own : got.copyId !== undefined ? got.copyId === this.clip.id && sameText : sameText);
+    // (a copy this browser could put on the clipboard as text alone: the text is all there is to know
+    // it by, so text that reads the same is taken as it, as it was before there was a table to look for)
+    const textIsOurs = !!this.clip?.textOnly && !!got.noHtml && sameText;
+    const ours = this.clip && (!got.foreign || textIsOurs) && (got.own !== undefined ? got.own === this.clip.own : got.copyId !== undefined ? got.copyId === this.clip.id && sameText : sameText);
     if (this.clip && ours) {
       block = this.clip.block;
       fromClip = true;

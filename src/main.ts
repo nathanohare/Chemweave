@@ -453,7 +453,7 @@ import { isCsvSeparator, isEnterMove, sheetPrefs } from './sheet/sheet-prefs';
 import { fitEnergyUnit } from './energy-unit';
 import { inchesText, lengthUnit, onLengthUnit, setLengthUnit } from './ui/length-unit';
 import { showTemplateWindow, closeTemplateWindow } from './ui/template-window';
-import { rowsLeftOutNote, copiedCellsHtml, copyMarkIn, type PastedRows } from './io/table-clip';
+import { rowsLeftOutNote, copiedCellsAsText, copiedCellsHtml, copyMarkIn, type PastedRows } from './io/table-clip';
 import { tableWithStructures } from './ui/pasted-cell-drawings';
 import { Keeper } from './keep/keeper';
 import { WebUpdates } from './ui/web-update';
@@ -12454,7 +12454,7 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
   const menu = e ? null : await readMenuClipboard();
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : menu!.text;
   // the mark a copy made here puts in its HTML table (a cut pending asks: the text alone can't tell it from the same text copied elsewhere)
-  let mark: Pick<ClipboardCells, 'copyId' | 'foreign'> = {};
+  let mark: Pick<ClipboardCells, 'copyId' | 'foreign' | 'noHtml'> = {};
   let html: string | null = null;
   if (text) {
     html = menu ? await menu.html() : e?.clipboardData?.getData('text/html') ?? '';
@@ -12463,7 +12463,7 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
     // (text with no HTML beside it at all is another program's, whatever it says: a copy of cells
     // made here always puts its table on the clipboard as HTML too, so a web page's "=A1+1", or
     // the very text a copy here shows, is pasted as the text it is and not as the copied cells)
-    if (markNeeded || html !== null) mark = copyMarkIn(html);
+    if (markNeeded || html !== null) mark = { ...copyMarkIn(html), ...(html === '' ? { noHtml: true } : {}) };
   }
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawingOf(d); }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
@@ -14822,6 +14822,9 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
     // the changes go into this read's own copy)
     const shared = await linkedSharedProject(path, files);
     if (shared) { siLinked.set(path, shared.p); void siSignature(shared.p); siLinkedCopies.set(path, { w: shared.w, stamp, changes: shared.changes }); return shared.p; }
+    // (what is beside the file now, even where there is nothing: someone sharing it later writes
+    // their changes beside it without the file itself changing at all, and the next look sees that)
+    const beside = await import('./ui/si-share').then((m) => m.changesBeside(path, siCall)).catch(() => undefined);
     const w = await files.unpack(path);
     try {
       // (its own copy: the references to renamed files are given the new names, as when it is opened)
@@ -14832,7 +14835,7 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
       await files.note(w, { file: path, title: p.title, opened: new Date().toISOString(), unsaved: false, stamp, root: w.root });
       siLinked.set(path, p);
       void siSignature(p);
-      siLinkedCopies.set(path, { w, stamp });
+      siLinkedCopies.set(path, { w, stamp, ...(beside === undefined ? {} : { changes: beside }) });
       return p;
     } catch (e) {
       await files.discard(w).catch(() => {});
@@ -14854,6 +14857,8 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
  * not shared, or its changes could not be read (it is then read as the file alone).
  */
 async function linkedSharedProject(path: string, files: SiFilesT): Promise<{ p: SiProjectT; w: SiWorkingT; changes: string } | null> {
+  // (sharing switched off: a tab opens the file alone, and so does this read)
+  if (!sharesSi()) return null;
   const [{ changesBeside, hasChangesBeside, openShared }, packed, { SiProject }, { DiskFolder }] = await Promise.all([import('./ui/si-share'), import('./si/packed'), import('./si/project'), import('./si/folder')]);
   if (!(await hasChangesBeside(path, siCall).catch(() => false))) return null;
   let w: SiWorkingT;
@@ -14867,7 +14872,10 @@ async function linkedSharedProject(path: string, files: SiFilesT): Promise<{ p: 
     const p = await SiProject.open(new DiskFolder(w.root, siCall), { readOnly: true });
     p.file = path;
     await files.note(w, { file: path, title: p.title, opened: new Date().toISOString(), unsaved: false, stamp: await stampOf({ kind: 'path', path }), root: w.root });
-    return { p, w, changes };
+    // (a change whose files have not arrived yet, or bytes nobody here has: what was read is not
+    // all of their work, so the next look reads again rather than resting on this listing)
+    const waiting = got.live.first.missing.length > 0 || got.live.first.problems.some((x) => x.what === 'later');
+    return { p, w, changes: waiting ? '' : changes };
   } catch {
     // (what can't be shared, a history this version can't read: the file itself is read instead)
     await files.discard(w).catch(() => {});
@@ -15236,8 +15244,10 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   const copied = e ? null : copiedCellsHtml(text);
   // (10⁵ from another program is 105 in its text alone, and its H₂O is H2O: pasted with its look then, as Ctrl+V does)
   const look = menu && text ? seen?.html ?? await menu.html() : null;
-  // (HTML without the mark of the cells copied here: the same text copied in another program since)
-  const cells = copied && look && copyMarkIn(look).foreign ? null : copied;
+  // (HTML without the mark of the cells copied here: the same text copied in another program since.
+  // Text with no HTML at all is another program's too, as the spreadsheet reads it (readCells),
+  // unless the copy here could only be put there as text)
+  const cells = copied && look !== null && copyMarkIn(look).foreign && !(look === '' && copiedCellsAsText()) ? null : copied;
   if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : look && RAISES.test(look) ? { html: look } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
   return p?.kind === 'nothing' && p.html ? { html: p.html } : {};

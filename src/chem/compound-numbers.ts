@@ -531,23 +531,34 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
     const key = said ? got.map((s, k) => `${s} |${said[k]}|`).sort()[0] : got[0];
     // (a counterion written as a text box and grouped with the structure belongs to the compound as
     // much as one drawn out does: two salts of one cation are not the same compound, and so may
-    // carry the same ID only where their counterions agree too)
+    // carry the same ID only where their counterions agree too. They go in as its ions, in the same
+    // place a drawn counterion's key takes, so the salt is the salt whichever way it was drawn and
+    // the ion drawn alone may still carry its number)
     const ions = textIons(doc, f);
-    for (const a of f) out.set(a, ions ? `${key} ${ions}` : key);
+    const whole = ions.length ? joinKeys([key, ...ions]) : key;
+    for (const a of f) out.set(a, whole);
   });
   return out;
 }
 
-/** The counterions of a structure that are written as text boxes grouped with it, as one text for its key ('' with none). */
-function textIons(doc: Doc, atoms: Iterable<number>): string {
+/**
+ * The counterions of a structure that are written as text boxes grouped with it, as the keys they
+ * would have if they were drawn. None for a structure with no charge of its own: a neutral compound
+ * grouped with a scheme or a figure keeps its own number, as a drawn ion beside one does
+ * (species.ts groupedIonFragments).
+ */
+function textIons(doc: Doc, atoms: Iterable<number>): string[] {
+  const ids = [...atoms];
+  let q = 0;
+  for (const id of ids) { const a = doc.atoms.get(id); if (a) q += ionCharge(a, doc); }
+  if (!q) return [];
   const said: string[] = [];
-  for (const c of groupedIons(doc, atoms)) {
+  for (const c of groupedIons(doc, ids)) {
     const sp = captionSpecies(doc, c);
-    // (its charge as counted too: a text read as an ion without one is not the same counterion)
-    if (sp) said.push(`${speciesSmiles(sp)}/${sp.charge}`);
+    // (one of the structure's own sign is no counterion of it: two cations grouped together keep their own keys)
+    if (sp && sp.charge && Math.sign(sp.charge) !== Math.sign(q)) said.push(speciesSmiles(sp));
   }
-  // (in one order however they were drawn)
-  return said.length ? `{${said.sort().join(' ')}}` : '';
+  return said;
 }
 
 /**

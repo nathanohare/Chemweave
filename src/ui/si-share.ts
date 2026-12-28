@@ -70,8 +70,11 @@ export async function hasChangesBeside(path: string, call: Call): Promise<boolea
  */
 export async function changesBeside(path: string, call: Call): Promise<string> {
   const at = new DiskStore(path, call);
-  const files = await at.changeFiles().catch(() => []);
-  return files.map((f) => `${f.name}@${f.stamp}`).sort().join('\n');
+  // (what the session itself counts as theirs, and the files their changes name, which a cloud
+  // folder can deliver after the change file that names them; thrown where the folder can't be
+  // listed, so the caller keeps what it had rather than read everything again)
+  const [changes, files] = await Promise.all([at.changeFiles(), at.files()]);
+  return [...changes.filter((f) => f.name.endsWith(CHANGE_FILE_EXT)).map((f) => `${f.name}@${f.stamp}`), ...files.map((f) => `f:${f}`)].sort().join('\n');
 }
 /**
  * Save a copy without its history of a project that is open by itself (a .zip of a shared one, say). False when

@@ -82,6 +82,29 @@ describe('two salts of one cation that differ only in a typed counterion', () =>
   });
 });
 
+describe('a structure grouped with a typed ion', () => {
+  it('counts the ion only where the structure is charged, and counts it as the ion it is', async () => {
+    const doc = new Doc();
+    const made = doc.edit('build', () => {
+      // (a neutral compound and a cation, grouped together as a scheme is, with one typed anion in the group)
+      const n = doc.addAtom(0, 0), m = doc.addAtom(12, 0);
+      doc.addBond(n.id, m.id);
+      const cat = doc.addAtom(100, 0, 'N', { charge: 1 }), c2 = doc.addAtom(112, 0);
+      doc.addBond(cat.id, c2.id);
+      const ion = doc.addCaption({ x: 140, y: 0, runs: [{ text: 'Cl⁻' }] });
+      for (const id of [n.id, m.id, cat.id, c2.id]) doc.updateAtom(id, { grp: 1 });
+      doc.updateCaption(ion.id, { grp: 1 });
+      return { neutral: n.id, cation: cat.id };
+    });
+    const analyze = async (mols: { molblock: string }[]) => ({ results: mols.map((_, i) => ({ smiles: i === 0 ? 'CC' : 'C[NH3+]' })) });
+    const keys = await structureKeys(doc, doc.fragments().filter((f) => f.size), analyze as never);
+    // (the neutral one keeps the key it has on its own, so it carries the same ID inside the group and outside)
+    expect(keys.get(made.neutral)).toBe('CC');
+    // (and the cation is the salt, written as its ions are, so the same salt drawn out is the same compound)
+    expect(keys.get(made.cation)).toBe('C[NH3+] . [Cl-]');
+  });
+});
+
 describe('pasting into the spreadsheet in a browser', () => {
   const app = {
     refusedCopyDrawing: () => null, nativeClipboard: false, readPasteEvent: async () => null, copyMarkIn, mayBeRaised, RAISES,
@@ -104,6 +127,20 @@ describe('pasting into the spreadsheet in a browser', () => {
     // (and the cells copied here, which do carry it: those are pasted back, formulas and all)
     board({ 'text/plain': '105', 'text/html': '<table data-cw-copy="k7"><tr><td>105</td></tr></table>' });
     expect(await read(null)).toMatchObject({ copyId: 'k7' });
+  });
+
+  it('says when the clipboard holds no HTML at all, so a copy this browser could only write as text is still known', async () => {
+    const read = run<(e: null) => Promise<{ foreign?: boolean; noHtml?: boolean }>>('readCells', app);
+    board({ 'text/plain': 'a\tb' });
+    expect(await read(null)).toMatchObject({ foreign: true, noHtml: true });
+    board({ 'text/plain': 'a\tb', 'text/html': '<p>a b</p>' });
+    expect((await read(null)).noHtml).toBeUndefined();
+    // (and the sheet takes its own text-only copy back by its text alone)
+    const sheet = readFileSync(join(__dirname, '..', 'src/ui/sheet-mode.ts'), 'utf8');
+    expect(sheet).toContain('const textIsOurs = !!this.clip?.textOnly && !!got.noHtml && sameText;');
+    expect(sheet).toContain("if (took === 'text') { if (this.clip?.id === id) this.clip = { ...this.clip, textOnly: true }; copiedCellsWereText(id); }");
+    // (the document and the slide read the clipboard by the same rule)
+    expect(body('async function readDocPaste(')).toContain("const cells = copied && look !== null && copyMarkIn(look).foreign && !(look === '' && copiedCellsAsText()) ? null : copied;");
   });
 });
 
@@ -128,7 +165,13 @@ describe('a manuscript linked to an SI project', () => {
     expect(linked).toContain('const p = await SiProject.open(new DiskFolder(w.root, siCall), { readOnly: true });');
     // (what can't be read that way leaves the file itself to be read, and no copy behind)
     expect(linked).toContain('await files.discard(w).catch(() => {});');
-    // (and a later look sees their next change, which never touches the project file itself)
+    // (and a later look sees their next change, which never touches the project file itself,
+    // whether or not anything was beside it when it was first read)
     expect(body('function rereadLinkedSi(')).toContain('m.changesBeside(path, siCall)');
+    expect(read).toContain("const beside = await import('./ui/si-share').then((m) => m.changesBeside(path, siCall)).catch(() => undefined);");
+    // (a change whose files have not arrived leaves nothing to rest on)
+    expect(linked).toContain("const waiting = got.live.first.missing.length > 0 || got.live.first.problems.some((x) => x.what === 'later');");
+    // (and sharing switched off reads the file alone, as opening it in a tab does)
+    expect(linked).toContain('if (!sharesSi()) return null;');
   });
 });
