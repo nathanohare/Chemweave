@@ -288,7 +288,7 @@ import { joinGroupOf, nameInPlaceOf } from './chem/take-place';
 import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countSaltElectrons, electronPrefs, genericMetalNotes } from './chem/electrons';
-import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
+import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, isReservedNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
@@ -6088,6 +6088,7 @@ async function defineNickname(): Promise<void> {
     { ok: 'Define', note: `Select a group attached to a structure by one bond. Its abbreviation can then be typed as an atom label (like Boc or TBS), with formula and mass calculated. The group is ${g.smiles}.` });
   const name = got?.name.trim();
   if (!name) return;
+  if (isReservedNickname(name)) { flash(`“${name}” is a formula. Choose another name.`, 6000); return; }
   if (isBuiltInNickname(name)) { flash(`“${name}” is already an abbreviation. Choose another name.`, 6000); return; }
   if (/\s/.test(name)) { flash('An abbreviation can\'t have spaces in it.'); return; }
   ownNicknames = { ...ownNicknames, [name]: g.smiles };
