@@ -100,7 +100,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, visibleRepeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
+import { repeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
 import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
@@ -3450,7 +3450,7 @@ function compoundKey(ids: Iterable<number>): string {
   }
   // (a repeat bracket says what the structure is: CH3-[CH2]4-CH3 is hexane, and the same atoms with
   // the bracket drawn or its count changed are another compound, which a model built before is not of)
-  const repeats = visibleRepeatGroups(doc)
+  const repeats = repeatGroups(doc)
     .filter((g) => g.inner.some((id) => inSet.has(id)))
     .map((g) => `${g.inner.filter((id) => inSet.has(id)).sort((p, q) => p - q).join('.')}:${g.count ?? ''}`)
     .sort();
@@ -4475,7 +4475,7 @@ async function structureToName(): Promise<void> {
   // the name is worked out (an element changed, a wedge flipped, a counterion retyped, a Rac flag
   // made Abs) doesn't get the old name
   // (and its repeat groups' text, so a count changed, [CH2]4 made 6, doesn't get the old name either)
-  const sigOf = (f: Set<number>) => `${nameSig(doc, f, editor.measure())}/${visibleRepeatGroups(doc).filter((g) => g.inner.some((id) => f.has(id))).map((g) => `${g.text}:${g.inner.join(',')}`).sort().join(';')}`;
+  const sigOf = (f: Set<number>) => `${nameSig(doc, f, editor.measure())}/${repeatGroups(doc).filter((g) => g.inner.some((id) => f.has(id))).map((g) => `${g.text}:${g.inner.join(',')}`).sort().join(';')}`;
   const m0 = editor.measure();
   // (atoms already named as part of an earlier chosen structure's salt: a cation and its grouped
   // anion both chosen get one name, under the first)
@@ -4798,7 +4798,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
   const { step, items, m } = got;
   // (the repeat groups of each drawing the species come from, read once for all of them)
   const groupsSeen = new Map<Doc, readonly RepeatGroup[]>();
-  const groupsOfDoc = (d: Doc): readonly RepeatGroup[] => { let g = groupsSeen.get(d); if (!g) groupsSeen.set(d, (g = visibleRepeatGroups(d))); return g; };
+  const groupsOfDoc = (d: Doc): readonly RepeatGroup[] => { let g = groupsSeen.get(d); if (!g) groupsSeen.set(d, (g = repeatGroups(d))); return g; };
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   const at: number[] = [];
@@ -9907,7 +9907,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   const parts = withSalts(d, given);
   // (the repeat groups looked up once for the drawing, not for each structure)
   // (`held`: with those of hidden brackets, which the drawing kept has as they are)
-  const groups = visibleRepeatGroups(d), held = repeatGroups(d);
+  const groups = repeatGroups(d), held = everyRepeatGroup(d);
   const mbs = parts.map((p) => saltMolfile(d, p, false, undefined, undefined, groups));
   // (the library keeps the molfile written for files, labels and stereo flags and all; the engine's is
   // only weighed. Which chiral flag goes with which structure is worked out once for the drawing.)
@@ -10148,7 +10148,7 @@ const compoundHost = {
     // (drawn out once for the whole file, with one budget over all its records, and the same drawing
     // then weighed: a file of many large repeat groups draws out no more than one structure's worth)
     const budget = { left: REPEAT_FILE_CAP };
-    const groupsOf = docs.map((d) => (d ? withoutIonBrackets(visibleRepeatGroups(d)) : []));
+    const groupsOf = docs.map((d) => (d ? withoutIonBrackets(repeatGroups(d)) : []));
     // (one left out below whatever it draws out to takes none of that budget from the others)
     const refused = docs.map((d, i) => !!d && (!!counts[i].queryRepeats || ((!!counts[i].queryJoins || flat[i].failed) && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]))));
     const madeOut = docs.map((d, i) => (d && !refused[i] && groupsOf[i].length ? expandNumbered(d, [...d.atoms.keys()], groupsOf[i], budget) : null));
@@ -10163,7 +10163,7 @@ const compoundHost = {
     const left = docs.map((d, i) => !!d && (refused[i] || leftNumbered(madeOut[i], groupsOf[i], d.atoms.keys())));
     // (one that can be drawn out is weighed drawn out, as the Analysis panel weighs it: CH3-[CH2]4-CH3
     // is hexane, not the propane its drawn atoms alone are)
-    const weighAs = docs.map((d, i) => (d && !left[i] && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]) ? saltMolfile(d, { atoms: [...d.atoms.keys()], ions: [] }, false, undefined, undefined, visibleRepeatGroups(d), madeOut[i]) : null));
+    const weighAs = docs.map((d, i) => (d && !left[i] && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]) ? saltMolfile(d, { atoms: [...d.atoms.keys()], ions: [] }, false, undefined, undefined, repeatGroups(d), madeOut[i]) : null));
     const again = weighAs.flatMap((mb, i) => (mb ? [{ i, mb }] : []));
     if (again.length) {
       const rw = await weighMolfiles(again.map((x) => x.mb), said);
@@ -12814,7 +12814,7 @@ function selectionContents(): Contents | string {
   // counterion, or select the structure without it, to search for the structure alone. Each
   // structure's own, as Find Structure has it (withSalts): two ions picked together are not one
   // neutral structure, and a neutral structure has none.)
-  const ions = new Set<number>(), repeats = visibleRepeatGroups(from);
+  const ions = new Set<number>(), repeats = repeatGroups(from);
   for (const part of parts) {
     if (!chargedWithRepeats(from, [...part], repeats)) continue;
     const salt = new Set(part);
@@ -21040,7 +21040,7 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
   if (!chem.ready) { flash(engineDownText()); return; }
   const made: number[] = [];
   const here = sameDrawing('Adding the formula and masses', 'done');
-  const groups = visibleRepeatGroups(doc);
+  const groups = repeatGroups(doc);
   const show = newDescriptors();
   // each structure's signature as it is weighed: one edited while the masses are worked out keeps
   // the signature of what was weighed, so the text is worked out again for the edited structure
@@ -21105,7 +21105,7 @@ async function refreshDescriptors(): Promise<void> {
       descriptorAgain = false;
       // (the drawing's repeat groups, looked up once for every descriptor: the loop starts again
       // whenever the drawing changes while a structure is weighed)
-      const groups = visibleRepeatGroups(doc);
+      const groups = repeatGroups(doc);
       for (const c of [...doc.captions.values()]) {
         const a = c.attach;
         if (a?.role !== 'descriptors' || a.keepText) continue;
@@ -21291,7 +21291,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   const stale = () => seq !== analysisSeq || doc.contentsKey !== shownKey;
   const t0 = performance.now();
   // (a numbered repeat group is drawn out in full here: the molecule is the one its label says)
-  const groups = visibleRepeatGroups(doc);
+  const groups = repeatGroups(doc);
   const exports = frags.map((f, i) => analysisExport(f, extras[i], groups));
   // (the NMR Spectrum window lets go of the last selection's spectrum now, not once this one is
   // analysed, nor never when the analysis fails)
@@ -21441,7 +21441,7 @@ async function setRepeatGroup(): Promise<void> {
   doc.edit('Repeat Brackets', () => { on = labelBrackets(doc, br.map((s) => s.id), text); });
   editor.changed();
   if (!text) return;
-  const groups = repeatGroups(doc).filter((x) => on.includes(x.label.id));
+  const groups = everyRepeatGroup(doc).filter((x) => on.includes(x.label.id));
   if (groups.length < on.length) flash('Couldn\'t find the bracket facing this one. Draw both brackets, facing each other, around the repeat unit.');
   else if (groups.some((g) => !g.inner.length)) flash('There are no atoms between these brackets.');
   else if (groups.length > 1) flash(`Labeled ${groups.length} repeat units.`);
@@ -21486,7 +21486,7 @@ function smallPicture(d: Doc, w: number, h: number, most: number, pad: number, b
  */
 function withGroupedIons(root: number): number[] {
   const ids = [...doc.fragmentOf(root)];
-  if (!chargedWithRepeats(doc, ids, visibleRepeatGroups(doc))) return ids;
+  if (!chargedWithRepeats(doc, ids, repeatGroups(doc))) return ids;
   const held = new Set(ids);
   for (const g of groupedIonFragments(doc, held)) for (const x of g) if (!held.has(x)) { held.add(x); ids.push(x); }
   return ids;
@@ -21494,7 +21494,7 @@ function withGroupedIons(root: number): number[] {
 
 /** The counterions typed as text (BF4−) and grouped with a structure's atoms (withGroupedIons): counted and copied with it as the drawn ones are. */
 function typedIonsOf(root: number, ids: readonly number[]): Caption[] {
-  return chargedWithRepeats(doc, [...doc.fragmentOf(root)], visibleRepeatGroups(doc)) ? groupedIons(doc, ids, editor.measure()) : [];
+  return chargedWithRepeats(doc, [...doc.fragmentOf(root)], repeatGroups(doc)) ? groupedIons(doc, ids, editor.measure()) : [];
 }
 
 /**
