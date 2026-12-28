@@ -84,6 +84,8 @@ export interface Tab {
   /** Opened from a Ketcher file named .json (ChemDoodle's extension too), so saved back to it as Ketcher. */
   ketJson?: boolean;
   /** A Word file (.docx) opened under an RTF or OpenDocument name: Save asks for a file, a .docx first, and never turns the original into a format that keeps less. */
+  /** The person has saved this workbook under a name that keeps no macros. */
+  macrosLeftOut?: boolean;
   wordInside?: boolean;
   /** The view was a slide or page fitted to the window: fit it again on coming back (the window may have changed size). */
   fitted?: boolean;
@@ -278,9 +280,10 @@ export interface WorkspaceHooks {
 
 /** File types AutoSave leaves alone: they keep only the values of one sheet, so saving loses the rest. */
 // (RTF and OpenDocument keep a document's structures only as pictures, and its fields as text, and leave its comments out)
-/** Whether saving the tab over its own file would leave out the workbook's macros. */
-export const losesMacros = (tab: Tab): boolean => !!tab.book?.macros && extensionOf(tab.name) !== XLSM.extension;
 const NO_AUTOSAVE = new Set(['csv', 'tsv', 'txt', 'sdf', 'sd', 'mol', 'rxn', 'mrv', 'ket', 'cml', 'json', 'rtf', 'odt']);
+
+/** Whether saving the tab over its own file would leave out macros the person has not yet left out by saving it. */
+export const losesMacros = (tab: Tab): boolean => !!tab.book?.macros && !tab.macrosLeftOut && extensionOf(tab.name) !== XLSM.extension;
 
 /** What each kind of tab saves as (the first is the default). */
 const SAVE_TYPES: Record<Mode, FileType[]> = { drawing: [CDXML, CDX, ...CHEM_EXCHANGE], slides: [PPTX], design: [PPTX], sheet: [XLSX, XLSM, CSV, SDF], document: [DOCX, RTF, ODT], si: [] };
@@ -1971,9 +1974,10 @@ export class Workspace {
   }
 
   /** A copy of the tab in its own file type (drawings as .cdxml, sheets as .xlsx), changing nothing. */
-  async copyOf(tab: Tab): Promise<{ name: string; data: Uint8Array }> {
+  async copyOf(tab: Tab, whole = true): Promise<{ name: string; data: Uint8Array }> {
     const name = withExtension(tab.name, this.fullKind(tab));
-    const { data } = await this.encode(tab, name, false, true);
+    // (`whole` false: as Save would write it, for Round-Trip Check)
+    const { data } = await this.encode(tab, name, false, whole);
     return { name, data: typeof data === 'string' ? new TextEncoder().encode(data) : data };
   }
 
@@ -2287,6 +2291,8 @@ export class Workspace {
     }
     tab.ref = ref;
     tab.name = name;
+    // (saved by hand without its macros: AutoSave may save it from here on)
+    if (tab.book?.macros && !auto) tab.macrosLeftOut = extensionOf(name) !== XLSM.extension;
     // (which JSON the file now holds: Ketcher's only when it was just written as KET, so a Save As to
     // another .json name, written as ChemDoodle JSON, is saved as that again)
     if (enc.type === KET) tab.ketJson = true; else delete tab.ketJson;

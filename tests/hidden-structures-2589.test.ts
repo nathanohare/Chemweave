@@ -30,6 +30,8 @@ suite('a hidden structure', () => {
     expect(got.structures.map((s) => s.structure)).toEqual([1]);
     expect(got.hiddenStructures).toBe(1);
     expect(got.counts.atoms).toBe(2);
-    expect(captionTexts(two())).toEqual([]);
+    const d = two();
+    d.edit('Text', () => { d.addCaption({ x: 0, y: 40, runs: [{ text: 'shown' }] } as never); d.addCaption({ x: 0, y: 60, runs: [{ text: 'concealed' }] } as never).hidden = true; });
+    expect(captionTexts(d)).toEqual(['shown']);
   });
 });

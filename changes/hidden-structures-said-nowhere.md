@@ -1,1 +1,1 @@
-Fixed: Structures hidden in the Selection Pane are no longer written into picture alt text in Word and PowerPoint files, or listed by the command line and the assistant tools when they read a file. The number left out is given.
+Fixed: Structures hidden in the Selection Pane are no longer written into picture alt text in Word and PowerPoint files, or listed when the command line or an assistant reads a file. The number left out is given.

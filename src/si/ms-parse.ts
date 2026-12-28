@@ -28,14 +28,14 @@ const NORM_RE = new RegExp(`[${Object.keys(NORM).join('')}]`, 'g');
 export const normalize = (text: unknown): string => String(text ?? '').replace(NORM_RE, (c) => NORM[c]);
 
 /**
- * A decimal comma before a unit of a result or an amount ("94,5% yield", "1,2 equiv"), or on both
- * sides of a ratio ("97,5:2,5"), read as a decimal point; the text keeps its length. One or two
- * digits after the comma only ("1,250 mmol" may be 1250), and never before a hyphen, as the locants
- * of "1,2:5,6-di-O-isopropylidene" are.
+ * A decimal comma in a number before a unit ("94,5% yield", "2,5 h", "-78,5 °C", "1,25 equiv"),
+ * read as a decimal point; the text keeps its length. Only one digit after the comma, more for
+ * equivalents or after a 0: "85,95% ee" is two values, "1,250 mmol" may be 1250. (Ratios are read
+ * by ratioPoints, dr.ts.)
  */
-const decimalCommas = (t: string): string => t
-  .replace(/(^|[^\d,.])(\d{1,3}),(\d{1,2})(?=\s?(?:%|(?:equiv|eq|equivalents?)\b))/g, '$1$2.$3')
-  .replace(/(^|[^\d,.])(\d{1,3}),(\d)(\s?:\s?)(\d{1,3}),(\d)(?![\d,.-])/g, '$1$2.$3$4$5.$6');
+const decimalCommas = (t: string): string => t.replace(
+  /(^|[^\d,.])(\d{1,3}),(\d{1,3})(?=(\s*)(%|(?:equiv|eq|equivalents?|mmol|mol|h|min|M)\b|°C))/gi,
+  (all: string, before: string, int: string, dec: string, _gap: string, unit: string) => (dec.length === 1 || int === '0' || (/^eq/i.test(unit) && dec.length === 2) ? `${before}${int}.${dec}` : all));
 
 /** NMR as a method, with the nucleus it was run on: "NMR", "1H NMR", "¹⁹F NMR", "qNMR", "31P{1H} NMR". */
 const NMR = String.raw`(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR`;
@@ -319,7 +319,8 @@ const words = (s: string): string[] => s.split(/\s+/).filter(Boolean);
 /** {text, ids, values…, footnotes} for one snippet. */
 export function annotateText(text: string): Rec {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
-  const [clean, notes] = splitFootnotes(oneSpace(normalize(text)));
+  // (before the compound numbers are read: the 94 of "94,5%" is not one)
+  const [clean, notes] = splitFootnotes(decimalCommas(oneSpace(normalize(text))));
   const { found: vals, t, spans } = valuesWithPlaces(clean);
   let idText = clean;
   if ('alternative_results' in vals) idText = clean.replace(/\((?=[^()]*%)[^()]*\)/g, ' '); // IDs inside "(40% recovered 8c)" aren't the label

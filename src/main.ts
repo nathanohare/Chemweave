@@ -6711,7 +6711,7 @@ const annotateWindow = new AnnotateWindow({
  */
 async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
   const rt = await import('./io/round-trip-check');
-  const { name, data } = await ws.copyOf(tab);
+  const { name, data } = await ws.copyOf(tab, false);
   const ext = (/\.([^.]+)$/.exec(name)?.[1] ?? '').toUpperCase();
   const how = `Saved as ${name} (${ext}) and read back`;
   const done = (diffs: RtDifference[], contents: string): RoundTripResult => ({ how, contents, diffs, text: rt.differencesText(diffs, `Round-Trip Check, ${annotateContext()}. ${how}: ${contents}.`) });
