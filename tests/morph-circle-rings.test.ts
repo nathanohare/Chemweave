@@ -123,3 +123,38 @@ describe('a ring drawn delocalized', () => {
     expect(numbers(2)).toEqual(numbers(0));
   }));
 });
+
+describe('a group round the reacting atom that the step leaves alone', () => {
+  // (where no H is written on a nitrogen of a circle ring, which one has it is the program's choice, by the order of the atoms)
+  /** Where each atom goes, as places in the two SMILES. */
+  const pairs = (from: string, to: string, before: Look, after: Look) => arial(() => {
+    const doc = new Doc();
+    let got = { ids: [] as number[], right: 0 }, start: number[] = [];
+    doc.edit('Draw', () => {
+      const put = (s: string, look: Look, x: number) => {
+        got = draw(doc, s, look, x);
+        if (look !== 'double') for (const id of got.ids) if (doc.atoms.get(id)!.ringH === 'circle') doc.updateAtom(id, { label: null, ringH: undefined });
+      };
+      put(from, before, 0);
+      start = got.ids;
+      const x = got.right + 15;
+      doc.addArrow({ tail: { x, y: 0 }, head: { x: x + 60, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
+      put(to, after, x + 75);
+    });
+    const [s] = buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas));
+    expect(s.error).toBeFalsy();
+    return new Map([...s.map.nmap].map(([a, b]) => [start.indexOf(Number(a)), got.ids.indexOf(Number(b))]));
+  });
+  it('goes to itself whichever nitrogen of its circle ring is drawn first', () => {
+    // An organolithium adds to the C=O of a ketone, whose other groups stay as they are (Clayden, 2nd ed., ch. 9); the pyrazole,
+    // joined by the last atom written, is one compound with its tautomer (ch. 29), so either nitrogen may be written with the H.
+    // It has the first five places in each SMILES.
+    const wrong: string[] = [];
+    for (const p of ['n1[nH]ccc1', '[nH]1nccc1']) for (const q of ['n1[nH]ccc1', '[nH]1nccc1', 'c1cn[nH]c1'])
+      for (const other of ['c2ccncc2', 'CC']) for (const added of ['c3ccco3', 'c3ccccc3', 'C']) {
+        const m = pairs(`${p}C(=O)${other}`, `${q}C(O)(${other})${added}`, 'circle', 'circle');
+        if (![0, 1, 2, 3, 4].every((a) => (m.get(a) ?? 9) < 5)) wrong.push(`${p} to ${q}, ${other} + ${added}`);
+      }
+    expect(wrong).toEqual([]);
+  }, 60000);
+});

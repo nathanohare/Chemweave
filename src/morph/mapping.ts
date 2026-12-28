@@ -86,13 +86,25 @@ const alikeGroup = (x: MNode, y: MNode): boolean => {
   return !carbon && massOf(x) === massOf(y) || sameAtom(x, y) && (!carbon || x.el.startsWith('group:') === y.el.startsWith('group:'));
 };
 
-/** What a group is, read from the atom that joins it to `centre`: the same for two groups drawn alike in every atom, bond and double bond. */
+/**
+ * What a group is, read from the atom that joins it to `centre`: the same for two groups drawn alike in every atom, bond and
+ * double bond, each atom going by the orders of its bonds added up. Which nitrogen (or phosphorus) of an imidazole has the
+ * double bond and which the H is only a choice when its ring is drawn delocalized, so those atoms count in the group's sum alone.
+ */
 function branchKey(sc: MScene, centre: string, from: string, branch: Set<string>): string {
   const at = [from, ...[...branch].filter((k) => k !== from)], place = new Map(at.map((k, i) => [k, i]));
   const edges: [number, number, number][] = [];
   const order = (u: string, v: string) => { const b = sc.bonds.get(sc.bondBetween(u, v) ?? ''); return b?.kekule ?? (b?.delocal ? 1.5 : b?.order ?? 1); };
-  for (const [k, i] of place) for (const n of sc.nbr.get(k)!) { const o = place.get(n); if (o !== undefined && o > i) edges.push([i, o, order(k, n)]); }
-  return `${order(centre, from)} ${rootedKey(at.map((k) => sc.nodes.get(k)!.el), edges, at.map(() => true), true)}`;
+  const sum = at.map(() => 0);
+  for (const [k, i] of place) for (const n of sc.nbr.get(k)!) {
+    const o = place.get(n);
+    if (o === undefined) continue;
+    const by = order(k, n);
+    sum[i] += by;
+    if (o > i) edges.push([i, o, by]);
+  }
+  const nodes = at.map((k, i) => { const el = sc.nodes.get(k)!.el; return /^(?:7|15)(?!\d)/.test(el) ? el : `${el}~${sum[i]}`; });
+  return `${order(centre, from)} ${sum.reduce((x, y) => x + y, 0)} ${rootedKey(nodes, edges, at.map(() => true), false)}`;
 }
 
 /** Whether the atoms of a pairing are drawn alike on both sides, not turned: each within a quarter of a bond of its place, on average, once the drawings are laid over one another. */
