@@ -58,6 +58,21 @@ function sideOn(m: Mol, metal: number, to: number): boolean {
   return two.some((a, i) => two.some((b, j) => j !== i && [...a].some((x) => !b.has(x) && m.nbrs[x].some((n) => b.has(n.to) && !a.has(n.to)))));
 }
 
+/**
+ * Does a neutral O, S or Se with a single bond to a metal give a pair, not take an electron: water with both its hydrogens
+ * drawn, an ether, a sulfide or a sulfoxide, which have all their bonds without the metal's? Not a hydroxide or a thiolate.
+ */
+function givesPair(m: Mol, metal: number, i: number): boolean {
+  // (a bond to another metal, of a hydroxide or thiolate that bridges two, makes no pair of it)
+  const a = m.atoms[i], others = m.nbrs[i].filter((n) => n.to !== metal && n.order < 9 && !isMetal(m.atoms[n.to].z));
+  // (a sulfoxide drawn S⁺–O⁻ is one drawn S=O)
+  const oxide = a.z !== 8 && a.charge === 1 && others.some((n) => m.atoms[n.to].z === 8 && m.atoms[n.to].charge === -1);
+  if ((a.charge !== 0 && !oxide) || ![8, 16, 34].includes(a.z)) return false;
+  // (the two bonds of a thiophene's S or a furan's O in its ring, drawn aromatic, are single)
+  const used = others.reduce((t, n) => t + (n.order === 4 ? 1 : n.order), 0) + (oxide ? 1 : 0);
+  return used >= 2 && used % 2 === 0;
+}
+
 /** Is a metal with three or four ligands its square planar d8 ion, by its charge and the ligands that surely take an electron each (a halide, a hydride, an alkyl, an O or S)? */
 function squarePlanar(m: Mol, metal: number): boolean {
   const { z, charge } = m.atoms[metal], ion = SQUARE_PLANAR.get(z);
@@ -65,7 +80,7 @@ function squarePlanar(m: Mol, metal: number): boolean {
     const x = m.atoms[to].z;
     // (no carbonyl, isocyanide or carbene, also one drawn with a single bond between its two nitrogens: an N-heterocyclic carbene gives a pair)
     if (x === 6 && m.nbrs[to].filter((n) => n.to !== metal && m.atoms[n.to].z === 7).length === 2) return false;
-    return order === 1 && ([1, 8, 9, 16, 17, 34, 35, 53].includes(x) || (x === 6 && m.nbrs[to].every((n) => n.to === metal || n.order !== 3) && !(m.nbrs[to].length === 2 && m.nbrs[to].some((n) => n.order === 2))));
+    return order === 1 && !givesPair(m, metal, to) && ([1, 8, 9, 16, 17, 34, 35, 53].includes(x) || (x === 6 && m.nbrs[to].every((n) => n.to === metal || n.order !== 3) && !(m.nbrs[to].length === 2 && m.nbrs[to].some((n) => n.order === 2))));
   }).map(({ to }) => to));
   // (a pair given to the metal may be drawn as a pair of charges instead of a line: the plus on a
   // ligand says it gave the pair, whether the minus is on the metal, Pt2−(NH3+)2Cl2, or the complex
@@ -73,7 +88,8 @@ function squarePlanar(m: Mol, metal: number): boolean {
   // (each ligand once: the O of an aqua ligand drawn O+ is counted by its line already; and a plus with its minus beside it,
   // a nitro's N+, is the ligand's own and says nothing about the pair: such a ligand, NO2 or NH2BH3, takes an electron as a halide does)
   const plus = m.nbrs[metal].reduce((n, { to, order }) => {
-    if (order !== 1 || takes.has(to) || !(m.atoms[to].charge > 0)) return n;
+    // (a sulfoxide drawn S⁺–O⁻ gives its pair: givesPair)
+    if (order !== 1 || takes.has(to) || !(m.atoms[to].charge > 0) || givesPair(m, metal, to)) return n;
     const beside = m.nbrs[to].reduce((t, x) => t + (x.to !== metal ? Math.min(0, m.atoms[x.to].charge) : 0), 0);
     return n + (beside < 0 ? 1 : 0) + Math.max(0, m.atoms[to].charge + beside);
   }, 0);
@@ -129,6 +145,19 @@ export function differentIsomers(a: string | undefined, b: string | undefined): 
     const i = p.indexOf('='), mine = p.slice(i + 1), theirs = other.get(p.slice(0, i));
     return theirs !== undefined && mine !== theirs && !mine.includes('?') && !theirs.includes('?') && mine.split(',').length === theirs.split(',').length;
   });
+}
+
+/**
+ * A drawing's leftOutStereo without the metals whose ligands leave one isomer however they are drawn, [Co(NH3)6]3+ or
+ * Pt(NH3)3Cl+: '' where nothing is left. Two drawings with one SMILES and one of these are the same as far as they show.
+ */
+export function isomerShown(tag: string | undefined): string {
+  if (!tag) return '';
+  const one = (l: string): boolean => {
+    const ligands = l.split(/[&+]/), most = Math.max(...ligands.map((x) => ligands.filter((y) => y === x).length));
+    return l.includes('+') && most >= (ligands.length === 6 ? 5 : ligands.length === 4 ? 3 : Infinity);
+  };
+  return tag.split(';').filter((p) => !p.slice(p.indexOf('=') + 1).split(',').every((l) => l === '?' || one(l))).join(';');
 }
 
 /**

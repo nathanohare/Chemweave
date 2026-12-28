@@ -3,7 +3,7 @@
 import type { Sheet } from '../sheet/workbook';
 import { keyOf } from '../sheet/refs';
 import { isError, readTyped, type CellError } from '../sheet/values';
-import { sdValue } from './sd-text';
+import { sdHeader, sdValue } from './sd-text';
 
 /** The structure of a cell, or none. */
 type Structured = NonNullable<ReturnType<Sheet['cell']>>['structure'];
@@ -103,6 +103,21 @@ export function sdfPlan(s: Sheet): { records: { r: number; st: Structured; data:
   const last = Math.max(s.lastRow, s.lastDataRow);
   // (from under the header: records with no structure above the first drawn one are records too)
   const items = (r: number) => names.map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
+  // (two columns of one header are told apart by their order in the record, so an empty one with a filled one after it is written, empty)
+  const repeated = new Set<string>(), once = new Set<string>();
+  for (const [c, h] of names) if (c !== titleCol) { const k = sdHeader(h); if (once.has(k)) repeated.add(k); once.add(k); }
+  const placed = (r: number, had: ReturnType<typeof items>): ReturnType<typeof items> => {
+    if (!repeated.size || !had.some(([h]) => h !== TITLE && repeated.has(sdHeader(h)))) return had;
+    const later = new Set<string>(), out: (readonly [string | typeof TITLE, string])[] = [];
+    for (let i = names.length - 1; i >= 0; i--) {
+      const [c, h] = names[i], v = sdfItemText(s, r, c), k = sdHeader(h);
+      if (c === titleCol) { if (v !== '') out.push([TITLE, v]); continue; }
+      if (sdValue(v) === '' && !later.has(k)) continue;
+      if (repeated.has(k)) later.add(k);
+      out.push([h, v]);
+    }
+    return out.reverse();
+  };
   // (the row of the last record written)
   let lastRecord = -1;
   // (and of the last one that is a record whatever is in the structure column: one with a structure or another item)
@@ -111,7 +126,7 @@ export function sdfPlan(s: Sheet): { records: { r: number; st: Structured; data:
   for (let r = headRow + 1; r <= last; r++) {
     const st = s.cell(r, col)?.structure;
     // (the title column's text is the record's title, not a data item; another column of the same header is one)
-    const data: (readonly [string | typeof TITLE, string])[] = items(r);
+    const data: (readonly [string | typeof TITLE, string])[] = placed(r, items(r));
     // (nor is one alone in its row under the table, with an empty row between it and the last record: a footnote)
     const note = !data.length && ((r < first && !headed) || (lastRecord >= 0 && r > lastRecord + 1 && r > lastSure));
     const instead = st || note ? '' : sdValue(sdfItemText(s, r, col));
