@@ -760,6 +760,8 @@ export interface Bond {
    * (a wedge, hashed or hollow wedge; another look, plain bold say, keeps it), or the ring redrawn
    * (layoutRing) with a face read for the group from elsewhere (a wedge on a ring bond at its
    * centre), or drawn flat, where the next chair notes it again if no face is given by then.
+   * Also a single bond that holds the wedge of its group's own first atom; there a wedge drawn from the ring is read while
+   * it is there, and the note stays.
    */
   faceGuessed?: boolean;
   /**
@@ -2972,12 +2974,13 @@ export class Doc {
       }
     } else if (kind === 'b') {
       this.dirtyBonds.add(id);
-      const old = this.bonds.get(id);
+      const old = this.bonds.get(id), to = e as Bond | null | undefined;
+      // (one that keeps its two atoms keeps its place in their lists: a loop over an atom's bonds that changes them would pass over every other one)
+      const stays = !!old && !!to && old.a1 === to.a1 && old.a2 === to.a2;
       if (old) {
         if (old.sigma) this.sigmaBondCount--;
         this.bondLenShrunk = true;
-        this.detach(old.a1, id);
-        this.detach(old.a2, id);
+        if (!stays) { this.detach(old.a1, id); this.detach(old.a2, id); }
         this.dirtyAtoms.add(old.a1);
         this.dirtyAtoms.add(old.a2);
         this.noteAtom(old.a1);
@@ -2991,8 +2994,7 @@ export class Doc {
         this.noteAtom(b.a1);
         this.noteAtom(b.a2);
         this.bonds.set(id, b);
-        this.attach(b.a1, id);
-        this.attach(b.a2, id);
+        if (!stays) { this.attach(b.a1, id); this.attach(b.a2, id); }
         this.noteBondLength(b);
       } else {
         this.bonds.delete(id);
@@ -3354,6 +3356,16 @@ export class Doc {
     return b;
   }
 
+  /**
+   * Whether a wedge just drawn, or turned end for end, on a chair's bond to a group takes the note that its face is not
+   * given (faceGuessed): from the ring to a group that starts with a double bond, a face from then on, plain again too.
+   * To another group, or where either end can be the ring's, the note stays, and the wedge is read while it is there (ring-views.ts).
+   */
+  private saysFace(now: Bond): boolean {
+    const inRing = (at: number) => (this.adj.get(at) ?? []).some((bid) => bid !== now.id && this.ringThroughBond(bid) !== null);
+    return (this.adj.get(now.a2) ?? []).some((bid) => bid !== now.id && this.bonds.get(bid)?.order === 2) && !inRing(now.a2);
+  }
+
   updateBond(id: number, patch: Partial<Bond>): void {
     const b = this.bonds.get(id);
     if (!b) return;
@@ -3368,8 +3380,8 @@ export class Doc {
     // (a single bond's face the chair noted as not given is given once a wedge is drawn on it; any
     // other look, plain bold say, gives no face and keeps the note; a ring S=O's =O keeps its note,
     // as Bond.faceGuessed says)
-    if ('display' in patch && next.order === 1 && !('faceGuessed' in patch)
-      && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge')) delete next.faceGuessed;
+    if (next.faceGuessed && ('display' in patch || (next.a1 === b.a2 && next.a2 === b.a1)) && next.order === 1 && !('faceGuessed' in patch)
+      && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.saysFace(next)) delete next.faceGuessed;
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
     if (!next.sigma) delete next.sigma;

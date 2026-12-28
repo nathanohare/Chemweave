@@ -118,17 +118,21 @@ export function dimerUnit(formula: string): boolean {
   const ions = [...f.matchAll(ION_LIGAND)].reduce((t, m) => t + Number(m[2] || 1) * (m[1] ? 2 : 1), 0);
   const halides = groups.filter((g) => !/^O(?:Me|Et|iPr|tBu)/.test(g.name)).reduce((t, g) => t + g.n, 0) + [...f.matchAll(/F(?![a-z])\)?(\d*)/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
   const charges = halides + ions;
+  // (the F of a TFA is among the halides above, one for each place it is written: what its number adds to that)
+  const tfas = [...f.matchAll(/TFA(?![a-z])\)?(\d*)/g)], more = tfas.reduce((t, m) => t + Number(m[1] || 1) - 1, 0);
   // (an alkyl or aryl on the metal has a charge as a halide has, [PtMe2Cl2]2-; not the methyls of a PMe2Ph, a C6Me6 or an Me2NH, nor the three of the tetramer [PtMe3I]4)
   const alkyls = metalAlkyls(f);
   // (a pyridine written as a formula, NC5H5 or C5H5N, is no ring ligand of this kind: [Ru(NC5H5)6]2+ is one metal's)
   const ring = f.replace(/NC5H5|C5H5N(?![a-z])/g, '');
-  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(ring)) return !!metals.length && ions < 2 && !(charges > 2 && (groupNumber(SYMBOLS.indexOf(metals[0][1])) ?? 0) > 7) && !(charges > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
+  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(ring)) return !!metals.length && ions < 2 && !(charges + more > 2 && (groupNumber(SYMBOLS.indexOf(metals[0][1])) ?? 0) > 7) && !(charges + more > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
   if (/B\d+H\d/.test(f)) return false;
   if (charges > 2 && metals.length && /^\[?[A-Z][a-z]?(?:\(?(?:F|Cl|Br|I)\)?\d*)+\]?$/.test(f.replace(/\]\d*$/, ']'))) return false;
-  if (charges + (/acac/.test(f) ? 1 : 0) > 2 && /^(?:Cu|Ag|Zn|Cd|Hg)$/.test(metals[0]?.[1] ?? '')) return false;
+  if (charges + more + (/acac/.test(f) ? 1 : 0) > 2 && /^(?:Cu|Ag|Zn|Cd|Hg)$/.test(metals[0]?.[1] ?? '')) return false;
   // (those beside a halide have charges too, [PdCl2(O2CMe)2]2-; alone they bridge, [Pd(O2CMe)2]2)
   const acids = halides ? [...formula.matchAll(ACID)].reduce((t, m) => t + Number(m[1] || 1), 0) : 0;
-  return charges + acids + (alkyls === 3 && charges === 1 ? 0 : alkyls) < 4 && (groups.some((g) => g.n <= 2) || [...f.matchAll(ONE_THIOLATE)].length === 1 || (!charges && HYDRIDE_LAST.test(f)));
+  // (nor are they counted twice, and an alkoxide or a hydride on the metal beside them has a charge too: [Pd(OMe)(TFA)3]2-, [PtHCl2(TFA)]2-; a thiolate is among the ions)
+  const beside = tfas.length ? groups.filter((g) => /^O(?:Me|Et|iPr|tBu)/.test(g.name)).reduce((t, g) => t + g.n, 0) + [...f.matchAll(/\(O(?:Ph|Bn)\)(\d*)/g)].reduce((t, m) => t + Number(m[1] || 1), 0) + (/^\[?[A-Z][a-z]?H(?![a-z\d])/.test(f) ? 1 : 0) - tfas.length : 0;
+  return charges + acids + beside + (alkyls === 3 && charges === 1 ? 0 : alkyls) < 4 && (groups.some((g) => g.n <= 2) || [...f.matchAll(ONE_THIOLATE)].length === 1 || (!charges && HYDRIDE_LAST.test(f)));
 }
 
 /** The bracket that closes just before `end` in `text`, whole: the [Cp*Fe] of [Cp*Fe]2- (looked for 200 characters back at most). */

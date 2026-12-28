@@ -29,18 +29,44 @@ export const BUILT_IN_LOOKS: HighlightLookPreset[] = [
   { name: 'Transparent', style: { smooth: true, transparency: 0.5 } },
 ];
 
+/** How many looks of your own are kept, and how long a name is. */
+export const MAX_LOOKS = 100, MAX_LOOK_NAME = 80;
+
+/** A look's name as it is kept: no longer than MAX_LOOK_NAME. */
+export const lookName = (name: string): string => [...name.trim().slice(0, 2 * MAX_LOOK_NAME)].slice(0, MAX_LOOK_NAME).join('').trim();
+
+/** A name as it is kept that none of `looks` has: numbered, (2), when it was cut short to one of theirs. */
+function freeName(name: string, looks: readonly HighlightLookPreset[]): string {
+  const kept = lookName(name), short = [...kept].slice(0, MAX_LOOK_NAME - 6).join('').trimEnd(), taken = new Set(looks.map((l) => l.name));
+  let out = kept;
+  for (let n = 2; n <= MAX_LOOKS + 1 && taken.has(out); n++) out = `${short} (${n})`;
+  return out;
+}
+
+/**
+ * Your own looks with one more, saved last: in place of one of the same name (one too long to be kept whole takes no other's place), or null when
+ * there are as many as are kept, so none is saved that the next start would leave out.
+ */
+export function withLook(own: readonly HighlightLookPreset[], look: HighlightLookPreset): HighlightLookPreset[] | null {
+  const name = [...look.name.trim()].length > MAX_LOOK_NAME ? freeName(look.name, own) : lookName(look.name), rest = own.filter((l) => l.name !== name);
+  return rest.length >= MAX_LOOKS ? null : [...rest, { ...look, name }];
+}
+
 /** Your own looks as read from the settings file, keeping only what makes sense. */
 export function parseLooks(raw: unknown): HighlightLookPreset[] {
   if (!Array.isArray(raw)) return [];
   const out: HighlightLookPreset[] = [];
+  const seen = new Set<string>();
   for (const r of raw) {
     if (!r || typeof r !== 'object') continue;
     const v = r as Record<string, unknown>;
-    if (typeof v.name !== 'string' || !v.name.trim() || out.some((o) => o.name === v.name)) continue;
+    if (typeof v.name !== 'string' || !v.name.trim() || seen.has(v.name.trim())) continue;
+    seen.add(v.name.trim());
     const style = highlightStyleFromTag(JSON.stringify(v.style ?? {})) ?? {};
     const colour = typeof v.colour === 'string' && /^#[0-9a-f]{6}$/i.test(v.colour) ? v.colour.toLowerCase() : undefined;
-    out.push({ name: v.name.trim().slice(0, 80), ...(colour ? { colour } : {}), style });
-    if (out.length >= 100) break;
+    // (two long names alike as far as they are kept are two looks still: the second is numbered)
+    out.push({ name: freeName(v.name, out), ...(colour ? { colour } : {}), style });
+    if (out.length >= MAX_LOOKS) break;
   }
   return out;
 }

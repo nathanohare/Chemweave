@@ -54,7 +54,7 @@ import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } fr
 import { addInk } from './editor/stacking';
 import { Editor, TOOLS, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
-import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
+import { BUILT_IN_LOOKS, MAX_LOOKS, withLook, type HighlightLookPreset } from './ui/highlight-looks';
 import { figureBox } from './editor/table-figs';
 import { atomsBox, type Align, units, moveUnit, joinLoose, withFrameContents } from './editor/arrange';
 import { defaultColumns } from './editor/grid-arrange';
@@ -75,7 +75,7 @@ import { COMMON_ADDUCTS } from './chem/hrms';
 import { addLookups, lookupOf, type LookedUp } from './chem/lookup-smiles';
 import { foundAsText, pubchemName, pubchemFind, pubchemCompound, compoundPage, pubchemCidForCas } from './chem/pubchem';
 import { unreadPart } from './chem/name-error';
-import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, type CasDeps, type CasFound } from './chem/cas';
+import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, casKey, isomerNote, sameIsomerDrawn, ISOMER_NOTE, libraryCasCompound, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
 import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
@@ -118,7 +118,7 @@ import { clipboardChemistryText, molfileOrSmiles, ownMolfile } from './chem/text
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { cappedScale } from './ui/picture-scale';
-import { TEXT_OBJECT_FILE, downloadObjectFile, objectFile, watchObjectFile } from './ui/watch-object-file';
+import { TEXT_OBJECT_FILE, WATCH_EVERY_MS, ZIPPED_OFFICE, bringInObjectSaves, downloadObjectFile, objectFile, watchObjectFile, wholeObjectFile } from './ui/watch-object-file';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -288,7 +288,7 @@ import { joinGroupOf, nameInPlaceOf } from './chem/take-place';
 import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countSaltElectrons, electronPrefs, genericMetalNotes } from './chem/electrons';
-import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
+import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, isReservedNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
@@ -379,7 +379,7 @@ import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice, ScanRan } from './ui/newman-chart-tab';
 import { NOT_RELAXED } from './chem/conformer-rank';
-import { newmanCentres, newmanTextSize, parseNewmanPrefs, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
+import { newmanCentres, newmanTextSize, heldNewman, parseNewmanPrefs, staleNewman, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
 import { depthCues, sheetTurn } from './editor/perspective';
 import { times, turnX, turnZ } from './chem/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
@@ -3971,7 +3971,28 @@ function newmanWhenShown(key: object, id: number): void {
   newmanLater.set(key, ids);
 }
 /** Called each frame: the projections left waiting for the drawing showing now. */
+let newmanSeen: object | null = null, newmanVersion = -1;
+/** Those taken up in each drawing: once each, so an Undo of it stays undone and one that can't be calculated is said once. */
+const newmanTaken = new WeakMap<object, Set<number>>();
 function redoWaitingNewman(): void {
+  // (those a file was saved with half a second too early, in a drawing just shown or in one pasted into it)
+  if (newmanSeen !== doc.contentsKey || newmanVersion !== doc.version) {
+    newmanSeen = doc.contentsKey;
+    newmanVersion = doc.version;
+    for (const id of staleNewman(doc)) {
+      const taken = newmanTaken.get(newmanSeen) ?? new Set<number>();
+      if (taken.has(id)) continue;
+      newmanTaken.set(newmanSeen, taken.add(id));
+      newmanWhenShown(newmanSeen, id);
+    }
+    // (one that has other things in its frame isn't drawn again by itself, which would take them away: said instead)
+    for (const id of heldNewman(doc)) {
+      const taken = newmanTaken.get(newmanSeen) ?? new Set<number>();
+      if (taken.has(id)) continue;
+      newmanTaken.set(newmanSeen, taken.add(id));
+      flash('A Newman projection here is older than the last change to its structure. It was left as it is because something else lies in its frame. To draw it again, double-click it, but copy what you need from inside it first.', 9000);
+    }
+  }
   const ids = newmanLater.get(doc.contentsKey);
   if (!ids) return;
   newmanLater.delete(doc.contentsKey);
@@ -5668,7 +5689,7 @@ async function cleanUpChoices(): Promise<void> {
   const preview = (k: number, turn: number, mirror: boolean) => {
     const d = extractDrawing(doc, sel);
     const laid = pickOf(k, turn, mirror).map((o): Relaid => ({
-      atoms: [...o.pos].filter(([id]) => d.atoms.has(id)).map(([id, p]) => [id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) }]),
+      atoms: [...o.pos].filter(([id]) => d.atoms.has(id)).map(([id, p]) => [id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.unmark?.includes(id) ? { hDot: undefined } : o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) }]),
       bonds: [...o.displays].filter(([id]) => d.bonds.has(id)).map(([id, look]) => { const e = o.ends?.get(id); return [id, { display: look, ...(e ? { a1: e[0], a2: e[1] } : {}) }]; }),
     }));
     // (its repeat brackets where they will go, and as drawn where brackets elsewhere on the page keep it from being laid out)
@@ -6088,6 +6109,7 @@ async function defineNickname(): Promise<void> {
     { ok: 'Define', note: `Select a group attached to a structure by one bond. Its abbreviation can then be typed as an atom label (like Boc or TBS), with formula and mass calculated. The group is ${g.smiles}.` });
   const name = got?.name.trim();
   if (!name) return;
+  if (isReservedNickname(name)) { flash(`“${name}” is a formula. Choose another name.`, 6000); return; }
   if (isBuiltInNickname(name)) { flash(`“${name}” is already an abbreviation. Choose another name.`, 6000); return; }
   if (/\s/.test(name)) { flash('An abbreviation can\'t have spaces in it.'); return; }
   ownNicknames = { ...ownNicknames, [name]: g.smiles };
@@ -7195,6 +7217,7 @@ const ws: Workspace = new Workspace(doc, {
     return 'stop';
   },
   drawingLent: (tab) => drawingLent(tab),
+  bringIn: (tab) => bringInObjectSaves(tab),
   beforeSaveAs: (tab, name) => offerChemdrawToPictures(tab, name),
   saved: (tab, data, how, was) => { keeper.saved(tab, data, how, was); if (how !== 'autosaved' || fileScans.owed(ws.mainOf(tab))) void noteFileCompounds(tab).catch(() => {}); },
   autoSaveFailed: (tab, msg) => keeper.autoSaveFailed(tab, msg),
@@ -9476,8 +9499,8 @@ function objectPictureOf(name: string, bytes: Uint8Array, icon: boolean): Promis
  * the file is checked every couple of seconds, and each save there is handed to `changed` once
  * the file has stopped changing. In a browser the file is downloaded instead.
  */
-async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => void): Promise<string | null> {
-  // (the watch for its saves ends with the tab the object is in: a closed tab has nobody to hand the changes to)
+async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => unknown): Promise<string | null> {
+  // (the watch for its saves ends with the tab the object is in, or with the last window of its document: a closed one has nobody to hand the changes to)
   const tab = ws.mainOf(ws.active);
   if (!isTauri()) {
     return downloadObjectFile(file.name, (name, extension) => writeFile({ kind: 'none' }, name, file.bytes, { description: name, extension, mime: 'application/octet-stream' }));
@@ -9496,7 +9519,9 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   if (!await mayOpenObject(written.name)) return null;
   let path: string, dir = '';
   // (its temporary copy goes with the tab: the file may be private. One its program still holds open may stay, on Windows)
-  const discard = () => { if (dir) void invoke('ole_object_folder_remove', { dir }).catch(() => { /* left for the system's own clean-up */ }); };
+  // (nor does one with a save in it that the document didn't get)
+  let missed = false;
+  const discard = () => { if (dir && !missed) void invoke('ole_object_folder_remove', { dir }).catch(() => { /* left for the system's own clean-up */ }); };
   try {
     dir = await invoke<string>('ole_object_folder');
     path = joinPath(dir, written.name);
@@ -9507,8 +9532,25 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
     discard();
     return `Could not open ${written.name}: ${String(e)}`;
   }
-  const stamp = async () => { const s = await stampOf({ kind: 'path', path }); return s ? `${s.modified}:${s.size}` : ''; };
-  watchObjectFile({ stamp, read: () => readRef({ kind: 'path', path }), changed, alive: () => ws.tabs.includes(tab), gone: discard, emptyOk: TEXT_OBJECT_FILE.test(written.name) }, await stamp());
+  // (an error is no missing file: the watch looks again, and closing doesn't take the save for finished)
+  const stamp = async () => { const s = await invoke<{ modified: number; size: number } | null>('file_stamp', { path }); return s ? `${s.modified}:${s.size}` : ''; };
+  watchObjectFile({
+    stamp, read: () => readRef({ kind: 'path', path }), gone: discard,
+    // (one that comes in after all, its tab kept open, is no longer missed; one the document couldn't take is, and why was said)
+    changed: async (b) => {
+      missed = true;
+      missed = (await changed(b)) === false;
+      return !missed;
+    },
+    alive: () => ws.tabs.includes(ws.heirOf(tab)), owner: () => ws.heirOf(tab),
+    emptyOk: TEXT_OBJECT_FILE.test(written.name), whole: (b) => wholeObjectFile(written.name, b), steady: ZIPPED_OFFICE.test(written.name) ? 0 : WATCH_EVERY_MS,
+    // (as the tab or the window closes, in a box that waits: a message would go with the window)
+    missed: (closing) => {
+      missed = true;
+      const said = `The last changes to ${written.name} could not be brought into the document. They are in ${path}.`;
+      return closing ? showError(said) : flash(said, 12000);
+    },
+  }, await stamp().catch(() => ''));
   return null;
 }
 
@@ -13227,8 +13269,13 @@ function siMenu(): MenuItem | null {
     const name = t.si!.title;
     items.push({ label: name.length > 44 ? name.slice(0, 42).trimEnd() + '…' : name, run: () => {}, disabled: true, title: name });
     for (const sec of sections) {
-      const hit = number ? sec.ids.get(number) : undefined;
-      items.push({ label: sec.name, key: hit ? `as ${number}` : 'new compound', title: hit ? `Put this structure on ${number}’s page (its structure is replaced)` : 'A new compound page at the end of this section, with this structure', run: () => void addStructureToSi(t, sec.id, hit, number) });
+      const hits = (number ? sec.ids.get(number.toLowerCase()) : undefined) ?? [];
+      if (!hits.length) items.push({ label: sec.name, key: 'new compound', title: 'A new compound page at the end of this section, with this structure', run: () => void addStructureToSi(t, sec.id) });
+      // (an ID on several pages: each page to choose from, by its place and name)
+      hits.forEach((hit, i) => {
+        const page = hits.length > 1 ? `${number} (${i + 1} of ${hits.length}${hit.name ? `: ${hit.name.length > 40 ? hit.name.slice(0, 38).trimEnd() + '…' : hit.name}` : ''})` : number!;
+        items.push({ label: sec.name, key: `as ${page}`, title: `Put this structure on ${hits.length > 1 ? `the page of ${page}` : `${number}’s page`} (its structure is replaced)`, run: () => void addStructureToSi(t, sec.id, hit.id, page) });
+      });
     }
   }
   if (items.length) items.push(null);
@@ -13249,6 +13296,7 @@ async function addStructureToSi(tab: Tab, sectionId: string, replace?: string, n
     // (one that can't be read now is not replaced unseen: '' is a page that showed none)
     const was = there && await tab.si?.readStructure(there).catch(() => '');
     if (got.length !== 1) { flash('Select one structure to put on an existing compound page.', 6000); return; }
+    if (!there) { flash(`${number} is no longer in “${title}”.`, 6000); return; }
     const sure = await askChoice('Replace Structure', `Put this structure on ${number}’s page in “${title}”? The structure there now is replaced.`, [{ value: 'yes', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     if (sure !== 'yes') return;
     if (await mode.replaceFromCanvas(tab, replace, got[0].molfile, was)) {
@@ -17909,10 +17957,12 @@ async function saveHighlightLook(): Promise<void> {
   const name = got?.name.trim();
   if (!got || !name) return;
   const look: HighlightLookPreset = { name, ...(got.colour === 'true' ? { colour: h.colour } : {}), style: tidyStyle(h.style) ?? {} };
-  ownLooks = [...ownLooks.filter((l) => l.name !== name), look];
+  const kept = withLook(ownLooks, look);
+  if (!kept) { flash(`You have ${MAX_LOOKS} saved highlight styles, the most that are kept. Delete one first (Chemistry ▸ Highlight and Fill ▸ Delete Highlight Style).`, 8000); return; }
+  ownLooks = kept;
   storeSettings();
   looksChanged();
-  flash(`Saved the style “${name}”.`);
+  flash(`Saved the style “${kept[kept.length - 1].name}”.`);
 }
 
 /** Chemistry > Highlight and Fill > Delete Highlight Look…: forget one of your own looks. */
@@ -19983,7 +20033,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
 
 let analysisTimer = 0;
 /** The structures last analysed, for the panel's buttons. */
-let lastAnalysis: { results: LookedUp[]; frags: Set<number>[]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
+let lastAnalysis: { results: LookedUp[]; frags: Set<number>[]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** Each structure's molfile with its dative bonds kept, which says the isomer a SMILES doesn't (casKey). */ isomers?: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
 /** The ion for m/z, the isotope pattern and the HRMS text: picked in the m/z row of the Analysis panel. */
 const adductSel = { value: COMMON_ADDUCTS[0] };
 $('#analysis-body').addEventListener('change', (e) => {
@@ -20104,28 +20154,31 @@ const casStates = new Map<string, CasState>();
  * A structure's CAS RN line: as looked up this session, else straight from your Compound
  * Library (once it has been read) or the answers kept on this computer, without going online.
  */
-function casStateOf(smiles: string): CasState {
-  const st = casStates.get(smiles);
+function casStateOf(smiles: string, molfile = ''): CasState {
+  const st = casStates.get(casKey(smiles, molfile));
   if (st) return st;
-  const mine = library.loaded ? library.now.compounds.find((c) => c.smiles === smiles && readCas(c.cas)?.kind === 'cas') : undefined;
-  if (mine) return { kind: 'found', cas: [readCas(mine.cas)!.cas], name: mine.name || undefined, from: 'your Compound Library' };
+  const mine = library.loaded ? libraryCasCompound(library.now.compounds, smiles, molfile, (c) => readCas(c.cas)?.kind === 'cas') : undefined;
+  const unsure = mine && !sameIsomerDrawn(mine, molfile) ? ISOMER_NOTE : '';
+  if (mine) return { kind: 'found', cas: [readCas(mine.cas)!.cas], name: mine.name || undefined, from: 'your Compound Library', ...(unsure && { note: unsure }) };
   const kept = casMemory.byKey(smiles);
-  if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source, ...(foundAsText(kept.as) && { note: foundAsText(kept.as) }) };
+  const note = kept ? isomerNote(foundAsText(kept.as) ?? '', molfile) : '';
+  if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source, ...(note && { note }) };
   return { kind: 'idle' };
 }
 
 /** The Analysis panel's Find button (and Find CAS RN): the structure's CAS RN, shown in its line. */
-async function findCas(smiles: string, fresh = false): Promise<CasFound | null> {
-  if (casStates.get(smiles)?.kind === 'busy') return null;
-  casStates.set(smiles, { kind: 'busy' });
+async function findCas(smiles: string, fresh = false, molfile = ''): Promise<CasFound | null> {
+  const key = casKey(smiles, molfile);
+  if (casStates.get(key)?.kind === 'busy') return null;
+  casStates.set(key, { kind: 'busy' });
   scheduleAnalysis(true);
   let got: CasFound;
   try {
-    got = await casForStructure(smiles, casDeps(), fresh);
+    got = await casForStructure(smiles, casDeps(), fresh, molfile);
   } catch (e) {
     got = { kind: 'error', message: (e as Error).message };
   }
-  casStates.set(smiles, got);
+  casStates.set(key, got);
   scheduleAnalysis(true);
   return got;
 }
@@ -20187,7 +20240,8 @@ async function findCasChosen(): Promise<void> {
   const key = await chosenLookup(f);
   if (!key) return;
   showAnalysisList();
-  const got = await findCas(key, casStates.get(key)?.kind === 'none' || casStates.get(key)?.kind === 'error');
+  const molfile = drawnOutMolfile(doc, weighInputs(doc, f, editor.measure()).atoms, { coordination: true }).molblock, had = casStates.get(casKey(key, molfile))?.kind;
+  const got = await findCas(key, had === 'none' || had === 'error', molfile);
   $('#analysis-body .an-cas')?.scrollIntoView({ block: 'nearest' });
   if (got?.kind === 'found') flash(`CAS RN ${got.cas[0]}${got.name ? ` (${got.name})` : ''}, from ${got.from}. It is in the Analysis panel.${got.note ? ` ${got.note}` : ''}`, got.note ? 10000 : undefined);
   else if (got) flash(got.message, 7000);
@@ -20238,7 +20292,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   const page = t.closest<HTMLElement>('[data-pubchem-page]');
   if (page) { e.preventDefault(); openWebPage(compoundPage(Number(page.dataset.pubchemPage))); return; }
   const findBtn = t.closest<HTMLButtonElement>('button[data-cas]');
-  if (findBtn && lastAnalysis) { const r = lastAnalysis.results[Number(findBtn.dataset.cas)]; if (r?.smiles) void findCas(lookupOf(r), casStates.has(lookupOf(r))); return; }
+  if (findBtn && lastAnalysis) { const r = lastAnalysis.results[Number(findBtn.dataset.cas)]; const mb = lastAnalysis.isomers?.[Number(findBtn.dataset.cas)]; if (r?.smiles) void findCas(lookupOf(r), casStates.has(casKey(lookupOf(r), mb)), mb); return; }
   const look = t.closest<HTMLButtonElement>('button[data-pubchem]');
   if (look && lastAnalysis) { const r = lastAnalysis.results[Number(look.dataset.pubchem)]; if (r?.smiles) void lookUpOnPubChem(lookupOf(r)); return; }
   const b = t.closest<HTMLButtonElement>('button[data-insert]');
@@ -20258,7 +20312,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   if (!frag || (!frag.size && !texts.length)) return;
   if (kind === 'formula') { if (frag.size) { void attachDescriptors([frag]); return; } }
   if (kind === 'cas') {
-    const st = r?.smiles ? casStateOf(lookupOf(r)) : null;
+    const st = r?.smiles ? casStateOf(lookupOf(r), lastAnalysis.isomers?.[Number(n)]) : null;
     if (st?.kind !== 'found') return;
     if (texts.length) { underText('CAS Caption', casRuns(st.cas[0], st.note)); return; }
     const m = editor.measure();
@@ -20615,7 +20669,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   }
   await addLookups(doc, results.map((r, i) => ({ r, atoms: polymers[i] ? [] : frags[i], species: placeSpecies(doc, extras[i], editor.measure()) })), groups, (mols) => chem.analyze(mols));
   if (stale()) return;
-  lastAnalysis = { results, frags, texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), shown: shownKey, version: shownVersion, restores: shownRestores };
+  lastAnalysis = { results, frags, texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), isomers: frags.map((ids) => (ids.size ? drawnOutMolfile(doc, ids, { coordination: true }).molblock : '')), shown: shownKey, version: shownVersion, restores: shownRestores };
   // once the namer is running, every structure analysed gets its name without asking
   const prefs = analysisPrefs();
   const nameShown = prefs.autoName && prefs.rows.some((x) => x.key === 'name' && x.on);
@@ -20658,7 +20712,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids, (extras[i] ?? []).filter((c) => (captionSpecies(doc, c, editor.measure())?.charge ?? 0) < 0).length), genericMetalNotes(doc, ids)) : '',
       name: lookup ? nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }) : '',
       pubchem: lookup && lookupOf(r) ? pubchemHtml(pubchemStates.get(lookupOf(r)) ?? { kind: 'idle' }, i) : '',
-      cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r)), i) : undefined,
+      cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r), lastAnalysis?.isomers?.[i]), i) : undefined,
     }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }

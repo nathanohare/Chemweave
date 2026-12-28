@@ -13,7 +13,7 @@ import { inCisRing } from './stereo-ring';
 import { possibleStereocentres, stereoAnchor, stereoSense } from './stereo';
 import { haworthFaces } from './haworth';
 import { aromaticBondInRing } from './aromatic';
-import { givenPairs, headDonations, ionOnMetal, labelBondsAt, metalZ } from './given-pairs';
+import { givenPairs, headDonations, ionOnMetal, oxyanionOnMetal, metalZ, labelBondsAt } from './given-pairs';
 import { groupFormula } from './group-formula';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 
@@ -50,7 +50,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
   for (const id of order) {
     const drawn = doc.atoms.get(id);
     // (superoxide and the like on a metal, however typed, in its one spelling)
-    const a = drawn && (ionOnMetal(doc, drawn) ?? drawn);
+    const a = drawn && (ionOnMetal(doc, drawn) ?? oxyanionOnMetal(doc, drawn) ?? drawn);
     if (!a || a.attach) return null;
     index.set(id, g.atoms.length);
     if (a.label) {

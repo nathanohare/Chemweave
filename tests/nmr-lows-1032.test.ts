@@ -109,7 +109,7 @@ describe('Check NMR Data ▸ C-F coupling labels', () => {
     const j = await later('chem/nmr/j-label');
     for (const name of ['J_LABEL', 'J_SPACE', 'J_VALUE']) expect(j[name], name).toBeInstanceOf(RegExp);
     for (const reader of [j.J_READ, j.J_ITALIC]) expect(reader.source).toContain(j.J_LABEL.source);
-    expect(j.J_READ.source).toContain(`(${j.J_VALUE.source}(?:${j.J_SPACE.source}(?:,|and|&)${j.J_SPACE.source}${j.J_VALUE.source})*)`);
+    expect(j.J_READ.source).toContain(`(${j.J_VALUE.source}(?:${j.J_SPACE.source}(?:,(?:${j.J_SPACE.source}(?:and|AND))?|and|AND|&)${j.J_SPACE.source}${j.J_VALUE.source})*)`);
     // (so the SI Project checks read the labels Check NMR Data reads)
     for (const label of ['JC-F: 245.3 Hz', 'J_{CF}: 245.3 Hz', 'J1,2: 3.6 Hz', 'JF ≈ 245.3 Hz']) expect(couplings(`δ 162.4 (d, ${label})`).map((c) => c.value), label).toEqual([Number(label.match(/[\d.]+(?= Hz)/)![0])]);
   });
