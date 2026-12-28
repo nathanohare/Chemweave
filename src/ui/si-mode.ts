@@ -1107,7 +1107,6 @@ export class SiMode {
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { const w = this.page.clientWidth; if (w) this.page.classList.toggle('si-narrow', w < 560); }).observe(this.page);
     this.live = this.livePane();
     this.wirePageScroll();
-    this.watchTyping();
     let collapsed = false;
     try { collapsed = localStorage.getItem('si.pageCollapsed') === 'on'; } catch { /* (shown) */ }
     this.setPageCollapsed(collapsed, false);
@@ -1127,6 +1126,8 @@ export class SiMode {
     this.ribbon.querySelector('.rb-tabs')!.append(infoIcon('SI Project mode builds a Supporting Information from its sections, compounds and references; the Live Preview shows it as it compiles. An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left, or the project’s name for its cover page, table of contents and text block.', 'si-mode-info'));
     // (Bullets ▾ and Numbering ▾ offer Document mode's bullet library and number formats)
     fillListPickers(this.ribbon);
+    // (once the ribbon is there as well as the pane: typing is watched in both)
+    this.watchTyping();
     this.viewState();
     // (Wrap Text's gallery, as Document mode's: made here, the SI ribbon coming after the others were)
     buildSelectGalleries(this.ribbon);
@@ -2590,7 +2591,10 @@ export class SiMode {
 
   /** Whether something typed in a project, or being written to one, has not reached its folder yet:
    *  the browser page closing asks about it, as the tab reads saved until the writing is done. */
-  typingLeft(): boolean { return this.isTyped || this.composing || this.writing > 0; }
+  typingLeft(): boolean { return this.isTyped || this.composing || this.writing > 0 || !!this.preview?.typingLeft() || this.frontTyping(); }
+
+  /** Whether a box of the Cover Page ribbon holds a number typed and not written yet (each waits 700 ms). */
+  private frontTyping(): boolean { return this.front?.typingLeft() ?? false; }
 
   /** What `commitAll` does; it counts the writing itself, for `typingLeft`. */
   private writing = 0;
@@ -7270,10 +7274,15 @@ export class SiMode {
   private composing = false;
   private watchTyping(): void {
     // (a comment being written in the Reviewing Pane is nothing of the project yet)
-    const isOwn = (e: Event): boolean => e.target instanceof Element && !!e.target.closest('.si-review');
-    this.pane.addEventListener('input', (e) => { if (isOwn(e)) return; this.isTyped = true; this.typedAt = Date.now(); }, true);
-    this.pane.addEventListener('compositionstart', (e) => { if (!isOwn(e)) this.composing = true; }, true);
-    this.pane.addEventListener('compositionend', () => { this.composing = false; }, true);
+    // (nor a search box: Find in the Live Preview types nothing into the project, and typing in one
+    // would have the page ask about work that was never a change)
+    const isOwn = (e: Event): boolean => e.target instanceof Element && !!(e.target.closest('.si-review') || e.target.closest('.doc-find') || e.target.matches('input[type="search"]'));
+    // (the ribbon as well as the pane: the Cover Page's spacing boxes are in the ribbon)
+    for (const root of [this.pane, this.ribbon]) {
+      root.addEventListener('input', (e) => { if (isOwn(e)) return; this.isTyped = true; this.typedAt = Date.now(); }, true);
+      root.addEventListener('compositionstart', (e) => { if (!isOwn(e)) this.composing = true; }, true);
+      root.addEventListener('compositionend', () => { this.composing = false; }, true);
+    }
   }
 
   /**

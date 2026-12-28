@@ -7,7 +7,8 @@
 
 import { unzipSync, zipSync, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { MemoryFolder, isAppFile } from './folder';
-import { bumpedName, fitName, isDeviceName, windowsSafeName } from './ids';
+import { isSnapshotDocx } from './snapshot-docx';
+import { bumpedName, fitName, isDeviceName, renameNote, windowsSafeName } from './ids';
 import { zipEntryBytes } from '../io/ooxml';
 import { trimEndChars } from '../text/space-runs';
 export { windowsSafeName };
@@ -67,6 +68,13 @@ export function entryPath(name: string): string | null {
 
 /** The folders at the project's top that Chemweave puts its own files in, and leaves out of its copies by those very names (as si_file.rs OWN_FOLDERS). */
 const OWN_FOLDERS: readonly string[] = ['build', 'snapshots'];
+
+/**
+ * The names a project keeps its own things under at its top, whether or not the file holds them
+ * yet: a file moved in from beside the project's folder is never given one of these, or it would
+ * stand where the project's own front matter, sections or settings go (si_file.rs PROJECT_TOPS).
+ */
+const PROJECT_TOPS: readonly string[] = ['project.json', 'references.json', 'flags.json', 'sections', 'front', 'manuscript', 'trash'];
 
 /**
  * Which of OWN_FOLDERS a project file holds at its project's top, and the folder that top is in
@@ -193,6 +201,9 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   const reserved = new Set<string>();
   const mappedDirs = new Set<string>();
   const dirMap = new Map<string, string>();
+  // (a folder renamed as it was unpacked, from path and to path: said in a note of its own where no
+  // file in it was renamed too, as the desktop app says it (si_file.rs folder_notes))
+  const folderRenames = new Map<string, [from: string, to: string]>();
   const bumps = new Map<string, number>();
   let active: number[] = [];
   for (let i = 0; i < planned.length; i++) active.push(i);
@@ -239,6 +250,9 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
           dirMap.set(mapKey, found[0]);
           chosen = found[0];
         }
+        const from = p.parts.slice(0, depth + 1).join('/');
+        const to = (p.mappedDirs.length ? p.mappedDirs.join('/') + '/' : '') + chosen;
+        if (from !== to) folderRenames.set(from, [from, to]);
       }
       p.mappedDirs.push(chosen);
       p.mappedKey = joinKey(p.mappedKey, chosen);
@@ -276,7 +290,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     const finalPath = dirPrefix + chosenLast;
     const origPath = p.parts.join('/');
     if (finalPath !== origPath) {
-      const note = `${origPath} → ${finalPath}`;
+      const note = renameNote(origPath, finalPath);
       if (!noted.has(note)) { noted.add(note); renamed.push([finalPath, note]); }
     }
     byPath.set(finalPath, p.bytes);
@@ -292,16 +306,24 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   // (a whole top name is moved at once, as the desktop app moves whole entries, so a folder beside
   // the project never merges into one of the project's own)
   const beside = new Map<string, string>();
+  // (what sat beside the project's folder and is left where it is: the project file keeps nothing
+  // outside the project, and these are the names it would drop from inside it too)
+  const left = new Set<string>();
   if (root !== '') {
     // (names of the project's own, and the app's own folders, which a save leaves out: a file
     // moved under one of those would be dropped at the next save)
-    const taken = new Set([...[...byPath.keys()].filter(under).map((p) => p.slice(root.length).split('/')[0].toLowerCase()), ...OWN_FOLDERS]);
+    // ('__proto__' is refused as a name inside the project, so no moved file is bumped into it)
+    const taken = new Set([...[...byPath.keys()].filter(under).map((p) => p.slice(root.length).split('/')[0].toLowerCase()), ...OWN_FOLDERS, ...PROJECT_TOPS, '__proto__']);
     const tops = new Map<string, string>();
     for (const p of [...byPath.keys()].filter((x) => !under(x)).sort()) {
       const top = p.split('/')[0];
       // (not the app's own files, nor what a zip made in the Finder or by Windows puts beside a
       // folder: the save leaves them out wherever they sit, and the person never put them in the project)
       if (isAppFile(top) || top.startsWith('~$') || top.startsWith('._') || ['__macosx', 'thumbs.db', 'desktop.ini'].includes(top.toLowerCase())) continue;
+      // (nor what the project file itself leaves out at the project's top: another project file
+      // (.chemsi) and a Word snapshot are made again or are a file of their own, and moving them in
+      // would promise to keep them where the next save would drop them. Said in a note of its own)
+      if (p === top && (/\.chemsi$/i.test(top) || isSnapshotDocx(top))) { left.add(top); continue; }
       let as_ = tops.get(top.toLowerCase());
       if (as_ === undefined) {
         as_ = top;
@@ -312,7 +334,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
         }
         taken.add(as_.toLowerCase());
         tops.set(top.toLowerCase(), as_);
-        const note = `${top} → ${root}${as_}`;
+        const note = renameNote(top, `${root}${as_}`);
         if (!noted.has(note)) { noted.add(note); folder.renamed.push(note); }
       }
       beside.set(p, as_ + p.slice(top.length));
@@ -332,7 +354,17 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     folder.files.set(rel, v);
     if (isHidden(rel) && !rel.split('/').some(isAppFile)) folder.keptHidden.add(rel);
   }
+  for (const name of [...left].sort()) folder.leftBeside.push(name);
   for (const [p, note] of renamed) if (under(p)) folder.renamed.push(note);
+  // (a renamed folder whose files all kept their own names: said as the folder itself, once, and
+  // not where a file in it is named in a note already)
+  for (const [from, to] of folderRenames.values()) {
+    if (!under(to)) continue;
+    // (a note of a file in it starts with that folder's own old path, as the desktop app has it)
+    if (renamed.some(([, note]) => note.startsWith(`${from}/`))) continue;
+    const note = renameNote(`${from}/`, `${to}/`);
+    if (!noted.has(note)) { noted.add(note); folder.renamed.push(note); }
+  }
   folder.renamedRoot = root.replace(/\/$/, '');
   return folder;
 }

@@ -360,6 +360,13 @@ export class SiPreview {
   }
 
   /**
+   * Whether something typed in the Live Preview has not reached the project yet: an edit waiting
+   * for its 700 ms, one being written, or a composition in the text it is in. The page closing
+   * asks about it (SiMode.typingLeft).
+   */
+  typingLeft(): boolean { return this.dirty.size > 0 || this.fresh.size > 0 || this.busy || (!!this.file && this.file.ed.composing !== null); }
+
+  /**
    * Show a compile. Typing not yet written keeps the text it is in: the compile waits for it. A
    * compile started before the last typing was written is not shown (a newer one follows the
    * write), unless `force` (after a write failed: the stored text again).

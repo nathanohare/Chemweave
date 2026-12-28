@@ -255,6 +255,29 @@ fn seg_name(n: &str) -> String {
 /// copies by those very names (build/ from a saved file, snapshots/ from a snapshot).
 const OWN_FOLDERS: &[&str] = &["build", "snapshots"];
 
+/// The names a project keeps its own things under at its top, whether or not the project holds
+/// them yet: a file moved in from beside the project's folder is never given one of these, or it
+/// would stand where the project's own front matter, sections or settings go (unpack-memory.ts
+/// PROJECT_TOPS).
+/// What a rename note puts between the two paths: no file name can hold it, so the paths are
+/// always told apart, however a name is spelled (src/si/ids.ts RENAME_MARK).
+pub const RENAME_MARK: &str = "\u{0}";
+
+const PROJECT_TOPS: &[&str] = &["project.json", "references.json", "flags.json", "sections", "front", "manuscript", "trash"];
+
+/// The tail of a Word snapshot's name (snapshot-docx.ts SNAPSHOT_TAIL), which a project file leaves out.
+const SNAPSHOT_TAIL: &str = " (Snapshot).docx";
+/// The name a Word snapshot is given where the project's title gives none (snapshot-docx.ts SNAPSHOT_FALLBACK).
+const SNAPSHOT_FALLBACK: &str = "SI (Snapshot).docx";
+
+/// Whether the project file would leave a name out at the project's top: another project file, or
+/// a Word snapshot, which is made again from the project. Moving such a file into the project
+/// would promise to keep it where the next save would drop it.
+fn packing_drops(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".chemsi") || name == SNAPSHOT_FALLBACK || name.ends_with(SNAPSHOT_TAIL)
+}
+
 /// Which of OWN_FOLDERS a zip holds at its project's top, and how deep that top is (0, or 1 for a zip
 /// of the folder), from its entries as names and whether each is a folder. On a disk that doesn't
 /// tell case apart, a Build/ of the person's own beside build/ would be unpacked into it and lost
@@ -300,8 +323,8 @@ fn own_folder_name(parts: &[String], depth: usize, root: &[String], own: &[&str]
 /// Unpack the zip at `file` into `into` (which must not hold anything yet). Gives where the
 /// project's own folder is in it: `into` itself, or the one folder inside that holds the
 /// project.json (a zip of the folder, as Chem SI Assistant's snapshots are).
-/// Also gives the zipped names that were renamed as they were unpacked ("sections/aux.cdxml →
-/// sections/_aux.cdxml"). With `rename_devices` (on Windows), a file or folder named like a
+/// Also gives the zipped names that were renamed as they were unpacked, each the two paths with
+/// RENAME_MARK between them (shown as "sections/aux.cdxml → sections/_aux.cdxml"). With `rename_devices` (on Windows), a file or folder named like a
 /// Windows device, or with a name Windows can't make ("Scheme 1: overview.cdxml"), is unpacked
 /// under a name it can (windows_safe_name): writing it as it is would write to the device, or
 /// fail, and leaving it out would lose it at the next save, which packs the folder again. (The
@@ -309,7 +332,7 @@ fn own_folder_name(parts: &[String], depth: usize, root: &[String], own: &[&str]
 /// here instead, with the same "..", root and drive checks.) Where names in any letter case are one
 /// file, a Build/ or Snapshots/ beside the build/ or snapshots/ in the zip is renamed too
 /// (own_folder_name).
-pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(PathBuf, Vec<String>), String> {
+pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(PathBuf, Vec<String>, Vec<String>), String> {
     let mut renamed: Vec<String> = Vec::new();
     // (only an ordinary file, links followed: a pipe or a device dropped or opened in its place is refused, not waited on)
     if cfg!(windows) && crate::windows_device_path(&file.to_string_lossy()) {
@@ -559,7 +582,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             let orig_path = p.parts.join("/");
             let final_path = rel.to_string_lossy().replace('\\', "/");
             if final_path != orig_path {
-                let note = format!("{orig_path} → {final_path}");
+                let note = format!("{orig_path}{RENAME_MARK}{final_path}");
                 if noted.insert(note.clone()) {
                     renamed.push(note);
                 }
@@ -601,18 +624,22 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     for (orig_path, final_path) in folder_notes {
         let under = format!("{orig_path}/");
         if !renamed.iter().any(|n| n.starts_with(&under)) {
-            let note = format!("{orig_path}/ → {final_path}/");
+            let note = format!("{orig_path}/{RENAME_MARK}{final_path}/");
             if noted.insert(note.clone()) {
                 renamed.push(note);
             }
         }
     }
     let project = project_in(into).ok_or_else(|| format!("{} is not an SI project file: it has no {PROJECT_FILE}.", file.display()))?;
+    // (what sat beside the project's folder that a project keeps nothing of: left where it is, and said)
+    let mut left: Vec<String> = Vec::new();
     // (anything the file held beside the project's own folder is moved into it: a save packs the
     // project's folder, so a file left out here would be dropped from the file the next time it is
     // saved. The person is told where each went, as they are told about a renamed file.)
     if project != into {
-        for moved in beside_project(into, &project)? {
+        let (moved_in, left_beside) = beside_project(into, &project)?;
+        left = left_beside;
+        for moved in moved_in {
             let from = into.join(&moved);
             let mut to_name = moved.clone();
             let mut n = 0;
@@ -626,7 +653,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             let to = project.join(&to_name);
             std::fs::rename(&from, &to).map_err(|e| format!("Could not move {} into {}: {e}", from.display(), project.display()))?;
             let under = project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let note = format!("{moved} → {under}/{to_name}");
+            let note = format!("{moved}{RENAME_MARK}{under}/{to_name}");
             if noted.insert(note.clone()) {
                 renamed.push(note);
             }
@@ -641,7 +668,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     }
     let kept: Vec<String> = files_of(&project, &[], Some(&ALL_HIDDEN))?.into_iter().map(|(rel, _)| rel).filter(|rel| is_hidden(rel)).collect();
     write_kept_hidden(&project, &kept)?;
-    Ok((project, renamed))
+    Ok((project, renamed, left))
 }
 
 /// Write a working copy's list of the hidden files to keep (empty for a new project): a working
@@ -839,25 +866,40 @@ fn temp_save(name: &str) -> bool {
 /// held beside it (a zip of the folder, with other files put in beside that folder). The app's own
 /// files and what a zip made in the Finder or by Windows puts beside a folder are not the person's,
 /// and are left where they are: the save leaves them out wherever they sit (files_of).
-fn beside_project(into: &Path, project: &Path) -> Result<Vec<String>, String> {
-    let mut names: Vec<String> = std::fs::read_dir(into)
-        .map_err(|e| format!("Could not read {}: {e}", into.display()))?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p != project)
-        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .filter(|n| !app_file(n) && !n.starts_with("~$") && !n.starts_with("._") && !n.eq_ignore_ascii_case("__MACOSX") && !n.eq_ignore_ascii_case("Thumbs.db") && !n.eq_ignore_ascii_case("desktop.ini") && !crate::ai::is_key_file_name(n))
-        .collect();
+fn beside_project(into: &Path, project: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut left: Vec<String> = Vec::new();
+    // (each entry read in turn: one that could not be read is an error, never a file passed over,
+    // which would leave it outside the project and drop it at the next save)
+    for entry in std::fs::read_dir(into).map_err(|e| format!("Could not read {}: {e}", into.display()))? {
+        let path = entry.map_err(|e| format!("Could not read {}: {e}", into.display()))?.path();
+        if path == project {
+            continue;
+        }
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+        if app_file(&name) || name.starts_with("~$") || name.starts_with("._") || name.eq_ignore_ascii_case("__MACOSX") || name.eq_ignore_ascii_case("Thumbs.db") || name.eq_ignore_ascii_case("desktop.ini") || crate::ai::is_key_file_name(&name) {
+            continue;
+        }
+        // (a file the project file itself leaves out at the project's top is left where it is, and said)
+        if path.is_file() && packing_drops(&name) {
+            left.push(name);
+            continue;
+        }
+        names.push(name);
+    }
     // (in one order, so what a file holds is moved the same way wherever it is opened)
     names.sort();
-    Ok(names)
+    left.sort();
+    Ok((names, left))
 }
 
 /// Whether a name moved into the project would be taken there: something of that name is there
 /// already, or it is one of the app's own folders, which the save leaves out (files_of, OWN_FOLDERS),
 /// so a file moved under it would be dropped at the next save.
 fn taken_in_project(project: &Path, name: &str) -> bool {
-    project.join(name).exists() || OWN_FOLDERS.iter().any(|own| name.eq_ignore_ascii_case(own))
+    project.join(name).exists()
+        || OWN_FOLDERS.iter().any(|own| name.eq_ignore_ascii_case(own))
+        || PROJECT_TOPS.iter().any(|own| name.eq_ignore_ascii_case(own))
 }
 
 /// Where the project's own folder is in a folder a project file was unpacked into: the folder
@@ -1340,7 +1382,7 @@ fn is_working(root: &Path, dir: &Path) -> bool {
 /// `unpack` into the working folder `working`, marked as being unpacked until everything is there. An
 /// unpack cut short (the app closed or stopped) then leaves a folder with no project in it as far as
 /// recovery goes: offered back, it would be a project with files missing, which a save would lose.
-fn unpack_working(file: &Path, working: &Path, into: &Path, rename_devices: bool) -> Result<(PathBuf, Vec<String>), String> {
+fn unpack_working(file: &Path, working: &Path, into: &Path, rename_devices: bool) -> Result<(PathBuf, Vec<String>, Vec<String>), String> {
     let mark = working.join(UNPACKING);
     std::fs::create_dir_all(working).map_err(|e| format!("Could not make the folder {}: {e}", working.display()))?;
     std::fs::write(&mark, b"").map_err(|e| format!("Could not write in {}: {e}", working.display()))?;
@@ -1387,7 +1429,7 @@ pub async fn si_unpack(app: tauri::AppHandle, file: String, name: Option<String>
         let into = working.join(safe_name(&stem));
         match unpack_working(Path::new(&file), &working, &into, cfg!(windows)) {
             // (with the files renamed as they were unpacked, for the person to be told)
-            Ok((project, renamed)) => Ok(serde_json::json!({ "working": working.to_string_lossy(), "root": project.to_string_lossy(), "renamed": renamed })),
+            Ok((project, renamed, left)) => Ok(serde_json::json!({ "working": working.to_string_lossy(), "root": project.to_string_lossy(), "renamed": renamed, "leftBeside": left })),
             Err(e) => {
                 let _ = remove_working(&working);
                 Err(e)
@@ -1798,7 +1840,7 @@ mod tests {
         let file = base.join("a.zip");
         zip_of(&file, &["Example SI\\project.json", "Example SI\\sections\\s-1\\text.md"]);
         assert!(names_in(&file).iter().all(|n| n.contains('\\') && !n.contains('/')));
-        let (project, renamed) = unpack(&file, &base.join("a"), false).unwrap();
+        let (project, renamed, _left) = unpack(&file, &base.join("a"), false).unwrap();
         assert_eq!(project, base.join("a").join("Example SI"));
         assert!(project.join("sections").join("s-1").join("text.md").is_file());
         assert!(renamed.is_empty(), "{renamed:?}");
@@ -1827,7 +1869,7 @@ mod tests {
         assert!(into.join("project.json").is_file());
         assert_eq!(project_of_working(&base.join("w")), None);
         // whole: found, with every file
-        let (project, _) = unpack_working(&file, &base.join("ok"), &base.join("ok").join("a"), false).unwrap();
+        let (project, _, _) = unpack_working(&file, &base.join("ok"), &base.join("ok").join("a"), false).unwrap();
         assert_eq!(project_of_working(&base.join("ok")), Some(project.clone()));
         let got: Vec<String> = files_of(&project, &[], Some(&ALL_HIDDEN)).unwrap().into_iter().map(|(rel, _)| rel).collect();
         assert_eq!(got, vec!["project.json", "sections/s-1/project.json", "sections/s-1/text.md"]);
@@ -1920,15 +1962,15 @@ mod tests {
             z.finish().unwrap();
         }
         let out = base.join("open");
-        let (root, renamed) = unpack(&file, &out, true).unwrap();
+        let (root, renamed, _left) = unpack(&file, &out, true).unwrap();
         assert!(root.join("sections/text.md").is_file());
         // (the "_" name already taken by another entry: one more "_")
         assert_eq!(std::fs::read(root.join("sections/__aux.cdxml")).unwrap(), b"sections/aux.cdxml");
         assert_eq!(std::fs::read(root.join("sections/_aux.cdxml")).unwrap(), b"sections/_aux.cdxml");
         assert_eq!(std::fs::read(root.join("_NUL")).unwrap(), b"NUL");
-        assert_eq!(renamed, vec!["sections/aux.cdxml → sections/__aux.cdxml".to_string(), "NUL → _NUL".to_string()]);
+        assert_eq!(renamed, vec!["sections/aux.cdxml\u{0}sections/__aux.cdxml".to_string(), "NUL\u{0}_NUL".to_string()]);
         if !cfg!(windows) {
-            let (root, renamed) = unpack(&file, &base.join("open2"), false).unwrap();
+            let (root, renamed, _left) = unpack(&file, &base.join("open2"), false).unwrap();
             assert!(root.join("sections/aux.cdxml").is_file());
             assert!(renamed.is_empty());
         }
@@ -1950,13 +1992,13 @@ mod tests {
             z.finish().unwrap();
         }
         let out = base.join("open");
-        let (root, renamed) = unpack(&file, &out, true).unwrap();
+        let (root, renamed, _left) = unpack(&file, &out, true).unwrap();
         assert_eq!(std::fs::read(root.join("sections/_aux.cdxml")).unwrap(), b"sections//_aux.cdxml");
         assert_eq!(std::fs::read(root.join("sections/__aux.cdxml")).unwrap(), b"sections/aux.cdxml");
         assert_eq!(std::fs::read(root.join("_NUL/x.txt")).unwrap(), b"NUL/x.txt");
         // (the name with a ":" is renamed too, inside the folder, and listed)
         assert_eq!(std::fs::read(root.join("_AUX/C_notes.txt")).unwrap(), b"AUX/C:notes.txt");
-        assert_eq!(renamed, vec!["sections/aux.cdxml → sections/__aux.cdxml".to_string(), "AUX/C:notes.txt → _AUX/C_notes.txt".to_string(), "NUL/x.txt → _NUL/x.txt".to_string()]);
+        assert_eq!(renamed, vec!["sections/aux.cdxml\u{0}sections/__aux.cdxml".to_string(), "AUX/C:notes.txt\u{0}_AUX/C_notes.txt".to_string(), "NUL/x.txt\u{0}_NUL/x.txt".to_string()]);
         assert_eq!(name_key("Sections\\\\./_AUX.cdxml"), "sections/_aux.cdxml");
         assert_eq!(zipped_names("a//./b\\c.txt"), Some(vec!["a".to_string(), "b".to_string(), "c.txt".to_string()]));
         assert_eq!(zipped_names("a/../b"), None);
@@ -1993,14 +2035,14 @@ mod tests {
             }
             z.finish().unwrap();
         }
-        let (root, mut renamed) = unpack(&file, &base.join("open"), true).unwrap();
+        let (root, mut renamed, _left) = unpack(&file, &base.join("open"), true).unwrap();
         assert_eq!(std::fs::read(root.join("sections/a.md")).unwrap(), b"sections/a.md");
         assert_eq!(std::fs::read(root.join("sections/_a.md")).unwrap(), b"/sections/a.md");
         assert_eq!(std::fs::read(root.join("sections/_plot_.cdxml")).unwrap(), b"sections/plot:.cdxml");
         assert_eq!(std::fs::read(root.join("sections/plot_.cdxml/data.txt")).unwrap(), b"sections/plot_.cdxml/data.txt");
         // (in any order: the rooted name is unpacked last)
         renamed.sort();
-        assert_eq!(renamed, vec!["sections/a.md → sections/_a.md".to_string(), "sections/plot:.cdxml → sections/_plot_.cdxml".to_string()]);
+        assert_eq!(renamed, vec!["sections/a.md\u{0}sections/_a.md".to_string(), "sections/plot:.cdxml\u{0}sections/_plot_.cdxml".to_string()]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -2017,10 +2059,10 @@ mod tests {
             z.finish().unwrap();
         }
         for (to, windows) in [("win", true), ("unix", false)] {
-            let (root, renamed) = unpack(&file, &base.join(to), windows).unwrap();
+            let (root, renamed, _left) = unpack(&file, &base.join(to), windows).unwrap();
             assert_eq!(std::fs::read(root.join("project.json")).unwrap(), b"project.json");
             assert_eq!(std::fs::read(root.join("_project.json")).unwrap(), b"./project.json");
-            assert_eq!(renamed, vec!["project.json → _project.json".to_string()]);
+            assert_eq!(renamed, vec!["project.json\u{0}_project.json".to_string()]);
         }
         std::fs::remove_dir_all(&base).unwrap();
     }
@@ -2038,7 +2080,7 @@ mod tests {
             z.finish().unwrap();
         }
         for (to, windows) in [("win", true), ("unix", false)] {
-            let (root, renamed) = unpack(&file, &base.join(to), windows).unwrap();
+            let (root, renamed, _left) = unpack(&file, &base.join(to), windows).unwrap();
             assert_eq!(std::fs::read(root.join("sections/a/text.md")).unwrap(), b"sections/a/text.md");
             assert_eq!(renamed.len(), 1, "{renamed:?}");
         }
@@ -2092,11 +2134,11 @@ mod tests {
             }
             z.finish().unwrap();
         }
-        let (root, renamed) = unpack(&merged, &base.join("open-merge"), true).unwrap();
+        let (root, renamed, _left) = unpack(&merged, &base.join("open-merge"), true).unwrap();
         assert_eq!(std::fs::read(root.join("_NUL/a.txt")).unwrap(), b"_NUL/a.txt");
         assert_eq!(std::fs::read(root.join("__NUL/b.txt")).unwrap(), b"NUL/b.txt");
         assert_eq!(std::fs::read(root.join("__NUL/c.txt")).unwrap(), b"NUL/c.txt");
-        assert_eq!(renamed, vec!["NUL/b.txt → __NUL/b.txt".to_string(), "NUL/c.txt → __NUL/c.txt".to_string()]);
+        assert_eq!(renamed, vec!["NUL/b.txt\u{0}__NUL/b.txt".to_string(), "NUL/c.txt\u{0}__NUL/c.txt".to_string()]);
         // (nested renamed folders: NUL/AUX/1.txt and NUL/_AUX/2.txt must not merge into _NUL/_AUX/, in either order)
         for (tag, order) in [("aux-first", ["project.json", "NUL/AUX/1.txt", "NUL/_AUX/2.txt"]), ("under-first", ["project.json", "NUL/_AUX/2.txt", "NUL/AUX/1.txt"])] {
             let nested = base.join(format!("{tag}.chemsi"));
@@ -2106,7 +2148,7 @@ mod tests {
                 z.write_all(name.as_bytes()).unwrap();
             }
             z.finish().unwrap();
-            let (r, _) = unpack(&nested, &base.join(format!("open-{tag}")), true).unwrap();
+            let (r, _, _left) = unpack(&nested, &base.join(format!("open-{tag}")), true).unwrap();
             assert_eq!(std::fs::read(r.join("_NUL/__AUX/1.txt")).unwrap(), b"NUL/AUX/1.txt");
             assert_eq!(std::fs::read(r.join("_NUL/_AUX/2.txt")).unwrap(), b"NUL/_AUX/2.txt");
             assert!(!r.join("_NUL/_AUX/1.txt").exists());
@@ -2121,7 +2163,7 @@ mod tests {
             }
             z.finish().unwrap();
         }
-        let (r, _) = unpack(&deep, &base.join("open-deep"), true).unwrap();
+        let (r, _, _left) = unpack(&deep, &base.join("open-deep"), true).unwrap();
         assert_eq!(std::fs::read(r.join("_NUL/__aux.txt")).unwrap(), b"NUL/aux.txt");
         assert_eq!(std::fs::read(r.join("_NUL/_aux.txt")).unwrap(), b"NUL/_aux.txt");
         assert_eq!(std::fs::read(r.join("_NUL/__CON/a.txt")).unwrap(), b"NUL/CON/a.txt");
@@ -2135,7 +2177,7 @@ mod tests {
                 z.write_all(name.as_bytes()).unwrap();
             }
             z.finish().unwrap();
-            let (r, _) = unpack(&file, &base.join(format!("open-{tag}")), true).unwrap();
+            let (r, _, _left) = unpack(&file, &base.join(format!("open-{tag}")), true).unwrap();
             assert_eq!(std::fs::read(r.join("_aux")).unwrap(), b"_aux");
             assert_eq!(std::fs::read(r.join("__aux/x.txt")).unwrap(), b"aux/x.txt");
         }
@@ -2156,11 +2198,11 @@ mod tests {
             z.add_directory("AUX/", SimpleFileOptions::default()).unwrap();
             z.finish().unwrap();
         }
-        let (root, renamed) = unpack(&file, &base.join("win"), true).unwrap();
+        let (root, renamed, _left) = unpack(&file, &base.join("win"), true).unwrap();
         // (a name over Windows' 255 characters is cut to fit, keeping its extension, as a renamed one is)
         let cut = format!("{}.txt", "a".repeat(251));
         assert!(root.join(&cut).is_file());
-        assert!(renamed.contains(&format!("{long} → {cut}")), "{renamed:?}");
+        assert!(renamed.contains(&format!("{long}\u{0}{cut}")), "{renamed:?}");
         // (a cut that ends in a space ends in "_" instead, as fit_name's own, and one that leaves a
         // device name is made safe again)
         assert_eq!(seg_name(&format!("{} {}", "a".repeat(254), "b".repeat(10))), format!("{}_", "a".repeat(254)));
@@ -2169,10 +2211,10 @@ mod tests {
         // (on Windows "NUL/" and "nul/" are one folder, as "A/" and "a/" are)
         assert!(root.join("_NUL/a.txt").is_file());
         assert!(root.join("_NUL/b.txt").is_file());
-        assert!(renamed.contains(&"nul/b.txt → _NUL/b.txt".to_string()), "{renamed:?}");
+        assert!(renamed.contains(&"nul/b.txt\u{0}_NUL/b.txt".to_string()), "{renamed:?}");
         // (an empty folder entry renamed is said too)
         assert!(root.join("_AUX").is_dir());
-        assert!(renamed.contains(&"AUX/ → _AUX/".to_string()), "{renamed:?}");
+        assert!(renamed.contains(&"AUX/\u{0}_AUX/".to_string()), "{renamed:?}");
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -2196,17 +2238,17 @@ mod tests {
         // build/, were left out with it at the next save)
         let base = tmp("own-build");
         let cases: [(&str, &[&str], &str); 4] = [
-            ("files", &["project.json", "build/undo.json", "Build/notes.txt"], "Build/notes.txt → _Build/notes.txt"),
-            ("theirs-first", &["Build/notes.txt", "build/undo.json", "project.json"], "Build/notes.txt → _Build/notes.txt"),
+            ("files", &["project.json", "build/undo.json", "Build/notes.txt"], "Build/notes.txt\u{0}_Build/notes.txt"),
+            ("theirs-first", &["Build/notes.txt", "build/undo.json", "project.json"], "Build/notes.txt\u{0}_Build/notes.txt"),
             // (a zip tool's entry for an empty build/ makes the folder too)
-            ("empty", &["project.json", "build/", "Build/", "Build/notes.txt"], "Build/notes.txt → _Build/notes.txt"),
+            ("empty", &["project.json", "build/", "Build/", "Build/notes.txt"], "Build/notes.txt\u{0}_Build/notes.txt"),
             // (a zip of the project's folder)
-            ("nested", &["My SI/project.json", "My SI/build/undo.json", "My SI/Build/notes.txt"], "My SI/Build/notes.txt → My SI/_Build/notes.txt"),
+            ("nested", &["My SI/project.json", "My SI/build/undo.json", "My SI/Build/notes.txt"], "My SI/Build/notes.txt\u{0}My SI/_Build/notes.txt"),
         ];
         for (tag, names, note) in cases {
             let file = base.join(format!("{tag}.chemsi"));
             zip_of(&file, names);
-            let (root, renamed) = unpack(&file, &base.join(tag), true).unwrap();
+            let (root, renamed, _left) = unpack(&file, &base.join(tag), true).unwrap();
             assert_eq!(renamed, vec![note.to_string()], "{tag}");
             let saved = base.join(format!("{tag} saved.chemsi"));
             pack_working(&root, &saved, &[]).unwrap();
@@ -2217,7 +2259,7 @@ mod tests {
         // (two of the person's own, and a _Build/ there already: none merged with another's files lost)
         let file = base.join("three.chemsi");
         zip_of(&file, &["project.json", "build/undo.json", "Build/a.txt", "BUILD/a.txt", "_build/a.txt", "Snapshots/mine.zip", "snapshots/x.zip"]);
-        let (root, _) = unpack(&file, &base.join("three"), true).unwrap();
+        let (root, _, _left) = unpack(&file, &base.join("three"), true).unwrap();
         let mut held: Vec<Vec<u8>> = files_of(&root, &[], None).unwrap().into_iter().map(|(_, p)| std::fs::read(p).unwrap()).collect();
         held.sort();
         assert_eq!(held, [&b"BUILD/a.txt"[..], b"Build/a.txt", b"Snapshots/mine.zip", b"_build/a.txt", b"project.json", b"snapshots/x.zip"]);
@@ -2230,14 +2272,14 @@ mod tests {
         let base = tmp("own-build-alone");
         let file = base.join("p.chemsi");
         zip_of(&file, &["project.json", "Build/notes.txt", "sections/build/a.txt", "sections/Build/b.txt", "Snapshots/mine.zip"]);
-        let (root, renamed) = unpack(&file, &base.join("open"), true).unwrap();
+        let (root, renamed, _left) = unpack(&file, &base.join("open"), true).unwrap();
         assert_eq!(renamed, Vec::<String>::new());
         assert!(root.join("Build/notes.txt").is_file() && root.join("sections/Build/b.txt").is_file());
         // (a disk that tells case apart keeps both by their own names)
         let file = base.join("both.chemsi");
         zip_of(&file, &["project.json", "build/undo.json", "Build/notes.txt"]);
         if !dir_is_case_insensitive(&base) {
-            let (root, renamed) = unpack(&file, &base.join("both"), false).unwrap();
+            let (root, renamed, _left) = unpack(&file, &base.join("both"), false).unwrap();
             assert_eq!(renamed, Vec::<String>::new());
             assert!(root.join("Build/notes.txt").is_file());
         }
@@ -2258,7 +2300,7 @@ mod tests {
             z.finish().unwrap();
         }
         for (to, windows) in [("win", true), ("unix", false)] {
-            let (root, _) = unpack(&file, &base.join(to), windows).unwrap();
+            let (root, _, _left) = unpack(&file, &base.join(to), windows).unwrap();
             let files = files_of(&root, &[], None).unwrap();
             assert_eq!(files.len(), 7, "{to}");
             let held: std::collections::HashSet<Vec<u8>> = files.iter().map(|(_, p)| std::fs::read(p).unwrap()).collect();
@@ -2281,14 +2323,14 @@ mod tests {
             }
             z.finish().unwrap();
         }
-        let (root, renamed) = unpack(&file, &base.join("open"), false).unwrap();
+        let (root, renamed, _left) = unpack(&file, &base.join("open"), false).unwrap();
         assert_eq!(std::fs::read(root.join(&short)).unwrap(), short.as_bytes());
         assert_eq!(std::fs::read(root.join("a".repeat(255)).join("a.txt")).unwrap(), latin.as_bytes());
-        assert!(renamed.contains(&format!("{latin} → {}/a.txt", "a".repeat(255))), "{renamed:?}");
+        assert!(renamed.contains(&format!("{latin}\u{0}{}/a.txt", "a".repeat(255))), "{renamed:?}");
         if cfg!(not(windows)) {
             let cut = format!("{}.txt", "β".repeat(125));
             assert_eq!(std::fs::read(root.join(&cut)).unwrap(), greek.as_bytes());
-            assert!(renamed.contains(&format!("{greek} → {cut}")), "{renamed:?}");
+            assert!(renamed.contains(&format!("{greek}\u{0}{cut}")), "{renamed:?}");
         }
         std::fs::remove_dir_all(&base).unwrap();
     }
@@ -2316,7 +2358,7 @@ mod tests {
                     }
                     z.finish().unwrap();
                 }
-                let (root, renamed) = unpack(&file, &base.join(format!("{tag}-{flat}")), windows).unwrap();
+                let (root, renamed, _left) = unpack(&file, &base.join(format!("{tag}-{flat}")), windows).unwrap();
                 let files = files_of(&root, &[], None).unwrap();
                 assert_eq!(files.len(), names.len() + 1, "{tag} {flat}");
                 // (which folder in the zip each folder on the disk holds the files of: one each)
@@ -2326,7 +2368,7 @@ mod tests {
                         continue;
                     }
                     let was = std::fs::read_to_string(path).unwrap();
-                    assert!(rel == &was || renamed.contains(&format!("{was} → {rel}")), "{was} is not said to be {rel}");
+                    assert!(rel == &was || renamed.contains(&format!("{was}\u{0}{rel}")), "{was} is not said to be {rel}");
                     let (now, old) = (rel.rsplit_once('/').unwrap().0, was.rsplit_once('/').unwrap().0);
                     assert_eq!(from.entry(now.to_string()).or_insert_with(|| old.to_string()), old, "two folders in one");
                 }
@@ -2390,21 +2432,21 @@ mod tests {
             }
             z.finish().unwrap();
         }
-        let (win_root, win_renamed) = unpack(&file, &base.join("win"), true).unwrap();
+        let (win_root, win_renamed, _left) = unpack(&file, &base.join("win"), true).unwrap();
         assert_eq!(std::fs::read(win_root.join("a/b.txt")).unwrap(), b"first");
         assert_eq!(std::fs::read(win_root.join("a/_b.txt")).unwrap(), b"second");
         assert_eq!(std::fs::read(win_root.join("a/Note.txt")).unwrap(), b"upper");
         assert_eq!(std::fs::read(win_root.join("a/_note.txt")).unwrap(), b"lower");
         assert_eq!(win_renamed.len(), 2);
         // (on non-Windows, case variants stay distinct on a case-sensitive filesystem while exact duplicates are still kept)
-        let (unix_root, unix_renamed) = unpack(&file, &base.join("unix"), false).unwrap();
+        let (unix_root, unix_renamed, _left) = unpack(&file, &base.join("unix"), false).unwrap();
         assert_eq!(std::fs::read(unix_root.join("a/b.txt")).unwrap(), b"first");
         assert_eq!(std::fs::read(unix_root.join("a/_b.txt")).unwrap(), b"second");
         if !dir_is_case_insensitive(&base) {
             assert_eq!(std::fs::read(unix_root.join("a/Note.txt")).unwrap(), b"upper");
             assert_eq!(std::fs::read(unix_root.join("a/note.txt")).unwrap(), b"lower");
             assert!(!unix_root.join("a/_note.txt").exists());
-            assert_eq!(unix_renamed, vec!["a/b.txt → a/_b.txt".to_string()]);
+            assert_eq!(unix_renamed, vec!["a/b.txt\u{0}a/_b.txt".to_string()]);
         } else {
             assert_eq!(std::fs::read(unix_root.join("a/Note.txt")).unwrap(), b"upper");
             assert_eq!(std::fs::read(unix_root.join("a/_note.txt")).unwrap(), b"lower");
@@ -2516,7 +2558,7 @@ mod tests {
         assert_eq!(zip.by_name("sections/01_general/spectrum.pdf").unwrap().compression(), CompressionMethod::Stored);
         assert_eq!(zip.by_name("project.json").unwrap().compression(), CompressionMethod::Deflated);
         let out = base.join("open");
-        let (root, _) = unpack(&file, &out, cfg!(windows)).unwrap();
+        let (root, _, _left) = unpack(&file, &out, cfg!(windows)).unwrap();
         assert_eq!(root, out);
         assert_eq!(std::fs::read_to_string(root.join("sections/01_general/text.md")).unwrap(), "Reactions were run under N\u{2082}.");
         assert_eq!(std::fs::read(root.join("sections/01_general/spectrum.pdf")).unwrap().len(), 300_000);
@@ -2557,7 +2599,7 @@ mod tests {
         let all = vec![".notes/a.txt", ".settings", "project.json", "run.saving/log.txt"];
         assert_eq!(names_in(&file), all);
         // (opened as a working copy, a hidden file made there since, an editor's swap file, is not saved)
-        let (w, _) = unpack(&file, &base.join("w"), false).unwrap();
+        let (w, _, _left) = unpack(&file, &base.join("w"), false).unwrap();
         std::fs::write(w.join(".swap"), "new").unwrap();
         pack_working(&w, &file, &[]).unwrap();
         assert_eq!(names_in(&file), all);
@@ -2590,7 +2632,7 @@ mod tests {
             }
             z.finish().unwrap();
         }
-        let (w, _) = unpack(&file, &base.join("w"), false).unwrap();
+        let (w, _, _left) = unpack(&file, &base.join("w"), false).unwrap();
         assert_eq!(std::fs::read_to_string(w.join(KEPT_HIDDEN)).unwrap(), "");
         // (files made in the working copy since are not saved)
         std::fs::write(w.join(".env"), "secret").unwrap();
@@ -2657,7 +2699,7 @@ mod tests {
             z.write_all(b"x").unwrap();
             z.finish().unwrap();
         }
-        let (root, _) = unpack(&file, &base.join("w"), cfg!(windows)).unwrap();
+        let (root, _, _left) = unpack(&file, &base.join("w"), cfg!(windows)).unwrap();
         assert_eq!(root, base.join("w").join("My SI"));
         assert!(!base.join("escape.txt").exists());
         let other = base.join("other.zip");
@@ -2689,7 +2731,7 @@ mod tests {
             z.finish().unwrap();
         }
         let into = base.join("w").join("My SI");
-        let (root, renamed) = unpack(&file, &into, cfg!(windows)).unwrap();
+        let (root, renamed, _left) = unpack(&file, &into, cfg!(windows)).unwrap();
         assert_eq!(root, into.join("My SI"));
         // (each one moved into the project's own folder, a name already there told apart)
         assert_eq!(std::fs::read_to_string(root.join("readme.txt")).unwrap(), "read me");
@@ -2698,8 +2740,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join("_notes.md")).unwrap(), "beside");
         assert!(!into.join("readme.txt").exists() && !into.join("extra").exists());
         // (and the person is told where they went)
-        assert!(renamed.iter().any(|n| n == "readme.txt → My SI/readme.txt"), "{renamed:?}");
-        assert!(renamed.iter().any(|n| n == "notes.md → My SI/_notes.md"), "{renamed:?}");
+        assert!(renamed.iter().any(|n| n == "readme.txt\u{0}My SI/readme.txt"), "{renamed:?}");
+        assert!(renamed.iter().any(|n| n == "notes.md\u{0}My SI/_notes.md"), "{renamed:?}");
         // (a folder of the app's own name is told apart, since the save leaves that name out)
         assert_eq!(std::fs::read_to_string(root.join("_build/left.txt")).unwrap(), "dropped at every save");
         // (what a zip made in the Finder puts beside the folder is not the person's, and is left where it is)
@@ -2727,7 +2769,7 @@ mod tests {
             z.finish().unwrap();
         }
         let wrapped = base.join("1-2-3");
-        let (root, _) = unpack(&file, &wrapped.join("snap"), cfg!(windows)).unwrap();
+        let (root, _, _left) = unpack(&file, &wrapped.join("snap"), cfg!(windows)).unwrap();
         assert_eq!(project_of_working(&wrapped), Some(root));
         // a project file of the folder's contents, and a new project's folder
         let flat = base.join("4-5-6");
@@ -2899,9 +2941,9 @@ mod tests {
             (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect()
         };
         // working copies in either the portable root or the local root keep their listed hidden files
-        let (w_stick, _) = unpack(&src, &roots[0].join("w1"), false).unwrap();
-        let (w_local, _) = unpack(&src, &roots[1].join("w2"), false).unwrap();
-        let (outside, _) = unpack(&src, &base.join("outside"), false).unwrap();
+        let (w_stick, _, _left) = unpack(&src, &roots[0].join("w1"), false).unwrap();
+        let (w_local, _, _left) = unpack(&src, &roots[1].join("w2"), false).unwrap();
+        let (outside, _, _left) = unpack(&src, &base.join("outside"), false).unwrap();
         let out_stick = base.join("out-stick.chemsi");
         let out_local = base.join("out-local.chemsi");
         let out_other = base.join("out-other.chemsi");
@@ -2923,7 +2965,7 @@ mod tests {
         std::fs::write(p.join("sections/s1/.meta"), "kept").unwrap();
         let file = base.join("Example SI.chemsi");
         pack_within(&p, &file, &[], MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN)).unwrap();
-        let (w, _) = unpack(&file, &base.join("w"), false).unwrap();
+        let (w, _, _left) = unpack(&file, &base.join("w"), false).unwrap();
         let from = w.join("sections/s1");
         let to = w.join("trash/t1/s1");
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
@@ -2954,7 +2996,7 @@ mod tests {
         std::fs::write(p.join("sections/s1/compounds/k1/editor/.note"), "kept").unwrap();
         let file = base.join("Example SI.chemsi");
         pack_within(&p, &file, &[], MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN)).unwrap();
-        let (w, _) = unpack(&file, &base.join("w"), false).unwrap();
+        let (w, _, _left) = unpack(&file, &base.join("w"), false).unwrap();
         // an unkept hidden file added after opening stays unkept even when copied
         std::fs::write(w.join("sections/s1/compounds/k1/editor/.swap"), "new").unwrap();
         let to_dir = w.join("sections/s1/compounds/k2/editor");
@@ -2982,7 +3024,7 @@ mod tests {
         std::fs::write(p.join(".notes/a\nb.txt"), "kept").unwrap();
         let file = base.join("Example SI.chemsi");
         pack_within(&p, &file, &[], MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN)).unwrap();
-        let (w, _) = unpack(&file, &base.join("w"), false).unwrap();
+        let (w, _, _left) = unpack(&file, &base.join("w"), false).unwrap();
         pack_working(&w, &file, &[]).unwrap();
         let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
         let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();

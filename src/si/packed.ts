@@ -10,7 +10,7 @@
 // changes can be recovered (`source.json` beside it says which file it came from).
 
 import { isSnapshotDocx } from './snapshot-docx';
-import { fitName, splitRename, windowsSafeName } from './ids';
+import { fitName, shownRename, splitRename, windowsSafeName } from './ids';
 import type { FolderEntry, SiFolder } from './folder';
 import { trimEndChars } from '../text/space-runs';
 
@@ -123,7 +123,7 @@ function renamedItems(renamed: readonly string[]): RenamedItem[] {
     const empty = !!paths && paths[0].endsWith('/') && paths[1].endsWith('/');
     const from = (paths?.[0] ?? r).replace(/\/$/, '').split('/'), to = (paths?.[1] ?? r).replace(/\/$/, '').split('/');
     const last = from.length - 1;
-    if (!paths || from.length !== to.length) { out.add({ folder: false, shown: r, was: from[last], now: to[to.length - 1], files: 0 }); continue; }
+    if (!paths || from.length !== to.length) { out.add({ folder: false, shown: shownRename(r), was: from[last], now: to[to.length - 1], files: 0 }); continue; }
     let deepest: RenamedItem | null = null;
     for (let d = 0; d < (empty ? from.length : last); d++) {
       if (from[d] === to[d]) continue;
@@ -133,7 +133,7 @@ function renamedItems(renamed: readonly string[]): RenamedItem[] {
       if (!empty) f.files++;
       deepest = f;
     }
-    if (!empty && from[last] !== to[last]) out.add({ folder: false, shown: r, was: from[last], now: to[last], files: 0 });
+    if (!empty && from[last] !== to[last]) out.add({ folder: false, shown: shownRename(r), was: from[last], now: to[last], files: 0 });
     else if (deepest) out.add(deepest);
   }
   return [...out];
@@ -145,17 +145,30 @@ function renamedItems(renamed: readonly string[]): RenamedItem[] {
  * of different depths, which nothing renamed inside the project is.
  */
 function movedNote(moved: readonly string[]): string {
-  const shown = moved.slice(0, 3).join(', ') + (moved.length > 3 ? ` and ${moved.length - 3} more` : '');
+  const shown = moved.slice(0, 3).map(shownRename).join(', ') + (moved.length > 3 ? ` and ${moved.length - 3} more` : '');
   const one = moved.length === 1;
   return `${one ? 'A file or folder' : 'Files or folders'} in the project file sat beside the project's folder rather than in it, so ${one ? 'it was' : 'they were'} moved into the project: ${shown}. Saving the project keeps ${one ? 'it' : 'them'} there.`;
 }
 
+/** The note for what sat beside the project's folder in a project file and was left there, or '' with none. */
+export function leftBesideNote(left: readonly string[]): string {
+  if (!left.length) return '';
+  const shown = left.slice(0, 3).join(', ') + (left.length > 3 ? ` and ${left.length - 3} more` : '');
+  const one = left.length === 1;
+  return `${one ? 'A file' : 'Files'} in the project file sat beside the project's folder and ${one ? 'was' : 'were'} left there: ${shown}. A project keeps neither another project file (.chemsi) nor a Word snapshot inside it, so saving this project will not hold ${one ? 'it' : 'them'}.`;
+}
+
 /** The note for files and folders renamed as an SI project was opened (Windows-unsafe names, or names shared with another file or folder), and for what was moved into the project from beside its folder. */
 export function renamedNote(renamed: readonly string[]): string {
-  // (moved, not renamed: its new path is one folder deeper than its old one)
-  const moved = renamed.filter((r) => { const paths = splitRename(r); return !!paths && paths[0].replace(/\/$/, '').split('/').length !== paths[1].replace(/\/$/, '').split('/').length; });
-  if (moved.length === renamed.length) return movedNote(moved);
-  const items = renamedItems(renamed.filter((r) => !moved.includes(r)));
+  // (moved, not renamed: its new path is one folder deeper than its old one. Told apart in one
+  // pass: a list of many entries would otherwise be looked through once for each of them)
+  const moved: string[] = [], rest: string[] = [];
+  for (const r of renamed) {
+    const paths = splitRename(r);
+    (paths && paths[0].replace(/\/$/, '').split('/').length !== paths[1].replace(/\/$/, '').split('/').length ? moved : rest).push(r);
+  }
+  if (!rest.length) return movedNote(moved);
+  const items = renamedItems(rest);
   const one = items.length === 1;
   const list = items.map((x) => (x.files > 1 ? `${x.shown} (${x.files} files)` : x.shown));
   const shown = list.slice(0, 3).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
@@ -189,6 +202,8 @@ export interface SiWorking {
   /** Files given another name as the project was unpacked ("sections/aux.cdxml → sections/_aux.cdxml"):
    *  on Windows a name it can't use (a device's, or one with a colon) is made one it can, and kept. */
   renamed?: string[];
+  /** Names that sat beside the project's folder in the file and were left there: a project file (.chemsi) or a Word snapshot, which a project keeps neither of. */
+  leftBeside?: string[];
 }
 
 /**

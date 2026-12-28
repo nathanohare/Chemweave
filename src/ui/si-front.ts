@@ -90,6 +90,11 @@ export class SiFrontPage {
     return q;
   }
   private flushers: (() => void)[] = [];
+  /** The boxes typed in whose 700 ms has not run out yet: what the page closing asks about (SiMode.typingLeft). */
+  private pending = new Set<() => void>();
+
+  /** Whether a box of this page holds something typed and not written to the project yet. */
+  typingLeft(): boolean { return this.pending.size > 0; }
   private track(f: () => Promise<unknown>): Promise<void> {
     const q = this.saves;
     return q.pending = q.pending.then(f).then(() => this.host.saved?.(), () => {});
@@ -244,6 +249,7 @@ export class SiFrontPage {
     const flush = (): void => {
       clearTimeout(timer);
       timer = 0;
+      this.pending.delete(flush);
       const text = i.value;
       // (put back to what is saved: what could not be saved of it is given up)
       if (text === last && this.unsaved(label) !== text) { this.saves.failed.delete(label); return; }
@@ -251,7 +257,7 @@ export class SiFrontPage {
       savingField(i);
       save(text.trim(), { label, text });
     };
-    i.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(flush, 700); });
+    i.addEventListener('input', () => { clearTimeout(timer); this.pending.add(flush); timer = window.setTimeout(flush, 700); });
     i.addEventListener('change', flush);
     this.flushers.push(flush);
     return i;
@@ -274,6 +280,7 @@ export class SiFrontPage {
     const flush = (): void => {
       clearTimeout(timer);
       timer = 0;
+      this.pending.delete(flush);
       if (i.value === last && this.unsaved(label) !== i.value) { this.saves.failed.delete(label); return; }
       const v = Number(i.value);
       if (i.value.trim() === '' || !Number.isFinite(v) || v < 0) { i.value = last; return; }
@@ -283,7 +290,7 @@ export class SiFrontPage {
       savingField(i);
       save(Math.min(400, v), { label, text: last });
     };
-    i.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(flush, 700); });
+    i.addEventListener('input', () => { clearTimeout(timer); this.pending.add(flush); timer = window.setTimeout(flush, 700); });
     i.addEventListener('change', flush);
     this.flushers.push(flush);
     return i;
