@@ -4064,10 +4064,17 @@ class DocxReader {
       for (const m of p.ps.marks) if (!paras.has(m.toLowerCase())) paras.set(m.toLowerCase(), text);
     }
     const words = (s: string) => s.replace(/\s+/g, ' ').trim();
+    // (each caption's label is read once: thousands of references can point to one long one)
+    const labelled = new Map<number, string>();
+    const labelOf = (seq: number) => {
+      let l = labelled.get(seq);
+      if (l === undefined) labelled.set(seq, (l = words(shown.get(at.get(seq)!) ?? '')));
+      return l;
+    };
     return {
       paras,
       is: (seq, text) => {
-        const label = words(shown.get(at.get(seq)!) ?? ''), num = words(shown.get(seq) ?? ''), was = words(text);
+        const label = labelOf(seq), num = words(shown.get(seq) ?? ''), was = words(text);
         // (no text, or Word's own error, says nothing of what it was to show)
         if (!was || was === label || /^Error!/.test(was)) return true;
         // (another number of the same kind: Word had not brought it up to date)
@@ -4093,21 +4100,34 @@ class DocxReader {
       const runs = this.out.flatMap((p, i): TextRun[] => (i ? [{ text: '\n' }, ...p.runs] : p.runs));
       for (const m of markedInside({ runs, paras: this.out.map((p) => p.ps), objects: this.objects, hf: this.firstHf ?? undefined })) held.push({ marks: [m.mark], runs: m.runs });
     }
-    for (const p of held) for (const m of p.marks) if (!markText.has(m.toLowerCase())) markText.set(m.toLowerCase(), p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim());
+    // (read once for each paragraph, however many bookmarks are on it: a copy each took gigabytes)
+    const said = new Map<TextRun[], string>(), parts = new Map<TextRun[], string[]>();
+    for (const p of held) {
+      for (const m of p.marks) {
+        if (markText.has(m.toLowerCase())) continue;
+        let words = said.get(p.runs);
+        if (words === undefined) said.set(p.runs, (words = p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim()));
+        markText.set(m.toLowerCase(), words);
+      }
+    }
     // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)
     const between = new Map<string, string[]>();
     for (const p of held) {
       const marks = p.marks.filter((m) => !between.has(m.toLowerCase()));
       if (!marks.length) continue;
-      const pieces = [''];
-      let whole = true;
-      for (const r of p.runs) {
-        const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
-        if (r.obj === undefined) pieces[pieces.length - 1] += r.text;
-        else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite') pieces.push('');
-        else if (kind === 'seq' || kind === 'ref') whole = false;
+      let got = parts.get(p.runs);
+      if (!got) {
+        const pieces = [''];
+        let whole = true;
+        for (const r of p.runs) {
+          const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
+          if (r.obj === undefined) pieces[pieces.length - 1] += r.text;
+          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite') pieces.push('');
+          else if (kind === 'seq' || kind === 'ref') whole = false;
+        }
+        parts.set(p.runs, (got = whole && pieces.length > 1 ? pieces : []));
       }
-      for (const m of marks) between.set(m.toLowerCase(), whole && pieces.length > 1 ? pieces : []);
+      for (const m of marks) between.set(m.toLowerCase(), got);
     }
     const labels = this.refLabels();
     for (const ref of this.refs) {
