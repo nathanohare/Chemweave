@@ -212,8 +212,14 @@ function formulaRing(label: string): { l: number; x: number; hapto?: number } | 
   if (!PLAIN_GROUP.test(group) && !(!m[1] && RING_GROUP.test(group))) return undefined;
   return m[1] ? py : cp;
 }
+/**
+ * Dianions bonded by two atoms that no list has a structure for, each two X as oxalate is: malonate, 1,1-cyclobutanedicarboxylate
+ * (carboplatin's) and maleonitriledithiolate, by their usual abbreviations (ChEBI 15792, malonate(2−);
+ * ChEBI 31355, carboplatin; [Ni(mnt)2]− is Ni(III): Acta Crystallogr. 2011, E67, doi 10.1107/S1600536811042103).
+ */
+const DIANION_NAMES: ReadonlySet<string> = new Set(['mal', 'cbdca', 'mnt']);
 /** The class of a ligand known by its name or formula. */
-const namedClass = (label: string): { l: number; x: number; hapto?: number } | undefined => LABEL_CLASS[label] ?? formulaRing(label);
+const namedClass = (label: string): { l: number; x: number; hapto?: number } | undefined => LABEL_CLASS[label] ?? (DIANION_NAMES.has(label) ? { l: 0, x: 2 } : formulaRing(label));
 
 /** The atoms bonded to `id` (through ordinary bonds and through a ring's middle). */
 function neighbours(doc: Doc, id: number): number[] {
@@ -699,6 +705,9 @@ function alkaliSaltParts(label: string): LabelParts | null {
   return { ...parts, counter, sealed: true, charge: counter.reduce((t, c) => t + c.minus, 0) };
 }
 
+/** Malonate, CH2(CO2)2 2−, written out. */
+const MALONATES = ['C3H2O4', 'O2CCH2CO2', 'OOCCH2COO', 'CH2(CO2)2', 'CH2(COO)2'];
+
 /**
  * Anions written out atom by atom after a metal, each read as one ligand (PdOCOCH3 is a palladium
  * acetate, PdOOH a hydroperoxide, PdSO4 a sulfate), not as its atoms one by one (O, CO, CH3), with
@@ -715,6 +724,8 @@ const SPELLED_ANIONS: Record<string, number> = Object.assign(Object.create(null)
   // HCO3⁻ one X, hydrogen phosphate HPO4²⁻ two, dihydrogen phosphate H2PO4⁻ one, not a hydride
   // beside the anion; and triflate written out, OSO2CF3, CF3SO3⁻, one)
   HSO4: 1, SO4H: 1, HSO3: 1, HCO3: 1, CO3H: 1, HPO4: 2, PO4H: 2, H2PO4: 1, PO4H2: 1, OSO2CF3: 1,
+  // (malonate, as oxalate is: two)
+  ...Object.fromEntries(MALONATES.map((name) => [name, 2])),
   // (a nitrite bonded by its O, nitrito: one X (Red Book, IR-9.2.3.3), not an oxide beside a nitrosyl)
   ONO: 1,
 });
@@ -803,10 +814,12 @@ function anionsIn(text: string): { counter: { name: string; minus: number }[]; i
 
 /** The longest of SPELLED_ANIONS and COUNTER_ANIONS that `text` starts with, ending where a capital, a bracket or the end follows. */
 function spelledAnionAt(text: string): string | null {
-  for (let len = Math.min(text.length, 8); len >= 3; len--) {
+  for (let len = Math.min(text.length, 9); len >= 3; len--) {
     const head = text.slice(0, len);
     // (a sulfite only as the last of them: PdSO3Me is a methanesulfonate)
     if (head === 'SO3' && text.length > len && text[len] !== ')') continue;
+    // (nor a malonate with more written after it: PdO2CCH2CO2Me is its half ester)
+    if (MALONATES.includes(head) && /^[^([]/.test(text.slice(len))) continue;
     if ((SPELLED_ANIONS[head] !== undefined || COUNTER_ANIONS.has(head)) && !/^[a-z0-9]/.test(text.slice(len))) return head;
   }
   return null;
@@ -1370,6 +1383,8 @@ function ringAnion(g: MiniGraph): boolean {
 /** The class a ligand's label stands for (acac LX), when its name is that ligand's: undefined for a name over some other group (countElectrons). */
 function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefined {
   if (!a.label) return undefined;
+  // (these names have no structure to compare a kept group with, so the group itself is read)
+  if (a.group && DIANION_NAMES.has(a.label)) return undefined;
   const asClass = namedClass(a.label);
   const lib = asClass ? undefined : ligandByAbbr(a.label);
   const cls = asClass ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
@@ -1465,7 +1480,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   for (const id of frag) { const own = anion(doc.atoms.get(id)!); count(drawn, own ? boundMetals(id)[0] : near.get(id), own ? -1 : ionOn(id)?.charge === 0 ? -2 : chargeAt(id)); }
 
   const rows = new Map<number, LigandCount[]>(metals.map((m) => [m, []]));
-  const add = (metal: number, row: Omit<LigandCount, 'neutral' | 'ionic' | 'count' | 'mm' | 'type' | 'auto'> & { mm?: number }): LigandCount => {
+  const add = (metal: number, given: Omit<LigandCount, 'neutral' | 'ionic' | 'count' | 'mm' | 'type' | 'auto'> & { mm?: number }): LigandCount => {
+    // (a type set by hand for one of these while it was counted as one X, or as L, still holds)
+    const was = given.l || given.x !== 2 ? undefined : DIANION_NAMES.has(given.name) || MALONATES.includes(given.name) ? (given.name.startsWith('CH2(') ? 'L' : 'X') : undefined;
+    const row = was ? { ...given, setBy: was } : given;
     const e = electronsOf(row.l, row.x);
     const type = typeCode(row.l, row.x, row.z, row.mm);
     const r: LigandCount = { mm: 0, ...row, neutral: e.neutral + (row.mm ?? 0), ionic: e.ionic + (row.mm ?? 0), count: 1, type, auto: type };
@@ -1722,7 +1740,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (a diazo compound's anion shares its carbon's electron, X, as it is saved: diazoOnMetal)
       if (!others && !a.group && !a.charge && plain.length === 1 && isDiazoAnion(a.label)) { share1(a.label, 1, plain); continue; }
       const acyl = !!others && !a.group && isCarbonylLabel(a.label);
-      const known = acyl ? undefined : knownClass(a);
+      // (a malonate drawn with a line from each of its two O gives one X by each)
+      const known = acyl || (plain.length > 1 && DIANION_NAMES.has(a.label)) ? undefined : knownClass(a);
       if (known) {
         // A chelate of donors only (dppm, dppe) drawn to several metals gives its donors across them,
         // not all of them to each: L₂ over two metals is one L each (μ-dppm), over three one each as
