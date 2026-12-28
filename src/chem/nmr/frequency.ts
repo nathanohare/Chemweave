@@ -114,9 +114,40 @@ const ISOMER_RATIO = /((?:^|[^A-Za-z./])(?:[der]\.?r\.?|[EZ][/:][EZ]|(?:cis|tran
 const RATIO_BEFORE_NAME = /(^|[^\w.:/])(\d{1,3}(?:\.\d{1,2})?(?:\s{0,2}:\s{0,2}\d{1,3}(?:\.\d{1,2})?){1,3})(?=\s{1,3}(?:[der]\.?r\.?|[EZ][/:][EZ]|(?:cis|trans|syn|anti|exo|endo|major|minor)[/:](?:cis|trans|syn|anti|exo|endo|major|minor)|(?:diastereomeric\s{1,3}|isomer\s{1,3})?(?:mixture|ratio)|(?:rotam|diastereom|enantiom|epim|anom|is|conform)ers)(?![A-Za-z]))/g;
 /** The two whole numbers of a solvent ratio with a colon and the mixture after it, "9:1 CDCl3/CD3OD", "100:1 CDCl3/CD3OD". */
 const RATIO_BEFORE_MIXTURE = /(^|[^\w.:/])((?:100|\d{1,2}):(?:100|\d{1,2}))(?=\s{1,3}[A-Za-z([])/g;
+/** Isomers named one by one, with their ratio after the word, "rotamers 60/40", "rotamers, 60:40", "rotamers in 60/40 ratio", "rotamers 60 to 40", "rotamers (60.0/40.0)", "diastereoisomers 2:1:1"; [2] the ratio. */
+const ISOMERS_RATIO = /((?:^|[^A-Za-z])(?:rotam|diastereom|enantiom|conform|(?:[a-z]{2,11})?isom|epim|anom|tautom)er(?:s|ic\s{1,2}mixture)?(?:\s{0,3}(?:[,:=(≈~‒–—-]|in(?:\s{1,2}an?)?(?=\s)|ca\.?|about(?=\s)|approx(?:\.|imately)?)){0,3}\s{0,3})((?:100(?:\.0{1,2})?|\d{1,2}(?:\.\d{1,2})?)(?:\s{0,2}(?:[/:]|to(?=\s))\s{0,2}(?:100(?:\.0{1,2})?|\d{1,2}(?:\.\d{1,2})?)){1,3})(?![\d./:]*\d|\s{0,3}ppm)/gi;
+/** The same before the word, "60/40 rotamers", "1.5:1 mixture of rotamers", and one in a bracket or after "in" with only the word ratio, "in 60/40 ratio". */
+const RATIO_ISOMERS = /((?:^|[,;(]|\sin(?=\s))\s{0,3}(?:an?\s|as\s|ca\.?\s|about\s|approx(?:\.|imately)?\s){0,2}\s{0,2})((?:100(?:\.0{1,2})?|\d{1,2}(?:\.\d{1,2})?)(?:\s{0,2}(?:[/:]|to(?=\s))\s{0,2}(?:100(?:\.0{1,2})?|\d{1,2}(?:\.\d{1,2})?)){1,3})(?=\s{1,3}(?:ratio(?![A-Za-z])|(?:mixture\sof\s|ratio\sof\s)?(?:rotam|diastereom|enantiom|conform|(?:[a-z]{2,11})?isom|epim|anom|tautom)er(?:s|ic)(?![A-Za-z])))/gi;
+/** How many isomers there are, "2 rotamers". */
+const ISOMERS_COUNTED = /((?:^|[,;(])\s{0,3})([2-4])(?=\s{1,3}(?:rotam|diastereom|enantiom|conform|(?:[a-z]{2,11})?isom|epim|anom|tautom)ers(?![A-Za-z]))/gi;
+/**
+ * Whether numbers beside isomers are their ratio, not two isomers' shifts ("80.1/79.5", "50.2/49.8", "1.00/0.95"): whole numbers
+ * that make 100 or are small (3:2, 19:1), or, with decimals, ones of which one is 1 (1.5:1) or that make 100 and
+ * are well apart (60.5/39.5). `one`: after a single isomer's name, whose own number may be there ("isomer 1: 7.26").
+ * `after`: what follows, which may be a peak's details ("1/0.95 (t, 3H)").
+ */
+function isRatio(ratio: string, one: boolean, after: string): boolean {
+  const parts = ratio.split(/[/:]|to/i).map((t) => t.trim()), n = parts.map(Number), sum = n.reduce((t, x) => t + x, 0);
+  const whole = parts.every((t) => !t.includes('.'));
+  if (one) return whole && sum === 100;
+  if (whole) return Math.abs(sum - 100) <= 1 || n.length > 2 || n.every((x) => x > 0 && x <= 20);
+  if (/^\s{0,3}\(\s{0,3}(?:\d{1,2}\s?H(?![A-Za-z])|(?:br\s{1,2})?[sdtqm]{1,4}\s{0,3}[,)])/.test(after)) return false;
+  return parts.includes('1') || (n.includes(1) && ratio.includes(':')) || (Math.abs(sum - 100) < 0.15 && (!ratio.includes('/') || Math.max(...n) - Math.min(...n) >= 5));
+}
 /** The text with its ratios, of isomers ("dr 3:1") and of a solvent mixture named after them ("9:1 CDCl3/CD3OD"), blanked, its length
  *  kept: their numbers are no shifts. One reader for Check NMR Data and the SI Project checks. */
 export function withoutRatios(text: string): string {
+  if (/[a-z]mer|ratio/i.test(text)) {
+    text = text.replace(ISOMERS_RATIO, (w: string, name: string, all: string, at: number, whole: string) => {
+      // (a shift after the ratio and a colon, "2:1: 7.26 (d, 1H)", is none of its parts)
+      const ratio = /^(\S{3,16}):\s{1,2}\d{1,3}\.\d{1,2}$/.exec(all)?.[1] ?? all, end = at + name.length + ratio.length;
+      // (one name with both, "major/minor rotamer 3:1", is of the two)
+      const one = /mer(?!s|ic)/i.test(name) && !/(?:major|minor)\s?[/:]\s?(?:major|minor)\s{0,2}$/i.test(whole.slice(Math.max(0, at - 16), at + 1));
+      return isRatio(ratio, one, whole.slice(end, end + 24)) ? name + ' '.repeat(ratio.length) + w.slice(name.length + ratio.length) : w;
+    })
+      .replace(RATIO_ISOMERS, (w: string, pre: string, ratio: string) => (isRatio(ratio, false, '') ? pre + ' '.repeat(w.length - pre.length) : w))
+      .replace(ISOMERS_COUNTED, '$1 ');
+  }
   if (!/\d\s{0,2}[:/]\s{0,2}\d/.test(text)) return text;
   // (one in a peak's brackets, "(s, 1H, dr = 95:5)", stays in its details; the brackets are counted on from the last ratio, in one pass)
   const inBracket = () => {
