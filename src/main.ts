@@ -454,7 +454,7 @@ import { isCsvSeparator, isEnterMove, sheetPrefs } from './sheet/sheet-prefs';
 import { fitEnergyUnit } from './energy-unit';
 import { inchesText, lengthUnit, onLengthUnit, setLengthUnit } from './ui/length-unit';
 import { showTemplateWindow, closeTemplateWindow } from './ui/template-window';
-import { rowsLeftOutNote, copiedCellsHtml, copyMarkIn, type PastedRows } from './io/table-clip';
+import { rowsLeftOutNote, copiedCellsAsText, copiedCellsHtml, copyMarkIn, type PastedRows } from './io/table-clip';
 import { tableWithStructures } from './ui/pasted-cell-drawings';
 import { Keeper } from './keep/keeper';
 import { WebUpdates } from './ui/web-update';
@@ -6493,7 +6493,13 @@ async function nameToStructure(): Promise<void> {
           const box = renderer.captionBox(cap);
           // one whose text was changed during the lookup is left as it is: the structure is for the name that was read, not the new text
           if (captionName(cap.runs.map((r) => r.text).join('')) !== f.name) { retyped++; continue; }
-          ids = ids.concat(addNamed(f, (box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2));
+          const made = addNamed(f, (box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2);
+          // (a counterion stays in its group, and a name that was a reagent or a starting material
+          // stays that, as Expand Text keeps them: the structure takes the text's place in
+          // everything that named it)
+          joinGroupOf(doc, cap, made);
+          nameInPlaceOf(doc, 'c' + cap.id, made);
+          ids = ids.concat(made);
           doc.removeCaption(cap.id);
         }
       });
@@ -12570,13 +12576,16 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
   const menu = e ? null : await readMenuClipboard();
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : menu!.text;
   // the mark a copy made here puts in its HTML table (a cut pending asks: the text alone can't tell it from the same text copied elsewhere)
-  let mark: Pick<ClipboardCells, 'copyId' | 'foreign'> = {};
+  let mark: Pick<ClipboardCells, 'copyId' | 'foreign' | 'noHtml'> = {};
   let html: string | null = null;
-  if (text && (markNeeded || mayBeRaised(text))) {
+  if (text) {
     html = menu ? await menu.html() : e?.clipboardData?.getData('text/html') ?? '';
     // (HTML the browser would not show can't vouch for the copy: the cut is not taken back; and HTML that was
     // read says whose copy it is also with no cut waiting: 10⁵ from a web page is not the 105 copied here)
-    if (markNeeded || html) mark = copyMarkIn(html);
+    // (text with no HTML beside it at all is another program's, whatever it says: a copy of cells
+    // made here always puts its table on the clipboard as HTML too, so a web page's "=A1+1", or
+    // the very text a copy here shows, is pasted as the text it is and not as the copied cells)
+    if (markNeeded || html !== null) mark = { ...copyMarkIn(html), ...(html === '' ? { noHtml: true } : {}) };
   }
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawingOf(d); }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
@@ -15073,6 +15082,15 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
     const files = await siFiles();
     const stamp = await stampOf({ kind: 'path', path });
     if (!stamp) return null;
+    // (a shared project: what the others have written only to the change files beside it is read
+    // too, as opening it in a tab reads them, so a manuscript linked to a closed project is not
+    // shown the file alone while their work waits beside it. Nothing is written where they share:
+    // the changes go into this read's own copy)
+    const shared = await linkedSharedProject(path, files);
+    if (shared && typeof shared !== 'string') { siLinked.set(path, shared.p); void siSignature(shared.p); siLinkedCopies.set(path, { w: shared.w, stamp, changes: shared.changes, shared: true }); return shared.p; }
+    // (what is beside the file now, even where there is nothing: someone sharing it later writes
+    // their changes beside it without the file itself changing at all, and the next look sees that)
+    const beside = await import('./ui/si-share').then((m) => m.changesBeside(path, siCall)).catch(() => undefined);
     const w = await files.unpack(path);
     try {
       // (its own copy: the references to renamed files are given the new names, as when it is opened)
@@ -15083,7 +15101,10 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
       await files.note(w, { file: path, title: p.title, opened: new Date().toISOString(), unsaved: false, stamp, root: w.root });
       siLinked.set(path, p);
       void siSignature(p);
-      siLinkedCopies.set(path, { w, stamp });
+      // (others' changes that came beside it meanwhile, or that couldn't be read just now, are not in this copy: the
+      // listing isn't noted, so the next look reads them. Those this version can't read at all are not tried again)
+      const missed = beside === undefined || shared === 'unread' || (beside && sharesSi() && shared !== 'alone');
+      siLinkedCopies.set(path, { w, stamp, ...(missed ? {} : { changes: beside }), ...(shared === 'unread' ? { unread: true } : {}) });
       return p;
     } catch (e) {
       await files.discard(w).catch(() => {});
@@ -15099,8 +15120,42 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
   return p;
 }
 
+/**
+ * A project file shared with others, read for a document linked to it: a copy of its own with the
+ * change files beside the project taken in, as opening it in a tab takes them in. Null when it is
+ * not shared, 'alone' when it can't be read as a shared one (a history of a newer version, say), and
+ * 'unread' when its changes could not be read just now: it is then read as the file alone.
+ */
+async function linkedSharedProject(path: string, files: SiFilesT): Promise<{ p: SiProjectT; w: SiWorkingT; changes: string } | null | 'alone' | 'unread'> {
+  // (sharing switched off: a tab opens the file alone, and so does this read)
+  if (!sharesSi()) return null;
+  const [{ changesBeside, hasChangesBeside, openShared }, packed, { SiProject }, { DiskFolder }, { HistoryError }] = await Promise.all([import('./ui/si-share'), import('./si/packed'), import('./si/project'), import('./si/folder'), import('./si/merge/history')]);
+  const has = await hasChangesBeside(path, siCall).catch(() => 'unread' as const);
+  if (has !== true) return has || null;
+  let w: SiWorkingT;
+  try { w = await files.fresh(packed.siFileStem(path)); } catch { return 'unread'; }
+  try {
+    // (read before the project is, so a change written while it is read is seen at the next look)
+    const changes = await changesBeside(path, siCall).catch(() => '');
+    const got = await openShared(path, w, siCall, siDevice());
+    if (!got) { await files.discard(w).catch(() => {}); return null; }
+    if (got.renamed.length) await fixRenamedRefs(got.counter.inner, got.renamed, got.renamedRoot);
+    const p = await SiProject.open(new DiskFolder(w.root, siCall), { readOnly: true });
+    p.file = path;
+    await files.note(w, { file: path, title: p.title, opened: new Date().toISOString(), unsaved: false, stamp: await stampOf({ kind: 'path', path }), root: w.root });
+    // (a change whose files have not arrived yet, or bytes nobody here has: what was read is not
+    // all of their work, so the next look reads again rather than resting on this listing)
+    const waiting = got.live.first.missing.length > 0 || got.live.first.problems.some((x) => x.what === 'later');
+    return { p, w, changes: waiting ? '' : changes };
+  } catch (e) {
+    // (what can't be shared, a history this version can't read: the file itself is read instead)
+    await files.discard(w).catch(() => {});
+    return e instanceof HistoryError ? 'alone' : 'unread';
+  }
+}
+
 /** The copies linked project files were read from (by file), and the file as it was then. */
-const siLinkedCopies = new PathMap<{ w: SiWorkingT; stamp: FileStamp }>();
+const siLinkedCopies = new PathMap<{ w: SiWorkingT; stamp: FileStamp; /** The change files beside the project when it was read (si-share.ts changesBeside); undefined when they couldn't be listed or aren't in the copy. */ changes?: string; /** Read with the others' changes in it. */ shared?: true; /** Read without them, as they couldn't be read just then. */ unread?: true }>();
 /** A linked project file's copy is no longer needed. */
 function dropLinkedCopy(path: string, keep?: SiWorkingT): void {
   const c = siLinkedCopies.get(path);
@@ -15156,7 +15211,11 @@ function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
     const old = siLinked.get(path)!;
     // (a project file not changed since it was read: nothing to read again)
     const copy = siLinkedCopies.get(path);
-    if (copy && !always && sameStamp(copy.stamp, await stampOf({ kind: 'path', path }))) return false;
+    // (and, for a shared project, what the others have written beside it: their work reaches the
+    // change files long before the project file itself is written again)
+    if (copy && !always && sameStamp(copy.stamp, await stampOf({ kind: 'path', path }))
+      // (with nothing noted, a folder that couldn't be listed: nothing beside it now is nothing to read)
+      && (copy.changes ?? '') === await import('./ui/si-share').then((m) => m.changesBeside(path, siCall)).catch(() => copy.changes ?? '')) return false;
     siLinked.delete(path);
     if (copy) siLinkedCopies.delete(path);
     let fresh: SiProjectT | null = null;
@@ -15166,6 +15225,8 @@ function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
     if (ws.tabs.some((t) => !!t.si && samePath(t.si.key, path))) { siLinked.delete(path); dropLinkedCopy(path); discard(copy); return false; }
     // (it can't be read just now, a cloud folder offline, say: what was read before is kept)
     if (!fresh) { siLinked.set(path, old); if (copy) siLinkedCopies.set(path, copy); return false; }
+    // (nor is it read back to the file alone, without the others' work that was in it, where their changes can't be read just now)
+    if (copy?.shared && siLinkedCopies.get(path)?.unread) { dropLinkedCopy(path); siLinked.set(path, old); siLinkedCopies.set(path, copy); return false; }
     // (the copy read before goes; what was read now is kept)
     discard(copy);
     await keepKnownFiles(fresh, old);
@@ -15234,6 +15295,10 @@ const siAccess: SiAccess = {
     // (an SI that could not be read is kept as that, so typing doesn't try it, and say so, again and again; asked for, it is tried again)
     const had = siCompiled.get(link.path);
     if (had && (await had.view) === null && siCompiled.get(link.path) === had) siCompiled.delete(link.path);
+    // (what was compiled from a project open in a tab is not read again by rereadLinkedSi, which
+    // knows only the projects read from their file: Update from SI drops it, so the next look
+    // compiles the project as it is now)
+    if (!siLinked.has(link.path) && !ws.tabs.some((t) => !!t.si && samePath(t.si.key, link.path))) siBump(link.path);
     await rereadLinkedSi(link.path, true);
   },
   saved: async (link) => { const p = ws.tabs.find((t) => !!t.si && samePath(t.si.key, link.path))?.si; if (p) await siMode?.saved(p); },
@@ -15345,7 +15410,11 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
 /** An SI project closed with changes that never reached its file (Don't Save, Reload Project): the documents linked to it follow the file again, not what was thrown away. */
 function siClosed(si: SiProjectT, st: { discarded: boolean; counter: { dirty: boolean } } | undefined): void {
   // (one that stopped saving may have been saved as a copy: its changes aren't in its own file either)
-  if (st && (st.discarded || st.counter.dirty || si.stoppedSaving)) siChanged(si.key);
+  if (st && (st.discarded || st.counter.dirty || si.stoppedSaving)) { siChanged(si.key); return; }
+  // (a clean close: what documents were shown was compiled from the project while it was open, and
+  // nothing reads that project again once its tab is gone, so the compilation is dropped and the
+  // next look reads the file itself)
+  siBump(si.key);
 }
 
 /** Every open SI project's changes are in its folder (what is being typed in the one showing too). */
@@ -15450,8 +15519,10 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   const copied = e ? null : copiedCellsHtml(text);
   // (10⁵ from another program is 105 in its text alone, and its H₂O is H2O: pasted with its look then, as Ctrl+V does)
   const look = menu && text ? seen?.html ?? await menu.html() : null;
-  // (HTML without the mark of the cells copied here: the same text copied in another program since)
-  const cells = copied && look && copyMarkIn(look).foreign ? null : copied;
+  // (HTML without the mark of the cells copied here: the same text copied in another program since.
+  // Text with no HTML at all is another program's too, as the spreadsheet reads it (readCells),
+  // unless the copy here could only be put there as text)
+  const cells = copied && look !== null && copyMarkIn(look).foreign && !(look === '' && copiedCellsAsText()) ? null : copied;
   if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : look && RAISES.test(look) ? { html: look } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
   return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
