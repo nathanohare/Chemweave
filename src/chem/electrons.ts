@@ -20,7 +20,7 @@
 
 import { chargeAsUsual, numberFirst, chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
+import { CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { countedInBrackets, oxygenIsNext, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -449,7 +449,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     charged = true;
   }
   // (a pyridine is named as the label has it, NC5H5, though the reading writes it (py))
-  const pyridine = /\((NC5H5|C5H5N)\)/.exec(label);
+  const pyridine = /\((NC5H5|C5H5N)\)/.exec(label), typed = typedNames(label);
   if (!NICKNAMES[label]) label = metalFormula(wholeComplex(label) ?? label);
   if (pyridine && !NICKNAMES[label]) label = label.replace(/\(py\)/g, pyridine[0]);
   const first = groupsFirst(label);
@@ -540,10 +540,21 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   const full = !charged && placesTaken(z, ligands, orders);
   const inner = ligands.map((l) => !COUNTER_ANIONS.has(l) && !(full && SALT_ANIONS.has(l)));
   return {
-    z, ligands: ligands.filter((_l, k) => inner[k]), orders: orders.filter((_o, k) => inner[k]),
+    z, ligands: ligands.filter((_l, k) => inner[k]).map((l) => typed.get(l) ?? l), orders: orders.filter((_o, k) => inner[k]),
     counter: ligands.filter((_l, k) => !inner[k]).map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 })), beside: [], sealed: full,
     ...(apart ? { charge: (apart[2] === '+' ? 1 : -1) * Number(apart[1] || 1) } : {}),
   };
+}
+
+/** The molecules in brackets whose reading spells them another way, CH3OH as HO(Me), each by the name it is typed with: the count names it so. */
+function typedNames(label: string): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const [g, name] of label.matchAll(/\(([A-Za-z][A-Za-z\d-]{1,15})\)/g)) {
+    const spelled = metalLigand(g).slice(1, -1);
+    // (one the reader writes with brackets inside; a name it knows, MeCN for CH3CN, says itself what it is)
+    if (spelled !== name && /[(=≡]/.test(spelled) && !names.has(spelled)) { const a = labelClass(name, 1, 0), b = labelClass(spelled, 1, 0); if (a.l === b.l && a.x === b.x) names.set(spelled, name); }
+  }
+  return names;
 }
 
 /**
@@ -967,6 +978,8 @@ function variableRingKind(doc: Doc, ring: number[]): 'aryl' | 'alkenyl' | 'alkyl
 
 /** The class of a ligand written as a label, bonded to the metal by one bond of `order`. */
 function labelClass(label: string, order: number, others: number): { l: number; x: number; hapto?: number } {
+  // (ethylene with deuterium or fluorine, held by its double bond as ethylene is)
+  if (label === 'C2D4' || label === 'C2F4') label = 'C2H4';
   const known = namedClass(label);
   if (known) return known;
   if (SPELLED_ANIONS[label] !== undefined) return { l: 0, x: SPELLED_ANIONS[label] };

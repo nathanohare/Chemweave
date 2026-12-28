@@ -640,7 +640,7 @@ function pseudohalidesBracketed(label: string): string {
 }
 
 /** A sulfonate written out from its O, OSO2CF3 or OSO2C6H4Me, or a permethylcyclopentadienyl or its like before a nitrosyl, C5Me5NO, up to the metal's next ligand, its charge or the label's end. */
-const SPELLED_OUT = /^(?:(OSO2(?:CF3|CH3|C2H5|C4F9|C6H5|C6F5|C6H4(?:-?(?:Me|CH3|NO2|OMe|F|Cl|Br))?|Me|Et|Ph|Tol|Ar|Bn|Mes|(?:[int]-?)?(?:Pr|Bu)))|(C5(?:H|D|Me)5)(NO))(?=$|[A-Z([+\-−])/;
+const SPELLED_OUT = /^(?:(OSO2(?:CF3|CH3|C2H5|C4F9|C6H5|C6F5|C6H4(?:-?(?:Me|CH3|NO2|OMe|F|Cl|Br))?|Me|Et|Ph|Tol|Ar|Bn|Mes|(?:[int]-?)?(?:Pr|Bu)))|(C5(?:H|D|Me)5)(NO)(?!Ac|H|Me|Et|Ph|Bn|Bz|Piv|T[fsBEIM]|Ms|[int]|Pr|Bu|C[HO]))(?=$|[A-Z([+\-−])/;
 /**
  * A sulfonate or nitrosyl written out after a metal and its other ligands, in brackets of its own: Pd(Cl)OSO2CF3 as Pd(Cl)(OSO2CF3), whose
  * O is the triflate's and no oxide, and NiC5Me5NO as Ni(C5Me5)(NO), no pyridine. Any other label as it is.
@@ -752,36 +752,11 @@ function transitionAt(label: string): number {
   return at >= 0 && !/(?:Mg|Be|Ca|Sr|Ba|Al|Ga|In|Tl|Sn|Pb|Bi|Zn|Cd|Hg)$/.test(label.slice(0, at)) ? at : -1;
 }
 
-/** Ethylene, its deuterated form and tetrafluoroethylene by their formulas, as the ligands NICKNAMES has. */
-const ETHYLENES: Record<string, string> = { C2H4: '(η2-C2H4)', 'H2C=CH2': '(η2-C2H4)', 'CH2=CH2': '(η2-C2H4)', C2D4: '(η2-C2D4)', C2F4: '(η2-C2F4)' };
-/**
- * Ethylene written by its formula as a ligand of its own on a transition metal, Pt(C2H4)Cl3−, PdCl2(C2H4) or KPtCl3C2H4, spelled as the
- * ligand. Only straight after the metal, a halide or another ligand and before one, a count or the label's end: the C2H4 of
- * Cu(H2N(C2H4)NH2)2 or Pt(C2H4)OMe links two groups.
- */
-function ethyleneLigands(label: string): string {
-  if (!/C2[HDF]4|CH2=CH2|H2C=CH2/.test(label) || transitionAt(label) < 0) return label;
-  const metal = transitionAt(label);
-  return label.replace(/\((C2[HDF]4|CH2=CH2|H2C=CH2)\)/g, (t, name: string, at: number) => {
-    let depth = 0;
-    for (let i = 0; i < at; i++) depth += label[i] === '(' ? 1 : label[i] === ')' ? -1 : 0;
-    const before = label.slice(0, at), after = label.slice(at + t.length), count = /^\d*/.exec(after)![0], next = after.slice(count.length);
-    // (straight before the metal, (C2H4)2RhCl, or after the metal, a halide or another ligand)
-    const first = at < metal && /^\[?$/.test(before) && /^\[?[A-Z][a-z]?$/.test(label.slice(at + t.length + count.length, metal));
-    const later = at >= metal && (/^\d?$/.test(label.slice(metal, at)) || /(?:Cl|Br|I|F|Cp\*?|\)|[a-z]{2})\d?$/.test(before));
-    const ends = +count > 1 || /^(?:$|[+\-−\](]|(?:Cl|Br|I|F|Cp)(?![a-z])|py|acac|cod|bpy|phen|en)/.test(next);
-    return !depth && (first || (later && ends)) ? ETHYLENES[name] : t;
-  })
-    // (the ligand after its metal, as the electron count reads it)
-    .replace(/^(\[?)(\(η2-C2[HDF]4\)\d?)([A-Z][a-z]?)(?![a-z])/, '$1$3$2').replace(/((?:Cl|Br|I)\d?)C2([HDF])4(?=\]?\d?[+\-−]?$)/, '$1(η2-C2$24)');
-}
-
 function spellMetal(label: string): string {
   // (small molecules in brackets are a metal's ligands: ((CH3)2CO) alone is left as it is typed)
-  //ETH label = ethyleneLigands(label);
   if (/P|SH/.test(label) && metalAt(label) >= 0) {
     // (a phosphinite with its last group in brackets, Ph2PO(tBu); a phosphine oxide, Ph2P(O)Me, joined by its O; and a hydrosulfide, PPh3AuSH)
-    label = label.replace(/\(((?:Ph|Cy|Me|Et)2PO)\((Me|Et|iPr|tBu|nBu|Ph|Bn)\)\)/g, '($1$2)').replace(/\((Ph|Cy|Me|Et)2P\(=?O\)(Me|Et|iPr|tBu|nBu|Ph|Bn)\)/g, '(O=P$2$12)').replace(/\(OP((?:(?:Ph|Cy|Me|Et|iPr|tBu|nBu|Bu|Oct)[23]?){1,3})\)/g, (t, groups: string) => (t === '(OPPh3)' ? t : `(O=P${groups})`))
+    label = label.replace(/\(((?:Ph|Cy|Me|Et)2PO)\((Me|Et|iPr|tBu|nBu|Ph|Bn)\)\)/g, '($1$2)').replace(/\((Ph|Cy|Me|Et)2P\(=?O\)(Me|Et|iPr|tBu|nBu|Ph|Bn)\)/g, '(O=P$2$12)').replace(/\(OP((?:(?:Ph|Cy|Me|Et|iPr|tBu|nBu|Bu|Oct)[23]?){1,3})\)/g, (t, groups: string) => (/^(?:Ph|Me|Et|Bu|Cy)3$/.test(groups) ? t : `(O=P${groups})`))
       .replace(/(Au|Ag|Cu)SH$/, '$1(SH)');
   }
   // (a tert-butylphosphorus amide in brackets of its own, PdCl2(PtBu2NMe2)2, is no platinum)
@@ -1051,7 +1026,7 @@ const IN_CAPITALS = /^\((?:DPPM|DPPE|DPPP|DPPB|DPPF)\)$/;
  * One ligand in brackets on a metal, written with its donor atom last or in capitals, as the label reader reads
  * it, with the group in brackets of its own where the letters would spell an element ((iPrS) as (S(iPr)), not silicon): (MeO), (AcO), (PhS), (Et3N), (CNtBu), (OPPh3) and (DPPF) as (OMe), (OAc), (SPh), (NEt3), (tBuNC), (TPPO) and (dppf).
  */
-function metalLigand(g: string): string {
+export function metalLigand(g: string): string {
   if (IN_CAPITALS.test(g)) return g.toLowerCase();
   if (g === '(OC)') return '(CO)';
   if (g === '(Me2SO)' || g === '(OSMe2)') return '(DMSO)';

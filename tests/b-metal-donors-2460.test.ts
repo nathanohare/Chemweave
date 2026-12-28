@@ -58,12 +58,12 @@ describe('a small molecule in brackets on a metal', () => {
     }
   });
 
-  // no source needed: each isocyanide by its name, R–N≡C, in RDKit's own dative form
+  // no source needed: each isocyanide by its name, R–N≡C, beside its metal as a phosphine or carbon monoxide is
   it.each([
     ['MeNC', 'C'], ['CNMe', 'C'], ['CH3NC', 'C'], ['CNCH3', 'C'], ['EtNC', 'CC'], ['CNEt', 'CC'], ['iPrNC', 'C(C)C'], ['CNi-Pr', 'C(C)C'], ['PhNC', 'c1ccccc1'], ['CNPh', 'c1ccccc1'],
     ['CNBn', 'Cc1ccccc1'], ['CNXyl', 'c1c(C)cccc1C'], ['MesNC', 'c1c(C)cc(C)cc1C'],
   ])('PdCl2(%s)2 is the isocyanide complex, with no hydrogen added', (name, r) => {
-    const complex = canonical(`[C-](#[N+]${r})->[Pd]([Cl])([Cl])<-[C-]#[N+]${r}`);
+    const complex = canonical(`[C-]#[N+]${r}.[C-]#[N+]${r}.[Cl][Pd][Cl]`);
     for (const label of [`PdCl2(${name})2`, `(${name})2PdCl2`]) { const d = drawn(label); expect([saved(d), warned(d)], label).toEqual([complex, '']); }
   });
 
@@ -99,7 +99,7 @@ describe('the ligands of a metal written one after another, without brackets', (
   it.each([
     ['AlEt2OH', 'CC[Al](O)CC'], ['AlEt2OAc', 'CC[Al](CC)OC(C)=O'], ['AuSiPr', '[Au]SC(C)C'], ['AuSiPr-', '[Au-]SC(C)C'], ['AlEt2OTBDMS', 'CC[Al](CC)O[Si](C)(C)C(C)(C)C'],
     ['PdPPh3OTMS', `C[Si](C)(C)O[Pd].${PPH3}`], ['PdPPh3OsBu', `CCC(C)O[Pd].${PPH3}`], ['AuPPh3SiMe3', `C[Si](C)(C)[Au].${PPH3}`],
-    ['PdPPh3NO3', `O=[N+]([O-])O[Pd].${PPH3}`], ['Ag(PPh3)NO3', `O=[N+]([O-])O[Ag].${PPH3}`], ['AgNO3(PPh3)', `O=[N+]([O-])O[Ag].${PPH3}`], ['PdMeNO3', 'C[Pd]O[N+](=O)[O-]'], ['CuNO3', '[Cu]O[N+](=O)[O-]'], ['CuClO4(MeCN)4', 'CC#N.CC#N.CC#N.CC#N.[Cu]OCl(=O)(=O)=O'], ['Pd(PPh3)ClO4', `O=Cl(=O)(=O)O[Pd].${PPH3}`], ['Pd(PPh3)2(ClO4)2', `O=Cl(=O)(=O)O[Pd]OCl(=O)(=O)=O.${PPH3}.${PPH3}`],
+    ['PdPPh3NO3', `O=[N+]([O-])O[Pd].${PPH3}`], ['Ag(PPh3)NO3', `O=[N+]([O-])O[Ag].${PPH3}`], ['AgNO3(PPh3)', `O=[N+]([O-])O[Ag].${PPH3}`], ['PdMeNO3', 'C[Pd]O[N+](=O)[O-]'], ['CuNO3', '[Cu]O[N+](=O)[O-]'], ['CuClO4(MeCN)4', 'CC#N.CC#N.CC#N.CC#N.[Cu]OCl(=O)(=O)=O'], ['Pd(PPh3)ClO4', `O=Cl(=O)(=O)[O-].[Pd+].${PPH3}`], ['Pd(PPh3)2(ClO4)2', `O=Cl(=O)(=O)O[Pd]OCl(=O)(=O)=O.${PPH3}.${PPH3}`],
     ['PtMe(Cl)(Me2S=O)', 'CS(C)=O.C[Pt][Cl]'], ['Pd(MeCO2)2', 'CC(=O)O[Pd]OC(C)=O'], ['Pd(PhCO2)2', 'O=C(O[Pd]OC(=O)c1ccccc1)c1ccccc1'],
   ])('%s', reads);
 
@@ -109,7 +109,7 @@ describe('the ligands of a metal written one after another, without brackets', (
   it('an isocyanide is read where the label starts with another ligand', () => {
     // no source needed: the same complex with the ligands in another order
     same('(PPh3)PdCl2(CNPh)', 'PdCl2(PPh3)(CNPh)');
-    reads('PdCl2(PPh3)(CNPh)', `[C-](#[N+]c1ccccc1)->[Pd]([Cl])[Cl].${PPH3}`);
+    reads('PdCl2(PPh3)(CNPh)', `[C-]#[N+]c1ccccc1.Cl[Pd]Cl.${PPH3}`);
   });
 });
 
@@ -134,10 +134,10 @@ describe('other ligands of a metal written in one label', () => {
   // no source needed: each ligand by its own formula, joined by its O or S, its lone pair (left out of the engine's text) or as its ion beside the metal
   const [CP, PH3] = ['[CH]1C=CC=C1', 'P(c1ccccc1)(c1ccccc1)c1ccccc1'];
   it.each([
-    ['PdCl2(MeOBz)2', 'Cl[Pd]Cl.COC(=O)c1ccccc1.COC(=O)c1ccccc1'], ['PdCl2(MeNHBz)2', 'Cl[Pd]Cl.CNC(=O)c1ccccc1.CNC(=O)c1ccccc1'], ['PdCl2(CNm-Tol)2', 'Cl[Pd](<-[C-]#[N+]c1cccc(C)c1)(<-[C-]#[N+]c1cccc(C)c1)Cl'],
+    ['PdCl2(MeOBz)2', 'Cl[Pd]Cl.COC(=O)c1ccccc1.COC(=O)c1ccccc1'], ['PdCl2(MeNHBz)2', 'Cl[Pd]Cl.CNC(=O)c1ccccc1.CNC(=O)c1ccccc1'], ['PdCl2(CNm-Tol)2', 'Cl[Pd]Cl.[C-]#[N+]c1cccc(C)c1.[C-]#[N+]c1cccc(C)c1'],
     ['Pd(CF3CO2)2', 'FC(F)(F)C(=O)O[Pd]OC(=O)C(F)(F)F'], ['Pd(HCO2)2', 'O=CO[Pd]OC=O'], ['PdCl2(sBu2SO)2', 'Cl[Pd]Cl.CCC(C)S(=O)C(C)CC.CCC(C)S(=O)C(C)CC'], ['PdCl2((CH3)2S=O)2', 'Cl[Pd]Cl.CS(C)=O.CS(C)=O'], ['(PPh3)PdCl2(Me2S=O)', `Cl[Pd]Cl.CS(C)=O.${PH3}`],
     ['PdClPPh3OTMS', `Cl[Pd]O[Si](C)(C)C.${PH3}`], ['PdPPh3OSiMe2tBu', `[Pd]O[Si](C)(C)C(C)(C)C.${PH3}`], ['PdOSiMe3OMe', 'CO[Pd]O[Si](C)(C)C'], ['AuSiPrI', 'CC(C)S[Au]I'], ['AuSiPr(PPh3)', `CC(C)S[Au].${PH3}`],
-    ['CpFe(CO)2ClO4', `[C-]#[O+].[C-]#[O+].[O-][Cl+3]([O-])([O-])O[Fe]${CP}`], ['PdFNO3', 'F[Pd]O[N+](=O)[O-]'], ['Co(NH3)5NO32+', 'N.N.N.N.N.O=[N+]([O-])O[Co+2]'], ['AuClO4-', '[O-][Cl+3]([O-])([O-])O[Au-]'], ['FrNO3', '[Fr+].O=[N+]([O-])[O-]'],
+    ['CpFe(CO)2ClO4', `[C-]#[O+].[C-]#[O+].[O-][Cl+3]([O-])([O-])[O-].[Fe+]${CP}`], ['PdFNO3', 'F[Pd]O[N+](=O)[O-]'], ['Co(NH3)5NO32+', 'N.N.N.N.N.O=[N+]([O-])O[Co+2]'], ['AuClO4-', '[O-][Cl+3]([O-])([O-])O[Au-]'], ['FrNO3', '[Fr+].O=[N+]([O-])[O-]'],
     ['PtHCl2-', 'Cl[PtH-]Cl'], ['Pd(PPh3)HCl-', `Cl[PdH-].${PH3}`],
     ['CuBH4', '[Cu+].[BH4-]'], ['TiCl3BH4', 'Cl[Ti+](Cl)Cl.[BH4-]'], ['Cu(MeCN)4PF6', '[Cu+].CC#N.CC#N.CC#N.CC#N.F[P-](F)(F)(F)(F)F'], ['Zn(BF4)2', '[Zn+2].F[B-](F)(F)F.F[B-](F)(F)F'],
     // no source needed: the siloxide and the alkoxide by their own formulas

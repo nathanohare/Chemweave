@@ -15,7 +15,7 @@ import { borateSalt, plainSalt, respelled } from './label-respell';
 import { AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
-import { isOniumSalt } from './onium';
+import { isOniumSalt, leadingOnium } from './onium';
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
@@ -68,7 +68,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
   IMes: '[C]1N(c2c(C)cc(C)cc2C)C=CN1c1c(C)cc(C)cc1C', SIMes: '[C]1N(c2c(C)cc(C)cc2C)CCN1c1c(C)cc(C)cc1C',
   IPr: '[C]1N(c2c(C(C)C)cccc2C(C)C)C=CN1c1c(C(C)C)cccc1C(C)C', SIPr: '[C]1N(c2c(C(C)C)cccc2C(C)C)CCN1c1c(C(C)C)cccc1C(C)C',
   // π ligands and anionic ones
-  'Cp*': 'C1(C)C(C)=C(C)C(C)=C1C', C5Me5: 'C1(C)C(C)=C(C)C(C)=C1C', Ind: 'C1C=Cc2ccccc12', COD: 'C1=CCCC=CCC1', 'η2-C2D4': '[2H]C([2H])=C([2H])[2H]', 'η2-C2F4': 'FC(F)=C(F)F', NBD: 'C1=CC2C=CC1C2',
+  'Cp*': 'C1(C)C(C)=C(C)C(C)=C1C', C5Me5: 'C1(C)C(C)=C(C)C(C)=C1C', Ind: 'C1C=Cc2ccccc12', COD: 'C1=CCCC=CCC1', 'η2-C2D4': 'C([2H])([2H])=C([2H])[2H]', 'η2-C2F4': 'FC(F)=C(F)F', NBD: 'C1=CC2C=CC1C2',
   dba: 'O=C(C=Cc1ccccc1)C=Cc1ccccc1', 'p-cymene': 'c1cc(C(C)C)ccc1C', C6Me6: 'c1(C)c(C)c(C)c(C)c(C)c1C',
   acac: 'OC(C)=CC(C)=O', hfac: 'OC(C(F)(F)F)=CC(C(F)(F)F)=O', OPiv: 'OC(=O)C(C)(C)C', TFA: 'OC(=O)C(F)(F)F', OTFA: 'OC(=O)C(F)(F)F',
   // groups on phosphorus in the Ligand Library's drawings (P(3,5-Xyl)2 on Xyl-BINAP, PAd2, P(DTBM)2)
@@ -4122,7 +4122,7 @@ function reversedItems(items: Item[], ext: number): Item[] | 'unread' | null {
   if (hFirst) return hFirst;
   // (a whole aldehyde, PhCHO or MeCHO, has no bond for a structure: read as written, so it is flagged, not backwards as an ether)
   // (not Me2CHO, Ph2CHO or F2CHO, whose C has its two groups: an alkoxy, joined by its O)
-  const groups = items.slice(0, -3), two = groups.length < 3 && groups.every((it) => !isBond(it) && !isH(it) && ('tok' in it ? carbonNick(it) || groups.length === 1 : terminal(it))) && groups.reduce((t, it) => t + ('tok' in it ? Math.max(1, it.tok.count) : 'count' in it ? it.count : 9), 0) === 2;
+  const groups = items.slice(0, -3), two = groups.length < 3 && groups.every((it) => !isBond(it) && !isH(it) && !/^C(?:6H4|10H6)/.test(itemText(it)) && ('tok' in it ? carbonNick(it) || groups.length === 1 : terminal(it))) && groups.reduce((t, it) => t + ('tok' in it ? Math.max(1, it.tok.count) : 'count' in it ? it.count : 9), 0) === 2;
   if (ext === 1 && !two && items.length > 3 && plainItem(items[items.length - 3], 'C', 1) && plainItem(items[items.length - 2], 'H', 1) && plainItem(items[items.length - 1], 'O', 1) && !items.some(isBond)) {
     // (ClCH2CHO, HOCHO and 4-HOC6H4CHO too, whose first atom has room by the valences it can have: not read)
     if (/^(?:F|Cl|Br|I)$/.test(itemText(items[0])) || isHydroxide(items[1], items[0]) || isHydroxide(items[0], items[1])) return null;
@@ -4731,7 +4731,7 @@ function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
     if (hydrogens(items[1]) && hydrogens(items[1]) < 3 && el(items[2], 'C') && (goesOn(items[3]) || (hetero(items[3]) && (!el(items[3], 'S') || el(items[4], 'O', 2)))) && !oxygen(items[3])) return [items[2], items[1], group, ...more(items.slice(3))];
     const c = double(items[1]) ? 2 : 1, h = hydrogens(items[c + 1]);
     // (a carbon with its two hydrogens, or one and two groups, has no room for the N2's double bond: the azo group of N2CH2CH3 and N2CHMe2)
-    const after = items[c + 2], groups = !after || isBond(after) ? 0 : 'tok' in after ? Math.max(1, after.tok.count) : after.count;
+    const after = items[c + 2], groups = !after || isBond(after) || n2(after) ? 0 : 'tok' in after ? Math.max(1, after.tok.count) : after.count;
     if (c === 1 && el(items[c], 'C') && ((h === 2 && after && !isBond(after)) || (h === 1 && groups === 2))) return azo();
     if (!el(items[c], 'C') || h > 2 || (!h && c === 1 && oxygen(items[2]))) return c === 1 ? azo() : items;
     return [...items.slice(c, h ? c + 2 : c + 1), group, ...more(items.slice(h ? c + 2 : c + 1))];
@@ -5458,7 +5458,7 @@ function plainOxo(toks: Token[]): Token[] {
 }
 
 /** Whole molecules written as formulas in a complex's label, by the names they are read as. */
-const WHOLE_ON_METAL: Record<string, string | undefined> = Object.assign(Object.create(null) as Record<string, string>, {
+const WHOLE_ON_METAL: Record<string, string | undefined> = Object.assign(Object.create(null) as Record<string, string>, { C2D4: 'η2-C2D4', C2F4: 'η2-C2F4',
   HCN: 'κN-HCN', NCH: 'κN-HCN', C5H10NH: 'κN-C5H11N', HNC5H10: 'κN-C5H11N', NHC5H10: 'κN-C5H11N', C4H8NH: 'κN-C4H9N', HNC4H8: 'κN-C4H9N', NHC4H8: 'κN-C4H9N',
 });
 
@@ -5768,7 +5768,7 @@ function phenylenePosition(toks: Token[]): Token[] {
 
 /** A label read: its graph, atoms with too many bonds, and the atom each element token made (LabelBuilder.pos). */
 /** `dianion`: the graph has a phosphate's 2− on its oxygens (phosphateDianion). `oxyanion`: it is read from the O or S that takes a − beside it (chargedOxyanion). */
-interface LabelRead { g: MiniGraph | null; over: OverValent[]; dianion?: true; oxyanion?: true; pos?: Map<number, number>; written?: Set<number>; doubt?: LabelDoubt; salt?: Set<number> }
+interface LabelRead { g: MiniGraph | null; over: OverValent[]; dianion?: true; oxyanion?: true; pos?: Map<number, number>; written?: Set<number>; doubt?: LabelDoubt; salt?: Set<number>; /** A carbon on the label's metal is given hydrogens the text doesn't have. */ carbon?: boolean }
 
 /** What says that a label may have been read wrongly: hydrogens it doesn't write (Me2CHX joined by its X), or two of its oxygens joined to each other. */
 export type LabelDoubt = 'hydrogens' | 'oxygens' | 'open' | 'state';
@@ -6737,7 +6737,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     if (r.g && !charge && !nick && !mass) {
       isocyanoEnd(label, r.g, b, ext);
     }
-    if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); r.doubt = doubtOf(label, b, r.g, ext); }
+    if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); r.doubt = doubtOf(label, b, r.g, ext); r.carbon = !NICKNAMES[label] && b.carbonFillsOnMetal() && !b.pairsUp(); }
     if (r.g && !charge && !nick && !mass && label.includes('(OH)') && /[-−]$/.test(label)) acidMinus(r, label, ext);
     // (a charge set beside an adduct, BF3(OEt2) with a −, has no atom to go on: its boron and oxygen have theirs)
     if (r.g && charge && b.adduct !== undefined && !r.over.length) { const at = r.g.atoms[b.adduct], most = at.z === 5 ? 3 : [14, 32].includes(at.z) ? 4 : 5; r.over = [{ atom: b.adduct, z: at.z, used: most - at.charge, max: most, h: at.hCount ?? 0 }]; }
@@ -6755,6 +6755,12 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
       if (!s.hCount && used > ext && (used === 3 || (used === 5 && ext > 1))) r.over = [...r.over, { atom: 0, z: s.z, used, max: used - 1, h: 0 }];
       // (nor a thiol's between two atoms or more, HSCH2CH2NH2 with two bonds: four bonds, one of them to its hydrogen)
       if (s.hCount === 1 && ext >= 2 && (used === 3 || used === 4)) r.over = [...r.over, { atom: 0, z: s.z, used: used + 1, max: 2, h: 1 }];
+    }
+    // (a phosphonium typed without its +, HPCy3 or MePPh3, has four bonds; with H on a carbon it has five, which no one draws)
+    const onium = r.g && !charge && !nick && ext < 2 ? leadingOnium(label) : null;
+    if (r.g && onium && !onium.rest && onium.element !== 'N' && !r.over.length && (onium.hydrogens || !ext)) {
+      const p = r.g.atoms.findIndex((a) => a.z === (onium.element === 'P' ? 15 : 33));
+      if (p >= 0) r.over = [{ atom: p, z: r.g.atoms[p].z, used: 4 + ext, max: 3, h: onium.hydrogens }]; // (Me3PtBu read as platinum has no P)
     }
     const anion = r.g && phosphateDianion(r.g, ext, charge);
     if (anion) { r.dianion = true; r.g = anion.g; r.over = b.overValent().filter((o) => o.atom !== anion.at); }
@@ -7722,11 +7728,12 @@ function doubtOf(label: string, b: LabelBuilder, g: MiniGraph, ext: number): Lab
     return on.length > 1 && on.every((x) => x.order === 1 && own.has(x.a === i ? x.b : x.a));
   });
   if (middle) return 'hydrogens';
-  if (b.overHighestState()) return 'state';
   // (dinitrogen on a double bond is a diazo group, C=N⁺=N⁻)
+  if (ext && b.overHighestState()) return 'state';
   if (ext) return label !== 'N2' && (b.fillsAny(true) || b.fillsWritten()) ? 'hydrogens' : b.fillsOnMetal() ? 'hydrogens' : undefined;
   // (on its own it is saved as it is written, with a bond left over: Bu3SnO)
   if (b.fillsOnMetal()) return 'open';
+  if (b.overHighestState()) return 'state';
   if (label !== 'N2' && !NICKNAMES[label] && b.carbonFillsOnMetal() && !b.pairsUp()) return 'hydrogens';
   // (on its own, or giving a metal a pair, its first atom's bonds are still to make: the later ones, metals and their ligands aside)
   // (with an O or S first, OAsPh3, counted with the double bond oxideFirst gives it)
@@ -7763,7 +7770,7 @@ export function labelDoubt(label: string, ext = 1, charge = 0, alone = false): L
   if (joined?.g && !joined.over.length && !joined.doubt && !joined.g.atoms.some((x) => isMetal(x.z))) return undefined;
   // (nor one read right with a bond, or a group with a bond at each end, CH2CO2)
   const joinedOnce = !ext && r.doubt === 'hydrogens' ? buildLabel(label, 1, charge) : r;
-  if (!ext && r.doubt === 'hydrogens' && (isCarbonylLabel(label) || /^NC[-−]?$/.test(label) || (joinedOnce.g && joinedOnce.over.every((o) => isMetal(o.z)) && joinedOnce.doubt !== 'hydrogens') || linkRead(label))) return undefined;
+  if (!ext && r.doubt === 'hydrogens' && (isCarbonylLabel(label) || /^NC[-−]?$/.test(label) || (joinedOnce.g && !r.carbon && joinedOnce.over.every((o) => isMetal(o.z)) && joinedOnce.doubt !== 'hydrogens') || linkRead(label))) return undefined;
   // (two oxygens joined are said even where another atom has too many bonds, which a metal may take; so is a metal over its highest state)
   // (nor do the bonds of a metal's label, which Check Structure counts only on the metal, for its written hydrogens)
   const said = r.g?.atoms[0] && isMetal(r.g.atoms[0].z) ? r.over.filter((o) => o.atom === 0 && o.h > 0) : r.over;
