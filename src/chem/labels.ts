@@ -6552,7 +6552,7 @@ const dBlock = (z: number): boolean => { const n = groupNumber(z) ?? (z > 56 && 
  * A label whose text says plainly what it is, but which read from its first letter on would be a chain with hydrogens nobody wrote,
  * read by another spelling of it. Null for any other label.
  */
-function respelled(label: string, ext: number, charge: number, link: boolean): LabelRead | null {
+function spelledAgain(label: string, ext: number, charge: number, link: boolean): LabelRead | null {
   // (an ammonium salt as its potassium salt is read, CH3CO2NH4 and (NH4)2PdCl4: not a hydroxylamine, nor an amide on the metal)
   const last = /(?:(?:O2|O3|COO|O[ST]s|O[AT][cf]|OMs|O(?:Ph|Me|Et)|(?:Ac|Tf|Ts|Ms|Bz|Piv|Ph|Me|Et)O|S(?:Ph|Me|Et)?)|^(?:SCN|NC[OS]|N3))NH4$|^O2[CS].{2,40}NH4$/.test(label) && !/^(?:[NO]\d|S|O[^2])NH4$/.test(label), first = last ? null : /^(?:NH4|\(NH4\)([2-6]?))(?=S$|[A-Z])/.exec(label);
   if (last || (first && (/^(?:\(NH4\)2S|\(?NH4\)?HS)$/.test(label) || dBlock(leadingMetal(label.slice(first[0].length)) ?? 0)))) {
@@ -6767,7 +6767,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     r.over = [...unit.over, ...unit.over.map((o) => ({ ...o, atom: o.atom + n }))];
     return r;
   }
-  const again = NICKNAMES[label] || mass ? null : respelled(label, ext, charge, link);
+  const again = NICKNAMES[label] || mass ? null : spelledAgain(label, ext, charge, link);
   if (again) return again;
   // (an aryl isocyanide written out on a metal, Ni(CNC6H4Me)4, is not read: its CN is no nitrile on a ring, as in 4-CNC6H4)
   if (/(?:^|[^-])CNC6H[45]/.test(label) && isMetal(elementNumber(/^[A-Z][a-z]?/.exec(label)?.[0] ?? '') ?? 0) && !NICKNAMES[label]) return r;
