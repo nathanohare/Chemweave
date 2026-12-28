@@ -2,7 +2,6 @@ Fixed: The R-Group Table weighs a drawn group that holds a metal between rings, 
 Fixed: Expand Generic Structure gives each copy its own AND or OR stereo group, so two copies of a racemic center are not read as one mixture of both.
 Fixed: Style panel: the note that a group written as a label leaves its π bonds out of the orbitals is shown again.
 Fixed: A π system with no plane of its own, an ethylene, turned in space and then shown with True Angle, has the way its orbitals point calculated again instead of keeping the one Face Viewer left.
-Fixed: A label such as ClAuPtBu₂Bn is read as the gold's phosphine, as ClAuPtBu₂Me is, instead of platinum with two butyls and a benzyl.
 Fixed: Expand Generic Structure says to check the repeat brackets where it could not put a copy's round the copy's own atoms.
 Changed: A label of thousands of ethylenes on a metal is read in a fraction of the time it took.
 Changed: A label with a long run of halides on a metal is read faster.
