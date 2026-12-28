@@ -2842,7 +2842,7 @@ export class DocumentMode {
     const hidden = runs.flatMap((r) => (r.obj !== undefined && goneInView(r, f.review) ? [r.obj] : []));
     const where = { ...(box ? { box } : {}), ...(hidden.length ? { hidden } : {}) };
     this.clip = { text: plain, runs, paras: sel.paras, objects, references, from, ...where, ...(shown ? { shown } : {}) };
-    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from, ...where });
+    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from, ...where, ...(shown && Object.keys(shown).length ? { shown } : {}) });
     try { data.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
   }
 
@@ -3162,7 +3162,12 @@ export class DocumentMode {
       // logo or page number cut): with them (copied in the text, it comes as its text, below, as
       // a header takes no citation and a note no picture)
       const kind = this.boxKind(f);
-      if (own && !plain && kind && own.box === kind) { this.pasteOwnInBox(own, kind); return; }
+      if (own && !plain && kind && own.box === kind) {
+        // (a drawing from another document brings compounds this one may not have, as one pasted into the text does)
+        const drawn = Object.values(own.objects).some((o) => o.kind === 'drawing') && BOX_TAKES[kind]('drawing');
+        if (!drawn || await this.ownLabelsFree(own)) this.pasteOwnInBox(own, kind);
+        return;
+      }
       const h = plain ? '' : html || read?.html || read?.mark || '';
       const t = text0 || read?.text || '';
       const r = h ? htmlToRich(h) : null;
@@ -3410,7 +3415,7 @@ export class DocumentMode {
   private async labelsFree(contents: Contents[], what: 'pasted' | 'inserted'): Promise<boolean> {
     const f = this.file;
     if (!f || !contents.length || !this.host.labelsAllow) return !!f;
-    const place = () => { const ed = f.textEd; return [f.box?.id, f.box?.cell?.r, f.box?.cell?.c, ed.anchor, ed.focus].join(); };
+    const place = () => { const ed = f.textEd; return [f.box?.id, f.box?.hf?.page, f.box?.hf?.kind, f.box?.cell?.r, f.box?.cell?.c, ed.anchor, ed.focus].join(); };
     const at = place(), ed = f.textEd, picked = this.pickedObject();
     const replaced = new Set(usedObjects({ objects: f.t.objects, runs: rt.sliceRuns(ed.t.runs, ed.start, ed.end) }));
     if (picked !== null) replaced.add(picked);
