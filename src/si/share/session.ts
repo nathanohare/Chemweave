@@ -866,7 +866,9 @@ export class Session {
    */
   private async tidy(whole: Files): Promise<void> {
     const problems: Problem[] = [], all = await this.readAll(problems);
-    for (const [n, f] of [...all]) if (n !== this.ownFile && this.isOurs(n) && f.history === this.history.id && [...f.entries.map((e) => e.id), ...f.done.keys()].every((id) => this.shared.has(id) && this.isDone(id))) {
+    // (nor one that says something else by the name of a change that is here: it is the only place that has it)
+    const by = new Map(this.state.entries.map((e) => [e.id, e])), agrees = (f: ChangeFile): boolean => f.entries.every((e) => { const was = by.get(e.id); return !was || isSameEntry(e, was); });
+    for (const [n, f] of [...all]) if (n !== this.ownFile && this.isOurs(n) && f.history === this.history.id && agrees(f) && [...f.entries.map((e) => e.id), ...f.done.keys()].every((id) => this.shared.has(id) && this.isDone(id))) {
       await this.store.removeChange(n); this.read.delete(n); all.delete(n);
       for (const h of f.entries.flatMap(filesIn)) this.loose.add(h);
     }

@@ -186,6 +186,7 @@ const RESTORE: Record<string, Restore> = {
     if (!present.length) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
     for (const n of present) if (await p.folder.exists(join(SECTIONS_DIR, n))) throw new SiProjectError(`Can't restore: ${n} is already in the project.`);
     for (const n of present) await readTrashedJson(p, join(folder, n, SECTION_FILE));
+    await p.checkSavedFormat();
     const moves: [string, string][] = [];
     await orBack(p, moves, async () => { for (const n of present) { const move: [string, string] = [join(folder, n), join(SECTIONS_DIR, n)]; await p.folder.move(...move); moves.push(move); } });
     const sid = str(e.info.section_id) || item.split('_')[0];

@@ -39,8 +39,11 @@ const commaLabeled = (list: string): boolean => COMMA_LABELED.test(list) || labe
  *  "C1 – 171.36", "C14 – 17.2, C15 – 22.6" and "δ C5 – 9.8" are labels. */
 function isRange(list: string, w: string, spaced: boolean, n: number, shift: string): boolean {
   if (spaced && n <= 30) return false;
-  if (Number(shift) <= n || /^\s{0,3}\(\s{0,3}(?:m|br)\b/.test(list.slice(w.length + shift.length))) return true;
+  if (Number(shift) <= n) return true;
   const later = LATER_LABEL.exec(list);
+  // (not where the next label goes on from it, "δC1 – 130.0 (m), C2 – 125.0 (m)", or the ends are too far apart for a multiplet)
+  // (but "δC 10 – 30.5 (br)", with the heading's C apart from the number, is a range however wide)
+  if ((/C\s/.test(w) || (Number(shift) - n <= 15 && !(later && Number(later[1]) >= n))) && /^\s{0,3}\(\s{0,3}(?:m|br)\b/.test(list.slice(w.length + shift.length))) return true;
   // (a number over 50 with a much smaller label after it, "δC76 – 77.5, C1: 170.5", starts no labels, which stand in order)
   if (later) return n > 50 && Number(later[1]) < n - 1 && Number(shift) - n <= 5;
   return (n > 30 || !shift.includes('.') || Number(shift) - n <= 5);
