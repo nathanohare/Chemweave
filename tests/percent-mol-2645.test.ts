@@ -1,0 +1,20 @@
+// "5 mol%" typed into a cell formatted as a percentage was kept as the number 5, and showed as 500%.
+import { describe, expect, it } from 'vitest';
+import { unitEntry } from '../src/sheet/units';
+
+describe('a unit typed into a percentage cell', () => {
+  it('keeps mol% and % ee as hundredths', () => {
+    expect(unitEntry('5 mol%', '0.00%').input).toBe('0.05');
+    expect(unitEntry('5e-2 mol%', '0.00%').input).toBe('0.0005');
+    expect(unitEntry('99 % ee', '0%').input).toBe('0.99');
+  });
+
+  it('leaves a percentage as typed, and keeps another unit as text', () => {
+    expect(unitEntry('5%', '0.00%').input).toBe('5%');
+    expect(unitEntry('5e1 %', '0%').input).toBe('5e1 %');
+    expect(unitEntry('5 M', '0%').input).toBe("'5 M");
+    expect(unitEntry('abc', '0%').input).toBe('abc');
+    expect(unitEntry('5 mol%', 'yyyy-mm-dd').input).toBe('5 mol%');
+    expect(unitEntry('5 mol%', '0"%"').input).toBe('5 mol%');
+  });
+});

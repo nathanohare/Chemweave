@@ -170,7 +170,15 @@ export function unitEntry(input: string, numFmt: string | undefined, heading?: s
   }
   const s = input.trim();
   const own = formatUnit(numFmt);
-  if (own === undefined) return { input };
+  if (own === undefined) {
+    // a percentage cell holds hundredths: "5 mol%" (or "5 % ee") typed into it is 0.05, shown 5%; another unit
+    // can't be shown there and stays text ("5%" alone is left to be read as a percentage)
+    if (!/%/.test(numFmt.split(';')[0].replace(/"[^"]*"|\\.|_.|\*./g, '')) || /^[^a-z]*(?:e[+\-−]?\d+)?\s*%$/i.test(s)) return { input };
+    const t = typedWithUnit(s);
+    if (!t) return { input };
+    const of = SIZES[t.u.unit]?.of;
+    return { input: of === 'loading' || of === 'percent' ? String(Number((t.value / 100).toPrecision(15))) : `'${input}` };
+  }
   const cell = own ?? (heading ? unitNamed(heading) : null);
   const pct = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+)(?:e([+\-−]?\d{1,3}))?)(\s*)%$/i.exec(s);
   if (pct && powerTyped(pct[2], !pct[3]) !== null && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) return { input: pct[1].replace(/−/g, '-') };
