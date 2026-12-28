@@ -114,8 +114,13 @@ describe('Labels read as what they say', () => {
       expect([label, metals?.length, g?.bonds.some((b) => metals.includes(b.a) && metals.includes(b.b))]).toEqual([label, 2, true]);
     }
     // (carbonyl halide anions short of their sign are no dimers; Ru(CO)3Cl2 is one, as tricarbonyldichlororuthenium(II) dimer)
-    for (const label of ['[Ru(CO)Cl5]2', '[Os(CO)Cl5]2', '[Re(CO)3Br3]2']) expect([label, labelGraph(label, 0)]).toEqual([label, null]);
+    // (and [Rh(CO)2I2]−, the rhodium catalyst of the carbonylation of methanol: Forster, J. Am. Chem. Soc. 1976, 98, 846)
+    for (const label of ['[Ru(CO)Cl5]2', '[Os(CO)Cl5]2', '[Re(CO)3Br3]2', '[Rh(CO)2I2]2', '[Rh(CO)2Cl2]2', '[Ir(CO)2I2]2', '[Rh(CO)2(I)2]2']) expect([label, labelGraph(label, 0)]).toEqual([label, null]);
     expect(counts('[Ru(CO)3Cl2]2')).toEqual({ 6: 6, 8: 6, 17: 4, 44: 2 });
+    // (a fluorine or iodine of a ligand is no halide on the metal)
+    expect(counts('[Rh(CO)2(SC6F5)]2')).toEqual({ 6: 16, 8: 4, 9: 10, 16: 2, 45: 2 });
+    expect(counts('[Rh(CO)Cl(PF3)]2')).toEqual({ 6: 2, 8: 2, 9: 6, 15: 2, 17: 2, 45: 2 });
+    expect(labelGraph('[Ru(CO)2Cl2(IPr)]2', 0)).not.toBeNull();
   });
   it('sodium and lithium carboxylates written from the oxygen are read, and the salts of saturated carbenes', () => {
     all([['O2CPhNa', 'PhCO2Na'], ['O2CMeNa', 'MeCO2Na'], ['O2CCF3Na', 'CF3CO2Na']].map(([a, b]) => [a, read(b)] as [string, string]));

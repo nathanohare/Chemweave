@@ -1422,7 +1422,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a label that keeps its own group from a file is written as that group, not as the label reads here)
     // (not a generic label, a lone Ar is the aryl group, not argon)
     // (past the most atoms a long label is not read at all, whichever way it would be: reading thousands of them takes as long as writing them)
-    const long = !!a.label && a.label.length > SHORT_LABEL && !a.group && !isGenericLabel(a.label);
+    const long = !!a.label && (a.label.length > SHORT_LABEL || /\d{3}/.test(a.label)) && !a.group && !isGenericLabel(a.label);
     let left = long && full;
     const lone = !left && a.label && !isGenericLabel(a.label) && !isOwnName(a.label) && !a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, id) ? readSpecies(a.label, { fragments: true }) ?? loneTritium(a.label) : null;
     // (beside a metal ion, on an ionic or hydrogen bond, only an ion with its charge typed, SO42−, or a listed compound, NH4Cl)

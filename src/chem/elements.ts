@@ -511,7 +511,7 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
 function phosphineBracketed(label: string): string {
   for (const m of label.matchAll(/[A-Z][a-z]?(?![a-z])/g)) {
     if (GROUP_LIKE.has(m[0]) || !isMetal(elementNumber(m[0]) ?? 0)) continue;
-    const before = /^(?:(?:Cl|Br|I|F)\d?(?![a-z])|\([A-Za-z\d]{2,12}\)\d?){0,4}/.exec(label.slice(m.index + m[0].length))![0];
+    const before = /^(?:(?:Cl|Br|I(?!Pr|Mes)|F)\d?(?![a-z])|\([A-Za-z\d]{2,12}\)\d?){0,4}/.exec(label.slice(m.index + m[0].length))![0];
     const from = m.index + m[0].length + before.length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me|O(?:Ac|Tf|Ts|Ms|Bz|Piv|H|Me|Et|Ph|Bn|TFA|THP|Cy|TMS|TES|TBS|TIPS|TBDMS|TBDPS|Si(?:Me|Et|Ph|i-?Pr|Pr)3|SiMe2t-?Bu|(?:[inst]-?)?(?:Pr|Bu))|S(?:Me|Et|Ph|Bn|H|(?:[inst]-?)?(?:Pr|Bu))|OCOCF3|Si(?:Me|Et|Ph|i-?Pr)3|NTf2|CN|SCN|NCS|N3(?!\d)|NO3(?!\d)|ClO4|BF4|PF6|AsF6|SbF6|H(?=$))(?:\d?(?:$|[A-Z(+−-])|\d?\d[+−-])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
     // (an N-heterocyclic carbene before an anion that has no bond to it, AuIPrSbF6)
     const carbene = /^S?I(?:Pr|Mes)(?=(?:ClO4|BF4|PF6|AsF6|SbF6|NO3|N3|NCS|SCN|OT[fs]|H)$)/.exec(label.slice(from))?.[0];

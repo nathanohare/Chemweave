@@ -6680,13 +6680,30 @@ export function halfOfDimer(label: string): string | null {
   const two = /^(?:\((.{3,60})\)|\[(.{3,60})\])2$/.exec(label), unit = two?.[1] ?? two?.[2];
   if (!unit || !holdsMetal(unit) || !/\(?CO\)?(?!D)|Cp|C\d?H|allyl|cod|COD|nbd|NBD/.test(unit) || !inOnePair(label)) return null;
   if (shares(unit)) {
-    const halides = /Cp|C\d?H/.test(unit) ? 0 : [...unit.matchAll(/(?:Cl|Br|[FI](?![a-z]))\)?(\d?)/g)].reduce((n, m) => n + Number(m[1] || 1), 0);
-    return /\((?:CO|OC)\)/.test(unit) && halides > 2 ? null : unit;
+    if (/Cp|C\d?H/.test(unit) || !/\((?:CO|OC)\)/.test(unit)) return unit;
+    const halides = halidesOnMetal(unit);
+    if (halides > 2) return null;
+    // (carbonyls and halides alone, each half with one bridge's three electrons: an odd number is an ion short of its sign too, [Rh(CO)2I2]−, 17 where [Rh(CO)2Cl]2 has 16)
+    const plain = /^(?:\((?:CO|OC)\)\d?|(?:Cl|Br|I|F)\d?|\((?:Cl|Br|I|F)\)\d?)*([A-Z][a-z]?)(?:\((?:CO|OC)\)\d?|(?:Cl|Br|I|F)\d?|\((?:Cl|Br|I|F)\)\d?)*$/.exec(unit), at = plain && elementNumber(plain[1]);
+    return at && dBlock(at) && ((groupNumber(at) ?? 0) + halides) % 2 ? null : unit;
   }
   const of = /^((?:\(Cp\*?\)|Cp\*?)?)((?:\((?:CO|OC)\)[2-6]?)?)([A-Z][a-z]?)((?:\(Cp\*?\)|Cp\*?)?)((?:\((?:CO|OC)\)[2-6]?)?)((?:\(Cp\*?\)|Cp\*?)?)$/.exec(unit);
   const metal = of && elementNumber(of[3]), column = metal && dBlock(metal) ? groupNumber(metal) ?? 0 : 0;
   if (!of || !column || !of[2] === !of[5]) return null;
   return column + 5 * [of[1], of[4], of[6]].filter(Boolean).length + 2 * Number(/\d$/.exec(of[2] || of[5])?.[0] ?? 1) === 17 ? unit : null;
+}
+
+/** The halides a metal's label has on the metal itself: not the F of a CF3, C6F5 or PF3, the I of an IPr, nor one in a ligand's brackets. */
+function halidesOnMetal(unit: string): number {
+  let t = unit.replace(/S?I(?:Pr|Mes)/g, '');
+  // (the innermost brackets first; one with a halide alone, (Cl)2, is the metal's)
+  for (let k = 0; k < 10; k++) { // bounded: brackets this deep are no ligand's
+    const out = t.replace(/\(([^()]*)\)\d{0,2}/g, (all, inner: string) => (/^(?:Cl|Br|I|F)$/.test(inner) ? all.replace(/[()]/g, '') : ' '));
+    if (out === t) break;
+    t = out;
+  }
+  t = t.replace(/(?:C\d{0,2}|P|S|N|B|Si)(?:H\d?)?(?:F|Cl|Br|I)\d?/g, ' ');
+  return [...t.matchAll(/(?:Cl|Br|[FI](?![a-z]))(\d?)/g)].reduce((n, m) => n + Number(m[1] || 1), 0);
 }
 
 /** Is a label one pair of brackets with a count after it, the first bracket closed only by the last? */
