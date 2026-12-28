@@ -11,6 +11,7 @@
 //      Identifier Resolver), when PubChem doesn't know the number.
 // No list of CAS RNs ships with the program: CAS asks for a licence to publish them.
 
+import { differentIsomers, leftOutStereo } from './left-out-stereo';
 import { askedAs, foundAsText, isCas, pubchemByCas, pubchemCasOf, PubChemError, type Fetch, type FoundAs } from './pubchem';
 import { cactusSmiles, CactusError } from './cactus';
 
@@ -167,7 +168,33 @@ export class CasMemory {
 // ---------------------------------------------------------------- looking them up
 
 /** A compound in your Compound Library, as far as CAS RNs go. */
-export interface CasLibCompound { cas: string; synonyms: string[]; smiles: string; name: string; label: string }
+export interface CasLibCompound { cas: string; synonyms: string[]; smiles: string; name: string; label: string; molfile?: string }
+
+/**
+ * The library compound with this SMILES and a CAS RN that isn't surely another isomer by its molfile: a SMILES
+ * alone doesn't tell cisplatin from transplatin, or one enantiomer of an allene from the other.
+ */
+export function libraryCasCompound<T extends CasLibCompound>(lib: readonly T[], smiles: string, molfile: string, has: (c: T) => boolean): T | undefined {
+  const all = lib.filter((c) => c.smiles === smiles && has(c));
+  const mine = molfile ? leftOutStereo(molfile) : '';
+  if (!mine) return all[0];
+  return all.find((c) => !!c.molfile && leftOutStereo(c.molfile) === mine) ?? all.find((c) => !differentIsomers(mine, c.molfile ? leftOutStereo(c.molfile) : ''));
+}
+
+/** Is the library compound drawn as the very same isomer, not only one the drawings can't tell from it (a trans drawn at 155°)? */
+export const sameIsomerDrawn = (c: CasLibCompound, molfile: string): boolean => !molfile || leftOutStereo(molfile) === (c.molfile ? leftOutStereo(c.molfile) : '') && !leftOutStereo(molfile).includes('?');
+
+/** What a structure's CAS RN is kept by this session: its SMILES, and which isomer it is drawn as where the SMILES doesn't say. */
+export function casKey(smiles: string, molfile = ''): string {
+  const iso = molfile ? leftOutStereo(molfile) : '';
+  return iso ? `${smiles}\t${iso}` : smiles;
+}
+
+export const ISOMER_NOTE = 'This was looked up by SMILES, which doesn\'t tell isomers like this apart. Check that it is the number of this one.';
+/** A note for an answer found by SMILES alone, of a structure whose isomer the SMILES doesn't say. */
+export function isomerNote(note: string, molfile = ''): string {
+  return molfile && leftOutStereo(molfile) ? [note, ISOMER_NOTE].filter(Boolean).join(' ') : note;
+}
 
 /** What a lookup needs from the rest of the program. */
 export interface CasDeps {
@@ -237,15 +264,17 @@ export type CasFound =
  * The CAS RNs of a drawn structure, by its RDKit SMILES. `fresh` skips the answers kept on this
  * computer and asks PubChem again.
  */
-export async function casForStructure(smiles: string, deps: CasDeps, fresh = false): Promise<CasFound> {
+export async function casForStructure(smiles: string, deps: CasDeps, fresh = false, molfile = ''): Promise<CasFound> {
   const lib = await deps.library().catch(() => [] as CasLibCompound[]);
-  const mine = lib.find((c) => c.smiles === smiles && (c.cas.trim() || c.synonyms.some((s) => readCas(s)?.kind === 'cas')));
+  const mine = libraryCasCompound(lib, smiles, molfile, (c) => !!(c.cas.trim() || c.synonyms.some((s) => readCas(s)?.kind === 'cas')));
+  const unsure = mine && sameIsomerDrawn(mine, molfile) ? '' : ISOMER_NOTE;
   if (mine && !fresh) {
     const nums = [mine.cas.trim(), ...mine.synonyms.map((s) => readCas(s)).filter((r): r is Extract<CasRead, { kind: 'cas' }> => r?.kind === 'cas').map((r) => r.cas)].filter(Boolean);
-    return { kind: 'found', cas: [...new Set(nums)], name: mine.name || undefined, from: 'your Compound Library' };
+    return { kind: 'found', cas: [...new Set(nums)], name: mine.name || undefined, from: 'your Compound Library', ...(unsure && { note: unsure }) };
   }
   const kept = fresh ? null : deps.memory.byKey(smiles);
-  if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source, ...(foundAsText(kept.as) && { note: foundAsText(kept.as) }) };
+  const keptNote = kept ? isomerNote(foundAsText(kept.as) ?? '', molfile) : '';
+  if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source, ...(keptNote && { note: keptNote }) };
   if (kept) return { kind: 'none', message: `PubChem lists no CAS RN for this structure${kept.name ? ` (${kept.name})` : ''}.`, cid: kept.cid };
   if (!deps.online) return { kind: 'error', message: 'CAS RNs are looked up on PubChem, which is turned off in Edit ▸ Settings ▸ AI and Online.' };
   let got: Awaited<ReturnType<typeof pubchemCasOf>>;
@@ -262,5 +291,6 @@ export async function casForStructure(smiles: string, deps: CasDeps, fresh = fal
     return { kind: 'none', message: `PubChem lists no CAS RN for this structure${got.title ? ` (${got.title})` : ''}.`, cid: got.cid };
   }
   deps.memory.remember(got.cas.map((cas) => ({ cas, smiles, key: smiles, whole: true, name: got!.title || undefined, cid: got!.cid, source: 'PubChem' as const, found: now, ...(got!.as && { as: got!.as }) })));
-  return { kind: 'found', cas: got.cas, name: got.title || undefined, cid: got.cid, from: 'PubChem', ...(foundAsText(got.as) && { note: foundAsText(got.as) }) };
+  const note = isomerNote(foundAsText(got.as) ?? '', molfile);
+  return { kind: 'found', cas: got.cas, name: got.title || undefined, cid: got.cid, from: 'PubChem', ...(note && { note }) };
 }

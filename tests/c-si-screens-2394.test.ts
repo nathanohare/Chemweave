@@ -299,6 +299,42 @@ describe('the ribbon’s commands', () => {
     expect((valuesOf(c).hrms as Json).found).toContain('100.5');
   });
 
+  it('fill the found m/z in later when it could not be saved at first', async () => {
+    const { mode, p } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
+    const c = p.compounds[0];
+    // (no source needed: made-up numbers; the value of the ion before stays until the fill is saved)
+    valuesOf(c).hrms = { reports: [{ file: 'a.csv' }], found: '' };
+    Object.assign(inside(mode), { reportMatch: async () => ({ mz: 100.5, file: 'a.csv' }) });
+    const works = failing(p, 'compound.json'), save = p.saveCompound.bind(p), start = Date.now();
+    // (a save that takes longer to fail than the wait before the next try)
+    let later = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => start + later);
+    const tries = vi.spyOn(p, 'saveCompound').mockImplementation((x) => { later += 4000; return save(x); });
+    inside(mode).paintReports(c);
+    await tick(80);
+    inside(mode).paintReports(c); await tick(20);
+    expect(tries).toHaveBeenCalledTimes(1);
+    works();
+    later += 10_000;
+    try { inside(mode).paintReports(c); await tick(80); } finally { clock.mockRestore(); }
+    expect((valuesOf(c).hrms as Json).found).toContain('100.5');
+  });
+
+  it('never fill the found m/z in over a file that can’t be read', async () => {
+    const { mode, p } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
+    const c = p.compounds[0], file = `${c.folder}/compound.json`;
+    // (no source needed: a made-up number)
+    valuesOf(c).hrms = { reports: [{ file: 'a.csv' }], found: '' };
+    await p.saveCompound(c);
+    Object.assign(inside(mode), { reportMatch: async () => ({ mz: 100.5, file: 'a.csv' }) });
+    await p.folder.writeText(file, '{"id": "partly');
+    const start = Date.now();
+    let later = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => start + later);
+    try { for (let i = 0; i < 3; i++) { inside(mode).paintReports(c); await tick(80); later += 10_000; } } finally { clock.mockRestore(); }
+    expect(await p.folder.readText(file)).toBe('{"id": "partly');
+  });
+
   it('list no report, and lose none, when that can’t be saved', async () => {
     const { p } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
     const c = p.compounds[0], bytes = new Uint8Array([1]), at = (n: string): string => `${c.folder}/hrms/${n}`;

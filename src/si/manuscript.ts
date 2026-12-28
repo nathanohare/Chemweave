@@ -18,8 +18,9 @@ import type { SiTarget } from './compile-doc';
 import { fieldKeys, printedName, valuesOf, type SiProject } from './project';
 import { partText } from './fields';
 import * as C from './ms-check';
-import { headerField, isQuant, isRacemic, parseValues, yieldKinds } from './ms-parse';
+import { ISOLATED_ONLY, headerField, isQuant, isRacemic, parseValues, yieldKinds } from './ms-parse';
 import { notAfter } from '../regex-behind';
+import { oneSpace } from '../text/space-runs';
 import { letterId } from '../chem/compound-numbers';
 
 /** What the manuscript needs from the SI: its targets (compounds and labels) and the page each is on. */
@@ -640,7 +641,10 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
         // (an SI ID field of a compound that is gone is reported above; a compound number linked to one is reported here)
         if ((m.key && m.seq === undefined) || seenMissing.has(normId(m.id))) continue;
         seenMissing.add(normId(m.id));
-        out.push(hasValues
+        if (m.key) seenMissing.add('gone:' + m.key);
+        out.push(m.key
+          ? { level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'not in the SI', where, message: `${m.id} points at a compound that is no longer in the SI.` }
+          : hasValues
           ? { level: 'problem', key: '', id: m.id, what: 'compound', manuscript: 'with values', si: 'not in the SI', where, message: `${m.id} has values in ${where} but is not in the SI.` }
           : { level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where, message: `${m.id} is mentioned in ${where} but is not in the SI.` });
       }
@@ -677,6 +681,12 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
     const ms = mentionsIn(runs, c, { paras: [t.paras[p]] });
     for (const m of ms) {
       if (m.inSi || (m.key && m.seq === undefined) || seenMissing.has(normId(m.id))) continue;
+      // (a compound number linked to a compound that was taken out of the SI, as a field of one is)
+      if (m.key) {
+        if (!seenMissing.has('gone:' + m.key)) out.push({ level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} points at a compound that is no longer in the SI.` });
+        seenMissing.add('gone:' + m.key);
+        continue;
+      }
       seenMissing.add(normId(m.id));
       out.push({ level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} is mentioned in paragraph ${p + 1} but is not in the SI.` });
     }
@@ -697,14 +707,26 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
 /** What right after a yield says that it is one of the reaction mixture: " NMR yield", " 1H NMR yield", " 13C NMR yield", " (NMR)" or " yield by GC". */
 const BY_NMR = /^\s?(?:\(|by\s|yield\s?\(|yield\sby\s)?(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC|HPLC)(?:\s?yield)?\)?/i;
 /** The isolated yield given right after that one: ", 85% isolated", " and was isolated in 85% yield", "; isolated yield 85%"; after a note in brackets too, " (CH2Br2 as standard) (85% isolated)"; not a byproduct's or another compound's, "10% isolated 3a", "isolated 10% byproduct", "isolated 10% of the dimer". */
-const ISOLATED_AFTER = /^(?:\s?\([^()%\n]{0,40}\b(?:standard|reference|std|by|vs\.?|from|determined)(?![a-z]|-)[^()%\n]{0,40}\))?[\s,;(]{0,3}(?:(?:and|or|but)[\s,]{1,2})?(?:after\s[^.;%\d]{1,40}[\s,]{1,2})?(?:(?:was|were)\s)?(?:in\s)?(?:(\d+(?:\.\d+)?)\s?%\s?\(?isolated(?=\s?(?:yields?\b|after\b|over\b|from\b|by\b(?!-)|and\b|as\b|[)\],.;:]|$))|(?:an\s)?isolated(?:\sin|\syield(?:\sof)?)?[\s:=]{1,3}(\d+(?:\.\d+)?)\s?%(?!\s?of\b(?!\s(?:the\s)?(?:(?:desired|title|target|pure)\s)?(?:product|compound|theor))|\s?(?:(?!(?:after|from|over|by|with|and|in|as|on)\b)[a-z]{1,20}[\s-]){0,3}(?:(?:by-?|side[\s-]?)products?|dimers?|starting\smaterial|isomers?)\b(?!-free)))/i;
+const ISOLATED_AFTER = /^(?:\s?\([^()%\n]{0,40}\b(?:standard|reference|std|by|vs\.?|from|determined)(?![a-z]|-)[^()%\n]{0,40}\))?[\s,;(]{0,3}(?:(?:and|or|but)[\s,]{1,2})?(?:after\s[^.;%\d]{1,40}[\s,]{1,2})?(?:(?:was|were)\s)?(?:in\s)?(?:(\d+(?:\.\d+)?)\s?%\s?\(?isolated(?=\s?(?:yields?\b|after\b|over\b|from\b|by\b(?!-)|and\b|as\b|[)\],.;:]|$))|(?:an\s)?isolated(?:\sin|\syield(?:\sof)?)?[\s:=]{1,3}(\d+(?:\.\d+)?)\s?%(?!\s?of\b(?!\s(?:the\s)?(?:(?:desired|title|target|pure)\s)?(?:product|compound|theor))|\s?(?:(?!(?:after|from|over|by|with|and|in|as|on)\b)[a-z]{1,20}[\s-]){0,3}(?:(?:by-?|side[\s-]?)products?|(?:homo|hetero)?dimers?|trimers?|oligomers?|starting\smaterial|isomers?)\b(?!-free)))/i;
+
+/** "of the dimer", "of a minor byproduct" after a yield: another product's. */
+const OF_BYPRODUCT = /^\s?(?:yields?\s?)?of\s(?:(?!(?:after|from|over|by|with|without|free|of|and|in|as|on)\b)[a-z]{1,20}[\s-]){0,3}(?:(?:by-?|side[\s-]?)products?|(?:homo|hetero)?dimers?|trimers?|oligomers?|starting\smaterial)\b(?!-free)/i;
+/** The compound number after a yield: "of 3a", "of alcohol 7." "of ent-3b", "of 3 as an oil" (not "of the product over 2 steps", "of 99% purity", "of 2-phenylindole" or "of 1,2-diol"). */
+const OF_COMPOUND = /^\s?(?:yields?\s)?of\s(?:(?!(?:after|from|over|by|with|and|in|as|on|at|to)\b)[a-z]{1,20}\s){0,3}(?:\([RSEZ±](?:,[RSEZ±])?\)-)?((?:ent-|rac-|epi-)?S?\d{1,3}(?!\s?m?[gL]\b)(?:[a-z]{1,2}['′″]{0,2}(?![\w:'′″-])|['′″]{0,2}(?=[),.;]|$|\s(?:as|was|were|after|from)\b)(?!\.\d|,\d)))/i;
+
+/** Whether a yield is compound `id`'s, by the words `after` it: not "10% isolated yield of the dimer" or "of 3a". */
+const ownAfter = (after: string, id: string): boolean => { const of = OF_COMPOUND.exec(after)?.[1]; return of ? normId(of) === normId(id) : !OF_BYPRODUCT.test(after); };
+/** What after "95% yield" says that it is one of the reaction mixture: " (NMR)", " (¹H NMR, mesitylene)", " by GC"; not " (NMR purity 99%)", " (HPLC, 99% purity)" or " (NMR ratio 9:1)", nor " by HPLC", which can be how it was purified. */
+const MIXTURE_YIELD = /^\s?(?:yield)?\s?(?:\(\s?(?:by\s)?(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC|HPLC(?![^()]{0,24}\bpur))(?![A-Za-z]|-pur|\s?(?:spectroscopic\s)?(?:purity|ratio))|by\s(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC)(?![A-Za-z]))/i;
 
 /**
  * The yields a sentence gives its compounds: "2a in 94% yield", "(2c, 92%)", "2b (91%)", or the
  * one yield of a sentence about one compound ("… gave 2a. The yield was 94%" is not caught). A
  * percentage followed by ee, de, er or conversion is not a yield.
  */
-function sentenceYields(text: string, ms: Mention[]): { m: Mention; value: string }[] {
+function sentenceYields(words: string, ms: Mention[]): { m: Mention; value: string }[] {
+  // (runs of spaces as one: the patterns below would retry from each space of a long run)
+  const text = oneSpace(words).replace(/\u2011/g, '-').replace(/\bisol\.(?=\s?[)\],;]|\syield)/gi, 'isolated');
   const out: { m: Mention; value: string }[] = [];
   const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const ids = [...new Set(ms.map((m) => m.id))].sort((a, b) => b.length - a.length);
@@ -724,20 +746,29 @@ function sentenceYields(text: string, ms: Mention[]): { m: Mention; value: strin
     if (!near) return;
     // (the one that is said to be isolated right after it: "95% ¹H NMR yield and, after a column, 85% isolated yield")
     const rest = text.slice(a.end + near[0].length, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + near[0].length + 120));
-    const byNmr = BY_NMR.exec(rest), own = (byNmr && ISOLATED_AFTER.exec(rest.slice(byNmr[0].length))) ?? null;
+    const byNmr = BY_NMR.exec(rest), next = (byNmr && ISOLATED_AFTER.exec(rest.slice(byNmr[0].length))) ?? null;
+    const own = next && ownAfter(text.slice(a.end + near[0].length + byNmr![0].length + next[0].length), a.id) ? next : null;
     if (own) out.push({ m, value: own[1] ?? own[2] });
     else if (!byNmr && !nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
-    else { const later = /(\d+(?:\.\d+)?)\s?%\s?isolated(?=\s?(?:yields?\b|after\b|over\b|from\b|by\b(?!-)|and\b|as\b|[)\],.;:]|$))/i.exec(after); if (later) out.push({ m, value: later[1] }); }
   });
   if (!out.length && new Set(ms.map((m) => m.key)).size === 1) {
-    const y = /(\d+(?:\.\d+)?|quant\.?)\s*%?\s*yield/i.exec(text) ?? /yield\s+of\s+(\d+(?:\.\d+)?)\s*%/i.exec(text);
+    // (one that says it was measured in the reaction mixture, or whose byproduct's it is, is passed over)
+    const first = (rx: RegExp, is: (x: RegExpMatchArray, after: string) => boolean): RegExpMatchArray | null => {
+      for (const x of text.matchAll(rx)) if (is(x, text.slice(x.index! + x[0].length, x.index! + x[0].length + 160))) return x;
+      return null;
+    };
+    // (of a compound isolated in 85% yield, "(HPLC)" says how)
+    const ofMixture = (x: RegExpMatchArray, after: string): boolean => MIXTURE_YIELD.test(after) && !(/^[^)]{0,12}HPLC/.test(after) && /\b(?:was|were)\sisolated\b/i.test(text.slice(Math.max(0, x.index! - 160), x.index)));
+    const y = first(/(\d+(?:\.\d+)?|quant\.?)\s?%?(?=\s?yield)/gi, (x, after) => !ofMixture(x, after) && ownAfter(after, ms[0].id))
+      ?? first(/yield\sof\s(\d+(?:\.\d+)?)\s?%/gi, (x, after) => !ofMixture(x, after) && ownAfter(after, ms[0].id));
+    // (an isolated one elsewhere in the sentence can be anything's: with one of the mixture alone, none is noted)
     if (y && !nmrYield(text)) out.push({ m: ms[0], value: y[1] });
   }
   return out;
 }
 
-/** Whether words give an NMR, GC or HPLC yield and no other (read as Manuscript Check reads them). */
-const nmrYield = (words: string): boolean => { const v = parseValues(words); return v.yield_nmr !== undefined && v.yield === undefined; };
+/** Whether words give an NMR, GC or HPLC yield and no other (read as Manuscript Check reads them), but for an isolated one in brackets of its own. */
+const nmrYield = (words: string): boolean => { const v = parseValues(words.replace(/\(([^()]{1,40})\)/g, (all, inner: string) => (ISOLATED_ONLY.test(inner) ? ' ' : all))); return v.yield_nmr !== undefined && v.yield === undefined; };
 
 /** A yield as printed, with a % sign when it is a bare number. */
 const withPct = (v: string, col: string): string => (col === 'yield' && /^\s*[<>≥≤]?\s*\d+(\.\d+)?\s*$/.test(v) ? `${v.trim()}%` : v);

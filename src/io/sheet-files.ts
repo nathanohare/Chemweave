@@ -75,10 +75,12 @@ export async function readSheetFile(bytes: Uint8Array, name: string, deps: Sheet
  * Save a workbook in the format its name ends with. `notes`, when given, is told in sentences what an SD file's
  * molfiles hold differently from the structures (molNoteSentences).
  */
-export async function writeSheetFile(book: Workbook, name: string, deps: SheetFileDeps, notes?: string[]): Promise<Uint8Array | string> {
+export async function writeSheetFile(book: Workbook, name: string, deps: SheetFileDeps, notes?: string[], opts: { sheet?: Sheet; whole?: boolean } = {}): Promise<Uint8Array | string> {
+  // (the sheet a CSV or SD file is of: read now, before any wait in which another sheet may be shown)
+  const showing = opts.sheet ?? book.sheet;
   const ext = extOf(name);
   const sd = ext === 'sdf' || ext === 'sd';
-  const sdText = () => { const mols: MolNoteSource[] = []; const text = sdfText(book.sheet, book.drawingStyle, mols); notes?.push(...molNoteSentences(mols)); return text; };
+  const sdText = () => { const mols: MolNoteSource[] = []; const text = sdfText(showing, book.drawingStyle, mols); notes?.push(...molNoteSentences(mols)); return text; };
   // structures' SMILES (and property columns) must be worked out before saving
   book.recalc();
   // (bounded: a formula that asks the engine something new on every recalculation can't hold a save forever)
@@ -90,17 +92,17 @@ export async function writeSheetFile(book: Workbook, name: string, deps: SheetFi
   // only while the engine can't work anything out: one structure it skipped while it works is that
   // cell's own error, saved as the error it is, not a reason to refuse the whole file
   if (!deps.failure?.()) {
-    if (ext === 'csv') return '\ufeff' + csvText(book.sheet);
+    if (ext === 'csv') return '\ufeff' + csvText(showing);
     if (sd) return sdText();
-    return writeXlsx(book, deps, { macros: ext === 'xlsm', notes });
+    return writeXlsx(book, deps, { macros: ext === 'xlsm', notes, whole: opts.whole });
   }
-  const sheets = ext === 'csv' || sd ? [book.sheet] : book.sheets;
+  const sheets = ext === 'csv' || sd ? [showing] : book.sheets;
   for (const s of sheets) {
     const failed = s.chemistryFailures.values().next().value;
     if (failed) throw new Error(`${deps.failure?.() ?? failed.detail} The file was not saved because some chemistry results could not be calculated.`);
   }
   if (ext === 'csv' || sd) {
-    const s = book.sheet;
+    const s = showing;
     const molCol = sd ? structureColumn(s) : -1;
     for (const [key, cell] of s.cells) {
       if (!cell.structure || colOf(key) === molCol) continue;
@@ -108,9 +110,9 @@ export async function writeSheetFile(book: Workbook, name: string, deps: SheetFi
       if (failed instanceof ChemistryEngineError) throw new Error(`${deps.failure?.() ?? failed.detail} The file was not saved because some structures could not be written as SMILES. Saving as .xlsx keeps the drawn structures.`);
     }
   }
-  if (ext === 'csv') return '﻿' + csvText(book.sheet);
+  if (ext === 'csv') return '﻿' + csvText(showing);
   if (sd) return sdText();
-  return writeXlsx(book, deps, { macros: ext === 'xlsm', notes });
+  return writeXlsx(book, deps, { macros: ext === 'xlsm', notes, whole: opts.whole });
 }
 
 /** Says that a workbook's macros are kept but never run (and lost when it is saved as .xlsx). */
@@ -386,6 +388,9 @@ export function readSdf(
     // (a sheet ends at column XFD: items past it are left out, and said so)
     if (fields.length + (named ? 2 : 1) > MAX_COLS) { wide = fields.length + (named ? 2 : 1) - MAX_COLS; fields.length = MAX_COLS - (named ? 2 : 1); }
     const head = ['Structure', ...(named ? ['Name'] : []), ...fields];
+    /** Each item's columns: a record looks up its own few, not every item the file has. */
+    const columns = new Map<string, number[]>();
+    fields.forEach((f, i) => { const at = i + (named ? 2 : 1), had = columns.get(f); if (had) had.push(at); else columns.set(f, [at]); });
     // (the headers and titles are names, kept as literal text: a field named 2024 or 1/2, or a
     // title 00123, is not read as a number, a date or a formula)
     head.forEach((h, c) => { s.setInput(0, c, textInput(h)); });
@@ -406,18 +411,13 @@ export function readSdf(
       // (a record that can't be read at all is counted once, as unreadable, not also as not laid out flat)
       if (!contents) failed++;
       else if (more.flatFailed?.[i]) flatLost++;
-      let c = 1;
-      if (named) { if (rec.title) s.setInput(r, c, textInput(rec.title)); c++; }
+      if (named && rec.title) s.setInput(r, 1, textInput(rec.title));
       // (each item in the next of its header's columns, in the order the record gives them)
-      const left = new Map<string, string[]>();
-      for (const [k, v] of rec.data) { const l = left.get(k); if (l) l.push(v); else left.set(k, [v]); }
       const next = new Map<string, number>();
-      for (const f of fields) {
-        const n = next.get(f) ?? 0;
-        next.set(f, n + 1);
-        const v = left.get(f)?.[n];
-        if (v !== undefined && v !== '') s.setInput(r, c, sdfInput(v.includes('\n') ? v : v.trim()));
-        c++;
+      for (const [k, v] of rec.data) {
+        const n = next.get(k) ?? 0, c = columns.get(k)?.[n];
+        next.set(k, n + 1);
+        if (c !== undefined && v !== '') s.setInput(r, c, sdfInput(v.includes('\n') ? v : v.trim()));
       }
     });
     s.setFrozen(1, 0);

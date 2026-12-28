@@ -72,7 +72,8 @@ export function slugify(name: string, maxLen = 40): string {
 export function safeFilename(name: string): string {
   // eslint-disable-next-line no-control-regex
   const cleaned = trimChars(name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'), ' .');
-  return avoidDeviceName(cleaned || 'file');
+  // (a name that starts with "~$" is an Office owner file's, which no save and no snapshot takes in: "_$")
+  return avoidDeviceName(cleaned.replace(/^~\$/, '_$') || 'file');
 }
 
 /** The paths in a note of what was renamed as a project opened ("NUL/a.txt → _NUL/a.txt"), or null for another text. A name may hold

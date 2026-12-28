@@ -21,13 +21,13 @@ import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { abbreviatedCation, contactAtom, isLoneCompound, loneIon, loneIonAsFiled, readSpecies, type Species } from './species';
 import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
-import { bridgingPairs, pairsWanted, givenPairs, ionOnMetal, labelGivesPair, labelOnMetal, metalZ } from './given-pairs';
+import { bridgingPairs, pairsWanted, givenPairs, ionOnMetal, oxyanionOnMetal, labelGivesPair, labelOnMetal, metalZ } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import type { Vec } from '../geom';
 import { expandNumbered, groupsRound, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, type TypedAtoms, withoutIons } from './polymer';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
-import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
+import { fitsV2000, molCoord, molProgramLine, v30Lines } from './molfile-header';
 import { labelHydrogens, labelWithoutCharge, ruleHydrogens } from './hydrogen-count';
 
 export { molProgramLine };
@@ -390,13 +390,7 @@ export function v3000Ctab(atoms: MAtom[], bonds: MBond[], extra: CtabExtra = {})
   }
   if (coll.length) out.push('BEGIN COLLECTION', ...coll, 'END COLLECTION');
   out.push('END CTAB');
-  return out.flatMap((t) => {
-    const parts: string[] = [];
-    let rest = t;
-    while (rest.length > 72) { parts.push(`M  V30 ${rest.slice(0, 72)}-`); rest = rest.slice(72); }
-    parts.push(`M  V30 ${rest}`);
-    return parts;
-  });
+  return out.flatMap(v30Lines);
 }
 
 /** A whole V3000 molfile: three header lines, the counts line, the connection table and M  END. */
@@ -547,7 +541,9 @@ const DIVALENT: ReadonlySet<number> = new Set([6, 14, 32, 83]);
  */
 function statedValence(ga: { z: number; hCount?: number; charge: number }, used: number, charge = ga.charge, oxo = false, given = 0): number | undefined {
   // (a hypophosphite's or phosphite's P–H too, H2PO2−: with a P=O (`oxo`) and three bonds or more the engine adds no hydrogen of its own)
-  if (!ga.hCount || !(STATED_H(ga.z) || (oxo && !charge && [15, 33].includes(ga.z) && used + ga.hCount === 5))) return undefined;
+  // (and an anion of silicon or phosphorus with more bonds than it has uncharged, SiH2Cl2(py)2 or SiH2F4 2−)
+  const ate = charge < 0 && [14, 15, 32, 33, 51].includes(ga.z) && used + (ga.hCount ?? 0) > (maxValence(ga.z, 0) ?? 0);
+  if (!ga.hCount || !(STATED_H(ga.z) || ate || (oxo && !charge && [15, 33].includes(ga.z) && used + ga.hCount === 5))) return undefined;
   const val = Math.round(used) + ga.hCount;
   // (an anion holds one more bond for each −: SnH5−, and beryllium up to four, BeH3−)
   const max = ga.z === 4 && charge < 0 ? Math.min(4, 2 - charge) : hypervalentAnionMax(ga.z, charge) ?? maxValence(ga.z, charge);
@@ -1567,7 +1563,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         const dx = to.x - from.x, dy = from.y - to.y, d = Math.hypot(dx, dy) || 1;
         laid = alongLink(g, link.at, bendSide(from, at, to)).map(([s, t]) => ({ x: x + (s * dx - t * dy) / d, y: y + (s * dy + t * dx) / d }));
       }
-      if (files && asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: (ionOnMetal(doc, drawn) ? drawn : a).label! });
+      if (files && asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: (ionOnMetal(doc, drawn) ?? oxyanionOnMetal(doc, drawn) ? drawn : a).label! });
     }
     // the label's own charge (the charge tool's, or one kept from a CDXML file: PPh3 +, CO2 −) goes on
     // its first atom, unless the charge is negative and that atom can't take it with its bonds:
@@ -1850,7 +1846,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
     const k = attach.get(id);
-    if (!a.hDot || stand?.unread?.has(id) || k === undefined || map[k] !== id || atoms[k].sym !== 'C' || atoms[k].charge || atoms[k].rad) continue;
+    // (or one its flat stand-in has)
+    const hDot = stand?.dots?.get(id) ?? a.hDot;
+    if (!hDot || stand?.unread?.has(id) || k === undefined || map[k] !== id || atoms[k].sym !== 'C' || atoms[k].charge || atoms[k].rad) continue;
     // (a carbon with an H: no label, or CH; and all its bonds written, none to an atom left out)
     if ((a.label && !/^(CH|HC)$/.test(a.label)) || doc.neighbors(id).length !== 3) continue;
     const mine = bonds.filter((b) => b.a === k || b.b === k);
@@ -1874,7 +1872,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // left unwritten rather than put on the middle bond of a fan, where it would read the other way)
     if (!pick) continue;
     if (pick.b === k) [pick.a, pick.b] = [k, pick.a];
-    pick.stereo = a.hDot === 'dot' ? 6 : 1;
+    pick.stereo = hDot === 'dot' ? 6 : 1;
   }
   // a double bond drawn in perspective (turned in 3-D, or beside a chair or boat) has its E or Z
   // read from its atoms' depths, where the picture seen edge-on can't tell it (coordinators #795);

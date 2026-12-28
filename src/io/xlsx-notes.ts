@@ -25,6 +25,9 @@ const TC_NS = 'http://schemas.microsoft.com/office/spreadsheetml/2018/threadedco
 const X14_NS = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
 const XM_NS = 'http://schemas.microsoft.com/office/excel/2006/main';
 
+/** What the note kept beside a comment says to people whose Excel has no such comments. */
+const COPY_WORDS = 'Your version of Excel shows this comment as a note: changes made to it here are lost in newer versions.';
+
 export const NOTES_CT = {
   comments: 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml',
   vml: 'application/vnd.openxmlformats-officedocument.vmlDrawing',
@@ -156,7 +159,7 @@ export function notesParts(s: Sheet, sheetNo: number, persons: Persons, usedIds 
         `<threadedComment ref="${ref}" dT="${tcDate(note.date)}" personId="${persons.id(note.author, person)}" id="${noteId}"${extra}><text>${xml(note.text)}</text></threadedComment>`;
       threads.push(one(n, '', id, n.tcIds?.person).replace('><text>', `${n.done ? ' done="1"' : ''}><text>`));
       (n.replies ?? []).forEach((rep, j) => threads.push(one(rep, ` parentId="${id}"`, idOf(n.tcIds?.replies[j], `${seed}:${j}:${rep.author}:${rep.date}`), n.tcIds?.replyPeople?.[j])));
-      const body = ['[Threaded comment]', '', 'Your version of Excel shows this comment as a note: changes made to it here are lost in newer versions.', '',
+      const body = ['[Threaded comment]', '', COPY_WORDS, '',
         'Comment:', `    ${n.text}`, ...(n.replies ?? []).flatMap((rep) => ['Reply:', `    ${rep.author ? rep.author + ': ' : ''}${rep.text}`])].join('\n');
       comments.push(`<comment ref="${ref}" authorId="${authorNo(`tc=${id}`)}"><text><r>${plain}${tText(body)}</r></text></comment>`);
     } else {
@@ -303,8 +306,13 @@ export function readNotes(comments: Document | null, shown: Set<number>, threade
       if (!R) continue;
       const key = keyOf(R.r1, R.c1);
       const author = authors[Number(c.getAttribute('authorId') ?? 0)] ?? '';
-      // a threaded comment's plain copy: the comment itself is read above
-      if (out.has(key) || author.startsWith('tc=')) continue;
+      // a threaded comment's plain copy: the comment itself is read above, or, in a file that lost its threaded comments, from its copy
+      if (out.has(key)) continue;
+      if (author.startsWith('tc=')) {
+        const lost = commentFromCopy(richText(kid(c, 'text')).replace(/\r\n?/g, '\n'));
+        if (lost) out.set(key, lost);
+        continue;
+      }
       let text = richText(kid(c, 'text')).replace(/\r\n?/g, '\n');
       const all = noteTextRuns(kid(c, 'text'));
       let from = 0;
@@ -321,6 +329,22 @@ export function readNotes(comments: Document | null, shown: Set<number>, threade
     }
   }
   return out;
+}
+
+/** A threaded comment read back from the note Excel keeps beside it for older versions ("[Threaded comment] … Comment: … Reply: …"); in another language, the note's whole text. */
+function commentFromCopy(text: string): CellNote | null {
+  const at = text.startsWith('[Threaded comment]') ? text.indexOf('\nComment:\n') : -1;
+  const said = (t: string) => t.replace(/^ {4}/, '').trim();
+  // (Chemweave's own copy has each reply's author before it, "Researcher: …"; Excel's has none)
+  const named = text.includes(COPY_WORDS);
+  const reply = (t: string) => {
+    const words = said(t), to = named ? words.indexOf(': ') : -1;
+    return { author: to > 0 ? words.slice(0, to) : '', date: '', text: to > 0 ? words.slice(to + 2) : words };
+  };
+  if (at < 0) return text.trim() ? { kind: 'comment', author: '', date: '', text: text.trim() } : null;
+  const [first, ...replies] = text.slice(at + '\nComment:\n'.length).split('\nReply:\n');
+  if (!said(first) && !replies.length) return null;
+  return { kind: 'comment', author: '', date: '', text: said(first), ...(replies.length ? { replies: replies.map(reply) } : {}) };
 }
 
 // ---------------------------------------------------------------- data validation
