@@ -608,6 +608,8 @@ export interface StereoInfo {
    * drawing leaves such a label out rather than write one that says the wrong thing.
    */
   stale?(kind: 'a' | 'b', id: number): boolean;
+  /** All the atoms `stale` is true of, asked once for a file rather than atom by atom. */
+  staleAtoms?(): ReadonlySet<number>;
   /** The drawing is going to be swapped for another: gives back what was first read of it, which is of the other no longer. */
   forgetFirst?(): ReadonlyMap<string, string | null>;
   /** Changes whenever a label does. */

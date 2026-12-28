@@ -168,6 +168,11 @@ class OffScreenStereo implements StereoInfo {
     return this.open.some((o) => ids.some((x) => o.frag.has(x)));
   }
 
+  staleAtoms(): ReadonlySet<number> {
+    this.look();
+    return new Set(this.open.flatMap((o) => [...o.frag]));
+  }
+
   get version(): number { this.look(); return this.got; }
   get settled(): boolean { this.look(); return !this.open.length; }
 

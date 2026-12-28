@@ -117,6 +117,17 @@ export class LiveStereo implements StereoInfo {
     return [...this.watch.ids].some((x) => frag.has(x));
   }
 
+  staleAtoms(): ReadonlySet<number> {
+    if (this.watch.all) return new Set(this.doc.atoms.keys());
+    const out = new Set([...this.failed, ...this.working]);
+    const seen = new Set<number>();
+    for (const id of this.watch.ids) {
+      if (seen.has(id) || !this.doc.atoms.has(id)) continue;
+      for (const x of this.doc.fragmentOf(id)) { seen.add(x); out.add(x); }
+    }
+    return out;
+  }
+
   /** All atoms with an R/S label, and all bonds with an E/Z label. */
   atomEntries(): IterableIterator<[number, string]> { return this.atomLabels.entries(); }
   bondEntries(): [number, string][] { return [...this.bondLabels].map(([id, l]) => [id, l.label]); }

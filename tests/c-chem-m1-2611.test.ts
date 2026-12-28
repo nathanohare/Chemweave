@@ -14,6 +14,8 @@ import { lineLigands } from '../src/chem/hapto-kekule';
 import { placeRing, ringDir, ringOnAtom } from '../src/chem/chemgeom';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { LiveStereo } from '../src/chem/live-stereo';
+import { readCdxml } from '../src/io/cdxml';
+import { staleStereoLabels } from '../src/io/stale-stereo';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -305,5 +307,77 @@ describe('a thiolate bridging an aluminum and a transition metal', () => {
     expect(bridged('none')).toBe('S→Pd');
     expect(bridged('partial')).toBe('S→Pd');
     expect(bridged('hydrogen')).toBe('S→Pd');
+  });
+});
+
+describe('the outside findings on these fixes', () => {
+  it('reads an acyl or sulfoxide end after a nitro group as its other spelling is', () => {
+    for (const [one, other] of [['NO2CH2C(O)', 'O2NCH2C(O)'], ['NO2CH2S(O)', 'O2NCH2S(O)'], ['NO2CH(Me)C(O)', 'O2NCH(Me)C(O)']]) expect(reads(one, 1), one).toBe(reads(other, 1));
+    expect(reads('NO2CH2C(O)', 1)).toBe(canon('CC(=O)C[N+](=O)[O-]'));
+  });
+  it('keeps the dioxo porphyrins of ruthenium, osmium, molybdenum and tungsten', () => {
+    // (trans-dioxoruthenium(VI) porphyrins: Groves and Quinn, J. Am. Chem. Soc. 1985, 107, 5790)
+    for (const m of ['Ru', 'Os', 'Mo', 'W']) expect(ligands(`${m}(TPP)O2`), m).toEqual(['TPP x1 L2X2', 'O x2 X2']);
+    expect(reads('Fe(TPP)(1-MeIm)O2')).toBe(reads('Fe(TPP)(1-MeIm)(O2)'));
+  });
+  it('counts the bonds of the carbon after or before N2, however its groups are written', () => {
+    for (const [one, smiles] of [['N2CH(Me)CH2CH3', 'CN=NC(C)CC'], ['N2CH=CH2', 'CN=NC=C'], ['N2CH(OH)CH3', 'CN=NC(C)O']]) expect(reads(one, 1), one).toBe(canon(smiles));
+    // (a carbon with three groups and an N2 is no hydrazine: refused, not read as another compound)
+    expect(reads('Me(CH2CH3)CHN2')).not.toBe(canon('CCC(C)NN'));
+  });
+  it('keeps hydrides in brackets on a main-group metal hydrides', () => {
+    expect(reads('AlCl(H2)')).toBe(canon('[AlH2]Cl'));
+  });
+  it('still uses a ligand type set by hand by the name the ligand had before', () => {
+    const { doc, id } = drawn('PdOCOCF3');
+    const type = () => countElectrons(doc, id)[0].ligands.find((l) => l.name === 'OCOCF3')?.type;
+    expect(type()).toBe('X');
+    doc.edit('type', () => { doc.updateAtom(id, { ecount: { types: { 'OAc|X': 'LX' } } }); });
+    expect(type()).toBe('LX');
+    // (one set by its own name goes first)
+    doc.edit('type', () => { doc.updateAtom(id, { ecount: { types: { 'OAc|X': 'LX', 'OCOCF3|X': 'L' } } }); });
+    expect(type()).toBe('L');
+  });
+  it('takes an acetate for a counterion however it is spelled', () => {
+    expect(counted('Pt(NH3)4(OAc)OCOCH3').map((c) => c.slice(0, 2))).toEqual(counted('Pt(NH3)4(OAc)2').map((c) => c.slice(0, 2)));
+  });
+});
+
+/** A bromo compound with one stereocenter, as a file has it, with or without the label's text; its engine never answers. */
+function fromFile(text: boolean): Doc {
+  const tag = '<objecttag TagType="Unknown" Name="stereo"><t p="105 95"><s font="3" size="8" color="0">(S)</s></t></objecttag>';
+  const { doc } = readCdxml(`<?xml version="1.0"?><CDXML BondLength="14.4"><page id="9"><fragment id="8">
+<n id="1" p="100 100" AS="S"${text ? ' ShowAtomStereo="yes"' : ''}>${text ? tag : ''}</n>
+<n id="2" p="87.5 92.8"/><n id="3" p="100 114.4" Element="7" NumHydrogens="2"><t p="100 114.4"><s font="3" size="10" face="96">NH2</s></t></n>
+<n id="4" p="112.5 92.8"/><n id="5" p="125 100"/><n id="6" p="137.5 92.8" Element="35"><t p="137.5 92.8"><s font="3" size="10" face="96">Br</s></t></n>
+<b id="11" B="1" E="2"/><b id="12" B="1" E="3" Display="WedgeBegin"/><b id="13" B="1" E="4"/><b id="14" B="4" E="5"/><b id="15" B="5" E="6"/>
+</fragment></page></CDXML>`);
+  doc.stereo = new LiveStereo(doc, () => new Promise(() => []));
+  return doc;
+}
+
+describe('what a file keeps of a label that could not be worked out again', () => {
+  const saved = (doc: Doc) => writeCdxml(doc, { name: 'a.cdxml', staleStereoOut: true });
+  const far = (doc: Doc) => { const br = [...doc.atoms.values()].find((a) => a.z === 35)!; doc.edit('F', () => doc.updateAtom(br.id, { z: 9 })); };
+  it('stays while nothing in the structure has changed', () => {
+    expect(saved(fromFile(true))).toMatch(/AS="S"[\s\S]*\(S\)/);
+    expect(saved(fromFile(false))).toContain('AS="S"');
+  });
+  it('goes, with its descriptor, once an atom anywhere in the structure has', () => {
+    for (const text of [true, false]) {
+      const doc = fromFile(text);
+      far(doc);
+      const out = saved(doc);
+      expect(out).not.toContain('(S)');
+      expect(out).not.toContain('AS="S"');
+      // (it is still asked to be shown, where it was)
+      expect(out.includes('ShowAtomStereo="yes"')).toBe(text);
+    }
+  });
+  it('is told before the drawing is moved to its first page', () => {
+    const doc = fromFile(true), was = staleStereoLabels(doc);
+    doc.edit('Move', () => { for (const a of [...doc.atoms.values()]) doc.updateAtom(a.id, { x: a.x + 500 }); });
+    expect(writeCdxml(doc, { name: 'a.cdxml', staleStereoOut: was })).toContain('(S)');
+    expect(saved(doc)).not.toContain('(S)');
   });
 });
