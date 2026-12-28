@@ -127,6 +127,16 @@ describe('a command given while something is still being saved', () => {
     expect(schemeEdit.editorData(scheme).steps[0].products.map((b) => b.id)).toEqual([second, first]);
     // (and the one clicked meanwhile is selected after it)
     expect(x.picked).toMatchObject({ id: first });
+    // (a second command, given while the first is still being saved, is for the box clicked then)
+    x.picked = { kind: 'box', id: second, where: step.id };
+    const third = String((await schemeEdit.addBox(p, scheme, step.id)).id);
+    const one = x.command('move-right');
+    x.picked = { kind: 'box', id: first, where: step.id };
+    await tick();
+    const two = x.command('move-right');
+    await Promise.all([one, two]); await tick(40);
+    expect(schemeEdit.editorData(scheme).steps[0].products.map((b) => b.id)).toEqual([second, first, third]);
+    expect(x.picked).toMatchObject({ id: first });
   });
 });
 
