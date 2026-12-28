@@ -7167,9 +7167,9 @@ const ws: Workspace = new Workspace(doc, {
     read: async (bytes, name) => {
       try { return await (await import('./io/sheet-files')).readSheetFile(bytes, name, { ...sheetFiles, progress: sdProgress }); } finally { endSdProgress(); }
     },
-    write: async (book, name, notes) => {
+    write: async (book, name, notes, opts) => {
       book.chem ??= sheetChem;
-      return (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles, notes);
+      return (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles, notes, opts);
     },
   },
   documents: {

@@ -162,7 +162,9 @@ export interface WorkspaceHooks {
   sheets: {
     read(bytes: Uint8Array, name: string): Promise<{ book: Workbook; warnings: string[] }>;
     /** `notes`, when given, is told in sentences what the file couldn't keep (an SD file's structures). */
-    write(book: Workbook, name: string, notes?: string[]): Promise<Uint8Array | string>;
+    /** `opts.sheet`: the sheet a CSV or SD file is of (one switched to meanwhile is not saved instead); `opts.whole`: a copy
+     * only Chemweave reads (recovery, restart, version history) keeps text longer than an Excel cell holds. */
+    write(book: Workbook, name: string, notes?: string[], opts?: { sheet?: Sheet; whole?: boolean }): Promise<Uint8Array | string>;
   };
   /** Reading and writing Word files. */
   documents: {
@@ -276,6 +278,8 @@ export interface WorkspaceHooks {
 
 /** File types AutoSave leaves alone: they keep only the values of one sheet, so saving loses the rest. */
 // (RTF and OpenDocument keep a document's structures only as pictures, and its fields as text, and leave its comments out)
+/** Whether saving the tab over its own file would leave out the workbook's macros. */
+export const losesMacros = (tab: Tab): boolean => !!tab.book?.macros && extensionOf(tab.name) !== XLSM.extension;
 const NO_AUTOSAVE = new Set(['csv', 'tsv', 'txt', 'sdf', 'sd', 'mol', 'rxn', 'mrv', 'ket', 'cml', 'json', 'rtf', 'odt']);
 
 /** What each kind of tab saves as (the first is the default). */
@@ -1947,7 +1951,8 @@ export class Workspace {
   /** Whether AutoSave can keep this tab saved: it has a file it saves to without losing anything. */
   canAutoSave(tab: Tab): boolean {
     // a drawing from Word is put back when the person says (each save rewrites the Word document's copy)
-    return this.savesInPlace(tab) && tab.ref.kind !== 'embedded' && !NO_AUTOSAVE.has(extensionOf(tab.name));
+    // (a workbook with macros is saved without them in any kind but .xlsm, so AutoSave leaves it alone)
+    return this.savesInPlace(tab) && tab.ref.kind !== 'embedded' && !NO_AUTOSAVE.has(extensionOf(tab.name)) && !losesMacros(tab);
   }
 
   /** Changes whenever the tab's contents change (for AutoSave and recovery copies). */
@@ -2000,7 +2005,7 @@ export class Workspace {
     return stereoReady([this.docOf(tab)]);
   }
 
-  async encode(tab: Tab, name: string, saving = false, copy = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
+  async encode(tab: Tab, name: string, saving = false, copy = false, sheet?: Sheet): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
     const ext = extensionOf(name);
     if (tab.deck) {
       const deck = tab.deck;
@@ -2023,12 +2028,13 @@ export class Workspace {
     }
     if (tab.mode === 'sheet') {
       const book = tab.book!;
+      const showing = sheet ?? book.sheet;
       // (CSV and SD files hold no pictures)
       const told: string[] = VALUES_FILES.has(ext) || await this.labelsReady(tab) ? [] : [STEREO_LEFT_OUT];
-      const data = await this.hooks.sheets.write(book, name, told);
+      const data = await this.hooks.sheets.write(book, name, told, { sheet: showing, whole: copy });
       // CSV files keep only the values of the sheet showing, SD files its structures and values: said
       // here, asked about before writing when something is left out (writeOnce)
-      const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${book.sheet.name}", ` : ''}${ext === 'csv' ? 'values only' : 'structures and values only'}: save as .xlsx to keep formulas and formatting)`
+      const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${showing.name}", ` : ''}${ext === 'csv' ? 'values only' : 'structures and values only'}: save as .xlsx to keep formulas and formatting)`
         : (ext === 'xlsx' && book.macros ? ' (its macros are left out: save as .xlsm to keep them)' : '') + excelLimitNote(book);
       return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: saveNoteWith(note, told), ...pictureNoteOf(told) };
     }
@@ -2210,6 +2216,8 @@ export class Workspace {
     let changes = 0;
     const was = tab.ref;
     let enc;
+    // (the sheet showing as the save starts: a CSV or SD file is of it, whichever is showing by the time it is written)
+    const showing = tab.book?.sheet;
     try {
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       // a CSV or SD file that would leave something out (another sheet, formulas, formatting) is
@@ -2247,7 +2255,7 @@ export class Workspace {
       this.notLent(tab);
       // (the drawing is read now, at once: changes from here on stay unsaved)
       if (drawing) changes = this.countChanges(tab);
-      enc = await this.encode(tab, name, true);
+      enc = await this.encode(tab, name, true, false, showing);
       // (an AutoSave already encoding when the Save Changes question opened or Don't Save was chosen
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;

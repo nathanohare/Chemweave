@@ -469,6 +469,7 @@ export class Keeper {
   private whyNoAutoSave(tab: Tab): string {
     const ext = extensionOf(tab.name);
     if (tab.ref.kind === 'none' || tab.ref.kind === 'embedded') return '';
+    if (tab.book?.macros && ext === 'xlsx') return 'AutoSave is off because saving an .xlsx file would leave out this workbook’s macros. Save as .xlsm (File ▸ Save As) to use AutoSave.';
     const drawing = tab.mode !== 'sheet' && (ext === 'sdf' || ext === 'sd');
     const [keeps, instead] = !drawing && ['csv', 'tsv', 'txt', 'sdf', 'sd'].includes(ext) ? ['keep only one sheet\'s values', 'xlsx']
       : ['rtf', 'odt'].includes(ext) ? ['keep structures only as pictures', 'docx']
