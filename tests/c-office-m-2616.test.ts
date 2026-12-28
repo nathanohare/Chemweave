@@ -90,6 +90,7 @@ describe('alt text of drawings in Word and PowerPoint files', () => {
     for (const s of [null, 'CC', 'C[C@H](O)F |&1:1|', 'C[C@H](O)F |o1:1|', 'C[C@H](O)[C@H](O)F |&1:1,o2:3|', 'CC |Sg:n:0,1:n:ht|', 'CC.O |Sg:n:0,1:n:ht|', 'C[C@H](O)F |&1:1,Sg:n:0,1:n:ht|']) expect(isMadeAlt(structureAltText(s)), String(s)).toBe(true);
     // (a file of before those were said in words)
     expect(isMadeAlt('Chemical structure (SMILES): C[C@H](O)F |&1:1|')).toBe(true);
+    expect(isMadeAlt('Chemical structure (SMILES): CC.O, with a polymer with each repeat unit written once')).toBe(true);
     for (const s of ['Chemical structure (SMILES): CC.', 'Chemical structure (SMILES): CC used in step 2', 'Chemical structure (SMILES): CC, racemic sample', 'Chemical structure (SMILES): CCO;batch-7']) expect(isMadeAlt(s), s).toBe(false);
   });
   it('a drawing pasted into PowerPoint as a metafile keeps the one its structure has', async () => {
