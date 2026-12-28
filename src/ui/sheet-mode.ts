@@ -638,15 +638,22 @@ export class SheetMode {
     if (sheetName !== null) {
       const i = wb.sheets.findIndex((s) => s.name.toLowerCase() === sheetName!.toLowerCase());
       if (i < 0) { this.host.flash(`There is no sheet called "${sheetName}".`); return; }
+      if (!typedRange(ref)) { this.notThere(text); return; }
       this.view.goSheet(i);
       // (typing that broke its cell's rule keeps the sheet where it is until its alert is answered)
       if (this.view.sheet !== wb.sheets[i]) return;
     }
     const r = typedRange(ref);
     if (!r && !m && this.formulas.nameSelection(text)) { this.showActive(); return; }
-    if (!r) { this.host.flash(`"${text}" isn't a cell, a block of cells (for example B5 or A1:C9) or a name.`); this.showActive(); return; }
+    if (!r) { this.notThere(text); return; }
     this.view.select(r, { r: r.r1, c: r.c1 });
     this.view.focus();
+  }
+
+  /** What was typed in the Name Box names nothing: said, with the selection and the sheet as they were. */
+  private notThere(text: string): void {
+    this.host.flash(`"${text}" isn't a cell, a block of cells (for example B5 or A1:C9) or a name.`);
+    this.showActive();
   }
 
   private fitBar(): void {

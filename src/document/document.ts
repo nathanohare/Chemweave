@@ -1312,10 +1312,13 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
 
 /** Change a character style by hand, and with it the ones based on it (changeStyle). */
 export function changeCharStyle(t: DocText, s: CharStyle): DocText {
+  // (no underline, no kind of one)
+  if (!s.underline && s.ukind) { const { ukind: _u, ...rest } = s; s = rest; }
   const all = charStylesOf(t), old = all[s.id];
   let out = modifyCharStyle(t, s);
   if (!old) return out;
-  for (const x of passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, [...CHAR_KEYS, 'ukind'], (z, k) => z[k]))) out = modifyCharStyle(out, x);
+  // (a color is the same in either case)
+  for (const x of passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, CHAR_KEYS, (z, k) => (k === 'color' ? z.color?.toLowerCase() : z[k])))) out = modifyCharStyle(out, x);
   return out;
 }
 

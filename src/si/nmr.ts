@@ -557,6 +557,8 @@ const isCarbon = (nucleus: string): boolean => /^\s{0,3}(?:13\s?C(?![a-z])|carbo
 /** Every peak in a report, with the bracketed details after it (which may hold brackets of their own). */
 export const peaks = (text: string): Peak[] => readPeaks(text).peaks;
 
+/** The word right before a shift of the product's, "; Product 4.25 (q, 2H)"; not "see product 4.1 (s)". */
+const PRODUCTS = /(?:^|[,;.)])\s{0,3}[Pp]roducts?\s{1,3}$/;
 /** An atom's label up to its number, "H-2", "C-1", as an item of a list. */
 const LABEL_BEFORE_NUMBER = /(?:^|[,;:=δ𝛿]|(?:^|\s)and)\s{0,3}[CHN](?:q|H[23]?)?-?$/u;
 /** Every peak, and what to say of numbers typed with too many digits, read rounded or left out (longNumberNote), or null. */
@@ -621,7 +623,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (next > 0 && ofCarbon && !started && out.length === before && !hasDetails && labeledCarbon(data, m.index, numberEnd)) continue;
     if (temperatureTwice(data, m.index, m.index + m[1].length) || !hasDetails && (ofCarbon ? isCarbonCondition(data, m.index, numberEnd, started || out.length > before) : isCondition(data, m.index, numberEnd))) continue;
     // (nor the number of a compound or table the text turns to after the list, "See compound 1.", as in Check NMR Data)
-    if (isAcidity(data, m.index) || (out.length && isCited(data, m.index))) continue;
+    if (isAcidity(data, m.index) || (out.length && isCited(data, m.index) && !(hasDetails && m[1].includes('.') && PRODUCTS.test(data.slice(Math.max(0, m.index - 24), m.index)) && PEAK_DETAILS_START.test(data.slice(mEnd + 1, mEnd + 40)) && !/^\s{0,3}[mbd]\.?\s?p\b/i.test(data.slice(mEnd + 1, mEnd + 10))))) continue;
     // (nor a ratio's number, "(δ ppm, CDCl3 1:1, 170.5)", as the δ bracket's reader reads it)
     // (nor a label's before a colon, "isomer 1: 7 (s, 1H)", "C-1: 7")
     if (!m[2] && (inRatio(data, m.index, m.index + m[1].length) || isLabelNumber(data, m.index, m.index + m[1].length))) continue;
@@ -663,7 +665,7 @@ const [LABEL, SP, VALUE] = [J_LABEL.source, J_SPACE.source, J_VALUE.source];
 // on ("J 7.5 Hz, dr = 3") is never read as this J's. A later value is no J of this one's when a J
 // ("2J 12 Hz, 3J 7 Hz") or a
 // frequency's unit ("J 8.1 Hz, 400 MHz", "400 mhz", "400-MHz"; mHz as frequency.ts has it) follows it, on the next line too.
-const COUPLING = notAfter(new RegExp(`J(?:(${LABEL})${SP}(?=${VALUE}(?:${SP}(?:,|and|&)${SP}${VALUE})*${SP}[Hh][Zz])|([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*[Hh][Zz])?(?:\\s*(?:,|and|&)\\s*${VALUE}(?:\\s*[Hh][Zz])?(?!\\s*(?:J|-?\\s*(?!mHz)[KkMmGg][Hh][Zz])))*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
+const COUPLING = notAfter(new RegExp(`J(?:(${LABEL})${SP}(?=${VALUE}(?:${SP}(?:,(?:${SP}(?:and|AND))?|and|AND|&)${SP}${VALUE})*${SP}[Hh][Zz])|([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*[Hh][Zz])?(?:\\s*(?:,(?:${SP}(?:and|AND))?|and|AND|&)\\s*${VALUE}(?:\\s*[Hh][Zz])?(?!\\s*(?:J|-?\\s*(?!mHz)[KkMmGg][Hh][Zz])))*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
 
 export interface Coupling {
   /** Hz. */

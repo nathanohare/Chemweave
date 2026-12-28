@@ -160,7 +160,9 @@ describe('a face given after the chair noted a group as no face given is kept', 
     step(doc, ring, 'chair');
     const b = [...doc.bonds.values()].find((x) => x.faceGuessed)!;
     expect(b).toBeTruthy();
-    doc.edit('Wedge', () => doc.updateBond(b.id, { display: 'wedge' }));
+    // (from the ring atom, whose face it gives: one narrow at the group's own atom is that atom's, coordinators #2579)
+    const [from, to] = ring.includes(b.a1) ? [b.a1, b.a2] : [b.a2, b.a1];
+    doc.edit('Wedge', () => doc.updateBond(b.id, { a1: from, a2: to, display: 'wedge' }));
     expect(doc.bonds.get(b.id)!.faceGuessed).toBeUndefined();
   });
 
