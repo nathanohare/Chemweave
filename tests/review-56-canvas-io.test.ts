@@ -336,7 +336,7 @@ describe('Copy Reaction as RXN says what the file could not hold (V01-32)', () =
   async function copy(doc: Doc, groups: number[][]) {
     const said: string[] = [], copied: string[] = [];
     const stepSpecies = runnable<unknown>(mainBody('async function stepSpecies('), 'stepSpecies', {
-      doc, speciesMolfiles, toMolfile, savedMolfile, plainText, polymerForm, hasWildcard: () => false,
+      doc, speciesMolfiles, toMolfile, savedMolfile, plainText, polymerForm, isPolymer: () => false, repeatGroups: () => [], hasWildcard: () => false,
       stepMembers: () => groups.map((atoms, i) => ({ role: ['Starting material', 'Product'][i], atoms, cap: null, species: undefined })),
       chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: '', charge: 0, mw: 1, smiles: 'C' })) }) },
     });
