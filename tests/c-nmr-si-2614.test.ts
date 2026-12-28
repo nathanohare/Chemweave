@@ -39,6 +39,7 @@ describe('NMR lists', () => {
   it('leaves out a literature list with a δH before each of its shifts', () => {
     reads('1H NMR δ 7.26 (s, 1H), 2.10 (s, 3H); lit. δH 7.30 (s, 1H), δH 2.12 (s, 3H)', [7.26, 2.1]);
     // (the report's own next shift and another list stay)
+    expect(si('13C NMR δC 128.6; lit. δC 128.5, δC 128.3, δC 21.0')).toEqual([128.6, 128.3, 21]);
     expect(si('1H NMR δH 7.26 (s, 1H); lit. δH 7.30, δH 2.10 (s, 3H)')).toEqual([7.26, 2.1]);
     expect(check('13C NMR δC 170.5, 21.0; lit. δC 170.6, δC 21.1; δH 7.26 (s, 1H)')).toEqual([[170.5, 21], [7.26]]);
   });
@@ -79,7 +80,8 @@ describe('Import SI', () => {
   it('keeps an iodine in brackets on a carbon in an ion formula', () => {
     expect(parseHrms('HRMS (ESI) m/z: calcd for [CH3CH(I)CH2NH3]+ 185.9774, found 185.9770')[2]).toBe('CH3CHICH2NH3+');
     expect(parseHrms('HRMS (ESI) m/z: calcd for CH3CH(I)CH2NH3+ 185.9774')[2]).toBe('CH3CHICH2NH3+');
-    // (a metal's oxidation state is still none)
+    // (an oxidation state is still none, a nonmetal's too)
+    expect(parseHrms('HRMS (ESI) m/z: calcd for [P(V)(C20H12N4)Cl2]+ 409.0171')[2]).toBe('PC20H12N4Cl2+');
     expect(parseHrms('HRMS (ESI) m/z: calcd for [Cu(I)(phen)2]+ 423.0665')[2]).toBe('CuC24H16N4+');
   });
 
@@ -88,10 +90,14 @@ describe('Import SI', () => {
     expect(rowFields({ dr: '0,1:99,9' }).dr).toBe('0.1:99.9');
     // (an ee and an er with only a comma between them are still two values)
     expect(rowFields({ er: '94,97:3' }).er).toBe('97:3');
+    expect(rowFields({ er: '0,50:50' }).er).toBe('50:50');
   });
 
   it('keeps the whole method of a dr printed after an ee when it has a comma', () => {
     expect(imported('94% ee, 10:1 dr (NMR, crude sample).').dr).toEqual({ value: '10:1', method: 'NMR, crude sample' });
+    // (the brackets that hold the dr itself, or another ratio, are read as before)
+    expect(imported('94% ee (10:1 dr, determined by 1H NMR).').dr.value).toBe('10:1');
+    expect(imported('94% ee, 10:1 dr (NMR, 4:1 before chromatography).').dr).toEqual({ value: '10:1', method: 'NMR' });
     expect(imported('94% ee (HPLC), 10:1 dr (NMR).').dr).toEqual({ value: '10:1', method: 'NMR' });
   });
 });
@@ -105,11 +111,16 @@ describe('melting and boiling points', () => {
   it('knows a compound decomposes where the text first says what it does not do', () => {
     both('Does not sublime but decomposes at 200 °C. Boils at 180 °C.', 180);
     expect(readMeltingPoint(['Does not sublime but decomposes at 200 °C'])).toEqual({ c: 200, how: 'decomposes' });
+    expect(readMeltingPoint(['Without sublimation or appreciable decomposition at 200 °C'])).toEqual({ c: 200 });
   });
 
   it('reads where a compound distills after it is said not to decompose', () => {
     both('Does not decompose but distills at 120 °C', 120);
     both('Does not decompose at 200 °C', null);
+    both('Does not decompose but darkens at 200 °C; bp 250 °C', 250);
+    // (not where steam or an azeotrope does)
+    both('Steam distills at 99 °C', null);
+    both('Water azeotrope distills at 85 °C; bp 110 °C', 110);
   });
 
   it('estimates no boiling point at 1 atm where it is stable only under vacuum', () => {
@@ -122,6 +133,8 @@ describe('melting and boiling points', () => {
       expect(readMeltingPoint([text])?.c, text).toBeCloseTo(126.85, 2);
       expect(tempCell(text)?.value, text).toBeCloseTo(126.85, 0);
     }
+    // (a solvent after a slash is no hour)
+    expect(readMeltingPoint(['mp 165 °C/H2O'])?.c).toBe(165);
   });
 
   it('takes no reading at another pressure for the °C of one in K or °F', () => {

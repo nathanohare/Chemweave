@@ -397,8 +397,8 @@ const subToDigits = (s: string): string => s.replace(/[₀-₉]/g, (d) => String
 
 /** A group in brackets whose letters are elements' and give what it holds: O, CN, CH3, C5H5 (not COD or OAc). F or I alone can be a note of one: only with a count. */
 const PLAIN_GROUP = /^(?:O|CN|NC|CO|NO|OH|SH|NCS|SCN|OCN|NCO|(?=[A-Za-z0-9]*\d|(?:Cl|Br)$)(?:(?:Cl|Br|Si|[HBCNOFPSI])\d{0,3}){1,12})$/;
-/** A metal's oxidation state in brackets, [Ru(II)(bpy)3]2+: no atoms. After a nonmetal, CH(I), it is iodine. */
-const OXIDATION_STATE = /((?!(?:Cl|Br|Si|Se|[HBCNOFPSI])(?![a-z]))[A-Z][a-z]?)\((?:I{1,3}|IV|VI{0,3})\)(?!\d)/g;
+/** A metal's oxidation state in brackets, [Ru(II)(bpy)3]2+: no atoms. */
+const OXIDATION_STATE = /([A-Z][a-z]?)\((?:I{1,3}|IV|VI{0,3})\)(?!\d)/g;
 /** What a ligand or group written by its name (bpy, PPh3, OAc, Ph) adds to a formula, as its label is read in a drawing; '' when it is none. */
 function namedGroup(name: string): string {
   if (name === 'Me') return 'CH3';
@@ -524,7 +524,7 @@ function ionCharges(textIn: string, adduct: string): string {
   const n = /([2-9])\s?[•·]?\s?[+\-−–]\s?[•·]?\)?$/.exec(superToPlain(adduct.trim()))?.[1];
   const text = !n ? textIn : textIn.replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{0,60}[A-Za-z]\d{1,3})([2-9])([+⁺\-−⁻–])(?![A-Za-z0-9+\-−⁺⁻])/g, (all, ion: string, q: string, sign: string, at: number) => (q !== n || !chargeNotCount((/(?:\[\d{1,3}[A-Z][a-z]?\]\d{0,3}){1,4}$/.exec(textIn.slice(Math.max(0, at - 40), at))?.[0] ?? '') + ion, q, textIn.slice(at + all.length, at + all.length + 60)) ? all : `${ion}${plainToSuper(q)}${/[+⁺]/.test(sign) ? '+' : '−'}`));
   return plainGroups(text)
-    // (an iodine or fluorine on a carbon, CH3CH(I)CH2NH3+: no note)
+    // (an iodine or fluorine on a carbon, CH3CH(I)CH2NH3+: neither a note nor an oxidation state)
     .replace(/((?:^|[^A-Za-z]|[A-Z)\]\d])C(?:H[2₂]?)?)\(([FI])\)(?=[A-Z(\]])/g, '$1$2')
     .replace(HYPHEN_GROUP, '$1')
     // (braces round an ion are its brackets, {Ru(bpy)3}2+ and [{Ru(bpy)3}]2+)
@@ -1189,7 +1189,8 @@ function unreadSelectivity(textIn: string, values: Values, inYield: boolean): st
 /** The dr printed beside an ee or er, "94% ee, 5:1 dr (NMR)", as a value of its own: not one a sentence speaks of, "from the 5:1 dr mixture". */
 function drBeside(textIn: string): Values | null {
   const text = selectivityText(oneSpace(textIn)), read = blanked(text, eeSpans(text));
-  for (const m of read.matchAll(/(?:\([^();]{0,120}\)|\d,(?=\d)|[^,;])+/g)) {
+  // (brackets with a comma are kept whole when they only say how it was measured, "(NMR, crude sample)": no other ratio, ee taken out or dr in them)
+  for (const m of read.matchAll(/(?:\((?![^();]{0,120}(?:\d\s?:\s?\d|\s{3}|[\s(,]d\.?\s?r))[^();]{0,120}\)|\([^(),;]{0,60}\)|\d,(?=\d)|[^,;])+/g)) {
     if (!/d\.?\s?r/.test(m[0])) continue;
     const { value, left } = readDr(m[0].trim());
     if (value.value && !left) return value;
@@ -1612,7 +1613,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       else value.adduct = '[M−H]−';
     }
     // ("[M]" printed with no charge is the ion as it is, [M]−: with none typed it would be read as [M−H]−)
-    if (!value.adduct && charges === 1 && !'+-−'.includes(signed || 'x') && negativeEsi(ion) && /\[\s?M\s?\](?!\s?[+\-−–⁺⁻\d])/.test(piece)) value.adduct = '[M]−';
+    if (!value.adduct && charges === 1 && !'+-−'.includes(signed || 'x') && negativeEsi(ion) && /\[\s?M\s?\](?!\s?[+\-−–⁺⁻\d])/.test(piece)
+      // (not where the mass found is a proton less than the one printed)
+      && !(value.found && calcd && Math.abs(Number(value.found) - Number(calcd)) > 0.5)) value.adduct = '[M]−';
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
       // Only the ion's formula, no adduct: a salt's cation is [M]+ with M charged; anything else was protonated (or took Na).
       const sign = '-−'.includes(formula.slice(-1)) ? '−' : '+';

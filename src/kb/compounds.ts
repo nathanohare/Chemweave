@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber, otherQuantity } from '../chem/bench';
 import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, inOneUnit, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
-import { AGAINST_GAS, HEATING_RATE, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus } from '../chem/source-values';
+import { AGAINST_GAS, DISTILLS_WITH, HEATING_RATE, WITH_STEAM, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -184,7 +184,7 @@ function saysMore(t: string, start: number, end: number, o: { density?: boolean;
 const isCondition = (t: string, at: number, end: number, unit: string, boiling = false): boolean =>
   // (what it melts at is no boiling point: "100 °C at 10 mm Hg [melts at 20 °C]")
   boiling && /melts(?: with(?:out)? (?:[a-z]{1,12} )?decomposition)?\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at))
-  || /(?:^|[^a-z])(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 6), at)) && !(boiling && /\bdistill?s\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at))) && !/(?:decomp(?:oses)?|sublimes|melts|boils|explodes|ignites|volatilizes|(?:melts|boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition)\s+(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 50), at))
+  || /(?:^|[^a-z])(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 6), at)) && !(boiling && /\bdistill?s\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at)) && !DISTILLS_WITH.test(t.slice(Math.max(0, at - 120), at)) && !WITH_STEAM.test(t.slice(end))) && !/(?:decomp(?:oses)?|sublimes|melts|boils|explodes|ignites|volatilizes|(?:melts|boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition)\s+(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 50), at))
   || unit === 'C' && /^\s*\/\s*-?\d+(?:\.\d+)?\s*°\s*C/.test(t.slice(end));
 
 /**
@@ -270,7 +270,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     const next = hits[hits.indexOf(h) + 1];
     // (not the next reading, "473.15 K at 760 mm Hg; 30 °C at 5 mm Hg": one at another pressure, or a far one after a semicolon)
     if (next && next.unit === 'C' && /^[\s(),;=/]*(?:[<>]\s*)?$/i.test(p.slice(h.end, next.at)) && !(next.mmHg !== null && h.mmHg !== null && next.mmHg !== h.mmHg)
-      && (!p.slice(h.end, next.at).includes(';') || Math.abs(toCelsius(h.a, h.unit) - toCelsius(next.a, next.unit)) <= 5)) h = next;
+      && (!p.slice(h.end, next.at).includes(';') || Math.abs(toCelsius(h.a, h.unit) - toCelsius(next.a, next.unit)) <= 10)) h = next;
   }
   let a = toCelsius(h.a, h.unit), b = h.b === undefined ? null : toCelsius(h.b, h.unit);
   // "120 to 110" or "170-2": the first number alone

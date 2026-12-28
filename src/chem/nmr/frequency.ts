@@ -199,13 +199,13 @@ const ownShifts = (text: string): number[] => [...text.replace(/\((?:[^()]|\([^(
 /** A δ before each shift of a list, "δH 2.12": [1] the shift. */
 const OWN_DELTA = /^δ\s{0,3}[HC]\s{0,3}[:=]?\s{0,3}([-−]?\d{1,3}\.\d{1,3})(?![\d.])/;
 /** Where a list of the literature's shifts that goes on at `at` ends: at the next semicolon, the end of the sentence, a δH or δC or another list's
- *  heading, outside brackets. After a comma, a δH or δC whose shift is close to one of the report's own, `reported`, is still the literature's, "lit. δH 7.30, δH 2.12". `measured`: the report's own shifts, where semicolons stand between them and the literature's may go on past one,
+ *  heading, outside brackets. After a comma, a δH or δC whose shift is close to the report's own in the same place of its list, `reported`, is still the literature's, "lit. δH 7.30, δH 2.12". `measured`: the report's own shifts, where semicolons stand between them and the literature's may go on past one,
  *  "lit. 170.6; 128.5; 21.1": as long as each is close to the next of them, else it is the list's own next shift, "128.6; 128.4; lit. 128.6; 77.2". */
 function literatureListEnd(text: string, at: number, measured: number[] = [], reported: () => number[] = () => []): number {
   let depth = 0, k = 0;
   const stillTheirs = (end: number): boolean => {
     const m = /,\s{0,3}$/.test(text.slice(Math.max(at, end - 4), end)) ? OWN_DELTA.exec(text.slice(end, end + 20)) : null, v = m ? Number(m[1].replace('−', '-')) : NaN;
-    return !!m && reported().some((x) => Math.abs(x - v) <= (v > 15 ? 1 : 0.1));
+    return !!m && Math.abs(reported()[ownShifts(text.slice(at, end)).length] - v) <= (v > 15 ? 1 : 0.1);
   };
   const goesOn = (end: number): boolean => {
     const m = ++k < measured.length ? /^;\s{0,3}([-−]?\d{1,3})(?:[.,](\d{1,3}))?(?![\d.])/.exec(text.slice(end, end + 13)) : null;
@@ -282,7 +282,7 @@ export function withoutLiteratureShifts(text: string): string {
     if (!whole && /^[-−]?\d{1,3},\d/.test(text.slice(end, end + 6))) continue;
     out += `${text.slice(from, start)} `;
     own = null;
-    from = whole ? literatureListEnd(text, end, /[;]\s{0,3}$/.test(before) && first !== last && Math.abs(value - first) < Math.abs(value - last) && /\d\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,80}\)\s{0,3})?[;,]\s{0,3}[-−]?\d/.test(text.slice(at, start)) ? ownShifts(points(text.slice(Math.max(at, from), start))) : [], () => (own ??= ownShifts(out.slice(-2000)))) : end + literatureShift(text.slice(end, end + 130));
+    from = whole ? literatureListEnd(text, end, /[;]\s{0,3}$/.test(before) && first !== last && Math.abs(value - first) < Math.abs(value - last) && /\d\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,80}\)\s{0,3})?[;,]\s{0,3}[-−]?\d/.test(text.slice(at, start)) ? ownShifts(points(text.slice(Math.max(at, from), start))) : [], () => (own ??= ownShifts(out.slice(Math.max(out.length - 2000, out.lastIndexOf('NMR'), 0))))) : end + literatureShift(text.slice(end, end + 130));
   }
   return out + text.slice(from);
 }

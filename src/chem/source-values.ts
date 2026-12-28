@@ -60,8 +60,8 @@ const undated = (t: string): string => t
   .replace(/\b(in|with|of|from) DEC\b(?! ?\()|\bDEC(?= ?\(diethyl)/g, (m: string) => m.replace('DEC', 'DAY'));
 /** Does the text say it decomposes or explodes, "dec." too ("does not decompose" does not; "does not decompose at 100 °C" leaves it open, so it counts)? */
 export const saysItBreaksDown = (t: string): boolean => says(undated(oneSpace(plainDegrees(t))), /decomp|explodes?\b|\bdec(?![a-z])/gi, true);
-/** From a denied change to the temperature it is denied at: "decomposition below ", "decompose when heated to about "; not past a "but", "decompose but distills at ". */
-const UP_TO = /^[a-z]*\.?(?: (?!but |distill?s )[a-z]{1,12}){0,4} (?:at|below|under|up to|to|until|before|above|between|from)(?: (?:about|approximately|around|ca\.?|temperatures (?:of|below|under|up to)))?(?: ?[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:and|to|[-–−]))? ?[<>~≈]? ?-?$/i;
+/** From a denied change to the temperature it is denied at: "decomposition below ", "decompose when heated to about "; not past what it does instead, "decompose but distills at ". */
+const UP_TO = /^[a-z]*\.?(?: (?!(?:but|and) (?:it |then )?(?:melts|boils|distill?s|sublim|decomp))[a-z]{1,12}){0,4} (?:at|below|under|up to|to|until|before|above|between|from)(?: (?:about|approximately|around|ca\.?|temperatures (?:of|below|under|up to)))?(?: ?[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:and|to|[-–−]))? ?[<>~≈]? ?-?$/i;
 /**
  * Is the temperature after `before` (its clause so far, back to the last temperature) one that a change is said not to happen
  * at, "no decomposition below 150 °C", "does not decompose at 200 °C"? Not one it melts, boils or sublimes at, "melts without
@@ -100,7 +100,8 @@ const BARE_LABEL = /(?:\b[mb]\.? ?p\.?|\b(?:melting|boiling) point) ?: ?$/i;
 export function changeAt(textBefore: string, textAfter: string): { how: Change; only: boolean } | null {
   const before = undated(textBefore), after = undated(textAfter);
   // (the first change that isn't denied: "does not sublime but decomposes at")
-  const b = [...before.matchAll(CHANGES)].find((m) => !/\b(?:without|no|not|never) (?:(?!but )[a-z]{1,14} ){0,2}$/i.test(before.slice(0, m.index)));
+  const all = [...before.matchAll(CHANGES)], but = all.length > 1 ? before.search(/\bbut\b/i) : -1;
+  const b = [all[0], ...(but < 0 ? [] : all.slice(1).filter((m) => m.index > but))].find((m) => m && !/\b(?:without|no|not|never) (?:(?!but )[a-z]{1,14} ){0,2}$/i.test(before.slice(0, m.index)));
   if (b) {
     return { how: changeOf(b[0]), only: !/melt|boil|distil|\b[mb]\.? ?p\b/i.test(before.slice(0, b.index).replace(BARE_LABEL, '').concat(before.slice(b.index)).replace(/\b(?:without|before|not) (?:melt|boil)\w{0,4}/gi, ' ')) };
   }
@@ -424,8 +425,12 @@ export const plainDegrees = (text: string): string => text
   .replace(/((?:°|deg(?:rees?)?)\s?)(?:centigrade|Fahr(?=[^a-z]|$))/gi, (_m, d: string) => (/centigrade$/i.test(_m) ? `${d}C` : `${d}F`))
   .replace(/(\d ?|°\s?|deg(?:rees?)?\s?)(?:Celsius|Fahrenheit|Kelvin)(?![a-z])/gi, (m, d: string) => d + m[d.length].toUpperCase());
 
+/** What distills with something else, or is not the compound: its temperature is no boiling point of the compound's, "steam distills at 99 °C", "the azeotrope with water distills at 85 °C". */
+export const DISTILLS_WITH = /\b(?:steam|azeotrop\w{0,6}|solvents?|mixture|water)\b[^;]{0,60}\bdistill?s (?:at|@) ?$/i;
+/** The same said after its temperature: "distills at 98 °C with steam". */
+export const WITH_STEAM = /^ ?(?:with |as an? |in |\()(?:steam|water|azeotrop)/i;
 /** Right after a temperature, what makes it how fast something was heated, no temperature of its own: "10 °C/min", "10 K min-1", "2 °C per minute". */
-export const HEATING_RATE = /^ ?(?:(?:\/|per) ?(?:min(?:ute)?|sec(?:ond)?|h(?:ou)?r?|s)(?![a-z])|[·⋅.]? ?(?:min|s|h) ?(?:[-−–] ?1(?!\d)|⁻¹))/i;
+export const HEATING_RATE = /^ ?(?:(?:\/|per) ?(?:min(?:ute)?|MIN|sec(?:ond)?|hour|hr?|s)(?![A-Za-z\d-]|\.[A-Za-z])|(?:[·⋅] ?|\.(?=min))?(?:min|s|h) ?(?:[-−–] ?1(?!\d)|⁻¹))/;
 
 /**
  * A density's text as both readers take it apart: degrees written plainly, a
