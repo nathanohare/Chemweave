@@ -1,5 +1,6 @@
 // A lowered count after an ion's brackets, [C60]₂+, is how many of it, not the charge.
 import { describe, expect, it } from 'vitest';
+import { parseMFormulaAndCharge } from '../src/si/chem';
 import { newCompound, parseData, parseHrms } from '../src/si/si-import';
 import { newPara, paraText, R } from '../src/si/si-import-read';
 
@@ -27,6 +28,24 @@ describe('HRMS: a lowered count after brackets', () => {
     expect(c.values.hrms).toMatchObject({ adduct: '[M]+', formula: 'C120' });
     expect(c.hrms_calcd).toBe('1439.9995');
   });
+  it('counts a neutral multimer, with no charge after the count', () => {
+    for (const s of ['[C60]₂', '(C60)₂', '{C60}₂', '[{C60}₂]']) {
+      for (const after of [' 1439.9995', ': 1439.9995', ', found 1439.9991', ' found 1439.9991', ' [M]+ 1439.9995']) expect(ion(`for ${s}${after}`), s + after).toBe('C120');
+    }
+    expect(stored('HRMS (ESI) m/z: [M]+ calcd for [C60]₂ 1439.9995; found 1439.9991.')).toMatchObject({ adduct: '[M]+', formula: 'C120' });
+    expect(stored('HRMS (EI) m/z: calcd for [C60]₂ 1440.0000; found 1439.9991.')).toMatchObject({ formula: 'C120' });
+    expect(ion('for [Rh(COD)Cl]₂ 491.9366')).toBe('Rh2C16H24Cl2');
+    // (an adduct's letter after a space goes on: not counted as a neutral)
+    expect(ion('for [C10H12O2]₂ Na+ 351.1567')).toBe('C10H12O2');
+  });
+  it('counts the group in a formula typed for M', () => {
+    const m = (s: string) => { const [counts, charge] = parseMFormulaAndCharge(s); return [Object.fromEntries(counts), charge]; };
+    expect(m('[C60]₂+')).toEqual([{ C: 120 }, 1]);
+    expect(m('[C60]₂−')).toEqual([{ C: 120 }, -1]);
+    expect(m('[C10H16N2]₂+')).toEqual([{ C: 20, H: 32, N: 4 }, 1]);
+    for (const s of ['[C60]₂2+', '[C60]₂++', '[C60]₂²⁺', '[C60]₂ 2+']) expect(m(s), s).toEqual([{ C: 120 }, 2]);
+    expect(m('[C60]2+')).toEqual([{ C: 60 }, 2]);
+  });
   it('leaves a charge on the line, and a count with no formula to count, as they were', () => {
     expect(ion('for [C60]2+ 360.0000')).toBe('C60²+');
     expect(ion('for [C60]²+ 360.0000')).toBe('C60²+');
@@ -47,11 +66,18 @@ describe('HRMS: a lowered count after brackets', () => {
     expect(paraText(newPara([R('3,4-(OMe)'), R('2', false, false, 'sub'), R('-phenyl')]))).toBe('3,4-(OMe)2-phenyl');
     expect(paraText(newPara([R('[Rh(cod)Cl]'), R('2', false, false, 'sub'), R(' (5 mg)')]))).toBe('[Rh(cod)Cl]2 (5 mg)');
   });
+  it('keeps a subscript only after "calcd", where the HRMS reader needs it', () => {
+    const two = R('2', false, false, 'sub');
+    const neutral = paraText(newPara([R('HRMS (ESI) m/z: [M]+ calcd for [C60]'), two, R(' 1439.9995; found 1439.9991.')]));
+    expect(stored(neutral)).toMatchObject({ formula: 'C120' });
+    for (const [before, after] of [['[Rh(cod)Cl]', ' – dimer (2a)'], ['Reaction of [Cp*Mo(CO)3]', ' + PPh3 (4)'], ['N(CH3)', ' – ), 2.1'], ['[M]', '+'],
+      ['Anal. Calcd for [Rh(cod)Cl]', ': C, 38.97']]) expect(paraText(newPara([R(before), two, R(after)])), before).toBe(`${before}2${after}`);
+  });
   it('a thousand lines take time in step with their number', () => {
     const lines = 'calcd for [C60]₂+ 1439.9995 '.repeat(1000);
     const t = Date.now();
     parseHrms(lines);
-    paraText(newPara(Array.from({ length: 1000 }, () => [R('[C60]'), R('2', false, false, 'sub'), R('+ ', false, false, 'super')]).flat()));
+    paraText(newPara(Array.from({ length: 1000 }, () => [R('calcd for [C60]'), R('2', false, false, 'sub'), R('+ ', false, false, 'super')]).flat()));
     expect(Date.now() - t).toBeLessThan(5000);
   });
 });

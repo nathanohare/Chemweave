@@ -301,9 +301,14 @@ function chargeFrom(g: Record<string, string>, text: string): number {
 
 const stripEnd = (t: string, chars: string): string => { let e = t.length; while (e > 0 && chars.includes(t[e - 1])) e--; return t.slice(0, e); };
 
+/** A square-bracketed ion with a lowered count and then its charge, [C60]₂+: the count is of the group, not the charge. */
+const LOWERED_COUNT = /^(\[.*\][₁-₉][₀-₉]*)(?=[^A-Za-z()[\]]*[+\-−–⁺⁻][^A-Za-z()[\]]*$)/;
+
 /** (counts, charge) of a formula typed for M: "C6H8N2+", "C10H8N2²⁺", "[C10H8N2]2+", "C5[13C]H6Br"… */
 export function parseMFormulaAndCharge(text: string): [Counts, number] {
-  let cleaned = stripEnd(subToPlain(text ?? '').trim(), RADICAL + ' \t');
+  // (such an ion gets brackets of its own before its subscripts are read as plain digits: [[C60]2]+)
+  const typed = (text ?? '').trim().replace(LOWERED_COUNT, (all, ion: string) => (outerPair(ion.replace(/[₀-₉]+$/, '')) ? `[${all}]` : all));
+  let cleaned = stripEnd(subToPlain(typed).trim(), RADICAL + ' \t');
   let charge = 0;
   const bi = BRACKETED_ION.exec(cleaned);
   const bg = bi?.groups;

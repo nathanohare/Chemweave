@@ -21,7 +21,7 @@ import { deniedAt, meltsNot, toCelsius, WITH_DENIED } from '../chem/source-value
 import { ligandByAbbr } from '../chem/ligands';
 import { groupFormula } from '../chem/group-formula';
 import { PURIFICATION_START, purificationTextOf } from './procedures';
-import { boldShare, cleanSpace, mergeRuns, newPara, paraMarkup, paraText, R, runsMarkup, type DocObject, type Para } from './si-import-read';
+import { boldShare, cleanSpace, mergeRuns, NEUTRAL_END, newPara, paraMarkup, paraText, R, runsMarkup, type DocObject, type Para } from './si-import-read';
 import { outline } from './si-import-text';
 import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matchingBlocks, rstrip, rx, search, split, strip, sub } from './py';
 import { charBefore } from '../regex-behind';
@@ -432,10 +432,10 @@ function groupsOut(f: string, ion = false): string {
 }
 /** A whole ion's brackets, square, braces or round, with a lowered count after them, [C60]₂; not an adduct's, [M]₂. */
 const COUNTED = String.raw`(?:\[(?!\s?\d?M(?![a-z]))((?:\[\d{1,3}[A-Z][a-z]?\]|[^\[\]{}]){1,120})\]|\{(?!\s?\d?M(?![a-z]))([^{}]{1,120})\}|\((?!\s?\d?M(?![a-z]))((?:[^()]|\([^()]{0,40}\)){1,120})\))([₂-₉]|[₁-₉][₀-₉])`;
-/** The charge after it, with a radical's dots: not a sign that joins an adduct or a name, +Na. */
-const THEN_CHARGE = String.raw`(?=\s?[•·]{0,2}\s?(?:(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}|[2-9])\s?[•·]{0,2}\s?)?[+\-−–⁺⁻][•·+⁺\-−⁻]{0,3}(?![A-Za-z0-9({\[]))`;
-const WRAPPED_COUNT = rx(String.raw`\[(${COUNTED})\]${THEN_CHARGE}`, 'g');
-const WHOLE_COUNT = rx(String.raw`(^|[\s:;,=])${COUNTED}${THEN_CHARGE}`, 'g');
+/** The charge after it, with a radical's dots (not a sign that joins an adduct or a name, +Na), or what ends a neutral one. */
+const COUNT_THEN = String.raw`(?=\s?[•·]{0,2}\s?(?:(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}|[2-9])\s?[•·]{0,2}\s?)?[+\-−–⁺⁻][•·+⁺\-−⁻]{0,3}(?![A-Za-z0-9({\[])|${NEUTRAL_END})`;
+const WRAPPED_COUNT = rx(String.raw`\[(${COUNTED})\]${COUNT_THEN}`, 'g');
+const WHOLE_COUNT = rx(String.raw`(^|[\s:;,=])${COUNTED}${COUNT_THEN}`, 'g');
 /** Whether an m/z printed near a lowered number is that of the number as the charge and not as a count: [Fe(CN)₆]₄− typed all in subscripts, with 52.9880. */
 function loweredCharge(flat: string, n: number, near: string): boolean {
   let mass: number;
@@ -445,7 +445,7 @@ function loweredCharge(flat: string, n: number, near: string): boolean {
 }
 /**
  * A lowered count after a whole ion's brackets is how many of it, not the charge: [C60]₂+ is counted out, [C120]+, before
- * subscripts are read as plain digits; only an m/z printed that says it is the charge keeps it as one. One whose atoms can't
+ * subscripts are read as plain digits, with a charge or none; only an m/z printed that says it is the charge keeps it as one. One whose atoms can't
  * be counted is kept in two brackets, so that no formula is read.
  */
 function countedOut(text: string): string {
