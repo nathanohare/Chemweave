@@ -861,12 +861,13 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           k = next;
         }
         s.loadRepeatedRows(r, lookCopies, lookOnly);
-        // (the value the file last had for each formula, for one that can't be calculated here; a repeated one is as only a damaged file has it)
-        if (rn === 1) for (const { cell, at, cn, input } of read) {
-          const value = cn === 1 && input?.text.startsWith('=') ? formulaValue(cell) : undefined;
+        // (the value the file last had for each formula, and for the other cells of an array formula's block, for one that can't be calculated here)
+        for (const { cell, at, cn, input } of read) {
+          const value = input && (input.text.startsWith('=') || (blockEnd[at] ?? -1) >= r) ? formulaValue(cell) : undefined;
           if (!value) continue;
-          const list = fileVals.get(s);
-          if (list) list.set(keyOf(r, at), value); else fileVals.set(s, new Map([[keyOf(r, at), value]]));
+          let list = fileVals.get(s);
+          if (!list) fileVals.set(s, (list = new Map()));
+          for (let k = 0; k < copies; k++) for (let c = at; c < at + cn; c++) list.set(keyOf(r + k, c), value);
         }
         for (const { cell, at, first } of read) {
           if (!first) continue;

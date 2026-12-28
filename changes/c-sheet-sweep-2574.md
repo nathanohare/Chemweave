@@ -10,7 +10,7 @@ Fixed: Spreadsheet: a Data Analysis window says so when its input range is more 
 Fixed: Spreadsheet: a Data Analysis window refuses an input range with too many cells, such as two filled cells at opposite corners of a sheet, instead of using up all memory.
 Fixed: Spreadsheet: Format as Table keeps a repeated header that reads as a formula (=1+1 typed as text) as text, instead of making it a formula.
 Fixed: Excel files: an array formula (Ctrl+Shift+Enter) that uses chemistry, such as =MW(A1:A2), keeps the size of its block when the file is opened again.
-Fixed: Excel files: a workbook that counts its days from 1904 says on opening which formulas give other values here because they use a date as a plain number, and Excel's own values of them stay in the file.
+Fixed: Excel files: a workbook that counts its days from 1904 says on opening which formulas give other values here because they read a date as a number, and Excel's own values of them stay in the file.
 Fixed: Excel files: the value that Excel saved for a formula Chemweave can't calculate stays in the file when the cell is formatted, instead of becoming #NAME?.
 Fixed: Excel files: saving says so when a chart keeps older values because a cell of its data holds an error.
 Fixed: Excel files: a custom view goes on working after one of its sheets was renamed in Excel.

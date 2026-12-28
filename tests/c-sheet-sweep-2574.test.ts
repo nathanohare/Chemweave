@@ -125,6 +125,28 @@ describe('results still being calculated', () => {
     expect(clip[0]).toBe('C\tx\r\n\ty\r\n');
     expect(clip[1]).toContain('>C</td>');
   });
+
+  it('a copy that waits gives way to a later one, and a paste waits for it', async () => {
+    const clip = { own: '', text: 'before' };
+    const { wb, s, mode, give } = waiting({
+      writeCells: async (own: string, text: string) => { clip.own = own; clip.text = text; },
+      readCells: async () => ({ own: clip.own || undefined, text: clip.text }),
+    });
+    wb.edit('t', () => fill(s, [['C', '=MW(A1)', 'later']]));
+    mode.view.select(R(0, 0, 0, 1), { r: 0, c: 0 });
+    const first = mode.copy();
+    mode.view.select(R(0, 2), { r: 0, c: 2 });
+    await mode.copy();
+    mode.view.select(R(0, 0, 0, 1), { r: 0, c: 0 });
+    expect(clip.text).toBe('later\r\n');
+    const third = mode.copy();
+    mode.view.selectCell(3, 0);
+    const pasted = mode.paste(null);
+    give();
+    await Promise.all([first, third, pasted]);
+    expect(clip.text).toBe('C\t16.043\r\n');
+    expect([s.cell(3, 0)?.input, s.cell(3, 1)?.input]).toEqual(['C', '=MW(A4)']);
+  });
 });
 
 describe('windows and commands', () => {
@@ -244,6 +266,16 @@ describe('an Excel file', () => {
     expect([back.cell(0, 2)?.input, back.cell(0, 2)?.array]).toEqual(['=MW(A1:A2)', { rows: 4, cols: 1 }]);
   });
 
+  it('gives such a block the rows it has left after one was deleted in Excel', async () => {
+    const wb = new Workbook(['Data']), s = wb.sheet;
+    wb.edit('t', () => { fill(s, [['SMILES'], ['C'], ['CC'], ['CCC']]); s.setInput(4, 2, 'below'); s.setCell(1, 2, { input: '=MW(A2:A4)', array: { rows: 3, cols: 1 } }); });
+    // (row 3 taken out, those below it up by one, and the names' references with them, as Excel does)
+    const up = (n: number) => (n > 3 ? n - 1 : n);
+    const back = (await readXlsx(changed(await save(wb), (p, x) => (p !== 'xl/worksheets/sheet1.xml' ? x.replace('Data!$3:$3,Data!$4:$4', 'Data!#REF!,Data!$3:$3')
+      : x.replace(/<row r="3".*?<\/row>/, '').replace(/<(row|c) r="([A-Z]*)(\d+)"/g, (_m, t: string, c: string, n: string) => `<${t} r="${c}${up(Number(n))}"`))))).book.sheet;
+    expect([back.cell(1, 2)?.input, back.cell(1, 2)?.array?.rows, back.value(3, 2)]).toEqual(['=MW(A2:A3)', 2, 'below']);
+  });
+
   it('counting its days from 1904 says which formulas give other values here, and keeps Excel\'s', async () => {
     // (43000 counted from 1904 is held here as 44462: 1462 days lie between the two counts)
     const { book, warnings } = await readXlsx(excel('<row r="1"><c r="A1" s="1"><v>43000</v></c><c r="B1" t="b"><f>A1=43000</f><v>1</v></c><c r="C1"><f>A1-43000</f><v>0</v></c><c r="D1" s="1"><f>A1+1</f><v>43001</v></c><c r="E1"><f>2+2</f><v>4</v></c></row>', '<workbookPr date1904="1"/>'));
@@ -254,6 +286,11 @@ describe('an Excel file', () => {
     expect(await cellXml(book, 'B1')).toContain('<v>1</v>');
     expect(await cellXml(book, 'C1')).toContain('<v>0</v>');
     expect(await cellXml(book, 'D1')).toContain('<v>43001</v>');
+  });
+
+  it('counting its days from 1904 says nothing of formulas that give today\'s days, and finds those that read a calculated date', async () => {
+    const { warnings } = await readXlsx(excel('<row r="1"><c r="A1" s="1"><v>43000</v></c><c r="B1" s="1"><f>TODAY()</f><v>43100</v></c><c r="C1"><f>B1-A1</f><v>100</v></c><c r="D1"><f>C1+1</f><v>101</v></c><c r="E1" s="1"><f>A1+1</f><v>43001</v></c><c r="F1"><f>E1-43000</f><v>1</v></c></row>', '<workbookPr date1904="1"/>'));
+    expect(warnings.filter((w) => w.includes('1904')).join()).toContain('than in Excel: Data!F1. Its value');
   });
 
   it('keeps Excel\'s value of a formula it can\'t calculate when the cell is formatted', async () => {
@@ -276,6 +313,9 @@ describe('an Excel file', () => {
     expect(said()).toBe(0);
     wb.edit('t', () => s.setInput(2, 0, '30'));
     expect(said()).toBe(1);
+    // (a cell that had a number when the chart was written)
+    wb.edit('t', () => fill(s, [['=1/0'], [''], ['3']]));
+    expect(said()).toBe(1);
   });
 
   it('keeps what a custom view holds of a sheet renamed in Excel', async () => {
@@ -295,7 +335,7 @@ describe('an Excel file', () => {
     wb.edit('t', () => wb.sheet.setNote(0, 0, { kind: 'comment', author: 'Researcher', date: '2026-01-01T00:00:00Z', text: 'Check this', replies: [{ author: 'Reviewer', date: '2026-01-02T00:00:00Z', text: 'Done' }] } as never));
     const bytes = changed(await save(wb), (p, x) => (/threadedComment|persons?\//.test(p) ? null : x.replace(/<(?:Relationship|Override) [^>]*(?:threadedComment|persons?\/)[^>]*\/>/g, '')));
     const note = (await readXlsx(bytes)).book.sheet.noteAt(0, 0);
-    expect([note?.kind, note?.text, note?.kind === 'comment' ? note.replies?.map((x) => x.text) : null]).toEqual(['comment', 'Check this', ['Reviewer: Done']]);
+    expect([note?.kind, note?.text, note?.kind === 'comment' ? note.replies?.map((x) => [x.author, x.text]) : null]).toEqual(['comment', 'Check this', [['Reviewer', 'Done']]]);
   });
 
   it('opens thousands of cells sharing one long formatted text at once', async () => {
@@ -333,6 +373,12 @@ describe('files of other kinds', () => {
     // (with no sheet to say it by, the value Excel saved)
     const one = readXls(xls(names, [sheet(FORMULA(0, 100, USE(1)))])).book;
     expect(one.sheet.value(0, 0)).toBe(100);
+  });
+
+  it('an .xls name of the workbook that uses such a name reads the workbook\'s', () => {
+    // (name 3 is the workbook's Y, =X)
+    const names = [...NAME('X', 0, INT(100)), ...NAME('X', 1, INT(5)), ...NAME('Y', 0, USE(1))], sheet = [...BOF(0x10), ...FORMULA(0, 100, USE(3)), ...EOF];
+    expect(readXls(xls(names, [sheet, sheet])).book.sheets.map((s) => s.value(0, 0))).toEqual([100, 100]);
   });
 
   it('an .ods formula that can\'t be calculated here saves with the value the file had', async () => {

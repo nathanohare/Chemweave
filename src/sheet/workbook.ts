@@ -385,12 +385,12 @@ export function makeStructure(contents: Contents, source?: Structure['source']):
   return { id: nextStructureId++, contents, ...(source ? { source } : {}) };
 }
 
-/** A cell with nothing in it and no formatting. */
 /** Formula cells put in place of one with the same formula (when it was formatted, say), each with the first of them. */
 const formulaCells = new WeakMap<Cell, Cell>();
 /** The cell a formula was first in, whose formatting may have changed since: what is kept beside a formula from its file is kept by that cell. */
 export const firstCell = (c: Cell): Cell => formulaCells.get(c) ?? c;
 
+/** A cell with nothing in it and no formatting. */
 const isBlankCell = (c: Cell | undefined): boolean => !c || (!c.input && !c.structure && !c.link && !c.compound && !c.rich && !hasStyle(c.style));
 const hasStyle = (s: CellStyle | undefined): boolean => !!s && Object.values(s).some((v) => v !== undefined);
 

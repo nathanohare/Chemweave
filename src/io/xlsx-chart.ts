@@ -983,13 +983,15 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
 
 // ---------------------------------------------------------------- Excel's own chart parts, kept
 
-/** Whether a chart's cache holds these values, but at the errors among them (undefined), whatever it has there. */
+/** Whether a chart's cache holds these values, and none at the errors among them (undefined). */
 function holdsAround(cache: Element, now: (number | string | null | undefined)[], numbers: boolean): boolean {
-  if (Number(kid(cache, 'ptCount')?.getAttribute('val') ?? -1) !== now.length) return false;
+  // (fewer points than cells: rows hidden when Excel wrote it, which can't be told apart; more: a whole column, read as far as the cells in use)
+  if (Number(kid(cache, 'ptCount')?.getAttribute('val') ?? 0) < now.length) return true;
   const had = new Map(kids(cache, 'pt').map((pt): [number, string] => [Number(pt.getAttribute('idx')), kid(pt, 'v')?.textContent ?? '']));
   return now.every((x, i) => {
-    if (x === undefined) return true;
     const was = had.get(i) ?? '';
+    // (an error in the cache is written as its code, or left out)
+    if (x === undefined) return was === '' || was.startsWith('#');
     if (x === null || x === '' || (numbers && typeof x !== 'number')) return was === '';
     return numbers ? was !== '' && Math.abs(Number(was) - Number(x)) <= 1e-12 * Math.max(Math.abs(Number(was)), Math.abs(Number(x))) : was === String(x);
   });

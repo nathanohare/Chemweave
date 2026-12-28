@@ -17,11 +17,11 @@ import { isRelativeName, type DefinedName } from '../sheet/names';
 /** What Excel works out anew each time a workbook is opened. */
 const VOLATILE = /\b(?:TODAY|NOW|RAND|RANDBETWEEN|RANDARRAY)\s*\(/i;
 
-/** Said of formulas that keep the file's value because they read a date as a plain number in a workbook counting its days from 1904. */
+/** Said of formulas that keep the file's value because they read a date as a number in a workbook counting its days from 1904. */
 export function datesNote(cells: { sheet: Sheet; key: number }[]): string[] {
   if (!cells.length) return [];
   const some = cells.slice(0, 5).map(({ sheet, key }) => `${quoteSheet(sheet.name)}!${cellName(rowOf(key), colOf(key))}`), more = cells.length - some.length, many = cells.length > 1;
-  return [`This workbook counts its days from 1904, and Chemweave counts them from 1900, so ${many ? `${cells.length.toLocaleString('en-US')} formulas that use dates as plain numbers give other values here` : 'a formula that uses a date as a plain number gives another value here'} than in Excel: ` +
+  return [`This workbook counts its days from 1904, and Chemweave counts them from 1900, so ${many ? `${cells.length.toLocaleString('en-US')} formulas that read dates give other values here` : 'a formula that reads a date gives another value here'} than in Excel: ` +
     `${some.join(', ')}${more ? `, and ${more.toLocaleString('en-US')} more` : ''}. ${many ? "Their values from Excel are" : 'Its value from Excel is'} kept in the file while nothing ${many ? 'they read' : 'it reads'} changes.`];
 }
 
@@ -555,8 +555,8 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
   }
   blocksRead.set(book, withBlocks);
   if (unreadable) bookSigs.set(book, inputsSig(book));
-  keepOver(values, reader, names);
-  const byDate = dates?.size ? keepOver(values, reader, names, dates) : [];
+  keepOver(book, values, reader, names);
+  const byDate = dates ? keepOver(book, values, reader, names, dates) : [];
   for (const s of book.sheets) for (const [k, v] of s.values) {
     const cell = isError(v) ? s.cells.get(k) : undefined;
     if (cell) errorsRead.set(cell, true);
@@ -580,21 +580,33 @@ function otherValue(now: Value | undefined, was: Value): boolean {
  * (=IFERROR(A1,0), =ISERROR(A1), =COUNT(A1:A9) over a formula this program can't work out): the file's values are kept for them too, and for
  * those that read them.
  */
-function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, names: NameReader, dates?: Map<Sheet, Set<number>>): { sheet: Sheet; key: number }[] {
+function keepOver(book: Workbook, values: Map<Sheet, Map<number, FileValue>>, reader: Reader, names: NameReader, dates?: Map<Sheet, Set<number>>): { sheet: Sheet; key: number }[] {
   const found: { sheet: Sheet; key: number }[] = [];
-  // the cells with a kept value so far, by sheet and column
-  const at = new Map<Sheet, Map<number, Set<number>>>();
-  const add = (s: Sheet, k: number) => {
+  // the cells with a kept value so far, by sheet and column (and those that give another value each day)
+  type Cells = Map<Sheet, Map<number, Set<number>>>;
+  const at: Cells = new Map(), daily: Cells = new Map();
+  const add = (s: Sheet, k: number, at: Cells) => {
     let cols = at.get(s);
     if (!cols) at.set(s, (cols = new Map()));
     const rows = cols.get(colOf(k));
     if (rows) rows.add(rowOf(k)); else cols.set(colOf(k), new Set([rowOf(k)]));
   };
-  for (const [s, list] of values) for (const k of list.keys()) { const c = s.cells.get(k); if (c && kept.has(c)) { add(s, k); for (const x of keptBlockCells(s, k)) add(s, x); } }
-  if (dates) for (const [s, keys] of dates) for (const k of keys) add(s, k);
+  for (const [s, list] of values) for (const k of list.keys()) { const c = s.cells.get(k); if (c && kept.has(c)) { add(s, k, at); for (const x of keptBlockCells(s, k)) add(s, x, at); } }
+  /** Is this value of a cell a date, whose number here is not the file's? */
+  const isDate = (s: Sheet, k: number, value: Value) => typeof value === 'number' && holdsDate(s.styleAt(rowOf(k), colOf(k))?.numFmt, value);
+  const dailyNames = dates ? book.names.filter((n) => VOLATILE.test(n.formula)).map((n) => nameParts(n.name).name.toLowerCase()) : [];
+  const isDaily = (input: string) => VOLATILE.test(input) || (dailyNames.length > 0 && dailyNames.some((n) => input.toLowerCase().includes(n)));
+  if (dates) {
+    for (const [s, keys] of dates) for (const k of keys) add(s, k, at);
+    for (const [s, list] of values) for (const [k, fv] of list) {
+      const input = s.cells.get(k)?.input;
+      if (!input?.startsWith('=')) continue;
+      if (isDaily(input)) add(s, k, daily); else if (isDate(s, k, valueOf(fv))) add(s, k, at);
+    }
+  }
   if (!at.size) return found;
   let steps = MAX_OVER_STEPS;
-  const holds = (s: Sheet, r1: number, c1: number, r2: number, c2: number): boolean => {
+  const holds = (at: Cells, s: Sheet, r1: number, c1: number, r2: number, c2: number): boolean => {
     const cols = at.get(s);
     steps--;
     if (!cols) return false;
@@ -606,10 +618,10 @@ function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, na
     }
     return false;
   };
-  const readsKept = (s: Sheet, r: Reads, seen: Set<Reads>): boolean => {
+  const readsOf = (at: Cells, s: Sheet, r: Reads, seen: Set<Reads>): boolean => {
     let found = false;
-    reader.sig(s, r.refs, (on, r1, c1, r2, c2) => { if (!found && steps > 0) found = holds(on, r1, c1, r2, c2); });
-    for (const n of r.names.keys()) if (!found && !seen.has(n)) { seen.add(n); found = readsKept(s, n, seen); } // bounded: a name's reads are held four deep (NameReader), each looked at once
+    reader.sig(s, r.refs, (on, r1, c1, r2, c2) => { if (!found && steps > 0) found = holds(at, on, r1, c1, r2, c2); });
+    for (const n of r.names.keys()) if (!found && !seen.has(n)) { seen.add(n); found = readsOf(at, s, n, seen); } // bounded: a name's reads are held four deep (NameReader), each looked at once
     return found;
   };
   let left: { s: Sheet; k: number; cell: Cell; value: Value; reads: Reads }[] = [];
@@ -617,21 +629,27 @@ function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, na
     const cell = s.cells.get(k), value = valueOf(fv);
     if (!cell?.input?.startsWith('=') || kept.has(cell) || cell.array || s.spills.has(k) || !otherValue(s.values.get(k), value)) continue;
     // (a date's number is another one here, and a formula of today's date gives another on another day)
-    if (dates && (VOLATILE.test(cell.input) || (typeof value === 'number' && holdsDate(s.styleAt(rowOf(k), colOf(k))?.numFmt, value)))) continue;
+    if (dates && (isDaily(cell.input) || isDate(s, k, value))) continue;
     const reads = names.read(s, cell.input);
     if (reads) left.push({ s, k, cell, value, reads });
+  }
+  // (nor one that reads such a formula, itself or through others)
+  if (daily.size) for (let round = 0; round < MAX_OVER_ROUNDS && steps > 0; round++) {
+    const rest = left.filter((x) => { if (!readsOf(daily, x.s, x.reads, new Set())) return true; add(x.s, x.k, daily); return false; });
+    if (rest.length === left.length) break;
+    left = rest.reverse();
   }
   // (one found counts for those after it at once, so a chain down or across a sheet takes one round; every other round goes backward)
   for (let round = 0; round < MAX_OVER_ROUNDS && left.length && steps > 0; round++) {
     const rest: typeof left = [];
     for (const x of left) {
       if (steps <= 0) return found;
-      if (!readsKept(x.s, x.reads, new Set())) { rest.push(x); continue; }
+      if (!readsOf(at, x.s, x.reads, new Set())) { rest.push(x); continue; }
       const sum = reader.all(x.s, x.reads);
       if (sum === null) continue;
       kept.set(x.cell, { value: x.value, sig: (sum + x.reads.used) >>> 0, over: true });
       found.push({ sheet: x.s, key: x.k });
-      add(x.s, x.k);
+      add(x.s, x.k, at);
     }
     if (rest.length === left.length) break;
     left = rest.reverse();

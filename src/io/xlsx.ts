@@ -4178,7 +4178,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     return isGuid(id) ? [{ name: p.getAttribute('displayName') ?? '', id, ...(userId ? { userId } : {}), ...(providerId ? { providerId } : {}) }] : [];
   }) : [];
   if (people.length) book.excel = { ...book.excel, persons: people };
-  warnings.push(...datesNote(keepFileValues(book, formulaValues, dates1904)));
+  pushAll(warnings, datesNote(keepFileValues(book, formulaValues, date1904 ? dates1904 : undefined)));
   if (!unvalued && !date1904 && !isOn(kid(root, 'calcPr')?.getAttribute('fullCalcOnLoad')) && book.sheets.every((s) => !s.dataTables.length) && asSaved(book, formulaValues)) {
     book.excel = { ...book.excel, calculated: true };
   }

@@ -11,6 +11,7 @@ import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
 import { BUILTIN_FORMATS, MONEY_FORMATS, pxFromWidth, textInput } from './xlsx';
+import { pushAll } from './min-max';
 import { datesNote, keepFileValues, type FileValue } from './xlsx-cached';
 import { BlankBlocks } from './xlsx-blocks';
 import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
@@ -308,7 +309,6 @@ interface FormulaWorld {
  * Chemweave read as the workbook's.
  */
 function workbookName(world: FormulaWorld, name: string): string {
-  if (world.here === undefined) return name;
   const low = name.toLowerCase();
   // (looked up once for each name: a workbook can have 65,536 of them, and as many formulas using them)
   let own = world.ownNames;
@@ -322,9 +322,10 @@ function workbookName(world: FormulaWorld, name: string): string {
     });
   }
   const on = own.get(low);
-  if (!on?.has(world.here)) return name;
+  // (in a name's own formula too, which any sheet can use)
+  if (!on || (world.here !== undefined && !on.has(world.here))) return name;
   const free = world.sheetNames.findIndex((_, i) => !on.has(i));
-  if (free < 0) throw new Unreadable('name');
+  if (free < 0) { if (world.here === undefined) return name; throw new Unreadable('name'); }
   return `${quoteSheets(world.sheetNames[free], world.sheetNames[free])}!${name}`;
 }
 
@@ -1005,7 +1006,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     const kept = renamed.filter((x) => x.all.some((i) => definedAt.has(i)));
     if (kept.length) warnings.push(`Some names in this file are the names of cells in a sheet of today's size, so they have an underscore before them: ${kept.slice(0, 5).map((x) => x.says).join(', ')}${kept.length > 5 ? `, and ${kept.length - 5} more` : ''}.`);
   });
-  warnings.push(...datesNote(keepFileValues(book, fileVals, dates1904)));
+  pushAll(warnings, datesNote(keepFileValues(book, fileVals, date1904 ? dates1904 : undefined)));
   const unread = unreadFormulas - longCells;
   if (!biff8) warnings.push('This is an Excel 5 or 95 workbook: its formulas open as their last calculated values.');
   else if (unread) warnings.push(`${unread} formula${unread > 1 ? 's' : ''} could not be read and ${unread > 1 ? 'show' : 'shows'} the value Excel last calculated.`);

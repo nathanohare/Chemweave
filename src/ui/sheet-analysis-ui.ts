@@ -785,6 +785,7 @@ export class SheetAnalysis {
         if (rangesOverlap(c.range, ref)) inBlock ||= cellName(c.range.r1, c.range.c1);
         else if (s.formulas.has(keyOf(c.range.r1, c.range.c1))) return 'The input cell must hold a value, not a formula.';
         if (s.spillOwner.has(keyOf(c.range.r1, c.range.c1))) return 'The input cell must hold a value of its own: it can\'t be part of a spilled array.';
+        if (s.cell(c.range.r1, c.range.c1)?.structure) return 'The input cell must hold a value, not a structure.';
         return `=${absText(c.range, null)}`;
       };
       const ri = read(row, 'row input cell'), ci = read(col, 'column input cell');

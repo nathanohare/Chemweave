@@ -6,6 +6,7 @@
 
 import { cssEscape, tickMenuItems } from './escape';
 import { buttonFor, under } from './command-button';
+import { copyTurnNow } from '../io/clipboard';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
@@ -1976,6 +1977,7 @@ export class SheetMode {
     if (!structures && !by.some((R) => busyIn(s, R))) return true;
     const what = structures ? 'the structures\' weights' : 'the values';
     return (async () => {
+      if (!structures) this.host.flash('Calculating the values before the rows are sorted…', 30000);
       const got = await this.settledValues(s, () => by.some((R) => busyIn(s, R)));
       // (a change made meanwhile, such as a row put in above, can have moved the rows found before the wait)
       if (got === 'changed') { this.host.flash(`The workbook changed while ${what} were being calculated, so the rows were not sorted. Sort them again.`, 8000); return false; }
@@ -1998,7 +2000,7 @@ export class SheetMode {
       wb.recalc();
       if (!this.chem.busy) break;
     }
-    return busy() ? 'busy' : 'in';
+    return this.chem.busy && busy() ? 'busy' : 'in';
   }
 
   private columnHasStructures(s: Sheet, col: number, R: Range): boolean {
@@ -2884,6 +2886,8 @@ export class SheetMode {
 
   /** How many copies were asked for (one that waits for results gives way to a later one). */
   private copyAsked = 0;
+  /** A copy waiting for results, over once its cells are on the clipboard (or it gave up). */
+  private copying: Promise<void> | null = null;
 
   /** Copy (or cut) the selected cells. A single structure goes as a drawing, for ChemDraw and Word. */
   async copy(cut = false): Promise<void> {
@@ -2891,6 +2895,7 @@ export class SheetMode {
     const s = v.sheet;
     const wb = this.book;
     if (!s || !wb || !this.finishTyping()) return;
+    const asked = ++this.copyAsked;
     // every block selected: they copy together when they share their rows (side by side) or their columns (one above the other), as in Excel
     const areas = v.areas().map((a) => growToMerges(s, a));
     const side = areas.every((a) => a.r1 === areas[0].r1 && a.r2 === areas[0].r2);
@@ -2945,15 +2950,29 @@ export class SheetMode {
     if (!rowList.length || !colList.length) { this.host.flash('Every row or column selected is hidden, so there is nothing to copy.'); return; }
     // (results still being worked out are waited for: other programs would get an empty cell for a structure, or #BUSY!)
     const pending = () => rowList.some((r) => colList.some((c) => isBusy(s.values.get(keyOf(r, c)))));
-    const asked = ++this.copyAsked;
     if (pending()) {
       this.host.flash('Calculating the selected cells before they are copied…', 30000);
-      const got = await this.settledValues(s, pending);
-      // (another copy asked for meanwhile is the one wanted)
-      if (asked !== this.copyAsked) return;
-      if (got === 'changed') { this.host.flash('The workbook changed while the selected cells were being calculated, so they were not copied. Copy them again.', 8000); return; }
-      if (got === 'busy' && !this.chem.failure()) { this.host.flash('The selected cells are still being calculated, so they were not copied. Copy them again in a moment.', 8000); return; }
+      const turn = copyTurnNow();
+      const wait = this.settledValues(s, pending);
+      // (a paste asked for meanwhile is of these cells: it waits until they are on the clipboard)
+      let done = (): void => {};
+      const copying = this.copying = new Promise<void>((ok) => { done = ok; });
+      try {
+        const got = await wait;
+        // (another copy asked for meanwhile, here or elsewhere in Chemweave, is the one wanted)
+        if (asked !== this.copyAsked || turn !== copyTurnNow()) return;
+        if (got === 'changed') { this.host.flash('The workbook changed while the selected cells were being calculated, so they were not copied. Copy them again.', 8000); return; }
+        if (got === 'busy') { this.host.flash('The selected cells are still being calculated, so they were not copied. Copy them again in a moment.', 8000); return; }
+        await this.copyBlock(cut, s, R, sel, rowList, colList);
+      } finally { done(); if (this.copying === copying) this.copying = null; }
+      return;
     }
+    await this.copyBlock(cut, s, R, sel, rowList, colList);
+  }
+
+  /** The cells of these rows and columns of a block go on the clipboard (their values are all in). */
+  private async copyBlock(cut: boolean, s: Sheet, R: Range, sel: Range, rowList: number[], colList: number[]): Promise<void> {
+    const v = this.view;
     for (const r of rowList) for (const c of colList) {
       const failure = s.chemistryFailureAt(keyOf(r, c));
       if (!failure) continue;
@@ -3243,6 +3262,8 @@ export class SheetMode {
   private async readBlock(e: ClipboardEvent | null, wb: Workbook): Promise<{ got: ClipboardCells; block: CellBlock | null; fromClip: boolean } | null> {
     // (changed while another tab showed: Undo in the other workbook, a change put in by a look-up)
     this.endStaleCut();
+    // (what the paste's own event holds is from before that copy)
+    if (this.copying) { await this.copying; e = null; }
     let got: ClipboardCells;
     try {
       // (a cut pending: the clipboard's mark says whether it is still that copy, in browsers that can't keep our own cells)
@@ -4228,7 +4249,6 @@ function defFormula(s: Sheet, r: number, c: number): string {
   return shiftFormula(d.formula, r - d.firstRow, 0);
 }
 
-/** What to keep as a cell's typing for a text value, so it is read back as the same text (a leading ' where it would be a number, a formula or a yes/no value). */
 /** The place of the first number of a list in order that is `from` or more (the list's length when none is). */
 function firstFrom(list: number[], from: number): number {
   let lo = 0, hi = list.length;
@@ -4248,6 +4268,7 @@ function busyIn(s: Sheet, R: Range): boolean {
   return false;
 }
 
+/** What to keep as a cell's typing for a text value, so it is read back as the same text (a leading ' where it would be a number, a formula or a yes/no value). */
 function textInput(t: string): string {
   if (!t) return t;
   const v = valueInput(t);

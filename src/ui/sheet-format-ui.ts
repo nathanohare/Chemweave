@@ -96,6 +96,12 @@ function pointValue(type: string, typed: string): number {
 
 export const rangesText = (rs: Range[]): string => rs.map(rangeName).join(', ');
 
+/** What to type for a table's header: text, one like "5 g" too, which a column in mg would take for 5000. */
+function headerInput(name: string): string {
+  const t = textInput(name);
+  return /^\s*[+\-−]?\.?\d/.test(t) ? `'${t}` : t;
+}
+
 export class SheetFormatting {
   constructor(private host: FormatHost) {}
 
@@ -701,7 +707,7 @@ export class SheetFormatting {
         // every header filled in and different, as Excel needs
         const heads: string[] = [];
         for (let col = tr.c1; col <= tr.c2; col++) heads.push(sh.shownText(tr.r1, col));
-        tableColumnNames(heads).forEach((n, i) => { if (n !== heads[i]) sh.setInput(tr.r1, tr.c1 + i, textInput(n)); });
+        tableColumnNames(heads).forEach((n, i) => { if (n !== heads[i]) sh.setInput(tr.r1, tr.c1 + i, headerInput(n)); });
       }
       // (Excel allows no merged cells in a table)
       sh.unmerge(tr);
@@ -743,8 +749,7 @@ export class SheetFormatting {
       if (!free) sh.insertRows(row, 1);
       const range = { ...R, r1: row, r2: free ? R.r2 : R.r2 + 1 };
       const names = tableColumnNames(Array.from({ length: R.c2 - R.c1 + 1 }, (_, i) => was.columns?.[i]?.name ?? ''));
-      // (as text, one like "5 g" too, which a column in mg would take for 5000)
-      names.forEach((n, i) => { const t = textInput(n); sh.setInput(row, R.c1 + i, /^\s*[+\-−]?\.?\d/.test(t) ? `'${t}` : t); });
+      names.forEach((n, i) => sh.setInput(row, R.c1 + i, headerInput(n)));
       sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, header: true, range } : x)));
       // (the rows moved down, or a formula reading the new header, first: the conditions are tried on the values as they are now)
       if (own && sh.filter) this.host.view.wb?.recalc();
