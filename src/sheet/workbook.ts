@@ -24,6 +24,7 @@ import { Arg, isBlock, isMulti, MAX_ARRAY, MAX_BLOCK, MAX_RANGE, TooManyCells, r
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
 import { type DefinedName, isRelativeName, qualifyNames, resolveName } from './names';
+import { rowLimit } from './filter-value';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry, percentToEdit } from './values';
 import { unitEntry, formatUnit, numberWithUnit } from './units';
@@ -34,7 +35,7 @@ const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, raisedOnly, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
 import { textCellKey } from './cell-match';
-import { dateToEdit, formatValue, showsPlainZero } from './numfmt';
+import { dateKind, dateToEdit, formatValue, showsPlainZero } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, within, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, looksUpEmpties, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableColumnNames, tableCellLook, type TableCellLook } from './table-styles';
@@ -136,6 +137,8 @@ export interface ExcelStyles {
   normalName?: string;
   /** Number formats of the file's own whose code is also a built-in format's (kept as its own, not the built-in). */
   numFmts?: string[];
+  /** Built-in currency formats the file uses by their numbers alone (each in the currency of whoever opens it), as the codes they are read as. */
+  moneyFmts?: Record<string, number>;
   /** Named cell styles (Home > Cell Styles: built-in ones and the file's own), in the file's order. */
   named?: NamedCellStyle[];
 }
@@ -229,8 +232,8 @@ export type CompareOp = '<' | '<=' | '>' | '>=' | '=' | '<>';
 export type Condition =
   /** Only rows whose cell shows one of these texts ('' for empty cells). */
   | { kind: 'values'; allowed: string[] }
-  /** Rows whose value passes a test (MW < 500), or two tests joined with and/or. */
-  | { kind: 'compare'; op: CompareOp; value: number | string; join?: 'and' | 'or'; op2?: CompareOp; value2?: number | string }
+  /** Rows whose value passes a test (MW < 500), or two tests joined with and/or. `typed`: the first value as typed with its unit (30 min), for a column whose cells are in several. */
+  | { kind: 'compare'; op: CompareOp; value: number | string; typed?: string; join?: 'and' | 'or'; op2?: CompareOp; value2?: number | string }
   /** Rows whose cell text contains this (ignoring capitals). */
   | { kind: 'contains'; text: string }
   /** Rows whose structure contains this drawn part. */
@@ -268,6 +271,9 @@ export interface Filter {
   /** A condition for some columns (by column number). */
   conditions: Record<number, Condition>;
 }
+
+/** A block Advanced Filter copied to, with a number for what it put in each row (none in files saved before): a row changed since is someone's own. */
+export type CopiedBlock = Range & { rows?: number[] };
 
 export interface SortKey {
   /** The column sorted by (the row, when sorting left to right). */
@@ -599,9 +605,9 @@ export class Sheet {
   /**
    * The blocks Advanced Filter copied rows to on this sheet (header and rows), one for each place
    * copied to: a later copy to the same place clears exactly that block first, so a shorter result
-   * leaves nothing of a longer one and cells beside or under it stay. Kept with Undo, not in files.
+   * leaves nothing of a longer one and cells beside or under it stay. Kept with Undo and in .xlsx files.
    */
-  extracts: Range[] = [];
+  extracts: CopiedBlock[] = [];
   /** The hidden rows in order, kept while hiddenRows doesn't change (for a table's stripes). */
   private hiddenSorted: { changes: number; rows: number[] } | null = null;
   filter: Filter | null = null;
@@ -1972,11 +1978,12 @@ export class Sheet {
       if (first !== undefined && first !== corner) {
         // moved as Cut and Paste does (formulas that read it follow), in the top-left cell's own
         // format (its column's or row's when it is empty) and with its link when the value has none, with
-        // the value's number format when that one has none (a date stays a date); the cell it came from
-        // keeps its own format
+        // the value's number format when that one has none (a date stays a date) or shows numbers as something else
+        // (500 of a cell in µL is not 500 mL); the cell it came from keeps its own format
         const was = this.cells.get(corner), home = was ? was.style : this.emptyStyle(r.r1, r.c1), link = was?.link;
         const own = this.cells.get(first)!.style;
-        const style = own?.numFmt && !home?.numFmt ? { ...home, numFmt: own.numFmt } : home;
+        const number = typeof (this.values.get(first) ?? readTyped(this.cells.get(first)!.input ?? '').value) === 'number', other = number && formatMeaning(own?.numFmt) !== formatMeaning(home?.numFmt);
+        const style = other || (own?.numFmt && !home?.numFmt) ? { ...home, numFmt: own?.numFmt } : home;
         const note = this.noteAt(r.r1, r.c1);
         this.moveCells({ r1: rowOf(first), c1: colOf(first), r2: rowOf(first), c2: colOf(first) }, this, { row: r.r1, col: r.c1 }, false);
           // (the corner's own note stays, unless the value brings one)
@@ -2118,7 +2125,7 @@ export class Sheet {
   }
 
   /** Change the list of blocks Advanced Filter copied to (extracts). */
-  setExtracts(list: Range[]): void {
+  setExtracts(list: CopiedBlock[]): void {
     this.assign('extracts', list);
   }
 
@@ -3490,8 +3497,9 @@ export class Sheet {
     if (!rows) return;
     const conds = Object.entries(this.filter!.conditions).map(([c, cond]) => [Number(c), cond] as const);
     if (!conds.length) return;
+    const limits = conds.map(() => new Map<string, number | string>());
     for (let row = rows.r1; row <= rows.r2; row++) {
-      const pass = conds.every(([col, cond]) => this.passes(row, col, cond) !== false);
+      const pass = conds.every(([col, cond], i) => this.passes(row, col, cond, limits[i]) !== false);
       this.setRowHidden(row, !pass, 'filter');
     }
     openShownGroups(this, 'row');
@@ -3506,7 +3514,7 @@ export class Sheet {
   }
 
   /** Does a cell pass a condition? Null when it can't be told yet (a substructure still being matched). */
-  passes(row: number, col: number, cond: Condition): boolean | null {
+  passes(row: number, col: number, cond: Condition, limits?: Map<string, number | string>): boolean | null {
     const v = this.value(row, col);
     switch (cond.kind) {
       case 'values': return allowedSet(cond).has(this.shownText(row, col));
@@ -3541,7 +3549,9 @@ export class Sheet {
             default: return c !== 0;
           }
         };
-        const a = one(cond.op, cond.value, first);
+        // (a value typed with a unit is compared in the unit each cell is in: 20 min is less than 1 h)
+        const limit = typeof cond.typed === 'string' && typeof v === 'number' ? rowLimit(this, row, col, cond.typed, limits) ?? cond.value : cond.value;
+        const a = typeof v === 'number' && limit === cond.typed ? cond.op === '<>' : one(cond.op, limit, first);
         if (!cond.join || cond.op2 === undefined || cond.value2 === undefined) return a;
         const b = one(cond.op2, cond.value2, second);
         return cond.join === 'and' ? a && b : a || b;
@@ -3655,6 +3665,13 @@ export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefin
 
 /** The functions whose sum range is as large as the range they test. */
 const SUMS_IF = /\b(?:SUMIF|AVERAGEIF)\s*\(/i;
+
+/** What a number format says its numbers are: dates, percentages, a unit or a currency ('' for plain numbers). */
+function formatMeaning(code: string | undefined): string {
+  if (!code || /^general$/i.test(code) || code === '@') return '';
+  if (dateKind(code)) return 'date';
+  return formatUnit(code) ?? (code.includes('%') ? '%' : /\[\$([^\]-]*)|[$€£¥]/.exec(code.replace(/_./g, ''))?.slice(0, 2).join(' ') ?? '');
+}
 
 /** The functions that leave out hidden rows. */
 const SUBTOTALS = /\b(SUBTOTAL|AGGREGATE)\s*\(/i;

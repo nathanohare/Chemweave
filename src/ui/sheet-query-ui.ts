@@ -886,7 +886,7 @@ export class SheetQueries {
         const R = resultRange(at, t, own ? addedColumns(sheet, own, t, loaded).length : 0, !!own?.totals);
         const p = loadProblem(sheet, R, own);
         if (p) return p;
-        const cover = wouldCover(sheet, R, own) || wouldReplaceProperty(sheet, at, t, own, loaded);
+        const cover = wouldCover(sheet, R, own, t, loaded) || wouldReplaceProperty(sheet, at, t, own, loaded);
         const trim = wouldTrimAdded(sheet, own, t, loaded);
         const asks = JSON.stringify([cover, trim, R, own?.range, contentsIn(sheet, R, own?.range), trim && own ? contentsIn(sheet, own.range) : '']);
         if ((!cover && !trim) || asks === agreed) break;
@@ -989,7 +989,7 @@ export class SheetQueries {
     const R = resultRange(at, t, addedColumns(place.sheet, place.table, t, cur).length, !!place.table.totals);
     const p = loadProblem(place.sheet, R, place.table);
     if (p) return { problem: `${q.name}: ${p}` };
-    const cover = wouldCover(place.sheet, R, place.table) || wouldReplaceProperty(place.sheet, at, t, place.table, cur);
+    const cover = wouldCover(place.sheet, R, place.table, t, cur) || wouldReplaceProperty(place.sheet, at, t, place.table, cur);
     const trim = wouldTrimAdded(place.sheet, place.table, t, cur);
     return {
       // (`asks`: what a question about it is about, so one whose answer comes after the table changed is asked again)

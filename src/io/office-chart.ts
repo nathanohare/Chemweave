@@ -5,14 +5,15 @@
 
 import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } from './ooxml';
 import { themeSlotHex } from './dml-color';
-import { cappedLabels, chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle, shownColors, themeLook } from './xlsx-chart';
+import { cappedLabels, chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
+import { rethemed, themeLook } from './chart-theme';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, amountsRef, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, cacheCells, MAX_BOX_PADDING, PX_PER_PT, sameBoxData, sizedBox, noteShared, sharedLook, type ChartCache, type SharedChart, type SharedLook } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
 import { MAX_ROWS } from '../sheet/refs';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
 
-export { themeLook } from './xlsx-chart';
+export { rethemed, themeLook } from './chart-theme';
 
 export { CT_CHART, REL_CHART, CX_NS };
 export const C_NS = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
@@ -558,20 +559,6 @@ function chartColorMap(doc: Document): Record<string, string> | undefined {
   const map: Record<string, string> = {};
   for (const a of Array.from(o.attributes)) if (!a.name.includes(':') && a.name !== 'xmlns') map[a.name] = a.value;
   return Object.keys(map).length ? map : undefined;
-}
-
-/**
- * A chart kept as saved here, read back into a file whose theme may have changed (or copied into
- * another): its theme colours worked out again from `theme`, if it had any (a chart made here,
- * in its own palette, is left as it is).
- */
-export function rethemed(chart: Chart, theme: Record<string, string> | null | undefined, clrMap?: Record<string, string>): void {
-  // (one in a palette picked here has only its trendlines' colors from the theme: its series stay in that palette)
-  const all = !!chart.themePalette || chart.series.some((s) => s.themeColor);
-  if (!all && !chart.series.some((s) => s.fit?.themeColor)) return;
-  delete chart.themePalette;
-  for (const s of chart.series) { delete s.themeColor; delete s.fit?.themeColor; }
-  if (theme) (all ? themeLook : shownColors)(chart, theme, clrMap);
 }
 
 /** A Word or PowerPoint file's theme colours (accent1…, dk1…, hex without #), from the theme part `from` relates to; null without one. */

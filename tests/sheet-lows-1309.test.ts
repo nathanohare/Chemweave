@@ -480,11 +480,11 @@ describe('Advanced Filter, copied elsewhere', () => {
     const f = { list: R(0, 0, 5, 1), criteria: R(0, 3, 1, 3), copyTo: { row: 3, col: 4 } }; // E4:F5
     wb.edit('Clear', () => { s.setCell(4, 5, undefined); });
     expect(extractCovers(s, f, 1)).toBe(true);
-    expect(extractsReplaced(s, f, 1)).toEqual([R(4, 5, 9, 6)]);
+    expect(extractsReplaced(s, f, 1)).toMatchObject([R(4, 5, 9, 6)]);
     copy(wb, 3, 4);
     expect(column(s, 6, 3, 9)).toEqual([null, null, null, null, null, null, null]);
     expect(column(s, 5, 3, 9)).toEqual(['M', 50, null, null, null, null, null]);
-    expect(s.extracts).toEqual([R(3, 4, 4, 5)]);
+    expect(s.extracts).toMatchObject([R(3, 4, 4, 5)]);
   });
 
   /** The dialog, filled in and applied. */

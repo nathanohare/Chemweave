@@ -642,17 +642,20 @@ interface StackBase { pts: [number, number][]; log: boolean }
 /**
  * What each series with a fitted line sits on in a stacked line chart (null for the others): the values of the series
  * before it (what its own values are added to when it is drawn), as far as the longest series goes, joined as the line of
- * the series before it is, straight or smoothed (up to where that line ends), and on the axis it is drawn on.
+ * the series before it is, straight or smoothed (up to where that line ends), and on the axis it is drawn on. `reach`: how
+ * far along the categories a series' fitted line goes; what is past it is not listed (one long series can have many short ones fitted beside it).
  */
-function stackBases(data: SeriesData[], wanted: (i: number) => boolean, smooth: (i: number) => boolean, logAxis: boolean): (StackBase | null)[] {
+function stackBases(data: SeriesData[], wanted: (i: number) => boolean, reach: (i: number) => number, smooth: (i: number) => boolean, logAxis: boolean): (StackBase | null)[] {
   if (!data.some((_, i) => wanted(i))) return data.map(() => null);
   const run = new Array<number>(most([0, ...data.map((d) => d.ys.length)])).fill(0);
   return data.map((d, i) => {
     let base: StackBase | null = null;
     if (wanted(i)) {
       const log = logAxis && run.every((v) => v > 0);
-      const pts = run.map((v, j): [number, number] => [j + 1, log ? Math.log10(v) : v]);
-      const end = i > 0 && smooth(i - 1) ? data[i - 1].ys.length : 0;
+      // (and three more points, which a smoothed line bends by)
+      const far = Math.max(0, Math.min(run.length, Math.ceil(reach(i)) + 3));
+      const pts = run.slice(0, far).map((v, j): [number, number] => [j + 1, log ? Math.log10(v) : v]);
+      const end = i > 0 && smooth(i - 1) ? Math.min(far, data[i - 1].ys.length) : 0;
       base = { pts: end ? smoothPoints(pts.slice(0, end)).concat(pts.slice(end)) : pts, log };
     }
     d.ys.forEach((v, j) => { if (Number.isFinite(v)) run[j] += v; });
@@ -727,7 +730,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const data = stackedLines(chart) ? stackLines(shares) : shares;
   // (a stacked line chart's fitted lines are worked out from each series' own values, or its shares for 100%, as the chart
   // pane does; they are drawn on top of what the series before it add up to)
-  const bases = stackedLines(chart) ? stackBases(shares, (i) => !!chart.series[i]?.fit, (i) => !!chart.series[i]?.smooth && chart.series[i].line !== false, !!chart.y?.log) : null;
+  const bases = stackedLines(chart) ? stackBases(shares, (i) => !!chart.series[i]?.fit, (i) => shares[i].ys.length + (chart.series[i].fit?.forward ?? 0), (i) => !!chart.series[i]?.smooth && chart.series[i].line !== false, !!chart.y?.log) : null;
   const lift = (i: number, x: number, y: number) => (bases ? y + baseAt(bases[i], x) : y);
   // (what a stacked line's fit sits on turns at each category, so the fit is worked out there as well as at its even steps)
   const turns = (i: number, a: number, b: number): number[] => (bases?.[i] ? bases[i].pts.map((p) => p[0]).filter((x) => x > a && x < b) : []);

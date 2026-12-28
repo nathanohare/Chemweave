@@ -5,12 +5,12 @@
 // open with their values only. Files are only read: saving writes .xlsx.
 
 import { cfbStreams } from './cfb';
-import { Workbook, mergesApart, MERGES_OVER, CellStyle, type Sheet } from '../sheet/workbook';
+import { Workbook, mergesApart, MERGES_OVER, CellStyle, type ExcelStyles, type Sheet } from '../sheet/workbook';
 import { colName, fixSheetNames, quoteSheets, keyOf, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
-import { BUILTIN_FORMATS, MONEY_FORMATS, pxFromWidth, textInput } from './xlsx';
+import { BUILTIN_FORMATS, MONEY_FORMATS, keepMoney, pxFromWidth, textInput } from './xlsx';
 import { pushAll } from './min-max';
 import { datesNote, keepFileValues, type FileValue } from './xlsx-cached';
 import { BlankBlocks } from './xlsx-blocks';
@@ -593,6 +593,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   let ansi = WIN1252, linkText = WIN1252;
   const sst: string[] = [];
   const formats = new Map<number, string>(Object.entries({ ...BUILTIN_FORMATS, ...MONEY_FORMATS }).map(([k, v]) => [Number(k), v]));
+  const said = new Set<number>(), excelStyles: ExcelStyles = {};
   const fonts: { bold: boolean; italic: boolean; underline: boolean }[] = [];
   const xfs: (CellStyle | undefined)[] = [];
   const sheets: { name: string; at: number; hidden: boolean }[] = [];
@@ -622,6 +623,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         break;
       }
       case R.FORMAT: case R.FORMAT_OLD:
+        said.add(u16(d, 0));
         formats.set(u16(d, 0), biff8 ? xlString(d, 2, true, WIN1252, rec.breaks) : shortString(d, 2, false, ansi));
         break;
       case R.FONT:
@@ -635,6 +637,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const al = d[6] & 7, wrap = (d[6] & 8) !== 0, va = (d[6] >> 4) & 7;
         const st: CellStyle = {};
         if (fmt !== 'General') st.numFmt = fmt;
+        keepMoney(excelStyles, u16(d, 2), said);
         if (font?.bold) st.bold = true;
         if (font?.italic) st.italic = true;
         if (font?.underline) st.underline = true;
@@ -708,6 +711,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
   book.autoChem = false;
   book.date1904 = date1904;
+  if (excelStyles.moneyFmts) book.excelStyles = excelStyles;
   let unreadFormulas = 0;
   // rows of no record hidden by their sheet's setting that are still kept one by one
   let unlistedLeft = MAX_ROWS;

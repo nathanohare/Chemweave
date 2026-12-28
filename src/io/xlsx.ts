@@ -42,12 +42,13 @@ import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, MAX_LINE_PX, structureHeigh
 import { structurePrint } from '../sheet/structure-doc';
 import type { Contents } from '../model';
 import { sameMolecule } from './same-molecule';
-import type { ExcelStyles, ExcelLook, NamedCellStyle, Cell } from '../sheet/workbook';
+import type { CopiedBlock, ExcelStyles, ExcelLook, NamedCellStyle, Cell } from '../sheet/workbook';
 import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { PartRefused, PartTooDeep, nestedDeeperThan, parseNoDoctype } from './xml';
-import { chartXml, chartAnchorXml, readChartXml, themeLook, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches, type CacheWork } from './xlsx-chart';
+import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches, type CacheWork } from './xlsx-chart';
+import { groundScheme, rethemed, themeLook } from './chart-theme';
 import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, onSecondAxis, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
 import { mapDashboardRefs, Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
@@ -810,7 +811,7 @@ export interface ModelSheet {
   /** Rows a filter left out that is not on the sheet any more (Advanced Filter, in place), as runs: Excel's file says only that they are hidden. */
   leftOut?: [number, number][];
   /** The blocks Advanced Filter copied to, so the next copy to one replaces all of it. */
-  extracts?: Range[];
+  extracts?: CopiedBlock[];
   /** Rows grown to fit (Excel is given them as set heights), with their heights in pixels: they keep fitting here. */
   autoRows?: [number, number][];
   /** Rows Excel had fitted itself (given back to it as set heights), with their heights in pixels: fitted rows again here. */
@@ -882,6 +883,8 @@ class Styles {
   private fonts: string[];
   /** Number formats the file read had as its own though they are a built-in one's code (m/d/yyyy from a German Excel). */
   private ownCodes: Set<string>;
+  /** The numbers of the currency formats the file read used without saying their codes (MONEY_FORMATS). */
+  private money: Map<string, number>;
   /** Named cell styles kept from the file read, by the name cells know them by. */
   private keptNamed = new Map<string, NamedCellStyle>();
   /** Named cell styles (Good, Heading 1…): the base formats cells point at, by name. */
@@ -896,6 +899,7 @@ class Styles {
   constructor(private theme: WorkbookTheme | null = null, private normal: CellStyle = {}, kept: ExcelStyles = {}, private themeLinks = true) {
     this.minor = themeOf(theme).minor;
     this.ownCodes = new Set(kept.numFmts);
+    this.money = new Map(Object.entries(kept.moneyFmts ?? {}));
     this.normalName = kept.normalName ?? 'Normal';
     this.fonts = [Object.keys(normal).length && kept.normalFont ? (themeLinks ? kept.normalFont : unthemed(kept.normalFont, normal.color, normal.font)) : `<font><sz val="11"/><color theme="1"/><name val="${xml(this.minor)}"/><family val="2"/><scheme val="minor"/></font>`];
     if (Object.keys(normal).length) {
@@ -945,6 +949,8 @@ class Styles {
     if (!code || /^general$/i.test(code)) return 0;
     // a built-in format by its number (Excel shows the short date, 14, as the reader's system has it), unless the file had the code as its own
     if (!this.ownCodes.has(code)) for (const [id, c] of Object.entries(BUILTIN_FORMATS)) if (c === code) return Number(id);
+    const money = this.money.get(code);
+    if (money !== undefined) return money;
     let id = this.formats.get(code);
     if (id === undefined) { id = 164 + this.formats.size; this.formats.set(code, id); }
     return id;
@@ -1320,8 +1326,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const ms: ModelSheet = { name: s.name, id: si + 1, cells: [], defs: [...s.colDefs].map(([col, def]) => ({ col, def })), chemCols: [], filter: s.filter };
     if (s.filter && hidesRows(s, s.filter)) ms.filterHid = true;
     if (s.filter && Object.values(s.filter.conditions).some((c) => c?.kind === 'substructure')) ms.filterMarked = true;
-    // (those of an AutoFilter with a condition are told by the condition)
-    const inFilter = s.filter && Object.keys(s.filter.conditions).length ? s.filterRows() : null;
+    // (those of an AutoFilter with a condition are told by the condition, unless a folded group hides rows among them too)
+    const filtered = s.filter && Object.keys(s.filter.conditions).length ? s.filterRows() : null;
+    const inFilter = filtered && !foldedSpans(s, 'row').some((g) => g.from <= filtered.r2 && g.to >= filtered.r1) ? filtered : null;
     const leftOut = runsIn([...s.hiddenRows].filter(([r, by]) => by === 'filter' && !(inFilter && r >= inFilter.r1 && r <= inFilter.r2)).map(([r]) => r));
     if (leftOut.length) ms.leftOut = leftOut;
     if (s.extracts.length) ms.extracts = s.extracts;
@@ -1846,7 +1853,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       if (!ex && !standIn && ch.file && ch.file.print === keptChartPrint(ch)) writeKeptChart(pkg, ch.file, `xl/charts/${cname}`, chartNo, (f, text, work) => cacheValues(book, s, f, text, saved, work), () => { if (opts.notes && !opts.notes.includes(CHART_STALE_NOTE)) opts.notes.push(CHART_STALE_NOTE); });
       else {
         const data = standIn?.data.get(ch.id) ?? chartData(book, s, ch, undefined, fileDates);
-        pkg.add(`xl/charts/${cname}`, HEAD + chartXml(ch, data), ex ? CT_CHARTEX : CT_CHART);
+        pkg.add(`xl/charts/${cname}`, HEAD + chartXml(ch, data, true), ex ? CT_CHARTEX : CT_CHART);
         if (ch.kind === 'box' && ch.series.some((x) => x.xLevels) && ch.series.every((x, i) => !x.xLevels || data[i]?.levels?.length)) (ms.boxLevels ??= []).push(ch.id);
         if (ex) addChartExStyle(pkg, `xl/charts/${cname}`, chartNo);
       }
@@ -2262,6 +2269,12 @@ const FONT_PARTS = new Set(['b', 'i', 'strike', 'condense', 'extend', 'outline',
 /** A font element as written again here (its known parts and their values only). */
 const fontXml = (f: Element): string => partsXml(f, FONT_PARTS);
 
+/** Notes a built-in currency format a file uses by its number (`said`: the numbers and codes the file defines itself, which stay its own). */
+export function keepMoney(kept: ExcelStyles, id: number, said: ReadonlySet<string | number | null>): void {
+  const code = MONEY_FORMATS[id];
+  if (code && !said.has(id) && !said.has(code)) (kept.moneyFmts ??= {})[code] = id;
+}
+
 /**
  * The cell formats of a file (cellXfs), as cell styles: fonts as they show (a cell in the theme's
  * body font at 11 pt has no font or size of its own here). `faces` are the theme's fonts; the
@@ -2277,6 +2290,8 @@ function readStyles(doc: Document | null, theme: string[], faces: { minor: strin
     if (!(id in BUILTIN_FORMATS) && Object.values(BUILTIN_FORMATS).includes(code)) (kept.numFmts ??= []).push(code);
     formats.set(id, code);
   }
+  const said = new Set(kids(kid(root, 'numFmts'), 'numFmt').flatMap((f) => [f.getAttribute('formatCode'), Number(f.getAttribute('numFmtId'))]));
+  for (const x of [...kids(kid(root, 'cellStyleXfs'), 'xf'), ...kids(kid(root, 'cellXfs'), 'xf')]) keepMoney(kept, Number(x.getAttribute('numFmtId') ?? 0), said);
   const fontEls = kids(kid(root, 'fonts'), 'font');
   const val = (el: Element, name: string) => kid(el, name)?.getAttribute('val');
   const on = (el: Element, name: string) => { const k = kid(el, name); return !!k && k.getAttribute('val') !== '0' && k.getAttribute('val') !== 'false' && k.getAttribute('val') !== 'none'; };
@@ -3644,7 +3659,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           const to = mover.row(r);
           if (to !== null && s.hiddenRows.has(to)) s.setRowHidden(to, true, 'filter');
         }
-        const copied = (ms.extracts ?? []).flatMap((x) => { const to = moveFilter({ range: x, conditions: {} }, mover); return to ? [to.range] : []; });
+        const copied = (ms.extracts ?? []).flatMap((x) => { const to = moveFilter({ range: x, conditions: {} }, mover); return to ? [{ ...to.range, ...(x.rows ? { rows: x.rows } : {}) }] : []; });
         if (copied.length) s.setExtracts(copied);
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
         if (mine && afRange && sameRange(mine.range, afRange)) {
@@ -3790,7 +3805,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const td = besideAt(r.target, `${si} ${rid}`);
         const cacheTarget = td ? [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target : undefined;
         const cacheDoc = td && cacheTarget && mayRead(cacheTarget, `${si} ${rid}`, pivotsAgain, () => (pkg.bytes(cacheTarget)?.length ?? 0) / 500) ? pivotCacheOf(cacheTarget) : null;
-        const got = td ? readPivot(td, cacheDoc, s.name, cacheDoc && cacheTarget ? pkg.rels(cacheTarget) : undefined, (id) => pivotFormats.numFmts.get(id) ?? BUILTIN_FORMATS[id] ?? MONEY_FORMATS[id]) : null;
+        const got = td ? readPivot(td, cacheDoc, s.name, cacheDoc && cacheTarget ? pkg.rels(cacheTarget) : undefined, (id) => {
+          if (MONEY_FORMATS[id]) keepMoney((book.excelStyles ??= {}), id, new Set<string | number>([...pivotFormats.numFmts.keys(), ...pivotFormats.numFmts.values()]));
+          return pivotFormats.numFmts.get(id) ?? BUILTIN_FORMATS[id] ?? MONEY_FORMATS[id];
+        }) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
         const was = ms?.pivots?.find((p) => p.name === got.name);
@@ -3927,7 +3945,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           const was = ms?.charts?.find((c) => name === `Chart ${c.id}`);
           const got = readChartXml(cdoc, at, w, h, was?.id ?? newChartId());
           if (!got) { foreignPictures++; continue; }
-          themeLook(got.chart, chartTheme);
+          themeLook(got.chart, chartTheme, undefined, true);
           // our copy, reading the cells where Excel moved them (or as it was, where that is what Excel's reads)
           const now = was && movedRef ? mapChartRefs(was, movedRef) : was;
           const mine = now && sameChartData(now, got.chart, excelFitKind, !ms?.boxLevels?.includes(now.id)) ? now : was;
@@ -3945,7 +3963,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           if (mine && sameChartData(mine, got.chart, excelFitKind, !ms?.boxLevels?.includes(mine.id))) {
             seenChartId(mine.id);
             const { alt: _was, placement: _had, ...kept } = mine;
-            const chart = withFile({ ...withExcelEdits(kept, got.chart), at, w: got.chart.w, h: got.chart.h, ...placement, ...alt });
+            // (in the theme the file has now)
+            const look = withExcelEdits(kept, got.chart);
+            rethemed(look, chartTheme, undefined, true);
+            const chart = withFile({ ...look, at, w: got.chart.w, h: got.chart.h, ...placement, ...alt });
             charts.push(chart);
             frameNames.set(chart, name);
             if (dupId) foreignCharts.push(chart);
@@ -4488,7 +4509,7 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     filterTo: whole, chemOffCols: list(whole), chemOffRows: list(whole), autoRows: pairs, fitRows: pairs, standIn: pairs,
     // (in order and apart, so no row is gone through twice)
     leftOut: (v) => pairs(v) && (v as [number, number][]).every(([a, b], i, all) => whole(b) && a <= b && b < MAX_ROWS && (!i || a > all[i - 1][1])),
-    extracts: list((x) => thing(x) && whole(x.r1) && whole(x.c1) && whole(x.r2) && whole(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number) && (x.r2 as number) < MAX_ROWS && (x.c2 as number) < MAX_COLS),
+    extracts: list((x) => thing(x) && whole(x.r1) && whole(x.c1) && whole(x.r2) && whole(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number) && (x.r2 as number) < MAX_ROWS && (x.c2 as number) < MAX_COLS && (x.rows === undefined || list(whole)(x.rows))),
     cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing, pivotFormats: (x) => typeof x === 'boolean', namesOfTables: list((x) => typeof x === 'string'),
     condFormats: Array.isArray, tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };
@@ -4559,10 +4580,15 @@ function addedToStandIn(ms: ModelSheet, charts: Chart[], names: Map<Chart, strin
   return charts.filter((c) => !ours.has(c));
 }
 
-/** A chart's print, to tell whether it was changed here: all of it but where it sits, its size and its alt text (which its part doesn't hold). */
+/**
+ * A chart's print, to tell whether it was changed here: all of it but where it sits, its size and its alt text (which its part doesn't hold),
+ * and how the theme's colors look in it (its part says them as the theme's).
+ */
 function keptChartPrint(c: Chart): string {
   const { id: _id, at: _at, w: _w, h: _h, alt: _alt, placement: _placement, file: _file, ...rest } = c;
-  return printOf([stableText(rest)]);
+  const themed = { ...rest, themePalette: rest.themePalette ? ['theme'] : undefined, ...(groundScheme(c) ? { background: groundScheme(c), themeGround: undefined } : {}),
+    series: rest.series.map((s) => ({ ...s, themeColor: undefined, ...(s.fit ? { fit: { ...s.fit, themeColor: undefined } } : {}) })) };
+  return printOf([stableText(themed)]);
 }
 
 /**

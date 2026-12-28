@@ -9,7 +9,7 @@
 import { pushAll } from './min-max';
 import { firstCell, sumRangesFrom, sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
-import { nameParts, parseFormula, tokenize, type Token, type RefToken } from '../sheet/formula';
+import { nameParts, parseFormula, tokenize, type Node, type Token, type RefToken } from '../sheet/formula';
 import { holdsDate } from '../sheet/numfmt';
 import { cellName, quoteSheet, keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
 import { isRelativeName, type DefinedName } from '../sheet/names';
@@ -277,6 +277,8 @@ const readsKey = (s: Sheet, r: Reads): string => (r.onSheet ? `${r.id}|${s.uid}`
 interface Words {
   refs: RefToken[];
   words: Map<string, number>;
+  /** The formula, when a SUMIF's or AVERAGEIF's cells are known only by what a name in it stands for. */
+  sums?: Node;
 }
 
 /** Whether a SUMIF or AVERAGEIF in a formula has a third argument, whose cells go on past those written. */
@@ -309,17 +311,25 @@ function wordsOf(text: string): Words | null {
   }
   // (SUMIF(A1:A10,">0",B1) adds B1:B10)
   if (words.has('sumif') || words.has('averageif')) {
-    let unsized = false;
     try {
-      pushAll(refs, sumRangesIn(parseFormula(text.startsWith('=') ? text.slice(1) : text), () => undefined, (criteria, sum) => {
-        // (a name for either: what it stands for isn't known here)
-        const from = sumRangesFrom(criteria, sum);
-        if (from) pushAll(refs, from); else unsized = true;
-      }));
-    } catch { unsized = addsMore(toks); /* (not a formula that can be read here: neither is what it adds) */ }
-    if (unsized) return null;
+      const tree = parseFormula(text.startsWith('=') ? text.slice(1) : text), more = sumsOf(tree, () => undefined);
+      // (a name for either: what it stands for is asked where the names are known, NameReader.reads)
+      if (!more) return { refs, words, sums: tree };
+      pushAll(refs, more);
+    } catch { if (addsMore(toks)) return null; /* (not a formula that can be read here: neither is what it adds) */ }
   }
   return { refs, words };
+}
+
+/** The cells the SUMIFs and AVERAGEIFs of a formula add up; null when they aren't all told by what is written and what `named` gives. */
+function sumsOf(tree: Node, named: (name: string) => RefToken | undefined): RefToken[] | null {
+  const from: RefToken[] = [];
+  let unsized = false;
+  const sized = sumRangesIn(tree, named, (criteria, sum) => {
+    const some = sumRangesFrom(criteria, sum);
+    if (some) pushAll(from, some); else unsized = true;
+  });
+  return unsized ? null : [...from, ...sized];
 }
 
 /**
@@ -334,6 +344,8 @@ class NameReader {
   private got = new Map<Sheet | undefined, Map<DefinedName, (Reads | null | undefined)[]>>();
   /** The same of names used by a sheet's own name, whose references that name no sheet are on that sheet too. */
   private gotOwn = new Map<Sheet, Map<DefinedName, (Reads | null | undefined)[]>>();
+  /** The names' formulas as read by `block` (null: not a formula). */
+  private trees = new Map<DefinedName, Node | null>();
   private ids = 0;
   /** How many readings `got` keeps. */
   private readings = 0;
@@ -372,6 +384,31 @@ class NameReader {
     return r;
   }
 
+  /** The name a word of a formula on `home` stands for (in small letters). */
+  private find(low: string, home: Sheet): DefinedName | undefined {
+    const { sheet, name } = nameParts(low), on = sheet === undefined ? undefined : this.book.sheetNamed(sheet);
+    return sheet !== undefined ? on && (this.byName.get(on)?.get(name) ?? this.byName.get(undefined)?.get(name)) : this.byName.get(home)?.get(low) ?? this.byName.get(undefined)?.get(low);
+  }
+
+  /** The block of cells a name used on `home` stands for, through other names too (as Workbook.nameReference); undefined when it is no one block. */
+  private block(name: string, home: Sheet): RefToken | undefined {
+    let on = home;
+    for (let depth = 0; depth < 4; depth++) {
+      const n = this.find(name.toLowerCase(), on);
+      if (!n || isRelativeName(n)) return undefined;
+      on = n.sheet ?? on;
+      let tree = this.trees.get(n);
+      if (tree === undefined) {
+        try { tree = parseFormula(n.formula.startsWith('=') ? n.formula.slice(1) : n.formula); } catch { tree = null; }
+        this.trees.set(n, tree);
+      }
+      if (tree?.t === 'ref') return tree.v.sheet === undefined && on !== home ? { ...tree.v, sheet: on.name } : tree.v;
+      if (tree?.t !== 'name') return undefined;
+      name = tree.v;
+    }
+    return undefined;
+  }
+
   /** What a formula on `home` reads, or null when it can't be read here. */
   read(home: Sheet, text: string): Reads | null {
     const words = wordsOf(text);
@@ -379,14 +416,16 @@ class NameReader {
   }
 
   /** `own`: the sheet of a sheet's own name, which its references that name none are on, and those of the workbook's names it uses, whichever sheet uses it. */
-  private reads(home: Sheet, { refs: written, words }: Words, depth: number, own?: Sheet): Reads | null {
+  private reads(home: Sheet, { refs: typed, words, sums }: Words, depth: number, own?: Sheet): Reads | null {
+    const more = sums ? sumsOf(sums, (name) => this.block(name, home)) : [];
+    if (!more) return null;
+    const written = more.length ? [...typed, ...more] : typed;
     const refs = own === undefined ? written : written.map((r) => (r.sheet === undefined ? { ...r, sheet: own.name } : r));
     const out: Reads = { refs, names: new Map(), used: 0, count: refs.length + 1, id: ++this.ids, onSheet: refs.some((r) => !r.sheet) };
     for (const [low, times] of words) {
       // (the formula's sheet's own name wins over the workbook's, as when it is worked out)
       // (Data!Loc: that sheet's own, or the workbook's where it has none: Workbook.nameFor)
-      const { sheet, name } = nameParts(low), on = sheet === undefined ? undefined : this.book.sheetNamed(sheet);
-      const n = sheet !== undefined ? on && (this.byName.get(on)?.get(name) ?? this.byName.get(undefined)?.get(name)) : this.byName.get(home)?.get(low) ?? this.byName.get(undefined)?.get(low);
+      const n = this.find(low, home);
       out.used = (out.used + Math.imul(n ? this.sigOf(n) : hash(`no|${low}`), times)) >>> 0;
       if (!n) continue;
       // (a sheet's own name uses the names of its sheet)

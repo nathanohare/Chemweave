@@ -32,7 +32,7 @@ import { inTheWay } from '../sheet/placement';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, lineAreas, selectedLines, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat, formatValue, TOO_LARGE } from '../sheet/numfmt';
-import { filterText, filterValue } from '../sheet/filter-value';
+import { filterText, filterTest } from '../sheet/filter-value';
 import { UNITS, unitFormat } from '../sheet/units';
 import { isError, CellError, ChemistryEngineError, Value, readTyped } from '../sheet/values';
 import { readDateTime } from '../sheet/dates';
@@ -2186,7 +2186,7 @@ export class SheetMode {
     val.type = 'text';
     val.size = 8;
     val.setAttribute('aria-label', 'Value');
-    if (cond?.kind === 'compare') { op.value = cond.op; val.value = filterText(s, rows, col, cond.value); }
+    if (cond?.kind === 'compare') { op.value = cond.op; val.value = cond.typed ?? filterText(s, rows, col, cond.value); }
     if (cond?.kind === 'contains') { op.value = 'contains'; val.value = cond.text; }
     const go = document.createElement('button');
     go.type = 'button';
@@ -2195,7 +2195,7 @@ export class SheetMode {
       const text = val.value.trim();
       if (!text) return;
       const condition: Condition = op.value === 'contains' ? { kind: 'contains', text }
-        : { kind: 'compare', op: op.value as CompareOp, value: filterValue(s, rows, col, text) };
+        : filterTest(s, rows, col, op.value as CompareOp, text);
       const error = filterConditionError(condition);
       if (error) {
         this.host.flash(`${error}. Use fewer * in the filter value.`, 6000);
@@ -2324,22 +2324,26 @@ export class SheetMode {
     const at = this.cellToDrawIn(s, row, col);
     if (!at) return;
     let { r, c } = at;
-    const cell = s.cell(r, c), place = s.follow(r, c);
+    const cell = s.cell(r, c), place = s.follow(r, c), holds = (k: number) => s.cells.get(k)?.structure === cell?.structure;
+    // (the copies there are of it, wherever they go meanwhile: the drawing is none of theirs)
+    const copies = cell?.structure ? [...s.cells.keys()].filter((k) => holds(k) && k !== keyOf(r, c)).map((k) => s.follow(rowOf(k), colOf(k))) : [];
+    const stop = () => { for (const p of [place, ...copies]) p.stop(); };
     this.host.editStructure(cell?.structure?.contents ?? null, `Structure in ${cellName(r, c)}${wb.sheets.length > 1 ? ` (${s.name})` : ''}`, (contents) => {
       // (nor on a sheet deleted while the drawing window was open)
-      if (!contents) place.stop();
+      if (!contents) stop();
       if (!contents || this.book !== wb || !wb.sheets.includes(s)) return;
       // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
       // record it was read from, one that couldn't be drawn included)
       // (rows or columns put in or taken out while it was open: the drawing goes back to the structure it came from, wherever that is now)
       // (a copy of it is another cell's, so where its own cell went comes first)
-      place.stop();
-      const holds = (k: number) => s.cells.get(k)?.structure === cell?.structure;
+      stop();
       const now = place.at && (!cell?.structure || holds(keyOf(place.at.row, place.at.col))) ? place.at : null;
-      if (now) { r = now.row; c = now.col; }
-      else if (cell?.structure && !holds(keyOf(r, c))) for (const k of s.cells.keys()) if (holds(k)) { r = rowOf(k); c = colOf(k); break; }
+      if (place.at) { r = place.at.row; c = place.at.col; }
+      const copy = new Set(copies.flatMap((p) => (p.at ? [keyOf(p.at.row, p.at.col)] : [])));
+      const its = (k: number) => !!cell?.structure && holds(k) && !copy.has(k);
+      if (!now && cell?.structure && !its(keyOf(r, c))) for (const k of s.cells.keys()) if (its(k)) { r = rowOf(k); c = colOf(k); break; }
       // (its cell was deleted meanwhile: never over what has moved there, but in the first empty cell to the right, and that is said)
-      const gone = !place.at && !(cell?.structure && holds(keyOf(r, c)));
+      const gone = !place.at && !its(keyOf(r, c));
       if (gone) {
         if (isBlankDrawing(contents)) { v.focus(); return; }
         ({ row: r, col: c } = place.last);
