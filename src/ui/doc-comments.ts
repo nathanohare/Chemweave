@@ -4,10 +4,11 @@
 // change is a step of the document's Undo.
 
 import type { DocFile } from '../document/doc-file';
-import type { DocText } from '../document/document';
+import { mapInnerTexts, type DocText } from '../document/document';
 import { commentSpan, markComment, nextCommentId, placedComments, unmarkComment, withNoteRuns, type CommentThread } from '../document/comments';
 import { reviewAuthor, revisionDate } from '../document/revisions';
 import { plainText } from '../richtext';
+import type { TextRun } from '../model';
 import { stackCards, threadCard, type ThreadActions } from './comment-cards';
 import type { DocView } from './doc-view';
 
@@ -58,6 +59,12 @@ export function clipToPane(top: number, height: number, pane: { top: number; bot
 
 /** How wide the column beside the page is: a column of comments, or of their markers, and room for the widest of the other cards. */
 const columnWidth = (narrow: boolean, extra: ColumnCard[]): number => Math.max(narrow ? MARKER : COLUMN, ...extra.map((e) => e.width + 24));
+
+/** The document with these comments' marks taken off its text, its cells' and notes' text too: a new comment takes a freed number. */
+function unmarkedEverywhere(t: DocText, ids: number[]): DocText {
+  const off = (runs: TextRun[]): TextRun[] => ids.reduce(unmarkComment, runs);
+  return mapInnerTexts({ ...t, runs: off(t.runs) }, (x) => (x.runs.some((r) => r.cmt) ? { ...x, runs: off(x.runs) } : x));
+}
 
 export class DocComments {
   /** Review > Show Comments. */
@@ -340,7 +347,7 @@ export class DocComments {
     const { [id]: _, ...rest } = f.t.comments;
     const was = this.active;
     if (this.active === id) this.active = null;
-    if (!this.change(this.withComments({ ...f.t, runs: unmarkComment(f.t.runs, id) }, rest), kind)) this.active = was;
+    if (!this.change(this.withComments(unmarkedEverywhere(f.t, [id]), rest), kind)) this.active = was;
     this.update();
   }
 
@@ -348,11 +355,10 @@ export class DocComments {
   removeAll(): void {
     const f = this.file;
     if (!f || !f.t.comments) { this.h.flash('There are no comments.'); return; }
-    let runs = f.t.runs;
-    for (const id of Object.keys(f.t.comments)) runs = unmarkComment(runs, Number(id));
+    const bare = unmarkedEverywhere(f.t, Object.keys(f.t.comments).map(Number));
     const was = this.active;
     this.active = null;
-    if (!this.change({ ...f.t, runs, comments: undefined }, 'Delete All Comments')) this.active = was;
+    if (!this.change({ ...bare, comments: undefined }, 'Delete All Comments')) this.active = was;
     this.update();
   }
 

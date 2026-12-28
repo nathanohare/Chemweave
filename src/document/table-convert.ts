@@ -437,7 +437,13 @@ export function splitTable(t: DocText, id: number, r: number): { t: DocText; id:
   const paras = allParas(t);
   const p = paraCount(text.slice(0, at)) - 1;
   const nl = { ...cleanStyle(style), text: '\n' };
-  const runs = rt.normalizeRuns([...rt.sliceRuns(t.runs, 0, at + 1), nl, nl, objectRun(nid, cleanStyle(style)), ...rt.sliceRuns(t.runs, at + 1, text.length)]);
+  // (a comment on the table's text is in its cells: each half keeps those of its own cells, and one in no cell is on both)
+  const inCells = (rows: TableCell[][]): Set<number> => new Set(rows.flatMap((row) => row.flatMap((c) => c.runs.flatMap((x) => cmtIds(x.cmt)))));
+  const inTop = inCells(top), inBottom = inCells(bottom), ids = cmtIds(style.cmt);
+  const forTop = cmtString(ids.filter((c) => inTop.has(c) || !inBottom.has(c))), forBottom = cmtString(ids.filter((c) => inBottom.has(c) || !inTop.has(c)));
+  const between = { ...nl, cmt: cmtString(ids.filter((c) => inTop.has(c) === inBottom.has(c))) };
+  const first = rt.sliceRuns(t.runs, at, at + 1).map((x) => ({ ...x, cmt: forTop }));
+  const runs = rt.normalizeRuns([...rt.sliceRuns(t.runs, 0, at), ...first, between, between, { ...objectRun(nid, cleanStyle(style)), cmt: forBottom }, ...rt.sliceRuns(t.runs, at + 1, text.length)]);
   const N = paraFromStyle(styleOf(t, {}), {});
   // the new table's paragraph as the first's, but not what belongs to that place (a page or
   // section starting there, its bookmarks and index entries)
