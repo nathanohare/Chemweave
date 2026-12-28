@@ -54,6 +54,11 @@ export function previewBackground(p: Picture): string {
  * written already), or with `strict` fails the call.
  */
 export async function view(d: Drawing, strict = false): Promise<Content[]> {
+  // (a Word figure hidden in the Selection Pane: nothing of it is shown)
+  if (d.unseen) {
+    if (strict) throw new Error(`${d.name}: the figure is hidden in Word's Selection Pane.`);
+    return [];
+  }
   try {
     d = asWordShows(d);
     const labels = await labelsReady(d.doc);

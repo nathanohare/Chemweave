@@ -19,6 +19,20 @@ export function innerObjects(o: DocObject | undefined): number[] {
   return [];
 }
 
+/** The objects hidden in Word's Selection Pane, and all those inside one (a figure in a hidden text box is not shown either). */
+export function hiddenObjects(objects: Record<number, DocObject>): Set<number> {
+  const out = new Set<number>();
+  const stack = Object.entries(objects).filter(([, o]) => (o as { float?: { hidden?: boolean } })?.float?.hidden || (o as { wordPr?: { hidden?: boolean } })?.wordPr?.hidden).map(([k]) => Number(k));
+  // (without calling itself, each object once: a damaged file's table can hold itself)
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (out.has(id)) continue;
+    out.add(id);
+    stack.push(...innerObjects(objects[id]));
+  }
+  return out;
+}
+
 /** The longest a paragraph's words get before what its objects show is left out of them: thousands of fields that each show a long text would make more than fits in memory. */
 export const MOST_WORDS = 100_000;
 /** The objects whose shown text is part of the words of the paragraph they are in. */

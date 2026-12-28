@@ -369,6 +369,10 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
 
 /** Describe the drawing with the scale and orientation Word applies to the whole figure. */
 export async function drawingObjects(d: Drawing, notes: string[] = []): Promise<DrawnObject[]> {
+  if (d.unseen) {
+    notes.push(`${d.name} is hidden in Word's Selection Pane, so nothing of it is listed.`);
+    return [];
+  }
   d = asWordShows(d);
   const objects = await drawnObjects(d.doc, true, notes);
   const f = d.figureTransform;
