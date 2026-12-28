@@ -243,8 +243,9 @@ function paraTexts(runs: TextRun[], gone?: (r: TextRun) => boolean, objects?: Re
 /**
  * What a field shows. `para` is the paragraph it is in; `pages` (when laid out) each paragraph's
  * page number (a table row's or a text box's own for a bookmark in one), and `pageCount` how many pages there are.
+ * `inside`: where the field is, for one in a table's cell, a text box or a note, whose page can be a later one than its paragraph starts on.
  */
-export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: PageOf, pageCount?: number, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string>; places?: Map<string, InnerPlace> }): string {
+export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: PageOf, pageCount?: number, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string>; places?: Map<string, InnerPlace> }, inside?: InnerPlace): string {
   const props = t.props ?? {};
   const date = (iso: string | undefined) => {
     const d = iso ? new Date(iso) : fieldEnv.now();
@@ -260,7 +261,7 @@ export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: PageOf
     case 'keywords': return props.keywords ?? '';
     case 'company': return props.company ?? '';
     case 'filename': return fieldEnv.fileName;
-    case 'page': return pageNumberAs(o, pages?.(para) || '1');
+    case 'page': return pageNumberAs(o, pages?.(para, inside) || '1');
     case 'numpages': return pageNumberAs(o, String(pageCount !== undefined && Number.isFinite(pageCount) ? Math.max(1, pageCount) : 1));
     case 'word': return o.text ?? '';
     case 'hidden': return '';
