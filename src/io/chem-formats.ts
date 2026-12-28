@@ -834,15 +834,24 @@ type MulGroup = MRepeat;
  * A repeat group's brackets moved back with its atoms, each given where the file has it and where it
  * is drawn (shownUnits moves what is beyond a group drawn out back beside the shown unit): each
  * bracket goes with the atom nearest it. Files written before the brackets moved along with their
- * atoms have them where they were drawn already: those stay.
+ * atoms have them where they were drawn already: those stay. Which it is, is told by where they are round the unit's own atoms and
+ * no other (`others`, those outside it by both places), or, where that is so of both or neither, by which place is nearer their middle.
  */
-function bracketsBack(brackets: [number, number, number, number][], atoms: (readonly [FAtom, FAtom])[]): [number, number, number, number][] {
+function bracketsBack(brackets: [number, number, number, number][], atoms: (readonly [FAtom, FAtom])[], others: { file: readonly FAtom[]; now: readonly FAtom[] }): [number, number, number, number][] {
   const mids = brackets.map(([x1, y1, x2, y2]) => ({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 }));
   const middle = (ps: { x: number; y: number }[]) => ({ x: (minOf(ps.map((p) => p.x)) + maxOf(ps.map((p) => p.x))) / 2, y: (minOf(ps.map((p) => p.y)) + maxOf(ps.map((p) => p.y))) / 2 });
   const way = (p: { x: number; y: number }, q: { x: number; y: number }) => Math.hypot(p.x - q.x, p.y - q.y);
   // (a pair drawn as one shape: the middle of its region, whose other side is 0.6 of its length along its lips, as polymer.ts has it)
   const m = brackets.length === 1 ? { x: mids[0].x + 0.3 * (brackets[0][3] - brackets[0][1]), y: mids[0].y - 0.3 * (brackets[0][2] - brackets[0][0]) } : middle(mids);
-  if (way(m, middle(atoms.map(([, now]) => now))) <= way(m, middle(atoms.map(([file]) => file)))) return brackets;
+  /** Is a place between the two brackets, and no further along them than they are long? */
+  const between = (a: { x: number; y: number }) => {
+    const [p, q] = mids, dx = q.x - p.x, dy = q.y - p.y, l = dx * dx + dy * dy;
+    const t = ((a.x - p.x) * dx + (a.y - p.y) * dy) / l, off = Math.abs((a.x - p.x) * dy - (a.y - p.y) * dx) / Math.sqrt(l);
+    return t > 0 && t < 1 && off <= Math.max(...brackets.map(([x1, y1, x2, y2]) => Math.hypot(x2 - x1, y2 - y1))) / 2;
+  };
+  const round = (own: readonly FAtom[], rest: readonly FAtom[]) => mids.length > 1 && way(mids[0], mids[1]) > 0 && own.every(between) && !rest.some(between);
+  const drawn = round(atoms.map(([, now]) => now), others.now), moved = round(atoms.map(([file]) => file), others.file);
+  if (drawn !== moved ? drawn : way(m, middle(atoms.map(([, now]) => now))) <= way(m, middle(atoms.map(([file]) => file)))) return brackets;
   return brackets.map(([x1, y1, x2, y2], i) => {
     const [file, now] = atoms.reduce((p, q) => (way(q[0], mids[i]) < way(p[0], mids[i]) ? q : p));
     const dx = now.x - file.x, dy = now.y - file.y;
@@ -936,7 +945,10 @@ function shownUnits(mol: FMol, sup: SupGroup[], mul: MulGroup[], allUnits = fals
     if (touches) continue;
     for (const k of seen) atoms[k] = { ...atoms[k], x: atoms[k].x - f.by.x, y: atoms[k].y - f.by.y };
   }
-  if (farEnds.length) repeats.forEach((r, i) => { r.brackets = bracketsBack(r.brackets, repeatAtoms[i].map((k) => { const now = atoms[renum.get(parentOf.get(k) ?? k)!]; return [mol.atoms[k], now]; })); });
+  if (farEnds.length) repeats.forEach((r, i) => { 
+    const own = new Set(repeatAtoms[i]), shown = new Set([...own].map((k) => renum.get(parentOf.get(k) ?? k)!));
+    r.brackets = bracketsBack(r.brackets, [...own].map((k) => [mol.atoms[k], atoms[renum.get(parentOf.get(k) ?? k)!]]), { file: mol.atoms.filter((_, k) => !own.has(k)), now: atoms.filter((_, k) => !shown.has(k)) });
+  });
   const kept = sup.filter((g) => !g.atoms.some((k) => parentOf.has(k))).map((g) => ({ ...g, atoms: g.atoms.map((k) => renum.get(k) ?? -1) }));
   return { mol: { ...mol, atoms, bonds, repeats }, sup: kept };
 }
@@ -1017,7 +1029,8 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
         moved.set(q, p);
       } else {
         // (a chain or other group with a bond at each end, (CH2)2 or CONH, as the writer here writes it; labelBridge)
-        const link = linkedAsWritten(g.label, mol, g.atoms, inside, crossing, inG);
+        // (not one on a double bond laid out cis or trans, as below: CHCH2 couldn't say which)
+        const link = !ours && placed && crossing.some((b) => b.order === 2 && ezAcross(mol, byAtom, b)) ? null : linkedAsWritten(g.label, mol, g.atoms, inside, crossing, inG);
         if (link) {
           const u = mol.atoms[link.left], v = mol.atoms[link.right];
           mol.atoms[p] = { sym: g.label, x: (u.x + v.x) / 2, y: (u.y + v.y) / 2, label: true };
@@ -1139,6 +1152,10 @@ function linkedAsWritten(label: string, mol: FMol, atoms: number[], inside: read
     const want = link.graph.bonds.map((b) => key(atoms[b.a], atoms[b.b], b.order)).sort().join(), have = inside.map((b) => key(b.a, b.b, b.order)).sort().join();
     // (not one drawn with stereo of its own, a cis or trans CH=CH, which the label couldn't say)
     if (!plain || want !== have || inside.some((b) => b.stereo && b.stereo !== 'wavy') || inside.some((b) => b.order === 2 && b.stereo !== 'wavy' && !round.has(between(b.a, b.b)) && bent(mol, b, inside, crossing))) continue;
+    // (nor a saturated or half-saturated ring where the label's is aromatic: each of its carbons has one double bond in the ring, or 1½ bonds)
+    const ofRing = [...new Set(link.graph.bonds.filter((b) => b.order === 1.5).flatMap((b) => [atoms[b.a], atoms[b.b]]))];
+    const inRing = inside.filter((b) => round.has(between(b.a, b.b)));
+    if (!ofRing.every((k) => { const own = inRing.filter((b) => b.a === k || b.b === k); return mol.atoms[k].sym !== 'C' || own.every((b) => b.order === 1.5) || own.filter((b) => b.order === 2).length === 1; })) continue;
     const from = (k: number) => graphSmilesOf(startingAt(link.graph, k));
     return { left: atoms[link.left], right: atoms[link.right], last: r, differ: from(link.left) !== from(link.right) };
   }
@@ -3844,7 +3861,8 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
     // PbH3 or a bare bonded Pb, as the molfile's valence says it; review of the #1300 fix)
     const hc = !mrv && z !== undefined && z !== 1 && (hasImplicitH(z) ? a.hCount !== undefined || !aromatic : a.hCount !== undefined)
       ? (a.hCount ?? implicitHydrogens(z, sums.get(i) ?? 0, a.charge ?? 0, a.rad === 2 ? 1 : a.rad ? 2 : 0))
-        + bondsOf(i).filter((b) => (b.a === i && m.atoms[b.b].sym === 'H') || (b.b === i && m.atoms[b.a].sym === 'H')).length
+        // (a drawn one on a line that is no bond, a hydrogen or partial one, is another atom's)
+        + bondsOf(i).filter((b) => !b.hbond && b.order !== PARTIAL).filter((b) => (b.a === i && m.atoms[b.b].sym === 'H') || (b.b === i && m.atoms[b.a].sym === 'H')).length
       : undefined;
     const more = [
       a.charge ? ` formalCharge="${a.charge}"` : '',

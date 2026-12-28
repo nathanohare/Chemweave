@@ -788,7 +788,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           const at = g ? labelIsotopeAtom(txt, atom.z, g.atoms.map((x) => x.z), atom.isotope) : -1;
           // (nor on the label's first atom, where it is another of that element's)
           const elsewhere = at === 0 && isotopeInside;
-          if (g && !g.atoms.some((x) => x.iso) && (at < 0 || elsewhere) && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) other(INNER_ISOTOPE_NOTE);
+          if (g && !g.atoms.some((x) => x.z === atom.z && x.iso === atom.isotope) && (at < 0 || elsewhere) && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) other(INNER_ISOTOPE_NOTE);
           // (in an abbreviation, the S of OTs, there is no symbol to write it before: it stays in formulas and files, and is said)
           else if (at > 0 && !labelSpec(atom.z, txt, 0, atom.isotope, 1, 1)?.isotope && !(stats.otherNotes ?? []).includes(HIDDEN_ISOTOPE_NOTE)) other(HIDDEN_ISOTOPE_NOTE);
           if (elsewhere) atom.isotope = 0;

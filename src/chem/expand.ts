@@ -9,7 +9,7 @@ import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, bracketedComplex, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalAfterRing, lowestValence, maxValence, negativeChargeSite, negativeChargeSites, v2000LineMass, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, chargedDiatomic, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, unreadIon, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, chargedDiatomic, isGenericLabel, isOwnName, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, unreadIon, type MiniGraph } from './labels';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
@@ -21,9 +21,9 @@ import { labelBridge } from './diatomic-bridge';
 import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { extraMarks, groupSide, shownValence, sideBonds } from './molfile';
-import { onContactsOnly, wedgeEnd } from './stereo';
+import { contactBond, onContactsOnly, wedgeEnd } from './stereo';
 import { unsaidWedges } from './label-sides';
-import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound } from './species';
+import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound, readSpecies } from './species';
 import { labelWithoutCharge, radicalElectrons } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
@@ -202,6 +202,11 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   if (b && joinValence(b) > 1 && a.charge === 1 && a.label && !a.group && !double && oniumGraph(a.label, atomLabelGraph(a, 1))) return null;
   let smi = labelSmiles(a, double ? 2 : wide ? joinValence(b) : deg, deg, !b || joinValence(b) === 1);
   if (!smi || !b || !a.label || double) return smi;
+  // (a hydrogen bond to a solvent or reagent is to the atom that takes it, the O of THF, as the files have it: contactAtom)
+  if (contactBond(b) && !a.group && !a.charge && !a.isotope && !a.radical) {
+    const lone = readSpecies(a.label, { fragments: true }), k = lone && !lone.expected && !lone.drawn && lone.kind !== 'radical' && !isOwnName(a.label) ? contactAtom(a.label, lone.graph) : 0;
+    if (k) return miniSmiles(fromAtom(lone!.graph, k));
+  }
   // (an element with fewer hydrogens shown than the valence rule gives, an N or NH on a methyl, has those
   // in the formula and in every file (shownValence): drawn out as a plain N it would become NH2, and
   // the label is that atom already, so it is left as it is)

@@ -455,11 +455,14 @@ const ORDER_OUT: [number, string][] = [[PARTIAL, 'partial01'], [1, 'S'], [1.5, '
 function orderOut(order: number): string {
   return ORDER_OUT.find(([v]) => Math.abs(v - order) < 1e-6)?.[1] ?? ORDER_OUT.find(([v]) => v === Math.max(1, Math.min(4, Math.round(order))))![1];
 }
-/** A bond element's order: its order attribute (S if none), or 4 where c4w:order says so beside a T. */
+/**
+ * A bond element's order: its order attribute (S if none), or 4 where c4w:order says so beside a T, and S where it says so
+ * beside a partial01 (a metal's line to one atom of a ring, ligandLines).
+ */
 function cmlOrder(b: Element): string {
   const o = b.getAttribute('order') ?? 'S';
   const own = b.getAttributeNS(C4W_NS, 'order') ?? b.getAttribute('c4w:order');
-  return own === '4' && (o === 'T' || o === '3') ? '4' : o;
+  return own === '4' && (o === 'T' || o === '3') ? '4' : own === 'S' && o === 'partial01' ? 'S' : o;
 }
 /** What a Word file with a hapto complex or a variable attachment in a Chem4Word structure is said to lose. */
 export const C4W_MULTICENTER_NOTE = 'Chem4Word has no bond to several atoms at once: hapto (η) and variable attachment bonds are left out of Chem4Word structures, a complex of Cp, allyl or another ligand bound by an odd number of atoms written as ions (Cp⁻, Fe²⁺) instead.';
@@ -542,8 +545,9 @@ function chemSig(atoms: SigAtom[], bonds: SigBond[]): string {
     if (!p || !q) continue;
     // (a direction only for a wedge, hash or dative bond, as in refinedTypes; both sides are worked out here)
     const kind = b.kind ? `:${b.kind}` : '';
-    near.get(b.a)!.push(`${b.order}${b.stereo}${kind}${hasWay(b.stereo, b.kind) ? '>' : ''}${own(q)}`);
-    near.get(b.b)!.push(`${b.order}${b.stereo}${kind}${hasWay(b.stereo, b.kind) ? '<' : ''}${own(p)}`);
+    const [out, back] = sides(b);
+    near.get(b.a)!.push(`${b.order}${b.stereo}${kind}${out}${own(q)}`);
+    near.get(b.b)!.push(`${b.order}${b.stereo}${kind}${back}${own(p)}`);
     ring.get(b.a)!.push({ to: q, mark: b.stereo ? `${b.stereo}>` : '' });
     ring.get(b.b)!.push({ to: p, mark: b.stereo ? `${b.stereo}<` : '' });
   }
@@ -595,10 +599,17 @@ function chemSig(atoms: SigAtom[], bonds: SigBond[]): string {
   }
   return atoms.map((a) => `${own(a)}[${near.get(a.key)!.sort().join(',')}]`).sort().join(';') + '|' + geo.sort().join(';');
 }
-/** `spin`: d or t for a doublet or triplet (a singlet's 1 is every ordinary atom's too, so not told); `h`: its hydrogenCount, '' when not given; `enh`: its enhanced stereo group (abs, and1, or2). */
+/** `letterA` and `letterB`: the letter of a label the bond meets at each end (c4w:beginAttach, c4w:endAttach), '' or left out where it says none. `spin`: d or t for a doublet or triplet (a singlet's 1 is every ordinary atom's too, so not told); `h`: its hydrogenCount, '' when not given; `enh`: its enhanced stereo group (abs, and1, or2). */
 /** `hand`: its configuration as a chair's shape shows it (Hand), its neighbors by key. */
 interface SigAtom { key: string; type: string; charge: number; iso: number; spin?: string; h?: string; enh?: string; x: number; y: number; rad?: boolean; hand?: { nbrs: string[]; sign: number } }
-interface SigBond { a: string; b: string; order: string; stereo: string; kind?: string }
+interface SigBond { a: string; b: string; order: string; stereo: string; kind?: string; letterA?: string; letterB?: string }
+
+/** The letters a bond meets, as a kept name's signature has them: only those readCml takes. */
+function lettersMet(from: string | number | null | undefined, to: string | number | null | undefined): Pick<SigBond, 'letterA' | 'letterB'> {
+  const of = (v: string | number | null | undefined) => { const n = Number(v); return Number.isInteger(n) && n > 0 && n < MAX_CML_LABEL ? String(n) : ''; };
+  const p = of(from), q = of(to);
+  return p || q ? { letterA: p, letterB: q } : {};
+}
 
 /** A short hash of a text (two FNV-1a 32-bit hashes), standing for it in the next round. */
 function shortHash(t: string): string {
@@ -619,6 +630,12 @@ function shortHash(t: string): string {
 /** A bond mark that has a direction: a wedge, a hash (CML's W and H) or a dative bond; a wavy or bold one has none. */
 const hasWay = (stereo: string, kind?: string): boolean => stereo === 'W' || stereo === 'H' || kind === 'dative';
 
+/** What is told apart about a bond from its first atom's side and from its second's: its direction, and the letters of labels it meets (CONH joined by its C, or by its N). */
+const sides = (b: SigBond): [string, string] => {
+  const way = hasWay(b.stereo, b.kind), met = b.letterA || b.letterB;
+  return [`${way ? '>' : ''}${met ? `@${b.letterA ?? ''}-${b.letterB ?? ''}` : ''}`, `${way ? '<' : ''}${met ? `@${b.letterB ?? ''}-${b.letterA ?? ''}` : ''}`];
+};
+
 function refinedTypes(atoms: SigAtom[], bonds: SigBond[]): Map<string, string> {
   let type = new Map(atoms.map((a) => [a.key, `${a.type}${a.charge || ''}${a.iso ? `@${a.iso}` : ''}${a.spin ? `^${a.spin}` : ''}${a.h ? `H${a.h}` : ''}${a.enh ? `&${a.enh}` : ''}`]));
   const near = new Map<string, { to: string; mark: string }[]>(atoms.map((a) => [a.key, []]));
@@ -630,7 +647,7 @@ function refinedTypes(atoms: SigAtom[], bonds: SigBond[]): Map<string, string> {
     // (a direction only for a bond that has one, a wedge, hash or dative bond: a plain bond drawn the other way
     // round is the same bond; review of PR #1074)
     const kind = b.kind ? `:${b.kind}` : '';
-    const way = hasWay(b.stereo, b.kind) ? ['>', '<'] : ['', ''];
+    const way = sides(b);
     const r = ringOf.get(b) ? `r${ringOf.get(b)}` : '';
     near.get(b.a)!.push({ to: b.b, mark: `${b.order}${b.stereo}${kind}${r}${way[0]}` });
     near.get(b.b)!.push({ to: b.a, mark: `${b.order}${b.stereo}${kind}${r}${way[1]}` });
@@ -815,7 +832,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
       // told by `hand`, as writeCml's signature has it; `drawn`: read here as that wedge, its shape not showing it)
       const chair = notes.wedges.has(notes.ids.get(b) ?? -1);
       const drawn = chair && drawnAs.get(notes.ids.get(b)!) !== 'solid' ? mark : '';
-      return { a, b: z, order: orderOut(order), stereo: !chair && ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '', ...(kind ? { kind } : {}), looks, drawn, from: chair ? a : '' };
+      return { a, b: z, ...lettersMet(b.getAttributeNS(C4W_NS, 'beginAttach') ?? b.getAttribute('c4w:beginAttach'), b.getAttributeNS(C4W_NS, 'endAttach') ?? b.getAttribute('c4w:endAttach')), order: orderOut(order), stereo: !chair && ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '', ...(kind ? { kind } : {}), looks, drawn, from: chair ? a : '' };
     }) : [];
     if (hands.size) {
       const keyOf = new Map(atoms.map((a) => [notes.ids.get(a.el), a.key]));
@@ -890,6 +907,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
   const multi = new Set(c.atoms.filter((a) => a.multi).map((a) => a.id));
   if (c.bonds.some((b) => multi.has(b.a1) || multi.has(b.a2))) warn?.(C4W_MULTICENTER_NOTE);
   c = ionicHapto(c);
+  const lines = ligandLines(c);
   const joined = new Map<number, number>();
   for (const b of c.bonds) if (!outsideValence(b)) for (const id of [b.a1, b.a2]) joined.set(id, (joined.get(id) ?? 0) + Math.max(1, Math.floor(b.order)));
   c = { ...c, atoms: c.atoms.map((a) => chargeBeside(a, joined.get(a.id) ?? 0)) };
@@ -957,7 +975,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       // (the letter of a label the bond meets, the N of OCH2NMe2, which CML has no place for: noted for this program)
       const [from, to] = p === b.a1 ? [b.beginAttach, b.endAttach] : [b.endAttach, b.beginAttach];
       const meets = `${from ? ` c4w:beginAttach="${from}"` : ''}${to ? ` c4w:endAttach="${to}"` : ''}`;
-      return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(p)} ${atomId.get(q)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${guessed}${meets}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
+      return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(p)} ${atomId.get(q)}" order="${order === '4' ? 'T" c4w:order="4' : order === 'S' && lines.has(b.id) ? 'partial01" c4w:order="S' : order}"${own}${guessed}${meets}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
     });
     // (worked out only when the earlier CML kept names to give back: with the hydrogens as written,
     // and, for a file that left some out, without them)
@@ -971,7 +989,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     const sigBonds = (): SigBond[] => bonds.map((b) => {
       // (as the c4w:display written names it: a partial bond's dashes are its order's, not a look of its own)
       const kind = (SIG_KINDS as readonly string[]).includes(b.display) && b.display !== plainLook(b) ? b.display : '';
-      return { a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '', ...(kind ? { kind } : {}) };
+      return { a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, ...lettersMet(b.beginAttach, b.endAttach), order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '', ...(kind ? { kind } : {}) };
     });
     const withH = anyNames ? sigAtoms(true) : [], sb = anyNames ? sigBonds() : [];
     const sig = anyNames ? chemSig(withH, sb) : '';
@@ -1107,6 +1125,20 @@ function ionicHapto(c: Contents): Contents {
       return system.has(b.a1) && system.has(b.a2) && o !== undefined && o !== b.order ? { ...b, order: o } : b;
     }),
   };
+}
+
+/**
+ * The single bonds from a metal to each atom of a ring or chain it holds by all of them (a ferrocene after Split Hapto Bond). Together they are
+ * the ligand's π electrons given to the metal, not a bond more on each carbon, which has its hydrogen and its ring's bonds already:
+ * written as order S, a program that adds up the bonds finds five on every carbon of the ring. So they go out as partial01, a line that
+ * counts as no bond, with the order they are drawn with beside it.
+ */
+function ligandLines(c: Contents): ReadonlySet<number> {
+  const metals = new Set(c.atoms.filter((a) => isMetalAtom(a)).map((a) => a.id));
+  if (!metals.size) return metals;
+  const d = new Doc();
+  d.restoreContents(c);
+  return new Set(lineLigands(d, metals, d.atoms).flatMap((l) => [...l.lines.values()].filter((b) => b.order === 1).map((b) => b.id)));
 }
 
 /** A molecule written: its chemistry with its hydrogens (sig) and without (loose), its signature atoms and bonds, and the middle of its atoms (in bond lengths). */

@@ -35,7 +35,7 @@ import { embedDrawingOf } from './picture-embed';
 import { REF_FIELDS, remapField, type RefKind } from './remap-refs';
 import { cdxmlToCdx } from './cdx';
 import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
-import { extractDrawing } from './clipboard';
+import { drawingBeside } from './extract-drawing';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
 import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml } from './ooxml';
@@ -1775,7 +1775,7 @@ class Writer {
     const framed = [...sel.shapes].some((x) => d.shapes.get(x)?.frame);
     const but = (k: 'captions' | 'arrows' | 'shapes') => new Set(framed ? [...parts.apart[k]].filter((x) => !sel[k].has(x)) : []);
     const without = { captions: but('captions'), arrows: but('arrows'), shapes: but('shapes') };
-    const part = shownOle(extractDrawing(d, sel, without));
+    const part = shownOle(drawingBeside(d, sel, without));
     // (a hidden arrow in a picture of its own, split-slide's hiddenArrow: the picture is what is hidden)
     if (sel.arrows.size && !sel.atoms.size && !sel.captions.size && !sel.shapes.size) for (const r of part.arrows.values()) delete r.hidden;
     // a ChemDraw object not changed here goes back as the file had it, picture and all
@@ -1795,7 +1795,7 @@ class Writer {
     }
     // highlights animated on their own go in pictures of their own, under the structure
     const moving = highlightParts(d, sel).filter((h) => (anims ?? []).some((a) => partHolds(h, a.target)));
-    const bare = moving.length ? shownOle(extractDrawing(d, sel, without)) : part;
+    const bare = moving.length ? shownOle(drawingBeside(d, sel, without)) : part;
     for (const h of moving) {
       for (const a of h.sel.atoms) { const x = bare.atoms.get(a); if (x) { delete x.highlight; delete x.hl; } }
       for (const b of h.sel.bonds) { const x = bare.bonds.get(b); if (x) { delete x.highlight; delete x.hl; } }
@@ -1803,10 +1803,12 @@ class Writer {
     // a ChemDraw object from PowerPoint goes back as one, which opens in ChemDraw (with the drawing as made here kept beside it),
     // and so does every structure when structures are saved as ChemDraw objects
     const prog = obj?.prog ?? (this.opts.chemdrawObjects && part.atoms.size ? chemdrawProg() : undefined);
+    // (the bonds drawn single under an orbital beside the picture, which the CDXML doesn't tell)
+    const sigma = [...part.bonds.values()].flatMap((b, i) => (b.sigma ? [i] : []));
     // a structure as the file read had it: its picture as the file had it, not drawn again (not for
     // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706; nor one with
-    // R/S or E/Z labels, which the file's picture may have been made without)
-    const kept = moving.length || prog || framed && without.captions.size + without.arrows.size + without.shapes.size || showsStereo(part.atoms.values(), part.bonds.values()) ? undefined : this.keptPicture(d, sel);
+    // R/S or E/Z labels or bonds single under an orbital, which the file's picture may have been made without)
+    const kept = moving.length || sigma.length || prog || framed && without.captions.size + without.arrows.size + without.shapes.size || showsStereo(part.atoms.values(), part.bonds.values()) ? undefined : this.keptPicture(d, sel);
     // (with an EMF for a ChemDraw object's preview, whatever the setting: one from the file stays one)
     // (a structure used again, its CDXML the same and no highlight of its own moving, is drawn once for this save, each use
     // still given its own picture part; one that couldn't be drawn is not kept, and is asked for again)
@@ -1816,7 +1818,7 @@ class Writer {
     // (keyed on what the picture is drawn from: an object hidden as a whole is drawn with its parts shown, and its twin
     // shown with a part hidden on its own must not take that picture)
     const drawnCdxml = hideTaken ? writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
-    const key = moving.length || drawnCdxml.length > 2_000_000 ? null : textKey(`${prog ? 'emf' : 'png'}|${drawnCdxml}`);
+    const key = moving.length || drawnCdxml.length > 2_000_000 ? null : textKey(`${prog ? 'emf' : 'png'}|${sigma.join()}|${drawnCdxml}`);
     let pic = kept ?? await this.drawnOnce(key, bare, prog ? { emf: true } : undefined);
     if (!pic) {
       // (a structure's picture that can't be made, or that the option gives nothing for though the structure has parts: the drawing is still saved, with its CDXML, under a light gray stand-in, so it stays on its slide and opens again here)
@@ -1827,7 +1829,7 @@ class Writer {
     }
     const box = [pic.box.x1, pic.box.y1, pic.box.x2, pic.box.y2].map((v) => +v.toFixed(3)).join(' ');
     for (const h of moving) {
-      const only = shownOle(extractDrawing(d, sel, without));
+      const only = shownOle(drawingBeside(d, sel, without));
       only.onlyHighlights = true;
       for (const a of only.atoms.values()) if (!h.sel.atoms.has(a.id)) { delete a.highlight; delete a.hl; }
       for (const b of only.bonds.values()) if (!h.sel.bonds.has(b.id)) { delete b.highlight; delete b.hl; }
