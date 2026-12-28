@@ -215,6 +215,11 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
       if (m.at >= d.index! && (m.at < end || (m.head && m.nuc === '13C' && m.at - end < 160 && /^\s{0,3}(?:\((?:[^()]|\([^()]{0,40}\)){0,120}\))?[\s:,;=]{0,4}$/.test(t.slice(end, m.at))))) marks.splice(k, 1);
     }
   }
+  // (the first list's heading may name no nucleus, "NMR (101 MHz, DMSO-d6) δC 145": its solvent and frequency are that list's)
+  if (marks[0]?.head) {
+    const from = Math.max(0, marks[0].at - 160), own = /(?:^|[\s;.,])(NMR\s{0,3}\((?:[^()]|\([^()]{0,40}\)){0,120}\)[\s:,;]{0,4})$/.exec(t.slice(from, marks[0].at));
+    if (own && !/\d{1,3}[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,3}$/.test(t.slice(from, from + own.index + 1))) marks[0].at -= own[1].length;
+  }
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts
   const ends = [...[...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C')), ...depts].sort((a, b) => a.index! - b.index!);

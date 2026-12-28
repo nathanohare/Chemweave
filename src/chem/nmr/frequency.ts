@@ -875,13 +875,14 @@ export function shiftsAfter(text: string): boolean {
     .split(/(?:^|[\s;,.])(?:(?:cf\.?\s{0,3})?[Ll]it(?:\.|erature(?![A-Za-z])|(?=\s))|[Rr]ef(?:\.|erence)?(?:\s{1,3}(?:values?|data|shifts?))?\s{0,3}[:=]?\s{0,3}(?:δ|\d{1,3}\.\d))/)[0]
     .replace(/(^|[\s;,.])[Rr]ef(?:\.|erenced?)?(?![A-Za-z])(?:[\s(]{0,3}[A-Za-z][\w=-]{0,15}[.,:]?){1,6}[\s(=:]{0,4}(?:δ\s{0,3}(?:=\s{0,3})?)?\d{1,3}(?:\.\d{1,3})?(?![\d.])(?:\s?ppm)?\)?/g, '$1'), other = next.search(/\d{1,3}[A-Z][a-z]?(?:\s{0,3}\{[^{}]{0,20}\})?[\s-]{0,3}NMR/), own = other < 0 ? next : next.slice(0, other);
   // (nor another kind of data, "HRMS (ESI) m/z 299.1")
-  const data = own.search(/(?:^|[^A-Za-z])(?:HRMS|LRMS|MS|IR|Anal\.|m\/z|mp|pH)(?![A-Za-z])/), rest = data < 0 ? own : own.slice(0, data);
+  const data = own.search(/(?:^|[^A-Za-z])(?:HRMS|LRMS|MS|IR|Anal\.|m\/z|mp)(?![A-Za-z])/), rest = data < 0 ? own : own.slice(0, data);
   for (const m of rest.matchAll(/(^|[^\w.])[-−]?\d{1,5}(?:[.,]\d{1,6})?/g)) {
     const at = m.index + m[1].length, end = m.index + m[0].length;
     const after = rest.slice(end, end + 40), range = /^\s{0,2}[-–−]\s{0,2}\d{1,4}(?:\.\d{1,2})?/.exec(after), unit = range ? after.slice(range[0].length) : after;
     // (a year, or seconds, "2 s"; "171.4 s" is a singlet)
     if (/^[-−]?(?:19|20)\d\d$/.test(m[0].slice(m[1].length)) || /^[-−]?\d{1,2}$/.test(m[0].slice(m[1].length)) && /^\s{1,3}m?s(?![A-Za-z])/.test(unit)) continue;
-    if (!UNIT_AFTER.test(unit) && !MHZ_AFTER.test(unit) && !isCited(rest, at) && !NAMES_COMPOUND.test(rest.slice(Math.max(0, at - 12), at))) return true;
+    // (nor a pH, "pH 7.4": but a para proton's label has a shift, "pH 7.20 (t, 1H)")
+    if (!UNIT_AFTER.test(unit) && !MHZ_AFTER.test(unit) && !isAcidity(rest, at) && !isCited(rest, at) && !NAMES_COMPOUND.test(rest.slice(Math.max(0, at - 12), at))) return true;
   }
   return false;
 }

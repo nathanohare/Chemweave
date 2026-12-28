@@ -93,10 +93,26 @@ describe('a para proton with a whole-number shift', () => {
   });
 });
 
+describe('a pH after a solvent’s shift written before the frequency', () => {
+  it('leaves the measured list, whether it is a para proton or an acidity', () => {
+    const early = '1H NMR (CD3CN, δ 1.32) (400 MHz)', rest = '7.20 (t, J = 7.4 Hz, 1H), 2.10 (s, 3H)';
+    for (const t of [`${early} δ pH ${rest}`, `${early} pH 7.4; δ ${rest}`]) {
+      expect(check(t), t).toEqual([['1H', 7.2, 2.1]]);
+      expect(project(t, '1H'), t).toEqual([7.2, 2.1]);
+    }
+  });
+});
+
 describe('carbons with labels and whole-number shifts', () => {
   it('are a carbon list with no nucleus in the heading', () => {
     expect(check('NMR (101 MHz, CDCl3) δ C-1 145, C-2 136')).toEqual([['13C', 145, 136]]);
     expect(check('13C NMR (101 MHz, CDCl3) δ C-1 145, C-2 136')).toEqual([['13C', 145, 136]]);
+  });
+  it('keep the solvent and frequency of a heading that names no nucleus', () => {
+    for (const nucleus of ['', '13C ']) {
+      const [list] = parsePeakLists(`${nucleus}NMR (101 MHz, DMSO-d6) δ C-1 145, C-2 136, 57.3`);
+      expect([list.nuc, list.solvent, list.sf, list.peaks.map((p) => p.value)], nucleus).toEqual(['13C', 'DMSO-d6', 101, [145, 136, 57.3]]);
+    }
   });
 });
 
@@ -172,6 +188,8 @@ describe('a pure compound’s flash point after a mixture’s', () => {
     // no source needed: the text is cut, no value is worked out
     expect(ownFlash('132 °C (open cup) for the 80:20 mixture, 127 °C (closed cup) for the pure compound')).toBe('127 °C (closed cup) for the pure compound');
     expect(ownFlash('127 °C (closed cup), 132 °C (open cup) for the 80:20 mixture')).toBe('127 °C (closed cup)');
+    // (never from its decimal point)
+    for (const join of [' and', ',', '.']) expect(ownFlash(`132 °C for the 80:20 mixture${join} 127.5 °C for the pure compound`), join).toBe('127.5 °C for the pure compound');
     // (the mixture’s own reading in °F is none)
     for (const more of ['270 °F', '270 °F (higher than for pure 2,4-isomer)', '120 °C for the mixture with pure glycerol']) expect(ownFlash(`132 °C for the 80:20 mixture, ${more}`), more).toBe('');
   });
@@ -182,7 +200,7 @@ describe('a liquid’s density before its vapor’s', () => {
     // no source needed: the values are the ones typed
     for (const v of ['(air = 1) 2.4', '2.4 (air = 1)']) expect(readDensity([`0.79 (liquid); vapor; ${v}`]), v).toBe(0.79);
     // (a gas's or vapor's own, against air)
-    for (const t of ['1.25; gas; (NTP, 1992)', '2.07; gas; (air = 1)', '2.0; vapor; (air = 1)', '1.25; gas; (air = 1) 1.0']) expect(readDensity([t]), t).toBeNull();
+    for (const t of ['1.25; gas; (NTP, 1992)', '2.07; gas; (air = 1)', '2.0; vapor; (air = 1)', '1.25; gas; (air = 1) 1.0', '2.07; vapor; (air = 1) 25 °C', '2.07; vapor; (air = 1) 760 mmHg', '2.07; vapor; (air = 1) 1992']) expect(readDensity([t]), t).toBeNull();
     expect(readDensity(['2.07; vapor; (air = 1); 0.60 at 20 °C (liquid)'])).toBe(0.6);
   });
 });
