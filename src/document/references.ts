@@ -696,8 +696,11 @@ const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\(?:math(?:rm|it|bf|s
 /** One font's or box's command straight inside another's, \mbox{\mathrm{2+}}. */
 const FONT_IN_FONT = /\\(?:math(?:rm|it|bf|sf|tt|cal|bb|frak|scr|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|rm|it|bf|sf|tt|[mh]box|ensuremath|operatorname|boldsymbol)\s*\{\s*(\\(?:math(?:rm|it|bf|sf|tt|cal|bb|frak|scr|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|rm|it|bf|sf|tt|[mh]box|ensuremath|operatorname|boldsymbol)\s*\{[^{}]*\})\s*\}/g;
 
+/** The end of a LaTeX command's name (a private-use character) where what ends it is taken away while the text is read (\alpha\ce{Fe}, \alpha_D): a letter after it would run into the name. */
+const NAME_END = '\ue012';
+
 /** What is raised in LaTeX: the characters its commands stand for (and the dot of a radical, .- or (2.)-), without its other commands, braces, signs of math and signs of more scripts. */
-const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, '').replace(/^(\d*|\(\d*)\.(?=\)?[-+]$)/, '$1•').replace(/^\.$/, '•'), '\ue007');
+const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$\ue012]/g, '').replace(/^(\d*|\(\d*)\.(?=\)?[-+]$)/, '$1•').replace(/^\.$/, '•'), '\ue007');
 
 /** The same in braces where it starts with a letter, or it would run into the name of a command before it (\alpha^{D}). */
 const raisedGroup = (s: string): string => { const r = raisedText(s); return /^[A-Za-z]/.test(r) ? `{${r}}` : r; };
@@ -730,7 +733,7 @@ function ceAsText(t: string): string {
       out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedGroup((s[1] ? s[1] + t.slice(brace + 1, to) + '}' : s[2]));
       at = s[1] ? to + 1 : to;
     }
-    out += t.slice(at, end).replace(/_(?=[\d{])/g, '');
+    out += t.slice(at, end).replace(/_(?=[\d{])/g, '').replace(/\\[A-Za-z]+$/, `$&${NAME_END}`);
     from = end + 1;
   }
   return out + t.slice(from);
@@ -764,7 +767,8 @@ function ensuredMath(t: string): string {
 export function delatex(text: string): string {
   // (~ is a space where a line doesn't break, 100~°C, but not in a web address, nor in \~n and \~{}, a letter's mark and the sign itself)
   let t = text.replace(/\\url\s*\{[^{}]*\}|(?:https?:\/\/|www\.|\b10\.\d{4,9}\/)[^\s{}]+|\\[^A-Za-z]|~/g, (m) => (m === '~' ? ' ' : m));
-  t = ceAsText(t);
+  // (a command's name stays apart from what follows once the \ce, the sign of a script or of math, or the mark between them has gone)
+  t = ceAsText(t.replace(/\\[A-Za-z]+(?=[\\_$])/g, `$&${NAME_END}`));
   t = t.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');
   t = t.replace(/\\~\{\}/g, '~').replace(/\\\\/g, ' ').replace(/\\([%_#$&{}])/g, (_m, c: string) => String.fromCharCode(0xe000 + LATEX_ESCAPED.indexOf(c))).replace(/\\[()]/g, '$');
   t = ensuredMath(t);
@@ -793,7 +797,7 @@ export function delatex(text: string): string {
   t = t.replace(/\\([A-Za-z]+)(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
   // small spaces, and marks that only say where a word may break
   t = t.replace(/\\[,;: ]/g, ' ').replace(/\\[-/!]/g, '');
-  return t.replace(/[{}]/g, '').replace(/[\ue000-\ue006]/g, (c) => LATEX_ESCAPED[c.charCodeAt(0) - 0xe000]).replace(/\ue007/g, '^').replace(/\s+/g, ' ').trim();
+  return t.replace(/[{}\ue012]/g, '').replace(/[\ue000-\ue006]/g, (c) => LATEX_ESCAPED[c.charCodeAt(0) - 0xe000]).replace(/\ue007/g, '^').replace(/\s+/g, ' ').trim();
 }
 
 /** A DOI or web address from BibTeX: as it is, but for the characters LaTeX has to escape ({\_}, \%, $<$, \url{…}). */
