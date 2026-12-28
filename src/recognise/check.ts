@@ -55,7 +55,8 @@ export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): P
     if (after) problems.push(`The AI model's SMILES has a space in it, and what comes after it (${after.slice(0, 80)}) was not read.`);
     if (r.note) problems.push('The AI model says: ' + r.note);
   } else {
-    if (!r.graph.symbols.length) problems.push('No structure was found in the picture.');
+    // (atoms read with no place in it are said above)
+    if (!r.graph.symbols.length) { if (!r.graph.smilesAtomCount) problems.push('No structure was found in the picture.'); }
     else {
       if (r.graph.confidence < SURE) problems.push(`The reader is unsure of this one (${Math.round(r.graph.confidence * 100)}% sure).`);
       const shaky = r.graph.symbols.filter((_, i) => (r.graph.atomScores[i] ?? 1) < ATOM_SURE);

@@ -356,8 +356,11 @@ function rolesAsStored(r: Arrow, st: StepRoles, items: Item[], find: (ref: strin
   if (straight) {
     // (an arrow is never a role; a thing that can't be found, such as an empty caption, is left as it is)
     const real = (refs: string[]) => refs.filter((ref) => ref[0] !== 'r');
+    // (one Arrange Scheme took round underneath its structures is in line with none of them)
+    const under = runsUnder(r, st, find);
     const keep = (refs0: string[], before: boolean) => {
       if (!refs0.length) return before ? now.reactants : now.products;
+      if (under) return refs0;
       const refs = real(refs0);
       const kept = refs.filter((ref) => { const it = find(ref); return !it || inCorridor(r, it, refs, find, bond, before); });
       return kept.length === refs0.length ? refs0 : kept.some((ref) => find(ref)) ? kept : before ? now.reactants : now.products;
@@ -380,7 +383,8 @@ function rolesAsStored(r: Arrow, st: StepRoles, items: Item[], find: (ref: strin
     // what is stacked over or under the shaft now (a reagent drawn there since), as worked out
     const known = new Set([...out.reactants, ...out.products, ...out.above, ...out.below, ...(out.plusses ?? []), ...(out.inside ?? [])].map((ref) => find(ref) ?? ref));
     const added = (refs: string[]) => refs.filter((ref) => !known.has(find(ref) ?? ref));
-    const up = added(now.above), down = added(now.below);
+    // (over one that runs underneath the structures, only what is right at it: they stand over it too)
+    const up = added(now.above).filter((ref) => { const it = find(ref); return !under || (!!it && it.box.y2 > Math.max(r.tail.y, r.head.y) - bond); }), down = added(now.below);
     // and a starting material or product drawn in line since (a second reactant, "+ B", added to a
     // step opened from a file; coordinators #796, from #424), with the + signs between them
     // (none another step reads as its own: in A -> B + C -> D, C is the next step's starting
@@ -479,6 +483,16 @@ function inLane(r: Arrow, it: Item, bond: number): boolean {
   if (f.length < 1) return true;
   const x = inFrame(f, it.box), lane = ROLE_LIMITS.lane * bond;
   return x.s1 <= lane && x.s2 >= -lane;
+}
+
+/** Does a level arrow run below its starting materials and products, from under the first to under the second (Arrange Scheme ▸ Tree's step past another structure, or back to an earlier one)? */
+function runsUnder(r: Arrow, st: StepRoles, find: (ref: string) => Item | undefined): boolean {
+  if (Math.abs(r.head.y - r.tail.y) > 0.02 * Math.abs(r.head.x - r.tail.x)) return false;
+  const over = (refs: string[], p: Vec) => {
+    const on = refs.map(find);
+    return on.length > 0 && on.every((it) => !!it && it.box.y2 < p.y) && Math.min(...on.map((it) => it!.box.x1)) <= p.x && Math.max(...on.map((it) => it!.box.x2)) >= p.x;
+  };
+  return over(st.reactants, r.tail) && over(st.products, r.head);
 }
 
 /**

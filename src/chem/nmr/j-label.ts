@@ -35,8 +35,13 @@ const withOwnHz = (t: string): string => (/J/.test(t) && /[Hh][Zz]/.test(t) ? t
   .replace(/(\d(?:[.,]\d{1,3})?)\s{0,3}[Hh][Zz]\s{0,3}(,|(?:,\s{1,3})?[Aa][Nn][Dd]\s|&)\s{0,3}(?=\d{1,4}(?:[.,]\d{1,3})?\s{0,3}[Hh][Zz])/g, (all, value: string, by: string, at: number, whole: string) => (by === ',' || AFTER_J.test(whole.slice(Math.max(0, at - 120), at)) ? `${value}, ` : all))
   .replace(/(\d(?:[.,]\d{1,3})?)(?:\(\d{1,2}\))?\s{0,3}(?:[Hh][Zz]\s{0,3})?;(?=\s{0,3}\d{1,3}(?:[.,]\d{1,3})?(?:\(\d{1,2}\))?\s{0,3}(?:[;,]\s{0,3}\d{1,3}(?:[.,]\d{1,3})?(?:\(\d{1,2}\))?\s{0,3}){0,7}[Hh][Zz])/g, '$1, ') : t);
 
-/** A text without the uncertainties of its couplings, "J = 8.0(2) Hz", "J = 8.0(2), 3.1(1) Hz", "J = 8.0(2), 2.0, 1.5 Hz", "J = 8,0(2), 3,1(1) Hz": the value alone. */
-export const withoutUncertainties = (t: string): string => withOwnHz(t.replace(/(\d)\s?\(\d{1,2}\)(?=(?:\s{0,3}(?:,(?:\s{0,3}(?:and|AND))?|and|AND|&)\s{0,3}\d{1,4}(?:[.,]\d{1,3})?(?!\d)\s?(?:\(\d{1,2}\))?){0,6}\s{0,3}[Hh][Zz])/g, '$1'));
+/** A text with a space for the sign of each negative coupling, "J = −12.5, 7.0 Hz", "J(C,F) = −245.0 Hz": reports give a J's size, and it is what lines are apart by. */
+export const withoutSigns = (t: string): string => (/J/.test(t) ? t
+  .replace(/([=:≈~][ \t\u00a0\u2009\u202f]{0,2})[-−–‐‑‒](?=\d)/g, '$1 ')
+  .replace(/((?:J(?:\([^()\n]{0,15}\))?|[,;]|and|&)[ \t\u00a0\u2009\u202f]{0,2})[-−–‐‑‒](?=\d{1,4}(?:[.,]\d{1,3})?(?:\(\d{1,2}\))?[ \t\u00a0\u2009\u202f]{0,3}(?:(?:[,;]|and|&)[ \t\u00a0\u2009\u202f]{0,3}[-−–‐‑‒]?\d{1,4}(?:[.,]\d{1,3})?(?:\(\d{1,2}\))?[ \t\u00a0\u2009\u202f]{0,3}){0,5}[Hh][Zz])/g, '$1 ') : t);
+
+/** A text without the uncertainties of its couplings, "J = 8.0(2) Hz", "J = 8.0(2), 3.1(1) Hz", "J = 8.0(2), 2.0, 1.5 Hz", "J = 8,0(2), 3,1(1) Hz": the value alone, and without their signs. */
+export const withoutUncertainties = (t: string): string => withOwnHz(withoutSigns(t).replace(/(\d)\s?\(\d{1,2}\)(?=(?:\s{0,3}(?:,(?:\s{0,3}(?:and|AND))?|and|AND|&)\s{0,3}\d{1,4}(?:[.,]\d{1,3})?(?!\d)\s?(?:\(\d{1,2}\))?){0,6}\s{0,3}[Hh][Zz])/g, '$1'));
 
 /**
  * A coupling in a peak's details, [1] its values: "J = 15.9, 7.1 Hz", "JC–F: 245 Hz",

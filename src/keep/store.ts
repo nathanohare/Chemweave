@@ -283,8 +283,13 @@ export function browserStore(): KeepStore {
   };
 }
 
+/** The page's one browser store, and the storage it opens: every part of the app asks through it, so one held up by another tab isn't waited for by a second request behind it. */
+let shared: { of: IDBFactory; store: KeepStore } | null = null;
+
 /** The store for where the app is running. */
 export function keepStore(): KeepStore {
   if (isTauri()) return desktopStore;
-  return typeof indexedDB !== 'undefined' ? browserStore() : memoryStore();
+  if (typeof indexedDB === 'undefined') return memoryStore();
+  if (shared?.of !== indexedDB) shared = { of: indexedDB, store: browserStore() };
+  return shared.store;
 }
