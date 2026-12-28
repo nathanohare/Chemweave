@@ -75,7 +75,7 @@ import { COMMON_ADDUCTS } from './chem/hrms';
 import { addLookups, lookupOf, type LookedUp } from './chem/lookup-smiles';
 import { foundAsText, pubchemName, pubchemFind, pubchemCompound, compoundPage, pubchemCidForCas } from './chem/pubchem';
 import { unreadPart } from './chem/name-error';
-import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, type CasDeps, type CasFound } from './chem/cas';
+import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, casKey, isomerNote, sameIsomerDrawn, ISOMER_NOTE, libraryCasCompound, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
 import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
@@ -288,7 +288,7 @@ import { joinGroupOf, nameInPlaceOf } from './chem/take-place';
 import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countSaltElectrons, electronPrefs, genericMetalNotes } from './chem/electrons';
-import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
+import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, isReservedNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
@@ -6109,6 +6109,7 @@ async function defineNickname(): Promise<void> {
     { ok: 'Define', note: `Select a group attached to a structure by one bond. Its abbreviation can then be typed as an atom label (like Boc or TBS), with formula and mass calculated. The group is ${g.smiles}.` });
   const name = got?.name.trim();
   if (!name) return;
+  if (isReservedNickname(name)) { flash(`“${name}” is a formula. Choose another name.`, 6000); return; }
   if (isBuiltInNickname(name)) { flash(`“${name}” is already an abbreviation. Choose another name.`, 6000); return; }
   if (/\s/.test(name)) { flash('An abbreviation can\'t have spaces in it.'); return; }
   ownNicknames = { ...ownNicknames, [name]: g.smiles };
@@ -20026,7 +20027,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
 
 let analysisTimer = 0;
 /** The structures last analysed, for the panel's buttons. */
-let lastAnalysis: { results: LookedUp[]; frags: Set<number>[]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
+let lastAnalysis: { results: LookedUp[]; frags: Set<number>[]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** Each structure's molfile with its dative bonds kept, which says the isomer a SMILES doesn't (casKey). */ isomers?: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
 /** The ion for m/z, the isotope pattern and the HRMS text: picked in the m/z row of the Analysis panel. */
 const adductSel = { value: COMMON_ADDUCTS[0] };
 $('#analysis-body').addEventListener('change', (e) => {
@@ -20147,28 +20148,31 @@ const casStates = new Map<string, CasState>();
  * A structure's CAS RN line: as looked up this session, else straight from your Compound
  * Library (once it has been read) or the answers kept on this computer, without going online.
  */
-function casStateOf(smiles: string): CasState {
-  const st = casStates.get(smiles);
+function casStateOf(smiles: string, molfile = ''): CasState {
+  const st = casStates.get(casKey(smiles, molfile));
   if (st) return st;
-  const mine = library.loaded ? library.now.compounds.find((c) => c.smiles === smiles && readCas(c.cas)?.kind === 'cas') : undefined;
-  if (mine) return { kind: 'found', cas: [readCas(mine.cas)!.cas], name: mine.name || undefined, from: 'your Compound Library' };
+  const mine = library.loaded ? libraryCasCompound(library.now.compounds, smiles, molfile, (c) => readCas(c.cas)?.kind === 'cas') : undefined;
+  const unsure = mine && !sameIsomerDrawn(mine, molfile) ? ISOMER_NOTE : '';
+  if (mine) return { kind: 'found', cas: [readCas(mine.cas)!.cas], name: mine.name || undefined, from: 'your Compound Library', ...(unsure && { note: unsure }) };
   const kept = casMemory.byKey(smiles);
-  if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source, ...(foundAsText(kept.as) && { note: foundAsText(kept.as) }) };
+  const note = kept ? isomerNote(foundAsText(kept.as) ?? '', molfile) : '';
+  if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source, ...(note && { note }) };
   return { kind: 'idle' };
 }
 
 /** The Analysis panel's Find button (and Find CAS RN): the structure's CAS RN, shown in its line. */
-async function findCas(smiles: string, fresh = false): Promise<CasFound | null> {
-  if (casStates.get(smiles)?.kind === 'busy') return null;
-  casStates.set(smiles, { kind: 'busy' });
+async function findCas(smiles: string, fresh = false, molfile = ''): Promise<CasFound | null> {
+  const key = casKey(smiles, molfile);
+  if (casStates.get(key)?.kind === 'busy') return null;
+  casStates.set(key, { kind: 'busy' });
   scheduleAnalysis(true);
   let got: CasFound;
   try {
-    got = await casForStructure(smiles, casDeps(), fresh);
+    got = await casForStructure(smiles, casDeps(), fresh, molfile);
   } catch (e) {
     got = { kind: 'error', message: (e as Error).message };
   }
-  casStates.set(smiles, got);
+  casStates.set(key, got);
   scheduleAnalysis(true);
   return got;
 }
@@ -20230,7 +20234,8 @@ async function findCasChosen(): Promise<void> {
   const key = await chosenLookup(f);
   if (!key) return;
   showAnalysisList();
-  const got = await findCas(key, casStates.get(key)?.kind === 'none' || casStates.get(key)?.kind === 'error');
+  const molfile = drawnOutMolfile(doc, weighInputs(doc, f, editor.measure()).atoms, { coordination: true }).molblock, had = casStates.get(casKey(key, molfile))?.kind;
+  const got = await findCas(key, had === 'none' || had === 'error', molfile);
   $('#analysis-body .an-cas')?.scrollIntoView({ block: 'nearest' });
   if (got?.kind === 'found') flash(`CAS RN ${got.cas[0]}${got.name ? ` (${got.name})` : ''}, from ${got.from}. It is in the Analysis panel.${got.note ? ` ${got.note}` : ''}`, got.note ? 10000 : undefined);
   else if (got) flash(got.message, 7000);
@@ -20281,7 +20286,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   const page = t.closest<HTMLElement>('[data-pubchem-page]');
   if (page) { e.preventDefault(); openWebPage(compoundPage(Number(page.dataset.pubchemPage))); return; }
   const findBtn = t.closest<HTMLButtonElement>('button[data-cas]');
-  if (findBtn && lastAnalysis) { const r = lastAnalysis.results[Number(findBtn.dataset.cas)]; if (r?.smiles) void findCas(lookupOf(r), casStates.has(lookupOf(r))); return; }
+  if (findBtn && lastAnalysis) { const r = lastAnalysis.results[Number(findBtn.dataset.cas)]; const mb = lastAnalysis.isomers?.[Number(findBtn.dataset.cas)]; if (r?.smiles) void findCas(lookupOf(r), casStates.has(casKey(lookupOf(r), mb)), mb); return; }
   const look = t.closest<HTMLButtonElement>('button[data-pubchem]');
   if (look && lastAnalysis) { const r = lastAnalysis.results[Number(look.dataset.pubchem)]; if (r?.smiles) void lookUpOnPubChem(lookupOf(r)); return; }
   const b = t.closest<HTMLButtonElement>('button[data-insert]');
@@ -20301,7 +20306,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   if (!frag || (!frag.size && !texts.length)) return;
   if (kind === 'formula') { if (frag.size) { void attachDescriptors([frag]); return; } }
   if (kind === 'cas') {
-    const st = r?.smiles ? casStateOf(lookupOf(r)) : null;
+    const st = r?.smiles ? casStateOf(lookupOf(r), lastAnalysis.isomers?.[Number(n)]) : null;
     if (st?.kind !== 'found') return;
     if (texts.length) { underText('CAS Caption', casRuns(st.cas[0], st.note)); return; }
     const m = editor.measure();
@@ -20658,7 +20663,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   }
   await addLookups(doc, results.map((r, i) => ({ r, atoms: polymers[i] ? [] : frags[i], species: placeSpecies(doc, extras[i], editor.measure()) })), groups, (mols) => chem.analyze(mols));
   if (stale()) return;
-  lastAnalysis = { results, frags, texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), shown: shownKey, version: shownVersion, restores: shownRestores };
+  lastAnalysis = { results, frags, texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), isomers: frags.map((ids) => (ids.size ? drawnOutMolfile(doc, ids, { coordination: true }).molblock : '')), shown: shownKey, version: shownVersion, restores: shownRestores };
   // once the namer is running, every structure analysed gets its name without asking
   const prefs = analysisPrefs();
   const nameShown = prefs.autoName && prefs.rows.some((x) => x.key === 'name' && x.on);
@@ -20701,7 +20706,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids, (extras[i] ?? []).filter((c) => (captionSpecies(doc, c, editor.measure())?.charge ?? 0) < 0).length), genericMetalNotes(doc, ids)) : '',
       name: lookup ? nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }) : '',
       pubchem: lookup && lookupOf(r) ? pubchemHtml(pubchemStates.get(lookupOf(r)) ?? { kind: 'idle' }, i) : '',
-      cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r)), i) : undefined,
+      cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r), lastAnalysis?.isomers?.[i]), i) : undefined,
     }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }

@@ -1,0 +1,1 @@
+Fixed: Canvas: the Analysis panel no longer shows one metal or axial isomer the CAS RN of the other from your Compound Library (cisplatin and transplatin). Answers found online by SMILES, which can’t tell such isomers apart, now say so.
