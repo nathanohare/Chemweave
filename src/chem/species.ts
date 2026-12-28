@@ -22,7 +22,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
+import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
 import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
@@ -392,18 +392,6 @@ function writtenH(body: string, freeL = false): number | null {
     stack[stack.length - 1] += h * Math.max(1, t.count);
   }
   return stack.length === 1 ? stack[0] : null;
-}
-
-/** A complex ion, its O2 held by both oxygens where the neutral label would have it as a molecule on its iron or cobalt: K[Fe(TPP)(O2)] is a peroxide or superoxide (LabelBuilder.endOnOxygen). */
-function sideOnOxygen(g: MiniGraph): MiniGraph {
-  const ends = g.bonds.flatMap((b) => {
-    const link = b.order === 9 && g.atoms[b.a].z === 8 && isMetal(g.atoms[b.b].z) ? g.bonds.find((x) => x !== b && x.order === 2 && (x.a === b.a || x.b === b.a)) : undefined;
-    const other = link && (link.a === b.a ? link.b : link.a);
-    return link && other !== undefined && g.atoms[other].z === 8 ? [{ b, link, other }] : [];
-  });
-  if (!ends.length) return g;
-  const single = new Set(ends.flatMap((e) => [e.b, e.link]));
-  return { ...g, bonds: [...g.bonds.map((x) => (single.has(x) ? { ...x, order: 1 } : x)), ...ends.map((e) => ({ ...e.b, a: e.other, order: 1 }))] };
 }
 
 /**

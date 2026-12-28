@@ -1543,7 +1543,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // atom for atom: then its atoms are the label's in the same order)
     const asWritten = (): boolean => readAsWritten(labelGraph(a.label!, own, doc.degree(id)), g!);
     if (a.label && (!a.group || asWritten()) && g.atoms.length > 1 && !(isCarbonylLabel(a.label) && toMetal(id))) labelAt.set(id, { base, label: a.label, ext: own, read: own - later, n: g.atoms.length, ...(a.group ? { kept: g } : {}) });
-    if (a.label && !a.group && !a.charge && (doc.degree(id) > 1 || toMetal(id))) g = wholeNitrate(g);
+    if (a.label && !a.group && !a.charge && doc.degree(id) > 1) g = wholeNitrate(g);
     const onO = a.label ? oxoanionOxygens(g) : [];
     if (onO.length) anionAt.set(id, onO);
     // For a file, the group's atoms laid out at bond length, away from the atoms it is bonded to, and

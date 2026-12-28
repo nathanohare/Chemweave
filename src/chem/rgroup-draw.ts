@@ -110,13 +110,19 @@ const plainBond = (b: Bond): boolean => b.display === 'solid';
 
 /** The numbers of bonds an atom with no charge has, for the elements a group may start with; its label shows its hydrogens, so a phosphorus or sulfur has one of these. */
 const BONDS_OF: Readonly<Record<number, readonly number[]>> = { 1: [1], 5: [3], 7: [3], 8: [2], 9: [1], 14: [4], 15: [3, 5], 16: [2, 4, 6], 17: [1], 34: [2, 4, 6], 35: [1], 53: [1] };
-/** Whether the atom a label is bonded by (CF3, CH3, Ph, the O of OMe, the N of NMe2 or NO2) would have more bonds than it takes, with bonds of these orders in all to the rest. */
-function labelOverfull(a: Atom, orders: number): boolean {
+/**
+ * Whether the atom a label is bonded by (CF3, CH3, Ph, the O of OMe, the N of NMe2 or NO2) would have more bonds than it takes, with bonds of these
+ * orders in all to the core. One that is no carbon is asked only about a double or triple bond (`multiple`), with those to what is drawn on it (`drawn`):
+ * between two single bonds, O2 or NHCO, it is a link, whose far end may hold the other.
+ */
+function labelOverfull(a: Atom, orders: number, multiple: boolean, drawn: number): boolean {
   const own = (g: MiniGraph) => g.bonds.filter((b) => b.a === 0 || b.b === 0);
   const sum = (g: MiniGraph) => own(g).reduce((t, b) => t + b.order, 0);
   const g = atomLabelGraph(a), c = g?.atoms[0];
   if (!g || !c || c.dummy) return false;
   if (c.z === 6) return (c.aromatic ? 3 : sum(g)) + (c.hCount ?? 0) + Math.abs(c.charge) + orders > 4;
+  if (!multiple) return false;
+  orders += drawn;
   // (read with those bonds, as N2 and NH are: =N2 is a diazo group's, and =NH an imine's)
   const h = atomLabelGraph(a, orders), x = h?.atoms[0], most = x && BONDS_OF[x.z];
   if (!h || !x || x.dummy || x.aromatic || !most) return false;
@@ -202,7 +208,7 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
   }
   // (a bond to a metal, a hydrogen bond and the like take no hydrogen)
   const extra = core.reduce((t, b) => t + (outsideValence(b) ? 0 : b.order), 0) - bond.order;
-  if (extra > 0 && first.label && labelOverfull(first, bond.order + extra)) return false;
+  if (extra > 0 && first.label && labelOverfull(first, bond.order + extra, core.length === 1 && core[0].order > 1, g.valenceSum(first.id) - bond.order)) return false;
   if (core.length && extra > 0 && !first.label && hasImplicitH(first.z) && implicitHydrogens(first.z, g.valenceSum(first.id), first.charge) < extra) return false;
   // the way out: from the atoms the core bonds it by
   let dx = 0, dy = 0;

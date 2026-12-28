@@ -36,14 +36,20 @@ const warnings = (doc: Doc): string[] => [...doc.atoms.values()].flatMap((a) => 
 
 describe('the O2 of an iron or cobalt porphyrin or phthalocyanine', () => {
   // Held end-on and bent, Fe–O–O about 131° in Fe(PF)(1-MeIm)(O2): Bertini, Gray, Lippard and Valentine, Bioinorganic Chemistry, 1994, table 4.8.
-  it.each(['Fe(TPP)O2', 'FeTPPO2', 'Fe(TPP)(O2)', 'CoTPPO2', 'Fe(Pc)O2', 'FePcO2', 'Fe(TPP)(O2)(py)', 'Fe(TPP)(1-MeIm)(O2)'])('%s is held by one oxygen', (label) => {
+  it.each(['Fe(TPP)O2', 'FeTPPO2', 'Fe(TPP)(O2)', 'CoTPPO2', 'Fe(Pc)O2', 'FePcO2', 'Fe(TPP)(O2)(py)', 'Fe(TPP)(1-MeIm)(O2)', 'Fe(py)(TPP)(O2)'])('%s is held by one oxygen', (label) => {
     expect(saved(label)).toMatch(/O=\[O\]->\[(?:Fe|Co)\]|\[(?:Fe|Co)\]\d?\d?\(?<-\[O\]=O/);
   });
   it('agrees with its electron count, a neutral ligand on iron(II)', () => {
     const doc = alone('Fe(TPP)O2'), [c] = countElectrons(doc, [...doc.atoms.keys()][0]);
     expect(c.oxidation).toBe(2);
   });
-  it.each(['Mn(TPP)O2', 'Pt(O2)(PPh3)2', 'Co(bpy)2(O2)', 'K[Fe(TPP)(O2)]', 'K[Co(TPP)O2]', 'K2[Fe(TPP)(O2)]', 'NBu4[Fe(TPP)(O2)]', '[Fe(TPP)(O2)]-', '[Fe(TPP)(O2)]+'])('%s keeps a peroxide held by both', (label) => expect(saved(label)).toMatch(/\[O\]\[O\]/));
+  it.each(['Mn(TPP)O2', 'Pt(O2)(PPh3)2', 'Co(bpy)2(O2)', 'K[Fe(TPP)(O2)]', 'K[Co(TPP)O2]', 'K2[Fe(TPP)(O2)]', 'NBu4[Fe(TPP)(O2)]', '[Fe(TPP)(O2)]-', '[Fe(TPP)(O2)]+', 'NaFe(TPP)(O2)'])('%s keeps a peroxide held by both', (label) => expect(saved(label)).toMatch(/\[O\]\[O\]/));
+  it('keeps a peroxide with its charge beside the label, as with it typed', () => {
+    const doc = alone('Fe(TPP)(O2)');
+    doc.edit('Charge', () => doc.updateAtom([...doc.atoms.keys()][0], { charge: -1 }));
+    expect(smiles(doc)).toMatch(/\[O\]\d?\[O\]|\[O\]\d?\[Fe[^\]]*\]\S*\[O\]\d/);
+    expect(smiles(doc)).not.toContain('=[O]->');
+  });
   it.each([['Fe(TPP)O2H', 'FeTPPO2H'], ['FePcO2H', 'Fe(Pc)(O2H)'], ['Fe(TPP)O2CMe', 'FeTPPO2CMe']])('%s is read as %s is', (label, as) => {
     expect(saved(label)).toBe(saved(as));
     expect(saved(label)).not.toMatch(/=\[?Fe|\[Fe\]\d*\(=/);
@@ -85,24 +91,20 @@ describe('aluminum with one group too many', () => {
   it.each(['AlEt2Cl', 'AlEtCl2', 'LiAlEt3Cl', 'AlEt2Cl(THF)', 'AlEt3Cl-', 'AlCl3', 'Me2AlCl2'])('%s is not', (label) => expect(warnings(alone(label)).join()).not.toContain('higher oxidation state'));
 });
 
-it('a nitrate typed with its charge on aluminum is saved, and said to be uncertain as a sulfate is', () => {
-  const doc = onMetal(13, 'NO3-');
-  expect(smiles(doc)).toContain('[N+]');
-  expect(warnings(doc).join()).toContain('may be read wrongly');
-});
-
 describe('a group put on a double bond', () => {
-  const put = (label: string, charge = 0, order = 2): boolean => {
+  const put = (label: string, charge = 0, order = 2, more: { on?: string; link?: boolean } = {}): boolean => {
     const drawing = new Doc();
-    drawing.edit('Draw', () => { const p = drawing.addAtom(0, 0, 6, { attach: 'Wavy' }), a = drawing.addAtom(14, 0, 6, { label, charge }); drawing.addBond(p.id, a.id, 1); });
+    drawing.edit('Draw', () => { const p = drawing.addAtom(0, 0, 6, { attach: 'Wavy' }), a = drawing.addAtom(14, 0, 6, { label, charge }); drawing.addBond(p.id, a.id, 1); if (more.on) drawing.addBond(a.id, drawing.addAtom(28, 0, 6, { label: more.on }).id, 1); });
     const doc = new Doc();
     let r = 0;
-    doc.edit('Draw', () => { const c = doc.addAtom(0, 0, 6); r = doc.addAtom(14, 0, 6, { label: 'R1' }).id; doc.addBond(c.id, r, order); });
+    doc.edit('Draw', () => { const c = doc.addAtom(0, 0, 6); r = doc.addAtom(14, 0, 6, { label: 'R1' }).id; doc.addBond(c.id, r, order); if (more.link) doc.addBond(r, doc.addAtom(28, 0, 6).id, 1); });
     const { atoms, bonds } = drawing;
     let ok = false;
     doc.edit('Put', () => { ok = graftGroup(doc, r, { drawing: { atoms: [...atoms.values()], bonds: [...bonds.values()], captions: [], arrows: [], shapes: [] } }, ACS_1996.bondLength); });
     return ok;
   };
+  it.each(['O2', 'S2', 'N=N', 'OCH2', 'NHCO', 'OC(O)', 'OSiMe2', 'SO2NH', 'O(CH2)2'])('%s links two atoms of the core by single bonds', (label) => expect(put(label, 0, 1, { link: true })).toBe(true));
+  it.each([['SMe', 'Me'], ['PPh2', 'Ph']])('%s with a drawn %s has room for it', (label, on) => expect(put(label, 0, 2, { on })).toBe(true));
   it.each(['OMe', 'OH', 'NMe2', 'NO2', 'NH2', 'F', 'Cl', 'Br', 'SMe', 'SO2Me', 'SiMe3', 'PPh2'])('%s has no room for it', (label) => expect(put(label)).toBe(false));
   it.each(['O', 'NH', 'NMe', 'NOH', 'N2', 'CH2', 'CHMe', 'S', 'SMe2', 'S(O)Me2', 'PPh3', 'PPh', 'SiMe2'])('%s has', (label) => expect(put(label)).toBe(true));
   it.each([['NMe2', 1, 2], ['OMe', 1, 2], ['BMe2', -1, 2], ['NMe', 1, 3], ['N', 0, 3], ['N(=O)', 0, 3], ['OMe', 0, 1], ['Cl', 0, 1], ['SMe', 0, 1], ['SO2Me', 0, 1], ['PPh2', 0, 1]])('%s with a charge of %i has room for a bond of order %i', (label, charge, order) => expect(put(label, charge, order)).toBe(true));

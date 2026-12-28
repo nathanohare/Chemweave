@@ -3933,6 +3933,8 @@ class LabelBuilder {
    * about 131° in Fe(PF)(1-MeIm)(O₂) (Bertini, Gray, Lippard and Valentine, Bioinorganic Chemistry, 1994, chapter 4, table 4.8).
    */
   private endOnOxygen(): void {
+    // (not in a complex ion, NaFe(TPP)(O2): a peroxide or superoxide)
+    if (this.given) return;
     const { atoms, bonds } = this.g, m = atoms.findIndex((a) => (a.z === 26 || a.z === 27) && !a.charge && !a.dummy);
     if (m < 0) return;
     const on = (i: number) => bonds.filter((b) => b.a === i || b.b === i), far = (b: MiniBond, i: number) => (b.a === i ? b.b : b.a);
@@ -3941,9 +3943,16 @@ class LabelBuilder {
     if (!link) return;
     // (two of the macrocycle's N have the metal's own bonds, in one group of atoms with the other two, whose pairs are given later: not two amides, nor a bipyridine)
     const twoCarbons = (i: number) => atoms[i].z === 7 && !atoms[i].hCount && on(i).filter((b) => atoms[far(b, i)].z === 6).length === 2;
-    const ring = held.filter((i) => twoCarbons(i) && on(i).some((b) => far(b, i) === m && b.order === 1)), seen = new Set(ring.slice(0, 1)), todo = [...seen];
-    while (todo.length) { const i = todo.pop()!; for (const b of on(i)) { const j = far(b, i); if (j !== m && !seen.has(j)) { seen.add(j); todo.push(j); } } }
-    if (ring.filter((i) => seen.has(i)).length < 2 || [...seen].filter(twoCarbons).length < 4) return;
+    const ring = held.filter((i) => twoCarbons(i) && on(i).some((b) => far(b, i) === m && b.order === 1));
+    // (each ligand's atoms from its first N: a pyridine written before the macrocycle, Fe(py)(TPP)(O2), is one of its own)
+    const seen = new Set<number>(), macrocycle = ring.some((start) => {
+      if (seen.has(start)) return false;
+      const part = [start];
+      seen.add(start);
+      for (let k = 0; k < part.length; k++) for (const b of on(part[k])) { const j = far(b, part[k]); if (j !== m && !seen.has(j)) { seen.add(j); part.push(j); } } // bounded: each atom once
+      return part.filter((i) => ring.includes(i)).length > 1 && part.filter(twoCarbons).length > 3;
+    });
+    if (!macrocycle) return;
     const [own, other] = oxygens;
     link.order = 2;
     bonds.splice(bonds.findIndex((b) => (b.a === other && b.b === m) || (b.a === m && b.b === other)), 1);
@@ -6851,6 +6860,18 @@ function inOnePair(label: string): boolean {
   return false;
 }
 
+/** A complex ion, its O2 held by both oxygens where the neutral label would have it as a molecule on its iron or cobalt: K[Fe(TPP)(O2)] is a peroxide or superoxide (LabelBuilder.endOnOxygen). */
+export function sideOnOxygen(g: MiniGraph): MiniGraph {
+  const ends = g.bonds.flatMap((b) => {
+    const link = b.order === 9 && g.atoms[b.a].z === 8 && isMetal(g.atoms[b.b].z) ? g.bonds.find((x) => x !== b && x.order === 2 && (x.a === b.a || x.b === b.a)) : undefined;
+    const other = link && (link.a === b.a ? link.b : link.a);
+    return link && other !== undefined && g.atoms[other].z === 8 ? [{ b, link, other }] : [];
+  });
+  if (!ends.length) return g;
+  const single = new Set(ends.flatMap((e) => [e.b, e.link]));
+  return { ...g, bonds: [...g.bonds.map((x) => (single.has(x) ? { ...x, order: 1 } : x)), ...ends.map((e) => ({ ...e.b, a: e.other, order: 1 }))] };
+}
+
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (label.length > MAX_LABEL_TEXT) return r;
@@ -8006,7 +8027,9 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   if (a.charge === -2 && a.label) { const r = buildLabel(a.label, ext, -2); if (r.dianion) return r.g; }
   // (a metal's label, its charge beside it: AlCl2OMe2 with a − has two methoxides, as AlCl2OMe2− has)
   const read = a.label && a.charge && !NICKNAMES[a.label] && leadingMetal(a.label) !== null ? countedInBrackets(a.label, ext, a.charge) : a.label;
-  return read ? labelGraph(read, ext, a.charge ? undefined : bonds) : null;
+  const g = read ? labelGraph(read, ext, a.charge ? undefined : bonds) : null;
+  // (the charge beside it makes it a complex ion, as with it typed: Fe(TPP)(O2) with −1)
+  return g && a.charge ? sideOnOxygen(g) : g;
 }
 
 /**
