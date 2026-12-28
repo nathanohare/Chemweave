@@ -120,7 +120,8 @@ describe('one wedge drawn by hand on a chair, saved and opened again', () => {
       doc.edit('Water', () => {
         const oxygen = [...doc.atoms.values()].find((a) => a.z === 8 && doc.degree(a.id) === 1)!;
         const water = doc.addAtom(oxygen.x + 30, oxygen.y + 30, 8);
-        doc.addBond(oxygen.id, water.id, 1, { display } as never);
+        // (a dative bond from the water's oxygen)
+        doc.addBond(display === 'dative' ? water.id : oxygen.id, display === 'dative' ? oxygen.id : water.id, 1, display);
       });
       const back = readCdxml(writeCdxml(doc)).doc;
       expect(smilesOf(back), `${display}, ${what}`).toBe(smilesOf(doc));

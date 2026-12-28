@@ -2609,7 +2609,8 @@ const DISPLAY: Record<FStereo, BondDisplay> = { wedge: 'wedge', hash: 'hashWedge
  * How a bond read from a file is drawn. An "either" double bond is drawn crossed only where it could
  * be E or Z (each end bonded to something else; a label's S=O written out is not), and only with
  * `either`: for a real file someone opened or pasted, not the chemistry engine's molfile for a
- * SMILES or one kept in an SI project, which marks every double bond the SMILES leaves open so.
+ * SMILES or one kept in an SI project, which marks every double bond the SMILES leaves open so (the command line's
+ * and MCP draw ask for it: addMolfile's `either`).
  */
 function bondDisplay(m: FMol, b: FBond, either: boolean, byAtom: Map<number, number[]>): BondDisplay {
   if (b.dative) return 'dative';

@@ -2391,7 +2391,7 @@ const isBond = (it: Item): it is BondItem => 'bond' in it;
 export const MAX_LABEL_ATOMS = 2000;
 class TooBig extends Error {}
 /** The longest text read as chemistry: several of the reader's steps take the length squared, so a file's huge label would stop the program. */
-export const MAX_LABEL_TEXT = 4000;
+export const MAX_LABEL_TEXT = 2000;
 /** The most brackets inside one another that a label is read with: each is read by the one around it, thousands would overflow the stack. */
 const MAX_NESTING = 100;
 
@@ -2691,7 +2691,7 @@ function countedLigand(items: Item[], i: number, metal: string, given: number): 
  * complex's charge where the text doesn't have it: the ligands are the same wherever the charge is written.
  */
 export function countedInBrackets(label: string, ext = 0, charge = 0): string {
-  if (!/[OS][^()]*\d|O(?:R|Ar)/.test(label)) return label;
+  if (label.length > MAX_LABEL_TEXT || !/[OS][^()]*\d|O(?:R|Ar)/.test(label)) return label;
   const items = groupItems(formulaGroups(tokenize(label))), read = items && metalAnions(items, ext, charge);
   if (!items || !read) return label;
   const given = new Set(items);

@@ -26,5 +26,7 @@ describe('a group anchored at a hydrogen', () => {
   it('has its sides worked out without a missing atom', () => {
     expect(() => hasTwoSides(parseSmiles('[H]C(F)Cl'), 2, { end: { at: 0, other: 1 } })).not.toThrow();
     expect(() => hasTwoSides(parseSmiles('[H]C(F)(Cl)Br'), 1)).not.toThrow();
+    // (nor where the hydrogen is at the other end of a group with a bond at each end)
+    expect(() => hasTwoSides(parseSmiles('[H]CC(F)Cl'), 2, { end: { at: 2, other: 0 } })).not.toThrow();
   });
 });
