@@ -9,7 +9,7 @@ import { minOf, pushAll } from '../io/min-max';
 import { flagOwners as flagOwnersOf } from './chiral-flag';
 import { toMolfile } from './molfile';
 import { v30Lines } from './molfile-header';
-import { expandNumbered, groupsRound, ionLabel, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup } from './polymer';
+import { expandNumbered, groupsRound, ionLabel, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, unitOf } from './polymer';
 import type { PlacedSpecies } from './species';
 
 /** What the chemistry engine is asked for a polymer: its molfile, and each repeat unit's and the end groups'. */
@@ -30,11 +30,18 @@ export interface PolymerForm {
 /** A polymer's SMILES (a CXSMILES with its repeat groups), its repeat unit's (several, with a dot between them), and that unit with the end groups, each on its own (what a search reads). */
 export interface PolymerSmiles { smiles: string; unit: string; parts: string }
 
-/** Whether a structure has a polymer's repeat group: one labeled with a letter or a range, not a count. */
+/**
+ * Whether a structure has a polymer's repeat group: one labeled with a letter or a range, not a
+ * count. A molecule of its own drawn inside the brackets, a solvent or a counterion beside the
+ * chain, is no polymer: the repeat group has to be one of this structure's (unitOf), with a bond of
+ * its own crossing a bracket.
+ */
 export function isPolymer(atoms: Iterable<number>, groups: readonly RepeatGroup[]): boolean {
   if (!groups.some((g) => g.count === null)) return false;
   const ids = new Set(atoms);
-  return groups.some((g) => g.count === null && !ionLabel(g.text) && g.inner.some((id) => ids.has(id)));
+  // (unitOf: a chain's brackets are this structure's only where one of the bonds crossing them is
+  // its own, so a counterion or another molecule drawn inside them is no polymer)
+  return groups.some((g) => g.count === null && !ionLabel(g.text) && unitOf(g, ids));
 }
 
 /** What is said of a reaction's polymers in a file that has one unit of each, with their names where they have one; '' with none. */
@@ -87,7 +94,9 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
   groups = groups.filter((g) => !ionLabel(g.text));
   const x = expandNumbered(doc, atoms, groups, undefined, species);
   const mine = new Set(atoms);
-  const left = x ? x.left : groups.filter((g) => g.count !== 1 && g.inner.some((id) => mine.has(id)));
+  // (the groups this structure is a unit of: a chain's brackets with a counterion of another
+  // structure inside them are not among them, as isPolymer counts them)
+  const left = x ? x.left : groups.filter((g) => g.count !== 1 && unitOf(g, mine));
   if (left.some((g) => g.count !== null)) return null;
   const d = x?.doc ?? doc, ids = x?.ids ?? [...atoms];
   const typed = speciesDrawnOut<PlacedSpecies & { from?: Vec; made?: MadeFor }>(species, x);

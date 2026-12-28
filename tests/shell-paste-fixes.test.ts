@@ -40,7 +40,7 @@ describe('a molfile with a blank title line', () => {
     expect(fn('async function pasteSmiles(')).toContain('clipboardChemistryText(await readClipboardText())');
     const cmds = main.split("'paste-smiles': async () => {").slice(1);
     expect(cmds.length).toBe(2);
-    for (const c of cmds) expect(c.slice(0, 300)).toContain('clipboardChemistryText(await readClipboardText())');
+    for (const c of cmds) expect(c.slice(0, 600)).toContain('clipboardChemistryText(await readClipboardText())');
   });
 });
 

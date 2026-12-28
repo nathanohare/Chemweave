@@ -68,6 +68,8 @@ import { MAX_PLACE, nearPlace, placesOf } from './far-places';
 import { withoutBook } from '../sheet/chart-box';
 import { ROLE_LISTS } from '../chem/gone-atoms';
 import { fragSpans, fragAtomsIn } from './kept-refs';
+import { staleStereoLabels } from './stale-stereo';
+import { deepEqual, sameExcept } from './same-except';
 
 /**
  * The drawing's map-number look as the page tag's JSON: saved when the drawing has a look of its
@@ -107,6 +109,14 @@ export interface WriteOptions {
   notes?: string[];
   /** The CDXML goes on to CDX: CDX properties kept from a CDX file stay in it (see cdx.ts CDX_KEEP). */
   cdx?: boolean;
+  /**
+   * The R/S and E/Z labels could not all be worked out in time (off-screen-stereo.ts stereoReady):
+   * each label of a part edited since it was last worked out is left out of the file, rather than
+   * written as it was before the edit, which may now say the wrong thing. A label typed by hand
+   * stays, and so does one from the file on a structure nothing has changed in. The labels to leave out
+   * (staleStereoLabels), or true to work them out here.
+   */
+  staleStereoOut?: boolean | ReadonlySet<string>;
 }
 
 const NEW_PROLOG = '<?xml version="1.0" encoding="UTF-8" ?>\n<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >\n';
@@ -274,7 +284,8 @@ class CdxmlWriter {
 
   write(): string {
     const doc = this.doc;
-    const src = doc.source;
+    const src = doc.source, stale = this.opts.staleStereoOut;
+    if (stale) this.staleLabels = stale === true ? staleStereoLabels(doc) : stale;
     // (worked out first: opening the file may take an id, for a page the file hasn't got; review F540)
     let maxId = src?.maxId ?? 0;
     for (const m of [doc.atoms, doc.bonds, doc.captions, doc.arrows, doc.shapes] as Map<number, Entity>[]) for (const id of m.keys()) if (id > maxId) maxId = id;
@@ -1026,7 +1037,7 @@ class CdxmlWriter {
       target.insertBefore(e, this.afterAtoms(target).b ?? null);
       wrote = true;
     }
-    if (this.untouched(a) && !a.showStereo && !a.stereoLabel) {
+    if (this.untouched(a) && !a.showStereo && !a.stereoLabel && !this.staleLabels.has('a' + a.id)) {
       if (this.restyleLabel(e, a)) wrote = true;
       if (wrote) this.changed = true;
       return wrote;
@@ -1105,7 +1116,7 @@ class CdxmlWriter {
     this.bondEls.set(b.id, e);
     let wrote = false;
     if (e.parentElement !== target) { target.appendChild(e); wrote = true; }
-    if (this.doc.source?.loaded?.has(b) && !b.showStereo && !b.stereoLabel && this.untouched(this.doc.atoms.get(b.a1)!) && this.untouched(this.doc.atoms.get(b.a2)!)) {
+    if (this.doc.source?.loaded?.has(b) && !b.showStereo && !b.stereoLabel && !this.staleLabels.has('b' + b.id) && this.untouched(this.doc.atoms.get(b.a1)!) && this.untouched(this.doc.atoms.get(b.a2)!)) {
       // (a chair saved by a version that gave it wedges)
       if (this.shapeWedgeOff(e, b)) wrote = true;
       if (wrote) this.changed = true;
@@ -1368,6 +1379,8 @@ class CdxmlWriter {
   /** An atom's (R)/(S) label and descriptor. Returns true when the node changed. */
   private atomStereo(n: Element, a: Atom, patched: boolean): boolean {
     const info = this.doc.stereo;
+    // (the flag that says the atom shows a label stays: only the label itself and its descriptor are left out)
+    if (this.staleLabels.has('a' + a.id)) return this.dropStereo(n, 'ShowAtomStereo', 'AS', !!a.showStereo || !!a.stereoLabel, patched);
     const text = atomStereoText(a, info);
     const place = text ? this.placer.atom(a, text) : null;
     // (a file's label that stands says its own descriptor)
@@ -1377,12 +1390,32 @@ class CdxmlWriter {
 
   private bondStereo(e: Element, b: Bond, patched: boolean): boolean {
     const info = this.doc.stereo;
+    if (this.staleLabels.has('b' + b.id)) return this.dropStereo(e, 'ShowBondStereo', 'BS', !!b.showStereo || !!b.stereoLabel, patched);
     const text = bondStereoText(b, info);
     const place = text ? this.placer.bond(b, text) : null;
     const desc = b.stereoLabel?.fromFile && fileStereoText(b.stereoLabel) === text ? undefined : info?.bond(b.id);
     const ends = this.doc.atoms.get(b.a1), ende = this.doc.atoms.get(b.a2);
     const from = b.stereoLabel?.offset && ends && ende ? { x: (ends.x + ende.x) / 2, y: (ends.y + ende.y) / 2 } : null;
     return this.syncStereo(e, 'ShowBondStereo', 'BS', !!b.showStereo, text, place, desc, patched, from);
+  }
+
+  /** The labels left out of the file (staleStereoOut), as 'a' or 'b' and the id. */
+  private staleLabels: ReadonlySet<string> = new Set();
+  /** The elements whose label was left out: nothing puts their descriptor back. */
+  private noStereo = new Set<Element>();
+
+  /**
+   * Leave a label out of the file: its text and its descriptor both go, but the atom or bond still
+   * shows one (as one whose file had only the text does), so it is worked out again once opened.
+   */
+  private dropStereo(e: Element, showAttr: string, descAttr: string, show: boolean, patched: boolean): boolean {
+    this.noStereo.add(e);
+    const old = kids(e).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === 'stereo');
+    if (old) { this.labelsAnew = true; e.removeChild(old); }
+    const wrote = patched || !!old || e.hasAttribute(descAttr) || (e.getAttribute(showAttr) === 'yes') !== show;
+    this.set(e, showAttr, show ? 'yes' : null);
+    this.set(e, descAttr, null);
+    return wrote;
   }
 
   /**
@@ -1684,6 +1717,8 @@ class CdxmlWriter {
     const elements = (x: MiniGraph) => x.atoms.map((m) => m.z).filter((z) => z !== 1).sort((p, q) => p - q).join();
     const toLetter = () => !isListedCation(label) && (this.doc.adj.get(a.id) ?? []).some((bid) => { const b = this.doc.bonds.get(bid)!; return !!(b.a1 === a.id ? b.beginAttach : b.endAttach); });
     if (lone && !(g && (readAsWritten(lone, g) || sameMolecule(lone, g) || (elements(lone) === elements(g) && toLetter()))) && this.typedChain(n, a, label, donations, lone)) return;
+    // (a hydrogen or ionic bond drawn to no letter of a solvent or reagent, CH3OH or AcCl, is to the atom that takes it: contactAtom)
+    if (lone && g) for (const [bid, j] of this.contactJoins(a, label, g)) joins.set(bid, j);
     // (one typed with a raised charge that the label reader reads too, NH4⁺ and Pr³⁺: one atom, not a fragment or a propyl's nickname)
     if ((!g || (g.atoms.length === 1 && /[⁺⁻]/.test(label))) && !severalAtoms(label) && !unreadIon(label, 0, 0) && this.raisedIon(n, a, label)) return;
     // (a complex in square brackets with its counterions, K2[PtCl4] or [Co(NH3)6]Cl3, which reads only as a whole compound: with every atom, not as text)
@@ -1744,11 +1779,15 @@ class CdxmlWriter {
     return true;
   }
 
-  /** The atom of a lone cation that each hydrogen or ionic bond to it meets, DBUH's N with the +; none for any other. */
+  /** The atom of a lone cation or compound that each hydrogen or ionic bond to it drawn to no letter meets, DBUH's N with the + or THF's O (contactAtom); none where it is the first. */
   private contactJoins(a: Atom, label: string, g: MiniGraph): Map<number, { k: number; dative: boolean }> {
     const joins = new Map<number, { k: number; dative: boolean }>();
     const k = contactAtom(label, g);
-    if (k) for (const bid of this.doc.adj.get(a.id) ?? []) joins.set(bid, { k, dative: false });
+    if (k) for (const bid of this.doc.adj.get(a.id) ?? []) {
+      const b = this.doc.bonds.get(bid)!;
+      // (not one drawn to a letter of a compound's label, which meets that letter's atom)
+      if (isListedCation(label) || !(b.a1 === a.id ? b.beginAttach : b.endAttach)) joins.set(bid, { k, dative: false });
+    }
     return joins;
   }
 
@@ -2275,7 +2314,7 @@ class CdxmlWriter {
         // ChemDraw's own stereo marks (AS, BS) on the structure's atoms and bonds, while it is the same structure
         if (old && fragPrint(old) === fragPrint(f)) {
           const { ns, bs } = fragParts(old), now = fragParts(f);
-          const keep = (to: Element[], from: Element[], name: string) => to.forEach((e, i) => { const v = from[i]?.getAttribute(name); if (v !== null && v !== undefined && !e.hasAttribute(name)) e.setAttribute(name, v); });
+          const keep = (to: Element[], from: Element[], name: string) => to.forEach((e, i) => { const v = from[i]?.getAttribute(name); if (v !== null && v !== undefined && !e.hasAttribute(name) && !this.noStereo.has(e)) e.setAttribute(name, v); });
           keep(now.ns, ns, 'AS');
           keep(now.bs, bs, 'BS');
         }
@@ -4783,16 +4822,6 @@ const OWN_WIDTHS = ['s', 'boldWidth', 'hashSpacing', 'marginWidth', 'bondLength'
 const CARBON_ATTRS = ['ShowTerminalCarbonLabels', 'ShowNonTerminalCarbonLabels'] as const;
 const WIDTH_ATTRS = ['LineWidth', 'BoldWidth', 'HashSpacing', 'MarginWidth', 'BondLength', 'BondSpacing'] as const;
 
-function sameExcept(a: object, b: object, skip: string[]): boolean {
-  // (which group a thing is in is written by writeGroups, as the file's group elements)
-  // (and its name with the object's other settings: cdxml-more's tag)
-  const ka = Object.keys(a).filter((k) => k !== 'grp' && k !== 'grpName' && !skip.includes(k) && (a as any)[k] !== undefined);
-  const kb = Object.keys(b).filter((k) => k !== 'grp' && k !== 'grpName' && !skip.includes(k) && (b as any)[k] !== undefined);
-  if (ka.length !== kb.length) return false;
-  for (const k of ka) if (!deepEqual((a as any)[k], (b as any)[k])) return false;
-  return true;
-}
-
 /**
  * A step as the file had it, less the texts and shapes ('c' and 's' roles) taken out of the drawing
  * since: deleting one lets go of its role (chem/gone-atoms.ts), which is no change to the rest of the
@@ -4807,15 +4836,6 @@ function withoutGoneParts(st: StepRoles | undefined, doc: Doc): StepRoles | unde
     if (Array.isArray(l) && l.some(gone)) out[k] = l.filter((x) => !gone(x));
   }
   return out as unknown as StepRoles;
-}
-
-function deepEqual(x: unknown, y: unknown): boolean {
-  if (x === y) return true;
-  if (typeof x !== 'object' || typeof y !== 'object' || !x || !y) return false;
-  if (Array.isArray(x) !== Array.isArray(y)) return false;
-  const kx = Object.keys(x).filter((k) => (x as any)[k] !== undefined), ky = Object.keys(y).filter((k) => (y as any)[k] !== undefined);
-  if (kx.length !== ky.length) return false;
-  return kx.every((k) => deepEqual((x as any)[k], (y as any)[k]));
 }
 
 /** The box round `r` turned `deg` degrees (clockwise on the page) about `at`. */

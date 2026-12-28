@@ -57,6 +57,7 @@ jobs:
           name: ${{ inputs.artifact }}
           path: out
       - name: Publish the release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -69,15 +70,20 @@ jobs:
           made=false
           if gh release view "v$VERSION" --json tagName > /dev/null; then
             made=true
-            node scripts/retry.mjs -- gh release view "v$VERSION" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"
-            if grep -qxF latest.json "$RUNNER_TEMP/assets.txt"; then
-              node scripts/retry.mjs -- gh release download "v$VERSION" --pattern latest.json --dir "$RUNNER_TEMP/before" --clobber
-            fi
+            # (only finished uploads: one that failed can leave an empty file under its name)
+            node scripts/retry.mjs -- gh release view "v$VERSION" --json assets --jq '.assets[] | select(.state == "uploaded") | .name' > "$RUNNER_TEMP/assets.txt"
+            # latest.json and its copy: an upload that replaces a file deletes it first, so either
+            # may be missing after one failed, but not both
+            for name in latest.json latest-copy.json; do
+              if grep -qxF "$name" "$RUNNER_TEMP/assets.txt"; then
+                node scripts/retry.mjs -- gh release download "v$VERSION" --pattern "$name" --dir "$RUNNER_TEMP/before" --clobber
+              fi
+            done
           fi
           # latest.json (for a system's installers), and the notes with which systems are still to come
-          node scripts/release.mjs manifest "$VERSION" "$RUNNER_TEMP/notes.txt" out "$RUNNER_TEMP/before/latest.json" "$RUNNER_TEMP/body.txt" "$SYSTEMS"
-          # the signatures are inside latest.json; the release lists the installers, latest.json last,
-          # so it never names one that isn't there yet
+          node scripts/release.mjs manifest "$VERSION" "$RUNNER_TEMP/notes.txt" out "$RUNNER_TEMP/before" "$RUNNER_TEMP/body.txt" "$SYSTEMS"
+          # the signatures are inside latest.json; the release lists the installers, latest.json and
+          # its copy last, so neither names one that isn't there yet
           files=(); for f in out/*; do [[ "$f" == *.sig || "$f" == */latest.json ]] || files+=("$f"); done
           # not marked "latest" yet: builds can finish out of order, and an older one must not
           # take "latest" (and so the updater's latest.json) from a newer one
@@ -88,7 +94,13 @@ jobs:
             gh release create "v$VERSION" --title "Chemweave $VERSION (beta)" --notes-file "$RUNNER_TEMP/body.txt" --target "$GITHUB_SHA" --latest=false
           fi
           node scripts/retry.mjs -- gh release upload "v$VERSION" "${files[@]}" --clobber
-          if [ -f out/latest.json ]; then node scripts/retry.mjs -- gh release upload "v$VERSION" out/latest.json --clobber; fi
+          if [ -f out/latest.json ]; then
+            cp out/latest.json "$RUNNER_TEMP/latest-copy.json"
+            # the one that is missing goes first, so the only file left is never the one replaced
+            pair=("$RUNNER_TEMP/latest-copy.json" out/latest.json)
+            if [ "$made" = true ] && ! grep -qxF latest.json "$RUNNER_TEMP/assets.txt"; then pair=(out/latest.json "$RUNNER_TEMP/latest-copy.json"); fi
+            for file in "${pair[@]}"; do node scripts/retry.mjs -- gh release upload "v$VERSION" "$file" --clobber; done
+          fi
           node scripts/retry.mjs -- gh release edit "v$VERSION" --notes-file "$RUNNER_TEMP/body.txt"
       - name: Offer it to the app on this system
         if: inputs.system != ''
@@ -113,7 +125,8 @@ jobs:
             node scripts/retry.mjs -- gh release upload latest-installers "$RUNNER_TEMP/feed/$SYSTEM.json" --clobber
           fi
       - name: Mark the highest complete version as latest
-        if: inputs.system != ''
+        # even when the step before failed: the installers are all on the release by now
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' && inputs.system != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -130,6 +143,7 @@ jobs:
       # main), pinned to GitHub's published host key. The key is checked first, so a missing or
       # badly pasted secret fails at once with a clear message rather than after the retries.
       - name: Update CHANGELOG.md
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         env:
           DEPLOY_KEY: ${{ secrets.CHANGELOG_DEPLOY_KEY }}
         run: |

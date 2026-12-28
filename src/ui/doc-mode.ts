@@ -468,6 +468,9 @@ const BOX_NAMES: Record<OwnBox | 'cell', string> = { hf: 'a header or footer', n
 /** What the paragraphs' styles show their text in, for a paste elsewhere that keeps the source's formatting. */
 const looksOf = (t: DocText, paras: ParaStyle[] | undefined): rt.RunStyle[] => (paras?.length ? paras : [{}]).map((p) => runStyleOf(styleOf(t, p)));
 
+/** Where an object put in goes (DocumentMode.pasteSpot): the caret, and the rows of the table typed in, by which a row or column put in or taken out is seen. */
+export interface DocSpot { where: string; table: { rows: TableData['rows']; r: number; c: number } | null }
+
 /**
  * The target of a reference pasted with `ids` (its id in the copy → here): its pasted caption, or
  * the caption it pointed to here when that was not copied. A compound number pasted as another
@@ -482,6 +485,9 @@ function pastedTarget(target: number, ids: Map<number, number>, objects: Record<
   if (to?.kind === 'ref') return to.target;
   return !placed || placed.has(id) ? id : -1;
 }
+
+/** What tells one embedded file from another that has taken its object's number: its name and contents. */
+const heldKey = (e: { name?: string; data: string }): string => `${e.name ?? ''}\n${e.data}`;
 
 export class DocumentMode {
   /** The pane being worked in: the document's view, or with View > Document > Split Window, the one clicked last. */
@@ -5026,6 +5032,34 @@ export class DocumentMode {
 
   // ---------------------------------------------------------------- figures
 
+  /**
+   * Where an object inserted now would go: the text box, note or table cell being typed into, and
+   * the place in its text. A command that reads the clipboard or waits for the chemistry engine
+   * takes it before the wait and asks again after, so the structure is not left where the cursor
+   * has since moved to.
+   */
+  pasteSpot(): DocSpot {
+    const f = this.file;
+    if (!f) return { where: '', table: null };
+    // (a drawing typed for in a text box or a note goes into the document's own text: insertObject)
+    const b = f.box?.cell || f.box?.hf ? f.box : null;
+    const where = b ? `${b.id}${b.hf ? `h${b.hf.kind}${b.hf.page}` : ''}${b.cell ? `c${b.cell.r},${b.cell.c}` : ''}` : '';
+    const o = b?.cell ? f.t.objects[b.id] : undefined;
+    return { where: `${where}|${(b?.ed ?? f.ed).anchor},${(b?.ed ?? f.ed).focus}`, table: o?.kind === 'table' && b?.cell ? { rows: o.table.rows, r: b.cell.r, c: b.cell.c } : null };
+  }
+
+  /** Whether an object inserted now would still go where `spot` says (pasteSpot). */
+  atPasteSpot(spot: DocSpot | ''): boolean {
+    if (!this.file || !spot) return false;
+    const now = this.pasteSpot(), was = spot.table;
+    if (now.where !== spot.where) return false;
+    // (a table's cell is known by its row and column, which are another cell's once a row or column
+    // is put in or taken out: every other cell is where it was, too)
+    if (!was || !now.table || was.rows === now.table.rows) return true;
+    const rows = now.table.rows;
+    return rows.length === was.rows.length && rows.every((row, r) => row === was.rows[r] || (row.length === was.rows[r].length && row.every((cell, c) => cell === was.rows[r][c] || (r === was.r && c === was.c))));
+  }
+
   /** Put an object into the text at the caret (in place of the selection), and pick it (kind null: part of the step of Undo before). Its id, which a protected document that turned it away does not have. */
   insertObject(o: DocObject, kind: string | null = 'Insert', look: Partial<rt.RunStyle> = {}): number {
     const f = this.file!;
@@ -7217,7 +7251,10 @@ export class DocumentMode {
     const file = fileInside(o.embed);
     if (!file) { this.host.flash(`This ${objectKind(o.embed)} cannot be opened here; it is preserved unchanged and opens in Word.`, 8000); return; }
     if (!this.host.openObjectFile) { this.host.flash('Opening objects in their associated programs requires the desktop app.'); return; }
-    const err = await this.host.openObjectFile(file, (bytes) => this.objectSaved(f, id, file.name, bytes));
+    // (what the object has held since this file was opened from it: undo frees its number, and another attachment can
+    // take it, which this file must not be saved into)
+    const held = new Set([heldKey(o.embed)]);
+    const err = await this.host.openObjectFile(file, (bytes) => this.objectSaved(f, id, file.name, bytes, held));
     if (err) this.host.flash(err, 8000);
   }
 
@@ -7296,9 +7333,12 @@ export class DocumentMode {
 
   /** An embedded object's file was saved in its program: take it back, with a new picture. False when the document could not take it (what is in the file is then nowhere else). */
   private saveCount = new WeakMap<DocFile, Map<number, number>>();
-  private async objectSaved(f: DocFile, id: number, name: string, bytes: Uint8Array): Promise<boolean | void> {
+  private async objectSaved(f: DocFile, id: number, name: string, bytes: Uint8Array, held?: Set<string>): Promise<boolean | void> {
     const cur = f.t.objects[id];
-    if (cur?.kind !== 'picture' || !cur.embed) return;
+    // (false, and said so: the file opened from it is then kept, as it is the only place its changes are)
+    const changed = (): boolean => { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return false; };
+    if (cur?.kind !== 'picture' || !cur.embed) return held ? changed() : undefined;
+    if (held && !held.has(heldKey(cur.embed))) return changed();
     // (saves of one object are numbered as they start, and the latest started wins, whichever finishes first)
     const counts = this.saveCount.get(f) ?? new Map<number, number>();
     this.saveCount.set(f, counts);
@@ -7308,16 +7348,17 @@ export class DocumentMode {
     if (!embed) { this.host.flash(`Changes to ${name} can't be saved back into this type of object.`); return false; }
     const pic = this.host.objectPicture && !embed.icon ? await this.host.objectPicture(name, bytes, !!embed.icon) : null;
     const now = f.t.objects[id];
-    if (now?.kind !== 'picture' || !now.embed) return;
+    if (now?.kind !== 'picture' || !now.embed) return held ? changed() : undefined;
     // (a save started after this one: that one is the newer file, and this one must not put its file over it)
     if (counts.get(id) !== mine) return;
     // (the object holds another file now: this one is out of date, and must not put its file over that one)
-    if (now.embed !== cur.embed) { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return false; }
+    if (now.embed !== cur.embed) return changed();
     const next: DocObject = pic ? { ...now, embed, src: pic.src, w: pic.w, h: pic.h, px: pic.px, scale: undefined } : { ...now, embed };
     // (shown as its icon, no new picture: the icon keeps its own pixel size)
     if (pic && !pic.px) delete (next as { px?: unknown }).px;
     // (the document may be behind another one by now)
     if (this.file === f ? !this.putObject(id, next, 'Edit Object') : !f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object')) return false;
+    held?.add(heldKey(embed));
     this.host.flash(`${name} was saved: the document has its changes.`);
   }
 

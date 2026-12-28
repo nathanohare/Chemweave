@@ -15,12 +15,19 @@ export function sdValue(v: string): string {
   return v.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.trim() !== '').map((l) => (l.startsWith('$$$$') ? ` ${l}` : l)).join('\n');
 }
 
+const oneLine = (t: string): string => t.replace(/\s*[\r\n]+\s*/g, ' ');
+
+/** A title that an SD reader would take for the end of a record ($$$$) or of the molfile (M  END) with a space before it. */
+const guarded = (t: string): string => { const one = oneLine(t); return /^(?:\$\$\$\$|M +END)/.test(one) ? ` ${one}` : one; };
+
+/** Whether a title line would leave out the end of this text. */
+export const titleCut = (t: string): boolean => guarded(t).trimEnd().length > 80;
+
 /**
  * Text as a molfile's first line, its title: one line (CTfile formats: at most 80 characters), and
- * never one an SD reader would take for the end of a record ($$$$) or of the molfile (M  END):
- * such a title gets a space before it.
+ * never one an SD reader would take for the end of a record or of the molfile (guarded).
  */
 export function sdTitle(t: string): string {
-  const one = t.replace(/\s*[\r\n]+\s*/g, ' ').slice(0, 80);
-  return /^(?:\$\$\$\$|M +END)/.test(one) ? ` ${one}`.slice(0, 80) : one;
+  // (not half of a character that takes two places, which a file can't hold)
+  return guarded(t).slice(0, 80).replace(/[\ud800-\udbff]$/, '');
 }

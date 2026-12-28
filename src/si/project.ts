@@ -189,6 +189,11 @@ export const flagsOf = (c: SiCompound): Record<string, Json> => {
   if (!isObj(c.data.flags)) c.data.flags = {};
   return c.data.flags as Record<string, Json>;
 };
+/** Whether two files' contents are the same but for empty parts that only reading them here puts in (valuesOf, flagsOf, fieldsOf, as a page is drawn). */
+function sameHeld(a: string, b: string): boolean {
+  const bare = (s: string): string => JSON.stringify(JSON.parse(s, (k, v: unknown) => (((k === 'values' || k === 'flags') && isObj(v) && !Object.keys(v).length) || (k === 'fields' && Array.isArray(v) && !v.length) ? undefined : v)));
+  return a === b || bare(a) === bare(b);
+}
 export const fieldKeys = (c: SiCompound): string[] => fieldsOf(c).map((e) => e.key);
 /**
  * The fields taken off this compound's page on purpose (Chemweave's key `removed_fields` in
@@ -1048,7 +1053,7 @@ export class SiProject {
     const got = this.refused.get(e.path);
     this.refused.delete(e.path);
     // (not when it was saved since, or what is in memory is not theirs)
-    if (got && this.known.get(e.path) === got.known && JSON.stringify(got.data) === got.now) this.known.set(e.path, got.now);
+    if (got && this.known.get(e.path) === got.known && sameHeld(JSON.stringify(got.data), got.now)) this.known.set(e.path, got.now);
   }
   /** The person chose their own version over the one another program saved: the next save of it goes in. */
   keepMine(e: ChangedOutsideError): void { if (e.text !== null) this.agreed.set(e.path, e.text); else this.told.set(e.path, new Map(e.told)); }
@@ -2889,7 +2894,9 @@ export class SiProject {
   async replyToFlag(anchor: string, text: string): Promise<void> {
     this.checkWritable();
     if (!text.trim()) return;
-    await this.changeFlagFile((f) => { threadOf(f, anchor).replies.push({ text: text.trim(), by: this.byName, at: localIso(new Date()) }); });
+    // (an answer to a resolved comment says which one it answers: a newer one may turn out to be open on the field)
+    const answered = this.openFlag(anchor) ? undefined : this.flagFile.threads[anchor]?.resolved?.flag.at;
+    await this.changeFlagFile((f) => { threadOf(f, anchor).replies.push({ text: text.trim(), by: this.byName, at: localIso(new Date()), ...(answered ? { to: answered } : {}) }); });
   }
 
   /** Change a reply's text (`reply` its place), or the flag's own (`reply` null). */

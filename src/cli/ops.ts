@@ -5,7 +5,7 @@
 
 import { setStereoShown } from '../chem/stereo';
 import { sdTitle } from '../io/sd-text';
-import { Doc, type Atom, type Contents, type Shape } from '../model';
+import { Doc, shiftDrawing, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, pushAll } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
@@ -13,8 +13,8 @@ import { chemDrawNotes, readCdxml } from '../io/cdxml';
 import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxmlToCdx, chemDrawText } from '../io/cdx';
-import { addMolfile, chemFormatOf, drawnLeftOut, flattenScene, queryNotes, quadrupleNote, readScene, sceneToDoc, SOLID_FORMATS, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat, type FScene } from '../io/chem-formats';
-import { fileLines, splitSmilesList, molblockEnd } from '../io/batch-convert';
+import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat, flattenScene, SOLID_FORMATS, type FScene } from '../io/chem-formats';
+import { fileLines, splitSmilesList, molblockEnd, smilesNamed, barName, BAR_NAME_NOTE } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
@@ -632,11 +632,15 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
     const all = await structures(d);
     for (const [i, s] of all.entries()) {
       if (s.smiles) {
-        lines.push(`${s.smiles}\t${partName(d, i, all.length)}`);
+        const title = partName(d, i, all.length);
+        lines.push(smilesNamed(s.smiles, title));
+        // (Chemweave reads it as the name, smilesNamed; a program that reads a bar block
+        // after the SMILES whatever holds it apart would take this one for stereochemistry)
+        if (barName(title)) notes.push(`${title}: ${BAR_NAME_NOTE}.`);
         // (what the SMILES holds differently from the drawing: its quadruple bonds written single)
         // (not that a wildcard has no masses: a SMILES has none to give)
         const said = s.note?.replace(WILDCARD_NOTE, '').trim();
-        if (said) notes.push(`${partName(d, i, all.length)}: ${said}`);
+        if (said) notes.push(`${title}: ${said}`);
       }
       // (with the reason, where there is one: a numbered repeat group, a structure the engine can't read)
       else notes.push(`${partName(d, i, all.length)}: ${s.error || s.note ? `left out: ${s.error ?? s.note}` : 'a structure SMILES can\'t show was left out'}`);
@@ -716,6 +720,9 @@ export function asWordShows(d: Drawing): Drawing {
   const { flipH, flipV, rot = 0, ...rest } = d.figureTransform ?? {};
   if (!!flipH === !!flipV) return d;
   const doc = shownFigure({ kind: 'drawing', contents: d.doc.contents(), flipH, flipV }, d.doc.style);
+  // (where it was, not on the other side of the page's corner: off a slide)
+  const was = d.doc.bounds(), now = doc.bounds();
+  if (was && now) doc.bulk(() => shiftDrawing(doc, was.x1 - now.x1, was.y1 - now.y1));
   return { ...d, doc, figureTransform: { ...rest, rot: flipV && d.doc.atoms.size ? (((rot + 180) % 360) + 360) % 360 : rot } };
 }
 

@@ -74,9 +74,9 @@ describe('a merged block that a page break splits', () => {
 describe('text from another program pasted into a document from a menu', () => {
   it('keeps the raised 5 of 10⁵', async () => {
     const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n'), at = main.indexOf('async function readDocPaste('), js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 3), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
-    let copied: string | null = null;
+    let copied: string | null = null, asText = false;
     const read = async (text: string, html: string): Promise<{ text?: string; html?: string }> => {
-      const deps = { ...raised, refusedCopyDrawing: () => null, nativeClipboard: false, readPasteEvent: async () => null, copiedCellsHtml: () => copied, copyMarkIn, looksLikeCdxml: () => false, mayHoldOwnDrawing: () => false, readWebClipboard: async () => null, readMenuClipboard: async () => ({ text, html: async () => html, items: [] }) };
+      const deps = { ...raised, refusedCopyDrawing: () => null, nativeClipboard: false, readPasteEvent: async () => null, copiedCellsHtml: () => copied, copiedCellsAsText: () => asText, copyMarkIn, looksLikeCdxml: () => false, mayHoldOwnDrawing: () => false, readWebClipboard: async () => null, readMenuClipboard: async () => ({ text, html: async () => html, items: [] }) };
       return (new Function(...Object.keys(deps), `${js}\nreturn readDocPaste;`)(...Object.values(deps)) as (e: null) => Promise<{ text?: string; html?: string }>)(null);
     };
     const html = '<p>10<sup>5</sup> cells</p>';
@@ -84,10 +84,15 @@ describe('text from another program pasted into a document from a menu', () => {
     // (nothing raised: its text alone, as before)
     expect(await read('105 cells', '<p><b>105</b> cells</p>')).toEqual({ text: '105 cells' });
     expect(await read('H2O', '<p>H<sub>2</sub>O</p>')).toEqual({ text: 'H2O', html: '<p>H<sub>2</sub>O</p>' });
-    // (cells copied here before with the same text: theirs only where the HTML has their mark, or there is none)
+    // (cells copied here before with the same text: theirs only where the HTML has their mark)
     copied = '<table data-cw-copy="c1"><tr><td>105 cells</td></tr></table>';
     expect((await read('105 cells', html)).html).toBe(html);
-    expect([(await read('105 cells', copied)).html, (await read('105 cells', '')).html]).toEqual([copied, copied]);
+    expect((await read('105 cells', copied)).html).toBe(copied);
+    // (text with no HTML at all is another program's, as the spreadsheet reads it (#2590), unless
+    // the browser could put the copy made here on the clipboard as text alone)
+    expect((await read('105 cells', '')).html).toBeUndefined();
+    asText = true;
+    expect((await read('105 cells', '')).html).toBe(copied);
   });
 });
 

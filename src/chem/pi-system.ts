@@ -113,7 +113,9 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
     // (two double bonds on one atom, both in the system)
     if (comp.some((i) => f.sites[i].nbrs.filter((x) => on.has(x.to) && f.drawn.pi[x.b] > 0).length > 1)) { why = 'cumulated'; continue; }
     if (comp.some((i) => !piType(f.sites[i].z, e[i]!))) { why = 'element'; continue; }
-    const beside = only ? undefined : comp.flatMap((i) => doc.neighbors(f.sites[i].id)).find((x) => !f.at.has(x.id) && foldsPi(x));
+    // (also for the atoms asked about on their own, which is what the Style panel reads: the warning
+    // that a group written as a label leaves its π bonds out was never shown without this)
+    const beside = comp.flatMap((i) => doc.neighbors(f.sites[i].id)).find((x) => !f.at.has(x.id) && foldsPi(x));
     out.push({ ...systemOf(f, order(f, comp, on), e), ...(beside ? { folded: beside.label! } : {}) });
   }
   return out.length ? out : why;

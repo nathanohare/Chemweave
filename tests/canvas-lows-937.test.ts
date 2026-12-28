@@ -254,6 +254,7 @@ describe('Pasting text that only looks like chemistry', () => {
     const text = 'Menu>Edit>Settings';
     expect(reaction.isReactionSmiles(text)).toBe(true);
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc,
@@ -273,6 +274,7 @@ describe('Pasting text that only looks like chemistry', () => {
     const flashes: string[] = [];
     const doc = new Doc();
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc,
@@ -694,11 +696,11 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     const copied: string[] = [];
     const stepSpecies = runnable<(got: unknown, maps?: boolean, enhanced?: boolean, v3000?: boolean) => Promise<unknown[]>>(mainBody('async function stepSpecies('), 'stepSpecies', {
       doc, speciesMolfiles, toMolfile: (...a: Parameters<typeof toMolfile>) => { if (a[3]?.v3000) v3000Builds++; return toMolfile(...a); },
-      savedMolfile: (...a: Parameters<typeof savedMolfile>) => { if (a[3]?.v3000) v3000Builds++; return savedMolfile(...a); }, plainText: (await import('../src/richtext')).plainText, polymerForm: () => null, hasWildcard: () => false,
+      savedMolfile: (...a: Parameters<typeof savedMolfile>) => { if (a[3]?.v3000) v3000Builds++; return savedMolfile(...a); }, plainText: (await import('../src/richtext')).plainText, polymerForm: () => null, isPolymer: () => false, repeatGroups: () => [], hasWildcard: () => false,
       stepMembers: () => groups.map((atoms, i) => ({ role: roleOf(i), atoms, cap: null, species: undefined })),
       chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: 'C4H10O', charge: 0, mw: 74.12, smiles: 'CCO' })) }) },
     });
-    const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
+    const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', { stepArrowNotes: () => [], polymersInOneUnit,
       chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
       reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, molNoteSentences: (await import('../src/io/chem-formats')).molNoteSentences, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     });
@@ -766,6 +768,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     doc.edit('build', () => { doc.addAtom(-200, 0, 6, { enhStereo: { type: 'and', group: 1 } } as never); });
     const said: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc, reactionGroupNames: reaction.reactionGroupNames,

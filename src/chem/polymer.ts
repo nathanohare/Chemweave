@@ -493,7 +493,15 @@ export const REPEAT_LEFT_SHAPE = 'The structure has a numbered repeat group that
  */
 export function numberedLeft(doc: Doc, atoms: number[], groups: readonly RepeatGroup[] = repeatGroups(doc), species: Parameters<typeof expandNumbered>[4] = []): boolean {
   if (!groups.length) return false;
-  const x = expandNumbered(doc, atoms, groups, undefined, species);
+  return leftNumbered(expandNumbered(doc, atoms, groups, undefined, species), groups, atoms);
+}
+
+/**
+ * The same question of a structure already drawn out (`x`, null where nothing could be): whether a
+ * numbered repeat group of it is still only one unit, so that its formula, weight and SMILES would
+ * be another compound's. For a caller that has drawn it out already and would not draw it twice.
+ */
+export function leftNumbered(x: RepeatExpansion | null, groups: readonly RepeatGroup[], atoms: Iterable<number>): boolean {
   const ids = new Set(atoms);
   const left = x ? x.left : groups.filter((g) => g.inner.some((id) => ids.has(id)));
   return left.some((g) => g.count !== null && g.count !== 1);
@@ -527,7 +535,8 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     if (n === undefined) labelAtoms.set(label, (n = Math.max(1, labelGraph(label)?.atoms.length ?? 1)));
     return n;
   };
-  const mine = groups.filter((g) => unitOf(g, ids));
+  // (brackets marked ‡, • or with a charge repeat nothing, nor do they take an ion typed inside a repeat they lie across, whoever asks)
+  const mine = withoutIons(groups).filter((g) => unitOf(g, ids));
   // (the ions typed as text inside each group, copied with its unit (speciesDrawnOut), and the text boxes they are: with a
   // cap of their own, so a structure that can be drawn out still is with the ion each unit needs. So have the ions drawn there with no
   // bond, which the typed ones are once a file written here is opened. A group marked 1 is the drawing as it is, and has none)

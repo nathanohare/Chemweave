@@ -220,8 +220,8 @@ describe('Save As in a browser onto a file open in another tab', () => {
       const counter = { saved: 0, changes: 0 };
       const load = async (at: string) => ({
         './si/project': { SiProject: { open: async () => project }, SiProjectError: Error },
-        './si/unpack-memory': { unpackToMemory: () => ({ renamed: [] }), SiUnpackError: Error },
-        './si/packed': { siFileStem: (n: string) => n, asSiFile: (n: string) => n, ChangeCounter: function () { return counter; }, renamedNote: () => '' },
+        './si/unpack-memory': { unpackToMemory: () => ({ renamed: [], leftBeside: [] }), SiUnpackError: Error },
+        './si/packed': { siFileStem: (n: string) => n, asSiFile: (n: string) => n, ChangeCounter: function () { return counter; }, renamedNote: () => '', leftBesideNote: () => '' },
         './si/folder': { MemoryFolder: Object }, './si/ids': {},
       } as Record<string, unknown>)[at];
       const nothing = () => {};
@@ -240,7 +240,7 @@ describe('Save As in a browser onto a file open in another tab', () => {
     const said: string[] = [], released: unknown[] = [], asked: unknown[] = [], offered: string[] = [];
     const save = run<(tab: unknown, how: string, as: boolean, another?: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
       siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, canKeepHandles: () => false, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI: { extension: 'chemsi' },
-      freeName, saveFileDialog: async (n: string) => { offered.push(n); return { name: 'Other.chemsi', ref: { kind: 'handle', handle: 'h' } }; }, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), writeFile: async () => {}, stampOf: async () => null, readWebStamp: async () => ({ now: null }),
+      freeName, saveFileDialog: async (n: string) => { offered.push(n); return { name: 'Other.chemsi', ref: { kind: 'handle', handle: 'h' } }; }, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), webTooBig: async () => null, writeFile: async () => {}, stampOf: async () => null, readWebStamp: async () => ({ now: null }),
       ws: { namesOpen: ['Example.chemsi', 'example (2).chemsi'], noteChange: () => {}, takeHandle: async (...a: unknown[]) => { released.push(a); return { replaced: ['the other tab'], end: () => { asked.push('over'); } }; }, askReplaced: async (t: unknown) => { asked.push(t, st.counter.dirty); } }, sameFile: async (x: unknown, y: unknown) => x === y, keepPrefs: { recoveryMinutes: 0 }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async () => {} }),
     });
     expect(await save(tab, 'saved', true)).toBe(true);

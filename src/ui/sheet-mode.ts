@@ -111,7 +111,7 @@ import { NOTHING_TO_COPY } from '../editor/can-run';
 import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
-import { COPY_MARK, rememberCopiedCells, type CopiedCells } from '../io/table-clip';
+import { COPY_MARK, copiedCellsWereText, rememberCopiedCells, type CopiedCells } from '../io/table-clip';
 import { trimEndNewlines } from '../text/space-runs';
 
 
@@ -123,6 +123,9 @@ const FILTER_LIST_MAX = 1000;
 
 /** The header of each Hammett column (σm and σp show their m and p as italic subscripts). */
 const HAMMETT_HEADS: Record<HammettColumn, string> = { group: 'Group', sigma: 'σ', F: 'F', R: 'R', sm: 'σm', sp: 'σp' };
+
+/** Where a structure pasted into the spreadsheet would go: the workbook, the sheet and the cell, followed while rows and columns go in or out until `stop`. */
+export interface PasteSpot { book: Workbook | null; sheet: Sheet | null; r: number; c: number; place?: ReturnType<Sheet['follow']>; stop(): void }
 
 /** What a paste found on the clipboard, as far as a sheet cares. */
 export interface ClipboardCells {
@@ -140,6 +143,8 @@ export interface ClipboardCells {
   foreign?: boolean;
   /** The mark of the copy made here that the clipboard's HTML carries (see COPY_MARK), when it was read for it. */
   copyId?: string;
+  /** The clipboard has no HTML at all beside its text: a copy made here puts its table there too, unless the browser refused it (writeCells). */
+  noHtml?: boolean;
   picture?: boolean;
 }
 
@@ -253,7 +258,7 @@ export class SheetMode {
   private dashShown: Sheet | null = null;
   /** The last cells copied here: pasting the same text back uses these (formulas, structures and formats kept). */
   /** `edits`: the workbook's count of changes when it was copied (a change since ends a cut). */
-  private clip: { text: string; own: string; id: string; block: CellBlock; sheet: Sheet; range: Range; cut: boolean; cells: Map<number, Cell>; edits: number; sort: SortMade | null } | null = null;
+  private clip: { text: string; own: string; id: string; block: CellBlock; sheet: Sheet; range: Range; cut: boolean; cells: Map<number, Cell>; edits: number; sort: SortMade | null; /** The browser could put only the text on the clipboard: there is no table of ours there to know it by. */ textOnly?: boolean } | null = null;
   /** Why commands cannot run here, the costly answers kept until the sheet or selection changes. */
   readonly canRun = new SheetCanRun();
 
@@ -2530,8 +2535,33 @@ export class SheetMode {
     if (notes.length) this.host.flash('Note: ' + notes.join(' '), 9000);
   }
 
+  /**
+   * Where a structure pasted now would go: the workbook, the sheet and the cell. A command that
+   * reads the clipboard first takes it before the read and asks again after, so a cell or a sheet
+   * chosen meanwhile is not written into. `stop` it when the paste is over.
+   */
+  pasteSpot(): PasteSpot {
+    const { s, r, c } = this.pasteCell();
+    if (!s) return { book: null, sheet: null, r, c, stop: () => {} };
+    const place = s.follow(r, c);
+    return { book: this.book, sheet: s, r, c, place, stop: () => { place.stop(); } };
+  }
+
+  /** The cell a structure would be pasted into now: the active one, or the first of its merged cells. */
+  private pasteCell(): { s: Sheet | null; r: number; c: number } {
+    const v = this.view, s = this.book ? v.sheet : null, { r, c } = v.sel.active, m = s?.mergeAt(r, c);
+    return { s: s ?? null, r: m?.r1 ?? r, c: m?.c1 ?? c };
+  }
+
+  /** Whether a structure pasted now would still go where `spot` says (pasteSpot). */
+  atPasteSpot(spot: PasteSpot): boolean {
+    const now = this.pasteCell(), at = spot.place?.at;
+    // (a row or column deleted or put in meanwhile brings another cell to the same address)
+    return !!now.s && this.book === spot.book && now.s === spot.sheet && now.r === spot.r && now.c === spot.c && at?.row === spot.r && at.col === spot.c;
+  }
+
   /** Edit > Paste Special > Paste SMILES: a SMILES string, molfile or name drawn as a structure in the active cell. */
-  async structureFromText(text: string): Promise<void> {
+  async structureFromText(text: string, spot?: PasteSpot): Promise<void> {
     const v = this.view;
     const s = v.sheet;
     const wb = this.book;
@@ -2542,6 +2572,8 @@ export class SheetMode {
     const was = contentOf(s.cell(r, c));
     const res = await this.host.toStructure(text, wb.drawingStyle);
     if ('error' in res) { this.host.flash(res.error, 9000); return; }
+    // (another cell or sheet chosen while the engine read the text: the same refusal as for one chosen while the clipboard was read)
+    if (spot && !this.atPasteSpot(spot)) { this.host.flash('The structure was not pasted: another cell or sheet is showing now. Choose the cell and try again.', 6000); return; }
     // (typed in meanwhile: what is there now stays)
     const typing = v.editing?.sheet === s && v.editing.r === r && v.editing.c === c;
     if (typing || contentOf(s.cell(r, c)) !== was) { this.host.flash(`The structure was not pasted: ${cellName(r, c)} was changed meanwhile.`, 9000); return; }
@@ -3023,6 +3055,8 @@ export class SheetMode {
       const n = rowList.length * colList.length;
       // only the text went on the clipboard, which can't be told from the same text copied elsewhere: a paste
       // would never move the cells, so this is a copy
+      // (a copy the browser could put there as text alone is known by its text, since no table of ours is there to carry the mark)
+      if (took === 'text') { if (this.clip?.id === id) this.clip = { ...this.clip, textOnly: true }; copiedCellsWereText(id); }
       if (cut && took === 'text') {
         if (this.clip?.id === id) this.clip = { ...this.clip, cut: false, ...(whole ? {} : { block: keepExtras(pickBlock(s.copy(R), R, rowList, colList), s, R, sel) }) };
         this.host.flash('The browser put only text on the clipboard, so the cells were copied, not cut: paste them, then delete the originals.', 8000);
@@ -3303,7 +3337,10 @@ export class SheetMode {
     // its text is the same; text another program put there is never taken for a cut or copy made here
     // (the mark of a copy made here can survive in a table changed in another program and copied back: its text must be the same too)
     const sameText = got.text !== undefined && normalizeEol(got.text) === normalizeEol(this.clip?.text ?? '');
-    const ours = this.clip && !got.foreign && (got.own !== undefined ? got.own === this.clip.own : got.copyId !== undefined ? got.copyId === this.clip.id && sameText : sameText);
+    // (a copy this browser could put on the clipboard as text alone: the text is all there is to know
+    // it by, so text that reads the same is taken as it, as it was before there was a table to look for)
+    const textIsOurs = !!this.clip?.textOnly && !!got.noHtml && sameText;
+    const ours = this.clip && (!got.foreign || textIsOurs) && (got.own !== undefined ? got.own === this.clip.own : got.copyId !== undefined ? got.copyId === this.clip.id && sameText : sameText);
     if (this.clip && ours) {
       block = this.clip.block;
       fromClip = true;

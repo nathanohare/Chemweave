@@ -303,7 +303,8 @@ export async function carryOut(a: Admitted, host: LiveHost, s: LiveSession, arri
     switch (call.op) {
       case 'tabs': return { tabs: host.tabs() };
       case 'read': {
-        const tab = typeof call.tab === 'string' && call.tab.trim() ? call.tab.trim() : typeof call.tab === 'number' ? call.tab : null;
+        // (the name as it was asked for, spaces and all: tabNamed looks for that name first, and only then for a trimmed one, so a tab named " Sample.cdxml" is not read in place of "Sample.cdxml")
+        const tab = typeof call.tab === 'string' && call.tab.trim() ? call.tab : typeof call.tab === 'number' ? call.tab : null;
         return { ...(await host.read(tab)) };
       }
       case 'insert': {
@@ -317,7 +318,8 @@ export async function carryOut(a: Admitted, host: LiveHost, s: LiveSession, arri
         return { done: await host.text(call.text, who) };
       }
       case 'si-read': {
-        const tab = typeof call.tab === 'string' && call.tab.trim() ? call.tab.trim() : typeof call.tab === 'number' ? call.tab : null;
+        // (as above: the name as asked for, so an exact match wins over one whose name has spaces round it)
+        const tab = typeof call.tab === 'string' && call.tab.trim() ? call.tab : typeof call.tab === 'number' ? call.tab : null;
         return { ...(await host.siRead(tab, { compound: call.compound, section: call.section, brief: call.brief === true })) };
       }
       case 'si-set-field': case 'si-add-nmr': case 'si-flag': {

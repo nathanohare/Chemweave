@@ -129,6 +129,7 @@ describe('after the outside review', () => {
     // fails every time doesn't loop)
     const panel = src.slice(src.indexOf('async function nameForPanel('));
     expect(panel.slice(0, panel.indexOf('\n}'))).toMatch(/autoNameFailed\.add\(smiles\)/);
-    expect(src).toMatch(/!nameStates\.has\(r\.smiles\) && !autoNameFailed\.has\(r\.smiles\)\) void nameForPanel\(/);
+    // (by what the structure is looked up by, so a racemate's rac- is part of the key; see tests/c-main-sweep-2589.test.ts)
+    expect(src).toMatch(/!nameStates\.has\(k\) && !autoNameFailed\.has\(k\)\) void nameForPanel\(k, /);
   });
 });

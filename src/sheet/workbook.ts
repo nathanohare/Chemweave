@@ -33,6 +33,7 @@ import { headingUnit } from './template-units';
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, raisedOnly, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
+import { textCellKey } from './cell-match';
 import { dateToEdit, formatValue, showsPlainZero } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, within, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, looksUpEmpties, marksEmptyCellsPastUse, type CfHost } from './conditional';
@@ -875,6 +876,7 @@ export class Sheet {
   private cfHost(): CfHost {
     return {
       value: (r: number, c: number) => this.value(r, c),
+      keyIn: (cells) => textCellKey(this, cells),
       formulaAt: (f: string, home: { row: number; col: number }, r: number, c: number) => this.wb.formulaAt(this, f, home, r, c),
       // (null where a quarter of them or more hold something: going through them all is quicker then)
       usedIn: (r: Range) => ((this.cells.size + this.values.size) * 4 > (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) ? null : [...new Set([...this.keysIn(r), ...[...this.values.keys()].filter((k) => inRange(r, rowOf(k), colOf(k)))])].filter((k) => !this.emptyAt(rowOf(k), colOf(k))).sort((a, b) => a - b)),
@@ -1149,7 +1151,7 @@ export class Sheet {
    * table's header; else the nearest text above it in its column, when that is a heading with a
    * label and a unit (up to 200 rows up: past that, a heading of another section could sit
    * between, so none is guessed); else a row label with its unit in brackets in the cell to its
-   * left ("Target volume (mL)"). Any other text above (a heading with no unit, a section's title,
+   * left ("Target volume (mL)"); else the title of the plate it is a well of. Any other text above (a heading with no unit, a section's title,
    * a note such as "n.d.", a bare unit such as a sample called M) ends the search, so a heading
    * of a section further up is never taken; numbers, formulas and empty cells are passed.
    */
@@ -1167,6 +1169,31 @@ export class Sheet {
       const h = textOf(this.cell(row, col - 1)?.input);
       const u = h && h.trimEnd().endsWith(')') ? headingUnit(h) : null;
       if (u && u.label) return u.unit;
+    }
+    return this.plateUnit(row, col);
+  }
+
+  /**
+   * The unit in the title of a plate this cell is a well of ("Yield (%) in each well"): letters down its left side from A,
+   * numbers across its top from 1, and the title in the corner they leave or right above it. Null for any other cell.
+   */
+  private plateUnit(row: number, col: number): string | null {
+    const text = (r: number, c: number) => this.cell(r, c)?.input?.replace(/^'/, '').trim() ?? '';
+    // (a plate has at most 48 columns and 32 rows, A to AF)
+    let side = col, top = -1;
+    // (a letter typed in a well, an X or an OK, is no row's: looked past)
+    while (--side >= 0 && col - side <= 48) {
+      const letter = text(row, side);
+      if (!/^A?[A-Z]$/.test(letter)) continue;
+      const nth = letter.length === 2 ? 26 + letter.charCodeAt(1) - 64 : letter.charCodeAt(0) - 64, t = row - nth;
+      if (nth <= 32 && t >= 0 && text(t + 1, side) === 'A' && text(t, side + 1) === '1' && text(t, col) === String(col - side)) { top = t; break; }
+    }
+    if (top < 0) return null;
+    for (const r of [top, top - 1]) {
+      const title = r < 0 ? '' : text(r, side);
+      if (!title || title.length > 255 || title.startsWith('=')) continue;
+      const units = [...title.matchAll(/\(([^()]+)\)/g)].map((m) => headingUnit(`x (${m[1]})`)?.unit).filter((u) => u !== undefined);
+      return units.length === 1 ? units[0] : null;
     }
     return null;
   }
@@ -4468,6 +4495,12 @@ export class Workbook {
     return p.smiles;
   }
 
+  /** What a drawing shows of its isomer that its SMILES leaves out, cis or trans at a metal (chem/left-out-stereo.ts), where it is worked out. */
+  structureIsomer(s: Structure): string | undefined {
+    const p = this.chem?.structure(s, this.drawingStyle);
+    return !p || isError(p) ? undefined : p.isomer;
+  }
+
   /**
    * Work out every cell of every sheet. Formulas reading cells an array spills into are worked
    * out after it, using the previous pass's spills until the dependencies settle.
@@ -6080,6 +6113,30 @@ export class Workbook {
     return !s.dataTables.some((t) => rangesOverlap(t.ref, R));
   }
 
+  /**
+   * The rows of a block of very many cells with few of them filled (1:3000 on a sheet with a note in column XFD), each no longer
+   * than its last filled cell: a block's rows may stop short of its width (Block), and all its empty cells written out would
+   * fill the memory. The first is whole, as the widest row says how wide the part in use is. Null for any other block.
+   */
+  private sparseRows(s: Sheet, R: Range): Value[][] | null {
+    const size = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1);
+    // (where the cells read are noted, each is asked for)
+    if (size < 2_000_000 || size < 8 * (s.cells.size + s.values.size) || this.cellsRead || this.watching) return null;
+    const none: Value[] = [], out = new Array<Value[]>(R.r2 - R.r1 + 1).fill(none);
+    out[0] = new Array<Value>(R.c2 - R.c1 + 1).fill(null);
+    const put = (k: number) => {
+      const row = rowOf(k) - R.r1, col = colOf(k) - R.c1;
+      if (!inRange(R, rowOf(k), colOf(k))) return;
+      if (out[row] === none) out[row] = [];
+      const line = out[row];
+      while (line.length <= col) line.push(null); // bounded: no longer than a row of the sheet
+      line[col] = this.formulaValue(s, k);
+    };
+    for (const k of s.cells.keys()) put(k);
+    for (const k of s.values.keys()) if (!s.cells.has(k)) put(k);
+    return out;
+  }
+
   private observeChemistry<T>(value: T): T {
     if (this.chemistryRead === null && value instanceof ChemistryEngineError) this.chemistryRead = value;
     return value;
@@ -6114,6 +6171,14 @@ export class Workbook {
         if (size > MAX_RANGE) throw new TooManyCells();
         const kept = this.blocks.get(s, R);
         if (kept) { this.observeChemistry(kept.failure); return kept.rows; }
+        const sparse = this.sparseRows(s, R);
+        if (sparse) {
+          // (kept as others are, so that many formulas over it read it once and share its index)
+          // (counted by the places its rows take: one cell in the last column fills a row up to it)
+          const held = sparse.reduce((n, row) => n + row.length, sparse.length + s.cells.size);
+          if (this.blocks.worthKeeping(s, R, held) && this.onlyTyped(s, R)) this.blocks.keep(s, R, sparse, held);
+          return sparse;
+        }
         const out: Value[][] = [];
         // (of a large one, the rows that hold nothing are one row of empty cells, not a list each)
         const none: Value[] | null = size > MAX_ARRAY && !this.watching && !this.cellsRead ? Array<Value>(c2 - r.c1 + 1).fill(null) : null;

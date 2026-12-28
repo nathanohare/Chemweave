@@ -26,16 +26,13 @@ import { DEFAULT_MARGINS, builtInStyle } from '../document/table-styles';
 import { PLAIN_LOOK, borderXml, bordersXml, lookXml as tableLookXml, marginsXml, rowHeightXml, tableFloatXml, tableStyleXml, tableWidthXml } from './docx-table-styles';
 import { BORDER_SPACE, cleanBorders } from '../document/para-borders';
 import { fieldInstr } from '../document/fields';
-import { pageOfPlace, withParas, type InnerPages, type InnerPlace } from '../document/inner-objects';
+import { hiddenObjects, pageOfPlace, withParas, type InnerPages, type InnerPlace } from '../document/inner-objects';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
 import { RepeatCache, TextAnswers, textKey } from './repeat-cache';
 import { Package, REL, NS, xml, xmlAttr, hex6, emu, MediaFiles, bytesHash, structureAltText } from './ooxml';
 import { fragment, wordTableScan } from './native-print';
 import { contentsAlt } from '../accessibility';
-
-/** Whether an object is hidden in Word's Selection Pane: nothing is then said of what it shows. */
-const unseen = (o: DocObject): boolean => !!floatOf(o)?.hidden || !!(o as { wordPr?: { hidden?: boolean } }).wordPr?.hidden;
 
 /** A drawing's contents without the atoms hidden in the Selection Pane: their alt text is not written. */
 const shownContents = <C extends { atoms: { ole?: { hidden?: boolean } }[] }>(c: C): C => ({ ...c, atoms: c.atoms.filter((a) => !a.ole?.hidden) });
@@ -636,6 +633,10 @@ class DocxWriter {
 
   /** The count each caption number reached (a hidden one with no cached number is written as this). */
   private seqCounts = new Map<number, number>();
+  private hiddenIds?: Set<number>;
+  /** Whether an object is hidden in Word's Selection Pane, or is inside one that is: nothing is then said of what it shows. */
+  private unseen(id: number): boolean { return (this.hiddenIds ??= hiddenObjects(this.t.objects)).has(id); }
+
   constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number, private endnotePages?: Map<number, string>, private gone?: (r: TextRun) => boolean, private innerPages?: InnerPages, refs?: Map<number, string>) {
     // the file's own lists, under ids of their own past ours (their definitions are written back whole)
     t.kept?.numbering?.nums.forEach((n, i) => { this.keptNumIds.set(n.id, String(i + 1)); this.keptAbsOf.set(String(i + 1), n.abs); });
@@ -2384,7 +2385,7 @@ class DocxWriter {
     const pic = await this.drawingPicture(o, false);
     if (!pic) return null;
     const smiles = await this.smilesOf(o, t.drawingStyle);
-    const alt = o.alt?.trim() || contentsAlt(shownContents(o.contents)) || (unseen(o) ? '' : structureAltText(smiles) || '');
+    const alt = o.alt?.trim() || contentsAlt(shownContents(o.contents)) || (this.unseen(id) ? '' : structureAltText(smiles) || '');
     this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png: bytesHash(pic.png), cdx: bytesHash(cdx), alt, ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
     const size = shownSize({ w: pic.w, h: pic.h }, o.scale, this.textW);
     const img = this.media(main, pic.png, 'png');
@@ -2520,7 +2521,7 @@ class DocxWriter {
     const ext = blipEffectsXml(fx) + (exts ? `<a:extLst>${exts}</a:extLst>` : '');
     const srcRect = crop && (crop.l || crop.t || crop.r || crop.b)
       ? `<a:srcRect l="${Math.round(crop.l * 100000)}" t="${Math.round(crop.t * 100000)}" r="${Math.round(crop.r * 100000)}" b="${Math.round(crop.b * 100000)}"/>` : '';
-    const alt = o.kind === 'drawing' ? o.alt?.trim() || contentsAlt(shownContents(o.contents)) || (unseen(o) ? '' : structureAltText(smiles)) : o.kind === 'picture' ? o.alt?.trim() : '';
+    const alt = o.kind === 'drawing' ? o.alt?.trim() || contentsAlt(shownContents(o.contents)) || (this.unseen(id) ? '' : structureAltText(smiles)) : o.kind === 'picture' ? o.alt?.trim() : '';
     const descr = alt ? ` descr="${xmlAttr(alt)}"` : '';
     if (o.kind === 'drawing' && this.model.drawings[id]) this.model.drawings[id].alt = alt ?? '';
     const look = lookOf(o);
