@@ -496,8 +496,9 @@ export function refitPi(doc: Doc, parts: Shape[], changed: boolean): void {
     put(doc, { atoms, c, look: { ...o.look, level }, up: upNow(doc, o, atoms), settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts);
     return;
   }
-  const deep = ids.some((id) => inPerspective(doc, id));
-  if (o.look.side && !deep) {
+  // (a system whose atoms are a line and no plane, an ethylene or a C=O tilted on the page, has no
+  // plane of its own to be read from however deep its structure is drawn: it turns with the drawing)
+  if (o.look.side && noPlaneOwn(doc, ids)) {
     // (its structure was in perspective until now: as they start on any flat drawing)
     if (o.parts.some((s) => Math.abs(s.orb!.up?.[2] ?? 0) > 1e-3)) { const side = upright(doc, ids); put(doc, { atoms: ids, c: o.c, look: o.look, up: ids.map(() => side), settings: o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts); return; }
     // turned on the page, they turn with the structure (chem/pins.ts), and are upright no more

@@ -328,10 +328,12 @@ function inSheet(doc: Doc, id: number, n: V3, L: number): { x: number; y: number
  * substituent). These are the carbons whose mark gives them a configuration (molfile.ts); on any
  * other the mark would say nothing: a CH2 with one H drawn, or a carbon a wedge, wavy, bold, hashed
  * or dashed bond already describes (stereoAnchor). Nor on one with a mass number, whose label hides the mark.
+ * `shown`: whether a carbon that writes its own hydrogen (Show C and its H) may keep a mark it was
+ * given, which is not drawn while the hydrogen stands there but says what it said once it is hidden.
  */
-export function canMarkH(doc: Doc, id: number): boolean {
+export function canMarkH(doc: Doc, id: number, shown = false): boolean {
   const a = doc.atoms.get(id);
-  if (!a || a.z !== 6 || a.label || a.showCarbon || a.charge || a.radical || a.isotope || a.multi || a.attach) return false;
+  if (!a || a.z !== 6 || a.label || (a.showCarbon && !shown) || a.charge || a.radical || a.isotope || a.multi || a.attach) return false;
   const bonds = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!);
   return bonds.length === 3 && bonds.every((b) => b.order === 1 && !doc.atoms.get(b.a1)?.multi && !doc.atoms.get(b.a2)?.multi
     && stereoAnchor(doc, b) !== id)
@@ -352,16 +354,17 @@ export function dropStaleHMarks(doc: Doc, before: ReadonlyMap<string, unknown>):
       const a = doc.atoms.get(id), old = was as Atom | null;
       // (a neighbor made a drawn H is the carbon's hydrogen)
       if (a && old && a.z !== old.z) for (const n of doc.neighbors(id)) look.add(n.id);
-      // (Show C and its H only writes the hydrogen the mark is about: the mark is kept, and not drawn
-      // while the H stands there, so turning the setting off shows the configuration again)
-      if (a?.hDot && old && (['z', 'label', 'charge', 'radical', 'isotope', 'attach'] as const).some((k) => (a[k] || null) !== (old[k] || null))) look.add(id);
+      if (a?.hDot && old && (['z', 'label', 'charge', 'radical', 'isotope', 'showCarbon', 'attach'] as const).some((k) => (a[k] || null) !== (old[k] || null))) look.add(id);
     } else if (key[0] === 'b') {
       const b = doc.bonds.get(id), old = was as Bond | null;
       if (b && old && b.order === old.order && b.display === old.display && b.a1 === old.a1 && b.a2 === old.a2) continue;
       for (const x of [b, old]) if (x) { look.add(x.a1); look.add(x.a2); }
     }
   }
-  for (const id of look) if (doc.atoms.get(id)?.hDot && before.get(`a${id}`) !== null && !canMarkH(doc, id) && !doc.atoms.get(id)?.showCarbon) doc.updateAtom(id, { hDot: undefined });
+  // (Show C and its H only writes the hydrogen the mark is about: the mark is kept, and not drawn
+  // while the H stands there, so turning the setting off shows the configuration again. Anything else
+  // that leaves the carbon without that one hydrogen still takes the mark off, shown or not.)
+  for (const id of look) if (doc.atoms.get(id)?.hDot && before.get(`a${id}`) !== null && !canMarkH(doc, id, true)) doc.updateAtom(id, { hDot: undefined });
 }
 
 /** Draw each of these atoms' hydrogens as H atoms on bonds. Returns how many were added. */

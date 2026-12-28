@@ -25,6 +25,8 @@ import { solutionOf, putPi, redrawPi } from '../src/chem/pi-orbitals';
 import { repeatGroups } from '../src/chem/polymer';
 import { isPolymer, polymerForm } from '../src/chem/polymer-smiles';
 import { leftOutStereo } from '../src/chem/left-out-stereo';
+import { addPi, turn } from './orbital-kit';
+import { StylePanel } from '../src/ui/style-panel';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -32,6 +34,8 @@ let RDKit: any;
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
 /** A molfile as the one SMILES the chemistry everyone writes has. */
 const canon = (molblock: string): string => { const m = RDKit.get_mol(molblock); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
+/** The same for a structure written as SMILES, so a reading can be compared with one written out by hand. */
+const fromSmiles = (smiles: string): string => { const m = RDKit.get_mol(smiles); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
 
 window.requestAnimationFrame = () => 0;
 const noop = () => undefined;
@@ -73,7 +77,10 @@ const reads = (text: string, bonds = 0): string => { const { doc } = drawn(text,
 
 describe('a label of a metal with its groups spelled before the donor atom', () => {
   it('reads a benzyl after two butyls as a group on the phosphorus', () => {
-    // (chloro(tri-tert-butylphosphine)gold(I) and its benzyl: the P carries the groups, PubChem CID 11526890 for ClAuPtBu3)
+    // (chlorido[benzyl(di-tert-butyl)phosphane]gold(I): the P carries the groups, and the gold its
+    // chloride, as the name has it; IUPAC Red Book 2005, IR-9.2.2 for the name and Table VII for the
+    // abbreviations Bn, Bu and tBu)
+    expect(reads('ClAuPtBu2Bn')).toBe(fromSmiles('CC(C)(C)P(Cc1ccccc1)C(C)(C)C.[Cl][Au]'));
     expect(reads('ClAuPtBu2Bn')).toBe(reads('ClAu(PtBu2Bn)'));
     expect(reads('ClAuPtBu2(Bn)')).toBe(reads('ClAu(PtBu2Bn)'));
     expect(reads('PdPtBu2Bn')).toBe(reads('Pd(PtBu2Bn)'));
@@ -82,13 +89,24 @@ describe('a label of a metal with its groups spelled before the donor atom', () 
     expect(reads('ClAuPtBu3')).toBe(reads('ClAu(PtBu3)'));
   });
   it('reads a hydride of platinum with ligands after it as the platinum it names', () => {
-    // (a hydrido(butyl)bis(trimethylphosphine)platinum: the H and the butyl are on the metal, and Bu
-    // on its own is the straight chain, as everywhere else in a label; IUPAC Red Book 2005, IR-9.2.2)
+    // (butylhydridobis(trimethylphosphane)platinum: the H and the butyl are on the metal, the two
+    // phosphanes give it a pair each, and Bu on its own is the unbranched chain, as everywhere else
+    // in a label; IUPAC Red Book 2005, IR-9.2.2 for the name and Table VII for Bu and tBu)
+    expect(reads('HPtBu(PMe3)2')).toBe(fromSmiles('CCC[CH2][PtH].CP(C)C.CP(C)C'));
     expect(reads('HPtBu(PMe3)2')).toBe(reads('HPt(Bu)(PMe3)2'));
     expect(reads('HPtBu(PMe3)2')).not.toBe(reads('HPt(tBu)(PMe3)2'));
     // (a phosphine whose own groups are all written stays one)
     expect(reads('HPtBu3')).toBe(reads('(HPtBu3)'));
     expect(reads('HPtBu2')).toBe(reads('(HPtBu2)'));
+    // (only a ligand that gives a pair of its own stands beside a metal: a group that could sit on
+    // the phosphorus leaves the label the phosphine it names, oxide, sulfide and borane among them)
+    for (const rest of ['(Ph)(BH3)', '(BH3)', '(O)Ph', '(S)Ph', '(Cl)', '(OEt)', '(NMe2)', '(CH2Ph)']) {
+      expect(reads(`HPtBu${rest}`), rest).toBe(reads(`HP(tBu)${rest}`));
+    }
+    // (and a bracketed group that would give the phosphorus more than it holds leaves the label as
+    // it was read before: AuPtBu2(Ph)Cl and AuPtBu2(Me)2 are no four-coordinate phosphines)
+    expect(reads('AuPtBu2(Ph)Cl')).not.toBe(reads('Au(PtBu2Ph)Cl'));
+    expect(reads('AuPtBu2(Me)2')).not.toBe(reads('Au(PtBu2Me)Me'));
   });
   it('is read quickly when thousands of ethylenes are written on the metal', () => {
     // (before: the label was gone through from its start again for every group in brackets, so four
@@ -119,19 +137,37 @@ describe('a label of a metal with its groups spelled before the donor atom', () 
 });
 
 describe('a file made of a drawing with a label that is an ion of its own', () => {
-  it('writes the metal\'s coordination bond from one of the oxygens', () => {
+  /** Each coordination bond of the file, as the atom it starts at and its number there, and the metal it ends at. */
+  const coordination = (label: string, metals: number[], display: 'solid' | 'dative' = 'solid', files = false): string[] => {
     const doc = new Doc();
     doc.edit('Draw', () => {
-      const cu = doc.addAtom(0, 0, 29).id, an = doc.addAtom(20, 0, 6, { label: 'SeO4^2-' }).id;
-      doc.addBond(an, cu, 1, 'solid');
+      const an = doc.addAtom(20, 0, 6, { label }).id;
+      metals.forEach((z, i) => { doc.addBond(an, doc.addAtom(0, 20 * i, z).id, 1, display); });
     });
-    const lines = toMolfile(doc, doc.atoms.keys()).molblock.split('\n');
-    const atoms = lines.filter((l) => /^ *-?[\d.]+ +-?[\d.]+ +-?[\d.]+ [A-Z]/.test(l)).map((l) => l.trim().split(/ +/)[3]);
-    const coord = lines.map((l) => /^ *(\d+) +(\d+) +9 +\d+ *$/.exec(l)).find(Boolean)!;
-    expect(coord, 'the coordination bond').toBeTruthy();
-    // (from an oxygen of the selenate, never from the selenium they all stand on)
-    expect(atoms[Number(coord[1]) - 1]).toBe('O');
-    expect(atoms[Number(coord[2]) - 1]).toBe('Cu');
+    const lines = toMolfile(doc, doc.atoms.keys(), '', files ? { files: true } : {}).molblock.split('\n');
+    // (a file keeps the drawing as drawn, in a V3000 block; the engine is given a V2000 one)
+    const atoms = files
+      ? (lines.map((l) => /^M {2}V30 \d+ ([A-Z][a-z]?) /.exec(l)).filter(Boolean) as RegExpExecArray[]).map((m) => m[1])
+      : lines.filter((l) => /^ *-?[\d.]+ +-?[\d.]+ +-?[\d.]+ [A-Z]/.test(l)).map((l) => l.trim().split(/ +/)[3]);
+    const found = lines.map((l) => (files ? /^M {2}V30 \d+ 9 (\d+) (\d+)/ : /^ *(\d+) +(\d+) +9 +\d+ *$/).exec(l)).filter(Boolean) as RegExpExecArray[];
+    return found.map((c) => `${atoms[Number(c[1]) - 1]}${c[1]}-${atoms[Number(c[2]) - 1]}`);
+  };
+
+  it('writes the metal\'s coordination bond from one of the oxygens', () => {
+    // (a metal takes a pair from an oxygen of the selenate, sulfate or carbonate, never from the atom
+    // they all stand on, which has no pair left to give; Housecroft and Sharpe, Inorganic Chemistry,
+    // 5th ed., Pearson 2014, §16.9 and §7.11)
+    expect(coordination('SeO4^2-', [29])).toEqual(['O2-Cu']);
+    expect(coordination('CO3^2-', [20])).toEqual(['O2-Ca']);
+    // (a line drawn as a coordination bond by hand meets that oxygen too, in the file that keeps it)
+    expect(coordination('SeO4^2-', [29], 'dative', true)).toEqual(['O2-Cu']);
+    expect(coordination('SeO4^2-', [29], 'solid', true)).toEqual(['O2-Cu']);
+    // (two metals on one sulfate take a charged oxygen each, never the same one twice)
+    expect(coordination('SO4^2-', [11, 11])).toEqual(['O2-Na', 'O5-Na']);
+    // (and where the atom they stand on keeps a pair of its own, sulfite's S or phosphite's P, the
+    // metal is bonded to it, as it was: the same source, §16.9 and §15.11)
+    expect(coordination('SO3^2-', [29])).toEqual(['S1-Cu']);
+    expect(coordination('PO3^3-', [28])).toEqual(['P1-Ni']);
   });
 });
 
@@ -245,18 +281,54 @@ describe('the copies Expand Generic Structure draws', () => {
 });
 
 describe('a carbon that shows its own hydrogen', () => {
-  it('keeps the H-Dot the carbon was given', () => {
-    const { doc } = editorOn();
-    let c = 0;
-    doc.edit('Draw', () => {
-      c = doc.addAtom(0, 0, 6, { hDot: 'dot' }).id;
-      for (const [x, y] of [[14, 0], [-14, 0], [0, 14]] as const) doc.addBond(c, doc.addAtom(x, y, 6).id, 1);
+  /** A stereocenter of a methyl, a fluorine and a chlorine, with the fourth place its hydrogen's. */
+  const center = (mark: 'dot' | 'dash') => {
+    const { doc, ed } = editorOn();
+    const c = doc.edit('Draw', () => {
+      const at = doc.addAtom(0, 0, 6, { hDot: mark }).id;
+      for (const [x, y, z] of [[14, 0, 6], [-14, 0, 9], [0, 14, 17]] as const) doc.addBond(at, doc.addAtom(x, y, z).id, 1);
+      return at;
     });
+    return { doc, ed, c };
+  };
+  const written = (doc: Doc): string => canon(toMolfile(doc, doc.atoms.keys()).molblock);
+
+  it('keeps the H-Dot the carbon was given', () => {
+    for (const mark of ['dot', 'dash'] as const) {
+      const { doc, c } = center(mark);
+      const shown = written(doc);
+      // (1-chloro-1-fluoroethane, whose carbon is a stereocenter: the mark says which way its
+      // hydrogen points; IUPAC Blue Book 2013, P-91.2 for what a center needs)
+      expect(shown, mark).toMatch(/@/);
+      doc.edit('Show Carbon', () => doc.updateAtom(c, { showCarbon: true }));
+      // (the mark is kept, and the file keeps the configuration while the hydrogen is written out)
+      expect(doc.atoms.get(c)!.hDot, mark).toBe(mark);
+      expect(written(doc), mark).toBe(shown);
+      doc.edit('Hide Carbon', () => doc.updateAtom(c, { showCarbon: undefined }));
+      expect(doc.atoms.get(c)!.hDot, mark).toBe(mark);
+      expect(written(doc), mark).toBe(shown);
+    }
+  });
+
+  it('takes the mark off where the carbon no longer has that one hydrogen', () => {
+    // (a fourth bond, or an element with no hydrogen to mark, leaves nothing for the mark to say,
+    // whether the carbon writes its hydrogen or not)
+    for (const change of ['bond', 'element'] as const) {
+      const { doc, c } = center('dot');
+      doc.edit('Show Carbon', () => doc.updateAtom(c, { showCarbon: true }));
+      doc.edit(change, () => { if (change === 'bond') doc.addBond(c, doc.addAtom(0, -14, 6).id, 1); else doc.updateAtom(c, { z: 7 }); });
+      expect(doc.atoms.get(c)!.hDot, change).toBeUndefined();
+    }
+  });
+
+  it('switches the mark for the other one, rather than taking it off', () => {
+    const { doc, ed, c } = center('dot');
     doc.edit('Show Carbon', () => doc.updateAtom(c, { showCarbon: true }));
-    // (the mark is kept, so the configuration is there again once the hydrogen is hidden)
-    expect(doc.atoms.get(c)!.hDot).toBe('dot');
-    doc.edit('Hide Carbon', () => doc.updateAtom(c, { showCarbon: undefined }));
-    expect(doc.atoms.get(c)!.hDot).toBe('dot');
+    ed.markH(c, 'dash');
+    expect(doc.atoms.get(c)!.hDot).toBe('dash');
+    // (and the same mark again takes it off, as it does on any other carbon)
+    ed.markH(c, 'dash');
+    expect(doc.atoms.get(c)!.hDot).toBeUndefined();
   });
 });
 
@@ -276,6 +348,24 @@ describe('attachment points put on one atom', () => {
       for (const id of order === 'first' ? points : [...points].reverse()) ed.setAttachPoint(id, null, true);
       expect(doc.atoms.get(n)!.label, order).toBe('NH3+');
     }
+  });
+
+  it('gives the hydrogen back again after an Undo of taking a point off', () => {
+    const { doc, ed } = editorOn();
+    const n = doc.edit('Draw', () => {
+      const c = doc.addAtom(100, 100, 6).id, x = doc.addAtom(120, 100, 7, { label: 'NH3+', charge: 1 }).id;
+      doc.addBond(c, x);
+      return x;
+    });
+    const point = () => [...doc.atoms.values()].find((a) => a.attach)!.id;
+    ed.setAttachPoint(n, 'Star');
+    ed.setAttachPoint(point(), null, true);
+    expect(doc.atoms.get(n)!.label).toBe('NH3+');
+    doc.undo();
+    // (the point is back, and taking it off again gives the hydrogen back as before)
+    expect(doc.atoms.get(n)!.label).toBe('NH2+');
+    ed.setAttachPoint(point(), null, true);
+    expect(doc.atoms.get(n)!.label).toBe('NH3+');
   });
 });
 
@@ -298,6 +388,12 @@ describe('Cut on a plain frame drawn round a table', () => {
     // (the table stays, so the structures in its cells stay with it)
     expect(took.shapes.has(tid)).toBe(false);
     for (const id of ids) expect(took.atoms.has(id)).toBe(false);
+    // (and the cut itself, which takes what was copied: main.ts cutSelection)
+    ed.selectWithNotes(took, ed.selectionNotes());
+    ed.deleteSelection({ asIs: true, whole: true });
+    expect(doc.shapes.has(frame), 'the frame goes').toBe(false);
+    expect(doc.shapes.has(tid), 'the table stays').toBe(true);
+    for (const id of ids) expect(doc.atoms.has(id), 'the structure in the cell stays').toBe(true);
   });
 });
 
@@ -322,6 +418,26 @@ describe('a square planar complex drawn with its charges apart', () => {
     // (drawn either way, the same pair of compounds comes out with the same marks)
     expect(marks(true, true)).toBe(marks(true, false));
     expect(marks(false, true)).toBe(marks(false, false));
+  });
+
+  it('tells cis from trans for a cation whose ligands all give a pair', () => {
+    /** cis or trans [Pt(NH3)2(NH2Me)2]2+, with every pair drawn as a pair of charges. */
+    const marks = (cis: boolean): string => {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        // (four pairs given to a platinum(II): the metal's own charge drawn apart is 2 − 4)
+        const m = doc.addAtom(0, 0, 78, { charge: -2 }).id;
+        const at = [[20, 0], [-20, 0], [0, 20], [0, -20]] as const;
+        (cis ? ['NH3+', 'NH3+', 'NH2Me+', 'NH2Me+'] : ['NH3+', 'NH2Me+', 'NH3+', 'NH2Me+']).forEach((label, i) => {
+          doc.addBond(m, doc.addAtom(at[i][0], at[i][1], 7, { charge: 1, label }).id, 1, 'solid');
+        });
+      });
+      return leftOutStereo(toMolfile(doc, doc.atoms.keys()).molblock);
+    };
+    // (a square planar platinum(II) whatever its charge: Housecroft and Sharpe, Inorganic Chemistry,
+    // 5th ed., Pearson 2014, §20.11)
+    expect(marks(true)).not.toBe('');
+    expect(marks(true)).not.toBe(marks(false));
   });
 });
 
@@ -358,22 +474,27 @@ describe('the π orbitals of a system with no plane of its own', () => {
   });
 
   it('works out which way the orbitals point again when it is shown at its true angle', () => {
-    const { doc, atoms } = ethylene();
-    put(doc, atoms, true);
-    doc.edit('Turn', () => { for (const id of atoms) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { depth: (a.y - 0) * 0 + (id === atoms[0] ? -4 : 4) }); } });
-    doc.edit('True Angle', () => { redrawPi(doc, parts(doc), { side: false }); });
-    const [up] = ups(doc);
-    const a = doc.atoms.get(atoms[0])!, b = doc.atoms.get(atoms[1])!;
-    const bond = [b.x - a.x, b.y - a.y, (b.depth ?? 0) - (a.depth ?? 0)];
-    const len = Math.hypot(...bond), u = bond.map((v) => v / len);
-    // (square to the bond, and the side of it that faces the reader: not the axis the side view left,
-    // which says nothing about where the p orbitals point once the drawing has been turned)
-    expect(Math.abs(up[0] * u[0] + up[1] * u[1] + up[2] * u[2])).toBeLessThan(0.02);
-    expect(up[2]).toBeGreaterThan(0.5);
+    for (const degrees of [50, 90, 120]) {
+      const { doc, atoms } = ethylene();
+      put(doc, atoms, true);
+      // (the whole drawing turned in space, as Rotate in 3D turns it)
+      turn(doc, [0, 1, 0], degrees);
+      doc.edit('True Angle', () => { redrawPi(doc, parts(doc), { side: false }); });
+      const [up] = ups(doc);
+      const a = doc.atoms.get(atoms[0])!, b = doc.atoms.get(atoms[1])!;
+      const bond = [b.x - a.x, b.y - a.y, (b.depth ?? 0) - (a.depth ?? 0)];
+      const len = Math.hypot(...bond), u = bond.map((v) => v / len);
+      // (square to the bond, and the side of it that faces the reader: not the axis the side view left,
+      // which says nothing about where the p orbitals point once the drawing has been turned)
+      expect(Math.abs(up[0] * u[0] + up[1] * u[1] + up[2] * u[2]), `${degrees}°`).toBeLessThan(0.02);
+      // (and the lobe drawn solid faces the reader, except where the bond itself is drawn almost
+      // straight at them, which leaves every side of it as near)
+      if (Math.abs(u[2]) < 0.9) expect(up[2], `${degrees}°`).toBeGreaterThan(0.05);
+    }
   });
 
   it('says that a group written as a label leaves its π bonds out', () => {
-    const doc = new Doc();
+    const { doc } = editorOn();
     let ids: number[] = [];
     doc.edit('Draw', () => {
       const a = doc.addAtom(0, 0, 6).id, b = doc.addAtom(14, 0, 6).id, c = doc.addAtom(28, 8, 6).id, d = doc.addAtom(42, 8, 6).id;
@@ -384,7 +505,18 @@ describe('the π orbitals of a system with no plane of its own', () => {
       ids = [a, b, c, d];
     });
     const s = solutionOf(doc, { atoms: ids, settings: {} } as never);
-    // (what the Style panel reads, which showed no warning at all)
     expect(s!.system.folded).toBe('CO2Me');
+    // (and the words the Style panel puts in front of the reader, where there were none at all)
+    const shapes = new Set(addPi(doc, ids));
+    const sec = document.createElement('section'), body = document.createElement('div');
+    sec.appendChild(body);
+    document.body.appendChild(sec);
+    const panel = new StylePanel(sec, body, doc, () => ({ ...sel(), shapes }), () => {});
+    panel.orbital = { edit: () => {}, restyle: () => {} };
+    panel.pi = { restyle: () => {}, tilt: () => {}, mark: () => {} };
+    panel.refresh();
+    const warnings = [...body.querySelectorAll('.mo-warning')].map((w) => w.textContent ?? '');
+    expect(warnings.join(' ')).toContain('CO2Me');
+    expect(warnings.join(' ')).toContain('Expand Label');
   });
 });

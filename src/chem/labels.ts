@@ -820,17 +820,23 @@ export function tokenize(label: string): Token[] {
       // (three groups on the P and no more, as a phosphine has: PtBu3, PtBu2Me or PtBuMe2, never PtBuMe or PtBu3Me,
       // which name no phosphine and are platinum with a butyl)
       // (the other group may be in brackets of its own, ClAuPtBu2(Bn), as a benzyl often is written)
-      const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0) && /^Pt-?Bu(?:3|2\(?(?:Me|Et|Ph|Cy|Bn|H)\)?|\(?(?:Me|Et|Ph|Cy|Bn|H)\)?2)(?![a-z\d]|Me|Et|Ph|Cy|Bn|H)/.test(rest);
+      // (the one in brackets only where the label ends there or with its charge, so ClAuPtBu2(Bn) is
+      // the phosphine while AuPtBu2(Ph)Cl and AuPtBu2(Me)2, which would give the phosphorus more
+      // groups than it holds, stay the platinum they were)
+      const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0)
+        && (/^Pt-?Bu(?:3|2(?:Me|Et|Ph|Cy|Bn|H)|(?:Me|Et|Ph|Cy|Bn|H)2)(?![a-z\d(]|Me|Et|Ph|Cy|Bn|H)/.test(rest)
+          || /^Pt-?Bu2\((?:Me|Et|Ph|Cy|Bn|H)\)(?=$|[\s\]+\-−⁺⁻])/.test(rest));
       // (a phosphine with its acid written after it, PtBu3HCl or PtBu3HBr: the phosphine, never platinum)
       const acid = i === 0 ? /^(.+)H(?:F|Cl|Br|I)$/.exec(body()) : null;
       // (a phosphine or an amine spelled with its groups before the donor, Ph2PtBu or Me2NiPr, where the label or the
       // brackets it is in hold that name and nothing else: the P or the N it names, never platinum or nickel)
       // (only for the two spellings that would read as a metal, so no other label is scanned for its brackets)
       const spelled = /^(?:Pt-?Bu|N(?:i-?Pr|i-?Bu))/.test(rest) ? around(body(), i, (spans ??= bracketSpans(body()))) : '';
-      // (a hydride of platinum with ligands of its own after the butyls, HPtBu(PMe3)2: the phosphine's
-      // own groups are all written, H and tBu3 between them, so one in brackets after them is a ligand
-      // on a metal, never a fourth group on the phosphorus)
-      const hydride = ((m) => !!m && 1 + Number(m[1] || 1) < 3)(/^Pt-?Bu(\d?)\(/.exec(rest));
+      // (a hydride of platinum with ligands of its own after the butyls, HPtBu(PMe3)2: a ligand that
+      // gives a lone pair, a phosphine or a carbonyl, stands beside a metal, never on a phosphorus
+      // that has room for another group. A group in brackets that could sit on the phosphorus, the
+      // Ph of HPtBu(Ph) or the borane of HPtBu(BH3), leaves it the phosphine it names.)
+      const hydride = ((m) => !!m && 1 + Number(m[1] || 1) < 3 && (isPhosphine(m[2]) || L_LIGAND_NAMES.has(m[2]) || m[2] === 'CO'))(/^Pt-?Bu(\d?)\(([^()]+)\)/.exec(rest) ?? ['', '', ''] as unknown as RegExpExecArray);
       const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && !/^Pt-?Bu/.test(spelled) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(body())) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1 && !hydride) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
@@ -6438,17 +6444,23 @@ function oxoanion(m: RegExpExecArray, charge: number): MiniGraph | null | undefi
 const HALOGENS: ReadonlySet<number> = new Set([17, 35, 53]);
 
 /**
- * The oxygen that a line from a metal meets on a label drawn out as an oxoanion, SeO4 2−, SO4 2− or
- * CO3 2−: the first one carrying the charge, which is where the metal is bonded, not the atom they
- * all stand on. Null for any other graph, an acid's among them (HSO4, whose oxygens hold a hydrogen).
+ * The oxygens that lines from metals meet on a label drawn out as an oxoanion, SeO4 2−, SO4 2− or
+ * CO3 2−: those carrying the charge, in order, which is where the metals are bonded, not the atom
+ * they all stand on. Two metals on one sulfate take one oxygen each.
+ *
+ * Empty for any other graph, for an acid's (HSO4, whose oxygens hold a hydrogen), and where the atom
+ * they stand on keeps a lone pair of its own, sulfite's S or phosphite's P, which is what a metal is
+ * bonded to there (Housecroft and Sharpe, Inorganic Chemistry, 5th ed., Pearson 2014, §16.9).
  */
-export function oxoanionOxygen(g: MiniGraph): number | null {
+export function oxoanionOxygens(g: MiniGraph): number[] {
   const first = g.atoms[0];
-  if (!first || first.z === 8 || first.charge || first.hCount || g.atoms.length < 3) return null;
-  if (!g.atoms.slice(1).every((x) => x.z === 8 && !x.dummy) || g.bonds.length !== g.atoms.length - 1) return null;
-  if (!g.bonds.every((b) => b.a === 0 || b.b === 0)) return null;
-  const k = g.atoms.findIndex((x, i) => i > 0 && x.charge < 0 && !x.hCount && g.bonds.some((b) => (b.a === i || b.b === i) && b.order === 1));
-  return k > 0 ? k : null;
+  if (!first || first.z === 8 || first.charge || first.hCount || g.atoms.length < 3) return [];
+  if (!g.atoms.slice(1).every((x) => x.z === 8 && !x.dummy) || g.bonds.length !== g.atoms.length - 1) return [];
+  if (!g.bonds.every((b) => b.a === 0 || b.b === 0)) return [];
+  const group = groupNumber(first.z), ve = group === null ? null : group >= 13 ? group - 10 : group;
+  const orders = g.bonds.reduce((t, b) => t + b.order, 0);
+  if (ve === null || ve - orders >= 2) return [];
+  return g.atoms.flatMap((x, i) => (i > 0 && x.charge < 0 && !x.hCount && g.bonds.some((b) => (b.a === i || b.b === i) && b.order === 1) ? [i] : []));
 }
 
 

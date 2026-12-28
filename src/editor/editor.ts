@@ -9586,8 +9586,9 @@ export class Editor {
     const a = this.doc.atoms.get(id);
     if (!a) return false;
     // (a mark left on an atom that can't have one now, bonded again since, comes off with either)
-    const off = !!a.hDot && (a.hDot === mark || !canMarkH(this.doc, id));
-    if (!off && !canMarkH(this.doc, id)) {
+    // (a carbon that writes its own hydrogen keeps a mark it has, so the other mark replaces it)
+    const off = !!a.hDot && (a.hDot === mark || !canMarkH(this.doc, id, true));
+    if (!off && !canMarkH(this.doc, id, !!a.hDot)) {
       // (a bold, hashed or dashed bond with no narrow end describes the atom it starts at: the other one can take the mark)
       const other = [...(this.doc.adj.get(id) ?? [])].map((bid) => this.doc.bonds.get(bid)!)
         .filter((b) => !isWedge(b.display) && b.display !== 'wavy' && stereoAnchor(this.doc, b) === id && canMarkH(this.doc, b.a1 === id ? b.a2 : b.a1))
@@ -9626,7 +9627,7 @@ export class Editor {
   /** The points of attachment put on a new bond, which the tools and the key take off with it. */
   // (by the drawing the document holds now: another tab's atoms can have the same numbers)
   // (with what the atom it hangs on was, and the label it was left with, to give its hydrogen back)
-  private readonly ownBondPoints = new WeakMap<object, { byPoint: Map<number, number>; stacks: Map<number, { was: Partial<Atom>; left: Pick<Atom, 'label' | 'z'> }[]> }>();
+  private readonly ownBondPoints = new WeakMap<object, { byPoint: Map<number, number>; was: Map<string, Partial<Atom>> }>();
 
   /** Whether a point of attachment would be one bond too many for this atom: says so. */
   private noRoomForPoint(id: number): boolean {
@@ -9677,22 +9678,23 @@ export class Editor {
     // (nor an NHBoc or BocHN; an OMe or NO2 has no hydrogen to give up, so becomes the point as a carbon does)
     const less = a.label && !a.group ? labelLessOneH(a.label, a.z) : null;
     const keepsAtom = less?.group || (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order >= 2 && !outsideValence(b); }) || (a.z !== 6 && a.z !== 0 && (a.label ? !!less : implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0));
-    // (the points this program made of an atom's hydrogens: which atom each is on, and, for each of
-    // those atoms, what its label was before each point took a hydrogen, in the order they took them)
-    const own = this.ownBondPoints.get(doc.contentsKey) ?? { byPoint: new Map<number, number>(), stacks: new Map<number, { was: Partial<Atom>; left: Pick<Atom, 'label' | 'z'> }[]>() };
+    // (the points this program made of an atom's hydrogens: which atom each is on, and what each atom
+    // was before a point took a hydrogen, looked up by what the point left it as, so that taking one
+    // away gives a hydrogen back whichever point goes and whatever has been undone since)
+    const own = this.ownBondPoints.get(doc.contentsKey) ?? { byPoint: new Map<number, number>(), was: new Map<string, Partial<Atom>>() };
     this.ownBondPoints.set(doc.contentsKey, own);
+    const leftAs = (at: number, of: Pick<Atom, 'label' | 'z'>): string => `${at}:${of.z}:${of.label ?? ''}`;
     const plain: Partial<Atom> = { z: 0, label: null, charge: 0, fileLabel: false, isotope: 0 };
     if (kind === null) {
       if (whole && own.byPoint.has(id) && doc.degree(id) === 1) {
-        const [host] = doc.neighbors(id), stack = own.stacks.get(own.byPoint.get(id)!) ?? [];
-        // (with several points on one atom, each took a hydrogen in turn, NH3+ to NH2+ to NH+: taking
-        // one away gives back the hydrogen the last of them took, whichever of the points is taken
-        // away, so the atom is left as it would be with one point fewer however they are removed)
-        const back = stack.pop();
-        own.byPoint.delete(id);
+        const [host] = doc.neighbors(id);
+        // (with several points on one atom, each took a hydrogen in turn, NH3+ to NH2+ to NH+: what
+        // comes back is what the atom was when it stood as it stands now, so one hydrogen comes back
+        // whichever of the points is taken away)
+        const back = own.was.get(leftAs(host.id, host));
         doc.removeAtom(id);
         // (the hydrogen it took the place of comes back, unless the atom was changed since)
-        if (back && host.label === back.left.label && host.z === back.left.z && host.charge === back.was.charge) doc.updateAtom(host.id, back.was);
+        if (back && host.charge === back.charge) doc.updateAtom(host.id, back);
         return host.id;
       }
       doc.updateAtom(id, { attach: undefined, attachNum: undefined, z: 6 });
@@ -9710,7 +9712,7 @@ export class Editor {
       if (less && was.labelMarks) doc.updateAtom(id, { labelMarks: marksWithout(was.label!, was.labelMarks, doc.atoms.get(id)!.label) });
       const { label, z } = doc.atoms.get(id)!;
       own.byPoint.set(t.id, id);
-      own.stacks.set(id, [...(own.stacks.get(id) ?? []), { was, left: { label, z } }]);
+      own.was.set(leftAs(id, { label, z }), was);
       return t.id;
     }
     return id;
