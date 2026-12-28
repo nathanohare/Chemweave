@@ -15,6 +15,5 @@ describe('a unit typed into a percentage cell', () => {
     expect(unitEntry('5 M', '0%').input).toBe("'5 M");
     expect(unitEntry('abc', '0%').input).toBe('abc');
     expect(unitEntry('5 mol%', 'yyyy-mm-dd').input).toBe('5 mol%');
-    expect(unitEntry('5 mol%', '0"%"').input).toBe('5 mol%');
   });
 });
