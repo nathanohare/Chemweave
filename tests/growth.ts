@@ -105,9 +105,17 @@ export async function growthOf(kind: string, labels: string[] = [], known: (name
     // (there are many labels: only one that takes long at the most copies is looked into)
     if (kind === 'label') { const past = await at(2000, 1); if (!past?.some((ms) => ms >= 16 * small)) return g; }
     const some = await at(500, 1);
+    if (!some) return g;
+    // (a known step is only asked whether it is mended, and that takes a clear answer: no more than five times as long for four times the copies)
+    const had = [0, 1].filter((i) => known(name, i));
+    if (had.length) {
+      const most = await at(2000, 1), least = most && await at(500, 3);
+      if (!least) return g;
+      g.near = had.filter((i) => most[i] >= 5 * least[i]);
+    }
     // the steps, opening and showing, that may be out of step
-    let left = some ? [0, 1].filter((i) => some[i] >= small) : [];
-    if (!some || !left.length) return g;
+    let left = [0, 1].filter((i) => !had.includes(i) && some[i] >= small);
+    if (!left.length) return g;
     // the part of each that goes with the square of the copies, from a quarter as many
     const few = await at(125, 3);
     if (!few) return g;
@@ -127,9 +135,7 @@ export async function growthOf(kind: string, labels: string[] = [], known: (name
     if (!t0) return g;
     left = left.filter((i) => t2[i] / t0[i] >= MOST);
     if (!left.length) return g;
-    g.near = left;
-    left = left.filter((i) => !known(name, i));
-    if (!left.length) return g;
+    g.near.push(...left);
     const t3 = await at(4000, 1);
     if (!t3) return g;
     left = left.filter((i) => t3[i] / t2[i] > TWICE);
