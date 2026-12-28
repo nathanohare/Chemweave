@@ -1125,38 +1125,58 @@ const HALOGENS = new Set([9, 17, 35, 53, 85]);
 /**
  * Whether the bare O, S, N, P, Se or Te written in a metal label (OsO₄, VOCl₃, TiO₂, MoS₂) is
  * counted as an oxide, sulfide, nitride, phosphide, selenide or telluride (X₂ or X₃), as a drawn
- * one is: only when they are all one element and every other ligand is a halide, an alkyl or aryl,
- * or an anion written out (VOSO₄), so the label can't be an oxyanion or a group written out element
+ * one is: only when they are all one element, or oxides, sulfides, selenides and tellurides together ([MoOS₃]²⁻,
+ * [MoO₂S₂]²⁻ and [WOS₃]²⁻ are Mo(VI) and W(VI), as [MoS₄]²⁻ is: A. Müller et al., Angew. Chem. Int. Ed. Engl. 1981,
+ * 20, 934), and every other ligand is a halide, an alkyl or aryl, or an anion written out (VOSO₄), so the label can't be an oxyanion or a group written out element
  * by element (CuSO₄, AgNO₃, NaOMe, CuCN, NaOH), and only when that gives the metal no more than its highest oxidation state (not NaN₃,
  * an azide, nor BaO₂, a peroxide), counting the charge set on the atom (MnO₄⁻ is Mn(VII), CrO₄²⁻
  * Cr(VI)). A disulfide, diselenide or ditelluride of a group 7 to 10 metal (FeS₂, pyrite; CoS₂,
  * NiS₂) holds an S₂²⁻ pair (Greenwood & Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch.
  * 15, metal sulfides), so it isn't counted so either, except those of Tc, Re and Pt, which are
  * layered with separate S²⁻, Se²⁻ or Te²⁻ (ReS₂ Re(IV), PtS₂ Pt(IV); ibid., ch. 24 and 27).
- * Otherwise each is read as before, X₁; the type can be set by hand either way.
+ * Otherwise each is read as before, X₁; the type can be set by hand either way. `label`: as typed.
  */
-function labelOxo(z: number, ligands: string[], charge = 0): boolean {
+function labelOxo(z: number, ligands: string[], charge: number, label: string): boolean {
   const g = groupNumber(z);
   if (g === null) return false;
   const bare = ligands.filter((l) => { const lz = elementNumber(l); return lz !== undefined && !!BARE_ION[lz]; });
-  if (!bare.length || new Set(bare).size > 1) return false;
+  if (!bare.length) return false;
+  const kinds = new Set(bare);
+  // (a nitride or phosphide beside another element, NS or PO, may be one group; and so may an S written with what follows it)
+  if (kinds.size > 1 && (![...kinds].every((l) => CHALCOGENS.has(l)) || chalcogenInGroup(label))) return false;
   // (the X of the ligands beside them: one for each halide or alkyl, and an anion's own, the two of a sulfate)
   // (on a metal whose oxo complexes hold any ligand, MoO2(acac)2 or VO(cat)2, each by its class: a catecholate two, a THF none)
-  const oxoMetal = elementNumber(bare[0]) === 8 && (DIOXO.has(SYMBOLS[z]) || z === 22 || z === 40 || z === 72 || z === 41 || z === 73);
+  const oxoMetal = kinds.has('O') && (DIOXO.has(SYMBOLS[z]) || z === 22 || z === 40 || z === 72 || z === 41 || z === 73);
   const nitrido = elementNumber(bare[0]) === 7 && bare.length === 1 && NITRIDO_METALS.has(SYMBOLS[z]);
   const xOf = (l: string) => SPELLED_ANIONS[l] ?? ((oxoMetal || nitrido) && !HALOGENS.has(elementNumber(l) ?? 0) ? labelClass(l, 1, 0).x : 1);
-  const besides = ligands.reduce((t, l) => t + (l === bare[0] ? 0 : xOf(l)), 0);
-  // (every bare one is the same element, so each other ligand is checked against the first; an
-  // alkyl or aryl, one X joined by its carbon, may be beside them as a halide may: ReO3Me,
+  const besides = ligands.reduce((t, l) => t + (kinds.has(l) ? 0 : xOf(l)), 0);
+  // (each ligand that isn't a bare one is checked; an alkyl or aryl, one X joined by its carbon, may be beside them as a halide may: ReO3Me,
   // methyltrioxorhenium, is Re(VII); and an anion written out, SPELLED_ANIONS: VOSO4, vanadyl
   // sulfate, is V(IV) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 22); and a hydroxide: K2[OsO2(OH)4], potassium
   // osmate, is Os(VI) (ibid., ch. 25))
-  if (!oxoMetal && !nitrido && ligands.some((l) => l !== bare[0] && SPELLED_ANIONS[l] === undefined && l !== 'OH' && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
-  const e = elementNumber(bare[0])!;
-  if (e !== 8 && e !== 7 && e !== 15 && bare.length === 2 && !besides && g >= 7 && g <= 10 && z !== 43 && z !== 75 && z !== 78) return false;
+  if (!oxoMetal && !nitrido && ligands.some((l) => !kinds.has(l) && SPELLED_ANIONS[l] === undefined && l !== 'OH' && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
+  if (!['O', 'N', 'P'].some((l) => kinds.has(l)) && bare.length === 2 && !besides && g >= 7 && g <= 10 && z !== 43 && z !== 75 && z !== 78) return false;
   // (Cu(III)/Au(III); Zn, Cd, Hg(II); and no more than the metal is known in, nickel's 4, not its group's 10)
   const highest = Math.min(g <= 10 ? g : g === 11 ? 3 : g === 12 ? 2 : g - 10, HIGHEST_STATE[SYMBOLS[z]] ?? 10);
-  return bare.length * lowestValence(e)! + besides + charge <= highest;
+  return bare.reduce((t, l) => t + lowestValence(elementNumber(l)!)!, 0) + besides + charge <= highest;
+}
+
+/** The elements whose bare atoms on a metal are counted together, each X₂: oxide, sulfide, selenide and telluride. */
+const CHALCOGENS: ReadonlySet<string> = new Set(['O', 'S', 'Se', 'Te']);
+
+/**
+ * Whether an S, Se or Te typed in a metal's label may be one group with what is written straight after it, not a sulfide on the
+ * metal: the SO2 of W(CO)5SO2 and the S2C2H4 of MoOS2C2H4. Not one in brackets of its own, W(S)(O)Cl2, or before a halide or another sulfide.
+ */
+function chalcogenInGroup(label: string): boolean {
+  let text = label;
+  // (what is in brackets is a ligand of its own, S2CNEt2 or acac)
+  for (let k = 0; k < 4 && text.includes('('); k++) text = text.replace(/\([^()]*\)/g, ' ');
+  return [...text.matchAll(/(?:Se|Te|S)(\d*)(?=([A-Z][a-z]?))/g)].some(([, n, next]) => {
+    if (next === 'O') return !n;
+    const z = elementNumber(next);
+    return !CHALCOGENS.has(next) && !namedClass(next) && !(z !== undefined && (HALOGENS.has(z) || isMetal(z)));
+  });
 }
 
 /**
@@ -1570,8 +1590,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       }
       // (the charge set by hand, where there is one)
       const net = sanitizeEcount(doc.atoms.get(m)!.ecount)?.charge ?? chargeAt(m);
-      const oxo = parts ? labelOxo(z, parts.ligands, net) : false;
-      const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
+      const oxo = parts ? labelOxo(z, parts.ligands, net, a.label) : false;
+      const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 || (oxo && CHALCOGENS.has(l)) ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
       const peroxo = oxo && !!parts?.ligands.includes('O') && beside + net <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
       const trisulfide = !!parts && !chargeAt(m) && disulfideBeside(z, parts.ligands);
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {
