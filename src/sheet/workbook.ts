@@ -6392,7 +6392,8 @@ const EDGE_CELLS = 1000;
 export function shownBorders(s: Sheet, r: number, c: number): CellStyle['borders'] {
   const own = s.shownStyleAt(r, c)?.borders, m = s.mergeAt(r, c);
   if (!m) return own;
-  const right = own?.right ?? (m.c2 > c ? s.shownStyleAt(r, m.c2)?.borders?.right : undefined), bottom = own?.bottom ?? (m.r2 > r ? s.shownStyleAt(m.r2, c)?.borders?.bottom : undefined);
+  // (the last cell's own first: the top left cell can keep a line from before the merge, which is inside the block now)
+  const right = (m.c2 > c ? s.shownStyleAt(r, m.c2)?.borders?.right : undefined) ?? own?.right, bottom = (m.r2 > r ? s.shownStyleAt(m.r2, c)?.borders?.bottom : undefined) ?? own?.bottom;
   return right || bottom ? { ...own, ...(right ? { right } : {}), ...(bottom ? { bottom } : {}) } : own;
 }
 

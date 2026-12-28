@@ -3515,18 +3515,20 @@ export class SheetMode {
       sh.takeColumns(again);
       if (b.extras && what !== 'values') whole = pasteExtras(sh, b.extras, b, { row: top, col: left, down: timesR, across: timesC, skip: b.rows === 1 && timesR > 1 ? out : undefined, covers: () => { covers = true; } }, { merges: true, conditional: true, validation: what === 'all' });
     }, R, false, () => target)) return;
-    if (!whole || covers) this.host.flash([whole ? '' : TOO_MANY_PIECES, covers ? VALUES_UNDER : ''].filter(Boolean).join(' '), 7000);
+    // (all there is to say goes in one message: a second one would take the place of the first)
+    const say = [whole ? '' : TOO_MANY_PIECES, covers ? VALUES_UNDER : ''].filter(Boolean);
     // (two workbooks keep their own lists of changes, so this is one step in each: Undo in a workbook takes back its part)
     if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => {
       sh.clear(cutClip.range, 'all');
-      // (its merged cells and rules went along too)
-      if (b.extras) pasteExtras(sh, { ...blockExtras(sh, cutClip.range), merges: [], conditional: [], validation: [] }, { rows: cutClip.range.r2 - cutClip.range.r1 + 1, cols: cutClip.range.c2 - cutClip.range.c1 + 1 }, { row: cutClip.range.r1, col: cutClip.range.c1 }, { merges: true, conditional: true, validation: true });
+      // (its merged cells and rules went along too, unless there were too many pieces to paste: then they stay here)
+      if (b.extras && whole) pasteExtras(sh, { ...blockExtras(sh, cutClip.range), merges: [], conditional: [], validation: [] }, { rows: cutClip.range.r2 - cutClip.range.r1 + 1, cols: cutClip.range.c2 - cutClip.range.c1 + 1 }, { row: cutClip.range.r1, col: cutClip.range.c1 }, { merges: true, conditional: true, validation: true });
     })) {
-      this.host.flash('Pasted here, and cleared from the other workbook. Undo in each workbook takes back its part.', 6000);
+      say.unshift('Pasted here, and cleared from the other workbook. Undo in each workbook takes back its part.');
     }
     if (cutClip) { this.clip = null; v.copied = null; }
     const ended = this.endedCut;
-    if (ended && !cutClip && (got.own !== undefined ? got.own === ended.own : got.copyId === ended.id || (fromClip && this.clip?.id === ended.id))) this.host.flash('The cells were copied here, not moved: they were changed after they were cut.', 6000);
+    if (ended && !cutClip && (got.own !== undefined ? got.own === ended.own : got.copyId === ended.id || (fromClip && this.clip?.id === ended.id))) say.unshift('The cells were copied here, not moved: they were changed after they were cut.');
+    if (say.length) this.host.flash(say.join(' '), say.length > 1 ? 9000 : whole && !covers ? 6000 : 7000);
     if (this.book === wb && v.sheet === s) v.select(target, { r: top, c: left }, { r: top, c: left });
     // text from elsewhere (not cells copied here): SMILES in it is drawn
     if (!fromClip && !got.own && what !== 'formats') void this.pastedSmiles(s, target, out);
