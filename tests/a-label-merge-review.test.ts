@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { structures } from '../src/cli/ops';
 import { atomWarnings } from '../src/chem/warnings';
+import { isocyanideLabel, labelDonates } from '../src/chem/labels';
 import { Doc } from '../src/model';
 
 interface Mol { get_smiles(): string }
@@ -60,5 +61,17 @@ describe('labels given hydrogens they do not show', () => {
   it('are flagged or not read', async () => {
     await flags('((Me3Si)2N)2Ge', 46);
     for (const label of ['Na(HSO2)', '((Me2N)3P)K']) await flags(label, 46);
+  });
+});
+
+describe('(NC) where the outside review found it read or thrown', () => {
+  it('after a bracketed acyl or ester is flagged, not an isocyanide', async () => {
+    for (const label of ['(C(=O)Me)(NC)', '(CO2Me)(NC)']) await flags(label, 6);
+  });
+  it('after a chain too long to read throws nothing', () => {
+    for (const label of ['Me((CH2)2001)(NC)', 'Me((CH2)2001)NC']) {
+      expect(() => isocyanideLabel(label)).not.toThrow();
+      expect(() => labelDonates(label)).not.toThrow();
+    }
   });
 });

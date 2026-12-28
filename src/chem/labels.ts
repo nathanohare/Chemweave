@@ -176,6 +176,11 @@ const mirroredNC = (label: string): boolean => /^\(NC\).*\(NC\)\d?$/.test(label)
 
 /** The R of an isocyanide label (isocyanideLabel), or null. */
 function isocyanideR(label: string): string | null {
+  // (an R too big to read, Me((CH2)2001), is none)
+  try { return isocyanideRead(label); } catch (e) { if (e instanceof TooBig) return null; throw e; }
+}
+
+function isocyanideRead(label: string): string | null {
   // (a label that starts with an (NC), (NC)CH2CH2(NC), is written from that end: nitriles all round)
   if (mirroredNC(label)) return null;
   // (nor an (NC) on a carbon that a metal has, CuCH2(NC): not read, so it is flagged)
@@ -5385,7 +5390,9 @@ function bracketedNC(before: Token[], more: boolean): 'NC' | 'CN' | null {
   if (at?.kind !== 'el') {
     if (at && at.text !== '(') return more ? 'CN' : null;
     // (nothing before it, or groups only: on the atom after it, else on the one group)
-    return more || !on ? 'CN' : (group ? on === 1 && alkylOrAryl(group) : link && !open) ? 'NC' : null;
+    // (not a group with an O, N or S or a double bond in it, (C(=O)Me)(NC) or (CO2Me)(NC): the text doesn't tell)
+    const hetero = before.some((t) => t.text === '=' || (t.kind === 'el' && ['O', 'S', 'N', 'Se'].includes(t.text)));
+    return more || !on ? 'CN' : (group ? on === 1 && alkylOrAryl(group) : link && !open && !hetero) ? 'NC' : null;
   }
   if (at.text !== 'C' && at.text !== 'Si') return more ? 'CN' : null;
   // (a carbon on a metal, LiCH2(NC): not read, rather than joined by the isocyanide's carbon)
