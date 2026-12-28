@@ -75,9 +75,12 @@ export function dibInWmf(wmf: Uint8Array, most = 50e6, spend?: (pixels: number) 
     if (fn === 0x0f43 || fn === 0x0b41) {
       // (the size and place copied from, and the size drawn at, come after the raster operation and META_STRETCHDIB's color usage)
       const from = at + (fn === 0x0f43 ? 12 : 10), data = from + 16;
+      // (asked before anything in the record is read: a record cut short (a 6-byte one at the end
+      // of the file) holds none of these, and reading past it would throw)
+      if (data + 16 > at + size) return null;
       const op = v.getUint8(at + 8);
       // (one that takes the brush, or leaves the page as it is, isn't a picture's)
-      if (data + 16 > at + size || !noBrush(op) || op === 0xaa || (fn === 0x0f43 && v.getUint16(at + 10, true) !== 0)) return null;
+      if (!noBrush(op) || op === 0xaa || (fn === 0x0f43 && v.getUint16(at + 10, true) !== 0)) return null;
       const core = v.getUint32(data, true) === 12;
       const w = core ? v.getUint16(data + 4, true) : v.getInt32(data + 4, true), h = core ? v.getUint16(data + 6, true) : Math.abs(v.getInt32(data + 8, true));
       // (all of it, and neither mirrored nor upside down)

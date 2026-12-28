@@ -168,17 +168,22 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
   let spent = 0;
   const spend = () => ++spent <= BUDGET;
   // the groups that can leave: from an acyl carbon, or the OH of a tertiary alcohol
-  const leaving: { centre: string; group: Set<string>; stays: Set<string>; frag: Set<string>; tertiary: boolean }[] = [];
+  // (what stays behind is worked out from the fragment and the group when it is wanted, not kept
+  // for every leaving group: a copy of the whole fragment each time fills the memory of a polymer)
+  const leaving: { centre: string; group: Set<string>; frag: Set<string>; tertiary: boolean }[] = [];
+  const staysOf = (g: { group: Set<string>; frag: Set<string> }) => new Set([...g.frag].filter((k) => !g.group.has(k)));
   for (const frag of A.frags.values()) for (const centre of frag) {
     const acyl = A.acyl(centre), tertiary = !acyl && A.tertiary(centre);
     if (!acyl && !tertiary) continue;
     for (const l of A.nbr(centre)) {
       if (A.order(centre, l) !== 1 || !['7', '8', '16', '9', '17', '35', '53'].includes(A.z(l))) continue;
+      // (each side() walks the fragment, so a big one is given up on here as it is below)
+      if (!spend()) return null;
       const group = A.side(l, centre);
       if (group.has(centre) || (tertiary && (group.size > 1 || A.z(l) !== '8'))) continue;
       // (a tertiary ester loses its alkyl group as a cation: not an acyl transfer)
       if (acyl && A.nbr(l).some((q) => q !== centre && A.tertiary(q))) continue;
-      leaving.push({ centre, group, stays: new Set([...frag].filter((k) => !group.has(k))), frag, tertiary });
+      leaving.push({ centre, group, frag, tertiary });
     }
   }
   if (!leaving.length) return null;
@@ -197,10 +202,10 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
         if (g.tertiary !== tertiary) continue;
         // the other reactant: a molecule of its own, or the same one where a ring closes
         for (const other of open ? [new Set<string>()] : [...A.frags.values()].filter((f) => f !== g.frag)) {
-          if (g.stays.size + other.size !== product.size) continue;
+          if (g.frag.size - g.group.size + other.size !== product.size) continue;
           // (a tertiary alcohol with an acid: the acid stays whole, whichever of the two is asked about)
           if (g.tertiary ? !isAcid(other) : g.group.size === 1 && isAcid(g.frag) && [...other].some((o) => A.z(o) === '8' && A.nbr(o).length === 1 && A.nbr(o).some((q) => A.tertiary(q)))) continue;
-          const as = new Set([...g.stays, ...other]);
+          const as = new Set([...staysOf(g), ...other]);
           if (kinds(A, as) !== made) continue;
           for (const m of isomorphisms(A, B, as, product, [[g.centre, c]], [cut(c, x)], spend)) {
             // (a C=O stays a C=O: the drawing's own bond orders decide between ways that keep the atoms alike)

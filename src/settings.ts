@@ -828,10 +828,13 @@ const BY_NAME: ReadonlySet<string> = new Set(['templates', 'slideThemes', 'palet
 const TOGETHER: readonly (readonly string[])[] = [['citeStyle', 'citeOptions']];
 /**
  * Fields of a group that say something only together, so that two tabs never make a pair that neither of them chose:
- * a service with the model and address it is reached by, and the two flags that stand for one choice of three
- * (whether the whole document is sent once, from then on, or always).
+ * the assistant's service with the model and address it is reached by, whether it stays on this computer, and the
+ * two flags that stand for one choice of three (whether the whole document is sent once, from then on, or always).
+ * What is sent is chosen for the service it is sent to, so the whole of it is taken from the tab that changed any
+ * of it: otherwise one tab's cloud service could be left with the other tab's "send the whole document", which it
+ * chose for a model on this computer.
  */
-const FIELDS_TOGETHER: Readonly<Record<string, readonly (readonly string[])[]>> = { ai: [['provider', 'model', 'base'], ['sendDocument', 'keepDocument']] };
+const FIELDS_TOGETHER: Readonly<Record<string, readonly (readonly string[])[]>> = { ai: [['provider', 'model', 'base', 'localOnly', 'sendDocument', 'keepDocument']] };
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 /** `theirs` with what was changed from `was` to `now`, field by field. */

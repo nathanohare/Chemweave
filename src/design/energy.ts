@@ -1968,7 +1968,12 @@ function liveText(texts: Caption[], t: Caption, off: Vec): Caption | undefined {
     return { x: t.x + by * Math.cos(a), y: t.y + by * Math.sin(a) };
   };
   const at = (p: Vec, q: Vec) => Math.abs(p.x - q.x - off.x) < 0.05 && Math.abs(p.y - q.y - off.y) < 0.05;
-  return texts.find((x) => at(x, t)) ?? texts.find((x) => at(spot(x), spot(t)));
+  const here = texts.find((x) => at(x, t)) ?? texts.find((x) => at(spot(x), spot(t)));
+  if (here) return here;
+  // (dragged somewhere else by hand, a compound number say: found by what it says, where one text of
+  // the diagram says that and nothing else does, so the drawing keeps it instead of losing it)
+  const same = texts.filter((x) => plainText(x.runs) === plainText(t.runs));
+  return same.length === 1 ? same[0] : undefined;
 }
 
 /** The atoms still on the diagram (in one of its structures, `on`) of those a drawing made for stored structure `c` (`made`, Frame.speciesAtoms), each to its stored atom's number, or to null for one a label of it was drawn out as. */

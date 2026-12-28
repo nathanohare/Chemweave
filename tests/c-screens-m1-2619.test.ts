@@ -1,0 +1,269 @@
+// @vitest-environment jsdom
+//
+// The medium findings of the sweep of the Slides, Canvas, app and other screens (coordinators
+// #2619): Copy as SVG, racemic captions, RTF metafile pictures, compound numbers moved by hand,
+// drawn groups, generic structures and the R-Group Table with counterions, Map Atoms on a polymer,
+// animated paragraphs, reaction SMILES beside a polymer, hidden Word text under a phonetic guide,
+// and settings changed in two browser tabs. src/main.ts is too large to run whole, so its own
+// parts are read from its source, as the other guards on it are.
+//
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ask } from '../src/cli/engine';
+import { Doc, type Atom } from '../src/model';
+import { ACS_1996 } from '../src/style';
+import { addChiralFlag, isChiralFlag, structureFlag } from '../src/chem/chiral-flag';
+import { addLookups } from '../src/chem/lookup-smiles';
+import { toMolfile } from '../src/chem/molfile';
+import { groupOnly, graftGroup, attachmentStart, type DrawnGroup } from '../src/chem/rgroup-draw';
+import { structureDoc } from '../src/sheet/structure-doc';
+import { dibInWmf } from '../src/render/wmf-read';
+import { followParas, type Anim } from '../src/deck/animation';
+import { reactionSmiles } from '../src/chem/reaction-io';
+import { withoutGuides } from '../src/io/phonetic';
+import * as st from '../src/settings';
+
+const src = (file: string) => readFileSync(join(__dirname, '..', file), 'utf8').replace(/\r\n/g, '\n');
+const main = src('src/main.ts');
+/** The body of a function of a file, up to the line that closes it. */
+const body = (text: string, head: string, end = '\n}\n'): string => { const i = text.indexOf(head); expect(i, head).toBeGreaterThan(-1); return text.slice(i, text.indexOf(end, i)); };
+
+describe('Copy as SVG', () => {
+  it('writes the drawing inside the picture with the stereo labels the picture shows', () => {
+    const copy = body(main, 'async function copySvgOfSelection');
+    const stereo = copy.indexOf('carryStereo(copy, doc.stereo)'), cdxml = copy.indexOf('writeCdxml(copy');
+    // (taken again after the wait for the labels, before the drawing is written into the picture)
+    expect(stereo).toBeGreaterThan(copy.indexOf('await drawingSvgToShare'));
+    expect(cdxml).toBeGreaterThan(stereo);
+    // (and only where the same drawing is still showing)
+    expect(copy).toMatch(/if \(copy && doc\.contentsKey === was\) carryStereo/);
+  });
+});
+
+/** Alanine drawn with a wedge at (x, 0), and a label under it where one is given. */
+function alanine(doc: Doc, x: number, label?: string): number[] {
+  const ids: number[] = [];
+  const add = (...args: Parameters<Doc['addAtom']>) => { const a = doc.addAtom(...args); ids.push(a.id); return a.id; };
+  const c = add(x, 0, 6), acid = add(x + 12.5, 7.2, 6);
+  doc.addBond(c, add(x - 12.5, 7.2, 6), 1);
+  doc.addBond(c, acid, 1);
+  doc.addBond(acid, add(x + 12.5, 21.6, 8), 2);
+  doc.addBond(acid, add(x + 25, 0, 8), 1);
+  doc.addBond(c, add(x, -14.4, 7), 1, 'wedge');
+  if (label) doc.addCaption({ x: x + 6, y: 42, runs: [{ text: label }], justify: 'center' });
+  return ids;
+}
+const analyze = (mols: { molblock: string; map: number[] }[]) => ask<'analyze'>({ type: 'analyze', mols });
+/** What the structure of these atoms is looked up by, with the drawing's captions read. */
+async function lookup(doc: Doc, atoms: number[]): Promise<string | undefined> {
+  const m = toMolfile(doc, atoms), [r] = (await analyze([{ molblock: m.molblock, map: m.map }])).results;
+  await addLookups(doc, [{ r, atoms, species: undefined }], [], analyze);
+  return r.lookup;
+}
+
+describe('a caption that says a compound is racemic', () => {
+  it('is read for the structure it names, not for a whole salt labeled on one part', async () => {
+    // (±)-alanine has one stereocenter (PubChem CID 5950, "Defined Atom Stereocenter Count" 1, read 2026-11-30)
+    const one = new Doc();
+    let said: number[] = [];
+    one.bulk(() => { said = alanine(one, 0, '(\u00b1)'); });
+    expect(await lookup(one, said)).toMatch(/\|&1:\d/);
+    // the same label under one part of a salt: nothing is said about the other part's center
+    const salt = new Doc();
+    let labeled: number[] = [], other: number[] = [];
+    salt.bulk(() => { labeled = alanine(salt, 0, '(\u00b1)'); other = alanine(salt, 300); });
+    expect((await lookup(salt, [...labeled, ...other])) ?? '').not.toMatch(/&1:/);
+  }, 60_000);
+});
+
+/** A metafile record: its size in words, its function, and its bytes after that. */
+const record = (fn: number, rest: number[] = []): number[] => {
+  const words = 3 + Math.ceil(rest.length / 2);
+  return [words & 255, words >> 8, 0, 0, fn & 255, fn >> 8, ...rest];
+};
+/** A metafile of these records, with the 18-byte header before them. */
+const wmf = (records: number[][]): Uint8Array => {
+  const head = [1, 0, 9, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  return new Uint8Array([...head, ...records.flat()]);
+};
+
+describe('an RTF file with a cut-short metafile picture', () => {
+  it('is read, with the picture left out, instead of throwing', () => {
+    // a 6-byte StretchDIBits record: nothing of it but its size and its function is there
+    const cut = wmf([record(0x0f43), record(0)]);
+    expect(() => dibInWmf(cut)).not.toThrow();
+    expect(dibInWmf(cut)).toBeNull();
+  });
+});
+
+describe('metafile pictures in one RTF file', () => {
+  it('are unpacked within one budget for the file, which says when one was too large', () => {
+    const rtf = src('src/io/rtf.ts');
+    // (one budget on the reader itself, shared by its pictures, and lowered by what each one takes)
+    expect(rtf).toMatch(/private wmfBudget = unpackBudget\(MOST_UNPACKED_IN_ALL\)/);
+    expect(rtf).toMatch(/this\.wmfBudget\.left -= pixels \* 6/);
+    expect(rtf).toMatch(/this\.warnings\.add\(WMF_LARGE_NOTE\)/);
+    // the reader's side of it: a picture larger than what is left is refused, and said to be
+    let told = 0;
+    // one 4,000 by 4,000 picture drawn whole (SRCCOPY), where only four pixels are left
+    const SIDE = [0xa0, 0x0f];
+    const big = wmf([record(0x0f43, [
+      0, 0, 0xcc, 0, 0, 0, ...SIDE, ...SIDE, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0,
+      12, 0, 0, 0, ...SIDE, ...SIDE, 1, 0, 24, 0, 0, 0, 0, 0,
+    ]), record(0)]);
+    expect(dibInWmf(big, 4, undefined, () => { told++; })).toBeNull();
+    expect(told).toBe(1);
+  });
+});
+
+describe('a compound number moved by hand', () => {
+  it('stays where it was put when its species is redrawn after atoms are deleted', () => {
+    const live = body(src('src/design/energy.ts'), 'function liveText(');
+    // (found by what it says, where one text of the diagram says that and nothing else does)
+    expect(live).toMatch(/texts\.filter\(\(x\) => plainText\(x\.runs\) === plainText\(t\.runs\)\)/);
+    expect(live).toMatch(/same\.length === 1 \? same\[0\] : undefined/);
+  });
+});
+
+/** A group drawn from an attachment point, `draw` adding to its first atom. */
+function drawnGroup(draw: (d: Doc, first: Atom) => void, flag?: 'Racemic'): DrawnGroup {
+  const d = structureDoc(attachmentStart(ACS_1996), ACS_1996);
+  const first = [...d.atoms.values()].find((a) => !a.attach)!;
+  d.edit('draw', () => {
+    draw(d, first);
+    if (flag) addChiralFlag(d, [...d.atoms.keys()].filter((id) => !d.atoms.get(id)!.attach), flag);
+  });
+  return { drawing: groupOnly(d.contents()) };
+}
+
+describe('a group drawn for an R group', () => {
+  it('keeps the flag drawn beside it, and gives it to a structure that has none', () => {
+    const g = drawnGroup((d, c1) => {
+      const L = d.style.bondLength;
+      const c2 = d.addAtom(c1.x + L, c1.y, 6).id, o = d.addAtom(c1.x + L, c1.y - L, 8).id;
+      d.addBond(c1.id, c2, 1, 'wedge');
+      d.addBond(c2, o, 1);
+      d.addBond(c2, d.addAtom(c1.x + 2 * L, c1.y, 6).id, 1);
+    }, 'Racemic');
+    expect(g.drawing.shapes.filter(isChiralFlag).length).toBe(1);
+    // (and nothing else of what was drawn beside the group)
+    expect(g.drawing.captions.length).toBe(0);
+    const core = new Doc();
+    let on = 0;
+    core.edit('core', () => {
+      const a = core.addAtom(0, 0, 6).id;
+      on = core.addAtom(core.style.bondLength, 0, 6, { label: 'R1' }).id;
+      core.addBond(a, on, 1);
+    });
+    core.edit('graft', () => expect(graftGroup(core, on, g, core.style.bondLength)).toBe(true));
+    expect(structureFlag(core, core.atoms.keys())?.symbol).toBe('Racemic');
+  });
+});
+
+describe('Expand Generic Structure and the R-Group Table', () => {
+  it('draw and weigh each compound with the counterions grouped with the structure', () => {
+    const held = body(main, 'function withGroupedIons(');
+    expect(held).toMatch(/chargedWithRepeats\(doc, ids, repeatGroups\(doc\)\)/);
+    expect(held).toMatch(/groupedIonFragments\(doc, held\)/);
+    // both commands start from it, so a salt is one compound in each
+    expect(body(main, 'async function expandGeneric')).toMatch(/const ids = withGroupedIons\(root\)/);
+  });
+
+  it('weighs a polymer salt with its counterion in the R-Group Table', () => {
+    expect(body(main, 'async function rGroupTable')).toMatch(/const ids = withGroupedIons\(root\)/);
+    // (the formulas and masses are of those same atoms)
+    expect(body(main, '  const massesOf =', '\n  };\n')).toMatch(/rowMolfiles\(doc, ids,/);
+  });
+});
+
+describe('Map Atoms', () => {
+  it('leaves a polymer to the plain search instead of filling the memory', () => {
+    const map = src('src/morph/atom-map.ts');
+    expect(map).toMatch(/const MADE_LIMIT = 1000 \* 1000;/);
+    expect(map).toMatch(/A\.nodes\.size \* B\.nodes\.size > MADE_LIMIT \? null : acylTransfer/);
+    const cond = body(src('src/morph/condense.ts'), 'export function acylTransfer');
+    // (what stays behind worked out when it is wanted, not kept for every leaving group)
+    expect(cond).toMatch(/const staysOf = /);
+    expect(cond).not.toMatch(/stays: new Set/);
+    // (and the walk itself gives up on a structure past the budget)
+    expect(cond).toMatch(/if \(!spend\(\)\) return null;\n {6}const group = A\.side\(l, centre\)/);
+  });
+});
+
+/** An animation of one paragraph of a text box. */
+const para = (id: number, p: number, start: Anim['start'] = 'click'): Anim =>
+  ({ target: { kind: 'caption', id, para: p }, effect: 'appear', start, dur: 0, delay: 0 });
+
+describe('the paragraphs of an animated text box', () => {
+  it('keep their animations when the text they are replaced by starts with blank lines', () => {
+    const anims = [para(1, 0), para(1, 1)];
+    const out = followParas(anims, () => ({ was: ['alpha', 'beta'], now: ['', '', 'new'] }));
+    expect(out.filter((a) => a.target.id === 1).length).toBeGreaterThan(0);
+    expect(out.some((a) => a.target.para === 2)).toBe(true);
+  });
+});
+
+describe('Copy As Reaction SMILES', () => {
+  it('keeps a stereo group shared by two compounds beside a polymer numbered on its own', () => {
+    const shared = reactionSmiles({
+      reactants: [{ smiles: 'C[C@H](N)C(=O)O |&1:1|' }, { smiles: 'C[C@H](O)C |&1:1|' }],
+      agents: [],
+      products: [{ smiles: 'CC |&1:0,Sg:n:0,1:n:ht|', own: true }],
+    }, true);
+    // the two compounds' &1 is one group, counted across the reaction; the polymer's own is another
+    expect(shared).toMatch(/&1:1,7/);
+    expect(shared).toMatch(/&2:10/);
+  });
+});
+
+/** A Word part: a run of hidden text with a phonetic guide over it. */
+function hiddenGuide(looks: number): Document {
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const pad = Array.from({ length: looks }, (_, i) => `<w:rStyle w:val="s${i}"/>`).join('');
+  return new DOMParser().parseFromString(
+    `<w:p xmlns:w="${W}"><w:r><w:rPr><w:vanish/>${pad}</w:rPr><w:ruby><w:rt><w:r><w:t>guide</w:t></w:r></w:rt>`
+    + '<w:rubyBase><w:r><w:t>SECRET</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p>', 'application/xml');
+}
+
+describe('Word text hidden under a phonetic guide', () => {
+  it('stays hidden when the file holds more looks than are copied whole', () => {
+    const roomy = hiddenGuide(2);
+    expect(withoutGuides(roomy)).toBe(true);
+    expect(roomy.getElementsByTagNameNS('*', 'vanish').length).toBe(1);
+    // the same text where there is no room left for the look: it is hidden all the same
+    const full = hiddenGuide(8);
+    expect(withoutGuides(full, 3)).toBe(true);
+    const runs = Array.from(full.getElementsByTagNameNS('*', 'r')).filter((r) => r.getElementsByTagNameNS('*', 't').length);
+    const base = runs.find((r) => r.textContent === 'SECRET')!;
+    expect(base.getElementsByTagNameNS('*', 'vanish').length).toBe(1);
+  });
+});
+
+type Tab = { s: st.Settings; m: typeof st; save: (more: Partial<st.Settings>) => Promise<void> };
+const copies: (typeof st)[] = [];
+beforeAll(async () => { for (let k = 0; k < 2; k++) { vi.resetModules(); copies.push(await import('../src/settings')); } }, 60_000);
+async function tab(m: typeof st): Promise<Tab> {
+  const t: Tab = { s: await m.loadSettings(), m, save: async (more) => { t.s = { ...t.s, ...more }; m.saveSettings(t.s); await m.flushSettings(); } };
+  m.settingsInUse?.(t.s);
+  return t;
+}
+const KEY = 'chem-illustrator.settings';
+const stored = () => st.parseSettings(localStorage.getItem(KEY));
+
+describe('settings changed in two browser tabs', () => {
+  beforeEach(() => localStorage.clear());
+  it('never mix one tab\u2019s assistant service with the other\u2019s choice of what is sent to it', async () => {
+    const [a, b] = [await tab(copies[0]), await tab(copies[1])];
+    // one tab picks a service in the cloud
+    await a.save({ ai: { ...a.s.ai, provider: 'anthropic', localOnly: false } });
+    // the other, still showing a model on this computer, says to send the whole document
+    await b.save({ ai: { ...b.s.ai, sendDocument: true } });
+    const ai = stored().ai;
+    expect(ai.sendDocument).toBe(true);
+    // what is sent goes with the service it was chosen for: this tab's, not the other's
+    expect(ai.provider).toBe(b.s.ai.provider);
+    expect(ai.localOnly).toBe(b.s.ai.localOnly);
+  }, 60_000);
+});

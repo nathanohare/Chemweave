@@ -1,3 +1,4 @@
+import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
 // R groups drawn rather than typed (the R-Group Table's pencil): a group drawn out from one attachment
 // point (a wavy line on the end of a bond), put on a core in place of its R label. The atom the R label
 // was on becomes the group's first atom, so what names it (a repeat unit, a multicenter point) still does.
@@ -74,9 +75,18 @@ export function drawnGroupProblem(drawing: Contents): string | null {
   return typeof a === 'string' ? a : null;
 }
 
-/** Only the structure of a drawing: its atoms and bonds (text, arrows and shapes beside it are no part of a group). */
+/**
+ * Only the structure of a drawing: its atoms and bonds, and the chiral flag drawn beside it, which
+ * says what its wedges mean (text, arrows and other shapes beside it are no part of a group).
+ */
 export function groupOnly(drawing: Contents): Contents {
-  return { atoms: drawing.atoms, bonds: drawing.bonds, captions: [], arrows: [], shapes: [] };
+  return { atoms: drawing.atoms, bonds: drawing.bonds, captions: [], arrows: [], shapes: drawing.shapes.filter(isChiralFlag) };
+}
+
+/** The chiral flag of a drawn group ('Absolute', 'Relative' or 'Racemic'), where it has one. */
+export function groupFlag(group: DrawnGroup): ChiralFlag | undefined {
+  const s = group.drawing.shapes.find(isChiralFlag);
+  return s?.symbol as ChiralFlag | undefined;
 }
 
 /** Fields that tie an atom to one place (its group, alt text, map number…): left off copies. */
@@ -171,6 +181,10 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
       doc.addBond(a1 === point.id ? far : id, a1 === point.id ? id : far, order, display, { ...more, id: joint.id });
     } else if (order > joint.order) doc.updateBond(joint.id, { order, display: 'solid' });
   }
+  // (the flag drawn beside the group says what its wedges mean: it goes on the core's structure
+  // where that has none of its own, so a group drawn Abs, Rel or Rac is not read as something else)
+  const flag = groupFlag(group);
+  if (flag && !structureFlag(doc, [id])) addChiralFlag(doc, [id, ...ids.values()].filter((x) => doc.atoms.has(x)), flag);
   // (drawn apart from the core, the group says nothing of E or Z at the bond between them)
   if (joint) eitherWay(doc, doc.bondBetween(id, other(joint, id)));
   return true;

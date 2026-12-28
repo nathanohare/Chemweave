@@ -79,7 +79,12 @@ export async function addLookups(doc: Doc, given: { r: LookedUp; atoms: Iterable
     if (/MDLV30\/STE(?:RAC|REL)\d/.test(m.molblock)) return [{ r, mol: { molblock: m.molblock, map: m.map } }];
     // (not where the drawing itself says one enantiomer: an Abs flag, or centers marked abs)
     const g = ids.map((id) => said.get(id)).find(Boolean);
-    if (g && !ids.some((id) => doc.atoms.get(id)?.enhStereo) && !flagsByAtom(doc, ids).size) {
+    // (a label such as (±) is written under one structure: where this is a salt or another group of
+    // structures and the label covers only part of it, the group it would write would cover centers
+    // nobody said anything about, and a mark on another part would take it away again. So the group
+    // is written only where the label covers every atom here.)
+    const covered = !!g && ids.every((id) => said.get(id) === g);
+    if (g && covered && !ids.some((id) => doc.atoms.get(id)?.enhStereo) && !flagsByAtom(doc, ids).size) {
       const at = smilesAtoms(r.smiles).flatMap((a, i) => (a.includes('@') ? [i] : []));
       if (at.length) r.lookup = `${r.smiles} |${g}1:${at.join(',')}|`;
     }

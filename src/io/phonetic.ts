@@ -13,7 +13,7 @@ export const EQUATION_NOTE = 'Equations made with Word\'s EQ fields were left ou
 /** Said when a circle or another sign drawn round a character is left out. */
 export const ENCLOSED_NOTE = 'Signs drawn round or over characters (Word\'s Enclose Characters) were left out. The characters were kept.';
 
-/** The most elements of runs' looks (w:rPr) copied to the text taken out of the runs, in one part: a small damaged file could ask for millions. */
+/** The most elements of runs' looks (w:rPr) copied to the text taken out of the runs, in one part: a small damaged file could ask for millions. (What the look hides is copied past it: see splitRun.) */
 const MAX_COPIED = 200_000;
 
 /** The elements of a name in a part (* for all), in order: walked to, as reading them from the list getElementsByTagNameNS gives takes longer the more there are in some DOMs. */
@@ -30,15 +30,16 @@ function elementsNamed(doc: Document, name: string): Element[] {
  * A Word part with each phonetic guide (w:ruby, ECMA-376 Part 1, 17.3.3.25: the guide in w:rt, the text under it in w:rubyBase) taken
  * out of its run: the text's own runs stand in its place, between what the run had before and after it. So whatever reads the
  * part's runs, a field's result or a header's text among them, reads that text and not the guide. Whether it had any.
+ * `most`: how many elements of looks may be copied in it (MAX_COPIED; given here for the tests).
  */
-export function withoutGuides(doc: Document): boolean {
+export function withoutGuides(doc: Document, most = MAX_COPIED): boolean {
   // what holds a run with a guide (or the guide itself, outside a run)
   const holders = new Set<Element>();
   for (const el of elementsNamed(doc, 'ruby')) {
     const up = el.parentElement, holder = up?.localName === 'r' ? up.parentElement : up;
     if (holder) holders.add(holder);
   }
-  const room = { left: MAX_COPIED };
+  const room = { left: most };
   // (from the last, so that a guide in the text of another is out of it before the other is; and each holder is filled again in one
   // pass, as putting things in among thousands of others takes longer the more there are)
   for (const holder of Array.from(holders).reverse()) {
@@ -80,8 +81,18 @@ function splitRun(run: Element, room: { left: number }): Node[] {
   // (w:rPr comes first in a run)
   const first = inside.find((n) => n.nodeType === 1), look = first && named(first, 'rPr') ? first as Element : null;
   const size = look ? look.getElementsByTagName('*').length + 1 : 0;
+  // what the look says is not shown at all (w:vanish, w:webHidden): kept even where there is no
+  // room for the rest of it, or text Word hides would come out of the guide's run as ordinary text
+  const hiding = look ? held(look).filter((c) => named(c, 'vanish') || named(c, 'webHidden')) : [];
   const copy = (): Node | null => {
-    if (!look || room.left < size) return null;
+    if (!look) return null;
+    if (room.left < size) {
+      if (!hiding.length) return null;
+      const small = look.cloneNode(false) as Element;
+      for (const c of hiding) small.appendChild(c.cloneNode(true));
+      room.left -= hiding.length + 1;
+      return small;
+    }
     room.left -= size;
     return look.cloneNode(true);
   };
