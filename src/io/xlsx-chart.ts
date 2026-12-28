@@ -693,6 +693,21 @@ export function shownColors(chart: Chart, theme: Record<string, string>, clrMap?
   delete chart.backgroundScheme;
 }
 
+/**
+ * A chart from an Office file shown in that file's theme (`theme`: its colours, hex
+ * without #; text and background as tx1 and bg1 on dark 1 and light 1, not a master's own
+ * mapping, unless `clrMap` is the slide's own: a dark variant's): series without a colour of their own take its accents, as Office gives them, and a
+ * series in a theme colour (accent2 made darker) shows that colour (office sampler F-V-05). Those
+ * are saved as the theme's colours (schemeClr), so the file still follows its theme.
+ */
+export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>): void {
+  const accents = [1, 2, 3, 4, 5, 6].map((i) => theme[`accent${i}`]).filter((c): c is string => !!c && /^[0-9a-f]{6}$/i.test(c));
+  if (accents.length === 6) chart.themePalette = accents.map((c) => `#${c.toLowerCase()}`);
+  // (an automatic series of the first six: the accent Office gives it, saved as that accent; not a pie's, whose slices take them)
+  if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="accent${i + 1}"/>`; });
+  shownColors(chart, theme, clrMap);
+}
+
 function readAxis(ax: Element | null): ChartAxis {
   if (!ax) return {};
   const sc = kid(ax, 'scaling');

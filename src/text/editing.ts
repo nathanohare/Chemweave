@@ -819,10 +819,11 @@ export class TextEditing {
     return sameRunsByValue(this.t.runs, out) ? this.t.runs : out;
   }
 
-  /** Change the selected paragraphs' formatting (one undo step). */
+  /** Change the selected paragraphs' formatting (one undo step); a page or column break goes before the lines the selection is in only, not before each line of their paragraphs. */
   setSelectedParas(patch: Partial<ParaStyle>, kind = 'para'): void {
-    const [a, b] = this.wholeSelected();
-    this.setParas(a, b, patch, kind);
+    const [a, b] = this.wholeSelected(), [first, last] = this.selectedParas();
+    const { pageBreak: _page, colBreak: _col, ...rest } = patch;
+    this.setEachPara(a, b, (_p, i) => (i < first || i > last ? rest : patch), kind);
   }
 
   /** Change the paragraphs from `first` to `last`. */
@@ -843,7 +844,7 @@ export class TextEditing {
    */
   align(j: Justify): void {
     const n = paraCount(this.text);
-    const [a, b] = this.selectedParas();
+    const [a, b] = this.wholeSelected();
     let paras = fitParas(this.t.paras, n);
     let justify = this.t.justify;
     if (a === 0 && b === n - 1) {
@@ -893,7 +894,7 @@ export class TextEditing {
 
   /** Space before and after the selected paragraphs (points). */
   paraSpacing(patch: { spaceBefore?: number; spaceAfter?: number }): void {
-    const [a, b] = this.selectedParas();
+    const [a, b] = this.wholeSelected();
     this.setParas(a, b, patch, 'spacing');
   }
 

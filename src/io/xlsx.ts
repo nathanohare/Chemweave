@@ -47,7 +47,7 @@ import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { PartRefused, PartTooDeep, nestedDeeperThan, parseNoDoctype } from './xml';
-import { chartXml, chartAnchorXml, readChartXml, shownColors, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
+import { chartXml, chartAnchorXml, readChartXml, themeLook, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
 import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, onSecondAxis, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
 import { mapDashboardRefs, Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
@@ -3838,7 +3838,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           const was = ms?.charts?.find((c) => name === `Chart ${c.id}`);
           const got = readChartXml(cdoc, at, w, h, was?.id ?? newChartId());
           if (!got) { foreignPictures++; continue; }
-          shownColors(got.chart, chartTheme);
+          themeLook(got.chart, chartTheme);
           // our copy, reading the cells where Excel moved them (or as it was, where that is what Excel's reads)
           const now = was && movedRef ? mapChartRefs(was, movedRef) : was;
           const mine = now && sameChartData(now, got.chart, excelFitKind, !ms?.boxLevels?.includes(now.id)) ? now : was;

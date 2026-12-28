@@ -1,4 +1,5 @@
 Fixed: Charts from Excel files show their series, trendlines and background in the workbook's theme colors, not in another palette or on white.
+Fixed: Charts from Excel files whose colors are automatic take the accents of the workbook's theme, a pie's slices too.
 Fixed: Histograms and box and whisker charts from Excel keep their background color.
 Fixed: A chart background that is fully transparent in an Office file is no longer drawn in a solid color.
 Fixed: The trendline of a spectrum drawn as sticks keeps its own color when a file is opened.

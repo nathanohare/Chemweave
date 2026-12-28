@@ -5,12 +5,14 @@
 
 import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } from './ooxml';
 import { themeSlotHex } from './dml-color';
-import { cappedLabels, chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle, shownColors } from './xlsx-chart';
+import { cappedLabels, chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle, shownColors, themeLook } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, amountsRef, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, cacheCells, MAX_BOX_PADDING, PX_PER_PT, sameBoxData, sizedBox, noteShared, sharedLook, type ChartCache, type SharedChart, type SharedLook } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
 import { MAX_ROWS } from '../sheet/refs';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
+
+export { themeLook } from './xlsx-chart';
 
 export { CT_CHART, REL_CHART, CX_NS };
 export const C_NS = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
@@ -556,21 +558,6 @@ function chartColorMap(doc: Document): Record<string, string> | undefined {
   const map: Record<string, string> = {};
   for (const a of Array.from(o.attributes)) if (!a.name.includes(':') && a.name !== 'xmlns') map[a.name] = a.value;
   return Object.keys(map).length ? map : undefined;
-}
-
-/**
- * A chart from a Word or PowerPoint file shown in that file's theme (`theme`: its colours, hex
- * without #; text and background as tx1 and bg1 on dark 1 and light 1, not a master's own
- * mapping, unless `clrMap` is the slide's own: a dark variant's): series without a colour of their own take its accents, as Office gives them, and a
- * series in a theme colour (accent2 made darker) shows that colour (office sampler F-V-05). Those
- * are saved as the theme's colours (schemeClr), so the file still follows its theme.
- */
-export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>): void {
-  const accents = [1, 2, 3, 4, 5, 6].map((i) => theme[`accent${i}`]).filter((c): c is string => !!c && /^[0-9a-f]{6}$/i.test(c));
-  if (accents.length === 6) chart.themePalette = accents.map((c) => `#${c.toLowerCase()}`);
-  // (an automatic series of the first six: the accent Office gives it, saved as that accent; not a pie's, whose slices take them)
-  if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="accent${i + 1}"/>`; });
-  shownColors(chart, theme, clrMap);
 }
 
 /**

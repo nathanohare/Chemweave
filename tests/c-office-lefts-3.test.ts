@@ -11,9 +11,10 @@ import { writePptx } from '../src/io/pptx-write';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { chartXml, readChartXml } from '../src/io/xlsx-chart';
 import { Doc } from '../src/model';
-import { chartData, chartFromRange, type Chart, type Series } from '../src/sheet/chart';
+import { chartData, chartFromRange, chartPalette, type Chart, type Series } from '../src/sheet/chart';
 import type { Range } from '../src/sheet/refs';
 import { fillsOnSpill } from '../src/sheet/spill-guard';
+import { DEFAULT_THEME } from '../src/sheet/themes';
 import { Workbook } from '../src/sheet/workbook';
 
 beforeEach(() => { stubBrowser(); });
@@ -61,6 +62,22 @@ describe('a chart from an Excel file with colors of the workbook\'s theme', () =
     const again = strFromU8(unzipSync(await writeXlsx(wb, PICTURES))['xl/charts/chart1.xml']);
     expect(again).toContain('<a:schemeClr val="accent2"/>');
     expect(again).toContain('<a:schemeClr val="tx2"/>');
+  });
+});
+
+describe('a chart from an Excel file with automatic colors', () => {
+  it('has the accents of the workbook\'s theme, a pie\'s slices too', async () => {
+    for (const kind of ['column', 'pie'] as const) {
+      const wb = book(), made = chartFromRange(wb.sheet, R(0, 0, 3, 1), kind);
+      wb.edit('chart', () => wb.sheet.setCharts([made]));
+      wb.setTheme({ ...DEFAULT_THEME, name: 'Lab', colors: DEFAULT_THEME.colors.map((c, i) => (i === 4 ? '#aa0000' : i === 5 ? '#00aa00' : c)) });
+      let f: Files = unzipSync(await writeXlsx(wb, PICTURES));
+      f = change(f, 'xl/charts/chart1.xml', (x) => x.replace(/<c:ser>.*?<\/c:ser>/gs, (ser) => ser.replace(/<c:dPt>.*?<\/c:dPt>/gs, '').replace(/<c:spPr>.*?<\/c:spPr>/gs, '')));
+      f = change(f, 'xl/drawings/drawing1.xml', (x) => x.replace(/name="Chart [^"]*"/, 'name="Made in Excel"'));
+      const got = (await readXlsx(zipSync(f))).book, c = got.sheet.charts[0];
+      expect(chartPalette(c).slice(0, 2), kind).toEqual(['#aa0000', '#00aa00']);
+      if (kind === 'column') expect(chartData(got, got.sheet, c)[0].color).toBe('#aa0000');
+    }
   });
 });
 

@@ -106,6 +106,21 @@ describe('paragraph settings given to one line of a paragraph with line breaks',
     d.layoutCommand('hyphen', 'para');
     expect(f.t.paras.map((p) => [!!p?.noLineNumbers, !!p?.noHyphen])).toEqual([[true, true], [true, true], [true, true], [false, false]]);
   }, 60000);
+  it('but a page or column break goes before one line only', () => {
+    for (const k of ['pageBreak', 'colBreak'] as const) {
+      const f = new DocFile(lines());
+      f.ed.setCaret(5);
+      f.ed.setSelectedParas({ [k]: true, spaceAfter: 4 }, 'break');
+      expect(f.t.paras.map((p) => !!p?.[k]), k).toEqual([false, true, false, false]);
+    }
+  });
+  it('are, for the text bar too: alignment and space before', () => {
+    const f = new DocFile(lines());
+    f.ed.setCaret(5);
+    f.ed.align('center');
+    f.ed.paraSpacing({ spaceBefore: 12 });
+    expect(f.t.paras.map((p) => [p?.align, p?.spaceBefore])).toEqual([['center', 12], ['center', 12], ['center', 12], [undefined, undefined]]);
+  });
   it('do not reach a table that the line is under', () => {
     const f = new DocFile(text([[1], ['After', { soft: true }]], { 1: table }));
     f.ed.setCaret(4);
@@ -116,7 +131,7 @@ describe('paragraph settings given to one line of a paragraph with line breaks',
 
 describe('two reagents joined by a comma after a silanol or silyl ether', () => {
   it('stay two reagents', () => {
-    for (const w of ['Me3SiOH,THF', 'Me3SiOK,THF', 'Et3SiOTf,DCM', 'Me3SiOEt;NH4Cl', 'tBuMe2SiOH,THF']) expect(chemWord(w), w).toBe(w);
+    for (const w of ['Me3SiOH,THF', 'Me3SiOK,THF', 'Et3SiOTf,DCM', 'Me3SiOEt;NH4Cl', 'tBuMe2SiOH,THF', 'PhMe2SiOH,THF', 'Me2PhSiOH,THF', 'Ph2MeSiOMe,THF', 'iPr2MeSiOH,THF']) expect(chemWord(w), w).toBe(w);
     // (where the comma is a subscript it still is one)
     expect(chemWord('POPh,Cl')).toBe('POPh2Cl');
     expect(chemWord('Et,O')).toBe('Et2O');

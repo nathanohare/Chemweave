@@ -8161,7 +8161,7 @@ export class DocumentMode {
     // in a text box, note, cell or header: the box's typing so far is closed as its own step, and the
     // box's stops and the document's default go in as one step of the document's Undo (the box's own
     // Undo doesn't hold the document's default); the box is then opened again where it was
-    const [pa, pb] = ed.selectedParas();
+    const [pa, pb] = ed.wholeSelected();
     const paras = fitParas(ed.t.paras, paraCount(ed.text)).map((p, i) => (i < pa || i > pb ? p : cleanPara({ ...p, ...stops })));
     const runs = ed.t.runs;
     const { id, cell, hf } = b;
