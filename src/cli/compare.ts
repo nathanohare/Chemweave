@@ -13,7 +13,7 @@ import { CHIRAL_FLAGS, enhancedText } from '../model';
 import { flagsByAtom } from '../chem/chiral-flag';
 import { TWO_POINT } from '../chem/pins';
 import { chartTitles } from '../render/chart-draw';
-import { titleRunsOf, type ChartAxis } from '../sheet/chart';
+import { titleRunsOf, type ChartAxis, comboAs, onSecondAxis } from '../sheet/chart';
 import { cellAlign, isCovered, tableSize } from '../table';
 import { savedBorders, sharedBorders, tableBorders } from '../io/cdxml-table';
 import { withHeadlessMeasure } from './figures';
@@ -158,9 +158,11 @@ function figureDetails(s: Shape, style: Doc['style']): Record<string, unknown> {
       xAxis: axisDetails(c.x), yAxis: axisDetails(c.y, true), y2Axis: axisDetails(c.y2),
       legend: c.legend, stacked: !!c.stacked, percent: !!c.percent, palette: c.palette, background: col(c.background), border: c.border !== false,
       font: c.font, fontSize: c.fontSize, alt: c.alt,
-      series: c.series.map((x) => ({
-        // (a combo chart: which way this one is drawn and which axis it is measured against, both editable in Chart Data)
-        name: x.name, x: x.x, y: x.y, as: x.as, secondary: x.secondary, color: col(x.color), marker: x.marker, markerSize: x.markerSize, line: x.line,
+      series: c.series.map((x, i) => ({
+        // (a combo chart: which way this one is drawn and which axis it is measured against, both
+        // editable in Chart Data. Only there: another kind of chart keeps the fields but draws
+        // every series its own way, so two charts that look the same would compare as different.)
+        name: x.name, x: x.x, y: x.y, ...(c.kind === 'combo' ? { as: comboAs(x, i), secondary: onSecondAxis(x, i) } : {}), color: col(x.color), marker: x.marker, markerSize: x.markerSize, line: x.line,
         smooth: !!x.smooth, dash: x.dash, lineWidth: x.lineWidth, labels: !!x.labels, errors: x.errors,
         ...(x.fit ? { fit: { kind: x.fit.kind, showEq: !!x.fit.showEq, showR2: !!x.fit.showR2, intercept: x.fit.intercept, color: col(x.fit.color) } } : {}),
       })),
@@ -248,6 +250,14 @@ function arrowLook(a: Arrow): string {
 const eitherEnd = (kind: string, symbol?: unknown) => kind === 'line' || symbol === 'LonePair' || symbol === 'LonePairBar';
 
 /** A shape's look: its outline and fill (and a picture's content). */
+/** A picture's crop as text, to four places; '' when it takes nothing off (as having none does). */
+function cropOf(s: Shape): string {
+  const c = s.crop;
+  if (!c || (!c.l && !c.t && !c.r && !c.b)) return '';
+  const r4 = (x: number) => Math.round(x * 10000) / 10000;
+  return [r4(c.l), r4(c.t), r4(c.r), r4(c.b)].join(' ');
+}
+
 function shapeDetails(s: Shape): Record<string, unknown> {
   // (which way a line slants, a bracket opens, or a lone pair or radical ion's dot and sign lie: its box doesn't say)
   const deg = s.kind === 'line' || s.kind === 'bracket' || (s.kind === 'symbol' && TWO_POINT.has(s.symbol ?? '')) ? (Math.atan2(s.y2 - s.y1, s.x2 - s.x1) * 180) / Math.PI : null;
@@ -266,8 +276,11 @@ function shapeDetails(s: Shape): Record<string, unknown> {
     ...(s.lineWidth !== undefined ? { lineWidth: r2(s.lineWidth) } : {}),
     ...(s.lineTransparency ? { lineTransparency: r2(s.lineTransparency) } : {}),
     ...(s.hidden ? { hidden: true } : {}), ...(s.link ? { link: s.link } : {}),
-    // (a picture is drawn cropped, so two pictures of one image cropped differently are not the same picture)
-    ...(s.kind === 'picture' ? { content: contentHash(s.src), ...(s.crop ? { crop: [r2(s.crop.l), r2(s.crop.t), r2(s.crop.r), r2(s.crop.b)].join(' ') } : {}) } : {}),
+    // (a picture is drawn cropped, so two pictures of one image cropped differently are not the same
+    // picture; a crop is a fraction of the picture, so it is compared to four places, and a crop
+    // that takes nothing off is the same as none)
+    // (and what else changes how it is drawn: the corrections and color of Picture Format, and the Picture Style)
+    ...(s.kind === 'picture' ? { content: contentHash(s.src), ...(cropOf(s) ? { crop: cropOf(s) } : {}), ...(s.fx ? { pictureFx: JSON.stringify(s.fx) } : {}), ...(s.look ? { pictureStyle: s.look } : {}) } : {}),
   };
 }
 

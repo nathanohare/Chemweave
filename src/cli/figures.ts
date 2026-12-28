@@ -13,7 +13,7 @@
 import { labelLetters } from '../chem/label-ink';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Doc, type Shape, type ShapeMath, type EnhancedStereo } from '../model';
+import { Doc, type Shape, type ShapeMath, type EnhancedStereo, outsideValence } from '../model';
 import type { Measure } from '../editor/arrange';
 import { Renderer, withMeasure, FONT_STACK } from '../render/renderer';
 import { cliMeasure } from './png-fonts';
@@ -375,7 +375,8 @@ export function bondOf(doc: Doc, ids: number[], v: unknown): [number, number] {
     const fa = ids[f - 1], ba = ids[k - 1];
     const bond = [...(doc.adj.get(fa) ?? [])].map((id) => doc.bonds.get(id)!).find((x) => (x.a1 === fa ? x.a2 : x.a1) === ba);
     if (!bond) throw new Error(`Atoms ${f} and ${k} are not bonded.`);
-    if (bond.order !== 1) throw new Error(`The bond between atoms ${f} and ${k} is not a single bond, so it can't rotate.`);
+    // (a hydrogen bond, an ionic contact or a dative bond joins atoms that aren't bonded, as the app has it)
+    if (bond.order !== 1 || outsideValence(bond)) throw new Error(`The bond between atoms ${f} and ${k} is not a single bond, so it can't rotate.`);
     return [fa, ba];
   }
   const degree = (a: number) => (doc.adj.get(a) ?? []).length;
@@ -407,7 +408,7 @@ export function bondOf(doc: Doc, ids: number[], v: unknown): [number, number] {
   for (const inner of [degree, carried]) {
     const fits: [number, number][] = [];
     for (const b of doc.bonds.values()) {
-      if (b.order !== 1 || !ids.includes(b.a1) || !ids.includes(b.a2)) continue;
+      if (b.order !== 1 || outsideValence(b) || !ids.includes(b.a1) || !ids.includes(b.a2)) continue;
       if (inner(b.a1) < 2 || inner(b.a2) < 2) continue;
       if (onAxis(b.a1, b.a2) || onAxis(b.a2, b.a1)) continue;
       // (a bond in a ring: both ends are in one ring together)
@@ -460,6 +461,10 @@ async function modelOf(doc: Doc, ids: number[], front: number, back: number) {
   if (heavy > MODEL3D_MAX_HEAVY) throw new Error(`This structure has ${Number.isFinite(heavy) ? heavy : 'too many'} atoms other than hydrogen; 3-D models are made here for up to ${MODEL3D_MAX_HEAVY}, since a bigger one takes minutes. Draw the part round the bond (cut the rest down to methyl groups), or use the Chemweave app.`);
   const fi = ex.map.indexOf(front), bi = ex.map.indexOf(back);
   if (fi < 0 || bi < 0) throw new Error('The bond must be between two atoms drawn as atoms, not inside a label.');
+  // (a bond the model doesn't have is no axis to look down, as the app's newmanWork has it)
+  if (!readMolfile(ex.molblock)?.bonds.some((b) => (b.a === fi && b.b === bi) || (b.a === bi && b.b === fi))) {
+    throw new Error('These two atoms aren\'t joined by a bond the 3-D model has, so there is nothing to look down. Give a single bond between two atoms drawn as atoms.');
+  }
   const left = deadline();
   const m: Model3d | null = await modelInWorker(ex.molblock, fi, bi, left);
   if (!m || !m.conformers.length) throw new Error('No 3-D shape could be built for this structure.');
@@ -486,7 +491,9 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
   const centres = newmanCentres(doc, readMolfile(ex.molblock), ex.map, fi, bi);
   // (the rows of the app's list: each picture down the bond once, gauche either way apart)
   const all = newmanConformers(m as NewmanMol, m.conformers, fi, bi, { drawn });
-  const conf = Math.round(optNum(p.conformer, 'conformer', 0, 0, all.length - 1));
+  // (a whole number, as the atom and group numbers are: 1.4 rounded would quietly be another conformer)
+  const conf = optNum(p.conformer, 'conformer', 0, 0, all.length - 1);
+  if (!Number.isInteger(conf)) throw new Error(`"conformer" is ${conf}: a conformer's number is a whole number from 0 to ${all.length - 1}.`);
   const view = all[conf].view;
   // (a dihedral asked for: the back atom turned from the conformer until the largest groups are that far apart)
   const turn = p.dihedral === undefined ? 0 : Math.round(norm180(num(p.dihedral, 'dihedral', -360, 360) - view.dihedral) * 100) / 100;

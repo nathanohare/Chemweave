@@ -6,9 +6,6 @@
 // recovery copies, and manuscripts linked to a project saved under another name. src/main.ts is
 // too large to run whole, so its own parts are read from its source, as the other guards on it are.
 //
-// Chemistry from outside the code:
-// - L-alanine, N[C@@H](C)C(=O)O, has one stereocenter (PubChem CID 5950, "Defined Atom
-//   Stereocenter Count" 1, read 2026-11-30).
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,18 +16,21 @@ import { drawnObjects } from '../src/cli/compare';
 import { drawingOfMany } from '../src/cli/ops';
 import { carryOut, LiveSession } from '../src/live/link';
 import { inkMarks, readInkAnswer, INK_CUT_SHORT, type InkLine } from '../src/ai/ink-read';
-import { tooBigToReopen, REOPEN_LIMIT_TEXT } from '../src/si/unpack-memory';
+import { reopenWarning, tooBigToReopen, REOPEN_LIMIT_TEXT } from '../src/si/unpack-memory';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 /** The body of a function or object of main.ts, up to the line that closes it. */
 const body = (head: string, end = '\n}\n'): string => { const i = main.indexOf(head); expect(i, head).toBeGreaterThan(-1); return main.slice(i, main.indexOf(end, i)); };
 
+// (a 1 by 1 transparent PNG written out here, byte for byte, as tests/a-export-1222.test.ts has it: nothing made by another program)
 const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const picture = (crop?: { l: number; t: number; r: number; b: number }): Shape =>
   ({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 20, src: PNG1, px: { w: 1, h: 1 }, ...(crop ? { crop } : {}) }) as unknown as Shape;
 
 describe('the command line’s stereo groups', () => {
   it('refuses a group number that is not whole, instead of rounding two of them into one', async () => {
+    // L-alanine, N[C@@H](C)C(=O)O, has one stereocenter, its atom 2 (PubChem CID 5950, "Defined
+    // Atom Stereocenter Count" 1, read 2026-11-30)
     const d = await drawingOfMany([{ text: 'N[C@@H](C)C(=O)O' }]);
     await expect(setStereo(d.doc, { groups: [{ type: 'and', group: 1.2, atoms: [2] }] })).rejects.toThrow(/whole number/);
     // (a whole number is still taken, and the group is written with it)
@@ -53,7 +53,8 @@ describe('the command line’s drawing comparison', () => {
   it('sees a combo chart’s series moved to the second axis or drawn another way', () => {
     // (the series fields the comparison reads: both are editable in Chart Data, and both change what is drawn)
     const compare = readFileSync(join(__dirname, '..', 'src/cli/compare.ts'), 'utf8');
-    expect(compare).toContain('as: x.as, secondary: x.secondary,');
+    // (only a combo chart's, as the effective values: another kind of chart keeps the fields and draws every series its own way)
+    expect(compare).toContain("...(c.kind === 'combo' ? { as: comboAs(x, i), secondary: onSecondAxis(x, i) } : {})");
   });
 });
 
@@ -113,8 +114,10 @@ describe('the Knowledge Base’s Draw window', () => {
   it('says what of the drawing could not be read, instead of searching for the rest in silence', () => {
     const kb = main.slice(main.indexOf('    smiles: async (c, on) => {'));
     const smiles = kb.slice(0, kb.indexOf('\n    },\n'));
-    expect(smiles).toContain('const notes = leftOutNotes(said);');
-    expect(smiles).toContain('The search is of the rest of the drawing.');
+    expect(smiles).toContain('const out = (said.missed ?? 0) + (said.unread ?? 0);');
+    expect(smiles).toContain("couldn't be read, so the search is of the rest.");
+    // (with the note about a polymer's repeat unit, so neither is said over the other)
+    expect(smiles).toContain('const smiles = unitToSearch(got, notes);');
     // (and the window says it before the search starts)
     expect(readFileSync(join(__dirname, '..', 'src/ui/knowledge-base.ts'), 'utf8')).toContain('if (r.left) this.host.flash(r.left, 8000);');
   });
@@ -128,33 +131,43 @@ describe('the Knowledge Base’s Draw window', () => {
 
 describe('an SI project kept in the browser', () => {
   it('knows when it holds more than this web version can open again', () => {
-    const folder = { where: 'Project', files: new Map<string, { data: Uint8Array }>() } as never;
-    expect(tooBigToReopen(folder)).toBe(false);
+    // (the bytes are never read, only measured: a stand-in of the right length keeps the test small)
+    const of = (length: number) => ({ where: 'Project', files: new Map([['raw/data.bin', { length } as unknown as Uint8Array]]), keptHidden: new Set<string>() }) as never;
+    const limit = Number(REOPEN_LIMIT_TEXT.replace(' GB', '')) * 1024 ** 3;
     expect(REOPEN_LIMIT_TEXT).toMatch(/GB$/);
+    expect(tooBigToReopen(of(Math.round(limit / 2)))).toBe(false);
+    expect(tooBigToReopen(of(Math.round(limit * 1.5)))).toBe(true);
+    expect(reopenWarning(of(Math.round(limit * 1.5)))).toContain(REOPEN_LIMIT_TEXT);
+    expect(reopenWarning(of(10))).toBeNull();
     // (a save says so, and no recovery copy is kept of a project that could not be offered back)
+    // (a save the person asked for says so; an AutoSave doesn't say it again and again)
     const save = body('async function saveSiWeb(');
-    expect(save).toContain('const tooBig = await webReopenWarning(st);');
-    const copy = body('async function copySiWeb(');
-    expect(copy).toContain('const tooBig = await webTooBigToReopen(st);');
-    expect(copy).toContain('No recovery copy of ${st.name} is kept in this browser');
+    expect(save).toContain("if (how === 'saved') { const tooBig = await webTooBig(st); if (tooBig) flash(tooBig.warning, 15000); }");
+    const copy = body('async function copySiWebNow(');
+    expect(copy).toContain('const tooBig = await webTooBig(st);');
+    expect(copy).toContain('No recovery copy of ${st.name} is kept in this browser any more');
   });
 
   it('keeps one recovery copy at a time, however long packing takes', () => {
-    const timer = main.slice(main.indexOf('const siWebCopyClock = new AutoSaveClock();'));
-    const round = timer.slice(0, timer.indexOf('\n}, 2000);'));
-    expect(round).toContain('if (t && !siWebCopying.has(id))');
-    expect(round).toContain('siWebCopying.add(id);');
-    expect(round).toContain('.finally(() => { siWebCopying.delete(id); siWebCopyClock.done(id); })');
+    // (the wait is in copySiWeb itself, so a copy asked for anywhere else waits for the one being written)
+    const copy = body('function copySiWeb(');
+    expect(copy).toContain('const next = (st.copying ?? Promise.resolve()).catch(() => {}).then(() => copySiWebNow(t));');
+    expect(copy).toContain('st.copying = next;');
+    expect(copy).toContain('.finally(() => { if (st.copying === next) st.copying = null; })');
   });
 });
 
 describe('a manuscript linked to an SI project', () => {
   it('follows the project through Save As, and is not linked to one with no file', () => {
     const saveAs = body('async function saveSiFileAs(');
-    expect(saveAs).toContain('const followed = followSiSaveAs(oldKey, { path: p.key, title: p.title });');
+    expect(saveAs).toContain('const { followed, refused } = followSiSaveAs(oldKey, { path: p.key, title: p.title });');
     const follow = body('function followSiSaveAs(');
     expect(follow).toContain('samePath(cur.path, oldPath)');
     expect(follow).toContain("siLink: { ...cur, path: link.path, title: link.title || cur.title } } as DocText, 'Link SI'");
+    // (the document is marked as changed, the new file may be read without asking again, and a protected one that refused is said)
+    expect(follow).toContain('ws.noteChange(t);');
+    expect(follow).toContain('if (followed) allowSiRead(link.path);');
+    expect(saveAs).toContain('if (refused) flash(');
     // (a project with no file of its own has only a temporary working folder, which goes when it closes)
     expect(body('const siAccess: SiAccess = {', '\n};\n')).toContain('open: () => ws.tabs.filter((t) => t.si?.file && !siWebStates.has(t.si))');
   });
