@@ -70,7 +70,7 @@ export class SheetCompounds {
     for (const k of this.cellsIn({ ...R, r2: Math.min(R.r2, s.lastRow), c2: Math.min(R.c2, s.lastCol) })) {
       const r = rowOf(k), c = colOf(k);
       const cell = s.cell(r, c);
-      if (s.hiddenRows.has(r)) continue;
+      if (s.hiddenRows.has(r) || s.hiddenCols.has(c)) continue;
       if (onlyCards) {
         if (cell?.compound) out.push({ r, c, q: { cid: cell.compound.cid }, shown: cell.compound.name, was: undefined });
         continue;

@@ -24,11 +24,12 @@ function dayArg(args: Arg[], i: number): number | CellError {
   return isError(x) ? x : Math.floor(x);
 }
 
-const part = (f: (p: ReturnType<typeof serialParts>) => number): FnDef => ({
+/** One part of a date or time. `day`: of the day alone, which the last half second of it, rounded, would make the next one. */
+const part = (f: (p: ReturnType<typeof serialParts>) => number, day = false): FnDef => ({
   min: 1, max: 1,
   fn: (args) => {
     const x = dateArg(args, 0);
-    return isError(x) ? x : f(serialParts(x));
+    return isError(x) ? x : f(serialParts(day ? Math.floor(x) : x));
   },
 });
 
@@ -251,9 +252,9 @@ export const DATE_FUNCTIONS: Record<string, FnDef> = {
       return (secs % 86400) / 86400;
     },
   },
-  YEAR: part((p) => p.y),
-  MONTH: part((p) => p.m),
-  DAY: part((p) => p.d),
+  YEAR: part((p) => p.y, true),
+  MONTH: part((p) => p.m, true),
+  DAY: part((p) => p.d, true),
   HOUR: part((p) => Math.floor(p.secs / 3600)),
   MINUTE: part((p) => Math.floor(p.secs / 60) % 60),
   SECOND: part((p) => p.secs % 60),

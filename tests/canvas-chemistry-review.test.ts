@@ -107,7 +107,7 @@ describe('commands that wait for the chemistry engine', () => {
     const { doc, ids } = chain();
     const said: string[] = [], editor = { sel: { ...noSel(), atoms: new Set(ids.slice(2)) }, contractLabel: vi.fn(() => null) };
     const contract = runnable<() => Promise<void>>(SAME_SELECTION + mainBody('async function contractLabel('), 'contractLabel', {
-      doc, editor, selectedGroup, groupStereoLoss: () => null, sameDrawing, flash: (m: string) => said.push(m), ask: async () => ({ name: 'Et' }),
+      doc, editor, selectedGroup, groupStereoLoss: () => null, repeatLoss: () => null, sameDrawing, flash: (m: string) => said.push(m), ask: async () => ({ name: 'Et' }),
       builtInNamesFor: async () => { editor.sel.atoms = new Set(ids.slice(1)); return ['Et']; },
     });
     await contract();
