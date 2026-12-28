@@ -4,7 +4,7 @@
 // (src/kb/compounds.ts) uses the same estimate. No data files here, so the app loads it cheaply.
 
 import { trimEndWhere } from '../text/space-runs';
-import { WITH_DENIED, changeAt, deniedAt, joinedMinus, plainDegrees, saysItBreaksDown, type Change } from './source-values';
+import { WITH_DENIED, changeAt, deniedAt, joinedMinus, plainDegrees, pressureUnits, qualifier, saysItBreaksDown, type Change } from './source-values';
 
 /**
  * How a boiling point measured at reduced pressure is carried to 1 atm. Trouton's rule gives the
@@ -45,8 +45,8 @@ export const nearNormal = (mmHg: number): boolean => mmHg >= 700 && mmHg <= 800;
 /** Whether a boiling point measured at this pressure can be carried to 1 atm: from 1 mmHg up to 2 atm. The estimate is fitted below 1 atm, so just above it, where it moves a value by a few degrees, it still serves; from 50 atm it would give a number far off. */
 export const carriedToOneAtm = (mmHg: number): boolean => mmHg >= 1 && mmHg <= 1520;
 
-/** A boiling point as read: °C at about 1 atm, or worked out at 1 atm (`estimate`) from the measurement in `from`; `how`: what else the compound does at that temperature, or does there instead of boiling. */
-export interface BoilingPoint { c: number; estimate: boolean; how?: Change; from?: { c: number; pressure: string } }
+/** A boiling point as read: °C at about 1 atm, or worked out at 1 atm (`estimate`) from the measurement in `from`; `how`: what else the compound does at that temperature, or does there instead of boiling; `q`: < or >, where the source gives only a limit. */
+export interface BoilingPoint { c: number; estimate: boolean; how?: Change; q?: '<' | '>'; from?: { c: number; pressure: string } }
 
 // (a number is up to 6 digits, or thousands with commas, and up to 8 decimals, so a long run of digits costs little)
 /** A temperature or a range of them with its unit, on text tidied by `tidy`: "118 °C", "-42 to -41 °C", "388 K". */
@@ -144,9 +144,9 @@ function mmHgPer(unit: string): number {
 const toC = (v: number, unit: string): number => (unit === 'F' ? ((v - 32) * 5) / 9 : unit === 'K' ? v - 273.15 : v);
 const toNum = (s: string): number => Number(s.replace('−', '-').replace(/,/g, ''));
 
-/** The text with its spaces single, a tolerance ("± 2", "+/- 4", "+ or - 2") taken out and a power of ten as one number ("1X10-3" as 1e-3, "2X10+1" as 2e1; "1 x 105 Pa", whose raised digits were lost, as 1e5), subscript digits as plain ones ("bp₁₀"), and a number that starts at its point with its zero (".5" as 0.5). */
+/** The text with its spaces single, a tolerance ("± 2", "+/- 4", "+ or - 2") taken out and a power of ten as one number ("1X10-3" as 1e-3, "2X10+1" as 2e1; "1 x 105 Pa", whose raised digits were lost, as 1e5), subscript digits as plain ones ("bp₁₀"), a unit of pressure written out as its symbol (pressureUnits), and a number that starts at its point with its zero (".5" as 0.5). */
 function tidy(text: string): string {
-  return joinedMinus(plainDegrees(text).replace(/\s+/g, ' '))
+  return pressureUnits(joinedMinus(plainDegrees(text).replace(/\s+/g, ' ')))
     .replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050))
     .replace(/(^|[^\d\p{L}])\.(?=\d)/gu, '$10.')
     .replace(/ ?(?:±|\+ ?\/? ?[-−]|\+ ?or ?[-−]|plus or minus) ?[\d,]{1,9}(?:\.\d{1,8})?/gi, '')
@@ -209,7 +209,7 @@ export function inOneUnit(text: string): string {
   return out;
 }
 
-interface Reading { c: number; /** null: none given; NaN: under vacuum, or a pressure that couldn't be read. */ mmHg: number | null; pressure: string; /** The temperature it decomposes or explodes at, not one it is said to boil at; or the one it is said to sublime at. */ breaksAt: boolean; how?: Change }
+interface Reading { c: number; /** null: none given; NaN: under vacuum, or a pressure that couldn't be read. */ mmHg: number | null; pressure: string; /** The temperature it decomposes or explodes at, not one it is said to boil at; or the one it is said to sublime at. */ breaksAt: boolean; how?: Change; /** Said to be under or over it. */ q?: '<' | '>' }
 
 /** A pressure after a comma that is said to be a vapor pressure: ", 44 mm Hg (vapor pressure)". */
 const VAPOR_AFTER = /, ?\d{1,6}(?:\.\d{1,4})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,4})?)? ?(?:mm(?: ?Hg)?|torr|mbar|[hkM]?Pa|atm|bar|psi) ?,? ?\(?(?=(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b)/gi;
@@ -289,7 +289,9 @@ function readings(text: string): Reading[] {
       // (or after a pressure, "599 °F at 760 mmHg (sublimes)": it boils there, with that)
       const change = beside ?? (after ? changeAt('', rest.slice(after.index + after[0].length).replace(/^\]? ?\)/, '')) : null);
       const breaksAt = !!beside && (beside.only || !/boil|distil|\bb\.?p\b/i.test(before));
-      out.push({ c, mmHg, pressure, breaksAt, ...(change ? { how: change.how } : {}) });
+      // ("decomposes above 200 °C" says where that starts, no limit; ">200 °C (dec.)" is one)
+      const said = breaksAt && (beside.only || !/[<>≤≥]=? ?$/.test(before)) ? '' : qualifier(before);
+      out.push({ c, mmHg, pressure, breaksAt, ...(change ? { how: change.how } : {}), ...(said === '<' || said === '>' ? { q: said } : {}) });
     });
   }
   return out;
@@ -302,19 +304,21 @@ function readings(text: string): Reading[] {
  * extrapolation runs hundreds of degrees) or above normal pressure, at a pressure that couldn't be read, or of a compound
  * that decomposes. The temperature a compound decomposes, sublimes or explodes at is taken only when
  * no text gives one it boils at, under vacuum included, or when it is said to be at 1 atm and the
- * others can't be carried there or are estimated above it; `how` says what happens there.
+ * others can't be carried there or are estimated above it; `how` says what happens there. A limit (">200 °C") is taken only
+ * when no text gives a value, never carried to 1 atm, and `q` says it is one.
  */
 export function readBoilingPoint(texts: string[]): BoilingPoint | null {
   const all = texts.flatMap((t) => { const breaks = saysItBreaksDown(t); return readings(t).map((r) => ({ ...r, breaks })); });
   const boils = all.filter((r) => !r.breaksAt);
   const from = boils.length ? boils : all;
-  const as = (r: Reading): BoilingPoint => ({ c: r.c, estimate: false, ...(r.how ? { how: r.how } : {}) });
-  const plain = from.find((r) => r.mmHg !== null && nearNormal(r.mmHg)) ?? from.find((r) => r.mmHg === null);
+  const as = (r: Reading): BoilingPoint => ({ c: r.c, estimate: false, ...(r.how ? { how: r.how } : {}), ...(r.q ? { q: r.q } : {}) });
+  const first = (l: Reading[]) => l.find((r) => r.mmHg !== null && nearNormal(r.mmHg)) ?? l.find((r) => r.mmHg === null);
+  const plain = first(from.filter((r) => !r.q)), limit = first(from.filter((r) => r.q));
   if (plain) return as(plain);
   // (nor is a sublimation temperature carried to 1 atm: Trouton's rule is for a liquid boiling)
-  const low = from.filter((r) => r.mmHg !== null && carriedToOneAtm(r.mmHg) && !r.breaks && r.how !== 'sublimes');
+  const low = from.filter((r) => r.mmHg !== null && carriedToOneAtm(r.mmHg) && !r.breaks && r.how !== 'sublimes' && !r.q);
   // (one it boils or decomposes at with 1 atm said, "243.5 °C, decomp (760 mm Hg); 173.5 °C at 100 mm Hg")
-  const broken = all.find((r) => r.breaksAt && r.mmHg !== null && nearNormal(r.mmHg)), instead = broken ? as(broken) : null;
+  const broken = all.find((r) => r.breaksAt && r.mmHg !== null && nearNormal(r.mmHg)), instead = broken ? as(broken) : limit ? as(limit) : null;
   if (!low.length) return instead;
   const best = low.reduce((x, y) => (Math.abs(Math.log(y.mmHg! / 760)) < Math.abs(Math.log(x.mmHg! / 760)) ? y : x));
   const c = boilingAtOneAtm(best.c, best.mmHg!);
@@ -322,8 +326,12 @@ export function readBoilingPoint(texts: string[]): BoilingPoint | null {
   return { c, estimate: true, from: { c: best.c, pressure: best.pressure } };
 }
 
-/** Of the boiling points PubChem's sources write, the first that is at about 1 atm, or else that says no pressure; when there is none, the first as it is, with its pressure. */
+/** Of the boiling points PubChem's sources write, the first that is at about 1 atm, or else that says no pressure, a limit (>200 °C) only when no other is; when there is none, the first as it is, with its pressure. */
 export function normalBoilingText(texts: string[]): string | undefined {
   const all = texts.map((t) => ({ t, at: readings(t).filter((r) => !r.breaksAt || r.mmHg !== null) }));
-  return (all.find(({ at }) => at.some((r) => !r.breaksAt && r.mmHg !== null && nearNormal(r.mmHg))) ?? all.find(({ at }) => at.some((r) => !r.breaksAt && r.mmHg === null)) ?? all.find(({ at }) => at.some((r) => !r.breaksAt)) ?? all.find(({ at }) => at.length))?.t ?? texts[0];
+  const first = (limits: boolean) => {
+    const boils = (r: Reading) => !r.breaksAt && !!r.q === limits;
+    return all.find(({ at }) => at.some((r) => boils(r) && r.mmHg !== null && nearNormal(r.mmHg))) ?? all.find(({ at }) => at.some((r) => boils(r) && r.mmHg === null));
+  };
+  return (first(false) ?? first(true) ?? all.find(({ at }) => at.some((r) => !r.breaksAt)) ?? all.find(({ at }) => at.length))?.t ?? texts[0];
 }

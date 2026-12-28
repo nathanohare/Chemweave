@@ -816,8 +816,10 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
     if (ps.spaceBefore) inner += `<a:spcBef><a:spcPts val="${Math.round(ps.spaceBefore * 100)}"/></a:spcBef>`;
     if (ps.spaceAfter) inner += `<a:spcAft><a:spcPts val="${Math.round(ps.spaceAfter * 100)}"/></a:spcAft>`;
     const indent = ps.indent ?? 0;
+    // (words not painted at all, a paragraph that has left its text box, have no bullet or number either, as on screen: layout.ts)
+    const said = group.flatMap((k) => paras[k].filter((r) => r.text)), unseen = said.length > 0 && said.every((r) => r.noFill && !r.outline);
     // (the bullet's colour and size come before its font and character; tab stops after: 21.1.2.2.7)
-    if (ps.list && !ps.cont && kept?.bu && same) inner += kept.bu;
+    if (ps.list && !ps.cont && !unseen && kept?.bu && same) inner += kept.bu;
     if (ps.list) {
       // the same places as on screen: the marker one step in per level, the text after it
       const level = Math.max(0, Math.min(8, ps.level ?? 0));
@@ -827,7 +829,7 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
       const textLeft = Math.max(markLeft + (ps.list === 'number' ? 1.6 : 1.1) * em, markLeft + markW + 0.3 * em);
       attrs.push(`marL="${emu(textLeft)}"`, `indent="${ps.cont ? 0 : emu(markLeft - textLeft)}"`);
       if (level) attrs.push(`lvl="${level}"`);
-      if (ps.cont) inner += '<a:buNone/>';
+      if (ps.cont || unseen) inner += '<a:buNone/>';
       else if (ps.list === 'bullet') inner += bulletXml(m ?? '•');
       else if (ps.numType && autoNumLabel(ps.numType, 1)) {
         // PowerPoint's own numbering, kept

@@ -388,6 +388,7 @@ function toKpa(v: number, unit: string): number {
   if (u === 'hpa' || u === 'mbar') return v / 10;
   if (u === 'mpa') return v * 1000;
   if (u === 'pa') return v / 1000;
+  if (/^[µμu]bar$/.test(u)) return v / 10000;
   if (u === 'atm') return v * 101.325;
   if (u === 'psi') return v * 6.894757; // NIST SP 811, appendix B.8
   return v * 100; // bar

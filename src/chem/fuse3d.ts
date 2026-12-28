@@ -608,7 +608,8 @@ export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | nul
   const T3 = template3d(t);
   const b = doc.bonds.get(bondId);
   if (!T3 || !b) return null;
-  const ring = doc.ringThroughBond(bondId);
+  // (a hydrogen or ionic bond closes no ring to fuse on; a dative one does, in a chelate)
+  const ring = doc.ringThroughBond(bondId, undefined, (e) => e.display !== 'hydrogen' && e.display !== 'ionic');
   if (!ring) return null;
   // the ring in order, starting a1 … a2 (ringThroughBond gives a1 … a2 round the ring)
   const atoms = ring.map((id) => doc.atoms.get(id)!);

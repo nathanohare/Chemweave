@@ -822,6 +822,11 @@ function flatCrop(s: Shape, which: HandleId, p: Vec): Partial<Shape> {
  * part still showing stays where it is, at the same scale. Crops that leave nothing are reduced.
  */
 export function cropTo(s: Shape, crop: { l: number; t: number; r: number; b: number }): Partial<Shape> {
+  // (a turned picture turns about its middle, which the cut moves: the corner named makes no difference here)
+  return turnedDrag(s, 'se', () => flatCropTo(s, crop));
+}
+
+function flatCropTo(s: Shape, crop: { l: number; t: number; r: number; b: number }): Partial<Shape> {
   const c = s.crop ?? NO_CROP;
   let x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
   const W = (x2 - x1) / cropFraction(c.l, c.r), H = (y2 - y1) / cropFraction(c.t, c.b);
