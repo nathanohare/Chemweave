@@ -93,8 +93,8 @@ export function outlineLooks(doc: Doc, raised = false): { title: OutlineLook[] |
   return { title: t ? charLooks(t.runs, raised) : null, body };
 }
 
-/** What a run is besides its looks: a citation of a reference, a slide's field, a link. */
-const HOLDS = ['cite', 'field', 'link'] as const;
+/** What a run is besides its looks: a citation of a reference, a slide's field, a link, a formula (its numbers lowered, its charges raised). */
+const HOLDS = ['cite', 'field', 'link', 'formula'] as const;
 
 /** The runs of each line of a slide's body (as slideOutline gives the lines). */
 export function outlineRuns(doc: Doc): TextRun[][] {
@@ -105,7 +105,7 @@ export function outlineRuns(doc: Doc): TextRun[][] {
 
 /**
  * Make text put in a slide's title and body from another slide's outline (inside an edit of `doc`) what it was
- * there: a citation of its reference, a field, a link. `title` and `body`: the runs of each line, as outlineRuns gives them.
+ * there: a citation of its reference, a field, a link, a formula. `title` and `body`: the runs of each line, as outlineRuns gives them.
  */
 export function holdOutline(doc: Doc, title: TextRun[], body: TextRun[][]): void {
   const put = (c: Caption | undefined, from: TextRun[]) => {

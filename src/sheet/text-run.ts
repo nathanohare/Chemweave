@@ -37,7 +37,7 @@ export const canRunOn = (s: Sheet, r: number, c: number): boolean => runsAs(s, r
 
 /**
  * The columns a cell's text reaches over: its own when it fits or stays in its cell. `after`: the last column taken by another
- * text already, which this one doesn't run over.
+ * text already, which this one doesn't run over. A hidden column has none of it: it is reached only on the way to one that shows.
  */
 export function textSpan(s: Sheet, r: number, c: number, colW: (c: number) => number, textWidth: TextWidth, after = -1): { c1: number; c2: number } {
   const out = { c1: c, c2: c };
@@ -47,8 +47,8 @@ export function textSpan(s: Sheet, r: number, c: number, colW: (c: number) => nu
   if (!as || (as === 'left' && !right) || (as === 'right' && !left)) return out;
   // (what doesn't fit: on the one side, or half of it on each)
   const over = (textWidth(r, c) - colW(c)) / (as === 'center' ? 2 : 1);
-  if (as !== 'right') for (let k = c + 1, have = 0; have < over && k < MAX_COLS && k <= c + MOST && freeForText(s, r, k); k++) { have += colW(k); out.c2 = k; }
-  if (as !== 'left') for (let k = c - 1, have = 0; have < over && k > after && k >= Math.max(0, c - MOST) && freeForText(s, r, k); k--) { have += colW(k); out.c1 = k; }
+  if (as !== 'right') for (let k = c + 1, have = 0; have < over && k < MAX_COLS && k <= c + MOST && freeForText(s, r, k); k++) if (colW(k) > 0) { have += colW(k); out.c2 = k; }
+  if (as !== 'left') for (let k = c - 1, have = 0; have < over && k > after && k >= Math.max(0, c - MOST) && freeForText(s, r, k); k--) if (colW(k) > 0) { have += colW(k); out.c1 = k; }
   return out;
 }
 

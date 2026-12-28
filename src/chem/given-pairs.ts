@@ -5,10 +5,10 @@
 import { numberFirst } from './typed-charge';
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { carboxylateBeside, oneCharge } from '../label-charge';
-import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
+import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
+import { bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
@@ -43,8 +43,44 @@ function onOneMetal(doc: Doc, a: Atom): boolean {
   return own.length === 1 && b.order === 1 && otherIsMetal(doc, b, a.id);
 }
 
-/** An atom as its label is read: an ion on a metal in its one spelling (ionOnMetal), and a charge its label says too said once (oneCharge). */
-export const labelOnMetal = (doc: Doc, drawn: Atom): Atom => ionOnMetal(doc, drawn) ?? oneCharge(drawn);
+/** Oxyanions written from their middle atom, as text with their digits on the line: each from the oxygen a metal holds, and its charge. */
+const OXYANIONS: ReadonlyMap<string, [string, number]> = new Map([
+  ['SO4', ['OSO3', 2]], ['SeO4', ['OSeO3', 2]], ['PO4', ['OPO3', 3]], ['AsO4', ['OAsO3', 3]], ['CO3', ['OCO2', 2]], ['NO3', ['ONO2', 1]], ['HSO4', ['OSO3H', 1]], ['HCO3', ['OCO2H', 1]], ['ClO4', ['OClO3', 1]],
+]);
+
+/** Whether a label is one of them, with its charge or without. */
+export const isOxyanion = (label: string): boolean => label.length < 15 && OXYANIONS.has(/^([A-Z][A-Za-z]{0,2}O[34])(?:[23]?[-–−]|[-–−]{2,3})?$/.exec(label.normalize('NFKC').replace(/[[\]()^\s]/g, ''))?.[1] ?? '');
+
+/** Whether an atom's lines go to an aluminum or a gallium. */
+const onAluminum = (doc: Doc, a: Atom): boolean => (doc.adj.get(a.id) ?? []).some((id) => { const b = doc.bonds.get(id)!; return [13, 31].includes(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)?.z ?? 0); });
+
+/** A diazo compound's anion on one single line to a metal, EtO2CCN2− on Pd: its carbon's − is that line, EtO2CC(N2)–Pd. Null for any other label. */
+function diazoOnMetal(doc: Doc, drawn: Atom): Atom | null {
+  const m = drawn.charge ? null : /^(.*C[HD]?)(?:N2|\(=?N2\))[-–−⁻]$/.exec(drawn.label!.normalize('NFKC'));
+  return m && !/O2C$/.test(m[1]) && onOneMetal(doc, drawn) && !(doc.adj.get(drawn.id) ?? []).some((id) => doc.bonds.get(id)!.display === 'dative') ? { ...drawn, label: `${m[1]}(N2)` } : null;
+}
+
+/**
+ * A sulfate, phosphate, carbonate, nitrate or the like on one single line to a metal, SO42−, PO4³⁻ or NO3, spelled from the oxygen
+ * the metal holds, OSO32− (kappa-O; IUPAC Red Book 2005, table IX): its middle atom has no pair or bond to give; or a diazo compound's anion (diazoOnMetal). Null for any other label.
+ */
+export function oxyanionOnMetal(doc: Doc, drawn: Atom): Atom | null {
+  if (!drawn.label || drawn.group || drawn.isotope || drawn.radical || drawn.charge > 0 || drawn.label.length > 40 || NICKNAMES[drawn.label.trim()]) return null;
+  const text = drawn.label.normalize('NFKC').replace(/[[\]()^\s]/g, '').replace(/[-–]/g, '−'), m = /^([A-Z][A-Za-z]{0,2}O[34])(.*)$/.exec(text), ion = m && OXYANIONS.get(m[1]);
+  if (!ion && /N2/.test(text)) return diazoOnMetal(doc, drawn);
+  if (!m || !ion || bracketsUnbalanced(drawn.label) || !onOneMetal(doc, drawn)) return null;
+  // (aluminum and gallium with one line would take hydrogens for the bond: as typed, it is said to be unread)
+  if ((m[2] || drawn.charge) && onAluminum(doc, drawn)) return null;
+  const [spelled, q] = ion, typed = m[2] === `${q > 1 ? q : ''}−` || m[2] === '−'.repeat(q);
+  if ((m[2] && !typed) || (drawn.charge && drawn.charge !== -q)) return null;
+  // (with no charge a nitrate shares its electron; a sulfate has a bond left over, which is said. PO4 has too many bonds however it is read)
+  if (!typed && !drawn.charge) return q === 3 ? null : { ...drawn, label: spelled };
+  // (a perchlorate's − beside it, so it goes on the oxygen the metal holds)
+  return m[1] === 'ClO4' ? { ...drawn, label: spelled, charge: -1 } : { ...drawn, label: `${spelled}${q > 1 ? q : ''}−`, charge: 0 };
+}
+
+/** An atom as its label is read: an ion on a metal in its one spelling (ionOnMetal, oxyanionOnMetal), and a charge its label says too said once (oneCharge). */
+export const labelOnMetal = (doc: Doc, drawn: Atom): Atom => ionOnMetal(doc, drawn) ?? oxyanionOnMetal(doc, drawn) ?? oneCharge(drawn);
 
 /** Whether a label is such an anion (carboxylateBeside) whose one bond is a single one to a metal, which it shares. One between a carbon and a metal, or on a double bond, is read as any other label there. */
 export function carboxylateOnMetal(doc: Doc, a: Atom): boolean {
@@ -69,7 +105,7 @@ export function carboxylateOnMetal(doc: Doc, a: Atom): boolean {
 export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: boolean; look?: Bond; kekule?: ReadonlyMap<number, number> } = {}): boolean {
   // (OH− with a charge of −1 too has one charge, and O2− with it is superoxide: oneCharge)
   if (!drawn.label || outsideValence(b) || !otherIsMetal(doc, b, drawn.id)) return false;
-  const ion = ionOnMetal(doc, drawn), a = ion ?? oneCharge(drawn);
+  const ion = ionOnMetal(doc, drawn), a = ion ?? labelOnMetal(doc, drawn);
   if (!a.label || a.charge > 0 || isMetalAtom(a)) return false;
   // (a peroxide or disulfide gives its pair along a wedge too, as CO does: with an ordinary bond it would be another ion)
   if (ion?.charge === 0) return true;
@@ -164,21 +200,34 @@ export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (
     .filter((b) => !engineGives || wanted.get(b) !== 0);
 }
 
+/** The most lines to one label looked at for the pairs it gives. */
+const MOST_LINES = 64;
+
 /**
  * Lines from a label's first atom to a metal that take none of the donor's valence: a drawn dative
  * bond, or a line along which the label gives its lone pair (labelGivesPair, as in a file, and bridgingPairs).
  */
 export function headDonations(doc: Doc, a: Atom): Set<number> {
   const out = new Set<number>(), plain: Bond[] = [];
-  if (!a.label) return out;
+  // (a label a file gives very many bonds is no ligand, and each of its lines looks at all of them)
+  if (!a.label || (doc.adj.get(a.id)?.length ?? 0) > MOST_LINES) return out;
   for (const id of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(id)!;
-    const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+    const i = b.a1 === a.id ? b.beginAttach : b.endAttach;
+    // (a character past the first is the first atom's too after its hydrogens or groups, the N of H2NCH2CH2NH3+ or Me2NCH2CH2NMe3+; any later one is another atom's)
+    const at = i && (labelJoinAt(a.label, Math.max(0, doc.valenceSum(a.id) - (b.display === 'dative' ? 0 : b.order)), i, 0, true).k === 0) ? 0 : i;
     if (!at && otherIsMetal(doc, b, a.id) && (b.display === 'dative' || labelGivesPair(doc, a, b, { files: true }))) out.add(b.id);
     else if (!at && otherIsMetal(doc, b, a.id) && !outsideValence(b)) plain.push(b);
   }
   for (const b of bridgingPairs(doc, a, plain)) out.add(b.id);
   return out;
+}
+
+/** The valences a label can be read with when its charge is in its text (`text`, on a later atom: H2NCH2CH2NH3+): the first atom's line to a metal can be its lone pair then, which a charge beside the label rules out. */
+export function signedTextValences(doc: Doc, a: Atom, text: string): number[] {
+  const given = headDonations(doc, { ...a, label: text, charge: 0 }), drawn = doc.valenceSum(a.id);
+  if (!given.size) return [drawn];
+  return [drawn, valenceOfBonds((doc.adj.get(a.id) ?? []).filter((id) => !given.has(id)).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b)).map((b) => b.order))];
 }
 
 /** Is a label's atom a carbene's C, written with no hydrogens and its two bonds off the metal `own` (IMes, a CAAC)? */
@@ -259,8 +308,11 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     changed = true;
   });
   g.atoms.forEach((a, i) => {
-    if (carbonyl.has(i) || a.dummy || metal(i) || !hasImplicitH(a.z)) return;
+    if (carbonyl.has(i) || a.dummy || metal(i)) return;
     const mine = bonds.filter((b) => b.a === i || b.b === i);
+    // (dihydrogen, W(H2)(CO)3(PCy3)2, gives the pair of its H–H bond)
+    if (a.z === 1 && mine.length === 2 && mine.some((b) => metal(other(b, i))) && mine.some((b) => g.atoms[other(b, i)].z === 1)) { given.add(i); changed = true; }
+    if (!hasImplicitH(a.z)) return;
     if (!mine.some((b) => metal(other(b, i)))) return;
     const own = mine.reduce((s, b) => s + (metal(other(b, i)) ? 0 : b.order), outward(i));
     const all = mine.reduce((s, b) => s + b.order, outward(i));

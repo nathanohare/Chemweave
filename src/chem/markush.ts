@@ -254,7 +254,7 @@ function elementAtom(t: string): { z: number; isotope: number } | null {
  * own, the H stays drawn. An empty choice
  * leaves the site as drawn.
  */
-export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonly GenericSite[], pick: GenericPick): Doc {
+export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonly GenericSite[], pick: GenericPick, failed?: Set<string>): Doc {
   const ids = new Set([...atomIds].filter((id) => src.atoms.has(id)));
   const tmp = new Doc();
   tmp.style = src.style;
@@ -471,13 +471,13 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
     // R groups inside longer labels (the R of OR): written in, or their label drawn out for a drawn one, its R groups filled in below
     const values = Object.fromEntries(sites.flatMap((s, i): [string, GroupValue][] => { const v = pick[i]; return s.kind === 'rgroup' && v !== undefined && v !== '' ? [[s.label, isDrawnGroup(v) ? v : String(v)]] : []; }));
     const own = (s: GenericSite) => (s.kind === 'rgroup' ? s.atoms.filter((id) => tmp.atoms.get(id)?.label === s.label) : []);
-    const whole = sites.map(own), made = fillLabels(tmp, new Set(sites.flatMap((s, i) => (s.kind === 'rgroup' ? s.atoms.filter((id) => !whole[i].includes(id)) : []))), values, L);
+    const whole = sites.map(own), made = fillLabels(tmp, new Set(sites.flatMap((s, i) => (s.kind === 'rgroup' ? s.atoms.filter((id) => !whole[i].includes(id)) : []))), values, L, failed);
     const rAtoms = sites.map((s, i) => [...whole[i], ...(s.kind === 'rgroup' ? made.filter((id) => tmp.atoms.get(id)?.label === s.label) : [])]);
     sites.forEach((s, i) => {
       const v = pick[i];
       if (v === undefined || v === '' || s.kind === 'position') return;
       if (isDrawnGroup(v)) {
-        for (const id of rAtoms[i]) graftGroup(tmp, id, v, L);
+        for (const id of rAtoms[i]) if (!graftGroup(tmp, id, v, L)) failed?.add(s.label);
         return;
       }
       if (s.kind === 'rgroup') {

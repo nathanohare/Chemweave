@@ -8,22 +8,29 @@
  */
 export function idbOpener(name: string, version: number, what: string, upgrade: (r: IDBOpenDBRequest) => void): () => Promise<IDBDatabase> {
   let db: Promise<IDBDatabase> | null = null;
+  // (an opening another tab still holds up: the browser keeps it waiting, and any new one behind it without a word, so
+  // calls fail at once until it is answered, and then use what it opens)
+  let waiting = false;
+  const inUse = () => new Error(`${what} is in use by another tab.`);
   return () => {
     if (db) return db;
+    if (waiting) return Promise.reject(inUse());
     const p = new Promise<IDBDatabase>((resolve, reject) => {
-      let failed = false;
       const r = indexedDB.open(name, version);
       r.onupgradeneeded = () => upgrade(r);
       r.onsuccess = () => {
         const d = r.result;
-        // (a late answer to an opening that was given up on is let go, and so is the database when another tab needs to upgrade it)
-        if (failed) { d.close(); return; }
-        d.onversionchange = () => { d.close(); if (db === p) db = null; };
-        d.onclose = () => { if (db === p) db = null; };
+        // (the late answer to one that was held up is what the next call gets)
+        if (waiting) { waiting = false; db = Promise.resolve(d); }
+        const open = db;
+        const letGo = () => { if (db === open) db = null; };
+        // (let go when another tab needs to upgrade it)
+        d.onversionchange = () => { d.close(); letGo(); };
+        d.onclose = letGo;
         resolve(d);
       };
-      r.onerror = () => { failed = true; reject(r.error ?? new Error(`${what} could not be opened.`)); };
-      r.onblocked = () => { failed = true; reject(new Error(`${what} is in use by another tab.`)); };
+      r.onerror = () => { waiting = false; reject(r.error ?? new Error(`${what} could not be opened.`)); };
+      r.onblocked = () => { waiting = true; reject(inUse()); };
     });
     db = p;
     p.catch(() => { if (db === p) db = null; });

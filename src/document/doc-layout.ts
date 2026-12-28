@@ -20,7 +20,7 @@ import * as rt from '../richtext';
 import type { Float, PageBorder } from './document';
 import { pictureScale } from './picture-scale';
 import { isInkId } from '../design/geo';
-import { defaultTabOf, flatRuns, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, objectOffsets, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
+import { defaultTabOf, flatRuns, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, objectOffsets, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, ownParagraph, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
 import type { PageText } from './pages-left';
 import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
@@ -803,7 +803,7 @@ export class DocLayouter {
     this.colours = tracked ? documentColours(t) : undefined;
     const text = rt.plainText(t.runs);
     const n = paraCount(text);
-    const paras = laidParas(fitParas(t.paras, n));
+    const paras = laidParas(fitParas(t.paras, n), ownParagraph(t));
     const markers = listMarkers(paras);
     const fields = this.fieldsFrom ?? fieldTexts(t, pageOfPlace(this.tocPages, this.innerPages), this.pageCount, this.goneOf(t));
     const hyph = hyphenation(t.hyphen);
@@ -1888,7 +1888,7 @@ export class DocLayouter {
       const runsOf = splitParagraphs(shownBody);
       const hfMarks = paragraphMarks(shownBody);
       // (a line after a line break, Shift+Enter, has no space above it, as in the text)
-      const ps = laidParas(fitParas(body.paras, runsOf.length));
+      const ps = laidParas(fitParas(body.paras, runsOf.length), ownParagraph({ runs: shownBody, objects: t.objects }));
       let h = 0;
       runsOf.forEach((runs, p) => {
         const solo = runs.filter((r) => r.obj !== undefined || r.text);

@@ -148,11 +148,15 @@ fn modified_ms(meta: &std::fs::Metadata) -> f64 {
         .map_or(0.0, |d| d.as_millis() as f64)
 }
 
-/// When a file was last changed and its size, to notice changes made elsewhere (null when it isn't there).
+/// When a file was last changed and its size, to notice changes made elsewhere (null when it isn't there; an
+/// error when it can't be told).
 #[tauri::command(async)]
-pub fn file_stamp(path: String) -> Option<serde_json::Value> {
-    let meta = std::fs::metadata(&path).ok()?;
-    Some(serde_json::json!({ "modified": modified_ms(&meta), "size": meta.len() }))
+pub fn file_stamp(path: String) -> Result<Option<serde_json::Value>, String> {
+    match std::fs::metadata(&path) {
+        Ok(meta) => Ok(Some(serde_json::json!({ "modified": modified_ms(&meta), "size": meta.len() }))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Could not look at {path}: {e}")),
+    }
 }
 
 /// The person's user name and the computer's name, for lock files and OneDrive's conflict copies.

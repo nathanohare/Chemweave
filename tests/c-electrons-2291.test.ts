@@ -37,8 +37,10 @@ describe('a complex typed with its ring or chelate first', () => {
     expect(cobalt.formula).toBe('C9H13Co');
   });
   it('but not where that would be read wrongly', () => {
-    // (a phosphine's PtBu2, a ferrocenyl, a second metal)
-    for (const label of ['CpPtBu2', 'CpNiPr2', 'CpFeC5H4', 'CpFe(CO)2SnPh3']) expect(count(label).filter(([ox]) => ox !== 0), label).toEqual([]);
+    // (a phosphine's PtBu2, a ferrocenyl)
+    // Counted by hand: 8 for iron, 5 for Cp, 4 for two CO and 1 for the stannyl, iron(II)
+    expect(count('CpFe(CO)2SnPh3')).toEqual([[2, 18]]);
+    for (const label of ['CpPtBu2', 'CpNiPr2', 'CpFeC5H4']) expect(count(label).filter(([ox]) => ox !== 0), label).toEqual([]);
     // (a salt with no brackets is counted as one: iron(III), 5 d electrons and 12 from two C5H5−; #2509)
     expect(count('Cp2FePF6')).toEqual([[3, 17]]);
   });

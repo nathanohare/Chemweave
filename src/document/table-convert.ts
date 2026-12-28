@@ -9,6 +9,7 @@ import { ListCounter, cleanPara, onceEach, fitParas, lineGroups, listInfo, paraC
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
 import { nextObjectId, objectOffsets, objectRun, ownParagraph, paraFromStyle, PARA_KEYS, styleOf, type DocObject, type DocText, type NamedStyle } from './document';
 import type { CellBlock } from './table-styles';
+import { parseRev, revText } from './revisions';
 import { asLinked, linkedHf, sectionsOf } from './sections';
 import { pushAll } from '../io/min-max';
 
@@ -17,7 +18,9 @@ export type Separator = 'tab' | 'comma' | 'semicolon' | 'para' | { other: string
 
 export const SEPARATOR_NAMES: [string, string][] = [['tab', 'Tabs'], ['comma', 'Commas'], ['semicolon', 'Semicolons'], ['para', 'Paragraphs'], ['other', 'Other']];
 
-const sepChar = (s: Separator): string => (s === 'tab' ? '\t' : s === 'comma' ? ',' : s === 'semicolon' ? ';' : s === 'para' ? '\n' : s.other.slice(0, 1) || '\t');
+/** The first character typed as another separator, whole (one past U+FFFF is two code units). */
+export const otherChar = (typed: string): string => [...typed.slice(0, 2)][0] ?? '';
+const sepChar = (s: Separator): string => (s === 'tab' ? '\t' : s === 'comma' ? ',' : s === 'semicolon' ? ';' : s === 'para' ? '\n' : otherChar(s.other) || '\t');
 
 function allParas(t: Pick<DocText, 'runs' | 'paras'>): ParaStyle[] {
   return fitParas(t.paras, paraCount(rt.plainText(t.runs)));
@@ -141,7 +144,9 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   if (!table.rows.length) table.rows.push(Array.from({ length: n }, () => ({ runs: [] })));
   const id = nextObjectId(t);
   const start = paraRange(text, first).start, end = paraRange(text, last).end;
-  const style = rt.styleOf(rt.sliceRuns(t.runs, start, Math.max(start + 1, end))[0] ?? { text: '' });
+  const from = rt.sliceRuns(t.runs, start, Math.max(start + 1, end)), first0 = rt.styleOf(from[0] ?? { text: '' });
+  // (put in or taken out with changes tracked only when all of its text is: the first word's own change is in its cell, and Reject All would take the rest of the text with it)
+  const style = from.every((r) => r.rev === first0.rev) ? first0 : { ...first0, rev: undefined };
   const atEnd = end >= text.length;
   // (the comments on any of its text go on the table, as a comment on part of a cell does when a file is read: docx-read.ts cmtOnObject)
   // (one only on the last paragraph's end mark too, unless it goes on into the text after it)
@@ -249,6 +254,21 @@ function textSettings(p: ParaStyle | undefined, N: ParaStyle): ParaStyle {
 /** A piece of a table's text: its runs, and the settings of each paragraph in them. */
 interface TextPiece { runs: TextRun[]; paras: ParaStyle[] }
 
+/**
+ * Text of a table put in or taken out with changes tracked (`rev`): tracked as the table was, so Reject All takes it away or
+ * keeps it with the rest. What was deleted in a table only put in is in neither the text before nor the one after; what
+ * someone put in a table then taken out goes either way.
+ */
+function trackedAs(r: TextRun, rev: string): TextRun {
+  const change = parseRev(rev), own = parseRev(r.rev);
+  if (!change || !own) return { ...r, rev };
+  // (what someone else had taken out before is theirs, as in a Word file: docx-write.ts trackedTable)
+  if (change.kind === 'del' && own.kind === 'del') return r;
+  if (change.kind === 'ins') return own.kind === 'ins' ? r : r.text.includes('\n') ? { ...r, rev } : { ...r, text: '' };
+  const over = { author: own.author, date: own.date };
+  return { ...r, rev: change.over ? rev : revText({ kind: 'del', author: change.author, date: change.date, over }) };
+}
+
 /** A cell's text as paragraphs of runs (a table in it as its own text, each row a paragraph), each with the settings and marks its paragraph had. */
 function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle, column?: Justify): (TextPiece & { marks: Marks })[] {
   const out: (TextPiece & { marks: Marks })[] = [];
@@ -257,7 +277,8 @@ function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle, co
     const own = withMarks({}, cell.paras?.[k]);
     if (inner?.kind === 'table') {
       const lines = tableParas(t, inner.table, sep, N);
-      lines.forEach((l, i) => out.push({ runs: l.runs, paras: l.paras, marks: i === 0 ? withMarks(own, l.marks) : l.marks ?? {} }));
+      const rev = para[0].rev;
+      lines.forEach((l, i) => out.push({ runs: rev ? l.runs.map((r) => trackedAs(r, rev)) : l.runs, paras: l.paras, marks: i === 0 ? withMarks(own, l.marks) : l.marks ?? {} }));
       if (!lines.length && (own.xe || own.ta)) out.push({ runs: [], paras: [N], marks: own });
     } else {
       // (a cell's alignment, or its column's, is its paragraphs', where they have none of their own)
@@ -326,7 +347,7 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
   const p = paraCount(text.slice(0, at)) - 1;
   const N = paraFromStyle(styleOf(t, {}), {});
   const lines = tableParas(t, o.table, sep, N);
-  const runs: TextRun[] = [];
+  let runs: TextRun[] = [];
   const ps: ParaStyle[] = [];
   lines.forEach((l, i) => {
     if (i > 0) runs.push({ text: '\n' });
@@ -337,6 +358,9 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
     // (a cell's index entries and citations go with its text, on the first paragraph it makes)
     for (let k = 0; k < n; k++) ps.push({ ...(l.paras[k] ?? N), ...(k === 0 ? withMarks({}, l.marks) : {}) });
   });
+  // (before its comments: what was taken out of a table only put in is gone, and can hold none)
+  const rev = rt.sliceRuns(t.runs, at, at + 1)[0]?.rev;
+  if (rev) runs = runs.map((r) => trackedAs(r, rev)).filter((r) => r.text);
   // (a comment on the table that is on none of its text, as one read from a file is, goes on all of it)
   const onText = new Set(runs.flatMap((r) => cmtIds(r.cmt)));
   const cmts = cmtIds(rt.sliceRuns(t.runs, at, at + 1)[0]?.cmt).filter((c) => !onText.has(c));
@@ -443,19 +467,28 @@ export function mergeBlock(t: TableData, b: CellBlock): TableData {
   const runs: TextRun[] = [];
   const paras: ParaStyle[] = [];
   let any = false;
+  // (the bookmarks, index entries and citations of a cell with no text, for the next paragraph with some, or the last)
+  let left: ParaStyle = {};
+  const withLeft = (p: ParaStyle): ParaStyle => (Object.keys(left).length ? { ...p, ...withMarks(withMarks({}, left), p), ...(left.marks ? { marks: [...new Set([...left.marks, ...(p.marks ?? [])])] } : {}) } : p);
   for (let r = b.r0; r <= b.r1; r++) {
     for (let c = b.c0; c <= b.c1; c++) {
       if (isCovered(t, r, c)) continue;
       const cell = t.rows[r][c];
       // (empty cells add nothing, the top left one too: no empty paragraph above the text)
-      if (!cell.runs.some((x) => x.text)) continue;
+      if (!cell.runs.some((x) => x.text)) {
+        for (const p of cell.paras ?? []) if (p && (p.xe?.length || p.ta?.length || p.marks?.length)) left = { ...withMarks(withMarks({}, left), p), ...(left.marks || p.marks ? { marks: [...new Set([...(left.marks ?? []), ...(p.marks ?? [])])] } : {}) };
+        continue;
+      }
       if (any) runs.push({ ...(runs.length ? rt.lookOnly(rt.styleOf(runs[runs.length - 1])) : {}), text: '\n' });
       any = true;
       pushAll(runs, cell.runs);
       const n = paraCount(rt.plainText(cell.runs));
       for (let i = 0; i < n; i++) paras.push(cell.paras?.[i] ?? {});
+      paras[paras.length - n] = withLeft(paras[paras.length - n]);
+      left = {};
     }
   }
+  if (Object.keys(left).length) paras[Math.max(0, paras.length - 1)] = withLeft(paras[paras.length - 1] ?? {});
   const first = t.rows[b.r0][b.c0];
   const merged: TableCell = { ...first, runs: rt.normalizeRuns(runs).filter((x) => x.text) };
   if (paras.some((p) => Object.keys(p).length)) merged.paras = paras; else delete merged.paras;
