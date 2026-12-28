@@ -9,7 +9,7 @@ import { ListCounter, cleanPara, onceEach, fitParas, lineGroups, listInfo, paraC
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
 import { nextObjectId, objectOffsets, objectRun, ownParagraph, paraFromStyle, PARA_KEYS, styleOf, type DocObject, type DocText, type NamedStyle } from './document';
 import type { CellBlock } from './table-styles';
-import { parseRev } from './revisions';
+import { parseRev, revText } from './revisions';
 import { asLinked, linkedHf, sectionsOf } from './sections';
 import { pushAll } from '../io/min-max';
 
@@ -252,6 +252,19 @@ function textSettings(p: ParaStyle | undefined, N: ParaStyle): ParaStyle {
 /** A piece of a table's text: its runs, and the settings of each paragraph in them. */
 interface TextPiece { runs: TextRun[]; paras: ParaStyle[] }
 
+/**
+ * Text of a table put in or taken out with changes tracked (`rev`): tracked as the table was, so Reject All takes it away or
+ * keeps it with the rest. What was deleted in a table only put in is in neither the text before nor the one after; what
+ * someone put in a table then taken out goes either way.
+ */
+function trackedAs(r: TextRun, rev: string): TextRun {
+  const change = parseRev(rev), own = parseRev(r.rev);
+  if (!change || !own) return { ...r, rev };
+  if (change.kind === 'ins') return own.kind === 'ins' ? r : r.text.includes('\n') ? { ...r, rev } : { ...r, text: '' };
+  const over = own.kind === 'ins' ? { author: own.author, date: own.date } : own.over;
+  return { ...r, rev: over && !change.over ? revText({ kind: 'del', author: change.author, date: change.date, over }) : rev };
+}
+
 /** A cell's text as paragraphs of runs (a table in it as its own text, each row a paragraph), each with the settings and marks its paragraph had. */
 function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle, column?: Justify): (TextPiece & { marks: Marks })[] {
   const out: (TextPiece & { marks: Marks })[] = [];
@@ -260,7 +273,8 @@ function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle, co
     const own = withMarks({}, cell.paras?.[k]);
     if (inner?.kind === 'table') {
       const lines = tableParas(t, inner.table, sep, N);
-      lines.forEach((l, i) => out.push({ runs: l.runs, paras: l.paras, marks: i === 0 ? withMarks(own, l.marks) : l.marks ?? {} }));
+      const rev = para[0].rev;
+      lines.forEach((l, i) => out.push({ runs: rev ? l.runs.map((r) => trackedAs(r, rev)) : l.runs, paras: l.paras, marks: i === 0 ? withMarks(own, l.marks) : l.marks ?? {} }));
       if (!lines.length && (own.xe || own.ta)) out.push({ runs: [], paras: [N], marks: own });
     } else {
       // (a cell's alignment, or its column's, is its paragraphs', where they have none of their own)
@@ -344,10 +358,8 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
   const onText = new Set(runs.flatMap((r) => cmtIds(r.cmt)));
   const cmts = cmtIds(rt.sliceRuns(t.runs, at, at + 1)[0]?.cmt).filter((c) => !onText.has(c));
   if (cmts.length) runs.forEach((r, i) => { runs[i] = { ...r, cmt: cmtString([...cmtIds(r.cmt), ...cmts]) }; });
-  // (a table put in or taken out with changes tracked: its text is, so Reject All takes it away or keeps it with the rest.
-  // What was deleted in a table only put in is in neither the text before nor the one after)
-  const rev = rt.sliceRuns(t.runs, at, at + 1)[0]?.rev, change = parseRev(rev)?.kind;
-  if (change) runs.forEach((r, i) => { runs[i] = change === 'ins' && parseRev(r.rev)?.kind === 'del' && !r.text.includes('\n') ? { ...r, text: '' } : { ...r, rev: change === 'ins' && parseRev(r.rev)?.kind === 'ins' ? r.rev : rev }; });
+  const rev = rt.sliceRuns(t.runs, at, at + 1)[0]?.rev;
+  if (rev) runs.forEach((r, i) => { runs[i] = trackedAs(r, rev); });
   // what belongs to the place, not the table (a section or page starting there, bookmarks) stays with its first line
   const own = paras[p] ?? {};
   const marks = [...new Set([...(own.marks ?? []), ...(ps[0]?.marks ?? [])])];

@@ -19,8 +19,8 @@ import { ask } from './ask';
 
 /** A cell of a table. */
 interface Cell { id: number; r: number; c: number }
-/** Where a form field is: in the text, or in a cell of a table; `order` is its place among them all. */
-interface FormPlace { id: number; cell?: Cell; at: number; order: [number, number, number] }
+/** Where a form field is: in the text, or in a cell of a table; `order` is its place among them all: how far into the text, then the row, the column and how far into the cell, and so on into a table in it. */
+interface FormPlace { id: number; cell?: Cell; at: number; order: number[] }
 
 export interface DocIndexHost {
   file(): DocFile | null;
@@ -35,7 +35,10 @@ export interface DocIndexHost {
 type FormObject = Extract<DocObject, { kind: 'form' }>;
 
 /** Whether one place of a form field comes before another (under 0) or after it. */
-const before = (a: readonly number[], b: readonly number[]): number => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+const before = (a: readonly number[], b: readonly number[]): number => {
+  for (let i = 0; i < a.length && i < b.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return a.length - b.length;
+};
 
 export class DocIndexUI {
   private lastRefused = 0;
@@ -178,25 +181,23 @@ export class DocIndexUI {
   }
 
   /** The form fields in the text and in its tables' cells, in order, those deleted with changes tracked left out; and each cell's own place in that order. */
-  private formPlaces(f: DocFile): { fields: FormPlace[]; cells: Map<string, [number, number]> } {
-    const t = f.t, fields: FormPlace[] = [], cells = new Map<string, [number, number]>(), seen = new Set<number>();
-    let n = 0;
-    const walk = (runs: readonly TextRun[], top: number | null, cell?: Cell): void => {
+  private formPlaces(f: DocFile): { fields: FormPlace[]; cells: Map<string, number[]> } {
+    const t = f.t, fields: FormPlace[] = [], cells = new Map<string, number[]>(), seen = new Set<number>();
+    const walk = (runs: readonly TextRun[], path: number[], cell?: Cell): void => {
       let at = 0;
-      const mine = cell ? n++ : -1;
-      if (cell) cells.set(`${cell.id}:${cell.r}:${cell.c}`, [top!, mine]);
+      if (cell) cells.set(`${cell.id}:${cell.r}:${cell.c}`, path);
       for (const r of runs) {
         const o = r.obj !== undefined && parseRev(r.rev)?.kind !== 'del' ? t.objects[r.obj] : undefined;
-        if (o?.kind === 'form') fields.push({ id: r.obj!, ...(cell ? { cell } : {}), at, order: [top ?? at, mine, at] });
+        if (o?.kind === 'form') fields.push({ id: r.obj!, ...(cell ? { cell } : {}), at, order: [...path, at] });
         else if (o?.kind === 'table' && !seen.has(r.obj!)) {
           // (each table once: a damaged file's can hold itself)
           seen.add(r.obj!);
-          o.table.rows.forEach((row, i) => row.forEach((c, k) => { if (!isCovered(o.table, i, k)) walk(c.runs, top ?? at, { id: r.obj!, r: i, c: k }); }));
+          o.table.rows.forEach((row, i) => row.forEach((c, k) => { if (!isCovered(o.table, i, k)) walk(c.runs, [...path, at, i, k], { id: r.obj!, r: i, c: k }); }));
         }
         at += r.text.length;
       }
     };
-    walk(t.runs, null);
+    walk(t.runs, []);
     return { fields: fields.sort((a, b) => before(a.order, b.order)), cells };
   }
 
@@ -215,7 +216,7 @@ export class DocIndexUI {
     if (!fields.length) return false;
     const box = f.box?.cell ? f.box : null, ed = box ? box.ed : f.ed;
     const cell = box ? cells.get(`${box.id}:${box.cell!.r}:${box.cell!.c}`) : undefined;
-    const here = (at: number): [number, number, number] => (cell ? [...cell, at] : [at, -1, at]);
+    const here = (at: number): number[] => [...(cell ?? []), at];
     const picked = ed.end - ed.start === 1 ? ed.start : -1;
     const next = back ? [...fields].reverse().find((x) => before(x.order, here(ed.start)) < 0) ?? fields[fields.length - 1]
       : fields.find((x) => before(x.order, here(picked >= 0 ? picked : ed.end)) >= (picked >= 0 ? 1 : 0)) ?? fields[0];

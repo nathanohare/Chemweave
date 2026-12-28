@@ -1089,7 +1089,7 @@ function texElAt(e: Element, marks: boolean): string {
     case 'r': {
       let t = kidsOf(e).filter((k) => local(k) === 't').map((k) => k.textContent ?? '').join('');
       const pr = childOf(e, 'rPr');
-      if (pr && childOf(pr, 'nor')) return `\\text{${t.replace(/[{}]/g, '\\$&')}}`;
+      if (pr && childOf(pr, 'nor')) return `\\text{${t.replace(/[\\{}]/g, '\\$&')}}`;
       if (marks) t = t.replace(/&/g, '').replace(/#/g, '\u2003');
       const sty = val(pr, 'sty');
       // upright words (units, element symbols, a Greek letter such as the μ of μM) keep upright: those with a letter that is italic by itself

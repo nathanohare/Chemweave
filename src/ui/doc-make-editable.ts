@@ -355,12 +355,12 @@ export function pictureBack(d: Drawing): Picture | null {
  * picture's place, wrapped and framed as it was, the picture kept beside it to copy or trace.
  * Its structures are drawn in the picture's look (`look`, measured) or the document's style.
  */
-export function figureFor(pic: Picture, size: { w: number; h: number }, choice: StyleChoice, look: PictureLook | null): Drawing {
+export function figureFor(pic: Picture, size: { w: number; h: number }, choice: StyleChoice, look: PictureLook | null, float0 = pic.float): Drawing {
   const two = (x: number) => Math.round(x * 100) / 100;
   // (a turned picture's area is that of what it covers, with the picture's own box in its middle: the trace is turned there)
   const a = ((pic.rot ?? 0) * Math.PI) / 180, cs = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
   const w = two(size.w * cs + size.h * sn), h = two(size.w * sn + size.h * cs), left = two((w - size.w) / 2), top = two((h - size.h) / 2);
-  const float = pic.float ? structuredClone(pic.float) : undefined;
+  const float = float0 ? structuredClone(float0) : undefined;
   if (float && (left || top)) { float.x = two(float.x - left); float.y = two(float.y - top); }
   return {
     kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] },

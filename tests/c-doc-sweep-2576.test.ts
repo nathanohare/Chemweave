@@ -14,7 +14,7 @@ import { mergeBlock, tableToText, textToTable } from '../src/document/table-conv
 import { decideEverywhere, keepDeleted, revText } from '../src/document/revisions';
 import { searchDocument } from '../src/document/navigation';
 import { parseBibtex } from '../src/document/references';
-import { ommlToTex } from '../src/document/math';
+import { mathText, ommlToTex } from '../src/document/math';
 import { DocFile } from '../src/document/doc-file';
 import { proposeFigures } from '../src/ui/doc-figure-offer';
 import { figureFor, pictureBack } from '../src/ui/doc-make-editable';
@@ -31,6 +31,21 @@ describe('Convert Table to Text for a table put in with changes tracked', () => 
     expect(plain(got)).toContain('Alkene\tYield\n2a\t85%');
     expect(plain(decideEverywhere(got, false))).not.toMatch(/Alkene|85%/);
     expect(plain(decideEverywhere(got, true))).toContain('Alkene\tYield\n2a\t85%');
+  });
+  it('of a deleted table keeps what someone else had put in or deleted in it as it was', () => {
+    const other = (kind: 'ins' | 'del') => revText({ kind, author: 'Reviewer', date: '2026-12-15T10:00:00Z' });
+    const o = cellsWith(['one']) as { kind: 'table'; table: TableData };
+    o.table.rows[0][0].runs = [{ text: 'one' }, { text: ' more', rev: other('ins') }, { text: ' old', rev: other('del') }];
+    const got = tableToText(make([{ text: 'Before\n' }, { ...objectRun(1), rev: by('del') }, { text: '\nAfter' }], { 1: o as never }), 1, 'tab')!.t;
+    expect(plain(decideEverywhere(got, false))).toBe('Before\none old\nAfter');
+    expect(plain(decideEverywhere(got, true))).not.toMatch(/one|more|old/);
+  });
+  it('and a table inside a cell, put in on its own', () => {
+    const o = cellsWith(['Outer', '']) as { kind: 'table'; table: TableData };
+    o.table.rows[0][1].runs = [{ ...objectRun(2), rev: by('ins') }];
+    const got = tableToText(make([objectRun(1)], { 1: o as never, 2: cellsWith(['Inner']) }), 1, 'tab')!.t;
+    expect(plain(got)).toContain('Inner');
+    expect(plain(decideEverywhere(got, false))).not.toContain('Inner');
   });
 });
 
@@ -86,19 +101,22 @@ describe('a page number field in a table that goes over several pages', () => {
 
 describe('braces in the plain words of a Word equation', () => {
   const NS = 'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"';
-  const tex = (pr: string) => ommlToTex(new DOMParser().parseFromString(`<m:oMath ${NS}><m:r><m:rPr>${pr}</m:rPr><m:t>13C{1H}</m:t></m:r></m:oMath>`, 'text/xml').documentElement as never);
+  const tex = (pr: string, words = '13C{1H}') => ommlToTex(new DOMParser().parseFromString(`<m:oMath ${NS}><m:r><m:rPr>${pr}</m:rPr><m:t>${words}</m:t></m:r><m:r><m:t>+y</m:t></m:r></m:oMath>`, 'text/xml').documentElement as never);
   it('are kept', () => {
-    expect(tex('<m:nor/>')).toBe('\\text{13C\\{1H\\}}');
-    expect(tex('<m:sty m:val="p"/>')).toBe('\\mathrm{13C\\{1H\\}}');
+    expect(tex('<m:nor/>')).toBe('\\text{13C\\{1H\\}}+y');
+    // (a backslash before a brace doesn't take the rest of the equation into the words)
+    expect(mathText(tex('<m:nor/>', 'a\\{b'))).toBe('a\\{b + y');
+    expect(tex('<m:sty m:val="p"/>')).toBe('\\mathrm{13C\\{1H\\}}+y');
   });
 });
 
 describe('a BibTeX file with an entry inside a comment', () => {
-  const entry = (key: string) => `@article{${key}, title={A paper on ${key}}, author={Smith, Jane}, year={2021}}`;
+  const entry = (key: string) => `@article{${key}, title={A paper on ${key}}, author={Doe, Jane}, year={2021}}`;
   it('brings in only the entries outside it', () => {
     const titles = (s: string) => parseBibtex(s).map((r) => r.title);
     expect(titles(`@comment{ ${entry('old')} }\n${entry('new')}`)).toEqual(['A paper on new']);
     expect(titles(`@string{acs = {ACS}}\n@preamble{ "{x}" }\n${entry('new')}`)).toEqual(['A paper on new']);
+    expect(titles(`@comment{ never closed\n@comment{ ${entry('old')} }\n${entry('new')}`)).toEqual(['A paper on new']);
     // (a comment never closed doesn't take the rest with it)
     expect(titles(`@comment{ note\n${entry('new')}`)).toEqual(['A paper on new']);
   });
@@ -111,6 +129,9 @@ describe('Find in the navigation pane with a deleted table', () => {
     expect(searchDocument(t(), 'toluene')).toHaveLength(3);
     expect(searchDocument(t(by('ins')), 'toluene')).toHaveLength(3);
     expect(searchDocument(t(by('del')), 'toluene')).toHaveLength(1);
+    // (one deleted and put back in one change is still there)
+    const back = make([{ ...objectRun(1), rev: by('del') }, { ...objectRun(1), rev: by('ins') }], { 1: cellsWith(['toluene']) });
+    expect(searchDocument(back, 'toluene')).toHaveLength(1);
   });
   it('shows the same words round each find as before', () => {
     const long = `${'first words of a long paragraph '.repeat(4)}toluene ${'and what comes after it '.repeat(4)}`;

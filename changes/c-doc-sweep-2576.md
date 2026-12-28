@@ -13,7 +13,7 @@ Fixed: Document: the Linked SI panel lists a compound number whose compound was 
 Fixed: Document: changing the markup view brings the Linked SI panel up to date.
 Fixed: Document: Convert to Figures keeps structures made from pictures apart, so Revert to Picture brings back the picture of each.
 Fixed: Document: a rotated or flipped ChemDraw object stays so when it is opened for editing.
-Fixed: Document: Make Editable on a rotated picture makes the figure as large as the area the picture covers.
+Fixed: Document: Convert to Figure on a rotated picture makes the figure as large as the area the picture covers.
 Fixed: Document: in a document protected for filling in forms, Tab goes to the form fields in table cells too, and Enter fills them in.
 Fixed: Document: a click on a form field in a table cell fills it in, in a document protected for filling in forms.
 Changed: Document: Find in the Navigation pane, Change All and Ignore All in the spelling check, and spelling suggestions for very long words are faster in long documents.

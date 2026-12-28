@@ -117,6 +117,16 @@ describe('form fields in the cells of a table', () => {
     for (let i = 0; i < 4; i++) { press(ta, 'Tab', { shiftKey: true }); back.push(picked(dm)); }
     expect(back).toEqual([5, 3, 2, 4]);
   }, 60000);
+  it('are gone to in that order round a table inside a cell', async () => {
+    const outer = cellsWith(['Name', '']) as never as { kind: 'table'; table: TableData }, inner = cellsWith(['']) as never as { kind: 'table'; table: TableData };
+    outer.table.rows[0][1].runs = [objectRun(6), { text: '\n' }, objectRun(3)];
+    inner.table.rows[0][0].runs = [objectRun(2)];
+    const { dm, f, ta } = await docMode({ runs: [objectRun(1)], paras: [{}], objects: { 1: outer as never, 2: field('Inner'), 3: field('After'), 6: inner as never }, protect: protection('forms', '') });
+    f.ed.setCaret(0);
+    const went: (number | null)[] = [];
+    for (let i = 0; i < 3; i++) { press(ta, 'Tab'); went.push(picked(dm)); }
+    expect(went).toEqual([2, 3, 2]);
+  }, 60000);
   it('are filled in with a click, or Enter on one gone to', async () => {
     const { dm, f, ta } = await docMode(form());
     const v = (dm as never as { view: { scroller: HTMLElement; setZoom(z: number): void; toScreen(x: number, y: number): { x: number; y: number } } }).view;
@@ -127,7 +137,13 @@ describe('form fields in the cells of a table', () => {
     v.setZoom(1);
     win.reply = { value: 'Researcher' };
     const tb = f.layout().tables.get(1)!, s = v.toScreen(tb.rows[0].x + tb.xs[1] + 8, tb.rows[0].y + tb.hs[0] / 2);
-    v.scroller.dispatchEvent(new MouseEvent('pointerdown', { clientX: s.x, clientY: s.y, button: 0, bubbles: true, cancelable: true }));
+    const click = (x: number, y: number) => v.scroller.dispatchEvent(new MouseEvent('pointerdown', { clientX: x, clientY: y, button: 0, bubbles: true, cancelable: true }));
+    // (beside the field in its cell: only the caret)
+    const far = v.toScreen(tb.rows[0].x + tb.xs[2] - 4, tb.rows[0].y + tb.hs[0] / 2);
+    click(far.x, far.y);
+    await settle();
+    expect((f.t.objects[2] as never as { value?: string }).value).toBeUndefined();
+    click(s.x, s.y);
     await settle();
     expect(f.t.objects[2]).toMatchObject({ value: 'Researcher' });
     expect(picked(dm)).toBe(2);

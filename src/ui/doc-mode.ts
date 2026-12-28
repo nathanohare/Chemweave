@@ -4568,12 +4568,15 @@ export class DocumentMode {
     // a document protected for filling in forms: a click on a form field fills it in
     if (f.t.protect?.edit === 'forms' && (!f.box || f.box.cell) && !e.shiftKey) {
       // (one in a table's cell too)
-      const c = this.cellAt(p), table = c ? f.t.objects[c.id] : undefined, runs = c && table?.kind === 'table' ? table.table.rows[c.r]?.[c.c]?.runs : undefined;
+      const over = this.objectAt(e.clientX, e.clientY), c = over !== null && this.floatsOver(over) ? null : this.cellAt(p), table = c ? f.t.objects[c.id] : undefined, runs = c && table?.kind === 'table' ? table.table.rows[c.r]?.[c.c]?.runs : undefined;
       if (c && runs?.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startCell(c.id, c.r, c.c) && f.box) {
         const ed = f.box.ed, o = offsetAt(ed.layout(), p.x, p.y);
         for (const at of [o, o - 1]) {
           const obj = at >= 0 ? rt.sliceRuns(ed.t.runs, at, at + 1)[0]?.obj : undefined;
           if (obj === undefined || f.t.objects[obj]?.kind !== 'form') continue;
+          // (on the field itself, not beside it in a wide cell)
+          const lay = ed.layout(), a = caretPos(lay, at), b = caretPos(lay, at + 1, true), line = lay.lines[a.line];
+          if (p.x < Math.min(a.x, b.x) - 3 || p.x > Math.max(a.x, b.x) + 3 || p.y < line.y - line.ascent - 3 || p.y > line.y + line.descent + 3) continue;
           ed.select(at, at + 1);
           void this.indexes.fill(obj);
           return;
@@ -7035,7 +7038,9 @@ export class DocumentMode {
       apply: (choice, look) => {
         if (this.file !== f || f.t.objects[id] !== o) { this.host.flash('The picture changed while the dialog was open, so no changes were applied.'); return; }
         setLastEditStyle(choice);
-        const fig = figureFor(pic, size, choice, look);
+        // (a rotated one aligned on the page keeps its place: the alignment would be of the larger area)
+        const fl = pic.rot && pic.float ? unaligned(pic.float, boxWidth(o, size.w), this.objectPage(id)) : pic.float;
+        const fig = figureFor(pic, size, choice, look, fl);
         this.closeCompare();
         if (!this.putObject(id, fig, 'Convert to Figure')) return;
         this.redraw();

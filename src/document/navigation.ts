@@ -147,19 +147,22 @@ function snip(text: string, a: number, b: number): Pick<NavHit, 'before' | 'matc
 
 /** The objects deleted with changes tracked, and those inside them. */
 function inDeleted(t: Pick<DocText, 'runs' | 'objects'>): Set<number> {
-  const out = new Set<number>(), seen = new Set<number>();
+  const out = new Set<number>(), live = new Set<number>(), seen = new Set<string>();
   const stack: { runs: readonly TextRun[]; gone: boolean }[] = [{ runs: t.runs, gone: false }];
   while (stack.length) {
     const { runs, gone } = stack.pop()!;
     for (const r of runs) {
-      if (r.obj === undefined || seen.has(r.obj)) continue;
-      seen.add(r.obj);
+      if (r.obj === undefined) continue;
       const off = gone || parseRev(r.rev)?.kind === 'del', o = t.objects[r.obj];
-      if (off) out.add(r.obj);
+      if (seen.has(`${r.obj}:${off}`)) continue;
+      seen.add(`${r.obj}:${off}`);
+      (off ? out : live).add(r.obj);
       if (o?.kind === 'textbox' || o?.kind === 'note') stack.push({ runs: o.runs, gone: off });
       else if (o?.kind === 'table') for (const row of o.table.rows) for (const cell of row) stack.push({ runs: cell.runs, gone: off });
     }
   }
+  // (one deleted and put back with changes tracked, as a citation changed beside it does, is still there)
+  for (const id of live) out.delete(id);
   return out;
 }
 
