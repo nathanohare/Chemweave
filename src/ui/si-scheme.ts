@@ -474,7 +474,10 @@ export class SiSchemePage {
     const p = this.p, k = this.k;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     // (a ribbon button leaves the typing where it is, so what is typed isn't saved by leaving its box; not saved, it has said why, and the command waits: it would draw over the typing)
+    const chosen = this.picked;
     if (await this.typingSaved() !== 'saved') return;
+    // (for the box it was chosen for, whatever was clicked while the typing was being saved)
+    if (this.picked !== chosen) { this.picked = chosen; this.mark(); }
     const box = (): Json | null => this.pickedBox()?.box ?? null;
     switch (cmd) {
       case 'draw': {

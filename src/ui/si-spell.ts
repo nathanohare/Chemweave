@@ -366,7 +366,12 @@ const spaced = (text: string): string => text.replace(/\u00a0/g, ' ');
  */
 function settleSpaces(box: HTMLElement, k: Kept, how: string): void {
   if (!k.typed.size) return;
-  for (const block of blocksOf(box)) {
+  // (only where something was changed, and in the paragraph a new one was split from: the same words in another paragraph can have
+  // a non-breaking space someone wants there. With no selection in the box, all of them)
+  const all = blocksOf(box), sel = getSelection(), node = sel?.rangeCount ? sel.getRangeAt(0).startContainer : null;
+  const here = node && box.contains(node) ? all.findIndex((b) => b.nodes().some((n) => n.contains(node))) : -1;
+  const isSplit = /^insert(?:Paragraph|LineBreak)$/.test(how);
+  for (const block of here < 0 ? all : all.slice(Math.max(0, here - (isSplit ? 1 : 0)), here + 1)) {
     const { text, at } = textOf(block), look = lookOf(at, block);
     for (let i = 1; i < text.length; i++) {
       const [t, start] = at[i];

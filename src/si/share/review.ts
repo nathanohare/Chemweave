@@ -320,7 +320,7 @@ export class Reviewer {
   }
   /** A row or column by its cells, as they are now or were when it was last there. */
   private rowOf(key: string): Said {
-    const r = regOf(key)!, g = this.view.grid(r.item), i = (r.type === 'row' ? g.rows : g.cols).indexOf(key), cells = i < 0 ? this.lastCells(r) : r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i]);
+    const r = regOf(key)!, g = this.view.grid(r.item), i = (r.type === 'row' ? g.rows : g.cols).indexOf(key), cells = i < 0 ? this.lastCells(r, key) : r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i]);
     const text = cells.map((c) => this.said(c)).filter(Boolean).join(' | ');
     return text ? { text } : { text: 'Empty', isNote: true };
   }
@@ -376,13 +376,15 @@ export class Reviewer {
     return '';
   }
   /** The cells a row or column had when it was last there. */
-  private lastCells(r: Reg): string[] {
+  private lastCells(r: Reg, key: string): string[] {
     const l = (this.s.file(r.file)?.parts.get(r.item)?.cell ?? []).filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; });
     // (in the table's order, and without the ones of a column or row that is gone too, unless that waits for a decision of its own: what someone typed there is part of this)
     const isRow = r.type === 'row', parts = this.s.file(r.file)?.parts.get(r.item), g = this.view.grid(r.item), there = new Set(isRow ? g.cols : g.rows);
     const across = this.view.sorted((isRow ? parts?.col : parts?.row) ?? []), at = new Map(across.map((k, i) => [regOf(k)!.part, i])), of = (k: string): string => { const c = regOf(k)!; return (isRow ? c.col : c.part) ?? ''; };
     const open = new Set(this.s.conflicts.flatMap((c) => (c.state === 'open' && c.id.endsWith('|deleted') ? [...c.accept, ...c.reject].map((p) => p[0]) : [])));
-    const shown = there.size ? l.filter((k) => { const i = at.get(of(k)); return i !== undefined && (there.has(across[i]) || open.has(across[i])); }).sort((a, b) => at.get(of(a))! - at.get(of(b))!) : l;
+    // (a column taken out in the same save as the row: the cell where they met is told with the row, as the column's own words leave it out)
+    const goneBy = (k: string): Entry | null => last(this.s.versions(k), (v) => !v.undo && v.value === null)?.entry ?? null, by = isRow ? goneBy(key) : null;
+    const shown = there.size ? l.filter((k) => { const i = at.get(of(k)); return i !== undefined && (there.has(across[i]) || open.has(across[i]) || (by !== null && goneBy(across[i]) === by)); }).sort((a, b) => at.get(of(a))! - at.get(of(b))!) : l;
     return shown.flatMap((k) => this.stood(k, undefined, (v) => v !== null && v !== '-') ?? []);
   }
   private said(cell: string | undefined): string { try { return plainMarkup(this.cell((JSON.parse(cell ?? '[]') as unknown[])[0]), (ref) => this.mention(ref)).trim(); } catch { return ''; } }
