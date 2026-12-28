@@ -202,9 +202,11 @@ describe('Import SI: er, dr and ee', () => {
   });
   it('"97 to 3 er", "DR." at a sentence’s end and "E.R. (S/R = 3:97)" are read', () => {
     expect(read('White solid (45 mg, 90%). 97 to 3 er.')).toMatchObject({ ee: '97:3 er', left: [] });
-    for (const t of ['er (97 to 3)', 'er (HPLC) 97 to 3', 'er of 97 to 3', '(97 to 3) er', '( 97 to 3 ) er', 'E.R. (S/R = 97 to 3)', 'er = 97 to 3', 'er (97 to 3, HPLC)']) expect(read(`White solid (45 mg, 90%). ${t}.`).ee, t).toBe('97:3 er');
+    for (const t of ['er (97 to 3)', 'er (HPLC) 97 to 3', 'er of 97 to 3', '(97 to 3) er', '( 97 to 3 ) er', 'er = 97 to 3', 'er (97 to 3, HPLC)']) expect(read(`White solid (45 mg, 90%). ${t}.`).ee, t).toBe('97:3 er');
     expect(read('White solid (45 mg, 90%). 10:1 DR.')).toMatchObject({ dr: '10:1', left: [] });
-    expect(read('White solid (45 mg, 90%). E.R. (S/R = 3:97).')).toMatchObject({ ee: '3:97 er', left: [] });
+    // (with which way round it is, so that the 97 is the R)
+    expect(read('White solid (45 mg, 90%). E.R. (S/R = 97 to 3).')).toMatchObject({ ee: '97:3 er (S/R)', left: [] });
+    expect(read('White solid (45 mg, 90%). E.R. (S/R = 3:97).')).toMatchObject({ ee: '3:97 er (S/R)', left: [] });
   });
   it('a percentage of ee or de is no eluent', () => {
     const eluent = (t: string): unknown => { const c = newCompound('1a', 'x'); parseData(t, c); return c.values.ee?.eluent; };

@@ -17,7 +17,7 @@ import { after, guarded, guardedAt, notAfter } from '../regex-behind';
 import { oneSpace, trimChars, trimEndChars } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { goesOnAsSentence } from './caption-sentence';
-import { CELL_NOTE, ER_GAP, aloneInBrackets, drBeforeLabel, drPattern, labelHasOwn, ratioAfterIsOwn, ratioPoints, slashErs } from './dr';
+import { CELL_NOTE, ER_GAP, aloneInBrackets, drBeforeLabel, drPattern, labelHasOwn, outsideRatios, ratioAfterIsOwn, ratioPoints, slashErs } from './dr';
 
 const NORM: Record<string, string> = {
   '−': '-', '–': '-', '—': '-', '‐': '-', '‑': '-', '：': ':', '∶': ':',
@@ -718,7 +718,7 @@ export function rowFields(cells: Record<string, string>): Values {
     const [clean, notes] = splitFootnotes(normalize(v));
     let vv = clean.trim();
     // (decimal commas, "97,5:2,5", and an er with a slash, "97/3")
-    if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? vv : slashErs(vv, true), f === 'dr' ? 'dr' : true);
+    if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? outsideRatios(vv, true) : slashErs(vv, true), f === 'dr' ? 'dr' : true);
     const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(f === 'dr' ? CELL_DR : RATIO).exec(vv) : null;
     // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee. Only a
     // ratio that is the whole cell or is labelled er is; a dr beside an ee, "92 (dr 10:1)", is not,

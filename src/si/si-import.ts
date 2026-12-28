@@ -1262,6 +1262,17 @@ export function eeDiffer(textIn: string): boolean {
   return ers.some((v) => Math.abs(v - ers[0]) > 0.01) || ees.some((v) => v !== ees[0]) || (ers.length > 0 && ees.length > 0 && Math.abs(ers[0] - ees[0]) > 1);
 }
 
+/** Which way round an er is, after it or before it: "3:97 er (S/R)", "er 3:97 (HPLC, R:S)", "er = 3:97 (90:10, hexanes/iPrOH) (S/R)", "S/R = 3:97 er"; not of a ratio of its own, "97:3 er (S/R 3:97)". */
+const ORDER_AFTER = /^\s?(?:[([][^()[\]]{0,120}[)\]]\s?)?(?:[([]\s?(?:[^()[\]]{0,40}[,;]\s?)?)?(S\s?[/:]\s?R|R\s?[/:]\s?S)(?![A-Za-z]|\s?[=:]?\s?\d)/i;
+const ORDER_BEFORE = /(?:^|[^A-Za-z/:])(S\s?[/:]\s?R|R\s?[/:]\s?S)\s?[=:]?\s?$/i;
+/** That order as it is kept after the er, " (S/R)", or '' for none. */
+function erOrder(text: string, from: number, end: number): string {
+  const order = (ORDER_AFTER.exec(text.slice(end, end + 180)) ?? ORDER_BEFORE.exec(text.slice(Math.max(0, from - 12), from)))?.[1];
+  return order ? ` (${order.replace(/\s/g, '').toUpperCase()})` : '';
+}
+/** The same er, where only one of the two says which way round it is, "3:97 er" and "3:97 er (S/R)": the one that does; else ''. */
+const fullerEr = (a: string, b: string): string => [[a, b], [b, a]].find(([x, y]) => /^ \([SR][/:][SR]\)$/.test(x.slice(y.length)) && x.startsWith(y))?.[0] ?? '';
+
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -1275,7 +1286,7 @@ export function parseEe(textIn: string): Values {
       ?? search(rx('enantiomeric\\s+(?:excess|ratio)\\b[^.;]*?(?:to\\s+be|=|:|of|was)\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', 'i'), text);
     if (m) {
       const v = m.group('v')!.replace(/\s+/g, '');
-      value.value = v.endsWith('%') ? `${v} ee` : `${v} er`;
+      value.value = v.endsWith('%') ? `${v} ee` : `${v} er${erOrder(text, m.index, m.end)}`;
     }
   }
   const method = search(rx('\\b(HPLC|SFC|GC)\\b'), text);
@@ -1609,6 +1620,8 @@ function asPrinted(raw: string, at: number, own: string): string {
     if (/[([][^)\]]*$/.test(best) && /[)\]]/.test(near[b] ?? '')) best += near[b];
   }
   if (best) return best.trim();
+  // (a ratio read before its label's brackets moves them further: "er (90:10, hexanes/iPrOH) was determined to be 97:3")
+  if (own && raw.slice(Math.max(0, at - 60), at + own.length + 60).includes(own)) return own;
   let a = at, b = at + own.length;
   while (a > 0 && raw[a - 1] !== ' ' && raw[a] !== ' ') a--;
   while (b < raw.length && raw[b] !== ' ' && raw[b - 1] !== ' ') b++;
@@ -1723,6 +1736,9 @@ function eeItem(piece: string, value: Values, into: ImportedCompound): boolean {
   if (!Object.keys(value).length) return false;
   // (the ee or er printed with the yield, then how it was measured: the HPLC line fills in the rest)
   if (had) {
+    // (one of them may say which way round the er is, "3:97 er (S/R)", and the other not)
+    const both = fullerEr(String(had.value ?? ''), String(value.value ?? ''));
+    if (both) had.value = value.value = both;
     if (Object.entries(value).some(([k, v]) => k in had && had[k] !== v)) return false;
     Object.assign(had, value);
   } else into.values.ee = value;
