@@ -257,7 +257,8 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
 
 /** The atom of a lone cation's or compound's graph that its one hydrogen or ionic bond meets, DBUH's N with the + or THF's O (contactAtom); 0 where it is the first. */
 function contactOf(doc: Doc, a: Atom, alone: MiniGraph): number {
-  return doc.degree(a.id) === 1 ? contactAtom(a.label ?? '', alone) : 0;
+  const b = doc.degree(a.id) === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
+  return b ? contactAtom(a.label ?? '', alone, b.a1 === a.id ? b.beginAttach : b.endAttach) : 0;
 }
 
 /** Where a graph's own first atom is in the SMILES written from its atom `k`. */

@@ -1227,10 +1227,29 @@ export const isListedCation = (label: string): boolean => CATION_ENTRIES.include
 /**
  * The atom of a lone compound's or ion's graph that a hydrogen or ionic bond to its label meets, whichever letter it is drawn to: the N or P
  * with the +, for DBUH+ or PtBu3H+ (coordinators #2338); the O or N that takes the hydrogen bond, for a solvent or reagent whose label
- * is read from a carbon, THF, MeCN or DMF (acceptorOf). 0, the first, for any other.
+ * is read from a carbon, THF, MeCN or DMF (acceptorOf). 0, the first, for any other. `at`: the letter of a compound's label the bond
+ * is drawn to, if any, whose atom it meets instead, where that is one atom only (letterAtom).
  */
-export function contactAtom(label: string, g: MiniGraph): number {
-  return isListedCation(label) ? Math.max(0, g.atoms.findIndex((x) => x.charge > 0)) : acceptorOf(g);
+export function contactAtom(label: string, g: MiniGraph, at?: number): number {
+  if (isListedCation(label)) return Math.max(0, g.atoms.findIndex((x) => x.charge > 0));
+  return (at ? letterAtom(label, g, at) : null) ?? acceptorOf(g);
+}
+
+/** The atom of a compound's graph that a letter of its label is, a hydrogen's its atom: the methyl of CH3CN, the OH of AcOH. Null where it can't be told, as for a label that is one name (THF). */
+function letterAtom(label: string, g: MiniGraph, at: number): number | null {
+  const toks = tokenize(label).filter((t) => t.kind !== 'other');
+  let i = toks.filter((t) => (t.at ?? 0) <= at).length - 1;
+  if (toks.length < 2 || i < 0) return null;
+  const isH = (k: number) => toks[k]?.kind === 'el' && toks[k].text === 'H';
+  // (a hydrogen's letter is the atom's before it, or after it for a leading one)
+  if (isH(i)) i = i ? i - 1 : 1;
+  if (toks[i].kind !== 'el' || isH(i)) return i ? null : 0;
+  const heavy = toks.filter((_, k) => !isH(k)), z = elementNumber(toks[i].text);
+  if (heavy.length === g.atoms.length && heavy.every((t, k) => t.kind === 'el' && t.count === 1 && elementNumber(t.text) === g.atoms[k].z)) return heavy.indexOf(toks[i]);
+  let same = g.atoms.flatMap((x, k) => (x.z === z ? [k] : []));
+  // (of several, the one with the hydrogen written after it has single bonds only: the OH of AcOH, not its C=O)
+  if (same.length > 1 && isH(i + 1)) same = same.filter((k) => !g.bonds.some((b) => b.order !== 1 && (b.a === k || b.b === k)));
+  return same.length === 1 ? same[0] : null;
 }
 
 /**
@@ -1257,8 +1276,10 @@ function acceptorOf(g: MiniGraph): number {
   const amine = (x: MiniAtom, k: number) => x.z === 7 && !x.charge && !next[k].some((n) => next[n.to].some((m) => oxo(m.to)));
   // (an N with only single bonds beside a double or aromatic bond, or a pyrrole's: its pair is part of the π system)
   const shared = (x: MiniAtom, k: number) => (next[k].some((n) => n.order > 1) ? next[k].length > 2 || !!x.hCount : next[k].some((n) => atoms[n.to].z === 6 && next[n.to].some((m) => m.order > 1)));
+  // (nor a carbodiimide's: EDC by its NMe2)
+  const cumulated = (k: number) => next[k].some((n) => next[n.to].filter((m) => m.order === 2).length > 1);
   return first((x, k) => x.z === 8 && !x.charge && (!!x.rad || x.hCount === 0) && next[k].length === 1 && next[k][0].order === 1) || first((_, k) => oxo(k) && !nitro(next[k][0].to))
-    || first((x, k) => amine(x, k) && !shared(x, k)) || first(amine) || first((x, k) => x.z === 8 && !oxo(k)) || first((_, k) => oxo(k));
+    || first((x, k) => amine(x, k) && !shared(x, k) && !cumulated(k)) || first(amine) || first((x, k) => x.z === 8 && !oxo(k)) || first((_, k) => oxo(k));
 }
 
 /** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3, or a metal's salt, Pr2(SO4)3: drawn and checked as that (aloneGraph), not atom by atom from its text. */

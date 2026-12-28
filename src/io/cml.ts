@@ -911,8 +911,9 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
   const multi = new Set(c.atoms.filter((a) => a.multi).map((a) => a.id));
   if (c.bonds.some((b) => multi.has(b.a1) || multi.has(b.a2))) warn?.(C4W_MULTICENTER_NOTE);
-  c = ionicHapto(c);
+  // (of the drawing as it is, before its rings are charged: that tells the lines counted as no bond)
   const lines = ligandLines(c);
+  c = ionicHapto(c);
   const joined = new Map<number, number>();
   for (const b of c.bonds) if (!outsideValence(b)) for (const id of [b.a1, b.a2]) joined.set(id, (joined.get(id) ?? 0) + Math.max(1, Math.floor(b.order)));
   c = { ...c, atoms: c.atoms.map((a) => chargeBeside(a, joined.get(a.id) ?? 0)) };
@@ -1144,7 +1145,8 @@ function ligandLines(c: Contents): ReadonlySet<number> {
   if (!metals.size) return metals;
   const d = new Doc();
   d.restoreContents(c);
-  return new Set(lineLigands(d, metals, d.atoms).flatMap((l) => [...l.lines.values()].filter((b) => b.order === 1).map((b) => b.id)));
+  // (only those counted as the ligand's pairs: the two carbons of a metallacyclopentadiene are bonded to its metal)
+  return new Set(lineLigands(d, metals, d.atoms).flatMap((l) => [...l.lines.values()].filter((b) => b.order === 1 && d.haptoWritten(l.atoms[0])?.spokes.has(b.id)).map((b) => b.id)));
 }
 
 /** A molecule written: its chemistry with its hydrogens (sig) and without (loose), its signature atoms and bonds, and the middle of its atoms (in bond lengths). */

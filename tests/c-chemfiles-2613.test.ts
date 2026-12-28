@@ -51,6 +51,14 @@ describe('a ferrocene after Split Hapto Bond in Chem4Word CML', () => {
       expect(at.map((b) => [b.order, b.display])).toEqual(Array(lines).fill([1, 'solid']));
     }
   });
+  it('keeps the metal\'s own bonds to the ends of a metallacyclopentadiene as bonds', () => {
+    const doc = draw([[0, 0, 26], [14, 10], [8, 26], [-8, 26], [-14, 10]], [[1, 2, 2], [2, 3], [3, 4, 2], [0, 1], [0, 4], [0, 2], [0, 3]]).doc;
+    const orders = (d: Doc) => { const cml = writeCml(d.contents(), 'x'); return [...cml.matchAll(/<cml:bond [^>]*>/g)].map(([tag]) => attr(tag, 'order')); };
+    expect(orders(doc).filter((o) => o === 'partial01')).toHaveLength(4);
+    // (C–C=C–C: the end carbons have single bonds only, so their lines are bonds)
+    const cycle = draw([[0, 0, 26], [14, 10], [8, 26], [-8, 26], [-14, 10]], [[1, 2], [2, 3, 2], [3, 4], [0, 1], [0, 4], [0, 2], [0, 3]]).doc;
+    expect(orders(cycle).filter((o) => o === 'partial01')).toHaveLength(2);
+  });
 });
 
 describe('brackets of unevenly spaced repeat groups in a molfile', () => {
@@ -78,6 +86,12 @@ describe('a drawn hydrogen with a dashed line to another atom in a CML file', ()
     const text = writeCmlFile(doc).text, earlier = text.replace(/(elementType="O"[^>]*hydrogenCount=")0"/, '$11"');
     expect(earlier).not.toBe(text);
     for (const t of [text, earlier]) expect([...opened('cml', t).atoms.values()].filter((a) => a.z === 8).map((a) => a.label)).toEqual([null, null]);
+  });
+  it('and a hydrogen on a hydrogen bond, written as a single bond, is in the count of both', () => {
+    // two methanols: each oxygen has a hydrogen, the first a drawn one
+    const { doc } = draw([[0, 0], [14, 0, 8], [28, 0, 1], [48, 0, 8], [62, 0]], [[0, 1], [1, 2], [2, 3, 1, 'hydrogen'], [3, 4]]);
+    const text = writeCmlFile(doc).text;
+    expect([...text.matchAll(/<atom [^>]*elementType="O"[^>]*>/g)].map(([tag]) => attr(tag, 'hydrogenCount'))).toEqual(['1', '2']);
   });
 });
 
@@ -210,6 +224,28 @@ describe('a hydrogen bond to a solvent or reagent written as a label', () => {
     expect(smiles('IMes')?.slice(0, 3)).toBe('[C]');
     const { doc, ids } = draw([[0, 0], [17, 10, 8], [50, 10, 6, { label: 'CH3CONH2' }]], [[0, 1], [1, 2, 1, 'hydrogen', { endAttach: 6 }]]);
     expect(oneBondSmiles(doc, doc.atoms.get(ids[2])!)?.slice(0, 5)).toBe('[NH2]');
+  });
+  it('meets the letter it is drawn to, and an atom map or a group that is no listed compound stays at its atom', () => {
+    // (the methyl of CH3CN)
+    const { doc, ids } = draw([[0, 0], [17, 10, 8], [50, 10, 6, { label: 'CH3CN' }]], [[0, 1], [1, 2, 1, 'hydrogen', { endAttach: 1 }]]);
+    expect(oneBondSmiles(doc, doc.atoms.get(ids[2])!)?.[0]).toBe('C');
+    const met = (d: Doc) => {
+      const lines = writeMolFile(d, '', { v3000: true }).text.split('\n').map((l) => l.split(/\s+/));
+      const bond = lines.find((l) => l[1] === 'V30' && l[3] === '10' && l.length === 6)!;
+      return lines.find((l) => l.length > 7 && l[2] === bond[5])![3];
+    };
+    expect(met(doc)).toBe('C');
+    // (and again after opening)
+    expect(met(opened('mol', writeMolFile(doc, '', { v3000: true }).text))).toBe('C');
+    // (EDC by its dimethylamino N: the carbodiimide's are beside two double bonds)
+    const edc = to('EDC');
+    expect(oneBondSmiles(edc.doc, edc.doc.atoms.get(edc.ids[2])!)?.slice(0, 2)).toBe('N(');
+    // ethanol as a group CH3CH2OH with the contact on its oxygen, from another program
+    const other = writeMolFile(to('CH3OH').doc, '', { v3000: true }).text;
+    expect(met(opened('mol', other))).toBe('O');
+    const mapped = other.split('\n').map((l) => l.replace(/^(M {2}V30 \d+ O \S+ \S+ \S+) 0/, '$1 7')).join('\n');
+    const text = writeMolFile(opened('mol', mapped), '', { v3000: true }).text;
+    expect([...text.matchAll(/V30 \d+ ([A-Z][a-z]?) \S+ \S+ \S+ 7/g)].map((m) => m[1])).not.toContain('C');
   });
 });
 

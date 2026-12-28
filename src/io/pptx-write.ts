@@ -1786,7 +1786,8 @@ class Writer {
     // (a preview that is the gray box of an earlier save is never kept: the object is drawn again)
     if (obj && keptOle && !isPlaceholderPng(keptOle.picture) && !highlightParts(d, sel).some((h) => (anims ?? []).some((a) => partHolds(h, a.target)))) {
       const now = olePrint(d, sel);
-      if (now.print === keptOle.print) {
+      // (nor one drawn before its double bonds were set to single ones under an orbital)
+      if (now.print === keptOle.print && ![...part.bonds.values()].some((b) => b.sigma)) {
         const id = next();
         mark(sel, id);
         out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? ((part.atoms.size || part.shapes.size === 1) && !isMadeAlt(keptOle.descr) ? '' : undefined), oleIds(d, sel), obj.hidden, this.drawingGroupsTag(d, sel, id, true)));
