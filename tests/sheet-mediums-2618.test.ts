@@ -93,6 +93,12 @@ describe('spreadsheet faults (coordinators #2618)', () => {
     expect(listItems(wide, s, s.wb as never, 4, 0)).toEqual(['c']);
   });
 
+  it('does not turn a list of the last two columns into the whole sheet a column to the right', () => {
+    const { s } = book([['a']]);
+    const rule = newValidation([{ r1: 0, c1: 1, r2: 0, c2: 2 }], { kind: 'list', value1: '=XFC:XFD' } as never);
+    expect(listItems(rule, s, s.wb as never, 0, 2)).not.toContain('a');
+  });
+
   it('tells a sheet’s own LAMBDA from a chemistry name of the same spelling on another', () => {
     const { wb } = book();
     const data = wb.sheet, other = wb.addSheet('Other');

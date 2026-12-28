@@ -339,6 +339,9 @@ function splitRef(text: string, dr = 0, dc = 0): { sheet?: string; range: Range 
     if (a < 0 || b < 0) return null;
     const c1 = col[1] ? a : wrapped(a + dc, MAX_COLS), c2 = col[3] ? b : wrapped(b + dc, MAX_COLS);
     const fixed = !!col[1] && !!col[3];
+    // (one end over the edge and not the other, as below)
+    const over = (i: number, abs: string) => !abs && (i + dc < 0 || i + dc >= MAX_COLS);
+    if (over(a, col[1]) !== over(b, col[3])) return { sheet, range: null, fixed };
     if (c1 < 0 || c2 < 0 || c1 >= MAX_COLS || c2 >= MAX_COLS) return { sheet, range: null, fixed };
     return { sheet, range: normRange({ r1: 0, c1, r2: MAX_ROWS - 1, c2 }), fixed };
   }
