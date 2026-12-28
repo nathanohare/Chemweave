@@ -66,3 +66,12 @@ describe('a ChemDraw object hidden in the PowerPoint Selection Pane', () => {
     expect(descrs(xml)).toEqual([]);
   });
 });
+
+describe('a shape hidden in the Selection Pane, on a slide with nothing else', () => {
+  it('is saved with no alt text made from it', async () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => { doc.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 160, y2: 140, hidden: true, text: 'answer' } as never); });
+    const xml = strFromU8(unzipSync(await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] }, drawing))['ppt/slides/slide1.xml']);
+    expect(descrs(xml)).toEqual([]);
+  });
+});
