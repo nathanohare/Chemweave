@@ -760,8 +760,11 @@ describe('13b. Dashboard text tiles sanitize their color', () => {
     vi.stubGlobal('requestAnimationFrame', () => 0);
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     const set: string[] = [];
-    const desc = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'color')!;
-    Object.defineProperty(CSSStyleDeclaration.prototype, 'color', { ...desc, set(v: string) { set.push(v); desc.set!.call(this, v); } });
+    // (the object that has the color property: which of the style's prototypes it is differs between jsdom versions)
+    let styles = Object.getPrototypeOf(document.body.style) as object;
+    while (!Object.getOwnPropertyDescriptor(styles, 'color')) styles = Object.getPrototypeOf(styles) as object;
+    const desc = Object.getOwnPropertyDescriptor(styles, 'color')!;
+    Object.defineProperty(styles, 'color', { ...desc, set(v: string) { set.push(v); desc.set!.call(this, v); } });
     try {
       const wb = new Workbook(['Data', 'Dash']);
       const tile: TextTile = { id: 1, kind: 'text', x: 0, y: 0, w: 4, h: 2, text: 'Title', color: 'url(https://example.org/c.png)' };
@@ -773,7 +776,7 @@ describe('13b. Dashboard text tiles sanitize their color', () => {
       expect(view.el.querySelector('.dash-text')?.textContent).toBe('Title');
       expect(set.some((v) => v.includes('url('))).toBe(false);
     } finally {
-      Object.defineProperty(CSSStyleDeclaration.prototype, 'color', desc);
+      Object.defineProperty(styles, 'color', desc);
     }
   });
 });

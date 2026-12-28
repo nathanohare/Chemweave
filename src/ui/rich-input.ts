@@ -120,7 +120,7 @@ export class RichInput {
     this.remember();
   }
 
-  get hidden(): boolean { return this.el.hidden; }
+  get hidden(): boolean { return !!this.el.hidden; }
   set hidden(h: boolean) { this.el.hidden = h; }
   get style(): CSSStyleDeclaration { return this.el.style; }
   get scrollHeight(): number { return this.el.scrollHeight; }

@@ -37,7 +37,7 @@ export function runtimeVersions(lock) {
 }
 
 /** The Node versions the command line runs on: jsdom's own (the bundle itself is built for Node 20). */
-export const NODE_VERSION = '^20.19.0 || ^22.12.0 || >=24.0.0';
+export const NODE_VERSION = '^20.19.0 || ^22.13.0 || >=24.0.0';
 
 /**
  * An npm-shrinkwrap.json for a package that depends on `deps`: the entries of package-lock.json
