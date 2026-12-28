@@ -39,15 +39,15 @@ const took = async (f: () => unknown): Promise<number> => { const t = performanc
 
 describe('a chemistry formula that reads a whole column in Excel', () => {
   const opened = async (bytes: Uint8Array) => { const { book, warnings } = await readXlsx(bytes); return { input: book.sheet.cell(0, 2)?.input, said: warnings.some((w) => w.includes('changed in another program')) }; };
-  const cell = (at: string) => new RegExp(`<c r="${at}"[^>]*>.*?</c>`);
+  const without = (xml: string, at: string) => { const a = xml.indexOf(`<c r="${at}"`); return a < 0 ? xml : xml.slice(0, a) + xml.slice(xml.indexOf('</c>', a) + 4); };
   it('keeps the value Excel shows where one of two cells with the same value was cut out of it and the other cleared', async () => {
     const out = await writeXlsx(filled({ A1: '5', A2: '5', C1: '=SUM(A:A)+SIGMA("Cl","meta")*0' }), pictures);
     // (A1 cut to E9, and A2 cleared)
-    const got = await opened(changed(out, (xml, name) => (name === SHEET ? xml.replace(cell('A1'), '').replace(cell('A2'), '').replace('</sheetData>', '<row r="9"><c r="E9"><v>5</v></c></row></sheetData>') : xml)));
+    const got = await opened(changed(out, (xml, name) => (name === SHEET ? without(without(xml, 'A1'), 'A2').replace('</sheetData>', '<row r="9"><c r="E9"><v>5</v></c></row></sheetData>') : xml)));
     expect(got.input).not.toMatch(/^=/);
     expect(got.said).toBe(true);
     // (both cleared, and nothing cut: the formula, which reads the empty column)
-    expect((await opened(changed(out, (xml, name) => (name === SHEET ? xml.replace(cell('A1'), '').replace(cell('A2'), '') : xml)))).input).toBe('=SUM(A:A)+SIGMA("Cl","meta")*0');
+    expect((await opened(changed(out, (xml, name) => (name === SHEET ? without(without(xml, 'A1'), 'A2') : xml)))).input).toBe('=SUM(A:A)+SIGMA("Cl","meta")*0');
   });
 });
 

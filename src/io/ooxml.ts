@@ -548,6 +548,8 @@ export class PackageReader {
     if (name === undefined) return;
     delete this.files[name];
     this.byKey = null;
+    // (damaged relationships taken out read as none)
+    this.relFaults.clear();
   }
 
   /** Every part's path. */
