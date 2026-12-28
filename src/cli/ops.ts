@@ -203,7 +203,7 @@ export function showStereo(d: Drawing): void {
 
 /** A structure read from SMILES or a name, put in a drawing: its points of attachment (from a substituent's name) drawn as wavy lines. Use inside bulk. */
 function addRead(to: Doc, read: { molblock: string; attach: number[] }): number[] {
-  const ids = addMolfile(to, read.molblock, 0, 0);
+  const ids = addMolfile(to, read.molblock, 0, 0, { either: true });
   for (const i of read.attach) {
     if (ids[i] !== undefined) to.updateAtom(ids[i], { attach: 'Wavy', attachNum: undefined, z: 0, label: null, charge: 0 });
   }

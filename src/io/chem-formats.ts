@@ -3110,6 +3110,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
  */
 export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, opts: {
   fromFile?: boolean;
+  /** Draw an "either" double bond crossed, as a file's is: the engine's molfile for a SMILES that leaves E or Z open. */ either?: boolean;
   /** Keep AND and OR group numbers the drawing already has (the person chose to: askStereoGroups). */ keepGroups?: boolean;
   /** The drawing's AND and OR numbers, read once by a caller adding many molfiles (usedStereoGroups) and kept up to date here. */ usedGroups?: UsedStereoGroups;
   /** Counts the molfile's atom lists and query bonds into this, for the caller's note (queryNotes), from this one reading. */ query?: QueryCounts;
@@ -3160,7 +3161,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const byAtom = bondsByAtom(m.bonds);
   for (const b of m.bonds) {
     if (ids[b.a] === undefined || ids[b.b] === undefined || b.a === b.b) continue;
-    doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), { ...(circles.has(b) ? { circle: true } : {}), ...(b.faceGuessed ? { faceGuessed: true } : {}), ...(b.atA ? { beginAttach: b.atA } : {}), ...(b.atB ? { endAttach: b.atB } : {}) });
+    doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!(opts.fromFile || opts.either), byAtom), { ...(circles.has(b) ? { circle: true } : {}), ...(b.faceGuessed ? { faceGuessed: true } : {}), ...(b.atA ? { beginAttach: b.atA } : {}), ...(b.atB ? { endAttach: b.atB } : {}) });
   }
   drawMulticentres(doc, centres, ids);
   plainOnLines(doc, m, ids);
