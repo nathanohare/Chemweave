@@ -114,11 +114,13 @@ describe('Send Feedback', () => {
       expect(field('input[type=text]').value).toBe('Add a ring tool');
       closeIt();
     });
-    it('brings the draft back after the report is copied', () => {
+    it('brings the draft back after the report is copied', async () => {
       const { dlg, dialog, field, copied, closeIt } = make();
       dlg.open('problem', report);
       dialog().querySelector<HTMLButtonElement>('.feedback-other-ways button:last-child')!.click();
       expect(copied[0]).toContain('boom');
+      // (the window closes once the clipboard has the text)
+      await flush();
       expect(dialog()).toBeNull();
       dlg.open();
       expect(field('input[type=text]').value).toBe('Add a ring tool');

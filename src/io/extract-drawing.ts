@@ -53,11 +53,12 @@ export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
 
 /**
  * Structures of `doc` as withoutLeftOut's drawing `from` has them: one that a left-out bond cuts in two is two, and a part
- * nothing is selected of (the Cl of a C–Cl bond Shift+clicked out, which goes out of the selection with its bond) is none.
+ * nothing is selected of (the Cl of a C–Cl bond Shift+clicked out, which goes out of the selection with its bond) is none. What
+ * a selected frame brings counts as selected, as Copy takes it.
  */
 export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<number>>, selected: ReadonlySet<number>): Set<number>[] {
   if (from === doc) return [...structures];
-  const out: Set<number>[] = [];
+  const out: Set<number>[] = [], brought = taken.get(from);
   for (const whole of structures) {
     const parts: Set<number>[] = [], seen = new Set<number>();
     let cut = false;
@@ -68,7 +69,7 @@ export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<num
       // (cut: a bond of the drawing leaves the part, for another of the structure's atoms)
       const isCut = [...part].some((x) => doc.neighbors(x).some((n) => whole.has(n.id) && !part.has(n.id)));
       cut ||= isCut;
-      if (!isCut || [...part].some((x) => selected.has(x))) parts.push(part);
+      if (!isCut || [...part].some((x) => selected.has(x) || brought?.has(x))) parts.push(part);
     }
     pushAll(out, cut ? parts : [whole]);
   }
@@ -82,15 +83,13 @@ export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<num
  */
 export function speciesLeft(doc: Doc, from: Doc, atoms: readonly number[], selected: ReadonlySet<number>): { from: Doc; atoms: number[] }[] {
   if (from === doc) return [{ from: doc, atoms: [...atoms] }];
-  // (what a frame brings counts too, as Copy takes it)
-  const brought = taken.get(from), chosen = brought ? new Set([...selected, ...brought]) : selected;
   const mine = new Set(atoms), seen = new Set<number>(), rest: number[] = [], whole: number[] = [], cut: number[][] = [];
   let groups: RepeatGroup[] | undefined;
   for (const id of atoms) {
     if (seen.has(id)) continue;
     const one = new Set([...doc.fragmentOf(id)].filter((x) => mine.has(x)));
     for (const x of one) seen.add(x);
-    const [first, ...others] = structuresLeft(doc, from, [one], chosen);
+    const [first, ...others] = structuresLeft(doc, from, [one], selected);
     if (!others.length) { pushAll(first ? rest : whole, first ?? one); continue; }
     // (the two sides of a cut inside a repeat group's brackets stay one: a group is written with every atom it holds, or not at all)
     let parts = [first, ...others];

@@ -10,41 +10,46 @@ import { withSharedStereo } from './copy-smiles';
 import { drawnOutMolfile } from './molfile';
 import { polymerForm, polymerNote, polymerSmiles, type PolymerForm, type PolymerSmiles } from './polymer-smiles';
 import { plainMeasure } from './reaction';
-import { captionSpecies, ionCharge, placeSpecies } from './species';
+import { groupsRound, repeatGroups, withoutIons } from './polymer';
+import { captionSpecies, chargeWithRepeats, placeSpecies } from './species';
 
 /**
  * The ions typed as text sent with each of these structures: those grouped with it (Format > Group),
  * each ion once. One grouped with several of them goes to a charged one, as the other SMILES exports
  * give it (structures() in src/cli/ops.ts): the first whose charge it still balances, else the first
- * of opposite charge, else the first charged. A neutral structure takes none, nor is an ion hidden in
+ * of opposite charge, else the first charged (each unit of its repeat groups counted, chargeWithRepeats). A neutral structure takes none, nor is an ion hidden in
  * the Selection Pane sent: the person hid it.
  */
 export function assistantIonsEach(doc: Doc, frags: readonly Iterable<number>[], m: Measure = plainMeasure(doc)): Caption[][] {
   const out = frags.map((): Caption[] => []);
-  const charge: number[] = [];
+  const charge: number[] = [], repeats = withoutIons(repeatGroups(doc));
   // (the charged structures in each group)
   const inGroup = new Map<number, number[]>();
   frags.forEach((f, i) => {
-    let q = 0;
     const groups = new Set<number>();
     for (const id of f) {
       const a = doc.atoms.get(id);
       if (!a) continue;
-      q += ionCharge(a, doc);
       if (a.grp !== undefined) groups.add(a.grp);
     }
+    const q = groups.size ? chargeWithRepeats(doc, f, repeats) : 0;
     charge.push(q);
     if (q) for (const g of groups) { const l = inGroup.get(g); if (l) l.push(i); else inGroup.set(g, [i]); }
   });
   if (!inGroup.size) return out;
   const left = [...charge];
+  // (one typed inside a numbered repeat group of its structure is sent once for each unit)
+  const units = (c: Caption, frag: ReadonlySet<number>): number => {
+    const b = m.captionBox(c);
+    return groupsRound(repeats, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }).reduce((n, g) => (g.count !== null && frag.has(g.inner[0]) ? n * g.count : n), 1);
+  };
   for (const c of doc.captions.values()) {
     const at = c.grp === undefined || isHidden(c) ? undefined : inGroup.get(c.grp);
     const q = at && captionSpecies(doc, c, m)?.charge;
     if (!at || !q) continue;
     const to = at.find((i) => left[i] * q < 0) ?? at.find((i) => charge[i] * q < 0) ?? at[0];
     out[to].push(c);
-    left[to] += q;
+    left[to] += q * (repeats.length ? units(c, new Set(frags[to])) : 1);
   }
   return out;
 }

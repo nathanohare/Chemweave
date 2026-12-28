@@ -94,6 +94,18 @@ const countsTime = (word: string): boolean => {
   return STEP_WORDS.has(w) || (w.endsWith('s') && STEP_WORDS.has(w.slice(0, -1)));
 };
 
+/** The unit of time a counted step's word says (Week, wks), '' for any other word or none. */
+const TIME_UNITS: Record<string, string> = {
+  sec: 'second', second: 'second', min: 'minute', minute: 'minute', h: 'hour', hr: 'hour', hour: 'hour', d: 'day', day: 'day', wk: 'week', week: 'week', month: 'month', quarter: 'quarter', term: 'term', semester: 'semester', yr: 'year', year: 'year',
+};
+const timeUnit = (p: Point): string => {
+  // (the last of several words: Lab week 2)
+  const words = p.cal ? '' : p.word.toLowerCase(), w = words.slice(words.lastIndexOf(' ') + 1);
+  // (one letter is a unit by itself only: "Group D 1" is no day)
+  if (w.length === 1 && w !== words) return '';
+  return Object.hasOwn(TIME_UNITS, w) ? TIME_UNITS[w] : w.endsWith('s') && Object.hasOwn(TIME_UNITS, w.slice(0, -1)) ? TIME_UNITS[w.slice(0, -1)] : '';
+};
+
 /** A range from the words of its two ends; null when they don't read as one (`earlier`: as `earlierTaskLine` reads). */
 function readRange(first: string, last: string, earlier = false): When | null {
   let a = readPoint(first);
@@ -186,22 +198,32 @@ function calDays(p: Extract<Point, { cal: true }>, year: number): [number, numbe
  * Every line's when on one axis. A date with no year takes it from the other end of its range,
  * else from the last year written above it (else the first year written anywhere, else 2000).
  * A range that would run backwards ("Nov – Feb") runs into the next year. Lines with no when,
- * or of the other kind from the first, get null. The axis runs from the start of the first point's
+ * or of the other kind from the first (a date among counted steps, a day among weeks), get null. The axis runs from the start of the first point's
  * step, day, month or quarter to the end of the last one's, so each of them has its mark.
  */
 export function placeOnAxis(whens: (string | null)[]): { spans: (TimeSpan | null)[]; axis: TimeAxis | null } {
-  const read = whens.map((w) => (w ? readWhen(w) : null));
+  // (counted steps that run backwards or go from one unit to another, "Week 1 – Day 3", are no range: they don't say what the axis counts)
+  const counted = (w: When): boolean => {
+    if (w.a.cal || !w.b || w.b.cal) return true;
+    const from = timeUnit(w.a), to = timeUnit(w.b);
+    return w.b.n + 1 > w.a.n && (!from || !to || from === to);
+  };
+  const read = whens.map((w) => { const got = w ? readWhen(w) : null; return got && counted(got) ? got : null; });
   const first = read.find(Boolean);
   if (!first) return { spans: read.map(() => null), axis: null };
   const onCalendar = first.a.cal;
   const years = read.flatMap((r) => (r ? [r.a, r.b] : [])).flatMap((p) => (p?.cal && p.year !== undefined ? [p.year] : []));
   let lastYear = years[0] ?? 2000;
-  let stepWord = '';
+  let stepWord = '', unit = '';
   // what the points and ranges cover: a month's milestone sits at its middle, but covers all of it
   const covers: number[] = [];
   const spans = read.map((r): TimeSpan | null => {
     if (!r || r.a.cal !== onCalendar) return null;
     if (!r.a.cal) {
+      // (Day 2 has no place on an axis of weeks)
+      const units = [timeUnit(r.a), r.b ? timeUnit(r.b) : ''].filter(Boolean);
+      if (units.some((u) => u !== (unit || units[0]))) return null;
+      unit ||= units[0] ?? '';
       if (!stepWord && r.a.word) stepWord = r.a.word;
       if (!r.b || r.b.cal) covers.push(r.a.n, r.a.n + 1);
       if (!r.b || r.b.cal) return { from: r.a.n + 0.5, to: r.a.n + 0.5, point: true };

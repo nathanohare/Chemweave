@@ -1,5 +1,5 @@
 import { MAX_SIDE_PT } from './size-units';
-import { PAPER } from '../model';
+import { PAPER, type PageSetup } from '../model';
 import type { Field } from './ask';
 import { inchesRead, inchesShown, lengthUnit } from './length-unit';
 
@@ -62,6 +62,19 @@ function wayOf(v: Record<string, string>): 'portrait' | 'landscape' | undefined 
 
 /** Orientation shows which way up a custom size typed by hand is. */
 export const followTypedSize: NonNullable<Field['follow']> = (v, changed) => (v.paper === 'custom' && (changed === 'w' || changed === 'h') ? wayOf(v) : undefined);
+
+/**
+ * The page Page Setup's answers give, still ChemDraw's poster when it was one: one sheet of its own
+ * size. A poster of about a paper's size shows that paper in the window, so with it left as it is (or
+ * turned) the poster keeps its own size; another paper, or more pages, makes it an ordinary page.
+ */
+export function posterStill(was: PageSetup | null, next: PageSetup): PageSetup {
+  if (!was?.poster || next.grow || (next.across ?? 1) > 1 || (next.down ?? 1) > 1) return next;
+  if (!next.name) return { ...next, poster: true };
+  const near = (w: number, h: number) => Math.abs(next.w - w) < 1 && Math.abs(next.h - h) < 1;
+  if (near(was.w, was.h)) return { ...next, w: was.w, h: was.h, poster: true };
+  return near(was.h, was.w) ? { ...next, w: was.h, h: was.w, poster: true } : next;
+}
 
 /** The page's width and height in points (inside the half-inch margins) that Page Setup's answers give: a paper size turned to the Orientation picked, a custom size as typed. `was`: the page's size before; a side left as it was shown (or swapped with the other) stays exactly that, not the rounded number in its box. */
 export function pageSizeOf(got: Record<string, string>, was?: { w: number; h: number } | null): { w: number; h: number; name?: string } {

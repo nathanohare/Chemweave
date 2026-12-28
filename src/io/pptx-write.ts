@@ -816,8 +816,10 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
     if (ps.spaceBefore) inner += `<a:spcBef><a:spcPts val="${Math.round(ps.spaceBefore * 100)}"/></a:spcBef>`;
     if (ps.spaceAfter) inner += `<a:spcAft><a:spcPts val="${Math.round(ps.spaceAfter * 100)}"/></a:spcAft>`;
     const indent = ps.indent ?? 0;
+    // (words not painted at all, a paragraph that has left its text box, have no bullet or number either, as on screen: layout.ts)
+    const said = group.flatMap((k) => paras[k].filter((r) => r.text)), unseen = said.length > 0 && said.every((r) => r.noFill && !r.outline);
     // (the bullet's colour and size come before its font and character; tab stops after: 21.1.2.2.7)
-    if (ps.list && !ps.cont && kept?.bu && same) inner += kept.bu;
+    if (ps.list && !ps.cont && !unseen && kept?.bu && same) inner += kept.bu;
     if (ps.list) {
       // the same places as on screen: the marker one step in per level, the text after it
       const level = Math.max(0, Math.min(8, ps.level ?? 0));
@@ -827,7 +829,7 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
       const textLeft = Math.max(markLeft + (ps.list === 'number' ? 1.6 : 1.1) * em, markLeft + markW + 0.3 * em);
       attrs.push(`marL="${emu(textLeft)}"`, `indent="${ps.cont ? 0 : emu(markLeft - textLeft)}"`);
       if (level) attrs.push(`lvl="${level}"`);
-      if (ps.cont) inner += '<a:buNone/>';
+      if (ps.cont || unseen) inner += '<a:buNone/>';
       else if (ps.list === 'bullet') inner += bulletXml(m ?? '•');
       else if (ps.numType && autoNumLabel(ps.numType, 1)) {
         // PowerPoint's own numbering, kept
@@ -1872,9 +1874,11 @@ class Writer {
     mark(sel, id);
     // (the alternative text's SMILES: none when the converter fails, thrown at once or rejected)
     let smiles: string | null = null;
-    try { smiles = await this.opts.smiles?.(part) ?? null; } catch { smiles = null; }
+    // (nothing of a structure hidden in the Selection Pane: `part` is drawn whole, so it is asked of `d`)
+    const secret = [...sel.atoms].some((a) => !!d.atoms.get(a)?.ole?.hidden);
+    try { if (!secret) smiles = await this.opts.smiles?.(part) ?? null; } catch { smiles = null; }
     // (a bracket, symbol or orbital by itself has its own)
-    const alt = contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? structureAltText(smiles);
+    const alt = secret ? undefined : contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? structureAltText(smiles);
     if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf, was?.name, was?.hidden));
     else out.push(picXml(id, was?.name || `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt, undefined, { hidden: was?.hidden }));
   }
