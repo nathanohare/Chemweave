@@ -32,6 +32,7 @@ import { toMolfile } from '../chem/molfile';
 import { drawnDepthWedges, drawnHand, keepShapeWedges } from '../chem/ring-views';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, maxValence, metalBondRoom, saturatedOnium, spinOneIsSinglet, statedH, SYMBOLS } from '../chem/elements';
 import { hLabel, labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
+import { isMetalIonBeside } from '../chem/labels';
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
 import { ionCharge, ionOfOneMass } from '../chem/species';
@@ -502,8 +503,8 @@ const SPIN_IN: Record<string, Atom['radical']> = { '2': 'doublet', '3': 'triplet
  */
 const SYMBOL_GROUPS: ReadonlyMap<string, string> = new Map([['Ac', 'COCH3'], ['Pr', 'CH2CH2CH3'], ['Ts', 'SO2C6H4CH3'], ['Np', 'C10H7'], ['Ar', 'R']]);
 const groupType = (label: string): string => SYMBOL_GROUPS.get(label) ?? label;
-/** A group's type in a kept-name signature: Ar and R are both written as R. */
-const sigType = (type: string, label: string | undefined): string => (type === 'R' && label === 'Ar' ? 'Ar' : type);
+/** A group's type in a kept-name signature: Ar and R are both written as R, and argon is Ar. */
+const sigType = (type: string, label: string | undefined): string => (type === 'R' && label === 'Ar' ? 'R:Ar' : type);
 /** The label an atom element says it has beside its elementType (c4w:label), where the two are the same group (groupType); or undefined. */
 export function saidLabel(a: Element, type: string): string | undefined {
   const own = (a.getAttributeNS(C4W_NS, 'label') ?? a.getAttribute('c4w:label'))?.trim();
@@ -516,11 +517,13 @@ export function saidLabel(a: Element, type: string): string | undefined {
  * element). An atom of no element (an attachment point, a generic atom) is its label, or R, the
  * CML schema's type for a group the structure is joined to: never a carbon.
  */
-function cmlElementType(a: Atom): string {
+function cmlElementType(a: Atom, stats?: ReadonlyMap<number, unknown>): string {
   const label = a.label?.trim();
   const own = SYMBOLS[a.z];
   if (!own) return label ? groupType(label) : 'R';
   if (!label) return own;
+  // (Ac, Pr or Np with no bond and a charge of 2 or more is the metal's ion: `stats` has the atoms with bonds, bondStats)
+  if (stats && !stats.has(a.id) && isMetalIonBeside(a)) return label;
   return labelHydrogens(labelWithoutCharge(label, a.z), a.z) !== null ? own : groupType(label);
 }
 
@@ -851,7 +854,8 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     // changed structure; a file that leaves some out is matched without them, the counts it gave checked)
     // (only where the writer gives a count too: not on hydrogens, metals or aromatic atoms, hCounted)
     const arom = new Set(bonds.filter((b) => b.order === 'A').flatMap((b) => [b.a, b.b]));
-    const hs = new Set(atoms.filter((a) => a.type === 'H').map((a) => a.key)), onH = new Set(bonds.flatMap((b) => [...(hs.has(b.a) ? [b.b] : []), ...(hs.has(b.b) ? [b.a] : [])]));
+    // (a hydrogen, ionic, dative or partial bond to an H is none of the atom's own, as bondStats counts)
+    const hs = new Set(atoms.filter((a) => a.type === 'H').map((a) => a.key)), onH = new Set(bonds.filter((b) => !['hydrogen', 'ionic', 'dative'].includes(b.kind ?? '') && b.order !== 'partial01').flatMap((b) => [...(hs.has(b.a) ? [b.b] : []), ...(hs.has(b.b) ? [b.a] : [])]));
     const rings = new Set(atoms.filter((a) => arom.has(a.key) && ringNH(a.type, a.charge, onH.has(a.key))).map((a) => a.key));
     for (const a of atoms) a.h = hCounted(a.type, arom.has(a.key)) || hStated(a.type) ? sigH(a.h) : rings.has(a.key) ? ringH(a.h) : '';
     // (a count left out is the valence rule's, as CML and Chem4Word read it: worked out where the
@@ -892,7 +896,9 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     if (!everyH) {
       const types = refinedTypes(atoms.map((a) => ({ ...a, h: '' })), bonds);
       stated = atoms.filter((a) => a.h).map((a): [string, string] => [types.get(a.key)!, a.h]);
-      for (const a of atoms) if (a.marked) stated.push([types.get(a.key)!, 'spin']);
+      // (spinMultiplicity 1 is every ordinary atom's too: only an atom read with a radical, readRoot)
+      const radical = new Map(read?.atoms.map((a) => [a.id, a.radical]));
+      for (const a of atoms) if (radical.get(notes.ids.get(a.el) ?? -1)) stated.push([types.get(a.key)!, 'spin']);
     }
     const n = atoms.length || 1;
     const entry: KeptMolecule = { names, x: atoms.reduce((t, a) => t + a.x, 0) / n, y: atoms.reduce((t, a) => t + a.y, 0) / n, ...(stated ? { stated } : {}) };
@@ -953,7 +959,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     const atomXml = atoms.map((a) => {
       const id = `a${atomId.size + 1}`;
       atomId.set(a.id, id);
-      const sym = cmlElementType(a);
+      const sym = cmlElementType(a, stats);
       const charge = a.charge ? ` formalCharge="${a.charge}"` : '';
       const iso = a.isotope ? ` isotopeNumber="${a.isotope}"` : '';
       // (a singlet's spinMultiplicity 1 is every ordinary atom's too: Marvin's radical="divalent1"
@@ -989,7 +995,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     // (worked out only when the earlier CML kept names to give back: with the hydrogens as written,
     // and, for a file that left some out, without them)
     const sigAtoms = (withH: boolean) => atoms.map((a) => ({
-      key: atomId.get(a.id)!, type: sigType(cmlElementType(a), a.label?.trim()), charge: a.charge || 0, iso: a.isotope || 0,
+      key: atomId.get(a.id)!, type: sigType(cmlElementType(a, stats), a.label?.trim()), charge: a.charge || 0, iso: a.isotope || 0,
       spin: a.radical === 'doublet' ? 'd' : a.radical === 'triplet' ? 't' : '', enh: enhOut(a.enhStereo), rad: !!a.radical,
       h: !withH ? '' : hCounted(cmlElementType(a), !!stats.get(a.id)?.aromatic) || hStated(cmlElementType(a)) ? sigH(String(hydrogenCount(a, stats) ?? ''))
         : stats.get(a.id)?.aromatic && ringNH(cmlElementType(a), a.charge || 0, !!stats.get(a.id)?.drawn) ? ringH(String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y,

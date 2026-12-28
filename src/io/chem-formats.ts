@@ -44,7 +44,7 @@ import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
-import { is3D, type Flattened } from './molfile-3d';
+import { FLAT_Z, is3D, type Flattened } from './molfile-3d';
 import { parseNoDoctype, xmlChars } from './xml';
 import { labelJoinAt, atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, countedInBrackets, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, linkRead, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { labelCharge } from '../label-charge';
@@ -177,6 +177,8 @@ export interface FMol {
   asMolfile?: string;
   /** The atoms' depths, for a molecule a CML or Marvin file gives in 3-D alone (x3, y3 and z3, no x2 and y2): flattenScene. */
   depths?: number[];
+  /** With `depths`: some are not known (a contracted group with places on the page alone), so it is no 3-D structure to lay out flat. */
+  depthsPart?: boolean;
 }
 export type FArrowKind = 'synthesis' | 'retro' | 'equilibrium' | 'resonance';
 export interface FScene {
@@ -291,7 +293,8 @@ const bondsByAtom = (bonds: readonly FBond[]): Map<number, number[]> => bondsByA
  */
 function inSmallRing(m: FMol, i: number, byAtom: Map<number, number[]>): boolean {
   const { a, b } = m.bonds[i];
-  return inCisRing(a, b, (x) => (byAtom.get(x) ?? []).flatMap((j) => {
+  // (an atom with more bonds than any real one has is no ring atom: a damaged file's, gone round again for each bond at it, takes minutes)
+  return inCisRing(a, b, (x) => ((byAtom.get(x)?.length ?? 0) > 60 ? [] : byAtom.get(x) ?? []).flatMap((j) => {
     const e = m.bonds[j];
     if (j === i || e.hbond || e.dative || e.order < 1) return [];
     const o = e.a === x ? e.b : e.a;
@@ -1015,7 +1018,7 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
       const inside = near.filter((x) => inG.has(x.a) && inG.has(x.b));
       const plain = (x: FAtom | undefined) => !!x && x.sym === g.label[0] && !x.label && !x.charge && !x.iso && !x.rad && !x.enh && !x.map && !x.hCount && !x.list && !x.query;
       const metals = crossing.filter((x) => isMetal(elementNumber(mol.atoms[inG.has(x.a) ? x.b : x.a].sym) ?? 0)).length;
-      if (g.atoms.length === 2 && plain(a) && plain(b) && crossing.length === 2 && inside.length === 1 && !inside[0].query && !inside[0].topo && metals < 2
+      if (g.atoms.length === 2 && plain(a) && plain(b) && crossing.length === 2 && inside.length === 1 && !inside[0].query && !inside[0].topo && !inside[0].dative && !inside[0].hbond && metals < 2
         // (not an azo group drawn cis or trans, which the label couldn't say)
         && !(inside[0].order === 2 && crossing[0].order === 1 && inside[0].stereo !== 'wavy')
         && crossing.every((x) => !x.dative && !x.hbond && x.order === crossing[0].order) && bridgeOrder(g.label, crossing[0].order) === inside[0].order) {
@@ -1109,7 +1112,8 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
   const bonds = mol.bonds.filter((b) => renum.has(b.a) && renum.has(b.b) && renum.get(b.a) !== renum.get(b.b)).map((b) => ({ ...b, a: renum.get(b.a)!, b: renum.get(b.b)!,
     ...(b.endpts ? { endpts: [...new Set(b.endpts.map((k) => renum.get(k) ?? renum.get(headOf.get(k) ?? -1)).filter((k): k is number => k !== undefined))] } : {}) }));
   const units = mol.units?.map((u) => ({ ...u, atoms: [...new Set(u.atoms.map((k) => renum.get(k) ?? renum.get(headOf.get(k) ?? -1) ?? -1))] }));
-  return { ...mol, atoms, bonds, ...(units ? { units } : {}), ...(topoLeft ? { topoLeft } : {}) };
+  const depths = mol.depths?.filter((_, i) => !drop.has(i));
+  return { ...mol, atoms, bonds, ...(units ? { units } : {}), ...(depths ? { depths } : {}), ...(topoLeft ? { topoLeft } : {}) };
 }
 
 /** Is a molecule's double bond one that has E and Z, and laid out as one of them or marked as either? Two like atoms with nothing more on them at one end (CMe2, CF2) make it neither. */
@@ -1147,7 +1151,7 @@ function linkedAsWritten(label: string, mol: FMol, atoms: number[], inside: read
     const key = (a: number, b: number, order: number) => { const k = between(a, b); return round.has(k) ? k : `${k}:${order}`; };
     const want = link.graph.bonds.map((b) => key(atoms[b.a], atoms[b.b], b.order)).sort().join(), have = inside.map((b) => key(b.a, b.b, b.order)).sort().join();
     // (not one drawn with stereo of its own, a cis or trans CH=CH, or with a query bond, which the label couldn't say)
-    if (!plain || inside.some((b) => b.query || b.topo) || want !== have || inside.some((b) => b.stereo && b.stereo !== 'wavy') || inside.some((b) => b.order === 2 && b.stereo !== 'wavy' && !round.has(between(b.a, b.b)) && bent(mol, b, inside, crossing))) continue;
+    if (!plain || inside.some((b) => b.query || b.topo || b.dative || b.hbond || b.endpts) || want !== have || inside.some((b) => b.stereo && b.stereo !== 'wavy') || inside.some((b) => b.order === 2 && b.stereo !== 'wavy' && !round.has(between(b.a, b.b)) && bent(mol, b, inside, crossing))) continue;
     const from = (k: number) => graphSmilesOf(startingAt(link.graph, k));
     return { left: atoms[link.left], right: atoms[link.right], last: r, differ: from(link.left) !== from(link.right) };
   }
@@ -1813,7 +1817,8 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         const f: FBond = { a, b: c, order: o === '2' || o === 'D' ? 2 : o === '3' || o === 'T' ? 3 : o === 'A' || o === '1.5' ? 1.5 : 1 };
         // (a partial and a quadruple bond, as this program writes them, read as when a structure in a Word file is)
         const cml = b && !mrv ? cmlBondOrder(b) : 1;
-        if (cml === PARTIAL || cml === 4) f.order = cml;
+        // (and the schema's partial12, aromatic, and partial23)
+        if (cml === PARTIAL || cml === 4 || /^partial(?:12|23)$/.test(o)) f.order = cml;
         if (mrv && queryType) { f.order = 1; f.query = true; }
         if (convention === 'cxn:coord') f.dative = true;
         const st = b ? kids(b, 'bondStereo')[0] : undefined;
@@ -1858,7 +1863,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   };
   // (the repeat groups, with those of the groups drawn out; and the atoms put in each placeholder's place)
   const units: RepeatUnit[] = [];
-  let unitsLeft = 0, othersIn = 0, linkersLeft = 0;
+  let unitsLeft = 0, othersIn = 0, linkersLeft = 0, depthsPart = false;
   const addedAt = new Map<number, number[]>();
   for (const [i, ref] of groupOf) {
     const el = groupTitle.get(ref)!.el;
@@ -1877,7 +1882,8 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     if (points > 1 || ctx.depth >= MAX_GROUP_DEPTH) {
       keepLabel(i, parts);
       // (what its atoms hold that the label can't say is told: queryNotes)
-      if (parts.more ??= rows.some((r) => [r.isotope, r.isotopeNumber, r.mrvMap].some((v) => (parseInt(v ?? '', 10) || 0) > 0) || !!(r.radical && r.radical !== '0'))) linkersLeft++;
+      if (parts.more ??= [...rows, ...kids(el, 'molecule').flatMap((s) => Array.from(s.getElementsByTagNameNS('*', 'atomArray')).flatMap((arr) => atomRows(arr)))].some((r) => [r.isotope, r.isotopeNumber, r.mrvMap].some((v) => (parseInt(v ?? '', 10) || 0) > 0)
+        || !!(r.radical && r.radical !== '0') || /^[23]$/.test(r.spinMultiplicity ?? '') || /^[DT]$/.test(r.elementType ?? '') || /^[DT]$/.test(r.mrvAlias ?? ''))) linkersLeft++;
       continue;
     }
     let read = ctx.memo.get(el);
@@ -1970,6 +1976,10 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     // Put the group's attachment atom at the placeholder so its outer bonds still lead there.
     const base = atoms.length;
     const indexOf = (k: number) => k === head ? i : base + k - (k > head ? 1 : 0);
+    // (in a 3-D molecule the group's atoms keep their depths from its attachment atom's)
+    const deep = depths.get(i);
+    if (deep !== undefined) child.atoms.forEach((_, k) => { if (k !== head) depths.set(indexOf(k), deep + (child.depths ? child.depths[k] - child.depths[head] : 0)); });
+    if (deep !== undefined && child.atoms.length > 1 && (!child.depths || child.depthsPart)) depthsPart = true;
     atoms[i] = { ...first, x: placeholder.x, y: placeholder.y, ...(placeholder.map ? { map: placeholder.map } : {}) };
     if (placeholder.charge) atoms[i].charge = (first.charge ?? 0) + placeholder.charge;
     // (the atom put in the placeholder's place is the one its id names now: a group around this one finds it)
@@ -2061,7 +2071,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
       || (a.sym === 'C' && (stated ? a.hCount === 0 : some && heteroBetween) && (final.get(i) ?? []).some((k) => bonds[k].order === 1.5) && Math.abs(sum - 3) < 1e-6)) a.rad = 1;
   }
   hFromValence(atoms, bonds, new Map([...vals].filter(([i]) => !hTotal.has(i))));
-  const mol: FMol = { atoms, bonds, ...(m.getAttribute('title') ? { name: m.getAttribute('title')! } : {}), ...(placeless ? { leftOut: placeless } : {}), ...(units.length ? { units } : {}), ...(unitsLeft ? { unitsLeft } : {}), ...(otherGroups ? { otherGroups } : {}), ...(linkersLeft ? { linkersLeft } : {}), ...(solid && depths.size && depths.size === atoms.length ? { depths: atoms.map((_, i) => depths.get(i)!) } : {}) };
+  const mol: FMol = { atoms, bonds, ...(m.getAttribute('title') ? { name: m.getAttribute('title')! } : {}), ...(placeless ? { leftOut: placeless } : {}), ...(units.length ? { units } : {}), ...(unitsLeft ? { unitsLeft } : {}), ...(otherGroups ? { otherGroups } : {}), ...(linkersLeft ? { linkersLeft } : {}), ...(solid && depths.size && depths.size === atoms.length ? { depths: atoms.map((_, i) => depths.get(i)!), ...(depthsPart ? { depthsPart } : {}) } : {}) };
   return expanded.length ? contract(mol, clearOfUnits(expanded, units)) : mol;
 }
 
@@ -2355,9 +2365,10 @@ const solidText = (lines: string[]): Pick<FMol, 'asMolfile'> => { const t = line
 
 /** What a 3-D molecule of a CML or Marvin file is as a molfile for the engine; null for one holding what the engine would not keep (flatten3D refuses the same in a molfile). */
 function solidMolfile(m: FMol, depths: number[]): string | null {
-  if (m.atoms.some((a) => a.label || a.list || a.query || elementNumber(a.sym) === undefined) || m.bonds.some((b) => b.query || b.endpts || b.hbond || b.look || ![1, 1.5, 2, 3].includes(b.order)) || m.units?.length || m.otherGroups || m.linkersLeft) return null;
+  // (a repeat group too, whose brackets the engine would not keep: placeRepeatUnits has made it `repeats` by now)
+  if (m.depthsPart || m.repeats?.length || m.unitsLeft || m.atoms.some((a) => a.label || a.list || a.query || elementNumber(a.sym) === undefined) || m.bonds.some((b) => b.query || b.endpts || b.hbond || b.look || ![1, 1.5, 2, 3].includes(b.order)) || m.units?.length || m.otherGroups || m.linkersLeft) return null;
   const [atoms, bonds, extra] = ctabOf([m]);
-  return v3000Molfile(['', '', ''], atoms.map((a, i) => ({ ...a, z: depths[i] })), bonds, extra);
+  return v3000Molfile(['', molProgramLine('3D'), ''], atoms.map((a, i) => ({ ...a, z: depths[i] })), bonds, extra);
 }
 
 /**
@@ -2369,15 +2380,23 @@ function solidMolfile(m: FMol, depths: number[]): string | null {
 export async function flattenScene(scene: FScene, flatten: (molblock: string) => Promise<Flattened>): Promise<{ scene: FScene; failed: number }> {
   let failed = 0;
   const mols: FMol[] = [], laid = new Set<number>();
-  const usual = median(scene.mols.filter((m) => !m.asMolfile && !m.depths).flatMap(bondLengths));
-  for (const m of scene.mols) {
-    const { asMolfile, depths, ...plain } = m;
-    if (!asMolfile && !depths) { mols.push(m); continue; }
+  // (a molecule with all its atoms at one depth is flat; so is a drawing with wedges and a little noise in z: as is3D has it)
+  const flatAlready = (m: FMol): boolean => {
+    if (m.asMolfile) return false;
+    if (!m.depths) return true;
+    const range = maxOf(m.depths) - minOf(m.depths);
+    return !(range > FLAT_Z) || (range < 1 && m.bonds.some((b) => b.stereo === 'wedge' || b.stereo === 'hash' || (b.stereo === 'wavy' && b.order === 1)));
+  };
+  const flats = scene.mols.map(flatAlready);
+  const usual = median(scene.mols.filter((_, i) => flats[i]).flatMap(bondLengths));
+  for (const [i, m] of scene.mols.entries()) {
+    const { asMolfile, depths, depthsPart: _part, ...plain } = m;
+    if (flats[i]) { mols.push(depths ? plain : m); continue; }
     // (a page's y downwards turned upwards for the engine, whose layout is turned back below)
     const up = scene.yDown ? -1 : 1;
     const block = asMolfile ?? solidMolfile(up < 0 ? { ...m, atoms: m.atoms.map((a) => ({ ...a, y: -a.y })) } : m, depths!);
     if (block === null) {
-      if (maxOf(depths!) - minOf(depths!) >= 0.3) failed++;
+      failed++;
       mols.push(plain);
       continue;
     }
@@ -2408,7 +2427,11 @@ const bondLengths = (m: FMol): number[] => m.bonds.map((b) => Math.hypot(m.atoms
 function spreadOut(scene: FScene, laid: ReadonlySet<number>, bond: number): FScene {
   type Item = { box: ReturnType<typeof molBox>; flat: boolean; solid: boolean; move: (dx: number) => void };
   const items: Item[] = [
-    ...scene.mols.map((m, i) => ({ box: molBox(m), flat: laid.has(i), solid: true, move: (dx: number) => { scene.mols[i] = { ...m, atoms: m.atoms.map((a) => ({ ...a, x: a.x + dx })) }; } })),
+    // (with its repeat groups' brackets, which move with it; one with no atoms takes no room)
+    ...scene.mols.map((m, i) => ({ box: boxWithBrackets(m), flat: laid.has(i), solid: m.atoms.length > 0, move: (dx: number) => {
+      const moved = m.repeats?.map((r) => ({ ...r, brackets: r.brackets.map(([x1, y1, x2, y2]): [number, number, number, number] => [x1 + dx, y1, x2 + dx, y2]) }));
+      scene.mols[i] = { ...m, atoms: m.atoms.map((a) => ({ ...a, x: a.x + dx })), ...(moved ? { repeats: moved } : {}) };
+    } })),
     ...scene.arrows.map((a, i) => ({ box: { x1: Math.min(a.x1, a.x2), y1: Math.min(a.y1, a.y2), x2: Math.max(a.x1, a.x2), y2: Math.max(a.y1, a.y2) }, flat: false, solid: true, move: (dx: number) => { scene.arrows[i] = { ...a, x1: a.x1 + dx, x2: a.x2 + dx }; } })),
     ...scene.pluses.map((p, i) => ({ box: { x1: p.x, y1: p.y, x2: p.x, y2: p.y }, flat: false, solid: true, move: (dx: number) => { scene.pluses[i] = { ...p, x: p.x + dx }; } })),
     ...scene.texts.map((t, i) => ({ box: { x1: t.x, y1: t.y, x2: t.x, y2: t.y }, flat: false, solid: false, move: (dx: number) => { scene.texts[i] = { ...t, x: t.x + dx }; } })),
@@ -2526,7 +2549,7 @@ export function queryNotes(s: QueryCounts): string[] {
     ...(og ? [`${og} copolymer, modification or other bracketed group${og === 1 ? ' was' : 's were'} read as ${og === 1 ? 'its' : 'their'} atoms alone, without ${og === 1 ? 'its' : 'their'} brackets and type (a drawing has no such group)`] : []),
     ...(way ? [`${way} repeat unit${way === 1 ? '' : 's'} joined head-to-head, or either way around, ${way === 1 ? 'was' : 'were'} read as head-to-tail (a drawing's brackets don't say which)`] : []),
     ...(al ? [`${al} atom${al === 1 ? '' : 's'} with an alias that can't be read as chemistry ${al === 1 ? 'is' : 'are'} shown as that text, so ${al === 1 ? 'it is' : 'they are'} not in the formula`] : []),
-    ...(lk ? [`${lk} contracted group${lk === 1 ? '' : 's'} with a bond at each end ${lk === 1 ? 'was' : 'were'} read as ${lk === 1 ? 'its label' : 'their labels'}, without the isotopes, radicals or atom map numbers inside (expand ${lk === 1 ? 'it' : 'them'} in the program that wrote the file to keep them)`] : []),
+    ...(lk ? [`${lk} contracted group${lk === 1 ? '' : 's'} ${lk === 1 ? 'was' : 'were'} read as ${lk === 1 ? 'its label' : 'their labels'}, without the isotopes, radicals or atom map numbers inside (expand ${lk === 1 ? 'it' : 'them'} in the program that wrote the file to keep them)`] : []),
     ...(s.farPlaces ? [`something in the file was ${FAR_NOTE}`] : []),
   ];
 }

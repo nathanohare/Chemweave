@@ -74,7 +74,9 @@ describe('3-D structures of RXN, CML and Marvin files', () => {
     expect(step.arrows.size).toBe(1);
     expect(said.filter((t) => /laid out flat/.test(t))).toEqual([]);
     await open('l.mrv', MRV, async () => null);
+    // (in the one message, which also says what was read)
     expect(said.filter((t) => /laid out flat/.test(t))).toHaveLength(1);
+    expect(said[said.length - 1]).toMatch(/Opened l\.mrv.*laid out flat/);
   });
   const flat = async (text: string) => {
     const f = await flattenScene(readScene('cml', text)!, (m) => flatten3D(m, { flatten3D: flatten }));
@@ -99,6 +101,41 @@ describe('3-D structures of RXN, CML and Marvin files', () => {
   it('with a partial bond stay as they are and are said, not given a full bond', async () => {
     const { failed, doc } = await flat(CML.replace('atomRefs2="a1 a7" order="1"', 'atomRefs2="a1 a7" order="partial01"'));
     expect([failed, [...doc.bonds.values()].filter((b) => b.order === 0.5).length]).toEqual([1, 1]);
+  });
+  // (2 units a bond, so a flattened one is told by its size: the engine's bonds are 1.5)
+  const scene = (body: string, solid = async (m: string) => flatten3D(m, { flatten3D: flatten })) => flattenScene(readScene('mrv', `<cml><MDocument><MChemicalStruct>${body}</MChemicalStruct></MDocument></cml>`)!, solid);
+  const zigzag = (ids: string, z: (k: number) => number, x0 = 0) => `<atomArray>${[...ids].map((id, k) => `<atom id="${id}" elementType="C" x3="${x0 + k * 1.3}" y3="${k % 2 ? 0.75 : 0}" z3="${z(k)}"/>`).join('')}</atomArray><bondArray>${[...ids].slice(1).map((id, k) => `<bond atomRefs2="${ids[k]} ${id}" order="1"/>`).join('')}</bondArray>`;
+  it('keep a repeat group with its brackets, and say so', async () => {
+    const f = await scene(`<molecule molID="m1">${zigzag('abcd', (k) => k * 0.4)}<molecule id="sg1" role="SruSgroup" title="n" connect="ht" atomRefs="b c"/></molecule>`);
+    expect([f.failed, f.scene.mols[0].repeats?.map((r) => r.label)]).toEqual([1, ['n']]);
+  });
+  it('move a repeat group beside them with its brackets', async () => {
+    const flatPart = `<molecule molID="m2"><atomArray>${[0, 1, 2, 3].map((k) => `<atom id="p${k}" elementType="C" x2="${3 + k * 1.3}" y2="${k % 2 ? 0.75 : 0}"/>`).join('')}</atomArray><bondArray>${[1, 2, 3].map((k) => `<bond atomRefs2="p${k - 1} p${k}" order="1"/>`).join('')}</bondArray><molecule id="sg1" role="SruSgroup" title="n" connect="ht" atomRefs="p1 p2"/></molecule>`;
+    // (hexane along the line of sight is as wide as a flat one only when it is laid out)
+    const deep = `<molecule molID="m1"><atomArray>${[...'abcdef'].map((id, k) => `<atom id="${id}" elementType="C" x3="${k % 2 ? 1.8 : 1}" y3="0" z3="${k * 1.25}"/>`).join('')}</atomArray><bondArray>${[...'bcdef'].map((id, k) => `<bond atomRefs2="${'abcdef'[k]} ${id}" order="1"/>`).join('')}</bondArray></molecule>`;
+    const was = readScene('mrv', `<cml><MDocument><MChemicalStruct>${deep}${flatPart}</MChemicalStruct></MDocument></cml>`)!.mols[1], now = (await scene(deep + flatPart)).scene.mols[1];
+    const by = now.atoms[0].x - was.atoms[0].x;
+    expect(by).toBeGreaterThan(0.5);
+    now.repeats![0].brackets.forEach((b, k) => { expect(b[0] - was.repeats![0].brackets[k][0]).toBeCloseTo(by, 6); expect(b[2] - was.repeats![0].brackets[k][2]).toBeCloseTo(by, 6); });
+  });
+  it('are laid out also when they are shallow or hold a contracted group, and flat ones give the size', async () => {
+    const asked: string[] = [];
+    const seen = async (m: string) => { asked.push(m); return flatten3D(m, { flatten3D: flatten }); };
+    expect((await scene(`<molecule molID="m1">${zigzag('abcd', (k) => k * 0.05)}</molecule>`, seen)).failed).toBe(0);
+    expect([asked.length, asked[0].split('\n')[1].slice(20, 22)]).toEqual([1, '3D']);
+    // (another program's isopropyl under a name of its own: written out as its atoms)
+    const group = (z: string) => `<molecule molID="m1"><atomArray><atom id="a1" elementType="O" x3="0" y3="0" z3="0"/><atom id="a2" elementType="R" x3="1.2" y3="0.6" z3="0.5" sgroupRef="sg1"/></atomArray><bondArray><bond atomRefs2="a1 a2" order="1"/></bondArray>`
+      + `<molecule id="sg1" role="SuperatomSgroup" title="Tail"><atomArray><atom id="a3" elementType="C" ${z}3="1.2" y3="0.6" ${z === 'x' ? 'z3="2" ' : 'y2="0.6" '}sgroupAttachmentPoint="1"/><atom id="a4" elementType="C" ${z}3="2.4" y3="0" ${z === 'x' ? 'z3="2.6" ' : 'y2="0" '}/></atomArray><bondArray><bond atomRefs2="a3 a4" order="1"/></bondArray></molecule></molecule>`;
+    expect(readScene('mrv', `<cml><MDocument><MChemicalStruct>${group('x')}</MChemicalStruct></MDocument></cml>`)!.mols[0].depths?.map((d) => Math.round(d * 10) / 10)).toEqual([0, 0.5, 1.1]);
+    expect((await scene(group('x').replace(/x3="(1.2|2.4)" y3="(0.6|0)" z3="2(.6)?"/g, 'x2="$1" y2="$2"'))).failed).toBe(1);
+    // (a flat molecule given with z of 0 is the size the others are laid out at)
+    const both = await scene(`<molecule molID="m1">${zigzag('abcd', (k) => k * 0.9)}</molecule><molecule molID="m2"><atomArray><atom id="p" elementType="C" x3="20" y3="0" z3="0"/><atom id="q" elementType="O" x3="23" y3="0" z3="0"/></atomArray><bondArray><bond atomRefs2="p q" order="1"/></bondArray></molecule>`);
+    const [p, q] = both.scene.mols[0].atoms;
+    expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeCloseTo(3, 1);
+  });
+  it('are counted one by one in Batch Convert, also in a reaction named .mol', async () => {
+    const deps = { style: new Doc().style, smilesToMol: async () => null, molToSmiles: async () => null, flatten3D: async () => null };
+    for (const name of ['l.rxn', 'l.mol']) expect([name, (await readBatchFile(name, new TextEncoder().encode(RXN), deps as never)).flatFailed]).toEqual([name, 2]);
   });
   it('leave a flat molecule as it is drawn', async () => {
     const flat = RXN.replace(/^( +-?\d+\.\d{4} +-?\d+\.\d{4}) +-?\d+\.\d{4}/gm, '$1    0.0000');
@@ -137,6 +174,12 @@ describe('Chem4Word structures in Word files', () => {
     const n = (k: number) => ({ ...at(k), z: 7, ...(k === nh ? { label: 'NH' } : {}) });
     return contents([n(0), at(1), n(2), at(3), at(4), at(3, 28)], [0, 1, 2, 3, 4].map((k) => ({ a1: k + 1, a2: ((k + 1) % 5) + 1, order: 1.5 })).concat([{ a1: 4, a2: 6, order: 1 }]));
   };
+  it('a metal ion typed as Ac, Pr or Np with its charge beside it is the ion', () => {
+    for (const label of ['Ac', 'Pr', 'Np']) {
+      const cml = writeCml(contents([{ x: 0, y: 0, label, charge: 3 }], []), 'g');
+      expect([label, cml.includes(`elementType="${label}"`), cml.includes('c4w:label')]).toEqual([label, true, false]);
+    }
+  });
   it('a chlorine typed on a carbon is still chlorine', () => {
     expect(writeCml(contents([{ x: 0, y: 0 }, { x: 14, y: 0, label: 'Cl' }], [{ a1: 1, a2: 2 }]), 'g')).toContain('elementType="Cl"');
   });
@@ -149,7 +192,11 @@ describe('Chem4Word structures in Word files', () => {
     for (const [c, edit] of [[plain, (t: string) => t.replace(/ hydrogenCount="\d+"/g, '')], [cation, (t: string) => t], [drawn, (t: string) => t.replace(/(elementType="N"[^>]*?)( hydrogenCount="\d+")?\/>/, '$1 hydrogenCount="1"/>')]] as const) {
       expect(writeCml(c, 'g', edit(writeCml(c, 'g')).replace('<cml:atomArray>', name))).toContain('>kept<');
     }
+    // (spinMultiplicity 1 on every atom, as another program writes it, is no radical)
+    const single = writeCml(plain, 'g').replace(/ hydrogenCount="\d+"/g, '').replace(/<cml:atom /g, '<cml:atom spinMultiplicity="1" ');
+    expect(writeCml(plain, 'g', single.replace('<cml:atomArray>', name))).toContain('>kept<');
     const aryl = (label: string) => contents([{ x: 0, y: 0 }, { x: 14, y: 0, label }], [{ a1: 1, a2: 2 }]);
+    expect(writeCml({ ...aryl('Ar'), atoms: [{ ...aryl('Ar').atoms[1], label: null, z: 18 }], bonds: [] }, 'g', writeCml({ ...aryl('Ar'), atoms: [aryl('Ar').atoms[1]], bonds: [] }, 'g').replace('<cml:atomArray>', name))).not.toContain('>kept<');
     expect(writeCml(aryl('R'), 'g', writeCml(aryl('Ar'), 'g').replace('<cml:atomArray>', name))).not.toContain('>kept<');
   });
   it('another tautomer of an aromatic ring does not keep the name', () => {
@@ -161,17 +208,17 @@ describe('Chem4Word structures in Word files', () => {
 
 describe('CML and Marvin files opened', () => {
   it('a bond order written 2.0 or 3.0 is a double or triple bond', () => {
-    const orders = ['1.0', '2.0', '3.0', '2', 'D', '1.50'].map((o) => {
+    const orders = ['1.0', '2.0', '3.0', '2', 'D', '1.50', 'partial12', 'partial23'].map((o) => {
       const s = readScene('cml', `<cml xmlns="http://www.xml-cml.org/schema"><molecule><atomArray><atom id="a1" elementType="C" x2="0" y2="0"/><atom id="a2" elementType="C" x2="1" y2="0"/></atomArray><bondArray><bond atomRefs2="a1 a2" order="${o}"/></bondArray></molecule></cml>`)!;
       return s.mols[0].bonds[0].order;
     });
-    expect(orders).toEqual([1, 2, 3, 2, 2, 1.5]);
+    expect(orders).toEqual([1, 2, 3, 2, 2, 1.5, 1.5, 2]);
   });
   it('a contracted Marvin group with a bond at each end says that its isotopes and map numbers are left out', () => {
     const file = (more: string) => `<cml><MDocument><MChemicalStruct><molecule molID="m1"><atomArray><atom id="a1" elementType="N" x2="0" y2="0"/><atom id="a2" elementType="R" x2="1.5" y2="0" sgroupRef="sg1"/><atom id="a3" elementType="O" x2="3" y2="0"/></atomArray><bondArray><bond atomRefs2="a1 a2" order="1"/><bond atomRefs2="a2 a3" order="1"/></bondArray>`
       + `<molecule id="sg1" role="SuperatomSgroup" title="CH2CH2"><atomArray><atom id="a4" elementType="C" x2="1" y2="0" sgroupAttachmentPoint="1"${more}/><atom id="a5" elementType="C" x2="2" y2="0" sgroupAttachmentPoint="2"/></atomArray><bondArray><bond atomRefs2="a4 a5" order="1"/></bondArray></molecule></molecule></MChemicalStruct></MDocument></cml>`;
     expect(queryNotes(readScene('mrv', file(''))!)).toEqual([]);
-    for (const more of [' isotope="13"', ' mrvMap="4"']) expect(queryNotes(readScene('mrv', file(more))!).join()).toMatch(/1 contracted group .*isotopes/);
+    for (const more of [' isotope="13"', ' mrvMap="4"', ' spinMultiplicity="2"']) expect(queryNotes(readScene('mrv', file(more))!).join()).toMatch(/1 contracted group .*isotopes/);
   });
   it('a group with a bond at each end that holds a query stays drawn out, and the query is said', () => {
     const file = (atom: string, order: number, props: string[]) => ['', '  test              2D', '', '  4  3  0  0  0  0  0  0  0  0999 V2000',

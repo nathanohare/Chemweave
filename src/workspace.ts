@@ -1364,14 +1364,12 @@ export class Workspace {
           // (an SD file opens as a sheet, which does the same for each record: src/io/sheet-files.ts)
           const hook = this.hooks.flattenMolfile;
           const flat = hook ? await flattenFile(text, 'mol', hook) : { text, failed: 0 };
-          ok = this.openForeign(fmt, flat.text, name, ref, { v3000From: text, at });
-          if (flat.failed) this.hooks.flash(flattenNote(flat.failed), 8000);
+          ok = this.openForeign(fmt, flat.text, name, ref, { v3000From: text, at, unlaid: flat.failed });
         } else if (fmt) {
           // (so is a 3-D molecule of an RXN, CML or Marvin file)
           const hook = this.hooks.flattenMolfile, read = hook && SOLID_FORMATS.includes(fmt) ? readScene(fmt, text) : null;
           const flat = hook && read ? await flattenScene(read, hook) : null;
-          ok = this.openForeign(fmt, text, name, ref, { at, scene: flat?.scene });
-          if (flat?.failed) this.hooks.flash(flattenNote(flat.failed), 8000);
+          ok = this.openForeign(fmt, text, name, ref, { at, scene: flat?.scene, unlaid: flat?.failed });
         }
         else ({ ok, recovered } = await this.openDrawing(text, name, ref, at));
       }
@@ -1455,7 +1453,7 @@ export class Workspace {
   }
 
   /** Another program's chemistry file (molfile, RXN, MRV, KET, CML, ChemDoodle JSON) as a drawing in the style new drawings start with. `v3000From`: the file as it came, when `text` is a flattened copy of it; `scene`: the file already read (flattenScene). */
-  private openForeign(fmt: ChemFormat, text: string, name: string, ref: FileRef, o: { v3000From?: string; at?: OpenAt; scene?: FScene } = {}): boolean {
+  private openForeign(fmt: ChemFormat, text: string, name: string, ref: FileRef, o: { v3000From?: string; at?: OpenAt; scene?: FScene; unlaid?: number } = {}): boolean {
     const scene = o.scene ?? readScene(fmt, text);
     if (!scene) throw new Error(`it isn't a ${FORMAT_NAMES[fmt]} Chemweave can read`);
     const style = this.hooks.newStyle?.('drawing') ?? new Doc().style;
@@ -1476,7 +1474,9 @@ export class Workspace {
     const lost = scene.leftOut ? ` ${scene.leftOut} atom${scene.leftOut === 1 ? '' : 's'} with no place in the file ${scene.leftOut === 1 ? 'was' : 'were'} left out.` : '';
     // (atom lists and query bonds, which a drawing can't hold, are said too)
     const narrowed = queryNotes(scene).map((n) => ` ${n.charAt(0).toUpperCase()}${n.slice(1)}.`).join('');
-    this.hooks.flash(`Opened ${name} (${FORMAT_NAMES[fmt]}): ${parts.join(', ')}.${lost}${narrowed} Save writes it back as a ${FORMAT_NAMES[fmt]}; Save As .cdxml keeps styles, shapes and everything else.`);
+    // (3-D structures the engine couldn't lay out flat, in the one message: a second would hide the rest)
+    const unlaid = o.unlaid ? ` ${flattenNote(o.unlaid)}` : '';
+    this.hooks.flash(`Opened ${name} (${FORMAT_NAMES[fmt]}): ${parts.join(', ')}.${unlaid}${lost}${narrowed} Save writes it back as a ${FORMAT_NAMES[fmt]}; Save As .cdxml keeps styles, shapes and everything else.`, ...(unlaid ? [8000] : []));
     return true;
   }
 

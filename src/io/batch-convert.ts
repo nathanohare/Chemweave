@@ -239,12 +239,12 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
   }
   else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) {
     // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does; so is each 3-D molecule of an RXN, CML or Marvin file)
-    const t = text(), fmt = ext === 'mol' ? null : chemFormatOf(file, t), scene = fmt && SOLID_FORMATS.includes(fmt) ? readScene(fmt, t) : null;
+    const t = text(), named = chemFormatOf(file, t), fmt = named === 'mol' ? null : named, scene = fmt && SOLID_FORMATS.includes(fmt) ? readScene(fmt, t) : null;
     const solid = scene && deps.flatten3D ? await flattenScene(scene, (mb) => flatten3D(mb, { flatten3D: deps.flatten3D! })) : null;
-    const f = solid ? { molblock: t, failed: solid.failed > 0 } : ext === 'mol' ? await flat(t, deps) : { molblock: t, failed: false };
+    const f = solid ? { molblock: t, failed: solid.failed > 0 } : named === 'mol' ? await flat(t, deps) : { molblock: t, failed: false };
     const d = solid ? drawnScene(solid.scene, deps.style, true, query, lost) : sceneDoc(file, f.molblock, deps.style, true, query, lost);
     // (a record that can't be read is said once, as unreadable, not also as not laid out flat)
-    if (d) { items.push({ name: stem, doc: d }); if (f.failed) flatFailed.n++; } else failed++;
+    if (d) { items.push({ name: stem, doc: d }); flatFailed.n += solid ? solid.failed : f.failed ? 1 : 0; } else failed++;
   } else if (ext === 'sdf' || ext === 'sd') {
     // (the 3-D records go to the engine one at a time: how far it has got is said, as opening the file says it)
     const records = splitSdf(text());
