@@ -249,6 +249,7 @@ export function chiTail(x: number, df: number): number {
 export function chiPdf(x: number, df: number): number {
   if (x < 0) return 0;
   if (x === 0) return df < 2 ? Infinity : df === 2 ? 0.5 : 0;
+  if (x === Infinity) return 0;
   return Math.exp((df / 2 - 1) * Math.log(x) - x / 2 - (df / 2) * Math.LN2 - lnGamma(df / 2));
 }
 

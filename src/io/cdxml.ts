@@ -32,7 +32,7 @@ import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, S
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
-import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, SYMBOLS } from '../chem/elements';
+import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetalLabel, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { signedTextValences } from '../chem/given-pairs';
@@ -2089,7 +2089,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     const anionEnds = plainAnionEnds(doc);
     const stated = new Map(anionEnds.size ? pendingLabels.map((p) => [p.atom.id, p.hShown]) : []);
     // (those with a sign in their text last, a metal's PtCl3− before a ligand's: how one is read depends on the metal it is bonded to)
-    const turn = (p: PendingLabel) => (!p.signed ? 0 : holdsMetal(p.signed.text) ? 1 : 2);
+    const turn = (p: PendingLabel) => (!p.signed ? 0 : holdsMetal(p.signed.text) || isMetalLabel(p.signed.text) ? 1 : 2);
     for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of [0, 1, 2].flatMap((k) => pendingLabels.filter((p) => turn(p) === k))) {
       let text = bare;
       // (a sign that belongs to a later atom of the label, the N of CH2NH3+, stays in its text, as typed: beside the label it

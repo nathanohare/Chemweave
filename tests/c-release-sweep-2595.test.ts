@@ -78,6 +78,8 @@ describe('F.DIST\'s density with more degrees of freedom than can be multiplied'
     // (one of them past where it is taken as without end, the other large too: about the normal density at its top, √(d1/4π); and an F next to 0)
     expect(fPdf(1, 1e100 / 2 ** 160 + 2 ** 122, 2 ** 400) / Math.sqrt((1e100 / 2 ** 160 + 2 ** 122) / (4 * Math.PI))).toBeCloseTo(1, 10);
     expect(fPdf(1e-250, 2, 1e200)).toBeCloseTo(1, 12);
+    // (the largest number there is: nothing is left)
+    expect(fPdf(Number.MAX_VALUE, 50, 1e30)).toBe(0);
     // (Student's t is the normal distribution then: 1.3.6.6.4)
     expect(tPdf(1, Number.MAX_VALUE)).toBeCloseTo(Math.exp(-0.5) / Math.sqrt(2 * Math.PI), 12);
   });
@@ -126,12 +128,20 @@ describe('ChemDraw files: a ligand on a metal with a charge typed in its text', 
     for (const first of [true, false]) expect(ligand(readCdxml(writeCdxml(drawn('H2NCH2CH2NH3+', 0, 7, 'PtCl3', first))).doc), `${first}`).toEqual(['H2NCH2CH2NH3+', 0]);
   });
   it('opens as it was beside a metal label with a charge of its own', () => {
-    for (const first of [true, false]) for (const metal of ['PtCl3-', 'ZnCl3-']) expect(ligand(readCdxml(writeCdxml(drawn('H2NCH2CH2NH3+', 0, 7, metal, first))).doc), `${metal} ${first}`).toEqual(['H2NCH2CH2NH3+', 0]);
+    for (const first of [true, false]) for (const metal of ['PtCl3-', 'ZnCl3-', '[M]-', 'MLn-']) expect(ligand(readCdxml(writeCdxml(drawn('H2NCH2CH2NH3+', 0, 7, metal, first))).doc), `${metal} ${first}`).toEqual(['H2NCH2CH2NH3+', 0]);
   });
   it('opens as it was where the line is said to meet the N at the metal by its place in the text', () => {
     const doc = drawn('H2NCH2CH2NH3+', 0, 7, 78), a = [...doc.atoms.values()].find((x) => x.label === 'H2NCH2CH2NH3+')!, b = [...doc.bonds.values()][0];
     doc.edit('at', () => { doc.updateBond(b.id, b.a1 === a.id ? { beginAttach: 2 } : { endAttach: 2 }); });
     expect(ligand(readCdxml(writeCdxml(doc)).doc)).toEqual(['H2NCH2CH2NH3+', 0]);
+  });
+  it('gives its first atom\'s pair only along a line to that atom', () => {
+    // (ethanolamine, HOCH2CH2NH2, on Pt by its O, or by the N its ninth character is)
+    const at = (i: number) => { const doc = drawn('HOCH2CH2NH2', 0, 8, 78), a = [...doc.atoms.values()].find((x) => x.label)!, b = [...doc.bonds.values()][0]; doc.edit('at', () => { doc.updateBond(b.id, b.a1 === a.id ? { beginAttach: i } : { endAttach: i }); }); return headDonations(doc, a).size; };
+    expect([at(1), at(8)]).toEqual([1, 0]);
+    const amide = drawn('NH2CH2CH2OH', 0, 7, 78), a = [...amide.atoms.values()].find((x) => x.label)!, b = [...amide.bonds.values()][0];
+    amide.edit('at', () => { amide.updateBond(b.id, b.a1 === a.id ? { beginAttach: 9 } : { endAttach: 9 }); });
+    expect(headDonations(amide, a).size).toBe(0);
   });
   it('is read in a moment on a label with very many lines', () => {
     const doc = new Doc();
