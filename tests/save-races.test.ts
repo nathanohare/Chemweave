@@ -227,8 +227,11 @@ describe('an SI project file reloaded or closed while it is being saved', () => 
     const ask = reload.indexOf("askChoice('Reload Project'");
     expect(reload.indexOf('await siSettled(st)')).toBeGreaterThan(-1);
     expect(reload.indexOf('await siSettled(st)')).toBeLessThan(ask);
-    expect(reload.lastIndexOf('await siSettled(st)')).toBeGreaterThan(ask);
-    expect(reload.lastIndexOf('await siSettled(st)')).toBeLessThan(reload.indexOf('files.unpack(file)'));
+    // (and once more after the second question, when a save may have been asked for while it was
+    // up, through the helper that settles and asks again: tests/c-si-keeps-2589.test.ts)
+    const between = reload.slice(ask, reload.indexOf('files.unpack(file)'));
+    expect(between).toContain('await siSettled(st)');
+    expect(reload.lastIndexOf('() => siSettled(st)')).toBeGreaterThan(reload.indexOf('files.unpack(file)'));
     const close = body('closeSiProject');
     // (siSettled waits for the saves, and for sharing again)
     expect(body('siSettled')).toContain('while (st.saving ||');
