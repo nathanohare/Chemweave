@@ -9,7 +9,7 @@
 import type { ChangedOutsideError, Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
 import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, tableIds, type Align, type Span } from '../si/tables';
-import { mergeWhole, type Told } from '../si/table-merge';
+import { TooManyCells, mergeWhole, type Told } from '../si/table-merge';
 import { SiRichBox, keysNow, refKeeper, selectIn, selectionIn, type BoxSelection } from './si-rich';
 import { SiPictures, pictureStep, type SiPictureHost } from './si-picture';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
@@ -432,7 +432,7 @@ export class SiTableEditor {
           label: this.host.label,
           mentionable: this.host.mentionable,
           refused: (m) => this.host.flash(m),
-          changed: (v) => { const c = cellAt(this.t!, s.r, s.c); if (c) { c.text = v; void this.save().then((ok) => { if (!ok) box.unsaved(); }); } },
+          changed: (v) => { const c = cellAt(this.t!, s.r, s.c); if (c) { c.text = v; const ids = idsNow(this.t!); void this.save().then((ok) => { if (!ok) { box.unsaved(); if (!this.boxes.includes(box)) this.boxNow(ids, s.r, s.c)?.unsaved(); } }); } },
         }, true);
         box.el.addEventListener('focus', () => { if (!this.shift && !this.refocusing) this.pick(s.r, s.c, false); });
         td.addEventListener('mousedown', (e) => {
@@ -655,6 +655,13 @@ export class SiTableEditor {
     if (typing.sel) selectIn(box, typing.sel);
   }
 
+  /** The box of the cell that was at `r`, `c` when the rows and columns were called `ids`, in the table as it is shown now. */
+  private boxNow(ids: TableIds | null, r: number, c: number): SiRichBox | undefined {
+    const now = tableIds(this.t!), [i, j] = ids && now ? [now.rows.indexOf(ids.rows[r]), now.cols.indexOf(ids.cols[c])] : [r, c];
+    const el = this.grid.querySelector(`td[data-r="${i}"][data-c="${j}"] .si-rich`);
+    return this.boxes.find((b) => b.el === el);
+  }
+
   /** The cell being typed in, and what is selected in its text. */
   private typingNow(): Typing | null {
     const box = this.boxes.find((b) => b.el === document.activeElement)?.el, td = box?.closest('td');
@@ -754,7 +761,7 @@ export class SiTableEditor {
       this.tell(got);
       this.merges++;
       this.repaint(ids, null);
-    } catch (e) { this.t = now; throw e; }
+    } catch (e) { this.t = now; throw e instanceof TooManyCells ? new Error(PAGE_FULL) : e; }
   }
 
   private align(a: Align): Promise<void> {

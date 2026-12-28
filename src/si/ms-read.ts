@@ -513,6 +513,15 @@ function spannedTitles(header: string[], under: string[] | undefined): string[] 
   return groupsUnder(out, under) ? out : header;
 }
 
+/** The enantiomer an er with its order in brackets has more of, "97:3 (R:S)", "3/97 (S/R)"; '' where it says no order. */
+function majorOf(cell: string): string {
+  const m = /(\d{1,3}(?:[.,]\d{1,3})?)\s?[:/]\s?(\d{1,3}(?:[.,]\d{1,3})?)[^()\d]{0,12}\(\s?(?:([RS])\s?[:/,]\s?[RS]|([RS]))\s?\)/.exec(cell);
+  if (!m) return '';
+  if (m[4]) return m[4];
+  const [a, b] = [m[1], m[2]].map((x) => Number(x.replace(',', '.')));
+  return a >= b ? m[3] : m[3] === 'R' ? 'S' : 'R';
+}
+
 /** A Word table as findTables() would give it: the first row with a results column (Entry / Yield / ee…) is the header; header rows above it are joined to its titles. */
 export function wordTable(rows: string[][]): P.Table | null {
   for (let h = 0; h < Math.min(4, rows.length); h++) {
@@ -559,12 +568,15 @@ export function wordTable(rows: string[][]): P.Table | null {
         // ("Crude" beside "Isolated", "Before" beside "After" recrystallization: the product's own is the other one)
         const narrowed = last.length > 0 && last.length < own.length;
         if (narrowed) own = last;
-        if (new Set(own.map(said)).size < 2) {
-          // (one ee, "94 (97:3 er)" and "94 (99:1 er)", but two ers: which is the row's isn't known)
-          if (f === 'ee' && new Set(own.map((k) => P.rowFields({ [titles[k]]: row[k] }).er).filter(Boolean)).size > 1) { delete fields.er; delete fields.ee_from_er; continue; }
+        // ("97:3 (R:S)" and "97:3 (S:R)": the enantiomer there is more of is another one)
+        const isTurned = (f === 'ee' || f === 'er') && new Set(own.map((k) => majorOf(row[k])).filter(Boolean)).size > 1;
+        const differ = new Set(own.map(said)).size > 1 || isTurned;
+        if (!differ) {
+          // (one ee, "94 (97:3 er)" and "94 (99:1 er)", but two ers: which is the row's isn't known. The ee is theirs, not one of "Before")
+          if (f === 'ee' && new Set(own.map((k) => P.rowFields({ [titles[k]]: row[k] }).er).filter(Boolean)).size > 1) { const { ee } = P.rowFields({ [titles[own[0]]]: row[own[0]] }); if (ee !== undefined) fields.ee = ee; delete fields.er; delete fields.ee_from_er; continue; }
           if (!narrowed) continue;
         }
-        if (new Set(own.map(said)).size > 1) {
+        if (differ) {
           // ("ee / er" over an er: the er is as unknown)
           if (f === 'er' || (f === 'ee' && own.some((k) => { const er = P.rowFields({ [titles[k]]: row[k] }).er; return er !== undefined && er === fields.er; }))) { delete fields.er; delete fields.ee_from_er; }
           delete fields[f];
