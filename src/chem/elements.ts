@@ -712,8 +712,9 @@ export function peroxideAfter(label: string): string {
   const metal = /^[[(]?([A-Z][a-z]?)/.exec(start)?.[1];
   if (p && acid && metal && BEFORE_PORPHYRIN.test(start) && isMetal(elementNumber(metal) ?? 0) && !startsAsGroup(label)) return `${start}(${p[0].slice(0, 3)})(O2${acid[0]})${after.slice(acid[0].length)}`;
   if (p && porphyrinWithO(start) && AFTER_O2.test(after)) return `${start}(${p[0].slice(0, 3)})(O2)${after}`;
-  return label.replace(/(^|\[)\(O2\)([A-Z][a-z]?)(?=[([A-Z])/, (all, open: string, m: string, at: number) =>
-    (isMetal(elementNumber(m) ?? 0) && !startsAsGroup(label.slice(at + all.length - m.length)) ? `${open}${m}(O2)` : all));
+  // (dihydrogen too, (H2)W(CO)3(PCy3)2)
+  return label.replace(/(^|\[)\((O2|H2)\)([23]?)([A-Z][a-z]?)(?=[([A-Z]|$)/, (all, open: string, two: string, n: string, m: string, at: number) =>
+    (isMetal(elementNumber(m) ?? 0) && !(n && two === 'O2') && !startsAsGroup(label.slice(at + all.length - m.length)) ? `${open}${m}(${two})${n}` : all));
 }
 
 function spellMetal(label: string): string {
