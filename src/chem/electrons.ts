@@ -22,7 +22,7 @@ import { chargeAsUsual, numberFirst, chargeDigitAt, plainSigns, raisedCharge } f
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { labelBridge } from './diatomic-bridge';
-import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
+import { countedInBrackets, oxygenIsNext, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
@@ -460,6 +460,8 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   const alkoxides = /^(\((?:CH3|CH3CH2|C2H5|Me|Et|Ph|Bn|Cy|[in]?-?Pr|[inst]?-?Bu)O\)\d?)([A-Z][a-z]?)$/.exec(label);
   if (alkoxides && isMetal(elementNumber(alkoxides[2]) ?? 0)) label = metalFormula(alkoxides[2] + alkoxides[1]);
   label = label.replace(/\((CH3|CH3CH2|C2H5)O\)/g, (_, r: string) => (r === 'CH3' ? '(OMe)' : '(OEt)'));
+  // (a Cp before the metal, with ligands in brackets after it, CpCo(CNMe)2, or none, Cp2TiOMe2: the metal's first ligand)
+  label = label.replace(/^(Cp\*?\d?)([A-Z][a-z]?)(?![a-z])/, (t, cp: string, sym: string) => (isMetal(elementNumber(sym) ?? 0) ? `${sym}(${cp.replace(/\d$/, '')})${/\d$/.exec(cp)?.[0] ?? ''}` : t));
   // (alkoxides, thiolates and hydroxides counted without brackets, PdOMe2, or the ether they spell, as the label itself is read)
   label = countedInBrackets(organicAnions(label, ext), ext, q);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
@@ -475,7 +477,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   const ligands: string[] = [];
   /** How many bonds to the metal each ligand makes (2 for a methylidene, CH₂; otherwise 1). */
   const orders: number[] = [];
-  const re = /\(((?:[^()]|\([^()]{1,40}\))+)\)(\d*)|([A-Z][a-z]?)(\d*)/y;
+  const re = /\(((?:[^()]|\((?:[^()]|\([^()]{1,20}\)){1,40}\))+)\)(\d*)|([A-Z][a-z]?)(\d*)/y;
   let rest = m[2];
   while (rest.length) {
     re.lastIndex = 0;
@@ -859,7 +861,8 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     if (onHead || free === 0) best = { end: pos, free: onHead ? free : more };
     const at = text.slice(pos);
     if (!at || free <= 0) break;
-    if (/^[HDT](?![a-z])/.test(at)) {
+    // (the T of OTMS or OTf is no tritium)
+    if (/^(?:[HD]|T(?!MS|ES|BS|IPS|BDPS|BDMS|FA|HP))(?![a-z])/.test(at)) {
       const d = digits(pos + 1), n = Number(d || 1);
       if (n > free) break;
       if (n < 1) return null;
@@ -931,6 +934,7 @@ function knownGroupAt(text: string): string | null {
     // (NiC5H5NO is a Cp and a nitrosyl, not a pyridine; the C5H5N of PdC5H5NOAc or PtC5H5NOH is one)
     // (a group ends where the next one or a count starts, not inside a word: Ph, not Pho…)
     if (/^[a-z]/.test(text.slice(len))) continue;
+    if (head === 'Et2O' && oxygenIsNext(text.slice(4), 1)) continue;
     if (NICKNAMES[head] !== undefined || (namedClass(head) && !(head === 'C5H5N' && /^O(?!H|Ac|Me|Et|Ph|Tf|Ts|Ms|Bz|Piv|iPr|tBu)/.test(text.slice(len)))) || ligandByAbbr(head)) return head;
   }
   return null;
