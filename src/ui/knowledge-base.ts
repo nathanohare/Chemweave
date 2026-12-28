@@ -293,6 +293,8 @@ export class KnowledgeBaseWindow {
   private containing: Set<string> | null = null;
   /** Still looking for the structures containing the one searched for. */
   private lookingInside = false;
+  /** The compounds containing the structure searched for could not be looked for (the chemistry engine failed). */
+  private insideFailed = false;
   private searchToken = 0;
   /** The SMILES of a structure drawn or selected to search for: searched as a structure even when it reads like a word (CCO). */
   private structureText: string | null = null;
@@ -651,12 +653,14 @@ export class KnowledgeBaseWindow {
     if (token !== this.searchToken) return;
     this.queryCanon = c;
     this.lookingInside = !!this.host.contains;
+    this.insideFailed = false;
     this.showFound(stay);
     if (!this.host.contains) return;
     const all = [...new Set(this.tables.flatMap((t) => t.rows.map((r) => r.smiles)).filter((s): s is string => typeof s === 'string'))];
     const hits = await this.host.contains(c, all).catch(() => null);
     if (token !== this.searchToken) return;
     this.lookingInside = false;
+    this.insideFailed = !hits;
     this.containing = new Set((hits ?? []).map((i) => all[i]));
     this.showFound(stay);
   }
@@ -1044,13 +1048,14 @@ export class KnowledgeBaseWindow {
       }
       // (once: scrolling asks for more rows again and again)
       if (structure && next === rows.length && this.lookingInside && !looking) { looking = true; body.append(this.groupRow(span, 'Looking for compounds containing it…')); }
+      if (structure && next === rows.length && this.insideFailed && !looking) { looking = true; body.append(this.groupRow(span, 'Compounds containing it could not be looked for.')); }
     };
     this.moreRows(FIRST_ROWS);
     const table = el('table', { className: 'refs-table kb-table' + (t.picture && !this.compact ? ' kb-pictures' : '') + (t.fit ? ' kb-fit' : '') + (this.compact ? ' kb-compact' : '') }, el('thead', {}, el('tr', {}, ...cols.map((c) => this.header(c, id, cols.map((x) => x.key))))), body);
     if (!rows.length) {
       const q = this.search.value.trim();
       const absent = this.absentSolvent(t);
-      const empty = el('p', { className: 'muted kb-empty', textContent: absent ? absent : this.lookingInside ? `Looking for compounds containing ${q}…` : this.queryCanon ? `Nothing in ${prettyChem(t.title)} matches or contains ${q}.` : q ? `Nothing in ${prettyChem(t.title)} matches “${q}”.` : 'This table is empty.' });
+      const empty = el('p', { className: 'muted kb-empty', textContent: absent ? absent : this.lookingInside ? `Looking for compounds containing ${q}…` : this.queryCanon && this.insideFailed ? `Nothing in ${prettyChem(t.title)} matches ${q}. Compounds containing it could not be looked for. Search again to try once more.` : this.queryCanon ? `Nothing in ${prettyChem(t.title)} matches or contains ${q}.` : q ? `Nothing in ${prettyChem(t.title)} matches “${q}”.` : 'This table is empty.' });
       this.wrap.replaceChildren(empty);
     } else if (t.matrix) this.wrap.replaceChildren(this.matrixEl(t, rows));
     else if (t.parts) this.wrap.replaceChildren(...this.partsEl(t, rows));

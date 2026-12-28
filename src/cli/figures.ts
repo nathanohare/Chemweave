@@ -229,7 +229,12 @@ function plateOf(kind: 'tlc' | 'gel', p: Args, L: number): { data: PlateData; no
       if (p.lanes === undefined && gelUnit !== d.unit) {
         const scale = gelSizeScale(d.unit, gelUnit);
         if (scale === null) throw new Error('Give "lanes" with protein band sizes to make a gel in kDa.');
-        for (const lane of d.lanes) lane.marks = spotText(scaleBandSizes(spotRows(lane.marks), scale));
+        for (const lane of d.lanes) {
+          const was = spotRows(lane.marks), now = scaleBandSizes(was, d.unit, gelUnit);
+          const left = was.find((x, k) => now[k] === x);
+          if (left) throw new Error(`The band size "${left.rf}" can’t be converted to ${gelUnit}. Give "lanes" with the sizes in ${gelUnit}.`);
+          lane.marks = spotText(now);
+        }
       }
       d.unit = gelUnit;
     }
