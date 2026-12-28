@@ -5,7 +5,6 @@ Fixed: A π system with no plane of its own, an ethylene, turned in space and th
 Fixed: A label such as ClAuPtBu₂Bn is read as the gold's phosphine, as ClAuPtBu₂Me is, instead of platinum with two butyls and a benzyl.
 Fixed: Expand Generic Structure says to check the repeat brackets where it could not put a copy's round the copy's own atoms.
 Changed: A label of thousands of ethylenes on a metal is read in a fraction of the time it took.
-Fixed: A label such as HPtBu(PMe₃)₂ is read as the platinum hydride it names, with Bu the unbranched butyl, as HPt(Bu)(PMe₃)₂ is, instead of a chain of three phosphorus atoms. A group in brackets that could sit on the phosphorus, the borane of HPtBu(BH₃), still leaves the label the phosphine it names.
 Changed: A label with a long run of halides on a metal is read faster.
 Fixed: Show C and its H keeps an H-Dot or H-Dash on the carbon. The mark is not drawn while the hydrogen is written out, a file written meanwhile keeps the configuration, and the mark is drawn again once the hydrogen is hidden.
 Fixed: Removing attachment points from one atom gives its hydrogens back whatever order the points are removed in.

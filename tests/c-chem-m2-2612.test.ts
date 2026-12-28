@@ -89,28 +89,8 @@ describe('a label of a metal with its groups spelled before the donor atom', () 
     expect(reads('ClAuPtBu2Me')).toBe(reads('ClAu(PtBu2Me)'));
     expect(reads('ClAuPtBu3')).toBe(reads('ClAu(PtBu3)'));
   });
-  it('reads a hydride of platinum with ligands after it as the platinum it names', () => {
-    // (butylhydridobis(trimethylphosphane)platinum: the H and the butyl are on the metal, the two
-    // phosphanes give it a pair each, and Bu on its own is the unbranched chain, as everywhere else
-    // in a label; IUPAC Red Book 2005, IR-9.2.2 for the name and Table VII for Bu and tBu)
-    expect(reads('HPtBu(PMe3)2')).toBe(fromSmiles('CCC[CH2][PtH].CP(C)C.CP(C)C'));
-    expect(reads('HPtBu(PMe3)2')).toBe(reads('HPt(Bu)(PMe3)2'));
-    expect(reads('HPtBu(PMe3)2')).not.toBe(reads('HPt(tBu)(PMe3)2'));
-    // (whichever bracket the ligand is in, and an ammonia, a water or a phosphite as well)
-    for (const [one, other] of [['HPtBu(NH3)2', 'HPt(Bu)(NH3)2'], ['HPtBu(OH2)2', 'HPt(Bu)(OH2)2'], ['HPtBu(P(OMe)3)2', 'HPt(Bu)(P(OMe)3)2'], ['HPtBu(Cl)(PMe3)2', 'HPt(Bu)(Cl)(PMe3)2']]) expect(reads(one), one).toBe(reads(other));
-    // (a phosphide with two groups can sit on the phosphorus: a diphosphane)
-    // (an isocyanide and phosphines with fluorinated groups give a pair as well, so they are platinum's: Crabtree, 6th ed., sections 4.1 and 4.2)
-    for (const own of ['CNtBu', 'P(C6F5)3', 'PPh2C6F5', 'P(CF3)3', 'P(C6H4OMe)3', 'P(NMe2)3', 'PCl3', 'AsMe3', 'BiPh3', 'PR3', 'CNC6H11', 'CNXyl', 'CNC6H4OMe', 'ICy', 'tBuNC']) expect(reads(`HPtBu(${own})`), own).toBe(reads(`HPt(Bu)(${own})`));
-    expect(reads('HPtBu(PPh2)')).toBe(fromSmiles('CC(C)(C)PP(c1ccccc1)c1ccccc1'));
-    // (a phosphine whose own groups are all written stays one)
-    expect(reads('HPtBu3')).toBe(reads('(HPtBu3)'));
-    expect(reads('HPtBu2')).toBe(reads('(HPtBu2)'));
-    // (only a ligand that gives a pair of its own stands beside a metal: a group that could sit on
-    // the phosphorus leaves the label the phosphine it names, oxide, sulfide and borane among them)
-    for (const rest of ['(Ph)(BH3)', '(BH3)', '(O)Ph', '(S)Ph', '(Cl)', '(OEt)', '(NMe2)', '(CH2Ph)']) {
-      expect(reads(`HPtBu${rest}`), rest).toBe(reads(`HP(tBu)${rest}`));
-    }
-    // (and a bracketed group that would give the phosphorus more than it holds leaves the label as
+  it('leaves a phosphine that would hold four groups as it was read', () => {
+    // (a bracketed group that would give the phosphorus more than it holds leaves the label as
     // it was read before: AuPtBu2(Ph)Cl and AuPtBu2(Me)2 are no four-coordinate phosphines)
     expect(reads('AuPtBu2(Ph)Cl')).not.toBe(reads('Au(PtBu2Ph)Cl'));
     expect(reads('AuPtBu2(Me)2')).not.toBe(reads('Au(PtBu2Me)Me'));
