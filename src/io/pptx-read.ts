@@ -334,7 +334,7 @@ function wholeBox(sp: Element, from: Element[]): { spPr: Element; style: Element
     }
     spPr.appendChild(ln);
   }
-  add(levels.map((e) => kid(e, 'effectLst')).find((e) => e));
+  add(levels.map((e) => kid(e, 'effectLst') ?? kid(e, 'effectDag')).find((e) => e));
   add(levels.map((e) => kid(e, 'sp3d')).find((e) => e));
   return { spPr, style: styled < 0 ? null : kid(all[styled], 'style') };
 }

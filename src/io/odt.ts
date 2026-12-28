@@ -1252,7 +1252,9 @@ class OdtReader {
     const term = text.replace(/\s+/g, ' ').trim();
     if (!term) return;
     const levels = [attr(mark, 'text', 'key1')?.trim(), attr(mark, 'text', 'key2')?.trim(), term].filter((x): x is string => !!x);
-    this.entries.push({ main: levels[0], ...(levels.length > 1 ? { sub: levels.slice(1).join(', ') } : {}) });
+    const entry = { main: levels[0], ...(levels.length > 1 ? { sub: levels.slice(1).join(', ') } : {}) };
+    this.entries.push(entry);
+    this.lineOf.set(entry, this.line);
   }
 
   private paragraph(el: Element, ctx: { list: ListCtx | null }, into?: Into): void {
@@ -1324,20 +1326,28 @@ class OdtReader {
       this.pageAt += el.getElementsByTagNameNS(NS.text, 'soft-page-break').length;
     }
     // (a note or text box in it has paragraphs with bookmarks of their own)
-    const outerMarks = this.marks, outerSet = this.markSet, outerEntries = this.entries;
+    const outerMarks = this.marks, outerSet = this.markSet, outerEntries = this.entries, outerLine = this.line;
+    this.line = 0;
     this.marks = [];
     this.entries = [];
     this.markSet = new Set();
     const outerInline = this.inlineDepth;
     this.inlineDepth = 0;
     try { this.inline(el, base, runs, undefined, !!into); } finally { this.inlineDepth = outerInline; }
-    if (this.marks.length) ps.marks = this.marks;
-    if (this.entries.length) ps.xe = this.entries;
+    const breaks = runs.filter((r) => r.text === '\n' && r.obj === undefined).length;
+    // (each with the line of the paragraph it is in)
+    const { marks, entries } = this, lineAt = (x: string | object) => Math.min(breaks, this.lineOf.get(x) ?? 0);
+    const marked = marks.length || entries.length ? new Set([...marks, ...entries].map(lineAt)) : undefined;
+    const onLine = (k: number, p: ParaStyle): ParaStyle => {
+      if (!marked?.has(k)) return p;
+      const m = marks.filter((x) => lineAt(x) === k), e = entries.filter((x) => lineAt(x) === k);
+      return { ...p, ...(m.length ? { marks: m } : {}), ...(e.length ? { xe: e } : {}) };
+    };
+    this.line = outerLine;
     this.marks = outerMarks;
     this.markSet = outerSet;
     this.entries = outerEntries;
     // a line break (text:line-break) starts the paragraph's next line: a soft paragraph of its own
-    const breaks = runs.filter((r) => r.text === '\n' && r.obj === undefined).length;
     const { pageBreak: _pb, startAt: _sa, restart: _rs, marks: _mk, xe: _xe, section: _se, ...rest } = ps;
     // (in a list, the next line is in the same item: no number or bullet of its own)
     const softPs: ParaStyle = { ...rest, soft: true, ...(ps.list ? { cont: true } : {}) };
@@ -1347,13 +1357,13 @@ class OdtReader {
       pushAll(into.runs, runs);
       const { style: _s, ...cellPs } = ps;
       const { style: _t, ...cellSoft } = softPs;
-      into.paras.push(cellPs, ...Array.from({ length: breaks }, () => ({ ...cellSoft })));
+      pushAll(into.paras, [onLine(0, cellPs), ...Array.from({ length: breaks }, (_, k) => onLine(k + 1, { ...cellSoft }))]);
       return;
     }
-    let cur = ps;
+    let cur = onLine(0, ps), line = 0;
     for (const r of runs) {
       if (r.obj !== undefined) this.b.object(this.pending.get(r.obj)!, rt.styleOf(r));
-      else if (r.text === '\n') { this.b.endPara(cur); cur = softPs; }
+      else if (r.text === '\n') { this.b.endPara(cur); cur = onLine(++line, softPs); }
       else this.b.text(r.text, rt.styleOf(r));
     }
     this.pending.clear();
@@ -1366,6 +1376,9 @@ class OdtReader {
 
   /** The bookmarks met in the paragraph being read. */
   private marks: string[] = [];
+  /** The lines of the paragraph before the one being read (a line break ends each), and the line each bookmark and index entry met is in. */
+  private line = 0;
+  private readonly lineOf = new Map<string | object, number>();
   /** The same names, to tell a name met before in the paragraph without walking the list (a paragraph can hold very many). */
   private markSet = new Set<string>();
 
@@ -1434,7 +1447,7 @@ class OdtReader {
       const flush = () => { if (text) out.push({ ...look, ...(textLink ? { link: textLink } : {}), text }); text = ''; };
       // (a link in them goes on the words inside it, as at shallower levels)
       for (const [part, at] of bodyText(el, link, this.rawLinks)) {
-        if (part === '\t') { flush(); out.push({ ...look, ...(at ? { link: at } : {}), text: '\t' }); } else if (part === '\n') { flush(); out.push({ ...look, text: '\n' }); } else { if (text && at !== textLink) flush(); textLink = at; text += part; }
+        if (part === '\t') { flush(); out.push({ ...look, ...(at ? { link: at } : {}), text: '\t' }); } else if (part === '\n') { flush(); out.push({ ...look, text: '\n' }); this.line++; } else { if (text && at !== textLink) flush(); textLink = at; text += part; }
       }
       flush();
       return;
@@ -1463,7 +1476,7 @@ class OdtReader {
         // (a damaged file can ask for any number of spaces: a thousand is more than any page holds)
         case 's': out.push({ ...look, ...(link ? { link } : {}), text: ' '.repeat(Math.min(1000, spaceCount(attr(c, 'text', 'c')))) }); break;
         case 'tab': out.push({ ...look, ...(link ? { link } : {}), text: '\t' }); break;
-        case 'line-break': out.push({ ...look, text: '\n' }); break;
+        case 'line-break': out.push({ ...look, text: '\n' }); this.line++; break;
         // a phonetic guide (text:ruby, ODF 1.3 Part 3, 6.4): the text it is on is read as any other, its small text left out
         case 'ruby-text': if (c.textContent?.trim()) this.warnings.add(GUIDES_NOTE); break;
         case 'note': {
@@ -1526,7 +1539,7 @@ class OdtReader {
         case 'alphabetical-index-mark-start': this.indexEntry(c, this.endedMarks.has(attr(c, 'text', 'id')) ? textMarked(c) : ''); break;
         case 'alphabetical-index-mark-end': break;
         // a bookmark (text:bookmark, or where one starts: ODF 1.3 Part 3, 6.2.1) is a bookmark of its paragraph, where links to it (#name) go
-        case 'bookmark': case 'bookmark-start': { const name = attr(c, 'text', 'name'); if (name && !this.markSet.has(name)) { this.markSet.add(name); this.marks.push(name); } break; }
+        case 'bookmark': case 'bookmark-start': { const name = attr(c, 'text', 'name'); if (name && !this.markSet.has(name)) { this.markSet.add(name); this.marks.push(name); this.lineOf.set(name, this.line); } break; }
         case 'bookmark-end': case 'reference-mark': case 'reference-mark-start': case 'reference-mark-end': case 'soft-page-break': case 'annotation': case 'annotation-end': case 'change-start': case 'change-end': case 'change': break;
         default:
           // fields (page numbers, dates, references) and anything else: the text they show
@@ -2917,7 +2930,7 @@ class OdtWriter {
     const runsOf = splitParagraphs(b.runs);
     const own = fitParas(b.paras, runsOf.length);
     // (its lines after a line break stay lines of their paragraph, as the body's)
-    const paras = linesBetween(laidParas(own));
+    const paras = linesBetween(laidParas(own, ownParagraph({ runs: b.runs, objects: this.t.objects })));
     let out = '';
     // (its bulleted and numbered paragraphs in lists, as the body's: with no list written they would lose their bullets and numbers)
     const lists = new ListState(listInfo(paras), this.listStyle);
@@ -2942,7 +2955,7 @@ class OdtWriter {
     const runsOf = splitParagraphs(t.runs);
     const own = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
     // a line after a line break (Shift+Enter) that looks otherwise than the one above is a paragraph of its own here, with no space above it
-    const paras = linesBetween(laidParas(own));
+    const paras = linesBetween(laidParas(own, ownParagraph(t)));
     let out = '';
     let tables = 0;
     const lists = new ListState(listInfo(paras), this.listStyle);

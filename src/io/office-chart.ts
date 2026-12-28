@@ -4,8 +4,8 @@
 // puts the numbers it cached back into cells.
 
 import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } from './ooxml';
-import { applyColorMods, themeColorHex, themeSlotHex } from './dml-color';
-import { cappedLabels, chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
+import { themeSlotHex } from './dml-color';
+import { cappedLabels, chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle, shownColors } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, amountsRef, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, cacheCells, MAX_BOX_PADDING, PX_PER_PT, sameBoxData, sizedBox, noteShared, sharedLook, type ChartCache, type SharedChart, type SharedLook } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
@@ -558,9 +558,6 @@ function chartColorMap(doc: Document): Record<string, string> | undefined {
   return Object.keys(map).length ? map : undefined;
 }
 
-/** A theme colour's name as a chart uses it (text and background) to the theme's own (dark 1, light 1…). */
-const CHART_CLR_MAP: Record<string, string> = { tx1: 'dk1', bg1: 'lt1', tx2: 'dk2', bg2: 'lt2' };
-
 /**
  * A chart from a Word or PowerPoint file shown in that file's theme (`theme`: its colours, hex
  * without #; text and background as tx1 and bg1 on dark 1 and light 1, not a master's own
@@ -574,27 +571,6 @@ export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: 
   // (an automatic series of the first six: the accent Office gives it, saved as that accent; not a pie's, whose slices take them)
   if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="accent${i + 1}"/>`; });
   shownColors(chart, theme, clrMap);
-}
-
-/** themeLook for the colors the file itself gives: the series' and trendlines' in the theme, and the background's. */
-function shownColors(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>): void {
-  /** What a color of the theme looks like, its changes as written: <a:lumMod val="75000"/>…. */
-  const shown = (scheme: string): string | undefined => {
-    const name = /^<a:schemeClr val="([^"]+)"/.exec(scheme)?.[1];
-    const hex = name ? themeColorHex(theme, name, clrMap, CHART_CLR_MAP) : undefined;
-    if (!hex) return undefined;
-    const mods = [...scheme.slice(scheme.indexOf('>') + 1).matchAll(/<a:(\w+)(?: val="([^"]*)")?\/>/g)]
-      .map((m) => ({ localName: m[1], getAttribute: (a: string) => (a === 'val' ? m[2] ?? null : null) }));
-    return applyColorMods(hex, mods).toLowerCase();
-  };
-  for (const s of chart.series) for (const x of [s, s.fit]) {
-    const color = x && !x.color && x.scheme ? shown(x.scheme) : undefined;
-    if (color) x!.themeColor = color;
-  }
-  // (the background, and the ink that shows on it, as the color it is here: a chart moved to a file with another theme stays readable; white is what one without a color is)
-  const back = !chart.background && chart.backgroundScheme ? shown(chart.backgroundScheme) : undefined;
-  if (back && back !== '#ffffff') chart.background = back;
-  delete chart.backgroundScheme;
 }
 
 /**

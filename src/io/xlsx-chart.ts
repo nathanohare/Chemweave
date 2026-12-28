@@ -5,7 +5,7 @@
 
 import { parseNoDoctype } from './xml';
 import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
-import { customDash, dmlFraction } from './dml-color';
+import { applyColorMods, customDash, dmlFraction, themeColorHex } from './dml-color';
 import { drawingColour } from './xlsx-print';
 import { xml, xmlAttr, hex6, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
@@ -508,7 +508,7 @@ export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: num
   const chartTitle = readTitle(kid(ch, 'title'));
   putTitle(chart, chartTitle);
   const chartSp = kid(root, 'spPr');
-  if (kid(chartSp, 'noFill')) chart.background = 'none'; else setScheme(chart, chartSp);
+  setGround(chart, chartSp);
   // the chart's own text size and the title's, as for the older chart part (readChartXml), so a
   // title's size kept here is not taken for one changed in Excel
   const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
@@ -660,8 +660,38 @@ const groundIn = (sp: Element | null): string | undefined => {
   return all ? `#${sum.map((x) => Math.round(x / all).toString(16).padStart(2, '0')).join('')}` : undefined;
 };
 
-/** A chart's background that is one color of the theme, kept as that (Chart.backgroundScheme). */
-const setScheme = (chart: Chart, sp: Element | null): void => { const scheme = kid(sp, 'solidFill') ? paintIn(sp)?.scheme : undefined; if (scheme) chart.backgroundScheme = scheme; };
+/** A chart's background: none (also a color with nothing of it showing), a color (white is what one without has), or one of the theme, kept as that (Chart.backgroundScheme). */
+const setGround = (chart: Chart, sp: Element | null): void => {
+  const solid = kid(sp, 'solidFill'), alpha = kid(kids(solid)[0] ?? null, 'alpha')?.getAttribute('val');
+  if (kid(sp, 'noFill') || (alpha && dmlFraction(alpha, 1) <= 0)) { chart.background = 'none'; return; }
+  const color = groundIn(sp), scheme = color || !solid ? undefined : paintIn(sp)?.scheme;
+  if (color && color !== '#ffffff') chart.background = color;
+  else if (scheme) chart.backgroundScheme = scheme;
+};
+
+/** A theme colour's name as a chart uses it (text and background) to the theme's own (dark 1, light 1…). */
+const CHART_CLR_MAP: Record<string, string> = { tx1: 'dk1', bg1: 'lt1', tx2: 'dk2', bg2: 'lt2' };
+
+/** The colors a file gives a chart from its theme (`theme`: hex without #), as they look there: the series' and trendlines', and the background's. */
+export function shownColors(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>): void {
+  /** What a color of the theme looks like, its changes as written: <a:lumMod val="75000"/>…. */
+  const shown = (scheme: string): string | undefined => {
+    const name = /^<a:schemeClr val="([^"]+)"/.exec(scheme)?.[1];
+    const hex = name ? themeColorHex(theme, name, clrMap, CHART_CLR_MAP) : undefined;
+    if (!hex) return undefined;
+    const mods = [...scheme.slice(scheme.indexOf('>') + 1).matchAll(/<a:(\w+)(?: val="([^"]*)")?\/>/g)]
+      .map((m) => ({ localName: m[1], getAttribute: (a: string) => (a === 'val' ? m[2] ?? null : null) }));
+    return applyColorMods(hex, mods).toLowerCase();
+  };
+  for (const s of chart.series) for (const x of [s, s.fit]) {
+    const color = x && !x.color && x.scheme ? shown(x.scheme) : undefined;
+    if (color) x!.themeColor = color;
+  }
+  // (the background, and the ink that shows on it, as the color it is here: a chart moved to a file with another theme stays readable; white is what one without a color is)
+  const back = !chart.background && chart.backgroundScheme ? shown(chart.backgroundScheme) : undefined;
+  if (back && back !== '#ffffff') chart.background = back;
+  delete chart.backgroundScheme;
+}
 
 function readAxis(ax: Element | null): ChartAxis {
   if (!ax) return {};
@@ -771,9 +801,6 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
       if (icpt !== undefined) f.intercept = icpt;
       if (fw) f.forward = fw;
       if (bw) f.backward = bw;
-      const tc = paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr'));
-      if (tc?.color && tc.color !== s.color) f.color = tc.color;
-      else if (tc?.scheme && (s.color || tc.scheme !== s.scheme)) f.scheme = tc.scheme;
       s.fit = f;
     } else lost.add(t === 'movingAvg' ? 'moving average trendlines' : 'trendlines of an unknown kind');
   }
@@ -800,6 +827,12 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     } else if (t) lost.add('standard error bars on charts');
     // bars up or down only (c:errBarType; unset: both)
     if (s.errors && (dir === 'plus' || dir === 'minus')) s.errors.dir = dir;
+  }
+  // (a trendline's own color, where it isn't its series': the sticks' of a spectrum, above)
+  if (s.fit) {
+    const tc = paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr'));
+    if (tc?.color && tc.color !== s.color) s.fit.color = tc.color;
+    else if (tc?.scheme && (s.color || tc.scheme !== s.scheme)) s.fit.scheme = tc.scheme;
   }
   for (const k of Object.keys(s) as (keyof Series)[]) if (s[k] === undefined) delete s[k];
   return s;
@@ -932,8 +965,6 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const legendEl = kid(ch, 'legend');
   const pos = val(legendEl, 'legendPos');
   const chartSp = kid(root, 'spPr');
-  const bgNone = !!kid(chartSp, 'noFill');
-  const bg = groundIn(chartSp);
   // the chart's own text size (chartSpace/txPr), not an axis title's or the legend's
   const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
   const chart: Chart = {
@@ -964,9 +995,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (kind !== 'combo' && (grouping === 'stacked' || grouping === 'percentStacked')) chart.stacked = true;
   // (100% stacked: shown and saved as that, not as plain stacked, coordinators #774)
   if (kind !== 'combo' && grouping === 'percentStacked') chart.percent = true;
-  if (bgNone) chart.background = 'none';
-  else if (bg && bg !== '#ffffff') chart.background = bg;
-  else if (!bg) setScheme(chart, chartSp);
+  setGround(chart, chartSp);
   if (kid(chartSp, 'ln') && kid(kid(chartSp, 'ln'), 'noFill')) chart.border = false;
   if (sz && Math.abs(sz / 100 / 0.75 - 12) > 0.5) chart.fontSize = Math.round((sz / 100 / 0.75) * 10) / 10;
   // the title's own text size, where it is not the usual (1.4 times the chart's): a 14 pt title on 14 pt text stays 14 pt (F-V-05)
