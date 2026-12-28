@@ -120,7 +120,7 @@ import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, typ
 import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
-import { RING_VIEW_NAMES, depthCentres, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
@@ -13421,16 +13421,4 @@ function depthMiddles(doc: Doc, ids: number[]): Map<number, number> {
     for (const x of part) out.set(x, mid);
   }
   return out;
-}
-
-/** Do these atoms' depths show a configuration (depthCentres: as the engine is shown the drawing)? */
-function depthShowsStereo(doc: Doc, ids: number[]): boolean {
-  const seen = new Set<number>();
-  for (const id of ids) {
-    if (seen.has(id) || !doc.atoms.has(id)) continue;
-    const f = doc.fragmentOf(id);
-    for (const x of f) seen.add(x);
-    if (depthCentres(doc, f).size) return true;
-  }
-  return false;
 }
