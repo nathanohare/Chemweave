@@ -7,3 +7,4 @@ Fixed: Labels: N3CN, N3PbPh3, NCZnCN, NO2Na, NO2K and CD2N2 are read as cyanogen
 Fixed: Labels: typing O2CNa, O2CK or O2CLi in a label no longer stops with an error; it is marked as not read.
 Fixed: Molfiles and SMILES: a double bond to a label at its end, such as =CHMe or =NOH, is written with its E or Z left open, not as the isomer that the side of the label happened to give.
 Fixed: Molfiles and SMILES: hundreds of labels of thousands of atoms each, such as (CH2)1900, no longer take many seconds and use up memory: past 100,000 atoms such a label is listed as not read.
+Changed: Copy as SMILES names the labels that were not read as chemistry, which the SMILES holds as *.
