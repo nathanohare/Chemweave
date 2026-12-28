@@ -55,16 +55,19 @@ function pairsFromDonors(molblock: string): string {
 /**
  * The engine's molfile with every double bond the SMILES leaves open marked "either". The engine marks one itself, but not
  * beside a double bond whose E or Z is given, the second of C/C=C/C=CC, which would be read from its layout as E: such a
- * bond has a descriptor in the molfile read back and none in the SMILES.
+ * bond has a descriptor in the molfile read back and none in the SMILES. Null when a bond the SMILES gives as E is laid out Z or the other
+ * way round, as CoordGen lays out trans-cyclooctene.
  */
-function openBondsMarked(rdkit: { get_mol(s: string): EngineMol | null }, mol: EngineMol, molblock: string, smiles: string): string {
+function openBondsMarked(rdkit: { get_mol(s: string): EngineMol | null }, mol: EngineMol, molblock: string, smiles: string): string | null {
   if (!/[/\\]/.test(smiles) || !mol.get_stereo_tags) return molblock;
-  const bonds = (m: EngineMol): [number, number][] => ((JSON.parse(m.get_stereo_tags!()) as { CIP_bonds?: [number, number, string][] }).CIP_bonds ?? []).map(([a, b]) => [a + 1, b + 1]);
+  // (each double bond's atoms, in the molfile's order, and its E or Z)
+  const bonds = (m: EngineMol) => new Map(((JSON.parse(m.get_stereo_tags!()) as { CIP_bonds?: [number, number, string][] }).CIP_bonds ?? []).map(([a, b, tag]) => [`${Math.min(a, b) + 1} ${Math.max(a, b) + 1}`, tag]));
   const drawn = rdkit.get_mol(molblock);
   try {
     if (!drawn?.is_valid()) return molblock;
-    const said = new Set(bonds(mol).map(([a, b]) => `${Math.min(a, b)} ${Math.max(a, b)}`));
-    const open = new Set(bonds(drawn).map(([a, b]) => `${Math.min(a, b)} ${Math.max(a, b)}`).filter((bond) => !said.has(bond)));
+    const said = bonds(mol), shown = bonds(drawn);
+    if ([...said].some(([bond, tag]) => shown.has(bond) && shown.get(bond) !== tag)) return null;
+    const open = new Set([...shown.keys()].filter((bond) => !said.has(bond)));
     if (!open.size) return molblock;
     const isOpen = (a: string, b: string) => open.has(`${Math.min(+a, +b)} ${Math.max(+a, +b)}`);
     return molblock.split('\n').map((line) => {
@@ -97,7 +100,11 @@ export function smilesMolblock(rdkit: { get_mol(s: string): EngineMol | null }, 
       }
       if (!laid) mol.set_new_coords(false);
     }
-    return pairsFromDonors(openBondsMarked(rdkit, mol, cx ? starsAsR(mol.get_v3Kmolblock()) : mol.get_molblock(), smiles));
+    const written = () => (cx ? starsAsR(mol.get_v3Kmolblock()) : mol.get_molblock());
+    let marked = openBondsMarked(rdkit, mol, written(), smiles);
+    // (the classic layout keeps a trans double bond in a ring of eight)
+    if (marked === null) { mol.set_new_coords(false); marked = openBondsMarked(rdkit, mol, written(), smiles) ?? written(); }
+    return pairsFromDonors(marked);
   } finally {
     mol.delete();
   }

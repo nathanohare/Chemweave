@@ -31,6 +31,13 @@ describe('a double bond left open beside one that is given', () => {
     expect(await back('C1=CCCC=CCC1')).toEqual([0, '(Z)(Z)']);
     expect(await back('C1=CCCCCCC1')).toEqual([0, '(Z)']);
   });
+  it('keeps the trans of a ring of eight that is written so, trans-cyclooctene', async () => {
+    // (E in the SMILES, by IUPAC 2013, P-93.4.2; read back from the drawing)
+    for (const smiles of ['C1/C=C/CCCCC1', 'OC1CC/C=C/CCC1', 'C1CCC/C=C/CC1']) {
+      const [s] = await structures((await drawingOfMany([{ text: smiles, kind: 'smiles' }])).doc) as unknown as { smiles: string }[];
+      expect(rdkit.get_mol(s.smiles)!.get_stereo_tags!(), smiles).toContain('(E)');
+    }
+  });
   it('is not marked where there is no choice', () => {
     for (const smiles of ['C/C=C/C', 'C/C=C/C=C', 'C/C=C/C=C(C)C', 'C/C=C/C=C/C', 'C/C=C/c1ccccc1', 'C/C=C/C=C=C']) expect(molblock(smiles), smiles).not.toMatch(/^ *\d+ +\d+  2  3/m);
   });
