@@ -1,1 +1,1 @@
-Fixed: Knowledge Base: a boiling point given in K or °F is no longer replaced by a later °C value of another reading or one whose pressure cannot be read.
+Fixed: Knowledge Base: a boiling point given in K or °F with its pressure is no longer replaced by a °C value that is not the same reading.

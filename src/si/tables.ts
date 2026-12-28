@@ -258,7 +258,11 @@ export function padColumns(t: Json, n: number): void {
   while (cols.length < n) cols.push('center');
   if (ids) for (let c = had; c < n; c++) ids.cols.push(freshId());
   // (SI Assistant's "widths": a new column's fits its text)
-  if (Array.isArray(t.widths)) while (t.widths.length < n) t.widths.push(null);
+  if (Array.isArray(t.widths)) {
+    // (none left over from columns that went)
+    if (t.widths.length > had) t.widths.length = had;
+    while (t.widths.length < n) t.widths.push(null);
+  }
 }
 
 /** Remove column `c`. A merged cell starting there moves right a column; one passing through it gets narrower. */
@@ -412,7 +416,7 @@ export function pasteCells(t: Json, r: number, c: number, cells: Json[][]): void
   const width = Math.max(0, maxOf(cells.map((x) => x.length)));
   if (!cells.length || !width) return;   // (nothing pasted: no merged cell is split)
   const had = tableIds(t), ids = had && { rows: [...had.rows], cols: [...had.cols] }, before = ids && cellTexts(rows, ids.cols.length);
-  while (colCount(t) < c + width) insertColumn(t, colCount(t));
+  padColumns(t, c + width);
   // (rows at the bottom: no merged cell passes through there, so they are plain rows made at once, not one insertRow, which looks over the whole table, for each)
   const n = colCount(t);
   while (rows.length < r + cells.length) rows.push(Array.from({ length: n }, () => ({ text: '' })));
