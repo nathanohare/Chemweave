@@ -79,6 +79,16 @@ describe('an oxo complex', () => {
     expect(beside('MoO3(Cl)2', -2)).toBe(canon('O=[Mo-2](=O)(=O)(Cl)Cl'));
     same('[MoO3(Cl)2]2-', 'O=[Mo-2](=O)(=O)(Cl)Cl');
     same('K[CrO3(Cl)]', '[K+].O=[Cr-](=O)(=O)Cl');
+    // (a group's name with a hyphen, a charged carboxylate, and a charge after a halide without brackets)
+    const tBuO = 'CC(C)(C)O[Cr-](=O)(=O)=O', benzoate = 'O=C(c1ccccc1)O[Cr-](=O)(=O)=O';
+    for (const [text, ion] of [['CrO3(Ot-Bu)', tBuO], ['CrO3(O2CPh)', benzoate]]) {
+      expect(beside(text, -1), text).toBe(canon(ion));
+      same(`[${text}]-`, ion);
+      same(`K[${text}]`, `[K+].${ion}`);
+    }
+    same('[MoO3(Oi-Pr)2]2-', 'CC(C)O[Mo-2](=O)(=O)(=O)OC(C)C');
+    same('[CrO3(py)Cl]-', 'O=[Cr-](=O)(=O)Cl.c1ccncc1');
+    same('K[Cr(O)3Cl]', '[K+].O=[Cr-](=O)(=O)Cl');
     // (potassium osmate(VIII), K2[OsO4(OH)2]: Greenwood and Earnshaw, chapter 25)
     same('K2[OsO4(OH)2]', '[K+].[K+].O=[Os-2](=O)(=O)(=O)(O)O');
     same('ReO3(O2CEt)', 'CCC(=O)O[Re](=O)(=O)=O');

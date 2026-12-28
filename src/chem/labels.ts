@@ -3341,7 +3341,9 @@ class LabelBuilder {
   seq(items: Item[]): void {
     let run: number[] = [], hydroxideOn = -1;
     const lastMetal = items.reduce((last, x, i) => (metalItem(x) ? i : last), -1);
-    items.forEach((it, k) => {
+    const plain = new Map<Item, Item>();
+    items.forEach((typed, k) => {
+      const it = plain.get(typed) ?? typed;
       const more = k < items.length - 1;
       if (isBond(it)) { this.nextOrder = it.bond; return; }
       const oxo = 'group' in it ? this.countedOxo(it, more) : null;
@@ -3471,9 +3473,15 @@ class LabelBuilder {
           // (a halide without brackets too, the Cl of ReO3Cl(py))
           const ligands = items.slice(k + 1).map((x) => (isBond(x) ? { name: '', count: 1 } : 'group' in x ? { name: x.order ? '' : x.group.map(itemText).join(''), count: Math.max(1, x.count) }
             : { name: x.tok.kind === 'el' && oneBond(elementNumber(x.tok.text) ?? 0) && !isH(x) ? x.tok.text : '', count: Math.max(1, x.tok.count) }));
-          const charge = [this.g.atoms[b].charge, ...items.slice(k + 1).map((x) => (!isBond(x) && 'group' in x && x.charge ? signedCharge(x.charge) : 0))].reduce((x, y) => x + y, 0);
+          const charge = [this.g.atoms[b].charge, ...items.slice(k + 1).map((x) => { const own = isBond(x) ? '' : 'group' in x ? x.charge : x.tok.charge; return own ? signedCharge(own) : 0; })].reduce((x, y) => x + y, 0);
           if (besideOxides(ligands, (HIGHEST_STATE[SYMBOLS[this.g.atoms[b].z]] ?? 0) - 2 * n - charge - this.given - this.ext - (this.g.atoms[b].hCount ?? 0))) {
             for (let r = 0; r < n; r++) { last = this.add(z, { ...extra }); this.bond(b, last, 2); }
+            // (the charge typed after a halide without brackets, [CrO3(py)Cl]−, is the ion's, on its metal)
+            for (const x of items.slice(k + 1)) {
+              if (isBond(x) || !('tok' in x) || !x.tok.charge) continue;
+              this.g.atoms[b].charge += signedCharge(x.tok.charge);
+              plain.set(x, { tok: { ...x.tok, charge: '' } });
+            }
             made();
             return;
           }
@@ -7608,7 +7616,7 @@ export const isMetalIonBeside = (a: { label?: string | null; charge?: number; gr
  */
 export function oxideIon(label: string, charge: number, ext = 0): MiniGraph | null {
   const text = label.trim(), n = Math.abs(charge);
-  if (n > 4 || !/^[A-Z][a-z]?(?:O[34]|\(O\)[34])(?=[(CBFI])[^+\-−⁺⁻]+$/.test(text) || leadingMetal(text) === null) return null;
+  if (n > 4 || !/^[A-Z][a-z]?(?:O[34]|\(O\)[34])(?=[(CBFI])(?:[^+\-−⁺⁻]|[a-z]-(?=[A-Z]))+$/.test(text) || leadingMetal(text) === null) return null;
   const g = labelGraph(`[${text}]${['', '', '²', '³', '⁴'][n]}${charge > 0 ? '⁺' : '⁻'}`, ext);
   if (!g || g.atoms[0].charge !== charge || !isMetal(g.atoms[0].z) || g.atoms.some((x) => x.dummy)) return null;
   return { ...g, atoms: g.atoms.map((x, i) => (i ? x : { ...x, charge: 0 })) };
@@ -7645,14 +7653,15 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   // (I3 or Br3 alone with a − beside it is the ion I3− and Br3− are, its atoms joined as they are there: the − is the caller's to add)
   const ion = ext === 0 && a.charge === -1 ? BARE_IONS[a.label?.trim() ?? ''] : undefined;
   if (ion) return ion;
+  // (a metal's oxides and ligands with a charge beside them, before the − is taken for one on an oxygen)
+  const oxides = a.label && a.charge ? oxideIon(a.label, a.charge, ext) : null;
+  if (oxides) return oxides;
   // (a sulfinate's or phosphinate's − beside it, O2SPh and PhSO2: read from the O that takes it)
   // (a solvated alkali ion's + and a diazo anion's −, set beside the label: read with them, the charge the caller's to add)
   if ((a.charge === 1 || a.charge === -1) && a.label && !NICKNAMES[a.label] && (a.charge === 1 ? leadingMetal(a.label) !== null : a.label.includes('N2'))) { const g = chargedWhole(a.label, ext, a.charge); if (g !== undefined) return g; }
   if (a.charge === -1 && ext === 0 && a.label) { const r = buildLabel(a.label, 0, -1); if (r.oxyanion) return r.g; }
   // (a phosphate's 2−, one on each of two oxygens: the graph carries its charges, negativeChargeSite adds none)
   if (a.charge === -2 && a.label) { const r = buildLabel(a.label, ext, -2); if (r.dianion) return r.g; }
-  const oxides = a.label && a.charge ? oxideIon(a.label, a.charge, ext) : null;
-  if (oxides) return oxides;
   // (a metal's label, its charge beside it: AlCl2OMe2 with a − has two methoxides, as AlCl2OMe2− has)
   const read = a.label && a.charge && !NICKNAMES[a.label] && leadingMetal(a.label) !== null ? countedInBrackets(a.label, ext, a.charge) : a.label;
   return read ? labelGraph(read, ext, a.charge ? undefined : bonds) : null;
