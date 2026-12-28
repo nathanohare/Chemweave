@@ -329,7 +329,7 @@ describe('structures and chemistry in Excel files', () => {
     expect(s.cell(1, 0)?.input).toBe('CO');
     expect(s.cell(2, 0)?.structure).toBeTruthy();
     expect(s.cell(1, 1)?.input).toBe('999');
-    expect(warnings).toEqual(['2 structure or calculated cells were changed in another program: they show what that program saved.']);
+    expect(warnings).toEqual(['2 structure or calculated cells were changed in another program: they show what that program saved. Cells: Sheet1!A2, Sheet1!B2.']);
   });
 
   it('reads the hidden part only when it is ours', async () => {
