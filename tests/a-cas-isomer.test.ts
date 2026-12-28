@@ -8,15 +8,20 @@ import { drawnOutMolfile } from '../src/chem/molfile';
 import { Doc } from '../src/model';
 
 /** Square planar platinum with two chlorides and two ammines, cis or trans. */
-function platin(cis: boolean): string {
+function platin(cis: boolean, dative = false): string {
   const doc = new Doc();
   doc.edit('Draw', () => {
     const pt = doc.addAtom(0, 0, 78);
     const at = [[-14, -14], [14, -14], [14, 14], [-14, 14]];
     const kinds = cis ? ['Cl', 'Cl', 'N', 'N'] : ['Cl', 'N', 'Cl', 'N'];
-    at.forEach(([x, y], i) => doc.addBond(pt.id, doc.addAtom(x, y, kinds[i] === 'Cl' ? 17 : 7).id, kinds[i] === 'N' ? { type: 'dative' } as never : undefined));
+    at.forEach(([x, y], i) => {
+      const other = doc.addAtom(x, y, kinds[i] === 'Cl' ? 17 : 7).id;
+      // (an ammine gives its lone pair to the platinum)
+      if (kinds[i] === 'N' && dative) doc.addBond(other, pt.id, 1, 'dative');
+      else doc.addBond(pt.id, other);
+    });
   });
-  return drawnOutMolfile(doc, doc.atoms.keys()).molblock;
+  return drawnOutMolfile(doc, doc.atoms.keys(), { coordination: true }).molblock;
 }
 
 const smiles = 'N.N.Cl[Pt]Cl';
@@ -24,10 +29,12 @@ const deps = (molfile: string): CasDeps => ({ library: async () => [{ cas: '1566
 
 describe('CAS RN of a metal isomer', () => {
   it('is not taken from the other isomer in the Compound Library', async () => {
-    const cis = platin(true), trans = platin(false);
+    for (const dative of [false, true]) {
+    const cis = platin(true, dative), trans = platin(false, dative);
     expect(leftOutStereo(cis)).not.toBe(leftOutStereo(trans));
     expect((await casForStructure(smiles, deps(cis), false, cis)).kind).toBe('found');
     expect((await casForStructure(smiles, deps(cis), false, trans)).kind).not.toBe('found');
     expect(casKey(smiles, cis)).not.toBe(casKey(smiles, trans));
+    }
   });
 });

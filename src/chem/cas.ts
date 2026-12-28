@@ -187,7 +187,7 @@ export function casKey(smiles: string, molfile = ''): string {
   return iso ? `${smiles}\t${iso}` : smiles;
 }
 
-const ISOMER_NOTE = 'This was looked up by SMILES, which doesn\'t tell isomers like this apart. Check that it is the number of this one.';
+export const ISOMER_NOTE = 'This was looked up by SMILES, which doesn\'t tell isomers like this apart. Check that it is the number of this one.';
 /** A note for an answer found by SMILES alone, of a structure whose isomer the SMILES doesn't say. */
 export function isomerNote(note: string, molfile = ''): string {
   return molfile && leftOutStereo(molfile) ? [note, ISOMER_NOTE].filter(Boolean).join(' ') : note;

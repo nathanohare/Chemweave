@@ -24,13 +24,13 @@ function oddOrder(list: number[]): boolean | null {
 /** Groups of more atoms than this, or alike for more rounds, aren't compared: they are taken as different. A file can hold a group of any size. */
 const MOST_ATOMS = 500, MOST_ROUNDS = 64, MOST_PICKS = 200;
 
-/** A label's graph with the hydrogens written as atoms, C([H])([H])C, counted on the atom they are on, as CC has them; not those on atom `at`, nor a D. `now`: each atom's place in it. */
-function foldHydrogens(g: MiniGraph, at: number): { g: MiniGraph; now: (k: number) => number } {
+/** A label's graph with the hydrogens written as atoms, C([H])([H])C, counted on the atom they are on, as CC has them; not those on atom `at`, nor atom `at` or `other` itself, nor a D. `now`: each atom's place in it. */
+function foldHydrogens(g: MiniGraph, at: number, other?: number): { g: MiniGraph; now: (k: number) => number } {
   const deg = g.atoms.map(() => 0), sum = g.atoms.map(() => 0), more = g.atoms.map(() => 0), to = new Map<number, number>();
   for (const b of kekulize(g)) for (const k of [b.a, b.b]) { deg[k]++; sum[k] += b.order; }
   for (const b of g.bonds) for (const [h, k] of [[b.a, b.b], [b.b, b.a]]) {
     const x = g.atoms[h];
-    if (x.z === 1 && h !== at && !x.iso && !x.charge && !x.rad && !x.dummy && deg[h] === 1 && b.order === 1 && k !== at && g.atoms[k].z !== 1) { to.set(h, k); more[k]++; }
+    if (x.z === 1 && h !== at && h !== other && !x.iso && !x.charge && !x.rad && !x.dummy && deg[h] === 1 && b.order === 1 && k !== at && g.atoms[k].z !== 1) { to.set(h, k); more[k]++; }
   }
   if (!to.size) return { g, now: (k) => k };
   const gone = new Set([...to.keys()].flatMap((h) => g.atoms[h].sid ?? [])), ref = (x: StereoRef): StereoRef => (typeof x === 'number' && gone.has(x) ? 'H' : x);
@@ -62,7 +62,7 @@ function towards(g: MiniGraph, from: number, to: number): number {
 export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolean; gives?: boolean; end?: { at: number; other: number }; shared?: boolean } = {}): boolean {
   const from = own.end?.at ?? 0;
   if (whole.atoms.length < 3 || whole.atoms[from].dummy || whole.atoms[from].chiral) return false;
-  const { g, now } = whole.atoms.length > MOST_ATOMS ? { g: whole, now: (k: number) => k } : foldHydrogens(whole, from);
+  const { g, now } = whole.atoms.length > MOST_ATOMS ? { g: whole, now: (k: number) => k } : foldHydrogens(whole, from, own.end?.other);
   const at = now(from), head = g.atoms[at];
   const link = own.end ? towards(g, at, now(own.end.other)) : -1;
   // (a written hydrogen is none of the groups, as the file writer has it; a D is one)
