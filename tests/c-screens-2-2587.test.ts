@@ -14,7 +14,8 @@ vi.mock('../src/render/images', async (orig) => ({
 
 import { ACS_1996, type DocStyle } from '../src/style';
 import { Doc, type TextRun } from '../src/model';
-import { Deck, defaultMaster, defaultNotesHF, type ShowSetup } from '../src/deck/deck';
+import { Deck, defaultMaster, defaultNotesHF } from '../src/deck/deck';
+import type { ShowSetup } from '../src/deck/show-setup';
 import { openConvertFigureWindow } from '../src/ui/convert-figure-dialog';
 import { openReview } from '../src/ui/import-review';
 import type { ReadResult } from '../src/recognise/reader';
