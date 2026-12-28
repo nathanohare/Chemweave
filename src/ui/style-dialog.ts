@@ -540,6 +540,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       own(headLength, 'arrowHeadLength');
       own(headWidth, 'arrowHeadWidth');
       const sc: StyleScheme = {};
+      // (what the style sets itself and the boxes still show stays set, also where Settings says the same now)
+      const kept = shown.scheme ?? {};
       const rf = resultsFont.value.trim(), rs = parseFloat(resultsSize.value);
       if (rf && rf !== (st.arrowTextFont ?? st.captionFont)) st.resultsTextFont = rf; else delete st.resultsTextFont;
       if (Number.isFinite(rs) && rs > 0 && Math.abs(rs - (st.arrowTextSize ?? st.captionSize)) > 1e-6) st.resultsTextSize = within(LIMITS.captionSize, Math.round(rs * 10) / 10); else delete st.resultsTextSize;
@@ -547,13 +549,13 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
         const v = i.value.trim() === '' ? undefined : clampSchemeDistance(k, parseFloat(i.value));
         if (v !== undefined) sc[k] = v;
       }
-      if (align.value !== schemePrefs.textAlign && (align.value === 'left' || align.value === 'center' || align.value === 'right')) sc.textAlign = align.value;
+      if ((align.value !== schemePrefs.textAlign || kept.textAlign === align.value) && (align.value === 'left' || align.value === 'center' || align.value === 'right')) sc.textAlign = align.value;
       const below = alignBelow.value;
-      if (below !== (schemePrefs.textAlignBelow ?? '')) { if (below === 'left' || below === 'center' || below === 'right') sc.textAlignBelow = below; else if (below === '') sc.textAlignBelow = null; }
+      if (below !== (schemePrefs.textAlignBelow ?? '') || (kept.textAlignBelow !== undefined && (kept.textAlignBelow ?? '') === below)) { if (below === 'left' || below === 'center' || below === 'right') sc.textAlignBelow = below; else if (below === '') sc.textAlignBelow = null; }
       const res = alignResults.value;
-      if (res !== (schemePrefs.textAlignResults ?? '')) { if (res === 'left' || res === 'center' || res === 'right') sc.textAlignResults = res; else if (res === '') sc.textAlignResults = null; }
-      if (listLeft.checked !== (schemePrefs.listLeft ?? true)) sc.listLeft = listLeft.checked;
-      if (fit.checked !== schemePrefs.fit) sc.fit = fit.checked;
+      if (res !== (schemePrefs.textAlignResults ?? '') || (kept.textAlignResults !== undefined && (kept.textAlignResults ?? '') === res)) { if (res === 'left' || res === 'center' || res === 'right') sc.textAlignResults = res; else if (res === '') sc.textAlignResults = null; }
+      if (listLeft.checked !== (schemePrefs.listLeft ?? true) || kept.listLeft === listLeft.checked) sc.listLeft = listLeft.checked;
+      if (fit.checked !== schemePrefs.fit || kept.fit === fit.checked) sc.fit = fit.checked;
       if (Object.keys(sc).length) st.scheme = sc; else delete st.scheme;
       const idLook = readTied(idCtl, st, 'label'), tiedLook = readTied(capCtl, st, 'caption');
       if (idLook) st.idLook = idLook; else delete st.idLook;

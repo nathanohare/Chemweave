@@ -3013,6 +3013,16 @@ class CdxmlWriter {
     return true;
   }
 
+  /** Whether a projection's own shape is unchanged while what the file says of its structure is not: the structure was changed, and it is not drawn again yet, or its bond has moved. */
+  private newmanBehind(s: Shape): boolean {
+    const link = s.newman?.link;
+    if (!link) return false;
+    return !!newmanForFile(this.doc, s.newman!).link?.stale || [link.front, link.back].some((id) => {
+      const now = this.doc.atoms.get(id), was = this.orig<Atom>('a', id);
+      return now?.x !== was?.x || now?.y !== was?.y;
+    });
+  }
+
   /**
    * A design shape: in ChemDraw a group of curves (the fill, the outline and any detail lines)
    * and its text, tagged with the shape so this program reads it back as the shape.
@@ -3020,7 +3030,7 @@ class CdxmlWriter {
   private writeGeo(s: Shape): void {
     const e = this.source('s', s.id, ['group']);
     const o = this.orig<Shape>('s', s.id);
-    if (e && o && sameExcept(s, o, [])) return;
+    if (e && o && sameExcept(s, o, []) && !this.newmanBehind(s)) return;
     let g = e;
     if (!g) {
       g = this.el('group', { id: s.id });
@@ -3128,7 +3138,7 @@ class CdxmlWriter {
     const { id: _, grpName: _gn, ...look } = s;
     // a frame takes what lies inside it again on opening (ids change between files)
     if (look.frame) look.frame = { ...look.frame, atoms: [], speciesAtoms: undefined, captions: [], arrows: [], shapes: [] };
-    if (look.newman) look.newman = newmanForFile(this.doc, look.newman);
+    if (look.newman) look.newman = newmanForFile(this.doc, look.newman, s.frame);
     if (ringPts) look.poly = ringPts.map((p) => ({ x: p.x, y: p.y }));
     // with the group's box as saved (ChemDraw rewrites BoundingBox when the group is moved), in the
     // tag: ChemDraw and CDX drop attributes of our own

@@ -8,6 +8,7 @@ import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
 import { arrowKind } from '../chem/reaction';
+import { fragmentKey, isHeldKey } from '../design/newman';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
@@ -190,6 +191,9 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
         }
         copy.orb = { ...copy.orb, id: n };
       }
+      // (a Newman projection still waiting to be drawn again waits as a copy too)
+      const link = copy.newman?.link;
+      if (link?.key && !isHeldKey(link.key) && fragmentKey(doc, link.front, link.key) !== link.key) link.key = '';
       out.addShape(copy);
       seen(id);
     }

@@ -243,6 +243,8 @@ export interface WorkspaceHooks {
   opened?(tab: Tab): void;
   /** A ChemDraw style sheet (.cds) was opened into this drawing tab: offer its settings as a drawing style. */
   styleSheet?(tab: Tab, style: DocStyle): void;
+  /** A tab (none: any) is about to close: a save just made of a file of it that is open in its own program (an embedded object) is brought in first, so it is asked about. */
+  bringIn?(tab?: Tab): Promise<void>;
   /** A tab is about to close (before asking to save it): finish any typing or structure being drawn. */
   closing?(tab: Tab): void;
   /** Typing in the tab showing is held out of its cell while a data validation alert asks: the window waits for the answer. */
@@ -858,7 +860,7 @@ export class Workspace {
   }
 
   /** The tab, or once it is closed, the window that has taken over what it held (that window's own, and so on). */
-  private heirOf(tab: Tab): Tab {
+  heirOf(tab: Tab): Tab {
     for (let h = this.heirs.get(tab); h && !this.tabs.includes(tab); h = this.heirs.get(tab)) tab = h;
     return tab;
   }
@@ -1763,6 +1765,15 @@ export class Workspace {
       this.leavePaneOf(tab);
       if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
+    // (an embedded object saved in its program a moment ago is brought in, unless another window of the document goes on watching it)
+    if (tab.document && this.hooks.bringIn && !this.tabs.some((w) => w.windowOf === tab)) {
+      await this.hooks.bringIn(tab);
+      if (!this.tabs.includes(tab)) return true;
+      if (tab.windowOf) { this.drop(tab); return true; }
+      if (tab === this.active) this.hooks.closing?.(tab);
+      if (this.heldTyping()) return false;
+      this.noteChange(tab);
+    }
     const heir = this.handOver(tab);
     if (heir) { this.drop(tab, heir); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
@@ -1865,12 +1876,16 @@ export class Workspace {
       // about it would drop that typing; and a caption being typed in the split screen canvas is finished there)
       if (this.heldTyping()) return false;
       const paneLeave = () => { if (this.pane && this.pane !== this.active && this.tabs.includes(this.pane)) { this.hooks.paneLeave?.(this.pane); this.noteChange(this.pane); } };
+      const bringIn = async () => { if (this.hooks.bringIn) { await this.hooks.bringIn(); for (const t of this.tabs) if (t.document) this.noteChange(t); } };
       paneLeave();
       for (;;) {
+        await bringIn();
+        let asked = false;
         for (const t of [...this.tabs]) {
           if (!t.dirty || t.windowOf || discard.includes(t)) continue;
           this.activate(t);
           const answer = await askSaveChanges(t.name);
+          asked = true;
           if (answer === 'cancel') return false;
           if (answer === 'save' && !(await this.save(t))) return false;
           if (answer === 'discard') { discard.push(t); this.discardedTabs.add(t); marks.set(t, mark(t)); if (t.mode === 'si') this.hooks.si?.stopAutoSave?.(t); }
@@ -1888,16 +1903,23 @@ export class Workspace {
           for (const t of [...this.tabs]) if (t.mode === 'si') { await this.hooks.si.flush(t); this.noteChange(t); }
         }
         this.noteChange(this.active);
-        for (let i = discard.length - 1; i >= 0; i--) {
-          const t = discard[i];
-          if (this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) {
-            discard.splice(i, 1);
-            this.discardedTabs.delete(t);
+        // (one changed since Don't Save was chosen for it is asked about again)
+        const askAgain = () => {
+          for (let i = discard.length - 1; i >= 0; i--) {
+            const t = discard[i];
+            if (this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) {
+              discard.splice(i, 1);
+              this.discardedTabs.delete(t);
+            }
           }
-        }
+        };
+        askAgain();
         // (a cell whose typing a data validation alert still holds: never closed unanswered, as it isn't in the workbook yet)
         if (!discard.includes(this.mainOf(this.active)) && this.heldTyping()) return false;
-        if (!this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t))) break;
+        const left = () => this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t));
+        // (an embedded object saved in its program while a question was up)
+        if (asked && !left()) { await bringIn(); askAgain(); }
+        if (!left()) break;
       }
       for (const t of discard) this.hooks.si?.discarded(t);
       closing = true;
@@ -2209,6 +2231,9 @@ export class Workspace {
       // only when it keeps that file saved (else it is dropped, and the changes stay unsaved)
       if (ref === null || name === null) {
         if (how === 'autosaved' && !this.canAutoSave(tab)) got = false;
+        // (Work on a Copy chosen while it waited: the copy has no file, so it is asked where to put it)
+        // (nor is anyone asked about a tab closed meanwhile)
+        else if (!this.savesInPlace(tab)) got = this.tabs.includes(tab) ? 'save-as' : false;
         else got = await this.writeOnce(tab, tab.ref, tab.name, how, going, [], false, false, showing);
       } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own, showing);
     } finally {
@@ -2247,6 +2272,15 @@ export class Workspace {
     const drawing = !tab.deck && !tab.book && !tab.document;
     let changes = 0;
     const was = tab.ref;
+    // (Work on a Copy chosen while a save to the tab's own file was under way: that file is someone else's to save now)
+    // (also where another window of the document took over from the tab, closed meanwhile: heirOf)
+    const moved = (from: FileRef) => {
+      const at = (r: FileRef) => r === from || sameRef(r, from), heir = this.heirOf(tab);
+      // (that window has the file as it was until this save hands it on: savedFor)
+      return !at(tab.ref) || (heir !== tab && !at(heir.ref) && heir.ref !== was && !sameRef(heir.ref, was));
+    };
+    const movedOff = () => (ref === was || sameRef(ref, was)) && moved(was);
+    const saidMoved = () => { this.hooks.flash(`${name} was already being saved when the copy was made, so your last changes are in it too. ${this.heirOf(tab).name} is still to be saved.`, 9000); return false; };
     let enc;
     try {
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
@@ -2289,6 +2323,7 @@ export class Workspace {
       // (an AutoSave already encoding when the Save Changes question opened or Don't Save was chosen
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
+      if (movedOff()) return false;
       await writeFile(ref, name, enc.data, enc.type, { own: !!own, ...(own === 'new' ? { createNew: true } : {}) });
       // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
       if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, { ext: extensionOf(name), formats: formatsOf(tab.book, extensionOf(name)) });
@@ -2309,6 +2344,8 @@ export class Workspace {
       else await showError(msg);
       return false;
     }
+    // (the write had begun by then: the copy stays a copy, unsaved, and what went to the file is said)
+    if (movedOff()) return saidMoved();
     if (!drawing) {
       tab.savedEdits = edits;
       tab.dirty = (tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits) !== edits;
@@ -2317,15 +2354,23 @@ export class Workspace {
     }
     tab.ref = ref;
     tab.name = name;
+    const { savedAt, savedHow, ketJson, wordInside, macrosLeftOut } = tab;
     // (saved by hand without its macros: AutoSave may save it from here on)
     if (tab.book?.macros && !auto) tab.macrosLeftOut = extensionOf(name) !== XLSM.extension;
     // (which JSON the file now holds: Ketcher's only when it was just written as KET, so a Save As to
     // another .json name, written as ChemDoodle JSON, is saved as that again)
     if (enc.type === KET) tab.ketJson = true; else delete tab.ketJson;
     delete tab.wordInside;
-    tab.savedAt = Date.now();
+    const at = tab.savedAt = Date.now();
     tab.savedHow = how;
-    tab.stamp = await stampOf(ref);
+    const stamp = await stampOf(ref);
+    if (ref.kind !== 'none' && moved(ref)) {
+      // (nor is the copy said to be saved, or to hold what the file does)
+      if (tab.savedAt === at) Object.assign(tab, { savedAt, savedHow });
+      Object.assign(tab, { ketJson, wordInside, macrosLeftOut });
+      return saidMoved();
+    }
+    tab.stamp = stamp;
     // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)
     tab.stampUnknown = !tab.stamp && (ref.kind === 'path' || ref.kind === 'handle');
     // (typed in while its stamp was read, in another window too: that is unsaved)
