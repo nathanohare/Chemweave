@@ -983,13 +983,39 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
 
 // ---------------------------------------------------------------- Excel's own chart parts, kept
 
+/** Whether a chart's cache holds these values, and none at the errors among them (undefined). */
+function holdsAround(cache: Element, now: (number | string | null | undefined)[], numbers: boolean): boolean {
+  // (fewer points than cells: rows hidden when Excel wrote it, which can't be told apart; more: a whole column, read as far as the cells in use)
+  if (Number(kid(cache, 'ptCount')?.getAttribute('val') ?? 0) < now.length) return true;
+  const had = new Map(kids(cache, 'pt').map((pt): [number, string] => [Number(pt.getAttribute('idx')), kid(pt, 'v')?.textContent ?? '']));
+  return now.every((x, i) => {
+    const was = had.get(i) ?? '';
+    // (an error in the cache is written as its code, or left out)
+    if (x === undefined) return was === '' || was.startsWith('#');
+    if (x === null || x === '' || (numbers && typeof x !== 'number')) return was === '';
+    return numbers ? was !== '' && Math.abs(Number(was) - Number(x)) <= 1e-12 * Math.max(Math.abs(Number(was)), Math.abs(Number(x))) : was === String(x);
+  });
+}
+
+/** What reading a chart's reference went through. */
+export interface CacheWork {
+  /** The cells read. */
+  cells: number;
+  /** It holds more cells than a chart here reads. */
+  over?: boolean;
+  /** Asked for: the values of a reference that holds an error, for `around`. */
+  wantAround?: boolean;
+  /** The values around its errors (undefined at an error itself), when `wantAround` is set. */
+  around?: (number | string | null | undefined)[];
+}
+
 /**
  * A chart part kept from an Excel file, with the numbers and labels it caches beside each of its
  * references brought up to date (`valuesOf` gives what a reference holds now, as numbers or as
  * `text`, with null for an empty cell, or null when it can't be read). The part is returned as it
  * was when its caches already hold those.
  */
-export function refreshChartCaches(text: string, valuesOf: (ref: string, text: boolean, work?: { cells: number; over?: boolean }) => (number | string | null)[] | null, stale?: () => void): string {
+export function refreshChartCaches(text: string, valuesOf: (ref: string, text: boolean, work?: CacheWork) => (number | string | null)[] | null, stale?: () => void): string {
   let doc: Document;
   try { doc = parseNoDoctype(text); } catch { return text; }
   if (doc.getElementsByTagName('parsererror').length) return text;
@@ -1016,10 +1042,14 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
       const cache = kid(el, tag === 'numRef' ? 'numCache' : 'strCache');
       if (!f || !cache) continue;
       if (cellsRead >= 2 * MAX_LEVEL_LABELS) { leave(); continue; }
-      const work: { cells: number; over?: boolean } = { cells: -1 };
+      const work: CacheWork = { cells: -1, wantAround: true };
       const values = valuesOf(f, tag === 'strRef', work);
       cellsRead += values ? values.length : Math.max(0, work.cells);
-      if (!values) { if (work.over) leave(); continue; }
+      if (!values) {
+        // (one with an error in it keeps its cache: said when the values around the error aren't those the cache holds)
+        if (work.over || (work.around && !holdsAround(cache, work.around, tag === 'numRef'))) leave();
+        continue;
+      }
       // (categories whose cells hold text now: numbers can't say them, so they become a reference to labels, as Excel
       // writes them; its labels are filled in with the others below. A scatter or bubble chart's x values stay numbers,
       // so one cell with text among them doesn't have the others drawn at 1, 2, 3…, unless none of them is a number)

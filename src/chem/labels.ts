@@ -4436,11 +4436,17 @@ function endsOpen(label: string): boolean {
 /** Whether a label with its groups first and a = or ≡ after their atom has no lone pair for a metal: on any double bond, and on a single one where its own atoms are short of a bond, Ph2C=N or Me2NC=O. */
 export function noPairWithBond(label: string, order: number): boolean {
   if (!/[=≡]/.test(label) || NICKNAMES[label]) return false;
-  const items = joinedByLast(groupItems(formulaGroups(tokenize(label)))), out = items?.some(isBond) ? leadingGroupsFirst(items) : null;
-  if (!out) return false;
-  const b = new LabelBuilder(0);
-  b.seq(out);
-  return order > 1 || !b.finish() || b.shortOfHydrogens() || b.fillsAny();
+  try {
+    const items = joinedByLast(groupItems(formulaGroups(tokenize(label)))), out = items?.some(isBond) ? leadingGroupsFirst(items) : null;
+    if (!out) return false;
+    const b = new LabelBuilder(0);
+    b.seq(out);
+    return order > 1 || !b.finish() || b.shortOfHydrogens() || b.fillsAny();
+  } catch (e) {
+    // (a label of thousands of atoms, Me2001C=O, is not read)
+    if (!(e instanceof TooBig)) throw e;
+    return false;
+  }
 }
 
 /**

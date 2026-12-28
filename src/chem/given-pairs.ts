@@ -5,10 +5,10 @@
 import { numberFirst } from './typed-charge';
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { carboxylateBeside, oneCharge } from '../label-charge';
-import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
+import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, noPairWithBond, parseSmiles, formulaGroups, halfOfDimer, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, halfOfDimer, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
@@ -164,21 +164,34 @@ export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (
     .filter((b) => !engineGives || wanted.get(b) !== 0);
 }
 
+/** The most lines to one label looked at for the pairs it gives. */
+const MOST_LINES = 64;
+
 /**
  * Lines from a label's first atom to a metal that take none of the donor's valence: a drawn dative
  * bond, or a line along which the label gives its lone pair (labelGivesPair, as in a file, and bridgingPairs).
  */
 export function headDonations(doc: Doc, a: Atom): Set<number> {
   const out = new Set<number>(), plain: Bond[] = [];
-  if (!a.label) return out;
+  // (a label a file gives very many bonds is no ligand, and each of its lines looks at all of them)
+  if (!a.label || (doc.adj.get(a.id)?.length ?? 0) > MOST_LINES) return out;
   for (const id of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(id)!;
-    const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+    const i = b.a1 === a.id ? b.beginAttach : b.endAttach;
+    // (a character past the first is the first atom's too after its hydrogens or groups, the N of H2NCH2CH2NH3+ or Me2NCH2CH2NMe3+; any later one is another atom's)
+    const at = i && (labelJoinAt(a.label, Math.max(0, doc.valenceSum(a.id) - (b.display === 'dative' ? 0 : b.order)), i, 0, true).k === 0) ? 0 : i;
     if (!at && otherIsMetal(doc, b, a.id) && (b.display === 'dative' || labelGivesPair(doc, a, b, { files: true }))) out.add(b.id);
     else if (!at && otherIsMetal(doc, b, a.id) && !outsideValence(b)) plain.push(b);
   }
   for (const b of bridgingPairs(doc, a, plain)) out.add(b.id);
   return out;
+}
+
+/** The valences a label can be read with when its charge is in its text (`text`, on a later atom: H2NCH2CH2NH3+): the first atom's line to a metal can be its lone pair then, which a charge beside the label rules out. */
+export function signedTextValences(doc: Doc, a: Atom, text: string): number[] {
+  const given = headDonations(doc, { ...a, label: text, charge: 0 }), drawn = doc.valenceSum(a.id);
+  if (!given.size) return [drawn];
+  return [drawn, valenceOfBonds((doc.adj.get(a.id) ?? []).filter((id) => !given.has(id)).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b)).map((b) => b.order))];
 }
 
 /** Is a label's atom a carbene's C, written with no hydrogens and its two bonds off the metal `own` (IMes, a CAAC)? */

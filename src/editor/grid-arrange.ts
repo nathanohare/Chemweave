@@ -88,18 +88,19 @@ function labelOwner(doc: Doc, c: Unit, structures: Unit[], bond: number): Unit |
  */
 export function readRows(boxes: Rect[]): number[][] {
   const order = boxes.map((_, i) => i).sort((a, b) => mid(boxes[a]).y - mid(boxes[b]).y || boxes[a].x1 - boxes[b].x1);
-  const rows: { band: { y1: number; y2: number }; items: number[] }[] = [];
+  const rows: { band: { y1: number; y2: number }; least: number; items: number[] }[] = [];
   for (const i of order) {
     const b = boxes[i];
     const last = rows[rows.length - 1];
     const overlap = last ? Math.min(last.band.y2, b.y2) - Math.max(last.band.y1, b.y1) : -Infinity;
-    const shorter = last ? Math.min(...last.items.map((k) => height(boxes[k])), height(b)) : 0;
+    const shorter = last ? Math.min(last.least, height(b)) : 0;
     // (flat things, a line of text, count as in the row when their middle is inside it)
     const inside = last && mid(b).y >= last.band.y1 && mid(b).y <= last.band.y2;
     if (last && (overlap >= 0.5 * Math.max(shorter, 1e-6) || (shorter < 1 && inside))) {
       last.items.push(i);
+      last.least = shorter;
       last.band = { y1: Math.min(last.band.y1, b.y1), y2: Math.max(last.band.y2, b.y2) };
-    } else rows.push({ band: { y1: b.y1, y2: b.y2 }, items: [i] });
+    } else rows.push({ band: { y1: b.y1, y2: b.y2 }, least: height(b), items: [i] });
   }
   return rows.map((r) => r.items.sort((a, b) => mid(boxes[a]).x - mid(boxes[b]).x));
 }

@@ -63,7 +63,8 @@ function roomFor(pixels: number, now: number): boolean {
  * (a vector picture, a turned or stretched canvas, a drawing too large, or no room beside those in use): the chart is then drawn.
  */
 function paintKept(ctx: CanvasRenderingContext2D, b: ChartBox, cw: number, ch: number): boolean {
-  if (typeof CanvasRenderingContext2D === 'undefined' || !(ctx instanceof CanvasRenderingContext2D)) return false;
+  // (a canvas on the page, or one of the Canvas's tiles, which are painted off it)
+  if (!(typeof CanvasRenderingContext2D !== 'undefined' && ctx instanceof CanvasRenderingContext2D) && !(typeof OffscreenCanvasRenderingContext2D !== 'undefined' && (ctx as unknown) instanceof OffscreenCanvasRenderingContext2D)) return false;
   const data = boxData(b);
   if (valuesIn(data) < SLOW_VALUES) return false;
   const m = ctx.getTransform(), k = Math.abs(m.a);
