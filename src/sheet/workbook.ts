@@ -33,6 +33,7 @@ import { headingUnit } from './template-units';
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, raisedOnly, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
+import { textCellKey } from './cell-match';
 import { dateToEdit, formatValue, showsPlainZero } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, within, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, looksUpEmpties, marksEmptyCellsPastUse, type CfHost } from './conditional';
@@ -884,6 +885,7 @@ export class Sheet {
   private cfHost(): CfHost {
     return {
       value: (r: number, c: number) => this.value(r, c),
+      keyIn: (cells) => textCellKey(this, cells),
       formulaAt: (f: string, home: { row: number; col: number }, r: number, c: number) => this.wb.formulaAt(this, f, home, r, c),
       // (null where a quarter of them or more hold something: going through them all is quicker then)
       usedIn: (r: Range) => ((this.cells.size + this.values.size) * 4 > (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) ? null : [...new Set([...this.keysIn(r), ...[...this.values.keys()].filter((k) => inRange(r, rowOf(k), colOf(k)))])].filter((k) => !this.emptyAt(rowOf(k), colOf(k))).sort((a, b) => a - b)),
@@ -1158,7 +1160,7 @@ export class Sheet {
    * table's header; else the nearest text above it in its column, when that is a heading with a
    * label and a unit (up to 200 rows up: past that, a heading of another section could sit
    * between, so none is guessed); else a row label with its unit in brackets in the cell to its
-   * left ("Target volume (mL)"). Any other text above (a heading with no unit, a section's title,
+   * left ("Target volume (mL)"); else the title of the plate it is a well of. Any other text above (a heading with no unit, a section's title,
    * a note such as "n.d.", a bare unit such as a sample called M) ends the search, so a heading
    * of a section further up is never taken; numbers, formulas and empty cells are passed.
    */
@@ -1177,6 +1179,31 @@ export class Sheet {
       const h = textOf(this.cell(row, col - 1)?.input);
       const u = h && h.trimEnd().endsWith(')') ? headingUnit(h) : null;
       if (u && u.label) return u.unit;
+    }
+    return this.plateUnit(row, col);
+  }
+
+  /**
+   * The unit in the title of a plate this cell is a well of ("Yield (%) in each well"): letters down its left side from A,
+   * numbers across its top from 1, and the title in the corner they leave or right above it. Null for any other cell.
+   */
+  private plateUnit(row: number, col: number): string | null {
+    const text = (r: number, c: number) => this.cell(r, c)?.input?.replace(/^'/, '').trim() ?? '';
+    // (a plate has at most 48 columns and 32 rows, A to AF)
+    let side = col, top = -1;
+    // (a letter typed in a well, an X or an OK, is no row's: looked past)
+    while (--side >= 0 && col - side <= 48) {
+      const letter = text(row, side);
+      if (!/^A?[A-Z]$/.test(letter)) continue;
+      const nth = letter.length === 2 ? 26 + letter.charCodeAt(1) - 64 : letter.charCodeAt(0) - 64, t = row - nth;
+      if (nth <= 32 && t >= 0 && text(t + 1, side) === 'A' && text(t, side + 1) === '1' && text(t, col) === String(col - side)) { top = t; break; }
+    }
+    if (top < 0) return null;
+    for (const r of [top, top - 1]) {
+      const title = r < 0 ? '' : text(r, side);
+      if (!title || title.length > 255 || title.startsWith('=')) continue;
+      const units = [...title.matchAll(/\(([^()]+)\)/g)].map((m) => headingUnit(`x (${m[1]})`)?.unit).filter((u) => u !== undefined);
+      return units.length === 1 ? units[0] : null;
     }
     return null;
   }
@@ -4506,6 +4533,12 @@ export class Workbook {
     // (a drawing with no atoms that has no molecule in it: blank rather than #VALUE!)
     if (isError(p)) return s.contents.atoms?.length || p.code !== '#VALUE!' ? p : '';
     return p.smiles;
+  }
+
+  /** What a drawing shows of its isomer that its SMILES leaves out, cis or trans at a metal (chem/left-out-stereo.ts), where it is worked out. */
+  structureIsomer(s: Structure): string | undefined {
+    const p = this.chem?.structure(s, this.drawingStyle);
+    return !p || isError(p) ? undefined : p.isomer;
   }
 
   /**

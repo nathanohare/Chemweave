@@ -77,6 +77,8 @@ function couplingsSaid(before: string): number {
   return letters ? (/^[dtq]+$/.test(letters) ? letters.length : 1) : 0;
 }
 
+/** A carbon's label with its shift and more in brackets, "C-2 (128.4, d, J = 8.0 Hz)", "C-3 (21.4 and minor 20.1)": [1] what is before, [2] the shift, [3] the rest. */
+export const LABELED_CARBON_BRACKET = /(^\s*|[,;]\s*)C(?:q|H[23]?)?-?\d{1,2}[a-z'′″]{0,2}(?:\s?\/\s?C?-?\d{1,2}[a-z'′″]{0,2}){0,3}\s{0,3}\(\s{0,3}(-?\d{1,3}\.\d{1,3})\s{0,3}(?:ppm\s{0,3})?(?:[,;]|and\s)\s{0,3}((?:\d{1,2}\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d.-])(?:[^()]|\([^()]{0,40}\)){0,120})\)/g;
 /** Whether what follows a shift in its label's bracket has another shift, "d, 7.30, d", "2×C, 128.4": not a coupling, "J = 8.0, 1.5, 0.5 Hz", nor a literature value.
  *  Couplings with no Hz, "dd, J = 8.0, 1.5, 2H", are as many as the multiplicity says; with none, those not before a multiplicity or a count of H. */
 export function holdsAnotherShift(more: string): boolean {
@@ -93,7 +95,7 @@ export function holdsAnotherShift(more: string): boolean {
     if (!said && n > 1 && /^(?:br\s|[sdtqm]{1,4}\b|\d{1,2}\s?H)/.test(all.slice(at + w.length))) n--;
     return n >= typed.length ? ' ' : `, ${values.slice(typed[n].index)}`;
   });
-  return /(?:^|[,;])\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:[-‒–—−]\s{0,3}\d{1,3}[.,]\d{1,3}\s{0,3})?(?:ppm\s{0,3})?(?:[,;(]|$)/.test(rest);
+  return /(?:^|[,;])\s{0,3}(?:(?:and\s|&)\s{0,3})?[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:[-‒–—−]\s{0,3}\d{1,3}[.,]\d{1,3}\s{0,3})?(?:ppm\s{0,3})?(?:[,;(]|$)/.test(rest);
 }
 
 /** What a peak list names in the same way that is no atom of the compound: a solvent, a standard, an impurity, another value; so is a whole word, "Water", "Grease". */
@@ -341,7 +343,10 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
   // (a label's raised or lowered 3, "CH₃-1", as typed plainly)
   // (and full-width digits, "１２８．4", and a raised decimal point, "128·4", not the dot of a hydrate, "2·2H2O")
   const plain = textIn.replace(/[０-９]/g, (c) => String(c.charCodeAt(0) - 0xff10)).replace(/(\d)．(?=\d)/g, '$1.').replace(/(\d)·(?=\d{1,12}(?!\d|[ABD-Z[]|C[\w(]))/g, '$1.');
-  let text = plain.replace(/CH([₂₃])(?=-\d)/g, (_w, n: string) => (n === '₂' ? 'CH2' : 'CH3'));
+  let text = plain.replace(/CH([₂₃])(?=-\d)/g, (_w, n: string) => (n === '₂' ? 'CH2' : 'CH3'))
+    // (a label, or a pair of them, typed with a long dash, "H–2 (7.26, d)", "C–2/C–6 (128.4)", or with its place on the ring, "C-ipso-1 (128.4)", "Cipso (128.4)")
+    .replace(/((?:^|[,;δ])\s{0,3})((?:C(?:q|H[23]?)?|H[a-z]?|NH|Ar)[‒–—-]\d{1,2}[a-z'′]{0,2}(?:\s?\/\s?(?:C(?:q|H[23]?)?|H[a-z]?|NH|Ar)?[‒–—-]?\d{1,2}[a-z'′]{0,2}){0,3})(?=\s{0,3}[([])/g, (_w: string, pre: string, label: string) => pre + label.replace(/[‒–—]/g, '-'))
+    .replace(/((?:^|[,;δ])\s{0,3}C)-?(ipso|ortho|meta|para)(?:(-?\d{1,2})|)(?=\s{0,3}[([]\s{0,3}\d)/g, (_w: string, pre: string, place: string, n?: string) => (n ? `${pre}-${n.replace('-', '')}` : `${pre}${place === 'ipso' ? 'q' : ''}`));
   if (/lit|ref/i.test(text)) {
     text = text.replace(LITERATURE_BEFORE, (w: string, pre: string, at: number, all: string) => (staysInList(w.slice(pre.length)) && !(/,\s{0,3}$/.test(w) && /δ[^δ]*\d(?:(?!NMR)[^δ]){0,300}$/.test(all.slice(Math.max(0, at - 400), at))) ? pre : w))
       .replace(REFERENCE_AFTER, '$1')
@@ -457,9 +462,9 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
 }
 
 /** A group or a labeled atom with its numbers in a bracket as an item of a list, "NH (8.10)", "CH2 (2.45, 2.31)": [1] what is before, [2] the item, [3] its name (of GROUPS or LABELED_ITEM), [4] its numbers. */
-const GROUP_ITEM = /(^\s{0,3}|[,;:]\s{0,3}(?:and\s{1,3})?|(?:[\d)]|ppm)\s{1,3}and\s{1,3})(([A-Za-z][A-Za-z\d₂₃=≡'′.-]{0,18}(?:\((?:[nist]-?)?[A-Z][A-Za-z\d₂₃]{0,8}\)[₂-₉]|(?:\s[A-Za-z\d①-⑳][A-Za-z\d₂₃]{0,11}(?:\s[AB①-⑳])?)?))\s{0,3}\(\s{0,3}([−-]?\d{1,3}[.,]\d{1,3}(?:\s{0,3}\([^()]{1,40}\))?(?:(?:\s{0,3}ppm)?\s{0,3}(?:[,;/]|and|[‒–—−-])\s{0,3}[−-]?\d{1,3}(?:[.,]\d{1,3}(?:\s{0,3}\([^()]{1,40}\))?|(?![\d.,]|\s{0,3}[A-Za-z(])|(?=,\s))){0,40}|\d{2,3}(?=\s{0,3}(?:ppm\s{0,3})?[),]))\s{0,3}(?:ppm\s{0,3})?(?:,\s{0,3}(?![−-]?\d{1,3}[.,]\d{1,3}(?!\d|\s?H))(?:[^()]|\([^()]{0,40}\)){1,80})?\))/g;
+const GROUP_ITEM = /(^\s{0,3}|[,;:]\s{0,3}(?:and\s{1,3})?|(?:[\d)]|ppm)\s{1,3}and\s{1,3})(([A-Za-z][A-Za-z\d₂₃=≡'′.-]{0,18}(?:\((?:[nist]-?)?[A-Z][A-Za-z\d₂₃]{0,8}\)[₂-₉]|(?:\s[A-Za-z\d①-⑳][A-Za-z\d₂₃]{0,11}(?:\s[AB①-⑳])?)?))\s{0,3}\(\s{0,3}([−-]?\d{1,3}[.,]\d{1,3}(?:\s{0,3}\([^()]{1,40}\))?(?:(?:\s{0,3}ppm)?\s{0,3}(?:[,;/]|and|[‒–—−-])\s{0,3}[−-]?\d{1,3}(?:[.,]\d{1,3}(?:\s{0,3}\([^()]{1,40}\))?|(?![\d.,]|\s{0,3}[A-Za-z(])|(?=,\s))){0,40}|\d{2,3}(?=\s{0,3}(?:ppm\s{0,3})?[),]))\s{0,3}(?:ppm\s{0,3})?(?:(?:[,;]|and\s)\s{0,3}(?![−-]?\d{1,3}[.,]\d{1,3}(?!\d|\s?H))(?:[^()]|\([^()]{0,40}\)){1,80})?\))/g;
 /** Names of a list's other items whose numbers may be shifts: a labeled atom, an exchangeable hydrogen, a fluorinated carbon. */
-const LABELED_ITEM = /^(?:[CH]-?\d{1,2}[a-z'′]{0,2}|H[a-z]|NH[2₂]?|[OS]H|Ar-?H|CF[23₂₃]?)$/;
+const LABELED_ITEM = /^(?:(?:[CH]|H[a-z]|Ar|Cq|CH[23]?-|NH-)-?\d{1,2}[a-z'′]{0,2}|H[a-z]|NH[2₂]?|[OS]H|Ar-?H|CF[23₂₃]?)$/;
 /** The groups of a list with a number that a reader took for no shift, as typed, so it can say so: up to the end of the list's sentence. `read`: where in the
  *  list each shift it read, or range, starts and ends, in order, so that a number that stands elsewhere in the list too is no reason to say nothing. */
 export function unreadGroups(list: string, read: readonly (readonly [number, number])[]): string[] {

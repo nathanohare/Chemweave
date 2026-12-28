@@ -535,7 +535,8 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     if (n === undefined) labelAtoms.set(label, (n = Math.max(1, labelGraph(label)?.atoms.length ?? 1)));
     return n;
   };
-  const mine = groups.filter((g) => unitOf(g, ids));
+  // (brackets marked ‡, • or with a charge repeat nothing, nor do they take an ion typed inside a repeat they lie across, whoever asks)
+  const mine = withoutIons(groups).filter((g) => unitOf(g, ids));
   // (the ions typed as text inside each group, copied with its unit (speciesDrawnOut), and the text boxes they are: with a
   // cap of their own, so a structure that can be drawn out still is with the ion each unit needs. So have the ions drawn there with no
   // bond, which the typed ones are once a file written here is opened. A group marked 1 is the drawing as it is, and has none)

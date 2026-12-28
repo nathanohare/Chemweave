@@ -14,7 +14,7 @@ import { MOST_UNPACKED, inflateCapped, inflateHead } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
 import { isBmp, looksLikeMolfile } from '../render/images';
 import { drawingInEmf, withDrawing } from '../render/emf';
-import { LatinText, pdfAttachments } from './pdf-attached';
+import { LatinText, pdfAttachments, pdfName } from './pdf-attached';
 import { pushAll } from './min-max';
 
 /** Whether a drawing is small enough to go inside a picture (and be read back: inflate-capped.ts). */
@@ -474,7 +474,7 @@ function streamText(pdf: Uint8Array, text: string, objAt: number, failed: { left
   const endAt = length !== null && text.startsWith('endstream', skipSpace(text, dataAt + length)) ? dataAt + length : text.indexOf('endstream', dataAt);
   if (endAt < 0) return null;
   const raw = pdf.subarray(dataAt, endAt);
-  const filter = /\/Filter\s*(\[\s*)?\/(\w+)/.exec(dict)?.[2];
+  const filter = /\/Filter\s*(\[\s*)?\/(\w+)/.exec(dict.replace(/\/[\w#]+/g, pdfName))?.[2];
   if (filter && filter !== 'FlateDecode') return null;
   // (only a stream that starts as CDXML is unpacked whole: others, however large, cost a little)
   // (64 KB first; up to HEAD when that much is still prolog: <?xml…?>, a comment or a DOCTYPE)

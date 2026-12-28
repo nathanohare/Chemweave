@@ -78,8 +78,10 @@ function hashOf(b: Uint8Array, side: number): string | null {
   const raw = unzlibSync(all, { out: new Uint8Array(size) });
   if (raw.length < size) return null;
   const sums = new Float64Array(side * side), counts = new Float64Array(side * side);
-  let prev = new Uint8Array(stride), row = new Uint8Array(stride);
   const max = (1 << Math.min(depth, 8)) - 1;
+  // (the one shade or color a PNG with no alpha of its own marks as clear, two bytes for each sample: PNG, 11.3.2.1 tRNS)
+  const clear = trns && (type === 0 || type === 2) && trns.length >= 2 * channels ? Array.from({ length: channels }, (_, i) => ((trns![2 * i] << 8) | trns![2 * i + 1]) & (depth === 16 ? 0xffff : max)) : null;
+  let prev = new Uint8Array(stride), row = new Uint8Array(stride);
   for (let y = 0; y < h; y++) {
     const f = raw[y * (stride + 1)], src = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
     for (let x = 0; x < stride; x++) {
@@ -107,9 +109,11 @@ function hashOf(b: Uint8Array, side: number): string | null {
       } else if (type === 0 || type === 4) {
         r = g = bl = sample(x * channels);
         if (type === 4) alpha = sample(x * 2 + 1);
+        else if (clear && rawSample(x) === clear[0]) alpha = 0;
       } else {
         r = sample(x * channels); g = sample(x * channels + 1); bl = sample(x * channels + 2);
         if (type === 6) alpha = sample(x * 4 + 3);
+        else if (clear && clear.every((k, i) => rawSample(x * 3 + i) === k)) alpha = 0;
       }
       // (on white, as Word shows it on the page)
       const grey = (0.299 * r + 0.587 * g + 0.114 * bl) * alpha + (1 - alpha);
