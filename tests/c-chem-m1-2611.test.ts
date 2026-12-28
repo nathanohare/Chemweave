@@ -313,6 +313,9 @@ describe('the outside findings on these fixes', () => {
     for (const [one, other] of [['NO2CH2C(O)', 'O2NCH2C(O)'], ['NO2CH2S(O)', 'O2NCH2S(O)'], ['NO2CH(Me)C(O)', 'O2NCH(Me)C(O)']]) expect(reads(one, 1), one).toBe(reads(other, 1));
     // (no source needed: the nitromethyl ketone drawn out atom by atom, its methyl the bond's other end)
     expect(reads('NO2CH2C(O)', 1)).toBe(canon('CC(=O)C[N+](=O)[O-]'));
+    // (and with the =O or =NH written out, or on a sulfonyl or an amide's carbon)
+    for (const [one, other] of [['NO2CH2C(=O)', 'O2NCH2C(=O)'], ['NO2CH2C(=S)', 'O2NCH2C(=S)'], ['NO2CH2S(=O)', 'O2NCH2S(=O)'], ['NO2CH2S(=O)(=O)', 'O2NCH2S(=O)(=O)'], ['NO2CH2NHC(=O)', 'O2NCH2NHC(=O)'], ['NO2CH2OC(=O)', 'O2NCH2OC(=O)'], ['NO2CH2C(=NH)', 'O2NCH2C(=NH)'], ['NO2CH2CH2C(=O)', 'O2NCH2CH2C(=O)']]) expect(reads(one, 1), one).toBe(reads(other, 1));
+    expect(reads('NO2CH2C(=O)', 1)).toBe(canon('CC(=O)C[N+](=O)[O-]'));
   });
   it('keeps the dioxo porphyrins of ruthenium, osmium, molybdenum and tungsten', () => {
     // (trans-dioxoruthenium(VI) porphyrins: Groves and Quinn, J. Am. Chem. Soc. 1985, 107, 5790)

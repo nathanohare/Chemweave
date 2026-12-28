@@ -4781,6 +4781,15 @@ function multipleBondFirst(items: Item[], ext: number, countedEnd = false): { it
   return null;
 }
 
+/** Items that start with a nitro group's NO2 on a carbon and end in a double bond in brackets, C(=O) or C(=NH), with it written O2N, which the readings of a chain's inner atom know; any others as they are. */
+function nitroFromOxygen(items: Item[]): Item[] {
+  const [n, o, next] = items, last = items[items.length - 1];
+  if (!last || isBond(last) || !('group' in last) || !last.order) return items;
+  if (!n || !o || !next || isBond(next) || isBond(n) || isBond(o) || !('tok' in n) || !('tok' in o) || !onCarbon(next)) return items;
+  const plain = (t: Token, sym: string, count: number) => t.kind === 'el' && t.text === sym && Math.max(1, t.count) === count && !t.charge && !t.mass;
+  return plain(n.tok, 'N', 1) && plain(o.tok, 'O', 2) ? [o, n, ...items.slice(2)] : items;
+}
+
 const readsWhole = (its: Item[], m: number): boolean => { const b = new LabelBuilder(m); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.joinsLike() && b.isSaturated(); };
 
 /**
@@ -6873,7 +6882,10 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     if (mass && items && lead && 'tok' in lead && lead.tok.kind === 'el') items = [{ ...lead, tok: { ...lead.tok, mass } }, ...items.slice(1)];
     // (a group 13 metal written after its ligands, Me2Al, Et2AlCl or ClAlEt2, joined by the metal,
     // which takes the bond as an acceptor, as AlEt2Cl is: not by its Cl or an ethyl carbon)
-    const first = items && !mass ? multipleBondFirst(items, ext) ?? (ext ? groupsFirst(items, ext, link || !!charge) : null) : null;
+    const own = items && !mass ? multipleBondFirst(items, ext) : null;
+    // (a nitro group written NO2 before a chain joined by an atom inside it, NO2CH2C(=O) or NO2CH2S(=O)2: read as O2NCH2C(=O) is, never from its N along its O)
+    if (!own && items && ext && !mass) items = nitroFromOxygen(items);
+    const first = items && !mass ? own ?? (ext ? groupsFirst(items, ext, link || !!charge) : null) : null;
     if (first?.full && ext > 0) {
       // (no atom of it has room for the bond: the whole molecule, flagged as NCMe on a bond is)
       const b = new LabelBuilder(0);
