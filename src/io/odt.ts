@@ -1337,10 +1337,12 @@ class OdtReader {
     const breaks = runs.filter((r) => r.text === '\n' && r.obj === undefined).length;
     // (each with the line of the paragraph it is in)
     const { marks, entries } = this, lineAt = (x: string | object) => Math.min(breaks, this.lineOf.get(x) ?? 0);
-    const marked = marks.length || entries.length ? new Set([...marks, ...entries].map(lineAt)) : undefined;
+    // (sorted by line in one pass: a small file can have very many of each)
+    const byLine = <T extends string | object>(l: T[]): Map<number, T[]> => { const at = new Map<number, T[]>(); for (const x of l) { const k = lineAt(x), own = at.get(k); if (own) own.push(x); else at.set(k, [x]); } return at; };
+    const marksOn = byLine(marks), entriesOn = byLine(entries);
     const onLine = (k: number, p: ParaStyle): ParaStyle => {
-      if (!marked?.has(k)) return p;
-      const m = marks.filter((x) => lineAt(x) === k), e = entries.filter((x) => lineAt(x) === k);
+      const m = marksOn.get(k) ?? [], e = entriesOn.get(k) ?? [];
+      if (!m.length && !e.length) return p;
       return { ...p, ...(m.length ? { marks: m } : {}), ...(e.length ? { xe: e } : {}) };
     };
     this.line = outerLine;

@@ -77,6 +77,8 @@ describe('a chart from an Excel file with automatic colors', () => {
       f = change(f, 'xl/drawings/drawing1.xml', (x) => x.replace(/name="Chart [^"]*"/, 'name="Made in Excel"'));
       const got = (await readXlsx(zipSync(f))).book, c = got.sheet.charts[0];
       expect(chartPalette(c).slice(0, 2), kind).toEqual(['#aa0000', '#00aa00']);
+      // (the seventh is the first accent again, darker, as Office has it: 60% of its brightness)
+      expect([chartPalette(c)[6], new Set(chartPalette(c).slice(0, 12)).size], kind).toEqual(['#660000', 12]);
       if (kind === 'column') expect(chartData(got, got.sheet, c)[0].color).toBe('#aa0000');
     }
   });

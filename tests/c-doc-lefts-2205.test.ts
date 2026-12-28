@@ -131,9 +131,10 @@ describe('paragraph settings given to one line of a paragraph with line breaks',
 
 describe('two reagents joined by a comma after a silanol or silyl ether', () => {
   it('stay two reagents', () => {
-    for (const w of ['Me3SiOH,THF', 'Me3SiOK,THF', 'Et3SiOTf,DCM', 'Me3SiOEt;NH4Cl', 'tBuMe2SiOH,THF', 'PhMe2SiOH,THF', 'Me2PhSiOH,THF', 'Ph2MeSiOMe,THF', 'iPr2MeSiOH,THF']) expect(chemWord(w), w).toBe(w);
+    for (const w of ['Me3SiOH,THF', 'Me3SiOK,THF', 'Et3SiOTf,DCM', 'Me3SiOEt;NH4Cl', 'tBuMe2SiOH,THF', 'PhMe2SiOH,THF', 'Me2PhSiOH,THF', 'Ph2MeSiOMe,THF', 'iPr2MeSiOH,THF', 'Ph2tBuSiOH,THF', 'Me2iPrSiOH,THF', 'MeH2SiOH,THF', 'MeEtPhSiOH,THF']) expect(chemWord(w), w).toBe(w);
     // (where the comma is a subscript it still is one)
     expect(chemWord('POPh,Cl')).toBe('POPh2Cl');
     expect(chemWord('Et,O')).toBe('Et2O');
+    expect(chemWord('CH3SiOEt,Cl')).toBe('CH3SiOEt2Cl');
   });
 });

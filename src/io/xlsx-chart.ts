@@ -42,9 +42,11 @@ function chartStyleXml(): string {
 }
 
 /** A chart colour part: the theme's six accents in turn, then lighter and darker turns of them. */
+/** How Office changes the six accents each time it has given all of them: how much of the brightness is kept, and what is added, in thousandths of a percent. */
+const COLOR_TURNS: readonly (readonly number[])[] = [[], [60000], [80000, 20000], [80000], [60000, 40000], [50000]];
 function chartColorsXml(): string {
   const accents = [1, 2, 3, 4, 5, 6].map((i) => `<a:schemeClr val="accent${i}"/>`).join('');
-  const turns = [[], [60000], [80000, 20000], [80000], [60000, 40000], [50000]]
+  const turns = COLOR_TURNS
     .map(([mod, off]) => `<cs:variation>${mod ? `<a:lumMod val="${mod}"/>` : ''}${off ? `<a:lumOff val="${off}"/>` : ''}</cs:variation>`).join('');
   return `<cs:colorStyle xmlns:cs="${CS_NS}" xmlns:a="${A_NS}" meth="cycle" id="10">${accents}${turns}</cs:colorStyle>`;
 }
@@ -693,6 +695,8 @@ export function shownColors(chart: Chart, theme: Record<string, string>, clrMap?
   delete chart.backgroundScheme;
 }
 
+/** One change to a color, as its element in a file says it. */
+const change = (localName: string, val: number): Pick<Element, 'localName' | 'getAttribute'> => ({ localName, getAttribute: () => String(val) });
 /**
  * A chart from an Office file shown in that file's theme (`theme`: its colours, hex
  * without #; text and background as tx1 and bg1 on dark 1 and light 1, not a master's own
@@ -702,7 +706,7 @@ export function shownColors(chart: Chart, theme: Record<string, string>, clrMap?
  */
 export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>): void {
   const accents = [1, 2, 3, 4, 5, 6].map((i) => theme[`accent${i}`]).filter((c): c is string => !!c && /^[0-9a-f]{6}$/i.test(c));
-  if (accents.length === 6) chart.themePalette = accents.map((c) => `#${c.toLowerCase()}`);
+  if (accents.length === 6) chart.themePalette = COLOR_TURNS.flatMap(([mod, off]) => accents.map((c) => applyColorMods(c, [...(mod ? [change('lumMod', mod)] : []), ...(off ? [change('lumOff', off)] : [])])));
   // (an automatic series of the first six: the accent Office gives it, saved as that accent; not a pie's, whose slices take them)
   if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="accent${i + 1}"/>`; });
   shownColors(chart, theme, clrMap);
