@@ -12,6 +12,7 @@ import { plainMeasure, schemeItems } from './reaction';
 import { cxStereoGroups, stereoAtoms } from './namer';
 import { smilesAtoms } from './reaction-io';
 import { labelsOf } from './scheme-layout';
+import { configurationShown } from './shown-configuration';
 
 /** A structure with what it is looked up by, when that is not its SMILES ('': it couldn't be written, and is not looked up). */
 export type LookedUp = FragmentResult & { lookup?: string };
@@ -79,7 +80,13 @@ export async function addLookups(doc: Doc, given: { r: LookedUp; atoms: Iterable
     if (/MDLV30\/STE(?:RAC|REL)\d/.test(m.molblock)) return [{ r, mol: { molblock: m.molblock, map: m.map } }];
     // (not where the drawing itself says one enantiomer: an Abs flag, or centers marked abs)
     const g = ids.map((id) => said.get(id)).find(Boolean);
-    if (g && !ids.some((id) => doc.atoms.get(id)?.enhStereo) && !flagsByAtom(doc, ids).size) {
+    // (a label such as (±) is written under one structure: where this is a salt or another group of
+    // structures, it is written under one part of it. A counterion or a water says nothing about
+    // stereochemistry, so they are passed over; but where another part shows a configuration of its
+    // own that the label says nothing about, the group would cover centers nobody spoke for, and a
+    // mark on that part would take it away again. So nothing is written then.)
+    const covered = !!g && [...configurationShown(doc, ids)].every((id) => said.get(id) === g);
+    if (g && covered && !ids.some((id) => doc.atoms.get(id)?.enhStereo) && !flagsByAtom(doc, ids).size) {
       const at = smilesAtoms(r.smiles).flatMap((a, i) => (a.includes('@') ? [i] : []));
       if (at.length) r.lookup = `${r.smiles} |${g}1:${at.join(',')}|`;
     }

@@ -104,9 +104,11 @@ describe('Paste from a menu in a browser', () => {
     expect((await read(null)).foreign).toBe(true);
     board({ 'text/plain': '105', 'text/html': '<table data-cw-copy="k1"><tr><td>105</td></tr></table>' });
     expect(await read(null)).toMatchObject({ copyId: 'k1' });
-    // (with no HTML nothing says whose it is: the text alone is compared, as before)
+    // (text with no HTML beside it at all is another program's: a copy of cells made here always
+    // puts its table on the clipboard as HTML too, so the cells copied here are not pasted back
+    // over text that only looks the same (#2590))
     board({ 'text/plain': '105' });
-    expect((await read(null)).foreign).toBeUndefined();
+    expect((await read(null)).foreign).toBe(true);
   });
   it('reads raised text whatever case its style is written in', () => {
     const runs = (html: string): unknown => htmlToRich(html)!.runs;

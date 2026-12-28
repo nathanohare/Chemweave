@@ -347,7 +347,9 @@ describe('Check Figure for Journal ▸ the Select message depends on what the is
   });
   it('is what main.ts asks', () => {
     const at = mainText.indexOf('select: (where) => {');
-    expect(mainText.slice(at, at + 1500)).toContain('editor.touchesHeld(where)');
+    // (the places asked about, carried back to the canvas on a canvas slide: tests/c-main-mediums-2589.test.ts)
+    expect(mainText.slice(at, at + 1500)).toContain('editor.touchesHeld(at)');
+    expect(mainText.slice(at, at + 1500)).toContain('const at = v ? mine.map((r) => onCanvasAt(r, v)) : mine;');
   });
 });
 
