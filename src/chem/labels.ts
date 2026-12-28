@@ -4626,7 +4626,7 @@ function endsOpen(label: string): boolean {
 
 /** Whether a label with its groups first and a = or ≡ after their atom has no lone pair for a metal: on any double bond, and on a single one where its own atoms are short of a bond, Ph2C=N or Me2NC=O. */
 export function noPairWithBond(label: string, order: number): boolean {
-  if (!/[=≡]/.test(label) || NICKNAMES[label]) return false;
+  if (!/[=≡]/.test(label) || NICKNAMES[label] || label.length > MAX_LABEL_TEXT) return false;
   // (PhCH=C on a double bond is a vinylidene, joined by its last C, not by its ring)
   if (order > 1 && /[=≡]C$/.test(label)) return true;
   try {
@@ -5931,7 +5931,11 @@ function brokenEthyleneSalt(label: string, g: MiniGraph): boolean {
   if (!/\((?:C2H4|CH2=CH2|H2C=CH2)\)/.test(label)) return false;
   const alkali = new Set([3, 11, 19, 37, 55]);
   if (!g.atoms.some((a) => alkali.has(a.z)) || !g.atoms.some((a) => isMetal(a.z) && !alkali.has(a.z))) return false;
-  return g.bonds.some((b) => alkali.has(g.atoms[b.a].z) || alkali.has(g.atoms[b.b].z)) || g.bonds.some((b) => [b.a, b.b].every((k) => g.atoms[k].z === 6) && [b.a, b.b].some((k) => !!g.atoms[k].charge));
+  if (g.bonds.some((b) => alkali.has(g.atoms[b.a].z) || alkali.has(g.atoms[b.b].z))) return true;
+  // (the ethylene still whole: a C=C with no other carbon on it and no charge; a ligand written after it without brackets,
+  // KPtCl3(C2H4)NH3, was joined to one of its carbons)
+  const carbons = (k: number) => g.bonds.filter((b) => (b.a === k && g.atoms[b.b].z === 6) || (b.b === k && g.atoms[b.a].z === 6)).length;
+  return !g.bonds.some((b) => b.order === 2 && [b.a, b.b].every((k) => g.atoms[k].z === 6 && !g.atoms[k].charge && carbons(k) === 1));
 }
 
 function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = false): LabelRead {
