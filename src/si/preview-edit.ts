@@ -998,6 +998,13 @@ export class EditLog {
       }
       const whole = !last.typed && !typed && start <= last.start && last.start <= end && step.took ? takeOut(step.took, took.start, took.end) : null;
       if (whole) { step.now = now; step.took = whole; last.start = last.end = start; return; }
+      // (typed where the last deletion was: the two are one change, typed over what was selected, so the
+      // formatting of what was taken out is what the new text goes into, not removed with it first)
+      if (!last.typed && typed && start === end && start === last.start && step.took) {
+        step.over = step.took; step.took = null; step.now = now;
+        this.last = { src, typed: true, start, end: start + typed.length };
+        return;
+      }
     }
     e.steps.push({ now, took: typed ? null : took, ...(typed && end > start ? { over: took } : {}) });
     this.last = { src, typed: !!typed, start, end: start + typed.length };
