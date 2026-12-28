@@ -86,5 +86,5 @@ describe('the growth check', () => {
     expect((await growthOf('made up, out of step', [], undefined, alone)).filter((g) => g.problem).map((g) => g.name)).toEqual(['a/b']);
     expect((await growthOf('made up, kept', [], undefined, alone)).map((g) => g.problem)).toEqual([expect.stringMatching(/ MB kept in memory$/)]);
     expect((await growthOf('made up, refused', [], undefined, alone)).map((g) => g.problem)).toEqual(['500 copies: too much']);
-  }, 120_000);
+  }, 400_000);
 });

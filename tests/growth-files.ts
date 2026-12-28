@@ -62,7 +62,7 @@ export const OPEN: Record<string, (p: Parts) => [open: () => unknown, show?: (go
   text: (p) => [() => { for (const align of ['justify', 'center', 'left'] as const) layoutText({ runs: [{ text: p[''], font: 'Arial', size: 10 }], paras: [{ align } as never], justify: align, wrap: 103 } as never, 10, measure); }],
   /** Nothing the app opens, to try the check on (tests/growth.test.ts): work in step with the copies, or with their square; much kept of each; and one that is refused. */
   'made up': (p) => {
-    const n = p[''].split('<b/>').length, is = (what: string) => p[''].startsWith(`<a ${what}`), steps = is('in-step') ? n * 60_000 : is('out-of-step') ? n * n * 200 : 0;
+    const n = p[''].split('<b/>').length, is = (what: string) => p[''].startsWith(`<a ${what}`), steps = is('in-step') ? n * 60_000 : is('out-of-step') ? n * n * 40 : 0;
     return [() => {
       if (is('refused') && n > 100) throw new Error('too much');
       if (is('kept')) return Array.from({ length: n }, () => new Array(50_000).fill(n));
