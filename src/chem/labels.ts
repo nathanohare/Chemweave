@@ -559,11 +559,13 @@ NICK_NAMES = nickNames();
 
 /** The built-in nicknames, which one of the person's own can't replace. */
 const BUILT_IN = new Set(Object.keys(NICKNAMES));
-/** Formulas that are no one's to name: a nickname NC or CN would replace the isocyano or cyano group in every label. */
-const RESERVED = new Set(['NC', 'CN']);
+/** Formulas that are no one's to name: a nickname NC would replace the isocyano group in every label. */
+const RESERVED = new Set(['NC']);
 
 /** Is this one of the program's own nicknames (Boc, Ph, TBS…)? */
-export const isBuiltInNickname = (name: string): boolean => BUILT_IN.has(name) || RESERVED.has(name);
+export const isBuiltInNickname = (name: string): boolean => BUILT_IN.has(name);
+/** Is a name a formula no one may give their own group (NC, the isocyano group)? */
+export const isReservedNickname = (name: string): boolean => RESERVED.has(name) && !BUILT_IN.has(name);
 
 /** The program's own nicknames and their SMILES (first atom where it joins). */
 export const builtInNicknames = (): [string, string][] => [...BUILT_IN].map((n) => [n, NICKNAMES[n]]);
@@ -5926,7 +5928,7 @@ function brokenEthyleneSalt(label: string, g: MiniGraph): boolean {
   if (!/\((?:C2H4|CH2=CH2|H2C=CH2)\)/.test(label)) return false;
   const alkali = new Set([3, 11, 19, 37, 55]);
   if (!g.atoms.some((a) => alkali.has(a.z)) || !g.atoms.some((a) => isMetal(a.z) && !alkali.has(a.z))) return false;
-  return g.bonds.some((b) => alkali.has(g.atoms[b.a].z) || alkali.has(g.atoms[b.b].z)) || g.atoms.some((a) => a.z === 6 && !!a.charge);
+  return g.bonds.some((b) => alkali.has(g.atoms[b.a].z) || alkali.has(g.atoms[b.b].z)) || g.bonds.some((b) => [b.a, b.b].every((k) => g.atoms[k].z === 6) && [b.a, b.b].some((k) => !!g.atoms[k].charge));
 }
 
 function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = false): LabelRead {
