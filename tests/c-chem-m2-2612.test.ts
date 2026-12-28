@@ -246,7 +246,7 @@ describe('the copies Expand Generic Structure draws', () => {
 
 describe('a carbon that shows its own hydrogen', () => {
   it('keeps the H-Dot the carbon was given', () => {
-    const doc = new Doc();
+    const { doc } = editorOn();
     let c = 0;
     doc.edit('Draw', () => {
       c = doc.addAtom(0, 0, 6, { hDot: 'dot' }).id;
