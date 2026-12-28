@@ -640,7 +640,10 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
         // (an SI ID field of a compound that is gone is reported above; a compound number linked to one is reported here)
         if ((m.key && m.seq === undefined) || seenMissing.has(normId(m.id))) continue;
         seenMissing.add(normId(m.id));
-        out.push(hasValues
+        if (m.key) seenMissing.add('gone:' + m.key);
+        out.push(m.key
+          ? { level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'not in the SI', where, message: `${m.id} points at a compound that is no longer in the SI.` }
+          : hasValues
           ? { level: 'problem', key: '', id: m.id, what: 'compound', manuscript: 'with values', si: 'not in the SI', where, message: `${m.id} has values in ${where} but is not in the SI.` }
           : { level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where, message: `${m.id} is mentioned in ${where} but is not in the SI.` });
       }
@@ -679,7 +682,7 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
       if (m.inSi || (m.key && m.seq === undefined) || seenMissing.has(normId(m.id))) continue;
       // (a compound number linked to a compound that was taken out of the SI, as a field of one is)
       if (m.key) {
-        if (!seenMissing.has('gone:' + m.key)) out.push({ level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'no longer in the SI', where: `paragraph ${p + 1}`, message: `${m.id} points at a compound that is no longer in the SI.` });
+        if (!seenMissing.has('gone:' + m.key)) out.push({ level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} points at a compound that is no longer in the SI.` });
         seenMissing.add('gone:' + m.key);
         continue;
       }
