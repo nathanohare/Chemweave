@@ -179,7 +179,7 @@ export function headDonations(doc: Doc, a: Atom): Set<number> {
     const b = doc.bonds.get(id)!;
     const i = b.a1 === a.id ? b.beginAttach : b.endAttach;
     // (a character past the first is the first atom's too after its hydrogens or groups, the N of H2NCH2CH2NH3+ or Me2NCH2CH2NMe3+; any later one is another atom's)
-    const at = i && (/^H\d{0,2}$/.test(a.label.slice(0, i)) || labelJoinAt(a.label, Math.max(0, doc.valenceSum(a.id) - (b.display === 'dative' ? 0 : b.order)), i, 0, true).k === 0) ? 0 : i;
+    const at = i && (labelJoinAt(a.label, Math.max(0, doc.valenceSum(a.id) - (b.display === 'dative' ? 0 : b.order)), i, 0, true).k === 0) ? 0 : i;
     if (!at && otherIsMetal(doc, b, a.id) && (b.display === 'dative' || labelGivesPair(doc, a, b, { files: true }))) out.add(b.id);
     else if (!at && otherIsMetal(doc, b, a.id) && !outsideValence(b)) plain.push(b);
   }

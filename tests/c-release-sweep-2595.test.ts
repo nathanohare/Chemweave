@@ -147,6 +147,17 @@ describe('ChemDraw files: a ligand on a metal with a charge typed in its text', 
     amide.edit('at', () => { amide.updateBond(b.id, b.a1 === a.id ? { beginAttach: 9 } : { endAttach: 9 }); });
     expect(headDonations(amide, a).size).toBe(0);
   });
+  it('has a metal at the N or O a label starts with on that atom where the label is joined by its other end', () => {
+    // (2-aminoethyl, H2NCH2CH2 with its bond at the CH2, and 2-hydroxyethyl)
+    for (const [label, i] of [['H2NCH2CH2', 2], ['HOCH2CH2', 1], ['H2NCH2', 2]] as const) for (const display of ['solid', 'dative'] as const) {
+      const doc = drawn(label, 0, 6, 46), a = [...doc.atoms.values()].find((x) => x.label)!, b = [...doc.bonds.values()][0];
+      doc.edit('at', () => { doc.updateBond(b.id, { ...(b.a1 === a.id ? { beginAttach: i } : { endAttach: i }), display }); doc.addBond(a.id, doc.addAtom(14, 8, 6).id, 1); });
+      expect(headDonations(doc, a).size).toBe(0);
+      const inner = new DOMParser().parseFromString(writeCdxml(doc), 'text/xml').querySelector('n[NodeType="Fragment"] fragment')!, given = inner.querySelector('b[Order="dative"]')!;
+      const from = [...inner.querySelectorAll('n')].find((n) => n.id === given.getAttribute('B'))!;
+      expect([label, display, from.getAttribute('Element')]).toEqual([label, display, label[0] === 'H' && label[1] === 'O' ? '8' : '7']);
+    }
+  });
   it('is read in a moment on a label with very many lines', () => {
     const doc = new Doc();
     doc.edit('new', () => {
