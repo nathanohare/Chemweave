@@ -27,6 +27,7 @@ export function otherVersionOfDeck(d: Deck): Deck {
   const slides = src.slides.map((s) => {
     const made = theirs.makeSlide(s.layout, s.contents, s.notes, s.motion, src.master);
     if (s.id !== undefined) made.id = s.id;
+    if (s.first) made.doc.firstLabels = new Map(s.first);
     return made;
   });
   theirs.load(slides, src.size, src.master, sections, settings);

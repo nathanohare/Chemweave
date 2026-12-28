@@ -10,6 +10,7 @@ import { isPictureNote, isPivotLostNote } from './io/picture-note';
 import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
 import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, carryStereo, keepOnPage, type Contents, type PageSetup } from './model';
+import { repeatGroups, withoutIons } from './chem/polymer';
 import { STEREO_LEFT_OUT, stereoReady, stereoReadyFor } from './chem/off-screen-stereo';
 import { atFirstPage } from './page-grid';
 import { Deck, type SlideSize, type Master } from './deck/deck';
@@ -24,6 +25,7 @@ import type { SiProject } from './si/project';
 import type { View } from './render/renderer';
 import { readCdxml, DamagedCdxml, skippedText } from './io/cdxml';
 import { writeCdxml, WriteOptions } from './io/cdxml-write';
+import { staleStereoLabels } from './io/stale-stereo';
 import { picturesDecoded } from './render/images';
 import { cdxToCdxml, cdxmlToCdx, isCdx } from './io/cdx';
 import { PICTURE_OPEN_ONLY, drawingInPicture, isPdf, isPictureFile } from './io/picture-drawing';
@@ -309,6 +311,56 @@ export function copyExtension(mode: Mode, name: string, macros: boolean, sheets 
 }
 
 /**
+ * Whether a chemistry exchange file (`ext`) of a drawing would leave something of it out: those files
+ * hold structures, and some of them straight arrows and text (exchangeKeeps), so anything else drawn
+ * is lost. A Chemweave or ChemDraw file keeps everything, and a drawing of structures alone loses
+ * nothing. A labelled repeat group is kept, as an SRU, by the files that write repeat units. With
+ * `ketJson` a .json file is a Ketcher file, which is what the tab is written as.
+ * (Not counted, as for a workbook copied from a CSV file: the colors, highlights and style the
+ * drawing is shown with, which no exchange file keeps and the maintainer has not asked to keep.)
+ */
+export function drawingFileLoses(doc: Doc, ext: string, ketJson = false): boolean {
+  const type = ketJson && ext === CDJSON.extension ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
+  if (!type) return false;
+  // (exchangeKeeps: Marvin and Ketcher files write text and + signs; the others write none)
+  const keepsText = type === MRV || type === KET;
+  // (an MOL or SD file holds structures alone; an RXN or CML file the first reaction step, so only its arrow)
+  const keepsArrows = type !== MOL && type !== SDF;
+  const oneStep = type === RXN || type === CML;
+  // (a + sign between the species is the file's own: an RXN or CML file writes one for each)
+  const plusText = (c: { runs: readonly { text: string }[] }) => { const t = c.runs.map((r) => r.text).join('').trim(); return t === '+' || t === '＋'; };
+  if (!keepsText && [...doc.captions.values()].some((c) => !(oneStep && plusText(c)))) return true;
+  // (Marvin and Ketcher files write a caption as plain text: a caption tied to a structure, whose
+  // descriptors or ID it shows and which the app keeps up to date, loses that tie)
+  if (keepsText && [...doc.captions.values()].some((c) => c.attach || c.results)) return true;
+  if ((!keepsArrows && doc.arrows.size > 0) || (oneStep && doc.arrows.size > 1)) return true;
+  // (an arrow none of them write: curved, bent, elbowed, or glued to a structure)
+  if ([...doc.arrows.values()].some((a) => a.sweep || a.bez?.length || a.elbow || a.from || a.to)) return true;
+  // (a shape, picture, table or chart: no exchange file holds one. Both brackets of a labeled repeat
+  // group are kept, as an SRU, by the files that write repeat units, so those two are not shapes left out)
+  const kept = new Set<number>();
+  // (a bracket marked with an ion's charge repeats nothing, and is written by none of them: withoutIons)
+  // (an empty pair holds nothing to repeat and is written by none of them; a Marvin or Ketcher file
+  // writes a repeat unit alone, so a group of one is not written there either: repeatsToWrite, docToScene)
+  if (type !== CML && type !== CDJSON) for (const g of withoutIons(repeatGroups(doc))) {
+    if (g.text && g.inner.length && !((type === MRV || type === KET) && g.count === 1)) { kept.add(g.label.id); kept.add(g.other.id); }
+  }
+  if ([...doc.shapes.values()].some((x) => !kept.has(x.id))) return true;
+  // (and what the writer itself says it couldn't keep, which is what it knows best: a quadruple, ionic
+  // or partial bond, a multicentre bond, enhanced stereo, a repeat label the file has no room for, a
+  // label it could not read as chemistry; a file it can't write at all, such as an RXN of no reaction)
+  try {
+    const written = exchangeFile(doc, type, 'figure');
+    return (written.notes ?? []).some((n) => !V3000_NOTE.test(n)) || written.unknown.length > 0;
+  } catch {
+    return true;
+  }
+}
+
+/** A writer's note that the file was written in the V3000 form, which keeps everything: not something left out. */
+const V3000_NOTE = /written as V3000/;
+
+/**
  * What a CSV or SD file (`ext`) of a sheet would leave out of it: its formulas (a file of values
  * keeps only what they work out), property columns, charts or sparklines, pictures and shapes, notes
  * and comments, merged cells, tables, PivotTables, conditional formatting, data validation and the
@@ -455,13 +507,13 @@ export function exchangeKeeps(type: FileType): string {
     : type === CML ? 'structures and the first reaction step only' : 'structures, straight arrows and text only';
 }
 
-function exchangeFile(doc: Doc, type: FileType, name: string, v3000 = false): { data: string; type: FileType; note: string } {
+function exchangeFile(doc: Doc, type: FileType, name: string, v3000 = false): { data: string; type: FileType; note: string; notes?: string[]; unknown: string[] } {
   const stem = name.replace(/\.[^.]+$/, '');
   const got = type === MOL ? writeMolFile(doc, stem, { v3000 }) : type === SDF ? writeSdfFile(doc, { v3000 }) : type === RXN ? writeRxnFile(doc, stem, { v3000 })
     : type === MRV ? writeMrvFile(doc) : type === KET ? writeKetFile(doc) : type === CML ? writeCmlFile(doc) : writeChemDoodleJson(doc);
   const kept = exchangeKeeps(type);
   const unknown = got.unknown.length ? `; labels kept as text, not read as chemistry: ${got.unknown.join(', ')}` : '';
-  return { data: got.text, type, note: saveNoteWith(` (${kept}: save as .cdxml to keep everything${unknown})`, got.notes ?? []) };
+  return { data: got.text, type, note: saveNoteWith(` (${kept}: save as .cdxml to keep everything${unknown})`, got.notes ?? []), notes: got.notes, unknown: got.unknown };
 }
 
 /** Tabs already told, this session, how their structures look in Office (said once, not on every save). */
@@ -2064,7 +2116,7 @@ export class Workspace {
     return stereoReady([this.docOf(tab)]);
   }
 
-  async encode(tab: Tab, name: string, saving = false, copy = false, sheet?: Sheet): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
+  async encode(tab: Tab, name: string, saving = false, copy = false, sheet?: Sheet, keepKind = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
     const ext = extensionOf(name);
     if (tab.deck) {
       const deck = tab.deck;
@@ -2106,7 +2158,9 @@ export class Workspace {
       const data = await this.hooks.documents.write(text, name, notes);
       return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: saveNoteWith(documentSaveNote(name, hasChangesAnywhere(text)), notes), ...pictureNoteOf(notes) };
     }
-    const exchange = ext === 'json' && tab.ketJson && name === tab.name ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
+    // (`keepKind`: a copy of the tab under a name of the workspace's choosing is the same file kind,
+    // so a Ketcher tab stays Ketcher; without it a Save As to another .json name is ChemDoodle JSON)
+    const exchange = ext === 'json' && tab.ketJson && (name === tab.name || copy || keepKind) ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
     await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
@@ -2114,7 +2168,9 @@ export class Workspace {
     if (saving) this.notLent(tab);
     const told: string[] = [];
     // (a copy kept for recovery or a restart has what only a CDX file holds too: the drawing may go back to one)
-    const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' || copy, notes: told }));
+    // (asked before the pages are moved to the first one, which would count as an edit of every structure)
+    const stale = labels.length ? staleStereoLabels(this.docOf(tab)) : undefined;
+    const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' || copy, notes: told, staleStereoOut: stale }));
     if (ext !== 'cdx') return { data: text, type: CDXML, note: saveNoteWith(told.length ? ` (${told.join('; ')})` : '', labels) };
     const data = cdxmlToCdx(text, told);
     return { data, type: CDX, note: saveNoteWith(told.length ? ` (${told.join('; ')})` : '', labels) };
@@ -2223,7 +2279,7 @@ export class Workspace {
   }
 
   /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile); 'new': only as a new file too, and the failure for one there already (fileThereAlready) is thrown on, for the caller to choose another name. `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. */
-  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void, showing = tab.book?.sheet): Promise<boolean> {
+  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void, showing = tab.book?.sheet, keepKind = false): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
     // finishing after a later one would put the older contents back in the file
     const before = this.writing.get(tab);
@@ -2242,7 +2298,7 @@ export class Workspace {
         // (nor is anyone asked about a tab closed meanwhile)
         else if (!this.savesInPlace(tab)) got = this.tabs.includes(tab) ? 'save-as' : false;
         else got = await this.writeOnce(tab, tab.ref, tab.name, how, going, [], false, false, showing);
-      } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own, showing);
+      } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own, showing, keepKind);
     } finally {
       finished();
       if (this.writing.get(tab) === mine) this.writing.delete(tab);
@@ -2269,7 +2325,7 @@ export class Workspace {
     return tab.changes;
   }
 
-  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own: boolean | 'new' = false, showing = tab.book?.sheet): Promise<boolean | 'save-as'> {
+  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own: boolean | 'new' = false, showing = tab.book?.sheet, keepKind = false): Promise<boolean | 'save-as'> {
     const auto = how === 'autosaved';
     // what the tab holds now: changes made while the file is being written stay unsaved
     const edits = tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
@@ -2326,7 +2382,7 @@ export class Workspace {
       this.notLent(tab);
       // (the drawing is read now, at once: changes from here on stay unsaved)
       if (drawing) changes = this.countChanges(tab);
-      enc = await this.encode(tab, name, true, false, showing);
+      enc = await this.encode(tab, name, true, false, showing, keepKind);
       // (an AutoSave already encoding when the Save Changes question opened or Don't Save was chosen
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
@@ -2427,7 +2483,11 @@ export class Workspace {
       const outside = onDisk && relativeTo(folder, (t.ref as { path: string }).path) === (t.ref as { path: string }).path;
       if (!onDisk || (opts.copyIn && outside)) {
         // into the workspace folder, under a name no other file there has
-        const ext = t.wordInside ? DOCX.extension : copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)));
+        // (a drawing whose own file type can't keep everything in it is copied as a Chemweave file, as a
+        // workbook read from a CSV file is copied as a workbook: the copy is the tab's file from then on)
+        const drawingLoses = t.mode === 'drawing' && !t.book && !t.document && drawingFileLoses(this.docOf(t), extensionOf(t.name), !!t.ketJson);
+        const ext = t.wordInside ? DOCX.extension : drawingLoses ? SAVE_TYPES[t.mode][0].extension
+          : copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)));
         const first = safeFileName(withExtension(t.name, ext));
         let name = freeName(first, taken);
         // (a file that arrives there between the look and the write is not replaced: the next name is tried)
@@ -2435,7 +2495,8 @@ export class Workspace {
           while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(first, taken); }
           taken.add(name);
           try {
-            if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], tries > 0, 'new'))) return false;
+            // (keepKind: the name is the workspace's, so the file is written as what the tab holds, Ketcher JSON included)
+            if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], tries > 0, 'new', undefined, undefined, true))) return false;
             written = true;
           } catch (e) {
             if (!fileThereAlready(e) || tries >= 100) { await showError(`Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`); return false; }

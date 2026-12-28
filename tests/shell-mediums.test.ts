@@ -632,8 +632,8 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
     { role: 'Starting material', name: 'A', atoms: [1], molblock: METHANE, formula: 'CH4', smiles: '', tooDeep: true },
     { role: 'Product', name: 'B', atoms: [2], molblock: METHANE, formula: 'CH4', smiles: 'C' },
   ];
-  const make = (copied: string[], flashes: string[]) => runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
-    chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
+  const make = (copied: string[], flashes: string[]) => runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', { stepArrowNotes: () => [], polymersInOneUnit,
+    chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({ step: {} }), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
     reactionSmiles, rxnBlock, molNoteSentences, copyText: async (t: string) => { copied.push(t); },
   });
   it('copies it as an RXN file', async () => {
@@ -651,8 +651,8 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
   it('an empty SMILES for another reason is not called too deeply nested', async () => {
     const copied: string[] = [], flashes: string[] = [];
     const plain = rows.map((r) => ({ ...r, tooDeep: undefined }));
-    await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
-      chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
+    await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', { stepArrowNotes: () => [], polymersInOneUnit,
+      chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({ step: {} }), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
       reactionSmiles, rxnBlock, molNoteSentences, copyText: async (t: string) => { copied.push(t); },
     })('smiles');
     expect(copied).toHaveLength(0);

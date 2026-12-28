@@ -132,7 +132,7 @@ it('checks positional assignments beyond the first 201 combinations of a table r
   const expand = run<() => Promise<void>>(fn('async function expandGeneric('), 'expandGeneric', {
     editor: { sel: { atoms: new Set([1]) } }, sameDrawing: () => ({ left: () => false }),
     doc: { atoms: new Map(ring.map((i) => [i, {}])), fragmentOf: () => ring, topStep: 1 },
-    genericSites: () => sites, combinations, validPick, splitChoices, buildVariant, EXPAND_MAX: 200,
+    withGroupedIons: () => ring, typedIonsOf: () => [], genericSites: () => sites, combinations, validPick, splitChoices, buildVariant, EXPAND_MAX: 200,
     rGroupLast: { rows: [{ values: ['Me'] }], labels: ['R1'], prefix: '' },
     ask: async () => ({ mode: 'table', prefix: '', dedupe: 'false' }), flash: vi.fn(),
     rowNumbers, seriesNumbers, rowsForLabels, groupGiven,
@@ -172,7 +172,7 @@ it('says no position fits, not “type at least one choice”, when every combin
   const expand = run<() => Promise<void>>(fn('async function expandGeneric('), 'expandGeneric', {
     editor: { sel: { atoms: new Set([1]) } }, sameDrawing: () => ({ left: () => false }),
     doc: { atoms: new Map(ring.map((i) => [i, {}])), fragmentOf: () => ring, topStep: 1 },
-    genericSites: () => sites, combinations, validPick, splitChoices, buildVariant, EXPAND_MAX: 200,
+    withGroupedIons: () => ring, typedIonsOf: () => [], genericSites: () => sites, combinations, validPick, splitChoices, buildVariant, EXPAND_MAX: 200,
     rGroupLast: { rows: [], labels: [], prefix: '' }, ask: async () => ({ prefix: '', dedupe: 'false' }), flash, rowNumbers, rowsForLabels,
   });
   await expand();

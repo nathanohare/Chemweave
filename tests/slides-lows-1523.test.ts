@@ -433,6 +433,8 @@ describe('Outline View', () => {
       deckWatchers: [], slideListKey: () => 'k', listKey: 'k', masterSeen: 1, indexSeen: 0, slideList: list, sorterList: list, sorterOn: false,
       outlineView: { rebuild: noop, mark: noop, sync }, notesView: { rebuild: noop, sync: noop }, showSlideState: noop, showDesignState: noop, showMasterView: noop,
       ws: { active: { mode: 'slides' }, noteChange: noop }, document,
+      // (the notes box, which follows the slide while nothing is being typed in it)
+      notesFor: null, notesBox: { value: '' }, showNotes: noop,
     }) as (d: unknown) => void;
     run({ master: 1, index: 0 });
     expect(sync).toHaveBeenCalledTimes(1);

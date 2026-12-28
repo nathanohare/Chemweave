@@ -7,7 +7,8 @@
 
 import { unzipSync, zipSync, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { MemoryFolder, isAppFile } from './folder';
-import { bumpedName, fitName, isDeviceName, windowsSafeName } from './ids';
+import { isSnapshotDocx } from './snapshot-docx';
+import { bumpedName, fitName, isDeviceName, renameNote, windowsSafeName } from './ids';
 import { zipEntryBytes } from '../io/ooxml';
 import { trimEndChars } from '../text/space-runs';
 export { windowsSafeName };
@@ -67,6 +68,17 @@ export function entryPath(name: string): string | null {
 
 /** The folders at the project's top that Chemweave puts its own files in, and leaves out of its copies by those very names (as si_file.rs OWN_FOLDERS). */
 const OWN_FOLDERS: readonly string[] = ['build', 'snapshots'];
+
+/**
+ * The names a project keeps its own things under at its top, whether or not the file holds them
+ * yet: a file moved in from beside the project's folder is never given one of these, or it would
+ * stand where the project's own front matter, sections or settings go (si_file.rs PROJECT_TOPS).
+ */
+export const PROJECT_TOPS: readonly string[] = [
+  'project.json', 'references.json', 'dictionary.txt', 'chemweave-custom-text.json',
+  'chemweave-flags.json', 'chemweave-preview-format.json', 'chemweave-styles.json', 'chemweave-history.json',
+  'chemweave-history', 'agents.md', 'sections', 'front', 'manuscript', 'trash',
+];
 
 /**
  * Which of OWN_FOLDERS a project file holds at its project's top, and the folder that top is in
@@ -193,6 +205,9 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   const reserved = new Set<string>();
   const mappedDirs = new Set<string>();
   const dirMap = new Map<string, string>();
+  // (a folder renamed as it was unpacked, from path and to path: said in a note of its own where no
+  // file in it was renamed too, as the desktop app says it (si_file.rs folder_notes))
+  const folderRenames = new Map<string, [from: string, to: string]>();
   const bumps = new Map<string, number>();
   let active: number[] = [];
   for (let i = 0; i < planned.length; i++) active.push(i);
@@ -239,6 +254,9 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
           dirMap.set(mapKey, found[0]);
           chosen = found[0];
         }
+        const from = p.parts.slice(0, depth + 1).join('/');
+        const to = (p.mappedDirs.length ? p.mappedDirs.join('/') + '/' : '') + chosen;
+        if (from !== to) folderRenames.set(from, [from, to]);
       }
       p.mappedDirs.push(chosen);
       p.mappedKey = joinKey(p.mappedKey, chosen);
@@ -276,7 +294,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     const finalPath = dirPrefix + chosenLast;
     const origPath = p.parts.join('/');
     if (finalPath !== origPath) {
-      const note = `${origPath} → ${finalPath}`;
+      const note = renameNote(origPath, finalPath);
       if (!noted.has(note)) { noted.add(note); renamed.push([finalPath, note]); }
     }
     byPath.set(finalPath, p.bytes);
@@ -286,17 +304,83 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   const folder = new MemoryFolder(where);
   // ("Example" and "example" are one folder where the project is unpacked, as ownFoldersIn has it)
   const under = (p: string): boolean => p.slice(0, root.length).toLowerCase() === root.toLowerCase();
+  // (what the file held beside the project's own folder goes into that folder, as the desktop app
+  // does it (si_file.rs beside_project): a save packs the project's folder alone, so anything left
+  // out here would be dropped from the file the next time it is saved)
+  // (a whole top name is moved at once, as the desktop app moves whole entries, so a folder beside
+  // the project never merges into one of the project's own)
+  const beside = new Map<string, string>();
+  // (what sat beside the project's folder and is left where it is: the project file keeps nothing
+  // outside the project, and these are the names it would drop from inside it too)
+  const left = new Set<string>();
+  if (root !== '') {
+    // (names of the project's own, and the app's own folders, which a save leaves out: a file
+    // moved under one of those would be dropped at the next save)
+    // ('__proto__' is refused as a name inside the project, so no moved file is bumped into it)
+    const taken = new Set([...[...byPath.keys()].filter(under).map((p) => p.slice(root.length).split('/')[0].toLowerCase()), ...OWN_FOLDERS, ...PROJECT_TOPS, '__proto__']);
+    const tops = new Map<string, string>();
+    for (const p of [...byPath.keys()].filter((x) => !under(x)).sort()) {
+      const top = p.split('/')[0];
+      // (not the app's own files, nor what a zip made in the Finder or by Windows puts beside a
+      // folder: the save leaves them out wherever they sit, and the person never put them in the project)
+      if (isAppFile(top) || top.startsWith('~$') || top.startsWith('._') || ['__macosx', 'thumbs.db', 'desktop.ini'].includes(top.toLowerCase())) continue;
+      // (nor what the project file itself leaves out at the project's top: another project file
+      // (.chemsi) and a Word snapshot are made again or are a file of their own, and moving them in
+      // would promise to keep them where the next save would drop them. Said in a note of its own)
+      if (p === top && (/\.chemsi$/i.test(top) || isSnapshotDocx(top))) { left.add(top); continue; }
+      let as_ = tops.get(top.toLowerCase());
+      if (as_ === undefined) {
+        as_ = top;
+        for (let n = 1; taken.has(as_.toLowerCase()); n += 1) {
+          // (refused rather than left out, so a later save never loses the file)
+          if (n > 1000) throw new SiUnpackError(`${name} could not be opened: no name was left for its file "${top}".`);
+          as_ = bumpedName(top, n);
+        }
+        taken.add(as_.toLowerCase());
+        tops.set(top.toLowerCase(), as_);
+        const note = renameNote(top, `${root}${as_}`);
+        if (!noted.has(note)) { noted.add(note); folder.renamed.push(note); }
+      }
+      beside.set(p, as_ + p.slice(top.length));
+    }
+  }
   for (const [p, v] of byPath) {
-    if (!under(p)) continue;
+    if (!under(p)) {
+      const rel = beside.get(p);
+      if (rel === undefined) continue;
+      folder.files.set(rel, v);
+      if (isHidden(rel) && !rel.split('/').some(isAppFile)) folder.keptHidden.add(rel);
+      continue;
+    }
     const rel = p.slice(root.length);
     // (refused as at the top of the zip, above: it could be saved, and not opened again)
     if (rel === '__proto__') throw new SiUnpackError(`${name} could not be opened in the web version: it holds a file named "${rel}". Open it in the desktop app.`);
     folder.files.set(rel, v);
     if (isHidden(rel) && !rel.split('/').some(isAppFile)) folder.keptHidden.add(rel);
   }
+  for (const name of [...left].sort()) folder.leftBeside.push(name);
   for (const [p, note] of renamed) if (under(p)) folder.renamed.push(note);
+  // (a renamed folder whose files all kept their own names: said as the folder itself, once, and
+  // not where a file in it is named in a note already)
+  // (looked up in the notes in order, so many renamed folders beside many renamed files take no time to speak of)
+  const inOrder = renamed.map(([, note]) => note).sort(byCode);
+  for (const [from, to] of folderRenames.values()) {
+    if (!under(to)) continue;
+    // (a note of a file in it starts with that folder's own old path, as the desktop app has it)
+    if (inOrder[firstFrom(inOrder, `${from}/`)]?.startsWith(`${from}/`)) continue;
+    const note = renameNote(`${from}/`, `${to}/`);
+    if (!noted.has(note)) { noted.add(note); folder.renamed.push(note); }
+  }
   folder.renamedRoot = root.replace(/\/$/, '');
   return folder;
+}
+
+const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+/** The place of the first of `list`, in order, that is not before `s`. */
+function firstFrom(list: readonly string[], s: string): number {
+  let lo = 0, hi = list.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid] < s) lo = mid + 1; else hi = mid; } // bounded: halved each time
+  return lo;
 }
 
 /** Where the project's folder is among a zip's paths: "" (the top), "<folder>/" (the one folder at the top with a project.json), or null (none). */
