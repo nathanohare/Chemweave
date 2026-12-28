@@ -179,6 +179,15 @@ describe('a structure copied in Excel to a sheet with another at the same addres
     expect(got.at(3, 3, 0)).toMatch(/^text .*\*/);
     expect(got.said.length).toBe(1);
   });
+  it('is itself where the two sheets it can be from had the same structure there, in a file of an earlier version', async () => {
+    const f = await book([[ether(R1, R2)], [ether(R2, R1)], [ether(R1, R2)]]);
+    clear(f, 3, 'A2');
+    copy(f, [1, 'A2'], [3, 'A5']);
+    earlier(f);
+    const got = await open(f);
+    expect([got.at(1, 1, 0), got.at(2, 1, 0), got.at(3, 4, 0)]).toEqual(['R1 R2', 'R2 R1', 'R1 R2']);
+    expect(got.said).toEqual([]);
+  });
   it('is itself, and so is its copy, where it was moved down its column after it was copied', async () => {
     for (const old of [false, true]) {
       const f = await two();
