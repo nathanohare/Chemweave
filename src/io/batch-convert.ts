@@ -91,15 +91,12 @@ export function splitSmilesList(text: string): { name: string; smiles: string }[
   return fileLines(text).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
     // (a CXSMILES's |…| block, after a space, is part of the SMILES, as RDKit's SMILES reader takes it)
     .map((l) => {
-      // (a tab holds the name apart from the SMILES, as Chemweave writes an SD record's title, and
-      // a title of its own that starts with a bar, "|&1:1|", is the whole of what follows it: the
-      // name, not a CXSMILES block, which programs write after a space. A block after a tab with a
-      // name of its own after it is still the structure's, as it was before.)
-      const title = /^\S+\t\|/.test(l) && !/\|\s*\S/.test(l.slice(l.indexOf('|') + 1));
-      const cx = title ? null : cxMatch(l);
+      const cx = cxMatch(l);
       // (a field of a block has a colon, or is $atom labels$, (coordinates), r or abs: ChemAxon Extended SMILES: bars round
       // anything else, "| 5 g |", are a remark, kept with the name)
       const block = cx && (!cx[2].trim() || /:|(?:^|,)\s*(?:\(|\$[^$]*\$|(?:r|abs)\s*(?:,|$))/.test(cx[2]));
+      // (an empty block says nothing of the structure: smilesNamed puts one before a name that starts with a bar)
+      if (cx && block && !cx[2].trim() && /^\s+\|/.test(cx[3])) return { smiles: cx[1], name: cx[3].trim() };
       if (cx && block && !/^\S/.test(cx[3])) return { smiles: `${cx[1]} |${cx[2]}|`, name: cx[3].trim() };
       const m = /^(\S+)(?:\s+(\S[^]*))?$/.exec(l)!;
       return { smiles: m[1], name: (m[2] ?? '').trim() };
@@ -334,10 +331,9 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   }
 }
 
-/** A line of a SMILES list for one drawing (null when it has no structure, or one SMILES can't show). */
 /**
- * What a conversion says about a name that starts with "|" in a SMILES file: Chemweave reads the
- * name after a tab as the name (splitSmilesList), while a program that reads a bar block after the
+ * What a conversion says about a name that starts with "|" in a SMILES file: Chemweave reads it as
+ * the name (smilesNamed), while a program that reads a bar block after the
  * SMILES however it is held apart takes it for the structure's stereochemistry.
  */
 export const BAR_NAME_NOTE = 'names that start with “|”, which some programs read as the structure’s stereochemistry rather than the name';
@@ -345,6 +341,17 @@ export const BAR_NAME_NOTE = 'names that start with “|”, which some programs
 /** Whether a name in a SMILES file would be read as stereochemistry by a program that goes by the bar alone. */
 export const barName = (name: string): boolean => name.startsWith('|');
 
+/**
+ * A line of a SMILES file: the SMILES, a tab and the name. A name that would be read as a CXSMILES
+ * block, "|&1:1|", has an empty one put before it: a block after a tab is the structure's own in
+ * other programs' files, and without it the name would give the structure stereochemistry it hasn't got.
+ */
+export function smilesNamed(smiles: string, name: string): string {
+  const line = `${smiles}\t${name}`;
+  return barName(name) && splitSmilesList(line)[0]?.name !== name.trim() ? `${smiles} ||\t${name}` : line;
+}
+
+/** A line of a SMILES list for one drawing (null when it has no structure, or one SMILES can't show). */
 export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string | null> {
   const d = it.doc;
   // (a drawing whose chemistry is only in its captions too)
@@ -355,7 +362,7 @@ export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string
   // (a polymer's says which atoms repeat: one unit with its ends would be another compound)
   const polymer = await smilesOfPolymer(d, d.atoms.keys(), species, deps.molToSmiles, true).catch(() => null);
   const smi = polymer === undefined ? await deps.molToSmiles(molblock).catch(() => null) : polymer;
-  return smi ? `${smi}\t${it.name}` : null;
+  return smi ? smilesNamed(smi, it.name) : null;
 }
 
 /** What Batch Convert counted, for the message when it is done. */

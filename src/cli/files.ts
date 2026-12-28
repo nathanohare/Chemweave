@@ -175,8 +175,9 @@ export async function writeNew(path: string, data: Uint8Array | string, o: { ove
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new FileExists(`${path} already exists.`);
     throw e;
   }
-  // (written now: its place on disk is looked up only where a later write could be that same file)
-  if (o.wrote) { if (id) o.wrote.byId.set(id, path); else o.wrote.unlooked.push(path); }
+  // (written now: its place on disk is looked up only where a later write could be that same file. Not `id`,
+  // looked up before: a file that was replaced is a new one, with a number of its own)
+  if (o.wrote) o.wrote.unlooked.push(path);
 }
 
 /** A note when a file's extension says another format than the one written into it. */

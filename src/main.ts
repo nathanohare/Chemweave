@@ -11624,7 +11624,7 @@ async function batchConvert(): Promise<void> {
       for (const it of got.items) {
         if (format === 'smi') {
           const line = await smilesLine(it, deps);
-          // (a name that starts with a bar: Chemweave reads the name after a tab as the name, while
+          // (a name that starts with a bar: Chemweave reads it as the name, smilesNamed, while
           // a program that reads a bar block after the SMILES however it is held apart takes it for
           // stereochemistry. As src/cli/ops.ts smilesLines says it on the command line.)
           if (line && barName(it.name)) changed.set(BAR_NAME_NOTE, (changed.get(BAR_NAME_NOTE) ?? 0) + 1);

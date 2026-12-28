@@ -5,10 +5,10 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mkdtemp, mkdir, writeFile, readFile, link, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, link, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { convertFile, writtenFiles } from '../src/cli/files';
-import { splitSmilesList } from '../src/io/batch-convert';
+import { convertFile, writeNew, writtenFiles } from '../src/cli/files';
+import { smilesNamed, splitSmilesList } from '../src/io/batch-convert';
 import { snapshotFiles } from '../src/si/snapshot';
 import { isAppFile, type FolderEntry, type SiFolder } from '../src/si/folder';
 import type { SiProject } from '../src/si/project';
@@ -105,6 +105,21 @@ describe('a batch conversion that would write two files over one', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it.skipIf(process.platform === 'win32')('knows a file it replaced under a link to it', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'chemweave-links-'));
+    try {
+      // (one.mol is there already, so writing it puts a new file in its place, and two.mol leads to it)
+      await writeFile(join(dir, 'one.mol'), 'old');
+      await symlink(join(dir, 'one.mol'), join(dir, 'two.mol'));
+      const wrote = writtenFiles();
+      await writeNew(join(dir, 'one.mol'), 'first', { overwrite: true, inputs: [], wrote });
+      await expect(writeNew(join(dir, 'two.mol'), 'second', { overwrite: true, inputs: [], wrote })).rejects.toThrow('is the same file as');
+      expect(await readFile(join(dir, 'one.mol'), 'utf8')).toBe('first');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('a structure whose name starts with a bar', () => {
@@ -113,10 +128,16 @@ describe('a structure whose name starts with a bar', () => {
     const doc = new Doc();
     doc.edit('d', () => { const a = doc.addAtom(0, 0), b = doc.addAtom(14.4, 0), o = doc.addAtom(28.8, 0, 8); doc.addBond(a.id, b.id, 1); doc.addBond(b.id, o.id, 1); });
     const { data, notes } = await smilesLines([{ name: '|&1:1|', doc }]);
-    expect(data.trim()).toBe('CCO\t|&1:1|');
+    // (an empty block before it: a block after a tab is the structure's own in other programs' files)
+    expect(data.trim()).toBe('CCO ||\t|&1:1|');
     // (another program may read it the other way, so the conversion says so)
     expect(notes.join(' ')).toContain('which some programs read as the structure\u2019s stereochemistry');
     expect(splitSmilesList(data)).toEqual([{ smiles: 'CCO', name: '|&1:1|' }]);
+    // (a remark between bars is a name as it is)
+    expect(smilesNamed('CCO', '| 5 g |')).toBe('CCO\t| 5 g |');
+    expect(splitSmilesList('CCO\t| 5 g |')).toEqual([{ smiles: 'CCO', name: '| 5 g |' }]);
+    // (a line of another program's list with no name: the block after its tab is racemic alanine's)
+    expect(splitSmilesList('C[C@H](N)C(=O)O\t|&1:1|\t')).toEqual([{ smiles: 'C[C@H](N)C(=O)O |&1:1|', name: '' }]);
     // (a block written after a space, as programs write CXSMILES, is still the structure's own)
     expect(splitSmilesList('C[C@H](N)C(=O)O |&1:1|\tDL-alanine')).toEqual([{ smiles: 'C[C@H](N)C(=O)O |&1:1|', name: 'DL-alanine' }]);
     // (and a block held apart by a tab with a name of its own after it, as another program may write it)
