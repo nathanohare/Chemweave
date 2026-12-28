@@ -15,3 +15,6 @@ Fixed: Analysis panel and Physical Constants: a liquid's density is no longer le
 Fixed: Analysis panel and Physical Constants: "distills without decomposition at 760 mm Hg" or "at 101.3 kPa" no longer leaves out the boiling point given beside it.
 Fixed: Energy Diagram: the thermal values of one job are no longer used with an energy at another geometry when three or more atoms of an element hide the difference.
 Fixed: Check NMR Data: a comparison made again in the background no longer replaces that of a list checked since.
+Fixed: SI Project: when a large table was changed in another program and in Chemweave at once, a changed second row of a compound is put below with that compound's name where the table has room for it, no longer under another's.
+Fixed: SI Project: cells merged another way in another program are no longer left out without a word when a large table was changed in Chemweave too.
+Changed: SI Project: a large table with merged cells in every row, or a very long group of rows, that was changed in two places at once is put together faster.

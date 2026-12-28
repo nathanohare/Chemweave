@@ -1,5 +1,5 @@
 // The low findings of the full code sweep on two versions of one SI table put together (coordinators #2626, #2627 and #2628).
-// One describe for each line of changes/c-si-tables-2626.md, in its order; those of the Fixed lines fail on the code before the fix.
+// One describe for each of the last lines of changes/c-nmr-lows-2626.md; those of the Fixed lines fail on the code before the fix.
 //
 // No source needed: every value is made up and only its place in the table is checked.
 import { describe, expect, it } from 'vitest';
