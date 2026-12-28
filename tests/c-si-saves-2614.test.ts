@@ -109,6 +109,12 @@ describe('an SI project that another program changes meanwhile', () => {
     await t.outside('project.json', (x) => { x.format_version = 9; });
     await expect(restoreFromTrash(t.p, (await listTrash(t.p))[0].id)).rejects.toThrow(/newer file format/);
     expect([...t.disk.files.keys()].sort()).toEqual(gone);
+    // (and one restored keeps the settings another program changed meanwhile)
+    const s = await project();
+    await s.p.deleteSection(s.data.id);
+    await s.outside('project.json', (x) => { x.authors = 'Example Lab'; });
+    await restoreFromTrash(s.p, (await listTrash(s.p))[0].id);
+    expect(await s.read('project.json')).toMatchObject({ authors: 'Example Lab' });
   });
 
   it('lists a compound of a scheme again once a box shows it', async () => {

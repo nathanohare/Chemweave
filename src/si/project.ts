@@ -968,8 +968,10 @@ export class SiProject {
   }
   /** Before files are moved for a change that `project.json` is saved with: refused at once when that is in a newer file format by now, as they can't be put back in a project that is read-only then. */
   async checkSavedFormat(): Promise<void> {
-    const got = await this.readJson(PROJECT_FILE);
-    if (got.ok && isObj(got.data)) this.checkFormat(got.data.format_version);
+    // (only looked at: what another program changed there since is still found by the next save)
+    let got: unknown;
+    try { got = parsePyJson((await this.folder.readText(PROJECT_FILE)) ?? ''); } catch { return; }
+    if (isObj(got)) this.checkFormat(got.format_version);
   }
   private newerFormatSaid(): string {
     // (2: one that several people changed, src/si/share/session.ts, SHARED_FORMAT)
