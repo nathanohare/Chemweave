@@ -108,12 +108,25 @@ function eitherWay(doc: Doc, b: Bond | undefined): void {
 
 const plainBond = (b: Bond): boolean => b.display === 'solid';
 
-/** Whether the carbon a label is bonded by (CF3, CH3, Ph) would have more than four bonds with bonds of these orders in all to the rest. */
+/** The numbers of bonds an atom with no charge has, for the elements a group may start with; its label shows its hydrogens, so a phosphorus or sulfur has one of these. */
+const BONDS_OF: Readonly<Record<number, readonly number[]>> = { 1: [1], 5: [3], 7: [3], 8: [2], 9: [1], 14: [4], 15: [3, 5], 16: [2, 4, 6], 17: [1], 34: [2, 4, 6], 35: [1], 53: [1] };
+/** Whether the atom a label is bonded by (CF3, CH3, Ph, the O of OMe, the N of NMe2 or NO2) would have more bonds than it takes, with bonds of these orders in all to the rest. */
 function labelOverfull(a: Atom, orders: number): boolean {
+  const own = (g: MiniGraph) => g.bonds.filter((b) => b.a === 0 || b.b === 0);
+  const sum = (g: MiniGraph) => own(g).reduce((t, b) => t + b.order, 0);
   const g = atomLabelGraph(a), c = g?.atoms[0];
-  if (!g || !c || c.z !== 6 || c.dummy) return false;
-  const own = c.aromatic ? 3 : g.bonds.reduce((t, b) => (b.a === 0 || b.b === 0 ? t + b.order : t), 0);
-  return own + (c.hCount ?? 0) + Math.abs(c.charge) + orders > 4;
+  if (!g || !c || c.dummy) return false;
+  if (c.z === 6) return (c.aromatic ? 3 : sum(g)) + (c.hCount ?? 0) + Math.abs(c.charge) + orders > 4;
+  // (read with those bonds, as N2 and NH are: =N2 is a diazo group's, and =NH an imine's)
+  const h = atomLabelGraph(a, orders), x = h?.atoms[0], most = x && BONDS_OF[x.z];
+  if (!h || !x || x.dummy || x.aromatic || !most) return false;
+  // (the charge typed in it, or set on the atom)
+  const q = x.charge || a.charge || 0, n = sum(h) + (x.hCount ?? 0) + orders, top = most[most.length - 1];
+  if (x.z === 5) return n > 3 - q;
+  if (x.z === 7 || x.z === 8) return n > (x.z === 7 && !q && own(h).some((b) => b.order === 2 && h.atoms[b.a || b.b].z === 8) ? 5 : top + q);
+  if (q) return false;
+  // (a bare P or S takes its hydrogens)
+  return n > top || (h.atoms.length > 1 && !most.includes(n));
 }
 
 /** The middle angle of the widest gap between `taken` angles. */

@@ -394,6 +394,18 @@ function writtenH(body: string, freeL = false): number | null {
   return stack.length === 1 ? stack[0] : null;
 }
 
+/** A complex ion, its O2 held by both oxygens where the neutral label would have it as a molecule on its iron or cobalt: K[Fe(TPP)(O2)] is a peroxide or superoxide (LabelBuilder.endOnOxygen). */
+function sideOnOxygen(g: MiniGraph): MiniGraph {
+  const ends = g.bonds.flatMap((b) => {
+    const link = b.order === 9 && g.atoms[b.a].z === 8 && isMetal(g.atoms[b.b].z) ? g.bonds.find((x) => x !== b && x.order === 2 && (x.a === b.a || x.b === b.a)) : undefined;
+    const other = link && (link.a === b.a ? link.b : link.a);
+    return link && other !== undefined && g.atoms[other].z === 8 ? [{ b, link, other }] : [];
+  });
+  if (!ends.length) return g;
+  const single = new Set(ends.flatMap((e) => [e.b, e.link]));
+  return { ...g, bonds: [...g.bonds.map((x) => (single.has(x) ? { ...x, order: 1 } : x)), ...ends.map((e) => ({ ...e.b, a: e.other, order: 1 }))] };
+}
+
 /**
  * A condensed formula read on its own (CH2Cl2, MeOH, Pd(OAc)2, NaH, HNEt3+): every part an
  * element or an abbreviation, nothing left open (OMe and NHBoc are groups, not molecules), at
@@ -441,6 +453,7 @@ function readFormula(body: string, written: number, complex = false): Species | 
   // (three or four oxides with ligands after them, [MoO3(Cl)2]2−: with its charge, which leaves the metal room for those)
   const oxides = ion ? oxideIon(label, ion) : null;
   let g = oxides ?? labelGraph(label, 0);
+  if (g && ion) g = sideOnOxygen(g);
   if (!g || g.atoms.some((a) => a.dummy)) return null;
   // (a complex ion's metal has the bonds its charge gives it, Zn(OH)4 2−)
   // (not the iron of a dppf, which has its own charge; and one metal only: which of two has the charge isn't said)

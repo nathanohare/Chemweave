@@ -333,8 +333,8 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       const doubt = isLoneCompound(a) || spheres.some((s) => s) ? undefined : labelDoubt(onTheLine(a.label), 0, 0, true);
       if (doubt === 'state' || doubt === 'ion') out.push(readWrongly(given.label!, doubt));
     }
-    // (a sulfate between two metals, each held by an oxygen of its own, which its text can't show)
-    else if (!a.group && toMetal > 1 && isOxyanion(a.label)) out.push(`“${given.label}” may be read wrongly: the metal is joined to an atom that has no bond or lone pair to give. Check its structure, or draw it.`);
+    // (a sulfate between two metals, each held by an oxygen of its own, which its text can't show; and a nitrate typed with its − on aluminum, read so: oxyanionOnMetal)
+    else if (!a.group && (toMetal > 1 || (toMetal && /^\[?NO/.test(a.label))) && isOxyanion(a.label)) out.push(`“${given.label}” may be read wrongly: the metal is joined to an atom that has no bond or lone pair to give. Check its structure, or draw it.`);
     // (nor on an ionic or a dative bond, which takes none of its valence)
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)

@@ -3204,7 +3204,8 @@ class LabelBuilder {
     // (each atom's bonds, listed as they are made: a long label asks this of every atom, many times)
     if (this.listed.of !== this.g.bonds || this.listed.count > this.g.bonds.length) this.listed = { of: this.g.bonds, count: 0, on: [] };
     for (; this.listed.count < this.g.bonds.length; this.listed.count++) { const b = this.g.bonds[this.listed.count]; (this.listed.on[b.a] ??= []).push(b); if (b.b !== b.a) (this.listed.on[b.b] ??= []).push(b); }
-    return valenceOfBonds((this.listed.on[i] ?? []).map((b) => b.order), this.g.atoms[i].z) + (this.g.atoms[i].hCount ?? 0) + (i === 0 ? this.ext : 0);
+    // (a pair given to a metal, endOnOxygen's order 9, takes none of its atom's bonds)
+    return valenceOfBonds((this.listed.on[i] ?? []).map((b) => (b.order === 9 && b.a === i ? 0 : b.order)), this.g.atoms[i].z) + (this.g.atoms[i].hCount ?? 0) + (i === 0 ? this.ext : 0);
   }
 
   /**
@@ -3394,7 +3395,9 @@ class LabelBuilder {
   overHighestState(): boolean {
     const metals = this.g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : []));
     const at = metals[0], m = this.g.atoms[at], top = metals.length === 1 ? HIGHEST_STATE[SYMBOLS[m.z]] : undefined;
-    if (!top || m.charge || ([13, 31, 49, 50, 81, 82, 83].includes(m.z) && this.g.bonds.some((b) => (b.a === at || b.b === at) && [9, 17, 35, 53].includes(this.g.atoms[b.a === at ? b.b : b.a].z)))) return false;
+    const on = (zs: number[]) => this.g.bonds.filter((b) => b.order === 1 && (b.a === at || b.b === at) && zs.includes(this.g.atoms[b.a === at ? b.b : b.a].z)).length;
+    // (a halide of these metals may be an ion's, lacksCharge, or have one that bridges, Me2AlCl2; one beside three alkyls, AlEt3Cl, is counted)
+    if (!top || m.charge || ([13, 31, 49, 50, 81, 82, 83].includes(m.z) && on([9, 17, 35, 53]) && !([13, 31, 49].includes(m.z) && on([6]) >= 3))) return false;
     const own = this.g.bonds.reduce((t, b) => {
       const other = b.a === at ? b.b : b.b === at ? b.a : -1;
       if (other < 0 || b.order === 9) return t;
@@ -3925,6 +3928,28 @@ class LabelBuilder {
     this.body.delete(at);
   }
 
+  /**
+   * The O2 on an iron or cobalt porphyrin or phthalocyanine, held by one of its oxygens, Fe←O=O, not by both as a peroxide's are: Fe–O–O is
+   * about 131° in Fe(PF)(1-MeIm)(O₂) (Bertini, Gray, Lippard and Valentine, Bioinorganic Chemistry, 1994, chapter 4, table 4.8).
+   */
+  private endOnOxygen(): void {
+    const { atoms, bonds } = this.g, m = atoms.findIndex((a) => (a.z === 26 || a.z === 27) && !a.charge && !a.dummy);
+    if (m < 0) return;
+    const on = (i: number) => bonds.filter((b) => b.a === i || b.b === i), far = (b: MiniBond, i: number) => (b.a === i ? b.b : b.a);
+    const held = on(m).map((b) => far(b, m)), oxygens = held.filter((i) => atoms[i].z === 8 && !atoms[i].charge && !atoms[i].hCount && on(i).length === 2 && on(i).every((b) => b.order === 1));
+    const link = oxygens.length === 2 ? bonds.find((b) => oxygens.includes(b.a) && oxygens.includes(b.b)) : undefined;
+    if (!link) return;
+    // (two of the macrocycle's N have the metal's own bonds, in one group of atoms with the other two, whose pairs are given later: not two amides, nor a bipyridine)
+    const twoCarbons = (i: number) => atoms[i].z === 7 && !atoms[i].hCount && on(i).filter((b) => atoms[far(b, i)].z === 6).length === 2;
+    const ring = held.filter((i) => twoCarbons(i) && on(i).some((b) => far(b, i) === m && b.order === 1)), seen = new Set(ring.slice(0, 1)), todo = [...seen];
+    while (todo.length) { const i = todo.pop()!; for (const b of on(i)) { const j = far(b, i); if (j !== m && !seen.has(j)) { seen.add(j); todo.push(j); } } }
+    if (ring.filter((i) => seen.has(i)).length < 2 || [...seen].filter(twoCarbons).length < 4) return;
+    const [own, other] = oxygens;
+    link.order = 2;
+    bonds.splice(bonds.findIndex((b) => (b.a === other && b.b === m) || (b.a === m && b.b === other)), 1);
+    Object.assign(bonds.find((b) => (b.a === own && b.b === m) || (b.a === m && b.b === own))!, { a: own, b: m, order: 9 });
+  }
+
   finish(): MiniGraph | null {
     if (this.bad) return null;
     this.attachAryl(this.ext);
@@ -3954,6 +3979,7 @@ class LabelBuilder {
     this.sharedCharge();
     this.esterCharge();
     this.adductCharges();
+    this.endOnOxygen();
     // (a main-group metal with whole molecules as ligands, (PPh3)2SnCl2 or (THF)2Pb, has the bonds written and no hydrogens filled in)
     // (and one on a cyclopentadienyl, CpAl+ or CpSn: known with the metal in that low state)
     this.g.atoms.forEach((m, i) => {
