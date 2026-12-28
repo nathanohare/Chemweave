@@ -124,8 +124,8 @@ const FILTER_LIST_MAX = 1000;
 /** The header of each Hammett column (σm and σp show their m and p as italic subscripts). */
 const HAMMETT_HEADS: Record<HammettColumn, string> = { group: 'Group', sigma: 'σ', F: 'F', R: 'R', sm: 'σm', sp: 'σp' };
 
-/** Where a structure pasted into the spreadsheet would go: the workbook, the sheet and the cell. */
-export interface PasteSpot { book: Workbook | null; sheet: string; r: number; c: number }
+/** Where a structure pasted into the spreadsheet would go: the workbook, the sheet and the cell, followed while rows and columns go in or out until `stop`. */
+export interface PasteSpot { book: Workbook | null; sheet: Sheet | null; r: number; c: number; place?: ReturnType<Sheet['follow']>; stop(): void }
 
 /** What a paste found on the clipboard, as far as a sheet cares. */
 export interface ClipboardCells {
@@ -2536,19 +2536,26 @@ export class SheetMode {
   /**
    * Where a structure pasted now would go: the workbook, the sheet and the cell. A command that
    * reads the clipboard first takes it before the read and asks again after, so a cell or a sheet
-   * chosen meanwhile is not written into.
+   * chosen meanwhile is not written into. `stop` it when the paste is over.
    */
   pasteSpot(): PasteSpot {
-    const v = this.view, s = v.sheet, wb = this.book;
-    if (!s || !wb) return { book: null, sheet: '', r: -1, c: -1 };
-    const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
-    return { book: wb, sheet: s.name, r: m?.r1 ?? v.sel.active.r, c: m?.c1 ?? v.sel.active.c };
+    const { s, r, c } = this.pasteCell();
+    if (!s) return { book: null, sheet: null, r, c, stop: () => {} };
+    const place = s.follow(r, c);
+    return { book: this.book, sheet: s, r, c, place, stop: () => { place.stop(); } };
+  }
+
+  /** The cell a structure would be pasted into now: the active one, or the first of its merged cells. */
+  private pasteCell(): { s: Sheet | null; r: number; c: number } {
+    const v = this.view, s = this.book ? v.sheet : null, { r, c } = v.sel.active, m = s?.mergeAt(r, c);
+    return { s: s ?? null, r: m?.r1 ?? r, c: m?.c1 ?? c };
   }
 
   /** Whether a structure pasted now would still go where `spot` says (pasteSpot). */
   atPasteSpot(spot: PasteSpot): boolean {
-    const now = this.pasteSpot();
-    return !!now.book && now.book === spot.book && now.sheet === spot.sheet && now.r === spot.r && now.c === spot.c;
+    const now = this.pasteCell(), at = spot.place?.at;
+    // (a row or column deleted or put in meanwhile brings another cell to the same address)
+    return !!now.s && this.book === spot.book && now.s === spot.sheet && now.r === spot.r && now.c === spot.c && at?.row === spot.r && at.col === spot.c;
   }
 
   /** Edit > Paste Special > Paste SMILES: a SMILES string, molfile or name drawn as a structure in the active cell. */

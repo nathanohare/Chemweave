@@ -12939,16 +12939,18 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'paste-smiles': async () => {
     // (the cell it was asked for: another cell, sheet or workbook can be chosen while the clipboard is read)
     const spot = sheetMode.pasteSpot();
-    let text = '';
     try {
-      text = clipboardChemistryText(await readClipboardText());
-    } catch (err) {
-      flash('Could not read the clipboard: ' + String(err));
-      return;
-    }
-    if (!sheetMode.atPasteSpot(spot)) { flash('The structure was not pasted: another cell or sheet is showing now. Choose the cell and try again.', 6000); return; }
-    if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
-    await sheetMode.structureFromText(text, spot);
+      let text = '';
+      try {
+        text = clipboardChemistryText(await readClipboardText());
+      } catch (err) {
+        flash('Could not read the clipboard: ' + String(err));
+        return;
+      }
+      if (!sheetMode.atPasteSpot(spot)) { flash('The structure was not pasted: another cell or sheet is showing now. Choose the cell and try again.', 6000); return; }
+      if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
+      await sheetMode.structureFromText(text, spot);
+    } finally { spot.stop(); }
   },
   'copy-mol': () => {
     const at = activeStructureDoc();

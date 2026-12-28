@@ -5035,7 +5035,8 @@ export class DocumentMode {
   pasteSpot(): string {
     const f = this.file;
     if (!f) return '';
-    const b = f.box;
+    // (a drawing typed for in a text box or a note goes into the document's own text: insertObject)
+    const b = f.box?.cell || f.box?.hf ? f.box : null;
     const where = b ? `${b.id}${b.hf ? `h${b.hf.kind}${b.hf.page}` : ''}${b.cell ? `c${b.cell.r},${b.cell.c}` : ''}` : '';
     return `${where}|${(b?.ed ?? f.ed).anchor},${(b?.ed ?? f.ed).focus}`;
   }
