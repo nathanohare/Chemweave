@@ -11,7 +11,8 @@
 //   node scripts/release.mjs manifest <version> <notes file> <dir> [<earlier latest.json> [<body file> [<systems>]]]
 //     Once a platform is built and collected into <dir>: writes latest.json there, the newest
 //     version, what changed, and where each platform's signed installer is, with those an earlier
-//     publish of the same version put in <earlier latest.json> (there may be none). <body file>
+//     publish of the same version put in <earlier latest.json> (there may be none; or a folder of
+//     such files: latest.json and, should that be lost, the systems' feeds). <body file>
 //     gets the release's notes, which also say which of the <systems> ("windows macos linux" if
 //     left out) are still to come, and so does latest.json's own "waiting" list. (With
 //     only the command line's packages in <dir>, latest.json isn't written.)
@@ -31,7 +32,7 @@
 // hand and must report nothing: see "How releases are made" in docs/developers.md. (It takes
 // about 25 minutes, so it is not part of this workflow.)
 
-import { readFileSync, writeFileSync, copyFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, copyFileSync, mkdirSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMain } from './is-main.mjs';
 
@@ -139,6 +140,12 @@ export function withEarlier(latest, before) {
   return { ...latest, pub_date: before.pub_date ?? latest.pub_date, platforms: { ...before.platforms, ...latest.platforms } };
 }
 
+/** The files that say what earlier publishes put on a release: `path` itself, or a folder's .json files. */
+function earlierFiles(path) {
+  if (!path || !existsSync(path)) return [];
+  return statSync(path).isDirectory() ? readdirSync(path).filter((n) => n.endsWith('.json')).map((n) => join(path, n)) : [path];
+}
+
 /**
  * What the app on one system reads for the Latest channel: latest.json with that system's lines
  * only. Null when the one it reads now (`current`) is of a newer version, or there is nothing to list.
@@ -214,9 +221,9 @@ if (!run) {
   const signatures = {};
   for (const n of readdirSync(dir)) if (n.endsWith('.sig')) signatures[n.slice(0, -4)] = readFileSync(join(dir, n), 'utf8').trim();
   const notes = readFileSync(notesFile, 'utf8');
-  const before = beforeFile && existsSync(beforeFile) ? JSON.parse(readFileSync(beforeFile, 'utf8')) : null;
   const own = manifest(version, notes, signatures);
-  const latest = withEarlier(own, before);
+  // (those of another version are passed over)
+  const latest = earlierFiles(beforeFile).reduce((l, f) => withEarlier(l, JSON.parse(readFileSync(f, 'utf8'))), own);
   // (kept in the file, for `complete`; the updater passes over it)
   latest.waiting = waitingFor(latest, planned.split(' ').filter(Boolean));
   if (Object.keys(own.platforms).length) {

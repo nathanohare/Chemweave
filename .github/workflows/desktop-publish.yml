@@ -57,6 +57,7 @@ jobs:
           name: ${{ inputs.artifact }}
           path: out
       - name: Publish the release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -72,10 +73,18 @@ jobs:
             node scripts/retry.mjs -- gh release view "v$VERSION" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"
             if grep -qxF latest.json "$RUNNER_TEMP/assets.txt"; then
               node scripts/retry.mjs -- gh release download "v$VERSION" --pattern latest.json --dir "$RUNNER_TEMP/before" --clobber
+            elif gh release view latest-installers --json tagName > /dev/null; then
+              # no latest.json, though the release is there: an upload that replaces it deletes it
+              # first, and may have failed there. Each system offered this version still has its
+              # lines in its feed
+              node scripts/retry.mjs -- gh release view latest-installers --json assets --jq '.assets[].name' > "$RUNNER_TEMP/kept.txt"
+              if grep -q '\.json$' "$RUNNER_TEMP/kept.txt"; then
+                node scripts/retry.mjs -- gh release download latest-installers --pattern '*.json' --dir "$RUNNER_TEMP/before" --clobber
+              fi
             fi
           fi
           # latest.json (for a system's installers), and the notes with which systems are still to come
-          node scripts/release.mjs manifest "$VERSION" "$RUNNER_TEMP/notes.txt" out "$RUNNER_TEMP/before/latest.json" "$RUNNER_TEMP/body.txt" "$SYSTEMS"
+          node scripts/release.mjs manifest "$VERSION" "$RUNNER_TEMP/notes.txt" out "$RUNNER_TEMP/before" "$RUNNER_TEMP/body.txt" "$SYSTEMS"
           # the signatures are inside latest.json; the release lists the installers, latest.json last,
           # so it never names one that isn't there yet
           files=(); for f in out/*; do [[ "$f" == *.sig || "$f" == */latest.json ]] || files+=("$f"); done
@@ -113,7 +122,8 @@ jobs:
             node scripts/retry.mjs -- gh release upload latest-installers "$RUNNER_TEMP/feed/$SYSTEM.json" --clobber
           fi
       - name: Mark the highest complete version as latest
-        if: inputs.system != ''
+        # even when the step before failed: the installers are all on the release by now
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' && inputs.system != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
