@@ -38,7 +38,7 @@ export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
 import { arrowHidden, plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { cxLeftOutNote, RD_RECORD, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, captionReading, captionSpecies, loneIonAsFiled, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
+import { allSpecies, captionReading, captionSpecies, contactAtom, isListedCation, isLoneCompound, loneIonAsFiled, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
@@ -857,15 +857,24 @@ type MulGroup = MRepeat;
  * A repeat group's brackets moved back with its atoms, each given where the file has it and where it
  * is drawn (shownUnits moves what is beyond a group drawn out back beside the shown unit): each
  * bracket goes with the atom nearest it. Files written before the brackets moved along with their
- * atoms have them where they were drawn already: those stay.
+ * atoms have them where they were drawn already: those stay. Which it is, is told by where they are round the unit's own atoms and
+ * no other (`others`, those outside it by both places), or, where that is so of both or neither, by which place is nearer their middle.
  */
-function bracketsBack(brackets: [number, number, number, number][], atoms: (readonly [FAtom, FAtom])[]): [number, number, number, number][] {
+function bracketsBack(brackets: [number, number, number, number][], atoms: (readonly [FAtom, FAtom])[], others: { file: readonly FAtom[]; now: readonly FAtom[] }): [number, number, number, number][] {
   const mids = brackets.map(([x1, y1, x2, y2]) => ({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 }));
   const middle = (ps: { x: number; y: number }[]) => ({ x: (minOf(ps.map((p) => p.x)) + maxOf(ps.map((p) => p.x))) / 2, y: (minOf(ps.map((p) => p.y)) + maxOf(ps.map((p) => p.y))) / 2 });
   const way = (p: { x: number; y: number }, q: { x: number; y: number }) => Math.hypot(p.x - q.x, p.y - q.y);
   // (a pair drawn as one shape: the middle of its region, whose other side is 0.6 of its length along its lips, as polymer.ts has it)
   const m = brackets.length === 1 ? { x: mids[0].x + 0.3 * (brackets[0][3] - brackets[0][1]), y: mids[0].y - 0.3 * (brackets[0][2] - brackets[0][0]) } : middle(mids);
-  if (way(m, middle(atoms.map(([, now]) => now))) <= way(m, middle(atoms.map(([file]) => file)))) return brackets;
+  /** Is a place between the two brackets, and no further along them than they are long? */
+  const between = (a: { x: number; y: number }) => {
+    const [p, q] = mids, dx = q.x - p.x, dy = q.y - p.y, l = dx * dx + dy * dy;
+    const t = ((a.x - p.x) * dx + (a.y - p.y) * dy) / l, off = Math.abs((a.x - p.x) * dy - (a.y - p.y) * dx) / Math.sqrt(l);
+    return t > 0 && t < 1 && off <= maxOf(brackets.map(([x1, y1, x2, y2]) => Math.hypot(x2 - x1, y2 - y1))) / 2;
+  };
+  const round = (own: readonly FAtom[], rest: readonly FAtom[]) => mids.length > 1 && way(mids[0], mids[1]) > 0 && own.every(between) && !rest.some(between);
+  const drawn = round(atoms.map(([, now]) => now), others.now), moved = round(atoms.map(([file]) => file), others.file);
+  if (drawn !== moved ? drawn : way(m, middle(atoms.map(([, now]) => now))) <= way(m, middle(atoms.map(([file]) => file)))) return brackets;
   return brackets.map(([x1, y1, x2, y2], i) => {
     const [file, now] = atoms.reduce((p, q) => (way(q[0], mids[i]) < way(p[0], mids[i]) ? q : p));
     const dx = now.x - file.x, dy = now.y - file.y;
@@ -959,7 +968,10 @@ function shownUnits(mol: FMol, sup: SupGroup[], mul: MulGroup[], allUnits = fals
     if (touches) continue;
     for (const k of seen) atoms[k] = { ...atoms[k], x: atoms[k].x - f.by.x, y: atoms[k].y - f.by.y };
   }
-  if (farEnds.length) repeats.forEach((r, i) => { r.brackets = bracketsBack(r.brackets, repeatAtoms[i].map((k) => { const now = atoms[renum.get(parentOf.get(k) ?? k)!]; return [mol.atoms[k], now]; })); });
+  if (farEnds.length) repeats.forEach((r, i) => { 
+    const own = new Set(repeatAtoms[i]), shown = new Set([...own].map((k) => renum.get(parentOf.get(k) ?? k)!));
+    r.brackets = bracketsBack(r.brackets, [...own].map((k) => [mol.atoms[k], atoms[renum.get(parentOf.get(k) ?? k)!]]), { file: mol.atoms.filter((_, k) => !own.has(k)), now: atoms.filter((_, k) => !shown.has(k)) });
+  });
   const kept = sup.filter((g) => !g.atoms.some((k) => parentOf.has(k))).map((g) => ({ ...g, atoms: g.atoms.map((k) => renum.get(k) ?? -1) }));
   return { mol: { ...mol, atoms, bonds, repeats }, sup: kept };
 }
@@ -1040,7 +1052,8 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
         moved.set(q, p);
       } else {
         // (a chain or other group with a bond at each end, (CH2)2 or CONH, as the writer here writes it; labelBridge)
-        const link = linkedAsWritten(g.label, mol, g.atoms, inside, crossing, inG);
+        // (not one on a double bond laid out cis or trans, as below: CHCH2 couldn't say which)
+        const link = !ours && placed && crossing.some((b) => b.order === 2 && ezAcross(mol, byAtom, b)) ? null : linkedAsWritten(g.label, mol, g.atoms, inside, crossing, inG);
         if (link) {
           const u = mol.atoms[link.left], v = mol.atoms[link.right];
           mol.atoms[p] = { sym: g.label, x: (u.x + v.x) / 2, y: (u.y + v.y) / 2, label: true };
@@ -1093,6 +1106,22 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
       const c = own ? matched(own, ownExt) : null;
       if (own && c) { ext = ownExt; reading = own; carried = c; }
     }
+    // (a solvent or reagent on a hydrogen or ionic bond, met by the atom that takes it, the O of CH3OH: contactAtom)
+    // (only where a file written again has it at that atom too: a listed compound's or cation's, and no atom map, which goes on the label's first atom)
+    // (one at another atom, the methyl of CH3CN or the OH of AcOH, is kept there by its letter; with none that says it, the group stays drawn out)
+    let letter: number | null = null;
+    if ((!was.map || carried) && crossing.length && crossing.every((b) => b.hbond || b.look === 'ionic') && (isListedCation(g.label) || isLoneCompound({ label: g.label, charge: 0, isotope: 0, radical: undefined }))) {
+      const lone = readSpecies(g.label, { fragments: true }), whole = lone && !lone.expected && !lone.drawn && lone.graph.atoms.length <= MAX_LABEL_ATOMS ? lone.graph : null;
+      const usual = whole ? contactAtom(g.label, whole) : 0, met = (k: number) => { const turned = k ? startingAt(whole!, k) : whole!, c = matched(turned, 0); return c && { turned, c }; };
+      let got = whole && (usual || carried) ? met(usual) : null;
+      if (whole && !got) for (let i = 1; !got && i < g.label.length; i++) { // bounded: by the letters of a listed compound's label
+        const k = contactAtom(g.label, whole, i);
+        if (k !== usual && (got = met(k))) letter = i;
+      }
+      if (usual && carried && !got) continue;
+      if (got) letter ??= 0;
+      if (got && !carried) { ext = 0; reading = got.turned; carried = got.c; }
+    }
     // Old files written here can use a one-atom group as an alias with an unreadable label.
     if (!reading && (!ours || g.atoms.length !== 1)) continue;
     if (reading && !carried) continue;
@@ -1104,10 +1133,11 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
     // atom's character, as it was drawn, or the label would be joined by its first atom, the O. By the file's own order
     // of the atoms, the label's: an SD or RXN file's group lists the one bonded outside first)
     const later = ours && crossing.length === 1 ? g.atoms.filter((k) => k < head).length : 0;
-    if (later > 0) {
+    if (later > 0 && letter === null) {
       const [b] = crossing, at = joinCharacter(g.label, later, b, isMetal(elementNumber(mol.atoms[b.a === head ? b.b : b.a].sym) ?? 0));
       if (at) b[b.a === head ? 'atA' : 'atB'] = at;
     }
+    if (letter) for (const b of crossing) b[b.a === head ? 'atA' : 'atB'] ??= letter;
     const centres = reading?.atoms.some((a) => a.chiral) ? near.filter((b) => inG.has(b.a) && hasWedge(b)) : [];
     const inner = centres.length ? { inner: centres.every((b) => mol.atoms[b.a].enh?.type === 'abs') ? 'abs' as const : 'unmarked' as const } : {};
     mol.atoms[head] = { sym: g.label, x: was.x, y: was.y, label: true, ...inner, ...(charge ? { charge } : {}), ...carried, ...(was.map ? { map: was.map } : {}), ...(was.enh ? { enh: was.enh } : {}) };
@@ -1163,6 +1193,10 @@ function linkedAsWritten(label: string, mol: FMol, atoms: number[], inside: read
     const want = link.graph.bonds.map((b) => key(atoms[b.a], atoms[b.b], b.order)).sort().join(), have = inside.map((b) => key(b.a, b.b, b.order)).sort().join();
     // (not one drawn with stereo of its own, a cis or trans CH=CH, or with a query bond, which the label couldn't say)
     if (!plain || inside.some((b) => b.query || b.topo || b.dative || b.hbond || b.endpts) || want !== have || inside.some((b) => b.stereo && b.stereo !== 'wavy') || inside.some((b) => b.order === 2 && b.stereo !== 'wavy' && !round.has(between(b.a, b.b)) && bent(mol, b, inside, crossing))) continue;
+    // (nor a saturated or half-saturated ring where the label's is aromatic: each of its carbons has one double bond in the ring, or 1½ bonds)
+    const ofRing = [...new Set(link.graph.bonds.filter((b) => b.order === 1.5).flatMap((b) => [atoms[b.a], atoms[b.b]]))];
+    const inRing = inside.filter((b) => round.has(between(b.a, b.b)));
+    if (!ofRing.every((k) => { const own = inRing.filter((b) => b.a === k || b.b === k); return mol.atoms[k].sym !== 'C' || own.every((b) => b.order === 1.5) || own.filter((b) => b.order === 2).length === 1; })) continue;
     const from = (k: number) => graphSmilesOf(startingAt(link.graph, k));
     return { left: atoms[link.left], right: atoms[link.right], last: r, differ: from(link.left) !== from(link.right) };
   }
@@ -2054,8 +2088,14 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   // (the bonds as they are now, groups and sub-groups added)
   const final = bondsByAtom(bonds);
   const sums = bondSums(bonds);
+  const ownH = { near: nearBond, bonded: bondedAtoms(bonds, nearBond) };
   for (const [i, n] of hTotal) {
-    const drawn = (final.get(i) ?? []).filter((k) => { const b = bonds[k]; return (b.a === i && atoms[b.b].sym === 'H') || (b.b === i && atoms[b.a].sym === 'H'); }).length;
+    // (a file written here before counted a hydrogen near this atom, on a hydrogen or partial bond, as its own: more than its valence takes)
+    const all = drawnHydrogens({ atoms, bonds }, final, i), own = drawnHydrogens({ atoms, bonds }, final, i, ownH), a = atoms[i], z = elementNumber(a.sym) ?? 0;
+    const near = own < all && hasImplicitH(z);
+    // (an element with higher valences, phosphorus or sulfur, has two more or four more in them: any odd number too many is not its own, nor as many too many as there are hydrogens near it, the two of a chloride with two hydrogen bonds)
+    const most = near ? (z === 8 && !a.charge && (final.get(i) ?? []).some((k) => bonds[k].dative && bonds[k].b === i) ? 0 : implicitHydrogens(z, sums.get(i) ?? 0, a.charge ?? 0, a.rad === 2 ? 1 : a.rad ? 2 : 0)) : n;
+    const over = n - own - most, drawn = over > 0 && (z < 10 || z === 14 || over % 2 === 1 || over === all - own) ? all : own;
     atoms[i].hCount = Math.max(0, n - drawn);
   }
   // CML's spinMultiplicity 1 is every ordinary atom's: it is a singlet only on a neutral carbon whose bonds and stated hydrogens use exactly two valences (:CH2), or three with no hydrogen where its bonds are aromatic (an N-heterocyclic carbene)
@@ -3965,6 +4005,20 @@ function chargedOxides(m: FMol): FMol {
   return { ...m, atoms, bonds };
 }
 
+/** Whether a bond read from a CML file is a line near an atom only: a hydrogen, ionic or partial bond. */
+const nearBond = (b: FBond): boolean => !!b.hbond || b.look === 'ionic' || b.order === PARTIAL;
+/** Whether a bond is a line near an atom only in the CML written: a partial one. (A hydrogen bond is written as a single bond, so a reader counts its hydrogen on both atoms: the count holds it.) */
+const writtenNear = (b: FBond): boolean => b.order === PARTIAL;
+/** The atoms with a bond that is no line near an atom only (`near`). */
+const bondedAtoms = (bonds: readonly FBond[], near: (b: FBond) => boolean): ReadonlySet<number> => new Set(bonds.flatMap((b) => (near(b) ? [] : [b.a, b.b])));
+/** The hydrogens drawn as atoms on atom `i`; with `own`, without those bonded to another atom (bondedAtoms) that this one only has such a line to. */
+function drawnHydrogens(m: Pick<FMol, 'atoms' | 'bonds'>, byAtom: ReadonlyMap<number, number[]>, i: number, own?: { near: (b: FBond) => boolean; bonded: ReadonlySet<number> }): number {
+  return (byAtom.get(i) ?? []).filter((k) => {
+    const b = m.bonds[k], h = b.a === i ? b.b : b.a;
+    return m.atoms[h].sym === 'H' && !(own?.near(b) && own.bonded.has(h));
+  }).length;
+}
+
 /**
  * CML-style molecule XML (MRV and CML both use it), atoms numbered from `first`; `used` is how
  * many atom and bond numbers it took. In a Marvin document an abbreviation (superatom S-group) is
@@ -3979,6 +4033,7 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
   // (each atom's bonds and bond orders worked out once, not by going through every bond per atom or group)
   const byAtom = bondsByAtom(m.bonds);
   const sums = bondSums(m.bonds);
+  const ownH = { near: writtenNear, bonded: bondedAtoms(m.bonds, writtenNear) };
   const bondsOf = (i: number) => (byAtom.get(i) ?? []).map((k) => m.bonds[k]);
   // the abbreviations Marvin can show contracted: bonded to the rest at one atom at most
   const groups = mrv ? (m.sup ?? []).filter((g) => {
@@ -4006,7 +4061,8 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
     // PbH3 or a bare bonded Pb, as the molfile's valence says it; review of the #1300 fix)
     const hc = !mrv && z !== undefined && z !== 1 && (hasImplicitH(z) ? a.hCount !== undefined || !aromatic : a.hCount !== undefined)
       ? (a.hCount ?? implicitHydrogens(z, sums.get(i) ?? 0, a.charge ?? 0, a.rad === 2 ? 1 : a.rad ? 2 : 0))
-        + bondsOf(i).filter((b) => (b.a === i && m.atoms[b.b].sym === 'H') || (b.b === i && m.atoms[b.a].sym === 'H')).length
+        // (a drawn one bonded to another atom and only near this one, on a hydrogen or partial bond, is that atom's)
+        + drawnHydrogens(m, byAtom, i, ownH)
       : undefined;
     const more = [
       a.charge ? ` formalCharge="${a.charge}"` : '',

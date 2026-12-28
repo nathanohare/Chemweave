@@ -1296,11 +1296,61 @@ export const abbreviatedCation = (label: string, read: Species | null): boolean 
 export const isListedCation = (label: string): boolean => CATION_ENTRIES.includes(withoutTypedCharge(label)) && !isOwnName(label);
 
 /**
- * The atom of a lone listed cation's graph that a hydrogen or ionic bond to its label meets: the N or P with the +, for DBUH+ or
- * PtBu3H+, whichever letter it is drawn to. 0, the first, for any other compound or ion (coordinators #2338).
+ * The atom of a lone compound's or ion's graph that a hydrogen or ionic bond to its label meets, whichever letter it is drawn to: the N or P
+ * with the +, for DBUH+ or PtBu3H+ (coordinators #2338); the O or N that takes the hydrogen bond, for a solvent or reagent whose label
+ * is read from a carbon, THF, MeCN or DMF (acceptorOf). 0, the first, for any other. `at`: the letter of a compound's label the bond
+ * is drawn to, if any, whose atom it meets instead, where that is one atom only (letterAtom).
  */
-export function contactAtom(label: string, g: MiniGraph): number {
-  return isListedCation(label) ? Math.max(0, g.atoms.findIndex((x) => x.charge > 0)) : 0;
+export function contactAtom(label: string, g: MiniGraph, at?: number): number {
+  if (isListedCation(label)) return Math.max(0, g.atoms.findIndex((x) => x.charge > 0));
+  return (at ? letterAtom(label, g, at) : null) ?? acceptorOf(g);
+}
+
+/** The atom of a compound's graph that a letter of its label is, a hydrogen's its atom: the methyl of CH3CN, the OH of AcOH. Null where it can't be told, as for a label that is one name (THF). */
+function letterAtom(label: string, g: MiniGraph, at: number): number | null {
+  const toks = tokenize(label).filter((t) => t.kind !== 'other');
+  let i = toks.filter((t) => (t.at ?? 0) <= at).length - 1;
+  if (toks.length < 2 || i < 0) return null;
+  const isH = (k: number) => toks[k]?.kind === 'el' && toks[k].text === 'H';
+  // (a hydrogen's letter is the atom's before it, or after it for a leading one)
+  if (isH(i)) i = i ? i - 1 : 1;
+  if (toks[i].kind !== 'el' || isH(i)) return i ? null : 0;
+  const heavy = toks.filter((_, k) => !isH(k)), z = elementNumber(toks[i].text);
+  if (heavy.length === g.atoms.length && heavy.every((t, k) => t.kind === 'el' && t.count === 1 && elementNumber(t.text) === g.atoms[k].z)) return heavy.indexOf(toks[i]);
+  let same = g.atoms.flatMap((x, k) => (x.z === z ? [k] : []));
+  // (of several, the one with the hydrogen written after it has single bonds only: the OH of AcOH, not its C=O)
+  if (same.length > 1 && isH(i + 1)) same = same.filter((k) => !g.bonds.some((b) => b.order !== 1 && (b.a === k || b.b === k)));
+  return same.length === 1 ? same[0] : null;
+}
+
+/**
+ * The best hydrogen-bond acceptor of one neutral molecule whose label is read from a carbon, or from an ester's or ether's oxygen: a nitroxide's,
+ * C=O's, S=O's or P=O's oxygen, else a nitrogen with its lone pair free (pyridine's before the NMe2 of DMAP), else another oxygen, the first of
+ * them. By hydrogen-bond basicity: M. H. Abraham et al., J. Chem. Soc., Perkin Trans. 2 1990, 521 (amides and sulfoxides above amines, amines
+ * and pyridine above ethers and alcohols). 0 for an ion, a salt or a metal's compound, for carbon monoxide or a carbene, whose carbon has
+ * the lone pair, and where there is none (CHCl3).
+ */
+function acceptorOf(g: MiniGraph): number {
+  const { atoms, bonds } = g;
+  if (atoms.length < 2 || atoms.some((x) => x.dummy || isMetal(x.z)) || atoms.reduce((t, x) => t + x.charge, 0)) return 0;
+  const next = atoms.map((): { to: number; order: number }[] => []);
+  for (const b of bonds) { next[b.a].push({ to: b.b, order: b.order }); next[b.b].push({ to: b.a, order: b.order }); }
+  const head = atoms[0];
+  if (head.z !== 6 ? head.z !== 8 || next[0].length !== 2 : head.charge || head.rad || (head.hCount === 0 && next[0].reduce((t, n) => t + n.order, 0) <= 3)) return 0;
+  const seen = new Set([0]);
+  for (const k of seen) for (const n of next[k]) seen.add(n.to);
+  if (seen.size < atoms.length) return 0;
+  const first = (is: (x: MiniAtom, k: number) => boolean) => Math.max(0, atoms.findIndex((x, k) => k > 0 && is(x, k)));
+  // (an oxide's O drawn O− beside the + of its S, N or P is its double-bonded O)
+  const oxo = (k: number) => atoms[k].z === 8 && next[k].length === 1 && (next[k][0].order === 2 || (atoms[k].charge === -1 && atoms[next[k][0].to].charge === 1));
+  const nitro = (k: number) => atoms[k].z === 7 && next[k].filter((n) => oxo(n.to)).length > 1;
+  const amine = (x: MiniAtom, k: number) => x.z === 7 && !x.charge && !next[k].some((n) => next[n.to].some((m) => oxo(m.to)));
+  // (an N with only single bonds beside a double or aromatic bond, or a pyrrole's: its pair is part of the π system)
+  const shared = (x: MiniAtom, k: number) => (next[k].some((n) => n.order > 1) ? next[k].length > 2 || !!x.hCount : next[k].some((n) => atoms[n.to].z === 6 && next[n.to].some((m) => m.order > 1)));
+  // (nor a carbodiimide's: EDC by its NMe2)
+  const cumulated = (k: number) => next[k].some((n) => next[n.to].filter((m) => m.order === 2).length > 1);
+  return first((x, k) => x.z === 8 && !x.charge && (!!x.rad || x.hCount === 0) && next[k].length === 1 && next[k][0].order === 1) || first((_, k) => oxo(k) && !nitro(next[k][0].to))
+    || first((x, k) => amine(x, k) && !shared(x, k) && !cumulated(k)) || first(amine) || first((x, k) => x.z === 8 && !oxo(k)) || first((_, k) => oxo(k));
 }
 
 /** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3, or a metal's salt, Pr2(SO4)3: drawn and checked as that (aloneGraph), not atom by atom from its text. */

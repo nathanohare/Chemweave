@@ -1717,6 +1717,8 @@ class CdxmlWriter {
     const elements = (x: MiniGraph) => x.atoms.map((m) => m.z).filter((z) => z !== 1).sort((p, q) => p - q).join();
     const toLetter = () => !isListedCation(label) && (this.doc.adj.get(a.id) ?? []).some((bid) => { const b = this.doc.bonds.get(bid)!; return !!(b.a1 === a.id ? b.beginAttach : b.endAttach); });
     if (lone && !(g && (readAsWritten(lone, g) || sameMolecule(lone, g) || (elements(lone) === elements(g) && toLetter()))) && this.typedChain(n, a, label, donations, lone)) return;
+    // (a hydrogen or ionic bond drawn to no letter of a solvent or reagent, CH3OH or AcCl, is to the atom that takes it: contactAtom)
+    if (lone && g) for (const [bid, j] of this.contactJoins(a, label, g)) joins.set(bid, j);
     // (one typed with a raised charge that the label reader reads too, NH4⁺ and Pr³⁺: one atom, not a fragment or a propyl's nickname)
     if ((!g || (g.atoms.length === 1 && /[⁺⁻]/.test(label))) && !severalAtoms(label) && !unreadIon(label, 0, 0) && this.raisedIon(n, a, label)) return;
     // (a complex in square brackets with its counterions, K2[PtCl4] or [Co(NH3)6]Cl3, which reads only as a whole compound: with every atom, not as text)
@@ -1777,11 +1779,15 @@ class CdxmlWriter {
     return true;
   }
 
-  /** The atom of a lone cation that each hydrogen or ionic bond to it meets, DBUH's N with the +; none for any other. */
+  /** The atom of a lone cation or compound that each hydrogen or ionic bond to it drawn to no letter meets, DBUH's N with the + or THF's O (contactAtom); none where it is the first. */
   private contactJoins(a: Atom, label: string, g: MiniGraph): Map<number, { k: number; dative: boolean }> {
     const joins = new Map<number, { k: number; dative: boolean }>();
     const k = contactAtom(label, g);
-    if (k) for (const bid of this.doc.adj.get(a.id) ?? []) joins.set(bid, { k, dative: false });
+    if (k) for (const bid of this.doc.adj.get(a.id) ?? []) {
+      const b = this.doc.bonds.get(bid)!;
+      // (not one drawn to a letter of a compound's label, which meets that letter's atom)
+      if (isListedCation(label) || !(b.a1 === a.id ? b.beginAttach : b.endAttach)) joins.set(bid, { k, dative: false });
+    }
     return joins;
   }
 

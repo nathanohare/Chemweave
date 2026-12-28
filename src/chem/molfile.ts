@@ -1023,7 +1023,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (far?.second === b.id) return attach.get(id)! + far.at;
     // (a hydrogen or ionic bond to a lone cation, DBUH's: its N with the +)
     const whole = aloneAt.get(id);
-    if (whole) return attach.get(id)! + contactAtom(doc.atoms.get(id)!.label!, whole);
+    if (whole) return attach.get(id)! + contactAtom(doc.atoms.get(id)!.label!, whole, id === b.a1 ? b.beginAttach : b.endAttach);
     const L = labelAt.get(id);
     const e = L && !isMetalAtom(doc.atoms.get(id)) && ends.get(b.id);
     // (of the label that gives, not of a BF3 label at the bond's other end)
