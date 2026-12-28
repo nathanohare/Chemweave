@@ -335,6 +335,9 @@ export class AssistantBar {
     this.drawChips();
   }
 
+  /** What "Will send" last listed as on for each tab, with its text. */
+  private shown = new WeakMap<object, Map<SendItem['id'], string>>();
+
   /** Show the list as read just now. One that couldn't be read leaves the last one, when it is of the same tab. */
   private listed(got: SendItem[] | null | 'unread'): void {
     const tab = this.host.tab();
@@ -342,6 +345,7 @@ export class AssistantBar {
     else if (tab !== this.itemsTab) this.items = [];
     // (nothing was read of a tab that came to the front meanwhile, or that couldn't be read, so nothing of it is listed yet)
     this.itemsTab = got === null || (got === 'unread' && tab !== this.itemsTab) ? {} : tab;
+    if (Array.isArray(got)) this.shown.set(tab, new Map(got.flatMap((i) => (i.on ? [[i.id, i.text] as const] : []))));
     this.drawChips();
   }
 
@@ -445,8 +449,8 @@ export class AssistantBar {
       if (convo === this.convo) this.note('Another tab or page came to the front while the question was being prepared, so nothing was sent. Try again.', 'warn');
       return;
     }
-    // (nothing of a tab goes before "Will send" lists it for that tab: the list was still empty, or showed what the last tab had)
-    const first = this.itemsTab === null, unseen = this.itemsTab !== tab && got !== 'unread' && got.some((i) => i.on);
+    // (nothing of a tab goes before "Will send" lists it for that tab: the list was still empty, or showed what the last tab had. What it listed there before, word for word, goes at once)
+    const first = this.itemsTab === null, unseen = this.itemsTab !== tab && got !== 'unread' && got.some((i) => i.on && this.shown.get(tab)?.get(i.id) !== i.text);
     this.listed(got);
     if (unseen) {
       if (convo === this.convo) {
