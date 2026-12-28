@@ -8,7 +8,7 @@ import type { KeepStore } from './store';
 import { getText, getChecked, putText, keyPart } from './store';
 
 /** A recovery copy begun: what it is a copy of, whether it is done, and whether its tab needs none any more. */
-interface Making { of: string; copy: ReturnType<Copyable['copy']>; done: boolean; dropped?: boolean }
+interface Making { of: string; /** The tab's token as it began, and its name and file, with when that was saved. */ token: number; place: string; copy: ReturnType<Copyable['copy']>; done: boolean; dropped?: boolean }
 
 /** The longest one tab's recovery copy holds up the other tabs'. */
 const COPY_MS = 30_000;
@@ -247,7 +247,7 @@ export class Recovery {
         // made records the new name only with the next copy, of what the tab then holds)
         const meta = { name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, ...flagsOf(t) };
         try {
-          const c = await this.made(t, token);
+          const { c, of } = await this.made(t, token);
           // (saved while its copy was waited for: it needs none)
           if (!t.dirty) { live.delete(t.id); continue; }
           const ext = /\.([A-Za-z0-9]+)$/.exec(c.name)?.[1] ?? 'bin';
@@ -255,7 +255,8 @@ export class Recovery {
           await this.putCopy(file, c.data);
           if (had && had.file !== file) await this.store.remove(this.key(had.file)).catch(() => {});
           this.tabs.set(t.id, { id: t.id, ...meta, file, copied: this.now() });
-          this.tokens.set(t.id, token);
+          // (one made before its last changes: the next round copies it again)
+          this.tokens.set(t.id, of);
           n++;
         } catch (e) {
           failed.set(t.id, e);
@@ -275,14 +276,15 @@ export class Recovery {
 
   /**
    * The tab's copy, waited for no longer than COPY_MS, so that one that never finishes holds up the other tabs' only that long, and
-   * only once: it is not begun again beside itself. One that finishes later is the next round's, unless the tab has changed since.
+   * only once: it is not begun again beside itself. One that finishes later is the next round's, also of a tab changed since (`of`: the
+   * token it is of), as one always being typed in would have no copy otherwise; not of one saved or renamed since.
    */
-  private async made(t: Copyable, token: number): ReturnType<Copyable['copy']> {
-    const of = JSON.stringify([token, t.name, t.path]);
+  private async made(t: Copyable, token: number): Promise<{ c: Awaited<ReturnType<Copyable['copy']>>; of: number }> {
+    const place = JSON.stringify([t.name, t.path, t.stamp]), of = JSON.stringify([token, t.name, t.path]);
     let m = this.making.get(t.id);
     if (m && !m.done) throw new Error('its last recovery copy is still being made');
-    if (m?.of !== of) {
-      const begun: Making = { of, copy: t.copy(), done: false };
+    if (m?.of !== of && m?.place !== place) {
+      const begun: Making = { of, token, place, copy: t.copy(), done: false };
       m = begun;
       this.making.set(t.id, begun);
       // (a copy that failed, or whose tab was closed or saved since, is no round's: it isn't kept)
@@ -291,7 +293,7 @@ export class Recovery {
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('making its recovery copy took too long')), COPY_MS); });
-    try { return await Promise.race([m!.copy, late]); } finally {
+    try { return { c: await Promise.race([m!.copy, late]), of: m!.token }; } finally {
       clearTimeout(timer);
       if (m!.done) this.making.delete(t.id);
     }

@@ -5,7 +5,7 @@
 
 import { setStereoShown } from '../chem/stereo';
 import { sdTitle } from '../io/sd-text';
-import { Doc, type Atom, type Contents, type Shape } from '../model';
+import { Doc, shiftDrawing, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, pushAll } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
@@ -705,6 +705,9 @@ export function asWordShows(d: Drawing): Drawing {
   const { flipH, flipV, rot = 0, ...rest } = d.figureTransform ?? {};
   if (!!flipH === !!flipV) return d;
   const doc = shownFigure({ kind: 'drawing', contents: d.doc.contents(), flipH, flipV }, d.doc.style);
+  // (where it was, not on the other side of the page's corner: off a slide)
+  const was = d.doc.bounds(), now = doc.bounds();
+  if (was && now) doc.bulk(() => shiftDrawing(doc, was.x1 - now.x1, was.y1 - now.y1));
   return { ...d, doc, figureTransform: { ...rest, rot: flipV && d.doc.atoms.size ? (((rot + 180) % 360) + 360) % 360 : rot } };
 }
 
