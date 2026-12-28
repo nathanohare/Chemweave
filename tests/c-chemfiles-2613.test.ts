@@ -94,6 +94,16 @@ describe('a drawn hydrogen with a dashed line to another atom in a CML file', ()
       for (const t of [now, before]) expect([...opened('cml', t).atoms.values()].find((a) => a.z === z)?.label, String(z)).toBeNull();
     }
   });
+  it('is not taken for a hydrogen of a chloride that two waters are held to', () => {
+    const { doc } = draw([[0, 0, 17], [20, 0, 1], [34, 0, 8], [-20, 0, 1], [-34, 0, 8]], [[0, 1, 0.5], [1, 2], [0, 3, 0.5], [3, 4]]);
+    doc.edit('Charge', () => { const cl = [...doc.atoms.values()].find((x) => x.z === 17)!; doc.updateAtom(cl.id, { charge: -1 }); });
+    const now = writeCmlFile(doc).text, earlier = now.replace(/(elementType="Cl"[^>]*hydrogenCount=")0"/, '$12"');
+    expect(earlier).not.toBe(now);
+    for (const t of [now, earlier]) {
+      const cl = [...opened('cml', t).atoms.values()].find((x) => x.z === 17)!;
+      expect([cl.label, cl.charge]).toEqual([null, -1]);
+    }
+  });
   it('and a hydrogen on a hydrogen bond, written as a single bond, is in the count of both', () => {
     // two methanols: each oxygen has a hydrogen, the first a drawn one
     const { doc } = draw([[0, 0], [14, 0, 8], [28, 0, 1], [48, 0, 8], [62, 0]], [[0, 1], [1, 2], [2, 3, 1, 'hydrogen'], [3, 4]]);
