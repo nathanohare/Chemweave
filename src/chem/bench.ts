@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, type Change } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterBoils, waterVapor, withLeadingZero, withoutSolutions, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -202,6 +202,18 @@ export function readTemperature(texts: string[]): number | null {
     return celsiusOf(m);
   }
   return null;
+}
+
+/** A melting or boiling point's text without the parts that are a solution's; empty when no temperature is left in it. */
+export function ownTemperature(text: string): string {
+  const own = withoutSolutions(text);
+  return own !== text && readTemperature([own]) === null ? '' : own;
+}
+
+/** The same for a boiling point, empty too when it can only be the water's of a salt's solution (`smiles`: the compound's). */
+export function ownBoiling(text: string, smiles: string | null | undefined): string {
+  const own = ownTemperature(text);
+  return waterBoils(readTemperature([own]) ?? 0, own, smiles) ? '' : own;
 }
 
 /** The °C of a temperature found by `temperatures`. */

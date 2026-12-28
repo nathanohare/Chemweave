@@ -10,9 +10,9 @@ import { chargeAtEnd, chargeText, hasWildcard, hillFormula, withoutCharge } from
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
-import { ownFlash, waterBoils, withoutSolutions, type Change } from '../chem/source-values';
+import { ownFlash, type Change } from '../chem/source-values';
 import { ESTIMATE_NOTE, readBoilingPoint } from '../chem/boiling-point';
-import { readDensity, readFlashPoint, readMeltingPoint, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
+import { readDensity, readFlashPoint, readMeltingPoint, ownBoiling, ownTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
@@ -313,9 +313,9 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
     m('density', readDensity(c.density, c.title));
     // (one measured only under vacuum is worked out at 1 atm, and is an estimate)
     // (a solution's values left out, as Physical Constants does: 111 °C is hypochlorite solution's)
-    const bp = readBoilingPoint(c.boilingPoint.map(withoutSolutions).filter((t) => !waterBoils(readTemperature([t]) ?? 0, t, r.smiles)));
+    const bp = readBoilingPoint(c.boilingPoint.map((t) => ownBoiling(t, r.smiles)));
     if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.how ? { how: bp.how } : {}), ...(bp.q ? { q: bp.q } : {}), ...(bp.from ? { from: bp.from } : {}) };
-    const mp = readMeltingPoint(c.meltingPoint.map(withoutSolutions));
+    const mp = readMeltingPoint(c.meltingPoint.map(ownTemperature));
     if (mp && isFinite(mp.c)) out.mp = { v: mp.c, measured: true, ...(mp.how ? { how: mp.how } : {}) };
     const vp = readPressureAt(c.vaporPressure ?? [], r.smiles);
     // (just 1 atm, with no temperature, for a compound that boils below room temperature only says it is a gas)
