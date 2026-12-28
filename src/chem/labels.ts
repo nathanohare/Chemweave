@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { AMINE_FIRST, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END } from './elements';
+import { AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -822,14 +822,14 @@ export function tokenize(label: string): Token[] {
       // groups a phosphine's name writes beside them, never platinum with a butyl)
       // (three groups on the P and no more, as a phosphine has: PtBu3, PtBu2Me or PtBuMe2, never PtBuMe or PtBu3Me,
       // which name no phosphine and are platinum with a butyl)
-      const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0) && /^Pt-?Bu(?:3|2(?:Me|Et|Ph|Cy|H)|(?:Me|Et|Ph|Cy|H)2)(?![a-z\d]|Me|Et|Ph|Cy|Bn|H)/.test(rest);
+      const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0) && /^Pt-?Bu(?:3|2(?:(?:Mes?|Et|Ph|Cy|Bn|Ad|Tol|(?:[in]-?)?Pr|(?:[nis]-?)?Bu|H)|\((?:Mes?|Et|Ph|Cy|Bn|Ad|Tol|(?:[in]-?)?Pr|(?:[nis]-?)?Bu|H)\))|(?:(?:Mes?|Et|Ph|Cy|Bn|Ad|Tol|(?:[in]-?)?Pr|(?:[nis]-?)?Bu|H)|\((?:Mes?|Et|Ph|Cy|Bn|Ad|Tol|(?:[in]-?)?Pr|(?:[nis]-?)?Bu|H)\))2)(?![a-z\d]|Me|Et|Ph|Cy|Bn|H)/.test(rest);
       // (a phosphine with its acid written after it, PtBu3HCl or PtBu3HBr: the phosphine, never platinum)
       const acid = i === 0 ? /^(.+)H(?:F|Cl|Br|I)$/.exec(body()) : null;
       // (a phosphine or an amine spelled with its groups before the donor, Ph2PtBu or Me2NiPr, where the label or the
       // brackets it is in hold that name and nothing else: the P or the N it names, never platinum or nickel)
       // (only for the two spellings that would read as a metal, so no other label is scanned for its brackets)
       const spelled = /^(?:Pt-?Bu|N(?:i-?Pr|i-?Bu))/.test(rest) ? around(body(), i, (spans ??= bracketSpans(body()))) : '';
-      const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && !/^Pt-?Bu/.test(spelled) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(body())) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+      const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && !/^Pt-?Bu/.test(spelled) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(body())) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && !PLATINUM_HYDRIDE.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
@@ -2572,7 +2572,7 @@ function ligandCharge(items: Item[], i: number): number {
   if ('group' in it) {
     const [a, b] = it.group, name = it.group.map(itemText).join('');
     if (OXYANION_LIGANDS[name]) return n * OXYANION_LIGANDS[name].ends.length;
-    if (it.group.length === 1) return !isBond(a) && 'tok' in a && a.tok.kind === 'nick' ? n * nickCharge(a.tok.text) : plainItem(a, 'O') || (it.order === 2 && (plainItem(a, 'S') || plainItem(a, 'Se'))) ? 2 * n : isH(a) ? n : 0;
+    if (it.group.length === 1) return !isBond(a) && 'tok' in a && a.tok.kind === 'nick' ? n * nickCharge(a.tok.text) : plainItem(a, 'O') || (it.order === 2 && (plainItem(a, 'S') || plainItem(a, 'Se'))) ? 2 * n : isH(a) || ['F', 'Cl', 'Br', 'I'].some((x) => plainItem(a, x, 1)) ? n : 0;
     // (an ether, water, a phosphine, an amine and CO have a pair to give, and no charge)
     if (plainItem(a, 'P') || plainItem(a, 'As') || plainItem(a, 'N') || name === 'CO' || name === 'OC' || (isH(a) && !isBond(b))) return 0;
     return plainItem(a, 'O') || plainItem(a, 'S') ? (it.group.length === 2 && !isBond(b) && 'tok' in b && b.tok.count > 1 ? 0 : n) : n;
@@ -3967,7 +3967,7 @@ function reversedItems(items: Item[], ext: number): Item[] | 'unread' | null {
   if (hFirst) return hFirst;
   // (a whole aldehyde, PhCHO or MeCHO, has no bond for a structure: read as written, so it is flagged, not backwards as an ether)
   // (not Me2CHO, Ph2CHO or F2CHO, whose C has its two groups: an alkoxy, joined by its O)
-  const two = items.length === 4 && !isBond(items[0]) && ('tok' in items[0] ? items[0].tok.count : items[0].count) === 2;
+  const groups = items.slice(0, -3), two = groups.length < 3 && groups.every((it) => !isBond(it) && !isH(it) && ('tok' in it ? carbonNick(it) || groups.length === 1 : terminal(it))) && groups.reduce((t, it) => t + ('tok' in it ? Math.max(1, it.tok.count) : 'count' in it ? it.count : 9), 0) === 2;
   if (ext === 1 && !two && items.length > 3 && plainItem(items[items.length - 3], 'C', 1) && plainItem(items[items.length - 2], 'H', 1) && plainItem(items[items.length - 1], 'O', 1) && !items.some(isBond)) {
     // (ClCH2CHO, HOCHO and 4-HOC6H4CHO too, whose first atom has room by the valences it can have: not read)
     if (/^(?:F|Cl|Br|I)$/.test(itemText(items[0])) || isHydroxide(items[1], items[0]) || isHydroxide(items[0], items[1])) return null;
@@ -4469,7 +4469,7 @@ function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: b
   const aryl = (it: Item) => 'tok' in it && it.tok.kind === 'nick' && /^(?:Ar|Het|HetAr)$/.test(it.tok.text) && NICKNAMES[it.tok.text] === '*' && it.tok.count <= 1;
   // (one that ends in an oxo in brackets, NCCH2S(O) or NCCH2P(O), is read by it: joinedInside; but for an aryl group's, O2NArC(O), and for NO2 written so, which that takes for an amine's N)
   const last = items[items.length - 1];
-  if (!(aryl(next) && (rest.length === 2 || (rest.length === 3 && (el(rest[1], 'C') || el(rest[1], 'S') || (!ext && ['P', 'N', 'B', 'As'].some((sym) => el(rest[1], sym))))))) && !('tok' in last) && 'group' in last && last.group.length === 1 && (el(last.group[0], 'O') || el(last.group[0], 'S')) && items.length > n + 1) return text === 'NO2' && el(items[0], 'N') ? multipleBondFirst([...items.slice(0, -1), last.group[0]], ext) : null;
+  if (!(aryl(next) && (rest.length === 2 || (rest.length === 3 && (el(rest[1], 'C') || el(rest[1], 'S') || (!ext && ['P', 'N', 'B', 'As'].some((sym) => el(rest[1], sym))))))) && !('tok' in last) && 'group' in last && last.group.length === 1 && (el(last.group[0], 'O') || el(last.group[0], 'S')) && items.length > n + 1) return text === 'NO2' && el(items[0], 'N') && last.count === 1 && !last.charge && !last.order ? multipleBondFirst([...items.slice(0, -1), last.group[0]], ext) : null;
   // (a nitrile's C is on a carbon, a silicon and its like, a nitrogen, a phosphorus or a halogen: not on the hydrogens or groups of an amine's own carbon)
   // (nor a group that starts with a carbon, a silicon or a sulfonyl's sulfur, NCPh, NCTMS or NCTs, but the N-acyl NCOMe)
   const group = rest.length === 1 && 'tok' in next && next.tok.kind === 'nick' && next.tok.count <= 1 && !next.tok.charge ? NICKNAMES[next.tok.text] : undefined;
@@ -4575,6 +4575,9 @@ function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
     // (and from the other end, N2HC)
     if (hydrogens(items[1]) && hydrogens(items[1]) < 3 && el(items[2], 'C') && (goesOn(items[3]) || (hetero(items[3]) && (!el(items[3], 'S') || el(items[4], 'O', 2)))) && !oxygen(items[3])) return [items[2], items[1], group, ...more(items.slice(3))];
     const c = double(items[1]) ? 2 : 1, h = hydrogens(items[c + 1]);
+    // (a carbon with its two hydrogens, or one and two groups, has no room for the N2's double bond: the azo group of N2CH2CH3 and N2CHMe2)
+    const after = items[c + 2], groups = !after || isBond(after) ? 0 : 'tok' in after ? Math.max(1, after.tok.count) : after.count;
+    if (c === 1 && el(items[c], 'C') && ((h === 2 && after && !isBond(after)) || (h === 1 && groups === 2))) return azo();
     if (!el(items[c], 'C') || h > 2 || (!h && c === 1 && oxygen(items[2]))) return c === 1 ? azo() : items;
     return [...items.slice(c, h ? c + 2 : c + 1), group, ...more(items.slice(h ? c + 2 : c + 1))];
   }

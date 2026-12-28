@@ -632,8 +632,28 @@ function pseudohalidesBracketed(label: string): string {
   if (hydroxides) return `${label.slice(0, from)}(OH)${hydroxides[1]}${hydroxides[2]}`;
   // (on a metal that has oxo cyanides, VOCN2 is VO(CN)2, not a cyanate)
   const m = (OXO_METALS.has(metal[0]) ? /(SCN|NCS|NCO|CN)(?:([2-8])(?!\d)(?![+\-−=≡#])|(?=(?:Cl|Br|I|F)(?![a-z])\d?(?:$|[A-Z(])))/ : /(SCN|NCS|OCN|NCO|CN)(?:([2-8])(?!\d)(?![+\-−=≡#])|(?=(?:Cl|Br|I|F)(?![a-z])\d?(?:$|[A-Z(])))/).exec(rest);
-  if (!m || !ligandsOnly(rest.slice(0, m.index).replace(OXO_METALS.has(metal[0]) ? /^O2?(?=$|Cl|Br|F|I)/ : /^$/, '')) || (m[2] === '2' && !m.index && CYANAMIDES.has(metal[0]))) return label;
+  if (!m || !ligandsOnly(rest.slice(0, m.index).replace(OXO_METALS.has(metal[0]) ? /^O2?(?=$|Cl|Br|F|I)/ : /^$/, '')) || (m[1] === 'CN' && m[2] === '2' && !m.index && CYANAMIDES.has(metal[0]))) return label;
   return `${label.slice(0, from + m.index)}(${m[1]})${m[2] ?? ''}${rest.slice(m.index + m[0].length)}`;
+}
+
+/** A sulfonate written out from its O, OSO2CF3 or OSO2C6H4Me, or a permethylcyclopentadienyl or its like before a nitrosyl, C5Me5NO, up to the metal's next ligand, its charge or the label's end. */
+const SPELLED_OUT = /^(?:(OSO2(?:CF3|CH3|C2H5|C4F9|C6H5|C6F5|C6H4(?:-?(?:Me|CH3|NO2|OMe|F|Cl|Br))?|Me|Et|Ph|Tol|Ar|Bn|Mes|(?:[int]-?)?(?:Pr|Bu)))|(C5(?:H|D|Me)5)(NO))(?=$|[A-Z([+\-−])/;
+/**
+ * A sulfonate or nitrosyl written out after a metal and its other ligands, in brackets of its own: Pd(Cl)OSO2CF3 as Pd(Cl)(OSO2CF3), whose
+ * O is the triflate's and no oxide, and NiC5Me5NO as Ni(C5Me5)(NO), no pyridine. Any other label as it is.
+ */
+function spelledOutBracketed(label: string): string {
+  const at = label.length < 80 ? label.search(/OSO2|C5(?:H|D|Me)5NO/) : -1;
+  if (at < 1) return label;
+  const m = SPELLED_OUT.exec(label.slice(at));
+  const metal = [...label.slice(0, at).matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((x) => !GROUP_LIKE.has(x[0]) && !ALKALI_METAL.test(x[0]) && isMetal(elementNumber(x[0]) ?? 0) && !startsAsGroup(label.slice(x.index)));
+  if (!m || !metal || !ligandsOnly(label.slice(metal.index + metal[0].length, at))) return label;
+  return `${label.slice(0, at)}${m[1] ? `(${m[1]})` : `(${m[2]})(${m[3]})`}${spelledOutRest(label.slice(at + m[0].length))}`;
+}
+/** What is after one of them, with a second sulfonate in brackets too: Pd(OSO2CF3)OSO2CF3. */
+function spelledOutRest(rest: string): string {
+  const m = SPELLED_OUT.exec(rest);
+  return m?.[1] ? `(${m[1]})${rest.slice(m[1].length)}` : rest;
 }
 
 /** An anion with no brackets at the end of a complex's label: one that metals hardly hold ([1]), or one they often do ([2]). */
@@ -697,7 +717,7 @@ export function peroxideAfter(label: string): string {
 }
 
 function spellMetal(label: string): string {
-  let t = phosphineBracketed(pseudohalidesBracketed(peroxideAfter(label).replace(/^RHCL(?=\(COD\))/, 'RhCl')));
+  let t = phosphineBracketed(pseudohalidesBracketed(spelledOutBracketed(peroxideAfter(label).replace(/^RHCL(?=\(COD\))/, 'RhCl'))));
   // (only its sign raised, (PPh3)2ClRh2⁺, (PPh3)2Pd22⁺ or Cl2Pd(O2CCF3)2⁻: as with the sign on the line)
   if (/[\d)][⁺⁻]$/.test(t)) {
     const level = plainSign(t), read = spellMetal(level);
@@ -983,6 +1003,9 @@ export function bracketedComplex(label: string): string | null {
   return m && isMetal(elementNumber(m[1]) ?? 0) && !GROUP_LIKE.has(m[1]) && !startsAsGroup(label) ? m[0] : null;
 }
 
+/** A platinum hydride with a butyl and its other ligands in brackets, HPtBu(PMe3)2 or HPtBu(CO)(PPh3): no phosphine, which holds no whole phosphine or CO. */
+export const PLATINUM_HYDRIDE = /^H\d?Pt-?Bu\((?:P[A-Z(]|CO\)|CN|NC|dpp|dcpe|dmpe|cod|COD|bpy|bipy|phen|C2H4\)|AsPh3|SMe2)/;
+
 /**
  * Labels whose first letters read like a metal but are a group's: P with tert-butyls (PtBu2, not
  * Pt), N with isopropyls or isobutyls (NiPr2, diisopropylamino, not Ni), and MOM or MEM ethers;
@@ -992,7 +1015,7 @@ export function bracketedComplex(label: string): string | null {
  */
 export function startsAsGroup(label: string): boolean {
   const t = label.trim();
-  if (/^(?:PtBu|Os-?Bu|N(?:iPr|iBu)|MOM|MEM)/.test(t) || /^H\d?Pt-?Bu\d?(?![a-z])/.test(t)) return true;
+  if (/^(?:PtBu|Os-?Bu|N(?:iPr|iBu)|MOM|MEM)/.test(t) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(t) && !PLATINUM_HYDRIDE.test(t))) return true;
   const own = /^[[(]/.test(t) ? BRACKETED_GROUP.exec(t.slice(1)) : null;
   // (the P or N of another such group after it, (NiPr2)2PtBu, is no metal either)
   return !!own && !(t.slice(1 + own[0].length).replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? [])
