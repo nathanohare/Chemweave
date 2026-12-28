@@ -3,6 +3,9 @@
 import type { Contents, Doc } from '../model';
 import type { DocStyle } from '../style';
 import type { DocObject } from './document';
+import { drawnAxes } from '../chem/axis-keep';
+import { depthShowsStereo } from '../chem/ring-views';
+import { mirrorFileLabels, mirrorRule } from '../chem/stereo';
 import { plainMeasure } from '../chem/reaction';
 import { snapshot, transform } from '../editor/arrange';
 import { pictureMeasure } from '../render/renderer';
@@ -26,6 +29,10 @@ function flipped(o: Extract<DocObject, { kind: 'drawing' }>, style: DocStyle, do
   // (text in its own font's widths, as it is drawn: its box is what is turned over)
   const snap = snapshot(d, all, plainMeasure(d, undefined, pictureMeasure));
   d.bulk(() => transform(d, snap, (p) => (down ? { x: p.x, y: -p.y } : { x: -p.x, y: p.y }), true));
+  // (an R or S from the drawing's file stands until its structure changes: the mirror image has the other, of a structure that shows a configuration, as on the canvas)
+  const ids = [...d.atoms.keys()], rule = mirrorRule(d);
+  const shows = new Set([...[...d.bonds.values()].filter((b) => rule(b) !== b.display).map((b) => b.a1), ...drawnAxes(d, d.atoms.keys()).flatMap((x) => (x.ranked ? x.ends : [])), ...ids.filter((id) => d.atoms.get(id)!.hDot)]);
+  d.bulk(() => mirrorFileLabels(d, new Set(ids), ids, (structure) => [...structure].some((id) => shows.has(id)) || depthShowsStereo(d, [...structure].filter((id) => d.atoms.get(id)!.depth))));
   return d;
 }
 

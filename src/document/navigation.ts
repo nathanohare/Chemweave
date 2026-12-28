@@ -13,6 +13,7 @@ import { sectionsInPlace } from './sections';
 import { isInkObject } from './ink-objects';
 import { findIn, type FindOptions } from './find';
 import { placesInText } from './goto';
+import { parseRev } from './revisions';
 import { pushAll } from '../io/min-max';
 
 export interface NavHeading {
@@ -132,15 +133,37 @@ export interface NavHit {
 const AROUND = 28;
 
 function snip(text: string, a: number, b: number): Pick<NavHit, 'before' | 'match' | 'after'> {
-  const lineStart = text.lastIndexOf('\n', a - 1) + 1;
-  let lineEnd = text.indexOf('\n', b);
-  if (lineEnd < 0) lineEnd = text.length;
+  // (only the characters shown are looked at, and one more each side: a long paragraph with many finds isn't read again for each)
+  const from = Math.max(0, a - AROUND - 1), to = Math.min(text.length, b + AROUND + 1);
+  const nl = text.slice(from, a).lastIndexOf('\n'), end = text.slice(b, to).indexOf('\n');
+  const lineStart = nl >= 0 ? from + nl + 1 : from, lineEnd = end >= 0 ? b + end : to;
   let s = Math.max(lineStart, a - AROUND), e = Math.min(lineEnd, b + AROUND);
   // start and end on a word
-  if (s > lineStart) { const sp = text.indexOf(' ', s); if (sp >= 0 && sp < a) s = sp + 1; }
-  if (e < lineEnd) { const sp = text.lastIndexOf(' ', e); if (sp > b) e = sp; }
+  if (s > lineStart) { const sp = text.slice(s, a).indexOf(' '); if (sp >= 0) s += sp + 1; }
+  if (e < lineEnd) { const sp = text.slice(b, e + 1).lastIndexOf(' '); if (sp > 0) e = b + sp; }
   const clean = (x: string) => x.replace(/￼/g, '').replace(/\s+/g, ' ');
   return { before: (s > lineStart ? '…' : '') + clean(text.slice(s, a)), match: clean(text.slice(a, b)), after: clean(text.slice(b, e)) + (e < lineEnd ? '…' : '') };
+}
+
+/** The objects deleted with changes tracked, and those inside them. */
+function inDeleted(t: Pick<DocText, 'runs' | 'objects'>): Set<number> {
+  const out = new Set<number>(), live = new Set<number>(), seen = new Set<string>();
+  const stack: { runs: readonly TextRun[]; gone: boolean }[] = [{ runs: t.runs, gone: false }];
+  while (stack.length) {
+    const { runs, gone } = stack.pop()!;
+    for (const r of runs) {
+      if (r.obj === undefined) continue;
+      const off = gone || parseRev(r.rev)?.kind === 'del', o = t.objects[r.obj];
+      if (seen.has(`${r.obj}:${off}`)) continue;
+      seen.add(`${r.obj}:${off}`);
+      (off ? out : live).add(r.obj);
+      if (o?.kind === 'textbox' || o?.kind === 'note') stack.push({ runs: o.runs, gone: off });
+      else if (o?.kind === 'table') for (const row of o.table.rows) for (const cell of row) stack.push({ runs: cell.runs, gone: off });
+    }
+  }
+  // (one deleted and put back with changes tracked, as a citation changed beside it does, is still there)
+  for (const id of live) out.delete(id);
+  return out;
 }
 
 /** Every place the words are found, in the text, its tables' cells, its text boxes and its notes, in the order they come. */
@@ -162,8 +185,11 @@ export function searchDocument(t: DocText, query: string, opts: FindOptions = {}
   let sub = 0;
   // (a text box's or note's, where that is, also one in a table's cell)
   const places = placesInText(t);
+  const deleted = inDeleted(t);
   for (const [k, o] of Object.entries(t.objects)) {
     const id = Number(k), at = places.get(id);
+    // (what is in a table, text box or note deleted with changes tracked is deleted too, as deleted words are)
+    if (deleted.has(id)) continue;
     if ((o.kind === 'textbox' || o.kind === 'note') && at !== undefined) {
       const kind = o.kind === 'textbox' ? 'textbox' : o.end ? 'endnote' : 'footnote';
       const bt = rt.plainText(o.runs);

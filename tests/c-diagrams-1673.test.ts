@@ -70,6 +70,18 @@ describe('energies read from files, in another unit', () => {
   });
 });
 
+describe('an electronic-energy pathway in eV, in another unit', () => {
+  it('stays measured from the electronic energy when the free energy is close to it', () => {
+    // 0.01 hartree above the first species (0.272 eV); its free energy 0.0003 hartree higher than its electronic one
+    const points = [{ label: 'R', g: 0, eh: -100, ehs: { G: -99.9997, E: -100 } }, { label: 'P', g: 0.272, eh: -99.99, ehs: { G: -99.9897, E: -99.99 } }];
+    const { doc, id, pick, pane } = mount((d) => putEnergy(d, plainMeasure(d), { ...energy(points), unit: 'eV' }, { x: 100, y: 100 }));
+    pane.el.querySelector<HTMLButtonElement>('.dp-gear')!.click();
+    pick('unit', 'kJ/mol');
+    // (1 hartree is 2625.4996 kJ/mol, CODATA 2018)
+    expect(doc.shapes.get(id)!.energy!.paths[0].points.map((p) => p.g)).toEqual([0, 26.255]);
+  });
+});
+
 describe('a height grown for a ready-made molecule', () => {
   it('comes back with Two Atoms, unless it was changed since', () => {
     const { doc, id, pick } = mount((d) => putPlate(d, POINTS, newPlate('mo', d.style.bondLength), { x: 100, y: 100 }));

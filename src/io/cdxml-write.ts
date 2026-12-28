@@ -14,7 +14,7 @@ import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, 
 import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
-import { givenPairs, headDonations, ionOnMetal } from '../chem/given-pairs';
+import { givenPairs, headDonations, ionOnMetal, oxyanionOnMetal, signedTextValences } from '../chem/given-pairs';
 import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, isOwnName, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, sameMolecule, labelJoinAt, laterAtom, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid, turnsIn, type TurnOf } from '../objects';
@@ -1534,10 +1534,13 @@ class CdxmlWriter {
     // (nor one whose atoms in the file have no charge, kept as they are)
     const k = a.cdxInner;
     if (k?.xml && k.label === a.label && (k.charge ?? a.charge) === a.charge && !/\sCharge=["']-?[1-9]/.test(k.xml)) return false;
-    const bare = a.label.trim().replace(/(?:\^?[+\-−–]|\([+\-−–]\)|[⁺⁻])$/, ''), ext = this.doc.valenceSum(a.id), g = labelGraph(a.label, ext);
+    const bare = a.label.trim().replace(/(?:\^?[+\-−–]|\([+\-−–]\)|[⁺⁻])$/, '');
     // (nor a listed ion alone, NO2−, written with every atom; nor one with no structure, whose node keeps its charge: MnO4− on a bond)
     if (Math.abs(a.charge) > 1 || (onContactsOnly(this.doc, a.id) && aloneGraph({ ...a, charge: 0 }, 0))) return false;
-    return !!g && !unreadIon(a.label, ext, 0) && signIsTheTexts(a.label, bare, a.charge, ext, g.atoms.map((m) => [m.z, m.charge] as const));
+    return signedTextValences(this.doc, a, a.label).some((ext) => {
+      const g = labelGraph(a.label!, ext);
+      return !!g && !unreadIon(a.label!, ext, 0) && signIsTheTexts(a.label!, bare, a.charge, ext, g.atoms.map((m, k) => [m.z, m.charge, !k] as const), this.doc.degree(a.id) > 0);
+    });
   }
 
   /**
@@ -1590,7 +1593,7 @@ class CdxmlWriter {
   private labelChemistry(n: Element, a: Atom): void {
     // (O2(-) with a − beside it is superoxide with one charge, O2 with that −: oneCharge)
     // (superoxide, a disulfide and the like on a metal, however typed, in its one spelling)
-    const ion2 = ionOnMetal(this.doc, a), label = chargeAsUsual((ion2 ?? oneCharge(a)).label!);
+    const ion2 = ionOnMetal(this.doc, a) ?? oxyanionOnMetal(this.doc, a), label = chargeAsUsual((ion2 ?? oneCharge(a)).label!);
     // one ChemDraw couldn't interpret, as the file had it, while it is unchanged
     if (a.cdxInner?.type === 'Unspecified' && a.cdxInner.label === a.label) { n.setAttribute('NodeType', 'Unspecified'); n.removeAttribute('Element'); return; }
     if (this.keptInner(n, a)) return;
@@ -2238,7 +2241,8 @@ class CdxmlWriter {
     const home = new Map<Element, number>();
     if (tables.length > 1) {
       const lays = new Map(tables.map((s) => [s.table!, layoutTable(s.table!, this.doc.style.captionSize, measure)]));
-      const layoutOf = (t: TableData) => lays.get(t)!;
+      // (a table left as the file has it, not written again, too: a structure may sit in one of its cells)
+      const layoutOf = (t: TableData) => { let lay = lays.get(t); if (!lay) lays.set(t, (lay = layoutTable(t, this.doc.style.captionSize, measure))); return lay; };
       const settle = (s: Shape, ids: number[]) => { for (const id of ids) { const f = this.fragOfAtom.get(id); if (f) home.set(f, s.id); } };
       for (const s of [...tables].sort((a, b) => (a.z ?? 0) - (b.z ?? 0))) settle(s, structuresOver(this.doc, s, layoutOf));
       for (const s of tables) settle(s, tableContents(this.doc, s, layoutOf));
@@ -3004,6 +3008,16 @@ class CdxmlWriter {
     return true;
   }
 
+  /** Whether a projection's own shape is unchanged while what the file says of its structure is not: the structure was changed, and it is not drawn again yet, or its bond has moved. */
+  private newmanBehind(s: Shape): boolean {
+    const link = s.newman?.link;
+    if (!link) return false;
+    return !!newmanForFile(this.doc, s.newman!).link?.stale || [link.front, link.back].some((id) => {
+      const now = this.doc.atoms.get(id), was = this.orig<Atom>('a', id);
+      return now?.x !== was?.x || now?.y !== was?.y;
+    });
+  }
+
   /**
    * A design shape: in ChemDraw a group of curves (the fill, the outline and any detail lines)
    * and its text, tagged with the shape so this program reads it back as the shape.
@@ -3011,7 +3025,7 @@ class CdxmlWriter {
   private writeGeo(s: Shape): void {
     const e = this.source('s', s.id, ['group']);
     const o = this.orig<Shape>('s', s.id);
-    if (e && o && sameExcept(s, o, [])) return;
+    if (e && o && sameExcept(s, o, []) && !this.newmanBehind(s)) return;
     let g = e;
     if (!g) {
       g = this.el('group', { id: s.id });
@@ -3119,7 +3133,7 @@ class CdxmlWriter {
     const { id: _, grpName: _gn, ...look } = s;
     // a frame takes what lies inside it again on opening (ids change between files)
     if (look.frame) look.frame = { ...look.frame, atoms: [], speciesAtoms: undefined, captions: [], arrows: [], shapes: [] };
-    if (look.newman) look.newman = newmanForFile(this.doc, look.newman);
+    if (look.newman) look.newman = newmanForFile(this.doc, look.newman, s.frame);
     if (ringPts) look.poly = ringPts.map((p) => ({ x: p.x, y: p.y }));
     // with the group's box as saved (ChemDraw rewrites BoundingBox when the group is moved), in the
     // tag: ChemDraw and CDX drop attributes of our own

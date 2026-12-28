@@ -33,6 +33,9 @@ import { RepeatCache, TextAnswers, textKey } from './repeat-cache';
 import { Package, REL, NS, xml, xmlAttr, hex6, emu, MediaFiles, bytesHash, structureAltText } from './ooxml';
 import { fragment, wordTableScan } from './native-print';
 import { contentsAlt } from '../accessibility';
+
+/** A drawing's contents without the atoms hidden in the Selection Pane: their alt text is not written. */
+const shownContents = <C extends { atoms: { ole?: { hidden?: boolean } }[] }>(c: C): C => ({ ...c, atoms: c.atoms.filter((a) => !a.ole?.hidden) });
 import { THEMES, THEME_COLORS, THEME_FONTS, type DocDesign } from '../document/themes';
 import { DEFAULT_THEME, type WorkbookTheme } from '../sheet/themes';
 import { themeXml } from './xlsx-view';
@@ -47,7 +50,7 @@ import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitP
 import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, hfFieldsLeftOut, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
 import { symbolSign } from './doc-build';
-import { hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
+import { atFirstColumn, hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
@@ -290,8 +293,7 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   const apart = tablesApart(pruned, true, () => savedFieldTexts(pruned, pages ? pageOfPlace(pages, inner) : undefined, pageTotalOf(pages, pageCount), deps.gone?.(t)));
   const from = apart.from;
   // (a paragraph that starts a new page starts at its first column here, also with Start a New Column on: Word would take its text to the second)
-  const both = (p?: ParaStyle) => !!p?.colBreak && (!!p.pageBreak || (!!p.section && p.section.kind !== 'continuous')), one = apart.t.paras.some(both) ? { ...apart.t, paras: apart.t.paras.map((p) => (both(p) ? { ...p, colBreak: undefined } : p)) } : apart.t;
-  return new DocxWriter(marksOnce(one), deps, pagesApart(pages, from), pageCount, deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner, apart.refs).write(title);
+  return new DocxWriter(marksOnce(atFirstColumn(apart.t)), deps, pagesApart(pages, from), pageCount, deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner, apart.refs).write(title);
 }
 
 /**
@@ -2377,7 +2379,7 @@ class DocxWriter {
     const pic = await this.drawingPicture(o, false);
     if (!pic) return null;
     const smiles = await this.smilesOf(o, t.drawingStyle);
-    const alt = o.alt?.trim() || contentsAlt(o.contents) || structureAltText(smiles) || '';
+    const alt = o.alt?.trim() || contentsAlt(shownContents(o.contents)) || structureAltText(smiles) || '';
     this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png: bytesHash(pic.png), cdx: bytesHash(cdx), alt, ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
     const size = shownSize({ w: pic.w, h: pic.h }, o.scale, this.textW);
     const img = this.media(main, pic.png, 'png');
@@ -2513,7 +2515,7 @@ class DocxWriter {
     const ext = blipEffectsXml(fx) + (exts ? `<a:extLst>${exts}</a:extLst>` : '');
     const srcRect = crop && (crop.l || crop.t || crop.r || crop.b)
       ? `<a:srcRect l="${Math.round(crop.l * 100000)}" t="${Math.round(crop.t * 100000)}" r="${Math.round(crop.r * 100000)}" b="${Math.round(crop.b * 100000)}"/>` : '';
-    const alt = o.kind === 'drawing' ? o.alt?.trim() || contentsAlt(o.contents) || structureAltText(smiles) : o.kind === 'picture' ? o.alt?.trim() : '';
+    const alt = o.kind === 'drawing' ? o.alt?.trim() || contentsAlt(shownContents(o.contents)) || structureAltText(smiles) : o.kind === 'picture' ? o.alt?.trim() : '';
     const descr = alt ? ` descr="${xmlAttr(alt)}"` : '';
     if (o.kind === 'drawing' && this.model.drawings[id]) this.model.drawings[id].alt = alt ?? '';
     const look = lookOf(o);

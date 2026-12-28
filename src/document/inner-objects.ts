@@ -3,6 +3,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import type { DocObject } from './document';
+import type { PageText } from './pages-left';
 
 /** Ids of the objects in the text, in order. */
 export function objectsInText(runs: TextRun[]): number[] {
@@ -43,8 +44,8 @@ export interface PageOf {
 }
 /** The page of each row of the tables and of each text box as laid out, by innerPageKey. */
 export interface InnerPages extends ReadonlyMap<string, string> {
-  /** Which page of the document each of them is on, counted from its first, and each paragraph of the text. */
-  sheets?: { inner: ReadonlyMap<string, number>; paras: readonly number[] };
+  /** Which page of the document each of them is on, counted from its first, and each paragraph of the text; and the text on each page. */
+  sheets?: { inner: ReadonlyMap<string, number>; paras: readonly number[]; text?: PageText };
 }
 /** The same pages for a text with other paragraph numbers, `f` giving a list by the old ones as one by the new. */
 export const withParas = (inner: InnerPages, f: (paras: readonly number[]) => number[]): InnerPages =>
@@ -77,6 +78,27 @@ export function placeInside(objects: Record<number, DocObject>, id: number): Inn
     for (const [r, row] of o.table.rows.entries()) for (const [c, cell] of row.entries()) { const para = paraOf(cell.runs); if (para >= 0) return { id: Number(k), cell: { r, c }, para }; }
   }
   return null;
+}
+
+/** Where each object inside another is, as its page is found (pageOfPlace): its table's cell, its text box or its note, and the outermost object round it. One in the text itself has none. */
+export function innerPlaces(t: { runs: TextRun[]; objects: Record<number, DocObject> }): Map<number, InnerPlace> {
+  const out = new Map<number, InnerPlace>(), seen = new Set<number>();
+  // (without calling itself, each object once: a damaged file's table can hold itself)
+  const stack: { id: number; outer?: InnerPlace; note?: number }[] = t.runs.flatMap((r) => (r.obj !== undefined ? [{ id: r.obj }] : []));
+  while (stack.length) {
+    const { id, outer, note } = stack.pop()!;
+    const o = t.objects[id];
+    if (seen.has(id) || (o?.kind !== 'table' && o?.kind !== 'textbox' && o?.kind !== 'note')) continue;
+    seen.add(id);
+    const inNote = o.kind === 'note' && o.end ? id : note;
+    const body = (runs: TextRun[], cell?: { r: number; c: number }) => {
+      const here: InnerPlace = { id, ...(cell ? { cell } : {}), para: 0, ...(outer ? { outer } : {}), ...(inNote !== undefined && inNote !== id ? { note: inNote } : {}) };
+      for (const r of runs) if (r.obj !== undefined && !out.has(r.obj)) { out.set(r.obj, here); stack.push({ id: r.obj, outer: outer ?? here, note: inNote }); }
+    };
+    if (o.kind === 'table') o.table.rows.forEach((row, r) => row.forEach((cell, c) => body(cell.runs, { r, c })));
+    else body(o.runs);
+  }
+  return out;
 }
 
 /** The bookmarks on paragraphs in table cells, text boxes and notes (also inside each other), in the order of the text. `gone` leaves out of their words the text a view doesn't show, and `shown` is what the objects in them show (a caption number's, a reference's). */

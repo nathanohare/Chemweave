@@ -28,7 +28,7 @@ export function radicalSigns(doc: Doc, a: Atom): Shape[] {
   const L = doc.style.bondLength;
   const out: Shape[] = [];
   for (const s of doc.shapes.values()) {
-    if (s.kind !== 'symbol' || !(SHOWS_RADICAL.has(s.symbol ?? '') || (a.radical === 'singlet' && isLonePair(s)))) continue;
+    if (s.kind !== 'symbol' || s.hidden || s.ole?.hidden || !(SHOWS_RADICAL.has(s.symbol ?? '') || (a.radical === 'singlet' && isLonePair(s)))) continue;
     if (s.pin) { if (s.pin.on === 'atom' && s.pin.ref[0] === a.id) out.push(s); continue; }
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     const mine = Math.hypot(c.x - a.x, c.y - a.y);

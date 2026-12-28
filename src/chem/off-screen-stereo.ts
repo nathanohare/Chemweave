@@ -144,6 +144,8 @@ class OffScreenStereo implements StereoInfo {
     return d === undefined || d === first.get(kind + id);
   }
 
+  firstOf(kind: 'a' | 'b', id: number): string | null | undefined { return this.doc.firstLabels?.get(kind + id); }
+
   atom(id: number): string | null | undefined {
     if (!this.wants('a', this.doc.atoms.get(id))) return undefined;
     this.look();
@@ -185,7 +187,8 @@ class OffScreenStereo implements StereoInfo {
         for (const x of frag) done.add(x);
         const q = stereoJobOf(doc, frag);
         if (q) this.open.push({ ...q, frag });
-        else this.apply(frag, [], { ok: true, atoms: [], bonds: [] });
+        // (an answer too, "nothing there", which a copy must not take for none: a file's label is gone with its wedge)
+        else { this.apply(frag, [], { ok: true, atoms: [], bonds: [] }); this.got++; }
       }
     }
     // (asked for every atom and bond drawn: looked through again only once something was answered)

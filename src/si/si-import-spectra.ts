@@ -506,10 +506,12 @@ function verticalAxis(lines: Line[]): Set<Line> {
  */
 function inSeries(cid: string, ticks: Set<Line>, ids: string[]): boolean {
   const values = [...new Set([...ticks].map(linePlain))];
-  if (!/^\d+$/.test(cid) || !values.length || values.length > 4 || !values.every((v) => ids.includes(v))) return false;
+  // ("4a" goes on after 1, 2 and 3 too)
+  const label = /^(\d+)[a-z]?$/.exec(cid);
+  if (!label || !values.length || values.length > 4 || !values.every((v) => ids.includes(v))) return false;
   const all = values.map(Number).sort((a, b) => a - b);
   const step = Math.min(...all.slice(1).map((v, i) => v - all[i]));
-  return !all.includes(Number(cid)) && all.some((v) => Math.abs(v - Number(cid)) === step);
+  return !all.includes(Number(label[1])) && all.some((v) => Math.abs(v - Number(label[1])) === step);
 }
 
 interface PageLines { lines: Line[]; height: number }
