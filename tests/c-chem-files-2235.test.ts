@@ -148,6 +148,8 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
       doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, WHY: {}, chem: { ready: true }, docActive: () => false, sheetActive: () => false, chosenStructures: () => [new Set(ids)],
       partsOf: () => [], structuresFor: async (from: Doc) => from.bonds.size, withSmiles: (n: number) => n, focusTab: () => 1, withoutHidden: (d: Doc) => d,
       copiedDrawing: (from: Doc, sel: { bonds: Set<number> }) => ({ contents: () => [from.bonds.size, sel.bonds.size] }),
+      // (the counterions grouped with a charged structure go with it: this one is uncharged, #2590)
+      chargedWithRepeats: () => false, groupedIonFragments: () => [], repeatGroups: () => [], groupedIons: () => [],
     };
     const run = new Function(...Object.keys(deps), `${js}; return async () => [await selectedForLibrary(), ...selectionContents(), link(doc, 1).bonds.size];`)(...Object.values(deps)) as () => Promise<number[]>;
     expect(await run()).toEqual([6, 6, 6, 6]);

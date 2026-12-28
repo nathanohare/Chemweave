@@ -120,7 +120,10 @@ describe('a structure picked by its atoms', () => {
     const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
     const at = main.indexOf('function selectionContents(');
     const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    const f = new Function('doc', 'copiedDrawing', 'docActive', 'sheetActive', 'chosenStructures', 'chemistryFrom', 'chemistryLeft', `${js}; return selectionContents;`)(doc, copiedDrawing, () => false, () => false, () => [new Set(d.atoms)], () => doc, (_: unknown, x: Set<number>[]) => x);
+    // (the counterions grouped with a charged structure go with it: none here, #2590)
+    const names = ['doc', 'copiedDrawing', 'docActive', 'sheetActive', 'chosenStructures', 'chemistryFrom', 'chemistryLeft', 'chargedWithRepeats', 'groupedIonFragments', 'repeatGroups', 'groupedIons', 'editor'];
+    const deps = [doc, copiedDrawing, () => false, () => false, () => [new Set(d.atoms)], () => doc, (_: unknown, x: Set<number>[]) => x, () => false, () => [], () => [], () => [], { measure: () => null }];
+    const f = new Function(...names, `${js}; return selectionContents;`)(...deps);
     expect(await readContents(f())).toEqual([HEXANE]);
   });
 });
