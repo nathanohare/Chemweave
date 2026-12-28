@@ -29,6 +29,7 @@ import './commands/menus';
 import './ui/font-groups-install';
 import { newDocDesign, setNewDocDesign } from './document/themes';
 import { fieldEnv } from './document/fields';
+import { hiddenObjects } from './document/inner-objects';
 import { slideCompareMessage } from './document/compare-names';
 import type { QuickPart } from './document/quick-parts';
 import { SLIDE_TABLE_STYLES, DEFAULT_SLIDE_TABLE_STYLE } from './deck/table-styles';
@@ -21949,12 +21950,13 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
   if (t.deck) return deckDrawings(t.deck, t.mode === 'design');
   if (t.document) {
     let n = 0;
+    const hidden = hiddenObjects(t.document.t.objects, true);
     for (const id of usedObjects(t.document.t)) {
       const o = t.document.t.objects[id];
       // (not a drawing hidden in the Selection Pane: the person can't see it; the others keep their numbers)
       if (o?.kind !== 'drawing' || !o.contents.atoms.length) continue;
       const k = ++n;
-      if (!o.float?.hidden) out.push({ where: `Drawing ${k}`, id, doc: docFor(o.contents, t.document.t.drawingStyle) });
+      if (!hidden.has(id)) out.push({ where: `Drawing ${k}`, id, doc: docFor(o.contents, t.document.t.drawingStyle) });
     }
   } else if (t.book) {
     // (walked again only once the workbook has changed: this runs every few seconds on an idle sheet)
