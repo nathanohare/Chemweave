@@ -354,7 +354,7 @@ async function drawStructure(doc: Doc, smiles: string, at: { x: number; y: numbe
   const read = await readStructureText(smiles);
   let ids: number[] = [];
   doc.edit('Paste', () => {
-    ids = addMolfile(doc, read.molblock, 0, 0);
+    ids = addMolfile(doc, read.molblock, 0, 0, { either: true });
     const xs = ids.map((id) => doc.atoms.get(id)!.x), ys = ids.map((id) => doc.atoms.get(id)!.y);
     doc.moveAtoms(ids, at.x - Math.min(...xs), at.y - Math.min(...ys));
   });
