@@ -259,8 +259,11 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     changed = true;
   });
   g.atoms.forEach((a, i) => {
-    if (carbonyl.has(i) || a.dummy || metal(i) || !hasImplicitH(a.z)) return;
+    if (carbonyl.has(i) || a.dummy || metal(i)) return;
     const mine = bonds.filter((b) => b.a === i || b.b === i);
+    // (dihydrogen, W(H2)(CO)3(PCy3)2, gives the pair of its H–H bond)
+    if (a.z === 1 && mine.length === 2 && mine.some((b) => metal(other(b, i))) && mine.some((b) => g.atoms[other(b, i)].z === 1)) { given.add(i); changed = true; }
+    if (!hasImplicitH(a.z)) return;
     if (!mine.some((b) => metal(other(b, i)))) return;
     const own = mine.reduce((s, b) => s + (metal(other(b, i)) ? 0 : b.order), outward(i));
     const all = mine.reduce((s, b) => s + b.order, outward(i));

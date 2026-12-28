@@ -253,7 +253,7 @@ const ORGANIC = /(?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|(?:[234omp]-)?(?:Me|CH3|MeO|N
 const ON_OXYGEN = /(?:CH2(?:CF3|CH3|Ph)|Si(?:Me|Et|Ph)3|s-?Bu)(?=$|[([)])/y;
 /**
  * A metal's label with a sulfonate, carboxylate or aryloxide written out, AgMeSO3, PdCl2SO3Ph, CuOCOCF3 or PdOC6H4Me, as
- * one −1 ligand, (OMs), (OAc) or (OPh), as the label reader joins it (labels.ts, metalAnions); and a sulfite before
+ * one −1 ligand in brackets, (MeSO3), (OCOCF3) or (OC6H4Me), as the label reader joins it (labels.ts, metalAnions); and a sulfite before
  * other ligands, PdSO3(PPh3)2, in brackets.
  */
 function organicAnions(label: string, ext: number): string {
@@ -267,12 +267,13 @@ function organicAnions(label: string, ext: number): string {
     return end < 0 || !open ? end : label[end] === ')' && !/\d/.test(label[end + 1] ?? '') ? end + 1 : -1;
   };
   const ends = (at: number): boolean => at > 0 && (at === label.length || /[([]/.test(label[at]));
-  const as = (name: string, end: number) => `${label.slice(0, start)}(${name})${label.slice(end)}`;
+  // (named as it is typed, without brackets of its own, so a trifluoroacetate beside an acetate is a ligand of its own)
+  const as = (end: number) => `${label.slice(0, start)}(${label.slice(start, end).replace(/[()]/g, '')})${label.slice(end)}`;
   const first = organic(start);
-  if (first > 0 && label.startsWith('SO3', first) && ends(first + 3)) return as('OMs', first + 3);
+  if (first > 0 && label.startsWith('SO3', first) && ends(first + 3)) return as(first + 3);
   if (/^(?:SO3|O3S|OCO)/.test(label.slice(start))) {
     const end = organic(start + 3);
-    if (ends(end)) return as(label.startsWith('OCO', start) ? 'OAc' : 'OMs', end);
+    if (ends(end)) return as(end);
   }
   // (diketonates after a bare oxo, VOacac2: VO(acac)2)
   const diketonates = /^([A-Z][a-z]?)O(acac|hfac|tfac|dbm)([2-4]?)(?=$|[([])/.exec(label);
@@ -283,7 +284,7 @@ function organicAnions(label: string, ext: number): string {
   let aryl = label[start] === 'O' && /C6H4/.test(label.slice(start + 1, start + 12)) ? organic(start + 1) : -1;
   // (with a sulfonate on the ring, PdOC6H4SO3Me)
   if (aryl > 0 && label.startsWith('SO3', aryl)) aryl = organic(aryl + 3);
-  if (ends(aryl)) return as('OPh', aryl);
+  if (ends(aryl)) return as(aryl);
   return label.replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)');
 }
 
