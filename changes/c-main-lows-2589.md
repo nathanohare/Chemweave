@@ -1,0 +1,3 @@
+Fixed: SI projects: a hidden file moved or copied inside a project is saved and put in snapshots where it is now, even where the list of the hidden files the project keeps could not be written again at the time.
+Fixed: Command line, Batch Convert: two structures written to two names of one file (a hard link, or a link) no longer leave it holding the last one while both are reported as written; the second says which file it is the same as, and is left as it is.
+Fixed: Batch Convert and the command line: a structure whose name starts with "|", written to a SMILES file after a tab, is read back as the name rather than as the structure's stereochemistry, and the conversion says that some programs read it the other way.
