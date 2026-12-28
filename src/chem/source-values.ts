@@ -34,8 +34,8 @@ export const joinedMinus = (s: string): string => s.replace(/(^|[,;:(=<>~≈]|\d
 export type Change = 'decomposes' | 'sublimes' | 'explodes';
 // (a compound that is explosive explodes at no temperature given)
 const CHANGES = /\b(?:dec(?![a-z])|decomp|subl(?![a-z])|sublim|explod|explosion)/gi;
-/** What stands right before a change that is denied: "does not (readily) decompose", "no (sign of) decomposition", "without decomposition". */
-const DENIED = /\b(?:(?:does|do|did|will|would) not (?:(?:readily|easily|noticeably|appreciably) )?|(no|without) (?:(?:any|sign of|signs of|noticeable|appreciable|significant|apparent|visible|thermal) ){0,2})$/i;
+/** What stands right before a change that is denied: "does not (readily) decompose", "no (sign of) decomposition", "without decomposition", "not with decomposition". */
+const DENIED = /\b(?:(?:does|do|did|will|would) not (?:(?:readily|easily|noticeably|appreciably) )?|(?:(no|without)|not with) (?:(?:any|sign of|signs of|onset of|evidence of|noticeable|appreciable|significant|apparent|visible|thermal) ){0,2})$/i;
 /** What else a denial names before its last change: the "decomposition or " of "no decomposition or sublimation", the "melt, sublime or " of "does not melt, sublime or decompose"; not "does not melt, decomposes". */
 const LISTED = /(?:(?:melt|boil|dec|subl|explo)[a-z]{0,10}\.?, ){0,3}(?:melt|boil|dec|subl|explo)[a-z]{0,10}\.?,? n?or (?:any )?$/i;
 /** The denial that ends right before a change, past what else it denies. */
@@ -52,20 +52,29 @@ function says(text: string, what: RegExp, limited = false): boolean {
     return !d || (limited && ONLY_THERE.test(t.slice(m.index, m.index + 100).replace(/^[a-z]{1,16}\.?(?:, (?:melt|boil|dec|subl|explo)[a-z]{0,10}\.?){0,3},? n?or (?:any )?(?=melt|boil|dec|subl|explo)/i, '').replace(/^(?:decomp|explodes?|explosion|sublim|melt|boil)/i, ''))) || (!!d[1] && NOT_WITHOUT.test(before.slice(0, d.index).split(/[;,]|\. /).pop()!));
   });
 }
-/** What is done with a solvent, at the end of the text before "with DEC": "azeotrope ", "is miscible ", "washed twice "; not "mixture melts ". */
-const MIXED = /\b(?:azeotrop|(?:im)?miscib|mix|blend|dilut|wash|rins|extract|tritur|(?:re)?crystalli[sz]|precipitat|co-?(?:distil|evaporat)|reflux|treat|react|solvat|satur|complex|compar)[a-z]{0,12}(?: (?!melt|boil|distil|subl|explo|fus)[a-z]{1,12}){0,2} $/i;
+/** How a word starts that says what a compound does as it is heated: "melts", "darkens", "turns brown". */
+const HAPPENS = 'melt|boil|distil|subl|explo|fus(?:es|ed|ion)|soften|sinter|shrink|heating|dark|black|brown|turn|chang|discolo|decolo|char|burn|ignit|foam|bubbl|effervesc|evol|gas|los[est]|dissolves|hydroly';
+/** What is done or made with a solvent, at the end of the text before "with DEC": "azeotrope ", "is miscible ", "washed twice ", "solution ", "1:1 ", "in EC "; not "mixture darkens " or "reacts with water ". */
+const MIXED = new RegExp(String.raw`(?:\b(?:azeotrop|(?:im)?miscib|mix|blend|dilut|wash|rins|extract|tritur|(?:re)?crystalli[sz]|precipitat|co-?(?:distil|evaporat)|reflux|treat|react|solvat|satur|complex|compar|combin|(?:in)?compatib|solution|electroly|system|ratio|formulat|(?:trans)?esterif)[a-z]{0,12}(?: (?!with\b|${HAPPENS})[a-z]{1,12}){0,2}|\d ?: ?\d{1,3}|\b(?:EC|PC|DMC|EMC)) $`, 'i');
+/** What a decomposition is told of, in the clause before "with DEC": nothing but "slowly ", a temperature or pressure, "mp 126 ", or what happens on heating. */
+const TOLD_OF = new RegExp(String.raw`^\W*(?:(?:[a-z]{2,14}ly|and|but|also|always|often|sometimes) )*$|\d ?(?:°|deg|[CFK]\b|mm(?!ol)|m?torr|[mhk]?pa\b|m?bar|atm)|(?:^|[^\d:/.])\d{2,4}(?:\.\d{1,2})? $|\b(?:[mb]\.?p\b|react|${HAPPENS})`, 'i');
+/** Is "with DEC" after the text `before` said of a decomposition, as far as that text tells? */
+const toldWith = (before: string): boolean => {
+  const t = before.replace(/ ?\([^()]*\)/g, '');
+  return !MIXED.test(t) && TOLD_OF.test(t.split(/[;,(]|\. /).pop()!);
+};
 /** What follows a solvent's name: "with DEC as the solvent", "with DEC and EC", "with DEC/DMC". */
 const AS_SOLVENT = /^(?: as\b| (?:co-?)?solvent| ?(?:and|or|[,/+:]) ?(?:EC|PC|DMC|EMC)\b)/;
 /** Is the "DEC" after `word` decomposition, "126 °C with DEC.", "signs of DEC", "results in DEC", not diethyl carbonate, "azeotrope with DEC", "in DEC"? */
 const isDecomposition = (word: string, before: string, after: string): boolean =>
-  (word === 'with' ? !MIXED.test(before) && !AS_SOLVENT.test(after) : word === 'of' ? /\b(?:signs?|onset) $/i.test(before) : word === 'in' && /\bresult(?:s|ed|ing)? $/i.test(before));
+  (word === 'with' ? toldWith(before) && !AS_SOLVENT.test(after) : word === 'of' ? /\b(?:signs?|onset) $/i.test(before) : word === 'in' && /\bresult(?:s|ed|ing)? $/i.test(before));
 /** The text with the "Dec" of a date, of a count of decimal places, or of a name as another word: "Dec 5, 1992", "12-Dec-1992", "Dec '92", "dec-1-ene". "dec. 1000 °C" and "dec/250 °C" are left. */
 const undated = (t: string): string => t
   .replace(/\bdec(?=\.?,? ?(?:\d{1,2},? ?)?\d{4}\b(?!(?:\.\d{1,3})?(?:\s?(?:to|[-–−—])\s?\d{1,5}(?:\.\d{1,3})?)?\s?(?:°|deg|[CFK]\b))|[-/]\d{1,4}\b(?!(?:\.\d{1,3})?(?:\s?(?:to|[-–−—])\s?\d{1,5}(?:\.\d{1,3})?)?\s?(?:°|deg|[CFK]\b))|\.? ?['’]\d\d\b)/gi, 'day')
   // ("to 3 dec. places", "2 dec pl"; and DEC, diethyl carbonate, where the text names it as the solvent)
   .replace(/\bdec(?=\.? ?(?:pl\b|places?\b))/gi, 'day')
   .replace(/\b(in|with|of|from) DEC\b(?! ?\()|\bDEC(?= ?\(diethyl)/g, (m: string, word: string | undefined, at: number, all: string) =>
-    (word && isDecomposition(word, all.slice(Math.max(0, at - 60), at), all.slice(at + m.length, at + m.length + 20)) ? m : m.replace('DEC', 'DAY')));
+    (word && isDecomposition(word, all.slice(Math.max(0, at - 120), at), all.slice(at + m.length, at + m.length + 20)) ? m : m.replace('DEC', 'DAY')));
 /** Does the text say it decomposes or explodes, "dec." too ("does not decompose" does not; "does not decompose at 100 °C" leaves it open, so it counts)? */
 export const saysItBreaksDown = (t: string): boolean => says(undated(oneSpace(plainDegrees(t))), /decomp|explodes?\b|\bdec(?![a-z])/gi, true);
 /** From a denied change to the temperature it is denied at: "decomposition below ", "decompose when heated to about "; not past what it does instead, "decompose but distills at ". */
