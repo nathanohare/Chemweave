@@ -11,7 +11,7 @@ Fixed: Document: the Linked SI panel shows a corrected structure when the SI was
 Fixed: Document: an update from the SI that finishes after the document was unlinked leaves the document as it is.
 Fixed: Document: the Linked SI panel lists a compound number whose compound was deleted from the SI, and counts it as a problem.
 Fixed: Document: changing the markup view brings the Linked SI panel up to date.
-Fixed: Document: Convert to Figures keeps structures made from pictures apart, so Restore Picture brings back the picture of each.
+Fixed: Document: Convert to Figures keeps structures made from pictures apart, so Revert to Picture brings back the picture of each.
 Fixed: Document: a rotated or flipped ChemDraw object stays so when it is opened for editing.
 Fixed: Document: Make Editable on a rotated picture makes the figure as large as the area the picture covers.
 Fixed: Document: in a document protected for filling in forms, Tab goes to the form fields in table cells too, and Enter fills them in.
