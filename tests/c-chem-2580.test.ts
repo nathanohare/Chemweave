@@ -219,7 +219,10 @@ describe('Clean Up Cycle on a drawn cycle with two species swapped', () => {
       const go = (x: number, from: number, to: number) => { const at = doc.captions.get(x)!; doc.updateCaption(x, { x: at.x + p[to].x1 - p[from].x1, y: at.y + p[to].y1 - p[from].y1 }); };
       go(b, 1, 2); go(c, 2, 1);
     });
-    doc.edit('Longer', () => { for (const x of [b, c]) doc.updateCaption(x, { runs: [{ text: 'a species with a very, very long name, longer than its cycle is wide' }] }); });
+    doc.edit('Longer', () => { for (const x of [b, c]) {
+      const at = doc.captions.get(x)!, was = m.captionBox(at), runs = [{ text: 'a species with a very, very long name, longer than its cycle is wide' }], now = m.captionBox({ ...at, runs });
+      doc.updateCaption(x, { runs, x: at.x + (was.x1 + was.x2 - now.x1 - now.x2) / 2 });
+    } });
     doc.edit('Clean Up Cycle', () => { expect(cleanUpCycle(doc, m, id)).toBe(true); });
     const boxes = slots().map((sl) => sl.box);
     boxes.forEach((x, i) => boxes.slice(i + 1).forEach((y, j) => expect(x.x1 < y.x2 && y.x1 < x.x2 && x.y1 < y.y2 && y.y1 < x.y2, `${i} ${i + 1 + j}`).toBe(false)));
