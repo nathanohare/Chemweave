@@ -902,7 +902,7 @@ function readMp(textIn: string): { value: Values; left: string } {
     // (said after a temperature, only where the melting point comes right after it, "105 °C (Tg), 210 °C", or it is the glass transition's
     // name alone: "mp 150 °C (−H2O)" and "150 °C (loses H2O), lit. 148 °C" stay melting points)
     const remark = /^\s?(?:\([^()]{1,20}°\s?[CFK]\)\s?)?\([^()]{0,60}\)/.exec(after)?.[0] ?? '';
-    const passes = !!remark && meltsNot('', after) && (/^\s?(?:\([^()]*\)\s?)?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || (MELTS_NEXT.test(text.slice(m.end + remark.length).replace(MEASURED_BY, '')) && !sameAgain(m.group('lo')!, text.slice(m.end + remark.length))));
+    const passes = !!remark && meltsNot('', after) && (/^\s?(?:\([^()]*\)\s?)?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || (MELTS_NEXT.test(text.slice(m.end + remark.length).replace(MEASURED_BY, '')) && !sameAgain((m.group('s1') ? '-' : '') + m.group('lo')!, text.slice(m.end + remark.length))));
     // (once past one, only a temperature with its unit or said to be the melting point, not a heating rate, a boiling point or a literature value)
     // (what a bracket after the temperature before says, "(DSC)" or "(ref. 5)", is of that one)
     // (said in its own clause where that one says it melts: "loses 2H2O at 120 °C (DSC, 10 °C/min), melts at 210 °C")
@@ -929,7 +929,8 @@ function readMp(textIn: string): { value: Values; left: string } {
     const square = tail[0] === '[' ? /^\[([^\]]*)\]?/.exec(tail)! : null;
     const [inside, end] = square ? [square[1], square[0].length] : paren(tail, 0);
     // (nor how it was measured)
-    if (!value.solvent && !MEASURED_BY.test(`(${inside})`) && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) value.solvent = strip(inside);
+    // (nor what happens at it, "(loses H2O)")
+    if (!value.solvent && !meltsNot('', `(${inside})`) && !MEASURED_BY.test(`(${inside})`) && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) value.solvent = strip(inside);
     else if (strip(inside)) left.push(strip(tail.slice(0, end)));
     tail = lstrip(tail.slice(end), ' .,;');
   }
@@ -1268,7 +1269,7 @@ function laterRatio({ text, parts, at }: { text: string; parts: string[]; at: nu
   if (!label || /^d/i.test(label) !== dr || /^ee/i.test(label) !== m[1].endsWith('%')) return null;
   const end = m.index + m[0].length;
   // (a yield after it, "72% after chromatography (isolated yield)")
-  if (!dr && m[1].endsWith('%') && /^[^,;.\d(]{0,60}\(\s?(?:(?:isolated|overall|combined|total|crude) )?yield\s?\)/i.test(text.slice(end, end + 90))) return null;
+  if (!dr && m[1].endsWith('%') && /^[^,;.\d(]{0,60}\(\s?(?:(?:isolated|overall|combined|total|crude) ){0,2}yield(?:[\s,;:](?![^()]*%)[^()]{0,40})?\)/i.test(text.slice(end, end + 90))) return null;
   return { labelled: `${label} ${m[1].trim().replace(/\s?to\s?/, ':')}`, text: `${text.slice(0, m.index)}${' '.repeat(m[0].length)}${text.slice(end)}`, after: text.slice(end) };
 }
 /** What a dr's text may say after its value when an earlier one is named: "after recrystallization (NMR)". */

@@ -50,7 +50,7 @@ describe('NMR lists', () => {
 
   it('keeps a proton shift with its details after the word Product', () => {
     reads('1H NMR δ 7.25 (s, 1H); Product 4.25 (q, 2H), 1.25 (t, 3H)', [7.25, 4.25, 1.25]);
-    for (const t of ['See compound 4 (s-cis form)', 'See Figure 2.1 (s)', 'See compound 3.1 (s)', 'see product 3.1 (s)', 'Table 2.1 (s, 3H)']) expect(si(`1H NMR δ 7.25 (s, 1H). ${t}.`), t).toEqual([7.25]);
+    for (const t of ['See compound 4 (s-cis form)', 'See Figure 2.1 (s)', 'See compound 3.1 (s)', 'see product 3.1 (s)', 'Table 2.1 (s, 3H)', 'Product 3.1 (mp 120 °C)']) expect(si(`1H NMR δ 7.25 (s, 1H). ${t}.`), t).toEqual([7.25]);
   });
 
   it('takes no external lock for the solvent beside water or an acid at a temperature', () => {
@@ -63,6 +63,7 @@ describe('NMR lists', () => {
     const found = (head: string, q: string): number => findRows(parseUserTable(`Compound\t${head}\nA\t128.4\nB\t60.2`, 'T', 't')!, q).length;
     expect(found('δ 13C, 1H-decoupled (ppm)', '128.6')).toBe(1);
     expect(found('13C, 1H-decoupled (ppm)', '128.6')).toBe(1);
+    for (const more of ['CD3OD, ppm', 'D2O, ppm', '101MHz, ppm']) expect(found(`δ 13C, 1H-decoupled (${more})`, '128.6'), more).toBe(1);
     expect(found('δ 13C (1H-decoupled) (ppm)', '128.6')).toBe(1);
     expect(found('δ 31P, 1H and 13C decoupled (ppm)', '128.6')).toBe(0);
   });
@@ -93,7 +94,9 @@ describe('boiling points', () => {
     expect(tempCell('100–120 °C at 10 mm Hg', 'bp')?.value).toBe('222–249');
     // (a narrow range was measured at one pressure that wavered: both ends at its first, 118 and 120 °C at 10 mmHg)
     expect(tempCell('118-120 °C at 10-12 mm Hg', 'bp')?.value).toBe('246–249');
-    expect(tempCell('70-110 °C at 40-760 mm Hg', 'bp')?.value).toMatch(/^(\d+)–(?!\1)\d+$/);
+    expect(tempCell('-80 to -78 °C at 380 mm Hg', 'bp')?.value).toMatch(/^−\d+ to −\d+$|^−\d+–−\d+$/);
+    // (110 °C was measured at 1 atm, and 70 °C at 40 mmHg comes out higher than that: no estimate)
+    expect(tempCell('70-110 °C at 40-760 mm Hg', 'bp')?.value ?? null).toBeNull();
   });
 });
 
@@ -149,7 +152,7 @@ describe('Import SI', () => {
   });
 
   it('takes no yield after a purification for the ee', () => {
-    expect(imported('ee 90% before recrystallization, 72% after chromatography (isolated yield).').values.ee?.value ?? '').not.toContain('72');
+    for (const t of ['isolated yield', 'isolated yield, 45 mg', 'combined isolated yield']) expect(imported(`ee 90% before recrystallization, 72% after chromatography (${t}).`).values.ee?.value ?? '', t).not.toContain('72');
     for (const t of ['', ' recrystallization (65% yield)', ' recrystallization (yield 60%)', ' recrystallization in 70% yield', ' recrystallization with no loss of yield']) expect(imported(`ee 90% before recrystallization, 97% after${t}.`).values.ee?.value, t).toContain('97');
   });
 
@@ -162,7 +165,14 @@ describe('Import SI', () => {
   });
 
   it('reads a melting point in °F or K as °C', () => {
-    expect(parseMp('mp: 120 °C (loses H2O), 248 °F.').value).toBe('120');
+    expect(parseMp('mp: 120 °C (loses H2O), 248 °F.')).toMatchObject({ value: '120' });
+    // (what it loses is no solvent it was crystallized from)
+    expect(parseMp('mp: 120 °C (loses H2O), 248 °F.').solvent).toBeUndefined();
+    expect(parseMp('mp 120 °C (EtOH)').solvent).toBe('EtOH');
+    // (68 °F is 20 °C, not −20 °C)
+    expect(parseMp('mp: −20 °C (Tg, DSC), 68 °F.').value).toBe('20');
+    // (a number with far too many decimals is still read)
+    expect(parseMp(`mp 393.${'0'.repeat(120)} K`).value).toMatch(/^119\.85/);
     expect(parseMp('mp 248 °F').value).toBe('120');
     expect(parseMp('mp 248–250 °F').value).toBe('120–121.1');
     expect(parseMp('mp 393 K').value).toBe('119.9');

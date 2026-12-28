@@ -14,7 +14,7 @@ export const decimals = (s: string): number => (s.split('.')[1] ?? '').length;
 export const toCelsius = (s: string, unit: string): number => {
   const n = num(s);
   if (unit === 'F') return round(((n - 32) * 5) / 9, 1);
-  if (unit === 'K') return round(n - 273.15, Math.max(1, decimals(s)));
+  if (unit === 'K') return round(n - 273.15, Math.min(6, Math.max(1, decimals(s))));
   return n;
 };
 

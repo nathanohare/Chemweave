@@ -286,7 +286,12 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     if (hits.some((x) => x.breaks && toCelsius(x.a, x.unit) < est(a))) return { value: null, note: noteText(t) };
     const b0 = a;
     a = est(a);
-    if (range !== null) { const paired = range - b0 >= 5 ? est(range, h.mmHgEnd!) : 0; range = paired > a ? paired : est(range); }
+    if (range !== null) { 
+      const paired = est(range, h.mmHgEnd!), wide = range - b0 >= 5;
+      // (the end at the higher pressure comes out below the start, "70–110 °C at 40–760 mm Hg": which was measured where isn't known, so nothing is estimated)
+      if (wide && paired <= a && Math.max(h.mmHgEnd! / h.mmHg!, h.mmHg! / h.mmHgEnd!) > 2) return { value: null, note: noteText(t) };
+      range = wide && paired > a ? paired : est(range);
+    }
     const v = shown(q, a, range);
     return { value: v, estimate: true, note: `Measured: ${noteText(t)}. Shown: ${ESTIMATE_NOTE}` };
   }
