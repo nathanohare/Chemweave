@@ -48,6 +48,13 @@ describe('an arrow whose look an exchange file cannot keep', () => {
     expect(notes).toContain('the reaction being an equilibrium is left out');
     expect(drawingFileLoses(reaction({ equilibrium: true, headStyle: 'halfLeft', tailStyle: 'halfLeft' }), 'rxn')).toBe(true);
     expect((writeCmlFile(reaction({ equilibrium: true, headStyle: 'halfLeft', tailStyle: 'halfLeft' })).notes ?? []).join(' ')).toContain('equilibrium');
+    // (nor do they keep its look, or a + sign that stands in no reaction)
+    for (const look of [{ noGo: true }, { line: 'dashed' }, { headType: 'hollow' }, { headStyle: 'halfLeft' }]) for (const write of [writeRxnFile, writeCmlFile]) {
+      expect((write(reaction(look)).notes ?? []).join(' '), JSON.stringify(look)).toContain('written as a plain arrow');
+    }
+    expect((writeCmlFile(reaction()).notes ?? []).join(' ')).not.toContain('plain arrow');
+    const plus = (doc: Doc) => { doc.edit('plus', () => { doc.addCaption({ x: 10, y: 300, runs: [{ text: '+' }] }); }); return doc; };
+    expect((writeCmlFile(plus(reaction())).notes ?? []).join(' ')).toContain('a + sign outside the reaction left out');
     // (a plain reaction keeps everything an RXN file holds)
     expect((writeRxnFile(reaction()).notes ?? []).join(' ')).not.toContain('equilibrium');
     expect(drawingFileLoses(reaction(), 'rxn')).toBe(false);

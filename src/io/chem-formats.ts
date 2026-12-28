@@ -3496,6 +3496,8 @@ const plainArrowNote = (n: number) => (n ? [`${n === 1 ? 'an arrow' : `${n} arro
 const equilibriumNote = (n: number) => (n ? ['the reaction being an equilibrium is left out (this file holds which species are the starting materials and which the products, and nothing of the arrow itself)'] : []);
 /** A note for arrows a file holds no place for at all (CML: one outside a reaction). */
 const arrowsLeftNote = (n: number) => (n ? [`${n === 1 ? 'an arrow' : `${n} arrows`} outside the reaction left out (this file keeps an arrow only as a reaction)`] : []);
+/** A note for + signs a file holds no place for (CML: one outside a reaction). */
+const plusLeftNote = (n: number) => (n > 0 ? [`${n === 1 ? 'a + sign' : `${n} + signs`} outside the reaction left out (this file keeps structures and one reaction)`] : []);
 /** A note for structures a file leaves out: an RXN file holds the first reaction step alone. */
 const molsOutsideNote = (n: number) => (n ? [`${n === 1 ? 'a structure' : `${n} structures`} drawn away from the reaction left out (an RXN file holds the first reaction step alone)`] : []);
 const multicentreNote = (n: number) => (n ? ['hapto (η) and variable attachment bonds left out, a hapto complex written as ions (Cp⁻, Fe²⁺) instead (the format has no multicenter bond)'] : []);
@@ -3943,7 +3945,7 @@ export function writeRxnFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenC
   // being an equilibrium, have no place in it and are said)
   const outside = scene.mols.filter((m) => !m.role).length;
   const equilibrium = left.stepArrow !== undefined && scene.arrows[left.stepArrow]?.kind === 'equilibrium' ? 1 : 0;
-  const stepLeft = [...molsOutsideNote(outside), ...equilibriumNote(equilibrium)];
+  const stepLeft = [...molsOutsideNote(outside), ...equilibriumNote(equilibrium), ...plainArrowNote(left.arrowsPlainInStep)];
   const i3 = (n: number) => String(n).padStart(3);
   const because = o.v3000 ? null : [...new Set([...r, ...p, ...a].map((m) => needsV3000(...ctabOf([m]).slice(0, 2) as [MAtom[], MBond[]])).filter((b): b is string => !!b))].join('; ') || null;
   // (the counts line has three columns for each number: V3000 for a step of 1000 species or more, as for a molecule of 1000 atoms or more)
@@ -4187,7 +4189,10 @@ export function writeCmlFile(doc: Doc): WrittenChem {
   // (a CML file holds an arrow only as the reaction itself: its kind, and any other arrow, are said)
   const inReaction = got.step && inStep.length && got.stepArrow !== undefined ? 1 : 0;
   const equilibrium = inReaction && scene.arrows[got.stepArrow!]?.kind === 'equilibrium' ? 1 : 0;
-  return { text: out.join('\n') + '\n', unknown: got.unknown, notes: [...equilibriumNote(equilibrium), ...arrowsLeftNote(scene.arrows.length - inReaction), ...(maps > linked ? ['atom-atom map numbers outside the reaction, or with no partner on the other side, left out (CML keeps a map only as a link from a starting material atom to a product atom)'] : []), ...bondNotes(scene.mols, false), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...unsaidNote(got.wedgesUnsaid), ...numberedLeftNote(got.numberedLeft), ...unitLabelsNote(got.unitLabelsLeft, 'this file keeps no brackets')] };
+  // (nor has it a + sign: those between the reaction's own species are said by its lists, any other is left out)
+  const count = (role: FRole) => inStep.filter((m) => m.role === role).length;
+  const said = inReaction ? Math.max(0, count('reactant') - 1) + Math.max(0, count('product') - 1) : 0;
+  return { text: out.join('\n') + '\n', unknown: got.unknown, notes: [...equilibriumNote(equilibrium), ...plainArrowNote(inReaction ? got.arrowsPlainInStep : 0), ...plusLeftNote(scene.pluses.length - said), ...arrowsLeftNote(scene.arrows.length - inReaction), ...(maps > linked ? ['atom-atom map numbers outside the reaction, or with no partner on the other side, left out (CML keeps a map only as a link from a starting material atom to a product atom)'] : []), ...bondNotes(scene.mols, false), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...unsaidNote(got.wedgesUnsaid), ...numberedLeftNote(got.numberedLeft), ...unitLabelsNote(got.unitLabelsLeft, 'this file keeps no brackets')] };
 }
 
 /**

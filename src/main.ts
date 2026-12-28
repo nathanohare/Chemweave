@@ -10001,7 +10001,9 @@ const compoundHost = {
     // then weighed: a file of many large repeat groups draws out no more than one structure's worth)
     const budget = { left: REPEAT_FILE_CAP };
     const groupsOf = docs.map((d) => (d ? withoutIonBrackets(repeatGroups(d)) : []));
-    const madeOut = docs.map((d, i) => (d && groupsOf[i].length ? expandNumbered(d, [...d.atoms.keys()], groupsOf[i], budget) : null));
+    // (one left out below whatever it draws out to takes none of that budget from the others)
+    const refused = docs.map((d, i) => !!d && (!!counts[i].queryRepeats || ((!!counts[i].queryJoins || flat[i].failed) && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]))));
+    const madeOut = docs.map((d, i) => (d && !refused[i] && groupsOf[i].length ? expandNumbered(d, [...d.atoms.keys()], groupsOf[i], budget) : null));
     // (a record whose numbered repeat group can't be drawn out is one unit of a larger molecule: its
     // formula, weight and SMILES are another compound's, so it is left out as such a structure in a
     // drawing is (library/structures.ts), and said once with the import's other notes)
@@ -10010,9 +10012,7 @@ const compoundHost = {
     // placeRepeatUnits could not put brackets round it, so the drawing is one unit with no group at all))
     // (and a 3-D record the engine would not lay out flat (failed), whose drawing is its raw places
     // with no wedges: drawing it out would weigh a stereochemistry that is not the record's)
-    const left = docs.map((d, i) => !!d && (leftNumbered(madeOut[i], groupsOf[i], d.atoms.keys())
-      || !!counts[i].queryRepeats
-      || ((!!counts[i].queryJoins || flat[i].failed) && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]))));
+    const left = docs.map((d, i) => !!d && (refused[i] || leftNumbered(madeOut[i], groupsOf[i], d.atoms.keys())));
     // (one that can be drawn out is weighed drawn out, as the Analysis panel weighs it: CH3-[CH2]4-CH3
     // is hexane, not the propane its drawn atoms alone are)
     const weighAs = docs.map((d, i) => (d && !left[i] && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]) ? saltMolfile(d, { atoms: [...d.atoms.keys()], ions: [] }, false, undefined, undefined, repeatGroups(d), madeOut[i]) : null));
