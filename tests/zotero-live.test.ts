@@ -443,6 +443,20 @@ describe('Zotero note styles (citations in footnotes)', () => {
     expect(rt.plainText(host.t.runs)).toBe(before);
   });
 
+  it('keeps the order of several citations moved out of one footnote', async () => {
+    for (const words of [[], [{ text: 'See also ' }]]) {
+      const host = new TestHost('Text.', 5);
+      const cite = { kind: 'cite', refs: [] } as DocObject;
+      host.t = { ...host.t, runs: [{ text: 'Text.' }, objectRun(4, { sup: true }), { text: ' More.' }], objects: { 1: cite, 2: cite, 3: cite, 4: { kind: 'note', runs: [...words, objectRun(1), { text: ' ' }, objectRun(2), objectRun(3)] } } };
+      await runZotero('setDocPrefs', host, fakeZotero([
+        () => ['Document.convert', [D, ['1', '2', '3'], 'Http', [0]]],
+        () => ['Document.complete', [D]],
+      ]).post);
+      expect(host.t.runs.map((r) => r.obj).filter((x) => x !== undefined)).toEqual(words.length ? [4, 1, 2, 3] : [1, 2, 3]);
+      expect(rt.plainText(host.t.runs).endsWith(' More.')).toBe(true);
+    }
+  });
+
   it('keeps a footnote\'s own words when its citation moves out of it', async () => {
     const host = new TestHost('Text.', 5);
     host.t = { ...host.t, runs: [{ text: 'Text.' }, objectRun(2, { sup: true })], objects: { 1: { kind: 'cite', refs: [] }, 2: { kind: 'note', runs: [{ text: 'As shown in ' }, objectRun(1)] } } };

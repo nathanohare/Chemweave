@@ -12,6 +12,7 @@ import type { ParaStyle, TextRun } from '../model';
 import type { DocObject, FromPicture } from './document';
 import { cleanRef, type Reference } from './references';
 import { ownCopy } from '../text/own-copy';
+import { OBJECT_CHAR } from './document';
 import { finiteNumbers, soundChart, soundContents } from '../io/clip-check';
 import { withoutBook, type ChartBox } from '../sheet/chart-box';
 import { MAX_TABLE_CELLS, OWN_MAX_COLS } from '../table';
@@ -30,7 +31,7 @@ export interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<
     /** Where it was cut from partway into a line, and the style of its last paragraph: pasted right back, that one's marks are its own again. */
     back?: { runs: TextRun[]; at: number; last: ParaStyle };
   };
-  /** The text each field showed where it was copied (this window's copy only): a field the box it is pasted into can't hold goes in as that text. */
+  /** The text each field showed where it was copied: a field the box it is pasted into can't hold goes in as that text. */
   shown?: Record<number, string>;
   /** Its figures and fields in text the markup view left out when it was copied (a tracked deletion in No Markup): what a paste leaves out is not said of them. */
   hidden?: number[] }
@@ -375,5 +376,14 @@ export function checkedOwn(v: unknown): OwnCopy | null {
   const references = Array.isArray(v.references)
     ? v.references.slice(0, MAX_REFS).filter((r): r is Obj => isObj(r) && typeof r.id === 'string' && r.id !== '').map((r) => cleanRef(r))
     : [];
-  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(Array.isArray(v.hidden) ? { hidden: [...new Set(v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)))].flatMap((x) => [x, ...copies.get(x) ?? []]) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
+  // (what an object shows goes to each of its copies too, as long as all of that is no more than a copy may repeat)
+  let room = MAX_REPEATED;
+  const again = (t: string): boolean => (room -= t.length) >= 0;
+  const shown = isObj(v.shown) ? Object.fromEntries(Object.entries(v.shown).slice(0, MAX_OBJECTS).flatMap(([k, t]) => {
+    const id = Number(k);
+    if (typeof t !== 'string' || !t || !objects[id]) return [];
+    const words = t.slice(0, MAX_STR).split(OBJECT_CHAR).join('');
+    return [id, ...copies.get(id) ?? []].flatMap((x, i) => (!i || again(words) ? [[x, words]] : []));
+  })) as Record<number, string> : undefined;
+  return { ...text, objects, ...(references.length ? { references } : {}), ...(shown ? { shown } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(Array.isArray(v.hidden) ? { hidden: [...new Set(v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)))].flatMap((x) => [x, ...copies.get(x) ?? []]) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
 }

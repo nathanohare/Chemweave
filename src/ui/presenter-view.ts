@@ -61,6 +61,8 @@ export class PresenterView {
   private blank: 'black' | 'white' | 'end' | null = null;
   /** The show stays on its last slide (Set Up Show). */
   private noEnd = false;
+  /** The show is for a kiosk: the audience's window takes no clicks or keys to go on. */
+  private kiosk = false;
   private typed = '';
   private started = 0;
   private pausedAt: number | null = null;
@@ -179,6 +181,7 @@ export class PresenterView {
     player.noNarration = !!opts.noNarration;
     player.useTimings = !opts.manual;
     this.noEnd = !!opts.noEndScreen;
+    this.kiosk = !!opts.kiosk;
     player.onAuto = (i, done) => this.link?.send({ kind: 'go', i, done, transition: true, ...(player.position >= 0 ? { pos: player.position } : {}) });
     player.onPastEnd = () => { if (opts.loop || opts.kiosk) { player.show(player.first, { transition: true }); this.link?.send({ kind: 'go', i: player.first, transition: true, ...(player.order ? { pos: 0 } : {}) }); } else if (!opts.noEndScreen) this.setBlank('end'); };
     // (a zoom's box goes to the audience in points on the slide it was played from, as taps do: its window may be another shape)
@@ -310,6 +313,8 @@ export class PresenterView {
       if (this.player.lookingRound) this.link?.send({ kind: 'look', view: { ...this.player.freeView! } });
       for (const [i, strokes] of this.ink?.all() ?? []) this.link?.send({ kind: 'ink', i, strokes });
     } else if (m.kind === 'key') {
+      // (at a kiosk only Esc does anything there, as in a show in one window)
+      if (this.kiosk && m.key !== 'Escape') return;
       if (m.key === 'click') this.next();
       else this.onKey(new KeyboardEvent('keydown', { key: m.key, ctrlKey: !!m.ctrl, shiftKey: !!m.shift, altKey: !!m.alt, metaKey: !!m.meta }));
     } else if (m.kind === 'bye') {

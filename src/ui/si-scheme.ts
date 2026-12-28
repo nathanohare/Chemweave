@@ -471,10 +471,22 @@ export class SiSchemePage {
   }
 
   async command(cmd: string, arg = ''): Promise<void> {
-    const p = this.p, k = this.k;
-    if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    if (this.p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     // (a ribbon button leaves the typing where it is, so what is typed isn't saved by leaving its box; not saved, it has said why, and the command waits: it would draw over the typing)
+    const chosen = this.picked;
     if (await this.typingSaved() !== 'saved') return;
+    // (for the box it was chosen for: it takes that as it starts, before it waits for anything, and what was clicked while the typing was being
+    // saved is selected again at once, for the next command)
+    const clicked = this.picked;
+    this.picked = chosen;
+    const done = this.run(cmd, arg);
+    if (this.picked === chosen) this.picked = clicked;
+    await done;
+  }
+
+  /** A command, for what is selected as it starts (`picked` is read before anything is waited for: command). */
+  private async run(cmd: string, arg: string): Promise<void> {
+    const p = this.p, k = this.k;
     const box = (): Json | null => this.pickedBox()?.box ?? null;
     switch (cmd) {
       case 'draw': {

@@ -105,12 +105,14 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
   return { ok: true, atoms: [], text: 'This is a valid resonance structure, but a less important one than those in the list.' };
 }
 
-/** The atoms other than hydrogen a label (or an atom without one) stands for, and how they are joined, whatever its charge and hydrogens; null for a label that can't be read. */
+/** The atoms other than hydrogen a label (or an atom without one) stands for, an R group among them by its name, and how they are joined, whatever its charge and hydrogens; null for a label that can't be read. */
 function madeOf(a: Atom): string | null {
   if (!a.label) return `${a.z}/${a.isotope}`;
   const g = atomLabelGraph(a, 1);
-  if (!g?.atoms.length || g.atoms.some((x) => x.dummy)) return null;
-  const heavy = g.atoms.flatMap((x, i) => x.z !== 1 ? [i] : []), word = (i: number) => `${g.atoms[i].z}/${g.atoms[i].iso ?? (i ? 0 : a.isotope)}`;
+  // (R1 on its own is the whole label, less a charge)
+  const only = g?.atoms.length === 1 ? a.label.replace(/[+\-−⁺⁻]$/, '') : undefined;
+  if (!g?.atoms.length || g.atoms.some((x) => x.dummy && !(x.generic ?? only))) return null;
+  const heavy = g.atoms.flatMap((x, i) => x.z !== 1 ? [i] : []), word = (i: number) => `${g.atoms[i].dummy ? g.atoms[i].generic ?? only : g.atoms[i].z}/${g.atoms[i].iso ?? (i ? 0 : a.isotope)}`;
   if (heavy.length < 2) return word(heavy[0] ?? 0);
   // (each atom told apart by what is round it, further out each time; the first is the one that joins)
   let mark = g.atoms.map((x, i) => `${word(i)}${x.aromatic ? 'ar' : ''}${i ? '' : '*'}`);

@@ -142,6 +142,37 @@ export function ontoEllipse(e: Ellipse, p: Vec): Vec {
 /** The ellipse's own angle for a point on it. */
 const paramOf = (e: Ellipse, p: Vec) => Math.atan2((p.y - e.c.y) / e.ry, (p.x - e.c.x) / e.rx);
 
+/**
+ * Which way round points at these angles go, 1 or −1: the way that takes fewer turns to come back to the first (one step
+ * may be more than half way round), or, for two points, the way most steps go.
+ */
+function wayRound(ts: number[]): 1 | -1 {
+  const n = ts.length, full = 2 * Math.PI;
+  let on = 0, turn = 0;
+  for (let k = 0; k < n; k++) {
+    const d = ts[(k + 1) % n] - ts[k], short = d - full * Math.round(d / full);
+    turn += short;
+    on += Math.abs(short) < 1e-9 ? 0 : short > 0 ? short : short + full;
+  }
+  const turns = Math.round(on / full), other = ts.filter((t, k) => Math.abs(Math.sin((ts[(k + 1) % n] - t) / 2)) > 1e-9).length - turns;
+  return turns !== other ? (turns < other ? 1 : -1) : turn >= -1e-9 ? 1 : -1;
+}
+
+/**
+ * Where a cycle's species, their middles `pts` in the order of its steps, go on the ellipse: each along the line from its
+ * middle, but when that isn't the order of the steps round it, they change places so that it is, or the
+ * arrow from one to the next would run through another. The first keeps its place.
+ */
+export function placesOn(e: Ellipse, pts: Vec[]): Vec[] {
+  const at = pts.map((p) => ontoEllipse(e, p)), ts = at.map((p) => paramOf(e, p));
+  const dir = wayRound(ts);
+  // (all the way round once, whatever the size of each step)
+  const on = (t: number) => { const d = dir * (t - ts[0]); return d - 2 * Math.PI * Math.floor(d / (2 * Math.PI)); };
+  if (ts.every((t, k) => !k || on(t) > on(ts[k - 1]))) return at;
+  const order = ts.map((_, k) => k).sort((a, b) => (a && b ? on(ts[a]) - on(ts[b]) : a - b));
+  return order.map((k) => at[k]);
+}
+
 /** The ellipse from angle t0 to t1 (either way round), as cubic pieces of a quarter turn at most. */
 function ellipseArc(e: Ellipse, t0: number, t1: number): Vec[] {
   const m = Math.max(1, Math.ceil(Math.abs(t1 - t0) / (Math.PI / 2) - 1e-9));
@@ -160,10 +191,7 @@ function ellipseArc(e: Ellipse, t0: number, t1: number): Vec[] {
 export function ellipseLoop(e: Ellipse, pts: Vec[]): { from: number; to: number }[] {
   const n = pts.length;
   const ts = pts.map((p) => paramOf(e, p));
-  // which way round: the way most steps go
-  let turn = 0;
-  for (let k = 0; k < n; k++) { let d = ts[(k + 1) % n] - ts[k]; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; turn += d; }
-  const dir = turn >= 0 ? 1 : -1;
+  const dir = wayRound(ts);
   return ts.map((t, k) => {
     let to = ts[(k + 1) % n];
     while (dir > 0 && to <= t + 1e-9) to += 2 * Math.PI;
