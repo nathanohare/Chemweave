@@ -313,6 +313,7 @@ describe('a thiolate bridging an aluminum and a transition metal', () => {
 describe('the outside findings on these fixes', () => {
   it('reads an acyl or sulfoxide end after a nitro group as its other spelling is', () => {
     for (const [one, other] of [['NO2CH2C(O)', 'O2NCH2C(O)'], ['NO2CH2S(O)', 'O2NCH2S(O)'], ['NO2CH(Me)C(O)', 'O2NCH(Me)C(O)']]) expect(reads(one, 1), one).toBe(reads(other, 1));
+    // (no source needed: the nitromethyl ketone drawn out atom by atom, its methyl the bond's other end)
     expect(reads('NO2CH2C(O)', 1)).toBe(canon('CC(=O)C[N+](=O)[O-]'));
   });
   it('keeps the dioxo porphyrins of ruthenium, osmium, molybdenum and tungsten', () => {
@@ -322,7 +323,7 @@ describe('the outside findings on these fixes', () => {
   });
   it('counts the bonds of the carbon after or before N2, however its groups are written', () => {
     for (const [one, smiles] of [['N2CH(Me)CH2CH3', 'CN=NC(C)CC'], ['N2CH=CH2', 'CN=NC=C'], ['N2CH(OH)CH3', 'CN=NC(C)O']]) expect(reads(one, 1), one).toBe(canon(smiles));
-    // (a carbon with three groups and an N2 is no hydrazine: refused, not read as another compound)
+    // (no source needed: the hydrazine it was read as before; a carbon with three groups and an N2 is none: refused, not read as another compound)
     expect(reads('Me(CH2CH3)CHN2')).not.toBe(canon('CCC(C)NN'));
   });
   it('keeps hydrides in brackets on a main-group metal hydrides', () => {
