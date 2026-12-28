@@ -1,1 +1,1 @@
-Fixed: SI Project: Import SI reads a heading such as “Compound 3A” (a capital letter after the number) as a compound of its own again, instead of adding its data to the compound before it.
+Fixed: SI Project: Import SI reads a heading such as “Compound 3A” or “Acetone (3A)” (a capital letter after the number) as a compound of its own, instead of adding its data to the compound before it, and matches drawings labeled 3A to it. A spectrum titled “1H COSY of 1A” or “13C{1H} NMR” no longer goes to a compound 1H or 13C.

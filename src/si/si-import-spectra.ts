@@ -20,7 +20,7 @@ import { peaks as reportPeaks } from './nmr';
 import { plainMinus } from '../chem/nmr/peak-details';
 import { reportNucleus } from './fields';
 import { headerEnd } from './blocks';
-import { type ImportedCompound, type ImportPlan } from './si-import';
+import { capitalSeries, type ImportedCompound, type ImportPlan } from './si-import';
 import type { ImportedSpectrum } from './si-import-apply';
 import { drawingLabels, drawingStructures, type StructureTools } from './si-import-structures';
 import { isAxis, linePlain, numberLine, PAGE_NUMBER, stripDigits, toLines, type DocObject, type Line } from './si-import-read';
@@ -262,7 +262,7 @@ function structureKeys(f: MolFacts | null, drawn: boolean): string[] {
 /** The MestReNova spectra of a Word SI (the plan's objects), each with its compound if it could be told. */
 export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Promise<ImportedSpectrum[]> {
   const objects = plan.objects;
-  const known = new Set(plan.compounds.map((c) => c.cid));
+  const known = new Set(plan.compounds.map((c) => c.cid)), series = capitalSeries(known);
   const owner = new Map<DocObject, string>();
   plan.compounds.forEach((c, k) => { for (const o of plan.own_objects[k] ?? []) owner.set(o, c.cid); });
   const withStructure = plan.compounds.filter((c) => c.structure);
@@ -290,7 +290,7 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
       if (d.kind !== 'chemdraw' || !d.cdx) continue;
       let cdxml: string;
       try { cdxml = readChemdrawObject(d.cdx, undefined, { pictures: false }).text; } catch { continue; }
-      for (const l of drawingLabels(cdxml)) if (known.has(l)) labels.add(l);
+      for (const l of drawingLabels(cdxml, series)) if (known.has(l)) labels.add(l);
       for (const s of drawingStructures(cdxml, tools)) if (s.atoms > 1 && !s.listed) mols.push(s.molblock);
     }
     const drawnKeys = new Set<string>();
@@ -424,8 +424,32 @@ const NUMBER_THEN_NUCLEUS = /^(?:[123]H|[67]Li|9Be|1[01]B|13C|1[45]N|17O|19F|23N
 const NUMBERED_BEFORE = /(?:^|[^\w])(?:Figures?|Figs?\.?|Schemes?|Tables?|Charts?|Pages?|pp?\.)\s*$/i;
 // a nucleus after a number ID, perhaps with a space ("1H NMR", "1 H NMR", "13 C{1H} NMR"): the number is its mass, not an ID
 const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
-// "NMR" after an ID written as a nucleus is ("1H" of compounds 1A to 1H): there it is the nucleus
-const NMR_AFTER = /^(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
+
+/**
+ * Whether what is at `at`…`end` of a header, a compound's ID written as a nucleus is ("1H" of compounds 1A to 1H, "13C"),
+ * is the nucleus there: in braces ("13C{1H}"), before "NMR" or another experiment's name ("1H COSY", "13C DEPT-135"), or one
+ * of two nuclei ("1H–13C HSQC", "1H, 13C HMBC"). A dash with spaces sets an ID off instead ("1H — 13C NMR"), but for a 2D
+ * experiment's pair. (2H and 3H are compounds but before "NMR", "spectrum" and in braces: hardly anyone measures their COSY.)
+ */
+function isNucleus(text: string, at: number, end: number): boolean {
+  const cid = text.slice(at, end);
+  if (NUMBER_THEN_NUCLEUS.exec(cid)?.[0] !== cid) return false;
+  const before = text.slice(Math.max(0, at - 40), at), after = text.slice(end, end + 60);
+  if (/\{[^{}]*$/.test(before) || NMR_AFTER.test(after) || SPECTRUM_AFTER.test(after)) return true;
+  if (/^[23]H$/.test(cid)) return false;
+  if (EXPERIMENT_AFTER.test(after)) return true;
+  const next = PAIR_AFTER.exec(after), last = PAIR_BEFORE.exec(before);
+  if (next && NUMBER_THEN_NUCLEUS.test(next[2]) && (EXPERIMENT_AFTER.test(after.slice(next[0].length)) || (!SPACED_DASH.test(next[1]) && (next[2] !== cid || DASH.test(next[1]))))) return true;
+  return !!last && NUMBER_THEN_NUCLEUS.test(last[1]) && !SPACED_DASH.test(last[2]) && (last[1] !== cid || DASH.test(last[2]));
+}
+const DECOUPLED = String.raw`^(?:\s*\{[^}]*\})?`;
+const NMR_AFTER = new RegExp(DECOUPLED + String.raw`[\s\-‐‑–—−]*NMR\b`);
+const SPECTRUM_AFTER = new RegExp(DECOUPLED + String.raw`(?:\s*[-‐‑−]\s*|\s+)[Ss]pectr(?:um|a)\b`);
+const EXPERIMENT_AFTER = new RegExp(DECOUPLED + String.raw`(?:[-‐‑–−]|\s+)?(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE|DEPT|APT)(?![A-Za-z])`);
+const PAIR_AFTER = /^(?:\{[^}]*\})?(\s*(?:[-‐‑–—−,/×&]|\band\b)\s*)(\d{1,3}[A-Z][a-z]?)(?!\w)/;
+const PAIR_BEFORE = /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)(?:\{[^}]*\})?(\s*(?:[-‐‑–—−,/×&]|\band\b)\s*)$/;
+const DASH = /[-‐‑–—−×]/;
+const SPACED_DASH = /\s[-‐‑–—−]\s/;
 
 /**
  * Where compound ID `cid` is written in `text` on its own (found by a plain text search, not a
@@ -453,7 +477,7 @@ export function findId(text: string, ids: string[]): string {
       const end = index + cid.length;
       // not the nucleus itself ("1H", "13C": an ID "1" or "13" must not match there)
       if ((/^[A-Z][a-z]?\b/.test(text.slice(end)) || NUCLEUS_AFTER.test(text.slice(end))) && /^\d+$/.test(cid)) continue;
-      if (NUMBER_THEN_NUCLEUS.test(cid) && NMR_AFTER.test(text.slice(end))) continue;
+      if (isNucleus(text, index, end)) continue;
       if (!best || index < best[0] || (index === best[0] && cid.length > best[1].length)) best = [index, cid];
     }
   }

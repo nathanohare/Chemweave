@@ -114,15 +114,21 @@ export const newPlan = (): ImportPlan => ({
 // ---------------------------------------------------------------------- headings
 
 // A compound ID as printed: 2a, 3b′, 10aa, S12, SI-3, 3a-DA, int-4b (with an optional "rac-"/"(S)-"… before it, not part of the ID).
-export const ID = "(?:[A-Z]{1,4}-?|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(?:-(?!(?:rac|rel)(?![A-Za-z]))[A-Z][A-Za-z]{0,3})?";
+export const ID = "(?:[A-Z]{1,4}-?|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(?:-[A-Z][A-Za-z]{0,3})?";
 export const STEREO = '(?:\\((?:[RSEZ](?:,\\s*[RSEZ])*|rac|RS|DL|D,L|rel|ent|±|[+−-])\\)-|(?:rac|rel|ent|DL|D,L)-|\\(±\\)-)?';
 // What says the same after the ID: "3-rac", "3a (rac)", "3 (±)" (IUPAC Recommendations 2013, P-93).
 const STEREO_AFTER = '(?:[-\\s]?\\((?:rac|rel|RS|±)\\)|-(?:rac|rel))?';
-const HEAD = rx(`^(?P<name>.*?\\S)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*\\)\\s*[.:]?\\s*$`);
-// (all of it in either case: after the word "compound" a number is an ID however its letters are written, "Compound 3A",
-// "COMPOUND S12", "Compound Int-4"; the ID itself leaves "-rac" and "-rel" after it to STEREO_AFTER)
-const COMPOUND_WORD = rx(`^(?:compound|product)\\s+(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*[.:]?\\s*$`, 'i');
-const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
+// An ID with capital letters after its number: 3A, 12AB, S4B, Int-4B, 3A-DA. Not a formula (H2O, D2O), and not a range (3A-C).
+const CAPITAL_ID = "(?:SI?-?|[A-Z]{1,4}-|[A-Za-z][a-z]{1,3}-)?\\d{1,3}[A-Z]{1,3}[′'″‴]*(?:-[A-Z][A-Za-z]{1,3})?";
+const ANY_ID = `(?:${ID}|${CAPITAL_ID})`;   // (one with capitals counts only where capitalFits says so)
+// The ID after the word "compound", where a number is an ID however its letters are written ("Compound s12", "COMPOUND INT-4B"),
+// but no amount ("Product 50MG"); "-rac" and "-rel" after it are left to STEREO_AFTER.
+const NOT_RAC = '(?!(?i:rac|rel)(?![A-Za-z]))';
+const WORD_ID = `(?:[A-Z]{1,4}-?|s|[A-Za-z][a-z]{1,3}-)?\\d{1,3}(?:[a-z]{0,3}[′'″‴]*(?:-${NOT_RAC}[A-Z][A-Za-z]{0,3})?`
+  + `|(?!(?:[MK]G|ML|[MN]M|M?HZ|M?MOL|PPM|MIN|EQ)(?![A-Z]))[A-Z]{1,3}[′'″‴]*(?:-${NOT_RAC}[A-Z][A-Za-z]{1,3})?)`;
+const HEAD = rx(`^(?P<name>.*?\\S)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ANY_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]?\\s*$`);
+const COMPOUND_WORD = rx(`^(?i:compound|product)\\s+(?P<stereo>(?i:${STEREO}))(?P<id>${WORD_ID})(?i:${STEREO_AFTER})\\s*[.:]?\\s*$`);
+const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ANY_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
 // Words that make a heading a sentence rather than a compound's name.
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');
 // ("GPC Analysis", "GPC-MALS" and "GPC – Molecular Weight Data" are gel permeation chromatography: "GPC" is Procedure C only as a label, "GPC: Amide coupling")
@@ -138,13 +144,37 @@ export function looksLikeName(text: string): boolean {
   return text.length > 2 && text.length <= 300 && [...text].some((c) => /\p{L}/u.test(c)) && !search(NOT_NAME, text) && !text.includes('. ');
 }
 
-/** [name, ID] of a paragraph that is a compound's heading ("1-Phenylethan-1-ol (2a)." → ["1-Phenylethan-1-ol", "2a"]; "Compound 3b" → ["", "3b"]). */
-export function compoundHeading(textIn: string): [string, string] | null {
+/** The numbers ("3", "S4") that `ids` has with capital letters after them (3A, S4B): what capitalFits asks for. */
+export function capitalSeries(ids: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const id of ids) { const m = CAPITALS.exec(id); if (m) out.add(m[1]); }
+  return out;
+}
+const CAPITALS = /^(\D*\d+)([A-Z]+)/;
+
+/**
+ * Whether an ID with capital letters after its number, written without the word "compound", is one and not a value: "(2H)" and
+ * "(2C)" count atoms, "(1M)" is a concentration, "(2R)" a stereocenter, "(13C)" a nucleus. A and B (but for boron's nuclei) are
+ * read anywhere, any other letter only where the SI has that number with a capital letter already (3A, then 3C). Other IDs always fit.
+ */
+function capitalFits(id: string, series?: ReadonlySet<string>): boolean {
+  const m = CAPITALS.exec(id);
+  return !m || /^\D/.test(id) || !!series?.has(m[1]) || (/^(?:B|A[A-Z]*)$/.test(m[2]) && !/^1[01]B$/.test(id));
+}
+
+/** Whether what is before an ID in parentheses can be a name: before one with capitals, no NMR data ("δ 128.5 (2C)") and no molecular sieves (4A). */
+function nameFits(name: string, id: string): boolean {
+  if (!looksLikeName(name)) return false;
+  return !CAPITALS.test(id) || (/\p{L}{3}/u.test(name) && !/\b(?:NMR|MHz|ppm)\b|δ|\bsieves?$|(?:^|[\s,;(–−-])\d+(?:\.\d+)?$/i.test(name));
+}
+
+/** [name, ID] of a paragraph that is a compound's heading ("1-Phenylethan-1-ol (2a)." → ["1-Phenylethan-1-ol", "2a"]; "Compound 3b" → ["", "3b"]); `series`: the capitalSeries of the compounds before it. */
+export function compoundHeading(textIn: string, series?: ReadonlySet<string>): [string, string] | null {
   const text = cleanSpace(textIn);
   let m = match(COMPOUND_WORD, text);
   if (m) return ['', m.group('id')!];
   m = match(HEAD, text);
-  if (m && looksLikeName(m.group('name')!)) return [rstrip(m.group('name')!, ' ,:'), m.group('id')!];
+  if (m && nameFits(m.group('name')!, m.group('id')!) && capitalFits(m.group('id')!, series)) return [rstrip(m.group('name')!, ' ,:'), m.group('id')!];
   return null;
 }
 
@@ -2015,10 +2045,11 @@ interface Block {
   objects: DocObject[];
 }
 
-const ONLY_ID = rx(`${STEREO}(?P<id>${ID})${STEREO_AFTER}\\s*[.:]`);
+const NUCLEUS = /^(?:[123]H|1[01]B|13C|1[45]N|17O|19F|31P|33S)$/;
+const ONLY_ID = rx(`${STEREO}(?P<id>${ANY_ID})${STEREO_AFTER}\\s*[.:]`);
 
-/** A paragraph that starts a block: [kind, head, heading runs, the rest as a paragraph or null]; ["", [], [], null] if it starts none. */
-export function splitRunIn(p: Para): [string, string[], Run[], Para | null] {
+/** A paragraph that starts a block: [kind, head, heading runs, the rest as a paragraph or null]; ["", [], [], null] if it starts none. `series`: as for compoundHeading. */
+export function splitRunIn(p: Para, series?: ReadonlySet<string>): [string, string[], Run[], Para | null] {
   const text = paraText(p);
   const wholeGp = text.length <= 200 && !rstrip(text, '.').includes('. ') ? gpHeading(text) : null;
   const [headRuns, restRuns] = boldPrefix(p.runs);
@@ -2026,17 +2057,18 @@ export function splitRunIn(p: Para): [string, string[], Run[], Para | null] {
   let restPara: Para | null = null;
   if (headRuns.length && restRuns.length && plainOf(restRuns)) restPara = newPara(mergeRuns(stripLeading(restRuns, ' .:–—-')), { page: p.page, size: p.size });
   // a compound heading on its own, or run in (bold, or "Name (2a). Text…")
-  let h = compoundHeading(text);
+  let h = compoundHeading(text, series);
   if (h) return ['compound', h, p.runs, null];
   if (headRuns.length && restPara) {
-    h = compoundHeading(headText);
+    h = compoundHeading(headText, series);
     if (h) return ['compound', h, headRuns, restPara];
     // only the ID, in bold, starting the text: "**SI-01.** Acetone (56 mL, …"
     const onlyId = fullmatch(ONLY_ID, headText);
-    if (onlyId) return ['compound', ['', onlyId.group('id')!], headRuns, restPara];
+    // (never a nucleus: "**1H:** 7.26 (s)" is data, also after a compound 1A)
+    if (onlyId && capitalFits(onlyId.group('id')!, series) && !NUCLEUS.test(onlyId.group('id')!)) return ['compound', ['', onlyId.group('id')!], headRuns, restPara];
   }
   let m = match(RUN_IN, text);
-  if (m && looksLikeName(m.group('name')!) && m.group('name')!.length < 200) {
+  if (m && nameFits(m.group('name')!, m.group('id')!) && capitalFits(m.group('id')!, series) && m.group('name')!.length < 200) {
     const cut = text.indexOf(m.group('rest')!);
     return ['compound', [m.group('name')!, m.group('id')!], [], newPara(splitRuns(p.runs, cut)[1], { page: p.page, size: p.size })];
   }
@@ -2075,6 +2107,7 @@ export function analyse(paras: Para[]): ImportPlan {
   const last = (): Block => blocks[blocks.length - 1];
   let lastHeading = '', sectionForCompounds = '', compoundSeen = false;
   const allObjects: DocObject[] = [];
+  const series = new Set<string>();
   for (const p of paras) {
     pushAll(allObjects, p.objects);
     const text = paraText(p);
@@ -2100,14 +2133,14 @@ export function analyse(paras: Para[]): ImportPlan {
       blocks.push({ kind: 'other', head: [], headingPara: null, paras: [...moved, p], objects: [] });
       continue;
     }
-    const [kind, head, , rest] = splitRunIn(p);
+    const [kind, head, , rest] = splitRunIn(p, series);
     if (kind) {
       // The Data section's name: the heading above the first compound (or above the first GP).
       if (kind === 'compound' && !compoundSeen) {
         compoundSeen = true;
         sectionForCompounds = lastHeading || sectionForCompounds;
       } else if (!sectionForCompounds) sectionForCompounds = lastHeading;
-      if (kind === 'compound') lastHeading = '';
+      if (kind === 'compound') { lastHeading = ''; for (const n of capitalSeries([head[1]])) series.add(n); }
       const blk: Block = { kind: kind as Block['kind'], head, headingPara: p, paras: [], objects: [...p.objects] };
       if (rest) blk.paras.push(rest);
       blocks.push(blk);
@@ -2478,12 +2511,13 @@ function link(c: ImportedCompound, gp: ImportedGP, sentence: string, values: Rec
   c.procedure = strip(rest.replace(/[ \t]+\n/g, '\n'));
 }
 
-/** A structure label: a compound ID (with its stereo prefix). */
-export const isIdLabel = (text: string): boolean => !!fullmatch(rx(STEREO + ID + STEREO_AFTER), strip(text));
+const LABEL = rx(`${STEREO}(?P<id>${ANY_ID})${STEREO_AFTER}`);
 
-/** A structure label's compound ID without its stereo prefix ("(S)-3a" → "3a"), as a compound heading's ID is. */
-export const bareId = (text: string): string => {
-  const m = fullmatch(rx(STEREO + '(?P<id>' + ID + ')' + STEREO_AFTER), strip(text));
-  return m ? m.group('id')! : strip(text);
+/** A structure label: a compound ID (with its stereo prefix). `series`: the capitalSeries of the SI's compounds. */
+export const isIdLabel = (text: string, series?: ReadonlySet<string>): boolean => {
+  const m = fullmatch(LABEL, strip(text));
+  return !!m && capitalFits(m.group('id')!, series);
 };
 
+/** A structure label's compound ID without its stereo prefix ("(S)-3a" → "3a"), as a compound heading's ID is. */
+export const bareId = (text: string): string => fullmatch(LABEL, strip(text))?.group('id') ?? strip(text);

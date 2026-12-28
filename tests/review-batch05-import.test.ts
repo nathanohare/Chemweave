@@ -196,6 +196,13 @@ describe('F219: a drawing label with a stereo prefix', () => {
     expect(drawingStructures(d, tools).map((s) => s.label)).toEqual(['3a']);
     expect(drawingLabels(cdxml(label(10, 10, 'rac-2') + label(10, 40, '(±)-5')))).toEqual(['2', '5']);
   });
+
+  it('names one with capital letters, any letter once the SI has its number with one', () => {
+    const d = cdxml(fragment(100, 100, 3) + label(110, 130, '(S)-3A') + fragment(400, 100, 3) + label(410, 130, '3C'));
+    expect(drawingStructures(d, tools).map((s) => s.label)).toEqual(['3A', '']);
+    expect(drawingStructures(d, tools, new Set(['3'])).map((s) => s.label)).toEqual(['3A', '3C']);
+    expect(drawingLabels(d, new Set(['3']))).toEqual(['3A', '3C']);
+  });
 });
 
 describe('F954: an unlabeled drawing of a salt', () => {

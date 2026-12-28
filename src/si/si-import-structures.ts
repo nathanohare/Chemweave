@@ -12,7 +12,7 @@ import { ObjectNotes, readChemdrawObject } from '../io/chemdraw-object';
 import { bracketsFor } from './cdxml-brackets';
 import { parseNoDoctype } from '../io/xml';
 import { hillFormula, mainSpecies, parseMFormulaAndCharge, sameFormula, type Counts, type MolFacts } from './chem';
-import { bareId, isIdLabel, type ImportPlan, type ImportedCompound } from './si-import';
+import { bareId, capitalSeries, isIdLabel, type ImportPlan, type ImportedCompound } from './si-import';
 import type { DocObject } from './si-import-read';
 import { pushAll } from '../io/min-max';
 import { placesOf } from '../io/far-places';
@@ -112,8 +112,8 @@ function hasElementList(frag: Element): boolean {
 const hasQuadruple = (frag: Element): boolean => Array.from(frag.getElementsByTagName('b')).some((b) => { const n = Number(b.getAttribute('Order')); return n >= 4 && n < 4.5; });
 export const QUADRUPLE_AS_SINGLE = 'Quadruple bonds came in as single bonds: a compound’s structure can’t hold one.';
 
-/** The structures of a drawing with their places, each with the ID label nearest below or beside it. */
-export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'molfileOf'>): Structure[] {
+/** The structures of a drawing with their places, each with the ID label nearest below or beside it (`series`: the capitalSeries of the SI's compounds). */
+export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'molfileOf'>, series?: ReadonlySet<string>): Structure[] {
   const root = parseCdxml(cdxml);
   if (!root || root.tagName === 'parsererror' || root.getElementsByTagName('parsererror').length) return [];
   const structures: Structure[] = [];
@@ -132,7 +132,7 @@ export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'mo
     } else if (el.tagName === 't') {
       const text = textOf(el), box = boxOf(el);
       // (as a bare ID, as the compound headings give it: "(S)-3a" labels 3a)
-      if (text && box && isIdLabel(text)) labels.push({ text: bareId(text), box });
+      if (text && box && isIdLabel(text, series)) labels.push({ text: bareId(text), box });
     }
   }
   // each label goes to the nearest structure under it (or beside it); a structure takes only one label
@@ -151,10 +151,10 @@ export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'mo
 }
 
 /** Every ID label written in a drawing ("5a"), wherever it is. */
-export function drawingLabels(cdxml: string): string[] {
+export function drawingLabels(cdxml: string, series?: ReadonlySet<string>): string[] {
   const root = parseCdxml(cdxml);
   if (!root || root.tagName === 'parsererror') return [];
-  return topLevel(root).filter((el) => el.tagName === 't').map(textOf).filter((t) => t && isIdLabel(t)).map(bareId);
+  return topLevel(root).filter((el) => el.tagName === 't').map(textOf).filter((t) => t && isIdLabel(t, series)).map(bareId);
 }
 
 /** Fragments of a drawing as one molfile. */
@@ -183,14 +183,14 @@ const countsOf = (f: MolFacts | null): Counts | null => {
 };
 
 /** Every structure in the ChemDraw drawings, with its label (a salt's counter-ion, drawn near its cation and not labeled itself, is joined to it), with what reading them has to say added to `notes`. */
-async function drawnStructures(objects: DocObject[], tools: StructureTools, notes: ObjectNotes): Promise<Drawn[]> {
+async function drawnStructures(objects: DocObject[], tools: StructureTools, notes: ObjectNotes, series: ReadonlySet<string>): Promise<Drawn[]> {
   const out: Omit<Drawn, 'facts' | 'key'>[] = [];
   objects.forEach((obj, index) => {
     if (obj.kind !== 'chemdraw' || !obj.cdx) return;
     let read: ReturnType<typeof readChemdrawObject>;
     try { read = readChemdrawObject(obj.cdx, undefined, { pictures: false }); } catch { return; }
     const cdxml = read.text;
-    const structures = drawingStructures(cdxml, tools);
+    const structures = drawingStructures(cdxml, tools, series);
     // (its element lists are said with the compound; what isn't shown yet is no part of a structure)
     if (structures.length) notes.add({ told: { ...read.stats.told, elementLists: 0, unlabelledLists: 0 }, otherNotes: [...(read.stats.otherNotes ?? []), ...(structures.some((s) => s.frags.some(hasQuadruple)) ? [QUADRUPLE_AS_SINGLE] : [])], skipped: {} });
     // (a charged structure without a label is a counter-ion, or a reagent salt's ion ("AgOTf" drawn beside
@@ -244,7 +244,7 @@ function hrmsCounts(c: ImportedCompound): Counts | null {
 export async function assignStructures(plan: ImportPlan, tools: StructureTools): Promise<void> {
   const objects = plan.objects;
   const notes = new ObjectNotes();
-  const drawn = await drawnStructures(objects, tools, notes);
+  const drawn = await drawnStructures(objects, tools, notes, capitalSeries(plan.compounds.map((c) => c.cid)));
   pushAll(plan.warnings, notes.texts('si'));
   if (!drawn.length) return;
   const byLabel = new Map<string, Drawn[]>();
