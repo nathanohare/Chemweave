@@ -29,4 +29,18 @@ describe('A power of ten written against "bp"', () => {
     for (const s of ['bp760 100 °C; bp10-3 20 °C', 'bp10-3 20 °C; bp760 100 °C']) expect(both(s)).toEqual([s, 100, 100]);
     expect(normalBoilingText(['bp10-3 20 °C', '100 °C'])).toBe('100 °C');
   });
+
+  it('is not read when its minus and digits are of different kinds, or a space follows "bp"', () => {
+    for (const s of ['bp10-³ 120 °C', 'bp10−³ 120 °C', 'bp10⁻3 120 °C', 'bp10¯³ 120 °C', 'bp10—3 120 °C', 'bp 10-3 120 °C', 'b.p. 10-3 120 °C', 'bp 10—3: 120 °C', 'bp1x10-³ 120 °C', 'bp1x10—3 120 °C']) {
+      expect(both(s)).toEqual([s, null, null]);
+    }
+  });
+
+  it('is told only by a 10 and a small whole number: other falling ranges are read by their first pressure', () => {
+    for (const [s, at] of [['bp15-12 120 °C', '15'], ['bp12-10 120 °C', '12'], ['bp20-1 120 °C', '20'], ['bp100-50 120 °C', '100'], ['bp760-3 100 °C', '760']]) {
+      const same = `${s.slice(-6)} at ${at} mm Hg`;
+      expect([s, panel(s), table(s)]).toEqual([s, panel(same), table(same)]);
+      expect(panel(s)).not.toBeNull();
+    }
+  });
 });
