@@ -6,7 +6,7 @@
 // and bond and only recomputed near what changed.
 
 import { radicalDotSpots, RADICAL_DOT } from './radical-dots';
-import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, inBoxDy, type TextBase, type HighlightStyle } from '../model';
+import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, isWedge, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, inBoxDy, type TextBase, type HighlightStyle } from '../model';
 import { centredSpots, fullStyle, highlightPieces, highlightSizes, movePieces, tracePieces, type Piece } from './highlight';
 import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionOf, type FxLayer, type FxPaint, type FxStep, type HighlightFx, type Region, shapeShadow } from './highlight-fx';
 import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
@@ -1514,7 +1514,10 @@ export class Renderer {
     c.multi!.forEach((id, k) => {
       const m = doc.atoms.get(id);
       // (each line is a bond of its own for the gaps where other bonds cross it)
-      if (m) this.bondPaths(doc, { ...b, id: -(b.id * 64 + k + 1), a1: metal.id, a2: m.id, order: 1 }, metal, m, bb);
+      if (!m) return;
+      // (a wedge's narrow end is its first atom's: the metal's, or the ligand's where the bond was drawn from there)
+      const [from, to] = isWedge(b.display) && c === p ? [m, metal] : [metal, m];
+      this.bondPaths(doc, { ...b, id: -(b.id * 64 + k + 1), a1: from.id, a2: to.id, order: 1 }, from, to, bb);
     });
   }
 
@@ -1524,7 +1527,8 @@ export class Renderer {
    * where other bonds cross it (that one is stroked, piece by piece).
    */
   private band(doc: Doc, b: Bond, p: Atom, q: Atom): { s: Vec; e: Vec; hs: number; he: number } | null {
-    if (b.spokes || b.display === 'dative') return null;
+    // (a hapto bond's own band is none: each of its lines, whose ids are below 0, is a wedge)
+    if ((b.spokes && !(b.id < 0 && b.display === 'wedge')) || b.display === 'dative') return null;
     b = asDrawn(b);
     const single = b.order === 1 || b.order === PARTIAL;
     const ds = doc.style, w = bondWidths(ds, b);
