@@ -29,6 +29,7 @@ import './commands/menus';
 import './ui/font-groups-install';
 import { newDocDesign, setNewDocDesign } from './document/themes';
 import { fieldEnv } from './document/fields';
+import { hiddenObjects } from './document/inner-objects';
 import { slideCompareMessage } from './document/compare-names';
 import type { QuickPart } from './document/quick-parts';
 import { SLIDE_TABLE_STYLES, DEFAULT_SLIDE_TABLE_STYLE } from './deck/table-styles';
@@ -307,7 +308,7 @@ import { clearTurn, atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook, ty
 import { ORBITAL_KINDS, ORBITAL_LOOKS, ORBITAL_STYLES, angleOfDir, labelGap, lobeLine, lobeStyle, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenPart, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
-import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, readBatchFile, smilesLine, uniqueName, writeBatchItem, writeNewBatchFile, type BatchDeps, type BatchFormat } from './io/batch-convert';
+import { BATCH_FORMATS, BATCH_INPUTS, BAR_NAME_NOTE, barName, batchSummary, readBatchFile, smilesLine, uniqueName, writeBatchItem, writeNewBatchFile, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
 import { moveBelow, placeNumber } from './editor/number-place';
 import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, textsUnder, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
@@ -1842,7 +1843,7 @@ async function cut(): Promise<void> {
   for (const h of hydrogens ?? []) notes?.own.add(h);
   // (a bond Shift+clicked out, which the delete leaves, is left off the clipboard too)
   const out = editor.leftOutOf(s);
-  const took: Selection = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes), ...(out.size ? { leftOut: out } : {}) };
+  const took: Selection = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes), ...(out.size ? { leftOut: out } : {}), exact: true };
   // (a stand-in for a picture from a ChemDraw file goes on no clipboard, so it isn't deleted either)
   const left = notCopied(doc, took);
   for (const id of left) took.shapes.delete(id);
@@ -11827,6 +11828,10 @@ async function batchConvert(): Promise<void> {
       for (const it of got.items) {
         if (format === 'smi') {
           const line = await smilesLine(it, deps);
+          // (a name that starts with a bar: Chemweave reads it as the name, smilesNamed, while
+          // a program that reads a bar block after the SMILES however it is held apart takes it for
+          // stereochemistry. As src/cli/ops.ts smilesLines says it on the command line.)
+          if (line && barName(it.name)) changed.set(BAR_NAME_NOTE, (changed.get(BAR_NAME_NOTE) ?? 0) + 1);
           if (line) { lines.push(line); done++; } else empty++;
           continue;
         }
@@ -21949,12 +21954,13 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
   if (t.deck) return deckDrawings(t.deck, t.mode === 'design');
   if (t.document) {
     let n = 0;
+    const hidden = hiddenObjects(t.document.t.objects, true);
     for (const id of usedObjects(t.document.t)) {
       const o = t.document.t.objects[id];
       // (not a drawing hidden in the Selection Pane: the person can't see it; the others keep their numbers)
       if (o?.kind !== 'drawing' || !o.contents.atoms.length) continue;
       const k = ++n;
-      if (!o.float?.hidden) out.push({ where: `Drawing ${k}`, id, doc: docFor(o.contents, t.document.t.drawingStyle) });
+      if (!hidden.has(id)) out.push({ where: `Drawing ${k}`, id, doc: docFor(o.contents, t.document.t.drawingStyle) });
     }
   } else if (t.book) {
     // (walked again only once the workbook has changed: this runs every few seconds on an idle sheet)

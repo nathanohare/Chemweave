@@ -194,6 +194,8 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
       // (a Newman projection still waiting to be drawn again waits as a copy too)
       const link = copy.newman?.link;
       if (link?.key && !isHeldKey(link.key) && fragmentKey(doc, link.front, link.key) !== link.key) link.key = '';
+      // (a plain frame cut without what it is drawn round names nothing that stayed)
+      if (sel?.exact && copy.frame) for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) copy.frame[k] = copy.frame[k].filter((m) => ids[k].has(m));
       out.addShape(copy);
       seen(id);
     }
@@ -247,7 +249,8 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // too, so a cut copies all it deletes; coordinators #796, from #350)
   // (bonds Shift+clicked out of the selection, which Delete leaves: not copied, coordinators #1158)
   let leftOut = sel?.leftOut;
-  if (sel) sel = withFrameMembers(doc, withCompoundParts(doc, sel));
+  // (what Cut takes is worked out already: a plain frame goes without the table or text it is drawn round, which stay in the drawing)
+  if (sel) sel = sel.exact ? withCompoundParts(doc, sel) : withFrameMembers(doc, withCompoundParts(doc, sel));
   const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
   // (nor by a frame round them, which brings all it holds)
   const bonds = new Set<number>(sel ? [...sel.bonds].filter((id) => !leftOut?.has(id)) : doc.bonds.keys());

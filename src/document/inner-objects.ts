@@ -4,6 +4,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import type { DocObject } from './document';
 import type { PageText } from './pages-left';
+import { pushAll } from '../io/min-max';
 
 /** Ids of the objects in the text, in order. */
 export function objectsInText(runs: TextRun[]): number[] {
@@ -17,6 +18,23 @@ export function innerObjects(o: DocObject | undefined): number[] {
   if (o?.kind === 'table') return o.table.rows.flatMap((row) => row.flatMap((c) => objectsInText(c.runs)));
   if (o?.kind === 'note' || o?.kind === 'textbox') return objectsInText(o.runs);
   return [];
+}
+
+/**
+ * The objects hidden in Word's Selection Pane, and all those inside one (a figure in a hidden text box is not shown either).
+ * `onScreen`: only those not shown here (an in-line object Word hides is shown here: its `wordPr`).
+ */
+export function hiddenObjects(objects: Record<number, DocObject>, onScreen = false): Set<number> {
+  const out = new Set<number>();
+  const stack = Object.entries(objects).filter(([, o]) => (o as { float?: { hidden?: boolean } })?.float?.hidden || (!onScreen && (o as { wordPr?: { hidden?: boolean } })?.wordPr?.hidden)).map(([k]) => Number(k));
+  // (without calling itself, each object once: a damaged file's table can hold itself)
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (out.has(id)) continue;
+    out.add(id);
+    pushAll(stack, innerObjects(objects[id]));
+  }
+  return out;
 }
 
 /** The longest a paragraph's words get before what its objects show is left out of them: thousands of fields that each show a long text would make more than fits in memory. */
