@@ -958,7 +958,9 @@ export function applyPrintedChange(raw: string, markedBefore: string, markedNow:
 }
 
 /** One edit made to a field since it was last written: its text after it (printedOf's `marked`), and what was taken out when it is a deletion alone. */
-interface EditStep { now: string; took: TakenOut | null; /** What was selected when the text typed went in. */ over?: TakenOut }
+interface EditStep { now: string; took: TakenOut | null; /** What was selected when the text typed went in. */ over?: TakenOut; /** The characters taken out. */ gone?: string }
+/** Digit, letter or other sign; '' for a space or a line's end. */
+const sortOf = (c: string): string => (/^\p{Nd}$/u.test(c) ? 'digit' : /^\p{L}$/u.test(c) ? 'letter' : /^[^\s\uffff]$/u.test(c) ? 'sign' : '');
 /** The edits made to a field since it was last written, in order, from the text `from`. */
 export interface FieldEdits { from: string; steps: EditStep[] }
 
@@ -993,20 +995,27 @@ export class EditLog {
       if (last.typed && !typed && start >= last.start && end <= last.end) {
         step.now = now;
         last.end -= end - start;
-        if (last.end === last.start) { this.last = null; if (now === (e.steps.at(-2)?.now ?? e.from)) e.steps.pop(); else if (step.over) step.took = step.over; }
+        if (last.end === last.start) {
+          this.last = null;
+          if (now === (e.steps.at(-2)?.now ?? e.from)) e.steps.pop();
+          // (the deletion alone again: typing here types over what was selected)
+          else if (step.over) { step.took = step.over; this.last = { src, typed: false, start: last.start, end: last.start }; }
+        }
         return;
       }
       const whole = !last.typed && !typed && start <= last.start && last.start <= end && step.took ? takeOut(step.took, took.start, took.end) : null;
-      if (whole) { step.now = now; step.took = whole; last.start = last.end = start; return; }
-      // (typed where the last deletion was: the two are one change, typed over what was selected, so the
-      // formatting of what was taken out is what the new text goes into, not removed with it first)
-      if (!last.typed && typed && start === end && start === last.start && step.took) {
+      if (whole) { step.now = now; step.took = whole; step.gone = undefined; last.start = last.end = start; return; }
+      // (one character typed where one of its sort was just deleted: one change, typed over it, so a
+      // raised or lowered digit typed again stays so; other typing there takes the look around it)
+      if (!last.typed && typed && start === end && start === last.start && step.took && step.took.end - step.took.start === 1
+        && typed.length === 1 && sortOf(typed) && sortOf(typed) === sortOf(step.gone ?? '')) {
         step.over = step.took; step.took = null; step.now = now;
-        this.last = { src, typed: true, start, end: start + typed.length };
+        // (what is typed next is an edit of its own)
+        this.last = null;
         return;
       }
     }
-    e.steps.push({ now, took: typed ? null : took, ...(typed && end > start ? { over: took } : {}) });
+    e.steps.push({ now, took: typed ? null : took, ...(typed && end > start ? { over: took } : {}), gone: before.slice(took.start, took.end) });
     this.last = { src, typed: !!typed, start, end: start + typed.length };
   }
 

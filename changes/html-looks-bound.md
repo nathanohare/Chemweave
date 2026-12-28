@@ -1,1 +1,1 @@
-Fixed: A file or clipboard with a huge list of text styles hidden in its HTML no longer takes seconds and gigabytes of memory to read.
+Fixed: Copy and paste: a huge list of text styles hidden in pasted or embedded HTML is no longer expanded into gigabytes of memory.

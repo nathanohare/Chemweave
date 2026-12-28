@@ -16,4 +16,13 @@ describe('retyping a superscript or subscript character', () => {
   it('stays raised', () => expect(retyped('10^{2} mol', '102 mol', 2, '3')).toBe('10^{3} mol'));
   it('stays lowered', () => expect(retyped('H_{2}O', 'H2O', 1, '3')).toBe('H_{3}O'));
   it('typing back the same character changes nothing', () => expect(retyped('H_{2}O', 'H2O', 1, '2')).toBe('H_{2}O'));
+  it('stays raised when the new one is typed, taken back and typed again', () => {
+    const log = new EditLog(), at = { start: 2, end: 3 }, none = { start: 2, end: 2 };
+    log.add('x', { ...at, typed: '' }, '102 mol', '10 mol', at);
+    log.add('x', { ...none, typed: '3' }, '10 mol', '103 mol', none);
+    log.add('x', { ...at, typed: '' }, '103 mol', '10 mol', at);
+    log.add('x', { ...none, typed: '4' }, '10 mol', '104 mol', none);
+    expect(applyEdits('10^{2} mol', '102 mol', '104 mol', true, log.of('x'))).toBe('10^{4} mol');
+  });
+  it('a word typed where a raised digit was deleted is not raised', () => expect(retyped('10^{2} mol', '102 mol', 2, ' mol')).toBe('10 mol mol'));
 });

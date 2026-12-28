@@ -6697,17 +6697,23 @@ function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyM
   const firstAt = (key: number, name: string, side: (x: Shape) => number): ((p: Vec) => number) => {
     let find = grids.get(`${key} ${name}`);
     if (!find) {
-      const cells = new Map<string, { i: number; q: Vec }[]>();
+      // (each cell's points in their copies' order; one in the same place as another is never first)
+      const cells = new Map<string, { i: number; q: Vec }[]>(), seen = new Set<string>();
       copiesOf(key).forEach((x, i) => {
         const q = gluePoint(x, side(x)), at = `${Math.floor(q.x)} ${Math.floor(q.y)}`;
+        const place = `${q.x} ${q.y}`;
+        if (seen.has(place)) return;
+        seen.add(place);
         const cell = cells.get(at);
-        // (those in one place as another are never the first: left out)
-        if (!cell) cells.set(at, [{ i, q }]); else if (!cell.some((c) => c.q.x === q.x && c.q.y === q.y)) cell.push({ i, q });
+        if (cell) cell.push({ i, q }); else cells.set(at, [{ i, q }]);
       });
       find = (p) => {
         let best = -1;
         for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-          for (const c of cells.get(`${Math.floor(p.x) + dx} ${Math.floor(p.y) + dy}`) ?? []) if ((best < 0 || c.i < best) && Math.hypot(c.q.x - p.x, c.q.y - p.y) <= 1) best = c.i;
+          for (const c of cells.get(`${Math.floor(p.x) + dx} ${Math.floor(p.y) + dy}`) ?? []) {
+            if (best >= 0 && c.i >= best) break;
+            if (Math.hypot(c.q.x - p.x, c.q.y - p.y) <= 1) { best = c.i; break; }
+          }
         }
         return best;
       };

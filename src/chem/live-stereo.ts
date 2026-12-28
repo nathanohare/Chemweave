@@ -73,6 +73,8 @@ export class LiveStereo implements StereoInfo {
   }
 
   asFirst(kind: 'a' | 'b', id: number): boolean {
+    // (a drawing just swapped in or loaded: the labels held are still the one before's)
+    if (this.watch.all) return true;
     const d = kind === 'a' ? this.atom(id) : this.bond(id);
     if (d === undefined) return true;
     const key = kind + id;
@@ -85,6 +87,8 @@ export class LiveStereo implements StereoInfo {
     const key = kind + id;
     return this.first.has(key) ? this.first.get(key) : this.doc.firstLabels?.get(key);
   }
+
+  forgetFirst(): void { this.first.clear(); }
 
   undecided(kind: 'a' | 'b', id: number): boolean {
     return kind === 'a' ? this.undecidedAtoms.has(id) : this.undecidedBonds.has(id);

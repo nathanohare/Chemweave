@@ -590,6 +590,8 @@ export interface StereoInfo {
   asFirst?(kind: 'a' | 'b', id: number): boolean;
   /** What the rules first worked out for a label from ChemDraw's file that has been asked about (asFirst); undefined when nothing was. */
   firstOf?(kind: 'a' | 'b', id: number): string | null | undefined;
+  /** The drawing is going to be swapped for another: what was first read is of that one no longer. */
+  forgetFirst?(): void;
   /** Changes whenever a label does. */
   readonly version?: number;
   /** False while labels shown are still being worked out (chem/off-screen-stereo.ts). */
@@ -3453,6 +3455,8 @@ export class Doc {
   loadFrom(other: Doc, own = false): void {
     // `own`: `other` is thrown away afterwards, so its things are taken rather than copied
     const take = <T>(e: T): T => (own ? e : clone(e));
+    // (another drawing: what was first read of the one before says nothing of it)
+    this.firstLabels = null;
     this.style = { ...other.style };
     this.background = other.background;
     this.page = other.page && { ...other.page };
@@ -3493,7 +3497,12 @@ export class Doc {
     if (this.tx || other.tx) throw new Error('Cannot swap documents in the middle of an edit');
     // (the labels as first read go with their drawing: a slide swapped out would otherwise trust a file's
     // (S) again after its wedge was changed)
-    for (const d of [this, other]) if (d.ownStereo?.firstOf) d.firstLabels = firstLabelsIn(d, d.ownStereo);
+    // (those of things deleted or labelled by hand since stay: undo brings them back)
+    for (const d of [this, other]) if (d.ownStereo?.firstOf) {
+      const now = new Map([...(d.firstLabels ?? []), ...(firstLabelsIn(d, d.ownStereo) ?? [])]);
+      d.firstLabels = now.size ? now : null;
+      d.ownStereo.forgetFirst?.();
+    }
     const fields = ['style', 'background', 'page', 'guides', 'source', 'kept', 'textStyles', 'atoms', 'bonds', 'captions', 'arrows', 'shapes', 'adj', 'centresOf',
       'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'sigmaBondCount', 'undoStack', 'redoStack', 'born', 'firstLabels'] as const;
     const a = this as unknown as Record<string, unknown>, b = other as unknown as Record<string, unknown>;
