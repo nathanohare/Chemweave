@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { toMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
 import { Editor } from '../src/editor/editor';
 import { Doc } from '../src/model';
 import { Renderer } from '../src/render/renderer';
@@ -19,6 +20,7 @@ interface Typing {
   applyTypedLabel(id: number, text: string, marks?: string): void;
   newCaption(at: { x: number; y: number }): void;
   closeCaption(): void;
+  say: (message: string) => void;
   captionEd: { ed: { type(text: string): void; toggle(key: 'sub'): void } } | null;
 }
 function editorOf(doc: Doc): Editor & Typing {
@@ -50,8 +52,12 @@ describe('a count lowered before a sign on the line', () => {
     expect(labeled('S₃−').is).toBe('SSS -1');
   });
   it('is never one atom with that charge, where the ion has no structure to read', () => {
-    // (H3+ is trihydrogen(1+), Hg2 with 2+ dimercury(2+), not one atom with 3+ or 2+: Table IX)
-    for (const text of ['H₃+', 'Hg₂+', 'Fe₂+', 'Cl₂-']) expect(labeled(text).label, text).toBe(text);
+    // (H3+ is trihydrogen(1+), Hg2 with 2+ dimercury(2+), not one atom with 3+ or 2+: Table IX; aluminum's ion is 3+, not 2+)
+    for (const text of ['H₃+', 'Hg₂+', 'Al₂+', 'Cl₂-']) {
+      const { doc, id, label } = labeled(text);
+      expect(label, text).toBe(text);
+      expect(atomWarnings(doc, doc.atoms.get(id)!).join(), text).toMatch(/can't be read as chemistry/);
+    }
   });
   it('leaves oxide, peroxide and the ions whose count is read as one as they were', () => {
     // (oxide and peroxide, azide, sulfate, nitrite, ammonium, tetrahydridoborate: Table IX; two atoms and 2− in O2 2−)
@@ -60,6 +66,14 @@ describe('a count lowered before a sign on the line', () => {
     }
     // (its charge lowered with its count by mistake: sulfate, which has no 42 oxygens)
     expect([labeled('SO₄₂-').label, labeled('SO₄₂-').is]).toEqual(['SO42-', 'OOOOS -2']);
+  });
+  it('is the usual charge of a metal alone, lowered by mistake', () => {
+    // (the ions of calcium, magnesium, iron, aluminum and praseodymium in their salts: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., chs. 5, 7, 25 and 30)
+    for (const [text, label, is] of [['Ca₂+', 'Ca2+', 'Ca 2'], ['Mg₂+', 'Mg2+', 'Mg 2'], ['Fe₂+', 'Fe2+', 'Fe 2'], ['Fe₃+', 'Fe3+', 'Fe 3'], ['Al₃+', 'Al3+', 'Al 3'], ['Pr₃+', 'Pr3+', 'Pr 3']] as const) {
+      expect([text, labeled(text).label, labeled(text).is]).toEqual([text, label, is]);
+    }
+    // (lowered with Subscript, its look is kept as set by hand)
+    expect(labeled('Fe2+', '.._.')).toMatchObject({ label: 'Fe2+', marks: '.._.', is: 'Fe 2' });
   });
   it('is one step to undo', () => {
     const { doc, id } = labeled('O₂-');
@@ -77,20 +91,22 @@ describe('a count lowered with Subscript', () => {
     expect(labeled('NH4+', '.._.')).toMatchObject({ label: 'NH4+', is: 'N 1' });
   });
   it('in text typed at the end of a bond stays text, not an oxide', () => {
-    const typed = (lowered: boolean) => {
-      const doc = new Doc(), ed = editorOf(doc);
+    const typed = (lowered: boolean, symbol = 'O') => {
+      const doc = new Doc(), ed = editorOf(doc), said: string[] = [];
+      ed.say = (m) => said.push(m);
       doc.edit('Draw', () => { doc.addBond(doc.addAtom(100, 100, 6).id, doc.addAtom(80, 100, 6).id, 1); });
       ed.newCaption({ x: 100, y: 100 });
       const box = ed.captionEd!.ed;
-      box.type('O');
+      box.type(symbol);
       if (lowered) box.toggle('sub');
       box.type('2');
       if (lowered) box.toggle('sub');
-      box.type('-');
+      box.type(symbol === 'O' ? '-' : '+');
       ed.closeCaption();
-      return [[...doc.captions.values()].map((c) => plainText(c.runs)), [...doc.atoms.values()].map((a) => a.label).filter((l) => l)];
+      return [[...doc.captions.values()].map((c) => plainText(c.runs)), [...doc.atoms.values()].map((a) => a.label).filter((l) => l), said.join()];
     };
-    expect(typed(true)).toEqual([['O2-'], []]);
-    expect(typed(false)).toEqual([[], ['O2-']]);
+    expect(typed(true)).toEqual([['O2-'], [], expect.stringMatching(/“O₂-” stays text/)]);
+    expect(typed(false)).toEqual([[], ['O2-'], expect.stringMatching(/^O2- is now an atom/)]);
+    expect(typed(true, 'Fe')).toEqual([[], ['Fe2+'], expect.stringMatching(/^Fe2\+ is now an atom/)]);
   });
 });

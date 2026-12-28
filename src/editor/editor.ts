@@ -113,6 +113,7 @@ import { moveBelow, placeNumber } from './number-place';
 import type { TextsUnder } from '../chem/scheme-layout';
 import { ionCharge, netCharge } from '../chem/species';
 import { chargeBeside, labelCharge } from '../label-charge';
+import { FIXED_CATIONS, SALT_CHARGES } from '../chem/metal-charges';
 import { canMarkH, dropStaleHMarks, removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
@@ -475,8 +476,12 @@ const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**
  * Whether the one lowered digit before a label's sign, a count (O₂- and O₂− are superoxide: IUPAC Red Book 2005, Table IX), is read as
  * the charge's once it is on the line, `plain` (O2-, oxide). Not the last of several lowered digits, SO₄₂-: no sulfate has 42 oxygens.
+ * Nor the usual charge of a metal alone, lowered by mistake, Ca₂+ and Fe₃+: no such ion has two or three of its atoms and one charge
+ * (but mercury has pairs, Hg₂²⁺, so Hg₂+ is left as typed).
  */
 function countReadAsCharge(label: string, plain: string): boolean {
+  const metal = /^([A-Z][a-z]?)(\d)\+$/.exec(plain);
+  if (metal && metal[1] !== 'Hg' && (FIXED_CATIONS[metal[1]] === Number(metal[2]) || SALT_CHARGES[metal[1]]?.includes(Number(metal[2])))) return false;
   const signs = /[^\d₀-₉][₀-₉]([+\-−–]{1,9})$/.exec(label)?.[1].length;
   return !!signs && Math.abs(labelCharge(plain)) > signs;
 }
@@ -11279,8 +11284,9 @@ export class Editor {
   /**
    * Text typed with the Text tool that is only an atom or group (Br, OMe, CO2Me), started on or
    * next to the end of a bond, becomes that atom's label, as if typed on the atom. True when it did.
+   * `counted`: the text with a count lowered before its sign (O₂-), which is an ion of its own: it stays text, and that is said.
    */
-  private labelFromText(caption: number, text: string, at: Vec): boolean {
+  private labelFromText(caption: number, text: string, at: Vec, counted?: string): boolean {
     if (this.textFirst || !isAtomText(text)) return false;
     const doc = this.doc;
     let best: Atom | null = null, bestD = Infinity;
@@ -11293,6 +11299,7 @@ export class Editor {
     // not made an atom on top of it)
     if (best && !this.pickableAtom(best.id)) return false;
     if (!best) return this.atomFromText(caption, text);
+    if (counted) { this.say(`“${counted}” stays text: its lowered number counts atoms, so it isn't a label for the end of a bond.`); return false; }
     const id = best.id;
     const styled = styleLabel(text.trim());
     doc.edit('Text to Atom', () => {
@@ -11477,7 +11484,8 @@ export class Editor {
           const typed = plainText(res.runs), text = typed.trim(), lead = typed.length - typed.trimStart().length;
           const sub = res.runs.flatMap((r) => Array<boolean>(r.text.length).fill(!!r.sub));
           // (O2- with its 2 lowered is superoxide, which no bond's end is: it stays text)
-          this.labelFromText(made, withLoweredCount(text, (i) => sub[i + lead]), at);
+          const counted = withLoweredCount(text, (i) => sub[i + lead]);
+          this.labelFromText(made, text, at, counted === text ? undefined : counted);
         }
       }
       const done = empty ? 0 : cur?.id ?? made;
