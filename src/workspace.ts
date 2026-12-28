@@ -2105,6 +2105,8 @@ export class Workspace {
 
   /** `replaced`: given the tabs whose file this save takes. `ends`: given what to call when it is over. `suggest`: the name the Save window offers. */
   private async saveAsNow(tab: Tab, said: string[], asWorkbook: boolean, replaced: Tab[], ends: (() => void)[], suggest = tab.name): Promise<boolean> {
+    // (the sheet showing as the save starts: a CSV or SD file is of it, whichever is showing by the time it is written)
+    const showing = tab.book?.sheet;
     const types = SAVE_TYPES[tab.mode];
     const ext = extensionOf(tab.name);
     // (a file of another kind, such as a template, as the usual kind: a workbook with macros as .xlsm)
@@ -2147,7 +2149,7 @@ export class Workspace {
     const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
     // (another format chosen in the Save window than the one asked about is asked about on its own)
     const kind = (e: string) => (e === 'sd' ? 'sdf' : e);
-    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked && kind(extensionOf(target.name)) === kind(ext), false, end);
+    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked && kind(extensionOf(target.name)) === kind(ext), false, end, showing);
   }
 
   /** The picture note AutoSave last said for each tab (said once for each note, again when a different one comes). */
@@ -2166,7 +2168,7 @@ export class Workspace {
   }
 
   /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile); 'new': only as a new file too, and the failure for one there already (fileThereAlready) is thrown on, for the caller to choose another name. `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. */
-  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void): Promise<boolean> {
+  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void, showing = tab.book?.sheet): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
     // finishing after a later one would put the older contents back in the file
     const before = this.writing.get(tab);
@@ -2181,8 +2183,8 @@ export class Workspace {
       // only when it keeps that file saved (else it is dropped, and the changes stay unsaved)
       if (ref === null || name === null) {
         if (how === 'autosaved' && !this.canAutoSave(tab)) got = false;
-        else got = await this.writeOnce(tab, tab.ref, tab.name, how, going);
-      } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own);
+        else got = await this.writeOnce(tab, tab.ref, tab.name, how, going, [], false, false, showing);
+      } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own, showing);
     } finally {
       finished();
       if (this.writing.get(tab) === mine) this.writing.delete(tab);
@@ -2209,7 +2211,7 @@ export class Workspace {
     return tab.changes;
   }
 
-  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own: boolean | 'new' = false): Promise<boolean | 'save-as'> {
+  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own: boolean | 'new' = false, showing = tab.book?.sheet): Promise<boolean | 'save-as'> {
     const auto = how === 'autosaved';
     // what the tab holds now: changes made while the file is being written stay unsaved
     const edits = tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
@@ -2220,8 +2222,6 @@ export class Workspace {
     let changes = 0;
     const was = tab.ref;
     let enc;
-    // (the sheet showing as the save starts: a CSV or SD file is of it, whichever is showing by the time it is written)
-    const showing = tab.book?.sheet;
     try {
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       // a CSV or SD file that would leave something out (another sheet, formulas, formatting) is

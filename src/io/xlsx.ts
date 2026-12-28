@@ -1536,7 +1536,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           wrote = filedValue(v);
           body = `<c r="${ref}"${sAttr} t="e">${f}<v>${wrote}</v></c>`;
         } else {
-          wrote = opts.whole ? v as string : excelCellText(v as string);
+          // (a formula's result is worked out again on reading: cut, so that many can't swell the copy)
+          wrote = opts.whole && !f ? v as string : excelCellText(v as string);
           body = f
             ? `<c r="${ref}"${sAttr} t="str">${f}<v>${xml(excelEscape(wrote))}</v></c>`
             : `<c r="${ref}"${sAttr} t="s"><v>${strings.index(wrote, chem, wrote === v ? runsOf(cell) : undefined, style)}</v></c>`;

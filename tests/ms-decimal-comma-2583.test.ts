@@ -25,3 +25,15 @@ describe('a decimal comma', () => {
     expect(annotateText('1,2:5,6-di-O-isopropylidene, 85% yield').er).toBeUndefined();
   });
 });
+
+describe('a comma after a formula or a compound number', () => {
+  it('is left, and two decimals before a unit are read', () => {
+    const value = (s: string, kind: string) => quantities(s).find((q) => q.kind === kind)?.value;
+    expect(value('Pd(OAc)2,5 mol%', 'loading')).toBe(5);
+    expect(annotateText('S1,5% yield').ids).toEqual(['S1']);
+    expect(value('1,25 mol%', 'loading')).toBe(1.25);
+    expect(value('1,25 mmol', 'scale')).toBe(1.25);
+    expect(value('2,5 hours', 'time')).toBe(150);
+    expect(value('1,5 µmol', 'scale')).toBe(0.0015);
+  });
+});

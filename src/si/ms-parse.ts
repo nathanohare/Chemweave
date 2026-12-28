@@ -29,13 +29,14 @@ export const normalize = (text: unknown): string => String(text ?? '').replace(N
 
 /**
  * A decimal comma in a number before a unit ("94,5% yield", "2,5 h", "-78,5 °C", "1,25 equiv"),
- * read as a decimal point; the text keeps its length. Only one digit after the comma, more for
- * equivalents or after a 0: "85,95% ee" is two values, "1,250 mmol" may be 1250. (Ratios are read
+ * read as a decimal point; the text keeps its length. Up to two digits after the comma (one
+ * before %: "85,95% ee" is two values), more after a 0: "1,250 mmol" may be 1250. Not after a
+ * letter or a bracket, "S1,5% yield", "Pd(OAc)2,5 mol%". (Ratios are read
  * by ratioPoints, dr.ts.)
  */
 const decimalCommas = (t: string): string => t.replace(
-  /(^|[^\d,.])(\d{1,3}),(\d{1,3})(?=(\s*)(%|(?:equiv|eq|equivalents?|mmol|mol|h|min|M)\b|°C))/gi,
-  (all: string, before: string, int: string, dec: string, _gap: string, unit: string) => (dec.length === 1 || int === '0' || (/^eq/i.test(unit) && dec.length === 2) ? `${before}${int}.${dec}` : all));
+  /(^|[^\w,.)\]])(\d{1,3}),(\d{1,3})(?=(\s*)(%|(?:equiv|eq|equivalents?|mmol|µmol|μmol|umol|mol|h|hrs?|hours?|min|mins|minutes?|d|days?|M)\b|°C))/gi,
+  (all: string, before: string, int: string, dec: string, _gap: string, unit: string) => (dec.length === 1 || int === '0' || (unit !== '%' && dec.length === 2) ? `${before}${int}.${dec}` : all));
 
 /** NMR as a method, with the nucleus it was run on: "NMR", "1H NMR", "¹⁹F NMR", "qNMR", "31P{1H} NMR". */
 const NMR = String.raw`(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR`;
