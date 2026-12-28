@@ -80,9 +80,10 @@ export function dragTile(e: PointerEvent, o: TileDragOptions): void {
   if (!dragPress(e)) return;
   // (a second finger moves nothing while the first drags)
   if (e.isPrimary === false) return;
-  stopGoing?.();
   // (stopping that one can draw the list again, without the icon pressed)
-  if (!o.el.isConnected) return;
+  const shown = o.el.isConnected;
+  stopGoing?.();
+  if (shown && !o.el.isConnected) return;
   const { grid, layer, from } = o;
   const id = e.pointerId;
   const x0 = e.clientX, y0 = e.clientY;
