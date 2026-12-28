@@ -1,0 +1,2 @@
+Fixed: Canvas: Animate Reaction and Map Atoms use the right isomer when the cis and trans forms of a reactant are both drawn before an acetal, ester or amide is made: the trans aldehyde becomes the trans acetal, and the cis one that is left stays itself.
+Fixed: Canvas: when an ester is taken apart, Animate Reaction and Map Atoms send the alcohol that leaves to its own cis or trans form after the arrow, not to the other one.

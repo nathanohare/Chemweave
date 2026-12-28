@@ -38,16 +38,17 @@ class Graph {
     for (const p of queue) for (const q of this.nbr(p)) if (!seen.has(q) && !(p === k && q === not)) { seen.add(q); queue.push(q); }
     return seen;
   }
-  /** All the bond orders of a molecule added up: the same however its double bonds are drawn (a circle in a ring too), and more for an unsaturated one. */
-  orders(ks: Keys): number { let sum = 0; for (const k of ks) for (const q of this.nbr(k)) if (k < q) sum += this.order(k, q); return Math.round(sum); }
+  /** All the bond orders of a molecule, or of a group without the bond that joins it, added up: the same however its double bonds are drawn (a circle in a ring too), and more for an unsaturated one. */
+  orders(ks: Keys): number { let sum = 0; for (const k of ks) for (const q of this.nbr(k)) if (k < q && ks.has(q)) sum += this.order(k, q); return Math.round(sum); }
   /** Is it a carbon, sulfur or phosphorus with a double bond to O or S (C=O, S=O)? */
   acyl(k: string): boolean { return ['6', '15', '16'].includes(this.z(k)) && this.nbr(k).some((q) => ['8', '16'].includes(this.z(q)) && this.order(k, q) === 2); }
   /** Is it a tertiary carbon: three carbons and one other atom, all by single bonds? */
   tertiary(k: string): boolean { const n = this.nbr(k); return this.z(k) === '6' && n.length === 4 && n.filter((q) => this.z(q) === '6').length === 3 && n.every((q) => this.order(k, q) === 1); }
 }
 
-/** What it costs to take apart a molecule that is drawn unchanged after the step: more than any motion or bond order. */
-const STANDS_BY = 1e9;
+/** What a pairing costs, the weightiest first: a later number counts only between two alike in every one before it. */
+type Cost = number[];
+const cheaper = (a: Cost, b: Cost): boolean => { const i = a.findIndex((x, k) => Math.abs(x - b[k]) > 1e-6); return i >= 0 && a[i] < b[i]; };
 
 const kinds = (g: Graph, ks: Iterable<string>) => [...ks].map((k) => g.el(k)).sort().join(' ');
 
@@ -116,12 +117,27 @@ function turnedOver(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
 }
 
 /**
+ * How far A's atoms `as` are from being the same isomer as their partners: the atoms whose double bonds are elsewhere, and the
+ * double bonds that are cis for trans. None for a benzene ring drawn either way, unlike otherOrders.
+ */
+function otherIsomer(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
+  let n = turnedOver(A, B, m, as);
+  for (const k of as) {
+    let more = 0;
+    for (const q of A.nbr(k)) if (as.has(q)) more += A.order(k, q) - B.order(m.get(k)!, m.get(q)!);
+    if (Math.abs(more) > 1e-6) n++;
+  }
+  return n;
+}
+
+/**
  * The molecules of A that B has too, the same by their atoms, bonds and bond orders added up (a benzene ring may be
  * drawn either way), worked out once for a step and within a budget of their own: many of them would use up the step's.
  */
 class Same {
   private spent = 0;
   private readonly known = new Map<Keys, Map<Keys, NodeMap[]>>();
+  private readonly standing = new Map<Keys, [number, number]>();
   constructor(private readonly A: Graph, private readonly B: Graph) {}
   /** The ways of pairing molecule `f` of A with molecule `g` of B, none when they aren't the same. */
   ways(f: Keys, g: Keys): NodeMap[] {
@@ -134,26 +150,55 @@ class Same {
   }
   /** How many atoms of `f` have double bonds other than their partners' in `g`, and how many double bonds are cis for trans, the way that agrees best: none for a benzene ring drawn either way. */
   moved(f: Keys, g: Keys): number {
-    const { A, B } = this, bonds = (gr: Graph, k: string) => gr.nbr(k).reduce((n, q) => n + gr.order(k, q), 0);
     let least = Infinity;
     for (const way of this.ways(f, g)) {
-      let n = 0;
-      for (const k of f) if (bonds(A, k) !== bonds(B, way.get(k)!)) n++;
-      if (n < least) n += turnedOver(A, B, way, f);
-      if (n < least) least = n;
+      least = Math.min(least, otherIsomer(this.A, this.B, way, f));
       if (!least) break;
     }
     return Math.min(least, f.size);
   }
+  /** Is molecule `f` of A the same as `g` of B, and where `isomer` is set the same isomer (cis or trans, 1- or 2-butene) too? */
+  private alike(f: Keys, g: Keys, isomer: boolean): boolean { return this.ways(f, g).length > 0 && (!isomer || !this.moved(f, g)); }
   /** How many molecules of A are the same as `g` of B, less how many of B are. */
-  private more(g: Keys): number {
-    const mine = [...this.A.frags.values()].filter((f) => this.ways(f, g).length);
-    return mine.length - (mine.length ? [...this.B.frags.values()].filter((x) => this.ways(mine[0], x).length).length : 0);
+  private more(g: Keys, isomer = false): number {
+    const mine = [...this.A.frags.values()].filter((f) => this.alike(f, g, isomer));
+    return mine.length - (mine.length ? [...this.B.frags.values()].filter((x) => this.alike(mine[0], x, isomer)).length : 0);
   }
   /** Is this molecule of B there from the start, no more often after the step than before it? */
   thereBefore(g: Keys): boolean { return [...this.A.frags.values()].some((f) => this.ways(f, g).length) && this.more(g) >= 0; }
-  /** Does this molecule of A stand by: is it drawn after the step at least as many times as before? Such a one takes part only when no other can (an excess of a reagent, drawn on both sides). */
-  standsBy(f: Keys): boolean { const g = [...this.B.frags.values()].find((x) => this.ways(f, x).length); return !!g && this.more(g) <= 0; }
+  /**
+   * Does this molecule of A stand by (1, or 0): is it drawn after the step at least as many times as before? First with its isomers
+   * counted as one, then as the isomer it is. One that does takes part only when no other can (an excess of a reagent, drawn on both sides).
+   */
+  standsBy(f: Keys): [number, number] {
+    let is = this.standing.get(f);
+    if (!is) {
+      const [any, own] = [false, true].map((isomer) => { const g = [...this.B.frags.values()].find((x) => this.alike(f, x, isomer)); return g && this.more(g, isomer) <= 0 ? 1 : 0; });
+      this.standing.set(f, is = [any, own]);
+    }
+    return is;
+  }
+}
+
+/**
+ * What it costs to make a product of the atoms `as` of the molecules `from`, paired as `m`: molecules used up that stand by, then
+ * another isomer made than was there (`left`: or one that leaves), then an isomer used up that stands by, then bonds drawn with
+ * another order (a benzene ring either way), then motion.
+ */
+function costOf(A: Graph, B: Graph, same: Same, from: Keys[], m: NodeMap, as: Keys, left = 0): Cost {
+  const by = from.filter((f) => f.size).map((f) => same.standsBy(f)), sum = (i: 0 | 1) => by.reduce((n, x) => n + x[i], 0);
+  return [sum(0), otherIsomer(A, B, m, as) + left, sum(1), otherOrders(A, B, m, as), motion(A.sc, B.sc, m)];
+}
+
+/** The pairing of a group that left with molecule `f` of B that is nearest to being the same isomer, and how far it is from that, or null where they aren't the same atoms and bonds. */
+function leftAs(A: Graph, B: Graph, group: Keys, f: Keys, spend: () => boolean): { way: NodeMap; off: number } | null {
+  let best: { way: NodeMap; off: number } | null = null;
+  for (const way of isomorphisms(A, B, group, f, [], [], spend)) {
+    const off = otherIsomer(A, B, way, group);
+    if (!best || off < best.off) best = { way, off };
+    if (!off) break;
+  }
+  return best;
 }
 
 /**
@@ -194,7 +239,24 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
   if (!leaving.length) return null;
   const isAcid = (frag: Keys) => [...frag].some((c) => A.z(c) === '6' && A.acyl(c) && A.nbr(c).some((o) => A.z(o) === '8' && A.order(c, o) === 1 && A.nbr(o).length === 1));
   const same = new Same(A, B);
-  let best: [cost: number, m: NodeMap, group: Keys, product: Keys] | null = null;
+  // how far a group that leaves is from the isomers of it drawn after the step, none where there is none (each worked out once, within a budget of its own)
+  const offs = new Map<Keys, [Keys, number][]>();
+  let looked = 0;
+  const leftOff = (group: Keys, product: Keys): number => {
+    if (group.size < 3) return 0;
+    let of = offs.get(group);
+    if (!of) {
+      const mine = kinds(A, group), orders = A.orders(group);
+      of = [...B.frags.values()].flatMap((f): [Keys, number][] => {
+        const got = f.size === group.size && B.orders(f) === orders && kinds(B, f) === mine ? leftAs(A, B, group, f, () => ++looked <= BUDGET) : null;
+        return got ? [[f, got.off]] : [];
+      });
+      offs.set(group, of);
+    }
+    const others = of.filter(([f]) => f !== product);
+    return others.length ? others.reduce((n, [, off]) => Math.min(n, off), Infinity) : 0;
+  };
+  let best: [cost: Cost, m: NodeMap, group: Keys, product: Keys] | null = null;
   for (const product of B.frags.values()) {
     const made = kinds(B, product);
     // (there from the start: not what this step makes)
@@ -216,8 +278,8 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
           if (kinds(A, as) !== made) continue;
           for (const m of isomorphisms(A, B, as, product, [[g.centre, c]], [cut(c, x)], spend)) {
             // (a C=O stays a C=O: the drawing's own bond orders decide between ways that keep the atoms alike)
-            const cost = [g.frag, other].filter((f) => f.size && same.standsBy(f)).length * STANDS_BY + otherOrders(A, B, m, as) * 1e6 + motion(As, Bs, m);
-            if (!best || cost < best[0] - 1e-6) best = [cost, m, g.group, product];
+            const cost = costOf(A, B, same, [g.frag, other], m, as, leftOff(g.group, product));
+            if (!best || cheaper(cost, best[0])) best = [cost, m, g.group, product];
           }
           if (spent > BUDGET) return null;
         }
@@ -247,7 +309,7 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
   }));
   if (!carbonyls.length) return null;
   const same = new Same(A, B);
-  let best: [cost: number, m: NodeMap, group: Keys, product: Keys] | null = null;
+  let best: [cost: Cost, m: NodeMap, group: Keys, product: Keys] | null = null;
   for (const product of B.frags.values()) {
     const made = kinds(B, product);
     // (there from the start: dioxane beside the acetal made, which has its formula, is not, nor is a dioxole, which has its atoms)
@@ -265,8 +327,8 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
           const as = new Set([...stays, ...fs.flatMap((f) => [...f])]);
           if (kinds(A, as) !== made) continue;
           for (const m of isomorphisms(A, B, as, product, [[centre, c]], on.map((x) => cut(c, x)), spend)) {
-            const cost = [frag, ...fs].filter((f) => same.standsBy(f)).length * STANDS_BY + otherOrders(A, B, m, as) * 1e6 + motion(As, Bs, m);
-            if (!best || cost < best[0] - 1e-6) best = [cost, m, new Set([o]), product];
+            const cost = costOf(A, B, same, [frag, ...fs], m, as);
+            if (!best || cheaper(cost, best[0])) best = [cost, m, new Set([o]), product];
           }
           if (spent > BUDGET) return null;
         }
@@ -309,10 +371,16 @@ function withLeaving(A: Graph, B: Graph, same: Same, m: NodeMap, group: Keys, pr
   }
   // (a phenol's ring and a cyclohexanone have the same atoms: the one with the group's own bond orders first)
   const became = [...B.frags.values()].filter((f) => f !== product && ![...f].some((k) => taken.has(k)) && kinds(B, f) === kinds(A, group));
-  for (const f of became.sort((x, y) => Math.abs(B.orders(x) - A.orders(group)) - Math.abs(B.orders(y) - A.orders(group)))) {
-    const ways = isomorphisms(A, B, group, f, [], [], spend);
-    if (ways.length) { put(ways[0]); break; }
+  // (and of those the same isomer, a trans alcohol rather than the cis one beside it)
+  const far = (f: Keys) => Math.abs(B.orders(f) - A.orders(group));
+  let left: { way: NodeMap; off: number } | null = null, least = Infinity;
+  for (const f of became.sort((x, y) => far(x) - far(y))) {
+    if (left && far(f) > least) break;
+    const got = leftAs(A, B, group, f, spend);
+    if (got && (!left || got.off < left.off)) { left = got; least = far(f); }
+    if (left && !left.off) break;
   }
+  if (left) put(left.way);
   put(rest);
   // (and one drawn with other bond orders, which `rest` left)
   for (const f of A.frags.values()) {
