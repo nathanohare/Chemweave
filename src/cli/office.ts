@@ -206,7 +206,7 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string, 
         // (with its crop and picture corrections, as the app keeps them: an SVG or PNG made from it shows the part Word shows)
         d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: o.w, y2: o.h, rot: o.rot, flipH: o.flipH, flipV: o.flipV, src: o.src, ...(o.px ? { px: o.px } : {}), ...(o.chart ? { chart: o.chart } : {}), ...(o.crop ? { crop: { ...o.crop } } : {}), ...(o.fx ? { fx: structuredClone(o.fx) } : {}) });
       });
-      out.push({ name: `${stem} figure ${++k}`, doc: d });
+      out.push({ name: `${stem} figure ${++k}`, doc: d, ...(floatOf(o)?.hidden || o.wordPr?.hidden ? { unseen: true } : {}) });
     }
   }
   if (out.length === 1) out[0].name = stem;

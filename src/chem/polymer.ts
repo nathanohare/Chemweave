@@ -137,16 +137,26 @@ function faceEachOther(doc: Doc, a: Shape, b: Shape): boolean {
  * The brackets drawn as a pair (Shape.bracketPair), each with its other half, where both halves are there, once each, and still face each other.
  * A pair split by brackets added one at a time between its halves, a closing one and then an opening one, is two groups now: its halves pair by where they are.
  */
+/**
+ * A bracket hidden in the Selection Pane round a structure that is shown says nothing: it is neither half of a repeat
+ * group. (With the whole drawing hidden, the bracket and what it is round are read as drawn.)
+ */
+function silent(doc: Doc, s: Shape): boolean {
+  if (!s.hidden && !s.ole?.hidden) return false;
+  for (const a of doc.atoms.values()) if (!a.ole?.hidden) return true;
+  return false;
+}
+
 function drawnPairs(doc: Doc): Map<number, Shape> {
   const byNumber = new Map<number, Shape[]>();
   for (const s of doc.shapes.values()) {
-    if (s.kind !== 'bracket' || s.pair || s.bracketPair === undefined) continue;
+    if (s.kind !== 'bracket' || s.pair || s.bracketPair === undefined || silent(doc, s)) continue;
     const at = byNumber.get(s.bracketPair);
     if (at) at.push(s); else byNumber.set(s.bracketPair, [s]);
   }
   const pairs = [...byNumber.values()].filter(([a, b, more]) => b && !more && faceEachOther(doc, a, b)).map(([a, b]) => ({ a, b, wide: Math.hypot(a.x1 + a.x2 - b.x1 - b.x2, a.y1 + a.y2 - b.y1 - b.y2) }));
   const paired = new Set(pairs.flatMap((p) => [p.a.id, p.b.id]));
-  const loose = [...doc.shapes.values()].filter((s) => s.kind === 'bracket' && !s.pair && !paired.has(s.id));
+  const loose = [...doc.shapes.values()].filter((s) => s.kind === 'bracket' && !s.pair && !paired.has(s.id) && !silent(doc, s));
   const out = new Map<number, Shape>();
   // (the innermost first: one round a pair that was split has two whole groups in it)
   for (const { a, b } of pairs.sort((p, q) => p.wide - q.wide)) {
@@ -177,6 +187,7 @@ function splitBetween(a: Shape, b: Shape, loose: readonly Shape[]): boolean {
  * each other; for one with no other half, the nearest bracket on its lips' side whose lips face back.
  */
 function partner(doc: Doc, s: Shape, /** drawnPairs, where many are asked for. */ drawn = drawnPairs(doc)): { other: Shape; spine: [Vec, Vec] } | null {
+  if (silent(doc, s)) return null;
   const [p, q] = spineOf(s);
   if (s.pair) {
     const l = Math.hypot(q.x - p.x, q.y - p.y);
@@ -197,7 +208,7 @@ function partner(doc: Doc, s: Shape, /** drawnPairs, where many are asked for. *
   const facing: { o: Shape; at: number }[] = [];
   for (const o of doc.shapes.values()) {
     // (a bracket with its own other half is neither this one's partner nor one to count between)
-    if (o.kind !== 'bracket' || o.id === s.id || drawn.has(o.id)) continue;
+    if (o.kind !== 'bracket' || o.id === s.id || drawn.has(o.id) || silent(doc, o)) continue;
     const om = { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 };
     const back = lipDirection(o);
     const turn = back.x * lip.x + back.y * lip.y;

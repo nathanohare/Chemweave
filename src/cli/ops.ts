@@ -952,8 +952,7 @@ export function factIndexOfSets(doc: Doc, sets: Set<number>[] = structureSets(do
  * set of atoms, or all of them as one compound for a record (a salt from an SD file or a SMILES).
  */
 export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
-  // (a hidden repeat bracket says nothing: what it is round is told as drawn, under the same numbers)
-  const drawing: Drawing = hiddenBrackets(d instanceof Doc ? { name: '', doc: d } : asWordShows(d));
+  const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : asWordShows(d);
   const doc = drawing.doc;
   // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
   // (a grouped salt is one entry here but several structures there: each entry says their numbers)
@@ -1115,16 +1114,6 @@ export async function pngsForChemDraw(doc: Doc): Promise<{ raster: (src: string)
   return { raster: (src) => made.get(src) ?? null, left };
 }
 
-/** The drawing without the repeat brackets that are hidden, its atoms and their numbers as they are. */
-function hiddenBrackets(d: Drawing): Drawing {
-  const gone = [...d.doc.shapes.values()].filter((s) => s.kind === 'bracket' && s.repeat && (s.hidden || s.ole?.hidden));
-  if (!gone.length) return d;
-  const doc = new Doc();
-  doc.loadFrom(d.doc);
-  doc.bulk(() => { for (const s of gone) doc.removeShape(s.id); });
-  return { ...d, doc };
-}
-
 /**
  * A short account of a drawing: what objects it has and each structure's facts. What is hidden in
  * the drawing is not told (as the app's Assistant is told only what is shown); `hiddenStructures`
@@ -1134,7 +1123,7 @@ export async function describe(d: Drawing): Promise<{ name: string; counts: Reco
   const doc = d.unseen ? new Doc() : withoutHidden(d.doc);
   const counts: Record<string, number> = { atoms: doc.atoms.size, bonds: doc.bonds.size, arrows: doc.arrows.size, captions: doc.captions.size, shapes: doc.shapes.size };
   for (const k of Object.keys(counts)) if (!counts[k]) delete counts[k];
-  if (d.unseen) return { name: d.name, counts, structures: [], ...(d.doc.atoms.size ? { hiddenStructures: structureSets(d.doc).length } : {}) };
+  if (d.unseen) return { name: d.name, counts, structures: [], ...(structureSets(d.doc).length ? { hiddenStructures: structureSets(d.doc).length } : {}) };
   const all = await structures(d);
   const shown = new Set(shownFragments(d.doc).flatMap((f) => [...f]));
   const hidden = new Set(structureSets(d.doc).flatMap((f, k) => ([...f].some((id) => !shown.has(id)) ? [k + 1] : [])));
