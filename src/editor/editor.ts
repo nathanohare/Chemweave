@@ -175,7 +175,7 @@ import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHandwriting, isHig
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
 import { isEmptyText, placeholderRect, scaleShapeData } from '../deck/deck';
-import { crossedBonds, lineAcross } from '../chem/fragments';
+import { brokenBonds, crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
 import { gridOffsets, inferGrid, sharedAnchors, usualGap, withLabels, type GridHow } from './grid-arrange';
@@ -12814,7 +12814,7 @@ export class Editor {
       ctx.lineWidth = Math.max(ctx.lineWidth, 3 / this.r.view.scale);
       ctx.strokeStyle = '#e0141e';
       ctx.beginPath();
-      for (const id of crossedBonds(doc, d.start, d.last)) {
+      for (const id of brokenBonds(doc, d.start, d.last)) {
         const b = doc.bonds.get(id)!, a1 = doc.atoms.get(b.a1)!, a2 = doc.atoms.get(b.a2)!;
         ctx.moveTo(a1.x, a1.y); ctx.lineTo(a2.x, a2.y);
       }

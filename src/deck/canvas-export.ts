@@ -226,6 +226,12 @@ export function animStops(anims: Anim[], c: CanvasData, size: SlideSize): Stop[]
   return stops;
 }
 
+/** The first stop at keyframe `key` (by its place among the keyframes), of the show's stops as animStops gives them; for one it never stops at, the last. */
+export function stopAtKey(anims: Anim[], c: CanvasData, size: SlideSize, key: number): number {
+  const stops = animStops(anims, c, size), at = stops.findIndex((s) => s.key === key);
+  return at < 0 ? stops.length - 1 : at;
+}
+
 /**
  * Where each compound ID on a canvas is first shown: the first of `views` (in the show's order)
  * with a text of that ID in it.

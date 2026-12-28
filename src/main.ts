@@ -178,7 +178,7 @@ import { SlideList } from './ui/slide-list';
 import { CanvasKeys } from './ui/canvas-keys';
 import { addKeyframe, insertKeyframe, keyframeAround, keyRect, keysBounds, moveKeyframe, removeKeyframe, unionRect, ZOOM_IN_MAX, TEXTURES, PARALLAX_MAX, type CanvasLook, type CanvasShow, type Texture } from './deck/canvas';
 import { mix } from './render/fills';
-import { splitCanvas, type SplitSlide } from './deck/canvas-export';
+import { splitCanvas, stopAtKey, type SplitSlide } from './deck/canvas-export';
 import { deckPictures, shapePictures } from './deck/deck-pictures';
 import { canvasPngUrl } from './render/canvas-url';
 import { DesignLibrary, GEO_DRAG_TYPE, pickDesignSize, sizeLabel, setShapeInk } from './ui/design-panel';
@@ -219,7 +219,7 @@ import { whiteToClear } from './render/background';
 import { AnimationUI } from './ui/animation-ui';
 import { SlideComments, commentAnchor } from './ui/slide-comments';
 import type { PptxOptions } from './io/pptx-write';
-import { EFFECTS, animName, newAnim, highlightParts } from './deck/animation';
+import { EFFECTS, animName, newAnim, highlightsPicked } from './deck/animation';
 import { askKeyViews } from './ui/key-views';
 import { SLIDE_TEMPLATES, applyTemplate, type SlideTemplate } from './deck/templates';
 import { leaveOutWebviewMenu, showContextMenu, setMenuKeys, topMenuEntry, type MenuItem } from './ui/context-menu';
@@ -335,7 +335,7 @@ import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type AskWindow, type Field } from './ui/ask';
 import { markDialogChanged } from './ui/outside-click';
 import { heldNotice } from './ui/held-notice';
-import { pageSizeFields, pageSizeOf } from './ui/page-size-fields';
+import { pageSizeFields, pageSizeOf, posterStill } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
 import { BuildHint } from './ui/build-hint';
@@ -7979,7 +7979,8 @@ layers = new LayersPanel($('#layers-section'), {
   selected: () => editor.selectedShapes(),
   // (what it hides leaves the selection, so Delete can't take out something not drawn)
   edit: (label, f) => { finishTyping(); doc.edit(label, f); editor.dropHiddenFromSelection(); editor.changed(); },
-  pick: (w) => { finishTyping(); editor.selectThese({ atoms: new Set(w.atoms), bonds: new Set(), captions: new Set(w.captions), arrows: new Set(w.arrows), shapes: new Set(w.shapes) }); },
+  // (a structure held by Lock Structures is not picked, so Delete can't take it out)
+  pick: (w) => { finishTyping(); const held = editor.structuresLocked && w.atoms.length > 0; if (held) flash(LOCKED_WHY, 6000); editor.selectThese({ atoms: new Set(held ? [] : w.atoms), bonds: new Set(), captions: new Set(w.captions), arrows: new Set(w.arrows), shapes: new Set(w.shapes) }); },
   picked: () => ({ shapes: [...editor.sel.shapes], captions: [...editor.sel.captions], atoms: [...editor.sel.atoms], arrows: [...editor.sel.arrows] }),
   dragging: () => editor.dragging,
 });
@@ -11695,9 +11696,15 @@ function slidePages(deck: Deck, i: number): { page: SlidePage; doc: Doc }[] {
   return split.filter((x) => !x.part?.via).map((x) => ({ page: { size: deck.size, master: deck.master, layout: x.layout, index: i, ...(firstNumber !== undefined ? { firstNumber } : {}), own: x.background, hideGraphics: x.hideGraphics, hf: s.hf, ...(refs ? { refs } : {}), ...(ownItems ? { ownItems } : {}) }, doc: x.doc }));
 }
 
+/** Which of the pages of the slide showing (slidePages) is the keyframe picked: a page is a stop of the show, and there is one more for each way back from a detour. */
+function pickedPage(deck: Deck): number {
+  const s = deck.current;
+  return s?.canvas ? stopAtKey(s.anims ?? [], s.canvas, deck.size, canvasKeys.picked(deck)) : 0;
+}
+
 /**
  * File > Export > Export PDF: every slide that isn't hidden as a page (a canvas slide's keyframes a
- * page each; all of a design's), only the current one with `currentSlide`, or the drawing on a page of its own size.
+ * page each; all of a design's), only the current one with `currentSlide` (of a canvas slide the keyframe picked: the figure Check Figure for Journal checked), or the drawing on a page of its own size.
  */
 /** What watches a PDF being saved (SI Compile to PDF's progress window): hidden while the Save As window shows, told how far along the writing is. */
 interface PdfWatch { hide(): void; show(): void; progress(done: number, total: number): Promise<void>; readonly cancelled: boolean }
@@ -11760,12 +11767,13 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
   } else if (deck) {
     // (not the hidden slides, as PowerPoint's Save as PDF; a design's one page whatever; the current slide when asked)
+    const only = currentSlide ? pickedPage(deck) : null;
     const which = currentSlide ? [deck.index] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
     refreshZooms(deck);
     // (a layout's picture is counted once, not for every slide it is on)
     const lost = new LeftOutPictures();
-    pages = which.flatMap((i) => slidePages(deck, i).map((p) => ({
+    pages = which.flatMap((i) => slidePages(deck, i).filter((_p, k) => only === null || k === only).map((p) => ({
       w: deck.size.w, h: deck.size.h,
       items: recordSlide(p.page, p.doc, undefined, (_n, them) => lost.page(them)),
     })));
@@ -12133,7 +12141,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     // a canvas slide: the keyframe picked, as a slide of its own
     // (a keyframe picked that is gone: the last one there is, review F328)
     const split = slidePages(deck, i);
-    const at = split[Math.min(deck.current?.canvas ? canvasKeys.picked(deck) : 0, split.length - 1)];
+    const at = split[pickedPage(deck)];
     if (!at) { flash('There is nothing to export yet.'); return; }
     const page = clear ? { ...at.page, own: solid(CLEAR) } : at.page;
     ({ w, h } = deck.size);
@@ -15178,7 +15186,8 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   const seen: { html?: string } | undefined = !e && text && wantHtml ? {} : undefined;
   const p = e ? await readPasteEvent(e, true) : seen ? await readWebClipboard(true, seen, menu) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true, undefined, menu) : null;
   // (a drawing beside text that only a look for the mark read is pasted as that text, as before)
-  if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
+  // (with its text, for Keep Text Only: the SMILES a drawing copied here has beside it)
+  if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return { ...drawn(p.doc), ...(text ? { text } : {}) };
   // (cells copied from a spreadsheet here: their own table, which the Paste command's text alone doesn't hold)
   const copied = e ? null : copiedCellsHtml(text);
   // (10⁵ from another program is 105 in its text alone, and its H₂O is H2O: pasted with its look then, as Ctrl+V does)
@@ -15368,7 +15377,10 @@ function goToIssue(p: IssuePlace): void {
   // brought into view (zoomed in to it), then picked whole
   if (p.atoms?.length) editor.reveal('atom', p.atoms[0]);
   else if (p.captions?.length) editor.reveal('caption', p.captions[0]);
-  editor.selectThese({ atoms: new Set(p.atoms ?? []), bonds: new Set(), captions: new Set(p.captions ?? []), arrows: new Set(), shapes: new Set(p.shapes ?? []) });
+  // (with Lock Structures on, a structure is shown and not selected: Delete would take it out)
+  const held = editor.structuresLocked && !!p.atoms?.length;
+  if (held && !p.captions?.length && !p.shapes?.length) flash(LOCKED_WHY, 6000);
+  editor.selectThese({ atoms: new Set(held ? [] : p.atoms ?? []), bonds: new Set(), captions: new Set(p.captions ?? []), arrows: new Set(), shapes: new Set(p.shapes ?? []) });
   // (a picture or chart: at the zoom it is at, moved only when it isn't all in the window)
   if (!p.atoms?.length && !p.captions?.length && !selectionInView()) editor.goToSelection();
 }
@@ -15444,9 +15456,8 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       const deck = deckNow();
       if (deck) {
         const i = deck.index;
-        // (the picked keyframe counts among the pages that are printed: a keyframe made by a link isn't one)
         const pages = slidePages(deck, i);
-        const at = pages[Math.min(deck.current?.canvas ? canvasKeys.picked(deck) : 0, pages.length - 1)];
+        const at = pages[pickedPage(deck)];
         if (!at) return null;
         return { items: recordSlide(at.page, at.doc), box: { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }, page: true };
       }
@@ -16390,9 +16401,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'highlight-look': () => void chooseHighlightLook(),
   'select-highlight': () => {
     // the highlight under the right-click, else those of the selection
-    const all: Selection = { atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()), captions: new Set(), arrows: new Set(), shapes: new Set() };
-    const parts = highlightParts(doc, all);
-    const hit = parts.filter((p) => (contextBond !== null && p.sel.bonds.has(contextBond)) || [...editor.sel.atoms].some((id) => p.sel.atoms.has(id)) || [...editor.sel.bonds].some((id) => p.sel.bonds.has(id)));
+    const hit = highlightsPicked(doc, editor.sel, contextBond);
     if (!hit.length) { flash(WHY.selectHighlight); return; }
     const sel: Selection = { atoms: new Set(hit.flatMap((p) => [...p.sel.atoms])), bonds: new Set(hit.flatMap((p) => [...p.sel.bonds])), captions: new Set(), arrows: new Set(), shapes: new Set() };
     if (animUi) animUi.selectHighlight(sel); else editor.selectThese(sel);
@@ -18065,6 +18074,7 @@ async function saveWorkspace(choosePlace: boolean): Promise<void> {
   ], {
     ok: path ? 'Save' : 'Choose Folder…',
     note: (path ? `Saves the open tabs as the workspace ${baseName(path)}.` : 'A workspace is a folder with your files and a small .ciworkspace file listing the tabs, their order and split views. Next, choose or make a folder and name the workspace.')
+      + (ws.tabs.some((t) => t.mode === 'si') ? ' SI projects are listed where they are, not copied.' : '')
       + (unsaved.length ? ` These tabs have never been saved and go into the workspace folder: ${unsaved.join(', ')}.` : ''),
   });
   if (!r) return;
@@ -19347,7 +19357,7 @@ async function exportSettings(say: (text: string) => void = flash): Promise<void
  * drawing's page without an Undo step.
  */
 function emptyDrawingTakesDefaultPage(): void {
-  if (!doc.page && !doc.source && !doc.atoms.size && !deckNow()) doc.page = defaultPage && { ...defaultPage };
+  if (!doc.page && !doc.source && isEmpty(doc) && !deckNow()) doc.page = defaultPage && { ...defaultPage };
 }
 
 /** Use the settings saved in a file with Export Settings (or the keys from a hotkeys file). */
@@ -19825,9 +19835,10 @@ if (isTauri()) {
     void flushSettings();
     // reloading for a new version: the unsaved tabs were just copied, and are offered when the page is back
     // (anything changed after the copy, and the question asks again)
-    if (webReloading && keeper.workKept() && !siWebDirty() && !library.busy) { void diagnostics.write(); return; }
+    // (nor is a cell's typing that a data validation alert holds in any copy)
+    if (webReloading && keeper.workKept() && !ws.typingWaits && !siWebDirty() && !library.busy) { void diagnostics.write(); return; }
     // (a PDF still being attached in the library too)
-    if (ws.anyDirty || siWebDirty() || library.busy) e.preventDefault();
+    if (ws.anyDirty || ws.typingWaits || siWebDirty() || library.busy) e.preventDefault();
     // with nothing unsaved the copies can go; otherwise they stay, in case the page is left
     else void keeper.end();
     void diagnostics.write();
@@ -20145,10 +20156,14 @@ function nmrSolventMenu(): void {
 
 /** What a structure picked is looked up by, its and/or stereo groups kept; null (said why) when it can't be looked up. */
 async function chosenLookup(f: Set<number>): Promise<string | null> {
+  const here = sameDrawing('The structure', 'looked up');
   const { r } = await weighed(f);
+  // (another tab's drawing has atoms of the same numbers)
+  if (here.left()) return null;
   if (r) {
     const inp = weighInputs(doc, f, editor.measure());
     await addLookups(doc, [{ r, atoms: inp.atoms, species: placeSpecies(doc, inp.ions, editor.measure()) }], inp.groups, (mols) => chem.analyze(mols));
+    if (here.left()) return null;
   }
   const key = r ? lookupOf(r) : '', problem = lookUpProblem(chem, r && { ...r, smiles: key });
   if (problem) flash(problem, 6000);
@@ -24138,6 +24153,7 @@ async function pageSetup(): Promise<void> {
       next.walls = w2;
     }
   }
+  if (next) next = posterStill(p, next);
   // one step of Undo (the page, and the drawing moved back onto fixed pages)
   let fits = true;
   doc.edit('Page Setup', () => {
@@ -24145,7 +24161,12 @@ async function pageSetup(): Promise<void> {
     if (next && !next.grow) fits = keepOnPage(doc);
   });
   ws.noteChange();
-  if (got.dflt === 'true') { defaultPage = next && { ...next, ...(next.walls ? { walls: { ...next.walls } } : {}) }; storeSettings(); }
+  if (got.dflt === 'true') {
+    // (the poster is this drawing's: a new one starts on a page of that size)
+    const { poster: _poster, ...page } = next ?? {} as PageSetup;
+    defaultPage = next && { ...page, ...(next.walls ? { walls: { ...next.walls } } : {}) };
+    storeSettings();
+  }
   if (!fits) flash('The drawing is larger than its pages, so it can\'t all be kept on them. Choose more pages, a larger page, or add pages as it grows.', 7000);
   editor.changed();
   renderer.repaintAll();
