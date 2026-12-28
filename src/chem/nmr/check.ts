@@ -217,7 +217,7 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
   }
   // (the first list's heading may name no nucleus, "NMR (101 MHz, DMSO-d6) δC 145": its solvent and frequency are that list's)
   if (marks[0]?.head) {
-    const from = Math.max(0, marks[0].at - 160), own = /(?:^|[\s;.,])(NMR\s{0,3}\((?:[^()]|\([^()]{0,40}\)){0,120}\)[\s:,;]{0,4})$/.exec(t.slice(from, marks[0].at));
+    const from = Math.max(0, marks[0].at - 160), own = /(?:^|[\s;.,])(NMR\s{0,3}:?\s{0,3}\((?:[^()]|\([^()]{0,40}\)){0,120}\)[\s:,;]{0,4})$/.exec(t.slice(from, marks[0].at));
     if (own && !/\d{1,3}[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,3}$/.test(t.slice(from, from + own.index + 1))) marks[0].at -= own[1].length;
   }
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or

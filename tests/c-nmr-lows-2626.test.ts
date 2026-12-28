@@ -100,6 +100,11 @@ describe('a pH after a solvent’s shift written before the frequency', () => {
       expect(check(t), t).toEqual([['1H', 7.2, 2.1]]);
       expect(project(t, '1H'), t).toEqual([7.2, 2.1]);
     }
+    // (shifts written before the frequency are the list where only a buffer's conditions come after it)
+    for (const tail of ['pH 7.4, ionic strength 0.15', 'pH 7.4', 'pH of 7.4 (0.15 M NaCl)']) {
+      const t = `13C NMR (δ 25.6, 30.1) (101 MHz, D2O), ${tail}`;
+      expect(check(t), t).toEqual([['13C', 25.6, 30.1]]);
+    }
   });
 });
 
@@ -109,8 +114,8 @@ describe('carbons with labels and whole-number shifts', () => {
     expect(check('13C NMR (101 MHz, CDCl3) δ C-1 145, C-2 136')).toEqual([['13C', 145, 136]]);
   });
   it('keep the solvent and frequency of a heading that names no nucleus', () => {
-    for (const nucleus of ['', '13C ']) {
-      const [list] = parsePeakLists(`${nucleus}NMR (101 MHz, DMSO-d6) δ C-1 145, C-2 136, 57.3`);
+    for (const nucleus of ['', '13C ']) for (const colon of ['', ':']) {
+      const [list] = parsePeakLists(`${nucleus}NMR${colon} (101 MHz, DMSO-d6) δ C-1 145, C-2 136, 57.3`);
       expect([list.nuc, list.solvent, list.sf, list.peaks.map((p) => p.value)], nucleus).toEqual(['13C', 'DMSO-d6', 101, [145, 136, 57.3]]);
     }
   });
@@ -191,6 +196,7 @@ describe('a pure compound’s flash point after a mixture’s', () => {
     // (never from its decimal point)
     for (const join of [' and', ',', '.']) expect(ownFlash(`132 °C for the 80:20 mixture${join} 127.5 °C for the pure compound`), join).toBe('127.5 °C for the pure compound');
     // (the mixture’s own reading in °F is none)
+    expect(ownFlash('132 °C for the 80:20 mixture,127 °C for the pure compound')).toBe('127 °C for the pure compound');
     for (const more of ['270 °F', '270 °F (higher than for pure 2,4-isomer)', '120 °C for the mixture with pure glycerol']) expect(ownFlash(`132 °C for the 80:20 mixture, ${more}`), more).toBe('');
   });
 });
@@ -198,9 +204,9 @@ describe('a pure compound’s flash point after a mixture’s', () => {
 describe('a liquid’s density before its vapor’s', () => {
   it('is read', () => {
     // no source needed: the values are the ones typed
-    for (const v of ['(air = 1) 2.4', '2.4 (air = 1)']) expect(readDensity([`0.79 (liquid); vapor; ${v}`]), v).toBe(0.79);
+    for (const v of ['(air = 1) 2.4', '(air = 1) 2.4.', '(air = 1) 2.4; NTP 1992', '2.4 (air = 1)']) expect(readDensity([`0.79 (liquid); vapor; ${v}`]), v).toBe(0.79);
     // (a gas's or vapor's own, against air)
-    for (const t of ['1.25; gas; (NTP, 1992)', '2.07; gas; (air = 1)', '2.0; vapor; (air = 1)', '1.25; gas; (air = 1) 1.0', '2.07; vapor; (air = 1) 25 °C', '2.07; vapor; (air = 1) 760 mmHg', '2.07; vapor; (air = 1) 1992']) expect(readDensity([t]), t).toBeNull();
+    for (const t of ['1.25; gas; (NTP, 1992)', '2.07; gas; (air = 1)', '2.0; vapor; (air = 1)', '1.25; gas; (air = 1) 1.0', '2.07; vapor; (air = 1) 25 °C', '2.07; vapor; (air = 1) 20-25 °C', '2.07; vapor; (air = 1) 760 mmHg', '2.07; vapor; (air = 1) 1013 hPa', '2.07; vapor; (air = 1) 1992']) expect(readDensity([t]), t).toBeNull();
     expect(readDensity(['2.07; vapor; (air = 1); 0.60 at 20 °C (liquid)'])).toBe(0.6);
   });
 });

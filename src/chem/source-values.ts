@@ -539,7 +539,7 @@ export function solutionDensity(before: string): boolean {
 /** Whether the parts after a density's, between semicolons, are the word gas or vapor and at most the source, which says what the density is of: "1.25; gas; (NTP, 1992)"; not "0.637; vapor; about 3.4" or "0.79; vapor; (air = 1) 2.4", the vapor's own. */
 export const gasAlone = (part: string | undefined, next: string | undefined): boolean => /^\s*(?:gas|vapou?r)\s*$/i.test(part ?? '') && /^\s*(?:\(|$)/.test(next ?? '')
   // (only a vapor's own number after the bracket: "(air = 1)" alone says that the number before is against air, and so does one with a temperature, a pressure or a year after it)
-  && !(/vap/i.test(part ?? '') && /^\s*\( ?air ?= ?1(?:\.0{1,3})? ?\) ?:? ?(?!(?:1[89]|20)\d\d\b)\d+(?:\.\d+)?(?![\d.]| ?(?:°|º|deg|[CFK]\b|atm|mm|torr|[km]?Pa|m?bar|psi|in\.? ?Hg))/i.test(next ?? ''));
+  && !(/vap/i.test(part ?? '') && /^\s*\( ?air ?= ?1(?:\.0{1,3})? ?\) ?:? ?(?!(?:1[89]|20)\d\d\b)\d+(?:\.\d+)?(?!\d|\.\d| ?(?:[-–−] ?\d+(?:\.\d+)? ?)?(?:°|º|deg|[CFK]\b|atm|mm|torr|[hkm]?Pa|m?bar|psi|in\.? ?Hg))/i.test(next ?? ''));
 /** Whether a part of a density's text gives a gas's in kg/m³, g/dm³ or their powers: "1.25 kg/m³", "1.25 g/dm³", "1.25 g L-1", under 50; not "1050 g/dm³" or a solubility. The number after it is then against air. */
 export function gasInUnit(part: string): boolean {
   const m = /^[^\d]{0,40}(\d+(?:\.\d+)?)\s?(?:kg ?(?:\/ ?(?:cu\.? ?m|m\^?[3³])|[·.]? ?m ?\^?[-−⁻][3³])|g ?(?:\/ ?dm\^?[3³]|[·.]? ?(?:dm ?\^?[-−⁻][3³]|l ?\^?[-−⁻][1¹])))/i.exec(part.slice(0, 200));
@@ -597,7 +597,7 @@ function withoutMixture(part: string): string {
   const from = [...before.slice(0, Math.max(0, last)).matchAll(/[,.] | and /g)].pop()?.index ?? 0;
   // (and a reading after it that is said to be the pure compound's stays: "132 °C (open cup) for the 80:20 mixture, 127 °C (closed cup) for the pure compound")
   // (never from its decimal point: 127.5 °C is no 5 °C)
-  const pure = /\bmixture\b[^,.]{0,40}(?:[,.](?!\d)| and) ?((?:[a-z]+ ){0,2}[<>~]? ?\d{1,4}(?:\.\d{1,2})? ?° ?[CF]\b(?: ?\((?:open|closed)[- ]cup\))? ?(?:\((?:pure|neat|undiluted)\)|(?:for|of) (?:the )?(?:pure|neat|undiluted) (?:compound|substance|material|product|liquid|chemical|solvent|isomer)\b))/i.exec(part.slice(at));
+  const pure = /\bmixture\b(?:,|[^,.]{0,40}(?:[,.](?!\d)| and)) ?((?:[a-z]+ ){0,2}[<>~]? ?\d{1,4}(?:\.\d{1,2})? ?° ?[CF]\b(?: ?\((?:open|closed)[- ]cup\))? ?(?:\((?:pure|neat|undiluted)\)|(?:for|of) (?:the )?(?:pure|neat|undiluted) (?:compound|substance|material|product|liquid|chemical|solvent|isomer)\b))/i.exec(part.slice(at));
   return [part.slice(0, from), pure?.[1] ?? ''].filter(Boolean).join(', ');
 }
 /** One reading in two units, the second in brackets or after a slash: "174 °F/ 345 °C", "106-109 °F /(41.11-42.78 °C)/". */
