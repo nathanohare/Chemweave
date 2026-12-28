@@ -64,6 +64,17 @@ export function powerTyped(power: string | undefined, glued: boolean): number | 
   return (glued && /^\d/.test(power)) || Math.abs(n) > 12 ? null : n;
 }
 
+/**
+ * Whether a percentage format shows this typed amount with its %: the section its sign picks (0%;0 shows 5 as 500%),
+ * or, with conditions, the one that the number it becomes (a hundredth of it) meets.
+ */
+function showsPercent(numFmt: string, typed: number): boolean {
+  const plain = numFmt.replace(/"[^"]*"|\\.|_.|\*./g, '');
+  if (/\[[<>=]/.test(plain)) return isPercent(numFmt, typed / 100);
+  const parts = plain.replace(/\[[^\]]*\]/g, '').split(';');
+  return (typed < 0 && parts.length > 1 ? parts[1] : parts[0]).includes('%');
+}
+
 /** A number typed with a unit after it: the unit, the number and its decimal places. */
 function typedWithUnit(s: string, units: Unit[] = UNITS): { u: Unit; value: number; decimals: number } | null {
   // (no amount is this long, and the pattern below takes seconds on a very long run of digits)
@@ -177,7 +188,7 @@ export function unitEntry(input: string, numFmt: string | undefined, heading?: s
   // can't be shown there and stays text ("5%" alone is no unit here: it is left to be read as a percentage). Judged
   // by the part of the format that shows this number (0%;General shows one below 0 as it is)
   const inPct = typedWithUnit(s);
-  if (inPct && inPct.u.unit !== '%' && Number.isFinite(inPct.value) && isPercent(numFmt, inPct.value)) {
+  if (inPct && inPct.u.unit !== '%' && Number.isFinite(inPct.value) && showsPercent(numFmt, inPct.value)) {
     const of = SIZES[inPct.u.unit]?.of;
     return { input: of === 'loading' || of === 'percent' ? String(Number((inPct.value / 100).toPrecision(15))) : `'${input}` };
   }

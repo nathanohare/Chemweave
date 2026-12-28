@@ -23,6 +23,12 @@ describe('a unit typed into a percentage cell', () => {
     expect(unitEntry('5 mol%', '[=0]0;0.0%').input).toBe('0.05');
   });
 
+  it('judges a two-section format by the sign of the number', () => {
+    expect(unitEntry('5 mol%', '0%;0').input).toBe('0.05');
+    expect(unitEntry('5 mol%', '0.00%;0.00').input).toBe('0.05');
+    expect(unitEntry('5 mol%', '[<1]0%;0').input).toBe('0.05');
+  });
+
   it('leaves very long text alone', () => {
     const long = `${'1'.repeat(100_000)}\nx`;
     const t = performance.now();
