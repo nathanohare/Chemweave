@@ -27,7 +27,7 @@ import type { ContentControl, KeptParts } from '../io/kept-parts';
 import type { ChartBox } from '../sheet/chart-box';
 import type { DocHyphenation } from '../text/hyphenate';
 import { allHf, hfObjectIds } from './hf-bodies';
-import { innerObjects, objectsInText, type PageOf } from './inner-objects';
+import { innerObjects, innerPlaces, objectsInText, type PageOf } from './inner-objects';
 import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldDoc, type FieldObj } from './fields';
 import { pushAll } from '../io/min-max';
 
@@ -1820,6 +1820,8 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
+    // (a page number in a table is its row's, in a text box or an endnote its own)
+    const inside = pages && order.some((id) => { const o = t.objects[id]; return o?.kind === 'field' && o.code === 'page'; }) ? innerPlaces({ runs: top, objects: t.objects }) : undefined;
     let doc = { runs: top, paras: t.paras ?? [], objects: t.objects, hf: t.hf, props: t.props, gone, shown };
     // (a reference to a bookmark's words last, each round with its own idea of the words: the other fields in them are part of those, also those in the headers and footers)
     for (const words of [false, true]) {
@@ -1829,7 +1831,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       for (const id of order) {
         const o = t.objects[id];
         if (o?.kind !== 'field' || (o.code === 'ref') !== words) continue;
-        const text = fieldText(o, doc, at.get(id) ?? 0, pages, pageCount, cache) || (needsPages(o) ? '1' : '');
+        const text = fieldText(o, doc, at.get(id) ?? 0, pages, pageCount, cache, inside?.get(id)) || (needsPages(o) ? '1' : '');
         shown.set(id, text);
         doc.shown.set(id, text);
       }

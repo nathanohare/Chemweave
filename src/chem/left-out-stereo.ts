@@ -17,14 +17,25 @@ const OPPOSITE = 165, RIGHT = [70, 110] as const;
 /** A larger structure is not looked at (the axes of a long polyphenylene take seconds): atoms, bonds, and atoms times rounds. */
 const MOST_ATOMS = 600, MOST_BONDS = 900, MOST_STEPS = 400_000;
 
+/** The hydrogens of a carbon, drawn or not, by its bonds to other atoms; '' for any other atom, and for one on a metal, whose bond can be drawn several ways. */
+function carbonH(m: Mol, i: number): number | '' {
+  // (a coordination or hydrogen bond, 9 and 10 in a molfile, takes none)
+  const a = m.atoms[i], bonds = m.nbrs[i].filter((n) => n.order < 9 && (m.atoms[n.to].z !== 1 || m.atoms[n.to].iso > 0));
+  if (a.z !== 6 || bonds.some((n) => isMetal(m.atoms[n.to].z))) return '';
+  // (bonds drawn as aromatic: a ring carbon with one hydrogen, or none where a third atom is on it)
+  if (bonds.some((n) => n.order > 3)) return Math.max(0, 3 - bonds.length);
+  return Math.max(0, 4 - Math.abs(a.charge) - bonds.reduce((t, n) => t + n.order, 0));
+}
+
 /**
  * Marks of the heavy atoms (and hydrides), the same for atoms the bonds can't tell apart. By elements, isotopes and what is joined
- * alone: a dative bond or a pair of charges, a Kekulé form and a drawn hydrogen are ways of drawing one ligand.
+ * alone, and by the hydrogens on a carbon (propylamine is no allylamine): a dative bond or a pair of charges, a Kekulé form and a
+ * drawn hydrogen are ways of drawing one ligand.
  */
 function ligandMarks(m: Mol): string[] | null {
   const counts = m.atoms.map((a, i) => a.z !== 1 || a.iso > 0 || m.nbrs[i].some((n) => isMetal(m.atoms[n.to].z)));
   const next = m.nbrs.map((l) => l.filter((n) => counts[n.to]).map((n) => n.to));
-  let now = m.atoms.map((a, i) => (counts[i] ? `${a.z}/${a.iso}` : '')), kinds = new Set(now).size;
+  let now = m.atoms.map((a, i) => (counts[i] ? `${a.z}/${a.iso}/${carbonH(m, i)}` : '')), kinds = new Set(now).size;
   // bounded: each round but the last has more kinds of atom than the one before it, and no more than there are atoms
   for (let left = MOST_STEPS; ;) {
     left -= now.length;
