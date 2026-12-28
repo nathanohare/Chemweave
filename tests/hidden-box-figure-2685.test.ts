@@ -40,6 +40,7 @@ describe('a figure inside a hidden text box', () => {
   it('has no alt text made from its structure', async () => {
     const xml = strFromU8(unzipSync(await writeDocx(boxed(hidden), deps))['word/document.xml']);
     expect(xml).not.toContain('descr="Chemical structure');
+    // no source needed: the stand-in above, which must not be written
     expect(xml).not.toContain('c1ccccc1');
   });
 
