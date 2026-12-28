@@ -2159,9 +2159,10 @@ function filterColumnXml(colId: number, cond: Condition): string {
 
 // ---------------------------------------------------------------- reading
 
-/** Colours of Office's standard theme, for files that don't carry their own. */
 /** A theme's colors in the order cells number them (18.8.3: light 1 before dark 1). */
+// duplicate-ok: the order counts here, and it is not that of dml-color.ts's set of names
 const THEME_SLOTS = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
+/** Colours of Office's standard theme, for files that don't carry their own. */
 const OFFICE_THEME = ['FFFFFF', '000000', 'E7E6E6', '44546A', '4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47', '0563C1', '954F72'];
 /** The first colours of Excel's old numbered palette. */
 const INDEXED = ['000000', 'FFFFFF', 'FF0000', '00FF00', '0000FF', 'FFFF00', 'FF00FF', '00FFFF', '000000', 'FFFFFF', 'FF0000', '00FF00', '0000FF', 'FFFF00', 'FF00FF', '00FFFF',
