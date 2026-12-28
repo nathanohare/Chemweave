@@ -914,7 +914,7 @@ export class Renderer {
 
   /**
    * About how far the longest atom label reaches from its atom (a long condensed label, or a
-   * label on a structure scaled up), or a stereo label with a place and size of its own from its
+   * label on a structure scaled up), or a stereo label or atom number with a place and size of its own from its
    * atom or bond, so a tile draws the atoms whose labels reach into it.
    * Counted from the labels' lengths, generously, once for each change to the drawing.
    */
@@ -926,6 +926,7 @@ export class Renderer {
     for (const b of doc.bonds.values()) own(b.stereoLabel);
     for (const a of doc.atoms.values()) {
       own(a.stereoLabel);
+      if (a.showNumber && a.numberLabel && a.atomNumber) own({ ...a.numberLabel, text: a.atomNumber });
       if (a.z === 6 && !a.label && !a.showCarbon && !a.isotope) continue;
       // (an element's own label: its symbol, hydrogens and charge)
       const chars = (a.label?.length ?? 4) + (a.charge || a.isotope ? 3 : 0);
@@ -1247,18 +1248,18 @@ export class Renderer {
     const colored: Bond[] = [];
     // depth shading: structures in 3-D fade from the near colour to the far one, by steps
     const back = depthShadePrefs.on ? depthFractions(doc) : null;
-    const shaded = new Map<string, { bb: BondBatch; k: number; step: number }>();
+    const shaded = new Map<string, { bb: BondBatch; k: number; step: number; bold: number }>();
     for (const b of bondSet) {
       const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
       if (!p || !q) continue;
       if ((p.x < vis.x1 && q.x < vis.x1) || (p.x > vis.x2 && q.x > vis.x2) || (p.y < vis.y1 && q.y < vis.y1) || (p.y > vis.y2 && q.y > vis.y2)) continue;
-      // (a bond with its own bold width is stroked on its own, as coloured ones are)
-      if (b.color || b.boldWidth !== undefined || this.piColors?.has(b.id)) { colored.push(b); continue; }
       const bp = back?.get(p.id), bq = back?.get(q.id);
+      // (a bond with its own bold width is stroked on its own, as colored ones are, unless it fades with its depth)
+      if (b.color || this.piColors?.has(b.id) || (b.boldWidth !== undefined && (bp === undefined || bq === undefined))) { colored.push(b); continue; }
       if (bp !== undefined && bq !== undefined) {
-        const k = b.s ?? 1, step = shadeStep((bp + bq) / 2), key = `${step}/${k}`;
+        const k = b.s ?? 1, step = shadeStep((bp + bq) / 2), bold = b.boldWidth !== undefined ? b.boldWidth / k : st.boldWidth, key = `${step}/${k}/${bold}`;
         let sb = shaded.get(key);
-        if (!sb) shaded.set(key, (sb = { bb: newBatch(this.makePath), k, step }));
+        if (!sb) shaded.set(key, (sb = { bb: newBatch(this.makePath), k, step, bold }));
         this.bondOrSpokes(doc, b, p, q, sb.bb);
         continue;
       }
@@ -1271,7 +1272,7 @@ export class Renderer {
     // furthest first, so nearer lines lie over them
     for (const sb of [...shaded.values()].sort((x, y) => y.step - x.step)) {
       const look = shadeLook(sb.step);
-      this.strokeBatch(ctx, sb.bb, sb.k * look.width, st.lineWidth, st.boldWidth, look.color);
+      this.strokeBatch(ctx, sb.bb, sb.k * look.width, st.lineWidth, sb.bold, look.color);
     }
     for (const b of colored) {
       const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
@@ -1539,7 +1540,7 @@ export class Renderer {
       he = (wedgeWidth({ ...ds, boldWidth: w.boldWidth })) / 2;
     } else if (b.display === 'bold' && (single || (b.order === 2 && this.bondInfo(doc, b).side !== 0))) {
       hs = he = w.boldWidth / 2;
-      if (crossingGapsCached(doc, b, w.marginWidth + w.lineWidth / 2, (o) => this.frontLines(doc, o)).length) return null;
+      if (crossingGapsCached(doc, b, w.marginWidth + w.lineWidth / 2, (o) => this.frontLines(doc, o), (o) => atomDrawn(doc, o.a1)).length) return null;
     } else return null;
     const [s, e] = this.bondEnds(doc, p, q);
     return len(sub(e, s)) < 0.01 ? null : { s, e, hs, he };
@@ -1646,7 +1647,7 @@ export class Renderer {
     const nrm = perp(dir);
     const gap = doubleBondGap(st);
     // a bond behind a bond that crosses it has a gap there
-    const gaps = crossingGapsCached(doc, b, w.marginWidth + w.lineWidth / 2, (o) => this.frontLines(doc, o));
+    const gaps = crossingGapsCached(doc, b, w.marginWidth + w.lineWidth / 2, (o) => this.frontLines(doc, o), (o) => atomDrawn(doc, o.a1) || atomDrawn(doc, o.a2));
     const pq = sub(q, p), pq2 = dot(pq, pq) || 1;
     const along = (x: Vec) => dot(sub(x, p), pq) / pq2;
     // Square or part-round ends (a setting): thin lines are cut square, each free end gets its
@@ -1680,7 +1681,8 @@ export class Renderer {
       // a scrap left between a gap and the bond's end (or between two gaps) would show as a dot
       const scrap = (2 * st.lineWidth) / (len(sub(c, a)) || 1);
       const piece = (t0: number, t1: number) => { if (t1 - t0 < scrap) return; seg(path, at(t0), at(t1), t0 > 0 || capA, t1 < 1 || capC); };
-      for (const [g0, g1] of gaps) {
+      // (from a to c, so from the last gap back for a line drawn backwards)
+      for (const [g0, g1] of fc < fa ? [...gaps].reverse() : gaps) {
         let t0 = (g0 - fa) / (fc - fa), t1 = (g1 - fa) / (fc - fa);
         if (t0 > t1) [t0, t1] = [t1, t0];
         if (t1 <= from || t0 >= 1) continue;
@@ -1688,6 +1690,24 @@ export class Renderer {
         from = Math.max(from, t1);
       }
       if (from < 1) piece(from, 1);
+    };
+    /** Is this point of the bond (a dot, the middle of a wave) in a gap where another bond crosses in front? */
+    const inGap = (x: Vec) => gaps.length > 0 && ((g) => gaps.some(([g0, g1]) => g > g0 && g < g1))(along(x));
+    // a wave from x to y about the bond, swinging to n: left out in a gap, and started again after it
+    let pen: Vec | null = null;
+    const wave = (x: Vec, m: Vec, y: Vec) => {
+      if (inGap(mul(add(x, y), 0.5))) { pen = null; return; }
+      if (pen !== x) thin.moveTo(x.x, x.y);
+      thin.quadraticCurveTo(m.x, m.y, y.x, y.y);
+      pen = y;
+    };
+    // the outline of a hollow wedge from a to c, in pieces where a bond crosses in front
+    const hollow = (a: Vec, c: Vec, na: number, nc: number) => {
+      const [a1, c1, c2, a2] = [add(a, mul(nrm, na)), add(c, mul(nrm, nc)), sub(c, mul(nrm, nc)), sub(a, mul(nrm, na))];
+      if (gaps.length) { line(thin, a1, c1, true, true); line(thin, c1, c2, true, true); line(thin, c2, a2, true, true); line(thin, a2, a1, true, true); return; }
+      thin.moveTo(a1.x, a1.y);
+      for (const x of [c1, c2, a2]) thin.lineTo(x.x, x.y);
+      thin.closePath();
     };
     // a line of a double or triple bond set off to one side can still run under a charge
     const offLine = (path: Path2D, a: Vec, c: Vec, capA = true, capC = true, extra = 0) => { const [u, v] = this.clearCharges(doc, p, q, a, c, extra); line(path, u, v, capA, capC); };
@@ -1833,6 +1853,7 @@ export class Renderer {
           const n = Math.min(MAX_HASHES, Math.max(2, Math.floor(l / step) + 1));
           for (let i = 0; i < n; i++) {
             const c = add(s, mul(d, i / (n - 1)));
+            if (inGap(c)) continue;
             fills.moveTo(c.x + r, c.y);
             fills.arc(c.x, c.y, r, 0, Math.PI * 2);
           }
@@ -1840,12 +1861,7 @@ export class Renderer {
         }
         case 'hollowWedge': {
           // the outline of a wedge, as ChemDraw 25 strokes it: a line width across at a1, a wedge's width at a2
-          const he = wedgeWidth(st) / 2, ne = st.lineWidth / 2;
-          thin.moveTo(s.x + nrm.x * ne, s.y + nrm.y * ne);
-          thin.lineTo(e.x + nrm.x * he, e.y + nrm.y * he);
-          thin.lineTo(e.x - nrm.x * he, e.y - nrm.y * he);
-          thin.lineTo(s.x - nrm.x * ne, s.y - nrm.y * ne);
-          thin.closePath();
+          hollow(s, e, st.lineWidth / 2, wedgeWidth(st) / 2);
           break;
         }
         case 'wavyWedge': {
@@ -1855,12 +1871,13 @@ export class Renderer {
           const lw = len(sub(end, s));
           const waves = Math.min(MAX_HASHES, Math.max(3, Math.round(lw / (st.bondLength * 0.075))));
           const step = lw / waves;
-          thin.moveTo(s.x, s.y);
+          let at: Vec = s;
           for (let i = 0; i < waves; i++) {
             const c = add(s, mul(dir, step * (i + 1)));
             const amp = he * 2 * (i + 1) / waves;
             const m = add(add(s, mul(dir, step * (i + 0.5))), mul(nrm, (i % 2 ? -1 : 1) * amp));
-            thin.quadraticCurveTo(m.x, m.y, c.x, c.y);
+            wave(at, m, c);
+            at = c;
           }
           break;
         }
@@ -1868,12 +1885,12 @@ export class Renderer {
           const waves = Math.min(MAX_HASHES, Math.max(2, Math.round(l / (st.bondLength * 0.11))));
           const step = l / waves;
           const amp = st.bondLength * 0.07;
-          thin.moveTo(s.x, s.y);
+          let a: Vec = s;
           for (let i = 0; i < waves; i++) {
-            const a = add(s, mul(dir, step * i));
             const c = add(s, mul(dir, step * (i + 1)));
             const m = add(add(a, mul(dir, step / 2)), mul(nrm, (i % 2 ? -1 : 1) * amp * 2));
-            thin.quadraticCurveTo(m.x, m.y, c.x, c.y);
+            wave(a, m, c);
+            a = c;
           }
           break;
         }
@@ -1943,22 +1960,19 @@ export class Renderer {
         const most = Math.min(wide * 2, Math.max(lw, 2 * (gap - lw * 1.5)));
         const waves = Math.min(MAX_HASHES, Math.max(3, Math.round(run / (st.bondLength * 0.075))));
         const step = run / waves;
-        thin.moveTo(a.x, a.y);
+        let at = a;
         for (let i = 0; i < waves; i++) {
           const to = add(a, mul(dirv, step * (i + 1)));
           const amp = most * (i + 1) / waves;
           const m = add(add(a, mul(dirv, step * (i + 0.5))), mul(nrm, (i % 2 ? -1 : 1) * amp));
-          thin.quadraticCurveTo(m.x, m.y, to.x, to.y);
+          wave(at, m, to);
+          at = to;
         }
         return true;
       }
       if (b.display === 'hollowWedge') {
         // (its outline, as the single bond's is stroked)
-        thin.moveTo(a.x + nrm.x * lw / 2, a.y + nrm.y * lw / 2);
-        thin.lineTo(c.x + nrm.x * wide, c.y + nrm.y * wide);
-        thin.lineTo(c.x - nrm.x * wide, c.y - nrm.y * wide);
-        thin.lineTo(a.x - nrm.x * lw / 2, a.y - nrm.y * lw / 2);
-        thin.closePath();
+        hollow(a, c, lw / 2, wide);
         return true;
       }
       if (b.display === 'wedge') {

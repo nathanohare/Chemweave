@@ -4458,11 +4458,17 @@ export function noPairWithBond(label: string, order: number): boolean {
   if (!/[=≡]/.test(label) || NICKNAMES[label]) return false;
   // (PhCH=C on a double bond is a vinylidene, joined by its last C, not by its ring)
   if (order > 1 && /[=≡]C$/.test(label)) return true;
-  const items = joinedByLast(groupItems(formulaGroups(tokenize(label)))), out = items?.some(isBond) ? leadingGroupsFirst(items) : null;
-  if (!out) return false;
-  const b = new LabelBuilder(0);
-  b.seq(out);
-  return order > 1 || !b.finish() || b.shortOfHydrogens() || b.fillsAny();
+  try {
+    const items = joinedByLast(groupItems(formulaGroups(tokenize(label)))), out = items?.some(isBond) ? leadingGroupsFirst(items) : null;
+    if (!out) return false;
+    const b = new LabelBuilder(0);
+    b.seq(out);
+    return order > 1 || !b.finish() || b.shortOfHydrogens() || b.fillsAny();
+  } catch (e) {
+    // (a label of thousands of atoms, Me2001C=O, is not read)
+    if (!(e instanceof TooBig)) throw e;
+    return false;
+  }
 }
 
 /**

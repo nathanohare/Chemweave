@@ -9,6 +9,7 @@
 // gained one π bond, and only the new line is marked as forming. A whole bond is marked only when
 // the bond itself (its σ bond) goes or comes.
 
+import { arrowDrawn, figureHeld } from '../editor/frames';
 import { Doc, type Shape } from '../model';
 import { orbitalPartsOf } from '../chem/orbitals';
 import { shapeBox } from '../objects';
@@ -175,6 +176,8 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
   // the text among them: every condition the arrows have, however far up its lines reach, and any
   // other whose box (not just where its first line starts) meets theirs
   const texts = new Set(plan.texts ?? []), measure = plainMeasure(doc);
+  // (nor what a figure hidden in the Selection Pane drew, which has no Hide of its own)
+  const hidden = figureHeld(doc).hidden;
   const meets = (r: Rect) => r.x1 <= box.x2 && r.x2 >= box.x1 && r.y1 <= box.y2 && r.y2 >= box.y1;
   out.bulk(() => {
     for (const id of atoms) {
@@ -185,11 +188,11 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
       out.addAtom(a.x, a.y, a.z, copy);
     }
     for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
-    for (const r of doc.arrows.values()) if (plan.arrows.includes(r.id) || (inside(r.tail.x, r.tail.y) && inside(r.head.x, r.head.y))) out.addArrow(structuredClone(r));
-    for (const c of doc.captions.values()) if (!c.ph && !c.hidden && (texts.has(c.id) || meets(measure.captionBox(c)))) out.addCaption(structuredClone(c));
+    for (const r of doc.arrows.values()) if (arrowDrawn(doc, r) && (plan.arrows.includes(r.id) || (inside(r.tail.x, r.tail.y) && inside(r.head.x, r.head.y)))) out.addArrow(structuredClone(r));
+    for (const c of doc.captions.values()) if (!c.ph && !c.hidden && !c.ole?.hidden && !hidden.captions.has(c.id) && (texts.has(c.id) || meets(measure.captionBox(c)))) out.addCaption(structuredClone(c));
     const take = new Set<number>();
     for (const s of doc.shapes.values()) {
-      if (s.hidden) continue;
+      if (s.hidden || s.ole?.hidden) continue;
       const fill = s.kind === 'ring' && !!s.ring?.length && s.ring.every((a) => atoms.has(a));
       const line = s.kind === 'line' && inside(s.x1, s.y1) && inside(s.x2, s.y2);
       // every symbol on the structures, as drawn: circled charges, radical-ion signs, lone pairs,
@@ -207,7 +210,7 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
     }
     // (worked through until nothing more comes, as a ChemDraw orbital's lobes each meet the next)
     const todo = [...take], partsOf = orbitalPartsOf(doc);
-    const add = (t: Shape) => { if (!t.hidden && !take.has(t.id)) { take.add(t.id); todo.push(t.id); } };
+    const add = (t: Shape) => { if (!t.hidden && !t.ole?.hidden && !take.has(t.id)) { take.add(t.id); todo.push(t.id); } };
     while (todo.length) {
       const s = doc.shapes.get(todo.pop()!)!;
       if (s.kind === 'bracket' && s.bracketPair !== undefined) {
