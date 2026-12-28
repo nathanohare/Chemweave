@@ -1611,9 +1611,31 @@ function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null, fla
  */
 export function mayHaveShapedRing(doc: Doc, atoms: Set<number>): boolean {
   if (atoms.size < 6) return false;
-  let ends = 0;
-  for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) if (!outsideValence(doc.bonds.get(bid)!)) ends++;
-  return ends / 2 >= atoms.size && !onHexGrid(doc, atoms);
+  return hasValenceRing(doc, atoms) && !onHexGrid(doc, atoms);
+}
+
+/** A ring among these atoms, part by part as joined by ordinary bonds: a water held by a hydrogen bond, or a counter-ion, doesn't hide it. */
+function hasValenceRing(doc: Doc, atoms: Set<number>): boolean {
+  const seen = new Set<number>();
+  for (const start of atoms) {
+    if (seen.has(start)) continue;
+    const stack = [start];
+    let n = 0, ends = 0;
+    seen.add(start);
+    while (stack.length) {
+      const id = stack.pop()!;
+      n++;
+      for (const bid of doc.adj.get(id) ?? []) {
+        const bond = doc.bonds.get(bid)!;
+        if (outsideValence(bond)) continue;
+        ends++;
+        const to = bond.a1 === id ? bond.a2 : bond.a1;
+        if (!seen.has(to)) { seen.add(to); stack.push(to); }
+      }
+    }
+    if (ends / 2 >= n) return true;
+  }
+  return false;
 }
 
 /**
