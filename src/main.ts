@@ -524,6 +524,7 @@ const pickTemplate = later(() => import('./ui/template-gallery'), 'pickTemplate'
 const askEnergy = later(() => import('./ui/energy-dialog'), 'askEnergy');
 import type { EnergyStructureHooks } from './ui/energy-dialog';
 import { dragPress } from './ui/drag-press';
+import { paneEdge } from './ui/pane-edge';
 import { withoutBom } from './text/bom';
 import { trimEndChars } from './text/space-runs';
 
@@ -13848,6 +13849,10 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     const title = got.title.trim();
     const target = await saveFileDialog(`${fitStem(safeFilename(title), `.${packed.SI_FILE_EXT}`)}.${packed.SI_FILE_EXT}`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target || target.ref.kind !== 'path') return null;
+    // (what is there as it is chosen, as Save As asks)
+    const stampAt = (path: string): Promise<string | null | undefined> => siCall<string | null>('si_share_stamp', { project: packed.asSiFile(path) }).catch(() => undefined);
+    const there = await stampAt(target.ref.path);
+    if (there === undefined) { await showError(`Whether a file is already there could not be read, so the project was not made. Try again, or choose another place.`); return null; }
     const file = await siTarget(target.ref.path);
     if (!file) return null;
     let w: SiWorkingT;
@@ -13855,11 +13860,15 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     const p = await openSiWorking(w, file, { create: title });
     // (the file is there from the start, as a new Word file saved is)
     const tab = p && siTabOf(p);
-    if (tab && await saveSiFile(tab, 'saved', true)) {
-      const st = siFileStates.get(p);
+    const st = p && siFileStates.get(p);
+    if (tab && await saveSiFile(tab, 'saved', true, undefined, there)) {
       // (no AutoSave of the plain kind before it is shared)
       if (st) st.sharing = true;
       try { await shareSiSaved(tab); } finally { if (st) st.sharing = false; }
+    } else if (st && await stampAt(file) !== there) {
+      // (another program saved a file there meanwhile: the next save asks before it replaces that)
+      st.stamp = null;
+      st.stampUnknown = true;
     }
     return p;
   }
@@ -14460,6 +14469,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   let asked = false;
   let replaced: Tab[] = [];
   let end: (() => void) | null = null;
+  // (the file chosen, as it was then: what another program saves there from here on isn't written over)
+  let chosen: Awaited<ReturnType<typeof readWebStamp>> | null = null, isOwn = false;
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
   if (as || (ref.kind === 'none' && canSaveBack())) {
     const target = await saveFileDialog((another ? freeName(name, [name, ...ws.namesOpen]) : name).replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
@@ -14467,8 +14478,10 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
     if (target.ref.kind === 'handle') {
       ({ replaced, end } = await ws.takeHandle(target.ref.handle, p.readOnly ? undefined : tab));
+      chosen = await readWebStamp(target.ref.handle);
       // (its own file, emptied by now: the project is unsaved if this save fails)
       if (st.ref.kind === 'handle' && await sameFile(st.ref.handle, target.ref.handle)) {
+        isOwn = true;
         st.counter.saved = st.counter.changes - 1;
         st.copied = -1;
         st.stamp = await stampOf(st.ref);
@@ -14496,6 +14509,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   if (!asked && ref.kind === 'none' && canSaveBack()) return false;
   const fresh = asked;
   const run = (async (): Promise<boolean | 'save-as'> => {
+    // (the project's own file, as it is once its saves under way are over)
+    if (isOwn && ref.kind === 'handle') chosen = await readWebStamp(ref.handle);
     // what is being typed is written to the project first
     await siMode?.saved(p).catch(() => {});
     if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
@@ -14525,6 +14540,10 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       if (how === 'saved' && st.folder.files.size > 300) { flash(`Saving ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
       const data = await packWeb(st);
       if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
+      const at = chosen && ref.kind === 'handle' ? await readWebStamp(ref.handle) : null;
+      if (at && !at.now && at.missing === false) { await showError(`${name} could not be read just now, so nothing was saved over it: another program may be saving there. Try again, or choose another name.`); return false; }
+      // (the browser empties the file as it is chosen: one still empty has nothing to lose, whatever its time)
+      if (chosen && at?.now?.size && webSavedOverCheck(chosen.now, at.now)) { await showError(`${name} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
       await writeFile(ref, name, data, CHEMSI);
     } catch (e) {
       const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
@@ -17670,7 +17689,9 @@ applySplitWidth();
 
 // ---------------------------------------------------------------- Slides: the slide list's width and the speaker notes (drag their edges)
 
-const slidePanes = { width: 160, notes: true, notesH: 32 };
+/** The slide list's usual width, which a double-click on its edge gives it again. */
+const SLIDE_PANE_DEFAULT = 160;
+const slidePanes = { width: SLIDE_PANE_DEFAULT, notes: true, notesH: 32 };
 /** The width of this system's scroll bar (0 where scroll bars float over the content, as on a Mac). */
 const SCROLLBAR_W = (() => {
   const probe = document.createElement('div');
@@ -17691,6 +17712,8 @@ function applySlidePanes(): void {
     b.setAttribute(b.getAttribute('role') === 'menuitemcheckbox' ? 'aria-checked' : 'aria-pressed', String(slidePanes.notes));
   }
   if (slideList.thumbW !== thumbFor(slidePanes.width)) slideList.setThumbW(thumbFor(slidePanes.width), true);
+  // (the width it was given from the settings, not from its own edge: the edge says the new one)
+  listEdgeRefresh?.();
 }
 
 /** Drag a pane's edge: `at` turns the pointer's place into the new size; the size is kept in settings when you let go. */
@@ -17726,14 +17749,26 @@ function dragEdge(h: HTMLElement, at: (ev: PointerEvent) => void, done: () => vo
     e.preventDefault();
   });
 }
+/** The slide list's edge, for the width it reads out when the settings give the list another one. */
+let listEdgeRefresh: (() => void) | null = null;
 const listHandle = $<HTMLElement>('#slide-list-handle');
-dragEdge(listHandle, (ev) => {
-  const left = $('#slide-list').getBoundingClientRect().left;
-  slidePanes.width = Math.round(Math.min(SLIDE_PANE_MAX, Math.max(SLIDE_PANE_MIN, ev.clientX - left)));
-  workEl.style.setProperty('--slide-pane-w', `${slidePanes.width}px`);
-  slideList.setThumbW(thumbFor(slidePanes.width));
-}, () => slideList.setThumbW(thumbFor(slidePanes.width), true));
-listHandle.addEventListener('dblclick', () => { slidePanes.width = 160; applySlidePanes(); storeSettings(); });
+// (the same edge as the Reviewing Pane's and the Chart Data pane's: dragged, or moved with the keys)
+({ refresh: listEdgeRefresh } = paneEdge({
+  grip: listHandle, pane: $('#slide-list'), side: 'left', name: 'slide list',
+  width: () => slidePanes.width,
+  shown: () => $('#slide-list').getBoundingClientRect().width || slidePanes.width,
+  held: (px) => Math.round(Math.min(SLIDE_PANE_MAX, Math.max(SLIDE_PANE_MIN, px))),
+  set: (px, how) => {
+    slidePanes.width = px ?? SLIDE_PANE_DEFAULT;
+    workEl.style.setProperty('--slide-pane-w', `${slidePanes.width}px`);
+    slideList.setThumbW(thumbFor(slidePanes.width), how !== 'moving');
+    listHandle.classList.toggle('dragging', how === 'moving');
+    if (how === 'moving') return;
+    // (a drag the browser called off keeps the size it had: nothing is saved)
+    if (how === 'ended') storeSettings();
+    mainResized();
+  },
+}));
 const notesHandle = $<HTMLElement>('#notes-handle');
 dragEdge(notesHandle, (ev) => {
   const bottom = $('#notes-pane').getBoundingClientRect().bottom;
