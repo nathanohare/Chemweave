@@ -700,7 +700,7 @@ const FONT_IN_FONT = /\\(?:math(?:rm|it|bf|sf|tt|cal|bb|frak|scr|normal)|text(?:
 const NAME_END = '\ue012';
 
 /** What is raised in LaTeX: the characters its commands stand for (and the dot of a radical, .- or (2.)-), without its other commands, braces, signs of math and signs of more scripts. */
-const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$\ue012]/g, '').replace(/^(\d*|\(\d*)\.(?=\)?[-+]$)/, '$1•').replace(/^\.$/, '•'), '\ue007');
+const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\ue012?\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$\ue012]/g, '').replace(/^(\d*|\(\d*)\.(?=\)?[-+]$)/, '$1•').replace(/^\.$/, '•'), '\ue007');
 
 /** The same in braces where it starts with a letter, or it would run into the name of a command before it (\alpha^{D}). */
 const raisedGroup = (s: string): string => { const r = raisedText(s); return /^[A-Za-z]/.test(r) ? `{${r}}` : r; };
@@ -716,7 +716,7 @@ function closingBraces(t: string): Map<number, number> {
   return out;
 }
 
-/** mhchem's formulas in a text (\ce{SO4^2-}) as plain text, however deep their braces go: a superscript goes on through its number (or n), its radical's dot and its sign, but not into the element after a mass number (^13C-NMR), and a subscript is on the line. */
+/** mhchem's formulas in a text (\ce{SO4^2-}) as plain text, however deep their braces go: a superscript goes on through its number (or n), its radical's dot and its sign, but not into the element after a mass number (^13C-NMR) or the hyphen before a ligand (\eta^5-C5H5), and a subscript is on the line. */
 function ceAsText(t: string): string {
   if (!t.includes('\\ce')) return t;
   const close = closingBraces(t);
@@ -726,7 +726,7 @@ function ceAsText(t: string): string {
     if (m.index < from || end === undefined) continue;
     out += t.slice(from, m.index);
     let at = start;
-    for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?!d?frac)[A-Za-z]+\s*)?\{)|(\\[A-Za-z]+(?:[-+](?![-+>A-Za-z]))?|\d*\.(?:\+|-(?:(?=->|[A-Z][a-z]?\^?\d?\+)|(?![->A-Za-z])))|\.(?!\d)|\d*[-+]|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
+    for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?!d?frac)[A-Za-z]+\s*)?\{)|(\\[A-Za-z]+(?:[-+](?![-+>A-Za-z]))?|\d*\.(?:\+|-(?:(?=->|[A-Z][a-z]?\^?\d?\+)|(?![->A-Za-z])))|\.(?!\d)|\d*\+|-|\d+-(?:(?=[A-Z][a-z]?\^?\d?\+)|(?![A-Za-z]))|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
       const i = start + s.index, brace = i + s[0].length - 1;
       if (i < at) continue;
       const to = s[1] ? close.get(brace)! : i + s[0].length;
@@ -769,7 +769,7 @@ export function delatex(text: string): string {
   let t = text.replace(/\\url\s*\{[^{}]*\}|(?:https?:\/\/|www\.|\b10\.\d{4,9}\/)[^\s{}]+|\\[^A-Za-z]|~/g, (m) => (m === '~' ? ' ' : m));
   // (a command's name stays apart from what follows once the \ce, the sign of a script or of math, or the mark between them has gone)
   t = ceAsText(t.replace(/\\[A-Za-z]+(?=[\\_$])/g, `$&${NAME_END}`));
-  t = t.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');
+  t = t.replace(/\\textendash\b\ue012?\s?|--/g, '–').replace(/\\textemdash\b\ue012?\s?/g, '—');
   t = t.replace(/\\~\{\}/g, '~').replace(/\\\\/g, ' ').replace(/\\([%_#$&{}])/g, (_m, c: string) => String.fromCharCode(0xe000 + LATEX_ESCAPED.indexOf(c))).replace(/\\[()]/g, '$');
   t = ensuredMath(t);
   const accent = (_m: string, mark: string, a?: string, b?: string) => {
@@ -790,11 +790,11 @@ export function delatex(text: string): string {
     return m;
   };
   const raised = (_m: string, group?: string, one?: string) => raisedGroup(group ?? one ?? '');
-  const plain = (m: string) => onePair(m).replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
-    .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd);
+  const plain = (m: string) => onePair(m).replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\ue012?\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
+    .replace(/\\([A-Za-z]+)\ue012?\s*/g, (cmd, k: string) => latexChar(k) ?? cmd);
   const math = (all: string, m: string, at: number, whole: string) => (isTwoPrices(all, whole[at + all.length]) ? all : plain(m));
   t = t.replace(/\ue010([^\ue010\ue011]*)\ue011/g, (_m, m: string) => plain(m)).replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
-  t = t.replace(/\\([A-Za-z]+)(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
+  t = t.replace(/\\([A-Za-z]+)\ue012?(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
   // small spaces, and marks that only say where a word may break
   t = t.replace(/\\[,;: ]/g, ' ').replace(/\\[-/!]/g, '');
   return t.replace(/[{}\ue012]/g, '').replace(/[\ue000-\ue006]/g, (c) => LATEX_ESCAPED[c.charCodeAt(0) - 0xe000]).replace(/\ue007/g, '^').replace(/\s+/g, ' ').trim();

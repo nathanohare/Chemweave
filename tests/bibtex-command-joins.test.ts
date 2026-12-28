@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { delatex, parseBibtex } from '../src/document/references';
 
 // What stands right after a LaTeX command (\alpha\ce{…}, \alpha_D, \textmu$m$) must not become part of the command's name.
-// The formulas are only text here: no chemistry value is tested.
+// How a formula is written: Fe2O3 and SO4^2- as in the IUPAC Red Book (Nomenclature of Inorganic Chemistry, IUPAC Recommendations 2005), and a
+// ligand's hapticity as a raised number with a hyphen after it, η⁵-C5H5 (IR-10.2.5.1). The rest is only text: no chemistry value is tested.
 describe('BibTeX: text right after a LaTeX command', () => {
   const cases: [string, string][] = [
     // a formula of mhchem after a command
@@ -22,7 +23,23 @@ describe('BibTeX: text right after a LaTeX command', () => {
     ['\\textalpha\\=x', 'αx̄'],
     ['$\\rm$Fe', 'Fe'],
     // raised
-    ['x$^{\\alpha\\ce{2+}}$', delatex('x$^{\\alpha{2+}}$')],
+    ['x$^{\\alpha\\ce{2+}}$', 'xα²⁺'],
+    // a space after what ended the name is still no space in math
+    ['$\\alpha_ D$', 'αD'],
+    ['$\\alpha_ 2$', 'α2'],
+    ['$\\alpha\\ce{ Fe}$', 'αFe'],
+    ['$\\ce{\\gamma} Al$', 'γAl'],
+    ['25$^\\circ\\ce{ C}$', '25°C'],
+    ['x$^{\\alpha\\ce{ 2+}}$', 'xα²⁺'],
+    ['a\\textit\\ce{ Fe}', 'aFe'],
+    ['a\\textendash\\ce{ Fe}', 'a–Fe'],
+    // but it is one outside math
+    ['\\textalpha\\ce{ Fe}', 'α Fe'],
+    // a hyphen after a raised number is a hyphen before a ligand, and a charge elsewhere
+    ['\\ce{Fe(\\eta^5-C5H5)2}', 'Fe(η⁵-C5H5)2'],
+    ['\\ce{$\\eta^5$-C5H5}', 'η⁵-C5H5'],
+    ['\\ce{SO4^2-}, \\ce{SO4^2-(aq)}, \\ce{SO4^2- + Ba^2+}', 'SO4²⁻, SO4²⁻(aq), SO4²⁻ + Ba²⁺'],
+    ['\\ce{^-OH} and \\ce{SO4^2-->}', '⁻OH and SO4²⁻->'],
     // what was right before
     ['$\\alpha \\ce{Fe2O3}$', 'αFe2O3'],
     ['$\\alpha$-\\ce{Fe2O3}', 'α-Fe2O3'],
