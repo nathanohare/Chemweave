@@ -1,5 +1,7 @@
 // Element symbols and the default valences used to work out implicit hydrogens.
 
+import { looseLigands } from './loose-ligands';
+
 export const SYMBOLS = [
   '', 'H', 'He', 'Li', 'Be', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Na', 'Mg', 'Al', 'Si', 'P', 'S', 'Cl', 'Ar',
   'K', 'Ca', 'Sc', 'Ti', 'V', 'Cr', 'Mn', 'Fe', 'Co', 'Ni', 'Cu', 'Zn', 'Ga', 'Ge', 'As', 'Se', 'Br', 'Kr',
@@ -559,7 +561,7 @@ export function metalFormula(label: string): string {
   // (asked several times for every label each time a drawing is read: kept, of the very long ones only the last)
   let t = spelled.get(label);
   if (t === undefined) {
-    t = spellMetal(label);
+    t = spellMetal(looseLigands(label));
     if (spelled.size >= 5000) spelled.clear();
     if (label.length > 200) { for (const long of spelled.keys()) if (long.length > 200) { spelled.delete(long); break; } }
     spelled.set(label, t);
@@ -702,6 +704,7 @@ const CHELATES = /^\((?:cod|COD|nbd|NBD|bpy|bipy|phen|en|dppe|dppm|dppp|dppf|PPh
  * and three ligands or four ligands, CpRu(MeCN)3OTf, not Rh(PPh3)3OTf or Cp2ZrOTf, or where its six places are taken, Co(en)2Cl2NO3; a triiodide only beside two Cp. Null for any other label.
  */
 export function bracketedSalt(t: string): string | null {
+  if (t.length < 80) t = looseLigands(t);
   const ion = t.length < 80 ? ENDS_IN_ANION.exec(t) : null;
   if (!ion) return null;
   const cation = t.slice(0, ion.index);

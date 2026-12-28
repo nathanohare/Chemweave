@@ -8,7 +8,8 @@ import type { ColumnDef, Sheet, Workbook } from './workbook';
 import { valueInput } from './workbook';
 import { type Range, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, within, rangeName, sameRange, rowOf, colOf } from './refs';
 import { isError, type Value } from './values';
-import { mapRefs, shiftFormula } from './formula';
+import { mapRefs, shiftFormula, type RefToken } from './formula';
+import { copyNote } from './notes';
 import { cellHoldsContent } from './cell-holds';
 import { inTheWay } from './placement';
 import { newTable, DEFAULT_TABLE_STYLE, type TableDef } from './table-styles';
@@ -349,22 +350,28 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     const placed = new Map<number, number>();
     for (const [from, to] of toCol) if (!isLabel(from)) placed.set(from, to);
     if (isLabel(O.c1)) {
-      const taken = new Set([...placed].filter(([from]) => cellOf(from)?.input).map(([, to]) => to));
+      const taken = new Set([...placed].filter(([from]) => cellOf(from)?.input || totals.notes?.[0]?.[from - O.c1]).map(([, to]) => to));
       const to = !taken.has(R.c1) ? R.c1 : toCol.get(O.c1);
       if (to !== undefined && !taken.has(to)) placed.set(O.c1, to);
     }
     for (const [from, to] of placed) {
       const cell = cellOf(from);
-      if (!cell?.input && !cell?.style) continue;
-      let input = cell.input;
+      let input = cell?.input;
       if (input?.startsWith('=')) {
+        // (all the records of one or more columns are all the new ones; any other cell of the table follows its
+        // column, and the totals row its row)
         input = mapRefs(input, (x) => {
-          const b = x.b ?? x.a;
-          if (x.sheet || x.kind === 'cols' || x.a.col !== b.col || x.a.col !== from || x.a.row !== firstRecord(own!) || b.row !== O.r2 - 1) return x;
-          return { ...x, kind: 'range', a: { ...x.a, col: to, row: R.r1 + 1 }, b: { ...b, col: to, row: Math.max(R.r1 + 1, dataEnd) } };
+          const b = x.b ?? x.a, next = followSpan(x, O, toCol, down, s.name);
+          if (next.broken || x.kind === 'cols' || (x.sheet && x.sheet.toLowerCase() !== s.name.toLowerCase()) || Math.min(x.a.col, b.col) < O.c1 || Math.max(x.a.col, b.col) > O.c2) return next;
+          if (Math.min(x.a.row, b.row) === firstRecord(own!) && Math.max(x.a.row, b.row) === O.r2 - 1 && (x.b || x.a.col === from)) return { ...next, kind: 'range', a: { ...next.a, row: R.r1 + 1 }, b: { ...(next.b ?? next.a), row: Math.max(R.r1 + 1, dataEnd) } };
+          // (a record the results no longer have)
+          if (Math.max(x.a.row, b.row) < O.r2 && Math.max(next.a.row, (next.b ?? next.a).row) > dataEnd) return Math.min(next.a.row, (next.b ?? next.a).row) > dataEnd ? { ...next, broken: true } : next.a.row > dataEnd ? { ...next, a: { ...next.a, row: dataEnd } } : { ...next, b: { ...next.b!, row: dataEnd } };
+          return x.a.row === O.r2 && b.row === O.r2 ? { ...next, a: { ...next.a, row: R.r2 }, b: next.b ? { ...next.b, row: R.r2 } : undefined } : next;
         });
       }
-      s.setCell(R.r2, to, { input, style: cell.style });
+      if (cell?.input || cell?.style) s.setCell(R.r2, to, { input, style: cell.style });
+      const note = totals.notes?.[0]?.[from - O.c1];
+      if (note) s.setNote(R.r2, to, copyNote(note));
     }
   }
   let table: TableDef;
@@ -394,25 +401,48 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
 export function followColumns(input: string, O: Range, colTo: Map<number, number>, dr: number, sheetName: string): string {
   let changed = false;
   const out = mapRefs(input, (x) => {
-    if (x.broken || (x.sheet && x.sheet.toLowerCase() !== sheetName.toLowerCase())) return x;
-    const b = x.b ?? x.a;
-    const lo = Math.min(x.a.col, b.col), hi = Math.max(x.a.col, b.col);
-    if (hi < O.c1 || lo > O.c2) return x;
-    // cells above or below the table (a constant under a query column) are not the table's
-    if (x.kind !== 'cols' && (Math.max(x.a.row, b.row) < O.r1 || Math.min(x.a.row, b.row) > O.r2)) return x;
-    // a range reaching past the table's columns is not one of its columns: it stays as it is
-    if (lo < O.c1 || hi > O.c2) return x;
-    // every column the reference spans must have gone to a run of columns in the same order
-    let ok = true;
-    const first = colTo.get(lo);
-    for (let c = lo; ok && c <= hi; c++) ok = first !== undefined && colTo.get(c) === first + (c - lo);
-    const rowIn = (r: number) => x.kind !== 'cols' && r >= O.r1 && r <= O.r2;
-    const move = (c: typeof x.a) => ({ ...c, col: colTo.get(c.col) ?? c.col, row: rowIn(c.row) ? c.row + dr : c.row });
-    const next = ok ? { ...x, a: move(x.a), b: x.b ? move(x.b) : undefined } : { ...x, broken: true };
-    if (next.broken || next.a.col !== x.a.col || next.a.row !== x.a.row || next.b?.col !== x.b?.col || next.b?.row !== x.b?.row) changed = true;
+    const next = followRef(x, O, colTo, dr, sheetName);
+    if (next !== x && (next.broken || next.a.col !== x.a.col || next.a.row !== x.a.row || next.b?.col !== x.b?.col || next.b?.row !== x.b?.row)) changed = true;
     return next;
   });
   return changed ? out : input;
+}
+
+/**
+ * A reference of a Total Row as followRef gives it; but a range over several columns is all of them where they went, in any
+ * order and with new columns between them, as Excel's ranges grow and shrink with their columns. It is broken only where none
+ * is left or another of the old columns is among them now.
+ */
+function followSpan(x: RefToken, O: Range, colTo: Map<number, number>, dr: number, sheetName: string): RefToken {
+  const next = followRef(x, O, colTo, dr, sheetName);
+  if (x.broken || !next.broken || !x.b || x.a.col === x.b.col) return next;
+  const lo = Math.min(x.a.col, x.b.col), hi = Math.max(x.a.col, x.b.col);
+  const moved = [...colTo].filter(([from]) => from >= lo && from <= hi);
+  if (!moved.length) return next;
+  const first = moved.reduce((a, [, to]) => Math.min(a, to), MAX_COLS), last = moved.reduce((a, [, to]) => Math.max(a, to), 0);
+  if ([...colTo].some(([from, to]) => (from < lo || from > hi) && to >= first && to <= last)) return next;
+  // (its rows go as those of one of its columns)
+  const [col] = moved[0], one = followRef({ ...x, a: { ...x.a, col }, b: { ...x.b, col } }, O, colTo, dr, sheetName);
+  return { ...one, a: { ...one.a, col: first }, b: { ...one.b!, col: last } };
+}
+
+/** One reference as followColumns reads it: as it was, where it goes, or broken. */
+function followRef(x: RefToken, O: Range, colTo: Map<number, number>, dr: number, sheetName: string): RefToken {
+  if (x.broken || (x.sheet && x.sheet.toLowerCase() !== sheetName.toLowerCase())) return x;
+  const b = x.b ?? x.a;
+  const lo = Math.min(x.a.col, b.col), hi = Math.max(x.a.col, b.col);
+  if (hi < O.c1 || lo > O.c2) return x;
+  // cells above or below the table (a constant under a query column) are not the table's
+  if (x.kind !== 'cols' && (Math.max(x.a.row, b.row) < O.r1 || Math.min(x.a.row, b.row) > O.r2)) return x;
+  // a range reaching past the table's columns is not one of its columns: it stays as it is
+  if (lo < O.c1 || hi > O.c2) return x;
+  // every column the reference spans must have gone to a run of columns in the same order
+  let ok = true;
+  const first = colTo.get(lo);
+  for (let c = lo; ok && c <= hi; c++) ok = first !== undefined && colTo.get(c) === first + (c - lo);
+  const rowIn = (r: number) => x.kind !== 'cols' && r >= O.r1 && r <= O.r2;
+  const move = (c: typeof x.a) => ({ ...c, col: colTo.get(c.col) ?? c.col, row: rowIn(c.row) ? c.row + dr : c.row });
+  return ok ? { ...x, a: move(x.a), b: x.b ? move(x.b) : undefined } : { ...x, broken: true };
 }
 
 /** Column widths for a new load: wide enough for the header and the first rows' text, within reason. */

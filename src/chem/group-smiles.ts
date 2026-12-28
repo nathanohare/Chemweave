@@ -4,7 +4,7 @@
 import { isMetalAtom, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
 import { GROUP_13, SYMBOLS, implicitHydrogens, lowestValence, maxValence, valenceOfBonds, hasImplicitH } from './elements';
 import { labelIsotopeAtom, labelMarksGoTo, placeLabelCharge } from './label-own-marks';
-import { atomLabelGraph, freshSids, kekulize, labelDonates, labelAtomAt, labelGraph, labelJoinAt, parseSmiles, readAsWritten, sidOf, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, freshSids, kekulize, labelDonates, labelAtomAt, labelGraph, labelJoinAt, parseSmiles, readAsWritten, sidOf, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { labelBridge } from './diatomic-bridge';
 import { chargedMetal, joinsLater, laterJoinValence } from './later-joins';
 import { shownValence } from './molfile';
@@ -13,7 +13,7 @@ import { inCisRing } from './stereo-ring';
 import { possibleStereocentres, stereoAnchor, stereoSense } from './stereo';
 import { haworthFaces } from './haworth';
 import { aromaticBondInRing } from './aromatic';
-import { givenPairs, headDonations, ionOnMetal, oxyanionOnMetal, metalZ, labelBondsAt } from './given-pairs';
+import { givenPairs, headDonations, ionOnMetal, labelBondsAt, labelOnMetal, metalZ } from './given-pairs';
 import { groupFormula } from './group-formula';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 
@@ -25,7 +25,7 @@ const PLAIN = new Set(['B', 'C', 'N', 'O', 'P', 'S', 'F', 'Cl', 'Br', 'I']);
  * with a label's lone pair given to a metal as a coordination bond (order 9); `plain`: every line an
  * ordinary bond, as a label's text reads with it.
  */
-export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { join?: 'later' | 'gives' }, plain = false): MiniGraph | null {
+export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { join?: 'later' | 'gives' | 'radical' }, plain = false): MiniGraph | null {
   const g: MiniGraph = { atoms: [], bonds: [] };
   const index = new Map<number, number>();
   const donors = new Map<number, number>();
@@ -50,7 +50,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
   for (const id of order) {
     const drawn = doc.atoms.get(id);
     // (superoxide and the like on a metal, however typed, in its one spelling)
-    const a = drawn && (ionOnMetal(doc, drawn) ?? oxyanionOnMetal(doc, drawn) ?? drawn);
+    const a = drawn && labelOnMetal(doc, drawn);
     if (!a || a.attach) return null;
     index.set(id, g.atoms.length);
     if (a.label) {
@@ -69,7 +69,10 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       const inGroup = (b: Bond) => ids.has(b.a1 === id ? b.a2 : b.a1);
       const bridge = id === start || (doc.adj.get(id) ?? []).every((bid) => inGroup(doc.bonds.get(bid)!)) ? labelBridge(doc, a, id === start ? inGroup : undefined) : null;
       if (bridge) bridgeEnd.set(id, bridge);
-      const asRead = bridge?.graph ?? atomLabelGraph(a, read, doc.degree(id));
+      // (an ion of a few like atoms, O3−, as drawn everywhere else; its unpaired electron a group's SMILES can't keep)
+      const ion = a.group || bridge ? undefined : chargedDiatomic(a.label, inner, a.charge);
+      if (ion?.atoms.some((x) => x.rad)) { if (why) why.join = 'radical'; return null; }
+      const asRead = bridge?.graph ?? ion ?? atomLabelGraph(a, read, doc.degree(id));
       if (!asRead) return null;
       const lg = a.group || plain ? asRead : givenPairs(asRead, a.label, { files: true, ext: read, sideOn: false }) ?? asRead;
       const base = g.atoms.length;
@@ -123,9 +126,10 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       }
       for (const b of lg.bonds) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
       const own = g.atoms.slice(base);
+      // (an ion of like atoms or a metal's oxygens, MnO4 with its − beside it, has its charge on its atoms already)
       // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
       const metalAt = a.charge && labelAt.has(id) ? chargedMetal(a.label, lg, new Set((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1)).map((b) => endOf(id, b) - base))) : undefined;
-      const at = placeLabelCharge(a.label, own, used, a.charge, labelChargeOnRing(doc, a) ? 0 : metalAt, lg.bonds);
+      const at = placeLabelCharge(a.label, own, used, ion ? 0 : a.charge, labelChargeOnRing(doc, a) ? 0 : metalAt, lg.bonds);
       // (a + on an amine's or phosphine's N or P adds a hydrogen to those the text writes, as the molfile writer counts it: NHMe with a + is NH2⁺Me)
       if (at === 0 && a.charge === 1 && !a.group && !a.radical && (own[0].z === 7 || own[0].z === 15) && own[0].hCount !== undefined && own[0].charge === 1) {
         const out = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map(orderOf);
@@ -387,11 +391,12 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   // (a radical isn't written in the group's SMILES: on another of its atoms it would become a hydrogen)
   for (const id of set) if (id !== start && doc.atoms.get(id)!.radical) return { error: 'An atom of the group other than the one where it joins is a radical, which a label can\'t keep. Draw the group without it, or leave it drawn out.' };
   if ([...set].some((id) => givesMetalPair(doc, id, set) || takesPair(doc, id, set) || ionOnMetal(doc, doc.atoms.get(id)!)?.charge === 0)) return { error: 'A ligand in the group gives a metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
-  const why: { join?: 'later' | 'gives' } = {};
+  const why: { join?: 'later' | 'gives' | 'radical' } = {};
   let g = groupGraph(doc, set, start, why);
   // (a label refused for where a bond meets it, not for its text: says which)
   if (!g && why.join === 'later') return { error: 'The group joins the rest of the structure at a later atom of its first label, so it can\'t be written from there. Use Expand Label on that label first, or leave the group drawn out.' };
   if (!g && why.join === 'gives') return { error: 'A metal\'s line meets a later atom of a label in the group that gives the metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
+  if (!g && why.join === 'radical') return { error: 'An ion in the group has an unpaired electron, which a label can\'t keep. Leave the group drawn out.' };
   if (!g) return { error: 'A label in the group can\'t be read as chemistry.' };
   // (a label's lone pair given to a metal can't be kept in the group's SMILES: written with ordinary
   // bonds instead, the label's own text deciding its hydrogens, Pt with NH3 or PPh3, as long as that
