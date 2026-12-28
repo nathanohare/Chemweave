@@ -85,8 +85,8 @@ export function mostlyWater(written: string): boolean {
 }
 
 /** A ratio before a mixture of D2O and water, "1:9 D2O/H2O", "1:9 (v/v) D2O/H2O", and one after it, "H2O/D2O 0.5:9.5". */
-const RATIO_THEN_WATERS = /(^|[^\w.,:/])(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)\s{0,3}(?:\(?v\/v\)?\s{0,3})?(D[2₂]O|H[2₂]O|deuterium oxide|water)\s{0,3}[/:+‒–—-]\s{0,3}(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])/gi;
-const WATERS_THEN_RATIO = /(^|[^\w.,:/])(D[2₂]O|H[2₂]O|deuterium oxide|water)\s{0,3}[/:+‒–—-]\s{0,3}(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])[\s,(=]{0,4}(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)(?![\d.]|:\d|\s{0,3}\((?!v\/v)|\s{0,3}ppm)/gi;
+const RATIO_THEN_WATERS = /(^|[^\w.,:/])(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)\)?\s{0,3}(?:\(?v\/v\)?\s{0,3})?(?:mixture\s{1,3}of\s{1,3})?(D[2₂]O|H[2₂]O|deuterium oxide|water)(?:\s{0,3}[/:+‒–—−-]\s{0,3}|\s{1,3}(?:and|with)\s{1,3})(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])/gi;
+const WATERS_THEN_RATIO = /(^|[^\w.,:/])(D[2₂]O|H[2₂]O|deuterium oxide|water)(?:\s{0,3}[/:+‒–—−-]\s{0,3}|\s{1,3}(?:and|with)\s{1,3})(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])[\s,(=]{0,4}(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)(?![\d.]|:\d|\s{0,3}\((?!v\/v)|\s{0,3}ppm)(?:(?:\s{0,2}v\/v)?\s{0,2}\))?/gi;
 /** The text with each ratio of D2O and water told by their order, the larger part first, as mostlyWater reads a mixture with no
  *  numbers: "1:9 D2O/H2O" is "H2O/D2O". A ratio's numbers are taken out of a report later, as they are no shifts. */
 export function ratioAsOrder(text: string): string {
@@ -97,9 +97,16 @@ export function ratioAsOrder(text: string): string {
     const water = heavy(first) ? b >= a : a >= b;
     return water ? 'H2O/D2O' : 'D2O/H2O';
   };
+  // (a bracket opened or closed in what is taken out stays: "(D2O/H2O (9:1), 400 MHz)", "(D2O/H2O (9:1, v/v), 400 MHz)")
+  const put = (all: string, lead: string, o: string | null, after: boolean): string => {
+    if (!o) return all;
+    let open = 0, shut = 0;
+    for (const ch of all.slice(lead.length)) { if (ch === '(') open++; else if (ch === ')') { if (open) open--; else shut++; } }
+    return `${lead}${after ? '' : ')'.repeat(shut)}${o}${after ? ')'.repeat(shut) : ''}${open ? ' ' : ''}${'('.repeat(open)}`;
+  };
   return text
-    .replace(RATIO_THEN_WATERS, (all: string, lead: string, m: string, n: string, p: string, q: string) => { const o = order(p, q, m, n); return o ? lead + o : all; })
-    .replace(WATERS_THEN_RATIO, (all: string, lead: string, p: string, q: string, m: string, n: string) => { const o = order(p, q, m, n); return o ? lead + o : all; });
+    .replace(RATIO_THEN_WATERS, (all: string, lead: string, m: string, n: string, p: string, q: string) => put(all, lead, order(p, q, m, n), false))
+    .replace(WATERS_THEN_RATIO, (all: string, lead: string, p: string, q: string, m: string, n: string) => put(all, lead, order(p, q, m, n), true));
 }
 
 /** The usual range for an O, N or S hydrogen in a solvent, or null for other atoms. */

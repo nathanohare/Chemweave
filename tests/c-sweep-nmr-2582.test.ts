@@ -97,6 +97,11 @@ describe('Check Data', () => {
     for (const s of ['H2O/D2O 9:1', '9:1 H2O/D2O', 'D2O/H2O 1:9', '10% D2O in H2O', '90% H2O/10% D2O', 'H2O/D2O', 'H₂O–D₂O (9:1)', 'H2O (10% D2O)', 'H2O (90%)/D2O (10%)', 'H2O/D2O 90%/10%', 'H2O with 10% deuterated water', '1:9 D2O/H2O', '0.5:9.5 D2O/H2O', 'H2O/D2O 9.5:0.5', '1:9 (v/v) D2O/H2O']) expect([s, ...water(s)]).toEqual([s, 'D2O', true]);
     for (const s of ['D2O', 'D2O/H2O 9:1', 'H2O/D2O 1:9', '5% H2O in D2O', 'D2O, water suppression', 'D2O/H2O', 'D2O (10% H2O)', 'deuterated water', '1:9 H2O/D2O', 'H2O/D2O 0.5:9.5', '9:1 (v/v) D2O/H2O']) expect([s, ...water(s)]).toEqual([s, 'D2O', false]);
   });
+  it('reads a ratio in brackets of its own wherever the solvent is in the heading', () => {
+    const got = (heading: string) => { const l = read(`1H NMR ${heading} δ 3.60 (s, 2H), 1.20 (s, 3H).`); return [heading, l.solvent, !!l.water, l.peaks.length]; };
+    for (const h of ['(H2O/D2O (9:1), 400 MHz)', '(400 MHz, H2O/D2O (9:1))', '(H2O/D2O (9:1 v/v), 400 MHz)', '(H2O/D2O (9:1, v/v), 400 MHz)', '((1:9) D2O/H2O, 400 MHz)', '(1:9 v/v D2O/H2O, 400 MHz)', '(400 MHz, H2O:D2O = 9:1)', '(400 MHz, 9:1 mixture of H2O and D2O)', '(400 MHz, H2O and D2O (9:1))']) expect(got(h)).toEqual([h, 'D2O', true, 2]);
+    for (const h of ['(D2O/H2O (9:1), 400 MHz)', '(400 MHz, D2O/H2O (9:1))', '(D2O/H2O (9:1, v/v), 400 MHz)', '(D2O/H2O 9:1, 400 MHz)', '(400 MHz, H2O and D2O 1:9)', '(400 MHz, H2O + D2O, 1:9)', '(400 MHz, 1:9 mixture of H2O and D2O)', '(400 MHz, H2O/D2O 10/90 v/v)', '(400 MHz, H2O−D2O 1:9)', '(400 MHz, H2O/D2O 1 : 9)']) expect(got(h)).toEqual([h, 'D2O', false, 2]);
+  });
   it('takes no pair of shifts after D2O and water for a ratio', () => {
     expect(['δ 4.79/3.61 (D2O/H2O 9:1)', 'D2O/H2O 4.79/3.61', 'D2O/H2O 80/40'].map(ratioAsOrder)).toEqual(['δ 4.79/3.61 (D2O/H2O)', 'D2O/H2O 4.79/3.61', 'D2O/H2O 80/40']);
   });
