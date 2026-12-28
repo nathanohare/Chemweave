@@ -1556,9 +1556,7 @@ class OdtReader {
   /** The words a field shows, each in its own look; one piece of no look where they are all alike. */
   private shownRuns(el: Element, look: rt.RunStyle, link: string | undefined): TextRun[] {
     const got: TextRun[] = [], text = bodyText(el).map(([t]) => t).join('');
-    const line = this.line;
     this.inline(el, look, got, link, true);
-    this.line = line;
     // (a line break or an object in it, which no field shows: only its words)
     return got.length > 1 && got.every((r) => r.obj === undefined && r.text !== '\n') && got.map((r) => r.text).join('') === text ? got : [{ ...(got.length === 1 && got[0].obj === undefined ? got[0] : {}), text }];
   }
