@@ -6068,6 +6068,30 @@ export class Workbook {
     return !s.dataTables.some((t) => rangesOverlap(t.ref, R));
   }
 
+  /**
+   * The rows of a block of very many cells with few of them filled (1:3000 on a sheet with a note in column XFD), each no longer
+   * than its last filled cell: a block's rows may stop short of its width (Block), and all its empty cells written out would
+   * fill the memory. The first is whole, as the widest row says how wide the part in use is. Null for any other block.
+   */
+  private sparseRows(s: Sheet, R: Range): Value[][] | null {
+    const size = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1);
+    // (where the cells read are noted, each is asked for)
+    if (size < 200_000 || size < 8 * (s.cells.size + s.values.size) || this.cellsRead || this.watching) return null;
+    const none: Value[] = [], out = new Array<Value[]>(R.r2 - R.r1 + 1).fill(none);
+    out[0] = new Array<Value>(R.c2 - R.c1 + 1).fill(null);
+    const put = (k: number) => {
+      const row = rowOf(k) - R.r1, col = colOf(k) - R.c1;
+      if (!inRange(R, rowOf(k), colOf(k))) return;
+      if (out[row] === none) out[row] = [];
+      const line = out[row];
+      while (line.length <= col) line.push(null); // bounded: no longer than a row of the sheet
+      line[col] = this.formulaValue(s, k);
+    };
+    for (const k of s.cells.keys()) put(k);
+    for (const k of s.values.keys()) if (!s.cells.has(k)) put(k);
+    return out;
+  }
+
   private observeChemistry<T>(value: T): T {
     if (this.chemistryRead === null && value instanceof ChemistryEngineError) this.chemistryRead = value;
     return value;
@@ -6099,6 +6123,8 @@ export class Workbook {
         const R: Range = { r1: r.r1, c1: r.c1, r2, c2 };
         const kept = this.blocks.get(s, R);
         if (kept) { this.observeChemistry(kept.failure); return kept.rows; }
+        const sparse = this.sparseRows(s, R);
+        if (sparse) return sparse;
         const out: Value[][] = [];
         for (let row = r.r1; row <= r2; row++) {
           const line: Value[] = [];

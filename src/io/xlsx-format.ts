@@ -313,8 +313,21 @@ function readIconSet(is: Element | null): CfRule | null {
 /** The ranges of a list of them (A1:A5 C1:C5). */
 const rangesOf = (sqref: string): Range[] => sqref.trim().split(/\s+/).map((s) => parseRange(s)).filter((r): r is Range => !!r);
 
+/** The most characters of XML kept for what this program doesn't show of the looks of a workbook's rules, counted for each rule that has them. */
+export const MAX_RULE_XML = 8_000_000;
+
 /** The conditional formatting of a worksheet, highest priority first. Rules this program can't hold are counted in `skipped`. */
-export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Element | null) => string | undefined): { rules: CondFormat[]; skipped: number } {
+export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Element | null) => string | undefined, room: { left: number } = { left: MAX_RULE_XML }): { rules: CondFormat[]; skipped: number; cut: boolean } {
+  let cut = false;
+  // (each rule is saved with its look whole: thousands with one gradient of thousands of colors would be more than a file can hold)
+  const lookOf = (id: number): CfLook => {
+    const look = dxfs[id] ?? {}, { fileFill, fileLook, ...plain } = look;
+    if (!fileFill && !fileLook) return look;
+    const size = (fileFill?.xml.length ?? 0) + Object.values(fileLook ?? {}).reduce((n, x) => n + x.length, 0);
+    if (size > room.left) { cut = true; return plain; }
+    room.left -= size;
+    return look;
+  };
   const found: { priority: number; cf: CondFormat }[] = [];
   let skipped = 0;
   const x14Id = (c: Element): string | undefined => {
@@ -338,7 +351,7 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
     const ranges = rangesOf(el.getAttribute('sqref') ?? '');
     if (!ranges.length) continue;
     for (const c of kids(el, 'cfRule')) {
-      const look = dxfs[Number(c.getAttribute('dxfId') ?? -1)] ?? {};
+      const look = lookOf(Number(c.getAttribute('dxfId') ?? -1));
       const type = c.getAttribute('type');
       // (in this program's spelling: Excel's _xlfn. and _xlpm. prefixes off)
       // (a leading = some writers add is not part of the formula: Excel writes none, ECMA-376 Part 1, 18.3.1.43)
@@ -424,7 +437,7 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
     found.push({ priority: Number(c.getAttribute('priority') ?? 9999), cf: newCondFormat(ranges, rule, onOff(c.getAttribute('stopIfTrue'))) });
   }
   found.sort((a, b) => a.priority - b.priority);
-  return { rules: found.map((f) => f.cf), skipped };
+  return { rules: found.map((f) => f.cf), skipped, cut };
 }
 
 /**

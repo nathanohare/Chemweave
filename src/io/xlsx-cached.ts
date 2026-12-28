@@ -368,6 +368,8 @@ const FEW_COLUMNS = 8;
 
 /** The most blocks a Reader keeps what it found in (the rest are added up again each time they are read). */
 const MAX_RANGES = 200_000;
+/** The most sheets listed in all for the 3-D references of the formulas (sheetsOf): past them each is looked up again. */
+const MAX_LISTED = 2_000_000;
 
 /**
  * The most sheets' blocks of 3-D references added up when a file is opened, a block that several formulas read counting once. A
@@ -386,6 +388,7 @@ class Reader {
   private spans = new Map<string, number>();
   /** The sheets each sheet part names. */
   private sheetLists = new Map<string, Sheet[]>();
+  private listed = 0;
   /** How many sheets' blocks `spans` was added up from. */
   private spanned = 0;
   /** `most`: how many of them it adds up. */
@@ -474,7 +477,9 @@ class Reader {
     let got = this.sheetLists.get(name);
     if (!got) {
       const one = this.book.sheetNamed(name);
-      this.sheetLists.set(name, (got = one ? [one] : this.book.sheetsSpanned(name)));
+      got = one ? [one] : this.book.sheetsSpanned(name);
+      // (while they take little memory: a file can name thousands of sheets in each of thousands of ways)
+      if ((this.listed += got.length + 1) <= MAX_LISTED) this.sheetLists.set(name, got);
     }
     return got;
   }

@@ -559,7 +559,8 @@ export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false, da = box
   if (sameAsTyped(a, b)) return true;
   const db = boxData(b);
   if (da.length !== db.length) return false;
-  const same = (x: number[], y: number[]) => x.length === y.length && x.every((v, i) => (Number.isNaN(v) && Number.isNaN(y[i])) || Math.abs(v - y[i]) <= 1e-9 * Math.max(1, Math.abs(v)));
+  // (within what 15 significant digits leave of a number, however small: 1E-10 is not 9E-10)
+  const same = (x: number[], y: number[]) => x.length === y.length && x.every((v, i) => (Number.isNaN(v) && Number.isNaN(y[i])) || Math.abs(v - y[i]) <= 1e-9 * Math.abs(v));
   // (the outer category levels too: labels changed in Word or PowerPoint are theirs to show)
   // (a level with no labels the same however long: one left out past the budget is saved with none, and comes
   // back from Word or PowerPoint as a blank for each category)

@@ -115,6 +115,19 @@ export function keepFile(pkg: PackageReader, pt: PivotTable, file: KeptPivot, ca
 }
 
 /**
+ * A cell's hash (hashLong) as one number to be added up with others'. Both its halves, stirred (the last steps of MurmurHash3,
+ * A. Appleby, public domain): the plain ones of two cells one letter apart differ by as much as those of the two below them, and
+ * a 2 made 3 in both rows would leave the sum as it was.
+ */
+const stirred = (print: string): number => {
+  const [, a, b] = print.split(':');
+  let h = Math.imul(parseInt(a, 36), 31) ^ parseInt(b, 36);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return h ^ (h >>> 16);
+};
+
+/**
  * A number for what the cells of a PivotTable's source hold, to tell whether that changed since (null where it isn't a block of this
  * workbook). `known`: those made in this reading or saving, by block, as many PivotTables may have one source. `excel`: Excel's own
  * value for a formula this program can't work out, while that still holds (fileValues).
@@ -130,7 +143,7 @@ export function sourcePrint(wb: Workbook, s: Sheet, pt: PivotTable, known: Map<s
     const cell = cells.get(keyOf(r, c)), value = excel(at.sheet, keyOf(r, c)) ?? at.sheet.value(r, c);
     // (what was typed by its text; a structure by its drawing; a formula, an array's cell or a property column's by its value, which cells elsewhere can change)
     const holds = cell?.structure ? `structure ${cell.structure.id}` : cell?.input && !cell.input.startsWith('=') ? `typed ${cell.input}` : value === null ? undefined : isError(value) ? `error ${value.code} ${cell?.input ?? ''}` : `${typeof value} ${String(value)}`;
-    if (holds) sum = (sum + parseInt(hashLong(`${r - r1},${c - c1}:${holds}`).split(':')[1], 36)) | 0;
+    if (holds) sum = (sum + stirred(hashLong(`${r - r1},${c - c1}:${holds}`))) | 0;
   };
   if ((r2 - r1 + 1) * (c2 - c1 + 1) > cells.size + values.size) {
     for (const k of cells.keys()) if (inRange(at.range, rowOf(k), colOf(k))) put(rowOf(k), colOf(k));

@@ -168,6 +168,17 @@ describe('a structure copied in Excel to a sheet with another at the same addres
       expect(got.said).toEqual(old ? unsureAt('Sheet2!C5') : []);
     }
   });
+  it('is not the other where the other was deleted and copies of it are in that sheet\'s column and on a third, each with its image written again', async () => {
+    const f = await book([[ether(R1, R2)], [ether(R2, R1)], [ether(R1, R2)]]);
+    clear(f, 2, 'A2');
+    copy(f, [1, 'A2'], [2, 'A5'], 'again');
+    copy(f, [1, 'A2'], [3, 'A4'], 'again');
+    const got = await open(f);
+    expect(got.at(1, 1, 0)).toBe('R1 R2');
+    expect(got.at(2, 4, 0)).toMatch(/^text .*\*/);
+    expect(got.at(3, 3, 0)).toMatch(/^text .*\*/);
+    expect(got.said.length).toBe(1);
+  });
   it('is not the other where the other was deleted and it was cut, in a file of an earlier version', async () => {
     const f = await two();
     copy(f, [1, 'A2'], [2, 'C5']);
