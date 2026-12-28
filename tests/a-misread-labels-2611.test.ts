@@ -135,22 +135,28 @@ describe('from the review of these fixes', () => {
     ['Pd(Cl)OSO2F', 'Cl[Pd]OS(=O)(=O)F'], ['Pd(Cl)OS(O)2CF3', `Cl[Pd]O${CF3SO2}`], ['Pd(Cl)OSO2CH2CF3', 'Cl[Pd]OS(=O)(=O)CC(F)(F)F'], ['Pd(Cl)OSO2NMe2', 'Cl[Pd]OS(=O)(=O)N(C)C'],
   ])('more sulfonates: %s', reads);
   const PPH3 = 'c1ccccc1P(c1ccccc1)c1ccccc1';
+  // no source needed: PPh3 is P(C6H5)3 beside the metal, which holds the methyl, C6F5, SCN, N3 or ONO2
   it.each([
     ['AuPPh3CH3', `C[Au].${PPH3}`], ['AuPPh3C6F5', `Fc1c(F)c(F)c([Au])c(F)c1F.${PPH3}`], ['PdPPh3SCN', `N#CS[Pd].${PPH3}`], ['PdPPh3N3', `[N-]=[N+]=N[Pd].${PPH3}`], ['PdPPh3ONO2', `O=[N+]([O-])O[Pd].${PPH3}`],
   ])('an anion after a phosphine is on the metal, not on the phosphorus: %s', reads);
+  // no source needed: PtBu3 is P(C(CH3)3)3 and PtBu2Me P(C(CH3)3)2CH3, beside the metal and its chloride
   it.each([
     ['AuClPtBu3', 'Cl[Au].CC(C)(C)P(C(C)(C)C)C(C)(C)C'], ['PdPtBu32', '[Pd].CC(C)(C)P(C(C)(C)C)C(C)(C)C.CC(C)(C)P(C(C)(C)C)C(C)(C)C'], ['AuClPtBu2Me', 'Cl[Au].CP(C(C)(C)C)C(C)(C)C'],
   ])('a tert-butylphosphine after a halide is no platinum: %s', reads);
+  // no source needed: a phenylacetylide is C6H5C≡C−
   it.each([['NaC2Ph', '[Na+].[C-]#Cc1ccccc1'], ['LiC2SiMe3', '[Li+].[C-]#C[Si](C)(C)C']])('an acetylide by its formula: %s', reads);
+  // no source needed: each is written out in its label
   it('a chain or a phosphinite in brackets or without keeps its ether', () => {
     reads('Pd(CH2)2OCH3', '[Pd]CCOC');
     reads('PdPPh2OCH3', '[Pd].COP(c1ccccc1)c1ccccc1');
     reads('NaC2H5', '[Na+].[CH2-]C');
   });
+  // no source needed: ethyl diazoacetate is EtO2C–CH=N2, whose carbon loses its H
   it('a diazo anion on a metal is held by its carbon', () => {
     reads('EtO2CCN2-', 'CCOC(=O)C([Pd])=[N+]=[N-]', 46);
     reads('CHN2-', '[Pd]C=[N+]=[N-]', 46);
   });
+  // no source needed: ethyl isocyanoacetate is C≡N–CH2–CO2Et
   it('warnings: kept for a cyanamide typed short and a sulfate on aluminum, none for an isocyanide with a CH2', () => {
     for (const label of ['NCN2-', 'H2CN-']) expect(warned(drawn(label)), label).toContain('may be read wrongly');
     for (const label of ['SO42-', 'CO32-']) expect(warned(drawn(label, 13)), label).toContain('may be read wrongly');
