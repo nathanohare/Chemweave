@@ -15,7 +15,7 @@ vi.mock('../src/ui/ask', async (orig) => ({
 import { docMode, press } from './doc-mode-harness';
 import { cellsWith } from './c-doc-sweep-2576-harness';
 import * as rt from '../src/richtext';
-import type { TableData } from '../src/table';
+import type { TableData } from '../src/model';
 import { DocFile } from '../src/document/doc-file';
 import { newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
 import { protection } from '../src/document/protect';

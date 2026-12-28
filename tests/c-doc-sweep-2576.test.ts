@@ -5,8 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import * as rt from '../src/richtext';
-import type { TableData } from '../src/table';
-import type { TextRun } from '../src/model';
+import type { TableData, TextRun } from '../src/model';
 import { fieldTexts, newDocument, objectRun, runStyleOf, type DocObject, type DocText } from '../src/document/document';
 import { DocLayouter } from '../src/document/doc-layout';
 import { cellsWith } from './c-doc-sweep-2576-harness';
