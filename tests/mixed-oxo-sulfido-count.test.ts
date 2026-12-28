@@ -56,12 +56,33 @@ describe('oxides and sulfides together in a metal label', () => {
     expect(count('MoSSe', 42).slice(0, 2)).toEqual([4, 2]);
   });
 
-  it('are left as they were where the metal cannot hold them so, or the S may be part of a group', () => {
-    // no source needed: the reading of labels that name no such ion is unchanged, one X for each bare atom
-    // (a pyrite's S–Se pair is one ligand 2−; zinc is no more than Zn(II); an SO2 on a metal carbonyl; a dithiolate with no brackets)
+  it('are X₂ each whatever is typed outside the complex or beside them as an anion', () => {
+    for (const label of ['K2[MoOS3]·DMSO', '[MoOS3]2-·2SMe2', '(NH4)2[MoOS3]·H2O']) expect(count(label, 42), label).toEqual([6, 0, 16, 8]);
+    // (sulfate and carbonate 2−, as O and S: the IUPAC definition above)
+    for (const label of ['MoOSSO4', 'MoOSCO3']) expect(count(label, 42).slice(0, 2), label).toEqual([6, 0]);
+  });
+
+  it('are X₂ each with the S, Se or Te typed before the O', () => {
+    for (const [label, z] of [['[MoSOS2]2-', 42], ['[MoSeO3]2-', 42], ['[WTeO3]2-', 74], ['K2MoSOS2', 19]] as const) expect(count(label, z), label).toEqual([6, 0, 16, 8]);
+    expect(count('WSOCl2', 74)).toEqual(count('WOSCl2', 74));
+    expect(count('MoSeOS', 42)).toEqual(count('MoOSeS', 42));
+  });
+
+  it('are not read where the metal cannot hold them so', () => {
+    // (pyrite's metal is Fe(II), its pair one ligand 2−, and zinc is no more than Zn(II): Greenwood and Earnshaw, ch. 15 and 29)
     expect(count('FeSSe', 26)[0]).toBe(2);
     expect(count('ZnOS', 30)[0]).toBe(2);
-    for (const [label, z, x] of [['W(CO)5SO2', 74, 3], ['Fe(CO)4SO2', 26, 3], ['MoOS2C2H4', 42, 3], ['WNS', 74, 2]] as const) expect(count(label, z)[3], label).toBe(x);
+  });
+
+  it('are not read where the S may be part of a group with what follows it', () => {
+    // (an SO2 on a metal with ligands that give a pair, or on a late metal; a dithiolate, a thiosulfate and a thionitrosyl with no brackets)
+    const sulfides = (d: Doc) => countElectrons(d, [...d.atoms.keys()][0])[0].ligands.filter((l) => l.name === 'S' && l.x === 2).length;
+    for (const [label, z] of [['W(CO)5SO2', 74], ['Fe(CO)4SO2', 26], ['WSO2(PPh3)', 74], ['RuSO2Cl2', 44], ['MoOS2C2H4', 42], ['MoOSSO3', 42], ['WNS', 74]] as const) expect(sulfides(lone(label, z)), label).toBe(0);
+    expect(sulfides(lone('WOSCl2', 74))).toBe(1);
+    // (and with the other ligands drawn, not typed)
+    const d = lone('WSO2', 74);
+    d.edit('draw', () => { d.addBond([...d.atoms.keys()][0], d.addAtom(30, 0, 6, { label: 'CO' }).id, 1); });
+    expect(sulfides(d)).toBe(0);
   });
 
   it('count alike in a thousand labels', () => {

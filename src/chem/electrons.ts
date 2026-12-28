@@ -504,6 +504,9 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   const ligands: string[] = [];
   /** How many bonds to the metal each ligand makes (2 for a methylidene, CH₂; otherwise 1). */
   const orders: number[] = [];
+  const besideS: LabelParts['besideS'] = [];
+  /** How many S, Se or Te the ligand just read was, written without brackets; 0 for any other. */
+  let sulfurs = 0;
   const re = /\(((?:[^()]|\((?:[^()]|\([^()]{1,20}\)){1,40}\))+)\)(\d*)|([A-Z][a-z]?)(\d*)/y;
   let rest = m[2];
   while (rest.length) {
@@ -556,11 +559,14 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     // as a formula is read elsewhere, and isn't taken as the ligand left out)
     if (!Number.isSafeInteger(n) || n < 1 || ligands.length + n > MAX_LABEL_LIGANDS) return null;
     for (let k = 0; k < n; k++) { ligands.push(name); orders.push(order); }
+    // (what is in brackets is a ligand of its own)
+    if (sulfurs && t[1] === undefined) besideS.push({ count: sulfurs, next: name });
+    sulfurs = t[1] === undefined && name !== 'O' && CHALCOGENS.has(name) ? n : 0;
     rest = rest.slice(used);
   }
   // (an N and an O apart may be a nitride and oxides or parts of a group: not read; NO together is the nitrosyl)
   if (ligands.includes('N') && ligands.includes('O')) return null;
-  if (boxed) return boxedParts(boxed, { z, ligands, orders });
+  if (boxed) return boxedParts(boxed, { z, ligands, orders, besideS });
   // (a BF4 or PF6 written after the ligands, Cu(MeCN)4BF4, is a counterion too, and so is every anion
   // of a metal whose places are taken, Co(NH3)6Cl3)
   // (not where a charge is given: the 2+ of Pt(NH3)4Cl2 is what its other counterions leave, and the chlorides are on it)
@@ -568,7 +574,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   const inner = ligands.map((l) => !COUNTER_ANIONS.has(l) && !(full && SALT_ANIONS.has(l)));
   return {
     z, ligands: ligands.filter((_l, k) => inner[k]).map((l) => typed.get(l) ?? l), orders: orders.filter((_o, k) => inner[k]),
-    counter: ligands.filter((_l, k) => !inner[k]).map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 })), beside: [], sealed: full,
+    counter: ligands.filter((_l, k) => !inner[k]).map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 })), beside: [], sealed: full, besideS,
     ...(apart ? { charge: (apart[2] === '+' ? 1 : -1) * Number(apart[1] || 1) } : {}),
   };
 }
@@ -609,6 +615,8 @@ interface LabelParts {
   beside: string[];
   /** Whether the label says which ligands are on the metal: by brackets, a cation before it, or places all taken. */
   sealed: boolean;
+  /** Each S, Se or Te typed without brackets with a ligand straight after it, also without: how many of it, and that ligand (chalcogenInGroup). */
+  besideS: { count: number; next: string }[];
   /** The complex's own charge, where the label says it or its counterions do; otherwise the counterions' sum or the atom's. */
   charge?: number;
 }
@@ -637,7 +645,7 @@ function placesTaken(z: number, ligands: string[], orders: number[]): boolean {
 }
 
 /** A bracketed complex's own ligands and what stands beside it, or null where they can't be told apart. */
-function boxedParts(boxed: BoxedComplex, read: { z: number; ligands: string[]; orders: number[] }): LabelParts | null {
+function boxedParts(boxed: BoxedComplex, read: Pick<LabelParts, 'z' | 'ligands' | 'orders' | 'besideS'>): LabelParts | null {
   let { counter } = boxed;
   const { l, x } = labelSum(read.ligands, read.orders);
   // (two of an ion with a halide or another X on it, [Cp*RhCl]2(PF6)2, may be a dimer it bridges)
@@ -1134,16 +1142,16 @@ const HALOGENS = new Set([9, 17, 35, 53, 85]);
  * NiS₂) holds an S₂²⁻ pair (Greenwood & Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch.
  * 15, metal sulfides), so it isn't counted so either, except those of Tc, Re and Pt, which are
  * layered with separate S²⁻, Se²⁻ or Te²⁻ (ReS₂ Re(IV), PtS₂ Pt(IV); ibid., ch. 24 and 27).
- * Otherwise each is read as before, X₁; the type can be set by hand either way. `label`: as typed.
+ * Otherwise each is read as before, X₁; the type can be set by hand either way. `drawn`: whether anything is drawn bonded to the metal too.
  */
-function labelOxo(z: number, ligands: string[], charge: number, label: string): boolean {
+function labelOxo({ z, ligands, besideS }: LabelParts, charge: number, drawn: boolean): boolean {
   const g = groupNumber(z);
   if (g === null) return false;
   const bare = ligands.filter((l) => { const lz = elementNumber(l); return lz !== undefined && !!BARE_ION[lz]; });
   if (!bare.length) return false;
   const kinds = new Set(bare);
   // (a nitride or phosphide beside another element, NS or PO, may be one group; and so may an S written with what follows it)
-  if (kinds.size > 1 && (![...kinds].every((l) => CHALCOGENS.has(l)) || chalcogenInGroup(label))) return false;
+  if (kinds.size > 1 && (![...kinds].every((l) => CHALCOGENS.has(l)) || chalcogenInGroup(g, ligands, besideS, drawn))) return false;
   // (the X of the ligands beside them: one for each halide or alkyl, and an anion's own, the two of a sulfate)
   // (on a metal whose oxo complexes hold any ligand, MoO2(acac)2 or VO(cat)2, each by its class: a catecholate two, a THF none)
   const oxoMetal = kinds.has('O') && (DIOXO.has(SYMBOLS[z]) || z === 22 || z === 40 || z === 72 || z === 41 || z === 73);
@@ -1165,17 +1173,19 @@ function labelOxo(z: number, ligands: string[], charge: number, label: string): 
 const CHALCOGENS: ReadonlySet<string> = new Set(['O', 'S', 'Se', 'Te']);
 
 /**
- * Whether an S, Se or Te typed in a metal's label may be one group with what is written straight after it, not a sulfide on the
- * metal: the SO2 of W(CO)5SO2 and the S2C2H4 of MoOS2C2H4. Not one in brackets of its own, W(S)(O)Cl2, or before a halide or another sulfide.
+ * Whether an S, Se or Te typed in a label of a metal of group `g` may be one group with the ligand written straight after it, not a
+ * sulfide on the metal: the S2C2H4 of MoOS2C2H4, or the SO2 of W(CO)5SO2. Not before a halide, another sulfide or an anion written out.
+ * Before an O it may be an SO or SO2 only beside a ligand that gives a pair, as on the low-valent metals that hold them, or one
+ * drawn, which may give one, or on a metal of groups 8 to 14: WSOCl2 and [MoSOS2]2− are WOSCl2 and [MoOS3]2−.
  */
-function chalcogenInGroup(label: string): boolean {
-  let text = label;
-  // (what is in brackets is a ligand of its own, S2CNEt2 or acac)
-  for (let k = 0; k < 4 && text.includes('('); k++) text = text.replace(/\([^()]*\)/g, ' ');
-  return [...text.matchAll(/(?:Se|Te|S)(\d*)(?=([A-Z][a-z]?))/g)].some(([, n, next]) => {
-    if (next === 'O') return !n;
-    const z = elementNumber(next);
-    return !CHALCOGENS.has(next) && !namedClass(next) && !(z !== undefined && (HALOGENS.has(z) || isMetal(z)));
+function chalcogenInGroup(g: number, ligands: string[], besideS: LabelParts['besideS'], drawn: boolean): boolean {
+  return besideS.some(({ count, next }) => {
+    if (next === 'O') return count === 1 && (g > 7 || drawn || ligands.some((l) => labelClass(l, 1, 0).l > 0));
+    // (SSO3 is a thiosulfate)
+    if (SPELLED_ANIONS[next] !== undefined) return count === 1 && next === 'SO3';
+    const first = /^[A-Z][a-z]?/.exec(next)?.[0] ?? next, z = elementNumber(first);
+    if (first === 'O') return count === 1;
+    return !CHALCOGENS.has(first) && !namedClass(first) && !(z !== undefined && (HALOGENS.has(z) || isMetal(z)));
   });
 }
 
@@ -1590,7 +1600,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       }
       // (the charge set by hand, where there is one)
       const net = sanitizeEcount(doc.atoms.get(m)!.ecount)?.charge ?? chargeAt(m);
-      const oxo = parts ? labelOxo(z, parts.ligands, net, a.label) : false;
+      const oxo = parts ? labelOxo(parts, net, !!doc.adj.get(m)?.length) : false;
       const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 || (oxo && CHALCOGENS.has(l)) ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
       const peroxo = oxo && !!parts?.ligands.includes('O') && beside + net <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
       const trisulfide = !!parts && !chargeAt(m) && disulfideBeside(z, parts.ligands);
