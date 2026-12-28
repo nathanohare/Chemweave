@@ -7043,9 +7043,9 @@ export class DocumentMode {
       measuring: known,
       style: ds,
       initial: lastEditStyle(),
-      apply: (choice, look) => {
+      apply: (choice, look, chosen) => {
         if (this.file !== f || f.t.objects[id] !== o) { this.host.flash('The picture changed while the dialog was open, so no changes were applied.'); return; }
-        setLastEditStyle(choice);
+        if (chosen) setLastEditStyle(choice);
         // (a rotated one aligned on the page keeps its place: the alignment would be of the larger area)
         const fl = pic.rot && pic.float ? unaligned(pic.float, boxWidth(pic, size.w), this.objectPage(id)) : pic.float;
         const fig = figureFor(pic, size, choice, look, fl, pg.w - pg.left - pg.right);

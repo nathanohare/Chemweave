@@ -54,7 +54,7 @@ import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } fr
 import { addInk } from './editor/stacking';
 import { Editor, TOOLS, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
-import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
+import { BUILT_IN_LOOKS, MAX_LOOKS, withLook, type HighlightLookPreset } from './ui/highlight-looks';
 import { figureBox } from './editor/table-figs';
 import { atomsBox, type Align, units, moveUnit, joinLoose, withFrameContents } from './editor/arrange';
 import { defaultColumns } from './editor/grid-arrange';
@@ -17909,10 +17909,12 @@ async function saveHighlightLook(): Promise<void> {
   const name = got?.name.trim();
   if (!got || !name) return;
   const look: HighlightLookPreset = { name, ...(got.colour === 'true' ? { colour: h.colour } : {}), style: tidyStyle(h.style) ?? {} };
-  ownLooks = [...ownLooks.filter((l) => l.name !== name), look];
+  const kept = withLook(ownLooks, look);
+  if (!kept) { flash(`You have ${MAX_LOOKS} saved highlight styles, the most that are kept. Delete one first (Chemistry ▸ Highlight and Fill ▸ Delete Highlight Style).`, 8000); return; }
+  ownLooks = kept;
   storeSettings();
   looksChanged();
-  flash(`Saved the style “${name}”.`);
+  flash(`Saved the style “${kept[kept.length - 1].name}”.`);
 }
 
 /** Chemistry > Highlight and Fill > Delete Highlight Look…: forget one of your own looks. */
