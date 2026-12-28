@@ -9,19 +9,21 @@ import { xmlPart } from './xml';
 import { Workbook, mergesApart, MERGES_OVER, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
 import { COLUMNS_CUT, ColumnRoom } from './repeat-room';
-import { fixSheetNames, parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
+import { fixSheetNames, keyOf, parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { formulaRefs, nameFormulaAt, normalizeFormula, parseFormula } from '../sheet/formula';
 import { maxOf } from './min-max';
 import { dateSerial } from '../sheet/dates';
 import { isBuiltInName, nameProblem, type DefinedName } from '../sheet/names';
 import { kids, kid, unzipPackage, PackageError } from './ooxml';
 import { textInput } from './xlsx';
+import { keepFileValues, type FileValue } from './xlsx-cached';
 import { readTyped } from '../sheet/values';
 import { DEFAULT_COL_W, MAX_LINE_PX } from '../sheet/layout';
 import { LINK_COLOUR, linkFromTarget } from '../links';
 import { allowedLink } from '../text/own-copy';
 
 const TABLE = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
+const CALCEXT = 'urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0';
 const OFFICE = 'urn:oasis:names:tc:opendocument:xmlns:office:1.0';
 const STYLE = 'urn:oasis:names:tc:opendocument:xmlns:style:1.0';
 const FO = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
@@ -648,6 +650,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const { links, lost: lostLinks } = readLinks(content, new Map(tables.map((t, i) => [(tAttr(t, 'name') || `Sheet${i + 1}`).toLowerCase(), names[i]])));
   /** The rows a filter hid, by sheet. */
   const filtered = new Map<Sheet, Set<number>>();
+  /** The value the file last had for each formula. */
+  const fileVals = new Map<Sheet, Map<number, FileValue>>();
   book.build(() => {
     tables.forEach((t, si) => {
       const s = book.sheets[si];
@@ -857,6 +861,13 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           k = next;
         }
         s.loadRepeatedRows(r, lookCopies, lookOnly);
+        // (the value the file last had for each formula, for one that can't be calculated here; a repeated one is as only a damaged file has it)
+        if (rn === 1) for (const { cell, at, cn, input } of read) {
+          const value = cn === 1 && input?.text.startsWith('=') ? formulaValue(cell) : undefined;
+          if (!value) continue;
+          const list = fileVals.get(s);
+          if (list) list.set(keyOf(r, at), value); else fileVals.set(s, new Map([[keyOf(r, at), value]]));
+        }
         for (const { cell, at, first } of read) {
           if (!first) continue;
           // (a comment goes on the cell's first copy, as only a damaged file repeats a cell with one)
@@ -892,6 +903,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
     const defined = [...tables.flatMap((t, si) => readNames(t, renamed, known, lostNames, book.sheets[si])), ...readNames(sheet, renamed, known, lostNames)];
     if (defined.length) book.setNames(defined);
   });
+  // (a formula that can't be calculated here saves with the value the file had, as one of an .xlsx file does)
+  keepFileValues(book, fileVals);
   // (values and formatting alone each have a budget of their own, and each warning names its own)
   const VALUES = `values the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`;
   const LOOKS = `formatting alone that the file repeats is read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all, besides the cells with values.`;
@@ -944,6 +957,23 @@ function formulaFormat(cell: Element, type: string | null): string | undefined {
       const v = timeValue(oAttr(cell, 'time-value') ?? '');
       return v !== null && Math.abs(v) >= 1 ? '[h]:mm:ss' : 'h:mm:ss';
     }
+    default: return undefined;
+  }
+}
+
+/** The value a formula's cell was saved with (LibreOffice says an error by a type of its own, and shows it). */
+function formulaValue(cell: Element): FileValue | undefined {
+  if (cell.getAttributeNS(CALCEXT, 'value-type') === 'error') {
+    const v = cellText(cell).trim();
+    return v.startsWith('#') ? { v, error: true } : undefined;
+  }
+  const number = (v: number | null): FileValue | undefined => (v !== null && Number.isFinite(v) ? { v } : undefined);
+  switch (oAttr(cell, 'value-type')) {
+    case 'float': case 'currency': case 'percentage': { const v = oAttr(cell, 'value'); return v?.trim() ? number(Number(v)) : undefined; }
+    case 'date': return number(dateValue(oAttr(cell, 'date-value') ?? ''));
+    case 'time': return number(timeValue(oAttr(cell, 'time-value') ?? ''));
+    case 'boolean': return { v: oAttr(cell, 'boolean-value') === 'true' };
+    case 'string': return { v: oAttr(cell, 'string-value') ?? cellText(cell) };
     default: return undefined;
   }
 }

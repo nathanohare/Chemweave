@@ -303,8 +303,13 @@ export function readNotes(comments: Document | null, shown: Set<number>, threade
       if (!R) continue;
       const key = keyOf(R.r1, R.c1);
       const author = authors[Number(c.getAttribute('authorId') ?? 0)] ?? '';
-      // a threaded comment's plain copy: the comment itself is read above
-      if (out.has(key) || author.startsWith('tc=')) continue;
+      // a threaded comment's plain copy: the comment itself is read above, or, in a file that lost its threaded comments, from its copy
+      if (out.has(key)) continue;
+      if (author.startsWith('tc=')) {
+        const lost = commentFromCopy(richText(kid(c, 'text')).replace(/\r\n?/g, '\n'));
+        if (lost) out.set(key, lost);
+        continue;
+      }
       let text = richText(kid(c, 'text')).replace(/\r\n?/g, '\n');
       const all = noteTextRuns(kid(c, 'text'));
       let from = 0;
@@ -321,6 +326,16 @@ export function readNotes(comments: Document | null, shown: Set<number>, threade
     }
   }
   return out;
+}
+
+/** A threaded comment read back from the note Excel keeps beside it for older versions ("[Threaded comment] … Comment: … Reply: …"); in another language, the note's whole text. */
+function commentFromCopy(text: string): CellNote | null {
+  const at = text.startsWith('[Threaded comment]') ? text.indexOf('\nComment:\n') : -1;
+  const said = (t: string) => t.replace(/^ {4}/, '').trim();
+  if (at < 0) return text.trim() ? { kind: 'comment', author: '', date: '', text: text.trim() } : null;
+  const [first, ...replies] = text.slice(at + '\nComment:\n'.length).split('\nReply:\n');
+  if (!said(first) && !replies.length) return null;
+  return { kind: 'comment', author: '', date: '', text: said(first), ...(replies.length ? { replies: replies.map((r) => ({ author: '', date: '', text: said(r) })) } : {}) };
 }
 
 // ---------------------------------------------------------------- data validation

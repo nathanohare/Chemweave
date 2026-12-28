@@ -11,7 +11,7 @@ import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
 import { BUILTIN_FORMATS, MONEY_FORMATS, pxFromWidth, textInput } from './xlsx';
-import { keepFileValues, type FileValue } from './xlsx-cached';
+import { datesNote, keepFileValues, type FileValue } from './xlsx-cached';
 import { BlankBlocks } from './xlsx-blocks';
 import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
 import { nameProblem } from '../sheet/names';
@@ -294,10 +294,38 @@ interface FormulaWorld {
   /** The sheet each name belongs to (undefined: the whole workbook), and the one whose formula is being read. */
   scopes?: (number | undefined)[];
   here?: number;
+  /** The sheets that have a name of their own, by the name in small letters (filled in when first asked for). */
+  ownNames?: Map<string, Set<number>>;
   /** Functions newer than the format, by the number of the name that stands for each (_xlfn.STDEV.S). */
   newer?: ReadonlyMap<number, string>;
   /** Filled in with the numbers of the names a formula uses, when given. */
   used?: Set<number>;
+}
+
+/**
+ * A name of the whole workbook as a formula says it. On a sheet with a name of its own spelled the same,
+ * the name by itself would be that sheet's: it is said with another sheet that has none, which Excel and
+ * Chemweave read as the workbook's.
+ */
+function workbookName(world: FormulaWorld, name: string): string {
+  if (world.here === undefined) return name;
+  const low = name.toLowerCase();
+  // (looked up once for each name: a workbook can have 65,536 of them, and as many formulas using them)
+  let own = world.ownNames;
+  if (!own) {
+    const map = own = world.ownNames = new Map<string, Set<number>>();
+    world.scopes?.forEach((s, i) => {
+      const n = world.names[i]?.toLowerCase();
+      if (s === undefined || !n) return;
+      const on = map.get(n);
+      if (on) on.add(s); else map.set(n, new Set([s]));
+    });
+  }
+  const on = own.get(low);
+  if (!on?.has(world.here)) return name;
+  const free = world.sheetNames.findIndex((_, i) => !on.has(i));
+  if (free < 0) throw new Unreadable('name');
+  return `${quoteSheets(world.sheetNames[free], world.sheetNames[free])}!${name}`;
 }
 
 /** The message of an Unreadable thrown for a formula's length, which depends on the cell it is written out for. */
@@ -440,7 +468,7 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
         world.used?.add(at);
         if (!name) throw new Unreadable('name');
         // (another sheet's own name, said with its sheet: by itself it would be this sheet's or the workbook's)
-        st.push(home === undefined || home === world.here ? name : `${quoteSheets(world.sheetNames[home], world.sheetNames[home])}!${name}`);
+        st.push(home === undefined ? workbookName(world, name) : home === world.here ? name : `${quoteSheets(world.sheetNames[home], world.sheetNames[home])}!${name}`);
         i += 4;
         break;
       }
@@ -711,6 +739,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   /** The shared strings as cells take them, each made once, however many cells have it. */
   const sstInput: (string | undefined)[] = [];
   const fileVals = new Map<Sheet, Map<number, FileValue>>();
+  /** The cells holding dates in a workbook counting from 1904: their numbers here are not the file's. */
+  const dates1904 = new Map<Sheet, Set<number>>();
   const defined: DefinedName[] = [], definedAt = new Set<number>();
   book.build(() => {
     sheets.forEach((sh, si) => {
@@ -745,6 +775,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // (a column past XFD is from a damaged file: Excel's sheets end there)
         if (c >= MAX_COLS || (input === undefined && !style)) return;
         s.setCell(r, c, { input: input || undefined, style });
+        if (date1904 && input && !input.startsWith('=') && holdsDate(style?.numFmt, Number(input))) { const on = dates1904.get(s); if (on) on.add(keyOf(r, c)); else dates1904.set(s, new Set([keyOf(r, c)])); }
         listed.add(r);
       };
       const blanks = new BlankBlocks(blankRoom);
@@ -974,7 +1005,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     const kept = renamed.filter((x) => x.all.some((i) => definedAt.has(i)));
     if (kept.length) warnings.push(`Some names in this file are the names of cells in a sheet of today's size, so they have an underscore before them: ${kept.slice(0, 5).map((x) => x.says).join(', ')}${kept.length > 5 ? `, and ${kept.length - 5} more` : ''}.`);
   });
-  keepFileValues(book, fileVals);
+  warnings.push(...datesNote(keepFileValues(book, fileVals, dates1904)));
   const unread = unreadFormulas - longCells;
   if (!biff8) warnings.push('This is an Excel 5 or 95 workbook: its formulas open as their last calculated values.');
   else if (unread) warnings.push(`${unread} formula${unread > 1 ? 's' : ''} could not be read and ${unread > 1 ? 'show' : 'shows'} the value Excel last calculated.`);

@@ -701,7 +701,7 @@ export class SheetFormatting {
         // every header filled in and different, as Excel needs
         const heads: string[] = [];
         for (let col = tr.c1; col <= tr.c2; col++) heads.push(sh.shownText(tr.r1, col));
-        tableColumnNames(heads).forEach((n, i) => { if (n !== heads[i]) sh.setInput(tr.r1, tr.c1 + i, n); });
+        tableColumnNames(heads).forEach((n, i) => { if (n !== heads[i]) sh.setInput(tr.r1, tr.c1 + i, textInput(n)); });
       }
       // (Excel allows no merged cells in a table)
       sh.unmerge(tr);

@@ -1407,7 +1407,10 @@ export function restoreSheet(
       const went = own === null ? 'gone' : own !== undefined && !placed ? wentOf(x, own, p) : undefined;
       const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, placed, went);
       if (formula === null) { isChanged(); return; }
-      s.setCell(p.r, p.c, { input: formula, style });
+      // (a legacy array formula fills its own block still, whatever size its result has; a size no block can have is none)
+      const [rows, cols] = Array.isArray(x.array) ? x.array.map(Number) : [];
+      const array = Number.isInteger(rows) && Number.isInteger(cols) && rows >= 1 && cols >= 1 && p.r + rows <= MAX_ROWS && p.c + cols <= MAX_COLS ? { rows, cols } : undefined;
+      s.setCell(p.r, p.c, { input: formula, style, ...(array ? { array } : {}) });
       const put: PutBack = { x, r: p.r, c: p.c, formula, was: cur, cleared: [] };
       out.put.push(put);
       // the array it spilled was saved as values: the formula fills those cells again

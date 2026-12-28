@@ -7,11 +7,23 @@
 // program's #NAME? where Excel had a number.
 
 import { pushAll } from './min-max';
-import { sumRangesFrom, sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
+import { firstCell, sumRangesFrom, sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
 import { nameParts, parseFormula, tokenize, type Token, type RefToken } from '../sheet/formula';
-import { keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
+import { holdsDate } from '../sheet/numfmt';
+import { cellName, quoteSheet, keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
 import { isRelativeName, type DefinedName } from '../sheet/names';
+
+/** What Excel works out anew each time a workbook is opened. */
+const VOLATILE = /\b(?:TODAY|NOW|RAND|RANDBETWEEN|RANDARRAY)\s*\(/i;
+
+/** Said of formulas that keep the file's value because they read a date as a plain number in a workbook counting its days from 1904. */
+export function datesNote(cells: { sheet: Sheet; key: number }[]): string[] {
+  if (!cells.length) return [];
+  const some = cells.slice(0, 5).map(({ sheet, key }) => `${quoteSheet(sheet.name)}!${cellName(rowOf(key), colOf(key))}`), more = cells.length - some.length, many = cells.length > 1;
+  return [`This workbook counts its days from 1904, and Chemweave counts them from 1900, so ${many ? `${cells.length.toLocaleString('en-US')} formulas that use dates as plain numbers give other values here` : 'a formula that uses a date as a plain number gives another value here'} than in Excel: ` +
+    `${some.join(', ')}${more ? `, and ${more.toLocaleString('en-US')} more` : ''}. ${many ? "Their values from Excel are" : 'Its value from Excel is'} kept in the file while nothing ${many ? 'they read' : 'it reads'} changes.`];
+}
 
 /** A formula cell's value as the file had it (an error by its code). */
 export interface FileValue {
@@ -29,20 +41,26 @@ interface Kept {
   over?: true;
 }
 
-/** Kept values by the cell they belong to: an edited cell is a new one, and has none. */
-const kept = new WeakMap<Cell, Kept>();
+/** Something kept for formula cells: by the cell each formula was read in, so it stays when only the formatting changes. */
+function byFormula<T>(): { get(c: Cell): T | undefined; has(c: Cell): boolean; set(c: Cell, v: T): void } {
+  const map = new WeakMap<Cell, T>();
+  return { get: (c) => map.get(firstCell(c)), has: (c) => map.has(firstCell(c)), set: (c, v) => { map.set(firstCell(c), v); } };
+}
+
+/** Kept values by the cell they belong to: one with another formula or value is a new one, and has none. */
+const kept = byFormula<Kept>();
 /** The array formulas' cells with values kept for the other cells of their blocks, where they were when the file was read, with those cells. */
 const blocksRead = new WeakMap<Workbook, { sheet: Sheet; key: number; cells: number[] }[]>();
 /** For formulas whose references can't be read here: every cell's input when the file was read. */
 const bookSigs = new WeakMap<Workbook, number>();
 /** The formula cells that gave an error here when their file was opened: what reads one of them counts it as it was. */
-const errorsRead = new WeakSet<Cell>();
+const errorsRead = byFormula<true>();
 
 /**
  * How many rows and columns the file says a dynamic array formula's cell fills, for a formula this program can't work
  * out (which fills none here): what A1# stands for then.
  */
-const fileSpills = new WeakMap<Cell, { rows: number; cols: number }>();
+const fileSpills = byFormula<{ rows: number; cols: number }>();
 
 /** Notes the block a dynamic array formula's cell fills in the file read. */
 export function noteFileSpill(cell: Cell | undefined, R: Range): void {
@@ -511,9 +529,11 @@ class Reader {
 /**
  * After a file is read and worked out: keep the file's value for each formula that gives an
  * error here but had another value in the file. `values` are the formula cells' values in the
- * file, with those of the other cells legacy array formulas fill.
+ * file, with those of the other cells legacy array formulas fill. `dates`: the cells whose dates are held
+ * here by another number than in the file (a workbook counting from 1904); the formulas that give another
+ * value here because they read one as a plain number (=A1=43000) keep the file's value too, and are given back.
  */
-export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, FileValue>>): void {
+export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, FileValue>>, dates?: Map<Sheet, Set<number>>): { sheet: Sheet; key: number }[] {
   const reader = new Reader(book, MAX_SPANNED), names = new NameReader(book), withBlocks: { sheet: Sheet; key: number; cells: number[] }[] = [];
   const steps = { left: MAX_BLOCK_STEPS };
   let unreadable = false;
@@ -536,10 +556,12 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
   blocksRead.set(book, withBlocks);
   if (unreadable) bookSigs.set(book, inputsSig(book));
   keepOver(values, reader, names);
+  const byDate = dates?.size ? keepOver(values, reader, names, dates) : [];
   for (const s of book.sheets) for (const [k, v] of s.values) {
     const cell = isError(v) ? s.cells.get(k) : undefined;
-    if (cell) errorsRead.add(cell);
+    if (cell) errorsRead.set(cell, true);
   }
+  return byDate;
 }
 
 /** The most rounds, and steps through blocks of cells, for finding the formulas whose values follow from an error only this program gives. */
@@ -558,7 +580,8 @@ function otherValue(now: Value | undefined, was: Value): boolean {
  * (=IFERROR(A1,0), =ISERROR(A1), =COUNT(A1:A9) over a formula this program can't work out): the file's values are kept for them too, and for
  * those that read them.
  */
-function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, names: NameReader): void {
+function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, names: NameReader, dates?: Map<Sheet, Set<number>>): { sheet: Sheet; key: number }[] {
+  const found: { sheet: Sheet; key: number }[] = [];
   // the cells with a kept value so far, by sheet and column
   const at = new Map<Sheet, Map<number, Set<number>>>();
   const add = (s: Sheet, k: number) => {
@@ -568,7 +591,8 @@ function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, na
     if (rows) rows.add(rowOf(k)); else cols.set(colOf(k), new Set([rowOf(k)]));
   };
   for (const [s, list] of values) for (const k of list.keys()) { const c = s.cells.get(k); if (c && kept.has(c)) { add(s, k); for (const x of keptBlockCells(s, k)) add(s, x); } }
-  if (!at.size) return;
+  if (dates) for (const [s, keys] of dates) for (const k of keys) add(s, k);
+  if (!at.size) return found;
   let steps = MAX_OVER_STEPS;
   const holds = (s: Sheet, r1: number, c1: number, r2: number, c2: number): boolean => {
     const cols = at.get(s);
@@ -592,6 +616,8 @@ function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, na
   for (const [s, list] of values) for (const [k, fv] of list) {
     const cell = s.cells.get(k), value = valueOf(fv);
     if (!cell?.input?.startsWith('=') || kept.has(cell) || cell.array || s.spills.has(k) || !otherValue(s.values.get(k), value)) continue;
+    // (a date's number is another one here, and a formula of today's date gives another on another day)
+    if (dates && (VOLATILE.test(cell.input) || (typeof value === 'number' && holdsDate(s.styleAt(rowOf(k), colOf(k))?.numFmt, value)))) continue;
     const reads = names.read(s, cell.input);
     if (reads) left.push({ s, k, cell, value, reads });
   }
@@ -599,16 +625,18 @@ function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, na
   for (let round = 0; round < MAX_OVER_ROUNDS && left.length && steps > 0; round++) {
     const rest: typeof left = [];
     for (const x of left) {
-      if (steps <= 0) return;
+      if (steps <= 0) return found;
       if (!readsKept(x.s, x.reads, new Set())) { rest.push(x); continue; }
       const sum = reader.all(x.s, x.reads);
       if (sum === null) continue;
       kept.set(x.cell, { value: x.value, sig: (sum + x.reads.used) >>> 0, over: true });
+      found.push({ sheet: x.s, key: x.k });
       add(x.s, x.k);
     }
     if (rest.length === left.length) break;
     left = rest.reverse();
   }
+  return found;
 }
 
 /** A block of cells a formula reads. */

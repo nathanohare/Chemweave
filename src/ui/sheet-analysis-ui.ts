@@ -14,6 +14,7 @@ import type { DefinedName } from '../sheet/names';
 import { Range, fitsOnSheet, inRange, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
 import { readRef, refText, newChartId, type Chart } from '../sheet/chart';
 import { isError, type Value, maxOf } from '../sheet/values';
+import { formulaRefs } from '../sheet/formula';
 import { formatValue } from '../sheet/numfmt';
 import {
   type ToolOutput, type Group, type RandomDistribution, groupsOf, descriptive, histogram, regression, anovaSingle, anovaTwoNoRep, anovaTwoRep,
@@ -32,6 +33,9 @@ export interface AnalysisUiHost {
   editSheet(s: Sheet, label: string, fn: (s: Sheet) => void, sel?: Range, keepTyping?: boolean): boolean;
   flash(msg: string, ms?: number): void;
 }
+
+/** The most cells of an input range read at once (ten whole columns). */
+const MAX_INPUT_CELLS = 10 * 1048576;
 
 /** The ToolPak's tools, in Excel's order. */
 const TOOLS = [
@@ -99,14 +103,18 @@ export class SheetAnalysis {
     if (away) return away;
     const home = this.view.wb?.sheetNamed(ToolWindow.open?.home ?? '') ?? this.view.sheet!;
     if (!text.trim()) return `Enter the ${what}.`;
-    const got = readRef(this.wb, text.trim().startsWith('=') ? text.trim() : `=${text.trim()}`, home);
+    const formula = text.trim().startsWith('=') ? text.trim() : `=${text.trim()}`, got = readRef(this.wb, formula, home);
+    // (each box takes one block, as in Excel: the cells of a second one would be left out unsaid)
+    if (got && formulaRefs(formula).length > 1) return `The ${what} "${text}" is more than one block of cells. Enter one block.`;
     return got ?? `The ${what} "${text}" isn't a block of cells.`;
   }
 
   /** The values of a block (cut at the last row and column in use). */
-  private values(at: { sheet: Sheet; range: Range }): Value[][] {
+  private values(at: { sheet: Sheet; range: Range }): Value[][] | string {
     const s = at.sheet, R = at.range;
     const r2 = Math.min(R.r2, Math.max(R.r1, s.lastRow)), c2 = Math.min(R.c2, Math.max(R.c1, s.lastCol));
+    // (two filled cells far apart make a block of billions of empty ones)
+    if ((r2 - R.r1 + 1) * (c2 - R.c1 + 1) > MAX_INPUT_CELLS) return 'The input range has too many cells to analyze at once. Enter only the rows and columns that hold the data.';
     const out: Value[][] = [];
     for (let r = R.r1; r <= r2; r++) {
       const row: Value[] = [];
@@ -184,7 +192,8 @@ export class SheetAnalysis {
   private groups(text: string, byRows: boolean, labels: boolean): Group[] | string {
     const c = this.cells(text, 'input range');
     if (typeof c === 'string') return c;
-    return groupsOf(this.values(c), byRows, labels);
+    const block = this.values(c);
+    return typeof block === 'string' ? block : groupsOf(block, byRows, labels);
   }
 
   private openTool(t: Tool): void {
@@ -283,8 +292,11 @@ export class SheetAnalysis {
       const xc = this.cells(x.value, 'input X range');
       if (typeof xc === 'string') return xc;
       if (yc.range.c2 !== yc.range.c1) return 'The input Y range must be one column.';
-      const yg = groupsOf(this.values(yc), false, labels.checked);
-      const xg = groupsOf(this.values(xc), false, labels.checked);
+      const yv = this.values(yc), xv = this.values(xc);
+      if (typeof yv === 'string') return yv;
+      if (typeof xv === 'string') return xv;
+      const yg = groupsOf(yv, false, labels.checked);
+      const xg = groupsOf(xv, false, labels.checked);
       if (typeof yg === 'string') return yg;
       if (typeof xg === 'string') return xg;
       const lv = conf.checked ? this.numberOf(level, 'Confidence level', (v) => v > 0 && v < 100) : 95;
@@ -332,7 +344,9 @@ export class SheetAnalysis {
       if (typeof p === 'string') return p;
       const c = this.cells(input.value, 'input range');
       if (typeof c === 'string') return c;
-      return this.write(anovaTwoRep(this.values(c), p, al), out(), 'Anova');
+      const block = this.values(c);
+      if (typeof block === 'string') return block;
+      return this.write(anovaTwoRep(block, p, al), out(), 'Anova');
     });
     w.show();
   }
@@ -349,7 +363,9 @@ export class SheetAnalysis {
       if (typeof al === 'string') return al;
       const c = this.cells(input.value, 'input range');
       if (typeof c === 'string') return c;
-      let block = this.values(c);
+      const read = this.values(c);
+      if (typeof read === 'string') return read;
+      let block = read;
       let colLabels: string[] = [], rowLabels: string[] = [];
       if (labels.checked) {
         colLabels = block[0].slice(1).map((v) => String(v ?? ''));
@@ -458,7 +474,9 @@ export class SheetAnalysis {
     w.actions('Run', () => {
       const c = this.cells(input.value, 'input range');
       if (typeof c === 'string') return c;
-      const vals = this.values(c).flat();
+      const block = this.values(c);
+      if (typeof block === 'string') return block;
+      const vals = block.flat();
       if (labels.checked) vals.shift();
       return this.write(fourier(vals, inv.checked), out(), 'Fourier Analysis');
     });
@@ -504,6 +522,7 @@ export class SheetAnalysis {
         const c = this.cells(fields.r.value, 'value and probability input range');
         if (typeof c === 'string') return c;
         const rows = this.values(c);
+        if (typeof rows === 'string') return rows;
         spec = { kind: 'discrete', values: rows.map((r) => Number(r[0])), probs: rows.map((r) => Number(r[1])) };
       }
       const sd = seed.value.trim() ? Number(seed.value) : undefined;
@@ -706,6 +725,8 @@ export class SheetAnalysis {
       if (!sh.formulas.has(fk)) return 'Cell must contain a formula.';
       if (sh.formulas.has(ck)) return 'Cell must contain a value (the changing cell can\'t hold a formula).';
       if (sh.spillOwner.has(ck)) return 'Cell must contain a value (the changing cell can\'t be part of a spilled array).';
+      // (a drawn structure, or a Compound card, is what its cell is worth, whatever number is put in it)
+      if (sh.cells.get(ck)?.structure || sh.cells.get(ck)?.compound) return 'Cell must contain a value (the changing cell can\'t hold a structure).';
       const target = this.numberOf(to, 'To value');
       if (typeof target === 'string') return 'Invalid value: enter the number the formula should reach.';
       const start = sh.values.get(ck);
