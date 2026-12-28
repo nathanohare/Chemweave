@@ -116,6 +116,8 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   const out = new Map<number, { k: number; gives: boolean }>();
   const a = doc.atoms.get(id);
   if (!a?.label || a.group || a.charge || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
+  // (a diazo compound's anion, EtO2CCN2−, holds a metal by its carbon: diazoOnMetal in given-pairs.ts)
+  if (/C[HD]?(?:N2|\(=?N2\))[-–−⁻]$/.test(a.label)) return out;
   const label = a.label;
   const lines = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
   // (a drawn dative bond, as a file gives such a line back, is one line as well: to a metal, or to a boron or another atom that takes the pair)

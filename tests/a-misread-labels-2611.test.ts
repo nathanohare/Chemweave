@@ -125,3 +125,37 @@ describe('an oxyanion drawn on a metal', () => {
     expect(warned(drawn('NO3', 6))).not.toBe('');
   });
 });
+
+describe('from the review of these fixes', () => {
+  // no source needed: each group is written out in the label itself (a methoxide is OCH3, joined by its O)
+  it.each([
+    ['AlEt2OCH3', 'CC[Al](CC)OC'], ['AlEt2OCHMe2', 'CC[Al](CC)OC(C)C'], ['AlEt2OCH2Ph', 'CC[Al](CC)OCc1ccccc1'], ['Pd(Cl)OCH3', 'Cl[Pd]OC'], ['Pd(Cl)OC(O)CF3', 'Cl[Pd]OC(=O)C(F)(F)F'],
+  ])('an alkoxide or carboxylate written out after a ligand: %s', reads);
+  it.each([
+    ['Pd(Cl)OSO2F', 'Cl[Pd]OS(=O)(=O)F'], ['Pd(Cl)OS(O)2CF3', `Cl[Pd]O${CF3SO2}`], ['Pd(Cl)OSO2CH2CF3', 'Cl[Pd]OS(=O)(=O)CC(F)(F)F'], ['Pd(Cl)OSO2NMe2', 'Cl[Pd]OS(=O)(=O)N(C)C'],
+  ])('more sulfonates: %s', reads);
+  const PPH3 = 'c1ccccc1P(c1ccccc1)c1ccccc1';
+  it.each([
+    ['AuPPh3CH3', `C[Au].${PPH3}`], ['AuPPh3C6F5', `Fc1c(F)c(F)c([Au])c(F)c1F.${PPH3}`], ['PdPPh3SCN', `N#CS[Pd].${PPH3}`], ['PdPPh3N3', `[N-]=[N+]=N[Pd].${PPH3}`], ['PdPPh3ONO2', `O=[N+]([O-])O[Pd].${PPH3}`],
+  ])('an anion after a phosphine is on the metal, not on the phosphorus: %s', reads);
+  it.each([
+    ['AuClPtBu3', 'Cl[Au].CC(C)(C)P(C(C)(C)C)C(C)(C)C'], ['PdPtBu32', '[Pd].CC(C)(C)P(C(C)(C)C)C(C)(C)C.CC(C)(C)P(C(C)(C)C)C(C)(C)C'], ['AuClPtBu2Me', 'Cl[Au].CP(C(C)(C)C)C(C)(C)C'],
+  ])('a tert-butylphosphine after a halide is no platinum: %s', reads);
+  it.each([['NaC2Ph', '[Na+].[C-]#Cc1ccccc1'], ['LiC2SiMe3', '[Li+].[C-]#C[Si](C)(C)C']])('an acetylide by its formula: %s', reads);
+  it('a chain or a phosphinite in brackets or without keeps its ether', () => {
+    reads('Pd(CH2)2OCH3', '[Pd]CCOC');
+    reads('PdPPh2OCH3', '[Pd].COP(c1ccccc1)c1ccccc1');
+    reads('NaC2H5', '[Na+].[CH2-]C');
+  });
+  it('a diazo anion on a metal is held by its carbon', () => {
+    reads('EtO2CCN2-', 'CCOC(=O)C([Pd])=[N+]=[N-]', 46);
+    reads('CHN2-', '[Pd]C=[N+]=[N-]', 46);
+  });
+  it('warnings: kept for a cyanamide typed short and a sulfate on aluminum, none for an isocyanide with a CH2', () => {
+    for (const label of ['NCN2-', 'H2CN-']) expect(warned(drawn(label)), label).toContain('may be read wrongly');
+    for (const label of ['SO42-', 'CO32-']) expect(warned(drawn(label, 13)), label).toContain('may be read wrongly');
+    expect(warned(drawn('BF3(THF)', 29))).toContain('5 bonds');
+    reads('AuCl(CNCH2CO2Et)', 'Cl[Au].[C-]#[N+]CC(=O)OCC');
+    expect(warned(drawn('FeSCN2+'))).toBe('');
+  });
+});

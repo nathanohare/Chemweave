@@ -10,7 +10,7 @@ import { metalCarbonyl, ringAround } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, ringDoubles } from './aromatic';
 import { lineLigands } from './hapto-kekule';
 import { onContactsOnly, stereoDisagrees } from './stereo';
-import { bracketedSalt, isMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
+import { bracketedSalt, holdsMetal, isMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
@@ -235,7 +235,7 @@ function doubtful(a: Atom, ext: number, toMetal: number, alone: boolean): LabelD
   if (doubt === 'oxygens') return doubt;
   // (a listed compound on its own, H2CrO4, or a reagent by its name, DCM or PCC, is read as that, not as its text is built)
   // (nor is a complex ion's cyanide or thiocyanate, FeSCN2+, read as the text alone is: its charge digit is told apart)
-  if (alone && (isLoneCompound(a) || (doubt === 'hydrogens' && /CN[2-6]?\d?[+\-−]$/.test(a.label!)))) return undefined;
+  if (alone && (isLoneCompound(a) || (doubt === 'hydrogens' && /CN[2-6]?\d?[+\-−]$/.test(a.label!) && holdsMetal(a.label!)))) return undefined;
   if (a.charge || a.radical) return undefined;
   if (doubt === 'state') return doubt;
   for (let k = 1; k < Math.min(toMetal, 6) && ext - k > 0; k++) if (!labelDoubt(a.label!, ext - k)) return undefined;

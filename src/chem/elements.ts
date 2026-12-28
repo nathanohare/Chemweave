@@ -639,25 +639,48 @@ function pseudohalidesBracketed(label: string): string {
   return `${label.slice(0, from + m.index)}(${m[1]})${m[2] ?? ''}${rest.slice(m.index + m[0].length)}`;
 }
 
-/** A sulfonate written out from its O, OSO2CF3 or OSO2C6H4Me, or a permethylcyclopentadienyl or its like before a nitrosyl, C5Me5NO, up to the metal's next ligand, its charge or the label's end. */
-const SPELLED_OUT = /^(?:(OSO2(?:CF3|CH3|C2H5|C4F9|C6H5|C6F5|C6H4(?:-?(?:Me|CH3|NO2|OMe|F|Cl|Br))?|Me|Et|Ph|Tol|Ar|Bn|Mes|(?:[int]-?)?(?:Pr|Bu)))|(C5(?:H|D|Me)5)(NO)(?!Ac|H|Me|Et|Ph|Bn|Bz|Piv|T[fsBEIM]|Ms|[int]|Pr|Bu|C[HO]))(?=$|[A-Z([+\-−])/;
 /**
- * A sulfonate or nitrosyl written out after a metal and its other ligands, in brackets of its own: Pd(Cl)OSO2CF3 as Pd(Cl)(OSO2CF3), whose
- * O is the triflate's and no oxide, and NiC5Me5NO as Ni(C5Me5)(NO), no pyridine. Any other label as it is.
+ * An anion written out from its O, OSO2CF3, OS(O)2CF3, OC(O)CF3, OCH3, OCHMe2 or ONO2 ([1]), one that only a whole phosphine before it leaves to the
+ * metal, SCN, N3 or CH3 ([2]), or a permethylcyclopentadienyl or its like before a nitrosyl, C5Me5NO ([3], [4]), up to the metal's next ligand, its
+ * charge or the label's end.
+ */
+const SPELLED_OUT = /^(?:(O(?:SO2|S\(=?O\)2)(?:C(?:F2)?F3|CF2CF3|CH2CF3|CH3|C2H5|C4F9|C6H5|C6F5|C6H4(?:-?(?:Me|CH3|NO2|OMe|F|Cl|Br))?|Me|Et|Ph|Tol|Ar|Bn|Mes|F|NMe2|NEt2|OMe|OEt|(?:[int]-?)?(?:Pr|Bu))|OC\(=?O\)(?:CF3|CH3|C2F5|C6H5|Me|Et|Ph|(?:[int]-?)?(?:Pr|Bu))|OCH3|OC2H5|OCH2CH3|OCH2CF3|OCH2Ph|OC6H5|OC6F5|OCHMe2|OCMe3|OCH\(CH3\)2|OC\(CH3\)3|ONO2)|(SCN|NCS|NCO|N3|CH3|C2H5|C6H5|C6F5)|(C5(?:H|D|Me)5)(NO)(?!Ac|H|Me|Et|Ph|Bn|Bz|Piv|T[fsBEIM]|Ms|[int]|Pr|Bu|C[HO]))(?=$|[A-Z([+\-−])/;
+/** Where one of them may start. */
+const SPELLED_START = /O(?=SO2|S\(|C[(H26M]|NO2)|(?:SCN|NC[SO]|N3|CH3|C2H5|C6[HF]5)(?!\d)|C5(?:H|D|Me)5NO/g;
+const WHOLE_PHOSPHINE = /P(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu))3$/;
+/** A chain's or ring's part in brackets, whose O after it is an ether's: Pd(CH2)2OCH3, Pd(C6H4)OCH3. */
+const CHAIN_BEFORE = /\((?:C[HDF]2|C6[HF]4|CH|CMe2|SiMe2)\)\d?$/;
+/**
+ * A sulfonate, alkoxide or nitrosyl written out after a metal and its other ligands, in brackets of its own: Pd(Cl)OSO2CF3 as Pd(Cl)(OSO2CF3), whose
+ * O is the triflate's and no oxide, AlEt2OCH3 as AlEt2(OCH3), no ether, PdPPh3SCN as PdPPh3(SCN), and NiC5Me5NO as Ni(C5Me5)(NO), no pyridine.
+ * Any other label as it is.
  */
 function spelledOutBracketed(label: string): string {
+  if (label.length >= 80 || !/O[CNS]|[SN]C[NSO]|N3|C[H256]/.test(label)) return label;
+  const metal = [...label.matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((x) => !GROUP_LIKE.has(x[0]) && !ALKALI_METAL.test(x[0]) && isMetal(elementNumber(x[0]) ?? 0) && !startsAsGroup(label.slice(x.index)));
+  if (!metal) return label;
+  const from = metal.index + metal[0].length;
   // (the first that is in no brackets of its own: the second of Pd(OSO2CF3)OSO2CF3)
-  const at = label.length < 80 ? [...label.matchAll(/OSO2|C5(?:H|D|Me)5NO/g)].find((m) => label[m.index - 1] !== '(')?.index ?? -1 : -1;
-  if (at < 1) return label;
-  const m = SPELLED_OUT.exec(label.slice(at));
-  const metal = [...label.slice(0, at).matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((x) => !GROUP_LIKE.has(x[0]) && !ALKALI_METAL.test(x[0]) && isMetal(elementNumber(x[0]) ?? 0) && !startsAsGroup(label.slice(x.index)));
-  if (!m || !metal || !ligandsOnly(label.slice(metal.index + metal[0].length, at))) return label;
-  return `${label.slice(0, at)}${m[1] ? `(${m[1]})` : `(${m[2]})(${m[3]})`}${spelledOutRest(label.slice(at + m[0].length))}`;
+  for (const { index: at } of label.matchAll(SPELLED_START)) {
+    const m = at < from ? null : SPELLED_OUT.exec(label.slice(at)), before = label.slice(from, at);
+    if (!m || !ligandsOnly(before) || (m[1] && !m[1].startsWith('OS') && (!before || CHAIN_BEFORE.test(before))) || (m[2] && !WHOLE_PHOSPHINE.test(before))) continue;
+    return `${label.slice(0, at)}${m[3] ? `(${m[3]})(${m[4]})` : `(${m[1] ?? m[2]})`}${spelledOutRest(label.slice(at + m[0].length))}`;
+  }
+  return label;
 }
-/** What is after one of them, with a second sulfonate in brackets too: Pd(OSO2CF3)OSO2CF3. */
+/** What is after one of them, with a second one in brackets too: Pd(OSO2CF3)OSO2CF3. */
 function spelledOutRest(rest: string): string {
   const m = SPELLED_OUT.exec(rest);
   return m?.[1] ? `(${m[1]})${rest.slice(m[1].length)}` : rest;
+}
+
+/** A tert-butylphosphine after a metal and its other ligands, or counted on the metal, in brackets of its own, AuCl(PtBu3) and Pd(PtBu3)2: no platinum. Any other label as it is. */
+function butylphosphineBracketed(label: string): string {
+  if (label.length > 60 || !label.includes('PtBu')) return label;
+  const m = /[^(]PtBu(?:3|2(?:Me|Et|Ph|Cy|Bn|\(o-?Tol\)))(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label), at = m ? m.index + 1 : 0;
+  const metal = m && [...label.slice(0, at).matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((x) => !GROUP_LIKE.has(x[0]) && !ALKALI_METAL.test(x[0]) && isMetal(elementNumber(x[0]) ?? 0) && !startsAsGroup(label.slice(x.index)));
+  if (!m || !metal || !ligandsOnly(label.slice(metal.index + metal[0].length, at))) return label;
+  return `${label.slice(0, at)}(${m[0].slice(1)})${label.slice(m.index + m[0].length)}`;
 }
 
 /** An anion with no brackets at the end of a complex's label: one that metals hardly hold ([1]), or one they often do ([2]). */
@@ -764,7 +787,7 @@ function spellMetal(label: string): string {
   label = label.replace(/^(\(PtBu2N(?:Me|Et)2\)\d?)([A-Z][a-z]?)(?![a-z])/, (t, ligand: string, sym: string) => (isMetal(elementNumber(sym) ?? 0) ? sym + ligand : t)).replace(/\(PtBu2(N(?:Me|Et)2)\)/g, '(P(tBu)2($1))');
   // (a thioether after a halide, PdCl2Me2S or CuBrMe2S, is one ligand, no two alkyls and a sulfide)
   if (/(?:Cl|Br|I|OTf|OAc|CN|\))\d?(?:(?:Me|Et)2S|Me2SO)$/.test(label) && (transitionAt(label) >= 0 || /^(?:(?:Sn|Ge|Pb)(?:Cl|Br|I|F)4|(?:Al|Ga|In)(?:Cl|Br|I|F)3|(?:Zn|Cd|Hg|Mg)(?:Cl|Br|I|F)2)(?:Me|Et)2SO?$/.test(label))) label = label.replace(/((?:Me|Et)2SO?)$/, '($1)');
-  let t = oxyanionsBracketed(phosphineBracketed(pseudohalidesBracketed(spelledOutBracketed(peroxideAfter(metalAt(label) < 0 ? label : bracketsInside(label)).replace(/^RHCL(?=\(COD\))/, 'RhCl')))));
+  let t = oxyanionsBracketed(phosphineBracketed(pseudohalidesBracketed(spelledOutBracketed(butylphosphineBracketed(peroxideAfter(metalAt(label) < 0 ? label : bracketsInside(label)).replace(/^RHCL(?=\(COD\))/, 'RhCl'))))));
   // (only its sign raised, (PPh3)2ClRh2⁺, (PPh3)2Pd22⁺ or Cl2Pd(O2CCF3)2⁻: as with the sign on the line)
   if (/[\d)][⁺⁻]$/.test(t)) {
     const level = plainSign(t), read = spellMetal(level);
@@ -1087,6 +1110,8 @@ export function lewisAdduct(label: string): string {
   const d = DONOR_THEN_ACID.exec(t);
   return d ? `${d[3]}${metalLigand(d[1].startsWith('(') ? d[1] : `(${d[1]})`)}${d[2]}` : t;
 }
+/** Whether a label is such an adduct, its donor in brackets or not (BF3OEt2). */
+export const isLewisAdduct = (label: string): boolean => label.length < 40 && (ACID_FIRST.test(lewisAdduct(label)) || /^B(?:[HF]|Cl|Br)3(?:OEt2|OMe2|SMe2|THF|NH3|NMe3|NEt3|py|PPh3|PMe3)$/.test(label));
 
 /**
  * Whether any element a label names is a metal, wherever it is written: the Pt of cis-(PPh3)2Pt2+, where

@@ -44,7 +44,7 @@ export function plainSalt(label: string): string | null {
   const m = /^(?:(Li|Na|K|Rb|Cs|Ag|Cu|Tl)2(C2|\(C2\)|CN2|\(CN2\)|NCN|\(NCN\))|(Mg|Ca|Sr|Ba)(C2|\(C2\)|NCN|\(NCN\))|(Li|Na|K|Rb|Cs)2(O|S|Se|Te))$/.exec(label);
   const acetylide = /^(Li|Na|K|Rb|Cs)(?:C2H|CCH|C≡CH|C#CH)$/.exec(label);
   if (acetylide) return `[${acetylide[1]}+].[C-]#C`;
-  const alkynyl = /^(Li|Na|K|Rb|Cs)(?:CC|C≡C)(Me|CH3|Et|nBu|tBu|Ph|C6H5|TMS|SiMe3|TIPS|\1)$/.exec(label);
+  const alkynyl = /^(Li|Na|K|Rb|Cs)(?:CC|C≡C|C#C|C2)(Me|CH3|Et|nBu|tBu|Ph|C6H5|TMS|SiMe3|TIPS|\1)$/.exec(label);
   if (alkynyl) return alkynyl[2] === alkynyl[1] ? `[${alkynyl[1]}+].[${alkynyl[1]}+].[C-]#[C-]` : `[${alkynyl[1]}+].[C-]#C${ALKYNYL[alkynyl[2]]}`;
   if (!m) return null;
   const metal = m[1] ? `[${m[1]}+].[${m[1]}+]` : m[3] ? `[${m[3]}+2]` : `[${m[5]}+].[${m[5]}+]`;

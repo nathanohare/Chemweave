@@ -12,7 +12,7 @@ import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
 import { borateSalt, plainSalt, respelled } from './label-respell';
-import { AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END } from './elements';
+import { AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -122,6 +122,8 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
   if (!graph && isocyanideLabel(label)) return true;
   if (!graph && noPairWithBond(label, 1)) return false;
+  // (nor has an adduct, BF3(THF): its boron holds the donor's pair)
+  if (!graph && !NICKNAMES[label] && isLewisAdduct(label)) return false;
   // (a salt written as one label, PhONa: by its anion's O or S, else, as NaOAc, it has none to give)
   const salt = graph ? null : saltAnionAt(label);
   if (salt !== null) return salt >= 0 && !others;
@@ -3124,8 +3126,14 @@ class LabelBuilder {
 
   /** Would a carbon written as an element and joined to a metal of the label be given some (the C of Ag2CN2 read as a chain; not a carbonyl's)? */
   carbonFillsOnMetal(): boolean {
-    return this.g.atoms.some((a, i) => a.z === 6 && !a.dummy && !a.aromatic && !this.body.has(i) && !this.heads.has(i) && implicitHydrogens(6, this.used(i), a.charge) > 0
+    return this.g.atoms.some((a, i) => a.z === 6 && !a.dummy && !a.aromatic && !this.body.has(i) && !this.heads.has(i) && implicitHydrogens(6, this.used(i), a.charge) > 0 && !this.isocyanideCarbon(i)
       && this.g.bonds.some((b) => (b.a === i || b.b === i) && isMetal(this.g.atoms[b.a === i ? b.b : b.a].z)) && !this.g.bonds.some((b) => (b.a === i || b.b === i) && this.g.atoms[b.a === i ? b.b : b.a].z === 8 && this.g.bonds.filter((x) => x !== b && (x.a === (b.a === i ? b.b : b.a) || x.b === (b.a === i ? b.b : b.a))).length === 0));
+  }
+
+  /** Is it the C of an isocyanide held by a metal, M–C=N–CH2R, which has no hydrogen to be given? */
+  private isocyanideCarbon(i: number): boolean {
+    const n = this.g.bonds.filter((b) => (b.a === i || b.b === i) && b.order === 2).map((b) => (b.a === i ? b.b : b.a)).find((k) => this.g.atoms[k].z === 7);
+    return n !== undefined && !this.g.atoms[n].hCount && this.g.bonds.filter((b) => b.a === n || b.b === n).length === 2;
   }
 
   /** Is it a group with a free bond at one or two atoms, (CH2)3 or OCMe2CH2, which on its own stands for that group? */
