@@ -31,11 +31,11 @@ export interface SortOptions {
   caseSensitive?: boolean;
 }
 
-/** The first number in some text (with its sign and decimals; thousands commas skipped), or null. */
+/** The first number in some text (with its sign and decimals; thousands commas skipped; a power's minus may be a minus sign or an en dash, 1.2E–5), or null. */
 export function firstNumber(s: string): number | null {
-  const m = /[-−+]?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?|[-−+]?\.\d+(?:[eE][-+]?\d+)?/.exec(s);
+  const m = /[-−+]?\d[\d,]*(?:\.\d+)?(?:[eE][-−–+]?\d+)?|[-−+]?\.\d+(?:[eE][-−–+]?\d+)?/.exec(s);
   if (!m) return null;
-  const v = Number(m[0].replace(/,/g, '').replace('−', '-'));
+  const v = Number(m[0].replace(/,/g, '').replace(/[−–]/g, '-'));
   return Number.isFinite(v) ? v : null;
 }
 

@@ -156,11 +156,11 @@ export function searchedShift(q: string): number | null {
   return m ? Number(m[1].replace('−', '-')) : null;
 }
 
-/** One number as the tables write one: 7.26, −0.5, 9.8E-11, 1e-5 (or 9.8 E-11: a space only before a signed power, so "5 E2" stays two) or with a power of ten (1.5 × 10⁻⁵, 1.5 x 10^-5, 1.5 × 10−5). */
-const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+)|\s+[eE]([-−+]\d+))?/g;
+/** One number as the tables write one: 7.26, −0.5, 9.8E-11, 1e-5 (or 9.8 E-11: a space only before a signed power, so "5 E2" stays two) or with a power of ten (1.5 × 10⁻⁵, 1.5 x 10^-5, 1.5 × 10−5). An en dash typed as the power's minus (1.2E–5) is one. */
+const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−–+]?\d+)|([-−–]\d+))|[eE]([-−–+]?\d+)|\s+[eE]([-−–+]\d+))?/g;
 /** A cell that is one number and nothing else, in any of those forms. */
 // (the same pattern, kept in step with NUMBERS)
-const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+)|\s+[eE]([-−+]\d+))?$/;
+const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−–+]?\d+)|([-−–]\d+))|[eE]([-−–+]?\d+)|\s+[eE]([-−–+]\d+))?$/;
 
 /** Words a number follows in its own right, whatever is before them. */
 const LEAD_WORDS = new Set(['to', 'and', 'or', 'at', 'from', 'between', 'below', 'above', 'under', 'over', 'than', 'vs', 'versus', 'about', 'approx', 'ca', 'circa', 'lit']);
@@ -206,7 +206,7 @@ export function cellNumbers(c: Cell): number[] {
 
 /** A number as NUMBERS or WHOLE_NUMBER matched it, written as a sheet reads one: -6.4, 9.8E-11. */
 function plainNumber(m: RegExpMatchArray): string {
-  const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5] ?? m[6])?.replace('−', '-');
+  const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5] ?? m[6])?.replace(/[−–]/, '-');
   return m[1].replace('−', '-') + (pow !== undefined ? `E${pow}` : '');
 }
 
