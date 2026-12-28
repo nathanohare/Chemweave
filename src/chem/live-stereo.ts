@@ -88,13 +88,21 @@ export class LiveStereo implements StereoInfo {
     return kind === 'a' ? this.undecidedAtoms.has(id) : this.undecidedBonds.has(id);
   }
 
-  /** Nothing worked out for it since the drawing changed, the engine failed on it, or it is being asked about now. */
+  /**
+   * Nothing worked out for it since the structure it is in changed, the engine failed on that
+   * structure, or it is being asked about now: the label it shows is the one it showed before, which
+   * may now be wrong. The whole structure of each atom edited counts, since every label in it is
+   * worked out again together.
+   */
   stale(kind: 'a' | 'b', id: number): boolean {
     if (this.watch.all) return true;
     const b = kind === 'b' ? this.doc.bonds.get(id) : undefined;
     if (kind === 'b' && !b) return false;
     const ids = b ? [b.a1, b.a2] : [id];
-    return ids.some((x) => this.watch.ids.has(x) || this.failed.has(x) || this.working.has(x));
+    if (ids.some((x) => this.failed.has(x) || this.working.has(x))) return true;
+    if (!this.watch.ids.size) return false;
+    const frag = this.doc.fragmentOf(ids[0]);
+    return [...this.watch.ids].some((x) => frag.has(x));
   }
 
   /** All atoms with an R/S label, and all bonds with an E/Z label. */

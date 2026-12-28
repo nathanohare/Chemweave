@@ -16,8 +16,8 @@ import { bracketedCopy, followBrackets } from './bracket-refit';
 
 /**
  * The reading of every other label with a bond at each end among `ids`, as the drawing has it now:
- * the bond at the label's far end, by the atom it is on. Only labels read by the way they are
- * drawn, whose bonds say nothing about which character each meets.
+ * the atom at the far end of each, which is the end of its text the label is read from. Only labels
+ * read by the way they are drawn, whose bonds say nothing about which character each meets.
  */
 function bridgeReadings(doc: Doc, ids: Iterable<number>, skip: number): Map<number, number> {
   const out = new Map<number, number>();
@@ -26,10 +26,16 @@ function bridgeReadings(doc: Doc, ids: Iterable<number>, skip: number): Map<numb
     if (id === skip || !a?.label) continue;
     const bonds = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!);
     if (bonds.length !== 2 || bonds.some((b) => (b.a1 === id ? b.beginAttach : b.endAttach) !== undefined)) continue;
-    const link = labelBridge(doc, a);
-    if (link) out.set(id, link.second);
+    const link = labelBridge(doc, a), far = link && doc.bonds.get(link.second);
+    if (far) out.set(id, far.a1 === id ? far.a2 : far.a1);
   }
   return out;
+}
+
+/** The atom at the far end of a label read between its two bonds, as bridgeReadings keeps it. */
+function farEnd(doc: Doc, id: number): number | undefined {
+  const link = labelBridge(doc, doc.atoms.get(id)), far = link && doc.bonds.get(link.second);
+  return far ? (far.a1 === id ? far.a2 : far.a1) : undefined;
 }
 
 /**
@@ -38,24 +44,26 @@ function bridgeReadings(doc: Doc, ids: Iterable<number>, skip: number): Map<numb
  * as meeting the label's last atom, which is what a file says for it (ChemDraw's BeginAttach), so
  * that Expand Label on one group never reverses another beside it.
  */
-function keepBridgeReadings(doc: Doc, readings: Map<number, number>): void {
-  for (const [id, second] of readings) {
+function keepBridgeReadings(doc: Doc, readings: Map<number, number>, moved: { from: number; to: number }): void {
+  for (const [id, was] of readings) {
+    // (a label that was joined to the one drawn out is joined to the end of the chain it became)
+    const atFar = was === moved.from ? moved.to : was;
     const a = doc.atoms.get(id);
-    if (!a?.label || labelBridge(doc, a)?.second === second) continue;
+    if (!a?.label || farEnd(doc, id) === atFar) continue;
     const text = a.label;
     let last = text.length - 1;
     while (last > 0 && !/[A-GI-Z]/.test(text[last])) last--; // bounded: last goes down to 0
-    const mark = (bid: number, ch: number | undefined) => { const b = doc.bonds.get(bid)!; doc.updateBond(bid, b.a1 === id ? { beginAttach: ch } : { endAttach: ch }); };
-    const other = (doc.adj.get(id) ?? []).find((b) => b !== second);
-    mark(second, last);
-    if (labelBridge(doc, doc.atoms.get(id))?.second === second) continue;
-    mark(second, undefined);
-    // (the other way round: the bond that is now at the far end is the one marked)
-    if (other !== undefined) {
-      mark(other, last);
-      if (labelBridge(doc, doc.atoms.get(id))?.second === second) continue;
-      mark(other, undefined);
-    }
+    const bonds = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!);
+    const mark = (b: Bond | undefined, ch: number | undefined) => { if (b) doc.updateBond(b.id, b.a1 === id ? { beginAttach: ch } : { endAttach: ch }); };
+    const far = bonds.find((b) => (b.a1 === id ? b.a2 : b.a1) === atFar), near = bonds.find((b) => b !== far);
+    mark(far, last);
+    if (farEnd(doc, id) === atFar) continue;
+    mark(far, undefined);
+    // (the other way round: the bond at the near end is the one marked)
+    mark(near, last);
+    if (farEnd(doc, id) === atFar) continue;
+    // (neither says it: left as it was drawn)
+    mark(near, undefined);
   }
 }
 
@@ -105,6 +113,8 @@ export function expandBetween(doc: Doc, id: number): number[] {
   const extra = a.s && a.s !== 1 ? { s: a.s } : {}, look = { ...extra, ...(a.color ? { color: a.color } : {}) };
   const said = new Map([bond, ...(doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!)].map((b) => [b.id, { of: stereoAnchor(doc, b), wedge: wedgeEnd(doc, b)?.at === id }]));
   const wedged = (b: Bond) => said.get(b.id)!.wedge;
+  // (how every other label between two bonds on the side about to be moved is read now, while its bonds are all there)
+  const readings = bridgeReadings(doc, side, id);
   doc.removeBond(bond.id);
   for (const bid of [...(doc.adj.get(id) ?? [])]) {
     const b = doc.bonds.get(bid)!;
@@ -143,12 +153,12 @@ export function expandBetween(doc: Doc, id: number): number[] {
     doc.updateAtom(ids[0], { mapNo: a.mapNo });
   }
   const end = doc.atoms.get(ids[far])!, dir = turned(far, bond, sub(end, doc.neighbors(end.id)[0]))(clearDir(doc, end, sproutDir(doc, end.id, bond.order), side, was, a, length));
-  const readings = bridgeReadings(doc, side, id);
   keepChairs(doc, side, () => moveRigid(doc, side, was, turnTo(dir, was, a), sub(add(end, mul(dir, length)), was)));
-  keepBridgeReadings(doc, readings);
   const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(bond);
   // (the character of the label it met is gone with the label)
   if (bond.a1 === id) { delete rest.beginAttach; doc.addBond(end.id, near, bond.order, bond.display, rest); } else { delete rest.endAttach; doc.addBond(near, end.id, bond.order, bond.display, rest); }
+  // (said once the bond taken off above is back, so a label joined to this one has both of its own)
+  keepBridgeReadings(doc, readings, { from: id, to: end.id });
   // and what is on the chain, the O of CONH, in the room left beside it
   for (const k of queue) for (const { to, order } of next[k]) {
     if (ids[to] === undefined) grow(k, to, order);

@@ -108,9 +108,14 @@ const HALOGENS: ReadonlySet<number> = new Set([17, 35, 53]);
  * one on an aluminum does not make an ate complex of it.
  */
 export function bondsAt(doc: Doc, m: Atom): number {
-  const g = atomLabelGraph(m, 1);
   const drawn = (doc.adj.get(m.id) ?? []).filter((bid) => { const b = doc.bonds.get(bid); return !!b && !notCovalent(b); }).length;
-  return drawn + (g ? g.bonds.filter((x) => x.a === 0 || x.b === 0).length + (g.atoms[0]?.hCount ?? 0) : 0);
+  return drawn + labelBondsAt(m);
+}
+
+/** The bonds a metal's label holds at its first atom: the two methyls of AlMe2, the hydrogens of AlH2. */
+export function labelBondsAt(m: Atom): number {
+  const g = atomLabelGraph(m, 1);
+  return g ? g.bonds.filter((x) => x.a === 0 || x.b === 0).length + (g.atoms[0]?.hCount ?? 0) : 0;
 }
 
 /**

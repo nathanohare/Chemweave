@@ -13,7 +13,7 @@ import { inCisRing } from './stereo-ring';
 import { possibleStereocentres, stereoAnchor, stereoSense } from './stereo';
 import { haworthFaces } from './haworth';
 import { aromaticBondInRing } from './aromatic';
-import { bondsAt, givenPairs, headDonations, ionOnMetal, metalZ } from './given-pairs';
+import { givenPairs, headDonations, ionOnMetal, labelBondsAt, metalZ } from './given-pairs';
 import { groupFormula } from './group-formula';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 
@@ -343,7 +343,7 @@ function takesPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean {
   const bridging = far.some((k) => { const x = doc.atoms.get(k)!; return ids.has(k) && x.charge !== 1 && HALIDE.test(x.label || SYMBOLS[x.z]) && (doc.adj.get(k) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!)).length > 1; });
   const charge = a.charge + (a.label ? atomLabelGraph(a, lines.length)?.atoms[0]?.charge ?? 0 : 0);
   const given = far.filter((k) => { const x = doc.atoms.get(k)!; return !ids.has(k) && !x.charge && (x.label ? !x.group && labelDonates(x.label, doc.degree(k) - 1) : [7, 8, 15, 16].includes(x.z) && (doc.adj.get(k) ?? []).map((bid) => doc.bonds.get(bid)!).reduce((n, b) => n + (outsideValence(b) ? 0 : b.order), 0) > (lowestValence(x.z) ?? 0)); }).length;
-  return bridging || lines.length - given + bondsAt(doc, a) - doc.degree(id) - 3 + Math.min(0, charge) > 0;
+  return bridging || lines.length - given + labelBondsAt(a) - 3 + Math.min(0, charge) > 0;
 }
 
 /**

@@ -1375,7 +1375,8 @@ class CdxmlWriter {
   /** An atom's (R)/(S) label and descriptor. Returns true when the node changed. */
   private atomStereo(n: Element, a: Atom, patched: boolean): boolean {
     const info = this.doc.stereo;
-    if (this.leftOut('a', a, a.stereoLabel)) return this.syncStereo(n, 'ShowAtomStereo', 'AS', false, null, null, null, patched);
+    // (the flag that says the atom shows a label stays: only the label itself and its descriptor are left out)
+    if (this.leftOut('a', a, a.stereoLabel)) return this.syncStereo(n, 'ShowAtomStereo', 'AS', !!a.showStereo, null, null, null, patched);
     const text = atomStereoText(a, info);
     const place = text ? this.placer.atom(a, text) : null;
     // (a file's label that stands says its own descriptor)
@@ -1385,7 +1386,7 @@ class CdxmlWriter {
 
   private bondStereo(e: Element, b: Bond, patched: boolean): boolean {
     const info = this.doc.stereo;
-    if (this.leftOut('b', b, b.stereoLabel)) return this.syncStereo(e, 'ShowBondStereo', 'BS', false, null, null, null, patched);
+    if (this.leftOut('b', b, b.stereoLabel)) return this.syncStereo(e, 'ShowBondStereo', 'BS', !!b.showStereo, null, null, null, patched);
     const text = bondStereoText(b, info);
     const place = text ? this.placer.bond(b, text) : null;
     const desc = b.stereoLabel?.fromFile && fileStereoText(b.stereoLabel) === text ? undefined : info?.bond(b.id);

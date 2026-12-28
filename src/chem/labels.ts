@@ -2583,7 +2583,7 @@ const HALIDE_SYMBOLS: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I']);
 /** How many halides an item is, bare (Cl2) or in brackets of its own ((Cl)2), and 0 for anything else. */
 function halideAtoms(it: Item): number {
   if (isBond(it)) return 0;
-  if ('group' in it) return it.group.length === 1 ? it.count * halideAtoms(it.group[0]) : 0;
+  if ('group' in it) return it.group.length === 1 ? it.count * halideAtoms(it.group[0]) : 0;  // (a group of one atom only, (Cl)2, not one that starts with a halogen, (F3C))
   return it.tok.kind === 'el' && HALIDE_SYMBOLS.has(it.tok.text) ? Math.max(1, it.tok.count) : 0;
 }
 
@@ -2594,8 +2594,8 @@ function ligandCharge(items: Item[], i: number): number {
   if ('group' in it) {
     const [a, b] = it.group, name = it.group.map(itemText).join('');
     if (OXYANION_LIGANDS[name]) return n * OXYANION_LIGANDS[name].ends.length;
-    // (a halide in brackets of its own, the Cl of Pd(Cl)2OEt2, gives what the bare one gives)
-    if (!isBond(a) && 'tok' in a && a.tok.kind === 'el' && HALIDE_SYMBOLS.has(a.tok.text)) return n * Math.max(1, a.tok.count);
+    // (a halide in brackets of its own, the Cl of Pd(Cl)2OEt2, gives what the bare one gives; not a group that starts with one, the (F3C) of Ti(F3C)2OEt2)
+    if (it.group.length === 1 && !isBond(a) && 'tok' in a && a.tok.kind === 'el' && HALIDE_SYMBOLS.has(a.tok.text)) return n * Math.max(1, a.tok.count);
     if (it.group.length === 1) return !isBond(a) && 'tok' in a && a.tok.kind === 'nick' ? n * nickCharge(a.tok.text) : plainItem(a, 'O') || (it.order === 2 && (plainItem(a, 'S') || plainItem(a, 'Se'))) ? 2 * n : isH(a) ? n : 0;
     // (an ether, water, a phosphine, an amine and CO have a pair to give, and no charge)
     if (plainItem(a, 'P') || plainItem(a, 'As') || plainItem(a, 'N') || name === 'CO' || name === 'OC' || (isH(a) && !isBond(b))) return 0;
@@ -4608,9 +4608,14 @@ function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
     if (hydrogens(items[1]) && hydrogens(items[1]) < 3 && el(items[2], 'C') && (goesOn(items[3]) || (hetero(items[3]) && (!el(items[3], 'S') || el(items[4], 'O', 2)))) && !oxygen(items[3])) return [items[2], items[1], group, ...more(items.slice(3))];
     const c = double(items[1]) ? 2 : 1, h = hydrogens(items[c + 1]);
     // (the carbon keeps two bonds for the N2: its hydrogens, whatever the label goes on to and the
-    // bonds it is drawn with take the others, so N2CH2CH3 on a bond is an azo group, as N2Et is)
-    const room = h + (items.length > (h ? c + 2 : c + 1) ? 1 : 0) + Math.max(0, ext);
-    if (!el(items[c], 'C') || h > 2 || room > 2 || (!h && c === 1 && oxygen(items[2]))) return c === 1 ? azo() : items;
+    // bonds it is drawn with take the others, so N2CH2CH3 on a bond is an azo group, as N2Et is.
+    // Only where the carbon is already full as the label writes it, CH2CH3: one written with a bond
+    // short, N2CHPh, is the diazo compound it was read as, with a hydrogen fewer than it says)
+    // (the groups on that carbon: a chain is one, Me2 or Cl2 as many as its count, as the groups before a diazo carbon are counted below)
+    const tail = items.slice(h ? c + 2 : c + 1);
+    const groups = !tail.length ? 0 : tail.every((it) => !isBond(it) && terminal(it)) ? tail.reduce((t, it) => t + (isBond(it) ? 0 : 'tok' in it ? Math.max(1, it.tok.count) : it.count), 0) : 1;
+    const room = h + groups + Math.max(0, ext);
+    if (!el(items[c], 'C') || h > 2 || (room > 2 && h + groups >= 3) || (!h && c === 1 && oxygen(items[2]))) return c === 1 ? azo() : items;
     return [...items.slice(c, h ? c + 2 : c + 1), group, ...more(items.slice(h ? c + 2 : c + 1))];
   }
   const end = double(items[k - 1]) ? k - 1 : k, c = hydrogens(items[end - 1]) ? end - 2 : end - 1;
