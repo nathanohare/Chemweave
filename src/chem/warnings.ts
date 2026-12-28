@@ -21,7 +21,7 @@ import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
 import { wedgeNote } from './label-sides';
 import { ionCharge, isLoneCompound, loneIon, readSpecies } from './species';
-import { carboxylateOnMetal, givenPairs, labelOnMetal } from './given-pairs';
+import { carboxylateOnMetal, isOxyanion, givenPairs, labelOnMetal } from './given-pairs';
 import { metalEnds } from './later-joins';
 import { unpairedRepeats, unpairedRepeatText } from './polymer';
 import { atomDrawn, figureHeld } from '../editor/frames';
@@ -366,10 +366,10 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
         // (whatever way the label was read: hydrogens it doesn't write, or a peroxide it doesn't name, mean it was likely meant as something else)
         const doubt = few || later?.taken || lone ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? (toMetal && !headExt && !ends.size && givesFromCarbon(a.label) ? 'carbon' : undefined)
           // (a salt between two metals, CH3COONa: which atoms hold them isn't told by its text)
-          ?? (toMetal > 1 && !headExt && !a.group && saltAnionAt(a.label) !== null ? 'carbon' : undefined);
+          ?? (toMetal > 1 && !headExt && !a.group && (saltAnionAt(a.label) !== null || isOxyanion(a.label)) ? 'carbon' : undefined);
         if (few) out.push(few);
         else if (say.several) out.push(drawnFrom(doc, a.id) > 1 ? `The dative bonds from “${a.label}” could be from several of its atoms. Draw each from the letter of the one you mean, or draw the label out.` : `The dative bond from “${a.label}” could be from several of its atoms. Draw it from the letter of the one you mean, or draw the label out.`);
-        else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'open' ? 'an oxygen or sulfur on the metal has a bond left over, which may be given a hydrogen' : doubt === 'state' ? 'the metal would be in a higher oxidation state than any it is known in' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
+        else if (doubt) out.push(`“${given.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'open' ? 'an oxygen or sulfur on the metal has a bond left over, which may be given a hydrogen' : doubt === 'state' ? 'the metal would be in a higher oxidation state than any it is known in' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
       }
     }
   } else {

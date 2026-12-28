@@ -21,7 +21,7 @@ import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { abbreviatedCation, contactAtom, isLoneCompound, loneIon, loneIonAsFiled, readSpecies, type Species } from './species';
 import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
-import { bridgingPairs, pairsWanted, givenPairs, ionOnMetal, labelGivesPair, labelOnMetal, metalZ } from './given-pairs';
+import { bridgingPairs, pairsWanted, givenPairs, ionOnMetal, oxyanionOnMetal, labelGivesPair, labelOnMetal, metalZ } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import type { Vec } from '../geom';
 import { expandNumbered, groupsRound, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, type TypedAtoms, withoutIons } from './polymer';
@@ -1569,7 +1569,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         const dx = to.x - from.x, dy = from.y - to.y, d = Math.hypot(dx, dy) || 1;
         laid = alongLink(g, link.at, bendSide(from, at, to)).map(([s, t]) => ({ x: x + (s * dx - t * dy) / d, y: y + (s * dy + t * dx) / d }));
       }
-      if (files && asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: (ionOnMetal(doc, drawn) ? drawn : a).label! });
+      if (files && asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: (ionOnMetal(doc, drawn) ?? oxyanionOnMetal(doc, drawn) ? drawn : a).label! });
     }
     // the label's own charge (the charge tool's, or one kept from a CDXML file: PPh3 +, CO2 −) goes on
     // its first atom, unless the charge is negative and that atom can't take it with its bonds:

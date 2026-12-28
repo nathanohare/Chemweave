@@ -43,8 +43,32 @@ function onOneMetal(doc: Doc, a: Atom): boolean {
   return own.length === 1 && b.order === 1 && otherIsMetal(doc, b, a.id);
 }
 
-/** An atom as its label is read: an ion on a metal in its one spelling (ionOnMetal), and a charge its label says too said once (oneCharge). */
-export const labelOnMetal = (doc: Doc, drawn: Atom): Atom => ionOnMetal(doc, drawn) ?? oneCharge(drawn);
+/** Oxyanions written from their middle atom, as text with their digits on the line: each from the oxygen a metal holds, and its charge. */
+const OXYANIONS: ReadonlyMap<string, [string, number]> = new Map([
+  ['SO4', ['OSO3', 2]], ['SeO4', ['OSeO3', 2]], ['PO4', ['OPO3', 3]], ['AsO4', ['OAsO3', 3]], ['CO3', ['OCO2', 2]], ['NO3', ['ONO2', 1]], ['HSO4', ['OSO3H', 1]], ['HCO3', ['OCO2H', 1]], ['ClO4', ['OClO3', 1]],
+]);
+
+/** Whether a label is one of them, with its charge or without. */
+export const isOxyanion = (label: string): boolean => label.length < 15 && OXYANIONS.has(/^([A-Z][A-Za-z]{0,2}O[34])(?:[23]?[-–−]|[-–−]{2,3})?$/.exec(label.normalize('NFKC').replace(/[[\]()^\s]/g, ''))?.[1] ?? '');
+
+/**
+ * A sulfate, phosphate, carbonate, nitrate or the like on one single line to a metal, SO42−, PO4³⁻ or NO3, spelled from the oxygen
+ * the metal holds, OSO32− (kappa-O; IUPAC Red Book 2005, table IX): its middle atom has no pair or bond to give. Null for any other label.
+ */
+export function oxyanionOnMetal(doc: Doc, drawn: Atom): Atom | null {
+  if (!drawn.label || drawn.group || drawn.isotope || drawn.radical || drawn.charge > 0 || drawn.label.length > 14 || NICKNAMES[drawn.label.trim()]) return null;
+  const text = drawn.label.normalize('NFKC').replace(/[[\]()^\s]/g, '').replace(/[-–]/g, '−'), m = /^([A-Z][A-Za-z]{0,2}O[34])(.*)$/.exec(text), ion = m && OXYANIONS.get(m[1]);
+  if (!m || !ion || !onOneMetal(doc, drawn)) return null;
+  const [spelled, q] = ion, typed = m[2] === `${q > 1 ? q : ''}−` || m[2] === '−'.repeat(q);
+  if ((m[2] && !typed) || (drawn.charge && drawn.charge !== -q)) return null;
+  // (with no charge a nitrate shares its electron; a sulfate has a bond left over, which is said. PO4 has too many bonds however it is read)
+  if (!typed && !drawn.charge) return q === 3 ? null : { ...drawn, label: spelled };
+  // (a perchlorate's − beside it, so it goes on the oxygen the metal holds)
+  return m[1] === 'ClO4' ? { ...drawn, label: spelled, charge: -1 } : { ...drawn, label: `${spelled}${q > 1 ? q : ''}−`, charge: 0 };
+}
+
+/** An atom as its label is read: an ion on a metal in its one spelling (ionOnMetal, oxyanionOnMetal), and a charge its label says too said once (oneCharge). */
+export const labelOnMetal = (doc: Doc, drawn: Atom): Atom => ionOnMetal(doc, drawn) ?? oxyanionOnMetal(doc, drawn) ?? oneCharge(drawn);
 
 /** Whether a label is such an anion (carboxylateBeside) whose one bond is a single one to a metal, which it shares. One between a carbon and a metal, or on a double bond, is read as any other label there. */
 export function carboxylateOnMetal(doc: Doc, a: Atom): boolean {
@@ -69,7 +93,7 @@ export function carboxylateOnMetal(doc: Doc, a: Atom): boolean {
 export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: boolean; look?: Bond; kekule?: ReadonlyMap<number, number> } = {}): boolean {
   // (OH− with a charge of −1 too has one charge, and O2− with it is superoxide: oneCharge)
   if (!drawn.label || outsideValence(b) || !otherIsMetal(doc, b, drawn.id)) return false;
-  const ion = ionOnMetal(doc, drawn), a = ion ?? oneCharge(drawn);
+  const ion = ionOnMetal(doc, drawn), a = ion ?? labelOnMetal(doc, drawn);
   if (!a.label || a.charge > 0 || isMetalAtom(a)) return false;
   // (a peroxide or disulfide gives its pair along a wedge too, as CO does: with an ordinary bond it would be another ion)
   if (ion?.charge === 0) return true;

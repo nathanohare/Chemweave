@@ -760,9 +760,9 @@ function spellMetal(label: string): string {
       .replace(/(Au|Ag|Cu)SH$/, '$1(SH)');
   }
   // (a tert-butylphosphorus amide in brackets of its own, PdCl2(PtBu2NMe2)2, is no platinum)
-  label = label.replace(/\(PtBu2(N(?:Me|Et)2)\)/g, '(tBu2P$1)');
+  label = label.replace(/^(\(PtBu2N(?:Me|Et)2\)\d?)([A-Z][a-z]?)(?![a-z])/, (t, ligand: string, sym: string) => (isMetal(elementNumber(sym) ?? 0) ? sym + ligand : t)).replace(/\(PtBu2(N(?:Me|Et)2)\)/g, '(P(tBu)2($1))');
   // (a thioether after a halide, PdCl2Me2S or CuBrMe2S, is one ligand, no two alkyls and a sulfide)
-  if (/(?:Cl|Br|I|OTf|OAc|CN|\))\d?(?:(?:Me|Et)2S|Me2SO)$/.test(label) && transitionAt(label) >= 0) label = label.replace(/((?:Me|Et)2SO?)$/, '($1)');
+  if (/(?:Cl|Br|I|OTf|OAc|CN|\))\d?(?:(?:Me|Et)2S|Me2SO)$/.test(label) && (transitionAt(label) >= 0 || /^(?:(?:Sn|Ge|Pb)(?:Cl|Br|I|F)4|(?:Al|Ga|In)(?:Cl|Br|I|F)3|(?:Zn|Cd|Hg|Mg)(?:Cl|Br|I|F)2)(?:Me|Et)2SO?$/.test(label))) label = label.replace(/((?:Me|Et)2SO?)$/, '($1)');
   let t = oxyanionsBracketed(phosphineBracketed(pseudohalidesBracketed(spelledOutBracketed(peroxideAfter(metalAt(label) < 0 ? label : bracketsInside(label)).replace(/^RHCL(?=\(COD\))/, 'RhCl')))));
   // (only its sign raised, (PPh3)2ClRh2⁺, (PPh3)2Pd22⁺ or Cl2Pd(O2CCF3)2⁻: as with the sign on the line)
   if (/[\d)][⁺⁻]$/.test(t)) {

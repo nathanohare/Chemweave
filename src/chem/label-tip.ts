@@ -4,7 +4,7 @@
 
 import { groupFormula } from './group-formula';
 import { implicitHydrogens, isMetal, isMetalLabel, valenceOfBonds } from './elements';
-import { LONE_PAIR, drawnComplex, givenPairs, headDonations, ionOnMetal, labelGivesPair, labelOnMetal } from './given-pairs';
+import { LONE_PAIR, drawnComplex, givenPairs, headDonations, ionOnMetal, oxyanionOnMetal, labelGivesPair, labelOnMetal } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
 import { isMetalIonBeside, NICKNAMES, isAcylFirst, isWholeAlone, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniAtom, type MiniGraph, startsWithOxide } from './labels';
 import { labelCharge, oneCharge } from '../label-charge';
@@ -173,7 +173,7 @@ const tipBonds = (doc: Doc, a: Atom, ends: ReturnType<typeof metalEnds>): Bond[]
 
 /** A label's text and charge as its tooltip reads them: an ion of two atoms of one element on a metal, O2⁻ or [S2]2−, in one spelling (ionOnMetal). */
 export function labelTipText(doc: Doc, a: Atom): { label: string; charge: number } {
-  const { label, charge } = ionOnMetal(doc, a) ?? a;
+  const { label, charge } = ionOnMetal(doc, a) ?? oxyanionOnMetal(doc, a) ?? a;
   return { label: label ?? '', charge };
 }
 
