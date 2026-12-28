@@ -9094,7 +9094,7 @@ export class Editor {
     // (an element's symbol, with its hydrogens or not, is that element wherever it is typed: O, NH2)
     if (!same && typedElement(label)) return `“${label}” is read as an element, alone or with its hydrogens. Choose another name.`;
     // (NC is the isocyano group's own formula: that group may be written so, no other)
-    if (isReservedNickname(label) && !same && !g.smiles.includes('[C-]')) return `“${label}” is a formula. Choose another name.`;
+    if (isReservedNickname(label) && !same && !(label === 'NC' && g.smiles.includes('[C-]'))) return `“${label}” is ${label === 'NC' ? 'a formula' : 'an element\'s symbol'}. Choose another name.`;
     // (a name of the person's own or a file's, for another group: labels with it would change, here, in another drawing or on a slide)
     const taken = !same && Object.hasOwn(NICKNAMES, label) ? NICKNAMES[label] : undefined;
     if (taken !== undefined && !sameNicknameSmiles(taken, g.smiles)) {
