@@ -1,0 +1,1 @@
+Fixed: SI Project: Import SI reads the HRMS of a quaternary ammonium ion printed with its groups and charge, such as C₁₆H₃₃N(CH₃)₃⁺, as [M]⁺ of the cation, not as [M+H]⁺ of a neutral amine. Phosphonium, sulfonium and borate ions are read the same way, and a formula that could be either, such as C₁₉H₄₂N⁺, now gets a warning.
