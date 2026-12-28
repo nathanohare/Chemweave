@@ -107,8 +107,8 @@ const VACUUM_BEFORE = /vacuum|vacuo|reduced pressure/i;
 /** Any temperature, for telling whether another one in the text is the same value in another unit. */
 const ANY_TEMP = /([-−]?\d+(?:\.\d+)?)\s*(?:°\s*([CF])|deg(?:ree)?s?\s*([CF])|([K]))(?![A-Za-z])/g;
 
-/** That pressure in mmHg, and how much of the text it took (null: none given). Of a range its middle, or its first with a range of temperatures (`ranged`). `c`: the temperature before it in °C. */
-function pressureAfter(rest: string, ranged = false, c = NaN): { mmHg: number; length: number } | null {
+/** That pressure in mmHg, and how much of the text it took (null: none given). Of a range its middle, or its first with a range of temperatures (`ranged`; 'end': its last). `c`: the temperature before it in °C. */
+function pressureAfter(rest: string, ranged: boolean | 'end' = false, c = NaN): { mmHg: number; length: number } | null {
   const m = PRESSURE.exec(rest);
   if (!m) {
     // (the other units the Analysis panel reads: "at 10 cm Hg", "at 100 microns", "at 2 inHg"; one it can't take is left to PRESSURE_UNREAD)
@@ -128,7 +128,7 @@ function pressureAfter(rest: string, ranged = false, c = NaN): { mmHg: number; l
   // (mmHg per unit: 1 kPa = 7.50062 mmHg, 1 mbar = 1 hPa = 100 Pa, 1 psi = 51.7149 mmHg; NIST SP 811, appendix B.8)
   const f = u.startsWith('mm') || u.startsWith('millim') || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062
     : u === 'mbar' || u === 'hpa' ? 0.750062 : u.startsWith('psi') ? 51.7149 : u === 'atm' ? 760 : 750.062;
-  return { mmHg: (ranged ? lo : (lo + hi) / 2) * f, length: m[0].length };
+  return { mmHg: (ranged === 'end' ? hi : ranged ? lo : (lo + hi) / 2) * f, length: m[0].length };
 }
 
 /** A value with its qualifier and range as the table shows it (a plain number when it is one). */
@@ -201,7 +201,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   // the text as read: tolerances out ("326 +/- 4 °C" is 326), "ca.78" as "ca 78"
   const plain = plainDegrees(t), own = kind === 'flash' ? ownFlash(plain) : withoutSolutions(plain);
   const near = own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca '), p = boiling ? pressureUnits(inOneUnit(joinedMinus(near))) : near;
-  type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; closed: boolean; unread: boolean; breaks: boolean; melts: boolean; changes: boolean };
+  type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; /** The pressure of a range's second temperature. */ mmHgEnd: number | null; closed: boolean; unread: boolean; breaks: boolean; melts: boolean; changes: boolean };
   const hits: Hit[] = [];
   // (the end of the last temperature that is no melting point: water lost, a glass transition)
   let notMelting = 0, notMeltingAt = NaN, notMeltingUnit = '';
@@ -242,6 +242,8 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // (the same temperature again in another unit, "bp10 248 °F (120 °C)": at the same pressure)
     const last = hits[hits.length - 1], again = boiling && !!last && last.unit !== unit && !!unit && /^\s?[(/=,]\s?$/.test(p.slice(last.end + (last.mmHg === null ? 0 : pressureAfter(p.slice(last.end, at))?.length ?? 0), at)) && Math.abs(toCelsius(last.a, last.unit) - toCelsius(m[1], unit)) <= 1.5;
     const pr = after ?? (again && last.mmHg !== null ? { mmHg: last.mmHg, length: 0 } : null) ?? (lead !== null && !Number.isNaN(lead) ? { mmHg: lead, length: -said } : null);
+    // (a wide range of temperatures goes with a range of pressures end by end; a narrow one, "118–120 °C at 10–12 mm Hg", was measured at a pressure that wavered)
+    const prEnd = m[2] === undefined || pr === null ? null : after ? pressureAfter(p.slice(end + said), 'end', toCelsius(m[1], unit || 'C'))?.mmHg ?? null : again ? last.mmHgEnd : pressureBefore(since, hits.length > 0, 'end');
     const normal = pr !== null && Math.abs(pr.mmHg - 760) < 1;
     const seg = p.slice(end, (p.indexOf(';', end) + 1 || p.length + 1) - 1);
     // (a pressure given but not read: before any vapor pressure the same text gives, and before the
@@ -249,7 +251,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // one or the last ";"; outside review of #1078)
     const own = boiling ? ownPart(seg.split(/(?:^|[^A-Za-z]|\bP)vapou?r\b/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
     const unread = boiling && pr === null && ((again && last.unread) || lead !== null || PRESSURE_UNREAD.test(withoutLengths(own)) || VACUUM_BEFORE.test(since));
-    hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, breaks: pr === null && boiling && (!/boil|distil|\bb\.? ?p\b/i.test(since) || !!changeAt(since, '')?.only) && !!changeAt(since, p.slice(end, end + 160).replace(again ? /^\)/ : /^$/, '')), melts: ((!hits.length && !notMelting) || (startsValue(since, p.slice(end, end + 80)) && /;[^;]*$/.test(p.slice(Math.max(0, at - 40), at))) || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only && changeAt('', p.slice(end, end + 80))?.how !== 'sublimes', changes: !!changeAt(since, p.slice(end, end + 80)) });
+    hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, mmHgEnd: prEnd !== null && carriedToOneAtm(prEnd) ? prEnd : pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, breaks: pr === null && boiling && (!/boil|distil|\bb\.? ?p\b/i.test(since) || !!changeAt(since, '')?.only) && !!changeAt(since, p.slice(end, end + 160).replace(again ? /^\)/ : /^$/, '')), melts: ((!hits.length && !notMelting) || (startsValue(since, p.slice(end, end + 80)) && /;[^;]*$/.test(p.slice(Math.max(0, at - 40), at))) || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only && changeAt('', p.slice(end, end + 80))?.how !== 'sublimes', changes: !!changeAt(since, p.slice(end, end + 80)) });
   }
   if (!hits.length) return { value: null, note: noteText(t) };
   // at normal pressure first, then one with no pressure given, then the one at the pressure nearest it
@@ -286,11 +288,17 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // boils at 1 atm (nor is a sublimation temperature a boiling point): no number then, only the measurement behind the "i"
     // (nor is one above normal pressure carried down to it: the estimate is fitted to reduced pressures)
     if (!carriedToOneAtm(h.mmHg) || saysItBreaksDown(t) || saysItSublimes(p.slice(p.lastIndexOf(';', h.at) + 1).split(';')[0])) return { value: null, note: noteText(t) };
-    const est = (c: number) => Math.round(boilingAtOneAtm(c, h.mmHg!));
+    const est = (c: number, mmHg = h.mmHg!) => Math.round(boilingAtOneAtm(c, mmHg));
     // (nor one estimated above where it is said to decompose: "180 °C (dec); 100 °C at 10 mm Hg")
     if (hits.some((x) => x.breaks && toCelsius(x.a, x.unit) < est(a))) return { value: null, note: noteText(t) };
+    const b0 = a;
     a = est(a);
-    if (range !== null) range = est(range);
+    if (range !== null) { 
+      const paired = est(range, h.mmHgEnd!), wide = range - b0 >= 5;
+      // (the end at the higher pressure comes out below the start, "70–110 °C at 40–760 mm Hg": which was measured where isn't known, so nothing is estimated)
+      if (wide && paired <= a && Math.max(h.mmHgEnd! / h.mmHg!, h.mmHg! / h.mmHgEnd!) > 2) return { value: null, note: noteText(t) };
+      range = wide && paired > a ? paired : est(range);
+    }
     const v = shown(q, a, range);
     return { value: v, estimate: true, note: `Measured: ${noteText(t)}. Shown: ${ESTIMATE_NOTE}` };
   }
@@ -351,7 +359,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     const after = t.slice(at + m[1].length);
     // a number that is part of a name ("4-Aminophenol"), of another quantity (kJ/mol, ml/g, %, ×10³), or a temperature
     if (/^-?[A-Za-z]/.test(after) && !m[3]) continue;
-    if (/^\s*(?:-\s*\d+(?:\.\d+)?(?![\d.])\s*)?(?:°|deg\s*[CF]\b|deg(?:ree)?s?\b(?!\s*\d)|mm|kpa|atm|wt|%|ppm|k\b|kj|j\b|j\/|kcal|cal\b|ml\/g|g\/100|kmol|mol\b|[x×]\s*10|e[-+]?\d|\.\d|lb\/gal)/i.test(after) || (/^,\d{3}/.test(after) && !(m[1].includes('.') && /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b)/.test(after)))) continue;
+    if (/^\s*(?:-\s*\d+(?:\.\d+)?(?![\d.])\s*)?(?:°|deg\s*[CF]\b|deg(?:ree)?s?\b(?!\s*\d)|mm|kpa|[hm]?pa\b|m?bars?\b|torr|psi[ag]?\b|cm ?hg|in\.? ?hg|atm|wt|%|ppm|k\b|kj|j\b|j\/|kcal|cal\b|ml\/g|g\/100|kmol|mol\b|[x×]\s*10|e[-+]?\d|\.\d|lb\/gal)/i.test(after) || (/^,\d{3}/.test(after) && !(m[1].includes('.') && /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b)/.test(after)))) continue;
     if (hasPowerOfTen(after) || PER_AMOUNT.test(after) || (!m[3] && otherQuantity(after))) continue;
     // a decimal comma ("1,25 g/mL"): a comma and one or two digits, not a group of thousands; a comma after a number
     // that has a decimal point is a separator only when a temperature follows it, "1.25,20 °C", not "1.5,3.0 g/mL" or

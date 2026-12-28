@@ -5,7 +5,7 @@
 
 import { parseNoDoctype } from './xml';
 import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
-import { customDash, dmlFraction } from './dml-color';
+import { applyColorMods, customDash, dmlFraction, themeColorHex } from './dml-color';
 import { drawingColour } from './xlsx-print';
 import { xml, xmlAttr, hex6, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
@@ -42,9 +42,11 @@ function chartStyleXml(): string {
 }
 
 /** A chart colour part: the theme's six accents in turn, then lighter and darker turns of them. */
+/** How Office changes the six accents each time it has given all of them: how much of the brightness is kept, and what is added, in thousandths of a percent. */
+const COLOR_TURNS: readonly (readonly number[])[] = [[], [60000], [80000, 20000], [80000], [60000, 40000], [50000]];
 function chartColorsXml(): string {
   const accents = [1, 2, 3, 4, 5, 6].map((i) => `<a:schemeClr val="accent${i}"/>`).join('');
-  const turns = [[], [60000], [80000, 20000], [80000], [60000, 40000], [50000]]
+  const turns = COLOR_TURNS
     .map(([mod, off]) => `<cs:variation>${mod ? `<a:lumMod val="${mod}"/>` : ''}${off ? `<a:lumOff val="${off}"/>` : ''}</cs:variation>`).join('');
   return `<cs:colorStyle xmlns:cs="${CS_NS}" xmlns:a="${A_NS}" meth="cycle" id="10">${accents}${turns}</cs:colorStyle>`;
 }
@@ -508,7 +510,7 @@ export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: num
   const chartTitle = readTitle(kid(ch, 'title'));
   putTitle(chart, chartTitle);
   const chartSp = kid(root, 'spPr');
-  if (kid(chartSp, 'noFill')) chart.background = 'none'; else setScheme(chart, chartSp);
+  setGround(chart, chartSp);
   // the chart's own text size and the title's, as for the older chart part (readChartXml), so a
   // title's size kept here is not taken for one changed in Excel
   const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
@@ -660,8 +662,55 @@ const groundIn = (sp: Element | null): string | undefined => {
   return all ? `#${sum.map((x) => Math.round(x / all).toString(16).padStart(2, '0')).join('')}` : undefined;
 };
 
-/** A chart's background that is one color of the theme, kept as that (Chart.backgroundScheme). */
-const setScheme = (chart: Chart, sp: Element | null): void => { const scheme = kid(sp, 'solidFill') ? paintIn(sp)?.scheme : undefined; if (scheme) chart.backgroundScheme = scheme; };
+/** A chart's background: none (also a color with nothing of it showing), a color (white is what one without has), or one of the theme, kept as that (Chart.backgroundScheme). */
+const setGround = (chart: Chart, sp: Element | null): void => {
+  const solid = kid(sp, 'solidFill'), alpha = kid(kids(solid)[0] ?? null, 'alpha')?.getAttribute('val');
+  if (kid(sp, 'noFill') || (alpha && dmlFraction(alpha, 1) <= 0)) { chart.background = 'none'; return; }
+  const color = groundIn(sp), scheme = color || !solid ? undefined : paintIn(sp)?.scheme;
+  if (color && color !== '#ffffff') chart.background = color;
+  else if (scheme) chart.backgroundScheme = scheme;
+};
+
+/** A theme colour's name as a chart uses it (text and background) to the theme's own (dark 1, light 1…). */
+const CHART_CLR_MAP: Record<string, string> = { tx1: 'dk1', bg1: 'lt1', tx2: 'dk2', bg2: 'lt2' };
+
+/** The colors a file gives a chart from its theme (`theme`: hex without #), as they look there: the series' and trendlines', and the background's. */
+export function shownColors(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>): void {
+  /** What a color of the theme looks like, its changes as written: <a:lumMod val="75000"/>…. */
+  const shown = (scheme: string): string | undefined => {
+    const name = /^<a:schemeClr val="([^"]+)"/.exec(scheme)?.[1];
+    const hex = name ? themeColorHex(theme, name, clrMap, CHART_CLR_MAP) : undefined;
+    if (!hex) return undefined;
+    const mods = [...scheme.slice(scheme.indexOf('>') + 1).matchAll(/<a:(\w+)(?: val="([^"]*)")?\/>/g)]
+      .map((m) => ({ localName: m[1], getAttribute: (a: string) => (a === 'val' ? m[2] ?? null : null) }));
+    return applyColorMods(hex, mods).toLowerCase();
+  };
+  for (const s of chart.series) for (const x of [s, s.fit]) {
+    const color = x && !x.color && x.scheme ? shown(x.scheme) : undefined;
+    if (color) x!.themeColor = color;
+  }
+  // (the background, and the ink that shows on it, as the color it is here: a chart moved to a file with another theme stays readable; white is what one without a color is)
+  const back = !chart.background && chart.backgroundScheme ? shown(chart.backgroundScheme) : undefined;
+  if (back && back !== '#ffffff') chart.background = back;
+  delete chart.backgroundScheme;
+}
+
+/** One change to a color, as its element in a file says it. */
+const change = (localName: string, val: number): Pick<Element, 'localName' | 'getAttribute'> => ({ localName, getAttribute: () => String(val) });
+/**
+ * A chart from an Office file shown in that file's theme (`theme`: its colours, hex
+ * without #; text and background as tx1 and bg1 on dark 1 and light 1, not a master's own
+ * mapping, unless `clrMap` is the slide's own: a dark variant's): series without a colour of their own take its accents, as Office gives them, and a
+ * series in a theme colour (accent2 made darker) shows that colour (office sampler F-V-05). Those
+ * are saved as the theme's colours (schemeClr), so the file still follows its theme.
+ */
+export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>): void {
+  const accents = [1, 2, 3, 4, 5, 6].map((i) => theme[`accent${i}`]).filter((c): c is string => !!c && /^[0-9a-f]{6}$/i.test(c));
+  if (accents.length === 6) chart.themePalette = COLOR_TURNS.flatMap(([mod, off]) => accents.map((c) => applyColorMods(c, [...(mod ? [change('lumMod', mod)] : []), ...(off ? [change('lumOff', off)] : [])])));
+  // (an automatic series of the first six: the accent Office gives it, saved as that accent; not a pie's, whose slices take them)
+  if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="accent${i + 1}"/>`; });
+  shownColors(chart, theme, clrMap);
+}
 
 function readAxis(ax: Element | null): ChartAxis {
   if (!ax) return {};
@@ -771,9 +820,6 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
       if (icpt !== undefined) f.intercept = icpt;
       if (fw) f.forward = fw;
       if (bw) f.backward = bw;
-      const tc = paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr'));
-      if (tc?.color && tc.color !== s.color) f.color = tc.color;
-      else if (tc?.scheme && (s.color || tc.scheme !== s.scheme)) f.scheme = tc.scheme;
       s.fit = f;
     } else lost.add(t === 'movingAvg' ? 'moving average trendlines' : 'trendlines of an unknown kind');
   }
@@ -800,6 +846,12 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     } else if (t) lost.add('standard error bars on charts');
     // bars up or down only (c:errBarType; unset: both)
     if (s.errors && (dir === 'plus' || dir === 'minus')) s.errors.dir = dir;
+  }
+  // (a trendline's own color, where it isn't its series': the sticks' of a spectrum, above)
+  if (s.fit) {
+    const tc = paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr'));
+    if (tc?.color && tc.color !== s.color) s.fit.color = tc.color;
+    else if (tc?.scheme && (s.color || tc.scheme !== s.scheme)) s.fit.scheme = tc.scheme;
   }
   for (const k of Object.keys(s) as (keyof Series)[]) if (s[k] === undefined) delete s[k];
   return s;
@@ -879,9 +931,22 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const valAxes = kids(plot, 'valAx'), catAxes = kids(plot, 'catAx').concat(kids(plot, 'dateAx'));
   const axPos = (a: Element) => val(a, 'axPos');
   // columns and lines together, or on two value axes: a combo chart
-  const groupAxis = (g: Element) => valAxes.find((a) => kids(g, 'axId').some((x) => x.getAttribute('val') === val(a, 'axId'))) ?? null;
+  // (each axis and each group's list is read once: a file can hold thousands of both)
+  const axisAt = new Map<string | null, number>();
+  valAxes.forEach((a, i) => { const id = val(a, 'axId'); if (!axisAt.has(id)) axisAt.set(id, i); });
+  const axes = new Map<Element, Element | null>();
+  const groupAxis = (g: Element) => {
+    let a = axes.get(g);
+    if (a === undefined) {
+      let first = valAxes.length;
+      for (const x of kids(g, 'axId')) first = Math.min(first, axisAt.get(x.getAttribute('val')) ?? first);
+      axes.set(g, (a = valAxes[first] ?? null));
+    }
+    return a;
+  };
   // (an axis crosses the other one at that one's start, or its far end with c:crosses max: with reversed categories the start is at the right)
-  const turned = (g: Element) => catAxes.some((a) => kids(g, 'axId').some((x) => x.getAttribute('val') === val(a, 'axId')) && val(kid(a, 'scaling'), 'orientation') === 'maxMin');
+  const reversed = new Set(catAxes.filter((a) => val(kid(a, 'scaling'), 'orientation') === 'maxMin').map((a) => val(a, 'axId')));
+  const turned = (g: Element) => kids(g, 'axId').some((x) => reversed.has(x.getAttribute('val')));
   const atRight = new Map<Element, boolean>();
   for (const g of found) {
     const a = groupAxis(g);
@@ -924,16 +989,14 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (kind === 'scatter' || kind === 'bubble') { xAx = valAxes.find((a) => axPos(a) === 'b' || axPos(a) === 't') ?? valAxes[0] ?? null; yAx = valAxes.find((a) => a !== xAx) ?? null; }
   else if (kind === 'bar') { xAx = valAxes[0] ?? null; yAx = catAxes[0] ?? null; }
   else if (kind === 'combo') {
-    const rights = found.filter(isRight).map(groupAxis), lefts = found.filter((g) => !isRight(g)).map(groupAxis);
+    const rights = new Set(found.filter(isRight).map(groupAxis)), lefts = found.filter((g) => !isRight(g)).map(groupAxis);
     xAx = catAxes.find((a) => !bool(a, 'delete')) ?? catAxes[0] ?? null;
-    yAx = lefts[0] ?? valAxes.find((a) => !rights.includes(a)) ?? null;
-    y2Ax = rights[0] ?? null;
+    yAx = lefts[0] ?? valAxes.find((a) => !rights.has(a)) ?? null;
+    y2Ax = [...rights][0] ?? null;
   } else { xAx = catAxes[0] ?? null; yAx = valAxes[0] ?? null; }
   const legendEl = kid(ch, 'legend');
   const pos = val(legendEl, 'legendPos');
   const chartSp = kid(root, 'spPr');
-  const bgNone = !!kid(chartSp, 'noFill');
-  const bg = groundIn(chartSp);
   // the chart's own text size (chartSpace/txPr), not an axis title's or the legend's
   const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
   const chart: Chart = {
@@ -964,9 +1027,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (kind !== 'combo' && (grouping === 'stacked' || grouping === 'percentStacked')) chart.stacked = true;
   // (100% stacked: shown and saved as that, not as plain stacked, coordinators #774)
   if (kind !== 'combo' && grouping === 'percentStacked') chart.percent = true;
-  if (bgNone) chart.background = 'none';
-  else if (bg && bg !== '#ffffff') chart.background = bg;
-  else if (!bg) setScheme(chart, chartSp);
+  setGround(chart, chartSp);
   if (kid(chartSp, 'ln') && kid(kid(chartSp, 'ln'), 'noFill')) chart.border = false;
   if (sz && Math.abs(sz / 100 / 0.75 - 12) > 0.5) chart.fontSize = Math.round((sz / 100 / 0.75) * 10) / 10;
   // the title's own text size, where it is not the usual (1.4 times the chart's): a 14 pt title on 14 pt text stays 14 pt (F-V-05)

@@ -351,12 +351,26 @@ export class SiPreview {
     }
     if (this.dirty.size || this.fresh.size) await this.writeNow();
     if (this.shownGen >= this.editGen || !this.file) return true;
+    const owner = this.owner;
     const ok = await new Promise<boolean>((done) => {
       const t = window.setTimeout(() => { this.shownWaiters = this.shownWaiters.filter((x) => x !== go); done(false); }, 20000);
       const go = (): void => { clearTimeout(t); done(true); };
       this.shownWaiters.push(go);
     });
+    // (another project's text by now: the command was for the one left)
+    if (this.owner !== owner) return false;
     return ok ? !!this.file : late();
+  }
+
+  /** Whether what it holds is `owner`'s (true with nothing in it yet). */
+  holds(owner: unknown): boolean { return !this.file || this.owner === owner; }
+
+  /** Not typed into, nor changed in any other way, until the next compile shows (`why`: said when it is tried); what was typed before is still written where it belongs. */
+  lock(why: string): void {
+    this.editable = false;
+    this.why = why;
+    // (a compile of the text it holds, kept until its typing is written, would open it again)
+    this.waiting = null;
   }
 
   /**
@@ -366,11 +380,13 @@ export class SiPreview {
    */
   show(s: ShownSi, force = false): void {
     if (this.dirty.size || this.fresh.size || this.busy || (this.file && this.file.ed.composing !== null)) { this.waiting = s; return; }
-    if (!force && !this.failed && s.gen !== undefined && s.gen < this.editGen && this.file) return;
+    // (`owner`: another project's text, which no typing here is in)
+    if (!force && !this.failed && s.owner === this.owner && s.gen !== undefined && s.gen < this.editGen && this.file) return;
     this.failed = false;
-    this.shownGen = force || s.gen === undefined ? this.editGen : Math.max(this.shownGen, s.gen);
+    // (another project's text has none of the typing here in it)
+    this.shownGen = force || s.gen === undefined || s.owner !== this.owner ? this.editGen : Math.max(this.shownGen, s.gen);
     for (const [src, gen] of this.replaced) if (gen <= this.shownGen) this.replaced.delete(src);
-    const same = s.key === this.key && !!this.file;
+    const same = s.key === this.key && s.owner === this.owner && !!this.file;
     if (!same || s.owner !== this.owner) { clearTimeout(this.settleTimer); this.fromFor = undefined; }
     const v = this.view;
     const top = v.scroller.scrollTop, left = v.scroller.scrollLeft;
@@ -1818,6 +1834,8 @@ export class SiPreview {
         if (!(err instanceof Error && err.name === 'SaidAlready')) this.api.flash(`Could not ${what === 'Replace' ? 'replace' : 'change the case'}: ${err instanceof Error ? err.message : String(err)}`, 8000);
         return 0;
       }
+      // (another project may be shown by now: nothing kept here is of its text)
+      if (this.owner !== owner) return done;
       // (the text shown was the stored text when this began, so the next write starts from the compile shown)
       for (const x of fields) this.written.delete(x.src);
       this.bumpWritten(gen0);
@@ -2155,6 +2173,7 @@ export class SiPreview {
       if (!(err instanceof Error && err.name === 'SaidAlready')) this.api.flash(`Could not save the formatting: ${err instanceof Error ? err.message : String(err)}`, 8000);
       return false;
     }
+    if (this.owner !== owner) return true;
     // (the fields' stored text has changed: typing next starts from it, and a compile started before
     // isn't shown; the printed text is as it was, as formatting doesn't change the words)
     for (const x of fields) this.written.set(x.src, { printed: x.src.startsWith('b:') ? printedNow.get(x.src)! : printedOfSrc(x.src).marked, raw: x.text });

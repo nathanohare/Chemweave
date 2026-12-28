@@ -17,7 +17,7 @@ import { eiIonization, negativeEsi, negativeIonization, rotationWavelength } fro
 import * as chem from './chem';
 import { parseAdduct as hrmsAdduct, raisedMassNumbers } from '../chem/hrms';
 import { labelDonates, wholeLabel } from '../chem/labels';
-import { deniedAt, meltsNot, WITH_DENIED } from '../chem/source-values';
+import { deniedAt, meltsNot, toCelsius, WITH_DENIED } from '../chem/source-values';
 import { ligandByAbbr } from '../chem/ligands';
 import { groupFormula } from '../chem/group-formula';
 import { PURIFICATION_START, purificationTextOf } from './procedures';
@@ -865,6 +865,13 @@ const MELTS_NEXT = /^[\s,;]{0,4}(?:(?:and|then) )?(?:(?:melts(?: at)?|m\.?\s?p\.
 const MEASURED_BY = /^\s?\(\s?(?:DSC|DTA|TGA?|(?:open |sealed )?capillary|hot[- ]stage|Kofler)\b[^();]{0,40}\)/i;
 /** What says of a temperature that it is not the compound's own melting point. */
 const NOT_ITS_MELTING = /\b(?:b\.?\s?p|boil\w*|lit|literature|ref|reported|rate|DSC|density)\b/i;
+/** The °F or K after a temperature read as a number, "248 °F", "393 K": the letter, or ''. */
+const otherUnit = (read: string, after: string): string => (/C\s*$/.test(read) ? '' : (/°/.test(read) ? /^\s?([FK])(?![A-Za-z\d])/ : /^\s?(K)(?![A-Za-z\d])/).exec(after)?.[1] ?? '');
+/** Whether the text goes on with the same temperature in °F or K: "120 °C (loses H2O), 248 °F". */
+const sameAgain = (c: string, next: string): boolean => {
+  const m = /^[\s,;]{0,4}([-−–]?\d{1,4}(?:\.\d{1,2})?)\s?°?\s?([FK])(?![A-Za-z\d])/.exec(next);
+  return !!m && Math.abs(toCelsius(m[1].replace('–', '-'), m[2]) - Number(c)) <= 1.5;
+};
 /** The last clause of a text: what follows its last comma or semicolon outside brackets, or its last open bracket. */
 const clauseEnd = (text: string): string => text.replace(/\([^()]*\)/g, ' ').split(/[,;(]/).pop()!;
 /** A melting point, and what stands after it that isn't its solvent ("(lit. 99–101 °C)", ", lit. 99 °C"), which no box holds. */
@@ -897,7 +904,7 @@ function readMp(textIn: string): { value: Values; left: string } {
     // (said after a temperature, only where the melting point comes right after it, "105 °C (Tg), 210 °C", or it is the glass transition's
     // name alone: "mp 150 °C (−H2O)" and "150 °C (loses H2O), lit. 148 °C" stay melting points)
     const remark = /^\s?(?:\([^()]{1,20}°\s?[CFK]\)\s?)?\([^()]{0,60}\)/.exec(after)?.[0] ?? '';
-    const passes = !!remark && meltsNot('', after) && (/^\s?(?:\([^()]*\)\s?)?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || MELTS_NEXT.test(text.slice(m.end + remark.length).replace(MEASURED_BY, '')));
+    const passes = !!remark && meltsNot('', after) && (/^\s?(?:\([^()]*\)\s?)?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || (MELTS_NEXT.test(text.slice(m.end + remark.length).replace(MEASURED_BY, '')) && !sameAgain((m.group('s1') ? '-' : '') + m.group('lo')!, text.slice(m.end + remark.length))));
     // (once past one, only a temperature with its unit or said to be the melting point, not a heating rate, a boiling point or a literature value)
     // (what a bracket after the temperature before says, "(DSC)" or "(ref. 5)", is of that one)
     // (said in its own clause where that one says it melts: "loses 2H2O at 120 °C (DSC, 10 °C/min), melts at 210 °C")
@@ -914,15 +921,18 @@ function readMp(textIn: string): { value: Values; left: string } {
   if (!m) return { value: {}, left: '' };
   const passed = from > start ? strip(text.slice(start, seen), ' ,;') : '';
   const minus = (sign: string | null | undefined) => (sign ? '−' : '');
-  const value: Values = { value: (m.group('limit') ?? '').replace('>=', '≥').replace('<=', '≤') + minus(m.group('s1')) + m.group('lo')! + (m.group('hi') ? '–' + minus(m.group('s2')) + m.group('hi')! : '') };
+  // (the box is in °C)
+  const scale = otherUnit(m[0], text.slice(m.end)), inC = (sign: string | null | undefined, n: string): string => (scale ? String(toCelsius(minus(sign) + n, scale)).replace('-', '−') : minus(sign) + n);
+  const value: Values = { value: (m.group('limit') ?? '').replace('>=', '≥').replace('<=', '≤') + inC(m.group('s1'), m.group('lo')!) + (m.group('hi') ? '–' + inC(m.group('s2'), m.group('hi')!) : '') };
   // (the first brackets that hold no other temperature are the solvent: "(CH2Cl2/hexane)")
   const left: string[] = passed ? [passed] : [];
-  let tail = lstrip(text.slice(m.end), ' .,;');
+  let tail = lstrip(text.slice(m.end).replace(scale ? /^\s?[FK]/ : /^(?!)/, ''), ' .,;');
   while (/^[([]/.test(tail)) {
     const square = tail[0] === '[' ? /^\[([^\]]*)\]?/.exec(tail)! : null;
     const [inside, end] = square ? [square[1], square[0].length] : paren(tail, 0);
     // (nor how it was measured)
-    if (!value.solvent && !MEASURED_BY.test(`(${inside})`) && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) value.solvent = strip(inside);
+    // (nor what happens at it, "(loses H2O)")
+    if (!value.solvent && !meltsNot('', `(${inside})`) && !MEASURED_BY.test(`(${inside})`) && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) value.solvent = strip(inside);
     else if (strip(inside)) left.push(strip(tail.slice(0, end)));
     tail = lstrip(tail.slice(end), ' .,;');
   }
@@ -1261,6 +1271,8 @@ function laterRatio({ text, parts, at }: { text: string; parts: string[]; at: nu
   });
   if (!label || /^d/i.test(label) !== dr || /^ee/i.test(label) !== m[1].endsWith('%')) return null;
   const end = m.index + m[0].length;
+  // (a yield after it, "72% after chromatography (isolated yield)")
+  if (!dr && m[1].endsWith('%') && /^[^,;.\d(]{0,60}\(\s?(?:(?:isolated|overall|combined|total|crude) ){0,2}yield(?:[\s,;:](?![^()]*%)[^()]{0,40})?\)/i.test(text.slice(end, end + 90))) return null;
   return { labelled: `${label} ${m[1].trim().replace(/\s?to\s?/, ':')}`, text: `${text.slice(0, m.index)}${' '.repeat(m[0].length)}${text.slice(end)}`, after: text.slice(end) };
 }
 /** What a dr's text may say after its value when an earlier one is named: "after recrystallization (NMR)". */
@@ -1269,8 +1281,10 @@ const AFTER_ONLY = /^\.?\s?(?:after|thereafter)(?:\s[A-Za-z]{1,20}){0,3}(?:\s?\(
 function drNow(own: { text: string; parts: string[]; at: number[] }): { value: Values; left: string } {
   const read = readDr(rstrip(own.text, ' ;,')), later = read.value.value ? null : laterRatio(own, true);
   if (later) {
-    const value = parseDr(later.labelled), left = strip(later.text, ' ,;.'), after = AFTER_ONLY.exec(`after ${left}`);
-    return after ? { value: { ...value, ...(after[1] ? { method: after[1].trim() } : {}) }, left: '' } : { value, left };
+    // (a sentence after it is none of its words: "10:1 after. Product decomposed.")
+    const dot = [...later.after.matchAll(/\.\s+(?=[A-Z])/g)].find((m) => !ABBREVIATED.test(later.after.slice(0, m.index).slice(-12)))?.index ?? -1, others = dot < 0 ? '' : strip(later.after.slice(dot), ' ,;.');
+    const value = parseDr(later.labelled), left = strip(dot < 0 ? later.text : later.text.slice(0, later.text.length - later.after.length + dot), ' ,;.'), after = AFTER_ONLY.exec(`after ${left}`);
+    return after ? { value: { ...value, ...(after[1] ? { method: after[1].trim() } : {}) }, left: others } : { value, left: [left, others].filter(Boolean).join('. ') };
   }
   const after = own.parts.length ? AFTER_ONLY.exec(read.left) : null;
   return after ? { value: { ...read.value, ...(after[1] && !read.value.method ? { method: after[1].trim() } : {}) }, left: '' } : read;

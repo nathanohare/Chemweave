@@ -41,15 +41,15 @@ export const withoutSigns = (t: string): string => (/J/.test(t) ? t
   .replace(/((?:J(?:\([^()\n]{0,15}\))?|[,;]|and|&)[ \t\u00a0\u2009\u202f]{0,2})[-−–‐‑‒](?=\d{1,4}(?:[.,]\d{1,3})?(?:\(\d{1,2}\))?[ \t\u00a0\u2009\u202f]{0,3}(?:(?:[,;]|and|&)[ \t\u00a0\u2009\u202f]{0,3}[-−–‐‑‒]?\d{1,4}(?:[.,]\d{1,3})?(?:\(\d{1,2}\))?[ \t\u00a0\u2009\u202f]{0,3}){0,5}[Hh][Zz])/g, '$1 ') : t);
 
 /** A text without the uncertainties of its couplings, "J = 8.0(2) Hz", "J = 8.0(2), 3.1(1) Hz", "J = 8.0(2), 2.0, 1.5 Hz", "J = 8,0(2), 3,1(1) Hz": the value alone, and without their signs. */
-export const withoutUncertainties = (t: string): string => withOwnHz(withoutSigns(t).replace(/(\d)\s?\(\d{1,2}\)(?=(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:[.,]\d{1,3})?(?!\d)\s?(?:\(\d{1,2}\))?){0,6}\s{0,3}[Hh][Zz])/g, '$1'));
+export const withoutUncertainties = (t: string): string => withOwnHz(withoutSigns(t).replace(/(\d)\s?\(\d{1,2}\)(?=(?:\s{0,3}(?:,(?:\s{0,3}(?:and|AND))?|and|AND|&)\s{0,3}\d{1,4}(?:[.,]\d{1,3})?(?!\d)\s?(?:\(\d{1,2}\))?){0,6}\s{0,3}[Hh][Zz])/g, '$1'));
 
 /**
  * A coupling in a peak's details, [1] its values: "J = 15.9, 7.1 Hz", "JC–F: 245 Hz",
  * "J1,2 3.6 Hz": a J after no letter, J_LABEL, an optional =, :, ≈ or ~, J_VALUE values joined by
- * a comma, "and" or "&", and Hz in any case.
+ * a comma, "and" (or "AND") or "&", and Hz in any case.
  */
 // redos-ok: the lists of numbers split one way: a label's number ends only where no digit or point follows, and a value's comma with a digit after it is always its decimal comma
-export const J_READ = /(?:^|[^A-Za-z])J(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d{1,2})*\}?(?![\d.]))?[ \t\u00a0]{0,3}(?:\([^()\n]{0,15}\)|_?\{?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?(?!Hz|J)[A-Z][a-z]?(?:[ \t\u00a0]{0,3}[-–—−‐‑‒\/,]?[ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?(?!Hz|J)[A-Z][a-z]?)?\}?)?[ \t\u00a0]{0,3}(?:[=:≈~][ \t\u00a0]{0,3})?(\d+(?:[.,]\d+(?!\d)|(?![.,]?\d))(?![ \t\u00a0]{0,3}[HCFP](?![a-zA-Z]))(?:[ \t\u00a0]{0,3}(?:,|and|&)[ \t\u00a0]{0,3}\d+(?:[.,]\d+(?!\d)|(?![.,]?\d))(?![ \t\u00a0]{0,3}[HCFP](?![a-zA-Z])))*)[ \t\u00a0]{0,3}[Hh][Zz]/g;
+export const J_READ = /(?:^|[^A-Za-z])J(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d{1,2})*\}?(?![\d.]))?[ \t\u00a0]{0,3}(?:\([^()\n]{0,15}\)|_?\{?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?(?!Hz|J)[A-Z][a-z]?(?:[ \t\u00a0]{0,3}[-–—−‐‑‒\/,]?[ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?(?!Hz|J)[A-Z][a-z]?)?\}?)?[ \t\u00a0]{0,3}(?:[=:≈~][ \t\u00a0]{0,3})?(\d+(?:[.,]\d+(?!\d)|(?![.,]?\d))(?![ \t\u00a0]{0,3}[HCFP](?![a-zA-Z]))(?:[ \t\u00a0]{0,3}(?:,(?:[ \t\u00a0]{0,3}(?:and|AND))?|and|AND|&)[ \t\u00a0]{0,3}\d+(?:[.,]\d+(?!\d)|(?![.,]?\d))(?![ \t\u00a0]{0,3}[HCFP](?![a-zA-Z])))*)[ \t\u00a0]{0,3}[Hh][Zz]/g;
 
 /**
  * The J of a coupling, for italics: "J = 8.0", "J 8.0", "JC–F: 245 Hz", "J(C,F) ≈ 245 Hz",
@@ -58,11 +58,11 @@ export const J_READ = /(?:^|[^A-Za-z])J(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\
  * comma is only ever a separator ("8,3 Hz" reads as two values, which italicizes the J all the same)
  * and a long list with no Hz after it fails at once instead of trying every way to split it.
  */
-export const J_ITALIC = /J(?=[ \t\u00a0]{0,3}\d|(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d{1,2})*\}?(?![\d.]))?[ \t\u00a0]{0,3}(?:\([^()\n]{0,15}\)|_?\{?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?(?!Hz|J)[A-Z][a-z]?(?:[ \t\u00a0]{0,3}[-–—−‐‑‒\/,]?[ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?(?!Hz|J)[A-Z][a-z]?)?\}?)?[ \t\u00a0]{0,3}(?:[=:≈~]|\d{1,5}(?:\.\d{1,5})?(?:[ \t\u00a0]{0,3}(?:,(?:[ \t\u00a0]{0,3}and)?|and|&)[ \t\u00a0]{0,3}\d{1,5}(?:\.\d{1,5})?)*[ \t\u00a0]{0,3}[Hh][Zz]))/g;
+export const J_ITALIC = /J(?=[ \t\u00a0]{0,3}\d|(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d{1,2})*\}?(?![\d.]))?[ \t\u00a0]{0,3}(?:\([^()\n]{0,15}\)|_?\{?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?(?!Hz|J)[A-Z][a-z]?(?:[ \t\u00a0]{0,3}[-–—−‐‑‒\/,]?[ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?(?!Hz|J)[A-Z][a-z]?)?\}?)?[ \t\u00a0]{0,3}(?:[=:≈~]|\d{1,5}(?:\.\d{1,5})?(?:[ \t\u00a0]{0,3}(?:,(?:[ \t\u00a0]{0,3}(?:and|AND))?|and|AND|&)[ \t\u00a0]{0,3}\d{1,5}(?:\.\d{1,5})?)*[ \t\u00a0]{0,3}[Hh][Zz]))/g;
 
 /**
  * A coupling written with an equals sign and no Hz ("J = 47.5", "J(H,F) = 47.5, 8.0", "JC–F ≈ 245"): its
  * numbers are no shifts. Bounded like J_READ, so a long text of "J 1 J 1" is read in one pass. [0] starts with the
  * character before the J (a letter before it is no J).
  */
-export const J_ASSIGNED = /(?:^|[^A-Za-z])J(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d{1,2})*\}?(?![\d.]))?[ \t\u00a0]{0,3}(?:\([^()\n]{0,15}\)|_?\{?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?(?!Hz|J)[A-Z][a-z]?(?:[ \t\u00a0]{0,3}[-–—−‐‑‒\/,]?[ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?(?!Hz|J)[A-Z][a-z]?)?\}?)?[ \t ]{0,3}[=≈~][ \t ]{0,3}\d+(?:[.,]\d+)?(?:[ \t ]{0,3}(?:,|and|&)[ \t ]{0,3}\d+(?:[.,]\d+)?)*/g;
+export const J_ASSIGNED = /(?:^|[^A-Za-z])J(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d{1,2})*\}?(?![\d.]))?[ \t\u00a0]{0,3}(?:\([^()\n]{0,15}\)|_?\{?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?(?!Hz|J)[A-Z][a-z]?(?:[ \t\u00a0]{0,3}[-–—−‐‑‒\/,]?[ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?(?!Hz|J)[A-Z][a-z]?)?\}?)?[ \t ]{0,3}[=≈~][ \t ]{0,3}\d+(?:[.,]\d+)?(?:[ \t ]{0,3}(?:,(?:[ \t ]{0,3}(?:and|AND))?|and|AND|&)[ \t ]{0,3}\d+(?:[.,]\d+)?)*/g;
