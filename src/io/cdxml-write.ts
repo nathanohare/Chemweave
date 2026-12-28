@@ -2238,7 +2238,8 @@ class CdxmlWriter {
     const home = new Map<Element, number>();
     if (tables.length > 1) {
       const lays = new Map(tables.map((s) => [s.table!, layoutTable(s.table!, this.doc.style.captionSize, measure)]));
-      const layoutOf = (t: TableData) => lays.get(t)!;
+      // (a table left as the file has it, not written again, too: a structure may sit in one of its cells)
+      const layoutOf = (t: TableData) => { let lay = lays.get(t); if (!lay) lays.set(t, (lay = layoutTable(t, this.doc.style.captionSize, measure))); return lay; };
       const settle = (s: Shape, ids: number[]) => { for (const id of ids) { const f = this.fragOfAtom.get(id); if (f) home.set(f, s.id); } };
       for (const s of [...tables].sort((a, b) => (a.z ?? 0) - (b.z ?? 0))) settle(s, structuresOver(this.doc, s, layoutOf));
       for (const s of tables) settle(s, tableContents(this.doc, s, layoutOf));

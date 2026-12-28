@@ -2293,3 +2293,15 @@ export function keepChairs(doc: Doc, atoms: ReadonlySet<number>, turn: () => voi
   turn();
   dropChairDepths(doc, chairs);
 }
+
+/** Do these atoms' depths show a configuration (depthCentres: as the engine is shown the drawing)? */
+export function depthShowsStereo(doc: Doc, ids: number[]): boolean {
+  const seen = new Set<number>();
+  for (const id of ids) {
+    if (seen.has(id) || !doc.atoms.has(id)) continue;
+    const f = doc.fragmentOf(id);
+    for (const x of f) seen.add(x);
+    if (depthCentres(doc, f).size) return true;
+  }
+  return false;
+}
