@@ -605,7 +605,10 @@ export function keptIsomers(): (molfile: string) => string {
 export function compoundsBySmiles(lib: LibraryData, smiles: string, molfile = ''): LibCompound[] {
   const first = compoundBySmiles(lib, smiles, molfile);
   if (!first) return [];
-  const isomer = keptIsomers();
+  const isomer = keptIsomers(), tag = isomer(first.molfile);
+  // (one that shows no isomer stands for none of those that do, where they are different ones: their data are not one compound's)
+  const shown = tag ? [] : lib.compounds.flatMap((c) => (c.smiles === smiles && isomer(c.molfile) ? [isomer(c.molfile)] : []));
+  if (shown.some((x) => differentIsomers(shown[0], x)) && !(molfile && isomer(molfile))) return lib.compounds.filter((c) => c.smiles === smiles && !isomer(c.molfile));
   return [first, ...lib.compounds.filter((c) => c !== first && c.smiles === smiles && !differentIsomers(isomer(first.molfile), isomer(c.molfile)) && !(molfile && differentIsomers(isomer(molfile), isomer(c.molfile))))];
 }
 

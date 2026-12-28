@@ -63,9 +63,13 @@ function sideOn(m: Mol, metal: number, to: number): boolean {
  * drawn, an ether, a sulfide or a sulfoxide, which have all their bonds without the metal's? Not a hydroxide or a thiolate.
  */
 function givesPair(m: Mol, metal: number, i: number): boolean {
-  const a = m.atoms[i], others = m.nbrs[i].filter((n) => n.to !== metal && n.order < 9);
-  if (a.charge !== 0 || ![8, 16, 34].includes(a.z)) return false;
-  const used = others.reduce((t, n) => t + (n.order === 4 ? 1.5 : n.order), 0);
+  // (a bond to another metal, of a hydroxide or thiolate that bridges two, makes no pair of it)
+  const a = m.atoms[i], others = m.nbrs[i].filter((n) => n.to !== metal && n.order < 9 && !isMetal(m.atoms[n.to].z));
+  // (a sulfoxide drawn S⁺–O⁻ is one drawn S=O)
+  const oxide = a.z !== 8 && a.charge === 1 && others.some((n) => m.atoms[n.to].z === 8 && m.atoms[n.to].charge === -1);
+  if ((a.charge !== 0 && !oxide) || ![8, 16, 34].includes(a.z)) return false;
+  // (the two bonds of a thiophene's S or a furan's O in its ring, drawn aromatic, are single)
+  const used = others.reduce((t, n) => t + (n.order === 4 ? 1 : n.order), 0) + (oxide ? 1 : 0);
   return used >= 2 && used % 2 === 0;
 }
 

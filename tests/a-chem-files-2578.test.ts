@@ -21,7 +21,7 @@ import { drawingInPdf } from '../src/io/picture-drawing';
 import { pngLookHash } from '../src/io/png-hash';
 import { Package } from '../src/io/ooxml';
 import { measuredReports } from '../src/library/saved-reports';
-import { emptyLibrary } from '../src/library/library';
+import { compoundsBySmiles, emptyLibrary } from '../src/library/library';
 import { addStructures } from '../src/ui/compound-library';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -101,8 +101,12 @@ describe('SD files saved from a sheet and opened again', () => {
     expect(reopened(['Name', 'Full Name', 'Yield'], rows).cells).toEqual([['Name', 'Full Name', 'Yield'], ...rows]);
     const wide = `${'x'.repeat(79)}\u{1d6fc}-form`, dollars = `$$$$${'x'.repeat(76)}`;
     const { cells, cols, text } = reopened(['Name', 'Yield'], [[wide, '5'], [dollars, '6'], [long, '7']]);
-    expect([cells.map((r) => r[0].trim()), cols]).toEqual([['Name', wide, dollars, long], 2]);
+    expect([cells.map((r) => r[0]), cols]).toEqual([['Name', wide, dollars, long], 2]);
     expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(text)).toBe(false);
+  });
+  it('and one beside a column headed Full Name whose own names are cut the same', () => {
+    const long = `${'a long name '.repeat(9)}end`, other = `${long}, purified`;
+    expect(reopened(['Name', 'Full Name'], [[long, other], ['ethanol', '']]).cells).toEqual([['Name', 'Full Name'], [long, other], ['ethanol', '']]);
   });
   it('a value stays in its own one of two columns with the same header, the first empty', () => {
     const rows = [['a1', 'x', 'a2'], ['', 'y', 'b2'], ['c1', 'z', '']];
@@ -130,6 +134,17 @@ describe('Version History where the browser refuses to store a file’s key', ()
     expect(key).not.toBe('browser:results.cdxml');
     // (the same one for as long as the page is open)
     expect(await browserVersionKey(b, 'results.cdxml', store)).toBe(key);
+  });
+  it('and one refusal that passes leaves the versions where they are found after the page is closed', async () => {
+    const kept = [{ key: 'browser:results.cdxml', handle: handle('A') }];
+    let refuse = true;
+    const store = { all: async () => { if (refuse) throw new Error('refused'); return kept; }, put: async (key: string, h: never) => { kept.push({ key, handle: h }); } } as never;
+    const b = handle('B'), key = await browserVersionKey(b, 'results.cdxml', store);
+    expect(await browserVersionKey(b, 'results.cdxml', store, true)).toBe(key);
+    refuse = false;
+    expect(await browserVersionKey(b, 'results.cdxml', store)).toBe(key);
+    // (another handle to the same file, as the browser gives after the page is opened again)
+    expect(await browserVersionKey(handle('B'), 'results.cdxml', store)).toBe(key);
   });
   it('and looking lists none that may be another’s', async () => {
     const no = async () => { throw new Error('refused'); };
@@ -190,6 +205,20 @@ describe('measured NMR reports kept with a compound that is in the library twice
     const one = lib.compounds[0], report = (text: string, saved: number) => ({ id: `s${saved}`, kind: 'measured', text, saved }) as never;
     const twice = { ...lib, compounds: [{ ...one, spectra: [report('older', 1)] }, { ...one, id: 'other', spectra: [report('newer', 2)] }] };
     expect(measuredReports({ now: twice, unreadWhy: '' }, 'CCO')).toEqual(['newer', 'older']);
+  });
+});
+
+describe('compounds of the library with one SMILES, looked up with a drawing that shows no isomer', () => {
+  it('do not lend it the data of two isomers as one compound\'s', () => {
+    // cis- and trans-diamminedichloroplatinum(II) (IUPAC Red Book 2005, IR-9.3.3.3)
+    const plat = (els: string[]) => v2000([[0, 0, 0, 'Pt'], [0, 1.5, 0, els[0]], [1.5, 0, 0, els[1]], [0, -1.5, 0, els[2]], [-1.5, 0, 0, els[3]]], [[1, 2, 1], [1, 3, 1], [1, 4, 1], [1, 5, 1]], '2D');
+    const smiles = 'N[Pt](N)(Cl)Cl', one = addStructures(emptyLibrary(), [{ molfile: '', smiles, formula: '', mw: 0, label: '1' }], '', 1).lib;
+    const compounds = ['', plat(['N', 'N', 'Cl', 'Cl']), plat(['N', 'Cl', 'N', 'Cl'])].map((molfile, i) => ({ ...one.compounds[0], id: `c${i}`, molfile }));
+    const lib = { ...one, compounds };
+    expect(compoundsBySmiles(lib, smiles).map((c) => c.id)).toEqual(['c0']);
+    expect(compoundsBySmiles(lib, smiles, compounds[1].molfile).map((c) => c.id)).toContain('c1');
+    expect(compoundsBySmiles(lib, smiles, compounds[1].molfile).map((c) => c.id)).not.toContain('c2');
+    expect(compoundsBySmiles({ ...lib, compounds: compounds.slice(0, 2) }, smiles).map((c) => c.id)).toEqual(['c0', 'c1']);
   });
 });
 

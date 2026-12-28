@@ -44,6 +44,8 @@ function idbStore(): HandleStore | null {
 let shared: HandleStore | null | undefined;
 /** Keys found, or being found, for handles this session (the same handle object asks once, even when asked twice at once). */
 const known = new WeakMap<object, Promise<string | null>>();
+/** The key each handle's versions went under while the storage refused: its own from then on, if it has none there. */
+const refused = new WeakMap<object, string>();
 /** One lookup at a time: two files of the same name saved together would otherwise both take the plain key. */
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -70,8 +72,8 @@ export function browserVersionKey(handle: FileHandle, name: string, store: Handl
     }
     const taken = named.some((e) => e.key === plain);
     // (only looked up: a file with no key of its own has no versions listed, never another's kept by name)
-    if (look) return null;
-    const key = taken ? own() : plain;
+    if (look) return refused.get(handle) ?? null;
+    const key = refused.get(handle) ?? (taken ? own() : plain);
     await store.put(key, handle);
     return key;
   };
@@ -79,9 +81,12 @@ export function browserVersionKey(handle: FileHandle, name: string, store: Handl
   // lookup and the put are one step, so two windows saving files of one name never both take the plain key)
   const locks = (globalThis.navigator as { locks?: { request<T>(name: string, f: () => Promise<T>): Promise<T> } } | undefined)?.locks;
   const find = queue.then(() => (locks ? locks.request('chemweave-version-keys', run) : run())).catch(() => {
-    // (storage refused: whether another file of this name has the plain key can't be told, so this one gets a key of its own
-    // for as long as the page is open; versions of two files are never mixed)
-    return look ? null : own();
+    // (storage refused: whether another file of this name has the plain key can't be told, so this one gets a key of its own,
+    // and keeps it: versions of two files are never mixed. Asked again at the next save, so that it is found after the page is closed too)
+    known.delete(handle);
+    let key = refused.get(handle);
+    if (!key && !look) refused.set(handle, key = own());
+    return key ?? null;
   });
   queue = find;
   // (a key only looked up is not kept: the file's first save still claims one)

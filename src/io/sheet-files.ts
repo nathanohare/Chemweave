@@ -341,8 +341,10 @@ export function readSdRecords(text: string): { records: SdRecord[]; truncated: n
   // (a name cut to fit the title line is whole in an item of its own: sdfText. Another program's item of that name stays one)
   const isWhole = (v: string, r: SdRecord) => r.title !== '' && titleCut(v) && sdTitle(v).trim() === r.title;
   const tags = new Set(out.flatMap((r) => r.data.map(([k]) => k).filter((k) => FULL_TITLE.test(k))));
-  const tag = [...tags].find((t) => out.every((r) => r.data.every(([k, v]) => k !== t || isWhole(v, r))));
-  if (tag !== undefined) for (const r of out) { const i = r.data.findIndex(([k]) => k === tag); if (i >= 0) r.title = r.data.splice(i, 1)[0][1]; }
+  // (of several, the last by number: fullTitle passes the names that columns have)
+  const number = (t: string) => Number(/\((\d+)\)$/.exec(t)?.[1] ?? 1);
+  const tag = [...tags].sort((a, b) => number(b) - number(a)).find((t) => out.every((r) => r.data.every(([k, v]) => k !== t || isWhole(v, r))));
+  if (tag !== undefined) for (const r of out) { const i = r.data.findIndex(([k]) => k === tag); if (i >= 0) r.title = r.data.splice(i, 1)[0][1].replace(/^ (?=\$\$\$\$)/, ''); }
   return { records: out, truncated };
 }
 

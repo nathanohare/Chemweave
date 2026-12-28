@@ -827,6 +827,7 @@ function wideReader(names: readonly BookName[], sheets: ReadonlySet<string>): (f
  * and pasted) nothing in the file says so but these (cutAway). `names`: the workbook's defined names, which formulas read cells by too.
  */
 export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = [], /** The names of all the workbook's sheets. */ all: readonly string[] = sheets.map((x) => x.name)): void {
+  for (const s of sheets) besideFormulas(s);
   /** By sheet and column, the rows read, as blocks. */
   const read: ReadRows = new Map();
   let wide = 0;
@@ -892,6 +893,27 @@ export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = [
   }
   const counts = countOf(new Set([...held.values()].flatMap((l) => l.map((x) => x[1]))), sheets.map((s) => ({ keys: s.keys, at: s.at })));
   for (const [s, list] of held) if (list.length) s.ms.held = list.sort((a, b) => a[0] - b[0]).map(([k, h]) => [rowOf(k), colOf(k), h, counts.get(h) ?? 1]);
+}
+
+/** The most cells beside a sheet's chemistry formulas, in their columns, whose values are noted (ModelSheet.beside). */
+const MAX_BESIDE = 20_000;
+/** Notes on a sheet's part what the other cells of its chemistry formulas' columns hold (ModelSheet.beside). */
+function besideFormulas({ ms, keys, at }: WrittenSheet): void {
+  const cols = new Map<number, [number[], number[]]>();
+  for (const x of ms.cells) if (x.formula && !cols.has(x.c)) cols.set(x.c, [[], []]);
+  if (!cols.size) return;
+  const own = new Set(ms.cells.map((x) => keyOf(x.r, x.c)));
+  let left = MAX_BESIDE;
+  for (const k of keys) {
+    const list = cols.get(colOf(k));
+    if (!list || own.has(k)) continue;
+    const v = at(k);
+    if (v === null || v === '') continue;
+    // (a column with too many is left out whole)
+    if (left-- <= 0) { cols.delete(colOf(k)); continue; }
+    list[0].push(rowOf(k)); list[1].push(spillHash(v));
+  }
+  if (cols.size) ms.beside = [...cols].map(([c, [rows, values]]) => [c, rows, values]);
 }
 
 /** The most blocks read by a formula with a name in it that are kept with it. */
@@ -1263,11 +1285,17 @@ export function restoreSheet(
     if (r !== null && c !== null && savedAsValue(i) && byExcel(r, c)) replaced.add(i);
   });
   const rowNow = rowsNow(raw);
-  // a formula whose own cell holds another value now: typed over in Excel, unless that is the value another saved cell of
-  // the column had, which a sort put there (not with the rest of its row still beside it). One typed over is only where the
+  // a formula whose own cell holds another value now: typed over in Excel, unless that is the value another cell of
+  // the column had and has no more, which a sort put there (not with the rest of its row still beside it). One typed over is only where the
   // rest of its row went as well, or where another saved cell was that isn't there now (a column on its own, sorted).
-  const wroteIn = new Map<number, Set<string>>();
-  ms.cells.forEach((x) => { if (x.wrote !== null && x.wrote !== '') { const l = wroteIn.get(x.c); if (l) l.add(valueKey(x.wrote)); else wroteIn.set(x.c, new Set([valueKey(x.wrote)])); } });
+  // (where the file doesn't say what the column's other cells held, any value may have come by a sort)
+  const wroteIn = new Map<number, Set<number>>();
+  for (const [c0, rows, values] of ms.beside ?? []) {
+    const c = m.col(c0), l = new Set<number>();
+    rows.forEach((r0, k) => { const r = m.row(r0); if (r === null || c === null || spillHash(raw.get(keyOf(r, c)) ?? null) !== values[k]) l.add(values[k]); });
+    wroteIn.set(c0, l);
+  }
+  ms.cells.forEach((x, i) => { if (!at.has(i) && x.wrote !== null && x.wrote !== '') wroteIn.get(x.c)?.add(spillHash(x.wrote)); });
   const typedOver = new Set<number>(), gone = new Set<number>();
   ms.cells.forEach((x, i) => {
     if (at.has(i)) return;
@@ -1276,7 +1304,7 @@ export function restoreSheet(
     gone.add(keyOf(r, c));
     if (!x.formula || replaced.has(i)) return;
     const here = raw.get(keyOf(r, c)) ?? null;
-    if (here !== null && here !== '' && (!wroteIn.get(x.c)?.has(valueKey(here)) || (!!x.row && rowNow(r, c) === x.row))) typedOver.add(i);
+    if (here !== null && here !== '' && (wroteIn.get(x.c)?.has(spillHash(here)) === false || (!!x.row && rowNow(r, c) === x.row))) typedOver.add(i);
   });
   const couldBe = (i: number, r: number, c: number) => holds(i, r, c) && (!typedOver.has(i) || gone.has(keyOf(r, c)) || (!!ms.cells[i].row && rowNow(r, c) === ms.cells[i].row));
   const wanted = new Set(ms.cells.filter((x, i) => !at.has(i) && !replaced.has(i) && x.wrote !== null && x.wrote !== '').map((x) => valueKey(x.wrote)));

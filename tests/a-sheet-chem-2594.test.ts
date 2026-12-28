@@ -85,6 +85,11 @@ describe('isomers with one SMILES, drawn in cells', () => {
     const one = (l: number[]) => { const c = metal(78, l, CROSS); return withMethyls(c, z); };
     expect(remove(await drawnSheet(one([z, z, 17, 17]), one([z, 17, z, 17]), one([z, z, 17, 17])), 3)).toMatchObject({ removed: 1, kept: 2 });
   });
+  it('and two compounds whose number format hides them', async () => {
+    const wb = await drawnSheet(cis(), metal(78, [7, 7, 17, 35], X), cis());
+    wb.sheet.patchStyle({ r1: 0, c1: 0, r2: 3, c2: 0 }, { numFmt: ';;;' });
+    expect(remove(wb, 3)).toMatchObject({ removed: 1, kept: 2 });
+  });
   it('Highlight Duplicate Values marks neither of cisplatin and transplatin, and both of two cisplatins', async () => {
     expect(marked(await drawnSheet(cis(), trans()), 2)).toEqual([]);
     expect(marked(await drawnSheet(cis(), trans(), cis(CROSS)), 3)).toEqual([1, 3]);
@@ -97,6 +102,7 @@ describe('SMILES that differ in their capitals only', () => {
     ['*c1ccccc1', '*C1CCCCC1'], // phenyl and cyclohexyl with an open end
     ['c1ccccc1>>Brc1ccccc1', 'C1CCCCC1>>BrC1CCCCC1'], // reactions
     ['c1ccccc1~[Cr]', 'C1CCCCC1~[Cr]'], // any bond
+    ['[Pt]<-Sc1ccccc1', '[Pt]<-SC1CCCCC1'], // a dative bond
   ])('Remove Duplicates keeps %s and %s', (a, b) => {
     expect(remove(typedSheet('SMILES', a, b, a), 3)).toMatchObject({ removed: 1, kept: 2 });
   });
@@ -142,6 +148,13 @@ describe('the screening plate', () => {
       expect([res.value(2, 1), res.value(2, 2), res.value(4, 5)]).toEqual([90, 50, 70]);
     }
   });
+  it('a letter typed in a well does not hide the row\'s own', () => {
+    for (const wb of SHEET_TEMPLATES.map((x) => x.make('header')).filter((x) => x.sheets[0].name === 'Plate map')) {
+      const res = wb.sheets[1];
+      wb.edit('Type', () => { res.typeInput(2, 1, 'X'); res.typeInput(2, 2, 'OK'); res.typeInput(2, 3, '90%'); });
+      expect(res.value(2, 3)).toBe(90);
+    }
+  });
   it('a cell beside other letters and numbers is no well', () => {
     const wb = new Workbook(), s = wb.sheet;
     wb.edit('Type', () => { s.setInput(0, 0, 'Yield (%) of each'); s.setInput(1, 0, 'Entry'); s.setInput(1, 1, '1'); s.setInput(2, 0, 'B'); s.typeInput(2, 1, '90%'); });
@@ -185,6 +198,14 @@ describe('a chemistry formula typed over in Excel', () => {
     const s = await reopened((x) => { x.setInput(0, 1, '=MW($A$9)'); x.setInput(0, 2, '1'); x.setInput(1, 1, '7'); x.setInput(1, 2, '2'); x.setInput(8, 0, 'CCO'); }, { B1: '7', B2: '46.069', C1: '2', C2: '1' });
     expect(at(s, 0, 1)).toBe('7');
     expect(at(s, 1, 1)).toBe('=MW($A$9)');
+  });
+  it('and where a sort of its column alone did, past a plain number', async () => {
+    const s = await reopened((x) => { x.setInput(8, 0, 'CCO'); x.setInput(0, 1, '=MW($A$9)'); x.setInput(1, 1, '7'); }, { B1: '7', B2: '46.069' });
+    expect([at(s, 0, 1), at(s, 1, 1)]).toEqual(['7', '=MW($A$9)']);
+  });
+  it('but not where the number typed is one that is still in its own cell', async () => {
+    const s = await reopened((x) => { x.setInput(0, 0, 'CCO'); x.setInput(0, 1, '=MW($A$1)'); x.setInput(1, 1, '7'); x.setInput(4, 1, '46.069'); }, { B1: '7' });
+    expect([at(s, 0, 1), at(s, 1, 1), at(s, 4, 1)]).toEqual(['7', '7', '46.069']);
   });
   // no source needed: any two numbers will do, as above
   it('is not moved where the number typed is another formula\'s', async () => {

@@ -54,7 +54,7 @@ function readsAsFormula(t: string): boolean {
  * SMILES atoms and the other pieces of a SMILES string: a bracket atom, the organic subset
  * (aliphatic and aromatic) and the open end *, bonds, branches, ring closures, the dot, and the > of a reaction.
  */
-const SMILES_PIECE = /\[[^\][]+\]|Cl|Br|[BCNOPSFI*]|[bcnops]|[-=#$:~/\\.()>]|%\d\d|\d/g;
+const SMILES_PIECE = /\[[^\][]+\]|Cl|Br|[BCNOPSFI*]|[bcnops]|[-=#$:~/\\.()<>]|%\d\d|\d/g;
 
 /** Is the whole text made of SMILES pieces, with branches and ring closures that pair up? */
 function smilesPieces(t: string): string[] | null {
@@ -204,7 +204,8 @@ function keyOfCell(s: Sheet, reads: (t: string) => boolean, chemical: (c: number
     if (isError(v) && v.code === '#BUSY!') return `\u0002${r}:${c}`;
     const st = s.cell(r, c)?.structure;
     if (st && (typeof v !== 'string' || v === '')) return '#' + structurePrint(st.contents);
-    const t = text(r, c), bare = t.trim();
+    // (a drawing whose number format hides it, ;;;, by the molecule it is)
+    const t = text(r, c) || (st ? String(v) : ''), bare = t.trim();
     if (!st && !(chemical(c) && (explicit(c) && twoElements(bare) ? elementsOf(bare) : reads(bare)))) return '~' + t.toLowerCase();
     // (cisplatin and transplatin have one SMILES: their drawings tell them apart)
     const isomer = st ? isomerShown(s.wb.structureIsomer(st)) : '';

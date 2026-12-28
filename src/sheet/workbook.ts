@@ -1180,12 +1180,15 @@ export class Sheet {
   private plateUnit(row: number, col: number): string | null {
     const text = (r: number, c: number) => this.cell(r, c)?.input?.replace(/^'/, '').trim() ?? '';
     // (a plate has at most 48 columns and 32 rows, A to AF)
-    let side = col - 1;
-    while (side >= 0 && col - side <= 48 && !/^A?[A-Z]$/.test(text(row, side))) side--;
-    if (side < 0 || col - side > 48) return null;
-    const letter = text(row, side), nth = letter.length === 2 ? 26 + letter.charCodeAt(1) - 64 : letter.charCodeAt(0) - 64;
-    const top = row - nth;
-    if (nth > 32 || top < 0 || text(top + 1, side) !== 'A' || text(top, side + 1) !== '1' || text(top, col) !== String(col - side)) return null;
+    let side = col, top = -1;
+    // (a letter typed in a well, an X or an OK, is no row's: looked past)
+    while (--side >= 0 && col - side <= 48) {
+      const letter = text(row, side);
+      if (!/^A?[A-Z]$/.test(letter)) continue;
+      const nth = letter.length === 2 ? 26 + letter.charCodeAt(1) - 64 : letter.charCodeAt(0) - 64, t = row - nth;
+      if (nth <= 32 && t >= 0 && text(t + 1, side) === 'A' && text(t, side + 1) === '1' && text(t, col) === String(col - side)) { top = t; break; }
+    }
+    if (top < 0) return null;
     for (const r of [top, top - 1]) {
       const title = r < 0 ? '' : text(r, side);
       if (!title || title.length > 255 || title.startsWith('=')) continue;
