@@ -395,15 +395,43 @@ function thinned(ctx: Ctx, pts: [number, number][], dashed = false): [number, nu
 
 /** The points kept of a run under an area's edge. */
 const EDGE_POINTS = 16;
+/** The heights read along the line from one point to the next, for an edge that is cut off. */
+const ALONG = 8;
 /**
  * The same for the edge of an area: how much of a column of pixels it fills at each height is what shows, and that is told by
  * the run's heights in order of size, evenly spread over the column (a line's lowest and highest alone would fill it too far).
+ * With the `plot` it is cut off at, by the heights along the line there, not only at its points: a high peak is over the edge for most of its width, a low one hardly.
  */
-function thinnedEdge(ctx: Ctx, pts: [number, number][]): [number, number][] {
+function thinnedEdge(ctx: Ctx, pts: [number, number][], plot?: Box): [number, number][] {
   return byColumn(ctx, pts, EDGE_POINTS, (i, end) => {
-    const ys = pts.slice(i, end + 1).map((p) => p[1]).sort((a, b) => a - b), x = pts[i][0], dx = (pts[end][0] - x) / (EDGE_POINTS - 1);
+    let ys = pts.slice(i, end + 1).map((p) => p[1]);
+    if (plot && ys.some((y) => y !== clampY(y, plot))) {
+      const along: number[] = [];
+      // budget: ALONG heights for each point of the run
+      for (let j = 1; j < ys.length; j++) for (let k = 0; k < ALONG; k++) along.push(clampY(ys[j - 1] + ((ys[j] - ys[j - 1]) * (k + 0.5)) / ALONG, plot));
+      ys = along;
+    }
+    ys.sort((a, b) => a - b);
+    const x = pts[i][0], dx = (pts[end][0] - x) / (EDGE_POINTS - 1);
     return Array.from({ length: EDGE_POINTS }, (_, j) => [x + dx * j, ys[Math.round((j * (ys.length - 1)) / (EDGE_POINTS - 1))]] as [number, number]);
   });
+}
+
+/** Further off a plot than any slope can be told by: a value too large for its place to be a number is taken as there. */
+const FAR = 1e9;
+
+/** An area's edge cut off at the plot's top and bottom: it leaves the plot where it crosses them, not at its next point. */
+function cutToPlot(pts: [number, number][], plot: Box): [number, number][] {
+  const out: [number, number][] = [];
+  pts.forEach(([x, y], j) => {
+    const [x0, y0] = j ? pts[j - 1] : [x, y];
+    if (Number.isFinite(y0) && Number.isFinite(y)) {
+      const at = [plot.y, plot.y + plot.h].filter((edge) => (y0 - edge) * (y - edge) < 0).sort((a, b) => (y > y0 ? a - b : b - a));
+      for (const edge of at) out.push([x0 + (x - x0) * ((edge - y0) / (y - y0)), edge]);
+    }
+    out.push([x, clampY(y, plot)]);
+  });
+  return out;
 }
 
 /** How many steps there are to one of the chart's pixels: the canvas's own, or those of a vector picture. */
@@ -1072,10 +1100,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     });
     // (on a log axis zero is at minus infinity: an edge there runs along the axis' lowest value, which is
     // the top of the plot when the axis is reversed, not always the bottom)
-    const edgeY = (v: number) => clampY(vAxis.log && !(v > 0) ? base : valAt(v), plot);
+    const edgeY = (v: number) => (vAxis.log && !(v > 0) ? base : valAt(v));
     for (const f of fills) {
       ctx.beginPath();
-      const edge = (vs: number[]) => thinnedEdge(ctx, vs.map((v, j) => [catAt(j), edgeY(v)] as [number, number]));
+      const edge = (vs: number[]) => cutToPlot(thinnedEdge(ctx, vs.map((v, j) => [catAt(j), Math.max(-FAR, Math.min(FAR, edgeY(v)))] as [number, number]), plot), plot);
       edge(f.up).forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       // (back along the bottom from the series' own last category: a shorter series ends where its values do)
       if (stackable) for (const [x, y] of edge(f.low.slice(0, f.up.length)).reverse()) ctx.lineTo(x, y);
@@ -1483,7 +1511,7 @@ function clipBox(r: Box, b: Box): Box | null {
   return x2 > x1 && y2 > y1 ? { x: x1, y: y1, w: x2 - x1, h: y2 - y1 } : null;
 }
 
-const clampY = (y: number, b: Box) => Math.min(b.y + b.h, Math.max(b.y, Number.isFinite(y) ? y : b.y + b.h));
+const clampY = (y: number, b: Box) => Math.min(b.y + b.h, Math.max(b.y, Number.isNaN(y) ? b.y + b.h : y));
 
 function withAlpha(hex: string, a: number): string {
   const m = /^#([0-9a-f]{6})$/i.exec(hex);
