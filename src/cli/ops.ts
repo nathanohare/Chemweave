@@ -40,6 +40,7 @@ import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
 import { shownFigure } from '../document/shown-figure';
+import { shownFragments, withoutHidden } from '../live/visible';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
 export interface Drawing {
@@ -1114,12 +1115,20 @@ export async function pngsForChemDraw(doc: Doc): Promise<{ raster: (src: string)
   return { raster: (src) => made.get(src) ?? null, left };
 }
 
-/** A short account of a drawing: what objects it has and each structure's facts. */
-export async function describe(d: Drawing): Promise<{ name: string; counts: Record<string, number>; structures: StructureInfo[] }> {
-  const doc = d.doc;
+/**
+ * A short account of a drawing: what objects it has and each structure's facts. What is hidden in
+ * the drawing is not told (as the app's Assistant is told only what is shown); `hiddenStructures`
+ * says how many structures that left out. The others keep the numbers every command counts them by.
+ */
+export async function describe(d: Drawing): Promise<{ name: string; counts: Record<string, number>; structures: StructureInfo[]; hiddenStructures?: number }> {
+  const doc = withoutHidden(d.doc);
   const counts: Record<string, number> = { atoms: doc.atoms.size, bonds: doc.bonds.size, arrows: doc.arrows.size, captions: doc.captions.size, shapes: doc.shapes.size };
   for (const k of Object.keys(counts)) if (!counts[k]) delete counts[k];
-  return { name: d.name, counts, structures: await structures(d) };
+  const all = await structures(d);
+  const shown = new Set(shownFragments(d.doc).flatMap((f) => [...f]));
+  const hidden = new Set(structureSets(d.doc).flatMap((f, k) => ([...f].some((id) => !shown.has(id)) ? [k + 1] : [])));
+  if (!hidden.size) return { name: d.name, counts, structures: all };
+  return { name: d.name, counts, structures: all.filter((s) => ![s.structure, ...(s.includes ?? [])].some((n) => hidden.has(n))), hiddenStructures: hidden.size };
 }
 
 /** "slide 2 is empty", for the slides of a PowerPoint file (their records, counting from 0) with no drawing. */
@@ -1128,7 +1137,8 @@ export function emptyNote(file: string, empty: readonly number[] | undefined): s
 }
 
 /** All the text of a drawing, in order (for reading conditions, labels and notes): its captions, then what is typed in its shapes, tables (a table's title, each cell and its notes), TLC plates and gels (lane names and the line under them) and charts (titles and series names). */
-export function captionTexts(doc: Doc): string[] {
+export function captionTexts(all: Doc): string[] {
+  const doc = withoutHidden(all);
   const texts = [...doc.captions.values()].map((c) => c.runs);
   const seen = { cells: 0, chars: 0 };
   for (const { text, table, plate, chart } of doc.shapes.values()) {

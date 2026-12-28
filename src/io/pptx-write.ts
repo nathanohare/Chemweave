@@ -1869,9 +1869,11 @@ class Writer {
     mark(sel, id);
     // (the alternative text's SMILES: none when the converter fails, thrown at once or rejected)
     let smiles: string | null = null;
-    try { smiles = await this.opts.smiles?.(part) ?? null; } catch { smiles = null; }
+    // (nothing of a structure hidden in the Selection Pane: `part` is drawn whole, so it is asked of `d`)
+    const secret = [...sel.atoms].some((a) => !!d.atoms.get(a)?.ole?.hidden);
+    try { if (!secret) smiles = await this.opts.smiles?.(part) ?? null; } catch { smiles = null; }
     // (a bracket, symbol or orbital by itself has its own)
-    const alt = contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? structureAltText(smiles);
+    const alt = secret ? undefined : contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? structureAltText(smiles);
     if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf, was?.name, was?.hidden));
     else out.push(picXml(id, was?.name || `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt, undefined, { hidden: was?.hidden }));
   }
