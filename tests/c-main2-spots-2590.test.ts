@@ -46,5 +46,22 @@ describe('Paste SMILES in a document with a text box open', () => {
     expect(dm.atPasteSpot(spot)).toBe(true);
     f.ed.select(4, 4);
     expect(dm.atPasteSpot(spot)).toBe(false);
-  });
+  }, 60_000);
+});
+
+describe('Paste SMILES in a table cell of a document', () => {
+  it('is not put in the cell that took its place when a row or column was put in or taken out', async () => {
+    const cell = (text = '') => ({ runs: text ? [{ text }] : [] });
+    for (const [change, moved] of [['table-row-above', true], ['table-del-row', true], ['table-col-left', true], [null, false]] as const) {
+      const table = { cols: [60, 60], head: 0, lines: 'grid', rows: [[cell('a'), cell('b')], [cell(), cell()], [cell(), cell()]] };
+      const { dm, f } = await docMode({ paras: [{}], runs: [{ text: '\ufffc', obj: 1 }] as never, objects: { 1: { kind: 'table', table } } as never });
+      f.editCell(1, 1, 0)!.select(0, 0);
+      const spot = dm.pasteSpot();
+      expect(dm.atPasteSpot(spot)).toBe(true);
+      if (change) dm.run(change);
+      // (typed into again at the same row and column, empty as the other was)
+      f.editCell(1, 1, 0)!.select(0, 0);
+      expect(dm.atPasteSpot(spot), String(change)).toBe(!moved);
+    }
+  }, 60_000);
 });

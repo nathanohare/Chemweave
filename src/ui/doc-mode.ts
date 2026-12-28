@@ -468,6 +468,9 @@ const BOX_NAMES: Record<OwnBox | 'cell', string> = { hf: 'a header or footer', n
 /** What the paragraphs' styles show their text in, for a paste elsewhere that keeps the source's formatting. */
 const looksOf = (t: DocText, paras: ParaStyle[] | undefined): rt.RunStyle[] => (paras?.length ? paras : [{}]).map((p) => runStyleOf(styleOf(t, p)));
 
+/** Where an object put in goes (DocumentMode.pasteSpot): the caret, and the rows of the table typed in, by which a row or column put in or taken out is seen. */
+export interface DocSpot { where: string; table: { rows: TableData['rows']; r: number; c: number } | null }
+
 /**
  * The target of a reference pasted with `ids` (its id in the copy → here): its pasted caption, or
  * the caption it pointed to here when that was not copied. A compound number pasted as another
@@ -5032,18 +5035,26 @@ export class DocumentMode {
    * takes it before the wait and asks again after, so the structure is not left where the cursor
    * has since moved to.
    */
-  pasteSpot(): string {
+  pasteSpot(): DocSpot {
     const f = this.file;
-    if (!f) return '';
+    if (!f) return { where: '', table: null };
     // (a drawing typed for in a text box or a note goes into the document's own text: insertObject)
     const b = f.box?.cell || f.box?.hf ? f.box : null;
     const where = b ? `${b.id}${b.hf ? `h${b.hf.kind}${b.hf.page}` : ''}${b.cell ? `c${b.cell.r},${b.cell.c}` : ''}` : '';
-    return `${where}|${(b?.ed ?? f.ed).anchor},${(b?.ed ?? f.ed).focus}`;
+    const o = b?.cell ? f.t.objects[b.id] : undefined;
+    return { where: `${where}|${(b?.ed ?? f.ed).anchor},${(b?.ed ?? f.ed).focus}`, table: o?.kind === 'table' && b?.cell ? { rows: o.table.rows, r: b.cell.r, c: b.cell.c } : null };
   }
 
   /** Whether an object inserted now would still go where `spot` says (pasteSpot). */
-  atPasteSpot(spot: string): boolean {
-    return !!this.file && this.pasteSpot() === spot;
+  atPasteSpot(spot: DocSpot | ''): boolean {
+    if (!this.file || !spot) return false;
+    const now = this.pasteSpot(), was = spot.table;
+    if (now.where !== spot.where) return false;
+    // (a table's cell is known by its row and column, which are another cell's once a row or column
+    // is put in or taken out: every other cell is where it was, too)
+    if (!was || !now.table || was.rows === now.table.rows) return true;
+    const rows = now.table.rows;
+    return rows.length === was.rows.length && rows.every((row, r) => row === was.rows[r] || (row.length === was.rows[r].length && row.every((cell, c) => cell === was.rows[r][c] || (r === was.r && c === was.c))));
   }
 
   /** Put an object into the text at the caret (in place of the selection), and pick it (kind null: part of the step of Undo before). Its id, which a protected document that turned it away does not have. */
