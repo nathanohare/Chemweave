@@ -296,7 +296,7 @@ describe('a pattern with too many stars', () => {
     const wb = new Workbook(['Sheet1']);
     wb.edit('data', () => wb.sheet.setInput(0, 0, 'ethanol'));
     const view = {
-      wb, get sheet() { return this.wb.sheet; }, sel: { active: { r: 0, c: 0 }, range: { r1: 0, c1: 0, r2: 0, c2: 0 } },
+      wb, get sheet() { return this.wb.sheet; }, sel: { active: { r: 0, c: 0 }, range: { r1: 0, c1: 0, r2: 0, c2: 0 } }, areas() { return [this.sel.range]; },
       commitEdit() {}, refresh() {}, focus() {}, place: () => undefined,
     };
     const ui = new SheetData({ view: view as unknown as SheetView, edit() {}, flash() {}, table: () => null, goTo() {}, pasteSpecial() {} });

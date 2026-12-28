@@ -37,6 +37,9 @@ function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean 
   return { header3D, zs: zs.filter(Number.isFinite), wedged };
 }
 
+/** How far apart in z the atoms of a structure said to be 3-D are at the most when it is flat all the same. */
+export const FLAT_Z = 1e-4;
+
 /**
  * Whether a molfile is a 3-D structure, whose configuration is in its geometry: its header says
  * 3D and its atoms are off the plane, or its atoms spread at least 0.3 in z (a stereocentre with
@@ -50,7 +53,7 @@ export function is3D(mol: string): boolean {
   for (const z of zs) { if (z < lo) lo = z; if (z > hi) hi = z; }
   const range = hi - lo;
   if (wedged && range < 1) return false;
-  return header3D ? range > 1e-4 : range >= 0.3;
+  return header3D ? range > FLAT_Z : range >= 0.3;
 }
 
 /** The engine's step (the command line's engine, or the app's chemistry worker). */

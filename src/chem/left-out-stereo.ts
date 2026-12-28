@@ -124,3 +124,39 @@ export function differentIsomers(a: string | undefined, b: string | undefined): 
     return theirs !== undefined && mine !== theirs && !mine.includes('?') && !theirs.includes('?') && mine.split(',').length === theirs.split(',').length;
   });
 }
+
+/**
+ * Does a molfile have a metal that could be either of two isomers, cis or trans, fac or mer, whose drawing doesn't show which: a square planar
+ * one with no ligand of its four there three times, or one with six and none there five times, drawn crooked or as a hexagon? Not one
+ * whose chelate rings leave it one isomer, as ethylenediamine beside ligands all alike; two of glycinate have two.
+ */
+export function unshownIsomer(molblock: string): boolean {
+  const m = readMol(molblock);
+  if (!m || m.atoms.length > MOST_ATOMS || m.bonds.length > MOST_BONDS) return false;
+  const metals = m.atoms.flatMap((a, i) => (isMetal(a.z) && (m.nbrs[i].length === 4 || m.nbrs[i].length === 6) ? [i] : []));
+  const marks = metals.length ? ligandMarks(m) : null;
+  if (!marks) return false;
+  return metals.some((i) => {
+    const near = m.nbrs[i], n = near.length;
+    if ((n === 4 && !squarePlanar(m, i)) || near.some(({ to }) => sideOn(m, i, to)) || opposites(m, i, marks) !== null) return false;
+    const counts = new Map<string, number>();
+    for (const { to } of near) counts.set(marks[to], (counts.get(marks[to]) ?? 0) + 1);
+    if (Math.max(...counts.values()) > n - 2) return false;
+    const pairs = near.flatMap(({ to }, k) => near.slice(k + 1).filter((x) => joinedOffMetal(m, i, to, x.to)).map((x) => [to, x.to]));
+    if (!pairs.length) return true;
+    const [ring] = pairs, others = near.map(({ to }) => to).filter((to) => !ring.includes(to)), alike = (atoms: number[]) => atoms.every((k) => marks[k] === marks[atoms[0]]);
+    // (three or four donors of one ligand in a square, a salen's, have one arrangement; so has one chelate with two donors alike beside ligands all alike, [Co(en)(NH3)4]³⁺)
+    if (n === 4) return new Set(pairs.flat()).size === 2 * pairs.length && !alike(ring) && !alike(others);
+    return !(pairs.length === 1 && alike(ring) && alike(others));
+  });
+}
+/** Are two donors of a metal joined to each other by a chain of up to four atoms, a chelate ring of up to seven? */
+function joinedOffMetal(m: Mol, metal: number, from: number, to: number): boolean {
+  const seen = new Set([metal, from]);
+  let at = [from];
+  for (let step = 0; step < 5 && at.length; step++) {
+    at = at.flatMap((k) => m.nbrs[k].flatMap((n) => (seen.has(n.to) ? [] : [(seen.add(n.to), n.to)])));
+    if (at.includes(to)) return true;
+  }
+  return false;
+}
