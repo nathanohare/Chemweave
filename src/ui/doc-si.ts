@@ -229,9 +229,11 @@ export class DocSiUI {
    * nothing is said unless something points at what the SI no longer has.
    */
   async update(typed = false, say = false, quiet = false, linked?: DocText): Promise<void> {
-    const f = this.f;
+    const f = this.f, path = f?.t.siLink?.path;
     const got = await this.view(say, quiet);
-    if (!got || this.f !== f || !f) return;
+    // (unlinked, or linked to another SI, while this one was read or the question was open: nothing to bring up to date)
+    const linkedStill = () => this.f === f && f?.t.siLink?.path === path;
+    if (!got || !f || !linkedStill()) return;
     let t = f.t, made = 0, changed: { from: string; to: string }[] = [];
     if (typed) {
       const r = linkTypedIds(t, got.view, f.gone);
@@ -243,7 +245,7 @@ export class DocSiUI {
           [{ value: 'yes', label: 'Make Compound Numbers', primary: true }, { value: 'no', label: 'Leave as Typed' }], 'no',
           'Numbers after Table, Figure, or entry, amounts (1.5 equiv, 3 h), headings, and the reference list are skipped. If a listed number is not a compound, choose Leave as Typed, remove bold formatting, and try again. Undo restores everything.');
         this.host.focus();
-        if (this.f !== f) return;
+        if (!linkedStill()) return;
         // (the document may have been typed into meanwhile: worked out again from it as it is now)
         if (pick === 'yes') ({ t, made, changed } = linkTypedIds(f.t, got.view, f.gone)); else t = f.t;
       }
@@ -538,7 +540,7 @@ function shortFinding(x: SiFinding): string {
   return x.message;
 }
 
-interface PanelRow { key: string; id: string; name: string; state: 'ok' | 'note' | 'warn' | 'missing'; text: string; findings: SiFinding[] }
+interface PanelRow { key: string; /** The SI key of a compound taken out of the SI. */ gone?: string; id: string; name: string; state: 'ok' | 'note' | 'warn' | 'missing'; text: string; findings: SiFinding[] }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -606,6 +608,9 @@ export class DocSiPanel {
       rows.push({ key: c.key, id, name: c.caption, state: mine.length ? 'warn' : all.length ? 'note' : 'ok', text: first ? shortFinding(first) : `mentioned ${counts.get(c.key) ?? 0}×`, findings: all });
     }
     for (const x of findings.filter((y) => !y.key && y.what === 'compound')) rows.push({ key: '', id: x.id, name: '', state: x.level === 'problem' ? 'missing' : 'note', text: x.level === 'problem' ? 'Has values; not in the SI' : 'Not in the SI', findings: [x] });
+    // (a number whose compound was taken out of the SI: it is no compound of the view, so none of the rows above)
+    const inSi = new Set(view.targets.map((x) => x.key));
+    for (const x of findings.filter((y) => y.key && y.what === 'field' && !inSi.has(y.key))) rows.push({ key: '', gone: x.key, id: x.id, name: '', state: 'missing', text: 'No longer in the SI', findings: [x] });
     rows.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
     const unmentioned = view.targets.filter((x) => x.kind === 'compound' && !ids.has(x.key)).map((x) => x.label);
     const plan = renumberPlan(t, view, gone);
@@ -624,7 +629,7 @@ export class DocSiPanel {
     if (notes) sum.append(el('span', 'msi-chip note', `${notes} note${notes === 1 ? '' : 's'}`));
     // the compounds
     const list = el('div', 'msi-list');
-    const pickOf = (r: PanelRow): string => r.key || r.id;
+    const pickOf = (r: PanelRow): string => r.key || (r.gone ? `gone:${r.gone}` : r.id);
     if (!this.picked || !rows.some((r) => pickOf(r) === this.picked)) {
       const first = rows.find((r) => r.state === 'warn' || r.state === 'missing') ?? rows.find((r) => r.state === 'note');
       this.picked = first ? pickOf(first) : '';
@@ -643,7 +648,7 @@ export class DocSiPanel {
     if (!rows.length) list.append(el('p', 'muted msi-empty', 'No compound numbers yet. References ▸ SI Compound puts in a compound of the SI; Linked SI turns bold numbers typed into compound numbers.'));
     // what differs for the compound picked, with its fixes
     const fix = el('div', 'msi-fix');
-    const cur = rows.find((r) => (r.key || r.id) === this.picked);
+    const cur = rows.find((r) => pickOf(r) === this.picked);
     if (cur && cur.state !== 'ok') {
       for (const x of cur.findings) {
         const box = el('div', 'msi-finding');
@@ -655,7 +660,7 @@ export class DocSiPanel {
           this.refresh();
         }));
         if (x.what === 'id') btns.append(button('Renumber SI', 'Give the SI’s compounds the manuscript’s IDs', () => void this.ui.renumberSi().then(() => this.refresh())));
-        if (x.key) btns.append(button('Open in SI', 'Show the compound’s page in the SI', () => si.openCompound(link, x.key)));
+        if (x.key && inSi.has(x.key)) btns.append(button('Open in SI', 'Show the compound’s page in the SI', () => si.openCompound(link, x.key)));
         if (btns.childElementCount) box.append(btns);
         fix.append(box);
       }
@@ -671,15 +676,16 @@ export class DocSiPanel {
   }
 
   private async picture(link: SiLink, key: string, into: HTMLElement): Promise<void> {
-    const k = link.path + '|' + key;
-    let svg = this.pictures.get(k);
+    // (one asked for before the SI changed is not kept for after it)
+    const k = link.path + '|' + key, pictures = this.pictures;
+    let svg = pictures.get(k);
     if (svg === undefined) {
       svg = (await this.host.picture(link, key).catch(() => null)) ?? '';
-      this.pictures.set(k, svg);
+      pictures.set(k, svg);
     }
     if (svg) into.innerHTML = svg;
   }
 
   /** The SI changed: structures may have too. */
-  forget(): void { this.pictures.clear(); }
+  forget(): void { this.pictures = new Map(); }
 }

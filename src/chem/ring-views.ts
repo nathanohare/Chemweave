@@ -15,7 +15,7 @@
 // wedges; a chair or boat is read back by fitting the template to it.
 
 import { haworthRings } from './haworth';
-import { Doc, outsideValence, type Bond, type BondDisplay } from '../model';
+import { Doc, isWedge, outsideValence, type Bond, type BondDisplay } from '../model';
 import type { Vec } from '../geom';
 import { bracketedCopy, followBrackets } from './bracket-refit';
 import { templateById } from './templates';
@@ -372,12 +372,12 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
       // a wavy bond from the ring atom: either face (the configuration is not given)
       for (const x of here) {
         const b = doc.bonds.get(x.bond)!;
-        if (unknownFrom(doc, b, vr.ring[i]) || b.faceGuessed) { out.set(x.first, 0); continue; }
+        if (unknownFrom(doc, b, vr.ring[i]) || unsaid(doc, b, vr.ring[i])) { out.set(x.first, 0); continue; }
         // a group starting with a double bond (vinyl, acyl, carboxyl), whose place the chair took
         // with no face given, given its face by a wedge drawn on its bond since: the wedge says the
         // face, as on the flat ring (toward the reader is the face the ring is seen from), not the
         // place the chair happened to put it in
-        const sense = b.order === 1 && nextToDouble(doc, x.first) ? wedgeFrom(doc, b, vr.ring[i]) : 0;
+        const sense = b.order === 1 && (b.faceGuessed || nextToDouble(doc, x.first)) ? wedgeFrom(doc, b, vr.ring[i]) : 0;
         if (!sense) continue;
         // (a ring turned in 3-D is not seen from one of its faces: the wedge is read against the
         // atom's bonds as they lie on the page, and turns the group over only where it says the
@@ -391,7 +391,7 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
     return out;
   }
   // flat (or drawn some other way): wedges from the ring atom say the face
-  let centres: Set<number> | null = null;
+  let centres: Set<number> | null = null, unread: Set<number> | undefined;
   const pts: V3[] = vr.ring.map((id) => { const a = doc.atoms.get(id)!; return [a.x, a.y, 0]; });
   const nz = Math.sign(normalOf(pts)[2]) || 1;
   const tilted = tiltedNormal(doc, vr.ring);
@@ -400,7 +400,7 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
     const agrees = tilted ? wedgeAgrees(doc, at) : 0;
     const seen = here.map((x): Face => {
       const b = doc.bonds.get(x.bond)!;
-      const lies = tilted && agrees && !unknownFrom(doc, b, at) && !b.faceGuessed ? (agrees * sideOfPlane(doc, tilted, at, x.first)) as Face : 0;
+      const lies = tilted && agrees && !unknownFrom(doc, b, at) && !unsaid(doc, b, at) ? (agrees * sideOfPlane(doc, tilted, at, x.first)) as Face : 0;
       if (lies) return lies;
       const sense = wedgeFrom(doc, b, at);
       return sense === 0 ? 0 : ((sense * nz) as Face);
@@ -411,6 +411,17 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
     if (here.length && !seen.some((f) => f !== 0)) {
       const s = ringBondSense(doc, at, here[0].bond);
       if (s) { centres ??= possibleStereocentres(doc, doc.fragmentOf(at)); if (centres.has(at)) seen[0] = (s * nz) as Face; }
+    }
+    // (or its hydrogen's mark: an H-Dot is a hydrogen toward the reader, so its one group is away)
+    // (not where another bond says something of the atom, or a sheet seen from its edge can't be read; the other way round for
+    // a group drawn into the ring, between the atom's two ring bonds)
+    const mark = doc.atoms.get(at)!.hDot;
+    if (mark && here.length === 1 && seen[0] === 0 && doc.degree(at) === 3 && !doc.adj.get(at)!.some((bid) => stereoAnchor(doc, doc.bonds.get(bid)!) === at)
+      && !(unread ??= openSheet(doc, [...doc.fragmentOf(at)])?.unread ?? new Set()).has(at)) {
+      const i = vr.ring.indexOf(at), n = vr.ring.length, o = doc.atoms.get(at)!;
+      const to = (id: number): Vec => { const a = doc.atoms.get(id)!; return { x: a.x - o.x, y: a.y - o.y }; };
+      const inward = turnOf(to(vr.ring[(i + 1) % n]), to(vr.ring[(i + n - 1) % n]), to(here[0].first)) * nz < 0;
+      seen[0] = ((mark === 'dot' ? -1 : 1) * nz * (inward ? -1 : 1)) as Face;
     }
     here.forEach((x, k) => {
       let f = seen[k];
@@ -541,6 +552,10 @@ export interface RingLayout {
    * when its face is still not given). A stale note would throw a face given later away.
    */
   given?: Set<number>;
+  /** Ring atoms whose H-Dot or H-Dash gave their group's face, which the chair or boat shows now: the mark goes. */
+  marked?: number[];
+  /** Ring atoms given an H-Dot or H-Dash, on the flat ring: their group's bond has the group's own wedge, which no other bond of it can take. */
+  dots?: Map<number, 'dot' | 'dash'>;
   /** Atoms whose H-Dot or H-Dash, like their wedges, can't be read (openSheet). */
   unread?: Set<number>;
   /** Atoms of whole sheets opened out (openSheet). */
@@ -548,6 +563,9 @@ export interface RingLayout {
 }
 
 const rot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) - v.y * Math.sin(a), y: v.x * Math.sin(a) + v.y * Math.cos(a) });
+
+/** Is a group's place on a chair or boat noted as no face given (Bond.faceGuessed)? Not once a wedge drawn at the ring's atom says it. */
+const unsaid = (doc: Doc, b: Bond, at: number): boolean => !!b.faceGuessed && !(b.order === 1 && isWedge(b.display) && wedgeFrom(doc, b, at));
 
 /** Which way three directions from an atom run round it in the order given: +1 or −1, 0 when two lie together. */
 function turnOf(a: Vec, b: Vec, c: Vec): number {
@@ -565,6 +583,9 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   const bonds: RingLayout['bonds'] = new Map();
   let guessed: Set<number> | undefined;
   let given: Set<number> | undefined;
+  // (an H-Dot or H-Dash that can't be read, on a ring seen from its edge, would say something on the new ring)
+  const unread = vr.ring.some((id) => doc.atoms.get(id)!.hDot) ? openSheet(doc, [...doc.fragmentOf(vr.ring[0])])?.unread : undefined;
+  const marked = vr.ring.filter((id) => doc.atoms.get(id)!.hDot && unread?.has(id));
   const ringAt: Vec[] = [];
   // where each substituent's first atom goes: direction from its ring atom, length (bond lengths), depth
   const subTo = new Map<number, { dir: Vec; len: number; depth?: number }>();
@@ -687,6 +708,8 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       // the equatorial bond: the one lying flatter to the ring
       const eq = Math.abs(dot3(stubs[0].xyz, n)) < Math.abs(dot3(stubs[1].xyz, n)) ? 0 : 1;
       const want = here.map((x) => faces.get(x.first) ?? 0);
+      // (its H-Dot or H-Dash, read as its group's face, which the shape shows now)
+      if (want[0] && doc.atoms.get(id)!.hDot) marked.push(id);
       let pick: number[];
       if (here.length === 1) pick = [want[0] === 0 ? eq : faceOf(0) === want[0] ? 0 : 1];
       else if (here.length === 2) {
@@ -707,11 +730,12 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         // (where its face would make cis or trans), or on one the engine reads a configuration
         // for on its own (2-methylcyclohexanone's C2, a chiral ring with one centre), is drawn
         // wavy, as either face: the chair's shape would otherwise give it one
-        else if (want[k] === 0 && ((centres.size > 1 && centres.has(id)) || real.has(id)) && b.order === 1 && b.display === 'solid' && !wedgeFrom(doc, b, x.first)) {
-          if (!nextToDouble(doc, x.first)) bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first, wavyFromShape: true });
+        else if (want[k] === 0 && ((centres.size > 1 && centres.has(id)) || real.has(id)) && b.order === 1 && (b.display === 'solid' || wedgeFrom(doc, b, x.first) || unknownFrom(doc, b, x.first))) {
+          if (!nextToDouble(doc, x.first) && b.display === 'solid') bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first, wavyFromShape: true });
           // a group starting with a double bond (a vinyl, acyl or carboxyl group) can't be wavy (it
           // would also say its E or Z is not known): its place is noted as no face given instead,
           // so the chair, and the ring drawn flat again, show no configuration the drawing never gave
+          // (and one whose bond holds a wedge for the group's own first atom, which a wavy bond would take off)
           else (guessed ??= new Set()).add(x.bond);
         }
         // (a ring S=O with no face given can't be wavy: it is noted, so its place isn't read as one)
@@ -778,8 +802,14 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       moves.set(id, { x: to.x + r.x, y: to.y + r.y, depth });
     }
   }
-  for (const w of ownWedges) moveOwnWedge(doc, w.x.first, w.x.bond, w.ring, w.display, moves, bonds);
-  return { moves, bonds, ...(guessed ? { guessed } : {}), ...(given ? { given } : {}) };
+  const dots: NonNullable<RingLayout['dots']> = new Map();
+  for (const w of ownWedges) {
+    if (moveOwnWedge(doc, w.x.first, w.x.bond, w.ring, w.display, moves, bonds)) continue;
+    // (the group stays where it is, and the ring atom's hydrogen says its face: toward the reader for a group away)
+    const a = doc.atoms.get(w.ring)!;
+    if (a.z === 6 && !a.label && !a.charge && !a.radical && doc.degree(w.ring) === 3) dots.set(w.ring, w.display === 'wedge' ? 'dash' : 'dot');
+  }
+  return { moves, bonds, ...(dots.size ? { dots } : {}), ...(guessed ? { guessed } : {}), ...(given ? { given } : {}), ...(marked.length ? { marked } : {}) };
 }
 
 /**
@@ -887,13 +917,13 @@ export function ringStereocentre(doc: Doc, vr: ViewRing, id: number): boolean {
  * wedged or hashed whichever keeps its handedness where the atoms now are; when none can, the
  * bond keeps the centre's wedge (and the ring atom's face is not shown).
  */
-function moveOwnWedge(doc: Doc, c: number, bond: number, ring: number, face: BondDisplay, moves: RingLayout['moves'], bonds: RingLayout['bonds']): void {
+function moveOwnWedge(doc: Doc, c: number, bond: number, ring: number, face: BondDisplay, moves: RingLayout['moves'], bonds: RingLayout['bonds']): boolean {
   const at = (id: number): Vec => moves.get(id) ?? doc.atoms.get(id)!;
   const b = doc.bonds.get(bond)!;
   const nbrs = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => !outsideValence(x));
   // (no centre at all, a CH₂OH with its bond to the ring drawn from its end: that wedge says nothing)
-  if (nbrs.length < 3) { bonds.set(bond, { display: face, a1: ring, a2: c }); return; }
-  if (nbrs.length > 4) return;
+  if (nbrs.length < 3) { bonds.set(bond, { display: face, a1: ring, a2: c }); return true; }
+  if (nbrs.length > 4) return false;
   const other = (x: Bond) => (x.a1 === c ? x.a2 : x.a1);
   // handedness from each neighbour's direction and how far it is lifted (+1 wedge, −1 hashed)
   const hand = (z: (x: Bond) => number): number => {
@@ -908,16 +938,17 @@ function moveOwnWedge(doc: Doc, c: number, bond: number, ring: number, face: Bon
     return Math.abs(d) < 0.05 ? 0 : Math.sign(d);
   };
   const want = hand((x) => (x.id === bond ? wedgeFrom(doc, b, c) : wedgeFrom(doc, x, c)));
-  if (!want) return;
+  if (!want) return false;
   for (const x of nbrs) {
     if (x.id === bond || x.order !== 1 || x.display !== 'solid' || other(x) === ring) continue;
     for (const sign of [1, -1]) {
       if (hand((y) => (y.id === x.id ? sign : y.id === bond ? 0 : wedgeFrom(doc, y, c))) !== want) continue;
       bonds.set(x.id, { display: sign > 0 ? 'wedge' : 'hashWedge', a1: c, a2: other(x) });
       bonds.set(bond, { display: face, a1: ring, a2: c });
-      return;
+      return true;
     }
   }
+  return false;
 }
 
 /** Put a layout into the drawing. Call inside an edit. */
@@ -936,6 +967,8 @@ export function applyLayout(doc: Doc, lay: RingLayout): void {
   for (const [id, { wavyFromShape: fromShape, ...b }] of lay.bonds) doc.updateBond(id, fromShape ? { ...b, shapeWavy: true } : b);
   // (kept on the bond, so a recolor, undo, copy or save keeps it; review of PR #1083)
   for (const id of lay.guessed ?? []) if (doc.bonds.get(id) && !doc.bonds.get(id)!.faceGuessed) doc.updateBond(id, { faceGuessed: true });
+  for (const id of lay.marked ?? []) doc.updateAtom(id, { hDot: undefined });
+  for (const [id, hDot] of lay.dots ?? []) doc.updateAtom(id, { hDot });
   for (const id of lay.given ?? []) if (doc.bonds.get(id)?.faceGuessed && !lay.guessed?.has(id)) doc.updateBond(id, { faceGuessed: undefined });
 }
 
@@ -1288,6 +1321,7 @@ function joined(out: RingLayout, more: RingLayout | null): RingLayout {
   if (!more) return out;
   for (const [k, v] of more.moves) out.moves.set(k, v);
   for (const [k, v] of more.bonds) out.bonds.set(k, v);
+  if (more.dots) out.dots = new Map([...(out.dots ?? []), ...more.dots]);
   if (more.unread) out.unread = new Set([...(out.unread ?? []), ...more.unread]);
   if (more.opened) out.opened = new Set([...(out.opened ?? []), ...more.opened]);
   return out;
@@ -1518,6 +1552,7 @@ function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<numb
         for (const x of vr.ring) flat.add(x);
         for (const [k, v] of lay.moves) if (!out.moves.has(k)) out.moves.set(k, v);
         for (const [k, v] of lay.bonds) out.bonds.set(k, v);
+        if (lay.dots) out.dots = new Map([...(out.dots ?? []), ...lay.dots]);
       }
     }
   }
@@ -1611,9 +1646,31 @@ function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null, fla
  */
 export function mayHaveShapedRing(doc: Doc, atoms: Set<number>): boolean {
   if (atoms.size < 6) return false;
-  let ends = 0;
-  for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) if (!outsideValence(doc.bonds.get(bid)!)) ends++;
-  return ends / 2 >= atoms.size && !onHexGrid(doc, atoms);
+  return hasValenceRing(doc, atoms) && !onHexGrid(doc, atoms);
+}
+
+/** A ring among these atoms, part by part as joined by ordinary bonds: a water held by a hydrogen bond, or a counter-ion, doesn't hide it. */
+function hasValenceRing(doc: Doc, atoms: Set<number>): boolean {
+  const seen = new Set<number>();
+  for (const start of atoms) {
+    if (seen.has(start)) continue;
+    const stack = [start];
+    let n = 0, ends = 0;
+    seen.add(start);
+    while (stack.length) {
+      const id = stack.pop()!;
+      n++;
+      for (const bid of doc.adj.get(id) ?? []) {
+        const bond = doc.bonds.get(bid)!;
+        if (outsideValence(bond)) continue;
+        ends++;
+        const to = bond.a1 === id ? bond.a2 : bond.a1;
+        if (!seen.has(to)) { seen.add(to); stack.push(to); }
+      }
+    }
+    if (ends / 2 >= n) return true;
+  }
+  return false;
 }
 
 /**
@@ -2270,4 +2327,16 @@ export function keepChairs(doc: Doc, atoms: ReadonlySet<number>, turn: () => voi
   giveChairDepths(doc, chairs);
   turn();
   dropChairDepths(doc, chairs);
+}
+
+/** Do these atoms' depths show a configuration (depthCentres: as the engine is shown the drawing)? */
+export function depthShowsStereo(doc: Doc, ids: number[]): boolean {
+  const seen = new Set<number>();
+  for (const id of ids) {
+    if (seen.has(id) || !doc.atoms.has(id)) continue;
+    const f = doc.fragmentOf(id);
+    for (const x of f) seen.add(x);
+    if (depthCentres(doc, f).size) return true;
+  }
+  return false;
 }

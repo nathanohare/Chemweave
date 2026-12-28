@@ -404,13 +404,17 @@ export class SiSpectraPage {
 
   /** Moves are made one after another: a second one goes on from the order the first left. */
   private moves: Promise<void> = Promise.resolve();
-  move(step: number): Promise<void> { return (this.moves = this.moves.then(() => this.moveNow(step), () => this.moveNow(step))); }
+  move(step: number): Promise<void> {
+    // (the spectrum chosen now, whichever is when its turn comes)
+    const e = this.current;
+    return (this.moves = this.moves.then(() => this.moveNow(step, e), () => this.moveNow(step, e)));
+  }
 
-  private async moveNow(step: number): Promise<void> {
+  private async moveNow(step: number, e: Entry | null | undefined): Promise<void> {
     // (an order kept now would leave out the files still being read; a page drawn anew since, after a move that failed, has another order)
     if (this.loading || !this.el.isConnected) return;
     const files = this.files();
-    const at = this.fileIndex();
+    const at = e ? files.findIndex(([k, f]) => k === e.key && f === e.file) : -1;
     const to = at + step;
     if (at < 0 || to < 0 || to >= files.length) return;
     [files[at], files[to]] = [files[to], files[at]];

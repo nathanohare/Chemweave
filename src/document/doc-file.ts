@@ -11,7 +11,7 @@ import { DocLayouter, boxTextTop, movedLayout, showsPages, type DocLayout } from
 import { goneInView, hasChangesAnywhere, reviewAuthor, revisionDate, type ReviewView } from './revisions';
 import { setPart } from '../table';
 import { FigurePictures } from './figures';
-import { BOX_PAD, fieldTexts, innerObjects, newDocument, objectOffsets, nextObjectId, noteStyle, runStyleOf, styleOf, type DocObject, type DocText, type HfKey } from './document';
+import { BOX_PAD, fieldTexts, innerObjects, newDocument, objectOffsets, ownParagraph, nextObjectId, noteStyle, runStyleOf, styleOf, type DocObject, type DocText, type HfKey } from './document';
 import { bodyAsZones, hfKeyFor, plainLook, zonesAsBody } from './hf-bodies';
 import { bibliography } from './references';
 import { changeSection, sectionsOf } from './sections';
@@ -129,6 +129,7 @@ export class DocFile {
     this.ed.track = () => (this.t.track ? { author: reviewAuthor() || 'Author', date: revisionDate() } : null);
     this.ed.indentStep = INDENT;
     this.ed.isAnchor = (r) => r.obj !== undefined && isInkObject(this.t.objects[r.obj]);
+    this.ed.alone = () => ownParagraph(this.t);
     // Review > Restrict Editing: only the changes the protection allows
     this.ed.guard = (before, after) => allowedEdit(before as DocText, after as DocText);
     this.ed.refused = () => this.onRefused();
@@ -324,6 +325,7 @@ export class DocFile {
     const ed = new TextEditing({ runs: text.runs, paras: text.paras, justify: 'left', wrap: 100 }, runStyleOf(N), docMeasure, N.size);
     ed.track = this.ed.track;
     ed.isAnchor = this.ed.isAnchor;
+    ed.alone = () => ownParagraph({ runs: ed.t.runs, objects: this.t.objects });
     return ed;
   }
 

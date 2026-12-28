@@ -206,8 +206,8 @@ export class SlideComparePane {
     this.went.clear();
     this.rows.clear();
     const ours = viewsOf(mine), others = viewsOf(theirs);
-    const changes = compareDecks(ours, others);
-    const pairs = matchSlides(ours, others).pairs;
+    const matched = matchSlides(ours, others), pairs = matched.pairs;
+    const changes = compareDecks(ours, others, matched);
     this.pairs = new Map(pairs.map(([i, j]) => [theirs.slides[j], mine.slides[i]]));
     this.titled = titledElsewhere(mine, theirs, ours, others, pairs);
     this.items = changes.map((c) => ({
