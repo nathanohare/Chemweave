@@ -2964,12 +2964,13 @@ export class Doc {
       }
     } else if (kind === 'b') {
       this.dirtyBonds.add(id);
-      const old = this.bonds.get(id);
+      const old = this.bonds.get(id), to = e as Bond | null | undefined;
+      // (one that keeps its two atoms keeps its place in their lists: a loop over an atom's bonds that changes them would pass over every other one)
+      const stays = !!old && !!to && old.a1 === to.a1 && old.a2 === to.a2;
       if (old) {
         if (old.sigma) this.sigmaBondCount--;
         this.bondLenShrunk = true;
-        this.detach(old.a1, id);
-        this.detach(old.a2, id);
+        if (!stays) { this.detach(old.a1, id); this.detach(old.a2, id); }
         this.dirtyAtoms.add(old.a1);
         this.dirtyAtoms.add(old.a2);
         this.noteAtom(old.a1);
@@ -2983,8 +2984,7 @@ export class Doc {
         this.noteAtom(b.a1);
         this.noteAtom(b.a2);
         this.bonds.set(id, b);
-        this.attach(b.a1, id);
-        this.attach(b.a2, id);
+        if (!stays) { this.attach(b.a1, id); this.attach(b.a2, id); }
         this.noteBondLength(b);
       } else {
         this.bonds.delete(id);

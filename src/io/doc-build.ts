@@ -114,9 +114,10 @@ export class CaptionRefs {
     if (shown) this.refs.set(to, shown);
   }
 
-  /** How many characters a reference's text takes, which each copy of it may be given. */
+  /** How many characters a reference's text takes, which each copy of it may be given: with their looks, where it is of several pieces. */
   weight(ref: DocObject): number {
-    return this.refs.get(ref)?.runs.reduce((n, r) => n + r.text.length, 0) ?? 0;
+    const runs = this.refs.get(ref)?.runs ?? [];
+    return runs.length > 1 ? JSON.stringify(runs).length : runs[0]?.text.length ?? 0;
   }
 
   /** What a reference shows goes on past something that can't be in it: it stays the text it showed. */

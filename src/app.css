@@ -4035,7 +4035,8 @@ dialog.hf-dialog { width: min(94vw, 600px); }
 .hf-tabs button { border: 1px solid transparent; border-bottom: 0; background: transparent; padding: 4px 12px; border-radius: var(--r-control) var(--r-control) 0 0; }
 .hf-tabs button[aria-selected="true"] { border-color: var(--line, #ccd); background: var(--panel, #fff); font-weight: 600; }
 .hf-block { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 8px; }
-.hf-block > input[type="text"] { margin-left: 22px; }
+.hf-block > input[type="text"], .hf-block > textarea { margin-left: 22px; }
+.hf-lines { font: inherit; padding: 3px 6px; resize: vertical; }
 .hf-check, .hf-radio { display: flex; align-items: center; gap: 4px; margin: 3px 0; }
 .hf-radio { margin-left: 22px; }
 .hf-radio input[type="text"] { flex: 1; min-width: 0; }

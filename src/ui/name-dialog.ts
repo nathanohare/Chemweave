@@ -60,6 +60,8 @@ export class NameDialog {
 
     let busy = false;
     let gone = false;
+    // (goes up with each name entered and each change of the box: a reading begun before is out of date)
+    let turn = 0;
     const close = () => { gone = true; if (d.open) d.close(); d.remove(); };
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -68,9 +70,12 @@ export class NameDialog {
       if (!name) { status.textContent = 'Enter a chemical name, SMILES, or CAS Registry Number, or paste a molfile.'; status.classList.add('error'); return; }
       busy = true;
       ok.disabled = true;
+      const mine = ++turn;
       status.classList.remove('error');
       status.textContent = this.starting() ? 'Starting the name reader (only the first time)…' : 'Reading the name…';
-      const err = await this.convert(name, () => gone);
+      const err = await this.convert(name, () => gone || mine !== turn);
+      // (the name was changed while it was being read: the window stays, for the new one)
+      if (mine !== turn) return;
       busy = false;
       ok.disabled = false;
       this.last = name;
@@ -81,7 +86,7 @@ export class NameDialog {
     });
     cancel.addEventListener('click', close);
     d.addEventListener('close', () => { gone = true; d.remove(); });
-    input.addEventListener('input', () => { status.textContent = ''; status.classList.remove('error'); });
+    input.addEventListener('input', () => { turn++; busy = false; ok.disabled = false; status.textContent = ''; status.classList.remove('error'); });
     document.body.append(d);
     d.showModal();
     input.focus();
