@@ -842,6 +842,8 @@ export interface ModelSheet {
   pivots?: PivotTable[];
   /** Each PivotTable's block source as written, its last row (cut down to its records), by the PivotTable's name. */
   pivotEnds?: Record<string, number>;
+  /** The PivotTables' number formats are in Excel's parts (unset in files saved before). */
+  pivotFormats?: boolean;
   /** The names of the sheet's own that a table on it has too: a source with the sheet before it, Data!Runs, is then the name. */
   namesOfTables?: string[];
 }
@@ -1334,7 +1336,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     // (the results kept of one too big to work out are in its cells)
     if (s.dataTables.length) ms.dataTables = s.dataTables.map(({ kept: _kept, ...t }) => t);
     // (and a PivotTable's own parts)
-    if (s.pivots.length && !own.dashboard) ms.pivots = s.pivots.map(({ file: _file, ...p }) => p);
+    // (their values' number formats are written in Excel's part too: one gone from there was reset in Excel)
+    if (s.pivots.length && !own.dashboard) { ms.pivots = s.pivots.map(({ file: _file, ...p }) => p); ms.pivotFormats = true; }
     // a data table's TABLE() formula sits on its first result cell
     const dataTableAt = new Map(s.dataTables.map((t) => [keyOf(t.ref.r1, t.ref.c1), t]));
     // a table's header cells hold its column names, as Excel needs them (filled in and all different)
@@ -3785,7 +3788,13 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const got = td ? readPivot(td, cacheDoc, s.name, cacheDoc && cacheTarget ? pkg.rels(cacheTarget) : undefined, (id) => pivotFormats.numFmts.get(id) ?? BUILTIN_FORMATS[id] ?? MONEY_FORMATS[id]) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
-        const mine = ms?.pivots?.find((p) => p.name === got.name);
+        const was = ms?.pivots?.find((p) => p.name === got.name);
+        // (a value reset to General in Excel: ours loses its format too)
+        const mine = was && ms?.pivotFormats ? { ...was, values: was.values.map((v, i) => {
+          if (v.numFmt === undefined || got.values[i]?.field !== v.field || got.values[i].numFmt !== undefined) return v;
+          const { numFmt: _reset, ...rest } = v;
+          return rest;
+        }) } : was;
         if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name), isTableOfFile, wasTable)) {
           // (where its report is now, as Excel's file says: Excel may have laid it out again, smaller or
           // bigger, so a refresh or Clear All here takes away only the cells that are the report's now,
@@ -4155,7 +4164,11 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     else if (views.length) book.setCustomViews(views);
   });
   // a filter goes back as it was: the rows it hid are hidden already
-  if (filters.length) book.build(() => { for (const { s, f } of filters) s.restoreFilter(f); });
+  if (filters.length) book.build(() => { for (const { s, f } of filters) {
+    s.restoreFilter(f);
+    // (the rows hidden under its conditions are the filter's, as before saving: they go with a table cut and pasted, and show again with them)
+    if (Object.keys(f.conditions).length) markFiltered(s, f.range);
+  } });
   for (const t of foreignTables) t.id = newTableId();
   // conditional formatting and validation rules from Excel's copy were given ids as read, which
   // the rules kept from our copy may have too: each id once in the workbook
@@ -4469,7 +4482,7 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     // (in order and apart, so no row is gone through twice)
     leftOut: (v) => pairs(v) && (v as [number, number][]).every(([a, b], i, all) => whole(b) && a <= b && b < MAX_ROWS && (!i || a > all[i - 1][1])),
     extracts: list((x) => thing(x) && whole(x.r1) && whole(x.c1) && whole(x.r2) && whole(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number) && (x.r2 as number) < MAX_ROWS && (x.c2 as number) < MAX_COLS),
-    cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing, namesOfTables: list((x) => typeof x === 'string'),
+    cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing, pivotFormats: (x) => typeof x === 'boolean', namesOfTables: list((x) => typeof x === 'string'),
     condFormats: Array.isArray, tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };
   // (a sheet that is no sheet keeps its place, as sheets may be told by their order)

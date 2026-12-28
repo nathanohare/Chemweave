@@ -554,6 +554,15 @@ export function runsIn(list: number[]): [number, number][] {
 
 const shifted = (r: Range, dr: number, dc: number): Range => ({ r1: r.r1 + dr, c1: r.c1 + dc, r2: r.r2 + dr, c2: r.c2 + dc });
 
+/** A calculated column's formula as kept (its XML element, the text without "="), with its references changed. */
+function mapCalc(xml: string, fn: (formula: string) => string): string {
+  const m = /^(<[^>]*>)([^<]*)(<\/[^>]*>)$/.exec(xml);
+  if (!m) return xml;
+  const text = m[2].replace(/&(lt|gt|quot|apos|amp);/g, (_, e: 'lt' | 'gt' | 'quot' | 'apos' | 'amp') => ({ lt: '<', gt: '>', quot: '"', apos: '\'', amp: '&' })[e]);
+  const next = fn('=' + text).slice(1);
+  return next === text ? xml : m[1] + next.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + m[3];
+}
+
 /** Does a block moved (Cut and Paste) to `at` fit on the sheet? */
 export const moveFits = (from: Range, at: { row: number; col: number }): boolean =>
   at.row >= 0 && at.col >= 0 && at.row + (from.r2 - from.r1) < MAX_ROWS && at.col + (from.c2 - from.c1) < MAX_COLS;
@@ -4386,6 +4395,17 @@ export class Workbook {
       if (s.dashboard) {
         const d = mapDashboardRefs(s.dashboard, (f) => fn(f, s.name));
         if (JSON.stringify(d) !== JSON.stringify(s.dashboard)) s.setDashboard(d);
+      }
+      // (the formula a table's calculated column is saved with, for Excel to fill new rows by)
+      if (s.tables.some((t) => t.columns?.some((c) => c.calc))) {
+        const ts = s.tables.map((t) => {
+          const columns = t.columns?.map((c) => {
+            const calc = c.calc && mapCalc(c.calc, (f) => fn(f, s.name));
+            return calc === c.calc ? c : { ...c, calc };
+          });
+          return columns?.some((c, i) => c !== t.columns![i]) ? { ...t, columns } : t;
+        });
+        if (ts.some((t, i) => t !== s.tables[i])) s.setTables(ts);
       }
       if (s.sparklines.length) {
         const sl = s.sparklines.map((g) => {

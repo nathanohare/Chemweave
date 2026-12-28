@@ -126,16 +126,16 @@ const MAX_BLOCK_STEPS = 20_000_000;
  * `others` are the blocks of the sheet's other legacy array formulas that fill none here
  * (legacyBlocks). `steps`: how many more blocks and cells may be gone through; null once none are left.
  */
-function freeBlock(s: Sheet, key: number, size: { rows: number; cols: number }, others: readonly { key: number; R: Range }[], steps: { left: number }): Range | null {
+function freeBlock(s: Sheet, key: number, size: { rows: number; cols: number }, others: Blocks, steps: { left: number }): Range | null {
   const r0 = rowOf(key), c0 = colOf(key);
   if (r0 + size.rows > MAX_ROWS || c0 + size.cols > MAX_COLS) return null;
   const R: Range = { r1: r0, c1: c0, r2: r0 + size.rows - 1, c2: c0 + size.cols - 1 };
   // (a damaged file can hold many thousands of blocks, each with something in the way of its last cell)
-  steps.left -= Math.min(size.rows * size.cols, s.cells.size + s.formulas.size + s.spillOwner.size) + (others.length + s.merges.length + s.tables.length) / 50;
+  steps.left -= Math.min(size.rows * size.cols, s.cells.size + s.formulas.size + s.spillOwner.size) + (s.merges.length + s.tables.length) / 50;
   if (steps.left < 0) return null;
   if (s.merges.some((m) => rangesOverlap(m, R))) return null;
   if (s.tables.some((t) => rangesOverlap(t.range, R))) return null;
-  if (others.some((o) => o.key !== key && rangesOverlap(o.R, R))) return null;
+  if (others.overlaps(key, R, steps)) return null;
   const inTheWay = (k: number) => {
     if (k === key || !inRange(R, rowOf(k), colOf(k))) return false;
     const c = s.cells.get(k);
@@ -150,6 +150,30 @@ function freeBlock(s: Sheet, key: number, size: { rows: number; cols: number }, 
   for (const k of s.formulas.keys()) if (inTheWay(k)) return null;
   for (const k of s.spillOwner.keys()) if (inTheWay(k)) return null;
   return R;
+}
+
+/**
+ * Blocks by their first row, each with the lowest row reached by it or one before: only those near a block's rows are looked
+ * at, so that a sheet of very many array formulas is gone through whole (one by one for each of them, they would use up
+ * `steps`, and the rest would be saved as formulas of one cell).
+ */
+class Blocks {
+  private readonly list: { key: number; R: Range }[];
+  private readonly reach: number[] = [];
+  constructor(list: { key: number; R: Range }[]) {
+    this.list = [...list].sort((a, b) => a.R.r1 - b.R.r1);
+    for (const { R } of this.list) this.reach.push(Math.max(R.r2, this.reach[this.reach.length - 1] ?? 0));
+  }
+  /** Does a block other than the one at `key` overlap R? */
+  overlaps(key: number, R: Range, steps: { left: number }): boolean {
+    let lo = 0, hi = this.list.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (this.list[mid].R.r1 <= R.r2) lo = mid + 1; else hi = mid; }
+    for (let i = lo - 1; i >= 0 && this.reach[i] >= R.r1; i--) {
+      steps.left -= 0.02;
+      if (this.list[i].key !== key && rangesOverlap(this.list[i].R, R)) return true;
+    }
+    return false;
+  }
 }
 
 /**
@@ -172,13 +196,13 @@ function legacyBlocks(s: Sheet): { key: number; R: Range }[] {
  * the cell holds none, or one that fills a block here).
  */
 export function blockFinder(): (s: Sheet, k: number) => Range | null {
-  const bySheet = new Map<Sheet, { others: { key: number; R: Range }[]; got: Map<number, Range | null> }>();
+  const bySheet = new Map<Sheet, { others: Blocks; got: Map<number, Range | null> }>();
   const steps = { left: MAX_BLOCK_STEPS };
   return (s, k) => {
     const c = s.cells.get(k), a = blockSize(s, k, c);
     if (!a || a.rows * a.cols === 1 || !c?.input?.startsWith('=') || s.spills.has(k)) return null;
     let on = bySheet.get(s);
-    if (!on) bySheet.set(s, (on = { others: legacyBlocks(s), got: new Map() }));
+    if (!on) bySheet.set(s, (on = { others: new Blocks(legacyBlocks(s)), got: new Map() }));
     let R = on.got.get(k);
     if (R === undefined) on.got.set(k, (R = freeBlock(s, k, a, on.others, steps)));
     return R;
