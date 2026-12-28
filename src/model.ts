@@ -602,6 +602,14 @@ export interface StereoInfo {
   asFirst?(kind: 'a' | 'b', id: number): boolean;
   /** What the rules first worked out for a label from ChemDraw's file that has been asked about (asFirst); undefined when nothing was. */
   firstOf?(kind: 'a' | 'b', id: number): string | null | undefined;
+  /**
+   * True while nothing has been worked out for it since its structure changed, or the engine failed
+   * on it: what it shows is what it showed before, which may now be wrong. A file made of the
+   * drawing leaves such a label out rather than write one that says the wrong thing.
+   */
+  stale?(kind: 'a' | 'b', id: number): boolean;
+  /** All the atoms `stale` is true of, asked once for a file rather than atom by atom. */
+  staleAtoms?(): ReadonlySet<number>;
   /** The drawing is going to be swapped for another: gives back what was first read of it, which is of the other no longer. */
   forgetFirst?(): ReadonlyMap<string, string | null>;
   /** Changes whenever a label does. */
@@ -622,11 +630,12 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
   if (!info) return null;
   // (nothing asked of the engine for it: nothing to keep)
   if (!passing && (info.settled === false || (info.settled && !info.version))) return null;
-  type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean };
+  type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean; stale?: boolean };
   const keep = (kind: 'a' | 'b', id: number): Kept => ({
     label: kind === 'a' ? info.atom(id) : info.bond(id),
     ...(info.undecided ? { undecided: info.undecided(kind, id) } : {}),
     ...(info.asFirst ? { asFirst: info.asFirst(kind, id) } : {}),
+    ...(info.stale ? { stale: info.stale(kind, id) } : {}),
   });
   const a = new Map<number, Kept>(), b = new Map<number, Kept>();
   for (const id of atoms) a.set(id, keep('a', id));
@@ -637,6 +646,7 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
     bond: (id) => b.get(id)?.label,
     ...(info.undecided ? { undecided: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.undecided } : {}),
     ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
+    ...(info.stale ? { stale: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.stale } : {}),
     version: info.version ?? 0,
   };
 }
@@ -656,13 +666,22 @@ export function carryStereo(out: Doc, info: StereoInfo | null): void {
   if (first) out.firstLabels = first;
 }
 
+/**
+ * The key of what was first read of a label (Doc.firstLabels): the atom or bond, and the file's text for it, which a mirroring
+ * turns into the mirror image's ((Sa) becomes (Ra)): what the rules said of the one says nothing of the other.
+ */
+export function firstKey(kind: 'a' | 'b', id: number, x: { stereoLabel?: StereoLabel } | undefined): string {
+  const l = x?.stereoLabel;
+  return l?.fromFile && l.text !== undefined ? `${kind}${id}:${l.text}` : kind + id;
+}
+
 /** What the rules first said of a drawing's labels from ChemDraw's file (Doc.firstLabels), as `info` has them; null when nothing. */
 function firstLabelsIn(out: Doc, info: StereoInfo): Map<string, string | null> | null {
   const first = new Map<string, string | null>();
   const add = (kind: 'a' | 'b', x: { id: number; stereoLabel?: StereoLabel }) => {
     if (!x.stereoLabel?.fromFile || x.stereoLabel.manual) return;
     const l = info.firstOf!(kind, x.id);
-    if (l !== undefined) first.set(kind + x.id, l);
+    if (l !== undefined) first.set(firstKey(kind, x.id, x), l);
   };
   for (const a of out.atoms.values()) add('a', a);
   for (const b of out.bonds.values()) add('b', b);
@@ -3523,6 +3542,16 @@ export class Doc {
    * check it still has the drawing it started on.
    */
   get contentsKey(): object { return this.atoms; }
+
+  /**
+   * What the rules first said of the labels from ChemDraw's file, for a copy of this drawing (a duplicated or pasted slide):
+   * a copy without it would take a label changed here since to be the file's still.
+   */
+  firstRead(): Map<string, string | null> | null {
+    const here = this.ownStereo?.firstOf ? firstLabelsIn(this, this.ownStereo) : null;
+    const all = new Map([...(this.firstLabels ?? []), ...(here ?? [])]);
+    return all.size ? all : null;
+  }
 
   /**
    * Exchange everything drawn, with its style, file, the ChemDraw objects kept for writing back

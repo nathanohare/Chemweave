@@ -26,6 +26,16 @@ export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Se
   return out;
 }
 
+/**
+ * The same for a structure's picture on a slide, where its orbitals stay beside it as shapes of the slide's own: the bonds the orbitals have
+ * drawn as single ones (Single Bonds, sigmaBonds) are drawn so in the picture too.
+ */
+export function drawingBeside(doc: Doc, sel: Selection, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
+  const out = extractDrawing(doc, sel, without);
+  if (doc.hasSigmaBonds) out.bulk(() => { for (const b of [...out.bonds.values()]) if (doc.bonds.get(b.id)?.sigma && !b.sigma) out.updateBond(b.id, { sigma: true }); });
+  return out;
+}
+
 /** The atoms that count as selected in each of withoutLeftOut's drawings: those Copy takes, also the ones a selected frame brings. */
 const taken = new WeakMap<Doc, ReadonlySet<number>>();
 

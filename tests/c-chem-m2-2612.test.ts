@@ -100,7 +100,7 @@ describe('a label of a metal with its groups spelled before the donor atom', () 
     for (const [one, other] of [['HPtBu(NH3)2', 'HPt(Bu)(NH3)2'], ['HPtBu(OH2)2', 'HPt(Bu)(OH2)2'], ['HPtBu(P(OMe)3)2', 'HPt(Bu)(P(OMe)3)2'], ['HPtBu(Cl)(PMe3)2', 'HPt(Bu)(Cl)(PMe3)2']]) expect(reads(one), one).toBe(reads(other));
     // (a phosphide with two groups can sit on the phosphorus: a diphosphane)
     // (an isocyanide and phosphines with fluorinated groups give a pair as well, so they are platinum's: Crabtree, 6th ed., sections 4.1 and 4.2)
-    for (const own of ['CNtBu', 'P(C6F5)3', 'PPh2C6F5', 'P(CF3)3', 'P(C6H4OMe)3', 'P(NMe2)3', 'PCl3', 'AsMe3', 'PR3', 'CNC6H11', 'CNXyl', 'CNC6H4OMe', 'ICy', 'tBuNC']) expect(reads(`HPtBu(${own})`), own).toBe(reads(`HPt(Bu)(${own})`));
+    for (const own of ['CNtBu', 'P(C6F5)3', 'PPh2C6F5', 'P(CF3)3', 'P(C6H4OMe)3', 'P(NMe2)3', 'PCl3', 'AsMe3', 'BiPh3', 'PR3', 'CNC6H11', 'CNXyl', 'CNC6H4OMe', 'ICy', 'tBuNC']) expect(reads(`HPtBu(${own})`), own).toBe(reads(`HPt(Bu)(${own})`));
     expect(reads('HPtBu(PPh2)')).toBe(fromSmiles('CC(C)(C)PP(c1ccccc1)c1ccccc1'));
     // (a phosphine whose own groups are all written stays one)
     expect(reads('HPtBu3')).toBe(reads('(HPtBu3)'));
