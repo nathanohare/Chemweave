@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { structures } from '../src/cli/ops';
 import { atomWarnings } from '../src/chem/warnings';
-import { addNicknames, isReservedNickname, isocyanideLabel, labelDonates } from '../src/chem/labels';
+import { addNicknames, isReservedNickname, isocyanideLabel, labelDonates, noPairWithBond } from '../src/chem/labels';
 import { Doc } from '../src/model';
 
 interface Mol { get_smiles(): string }
@@ -89,5 +89,17 @@ describe('ethylene with an alkali metal, and a nickname NC', () => {
 describe('a lithiomethyl beside an ethylene on platinum', () => {
   it('is still read', async () => {
     expect((await read('LiCH2PtCl(C2H4)')).smiles).not.toBe('');
+  });
+});
+
+describe('what the fix check found', () => {
+  it('leaves a ligand written after the ethylene without brackets unread, and reads the salts beside a ring', async () => {
+    for (const label of ['KPtCl3(C2H4)PPh3', 'KPtCl3(C2H4)NH3', 'KPtCl3(C2H4)H2O']) await flags(label);
+    for (const label of ['KPtCl3(C2H4)(NH3)', 'NaCpPt(C2H4)']) expect((await read(label)).smiles, label).not.toBe('');
+  });
+  it('does not wait on a long label of (NC) groups after a double bond', () => {
+    const start = performance.now();
+    noPairWithBond(`C=C${'(NC)'.repeat(8000)}`, 1);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
