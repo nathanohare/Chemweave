@@ -1683,10 +1683,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     };
     for (const e of ms.cells) {
       if (!e.formula) continue;
-      const reads = readsKey(e.formula, s.name, hashNow);
-      if (reads === null) continue;
-      e.reads = reads;
       e.row = rowKey(byRow.get(e.r) ?? [], e.c, valueNow);
+      const reads = readsKey(e.formula, s.name, hashNow);
+      if (reads !== null) e.reads = reads;
     }
 
     // columns: widths, hidden, and whole-column formatting

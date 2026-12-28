@@ -602,6 +602,22 @@ export function rowKey(cells: readonly number[], but: number, at: (k: number) =>
   return n ? h || 1 : 0;
 }
 
+/** The most cells looked at for a formula typed over in Excel. */
+const MOST_TRIED = 1000;
+
+/** What each row of a file's sheet holds besides one column's cell (rowKey), its cells gone through once, when first asked. */
+function rowsNow(raw: Map<number, Wrote>): (r: number, but: number) => number {
+  let rows: Map<number, number[]> | null = null;
+  return (r, but) => {
+    if (!rows) {
+      rows = new Map();
+      for (const k of raw.keys()) { const l = rows.get(rowOf(k)); if (l) l.push(k); else rows.set(rowOf(k), [k]); }
+      for (const l of rows.values()) l.sort((a, b) => a - b);
+    }
+    return rowKey(rows.get(r) ?? [], but, (k) => raw.get(k) ?? null);
+  };
+}
+
 /** Spill hashes as text for the file (base64 of their bytes, little-endian). */
 export function spillHashText(hashes: Uint32Array): string {
   const bytes = new Uint8Array(hashes.length * 4);
@@ -655,7 +671,7 @@ const MAX_BLOCK_CELLS = 1000;
  * - `unknown` for the rest: the cell keeps the value Excel shows, and that is said on opening.
  * Each column is gone through once, at the first formula asked for.
  */
-function wentFinder(ms: ModelSheet, sheet: string, m: Mover, at: Map<number, { r: number; c: number }>, raw: Map<number, Wrote>, same: (a: Wrote, b: Wrote) => boolean): (x: ModelSheet['cells'][number], own: number, p: { r: number; c: number }) => Went {
+function wentFinder(ms: ModelSheet, sheet: string, m: Mover, at: Map<number, { r: number; c: number }>, raw: Map<number, Wrote>, same: (a: Wrote, b: Wrote) => boolean, rowNow: (r: number, but: number) => number): (x: ModelSheet['cells'][number], own: number, p: { r: number; c: number }) => Went {
   /** The moves of a sort, as row was > row now (a cell of the formula's row that a sort of its column moved says it too). */
   let sorted: Set<string> | null = null;
   /** The saved cells by column as saved, in order of their rows: the row, where the grid says it is, and where the cell is (null: not found). */
@@ -691,16 +707,6 @@ function wentFinder(ms: ModelSheet, sheet: string, m: Mover, at: Map<number, { r
         if (path.length && r === first) for (const f of path) sorted.add(`${f}>${mv.get(f)}`);
       }
     }
-  };
-  /** The file's cells by row, in column order (made at the first formula that asks). */
-  let rows: Map<number, number[]> | null = null;
-  const rowNow = (r: number, but: number): number => {
-    if (!rows) {
-      rows = new Map();
-      for (const k of raw.keys()) { const l = rows.get(rowOf(k)); if (l) l.push(k); else rows.set(rowOf(k), [k]); }
-      for (const l of rows.values()) l.sort((a, b) => a - b);
-    }
-    return rowKey(rows.get(r) ?? [], but, (k) => raw.get(k) ?? null);
   };
   return (x, own, p) => {
     if (!sorted) read();
@@ -1256,6 +1262,23 @@ export function restoreSheet(
     if (p && holds(i, p.r, p.c)) return claim(i, p.r, p.c);
     if (r !== null && c !== null && savedAsValue(i) && byExcel(r, c)) replaced.add(i);
   });
+  const rowNow = rowsNow(raw);
+  // a formula whose own cell holds another value now: typed over in Excel, unless that is the value another saved cell of
+  // the column had, which a sort put there (not with the rest of its row still beside it). One typed over is only where the
+  // rest of its row went as well, or where another saved cell was that isn't there now (a column on its own, sorted).
+  const wroteIn = new Map<number, Set<string>>();
+  ms.cells.forEach((x) => { if (x.wrote !== null && x.wrote !== '') { const l = wroteIn.get(x.c); if (l) l.add(valueKey(x.wrote)); else wroteIn.set(x.c, new Set([valueKey(x.wrote)])); } });
+  const typedOver = new Set<number>(), gone = new Set<number>();
+  ms.cells.forEach((x, i) => {
+    if (at.has(i)) return;
+    const r = m.rowListed ? m.rowListed(x.r) : m.row(x.r), c = m.col(x.c);
+    if (typeof r !== 'number' || c === null) return;
+    gone.add(keyOf(r, c));
+    if (!x.formula || replaced.has(i)) return;
+    const here = raw.get(keyOf(r, c)) ?? null;
+    if (here !== null && here !== '' && (!wroteIn.get(x.c)?.has(valueKey(here)) || (!!x.row && rowNow(r, c) === x.row))) typedOver.add(i);
+  });
+  const couldBe = (i: number, r: number, c: number) => holds(i, r, c) && (!typedOver.has(i) || gone.has(keyOf(r, c)) || (!!ms.cells[i].row && rowNow(r, c) === ms.cells[i].row));
   const wanted = new Set(ms.cells.filter((x, i) => !at.has(i) && !replaced.has(i) && x.wrote !== null && x.wrote !== '').map((x) => valueKey(x.wrote)));
   if (wanted.size) {
     const byValue = new Map<string, number[]>();
@@ -1286,7 +1309,7 @@ export function restoreSheet(
       if (!rows) return false;
       let lo = 0, hi = rows.length;
       while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid] < r0) lo = mid + 1; else hi = mid; }
-      let L = lo - 1, R = lo;
+      let L = lo - 1, R = lo, tried = 0;
       while (L >= 0 || R < rows.length) {
         const dl = L >= 0 ? r0 - rows[L] : Infinity, dr = R < rows.length ? rows[R] - r0 : Infinity;
         const left = dl <= dr;
@@ -1297,7 +1320,9 @@ export function restoreSheet(
           if (left) { L--; R--; }
           continue;
         }
-        if (holds(i, rows[j], c0)) { claim(i, rows[j], c0); rows.splice(j, 1); return true; }
+        // (bounded: one typed over, with many cells holding its old value, is given up on)
+        if (typedOver.has(i) && ++tried > MOST_TRIED) return false;
+        if (couldBe(i, rows[j], c0)) { claim(i, rows[j], c0); rows.splice(j, 1); return true; }
         if (left) L--; else R++;
       }
       return false;
@@ -1343,7 +1368,7 @@ export function restoreSheet(
     });
   }
 
-  const wentOf = wentFinder(ms, s.name, m, at, raw, same);
+  const wentOf = wentFinder(ms, s.name, m, at, raw, same, rowNow);
 
   // (by the row each was fitted on: another row of the same height may have been set by hand)
   const autoPx = new Map((ms.autoRows ?? []).map(([r, px]) => [r, px]));

@@ -58,6 +58,17 @@ function sideOn(m: Mol, metal: number, to: number): boolean {
   return two.some((a, i) => two.some((b, j) => j !== i && [...a].some((x) => !b.has(x) && m.nbrs[x].some((n) => b.has(n.to) && !a.has(n.to)))));
 }
 
+/**
+ * Does a neutral O, S or Se with a single bond to a metal give a pair, not take an electron: water with both its hydrogens
+ * drawn, an ether, a sulfide or a sulfoxide, which have all their bonds without the metal's? Not a hydroxide or a thiolate.
+ */
+function givesPair(m: Mol, metal: number, i: number): boolean {
+  const a = m.atoms[i], others = m.nbrs[i].filter((n) => n.to !== metal && n.order < 9);
+  if (a.charge !== 0 || ![8, 16, 34].includes(a.z)) return false;
+  const used = others.reduce((t, n) => t + (n.order === 4 ? 1.5 : n.order), 0);
+  return used >= 2 && used % 2 === 0;
+}
+
 /** Is a metal with three or four ligands its square planar d8 ion, by its charge and the ligands that surely take an electron each (a halide, a hydride, an alkyl, an O or S)? */
 function squarePlanar(m: Mol, metal: number): boolean {
   const { z, charge } = m.atoms[metal], ion = SQUARE_PLANAR.get(z);
@@ -65,7 +76,7 @@ function squarePlanar(m: Mol, metal: number): boolean {
     const x = m.atoms[to].z;
     // (no carbonyl, isocyanide or carbene, also one drawn with a single bond between its two nitrogens: an N-heterocyclic carbene gives a pair)
     if (x === 6 && m.nbrs[to].filter((n) => n.to !== metal && m.atoms[n.to].z === 7).length === 2) return false;
-    return order === 1 && ([1, 8, 9, 16, 17, 34, 35, 53].includes(x) || (x === 6 && m.nbrs[to].every((n) => n.to === metal || n.order !== 3) && !(m.nbrs[to].length === 2 && m.nbrs[to].some((n) => n.order === 2))));
+    return order === 1 && !givesPair(m, metal, to) && ([1, 8, 9, 16, 17, 34, 35, 53].includes(x) || (x === 6 && m.nbrs[to].every((n) => n.to === metal || n.order !== 3) && !(m.nbrs[to].length === 2 && m.nbrs[to].some((n) => n.order === 2))));
   }).length;
   return ion !== undefined && takes + charge === ion;
 }
@@ -119,6 +130,19 @@ export function differentIsomers(a: string | undefined, b: string | undefined): 
     const i = p.indexOf('='), mine = p.slice(i + 1), theirs = other.get(p.slice(0, i));
     return theirs !== undefined && mine !== theirs && !mine.includes('?') && !theirs.includes('?') && mine.split(',').length === theirs.split(',').length;
   });
+}
+
+/**
+ * A drawing's leftOutStereo without the metals whose ligands leave one isomer however they are drawn, [Co(NH3)6]3+ or
+ * Pt(NH3)3Cl+: '' where nothing is left. Two drawings with one SMILES and one of these are the same as far as they show.
+ */
+export function isomerShown(tag: string | undefined): string {
+  if (!tag) return '';
+  const one = (l: string): boolean => {
+    const ligands = l.split(/[&+]/), most = Math.max(...ligands.map((x) => ligands.filter((y) => y === x).length));
+    return l.includes('+') && most >= (ligands.length === 6 ? 5 : ligands.length === 4 ? 3 : Infinity);
+  };
+  return tag.split(';').filter((p) => !p.slice(p.indexOf('=') + 1).split(',').every((l) => l === '?' || one(l))).join(';');
 }
 
 /**

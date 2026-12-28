@@ -61,6 +61,7 @@ export function browserVersionKey(handle: FileHandle, name: string, store: Handl
   if (!store || !h.isSameEntry) return Promise.resolve(plain);
   const got = known.get(handle);
   if (got) return got;
+  const own = () => `browser:${Math.random().toString(36).slice(2, 10)}:${h.name || name}`;
   const run = async (): Promise<string | null> => {
     const all = await store.all();
     const named = all.filter((e) => e.handle?.name === h.name);
@@ -70,7 +71,7 @@ export function browserVersionKey(handle: FileHandle, name: string, store: Handl
     const taken = named.some((e) => e.key === plain);
     // (only looked up: a file with no key of its own has no versions listed, never another's kept by name)
     if (look) return null;
-    const key = taken ? `browser:${Math.random().toString(36).slice(2, 10)}:${h.name || name}` : plain;
+    const key = taken ? own() : plain;
     await store.put(key, handle);
     return key;
   };
@@ -78,9 +79,9 @@ export function browserVersionKey(handle: FileHandle, name: string, store: Handl
   // lookup and the put are one step, so two windows saving files of one name never both take the plain key)
   const locks = (globalThis.navigator as { locks?: { request<T>(name: string, f: () => Promise<T>): Promise<T> } } | undefined)?.locks;
   const find = queue.then(() => (locks ? locks.request('chemweave-version-keys', run) : run())).catch(() => {
-    // (storage refused: as before, by name, and asked again next time)
-    known.delete(handle);
-    return plain;
+    // (storage refused: whether another file of this name has the plain key can't be told, so this one gets a key of its own
+    // for as long as the page is open; versions of two files are never mixed)
+    return look ? null : own();
   });
   queue = find;
   // (a key only looked up is not kept: the file's first save still claims one)
