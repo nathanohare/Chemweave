@@ -212,6 +212,21 @@ describe('a structure copied in Excel to a sheet with another at the same addres
     expect(got.at(2, 1, 0)).toMatch(/^text .*\*/);
     expect(got.said.length).toBe(1);
   });
+  it('is not the other where its own sheet has a copy of the other in its place since, in a file of an earlier version', async () => {
+    const f = await book([[ether(R1, R2)], [ether(R1, R2)], [ether(R2, R1)]]);
+    earlier(f);
+    clear(f, 1, 'A2');
+    copy(f, [3, 'A2'], [1, 'A2']);
+    copy(f, [3, 'A2'], [2, 'A5']);
+    copy(f, [3, 'A2'], [3, 'A5']);
+    clear(f, 3, 'A2');
+    copy(f, [2, 'A2'], [3, 'A2']);
+    clear(f, 2, 'A2');
+    const got = await open(f);
+    // (each is the ether with R2 on the carbon chain, or its SMILES and a message; never the other)
+    for (const [sheet, row] of [[1, 1], [2, 4], [3, 4]]) expect(got.at(sheet, row, 0), `${sheet}`).toMatch(/^text .*\*|^R2 R1$/);
+    expect(got.said.length).toBe(1);
+  });
   it('is not the other where the other was deleted and it was cut, in a file of an earlier version', async () => {
     const f = await two();
     copy(f, [1, 'A2'], [2, 'C5']);

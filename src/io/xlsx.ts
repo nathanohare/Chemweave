@@ -3103,7 +3103,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     const isOwn = (x: ImagesOn | undefined): boolean => !!x && (x.own || (x.moved && !rival(x, (y) => y.home.has(image) || y.down.has(image))));
     // (one in a sheet's own place, and moved down from the same place in another: either can be the copy)
     // (where the two sheets had different structures there: with one and the same it is no question)
-    const placed = [...here].filter(([, x]) => x.home.has(image) || (!x.own && x.down.has(image)));
+    // (any sheet the image is on counts: the one it was copied from may have another in its own place since)
+    const placed = [...here].filter(([, x]) => x.all.has(image));
     const had = placed.flatMap(([si]) => { const c = structuresOn(savedSheets[si]).get(name); return c?.wrote === wrote ? [c] : []; });
     if (had.some((c) => !sameStructure(c, had[0])) && [...here.values()].some((x) => x.home.has(image) && rival(x, (y) => !y.own && y.down.has(image)))) return 'either';
     let found: ModelCell | null = null;
