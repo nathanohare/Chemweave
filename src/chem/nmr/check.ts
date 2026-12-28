@@ -640,9 +640,10 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
     far.forEach((pis, k) => {
       if (!pis.length) return;
       for (const pi of pis) costs[k][pi] = BARRED;
-      // (with every other peak as far off, which the next rounds would only find one at a time: a long list would take minutes)
+      // (after a few rounds with every other peak as far off, or a long list, whose peaks come up one at a time, would take
+      // minutes; not at once, as another signal may take this one's peak, and one far off is then all it has)
       const main = mainPeak(k);
-      peaks.forEach((p, pi) => { if (pi !== main && dist(p, rows[k].shift) > farOff(rows[k], true)) costs[k][pi] = BARRED; });
+      if (round >= 12) peaks.forEach((p, pi) => { if (pi !== main && dist(p, rows[k].shift) > farOff(rows[k], false)) costs[k][pi] = BARRED; });
     });
     const shared = peaks.map((_p, pi) => pi).filter((pi) => nuc === '1H' && single(peaks[pi]) && rows.filter((_r, k) => flow[k][pi] > 0).length > 1);
     if (!shared.length && !far.some((x) => x.length)) break;

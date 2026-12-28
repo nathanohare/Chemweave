@@ -15,7 +15,7 @@ describe('a structure drawn in a box', () => {
     // (read again after an Undo or from the file: another object, the same drawing; not in another tab)
     expect([owners.open(tab, 'Figure', { atoms: [3] }) === f1, owners.open({}, 'Figure', { atoms: [3] }) === f1]).toEqual([true, false]);
     // (titles that every Smart Scheme or sheet uses alike)
-    for (const title of ['New structure', 'Scheme structure', 'Structure for Species 1 (Smart Scheme)', 'Entering / Above Reagent for Step 1 (Smart Scheme)', 'Draw the part to look for in column B']) {
+    for (const title of ['New structure', 'Scheme structure', 'Structure for Species 1 (Smart Scheme)', 'Entering / Above Reagent for Step 1 (Smart Scheme)', 'Draw the part to look for in column B', 'Table cell picture', 'Structure for TS1 (Energy Diagram)', 'Item 2']) {
       expect(owners.open(tab, title, c1) === owners.open(tab, title, c2), title).toBe(false);
     }
   });

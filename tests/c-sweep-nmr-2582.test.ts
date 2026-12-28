@@ -85,13 +85,17 @@ describe('Check Data', () => {
     const rows: PredictedRow[] = Array.from({ length: 12 }, (_, k) => ({ shift: 2.5 + k * 0.01, spread: 0.5, n: 3, label: `H${k}`, exchangeable: false }));
     const at = performance.now(), got = checkData(list, rows);
     expect(list.peaks.length).toBe(1700);
+    // (and peaks near enough to be one half of a CH2)
+    const near = performance.now(), ch2 = rows.map((r) => ({ ...r, n: 2, pairs: true, shift: 3.4 + r.shift / 10 }));
+    expect(checkData(list, ch2).rows.length).toBe(12);
+    expect(performance.now() - near).toBeLessThan(8000); // budget: about a second alone; one peak a round took far longer
     expect(got.extras.length).toBeGreaterThan(1600);
     expect(performance.now() - at).toBeLessThan(4000);
   });
   it('knows water with a little D2O from D2O with a little water', () => {
     const water = (solvent: string) => { const l = read(`1H NMR (400 MHz, ${solvent}) δ 3.60 (s, 2H), 1.20 (s, 3H).`); return [l.solvent, !!l.water]; };
-    for (const s of ['H2O/D2O 9:1', '9:1 H2O/D2O', 'D2O/H2O 1:9', '10% D2O in H2O', '90% H2O/10% D2O', 'H2O/D2O', 'H₂O–D₂O (9:1)']) expect([s, ...water(s)]).toEqual([s, 'D2O', true]);
-    for (const s of ['D2O', 'D2O/H2O 9:1', 'H2O/D2O 1:9', '5% H2O in D2O', 'D2O, water suppression']) expect([s, ...water(s)]).toEqual([s, 'D2O', false]);
+    for (const s of ['H2O/D2O 9:1', '9:1 H2O/D2O', 'D2O/H2O 1:9', '10% D2O in H2O', '90% H2O/10% D2O', 'H2O/D2O', 'H₂O–D₂O (9:1)', 'H2O (10% D2O)', 'H2O (90%)/D2O (10%)', 'H2O/D2O 90%/10%', 'H2O with 10% deuterated water']) expect([s, ...water(s)]).toEqual([s, 'D2O', true]);
+    for (const s of ['D2O', 'D2O/H2O 9:1', 'H2O/D2O 1:9', '5% H2O in D2O', 'D2O, water suppression', 'D2O/H2O', 'D2O (10% H2O)', 'deuterated water']) expect([s, ...water(s)]).toEqual([s, 'D2O', false]);
   });
   it('reads an integration with a decimal comma whole', () => {
     expect(['s, 0,5H', 's,2,97 H', '1,02H, d, J = 8,0 Hz', 'd, J = 8,0 Hz, 2,0H'].map((t) => peakCount(t, 'H'))).toEqual([0.5, 2.97, 1.02, 2]);
