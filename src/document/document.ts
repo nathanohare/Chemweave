@@ -1088,7 +1088,7 @@ type InnerPlace = 'cell' | 'box' | 'note' | 'header';
 interface InnerText { runs: TextRun[]; paras?: ParaStyle[] }
 
 /** The document with `f` made of each text its objects hold (table cells, text boxes, notes) and of its and its sections' formatted headers and footers. What `f` gives back as it was stays the same object. */
-function mapInnerTexts(t: DocText, f: <X extends InnerText>(x: X, where: InnerPlace) => X): DocText {
+export function mapInnerTexts(t: DocText, f: <X extends InnerText>(x: X, where: InnerPlace) => X): DocText {
   let changed = false;
   const objects: DocText['objects'] = { ...t.objects };
   for (const [k, o] of Object.entries(t.objects)) {
