@@ -37,6 +37,8 @@ describe('a complex drawn too crooked to tell its isomer', () => {
     expect(unshownIsomer(crooked)).toBe(true);
     expect(unshownIsomer(complex(78, [[0, 17], [90, 17], [180, 7], [270, 7]]))).toBe(false);
     expect(unshownIsomer(complex(78, [[0, 17], [150, 17], [78, 17], [250, 7]]))).toBe(false);
+    // (two chelates with an N and an O each, as glycinate, are cis or trans)
+    expect(unshownIsomer(complex(78, [[0, 7], [60, 8], [150, 7], [230, 8]], [[0, 1], [2, 3]]))).toBe(true);
     // (zinc is tetrahedral, and a chelate's two nitrogens can only be cis)
     expect(unshownIsomer(complex(30, [[0, 17], [150, 17], [78, 7], [250, 7]]))).toBe(false);
     expect(unshownIsomer(complex(78, [[0, 17], [60, 17], [130, 7], [200, 7]], [[2, 3]]))).toBe(false);
@@ -46,7 +48,7 @@ describe('a complex drawn too crooked to tell its isomer', () => {
 describe('a nickname that is an element\'s symbol', () => {
   afterEach(() => { for (const n of ['N', 'O', 'Pd', 'Fm']) removeNickname(n); });
   it('is not taken, so formulas keep their elements', () => {
-    expect(addNicknames({ N: 'C1CCCCC1', O: 'CC', Pd: 'CCC', D: 'C', Fm: 'CC1c2ccccc2-c2ccccc12' })).toEqual(['Fm']);
+    expect(addNicknames({ N: 'C1CCCCC1', O: 'CC', Pd: 'CCC', D: 'C', Cs: 'CC', Fm: 'CC1c2ccccc2-c2ccccc12' })).toEqual(['Fm']);
     expect(['N', 'O', 'Pd', 'D', 'NC'].every(isReservedNickname)).toBe(true);
     expect(labelGraph('NH2', 1)!.atoms.map((a) => a.z)).toEqual([7]);
   });

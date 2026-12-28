@@ -15,7 +15,7 @@ import { borateSalt, plainSalt, respelled } from './label-respell';
 import { ownName, AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
-import { lacksCharge, paddlewheelHalf, twoCompounds } from './loose-ligands';
+import { lacksCharge, paddlewheelHalves, BONDED_PAIRS, twoCompounds } from './loose-ligands';
 import { isOniumSalt, leadingOnium } from './onium';
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
@@ -562,8 +562,8 @@ NICK_NAMES = nickNames();
 
 /** The built-in nicknames, which one of the person's own can't replace. */
 const BUILT_IN = new Set(Object.keys(NICKNAMES));
-/** Formulas that are no one's to name: a nickname NC would replace the isocyano group in every label, and one named N or O that element (the elements past xenon but tungsten to bismuth aside: Th or Fm can be a group). */
-const RESERVED = new Set(['NC', 'D', 'T', ...SYMBOLS.filter((x, z) => z > 0 && (z < 55 || (z > 73 && z < 84)) && !GROUP_LIKE.has(x))]);
+/** Formulas that are no one's to name: a nickname NC would replace the isocyano group in every label, and one named N or O that element (those past bismuth aside: Th or Fm can be a group). */
+const RESERVED = new Set(['NC', 'D', 'T', ...SYMBOLS.filter((x, z) => z > 0 && z < 84 && !GROUP_LIKE.has(x))]);
 
 /** Is this one of the program's own nicknames (Boc, Ph, TBS…)? */
 export const isBuiltInNickname = (name: string): boolean => BUILT_IN.has(name);
@@ -6664,18 +6664,27 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     const own = readLabel(inner, ext, charge, mass, link);
     return { ...own, ...(own.pos ? { pos: new Map([...own.pos].map(([at, k]) => [at + 1, k])) } : {}) };
   }
-  const half = NICKNAMES[label] ? null : label === '(RhCl(COD))2' ? 'RhCl(COD)' : paddlewheelHalf(label);
-  if (half) {
-    // The two RhCl(COD) units share chlorides, those of Rh2(OAc)4 its acetates. The extra coordination bonds
+  const halves = NICKNAMES[label] ? null : label === '(RhCl(COD))2' ? ['RhCl(COD)', 'RhCl(COD)'] : paddlewheelHalves(label);
+  if (halves) {
+    // The two RhCl(COD) units share chlorides. The extra coordination bonds
     // are added by givenPairs for drawing and files, without consuming valence.
-    const unit = buildLabel(half, 0);
-    if (!unit.g) return r;
-    const n = unit.g.atoms.length;
-    r.g = {
-      atoms: [...unit.g.atoms, ...unit.g.atoms].map((a) => ({ ...a })),
-      bonds: [...unit.g.bonds, ...unit.g.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n }))],
-    };
-    r.over = [...unit.over, ...unit.over.map((o) => ({ ...o, atom: o.atom + n }))];
+    const units = halves.map((half) => buildLabel(half, 0)), [one, two] = units.map((unit) => unit.g);
+    if (!one || !two) return r;
+    const n = one.atoms.length, bonds = [...one.bonds.map((b) => ({ ...b })), ...two.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n }))];
+    r.g = { atoms: [...one.atoms, ...two.atoms].map((a) => ({ ...a })), bonds };
+    r.over = [...units[0].over, ...units[1].over.map((o) => ({ ...o, atom: o.atom + n }))];
+    if (label !== '(RhCl(COD))2') {
+      // Each carboxylate of Rh2(OAc)4 holds one metal by its C–O and gives the other a pair of its C=O (a coordination bond, order 9).
+      const atoms = r.g.atoms, metals = atoms.flatMap((a, i) => (isMetal(a.z) ? [i] : []));
+      const near = (i: number) => bonds.flatMap((b) => (b.a === i ? [b.b] : b.b === i ? [b.a] : []));
+      for (const b of [...bonds]) {
+        const o = b.order !== 2 ? -1 : atoms[b.a].z === 8 ? b.a : atoms[b.b].z === 8 ? b.b : -1;
+        const held = o < 0 ? [] : near(o === b.a ? b.b : b.a).filter((k) => k !== o && atoms[k].z === 8).flatMap(near).filter((k) => metals.includes(k));
+        if (held.length === 1) bonds.push({ a: o, b: metals.find((k) => k !== held[0])!, order: 9 });
+      }
+      // (a double, triple or quadruple bond of the metals is a line too: no molfile has the last)
+      if (BONDED_PAIRS.has(SYMBOLS[atoms[metals[0]].z])) bonds.push({ a: metals[0], b: metals[1], order: 1 });
+    }
     return r;
   }
   // (an aryl isocyanide written out on a metal, Ni(CNC6H4Me)4, is not read: its CN is no nitrile on a ring, as in 4-CNC6H4)

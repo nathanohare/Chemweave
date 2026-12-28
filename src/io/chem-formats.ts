@@ -2605,14 +2605,30 @@ function arrowAcross(scene: FScene, unit: number): boolean {
 
 const DISPLAY: Record<FStereo, BondDisplay> = { wedge: 'wedge', hash: 'hashWedge', wavy: 'wavy' };
 
+/** Whether a bond is in a ring of eight atoms or fewer. */
+function inEightRing(m: FMol, bond: FBond, byAtom: Map<number, number[]>): boolean {
+  let at = [bond.a];
+  const seen = new Set(at);
+  for (let step = 0; step < 7 && at.length; step++) {
+    at = at.flatMap((k) => (byAtom.get(k) ?? []).flatMap((j) => {
+      const b = m.bonds[j], to = b.a === k ? b.b : b.a;
+      if (b === bond || seen.has(to)) return [];
+      seen.add(to);
+      return [to];
+    }));
+    if (at.includes(bond.b)) return true;
+  }
+  return false;
+}
+
 /**
  * How a bond read from a file is drawn. An "either" double bond is drawn crossed only where it could
  * be E or Z (each end bonded to something else; a label's S=O written out is not), and only with
  * `either`: for a real file someone opened or pasted, not the chemistry engine's molfile for a
  * SMILES or one kept in an SI project, which marks every double bond the SMILES leaves open so (what draws a SMILES or
- * a name asks for it: addMolfile's `either`).
+ * a name asks for it: addMolfile's `either`, here 'smiles'. A ring of eight's is left plain, as COD and cyclooctene mean cis unless trans is said).
  */
-function bondDisplay(m: FMol, b: FBond, either: boolean, byAtom: Map<number, number[]>): BondDisplay {
+function bondDisplay(m: FMol, b: FBond, either: boolean | 'smiles', byAtom: Map<number, number[]>): BondDisplay {
   if (b.dative) return 'dative';
   if (b.hbond) return 'hydrogen';
   if (b.look) return b.look;
@@ -2620,7 +2636,8 @@ function bondDisplay(m: FMol, b: FBond, either: boolean, byAtom: Map<number, num
   if (b.order === 2) {
     // (another bond at the atom, found through the atom's bonds, not by going through every bond of the molecule for each crossed one)
     const others = (k: number) => (byAtom.get(k) ?? []).some((j) => m.bonds[j] !== b);
-    return either && b.stereo === 'wavy' && others(b.a) && others(b.b) ? 'wavy' : 'solid';
+    if (b.stereo !== 'wavy' || !others(b.a) || !others(b.b)) return 'solid';
+    return either === true || (either === 'smiles' && !inEightRing(m, b, byAtom)) ? 'wavy' : 'solid';
   }
   return DISPLAY[b.stereo];
 }
@@ -3034,7 +3051,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
       const byAtom = bondsByAtom(m.bonds);
       for (const b of m.bonds) {
         if (ids[b.a] === undefined || ids[b.b] === undefined || b.a === b.b) continue;
-        doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!(opts.fromFile || opts.either), byAtom), { ...(circles.has(b) ? { circle: true } : {}), ...(b.faceGuessed ? { faceGuessed: true } : {}), ...(b.atA ? { beginAttach: b.atA } : {}), ...(b.atB ? { endAttach: b.atB } : {}) });
+        doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, opts.fromFile || (opts.either ? 'smiles' : false), byAtom), { ...(circles.has(b) ? { circle: true } : {}), ...(b.faceGuessed ? { faceGuessed: true } : {}), ...(b.atA ? { beginAttach: b.atA } : {}), ...(b.atB ? { endAttach: b.atB } : {}) });
         stats.bonds++;
       }
       drawMulticentres(doc, centres, ids);
@@ -3162,7 +3179,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const byAtom = bondsByAtom(m.bonds);
   for (const b of m.bonds) {
     if (ids[b.a] === undefined || ids[b.b] === undefined || b.a === b.b) continue;
-    doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!(opts.fromFile || opts.either), byAtom), { ...(circles.has(b) ? { circle: true } : {}), ...(b.faceGuessed ? { faceGuessed: true } : {}), ...(b.atA ? { beginAttach: b.atA } : {}), ...(b.atB ? { endAttach: b.atB } : {}) });
+    doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, opts.fromFile || (opts.either ? 'smiles' : false), byAtom), { ...(circles.has(b) ? { circle: true } : {}), ...(b.faceGuessed ? { faceGuessed: true } : {}), ...(b.atA ? { beginAttach: b.atA } : {}), ...(b.atB ? { endAttach: b.atB } : {}) });
   }
   drawMulticentres(doc, centres, ids);
   plainOnLines(doc, m, ids);

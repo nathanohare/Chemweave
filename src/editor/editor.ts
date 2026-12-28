@@ -9089,7 +9089,7 @@ export class Editor {
     if (isBuiltInNickname(label) && !same && !checked) return `Could not check whether “${label}” is the name of this group (the chemistry engine did not answer). Try again, or choose another name.`;
     if (isBuiltInNickname(label) && !same) return `“${label}” is already an abbreviation for a different group${builtIn.length ? ` (this one is ${builtIn.slice(0, 3).join(', ')})` : ''}. Choose another name.`;
     // (NC is the isocyano group's own formula: that group may be written so, no other)
-    if (isReservedNickname(label) && !same && !g.smiles.includes('[C-]')) return `“${label}” is ${label === 'NC' ? 'a formula' : 'an element\'s symbol'}. Choose another name.`;
+    if (isReservedNickname(label) && !same && !(label === 'NC' && g.smiles.includes('[C-]'))) return `“${label}” is ${label === 'NC' ? 'a formula' : 'an element\'s symbol'}. Choose another name.`;
     if (!same) addNicknames({ [label]: g.smiles });
     const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id));
     doc.edit('Contract Label', () => {

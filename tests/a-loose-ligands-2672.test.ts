@@ -42,8 +42,11 @@ const same = (label: string, as: string, bonds = 0): void => {
 };
 
 describe('an alkoxide or thiolate of an open R', () => {
-  it.each([['ClTiOR3', 'TiCl(OR)3'], ['PdSR2', 'Pd(SR)2'], ['PdSAr2', 'Pd(SAr)2'], ['AuSR', 'Au(SR)'], ['BOR3', 'B(OR)3'], ['SiOR4', 'Si(OR)4'], ['GeOR4', 'Ge(OR)4'], ['BSR3', 'B(SR)3']])('%s is %s', (label, as) => same(label, as));
+  it.each([['ClTiOR3', 'TiCl(OR)3'], ['PdSR2', 'Pd(SR)2'], ['PdSAr2', 'Pd(SAr)2'], ['AuSR', 'Au(SR)'], ['BOR3', 'B(OR)3'], ['SiOR4', 'Si(OR)4'], ['GeOR4', 'Ge(OR)4'], ['BSR3', 'B(SR)3'], ['MeTiOR3', 'TiMe(OR)3'], ['ClSiOR3', 'Si(OR)3Cl'], ['Cp2TiSR2', 'TiCp2(SR)2']])('%s is %s', (label, as) => same(label, as));
   it.each([['BOR2', 'B(OR)2'], ['SiOR3', 'Si(OR)3']])('%s on a carbon is %s', (label, as) => same(label, as, 1));
+  it('keeps the number of an R where the metal has no place for more', () => {
+    for (const [label, groups] of [['NaSR2', 1], ['KSR2', 1], ['ClMgOR2', 1], ['ClZnOR2', 1], ['Cl2AlOR2', 1], ['Cl3TiOR2', 1], ['Bu3SnOR2', 1]] as const) expect([label, labelGraph(label, 0)!.atoms.filter((a) => a.dummy).length, warned(label)]).toEqual([label, groups, '']);
+  });
   it('is not guessed on phosphorus, which may be an oxide', () => {
     for (const [label, bonds] of [['POR3', 0], ['POR2', 1]] as const) expect(warned(label, bonds), label).toContain("can't be read");
   });
@@ -51,18 +54,24 @@ describe('an alkoxide or thiolate of an open R', () => {
 
 describe('the count of a ligand run into the charge', () => {
   it.each([['CrOH263+', 'Cr(OH2)6³⁺', '15 3'], ['CuOH242+', 'Cu(OH2)4²⁺', '17 2'], ['CrOH23+', 'Cr(OH2)³⁺', '5 3'], ['CoNH363+', 'Co(NH3)6³⁺', '18 3'], ['NiNH362+', 'Ni(NH3)6²⁺', '20 2'], ['AgNH32+', 'Ag(NH3)2⁺', '14 1'],
-    ['CuMeCN4+', 'Cu(MeCN)4⁺', '18 1'], ['CuMeCN42+', 'Cu(MeCN)4²⁺', '17 2'], ['AgMeCN2+', 'Ag(MeCN)2⁺', '14 1'], ['AuPPh32+', 'Au(PPh3)2⁺', '14 1']])('%s is %s', (label, as, count) => {
+    ['CuMeCN4+', 'Cu(MeCN)4⁺', '18 1'], ['CuMeCN42+', 'Cu(MeCN)4²⁺', '17 2'], ['AgMeCN2+', 'Ag(MeCN)2⁺', '14 1'], ['AuPPh32+', 'Au(PPh3)2⁺', '14 1'], ['CrOH26³⁺', 'Cr(OH2)6³⁺', '15 3'], ['CrOH2³⁺', 'Cr(OH2)³⁺', '5 3'], ['LiOH24+', 'Li(OH2)4⁺', '8 1']])('%s is %s', (label, as, count) => {
     same(label, as);
     expect(counted(label)).toBe(count);
   });
-  it('is not guessed for copper, which has both ions', () => { expect(warned('CuNH32+')).toContain("can't be read"); });
-  it.each([['PdPPh32Cl2', 'Pd(PPh3)2Cl2'], ['PdPPh34', 'Pd(PPh3)4'], ['RuCl2PPh33', 'RuCl2(PPh3)3'], ['PdCl2MeCN2', 'PdCl2(MeCN)2']])('%s is %s', (label, as) => same(label, as));
+  it('is not guessed for copper, which has both ions', () => { for (const label of ['CuNH32+', 'CuPPh32+']) expect(warned(label), label).toContain("can't be read"); });
+  it('leaves two hydroxides on a metal that can have them, Zr(OH)2²⁺', () => {
+    for (const label of ['ZrOH22+', 'TiOH22+', 'SnOH22+', 'UOH22+']) expect(saved(label), label).toMatch(/^\[OH\]\[[A-Z][a-z]?\+2\]\[OH\]$/);
+  });
+  it('leaves the methyl and cyanides of a metalate, [PtMe(CN)3]2−', () => { expect(saved('PtMeCN32-')).toBe('[CH3][Pt-2]([C]#N)([C]#N)[C]#N'); });
+  it.each([['PdPPh32Cl2', 'Pd(PPh3)2Cl2'], ['PdPPh34', 'Pd(PPh3)4'], ['RuCl2PPh33', 'RuCl2(PPh3)3'], ['PdCl2MeCN2', 'PdCl2(MeCN)2'], ['PdMeCN2Cl2', 'Pd(MeCN)2Cl2'], ['PdPPh32MeCN2', 'Pd(PPh3)2(MeCN)2'], ['CuMeCN4PF6', 'Cu(MeCN)4PF6'], ['PtNH32Cl2', 'Pt(NH3)2Cl2'], ['CoNH36Cl3', 'Co(NH3)6Cl3']])('%s is %s', (label, as) => same(label, as));
 });
 
 describe('an alkene or dihydrogen with its isotopes or fluorines written', () => {
   it.each([['Pt(PPh3)2(CD2=CD2)', 'Pt(PPh3)2(C2D4)'], ['Pt(PPh3)2(CF2=CF2)', 'Pt(PPh3)2(C2F4)']])('%s is %s', (label, as) => same(label, as));
   it('is not read short of a hydrogen', () => {
-    for (const label of ['Pt(PPh3)2(CH2=CHD)', 'Pt(PPh3)2(CH2=CHMe)', 'Pt(PPh3)2(CHF=CF2)', 'Pt(C2H3D)Cl2']) expect(warned(label), label).toContain("can't be read");
+    for (const label of ['Pt(PPh3)2(CH2=CHD)', 'Pt(PPh3)2(CH2=CHMe)', 'Pt(PPh3)2(CHF=CF2)', 'Pt(C2H3D)Cl2', 'Pt(CH2=CHCH3)Cl2', 'Pt(CH2=CHC6H5)Cl2', '(PPh3)2Pt(CH2=CHMe)', 'Pt(PPh3)2(PhCH=CH2)', 'Cp2Ti(CH2=CMe2)']) expect(warned(label), label).toContain("can't be read");
+    // (a vinyl, and an alkene with no hydrogen to lose, are read as before)
+    for (const label of ['PtCl(CH=CH2)(PPh3)2', 'PtCl(CH=CHPh)(PPh3)2', 'Pt(PPh3)2(CF2=CHF)', 'Pt(PPh3)2(CCl2=CCl2)']) expect([label, warned(label), saved(label) !== '']).toEqual([label, '', true]);
   });
   it('keeps both atoms of HD and D2', () => {
     // no source needed: W(H2)(CO)3(PCy3)2 with one or two of its hydrogens deuterium
@@ -80,7 +89,7 @@ describe('the anion of four nitriles on copper(I) or silver(I)', () => {
     expect(saved(label)).toMatch(/\[(?:Cu|Ag)\+\]|\[Pd\+2\]/);
   });
   it('is beside a metal\'s halides too', () => {
-    for (const x of ['BF4', 'PF6']) expect(saved(`PdCl2${x}-`)).toBe(saved(`PdCl2(${x})-`));
+    for (const x of ['BF4', 'PF6']) { expect(saved(`PdCl2${x}-`)).toBe(saved(`PdCl2(${x})-`)); expect(saved(`PdPPh3Cl${x}-`)).toBe(saved(`Pd(PPh3)Cl(${x})-`)); }
   });
 });
 
@@ -90,14 +99,17 @@ describe('a phosphorus with a sulfur or an aryl written last', () => {
 
 describe('two metals that share four carboxylates', () => {
   // F. A. Cotton, C. A. Murillo and R. A. Walton, Multiple Bonds between Metal Atoms, 3rd ed., Springer, 2005: each metal is held by four oxygens
-  it.each(['Rh2(OAc)4', 'Mo2(OAc)4', 'Cu2(OAc)4', 'Rh2(O2CCF3)4', 'Rh2(OAc)4(H2O)2', 'Rh2(esp)2', 'Rh2OAc4', '(OAc)4Rh2'])('%s has four oxygens on each', (label) => {
+  it.each(['Rh2(OAc)4', 'Mo2(OAc)4', 'Cu2(OAc)4', 'Rh2(O2CCF3)4', 'Rh2(OAc)4(H2O)2', 'Rh2(esp)2', 'Rh2OAc4', '(OAc)4Rh2', 'Rh2(OAc)4·2H2O', '[Cu2(OAc)4]', 'Rh₂(OAc)₄'])('%s has four oxygens on each', (label) => {
     const { doc } = drawn(label), lines = molfileToSave(doc, doc.atoms.keys()).molblock.split('\n');
     const atoms = lines.map((l) => /^M {2}V30 (\d+) ([A-Z][a-z]?) -?\d/.exec(l)).filter((m) => !!m), z = new Map(atoms.map((m) => [m[1], m[2]]));
     const bonds = lines.map((l) => /^M {2}V30 \d+ (\d) (\d+) (\d+)/.exec(l)).filter((m) => !!m);
-    const metals = [...z].filter(([, s]) => /^(?:Rh|Mo|Cu)$/.test(s)).map(([k]) => k), water = label.includes('H2O') ? 1 : 0;
+    const metals = [...z].filter(([, s]) => /^(?:Rh|Mo|Cu)$/.test(s)).map(([k]) => k), water = label.includes('(H2O)2') ? 1 : 0;
     expect(metals.map((k) => ['1', '9'].map((type) => bonds.filter((b) => b[1] === type && ((b[2] === k && z.get(b[3]) === 'O') || (b[3] === k && z.get(b[2]) === 'O'))).length))).toEqual([[2, 2 + water], [2, 2 + water]]);
     expect(warned(label)).toBe('');
+    // (rhodium's and molybdenum's are bonded to each other; copper's are not)
+    expect(bonds.filter((b) => metals.includes(b[2]) && metals.includes(b[3])).length).toBe(label.includes('Cu') ? 0 : 1);
   });
+  it('with a ligand or halide at one end, too', () => { for (const label of ['Rh2(OAc)4(H2O)', 'Ru2(OAc)4Cl']) expect(saved(label), label).toMatch(/=\[O\]->\[R[hu]\]/); });
 });
 
 describe('a metal with more bonds than any neutral compound of it', () => {
@@ -112,9 +124,10 @@ describe('a metal with more bonds than any neutral compound of it', () => {
 
 describe('an alkali metal\'s salt with the metal last, or before the ring', () => {
   it.each([['PtCl3(CH2CH2)K', 'KPtCl3(C2H4)', '16 2'], ['PtCl3C2H4K', 'KPtCl3(C2H4)', '16 2'], ['PtCl3(C2H4)K', 'KPtCl3(C2H4)', '16 2'], ['KPtCl3C2H4', 'KPtCl3(C2H4)', '16 2'], ['PtCl3(CH2=CH2)K', 'KPtCl3(C2H4)', '16 2'], ['PtCl3(cod)K', 'KPtCl3(cod)', '18 2'],
-    ['CpFe(CO)2Na', 'NaFeCp(CO)2', '18 0'], ['NaCpFe(CO)2', 'NaFeCp(CO)2', '18 0'], ['Mn(CO)5Na', 'NaMn(CO)5', '18 -1'], ['Co(CO)4K', 'KCo(CO)4', '18 -1'], ['Fe(CO)4Na2', 'Na2Fe(CO)4', '18 -2']])('%s is %s', (label, as, count) => {
+    ['CpFe(CO)2Na', 'NaFeCp(CO)2', '18 0'], ['Co(CO)4Na·THF', 'NaCo(CO)4·THF', '18 -1'], ['NaCpFe(CO)2', 'NaFeCp(CO)2', '18 0'], ['Mn(CO)5Na', 'NaMn(CO)5', '18 -1'], ['Co(CO)4K', 'KCo(CO)4', '18 -1'], ['Fe(CO)4Na2', 'Na2Fe(CO)4', '18 -2']])('%s is %s', (label, as, count) => {
     same(label, as);
     expect(saved(label)).toMatch(/\[(?:K|Na)\+\]/);
     expect(counted(label)).toBe(count);
   });
+  it('keeps its carbonyls on the metal with a solvate', () => { expect(saved('NaCo(CO)4·THF')).toMatch(/\[Co-\]\(<-\[C-\]/); });
 });

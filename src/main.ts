@@ -6056,6 +6056,8 @@ editor.askChainLength = async (last) => {
 
 /** Nicknames the person defined (kept in the settings file). */
 let ownNicknames: Record<string, string> = {};
+/** Abbreviations of the person's own that can't be used, said once each time the program runs. */
+const unusedNicknamesTold = new Set<string>();
 
 /** Saved templates that couldn't be read, kept in the settings file. */
 let templatesUnread: Settings['templatesUnread'];
@@ -19619,6 +19621,10 @@ function applySettings(s: Settings): void {
   for (const name of Object.keys(ownNicknames)) if (!Object.keys(s.nicknames).includes(name)) removeNickname(name);
   ownNicknames = s.nicknames;
   addNicknames(ownNicknames);
+  // (one defined before element symbols were refused is kept in the list, to be deleted or defined again, but not used)
+  const unused = Object.keys(ownNicknames).filter((name) => isReservedNickname(name) && !unusedNicknamesTold.has(name));
+  for (const name of unused) unusedNicknamesTold.add(name);
+  if (unused.length) flash(`Not used, because an element or a formula is written so: your abbreviation${unused.length > 1 ? 's' : ''} ${unused.map((name) => `“${name}”`).join(', ')}. Define ${unused.length > 1 ? 'them' : 'it'} under another name.`, 12000);
   useOwnTemplates(s.templates);
   templatesUnread = s.templatesUnread;
   splitWidth = s.splitWidth;

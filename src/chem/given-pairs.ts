@@ -6,7 +6,6 @@ import { numberFirst } from './typed-charge';
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { carboxylateBeside, oneCharge } from '../label-charge';
 import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, valenceOfBonds } from './elements';
-import { paddlewheelHalf } from './loose-ligands';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
 import { bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
@@ -366,18 +365,6 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
         }
       }
     }
-    // (each carboxylate of Rh2(OAc)4 holds one metal by its C–O and gives the other a pair of its C=O: labels.ts, paddlewheelHalf)
-    if (!NICKNAMES[body] && paddlewheelHalf(body)) {
-      const metals = d.atoms.flatMap((a, i) => (metal(i) && !a.dummy ? [i] : [])), near = (i: number) => bonds.filter((b) => b.a === i || b.b === i);
-      for (const b of bonds) {
-        const o = b.order !== 2 ? -1 : g.atoms[b.a].z === 8 ? b.a : g.atoms[b.b].z === 8 ? b.b : -1;
-        const held = o < 0 ? [] : near(other(b, o)).map((x) => other(x, other(b, o))).filter((k) => k !== o && g.atoms[k].z === 8).flatMap((k) => near(k).map((x) => other(x, k)).filter(metal));
-        if (held.length !== 1 || metals.length !== 2) continue;
-        d.bonds.push({ a: o, b: metals.find((k) => k !== held[0])!, order: 9 });
-        given.add(o);
-        changed = true;
-      }
-    }
     // a chelating ligand (en, dppe, bpy, dme) gives its metal a lone pair from each end, where the
     // label joins it once: the file gets a coordination bond from its other donor atoms too (no
     // hydrogens change: a lone pair given takes none); review of PR #1083. Which atoms, as the
@@ -523,7 +510,8 @@ export function drawnComplex(g: MiniGraph, body: string, ext = 0, later?: Readon
   }
   while (counts.length > 1) { const inner = counts.pop()!; for (const [z, n] of inner) add(counts[counts.length - 1], z, n); }
   const ownMetals = counts[0];
-  const loose = d.atoms.map((_, i) => i).filter((i) => metal(i) && !bonded.has(i)).filter((i) => {
+  // (nor is an alkali metal's cation beside the complex, the Na⁺ of NaCo(CO)4)
+  const loose = d.atoms.map((_, i) => i).filter((i) => metal(i) && !bonded.has(i) && !(d.atoms[i].charge === 1 && groupNumber(d.atoms[i].z) === 1)).filter((i) => {
     const n = ownMetals.get(d.atoms[i].z) ?? 0;
     if (n > 0) { ownMetals.set(d.atoms[i].z, n - 1); return false; }
     return true;
