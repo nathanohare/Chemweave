@@ -283,8 +283,9 @@ export function looksTangled(doc: Doc, f: Set<number>): boolean {
   const pos = new Map(ids.map((id) => { const a = doc.atoms.get(id)!; return [id, { x: a.x / L, y: a.y / L }]; }));
   const edges: [number, number][] = bondsWithin(doc, f).map((b) => [b.a1, b.a2]);
   if (countCrossings(edges, pos)) return true;
-  const pts = [...pos.values()];
-  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) if (dist(pts[i], pts[j]) < 0.3) return true;
+  // (from left to right, so that each atom is measured only against those just beside it)
+  const pts = [...pos.values()].sort((p, q) => p.x - q.x);
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length && pts[j].x - pts[i].x < 0.3; j++) if (dist(pts[i], pts[j]) < 0.3) return true;
   return false;
 }
 
@@ -877,6 +878,8 @@ function smallestRing(g: Graph, sys: Set<number>, ringBonds: Set<string>, a: num
   return null;
 }
 
+const lowest = (edges: ReadonlySet<number>): number => { let n = Infinity; for (const e of edges) if (e < n) n = e; return n; };
+
 /** A set of smallest rings that together cover the system (a cycle basis), smallest first. */
 function ringsOf(g: Graph, sys: Set<number>, ringBonds: Set<string>): number[][] | null {
   const edges: string[] = [];
@@ -897,15 +900,19 @@ function ringsOf(g: Graph, sys: Set<number>, ringBonds: Set<string>): number[][]
   const rings = [...cands.values()].sort((p, q) => p.length - q.length);
   // keep rings whose edge sets are independent (Gaussian elimination over GF(2))
   const index = new Map(edges.map((e, i) => [e, i]));
-  const basis: { pivot: number; bits: Uint8Array }[] = [];
+  // (each ring by its own edges, not by a flag for every edge of the system: a chain of thousands of rings stays small)
+  const basis = new Map<number, Set<number>>();
   const chosen: number[][] = [];
   for (const r of rings) {
-    const bits = new Uint8Array(edges.length);
-    for (let i = 0; i < r.length; i++) bits[index.get(key(r[i], r[(i + 1) % r.length]))!] ^= 1;
-    for (const bv of basis) if (bits[bv.pivot]) for (let i = 0; i < bits.length; i++) bits[i] ^= bv.bits[i];
-    const pivot = bits.indexOf(1);
-    if (pivot < 0) continue;
-    basis.push({ pivot, bits });
+    const own = new Set(r.map((a, i) => index.get(key(a, r[(i + 1) % r.length]))!));
+    let pivot = lowest(own);
+    // bounded: each round takes the lowest edge away and puts in only higher ones
+    for (let by = basis.get(pivot); by; by = basis.get(pivot)) {
+      for (const e of by) if (!own.delete(e)) own.add(e);
+      pivot = lowest(own);
+    }
+    if (!own.size) continue;
+    basis.set(pivot, own);
     chosen.push(r);
     if (chosen.length === need) break;
   }

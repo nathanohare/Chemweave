@@ -51,6 +51,19 @@ function readsAs(f: DocFile, start: number, end: number): string {
   return readRuns(flatText(f.t).runs, start, end, f.ed.isAnchor);
 }
 
+/** The first of these places, in order, that is after `x` (their number when none is). */
+function firstOver(places: readonly number[], x: number): number {
+  let lo = 0, hi = places.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (places[mid] <= x) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+/** readsAs for many places in the same text, which is read once. */
+function reader(f: DocFile): (start: number, end: number) => string {
+  const { runs, at } = proofedRuns(flatText(f.t).runs, f.ed.isAnchor), text = rt.plainText(runs);
+  return (start, end) => (at ? text.slice(firstOver(at, start - 1), firstOver(at, end - 1)) : text.slice(start, end));
+}
+
 /** Where a place in the full text is in the text as it reads (`at` from proofedRuns): how many characters kept are before it. */
 function readPlace(at: number[] | null, place: number): number {
   if (!at) return place;
@@ -347,7 +360,7 @@ export class DocProofingUI {
       button('Ignore Once', 'Leave it this time', () => { this.skipped.add(this.skippedKey(p, text)); this.pos = p.start + 1; this.next(); }),
       button('Ignore All', p.kind === 'spelling' ? 'Accept this word everywhere until Chemweave is closed' : 'Leave every one like this', () => {
         if (p.kind === 'spelling') this.host.ignoreWord(word);
-        else for (const q of this.problems()) if (q.kind === p.kind && q.message === p.message && readsAs(f, q.start, q.end) === word) this.skipped.add(this.skippedKey(q, text));
+        else { const read = reader(f); for (const q of this.problems()) if (q.kind === p.kind && q.message === p.message && read(q.start, q.end) === word) this.skipped.add(this.skippedKey(q, text)); }
         this.pos = p.start;
         this.next();
       }),
@@ -376,17 +389,21 @@ export class DocProofingUI {
   private shiftFor(f: DocFile, edits: { start: number; end: number; text?: string }[]): (at: number) => number {
     const tracked = !!f.ed.track?.();
     const runs = flatText(f.t).runs;
-    const insertedIn = (a: number, b: number) => {
-      let n = 0, at = 0;
-      for (const r of runs) {
-        const s = Math.max(a, at), e = Math.min(b, at + r.text.length);
-        if (e > s && parseRev(r.rev)?.kind === 'ins') n += e - s;
-        at += r.text.length;
-      }
-      return n;
+    // (each run's end, and how much inserted text there is up to it: found by halving, as Change All can make thousands of edits)
+    const ends: number[] = [], sums: number[] = [];
+    if (tracked) for (const r of runs) { ends.push((ends[ends.length - 1] ?? 0) + r.text.length); sums.push((sums[sums.length - 1] ?? 0) + (parseRev(r.rev)?.kind === 'ins' ? r.text.length : 0)); }
+    const insertedTo = (x: number): number => {
+      const k = firstOver(ends, x);
+      if (k >= ends.length) return sums[sums.length - 1] ?? 0;
+      const before = sums[k - 1] ?? 0;
+      return sums[k] > before ? before + x - (ends[k - 1] ?? 0) : before;
     };
+    const insertedIn = (a: number, b: number) => insertedTo(b) - insertedTo(a);
     const moves = edits.filter((e) => e.text !== undefined).map((e) => ({ end: e.end, by: e.text!.length - (tracked ? insertedIn(e.start, e.end) : e.end - e.start) }));
-    return (at) => moves.reduce((x, m) => (m.end <= at ? x + m.by : x), at);
+    moves.sort((a, b) => a.end - b.end);
+    const upTo = moves.map((m) => m.end), by: number[] = [];
+    for (const m of moves) by.push((by[by.length - 1] ?? 0) + m.by);
+    return (at) => at + (by[firstOver(upTo, at) - 1] ?? 0);
   }
 
   /** After a change: the problems left as they are (Ignore Once, Ignore All) and where the check began, moved with the text (a place `shift` gives as null, in text that was changed, is forgotten). */
@@ -464,7 +481,7 @@ export class DocProofingUI {
     if (!this.stillThere(p)) return;
     // (the words as they read, without letters deleted with Track Changes)
     const word = readsAs(f, p.start, p.end);
-    const same = this.problems().filter((q) => q.kind === p.kind && readsAs(f, q.start, q.end) === word && q.message === p.message);
+    const read = reader(f), same = this.problems().filter((q) => q.kind === p.kind && q.message === p.message && read(q.start, q.end) === word);
     const edits = keepDeleted(flatText(f.t).runs, same.map((q) => ({ start: q.start, end: q.end, text: p.kind === 'spelling' ? matchCase(to, word) : to })));
     const shift = this.shiftFor(f, edits);
     if (!this.fix(f, edits, 'spell')) return;

@@ -27,10 +27,10 @@ import { metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium, unboxed } from './onium';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
-import { reagentPieces } from './stoichiometry';
+import { reagentPieces, type ReagentPiece } from './stoichiometry';
 import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
-import type { RepeatGroup } from './polymer';
+import { repeatGroups, withoutIons, type RepeatGroup } from './polymer';
 import { trimEndChars } from '../text/space-runs';
 
 export interface Species {
@@ -1001,11 +1001,16 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
   if (r.species || r.why !== 'arrow') return r.species;
   const text = chemText(c.runs).trim(), whole = readSpecies(text);
   // ("2 Cl−": as many of the ion)
-  const known = whole ?? countedIon(text) ?? countedIon(withoutPhase(text));
-  if (known) return known;
+  const counted = whole ?? countedIon(text);
+  if (counted) return counted;
   // (a phase and what follows it are left off one reagent alone: "NH3 (l) at reflux, NaBH4" names two, and
   // an amount, "HCl (g) in dioxane (2 equiv)", is one the Stoichiometry Table reads with its reagent)
-  const [piece, next] = reagentPieces(text);
+  // (a counted ion's conditions after it are left off, "2 Cl− (aq) at 25 °C, 2 h", but not another reagent)
+  // (one with an amount or more in brackets, "PdCl2 (dppf)", or another counted ion, is a reagent too)
+  const [piece, ...rest] = reagentPieces(text), next = rest[0], amount = (p: ReagentPiece) => p.equiv !== undefined || p.conc !== undefined;
+  const another = (p: ReagentPiece) => { const name = withoutPhase(p.name); return amount(p) || !!readSpecies(name.replace(/ ?\([^()]{1,60}\)$/, '')) || !!readReagent(name) || !!ionWithCount(name); };
+  const ion = (piece && amount(piece)) || rest.some(another) ? null : countedIon(withoutPhase(text));
+  if (ion) return ion;
   return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readReagent(piece.name);
 }
 
@@ -1059,17 +1064,17 @@ const captionDrawn = (doc: Doc, c: Caption): boolean => !c.hidden && !c.ole?.hid
 /**
  * Charged structures grouped (Format > Group) with this charged structure: drawn counterions,
  * such as a Br⁻ atom grouped with a pyridinium, counted with it as one salt (as groupedIons does
- * for ions typed as text). A neutral structure is never merged, so a molecule grouped with its
+ * for ions typed as text), charged as drawn or with each unit of its repeat groups counted (chargedWithRepeats). A neutral structure is never merged, so a molecule grouped with its
  * label or with other compounds keeps its own numbers. An ion that isn't drawn (atomDrawn) isn't
  * counted with a structure that is, nor the other way round, so the salt is the same whichever ion is asked about.
  */
 export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] {
-  // (as the molfile writes it: an atom's own charge, or the one its label writes, NMe3+)
-  const charge = (f: Iterable<number>) => { let q = 0; for (const id of f) { const a = doc.atoms.get(id); if (a) q += ionCharge(a, doc); } return q; };
-  if (!charge(frag)) return [];
   const groups = new Set<number>();
   for (const id of frag) { const g = doc.atoms.get(id)?.grp; if (g !== undefined) groups.add(g); }
   if (!groups.size) return [];
+  let repeats: RepeatGroup[] | undefined;
+  const charged = (f: Iterable<number>) => chargedWithRepeats(doc, f, () => (repeats ??= withoutIons(repeatGroups(doc))));
+  if (!charged(frag)) return [];
   const shown = anyDrawn(doc, frag);
   const seen = new Set(frag);
   const out: Set<number>[] = [];
@@ -1077,7 +1082,7 @@ export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] 
     if (seen.has(a.id) || a.grp === undefined || !groups.has(a.grp)) continue;
     const f = doc.fragmentOf(a.id);
     for (const id of f) seen.add(id);
-    if (charge(f) && anyDrawn(doc, f) === shown) out.push(f);
+    if (charged(f) && anyDrawn(doc, f) === shown) out.push(f);
   }
   return out;
 }
@@ -1097,23 +1102,36 @@ export function saltFragment(doc: Doc, atomId: number): Set<number> {
 /**
  * Whether a structure (`atoms`) is charged, as drawn or with each unit of its repeat groups counted: the ends of
  * a chain can balance the one unit drawn, a CO₂⁻ and a [CH2CH2NH2⁺]3, and not the molecule. A polymer's charged
- * unit, repeated n times, is balanced by no end.
+ * unit, repeated n times, is balanced by no end. The repeat groups, or what finds them, are looked at only where the atoms' charges cancel as drawn.
  */
-export function chargedWithRepeats(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[]): boolean {
-  const q = new Map<number, number>();
-  for (const id of atoms) { const a = doc.atoms.get(id), c = a ? ionCharge(a, doc) : 0; if (c) q.set(id, c); }
+export function chargedWithRepeats(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[] | (() => readonly RepeatGroup[])): boolean {
+  const q = drawnCharges(doc, atoms);
   let drawn = 0;
   for (const c of q.values()) drawn += c;
-  if (drawn || !q.size) return !!drawn;
+  return drawn !== 0 || (q.size > 0 && chargeWithRepeats(doc, q.keys(), typeof groups === 'function' ? groups() : groups) !== 0);
+}
+
+/** The charge of each of these atoms that has one, as the molfile writes it (ionCharge). */
+function drawnCharges(doc: Doc, atoms: Iterable<number>): Map<number, number> {
+  const q = new Map<number, number>();
+  for (const id of atoms) { const a = doc.atoms.get(id), c = a ? ionCharge(a, doc) : 0; if (c) q.set(id, c); }
+  return q;
+}
+
+/** A structure's charge with each unit of its numbered repeat groups counted (the one drawn, where it has none), else a polymer unit's; 0 where they cancel. */
+export function chargeWithRepeats(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[]): number {
+  const q = drawnCharges(doc, atoms);
+  if (!q.size) return 0;
+  let open = 0;
   for (const g of groups) {
     let unit = 0;
     for (const id of g.inner) unit += q.get(id) ?? 0;
-    if (g.count === null && unit) return true;
+    if (g.count === null) open ||= unit;
     if (g.count !== null) for (const id of g.inner) { const c = q.get(id); if (c) q.set(id, c * g.count); }
   }
   let all = 0;
   for (const c of q.values()) all += c;
-  return !!all;
+  return all || open;
 }
 
 /**

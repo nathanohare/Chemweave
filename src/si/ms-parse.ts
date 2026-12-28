@@ -27,6 +27,17 @@ const NORM_RE = new RegExp(`[${Object.keys(NORM).join('')}]`, 'g');
 
 export const normalize = (text: unknown): string => String(text ?? '').replace(NORM_RE, (c) => NORM[c]);
 
+/**
+ * A decimal comma in a number before a unit ("94,5% yield", "2,5 h", "-78,5 °C", "1,25 equiv"),
+ * read as a decimal point; the text keeps its length. Up to two digits after the comma (one
+ * before %: "85,95% ee" is two values), more after a 0: "1,250 mmol" may be 1250. Not after a
+ * letter or a bracket, "S1,5% yield", "Pd(OAc)2,5 mol%". (Ratios are read
+ * by ratioPoints, dr.ts.)
+ */
+const decimalCommas = (t: string): string => t.replace(
+  /(^|[^\w,.)\]])(\d{1,3}),(\d{1,3})(?=(\s*)(%|(?:equiv|eq|equivalents?|mmol|µmol|μmol|umol|mol|h|hrs?|hours?|min|mins|minutes?|d|days?|M)\b|°C))/gi,
+  (all: string, before: string, int: string, dec: string, _gap: string, unit: string) => (dec.length === 1 || int === '0' || (unit !== '%' && dec.length === 2) ? `${before}${int}.${dec}` : all));
+
 /** NMR as a method, with the nucleus it was run on: "NMR", "1H NMR", "¹⁹F NMR", "qNMR", "31P{1H} NMR". */
 const NMR = String.raw`(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR`;
 
@@ -211,7 +222,7 @@ export const parseValues = (text: string): Values => valuesWithPlaces(text).foun
 /** parseValues, with the text it read (normalized) and the places in it that its values take up. */
 function valuesWithPlaces(text: string): { found: Values; t: string; spans: [number, number][] } {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
-  const t = ratioPoints(slashErs(oneSpace(normalize(text))));
+  const t = ratioPoints(slashErs(decimalCommas(oneSpace(normalize(text)))));
   const found: Values = {};
   const spans: [number, number][] = [];
   const taken = (a: number, b: number): boolean => spans.some(([x, y]) => a < y && b > x);
@@ -309,7 +320,8 @@ const words = (s: string): string[] => s.split(/\s+/).filter(Boolean);
 /** {text, ids, values…, footnotes} for one snippet. */
 export function annotateText(text: string): Rec {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
-  const [clean, notes] = splitFootnotes(oneSpace(normalize(text)));
+  // (before the compound numbers are read: the 94 of "94,5%" is not one)
+  const [clean, notes] = splitFootnotes(decimalCommas(oneSpace(normalize(text))));
   const { found: vals, t, spans } = valuesWithPlaces(clean);
   let idText = clean;
   if ('alternative_results' in vals) idText = clean.replace(/\((?=[^()]*%)[^()]*\)/g, ' '); // IDs inside "(40% recovered 8c)" aren't the label
@@ -1159,7 +1171,7 @@ const TIME_TO_MIN: Record<string, number> = { min: 1, mins: 1, minute: 1, minute
 
 /** The reaction conditions written in a text: temperatures, times ("3 h" but not "3h"), equivalents, mol%, scale, concentrations and named solvents/reagents. */
 export function quantities(text: string, reagentsToo = true): Quantity[] {
-  const t = normalize(text).replace(/�C/g, '°C');
+  const t = decimalCommas(normalize(text).replace(/�C/g, '°C'));
   const out: Quantity[] = [];
   for (const m of all(TEMP, t)) out.push({ kind: 'temperature', value: Number(m[1] ?? m[2]), text: m[0].trim() });
   for (const m of all(TEMP_WORD, t)) {

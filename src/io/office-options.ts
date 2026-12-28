@@ -14,6 +14,7 @@ import type { TextMeasure } from '../render/renderer';
 import { fxDrawingReady } from '../render/fx-ready';
 import { stereoReady } from '../chem/off-screen-stereo';
 import { FIGURE_MARGIN } from '../document/figures';
+import { withoutHidden } from '../live/visible';
 import { structureDoc } from '../sheet/structure-doc';
 import { writeCdxml } from './cdxml-write';
 import { cdxmlToCdx } from './cdx';
@@ -157,7 +158,9 @@ export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'],
  * groups are drawn out (drawnOutMolfile), so CH3–[CH2]4–CH3 is hexane, not the propane drawn;
  * a polymer's SMILES says which atoms repeat (polymer-smiles.ts).
  */
-export async function drawingSmilesWith(d: Doc, molToSmiles: (molblock: string) => Promise<string | null>): Promise<string | null> {
+export async function drawingSmilesWith(all: Doc, molToSmiles: (molblock: string) => Promise<string | null>): Promise<string | null> {
+  // (what is hidden in the drawing is not in its alt text, which anyone with the file can read)
+  const d = withoutHidden(all);
   if (!d.atoms.size) return null;
   // (with its and/or stereo groups and Rac or Rel flag: a racemate's alt text is not one enantiomer's)
   const { molblock, unknownLabels, repeatLeft } = drawnOutMolfile(d, d.atoms.keys(), { species: drawingSpecies(d), enhanced: true });

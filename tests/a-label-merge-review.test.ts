@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { structures } from '../src/cli/ops';
 import { atomWarnings } from '../src/chem/warnings';
-import { isocyanideLabel, labelDonates } from '../src/chem/labels';
+import { addNicknames, isBuiltInNickname, isocyanideLabel, labelDonates } from '../src/chem/labels';
 import { Doc } from '../src/model';
 
 interface Mol { get_smiles(): string }
@@ -73,5 +73,15 @@ describe('(NC) where the outside review found it read or thrown', () => {
       expect(() => isocyanideLabel(label)).not.toThrow();
       expect(() => labelDonates(label)).not.toThrow();
     }
+  });
+});
+
+describe('ethylene with an alkali metal, and a nickname NC', () => {
+  it('leaves a salt it would read with a covalent alkali metal unread', async () => {
+    for (const label of ['PtCl3(CH2=CH2)K', '(H2C=CH2)KPtCl3', 'K((C2H4)PtCl3)', 'K((CH2=CH2)PtCl3)']) await flags(label);
+  });
+  it('a nickname can\'t take the place of the isocyano or cyano group', () => {
+    expect(addNicknames({ NC: 'C1CCCCC1', CN: 'CC' })).toEqual([]);
+    expect(isBuiltInNickname('NC')).toBe(true);
   });
 });

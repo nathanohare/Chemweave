@@ -1607,7 +1607,17 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
     // a ring or π-bond bonded through its middle
     if (a.multi) {
-      eta(a.multi, toMetal.map(metalOf));
+      // (an ionic or hydrogen bond to it is a contact, not a ligand, as at any atom)
+      const on = toMetal.filter((b) => b.display !== 'ionic' && b.display !== 'hydrogen').map(metalOf);
+      if (!on.length) continue;
+      // (its charge is counted against a metal it is on, not one it only touches)
+      // (as drawn too, where it was added up by the nearest metal)
+      for (const r of a.multi) {
+        if (on.includes(near.get(r)!)) continue;
+        if (!anion(doc.atoms.get(r)!)) { count(drawn, near.get(r), -chargeAt(r)); count(drawn, on[0], chargeAt(r)); }
+        near.set(r, on[0]);
+      }
+      eta(a.multi, on);
       continue;
     }
     // dative bonds: drawn from the atom giving the pair to the one taking it
