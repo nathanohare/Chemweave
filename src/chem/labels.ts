@@ -768,8 +768,8 @@ function around(label: string, at: number, spans: BracketSpans): string {
 }
 
 export function tokenize(label: string): Token[] {
-  // (superoxide, and S2 or N2 with only the sign raised, O2⁻: two atoms with one charge, as they are read (severalAtoms), drawn O₂⁻)
-  if (/^[OSN]2⁻$/.test(label)) return [{ kind: 'el', text: label[0], count: 2, charge: '−', explicit: true, countAt: 1, chargeAt: 2, at: 0 }];
+  // (superoxide, and S2, N2 or S3 with only the sign raised, O2⁻: two atoms or three with one charge, as they are read (severalAtoms), drawn O₂⁻)
+  if (/^(?:[OSN]2|S3)⁻$/.test(label)) return [{ kind: 'el', text: label[0], count: +label[1], charge: '−', explicit: true, countAt: 1, chargeAt: 2, at: 0 }];
   // (a charge typed in superscript characters, MnO4⁻ or C8H8²⁻, is the charge, and the digits before it a count)
   const raised = raisedCharge(label), last = raised && !/[+\-−⁺⁻⁰¹²³⁴-⁹]$/.test(label.slice(0, raised.at)) ? tokenize(label.slice(0, raised.at)) : [];
   if (raised && last.length) {

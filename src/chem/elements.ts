@@ -692,10 +692,11 @@ function butylphosphineBracketed(label: string): string {
   const first = /^((?:(?:[omp]-)?Tol|\([omp]-?Tol\)|Mes|Ad|Me|Et|iPr|Ph|Cy|Bn)PtBu2|PtBu(?:3|2(?:Me|Et|Ph|Cy|Bn|Ad|Tol|Mes)))([A-Z][a-z]?)(?![a-z])(?=$|[A-Z([+\-−\d])/.exec(label);
   if (first && namesTransition(first[2]) && !startsAsGroup(label.slice(first[1].length))) return `(${first[1]})${label.slice(first[1].length)}`;
   // (its third group before the P only where none is after it: PdClPhPtBu2Me has a phenyl of its own)
-  const m = /[^(]PtBu(?:3|2(?:Me|Et|Ph|Cy|Bn|Ad|Tol|Mes|\(o-?Tol\)))(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label) ?? /[^(](?:Tol|Mes|Ad|Me|Et|Ph|Cy|Bn)PtBu2(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label), at = m ? m.index + 1 : 0;
+  const m = /[^(]PtBu(?:3|2(?:Me|Et|Ph|Cy|Bn|Ad|Tol|Mes|\(o-?Tol\)|\((?:[mp]?-?Tol|Me|Et|iPr|Ph|Cy|Bn|Ad|Mes)\)(?!\d)))(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label) ?? /[^(](?:Tol|Mes|Ad|Me|Et|Ph|Cy|Bn)PtBu2(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label), at = m ? m.index + 1 : 0;
   const metal = m && [...label.slice(0, at).matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((x) => !GROUP_LIKE.has(x[0]) && !ALKALI_METAL.test(x[0]) && isMetal(elementNumber(x[0]) ?? 0) && !startsAsGroup(label.slice(x.index)));
   if (!m || !metal || !ligandsOnly(label.slice(metal.index + metal[0].length, at))) return label;
-  return `${label.slice(0, at)}(${m[0].slice(1)})${label.slice(m.index + m[0].length)}`;
+  // (its third group out of brackets of its own, AuPtBu2(Ad)Cl)
+  return `${label.slice(0, at)}(${m[0].slice(1).replace(/^PtBu2\((iPr|Ad)\)$/, (_t, r: string) => (r === 'iPr' ? 'P(tBu)2(iPr)' : `PtBu2${r}`))})${label.slice(m.index + m[0].length)}`;
 }
 
 /** An anion with no brackets at the end of a complex's label: one that metals hardly hold ([1]), or one they often do ([2]). */

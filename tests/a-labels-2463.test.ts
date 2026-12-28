@@ -6,13 +6,15 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { molfileToSave } from '../src/io/chem-formats';
+import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
+import { tokenize } from '../src/chem/labels';
 import { atomWarnings } from '../src/chem/warnings';
 import { readCdxml } from '../src/io/cdxml';
 import { Doc } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 
-interface Mol { get_smiles(): string; delete(): void }
+interface Mol { get_smiles(): string; get_molblock(): string; delete(): void }
 let rdkit: { get_mol(s: string): Mol | null };
 beforeAll(async () => { rdkit = await createRequire(import.meta.url)('@rdkit/rdkit')() as typeof rdkit; }, 30000);
 
@@ -29,7 +31,7 @@ describe('a tert-butylphosphine beside its metal with no brackets', () => {
     expect(saved(label)).not.toMatch(/\[Pt/);
     expect(saved(label)).toBe(saved(as));
   });
-  it.each([['PdClPhPtBu2Me', 'Pd(Ph)Cl(PtBu2Me)'], ['PdMePtBu2Cy', 'PdMe(PtBu2Cy)'], ['PdClMePtBu2Ph', 'Pd(Me)Cl(PtBu2Ph)']])('%s keeps its own aryl or alkyl on the metal', (label, as) => expect(saved(label)).toBe(saved(as)));
+  it.each([['PdClPhPtBu2(Me)', 'Pd(Ph)Cl(PtBu2Me)'], ['PdClMePtBu2(Ph)', 'Pd(Me)Cl(PtBu2Ph)'], ['PdMePtBu2(Cy)', 'PdMe(PtBu2Cy)'], ['AuPtBu2(Ad)Cl', 'AuCl(P(tBu)2(Ad))'], ['AuPtBu2(iPr)Cl', 'AuCl(P(tBu)2(iPr))'], ['PdClPhPtBu2Me', 'Pd(Ph)Cl(PtBu2Me)'], ['PdMePtBu2Cy', 'PdMe(PtBu2Cy)'], ['PdClMePtBu2Ph', 'Pd(Me)Cl(PtBu2Ph)']])('%s keeps its own aryl or alkyl on the metal', (label, as) => expect(saved(label)).toBe(saved(as)));
   it.each(['PtBu2(dppe)', 'PtBu2Ph2', 'PtPhBu2', 'PhPtBu2(dppe)'])('%s is still platinum', (label) => expect(saved(label)).toMatch(/\[Pt/));
 });
 
@@ -82,6 +84,23 @@ describe('a chain of sulfur, selenium or tellurium on a metal, its charge raised
   it('S3⁻ keeps its one charge and no hydrogens', () => {
     expect(onIron('S3⁻', 'solid')).toBe('[S-]S[S][Fe]');
     expect(onIron('S3⁻', 'dative')).toBe('[S]S[S-]->[Fe]');
+  });
+  it('S3⁻ drawn out on iron has one unpaired electron, at the end of its chain, as superoxide has', () => {
+    for (const [label, atoms] of [['S3⁻', 3], ['O2⁻', 2]] as const) {
+      const doc = new Doc();
+      let fe = 0, id = 0;
+      doc.edit('Draw', () => { fe = doc.addAtom(30, 0, 26).id; id = doc.addAtom(0, 0, 6, { label }).id; doc.addBond(id, fe, 1); });
+      const from = rdkit.get_mol(expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!))!.get_molblock();
+      let ids: number[] = [];
+      doc.edit('Expand', () => { ids = expandWithMolblock(doc, id, from); });
+      const drawn = ids.filter((i) => i >= 0).map((i) => doc.atoms.get(i)!);
+      expect(drawn.map((a) => [a.charge, a.radical ?? ''])).toEqual(drawn.map((_, i) => [0, i === atoms - 1 ? 'doublet' : '']));
+      expect(drawn).toHaveLength(atoms);
+      expect(doc.atoms.get(fe)!.charge).toBe(-1);
+    }
+  });
+  it('S3⁻ is drawn with its 3 lowered and its minus raised', () => {
+    expect(tokenize('S3⁻').map((t) => [t.text, t.count, t.charge])).toEqual([['S', 3, '−']]);
   });
   it.each([['Se2⁻', 'Se2-'], ['Te2⁻', 'Te2-']])('%s is still one atom, as %s is', (label, as) => {
     for (const display of ['solid', 'dative'] as const) expect(onIron(label, display)).toBe(onIron(as, display));

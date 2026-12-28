@@ -91,8 +91,8 @@ describe('a label of a metal with its groups spelled before the donor atom', () 
   });
   it('leaves a phosphine that would hold four groups as it was read', () => {
     // (a bracketed group that would give the phosphorus more than it holds leaves the label as
-    // it was read before: AuPtBu2(Ph)Cl and AuPtBu2(Me)2 are no four-coordinate phosphines)
-    expect(reads('AuPtBu2(Ph)Cl')).not.toBe(reads('Au(PtBu2Ph)Cl'));
+    // it was read before: AuPtBu2(Me)2 is no four-coordinate phosphine. The chloride of AuPtBu2(Ph)Cl is the gold's)
+    expect(reads('AuPtBu2(Ph)Cl')).toBe(reads('Au(PtBu2Ph)Cl'));
     expect(reads('AuPtBu2(Me)2')).not.toBe(reads('Au(PtBu2Me)Me'));
   });
   it('is read quickly when thousands of ethylenes are written on the metal', () => {
