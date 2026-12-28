@@ -120,7 +120,7 @@ import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, typ
 import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
-import { RING_VIEW_NAMES, depthCentres, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
@@ -8452,9 +8452,9 @@ export class Editor {
         const z = o.depth?.has(id) ? o.depth.get(id) : a.depth;
         // (a depth changed keeps the 3-D place in step, as the Perspective tools keep it)
         const deep = z !== a.depth ? { depth: z, ...(a.xyz ? { xyz: z === undefined ? undefined : [p.x, p.y, -z] as [number, number, number] } : {}) } : {};
-        // (an H-Dot or H-Dash turned over with a flipped layout)
+        // (an H-Dot or H-Dash turned over with a flipped layout, or put on a ring drawn flat from a chair, which showed it by its shape)
         const h = o.hDot?.get(id);
-        const dot = h && a.hDot && h !== a.hDot ? { hDot: h } : {};
+        const dot = a.hDot && o.unmark?.includes(id) ? { hDot: undefined } : h && h !== a.hDot ? { hDot: h } : {};
         if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-3 || z !== a.depth || 'hDot' in dot) moves.push([id, { x: p.x, y: p.y, ...deep, ...dot }]);
       }
       for (const [id, d] of o.displays) {
@@ -13421,16 +13421,4 @@ function depthMiddles(doc: Doc, ids: number[]): Map<number, number> {
     for (const x of part) out.set(x, mid);
   }
   return out;
-}
-
-/** Do these atoms' depths show a configuration (depthCentres: as the engine is shown the drawing)? */
-function depthShowsStereo(doc: Doc, ids: number[]): boolean {
-  const seen = new Set<number>();
-  for (const id of ids) {
-    if (seen.has(id) || !doc.atoms.has(id)) continue;
-    const f = doc.fragmentOf(id);
-    for (const x of f) seen.add(x);
-    if (depthCentres(doc, f).size) return true;
-  }
-  return false;
 }

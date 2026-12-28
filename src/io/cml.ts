@@ -243,7 +243,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     // (the same as an earlier version wrote it, as a wedge Chem4Word draws)
     else if (own === 'solid' && (stereo === 'W' || stereo === 'H') && order === 1) { wedges.set(next, { display: display as 'wedge' | 'hashWedge', a1 }); display = 'solid'; }
     ids.set(b, next);
-    const unsaid = (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true' && stereo !== 'W' && stereo !== 'H';
+    const unsaid = (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true';
     const meets = (['beginAttach', 'endAttach'] as const).flatMap((k) => { const at = Number(b.getAttributeNS(C4W_NS, k) ?? b.getAttribute(`c4w:${k}`)); return Number.isInteger(at) && at > 0 && at < MAX_CML_LABEL ? [[k, at]] : []; });
     bonds.push({ id: next++, a1, a2, order, display, dpos: 'auto', ...(unsaid ? { faceGuessed: true } : {}), ...Object.fromEntries(meets) });
   }
@@ -482,7 +482,7 @@ export function c4wBondLook(b: Element, order: number): { display?: Bond['displa
   const stereo = stereoMark(all(b, 'bondStereo')[0], order);
   const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
   const says = own && own !== 'solid' && (DISPLAYS as readonly string[]).includes(own) && (STEREO_OUT[own as Bond['display']] ?? '') === stereo ? own as Bond['display'] : stereo === 'Thick' ? 'bold' : order === PARTIAL && !stereo && own !== 'solid' ? 'dash' : undefined;
-  const guessed = stereo !== 'W' && stereo !== 'H' && (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true';
+  const guessed = (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true';
   return { ...(says ? { display: says } : {}), ...(guessed ? { faceGuessed: true } : {}) };
 }
 /** The look a bond's CML stereo mark (or, for a partial bond, its order) says: one written with another has a c4w:display. */
@@ -974,8 +974,8 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       const own = w ? ` c4w:display="solid" c4w:shapeWedge="${STEREO_OUT[w.display]}"` : b.display !== plainLook(b) ? ` c4w:display="${b.display}"` : '';
       // (a group a chair or boat placed with no face given, Bond.faceGuessed: said beside it, so the
       // chair doesn't read as a configuration when it is opened again; coordinators #1629)
-      // (on a bond made bold or wavy too: its mark, Thick or S, says no face)
-      const guessed = b.faceGuessed && stereo !== 'W' && stereo !== 'H' ? ' c4w:faceGuessed="true"' : '';
+      // (on a bond made bold or wavy too, and on one with a wedge, which is the group's own atom's then)
+      const guessed = b.faceGuessed ? ' c4w:faceGuessed="true"' : '';
       if (order === '4') warn?.(C4W_QUADRUPLE_NOTE);
       const [p, q] = w ? [w.a1, w.a2] : [b.a1, b.a2];
       // (the letter of a label the bond meets, the N of OCH2NMe2, which CML has no place for: noted for this program)
