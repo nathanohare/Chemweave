@@ -323,6 +323,9 @@ export function listSourceCells(v: Validation, sheet: Sheet, host: ValidationHos
   return out;
 }
 
+/** A relative part moved off one edge of the sheet comes in at the other, as the rule's text is written when its cells change (nameFormulaAt), and as in Excel. */
+const wrapped = (i: number, size: number): number => ((i % size) + size) % size;
+
 /** A sheet-qualified reference ("Sheet2!$A$1:$A$5" or "'Reagent list'!A:A"), split and shifted by (dr, dc) for relative parts. */
 function splitRef(text: string, dr = 0, dc = 0): { sheet?: string; range: Range | null; fixed: boolean } | null {
   const t = text.trim().replace(/^=/, '');
@@ -334,8 +337,11 @@ function splitRef(text: string, dr = 0, dc = 0): { sheet?: string; range: Range 
   if (col) {
     const a = colIndex(col[2]), b = colIndex(col[4]);
     if (a < 0 || b < 0) return null;
-    const c1 = a + (col[1] ? 0 : dc), c2 = b + (col[3] ? 0 : dc);
+    const c1 = col[1] ? a : wrapped(a + dc, MAX_COLS), c2 = col[3] ? b : wrapped(b + dc, MAX_COLS);
     const fixed = !!col[1] && !!col[3];
+    // (one end over the edge and not the other, as below)
+    const over = (i: number, abs: string) => !abs && (i + dc < 0 || i + dc >= MAX_COLS);
+    if (over(a, col[1]) !== over(b, col[3])) return { sheet, range: null, fixed };
     if (c1 < 0 || c2 < 0 || c1 >= MAX_COLS || c2 >= MAX_COLS) return { sheet, range: null, fixed };
     return { sheet, range: normRange({ r1: 0, c1, r2: MAX_ROWS - 1, c2 }), fixed };
   }
@@ -343,9 +349,12 @@ function splitRef(text: string, dr = 0, dc = 0): { sheet?: string; range: Range 
   if (parts.length > 2) return null;
   const p = parseCellRef(parts[0]), q = parseCellRef(parts[1] ?? parts[0]);
   if (!p || !q) return null;
-  const r1 = p.row + (p.absRow ? 0 : dr), c1 = p.col + (p.absCol ? 0 : dc);
-  const r2 = q.row + (q.absRow ? 0 : dr), c2 = q.col + (q.absCol ? 0 : dc);
+  const r1 = p.absRow ? p.row : wrapped(p.row + dr, MAX_ROWS), c1 = p.absCol ? p.col : wrapped(p.col + dc, MAX_COLS);
+  const r2 = q.absRow ? q.row : wrapped(q.row + dr, MAX_ROWS), c2 = q.absCol ? q.col : wrapped(q.col + dc, MAX_COLS);
   const fixed = p.absRow && p.absCol && q.absRow && q.absCol;
+  // (one end over the edge and not the other: the two would change places and take in the sheet between)
+  const over = (c: { row: number; col: number; absRow: boolean; absCol: boolean }) => [!c.absRow && (c.row + dr < 0 || c.row + dr >= MAX_ROWS), !c.absCol && (c.col + dc < 0 || c.col + dc >= MAX_COLS)];
+  if (parts.length === 2 && over(p).some((x, i) => x !== over(q)[i])) return { sheet, range: null, fixed };
   if (r1 < 0 || c1 < 0 || r2 < 0 || c2 < 0 || r1 >= MAX_ROWS || r2 >= MAX_ROWS || c1 >= MAX_COLS || c2 >= MAX_COLS) {
     return { sheet, range: null, fixed };
   }
