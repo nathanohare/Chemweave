@@ -30,6 +30,8 @@ export function chargeDigitAt(formula: string): number | undefined {
   // (an aryl group, not argon: BArF24−, an anion of 24 fluorines)
   // (an open alkoxide's count and the complex's charge, PdOR42− and AlOAr42−)
   if (/[A-Z][a-z]?O(?:R|Ar)$/.test(head) && isMetal(elementNumber(/([A-Z][a-z]?)O(?:R|Ar)$/.exec(head)![1]) ?? 0)) return at;
+  const open = /^([A-Z][a-z]?)(?:(?:Cl|Br|I|F)\d?|\([^()]{1,30}\)\d?)*(?:O(?:R|Ar)|\(O(?:R|Ar)\))$/.exec(head);
+  if (open && isMetal(elementNumber(open[1]) ?? 0)) return at;
   if (symbols.includes('Ar')) return undefined;
   // (a metal's symbol, not the start of a group's name: the Ac of AcO, the Pr of iPr, the Fm of Fmoc, the P with
   // a tBu of PtBu, the N with an iPr of NiPr, as startsAsGroup has them)

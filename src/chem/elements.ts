@@ -544,8 +544,8 @@ function oxyanionsBracketed(label: string): string {
   // (an oxo before it, VONO3 or UO2NO3+)
   if (OXO_METALS.has(metal)) { oxo = /^O2?(?=NO3|ClO4)/.exec(rest)?.[0] ?? ''; rest = rest.slice(oxo.length); }
   for (let n = 0; n < 3; n++) { // bounded: three turns, for anions one after another
-    const next = rest.replace(/(^|\)\d?|(?:Cl|Br|I|F|Me|Et|Ph|Cp|OAc|OTf|bpy|phen|py|acac|CO|CF3|CH3|NH3|OH2|H2O)\d?)(NO3|ClO4|BH4)(?:([2-6])(?=$|[A-Z(])|([2-8])([+\-−])$|(?=$|[A-Z(+\-−]))/g,
-      (_g, before: string, ion: string, count = '', charge = '', sign = '') => `${before.replace(/^(CO|CF3|CH3|NH3|OH2|H2O)/, '($1)')}(${ion})${count}${sign.repeat(Number(charge))}`);
+    const next = rest.replace(/(^|\)\d?|(?:Cl|Br|I|F|Me|Et|Ph|Cp|OAc|OTf|bpy|phen|py|acac|CO3(?=NO3|ClO4|BH4)|CO|CF3|CH3|NH3|OH2|H2O)\d?)(NO3|ClO4|BH4)(?:([2-6])(?=$|[A-Z(])|([2-8])([+\-−])$|(?=$|[A-Z(+\-−]))/g,
+      (_g, before: string, ion: string, count = '', charge = '', sign = '') => `${before.replace(/^(CO3|CO|CF3|CH3|NH3|OH2|H2O)/, '($1)')}(${ion})${count}${sign.repeat(Number(charge))}`);
     if (next === rest) break;
     rest = next;
   }
