@@ -86,6 +86,13 @@ describe('a drawn hydrogen with a dashed line to another atom in a CML file', ()
     const text = writeCmlFile(doc).text, earlier = text.replace(/(elementType="O"[^>]*hydrogenCount=")0"/, '$11"');
     expect(earlier).not.toBe(text);
     for (const t of [text, earlier]) expect([...opened('cml', t).atoms.values()].filter((a) => a.z === 8).map((a) => a.label)).toEqual([null, null]);
+    // (as on the sulfur, phosphorus, silicon or chlorine of a methyl compound beside water)
+    for (const [z, methyls] of [[16, 2], [15, 3], [14, 4], [17, 1]]) {
+      const by = draw([[0, 0, z], [20, 0, 1], [34, 0, 8], ...[[-14, 14], [-14, -14], [0, 20], [0, -20]].slice(0, methyls) as At[]], [[0, 1, 0.5], [1, 2], ...Array.from({ length: methyls }, (_, i): Join => [0, 3 + i])]);
+      const now = writeCmlFile(by.doc).text, before = now.replace(/(elementType="(?:S|P|Si|Cl)"[^>]*hydrogenCount=")0"/, '$11"');
+      expect(before).not.toBe(now);
+      for (const t of [now, before]) expect([...opened('cml', t).atoms.values()].find((a) => a.z === z)?.label, String(z)).toBeNull();
+    }
   });
   it('and a hydrogen on a hydrogen bond, written as a single bond, is in the count of both', () => {
     // two methanols: each oxygen has a hydrogen, the first a drawn one
@@ -237,6 +244,14 @@ describe('a hydrogen bond to a solvent or reagent written as a label', () => {
     expect(met(doc)).toBe('C');
     // (and again after opening)
     expect(met(opened('mol', writeMolFile(doc, '', { v3000: true }).text))).toBe('C');
+    // (the OH of AcOH, not its C=O, and AcCl by its O: the last bond is to that atom, whose only other one is single or double)
+    for (const [label, endAttach, order] of [['AcOH', 2, '1'], ['AcCl', undefined, '2']] as const) for (const program of ['Chemweav', 'Another ']) {
+      const drawn = draw([[0, 0], [17, 10, 8], [50, 10, 6, { label }]], [[0, 1], [1, 2, 1, 'hydrogen', { endAttach }]]).doc;
+      const again = writeMolFile(opened('mol', writeMolFile(drawn, '', { v3000: true }).text.replace('Chemweav', program)), '', { v3000: true }).text;
+      const bonds = again.split('\n').map((l) => l.split(/\s+/)).filter((l) => l[1] === 'V30' && l.length === 6 && /^\d+$/.test(l[2]) && /^\d+$/.test(l[3])), end = bonds.find((l) => l[3] === '10')![5];
+      expect(met(opened('mol', again)), label).toBe('O');
+      expect(bonds.filter((l) => l[3] !== '10' && (l[4] === end || l[5] === end)).map((l) => l[3]), label).toEqual([order]);
+    }
     // (EDC by its dimethylamino N: the carbodiimide's are beside two double bonds)
     const edc = to('EDC');
     expect(oneBondSmiles(edc.doc, edc.doc.atoms.get(edc.ids[2])!)?.slice(0, 2)).toBe('N(');

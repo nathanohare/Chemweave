@@ -1083,13 +1083,21 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
       const c = own ? matched(own, ownExt) : null;
       if (own && c) { ext = ownExt; reading = own; carried = c; }
     }
-    let turnedTo = false;
     // (a solvent or reagent on a hydrogen or ionic bond, met by the atom that takes it, the O of CH3OH: contactAtom)
     // (only where a file written again has it at that atom too: a listed compound's or cation's, and no atom map, which goes on the label's first atom)
-    if (!carried && !was.map && crossing.length && crossing.every((b) => b.hbond || b.look === 'ionic') && (isListedCation(g.label) || isLoneCompound({ label: g.label, charge: 0, isotope: 0, radical: undefined }))) {
-      const lone = readSpecies(g.label, { fragments: true }), k = lone && !lone.expected && !lone.drawn ? contactAtom(g.label, lone.graph) : 0;
-      const turned = k ? startingAt(lone!.graph, k) : null, c = turned && matched(turned, 0);
-      if (c) { ext = 0; reading = turned; carried = c; turnedTo = true; }
+    // (one at another atom, the methyl of CH3CN or the OH of AcOH, is kept there by its letter; with none that says it, the group stays drawn out)
+    let letter: number | null = null;
+    if ((!was.map || carried) && crossing.length && crossing.every((b) => b.hbond || b.look === 'ionic') && (isListedCation(g.label) || isLoneCompound({ label: g.label, charge: 0, isotope: 0, radical: undefined }))) {
+      const lone = readSpecies(g.label, { fragments: true }), whole = lone && !lone.expected && !lone.drawn && lone.graph.atoms.length <= MAX_LABEL_ATOMS ? lone.graph : null;
+      const usual = whole ? contactAtom(g.label, whole) : 0, met = (k: number) => { const turned = k ? startingAt(whole!, k) : whole!, c = matched(turned, 0); return c && { turned, c }; };
+      let got = whole && (usual || carried) ? met(usual) : null;
+      if (whole && !got) for (let i = 1; !got && i < g.label.length; i++) { // bounded: by the letters of a listed compound's label
+        const k = contactAtom(g.label, whole, i);
+        if (k !== usual && (got = met(k))) letter = i;
+      }
+      if (usual && carried && !got) continue;
+      if (got) letter ??= 0;
+      if (got && !carried) { ext = 0; reading = got.turned; carried = got.c; }
     }
     // Old files written here can use a one-atom group as an alias with an unreadable label.
     if (!reading && (!ours || g.atoms.length !== 1)) continue;
@@ -1102,12 +1110,11 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
     // atom's character, as it was drawn, or the label would be joined by its first atom, the O. By the file's own order
     // of the atoms, the label's: an SD or RXN file's group lists the one bonded outside first)
     const later = ours && crossing.length === 1 ? g.atoms.filter((k) => k < head).length : 0;
-    if (later > 0) {
+    if (later > 0 && letter === null) {
       const [b] = crossing, at = joinCharacter(g.label, later, b, isMetal(elementNumber(mol.atoms[b.a === head ? b.b : b.a].sym) ?? 0));
       if (at) b[b.a === head ? 'atA' : 'atB'] = at;
     }
-    // (a contact on the first atom of a solvent whose acceptor is another, the methyl of CH3CN: kept there by its letter)
-    if (!turnedTo && crossing.length && reading && crossing.every((b) => b.hbond || b.look === 'ionic') && g.label.length > 1 && !isListedCation(g.label) && contactAtom(g.label, reading) > 0) for (const b of crossing) b[b.a === head ? 'atA' : 'atB'] ??= 1;
+    if (letter) for (const b of crossing) b[b.a === head ? 'atA' : 'atB'] ??= letter;
     const centres = reading?.atoms.some((a) => a.chiral) ? near.filter((b) => inG.has(b.a) && hasWedge(b)) : [];
     const inner = centres.length ? { inner: centres.every((b) => mol.atoms[b.a].enh?.type === 'abs') ? 'abs' as const : 'unmarked' as const } : {};
     mol.atoms[head] = { sym: g.label, x: was.x, y: was.y, label: true, ...inner, ...(charge ? { charge } : {}), ...carried, ...(was.map ? { map: was.map } : {}), ...(was.enh ? { enh: was.enh } : {}) };
@@ -2040,9 +2047,10 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   for (const [i, n] of hTotal) {
     // (a file written here before counted a hydrogen near this atom, on a hydrogen or partial bond, as its own: more than its valence takes)
     const all = drawnHydrogens({ atoms, bonds }, final, i), own = drawnHydrogens({ atoms, bonds }, final, i, ownH), a = atoms[i], z = elementNumber(a.sym) ?? 0;
-    // (not of an element with higher valences, whose count may be right as it is: phosphorus)
-    const most = own < all && z < 10 && hasImplicitH(z) ? (z === 8 && !a.charge && (final.get(i) ?? []).some((k) => bonds[k].dative && bonds[k].b === i) ? 0 : implicitHydrogens(z, sums.get(i) ?? 0, a.charge ?? 0, a.rad === 2 ? 1 : a.rad ? 2 : 0)) : n;
-    const drawn = n - own > most ? all : own;
+    const near = own < all && hasImplicitH(z);
+    // (an element with higher valences, phosphorus or sulfur, has two more or four more in them: any odd number too many is not its own)
+    const most = near ? (z === 8 && !a.charge && (final.get(i) ?? []).some((k) => bonds[k].dative && bonds[k].b === i) ? 0 : implicitHydrogens(z, sums.get(i) ?? 0, a.charge ?? 0, a.rad === 2 ? 1 : a.rad ? 2 : 0)) : n;
+    const over = n - own - most, drawn = over > 0 && (z < 10 || z === 14 || over % 2 === 1) ? all : own;
     atoms[i].hCount = Math.max(0, n - drawn);
   }
   // CML's spinMultiplicity 1 is every ordinary atom's: it is a singlet only on a neutral carbon whose bonds and stated hydrogens use exactly two valences (:CH2), or three with no hydrogen where its bonds are aromatic (an N-heterocyclic carbene)
