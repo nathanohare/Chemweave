@@ -182,6 +182,34 @@ export function removeStructureFlags(doc: Doc, atomIds: Iterable<number>): numbe
   return gone.size;
 }
 
+/**
+ * The chiral flags of the structures among these atoms, each atom to the flag of its own: a salt's cation and its counterion
+ * each have theirs, or none.
+ */
+export function flagsOfSource(doc: Doc, atomIds: Iterable<number>): Map<number, Shape> {
+  const out = new Map<number, Shape>(), owners = flagOwners(doc);
+  if (!owners.size) return out;
+  const done = new Set<number>(), held = new Set(atomIds);
+  for (const id of held) {
+    if (done.has(id) || !doc.atoms.has(id)) continue;
+    const frag = doc.fragmentOf(id), flag = owners.get(minOf(frag));
+    for (const x of frag) { done.add(x); if (flag && held.has(x)) out.set(x, flag); }
+  }
+  return out;
+}
+
+/** Draw the flags of flagsOfSource in `doc`, each beside the structure made from its own; `to` gives a source atom's atom there. */
+export function putSourceFlags(doc: Doc, flags: ReadonlyMap<number, Shape>, to: (id: number) => number | undefined, width?: (text: string, size: number) => number): void {
+  const done = new Set<number>();
+  for (const [from, flag] of flags) {
+    const id = to(from);
+    if (id === undefined || done.has(id) || !doc.atoms.has(id)) continue;
+    const frag = doc.fragmentOf(id);
+    for (const x of frag) done.add(x);
+    addChiralFlag(doc, frag, flag.symbol as ChiralFlag, width);
+  }
+}
+
 /** Each atom's structure's chiral flag (atoms of a structure without one are left out), with the structure's lowest atom id; `known`: flagOwners already worked out. */
 export function flagsByAtom(doc: Doc, atomIds: Iterable<number>, known?: Map<number, Shape>): Map<number, { flag: ChiralFlag; frag: number }> {
   const out = new Map<number, { flag: ChiralFlag; frag: number }>();

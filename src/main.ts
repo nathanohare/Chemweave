@@ -49,7 +49,7 @@ import { cmdSel, htmlText } from './ui/escape';
 import { QUICK_ACCESS_FROM, buttonFor, buttonsFor, commandAt, commandOf, onDropArrow, setCommandTip, under } from './ui/command-button';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
-import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction } from './model';
+import { Doc, Atom, Bond, carryStereo, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { addInk } from './editor/stacking';
 import { Editor, TOOLS, typedElement, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
@@ -119,7 +119,7 @@ import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './u
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { cappedScale } from './ui/picture-scale';
 import { TEXT_OBJECT_FILE, WATCH_EVERY_MS, ZIPPED_OFFICE, bringInObjectSaves, downloadObjectFile, objectFile, watchObjectFile, wholeObjectFile } from './ui/watch-object-file';
-import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
+import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies, chargedWithRepeats, groupedIonFragments } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -127,7 +127,7 @@ import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { moveStructure } from './chem/move-structure';
 import { BRACKETS_UNSETTLED, relaidWithBrackets, timesUnsettled, type Relaid } from './chem/bracket-refit';
-import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
+import { addChiralFlag, chiralPrefs, flagOwners, flagsOfSource, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
 import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readMenuClipboard, readWebClipboard, readWebMenu, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused, NO_TEXT_IN_DRAWING } from './io/clipboard';
@@ -4641,7 +4641,7 @@ interface StepSpecies {
   smiles?: string;
   /** Its CXSMILES with the and/or groups named as the drawing names them (&3), for a reaction SMILES. */
   smilesAsDrawn?: string;
-  /** Its groups couldn't be named as the drawing names them (smilesAsDrawn): the reaction's are numbered species by species. */
+  /** Its groups couldn't be named as the drawing names them (smilesAsDrawn): in a reaction SMILES this species' are numbered as its own. */
   asDrawnFailed?: boolean;
   /** Read by the engine, but too deeply nested for a SMILES to be written (no SMILES). */
   tooDeep?: boolean;
@@ -4876,10 +4876,11 @@ async function assistantItems(): Promise<SendItem[] | null> {
         if (p) { ofPolymer.add(p.smiles); polymerNotes.add(polymerNote(p)); }
       }
       const species = rows.filter((r) => r.role !== 'Conditions');
-      // (the groups as the drawing names them, unless one species' couldn't be: then species by species)
-      const shared = !rows.some((r) => r.asDrawnFailed);
-      const named = shared ? rows.map((r) => (r.smilesAsDrawn ? { ...r, smiles: r.smilesAsDrawn } : r)) : rows;
+      // (the groups as the drawing names them; a species whose couldn't be named so is numbered as its own)
+      const named = rows.map((r) => (r.smilesAsDrawn ? { ...r, smiles: r.smilesAsDrawn } : r));
       const part = (role: StoichRole) => named.filter((r) => r.role === role).map((r) => r.smiles || `[${r.name || 'unreadable structure'}]`);
+      // (with whose naming each one's and/or groups follow: its own, where they couldn't be named as the drawing names them)
+      const ofRole = (role: StoichRole) => named.filter((r) => r.role === role).map((r) => ({ smiles: r.smiles || `[${r.name || 'unreadable structure'}]`, own: !!r.asDrawnFailed }));
       const conditions = rows.filter((r) => r.role === 'Conditions').map((r) => r.name).filter(Boolean);
       // every species read: one reaction CXSMILES (its groups' atoms counted across the reaction);
       // otherwise the species as they are, each one's own groups dropped, round the one not read
@@ -4888,7 +4889,7 @@ async function assistantItems(): Promise<SendItem[] | null> {
       const alone = (role: StoichRole) => part(role).join(' + ') || 'none';
       const text = ofPolymer.size ? `reactants: ${alone('Starting material')}; reagents: ${alone('Reagent')}; products: ${alone('Product')}`
         : species.every((r) => r.smiles)
-        ? reactionSmiles({ reactants: part('Starting material'), agents: part('Reagent'), products: part('Product') }, shared)
+        ? reactionSmiles({ reactants: ofRole('Starting material'), agents: ofRole('Reagent'), products: ofRole('Product') }, true)
         : `${part('Starting material').map(bare).join('.')}>${part('Reagent').map(bare).join('.')}>${part('Product').map(bare).join('.')}`;
       lines.push(`Step ${i + 1}: ${text}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}`);
     }
@@ -5232,6 +5233,8 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   // (without a bond Shift+clicked out of the selection, as Copy leaves it)
   const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn', true, chemistryFrom());
   // (a polymer's SMILES says which atoms repeat; its and/or groups are its own, so the others' are then numbered species by species)
+  // (a polymer is written on its own, so its and/or groups are numbered as its own; the other
+  // species keep the names the drawing gives them, and only this one's are renamed)
   if (as === 'smiles') for (const r of rows) if (r.polymer) { r.smiles = (await polymerFrom(r.polymer))?.smiles; delete r.smilesAsDrawn; if (hasStereoGroups(r.smiles ?? '')) r.asDrawnFailed = true; }
   const notDrawnOut = rows.filter((r) => r.repeatLeft);
   if (notDrawnOut.length) { flash(`Not copied: ${notDrawnOut.map((r) => r.name || 'a structure').join(', ')}: ${REPEAT_LEFT_SMILES}`, 8000); return; }
@@ -5248,8 +5251,7 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   });
   // (the species' and/or groups as the drawing names them, so a group spanning two species is one
   // group in the reaction; outside review of #1078)
-  // (when one species' groups couldn't be named so, every species' are numbered species by species)
-  const shared = !rows.some((r) => r.asDrawnFailed);
+  // (the one species whose groups couldn't be named so is numbered as its own)
   // (an RXN file's counts line has room for 999 molecules in each part of a reaction: more is said, not written over itself)
   let text: string;
   // (what RXN V2000 can't hold: and/or stereo groups, a species V2000 can't hold, more than 999 molecules in a part of
@@ -5260,7 +5262,9 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
     ...(Math.max(counted.reactants.length, counted.agents.length, counted.products.length) > 999 ? ['more than 999 molecules in one part of a reaction'] : []),
   ])].join(' or ');
   try {
-    text = as === 'smiles' ? reactionSmiles(parts((r) => (shared ? r.smilesAsDrawn : undefined) ?? r.smiles!), shared)
+    // (the groups as the drawing names them; the one species whose couldn't be named so, a polymer
+    // written on its own among them, is numbered as its own and no longer takes the others' apart)
+    text = as === 'smiles' ? reactionSmiles(parts((r) => ({ smiles: r.smilesAsDrawn ?? r.smiles!, own: !!r.asDrawnFailed })), true)
       : why ? rxnBlockV3000(parts((r) => r.molblockV3000!())) : rxnBlock(parts((r) => r.molblock!));
   } catch (e) { flash(`Not copied: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
   const left = rows.some((r) => r.role === 'Conditions') ? ' Conditions written as text are omitted.' : '';
@@ -6649,12 +6653,18 @@ async function copySvgOfSelection(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
   // (a bond Shift+clicked out of the selection left out, as Copy leaves it)
   const sel = editor.copyTargets(editor.copySelection());
-  // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
-  // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
-  // picture, which the drawing keeps whole)
-  const inside = keepDrawingInPictures ? writeCdxml(embedDrawingOf(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : null;
+  // (with the drawing inside, so the SVG pastes back here as the drawing: the copy is taken before
+  // the picture is waited for, since another tab can come to the front meanwhile. Only what the
+  // picture shows, picture-embed.ts; not with a cropped picture, which the drawing keeps whole)
+  const copy = keepDrawingInPictures ? embedDrawingOf(doc, sel) : null;
+  const was = doc.contentsKey, version = doc.version;
   const turn = copyTurnNow();
   const got = await drawingSvgToShare(doc, sel);
+  // (the stereo labels the picture shows: the copy holds them as they were before that wait, which
+  // is before they were worked out, so they are taken again once they have settled, where the same
+  // drawing is still showing. A picture and the drawing inside it must never say different things.)
+  if (copy && doc.stereo && doc.contentsKey === was && doc.version === version) carryStereo(copy, doc.stereo);
+  const inside = copy ? writeCdxml(copy, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : null;
   if (!got) { flash(NOTHING_TO_COPY); return; }
   if (!got.svg) { flash(SVG_NOT_READ, 8000); return; }
   let svg = got.svg;
@@ -21185,6 +21195,24 @@ function smallPicture(d: Doc, w: number, h: number, most: number, pad: number, b
 }
 
 /**
+ * A structure's atoms with those of the counterions grouped with it (its own fragment first): a
+ * salt is one compound, so the R-Group Table weighs it whole and Expand Generic Structure draws
+ * every copy with its counterion, as the Compound Library and the numbering read it.
+ */
+function withGroupedIons(root: number): number[] {
+  const ids = [...doc.fragmentOf(root)];
+  if (!chargedWithRepeats(doc, ids, repeatGroups(doc))) return ids;
+  const held = new Set(ids);
+  for (const g of groupedIonFragments(doc, held)) for (const x of g) if (!held.has(x)) { held.add(x); ids.push(x); }
+  return ids;
+}
+
+/** The counterions typed as text (BF4−) and grouped with a structure's atoms (withGroupedIons): counted and copied with it as the drawn ones are. */
+function typedIonsOf(root: number, ids: readonly number[]): Caption[] {
+  return chargedWithRepeats(doc, [...doc.fragmentOf(root)], repeatGroups(doc)) ? groupedIons(doc, ids, editor.measure()) : [];
+}
+
+/**
  * Chemistry > Polymers and R-Groups > R-Group Table: a table under a core structure with R groups (R1, R2…) listing what
  * each group is in each compound, with each compound's number, formula and mass calculated by
  * putting its groups in place. The result is an ordinary table, so anything in it can be typed over.
@@ -21192,7 +21220,7 @@ function smallPicture(d: Doc, w: number, h: number, most: number, pad: number, b
 async function rGroupTable(): Promise<void> {
   const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
   if (root === null || !doc.atoms.has(root)) { flash('Select a structure with R groups (R1, R2, X…) first.'); return; }
-  const ids = [...doc.fragmentOf(root)];
+  const ids = withGroupedIons(root);
   const groups = rGroupsOf(doc, ids, true);
   if (!groups.length) { flash('This structure has no R groups. Type R1, R2… (or R, X, Ar) as atom labels where the groups go.'); return; }
   const labels = groups.map((g) => g.label);
@@ -21210,7 +21238,7 @@ async function rGroupTable(): Promise<void> {
   };
   // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
   const massesOf = (values: GroupValue[][]): Promise<RowMass[]> => {
-    const mols = rowMolfiles(doc, ids, labels, values.map((v) => ({ values: v })));
+    const mols = rowMolfiles(doc, ids, labels, values.map((v) => ({ values: v })), placeSpecies(doc, typedIonsOf(root, ids), editor.measure()));
     return rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))),
       (m, r) => (m?.left.length ? countedRow(doc, m, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins)) : undefined));
   };
@@ -21292,7 +21320,7 @@ const EXPAND_MAX = 200;
 async function expandGeneric(): Promise<void> {
   const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
   if (root === null || !doc.atoms.has(root)) { flash('Select a generic structure first (R groups, an element list such as [Cl, Br, I], or a variable attachment).'); return; }
-  const ids = [...doc.fragmentOf(root)];
+  const ids = withGroupedIons(root);
   const sites = genericSites(doc, ids, true);
   if (!sites.length) { flash('This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.'); return; }
   const here = sameDrawing('Drawing the structures', 'done');
@@ -21372,7 +21400,7 @@ async function expandGeneric(): Promise<void> {
   let unchecked = 0, failed = false;
   if (got.dedupe === 'true') {
     // (with the chiral flag each copy is drawn with: a racemate marked Rac is one too)
-    const flag = structureFlag(doc, ids);
+    const flag = flagsOfSource(doc, ids);
     const mols = variants.map((v) => variantMolfile(v, flag));
     // (only the SMILES are needed, not the analysis's properties)
     const res = await chem.smiles(mols.map((m) => ({ molblock: m.molblock }))).catch(() => null);
@@ -21395,7 +21423,7 @@ async function expandGeneric(): Promise<void> {
   if (!keep.length) { flash(unfit ? `Nothing to draw: the drawn group can't take the place of ${unfitAt}. Change it in the R-Group Table and expand again.` : 'Nothing to draw: every choice left the structure empty.', 8000); return; }
   rGroupLast.prefix = got.prefix;
   // the source's box with its labels, so the copies start clear of it and level with its top
-  const coreAtoms = new Set(ids);
+  const coreAtoms = new Set(ids), ions = typedIonsOf(root, ids);
   const coreBox = structureBox(doc, coreAtoms, editor.measure()) ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
   // to the right of everything on the page at the heights the copies take, so nothing is drawn over (worked out before
   // the copies are on the page)
@@ -21404,7 +21432,7 @@ async function expandGeneric(): Promise<void> {
   const numbers = rowNumbers(keep.length, got.prefix);
   let made: number[][] = [];
   doc.edit('Expand Generic Structure', () => {
-    made = drawCopies(doc, ids, keep.map((vi) => variants[vi]), { right, top: coreBox.y1 }, () => editor.measure(), (t, size) => measureText(t, size));
+    made = drawCopies(doc, ids, keep.map((vi) => variants[vi]), { right, top: coreBox.y1 }, () => editor.measure(), (t, size) => measureText(t, size), ions);
     const m = editor.measure();
     keep.forEach((vi, k) => {
       const atoms = made[k];

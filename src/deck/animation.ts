@@ -483,10 +483,15 @@ function animateNew(list: Anim[], id: number, { was, now }: { was: string[]; now
     const own = of.get(k);
     if (own) { prev = own; continue; }
     if (kept.has(k)) continue;
-    const later = before.filter((x) => ahead(x, k)), next = later.length ? of.get(back ? Math.max(...later) : Math.min(...later)) : undefined, like = prev ?? next!;
+    const later = before.filter((x) => ahead(x, k)), next = later.length ? of.get(back ? Math.max(...later) : Math.min(...later)) : undefined;
+    // (every paragraph ahead of this one is blank now: it goes by the nearest one behind it instead,
+    // and comes in after it, as it would after a paragraph that still has text)
+    const earlier = before.filter((x) => x !== k && !ahead(x, k)), behind = earlier.length ? of.get(back ? Math.min(...earlier) : Math.max(...earlier)) : undefined;
+    const like = prev ?? next ?? behind, after = prev ?? (next ? undefined : behind);
+    if (!like) continue;
     const a: Anim = { ...like, target: { ...like.target, para: k } };
     let at = list.indexOf(like);
-    if (prev) {
+    if (after) {
       // (paragraphs that come in together stay together; what plays with or after the one before goes on doing so)
       if (next && next.start !== 'click') a.start = next.start;
       at++;
