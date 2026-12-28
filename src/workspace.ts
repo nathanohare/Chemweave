@@ -2049,7 +2049,7 @@ export class Workspace {
     if (saving) this.notLent(tab);
     const told: string[] = [];
     // (a copy kept for recovery or a restart has what only a CDX file holds too: the drawing may go back to one)
-    const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' || copy, notes: told }));
+    const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' || copy, notes: told, staleStereoOut: !!labels.length }));
     if (ext !== 'cdx') return { data: text, type: CDXML, note: saveNoteWith(told.length ? ` (${told.join('; ')})` : '', labels) };
     const data = cdxmlToCdx(text, told);
     return { data, type: CDX, note: saveNoteWith(told.length ? ` (${told.join('; ')})` : '', labels) };

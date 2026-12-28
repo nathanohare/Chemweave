@@ -590,6 +590,12 @@ export interface StereoInfo {
   asFirst?(kind: 'a' | 'b', id: number): boolean;
   /** What the rules first worked out for a label from ChemDraw's file that has been asked about (asFirst); undefined when nothing was. */
   firstOf?(kind: 'a' | 'b', id: number): string | null | undefined;
+  /**
+   * True while nothing has been worked out for it since its structure changed, or the engine failed
+   * on it: what it shows is what it showed before, which may now be wrong. A file made of the
+   * drawing leaves such a label out rather than write one that says the wrong thing.
+   */
+  stale?(kind: 'a' | 'b', id: number): boolean;
   /** Changes whenever a label does. */
   readonly version?: number;
   /** False while labels shown are still being worked out (chem/off-screen-stereo.ts). */
@@ -608,11 +614,12 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
   if (!info) return null;
   // (nothing asked of the engine for it: nothing to keep)
   if (!passing && (info.settled === false || (info.settled && !info.version))) return null;
-  type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean };
+  type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean; stale?: boolean };
   const keep = (kind: 'a' | 'b', id: number): Kept => ({
     label: kind === 'a' ? info.atom(id) : info.bond(id),
     ...(info.undecided ? { undecided: info.undecided(kind, id) } : {}),
     ...(info.asFirst ? { asFirst: info.asFirst(kind, id) } : {}),
+    ...(info.stale ? { stale: info.stale(kind, id) } : {}),
   });
   const a = new Map<number, Kept>(), b = new Map<number, Kept>();
   for (const id of atoms) a.set(id, keep('a', id));
@@ -623,6 +630,7 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
     bond: (id) => b.get(id)?.label,
     ...(info.undecided ? { undecided: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.undecided } : {}),
     ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
+    ...(info.stale ? { stale: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.stale } : {}),
     version: info.version ?? 0,
   };
 }

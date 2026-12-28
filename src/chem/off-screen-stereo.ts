@@ -156,6 +156,16 @@ class OffScreenStereo implements StereoInfo {
     return this.bonds.get(id);
   }
 
+  /** Nothing worked out for it yet: it shows what the drawing was given, which an edit since may have made wrong. */
+  stale(kind: 'a' | 'b', id: number): boolean {
+    this.look();
+    if (!this.open.length) return false;
+    const b = kind === 'b' ? this.doc.bonds.get(id) : undefined;
+    if (kind === 'b' && !b) return false;
+    const ids = b ? [b.a1, b.a2] : [id];
+    return this.open.some((o) => ids.some((x) => o.frag.has(x)));
+  }
+
   get version(): number { this.look(); return this.got; }
   get settled(): boolean { this.look(); return !this.open.length; }
 

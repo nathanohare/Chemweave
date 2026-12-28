@@ -632,7 +632,7 @@ function pseudohalidesBracketed(label: string): string {
   if (hydroxides) return `${label.slice(0, from)}(OH)${hydroxides[1]}${hydroxides[2]}`;
   // (on a metal that has oxo cyanides, VOCN2 is VO(CN)2, not a cyanate)
   const m = (OXO_METALS.has(metal[0]) ? /(SCN|NCS|NCO|CN)(?:([2-8])(?!\d)(?![+\-−=≡#])|(?=(?:Cl|Br|I|F)(?![a-z])\d?(?:$|[A-Z(])))/ : /(SCN|NCS|OCN|NCO|CN)(?:([2-8])(?!\d)(?![+\-−=≡#])|(?=(?:Cl|Br|I|F)(?![a-z])\d?(?:$|[A-Z(])))/).exec(rest);
-  if (!m || !ligandsOnly(rest.slice(0, m.index).replace(OXO_METALS.has(metal[0]) ? /^O2?(?=$|Cl|Br|F|I)/ : /^$/, '')) || (m[2] === '2' && !m.index && CYANAMIDES.has(metal[0]))) return label;
+  if (!m || !ligandsOnly(rest.slice(0, m.index).replace(OXO_METALS.has(metal[0]) ? /^O2?(?=$|Cl|Br|F|I)/ : /^$/, '')) || (m[1] === 'CN' && m[2] === '2' && !m.index && CYANAMIDES.has(metal[0]))) return label;
   return `${label.slice(0, from + m.index)}(${m[1]})${m[2] ?? ''}${rest.slice(m.index + m[0].length)}`;
 }
 
@@ -692,6 +692,13 @@ export function peroxideAfter(label: string): string {
   const metal = /^[[(]?([A-Z][a-z]?)/.exec(start)?.[1];
   if (p && acid && metal && BEFORE_PORPHYRIN.test(start) && isMetal(elementNumber(metal) ?? 0) && !startsAsGroup(label)) return `${start}(${p[0].slice(0, 3)})(O2${acid[0]})${after.slice(acid[0].length)}`;
   if (p && porphyrinWithO(start) && AFTER_O2.test(after)) return `${start}(${p[0].slice(0, 3)})(O2)${after}`;
+  // (the porphyrin in brackets of its own, Fe(TPP)O2 and Fe(TPP)(C6F5)O2, as FeTPPO2 and FeC6F5TPPO2 are:
+  // the O2 is the metal's dioxygen, not two oxo on an iron porphyrin)
+  const boxed = /\((?:TPP|OEP)\)(?:\((?:C6[HF]5|Ph|Me)\))?O2/.exec(label);
+  if (boxed) {
+    const front = label.slice(0, boxed.index), rest = label.slice(boxed.index + boxed[0].length);
+    if (porphyrinWithO(front) && AFTER_O2.test(rest)) return `${front}${boxed[0].slice(0, -2)}(O2)${rest}`;
+  }
   return label.replace(/(^|\[)\(O2\)([A-Z][a-z]?)(?=[([A-Z])/, (all, open: string, m: string, at: number) =>
     (isMetal(elementNumber(m) ?? 0) && !startsAsGroup(label.slice(at + all.length - m.length)) ? `${open}${m}(O2)` : all));
 }

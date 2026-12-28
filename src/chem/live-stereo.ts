@@ -52,6 +52,8 @@ export class LiveStereo implements StereoInfo {
   private again = false;
   /** Atoms of structures the engine failed on (it stopped or was restarted): worked out again by retry(). */
   private failed = new Set<number>();
+  /** Atoms of structures the engine is being asked about now: their labels are the ones they had before. */
+  private working = new Set<number>();
   private restarts = 0;
 
   constructor(private doc: Doc, private run: StereoRunner) {
@@ -84,6 +86,15 @@ export class LiveStereo implements StereoInfo {
 
   undecided(kind: 'a' | 'b', id: number): boolean {
     return kind === 'a' ? this.undecidedAtoms.has(id) : this.undecidedBonds.has(id);
+  }
+
+  /** Nothing worked out for it since the drawing changed, the engine failed on it, or it is being asked about now. */
+  stale(kind: 'a' | 'b', id: number): boolean {
+    if (this.watch.all) return true;
+    const b = kind === 'b' ? this.doc.bonds.get(id) : undefined;
+    if (kind === 'b' && !b) return false;
+    const ids = b ? [b.a1, b.a2] : [id];
+    return ids.some((x) => this.watch.ids.has(x) || this.failed.has(x) || this.working.has(x));
   }
 
   /** All atoms with an R/S label, and all bonds with an E/Z label. */
@@ -166,6 +177,7 @@ export class LiveStereo implements StereoInfo {
     }
     this.report(changedAtoms, changedBonds);
 
+    for (const p of pending) for (const id of p.frag) this.working.add(id);
     for (let i = 0; i < pending.length; i += STEREO_BATCH) {
       const part = pending.slice(i, i + STEREO_BATCH);
       const generation = this.restarts;
@@ -181,9 +193,11 @@ export class LiveStereo implements StereoInfo {
           this.known.delete(id);
           for (const b of doc.adj.get(id) ?? []) if (this.bondLabels.delete(b)) changedBonds.add(b);
         }
+        for (const p of part) for (const id of p.frag) this.working.delete(id);
         this.report(changedAtoms, changedBonds);
         continue;
       }
+      for (const p of part) for (const id of p.frag) this.working.delete(id);
       if (this.cache.size > CACHE_MAX) this.cache.clear();
       part.forEach((p, k) => {
         if (!results[k].retryable) this.cache.set(p.key, results[k]);

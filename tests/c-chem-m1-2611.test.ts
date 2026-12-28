@@ -1,0 +1,269 @@
+// @vitest-environment jsdom
+//
+// Coordinators #2611: the seventeen medium findings of the chemistry sweep (reading, drawing and editing).
+// Each typed label is compared with the same compound written another way, which the program already read as it should,
+// so no chemistry value is taken from the code under test; where a value stands on its own, its source is in a comment.
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc, type StereoInfo } from '../src/model';
+import { toMolfile } from '../src/chem/molfile';
+import { countElectrons } from '../src/chem/electrons';
+import { labelGraph } from '../src/chem/labels';
+import { expandBetween } from '../src/chem/expand-bridge';
+import { lineLigands } from '../src/chem/hapto-kekule';
+import { placeRing, ringDir, ringOnAtom } from '../src/chem/chemgeom';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { LiveStereo } from '../src/chem/live-stereo';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+const canon = (s: string): string => { const m = RDKit.get_mol(s); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
+
+/** A label of its own, with `bonds` plain bonds drawn to it. */
+function drawn(text: string, bonds = 0): { doc: Doc; id: number } {
+  const doc = new Doc();
+  let id = 0;
+  doc.edit('Draw', () => {
+    id = doc.addAtom(0, 0, 6, { label: text }).id;
+    for (let k = 0; k < bonds; k++) doc.addBond(doc.addAtom(k ? 20 : -20, 0, 6).id, id);
+  });
+  return { doc, id };
+}
+/** What the label stands for, as the chemistry engine writes it. */
+const reads = (text: string, bonds = 0): string => { const { doc } = drawn(text, bonds); return canon(toMolfile(doc, doc.atoms.keys()).molblock); };
+/** The ligands the Electron Count breakdown lists for the label, by name and type. */
+const ligands = (text: string): string[] => { const { doc, id } = drawn(text); return countElectrons(doc, id).flatMap((m) => m.ligands.map((l) => `${l.name} x${l.count} ${l.type}`)); };
+/** What the label weighs, as the chemistry engine says, to the hundredth. */
+const mass = (text: string): string => { const { doc } = drawn(text); const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys()).molblock); if (!m) return 'refused'; try { return (JSON.parse(m.get_descriptors()).amw as number).toFixed(2); } finally { m.delete(); } };
+/** Each metal's oxidation state, electron count and notes. */
+const counted = (text: string) => { const { doc, id } = drawn(text); return countElectrons(doc, id).map((m) => [m.oxidation, m.electrons, m.notes.length]); };
+
+describe('a label of a metal or a group read from either end', () => {
+  it('keeps the count and charge of oxygens in brackets at its end after a nitro group', () => {
+    for (const [one, other] of [['NO2CH2CH2(S)2', 'O2NCH2CH2(S)2'], ['NO2C6H4(O)2', 'O2NC6H4(O)2']]) {
+      expect(reads(one), one).toBe(reads(other));
+    }
+  });
+  it('keeps a dihydrogen ligand on a metal the molecule it is', () => {
+    // (the first dihydrogen complex, W(CO)3(PCy3)2(H2), holds an H–H: Kubas, Ryan, Swanson, Vergamini and Wasserman,
+    // J. Am. Chem. Soc. 1984, 106, 451. Two hydrides, W(H)2(CO)3(PCy3)2, are the other compound)
+    expect(reads('W(H2)(CO)3(PCy3)2')).toContain('[H][H]');
+    expect(reads('W(H)2(CO)3(PCy3)2')).not.toContain('[H][H]');
+  });
+  it('names each ligand of the electron count as it is typed', () => {
+    expect(ligands('Pd(OAc)OCOCF3')).toEqual(['OAc x1 X', 'OCOCF3 x1 X']);
+    expect(ligands('PdOC6H4SO3Me')).toEqual(['OC6H4SO3Me x1 X']);
+  });
+  it('reads a CHO after two groups as an alkoxy group', () => {
+    for (const [one, other] of [['EtMeCHO', 'OCHEtMe'], ['Ph2CHO', 'OCHPh2'], ['iPrMeCHO', 'OCHiPrMe']]) expect(reads(one, 1), one).toBe(reads(other, 1));
+    // (an aldehyde keeps its carbonyl: one group before the CHO, or none)
+    expect(reads('MeCHO')).toBe(canon('CC=O'));
+    expect(reads('PhCHO')).toBe(canon('O=Cc1ccccc1'));
+  });
+  it('is read quickly when it holds thousands of groups in brackets', () => {
+    // (before: 1.6 s to go through this label, which is too long to read in the end; the check is loose, for a busy machine)
+    const text = '4-Me' + '(CH2)'.repeat(2000) + 'C6H4';
+    const at = Date.now();
+    expect(labelGraph(text, 1)).toBeNull();
+    expect(Date.now() - at).toBeLessThan(2000);
+    // (one short enough to read is read as the same chain written without the brackets)
+    expect(labelGraph('(CH2)20C6H4', 1)?.atoms.length).toBe(labelGraph('CH2'.repeat(20) + 'C6H4', 1)?.atoms.length);
+  });
+  it('is drawn out quickly when it holds thousands of groups on a metal', () => {
+    // (before: 1.1 s to go through this label, which is too long to draw out in the end; the check is loose, for a busy machine)
+    const { doc } = drawn('Pd' + 'CH2'.repeat(4000));
+    const at = Date.now();
+    expect(toMolfile(doc, doc.atoms.keys()).molblock).not.toContain('Pd');
+    expect(Date.now() - at).toBeLessThan(2000);
+    // (one short enough is still drawn out)
+    expect(reads('Pd' + 'CH2'.repeat(10))).toBe(reads('Pd(CH2)10'));
+  });
+});
+
+describe('a file made of a drawing whose stereochemistry labels are not ready', () => {
+  it('leaves out the labels of the atoms edited since they were last calculated', async () => {
+    const doc = new Doc();
+    let wedge = 0, centre = 0;
+    doc.bulk(() => {
+      const c = doc.addAtom(100, 100, 6, { showStereo: true }), me = doc.addAtom(87.5, 92.8), n = doc.addAtom(100, 114.4, 7), acid = doc.addAtom(112.5, 92.8);
+      doc.addBond(c.id, me.id); wedge = doc.addBond(c.id, n.id, 1, 'wedge').id; doc.addBond(c.id, acid.id);
+      doc.addBond(acid.id, doc.addAtom(112.5, 78.4, 8).id, 2); doc.addBond(acid.id, doc.addAtom(125, 100, 8).id);
+      centre = c.id;
+    });
+    // the engine answers the first time and then hangs, as one that has stopped does
+    let answers = 0;
+    const live = new LiveStereo(doc, async () => (answers++ ? new Promise(() => []) : [{ ok: true, atoms: [[0, 'S']], bonds: [] }]));
+    doc.stereo = live;
+    await live.update();
+    expect((doc.stereo as StereoInfo).atom(centre)).toBe('S');
+    doc.edit('flip', () => doc.updateBond(wedge, { display: 'hashWedge' }));
+    void live.update();
+    await Promise.resolve();
+    expect((doc.stereo as StereoInfo).stale!('a', centre)).toBe(true);
+    expect(writeCdxml(doc, { name: 'a.cdxml' })).toContain('(S)');
+    const left = writeCdxml(doc, { name: 'a.cdxml', staleStereoOut: true });
+    expect(left).not.toContain('(S)');
+    expect(left).not.toMatch(/AS="S"/);
+  });
+});
+
+describe('a metal with oxygen or a nitrosyl typed in its label', () => {
+  it('holds the oxygen of a porphyrin end-on, however the label is written', () => {
+    // (on an iron porphyrin O2 is held end-on and bent, Fe–O–O about 131°, not side-on as a peroxide:
+    // Bertini, Gray, Lippard and Valentine, Bioinorganic Chemistry, 1994, chapter 4, table 4.8)
+    expect(ligands('FeTPP(O2)(1-MeIm)')).toEqual(['TPP x1 L2X2', 'O2 x1 L', '1-MeIm x1 L']);
+    expect(counted('FeTPP(O2)(1-MeIm)')).toEqual([[2, 18, 1]]);
+    for (const [one, other] of [['Fe(TPP)O2', 'FeTPPO2'], ['Fe(TPP)(C6F5)O2', 'FeC6F5TPPO2']]) expect(reads(one), one).toBe(reads(other));
+    // (a peroxide on a metal with no such macrocycle is still side-on, and a hydroperoxide is left as it is)
+    expect(ligands('Pt(O2)(PPh3)2')).toEqual(['O2 x1 X2', 'PPh3 x2 L']);
+  });
+  it('reads a pentamethylcyclopentadienyl before a nitrosyl as one, not as a pyridine', () => {
+    for (const text of ['NiC5Me5NO', 'NiC5D5NO']) {
+      expect(ligands(text).map((l) => l.replace(/C5D5/, 'C5Me5')), text).toEqual(ligands('NiCp*NO').map((l) => l.replace(/Cp\*/, 'C5Me5')));
+    }
+    expect(counted('NiC5Me5NO')).toEqual(counted('Ni(C5Me5)NO'));
+    // (what follows a pyridine written as a formula is still its own ligand: PdC5H5NOAc is a pyridine and an acetate)
+    expect(ligands('PdC5H5NOAc')).toEqual(['C5H5N x1 L', 'OAc x1 X']);
+  });
+});
+
+describe('Expand Label on a group drawn between two bonds', () => {
+  /** A chain of seven carbons – [bridge] – C(–CONH–F), with the amide arm turned by `arm` and the chain by `deg`. */
+  function built(bridge: string, deg: number, arm: number): { doc: Doc; id: number } {
+    const doc = new Doc();
+    const dir = (a: number, r: number, from = { x: 0, y: 0 }) => ({ x: from.x + r * Math.cos(a * Math.PI / 180), y: from.y + r * Math.sin(a * Math.PI / 180) });
+    const id = doc.edit('Draw', () => {
+      const put = (q: { x: number; y: number }, z = 6, more = {}) => doc.addAtom(q.x, q.y, z, more).id;
+      const lab = put({ x: 0, y: 0 }, 6, { label: bridge });
+      let left = put({ x: -20, y: 0 });
+      doc.addBond(lab, left);
+      for (let k = 2; k <= 7; k++) { const n = put({ x: -20 * k, y: k % 2 ? 0 : 10 }); doc.addBond(left, n); left = n; }
+      const rp = dir(deg, 20), r = put(rp);
+      doc.addBond(lab, r);
+      const ap = dir(arm, 20, rp), am = put(ap, 6, { label: 'CONH' });
+      doc.addBond(r, am);
+      doc.addBond(am, put(dir(arm, 20, ap), 9));
+      return lab;
+    });
+    return { doc, id };
+  }
+  const written = (doc: Doc) => canon(toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock);
+  it('leaves an amide drawn beside it saying what it said', () => {
+    let turned = 0;
+    for (const bridge of ['CH2CH2', 'CH2CH2CH2']) for (const deg of [0, 45, 90, 135, 180, 225, 270, 315]) for (const arm of [0, 45, 90, 135, 180, 225, 270, 315]) {
+      const { doc, id } = built(bridge, deg, arm);
+      const before = written(doc);
+      doc.edit('Expand Label', () => { expandBetween(doc, id); });
+      expect(written(doc), `${bridge} ${deg} ${arm}`).toBe(before);
+      if (before.includes('NC(=O)F')) turned++;
+    }
+    // (the amide is drawn both ways round among these: the drawings are not all the same compound)
+    expect(turned).toBeGreaterThan(0);
+  });
+  it('leaves a mapped atom number on the atom it was given to', () => {
+    const doc = new Doc();
+    const id = doc.edit('Draw', () => {
+      const a = doc.addAtom(0, 0, 6, { label: 'CONH', mapNo: 1 }).id;
+      const l = doc.addAtom(-17, 10, 6).id, r = doc.addAtom(17, 10, 6).id;
+      doc.addBond(doc.addAtom(34, 0, 6).id, r);
+      doc.addBond(a, l); doc.addBond(a, r);
+      return a;
+    });
+    const mapped = () => canon(toMolfile(doc, doc.atoms.keys(), '', { maps: true, files: true }).molblock);
+    const before = mapped();
+    expect(before).toContain(':1]');
+    doc.edit('Expand Label', () => { expandBetween(doc, id); });
+    expect(mapped()).toBe(before);
+  });
+});
+
+describe('a ring drawn on an atom that is bonded to a metal', () => {
+  /** The orders of the bonds at the atom a benzene is drawn on, which is bonded to `other`. */
+  function ring(z: number, other: number): number[] {
+    const doc = new Doc();
+    const id = doc.edit('Draw', () => {
+      const a = doc.addAtom(0, 0, z).id;
+      doc.addBond(doc.addAtom(-20, 0, other).id, a);
+      return a;
+    });
+    doc.edit('Ring', () => { placeRing(doc, ringOnAtom(doc.atoms.get(id)!, ringDir(doc, id), 6, 20), { aromatic: true }); });
+    return [...doc.bonds.values()].filter((b) => b.a1 === id || b.a2 === id).map((b) => b.order).sort();
+  }
+  it('leaves a boron the three bonds it has room for', () => {
+    // (boron's three bonds: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, chapter 6)
+    expect(ring(5, 46)).toEqual(ring(5, 6));
+    expect(ring(5, 46)).toEqual([1, 1, 1]);
+    // (a carbon and a silicon bonded to a metal are as they were, and so is a nitrogen, whose bond to it is the lone pair it gives)
+    for (const z of [6, 14]) expect(ring(z, 46), String(z)).toEqual(ring(z, 6));
+    expect(ring(7, 46)).toEqual([1, 1, 2]);
+  });
+});
+
+describe('a drawing with a line from every atom of a chain to one metal', () => {
+  it('is read without looking through the chain again for every atom', () => {
+    const doc = new Doc();
+    let metal = 0;
+    doc.edit('Draw', () => {
+      metal = doc.addAtom(0, 0, 26).id;
+      let last = -1;
+      for (let k = 0; k < 4000; k++) {
+        const a = doc.addAtom(20 + 20 * k, 40, 6).id;
+        if (last >= 0) doc.addBond(last, a);
+        doc.addBond(metal, a, 1, 'dative');
+        last = a;
+      }
+    });
+    // (before: 1.4 s for 4,000 atoms, and four times that for 8,000; the check is loose, for a busy machine)
+    const at = Date.now();
+    expect(lineLigands(doc, [metal], new Set(doc.atoms.keys()))[0]?.atoms.length).toBe(4000);
+    expect(Date.now() - at).toBeLessThan(1000);
+  });
+});
+
+describe('a label whose ligands are written without brackets', () => {
+  it('reads halides in brackets of their own as the bare ones are read', () => {
+    for (const [one, other] of [['Pd(Cl)2OEt2', 'PdCl2OEt2'], ['Mg(Br)2OEt2', 'MgBr2OEt2'], ['V(Cl)3OEt2', 'VCl3OEt2']]) expect(reads(one), one).toBe(reads(other));
+    // (an alkoxide of the metal's usual state is still an alkoxide)
+    expect(reads('Ti(Cl)2(OiPr)2')).toBe(reads('TiCl2(OiPr)2'));
+  });
+  it('reads a thiocyanate or a cyanate as the salt in brackets is read', () => {
+    // (the salt in brackets is written as its ions, the one without them with its bonds drawn: the same compound either way)
+    for (const [one, other] of [['CaSCN2', 'Ca(SCN)2'], ['BaSCN2', 'Ba(SCN)2'], ['MgSCN2', 'Mg(SCN)2'], ['SrOCN2', 'Sr(OCN)2']]) {
+      expect(mass(one), one).toBe(mass(other));
+    }
+    // (calcium cyanamide, CaCN2, is still the cyanamide and not two cyanides: Greenwood and Earnshaw,
+    // Chemistry of the Elements, 2nd ed., 1997, chapter 8)
+    expect(reads('CaCN2')).not.toBe(reads('Ca(CN)2'));
+  });
+  it('reads a leading N2 on a bond as the azo group the abbreviation gives', () => {
+    for (const [one, other] of [['N2CH2CH3', 'N2Et'], ['N2CHMe2', 'N2iPr'], ['N2CH2CH2CH3', 'N2Pr']]) expect(reads(one, 1), one).toBe(reads(other, 1));
+    // (a diazo compound of its own, with room for the N2, is still one)
+    expect(reads('N2CHCO2Et')).toBe(canon('CCOC(=O)C=[N+]=[N-]'));
+  });
+});
+
+describe('a thiolate bridging an aluminum and a transition metal', () => {
+  /** Which atom the bridging sulfur gives its pair to (the dative bond's other end), with `extra` drawn on the aluminum. */
+  function bridged(extra: 'none' | 'partial' | 'hydrogen'): string {
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const al = doc.addAtom(-20, 0, 13, { label: 'AlMe2' }).id;
+      const pd = doc.addAtom(20, 0, 46).id;
+      const s = doc.addAtom(0, 20, 16, { label: 'SPh' }).id;
+      doc.addBond(s, al); doc.addBond(s, pd);
+      if (extra === 'partial') doc.addBond(al, doc.addAtom(-40, -20, 8).id, 0.5);
+      if (extra === 'hydrogen') doc.addBond(al, doc.addAtom(-40, -20, 8).id, 1, 'hydrogen');
+    });
+    const text = toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock;
+    const atoms = [...text.matchAll(/^M {2}V30 (\d+) ([A-Z][a-z]?) /gm)].map((m) => [m[1], m[2]] as const);
+    const dative = /^M {2}V30 \d+ 9 (\d+) (\d+)$/m.exec(text);
+    return dative ? `${atoms.find(([i]) => i === dative[1])?.[1]}→${atoms.find(([i]) => i === dative[2])?.[1]}` : 'none';
+  }
+  it('gives it to the same metal whatever contacts are drawn on the aluminum', () => {
+    expect(bridged('none')).toBe('S→Pd');
+    expect(bridged('partial')).toBe('S→Pd');
+    expect(bridged('hydrogen')).toBe('S→Pd');
+  });
+});

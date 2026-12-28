@@ -14,6 +14,51 @@ import { stereoAnchor, turnedDisplay, wedgeEnd } from './stereo';
 import { keepChairs } from './ring-views';
 import { bracketedCopy, followBrackets } from './bracket-refit';
 
+/**
+ * The reading of every other label with a bond at each end among `ids`, as the drawing has it now:
+ * the bond at the label's far end, by the atom it is on. Only labels read by the way they are
+ * drawn, whose bonds say nothing about which character each meets.
+ */
+function bridgeReadings(doc: Doc, ids: Iterable<number>, skip: number): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const id of ids) {
+    const a = doc.atoms.get(id);
+    if (id === skip || !a?.label) continue;
+    const bonds = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!);
+    if (bonds.length !== 2 || bonds.some((b) => (b.a1 === id ? b.beginAttach : b.endAttach) !== undefined)) continue;
+    const link = labelBridge(doc, a);
+    if (link) out.set(id, link.second);
+  }
+  return out;
+}
+
+/**
+ * Say in the drawing itself what each of those labels was read as, where turning its side has made
+ * it read the other way round (a CONH that would become an HNOC): the bond at its far end is marked
+ * as meeting the label's last atom, which is what a file says for it (ChemDraw's BeginAttach), so
+ * that Expand Label on one group never reverses another beside it.
+ */
+function keepBridgeReadings(doc: Doc, readings: Map<number, number>): void {
+  for (const [id, second] of readings) {
+    const a = doc.atoms.get(id);
+    if (!a?.label || labelBridge(doc, a)?.second === second) continue;
+    const text = a.label;
+    let last = text.length - 1;
+    while (last > 0 && !/[A-GI-Z]/.test(text[last])) last--; // bounded: last goes down to 0
+    const mark = (bid: number, ch: number | undefined) => { const b = doc.bonds.get(bid)!; doc.updateBond(bid, b.a1 === id ? { beginAttach: ch } : { endAttach: ch }); };
+    const other = (doc.adj.get(id) ?? []).find((b) => b !== second);
+    mark(second, last);
+    if (labelBridge(doc, doc.atoms.get(id))?.second === second) continue;
+    mark(second, undefined);
+    // (the other way round: the bond that is now at the far end is the one marked)
+    if (other !== undefined) {
+      mark(other, last);
+      if (labelBridge(doc, doc.atoms.get(id))?.second === second) continue;
+      mark(other, undefined);
+    }
+  }
+}
+
 /** How a label with a bond at each end is drawn out: its atoms, which of them stays where the label is, and the bond that goes to `far` with the atoms past it. */
 interface Plan { link: LabelBridge; here: number; far: number; bond: Bond; side: Set<number> }
 
@@ -91,8 +136,16 @@ export function expandBetween(doc: Doc, id: number): number[] {
   let from = here;
   for (const to of chain) { grow(from, to, next[from].find((x) => x.to === to)!.order, from === here ? turned(here, kept, sub(a, start)) : undefined); from = to; }
   // then the side of the structure past it, turned to carry on from its last atom
+  // (the atom map the label carries is its first atom's, the C of CONH, as a file writes it: it goes
+  // there, not to whichever end the chain was grown from)
+  if (a.mapNo !== undefined && here !== 0 && ids[0] !== undefined && ids[0] !== id) {
+    doc.updateAtom(id, { mapNo: undefined });
+    doc.updateAtom(ids[0], { mapNo: a.mapNo });
+  }
   const end = doc.atoms.get(ids[far])!, dir = turned(far, bond, sub(end, doc.neighbors(end.id)[0]))(clearDir(doc, end, sproutDir(doc, end.id, bond.order), side, was, a, length));
+  const readings = bridgeReadings(doc, side, id);
   keepChairs(doc, side, () => moveRigid(doc, side, was, turnTo(dir, was, a), sub(add(end, mul(dir, length)), was)));
+  keepBridgeReadings(doc, readings);
   const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(bond);
   // (the character of the label it met is gone with the label)
   if (bond.a1 === id) { delete rest.beginAttach; doc.addBond(end.id, near, bond.order, bond.display, rest); } else { delete rest.endAttach; doc.addBond(near, end.id, bond.order, bond.display, rest); }

@@ -107,6 +107,13 @@ export interface WriteOptions {
   notes?: string[];
   /** The CDXML goes on to CDX: CDX properties kept from a CDX file stay in it (see cdx.ts CDX_KEEP). */
   cdx?: boolean;
+  /**
+   * The R/S and E/Z labels could not all be worked out in time (off-screen-stereo.ts stereoReady):
+   * each label of a part edited since it was last worked out is left out of the file, rather than
+   * written as it was before the edit, which may now say the wrong thing. A label typed by hand
+   * stays, and so does one from the file on a part nothing has touched.
+   */
+  staleStereoOut?: boolean;
 }
 
 const NEW_PROLOG = '<?xml version="1.0" encoding="UTF-8" ?>\n<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >\n';
@@ -1368,6 +1375,7 @@ class CdxmlWriter {
   /** An atom's (R)/(S) label and descriptor. Returns true when the node changed. */
   private atomStereo(n: Element, a: Atom, patched: boolean): boolean {
     const info = this.doc.stereo;
+    if (this.leftOut('a', a, a.stereoLabel)) return this.syncStereo(n, 'ShowAtomStereo', 'AS', false, null, null, null, patched);
     const text = atomStereoText(a, info);
     const place = text ? this.placer.atom(a, text) : null;
     // (a file's label that stands says its own descriptor)
@@ -1377,12 +1385,27 @@ class CdxmlWriter {
 
   private bondStereo(e: Element, b: Bond, patched: boolean): boolean {
     const info = this.doc.stereo;
+    if (this.leftOut('b', b, b.stereoLabel)) return this.syncStereo(e, 'ShowBondStereo', 'BS', false, null, null, null, patched);
     const text = bondStereoText(b, info);
     const place = text ? this.placer.bond(b, text) : null;
     const desc = b.stereoLabel?.fromFile && fileStereoText(b.stereoLabel) === text ? undefined : info?.bond(b.id);
     const ends = this.doc.atoms.get(b.a1), ende = this.doc.atoms.get(b.a2);
     const from = b.stereoLabel?.offset && ends && ende ? { x: (ends.x + ende.x) / 2, y: (ends.y + ende.y) / 2 } : null;
     return this.syncStereo(e, 'ShowBondStereo', 'BS', !!b.showStereo, text, place, desc, patched, from);
+  }
+
+  /**
+   * Whether this label is left out of the file (staleStereoOut): the rules have not said what it is
+   * since the part it is on was edited, so what it shows now may be wrong. A label typed by hand is
+   * the person's own, and one from the file on an atom or bond nothing has touched is the file's:
+   * both stay.
+   */
+  private leftOut(kind: 'a' | 'b', x: Atom | Bond, label: Atom['stereoLabel']): boolean {
+    if (!this.opts.staleStereoOut || label?.manual) return false;
+    const a1 = kind === 'b' ? this.doc.atoms.get((x as Bond).a1) : undefined, a2 = kind === 'b' ? this.doc.atoms.get((x as Bond).a2) : undefined;
+    const whole = kind === 'a' ? this.untouched(x as Atom) : !!a1 && !!a2 && this.untouched(a1) && this.untouched(a2);
+    if (label?.fromFile && whole) return false;
+    return !!this.doc.stereo?.stale?.(kind, x.id);
   }
 
   /**

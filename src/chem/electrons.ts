@@ -268,11 +268,13 @@ function organicAnions(label: string, ext: number): string {
   };
   const ends = (at: number): boolean => at > 0 && (at === label.length || /[([]/.test(label[at]));
   const as = (name: string, end: number) => `${label.slice(0, start)}(${name})${label.slice(end)}`;
+  // (in brackets as it is written, never under the name of another ligand: an OCOCF3 kept as OAc
+  // made two different ligands one row of the table, and a trifluoroacetate said to be an acetate)
   const first = organic(start);
-  if (first > 0 && label.startsWith('SO3', first) && ends(first + 3)) return as('OMs', first + 3);
+  if (first > 0 && label.startsWith('SO3', first) && ends(first + 3)) return as(label.slice(start, first + 3), first + 3);
   if (/^(?:SO3|O3S|OCO)/.test(label.slice(start))) {
     const end = organic(start + 3);
-    if (ends(end)) return as(label.startsWith('OCO', start) ? 'OAc' : 'OMs', end);
+    if (ends(end)) return as(label.slice(start, end), end);
   }
   // (diketonates after a bare oxo, VOacac2: VO(acac)2)
   const diketonates = /^([A-Z][a-z]?)O(acac|hfac|tfac|dbm)([2-4]?)(?=$|[([])/.exec(label);
@@ -283,7 +285,7 @@ function organicAnions(label: string, ext: number): string {
   let aryl = label[start] === 'O' && /C6H4/.test(label.slice(start + 1, start + 12)) ? organic(start + 1) : -1;
   // (with a sulfonate on the ring, PdOC6H4SO3Me)
   if (aryl > 0 && label.startsWith('SO3', aryl)) aryl = organic(aryl + 3);
-  if (ends(aryl)) return as('OPh', aryl);
+  if (ends(aryl)) return as(label.slice(start, aryl), aryl);
   return label.replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)');
 }
 
@@ -922,6 +924,13 @@ function nicknameAt(text: string): string | null {
   return null;
 }
 
+/**
+ * A pyridine written as a formula ending in its nitrogen, C5H5N, C5D5N or C5Me5N: what follows is
+ * on the metal, not on the ring's nitrogen (NiC5Me5NO is a Cp* and a nitrosyl, not a pyridine and
+ * an oxygen). One written from its nitrogen, NC5H5, ends in no N and is not one of these.
+ */
+const pyridineFormula = (head: string): boolean => head.endsWith('N') && formulaRing(head)?.hapto === undefined && !!formulaRing(head);
+
 /** The longest abbreviation (OAc, OTf, Me, CF3) that `text` starts with, by exact lookup, or null. */
 function knownGroupAt(text: string): string | null {
   // (as long as a ring's formula is read: NC5H3(CO2Me)2)
@@ -930,7 +939,7 @@ function knownGroupAt(text: string): string | null {
     // (NiC5H5NO is a Cp and a nitrosyl, not a pyridine; the C5H5N of PdC5H5NOAc or PtC5H5NOH is one)
     // (a group ends where the next one or a count starts, not inside a word: Ph, not Pho…)
     if (/^[a-z]/.test(text.slice(len))) continue;
-    if (NICKNAMES[head] !== undefined || (namedClass(head) && !(head === 'C5H5N' && /^O(?!H|Ac|Me|Et|Ph|Tf|Ts|Ms|Bz|Piv|iPr|tBu)/.test(text.slice(len)))) || ligandByAbbr(head)) return head;
+    if (NICKNAMES[head] !== undefined || (namedClass(head) && !(pyridineFormula(head) && /^O(?!H|Ac|Me|Et|Ph|Tf|Ts|Ms|Bz|Piv|iPr|tBu)/.test(text.slice(len)))) || ligandByAbbr(head)) return head;
   }
   return null;
 }
@@ -1029,6 +1038,14 @@ function sideOnOxygen(z: number, n: number, x: number, electrons: number): 0 | 1
   if (n === 1 && electrons + 2 > 18) return x + 1 <= highest ? 1 : 0;
   return x + 2 * n <= highest ? 2 : 0;
 }
+
+/**
+ * Whether a ligand of this name is a porphyrin or another N₄ macrocycle of its kind (phthalocyanine),
+ * by the Ligand Library's own name for it: their metals hold O₂ end-on and bent, Fe–O–O about 131°
+ * in Fe(PF)(1-MeIm)(O₂) (Bertini, Gray, Lippard and Valentine, Bioinorganic Chemistry, 1994,
+ * chapter 4, table 4.8), not side-on as a peroxide.
+ */
+const macrocycleO2 = (name: string): boolean => /porphyrin|phthalocyanine/i.test(ligandByAbbr(name)?.name ?? '');
 
 /** Whether an O2 that fits a transition metal neither as a peroxide nor as a superoxide is a neutral ligand: on a charged one; on a neutral metal, and on one of the main groups that has the electrons for it (`x`: the X of all its ligands, the O2 as X₂), [Al(O2)Cl2]−, it is a peroxide. */
 const neutralO2 = (z: number, charge: number, x: number): boolean => {
@@ -1996,15 +2013,20 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
 
   // (an O2 typed in a metal's label is a peroxide or a superoxide by all the metal's ligands, the drawn ones too)
   const dioxygen = new Map<number, 0 | 1 | 2>();
+  const endOn = new Set<number>();
   for (const [m, { peroxo, z, rows: own }] of oxygens) {
     // (with the charge and the ligands' types set by hand, where they are)
     const set = sanitizeEcount(doc.atoms.get(m)!.ecount) ?? {};
     const others = rows.get(m)!.filter((r) => !own.includes(r)).map((r) => { const t = r.mm ? null : parseType(set.types?.[ligandKey(r)] ?? ''); return t ? { ...r, ...t } : r; });
     const q = counted.get(m)! + (set.charge === undefined ? 0 : set.charge - drawn.get(m)!);
     const kind = sideOnOxygen(z, own.length, others.reduce((t, r) => t + r.x, q), (groupNumber(z) ?? 0) + others.reduce((t, r) => t + 2 * r.l + r.x + r.mm, 0) - q);
+    // (one O2 on a porphyrin or another such macrocycle is held end-on and bent, not side-on: it is
+    // counted neutral, the metal's state left as the macrocycle alone makes it, and the note says so)
+    const bent = own.length === 1 && !peroxo && !q && others.some((r) => macrocycleO2(r.name));
+    if (bent) endOn.add(m);
     // (where neither fits, as typed with that charge: a neutral ligand on a charged metal, else a peroxide)
-    const l = !kind && !peroxo && neutralO2(z, q, others.reduce((t, r) => t + r.x, 2 * own.length)) ? 1 : 0, x = kind || (l ? 0 : 2);
-    if (kind) dioxygen.set(m, kind === 2 && (peroxo || !q || own.length > 1) ? 0 : kind);
+    const l = bent || (!kind && !peroxo && neutralO2(z, q, others.reduce((t, r) => t + r.x, 2 * own.length))) ? 1 : 0, x = bent ? 0 : kind || (l ? 0 : 2);
+    if (kind && !bent) dioxygen.set(m, kind === 2 && (peroxo || !q || own.length > 1) ? 0 : kind);
     for (const r of own) {
       if (r.x === x && r.l === l) continue;
       const e = electronsOf(l, x), type = typeCode(l, x, 0);
@@ -2036,6 +2058,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       Object.assign(r, t, { type: own, neutral: e.neutral, ionic: e.ionic });
     }
     // (said once the types set by hand are in, so neither contradicts one)
+    if (endOn.has(m) && oxygens.get(m)!.rows.every((r) => r.l === 1 && !r.x)) notes.get(m)!.push('O₂ is counted as held end-on and bent, as it is on a porphyrin, and neutral, so the metal keeps the state the macrocycle gives it. For a side-on peroxide, O₂²⁻, or a superoxide, O₂⁻, set its type by hand.');
     const dioxygenX = dioxygen.get(m);
     if (dioxygenX && oxygens.get(m)!.rows.every((r) => !r.l && r.x === dioxygenX)) notes.get(m)!.push(dioxygenX === 2 ? 'O₂ is counted as a peroxide, O₂²⁻. For a superoxide, O₂⁻, set its type by hand.' : 'O₂ is counted as a superoxide, O₂⁻: as a peroxide it would give the metal more than 18 electrons.');
     // (a positive atom giving X by its own bond has its + left out above, since that bond is its lone
