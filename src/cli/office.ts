@@ -16,7 +16,7 @@ import { pptxOptionsWith, docxDepsWith, drawingSmilesWith, type OfficePictureDep
 import { structureDoc } from '../sheet/structure-doc';
 import { FIGURE_MARGIN } from '../document/figures';
 import { defaultMaster, WIDE } from '../deck/deck';
-import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../document/document';
+import { floatOf, newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../document/document';
 import * as rt from '../richtext';
 import { zipHas } from '../io/ooxml';
 import { PICTURE_STANDIN_NOTE } from '../io/picture-note';
@@ -195,6 +195,7 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string, 
       out.push({
         name: `${stem} figure ${++k}`, doc: structureDoc(o.contents, t.drawingStyle ?? style()),
         figureTransform: { scale, rot, flipH, flipV },
+        ...(floatOf(o)?.hidden || o.wordPr?.hidden ? { unseen: true } : {}),
       });
     } else if (o.kind === 'picture') {
       // a picture alone (not a drawing): kept as one picture, so a comparison can say a figure became a picture

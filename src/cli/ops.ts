@@ -53,6 +53,8 @@ export interface Drawing {
    * parts (a salt's ions, a solvate's water) are one compound, described and written as one.
    */
   record?: boolean;
+  /** A Word figure hidden in the Selection Pane: nothing of it is told. */
+  unseen?: boolean;
   /** An SD record's data fields ("> <CAS>" and their values), written back into SD files as read. */
   fields?: string;
   /**
@@ -1112,16 +1114,28 @@ export async function pngsForChemDraw(doc: Doc): Promise<{ raster: (src: string)
   return { raster: (src) => made.get(src) ?? null, left };
 }
 
+/** The drawing without the repeat brackets that are hidden, its atoms and their numbers as they are. */
+function hiddenBrackets(d: Drawing): Drawing {
+  const gone = [...d.doc.shapes.values()].filter((s) => s.kind === 'bracket' && s.repeat && (s.hidden || s.ole?.hidden));
+  if (!gone.length) return d;
+  const doc = new Doc();
+  doc.loadFrom(d.doc);
+  doc.bulk(() => { for (const s of gone) doc.removeShape(s.id); });
+  return { ...d, doc };
+}
+
 /**
  * A short account of a drawing: what objects it has and each structure's facts. What is hidden in
  * the drawing is not told (as the app's Assistant is told only what is shown); `hiddenStructures`
  * says how many structures that left out. The others keep the numbers every command counts them by.
  */
 export async function describe(d: Drawing): Promise<{ name: string; counts: Record<string, number>; structures: StructureInfo[]; hiddenStructures?: number }> {
-  const doc = withoutHidden(d.doc);
+  const doc = d.unseen ? new Doc() : withoutHidden(d.doc);
   const counts: Record<string, number> = { atoms: doc.atoms.size, bonds: doc.bonds.size, arrows: doc.arrows.size, captions: doc.captions.size, shapes: doc.shapes.size };
   for (const k of Object.keys(counts)) if (!counts[k]) delete counts[k];
-  const all = await structures(d);
+  if (d.unseen) return { name: d.name, counts, structures: [], ...(d.doc.atoms.size ? { hiddenStructures: structureSets(d.doc).length } : {}) };
+  // (a hidden repeat bracket says nothing: what it is round is told as drawn, under the same numbers)
+  const all = await structures(hiddenBrackets(d));
   const shown = new Set(shownFragments(d.doc).flatMap((f) => [...f]));
   const hidden = new Set(structureSets(d.doc).flatMap((f, k) => ([...f].some((id) => !shown.has(id)) ? [k + 1] : [])));
   if (!hidden.size) return { name: d.name, counts, structures: all };
