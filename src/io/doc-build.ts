@@ -28,11 +28,16 @@ function shiftJis(code: number): string {
 }
 /** The largest size Word gives text, in points. */
 const MOST_SIZE = 1638;
+/** The longest SYMBOL field instruction read. */
+const MOST_SIGN_CODE = 1000;
 /**
  * The character a SYMBOL field's instruction gives (its code, decimal or 0x hex, in the font after \\f, else `font`, at the size after \\s; the
  * code is the font's own, Unicode with \\u, or Shift-JIS with \\j), as its font has it (one of the Symbol font by that font's code), or null for any other field.
  */
 export function symbolSign(inst: string, font: string): { ch: string; font?: string; size?: number; sign: boolean } | null {
+  // (no real one is near this long, and a reader asks again for each piece of a field's result: a
+  // hostile file's long instruction is read as no SYMBOL field, without looking through it each time)
+  if (inst.length > MOST_SIGN_CODE) return null;
   const m = /^\s*SYMBOL\s+(0x[0-9a-f]+|\d+)(?![0-9a-z])/i.exec(inst);
   if (!m) return null;
   let code = Number(m[1]);

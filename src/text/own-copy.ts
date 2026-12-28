@@ -195,10 +195,12 @@ export function ownCopy(v: unknown, from: OwnFrom): { runs: TextRun[]; paras: Pa
   if (!isObj(v) || !Array.isArray(v.runs) || v.runs.length > MAX.runs) return null;
   if (v.paras != null && (!Array.isArray(v.paras) || v.paras.length > MAX.paras)) return null;
   const runs: TextRun[] = [];
-  let chars = 0;
+  let chars = 0, lines = 0;
   for (const r of v.runs) {
     const run = ownRun(r, from);
     if (!run || (chars += run.text.length) > MAX.text) return null;
+    // (each line becomes a run and a paragraph of its own: as many as paragraphs may be)
+    for (let at = run.text.indexOf('\n'); at >= 0; at = run.text.indexOf('\n', at + 1)) if (++lines > MAX.paras) return null;
     // (a run that was only a figure's place, in HTML)
     if (run.text || from === 'own') runs.push(run);
   }

@@ -6715,7 +6715,7 @@ const annotateWindow = new AnnotateWindow({
  */
 async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
   const rt = await import('./io/round-trip-check');
-  const { name, data } = await ws.copyOf(tab);
+  const { name, data } = await ws.copyOf(tab, false);
   const ext = (/\.([^.]+)$/.exec(name)?.[1] ?? '').toUpperCase();
   const how = `Saved as ${name} (${ext}) and read back`;
   const done = (diffs: RtDifference[], contents: string): RoundTripResult => ({ how, contents, diffs, text: rt.differencesText(diffs, `Round-Trip Check, ${annotateContext()}. ${how}: ${contents}.`) });
@@ -7171,9 +7171,9 @@ const ws: Workspace = new Workspace(doc, {
     read: async (bytes, name) => {
       try { return await (await import('./io/sheet-files')).readSheetFile(bytes, name, { ...sheetFiles, progress: sdProgress }); } finally { endSdProgress(); }
     },
-    write: async (book, name, notes) => {
+    write: async (book, name, notes, opts) => {
       book.chem ??= sheetChem;
-      return (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles, notes);
+      return (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles, notes, opts);
     },
   },
   documents: {
