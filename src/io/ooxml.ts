@@ -148,6 +148,8 @@ export class Package {
   private types = new Map<string, string>();
   private defaults = new Map<string, string>([['rels', 'application/vnd.openxmlformats-package.relationships+xml'], ['xml', 'application/xml']]);
   private rels = new Map<string, { id: string; type: string; target: string; external?: boolean }[]>();
+  /** The ids each part's relationships have, and the first by type and target. */
+  private relIndex = new WeakMap<object, { ids: Set<string>; byTarget: Map<string, string> }>();
 
   /** Add a part. `type` is its content type (left out for pictures, which go by extension). */
   add(path: string, data: string | Uint8Array, type?: string): void {
@@ -186,11 +188,16 @@ export class Package {
     const list = this.rels.get(from) ?? [];
     this.rels.set(from, list);
     // the same target and type share one relationship
-    const same = keepId ? undefined : list.find((r) => r.type === type && r.target === target);
-    if (same) return same.id;
-    let id = keepId && !list.some((r) => r.id === keepId) ? keepId : `rId${list.length + 1}`;
-    for (let n = list.length + 2; list.some((r) => r.id === id); n++) id = `rId${n}`;
+    // (found by an index: a sheet may have a link of its own in every row)
+    let index = this.relIndex.get(list);
+    if (!index) this.relIndex.set(list, (index = { ids: new Set(), byTarget: new Map() }));
+    const goes = `${type}\n${target}`, same = keepId ? undefined : index.byTarget.get(goes);
+    if (same !== undefined) return same;
+    let id = keepId && !index.ids.has(keepId) ? keepId : `rId${list.length + 1}`;
+    for (let n = list.length + 2; index.ids.has(id); n++) id = `rId${n}`;
     list.push({ id, type, target, external });
+    index.ids.add(id);
+    if (!index.byTarget.has(goes)) index.byTarget.set(goes, id);
     return id;
   }
 

@@ -21,7 +21,7 @@ import { readOds, isOds } from './ods';
 import { ODF_PASSWORD_NOTE } from './sheet-sniff';
 import { baseName } from './path-name';
 import { PASSWORD_NOTE, passwordKind, odfWithPassword } from './ooxml';
-import { sdHeader, sdTitle, sdValue } from './sd-text';
+import { sdHeader, sdTitle, sdValue, titleCut } from './sd-text';
 import { TITLE, TITLE_HEAD, cellText, sdfPlan, structureColumn } from './sdf-plan';
 import { withoutBom } from '../text/bom';
 import { guessCodePage } from '../text/code-page';
@@ -338,7 +338,22 @@ export function readSdRecords(text: string): { records: SdRecord[]; truncated: n
     }
     out.push({ molblock, title: lines[0].trim(), data });
   }
+  // (a name cut to fit the title line is whole in an item of its own: sdfText. Another program's item of that name stays one)
+  const isWhole = (v: string, r: SdRecord) => r.title !== '' && titleCut(v) && sdTitle(v).trim() === r.title;
+  const tags = new Set(out.flatMap((r) => r.data.map(([k]) => k).filter((k) => FULL_TITLE.test(k))));
+  // (of several, the last by number: fullTitle passes the names that columns have)
+  const number = (t: string) => Number(/\((\d+)\)$/.exec(t)?.[1] ?? 1);
+  const tag = [...tags].sort((a, b) => number(b) - number(a)).find((t) => out.every((r) => r.data.every(([k, v]) => k !== t || isWhole(v, r))));
+  if (tag !== undefined) for (const r of out) { const i = r.data.findIndex(([k]) => k === tag); if (i >= 0) r.title = r.data.splice(i, 1)[0][1].replace(/^ (?=\$\$\$\$)/, ''); }
   return { records: out, truncated };
+}
+
+/** The data item a name too long for a record's title line is written to whole: Full Name, or Full Name (2) beside a column of that name. */
+const FULL_TITLE = /^Full Name(?: \(\d{1,4}\))?$/;
+function fullTitle(headers: ReadonlySet<string>): string {
+  let tag = 'Full Name';
+  for (let n = 2; headers.has(tag); n++) tag = `Full Name (${n})`;
+  return tag;
 }
 
 /** The note for SD records left out because they were cut short. */
@@ -471,6 +486,7 @@ export function sdfText(s: Sheet, style: DocStyle, mols?: MolNoteSource[]): stri
   const plan = sdfPlan(s);
   if (!plan) throw new Error('There are no structures in this sheet to save as an SD file.');
   const { titleCol } = plan;
+  const tag = fullTitle(new Set(plan.records.flatMap(({ data }) => data.map(([h]) => (h === TITLE ? '' : sdHeader(h))))));
   const out: string[] = [];
   // (as Save As MOL writes a drawing: writeMolFile)
   const written = (d: Doc): string => { const ex = molfileToSave(d, [...d.atoms.keys()]); mols?.push(ex); return ex.molblock.replace(/\n$/, ''); };
@@ -481,11 +497,15 @@ export function sdfText(s: Sheet, style: DocStyle, mols?: MolNoteSource[]): stri
       : st?.contents.atoms.length ? written(structureDoc(st.contents, style)) : null;
     if (!mb) mb = `\n${molProgramLine()}\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END`;
     const lines = mb.replace(/\r\n?/g, '\n').split('\n');
-    lines[0] = titleCol !== undefined ? sdTitle(cellText(s, r, titleCol)) : '';
+    const title = titleCol !== undefined ? cellText(s, r, titleCol) : '';
+    lines[0] = sdTitle(title);
     out.push(lines.join('\n'));
+    // (a title line holds 80 characters: a longer name is written whole as an item, and read back from there)
+    if (titleCut(title)) out.push(`> <${tag}>`, sdValue(title), '');
     for (const [h, v] of data) {
       if (h === TITLE) continue;
-      out.push(`> <${sdHeader(h)}>`, sdValue(v), '');
+      const item = sdValue(v);
+      out.push(`> <${sdHeader(h)}>${item ? `\n${item}` : ''}`, '');
     }
     out.push('$$$$');
   }

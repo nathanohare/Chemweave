@@ -7,13 +7,12 @@
 
 import { joinV3000, v2000Counts, v2000Lines } from '../chem/engine-guard';
 
-/** The atoms' z values and whether the bonds carry wedges, as a molfile gives them. */
-function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean } {
+/** The z values of each molecule of a molfile (the atoms joined by bonds), and whether its bonds carry wedges. */
+function shape(mol: string): { header3D: boolean; parts: { zs: number[]; wedged: boolean }[] } {
   const lines = mol.split(/\r\n?|\n/);
   // (the header's second line: columns 21-22 are the dimensional code, "2D" or "3D"; CTfile Formats, header block)
   const header3D = (lines[1] ?? '').slice(20, 22) === '3D';
-  const zs: number[] = [];
-  let wedged = false;
+  const zs: number[] = [], numbers = new Map<string, number>(), bonds: { a: number; b: number; wedge: boolean }[] = [];
   if (/V3000/.test(lines[3] ?? '')) {
     let part = '';
     // (a V3000 line ending in "-" goes on in the next "M  V30" line; the atoms end at M  END)
@@ -22,19 +21,36 @@ function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean 
       const f = l.trim().split(/\s+/);
       if (f[0] !== 'M' || f[1] !== 'V30') continue;
       if (f[2] === 'BEGIN' || f[2] === 'END') { part = f[2] === 'BEGIN' ? f[3] : ''; continue; }
-      if (part === 'ATOM' && /^\d+$/.test(f[2]) && f.length > 6) zs.push(Number(f[6]));
+      if (part === 'ATOM' && /^\d+$/.test(f[2]) && f.length > 6) { numbers.set(f[2], zs.length); zs.push(Number(f[6])); }
       // (CFG=1 and 3 are wedges; CFG=2 is a wavy single bond, but on a double bond the crossed "either"
       // bond, V2000's stereo 3, which says nothing about the atoms' depth)
-      if (part === 'BOND' && (/\bCFG=[13]\b/.test(l) || (/\bCFG=2\b/.test(l) && f[3] === '1'))) wedged = true;
+      if (part === 'BOND') bonds.push({ a: numbers.get(f[4]) ?? -1, b: numbers.get(f[5]) ?? -1, wedge: /\bCFG=[13]\b/.test(l) || (/\bCFG=2\b/.test(l) && f[3] === '1') });
     }
   } else {
     // (require a whole decimal atom count and read only the atom and bond lines the file has)
     const whole = /^\s*\d+\s*$/.test(lines[3]?.slice(0, 3) ?? '');
     const table = (whole ? v2000Lines(lines) : null) ?? { atoms: [], bonds: [] };
     for (const l of table.atoms) zs.push(Number(l.slice(20, 30)));
-    for (const l of table.bonds) if (/^[146]$/.test(l.slice(9, 12).trim())) wedged = true;
+    for (const l of table.bonds) bonds.push({ a: Number(l.slice(0, 3)) - 1, b: Number(l.slice(3, 6)) - 1, wedge: /^[146]$/.test(l.slice(9, 12).trim()) });
   }
-  return { header3D, zs: zs.filter(Number.isFinite), wedged };
+  // (each atom goes with the first of its molecule, found through the ones before it)
+  const first = zs.map((_, i) => i);
+  const root = (i: number): number => {
+    let r = i;
+    while (first[r] !== r) r = first[r];
+    while (first[i] !== r) { const up = first[i]; first[i] = r; i = up; }
+    return r;
+  };
+  const held = bonds.filter(({ a, b }) => a in zs && b in zs);
+  for (const { a, b } of held) first[root(a)] = root(b);
+  const parts = new Map<number, { zs: number[]; wedged: boolean }>();
+  zs.forEach((z, i) => {
+    const r = root(i), p = parts.get(r) ?? { zs: [], wedged: false };
+    parts.set(r, p);
+    if (Number.isFinite(z)) p.zs.push(z);
+  });
+  for (const { a, wedge } of held) if (wedge) parts.get(root(a))!.wedged = true;
+  return { header3D, parts: [...parts.values()] };
 }
 
 /** How far apart in z the atoms of a structure said to be 3-D are at the most when it is flat all the same. */
@@ -45,15 +61,27 @@ export const FLAT_Z = 1e-4;
  * 3D and its atoms are off the plane, or its atoms spread at least 0.3 in z (a stereocentre with
  * its hydrogen left out spreads about a third of a bond). A drawing with wedges stays as drawn
  * unless its atoms spread a bond or more, so a 2-D drawing with a little noise in z keeps them.
+ * Of several molecules, one is enough: another's wedges say nothing of its geometry.
  */
 export function is3D(mol: string): boolean {
-  const { header3D, zs, wedged } = shape(mol);
-  if (zs.length < 2) return false;
-  let lo = Infinity, hi = -Infinity;
-  for (const z of zs) { if (z < lo) lo = z; if (z > hi) hi = z; }
-  const range = hi - lo;
-  if (wedged && range < 1) return false;
-  return header3D ? range > FLAT_Z : range >= 0.3;
+  return depth(mol).solid;
+}
+
+/** Whether any molecule of a molfile is 3-D (is3D), and whether another beside it is drawn flat with wedges. */
+function depth(mol: string): { solid: boolean; mixed: boolean } {
+  const { header3D, parts } = shape(mol);
+  let solid = false, drawn = false, low = Infinity, high = -Infinity;
+  for (const { zs, wedged } of parts) {
+    let lo = Infinity, hi = -Infinity;
+    for (const z of zs) { if (z < lo) lo = z; if (z > hi) hi = z; }
+    if (wedged && !(hi - lo >= 1)) { drawn = true; continue; }
+    low = Math.min(low, lo);
+    high = Math.max(high, hi);
+    if (hi - lo > FLAT_Z && (header3D || hi - lo >= 0.3)) solid = true;
+  }
+  // (flat molecules one above another are in space too)
+  if (high - low > FLAT_Z && (header3D || high - low >= 0.3)) solid = true;
+  return { solid, mixed: solid && drawn };
 }
 
 /** The engine's step (the command line's engine, or the app's chemistry worker). */
@@ -96,6 +124,8 @@ export async function flatten3D(molblock: string, engine: FlattenEngine, keepHs 
   const tail = end < 0 ? '' : molblock.slice(end);
   // (superatoms, data and polymer brackets; R groups, attachment points, atom lists)
   if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 +BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(head)) return { molblock, flattened: false, failed: true };
+  // (nor would it keep the wedges of a molecule drawn flat beside one in space: it reads a whole file one way or the other)
+  if (depth(head).mixed) return { molblock, flattened: false, failed: true };
   try {
     const flat = await engine.flatten3D(head, keepHs);
     return flat ? { molblock: tail ? `${flat.trimEnd()}\n${tail}` : flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };
@@ -118,7 +148,7 @@ function recordEnd(record: string): number {
 /** An SD file's records, each up to and including its $$$$ line (a last record with no $$$$ is a record too). */
 export function sdRecords(text: string): string[] {
   const records: string[] = [];
-  const ends = /^\$\$\$\$[ \t]*(\r?\n|$)/gm;
+  const ends = /^\$\$\$\$[ \t]*(\r\n?|\n|$)/gm;
   let from = 0;
   for (let m = ends.exec(text); m; m = ends.exec(text)) {
     records.push(text.slice(from, m.index + m[0].length));

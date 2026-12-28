@@ -776,6 +776,12 @@ export interface ModelSheet {
    * and how many cells of the workbook held the same: a cell cut and pasted in Excel is told by them (cutAway).
    */
   held?: [number, number, number, number][];
+  /**
+   * What the other cells of each column with a chemistry formula held when saved: the column, their rows, and each value as a
+   * number (spillHash). One of those values in the formula's cell on opening came there by a sort, not by typing over it. A
+   * column with too many has none (nor has a file saved before this was written): what came there is then not known.
+   */
+  beside?: [number, number[], number[]][];
   defs: { col: number; def: ColumnDef }[];
   /** Columns formatted as chemistry. */
   chemCols: number[];
@@ -1683,10 +1689,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     };
     for (const e of ms.cells) {
       if (!e.formula) continue;
-      const reads = readsKey(e.formula, s.name, hashNow);
-      if (reads === null) continue;
-      e.reads = reads;
       e.row = rowKey(byRow.get(e.r) ?? [], e.c, valueNow);
+      const reads = readsKey(e.formula, s.name, hashNow);
+      if (reads !== null) e.reads = reads;
     }
 
     // columns: widths, hidden, and whole-column formatting
@@ -4461,6 +4466,7 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
   const ofSheet: { [K in keyof ModelSheet]?: (v: unknown) => boolean } = {
     grid: (v) => thing(v) && list(whole)(v.cols) && list(whole)(v.rows) && (v.cross === undefined || list(whole)(v.cross)),
     held: list((x) => Array.isArray(x) && x.length === 4 && x.every((n) => typeof n === 'number')),
+    beside: list((x) => Array.isArray(x) && x.length === 3 && whole(x[0]) && Array.isArray(x[1]) && Array.isArray(x[2]) && x[1].length === x[2].length && x[1].every(whole) && x[2].every((n) => typeof n === 'number')),
     filterTo: whole, chemOffCols: list(whole), chemOffRows: list(whole), autoRows: pairs, fitRows: pairs, standIn: pairs,
     // (in order and apart, so no row is gone through twice)
     leftOut: (v) => pairs(v) && (v as [number, number][]).every(([a, b], i, all) => whole(b) && a <= b && b < MAX_ROWS && (!i || a > all[i - 1][1])),

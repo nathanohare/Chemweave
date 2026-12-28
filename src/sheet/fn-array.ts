@@ -5,12 +5,12 @@
 
 import { Arg, FnDef, array, asBlock, at, isBlock, numArg, omitted, optBool, optNumber, rowsOf, rowSize, MAX_ARRAY, pastHeld } from './args';
 import { CellError, ERR, Value, compareValues, isError, maxOf, toBool, toNumber } from './values';
+import { textKey } from './cell-match';
 
-/** A key for telling values apart as Excel's UNIQUE does: text whatever its case, numbers to 15 figures. */
-function valueKey(v: Value): string {
+/** A key for telling values apart as Excel's UNIQUE does: numbers to 15 figures (text: textKey). */
+function valueKey(v: Exclude<Value, string>): string {
   if (v === null) return 'e';
   if (typeof v === 'number') return 'n' + Number(v.toPrecision(15));
-  if (typeof v === 'string') return 's' + v.toLowerCase();
   if (typeof v === 'boolean') return 'b' + v;
   return 'x' + v.code;
 }
@@ -197,12 +197,18 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
       if (isError(once)) return once;
       if (byCol) rows = transpose(rows);
       const count = new Map<string, number>();
-      const keyOf = (r: Value[]) => r.map(valueKey).join('\u0000');
-      for (const r of rows) count.set(keyOf(r), (count.get(keyOf(r)) ?? 0) + 1);
+      // (a column of SMILES by its own spelling: c1ccccc1 is benzene and C1CCCCC1 cyclohexane)
+      // (columns compared with each other are read as one)
+      const texts: string[][] = [];
+      for (const r of rows) r.forEach((v, j) => { if (typeof v === 'string') (texts[byCol ? 0 : j] ??= []).push(v); });
+      const keys = Array.from(texts, (l) => textKey(l ?? []));
+      const keyOf = (r: Value[]) => r.map((v, j) => (typeof v === 'string' ? 's' + keys[byCol ? 0 : j](v) : valueKey(v))).join('\u0000');
+      const rowKeys = rows.map(keyOf);
+      for (const k of rowKeys) count.set(k, (count.get(k) ?? 0) + 1);
       const seen = new Set<string>();
       const out: Value[][] = [];
-      for (const r of rows) {
-        const k = keyOf(r);
+      for (const [i, r] of rows.entries()) {
+        const k = rowKeys[i];
         if (seen.has(k) || (once && count.get(k)! > 1)) continue;
         seen.add(k);
         out.push(r);

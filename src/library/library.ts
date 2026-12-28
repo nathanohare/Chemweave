@@ -607,6 +607,21 @@ export function keptIsomers(): (molfile: string) => string {
   return (molfile) => { let x = had.get(molfile); if (x === undefined) had.set(molfile, x = leftOutStereo(molfile)); return x; };
 }
 
+/** Every compound with this structure (the same SMILES, and not surely another isomer by its molfile): entries added twice, the one compoundBySmiles gives first. */
+export function compoundsBySmiles(lib: LibraryData, smiles: string, molfile = ''): LibCompound[] {
+  const first = compoundBySmiles(lib, smiles, molfile);
+  if (!first) return [];
+  const same = lib.compounds.filter((c) => c.smiles === smiles);
+  if (same.length < 2) return [first];
+  const isomer = keptIsomers();
+  // (one that shows no isomer stands for none of those that do, where they are different ones: their data are not one compound's)
+  if (!isomer(first.molfile) && !(molfile && isomer(molfile))) {
+    const shown = same.map((c) => isomer(c.molfile)).filter((x) => x);
+    if (shown.some((x) => differentIsomers(shown[0], x))) return same.filter((c) => !isomer(c.molfile));
+  }
+  return [first, ...same.filter((c) => c !== first && !differentIsomers(isomer(first.molfile), isomer(c.molfile)) && !(molfile && differentIsomers(isomer(molfile), isomer(c.molfile))))];
+}
+
 /** The compound with this structure (the same SMILES, and not surely another isomer by its molfile), if the library has one. */
 export function compoundBySmiles(lib: LibraryData, smiles: string, molfile = ''): LibCompound | null {
   if (!smiles) return null;

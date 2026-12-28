@@ -212,7 +212,8 @@ function toldBy(c: Contents, smiles: string): Told {
   const labels = atoms.reduce((n, a) => n + (a.group?.match(/@+/g)?.length ?? 0), 0);
   if (asCenters.size > Math.max(0, signs - labels)) draw = true;
 
-  const detailed = starred || draw || extra.some((x) => x.length > 0);
+  // (round a metal or another atom of more bonds than a SMILES orders, ligands that differ in an isotope, a charge or a bond order only count too)
+  const detailed = starred || draw || centers.length > 0 || atoms.some((a, i) => SQUARE_PLANAR.has(a.z) && next[i].length === 3) || extra.some((x) => x.length > 0);
   let marks = atoms.map((a, i) => `${a.label ?? ''}/${a.z}${detailed ? `/${Math.floor(orders[i])}/${charges[i]}/${a.isotope || 0}/${a.radical ?? ''}/${a.enhStereo?.type ?? ''}/${a.multi ? (a.variable ? 'any' : 'all') : ''}/${extra[i].sort().join()}` : ''}`);
   const spread = () => { marks = refined(marks); };
   // a T-shaped palladium, platinum, rhodium, iridium or gold: three ligands, two of them opposite each other and the third at right angles (as trans- and cis-[PdArX(PR3)])

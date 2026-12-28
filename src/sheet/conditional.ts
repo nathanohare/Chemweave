@@ -79,6 +79,8 @@ export interface CellLook extends CfLook {
 /** What the rules need from the sheet. */
 export interface CfHost {
   value(row: number, col: number): Value;
+  /** What tells these cells of text apart: molecules exactly (cell-match.ts), other text ignoring capitals. */
+  keyIn?(cells: readonly (readonly [number, number])[]): (row: number, col: number) => string;
   /** The value of a formula for a cell (formula rules), or null when it can't be worked out. */
   formulaAt(formula: string, home: { row: number; col: number }, row: number, col: number): Value;
   /** The cells of a range that hold something, by key, in order; null when they are too much of it for a list to be quicker. */
@@ -396,9 +398,13 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
       case 'duplicates': {
         const counts = new Map<string, number>();
         const keyOfValue = (v: Value) => (v === null || v === '' || isError(v) ? null : typeof v === 'string' ? 's' + v.toLowerCase() : typeof v + String(typeof v === 'number' ? sigFigs15(v) : v));
-        for (const v of values) { const k = keyOfValue(v); if (k !== null) counts.set(k, (counts.get(k) ?? 0) + 1); }
+        // (text and drawings by the rule Remove Duplicates has: c1ccccc1 is not C1CCCCC1, nor cisplatin transplatin)
+        const textCells = cells.filter((_, i) => typeof values[i] === 'string' && values[i] !== '');
+        const own = textCells.length && host.keyIn ? host.keyIn(textCells) : null;
+        const keys = values.map((v, i) => { const k = keyOfValue(v); return own && k !== null && typeof v === 'string' ? `s${own(cells[i][0], cells[i][1])}` : k; });
+        for (const k of keys) if (k !== null) counts.set(k, (counts.get(k) ?? 0) + 1);
         lookFor = (i) => {
-          const k = keyOfValue(values[i]);
+          const k = keys[i];
           if (k === null) return null;
           const dup = counts.get(k)! > 1;
           return (rule.unique ? !dup : dup) ? rule.look : null;

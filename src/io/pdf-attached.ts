@@ -29,6 +29,9 @@ type Val = number | boolean | null | string | Ref | Str | Val[] | Map<string, Va
 const isRef = (v: Val | undefined): v is Ref => typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof Map) && 'ref' in v;
 const isDict = (v: Val | undefined): v is Map<string, Val> => v instanceof Map;
 
+/** A name with the letters it writes as # and two hex digits (E#46 is EF: ISO 32000-1, 7.3.5). */
+export const pdfName = (n: string): string => n.replace(/#([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+
 /** Thrown when the file is too damaged or too costly to read this way. */
 class GiveUp extends Error {}
 
@@ -156,7 +159,7 @@ class Reader {
         if (t.at(i) === '>' && t.at(i + 1) === '>') return { v: d, end: i + 2 };
         if (t.at(i) !== '/') throw new GiveUp();
         const keyEnd = this.word(t, i + 1);
-        const key = t.slice(i + 1, keyEnd);
+        const key = pdfName(t.slice(i + 1, keyEnd));
         const got = this.value(t, keyEnd, depth + 1);
         if (got.kw !== undefined) throw new GiveUp();
         d.set(key, got.v);
@@ -202,7 +205,7 @@ class Reader {
     }
     if (c === '/') {
       const end = this.word(t, i + 1);
-      return { v: t.slice(i, end), end };
+      return { v: pdfName(t.slice(i, end)), end };
     }
     if (isDigit(c) || c === '-' || c === '+' || c === '.') {
       const end = this.word(t, i);
