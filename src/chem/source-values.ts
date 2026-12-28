@@ -316,7 +316,7 @@ export function pastConditions(text: string): string {
 /** The word gas or vapor as the state a density is of, not the start of another word ("gas-free", "vapor-tight"). */
 const STATE = /^(?:(?:as|in|for|of|the|an?|cold|dry|relative|saturated) ){0,3}(?:gas(?:eous|es)?|vapou?rs?)(?:[ -]phase| state)?( density| specific gravity)?(?![-\w])/i;
 /** What a gas's density is compared with, at the start of a text. */
-const AGAINST_AIR = /^(?:(?:vs\.?|versus|against|(?:relative|rel\.?|compared|referred|with respect) (?:to|with)) ?(?:(?:dry|atmospheric) )?(?:air|nitrogen|hydrogen|oxygen|helium|argon|methane|carbon dioxide|[NHO][2₂]|CO[2₂])\b(?!-free)|(?:taking )?air ?(?:[=:]|equals|as|is)? ?1(?:\.0{1,6})?(?!\d|\.\d)|air ?[)\]]|(?:times )?that of air\b(?!-free)|times (?:(?:lighter|heavier|denser) than|as (?:heavy|dense|light) as) (?:dry )?air\b(?!-free)|(?:H2|hydrogen) ?= ?1(?:\.0{1,6})?(?!\d|\.\d))/i;
+const AGAINST_AIR = /^(?:(?:vs\.?|versus|against|(?:relative|rel\.?|compared|referred|with respect) (?:to|with)) ?(?:(?:dry|atmospheric) )?(?:air|nitrogen|hydrogen|oxygen|helium|argon|methane|carbon dioxide|[NHO][2₂]|CO[2₂])(?![A-Za-z\d]|-free)|(?:taking )?air ?(?:[=:]|equals|as|is)? ?1(?:\.0{1,6})?(?!\d|\.\d)|air ?[)\]]|(?:times )?that of air\b(?!-free)|times (?:(?:lighter|heavier|denser) than|as (?:heavy|dense|light) as) (?:dry )?air\b(?!-free)|(?:H2|hydrogen) ?= ?1(?:\.0{1,6})?(?!\d|\.\d))/i;
 /** Whether the text after "vapor density" gives something of its own, a number or words ("(air = 1): 3.2", ": approx. 1.6", ": no data"): not only what it was measured at or against. */
 function saysItsOwn(rest: string): boolean {
   // (up to the next part, or the bracket that closes round it; "vapor density, air = 1: 1.6" goes on)

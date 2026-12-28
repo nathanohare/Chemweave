@@ -1268,7 +1268,7 @@ function laterRatio({ text, parts, at }: { text: string; parts: string[]; at: nu
   if (!label || /^d/i.test(label) !== dr || /^ee/i.test(label) !== m[1].endsWith('%')) return null;
   const end = m.index + m[0].length;
   // (a yield after it, "72% after chromatography (isolated yield)")
-  if (!dr && m[1].endsWith('%') && /^(?:(?!\bee\b)[^,;.]){0,80}\byield\b/i.test(text.slice(end, end + 90))) return null;
+  if (!dr && m[1].endsWith('%') && /^[^,;.\d(]{0,60}\(\s?(?:(?:isolated|overall|combined|total|crude) )?yield\s?\)/i.test(text.slice(end, end + 90))) return null;
   return { labelled: `${label} ${m[1].trim().replace(/\s?to\s?/, ':')}`, text: `${text.slice(0, m.index)}${' '.repeat(m[0].length)}${text.slice(end)}`, after: text.slice(end) };
 }
 /** What a dr's text may say after its value when an earlier one is named: "after recrystallization (NMR)". */
@@ -1278,7 +1278,7 @@ function drNow(own: { text: string; parts: string[]; at: number[] }): { value: V
   const read = readDr(rstrip(own.text, ' ;,')), later = read.value.value ? null : laterRatio(own, true);
   if (later) {
     // (a sentence after it is none of its words: "10:1 after. Product decomposed.")
-    const dot = later.after.search(/\.\s+(?=[A-Z])/), others = dot < 0 ? '' : strip(later.after.slice(dot), ' ,;.');
+    const dot = [...later.after.matchAll(/\.\s+(?=[A-Z])/g)].find((m) => !ABBREVIATED.test(later.after.slice(0, m.index).slice(-12)))?.index ?? -1, others = dot < 0 ? '' : strip(later.after.slice(dot), ' ,;.');
     const value = parseDr(later.labelled), left = strip(dot < 0 ? later.text : later.text.slice(0, later.text.length - later.after.length + dot), ' ,;.'), after = AFTER_ONLY.exec(`after ${left}`);
     return after ? { value: { ...value, ...(after[1] ? { method: after[1].trim() } : {}) }, left: others } : { value, left: [left, others].filter(Boolean).join('. ') };
   }

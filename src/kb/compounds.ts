@@ -237,7 +237,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // (the same temperature again in another unit, "bp10 248 °F (120 °C)": at the same pressure)
     const last = hits[hits.length - 1], again = boiling && !!last && last.unit !== unit && !!unit && /^\s?[(/=,]\s?$/.test(p.slice(last.end + (last.mmHg === null ? 0 : pressureAfter(p.slice(last.end, at))?.length ?? 0), at)) && Math.abs(toCelsius(last.a, last.unit) - toCelsius(m[1], unit)) <= 1.5;
     const pr = after ?? (again && last.mmHg !== null ? { mmHg: last.mmHg, length: 0 } : null) ?? (lead !== null && !Number.isNaN(lead) ? { mmHg: lead, length: -said } : null);
-    // (a range of temperatures goes with a range of pressures end by end)
+    // (a wide range of temperatures goes with a range of pressures end by end; a narrow one, "118–120 °C at 10–12 mm Hg", was measured at a pressure that wavered)
     const prEnd = m[2] === undefined || pr === null ? null : after ? pressureAfter(p.slice(end + said), 'end', toCelsius(m[1], unit || 'C'))?.mmHg ?? null : again ? last.mmHgEnd : pressureBefore(since, hits.length > 0, 'end');
     const normal = pr !== null && Math.abs(pr.mmHg - 760) < 1;
     const seg = p.slice(end, (p.indexOf(';', end) + 1 || p.length + 1) - 1);
@@ -284,8 +284,9 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     const est = (c: number, mmHg = h.mmHg!) => Math.round(boilingAtOneAtm(c, mmHg));
     // (nor one estimated above where it is said to decompose: "180 °C (dec); 100 °C at 10 mm Hg")
     if (hits.some((x) => x.breaks && toCelsius(x.a, x.unit) < est(a))) return { value: null, note: noteText(t) };
+    const b0 = a;
     a = est(a);
-    if (range !== null) range = est(range, h.mmHgEnd!);
+    if (range !== null) { const paired = range - b0 >= 5 ? est(range, h.mmHgEnd!) : 0; range = paired > a ? paired : est(range); }
     const v = shown(q, a, range);
     return { value: v, estimate: true, note: `Measured: ${noteText(t)}. Shown: ${ESTIMATE_NOTE}` };
   }

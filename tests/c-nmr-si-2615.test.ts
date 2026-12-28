@@ -2,7 +2,7 @@
 // Import SI, and the boiling points, densities and vapor pressures of PubChem's sources (coordinators #2615).
 import { describe, expect, it } from 'vitest';
 import { readDensity, readPressureAt } from '../src/chem/bench';
-import { boilingAtOneAtm, readBoilingPoint } from '../src/chem/boiling-point';
+import { readBoilingPoint } from '../src/chem/boiling-point';
 import { reportSolvent } from '../src/chem/nmr/known-peaks';
 import { parsePeakReport } from '../src/chem/nmr/check';
 import { densityCell, tempCell } from '../src/kb/compounds';
@@ -12,8 +12,9 @@ import { newCompound, newPlan, parseCompound, parseData, parseMp } from '../src/
 import type { PdfPages } from '../src/si/si-import-pdf';
 import { pdfSpectra } from '../src/si/si-import-spectra';
 
-// no source needed: every number here is the example text's own, read back, its °C from K or °F, or carried to
-// 1 atm by the app's own equation, which tests/kb-bp-calibration.test.ts checks.
+// no source needed: every number here is the example text's own, read back, or its °C from K or °F. Those carried to
+// 1 atm were calculated by hand from the equation of P. W. Atkins and J. de Paula, Physical Chemistry (Clausius–Clapeyron with
+// Trouton's 88 J/(mol·K)) and its correction of 0.61: Tb = T(1 + L/(10.585 + 0.61L)), L = ln(760/P), T in kelvin.
 
 const check = (text: string): number[][] => parsePeakReport(text).lists.map((l) => l.peaks.map((p) => p.value));
 const si = (text: string): number[] => peaks(text).map((p) => p.shift);
@@ -38,6 +39,8 @@ describe('NMR lists', () => {
     reads('1H NMR δ 7.26 (s, 1H); T1 (2.50, inversion recovery)', [7.26]);
     reads('1H NMR δ 7.26 (s, 1H); T2 (0.80, CPMG)', [7.26]);
     reads('1H NMR δ H1 (7.26, d, J = 8.0 Hz), H2 (2.50, s)', [7.26, 2.5]);
+    // (an atom called T1 has its shift)
+    reads('1H NMR δ T1 (7.65, 1H, s), T2 (7.50, 1H, d, J = 8.0 Hz), 2.35 (s, 3H)', [7.65, 7.5, 2.35]);
   });
 
   it('leaves out the last literature shift before a final period', () => {
@@ -47,7 +50,7 @@ describe('NMR lists', () => {
 
   it('keeps a proton shift with its details after the word Product', () => {
     reads('1H NMR δ 7.25 (s, 1H); Product 4.25 (q, 2H), 1.25 (t, 3H)', [7.25, 4.25, 1.25]);
-    expect(si('1H NMR δ 7.25 (s, 1H). See compound 4 (s-cis form).')).toEqual([7.25]);
+    for (const t of ['See compound 4 (s-cis form)', 'See Figure 2.1 (s)', 'See compound 3.1 (s)', 'see product 3.1 (s)', 'Table 2.1 (s, 3H)']) expect(si(`1H NMR δ 7.25 (s, 1H). ${t}.`), t).toEqual([7.25]);
   });
 
   it('takes no external lock for the solvent beside water or an acid at a temperature', () => {
@@ -69,7 +72,8 @@ describe('boiling points', () => {
   it('reads the pressure after a distillation column', () => {
     const bp = readBoilingPoint(['distillation column, pressure 10 mm: 118 °C']);
     expect(bp?.from).toMatchObject({ c: 118 });
-    expect(bp?.c).toBeCloseTo(boilingAtOneAtm(118, 10), 5);
+    // (L = 4.331: 391.15 × (1 + 4.331/13.226) = 519.2 K)
+    expect(bp?.c).toBeCloseTo(246.1, 1);
     expect(tempCell('distillation column, pressure 10 mm: 118 °C', 'bp')).toMatchObject({ estimate: true });
     // (a column's length is still none)
     expect(readBoilingPoint(['column 10 mm: 118 °C'])).toMatchObject({ c: 118, estimate: false });
@@ -83,10 +87,13 @@ describe('boiling points', () => {
   });
 
   it('carries each end of a range from its own pressure to 1 atm', () => {
-    const [a, b] = [boilingAtOneAtm(100, 10), boilingAtOneAtm(120, 20)].map(Math.round);
-    expect(tempCell('100–120 °C at 10–20 mm Hg', 'bp')?.value).toBe(`${a}–${b}`);
-    expect(tempCell('10-20 mm Hg: 100-120 °C', 'bp')?.value).toBe(`${a}–${b}`);
-    expect(tempCell('100–120 °C at 10 mm Hg', 'bp')?.value).toBe(`${a}–${Math.round(boilingAtOneAtm(120, 10))}`);
+    // (100 °C at 10 mmHg: 495.3 K; 120 °C at 20 mmHg, L = 3.638: 504.8 K; 120 °C at 10 mmHg: 521.9 K)
+    expect(tempCell('100–120 °C at 10–20 mm Hg', 'bp')?.value).toBe('222–232');
+    expect(tempCell('10-20 mm Hg: 100-120 °C', 'bp')?.value).toBe('222–232');
+    expect(tempCell('100–120 °C at 10 mm Hg', 'bp')?.value).toBe('222–249');
+    // (a narrow range was measured at one pressure that wavered: both ends at its first, 118 and 120 °C at 10 mmHg)
+    expect(tempCell('118-120 °C at 10-12 mm Hg', 'bp')?.value).toBe('246–249');
+    expect(tempCell('70-110 °C at 40-760 mm Hg', 'bp')?.value).toMatch(/^(\d+)–(?!\1)\d+$/);
   });
 });
 
@@ -110,6 +117,7 @@ describe('densities and vapor pressures', () => {
 
   it('takes no vapor density against another gas for a density', () => {
     density('1.53 (vapor density relative to nitrogen)', null);
+    density('1.53 (vapor density relative to N₂)', null);
     density('1.53 (vapor density relative to air)', null);
     density('0.98 (vapor density relative to nitrogen 1.53)', 0.98);
   });
@@ -120,7 +128,9 @@ describe('densities and vapor pressures', () => {
 
   it('keeps a vapor pressure positive after a temperature below zero', () => {
     expect(readPressureAt(['-10 °C: 2 kPa'])).toMatchObject({ kPa: 2, at: -10 });
-    expect(readPressureAt(['-5 kPa'])).toMatchObject({ kPa: -5 });
+    expect(readPressureAt(['-20 to -10 °C: 2 kPa'])?.kPa).toBe(2);
+    // (a number below zero that is said to be a pressure stays so)
+    for (const [t, v] of [['-5 kPa', -5], ['-5 ± 1 kPa', -5], ['-5 to -3 kPa', -3], ['-.5 kPa', -0.5]] as const) expect(readPressureAt([t])?.kPa, t).toBe(v);
   });
 });
 
@@ -140,7 +150,7 @@ describe('Import SI', () => {
 
   it('takes no yield after a purification for the ee', () => {
     expect(imported('ee 90% before recrystallization, 72% after chromatography (isolated yield).').values.ee?.value ?? '').not.toContain('72');
-    expect(imported('ee 90% before recrystallization, 97% after.').values.ee?.value).toContain('97');
+    for (const t of ['', ' recrystallization (65% yield)', ' recrystallization (yield 60%)', ' recrystallization in 70% yield', ' recrystallization with no loss of yield']) expect(imported(`ee 90% before recrystallization, 97% after${t}.`).values.ee?.value, t).toContain('97');
   });
 
   it('keeps a sentence after a dr', () => {
@@ -148,6 +158,7 @@ describe('Import SI', () => {
     expect(values.dr?.value).toBe('10:1');
     expect(unread).toContain('Product decomposed');
     expect(imported('dr = 6:1 before recrystallization, 10:1 after (NMR). Product decomposed.')).toMatchObject({ values: { dr: { value: '10:1', method: 'NMR' } } });
+    expect(imported('dr 6:1 before chromatography, 97:3 after recrystallization from i. PrOH.').unread).toContain('from i. PrOH');
   });
 
   it('reads a melting point in °F or K as °C', () => {
