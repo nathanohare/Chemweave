@@ -229,10 +229,10 @@ export class DocSiUI {
    * nothing is said unless something points at what the SI no longer has.
    */
   async update(typed = false, say = false, quiet = false, linked?: DocText): Promise<void> {
-    const f = this.f;
+    const f = this.f, path = f?.t.siLink?.path;
     const got = await this.view(say, quiet);
     // (unlinked, or linked to another SI, while this one was read or the question was open: nothing to bring up to date)
-    const linkedStill = () => this.f === f && f?.t.siLink?.path === got?.link.path;
+    const linkedStill = () => this.f === f && f?.t.siLink?.path === path;
     if (!got || !f || !linkedStill()) return;
     let t = f.t, made = 0, changed: { from: string; to: string }[] = [];
     if (typed) {
