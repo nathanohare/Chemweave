@@ -758,6 +758,12 @@ export function tokenize(label: string): Token[] {
   // (whether the label has a metal symbol in it, for splitsAsFormula: worked out at most once, as a
   // scan of the whole label per name tried was quadratic in a long label)
   let metal: boolean | undefined;
+  // (looked for once in each token: from the start at each TPP it was quadratic)
+  let looked = 0, found = false;
+  const metalBefore = (): boolean => {
+    for (; !found && looked < out.length; looked++) found = out[looked].kind === 'el' && isMetal(elementNumber(out[looked].text) ?? 0);
+    return found;
+  };
   const hasMetal = () => (metal ??= (label.match(/[A-Z][a-z]?/g) ?? []).some((s) => isMetal(elementNumber(s) ?? 0)));
   let i = 0;
   while (i < label.length) {
@@ -773,7 +779,7 @@ export function tokenize(label: string): Token[] {
     // (a name alone in brackets that is one abbreviation as a whole label, Ti(BINOL)2, is one there too)
     const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^(?:H2)?[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
     const whole = alone && WHOLE_ONLY.has(alone) ? tokenize(alone) : [];
-    const porphyrin = /^(?:TPP|OEP)/.test(rest) && out.some((t) => t.kind === 'el' && isMetal(elementNumber(t.text) ?? 0)) && !(alone && whole.length) ? porphyrinAt(label.slice(0, label.length - rest.length), rest) : null;
+    const porphyrin = /^(?:TPP|OEP)/.test(rest) && metalBefore() && !(alone && whole.length) ? porphyrinAt(label.slice(0, label.length - rest.length), rest) : null;
     if (alone && whole.length && (whole.length > 1 || whole[0].kind !== 'nick') && LIGAND_NAMES.has(alone) && alone !== 'NCN' && isMetal(elementNumber(/^\[?(?:\(O2\)|(?:Cl|Br|I|F)\d?|(?:H|Me|Et|Ph)(?=[A-Z][a-z]?\())?([A-Z][a-z]?)/.exec(label)?.[1] ?? '') ?? 0)) {
       // (a halide, a peroxide or a group may be before the metal, ClFe(TPP), (O2)Ti(TPP), MeFe(TPP))
       // (nor is one that spells elements, Pd(PNP)Cl2 or Fe(TPP), those elements on a metal; NCN is cyanamide as often as the pincer)
@@ -2367,6 +2373,8 @@ const isBond = (it: Item): it is BondItem => 'bond' in it;
 /** The most atoms a label is read into ((CH2)1000000 is not read: it would take the program down). */
 export const MAX_LABEL_ATOMS = 2000;
 class TooBig extends Error {}
+/** The longest text read as chemistry: several of the reader's steps take the length squared, so a file's huge label would stop the program. */
+export const MAX_LABEL_TEXT = 4000;
 /** The most brackets inside one another that a label is read with: each is read by the one around it, thousands would overflow the stack. */
 const MAX_NESTING = 100;
 
@@ -6229,6 +6237,7 @@ const ownNameAt = (label: string, at: number): boolean => !!NICK_NAMES.get(label
 
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
+  if (label.length > MAX_LABEL_TEXT) return r;
   // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone, or with its digit or all of it on the line, Ac3+, is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
   const cation = ext === 0 && !charge && !mass ? /^([A-Z][a-z])([²³⁴2-4])[⁺+]$/.exec(numberFirst(label.trim())) : null;
   if (cation && NICKNAMES[cation[1]] && isMetal(elementNumber(cation[1]) ?? 0)) {
