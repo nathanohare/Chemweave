@@ -299,6 +299,23 @@ describe('the ribbon’s commands', () => {
     expect((valuesOf(c).hrms as Json).found).toContain('100.5');
   });
 
+  it('fill the found m/z in later when it could not be saved at first', async () => {
+    const { mode, p } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
+    const c = p.compounds[0];
+    // (no source needed: made-up numbers; the value of the ion before stays until the fill is saved)
+    valuesOf(c).hrms = { reports: [{ file: 'a.csv' }], found: '' };
+    Object.assign(inside(mode), { reportMatch: async () => ({ mz: 100.5, file: 'a.csv' }) });
+    const works = failing(p, 'compound.json'), tries = vi.spyOn(p, 'saveCompound');
+    inside(mode).paintReports(c);
+    await tick(80);
+    inside(mode).paintReports(c); await tick(20);
+    expect(tries).toHaveBeenCalledTimes(1);
+    works();
+    const now = Date.now(), clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 10_000);
+    try { inside(mode).paintReports(c); await tick(80); } finally { clock.mockRestore(); }
+    expect((valuesOf(c).hrms as Json).found).toContain('100.5');
+  });
+
   it('list no report, and lose none, when that can’t be saved', async () => {
     const { p } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
     const c = p.compounds[0], bytes = new Uint8Array([1]), at = (n: string): string => `${c.folder}/hrms/${n}`;

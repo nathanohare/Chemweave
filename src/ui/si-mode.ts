@@ -259,6 +259,8 @@ interface Kept {
 
 /** How long after the last key others' changes to a shared project still wait. */
 const TYPING_REST_MS = 1500;
+/** How long a value that could not be saved by itself (Found m/z, from the reports) waits before it is tried again, in ms. */
+const FILL_AGAIN = 3000;
 
 /** How wide the panes have between them: the pane itself, less the Reviewing Pane standing beside it (0 where nothing is laid out yet). */
 function paneRoomOf(pane: HTMLElement): number {
@@ -6113,8 +6115,8 @@ export class SiMode {
     if (said.length) this.host.flash(said.join(' '), failed.length ? 10000 : undefined);
   }
 
-  /** The fill of a compound's Found box that could not be saved (its value and the reports' match), not tried again until one of them changes. */
-  private readonly fillFailed = new WeakMap<SiCompound, string>();
+  /** The fill of a compound's Found box that could not be saved (its value and the reports' match), and when that was: not tried again at once until one of them changes. */
+  private readonly fillFailed = new WeakMap<SiCompound, { fill: string; at: number }>();
 
   /** The found-m/z note and the "differs" warning, once the reports are read; fills Found when it should be. */
   private paintReports(c: SiCompound): void {
@@ -6132,12 +6134,12 @@ export class SiMode {
       // (not straight after an Undo or Redo, which would put back the fill it took back, and Undo never get past it)
       const j = journalOf(p.folder);
       const undone = !!j && this.kept(p).undone.get(c.id) === j.written;
-      // (nor one that could not be saved: the save's end draws this again, and the same fill would be tried without end)
-      const fill = JSON.stringify([value, m]);
-      if (!p.readOnly && !undone && this.fillFailed.get(c) !== fill && updateFound(structuredClone(value), m)) {
+      // (nor one that could not be saved a moment ago: the save's end draws this again, and the same fill would be tried without end; later it is tried again)
+      const fill = JSON.stringify([value, m]), tried = this.fillFailed.get(c), waits = tried?.fill === fill && Date.now() - tried.at < FILL_AGAIN;
+      if (!p.readOnly && !undone && !waits && updateFound(structuredClone(value), m)) {
         // (in place: the page's fields, perhaps being typed in, are not made again)
         await this.act(async () => {
-          this.fillFailed.set(c, fill);
+          this.fillFailed.set(c, { fill, at: Date.now() });
           await this.saveFound(c, p);
           this.fillFailed.delete(c);
         }, false, c, undefined, 'Edit', c.folder);
@@ -7058,6 +7060,8 @@ export class SiMode {
         { value: 'cancel', label: 'Cancel' }, { value: 'theirs', label: 'Use the Other Version' }, { value: 'mine', label: 'Keep Mine', primary: true, careful: true },
       ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).then((pick) => {
       this.isAsking = false;
+      // (Cancel in a field leaves the other version too)
+      if (pick === 'theirs' || (pick === 'cancel' && !isText)) p.takeTheirs(e);
       if (this.project !== p || pick === 'cancel') return;
       if (pick === 'mine') { p.keepMine(e); mine(); } else theirs();
     });
