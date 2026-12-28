@@ -12,7 +12,7 @@ import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
 import { borateSalt, plainSalt, respelled } from './label-respell';
-import { ownName, AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END, besideOxides } from './elements';
+import { GROUP_13, ownName, AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END, besideOxides } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { lacksCharge, paddlewheelHalves, BONDED_PAIRS, raisedCount, twoCompounds } from './loose-ligands';
@@ -208,6 +208,8 @@ function isocyanideRead(label: string): string | null {
   const r = m && /^\([^()]*\)$/.test(m[1]) ? m[1].slice(1, -1) : m?.[1];
   // (several in brackets on one atom, C(NC)(NC)(NC), are no isocyanide of one R; each would be read again for the next)
   if (r?.endsWith('(NC)')) return null;
+  // (nor CN over and over, whose R would start with an isocyanide again and again)
+  if (r && (last ? /(?:NC){2}$/ : /^(?:CN){2}/).test(r)) return null;
   // (no charge: a + or −, or a - that isn't a prefix's, the p- of p-Tol or the t- of t-Bu)
   if (!r || /[+−]|-(?![A-Za-z])|^H\d*$/.test(r)) return null;
   // (one R: the token next to the N not counted, as the Me2 of Me2NC or the Et3 of Et3NC are; the
@@ -6738,8 +6740,8 @@ function spelledAgain(label: string, ext: number, charge: number, link: boolean)
   if (unit) {
     const own = buildLabel(unit, 0), g = own.g, metals = g?.atoms.filter((a) => !a.dummy && isMetal(a.z)) ?? [];
     // (halves with no halide or the like to share are held by a bond between their metals: Co2(CO)8, Mn2(CO)10, [CpFe(CO)2]2)
-    const bond = !shares(unit);
-    if (g && !own.over.length && g.atoms.length * 2 <= MAX_LABEL_ATOMS && metals.length === 1 && dBlock(metals[0].z) && g.atoms.length > 1 && g.atoms.every((a) => !a.dummy)) {
+    const bond = !shares(unit) && !GROUP_13.has(metals[0]?.z);
+    if (g && !own.over.length && g.atoms.length * 2 <= MAX_LABEL_ATOMS && metals.length === 1 && (dBlock(metals[0].z) || (GROUP_13.has(metals[0].z) && !/CO|cod|nbd|NBD/.test(unit))) && g.atoms.length > 1 && g.atoms.every((a) => !a.dummy)) {
       const n = g.atoms.length, m = g.atoms.indexOf(metals[0]);
       return { ...own, g: { atoms: [...g.atoms, ...g.atoms].map((a) => ({ ...a })), bonds: [...g.bonds, ...g.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n })), ...(bond ? [{ a: m, b: m + n, order: 1 as const }] : [])] }, pos: undefined, written: undefined, salt: undefined };
     }
@@ -6778,6 +6780,13 @@ const shares = (unit: string): boolean => SHARED.test(unit.replace(/S?I(?:Pr|Mes
  */
 export function halfOfDimer(label: string): string | null {
   const two = /^(?:\((.{3,60})\)|\[(.{3,60})\])2$/.exec(label), unit = two?.[1] ?? two?.[2];
+  // (and aluminum's, gallium's and indium's halides, Al2Cl6, each half with a halide to share, and trimethylaluminum's, Al2Me6: Greenwood and
+  // Earnshaw, Chemistry of the Elements, 2nd ed., 1997, §§7.3.1 and 7.3.3)
+  const plain = /^(?:(Al|Ga|In)2(Cl|Br|I)6|(Al)2(Me|Et|\((?:CH3|Me|Et)\))6)$/.exec(label);
+  if (plain) return `${plain[1] ?? plain[3]}${plain[2] ?? plain[4]}3`;
+  // (typed as two halves too, (AlCl3)2, (Me2AlCl)2 or (AlEtCl2)2: a metal with three groups)
+  if (unit && /^(?:(?:Me|Et|Ph|iBu|\(CH3\)|Cl|Br|I)[23]?)*(?:Al|Ga|In)(?:(?:Me|Et|Ph|iBu|\(CH3\)|Cl|Br|I)[23]?)*$/.test(unit)
+    && [...unit.matchAll(/(?:Me|Et|Ph|iBu|\(CH3\)|Cl|Br|I(?!n))([23]?)/g)].reduce((n, m) => n + Number(m[1] || 1), 0) === 3) return unit;
   if (!unit || !holdsMetal(unit) || !/\(?CO\)?(?!D)|Cp|C\d?H|allyl|cod|COD|nbd|NBD/.test(unit) || !inOnePair(label)) return null;
   if (shares(unit)) {
     if (/Cp|C\d?H/.test(unit) || !/\((?:CO|OC)\)/.test(unit)) return unit;

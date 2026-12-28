@@ -688,7 +688,11 @@ function spelledOutRest(rest: string): string {
 /** A tert-butylphosphine after a metal and its other ligands, or counted on the metal, in brackets of its own, AuCl(PtBu3) and Pd(PtBu3)2: no platinum. Any other label as it is. */
 function butylphosphineBracketed(label: string): string {
   if (label.length > 60 || !label.includes('PtBu')) return label;
-  const m = /[^(]PtBu(?:3|2(?:Me|Et|Ph|Cy|Bn|Ad|Tol|Mes|\(o-?Tol\)))(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label), at = m ? m.index + 1 : 0;
+  // (written before the metal, TolPtBu2PdCl or PtBu3PdCl: platinum there would hold the other metal)
+  const first = /^((?:(?:[omp]-)?Tol|\([omp]-?Tol\)|Mes|Ad|Me|Et|iPr|Ph|Cy|Bn)PtBu2|PtBu(?:3|2(?:Me|Et|Ph|Cy|Bn|Ad|Tol|Mes)))([A-Z][a-z]?)(?![a-z])(?=$|[A-Z([+\-−\d])/.exec(label);
+  if (first && namesTransition(first[2]) && !startsAsGroup(label.slice(first[1].length))) return `(${first[1]})${label.slice(first[1].length)}`;
+  // (its third group before the P only where none is after it: PdClPhPtBu2Me has a phenyl of its own)
+  const m = /[^(]PtBu(?:3|2(?:Me|Et|Ph|Cy|Bn|Ad|Tol|Mes|\(o-?Tol\)))(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label) ?? /[^(](?:Tol|Mes|Ad|Me|Et|Ph|Cy|Bn)PtBu2(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label), at = m ? m.index + 1 : 0;
   const metal = m && [...label.slice(0, at).matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((x) => !GROUP_LIKE.has(x[0]) && !ALKALI_METAL.test(x[0]) && isMetal(elementNumber(x[0]) ?? 0) && !startsAsGroup(label.slice(x.index)));
   if (!m || !metal || !ligandsOnly(label.slice(metal.index + metal[0].length, at))) return label;
   return `${label.slice(0, at)}(${m[0].slice(1)})${label.slice(m.index + m[0].length)}`;
@@ -855,6 +859,15 @@ function spellMetal(label: string): string {
   label = label.replace(/^(\(PtBu2N(?:Me|Et)2\)\d?)([A-Z][a-z]?)(?![a-z])/, (t, ligand: string, sym: string) => (isMetal(elementNumber(sym) ?? 0) ? sym + ligand : t)).replace(/\(PtBu2(N(?:Me|Et)2)\)/g, '(P(tBu)2($1))');
   // (a thioether after a halide, PdCl2Me2S or CuBrMe2S, is one ligand, no two alkyls and a sulfide)
   if (/(?:Cl|Br|I|OTf|OAc|CN|\))\d?(?:Me|Et)2SO?$/.test(label) && (transitionAt(label) >= 0 || /^(?:(?:Sn|Ge|Pb)(?:Cl|Br|I|F)4|(?:Al|Ga|In)(?:Cl|Br|I|F)3|(?:Zn|Cd|Hg|Mg)(?:Cl|Br|I|F)2)(?:Me|Et)2SO?$/.test(label))) label = label.replace(/((?:Me|Et)2SO?)$/, '($1)');
+  // (or straight after a metal that holds no sulfide so, AuMe2S, PdMe2S or AuMe2SCl)
+  label = label.replace(/^(Cu|Ag|Au|Ni|Pd|Pt|Rh|Ir|Ru|Os|Co|Fe)((?:Me|Et)2SO?)(?=(?:(?:Cl|Br|I)\d?)?$)/, '$1($2)');
+  if (label.length < 60) {
+    // (acetates and the like counted beside alkyls or aryls, IrEt2OAc2 or Ph3BiOAc2: no acetic anhydride)
+    label = label.replace(/^((?:(?:Me|Et|Ph|Bn|Cy|[nit]?Bu|i?Pr|Cp\*?)\d?)*)([A-Z][a-z]?)((?:(?:Me|Et|Ph|Bn|Cy|[nit]?Bu|i?Pr|Cp\*?)\d?)*)(OAc|OPiv|OBz|OTf|OTs|OMs)([2-4])(?=$|[A-Z(])/,
+      (w: string, before: string, sym: string, after: string, acid: string, n: string) => ((before || after) && isMetal(elementNumber(sym) ?? 0) ? `${before}${sym}${after}(${acid})${n}` : w));
+    // (amides counted, TiNR24, TiNMe24 or ClTiNR23: four or three of them)
+    label = label.replace(/^((?:(?:Cl|Br|I|F)\d?)?)([A-Z][a-z]?)(N(?:R|Ar|Me|Et|Ph|iPr)2)([2-6])((?:(?:Cl|Br|I|F)\d?)?)$/, (w: string, before: string, sym: string, amide: string, n: string, after: string) => (isMetal(elementNumber(sym) ?? 0) && !ALKALI_METAL.test(sym) ? `${before}${sym}(${amide})${n}${after}` : w));
+  }
   let t = apartLigands(oxyanionsBracketed(phosphineBracketed(pseudohalidesBracketed(spelledOutBracketed(butylphosphineBracketed(peroxideAfter(metalAt(label) < 0 ? label : bracketsInside(label)).replace(/^RHCL(?=\(COD\))/, 'RhCl')))))));
   // (only its sign raised, (PPh3)2ClRh2⁺, (PPh3)2Pd22⁺ or Cl2Pd(O2CCF3)2⁻: as with the sign on the line)
   if (/[\d)][⁺⁻]$/.test(t)) {

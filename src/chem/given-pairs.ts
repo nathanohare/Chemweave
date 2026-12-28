@@ -28,6 +28,11 @@ export function ionOnMetal(doc: Doc, drawn: Atom): Atom | null {
   // (only the count of the atoms may be lowered: the second 2 of S₂₂⁻ is no charge)
   const own = drawn.label.trim(), low = /^\[?(?:O|S|Se)₂/.test(own), a = oneCharge({ ...drawn, label: low ? own.replace('₂', '2') : own });
   const text = a.label!, m = ATOMS_ION.exec(numberFirst(text).replace(/[-–]/g, '−'));
+  // (a longer chain with its charge raised or after brackets, S4²⁻, S4^2−, Te2²⁻ or [S4]2−, as typed on the line, S42−; and the
+  // trisulfide's S3⁻ with the − beside it, the one known with one charge. Te2⁻ is a telluride, as Se2⁻ a selenide)
+  const plain = own.replace(/[₀-₉]/g, (d) => d.normalize('NFKC')), named = drawn.charge || NICKNAMES[own] ? null : /^(?:(S3)⁻|\[(S3)\][-−⁻]|((?:S|Se|Te)[3-9]|Te2)(?:²|\^2|\s2)[-−⁻]|\[((?:S|Se|Te)[3-9]|Te2)\][2²][-−⁻])$/.exec(plain);
+  const one = named?.[1] ?? named?.[2], two = named?.[3] ?? named?.[4];
+  if ((one ?? two) && !NICKNAMES[(one ?? two)!] && onOneMetal(doc, drawn)) return two ? { ...drawn, label: `${two}2−` } : { ...drawn, label: one!, charge: -1 };
   if (!m || !m[1] !== !m[3] || !m[5] === !a.charge || (!m[5] && m[4]) || !onOneMetal(doc, a)) return null;
   const [, box, el, , apart, sign] = m, body = `${el}2`;
   // (nor where a name of the person's own is one of its spellings; and with the 2 lowered or the sign set apart, O₂− or O2 −, the 2 counts the atoms)
@@ -293,9 +298,12 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   }
   body = whole;
   const names = ligandTokens(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
-  const free = new Set(names.map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
+  const free = new Set([...new Set(names)].map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
   const starts = tokenStarts(g, body);
   const bonds = kekulize(g);
+  // (each atom's own bonds, in their order: looked for through all of them at each atom, a label of many big ligands took seconds)
+  const onAtom: (typeof bonds)[] = g.atoms.map(() => []);
+  for (const b of bonds) { onAtom[b.a].push(b); if (b.b !== b.a) onAtom[b.b].push(b); }
   const metal = (i: number) => isMetal(g.atoms[i].z);
   const other = (b: { a: number; b: number }, i: number) => (b.a === i ? b.b : b.a);
   // (the label's own bonds to the structure, on its first atom and its later ones: off the metal)
@@ -308,11 +316,11 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   const carbonyl = new Set<number>();
   g.atoms.forEach((a, i) => {
     if (a.z !== 6 || a.dummy || a.charge || a.hCount !== undefined) return;
-    const mine = bonds.filter((b) => b.a === i || b.b === i);
+    const mine = onAtom[i];
     const off = mine.filter((b) => !metal(other(b, i)));
     if (outward(i) || off.length !== 1 || off[0].order !== 2 || off.length === mine.length) return;
     const o = other(off[0], i);
-    if (g.atoms[o].z !== 8 || g.atoms[o].charge || bonds.some((b) => (b.a === o || b.b === o) && b !== off[0])) return;
+    if (g.atoms[o].z !== 8 || g.atoms[o].charge || onAtom[o].some((b) => b !== off[0])) return;
     carbonyl.add(i);
     d.atoms[i].hCount = 0;
     d.atoms[i].charge = -1;
@@ -327,11 +335,11 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   const transition = (i: number) => { const n = groupNumber(g.atoms[i].z); return n !== null && n >= 3 && n <= 12; };
   g.atoms.forEach((a, i) => {
     if (a.z !== 6 || a.dummy || a.charge || a.hCount || carbonyl.has(i)) return;
-    if (!bonds.some((b) => (b.a === i || b.b === i) && transition(other(b, i)))) return;
-    const mine = bonds.filter((b) => b.a === i || b.b === i);
+    if (!onAtom[i].some((b) => transition(other(b, i)))) return;
+    const mine = onAtom[i];
     const off = mine.filter((b) => !metal(other(b, i)));
     if (outward(i) || off.length !== 1 || off[0].order !== 2 || off.length === mine.length) return;
-    const k = other(off[0], i), near = g.atoms[k], onN = bonds.filter((b) => b.a === k || b.b === k);
+    const k = other(off[0], i), near = g.atoms[k], onN = onAtom[k];
     // (its nitrogen with the group it carries and nothing else: not a cyanide, CN⁻, whose nitrogen carries none)
     if (near.z !== 7 || near.charge || near.hCount || onN.length !== 2) return;
     const far = onN.find((b) => b !== off[0])!;
@@ -346,7 +354,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   });
   g.atoms.forEach((a, i) => {
     if (carbonyl.has(i) || a.dummy || metal(i)) return;
-    const mine = bonds.filter((b) => b.a === i || b.b === i);
+    const mine = onAtom[i];
     // (dihydrogen, W(H2)(CO)3(PCy3)2, gives the pair of its H–H bond)
     if (a.z === 1 && mine.length === 2 && mine.some((b) => metal(other(b, i))) && mine.some((b) => g.atoms[other(b, i)].z === 1)) { given.add(i); changed = true; }
     if (!hasImplicitH(a.z)) return;
@@ -421,7 +429,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     }
     // (nor has any alkene or arene on a main-group metal, the cod of AlCl3(cod), whatever its charge or bonds: one carbon has no bond of its own to it)
     if (opts.sideOn !== false) {
-      const beside = [...given].filter((i) => g.atoms[i].z === 6 && !d.atoms[i].charge && !isCarbene(g.atoms[i], bonds.reduce((t, b) => t + ((b.a === i || b.b === i) && !metal(other(b, i)) ? b.order : 0), 0)) && bonds.some((b) => (b.a === i || b.b === i) && ADDUCT_METALS.includes(g.atoms[other(b, i)].z)));
+      const beside = [...given].filter((i) => g.atoms[i].z === 6 && !d.atoms[i].charge && !isCarbene(g.atoms[i], bonds.reduce((t, b) => t + ((b.a === i || b.b === i) && !metal(other(b, i)) ? b.order : 0), 0)) && onAtom[i].some((b) => ADDUCT_METALS.includes(g.atoms[other(b, i)].z)));
       if (beside.length) d.bonds = d.bonds.filter((b) => b.order !== 9 || !beside.includes(b.a));
       for (const i of beside) given.delete(i);
     }
@@ -435,7 +443,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
         const name = byFormula.get(groupFormula(ligandGraph(i), 0));
         if (!name) continue;
         const how = ligandBonding(name);
-        const free = (j: number) => !given.has(j) && !bonds.some((b) => (b.a === j || b.b === j) && metal(other(b, j)));
+        const free = (j: number) => !given.has(j) && !onAtom[j].some((b) => metal(other(b, j)));
         let more: number[];
         if (how && opts.chelates !== 'element') {
           const adj = part.map((): number[] => []);
@@ -466,12 +474,11 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
    * written apart (dppf: [Fe+2] and its two Cp⁻ rings), all of them, so both of its P are found.
    */
   function ligandPart(i: number): number[] {
-    const part = [i];
+    const part = [i], seen = new Set(part);
     for (let k = 0; k < part.length; k++) {
-      for (const b of bonds) {
-        if (b.a !== part[k] && b.b !== part[k]) continue;
+      for (const b of onAtom[part[k]]) {
         const n = other(b, part[k]);
-        if (!metal(n) && !part.includes(n)) part.push(n);
+        if (!metal(n) && !seen.has(n)) { seen.add(n); part.push(n); }
       }
     }
     const whole = dottedLigand(i);
