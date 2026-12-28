@@ -153,8 +153,8 @@ export function lostIn(s: State, who: string | null = null): string[] {
   const at = new Map(s.entries.map((e, i) => [e, i])), since = (a: Entry, e: Entry): boolean => at.get(a)! > at.get(e)! && hasSeen(a, e);
   // (the copy in the Trash of what is not deleted yet: the thing itself is there)
   const copies = new Set(s.groups.flatMap((g) => (g.contested ? g.with : [])));
-  /** Whether someone who had seen `e` deleted, or put something else in place of, one of these. `mine`: for them (a deletion that waits is one only for who made it, and a row's or column's also for what they typed in it themselves; a row's that came first is one for all, and what others typed in it waits). */
-  const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v, _, l) => !!v.entry && !v.undo && gone(v) && !takenBack(l).has(v) && (!v.group?.contested || (mine && v.entry.who === who) || v.group.wins || (v.group.kind === 'row' && v.entry.who === e?.who)) && (!e || v.entry === e || since(v.entry, e) || (!!v.group?.wins && v.group.letGo.has(e.who))));
+  /** Whether someone who had seen `e` deleted, or put something else in place of, one of these. `mine`: for them (a deletion that waits is one only for who made it, and a row's, column's or file's also for what they typed in it themselves; a row's that came first is one for all, and what others typed in it waits). */
+  const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v, _, l) => !!v.entry && !v.undo && gone(v) && !takenBack(l).has(v) && (!v.group?.contested || (mine && v.entry.who === who) || v.group.wins || ((v.group.kind === 'row' || v.group.kind === 'file') && v.entry.who === e?.who)) && (!e || v.entry === e || since(v.entry, e) || (!!v.group?.wins && v.group.letGo.has(e.who))));
   // (one picked in a decision says what the one it was picked from said: who had seen that one had seen it)
   const isDeleted = (v: Ver, mine: boolean): boolean => {
     const { reg } = v, e = v.origin.entry, none = (x: Ver): boolean => x.value === null;

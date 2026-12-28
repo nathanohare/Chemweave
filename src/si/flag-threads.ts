@@ -3,7 +3,7 @@
 // in the project folder so SI Assistant's files stay as SI Assistant writes them:
 //
 //   chemweave-flags.json: {"version": 1,
-//     "threads": {<anchor>: {"replies": [{"text", "by", "at"}], "resolved": {"by", "at", "flag": {comment, by, at, flag?}}}},
+//     "threads": {<anchor>: {"replies": [{"text", "by", "at", "to" (an answer to a resolved comment: that comment's "at")}], "resolved": {"by", "at", "flag": {comment, by, at, flag?}}}},
 //     "notes": {<anchor>: {"comment", "by", "at", "flag": false (a comment only; absent: a flag)}}}
 //
 // Anchors: "c:<compound id>/<field>" is SI Assistant's own flag on a field (in compound.json);
@@ -24,7 +24,7 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /** A flag as SI Assistant keeps it: what to check, who flagged it and when (`flag` false: a comment only, Chemweave's). */
 export interface FlagRecord { comment: string; by: string; at: string; flag?: false }
-export interface FlagNote { text: string; by: string; at: string }
+export interface FlagNote { text: string; by: string; at: string; to?: string }
 export interface FlagThread {
   replies: FlagNote[];
   /** Resolved: who and when, and the flag as it was (put back on Reopen). */
@@ -62,7 +62,7 @@ export function flagRecord(v: unknown): FlagRecord | null {
 
 function note(v: unknown): FlagNote | null {
   if (!isObj(v) || !str(v.text).trim()) return null;
-  return { text: str(v.text), by: str(v.by), at: str(v.at) };
+  return { text: str(v.text), by: str(v.by), at: str(v.at), ...(str(v.to) ? { to: str(v.to) } : {}) };
 }
 
 /** Set `o[k]`, also for a key such as "__proto__" (from the file). */
@@ -114,6 +114,9 @@ export const newFlagId = (): string => `f-${Date.now().toString(36)}${(counter++
 /** Whether two are one comment, whatever it says now: written by the same person at the same time (with no time, only one that says the same). */
 const isOne = (a: FlagRecord, b: FlagRecord): boolean => a.by === b.by && a.at === b.at && (a.comment === b.comment || !Number.isNaN(Date.parse(a.at)));
 
+/** The ID of the thread a resolved comment is set apart in: from the comment, so that every copy makes the same one. */
+const apartId = (r: FlagRecord): string => `f-${hashLong(JSON.stringify([r.by, r.at, r.comment])).replaceAll(':', '-')}`;
+
 /**
  * Sets apart each resolved comment in the thread of a field that has another one open now (`open`):
  * two people can comment on one field at once. It goes to a thread of its own, where a new flag on
@@ -129,17 +132,27 @@ export function setOlderApart(f: FlagFile, open: (compound: string, field: strin
     if (!reopened) { reopened = new Map(); for (const a of Object.keys(f.notes)) { const on = parseAnchor(a); if (on?.kind === 'note') { const k = compoundAnchor(on.id, on.field), l = reopened.get(k); if (l) l.push(a); else reopened.set(k, [a]); } } }
     return reopened.get(main) ?? [];
   };
+  for (const [a, t] of Object.entries(f.threads)) {
+    // (one set apart here, opened again by one person while another changed what it says: both wrote a thread the other
+    // had not seen, so nothing asks. The open one is still as it was when set apart, as its ID says; what the resolved
+    // one says is kept as an answer to it, so that neither is lost)
+    const old = t.resolved, on = old ? parseAnchor(a) : null, now = on?.kind === 'note' ? f.notes[a] : undefined;
+    if (!old || on?.kind !== 'note' || !now || !isOne(old.flag, now) || old.flag.comment === now.comment || on.note !== apartId(now)) continue;
+    any = true;
+    if (old.flag.comment.trim() && !t.replies.some((x) => x.text === old.flag.comment && x.by === old.by && x.at === old.at)) t.replies.push({ text: old.flag.comment, by: old.by, at: old.at });
+    delete t.resolved;
+  }
   for (const [main, t] of Object.entries(f.threads)) {
     const old = t.resolved, at = old ? parseAnchor(main) : null, now = at?.kind === 'compound' ? open(at.id, at.field) : null;
     if (!old || at?.kind !== 'compound' || !now || isOne(old.flag, now)) continue;
     any = true;
     // (after both were written: the open one's once the other was resolved. With a time that can't be read, or before both: with both)
-    const [from, until, since] = [old.flag.at, old.at, now.at].map((x) => Date.parse(x)), isAfter = (r: FlagNote, x: number): boolean => !(Date.parse(r.at) < x), forOld = (r: FlagNote): boolean => isAfter(r, from) && !(isAfter(r, since) && Date.parse(r.at) > until), forNow = (r: FlagNote): boolean => isAfter(r, since);
+    const [from, until, since] = [old.flag.at, old.at, now.at].map((x) => Date.parse(x)), isAfter = (r: FlagNote, x: number): boolean => !(Date.parse(r.at) < x), forOld = (r: FlagNote): boolean => (r.to === undefined ? isAfter(r, from) && !(isAfter(r, since) && Date.parse(r.at) > until) : r.to === old.flag.at), forNow = (r: FlagNote): boolean => (r.to === undefined ? isAfter(r, since) : r.to !== old.flag.at || r.to === now.at);
     const answers = t.replies.filter((r) => forOld(r) || !forNow(r)), left = t.replies.filter((r) => forNow(r) || !forOld(r));
     if (!notes) { notes = new Map(); for (const [a, x] of Object.entries(f.threads)) { const on = x.resolved ? parseAnchor(a) : null; if (on?.kind === 'note') { const k = compoundAnchor(on.id, on.field), l = notes.get(k); if (l) l.push(x); else notes.set(k, [x]); } } }
     // (a copy that flagged the field again has put it in one already)
     // (or it is open again in one of its own, whatever it says now: it stays so, with these answers too. So does one that was changed there since)
-    const own = noteAnchor(at.id, at.field, `f-${hashLong(JSON.stringify([old.flag.by, old.flag.at, old.flag.comment])).replaceAll(':', '-')}`);
+    const own = noteAnchor(at.id, at.field, apartId(old.flag));
     const again = own in f.notes ? own : openNotes(main).find((a) => isOne(f.notes[a], old.flag) && f.notes[a].comment === old.flag.comment);
     const there = again !== undefined ? threadOf(f, again) : notes.get(main)?.find((x) => isOne(x.resolved!.flag, old.flag) && x.resolved!.flag.comment === old.flag.comment) ?? threadOf(f, own);
     for (const r of answers) if (!there.replies.some((x) => x.text === r.text && x.by === r.by && x.at === r.at)) there.replies.push({ ...r });
