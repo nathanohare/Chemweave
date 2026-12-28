@@ -285,6 +285,18 @@ describe('a shared SI project', () => {
     expect([...a.pc.here].filter(([p, x]) => p.startsWith('files/') && x.value).length).toBe(1);
   });
 
+  it('an old change file of this computer stays while it says something else by the name of a known change', async () => {
+    const { a } = await two();
+    await a.yield(C, '71').save();
+    const name = a.session.ownFile, f = readChangeFile((await a.pc.readChange(name))!);
+    if (typeof f === 'string') throw new Error(f);
+    await a.pc.writeChange(name, writeChangeFile({ ...f, entries: JSON.parse(JSON.stringify(f.entries).replace(/71/g, '99')) }));
+    const again = await new User(a.pc, 'A').open(); again.days = KEEP_DAYS + 2;
+    await again.save(); await again.save();
+    expect((await a.pc.changeFiles()).map((x) => x.name)).toContain(name);
+    expect(again.percent(C)).toBe('71');
+  });
+
   it('a long computer’s name and a long random part still make an ID that can be saved', async () => {
     const pc = new Computer(new Cloud(), 'A very long name for a computer in an office'); pc.put('P.chemsi', fixture());
     const u = new User(pc, 'A'); opened = 1; await u.open();

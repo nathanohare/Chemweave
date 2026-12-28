@@ -458,8 +458,8 @@ export class Presenter {
     const r = this.rehearse;
     if (!r || r.i < 0) return;
     const t = +this.elapsed().toFixed(1);
-    // (a slide come back to and left while paused was only looked at: its time and recording stay)
-    if (r.looking && r.times.has(r.i)) {
+    // (a slide opened and left while paused was only looked at: its time and recording stay, those of an earlier rehearsal too)
+    if (r.looking) {
       if (r.rec) r.pending.push(r.rec.finish().then(() => undefined));
       r.i = -1;
       return;

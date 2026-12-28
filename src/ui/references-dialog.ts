@@ -1037,7 +1037,9 @@ export class ReferencesDialog {
   }
 
   private async importFile(): Promise<void> {
-    if (!this.holder()) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
+    // (where they go is what is shown now, not when the file or the text arrives)
+    const key = this.group;
+    if (!this.holder(key)) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
     let f: { name: string; text: string } | null;
     try {
       f = await this.host.pickFile();
@@ -1045,11 +1047,13 @@ export class ReferencesDialog {
       this.host.flash(`Could not read the file: ${e instanceof Error ? e.message : String(e)}`, 8000);
       return;
     }
-    if (f) this.importText(f.text, f.name);
+    if (f) this.importText(f.text, f.name, key);
   }
 
   private async pasteText(): Promise<void> {
-    if (!this.holder()) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
+    // (where they go is what is shown now, not when the file or the text arrives)
+    const key = this.group;
+    if (!this.holder(key)) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
     const text = await modal<string>('ref-paste', (d, done) => {
       const area = el('textarea', { rows: 14, placeholder: 'Paste BibTeX or RIS' });
       area.setAttribute('autofocus', '');
@@ -1061,16 +1065,17 @@ export class ReferencesDialog {
       form.addEventListener('submit', (e) => { e.preventDefault(); done(area.value); });
       d.append(form);
     });
-    if (text?.trim()) this.importText(text, 'the pasted text');
+    if (text?.trim()) this.importText(text, 'the pasted text', key);
   }
 
-  private importText(text: string, from: string): void {
-    const h = this.holder();
-    if (!h) return;
+  private importText(text: string, from: string, key: string | null): void {
+    const h = this.holder(key);
+    if (!h) { this.host.flash('The list these references were for was closed, so none were added.'); return; }
     const found = parseReferenceText(text);
     const list = h.refs();
     const added = newReferences(list, found);
     if (added.length) {
+      this.group = h.key;
       this.folded.delete(h.key);
       this.selected = new Set(added.map((r) => rowKey(h.key, r.id)));
       this.anchor = rowKey(h.key, added[0].id);

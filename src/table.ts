@@ -249,19 +249,31 @@ export function spanOf(t: TableData, r: number, c: number): number {
   const g = owners(t)[r];
   const me = g?.[c];
   if (!me || me.r !== r || me.c !== c) return 1;
-  let k = c + 1;
-  while (k < g.length && g[k] === me) k++;
-  return k - c;
+  let n = SPANS.get(me);
+  if (n === undefined) {
+    let k = c + 1;
+    while (k < g.length && g[k] === me) k++;
+    n = k - c;
+    if (n > 1) SPANS.set(me, n);
+  }
+  return n;
 }
+// (counted once for each merged cell: every edge of a tall one asks)
+const SPANS = new WeakMap<object, number>(), ROW_SPANS = new WeakMap<object, number>();
 
 /** How many rows a cell covers, merged down into the rows under it (documents; 1 for a covered cell). */
 export function rowSpanOf(t: TableData, r: number, c: number): number {
   const g = owners(t);
   const me = g[r]?.[c];
   if (!me || me.r !== r || me.c !== c) return 1;
-  let k = r + 1;
-  while (k < g.length && g[k][c] === me) k++;
-  return k - r;
+  let n = ROW_SPANS.get(me);
+  if (n === undefined) {
+    let k = r + 1;
+    while (k < g.length && g[k][c] === me) k++;
+    n = k - r;
+    if (n > 1) ROW_SPANS.set(me, n);
+  }
+  return n;
 }
 
 /** The cell that shows at a place: itself, or the spanning cell that covers it. */
@@ -294,7 +306,7 @@ export function layoutTable(t: TableData, defaultSize: number, measure: Measure)
   const cells: (PlacedText | null)[][] = [];
   const figs: TableLayout['figs'] = [];
   // cells merged down over several rows: the height they need, by their last row (rows grow to fit them below)
-  const tall: { r: number; last: number; need: number }[] = [];
+  const tall = new Map<number, { r: number; need: number }[]>();
   t.rows.forEach((row, r) => {
     const out: (PlacedText | null)[] = [];
     const above: number[] = [];
@@ -315,7 +327,10 @@ export function layoutTable(t: TableData, defaultSize: number, measure: Measure)
       above.push(top);
       if (fig) figs.push({ r, c, box: { x1: (xs[c] + xs[c + span]) / 2 - fig.w / 2, y1: y + padY, x2: (xs[c] + xs[c + span]) / 2 + fig.w / 2, y2: y + padY + fig.h } });
       const need = top + (hasText || !fig ? lay.box.y2 - lay.box.y1 : 0);
-      if (down > 1) tall.push({ r, last: r + down - 1, need: need + 2 * padY });
+      if (down > 1) {
+        const last = r + down - 1, ending = tall.get(last), cell = { r, need: need + 2 * padY };
+        if (ending) ending.push(cell); else tall.set(last, [cell]);
+      }
       else h = Math.max(h, need);
     }
     // every cell's first line starts at the top of its row (under its structure, if it has one)
@@ -326,7 +341,7 @@ export function layoutTable(t: TableData, defaultSize: number, measure: Measure)
     const own = t.rowH?.[r];
     y += own ? (own.exact ? own.h : Math.max(own.h, h + 2 * padY)) : h + 2 * padY;
     // the last row a merged cell covers grows if the rows together are too short for it
-    for (const m of tall) if (m.last === r && y - ys[m.r] < m.need) y = ys[m.r] + m.need;
+    for (const m of tall.get(r) ?? []) if (y - ys[m.r] < m.need) y = ys[m.r] + m.need;
     ys.push(y);
   });
   let notes: PlacedText | null = null;

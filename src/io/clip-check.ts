@@ -345,6 +345,8 @@ function inner(o: Obj, kind: string): boolean {
   if (obj(o.table) && !soundTableShape(o.table)) return false;
   if (obj(o.step) && !needs(o.step, ['reactants', 'products', 'above', 'below'])) return false;
   if (obj(o.attach) && !needs(o.attach, ['atoms'])) return false;
+  if (obj(o.enhStereo) && !needs(o.enhStereo, ['type'])) return false;
+  if (obj(o.video) && !needs(o.video, ['src'])) return false;
   // (an energy diagram's pathways each their species: one without them can't be drawn)
   if (o.energy !== undefined && !(obj(o.energy) && Array.isArray(o.energy.paths) && o.energy.paths.every((p) => obj(p) && Array.isArray(p.points) && p.points.every((q) => obj(q) && typeof q.label === 'string' && soundDrawn(q.drawn))))) return false;
   return true;

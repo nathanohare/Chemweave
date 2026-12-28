@@ -59,7 +59,6 @@ export const KNOWN: Record<string, number> = {
   'src/io/chem-formats.ts': 6,
   'src/io/clipboard.ts': 1,
   'src/io/docx-write.ts': 5,
-  'src/io/odt.ts': 1,
   'src/io/pdf-fonts.ts': 1,
   'src/io/pptx-write.ts': 1,
   'src/io/round-trip-check.ts': 2,
