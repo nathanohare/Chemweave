@@ -14,7 +14,7 @@ import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { isAmmineSalt, GROUP_LIKE, boxedLabel, bracketedSalt, elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
+import { GROUP_LIKE, boxedLabel, bracketedSalt, elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
 import { chargeText } from './formula';
 import { onContactsOnly } from './stereo';
 import { takesTriiodide } from './electrons';
@@ -1280,8 +1280,6 @@ export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope
   const typed = a.charge ? loneIonSpecies(a.label, a.charge) : null;
   // (a complex with neutral ligands, [Co(NH3)6] with a 3+ beside it, has them joined to the metal by their lone pairs, as Co(NH3)6 has)
   if (typed?.drawn) return typed.drawn.atoms.some((x) => x.dummy) ? null : typed.drawn;
-  // (an ammine's halides that it has no place for are ions beside it, Co(NH3)6Cl3)
-  if (read?.drawn && isAmmineSalt(a.label)) return read.drawn;
   const abbreviated = abbreviatedCation(a.label, read);
   const g = typed ? typed.graph : read && (!read.expected || abbreviated) && !read.drawn && read.kind !== 'radical' ? read.graph : null;
   // (the ions of Fe2(C2O4)3, with a charge or none)

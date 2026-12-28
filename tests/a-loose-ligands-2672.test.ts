@@ -9,7 +9,6 @@ import { molfileToSave } from '../src/io/chem-formats';
 import { atomWarnings } from '../src/chem/warnings';
 import { countElectrons } from '../src/chem/electrons';
 import { addNicknames, labelGraph, removeNickname } from '../src/chem/labels';
-import { oneBondSmiles } from '../src/chem/expand';
 import { Doc } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -144,22 +143,4 @@ describe('an alkali metal\'s salt with the metal last, or before the ring', () =
     expect(counted(label)).toBe(count);
   });
   it('keeps its carbonyls on the metal with a solvate', () => { expect(saved('NaCo(CO)4·THF')).toMatch(/\[Co-\]\(<-\[C-\]/); });
-});
-
-describe('an ammine or aqua complex with more halides than it has places for', () => {
-  // C. E. Housecroft and A. G. Sharpe, Inorganic Chemistry, 5th ed., 2018, chs. 7 and 20 to 22: six places on these metals, four on platinum(II) and palladium(II)
-  it.each([['Co(NH3)6Cl3', '[Co(NH3)6]Cl3', 3], ['CoNH36Cl3', '[Co(NH3)6]Cl3', 3], ['CoCl3(NH3)6', '[Co(NH3)6]Cl3', 3], ['Co(NH3)5Cl3', '[Co(NH3)5Cl]Cl2', 2], ['Co(NH3)4Cl3', '[Co(NH3)4Cl2]Cl', 1], ['Co(en)3Cl3', '[Co(en)3]Cl3', 3], ['Co(en)2Cl3', '[Co(en)2Cl2]Cl', 1],
-    ['Cr(H2O)6Cl3', '[Cr(H2O)6]Cl3', 3], ['Ni(NH3)6Cl2', '[Ni(NH3)6]Cl2', 2], ['Ru(bpy)3Cl2', '[Ru(bpy)3]Cl2', 2], ['Fe(phen)3Cl2', '[Fe(phen)3]Cl2', 2], ['Ru(terpy)2Cl2', '[Ru(terpy)2]Cl2', 2], ['Pt(NH3)4Cl2', '[Pt(NH3)4]Cl2', 2], ['Pt(NH3)6Cl4', '[Pt(NH3)6]Cl4', 4]] as const)('%s is %s', (label, as, ions) => {
-    same(label, as);
-    expect(saved(label).split('.').filter((x) => x === '[Cl-]').length).toBe(ions);
-  });
-  it('has nitrates and bromides beside it too, and water of a hydrate', () => {
-    expect(saved('Co(NH3)6(NO3)3').split('.').filter((x) => /^O=\[N\+\]/.test(x)).length).toBe(3);
-    expect(saved('Co(NH3)6Br3').split('.').filter((x) => x === '[Br-]').length).toBe(3);
-    expect(saved('Co(NH3)6Cl3·H2O').split('.').filter((x) => x === '[Cl-]' || x === 'O').length).toBe(4);
-  });
-  it('is drawn out so by Expand Label', () => { const { doc, id } = drawn('Co(NH3)6Cl3'); expect(oneBondSmiles(doc, doc.atoms.get(id)!)).toMatch(/^\[Co\+3\].*\.\[Cl-\]\.\[Cl-\]\.\[Cl-\]$/); });
-  it('keeps the halides that the metal has places for', () => {
-    for (const label of ['Co(NH3)3Cl3', 'Ru(bpy)2Cl2', 'Pt(NH3)2Cl2', 'CoCl2(py)4', 'RuCl2(PPh3)3', 'Cp2TiCl2', 'WCl6(py)2', 'Cu(NH3)4Cl2']) expect([label, /\[(?:Cl|Br)-\]/.test(saved(label))]).toEqual([label, false]);
-  });
 });

@@ -692,39 +692,6 @@ const OF_A_CATION = /(Cp\*?|C5H5|C5Me5|Ind|\((?:Cp\*?|C5H5|C5Me5|Ind)\))(\d?)(?!
 /** Those of them that take two places on the metal, or three. */
 const CHELATES = /^\((?:cod|COD|nbd|NBD|bpy|bipy|phen|en|dppe|dppm|dppp|dppf|PPh2\(C[2-4]H[468]\)PPh2)\)/, ARENES = /^\((?:C6H6|p-cymene)\)/;
 
-/** The ligands of the classical ammine, aqua and polypyridyl complexes, with the places each takes on the metal. */
-const PLACES: Record<string, number> = { NH3: 1, H2O: 1, OH2: 1, MeCN: 1, NCMe: 1, py: 1, CO: 1, en: 2, bpy: 2, bipy: 2, phen: 2, terpy: 3, tpy: 3 };
-/**
- * An ammine, aqua or polypyridyl complex with more halides or nitrates than its metal has places for, none in brackets, as the salt it is: Co(NH3)6Cl3 as
- * [Co(NH3)6]Cl3, Ru(bpy)3Cl2 as [Ru(bpy)3]Cl2. Six places, and four on palladium(II) and platinum(II) (C. E. Housecroft and A. G. Sharpe, Inorganic
- * Chemistry, 5th ed., 2018, chs. 7 and 20 to 22); with four or five taken by ligands, chromium's, cobalt's and the like keep the first halides, [Co(NH3)5Cl]Cl2.
- */
-function ammineSalt(t: string): string | null {
-  const m = /^([A-Z][a-z]?)((?:(?:Cl|Br|I)\d?|\((?:NH3|H2O|OH2|MeCN|NCMe|py|CO|en|bpy|bipy|phen|terpy|tpy|NO3)\)\d?){2,8})$/.exec(t);
-  if (!m || GROUP_LIKE.has(m[1]) || !isMetal(elementNumber(m[1]) ?? 0)) return null;
-  const parts = [...m[2].matchAll(/([A-Za-z\d]+?)(\d?)(?=$|[A-Z(])|\(([^()]+)\)(\d?)/g)].map((p) => ({ name: p[3] ?? p[1], n: Number(p[4] || p[2] || 1) }));
-  const neutral = parts.filter((p) => PLACES[p.name]), anions = parts.filter((p) => !PLACES[p.name]), taken = neutral.reduce((s, p) => s + p.n * PLACES[p.name], 0), minus = anions.reduce((s, p) => s + p.n, 0);
-  if (!minus || neutral.every((p) => p.name === 'CO')) return null;
-  const square = /^P[dt]$/.test(m[1]) && minus === 2;
-  if (taken !== (square ? 4 : 6) && (square || taken < 4 || taken > 6 || !/^(?:Cr|Fe|Co|Ru|Rh|Os|Ir|Pt)$/.test(m[1]) || taken + minus <= 6)) return null;
-  // (the first of them stay on the metal while it has places)
-  let room = square ? 0 : 6 - taken;
-  // (which of two kinds stay isn't said, Pt(NH3)4Cl2Br2: left as it is)
-  if (room && new Set(anions.map((p) => p.name)).size > 1) return null;
-  const kept: string[] = [], out = new Map<string, number>(), text = (name: string, n: number) => `${/^(?:Cl|Br|I)$/.test(name) ? name : `(${name})`}${n > 1 ? n : ''}`;
-  for (const p of parts) {
-    const stay = PLACES[p.name] ? p.n : Math.min(room, p.n);
-    if (!PLACES[p.name]) room -= stay;
-    if (stay) kept.push(text(p.name, stay));
-    if (p.n > stay) out.set(p.name, (out.get(p.name) ?? 0) + p.n - stay);
-  }
-  const [beside, ...more] = out;
-  return beside && !more.length ? `[${m[1]}${kept.join('')}]${beside[1] === 1 ? beside[0] : text(beside[0], beside[1])}` : null;
-}
-
-/** Whether a label typed with no brackets is such a salt, Co(NH3)6Cl3, CoNH36Cl3 or CrCl3(H2O)6. */
-export const isAmmineSalt = (label: string): boolean => label.length < 80 && !!ammineSalt(looseLigands(label.trim().normalize('NFKC')));
-
 /**
  * A complex of neutral ligands and cyclopentadienyls with an anion after it, neither in brackets, as the salt it is: CpRu(MeCN)3PF6
  * as [CpRu(MeCN)3]PF6. An anion that metals often hold, nitrate or triflate, only on a metal of groups 8 to 12 beside two Cp, a Cp
@@ -732,8 +699,6 @@ export const isAmmineSalt = (label: string): boolean => label.length < 80 && !!a
  */
 export function bracketedSalt(t: string): string | null {
   if (t.length < 80) t = looseLigands(t);
-  const ammine = t.length < 80 ? ammineSalt(t) : null;
-  if (ammine) return ammine;
   const ion = t.length < 80 ? ENDS_IN_ANION.exec(t) : null;
   if (!ion) return null;
   const cation = t.slice(0, ion.index);

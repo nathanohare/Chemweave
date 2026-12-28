@@ -10,4 +10,3 @@ Fixed: Check Structure: a metal with more chlorides, bromides or iodides than an
 Fixed: Check Structure: a metal over its highest oxidation state is also marked when its halides are in brackets, Ag(Cl)4, its counts are typed as subscripts, or it is aluminum with no halide.
 Fixed: Labels: a salt with its alkali metal last, PtCl3(CH2CH2)K or CpFe(CO)2Na, or before the ring, NaCpFe(CO)2, is read as the ions it is. The alkali metal was bonded to the other metal. With a solvent, NaCo(CO)4·THF, its carbonyls stay on the metal.
 Fixed: Labels: KSCN2+, which no compound is, is marked as not read.
-Fixed: Labels: an ammine, aqua or bipyridine complex typed with no brackets and more halides than its metal has places for, Co(NH3)6Cl3, Cr(H2O)6Cl3 or Ru(bpy)3Cl2, has them beside it as chlorides, as [Co(NH3)6]Cl3 has. They were saved bonded to the metal. Co(NH3)5Cl3 keeps one chloride on cobalt, and Pt(NH3)4Cl2 none on platinum.
