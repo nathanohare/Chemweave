@@ -192,7 +192,9 @@ async function info(inputs: string[], o: Opts): Promise<number> {
   if (o.json) { process.stdout.write(JSON.stringify(results, null, 2) + '\n'); return problems ? 1 : 0; }
   for (const r of results) {
     process.stdout.write(`${plainLine(`${r.input}${r.name !== r.input ? ` (${r.name})` : ''}`)}\n`);
+    const hidden = 'hiddenStructures' in r ? r.hiddenStructures : 0;
     if (!r.structures.length) process.stdout.write('  No structures.\n');
+    if (hidden) process.stdout.write(`  Left out, being hidden: ${hidden} ${hidden === 1 ? 'structure' : 'structures'}.\n`);
     r.structures.forEach((s, i) => {
       // (numbered as set_stereo counts structures: a salt grouped with its counterions names theirs too)
       // (also for one entry that is a grouped salt, or not structure 1: the JSON says it, so the text does; outside review of #1285)

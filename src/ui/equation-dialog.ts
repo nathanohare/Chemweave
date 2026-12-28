@@ -66,7 +66,7 @@ export const EXAMPLES: { name: string; tex: string }[] = [
   { name: 'Enantiomeric excess', tex: '\\text{ee} = \\frac{|R - S|}{R + S} \\times 100\\%' },
   { name: 'Selectivity from ΔΔG‡', tex: '\\frac{k_{1}}{k_{2}} = \\exp\\left(\\frac{\\Delta\\Delta G^{\\ddagger}}{RT}\\right)' },
   { name: 'Henderson–Hasselbalch', tex: '\\mathrm{pH} = \\mathrm{p}K_{a} + \\log\\frac{[\\mathrm{A^{-}}]}{[\\mathrm{HA}]}' },
-  { name: 'Yield', tex: '\\text{yield} = \\frac{n_{\\text{product}}}{n_{\\text{limiting reagent}}} \\times 100\\%' },
+  { name: 'Yield', tex: '\\text{yield} = \\frac{n_{\\text{product}}}{n_{\\text{product, theoretical}}} \\times 100\\%' },
   { name: 'Turnover frequency', tex: '\\mathrm{TOF} = \\frac{\\mathrm{TON}}{t}' },
   { name: 'Equilibrium', tex: '\\mathrm{A} + \\mathrm{B} \\xrightleftharpoons{K_{eq}} \\mathrm{C}' },
 ];

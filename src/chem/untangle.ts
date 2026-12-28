@@ -206,11 +206,15 @@ export function segmentsCross(p: Vec, q: Vec, r: Vec, s: Vec): boolean {
 export function countCrossings(edges: [number, number][], pos: Map<number, Vec>): number {
   let n = 0;
   const segs = edges.map(([a, b]) => [a, b, pos.get(a)!, pos.get(b)!] as const);
+  // (many bonds: from left to right, each looked at against those that start before it ends)
+  const inOrder = segs.length > 200;
+  if (inOrder) segs.sort((s, t) => Math.min(s[2].x, s[3].x) - Math.min(t[2].x, t[3].x));
   for (let i = 0; i < segs.length; i++) {
     const [a, b, p, q] = segs[i];
     const x1 = Math.min(p.x, q.x), x2 = Math.max(p.x, q.x), y1 = Math.min(p.y, q.y), y2 = Math.max(p.y, q.y);
     for (let j = i + 1; j < segs.length; j++) {
       const [c, d, r, s] = segs[j];
+      if (inOrder && Math.min(r.x, s.x) > x2) break;
       if (a === c || a === d || b === c || b === d) continue;
       if (Math.max(r.x, s.x) < x1 || Math.min(r.x, s.x) > x2 || Math.max(r.y, s.y) < y1 || Math.min(r.y, s.y) > y2) continue;
       if (segmentsCross(p, q, r, s)) n++;

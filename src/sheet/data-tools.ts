@@ -866,7 +866,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       const blank = !from?.input && !from?.structure && !richGoes && !spilled;
       // (a picture in a cell is no number, and an empty cell is 0, so times or divided by it changes a number: neither is done to text or a structure)
       const counts = !!from?.structure || (!!from?.rich && !from.input) || o.op === 'multiply' || o.op === 'divide';
-      if (o.skipBlanks && blank) { if (op && from?.rich) passed?.(); continue; }
+      if (o.skipBlanks && blank) { if (op && from?.rich && o.what !== 'notes' && o.what !== 'formats') passed?.(); continue; }
       const old = s.cell(r, c);
       if (o.what === 'notes') {
         const n = block.notes?.[si]?.[sj];
@@ -893,8 +893,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         input = e.input; foreignStyle = e.style;
       }
       // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
-      // is passed over, so the destination keeps what it held, #378)
-      if (op && (from?.structure || old?.structure || (from?.rich && !from.input))) { if (counts || input) passed?.(); continue; }
+      // is passed over, so the destination keeps what it held, #378; and so is one with only a picture in it)
+      if (op && (from?.structure || old?.structure || (from?.rich && !from.input) || (old?.rich && !old.input))) { if (counts || input) passed?.(); continue; }
       if (op) {
         // (empty over empty stays empty, however big the block)
         if (!input && !s.effectiveInput(r, c)) input = undefined;
@@ -951,10 +951,10 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
   return target;
 }
 
-/** Does a copied block hold something to see at a place: typing, a structure, or a value shown with no cell of its own (a spilled one, a property's)? */
+/** Does a copied block hold something to see at a place: typing, a structure, a picture, or a value shown with no cell of its own (a spilled one, a property's)? */
 export function blockHolds(b: CellBlock, i: number, j: number): boolean {
   const x = b.cells[i]?.[j];
-  return !!x?.input || !!x?.structure || (b.shown?.[i]?.[j] ?? '') !== '';
+  return !!x?.input || !!x?.structure || !!x?.rich || (b.shown?.[i]?.[j] ?? '') !== '';
 }
 
 /** The merged cells of a block that several cells pasted over it would leave something unseen under (`holds`: is there something at a row and column of the block). */

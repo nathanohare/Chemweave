@@ -127,7 +127,12 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
   tagSel.setAttribute('aria-label', 'Tag');
   tagSel.addEventListener('change', () => { show.tag = tagSel.value; ctx.refresh(); });
   const problem = el('p', { className: 'refs-warning', role: 'status' });
-  const picked = (): LibReference[] => ctx.picked().map((r) => lib.now.references.find((x) => x.id === r.id)).filter((x): x is LibReference => !!x);
+  const picked = (): LibReference[] => {
+    const some = ctx.picked();
+    if (!some.length) return [];
+    const byId = new Map(lib.now.references.map((x) => [x.id, x]));
+    return some.map((r) => byId.get(r.id)).filter((x): x is LibReference => !!x);
+  };
   const pdfOpen = button('Open PDF', 'Open the PDF of the reference selected', () => void openPdf());
   const pdfAttach = button('Attach PDF…', 'Keep a PDF with the reference selected (in your library\'s folder)', () => void attachPdf());
   const tagButton = button('Tags and Collections…', 'Give the references selected tags, and put them in collections', () => void tagAndFile());
