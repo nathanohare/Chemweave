@@ -952,7 +952,8 @@ export function factIndexOfSets(doc: Doc, sets: Set<number>[] = structureSets(do
  * set of atoms, or all of them as one compound for a record (a salt from an SD file or a SMILES).
  */
 export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
-  const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : asWordShows(d);
+  // (a hidden repeat bracket says nothing: what it is round is told as drawn, under the same numbers)
+  const drawing: Drawing = hiddenBrackets(d instanceof Doc ? { name: '', doc: d } : asWordShows(d));
   const doc = drawing.doc;
   // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
   // (a grouped salt is one entry here but several structures there: each entry says their numbers)
@@ -1134,8 +1135,7 @@ export async function describe(d: Drawing): Promise<{ name: string; counts: Reco
   const counts: Record<string, number> = { atoms: doc.atoms.size, bonds: doc.bonds.size, arrows: doc.arrows.size, captions: doc.captions.size, shapes: doc.shapes.size };
   for (const k of Object.keys(counts)) if (!counts[k]) delete counts[k];
   if (d.unseen) return { name: d.name, counts, structures: [], ...(d.doc.atoms.size ? { hiddenStructures: structureSets(d.doc).length } : {}) };
-  // (a hidden repeat bracket says nothing: what it is round is told as drawn, under the same numbers)
-  const all = await structures(hiddenBrackets(d));
+  const all = await structures(d);
   const shown = new Set(shownFragments(d.doc).flatMap((f) => [...f]));
   const hidden = new Set(structureSets(d.doc).flatMap((f, k) => ([...f].some((id) => !shown.has(id)) ? [k + 1] : [])));
   if (!hidden.size) return { name: d.name, counts, structures: all };

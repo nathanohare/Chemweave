@@ -1795,7 +1795,7 @@ class Writer {
         const id = next();
         mark(sel, id);
         // (a hidden object keeps only the words a person wrote for it)
-        const said = secret ? (isMadeAlt(keptOle.descr) ? '' : undefined) : contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? ((part.atoms.size || part.shapes.size === 1) && !isMadeAlt(keptOle.descr) ? '' : undefined);
+        const said = secret ? contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? (isMadeAlt(keptOle.descr) ? '' : undefined) : contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? ((part.atoms.size || part.shapes.size === 1) && !isMadeAlt(keptOle.descr) ? '' : undefined);
         out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, said, oleIds(d, sel), obj.hidden, this.drawingGroupsTag(d, sel, id, true)));
         return;
       }
@@ -1879,7 +1879,7 @@ class Writer {
     // (nothing of a structure hidden in the Selection Pane: `part` is drawn whole, so it is asked of `d`)
     try { if (!secret) smiles = await this.opts.smiles?.(part) ?? null; } catch { smiles = null; }
     // (a bracket, symbol or orbital by itself has its own)
-    const alt = secret ? undefined : contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? structureAltText(smiles);
+    const alt = contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? (secret ? undefined : structureAltText(smiles));
     if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf, was?.name, was?.hidden));
     else out.push(picXml(id, was?.name || `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt, undefined, { hidden: was?.hidden }));
   }

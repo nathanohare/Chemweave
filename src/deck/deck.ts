@@ -1073,7 +1073,7 @@ const copyMotion = (m: Motion): Motion => ({
 });
 
 /** A slide copied out of a deck (Copy, or Reuse Slides): its layout, drawing, notes and the rest. */
-export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion; /** The slide's number in the deck it was copied from (links to slides, #slide=id, name slides by it). */ id?: number ; /** What was first read of its file's stereo labels (Doc.firstRead). */ first?: [string, string | null][] }
+export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion; /** The slide's number in the deck it was copied from (links to slides, #slide=id, name slides by it). */ id?: number; /** What was first read of its file's stereo labels (Doc.firstRead). */ first?: [string, string | null][] }
 
 /** Slides copied out of a deck, with the size and master they were made for (and the references their lines show). */
 export interface SlideSource {

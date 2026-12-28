@@ -6,7 +6,7 @@
 // count as wedges and plain hashed or dashed bonds as hashed wedges, and R groups and labels
 // that can't be read rank above every real atom.
 
-import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
+import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, firstKey, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
 import { groupText, labelBridge } from './diatomic-bridge';
@@ -1153,13 +1153,25 @@ export function mirrorFileLabels(doc: Doc, ids: ReadonlySet<number>, whole: Iter
     };
     for (const id of structure) {
       const label = turned(doc.atoms.get(id)!.stereoLabel);
-      if (label) doc.updateAtom(id, { stereoLabel: label });
+      if (label) { mirrorFirst(doc, 'a', id, label); doc.updateAtom(id, { stereoLabel: label }); }
       for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!, on = b.a1 === id ? turned(b.stereoLabel) : null;
-        if (on) doc.updateBond(bid, { stereoLabel: on });
+        if (on) { mirrorFirst(doc, 'b', bid, on); doc.updateBond(bid, { stereoLabel: on }); }
       }
     }
   }
+}
+
+/**
+ * What the rules first said of a label that is about to be mirrored, kept for the mirrored one as its mirror image: a
+ * label that an edit had already made void stays void. (Kept by the label's text, so Undo finds the old record.)
+ */
+function mirrorFirst(doc: Doc, kind: 'a' | 'b', id: number, turned: NonNullable<Atom['stereoLabel']>): void {
+  const was = firstKey(kind, id, kind === 'a' ? doc.atoms.get(id) : doc.bonds.get(id));
+  const first = doc.firstRead()?.get(was);
+  if (first === undefined) return;
+  const now = firstKey(kind, id, { stereoLabel: turned });
+  doc.firstLabels = new Map(doc.firstLabels ?? []).set(now, first === null ? null : MIRRORED[first] ?? first);
 }
 
 // ------------------------------------------------------------------ where a label goes
