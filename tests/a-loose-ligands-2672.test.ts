@@ -62,6 +62,7 @@ describe('the count of a ligand run into the charge', () => {
   it('leaves two hydroxides on a metal that can have them, Zr(OH)2²⁺', () => {
     for (const label of ['ZrOH22+', 'TiOH22+', 'SnOH22+', 'UOH22+']) expect(saved(label), label).toMatch(/^\[OH\]\[[A-Z][a-z]?\+2\]\[OH\]$/);
   });
+  // no source needed: the SMILES is the formula [PtMe(CN)3]2− written out, one methyl and three cyanides on platinum
   it('leaves the methyl and cyanides of a metalate, [PtMe(CN)3]2−', () => { expect(saved('PtMeCN32-')).toBe('[CH3][Pt-2]([C]#N)([C]#N)[C]#N'); });
   it.each([['PdPPh32Cl2', 'Pd(PPh3)2Cl2'], ['PdPPh34', 'Pd(PPh3)4'], ['RuCl2PPh33', 'RuCl2(PPh3)3'], ['PdCl2MeCN2', 'PdCl2(MeCN)2'], ['PdMeCN2Cl2', 'Pd(MeCN)2Cl2'], ['PdPPh32MeCN2', 'Pd(PPh3)2(MeCN)2'], ['CuMeCN4PF6', 'Cu(MeCN)4PF6'], ['PtNH32Cl2', 'Pt(NH3)2Cl2'], ['CoNH36Cl3', 'Co(NH3)6Cl3']])('%s is %s', (label, as) => same(label, as));
 });
