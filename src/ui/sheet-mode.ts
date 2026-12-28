@@ -3446,7 +3446,7 @@ export class SheetMode {
     let pictures = 0;
     if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => {
       // (a picture placed in a cell is in its workbook's file, and stays: it can't go along)
-      const stay = sh.keysIn(cutClip.range).flatMap((k) => { const c = sh.cells.get(k); return c?.rich ? [[k, { ...c }] as const] : []; });
+      const stay = sh.keysIn(cutClip.range).flatMap((k) => { const c = sh.cells.get(k); return c?.rich && !c.input?.startsWith('=') ? [[k, { ...c }] as const] : []; });
       pictures = stay.length;
       sh.clear(cutClip.range, 'all');
       for (const [k, c] of stay) sh.setCell(rowOf(k), colOf(k), c);

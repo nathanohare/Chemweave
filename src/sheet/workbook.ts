@@ -20,7 +20,7 @@ import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, nameParts, tokenize, type Token } from './formula';
 import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, blockOnSheet, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
-import { Arg, isBlock, isMulti, MAX_ARRAY, MAX_BLOCK, rowsOf } from './args';
+import { Arg, isBlock, isMulti, MAX_ARRAY, MAX_BLOCK, MAX_RANGE, TooManyCells, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
 import { type DefinedName, isRelativeName, qualifyNames, resolveName } from './names';
@@ -871,7 +871,8 @@ export class Sheet {
     return {
       value: (r: number, c: number) => this.value(r, c),
       formulaAt: (f: string, home: { row: number; col: number }, r: number, c: number) => this.wb.formulaAt(this, f, home, r, c),
-      usedIn: (r: Range) => [...new Set([...this.keysIn(r), ...[...this.values.keys()].filter((k) => inRange(r, rowOf(k), colOf(k)))])].filter((k) => !this.emptyAt(rowOf(k), colOf(k))).sort((a, b) => a - b),
+      // (null where a quarter of them or more hold something: going through them all is quicker then)
+      usedIn: (r: Range) => ((this.cells.size + this.values.size) * 4 > (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) ? null : [...new Set([...this.keysIn(r), ...[...this.values.keys()].filter((k) => inRange(r, rowOf(k), colOf(k)))])].filter((k) => !this.emptyAt(rowOf(k), colOf(k))).sort((a, b) => a - b)),
     };
   }
 
@@ -6102,11 +6103,17 @@ export class Workbook {
         if (r2 < r.r1 || c2 < r.c1) return [[null]];
         const R: Range = { r1: r.r1, c1: r.c1, r2, c2 };
         // (a range that a cell far away makes too large to list, A1:XFD1048576)
-        if ((r2 - r.r1 + 1) * (c2 - r.c1 + 1) > MAX_BLOCK) return [[ERR.num('The range has too many cells to calculate with')]];
+        const size = (r2 - r.r1 + 1) * (c2 - r.c1 + 1);
+        if (size > MAX_RANGE) throw new TooManyCells();
         const kept = this.blocks.get(s, R);
         if (kept) { this.observeChemistry(kept.failure); return kept.rows; }
         const out: Value[][] = [];
+        // (of a large one, the rows that hold nothing are one row of empty cells, not a list each)
+        const none: Value[] | null = size > MAX_ARRAY && !this.watching && !this.cellsRead ? Array<Value>(c2 - r.c1 + 1).fill(null) : null;
+        const held = none && new Set<number>();
+        if (held) for (const m of [s.cells, s.values]) for (const k of m.keys()) held.add(rowOf(k));
         for (let row = r.r1; row <= r2; row++) {
+          if (none && !held!.has(row)) { out.push(none); continue; }
           const line: Value[] = [];
           for (let col = r.c1; col <= c2; col++) line.push(this.formulaValue(s, keyOf(row, col)));
           out.push(line);
@@ -6239,6 +6246,7 @@ export class Workbook {
         const s = sheetOf(sheet);
         if (!s) return [[ERR.ref()]];
         const r2 = Math.min(r.r2, s.lastRow), c2 = Math.min(r.c2, s.lastCol);
+        if ((r2 - r.r1 + 1) * (c2 - r.c1 + 1) > MAX_BLOCK) throw new TooManyCells();
         const key = `${s.name}|${r.r1}|${r.c1}|${r2}|${c2}`;
         const got = this.identityCache.get(key);
         if (got) {

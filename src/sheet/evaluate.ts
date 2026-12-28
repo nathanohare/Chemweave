@@ -6,7 +6,7 @@
 import { tokenize, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, colOf, keyOf, rowOf, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, maxOf, sigFigs15, toBool, toNumber, toText } from './values';
-import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, offMean, pairs, pastHeld, rowSize, rowsOf, scalar } from './args';
+import { Arg, Block, FnDef, MAX_ARRAY, TooManyCells, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, offMean, pairs, pastHeld, rowSize, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS, partOf } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
 import { CRITERIA_FUNCTIONS, WildcardTooLong } from './fn-criteria';
@@ -99,12 +99,18 @@ export const tidyValue = (v: Value): Value => (typeof v === 'number' ? (Number.i
 
 /** Work out a formula's tree, to one value. */
 export function evaluate(n: Node, host: EvalHost): Value {
-  return tidyValue(scalar(evalNode(n, host)));
+  return tidyValue(scalar(withinReach(n, host)));
+}
+
+/** A formula's tree worked out, or the error that it reads a range of more cells than can be gone through. */
+function withinReach(n: Node, host: EvalHost): Arg {
+  try { return evalNode(n, host); }
+  catch (e) { if (e instanceof TooManyCells) return plain(ERR.num('The formula reads a range with too many cells to calculate with')); throw e; }
 }
 
 /** Work out a formula's tree, keeping an array (or block of cells) whole, to spill. */
 export function evaluateArg(n: Node, host: EvalHost): Arg {
-  const a = evalNode(n, host);
+  const a = withinReach(n, host);
   return isBlock(a) ? a : tidyValue(a);
 }
 
@@ -132,6 +138,10 @@ type Cells = RefToken & { asValue?: true };
  * SUMIF want the place, not the value). Read it (givenRef) right after the evalNode it belongs to.
  */
 let given: Given;
+/** Set where a formula asks for the place of a cell a LET name or a LAMBDA's parameter stands for (ROW(x), OFFSET(x,1,0)), not only its value. */
+let placeAsked = false;
+/** A reference is wanted of the part being worked out (refOf). */
+let refAsked = false;
 
 /** What the formula or part of one just worked out is a reference to. */
 export const givenRef = (): Given => given;
@@ -249,7 +259,7 @@ function intersect(a: Arg, host: EvalHost): Arg {
 /** A name in a formula: one given by LET or LAMBDA, or one defined in the workbook. */
 function nameValue(name: string, host: EvalHost): Arg {
   const key = name.toUpperCase(), local = host.vars?.get(key);
-  if (local !== undefined) { given = host.varRefs?.get(key); return local; }
+  if (local !== undefined) { placeAsked ||= refAsked; given = host.varRefs?.get(key); return local; }
   // (what a defined name is a reference to is left in `given` by its own formula)
   given = undefined;
   const defined = host.name?.(name);
@@ -685,11 +695,26 @@ const FUNCTIONS: Record<string, FnDef> = {
       if (!(f instanceof LambdaValue)) return needLambda('MAP', f);
       const from = args.slice(0, -1);
       // (each value knows its cell, as in Excel: MAP(A5:A9, LAMBDA(c, ROW(c))))
-      const place = (vals: Value[], i: number, j: number) => lambdaValue(f, [...vals], from.map((a) => (isBlock(a) ? cellIn(a, a.h === 1 ? 0 : i, a.w === 1 ? 0 : j) : undefined)), host);
-      // (over a whole column or row, one answer stands for all its empty cells, unless the LAMBDA asks where each is)
+      // (over a whole column or row, one answer stands for all the empty cells past the ones in use, unless the LAMBDA asks
+      // where one of those is)
+      const past = (i: number, j: number) => from.some((a) => isBlock(a) && ((a.h > 1 && i >= a.block.length) || (a.w > 1 && j >= (a.block[0]?.length ?? 0))));
+      let whole = false;
+      const place = (vals: Value[], i: number, j: number) => {
+        const asked = placeAsked;
+        placeAsked = false;
+        const v = lambdaValue(f, [...vals], from.map((a) => (isBlock(a) ? cellIn(a, a.h === 1 ? 0 : i, a.w === 1 ? 0 : j) : undefined)), host);
+        if (placeAsked && past(i, j)) whole = true;
+        placeAsked ||= asked;
+        return v;
+      };
       const h = maxOf(from.map((a) => (isBlock(a) ? a.h : 1)), 1), w = maxOf(from.map((a) => (isBlock(a) ? a.w : 1)), 1);
-      if ((h < MAX_ROWS && w < MAX_COLS) || !asksWhere(f.body)) return lift(from, place);
-      if (h * w > MAX_ROWS) return ERR.num('Too many cells for a LAMBDA that uses the place of each');
+      const got = lift(from, place);
+      if (!isBlock(got) || !got.beyond) return got;
+      // (one of those in each column, or row, past the ones in use)
+      if (h >= MAX_ROWS) for (let j = 0; j < got.block[0].length; j++) at(got, got.block.length, j);
+      if (w >= MAX_COLS) for (let i = 0; i < got.block.length; i++) at(got, i, got.block[0].length);
+      if (!whole) return got;
+      if (h * w > MAX_ARRAY) return ERR.num('Too many cells for a LAMBDA that uses the place of each');
       return array(Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_x, j) => place(from.map((a) => {
         if (!isBlock(a)) return a as Value;
         const ii = a.h === 1 ? 0 : i, jj = a.w === 1 ? 0 : j;
@@ -720,20 +745,6 @@ const FUNCTIONS: Record<string, FnDef> = {
     },
   },
 };
-
-/** The functions whose answer goes by where a cell is, not only by what it holds. */
-const PLACED = new Set(['ROW', 'COLUMN', 'OFFSET', 'CELL', 'INDIRECT']);
-
-/** Does a formula ask where a cell is, by one of those? */
-function asksWhere(n: Node): boolean {
-  switch (n.t) {
-    case 'fn': return PLACED.has(n.name.toUpperCase()) || n.args.some(asksWhere);
-    case 'neg': case 'pct': case 'at': return asksWhere(n.x);
-    case 'bin': return asksWhere(n.l) || asksWhere(n.r);
-    case 'call': return asksWhere(n.f) || n.args.some(asksWhere);
-    default: return false;
-  }
-}
 
 const needLambda = (name: string, got: Arg): CellError => (isError(got) && !(got instanceof LambdaValue) && !isBlock(got) ? got : ERR.value(`${name}'s last argument is a LAMBDA, such as LAMBDA(x, x*2)`));
 
@@ -1044,11 +1055,15 @@ function refOf(n: Node, host: EvalHost): RefToken | CellError {
   if (n.t === 'fn' && n.name === 'OFFSET') return offsetRef(n.args, host);
   // a LET or LAMBDA name comes first: it hides a defined name of the same spelling, as it does when the formula is worked out
   const named = refNamed(n, host);
-  if (named) return named.broken ? ERR.ref() : named;
+  if (named) { if (n.t === 'name' && host.vars?.has(n.v.toUpperCase())) placeAsked = true; return named.broken ? ERR.ref() : named; }
   // anything else may hand back a reference: INDEX(A1:A9,3), IF(TRUE,A1), a name for either of them
-  const v = evalNode(n, host), r = known(given);
-  if (r) return r;
-  return isError(v) ? v : ERR.value('A cell reference is needed here');
+  const was = refAsked;
+  refAsked = true;
+  try {
+    const v = evalNode(n, host), r = known(given);
+    if (r) return r;
+    return isError(v) ? v : ERR.value('A cell reference is needed here');
+  } finally { refAsked = was; }
 }
 
 /** The reference to a block of cells that is there. */

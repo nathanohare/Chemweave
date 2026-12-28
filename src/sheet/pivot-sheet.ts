@@ -1,6 +1,7 @@
 // PivotTables on sheets: finding a PivotTable's records in the workbook, and writing its report
 // into the cells (taking away the last one first), with the PivotCharts that chart it following.
 
+import { MAX_BLOCK } from './args';
 import type { Sheet, Workbook, CellStyle } from './workbook';
 import { mergeStyle, valueInput } from './workbook';
 import { Range, fitsOnSheet, rangesOverlap, inRange, rangeName, keyOf, rowOf, colOf } from './refs';
@@ -58,7 +59,9 @@ export function isTableOnSheet(wb: Workbook, own: { sheet: string; name: string 
 export function readSource(wb: Workbook, pt: PivotTable, home: Sheet): PivotSource | string {
   const at = sourceRange(wb, pt.source, home);
   if (typeof at === 'string') return at;
-  const block = blockValues(at.sheet, at.range);
+  const { range: R } = at, rows = Math.min(R.r2, at.sheet.lastRow) - R.r1 + 1;
+  if (rows * (R.c2 - R.c1 + 1) > MAX_BLOCK) return `The source of ${pt.name} has ${rows.toLocaleString('en-US')} rows by ${(R.c2 - R.c1 + 1).toLocaleString('en-US')} columns, too many to read. Choose only the block that holds the data.`;
+  const block = blockValues(at.sheet, R);
   return sourceOf(block, blockFormats(at.sheet, at.range, block));
 }
 

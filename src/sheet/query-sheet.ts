@@ -361,9 +361,11 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
         // (all the records of one or more columns are all the new ones; any other cell of the table follows its
         // column, and the totals row its row)
         input = mapRefs(input, (x) => {
-          const b = x.b ?? x.a, next = followRef(x, O, toCol, down, s.name);
+          const b = x.b ?? x.a, next = followSpan(x, O, toCol, down, s.name);
           if (next.broken || x.kind === 'cols' || (x.sheet && x.sheet.toLowerCase() !== s.name.toLowerCase()) || Math.min(x.a.col, b.col) < O.c1 || Math.max(x.a.col, b.col) > O.c2) return next;
           if (x.a.row === firstRecord(own!) && b.row === O.r2 - 1 && (x.b || x.a.col === from)) return { ...next, kind: 'range', a: { ...next.a, row: R.r1 + 1 }, b: { ...(next.b ?? next.a), row: Math.max(R.r1 + 1, dataEnd) } };
+          // (a record the results no longer have)
+          if (Math.max(x.a.row, b.row) < O.r2 && Math.max(next.a.row, (next.b ?? next.a).row) > dataEnd) return Math.min(next.a.row, (next.b ?? next.a).row) > dataEnd ? { ...next, broken: true } : { ...next, b: { ...next.b!, row: dataEnd } };
           return x.a.row === O.r2 && b.row === O.r2 ? { ...next, a: { ...next.a, row: R.r2 }, b: next.b ? { ...next.b, row: R.r2 } : undefined } : next;
         });
       }
@@ -404,6 +406,24 @@ export function followColumns(input: string, O: Range, colTo: Map<number, number
     return next;
   });
   return changed ? out : input;
+}
+
+/**
+ * A reference of a Total Row as followRef gives it; but a range over several columns is all of them where they went, in any
+ * order and with new columns between them, as Excel's ranges grow and shrink with their columns. It is broken only where none
+ * is left or another of the old columns is among them now.
+ */
+function followSpan(x: RefToken, O: Range, colTo: Map<number, number>, dr: number, sheetName: string): RefToken {
+  const next = followRef(x, O, colTo, dr, sheetName);
+  if (x.broken || !next.broken || !x.b || x.a.col === x.b.col) return next;
+  const lo = Math.min(x.a.col, x.b.col), hi = Math.max(x.a.col, x.b.col);
+  const moved = [...colTo].filter(([from]) => from >= lo && from <= hi);
+  if (!moved.length) return next;
+  const first = moved.reduce((a, [, to]) => Math.min(a, to), MAX_COLS), last = moved.reduce((a, [, to]) => Math.max(a, to), 0);
+  if ([...colTo].some(([from, to]) => (from < lo || from > hi) && to >= first && to <= last)) return next;
+  // (its rows go as those of one of its columns)
+  const [col] = moved[0], one = followRef({ ...x, a: { ...x.a, col }, b: { ...x.b, col } }, O, colTo, dr, sheetName);
+  return { ...one, a: { ...one.a, col: first }, b: { ...one.b!, col: last } };
 }
 
 /** One reference as followColumns reads it: as it was, where it goes, or broken. */

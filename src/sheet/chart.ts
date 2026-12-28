@@ -883,10 +883,13 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
     // (a point whose x and y are in different rows, one of them hidden, is left out whole: with the hidden cells of each left
     // out on their own, every x after it would go with the y of another point)
     if (!cut && c && s.x && isXY(chart.kind) && !chart.showHidden && (leaveOut || wb.sheets.some((x) => x.hiddenRows.size || x.hiddenCols.size))) {
-      const gone = (f: string | undefined) => (f && refRead(wb, f, home, true, undefined, (_, at, row, col) => at.hiddenRows.has(row) || at.hiddenCols.has(col) || !!leaveOut?.get(at)?.has(row), look)) || [];
+      const again = chartLook(wb);
+      const gone = (f: string | undefined) => (f && refRead(wb, f, home, true, undefined, (_, at, row, col) => at.hiddenRows.has(row) || at.hiddenCols.has(col) || !!leaveOut?.get(at)?.has(row), again)) || [];
       const x0 = gone(s.x), y0 = gone(s.y), size0 = sizes.length ? gone(s.size) : [], plus0 = byCells ? gone(e.plus) : [], minus0 = byCells && e.minus ? gone(e.minus) : plus0;
+      // (one error amount given for every point is no point's own)
+      for (const l of [plus0, minus0]) if (l.length === 1) l.length = 0;
       const all = [x0, y0, size0, plus0, minus0].filter((l) => l.length);
-      if (!look.over && x0.some((_, k) => all.some((l) => k < l.length && l[k] !== x0[k]))) {
+      if (!again.over && x0.some((_, k) => all.some((l) => k < l.length && l[k] !== x0[k]))) {
         const kept = <T>(list: T[], own: boolean[]): T[] => { let j = 0; return own.flatMap((hid, k) => { if (hid) return []; const v = list[j++]; return all.some((l) => l[k]) || j > list.length ? [] : [v]; }); };
         ys = kept(ys, y0);
         c = { xs: kept(c.xs, x0), cats: kept(c.cats, x0) };
@@ -894,7 +897,6 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
         sizes = kept(sizes, size0);
         [plus, minus] = [kept(plus, plus0), kept(minus, minus0)];
       }
-      look.over = false;
     }
     const d: SeriesData = { name: nameTexts[i], ...(c ?? countOf(ys.length)), ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i, ...(cut ? { cut } : {}) };
     const xv = !!c, { cats } = d;

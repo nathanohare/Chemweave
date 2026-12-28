@@ -208,16 +208,11 @@ const jsonValue = (v: unknown): Value => {
 };
 
 /** Nested objects as columns of their own ("price.amount"), as Power Query expands them. */
-function flatten(o: Record<string, unknown>, into: Map<string, unknown>, prefix = '', depth = 0): void {
+function flatten(o: Record<string, unknown>, into: Map<string, unknown>, path: string[] = []): void {
   for (const [k, v] of Object.entries(o)) {
-    const name = prefix ? `${prefix}.${k}` : k;
-    if (v && typeof v === 'object' && !Array.isArray(v) && depth < 4) flatten(v as Record<string, unknown>, into, name, depth + 1);
-    else {
-      // (a field named "a.b" beside a field b inside an a: a column each, the later one numbered)
-      let own = name;
-      for (let n = 2; into.has(own); n++) own = `${name}.${n}`;
-      into.set(own, v);
-    }
+    const own = [...path, k];
+    if (v && typeof v === 'object' && !Array.isArray(v) && path.length < 4) flatten(v as Record<string, unknown>, into, own);
+    else into.set(JSON.stringify(own), v);
   }
 }
 
@@ -230,15 +225,25 @@ export function jsonTable(text: string, path = ''): QTable {
   const list = v as unknown[];
   if (list.every((x) => Array.isArray(x))) return rawTable((list as unknown[][]).map((r) => r.map(jsonValue)));
   const cols: string[] = [];
-  const seen = new Set<string>();
+  // (the column of each field, by the names on the way to it: the same one in every record)
+  const seen = new Map<string, string>(), taken = new Set<string>();
   const recs = list.map((x) => {
     const m = new Map<string, unknown>();
     if (x && typeof x === 'object' && !Array.isArray(x)) flatten(x as Record<string, unknown>, m);
-    else m.set('Value', x);
-    for (const k of m.keys()) if (!seen.has(k)) { seen.add(k); cols.push(k); }
+    else m.set('["Value"]', x);
+    for (const k of m.keys()) {
+      if (seen.has(k)) continue;
+      // (a field named "a.b" beside a field b inside an a: a column each, the later one numbered)
+      const name = (JSON.parse(k) as string[]).join('.');
+      let own = name;
+      for (let n = 2; taken.has(own); n++) own = `${name}.${n}`;
+      seen.set(k, own);
+      taken.add(own);
+      cols.push(own);
+    }
     return m;
   });
-  const rows = recs.map((m) => cols.map((c) => jsonValue(m.get(c))));
+  const keys = [...seen.keys()], rows = recs.map((m) => keys.map((c) => jsonValue(m.get(c))));
   return { cols, types: cols.map((_, i) => detectType(rows.map((r) => r[i]), true)), rows };
 }
 

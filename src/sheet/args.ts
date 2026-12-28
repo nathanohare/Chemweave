@@ -89,6 +89,12 @@ export const MAX_ARRAY = 4_000_000;
 /** The most cells of a sheet read into a block at once: 28 whole columns filled to the foot of the sheet. */
 export const MAX_BLOCK = 30_000_000;
 
+/** The most cells, empty ones too, of a range that a formula works over. */
+export const MAX_RANGE = 100_000_000;
+
+/** Thrown where a formula reads a range past that: the whole formula is an error then, as part of it can't tell a wrong 0 from a right one. */
+export class TooManyCells extends Error {}
+
 /**
  * Work `f` out for each value of the arrays among `args`, as Excel does when an array is given
  * where one value is wanted (=A1:A5*2, =LEN(B2:B9)): an array of one row or column stretches

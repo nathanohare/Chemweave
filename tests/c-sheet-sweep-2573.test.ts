@@ -15,7 +15,7 @@ import { jsonTable, runSteps, type QTable, type Query } from '../src/sheet/query
 import { writeResult } from '../src/sheet/query-sheet';
 import { chartData, type Chart } from '../src/sheet/chart';
 import { layoutPivot, newPivotId, type PivotTable } from '../src/sheet/pivot';
-import { writePivot, reportOf } from '../src/sheet/pivot-sheet';
+import { writePivot, readSource, reportOf } from '../src/sheet/pivot-sheet';
 import { bookTable } from '../src/ui/sheet-query-ui';
 import { SheetCompounds } from '../src/ui/sheet-compound-ui';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
@@ -98,6 +98,8 @@ describe('queries', () => {
     // (Crude less Pure of the first record is 18 - 10 still, now in column B, under Pure)
     expect(s.shownText(4, 0)).toBe('Total');
     expect(s.value(4, 1)).toBe(8);
+    // (18 + 46 + 32 + 10 + 30 + 20: both columns, now the other way round)
+    expect([s.cell(4, 2)?.input, s.value(4, 2)]).toEqual(['=SUM(B2:C4)', 156]);
     expect(s.noteAt(4, 0)?.text).toBe('Both columns');
   });
 
@@ -111,17 +113,23 @@ describe('queries', () => {
     const t = jsonTable('[{"assay.yield":1,"assay":{"yield":2}}]');
     expect(t.cols).toEqual(['assay.yield', 'assay.yield.2']);
     expect(t.rows).toEqual([[1, 2]]);
+    // (in any order of the fields, each keeps its column)
+    expect(jsonTable('[{"assay.yield":1,"assay":{"yield":2}},{"assay":{"yield":4},"assay.yield":3},{"assay":{"yield":6}}]').rows).toEqual([[1, 2], [3, 4], [null, 6]]);
   });
 });
 
 describe('very large blocks', () => {
   it('a formula over more cells than can be listed shows #NUM!, and a query says that there are too many', () => {
-    // (30 whole columns, 31 million cells, of which three are filled in)
-    expect(codeOf(valueOf('=SUM(Data!A1:AD1048576)', { '0,0': '1', '1,1': '2', '1048575,29': '3' }))).toBe('#NUM!');
-    expect(valueOf('=SUM(Data!A1:C1048576)', { '0,0': '1', '1,1': '2', '1048575,2': '3' })).toBe(6);
+    // (100 whole columns, 105 million cells, of which three are filled in: every function says so, not only those that add up)
+    const far = { '0,0': '1', '1,1': '2', '1048575,99': '3' };
+    for (const f of ['SUM(Data!A1:CV1048576)', 'COUNT(Data!A:CV)', 'COUNTIF(Data!A:CV,1)', 'INDEX(Data!A:CV,2,2)', 'IFERROR(VLOOKUP(1,Data!A:CV,1,FALSE),"none")']) expect(codeOf(valueOf(`=${f}`, far)), f).toBe('#NUM!');
+    // (30 columns, 31 million cells)
+    const near = { '0,0': '1', '1,1': '2', '1048575,29': '3' };
+    expect(['SUM(Data!A1:AD1048576)', 'COUNT(Data!A:AD)', 'INDEX(Data!A:AD,2,2)', 'VLOOKUP(1,Data!A:AD,1,FALSE)'].map((f) => valueOf(`=${f}`, near))).toEqual([6, 3, 2, 1]);
     const wb = new Workbook(['Data']), s = wb.sheet;
     wb.edit('t', () => { s.setInput(0, 0, '1'); s.setInput(MAX_ROWS - 1, 29, '3'); });
     expect(() => bookTable(wb, 'sheet:Data')).toThrow(/too many to read/);
+    expect(readSource(wb, { name: 'PivotTable1', source: '=Data!$A$1:$AD$1048576' } as PivotTable, s)).toMatch(/too many to read/);
   }, 60000);
 
   it('conditional formatting looks only at the cells that hold something', () => {
@@ -178,6 +186,10 @@ describe('selected blocks and hidden cells', () => {
     const chart = { id: 1, kind: 'scatter', series: [{ x: '=A1:A4', y: '=B11:B14' }], x: {}, y: {}, legend: 'none', at: { row: 0, col: 3, dx: 0, dy: 0 }, w: 480, h: 290 } as Chart;
     const [d] = chartData(wb, s, chart);
     expect([d.xs, d.ys]).toEqual([[1, 3, 4], [10, 30, 40]]);
+    // (one amount in a cell for every point's error bar stays, whichever row is hidden)
+    wb.edit('t', () => { s.setInput(0, 4, '0.5'); s.setRowHidden(0, true); });
+    const bars = (e: string) => chartData(wb, s, { ...chart, series: [{ ...chart.series[0], errors: { kind: 'cells', plus: e } }] } as Chart)[0];
+    expect(bars('=E21').xs).toEqual([3, 4]);
   });
 });
 
@@ -189,7 +201,12 @@ describe('a PivotTable whose values Excel shows as a running total', () => {
     wb.edit('p', () => writePivot(rep, { id: newPivotId(), name: 'PivotTable1', source: '=Data!$A$1:$B$4', at: { row: 2, col: 0 }, rows: ['Run'], cols: [], values: [{ field: 'Yield', fn: 'sum' }], filters: [], hidden: {}, layout: 'compact', subtotals: true, grandRows: true, grandCols: true }));
     const parts = unzipSync(await writeXlsx(wb, pics)), at = 'xl/pivotTables/pivotTable1.xml';
     for (const k of Object.keys(parts)) if (/customXml|chemillustrator/i.test(k)) delete parts[k];
-    parts[at] = strToU8(strFromU8(parts[at]).replace('<dataField ', '<dataField showDataAs="runTotal" baseField="0" '));
+    const plain = strFromU8(parts[at]);
+    // (a rank, as Excel 2010 and later write it: [MS-XLSX] 2.4.27, in the dataField's extension)
+    const ranked = plain.replace(/<dataField ([^>]*)\/>/, '<dataField $1><extLst><ext uri="{E15A36E0-9728-4e99-A89B-3F7291B0FE68}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:dataField pivotShowAs="rankAscending"/></ext></extLst></dataField>');
+    const rankBook = (await readXlsx(zipSync({ ...parts, [at]: strToU8(ranked) }))).book;
+    expect(strFromU8(unzipSync(await writeXlsx(rankBook, pics))[at])).toContain('pivotShowAs="rankAscending"');
+    parts[at] = strToU8(plain.replace('<dataField ', '<dataField showDataAs="runTotal" baseField="0" '));
     // (a base field twice is no XML)
     parts[at] = strToU8(strFromU8(parts[at]).replace(/(<dataField [^>]*?baseField="0"[^>]*?) baseField="0"/, '$1'));
     const { book } = await readXlsx(zipSync(parts));
@@ -207,6 +224,9 @@ describe('functions of whole columns and dates', () => {
 
   it('MAP over a whole column asks each empty cell where it is', () => {
     expect(valueOf('=MAX(MAP(Data!A:A,LAMBDA(x,ROW(x))))', { '0,0': '1' })).toBe(MAX_ROWS);
+    expect(valueOf('=LET(g,LAMBDA(c,ROW(c)),MAX(MAP(Data!A:A,LAMBDA(x,g(x)))))', { '0,0': '1' })).toBe(MAX_ROWS);
+    // (only the cells with something in them are asked: two whole columns in a moment)
+    expect(valueOf('=MAX(MAP(Data!A:B,LAMBDA(x,IF(x="",0,ROW(x)))))', { '0,0': '1', '4,1': '3' })).toBe(5);
     expect(valueOf('=SUM(MAP(Data!A:A,LAMBDA(x,x*2)))', { '0,0': '1', '4,0': '3' })).toBe(8);
   }, 60000);
 

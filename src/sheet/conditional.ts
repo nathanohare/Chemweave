@@ -81,8 +81,8 @@ export interface CfHost {
   value(row: number, col: number): Value;
   /** The value of a formula for a cell (formula rules), or null when it can't be worked out. */
   formulaAt(formula: string, home: { row: number; col: number }, row: number, col: number): Value;
-  /** The cells of a range that hold something, by key, in order (for a range far larger than what it holds). */
-  usedIn?(r: Range): number[];
+  /** The cells of a range that hold something, by key, in order; null when they are too much of it for a list to be quicker. */
+  usedIn?(r: Range): number[] | null;
 }
 
 /** The cell a rule's formula is written for: the top-left corner of all its ranges, whichever is listed first. */
@@ -244,8 +244,9 @@ function* cellsOf(ranges: Range[], host: CfHost, lastRow: number, lastCol: numbe
   for (const r of ranges) {
     const whole = cutToUse(r, empties);
     const r2 = whole ? Math.min(r.r2, lastRow) : r.r2, c2 = whole ? Math.min(r.c2, lastCol) : r.c2;
-    if (host.usedIn && tooMany(r, lastRow, lastCol, empties)) {
-      for (const k of host.usedIn({ r1: r.r1, c1: r.c1, r2, c2 })) if (!seen.has(k)) { seen.add(k); yield [rowOf(k), colOf(k)]; }
+    const used = host.usedIn && tooMany(r, lastRow, lastCol, empties) ? host.usedIn({ r1: r.r1, c1: r.c1, r2, c2 }) : null;
+    if (used) {
+      for (const k of used) if (!seen.has(k)) { seen.add(k); yield [rowOf(k), colOf(k)]; }
       continue;
     }
     for (let row = r.r1; row <= r2; row++) {
