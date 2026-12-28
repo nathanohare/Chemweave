@@ -2,12 +2,12 @@
 // Labels that read as another compound (coordinators #2384) and the size of what labels are written out to (#2392).
 //
 // Chemistry used:
-// - Ammonium acetate, benzoate and formate are salts, NH4+ and a carboxylate (PubChem CID 517165, 2723672 and 2723923), and so are
+// - Ammonium acetate, benzoate and formate are salts, NH4+ and a carboxylate (PubChem, under these names), and so are
 //   ammonium iron(II) sulfate (Mohr's salt), cerium(IV) ammonium nitrate and ammonium tetrachloropalladate, whose metal is in the
 //   anion (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., chapters 25, 30 and 27).
-// - Methyl thiocyanate is CH3–S–C≡N (PubChem CID 11168), trimethylsilyl isothiocyanate and isocyanate are Me3Si–N=C=S and
-//   Me3Si–N=C=O (PubChem CID 75290 and 70696), and cyanogen azide is N≡C–N=N+=N− (PubChem CID 13783).
-// - Diazomethane is CH2=N+=N− (PubChem CID 9550).
+// - Methyl thiocyanate is CH3–S–C≡N (PubChem, Methyl thiocyanate), trimethylsilyl isothiocyanate and isocyanate are Me3Si–N=C=S and
+//   Me3Si–N=C=O (PubChem, Trimethylsilyl isothiocyanate and Trimethylsilyl isocyanate), and cyanogen azide is N≡C–N=N+=N− (PubChem, Cyanogen azide).
+// - Diazomethane is CH2=N+=N− (PubChem, Diazomethane).
 // - [Cp*RhCl2]2, [Rh(CO)2Cl]2 and [Rh(C2H4)2Cl]2 are dimers of two equal halves (Elschenbroich, Organometallics, 3rd ed.).
 
 import { beforeAll, describe, expect, it } from 'vitest';
