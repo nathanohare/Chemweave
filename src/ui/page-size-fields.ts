@@ -1,5 +1,5 @@
 import { MAX_SIDE_PT } from './size-units';
-import { PAPER } from '../model';
+import { PAPER, type PageSetup } from '../model';
 import type { Field } from './ask';
 import { inchesRead, inchesShown, lengthUnit } from './length-unit';
 
@@ -62,6 +62,12 @@ function wayOf(v: Record<string, string>): 'portrait' | 'landscape' | undefined 
 
 /** Orientation shows which way up a custom size typed by hand is. */
 export const followTypedSize: NonNullable<Field['follow']> = (v, changed) => (v.paper === 'custom' && (changed === 'w' || changed === 'h') ? wayOf(v) : undefined);
+
+/** Whether a page set in Page Setup is still the one-sheet poster it was: one sheet of its own size, not of a paper picked instead. */
+export function staysPoster(was: PageSetup | null, next: PageSetup): boolean {
+  if (!was?.poster || next.grow || (next.across ?? 1) > 1 || (next.down ?? 1) > 1) return false;
+  return !next.name || (next.w === was.w && next.h === was.h);
+}
 
 /** The page's width and height in points (inside the half-inch margins) that Page Setup's answers give: a paper size turned to the Orientation picked, a custom size as typed. `was`: the page's size before; a side left as it was shown (or swapped with the other) stays exactly that, not the rounded number in its box. */
 export function pageSizeOf(got: Record<string, string>, was?: { w: number; h: number } | null): { w: number; h: number; name?: string } {

@@ -405,7 +405,9 @@ export interface CheckEntry { list: MeasuredList; res: CheckResult; pred: Predic
 /** The measured list drawn against the prediction in the Spectrum window. */
 export function measuredOverlay(r: CheckEntry, nuc: CheckNucleus, sf: number): MeasuredOverlay {
   const { list, res, pred } = r;
-  const links = res.rows.filter((m) => m.peak !== null && pred[m.row]).map((m) => ({ m: list.peaks[m.peak!].value, p: pred[m.row].shift, sev: m.status === 'off' ? 'warn' as const : 'ok' as const }));
+  // (a hydrogen that exchanges is not in the drawn spectrum: its measured peak is named, with no line to a place where nothing is)
+  const undrawn = (row: number) => nuc === '1H' && !!(r.basis[r.rowIdx[row]] as { exch?: unknown } | undefined)?.exch;
+  const links = res.rows.filter((m) => m.peak !== null && pred[m.row] && !undrawn(m.row)).map((m) => ({ m: list.peaks[m.peak!].value, p: pred[m.row].shift, sev: m.status === 'off' ? 'warn' as const : 'ok' as const }));
   const marks = [
     ...res.extras.map((e) => {
       const solvent = e.maybe === 'Water' || e.maybe?.startsWith('Residual');
@@ -413,6 +415,7 @@ export function measuredOverlay(r: CheckEntry, nuc: CheckNucleus, sf: number): M
     }),
     ...res.rows.filter((m) => m.status === 'off' && m.peak !== null).map((m) => ({ ppm: list.peaks[m.peak!].value, text: `Δ ${Math.abs(m.delta).toFixed(nuc === '1H' ? 2 : 1)}`, sev: 'warn' as const })),
     ...res.rows.filter((m) => m.pattern && m.status !== 'off' && m.peak !== null).map((m) => ({ ppm: list.peaks[m.peak!].value, text: `${list.peaks[m.peak!].mult} vs ${pred[m.row]?.mult ?? '?'}`, sev: 'info' as const })),
+    ...res.rows.filter((m) => !m.pattern && m.status !== 'off' && m.peak !== null && pred[m.row] && undrawn(m.row)).map((m) => ({ ppm: list.peaks[m.peak!].value, text: pred[m.row].label, sev: 'info' as const })),
   ];
   return nuc === '1H'
     ? { spec: { sf, lines: measuredLines(list, sf, undefined, list.peaks.some((p) => p.n !== undefined) ? res.matched : undefined), groups: [] }, links, marks }
@@ -1089,8 +1092,11 @@ export class NmrPanel {
       const sel = d.querySelector<HTMLSelectElement>('.nmr-solvent')!;
       sel.value = act.solvent;
       sel.dispatchEvent(new Event('change'));
-    } else if (act === '1H' || act === '13C') d.querySelector<HTMLButtonElement>(`.nmr-nuc button[data-nuc="${act}"]`)?.click();
-    else if (act === 'marks') d.querySelector<HTMLButtonElement>('.nmr-marks')?.click();
+    } else if (act === '1H' || act === '13C') {
+      // (the peak report has both in it, and the spectrum beside it is ¹H: its list is shown again)
+      this.report = false;
+      d.querySelector<HTMLButtonElement>(`.nmr-nuc button[data-nuc="${act}"]`)?.click();
+    } else if (act === 'marks') d.querySelector<HTMLButtonElement>('.nmr-marks')?.click();
     else if (act === 'check') d.querySelector<HTMLButtonElement>('.nmr-check')?.click();
     if (!d.open) d.open = true;
     d.scrollIntoView({ block: 'nearest' });
@@ -1152,7 +1158,13 @@ export class NmrPanel {
 
   /** The quality was changed in the Spectrum window: each section's list is made again from the rows that quality gives. */
   private sectionsAgain(): void {
-    for (const d of this.sections()) this.render(Number(d.dataset.item), d);
+    for (const d of this.sections()) {
+      const i = Number(d.dataset.item);
+      this.render(i, d);
+      // (Check Data was matched to the rows before: matched again, unless its list is being changed in the paste box)
+      const st = this.checkState(i, false), rows = this.shown.get(i)?.rows;
+      if (st?.results.size && !st.editing && [...st.results.values()].some((r) => r.basis !== rows)) void this.runCheck(i, d, true);
+    }
   }
 
   qualityChanged(panel: HTMLElement | null): void {

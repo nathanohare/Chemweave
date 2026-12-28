@@ -564,6 +564,13 @@ export function highlightParts(doc: Doc, within: Selection): Part[] {
   return [...groups.values()];
 }
 
+/** The highlights of a drawing with an atom or bond of the selection in them, or the bond `bond` (the one right-clicked). */
+export function highlightsPicked(doc: Doc, picked: Pick<Selection, 'atoms' | 'bonds'>, bond: number | null = null): Part[] {
+  const all = highlightParts(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()) }));
+  const some = (ids: Set<number>, of: Set<number>) => { for (const id of ids) if (of.has(id)) return true; return false; };
+  return all.filter((p) => (bond !== null && p.sel.bonds.has(bond)) || some(p.sel.atoms, picked.atoms) || some(p.sel.bonds, picked.bonds));
+}
+
 export function partHolds(part: Part, t: AnimTarget): boolean {
   const s = part.sel;
   // a keyframe move moves no object
