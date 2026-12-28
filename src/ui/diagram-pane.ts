@@ -100,21 +100,17 @@ function moCanMix(mo: MoSpec): boolean {
   return mixingMatters(sides.left, sides.right);
 }
 
-/** How many decimals a number is written with. */
-const decimalsOf = (v: number): number => {
-  const [, dec = '', pow = '0'] = /^-?\d+(?:\.(\d+))?(?:e([-+]\d+))?$/.exec(String(v)) ?? [];
-  return Math.max(0, dec.length - Number(pow));
-};
-
 /**
- * An energy in another unit (times `ratio`): with as many decimals, three or more, as give back the number it came from, so
- * a small one isn't made 0 and a change of unit and back changes nothing.
+ * An energy in another unit, `perHartree` of it a hartree: to a ten-millionth of a kcal/mol, so that a small one isn't made 0
+ * and one that comes back to the unit it was typed in is, to four decimals, the number typed (the shortest one that near it).
  */
-function inUnit(v: number, ratio: number): number {
-  const got = v * ratio, near = 0.5 * 10 ** -Math.max(3, decimalsOf(v)) * ratio;
-  let out = got;
-  for (let d = 3; d <= 15; d++) { out = Number(got.toFixed(d)); if (Math.abs(out - got) < near) break; }
-  return out;
+function inUnit(v: number, ratio: number, perHartree: number): number {
+  const got = v * ratio, kcal = perHartree / HARTREE['kcal/mol'];
+  for (let d = 0; d < 12; d++) {
+    const out = Number(got.toFixed(d));
+    if (Math.abs(out - got) < (d <= 4 ? 1e-6 : 1e-7) * kcal) return out;
+  }
+  return got;
 }
 
 /** Whether species `k` has the only energies of the diagram: without it nothing would be drawn. */
@@ -143,7 +139,7 @@ function convertEnergyUnit(d: EnergyData, nextUnit: string): Partial<EnergyData>
         return { ...pt, g: round3((pt.eh - refEh) * toK) };
       }
       if (pt.g !== null && isFinite(pt.g)) {
-        return { ...pt, g: inUnit(pt.g, ratio) };
+        return { ...pt, g: inUnit(pt.g, ratio, toK) };
       }
       return { ...pt };
     });

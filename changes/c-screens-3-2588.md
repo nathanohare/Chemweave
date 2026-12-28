@@ -8,7 +8,7 @@ Fixed: A search for a chemical shift in a Knowledge Base table of your own no lo
 Fixed: Make Editable on a picture full of faint specks no longer takes many seconds.
 Fixed: Opening an SD file whose records each have data items of their own is quick.
 Fixed: The × beside the only species with an energy can't be clicked in an energy diagram's quick controls, as it left nothing drawn.
-Fixed: Changing an energy diagram's unit and back leaves typed energies as they were, and a small energy no longer becomes 0.
+Fixed: Changing an energy diagram's unit and back gives back the energies typed (to four decimals), and a small energy no longer becomes 0.
 Fixed: An energy typed with a point at its end, such as "12.", is taken as 12 in the quick controls.
 Fixed: π Below σ is offered for a molecular orbital diagram only where it changes the order of the orbitals, so not for LiF.
 Fixed: Clearing an angle in 3-D Rotation turns the structure by 0° about that axis, not by the angle typed before.

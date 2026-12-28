@@ -126,6 +126,9 @@ describe('Sync with Zotero after a collection is deleted there', () => {
     expect(first.references.map((r) => r.collections)).toEqual([['z-AAA', 'z-BBB'], ['z-AAA']]);
     const then = applyZotero(first, { collections: [cols[1]], items: [] }, { ...link, version: 1 }).lib;
     expect(then.references.map((r) => r.collections)).toEqual([['z-BBB'], undefined]);
+    // (and one an earlier sync left in a collection long gone)
+    const left = { ...first, references: first.references.map((r) => ({ ...r, collections: ['z-OLD', 'c-mine'] })) };
+    expect(applyZotero(left, { collections: cols, items: [] }, { ...link, version: 1 }).lib.references[0].collections).toEqual(['c-mine']);
     // (newer than the ones on disk, so the save keeps it)
     then.references.forEach((r, i) => expect(r.modified).toBeGreaterThan(first.references[i].modified));
   });
@@ -165,6 +168,8 @@ describe('a shift searched for in a table of your own', () => {
   it.each<[string, number[]]>([
     ['7.26 (dd, J = 8.0, 1.5 Hz, 1H), 2.17 (s)', [7.26, 2.17]], ['1.25 (t, J = 7.1), 4.12 (q)', [1.25, 4.12]], ['77.16 (t, 3JCF = 32 Hz)', [77.16]],
     ['7.16 (C6D6), 2.50 in DMSO-d6, 400 MHz', [7.16, 2.5]], ['128.5 (2C), 130.1', [128.5, 130.1]], ['7.26 H, δH7.10', [7.26, 7.1]], ['-0.05', [-0.05]],
+    ['4.12 (2H, q, J 7.1, OCH2), 1.26 (3H, t, J 7.1 Hz)', [4.12, 1.26]], ['7.26 (dd, J1 = 8.2, J2 = 1.5)', [7.26]], ['7.26 (dd, J = 8.0, 1.5, 1H)', [7.26]],
+    ['1.85 (m, 2H-3), 2.17 (s, 2×CH3), 2.31 (s, 6H, 2 CH3)', [1.85, 2.17, 2.31]], ['172C, δC170, δH7', [172, 170, 7]],
   ])('reads %s', (cell, shifts) => {
     expect(cellShiftRanges(cell)).toEqual(shifts.map((x) => [x, x]));
   });
@@ -252,6 +257,12 @@ describe('typed energies in another unit and back', () => {
     pick('en-val-1', '12.346');
     for (const u of ['kJ/mol', 'eV', 'kJ/mol', 'kcal/mol']) pick('unit', u);
     expect(now()).toEqual([0.01, 12.346, -7.25]);
+    for (const unit of ['eV', 'kJ/mol', 'kcal/mol']) for (const g of ['12.3', '-99.9', '100', '0.34399', '-18.0179', '-19.2131', '-0.02']) {
+      pick('unit', unit);
+      pick('en-val-1', g);
+      for (const u of ['eV', 'kJ/mol', 'kcal/mol', 'eV', unit]) pick('unit', u);
+      expect(now()[1], `${g} ${unit}`).toBeCloseTo(Number(g), 6);
+    }
   });
 });
 
@@ -308,6 +319,11 @@ describe('two tab stops less than 0.01 in apart', () => {
     document.querySelector<HTMLInputElement>('input[name=kind][value=right]')!.checked = true;
     document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
     expect(await got).toEqual([{ pos: 72, kind: 'left' }, { pos: 72.25, kind: 'right' }]);
+    document.body.replaceChildren();
+    const other = editTabStops([{ pos: 72.25, kind: 'left' }]);
+    document.querySelector<HTMLInputElement>('.tabs-pos input')!.value = '72 pt';
+    document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect((await other)?.map((s) => s.pos)).toEqual([72, 72.25]);
   });
 });
 

@@ -284,9 +284,7 @@ const ZOTERO_MOST = 1_000_000;
 /** Read every page of a Zotero list (it gives at most 100 at a time). */
 async function zoteroAll(base: string, link: ZoteroLink, query: string, get: WebGet): Promise<Json[]> {
   const out: Json[] = [];
-  for (let start = 0; ; start += 100) {
-    // (a part of them is never taken for all: the next sync would ask only for what is newer)
-    if (start >= ZOTERO_MOST) throw new Error(`Zotero lists more than ${ZOTERO_MOST.toLocaleString('en-US')} items, too many to bring in.`);
+  for (let start = 0; start < ZOTERO_MOST; start += 100) {
     // (the key goes in Zotero's own header, so it is never part of an address shown in a message or kept in a log)
     const url = `${ZOTERO_API}/${link.library}/${base}?format=json&limit=100&start=${start}${query}`;
     let page: unknown;
@@ -298,9 +296,10 @@ async function zoteroAll(base: string, link: ZoteroLink, query: string, get: Web
     }
     const items = arr(page) as Json[];
     out.push(...items);
-    if (items.length < 100) break;
+    if (items.length < 100) return out;
   }
-  return out;
+  // (a part of them is never taken for all: the next sync would ask only for what is newer)
+  throw new Error(`Zotero lists more than ${ZOTERO_MOST.toLocaleString('en-US')} items, too many to bring in.`);
 }
 
 /** What a sync changed. */
@@ -403,15 +402,13 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
     refs.forEach((r, i) => { if (r.zotero && !r.zotero.library) refs[i] = { ...r, zotero: { ...r.zotero, library: lastLibrary }, modified: r.modified + 1 }; });
   }
   for (const c of cols) if (!known.has(c.id)) collections.push(c);
-  // (nor is a reference left in one that is gone: it would be in a collection nothing shows, and not among those in none)
-  const goneIds = new Set(gone.map((c) => c.id));
-  if (goneIds.size) {
-    refs.forEach((r, i) => {
-      if (!r.collections?.some((c) => goneIds.has(c))) return;
-      const { collections: was, ...rest } = r, left = was!.filter((c) => !goneIds.has(c));
-      refs[i] = { ...rest, ...(left.length ? { collections: left } : {}), modified: r.modified + 1 };
-    });
-  }
+  // (nor is a reference left in one that is gone, now or in an earlier sync: it would be in a collection nothing shows, and not among those in none)
+  const there = new Set(collections.map((c) => c.id)), lost = (id: string) => id.startsWith('z-') && !there.has(id);
+  refs.forEach((r, i) => {
+    if (!r.collections?.some(lost)) return;
+    const { collections: was, ...rest } = r, left = was!.filter((c) => !lost(c));
+    refs[i] = { ...rest, ...(left.length ? { collections: left } : {}), modified: r.modified + 1 };
+  });
   // collections Zotero no longer has are marked deleted, so the next save's merge doesn't bring them back
   const deleted = { ...lib.deleted };
   // (under both its ids: the short one may be another library's collection on another computer, which this mark is not of)

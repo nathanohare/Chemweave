@@ -215,24 +215,27 @@ function plainRaised(t: string): string {
   return t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]/g, (c) => (c === '⁻' ? '-' : c === '⁺' ? '+' : String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))));
 }
 
-/** Coupling constants as a report gives them: "J = 7.1 Hz", "3J(H,H) = 8.0, 1.5 Hz". Without Hz, the first number only: what comes after a comma may be a shift. */
-const COUPLINGS = /\d?J[^=;\d][^=;]{0,11}=\s*|\d?J(?:\d,\d)?\s*=\s*/g;
+/** Where a coupling constant starts: "J = ", "3J(H,H) = ", "J1 = ", "J1,2 = ", or "J 7.1" with no sign. */
+const COUPLINGS = /\d?J[^=;\d][^=;]{0,11}=\s*|\d?J(?:\d(?:,\d)?)?\s*=\s*|\d?J\s+(?=\d)/g;
 const COUPLED = /^\d+(?:\.\d+)?(?:(?:\s*(?:,|and|&|–)\s*\d+(?:\.\d+)?){0,8}\s*Hz)?/;
+const COUPLED_LIST = /^\d+(?:\.\d+)?(?:\s*(?:,|and|&|–)\s*\d+(?:\.\d+)?){0,8}/;
 
-/** A shift cell's text without the numbers beside its shifts: coupling constants, counts of hydrogens or carbons (3H, 2 H, 1C), a spectrometer's MHz, and those in a formula (CDCl3, C6D6, DMSO-d6). */
+/** A shift cell's text without the numbers beside its shifts: coupling constants, counts of hydrogens or carbons (3H, 2 H, 2H-3, 1C, 2 CH3), a spectrometer's MHz, and those in a formula or an atom's number (CDCl3, C6D6, DMSO-d6, H-2). */
 function onlyShifts(t: string): string {
   let out = '', from = 0;
   for (const m of t.matchAll(COUPLINGS)) {
     if (m.index < from) continue;
-    const at = m.index + m[0].length;
+    const at = m.index + m[0].length, after = t.slice(at, at + 200);
+    // (in brackets every number of the list is a coupling; outside them and with no Hz, one after a comma may be a shift)
+    const inside = /^[^()]*\)/.test(after);
     out += t.slice(from, m.index);
-    from = at + (COUPLED.exec(t.slice(at, at + 200))?.[0].length ?? 0);
+    from = at + ((inside ? COUPLED_LIST : COUPLED).exec(after)?.[0].length ?? 0);
   }
   return (out + t.slice(from))
     .replace(/\d+(?:\.\d+)?\s?M?Hz(?![\p{L}\d])/gu, ' ')
-    // (a whole number: 7.26 H is a shift, and its hydrogen)
-    .replace(/(^|[^\d.])\d+(?:\s?H|C)(?![\p{L}\d])/gu, '$1 ')
-    .replace(/([A-Za-z]-?)\d+(?![\d.])/g, '$1 ');
+    // (a whole number: 7.26 H is a shift, and its hydrogen; and 128C one, not a count)
+    .replace(/(^|[^\d.])(?:\d+\s?H(?:-\d+)?|1?\dC|\d+\s?[×x]\s?(?=[A-Z])|\d\s(?=CH[23]))(?![\p{Ll}\d])/gu, '$1 ')
+    .replace(/(δ?)([A-Za-z]-?)\d{1,2}(?![\d.])/g, (all, delta: string, letter: string) => (delta ? all : `${letter} `));
 }
 
 /** A shift cell's peaks as ranges: "3.69–3.46" (or "3.69−3.46", "3.69-3.46") is one multiplet spanning

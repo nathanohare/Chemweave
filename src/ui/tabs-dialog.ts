@@ -133,7 +133,8 @@ function tabsWindow(current: readonly TabStop[], defaultTab: number | undefined)
       // shown as 0.39 in = 28.08 pt), so an unchanged OK changed the tabs (review of F5, R02)
       // (the stop picked in the list first, when two are shown with the same text; F5b-R07)
       // (only the very text it shows: 72.25 pt typed beside a stop at 72 pt, both 1 in, is a stop of its own)
-      const shownAs = (t: TabStop | undefined) => !!t && (Math.abs(t.pos - at) < 0.005 || Math.abs((parseLength(showLength(t.pos, lengthUnit()), lengthUnit()) ?? NaN) - at) < 1e-6);
+      const unitTyped = pos.value.replace(/[\d.,\s-]/g, '').toLowerCase(), inOwn = !unitTyped || unitTyped === lengthUnit();
+      const shownAs = (t: TabStop | undefined) => !!t && (Math.abs(t.pos - at) < 0.005 || (inOwn && Math.abs((parseLength(showLength(t.pos, lengthUnit()), lengthUnit()) ?? NaN) - at) < 1e-6));
       const same = shownAs(stops[picked]) ? stops[picked] : stops.find(shownAs);
       const stop: TabStop = { pos: same ? same.pos : at, kind, ...(leader ? { leader } : {}) };
       stops = stops.filter((t) => t !== same);

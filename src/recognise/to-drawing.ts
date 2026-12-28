@@ -269,9 +269,6 @@ export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; b
   const atoms = g.symbols.map(parseSymbol);
   const bonds = readBonds(g);
   const problems: string[] = [];
-  // (one the reader gave no place is in its SMILES only)
-  const lost = (g.smilesAtomCount ?? 0) - atoms.length;
-  if (lost > 0) problems.push(`${lost === 1 ? 'An atom was' : `${lost} atoms were`} read without a place in the picture, so ${lost === 1 ? 'it isn’t' : 'they aren’t'} drawn; compare the drawing with the picture.`);
   const unsolved = new Set<number>();
   const kekule = kekulize(atoms, bonds, unsolved);
   if (!kekule) problems.push('An aromatic ring could not be given alternating double bonds; check its bonds.');
@@ -361,6 +358,9 @@ export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; b
 /** Add what was read to the drawing with each atom at the point given (drawing points). */
 export function addReadAt(doc: Doc, g: ReadGraph, pts: [number, number][]): Placed {
   const { atoms, bonds, stated, problems, flat } = readPlaced(g, pts);
+  // (one the reader gave no place is in its SMILES only)
+  const lost = (g.smilesAtomCount ?? 0) - atoms.length;
+  if (lost > 0) problems.push(`${lost === 1 ? 'An atom was' : `${lost} atoms were`} read without a place in the picture, so ${lost === 1 ? 'it isn’t' : 'they aren’t'} drawn; compare the drawing with the picture.`);
   const ids: number[] = [];
   atoms.forEach((a, i) => {
     const atom = doc.addAtom(pts[i][0], pts[i][1], a.z ?? 6, {

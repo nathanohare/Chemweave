@@ -663,7 +663,8 @@ export function askMo(
       const canMix = !isMol && !isCustom && mixingMatters(sides.left, sides.right);
       mixRow.hidden = isMol || isCustom;
       mixInp.disabled = !canMix;
-      mixInp.checked = canMix && sides.mixing;
+      // (kept shown for a side made Custom, as the diagram keeps it; two atoms that can't mix have none)
+      mixInp.checked = sides.mixing && (canMix || sides.left === MO_CUSTOM || sides.right === MO_CUSTOM);
 
       const counts = moCounts(spec.levels);
       elecInp.max = String(2 * counts.moOrbitals);
