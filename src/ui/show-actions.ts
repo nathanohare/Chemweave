@@ -50,7 +50,7 @@ export class ShowActions {
     // (back out of a zoom's slides with Previous, or on past them: nothing to come back from any more. Not while
     // a zoom itself changes the slide.)
     const r = this.returns[this.returns.length - 1];
-    if (r && !this.zooming && (i < r.from || i > r.until)) this.leaveReturns(i);
+    if (r && !this.zooming && (i < r.from || i > r.until)) this.unwind(i);
     if (this.seen[this.seen.length - 1] !== i) this.seen.push(i);
     if (this.seen.length > 200) this.seen.shift();
   }
@@ -157,6 +157,13 @@ export class ShowActions {
   /** Forget the zooms to come back from whose slides don't include slide i (a link or a zoom that stays there goes to it). */
   private leaveReturns(i: number): void {
     this.returns = this.returns.filter((r) => i >= r.from && i <= r.until);
+  }
+
+  /** Forget the zooms gone out of, from the last one entered to the first that has slide i: those round it stay. */
+  private unwind(i: number): void {
+    let n = this.returns.length;
+    while (n > 0 && (i < this.returns[n - 1].from || i > this.returns[n - 1].until)) n--; // bounded: n goes down to 0
+    this.returns = this.returns.slice(0, n);
   }
 
   /** Whether the next click comes back out of a zoom (the zoom's last slide has all played). */

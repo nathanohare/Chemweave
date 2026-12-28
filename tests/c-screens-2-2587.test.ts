@@ -24,6 +24,7 @@ import { editHeaderFooter } from '../src/ui/header-footer-dialog';
 import { NameDialog } from '../src/ui/name-dialog';
 import { editDrawingStyle } from '../src/ui/style-dialog';
 import { setUpShow } from '../src/ui/show-setup-dialog';
+import { Player } from '../src/deck/playback';
 import { templateIcon } from '../src/ui/template-icons';
 import { DashboardUi } from '../src/ui/dashboard-ui';
 import { editMedia } from '../src/ui/media-dialog';
@@ -87,7 +88,7 @@ describe('Convert to Figure pressed before the picture is measured', () => {
 });
 
 /** The Import Structures window on some pictures, each read and checked when it is let go. */
-function review(n = 1) {
+function review(n = 1, ai = false) {
   const gates: Record<string, () => void> = {};
   const gate = (k: string) => new Promise<void>((r) => { gates[k] = r; });
   const place = vi.fn();
@@ -104,13 +105,55 @@ function review(n = 1) {
     },
     typed: (smiles) => ({ kind: 'smiles', smiles, note: '', ms: 0 }),
     place,
-  });
+    ...(ai ? { alt: { name: 'AI', read: async () => { await gate('ai'); return { kind: 'smiles' as const, smiles: 'CN', note: '', ms: 0 }; } } } : {}),
+  } as Parameters<typeof openReview>[0]);
   const d = last();
   const row = (i: number) => { const r = d.querySelectorAll('.import-row')[i]; return { tick: r.querySelector<HTMLInputElement>('input[type=checkbox]')!, box: r.querySelector<HTMLInputElement>('.import-smiles')!, out: r.querySelector('.import-result')! }; };
   return { d, gates, place, row, slowChecks: (on: boolean) => { slow = on; }, placeButton: () => button(d, /^Place/) };
 }
 
 describe('Import Structures: a SMILES correction cleared again', () => {
+  it('and typed again while the reading is checked is taken again', async () => {
+    const r = review();
+    await tick();
+    r.gates.read1();
+    await tick();
+    change(r.row(0).box, 'CCO');
+    await tick();
+    r.slowChecks(true);
+    change(r.row(0).box, '');
+    await tick();
+    expect(r.row(0).tick.disabled).toBe(true);
+    const old = r.gates.check;
+    r.slowChecks(false);
+    change(r.row(0).box, 'CCO');
+    await tick();
+    old();
+    await tick();
+    expect([r.row(0).tick.checked, r.row(0).box.value]).toEqual([true, 'CCO']);
+    r.placeButton().click();
+    await tick();
+    expect(r.place.mock.calls[0][0][0].checked.smiles).toBe('CCO');
+  });
+  it('while a new reading is checked takes that reading\'s SMILES, so it is there to place', async () => {
+    const r = review(1, true);
+    await tick();
+    r.gates.read1();
+    await tick();
+    r.slowChecks(true);
+    button(r.d, 'Read with AI').click();
+    await tick();
+    r.gates.ai();
+    await tick();
+    change(r.row(0).box, '');
+    r.gates.check();
+    await tick();
+    expect([r.row(0).tick.checked, r.row(0).box.value]).toEqual([true, 'CN']);
+    r.slowChecks(false);
+    r.placeButton().click();
+    await tick();
+    expect(r.place.mock.calls[0]?.[0][0].checked.smiles).toBe('CN');
+  });
   it('while it is being checked is dropped: neither it nor the reading before it is placed', async () => {
     const r = review();
     await tick();
@@ -346,6 +389,11 @@ describe('Template pictures', () => {
     const s = said({ atoms: [[0, 0, 'O'], [0.87, 0.5, 'C'], [1.74, 0, 'O'], [0.87, 1.5, 'C'], [0.87, -1.2, 'Zn']], bonds: [[0, 1, 1], [1, 2, 2], [1, 3, 1]], hapto: [[4, [0, 1, 2]]] });
     expect(s.split('|').sort()).toEqual(['O', 'O', 'Zn']);
   });
+  it('give the O of an amine oxide written in a label with two nitrogens no hydrogens where the arrow is attached to one', () => {
+    // no source needed: an N-oxide's O is bonded to N alone with no hydrogen
+    const of = (joins?: [number, number, number][]) => said({ atoms: [[0, 0, 'C', 0, 'Me2NCH2NMe2'], [0, 1.5, 'O']], bonds: [[0, 1, 1, 'dative']], ...(joins ? { joins } : {}) });
+    expect(of([[0, 3, 0]])).toMatch(/\|O$/);
+  });
   it('aim a bond at the letter of a label it meets, as the drawing does', () => {
     // no source needed: only where a line is drawn is checked
     const t = { atoms: [[0, 0, 'N', 0, 'NH2CH2CH2'], [0, 2, 'C']], bonds: [[0, 1, 1]] };
@@ -406,15 +454,45 @@ describe('Playback: Hide During Show with When Clicked On', () => {
   });
 });
 
+describe('A sound saved with its icon hidden and to start when clicked', () => {
+  it('starts by itself in the show', () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const shown = (hide: boolean) => {
+      play.mockClear();
+      const deck = new Deck(), host = document.createElement('div'), canvas = document.createElement('canvas');
+      deck.addSlide('blank', 0);
+      deck.docOf(0).edit('s', () => { deck.docOf(0).addShape({ kind: 'picture', x1: 10, y1: 10, x2: 40, y2: 40, src: '', video: { src: 'a.mp3', audio: true, start: 'click', ...(hide ? { hide } : {}) } } as never); });
+      host.append(canvas);
+      document.body.append(host);
+      const p = new Player(canvas, deck);
+      p.resize(960, 540, 1);
+      p.show(0);
+      p.paint();
+      return play.mock.calls.length > 0;
+    };
+    try { expect([shown(true), shown(false)]).toEqual([true, false]); } finally { play.mockRestore(); }
+  });
+});
+
 describe('Picture Format applied before the picture has loaded', () => {
   const ratioOf = (d: Element) => [...d.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'own'))!;
   it('still crops to the proportions chosen', async () => {
     const got = pictureFormat({ src: 'p.png', w: 200, h: 100 });
     change(ratioOf(last()), '1');
     submit(last());
-    expect(document.querySelector('dialog')).toBeNull();
+    // (the window waits for it, so nothing else is changed meanwhile)
+    expect(document.querySelector('dialog')).not.toBeNull();
     picture.load!({ naturalWidth: 400, naturalHeight: 200 });
     expect(await got).toMatchObject({ ratio: 1, aspect: 1, crop: { l: 0.25, t: 0, r: 0.25, b: 0 } });
+    expect(document.querySelector('dialog')).toBeNull();
+  });
+  it('changes nothing when Cancel is pressed while it waits', async () => {
+    const got = pictureFormat({ src: 'p.png', w: 200, h: 100 });
+    change(ratioOf(last()), '1');
+    submit(last());
+    last().dispatchEvent(new Event('close'));
+    picture.load!({ naturalWidth: 400, naturalHeight: 200 });
+    expect(await got).toBeNull();
   });
   it('and its other settings go in when it can\'t be read', async () => {
     const got = pictureFormat({ src: 'p.png', w: 200, h: 100 });
@@ -434,6 +512,10 @@ describe('Highlight styles of your own', () => {
     // (one of the same name is replaced, and one fewer leaves room)
     expect(looks.withLook(names(looks.MAX_LOOKS), { name: 'Style 3', style: { smooth: true } })).toHaveLength(looks.MAX_LOOKS);
     expect(looks.parseLooks(looks.withLook(names(looks.MAX_LOOKS - 1), { name: 'One more', style: {} }))).toHaveLength(looks.MAX_LOOKS);
+  });
+  it('with a long name saved beside one alike as far as it is kept replace nothing', () => {
+    const one = looks.withLook([], { name: `${'y'.repeat(73)} ${'y'.repeat(20)}1`, style: {} })!, two = looks.withLook(one, { name: `${'y'.repeat(73)} ${'y'.repeat(20)}2`, style: {} })!;
+    expect(two.map((l) => l.name)).toEqual([one[0].name, `${'y'.repeat(73)} (2)`]);
   });
   it('with long names alike at first stay apart', () => {
     const long = 'x'.repeat(90);
@@ -488,6 +570,23 @@ describe('Slide show: Previous out of a slide zoom', () => {
     to(3);
     to(2);
     expect(player.beforeNextSlide!()).toBe(false);
+  });
+  it('keeps the outer ways back when only the innermost is left', () => {
+    const { a, player, to } = actions();
+    a.follow('#slide=5', { back: true, to: '#slide=7', rect });
+    to(5);
+    a.follow('#slide=21', { back: true, to: '#slide=22', rect });
+    to(20);
+    a.follow('#slide=25', { back: true, to: '#slide=26', rect });
+    to(24);
+    // (Previous out of the innermost, to the slide it started from and on to its zoom's end)
+    to(20);
+    to(21);
+    expect(player.beforeNextSlide!()).toBe(true);
+    to(5);
+    to(6);
+    expect(player.beforeNextSlide!()).toBe(true);
+    expect(player.i).toBe(1);
   });
   it('keeps both ways back of a zoom inside a zoom', () => {
     const { a, player, to } = actions();

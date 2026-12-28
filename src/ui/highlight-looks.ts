@@ -33,14 +33,22 @@ export const BUILT_IN_LOOKS: HighlightLookPreset[] = [
 export const MAX_LOOKS = 100, MAX_LOOK_NAME = 80;
 
 /** A look's name as it is kept: no longer than MAX_LOOK_NAME. */
-export const lookName = (name: string): string => [...name.trim()].slice(0, MAX_LOOK_NAME).join('').trim();
+export const lookName = (name: string): string => [...name.trim().slice(0, 2 * MAX_LOOK_NAME)].slice(0, MAX_LOOK_NAME).join('').trim();
+
+/** A name as it is kept that none of `looks` has: numbered, (2), when it was cut short to one of theirs. */
+function freeName(name: string, looks: readonly HighlightLookPreset[]): string {
+  const kept = lookName(name), short = [...kept].slice(0, MAX_LOOK_NAME - 6).join('').trimEnd(), taken = new Set(looks.map((l) => l.name));
+  let out = kept;
+  for (let n = 2; n <= MAX_LOOKS + 1 && taken.has(out); n++) out = `${short} (${n})`;
+  return out;
+}
 
 /**
- * Your own looks with one more, saved last: in place of one of the same name (as names are kept), or null when
+ * Your own looks with one more, saved last: in place of one of the same name (one too long to be kept whole takes no other's place), or null when
  * there are as many as are kept, so none is saved that the next start would leave out.
  */
 export function withLook(own: readonly HighlightLookPreset[], look: HighlightLookPreset): HighlightLookPreset[] | null {
-  const name = lookName(look.name), rest = own.filter((l) => l.name !== name);
+  const name = [...look.name.trim()].length > MAX_LOOK_NAME ? freeName(look.name, own) : lookName(look.name), rest = own.filter((l) => l.name !== name);
   return rest.length >= MAX_LOOKS ? null : [...rest, { ...look, name }];
 }
 
@@ -57,9 +65,7 @@ export function parseLooks(raw: unknown): HighlightLookPreset[] {
     const style = highlightStyleFromTag(JSON.stringify(v.style ?? {})) ?? {};
     const colour = typeof v.colour === 'string' && /^#[0-9a-f]{6}$/i.test(v.colour) ? v.colour.toLowerCase() : undefined;
     // (two long names alike as far as they are kept are two looks still: the second is numbered)
-    let name = lookName(v.name);
-    for (let n = 2; n <= MAX_LOOKS + 1 && out.some((o) => o.name === name); n++) name = `${[...lookName(v.name)].slice(0, MAX_LOOK_NAME - 6).join('')} (${n})`;
-    out.push({ name, ...(colour ? { colour } : {}), style });
+    out.push({ name: freeName(v.name, out), ...(colour ? { colour } : {}), style });
     if (out.length >= MAX_LOOKS) break;
   }
   return out;

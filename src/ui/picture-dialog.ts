@@ -386,16 +386,12 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     });
 
     let finished = false;
-    const done = (v: PictureFormatResult | null | (() => PictureFormatResult)) => {
+    const done = (v: PictureFormatResult | null) => {
       if (finished) return;
       finished = true;
       if (d.open) d.close();
       d.remove();
-      // (Apply pressed before the picture had loaded: what the proportions or Reset Picture make of it depends on
-      // its own size, so it is worked out once that is known, or without it when the picture can't be read)
-      if (typeof v !== 'function') resolve(v);
-      else if (!small && (!!ratio.value || wasReset)) void loaded.then(() => resolve(v()));
-      else resolve(v());
+      resolve(v);
     };
     const result = (): PictureFormatResult => {
       const tidy = tidyFx(fx);
@@ -407,7 +403,15 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
       return { fx: tidy, ...(changedCrop ? { crop } : {}), ...((changedCrop || reshaped) && aspect ? { aspect } : {}),
         ...(ratio.value ? { ratio: ratio.value === 'own' ? 'own' as const : Number(ratio.value) } : wasReset ? { reset: true } : {}) };
     };
-    form.addEventListener('submit', (e) => { e.preventDefault(); done(result); });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (small || (!ratio.value && !wasReset)) { done(result()); return; }
+      // (Apply pressed before the picture had loaded: what the proportions or Reset Picture make of it depends on
+      // its own size, so the window waits for it, or goes on without it when the picture can't be read)
+      const apply = form.querySelector<HTMLButtonElement>('button[type=submit]');
+      if (apply) { apply.disabled = true; apply.title = 'Waiting for the picture to load'; }
+      void loaded.then(() => done(result()));
+    });
     d.addEventListener('close', () => done(null));
     document.body.append(d);
     d.showModal();
@@ -421,6 +425,7 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
       c.width = Math.max(1, Math.round(iw * k));
       c.height = Math.max(1, Math.round(ih * k));
       c.getContext('2d', { willReadFrequently: true })!.drawImage(img, 0, 0, c.width, c.height);
+      if (finished) return;
       small = c;
       size = { w: iw, h: ih };
       // (Reset Picture pressed before it had loaded: its own proportions are known now)

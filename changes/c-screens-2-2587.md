@@ -3,7 +3,7 @@ Fixed: Import Structures no longer places a SMILES correction that was cleared a
 Fixed: In Import Structures, Deselect All also counts for pictures still being read.
 Fixed: In Outline View, a line made a slide of its own with Shift+Tab keeps its formulas.
 Fixed: Header and Footer keeps footers and headers of several lines, and shows all their lines to change.
-Fixed: A name changed in Structure from Name or SMILES while it is being read is no longer lost: the window stays open and reads the new name.
+Fixed: A name changed in Structure from Name or SMILES while it is being read is no longer lost: the window stays open for the new name to be inserted.
 Fixed: Drawing Style keeps the text alignment, list and arrow fit settings a style sets itself when something else in it is changed.
 Fixed: Set Up Show keeps a range from the first slide to the last, instead of changing it to All.
 Fixed: Template pictures no longer show hydrogens on the oxygen of an amine oxide drawn with an arrow.

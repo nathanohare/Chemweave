@@ -1075,6 +1075,7 @@ export class ReferencesDialog {
     const list = h.refs();
     const added = newReferences(list, found);
     if (added.length) {
+      this.group = h.key;
       this.folded.delete(h.key);
       this.selected = new Set(added.map((r) => rowKey(h.key, r.id)));
       this.anchor = rowKey(h.key, added[0].id);

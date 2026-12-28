@@ -1804,7 +1804,8 @@ export class Player {
         });
         v = { el, media: m, tick };
         this.vids.set(s.id, v);
-        if (m.start !== 'click') this.play(v);
+        // (a sound with its icon hidden has nothing to click: it starts by itself, as Playback says)
+        if (m.start !== 'click' || (m.audio && m.hide)) this.play(v);
       }
       if (!v.media.audio) this.place(v.el, s);
     }

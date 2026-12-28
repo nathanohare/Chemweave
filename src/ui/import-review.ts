@@ -170,6 +170,7 @@ export function openReview(o: ReviewOptions): void {
       if (row.pending && row.typedText !== undefined && row.typedText !== t && row.result) {
         row.typedText = undefined;
         row.failed = false;
+        row.typed = row.result !== row.reading;
         const back = ++row.gen;
         row.correction = back;
         const p = show(row, row.result, row.tick.checked, back).catch(() => undefined);
@@ -212,7 +213,7 @@ export function openReview(o: ReviewOptions): void {
     const correcting = row.correction === row.gen && busy(row);
     // (still being read: the reading says what the row holds, and fills the box)
     if (busy(row) && !correcting) return;
-    const corrected = correcting || row.failed || (!!row.result && row.result !== row.reading);
+    const corrected = correcting || row.failed || !!row.typed || (!!row.result && row.result !== row.reading);
     // (nothing the box gave, or done already: a row ticked by hand since stays ticked)
     if (!corrected && (row.emptied || !row.checked?.smiles)) return;
     if (correcting && row.emptied) return;
@@ -227,6 +228,10 @@ export function openReview(o: ReviewOptions): void {
       row.asked = readRow(row, o.read);
       return;
     }
+    // (what it held is given up, so the same SMILES typed again is a new correction, and nothing can be ticked meanwhile)
+    row.result = undefined;
+    row.checked = undefined;
+    row.tick.disabled = true;
     const gen = ++row.gen;
     row.correction = gen;
     // (null: the box stays empty)
@@ -285,7 +290,8 @@ export function openReview(o: ReviewOptions): void {
     if (pic) row.out.append(pic);
     else row.out.textContent = 'Nothing read';
     // (and a reading of nothing leaves the box as it is: a correction that couldn't be read stays, to correct)
-    if (row.smiles.value === boxThen && checked.smiles !== null) row.smiles.value = checked.smiles;
+    // (one emptied while a reading was checked takes the reading's: only what is typed is kept)
+    if (boxThen !== null && (row.smiles.value === boxThen || !row.smiles.value.trim()) && checked.smiles !== null) row.smiles.value = checked.smiles;
     row.notes.textContent = '';
     for (const p of checked.problems) row.notes.append(el('div', { className: 'import-problem', textContent: '⚠ ' + p }));
     row.el.classList.toggle('doubtful', checked.problems.length > 0);
@@ -361,7 +367,7 @@ export function openReview(o: ReviewOptions): void {
   none.addEventListener('click', () => { for (const r of rows) { r.held = true; r.tick.checked = false; } count(); });
   aiAll?.addEventListener('click', async () => {
     aiAll.disabled = true;
-    for (const r of rows) if (r.checked?.problems.length && !r.typed) r.held = false;
+    for (const r of rows) if (r.checked?.problems.length && !r.typed && !busy(r)) r.held = false;
     for (const r of rows) if (!closed && r.checked && r.checked.problems.length && !r.typed && !busy(r)) await readRow(r, o.alt!.read);
     aiAll.disabled = false;
   });

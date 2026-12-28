@@ -3,7 +3,7 @@
 // the bonds), at the drawing's own label size for the bond length, so a picture looks like the
 // structure you get.
 
-import { placedHDot, templateEnhStereo, type Template } from '../chem/templates';
+import { moreOf, placedHDot, templateEnhStereo, type Template } from '../chem/templates';
 import { Doc, enhancedText, isOxideBond, outsideValence, type Bond } from '../model';
 import { CAP, chargeInk, labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
 import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
@@ -88,12 +88,17 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     let on: number[] = [];
     const lines: Bond[] = [];
     d.bulk(() => {
-      on = t.atoms.map(([x, y, el, charge, text, more]) => d.addAtom(x * L, y * L, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null, radical: more?.rad }).id);
+      on = t.atoms.map(([x, y, el, charge, text, more]) => {
+        const { radical, group, fileLabel, hByRule } = moreOf(more);
+        return d.addAtom(x * L, y * L, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null, radical, group, fileLabel, hByRule }).id;
+      });
       for (const [a, b, o, disp] of t.bonds) lines.push(d.addBond(on[a], on[b], o, disp));
+      // (and the letter of a label each bond is attached to, as the template is drawn)
+      for (const [k, begin, end] of t.joins ?? []) if (lines[k]) d.updateBond(lines[k].id, { ...(begin ? { beginAttach: begin } : {}), ...(end ? { endAttach: end } : {}) });
       for (const [m, members, disp] of t.hapto ?? []) bondHapto(d, on[m], members.map((i) => on[i]), disp ?? 'solid');
     });
     const ask = new Set<number>((t.hapto ?? []).flatMap(([, members]) => members));
-    t.bonds.forEach(([, b], k) => { if (isOxideBond(d, lines[k])) ask.add(b); });
+    t.bonds.forEach(([, b], k) => { if (isOxideBond(d, d.bonds.get(lines[k].id)!)) ask.add(b); });
     for (const i of ask) { order[i] = d.valenceSum(on[i]); counted.add(i); }
   }
   const bondsOf = (i: number): [number, number][] => t.bonds.flatMap(([a, b, o, disp]): [number, number][] => (outsideValence({ display: disp ?? 'solid', order: o }) ? [] : a === i ? [[b, o]] : b === i ? [[a, o]] : []));
