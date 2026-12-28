@@ -218,6 +218,11 @@ export function flattenProgressNote(done: number, total: number): string | null 
 }
 
 /** What to say when 3-D structures couldn't be laid out flat (their stereochemistry is read as drawn), or ''. */
+export function flattenPart(failed: number): string {
+  return failed ? `${failed === 1 ? 'one structure' : `${failed} structures`} given in 3-D couldn't be laid out flat by the chemistry engine, so ${failed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '';
+}
+
+/** What is said when the engine couldn't lay 3-D structures out flat, as a sentence of its own. */
 export function flattenNote(failed: number): string {
   return failed ? `${failed === 1 ? 'A 3-D structure' : `${failed} 3-D structures`} couldn't be laid out flat by the chemistry engine, so ${failed === 1 ? 'its' : 'their'} stereochemistry may be lost.` : '';
 }

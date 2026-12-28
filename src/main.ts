@@ -86,7 +86,7 @@ import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -125,7 +125,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
-import { moveStructure } from './chem/move-structure';
+import { moveStructure, structureRemover } from './chem/move-structure';
 import { BRACKETS_UNSETTLED, relaidWithBrackets, timesUnsettled, type Relaid } from './chem/bracket-refit';
 import { addChiralFlag, chiralPrefs, flagOwners, flagsOfSource, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
@@ -150,7 +150,7 @@ import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, 
 import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { isHidden, shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
-import { hasStereoGroups, joinSmiles, polymerForm, polymerNote, polymersInOneUnit, polymerSmiles, smilesOfPolymer, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
+import { hasStereoGroups, isPolymer, joinSmiles, polymerForm, polymerNote, polymersInOneUnit, polymerSmiles, smilesOfPolymer, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
@@ -305,7 +305,7 @@ import { NO_PI, piSystems, solvePi, type PiSettings } from './chem/pi-system';
 import { pushAll } from './io/min-max';
 import { clearTurn, atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook, type PiPatch } from './chem/pi-orbitals';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, ORBITAL_STYLES, angleOfDir, labelGap, lobeLine, lobeStyle, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
-import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
+import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenPart, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, readBatchFile, smilesLine, uniqueName, writeBatchItem, writeNewBatchFile, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
@@ -416,7 +416,7 @@ import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { LiveProject as LiveProjectT } from './si/share/live';
 import type { Got as SiGotT, Saved as SiSavedT } from './si/share/session';
 import type { SharedFile as SharedFileT, Said as SiSaidT } from './ui/si-share';
-import type { SiAccess } from './ui/doc-si';
+import { allowSiRead, type SiAccess } from './ui/doc-si';
 import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts, stepArrowNotes } from './io/chem-formats';
 import { askLabelClash, askStereoGroups, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
 import { askNumberConflicts } from './ui/number-conflicts';
@@ -494,7 +494,7 @@ import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, moveLibraryHome, forgetDamagedPlace, DamagedPlaceError, LIBRARY_FILE } from './library/library-store';
 import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
 import { measuredReports } from './library/saved-reports';
-import type { LeftOut } from './library/left-out';
+import { type LeftOut } from './library/left-out';
 import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
@@ -1089,8 +1089,12 @@ async function pasteTextOnly(): Promise<void> {
   // (after a drawing copied here that the browser would not put on the clipboard, that drawing is what Paste means:
   // the older text still on the clipboard is not pasted in its place)
   if (refusedCopyDrawing()) { flash(NO_TEXT_IN_DRAWING); return; }
+  // (the drawing it was asked for: another tab or slide can come up while the clipboard is read,
+  // and the text belongs in the one the person pasted into)
+  const here = sameDrawing('The text', 'pasted');
   let text = '';
   try { text = await readClipboardText(); } catch (err) { flash('Could not read the clipboard: ' + String(err)); return; }
+  if (here.left()) return;
   if (!text.trim()) { flash('There is no text on the clipboard to paste.'); return; }
   await pasteText(text.replace(/\r\n?/g, '\n'), undefined, true);
 }
@@ -1750,6 +1754,8 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
   // (the tab dropped on, or the one a file of this drop opened: a file read slowly, from a network drive,
   // never goes into another the person has turned to meanwhile)
   let onto = ws.active;
+  // (and the drawing showing in it: going to another slide swaps the drawing in the same tab)
+  let onCanvas = doc.contentsKey;
   // (asked again before each file: one earlier in the drop may have opened a modal window, and the rest wait for no answer)
   for (const f of whileNoModalWindow(files)) {
     // (worked out for each file: an earlier one that opened a tab has changed what a picture dropped after it goes into)
@@ -1758,7 +1764,7 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       // a file that opens in a tab whatever is in it, dropped from where it is: opened by its path as
       // File ▸ Open opens it (Save writes back to it, Recent Files, its own tab when it is open already;
       // an SI project file is never read whole here)
-      if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); onto = ws.active; continue; }
+      if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); onto = ws.active; onCanvas = doc.contentsKey; continue; }
       // (stamped before it is read, as File ▸ Open does)
       const { bytes, stamp } = await readStamped(f.path, () => f.read());
       const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
@@ -1771,6 +1777,9 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       else if (act === 'not-in-si') flash('Drop pictures and spectra on a compound’s report box, the manuscript or an attachment.', 6000);
       else if (act === 'doc-picture') docMode.dropPicture(bytes, mime!);
       else if (act === 'picture') {
+        // (the slide the file was dropped on, as well as its tab: going to another slide swaps the
+        // drawing in the same tab, and the picture belongs where it was dropped)
+        if (doc.contentsKey !== onCanvas) { failed.push({ name: f.name, why: DROP_SLIDE_LEFT }); continue; }
         // (measured for each file: one before it may have opened a tab and moved the drawing)
         const p = pointIn(host, at);
         const spot = p ? renderer.toDoc(p.x, p.y) : null;
@@ -1780,6 +1789,7 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
         await ws.openBytes(bytes, f.name, f.path ? { kind: 'path', path: f.path } : undefined, f.name, stamp);
         await loadOpened();
         onto = ws.active;
+        onCanvas = doc.contentsKey;
       }
     } catch (err) {
       // (one file that can't be read, a folder or a pipe say, doesn't stop the rest of the drop;
@@ -3427,7 +3437,7 @@ function conformerTools(molblock: string): ConformerTools {
   };
 }
 
-/** What a structure is, not how it is drawn: its atoms (element, label, charge, isotope) and how they are bonded, without wedges or places. */
+/** What a structure is, not how it is drawn: its atoms (element, label, charge, isotope), how they are bonded, and the repeat groups over them, without wedges or places. */
 function compoundKey(ids: Iterable<number>): string {
   const set = [...ids].filter((id) => doc.atoms.has(id)).sort((p, q) => p - q);
   const inSet = new Set(set);
@@ -3437,7 +3447,13 @@ function compoundKey(ids: Iterable<number>): string {
     const b = doc.bonds.get(bid);
     if (b && b.a1 === id && inSet.has(b.a2)) bonds.push(`${b.a1}-${b.a2}:${b.order}`);
   }
-  return atoms.join(',') + '|' + bonds.sort().join(',');
+  // (a repeat bracket says what the structure is: CH3-[CH2]4-CH3 is hexane, and the same atoms with
+  // the bracket drawn or its count changed are another compound, which a model built before is not of)
+  const repeats = repeatGroups(doc)
+    .filter((g) => g.inner.some((id) => inSet.has(id)))
+    .map((g) => `${g.inner.filter((id) => inSet.has(id)).sort((p, q) => p - q).join('.')}:${g.count ?? ''}`)
+    .sort();
+  return atoms.join(',') + '|' + bonds.sort().join(',') + '|' + repeats.join(',');
 }
 
 /** Which 3-D Model request is the newest (the window is shared by all of them). */
@@ -3470,8 +3486,11 @@ async function show3dModel(): Promise<void> {
     if (request !== model3dRequest || !viewer3d.waiting(building)) return;
     viewer3d.show(m, '3-D Model', async (v) => {
       if (here.left()) return;
-      if (oneUnit) { flash('This view can\'t be placed on the page: the model has every unit of the structure\'s numbered repeat group, and the drawing has one. Draw the units out to place it.', 8000); return; }
+      // (what the structure is now, repeat brackets and all: a bracket drawn or its count changed
+      // while the window was open is a change to the structure, said as one, and asked before the
+      // refusal below, which is about the model that was built)
       if (!ids.every((id) => doc.atoms.has(id)) || compoundKey(doc.fragmentOf(root)) !== key) { flash('The structure has changed since the model was built. Open 3-D Model again.'); return; }
+      if (oneUnit) { flash('This view can\'t be placed on the page: the model has every unit of the structure\'s numbered repeat group, and the drawing has one. Draw the units out to place it.', 8000); return; }
       // the compound as drawn now, taken just before the rotation: a stereo edit made while the window
       // was open is part of what the rotation must keep, not a change it made
       const was = toMolfile(doc, doc.fragmentOf(root), '').molblock;
@@ -3525,7 +3544,15 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
   const fi = ex.map.indexOf(frontId), bi = ex.map.indexOf(backId);
   if (fi < 0 || bi < 0) throw new Error('Select a bond between two atoms drawn as atoms, not inside a label.');
   // (a bond at a numbered group's bracket can go from its last unit, once drawn out: its two drawn atoms then aren't joined)
-  if (hasNumbered(srcDoc, ids) && !readMolfile(ex.molblock)?.bonds.some((b) => (b.a === fi && b.b === bi) || (b.a === bi && b.b === fi))) throw new Error('This bond crosses a bracket of a numbered repeat group, next to a unit that isn\'t drawn. Select another bond, or draw the units out first.');
+  // (asked whatever the structure holds: a bond the model doesn't have is no axis to look down, and the projection would be of atoms that aren't joined)
+  if (!readMolfile(ex.molblock)?.bonds.some((b) => (b.a === fi && b.b === bi) || (b.a === bi && b.b === fi))) {
+    const inLabel = !!srcDoc.atoms.get(frontId)?.label || !!srcDoc.atoms.get(backId)?.label;
+    throw new Error(hasNumbered(srcDoc, ids)
+      ? 'This bond crosses a bracket of a numbered repeat group, next to a unit that isn\'t drawn. Select another bond, or draw the units out first.'
+      : inLabel
+        ? 'This bond goes into a group drawn as a label, so the 3-D model joins it elsewhere. Draw the group out as atoms, then select the bond to look down.'
+        : 'These two atoms aren\'t joined by a bond the 3-D model has, so there is nothing to look down. Select a single bond between two atoms.');
+  }
   // a group drawn as a label (OTBS, CO2Et) keeps its label in the projection
   const drawn = (i: number): string | null => {
     const id = ex.map[i];
@@ -3764,7 +3791,8 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
   } else {
     const b = bondId !== null ? doc.bonds.get(bondId) : undefined;
     if (!b) { flash('Right-click a single bond (or click one with the Newman tool) to see its Newman projection.'); return; }
-    if (b.order !== 1) { flash('A Newman projection looks down a single bond: select one that can rotate.'); return; }
+    // (a hydrogen bond, an ionic contact or a dative bond is drawn between atoms that aren't joined, so there is nothing to look down or turn)
+    if (b.order !== 1 || outsideValence(b)) { flash('A Newman projection looks down a single bond: select one that can rotate.'); return; }
     front = frontId === b.a2 ? b.a2 : b.a1;
     back = front === b.a1 ? b.a2 : b.a1;
   }
@@ -4409,6 +4437,13 @@ function nameOf(smiles: string, molblock: string): Promise<NameState> {
   return p;
 }
 
+/**
+ * What a structure's name is kept under: what it is looked up by, which says its and/or stereo groups
+ * (|&1:1|), so a racemate's name is not the enantiomer drawn's. Its own SMILES where there is no such
+ * key, and '' where it could not be written: that structure is not named at all, as it is not looked up.
+ */
+const nameKey = (r: LookedUp): string => lookupOf(r);
+
 /** The Analysis panel's IUPAC name button (and names once the namer is running). */
 async function nameForPanel(smiles: string, molblock: string): Promise<void> {
   const p = nameOf(smiles, molblock);
@@ -4639,6 +4674,8 @@ interface StepSpecies {
   charge?: number;
   mw?: number;
   smiles?: string;
+  /** Whether it has a repeat group with no count ([CH2]n), so one unit's formula and SMILES are not the compound's. */
+  noCount?: boolean;
   /** Its CXSMILES with the and/or groups named as the drawing names them (&3), for a reaction SMILES. */
   smilesAsDrawn?: string;
   /** Its groups couldn't be named as the drawing names them (smilesAsDrawn): in a reaction SMILES this species' are numbered as its own. */
@@ -4758,6 +4795,9 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
  */
 async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false, polymers = false, /** The drawing the structures are written from. */ from: Doc = doc): Promise<StepSpecies[]> {
   const { step, items, m } = got;
+  // (the repeat groups of each drawing the species come from, read once for all of them)
+  const groupsSeen = new Map<Doc, readonly RepeatGroup[]>();
+  const groupsOfDoc = (d: Doc): readonly RepeatGroup[] => { let g = groupsSeen.get(d); if (!g) groupsSeen.set(d, (g = repeatGroups(d))); return g; };
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   const at: number[] = [];
@@ -4777,16 +4817,19 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     // compound's, so it is not read, and said so)
     if (engine.repeatLeft) { rows.push({ role: w.role, name, atoms: w.atoms, repeatLeft: true }); continue; }
     at.push(rows.length);
+    // (whether it has a repeat group with no count, [CH2]n: asked of the drawing alone, so a caller
+    // that only needs to know that (Check Balance) is not made to draw every unit out)
+    const noCount = isPolymer(w.atoms, groupsOfDoc(w.of));
     const polymer = polymers ? polymerForm(w.of, [...w.atoms], w.species, undefined, undefined, { mapped: maps }) : null;
     mols.push({ molblock: engine.molblock, map: engine.map });
     // (for an RXN file only (`v3000`): the species' molfile as Save As MOL writes it, why it needs
     // V3000 as that writer says (and/or stereo groups, a Rac or Rel chiral flag, Abs and unflagged
     // structures together, coordination bonds, more than 999 atoms...), and its V3000 molfile,
     // made only if the file is to be V3000)
-    if (!v3000) { rows.push({ role: w.role, name, atoms: w.atoms, ...(polymer ? { polymer } : {}) }); continue; }
+    if (!v3000) { rows.push({ role: w.role, name, atoms: w.atoms, ...(noCount ? { noCount: true } : {}), ...(polymer ? { polymer } : {}) }); continue; }
     const ex = sm.file, because = ex.v3000Because;
     const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
-    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, molNotes: ex, ...(because ? { v3000Because: because } : {}), ...(polymer ? { polymer } : {}) });
+    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, molNotes: ex, ...(because ? { v3000Because: because } : {}), ...(noCount ? { noCount: true } : {}), ...(polymer ? { polymer } : {}) });
     v3Of.push([rows[rows.length - 1], () => savedMolfile(w.of, [...group], title, { species: w.species, maps, v3000: true, groupsAcross: true }).molblock]);
   }
   // (the V3000 molfiles, when the file is to be V3000 (copyReaction: a species that needs it, or more than 999
@@ -4844,7 +4887,10 @@ async function assistantItems(): Promise<SendItem[] | null> {
   if (!readsDrawing(mode) || !chem.ready) return items;
   // (what is read below waits for the chemistry engine: if another tab, slide or page comes to the front meanwhile, none of it is used)
   const tab = focusTab(), key = doc.contentsKey;
-  const gone = () => focusTab() !== tab || doc.contentsKey !== key;
+  // (the version too: hiding a structure in the Layers panel or the Selection Pane changes neither
+  // the tab nor the drawing, and what was gathered before it was hidden must not go)
+  const version = doc.version;
+  const gone = () => focusTab() !== tab || doc.contentsKey !== key || doc.version !== version;
   // (each with the ions typed as text and grouped with it, its stereo groups and its repeat groups
   // drawn out; one that can't be sent is left out: structuresSmiles)
   const smilesOf = (frags: Set<number>[], from = doc) => structuresSmiles(from, frags, (mb) => chem.molToSmiles(mb), editor.measure());
@@ -4871,7 +4917,11 @@ async function assistantItems(): Promise<SendItem[] | null> {
         if (!r.polymer) continue;
         const p = await polymerFrom(r.polymer);
         if (gone()) return null;
-        r.smiles = r.smilesAsDrawn = p?.smiles;
+        r.smiles = p?.smiles;
+        // (a polymer's groups are numbered from &1, its own: the others keep the drawing's numbers,
+        // so they are written species by species, as Copy Reaction as SMILES writes them)
+        delete r.smilesAsDrawn;
+        if (hasStereoGroups(p?.smiles ?? '')) r.asDrawnFailed = true;
         r.name ||= 'polymer';
         if (p) { ofPolymer.add(p.smiles); polymerNotes.add(polymerNote(p)); }
       }
@@ -4882,29 +4932,24 @@ async function assistantItems(): Promise<SendItem[] | null> {
       // (with whose naming each one's and/or groups follow: its own, where they couldn't be named as the drawing names them)
       const ofRole = (role: StoichRole) => named.filter((r) => r.role === role).map((r) => ({ smiles: r.smiles || `[${r.name || 'unreadable structure'}]`, own: !!r.asDrawnFailed }));
       const conditions = rows.filter((r) => r.role === 'Conditions').map((r) => r.name).filter(Boolean);
-      // every species read: one reaction CXSMILES (its groups' atoms counted across the reaction);
-      // otherwise the species as they are, each one's own groups dropped, round the one not read
-      const bare = (x: string) => cxSmiles(x)?.smiles ?? x;
       // (a reaction SMILES counts its atoms across all its species, which the note's SMILES doesn't: with a polymer, each species is written on its own)
       const alone = (role: StoichRole) => part(role).join(' + ') || 'none';
-      const text = ofPolymer.size ? `reactants: ${alone('Starting material')}; reagents: ${alone('Reagent')}; products: ${alone('Product')}`
-        : species.every((r) => r.smiles)
-        ? reactionSmiles({ reactants: ofRole('Starting material'), agents: ofRole('Reagent'), products: ofRole('Product') }, true)
-        : `${part('Starting material').map(bare).join('.')}>${part('Reagent').map(bare).join('.')}>${part('Product').map(bare).join('.')}`;
+      // every species read: one reaction CXSMILES (its groups' atoms counted across the reaction). Otherwise the
+      // species one by one, each keeping its own groups and stereo: joined into one SMILES their atom numbers
+      // would be another species', so what said rac- or rel- used to be dropped from every one of them.
+      const text = ofPolymer.size || !species.every((r) => r.smiles)
+        ? `reactants: ${alone('Starting material')}; reagents: ${alone('Reagent')}; products: ${alone('Product')}`
+        : reactionSmiles({ reactants: ofRole('Starting material'), agents: ofRole('Reagent'), products: ofRole('Product') }, true);
       lines.push(`Step ${i + 1}: ${text}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}`);
     }
     items.push({ id: 'scheme', label: steps.length === 1 ? 'the reaction step as reaction SMILES, with its conditions' : `the scheme's ${steps.length} steps as reaction SMILES, with their conditions`, text: [...lines, ...polymerNotes].join('\n'), on: !picked.length });
   }
   if (!picked.length && !steps.length && doc.atoms.size) {
-    const seen = new Set<number>();
-    const frags: Set<number>[] = [];
-    for (const id of doc.atoms.keys()) {
-      if (seen.has(id) || frags.length >= 50) continue;
-      const f = doc.fragmentOf(id);
-      for (const x of f) seen.add(x);
-      frags.push(f);
-    }
-    const got = await smilesOf(frags);
+    // (what the person hid in the Selection Pane or the Layers panel is not sent, as for the live link)
+    const frags = shownFragments(doc).slice(0, 50);
+    // (withoutHidden: a repeat bracket or a text box hidden on its own is no part of what is sent,
+    // as the live link has it)
+    const got = await smilesOf(frags, withoutHidden(doc));
     if (gone()) return null;
     if (got.count) items.push({ id: 'drawing', label: got.count === 1 ? 'the structure in the drawing as SMILES' : `the ${got.count} structures in the drawing as SMILES`, text: [...got.smiles, ...(got.note ? [got.note] : [])].join('\n'), on: true });
   }
@@ -4913,6 +4958,28 @@ async function assistantItems(): Promise<SendItem[] | null> {
 
 /** Why text sent to the document (the Assistant, the live link) did not go in. */
 const DOC_NOT_TYPED = 'The document can\'t be typed in now: it may be in Read Mode, or protected against changes (Review ▸ Restrict Editing).';
+
+/**
+ * What a Replace from the Assistant would take away, as one string: the selected atoms and the
+ * structures they belong to, and what those hold now (elements, labels, charges, isotopes, and
+ * every bond's order and how it is drawn). An atom changed, a bond drawn as a wedge or a charge
+ * typed while the engine reads the proposed SMILES changes it, so that work is not written over.
+ */
+function replaceTargetNow(): string {
+  const frags = chosenLeft();
+  const ids = new Set<number>();
+  for (const f of frags) for (const id of f) ids.add(id);
+  const said: string[] = [];
+  for (const id of [...ids].sort((p, q) => p - q)) {
+    const a = doc.atoms.get(id);
+    if (a) said.push(`a${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}:${a.radical ?? ''}:${a.enhStereo ? JSON.stringify(a.enhStereo) : ''}:${a.attach ?? ''}:${a.attachNum ?? ''}`);
+  }
+  const bonds: string[] = [];
+  for (const b of doc.bonds.values()) if (ids.has(b.a1) && ids.has(b.a2)) bonds.push(`b${b.a1}-${b.a2}:${b.order}:${b.display}:${b.dpos}`);
+  // (the ions typed beside the structures go with them when it is replaced, so a counterion typed or edited meanwhile counts too)
+  const ions = assistantIonsEach(doc, frags, editor.measure()).flat().map((c) => `c${c.id}:${plainText(c.runs)}`).sort();
+  return `${replaceTargetKey(editor.sel.atoms, frags)}|${said.join(' ')}|${bonds.sort().join(' ')}|${ions.join(' ')}`;
+}
 
 /**
  * Carry out a proposal the person accepted, as one step of Undo; what happened, for the pane.
@@ -4937,10 +5004,10 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   if (!chem.ready) return engineDownText();
   const here = sameDrawing('The structure');
   // (the selection and the structures it belongs to as the person accepted the proposal: changed while the engine reads the SMILES, they are not what is replaced)
-  const picked = replaceTargetKey(editor.sel.atoms, chosenLeft());
+  const picked = replaceTargetNow();
   const mb = await chem.smilesToMol(a.smiles).catch(() => null);
   if (here.left()) return 'Another drawing is showing now, so the structure was not drawn.';
-  if (a.replace && picked !== replaceTargetKey(editor.sel.atoms, chosenLeft())) return 'The selection or the structure changed while the structure was read, so nothing was replaced. Select the structure to replace and try again.';
+  if (a.replace && picked !== replaceTargetNow()) return 'The selection or the structure changed while the structure was read, so nothing was replaced. Select the structure to replace and try again.';
   if (!mb) return `The proposed structure (${a.smiles}) doesn't read as a valid structure, so it wasn't drawn.`;
   if (target !== 'drawing') {
     return copiedFor(a.smiles, 'Copied the structure as SMILES: paste it into a drawing, a cell or the document.', 'Copied the structure as SMILES.', (m) => flash(m));
@@ -4958,7 +5025,9 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
     // (the ions typed as text that are sent with these structures go too: the proposal has its own)
     const ions = assistantIonsEach(doc, old, editor.measure()).flat();
     doc.edit('Assistant: Replace Structure', () => {
-      for (const id of atoms) doc.removeAtom(id);
+      // (with the repeat brackets round what is taken out: left behind, they would enclose the structure put
+      // in its place and make it a repeat group of their own)
+      structureRemover(doc)(atoms);
       for (const c of ions) doc.removeCaption(c.id);
       ids = addMolfile(doc, mb, c.x, c.y, { query, either: true });
     });
@@ -5077,7 +5146,8 @@ const liveHost: LiveHost = {
     // (one step of Undo; anything that fails on the way is taken back whole)
     doc.begin(`${old.length ? 'Replace' : 'Add'} (${who})`);
     try {
-      for (const id of old) doc.removeAtom(id);
+      // (with the repeat brackets round what is taken out, which would otherwise enclose what comes in its place)
+      structureRemover(doc)(old);
       for (const c of ions) doc.removeCaption(c.id);
       editor.sel = insertDrawing(doc, src, at);
       if (!old.length) editor.placeClear(placingPage(), !editor.mouseOnPage);
@@ -5212,14 +5282,29 @@ async function checkStepBalance(): Promise<void> {
   if (!chem.ready) { flash(engineDownText()); return; }
   const got = pickedStep('check');
   if (!got) return;
-  const rows = await stepSpecies(got);
+  // (`polymers`: a repeat group with no count, [CH2]n, stands for as many units as the person wrote, so the
+  // one unit drawn is no compound to count atoms of; it is said to be unread, as a wildcard atom is)
+  // (the drawing alone says whether a species has a repeat group with no count (`noCount`): the
+  // units themselves are not drawn out and written, which this check never looks at)
+  const rows = await stepSpecies(got, false, false, false, false);
   const read = (r: StepSpecies) => ({ formula: withoutCharge(r.formula!, r.charge ?? 0), charge: r.charge ?? 0 });
-  const of = (role: StoichRole) => rows.filter((r) => r.role === role && r.formula).map(read);
-  const unreadAs = (pick: (role: StoichRole) => boolean) => rows.filter((r) => pick(r.role) && !r.formula).map((r) => (r.wildcard ? `${r.name || 'a structure'} (it has a wildcard atom, *)` : r.repeatLeft ? `${r.name || 'a structure'} (it has a numbered repeat group that can't be drawn out)` : r.name || 'a structure'));
+  const counts = (r: StepSpecies) => !!r.formula && !r.noCount;
+  const of = (role: StoichRole) => rows.filter((r) => r.role === role && counts(r)).map(read);
+  // (a structure with no name of its own is "a structure": one unit's formula is not what it stands for)
+  const called = (r: StepSpecies) => (r.name && !(r.noCount && r.name === r.formula) ? r.name : 'a structure');
+  const unreadAs = (pick: (role: StoichRole) => boolean) => rows.filter((r) => pick(r.role) && !counts(r)).map((r) => (r.wildcard ? `${called(r)} (it has a wildcard atom, *)` : r.noCount ? `${called(r)} (it has a repeat group with no count)` : r.repeatLeft ? `${called(r)} (it has a numbered repeat group that can't be drawn out)` : called(r)));
   const unread = unreadAs((role) => role !== 'Conditions' && role !== 'Reagent');
   const unreadReagents = unreadAs((role) => role === 'Reagent');
-  if (!of('Starting material').length && !of('Reagent').length) { flash('None of the starting materials could be read as a compound.', 6000); return; }
-  if (!of('Product').length) { flash('None of the products could be read as a compound.', 6000); return; }
+  // (and why none of them could be read, when there is nothing left to show it beside)
+  // (a name of its own may end in a period: one is not added to it)
+  const why = (xs: string[]) => (xs.length ? ` ${xs.length === 1 ? 'It is' : 'They are'} ${xs.join(', ')}${/[.!?]$/.test(xs[xs.length - 1]) ? '' : '.'}` : '');
+  if (!of('Starting material').length && !of('Reagent').length) {
+    // (named for what the step has: a reagent is not called a starting material)
+    const has = (role: StoichRole) => rows.some((r) => r.role === role);
+    const what = has('Starting material') && has('Reagent') ? 'starting materials or reagents' : has('Reagent') && !has('Starting material') ? 'reagents' : 'starting materials';
+    flash(`None of the ${what} could be read as a compound.${why(unreadAs((role) => role === 'Starting material' || role === 'Reagent'))}`, 6000); return;
+  }
+  if (!of('Product').length) { flash(`None of the products could be read as a compound.${why(unreadAs((role) => role === 'Product'))}`, 6000); return; }
   await showBalance({ starting: of('Starting material'), reagents: of('Reagent'), products: of('Product'), unread, unreadReagents });
 }
 
@@ -5292,8 +5377,34 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   // (a reaction CXSMILES: its enhanced stereo goes back to each species; other fields are said)
   const leftOut: string[] = [];
   let split: ReturnType<typeof splitReactionSmiles> | null = null;
-  if (rxnFile) mols = parseRxn(text);
-  else {
+  // (a species of an RXN file whose stereochemistry is given only by its 3-D coordinates is laid out flat
+  // with its wedges first, as a pasted molfile is: a drawing holds no z, so it would be lost otherwise)
+  const flatNote: string[] = [];
+  if (rxnFile) {
+    mols = parseRxn(text);
+    const all = mols ? [...mols.reactants, ...mols.agents, ...mols.products] : [];
+    if (all.some((r) => is3D(r))) {
+      let failed = 0;
+      const here = sameDrawing('The reaction');
+      const flat = async (xs: readonly string[]): Promise<string[]> => {
+        const out: string[] = [];
+        for (const x of xs) {
+          // (another drawing came to the front: the rest is not laid out, which would keep the
+          // engine busy for a paste no one is waiting for)
+          if (here.left()) return out;
+          if (!is3D(x)) { out.push(x); continue; }
+          const f = await flatten3D(x, chem);
+          out.push(f.molblock);
+          if (f.failed) failed++;
+        }
+        return out;
+      };
+      const [reactants, agents, products] = [await flat(mols!.reactants), await flat(mols!.agents), await flat(mols!.products)];
+      if (here.left()) return true;
+      mols = { reactants, agents, products };
+      if (failed) flatNote.push(flattenPart(failed));
+    }
+  } else {
     const p = split = splitReactionSmiles(text, leftOut);
     const read = async (xs: string[]) => { const out: string[] = []; for (const x of xs) { const mb = await chem.smilesToMol(x); if (!mb) return null; out.push(mb); } return out; };
     const here = sameDrawing('The reaction');
@@ -5318,6 +5429,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   const narrowed = queryNotes(query);
   const told = [
     ...(leftOut.length ? [`its CXSMILES ${leftOut.join(', ')} could not be carried to the separate structures and were left out`] : []),
+    ...flatNote,
     ...narrowed,
   ];
   finishTyping();
@@ -5789,6 +5901,9 @@ async function schemeSettings(): Promise<void> {
 async function numberCompounds(): Promise<void> {
   const next = editor.sel.atoms.size ? editor.nextCompoundNumber() : 1;
   const here = sameDrawing('Numbering the compounds', 'done');
+  // (the structures picked for it: with the selection cleared while the window is open or the keys
+  // are worked out, the whole drawing would be renumbered instead of what was chosen)
+  const picked = sameSelection('Numbering the compounds');
   const got = await ask('Number Compounds', [
     { name: 'style', label: 'Count', value: numbering.style, options: [
       { value: 'numbers', label: '1, 2, 3 …' }, { value: 'letters', label: '1a, 1b, 1c …' }, { value: 'lower', label: 'a, b, c …' },
@@ -5804,7 +5919,7 @@ async function numberCompounds(): Promise<void> {
     { name: 'old', label: 'Existing IDs', value: 'renumber', options: [{ value: 'renumber', label: 'Renumber' }, { value: 'keep', label: 'Keep' }] },
     { name: 'reagents', label: 'Reagents over arrows', value: 'skip', options: [{ value: 'skip', label: 'Leave unnumbered' }, { value: 'number', label: 'Number them too' }] },
   ], { ok: 'Number', note: 'Numbers each selected structure (or all), following the scheme\'s arrows, otherwise left to right and top to bottom. Each number is linked to its structure and can be edited. For 1a, 1b…, “Start at” sets the number.' });
-  if (!got || here.left()) return;
+  if (!got || here.left() || picked.changed()) return;
   const style = got.style as IdStyle;
   const start = parseIdStart(got.start, style);
   const typed = got.start.trim().length > 24 ? `${got.start.trim().slice(0, 20)}…` : got.start.trim();
@@ -5813,14 +5928,14 @@ async function numberCompounds(): Promise<void> {
   let keyOf: ((atoms: number[]) => string | undefined) | undefined;
   if (numbering.same) {
     const keys = await structureKeys();
-    if (here.left()) return; // (review F313)
+    if (here.left() || picked.changed()) return; // (review F313)
     keyOf = (atoms) => keys.get(atoms[0]);
   }
   const opts = { above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf };
   // (nothing is replaced unasked: a text under a structure that may be a yield, or that nobody linked as its number)
   const notNumbers = await askedConflicts((kept) => (here.left() ? [] : editor.numberConflicts({ ...opts, notNumbers: kept })),
     (list) => askNumberConflicts(list, (c) => drawingSvg(doc, { atoms: new Set(c.atoms), bonds: new Set(), captions: new Set([c.caption]), arrows: new Set(), shapes: new Set() })));
-  if (!notNumbers || here.left()) return;
+  if (!notNumbers || here.left() || picked.changed()) return;
   const n = editor.numberCompounds({ ...opts, notNumbers });
   if (n === 'past-roman') flash(`Roman numerals go up to MMMCMXCIX (3999): starting at “${typed}”, the last structures would go past it. Start lower, or count in numbers.`, 8000);
   else if (!n) flash('No structures to number.');
@@ -6573,6 +6688,8 @@ async function copySmiles(): Promise<void> {
 
 /** Paste the clipboard's text as SMILES (or a molfile), even when a drawing is on it too. */
 async function pasteSmiles(): Promise<void> {
+  // (the drawing it was asked for: another tab or slide can come up while the clipboard is read)
+  const here = sameDrawing('The structure', 'pasted');
   let text = '';
   try {
     text = clipboardChemistryText(await readClipboardText());
@@ -6580,6 +6697,7 @@ async function pasteSmiles(): Promise<void> {
     flash('Could not read the clipboard: ' + String(err));
     return;
   }
+  if (here.left()) return;
   if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
   await pasteChemistry(text);
 }
@@ -9870,7 +9988,8 @@ async function numberedForLibrary(said: EngineSaid = { stopped: '' }): Promise<S
   const t = ws.mainOf(focusTab());
   const out: StructureIn[] = [];
   const docs: Doc[] = [];
-  if (t.deck) t.deck.slides.forEach((_, i) => docs.push(t.deck!.docOf(i)));
+  // (the deck's own slides, not the master and layout pages that stand in their place while Slide Master view is open)
+  if (t.deck) t.deck.ownSlides.forEach((_, i) => docs.push(t.deck!.ownDocOf(i)));
   else if (t.document) for (const id of usedObjects(t.document.t)) { const o = t.document.t.objects[id]; if (o?.kind === 'drawing') docs.push(shownFigure(o, t.document.t.drawingStyle)); }
   else if (t.book) return 'Add Numbered works on drawings, slides and documents: in a spreadsheet, select a cell and use Add Selected.';
   else docs.push(ws.docOf(t));
@@ -9947,7 +10066,8 @@ async function openAt(path: string, spot: Spot | null, atoms: number[] = []): Pr
 
 /** The structures in an open tab, as they are now (not as saved). */
 function foundInTab(t: Tab): Found[] {
-  if (t.deck) { const deck = t.deck; return foundInSlides(deck.slides.length, (i) => deck.docOf(i), firstSlideNumber(deck.settings)); }
+  // (as above: the deck's own slides, whatever Slide Master view has put in their place)
+  if (t.deck) { const deck = t.deck; return foundInSlides(deck.ownSlides.length, (i) => deck.ownDocOf(i), firstSlideNumber(deck.settings)); }
   if (t.document) return foundInDocument(t.document.t);
   if (t.book) return foundInWorkbook(t.book);
   // (a charged structure with its counterions, as the other kinds of file and the library's saved structures have it)
@@ -10189,9 +10309,10 @@ async function markOldPolymers(): Promise<void> {
 const KB_IMPORTED_KEY = 'kb/imported-tables.json';
 
 /** What the Knowledge Base is searched for, given structures: a polymer's repeat unit, *CC*, which is said, as its one unit with its ends would find another compound. */
-function unitToSearch(got: { smiles: string; unit?: string }[]): string {
+function unitToSearch(got: { smiles: string; unit?: string }[], /** Given: the note goes here for the caller to say, instead of on the page now (so it isn't said over). */ notes?: string[]): string {
   const units = got.flatMap((g) => g.unit ?? []);
-  if (units.length) noteOnTop(units.length > 1 ? `Polymers are searched for by their repeat units: ${units.length > 2 ? `${units.slice(0, -1).join(', ')} and ${units[units.length - 1]}` : units.join(' and ')} (* is where the chain goes on).` : `${got.length > 1 ? 'One of the structures' : 'The structure'} is a polymer, so its repeat unit is searched for: ${units[0]} (* is where the chain goes on).`);
+  const say = (m: string) => { if (notes) notes.push(m); else noteOnTop(m); };
+  if (units.length) say(units.length > 1 ? `Polymers are searched for by their repeat units: ${units.length > 2 ? `${units.slice(0, -1).join(', ')} and ${units[units.length - 1]}` : units.join(' and ')} (* is where the chain goes on).` : `${got.length > 1 ? 'One of the structures' : 'The structure'} is a polymer, so its repeat unit is searched for: ${units[0]} (* is where the chain goes on).`);
   return got.length > 1 ? joinSmiles(got.map((g) => g.unit ?? g.smiles)) : got[0].unit ?? got[0].smiles;
 }
 
@@ -10259,7 +10380,12 @@ const knowledgeBaseHost = {
       const got = await structuresFor(d, partsOf(d), said);
       if (!got.length) return said.stopped || 'The structure couldn\'t be read (check its valences).';
       if (got.some((g) => !g.smiles)) return REPEAT_LEFT_SMILES;
-      if (!on || !points) return { smiles: unitToSearch(got) };
+      // (the parts that couldn't be read are left out of the search, which is of the rest: said, never passed over)
+      const notes: string[] = [];
+      const out = (said.missed ?? 0) + (said.unread ?? 0);
+      // (said by the window, after the note about a polymer's repeat unit, so neither takes the other's place)
+      const left = out ? `${out === 1 ? 'One structure in the drawing' : `${out} structures in the drawing`} couldn't be read, so the search is of the rest. ${said.missed ? 'The chemistry engine stopped or took too long on it. It was restarted and works for everything else.' : 'Check the valences.'}` : undefined;
+      if (!on || !points) { const smiles = unitToSearch(got, notes); const all = [...notes, ...(left ? [left] : [])].join(' '); return { smiles, ...(all ? { left: all } : {}) }; }
       // (one unit with its ends would be another group)
       if (got.some((g) => g.unit)) return 'The group is a polymer (brackets labeled n), which has no values of its own: draw one unit without the brackets to look that up.';
       const smiles = got.map((g) => g.smiles).join('.');
@@ -10268,7 +10394,7 @@ const knowledgeBaseHost = {
       const failed = (e: unknown) => { if (e instanceof Error && isEngineMessage(e.message)) said.stopped ||= e.message; return null; };
       const mb = joined ? await chem.smilesToMol(joined).catch(failed) : null;
       const canon = mb ? await chem.molToSmiles(mb).catch(failed) : null;
-      return canon ? { smiles: canon } : said.stopped || 'The group couldn\'t be read (check its valences).';
+      return canon ? { smiles: canon, ...(left ? { left } : {}) } : said.stopped || 'The group couldn\'t be read (check its valences).';
     },
     group: () => attachmentStart(sheetStyle()),
   },
@@ -12676,9 +12802,21 @@ function selectionContents(): Contents | string {
   const frags = chosenStructures();
   if (!frags.length) return 'Select a structure in the drawing before opening Draw.';
   // (without a bond Shift+clicked out of the selection, as Copy)
-  const from = chemistryFrom(), atoms = new Set(chemistryLeft(from, frags).flatMap((f) => [...f]));
+  const from = chemistryFrom(), parts = chemistryLeft(from, frags), atoms = new Set(parts.flatMap((f) => [...f]));
+  // (the counterions grouped with the structure go with it, drawn out or typed, as they do
+  // everywhere else a structure is looked up: a salt is searched for as the salt. Ungroup a
+  // counterion, or select the structure without it, to search for the structure alone. Each
+  // structure's own, as Find Structure has it (withSalts): two ions picked together are not one
+  // neutral structure, and a neutral structure has none.)
+  const ions = new Set<number>(), repeats = repeatGroups(from);
+  for (const part of parts) {
+    if (!chargedWithRepeats(from, [...part], repeats)) continue;
+    const salt = new Set(part);
+    for (const g of groupedIonFragments(from, salt)) for (const id of g) { salt.add(id); atoms.add(id); }
+    for (const c of groupedIons(from, salt, editor.measure())) ions.add(c.id);
+  }
   const bonds = new Set([...from.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-  return copiedDrawing(from, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
+  return copiedDrawing(from, { atoms, bonds, captions: ions, arrows: new Set(), shapes: new Set() }).contents();
 }
 
 /** Done: a figure first checks its structures still fit it (or the user goes back to drawing). */
@@ -12970,15 +13108,20 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     else await copyText(smiles, done);
   },
   'paste-smiles': async () => {
-    let text = '';
+    // (the cell it was asked for: another cell, sheet or workbook can be chosen while the clipboard is read)
+    const spot = sheetMode.pasteSpot();
     try {
-      text = clipboardChemistryText(await readClipboardText());
-    } catch (err) {
-      flash('Could not read the clipboard: ' + String(err));
-      return;
-    }
-    if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
-    await sheetMode.structureFromText(text);
+      let text = '';
+      try {
+        text = clipboardChemistryText(await readClipboardText());
+      } catch (err) {
+        flash('Could not read the clipboard: ' + String(err));
+        return;
+      }
+      if (!sheetMode.atPasteSpot(spot)) { flash('The structure was not pasted: another cell or sheet is showing now. Choose the cell and try again.', 6000); return; }
+      if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
+      await sheetMode.structureFromText(text, spot);
+    } finally { spot.stop(); }
   },
   'copy-mol': () => {
     const at = activeStructureDoc();
@@ -14427,12 +14570,42 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   if (sharesSi()) { st.sharing = true; try { await shareSiSaved(tab, as); } finally { st.sharing = false; } } else void keeper.lockFor(tab, file);
   rememberFile(file);
   siLinked.delete(oldKey);
+  // (nor is what was read of the file that was there before, for a manuscript linked to it, this project)
+  siLinked.delete(p.key);
+  dropLinkedCopy(p.key);
+  // (the manuscripts linked to it follow it to its new file: the place they held is the project's old one, and a project that was never saved held only its temporary working folder, which goes when it closes)
+  const { followed, refused } = followSiSaveAs(oldKey, { path: p.key, title: p.title });
+  if (followed) flash(followed === 1 ? 'The linked manuscript now links to the saved project.' : `${followed} linked manuscripts now link to the saved project.`, 6000);
+  // (a protected manuscript keeps the link it had: said, since that link may be to a folder that has gone)
+  if (refused) flash(refused === 1 ? 'One open manuscript is protected against changes, so it still links to the project\'s old file (Review ▸ Restrict Editing).' : `${refused} open manuscripts are protected against changes, so they still link to the project's old file (Review ▸ Restrict Editing).`, 10000);
   siChanged(oldKey);
   siChanged(p.key);
   void noteSiSource(p, st, st.counter.dirty);
   renderTabs();
   updateTitle();
   return true;
+}
+
+/**
+ * The open manuscripts linked to the project at `oldPath` are linked to `link` instead (one step
+ * of Undo each, as Linked SI makes); how many followed. A protected document can refuse it, and
+ * then keeps the link it had.
+ */
+function followSiSaveAs(oldPath: string, link: SiLink): { followed: number; refused: number } {
+  let followed = 0, refused = 0;
+  for (const t of ws.tabs) {
+    const f = t.document;
+    const cur = f?.t.siLink;
+    if (!f || !cur || !samePath(cur.path, oldPath) || samePath(cur.path, link.path)) continue;
+    if (f.ed.update({ ...f.t, siLink: { ...cur, path: link.path, title: link.title || cur.title } } as DocText, 'Link SI')) {
+      followed++;
+      // (the change is the document's to save: a tab that isn't showing has no listener of its own to note it)
+      ws.noteChange(t);
+    } else refused++;
+  }
+  // (the project the person chose to save to is read without asking again, as the one they linked was)
+  if (followed) allowSiRead(link.path);
+  return { followed, refused };
 }
 
 // AutoSave for SI project files: a few seconds after changes stop (AutoSave and Recovery Options'
@@ -14574,6 +14747,10 @@ interface SiWebState {
   recoveryId: string;
   /** The change count the recovery copy has (to copy only what changed). */
   copied: number;
+  /** The recovery copy being written now: one copy of a project at a time (copySiWeb). */
+  copying?: Promise<void> | null;
+  /** Said already that no recovery copy is kept because the project holds more than this web version can open again. */
+  toldTooBig?: boolean;
   /**
    * The project's file name (a .chemsi): what Save writes and Reload reads. The tab shows the
    * project's title once it is edited, so the file's name is kept here, apart from it.
@@ -14785,9 +14962,10 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       }
     }
     const changes = st.counter.changes;
+    let data: Uint8Array;
     try {
       if (how === 'saved' && st.folder.files.size > 300) { flash(`Saving ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
-      const data = await packWeb(st);
+      data = await packWeb(st);
       if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
       // (changed while this save packed: nothing is written over it, as the desktop app's save
       // refuses the file it was not told it could replace)
@@ -14834,6 +15012,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       renderTabs();
       updateTitle();
       flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
+      // (the copy is a project file like any other: said when this web version could not open it again)
+      if (how === 'saved') { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }
       return true;
     }
     st.counter.saved = changes;
@@ -14855,6 +15035,9 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     renderTabs();
     updateTitle();
     if (how === 'saved') flash(ref.kind === 'none' ? `Downloaded ${name}: the browser put it in its downloads folder. Each Save downloads it again.` : `Saved ${name}`, ref.kind === 'none' ? 8000 : 3500);
+    // (the project holds more than this web version can open again, though the desktop app can:
+    // said after a save the person asked for, never after each AutoSave, as unpack-memory has it)
+    if (how === 'saved') { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }
     return true;
   })();
   const plain = run.then((r) => r === true);
@@ -14872,6 +15055,21 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
 async function packWeb(st: SiWebState): Promise<Uint8Array> {
   const [{ packMemoryInTurns }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
   return packMemoryInTurns(st.folder, packSkips((await st.counter.entries('')).map((e) => e.name)));
+}
+
+/**
+ * A web project that holds more than this browser can open again (unpack-memory's MAX_UNPACKED):
+ * what to say about it after a save, and how much it may hold ("1 GB"); null when it doesn't. A
+ * save is never refused for it, and neither is one on the desktop, which opens a project any size.
+ * `packed`: the file that was made of it, which says what is in it whatever changed in the project since.
+ */
+async function webTooBig(st: SiWebState, packed?: Uint8Array): Promise<{ warning: string; limit: string } | null> {
+  if (isTauri()) return null;
+  try {
+    const [{ reopenWarning, REOPEN_LIMIT_TEXT }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
+    const warning = reopenWarning(st.folder, packed ? [] : packSkips((await st.counter.entries('')).map((e) => e.name)), packed);
+    return warning ? { warning, limit: REOPEN_LIMIT_TEXT } : null;
+  } catch { return null; }
 }
 
 // A recovery copy of each web SI project with unsaved changes, in the browser's storage: a few
@@ -14909,19 +15107,46 @@ if (!isTauri()) setInterval(() => {
   }
 }, 2000);
 
-/** Keep a recovery copy of a web SI project's unsaved changes. */
-async function copySiWeb(t: Tab): Promise<void> {
+/**
+ * Keep a recovery copy of a web SI project's unsaved changes. One copy of a project is written at
+ * a time, however it was asked for: packing a big project can take longer than the wait between
+ * rounds, and two packs of the same project at once could leave the older one written last.
+ */
+function copySiWeb(t: Tab): Promise<void> {
+  const st = t.si ? siWebStates.get(t.si) : undefined;
+  if (!st) return Promise.resolve();
+  const next = (st.copying ?? Promise.resolve()).catch(() => {}).then(() => copySiWebNow(t));
+  st.copying = next;
+  return next.finally(() => { if (st.copying === next) st.copying = null; });
+}
+
+async function copySiWebNow(t: Tab): Promise<void> {
   const p = t.si;
   const st = p ? siWebStates.get(p) : undefined;
   if (!p || !st || !st.counter.dirty || st.copied === st.counter.changes) return;
   // (not while the question to save changes is open, nor for a project Don't Save was answered for: no copy of changes thrown away)
   if (saveQuestionOpen() || st.discarded) return;
+  // what is being typed is written to the project first, so that it is counted too
+  await siMode?.saved(p).catch(() => {});
+  const over = () => !st.counter.dirty || saveQuestionOpen() || !!st.discarded || siWebStates.get(p) !== st;
+  if (over()) return;
   const changes = st.counter.changes;
   const key = `si-recovery/${st.recoveryId}`;
+  // (a copy this browser could not open again is no recovery: no new one is made, and the one
+  // already kept is left where it is, since it holds earlier changes and can still be offered back)
+  // (the folder first, which spares packing one this size, and then the file made of it)
+  let tooBig = await webTooBig(st);
+  if (over()) return;
+  const tell = (limit: string): void => {
+    st.copied = changes;
+    if (!st.toldTooBig) { st.toldTooBig = true; flash(`No recovery copy of ${st.name} is kept in this browser: it holds more than ${limit}, which is more than this web version can open again. Save it to a file to keep your changes (the desktop app opens a project this size).`, 15000); }
+  };
+  if (tooBig) { tell(tooBig.limit); return; }
   try {
-    // what is being typed is written to the project first
-    await siMode?.saved(p).catch(() => {});
     const bytes = await packWeb(st);
+    tooBig = await webTooBig(st, bytes);
+    if (tooBig) { tell(tooBig.limit); return; }
+    st.toldTooBig = false;
     const kept = await siWebKept();
     // Write the display information first. Recovery can still use the project without it.
     await putText(kept, `${key}/meta.json`, JSON.stringify({ name: st.name, title: p.title, at: new Date().toISOString(), ...(st.folder.renamed.length ? { renamed: st.folder.renamed } : {}) }));
@@ -15283,8 +15508,10 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
 
 /** What documents get of SI projects (the desktop app, and the in-memory projects of a dev browser). */
 const siAccess: SiAccess = {
-  // (not a project the web version opened: it has no place a link could find again)
-  open: () => ws.tabs.filter((t) => t.si && !(t.si.readOnly && !t.si.file) && !siWebStates.has(t.si)).map((t) => ({ path: t.si!.key, title: t.si!.title })),
+  // (not a project the web version opened, nor one not yet saved to a file of its own, such as one
+  // opened from a zip: its key is a temporary working folder, which goes when it closes, so a link
+  // to it would find nothing. Saving it makes it linkable, and a link follows a Save As.)
+  open: () => ws.tabs.filter((t) => t.si?.file && !siWebStates.has(t.si)).map((t) => ({ path: t.si!.key, title: t.si!.title })),
   pick: async () => {
     if (!isTauri()) { flash('SI projects link in the desktop app.', 6000); return null; }
     const path = await pickFilePath([{ name: 'SI projects', extensions: [CHEMSI.extension] }]).catch(async (e) => { await showError(String(e)); return null; });
@@ -15647,6 +15874,8 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const file = docMode?.file;
     // (and the window: a second window of the same document shares its file)
     const tab = ws.active;
+    // (and the place asked for: the structure goes in at the caret, so a caret or a table cell moved while the text is read would take it)
+    const spot = docMode?.pasteSpot() ?? '';
     let text = '';
     try {
       text = clipboardChemistryText(await readClipboardText());
@@ -15657,6 +15886,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
     const r = await textToStructure(text, docStyle());
     if (!file || docMode?.file !== file || !docActive() || ws.active !== tab) { flash('Paste SMILES: the structure was not inserted, because another document or window was opened while it was being read.', 8000); return; }
+    if (!docMode.atPasteSpot(spot)) { flash('Paste SMILES: the structure was not inserted, because the cursor was moved while it was being read. Click where it goes and try again.', 8000); return; }
     if ('error' in r) { flash(r.error, 8000); return; }
     // (the document's text, not the undo step: typing in a table cell has its own undo list)
     const before = docMode.file?.t;
@@ -15763,6 +15993,10 @@ async function drawingAltText(): Promise<boolean> {
 const accessibility = new AccessibilityPane({
   check: accessibilityIssues,
   goTo: goToIssue,
+  // (the tab and the file in it, never the slide: the list covers a whole deck, and the pane's own
+  // Go to it turns to the slide an item is on. A document's file, not its text, which every edit replaces)
+  where: () => `${whoId(ws.active)}:${ws.active.mode}:${sheetActive() ? whoId(sheetMode.book ?? ws.active) : docActive() ? whoId(ws.active.document ?? ws.active) : deckNow() ? whoId(deckNow()!) : whoId(doc.contentsKey)}`,
+  say: (m) => flash(m, 6000),
   fixAlt: async (p) => {
     if (sheetActive()) return sheetMode.altText();
     if (docActive()) return (p.kind === 'doc-object' || p.kind === 'doc-hf') && p.id !== undefined ? docMode.altText(p.id) : false;
@@ -20473,7 +20707,7 @@ const analysisHost: AnalysisSettingsHost = {
   sample: analysisSample,
   bench: (r) => benchOf(r),
   adduct: () => adductSel.value,
-  name: (r) => { const s = nameStates.get(r.smiles); return s?.kind === 'found' ? s.name : null; },
+  name: (r) => { const k = nameKey(r), s = k ? nameStates.get(k) : undefined; return s?.kind === 'found' ? s.name : null; },
   electronMethod: () => electronPrefs.method,
   setElectronMethod: (m) => { electronPrefs.method = m; stylePanel.refresh(true); scheduleAnalysis(true); },
 };
@@ -20570,6 +20804,8 @@ async function chosenLookup(f: Set<number>): Promise<string | null> {
     await addLookups(doc, [{ r, atoms: inp.atoms, species: placeSpecies(doc, inp.ions, editor.measure()) }], inp.groups, (mols) => chem.analyze(mols));
     if (here.left()) return null;
   }
+  // (the engine stopped answering part way: nothing is wrong with the structure, and it isn't looked up as one enantiomer)
+  if (r?.lookupFailed) { flash('The chemistry engine stopped before the structure could be looked up; try again.', 6000); return null; }
   const key = r ? lookupOf(r) : '', problem = lookUpProblem(chem, r && { ...r, smiles: key });
   if (problem) flash(problem, 6000);
   return problem ? null : key;
@@ -20719,7 +20955,7 @@ function chosenStructures(): Set<number>[] {
 }
 
 /** A structure's analysis as the Analysis panel takes it, and whether the engine answered that it can't weigh it (not: not loaded yet, or it stopped). */
-async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: FragmentResult | null; refused: boolean; ex?: AnalysisExport; why?: string }> {
+async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: LookedUp | null; refused: boolean; ex?: AnalysisExport; why?: string }> {
   if (!chem.ready || !atoms.size) return { r: null, refused: false };
   // as the Analysis panel takes it: with its drawn counterions, the ion text boxes grouped with it, and its numbered repeat groups drawn out
   // (`groups`: the drawing's repeat groups, when the caller has them already)
@@ -20776,11 +21012,13 @@ async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boo
 }
 
 /** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. */
-async function descriptorName(ex: AnalysisExport | undefined, r: FragmentResult | null): Promise<string | null> {
+async function descriptorName(ex: AnalysisExport | undefined, r: LookedUp | null): Promise<string | null> {
   if (!r?.smiles || r.partial || !ex) return null;
   if (ex.generic.length) return null;
+  const key = nameKey(r);
+  if (!key) return null;
   if (!namer.ready) flash('Loading the naming engine (first time only)…', 15000);
-  const s = await nameOf(r.smiles, ex.molblock).catch(() => null);
+  const s = await nameOf(key, ex.molblock).catch(() => null);
   return s?.kind === 'found' ? s.name : null;
 }
 
@@ -20801,10 +21039,25 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
   // each structure's signature as it is weighed: one edited while the masses are worked out keeps
   // the signature of what was weighed, so the text is worked out again for the edited structure
   const sigs = frags.map((f) => descriptorSig(doc, f, editor.measure(), groups, show.includes('name')));
+  // (which of them were looked up by what says their stereo groups: the rest are not named)
+  const lookedUp = frags.map(() => !show.includes('name'));
   const weighedAll = await Promise.all(frags.map((f) => weighed(f, groups)));
   // (the names are asked for from this drawing's atoms: not once another drawing is showing)
   if (here.left()) return;
-  const names = show.includes('name') ? await Promise.all(weighedAll.map((w) => descriptorName(w.ex, w.r))) : [];
+  // (what each structure is looked up by, which says its and/or stereo groups: a racemate is named rac-,
+  // a relative configuration rel-, as Structure to Name names them, and not as the enantiomer drawn)
+  if (show.includes('name')) {
+    const m = editor.measure();
+    // (only a structure still as it was weighed: one edited meanwhile would be looked up by its new stereo
+    // groups while the molfile named is the one weighed, and that name would be kept under the wrong key)
+    const same = frags.map((f, i) => descriptorSig(doc, f, m, groups, true) === sigs[i]);
+    same.forEach((ok, i) => { lookedUp[i] = ok; });
+    await addLookups(doc, weighedAll.flatMap((w, i) => { const inp = weighInputs(doc, frags[i], m, groups); return w.r && same[i] ? [{ r: w.r, atoms: inp.atoms, species: placeSpecies(doc, inp.ions, m) }] : []; }), groups, (mols) => chem.analyze(mols));
+    if (here.left()) return;
+  }
+  // (only the structures that were looked up: one edited while it was weighed was not, and naming it
+  // now would name the one enantiomer drawn under the key of the structure as it was)
+  const names = show.includes('name') ? await Promise.all(weighedAll.map((w, i) => (lookedUp[i] ? descriptorName(w.ex, w.r) : null))) : [];
   if (here.left()) return;
   // (a structure deleted while it was weighed or named gets no descriptors: they would be tied to nothing)
   const kept = frags.map((f) => new Set([...f].filter((id) => doc.atoms.has(id))));
@@ -20819,7 +21072,10 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
       const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
       // (nothing to show: a structure with a group that could be anything has only its formula, and Formula is off)
       if (!runs.some((x) => x.text.trim())) { undefinedOnly = true; return; }
-      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: sigs[i] }, true));
+      // (the engine or its link failed while it was looked up: no signature is kept, so the text is
+      // worked out again rather than standing as the structure's with no name in it)
+      const keep = weighedAll[i].r?.lookupFailed ? { show, adduct } : { show, adduct, sig: sigs[i] };
+      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, keep, true));
       placeAttached(doc, c, editor.measure());
       made.push(c.id);
     });
@@ -20867,7 +21123,19 @@ async function refreshDescriptors(): Promise<void> {
         if (descriptorFailed.get(drawing)?.get(c.id) === failKey) continue;
         const version = doc.version;
         const { r, refused, ex, why } = await weighed(atoms, groups);
-        const name = (a.show ?? newDescriptors()).includes('name') ? await descriptorName(ex, r) : null;
+        // (edited while it was weighed: look again from the start, before it is looked up or named, so no
+        // name is kept under the key of a structure the molfile named is no longer of)
+        if (doc.version !== version) { descriptorAgain = true; break; }
+        const wantsName = (a.show ?? newDescriptors()).includes('name');
+        // (what it is looked up by, so a racemate keeps its rac- when its descriptors are worked out again)
+        if (wantsName && r) {
+          const m = editor.measure(), inp = weighInputs(doc, atoms, m, groups);
+          await addLookups(doc, [{ r, atoms: inp.atoms, species: placeSpecies(doc, inp.ions, m) }], groups, (mols) => chem.analyze(mols));
+        }
+        // (the engine or its link failed while it was looked up: nothing is written down for it, and
+        // it is looked at again as one the engine has not answered for is)
+        if (r?.lookupFailed) continue;
+        const name = wantsName ? await descriptorName(ex, r) : null;
         // something else changed meanwhile: look again from the start
         if (doc.version !== version) { descriptorAgain = true; break; }
         const now = doc.captions.get(c.id);
@@ -20975,6 +21243,8 @@ function analysisPicks(roots: readonly number[], texts: readonly Caption[]): { f
 }
 
 let analysisHadSel = false, clearedAt = -1;
+/** The last run was tried again already, since the engine stopped before its structures could be looked up. */
+let lookupsTriedAgain = false;
 async function runAnalysis(force: boolean): Promise<void> {
   if (!chem.ready) {
     // (an engine that failed for good never fills the panel in: it says why, rather than nothing)
@@ -21034,8 +21304,17 @@ async function runAnalysis(force: boolean): Promise<void> {
     results.push(w.r);
     polymers.push(w.polymer);
   }
+  // (edited while the engine worked: these answers are of the structures as they were, and a name
+  // kept under a key worked out from the drawing as it is now would be another compound's. A run
+  // for the drawing as it is now is already on its way)
+  if (doc.version !== shownVersion) return;
   await addLookups(doc, results.map((r, i) => ({ r, atoms: polymers[i] ? [] : frags[i], species: placeSpecies(doc, extras[i], editor.measure()) })), groups, (mols) => chem.analyze(mols));
-  if (stale()) return;
+  if (stale() || doc.version !== shownVersion) return;
+  // (the engine stopped part way through: those structures are shown without a name or a look-up, and
+  // worked out again once, a moment later)
+  const lookupsFailed = results.some((r) => (r as LookedUp).lookupFailed);
+  if (lookupsFailed && !lookupsTriedAgain) setTimeout(() => scheduleAnalysis(true), 1500);
+  lookupsTriedAgain = lookupsFailed;
   lastAnalysis = { results, frags, texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), isomers: frags.map((ids) => (ids.size ? drawnOutMolfile(doc, ids, { coordination: true }).molblock : '')), shown: shownKey, version: shownVersion, restores: shownRestores };
   // once the namer is running, every structure analysed gets its name without asking
   const prefs = analysisPrefs();
@@ -21045,7 +21324,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   // (a structure with a group that could be anything, written as a wildcard atom, has no one compound to look up or name)
   const anyGroup = (i: number) => !!results[i].partial || !!exports[i].generic.length;
   if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && lookupOf(r) && !polymers[i] && !anyGroup(i) && !pubchemStates.has(lookupOf(r))) void lookUpOnPubChem(lookupOf(r), lastAnalysis?.isomers?.[i]); });
-  if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !nameStates.has(r.smiles) && !autoNameFailed.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
+  if (namer.ready && nameShown) results.forEach((r, i) => { const k = nameKey(r); if (!r.error && r.smiles && k && !polymers[i] && !anyGroup(i) && !nameStates.has(k) && !autoNameFailed.has(k)) void nameForPanel(k, exports[i].molblock); });
   saySelection(results);
   // the ribbon's Analysis box: the first structure's formula (and how many more), weight, exact mass and m/z
   const firstAt = results.findIndex((r) => !r.error && r.formula);
@@ -21077,7 +21356,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS,
       stereo: r.error ? '' : stereoSummary(ids), unknown: ex.unknownLabels, rGroups: ex.names,
       electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids, (extras[i] ?? []).filter((c) => (captionSpecies(doc, c, editor.measure())?.charge ?? 0) < 0).length), genericMetalNotes(doc, ids)) : '',
-      name: lookup ? nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }) : '',
+      name: lookup && nameKey(r) ? nameHtml(nameStates.get(nameKey(r)) ?? { kind: 'idle' }) : '',
       pubchem: lookup && lookupOf(r) ? pubchemHtml(pubchemStates.get(lookupOf(r)) ?? { kind: 'idle' }, i) : '',
       cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r), lastAnalysis?.isomers?.[i]), i) : undefined,
     }), notes);
@@ -22323,7 +22602,8 @@ function drawingMenu(): MenuItem[] {
       // the look-ups in one group, named as on the Chemistry menu
       { label: 'Look Up', items: [
         { cmd: 'structure-to-name' }, { cmd: 'find-cas' }, { cmd: 'pubchem-lookup' }, { cmd: 'model-3d' },
-        ...(contextBond !== null && doc.bonds.get(contextBond)?.order === 1 ? [{ cmd: 'newman-projection' }, { cmd: 'torsion-chart' }] : []),
+        // (a hydrogen bond, an ionic contact and a dative bond are drawn between atoms that aren't joined: nothing to look down or turn, as newmanProjection says)
+        ...(contextBond !== null && (() => { const b = doc.bonds.get(contextBond); return !!b && b.order === 1 && !outsideValence(b); })() ? [{ cmd: 'newman-projection' }, { cmd: 'torsion-chart' }] : []),
         null,
         { cmd: 'add-to-compound-library', label: 'Add to Compound Library' },
         // Presentation and Design keep Analysis hidden until it is wanted (View > Show turns it on for good)

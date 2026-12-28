@@ -128,6 +128,7 @@ describe('What a drawn SMILES leaves out', () => {
       new Function(...Object.keys(deps), `${ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText}; return ${name};`)(...Object.values(deps)) as T;
     const doc = new Doc(), flashes: string[] = [];
     const pasteReaction = run<(t: string, c: { x: number; y: number }) => Promise<boolean>>('pasteReaction', fn('async function pasteReaction('), {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber',
       ...reactionIo, ...chemFormats, atomsBox, newArrowSizes, pastedReactionNote, doc, sameDrawing: () => ({ left: () => false }),
       chem: { ready: true, smilesToMol: async () => ANY_BOND }, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups,

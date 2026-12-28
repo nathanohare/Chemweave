@@ -59,6 +59,8 @@ const cellsOf = new WeakMap<Value[][], Map<0, Map<IndexKey, number[]> | null>>()
 /** The cells of a block (row × 16,384 + column, in reading order) that hold a value, by the keys `keysOf` gives each cell; undefined when there is no index to ask. */
 export function cellsHolding(block: Value[][], key: IndexKey, keysOf: (v: Value) => IndexKey[]): readonly number[] | undefined {
   if (block.length * (block[0]?.length ?? 0) < SMALL) return undefined;
+  // (empty cells past the end of a row that stops short are in no index)
+  if (keysOf(null).includes(key) && block.some((row) => row.length !== block[0].length)) return undefined;
   let made = cellsOf.get(block);
   if (!made) cellsOf.set(block, (made = new Map()));
   const index = secondTime(made, 0, () => {

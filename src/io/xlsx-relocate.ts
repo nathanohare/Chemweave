@@ -14,7 +14,7 @@
 
 import { Sheet, Filter, Condition, makeStructure, type Cell, type CellStyle, type Structure } from '../sheet/workbook';
 import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, splitAreas, MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
-import { formulaRefs, isWholeRows, mapRefs, nameRefAt, shiftFormula, nameParts, tokenize, type RefToken } from '../sheet/formula';
+import { formulaRefs, isWholeRows, mapRefs, isRelativeRef, nameRefAt, shiftFormula, nameParts, tokenize, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
 import { boundNameTokens } from '../sheet/array-formulas';
 import { mapChartRefs } from '../sheet/chart';
@@ -792,14 +792,19 @@ function wideReader(names: readonly BookName[], sheets: ReadonlySet<string>): (f
     }
     return got;
   };
+  /** What the names of a formula stand for, where none of it goes by the formula's place: made once for all the formulas that use the same names. */
+  const whole = new Map<string, Block[]>();
   return (formula, sheet, row, col) => {
+    const own = partsOf(formula);
+    const like = own.words.length ? `${sheet} ${JSON.stringify([own.words, own.refs.filter((x) => x.kind === 'cols')])}` : '', had = whole.get(like);
+    if (had) return had;
+    let anywhere = true;
     const out: Block[] = [];
     const add = (r: RefToken, home: string, named?: boolean) => {
       if (r.broken) return;
       const b = r.b ?? r.a;
       out.push({ on: (r.sheet ?? home).toLowerCase(), r1: Math.min(r.a.row, b.row), r2: Math.max(r.a.row, b.row), c1: Math.min(r.a.col, b.col), c2: Math.max(r.a.col, b.col), ...(named ? { named } : {}) });
     };
-    const own = partsOf(formula);
     for (const x of own.refs) if (x.kind === 'cols') add(x, sheet);
     // (each name once, however many of the others use it, as the sheet it is read on finds it: Workbook.nameFor)
     const met = new Set<string>(), todo = own.words.map((word) => ({ word, home: sheet }));
@@ -814,9 +819,13 @@ function wideReader(names: readonly BookName[], sheets: ReadonlySet<string>): (f
       if (met.has(key)) continue;
       met.add(key);
       const is = partsOf(n.formula);
-      for (const x of is.refs) add(nameRefAt(x, row, col), home, true);
+      for (const x of is.refs) {
+        if (isRelativeRef(x)) anywhere = false;
+        add(nameRefAt(x, row, col), home, true);
+      }
       for (const word of is.words) todo.push({ word, home });
     }
+    if (like && anywhere) whole.set(like, out);
     return out;
   };
 }
@@ -846,12 +855,14 @@ export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = [
     }
   }
   // whole columns, and what names stand for: each noted as well while all of it is within the limit, the smallest first
-  const of = wideReader(names, new Set(all.map((n) => n.toLowerCase()))), blocks = new Map<string, Block>();
+  const of = wideReader(names, new Set(all.map((n) => n.toLowerCase()))), blocks = new Map<string, Block>(), seen = new Set<Block[]>();
   for (const { ms, name } of sheets) for (const x of ms.cells) {
     if (!x.formula) continue;
     const reads = of(x.formula, name, x.r, x.c);
     // (kept as saved: Excel moves a name's cells with it, and nothing in the file says from where)
     if (reads.length <= MOST_BLOCKS && reads.some((b) => b.named)) x.wide = reads.map((b) => [b.on, b.r1, b.c1, b.r2, b.c2]);
+    if (seen.has(reads)) continue;
+    seen.add(reads);
     for (const b of reads) blocks.set(blockKey(b), b);
   }
   let held = heldIn(sheets, read);
@@ -1021,6 +1032,11 @@ export interface PutBack { x: ModelSheet['cells'][number]; r: number; c: number;
 /** The most places looked through to tell whether values are still in the blocks formulas read (cutAway). */
 const MAX_PLACES = 5_000_000;
 
+/** The most blocks compared for the whole columns and names of a workbook's formulas (cutAway). */
+const MAX_PAIRS = 500_000;
+/** The blocks a formula reads, each as saved and as it is now. */
+type Pairs = { was: Block; is: Block }[];
+
 /**
  * Chemistry formulas that read a cell which was cut and pasted elsewhere in Excel: their cells keep the value Excel shows
  * (those formulas are given back), as the formula would read the empty place the cell left. A cell was cut, not cleared, when its
@@ -1047,21 +1063,43 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
   }
   const of = wideReader(names, new Set(all.map((n) => n.toLowerCase())));
   /** What each formula reads by whole columns and names, as saved and as it is now. */
-  const wide = new Map<PutBack, { was: Block; is: Block }[]>();
+  const wide = new Map<PutBack, Pairs>();
+  /** The formulas whose blocks are past MAX_PAIRS: whether one was cut out of them is not known. */
+  const past = new Set<PutBack>();
+  // (formulas with the same names share their blocks, and the pairs made of them)
+  const pairsOf = new Map<Block[], Map<Block[], Pairs>>();
+  let pairs = 0;
+  // (the blocks saved for one name are written with each formula that reads it: one list of them for all)
+  const savedBlocks = new Map<string, Block[]>();
   // (a sheet Excel gave another name goes by its name now throughout, as the formulas put back do)
   const nameNow = new Map(sheets.map(({ s, ms }) => [ms.name.toLowerCase(), s.name.toLowerCase()]));
   for (const { s, put } of sheets) for (const f of put) {
     const is = of(f.formula, s.name, f.r, f.c);
     if (!is.length) continue;
-    const saved = Array.isArray(f.x.wide) ? f.x.wide.filter((b) => Array.isArray(b) && typeof b[0] === 'string').map(([on, r1, c1, r2, c2]): Block => ({ on: nameNow.get(on.toLowerCase()) ?? on, r1, c1, r2, c2 })) : of(f.x.formula!, s.name, f.x.r, f.x.c);
-    if (saved.length === is.length) wide.set(f, is.map((b, i) => ({ was: saved[i], is: b })));
+    let saved: Block[];
+    if (Array.isArray(f.x.wide)) {
+      const key = JSON.stringify(f.x.wide), had = savedBlocks.get(key);
+      saved = had ?? f.x.wide.filter((b) => Array.isArray(b) && typeof b[0] === 'string').map(([on, r1, c1, r2, c2]): Block => ({ on: nameNow.get(on.toLowerCase()) ?? on, r1, c1, r2, c2 }));
+      if (!had) savedBlocks.set(key, saved);
+    } else saved = of(f.x.formula!, s.name, f.x.r, f.x.c);
+    if (saved.length !== is.length) continue;
+    let made = pairsOf.get(saved)?.get(is);
+    if (!made) {
+      if ((pairs += is.length) > MAX_PAIRS) { past.add(f); continue; }
+      made = is.map((b, i) => ({ was: saved[i], is: b }));
+      const by = pairsOf.get(saved);
+      if (by) by.set(is, made); else pairsOf.set(saved, new Map([[is, made]]));
+    }
+    wide.set(f, made);
   }
-  if (!gone.size && !wide.size) return [];
+  if (!gone.size && !wide.size && !past.size) return [];
   const now = countOf(new Set(gone.keys()), raws.map((raw) => ({ keys: raw.keys(), at: (k) => raw.get(k) ?? null })));
   for (const cols of left.values()) for (const [c, l] of cols) {
     const cut = l.filter((e) => (now.get(e.h) ?? 0) > e.n - gone.get(e.h)!).sort((a, b) => a.row - b.row);
     if (cut.length) cols.set(c, cut); else cols.delete(c);
   }
+  // (a sheet whose cells were only cleared has none that was cut)
+  for (const [on, cols] of left) if (!cols.size) left.delete(on);
   // (by sheet and value, where the values that left their cells are now, and where all of the saved cells holding them were)
   type Place = { r: number; c: number };
   type Places = Map<string, Map<number, Place[]>>;
@@ -1101,7 +1139,8 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
   const heldBy = new Map<string, ByCol>(), moved = new Map<string, Map<number, 'empty' | 'other'>>(), nowBy = new Map<string, ByCol>(), heldN = new Map<number, number>();
   let nowN = new Map<number, number>();
   if (wide.size) {
-    const blocks = new Map([...wide.values()].flat().map(({ is }) => [blockKey(is), is]));
+    const blocks = new Map<string, Block>();
+    for (const l of new Set(wide.values())) for (const { is } of l) blocks.set(blockKey(is), is);
     for (const { s, ms, m, raw } of sheets) {
       const cols: ByCol = new Map(), places = new Map<number, 'empty' | 'other'>(), on = s.name.toLowerCase();
       if (Array.isArray(ms.held)) for (const [r, c, h, n] of ms.held) {
@@ -1138,7 +1177,8 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
       const fewer = after < before && lastIs >= lastWas;
       out = false;
       cellsIn(there, was, (h, r, c) => {
-        if (out || !less.get(h) || (nowN.get(h) ?? 0) < (heldN.get(h) ?? 1)) return;
+        // (more of the block's cells lost the value than the workbook did: one of two that held it may be cleared, the other cut)
+        if (out || (less.get(h) ?? 0) <= Math.max(0, (heldN.get(h) ?? 1) - (nowN.get(h) ?? 0))) return;
         const at = places?.get(keyOf(r, c));
         out = at === 'empty' || (at === 'other' && fewer);
       });
@@ -1146,12 +1186,19 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
     cutFrom.set(key, out);
     return out;
   };
+  const lostFrom = new Map<Pairs, boolean>();
+  const anyLost = (l: Pairs | undefined): boolean => {
+    if (!l) return false;
+    let out = lostFrom.get(l);
+    if (out === undefined) lostFrom.set(l, (out = l.some(lost)));
+    return out;
+  };
   const rawOf = new Map(sheets.map((x) => [x.s.name.toLowerCase(), x.raw]));
   const dropped: { s: Sheet; f: PutBack }[] = [];
   for (const { s, put } of sheets) for (const f of put) {
     const was = formulaRefs(f.x.formula!), is = formulaRefs(f.formula);
     if (was.length !== is.length) continue;
-    const reads = (wide.get(f) ?? []).some(lost) || was.some((r, i) => {
+    const reads = (past.has(f) ? left.size > 0 : anyLost(wide.get(f))) || was.some((r, i) => {
       const cols = left.get((r.sheet ?? s.name).toLowerCase()), t = is[i];
       if (!cols?.size || r.broken || t.broken || (r.kind !== 'cell' && r.kind !== 'range')) return false;
       const b = r.b ?? r.a, tb = t.b ?? t.a, r1 = Math.min(r.a.row, b.row), r2 = Math.max(r.a.row, b.row), c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);

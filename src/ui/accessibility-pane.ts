@@ -14,6 +14,10 @@ export interface AccessibilityHost {
   goTo(place: IssuePlace): void;
   /** Ask for alt text for what an issue is about; true when it was set. */
   fixAlt(place: IssuePlace): Promise<boolean>;
+  /** What the issues listed are of (the tab, and the slide or sheet in it), as one string: the pane stays open while another file is turned to. */
+  where(): string;
+  /** Tell the person something in passing. */
+  say(msg: string): void;
 }
 
 const LEVEL_NAMES = { error: 'Errors', warning: 'Warnings', tip: 'Tips' } as const;
@@ -32,6 +36,8 @@ export class AccessibilityPane {
   private list: HTMLDivElement;
   /** Rules folded shut by the person (kept while the app is open). */
   private shut = new Set<string>();
+  /** What the list showing was checked (host.where()): an item of it does nothing in another file. */
+  private from = '';
 
   constructor(private host: AccessibilityHost) {
     this.box = new FloatBox('Accessibility', () => {});
@@ -68,6 +74,7 @@ export class AccessibilityPane {
 
   /** Check the file showing again (when the pane is open). */
   refresh(): void {
+    this.from = this.host.where();
     let issues: Issue[];
     try {
       issues = this.host.check();
@@ -114,6 +121,18 @@ export class AccessibilityPane {
     }
   }
 
+  /**
+   * Whether the list is of another file than the one showing: the pane stays open while tabs and
+   * slides are turned to, and an item of the file it was checked for would otherwise go to, and
+   * change, whatever is showing now. The list is checked again instead, and the person told.
+   */
+  private stale(): boolean {
+    if (this.host.where() === this.from) return false;
+    this.host.say('Another file is showing now, so it was checked again.');
+    this.refresh();
+    return true;
+  }
+
   private item(i: Issue): HTMLElement {
     const row = document.createElement('div');
     row.className = 'a11y-item';
@@ -122,7 +141,7 @@ export class AccessibilityPane {
     go.className = 'a11y-go';
     go.textContent = i.where;
     go.title = 'Go to it';
-    go.addEventListener('click', () => this.host.goTo(i.place));
+    go.addEventListener('click', () => { if (this.stale()) return; this.host.goTo(i.place); });
     row.append(go);
     if (i.detail) {
       const p = document.createElement('span');
@@ -136,7 +155,9 @@ export class AccessibilityPane {
       fix.className = 'a11y-fix';
       fix.textContent = 'Add Alt Text…';
       fix.addEventListener('click', async () => {
+        if (this.stale()) return;
         this.host.goTo(i.place);
+        if (this.stale()) return;
         if (await this.host.fixAlt(i.place)) this.refresh();
       });
       row.append(fix);
