@@ -1209,11 +1209,24 @@ export function bracketedComplex(label: string): string | null {
   return m && isMetal(elementNumber(m[1]) ?? 0) && !GROUP_LIKE.has(m[1]) && !startsAsGroup(label) ? m[0] : null;
 }
 
-/** A ligand that gives a metal a pair and that no phosphorus holds, as it is written in brackets of its own: CO, NH3, py, dppe, SMe2, an isocyanide CNtBu, a carbene IMes or a phosphite. */
-const GIVES_PAIR = /^(?:CO|NCMe|NCCH3|MeCN|CH3CN|NCPh|PhCN|CN|NC|dpp[a-z]|dcpe|dmpe|cod|COD|bpy|bipy|phen|py|C2H4|(?:As|Sb)Ph3|SMe2|SEt2|tht|THT|thf|THF|dmso|DMSO|DMAP|lut|pic|S?I(?:Mes|Pr)|(?:CN|NC)-?(?:(?:[nits]-?)?Bu|(?:[ni]-?)?Pr|Me|Et|Ph|Cy|Bn|Ad|Ar|Xyl|Xy|Mes|Dipp|R)|OH2|H2O|NH3|NMe3|NEt3|PH3|PF3|P\(O[A-Za-z\d]{1,12}\)3)$/;
-
-/** A phosphine's formula with the fluorinated and numbered groups its reader doesn't know, C6F5, CF3 and C6H4OMe, as a phenyl: P(C6F5)3 as P(Ph)3, PPh2C6F5 as PPh2(Ph). */
-const plainAryls = (own: string): string => own.replace(/\(?(?:(?:[omp]-|[2-6](?:,[2-6]){0,4}-)?C6[HF]\d(?:Me|OMe|F|Cl|CF3|NMe2|SO3H)?\d?|C6H5|C6H11|CF3|C2F5|CH3|C2H5|CH2Ph)\)?(?=[(\dA-Z]|$)/g, '(Ph)');
+/** A ligand that gives a metal a pair and that no phosphorus holds, as it is written in brackets of its own: CO, py, dppe, an isocyanide CNtBu or tBuNC, a nitrile or a carbene IMes. */
+const GIVES_PAIR = /^(?:CO|CN|NC|dpp[a-z]|dcpe|dmpe|cod|COD|bpy|bipy|phen|py|C2H4|tht|THT|thf|THF|dmso|DMSO|DMAP|lut|OPPh3|S?I(?:Mes|Pr|Cy|Ad|Me|t-?Bu)|(?:CN|NC)-?(?=[A-Z(]|[nistc]-?[PB])(?![OS]$)[\w(),-]{1,30}|(?:(?:[nits]-?)?Bu|(?:[ni]-?)?Pr|CH3|Me|Et|Ph|Cy|Bn|Ad|Ar|Xyl|Xy|Mes|Dipp|R)-?(?:CN|NC))$/;
+/** The atom of a ligand that gives its pair, and how many groups it has then; and a group on it, with its count. */
+const PAIR_ON = /As|Sb|Bi|Se|Te|P(?![hr])|N|O|S(?!i)/y;
+const HELD_GROUP = /(?:\((?!=?[OS]\))(?:[^()]|\([^()]*\))+\)|[nistc]-?(?:Pr|Bu)|[omp]-Tol|Tol|Xyl|Xy|Mes|Dipp|HetAr|Het|Ar|Ad|Cy|Bn|Bu|Pr|Et|Me|Ph|Vi|C6F5|C6H5|C6H11|C6H4(?:OMe|OEt|CF3|NMe2|Me|F|Cl)|CF3|C2F5|C2H5|CH3|CH2Ph|O(?:Me|Et|Ph|iPr)|N(?:Me|Et)2|Cl|Br|F|I|R|H)([2-6]?)/y;
+/** Whether text is one P, As, Sb, Bi or N with three groups, or one O, S, Se or Te with two, in any order: PCl3, P(NMe2)3, AsMe3, Me2S. With one fewer it is a group itself, PPh2 or OMe. */
+function wholeDonor(own: string): boolean {
+  let on = 0, at = 0, wants = 0;
+  while (at < own.length) { // bounded: each turn moves on by the atom or a group
+    PAIR_ON.lastIndex = HELD_GROUP.lastIndex = at;
+    const donor = wants ? null : PAIR_ON.exec(own), group = donor ? null : HELD_GROUP.exec(own);
+    if (donor) wants = /^[OST]e?$/.test(donor[0]) ? 2 : 3;
+    else if (group) on += Number(group[1] || 1);
+    else return false;
+    at += (donor ?? group)![0].length;
+  }
+  return !!wants && on === wants;
+}
 
 /**
  * Whether a label is a platinum hydride with a butyl and its other ligands in brackets, HPtBu(PMe3)2, HPtBu(NH3)2 or
@@ -1226,7 +1239,7 @@ export function platinumHydride(label: string): boolean {
   let depth = 0, from = 0;
   for (let i = head[0].length; i < label.length; i++) { // bounded: the label's own characters
     if (label[i] === '(' && depth++ === 0) from = i + 1;
-    else if (label[i] === ')' && --depth === 0 && i - from <= 40) { const own = label.slice(from, i); if (GIVES_PAIR.test(own) || isPhosphine(plainAryls(own))) return true; }
+    else if (label[i] === ')' && --depth === 0 && i - from <= 40) { const own = label.slice(from, i); if (GIVES_PAIR.test(own) || wholeDonor(own)) return true; }
     if (depth < 0) return false;
   }
   return false;
