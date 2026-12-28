@@ -75,14 +75,26 @@ export class LiveStereo implements StereoInfo {
   }
 
   asFirst(kind: 'a' | 'b', id: number): boolean {
+    // (a drawing just swapped in or loaded: the labels held are still the one before's)
+    if (this.watch.all) return true;
     const d = kind === 'a' ? this.atom(id) : this.bond(id);
     if (d === undefined) return true;
     const key = kind + id;
-    if (!this.first.has(key)) this.first.set(key, d);
+    if (!this.first.has(key)) this.first.set(key, this.doc.firstLabels?.has(key) ? this.doc.firstLabels.get(key)! : d);
     return this.first.get(key) === d;
   }
 
-  firstOf(kind: 'a' | 'b', id: number): string | null | undefined { return this.first.get(kind + id); }
+  /** (A drawing swapped in brings what was first read of it: Doc.firstLabels.) */
+  firstOf(kind: 'a' | 'b', id: number): string | null | undefined {
+    const key = kind + id;
+    return this.first.has(key) ? this.first.get(key) : this.doc.firstLabels?.get(key);
+  }
+
+  forgetFirst(): ReadonlyMap<string, string | null> {
+    const had = this.first;
+    this.first = new Map();
+    return had;
+  }
 
   undecided(kind: 'a' | 'b', id: number): boolean {
     return kind === 'a' ? this.undecidedAtoms.has(id) : this.undecidedBonds.has(id);
