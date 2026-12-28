@@ -593,9 +593,9 @@ export function histogramData(chart: Chart, data: SeriesData[]): SeriesData[] {
   return [{ ...d, cats: h.labels, texts: undefined, catFmt: undefined, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined, fmts: undefined }];
 }
 
-/** An XY series' x values that have a y to go with them (the points a fitted line is worked out from). */
+/** An XY series' x values that have a y to go with them (where a fitted line starts and ends; a bubble with no size is not drawn, so it isn't reached for). */
 function pairedXs(d: SeriesData): number[] {
-  return d.xs.filter((x, j) => Number.isFinite(x) && Number.isFinite(d.ys[j]));
+  return d.xs.filter((x, j) => Number.isFinite(x) && Number.isFinite(d.ys[j]) && (!d.sizes || d.sizes[j] > 0));
 }
 
 /** The fitted line of each series (worked out once and shared by the drawing and the side panel). */
@@ -854,11 +854,13 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (logSide[side] && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) grow(lowest / 10, side);
   };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
-  // (an XY point with no x or y of its own, or one a log axis has no place for, isn't drawn, so it stretches neither axis)
-  const placed = (d: SeriesData, j: number): boolean => !xy || (Number.isFinite(d.xs[j]) && Number.isFinite(d.ys[j]) && (!chart.x.log || d.xs[j] > 0) && (!logSide.l || d.ys[j] > 0));
+  // (an XY point with no x or y of its own, one a log axis has no place for, or a bubble with no size above 0, isn't drawn, so it stretches neither axis)
+  const placed = (d: SeriesData, j: number): boolean => !xy || (Number.isFinite(d.xs[j]) && Number.isFinite(d.ys[j]) && (!chart.x.log || d.xs[j] > 0) && (!logSide.l || d.ys[j] > 0) && (kind !== 'bubble' || (d.sizes?.[j] ?? NaN) > 0));
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
       let pos = 0, neg = 0;
+      // (an area's edges run on from one another, a negative value taking the next edge down: stackEnds)
+      if (kind === 'area') { growY(0); for (const d of data) { const v = d.ys[j]; pos += Number.isFinite(v) ? v : 0; growY(pos); } continue; }
       // (on a log axis each piece's end too: the axis can't start at 0, so it must reach down to the first piece's top)
       for (const d of data) { const v = d.ys[j]; if (Number.isFinite(v)) { if (v >= 0) pos += v; else neg += v; if (logSide.l) growY(pos); } }
       growY(pos); growY(neg);
@@ -1263,7 +1265,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       const ends = dir === 'plus' ? [true] : dir === 'minus' ? [false] : [false, true];
       const lines = strokes(ctx, d.ys.length);
       d.ys.forEach((v, j) => {
-        if (!Number.isFinite(v)) return;
+        if (!Number.isFinite(v) || (kind === 'bubble' && !placed(d, j))) return;
         const c = bars ? barMid(i, j) : ptX(d, j);
         const e = endOf(i, j, v);
         const hi = e + (d.plus![j] || 0), lo = e - (d.minus![j] || 0);
@@ -1374,7 +1376,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const bars = isBar(i);
     const showX = kind === 'scatter' && chart.series[i].labelX;
     d.ys.forEach((v, j) => {
-      if (!Number.isFinite(v)) return;
+      if (!Number.isFinite(v) || (kind === 'bubble' && !placed(d, j))) return;
       if (showX && !Number.isFinite(d.xs[j])) return;
       const t = labelText(i, j);
       const e = endOf(i, j, v);

@@ -173,7 +173,7 @@ describe('a change that could not be saved is not saved with the next one', () =
       let theirs = false;
       const full = vi.spyOn(f, 'writeText').mockImplementation(async (rel: string, t: string) => {
         if (!rel.endsWith('compound.json')) return real(rel, t);
-        if (theirs) await elsewhere(f, 'chemweave-flags.json', (d) => { ((d.threads as Json)[at] as Json).resolved = { by: 'B', at: '', flag: { comment: 'Old', by: 'B', at: '' } }; });
+        if (theirs) await elsewhere(f, 'chemweave-flags.json', (d) => { const t = (d.threads as Json)[at] as Json; t.resolved = { ...(t.resolved as Json), by: 'B', at: '' }; });
         throw new Error(FULL);
       });
       await expect(p.resolveFlag(at, true)).rejects.toThrow(FULL);

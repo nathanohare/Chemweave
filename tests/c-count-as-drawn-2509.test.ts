@@ -21,8 +21,12 @@ const unread = (label: string) => {
 };
 
 describe('a complex that Electron Count and the structure read differently is not counted', () => {
-  it('has a silyloxide, a phosphite or an acyl after a carboxylate', () => {
-    for (const l of ['PdO2CMeOTMS', 'PdO2CMeOTES', 'PdO2CEtP(OBu)3', 'PdO2CEtP(O)Ph2', 'PdO2CMeCOCl', 'PdO2CMeCO(PPh3)', 'PdO2CMeSnBu', 'PdO2CMePPh2Cl', 'PdO₂CMeOTMS', 'PdO2CMeCOBr', 'PdO2CMePEt2Cl', 'PdO2CMeSn(Bu)2', 'PdO2C(CH3)P(OBu)3', 'Pd(O2CMe)P(OBu)3', 'PdO2C(Me)COCl', 'PdOSiMe2OiPr']) unread(l);
+  it('has a phosphite or an acyl after a carboxylate', () => {
+    for (const l of ['PdO2CEtP(OBu)3', 'PdO2CEtP(O)Ph2', 'PdO2CMeCOCl', 'PdO2CMeCO(PPh3)', 'PdO2CMeSnBu', 'PdO2CMePPh2Cl', 'PdO2CMeCOBr', 'PdO2CMePEt2Cl', 'PdO2CMeSn(Bu)2', 'PdO2C(CH3)P(OBu)3', 'Pd(O2CMe)P(OBu)3', 'PdO2C(Me)COCl', 'PdOSiMe2OiPr']) unread(l);
+  });
+  it('but a silyloxide after a carboxylate is read as one by both', () => {
+    // no source needed: an acetate and a trimethylsilanolate, one electron each on palladium's ten
+    for (const [l, silyl] of [['PdO2CMeOTMS', 'OTMS'], ['PdO2CMeOTES', 'OTES'], ['PdO₂CMeOTMS', 'OTMS']]) expect([count(l).ligands, count(l).oxidation], l).toEqual([`1 O2CMe, 1 ${silyl}`, 2]);
   });
   it('has an oxygen and then a group in brackets', () => {
     for (const l of ['Cp2NbO(Me)', 'Cp2MoO(Me)', 'VO3(SiMe2Ph)', 'VO3(Si(OEt)3)', 'Cp₂NbO(Me)', 'Cp2NbO(Et)', 'Cp2NbO(Ph)', 'VO3(C(CH3)3)', 'VO3(GeMe3)']) unread(l);
@@ -42,7 +46,7 @@ it('says so for a salt of such a complex, with or without brackets round it', ()
 });
 
 it('is said in the Analysis panel and in the Side Panel, which show no count without ligands', () => {
-  const doc = new Doc(), id = doc.edit('Draw', () => doc.addAtom(0, 0, 6, { label: 'PdO2CMeOTMS' }).id);
+  const doc = new Doc(), id = doc.edit('Draw', () => doc.addAtom(0, 0, 6, { label: 'PdO2CMeCOCl' }).id);
   expect(electronsHtml(countSaltElectrons(doc, [id]), genericMetalNotes(doc, [id]))).toContain('Put each ligand in parentheses.');
   expect(selectedComplex(doc, [id])).toBeNull();
   expect(electrons.twoWayNotes(doc, [id])).toHaveLength(1);

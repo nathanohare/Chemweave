@@ -128,6 +128,10 @@ interface OpenAt {
   kept?: boolean;
   /** Set when the tab opened isn't the file itself (a damaged drawing opened anyway). */
   notTheFile?: boolean;
+  /** Set when the file had a tab already, which was gone to: no tab was made. */
+  there?: boolean;
+  /** The browser's handles found to be this same file as it was opened again while it was still opening. */
+  handles?: ReadonlySet<FileHandle>;
   /** The workspace that lists the file (openWorkspaceFiles). */
   listedBy?: Listing;
   /** Given a list, each tab made for the file is added to it (a workspace's: every one it opened), never one opened meanwhile by hand. */
@@ -239,6 +243,8 @@ export interface WorkspaceHooks {
   opened?(tab: Tab): void;
   /** A ChemDraw style sheet (.cds) was opened into this drawing tab: offer its settings as a drawing style. */
   styleSheet?(tab: Tab, style: DocStyle): void;
+  /** A tab (none: any) is about to close: a save just made of a file of it that is open in its own program (an embedded object) is brought in first, so it is asked about. */
+  bringIn?(tab?: Tab): Promise<void>;
   /** A tab is about to close (before asking to save it): finish any typing or structure being drawn. */
   closing?(tab: Tab): void;
   /** Typing in the tab showing is held out of its cell while a data validation alert asks: the window waits for the answer. */
@@ -795,7 +801,7 @@ export class Workspace {
 
   /** The tabs that own their files (not the extra windows of a document): saved, AutoSaved, kept for recovery. */
   get fileTabs(): Tab[] {
-    // (an SI project is a folder saved as it changes: no copies, AutoSave or workspace entry)
+    // (an SI project is a folder saved as it changes: no copies or AutoSave; Save Workspace lists its file)
     return this.tabs.filter((t) => !t.windowOf && t.mode !== 'si');
   }
 
@@ -854,7 +860,7 @@ export class Workspace {
   }
 
   /** The tab, or once it is closed, the window that has taken over what it held (that window's own, and so on). */
-  private heirOf(tab: Tab): Tab {
+  heirOf(tab: Tab): Tab {
     for (let h = this.heirs.get(tab); h && !this.tabs.includes(tab); h = this.heirs.get(tab)) tab = h;
     return tab;
   }
@@ -1070,8 +1076,8 @@ export class Workspace {
     // (a workspace or an SI project opens others, and makes no tab of its own: not held)
     const ext = extensionOf(file);
     if (ref.kind === 'handle' && ext !== WORKSPACE.extension) {
-      const open = async (s: SavedSince | null) => {
-        const how = at(), had = new Set(this.tabs);
+      const open = async (s: SavedSince | null, handles?: ReadonlySet<FileHandle>) => {
+        const how: OpenAt = { ...at(), handles }, had = new Set(this.tabs);
         const ok = await this.openBytesNow(s?.bytes ?? bytes, name, s?.unsaved ? { kind: 'none' } : ref, file, s ? s.stamp : stamp, how);
         // (what it held before is in no file now: closing it asks, and a recovery copy is made at once)
         const t = s?.unsaved && ok ? how.made ?? this.tabs.find((x) => x.mode === 'si' && !had.has(x)) : undefined;
@@ -1084,7 +1090,7 @@ export class Workspace {
       };
       try {
         // (a project isn't held for an earlier opening, but its file may be being saved as any other)
-        return await (ext === CHEMSI.extension || ext === 'zip' ? this.savedSince(ref.handle, bytes).then(open) : this.openHandle(ref.handle, bytes, open));
+        return await (ext === CHEMSI.extension || ext === 'zip' ? this.savedSince(ref.handle, bytes).then((s) => open(s)) : this.openHandle(ref.handle, bytes, open));
       } catch (e) {
         await showError(`Could not open ${name}: ${e instanceof Error ? e.message : String(e)}`);
         return false;
@@ -1104,21 +1110,25 @@ export class Workspace {
     try { return await run; } finally { if (this.opening.get(ref.path) === run) this.opening.delete(ref.path); }
   }
 
-  /** The browser's files being opened now (Chrome and Edge), in the order asked, each with when it is done. */
-  private openingHandles: { handle: FileHandle; done: Promise<void> }[] = [];
+  /** The browser's files being opened now (Chrome and Edge), in the order asked, each with when it is done and all the handles found to be its file (one set for all its openings). */
+  private openingHandles: { handle: FileHandle; same: Set<FileHandle>; done: Promise<void> }[] = [];
 
   /**
    * `open` a browser's file once an earlier opening of the same one is done, so it finds that one's tab; and once every
    * save to it is (`savedSince`).
    */
-  private async openHandle(handle: FileHandle, bytes: Uint8Array, open: (since: SavedSince | null) => Promise<boolean>): Promise<boolean> {
+  private async openHandle(handle: FileHandle, bytes: Uint8Array, open: (since: SavedSince | null, handles: ReadonlySet<FileHandle>) => Promise<boolean>): Promise<boolean> {
     const earlier = [...this.openingHandles];
     let finish = () => {};
-    const me = { handle, done: new Promise<void>((r) => { finish = r; }) };
+    const me = { handle, same: new Set([handle]), done: new Promise<void>((r) => { finish = r; }) };
     this.openingHandles.push(me);
     try {
-      for (const o of earlier) if (await sameFile(o.handle, handle)) await within(o.done, OPEN_WAIT_MS);
-      return await open(await this.savedSince(handle, bytes));
+      for (const o of earlier) {
+        if (!(await sameFile(o.handle, handle))) continue;
+        if (o.same !== me.same) { for (const h of me.same) o.same.add(h); me.same = o.same; }
+        await within(o.done, OPEN_WAIT_MS);
+      }
+      return await open(await this.savedSince(handle, bytes), me.same);
     } finally {
       finish();
       this.openingHandles.splice(this.openingHandles.indexOf(me), 1);
@@ -1304,20 +1314,7 @@ export class Workspace {
   }
 
   private async openBytesNow(bytes: Uint8Array, name: string, ref: FileRef, file: string, stamp?: FileStamp | null, at: OpenAt = {}): Promise<boolean> {
-    // the same file again: go to its tab
-    // (as the computer compares paths: on Windows, another spelling of the path in capitals is the same file)
-    // (the browser says whether two of its handles are one file)
-    const byHandle = ref.kind === 'handle' ? await this.tabOfHandle(ref.handle) : null;
-    const alreadyOpen = (): boolean => {
-      const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : byHandle;
-      if (!same) return false;
-      // (`at.behind`: the tab stays where it is, behind the tab showing, as a tab reopened after an
-      // update does; else it comes to the front)
-      if (!at.behind) this.activate(same);
-      if (same.dirty && !at.behind) this.hooks.flash(`${name} is already open (with changes not saved yet).`);
-      return true;
-    };
-    if (alreadyOpen()) return true;
+    if (this.alreadyOpen(name, ref, at, ref.kind === 'handle' ? await this.tabOfHandle(ref.handle) : null)) return true;
     const ext = extensionOf(file);
     // an SI project file opens by where it is (it is unpacked into a working copy, not read here)
     if (ext === CHEMSI.extension && this.hooks.si) {
@@ -1371,11 +1368,14 @@ export class Workspace {
           // (an SD file opens as a sheet, which does the same for each record: src/io/sheet-files.ts)
           const hook = this.hooks.flattenMolfile;
           const flat = hook ? await flattenFile(text, 'mol', hook) : { text, failed: 0 };
+          if (hook && this.alreadyOpen(name, ref, at)) return true;
           ok = this.openForeign(fmt, flat.text, name, ref, { v3000From: text, at });
           if (flat.failed) this.hooks.flash(flattenNote(flat.failed), 8000);
         } else if (fmt) ok = this.openForeign(fmt, text, name, ref, { at });
         else ({ ok, recovered } = await this.openDrawing(text, name, ref, at));
       }
+      // (another opening of it made its tab meanwhile, with its own stamp and note in Recent)
+      if (at.there) return true;
       // a damaged file opened anyway is a new drawing: it isn't the file (not in Recent, nothing to write back to)
       const kept: FileRef = recovered ? { kind: 'none' } : ref;
       at.notTheFile = !!recovered;
@@ -1403,6 +1403,25 @@ export class Workspace {
   hold(tab: Tab): () => void {
     this.held.push(tab);
     return () => { const i = this.held.indexOf(tab); if (i >= 0) this.held.splice(i, 1); };
+  }
+
+  /**
+   * The same file again: go to its tab. Asked before the file is read, and again once it is, just
+   * before its tab is made: another opening of it that took longer than OPEN_WAIT_MS may have made
+   * one meanwhile (nothing is waited for here, so two that end together make one tab).
+   * (As the computer compares paths: on Windows, another spelling of the path in capitals is the same
+   * file. The browser says whether two of its handles are one file: `byHandle`, and `at.handles` for those being opened with it.)
+   */
+  private alreadyOpen(name: string, ref: FileRef, at: OpenAt, byHandle: Tab | null = null): boolean {
+    const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path))
+      : byHandle ?? this.tabs.find((t) => t.ref.kind === 'handle' && at.handles?.has(t.ref.handle));
+    if (!same) return false;
+    at.there = true;
+    // (`at.behind`: the tab stays where it is, behind the tab showing, as a tab reopened after an
+    // update does; else it comes to the front)
+    if (!at.behind) this.activate(same);
+    if (same.dirty && !at.behind) this.hooks.flash(`${name} is already open (with changes not saved yet).`);
+    return true;
   }
 
   /** A tab just opened from a file: after the tab showing, and shown, or with `at.behind` left behind it (`at.made` says which it is). */
@@ -1490,6 +1509,7 @@ export class Workspace {
       if (!(e instanceof DamagedCdxml) || !this.hooks.damagedFile) throw e;
       // a damaged file: nothing opens until the person says to try (a plain Save never writes over the original)
       if ((await this.hooks.damagedFile(name)) !== 'open') return { ok: false };
+      if (this.alreadyOpen(name, ref, at)) return { ok: true };
       read = readCdxml(text, { damaged: 'open' });
     }
     const { doc, stats } = read;
@@ -1539,6 +1559,7 @@ export class Workspace {
     let got = readPptx(bytes);
     // canvas slides changed in PowerPoint: the canvas, or PowerPoint's slides?
     if (got.canvasEdited && (await this.hooks.canvasEdited?.(name, got.canvasEdited)) === 'slides') got = readPptx(bytes, { edited: 'slides' });
+    if (this.alreadyOpen(name, ref, at)) return true;
     const spare = at.behind ? null : this.spare();
     const t = this.makeTab(got.design ? 'design' : 'slides', name, ref);
     const deck = new Deck(this.host);
@@ -1559,6 +1580,7 @@ export class Workspace {
 
   private async openSheet(bytes: Uint8Array, name: string, ref: FileRef, file: string, at: OpenAt = {}): Promise<boolean> {
     const { book, warnings } = await this.hooks.sheets.read(bytes, file);
+    if (this.alreadyOpen(name, ref, at)) return true;
     const spare = at.behind ? null : this.spare();
     const t = this.makeTab('sheet', name, ref);
     t.book = book;
@@ -1575,6 +1597,7 @@ export class Workspace {
 
   private async openDocument(bytes: Uint8Array, name: string, ref: FileRef, file: string, at: OpenAt = {}): Promise<boolean> {
     const { doc, warnings } = await this.hooks.documents.read(bytes, file);
+    if (this.alreadyOpen(name, ref, at)) return true;
     const spare = at.behind ? null : this.spare();
     const t = this.makeTab('document', name, ref);
     t.document = new DocFile(doc);
@@ -1742,6 +1765,15 @@ export class Workspace {
       this.leavePaneOf(tab);
       if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
+    // (an embedded object saved in its program a moment ago is brought in, unless another window of the document goes on watching it)
+    if (tab.document && this.hooks.bringIn && !this.tabs.some((w) => w.windowOf === tab)) {
+      await this.hooks.bringIn(tab);
+      if (!this.tabs.includes(tab)) return true;
+      if (tab.windowOf) { this.drop(tab); return true; }
+      if (tab === this.active) this.hooks.closing?.(tab);
+      if (this.heldTyping()) return false;
+      this.noteChange(tab);
+    }
     const heir = this.handOver(tab);
     if (heir) { this.drop(tab, heir); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
@@ -1803,9 +1835,14 @@ export class Workspace {
     this.hooks.changed();
   }
 
+  /** Whether the tab showing has typing a data validation alert holds: in no cell yet, so not in anyDirty. */
+  get typingWaits(): boolean {
+    return !!this.hooks.typingHeld?.(this.active);
+  }
+
   /** Whether the tab showing has typing a data validation alert holds (said, and the close waits). */
   private heldTyping(): boolean {
-    if (!this.hooks.typingHeld?.(this.active)) return false;
+    if (!this.typingWaits) return false;
     this.hooks.flash('Answer the data validation alert for the cell being typed in first.');
     return true;
   }
@@ -1839,12 +1876,16 @@ export class Workspace {
       // about it would drop that typing; and a caption being typed in the split screen canvas is finished there)
       if (this.heldTyping()) return false;
       const paneLeave = () => { if (this.pane && this.pane !== this.active && this.tabs.includes(this.pane)) { this.hooks.paneLeave?.(this.pane); this.noteChange(this.pane); } };
+      const bringIn = async () => { if (this.hooks.bringIn) { await this.hooks.bringIn(); for (const t of this.tabs) if (t.document) this.noteChange(t); } };
       paneLeave();
       for (;;) {
+        await bringIn();
+        let asked = false;
         for (const t of [...this.tabs]) {
           if (!t.dirty || t.windowOf || discard.includes(t)) continue;
           this.activate(t);
           const answer = await askSaveChanges(t.name);
+          asked = true;
           if (answer === 'cancel') return false;
           if (answer === 'save' && !(await this.save(t))) return false;
           if (answer === 'discard') { discard.push(t); this.discardedTabs.add(t); marks.set(t, mark(t)); if (t.mode === 'si') this.hooks.si?.stopAutoSave?.(t); }
@@ -1862,16 +1903,23 @@ export class Workspace {
           for (const t of [...this.tabs]) if (t.mode === 'si') { await this.hooks.si.flush(t); this.noteChange(t); }
         }
         this.noteChange(this.active);
-        for (let i = discard.length - 1; i >= 0; i--) {
-          const t = discard[i];
-          if (this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) {
-            discard.splice(i, 1);
-            this.discardedTabs.delete(t);
+        // (one changed since Don't Save was chosen for it is asked about again)
+        const askAgain = () => {
+          for (let i = discard.length - 1; i >= 0; i--) {
+            const t = discard[i];
+            if (this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) {
+              discard.splice(i, 1);
+              this.discardedTabs.delete(t);
+            }
           }
-        }
+        };
+        askAgain();
         // (a cell whose typing a data validation alert still holds: never closed unanswered, as it isn't in the workbook yet)
         if (!discard.includes(this.mainOf(this.active)) && this.heldTyping()) return false;
-        if (!this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t))) break;
+        const left = () => this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t));
+        // (an embedded object saved in its program while a question was up)
+        if (asked && !left()) { await bringIn(); askAgain(); }
+        if (!left()) break;
       }
       for (const t of discard) this.hooks.si?.discarded(t);
       closing = true;
@@ -2183,6 +2231,9 @@ export class Workspace {
       // only when it keeps that file saved (else it is dropped, and the changes stay unsaved)
       if (ref === null || name === null) {
         if (how === 'autosaved' && !this.canAutoSave(tab)) got = false;
+        // (Work on a Copy chosen while it waited: the copy has no file, so it is asked where to put it)
+        // (nor is anyone asked about a tab closed meanwhile)
+        else if (!this.savesInPlace(tab)) got = this.tabs.includes(tab) ? 'save-as' : false;
         else got = await this.writeOnce(tab, tab.ref, tab.name, how, going, [], false, false, showing);
       } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own, showing);
     } finally {
@@ -2221,6 +2272,15 @@ export class Workspace {
     const drawing = !tab.deck && !tab.book && !tab.document;
     let changes = 0;
     const was = tab.ref;
+    // (Work on a Copy chosen while a save to the tab's own file was under way: that file is someone else's to save now)
+    // (also where another window of the document took over from the tab, closed meanwhile: heirOf)
+    const moved = (from: FileRef) => {
+      const at = (r: FileRef) => r === from || sameRef(r, from), heir = this.heirOf(tab);
+      // (that window has the file as it was until this save hands it on: savedFor)
+      return !at(tab.ref) || (heir !== tab && !at(heir.ref) && heir.ref !== was && !sameRef(heir.ref, was));
+    };
+    const movedOff = () => (ref === was || sameRef(ref, was)) && moved(was);
+    const saidMoved = () => { this.hooks.flash(`${name} was already being saved when the copy was made, so your last changes are in it too. ${this.heirOf(tab).name} is still to be saved.`, 9000); return false; };
     let enc;
     try {
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
@@ -2263,6 +2323,7 @@ export class Workspace {
       // (an AutoSave already encoding when the Save Changes question opened or Don't Save was chosen
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
+      if (movedOff()) return false;
       await writeFile(ref, name, enc.data, enc.type, { own: !!own, ...(own === 'new' ? { createNew: true } : {}) });
       // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
       if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, { ext: extensionOf(name), formats: formatsOf(tab.book, extensionOf(name)) });
@@ -2283,6 +2344,8 @@ export class Workspace {
       else await showError(msg);
       return false;
     }
+    // (the write had begun by then: the copy stays a copy, unsaved, and what went to the file is said)
+    if (movedOff()) return saidMoved();
     if (!drawing) {
       tab.savedEdits = edits;
       tab.dirty = (tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits) !== edits;
@@ -2291,15 +2354,23 @@ export class Workspace {
     }
     tab.ref = ref;
     tab.name = name;
+    const { savedAt, savedHow, ketJson, wordInside, macrosLeftOut } = tab;
     // (saved by hand without its macros: AutoSave may save it from here on)
     if (tab.book?.macros && !auto) tab.macrosLeftOut = extensionOf(name) !== XLSM.extension;
     // (which JSON the file now holds: Ketcher's only when it was just written as KET, so a Save As to
     // another .json name, written as ChemDoodle JSON, is saved as that again)
     if (enc.type === KET) tab.ketJson = true; else delete tab.ketJson;
     delete tab.wordInside;
-    tab.savedAt = Date.now();
+    const at = tab.savedAt = Date.now();
     tab.savedHow = how;
-    tab.stamp = await stampOf(ref);
+    const stamp = await stampOf(ref);
+    if (ref.kind !== 'none' && moved(ref)) {
+      // (nor is the copy said to be saved, or to hold what the file does)
+      if (tab.savedAt === at) Object.assign(tab, { savedAt, savedHow });
+      Object.assign(tab, { ketJson, wordInside, macrosLeftOut });
+      return saidMoved();
+    }
+    tab.stamp = stamp;
     // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)
     tab.stampUnknown = !tab.stamp && (ref.kind === 'path' || ref.kind === 'handle');
     // (typed in while its stamp was read, in another window too: that is unsaved)
@@ -2368,14 +2439,17 @@ export class Workspace {
         if (!(await this.save(t))) return false;
       }
     }
-    const index = new Map(own.map((t, i) => [t, i]));
-    const tabs: WorkspaceEntry[] = own.map((t) => {
+    // (an SI project's file is listed where it is, never copied; a project kept as a folder has no file to open it by)
+    const listed = this.tabs.filter((t) => own.includes(t) || (t.mode === 'si' && t.ref.kind === 'path' && extensionOf(t.ref.path) === CHEMSI.extension));
+    if (opts.saveChanges) for (const t of listed) if (t.mode === 'si' && t.dirty && !(await this.save(t))) return false;
+    const index = new Map(listed.map((t, i) => [t, i]));
+    const tabs: WorkspaceEntry[] = listed.map((t) => {
       // (the split screen: the left tab names the right one)
       const sp = this.split, p = sp && sp.left === t && index.has(sp.right) ? index.get(sp.right)! : undefined;
       return { file: relativeTo(folder, (t.ref as { path: string }).path), ...(p !== undefined ? { beside: p } : {}) };
     });
     try {
-      const text = workspaceText({ tabs, active: Math.max(0, own.indexOf(this.mainOf(this.active))) });
+      const text = workspaceText({ tabs, active: Math.max(0, listed.indexOf(this.mainOf(this.active))) });
       await writeFile({ kind: 'path', path }, baseName(path), text, WORKSPACE);
       rememberOwnWorkspace(path, text);
     } catch (e) {
@@ -2400,12 +2474,23 @@ export class Workspace {
       this.hooks.flash(`${baseName(path)} lists a workspace that is already being opened, so it was not opened again.`, 8000);
       return;
     }
-    if (!this.workspacesOpening.length) this.listedNotOpened = false;
+    if (!this.workspacesOpening.length) { this.listedNotOpened = false; this.workspacesDone.clear(); }
+    // (nor one opened already, listed again, which is not the same as one opened again by hand: its files are open, and many lists of lists would read them over and over)
+    const done = listedBy && this.workspacesDone.get(here);
+    if (done) { listedBy.shown = done.shown; return; }
+    const mine: Listing = listedBy ?? { shown: null };
+    this.workspacesDone.set(here, mine);
     this.workspacesOpening.push(here);
-    try { await this.quietly(() => this.openWorkspaceFiles(text, path, into, listedBy)); } finally { this.workspacesOpening.splice(this.workspacesOpening.indexOf(here), 1); }
+    try { await this.quietly(() => this.openWorkspaceFiles(text, path, into, mine, !!listedBy)); } finally {
+      this.workspacesOpening.splice(this.workspacesOpening.indexOf(here), 1);
+      // (nothing of them is needed once the outermost is open, and closed tabs would be kept by it)
+      if (!this.workspacesOpening.length) this.workspacesDone.clear();
+    }
   }
   /** The workspaces being opened now, outermost first (where each came from). */
   private workspacesOpening: string[] = [];
+  /** The workspaces opened since the outermost one began, each with the tab it was showing. */
+  private workspacesDone = new Map<string, Listing>();
   /** Files listed by the workspace being opened, or by one it lists, were not opened: left closed (on another computer), not found, or not readable. */
   private listedNotOpened = false;
   /**
@@ -2416,7 +2501,7 @@ export class Workspace {
    */
   fromLink = 0;
 
-  private async openWorkspaceFiles(text: string, path: string, into: Tab[], listedBy?: Listing): Promise<void> {
+  private async openWorkspaceFiles(text: string, path: string, into: Tab[], mine: Listing, isListed: boolean): Promise<void> {
     let list;
     try {
       list = parseWorkspace(text);
@@ -2455,7 +2540,9 @@ export class Workspace {
       // (stamped before it is read, so a change written meanwhile is seen at the next save)
       const stamp = await stampOf({ kind: 'path', path: full });
       try {
-        bytes = await readPath(full);
+        // (an SI project's file can be of many gigabytes, and is unpacked from where it is: not read here)
+        if (this.opensByPath(full) && !(await pathExists(full))) throw new Error('not found');
+        bytes = this.opensByPath(full) ? new Uint8Array(0) : await readPath(full);
       } catch {
         missing.push(e.file);
         opened.push(null);
@@ -2496,8 +2583,8 @@ export class Workspace {
       // (the one with the tab that was showing, if there were several)
       if (t && p && t !== p && (!pair || ((t === show || p === show) && pair.left !== show && pair.right !== show))) pair = { left: t, right: p };
     });
-    if (listedBy) listedBy.shown = show ? { show, pair } : null;
-    else this.showOpened(show, pair, last, first, added, spare && !opened.includes(spare) ? spare : null, spareChanges);
+    mine.shown = show ? { show, pair } : null;
+    if (!isListed) this.showOpened(show, pair, last, first, added, spare && !opened.includes(spare) ? spare : null, spareChanges);
     // (with files it lists not opened, here or in a workspace it lists, it is not the one Save Workspace
     // writes back to: that would take them off its list. Save Workspace asks for a place instead)
     if (leftClosed.length || missing.length || failed.length || copies.length) this.listedNotOpened = true;

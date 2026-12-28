@@ -8,7 +8,7 @@ import { dataUrl, imageSize, pictureMime } from './images';
 import { cutPieces, showsChem, turnedLine } from '../sheet/cell-text';
 import { looksOf, lookPieces, runsOf, type RunLook } from '../sheet/rich-text';
 import type { Value } from '../sheet/values';
-import type { CellStyle, Workbook } from '../sheet/workbook';
+import { shownBorders, type CellStyle, type Workbook } from '../sheet/workbook';
 import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords } from '../sheet/numfmt';
 import { themeOf } from '../sheet/themes';
 import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
@@ -85,6 +85,8 @@ export function iconPicture(name: string): ObjectPicture {
 
 type LookPart = ReturnType<typeof lookPieces>[number];
 const MAX_ROWS = 40, MAX_COLS = 15;
+/** The most characters of the picture's cells looked at for bold, raised or lowered parts, and the most such parts drawn: the largest cells of a real sheet have a few hundred characters. */
+const MAX_LOOK_CHARS = 200_000, MAX_LOOK_PARTS = 20_000;
 const COL_PX = 64, ROW_PX = 20;
 /** The tallest a row can be (Excel's 409 points). */
 const MAX_ROW_PX = 546;
@@ -160,6 +162,8 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
   const bare = (r: number, c: number) => plain[r]?.[c] ?? true;
   const fills: string[] = [], texts: string[] = [], borders: string[] = [], clips: string[] = [];
   const limits: SparkLimitsKept = new Map();
+  // (how many characters may still be looked at for the look of their parts, and how many parts drawn, before the rest is drawn as plain text)
+  let lookChars = MAX_LOOK_CHARS, lookParts = MAX_LOOK_PARTS;
   /** Does a cell stop text running into it: it shows something, or is in a merged block? */
   const filled = (r: number, cc: number) => s.shownText(r, cc) !== '' || !!s.mergeAt(r, cc);
   for (let r = 0; r < rows; r++) {
@@ -170,10 +174,10 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       const left = xs[c], right = xs[c2 + 1], top = ys[r], bottom = ys[r2 + 1];
       const cw = right - left, ch = bottom - top;
       if (cw <= 0 || ch <= 0) continue;
-      const st = s.shownStyleAt(r, c);
+      const st = s.shownStyleAt(r, c), edges = shownBorders(s, r, c);
       if (st?.fill) fills.push(`<rect x="${left}" y="${top}" width="${cw}" height="${ch}" fill="${esc(st.fill)}"/>`);
-      for (const [side, d] of [['top', `M${left} ${top + 0.5}h${cw}`], ['bottom', `M${left} ${bottom + 0.5}h${cw}`], ['left', `M${left + 0.5} ${top}v${ch}`], ['right', `M${right + 0.5} ${top}v${ch}`]] as const) {
-        const b = st?.borders?.[side];
+      for (const [side, d] of [['top', `M${left} ${top + 0.5}h${cw}`], ['bottom', `M${left} ${bottom < H ? bottom + 0.5 : H - 0.5}h${cw}`], ['left', `M${left + 0.5} ${top}v${ch}`], ['right', `M${right < W ? right + 0.5 : W - 0.5} ${top}v${ch}`]] as const) {
+        const b = edges?.[side];
         if (b) borders.push(`<path d="${d}" stroke="${esc(b.color ?? '#000')}" stroke-width="${b.style === 'thick' ? 3 : b.style === 'medium' ? 2 : 1}"/>`);
       }
       // conditional formatting's data bar or icon, and a sparkline (ids of their own for each cell)
@@ -211,7 +215,11 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       // part of the text bold, red or raised, and the numbers of a formula lowered, as the grid shows them
       const runs = typeof v === 'string' ? runsOf(s.cell(r, c)) : undefined, own = runs && runs.map((q) => q.text).join('') === text ? runs : undefined;
       const chem = typeof v === 'string' && showsChem(st?.chem, v, book.autoChem, runs);
-      const parts = own || chem ? lookPieces(text, { ...st, chem }, looksOf(text, own)) : null;
+      const split = (own || chem) && text.length <= lookChars ? lookPieces(text, { ...st, chem }, looksOf(text, own)) : null;
+      // (a cell past what is left is drawn plain, and leaves the room to those after it)
+      const parts = split && split.length <= lookParts ? split : null;
+      if (split) lookChars -= text.length;
+      if (parts) lookParts -= parts.length;
       /** The parts of one line of the text, which starts at `from` in it (a number's or a date's as it is fitted to its cell). */
       const lineParts = (line: string, from: number) => (parts ? cutPieces(parts, from, line.length) : st?.pos ? lookPieces(line, { ...st, chem: false }, []) : null);
       const faceOf = ({ bold, italic, font, size: pt, pos }: RunLook): CellStyle => ({ bold, italic, font, size: (pt ?? 11) * (pos === 'sub' || pos === 'sup' ? 0.7 : 1) });

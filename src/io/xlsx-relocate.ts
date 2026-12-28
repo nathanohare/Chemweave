@@ -1447,7 +1447,16 @@ export function restoreSheet(
       const went = own === null ? 'gone' : own !== undefined && !placed ? wentOf(x, own, p) : undefined;
       const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, placed, went);
       if (formula === null) { isChanged(); return; }
-      s.setCell(p.r, p.c, { input: formula, style });
+      // (a legacy array formula fills its own block still, whatever size its result has; a size no block can have is none)
+      const [rows, cols] = Array.isArray(x.array) ? x.array.map(Number) : [];
+      const sound = Number.isInteger(rows) && Number.isInteger(cols) && rows >= 1 && cols >= 1 && x.r + rows <= MAX_ROWS && x.c + cols <= MAX_COLS;
+      // (its last row and column as they are now: rows taken out of it, or put in, in Excel; one sorted there keeps its size)
+      const now = (to: (i: number) => number | null, from: number, n: number, at: number, max: number): number => {
+        for (let i = n - 1; placed && i > 0; i--) { const end = to(from + i); if (typeof end === 'number') return end >= at ? Math.min(end - at + 1, max - at) : 1; } // bounded: the block's rows or columns, no more than the sheet's
+        return placed ? 1 : Math.min(n, max - at);
+      };
+      const array = sound ? { rows: now((i) => m.row(i), x.r, rows, p.r, MAX_ROWS), cols: now((i) => m.col(i), x.c, cols, p.c, MAX_COLS) } : undefined;
+      s.setCell(p.r, p.c, { input: formula, style, ...(array ? { array } : {}) });
       const put: PutBack = { x, r: p.r, c: p.c, formula, was: cur, cleared: [] };
       out.put.push(put);
       // the array it spilled was saved as values: the formula fills those cells again

@@ -71,11 +71,21 @@ export function inside(el: Element, x: number, y: number, inset = 0): boolean {
   return x > r.left + ix && x < r.right - ix && y > r.top + iy && y < r.bottom - iy;
 }
 
+/** Takes away the press being followed: one at a time. */
+let stopGoing: (() => void) | null = null;
+
 /** Follow a press on an icon or a list row until it is let go. */
 export function dragTile(e: PointerEvent, o: TileDragOptions): void {
   // (the main button only: Control-click on a Mac is its right-click)
   if (!dragPress(e)) return;
+  // (a second finger moves nothing while the first drags)
+  if (e.isPrimary === false) return;
+  // (stopping that one can draw the list again, without the icon pressed)
+  const shown = o.el.isConnected;
+  stopGoing?.();
+  if (shown && !o.el.isConnected) return;
   const { grid, layer, from } = o;
+  const id = e.pointerId;
   const x0 = e.clientX, y0 = e.clientY;
   // (where the icon pressed sat, to put it back if the press is taken away)
   const home = { parent: o.el.parentNode, next: o.el.nextSibling };
@@ -89,6 +99,7 @@ export function dragTile(e: PointerEvent, o: TileDragOptions): void {
   const tiles = () => [...grid.querySelectorAll<HTMLElement>('.tbe-tile')];
   const mark = (el: HTMLElement | null, on: boolean) => el?.classList.toggle('drop-in', on);
   const move = (m: PointerEvent) => {
+    if (m.pointerId !== id) return;
     if (!ghost) {
       if (Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
       if (o.canStart && !o.canStart()) { refused = true; up(); return; }
@@ -138,15 +149,20 @@ export function dragTile(e: PointerEvent, o: TileDragOptions): void {
     if (showing && next === before) return;
     flip(grid, () => { h.hidden = false; grid.insertBefore(h, before); });
   };
+  const stop = () => up(new Event('pointercancel'));
   const up = (ev?: Event) => {
+    if (ev && 'pointerId' in ev && ev.pointerId !== id) return;
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
     window.removeEventListener('pointercancel', up);
+    layer.removeEventListener('close', stop);
+    if (stopGoing === stop) stopGoing = null;
     layer.classList.remove('dragging');
     mark(into, false);
     mark(target, false);
     // a press taken away is neither a click nor a drop (it could take a command off the ribbon)
-    if (ev?.type === 'pointercancel') {
+    // (nor is one let go after its window closed, with Esc)
+    if (ev?.type === 'pointercancel' || (layer instanceof HTMLDialogElement && !layer.open)) {
       ghost?.remove();
       if (hole && from === null) hole.remove();
       else if (from !== null) {
@@ -167,4 +183,6 @@ export function dragTile(e: PointerEvent, o: TileDragOptions): void {
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
   window.addEventListener('pointercancel', up);
+  layer.addEventListener('close', stop);
+  stopGoing = stop;
 }

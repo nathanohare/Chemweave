@@ -184,6 +184,9 @@ export function matchCase(suggestion: string, original: string): string {
   return suggestion;
 }
 
+/** The longest word corrections are looked for. */
+const MOST_LETTERS = 64;
+
 const LETTERS = "abcdefghijklmnopqrstuvwxyz'";
 
 function edits1(word: string): Set<string> {
@@ -297,6 +300,8 @@ export class Speller {
   /** Up to n likely corrections, in the word's capitals: own lists first, then common English words, then chemistry words. */
   suggestions(word: string, n = MAX_SUGGESTIONS): string[] {
     const low = word.toLowerCase();
+    // (longer than any word in the lists: thousands of tries, each as long as it, for nothing)
+    if (low.length > MOST_LETTERS) return [];
     const near = edits1(low);
     const rank = (set: Iterable<string>) => {
       const own: string[] = [], eng: string[] = [], chem: string[] = [];

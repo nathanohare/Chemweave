@@ -87,7 +87,7 @@ const LABEL_LAST = /(?:^|[^A-Za-z])(?:[der]\.?\s?r\.?|[EZ]\s?\/\s?[EZ])\s?[=:]?\
  * a label beside it (`cell`: or of any, in a table's cell). Two ratios with only a comma between them, "10:1,97:3", are
  * told from one of three parts by its sum, 100, or by a comma in its first part.
  */
-export function ratioPoints(textIn: string, cell = false): string {
+export function ratioPoints(textIn: string, cell: boolean | 'dr' = false): string {
   // (a ratio's colon as some fonts and keyboards write it, U+2236 or U+FF1A)
   const text = textIn.replace(/(\d\s?)[∶：](?=\s?\d)/g, '$1:');
   if (!text.includes(',') || !text.includes(':')) return text;
@@ -108,7 +108,8 @@ export function ratioPoints(textIn: string, cell = false): string {
     if (two && Number(two[1]) + Number(two[2]) === 100) return r;
     // (an ee and an er with only a comma between them: "94,97:3", "90,90:10")
     const off = (first: number): number => Math.abs(first + parts[1] - 100);
-    if (parts.length === 2 && off(parts[0]) > 0.11 && off(parseFloat(/,(\d+)\s?:/.exec(r)?.[1] ?? '')) <= 1) return r;
+    // (0 is an ee only beside 50:50; nor, in a dr's cell, where no ee stands, where the last part has a comma of its own and they don't make 100, "0,1:99,7": decimals, all of them)
+    if (parts.length === 2 && (parts[0] >= 1 || /,50\s?:\s?50(?:,0+)?$/.test(r)) && off(parts[0]) > 0.11 && off(parseFloat(/,(\d+)\s?:/.exec(r)?.[1] ?? '')) <= (cell === 'dr' && /:.*,/.test(r) ? 0.11 : 1)) return r;
     return r.replace(/,/g, '.');
   });
 }
@@ -157,7 +158,7 @@ export function aloneInBrackets(text: string, at: number, end: number): boolean 
  * The text with an er written with a slash or "to", "97/3 er" or "er 97 to 3", as "97:3 er" (as many characters). `cell`: of a cell or
  * value of its own, where two numbers of 100 together are one without a label.
  */
-export function slashErs(text: string, cell = false): string {
+export function slashErs(text: string, cell: boolean | 'dr' = false): string {
   if (!/\/|to/i.test(text)) return text;
   // (the label first, "er 97/3", "e.r. = 97/3", "er (97/3)", "er of 97/3", "er (HPLC) 97/3", "e.r. (S/R = 3/97)")
   const first = text.replace(ER_FIRST, (m, before: string, sep: string, second: string) => {

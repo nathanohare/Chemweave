@@ -385,6 +385,11 @@ export function makeStructure(contents: Contents, source?: Structure['source']):
   return { id: nextStructureId++, contents, ...(source ? { source } : {}) };
 }
 
+/** Formula cells put in place of one with the same formula (when it was formatted, say), each with the first of them. */
+const formulaCells = new WeakMap<Cell, Cell>();
+/** The cell a formula was first in, whose formatting may have changed since: what is kept beside a formula from its file is kept by that cell. */
+export const firstCell = (c: Cell): Cell => formulaCells.get(c) ?? c;
+
 /** A cell with nothing in it and no formatting. */
 const isBlankCell = (c: Cell | undefined): boolean => !c || (!c.input && !c.structure && !c.link && !c.compound && !c.rich && !hasStyle(c.style));
 const hasStyle = (s: CellStyle | undefined): boolean => !!s && Object.values(s).some((v) => v !== undefined);
@@ -1047,6 +1052,8 @@ export class Sheet {
       ? this.colStyles.has(col) || this.rowStyles.has(row) || !!this.wb.normalStyle || !!this.rangeStyleAt(row, col) : false;
     const next = blank && !(under && cell?.style) ? undefined : cell;
     if (sameCell(old, next) && !(under && !old?.style !== !next?.style)) return;
+    // (the same formula with other formatting, a link…: what a file said of it still holds)
+    if (old?.input?.startsWith('=') && next?.input === old.input && next.array?.rows === old.array?.rows && next.array?.cols === old.array?.cols) formulaCells.set(next, firstCell(old));
     this.put('cells', this.cells, keyOf(row, col), next);
     // Excel's fit was for what the row held: from now on the row fits what it holds here
     if (this.fittedRows.has(row)) this.put('fittedRows', this.fittedRows, row, undefined);
@@ -6416,7 +6423,8 @@ const EDGE_CELLS = 1000;
 export function shownBorders(s: Sheet, r: number, c: number): CellStyle['borders'] {
   const own = s.shownStyleAt(r, c)?.borders, m = s.mergeAt(r, c);
   if (!m) return own;
-  const right = own?.right ?? (m.c2 > c ? s.shownStyleAt(r, m.c2)?.borders?.right : undefined), bottom = own?.bottom ?? (m.r2 > r ? s.shownStyleAt(m.r2, c)?.borders?.bottom : undefined);
+  // (the last cell's own first: the top left cell can keep a line from before the merge, which is inside the block now)
+  const right = (m.c2 > c ? s.shownStyleAt(r, m.c2)?.borders?.right : undefined) ?? own?.right, bottom = (m.r2 > r ? s.shownStyleAt(m.r2, c)?.borders?.bottom : undefined) ?? own?.bottom;
   return right || bottom ? { ...own, ...(right ? { right } : {}), ...(bottom ? { bottom } : {}) } : own;
 }
 
