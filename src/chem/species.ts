@@ -21,7 +21,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph } from './labels';
+import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
 import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
@@ -425,14 +425,16 @@ function readFormula(body: string, written: number, complex = false): Species | 
   const ion = complex || Math.abs(written) > 1 ? written : 0;
   if (ion && !complex && (leadingMetal(body) === null || !body.includes('(') || Math.abs(ion) > MAX_CHARGE || readSalt(body) || readMetalSalt(body))) return null;
   const label = body + (ion ? '' : written > 0 ? '+' : written < 0 ? '-' : '');
-  let g = labelGraph(label, 0);
+  // (three or four oxides with ligands after them, [MoO3(Cl)2]2−: with its charge, which leaves the metal room for those)
+  const oxides = ion ? oxideIon(label, ion) : null;
+  let g = oxides ?? labelGraph(label, 0);
   if (!g || g.atoms.some((a) => a.dummy)) return null;
   // (a complex ion's metal has the bonds its charge gives it, Zn(OH)4 2−)
   // (not the iron of a dppf, which has its own charge; and one metal only: which of two has the charge isn't said)
   const metals = complex ? g.atoms.flatMap((a, i) => (isMetal(a.z) && !a.charge ? [i] : [])) : [0];
   if (metals.length !== 1) return null;
   const center = metals[0];
-  const over = labelOverValent(label, 0).filter((o) => !ion || o.atom !== center);
+  const over = oxides ? [] : labelOverValent(label, 0).filter((o) => !ion || o.atom !== center);
   let dative: MiniGraph | null = null;
   let drawn: MiniGraph | undefined;
   if (over.length) {
@@ -746,7 +748,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     const salt = readSalt(body) ?? readOxyanionSalt(body);
     if (salt) return salt;
     // (with no brackets, CpRu(MeCN)3PF6: as [CpRu(MeCN)3]PF6)
-    const salted = bracketedSalt(NICKNAMES[body] ? body : metalFormula(body)), ofSalt = salted ? readComplexSalt(salted) : null;
+    // (a perchlorate typed without brackets is put in them by metalFormula, where it would be on the metal: AuPPh3ClO4 is as Au(PPh3)ClO4)
+    const salted = bracketedSalt(body) ?? (NICKNAMES[body] ? null : bracketedSalt(/ClO4$/.test(body) ? metalFormula(body).replace(/\(ClO4\)$/, 'ClO4') : metalFormula(body))), ofSalt = salted ? readComplexSalt(salted) : null;
     const metals = readMetalSalt(body) ?? (ofSalt ? { ...ofSalt, body } : readComplexSalt(body));
     if (metals) return metals;
     // (Mn2O7, Fe3O4, CrO2Cl2; not an abbreviation someone defined under that name)
