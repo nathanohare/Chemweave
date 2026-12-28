@@ -20297,6 +20297,8 @@ async function chosenLookup(f: Set<number>): Promise<string | null> {
     await addLookups(doc, [{ r, atoms: inp.atoms, species: placeSpecies(doc, inp.ions, editor.measure()) }], inp.groups, (mols) => chem.analyze(mols));
     if (here.left()) return null;
   }
+  // (the engine stopped answering part way: nothing is wrong with the structure, and it isn't looked up as one enantiomer)
+  if (r?.lookupFailed) { flash('The chemistry engine stopped before the structure could be looked up; try again.', 6000); return null; }
   const key = r ? lookupOf(r) : '', problem = lookUpProblem(chem, r && { ...r, smiles: key });
   if (problem) flash(problem, 6000);
   return problem ? null : key;
@@ -20709,6 +20711,8 @@ function analysisPicks(roots: readonly number[], texts: readonly Caption[]): { f
 }
 
 let analysisHadSel = false, clearedAt = -1;
+/** The last run was tried again already, since the engine stopped before its structures could be looked up. */
+let lookupsTriedAgain = false;
 async function runAnalysis(force: boolean): Promise<void> {
   if (!chem.ready) {
     // (an engine that failed for good never fills the panel in: it says why, rather than nothing)
@@ -20774,6 +20778,11 @@ async function runAnalysis(force: boolean): Promise<void> {
   if (doc.version !== shownVersion) return;
   await addLookups(doc, results.map((r, i) => ({ r, atoms: polymers[i] ? [] : frags[i], species: placeSpecies(doc, extras[i], editor.measure()) })), groups, (mols) => chem.analyze(mols));
   if (stale() || doc.version !== shownVersion) return;
+  // (the engine stopped part way through: those structures are shown without a name or a look-up, and
+  // worked out again once, a moment later)
+  const lookupsFailed = results.some((r) => (r as LookedUp).lookupFailed);
+  if (lookupsFailed && !lookupsTriedAgain) setTimeout(() => scheduleAnalysis(true), 1500);
+  lookupsTriedAgain = lookupsFailed;
   lastAnalysis = { results, frags, texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), isomers: frags.map((ids) => (ids.size ? drawnOutMolfile(doc, ids, { coordination: true }).molblock : '')), shown: shownKey, version: shownVersion, restores: shownRestores };
   // once the namer is running, every structure analysed gets its name without asking
   const prefs = analysisPrefs();

@@ -20,8 +20,11 @@ import { labelsOf } from './scheme-layout';
  */
 export type LookedUp = FragmentResult & { lookup?: string; lookupFailed?: boolean };
 
-/** What a structure is looked up by. */
-export const lookupOf = (r: LookedUp): string => r.lookup ?? r.smiles;
+/**
+ * What a structure is looked up by: '' when there is nothing to look it up by, or when what it is
+ * couldn't be worked out this time (`lookupFailed`), where its SMILES would be one enantiomer of a racemate.
+ */
+export const lookupOf = (r: LookedUp): string => (r.lookupFailed ? '' : r.lookup ?? r.smiles);
 
 /** A label that starts by saying its structure is racemic, "(±)-3", "rac-BINAP", "(RS)-3", "DL-3", or has a relative configuration, "rel-4a" (IUPAC Recommendations 2013, P-93). */
 const SAYS_GROUP = /^(?:\(? ?(±|\+ ?\/ ?[-−–]|[-−–] ?\/ ?\+)(?! ?(?:\d{0,4}\.\d|\d{1,4} ?(?:%|°|ppm\b|m?g\/|mg\b|mL\b|min\b|mol ?%|mmol\b|equiv|[mnµμ]M\b|kcal\b|kJ\b|[µμ][glL]\b|[nµμ]mol\b)|\d{1,4} (?:k?g|u[gLl]|L|hr?s?|s|sec|[mn]m|M|K|eq|[kM]?Hz|k?Pa|m?bar|atm|torr)(?![\w-])))|\( ?(?:(rac|RS|DL|D,L|dl|d,l)|rel) ?\)|([Rr]ac[-‐‑–\s]|[Rr]acemic\b|(?:DL|dl|D,L|d,l)[-‐‑–](?!\d{3}))|rel[-‐‑–](?!\d{3}))/;
@@ -87,6 +90,8 @@ function oneGroupOfAll(lookup: string): boolean {
 export async function addLookups(doc: Doc, given: { r: LookedUp; atoms: Iterable<number>; species: MolfileOptions['species'] }[], groups: readonly RepeatGroup[], analyze: (mols: { molblock: string; map: number[] }[]) => Promise<{ results: FragmentResult[] }>): Promise<void> {
   // (read twice, so not an iterator used up by the first)
   const of = given.map((x) => ({ ...x, atoms: [...x.atoms] }));
+  // (a failure is of the time before: each is worked out anew)
+  for (const { r } of of) delete r.lookupFailed;
   const said = of.some(({ r }) => !!r.smiles?.includes('@')) ? saidByLabel(doc) : new Map<number, '&' | 'o'>();
   const ask = of.flatMap(({ r, atoms, species }) => {
     if (r.error || r.tooDeep || !r.smiles || r.partial || !r.smiles.includes('@')) return [];
@@ -116,5 +121,5 @@ export async function addLookups(doc: Doc, given: { r: LookedUp; atoms: Iterable
   });
   if (!whole.length) return;
   const other = await analyze(whole.map((w) => w.mol)).catch(() => null);
-  whole.forEach(({ r }, i) => { const g = other?.results[i]; if (g && !g.error && g.smiles === r.smiles) r.lookup = r.smiles; });
+  whole.forEach(({ r }, i) => { if (!other) { r.lookupFailed = true; return; } const g = other.results[i]; if (g && !g.error && g.smiles === r.smiles) r.lookup = r.smiles; });
 }

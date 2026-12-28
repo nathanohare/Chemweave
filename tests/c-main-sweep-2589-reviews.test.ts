@@ -122,6 +122,9 @@ describe('a structure the engine could not be asked to look up', () => {
     // (and one not looked up is not named: the key would be of the structure as it was)
     expect(b).toContain('lookedUp[i] ? descriptorName(w.ex, w.r) : null');
     expect(fn('async function refreshDescriptors(')).toContain('if (r?.lookupFailed) continue;');
+    // (Find CAS RN and Look Up on PubChem say so, and the panel's run is made once more)
+    expect(fn('async function chosenLookup(')).toContain('if (r?.lookupFailed) {');
+    expect(fn('async function runAnalysis(')).toContain('if (lookupsFailed && !lookupsTriedAgain) setTimeout(() => scheduleAnalysis(true), 1500);');
   });
 });
 
