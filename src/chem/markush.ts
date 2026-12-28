@@ -3,17 +3,17 @@
 // it stands for, each drawn in full. Ideas from ReShiki's generic-structure expansion
 // (reshiki.com/developer/generic-structures); no code from it.
 
-import { Doc, copyCrossing, outsideValence, type Atom, type Bond, type Shape } from '../model';
+import { Doc, copyCrossing, outsideValence, type Atom, type Bond, type Caption, type Shape } from '../model';
 import { maxOf, minOf } from '../io/min-max';
 import { fillLabels, rGroupsOf } from './rgroup';
-import { graftGroup, isDrawnGroup, OWN_FIELDS, type DrawnGroup, type GroupValue } from './rgroup-draw';
+import { graftGroup, isDrawnGroup, OWN_FIELDS, settleGroupFlags, type DrawnGroup, type GroupValue, type PutGroup } from './rgroup-draw';
 import { toMolfile, type MolExport } from './molfile';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
 import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, statedH } from './elements';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
-import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
+import { addChiralFlag, flagOwners as ownersOf, flagsByAtom, flagsOfSource, isChiralFlag, putSourceFlags, type ChiralFlag } from './chiral-flag';
 import { groupNumberSource, groupsInUse } from '../group-numbers';
 import { makePin, pointShape, repinned, shapeAxis } from './pins';
 import { bracketedCopy, bracketsAt } from './bracket-refit';
@@ -474,11 +474,12 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
     const own = (s: GenericSite) => (s.kind === 'rgroup' ? s.atoms.filter((id) => tmp.atoms.get(id)?.label === s.label) : []);
     const whole = sites.map(own), made = fillLabels(tmp, new Set(sites.flatMap((s, i) => (s.kind === 'rgroup' ? s.atoms.filter((id) => !whole[i].includes(id)) : []))), values, L, failed);
     const rAtoms = sites.map((s, i) => [...whole[i], ...(s.kind === 'rgroup' ? made.filter((id) => tmp.atoms.get(id)?.label === s.label) : [])]);
+    const put: PutGroup[] = [];
     sites.forEach((s, i) => {
       const v = pick[i];
       if (v === undefined || v === '' || s.kind === 'position') return;
       if (isDrawnGroup(v)) {
-        for (const id of rAtoms[i]) if (!graftGroup(tmp, id, v, L)) failed?.add(s.label);
+        for (const id of rAtoms[i]) if (!graftGroup(tmp, id, v, L, put)) failed?.add(s.label);
         return;
       }
       if (s.kind === 'rgroup') {
@@ -528,6 +529,7 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         if (e) tmp.updateAtom(s.atom, { z: e.z, isotope: e.isotope, label: null, ...fresh });
       }
     });
+    settleGroupFlags(tmp, put, flagsByAtom(src, ids));
     // a variable attachment whose group was left out (R = H) has nothing to place
     for (const [id, a] of [...tmp.atoms]) if (a.multi && a.variable && !tmp.degree(id)) tmp.removeAtom(id);
   });
@@ -537,14 +539,14 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
 /**
  * A variant's molfile for telling which variants are the same structure: with its and/or stereo
  * groups, so the two enantiomers R1 and R2 swapped give at a racemic (and) center are one racemate.
- * `flag`: the source's chiral flag (Rac, Rel), which each copy is drawn with (drawCopies) and says the same.
+ * `flag`: the source's chiral flags (Rac, Rel) by its atoms (flagsOfSource), which each copy is drawn with (drawCopies) and says the same;
+ * one flag alone is the whole variant's.
  */
-export function variantMolfile(v: Doc, flag?: Shape): MolExport {
-  // (the source's flag covers every part of the variant; with none, the variant's own stands, which
-  // is the flag of a group drawn Abs, Rel or Rac, so two rows that differ only in it are two compounds)
-  const own = flag ?? [...v.shapes.values()].find(isChiralFlag);
-  const flagOwners = new Map<number, Shape>();
-  if (own) for (const id of v.atoms.keys()) flagOwners.set(minOf(v.fragmentOf(id)), own);
+export function variantMolfile(v: Doc, flag?: Shape | ReadonlyMap<number, Shape>): MolExport {
+  // (each part of the variant has the flag of the source's part it was made from; one with none, the variant's own, which is
+  // the flag of a group drawn Abs, Rel or Rac, so two rows that differ only in it are two compounds)
+  const flagOwners = new Map(ownersOf(v));
+  if (flag) for (const id of v.atoms.keys()) { const own = 'symbol' in flag ? flag : (flag as ReadonlyMap<number, Shape>).get(id); if (own) flagOwners.set(minOf(v.fragmentOf(id)), own); }
   return toMolfile(v, v.atoms.keys(), '', { enhanced: true, flagOwners });
 }
 
@@ -606,15 +608,16 @@ export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number, ids: Map<n
  * place. What belongs to the source structure `srcAtoms` comes with each copy, stuck to the
  * copy's own atoms: its chiral flag (drawn again below the copy) and the circled charges, lone
  * pairs, radical dots and orbitals stuck to its atoms, and ring fills. Text tied to the source
- * is left behind: it names that structure (its formula, its number). Returns each copy's atom
+ * is left behind: it names that structure (its formula, its number), but
+ * for `ions`, the counterions typed as text and grouped with it, which come grouped with each copy. Returns each copy's atom
  * ids, in the order of `variants`.
  */
-export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: readonly Doc[], where: { right: number | ((rows: { y1: number; y2: number }) => number); top: number }, measure: () => Measure, flagWidth?: (text: string, size: number) => number): number[][] {
+export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: readonly Doc[], where: { right: number | ((rows: { y1: number; y2: number }) => number); top: number }, measure: () => Measure, flagWidth?: (text: string, size: number) => number, ions: readonly Caption[] = []): number[][] {
   const src = new Set([...srcAtoms].filter((id) => doc.atoms.has(id)));
   const L = ownBondLength(doc, src);
-  const flag = structureFlag(doc, src);
+  const flags = flagsOfSource(doc, src);
   // what is stuck to the source, taken before the copies add their own
-  const stuck = [...doc.shapes.values()].filter((s) => s !== flag && !isChiralFlag(s) && (s.pin ? s.pin.ref.length > 0 && s.pin.ref.every((a) => src.has(a)) || (s.pin.on === 'atom' && src.has(s.pin.ref[0])) : !!s.ring?.length && s.ring.every((a) => src.has(a))));
+  const stuck = [...doc.shapes.values()].filter((s) => !isChiralFlag(s) && (s.pin ? s.pin.ref.length > 0 && s.pin.ref.every((a) => src.has(a)) || (s.pin.on === 'atom' && src.has(s.pin.ref[0])) : !!s.ring?.length && s.ring.every((a) => src.has(a))));
   const bracketed = bracketedCopy(doc, src);
   const maps = variants.map(() => new Map<number, number>());
   const made = variants.map((v, k) => copyVariant(doc, v, 0, 0, maps[k]));
@@ -623,6 +626,7 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
   const brackets = made.map((atoms, k) => (bracketed ? copyBrackets(doc, bracketed, atoms, maps[k]) : []));
   const boxes = made.map((atoms, k) => {
     const b = { ...structureBox(doc, new Set(atoms), m)! };
+    for (const c of ions) { const e = m.captionBox(c); b.x1 = Math.min(b.x1, e.x1); b.y1 = Math.min(b.y1, e.y1); b.x2 = Math.max(b.x2, e.x2); b.y2 = Math.max(b.y2, e.y2); }
     for (const { ends: e } of brackets[k]) { b.x1 = Math.min(b.x1, e.x1, e.x2); b.y1 = Math.min(b.y1, e.y1, e.y2); b.x2 = Math.max(b.x2, e.x1, e.x2); b.y2 = Math.max(b.y2, e.y1, e.y2); }
     return b;
   });
@@ -696,12 +700,28 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
       if (pair !== undefined && !pairs.has(pair)) pairs.set(pair, newBracketPair(doc));
       doc.addShape({ ...rest, x1: e.x1 + dx, y1: e.y1 + dy, x2: e.x2 + dx, y2: e.y2 + dy, ...(pair !== undefined ? { bracketPair: pairs.get(pair)! } : {}) });
     }
-    // (the variant's own flag where it has one, which a group drawn Abs, Rel or Rac gives it; else the source's)
-    const own = [...variants[k].shapes.values()].find(isChiralFlag) ?? flag;
-    if (own?.symbol) addChiralFlag(doc, atoms, own.symbol as ChiralFlag, flagWidth);
+    if (ions.length) {
+      // (a salt still: in the group the copy's own parts have, or one made for it)
+      const g = atoms.map((id) => doc.atoms.get(id)?.grp).find((x) => x !== undefined) ?? groupNumberSource(groupsInUse(doc))();
+      for (const id of atoms) doc.updateAtom(id, { grp: g });
+      for (const c of ions) {
+        const { id: _id, ...rest } = structuredClone(c);
+        for (const f of ['grpPath', 'grpName', 'piece', 'ole', 'alt', 'stack', 'attach'] as const) delete (rest as Record<string, unknown>)[f];
+        doc.addCaption({ ...rest, x: c.x + dx, y: c.y + dy, grp: g });
+      }
+    }
+    // (each part with the flag its own part of the source has; else the variant's own, which a group drawn Abs, Rel or Rac gives it)
+    putSourceFlags(doc, flags, (id) => ids.get(id), flagWidth);
+    for (const [first, own] of ownersOf(variants[k])) {
+      const at = ids.get(first), frag = at === undefined ? [] : [...doc.fragmentOf(at)];
+      if (frag.length && !structureFlagged(variants[k], first, flags)) addChiralFlag(doc, frag, own.symbol as ChiralFlag, flagWidth);
+    }
   });
   return made;
 }
+
+/** Has the part of a variant that atom is in the flag of the source's part it was made from? */
+const structureFlagged = (v: Doc, id: number, flags: ReadonlyMap<number, Shape>): boolean => [...v.fragmentOf(id)].some((x) => flags.has(x));
 
 /**
  * Where the source's repeat brackets go round a copy's own atoms (`atoms`; `ids`: the source's atoms to the copy's). A pair

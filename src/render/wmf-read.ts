@@ -90,6 +90,8 @@ export function dibInWmf(wmf: Uint8Array, most = 50e6, spend?: (pixels: number) 
       if (!noBrush(op) || op === 0xaa || (fn === 0x0f43 && v.getUint16(at + 10, true) !== 0)) return null;
       const core = v.getUint32(data, true) === 12;
       const w = core ? v.getUint16(data + 4, true) : v.getInt32(data + 4, true), h = core ? v.getUint16(data + 6, true) : Math.abs(v.getInt32(data + 8, true));
+      // (a size below one is no bitmap's, and would give pixels back to the budget)
+      if (w <= 0 || h <= 0) return null;
       // (all of it, and neither mirrored nor upside down)
       if (v.getInt16(from, true) !== h || v.getInt16(from + 2, true) !== w || v.getUint32(from + 4, true) !== 0 || v.getInt16(from + 8, true) <= 0 || v.getInt16(from + 10, true) <= 0) return null;
       drawn.push({ op, w, h, dib: wmf.subarray(data, at + size), place: JSON.stringify([[8, 10, 12, 14].map((k) => v.getInt16(from + k, true)), mapping]) });

@@ -2,15 +2,17 @@
 // point (a wavy line on the end of a bond), put on a core in place of its R label. The atom the R label
 // was on becomes the group's first atom, so what names it (a repeat unit, a multicenter point) still does.
 
-import { copyCrossing, enhancedGroupsFor, outsideValence, type Atom, type Bond, type Contents, type Doc } from '../model';
+import { copyCrossing, enhancedGroupsFor, usedStereoGroups, outsideValence, type Atom, type Bond, type Contents, type Doc } from '../model';
 import { ACS_1996 } from '../style';
 import { structureDoc } from '../sheet/structure-doc';
 import { atomLabelGraph, isGenericLabel, type MiniGraph } from './labels';
-import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
+import { addChiralFlag, flagOwners, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
 import { labelBridge } from './diatomic-bridge';
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { configurationShown } from './shown-configuration';
 import { bracketRegions } from './polymer';
+import { stereocentresWithLabels } from './stereo';
+import { maxOf } from '../io/min-max';
 
 /** A group drawn out from an attachment point, and what the table shows for it: its drawing, or `text` (4-MeOC6H4) when given. */
 export interface DrawnGroup { drawing: Contents; text?: string }
@@ -84,7 +86,10 @@ const chargeInLabel = <T extends Partial<Atom>>(a: T): T => { if (!a.hideCharge 
  * says what its wedges mean (text, arrows and other shapes beside it are no part of a group).
  */
 export function groupOnly(drawing: Contents): Contents {
-  return { atoms: drawing.atoms.map(chargeInLabel), bonds: drawing.bonds, captions: [], arrows: [], shapes: drawing.shapes.filter(isChiralFlag) };
+  const flags = drawing.shapes.filter(isChiralFlag);
+  // (one that is hidden, or left beside it and nobody's, is no flag of it)
+  const own = flags.length ? new Set([...flagOwners(structureDoc({ ...drawing, shapes: flags }, ACS_1996)).values()].map((s) => s.id)) : null;
+  return { atoms: drawing.atoms.map(chargeInLabel), bonds: drawing.bonds, captions: [], arrows: [], shapes: flags.filter((s) => own!.has(s.id)) };
 }
 
 /** The chiral flag of a drawn group ('Absolute', 'Relative' or 'Racemic'), where it has one. */
@@ -120,13 +125,54 @@ function openAngle(taken: readonly number[], at = 0.5): number {
   return best + size * at;
 }
 
+/** A drawn group put on a core: its atoms there, and the chiral flag it was drawn with. */
+export interface PutGroup { atoms: ReadonlySet<number>; flag?: ChiralFlag }
+
+/**
+ * Say in a compound what the chiral flags its groups were drawn with say of their stereocenters. A flag speaks for a whole
+ * structure, so the compound gets one only where that is what each part says: one group alone shows a configuration, or all
+ * that do are drawn Abs. Otherwise each flagged group's own centers are marked with it (Rac: an AND group of their own, Rel: an
+ * OR group, Abs: absolute), so no flag speaks for the core's centers or another group's. `core`: the flag the core's structures
+ * have, by their atoms, which the compound keeps.
+ */
+export function settleGroupFlags(doc: Doc, groups: readonly PutGroup[], core: ReadonlyMap<number, { flag: ChiralFlag }> = new Map()): void {
+  if (!groups.some((g) => g.flag)) return;
+  const done = new Set<number>();
+  for (const { atoms } of groups) {
+    const first = [...atoms].find((x) => doc.atoms.has(x));
+    if (first === undefined || done.has(first)) continue;
+    const whole = doc.fragmentOf(first);
+    for (const x of whole) done.add(x);
+    const here = groups.filter((g) => [...g.atoms].some((x) => whole.has(x)));
+    if (!here.some((g) => g.flag)) continue;
+    const shown = configurationShown(doc, whole), grafted = new Set(here.flatMap((g) => [...g.atoms]));
+    let own = structureFlag(doc, whole)?.symbol as ChiralFlag | undefined;
+    if (!own) for (const x of whole) { own = core.get(x)?.flag; if (own) break; }
+    const says = here.filter((g) => [...g.atoms].some((x) => shown.has(x))), flags = new Set((says.length ? says : here).map((g) => g.flag));
+    const alone = ![...shown].some((x) => !grafted.has(x)) && flags.size === 1 && (says.length < 2 || flags.has('Absolute'));
+    if (!own && alone) { addChiralFlag(doc, [...whole], [...flags][0]!); continue; }
+    const centers = stereocentresWithLabels(doc, whole);
+    for (const g of says) {
+      if (!g.flag || (g.flag === own && own === 'Absolute')) continue;
+      const type = g.flag === 'Absolute' ? 'abs' as const : g.flag === 'Racemic' ? 'and' as const : 'or' as const;
+      let group: number | undefined;
+      for (const x of g.atoms) {
+        if (!shown.has(x) || !centers.has(x) || doc.atoms.get(x)?.enhStereo) continue;
+        if (type !== 'abs') group ??= maxOf([0, ...usedStereoGroups(doc)[type]]) + 1;
+        doc.updateAtom(x, { enhStereo: type === 'abs' ? { type } : { type, group } });
+      }
+    }
+  }
+}
+
 /**
  * Put a drawn group in place of the R label on atom `id` of `doc`, inside an edit: turned to point away from
  * the core, at the core's bond length. False, with nothing changed, when it can't be: a drawing that is no one
  * group, wedges on both sides of the one bond, which can't say both centers' configurations, or a double bond
- * to an atom of the core with no hydrogen left for it, or from the core to such an atom of the group.
+ * to an atom of the core with no hydrogen left for it, or from the core to such an atom of the group. `groups`, when
+ * given, gets what was put on, for settleGroupFlags once the last group is.
  */
-export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: number): boolean {
+export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: number, groups?: PutGroup[]): boolean {
   const a = doc.atoms.get(id);
   const g = structureDoc(group.drawing, doc.style);
   const at = anchor(g);
@@ -197,14 +243,11 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
       doc.addBond(a1 === point.id ? far : id, a1 === point.id ? id : far, order, display, { ...more, id: joint.id });
     } else if (order > joint.order) doc.updateBond(joint.id, { order, display: 'solid' });
   }
-  // (the flag drawn beside the group says what its wedges mean: it goes on the structure the group
-  // is put into, so that a group drawn Abs, Rel or Rac is not read as something else. Only where
-  // nothing was said there before: a flag covers the whole structure, so one put on a core that
-  // shows a configuration of its own would speak for centers the group says nothing about.)
-  const flag = groupFlag(group);
-  const grafted = new Set([id, ...[...ids.values()].filter((x) => doc.atoms.has(x))]);
-  const elsewhere = [...configurationShown(doc, doc.atoms.keys())].some((x) => !grafted.has(x));
-  if (flag && !elsewhere && !structureFlag(doc, [id])) addChiralFlag(doc, [...grafted], flag);
+  // (the flag drawn beside the group says what its wedges mean: settled once every group is on, so that it is the same
+  // whichever was put on first)
+  const put: PutGroup = { atoms: new Set([id, ...[...ids.values()].filter((x) => doc.atoms.has(x))]), flag: groupFlag(group) };
+  if (groups) groups.push(put);
+  else settleGroupFlags(doc, [put]);
   // (drawn apart from the core, the group says nothing of E or Z at the bond between them)
   if (joint) eitherWay(doc, doc.bondBetween(id, other(joint, id)));
   return true;

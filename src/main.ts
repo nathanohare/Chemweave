@@ -127,7 +127,7 @@ import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { moveStructure } from './chem/move-structure';
 import { BRACKETS_UNSETTLED, relaidWithBrackets, timesUnsettled, type Relaid } from './chem/bracket-refit';
-import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
+import { addChiralFlag, chiralPrefs, flagOwners, flagsOfSource, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
 import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readMenuClipboard, readWebClipboard, readWebMenu, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused, NO_TEXT_IN_DRAWING } from './io/clipboard';
@@ -20857,6 +20857,11 @@ function withGroupedIons(root: number): number[] {
   return ids;
 }
 
+/** The counterions typed as text (BF4−) and grouped with a structure's atoms (withGroupedIons): counted and copied with it as the drawn ones are. */
+function typedIonsOf(root: number, ids: readonly number[]): Caption[] {
+  return chargedWithRepeats(doc, [...doc.fragmentOf(root)], repeatGroups(doc)) ? groupedIons(doc, ids, editor.measure()) : [];
+}
+
 /**
  * Chemistry > Polymers and R-Groups > R-Group Table: a table under a core structure with R groups (R1, R2…) listing what
  * each group is in each compound, with each compound's number, formula and mass calculated by
@@ -20883,7 +20888,7 @@ async function rGroupTable(): Promise<void> {
   };
   // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
   const massesOf = (values: GroupValue[][]): Promise<RowMass[]> => {
-    const mols = rowMolfiles(doc, ids, labels, values.map((v) => ({ values: v })));
+    const mols = rowMolfiles(doc, ids, labels, values.map((v) => ({ values: v })), placeSpecies(doc, typedIonsOf(root, ids), editor.measure()));
     return rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))),
       (m, r) => (m?.left.length ? countedRow(doc, m, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins)) : undefined));
   };
@@ -21045,7 +21050,7 @@ async function expandGeneric(): Promise<void> {
   let unchecked = 0, failed = false;
   if (got.dedupe === 'true') {
     // (with the chiral flag each copy is drawn with: a racemate marked Rac is one too)
-    const flag = structureFlag(doc, ids);
+    const flag = flagsOfSource(doc, ids);
     const mols = variants.map((v) => variantMolfile(v, flag));
     // (only the SMILES are needed, not the analysis's properties)
     const res = await chem.smiles(mols.map((m) => ({ molblock: m.molblock }))).catch(() => null);
@@ -21068,7 +21073,7 @@ async function expandGeneric(): Promise<void> {
   if (!keep.length) { flash(unfit ? `Nothing to draw: the drawn group can't take the place of ${unfitAt}. Change it in the R-Group Table and expand again.` : 'Nothing to draw: every choice left the structure empty.', 8000); return; }
   rGroupLast.prefix = got.prefix;
   // the source's box with its labels, so the copies start clear of it and level with its top
-  const coreAtoms = new Set(ids);
+  const coreAtoms = new Set(ids), ions = typedIonsOf(root, ids);
   const coreBox = structureBox(doc, coreAtoms, editor.measure()) ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
   // to the right of everything on the page at the heights the copies take, so nothing is drawn over (worked out before
   // the copies are on the page)
@@ -21077,7 +21082,7 @@ async function expandGeneric(): Promise<void> {
   const numbers = rowNumbers(keep.length, got.prefix);
   let made: number[][] = [];
   doc.edit('Expand Generic Structure', () => {
-    made = drawCopies(doc, ids, keep.map((vi) => variants[vi]), { right, top: coreBox.y1 }, () => editor.measure(), (t, size) => measureText(t, size));
+    made = drawCopies(doc, ids, keep.map((vi) => variants[vi]), { right, top: coreBox.y1 }, () => editor.measure(), (t, size) => measureText(t, size), ions);
     const m = editor.measure();
     keep.forEach((vi, k) => {
       const atoms = made[k];

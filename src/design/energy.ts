@@ -1858,7 +1858,13 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       // (a text of the structure typed over where it is; its looks alone are kept with the diagram's other labels, keepLabels)
       const captions = c.captions.map((t) => {
         const live = liveText(texts, t, off);
-        if (!live || plainText(live.runs) === plainText(t.runs)) return t;
+        if (!live) return t;
+        if (plainText(live.runs) === plainText(t.runs)) {
+          // (the same words, dragged somewhere else by hand: where they are now)
+          if (textAt(live, t, off)) return t;
+          changed = true;
+          return { ...t, x: live.x - off.x, y: live.y - off.y };
+        }
         changed = true;
         const { paras: _p, width: _w, ...rest } = t;
         return { ...rest, x: live.x - off.x, y: live.y - off.y, ...(live.width !== undefined ? { width: live.width } : {}), runs: structuredClone(live.runs), ...(live.paras ? { paras: structuredClone(live.paras) } : {}) };
@@ -1979,15 +1985,20 @@ function shiftBetween(from: Shape[], to: Shape[]): Vec | null {
   return from.some((s, i) => off(s.x1, to[i].x1, by.x) || off(s.x2, to[i].x2, by.x) || off(s.y1, to[i].y1, by.y) || off(s.y2, to[i].y2, by.y)) ? null : by;
 }
 
-/** The text among `texts` that is a structure's text `t` where the diagram put it, `off` from the stored place, typed over or not. */
-function liveText(texts: Caption[], t: Caption, off: Vec, taken?: ReadonlySet<Caption>): Caption | undefined {
+/** Is this text where the diagram put a structure's text `t`, `off` from the stored place? */
+function textAt(x: Caption, t: Caption, off: Vec): boolean {
   // (centered and right-aligned text keeps its middle or right end while it is typed, and starts elsewhere: found by that)
   const spot = (t: Caption): Vec => {
     const by = t.wrap !== undefined ? 0 : t.justify === 'center' ? (t.width ?? 0) / 2 : t.justify === 'right' ? t.width ?? 0 : 0, a = ((t.rot ?? 0) * Math.PI) / 180;
     return { x: t.x + by * Math.cos(a), y: t.y + by * Math.sin(a) };
   };
   const at = (p: Vec, q: Vec) => Math.abs(p.x - q.x - off.x) < 0.05 && Math.abs(p.y - q.y - off.y) < 0.05;
-  const here = texts.find((x) => at(x, t)) ?? texts.find((x) => at(spot(x), spot(t)));
+  return at(x, t) || at(spot(x), spot(t));
+}
+
+/** The text among `texts` that is a structure's text `t` where the diagram put it, `off` from the stored place, typed over or not. */
+function liveText(texts: Caption[], t: Caption, off: Vec, taken?: ReadonlySet<Caption>): Caption | undefined {
+  const here = texts.find((x) => Math.abs(x.x - t.x - off.x) < 0.05 && Math.abs(x.y - t.y - off.y) < 0.05) ?? texts.find((x) => textAt(x, t, off));
   if (here) return here;
   // (dragged somewhere else by hand, a compound number say: found by what it says, where one text of
   // the diagram says that and nothing else does, so the drawing keeps it instead of losing it)

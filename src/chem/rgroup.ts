@@ -5,12 +5,13 @@
 import { Doc, type Atom } from '../model';
 import { maxOf } from '../io/min-max';
 import { isGenericLabel, rCountedAfter, tokenize } from './labels';
-import { haptoJoins, toMolfile, type MolExport } from './molfile';
+import { haptoJoins, toMolfile, type MolExport, type MolfileOptions } from './molfile';
+import { flagsByAtom, flagsOfSource, putSourceFlags } from './chiral-flag';
 import { hasWildcard } from './formula';
 import { isHidden } from '../live/visible';
 import { bracketRegions, expandNumbered, movedCuts, repeatGroups, cutBondAtoms, unpairedRepeatAtoms, unpairedRepeats, type RepeatGroup } from './polymer';
 import { inPolygon } from '../geom';
-import { graftGroup, groupGiven, groupText, isDrawnGroup, openLabel, type GroupValue } from './rgroup-draw';
+import { graftGroup, groupGiven, groupText, isDrawnGroup, openLabel, settleGroupFlags, type GroupValue, type PutGroup } from './rgroup-draw';
 import type { CopiedDrawing } from '../io/table-clip';
 import type { DocStyle } from '../style';
 import type { TextRun } from '../model';
@@ -155,7 +156,12 @@ export function withGroups(doc: Doc, atomIds: Iterable<number>, values: Record<s
     for (const id of made) { const v = typedOf(valueIn(values, tmp.atoms.get(id)!.label!)); if (v) tmp.updateAtom(id, { ...TYPED, z: v === 'H' ? 1 : 6, label: v === 'H' ? null : v }); }
     // (the core's own R labels, not one left in a group as drawn or typed)
     const drawn = [...ids, ...made].flatMap((id) => { const l = tmp.atoms.get(id)?.label, v = l && isGenericLabel(l) ? valueIn(values, l) : undefined; return isDrawnGroup(v) ? [[id, l!, v] as const] : []; });
-    for (const [id, l, v] of drawn) if (!graftGroup(tmp, id, v, L)) failed?.add(l);
+    const put: PutGroup[] = [];
+    for (const [id, l, v] of drawn) if (!graftGroup(tmp, id, v, L, put)) failed?.add(l);
+    // (the core's own flags say of the compound what they said of it)
+    const flags = flagsOfSource(doc, ids);
+    settleGroupFlags(tmp, put, flagsByAtom(doc, ids));
+    putSourceFlags(tmp, flags, (id) => id);
   });
   return tmp;
 }
@@ -186,9 +192,9 @@ function medianBond(doc: Doc): number {
 }
 
 /** The compound with these groups in place of the R labels (withGroups), as a molfile. An atom that isn't one of `doc`'s is -1 in its map. */
-export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<string, GroupValue>): MolExport {
+export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<string, GroupValue>, species?: MolfileOptions['species']): MolExport {
   const ids = new Set(atomIds), tmp = withGroups(doc, ids, values);
-  const m = toMolfile(tmp, tmp.atoms.keys());
+  const m = toMolfile(tmp, tmp.atoms.keys(), '', species?.length ? { species } : {});
   return { ...m, map: m.map.map((id) => (ids.has(id) ? id : -1)) };
 }
 
@@ -348,8 +354,9 @@ function unknownRepeat(doc: Doc, ids: ReadonlySet<number>): boolean {
  * with a label that could be anything (R, Ar, OAr, #366) or that can't be read has no one formula
  * or mass. A plain attachment point, with no label, is no such group. Nor does any row have one with
  * brackets that give no number or letter (unknownRepeat). A polymer's n is left for the caller to count (`left`).
+ * `species`: the counterions typed as text beside the core, in each row's compound too.
  */
-export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readonly string[], rows: readonly { values: readonly GroupValue[] }[]): (RowExport | null)[] {
+export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readonly string[], rows: readonly { values: readonly GroupValue[] }[], species?: MolfileOptions['species']): (RowExport | null)[] {
   // Expand the core once, including any R labels inside a repeated unit.
   const ids = new Set(atomIds);
   if (unknownRepeat(doc, ids)) return rows.map(() => null);
@@ -358,7 +365,7 @@ export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readon
   const left = (expanded?.left ?? groups).filter((g) => g.count !== 1);
   return rows.map((r) => {
     if (!r.values.every(groupGiven)) return null;
-    const m = substituted(expanded?.doc ?? doc, expanded?.ids ?? atomIds, Object.fromEntries(labels.map((l, k) => [l, r.values[k]])));
+    const m = substituted(expanded?.doc ?? doc, expanded?.ids ?? atomIds, Object.fromEntries(labels.map((l, k) => [l, r.values[k]])), species);
     if (m.unknownLabels.length || m.generic.some(([, l]) => l)) return null;
     // (where a crossing bond is now, and what holds a hapto complex together, before the copies lose their numbers)
     const more = { left, groups, moved: movedCuts(expanded, m), joins: haptoJoins(expanded?.doc ?? doc, m) };

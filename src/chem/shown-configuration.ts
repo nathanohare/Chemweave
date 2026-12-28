@@ -2,18 +2,40 @@
 // what the PowerPoint and Word readers check before saying a flipped structure came in mirrored.
 
 import type { Doc } from '../model';
+import { atomLabelGraph } from './labels';
 import { depthCentres } from './ring-views';
 import { meetsCentre, stereocentresWithLabels, stereoAnchor, stereoSense } from './stereo';
 
-/** The atoms among `ids` that are part of a configuration the drawing shows (a wedge, a hash or an H-Dot): what a label such as (±), or a chiral flag, speaks for. */
+/**
+ * The atoms among `ids` whose configuration the drawing shows: by a wedge or hash (the atom it describes, not the one at its far
+ * end), a bold or dashed bond at a stereocenter, an H-Dot, a ring drawn in perspective, or a label that has it in its abbreviation.
+ * What a label such as (±), or a chiral flag, speaks for.
+ */
 export function configurationShown(doc: Doc, ids: Iterable<number>): Set<number> {
   const out = new Set<number>(), held = new Set(ids);
+  let centres: Set<number> | null = null;
   for (const b of doc.bonds.values()) {
     if (!held.has(b.a1) || !held.has(b.a2)) continue;
-    // (a wedge on a double bond says nothing of a configuration: stereoSense)
-    if ((b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') && stereoSense(b) !== null) { out.add(b.a1); out.add(b.a2); }
+    // (a wedge on a double bond says nothing of a configuration: stereoSense; nor does a wavy bond, which says it isn't known)
+    const sense = stereoSense(b), at = sense === null || sense === 'either' ? null : stereoAnchor(doc, b);
+    if (at === null) continue;
+    // (a bold or dashed bond is a line weight, unless it is at a stereocenter: as chiralShown has it)
+    if (b.display === 'bold' || b.display === 'dash') {
+      centres ??= stereocentresWithLabels(doc, held);
+      if (!centres.has(at) || !meetsCentre(doc, b, at)) continue;
+    }
+    out.add(at);
   }
-  for (const id of held) if (doc.atoms.get(id)?.hDot) out.add(id);
+  const seen = new Set<number>();
+  for (const id of held) {
+    const a = doc.atoms.get(id);
+    if (!a) continue;
+    if (a.hDot || (a.label && !a.multi && atomLabelGraph(a)?.atoms.some((x) => x.chiral))) out.add(id);
+    if (seen.has(id)) continue;
+    const f = doc.fragmentOf(id);
+    for (const x of f) seen.add(x);
+    if (f.size >= 6) for (const x of depthCentres(doc, f)) if (held.has(x)) out.add(x);
+  }
   return out;
 }
 

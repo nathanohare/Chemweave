@@ -136,7 +136,7 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     const own = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? []));
     // (how the step was made is worked out only for structures of a size the search can take, as the
     // hint is: on a polymer the two rules walk every fragment again for every leaving group)
-    const known = cfg.pairs?.length || A.nodes.size * B.nodes.size > MADE_LIMIT ? null : acylTransfer(A, B, new Map()) ?? acetal(A, B, new Map());
+    const known = cfg.pairs?.length || A.nodes.size * B.nodes.size > MADE_LIMIT || Math.max(A.nodes.size, B.nodes.size) > MADE_SIDE ? null : acylTransfer(A, B, new Map()) ?? acetal(A, B, new Map());
     const nmap = known ? byHowMade(doc, A, B, own, chemMap(doc, A, B, hint, known)) : own;
     const bmap = matchBonds(A, B, nmap);
     if (opts.arrow !== undefined && !inUse) {
@@ -214,6 +214,8 @@ function handPairs(A: MScene, B: MScene, pairs: [string, string][] | undefined):
 const HINT_LIMIT = 50 * 50;
 /** Up to this many pairs of atoms, the ester, amide and acetal rules are tried (a polymer is far past it). */
 const MADE_LIMIT = 1000 * 1000;
+/** The most atoms on either side for that search, which goes through each side by itself too. */
+const MADE_SIDE = 3000;
 
 /**
  * What an atom is, for pairing: its element and isotope (a deuterium is not a hydrogen, nor ¹⁸O an

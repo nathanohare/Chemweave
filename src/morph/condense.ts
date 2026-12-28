@@ -19,6 +19,9 @@ type Keys = ReadonlySet<string>;
 const cut = (p: string, q: string) => (p < q ? `${p}|${q}` : `${q}|${p}`);
 
 /** One drawing as a graph of elements, with a bond left out where asked. */
+/** The most atoms gone through, each time counted, looking for how a step was made: a polymer with a leaving group on every unit has more. */
+const WALKED = 500_000;
+
 class Graph {
   readonly frags = new Map<string, Set<string>>();
   constructor(readonly sc: MScene) {
@@ -167,6 +170,8 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
   if (oxides(B) > oxides(A)) return null;
   let spent = 0;
   const spend = () => ++spent <= BUDGET;
+  let walked = 0;
+  const walk = (atoms: number) => (walked += atoms) <= WALKED;
   // the groups that can leave: from an acyl carbon, or the OH of a tertiary alcohol
   // (what stays behind is worked out from the fragment and the group when it is wanted, not kept
   // for every leaving group: a copy of the whole fragment each time fills the memory of a polymer)
@@ -177,9 +182,9 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
     if (!acyl && !tertiary) continue;
     for (const l of A.nbr(centre)) {
       if (A.order(centre, l) !== 1 || !['7', '8', '16', '9', '17', '35', '53'].includes(A.z(l))) continue;
-      // (each side() walks the fragment, so a big one is given up on here as it is below)
-      if (!spend()) return null;
       const group = A.side(l, centre);
+      // (each side() walks the fragment and is kept: a big one with many such bonds is given up on)
+      if (!walk(group.size)) return null;
       if (group.has(centre) || (tertiary && (group.size > 1 || A.z(l) !== '8'))) continue;
       // (a tertiary ester loses its alkyl group as a cation: not an acyl transfer)
       if (acyl && A.nbr(l).some((q) => q !== centre && A.tertiary(q))) continue;
@@ -197,7 +202,8 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
     for (const c of product) for (const x of B.nbr(c)) {
       const tertiary = B.tertiary(c);
       if ((!B.acyl(c) && !tertiary) || B.order(c, x) !== 1 || !['7', '8', '16'].includes(B.z(x))) continue;
-      const open = B.side(c, x).has(x);
+      const beyond = B.side(c, x), open = beyond.has(x);
+      if (!walk(beyond.size)) return null;
       for (const g of leaving) {
         if (g.tertiary !== tertiary) continue;
         // the other reactant: a molecule of its own, or the same one where a ring closes
@@ -205,6 +211,7 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
           if (g.frag.size - g.group.size + other.size !== product.size) continue;
           // (a tertiary alcohol with an acid: the acid stays whole, whichever of the two is asked about)
           if (g.tertiary ? !isAcid(other) : g.group.size === 1 && isAcid(g.frag) && [...other].some((o) => A.z(o) === '8' && A.nbr(o).length === 1 && A.nbr(o).some((q) => A.tertiary(q)))) continue;
+          if (!walk(product.size)) return null;
           const as = new Set([...staysOf(g), ...other]);
           if (kinds(A, as) !== made) continue;
           for (const m of isomorphisms(A, B, as, product, [[g.centre, c]], [cut(c, x)], spend)) {
@@ -229,6 +236,7 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
   const A = new Graph(As), B = new Graph(Bs);
   let spent = 0;
   const spend = () => ++spent <= BUDGET;
+  let walked = 0;
   // each of its two O or S comes from an alcohol or thiol, so is on another carbon too (not a hydrate's or hemiacetal's OH)
   const fromAlcohol = (c: string, x: string) => B.nbr(x).some((q) => q !== c && B.z(q) === '6');
   const single = (g: Graph, k: string) => g.nbr(k).filter((q) => ['8', '16'].includes(g.z(q)) && g.order(k, q) === 1);
@@ -253,6 +261,7 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
         const taken = [...others.map((f) => [f]), ...others.flatMap((f, i) => others.slice(i + 1).map((g) => [f, g]))];
         for (const fs of taken) {
           if (stays.length + fs.reduce((n, f) => n + f.size, 0) !== product.size) continue;
+          if ((walked += product.size) > WALKED) return null;
           const as = new Set([...stays, ...fs.flatMap((f) => [...f])]);
           if (kinds(A, as) !== made) continue;
           for (const m of isomorphisms(A, B, as, product, [[centre, c]], on.map((x) => cut(c, x)), spend)) {
