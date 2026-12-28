@@ -450,7 +450,8 @@ describe('an Excel report with a simulated pattern on another sheet', () => {
 describe('documents linked to an SI closed without saving', () => {
   it('follow its file again', () => {
     const changed = vi.fn();
-    const siClosed = runnable<(si: unknown, st: unknown) => void>(body('function siClosed('), 'siClosed', { siChanged: changed });
+    const bumped: string[] = [];
+    const siClosed = runnable<(si: unknown, st: unknown) => void>(body('function siClosed('), 'siClosed', { siChanged: changed, siBump: (k: string) => bumped.push(k) });
     siClosed({ key: '/w/Example.chemsi' }, { discarded: true, counter: { dirty: false } });
     expect(changed).toHaveBeenCalledWith('/w/Example.chemsi');
     changed.mockClear();
@@ -458,6 +459,8 @@ describe('documents linked to an SI closed without saving', () => {
     siClosed({ key: 'a' }, { discarded: false, counter: { dirty: false } });
     siClosed({ key: 'a' }, undefined);
     expect(changed).not.toHaveBeenCalled();
+    // (but what was compiled from it while it was open is dropped: nothing reads that project again)
+    expect(bumped).toEqual(['a', 'a']);
     // (once it is closed)
     expect(main).toContain('await closeSiProject(si); siClosed(si, st); })();');
   });
@@ -470,6 +473,7 @@ describe('a linked SI that could not be read', () => {
     const compile = vi.fn(async () => (there ? { title: 'Example' } : null));
     const access = runnable<Access>(body('const siAccess: SiAccess = {', '\n};\n'), 'siAccess', {
       siCompiled: new PathMap(), siVersionOf: () => '0.0', compileForLink: compile, flash: () => {}, rereadLinkedSi: async () => false,
+      siLinked: new PathMap(), siBump: () => {}, ws: { tabs: [] }, samePath: (a: string, b: string) => a === b,
     });
     const link = { path: '/w/Example.chemsi' };
     expect(await access.view(link)).toBeNull();
