@@ -34,6 +34,7 @@ import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, imp
 import { hLabel, labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
+import { labelJoinAt } from '../chem/labels';
 import { ionCharge, ionOfOneMass } from '../chem/species';
 import { cutTo } from '../text/space-runs';
 import { bringNear, MAX_PLACE, soundLengths, soundNumbers, type PlaceIn } from './far-places';
@@ -599,15 +600,18 @@ function chemSig(atoms: SigAtom[], bonds: SigBond[]): string {
   }
   return atoms.map((a) => `${own(a)}[${near.get(a.key)!.sort().join(',')}]`).sort().join(';') + '|' + geo.sort().join(';');
 }
-/** `letterA` and `letterB`: the letter of a label the bond meets at each end (c4w:beginAttach, c4w:endAttach), '' or left out where it says none. `spin`: d or t for a doublet or triplet (a singlet's 1 is every ordinary atom's too, so not told); `h`: its hydrogenCount, '' when not given; `enh`: its enhanced stereo group (abs, and1, or2). */
+/** `letterA` and `letterB`: the atom of a label the bond meets at each end by its letter (c4w:beginAttach, c4w:endAttach), '' or left out for the first. `spin`: d or t for a doublet or triplet (a singlet's 1 is every ordinary atom's too, so not told); `h`: its hydrogenCount, '' when not given; `enh`: its enhanced stereo group (abs, and1, or2). */
 /** `hand`: its configuration as a chair's shape shows it (Hand), its neighbors by key. */
 interface SigAtom { key: string; type: string; charge: number; iso: number; spin?: string; h?: string; enh?: string; x: number; y: number; rad?: boolean; hand?: { nbrs: string[]; sign: number } }
 interface SigBond { a: string; b: string; order: string; stereo: string; kind?: string; letterA?: string; letterB?: string }
 
-/** The letters a bond meets, as a kept name's signature has them: only those readCml takes. */
-function lettersMet(from: string | number | null | undefined, to: string | number | null | undefined): Pick<SigBond, 'letterA' | 'letterB'> {
-  const of = (v: string | number | null | undefined) => { const n = Number(v); return Number.isInteger(n) && n > 0 && n < MAX_CML_LABEL ? String(n) : ''; };
-  const p = of(from), q = of(to);
+/** The atoms of labels a bond meets by their letters, as a kept name's signature has them: '' for a label's first atom, which no letter says too. */
+function lettersMet(from: string | number | null | undefined, to: string | number | null | undefined, labels: readonly (string | null | undefined)[]): Pick<SigBond, 'letterA' | 'letterB'> {
+  const [p, q] = [from, to].map((v, i) => {
+    const n = Number(v), label = labels[i];
+    if (!label || !Number.isInteger(n) || n <= 0 || n >= MAX_CML_LABEL) return '';
+    return String(labelJoinAt(label, 1, n, 1, false).k || '');
+  });
   return p || q ? { letterA: p, letterB: q } : {};
 }
 
@@ -817,6 +821,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
         hand: undefined as SigAtom['hand'],
       };
     });
+    const labelOf = new Map(atoms.map((a) => [a.key, elementNumber(a.type) === undefined ? a.type : null]));
     const bondArr = kids(m).find((k) => k.localName === 'bondArray');
     const bonds = bondArr ? kids(bondArr).filter((k) => k.localName === 'bond').map((b) => {
       const [a, z] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
@@ -832,7 +837,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
       // told by `hand`, as writeCml's signature has it; `drawn`: read here as that wedge, its shape not showing it)
       const chair = notes.wedges.has(notes.ids.get(b) ?? -1);
       const drawn = chair && drawnAs.get(notes.ids.get(b)!) !== 'solid' ? mark : '';
-      return { a, b: z, ...lettersMet(b.getAttributeNS(C4W_NS, 'beginAttach') ?? b.getAttribute('c4w:beginAttach'), b.getAttributeNS(C4W_NS, 'endAttach') ?? b.getAttribute('c4w:endAttach')), order: orderOut(order), stereo: !chair && ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '', ...(kind ? { kind } : {}), looks, drawn, from: chair ? a : '' };
+      return { a, b: z, ...lettersMet(b.getAttributeNS(C4W_NS, 'beginAttach') ?? b.getAttribute('c4w:beginAttach'), b.getAttributeNS(C4W_NS, 'endAttach') ?? b.getAttribute('c4w:endAttach'), [labelOf.get(a), labelOf.get(z)]), order: orderOut(order), stereo: !chair && ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '', ...(kind ? { kind } : {}), looks, drawn, from: chair ? a : '' };
     }) : [];
     if (hands.size) {
       const keyOf = new Map(atoms.map((a) => [notes.ids.get(a.el), a.key]));
@@ -986,10 +991,11 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       // (a configuration a chair's shape shows, so one changed there is a changed structure)
       ...(hands.has(a.id) ? { hand: { nbrs: hands.get(a.id)!.nbrs.map((id) => atomId.get(id) ?? ''), sign: hands.get(a.id)!.sign } } : {}),
     }));
+    const labelAt = new Map(atoms.map((a) => [a.id, a.label]));
     const sigBonds = (): SigBond[] => bonds.map((b) => {
       // (as the c4w:display written names it: a partial bond's dashes are its order's, not a look of its own)
       const kind = (SIG_KINDS as readonly string[]).includes(b.display) && b.display !== plainLook(b) ? b.display : '';
-      return { a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, ...lettersMet(b.beginAttach, b.endAttach), order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '', ...(kind ? { kind } : {}) };
+      return { a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, ...lettersMet(b.beginAttach, b.endAttach, [labelAt.get(b.a1), labelAt.get(b.a2)]), order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '', ...(kind ? { kind } : {}) };
     });
     const withH = anyNames ? sigAtoms(true) : [], sb = anyNames ? sigBonds() : [];
     const sig = anyNames ? chemSig(withH, sb) : '';

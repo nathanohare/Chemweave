@@ -11,6 +11,7 @@ import { haptoEnd, splitHapto } from '../src/chem/hapto';
 import { TEMPLATES, freePlacement, placeTemplate } from '../src/chem/templates';
 import { Deck } from '../src/deck/deck';
 import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { readCml, writeCml } from '../src/io/cml';
 import { readScene, sceneToDoc, writeCmlFile, writeMolFile } from '../src/io/chem-formats';
 import { readPptx } from '../src/io/pptx-read';
@@ -73,6 +74,10 @@ describe('a drawn hydrogen with a dashed line to another atom in a CML file', ()
     const { doc } = draw([[0, 0], [14, 0, 8], [28, 0, 1], [48, 0, 8], [62, 0], [70, 12], [70, -12]], [[0, 1], [1, 2], [2, 3, 0.5], [3, 4, 2], [4, 5], [4, 6]]);
     const oxygens = [...writeCmlFile(doc).text.matchAll(/<atom [^>]*elementType="O"[^>]*>/g)].map(([tag]) => attr(tag, 'hydrogenCount'));
     expect(oxygens).toEqual(['1', '0']);
+    // (and each has as many once opened, from a file of an earlier version too, which counted it on both)
+    const text = writeCmlFile(doc).text, earlier = text.replace(/(elementType="O"[^>]*hydrogenCount=")0"/, '$11"');
+    expect(earlier).not.toBe(text);
+    for (const t of [text, earlier]) expect([...opened('cml', t).atoms.values()].filter((a) => a.z === 8).map((a) => a.label)).toEqual([null, null]);
   });
 });
 
@@ -86,6 +91,10 @@ describe('a name kept in Chem4Word CML', () => {
     const own = writeCml(ends(1, 3), 'x').replace('<cml:atomArray>', '<cml:name id="n1" dictRef="chem4word:Synonym">kept</cml:name><cml:atomArray>');
     expect(writeCml(ends(1, 3), 'x', own)).toContain('>kept<');
     expect(writeCml(ends(3, 1), 'x', own)).not.toContain('>kept<');
+    // (the C by its letter, or by none, is one atom)
+    const bare = ends(1, 3);
+    delete bare.bonds[0].endAttach;
+    expect(writeCml(bare, 'x', own)).toContain('>kept<');
   });
 });
 
@@ -170,7 +179,7 @@ describe('two enantiomers of a compound with R1 and R2 at a stereocenter on a me
 describe('a hydrogen bond to a solvent or reagent written as a label', () => {
   /** Methanol's oxygen on a hydrogen bond to the label. */
   const to = (label: string) => draw([[0, 0], [17, 10, 8], [50, 10, 6, { label }]], [[0, 1], [1, 2, 1, 'hydrogen']]);
-  const CASES: [string, string][] = [['THF', 'O'], ['Et2O', 'O'], ['MeOH', 'O'], ['DMF', 'O'], ['DMSO', 'O'], ['EtOAc', 'O'], ['MeCN', 'N'], ['NEt3', 'N'], ['py', 'N'], ['CHCl3', 'C'], ['H2O', 'O']];
+  const CASES: [string, string][] = [['THF', 'O'], ['Et2O', 'O'], ['MeOH', 'O'], ['DMF', 'O'], ['DMSO', 'O'], ['EtOAc', 'O'], ['MeCN', 'N'], ['NEt3', 'N'], ['py', 'N'], ['CH3OH', 'O'], ['CHCl3', 'C'], ['H2O', 'O'], ['CO', 'C']];
   it('meets the atom that takes it in a V3000 molfile', () => {
     for (const [label, element] of CASES) {
       const lines = writeMolFile(to(label).doc, '', { v3000: true }).text.split('\n').map((l) => l.split(/\s+/));
@@ -179,11 +188,28 @@ describe('a hydrogen bond to a solvent or reagent written as a label', () => {
       expect([label, atoms.get(bond[4]), atoms.get(bond[5])]).toEqual([label, 'O', element]);
     }
   });
+  it('and in a ChemDraw file, whose label is kept by a molfile too', () => {
+    for (const [label, element] of CASES.filter(([l]) => l !== 'H2O')) {
+      const xml = new DOMParser().parseFromString(writeCdxml(to(label).doc), 'text/xml'), inner = xml.querySelector('n > fragment')!;
+      const point = [...inner.children].find((n) => n.getAttribute('NodeType') === 'ExternalConnectionPoint')!.id;
+      const b = [...inner.children].find((x) => x.nodeName === 'b' && [x.getAttribute('B'), x.getAttribute('E')].includes(point))!;
+      const met = [...inner.children].find((n) => n.nodeName === 'n' && n.id !== point && [b.getAttribute('B'), b.getAttribute('E')].includes(n.id))!;
+      expect([label, Number(met.getAttribute('Element') ?? 6)]).toEqual([label, { C: 6, N: 7, O: 8 }[element]]);
+    }
+    for (const label of ['CH3OH', 'MeOH', 'DMF']) for (const v3000 of [false, true]) {
+      expect([...opened('mol', writeMolFile(to(label).doc, '', { v3000 }).text).atoms.values()].map((a) => a.label).filter(Boolean)).toEqual([label]);
+    }
+  });
   it('and in the structure Expand Label draws', () => {
-    // (ethyl acetate's and DMF's by their C=O)
     const smiles = (label: string) => { const { doc, ids } = to(label); return oneBondSmiles(doc, doc.atoms.get(ids[2])!); };
-    for (const [label, element] of CASES.slice(0, 9)) expect([label, smiles(label)?.[0].toUpperCase()]).toEqual([label, element]);
-    expect([smiles('DMF')?.slice(0, 3), smiles('EtOAc')?.slice(0, 3), smiles('DMSO')?.slice(0, 3)]).toEqual(['O=C', 'O=C', 'O=S']);
+    for (const [label, element] of CASES.slice(0, 10)) expect([label, smiles(label)?.[0].toUpperCase()]).toEqual([label, element]);
+    expect([smiles('DMF')?.slice(0, 3), smiles('DMSO')?.slice(0, 3)]).toEqual(['O=C', 'O=S']);
+    // (DMAP's by the ring's nitrogen, and TEMPO's by its oxygen)
+    expect([smiles('DMAP')?.slice(0, 2), smiles('TEMPO')?.slice(0, 4)]).toEqual(['n1', '[O]N']);
+    // (a carbene's by its carbon, and an amide's by the letter it is drawn to, its N as the donor)
+    expect(smiles('IMes')?.slice(0, 3)).toBe('[C]');
+    const { doc, ids } = draw([[0, 0], [17, 10, 8], [50, 10, 6, { label: 'CH3CONH2' }]], [[0, 1], [1, 2, 1, 'hydrogen', { endAttach: 6 }]]);
+    expect(oneBondSmiles(doc, doc.atoms.get(ids[2])!)?.slice(0, 5)).toBe('[NH2]');
   });
 });
 

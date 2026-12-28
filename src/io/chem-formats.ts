@@ -38,7 +38,7 @@ export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
 import { arrowHidden, plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { cxLeftOutNote, RD_RECORD, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, captionReading, captionSpecies, loneIonAsFiled, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
+import { allSpecies, captionReading, captionSpecies, contactAtom, loneIonAsFiled, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
@@ -1083,6 +1083,12 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
       const c = own ? matched(own, ownExt) : null;
       if (own && c) { ext = ownExt; reading = own; carried = c; }
     }
+    // (a solvent or reagent on a hydrogen or ionic bond, met by the atom that takes it, the O of CH3OH: contactAtom)
+    if (!carried && crossing.length && crossing.every((b) => b.hbond || b.look === 'ionic')) {
+      const lone = readSpecies(g.label, { fragments: true }), k = lone && !lone.expected && !lone.drawn ? contactAtom(g.label, lone.graph) : 0;
+      const turned = k ? startingAt(lone!.graph, k) : null, c = turned && matched(turned, 0);
+      if (c) { ext = 0; reading = turned; carried = c; }
+    }
     // Old files written here can use a one-atom group as an alias with an unreadable label.
     if (!reading && (!ours || g.atoms.length !== 1)) continue;
     if (reading && !carried) continue;
@@ -2027,7 +2033,10 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   const final = bondsByAtom(bonds);
   const sums = bondSums(bonds);
   for (const [i, n] of hTotal) {
-    const drawn = (final.get(i) ?? []).filter((k) => { const b = bonds[k]; return (b.a === i && atoms[b.b].sym === 'H') || (b.b === i && atoms[b.a].sym === 'H'); }).length;
+    // (a file written here before counted a hydrogen near this atom, on a hydrogen or partial bond, as its own: more than its valence takes)
+    const all = drawnHydrogens({ atoms, bonds }, final, i), own = drawnHydrogens({ atoms, bonds }, final, i, true), a = atoms[i], z = elementNumber(a.sym) ?? 0;
+    const most = own < all && hasImplicitH(z) ? implicitHydrogens(z, sums.get(i) ?? 0, a.charge ?? 0, a.rad === 2 ? 1 : a.rad ? 2 : 0) : n;
+    const drawn = n - own > most ? all : own;
     atoms[i].hCount = Math.max(0, n - drawn);
   }
   // CML's spinMultiplicity 1 is every ordinary atom's: it is a singlet only on a neutral carbon whose bonds and stated hydrogens use exactly two valences (:CH2), or three with no hydrogen where its bonds are aromatic (an N-heterocyclic carbene)
@@ -3820,6 +3829,15 @@ function chargedOxides(m: FMol): FMol {
   return { ...m, atoms, bonds };
 }
 
+/** The hydrogens drawn as atoms on atom `i`; with `own`, without those bonded to another atom that this one only has a hydrogen or partial bond to. */
+function drawnHydrogens(m: Pick<FMol, 'atoms' | 'bonds'>, byAtom: ReadonlyMap<number, number[]>, i: number, own = false): number {
+  const near = (b: FBond) => !!b.hbond || b.look === 'ionic' || b.order === PARTIAL;
+  return (byAtom.get(i) ?? []).filter((k) => {
+    const b = m.bonds[k], h = b.a === i ? b.b : b.a;
+    return m.atoms[h].sym === 'H' && !(own && near(b) && (byAtom.get(h) ?? []).some((x) => !near(m.bonds[x])));
+  }).length;
+}
+
 /**
  * CML-style molecule XML (MRV and CML both use it), atoms numbered from `first`; `used` is how
  * many atom and bond numbers it took. In a Marvin document an abbreviation (superatom S-group) is
@@ -3861,8 +3879,8 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
     // PbH3 or a bare bonded Pb, as the molfile's valence says it; review of the #1300 fix)
     const hc = !mrv && z !== undefined && z !== 1 && (hasImplicitH(z) ? a.hCount !== undefined || !aromatic : a.hCount !== undefined)
       ? (a.hCount ?? implicitHydrogens(z, sums.get(i) ?? 0, a.charge ?? 0, a.rad === 2 ? 1 : a.rad ? 2 : 0))
-        // (a drawn one on a line that is no bond, a hydrogen or partial one, is another atom's)
-        + bondsOf(i).filter((b) => !b.hbond && b.order !== PARTIAL).filter((b) => (b.a === i && m.atoms[b.b].sym === 'H') || (b.b === i && m.atoms[b.a].sym === 'H')).length
+        // (a drawn one bonded to another atom and only near this one, on a hydrogen or partial bond, is that atom's)
+        + drawnHydrogens(m, byAtom, i, true)
       : undefined;
     const more = [
       a.charge ? ` formalCharge="${a.charge}"` : '',

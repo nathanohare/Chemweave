@@ -1234,30 +1234,31 @@ export function contactAtom(label: string, g: MiniGraph): number {
 }
 
 /**
- * The best hydrogen-bond acceptor of one neutral molecule whose label is read from a carbon, or from an ester's or ether's oxygen: a
- * C=O's, S=O's or P=O's oxygen, else a nitrogen that isn't joined to such a group or a nitro group, else another oxygen, the first of them. By
- * hydrogen-bond basicity: M. H. Abraham et al., J. Chem. Soc., Perkin Trans. 2 1990, 521 (amides and sulfoxides above
- * amines, amines and pyridine above ethers and alcohols). 0 for an ion, a salt or a metal's compound, and where there is none (CHCl3).
+ * The best hydrogen-bond acceptor of one neutral molecule whose label is read from a carbon, or from an ester's or ether's oxygen: a nitroxide's,
+ * C=O's, S=O's or P=O's oxygen, else a nitrogen with its lone pair free (pyridine's before the NMe2 of DMAP), else another oxygen, the first of
+ * them. By hydrogen-bond basicity: M. H. Abraham et al., J. Chem. Soc., Perkin Trans. 2 1990, 521 (amides and sulfoxides above amines, amines
+ * and pyridine above ethers and alcohols). 0 for an ion, a salt or a metal's compound, for carbon monoxide or a carbene, whose carbon has
+ * the lone pair, and where there is none (CHCl3).
  */
 function acceptorOf(g: MiniGraph): number {
   const { atoms, bonds } = g;
   if (atoms.length < 2 || atoms.some((x) => x.dummy || isMetal(x.z)) || atoms.reduce((t, x) => t + x.charge, 0)) return 0;
   const next = atoms.map((): { to: number; order: number }[] => []);
   for (const b of bonds) { next[b.a].push({ to: b.b, order: b.order }); next[b.b].push({ to: b.a, order: b.order }); }
-  // (from a carbon, or from the O of an ester or ether, EtOAc's)
-  if (atoms[0].z !== 6 && !(atoms[0].z === 8 && next[0].length === 2)) return 0;
+  const head = atoms[0];
+  if (head.z !== 6 ? head.z !== 8 || next[0].length !== 2 : head.charge || head.rad || (head.hCount === 0 && next[0].reduce((t, n) => t + n.order, 0) <= 3)) return 0;
   const seen = new Set([0]);
   for (const k of seen) for (const n of next[k]) seen.add(n.to);
   if (seen.size < atoms.length) return 0;
+  const first = (is: (x: MiniAtom, k: number) => boolean) => Math.max(0, atoms.findIndex((x, k) => k > 0 && is(x, k)));
   // (an oxide's O drawn O− beside the + of its S, N or P is its double-bonded O)
   const oxo = (k: number) => atoms[k].z === 8 && next[k].length === 1 && (next[k][0].order === 2 || (atoms[k].charge === -1 && atoms[next[k][0].to].charge === 1));
   const nitro = (k: number) => atoms[k].z === 7 && next[k].filter((n) => oxo(n.to)).length > 1;
-  const strong = atoms.findIndex((_, k) => oxo(k) && !nitro(next[k][0].to));
-  if (strong > 0) return strong;
-  const nitrogen = atoms.findIndex((x, k) => x.z === 7 && !x.charge && !next[k].some((n) => next[n.to].some((m) => oxo(m.to))));
-  if (nitrogen > 0) return nitrogen;
-  const oxygen = atoms.findIndex((x, k) => x.z === 8 && !oxo(k));
-  return Math.max(0, oxygen > 0 ? oxygen : atoms.findIndex((_, k) => oxo(k)));
+  const amine = (x: MiniAtom, k: number) => x.z === 7 && !x.charge && !next[k].some((n) => next[n.to].some((m) => oxo(m.to)));
+  // (an N with only single bonds beside a double or aromatic bond, or a pyrrole's: its pair is part of the π system)
+  const shared = (x: MiniAtom, k: number) => (next[k].some((n) => n.order > 1) ? next[k].length > 2 || !!x.hCount : next[k].some((n) => atoms[n.to].z === 6 && next[n.to].some((m) => m.order > 1)));
+  return first((x, k) => x.z === 8 && !x.charge && (!!x.rad || x.hCount === 0) && next[k].length === 1 && next[k][0].order === 1) || first((_, k) => oxo(k) && !nitro(next[k][0].to))
+    || first((x, k) => amine(x, k) && !shared(x, k)) || first(amine) || first((x, k) => x.z === 8 && !oxo(k)) || first((_, k) => oxo(k));
 }
 
 /** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3, or a metal's salt, Pr2(SO4)3: drawn and checked as that (aloneGraph), not atom by atom from its text. */
