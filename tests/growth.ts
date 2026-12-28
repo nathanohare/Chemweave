@@ -23,6 +23,8 @@ const SMALL = 15;
 const MOST = 6.25;
 /** And twice the copies this many times: 2 is in step, 4 is with their square. */
 const TWICE = 2.8;
+/** And eight times the copies more than this many times as long: 8 would be in step, 64 the square. */
+const ALL = 24;
 /** What is still running after this is stopped, ms (for each run, and for each 1,000 copies: jsdom's parser takes long too). */
 const LIMIT = 8_000;
 const MEMORY_MB = 700;
@@ -144,7 +146,7 @@ export async function growthOf(kind: string, labels: string[] = [], known: (name
     const again = await at(2000, 1), more = again && await at(4000, 1);
     if (!more) return g;
     const [two, four] = [[t2, again], [t3, more]].map((of) => [0, 1].map((i) => Math.min(...of.map((ms) => ms[i]))));
-    left = left.filter((i) => four[i] >= 64 * small && four[i] / two[i] > TWICE);
+    left = left.filter((i) => four[i] >= 64 * small && four[i] / two[i] > TWICE && four[i] / t0[i] > ALL);
     if (!left.length) return g;
     // (most of it may be the long texts beside the part, which are a case of their own)
     const rest = await at(4000, 1, true);

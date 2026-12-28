@@ -14,7 +14,7 @@ export const KNOWN: Record<string, Record<string, RegExp>> = {
     'the drawing of bonds and structures at one place: each looks at every other there': /^show: (?:what is in )?CDXML\/page(?:\/group)?(?:\/fragment)?(?:\/b)?$/,
   },
   'docx, notes': { 'cmtString (src/document/comments.ts): the list of comments on the same words is made again for each': /^open: .*w:body\/w:p\/w:r(?:\/w:commentReference)?, each / },
-  'docx, objects': { 'texOf: the LaTeX so far is looked through again for each part of an equation': /^open: \S+: (?:what is in )?\S*\/m:oMathPara\/m:oMath(?:, each .*)?$/ },
+  'docx, objects': { 'texOf: the LaTeX so far is looked through again for each part of an equation': /^open: \S+: (?:what is in )?\S*\/m:oMathPara\/m:oMath(?:\/m:\w+)*(?:, each .*)?$/ },
   'docx, tables and references': { 'resultLook (src/io/docx-read.ts): each mark of a field looks through all that follows it in the paragraph': /^open: \S+: \S*\/w:r\/w:fldChar(?:, each .*)?$/ },
   si: { 'readDocx (src/si/ms-read.ts): the text of a cell merged downward is read again for each row under it': /^show: \S+: \S*\/w:tbl\/w:tr(?:, each .*)?$/ },
   'docx, text': { 'readHeaderFooter (src/io/docx-read.ts): what a field says so far is read again at each mark inside it': /^open: \S+header1\.xml: w:hdr\/w:p\/w:r(?:\/w:fldChar)?, each/ },
