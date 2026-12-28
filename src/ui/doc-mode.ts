@@ -7008,9 +7008,9 @@ export class DocumentMode {
       measuring: known,
       style: ds,
       initial: lastEditStyle(),
-      apply: (choice, look) => {
+      apply: (choice, look, chosen) => {
         if (this.file !== f || f.t.objects[id] !== o) { this.host.flash('The picture changed while the dialog was open, so no changes were applied.'); return; }
-        setLastEditStyle(choice);
+        if (chosen) setLastEditStyle(choice);
         const fig = figureFor(pic, size, choice, look);
         this.closeCompare();
         if (!this.putObject(id, fig, 'Convert to Figure')) return;

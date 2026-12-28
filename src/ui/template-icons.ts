@@ -4,15 +4,15 @@
 // structure you get.
 
 import { placedHDot, templateEnhStereo, type Template } from '../chem/templates';
-import { Doc, enhancedText, outsideValence } from '../model';
-import { chargeInk, labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
+import { Doc, enhancedText, isOxideBond, outsideValence, type Bond } from '../model';
+import { CAP, chargeInk, labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
 import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
-import { inkCut, ownInk, placeInk, type Ink } from '../chem/label-ink';
+import { inkCut, labelInk, ownInk, placeInk, type Ink } from '../chem/label-ink';
 import { ACS_1996 } from '../style';
 import { keepSome, passParam } from '../geom';
 import { circleIn, ellipseAxes } from '../chem/aromatic';
-import { chainArc, chainOrder } from '../chem/hapto';
+import { bondHapto, chainArc, chainOrder } from '../chem/hapto';
 import { carbonCharge } from '../render/renderer';
 import { radicalDotSpots, RADICAL_DOT } from '../render/radical-dots';
 
@@ -79,6 +79,22 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       for (const [a, b, o, disp] of t.bonds) d.addBond(ids[a], ids[b], o, disp);
     });
     aromatic.forEach((c, i) => { if (c > 0) { order[i] = d.valenceSum(ids[i]); counted.add(i); } });
+  }
+  // An oxide drawn with an arrow (R3N→O) and the atoms of a ligand bonded to a metal through its middle (a
+  // carboxylate's O–C–O) have the hydrogens the drawing gives them, so they are asked of it, with those bonds in it
+  const oxides = t.bonds.flatMap(([a, b, , disp]) => (disp === 'dative' ? [[a, b]] : []));
+  if (oxides.length || t.hapto?.length) {
+    const d = new Doc();
+    let on: number[] = [];
+    const lines: Bond[] = [];
+    d.bulk(() => {
+      on = t.atoms.map(([x, y, el, charge, text, more]) => d.addAtom(x * L, y * L, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null, radical: more?.rad }).id);
+      for (const [a, b, o, disp] of t.bonds) lines.push(d.addBond(on[a], on[b], o, disp));
+      for (const [m, members, disp] of t.hapto ?? []) bondHapto(d, on[m], members.map((i) => on[i]), disp ?? 'solid');
+    });
+    const ask = new Set<number>((t.hapto ?? []).flatMap(([, members]) => members));
+    t.bonds.forEach(([, b], k) => { if (isOxideBond(d, lines[k])) ask.add(b); });
+    for (const i of ask) { order[i] = d.valenceSum(on[i]); counted.add(i); }
   }
   const bondsOf = (i: number): [number, number][] => t.bonds.flatMap(([a, b, o, disp]): [number, number][] => (outsideValence({ display: disp ?? 'solid', order: o }) ? [] : a === i ? [[b, o]] : b === i ? [[a, o]] : []));
   const onium = (j: number) => { const [, , el, charge, text] = t.atoms[j]; const bs = bondsOf(j); return !text && !metal[j] && saturatedOnium(elementNumber(el) ?? 6, charge ?? 0, bs.map(([, o]) => o), bs.some(([k]) => metal[k])); };
@@ -209,13 +225,27 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     const grow = (m: number) => boxes.map((b) => ({ x1: p.x + (b.x1 - m) * k, y1: p.y + (b.y1 - m) * k, x2: p.x + (b.x2 + m) * k, y2: p.y + (b.y2 + m) * k }));
     return { hit: grow(0.05 * FONT), cut: grow(0.75 * MARGIN) };
   });
-  const cutOf = (i: number, p: { x: number; y: number }, to: { x: number; y: number }) => {
-    const s = signInk[i], t = inkCut(p, to, clear[i], MARGIN * k);
+  const cutOf = (i: number, p: { x: number; y: number }, to: { x: number; y: number }, ink = clear[i]) => {
+    const s = signInk[i], t = inkCut(p, to, ink, MARGIN * k);
     return s?.hit.some((r) => passParam(p, to, r) > 0) ? Math.max(t, ...s.cut.map((r) => passParam(p, to, r))) : t;
   };
-  const ends = (a: number, b: number) => {
-    const p = P(a), q = P(b);
-    const [t1, t2] = keepSome(cutOf(a, p, q), cutOf(b, q, p));
+  /** Where a bond that meets a later character of an atom's label aims, with all the label's letters to stop at, as the drawing's (Renderer.attachPoint); null for the atom itself. */
+  const joinAt = (i: number, c: number | undefined) => {
+    const lay = layouts[i], text = t.atoms[i][4];
+    if (!c || !lay || !text || c >= text.length) return null;
+    const run = lay.runs.find((r, n) => n !== lay.charge && r.at !== undefined && c >= r.at && c < r.at + r.text.length);
+    if (!run) return null;
+    const p = P(i), before = c - run.at!, sign = lay.charge ?? lay.typedCharge;
+    return {
+      at: { x: p.x + (run.dx + arialWidth(run.text.slice(0, before), run.size) + arialWidth(run.text[before], run.size) / 2) * k, y: p.y + (run.dy - (CAP * run.size) / 2) * k },
+      ink: labelInk(lay).flatMap((r, n) => (r && n !== sign ? [placeInk(r, p, k)] : [])),
+    };
+  };
+  const joinsOf = new Map((t.joins ?? []).map(([bond, begin, end]) => [bond, [begin, end]]));
+  const ends = (a: number, b: number, bond: number) => {
+    const own = joinsOf.get(bond), ja = joinAt(a, own?.[0]), jb = joinAt(b, own?.[1]);
+    const p = ja?.at ?? P(a), q = jb?.at ?? P(b);
+    const [t1, t2] = keepSome(cutOf(a, p, q, ja?.ink), cutOf(b, q, p, jb?.ink));
     return [{ x: p.x + (q.x - p.x) * t1, y: p.y + (q.y - p.y) * t1 }, { x: q.x + (p.x - q.x) * t2, y: q.y + (p.y - q.y) * t2 }];
   };
 
@@ -267,7 +297,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   const hlBonds = new Set(hl?.bonds ?? []);
   t.bonds.forEach((bd, bi) => {
     const start = parts.length;
-    drawBond(bd);
+    drawBond(bd, bi);
     if (hl && hlBonds.has(bi)) parts.splice(start, parts.length - start, `<g stroke="${esc(hl.color)}" fill="${esc(hl.color)}">${parts.slice(start).join('').replace(/ fill="currentColor"/g, '')}</g>`);
   });
   /** One line of a bond from p to q, in the bond's style (its only line, or a multiple bond's main one). */
@@ -323,8 +353,8 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
    * double bond's main line, beside a plain one; a triple bond is bold in its middle line or plain, and a
    * quadruple one is always plain.
    */
-  function drawBond([a, b, o, disp]: Template['bonds'][number]): void {
-    const [p, q] = ends(a, b);
+  function drawBond([a, b, o, disp]: Template['bonds'][number], bond: number): void {
+    const [p, q] = ends(a, b, bond);
     if ((o < 2 && (o !== 1.5 || circled.has(key(a, b)))) || disp === 'dative') { drawLine(disp, p, q); return; }
     const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
     const nx = -dy / d, ny = dx / d;

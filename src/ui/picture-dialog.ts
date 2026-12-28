@@ -386,31 +386,35 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     });
 
     let finished = false;
-    const done = (v: PictureFormatResult | null) => {
+    const done = (v: PictureFormatResult | null | (() => PictureFormatResult)) => {
       if (finished) return;
       finished = true;
       if (d.open) d.close();
       d.remove();
-      resolve(v);
+      // (Apply pressed before the picture had loaded: what the proportions or Reset Picture make of it depends on
+      // its own size, so it is worked out once that is known, or without it when the picture can't be read)
+      if (typeof v !== 'function') resolve(v);
+      else if (!small && (!!ratio.value || wasReset)) void loaded.then(() => resolve(v()));
+      else resolve(v());
     };
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
+    const result = (): PictureFormatResult => {
       const tidy = tidyFx(fx);
       const changedCrop = JSON.stringify(crop) !== JSON.stringify(o.crop ?? { l: 0, t: 0, r: 0, b: 0 });
       // proportions chosen also give the shown size its shape when the crop needs no change (a
       // stretched picture whose own proportions were chosen), as the preview shows it
       // (and so does Reset Picture, whose preview shows the whole picture in its own proportions)
       const reshaped = (!!ratio.value || wasReset) && !!aspect && Math.abs(aspect / Math.max(1e-6, o.w / Math.max(1e-6, o.h)) - 1) > 0.001;
-      done({ fx: tidy, ...(changedCrop ? { crop } : {}), ...((changedCrop || reshaped) && aspect ? { aspect } : {}),
-        ...(ratio.value ? { ratio: ratio.value === 'own' ? 'own' as const : Number(ratio.value) } : wasReset ? { reset: true } : {}) });
-    });
+      return { fx: tidy, ...(changedCrop ? { crop } : {}), ...((changedCrop || reshaped) && aspect ? { aspect } : {}),
+        ...(ratio.value ? { ratio: ratio.value === 'own' ? 'own' as const : Number(ratio.value) } : wasReset ? { reset: true } : {}) };
+    };
+    form.addEventListener('submit', (e) => { e.preventDefault(); done(result); });
     d.addEventListener('close', () => done(null));
     document.body.append(d);
     d.showModal();
     show();
     draw();
     // the picture, made small enough to change at once as the sliders move
-    loadImage(o.src).then((img) => {
+    const loaded = loadImage(o.src).then((img) => {
       const iw = img.naturalWidth || o.w, ih = img.naturalHeight || o.h;
       const k = Math.min(1, (PREVIEW * 2) / Math.max(iw, ih));
       const c = document.createElement('canvas');
