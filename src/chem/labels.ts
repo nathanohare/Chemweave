@@ -15,7 +15,7 @@ import { borateSalt, plainSalt, respelled } from './label-respell';
 import { ownName, AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
-import { lacksCharge, paddlewheelHalves, BONDED_PAIRS, twoCompounds } from './loose-ligands';
+import { lacksCharge, paddlewheelHalves, BONDED_PAIRS, raisedCount, twoCompounds } from './loose-ligands';
 import { isOniumSalt, leadingOnium } from './onium';
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
@@ -5884,6 +5884,8 @@ const organoborate = (g: MiniGraph): boolean => {
  * the label's characters stay as they were (labelAtomAt). A raised mass before a symbol, ¹⁸O⁻, keeps its own place.
  */
 export function chargeOnTheLine(label: string): string {
+  // (CuNH32⁺: its count stays the ammines' once the sign is on the line)
+  if (!NICKNAMES[label]) label = raisedCount(label);
   // (an element on its own with its charge typed raised, Na⁺ or Fe²⁺, is that element with that charge, which the
   // readers and the writers take from the text as it is typed (raisedIon): it is left as it is)
   if (/^[A-Z][a-z]?[⁰¹²³⁴-⁹]{0,2}[⁺⁻]\s*$/.test(label) && elementNumber(/^[A-Z][a-z]?/.exec(label)![0]) !== undefined) return label;
@@ -6670,6 +6672,10 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     // are added by givenPairs for drawing and files, without consuming valence.
     const units = halves.map((half) => buildLabel(half, 0)), [one, two] = units.map((unit) => unit.g);
     if (!one || !two) return r;
+    const metalsIn = (g: MiniGraph) => g.atoms.filter((a) => !a.dummy && isMetal(a.z)).length;
+    // (not where a half is a nickname of the person's own, with another metal or none)
+    if (metalsIn(one) !== 1 || metalsIn(two) !== 1) return r;
+    if (one.atoms.length + two.atoms.length > MAX_LABEL_ATOMS) throw new TooBig();
     const n = one.atoms.length, bonds = [...one.bonds.map((b) => ({ ...b })), ...two.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n }))];
     r.g = { atoms: [...one.atoms, ...two.atoms].map((a) => ({ ...a })), bonds };
     r.over = [...units[0].over, ...units[1].over.map((o) => ({ ...o, atom: o.atom + n }))];

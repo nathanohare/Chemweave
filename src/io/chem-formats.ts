@@ -2612,7 +2612,7 @@ function inEightRing(m: FMol, bond: FBond, byAtom: Map<number, number[]>): boole
   for (let step = 0; step < 7 && at.length; step++) {
     at = at.flatMap((k) => (byAtom.get(k) ?? []).flatMap((j) => {
       const b = m.bonds[j], to = b.a === k ? b.b : b.a;
-      if (b === bond || seen.has(to)) return [];
+      if (b === bond || b.hbond || b.dative || seen.has(to)) return [];
       seen.add(to);
       return [to];
     }));

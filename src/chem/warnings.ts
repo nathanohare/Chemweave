@@ -10,7 +10,7 @@ import { metalCarbonyl, ringAround } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, ringDoubles } from './aromatic';
 import { lineLigands } from './hapto-kekule';
 import { onContactsOnly, stereoDisagrees } from './stereo';
-import { bracketedSalt, holdsMetal, isMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
+import { isAmmineSalt, bracketedSalt, holdsMetal, isMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
@@ -321,7 +321,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
     // (one the reading of labels can't take in, written as a text box reads it, molfile.ts: [Fe(CN)6]3−, SO42– with an en dash)
     else if (!a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0) || bracketedSalt(a.label.trim().normalize('NFKC'))) && (readAsText(a.label, !!doc.adj.get(a.id)?.length) || isLoneCompound(a))) {
       // (but for a metal in no state it is known in, its counts typed in subscript characters, PdCl₂Et₂OH)
-      const doubt = isLoneCompound(a) ? undefined : labelDoubt(onTheLine(a.label), 0, 0, true);
+      const doubt = isLoneCompound(a) || isAmmineSalt(a.label) ? undefined : labelDoubt(onTheLine(a.label), 0, 0, true);
       if (doubt === 'state' || doubt === 'ion') out.push(readWrongly(given.label!, doubt));
     }
     // (a sulfate between two metals, each held by an oxygen of its own, which its text can't show)

@@ -7,14 +7,14 @@
 // A box set to Chemical also reads a group or atom written on its own (OH, CH3, NO2, CO2H, Cl)
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
-import { aquaIon } from './loose-ligands';
+import { aquaIon, raisedCount, twoCompounds } from './loose-ligands';
 import { chargeDigitAt, oneAtomsCharge, plainSigns, severalAtoms } from './typed-charge';
 import { figureHeld, atomDrawn } from '../editor/frames';
 import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { GROUP_LIKE, boxedLabel, bracketedSalt, elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
+import { isAmmineSalt, GROUP_LIKE, boxedLabel, bracketedSalt, elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
 import { chargeText } from './formula';
 import { onContactsOnly } from './stereo';
 import { takesTriiodide } from './electrons';
@@ -671,6 +671,10 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     return text === raw || text === body ? null : readSpecies(text, opts);
   };
   // (a metal with one water, CrOH23+: Cr(OH2)³⁺, not two hydroxides)
+  // (CuNH32⁺ and CuOH2²⁺, by their charge as it is raised; and not one that could be two ions, CuNH32+)
+  const counted = NICKNAMES[body] ? raw : raisedCount(raw);
+  if (counted !== raw) return readSpecies(counted, opts);
+  if (written && !NICKNAMES[body] && twoCompounds(plainSigns(raw))) return null;
   const aqua = NICKNAMES[body] ? null : aquaIon(plainSigns(raw));
   if (aqua && aqua !== raw) return readSpecies(aqua, opts);
   // (a geometry written before a complex, cis-(PPh3)2Pt2+ or trans-PdCl2(PPh3)2: the complex it names)
@@ -1276,6 +1280,8 @@ export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope
   const typed = a.charge ? loneIonSpecies(a.label, a.charge) : null;
   // (a complex with neutral ligands, [Co(NH3)6] with a 3+ beside it, has them joined to the metal by their lone pairs, as Co(NH3)6 has)
   if (typed?.drawn) return typed.drawn.atoms.some((x) => x.dummy) ? null : typed.drawn;
+  // (an ammine's halides that it has no place for are ions beside it, Co(NH3)6Cl3)
+  if (read?.drawn && isAmmineSalt(a.label)) return read.drawn;
   const abbreviated = abbreviatedCation(a.label, read);
   const g = typed ? typed.graph : read && (!read.expected || abbreviated) && !read.drawn && read.kind !== 'radical' ? read.graph : null;
   // (the ions of Fe2(C2O4)3, with a charge or none)

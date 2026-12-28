@@ -20261,7 +20261,7 @@ async function lookUpOnPubChem(smiles: string, molfile = ''): Promise<void> {
     const got = await pubchemFind(smiles);
     const c = got ? await pubchemCompound(got.cid) : null;
     const as = got?.as, note = isomerNote(foundAsText(as) ?? '', molfile);
-    pubchemStates.set(smiles, c ? { kind: 'found', c, ...(as && { as }) } : { kind: 'none' });
+    pubchemStates.set(smiles, c ? { kind: 'found', c, ...(as && { as }), ...(isomerNote('', molfile) && { note: isomerNote('', molfile) }) } : { kind: 'none' });
     // its CAS RNs fill in the CAS RN line too
     if (c?.cas.length && casStateOf(smiles, molfile).kind !== 'found') {
       casStates.set(casKey(smiles, molfile), { kind: 'found', cas: c.cas, name: c.title || undefined, cid: c.cid, from: 'PubChem', ...(note && { note }) });
@@ -20332,7 +20332,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   }
   if (kind === 'pcname' || kind === 'pccas' || kind === 'pchaz') {
     const st = r && pubchemStates.get(lookupOf(r));
-    const runs = st?.kind === 'found' ? pubchemRuns(kind, st.c, st.as) : null;
+    const runs = st?.kind === 'found' ? pubchemRuns(kind, st.c, st.as, st.note) : null;
     if (!runs) return;
     const step = kind === 'pcname' ? 'Name Caption' : kind === 'pccas' ? 'CAS Caption' : 'Hazards Caption';
     if (texts.length) { underText(step, runs); return; }

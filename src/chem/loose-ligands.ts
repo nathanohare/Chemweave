@@ -6,11 +6,11 @@ import { GROUP_LIKE, elementNumber, groupNumber, isMetal } from './elements';
 /** Water, ammonia or acetonitrile straight on a metal, a digit or two and the sign of a cation. */
 const SOLVATED = /^([A-Z][a-z]?)(NH3|OH2|H2O|MeCN|NCMe|CH3CN|NCCH3)([2-9])([2-4]?)(\+)$/;
 /** The same with its charge raised, CrOH26³⁺ or CrOH2³⁺: the digits on the line count the ligands, or are the water's own. */
-const RAISED = /^([A-Z][a-z]?)(NH3|OH2|H2O|MeCN|NCMe|CH3CN|NCCH3)([2-9]?)([²³⁴]?⁺)$/;
+const RAISED = /^([A-Z][a-z]?)(NH3|OH2|H2O|MeCN|NCMe|CH3CN|NCCH3|P(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu))3)([2-9]?)([²³⁴]?⁺)$/;
 /** An alkoxide, aryloxide or thiolate of an open R or Ar, with its count, after a metal, boron or silicon and its halides and alkyls. */
 const OPEN = /^((?:(?:Cl|Br|I|F|Me|Et|Ph|Bn|Cp\*?)(?![a-z])\d?){0,2})([A-Z][a-z]?)((?:(?:Cl|Br|I|F)(?![a-z])\d?){0,2}|(?:\([A-Za-z\d-]{1,20}\)\d?){1,3})([OS])(R|Ar)(\d?)(?=$|[+\-−(]|(?:Cl|Br|I|F)(?![a-z]))/;
-/** How many halides, alkyls and rings a part of a label has, Cl2 or CpCl. */
-const groupsIn = (text: string): number => [...text.matchAll(/(?:Cl|Br|I|F|Me|Et|Ph|Bn|Cp\*?)\)?(\d?)/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
+/** How many halides, alkyls, rings and other groups with a bond of their own a part of a label has, Cl2, CpCl or (OAc); a neutral ligand, (PPh3)2 or (THF), is none. */
+const groupsIn = (text: string): number => [...text.matchAll(/\((?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Cp\*?|OAc|OH|OMe|OEt|OPh|OtBu|OR|SR|CN|SCN|NCS|NO3|OTf|TFA|acac|NMe2|NEt2)\)(\d?)|\([^()]*\)\d?|(?:Cl|Br|I|F|Me|Et|Ph|Bn|Cp\*?)(?![a-z])(\d?)/g)].reduce((t, m) => t + (m[1] === undefined && m[2] === undefined ? 0 : Number(m[1] || m[2] || 1)), 0);
 /** Metals whose cation has one charge: the digit after one ligand and before a + counts the ligands (Li(OH2)4+ too). */
 const ONE_PLUS: ReadonlySet<string> = new Set(['Ag', 'Au', 'Li', 'Na', 'K', 'Rb', 'Cs']);
 const COUNTED_PHOSPHINE = /^((?:(?:Cl|Br|I|F)(?![a-z])\d?){0,2})([A-Z][a-z]?)((?:(?:Cl|Br|I|F)(?![a-z])\d?){0,2})(P(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu))3)([2-6])(?=$|\+$|[A-Z(])/;
@@ -42,17 +42,22 @@ export function looseChargeAt(formula: string): number | null | undefined {
 /** Whether a formula is a metal with one water and a charge of two or more, CrOH23+: the water's hydrogens, not two hydroxides'. */
 export const aquaIon = (formula: string): string | null => { const m = SOLVATED.exec(formula); return m && m[2] === 'OH2' && !m[4] ? looseLigands(formula) : null; };
 
+/** A cation with its charge raised and its one ligand with no brackets, CuNH32⁺ or CrOH2³⁺, with the ligand in them: the digits on the line are its count. Any other label as it is. */
+export function raisedCount(label: string): string {
+  const raised = label.length < 20 ? RAISED.exec(label) : null;
+  if (!raised || !metalNamed(raised[1])) return label;
+  const [, metal, ligand, count, charge] = raised, q = Number({ '²': 2, '³': 3, '⁴': 4 }[charge[0]] ?? 1);
+  // (CrOH2³⁺ has the 2 that is the water's own: two hydroxides where the metal can have them, Zr(OH)2²⁺)
+  return (ligand === 'OH2' ? count || overUsual(metal, q + 2) : count) ? `${metal}(${ligand})${count}${charge}` : label;
+}
+
 /** The label with each such ligand in brackets, or as it is. */
 export function looseLigands(label: string): string {
   if (label.length > 120) return label;
   const t = label;
   // (the count and the charge run together: Cr(OH2)63+; one digit after a ligand of silver or gold is its count, and Cu(MeCN)4+'s too)
-  const raised = RAISED.exec(t);
-  if (raised && metalNamed(raised[1])) {
-    const [, metal, ligand, count, charge] = raised, q = Number({ '²': 2, '³': 3, '⁴': 4 }[charge[0]] ?? 1);
-    // (CrOH2³⁺ has the 2 that is the water's own: two hydroxides where the metal can have them, Zr(OH)2²⁺)
-    if (ligand === 'OH2' ? count || overUsual(metal, q + 2) : count) return `${metal}(${ligand})${count}${charge}`;
-  }
+  const raised = raisedCount(t);
+  if (raised !== t) return raised;
   const solvated = SOLVATED.exec(t);
   if (solvated && metalNamed(solvated[1])) {
     const [, metal, ligand, first, second, sign] = solvated;
@@ -61,8 +66,8 @@ export function looseLigands(label: string): string {
     if (ligand === 'OH2' && Number(first) < 5 && overUsual(metal, Number(first) + 2)) return `${metal}(${ligand})${sign.repeat(Number(first))}`;
   }
   const open = OPEN.exec(t);
-  if (open) {
-    const [whole, before, centre, after, el, group, count] = open, metal = metalNamed(centre), n = Number(count || 1), others = groupsIn(before + after), full = others + n;
+  if (open && !/[01]/.test(open[6])) {
+    const [whole, before, centre, after, el, group, count] = open, metal = metalNamed(centre), n = Number(count || 1), others = groupsIn(`${before}${after}${t.slice(whole.length)}`), full = others + n;
     // (O on a metal with nothing before it, TiOR4, is read by the metal's usual state. The digit counts the groups only where the metal has places for them:
     // NaSR2, ClMgOR2 and Bu3SnOR2 are of one group, R2. Boron, silicon and germanium need a full set, and not two that could be one and a bond, Me2SiOR2)
     const places = centre === 'B' ? 3 : centre === 'Si' || centre === 'Ge' ? 4 : 0, bare = !before && !after;
@@ -75,7 +80,7 @@ export function looseLigands(label: string): string {
   s = s.replace(ANION_THEN_NITRILES, (_, m: string, a: string | undefined, b: string | undefined, l: string) => `${m}${l}${a ?? b}`)
     .replace(NITRILES_THEN_ANION, '$1$2');
   // (the carboxylates of a dimer with no brackets, Rh2OAc4, or before its metals, (OAc)4Rh2)
-  s = s.replace(/^(Cr|Mo|W|Ru|Os|Rh|Cu|Pd|Pt)2(OAc|OPiv|OBz|TFA)4(?=$|\()/, '$12($2)4').replace(/^\((OAc|AcO|OPiv|OBz|TFA)\)4(Cr|Mo|W|Ru|Os|Rh|Cu|Pd|Pt)2$/, (_, x: string, m: string) => `${m}2(${x === 'AcO' ? 'OAc' : x})4`);
+  s = s.replace(/^(Cr|Mo|W|Ru|Os|Rh|Cu|Pd|Pt)2(OAc|OPiv|OBz|TFA)4(?=$|\()/, '$12($2)4').replace(/^\((OAc|AcO|OPiv|OBz|TFA)\)4(Cr|Mo|W|Ru|Os|Rh|Cu|Pd|Pt)2(?=$|\()/, (_, x: string, m: string) => `${m}2(${x === 'AcO' ? 'OAc' : x})4`);
   // (a phosphine's count run into its own, PdPPh32Cl2)
   s = s.replace(COUNTED_PHOSPHINE, (w, before: string, metal: string, more: string, ligand: string, n: string, _at: number, all: string) => (transition(metal) && (!all.endsWith('+') || ONE_PLUS.has(metal) || all.length > w.length + 1) ? `${before}${metal}${more}(${ligand})${n}` : w));
   // (acetonitriles with a count, CuMeCN4: no methyl with four cyanides; two or three with nothing else but copper or silver are left, PtMeCN3 with a 2− is a methyl's)
@@ -87,9 +92,9 @@ export function looseLigands(label: string): string {
   s = s.replace(BESIDE, (w, m: string, a: string, q: string) => (transition(/^[A-Z][a-z]?/.exec(m)![0]) ? `${m}(${a})${q}` : w));
   // (the salt of a carbonyl or alkene metalate with its alkali metal last, CpFe(CO)2Na, or before the ring: the cation first, then the metal)
   const last = ALKALI_LAST.exec(s);
-  const first = last ? null : /^(Li|Na|K|Rb|Cs)\(?(Cp\*?)([A-Z][a-z]?)(\(CO\)\d?)\)?$/.exec(s);
+  const first = last ? null : /^(Li|Na|K|Rb|Cs)(?:\((?=[^)]*\)\d?\)$))?\(?(Cp\*?)\)?([A-Z][a-z]?)(\(CO\)\d?)\)?$/.exec(s);
   const [ring, metal, halides, ligands, cation, times] = last ? last.slice(1) : first ? [first[2], first[3], '', first[4], first[1], ''] : [];
-  if (metal && transition(metal)) return `${cation}${times}${metal}${ring ? `(${ring})` : ''}${halides}${ligands.replace(/(^|\)\d?)C2H4/, '$1(C2H4)').replace(/\((?:CH2=?CH2|H2C=CH2)\)/g, '(C2H4)')}`;
+  if (metal && transition(metal)) return `${cation}${times}${metal}${ring ? `(${ring})` : ''}${halides}${ligands.replace(/(^|\)\d?)((?:C2H4)+)/g, (_, b: string, run: string) => b + '(C2H4)'.repeat(run.length / 4)).replace(/\((?:CH2=?CH2|H2C=CH2)\)/g, '(C2H4)')}`;
   // (ethylene last in such a salt with no brackets, KPtCl3C2H4)
   const zeise = ZEISE.exec(s);
   if (zeise) return `${zeise[1]}(C2H4)`;
@@ -100,10 +105,10 @@ const THIO_AFTER = /(^|\()(?:P((?:Ph|Me|Et|Cy|Bn|[int]-?(?:Pr|Bu)|Pr|Bu)2)|((?:P
 /** A phosphinothioite written with its S last, PPh2SMe, as P(SMe)Ph2, as an oxygen there is read; and a PtBu2 with an aryl in brackets, PtBu2(o-Tol), a phosphine and no platinum. */
 function phosphorusGroups(label: string): string {
   if (!/P[A-Zint]/.test(label)) return label;
-  return label.replace(THIO_AFTER, (_, open: string, last: string | undefined, first: string, one: string) => { const two = last ?? first; return `${open}P(S${one})${/^[int]/.test(two) ? `(${two.slice(0, -1)})2` : two}`; })
-    .replace(/(\(?)PtBu2(\([omp]-(?:Tol|An|Anis|tolyl|anisyl)\))(?!\d)(\)?)/g, (w, open: string, aryl: string, close: string, at: number) => {
+  return label.replace(THIO_AFTER, (_, open: string, last: string | undefined, first: string, one: string) => { const two = last ?? first; return `${open}P(${/Pr|Bu/.test(one) ? `S(${one})` : `S${one}`})${/^[int]/.test(two) ? `(${two.slice(0, -1)})2` : two}`; })
+    .replace(/(\(?)PtBu2(\([omp]-(?:Tol|An|Anis|tolyl|anisyl)\))(?!\d)(\)?)/g, (w, open: string, aryl: string, close: string, at: number, all: string) => {
       if (open && close) return `(P(tBu)2${aryl})`;
-      return !open && !close && (at === 0 || at + w.length === label.length) ? (at ? `(P(tBu)2${aryl})` : `P(tBu)2${aryl}`) : w;
+      return !open && !close && (at === 0 || at + w.length === all.length) ? (at ? `(P(tBu)2${aryl})` : `P(tBu)2${aryl}`) : w;
     });
 }
 
@@ -143,19 +148,26 @@ export function lacksCharge(label: string): boolean {
  * (POR3); an alkene in brackets that a metal's reading would take a hydrogen from; an alkali metal's thiocyanate with a charge.
  */
 export function twoCompounds(label: string): boolean {
-  if (label.length > 200) return false;
-  const solvated = SOLVATED.exec(label.replace(/⁺$/, '+'));
+  if (label.length > 200 || raisedCount(label) !== label) return false;
+  label = label.replace(/⁺$/, '+');
+  const solvated = SOLVATED.exec(label);
   if (solvated && !solvated[4] && solvated[2] !== 'OH2' && solvated[2] !== 'H2O' && metalNamed(solvated[1]) && looseLigands(label) === label) return true;
   // (CuPPh32+: two phosphines on a cation, or one on a dication)
-  const phosphine = /⁺/.test(label) || !label.endsWith('+') ? null : COUNTED_PHOSPHINE.exec(label);
-  if (phosphine && !phosphine[1] && !phosphine[3] && phosphine[0].length === label.length - 1 && looseLigands(label) === label) return true;
+  const phosphine = !label.endsWith('+') ? null : COUNTED_PHOSPHINE.exec(label);
+  if (phosphine && phosphine[0].length === label.length - 1 && looseLigands(label) === label) return true;
   // (a neutral salt of four nitriles with a charge)
   if (label.endsWith('+') && ANION_THEN_NITRILES.test(label.slice(0, -1))) return true;
+  // (two thiolates, or alkoxides before a halide, more than the metal has places for, PdClSR2 or MeAlOR2Cl: a sulfide or an ether on it, a group R², or a slip)
+  const open = OPEN.exec(label);
+  if (open && open[6] === '2' && (open[1] || open[3]) && metalNamed(open[2])) {
+    const rest = label.slice(open[0].length);
+    if (overUsual(open[2], groupsIn(`${open[1]}${open[3]}${rest}`) + 2) && (rest ? /^(?:Cl|Br|I|F)$/.test(rest) : open[4] === 'S' && transition(open[2]))) return true;
+  }
   if (/^PO(?:R|Ar)[23]$/.test(label)) return true;
   if (/^(?:Li|Na|K|Rb|Cs)(?:SCN|NCS|CN)[23]\+$/.test(label)) return true;
   return /C2HD|C2H\dD|=/.test(label) && [...label.matchAll(/[A-Z][a-z]?/g)].some(([x]) => transition(x)) && (/\((?:C2H[1-3]D[1-3]?|C2HD3)\)/.test(label) || oddAlkene(label));
 }
-const ENDS = /^((?:(?:H|D|F|Cl|Br|Me|Et|Pr|Bu|Ph|R|Ar)2?){0,2})C((?:(?:H|D|F|Cl|Br|Me|Et|Pr|Bu|Ph|CN|R|Ar|OMe|OEt|CH3|C2H5|C6H5|CO2Me|CO2Et)2?){0,2})$/;
+const ENDS = /^((?:(?:H|D|F|Cl|Br|Me|Et|Pr|Bu|Ph|R|Ar|CH3|C2H5|C6H5)2?){0,2})C((?:(?:H|D|F|Cl|Br|Me|Et|Pr|Bu|Ph|CN|R|Ar|OMe|OEt|CH3|C2H5|C6H5|CO2Me|CO2Et)2?){0,2})$/;
 /** Whether an end of a double bond has two groups, CHMe, CH2, PhCH or CHC6H5. */
 const fullEnd = (end: string): boolean => {
   const m = ENDS.exec(end);

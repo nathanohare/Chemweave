@@ -42,6 +42,11 @@ describe('a complex drawn too crooked to tell its isomer', () => {
     // (zinc is tetrahedral, and a chelate's two nitrogens can only be cis)
     expect(unshownIsomer(complex(30, [[0, 17], [150, 17], [78, 7], [250, 7]]))).toBe(false);
     expect(unshownIsomer(complex(78, [[0, 17], [60, 17], [130, 7], [200, 7]], [[2, 3]]))).toBe(false);
+    // (nor have a square's four donors of one ligand, a salen's, or a hexagon with one chelate and four alike, [Co(en)(NH3)4]³⁺, another isomer)
+    expect(unshownIsomer(complex(78, [[0, 8], [60, 7], [150, 7], [230, 8]], [[0, 1], [1, 2], [2, 3]]))).toBe(false);
+    const six = [[0, 7], [60, 7], [120, 17], [180, 17], [240, 17], [300, 17]] as [number, number][];
+    expect(unshownIsomer(complex(27, six, [[0, 1]]))).toBe(false);
+    expect(unshownIsomer(complex(27, six))).toBe(true);
   });
 });
 
