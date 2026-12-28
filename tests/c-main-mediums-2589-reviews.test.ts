@@ -102,13 +102,13 @@ describe('Save Workspace copying a Ketcher file under another name', () => {
     const work = readFileSync('src/workspace.ts', 'utf8').replace(/\r\n/g, '\n');
     expect(work).toContain("const exchange = ext === 'json' && tab.ketJson && (name === tab.name || copy || keepKind) ? KET");
     // (the workspace's own copies say so, since the name is the workspace's and not a Save As)
-    expect(work).toContain("'saved', [], tries > 0, 'new', undefined, true)");
+    expect(work).toContain("'saved', [], tries > 0, 'new', undefined, undefined, true)");
   });
 });
 
 describe('the journal check on a canvas keyframe', () => {
   it('takes the page of the keyframe picked, checks the window again between the steps, and leaves its title alone', () => {
-    expect(main).toContain('const at = pages.find((p) => p.part?.key === picked) ?? pages[Math.min(picked, pages.length - 1)];');
+    expect(main).toContain('const at = pages[pickedPage(deck)];');
     expect(main).toContain('if (!canvasAsDrawn(figureView)) return null;');
     expect(main).toContain('const mine = where.filter((r) => !inFigureTitle(r));');
     expect(main).toContain('if (issue.where?.length && issue.where.every(inFigureTitle)) { flash(CANVAS_TITLE_WHY, 8000); return false; }');
