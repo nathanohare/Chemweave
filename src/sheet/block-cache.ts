@@ -14,6 +14,8 @@ export interface KeptBlock {
   R: Range;
   rows: Value[][];
   failure?: ChemistryEngineError;
+  /** How much of the room for blocks it takes: its cells, or what a block with few of them filled holds. */
+  size: number;
 }
 
 /** Smaller blocks than this are read again each time: that is as quick as looking them up. */
@@ -38,8 +40,7 @@ export class BlockCache<S extends object> {
   }
 
   /** Is a block being read worth keeping? (Asked once for each reading: true from the second.) */
-  worthKeeping(s: S, R: Range): boolean {
-    const size = sizeOf(R);
+  worthKeeping(s: S, R: Range, size = sizeOf(R)): boolean {
     if (size < SMALL || this.cells + size > MAX_CELLS) return false;
     let names = this.asked.get(s);
     if (!names) this.asked.set(s, (names = new Set()));
@@ -51,14 +52,14 @@ export class BlockCache<S extends object> {
     return false;
   }
 
-  keep(s: S, R: Range, rows: Value[][]): void {
+  keep(s: S, R: Range, rows: Value[][], size = sizeOf(R)): void {
     let failure: ChemistryEngineError | undefined;
     for (const row of rows) for (const v of row) if (!failure && v instanceof ChemistryEngineError) failure = v;
-    const b: KeptBlock = { R, rows, failure };
+    const b: KeptBlock = { R, rows, failure, size };
     let blocks = this.kept.get(s);
     if (!blocks) this.kept.set(s, (blocks = new Map()));
     blocks.set(nameOf(b.R), b);
-    this.cells += sizeOf(b.R);
+    this.cells += b.size;
   }
 
   /** Forget every block, and which were asked for (counted within one recalculation: over several, every range is asked for again). */
@@ -71,7 +72,7 @@ export class BlockCache<S extends object> {
 
   /** Forget the blocks holding any cell of R. */
   forget(s: S, R: Range): void {
-    for (const [name, b] of this.kept.get(s) ?? []) if (rangesOverlap(b.R, R)) { this.kept.get(s)!.delete(name); this.cells -= sizeOf(b.R); }
+    for (const [name, b] of this.kept.get(s) ?? []) if (rangesOverlap(b.R, R)) { this.kept.get(s)!.delete(name); this.cells -= b.size; }
   }
 
   /**

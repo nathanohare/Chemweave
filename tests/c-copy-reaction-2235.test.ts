@@ -37,7 +37,7 @@ const species = async (doc: Doc, ids: number[], sel: Partial<Record<keyof Select
   const own = Object.fromEntries((['atoms', 'bonds', 'captions', 'arrows', 'shapes', 'leftOut'] as const).map((k) => [k, new Set(sel[k] ?? [])])) as unknown as Selection;
   const js = ts.transpileModule(`${part('const chemistryLeft = ', ';\n')}\n${part('async function stepSpecies(', '\n}\n')}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const deps = {
-    doc, editor: { sel: own }, speciesLeft: (extract as { speciesLeft?: unknown }).speciesLeft, structuresLeft: extract.structuresLeft, speciesMolfiles, toMolfile, savedMolfile, plainText, polymerForm, hasWildcard: () => false,
+    doc, editor: { sel: own }, speciesLeft: (extract as { speciesLeft?: unknown }).speciesLeft, structuresLeft: extract.structuresLeft, speciesMolfiles, toMolfile, savedMolfile, plainText, polymerForm, isPolymer: () => false, repeatGroups: () => [], hasWildcard: () => false,
     stepMembers: () => [{ role: 'Starting material', atoms: first, cap: null }, { role: 'Product', atoms: ids.slice(3), cap: null }],
     chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: '', charge: 0, mw: 1, smiles: 'C' })) }) },
   };

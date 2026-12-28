@@ -425,15 +425,32 @@ function packable(folder: MemoryFolder, skip: readonly string[]): [string, Uint8
   return out;
 }
 
+/** Whether a project file made of `folder` would hold more than this web version can open again (MAX_UNPACKED); `limit`: another most, for tests. */
+export function tooBigToReopen(folder: MemoryFolder, skip: readonly string[] = [], limit = MAX_UNPACKED): boolean {
+  return packable(folder, skip).reduce((a, [, b]) => a + b.length, 0) > limit;
+}
+/**
+ * Whether the project file `packed` holds more than this web version can open again, its files counted as opening it
+ * counts them (unpackToMemory): one that packing made larger, by its size in the file.
+ */
+export function packedTooBigToReopen(packed: Uint8Array, limit = MAX_UNPACKED): boolean {
+  let total = 0;
+  unzipSync(packed, { filter: (f) => { if (entryPath(f.name) !== null) total += zipEntryBytes(f); return false; } });
+  return total > limit;
+}
+
+/** How much a project may hold, as words, for a message: "1 GB". */
+export const REOPEN_LIMIT_TEXT = `${Math.round(MAX_UNPACKED / 1024 ** 3 * 10) / 10} GB`;
+
 /**
  * What to tell the person after saving `folder` as a project file when the web version could not
  * open that file again (it holds more than a browser can: MAX_UNPACKED), though the desktop app can;
- * null when it can. The save is not refused for it.
+ * null when it can. The save is not refused for it. `packed`: the file as it was written, which is asked instead of the
+ * folder, since that may have changed while it was packed.
  */
-export function reopenWarning(folder: MemoryFolder, skip: readonly string[] = []): string | null {
-  const total = packable(folder, skip).reduce((a, [, b]) => a + b.length, 0);
-  return total > MAX_UNPACKED
-    ? `${folder.where} holds more than ${Math.round(MAX_UNPACKED / 1024 ** 3 * 10) / 10} GB: the file was saved, but this web version can't open it again (the desktop app can). To open it here as well, move the largest raw data files out of the project folder, then save again.`
+export function reopenWarning(folder: MemoryFolder, skip: readonly string[] = [], packed?: Uint8Array): string | null {
+  return (packed ? packedTooBigToReopen(packed) : tooBigToReopen(folder, skip))
+    ? `${folder.where} holds more than ${REOPEN_LIMIT_TEXT}: the file was saved, but this web version can't open it again (the desktop app can). To open it here as well, move the largest raw data files out of the project folder, then save again.`
     : null;
 }
 

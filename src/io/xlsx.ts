@@ -51,7 +51,7 @@ import { chartXml, chartAnchorXml, readChartXml, themeLook, excelFitKind, CT_CHA
 import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, onSecondAxis, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
 import { mapDashboardRefs, Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
-import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds, withRuleNumbers, hidesLook } from './xlsx-format';
+import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, MAX_RULE_XML, readTable, ruleMatches, queryHolds, withRuleNumbers, hidesLook } from './xlsx-format';
 import type { CondFormat, CfValue, CfLook } from '../sheet/conditional';
 import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
@@ -2608,6 +2608,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   /** What the ChemDraw objects made structures had to say when they were read, added up over the workbook. */
   let oleNotes: ObjectNotes | null = null;
   const notKept = new Set<string>();
+  /** The room left for the XML of the rules' looks, all sheets together. */
+  const ruleXml = { left: MAX_RULE_XML };
   // (the bands of rows its array formulas cover, all sheets together: MAX_ARRAY_BANDS)
   let arrayBands = 0;
   // (and the times a cell was held against one of them: MAX_ARRAY_LOOKS)
@@ -3060,38 +3062,55 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   }
   /**
    * The saved structure a picture named for the cell `name` shows, by the image it shares with the others of that name: a
-   * sheet with one image under the name has its own structure's there, and one with more has copies from other sheets.
+   * sheet with one image under the name has its own structure's there, and one with more has copies from other sheets. 'either'
+   * where it can be the structure of either of two sheets.
    */
-  const byImage = (name: string, image: string, wrote: string): ModelCell | null => {
+  const byImage = (name: string, image: string, wrote: string): ModelCell | 'either' | null => {
     if (!images) {
       images = new Map();
       // (the column a structure was saved in, where Excel moved it with columns put in or taken out)
       const movers = new Map<number, Mover>();
       const home = (si: number, el: Element, cell: string) => {
-        const ms = savedSheets[si], c = structuresOn(ms).get(cell)?.c;
-        if (!ms || c === undefined) return undefined;
+        const ms = savedSheets[si], x = structuresOn(ms).get(cell);
+        if (!ms || !x) return undefined;
         if (!movers.has(si)) movers.set(si, moverOf(el, ms));
-        return movers.get(si)!.col(c);
+        const m = movers.get(si)!, r = m.row(x.r), c = m.col(x.c);
+        return r === null || c === null ? undefined : { r, c };
       };
       sheetEls.forEach((el, si) => {
         const path = inFile(el), drawing = path ? [...pkg.rels(path).values()].find((r) => r.type === RELS.drawing && !r.external)?.target : undefined;
         const doc = besideAt(drawing, si);
         if (!doc) return;
-        for (const p of structureAnchors(doc)) {
+        const pics = structureAnchors(doc), over = new Set<number>();
+        for (const p of pics) { const from = kid(p.anchor, 'from'); if (from) { const at = anchorPos(from); over.add(keyOf(at.row, at.col)); } }
+        for (const p of pics) {
           const target = pkg.rels(drawing!).get(p.embed)?.target;
           if (!target) continue;
-          const bySheet = images!.get(p.name) ?? new Map<number, { all: Set<string>; own: boolean }>(), had = bySheet.get(si) ?? { all: new Set<string>(), own: false };
+          const bySheet: SheetImages = images!.get(p.name) ?? new Map(), had = bySheet.get(si) ?? { all: new Set<string>(), home: new Set<string>(), down: new Set<string>(), own: false, moved: false };
           // (a sort keeps a picture in its column: one of the sheet's own is there, and one only elsewhere may have been cut from another sheet)
-          const from = kid(p.anchor, 'from');
-          had.own ||= !!from && anchorPos(from).col === home(si, el, p.name);
+          // (and another structure's then has its place: where none has, this may be a copy from another sheet, put in after the sheet's own was cleared)
+          const from = kid(p.anchor, 'from'), at = from && anchorPos(from), was = home(si, el, p.name);
+          if (at && was && at.col === was.c) { (at.row === was.r ? had.home : had.down).add(target); if (at.row === was.r || over.has(keyOf(was.r, was.c))) had.own = true; else had.moved = true; }
           had.all.add(target);
           images!.set(p.name, bySheet.set(si, had));
         }
       });
     }
+    const here = images.get(name) ?? new Map() as SheetImages;
+    // (elsewhere in its column with its place empty: moved there, unless the image is on a sheet that may have had it first,
+    // in or down from the place its own structure was saved in; where it is only a copy, in another column, it says nothing)
+    const rival = (x: ImagesOn, claims: (y: ImagesOn) => boolean): boolean => [...here.values()].some((y) => y !== x && y.all.has(image) && claims(y));
+    const isOwn = (x: ImagesOn | undefined): boolean => !!x && (x.own || (x.moved && !rival(x, (y) => y.home.has(image) || y.down.has(image))));
+    // (one in a sheet's own place, and moved down from the same place in another: either can be the copy)
+    // (where the two sheets had different structures there: with one and the same it is no question)
+    // (any sheet the image is on counts: the one it was copied from may have another in its own place since)
+    const placed = [...here].filter(([, x]) => x.all.has(image));
+    const had = placed.flatMap(([si]) => { const c = structuresOn(savedSheets[si]).get(name); return c?.wrote === wrote ? [c] : []; });
+    if (had.some((c) => !sameStructure(c, had[0])) && [...here.values()].some((x) => x.home.has(image) && rival(x, (y) => !y.own && y.down.has(image)))) return 'either';
     let found: ModelCell | null = null;
-    for (const [si, { all, own }] of images.get(name) ?? []) {
-      if (!own || all.size !== 1 || !all.has(image)) continue;
+    for (const [si, on] of here) {
+      const { all } = on;
+      if (!isOwn(on) || all.size !== 1 || !all.has(image)) continue;
       const c = structuresOn(savedSheets[si]).get(name);
       if (c?.wrote !== wrote) continue;
       if (found && !sameStructure(found, c)) return null;
@@ -3101,11 +3120,14 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     const one = found;
     if (one && model?.sheets.some((ms) => {
       const c = structuresOn(ms).get(name);
-      return c?.wrote === wrote && !sameStructure(c, one) && !images!.get(name)?.get(savedSheets.indexOf(ms))?.own;
+      return c?.wrote === wrote && !sameStructure(c, one) && !isOwn(here.get(savedSheets.indexOf(ms)));
     })) return null;
     return one;
   };
-  let images: Map<string, Map<number, { all: Set<string>; own: boolean }>> | undefined;
+  /** The images of a sheet's pictures of one name, and whether one is where the sheet's own would be, or only in its column; `home` and `down`: which image is in that very place, and which are elsewhere in its column. */
+  type ImagesOn = { all: Set<string>; home: Set<string>; down: Set<string>; own: boolean; moved: boolean };
+  type SheetImages = Map<number, ImagesOn>;
+  let images: Map<string, SheetImages> | undefined;
   /** A saved sheet's structures, by the cell each was saved in. */
   const structuresOn = (ms: ModelSheet | undefined): Map<string, ModelCell> => {
     let got = ms && onSheet.get(ms);
@@ -3222,13 +3244,15 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // cells
       const sharedF = new Map<string, { r: number; c: number; text: string }>();
       // blocks filled by array formulas: their other cells hold only what the array put there
-      // (by the 16-row bands they cover, so a cell is checked against the blocks near it only)
-      const arrays = new Map<number, { R: Range; r: number; c: number }[]>();
+      // (by the squares of 16 rows and 16 columns they cover, so a cell is checked against the blocks near it only; those
+      // of many columns by the bands of 16 rows)
+      const arrays = new Map<number, { R: Range; r: number; c: number }[]>(), broad = new Map<number, { R: Range; r: number; c: number }[]>();
       // (blocks of whole columns are in a great many bands: past MAX_ARRAY_BANDS, as in a damaged file, listed by the columns they are in instead)
       let tallRoom = 1_000_000;
       const tall = new Map<number, { R: Range; r: number; c: number }[]>();
       const addArray = (a: { R: Range; r: number; c: number }) => {
-        const bands = Math.floor(a.R.r2 / 16) - Math.floor(a.R.r1 / 16) + 1;
+        const c1 = Math.floor(a.R.c1 / 16), across = Math.floor(a.R.c2 / 16) - c1 + 1, isBroad = across > MAX_ARRAY_SQUARES;
+        const bands = (Math.floor(a.R.r2 / 16) - Math.floor(a.R.r1 / 16) + 1) * (isBroad ? 1 : across);
         if (arrayBands + bands > MAX_ARRAY_BANDS) {
           const wide = Math.min(a.R.c2, MAX_COLS - 1) - a.R.c1 + 1;
           if (wide > tallRoom) { notKept.add('some array formulas'); return; }
@@ -3243,18 +3267,25 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         }
         arrayBands += bands;
         for (let b = Math.floor(a.R.r1 / 16); b <= Math.floor(a.R.r2 / 16); b++) {
-          const list = arrays.get(b);
-          if (list) list.push(a); else arrays.set(b, [a]);
+          for (let j = 0; j < (isBroad ? 1 : across); j++) {
+            const into = isBroad ? broad : arrays, at = isBroad ? b : b * 1024 + c1 + j, list = into.get(at);
+            if (list) list.push(a); else into.set(at, [a]);
+          }
         }
       };
       // (a cell an array formula fills, other than the formula's own)
       const inArray = (r: number, c: number): boolean => {
-        const near = arrays.get(Math.floor(r / 16)) ?? [], over = tall.get(c) ?? [];
-        if ((arrayLooks += near.length + over.length) > MAX_ARRAY_LOOKS) return false;
-        return [near, over].some((l) => l.some((a) => inRange(a.R, r, c) && !(a.r === r && a.c === c)));
+        const near = arrays.get(Math.floor(r / 16) * 1024 + Math.floor(c / 16)) ?? [], wide = broad.get(Math.floor(r / 16)) ?? [], over = tall.get(c) ?? [];
+        if ((arrayLooks += near.length + wide.length + over.length) > MAX_ARRAY_LOOKS) { notKept.add('some array formulas'); return false; }
+        return [near, wide, over].some((l) => l.some((a) => inRange(a.R, r, c) && !(a.r === r && a.c === c)));
       };
       const dataTables: DataTable[] = [];
       const bigTables: { R: Range; values: Map<number, Value> }[] = [];
+      const ms = savedSheetOf(el, si);
+      /** The cells of a sheet saved here whose lowered and raised text is as Formula Style has it, with their runs as the file has them: they are the cell's own where that style is off. */
+      const byHand: { k: number; input: string; plain?: TextRun[]; runs?: TextRun[] }[] = [];
+      /** Those whose results are read from the cells from here on. */
+      let fillingTables: { R: Range; values: Map<number, Value> }[] = [];
       const blanks = new BlankBlocks();
       let rowNo = -1;
       let maxCol = -1;
@@ -3356,8 +3387,11 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
             const values = new Map<number, Value>();
             dt.kept = { h: dt.ref.r2 - dt.ref.r1 + 1, w: dt.ref.c2 - dt.ref.c1 + 1, values };
             bigTables.push({ R: dt.ref, values });
+            // (one that starts within another, as in no file of Excel's, has no results of its own: thousands of those would each be asked about every cell)
+            if (fillingTables.length > 1000) fillingTables = fillingTables.filter((b) => b.R.r2 >= r);
+            if (!fillingTables.some((b) => inRange(b.R, r, col))) fillingTables.push({ R: dt.ref, values });
           }
-          for (const { R, values } of bigTables) if (inRange(R, r, col) && value !== null) values.set(keyOf(r - R.r1, col - R.c1), t === 'e' ? new CellError(String(value)) : cachedValue());
+          for (const { R, values } of fillingTables) if (inRange(R, r, col) && value !== null) values.set(keyOf(r - R.r1, col - R.c1), t === 'e' ? new CellError(String(value)) : cachedValue());
           if (dt) {
             dataTables.push(dt);
             addArray({ R: dt.ref, r: -1, c: -1 });
@@ -3422,6 +3456,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           const st = chem ? { ...style, chem: true } : style;
           // part of the text bold, italic, coloured… (rich text)
           const runs = !f && typeof value === 'string' && input && fileRuns ? runsOf({ input, runs: runsFor(fileRuns, style) }) : undefined;
+          if (chem && input && ms) byHand.push({ k: keyOf(r, col), input, plain: runs, runs: runsOf({ input, runs: cellRuns(fileRuns?.map((x) => (x.look ? { ...x, look: { ...x.look, placed: false, styled: false } } : x)), style, baseFont) }) });
           if (!input && st && !legacyArray) blanks.add(r, col, st);
           else if (input || st) s.setCell(r, col, { input: input || undefined, style: st, ...(runs ? { runs } : {}), ...(legacyArray && input ? { array: legacyArray } : dynamic ? { dynamic: true } : {}) });
           // (the block a dynamic array fills, for one this program can't work out: A1# reads all of it)
@@ -3491,7 +3526,6 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const colsLeft = nearest(Number(pane.getAttribute('xSplit') ?? 0), (c) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W));
         if (rowsUp || colsLeft) s.setSplit({ rows: rowsUp, cols: colsLeft });
       }
-      const ms = savedSheetOf(el, si);
       // (a file this program saved before it moved them has them by the count from 1900)
       const limitOut = limitShift(s, date1904 && (!ms || !!ms.limits1904), 1);
       const af = kid(ws, 'autoFilter');
@@ -3563,6 +3597,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         // (or by the picture's name, which structures on two sheets may share: then by the image it has with the others of that name)
         if (there !== null) return here ?? there;
         const one = image ? byImage(p.name, image, wrote) : null;
+        if (one === 'either') return null;
         // (a structure in the cell it was saved in is itself, unless two pictures with its name are over it, the top one a copy from another sheet)
         return one ?? (home && own && own === here && !p.twice ? own : null);
       };
@@ -3570,10 +3605,23 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         mover = moverOf(el, ms);
         full = othersMoved ? { ...mover, sheets: (name) => sheetMovers.get(name.toLowerCase()) } : mover;
         // (with where Excel moved every other sheet's cells, for formulas pointing at them: coordinators #771)
+        const styled = (on: boolean) => {
+          for (const x of byHand) {
+            const r = rowOf(x.k), c = colOf(x.k), cell = s.cell(r, c);
+            if (!cell || cell.structure || cell.input !== x.input) continue;
+            const { runs: _runs, ...rest } = cell, runs = on ? x.plain : x.runs, fitted = s.fittedRows.get(r);
+            if (!on) s.setCell(r, c, { ...rest, style: tidy({ ...cell.style, chem: undefined }), ...(runs ? { runs } : {}) });
+            else if (s.styleAt(r, c)?.chem !== false) s.setCell(r, c, { ...rest, style: { ...cell.style, chem: true }, ...(runs ? { runs } : {}) });
+            // (nothing its row was fitted to has changed)
+            if (fitted !== undefined) s.setFittedRow(r, fitted);
+          }
+        };
+        styled(false);
         const got = restoreSheet(s, renamedSheet(ms), raw, full, dr ? structurePictures(dr, sizeCol, sizeRow) : new Map(), sameWrote, HIDDEN, inArray, savedStructures, drawn);
         if (othersMoved || renamed.size) {
           movedRef = (f) => { const now = withNames(f); return moveFormula(now, s.name, { row: 0, col: 0 }, { row: 0, col: 0 }, full, true, true) ?? now; };
         }
+        styled(true);
         restored.structures += got.structures;
         restored.changed += got.changed;
         for (const k of got.changedAt) changedCells.add(cellOn(s, k));
@@ -3609,7 +3657,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         for (const f of [...kids(block, 'formula'), ...kids(block, 'formula1'), ...kids(block, 'formula2')]) notePrefixes(f.textContent ?? '', book.excelPrefixes);
       }
       // conditional formatting: our own copy where it matches what Excel kept (it can say more)
-      const cf = readCondFormats(ws, dxfs, colourOf);
+      const cf = readCondFormats(ws, dxfs, colourOf, ruleXml);
+      if (cf.cut) notKept.add('some patterns, gradients and borders of conditional formatting');
       let rules = cf.rules.map((x) => withRuleNumbers(x, limitOut(x.ranges)));
       // (rules left out of Excel's copy for their chemistry come back, where Excel moved their cells)
       const cfOut = new Set(ms?.cfLeftOut ?? []);
@@ -4306,7 +4355,9 @@ function shiftShared(text: string, dr: number, dc: number): string {
 
 /** The most series a stand-in chart kept in the saved model is looked at with (a chart of more was not written here). */
 const MAX_STAND_IN_SERIES = 1000;
-/** The most bands of 16 rows, all together, in which the cells of a workbook's sheets are looked for in the blocks their array formulas fill. */
+/** The most squares of 16 columns an array's block is listed by in each band of rows: a wider one is listed by the band. */
+const MAX_ARRAY_SQUARES = 16;
+/** The most bands of 16 rows and squares of 16 rows and columns, all together, in which the cells of a workbook's sheets are looked for in the blocks their array formulas fill. */
 const MAX_ARRAY_BANDS = 2_000_000;
 /** The most times, in a workbook, that a cell is held against the block of an array formula near it. */
 const MAX_ARRAY_LOOKS = 200_000_000;

@@ -258,7 +258,13 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
   // (two items of one id: one that holds the same, but for its times and the files it was seen in, is
   // the same item twice; one that differs is an item too, and gets an id of its own made from what it
   // holds, the same each time the file is read)
-  const holds = (x: object): string => JSON.stringify({ ...x, added: 0, modified: 0, files: 0 });
+  // (kept once made: a large item is compared with each of thousands that share its id)
+  const texts = new Map<object, string>();
+  const holds = (x: object): string => {
+    let text = texts.get(x);
+    if (text === undefined) texts.set(x, text = JSON.stringify({ ...x, added: 0, modified: 0, files: 0 }));
+    return text;
+  };
   // (and two of one Zotero item are that item twice, the newer kept: a sync puts right what differs)
   const zoteroOf = (x: object): string => { const z = (x as { zotero?: unknown }).zotero as LibReference['zotero'] | undefined; return z && typeof z === 'object' ? `${z.library}\n${z.key}` : ''; };
   const byId = <T extends { id: string; modified: number }>(xs: (T | null)[]): T[] => {

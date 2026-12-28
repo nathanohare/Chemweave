@@ -519,6 +519,8 @@ export class PackageReader {
   private files: Record<string, Uint8Array>;
   private byKey: Map<string, string> | null = null;
   private relCache = new Map<string, Map<string, { type: string; target: string; external: boolean }>>();
+  /** What was wrong with those that can't be read. */
+  private relFaults = new Map<string, unknown>();
 
   constructor(bytes: Uint8Array) {
     // (an OpenDocument file with a password, renamed .pptx say: said so here, for every command that reads an Office file)
@@ -546,6 +548,8 @@ export class PackageReader {
     if (name === undefined) return;
     delete this.files[name];
     this.byKey = null;
+    // (damaged relationships taken out read as none)
+    this.relFaults.clear();
   }
 
   /** Every part's path. */
@@ -580,9 +584,17 @@ export class PackageReader {
   rels(from: string): Map<string, { type: string; target: string; external: boolean }> {
     let m = this.relCache.get(from);
     if (m) return m;
+    // (a damaged one is parsed once too, however many places ask for it)
+    if (this.relFaults.has(from)) throw this.relFaults.get(from);
     m = new Map();
     const dir = from.includes('/') ? from.slice(0, from.lastIndexOf('/') + 1) : '';
-    const doc = this.xml(from ? `${dir}_rels/${from.slice(dir.length)}.rels` : '_rels/.rels');
+    let doc: Document | null;
+    try {
+      doc = this.xml(from ? `${dir}_rels/${from.slice(dir.length)}.rels` : '_rels/.rels');
+    } catch (e) {
+      this.relFaults.set(from, e);
+      throw e;
+    }
     if (doc) {
       for (const r of Array.from(doc.getElementsByTagNameNS(NS.rels, 'Relationship'))) {
         const external = r.getAttribute('TargetMode') === 'External';
