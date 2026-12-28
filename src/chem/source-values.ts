@@ -153,6 +153,14 @@ export function qualifier(before: string): string {
 
 // ---------------------------------------------------------------- vapor pressure
 
+/** The start of a unit's written-out multiple as its symbol has it. */
+const MULTIPLES: Record<string, string> = { micro: 'µ', milli: 'm', hecto: 'h', kilo: 'k', mega: 'M' };
+/** Bars and pascals after a number as their symbols: "5 bars" as "5 bar", "0.5 millibars" as "0.5 mbar", "2 kilopascals" as "2 kPa". */
+export const pressureUnits = (text: string): string => text
+  // (megabars, "5 Mbars", are left as they are written: no millibars)
+  .replace(/(\d ?\[?)(mbars|bars|(micro|milli)bars?)\b/gi, (all, n: string, unit: string, of: string | undefined) => unit === 'Mbars' ? all : `${n}${of ? MULTIPLES[of.toLowerCase()] : /^m/i.test(unit) ? 'm' : ''}bar`)
+  .replace(/(\d ?\[?)(milli|hecto|kilo|mega)?pascals?\b/gi, (_m, n: string, of: string | undefined) => `${n}${of ? MULTIPLES[of.toLowerCase()] : ''}Pa`);
+
 // (an exponent's minus may be the true minus, "1.2e−3 mm Hg"; a number's digits at most 40, as a run of
 // "1,1,1…" with no unit after it was read again from each digit: seconds at 20,000. Never read from
 // inside a longer number: the last 40 digits of 1 and 40 zeros are no reading (guardedAt: old WebKit
@@ -160,10 +168,10 @@ export function qualifier(before: string): string {
 // follows a comma inside a number; a comma after a word or a unit, "at 20 °C,17.5 mm Hg", is only
 // punctuation. A comma is part of a number only before each three digits: "25,17.5 mmHg" is no 2517.5)
 // redos-ok: a run of spaces is one space by then (oneSpace), and the digits are at most 40
-const VP_PATTERN = guardedAt(/((?:\d{1,3}(?:,\d{3}){1,12}|\d{1,40})(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|mbar|bar|psi)\b/gi,
+const VP_PATTERN = guardedAt(/((?:\d{1,3}(?:,\d{3}){1,12}|\d{1,40})(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|mbar|[µμu]bar|bar|psi)\b/gi,
   (at, t) => !/\d/.test(t[at - 1] ?? '') && !/\d ?e ?[-+−–]? ?$/i.test(t.slice(Math.max(0, at - 6), at)) && !/\d[.,]$/.test(t.slice(Math.max(0, at - 2), at)));
 /** The unit written in square brackets, "118 [mm Hg] @20 °C", as many records have it. */
-const BRACKETED_UNIT = /\[ ?(mm ?Hg|torr|kPa|hPa|MPa|Pa|atm|mbar|bar|psi) ?\]/gi;
+const BRACKETED_UNIT = /\[ ?(mm ?Hg|torr|kPa|hPa|MPa|Pa|atm|mbar|[µμu]bar|bar|psi) ?\]/gi;
 /** A number and a dash or ^ right before a reading: a range's first number, or a power of ten that lost its raised digits. */
 const BEFORE_DASH = /(\d+(?:\.\d+)?)( ?)(\^? ?[-−–]|\^)( ?)$/;
 /** A range's first number written with "to" ("10 to 12 mm Hg"). */
@@ -204,7 +212,7 @@ export interface VaporPressure { v: number; low: number; unit: string; q: string
 export function readVaporPressure(text: string, ranges = false): VaporPressure | null {
   // (runs of spaces read as one: TOLERANCE and VP_PATTERN would retry from each space of a long run;
   // "deg. C" written "deg C", so its point doesn't end the clause)
-  const t = withLeadingZero(oneSpace(text)).replace(TOLERANCE, '').replace(BRACKETED_UNIT, '$1').replace(/\batmospheres?\b/gi, 'atm').replace(/\b(deg(?:rees?)?)\. ?(?=[CFK]\b)/gi, '$1 ');
+  const t = pressureUnits(withLeadingZero(oneSpace(text))).replace(TOLERANCE, '').replace(BRACKETED_UNIT, '$1').replace(/\batmospheres?\b/gi, 'atm').replace(/\b(deg(?:rees?)?)\. ?(?=[CFK]\b)/gi, '$1 ');
   type Hit = { end: number; at: number; v: number; low: number; unit: string };
   // The temperature is read from the reading's own clause: a text with several, "20 Pa at 25 °C;
   // 1.2e-3 Pa at 80 °C" or "vapor pressure 3 kPa, mp 5 °C", never pairs one with another's. The same
@@ -236,8 +244,15 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
         v = low = Number(`1e-${s}`);
         at -= all.length;
       } else if (!alone || sign.startsWith('^') || Number(lowText) >= v || (!ranges && lowText === '10' && !gap && v <= 15)) continue; // an exponent, or one that can't be told from a range ("3.0X01-2", "10-12")
-      else low = Number(lowText);
-    } else if (to && Number(to[1]) < v) low = Number(to[1]);
+      else {
+        // (a range starts at its first number: the temperature or the < before it is the reading's, "at 20 °C: 5-6 mm Hg")
+        low = Number(lowText);
+        at -= all.length;
+      }
+    } else if (to && Number(to[1]) < v) {
+      low = Number(to[1]);
+      at -= to[0].length - to[0].indexOf(to[1]);
+    }
     if (!Number.isFinite(v)) continue;
     const labelled = VP_LABEL.exec(before);
     // (the clause the reading is in, up to it, or from its own label: "1 ppm = 4.1 mg/cu m, VP: 0.5 mm Hg")

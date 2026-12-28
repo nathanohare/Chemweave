@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber, otherQuantity } from '../chem/bench';
 import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, inOneUnit, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
-import { AGAINST_GAS, DISTILLS_WITH, HEATING_RATE, WITH_STEAM, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus } from '../chem/source-values';
+import { AGAINST_GAS, DISTILLS_WITH, HEATING_RATE, WITH_STEAM, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus, pressureUnits } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -200,7 +200,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   if (!t) return null;
   // the text as read: tolerances out ("326 +/- 4 °C" is 326), "ca.78" as "ca 78"
   const plain = plainDegrees(t), own = kind === 'flash' ? ownFlash(plain) : withoutSolutions(plain);
-  const near = own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca '), p = boiling ? inOneUnit(joinedMinus(near)) : near;
+  const near = own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca '), p = boiling ? pressureUnits(inOneUnit(joinedMinus(near))) : near;
   type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; closed: boolean; unread: boolean; breaks: boolean; melts: boolean; changes: boolean };
   const hits: Hit[] = [];
   // (the end of the last temperature that is no melting point: water lost, a glass transition)

@@ -202,10 +202,12 @@ export function freshGroups(doc: Doc, added: Selection): void {
   const fresh = groupNumberSource(groupsInUse(doc, (key) => mine.has(key)));
   const renum = new Map<number, number>();
   const next = (g: number) => { let n = renum.get(g); if (n === undefined) renum.set(g, (n = fresh())); return n; };
-  for (const id of added.atoms) { const g = doc.atoms.get(id)?.grp; if (g !== undefined) doc.updateAtom(id, { grp: next(g) }); }
-  for (const id of added.captions) { const g = doc.captions.get(id)?.grp; if (g !== undefined) doc.updateCaption(id, { grp: next(g) }); }
-  for (const id of added.arrows) { const g = doc.arrows.get(id)?.grp; if (g !== undefined) doc.updateArrow(id, { grp: next(g) }); }
-  for (const id of added.shapes) { const g = doc.shapes.get(id)?.grp; if (g !== undefined) doc.updateShape(id, { grp: next(g) }); }
+  // (the groups inside a group too: each keeps its place in the copy)
+  const within = (g: number, path?: number[]) => ({ grp: next(g), ...(path ? { grpPath: path[0] === g ? path.map(next) : undefined } : {}) });
+  for (const id of added.atoms) { const g = doc.atoms.get(id)?.grp; if (g !== undefined) doc.updateAtom(id, within(g, doc.atoms.get(id)?.grpPath)); }
+  for (const id of added.captions) { const g = doc.captions.get(id)?.grp; if (g !== undefined) doc.updateCaption(id, within(g, doc.captions.get(id)?.grpPath)); }
+  for (const id of added.arrows) { const g = doc.arrows.get(id)?.grp; if (g !== undefined) doc.updateArrow(id, within(g, doc.arrows.get(id)?.grpPath)); }
+  for (const id of added.shapes) { const g = doc.shapes.get(id)?.grp; if (g !== undefined) doc.updateShape(id, within(g, doc.shapes.get(id)?.grpPath)); }
   // pasted orbitals too: each is a new orbital, so parts copied from two grouped orbitals don't read as one
   const usedOrbs: number[] = [];
   for (const s of doc.shapes.values()) if (!added.shapes.has(s.id) && s.orb?.id !== undefined) usedOrbs.push(s.orb.id);
