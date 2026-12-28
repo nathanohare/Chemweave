@@ -5,12 +5,12 @@ import { Doc } from '../src/model';
 import { describe, captionTexts } from '../src/cli/ops';
 import { drawingSmilesWith } from '../src/io/office-options';
 
-/** Ethane, and a methanol (textbook molecules) that is hidden. */
+/** Ethane, and a second ethane that is hidden. */
 function two(): Doc {
   const d = new Doc();
   d.edit('Draw', () => {
     d.addBond(d.addAtom(0, 0).id, d.addAtom(14, 0).id);
-    const c = d.addAtom(100, 0), o = d.addAtom(114, 0, 'O');
+    const c = d.addAtom(100, 0), o = d.addAtom(114, 0);
     d.addBond(c.id, o.id);
     for (const a of [c, o]) a.ole = { id: 1, hidden: true } as never;
   });
@@ -22,7 +22,8 @@ suite('a hidden structure', () => {
     const seen: string[] = [];
     await drawingSmilesWith(two(), async (mb) => { seen.push(mb); return 'CC'; });
     expect(seen).toHaveLength(1);
-    expect(seen[0]).not.toMatch(/ O /);
+    // (the molfile's counts line: two atoms and one bond, the hidden pair left out)
+    expect(seen[0]).toMatch(/^  2  1  0/m);
   });
   it('is left out of what the command line reads, and counted', async () => {
     const got = await describe({ name: 'x', doc: two() });
