@@ -124,6 +124,9 @@ const FILTER_LIST_MAX = 1000;
 const HAMMETT_HEADS: Record<HammettColumn, string> = { group: 'Group', sigma: 'σ', F: 'F', R: 'R', sm: 'σm', sp: 'σp' };
 
 /** What a paste found on the clipboard, as far as a sheet cares. */
+/** Where a structure pasted into the spreadsheet would go: the workbook, the sheet and the cell. */
+export interface PasteSpot { book: Workbook | null; sheet: string; r: number; c: number }
+
 export interface ClipboardCells {
   /** Cells copied in this app (as JSON). */
   own?: string;
@@ -2491,6 +2494,24 @@ export class SheetMode {
   }
 
   /** Edit > Paste Special > Paste SMILES: a SMILES string, molfile or name drawn as a structure in the active cell. */
+  /**
+   * Where a structure pasted now would go: the workbook, the sheet and the cell, as one string. A
+   * command that reads the clipboard first takes it before the read and again after, so a cell or
+   * a sheet chosen meanwhile is not written into.
+   */
+  pasteSpot(): PasteSpot {
+    const v = this.view, s = v.sheet, wb = this.book;
+    if (!s || !wb) return { book: null, sheet: '', r: -1, c: -1 };
+    const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
+    return { book: wb, sheet: s.name, r: m?.r1 ?? v.sel.active.r, c: m?.c1 ?? v.sel.active.c };
+  }
+
+  /** Whether a structure pasted now would still go where `spot` says (pasteSpot). */
+  atPasteSpot(spot: PasteSpot): boolean {
+    const now = this.pasteSpot();
+    return !!now.book && now.book === spot.book && now.sheet === spot.sheet && now.r === spot.r && now.c === spot.c;
+  }
+
   async structureFromText(text: string): Promise<void> {
     const v = this.view;
     const s = v.sheet;
