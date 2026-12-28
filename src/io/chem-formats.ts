@@ -286,6 +286,17 @@ function bondSums(bonds: readonly FBond[]): Map<number, number> {
 /** Each atom's bonds, as indices into `bonds` in their order there. */
 const bondsByAtom = (bonds: readonly FBond[]): Map<number, number[]> => bondsByAtomIndex(bonds);
 
+/** The bonds inSmallRing has looked at for one molecule (its bondsByAtom). */
+const ringLooked = new WeakMap<Map<number, number[]>, number>();
+
+/** May inSmallRing go on through an atom with `n` bonds? Not after 20 million bonds looked at for the molecule: thousands of times what a real one takes, and a damaged file's would go on for minutes. */
+function ringLooks(byAtom: Map<number, number[]>, n: number): boolean {
+  const all = (ringLooked.get(byAtom) ?? 0) + n;
+  if (n > 60 || all > 20_000_000) return false;
+  ringLooked.set(byAtom, all);
+  return true;
+}
+
 /**
  * Is bond i in a ring of up to seven atoms? Such a ring has its double bond cis, so a crossed
  * (wavy) double bond there leaves no E or Z open and is written plain, not "either" (as
@@ -294,7 +305,7 @@ const bondsByAtom = (bonds: readonly FBond[]): Map<number, number[]> => bondsByA
 function inSmallRing(m: FMol, i: number, byAtom: Map<number, number[]>): boolean {
   const { a, b } = m.bonds[i];
   // (an atom with more bonds than any real one has is no ring atom: a damaged file's, gone round again for each bond at it, takes minutes)
-  return inCisRing(a, b, (x) => ((byAtom.get(x)?.length ?? 0) > 60 ? [] : byAtom.get(x) ?? []).flatMap((j) => {
+  return inCisRing(a, b, (x) => (ringLooks(byAtom, byAtom.get(x)?.length ?? 0) ? byAtom.get(x) ?? [] : []).flatMap((j) => {
     const e = m.bonds[j];
     if (j === i || e.hbond || e.dative || e.order < 1) return [];
     const o = e.a === x ? e.b : e.a;

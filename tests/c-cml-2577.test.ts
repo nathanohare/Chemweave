@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { respond } from '../src/worker/chem-respond';
-import { flattenScene, molfileToSave, queryNotes, readScene, sceneToDoc } from '../src/io/chem-formats';
+import { flattenScene, molfileToSave, queryNotes, readScene, sceneToDoc, type FScene } from '../src/io/chem-formats';
 import { readBatchFile } from '../src/io/batch-convert';
 import { readCml, writeCml } from '../src/io/cml';
 import { flatten3D } from '../src/io/molfile-3d';
@@ -232,4 +232,16 @@ describe('CML and Marvin files opened', () => {
       expect(queryNotes(s)).toHaveLength(1);
     }
   });
+  it('a damaged 3-D file with many crossed double bonds is opened in good time', async () => {
+    // 1,500 atoms with thirty bonds each to others far along, and each with two more at the end of a crossed double bond, which is in no ring
+    const core = 1500, atoms = Array.from({ length: core * 3 }, (_, i) => ({ sym: 'C', x: i, y: i % 7 })), bonds = [];
+    for (let i = 0; i < core; i++) {
+      for (let k = 1; k <= 15; k++) bonds.push({ a: i, b: (i + k * k * 37) % core, order: 1 });
+      for (let k = 0; k < 2; k++) bonds.push({ a: core + i * 2 + k, b: i, order: 2, stereo: 'wavy' });
+    }
+    const scene = { mols: [{ atoms, bonds, depths: atoms.map((_, i) => i % 5) }], arrows: [], pluses: [], texts: [] } as never as FScene;
+    const from = performance.now();
+    await flattenScene(scene, async (molblock) => ({ molblock, flattened: false, failed: true }) as never);
+    expect(performance.now() - from).toBeLessThan(12_000); // budget: about 1 s here, and 17 s without the limit
+  }, 200_000);
 });
