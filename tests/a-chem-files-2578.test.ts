@@ -21,6 +21,7 @@ import { drawingInPdf } from '../src/io/picture-drawing';
 import { pngLookHash } from '../src/io/png-hash';
 import { Package } from '../src/io/ooxml';
 import { measuredReports } from '../src/library/saved-reports';
+import { differentIsomers, leftOutStereo } from '../src/chem/left-out-stereo';
 import { compoundsBySmiles, emptyLibrary } from '../src/library/library';
 import { addStructures } from '../src/ui/compound-library';
 
@@ -219,6 +220,37 @@ describe('compounds of the library with one SMILES, looked up with a drawing tha
     expect(compoundsBySmiles(lib, smiles, compounds[1].molfile).map((c) => c.id)).toContain('c1');
     expect(compoundsBySmiles(lib, smiles, compounds[1].molfile).map((c) => c.id)).not.toContain('c2');
     expect(compoundsBySmiles({ ...lib, compounds: compounds.slice(0, 2) }, smiles).map((c) => c.id)).toEqual(['c0', 'c1']);
+  });
+});
+
+describe('which of cis and trans a platinum complex is drawn as', () => {
+  // no source needed: only whether the two drawings are told apart is asked (cis and trans: IUPAC Red Book 2005, IR-9.3.3.3)
+  type A = [number, number, number, string];
+  const PLACES = [[0, 1.5], [1.5, 0], [0, -1.5], [-1.5, 0]];
+  /** Platinum with these ligands in order round it: Cl, or a donor atom with two groups farther out, bonded to it by `order` and given `more`. */
+  const complex = (ligands: string[], donor: string, group: string, order: [number, number], charge = '') => {
+    const atoms: A[] = [[0, 0, 0, 'Pt']], bonds: [number, number, number][] = [], charged: string[] = [];
+    ligands.forEach((l, i) => {
+      const [x, y] = PLACES[i];
+      atoms.push([x, y, 0, l === 'Cl' ? 'Cl' : donor]);
+      const at = atoms.length;
+      bonds.push([1, at, 1]);
+      if (l === 'Cl') return;
+      [1, -1].forEach((side, k) => { atoms.push([x * 1.7 + side * y * 0.6, y * 1.7 + side * x * 0.6, 0, k ? group : 'C']); bonds.push([at, atoms.length, order[k]]); });
+      if (charge) { atoms.push([x * 2, y * 2, 0, 'C']); bonds.push([at, atoms.length, 1]); charged.push(`${String(at).padStart(4)}   1`, `${String(at + 2).padStart(4)}  -1`); }
+    });
+    const mol = v2000(atoms, bonds, '2D');
+    return charged.length ? mol.replace('M  END', `M  CHG${String(charged.length).padStart(3)}${charged.join('')}\nM  END`) : mol;
+  };
+  it('a sulfoxide drawn S⁺–O⁻', () => {
+    const cis = leftOutStereo(complex(['L', 'L', 'Cl', 'Cl'], 'S', 'O', [1, 1], 'yes')), trans = leftOutStereo(complex(['L', 'Cl', 'L', 'Cl'], 'S', 'O', [1, 1], 'yes'));
+    expect([cis, trans]).not.toContain('');
+    expect(differentIsomers(cis, trans)).toBe(true);
+  });
+  it('a sulfur with two aromatic bonds of its own', () => {
+    const cis = leftOutStereo(complex(['L', 'L', 'Cl', 'Cl'], 'S', 'C', [4, 4])), trans = leftOutStereo(complex(['L', 'Cl', 'L', 'Cl'], 'S', 'C', [4, 4]));
+    expect([cis, trans]).not.toContain('');
+    expect(differentIsomers(cis, trans)).toBe(true);
   });
 });
 
