@@ -202,7 +202,7 @@ const OBJECT_TEXT_NOTE = 'Embedded objects (such as spreadsheets or equations) c
 const OBJECT_LOST_NOTE = 'Some embedded objects (such as spreadsheets or equations) had no picture that can be shown here and were left out.';
 const objectNote = (o: { shown: boolean; picture: boolean }): string => (o.picture ? OBJECT_PICTURE_NOTE : o.shown ? OBJECT_TEXT_NOTE : OBJECT_LOST_NOTE);
 /** Said when a bitmap in a Windows Metafile is too large to work out, or the file's pictures have taken all the room there is for them. */
-const WMF_LARGE_NOTE = 'Some pictures in the older Windows Metafile (WMF) format were too large to unpack and were left out.';
+const WMF_LARGE_NOTE = 'Some pictures in the older Windows Metafile (WMF) format were too large to unpack: they show as gray boxes, and are saved back unchanged.';
 /** Said when a picture is a Windows Metafile (WMF), kept but not drawn here (as docx-read's). */
 const WMF_NOTE = 'Some pictures are in the older Windows Metafile (WMF) format, which can\'t be shown here yet: they show as gray boxes, and are saved back unchanged.';
 /** Said when a table's cells could not be lined up by their edges. */

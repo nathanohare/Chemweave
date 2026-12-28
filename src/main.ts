@@ -4619,7 +4619,7 @@ interface StepSpecies {
   smiles?: string;
   /** Its CXSMILES with the and/or groups named as the drawing names them (&3), for a reaction SMILES. */
   smilesAsDrawn?: string;
-  /** Its groups couldn't be named as the drawing names them (smilesAsDrawn): the reaction's are numbered species by species. */
+  /** Its groups couldn't be named as the drawing names them (smilesAsDrawn): in a reaction SMILES this species' are numbered as its own. */
   asDrawnFailed?: boolean;
   /** Read by the engine, but too deeply nested for a SMILES to be written (no SMILES). */
   tooDeep?: boolean;
@@ -5228,10 +5228,7 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   });
   // (the species' and/or groups as the drawing names them, so a group spanning two species is one
   // group in the reaction; outside review of #1078)
-  // (when one species' groups couldn't be named so, every species' are numbered species by species)
-  // (one species whose groups couldn't be named so no longer takes the others' apart: it alone is
-  // numbered as its own)
-  const shared = true;
+  // (the one species whose groups couldn't be named so is numbered as its own)
   // (an RXN file's counts line has room for 999 molecules in each part of a reaction: more is said, not written over itself)
   let text: string;
   // (what RXN V2000 can't hold: and/or stereo groups, a species V2000 can't hold, more than 999 molecules in a part of
@@ -5242,7 +5239,9 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
     ...(Math.max(counted.reactants.length, counted.agents.length, counted.products.length) > 999 ? ['more than 999 molecules in one part of a reaction'] : []),
   ])].join(' or ');
   try {
-    text = as === 'smiles' ? reactionSmiles(parts((r) => ({ smiles: r.smilesAsDrawn ?? r.smiles!, own: !!r.asDrawnFailed })), shared)
+    // (the groups as the drawing names them; the one species whose couldn't be named so, a polymer
+    // written on its own among them, is numbered as its own and no longer takes the others' apart)
+    text = as === 'smiles' ? reactionSmiles(parts((r) => ({ smiles: r.smilesAsDrawn ?? r.smiles!, own: !!r.asDrawnFailed })), true)
       : why ? rxnBlockV3000(parts((r) => r.molblockV3000!())) : rxnBlock(parts((r) => r.molblock!));
   } catch (e) { flash(`Not copied: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
   const left = rows.some((r) => r.role === 'Conditions') ? ' Conditions written as text are omitted.' : '';
@@ -6616,13 +6615,13 @@ async function copySvgOfSelection(): Promise<void> {
   // the picture is waited for, since another tab can come to the front meanwhile. Only what the
   // picture shows, picture-embed.ts; not with a cropped picture, which the drawing keeps whole)
   const copy = keepDrawingInPictures ? embedDrawingOf(doc, sel) : null;
-  const was = doc.contentsKey;
+  const was = doc.contentsKey, version = doc.version;
   const turn = copyTurnNow();
   const got = await drawingSvgToShare(doc, sel);
   // (the stereo labels the picture shows: the copy holds them as they were before that wait, which
   // is before they were worked out, so they are taken again once they have settled, where the same
   // drawing is still showing. A picture and the drawing inside it must never say different things.)
-  if (copy && doc.contentsKey === was) carryStereo(copy, doc.stereo);
+  if (copy && doc.stereo && doc.contentsKey === was && doc.version === version) carryStereo(copy, doc.stereo);
   const inside = copy ? writeCdxml(copy, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : null;
   if (!got) { flash(NOTHING_TO_COPY); return; }
   if (!got.svg) { flash(SVG_NOT_READ, 8000); return; }

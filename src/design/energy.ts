@@ -1631,12 +1631,20 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // the settings too, not to come back with the next change. Where File Geometries are drawn, the file's own shows, as after Remove in the window)
     // (each with its texts left where they were, a compound number: they stay as texts of the drawing)
     const deleted = new Map<Contents, Caption[]>();
+    // the texts the species still on the diagram have of their own, which a deleted one's text may not take
+    const claimed = new Set<Caption>();
+    if (old.energy && f.speciesAtoms?.length === drew.length) {
+      for (const { q } of matched) {
+        const sp = q.drawn?.captions.length ? spotOf(q) : undefined;
+        if (sp) for (const t of q.drawn!.captions) { const x = liveText(texts, t, sp); if (x) claimed.add(x); }
+      }
+    }
     if (old.energy && f.speciesAtoms?.length === drew.length) drew.forEach(({ q }, i) => {
       const made = f.speciesAtoms![i];
       if (Array.isArray(made) && made.length >= q.drawn!.atoms.length && !made.some((x) => doc.atoms.has(x)) && !matched.some((x) => x.q === q)) {
         const none: Contents = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, sp = q.drawn!.captions.length ? spotOf(q) : undefined;
         fresh.set(q, none);
-        deleted.set(none, sp ? q.drawn!.captions.flatMap((t) => liveText(texts, t, sp) ?? []) : []);
+        deleted.set(none, sp ? q.drawn!.captions.flatMap((t) => liveText(texts, t, sp, claimed) ?? []) : []);
       }
     });
     // (any sign stuck to its atoms: one put on by hand may not be one of the frame's)
@@ -1961,7 +1969,7 @@ function shiftBetween(from: Shape[], to: Shape[]): Vec | null {
 }
 
 /** The text among `texts` that is a structure's text `t` where the diagram put it, `off` from the stored place, typed over or not. */
-function liveText(texts: Caption[], t: Caption, off: Vec): Caption | undefined {
+function liveText(texts: Caption[], t: Caption, off: Vec, taken?: ReadonlySet<Caption>): Caption | undefined {
   // (centered and right-aligned text keeps its middle or right end while it is typed, and starts elsewhere: found by that)
   const spot = (t: Caption): Vec => {
     const by = t.wrap !== undefined ? 0 : t.justify === 'center' ? (t.width ?? 0) / 2 : t.justify === 'right' ? t.width ?? 0 : 0, a = ((t.rot ?? 0) * Math.PI) / 180;
@@ -1972,7 +1980,8 @@ function liveText(texts: Caption[], t: Caption, off: Vec): Caption | undefined {
   if (here) return here;
   // (dragged somewhere else by hand, a compound number say: found by what it says, where one text of
   // the diagram says that and nothing else does, so the drawing keeps it instead of losing it)
-  const same = texts.filter((x) => plainText(x.runs) === plainText(t.runs));
+  // (never one that is where the diagram puts another species' own text, which is that species': `taken`)
+  const same = texts.filter((x) => !taken?.has(x) && plainText(x.runs) === plainText(t.runs));
   return same.length === 1 ? same[0] : undefined;
 }
 

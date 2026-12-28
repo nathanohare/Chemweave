@@ -83,13 +83,14 @@ function splitRun(run: Element, room: { left: number }): Node[] {
   const size = look ? look.getElementsByTagName('*').length + 1 : 0;
   // what the look says is not shown at all (w:vanish, w:webHidden): kept even where there is no
   // room for the rest of it, or text Word hides would come out of the guide's run as ordinary text
-  const hiding = look ? held(look).filter((c) => named(c, 'vanish') || named(c, 'webHidden')) : [];
+  // (one of each, by itself: a damaged file could hold thousands of them, and they are toggles)
+  const hiding = ['vanish', 'webHidden'].flatMap((name) => { const c = look && held(look).find((x) => named(x, name)); return c ? [c as Element] : []; });
   const copy = (): Node | null => {
     if (!look) return null;
     if (room.left < size) {
       if (!hiding.length) return null;
       const small = look.cloneNode(false) as Element;
-      for (const c of hiding) small.appendChild(c.cloneNode(true));
+      for (const c of hiding) small.appendChild(c.cloneNode(false));
       room.left -= hiding.length + 1;
       return small;
     }

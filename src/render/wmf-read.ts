@@ -63,7 +63,14 @@ export function dibInWmf(wmf: Uint8Array, most = 50e6, spend?: (pixels: number) 
   if (at + 18 > wmf.length || v.getUint16(at + 2, true) !== 9) return null;
   at += 18;
   const drawn: Drawn[] = [], refused = () => { tooLarge?.(); return null; };
-  const made = () => (drawn.length === 1 && drawn[0].op === SRCCOPY >>> 16 ? (drawn[0].w * drawn[0].h > most ? refused() : drawn[0].dib) : together(drawn, Math.min(most, MOST_MERGED), spend, refused));
+  const made = () => {
+    if (drawn.length !== 1 || drawn[0].op !== SRCCOPY >>> 16) return together(drawn, Math.min(most, MOST_MERGED), spend, refused);
+    const { w, h, dib } = drawn[0];
+    if (w * h > most) return refused();
+    // (what the one picture takes counts against the budget too, as the pixels of merged ones do)
+    spend?.(w * h);
+    return dib;
+  };
   // (the mapping as it is now, and each one saved: the same numbers under another mapping are another place)
   let mapping: Record<number, string> = {};
   const saved: Record<number, string>[] = [];

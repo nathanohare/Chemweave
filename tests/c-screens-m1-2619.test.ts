@@ -17,7 +17,11 @@ import { ACS_1996 } from '../src/style';
 import { addChiralFlag, isChiralFlag, structureFlag } from '../src/chem/chiral-flag';
 import { addLookups } from '../src/chem/lookup-smiles';
 import { toMolfile } from '../src/chem/molfile';
-import { groupOnly, graftGroup, attachmentStart, type DrawnGroup } from '../src/chem/rgroup-draw';
+import { groupOnly, attachmentStart, type DrawnGroup } from '../src/chem/rgroup-draw';
+import { withGroups } from '../src/chem/rgroup';
+import { buildVariant, drawCopies, genericSites, variantMolfile } from '../src/chem/markush';
+import { plainMeasure } from '../src/chem/reaction';
+import { saltFragment } from '../src/chem/species';
 import { structureDoc } from '../src/sheet/structure-doc';
 import { dibInWmf } from '../src/render/wmf-read';
 import { followParas, type Anim } from '../src/deck/animation';
@@ -37,8 +41,8 @@ describe('Copy as SVG', () => {
     // (taken again after the wait for the labels, before the drawing is written into the picture)
     expect(stereo).toBeGreaterThan(copy.indexOf('await drawingSvgToShare'));
     expect(cdxml).toBeGreaterThan(stereo);
-    // (and only where the same drawing is still showing)
-    expect(copy).toMatch(/if \(copy && doc\.contentsKey === was\) carryStereo/);
+    // (and only where the same drawing is still showing, unchanged, with labels of its own)
+    expect(copy).toMatch(/if \(copy && doc\.stereo && doc\.contentsKey === was && doc\.version === version\) carryStereo/);
   });
 });
 
@@ -64,17 +68,22 @@ async function lookup(doc: Doc, atoms: number[]): Promise<string | undefined> {
 }
 
 describe('a caption that says a compound is racemic', () => {
-  it('is read for the structure it names, not for a whole salt labeled on one part', async () => {
-    // (±)-alanine has one stereocenter (PubChem CID 5950, "Defined Atom Stereocenter Count" 1, read 2026-11-30)
+  it('is read for the salt it names, and not where another part shows a configuration of its own', async () => {
+    // alanine has one stereocenter (L-alanine, PubChem CID 5950, "Defined Atom Stereocenter Count" 1, read 2026-11-30)
     const one = new Doc();
     let said: number[] = [];
     one.bulk(() => { said = alanine(one, 0, '(\u00b1)'); });
     expect(await lookup(one, said)).toMatch(/\|&1:\d/);
-    // the same label under one part of a salt: nothing is said about the other part's center
+    // the same label under a salt of it: a chloride says nothing about stereochemistry, so the group still stands
     const salt = new Doc();
+    let withIon: number[] = [];
+    salt.bulk(() => { withIon = alanine(salt, 0, '(\u00b1)'); withIon.push(salt.addAtom(60, 0, 17, { charge: -1 }).id); });
+    expect(await lookup(salt, withIon)).toMatch(/\|&1:\d/);
+    // but another compound beside it that shows a configuration of its own is not spoken for by that label
+    const two = new Doc();
     let labeled: number[] = [], other: number[] = [];
-    salt.bulk(() => { labeled = alanine(salt, 0, '(\u00b1)'); other = alanine(salt, 300); });
-    expect((await lookup(salt, [...labeled, ...other])) ?? '').not.toMatch(/&1:/);
+    two.bulk(() => { labeled = alanine(two, 0, '(\u00b1)'); other = alanine(two, 300); });
+    expect((await lookup(two, [...labeled, ...other])) ?? '').not.toMatch(/&1:/);
   }, 60_000);
 });
 
@@ -91,10 +100,12 @@ const wmf = (records: number[][]): Uint8Array => {
 
 describe('an RTF file with a cut-short metafile picture', () => {
   it('is read, with the picture left out, instead of throwing', () => {
-    // a 6-byte StretchDIBits record: nothing of it but its size and its function is there
-    const cut = wmf([record(0x0f43), record(0)]);
+    // a 6-byte StretchDIBits record at the end of the file: nothing of it but its size and its function is there
+    const cut = wmf([record(0x0f43)]);
     expect(() => dibInWmf(cut)).not.toThrow();
     expect(dibInWmf(cut)).toBeNull();
+    // (and one with the end record after it, which is as far as the file is read)
+    expect(() => dibInWmf(wmf([record(0x0f43), record(0)]))).not.toThrow();
   });
 });
 
@@ -106,14 +117,19 @@ describe('metafile pictures in one RTF file', () => {
     expect(rtf).toMatch(/this\.wmfBudget\.left -= pixels \* 6/);
     expect(rtf).toMatch(/this\.warnings\.add\(WMF_LARGE_NOTE\)/);
     // the reader's side of it: a picture larger than what is left is refused, and said to be
-    let told = 0;
+    let told = 0, spent = 0;
     // one 4,000 by 4,000 picture drawn whole (SRCCOPY), where only four pixels are left
     const SIDE = [0xa0, 0x0f];
-    const big = wmf([record(0x0f43, [
+    const one = (pixels: number[]) => wmf([record(0x0f43, [
       0, 0, 0xcc, 0, 0, 0, ...SIDE, ...SIDE, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0,
-      12, 0, 0, 0, ...SIDE, ...SIDE, 1, 0, 24, 0, 0, 0, 0, 0,
+      12, 0, 0, 0, ...SIDE, ...SIDE, 1, 0, 24, 0, ...pixels,
     ]), record(0)]);
-    expect(dibInWmf(big, 4, undefined, () => { told++; })).toBeNull();
+    expect(dibInWmf(one([0, 0, 0, 0]), 4, (px) => { spent += px; }, () => { told++; })).toBeNull();
+    expect(told).toBe(1);
+    expect(spent).toBe(0);
+    // the same picture where there is room: what it takes is counted against the budget
+    expect(dibInWmf(one([0, 0, 0, 0]), 50e6, (px) => { spent += px; }, () => { told++; })).not.toBeNull();
+    expect(spent).toBe(4000 * 4000);
     expect(told).toBe(1);
   });
 });
@@ -122,7 +138,7 @@ describe('a compound number moved by hand', () => {
   it('stays where it was put when its species is redrawn after atoms are deleted', () => {
     const live = body(src('src/design/energy.ts'), 'function liveText(');
     // (found by what it says, where one text of the diagram says that and nothing else does)
-    expect(live).toMatch(/texts\.filter\(\(x\) => plainText\(x\.runs\) === plainText\(t\.runs\)\)/);
+    expect(live).toMatch(/texts\.filter\(\(x\) => !taken\?\.has\(x\) && plainText\(x\.runs\) === plainText\(t\.runs\)\)/);
     expect(live).toMatch(/same\.length === 1 \? same\[0\] : undefined/);
   });
 });
@@ -138,43 +154,94 @@ function drawnGroup(draw: (d: Doc, first: Atom) => void, flag?: 'Racemic'): Draw
   return { drawing: groupOnly(d.contents()) };
 }
 
+/** A benzene ring with these labels round it. */
+function core(at: Record<number, string>): { doc: Doc; ids: number[] } {
+  const doc = new Doc(), L = doc.style.bondLength;
+  doc.edit('core', () => {
+    const ring = Array.from({ length: 6 }, (_, i) => doc.addAtom(Math.cos((i * Math.PI) / 3) * L, Math.sin((i * Math.PI) / 3) * L).id);
+    ring.forEach((a, i) => doc.addBond(a, ring[(i + 1) % 6], i % 2 ? 1 : 2));
+    for (const [i, label] of Object.entries(at)) doc.addBond(ring[+i], doc.addAtom(Math.cos((+i * Math.PI) / 3) * 2 * L, Math.sin((+i * Math.PI) / 3) * 2 * L, 6, { label }).id);
+  });
+  return { doc, ids: [...doc.atoms.keys()] };
+}
+
 describe('a group drawn for an R group', () => {
-  it('keeps the flag drawn beside it, and gives it to a structure that has none', () => {
-    const g = drawnGroup((d, c1) => {
-      const L = d.style.bondLength;
-      const c2 = d.addAtom(c1.x + L, c1.y, 6).id, o = d.addAtom(c1.x + L, c1.y - L, 8).id;
-      d.addBond(c1.id, c2, 1, 'wedge');
-      d.addBond(c2, o, 1);
-      d.addBond(c2, d.addAtom(c1.x + 2 * L, c1.y, 6).id, 1);
-    }, 'Racemic');
+  const racemicGroup = () => drawnGroup((d, c1) => {
+    const L = d.style.bondLength;
+    const c2 = d.addAtom(c1.x + L, c1.y, 6).id, o = d.addAtom(c1.x + L, c1.y - L, 8).id;
+    d.addBond(c1.id, c2, 1, 'wedge');
+    d.addBond(c2, o, 1);
+    d.addBond(c2, d.addAtom(c1.x + 2 * L, c1.y, 6).id, 1);
+  }, 'Racemic');
+
+  it('keeps the flag drawn beside it, and gives it to the compound it is put into', () => {
+    const g = racemicGroup();
     expect(g.drawing.shapes.filter(isChiralFlag).length).toBe(1);
     // (and nothing else of what was drawn beside the group)
     expect(g.drawing.captions.length).toBe(0);
-    const core = new Doc();
-    let on = 0;
-    core.edit('core', () => {
-      const a = core.addAtom(0, 0, 6).id;
-      on = core.addAtom(core.style.bondLength, 0, 6, { label: 'R1' }).id;
-      core.addBond(a, on, 1);
+    // the table's own way of putting a group on a core: a core with no configuration of its own
+    const { doc, ids } = core({ 0: 'R1' });
+    const made = withGroups(doc, ids, { R1: g });
+    expect(structureFlag(made, made.atoms.keys())?.symbol).toBe('Racemic');
+    expect(variantMolfile(made).molblock).toMatch(/STERAC1/);
+    // and the copies Expand Generic Structure draws are drawn with it
+    const sites = genericSites(doc, ids, true);
+    const v = buildVariant(doc, ids, sites, [{ drawing: g.drawing }]);
+    const out = new Doc();
+    out.edit('copies', () => drawCopies(out, [], [v], { right: 0, top: 0 }, () => plainMeasure(out)));
+    expect([...out.shapes.values()].filter(isChiralFlag).map((x) => x.symbol)).toEqual(['Racemic']);
+  });
+
+  it('leaves a core that shows a configuration of its own saying what it said', () => {
+    const { doc, ids } = core({ 0: 'R1' });
+    // a wedge on the core itself: the group's flag would speak for its center too
+    doc.edit('wedge', () => {
+      const ring = [...doc.atoms.values()].find((a) => !a.label)!;
+      doc.addBond(ring.id, doc.addAtom(ring.x, ring.y + doc.style.bondLength, 8).id, 1, 'wedge');
     });
-    core.edit('graft', () => expect(graftGroup(core, on, g, core.style.bondLength)).toBe(true));
-    expect(structureFlag(core, core.atoms.keys())?.symbol).toBe('Racemic');
+    const made = withGroups(doc, [...doc.atoms.keys()], { R1: racemicGroup() });
+    expect(structureFlag(made, made.atoms.keys())).toBeUndefined();
   });
 });
 
 describe('Expand Generic Structure and the R-Group Table', () => {
-  it('draw and weigh each compound with the counterions grouped with the structure', () => {
+  it('start from the structure with the counterions grouped with it', () => {
     const held = body(main, 'function withGroupedIons(');
-    expect(held).toMatch(/chargedWithRepeats\(doc, ids, repeatGroups\(doc\)\)/);
     expect(held).toMatch(/groupedIonFragments\(doc, held\)/);
     // both commands start from it, so a salt is one compound in each
     expect(body(main, 'async function expandGeneric')).toMatch(/const ids = withGroupedIons\(root\)/);
-  });
-
-  it('weighs a polymer salt with its counterion in the R-Group Table', () => {
     expect(body(main, 'async function rGroupTable')).toMatch(/const ids = withGroupedIons\(root\)/);
     // (the formulas and masses are of those same atoms)
     expect(body(main, '  const massesOf =', '\n  };\n')).toMatch(/rowMolfiles\(doc, ids,/);
+  });
+
+  it('draw each copy of a salt as a salt, its counterion grouped with it', () => {
+    // a quaternary ammonium cation with R1 on it, and a bromide grouped with it
+    const doc = new Doc();
+    let ids: number[] = [], ion = 0;
+    doc.edit('salt', () => {
+      const n = doc.addAtom(0, 0, 7, { charge: 1, grp: 1 }).id;
+      ids = [n];
+      for (let k = 0; k < 3; k++) ids.push(doc.addAtom(14 * Math.cos(k), 14 * Math.sin(k), 6, { grp: 1 }).id);
+      for (const x of ids.slice(1)) doc.addBond(n, x, 1);
+      const r = doc.addAtom(0, -14, 6, { label: 'R1', grp: 1 }).id;
+      doc.addBond(n, r, 1);
+      ids.push(r);
+      ion = doc.addAtom(60, 0, 35, { charge: -1, grp: 1 }).id;
+      ids.push(ion);
+    });
+    const sites = genericSites(doc, ids, true);
+    const v = buildVariant(doc, ids, sites, ['Et']);
+    const out = new Doc();
+    let made: number[][] = [];
+    out.edit('copies', () => { made = drawCopies(out, [], [v], { right: 0, top: 0 }, () => plainMeasure(out)); });
+    const copied = made[0].map((id) => out.atoms.get(id)!);
+    const bromide = copied.find((a) => a.z === 35)!;
+    const nitrogen = copied.find((a) => a.z === 7)!;
+    expect(bromide.grp).toBeDefined();
+    expect(bromide.grp).toBe(nitrogen.grp);
+    // (so the copy is read as the salt, not as a cation with a loose ion beside it)
+    expect(saltFragment(out, nitrogen.id).has(bromide.id)).toBe(true);
   });
 });
 
@@ -213,8 +280,7 @@ describe('Copy As Reaction SMILES', () => {
       products: [{ smiles: 'CC |&1:0,Sg:n:0,1:n:ht|', own: true }],
     }, true);
     // the two compounds' &1 is one group, counted across the reaction; the polymer's own is another
-    expect(shared).toMatch(/&1:1,7/);
-    expect(shared).toMatch(/&2:10/);
+    expect(shared).toBe('C[C@H](N)C(=O)O.C[C@H](O)C>>CC |&1:1,7,&2:10,Sg:n:10,11:n:ht|');
   });
 });
 
@@ -238,6 +304,8 @@ describe('Word text hidden under a phonetic guide', () => {
     const runs = Array.from(full.getElementsByTagNameNS('*', 'r')).filter((r) => r.getElementsByTagNameNS('*', 't').length);
     const base = runs.find((r) => r.textContent === 'SECRET')!;
     expect(base.getElementsByTagNameNS('*', 'vanish').length).toBe(1);
+    // (what is kept past the budget is the hiding alone, not the rest of the look)
+    expect(base.getElementsByTagNameNS('*', 'rStyle').length).toBe(0);
   });
 });
 
@@ -264,6 +332,11 @@ describe('settings changed in two browser tabs', () => {
     expect(ai.sendDocument).toBe(true);
     // what is sent goes with the service it was chosen for: this tab's, not the other's
     expect(ai.provider).toBe(b.s.ai.provider);
-    expect(ai.localOnly).toBe(b.s.ai.localOnly);
+    // the other way round, a tab that said to keep everything on this computer is not undone by one that didn't
+    localStorage.clear();
+    const [c, d] = [await tab(copies[0]), await tab(copies[1])];
+    await c.save({ ai: { ...c.s.ai, localOnly: true } });
+    await d.save({ ai: { ...d.s.ai, sendDocument: true } });
+    expect(stored().ai.localOnly).toBe(true);
   }, 60_000);
 });

@@ -14,6 +14,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, statedH } from
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
+import { groupNumberSource, groupsInUse } from '../group-numbers';
 import { makePin, pointShape, repinned, shapeAxis } from './pins';
 import { bracketedCopy, bracketsAt } from './bracket-refit';
 import { newBracketPair } from '../editor/groups';
@@ -539,15 +540,19 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
  * `flag`: the source's chiral flag (Rac, Rel), which each copy is drawn with (drawCopies) and says the same.
  */
 export function variantMolfile(v: Doc, flag?: Shape): MolExport {
+  // (the source's flag covers every part of the variant; with none, the variant's own stands, which
+  // is the flag of a group drawn Abs, Rel or Rac, so two rows that differ only in it are two compounds)
+  const own = flag ?? [...v.shapes.values()].find(isChiralFlag);
   const flagOwners = new Map<number, Shape>();
-  if (flag) for (const id of v.atoms.keys()) flagOwners.set(minOf(v.fragmentOf(id)), flag);
+  if (own) for (const id of v.atoms.keys()) flagOwners.set(minOf(v.fragmentOf(id)), own);
   return toMolfile(v, v.atoms.keys(), '', { enhanced: true, flagOwners });
 }
 
 /**
  * Draw a variant into `doc` moved by (dx, dy), with new ids. Returns the new atoms' ids. Call
  * inside an edit, so all the copies are one undo step. A copy is a structure of its own: it
- * isn't in the source's group and doesn't share its alt text, map numbers or atom numbers.
+ * is in no group of the source's and doesn't share its alt text, map numbers or atom numbers; a group
+ * that joined parts of it that are not bonded (a salt's counterion) is made again under a number of its own.
  * `ids`, when given, is filled with each variant atom's id and the id of its copy.
  */
 export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number, ids: Map<number, number> = new Map()): number[] {
@@ -570,6 +575,25 @@ export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number, ids: Map<n
     if (map.has(a1) && map.has(a2)) bonds.set(id, doc.addBond(map.get(a1)!, map.get(a2)!, order, display, extra).id);
   }
   copyCrossing(doc, v.bonds.values(), bonds);
+  // (a group of the source that holds parts of it that are not joined — a salt's counterion with its
+  // ion — is what makes it one compound, so the copy is grouped the same way, under a number no one
+  // in the drawing has yet. A group that is no more than one structure is the source's own, and is
+  // left behind as its alt text and numbers are.)
+  const byGroup = new Map<number, number[]>();
+  for (const [from, to] of map) {
+    const g = v.atoms.get(from)?.grp;
+    if (g === undefined || !doc.atoms.has(to)) continue;
+    const list = byGroup.get(g) ?? [];
+    list.push(to);
+    byGroup.set(g, list);
+  }
+  const next = groupNumberSource(groupsInUse(doc));
+  for (const atoms of byGroup.values()) {
+    const first = doc.fragmentOf(atoms[0]);
+    if (atoms.length < 2 || atoms.every((id) => first.has(id))) continue;
+    const g = next();
+    for (const id of atoms) doc.updateAtom(id, { grp: g });
+  }
   return [...map.values()];
 }
 
@@ -672,7 +696,9 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
       if (pair !== undefined && !pairs.has(pair)) pairs.set(pair, newBracketPair(doc));
       doc.addShape({ ...rest, x1: e.x1 + dx, y1: e.y1 + dy, x2: e.x2 + dx, y2: e.y2 + dy, ...(pair !== undefined ? { bracketPair: pairs.get(pair)! } : {}) });
     }
-    if (flag && flag.symbol) addChiralFlag(doc, atoms, flag.symbol as ChiralFlag, flagWidth);
+    // (the variant's own flag where it has one, which a group drawn Abs, Rel or Rac gives it; else the source's)
+    const own = [...variants[k].shapes.values()].find(isChiralFlag) ?? flag;
+    if (own?.symbol) addChiralFlag(doc, atoms, own.symbol as ChiralFlag, flagWidth);
   });
   return made;
 }

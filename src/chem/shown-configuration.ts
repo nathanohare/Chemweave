@@ -5,6 +5,18 @@ import type { Doc } from '../model';
 import { depthCentres } from './ring-views';
 import { meetsCentre, stereocentresWithLabels, stereoAnchor, stereoSense } from './stereo';
 
+/** The atoms among `ids` that are part of a configuration the drawing shows (a wedge, a hash or an H-Dot): what a label such as (±), or a chiral flag, speaks for. */
+export function configurationShown(doc: Doc, ids: Iterable<number>): Set<number> {
+  const out = new Set<number>(), held = new Set(ids);
+  for (const b of doc.bonds.values()) {
+    if (!held.has(b.a1) || !held.has(b.a2)) continue;
+    // (a wedge on a double bond says nothing of a configuration: stereoSense)
+    if ((b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') && stereoSense(b) !== null) { out.add(b.a1); out.add(b.a2); }
+  }
+  for (const id of held) if (doc.atoms.get(id)?.hDot) out.add(id);
+  return out;
+}
+
 /** Does a structure added since `before` show a configuration (a wedge or hash, an H-Dot or H-Dash, or a chair's shape)? */
 export function chiralShown(doc: Doc, before = 0): boolean {
   for (const b of doc.bonds.values()) {
