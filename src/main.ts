@@ -52,7 +52,7 @@ import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenu
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { addInk } from './editor/stacking';
-import { Editor, TOOLS, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
+import { Editor, TOOLS, typedElement, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, MAX_LOOKS, withLook, type HighlightLookPreset } from './ui/highlight-looks';
 import { figureBox } from './editor/table-figs';
@@ -99,7 +99,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
 import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
@@ -2240,7 +2240,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
     const query: QueryCounts = {};
     doc.edit('Paste', () => {
       // (with the repeat brackets drawn round them, which a paste moved clear or kept on the page takes along)
-      ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep, query, shapes: brackets });
+      ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), either: true, keepGroups: keep, query, shapes: brackets });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(brackets) };
       editor.placeClear(placingPage(), !under);
     });
@@ -4571,9 +4571,9 @@ async function casToMolfile(got: { smiles: string; note: string } | { error: str
 
 /** Adds a named structure centred at (x, y), its attachment points drawn as wavy lines. Use inside doc.edit (or `to`'s bulk). */
 function addNamed(got: { mb: string; attach: number[]; fromFile?: boolean }, x: number, y: number, to: Doc = doc, query?: QueryCounts, brackets?: number[]): number[] {
-  // (`fromFile`: a molfile typed or pasted in, whose "either" double bonds are drawn crossed; `brackets`: given,
+  // (a double bond whose E or Z is left open is drawn crossed; `fromFile`: a molfile typed or pasted in; `brackets`: given,
   // the repeat brackets drawn round it are added to it)
-  const ids = addMolfile(to, got.mb, x, y, { ...(query ? { query } : {}), ...(brackets ? { shapes: brackets } : {}), ...(got.fromFile ? { fromFile: true } : {}) });
+  const ids = addMolfile(to, got.mb, x, y, { ...(query ? { query } : {}), ...(brackets ? { shapes: brackets } : {}), ...(got.fromFile ? { fromFile: true } : { either: true }) });
   for (const i of got.attach) {
     if (ids[i] !== undefined) to.updateAtom(ids[i], { attach: 'Wavy', attachNum: undefined, z: 0, label: null, charge: 0 });
   }
@@ -4703,7 +4703,7 @@ const picked: Picked = {
  */
 function whyDrawingCannotRun(cmd: string, lazy = false): string | null | undefined {
   switch (cmd) {
-    case 'contract-label': case 'define-nickname': { const g = selectedGroup(doc, editor.sel.atoms); return 'error' in g ? g.error : groupStereoLoss(doc, editor.sel.atoms); }
+    case 'contract-label': case 'define-nickname': { const g = selectedGroup(doc, editor.sel.atoms); return 'error' in g ? g.error : groupStereoLoss(doc, editor.sel.atoms) ?? (lazy ? null : repeatLoss(doc, editor.sel.atoms)); }
     case 'arrange-row': case 'arrange-column': case 'arrange-grid': {
       const quick = whyNot(cmd, picked);
       if (quick || lazy) return quick;
@@ -4959,12 +4959,12 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
     doc.edit('Assistant: Replace Structure', () => {
       for (const id of atoms) doc.removeAtom(id);
       for (const c of ions) doc.removeCaption(c.id);
-      ids = addMolfile(doc, mb, c.x, c.y, { query });
+      ids = addMolfile(doc, mb, c.x, c.y, { query, either: true });
     });
   } else {
     const c = pastePoint(), under = !!editor.mouseOnPage;
     doc.edit('Assistant: Draw Structure', () => {
-      ids = addMolfile(doc, mb, c.x, c.y, { query });
+      ids = addMolfile(doc, mb, c.x, c.y, { query, either: true });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage(), !under);
     });
@@ -5370,7 +5370,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
         // (a species' repeat brackets move with its atoms: a repeat group is the atoms its brackets
         // enclose, so brackets left where the file had them would make the chain shorter; outside review of #1285)
         const own: number[] = [];
-        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext(), shapes: own });
+        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, either: true, groups: groupsNext(), shapes: own });
         const b = boxOf(ids);
         moveStructure(doc, ids, own, { x: at - b.x1, y: y - (b.y1 + b.y2) / 2 });
         made.push(...ids);
@@ -5393,7 +5393,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       let ax = tail + gap * 0.5;
       for (const mb of mols!.agents) {
         const own: number[] = [];
-        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext(), shapes: own });
+        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, either: true, groups: groupsNext(), shapes: own });
         const b = boxOf(ids);
         moveStructure(doc, ids, own, { x: ax - b.x1, y: -bl * 0.6 - b.y2 });
         made.push(...ids);
@@ -6056,6 +6056,8 @@ editor.askChainLength = async (last) => {
 
 /** Nicknames the person defined (kept in the settings file). */
 let ownNicknames: Record<string, string> = {};
+/** Abbreviations of the person's own that can't be used, said once each time the program runs. */
+const unusedNicknamesTold = new Set<string>();
 
 /** Saved templates that couldn't be read, kept in the settings file. */
 let templatesUnread: Settings['templatesUnread'];
@@ -6103,14 +6105,15 @@ async function defineNickname(): Promise<void> {
   const g = selectedGroup(doc, editor.sel.atoms);
   if ('error' in g) { flash(g.error, 6000); return; }
   // (its SMILES has no stereo marks: a group with wedges or E/Z would be defined without them)
-  const lost = groupStereoLoss(doc, editor.sel.atoms);
+  const lost = groupStereoLoss(doc, editor.sel.atoms) ?? repeatLoss(doc, editor.sel.atoms);
   if (lost) { flash(lost, 6000); return; }
   const got = await ask('Define Abbreviation', [{ name: 'name', label: 'Abbreviation', value: '' }],
     { ok: 'Define', note: `Select a group attached to a structure by one bond. Its abbreviation can then be typed as an atom label (like Boc or TBS), with formula and mass calculated. The group is ${g.smiles}.` });
   const name = got?.name.trim();
   if (!name) return;
-  if (isReservedNickname(name)) { flash(`“${name}” is a formula. Choose another name.`, 6000); return; }
+  if (isReservedNickname(name)) { flash(`“${name}” is ${name === 'NC' ? 'a formula' : 'an element\'s symbol'}. Choose another name.`, 6000); return; }
   if (isBuiltInNickname(name)) { flash(`“${name}” is already an abbreviation. Choose another name.`, 6000); return; }
+  if (typedElement(name)) { flash(`“${name}” is read as an element, alone or with its hydrogens. Choose another name.`, 6000); return; }
   if (/\s/.test(name)) { flash('An abbreviation can\'t have spaces in it.'); return; }
   ownNicknames = { ...ownNicknames, [name]: g.smiles };
   addNicknames({ [name]: g.smiles });
@@ -6235,7 +6238,7 @@ async function expandText(caps: Caption[], full = false): Promise<number[]> {
     doc.edit('Expand Text', () => {
       for (const d of drawn) {
         const was = doc.captions.get(d.id);
-        const ids = d.lig ? placeFreeLigand(doc, d.lig, d) : addMolfile(doc, d.mb!, d.x, d.y);
+        const ids = d.lig ? placeFreeLigand(doc, d.lig, d) : addMolfile(doc, d.mb!, d.x, d.y, { either: true });
         // a salt's counterion stays in its group, and a reagent in its reaction step
         if (was) { joinGroupOf(doc, was, ids); nameInPlaceOf(doc, 'c' + d.id, ids); }
         doc.removeCaption(d.id);
@@ -6263,7 +6266,7 @@ const builtInNamesFor = nicknameFinder({
 async function contractLabel(): Promise<void> {
   const g = selectedGroup(doc, editor.sel.atoms);
   if ('error' in g) { flash(g.error, 6000); return; }
-  const lost = groupStereoLoss(doc, editor.sel.atoms);
+  const lost = groupStereoLoss(doc, editor.sel.atoms) ?? repeatLoss(doc, editor.sel.atoms);
   if (lost) { flash(lost, 6000); return; }
   const here = sameDrawing('Contracting the label', 'done'), picked = sameSelection('Contracting the label');
   // when the selection is a group the program already has a name for (Ph, TBS, Boc), offer that name
@@ -19721,6 +19724,10 @@ function applySettings(s: Settings): void {
   for (const name of Object.keys(ownNicknames)) if (!Object.keys(s.nicknames).includes(name)) removeNickname(name);
   ownNicknames = s.nicknames;
   addNicknames(ownNicknames);
+  // (one defined before element symbols were refused is kept in the list, to be deleted or defined again, but not used)
+  const unused = Object.keys(ownNicknames).filter((name) => isReservedNickname(name) && !unusedNicknamesTold.has(name));
+  for (const name of unused) unusedNicknamesTold.add(name);
+  if (unused.length) flash(`Not used, because an element or a formula is written so: your abbreviation${unused.length > 1 ? 's' : ''} ${unused.map((name) => `“${name}”`).join(', ')}. Define ${unused.length > 1 ? 'them' : 'it'} under another name.`, 12000);
   useOwnTemplates(s.templates);
   templatesUnread = s.templatesUnread;
   splitWidth = s.splitWidth;
@@ -20350,17 +20357,17 @@ async function findCasChosen(): Promise<void> {
 }
 
 /** The Analysis panel's PubChem button: find the structure's compound number, then its record. */
-async function lookUpOnPubChem(smiles: string): Promise<void> {
+async function lookUpOnPubChem(smiles: string, molfile = ''): Promise<void> {
   pubchemStates.set(smiles, { kind: 'busy' });
   scheduleAnalysis(true);
   try {
     const got = await pubchemFind(smiles);
     const c = got ? await pubchemCompound(got.cid) : null;
-    const as = got?.as, note = foundAsText(as);
-    pubchemStates.set(smiles, c ? { kind: 'found', c, ...(as && { as }) } : { kind: 'none' });
+    const as = got?.as, note = isomerNote(foundAsText(as) ?? '', molfile);
+    pubchemStates.set(smiles, c ? { kind: 'found', c, ...(as && { as }), ...(isomerNote('', molfile) && { note: isomerNote('', molfile) }) } : { kind: 'none' });
     // its CAS RNs fill in the CAS RN line too
-    if (c?.cas.length && casStateOf(smiles).kind !== 'found') {
-      casStates.set(smiles, { kind: 'found', cas: c.cas, name: c.title || undefined, cid: c.cid, from: 'PubChem', ...(note && { note }) });
+    if (c?.cas.length && casStateOf(smiles, molfile).kind !== 'found') {
+      casStates.set(casKey(smiles, molfile), { kind: 'found', cas: c.cas, name: c.title || undefined, cid: c.cid, from: 'PubChem', ...(note && { note }) });
       casMemory.remember(c.cas.map((cas) => ({ cas, smiles, key: smiles, whole: true, name: c.title || undefined, cid: c.cid, source: 'PubChem' as const, found: new Date().toISOString(), ...(as && { as }) })));
     }
   } catch (e) {
@@ -20376,7 +20383,7 @@ async function lookUpChosen(): Promise<void> {
   const key = await chosenLookup(f);
   if (!key) return;
   showAnalysisList();
-  await lookUpOnPubChem(key);
+  await lookUpOnPubChem(key, drawnOutMolfile(doc, weighInputs(doc, f, editor.measure()).atoms, { coordination: true }).molblock);
   $('#analysis-body .pubchem')?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -20396,7 +20403,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   const findBtn = t.closest<HTMLButtonElement>('button[data-cas]');
   if (findBtn && lastAnalysis) { const r = lastAnalysis.results[Number(findBtn.dataset.cas)]; const mb = lastAnalysis.isomers?.[Number(findBtn.dataset.cas)]; if (r?.smiles) void findCas(lookupOf(r), casStates.has(casKey(lookupOf(r), mb)), mb); return; }
   const look = t.closest<HTMLButtonElement>('button[data-pubchem]');
-  if (look && lastAnalysis) { const r = lastAnalysis.results[Number(look.dataset.pubchem)]; if (r?.smiles) void lookUpOnPubChem(lookupOf(r)); return; }
+  if (look && lastAnalysis) { const k = Number(look.dataset.pubchem), r = lastAnalysis.results[k]; if (r?.smiles) void lookUpOnPubChem(lookupOf(r), lastAnalysis.isomers?.[k]); return; }
   const b = t.closest<HTMLButtonElement>('button[data-insert]');
   if (!b || !lastAnalysis) return;
   const [kind, n] = b.dataset.insert!.split(':');
@@ -20428,7 +20435,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   }
   if (kind === 'pcname' || kind === 'pccas' || kind === 'pchaz') {
     const st = r && pubchemStates.get(lookupOf(r));
-    const runs = st?.kind === 'found' ? pubchemRuns(kind, st.c, st.as) : null;
+    const runs = st?.kind === 'found' ? pubchemRuns(kind, st.c, st.as, st.note) : null;
     if (!runs) return;
     const step = kind === 'pcname' ? 'Name Caption' : kind === 'pccas' ? 'CAS Caption' : 'Hazards Caption';
     if (texts.length) { underText(step, runs); return; }
@@ -20804,7 +20811,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   // measured bench values: looked up by themselves only when Settings ▸ Analysis says so (it sends the SMILES)
   // (a structure with a group that could be anything, written as a wildcard atom, has no one compound to look up or name)
   const anyGroup = (i: number) => !!results[i].partial || !!exports[i].generic.length;
-  if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && lookupOf(r) && !polymers[i] && !anyGroup(i) && !pubchemStates.has(lookupOf(r))) void lookUpOnPubChem(lookupOf(r)); });
+  if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && lookupOf(r) && !polymers[i] && !anyGroup(i) && !pubchemStates.has(lookupOf(r))) void lookUpOnPubChem(lookupOf(r), lastAnalysis?.isomers?.[i]); });
   if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !nameStates.has(r.smiles) && !autoNameFailed.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
   saySelection(results);
   // the ribbon's Analysis box: the first structure's formula (and how many more), weight, exact mass and m/z
@@ -22217,7 +22224,7 @@ const labelTips = new LabelTooltip(async (tip) => {
   const d = new Doc();
   d.style = { ...editor.doc.style };
   d.bulk(() => {
-    const ids = addMolfile(d, mb, 0, 0);
+    const ids = addMolfile(d, mb, 0, 0, { either: true });
     for (const i of starAtoms(tip.smiles)) {
       if (ids[i] !== undefined) d.updateAtom(ids[i], { attach: 'Wavy', attachNum: undefined, z: 0, label: null, charge: 0 });
     }

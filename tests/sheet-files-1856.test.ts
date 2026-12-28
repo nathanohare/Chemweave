@@ -98,7 +98,7 @@ describe('Spreadsheet windows', () => {
   function setup(range = R(0, 0, 3, 0)) {
     const wb = new Workbook(['Sheet1']);
     wb.edit('Fill', () => [3, 1, 4, 1].forEach((x, r) => wb.sheet.setInput(r, 0, String(x))));
-    const view = { wb, get sheet() { return wb.sheet; }, sel: { active: { r: 0, c: 0 }, range }, commitEdit() {}, refresh() {}, place: () => undefined, focus() {}, goSheet() {}, select() {}, selectCell() {} };
+    const view = { wb, get sheet() { return wb.sheet; }, sel: { active: { r: 0, c: 0 }, range }, commitEdit() {}, refresh() {}, place: () => undefined, focus() {}, areas: () => [range], goSheet() {}, select() {}, selectCell() {} };
     return { wb, host: { view: view as never, edit: (l: string, fn: (s: Sheet) => void) => wb.edit(l, () => fn(wb.sheet)), editSheet: (s: Sheet, l: string, fn: (s: Sheet) => void) => { wb.edit(l, () => fn(s)); return true; }, flash() {}, table: () => null } };
   }
   const lastWindow = () => [...document.querySelectorAll('dialog')].pop() as HTMLDialogElement;

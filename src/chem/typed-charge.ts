@@ -5,6 +5,7 @@
 // only changes how text someone selected looks, so it also raises a digit this leaves in the count
 // (ReH92−, Sn94−), whose structure can't be read either way.
 
+import { looseChargeAt } from './loose-ligands';
 import { GROUP_LIKE, elementNumber, isMetal, metalAfterLigands } from './elements';
 
 /** A label or formula whose charge is written in superscript characters at its end, MnO4⁻ or CO3²⁻, with plain ones, each in the same place: MnO4−, CO32−. */
@@ -92,6 +93,8 @@ export function chargeDigitAt(formula: string): number | undefined {
   // (a 1 there is the charge too, [Mn(CO)5]1−, though it needn't be written)
   if (/^\[(?:[^[\]]+\][2-8]|[^[\]]*[A-Z][^[\]]*\]1)[+\-−]$/.test(formula)) return formula.length - 2;
   if (/\d[+\-−]$/.test(formula) && metalAfterLigands(formula)) return formula.length - 2;
+  const loose = looseChargeAt(formula);
+  if (loose !== undefined) return loose ?? undefined;
   // (one cyanide or thiocyanate straight on a metal, FeSCN2+: its iron(III) complex, not two on a metal with 1+)
   const pseudo = /^([A-Z][a-z]?)(?:SCN|NCS|CN)[23]\+$/.exec(formula);
   if (pseudo && isMetal(elementNumber(pseudo[1]) ?? 0)) return formula.length - 2;
