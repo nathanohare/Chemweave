@@ -9,7 +9,7 @@ import { minOf, pushAll } from '../io/min-max';
 import { flagOwners as flagOwnersOf } from './chiral-flag';
 import { toMolfile } from './molfile';
 import { v30Lines } from './molfile-header';
-import { expandNumbered, groupsRound, ionLabel, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup } from './polymer';
+import { expandNumbered, groupsRound, ionLabel, repeatGroups, speciesDrawnOut, unitOf, type MadeFor, type RepeatExpansion, type RepeatGroup } from './polymer';
 import type { PlacedSpecies } from './species';
 
 /** What the chemistry engine is asked for a polymer: its molfile, and each repeat unit's and the end groups'. */
@@ -30,11 +30,16 @@ export interface PolymerForm {
 /** A polymer's SMILES (a CXSMILES with its repeat groups), its repeat unit's (several, with a dot between them), and that unit with the end groups, each on its own (what a search reads). */
 export interface PolymerSmiles { smiles: string; unit: string; parts: string }
 
-/** Whether a structure has a polymer's repeat group: one labeled with a letter or a range, not a count. */
+/**
+ * Whether a structure has a polymer's repeat group: one labeled with a letter or a range, not a
+ * count. A molecule of its own drawn inside the brackets, a solvent or a counterion beside the
+ * chain, is no polymer: the repeat group has to be one of this structure's (unitOf), with a bond of
+ * its own crossing a bracket.
+ */
 export function isPolymer(atoms: Iterable<number>, groups: readonly RepeatGroup[]): boolean {
   if (!groups.some((g) => g.count === null)) return false;
   const ids = new Set(atoms);
-  return groups.some((g) => g.count === null && !ionLabel(g.text) && g.inner.some((id) => ids.has(id)));
+  return groups.some((g) => g.count === null && !ionLabel(g.text) && unitOf(g, ids));
 }
 
 /** What is said of a reaction's polymers in a file that has one unit of each, with their names where they have one; '' with none. */

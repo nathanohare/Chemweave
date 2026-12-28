@@ -352,14 +352,16 @@ export function dropStaleHMarks(doc: Doc, before: ReadonlyMap<string, unknown>):
       const a = doc.atoms.get(id), old = was as Atom | null;
       // (a neighbor made a drawn H is the carbon's hydrogen)
       if (a && old && a.z !== old.z) for (const n of doc.neighbors(id)) look.add(n.id);
-      if (a?.hDot && old && (['z', 'label', 'charge', 'radical', 'isotope', 'showCarbon', 'attach'] as const).some((k) => (a[k] || null) !== (old[k] || null))) look.add(id);
+      // (Show C and its H only writes the hydrogen the mark is about: the mark is kept, and not drawn
+      // while the H stands there, so turning the setting off shows the configuration again)
+      if (a?.hDot && old && (['z', 'label', 'charge', 'radical', 'isotope', 'attach'] as const).some((k) => (a[k] || null) !== (old[k] || null))) look.add(id);
     } else if (key[0] === 'b') {
       const b = doc.bonds.get(id), old = was as Bond | null;
       if (b && old && b.order === old.order && b.display === old.display && b.a1 === old.a1 && b.a2 === old.a2) continue;
       for (const x of [b, old]) if (x) { look.add(x.a1); look.add(x.a2); }
     }
   }
-  for (const id of look) if (doc.atoms.get(id)?.hDot && before.get(`a${id}`) !== null && !canMarkH(doc, id)) doc.updateAtom(id, { hDot: undefined });
+  for (const id of look) if (doc.atoms.get(id)?.hDot && before.get(`a${id}`) !== null && !canMarkH(doc, id) && !doc.atoms.get(id)?.showCarbon) doc.updateAtom(id, { hDot: undefined });
 }
 
 /** Draw each of these atoms' hydrogens as H atoms on bonds. Returns how many were added. */

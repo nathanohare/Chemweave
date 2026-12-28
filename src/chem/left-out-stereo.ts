@@ -67,7 +67,10 @@ function squarePlanar(m: Mol, metal: number): boolean {
     if (x === 6 && m.nbrs[to].filter((n) => n.to !== metal && m.atoms[n.to].z === 7).length === 2) return false;
     return order === 1 && ([1, 8, 9, 16, 17, 34, 35, 53].includes(x) || (x === 6 && m.nbrs[to].every((n) => n.to === metal || n.order !== 3) && !(m.nbrs[to].length === 2 && m.nbrs[to].some((n) => n.order === 2))));
   }).length;
-  return ion !== undefined && takes + charge === ion;
+  // (a pair given to the metal may be drawn as a pair of charges instead of a line, Pt2−(NH3+)2Cl2:
+  // those plus charges on the ligands are the metal's own minus charges, so the ion is the same one)
+  const plus = m.nbrs[metal].reduce((n, { to, order }) => n + (order === 1 && m.atoms[to].charge > 0 ? m.atoms[to].charge : 0), 0);
+  return ion !== undefined && takes + charge + Math.min(plus, Math.max(0, -charge)) === ion;
 }
 
 /** The marks of the ligands opposite each other round a metal, or null where the drawing doesn't show it. */

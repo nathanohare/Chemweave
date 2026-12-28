@@ -819,14 +819,19 @@ export function tokenize(label: string): Token[] {
       // groups a phosphine's name writes beside them, never platinum with a butyl)
       // (three groups on the P and no more, as a phosphine has: PtBu3, PtBu2Me or PtBuMe2, never PtBuMe or PtBu3Me,
       // which name no phosphine and are platinum with a butyl)
-      const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0) && /^Pt-?Bu(?:3|2(?:Me|Et|Ph|Cy|H)|(?:Me|Et|Ph|Cy|H)2)(?![a-z\d]|Me|Et|Ph|Cy|Bn|H)/.test(rest);
+      // (the other group may be in brackets of its own, ClAuPtBu2(Bn), as a benzyl often is written)
+      const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0) && /^Pt-?Bu(?:3|2\(?(?:Me|Et|Ph|Cy|Bn|H)\)?|\(?(?:Me|Et|Ph|Cy|Bn|H)\)?2)(?![a-z\d]|Me|Et|Ph|Cy|Bn|H)/.test(rest);
       // (a phosphine with its acid written after it, PtBu3HCl or PtBu3HBr: the phosphine, never platinum)
       const acid = i === 0 ? /^(.+)H(?:F|Cl|Br|I)$/.exec(body()) : null;
       // (a phosphine or an amine spelled with its groups before the donor, Ph2PtBu or Me2NiPr, where the label or the
       // brackets it is in hold that name and nothing else: the P or the N it names, never platinum or nickel)
       // (only for the two spellings that would read as a metal, so no other label is scanned for its brackets)
       const spelled = /^(?:Pt-?Bu|N(?:i-?Pr|i-?Bu))/.test(rest) ? around(body(), i, (spans ??= bracketSpans(body()))) : '';
-      const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && !/^Pt-?Bu/.test(spelled) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(body())) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+      // (a hydride of platinum with ligands of its own after the butyls, HPtBu(PMe3)2: the phosphine's
+      // own groups are all written, H and tBu3 between them, so one in brackets after them is a ligand
+      // on a metal, never a fourth group on the phosphorus)
+      const hydride = ((m) => !!m && 1 + Number(m[1] || 1) < 3)(/^Pt-?Bu(\d?)\(/.exec(rest));
+      const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && !/^Pt-?Bu/.test(spelled) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(body())) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1 && !hydride) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
@@ -5939,21 +5944,31 @@ function sideOnLigand(typed: string): boolean {
   // (piperidine and pyrrolidine, held by their N)
   const label = typed.replace(/\(([A-Z\d]{3,8})\)/g, (g, name: string) => (WHOLE_ON_METAL[name] ? '(py)' : g));
   const transition = (sym: string): boolean => { const n = groupNumber(elementNumber(sym) ?? 0); return n !== null && n >= 3 && n <= 12; };
-  if (!/C\d/.test(label) || ![...label.matchAll(/[A-Z][a-z]?/g)].some((m) => transition(m[0]))) return false;
+  // (the element symbols and the label's end are looked for once, not again for every ethylene in it)
+  const symbols = [...label.matchAll(/[A-Z][a-z]?/g)];
+  if (!/C\d/.test(label) || !symbols.some((m) => transition(m[0]))) return false;
+  const alkali = symbols.some((x) => ALKALI.has(x[0]));
+  const end = label.trimEnd().length;
   return [...label.matchAll(/\(C(\d+)H(\d+)\)|C(\d+)H(\d+)(?![A-Za-z(])/g)].some((m) => {
     const n = Number(m[1] ?? m[3]), h = Number(m[2] ?? m[4]);
     // (an ethylene in brackets is read as a ligand of its own beside the metal, Pt(C2H4)Cl2 or CpCo(C2H4)2, except in an alkali metal's salt)
-    if (m[1] === '2' && m[2] === '4' && ![...label.matchAll(/[A-Z][a-z]?/g)].some((x) => ALKALI.has(x[0]))) return false;
+    if (m[1] === '2' && m[2] === '4' && !alkali) return false;
     if (!(n > 1 && h % 2 === 0) || FORMULA_GROUPS.includes(`C${n}H${h}`)) return false;
     // (a bridge between two atoms is no ligand on the metal: the (C2H4) of TiO(C2H4)OH is a glycolate's,
     // and what follows it is written plainly. The metal itself before it, Pt(C2H4)Cl2, another ligand of
     // its own in brackets, a metal after it, or nothing but the label's end, brackets and a charge,
     // leaves it on the metal)
-    const before = /([A-Z][a-z]?)\d*[([]?$/.exec(label.slice(0, m.index));
-    if (before && transition(before[1])) return true;
-    const after = label.slice(m.index + m[0].length).replace(/^[)\]\d+\u2212\u207a\u207b-]*/, '').trim();
-    const metal = /^([A-Z][a-z]?)/.exec(after)?.[1] ?? '';
-    return after === '' || /^[([]/.test(after) || transition(metal) || ALKALI.has(metal);
+    // (what is on either side is read from the label where it stands, so a long label is not copied for each one)
+    let b = m.index;
+    if (b > 0 && /[([]/.test(label[b - 1])) b--;
+    while (b > 0 && /\d/.test(label[b - 1])) b--; // bounded: the digits written before it
+    const before = /([A-Z][a-z]?)$/.exec(label.slice(Math.max(0, b - 2), b))?.[1] ?? '';
+    if (transition(before)) return true;
+    let a = m.index + m[0].length;
+    while (a < end && /[)\]\d+\u2212\u207a\u207b-]/.test(label[a])) a++; // bounded: the brackets and charge after it
+    while (a < end && /\s/.test(label[a])) a++; // bounded: the spaces after those
+    const metal = /^([A-Z][a-z]?)/.exec(label.slice(a, a + 2))?.[1] ?? '';
+    return a >= end || /[([]/.test(label[a]) || transition(metal) || ALKALI.has(metal);
   });
 }
 
@@ -6249,12 +6264,19 @@ const plainText = (it: Item): string => {
 function carboxylatesInside(items: Item[], inside = false): Item[] {
   const out: Item[] = [];
   const el = (it: Item | undefined): Token | null => (it && 'tok' in it && it.tok.kind === 'el' ? it.tok : null);
+  // (on the metal itself, or after its halides and ligands in brackets, PdClO2CMe and Cp2ZrO2CH: the
+  // last item that is neither, kept as the items are added instead of looked back for at each one,
+  // which went through a long run of halides again and again)
+  let last = -1;
+  const add = (...xs: Item[]): void => {
+    for (const x of xs) {
+      if (isBond(x) || ('tok' in x && !/^(?:F|Cl|Br|I)$/.test(x.tok.text))) last = out.length;
+      out.push(x);
+    }
+  };
   for (let i = 0; i < items.length; i++) {
     const it = items[i], o = el(it), c = el(items[i + 1]), next = items[i + 2];
-    // (on the metal itself, or after its halides and ligands in brackets, PdClO2CMe and Cp2ZrO2CH)
-    let k = out.length - 1;
-    while (k >= 0 && !isBond(out[k]) && ('group' in out[k] || /^(?:F|Cl|Br|I)$/.test(el(out[k])?.text ?? ''))) k--; // bounded: down to the first
-    const prev = el(out[k]), start = i ? !!prev && isMetal(elementNumber(prev.text) ?? 0) : inside;
+    const prev = el(out[last]), start = i ? !!prev && isMetal(elementNumber(prev.text) ?? 0) : inside;
     if (start && o?.text === 'O' && o.count === 2 && !o.charge && !o.mass && c?.text === 'C' && c.count <= 1 && !c.charge && next && !isBond(next)) {
       const one: Item = { tok: { ...o, count: 1, explicit: false } };
       // (a formate, O2CH, an alkyl chain written out, O2CC2H5 or O2C(CH2)3CH3, and one before a halide, a ligand in brackets or another, SnO2CMeCl)
@@ -6267,14 +6289,14 @@ function carboxylatesInside(items: Item[], inside = false): Item[] {
         const acid: Item[] = [one, items[i + 1], ...(m[0] === 'H' ? own : [{ group: own, count: 1, charge: '' }]), one];
         // (all there is in brackets, the O2CH of PhI(O2CH)2: in those)
         if (inside && !i && rest.length === n) return acid;
-        out.push({ group: acid, count: 1, charge: '' });
+        add({ group: acid, count: 1, charge: '' });
         i += 1 + n;
         continue;
       }
       // (a group with nothing after it: O2CPhMe2 is a peroxide's)
-      if ('tok' in next ? next.tok.count <= 1 && next.tok.text !== 'H' && (next.tok.kind === 'el' || i + 3 === items.length) : next.count <= 1 && i + 3 === items.length) { out.push(one, items[++i], { tok: { ...o, count: 1, explicit: false } }); continue; }
+      if ('tok' in next ? next.tok.count <= 1 && next.tok.text !== 'H' && (next.tok.kind === 'el' || i + 3 === items.length) : next.count <= 1 && i + 3 === items.length) { add(one, items[++i], { tok: { ...o, count: 1, explicit: false } }); continue; }
     }
-    out.push(!isBond(it) && 'group' in it ? { ...it, group: carboxylatesInside(it.group, true) } : it);
+    add(!isBond(it) && 'group' in it ? { ...it, group: carboxylatesInside(it.group, true) } : it);
   }
   return out;
 }
@@ -6414,6 +6436,21 @@ function oxoanion(m: RegExpExecArray, charge: number): MiniGraph | null | undefi
   return { atoms, bonds: atoms.slice(1).map((_, i) => ({ a: 0, b: i + 1, order: i < oxo ? 2 : 1 })) };
 }
 const HALOGENS: ReadonlySet<number> = new Set([17, 35, 53]);
+
+/**
+ * The oxygen that a line from a metal meets on a label drawn out as an oxoanion, SeO4 2−, SO4 2− or
+ * CO3 2−: the first one carrying the charge, which is where the metal is bonded, not the atom they
+ * all stand on. Null for any other graph, an acid's among them (HSO4, whose oxygens hold a hydrogen).
+ */
+export function oxoanionOxygen(g: MiniGraph): number | null {
+  const first = g.atoms[0];
+  if (!first || first.z === 8 || first.charge || first.hCount || g.atoms.length < 3) return null;
+  if (!g.atoms.slice(1).every((x) => x.z === 8 && !x.dummy) || g.bonds.length !== g.atoms.length - 1) return null;
+  if (!g.bonds.every((b) => b.a === 0 || b.b === 0)) return null;
+  const k = g.atoms.findIndex((x, i) => i > 0 && x.charge < 0 && !x.hCount && g.bonds.some((b) => (b.a === i || b.b === i) && b.order === 1));
+  return k > 0 ? k : null;
+}
+
 
 /**
  * A metal's oxo ion (or thio), a label with no bond given its charge: CrO4 2−, MnO4 −, Cr2O7 2−, HCrO4 −, MoS4 2−,

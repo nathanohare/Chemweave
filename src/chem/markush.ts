@@ -3,7 +3,7 @@
 // it stands for, each drawn in full. Ideas from ReShiki's generic-structure expansion
 // (reshiki.com/developer/generic-structures); no code from it.
 
-import { Doc, copyCrossing, outsideValence, type Atom, type Bond, type Shape } from '../model';
+import { Doc, copyCrossing, enhancedGroupsFor, outsideValence, type Atom, type Bond, type Shape } from '../model';
 import { maxOf, minOf } from '../io/min-max';
 import { fillLabels, rGroupsOf } from './rgroup';
 import { graftGroup, isDrawnGroup, OWN_FIELDS, type DrawnGroup, type GroupValue } from './rgroup-draw';
@@ -15,7 +15,7 @@ import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
 import { makePin, pointShape, repinned, shapeAxis } from './pins';
-import { bracketedCopy, bracketsAt } from './bracket-refit';
+import { bracketedCopy, bracketsAt, markBracketsUnsettled } from './bracket-refit';
 import { newBracketPair } from '../editor/groups';
 
 /** A variable part of a generic structure, and what it can be. */
@@ -553,10 +553,14 @@ export function variantMolfile(v: Doc, flag?: Shape): MolExport {
 export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number, ids: Map<number, number> = new Map()): number[] {
   const map = ids;
   const atoms = [...v.atoms.values()].sort((p, q) => Number(!!p.multi) - Number(!!q.multi));
+  // (each copy is a mixture of its own, as a pasted one is: an AND or OR group numbered as one the
+  // drawing has already goes to a free number, so two copies of a racemic center are not one group)
+  const groups = enhancedGroupsFor(doc, atoms.map((a) => a.enhStereo));
   for (const a of atoms) {
     const { id, x, y, z, ...rest } = a;
     const extra: Partial<Atom> = { ...rest };
     for (const f of OWN_FIELDS) delete extra[f];
+    if (extra.enhStereo && extra.enhStereo.type !== 'abs') extra.enhStereo = { ...extra.enhStereo, group: groups(extra.enhStereo.type, extra.enhStereo.group ?? 1) };
     if (a.multi) extra.multi = a.multi.map((m) => map.get(m)!).filter((m) => m !== undefined);
     if (a.ringOf) extra.ringOf = a.ringOf.map((m) => map.get(m)!).filter((m) => m !== undefined);
     if (extra.ringOf && extra.ringOf.length < 3) delete extra.ringOf;
@@ -682,6 +686,8 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
  * none of whose atoms are in the copy is left out.
  */
 function copyBrackets(doc: Doc, source: Doc, atoms: readonly number[], ids: ReadonlyMap<number, number>): { shape: Shape; ends: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'> }[] {
+  // (a copy whose brackets no place keeps is said to be unsettled, as an edit that moves brackets is:
+  // the command then says to check them, instead of drawing them where they were and saying nothing)
   // the copy, its atoms named as the source's are; the group put in for an R group is named for it by the atom it is bonded by
   const name = new Map<number, number>();
   for (const [from, to] of ids) if (source.atoms.has(from)) name.set(to, from);
@@ -702,7 +708,8 @@ function copyBrackets(doc: Doc, source: Doc, atoms: readonly number[], ids: Read
     }
     for (const bid of new Set(atoms.flatMap((id) => doc.adj.get(id) ?? []))) { const b = doc.bonds.get(bid)!; copy.addBond(name.get(b.a1)!, name.get(b.a2)!, b.order, b.display); }
   });
-  const { ends } = bracketsAt(source, copy);
+  const { ends, left, unsure } = bracketsAt(source, copy);
+  if (left || unsure) markBracketsUnsettled(doc);
   return [...ends].map(([id, e]) => ({ shape: source.shapes.get(id)!, ends: e }));
 }
 
