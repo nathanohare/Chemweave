@@ -3,10 +3,13 @@
 // Needs Playwright with Chromium (npm install --no-save playwright; npx playwright install chromium),
 // or set CHROMIUM to a Chromium program to use instead. scripts/animations.mjs makes the GIFs.
 
-import { open, shot, pointer, glide, look, addSmiles, atomAt, canvasBox, tool, drawScheme, select, fitOnSlide, fitClear, contentClip } from './shot-lib.mjs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { open, shot, pointer, glide, look, addSmiles, atomAt, canvasBox, tool, drawScheme, select, fitOnSlide, fitClear, contentClip, hideSide } from './shot-lib.mjs';
 
 // node scripts/screenshots.mjs [address] [scene ...]: with scene names (modes, ring-fills,
-// group-tooltip, customize) only those are taken
+// group-tooltip, customize, energy-diagram, si-project) only those are taken
 const args = process.argv.slice(2);
 const url = args[0]?.includes('://') ? args.shift() : 'http://localhost:5173/';
 const want = (scene) => !args.length || args.includes(scene);
@@ -124,6 +127,9 @@ if (want('modes')) {
   await shot(page, 'split-view');
   await page.evaluate(() => window.__app.command('close-split'));
   await page.waitForTimeout(600);
+  // (the drawing is the tab showing after the split closes: back to the document)
+  await page.evaluate(() => { const ws = window.__app.ws; ws.activate(ws.tabs.find((t) => t.mode === 'document')); });
+  await page.waitForFunction(() => window.__app.docMode?.file); await page.waitForTimeout(600);
 
   // References: the document cites the literature from its own list (References > Manage References)
   await page.keyboard.press('Control+End');
@@ -246,7 +252,7 @@ if (want('group-tooltip')) {
   await page.waitForTimeout(1500);
   // the structure and the tooltip, with some room round them
   const m = await contentClip(page, 70);
-  const t = await page.locator('.label-tip').boundingBox();
+  const t = await page.locator('.label-tip:not(.reso-tip)').boundingBox();
   const x1 = Math.min(m.x, t.x, o.x - 150) - 30, y1 = Math.min(m.y, t.y) - 30, x2 = Math.max(m.x + m.width, t.x + t.width) + 30, y2 = Math.max(m.y + m.height, t.y + t.height) + 30;
   await shot(page, 'group-tooltip', { mouseAway: false, clip: { x: x1, y: y1, width: x2 - x1, height: y2 - y1 } });
   if (problems.length) console.log('Errors on the page:', problems);
@@ -257,33 +263,80 @@ if (want('group-tooltip')) {
 if (want('customize')) {
   const { browser, page, problems } = await open(url);
   await drawScheme(page);
-  // toolboxes unlocked and moved: Structure and Colors dragged to new places
+  // toolboxes unlocked and moved: Structure and Colors floating in new places
   await page.evaluate(() => { const a = window.__app; a.command('lock-toolboxes'); a.command('toolbox-structure'); a.command('toolbox-colours'); });
   await page.waitForTimeout(500);
   const c = await canvasBox(page);
   const head = async (title) => page.locator('.toolbox', { has: page.locator('.tb-title', { hasText: title }) }).locator('.tb-title').boundingBox();
   let h = await head('Structure');
   await page.mouse.move(h.x + 10, h.y + h.height / 2); await page.mouse.down();
-  await page.mouse.move(c.x + c.width / 2, c.y + 6, { steps: 20 }); await page.mouse.up();
+  await page.mouse.move(c.x + c.width * 0.6, c.y + 150, { steps: 20 }); await page.mouse.up();
   await page.waitForTimeout(400);
   h = await head('Colors');
   await page.mouse.move(h.x + 10, h.y + h.height / 2); await page.mouse.down();
-  await page.mouse.move(c.x + 40, c.y + c.height - 150, { steps: 20 }); await page.mouse.up();
+  await page.mouse.move(c.x + c.width - 330, c.y + c.height - 190, { steps: 20 }); await page.mouse.up();
   await page.waitForTimeout(400);
   await page.evaluate(() => window.__app.command('lock-toolboxes'));
   // a dark page in the Slate colours
   await page.evaluate(() => window.__app.command('dark-page'));
   await page.evaluate(() => window.__app.command('dark-colours'));
   await page.waitForTimeout(400);
-  await page.locator('dialog[open] select').first().selectOption('Slate');
+  await page.locator('dialog[open]').getByRole('combobox', { name: 'Reading Mode palette' }).selectOption('Slate');
   await page.locator('dialog[open] .sw-foot button', { hasText: 'Apply' }).click();
   await page.waitForTimeout(400);
   // the Settings window closed again, so the page shows
-  await page.keyboard.press('Escape');
+  await page.locator('dialog[open]').getByRole('button', { name: 'Close', exact: true }).last().click();
   await page.waitForTimeout(500);
   await page.evaluate(() => { window.__app.editor.clearSelection(); });
-  await fitClear(page);
+  await page.evaluate(() => window.__app.editor.fit());
   await shot(page, 'customize');
+  if (problems.length) console.log('Errors on the page:', problems);
+  await browser.close();
+}
+
+// ---------------------------------------------------------------- an energy diagram, selected, with its quick controls
+if (want('energy-diagram')) {
+  const { browser, page, problems } = await open(url, { width: 1100, height: 760, scale: 2 });
+  await page.evaluate(async () => {
+    const a = window.__app;
+    const en = await import('/src/design/energy.ts');
+    const at = (list) => list.map(([label, g]) => ({ label, g }));
+    // made-up energies: the shape of the two routes is the point
+    const paths = [
+      { name: 'thermal', color: '#c00000', points: at([['SM', 0], ['', null], ['TS‡', 24], ['', null], ['P', -18]]) },
+      { name: 'BF3-catalyzed', color: '#2f5597', points: at([['SM', 0], ['SM·BF3', -4], ['TS‡', 13], ['P·BF3', -23], ['P', -18]]) },
+    ];
+    let id = 0;
+    a.doc.edit('Energy Diagram', () => { id = en.putEnergy(a.doc, a.editor.fullMeasure(), { ...en.ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', paths, barrier: true, w: 330, h: 250 }, { x: 40, y: 40 }); });
+    a.editor.selectThese({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([id]) });
+  });
+  await hideSide(page);
+  await look(page, 1.6, 290, 165);
+  await page.waitForTimeout(800);
+  const c = await canvasBox(page);
+  await shot(page, 'energy-diagram', { clip: { x: c.x, y: c.y, width: c.width, height: c.height } });
+  if (problems.length) console.log('Errors on the page:', problems);
+  await browser.close();
+}
+
+// ---------------------------------------------------------------- an SI project (the example the tests use)
+if (want('si-project')) {
+  const { browser, page, problems } = await open(url);
+  const root = new URL('../tests/fixtures/si-example/', import.meta.url);
+  const files = {};
+  const text = /\.(json|txt|md|cdxml|csv)$/i;
+  for (const e of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (!e.isFile()) continue;
+    const path = `${e.parentPath}/${e.name}`;
+    const data = readFileSync(path);
+    files[relative(fileURLToPath(root), path).replaceAll('\\', '/')] = text.test(e.name) ? data.toString('utf8') : `base64:${data.toString('base64')}`;
+  }
+  await page.evaluate((files) => window.__app.openMemorySi(files), files);
+  await page.waitForTimeout(2500);
+  // a compound's data page
+  await page.getByText('1-Phenylethan-1-ol').first().click();
+  await page.waitForTimeout(4000);
+  await shot(page, 'si-project');
   if (problems.length) console.log('Errors on the page:', problems);
   await browser.close();
 }

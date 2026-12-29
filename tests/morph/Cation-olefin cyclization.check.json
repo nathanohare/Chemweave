@@ -1,0 +1,43 @@
+{
+ "structures": 2,
+ "stages": [
+  {
+   "kind": "morph",
+   "from": "Cation-olefin cyclization #1",
+   "to": "Cation-olefin cyclization #2",
+   "atoms": "21 paired of 22 -> 22",
+   "bonds": "21 carried of 22 -> 25",
+   "shifts": 0,
+   "breaking": [
+    "20-22"
+   ],
+   "forming": [
+    "24-25",
+    "30-26",
+    "34-29",
+    "42-33"
+   ],
+   "unpaired_start": [
+    "22"
+   ],
+   "unpaired_product": [
+    "25"
+   ],
+   "mirrored_rings": []
+  }
+ ],
+ "crossings": {
+  "Cation-olefin cyclization #1": {
+   "drawn": 0,
+   "declared_by_chemdraw": 0,
+   "drawn_but_not_declared": 0,
+   "declared_but_not_drawn": 0
+  },
+  "Cation-olefin cyclization #2": {
+   "drawn": 0,
+   "declared_by_chemdraw": 0,
+   "drawn_but_not_declared": 0,
+   "declared_but_not_drawn": 0
+  }
+ }
+}

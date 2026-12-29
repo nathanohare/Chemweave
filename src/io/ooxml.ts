@@ -390,12 +390,23 @@ export function passwordKind(bytes: Uint8Array): 'ooxml' | 'doc' | 'xls' | null 
   } catch { return null; /* a damaged compound file */ }
 }
 
+/** What the files embedded in another may still take together: the bytes they unpack to, and the letters of XML read in them. */
+export interface EmbeddedRoom { unpacked: number; xml: number }
+
+/** Whether a part starts as XML does, whatever its name: with "<", after a byte order mark or blanks. */
+function startsAsXml(b: Uint8Array): boolean {
+  let i = 0;
+  while (i < b.length && [0xef, 0xbb, 0xbf, 0xff, 0xfe, 0, 9, 10, 13, 32].includes(b[i])) i++;
+  return b[i] === 0x3c;
+}
+
 /**
  * Unpack an Office or OpenDocument file (a zip). A small hostile or damaged zip can hold parts that
  * unpack to gigabytes, so the sizes in the zip's own list of contents are checked first, and a
  * file over the limits is refused before anything is unpacked (no part is unpacked past its listed size).
+ * `room`: for a file embedded in another, what is left for all of those together.
  */
-export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
+export function unzipPackage(bytes: Uint8Array, room?: EmbeddedRoom): Record<string, Uint8Array> {
   // Office saves a file with a password to open as a compound file holding the encrypted zip
   // ([MS-OFFCRYPTO]: streams EncryptionInfo and EncryptedPackage)
   // (a legacy Word or Excel file with a password, whatever its name says, is a compound file too: no zip inside)
@@ -410,11 +421,23 @@ export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
     const what = largest > MAX_PART ? `one of its parts unpacks to ${Math.round(largest / MB)} MB (at most ${MAX_PART / MB} MB is read)` : `it unpacks to ${Math.round(total / MB)} MB (at most ${MAX_UNPACKED / MB} MB is read)`;
     throw new ZipTooBigError(`This file is too big to open: ${what}. It may be damaged.`);
   }
+  if (room) {
+    if (total > room.unpacked) throw new ZipTooBigError('The files embedded in this one are too big to open.');
+    room.unpacked -= total;
+  }
+  let files: Record<string, Uint8Array>;
   try {
-    return unzipSync(bytes);
+    files = unzipSync(bytes);
   } catch {
     throw new Error('This file is damaged, or it is not an Office file (its contents can\'t be unpacked).');
   }
+  // (its XML is what takes long to read; counted here, all of it, so that a file is read whole or not at all)
+  if (room) {
+    const xml = Object.values(files).reduce((n, f) => n + (startsAsXml(f) ? f.length : 0), 0);
+    if (xml > room.xml) throw new ZipTooBigError('The files embedded in this one are too big to open.');
+    room.xml -= xml;
+  }
+  return files;
 }
 
 /** A part name as OPC compares names: ASCII letters without case (ECMA-376 Part 2 §6.3.5). */
@@ -529,10 +552,10 @@ export class PackageReader {
   /** What was wrong with those that can't be read. */
   private relFaults = new Map<string, unknown>();
 
-  constructor(bytes: Uint8Array) {
+  constructor(bytes: Uint8Array, room?: EmbeddedRoom) {
     // (an OpenDocument file with a password, renamed .pptx say: said so here, for every command that reads an Office file)
     if (odfWithPassword(bytes)) throw new PackageError(ODF_PASSWORD_NOTE);
-    this.files = unzipPackage(bytes);
+    this.files = unzipPackage(bytes, room);
   }
 
   /** The zip entry of a part: its own name, else one equal to it ignoring case and percent-encoding. */

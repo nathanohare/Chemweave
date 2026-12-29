@@ -7,6 +7,7 @@ import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '../geom';
 import { labelGraph } from './labels';
+import type { Held } from './held-ligand';
 import { ENGINE_SKIPPED } from './client';
 import { isHidden } from '../live/visible';
 import { looseH } from './ring-views';
@@ -513,6 +514,8 @@ export interface RepeatExpansion {
    * A group that holds or is held by another drawn out is `nested`.
    */
   drawn: { group: RepeatGroup; units: Map<number, number>[]; nested: boolean }[];
+  /** Which way the metals went that the ligand is taken without (Held), by the new doc's atoms. */
+  held?: Held;
 }
 
 /**
@@ -586,8 +589,9 @@ export function withoutStrayH(doc: Doc, atomIds: Iterable<number>, groups: reado
  * the rest of the structure beyond it moves along with them (farSideAlong), so the stereo there
  * reads as drawn. `species`: the ions typed as text to be written with it, once for each unit of a
  * group they are in (speciesDrawnOut); a group whose ions would come to too many atoms is left as it is, too.
+ * `held`: which way the metals went that the ligand is taken without, for its copies too.
  */
-export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[], budget?: { left: number }, species: readonly (Vec & { graph: { atoms: readonly unknown[] } })[] = []): RepeatExpansion | null {
+export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[], budget?: { left: number }, species: readonly (Vec & { graph: { atoms: readonly unknown[] } })[] = [], held?: Held): RepeatExpansion | null {
   const ids = new Set([...atomIds].filter((id) => doc.atoms.has(id)));
   // (each atom by the atoms it is written as: a label such as (CH2)19CH3 is twenty atoms in the
   // file, so the cap counts what is written, never the drawn atoms alone; outside review of #1285)
@@ -670,6 +674,8 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   // (a moved bond's id in the new doc, by the drawing's: a group beside this one moves it again)
   const movedBond = new Map<number, number>();
   const drawn: RepeatExpansion['drawn'] = [];
+  // (the drawing's atom that each copy is of)
+  const copyOf = new Map<number, number>();
   // what ties an atom to one place in the drawing is not carried to a copy of it
   const OWN = ['mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'] as const;
   tmp.edit('expand', () => {
@@ -726,6 +732,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
           const a = tmp.addAtom(x + step.x * k, y + step.y * k, z, rest);
           map.set(id, a.id);
           copies.add(a.id);
+          copyOf.set(a.id, copyOf.get(id) ?? id);
           made.push(a.id);
         }
         for (const b of internal) {
@@ -774,7 +781,9 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   });
   // (those left are the caller's own groups, which it looks up among all it gave: leftUnitsProblem)
   const given = new Map(whole.map((g, k) => [g, told[k]]));
-  return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left: left.map((g) => given.get(g)!), moved, movedBond, drawn };
+  // (a unit is only moved, never turned: its metal stands the same way from it)
+  const metals = held && new Map([...tmp.atoms.keys()].flatMap((id): [number, Vec][] => { const v = held.get(copyOf.get(id) ?? id); return v ? [[id, v]] : []; }));
+  return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left: left.map((g) => given.get(g)!), moved, movedBond, drawn, ...(metals ? { held: metals } : {}) };
 }
 
 /** The units a copy was made for: each group and which of its units (from 1, the first being the drawing's own), the outermost group first. */
