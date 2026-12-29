@@ -90,6 +90,7 @@ describe('a compound repaired to a polymer', () => {
     const now = (extra: object) => ({ smiles: 'CCC', molfile: '', formula: '', mw: 0, ...extra });
     const listed: LibraryProblem[] = [{ id: 'c1', kind: 'repeat', now: now({}) }, { id: 'c2', kind: 'repeat', now: now({ unit: '*CCO*', parts: '*CCO*.CC' }) }];
     const { compounds } = repairCompounds(lib, listed, new Set(['c1', 'c2']), new Map(lib.compounds.map((c) => [c.id, c]))).lib;
+    // no source needed: made-up repeat units, only carried over
     expect(compounds.map((c) => [c.unit, c.parts])).toEqual([[undefined, undefined], ['*CCO*', '*CCO*.CC']]);
   });
 });
