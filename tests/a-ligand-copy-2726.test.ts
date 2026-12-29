@@ -5,7 +5,6 @@
 import { createRequire } from 'node:module';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Selection } from '../src/editor/editor';
-import { readAsIn } from '../src/chem/held-ligand';
 import { addChiralFlag } from '../src/chem/chiral-flag';
 import { smilesMolfile } from '../src/chem/molfile';
 import { polymerForm } from '../src/chem/polymer-smiles';
@@ -13,7 +12,7 @@ import { molfileToSave } from '../src/io/chem-formats';
 import { copyDrawing, mdlctOf, setSmilesMaker } from '../src/io/clipboard';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
-import { copiedDrawing, withoutLeftOut } from '../src/io/extract-drawing';
+import { copiedDrawing, readAsIn, withoutLeftOut } from '../src/io/extract-drawing';
 import { Doc, type BondDisplay } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));

@@ -29,7 +29,7 @@ function isPyramidal(doc: Doc, id: number): boolean {
 }
 
 /** The atoms that `ids` are taken without, each on the lone pair of a phosphorus or a sulfur of theirs or a contact beside it, and where those they are read by stand. Null for none. */
-function acceptorsOf(doc: Doc, ids: ReadonlySet<number>, leftOut?: ReadonlySet<number>): { outside: Set<number>; held: Map<number, Vec> } | null {
+export function acceptorsOf(doc: Doc, ids: ReadonlySet<number>, leftOut?: ReadonlySet<number>): { outside: Set<number>; held: Map<number, Vec> } | null {
   const outside = new Set<number>(), held = new Map<number, Vec>();
   for (const id of ids) {
     const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !leftOut?.has(b.id)), far = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
@@ -52,7 +52,7 @@ function acceptorsOf(doc: Doc, ids: ReadonlySet<number>, leftOut?: ReadonlySet<n
  * A copy with each label's text turned the way it is in the drawing, with the bonds there that `out` has not (all but `leftOut`): S(NH) with a metal on its right
  * is shown as (HN)S, whose left bond is the nitrogen's (labelBridge).
  */
-function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut?: ReadonlySet<number>): [number, 'left' | 'right'][] {
+export function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut?: ReadonlySet<number>): [number, 'left' | 'right'][] {
   const turn: [number, 'left' | 'right'][] = [];
   for (const id of ids) {
     const a = doc.atoms.get(id), b = a?.label ? out.atoms.get(id) : undefined;
@@ -61,21 +61,6 @@ function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut?: Read
     if (was !== shownTurned(out, b)) turn.push([id, was ? 'left' : 'right']);
   }
   return turn;
-}
-
-/**
- * What a copy `part` of some atoms of a drawing (ids kept) is written as text from: it, with its labels turned as they are in the drawing, and where the
- * metals stood that it is without. `leftOut`: bonds taken out of the selection, which count as not there.
- */
-export function readAsIn(doc: Doc, part: Doc, leftOut?: ReadonlySet<number>): { doc: Doc; held?: Held } {
-  const held = acceptorsOf(doc, new Set(part.atoms.keys()), leftOut)?.held, turn = turnedAsDrawn(doc, part, part.atoms.keys(), leftOut);
-  let out = part;
-  if (turn.length) {
-    out = new Doc();
-    out.loadFrom(part);
-    out.bulk(() => { for (const [id, just] of turn) out.updateAtom(id, { just }); });
-  }
-  return { doc: out, ...(held?.size ? { held } : {}) };
 }
 
 /**
