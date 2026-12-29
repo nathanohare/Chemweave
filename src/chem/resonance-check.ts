@@ -57,7 +57,7 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
     const was = sideOf(base, b.a1, b.a2, (id) => id), now = sideOf(attempt, map.get(b.a1)!, map.get(b.a2)!, (id) => back.get(id) ?? -1);
     return was * now < 0;
   });
-  if (flipped) return no('The groups on this double bond have changed sides, which makes it another molecule (E and Z). Nothing turns round a double bond in resonance; only electrons move.', [map.get(flipped.a1)!, map.get(flipped.a2)!]);
+  if (flipped) return no('The groups on this double bond have changed sides, which makes it another molecule (E and Z). Nothing rotates about a double bond in resonance; only electrons move.', [map.get(flipped.a1)!, map.get(flipped.a2)!]);
 
   const read = readLewis(r, attempt, map);
   if (read === null) return no('Draw it with single, double and triple bonds.');
