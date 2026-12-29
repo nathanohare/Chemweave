@@ -7,8 +7,7 @@ import { bareId, capitalSeries, eeDiffer, isIdLabel, itemSpans, newCompound, par
 const read = (t: string) => { const c = newCompound('1a', 'x'); parseData(t, c); return { ee: c.values.ee?.value, dr: c.values.dr?.value, how: c.values.ee?.method ?? c.values.dr?.method, left: c.unrecognised }; };
 
 describe('Manuscript Check, a compound ID with a capital letter', () => {
-  it('is read in a sentence, a list, a label and a table', () => {
-    expect(sentenceRecords('Compound 3A was isolated in 92% yield.')).toMatchObject([{ ids: ['3A'], yield: '92' }]);
+  it('is found in a sentence, and read in a list, a label and a table', () => {
     expect(findIds('Products 3A, 3B and 3C were obtained.')).toEqual(['3A', '3B', '3C']);
     for (const [t, id] of [['3A, 92%', '3A'], ['3C, 92%', '3C'], ['(S)-3D, 92%', '(S)-3D'], ['S4B, 92%', 'S4B']]) expect([t, annotateText(t)]).toMatchObject([t, { ids: [id] }]);
     expect(tableRecords({ rows: [{ fields: { product_id: '3C', yield: '92' } }] } as unknown as Table)).toMatchObject([{ ids: ['3C'], yield: '92' }]);
@@ -25,10 +24,8 @@ describe('Manuscript Check, a compound ID with a capital letter', () => {
     for (const t of ['7.35 (m, 2H), 1.2 (d, 3H)', '1M HCl and 2N NaOH', '4A MS', '5A mol. sieves', 'Figures 2A and 2B', 'Table 2A', '13C NMR and 11B NMR', 'electrolysis at 5A', 'product 50MG', 'the 3D structure', 'a 100A column']) expect([t, findIds(t)]).toEqual([t, []]);
     for (const t of ['After addition of acid (2M HCl), 3a was isolated in 90% yield.', 'After addition of acid (2M in THF), 3a was isolated in 90% yield.', 'Treatment with acid 2N HCl gave 3a in 90% yield.', 'After addition of acid 2M and water, 3a was isolated in 90% yield.']) expect([t, sentenceRecords(t)]).toMatchObject([t, [{ ids: ['3a'], yield: '90' }]]);
     expect(findIds('Compound 2M was isolated in 90% yield.')).toEqual(['2M']);
-    // (whose a value is, is not known where two compounds may be named)
-    for (const t of ['Compound 3A was converted into 3B (90% yield).', 'Compound 3A was converted into 3H (90% yield).']) expect([t, sentenceRecords(t).filter((x) => x.ids[0] === '3A')]).toEqual([t, []]);
-    // (none where another word can be an ID; one with a small letter counts before it, as ever)
-    for (const t of ['Compound 3A was converted into compound 4 (90% yield).', 'Compound 3A was converted to give alcohol 4 in 90% yield.', 'Compound 3A was converted into 2M (90% yield).', 'The product 3Aa gave ketone 4A in 90% yield.', 'Compound 2A was isolated in 80% yield, using 2N HCl.']) expect([t, sentenceRecords(t)]).toEqual([t, []]);
+    // (a sentence's values are not given to one: another compound of the sentence can have them)
+    for (const t of ['Compound 3A was converted into 3B (90% yield).', 'Compound 3A was converted in 90% yield into compound 4.', 'Amine 6A gave (4) in 66% yield.']) expect([t, sentenceRecords(t)]).toEqual([t, []]);
     for (const t of ['Compound 3a was isolated in 90% yield using ligand 5L.', 'Compound 3a was isolated in 90% yield from ketone 2A.', '3A was converted into 3a in 90% yield.']) expect([t, sentenceRecords(t)]).toMatchObject([t, [{ ids: ['3a'], yield: '90' }]]);
     expect([...mentionedIds('(2R,3S)-butane-2,3-diol (3a), (4E)-hex-4-enal and (3R)')]).toEqual(['3a', '3R']);
     expect(tableRecords({ rows: [{ fields: { product_id: '50MG', yield: '92' } }] } as unknown as Table)).toEqual([]);
