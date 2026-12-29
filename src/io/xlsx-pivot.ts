@@ -197,7 +197,7 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
 // ---------------------------------------------------------------- PivotTables: reading
 
 const FNS: PivotFn[] = ['sum', 'count', 'average', 'max', 'min', 'product', 'countNums', 'stdDev', 'stdDevp', 'var', 'varp'];
-const SHOWS: ShowAs[] = ['normal', 'percentOfTotal', 'percentOfRow', 'percentOfCol'];
+export const SHOWS: ShowAs[] = ['normal', 'percentOfTotal', 'percentOfRow', 'percentOfCol'];
 
 /** The file a link to another workbook points at, by its name ("Inventory 2.xlsx"). */
 export function linkedName(target: string): string {
@@ -259,7 +259,9 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
   const on = (v: string | null, dflt: boolean) => (v === null ? dflt : v === '1' || v === 'true');
   const list = (tag: string) => kids(kid(t, tag), 'field').map((f) => Number(f.getAttribute('x')));
   const rowsX = list('rowFields'), colsX = list('colFields');
-  const pages = kids(kid(t, 'pageFields'), 'pageField');
+  // (a field is a filter once: a damaged file can repeat one thousands of times)
+  const paged = new Set<number>();
+  const pages = kids(kid(t, 'pageFields'), 'pageField').filter((p) => { const f = Number(p.getAttribute('fld')); return !paged.has(f) && !!paged.add(f); });
   // (no prototype: a field named __proto__ or toString is an ordinary key)
   const hidden: Record<string, string[]> = Object.create(null);
   const descending: string[] = [];

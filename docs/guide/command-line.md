@@ -5,7 +5,7 @@ Chemweave has a command line for converting, drawing and describing chemistry fi
 To get it, either:
 
 - **Claude Desktop:** download `chemweave-<version>.mcpb` from the newest release on the [Releases page](https://github.com/nathanohare/Chemweave/releases) and open it; Claude Desktop asks whether to install it, and its tools then appear in Claude (below). Nothing else is needed: Claude Desktop runs it with the Node.js it comes with.
-- **The command line:** with [Node.js](https://nodejs.org) 20.19, 22.12, 24 or newer, `npm install -g chemweave`; then `chemweave --help`. To try it without installing, `npx chemweave --help`. (Each release also has `chemweave-<version>.tgz`, which installs the same way: `npm install -g chemweave-<version>.tgz`.)
+- **The command line:** with [Node.js](https://nodejs.org) 20.19, 22.13, 24 or newer, `npm install -g chemweave`; then `chemweave --help`. To try it without installing, `npx chemweave --help`. (Each release also has `chemweave-<version>.tgz`, which installs the same way: `npm install -g chemweave-<version>.tgz`.)
 - **From the source code:** in a copy of the repository, `npm install`, `npm run build:cli`, then `node dist-cli/chemweave.mjs --help`.
 
 ## Commands
@@ -51,7 +51,7 @@ The automatic R, S, E and Z labels are in parentheses at 75% of the atom labels'
 |---|---|---|
 | `tlc` | TLC plate | `lanes` (`[{"label": "SM", "spots": [0.55, {"rf": 0.3, "strength": "faint", "streak": true}]}]`), `solvent`, `stain` (`pencil`, `uv`, `kmno4`, `anisaldehyde`, `cam`, `pma`, `vanillin`, `ninhydrin`, `iodine`), `show_rf`, `lines` |
 | `gel` | Electrophoresis gel | `lanes` (`[{"label": "M", "ladder": "1kb"}, {"label": "1", "bands": [3, 1.2]}]`), `unit` (`bp`, `kb`, `kDa`; DNA markers are converted to it, and protein markers need a gel of their own), `dye`, `note` |
-| `mo` | MO diagram | `atoms` (`["N", "N"]`), or `molecule` (`H2O`, `NH3`, `CO2`, `BF3`…), or `levels` (`[{"column": "left", "label": "2p", "energy": 0.6, "orbitals": 3, "electrons": 4}]`) with `titles`; with `atoms` or `molecule`, `electrons` sets the electron count, no more than its orbitals hold |
+| `mo` | MO diagram | `atoms` (`["N", "N"]`), or `molecule` (`H2O`, `NH3`, `CO2`, `BF3`…), or `levels` (`[{"column": "left", "label": "2p", "energy": 0.6, "orbitals": 3, "electrons": 4}]`) with `titles`; with `atoms` or `molecule`, `electrons` sets the electron count, no more than its orbitals hold; with `atoms` or `levels`, `pictures` (`true`) draws the orbitals' lobes beside the levels, in `picture_phases` (`shaded`, `solid`, `color`, `outline`) and `picture_shading` (`line`, `matte`, `glossy`) |
 | `energy` | Reaction energy diagram | `levels` (`[{"label": "SM", "energy": 0}, {"label": "TS‡", "energy": 22}]`) or `paths` (`[{"name": "catalyzed", "levels": [...]}]`), `quantity`, `unit`, `style` (`levels` or `curve`), `barrier`, `theory` |
 | `torsion` | Torsional energy chart | `smiles` (needed), `bond` (two different whole atom numbers counted from 1 in the SMILES; left out, the first single bond between two inner atoms), `step` (degrees, a number that divides 360; 10 when left out), `points` (`[{"phi": 0, "energy": 5.1}]`, energies from another program instead of the scan, in the chart's `unit`: kcal/mol when left out, or kJ/mol) |
 | `newman` | Newman or sawhorse projection, with the structure it shows | `smiles` (needed), `bond`, `dihedral` (degrees between the largest groups, drawn at that angle; left out, the most stable conformer), `kind` (`newman` or `sawhorse`) |

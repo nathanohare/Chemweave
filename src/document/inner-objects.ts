@@ -4,6 +4,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import type { DocObject } from './document';
 import type { PageText } from './pages-left';
+import { pushAll } from '../io/min-max';
 
 /** Ids of the objects in the text, in order. */
 export function objectsInText(runs: TextRun[]): number[] {
@@ -17,6 +18,23 @@ export function innerObjects(o: DocObject | undefined): number[] {
   if (o?.kind === 'table') return o.table.rows.flatMap((row) => row.flatMap((c) => objectsInText(c.runs)));
   if (o?.kind === 'note' || o?.kind === 'textbox') return objectsInText(o.runs);
   return [];
+}
+
+/**
+ * The objects hidden in Word's Selection Pane, and all those inside one (a figure in a hidden text box is not shown either).
+ * `onScreen`: only those not shown here (an in-line object Word hides is shown here: its `wordPr`).
+ */
+export function hiddenObjects(objects: Record<number, DocObject>, onScreen = false): Set<number> {
+  const out = new Set<number>();
+  const stack = Object.entries(objects).filter(([, o]) => (o as { float?: { hidden?: boolean } })?.float?.hidden || (!onScreen && (o as { wordPr?: { hidden?: boolean } })?.wordPr?.hidden)).map(([k]) => Number(k));
+  // (without calling itself, each object once: a damaged file's table can hold itself)
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (out.has(id)) continue;
+    out.add(id);
+    pushAll(stack, innerObjects(objects[id]));
+  }
+  return out;
 }
 
 /** The longest a paragraph's words get before what its objects show is left out of them: thousands of fields that each show a long text would make more than fits in memory. */
@@ -78,6 +96,27 @@ export function placeInside(objects: Record<number, DocObject>, id: number): Inn
     for (const [r, row] of o.table.rows.entries()) for (const [c, cell] of row.entries()) { const para = paraOf(cell.runs); if (para >= 0) return { id: Number(k), cell: { r, c }, para }; }
   }
   return null;
+}
+
+/** Where each object inside another is, as its page is found (pageOfPlace): its table's cell, its text box or its note, and the outermost object round it. One in the text itself has none. */
+export function innerPlaces(t: { runs: TextRun[]; objects: Record<number, DocObject> }): Map<number, InnerPlace> {
+  const out = new Map<number, InnerPlace>(), seen = new Set<number>();
+  // (without calling itself, each object once: a damaged file's table can hold itself)
+  const stack: { id: number; outer?: InnerPlace; note?: number }[] = t.runs.flatMap((r) => (r.obj !== undefined ? [{ id: r.obj }] : []));
+  while (stack.length) {
+    const { id, outer, note } = stack.pop()!;
+    const o = t.objects[id];
+    if (seen.has(id) || (o?.kind !== 'table' && o?.kind !== 'textbox' && o?.kind !== 'note')) continue;
+    seen.add(id);
+    const inNote = o.kind === 'note' && o.end ? id : note;
+    const body = (runs: TextRun[], cell?: { r: number; c: number }) => {
+      const here: InnerPlace = { id, ...(cell ? { cell } : {}), para: 0, ...(outer ? { outer } : {}), ...(inNote !== undefined && inNote !== id ? { note: inNote } : {}) };
+      for (const r of runs) if (r.obj !== undefined && !out.has(r.obj)) { out.set(r.obj, here); stack.push({ id: r.obj, outer: outer ?? here, note: inNote }); }
+    };
+    if (o.kind === 'table') o.table.rows.forEach((row, r) => row.forEach((cell, c) => body(cell.runs, { r, c })));
+    else body(o.runs);
+  }
+  return out;
 }
 
 /** The bookmarks on paragraphs in table cells, text boxes and notes (also inside each other), in the order of the text. `gone` leaves out of their words the text a view doesn't show, and `shown` is what the objects in them show (a caption number's, a reference's). */

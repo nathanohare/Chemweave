@@ -17,14 +17,25 @@ const OPPOSITE = 165, RIGHT = [70, 110] as const;
 /** A larger structure is not looked at (the axes of a long polyphenylene take seconds): atoms, bonds, and atoms times rounds. */
 const MOST_ATOMS = 600, MOST_BONDS = 900, MOST_STEPS = 400_000;
 
+/** The hydrogens of a carbon, drawn or not, by its bonds to other atoms; '' for any other atom, and for one on a metal, whose bond can be drawn several ways. */
+function carbonH(m: Mol, i: number): number | '' {
+  // (a coordination or hydrogen bond, 9 and 10 in a molfile, takes none)
+  const a = m.atoms[i], bonds = m.nbrs[i].filter((n) => n.order < 9 && (m.atoms[n.to].z !== 1 || m.atoms[n.to].iso > 0));
+  if (a.z !== 6 || bonds.some((n) => isMetal(m.atoms[n.to].z))) return '';
+  // (bonds drawn as aromatic: a ring carbon with one hydrogen, or none where a third atom is on it)
+  if (bonds.some((n) => n.order > 3)) return Math.max(0, 3 - bonds.length);
+  return Math.max(0, 4 - Math.abs(a.charge) - bonds.reduce((t, n) => t + n.order, 0));
+}
+
 /**
  * Marks of the heavy atoms (and hydrides), the same for atoms the bonds can't tell apart. By elements, isotopes and what is joined
- * alone: a dative bond or a pair of charges, a Kekulé form and a drawn hydrogen are ways of drawing one ligand.
+ * alone, and by the hydrogens on a carbon (propylamine is no allylamine): a dative bond or a pair of charges, a Kekulé form and a
+ * drawn hydrogen are ways of drawing one ligand.
  */
 function ligandMarks(m: Mol): string[] | null {
   const counts = m.atoms.map((a, i) => a.z !== 1 || a.iso > 0 || m.nbrs[i].some((n) => isMetal(m.atoms[n.to].z)));
   const next = m.nbrs.map((l) => l.filter((n) => counts[n.to]).map((n) => n.to));
-  let now = m.atoms.map((a, i) => (counts[i] ? `${a.z}/${a.iso}` : '')), kinds = new Set(now).size;
+  let now = m.atoms.map((a, i) => (counts[i] ? `${a.z}/${a.iso}/${carbonH(m, i)}` : '')), kinds = new Set(now).size;
   // bounded: each round but the last has more kinds of atom than the one before it, and no more than there are atoms
   for (let left = MOST_STEPS; ;) {
     left -= now.length;
@@ -47,16 +58,42 @@ function sideOn(m: Mol, metal: number, to: number): boolean {
   return two.some((a, i) => two.some((b, j) => j !== i && [...a].some((x) => !b.has(x) && m.nbrs[x].some((n) => b.has(n.to) && !a.has(n.to)))));
 }
 
+/**
+ * Does a neutral O, S or Se with a single bond to a metal give a pair, not take an electron: water with both its hydrogens
+ * drawn, an ether, a sulfide or a sulfoxide, which have all their bonds without the metal's? Not a hydroxide or a thiolate.
+ */
+function givesPair(m: Mol, metal: number, i: number): boolean {
+  // (a bond to another metal, of a hydroxide or thiolate that bridges two, makes no pair of it)
+  const a = m.atoms[i], others = m.nbrs[i].filter((n) => n.to !== metal && n.order < 9 && !isMetal(m.atoms[n.to].z));
+  // (a sulfoxide drawn S⁺–O⁻ is one drawn S=O)
+  const oxide = a.z !== 8 && a.charge === 1 && others.some((n) => m.atoms[n.to].z === 8 && m.atoms[n.to].charge === -1);
+  if ((a.charge !== 0 && !oxide) || ![8, 16, 34].includes(a.z)) return false;
+  // (the two bonds of a thiophene's S or a furan's O in its ring, drawn aromatic, are single)
+  const used = others.reduce((t, n) => t + (n.order === 4 ? 1 : n.order), 0) + (oxide ? 1 : 0);
+  return used >= 2 && used % 2 === 0;
+}
+
 /** Is a metal with three or four ligands its square planar d8 ion, by its charge and the ligands that surely take an electron each (a halide, a hydride, an alkyl, an O or S)? */
 function squarePlanar(m: Mol, metal: number): boolean {
   const { z, charge } = m.atoms[metal], ion = SQUARE_PLANAR.get(z);
-  const takes = m.nbrs[metal].filter(({ to, order }) => {
+  const takes = new Set(m.nbrs[metal].filter(({ to, order }) => {
     const x = m.atoms[to].z;
     // (no carbonyl, isocyanide or carbene, also one drawn with a single bond between its two nitrogens: an N-heterocyclic carbene gives a pair)
     if (x === 6 && m.nbrs[to].filter((n) => n.to !== metal && m.atoms[n.to].z === 7).length === 2) return false;
-    return order === 1 && ([1, 8, 9, 16, 17, 34, 35, 53].includes(x) || (x === 6 && m.nbrs[to].every((n) => n.to === metal || n.order !== 3) && !(m.nbrs[to].length === 2 && m.nbrs[to].some((n) => n.order === 2))));
-  }).length;
-  return ion !== undefined && takes + charge === ion;
+    return order === 1 && !givesPair(m, metal, to) && ([1, 8, 9, 16, 17, 34, 35, 53].includes(x) || (x === 6 && m.nbrs[to].every((n) => n.to === metal || n.order !== 3) && !(m.nbrs[to].length === 2 && m.nbrs[to].some((n) => n.order === 2))));
+  }).map(({ to }) => to));
+  // (a pair given to the metal may be drawn as a pair of charges instead of a line: the plus on a
+  // ligand says it gave the pair, whether the minus is on the metal, Pt2−(NH3+)2Cl2, or the complex
+  // is a cation and the metal is drawn without one, [Pt(NH3+)2(py+)2]2+)
+  // (each ligand once: the O of an aqua ligand drawn O+ is counted by its line already; and a plus with its minus beside it,
+  // a nitro's N+, is the ligand's own and says nothing about the pair: such a ligand, NO2 or NH2BH3, takes an electron as a halide does)
+  const plus = m.nbrs[metal].reduce((n, { to, order }) => {
+    // (a sulfoxide drawn S⁺–O⁻ gives its pair: givesPair)
+    if (order !== 1 || takes.has(to) || !(m.atoms[to].charge > 0) || givesPair(m, metal, to)) return n;
+    const beside = m.nbrs[to].reduce((t, x) => t + (x.to !== metal ? Math.min(0, m.atoms[x.to].charge) : 0), 0);
+    return n + (beside < 0 ? 1 : 0) + Math.max(0, m.atoms[to].charge + beside);
+  }, 0);
+  return ion !== undefined && takes.size + charge + plus === ion;
 }
 
 /** The marks of the ligands opposite each other round a metal, or null where the drawing doesn't show it. */
@@ -108,4 +145,53 @@ export function differentIsomers(a: string | undefined, b: string | undefined): 
     const i = p.indexOf('='), mine = p.slice(i + 1), theirs = other.get(p.slice(0, i));
     return theirs !== undefined && mine !== theirs && !mine.includes('?') && !theirs.includes('?') && mine.split(',').length === theirs.split(',').length;
   });
+}
+
+/**
+ * A drawing's leftOutStereo without the metals whose ligands leave one isomer however they are drawn, [Co(NH3)6]3+ or
+ * Pt(NH3)3Cl+: '' where nothing is left. Two drawings with one SMILES and one of these are the same as far as they show.
+ */
+export function isomerShown(tag: string | undefined): string {
+  if (!tag) return '';
+  const one = (l: string): boolean => {
+    const ligands = l.split(/[&+]/), most = Math.max(...ligands.map((x) => ligands.filter((y) => y === x).length));
+    return l.includes('+') && most >= (ligands.length === 6 ? 5 : ligands.length === 4 ? 3 : Infinity);
+  };
+  return tag.split(';').filter((p) => !p.slice(p.indexOf('=') + 1).split(',').every((l) => l === '?' || one(l))).join(';');
+}
+
+/**
+ * Does a molfile have a metal that could be either of two isomers, cis or trans, fac or mer, whose drawing doesn't show which: a square planar
+ * one with no ligand of its four there three times, or one with six and none there five times, drawn crooked or as a hexagon? Not one
+ * whose chelate rings leave it one isomer, as ethylenediamine beside ligands all alike; two of glycinate have two.
+ */
+export function unshownIsomer(molblock: string): boolean {
+  const m = readMol(molblock);
+  if (!m || m.atoms.length > MOST_ATOMS || m.bonds.length > MOST_BONDS) return false;
+  const metals = m.atoms.flatMap((a, i) => (isMetal(a.z) && (m.nbrs[i].length === 4 || m.nbrs[i].length === 6) ? [i] : []));
+  const marks = metals.length ? ligandMarks(m) : null;
+  if (!marks) return false;
+  return metals.some((i) => {
+    const near = m.nbrs[i], n = near.length;
+    if ((n === 4 && !squarePlanar(m, i)) || near.some(({ to }) => sideOn(m, i, to)) || opposites(m, i, marks) !== null) return false;
+    const counts = new Map<string, number>();
+    for (const { to } of near) counts.set(marks[to], (counts.get(marks[to]) ?? 0) + 1);
+    if (Math.max(...counts.values()) > n - 2) return false;
+    const pairs = near.flatMap(({ to }, k) => near.slice(k + 1).filter((x) => joinedOffMetal(m, i, to, x.to)).map((x) => [to, x.to]));
+    if (!pairs.length) return true;
+    const [ring] = pairs, others = near.map(({ to }) => to).filter((to) => !ring.includes(to)), alike = (atoms: number[]) => atoms.every((k) => marks[k] === marks[atoms[0]]);
+    // (three or four donors of one ligand in a square, a salen's, have one arrangement; so has one chelate with two donors alike beside ligands all alike, [Co(en)(NH3)4]³⁺)
+    if (n === 4) return new Set(pairs.flat()).size === 2 * pairs.length && !alike(ring) && !alike(others);
+    return !(pairs.length === 1 && alike(ring) && alike(others));
+  });
+}
+/** Are two donors of a metal joined to each other by a chain of up to four atoms, a chelate ring of up to seven? */
+function joinedOffMetal(m: Mol, metal: number, from: number, to: number): boolean {
+  const seen = new Set([metal, from]);
+  let at = [from];
+  for (let step = 0; step < 5 && at.length; step++) {
+    at = at.flatMap((k) => m.nbrs[k].flatMap((n) => (seen.has(n.to) ? [] : [(seen.add(n.to), n.to)])));
+    if (at.includes(to)) return true;
+  }
+  return false;
 }

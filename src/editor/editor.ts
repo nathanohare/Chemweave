@@ -112,7 +112,7 @@ import { labelHydrogens, labelWithoutCharge } from '../chem/hydrogen-count';
 import { moveBelow, placeNumber } from './number-place';
 import type { TextsUnder } from '../chem/scheme-layout';
 import { ionCharge, netCharge } from '../chem/species';
-import { chargeBeside } from '../label-charge';
+import { chargeBeside, labelCharge } from '../label-charge';
 import { canMarkH, dropStaleHMarks, removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
@@ -120,7 +120,7 @@ import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, typ
 import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
-import { RING_VIEW_NAMES, depthCentres, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
@@ -151,16 +151,17 @@ import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMember
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
-import { repeatGroups } from '../chem/polymer';
+import { keptRepeatGroups, repeatLoss } from '../chem/polymer';
 import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
-import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
-import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
+import { FIXED_CATIONS } from '../chem/metal-charges';
+import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, statedH, SYMBOLS } from '../chem/elements';
+import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, withMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
 import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
-import { tokenize, addNicknames, isBuiltInNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { tokenize, addNicknames, isBuiltInNickname, isElementName, sameNicknameSmiles, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE, isReservedNickname } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, bracketPoints, type BracketForm, bracketLip, paintedBox, unionRect,
@@ -175,7 +176,7 @@ import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHandwriting, isHig
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
 import { isEmptyText, placeholderRect, scaleShapeData } from '../deck/deck';
-import { crossedBonds, lineAcross } from '../chem/fragments';
+import { brokenBonds, crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
 import { gridOffsets, inferGrid, sharedAnchors, usualGap, withLabels, type GridHow } from './grid-arrange';
@@ -446,6 +447,8 @@ export interface Selection {
    * made for a copy (Editor.copySelection); the editor's own selection keeps them in its notes.
    */
   leftOut?: Set<number>;
+  /** What Cut takes away, and nothing else: a plain frame without what it is drawn round, which stays (cutTargets, copiedIds). */
+  exact?: true;
 }
 
 /** The selection an undo step keeps on each side of it (Doc.markStep), for Undo and Redo to put back. */
@@ -471,6 +474,29 @@ function massAndLabel(text: string): { mass: number; label: string } | null {
 }
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**
+ * Whether the one lowered digit before a label's sign, a count (O₂- and O₂− are superoxide: IUPAC Red Book 2005, Table IX), is read as
+ * the charge's once it is on the line, `plain` (O2-, oxide). Not the last of several lowered digits, SO₄₂-: no sulfate has 42 oxygens.
+ * Nor the charge of a metal alone, lowered by mistake, Ca₂+ and Au₃+: no such ion has two or three of its atoms and one charge
+ * (but mercury has pairs, Hg₂²⁺, so Hg₂+ is left as typed, and so is a charge that a metal of one charge hasn't, Al₂+).
+ */
+function countReadAsCharge(label: string, plain: string): boolean {
+  const metal = /^([A-Z][a-z]?)\d\+$/.exec(plain);
+  const only = metal && (FIXED_CATIONS[metal[1]] ?? (metal[1] === 'Al' ? 3 : undefined));
+  if (metal && metal[1] !== 'Hg' && isMetal(elementNumber(metal[1]) ?? 0) && (only === undefined || only === Number(plain.at(-2)))) return false;
+  const signs = /[^\d₀-₉][₀-₉]([+\-−–]{1,9})$/.exec(label)?.[1].length;
+  return !!signs && Math.abs(labelCharge(plain)) > signs;
+}
+/**
+ * A label typed with Subscript on some of its characters (`lowered`, by their places): the count before its sign as a lowered
+ * character of its own where it would be read as the charge's on the line (O2- with its 2 lowered is O₂-); any other label as it is.
+ */
+function withLoweredCount(text: string, lowered: (at: number) => boolean): string {
+  const at = /\d[+\-−–]{1,9}$/.exec(text)?.index;
+  if (at === undefined || !lowered(at)) return text;
+  const own = text.slice(0, at) + SMALL[Number(text[at])] + text.slice(at + 1);
+  return countReadAsCharge(own, text) ? own : text;
+}
+/**
  * A label pasted with small Unicode digits and signs (BH₄⁻, SO₄²⁻), as it is typed (BH4-, SO42-), where it reads as a formula so; any
  * other as it is, and one with raised digits anywhere but in its charge (C²H₃, O¹³CH₃, PR¹₂, R¹), which are no counts. A metal
  * whose symbol is a group's name too (Pr³⁺, Ac³⁺) stays raised: ionOfOne reads it so, and Pr3+ is a propyl.
@@ -482,8 +508,12 @@ function plainFormula(text: string): string {
   const plain = plainScripts(t), g = labelGraph(plain) || labelGraph(plain, 1);
   // (one read as a count or another charge once it is typed on the line isn't what it says: N³⁻ is no azide, O₂⁻ no oxide)
   const said = /([⁰¹²³⁴-⁹]*)([⁺⁻])$/.exec(t), charge = said ? (said[2] === '⁺' ? 1 : -1) * (said[1] ? Number(plainScripts(said[1])) : 1) : 0;
+  if (countReadAsCharge(t, plain)) return text;
   return g && (!said || netCharge(g) === charge) ? plain : text;
 }
+
+/** Whether a name typed as a label is an element, alone or with its hydrogens, as applyLabel reads it: NH₂ and ¹³C too. */
+export const typedElement = (name: string): boolean => isElementName(plainFormula(massAndLabel(name)?.label ?? name));
 
 /** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
 const freeS = (side: number): Vec[] => [{ x: 0.25, y: -0.8 * side }, { x: 0.75, y: 0.8 * side }];
@@ -1032,6 +1062,8 @@ export class Editor {
   // ------------------------------------------------------------------ painting
 
   requestScene(ts = performance.now()): void {
+    // (a slide that has just come up under Lock Structures: what is on it now is what is held)
+    if (this.lockOn) this.lockMark();
     this.needScene = true;
     this.needOverlay = true;
     this.queue(ts);
@@ -1503,8 +1535,10 @@ export class Editor {
     let bd = Infinity;
     // (and the structures of a hidden or locked figure: clicks pass through them, figureHeld)
     const held = figureHeld(doc).locked.atoms;
-    // structures locked (Slides): clicks go through them to the text and shapes
-    if (!this.structuresLocked) for (const a of doc.atomsNear(p, Math.max(atomR, L * 2))) {
+    // structures locked (Slides): clicks go through them to the text and shapes, but for those drawn since
+    const free = this.structuresLocked ? this.drawnSinceLock() : null;
+    if (!free || free.size) for (const a of doc.atomsNear(p, Math.max(atomR, L * 2))) {
+      if (free && !free.has(a.id)) continue;
       // a ring's middle (where a metal's hapto bond ends) is picked through its bond
       if (a.multi || oleHidden(a) || held.has(a.id)) continue;
       const d = dist(a, p);
@@ -1519,7 +1553,8 @@ export class Editor {
     const bondTol = Math.max(L * 0.16, this.tol(5));
     let bb: Bond | null = null;
     let bbd = bondTol;
-    if (!this.structuresLocked) for (const b of doc.bondsNear(p, bondTol)) {
+    if (!free || free.size) for (const b of doc.bondsNear(p, bondTol)) {
+      if (free && !free.has(b.a1)) continue;
       if (bondOleHidden(doc, b) || held.has(b.a1) || held.has(b.a2)) continue;
       const a1 = doc.atoms.get(b.a1)!, a2 = doc.atoms.get(b.a2)!;
       const d = distToSegment(p, a1, a2);
@@ -1660,7 +1695,8 @@ export class Editor {
   private startGroupScale(d: Drag, grp: number): void {
     const doc = this.doc, sel = withFrameContents(doc, this.withGroupsPicked(groupMembers(doc, grp, (k, id) => this.sel[`${k}s`].has(id))));
     // (a structure is grouped whole: atoms of one drawn on in an earlier version, with no group of their own, go with it)
-    for (const id of [...sel.atoms]) for (const x of doc.fragmentOf(id)) if (!sel.atoms.has(x) && this.pickableAtom(x)) sel.atoms.add(x);
+    const seen = new Set<number>();
+    for (const id of [...sel.atoms]) if (!seen.has(id)) for (const x of doc.fragmentOf(id)) { seen.add(x); if (!sel.atoms.has(x) && this.pickableAtom(x)) sel.atoms.add(x); }
     const box = selectionBox(doc, sel, this.measure());
     if (!box) return;
     const texts = [...sel.captions].map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c).map((c) => ({ c: { ...c }, frame: this.r.captionFrame(c) }));
@@ -1808,7 +1844,10 @@ export class Editor {
   }
 
   /** Can this atom be picked: not through Lock Structures, nor in a hidden PowerPoint object or a hidden or locked figure (atomPickable). */
-  private pickableAtom = (id: number): boolean => !this.structuresLocked && atomPickable(this.doc, id);
+  private pickableAtom = (id: number): boolean => !this.lockHolds(id) && atomPickable(this.doc, id);
+
+  /** Does Lock Structures hold this atom? (Not one of a structure drawn since it was turned on.) */
+  private lockHolds(id: number): boolean { return this.structuresLocked && !this.drawnSinceLock().has(id); }
 
   /** Can this shape be picked: not hidden, not locked (as every ordinary pick has it). */
   private shapePickable(id: number): boolean {
@@ -1833,7 +1872,7 @@ export class Editor {
 
   /** The smallest ring round a point that can be picked (every atom pickableAtom), or null. */
   private ringAt(p: Vec): number[] | null {
-    return this.structuresLocked ? null : ringAround(this.doc, p, this.pickableAtom);
+    return this.structuresLocked && !this.drawnSinceLock().size ? null : ringAround(this.doc, p, this.pickableAtom);
   }
 
   /** The atom or bond hotkeys apply to: one set by the keyboard or by drawing, else the one under the pointer. */
@@ -1966,9 +2005,12 @@ export class Editor {
     // Alt+click on a locked structure (Slides) edits it this once: the lock lifts for this press
     // and comes back when the button is let go
     if (this.structuresLocked && e.altKey && e.button === 0) {
-      this.relockAfter = true;
-      const h = this.hitTestNow(this.docPoint(e));
-      if (h?.kind !== 'atom' && h?.kind !== 'bond') this.relockAfter = false;
+      const structure = () => { const h = this.hitTestNow(this.docPoint(e)); return h?.kind === 'atom' || h?.kind === 'bond'; };
+      // (one drawn since is not held: Alt is only what it is elsewhere, and the others stay locked)
+      if (!structure()) {
+        this.relockAfter = true;
+        if (!structure()) this.relockAfter = false;
+      }
     }
     // a press on the handles or border of the text box being typed in (Slides, Design): typing
     // ends and the box stays selected, for the press to resize or move it, as in PowerPoint
@@ -2402,7 +2444,12 @@ export class Editor {
       const walls = this.walls?.();
       if (walls) {
         if (!d.wallBox) { const b = this.movingBox(d.brackets); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
-        if (d.wallBox) to = clampMove(d.wallBox, to, walls);
+        if (d.wallBox) {
+          const kept = clampMove(d.wallBox, to, walls);
+          // (held back by the edge, it is not on the atom it was to join)
+          if (Math.hypot(kept.x - to.x, kept.y - to.y) > 1e-6) d.joinTo = undefined;
+          to = kept;
+        }
       }
       this.moveSelection(to.x - done.x, to.y - done.y, d.stay, d);
       // arrows and lone pairs stuck to what moves go along with it as it goes
@@ -2720,7 +2767,7 @@ export class Editor {
     // (an MO diagram's own commands only for a click on it: one inside a ring returns before it is looked for)
     this.contextMo = null;
     // (not through a lock: structures locked on a slide can't be picked, a ring's inside included)
-    if (!h && !this.structuresLocked) {
+    if (!h) {
       // (nor a ring of a hidden or locked figure, whose atoms can't be picked: a larger ring round it is)
       const ring = this.ringAt(p);
       if (ring) {
@@ -3859,7 +3906,7 @@ export class Editor {
     // (nor an atom of a hidden or locked figure: not shown, or not to be changed)
     const held = figureHeld(doc);
     for (const a of doc.atoms.values()) {
-      if (a.id === id || a.multi || a.attach || oleHidden(a) || held.hidden.atoms.has(a.id) || held.locked.atoms.has(a.id) || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
+      if (a.id === id || a.multi || a.attach || oleHidden(a) || held.hidden.atoms.has(a.id) || held.locked.atoms.has(a.id) || this.lockHolds(a.id) || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
       const k = dist(a, at);
       if (k < bestD) { best = a; bestD = k; }
     }
@@ -4221,13 +4268,13 @@ export class Editor {
   private hydrogenGhosts(p: Vec, alt: boolean, d?: Drag): { atom: number; ways: Vec[]; hot: Vec | null; any?: boolean } | null {
     const doc = this.doc, was = this.hydrogenAtom;
     this.hydrogenAtom = null;
-    if (alt || !this.curvedTool() || this.liveRoute() || this.keyHot || this.structuresLocked) return null;
+    if (alt || !this.curvedTool() || this.liveRoute() || this.keyHot || (this.structuresLocked && !this.drawnSinceLock().size)) return null;
     const m = this.measure(), h = this.hitTest(p), over = restsOn(doc, h);
     const b = d?.hit?.kind === 'bond' ? doc.bonds.get(d.hit.id) : null, src = !d ? [] : b ? [b.a1, b.a2] : [restsOn(doc, d.hit)];
     const k = this.tool.kind === 'arrow' && halfHead(this.tool.style) ? 1 : 2;
     // (an arrow from blank paper or a cation has no electrons to take one)
     if (d && !d.ghost && !d.fromH && (startAt(doc, tailEnd(doc, this.pushSpot(d.start), d.start), k)?.kind ?? 'point') === 'point') return null;
-    const shown = (id: number) => !src.includes(id) && atomPickable(doc, id) && undrawnCount(doc, id) > 0 && (this.rested === id || (d ? givesProton(doc, id) : onlyBondsToGive(doc, id)));
+    const shown = (id: number) => !src.includes(id) && this.pickableAtom(id) && undrawnCount(doc, id) > 0 && (this.rested === id || (d ? givesProton(doc, id) : onlyBondsToGive(doc, id)));
     const close = d && !h ? doc.atomsNear(p, 1.35 * doc.style.bondLength).sort((x, y) => dist(x, p) - dist(y, p)).map((a) => a.id) : [];
     // (the last one offered keeps its hydrogens while the pointer is by them, unless it is at another's)
     let offered: { atom: number; ways: Vec[]; hot: null } | null = null;
@@ -4316,11 +4363,11 @@ export class Editor {
   private pairGhosts(p: Vec, alt: boolean): { atom: number; ways: Vec[]; hot: Vec | null; dot: boolean } | null {
     const doc = this.doc, t = this.tool, smart = t.kind === 'symbol' && isPairKind(t.symbol);
     const curved = this.curvedTool() && !this.liveRoute();
-    if ((!smart && !curved) || this.keyHot || this.structuresLocked) { this.ghostAtom = null; return null; }
+    if ((!smart && !curved) || this.keyHot || (this.structuresLocked && !this.drawnSinceLock().size)) { this.ghostAtom = null; return null; }
     const m = this.measure(), L = doc.style.bondLength, one = t.kind === 'arrow' && halfHead(t.style);
     const offer = (id: number) => {
       const a = doc.atoms.get(id);
-      if (!a || a.multi || a.attach || !atomPickable(doc, id)) return null;
+      if (!a || a.multi || a.attach || !this.pickableAtom(id)) return null;
       const radical = one && unpairedOn(doc, id) > 0;
       if (radical) return alt && !pairsOn(doc, id).some((s) => s.symbol === 'Electron') ? { a, dot: true, n: 0 } : null;
       const n = pairsMissing(doc, id);
@@ -5332,7 +5379,7 @@ export class Editor {
     let big = 1;
     for (const a of doc.atoms.values()) if (a.charge && (a.s ?? 1) > big) big = a.s!;
     for (const a of doc.atomsNear(p, doc.style.bondLength * big)) {
-      if (this.structuresLocked || held.locked.atoms.has(a.id)) continue;
+      if (this.lockHolds(a.id) || held.locked.atoms.has(a.id)) continue;
       const b = a.charge && Math.abs(a.charge) === 1 && !a.hideCharge && !oleHidden(a) ? this.r.chargeBox(doc, a) : null;
       if (b && p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad) return a.id;
     }
@@ -6395,7 +6442,8 @@ export class Editor {
     const L = this.doc.style.bondLength;
     for (const id of frames) {
       const s = this.doc.shapes.get(id);
-      if (!s?.plate || s.plate.kind !== 'tlc' || s.plate.locked) continue;
+      // (a hidden or locked plate, as every ordinary press passes over it)
+      if (!s?.plate || s.plate.kind !== 'tlc' || s.plate.locked || !this.shapePickable(id)) continue;
       const at = plateFromBox(shapeBox(s), s.plate, L).at;
       const spot = tlcSpotAt(s.plate, at, L, p);
       if (spot) return { frame: id, ...spot, at };
@@ -6764,8 +6812,8 @@ export class Editor {
     const d = this.doc;
     // what can be picked, as a drag round everything picks it: no hidden text or hidden ChemDraw objects, and no structures while they are locked
     const heldAtoms = figureHeld(d).locked.atoms;
-    const atoms = this.structuresLocked ? [] : [...d.atoms.values()].filter((a) => !oleHidden(a) && !heldAtoms.has(a.id)).map((a) => a.id);
-    const bonds = this.structuresLocked ? [] : [...d.bonds.values()].filter((b) => !bondOleHidden(d, b) && !heldAtoms.has(b.a1) && !heldAtoms.has(b.a2)).map((b) => b.id);
+    const atoms = [...d.atoms.values()].filter((a) => !this.lockHolds(a.id) && !oleHidden(a) && !heldAtoms.has(a.id)).map((a) => a.id);
+    const bonds = [...d.bonds.values()].filter((b) => !this.lockHolds(b.a1) && !bondOleHidden(d, b) && !heldAtoms.has(b.a1) && !heldAtoms.has(b.a2)).map((b) => b.id);
     this.sel = { atoms: new Set(atoms), bonds: new Set(bonds), captions: new Set(visibleCaptions(d)), arrows: new Set(pickableArrows(d)), shapes: new Set(pickableShapes(d)) };
     // (a curved arrow's join pressed before is no longer what Delete takes out)
     this.activeHandle = null;
@@ -7111,7 +7159,7 @@ export class Editor {
     if (!add) this.sel = emptySel();
     const doc = this.doc;
     const heldAtoms = figureHeld(doc).locked.atoms;
-    if (!this.structuresLocked) for (const at of doc.atomsIn(r)) if (!oleHidden(at) && !heldAtoms.has(at.id) && inside(at.x, at.y)) this.sel.atoms.add(at.id);
+    for (const at of doc.atomsIn(r)) if (!this.lockHolds(at.id) && !oleHidden(at) && !heldAtoms.has(at.id) && inside(at.x, at.y)) this.sel.atoms.add(at.id);
     for (const id of this.sel.atoms) {
       for (const bid of doc.adj.get(id) ?? []) {
         const bb = doc.bonds.get(bid)!;
@@ -7601,9 +7649,11 @@ export class Editor {
    * stuck to them (pinnedTo): a circled charge sign, lone pair or pinned arrow. The tables in a selected frame count too,
    * and structures that aren't shown (atomDrawn) don't.
    */
-  private withCellStructures(sel: Selection): Selection {
+  private withCellStructures(sel: Selection, going = false): Selection {
     const doc = this.doc, cells = new Set<number>();
-    for (const id of withFrameMembers(doc, sel).shapes) {
+    // (`going`: the things being taken away, where a table inside a plain frame stays behind, so the
+    // structures in its cells stay with it; a copy takes what the frame is drawn round)
+    for (const id of going ? sel.shapes : withFrameMembers(doc, sel).shapes) {
       const sh = doc.shapes.get(id);
       if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) if (atomDrawn(doc, a)) cells.add(a);
     }
@@ -7648,7 +7698,7 @@ export class Editor {
       return { took: withTiedText(doc, took), smart: true };
     }
     // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
-    const all = withCompoundParts(doc, this.withCellStructures(this.sel)), kept = this.keptByNotes(this.sel, all);
+    const all = this.withCellStructures(withCompoundParts(doc, this.sel), true), kept = this.keptByNotes(this.sel, all);
     // (and the hydrogen a stereocentre that goes is read by, or a repeat group isn't whole without, which the copy takes: not left behind on its own)
     const read = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all));
     const hs = [...read, ...hydrogensOfHeld(doc, new Set([...all.atoms, ...read]))].filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
@@ -8081,7 +8131,7 @@ export class Editor {
     // (all structures are taken at first, so a number under a held one folds into it and stays with it below)
     const held = none ? figureHeld(doc).locked.atoms : new Set<number>();
     const sel = none
-      ? { atoms: new Set(this.structuresLocked ? [] : doc.atoms.keys()), bonds: new Set(this.structuresLocked ? [] : doc.bonds.keys()), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
+      ? { atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
       : this.sel;
     const chosen = joinTied(doc, joinGroups(doc, units(doc, sel, m)));
     // numbers under the chosen structures come along, picked or not
@@ -8089,7 +8139,7 @@ export class Editor {
     const folded = withLabels(doc, [...chosen, ...others], doc.style.bondLength);
     const loose = new Set(others.flatMap((u) => u.captions));
     // (nothing picked: a structure hidden in the Selection Pane, a hidden ChemDraw object's or a hidden or locked
-    // figure's stays where it is, with its number, which folded into it above)
+    // figure's or one Lock Structures holds stays where it is, with its number, which folded into it above)
     const shown = none ? new Set(this.shownAtoms()) : null;
     const pickable = (id: number) => !!shown?.has(id) && !held.has(id) && !isHidden(doc.atoms.get(id)!);
     return folded.filter((u) => (!shown || u.atoms.every(pickable)) && (u.atoms.length || !u.captions.every((id) => loose.has(id)) || u.arrows.length || u.shapes.length));
@@ -8310,12 +8360,11 @@ export class Editor {
 
   /**
    * The structures a command works on with nothing selected: the shown ones (live/visible.ts shownFragments)
-   * without a hidden or locked figure's, and none at all through Lock Structures: they stay as they are.
+   * without a hidden or locked figure's, and through Lock Structures only those drawn since: the others stay as they are.
    */
   wholeDrawingFragments(): Set<number>[] {
-    if (this.structuresLocked) return [];
     const held = figureHeld(this.doc).locked.atoms;
-    return shownFragments(this.doc).filter((f) => !held.size || ![...f].some((id) => held.has(id)));
+    return shownFragments(this.doc).filter((f) => ![...f].some((id) => held.has(id) || this.lockHolds(id)));
   }
 
   /** The structures Clean Up works on: the selected ones, or all of them when no atom is selected. */
@@ -8445,9 +8494,9 @@ export class Editor {
         const z = o.depth?.has(id) ? o.depth.get(id) : a.depth;
         // (a depth changed keeps the 3-D place in step, as the Perspective tools keep it)
         const deep = z !== a.depth ? { depth: z, ...(a.xyz ? { xyz: z === undefined ? undefined : [p.x, p.y, -z] as [number, number, number] } : {}) } : {};
-        // (an H-Dot or H-Dash turned over with a flipped layout)
+        // (an H-Dot or H-Dash turned over with a flipped layout, or put on a ring drawn flat from a chair, which showed it by its shape)
         const h = o.hDot?.get(id);
-        const dot = h && a.hDot && h !== a.hDot ? { hDot: h } : {};
+        const dot = a.hDot && o.unmark?.includes(id) ? { hDot: undefined } : h && h !== a.hDot ? { hDot: h } : {};
         if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-3 || z !== a.depth || 'hDot' in dot) moves.push([id, { x: p.x, y: p.y, ...deep, ...dot }]);
       }
       for (const [id, d] of o.displays) {
@@ -9072,7 +9121,7 @@ export class Editor {
     const g = selectedGroup(doc, this.sel.atoms);
     if ('error' in g) return g.error;
     // (its SMILES has no stereo marks and its drawn atoms go: refused rather than lost)
-    const lost = groupStereoLoss(doc, this.sel.atoms);
+    const lost = groupStereoLoss(doc, this.sel.atoms) ?? repeatLoss(doc, this.sel.atoms);
     if (lost) return lost;
     const label = name.trim();
     if (!label) return 'Type a name for the label.';
@@ -9081,8 +9130,19 @@ export class Editor {
     // (when the names couldn't be checked, a built-in name is neither accepted nor called another group's)
     if (isBuiltInNickname(label) && !same && !checked) return `Could not check whether “${label}” is the name of this group (the chemistry engine did not answer). Try again, or choose another name.`;
     if (isBuiltInNickname(label) && !same) return `“${label}” is already an abbreviation for a different group${builtIn.length ? ` (this one is ${builtIn.slice(0, 3).join(', ')})` : ''}. Choose another name.`;
-    if (!same) addNicknames({ [label]: g.smiles });
-    const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id));
+    // (an element's symbol, with its hydrogens or not, is that element wherever it is typed: O, NH2)
+    if (!same && typedElement(label)) return `“${label}” is read as an element, alone or with its hydrogens. Choose another name.`;
+    // (NC is the isocyano group's own formula: that group may be written so, no other)
+    if (isReservedNickname(label) && !same && !(label === 'NC' && g.smiles.includes('[C-]'))) return `“${label}” is ${label === 'NC' ? 'a formula' : 'an element\'s symbol'}. Choose another name.`;
+    // (a name of the person's own or a file's, for another group: labels with it would change, here, in another drawing or on a slide)
+    const taken = !same && Object.hasOwn(NICKNAMES, label) ? NICKNAMES[label] : undefined;
+    if (taken !== undefined && !sameNicknameSmiles(taken, g.smiles)) {
+      return `“${label}” is already an abbreviation for a different group. Choose another name, or change it with Define Abbreviation first.`;
+    }
+    // (one a file brought is the person's own from now on: another file's group of that name doesn't take its place)
+    if (!same) addNicknames({ [label]: taken ?? g.smiles });
+    // (an attachment point selected with it stays, the group's own as well as another structure's)
+    const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id) && !doc.atoms.get(id)!.attach);
     doc.edit('Contract Label', () => {
       // the signs the group's other atoms had (the ⊖ of a nitro group's O⁻, a radical's dot) go
       // with them: stuck to one, or nearest one of them (not a neighbour outside the group)
@@ -9123,8 +9183,7 @@ export class Editor {
     // (nothing selected: the structures that are shown, not one hidden in the Selection Pane)
     const ids = this.sel.atoms.size ? this.sel.atoms : this.shownAtoms();
     // (an empty list would mean every atom, the hidden ones too)
-    if (!this.sel.atoms.size && this.structuresLocked) return LOCKED_WHY;
-    if (!this.sel.atoms.size && ![...ids].length) return 'No chain ends here: a chain end is a plain carbon with one bond.';
+    if (!this.sel.atoms.size && ![...ids].length) return this.structuresLocked ? LOCKED_WHY : 'No chain ends here: a chain end is a plain carbon with one bond.';
     this.doc.edit('Show/Hide Terminal Methyls', () => { r = toggleChainEndLabels(this.doc, ids, this.options.methylStyle); });
     if (!r.count) return 'No chain ends here: a chain end is a plain carbon with one bond.';
     this.changed();
@@ -9577,8 +9636,9 @@ export class Editor {
     const a = this.doc.atoms.get(id);
     if (!a) return false;
     // (a mark left on an atom that can't have one now, bonded again since, comes off with either)
-    const off = !!a.hDot && (a.hDot === mark || !canMarkH(this.doc, id));
-    if (!off && !canMarkH(this.doc, id)) {
+    // (a carbon that writes its own hydrogen keeps a mark it has, so the other mark replaces it)
+    const off = !!a.hDot && (a.hDot === mark || !canMarkH(this.doc, id, true));
+    if (!off && !canMarkH(this.doc, id, !!a.hDot)) {
       // (a bold, hashed or dashed bond with no narrow end describes the atom it starts at: the other one can take the mark)
       const other = [...(this.doc.adj.get(id) ?? [])].map((bid) => this.doc.bonds.get(bid)!)
         .filter((b) => !isWedge(b.display) && b.display !== 'wavy' && stereoAnchor(this.doc, b) === id && canMarkH(this.doc, b.a1 === id ? b.a2 : b.a1))
@@ -9617,7 +9677,7 @@ export class Editor {
   /** The points of attachment put on a new bond, which the tools and the key take off with it. */
   // (by the drawing the document holds now: another tab's atoms can have the same numbers)
   // (with what the atom it hangs on was, and the label it was left with, to give its hydrogen back)
-  private readonly ownBondPoints = new WeakMap<object, Map<number, { was: Partial<Atom>; left: Pick<Atom, 'label' | 'z'> }>>();
+  private readonly ownBondPoints = new WeakMap<object, { byPoint: Map<number, number>; was: Map<string, Partial<Atom>> }>();
 
   /** Whether a point of attachment would be one bond too many for this atom: says so. */
   private noRoomForPoint(id: number): boolean {
@@ -9668,21 +9728,31 @@ export class Editor {
     // (nor an NHBoc or BocHN; an OMe or NO2 has no hydrogen to give up, so becomes the point as a carbon does)
     const less = a.label && !a.group ? labelLessOneH(a.label, a.z) : null;
     const keepsAtom = less?.group || (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order >= 2 && !outsideValence(b); }) || (a.z !== 6 && a.z !== 0 && (a.label ? !!less : implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0));
-    const own = this.ownBondPoints.get(doc.contentsKey) ?? new Map<number, { was: Partial<Atom>; left: Pick<Atom, 'label' | 'z'> }>();
+    // (the points this program made of an atom's hydrogens: which atom each is on, and what each atom
+    // was before a point took a hydrogen, looked up by what the point left it as, so that taking one
+    // away gives a hydrogen back whichever point goes and whatever has been undone since)
+    const own = this.ownBondPoints.get(doc.contentsKey) ?? { byPoint: new Map<number, number>(), was: new Map<string, Partial<Atom>>() };
     this.ownBondPoints.set(doc.contentsKey, own);
+    const leftAs = (at: number, of: Pick<Atom, 'label' | 'z'>, point?: number): string => `${point ?? ''}|${at}:${of.z}:${of.label ?? ''}`;
     const plain: Partial<Atom> = { z: 0, label: null, charge: 0, fileLabel: false, isotope: 0 };
     if (kind === null) {
-      if (whole && own.has(id) && doc.degree(id) === 1) {
-        const [host] = doc.neighbors(id), { was, left } = own.get(id)!;
+      if (whole && own.byPoint.has(id) && doc.degree(id) === 1) {
+        const [host] = doc.neighbors(id);
+        // (with several points on one atom, each took a hydrogen in turn, NH3+ to NH2+ to NH+: what
+        // comes back is what the atom was when it stood as it stands now, so one hydrogen comes back
+        // whichever of the points is taken away)
+        // (and first what it was when this very point was put on it as it stands now: another put on since and undone,
+        // with the H-Dot made an H-Dash in between, says nothing of it)
+        const back = own.was.get(leftAs(host.id, host, id)) ?? own.was.get(leftAs(host.id, host));
         doc.removeAtom(id);
         // (the hydrogen it took the place of comes back, unless the atom was changed since)
-        if (host.label === left.label && host.z === left.z && host.charge === was.charge) doc.updateAtom(host.id, was);
+        if (back && host.charge === back.charge) doc.updateAtom(host.id, back);
         return host.id;
       }
       doc.updateAtom(id, { attach: undefined, attachNum: undefined, z: 6 });
     }
     else if (a.attach) doc.updateAtom(id, look(id, a.attach === 'Unspecified' || a.attach === 'Diamond' ? a.attachNum : undefined));
-    else if (doc.degree(id) === 1 && !keepsAtom && !doc.neighbors(id).some((n) => n.attach)) { own.delete(id); doc.updateAtom(id, { ...plain, ...look(id) }); }
+    else if (doc.degree(id) === 1 && !keepsAtom && !doc.neighbors(id).some((n) => n.attach)) { own.byPoint.delete(id); doc.updateAtom(id, { ...plain, ...look(id) }); }
     else {
       // (always an atom of its own: never one of another structure that happens to be where it lands)
       const was: Partial<Atom> = { label: a.label, z: a.z, charge: a.charge, fileLabel: a.fileLabel, hByRule: a.hByRule, ringH: a.ringH, labelMarks: a.labelMarks, hDot: a.hDot };
@@ -9693,7 +9763,9 @@ export class Editor {
       else if (less) this.applyLabel(id, less.label);
       if (less && was.labelMarks) doc.updateAtom(id, { labelMarks: marksWithout(was.label!, was.labelMarks, doc.atoms.get(id)!.label) });
       const { label, z } = doc.atoms.get(id)!;
-      own.set(t.id, { was, left: { label, z } });
+      own.byPoint.set(t.id, id);
+      own.was.set(leftAs(id, { label, z }), was);
+      own.was.set(leftAs(id, { label, z }, t.id), was);
       return t.id;
     }
     return id;
@@ -9721,7 +9793,7 @@ export class Editor {
     const held = [...shapes].some((id) => doc.shapes.get(id)?.repeat) ? bracketedCopy(doc, s.atoms) : null;
     // (and a structure made bigger or smaller can come into the brackets of one that isn't)
     const beside: Doc[] = [], seen = new Set<number>();
-    if (s.atoms.size && doc.shapes.size > shapes.size) for (const g of repeatGroups(doc)) {
+    if (s.atoms.size && doc.shapes.size > shapes.size) for (const g of keptRepeatGroups(doc)) {
       if (!g.inner.length || shapes.has(g.label.id) || shapes.has(g.other.id) || seen.has(g.inner[0])) continue;
       const whole = doc.fragmentOf(g.inner[0]), copy = bracketedCopy(doc, whole);
       for (const id of whole) seen.add(id);
@@ -9816,13 +9888,12 @@ export class Editor {
 
   /** Select the next (or previous) structure, in the order they were drawn (Tab, Shift+Tab). */
   selectNextStructure(step: 1 | -1): boolean {
-    // (no structure can be picked through Lock Structures)
-    if (this.structuresLocked) return false;
+    // (no structure can be picked through Lock Structures but those drawn since)
     // (not a hidden or locked figure's structures, which a click passes through: figureHeld; nor a structure of a
     // ChemDraw object hidden in the Selection Pane: it can't be picked, so Delete or a move after Tab never reaches
     // what isn't shown)
     const held = figureHeld(this.doc).locked.atoms;
-    const frags = this.doc.fragments().filter((f) => ![...f].some((id) => { if (held.has(id)) return true; const a = this.doc.atoms.get(id); return !!a && oleHidden(a); }));
+    const frags = this.doc.fragments().filter((f) => ![...f].some((id) => { if (held.has(id) || this.lockHolds(id)) return true; const a = this.doc.atoms.get(id); return !!a && oleHidden(a); }));
     if (!frags.length) return false;
     const cur = frags.findIndex((f) => [...this.sel.atoms].some((id) => f.has(id)));
     const i = cur < 0 ? (step > 0 ? 0 : frags.length - 1) : (cur + step + frags.length) % frags.length;
@@ -10088,10 +10159,12 @@ export class Editor {
   /**
    * After Redo: a text box it brought back empty (Add Caption, then Undo before anything was
    * typed) is open for typing again, as Add Caption left it, rather than an empty box nobody sees;
-   * left empty again, it goes with its step as it would have then.
+   * left empty again, it goes with its step as it would have then. Not one that only moved or changed in that step, nor
+   * one put in with other things: closing it would take all of that back.
    */
   reopenRedone(applied: string[] = this.doc.lastApplied): void {
-    const id = applied.filter((k) => k[0] === 'c').map((k) => Number(k.slice(1)))
+    const made = new Set(this.doc.lastMade());
+    const id = applied.filter((k) => k[0] === 'c' && made.has(k) && made.size === 1).map((k) => Number(k.slice(1)))
       .find((c) => { const cap = this.doc.captions.get(c); return !!cap && !cap.ph && !plainText(cap.runs).trim(); });
     if (id !== undefined && !this.captionEd?.isOpen) this.typeInto(id);
   }
@@ -10124,7 +10197,8 @@ export class Editor {
    * no selected bracket has one.
    */
   bracketPartnerState(): 'select' | 'deselect' | null {
-    const mates = [...this.sel.shapes].map((id) => bracketPartner(this.doc, id)).filter((x): x is number => x !== undefined);
+    // (a hidden or locked half can't be picked through the other)
+    const mates = [...this.sel.shapes].map((id) => bracketPartner(this.doc, id)).filter((x): x is number => x !== undefined && (this.sel.shapes.has(x) || this.shapePickable(x)));
     if (!mates.length) return null;
     return mates.every((m) => this.sel.shapes.has(m)) ? 'deselect' : 'select';
   }
@@ -10134,7 +10208,7 @@ export class Editor {
     const state = this.bracketPartnerState();
     if (!state) return;
     const sel = { ...this.sel, shapes: new Set(this.sel.shapes) };
-    if (state === 'select') for (const id of this.sel.shapes) { const m = bracketPartner(this.doc, id); if (m !== undefined) sel.shapes.add(m); }
+    if (state === 'select') for (const id of this.sel.shapes) { const m = bracketPartner(this.doc, id); if (m !== undefined && this.shapePickable(m)) sel.shapes.add(m); }
     else {
       // keep the half that was clicked: the one first in the selection
       const keep = new Set<number>();
@@ -10505,6 +10579,8 @@ export class Editor {
         }
       }
     }
+    // (one that can't be read at all, ZnTPPS4: a label as it is typed, on its metal)
+    if (!toks.length) { doc.updateAtom(id, { label: t, z: leadingMetal(t) ?? 6, fileLabel: false, hByRule: undefined }); return; }
     const head = toks[0];
     // (an element with its hydrogens typed first, H3Sn, D3Sn or the H3Sn of H3SnCH2, is that element, as
     // SnH3 is, so the atom keeps its mass number: a hydrogen's would not be the tin's)
@@ -10523,9 +10599,12 @@ export class Editor {
   private applyTypedLabel(id: number, text: string, marks?: string): void {
     const doc = this.doc;
     const styled = styleLabel(text, marks);
-    const sm = styled.marks ?? '';
+    let sm = styled.marks ?? '';
+    const label = withLoweredCount(styled.label, (at) => readMark(sm[at]).pos === 'down');
+    // (a lowered character needs no mark to lower it again)
+    if (label !== styled.label) sm = [...sm].map((m, i) => (label[i] === styled.label[i] ? m : withMark(m, { pos: 'auto' }))).join('');
     // a label with a look of its own (an italic N, a bold Br) stays as typed, so it keeps it
-    this.applyLabel(id, styled.label, false, anyMarks(sm));
+    this.applyLabel(id, label, false, anyMarks(sm));
     const now = doc.atoms.get(id)!;
     const m = now.label !== null && anyMarks(sm) ? sm : undefined;
     if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
@@ -11214,8 +11293,9 @@ export class Editor {
   /**
    * Text typed with the Text tool that is only an atom or group (Br, OMe, CO2Me), started on or
    * next to the end of a bond, becomes that atom's label, as if typed on the atom. True when it did.
+   * `counted`: the text with a count lowered before its sign (O₂-), which is an ion of its own: it stays text, and that is said.
    */
-  private labelFromText(caption: number, text: string, at: Vec): boolean {
+  private labelFromText(caption: number, text: string, at: Vec, counted?: string): boolean {
     if (this.textFirst || !isAtomText(text)) return false;
     const doc = this.doc;
     let best: Atom | null = null, bestD = Infinity;
@@ -11228,6 +11308,7 @@ export class Editor {
     // not made an atom on top of it)
     if (best && !this.pickableAtom(best.id)) return false;
     if (!best) return this.atomFromText(caption, text);
+    if (counted) { this.say(`“${counted}” stays text: its lowered number counts atoms, so it isn't a label for the end of a bond.`); return false; }
     const id = best.id;
     const styled = styleLabel(text.trim());
     doc.edit('Text to Atom', () => {
@@ -11408,7 +11489,13 @@ export class Editor {
       } else if (!empty) {
         doc.edit('Caption', () => { const nc = doc.addCaption({ ...fields, x: res.x, y: res.y, runs: fields.runs!, justify: res.justify }); made = nc.id; opts?.done?.(nc.id); });
         // only an atom label, typed at a bond end: it becomes that atom (Undo brings the text back)
-        if (!wrap && !opts?.done) this.labelFromText(made, plainText(res.runs).trim(), at);
+        if (!wrap && !opts?.done) {
+          const typed = plainText(res.runs), text = typed.trim(), lead = typed.length - typed.trimStart().length;
+          const sub = res.runs.flatMap((r) => Array<boolean>(r.text.length).fill(!!r.sub));
+          // (O2- with its 2 lowered is superoxide, which no bond's end is: it stays text)
+          const counted = withLoweredCount(text, (i) => sub[i + lead]);
+          this.labelFromText(made, text, at, counted === text ? undefined : counted);
+        }
       }
       const done = empty ? 0 : cur?.id ?? made;
       // on a slide, the text box stays selected when typing stops (Esc, or a click on the ribbon),
@@ -11611,7 +11698,44 @@ export class Editor {
   }
   /** Structures ignore clicks and box selection, so text near them is easy to work on (Slides). */
   get structuresLocked(): boolean { return this.lockOn && !this.relockAfter; }
-  set structuresLocked(on: boolean) { this.lockOn = on; this.lastHit = null; }
+  set structuresLocked(on: boolean) {
+    this.lockOn = on;
+    this.lastHit = null;
+    if (on) this.lockMark();
+  }
+  /** Lock Structures chosen (not only a tab with no slides shown and left again): what was drawn since the last time is held too. */
+  lockAnew(): void { this.lockMarks = new WeakMap(); this.sinceLock = null; this.lastHit = null; this.lockMark(); }
+  /**
+   * For each slide shown since the structures were locked, the number its next atom had then: atoms numbered from there
+   * on were drawn since, and the lock doesn't hold them, on this slide or on coming back to it. One brought back by Undo
+   * or Redo has its old number, so it is held again.
+   */
+  private lockMarks = new WeakMap<Doc['atoms'], number>();
+  private lockMark(): number {
+    const { atoms, idMark } = this.doc;
+    let mark = this.lockMarks.get(atoms);
+    if (mark === undefined) this.lockMarks.set(atoms, (mark = idMark));
+    return mark;
+  }
+  private sinceLock: { of: Doc['atoms']; stamp: string; atoms: Set<number> } | null = null;
+  /**
+   * The atoms of the structures drawn since Lock Structures was turned on: the lock doesn't hold them, so a bond just drawn
+   * can be gone on from (locked again, they are held as the rest are). A structure with any atom that was there before, a
+   * ring a new metal is bound to included, is held whole.
+   */
+  private drawnSinceLock(): ReadonlySet<number> {
+    const doc = this.doc, mark = this.lockMark(), was = this.sinceLock;
+    if (was && was.of === doc.atoms && was.stamp === doc.stamp) return was.atoms;
+    const atoms = new Set<number>(), seen = new Set<number>();
+    for (const id of doc.atoms.keys()) {
+      if (id < mark || seen.has(id)) continue;
+      const part = doc.fragmentOf(id);
+      for (const at of part) seen.add(at);
+      if (![...part].some((at) => at < mark)) for (const at of part) atoms.add(at);
+    }
+    this.sinceLock = { of: doc.atoms, stamp: doc.stamp, atoms };
+    return atoms;
+  }
   /** Lock Structures as set (structuresLocked, less an Alt+click press it is lifted for). */
   private lockOn = false;
   /** The guide lines shown while moving. */
@@ -12080,7 +12204,7 @@ export class Editor {
     const points = new Set<number>();
     for (const a of doc.atoms.values()) {
       // (not a hidden or locked figure's, nor a hidden ChemDraw object's: not drawn, so no circles on it)
-      if (!a.variable || !a.multi || !atomPickable(doc, a.id)) continue;
+      if (!a.variable || !a.multi || !this.pickableAtom(a.id)) continue;
       const picked = this.sel.atoms.has(a.id) || (doc.adj.get(a.id) ?? []).some((bid) => this.sel.bonds.has(bid));
       if (tool || picked) points.add(a.id);
     }
@@ -12109,6 +12233,8 @@ export class Editor {
     this.marked = ids.length ? { atoms: ids, sel: this.sel } : null;
     this.requestOverlay();
   }
+  /** Go on ringing them for the same things selected again (their orbital drawn anew). */
+  keepMarks(was: Selection): void { if (this.marked?.sel === was) this.marked.sel = this.sel; }
 
   private drawOverlay(): void {
     this.captionEd?.place();
@@ -12809,7 +12935,7 @@ export class Editor {
       ctx.lineWidth = Math.max(ctx.lineWidth, 3 / this.r.view.scale);
       ctx.strokeStyle = '#e0141e';
       ctx.beginPath();
-      for (const id of crossedBonds(doc, d.start, d.last)) {
+      for (const id of brokenBonds(doc, d.start, d.last)) {
         const b = doc.bonds.get(id)!, a1 = doc.atoms.get(b.a1)!, a2 = doc.atoms.get(b.a2)!;
         ctx.moveTo(a1.x, a1.y); ctx.lineTo(a2.x, a2.y);
       }
@@ -13409,16 +13535,4 @@ function depthMiddles(doc: Doc, ids: number[]): Map<number, number> {
     for (const x of part) out.set(x, mid);
   }
   return out;
-}
-
-/** Do these atoms' depths show a configuration (depthCentres: as the engine is shown the drawing)? */
-function depthShowsStereo(doc: Doc, ids: number[]): boolean {
-  const seen = new Set<number>();
-  for (const id of ids) {
-    if (seen.has(id) || !doc.atoms.has(id)) continue;
-    const f = doc.fragmentOf(id);
-    for (const x of f) seen.add(x);
-    if (depthCentres(doc, f).size) return true;
-  }
-  return false;
 }

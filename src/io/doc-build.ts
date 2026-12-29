@@ -28,11 +28,16 @@ function shiftJis(code: number): string {
 }
 /** The largest size Word gives text, in points. */
 const MOST_SIZE = 1638;
+/** The longest SYMBOL field instruction read. */
+const MOST_SIGN_CODE = 1000;
 /**
  * The character a SYMBOL field's instruction gives (its code, decimal or 0x hex, in the font after \\f, else `font`, at the size after \\s; the
  * code is the font's own, Unicode with \\u, or Shift-JIS with \\j), as its font has it (one of the Symbol font by that font's code), or null for any other field.
  */
 export function symbolSign(inst: string, font: string): { ch: string; font?: string; size?: number; sign: boolean } | null {
+  // (no real one is near this long, and a reader asks again for each piece of a field's result: a
+  // hostile file's long instruction is read as no SYMBOL field, without looking through it each time)
+  if (inst.length > MOST_SIGN_CODE) return null;
   const m = /^\s*SYMBOL\s+(0x[0-9a-f]+|\d+)(?![0-9a-z])/i.exec(inst);
   if (!m) return null;
   let code = Number(m[1]);
@@ -109,9 +114,10 @@ export class CaptionRefs {
     if (shown) this.refs.set(to, shown);
   }
 
-  /** How many characters a reference's text takes, which each copy of it may be given. */
+  /** How many characters a reference's text takes, which each copy of it may be given: with their looks, where it is of several pieces. */
   weight(ref: DocObject): number {
-    return this.refs.get(ref)?.runs.reduce((n, r) => n + r.text.length, 0) ?? 0;
+    const runs = this.refs.get(ref)?.runs ?? [];
+    return runs.length > 1 ? JSON.stringify(runs).length : runs[0]?.text.length ?? 0;
   }
 
   /** What a reference shows goes on past something that can't be in it: it stays the text it showed. */
@@ -132,6 +138,13 @@ export class CaptionRefs {
       mine.push([Number(id), ref]);
     }
     const now = fieldTexts(doc);
+    // (a long caption's label is the one string for thousands of references to it: its words are found once)
+    const found = new Map<string, string>();
+    const nowWords = (label: string): string => {
+      let w = found.get(label);
+      if (w === undefined) found.set(label, (w = refWords(label)));
+      return w;
+    };
     const plain = new Map<number, TextRun[]>();
     // the spaces a live one's text had round it in the file, kept as text before and after it
     const round = new Map<number, [string, string]>();
@@ -139,7 +152,7 @@ export class CaptionRefs {
       const o = doc.objects[id];
       // (one with a tracked change in a part of it can't be one object)
       const whole = !ref.split && ref.runs.every((r) => r.rev === ref.runs[0].rev);
-      if (whole && o.kind === 'ref' && o.target >= 0 && refWords(now.get(id) ?? '') === refWords(ref.runs.map((r) => r.text).join(''))) {
+      if (whole && o.kind === 'ref' && o.target >= 0 && nowWords(now.get(id) ?? '') === refWords(ref.runs.map((r) => r.text).join(''))) {
         const text = ref.runs.map((r) => r.text).join(''), a = text.length - text.trimStart().length, b = text.trimEnd().length;
         if (a || b < text.length) round.set(id, [text.slice(0, a), text.slice(b)]);
         continue;

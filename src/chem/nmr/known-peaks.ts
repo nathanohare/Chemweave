@@ -4,7 +4,7 @@
 
 import { cellShiftRanges, isKbTable, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
-import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeader, reportHeaders, withoutLiteratureBrackets, withoutReference } from './frequency';
+import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeader, reportHeaders, shiftsAfter, withoutLiteratureBrackets, withoutReference } from './frequency';
 import { plainDigits } from './peak-details';
 import { columnNames, endsInDeuterated, findSolvent, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
@@ -196,7 +196,9 @@ const ADDITIVE = /^(?:H2O|water|TFA|CF3CO2H|CF3COOH|AcOH|CH3CO2H|CH3COOH|H2SO4|(
 const perVolume = (part: string): string => part.replace(/(%|\d)\s{0,3}\(?(?:v\/v|w\/w|w\/v|vol\.?|by\s{1,3}volume)\)?(?![A-Za-z])/gi, '$1');
 /** Whether a part of a header is a solvent and no more than how much of it there is or what is in it: "acetone", "0.1 M in CH2Cl2", "neat",
  *  "CH2Cl2 (0.5 mL)", "0.1 M CH2Cl2", "90% H2O / 10% D2O"; not one with other words, "water suppression", "TFA as external standard", nor CFCl3, the 19F reference. */
-function whollySolvent(part: string): boolean {
+function whollySolvent(given: string): boolean {
+  // (its temperature is no amount: "water (25 °C)")
+  const part = given.replace(/\s{0,3}\(\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3}\)\s{0,3}$/i, '');
   const t = perVolume(part.trim()).replace(/^.{0,40}\sin\s{1,3}/i, '').replace(/\s{0,3}\([^()]{0,30}\)$/, '').replace(/^[\d.]{1,8}\s{0,3}(?:m?M|[mµμu][Ll])\s{1,3}/, '').replace(/\s{1,3}[\d.]{1,8}\s{0,3}(?:m?M|[mµμu][Ll])$/, '').trim();
   if (!t || t.length > 60 || /^CFCl3$/i.test(t) || withoutReference(part) !== part) return false;
   // (an acid or water with an amount, "5% TFA", "0.1 M water", is dissolved in the lock's solvent)
@@ -616,7 +618,7 @@ export function residualPeaks(solvent: string, nuc: CheckNucleus): number[] {
 }
 
 /** Whether the one shift in a bracket is no measured one: its solvent's own, which the spectrum was referenced to, "(CDCl3, δ 77.16)", a standard's at 0, "(DSS, δ 0.0)", or a literature value, "(δ 25.6, lit.)". */
-function onlyReference(before: string, after: string): boolean {
+function onlyReference(before: string, after: string, /** The report's nucleus where the bracket is the only place with a shift: the other nucleus's peak is no reference then, "1H NMR (CD3CN, δ 1.32) (400 MHz)". */ alone: CheckNucleus | null): boolean {
   const shifts = [...after.matchAll(/(?:^|[^\w.])([-−]?\d{1,3}(?:\.\d{1,4})?)/g)].map((m) => m[1]);
   if (shifts.length !== 1) return false;
   if (/(?:^|[^A-Za-z])calibrated(?![A-Za-z])/i.test(before) || /,?\s?(?:lit|literature|ref|reference)\.?\s?$/i.test(after)) return true;
@@ -624,7 +626,7 @@ function onlyReference(before: string, after: string): boolean {
   if (Math.abs(v) <= 0.05 && /(?:^|[^A-Za-z])(?:std|standards?|TMS|DSS|TSP|Me4Si)(?![A-Za-z])/i.test(`${before} ${after}`)) return true;
   const named = preferredSolvent(`${before} ${after}`);
   // (77.0, 77.16 and 77.23 are all printed for CDCl3)
-  return !!named && (residualPeaks(named.name, '13C').some((x) => Math.abs(x - v) <= 0.3) || (v < 15 && residualPeaks(named.name, '1H').some((x) => Math.abs(x - v) <= 0.03)));
+  return !!named && (!(alone === '1H' && v < 15) && residualPeaks(named.name, '13C').some((x) => Math.abs(x - v) <= 0.3) || (v < 15 && alone !== '13C' && residualPeaks(named.name, '1H').some((x) => Math.abs(x - v) <= 0.03)));
 }
 /** A report without the 0.00 of what it says it was referenced to, "referenced to TMS (0.00)", not a compound's own "C–TMS (0.0)" (as many characters). */
 const withoutTmsZero = (text: string): string => text.replace(/(\b(?:[Rr]ef(?![A-Za-df-z])[a-z]{0,8}\.?|[Cc]alibrated|[Rr]elative|[Ss]tandard|vs\.?|against)[^()\d;]{0,30}[^\w\-‐-―](?:TMS|DSS|TSP|Me4Si|SiMe4|[Tt]etramethylsilane)\s{0,3})(\(\s{0,3}(?:δ\s{0,3}[CH]?\s{0,3}=?\s{0,3})?0[.,]0{1,8}(?:\s{0,3}ppm)?\s{0,3}\))/g, (_m, words: string, shift: string) => words + ' '.repeat(shift.length));
@@ -642,6 +644,8 @@ export function withoutEarlyReference(report: string): string {
   const early = text.slice(0, head.index), m = /\(([^()δ]{0,60})(δ[^()]{1,300})\)\s{0,3}$/.exec(early.slice(-380));
   if (!m) return text;
   const start = Math.max(0, early.length - 380) + m.index, end = start + m[0].length;
-  const own = onlyReference(m[1], m[2]) ? ' '.repeat(m[0].length) : m[0].replace(/[,;]\s?(?:cf\.?\s?)?lit(?:\.|erature)[^()]{0,40}(?=\))/i, (x) => ' '.repeat(x.length));
+  const nucleus = /(13C|1H)(?:\{[^{}]{0,20}\})?[\s\-‐-―−]{0,3}NMR/.exec(plainDigits(early.slice(-380)))?.[1] as CheckNucleus | undefined;
+  const alone = nucleus && !shiftsAfter(text.slice(head.index + head.length)) ? nucleus : null;
+  const own = onlyReference(m[1], m[2], alone) ? ' '.repeat(m[0].length) : m[0].replace(/[,;]\s?(?:cf\.?\s?)?lit(?:\.|erature)[^()]{0,40}(?=\))/i, (x) => ' '.repeat(x.length));
   return text.slice(0, start) + own + text.slice(end);
 }

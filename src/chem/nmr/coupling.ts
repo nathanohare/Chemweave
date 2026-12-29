@@ -89,7 +89,8 @@ export function predictCouplings(g: JGraph): Coupling[] {
       // alkene: cis ~10.8 (smaller in small rings), trans ~16.5; electronegative substituents lower
       // both. Carbon substituents leave cis alone (cis-2-butene 10.8, styrene 10.9, methyl acrylate
       // 10.4) while heteroatoms lower it (vinyl acetate 6.3, Z-1-chloropropene 7.0).
-      const r = ring.bond[bi];
+      // (a ring of eight or more atoms can hold an E double bond, trans-cyclooctene: it is one where it is drawn so)
+      const r = ring.bond[bi] >= 8 && b.ez === 'E' ? 0 : ring.bond[bi];
       const e = subst(u, [v]) + subst(v, [u]);
       const heteroSubst = (i: number) => nbs[i].filter((x) => x.n !== (i === u ? v : u) && !isC(x.n)).reduce((t, x) => t + Math.max(0, (ELNEG[at[x.n].el] ?? 2.5) - 2.2), 0);
       let cis = r === 3 ? 1.5 : r === 4 ? 2.8 : r === 5 ? 5.5 : r === 6 ? 10.0 : 10.8 - 3.7 * (heteroSubst(u) + heteroSubst(v));
@@ -330,15 +331,12 @@ export function isVinylCH2(g: JGraph, cs: Coupling[], i: number, same: Set<numbe
 export function protonGroups(g: JGraph, shifts: number[], codes: string[]): ProtonGroup[] {
   const cs = predictCouplings(g);
   const cls = new Map<string, number[]>();
-  // (atoms alike but for the isotopes near them are not one group: FCC[18F])
+  // (atoms alike but for the isotopes near them are not one group, FCC[18F], nor the ends of an E and a Z double bond,
+  // whose cis and trans couplings differ)
   const keys = groupKeys(g as EnvGraph, codes);
-  // (nor are the ends of an E and a Z double bond, whose cis and trans couplings differ: the
-  // environment codes look at bond orders only)
-  const ez = g.atoms.map(() => '');
-  for (const b of g.bonds) if (b.o === 2 && b.ez) { ez[b.u] += b.ez; ez[b.v] += b.ez; }
   g.atoms.forEach((a, i) => {
     if (!a.h || Number.isNaN(shifts[i])) return;
-    const k = ez[i] ? `${keys[i]}|${ez[i]}` : keys[i];
+    const k = keys[i];
     if (!cls.has(k)) cls.set(k, []);
     cls.get(k)!.push(i);
   });

@@ -72,8 +72,8 @@ import { scriptText, spectrumRuns } from '../si/format';
 import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { ChangedOutsideError, isStructureFile, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
-import { displayId, cellKey, type IdReport } from '../si/compound-ids';
-import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
+import { displayId, cellKey, normalizeId, type IdReport } from '../si/compound-ids';
+import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, reportNucleus, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
@@ -104,9 +104,9 @@ import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
 import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ppmText, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
-import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
+import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, withFilledFrom, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
-import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
+import { adductDisplay, parseAdduct, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { ENGINE_SKIPPED } from '../chem/client';
 import { chargeAtEnd, formulaCharacters } from '../chem/formula';
 import { addInfo, infoIcon } from './info-tip';
@@ -135,7 +135,7 @@ import { paintCanRun } from './can-run';
 import { formulaStyleRange, italicBy, raisedAt, raisedBy } from './si-formula';
 import { allBoxes, renameScheme } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
-import { dragPress } from './drag-press';
+import { paneEdge } from './pane-edge';
 import { trimEndWhere } from '../text/space-runs';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
@@ -164,7 +164,7 @@ export interface SiModeHost {
   /** A polymer's own SMILES and repeat unit, as the Compound Library keeps it; undefined for a structure that isn't one, null for one the engine couldn't write. */
   polymer?(molfile: string): Promise<{ smiles: string; unit: string; parts: string } | null | undefined>;
   /** Draw a structure with the drawing tools, in `style` (else the project's); `done` gets it (null: cancelled). */
-  editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
+  editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle, place?: string): void;
   /** A drawing as an SVG picture and as CDXML (to draw it again), in `style` (else the project's); null when empty. */
   drawingFiles(d: Contents | Doc, style?: DocStyle): { svg: string; cdxml: string } | null | Promise<{ svg: string; cdxml: string } | null>;
   /** A drawing as an SVG right away, for showing on screen only (never a file: a cropped picture is whole in it). */
@@ -259,6 +259,16 @@ interface Kept {
 
 /** How long after the last key others' changes to a shared project still wait. */
 const TYPING_REST_MS = 1500;
+/** How long a value that could not be saved by itself (Found m/z, from the reports) waits before it is tried again, in ms. */
+const FILL_AGAIN = 3000;
+
+/** How wide the panes have between them: the pane itself, less the Reviewing Pane standing beside it (0 where nothing is laid out yet). */
+function paneRoomOf(pane: HTMLElement): number {
+  const w = pane.clientWidth;
+  if (!w) return 0;
+  const pad = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(pane).paddingRight) : 0;
+  return Math.max(0, w - (Number.isFinite(pad) ? pad : 0));
+}
 
 /** The most pages of one spectrum file the live preview draws. */
 const SPECTRA_PREVIEW_PAGES = 20;
@@ -1104,10 +1114,9 @@ export class SiMode {
     this.tree.setAttribute('aria-label', 'Sections and compounds');
     this.page = el('div', 'si-page');
     // (in a narrow window each field's name goes above it, so its boxes get the page's width)
-    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { const w = this.page.clientWidth; if (w) this.page.classList.toggle('si-narrow', w < 560); }).observe(this.page);
+    if (typeof ResizeObserver !== 'undefined') { const o = new ResizeObserver(() => { const w = this.page.clientWidth; if (w) this.page.classList.toggle('si-narrow', w < 560); this.edgesNow(); }); o.observe(this.page); o.observe(this.pane); }
     this.live = this.livePane();
     this.wirePageScroll();
-    this.watchTyping();
     let collapsed = false;
     try { collapsed = localStorage.getItem('si.pageCollapsed') === 'on'; } catch { /* (shown) */ }
     this.setPageCollapsed(collapsed, false);
@@ -1127,6 +1136,8 @@ export class SiMode {
     this.ribbon.querySelector('.rb-tabs')!.append(infoIcon('SI Project mode builds a Supporting Information from its sections, compounds and references; the Live Preview shows it as it compiles. An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left, or the project’s name for its cover page, table of contents and text block.', 'si-mode-info'));
     // (Bullets ▾ and Numbering ▾ offer Document mode's bullet library and number formats)
     fillListPickers(this.ribbon);
+    // (once the ribbon is there as well as the pane: typing is watched in both)
+    this.watchTyping();
     this.viewState();
     // (Wrap Text's gallery, as Document mode's: made here, the SI ribbon coming after the others were)
     buildSelectGalleries(this.ribbon);
@@ -1270,7 +1281,9 @@ export class SiMode {
 
   /** The Live Preview, when it is on and shown on this page (it folds itself away on the Dashboard and the lists). */
   private async previewShown(): Promise<SiPreview | null> {
-    return this.liveOn && !this.pane.classList.contains('si-live-off') ? this.livePreview() : null;
+    const pv = this.liveOn && !this.pane.classList.contains('si-live-off') ? await this.livePreview() : null;
+    // (not while it still has the project of the tab left)
+    return pv && pv.holds(this.project) ? pv : null;
   }
 
   /** Why a command for the Live Preview can't be done now. */
@@ -1417,7 +1430,8 @@ export class SiMode {
     const pv = this.preview;
     if (!p) return;
     if (!pv || !this.liveOn) { this.host.flash('Turn on View ▸ Live Preview and click in the text where you want to attach the comment.'); return; }
-    if (!(await pv.ready())) return;
+    if (!(await pv.ready()) || this.project !== p) return;
+    if (!pv.holds(p)) { this.host.flash('The Live Preview is not up to date yet: wait a moment, then try again.'); return; }
     let on = pv.commentTarget();
     // (text of a compound's that has no field row on the SI page, such as its own typed text: on its name)
     if (on && 'compound' in on && on.field !== 'name') {
@@ -1804,7 +1818,7 @@ export class SiMode {
       pictureOf: (m) => this.host.pictureOf(m),
       // (display only, so the quick drawing: drawingFiles is a Promise when a cropped picture is in it)
       drawingSvg: (c) => { if (this.host.drawingSvgNow) return this.host.drawingSvgNow(c); const f = this.host.drawingFiles(c); return f && !(f instanceof Promise) ? f.svg : null; },
-      editStructure: (c, t, done) => this.draw(c, t, done),
+      editStructure: (c, t, done, place) => this.draw(c, t, done, undefined, place),
       readClipboard: () => this.host.readClipboard(),
       idOf: (c) => this.idOf(c),
       chosen: (x) => { if (x === this.schemePage) this.schemeShown(x); },
@@ -2547,6 +2561,15 @@ export class SiMode {
     // (no project shows: no project's words are spelled right, and the next project shown reads its own)
     if (!this.tab) { setSiDictionary(null); this.dictFor = null; return; }
     this.use(this.tab.si!);
+    // (the Live Preview still holds the other project until this one is compiled, which may fail: not shown, nor typed into)
+    if (this.preview && !this.preview.holds(this.tab.si)) {
+      this.preview.lock('The Live Preview is not up to date yet: wait a moment, then type.');
+      const L = this.live;
+      L.shown = '';
+      L.host.hidden = true;
+      L.empty.hidden = false;
+      L.empty.textContent = 'Updating…';
+    }
     this.shownKey = '';
     this.refresh();
     void this.loadDictionary();
@@ -2582,6 +2605,22 @@ export class SiMode {
    * and writing it early would cut a burst of typing into more than one step of Undo).
    */
   commitAll(preview = true): Promise<void> {
+    const done = this.committing(preview);
+    this.writing += 1;
+    void done.then(() => { this.writing -= 1; }, () => { this.writing -= 1; });
+    return done;
+  }
+
+  /** Whether something typed in a project, or being written to one, has not reached its folder yet:
+   *  the browser page closing asks about it, as the tab reads saved until the writing is done. */
+  typingLeft(): boolean { return this.isTyped || this.composing || this.writing > 0 || !!this.preview?.typingLeft() || this.frontTyping(); }
+
+  /** Whether a box of the Cover Page ribbon holds a number typed and not written yet (each waits 700 ms). */
+  private frontTyping(): boolean { return this.front?.typingLeft() ?? false; }
+
+  /** What `commitAll` does; it counts the writing itself, for `typingLeft`. */
+  private writing = 0;
+  private committing(preview: boolean): Promise<void> {
     const p = this.project;
     if (preview) this.isTyped = false;
     for (const f of this.flushers) f();
@@ -2922,12 +2961,19 @@ export class SiMode {
     };
   }
 
-  /** The Data sections of an SI tab's project, with the compound each ID would land on (for "as 2b"). */
-  dataSectionsOf(tab: Tab): { id: string; name: string; ids: Map<string, string> }[] {
+  /** The Data sections of an SI tab's project, with the compounds that show each ID (by normalizeId; for "as 2b"): more than one when the ID table gives it twice. */
+  dataSectionsOf(tab: Tab): { id: string; name: string; ids: Map<string, { id: string; name: string }[]> }[] {
     const p = tab.si;
     if (!p) return [];
     const report = p.idReport();
-    return p.dataSections.map((s) => ({ id: s.id, name: s.name, ids: new Map(compoundsOf(s).map((c) => [displayId(report, c.id), c.id])) }));
+    return p.dataSections.map((s) => {
+      const ids = new Map<string, { id: string; name: string }[]>();
+      for (const c of compoundsOf(s)) {
+        const shown = normalizeId(displayId(report, c.id)), same = ids.get(shown);
+        if (same) same.push({ id: c.id, name: printedName(c) }); else ids.set(shown, [{ id: c.id, name: printedName(c) }]);
+      }
+      return { id: s.id, name: s.name, ids };
+    });
   }
 
   /** A structure drawn on a Canvas, as a new compound page at the end of a Data section (null: it couldn't be saved). */
@@ -3480,7 +3526,7 @@ export class SiMode {
           try {
             // (characters typed before the page was drawn again are not lost)
             // (not in the box whose save just failed, with the text that failed: it shows what is saved, rather than saving the same text again and again)
-            const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value;
+            const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value || (!!was && !!wasText && !!frontWas?.wasRefused(was, wasText.value));
             // (nor in one only clicked in: it shows what is saved now, which another program or person may have changed)
             const isTyped = !!was && this.drawnAs.get(was) !== wasText?.value;
             if (wasText && isTyped && back.value !== wasText.value && !failedHere) { back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
@@ -4931,36 +4977,29 @@ export class SiMode {
     // (on a page with nothing to preview the strip opens it anyway, to say so)
     strip.addEventListener('click', () => this.setLive(true));
     const grip = el('div', 'si-live-grip');
-    grip.title = 'Drag to change the preview’s width';
-    grip.setAttribute('role', 'separator');
-    grip.setAttribute('aria-orientation', 'vertical');
-    grip.setAttribute('aria-label', 'Width of the Live Preview');
-    grip.addEventListener('pointerdown', (e) => {
-      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
-      if (!dragPress(e)) return;
-      e.preventDefault();
-      // (the SI page hidden: the preview has all the width, nothing to drag)
-      if (this.pageCollapsed) return;
-      grip.setPointerCapture(e.pointerId);
-      const right = this.pane.getBoundingClientRect().right;
-      const was = this.pane.style.getPropertyValue('--si-live-w');
-      const move = (ev: PointerEvent): void => { const w = Math.round(Math.max(240, Math.min(900, right - ev.clientX))); this.pane.style.setProperty('--si-live-w', `${w}px`); };
-      const up = (ev: PointerEvent): void => {
-        grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
-        // (a drag the browser called off keeps the width it had: nothing is saved)
-        if (ev.type === 'pointercancel') {
-          if (was) this.pane.style.setProperty('--si-live-w', was); else this.pane.style.removeProperty('--si-live-w');
-          this.live.view?.resize();
-          return;
-        }
-        try { localStorage.setItem('si.livePreviewWidth', this.pane.style.getPropertyValue('--si-live-w')); } catch { /* (not kept) */ }
-        this.live.view?.resize();
-      };
-      grip.addEventListener('pointermove', move);
-      grip.addEventListener('pointerup', up);
-      grip.addEventListener('pointercancel', up);
-    });
+    // (the width it was dragged to, before the edge says how wide it is)
     try { const w = localStorage.getItem('si.livePreviewWidth'); if (w) this.pane.style.setProperty('--si-live-w', w); } catch { /* (default) */ }
+    // (what app.css leaves the preview: the SI page keeps 380px beside the list, however wide this was dragged)
+    const liveWidth = (px: number): number => {
+      const pane = paneRoomOf(this.pane), tree = this.pane.querySelector('.si-tree')?.getBoundingClientRect().width ?? 0;
+      const room = pane ? Math.max(240, pane - tree - 380) : 900;
+      return Math.round(Math.max(240, Math.min(Math.min(900, room), px)));
+    };
+    this.liveEdge = paneEdge({
+      // (the preview itself: the pane has the Reviewing Pane's width beside it while that is open)
+      grip, pane: wrap, name: 'Live Preview',
+      width: () => { const w = parseFloat(this.pane.style.getPropertyValue('--si-live-w')); return Number.isFinite(w) && w > 0 ? w : null; },
+      shown: () => wrap.getBoundingClientRect().width || 400,
+      held: liveWidth,
+      set: (px, how) => {
+        if (px === null) this.pane.style.removeProperty('--si-live-w'); else this.pane.style.setProperty('--si-live-w', `${px}px`);
+        if (how === 'moving') return;
+        if (how === 'ended') { try { localStorage.setItem('si.livePreviewWidth', this.pane.style.getPropertyValue('--si-live-w')); } catch { /* (not kept) */ } }
+        this.live.view?.resize();
+      },
+      // (the SI page hidden: the preview has all the width, nothing to drag)
+      isFixed: () => this.pageCollapsed,
+    });
     const head = el('div', 'si-live-head');
     const title = el('span', 'si-live-title', 'Live Preview');
     const state = el('span', 'si-live-state muted');
@@ -5013,9 +5052,14 @@ export class SiMode {
     if (persist) try { localStorage.setItem('si.pageCollapsed', on ? 'on' : 'off'); } catch { /* (not kept) */ }
     this.pane.classList.toggle('si-page-off', on);
     if (this.ribbon) this.viewState();
-    // (nothing to drag with the page hidden)
+    // (nothing to move with the page hidden: the edge says why, and takes no key press, paneEdge)
     const grip = this.live.el.querySelector<HTMLElement>('.si-live-grip');
-    if (grip) grip.title = on ? '' : 'Drag to change the preview’s width';
+    if (grip) {
+      grip.title = on ? 'The Live Preview has the whole width while the SI page is hidden' : grip.dataset.tip ?? '';
+      // (a screen reader is told as the edge is fixed, not only when it is pressed)
+      if (on) grip.setAttribute('aria-disabled', 'true'); else grip.removeAttribute('aria-disabled');
+    }
+    this.edgesNow();
     const b = this.live.el.querySelector<HTMLButtonElement>('.si-page-fold');
     if (b) {
       const tip = on ? 'Show the SI page' : 'Hide the SI page so the Live Preview fills the width';
@@ -5226,42 +5270,35 @@ export class SiMode {
     if (pick && JSON.stringify(pick) !== JSON.stringify(this.pick)) { this.liveStay = true; this.go(pick); }
   }
 
-  /** The border between the tree and the page: dragged to make the tree wider or narrower (remembered on this computer). */
+  /** The list's edge, for the widths it reads out when the window or the Live Preview changes what there is room for. */
+  private treeEdge: { refresh(): void } | null = null;
+  /** The Live Preview's edge, for the same reason. */
+  private liveEdge: { refresh(): void } | null = null;
+  /** Say the widths of both edges again: the window, the Reviewing Pane or a fold changed what there is room for. */
+  private edgesNow(): void { this.treeEdge?.refresh(); this.liveEdge?.refresh(); }
+  /** The border between the tree and the page: dragged or moved with the keys to make the tree wider or narrower (remembered on this computer). */
   private treeGrip(): HTMLElement {
     const grip = el('div', 'si-tree-grip');
-    grip.title = 'Drag to change the width of the list';
-    grip.setAttribute('role', 'separator');
-    grip.setAttribute('aria-orientation', 'vertical');
-    grip.setAttribute('aria-label', 'Width of the list of sections and compounds');
-    const set = (w: number): void => { this.pane.style.setProperty('--si-tree-w', `${Math.round(Math.max(160, Math.min(640, w)))}px`); };
-    const keep = (): void => { try { localStorage.setItem('si.treeWidth', this.pane.style.getPropertyValue('--si-tree-w')); } catch { /* (not kept) */ } this.live.view?.resize(); };
-    grip.addEventListener('pointerdown', (e) => {
-      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
-      if (!dragPress(e)) return;
-      e.preventDefault();
-      grip.setPointerCapture(e.pointerId);
-      grip.classList.add('on');
-      const left = this.pane.getBoundingClientRect().left;
-      const was = this.pane.style.getPropertyValue('--si-tree-w');
-      const move = (ev: PointerEvent): void => set(ev.clientX - left);
-      const up = (ev: PointerEvent): void => {
-        grip.classList.remove('on');
-        grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
-        // (a drag the browser called off keeps the width it had: nothing is saved)
-        if (ev.type === 'pointercancel') {
-          if (was) this.pane.style.setProperty('--si-tree-w', was); else this.pane.style.removeProperty('--si-tree-w');
-          this.live.view?.resize();
-          return;
-        }
-        keep();
-      };
-      grip.addEventListener('pointermove', move);
-      grip.addEventListener('pointerup', up);
-      grip.addEventListener('pointercancel', up);
-    });
-    // (double-click: back to the standard width)
-    grip.addEventListener('dblclick', () => { this.pane.style.removeProperty('--si-tree-w'); try { localStorage.removeItem('si.treeWidth'); } catch { /* */ } this.live.view?.resize(); });
+    // (the width it was left at, before the edge says how wide the list is)
     try { const w = localStorage.getItem('si.treeWidth'); if (w) this.pane.style.setProperty('--si-tree-w', w); } catch { /* (standard width) */ }
+    this.treeEdge = paneEdge({
+      grip, pane: this.tree, side: 'left', name: 'list of sections and compounds',
+      width: () => { const w = parseFloat(this.pane.style.getPropertyValue('--si-tree-w')); return Number.isFinite(w) && w > 0 ? w : null; },
+      shown: () => this.tree.getBoundingClientRect().width || 260,
+      // (what app.css leaves the list: the page keeps 380 px beside it, and the preview 240)
+      held: (px) => {
+        const pane = paneRoomOf(this.pane), room = pane ? Math.max(160, pane - (this.liveShut ? 402 : 620)) : 640;
+        return Math.round(Math.max(160, Math.min(Math.min(640, room), px)));
+      },
+      set: (px, how) => {
+        if (px === null) this.pane.style.removeProperty('--si-tree-w'); else this.pane.style.setProperty('--si-tree-w', `${px}px`);
+        grip.classList.toggle('on', how === 'moving');
+        if (how === 'moving') return;
+        // (Home and a double-click give it the usual width again, which is not a width to remember)
+        if (how === 'ended') try { if (px === null) localStorage.removeItem('si.treeWidth'); else localStorage.setItem('si.treeWidth', `${px}px`); } catch { /* (not kept) */ }
+        this.live.view?.resize();
+      },
+    });
     return grip;
   }
 
@@ -5327,6 +5364,8 @@ export class SiMode {
     try { localStorage.setItem('si.livePreview', on ? 'on' : 'off'); } catch { /* (not kept) */ }
     this.live.el.classList.toggle('off', !on);
     this.pane.classList.toggle('si-live-off', !on);
+    // (the list has room for more, or less, with the preview folded away)
+    this.edgesNow();
     // (shown by hand: it stays open on this page, even one it has nothing to show for)
     this.liveAsked = on;
     for (const b of this.ribbon.querySelectorAll('[data-si="live-preview"]')) b.setAttribute('aria-pressed', String(on));
@@ -5491,6 +5530,10 @@ export class SiMode {
       if (!spectra && !blank) doc = addFlagComments(doc, got.sources, got.blocks, p, { withResolved: SiMode.showResolved, anchors: flags.anchors, raw: true, labels: flags.labels });
       if (!blank) {
         const pv = await this.livePreview();
+        // (typing in the other project's text, still being saved there: this one is shown after it)
+        if (!pv.holds(p)) { L.host.hidden = true; await pv.flush().catch(() => {}); }
+        if (this.project !== p) return;
+        L.host.hidden = false;
         const ro = p.readOnly;
         pv.show({
           compiled: { ...got, doc }, flags, key, owner: p, editable: !spectra && !ro, gen, keepSpace: spectra,
@@ -5500,6 +5543,8 @@ export class SiMode {
         // (a comment just added: its card opened, once this compile has it)
         if (this.pendingFlag && [...flags.anchors.values()].includes(this.pendingFlag)) { pv.showFlag(this.pendingFlag); this.pendingFlag = null; }
         L.shown = key;
+        // (the other project's text is still there, its typing not saved yet: tried again)
+        if (!pv.holds(p)) { L.shown = ''; L.host.hidden = true; L.empty.hidden = false; L.empty.textContent = 'Updating…'; this.liveSoon(2000); }
         this.showZoom(!!this.tab);
       }
       const n = got.notes.length;
@@ -5512,6 +5557,8 @@ export class SiMode {
       L.state.textContent = '⚠ Not updated';
       L.notice.hidden = true;
       L.state.title = e instanceof Error ? e.message : String(e);
+      // (nothing of this project was shown yet: the other project's pages stay hidden)
+      if (this.project === p && (L.host.hidden || (this.preview && !this.preview.holds(p)))) { L.host.hidden = true; L.empty.hidden = false; L.empty.textContent = 'The preview could not be made.'; }
       // (what is shown is out of date: the next page chosen compiles again, not only moves over the old one)
       this.liveDirty = true;
       L.shown = '';
@@ -5891,14 +5938,19 @@ export class SiMode {
     if (!this.factsReady(c, p)) return undefined;
     const v = valuesOf(c).hrms;
     const value = v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {};
-    let peaks: Peak[] | null = null;
+    let peaks: Peak[] | null = null, charge = 0;
     try {
+      charge = parseAdduct(hrmsAdduct(value) || '[M+H]+').charge;
       const sp = hrmsSpecies(this.factsOf(c, p), value);
       peaks = sp ? hrmsCalc(sp.info, hrmsAdduct(value), '', hrmsTolerance(p.settings)).peaks : null;
     } catch (e) { if (!(e instanceof ChemError)) throw e; }
-    if (!peaks?.length) return null;
+    if (!peaks?.length) {
+      // (its structure could not be read, or the chemistry engine gave nothing for it: no reason to clear a value)
+      const mol = p.hasStructure(c) ? this.kept(p).mols.get(c.id) : null;
+      return mol === '' || (mol && (this.factsFailed.has(mol) || this.facts.get(mol)?.error)) ? undefined : null;
+    }
     const reports = await Promise.all(items.map((i) => this.readReportFile(c, String(i.file), p)));
-    return chooseMatch(reports, peaks, hrmsTolerance(p.settings));
+    return chooseMatch(withFilledFrom(reports, value), peaks, hrmsTolerance(p.settings), charge);
   }
 
   /**
@@ -5912,7 +5964,12 @@ export class SiMode {
     const value = v as Json;
     if (!reportItems(c).length && !(FOUND_FROM_KEY in value)) return false;
     const m = await this.reportMatch(c, p);
-    if (m === undefined) return false;
+    if (m === undefined) {
+      // (nothing can be checked now, but a value whose report was removed goes with it)
+      const from = foundIsFromReport(value) ? String((value[FOUND_FROM_KEY] as Json).file) : null;
+      if (from === null || reportItems(c).some((i) => String(i.file) === from)) return false;
+      return updateFound(value, null) !== '';
+    }
     this.kept(p).reportMatches.set(c.id, m);
     const before = JSON.stringify(value);
     updateFound(value, m);
@@ -6111,8 +6168,8 @@ export class SiMode {
     if (said.length) this.host.flash(said.join(' '), failed.length ? 10000 : undefined);
   }
 
-  /** The fill of a compound's Found box that could not be saved (its value and the reports' match), not tried again until one of them changes. */
-  private readonly fillFailed = new WeakMap<SiCompound, string>();
+  /** The fill of a compound's Found box that could not be saved (its value and the reports' match), and when that was: not tried again at once until one of them changes. */
+  private readonly fillFailed = new WeakMap<SiCompound, { fill: string; at: number }>();
 
   /** The found-m/z note and the "differs" warning, once the reports are read; fills Found when it should be. */
   private paintReports(c: SiCompound): void {
@@ -6130,13 +6187,19 @@ export class SiMode {
       // (not straight after an Undo or Redo, which would put back the fill it took back, and Undo never get past it)
       const j = journalOf(p.folder);
       const undone = !!j && this.kept(p).undone.get(c.id) === j.written;
-      // (nor one that could not be saved: the save's end draws this again, and the same fill would be tried without end)
-      const fill = JSON.stringify([value, m]);
-      if (!p.readOnly && !undone && this.fillFailed.get(c) !== fill && updateFound(structuredClone(value), m)) {
+      // (nor one that could not be saved a moment ago: the save's end draws this again, and the same fill would be tried without end; later it is tried again)
+      const fill = JSON.stringify([value, m]), tried = this.fillFailed.get(c), waits = tried?.fill === fill && Date.now() - tried.at < FILL_AGAIN;
+      if (!p.readOnly && !undone && !waits && updateFound(structuredClone(value), m)) {
         // (in place: the page's fields, perhaps being typed in, are not made again)
         await this.act(async () => {
-          this.fillFailed.set(c, fill);
-          await this.saveFound(c, p);
+          this.fillFailed.set(c, { fill, at: Infinity });
+          // (the wait starts when the save has failed: one that fails slowly would be tried without end)
+          try { await this.saveFound(c, p); } catch (e) {
+            this.fillFailed.set(c, { fill, at: Date.now() });
+            // (nobody asked for this one: made again later, it never goes over what another program has there)
+            if (e instanceof ChangedOutsideError) p.asking(e);
+            throw e;
+          }
           this.fillFailed.delete(c);
         }, false, c, undefined, 'Edit', c.folder);
         return;
@@ -6867,7 +6930,8 @@ export class SiMode {
       // (nor in its place once reports were taken out or put in: that can be the other one's)
       const isMoved = list.length !== lines.filter((x) => !x.isGone).length, isOthers = (k: number): boolean => hasTwin && !!partText(list[k].label);
       const only = named.includes(at) && !(isMoved && isOthers(at)) ? at : named.length === 1 && !isOthers(named[0]) ? named[0] : -1;
-      const same = list[at] && isIt(list[at]) ? at : list.findIndex(isIt), i = same >= 0 ? same : only;
+      // (one that got an ID in its place is this line's, whatever other report says the same)
+      const same = (list[at] && isIt(list[at])) || (only === at && !isMoved) ? at : list.findIndex(isIt), i = same >= 0 ? same : only;
       f(list, i);
       return p.setValue(c, 'nmr', list);
     };
@@ -6885,8 +6949,9 @@ export class SiMode {
         const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(list[at]?.id) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
         const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
         const { id: _id, label, ...rest } = JSON.parse(shown.now) as Json;
-        // (its label too, unless a report has it: a label names one)
-        const next = Object.assign(to ?? { ...rest, ...(partText(label) && !list.some((x) => partText(x.label).trim() === partText(label).trim() && partText(x.nucleus) === nucleus(shown.now)) ? { label } : {}) }, part);
+        // (its label too, unless a report of the nucleus it has now has it: a label names one)
+        const nuc = partText(part.nucleus) || nucleus(shown.now);
+        const next = Object.assign(to ?? { ...rest, ...(partText(label) && !list.some((x) => partText(x.label).trim() === partText(label).trim() && reportNucleus(partText(x.nucleus)) === reportNucleus(nuc)) ? { label } : {}) }, part);
         if (!to) list.push(next);
         shown.next = JSON.stringify(next);
       }).then(() => { shown.now = shown.next; }));
@@ -7055,6 +7120,8 @@ export class SiMode {
         { value: 'cancel', label: 'Cancel' }, { value: 'theirs', label: 'Use the Other Version' }, { value: 'mine', label: 'Keep Mine', primary: true, careful: true },
       ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).then((pick) => {
       this.isAsking = false;
+      // (Cancel in a field leaves the other version too)
+      if (pick === 'theirs' || (pick === 'cancel' && !isText)) p.takeTheirs(e);
       if (this.project !== p || pick === 'cancel') return;
       if (pick === 'mine') { p.keepMine(e); mine(); } else theirs();
     });
@@ -7242,11 +7309,11 @@ export class SiMode {
   /** Something typed since it was last all saved (commitAll), when that was, and whether a character is being composed. */
   /** Structures of the project being drawn in the editor: they go into a page that others' changes would replace. */
   private drawings = 0;
-  private draw(contents: Parameters<SiModeHost['editStructure']>[0], title: string, done: Parameters<SiModeHost['editStructure']>[2], style?: Parameters<SiModeHost['editStructure']>[3]): void {
+  private draw(contents: Parameters<SiModeHost['editStructure']>[0], title: string, done: Parameters<SiModeHost['editStructure']>[2], style?: Parameters<SiModeHost['editStructure']>[3], place?: string): void {
     this.drawings++;
     let isOver = false;
     const over = (): void => { if (!isOver) { isOver = true; this.drawings--; } };
-    try { this.host.editStructure(contents, title, (got) => { over(); done(got); }, style); } catch (e) { over(); throw e; }
+    try { this.host.editStructure(contents, title, (got) => { over(); done(got); }, style, place); } catch (e) { over(); throw e; }
   }
   /** Others' changes are being put in the project shown, or in another tab's. */
   isTakingIn = false;
@@ -7255,10 +7322,15 @@ export class SiMode {
   private composing = false;
   private watchTyping(): void {
     // (a comment being written in the Reviewing Pane is nothing of the project yet)
-    const isOwn = (e: Event): boolean => e.target instanceof Element && !!e.target.closest('.si-review');
-    this.pane.addEventListener('input', (e) => { if (isOwn(e)) return; this.isTyped = true; this.typedAt = Date.now(); }, true);
-    this.pane.addEventListener('compositionstart', (e) => { if (!isOwn(e)) this.composing = true; }, true);
-    this.pane.addEventListener('compositionend', () => { this.composing = false; }, true);
+    // (nor a search box: Find in the Live Preview types nothing into the project, and typing in one
+    // would have the page ask about work that was never a change)
+    const isOwn = (e: Event): boolean => e.target instanceof Element && !!(e.target.closest('.si-review') || e.target.closest('.doc-find') || e.target.matches('input[type="search"]'));
+    // (the ribbon as well as the pane: the Cover Page's spacing boxes are in the ribbon)
+    for (const root of [this.pane, this.ribbon]) {
+      root.addEventListener('input', (e) => { if (isOwn(e)) return; this.isTyped = true; this.typedAt = Date.now(); }, true);
+      root.addEventListener('compositionstart', (e) => { if (!isOwn(e)) this.composing = true; }, true);
+      root.addEventListener('compositionend', () => { this.composing = false; }, true);
+    }
   }
 
   /**
@@ -8387,7 +8459,7 @@ export class SiMode {
       case 'new-comment': await this.newComment(); return;
       case 'comment-prev': case 'comment-next': {
         const pv = this.preview;
-        const list = pv && this.liveOn ? pv.comments.placed() : [];
+        const list = pv && this.liveOn && pv.holds(this.project) ? pv.comments.placed() : [];
         if (!pv || !list.length) { this.host.flash(this.liveOn ? 'No flags or comments in the Live Preview.' : 'Turn on View ▸ Live Preview to go through the flags and comments.'); return; }
         const at = list.findIndex((x) => x.id === pv.comments.active);
         const next = cmd === 'comment-next' ? (at + 1) % list.length : (at <= 0 ? list.length : at) - 1;
@@ -8523,6 +8595,7 @@ export class SiMode {
       case 'nav-pane':
         this.pane.classList.toggle('si-tree-off');
         try { localStorage.setItem('si.navPane', this.pane.classList.contains('si-tree-off') ? 'off' : 'on'); } catch { /* (not kept) */ }
+        this.edgesNow();
         requestAnimationFrame(() => this.live.view?.resize());
         this.viewState();
         return;

@@ -20,7 +20,7 @@ import { newGroupNumber } from '../group-numbers';
 import { atomNormal, facingBond, inPerspective, outOfFrame } from './atom-frame';
 import type { ParameterSet } from './huckel';
 import { lobeAlong, lobeLength, lobeStart } from './lobe-3d';
-import { facingViewer, isUpper, labelGap, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, type OrbitalLook, type OrbitalStyle } from './orbitals';
+import { angleOfDir, facingViewer, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
 import type { V3 } from './perspective';
 import { piSurface, type SurfaceAtom, SHEET_EDGES } from './pi-surface';
 import { bondKey, piSystems, solvePi, type PiSettings, type PiSolution, type PiSystem } from './pi-system';
@@ -31,7 +31,7 @@ export const PI_KIND = 'pi';
 export const isPiPart = (s: Pick<Shape, 'orb'>): boolean => s.orb?.kind === PI_KIND && !!s.orb.pi;
 
 /** Whether a part is one of the blended surface's, not a lobe. */
-const isSheet = (s: Pick<Shape, 'orb'>): boolean => s.orb!.style === 'mo' && s.orb!.pi!.sheet !== undefined;
+export const isSheet = (s: Pick<Shape, 'orb'>): boolean => s.orb!.style === 'mo' && s.orb!.pi!.sheet !== undefined;
 
 /** The place in the system of the atom a lobe is on. */
 const half = (s: Pick<Shape, 'orb'>): number => Math.floor(s.orb!.part / 2);
@@ -205,6 +205,17 @@ function upright(doc: Doc, atoms: readonly number[]): V3 {
   return !ring && across < 0.4 * long && yy > xx ? [1, 0, 0] : [0, -1, 0];
 }
 
+/**
+ * Which way a p orbital starts on a flat drawing, in degrees clockwise from up: the way all of its π system's do, so that they
+ * are drawn parallel. Up the page, as textbooks draw them, unless the system runs up the page: along its bonds they would be read as σ orbitals.
+ */
+export function pageAngle(doc: Doc, atom: number): number {
+  const got = doc.atoms.has(atom) ? piSystems(doc, [atom]) : 'none';
+  if (typeof got === 'string') return 0;
+  const u = upright(doc, got[0].atoms.map((a) => a.id));
+  return Math.abs(u[0]) > Math.abs(u[1]) ? angleOfDir({ x: u[0], y: u[1] }) : 0;
+}
+
 /** In perspective, the sizes of the farthest and the nearest lobes, as shares of the size in the middle: enough to show the depth without distorting the orbital. */
 export const NEAR_SCALE: [number, number] = [0.8, 1.1];
 /** The least and the most a lobe can be scaled to. */
@@ -273,7 +284,7 @@ function partsOf(doc: Doc, m: Made): { atom: number; shape: Omit<Shape, 'id'> }[
       const way = end ? neg(up) : up, dir = laid(way), near = deep ? Math.max(-1, Math.min(1, round(d[i] + (way[2] * full) / 2 / deepness, 100))) : d[i], len = full * scaleOf(look, near), off = !!m.off?.has(`${atom}|${end}`), seen = !blended && !off && share(m.c[i], top, look.equal) > NODE;
       const orb = orbOf(2 * i + end, up, deep ? way[2] > NEARER : level && isUpper(up[1], !end), tag({ ...(off ? { off: true } : {}), ...(solid || look.near ? { d: near } : {}) }, m.c[i], m.settings.atoms?.get(atom)));
       if (seen) orb.gap = round(lobeStart(dir, gap), 1e6);
-      const shape = seen ? { ...lobeAlong(a, dir, len, gap), ...paint(look, orb) } : { ...nothing(a), ...(blended && level ? { rot: lobeAlong(a, way, 1).rot } : {}) };
+      const shape = seen ? { ...lobeAlong(a, dir, len, gap), ...paint(look, orb) } : { ...nothing(a), ...(blended && look.side ? { rot: lobeAlong(a, way, 1).rot } : {}) };
       out.push({ atom, shape: { ...shape, orb: seen ? offLabels(doc, atom, { ...shape, orb }) : orb }, depth: z[i] + (way[2] * len) / 2 });
     }
   });
@@ -297,10 +308,6 @@ const round = (v: number, k: number): number => Math.round(v * k) / k || 0;
 /** The part of an atom at a node: a speck with no line and no fill. */
 const nothing = (a: Vec): Omit<Shape, 'id'> => ({ kind: 'geo', geo: ORBITAL_LOBE, x1: a.x - 0.05, y1: a.y - 0.05, x2: a.x + 0.05, y2: a.y + 0.05, filled: false, lineWidth: 0 });
 
-/** What of a lobe's outline can be changed by hand, and what of its paint, which its phase gives it otherwise. */
-const OUTLINE = ['lineWidth', 'dashed', 'dotted', 'hashSpacing', 'bold', 'lineTransparency', 'shadow', 'shadowSize', 'shadowColor', 'shadowOpacity', 'shadowAngle', 'shadowBlur', 'transparency', 'color'] as const;
-const PAINT = ['filled', 'fillColor', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'shadeSteps', 'pattern', 'patternColor', 'patternSize', 'patternTransparency'] as const;
-
 /** The paint of a part, by its place in the object and the sign of its coefficient. */
 function paint(look: Pick<PiLook, 'look' | 'colours' | 'flip' | 'style' | 'clear' | 'line'>, orb: OrbitalTag): Partial<Shape> {
   const pi = orb.pi!;
@@ -320,20 +327,6 @@ function sheetPaint(look: Pick<PiLook, 'look' | 'colours' | 'flip' | 'clear' | '
   return edge < 4 ? { filled: true, fillColor: c, color: c, lineWidth: 0, transparency: see(0.82) } : { filled: true, fillColor: tint(c, 0.9), color: c, lineWidth: 0, transparency: see(0.9) };
 }
 
-/** What was changed by hand on a lobe, against the paint its object gave it. */
-function byHand(s: Shape, look: PiLook): Partial<Shape> {
-  const given = paint(look, s.orb!) as Record<string, unknown>, now = s as unknown as Record<string, unknown>, out: Record<string, unknown> = {};
-  // (a color is the same in small letters and capitals; "off" is the same as not set)
-  const plain = (v: unknown) => (typeof v === 'string' ? v.toLowerCase() : v || undefined);
-  for (const k of [...OUTLINE, ...PAINT]) if (plain(now[k]) !== plain(given[k])) out[k] = now[k];
-  return out;
-}
-/** What all of these have alike. */
-function shared(all: Partial<Shape>[]): Partial<Shape> {
-  const [first, ...rest] = all as Record<string, unknown>[];
-  return Object.fromEntries(Object.entries(first ?? {}).filter(([k, v]) => rest.every((o) => k in o && o[k] === v)));
-}
-
 /** Put the parts in the drawing (inside an edit), in the place of `was` where given: the same shapes, group and layer as far as they go. */
 function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; clear?: boolean } = {}): number[] {
   const slots = [...was].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id), first = slots[0];
@@ -351,14 +344,14 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
     if (s.orb!.pi!.off && !(isSheet(s) && old.look.level !== m.look.level)) off.add(lobe(s, atom));
     // (in another style the lobes are other things, or there are none)
     if (!shows(s) || restyle) continue;
-    const h = byHand(s, drawnAs!);
+    const h = lobeByHand(s, paint(drawnAs!, s.orb!));
     // (new phases, or their colors, chosen for the whole object: painted in them)
-    if (repaint.paint) for (const k of PAINT) delete h[k];
+    if (repaint.paint) for (const k of LOBE_PAINT) delete h[k];
     if ((repaint.paint || repaint.clear) && isSheet(s)) delete h.transparency;
     hand.set(lobe(s, atom), h);
   }
   // (what every lobe has, and what every edge of a surface's light)
-  const common = shared([...hand].flatMap(([k, h]) => (k[0] === 's' ? [] : [h])));
+  const common = sharedLook([...hand].flatMap(([k, h]) => (k[0] === 's' ? [] : [h])));
   // (a lobe deleted by hand stays deleted; one missing beside its other half was taken off in another program)
   for (const k of there.keys()) if (k[0] !== 's') { const other = `${k.slice(0, -1)}${1 - Number(k.slice(-1))}`; if (!there.has(other)) off.add(other); }
   const wanted = partsOf(doc, { ...m, off });
@@ -384,8 +377,17 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
 export function putPi(doc: Doc, system: PiSystem, look: PiLook, part = false): number[] {
   const s = solvePi(system);
   if (!s) return [];
-  const atoms = system.atoms.map((a) => a.id), side = look.side && !atoms.some((id) => inPerspective(doc, id)) && upright(doc, atoms);
+  const atoms = system.atoms.map((a) => a.id), side = look.side && noPlaneOwn(doc, atoms) && upright(doc, atoms);
   return put(doc, { atoms, c: coefficients(s, look.level), look, up: side ? atoms.map(() => side) : facing(normalsOf(doc, atoms)), settings: {}, part, id: newOrbitalId(doc) });
+}
+
+/**
+ * Whether the drawing says nothing about which way the π system's own plane faces, so a side view
+ * stands the lobes up the page: no atom of it is drawn in perspective, or none has a plane of its
+ * own whatever its depth, as at an ethylene or a C≡O, whose two atoms are a line and no plane.
+ */
+function noPlaneOwn(doc: Doc, atoms: readonly number[]): boolean {
+  return !atoms.some((id) => inPerspective(doc, id)) || !atoms.some((id) => atomNormal(doc, id));
 }
 
 /** The side toward the reader, or up the page for a system seen edge-on. */
@@ -396,7 +398,7 @@ function facing(up: V3[]): V3[] {
 
 /** Which way the lobes point now, on the side the structure's turning took them to. */
 function upNow(doc: Doc, o: PiObject, atoms: number[]): V3[] {
-  if (o.look.side && !atoms.some((id) => inPerspective(doc, id))) {
+  if (o.look.side && noPlaneOwn(doc, atoms)) {
     // (never turned: as they start on the atoms the system has now)
     const side = sideOf(doc, o), start = upright(doc, o.atoms.filter((a) => a !== undefined)), now = (atoms.length !== o.atoms.length || atoms.some((id) => !o.atoms.includes(id))) && dot(side, start) > 1 - 1e-4 ? upright(doc, atoms) : side;
     return atoms.map(() => now);
@@ -439,7 +441,8 @@ export function redrawPi(doc: Doc, parts: Shape[], asked: PiPatch = {}, settings
   // (one limit of the perspective changed: each object keeps its other one)
   const { blended, far, nearest, ...rest } = asked, limits = o.look.scale ?? NEAR_SCALE, given: Partial<PiLook> = far === undefined && nearest === undefined ? { ...rest } : { ...rest, scale: [far ?? Math.min(limits[0], nearest!), nearest ?? Math.max(limits[1], far!)] }, look: Partial<PiLook> = blended === undefined || blended === (o.look.style === 'mo') ? given : { ...given, ...restyled(o.look, blended) };
   const sol = solutionOf(doc, settings ? { ...o, settings } : o);
-  if (!sol) return null;
+  // (its atoms are no π system any more: the lobes stay, but the bonds under them can still be drawn as they are, never as single bonds alone)
+  if (!sol) { if ('sigma' in asked && !asked.sigma) for (const s of o.parts) { const { sigma: _, ...pi } = s.orb!.pi!; doc.updateShape(s.id, { orb: { ...s.orb!, pi } }); } return null; }
   const next = { ...o.look, ...look };
   // (no more than a file is read with, or it would be another size when it is opened again)
   const within = (v: number) => Math.max(LOBE_SCALES[0], Math.min(LOBE_SCALES[1], v || 1));
@@ -447,8 +450,11 @@ export function redrawPi(doc: Doc, parts: Shape[], asked: PiPatch = {}, settings
   if (next.scale) { const [a, b] = next.scale.map(within); next.scale = [Math.min(a, b), Math.max(a, b)]; }
   next.level = Math.max(-1, Math.min(sol.result.orbitals.length - 1, Math.round(next.level)));
   // (on a flat drawing, to face the viewer: upright; no longer to: off the atoms' own planes)
-  // (a tilted molecule's lobes keep the side they are on)
-  const from = !('side' in look) || !!look.side === !!o.look.side || o.atoms.some((id) => inPerspective(doc, id!)) ? o : { ...o, look: next, parts: o.parts.map((s) => ({ ...s, orb: { ...s.orb!, up: undefined }, ...(s.pin ? { pin: { ...s.pin, dir3: undefined } } : {}) })) };
+  // (a tilted molecule's lobes keep the side they are on, but a system with no plane of its own,
+  // an ethylene turned in space, keeps nothing but an axis up the page, which says nothing about
+  // where its p orbitals point: that one is worked out again)
+  const kept = !noPlaneOwn(doc, o.atoms.filter((a): a is number => a !== undefined));
+  const from = !('side' in look) || !!look.side === !!o.look.side || kept ? o : { ...o, look: next, parts: o.parts.map((s) => ({ ...s, orb: { ...s.orb!, up: undefined }, ...(s.pin ? { pin: { ...s.pin, dir3: undefined } } : {}) })) };
   const atoms = o.atoms as number[];
   return put(doc, { atoms, c: coefficients(sol, next.level), look: next, up: upNow(doc, from, atoms), settings: settings ?? o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts, { paint: 'look' in look || 'colours' in look || 'flip' in look, clear: 'clear' in look });
 }
@@ -484,8 +490,9 @@ export function refitPi(doc: Doc, parts: Shape[], changed: boolean): void {
     put(doc, { atoms, c, look: { ...o.look, level }, up: upNow(doc, o, atoms), settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts);
     return;
   }
-  const deep = ids.some((id) => inPerspective(doc, id));
-  if (o.look.side && !deep) {
+  // (a system whose atoms are a line and no plane, an ethylene or a C=O tilted on the page, has no
+  // plane of its own to be read from however deep its structure is drawn: it turns with the drawing)
+  if (o.look.side && noPlaneOwn(doc, ids)) {
     // (its structure was in perspective until now: as they start on any flat drawing)
     if (o.parts.some((s) => Math.abs(s.orb!.up?.[2] ?? 0) > 1e-3)) { const side = upright(doc, ids); put(doc, { atoms: ids, c: o.c, look: o.look, up: ids.map(() => side), settings: o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts); return; }
     // turned on the page, they turn with the structure (chem/pins.ts), and are upright no more

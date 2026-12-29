@@ -6,6 +6,7 @@
 import { parseNoDoctype } from './xml';
 import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { customDash, dmlFraction } from './dml-color';
+import { COLOR_TURNS, groundScheme } from './chart-theme';
 import { drawingColour } from './xlsx-print';
 import { xml, xmlAttr, hex6, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
@@ -44,7 +45,7 @@ function chartStyleXml(): string {
 /** A chart colour part: the theme's six accents in turn, then lighter and darker turns of them. */
 function chartColorsXml(): string {
   const accents = [1, 2, 3, 4, 5, 6].map((i) => `<a:schemeClr val="accent${i}"/>`).join('');
-  const turns = [[], [60000], [80000, 20000], [80000], [60000, 40000], [50000]]
+  const turns = COLOR_TURNS
     .map(([mod, off]) => `<cs:variation>${mod ? `<a:lumMod val="${mod}"/>` : ''}${off ? `<a:lumOff val="${off}"/>` : ''}</cs:variation>`).join('');
   return `<cs:colorStyle xmlns:cs="${CS_NS}" xmlns:a="${A_NS}" meth="cycle" id="10">${accents}${turns}</cs:colorStyle>`;
 }
@@ -262,16 +263,22 @@ export function cappedLabels(data: SeriesData[]): SeriesData[] {
   return data.map((d) => ({ ...d, name: fit(d.name), cats: d.cats.map(fit), ...(d.texts ? { texts: d.texts.map(fit) } : {}), ...(d.levels ? { levels: d.levels.map((l) => l.map(fit)) } : {}) }));
 }
 
-/** The chart part of a chart, with a copy of its numbers. */
-export function chartXml(c: Chart, data: SeriesData[]): string {
+/** A chart's background as a fill: none, its color, or in a workbook (`inTheme`) the theme's own while it is that. */
+const groundXml = (c: Chart, inTheme: boolean): string => {
+  const scheme = inTheme ? groundScheme(c) : undefined;
+  return c.background === 'none' ? '<a:noFill/>' : scheme ? `<a:solidFill>${scheme}</a:solidFill>` : fill(c.background ?? '#ffffff');
+};
+
+/** The chart part of a chart, with a copy of its numbers (`inTheme`: a workbook's, whose background can be a color of its theme). */
+export function chartXml(c: Chart, data: SeriesData[], inTheme = false): string {
   data = cappedLabels(data);
-  if (isChartEx(c.kind)) return chartExXml(c, data);
+  if (isChartEx(c.kind)) return chartExXml(c, data, inTheme);
   // a chart of levels is written as bars of the same cells (a bar for each level of each row), since
   // Excel draws no Sankey chart or decomposition tree and can't drill into a treemap; our own copy
   // brings it back when the file is opened here (sameChartData)
   if (hasLevels(c.kind)) {
     const { path: _drilled, ...asBars } = c;
-    return chartXml({ ...asBars, kind: 'bar', legend: c.series.length > 1 ? 'right' : 'none' }, data);
+    return chartXml({ ...asBars, kind: 'bar', legend: c.series.length > 1 ? 'right' : 'none' }, data, inTheme);
   }
   const sizePt = (c.fontSize ?? 12) * 0.75;
   const all = (k: SerKind) => c.series.map((s, i) => serXml(c, s, i, data[i], k)).join('');
@@ -338,7 +345,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
   // Excel's automatic title, as the file had it
   const autoTitle = c.title ? undefined : c.autoTitle;
   const legend = c.legend === 'none' ? '' : `<c:legend>${v('legendPos', c.legend === 'right' ? 'r' : c.legend === 'top' ? 't' : 'b')}${v('overlay', false)}</c:legend>`;
-  const bg = c.background === 'none' ? '<a:noFill/>' : fill(c.background ?? '#ffffff');
+  const bg = groundXml(c, inTheme);
   const border = c.border === false ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="9525">${fill('#d9d9d9')}</a:ln>`;
   return `<c:chartSpace xmlns:c="${C_NS}" xmlns:a="${A_NS}" xmlns:r="${R_NS}">${v('roundedCorners', false)}` +
     `<c:chart>${titleXml(c.title, c.titleSize ? c.titleSize * 0.75 : sizePt * 1.4, false, c.titleRuns)}${autoTitle === 'title' ? '<c:title><c:overlay val="0"/></c:title>' : ''}${v('autoTitleDeleted', !c.title && !autoTitle)}<c:plotArea><c:layout/>${plot}</c:plotArea>${legend}` +
@@ -364,7 +371,7 @@ const exAttrs = (o: Record<string, string | undefined>) => Object.entries(o).fil
  * numbers of each series as a block of data with its reference, the series with how they are
  * binned or what of the boxes is shown, and the axes.
  */
-export function chartExXml(c: Chart, data: SeriesData[]): string {
+export function chartExXml(c: Chart, data: SeriesData[], inTheme = false): string {
   const sizePt = (c.fontSize ?? 12) * 0.75;
   const hist = c.kind === 'histogram';
   const series = hist ? c.series.slice(0, 1) : c.series;
@@ -399,7 +406,7 @@ export function chartExXml(c: Chart, data: SeriesData[]): string {
   const axes = `<cx:axis id="0"><cx:catScaling${hist ? ' gapWidth="0"' : ' gapWidth="1"'}/>${axisTitle(c.x)}${gridEx(!!c.x.grid)}<cx:tickLabels/></cx:axis>` +
     `<cx:axis id="1"><cx:valScaling${exAttrs({ max: exNum(c.y.max), min: exNum(c.y.min), majorUnit: exNum(c.y.step) })}/>${axisTitle(c.y)}${gridEx(c.y.grid !== false)}<cx:tickLabels/>${numFmt(c.y)}</cx:axis>`;
   const legend = c.legend === 'none' ? '' : `<cx:legend pos="${c.legend === 'right' ? 'r' : c.legend === 'top' ? 't' : 'b'}" align="ctr" overlay="0"/>`;
-  const bg = c.background === 'none' ? '<a:noFill/>' : fill(c.background ?? '#ffffff');
+  const bg = groundXml(c, inTheme);
   const border = c.border === false ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="9525">${fill('#d9d9d9')}</a:ln>`;
   return `<cx:chartSpace xmlns:a="${A_NS}" xmlns:r="${R_NS}" xmlns:cx="${CX_NS}">` +
     `<cx:chartData>${blocks}</cx:chartData>` +
@@ -508,7 +515,7 @@ export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: num
   const chartTitle = readTitle(kid(ch, 'title'));
   putTitle(chart, chartTitle);
   const chartSp = kid(root, 'spPr');
-  if (kid(chartSp, 'noFill')) chart.background = 'none'; else setScheme(chart, chartSp);
+  setGround(chart, chartSp);
   // the chart's own text size and the title's, as for the older chart part (readChartXml), so a
   // title's size kept here is not taken for one changed in Excel
   const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
@@ -660,8 +667,14 @@ const groundIn = (sp: Element | null): string | undefined => {
   return all ? `#${sum.map((x) => Math.round(x / all).toString(16).padStart(2, '0')).join('')}` : undefined;
 };
 
-/** A chart's background that is one color of the theme, kept as that (Chart.backgroundScheme). */
-const setScheme = (chart: Chart, sp: Element | null): void => { const scheme = kid(sp, 'solidFill') ? paintIn(sp)?.scheme : undefined; if (scheme) chart.backgroundScheme = scheme; };
+/** A chart's background: none (also a color with nothing of it showing), a color (white is what one without has), or one of the theme, kept as that (Chart.backgroundScheme). */
+const setGround = (chart: Chart, sp: Element | null): void => {
+  const solid = kid(sp, 'solidFill'), alpha = kid(kids(solid)[0] ?? null, 'alpha')?.getAttribute('val');
+  if (kid(sp, 'noFill') || (alpha && dmlFraction(alpha, 1) <= 0)) { chart.background = 'none'; return; }
+  const color = groundIn(sp), scheme = color || !solid ? undefined : paintIn(sp)?.scheme;
+  if (color && color !== '#ffffff') chart.background = color;
+  else if (scheme) chart.backgroundScheme = scheme;
+};
 
 function readAxis(ax: Element | null): ChartAxis {
   if (!ax) return {};
@@ -771,9 +784,6 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
       if (icpt !== undefined) f.intercept = icpt;
       if (fw) f.forward = fw;
       if (bw) f.backward = bw;
-      const tc = paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr'));
-      if (tc?.color && tc.color !== s.color) f.color = tc.color;
-      else if (tc?.scheme && (s.color || tc.scheme !== s.scheme)) f.scheme = tc.scheme;
       s.fit = f;
     } else lost.add(t === 'movingAvg' ? 'moving average trendlines' : 'trendlines of an unknown kind');
   }
@@ -800,6 +810,12 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     } else if (t) lost.add('standard error bars on charts');
     // bars up or down only (c:errBarType; unset: both)
     if (s.errors && (dir === 'plus' || dir === 'minus')) s.errors.dir = dir;
+  }
+  // (a trendline's own color, where it isn't its series': the sticks' of a spectrum, above)
+  if (s.fit) {
+    const tc = paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr'));
+    if (tc?.color && tc.color !== s.color) s.fit.color = tc.color;
+    else if (tc?.scheme && (s.color || tc.scheme !== s.scheme)) s.fit.scheme = tc.scheme;
   }
   for (const k of Object.keys(s) as (keyof Series)[]) if (s[k] === undefined) delete s[k];
   return s;
@@ -879,9 +895,22 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const valAxes = kids(plot, 'valAx'), catAxes = kids(plot, 'catAx').concat(kids(plot, 'dateAx'));
   const axPos = (a: Element) => val(a, 'axPos');
   // columns and lines together, or on two value axes: a combo chart
-  const groupAxis = (g: Element) => valAxes.find((a) => kids(g, 'axId').some((x) => x.getAttribute('val') === val(a, 'axId'))) ?? null;
+  // (each axis and each group's list is read once: a file can hold thousands of both)
+  const axisAt = new Map<string | null, number>();
+  valAxes.forEach((a, i) => { const id = val(a, 'axId'); if (!axisAt.has(id)) axisAt.set(id, i); });
+  const axes = new Map<Element, Element | null>();
+  const groupAxis = (g: Element) => {
+    let a = axes.get(g);
+    if (a === undefined) {
+      let first = valAxes.length;
+      for (const x of kids(g, 'axId')) first = Math.min(first, axisAt.get(x.getAttribute('val')) ?? first);
+      axes.set(g, (a = valAxes[first] ?? null));
+    }
+    return a;
+  };
   // (an axis crosses the other one at that one's start, or its far end with c:crosses max: with reversed categories the start is at the right)
-  const turned = (g: Element) => catAxes.some((a) => kids(g, 'axId').some((x) => x.getAttribute('val') === val(a, 'axId')) && val(kid(a, 'scaling'), 'orientation') === 'maxMin');
+  const reversed = new Set(catAxes.filter((a) => val(kid(a, 'scaling'), 'orientation') === 'maxMin').map((a) => val(a, 'axId')));
+  const turned = (g: Element) => kids(g, 'axId').some((x) => reversed.has(x.getAttribute('val')));
   const atRight = new Map<Element, boolean>();
   for (const g of found) {
     const a = groupAxis(g);
@@ -891,11 +920,12 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
     const placed = !turned(g) || (val(a, 'axId') === '104' && axPos(a) === 'r') || !!kid(a, 'crossesAt');
     atRight.set(a, placed ? axPos(a) === 'r' || val(a, 'crosses') === 'max' : val(a, 'crosses') !== 'max');
   }
-  // (the second axis is the one at the right; of two there, not the one at the start of its categories. An only one is the first, wherever
+  // (the second axis is the one at the right; of two there, or of two at the left, not the one at the start of its categories. An only one is the first, wherever
   // it is, but for a combo chart saved here with all its series on the second)
-  const used = [...atRight.keys()], firstAxis = used.length === 1 ? (val(used[0], 'axId') === '104' ? null : used[0])
-    : used.every((a) => atRight.get(a)) ? used.find((a) => val(a, 'crosses') !== 'max') ?? used[0] ?? null : null;
-  const isRight = (g: Element) => { const a = groupAxis(g); return !!a && a !== firstAxis && !!atRight.get(a); };
+  // (a second axis at the far end of reversed categories is at the left too: it keeps its own scale, drawn at the right here)
+  const used = [...atRight.keys()], oneSide = used.length > 1 && used.every((a) => atRight.get(a) === atRight.get(used[0])), firstAxis = used.length === 1 ? (val(used[0], 'axId') === '104' ? null : used[0])
+    : oneSide ? used.find((a) => val(a, 'crosses') !== 'max') ?? used[0] ?? null : null;
+  const isRight = (g: Element) => { const a = groupAxis(g); return !!a && a !== firstAxis && (oneSide || !!atRight.get(a)); };
   const comboable = (g: Element) => g.localName === 'lineChart' || (g.localName === 'barChart' && val(g, 'barDir') !== 'bar');
   if (found.length > 1 && found.every(comboable) && (new Set(found.map((g) => g.localName)).size > 1 || found.some(isRight))) kind = 'combo';
   // (one group on the second pair of axes, as a combo chart saved here has it when all its series are on that one)
@@ -924,16 +954,14 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (kind === 'scatter' || kind === 'bubble') { xAx = valAxes.find((a) => axPos(a) === 'b' || axPos(a) === 't') ?? valAxes[0] ?? null; yAx = valAxes.find((a) => a !== xAx) ?? null; }
   else if (kind === 'bar') { xAx = valAxes[0] ?? null; yAx = catAxes[0] ?? null; }
   else if (kind === 'combo') {
-    const rights = found.filter(isRight).map(groupAxis), lefts = found.filter((g) => !isRight(g)).map(groupAxis);
+    const rights = new Set(found.filter(isRight).map(groupAxis)), lefts = found.filter((g) => !isRight(g)).map(groupAxis);
     xAx = catAxes.find((a) => !bool(a, 'delete')) ?? catAxes[0] ?? null;
-    yAx = lefts[0] ?? valAxes.find((a) => !rights.includes(a)) ?? null;
-    y2Ax = rights[0] ?? null;
+    yAx = lefts[0] ?? valAxes.find((a) => !rights.has(a)) ?? null;
+    y2Ax = [...rights][0] ?? null;
   } else { xAx = catAxes[0] ?? null; yAx = valAxes[0] ?? null; }
   const legendEl = kid(ch, 'legend');
   const pos = val(legendEl, 'legendPos');
   const chartSp = kid(root, 'spPr');
-  const bgNone = !!kid(chartSp, 'noFill');
-  const bg = groundIn(chartSp);
   // the chart's own text size (chartSpace/txPr), not an axis title's or the legend's
   const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
   const chart: Chart = {
@@ -964,9 +992,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (kind !== 'combo' && (grouping === 'stacked' || grouping === 'percentStacked')) chart.stacked = true;
   // (100% stacked: shown and saved as that, not as plain stacked, coordinators #774)
   if (kind !== 'combo' && grouping === 'percentStacked') chart.percent = true;
-  if (bgNone) chart.background = 'none';
-  else if (bg && bg !== '#ffffff') chart.background = bg;
-  else if (!bg) setScheme(chart, chartSp);
+  setGround(chart, chartSp);
   if (kid(chartSp, 'ln') && kid(kid(chartSp, 'ln'), 'noFill')) chart.border = false;
   if (sz && Math.abs(sz / 100 / 0.75 - 12) > 0.5) chart.fontSize = Math.round((sz / 100 / 0.75) * 10) / 10;
   // the title's own text size, where it is not the usual (1.4 times the chart's): a 14 pt title on 14 pt text stays 14 pt (F-V-05)
@@ -983,13 +1009,39 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
 
 // ---------------------------------------------------------------- Excel's own chart parts, kept
 
+/** Whether a chart's cache holds these values, and none at the errors among them (undefined). */
+function holdsAround(cache: Element, now: (number | string | null | undefined)[], numbers: boolean): boolean {
+  // (fewer points than cells: rows hidden when Excel wrote it, which can't be told apart; more: a whole column, read as far as the cells in use)
+  if (Number(kid(cache, 'ptCount')?.getAttribute('val') ?? 0) < now.length) return true;
+  const had = new Map(kids(cache, 'pt').map((pt): [number, string] => [Number(pt.getAttribute('idx')), kid(pt, 'v')?.textContent ?? '']));
+  return now.every((x, i) => {
+    const was = had.get(i) ?? '';
+    // (an error in the cache is written as its code, or left out)
+    if (x === undefined) return was === '' || was.startsWith('#');
+    if (x === null || x === '' || (numbers && typeof x !== 'number')) return was === '';
+    return numbers ? was !== '' && Math.abs(Number(was) - Number(x)) <= 1e-12 * Math.max(Math.abs(Number(was)), Math.abs(Number(x))) : was === String(x);
+  });
+}
+
+/** What reading a chart's reference went through. */
+export interface CacheWork {
+  /** The cells read. */
+  cells: number;
+  /** It holds more cells than a chart here reads. */
+  over?: boolean;
+  /** Asked for: the values of a reference that holds an error, for `around`. */
+  wantAround?: boolean;
+  /** The values around its errors (undefined at an error itself), when `wantAround` is set. */
+  around?: (number | string | null | undefined)[];
+}
+
 /**
  * A chart part kept from an Excel file, with the numbers and labels it caches beside each of its
  * references brought up to date (`valuesOf` gives what a reference holds now, as numbers or as
  * `text`, with null for an empty cell, or null when it can't be read). The part is returned as it
  * was when its caches already hold those.
  */
-export function refreshChartCaches(text: string, valuesOf: (ref: string, text: boolean, work?: { cells: number; over?: boolean }) => (number | string | null)[] | null, stale?: () => void): string {
+export function refreshChartCaches(text: string, valuesOf: (ref: string, text: boolean, work?: CacheWork) => (number | string | null)[] | null, stale?: () => void): string {
   let doc: Document;
   try { doc = parseNoDoctype(text); } catch { return text; }
   if (doc.getElementsByTagName('parsererror').length) return text;
@@ -1016,10 +1068,14 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
       const cache = kid(el, tag === 'numRef' ? 'numCache' : 'strCache');
       if (!f || !cache) continue;
       if (cellsRead >= 2 * MAX_LEVEL_LABELS) { leave(); continue; }
-      const work: { cells: number; over?: boolean } = { cells: -1 };
+      const work: CacheWork = { cells: -1, wantAround: true };
       const values = valuesOf(f, tag === 'strRef', work);
       cellsRead += values ? values.length : Math.max(0, work.cells);
-      if (!values) { if (work.over) leave(); continue; }
+      if (!values) {
+        // (one with an error in it keeps its cache: said when the values around the error aren't those the cache holds)
+        if (work.over || (work.around && !holdsAround(cache, work.around, tag === 'numRef'))) leave();
+        continue;
+      }
       // (categories whose cells hold text now: numbers can't say them, so they become a reference to labels, as Excel
       // writes them; its labels are filled in with the others below. A scatter or bubble chart's x values stay numbers,
       // so one cell with text among them doesn't have the others drawn at 1, 2, 3…, unless none of them is a number)

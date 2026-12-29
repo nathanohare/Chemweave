@@ -262,7 +262,7 @@ describe('references added by DOI and from BibTeX', () => {
     expect(authors('{\\\'E}mile Doe and Jan {van der Doe} and {Doe}, {J.}')).toEqual(['Doe, Émile', 'van der Doe, Jan', 'Doe, J.']);
     expect(authors('Jane Doe and')).toHaveLength(1);
     // (printed with its comma, not as a person's names)
-    expect(authorList(authors('{Bell and Howell, Inc.} and Doe, Jane'), 'acs')).toBe('Bell and Howell, Inc.; Doe, J.');
+    expect(authorList(authors('{Example and Sample, Inc.} and Doe, Jane'), 'acs')).toBe('Example and Sample, Inc.; Doe, J.');
     expect(authors('')).toEqual([]);
   });
 

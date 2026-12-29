@@ -9,6 +9,8 @@ import { Doc, type Arrow, type Atom, type Bond, type Contents, type Shape } from
 import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, keepAnswers, scaleOwnLabels, SCHEME_LIMITS, type SchemeDistance, type StyleScheme, type TiedLook } from './style';
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
 import { labelSpec } from './chem/labels';
+import { lobeLine } from './chem/orbitals';
+import { ORBITAL_LOBE } from './design/geo';
 import { joinedByBrackets, repeatBracketsOf } from './chem/move-structure';
 import { bracketedCopy, refitBrackets, repeatReadings } from './chem/bracket-refit';
 import { ARROW_SIDES, arrowTexts, textFont, textSize, type ArrowSide } from './chem/arrow-text';
@@ -294,10 +296,13 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
     // (structures in one pair, a salt's two ions, are resized as one)
     const frags = doc.fragments(), to = joinedByBrackets(doc, frags);
     to.forEach((k, i) => { if (k !== i) for (const id of frags[i]) frags[k].add(id); });
-    for (const frag of frags.filter((_, i) => to[i] === i)) {
-      const ids = [...frag];
+    const groups = frags.filter((_, i) => to[i] === i).map((frag) => {
       const brackets = bracketsOf(frag), copy = brackets.length ? bracketedCopy(doc, frag) : null;
       if (copy) held.push(copy);
+      return { ids: [...frag], brackets };
+    });
+    // (each copy is taken before anything is resized, or one resized first could reach under another's brackets in it)
+    for (const { ids, brackets } of groups) {
       const lengths: number[] = [];
       for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!;
@@ -361,7 +366,11 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
     // and arrows and shapes that "new work only" left at an earlier style's line width follow the new one, as bonds do
     const styles = keptStyles(old, own);
     for (const r of [...doc.arrows.values()]) { const patch = withoutKeptArrowLook(r, styles); if (Object.keys(patch).length) doc.updateArrow(r.id, patch); }
-    for (const s of [...doc.shapes.values()]) { const patch = withoutKeptShapeLook(s, styles); if (Object.keys(patch).length) doc.updateShape(s.id, patch); }
+    // (an orbital's lobes have a line that goes by the style's too, and so have those of an MO diagram's pictures)
+    const lobes = [old, ...styles].flatMap((style) => [lobeLine({ style }), style.lineWidth]), lobe = lobeLine({ style: next }), mo = new Set([...doc.shapes.values()].flatMap((s) => (s.plate?.kind === 'mo' && s.plate.mo?.pictures ? s.frame?.shapes ?? [] : [])));
+    const inMo = (s: Shape) => (s.kind === 'oval' || (s.kind === 'geo' && s.geo === ORBITAL_LOBE)) && mo.has(s.id);
+    for (const s of [...doc.shapes.values()]) if ((s.orb || inMo(s)) && s.lineWidth && lobes.some((w) => same(w, s.lineWidth))) doc.updateShape(s.id, { lineWidth: lobe });
+    for (const s of [...doc.shapes.values()]) { if (s.orb || inMo(s)) continue; const patch = withoutKeptShapeLook(s, styles); if (Object.keys(patch).length) doc.updateShape(s.id, patch); }
   } else {
     // keep today's look: sizes that came from the old style become each item's own
     const kLabel = old.labelSize / next.labelSize, kLine = old.lineWidth / next.lineWidth;

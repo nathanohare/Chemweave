@@ -63,7 +63,14 @@ export function dibInWmf(wmf: Uint8Array, most = 50e6, spend?: (pixels: number) 
   if (at + 18 > wmf.length || v.getUint16(at + 2, true) !== 9) return null;
   at += 18;
   const drawn: Drawn[] = [], refused = () => { tooLarge?.(); return null; };
-  const made = () => (drawn.length === 1 && drawn[0].op === SRCCOPY >>> 16 ? (drawn[0].w * drawn[0].h > most ? refused() : drawn[0].dib) : together(drawn, Math.min(most, MOST_MERGED), spend, refused));
+  const made = () => {
+    if (drawn.length !== 1 || drawn[0].op !== SRCCOPY >>> 16) return together(drawn, Math.min(most, MOST_MERGED), spend, refused);
+    const { w, h, dib } = drawn[0];
+    if (w * h > most) return refused();
+    // (what the one picture takes counts against the budget too, as the pixels of merged ones do)
+    spend?.(w * h);
+    return dib;
+  };
   // (the mapping as it is now, and each one saved: the same numbers under another mapping are another place)
   let mapping: Record<number, string> = {};
   const saved: Record<number, string>[] = [];
@@ -75,11 +82,16 @@ export function dibInWmf(wmf: Uint8Array, most = 50e6, spend?: (pixels: number) 
     if (fn === 0x0f43 || fn === 0x0b41) {
       // (the size and place copied from, and the size drawn at, come after the raster operation and META_STRETCHDIB's color usage)
       const from = at + (fn === 0x0f43 ? 12 : 10), data = from + 16;
+      // (asked before anything in the record is read: a record cut short (a 6-byte one at the end
+      // of the file) holds none of these, and reading past it would throw)
+      if (data + 16 > at + size) return null;
       const op = v.getUint8(at + 8);
       // (one that takes the brush, or leaves the page as it is, isn't a picture's)
-      if (data + 16 > at + size || !noBrush(op) || op === 0xaa || (fn === 0x0f43 && v.getUint16(at + 10, true) !== 0)) return null;
+      if (!noBrush(op) || op === 0xaa || (fn === 0x0f43 && v.getUint16(at + 10, true) !== 0)) return null;
       const core = v.getUint32(data, true) === 12;
       const w = core ? v.getUint16(data + 4, true) : v.getInt32(data + 4, true), h = core ? v.getUint16(data + 6, true) : Math.abs(v.getInt32(data + 8, true));
+      // (a size below one is no bitmap's, and would give pixels back to the budget)
+      if (w <= 0 || h <= 0) return null;
       // (all of it, and neither mirrored nor upside down)
       if (v.getInt16(from, true) !== h || v.getInt16(from + 2, true) !== w || v.getUint32(from + 4, true) !== 0 || v.getInt16(from + 8, true) <= 0 || v.getInt16(from + 10, true) <= 0) return null;
       drawn.push({ op, w, h, dib: wmf.subarray(data, at + size), place: JSON.stringify([[8, 10, 12, 14].map((k) => v.getInt16(from + k, true)), mapping]) });

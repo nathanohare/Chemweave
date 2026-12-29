@@ -1,14 +1,14 @@
 // A label with different groups on its atom, CMe(OH) or P(O)Ph between two bonds or CMeEt on one: its text doesn't say which group is on
 // which side, so a wedge from it shows no R or S. Files, the engine, Check Structure and Expand Label all ask here.
 
-import { outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { isMetalAtom, isOxideBond, joinValence, otherIsMetal, outsideValence, oxideStart, type Atom, type Bond, type Doc } from '../model';
 import { aromaticBondInRing } from './aromatic';
 import { labelBridge } from './diatomic-bridge';
 import { implicitHydrogens, isMetal, valenceOfBonds } from './elements';
 import { labelGivesPair } from './given-pairs';
 import { labelMarksGoTo, withLabelCharge } from './label-own-marks';
-import { atomLabelGraph, groupForm, kekulize, labelGraph, labelJoinAt, readAsWritten, type MiniGraph, type StereoRef } from './labels';
-import { joinsLater } from './later-joins';
+import { atomLabelGraph, groupBeyondText, groupForm, isCarbonylLabel, kekulize, labelGraph, labelJoinAt, readAsWritten, type MiniGraph, type StereoRef } from './labels';
+import { joinsLater, laterJoinValence, noPairAt, pairAfterFirst } from './later-joins';
 import { wedgeEnd } from './stereo';
 
 /** Tin and lead are metals here, but have four groups round them and an R or S as silicon does, their hydrogens left unsaid. */
@@ -24,13 +24,13 @@ function oddOrder(list: number[]): boolean | null {
 /** Groups of more atoms than this, or alike for more rounds, aren't compared: they are taken as different. A file can hold a group of any size. */
 const MOST_ATOMS = 500, MOST_ROUNDS = 64, MOST_PICKS = 200;
 
-/** A label's graph with the hydrogens written as atoms, C([H])([H])C, counted on the atom they are on, as CC has them; not those on atom `at`, nor a D. `now`: each atom's place in it. */
-function foldHydrogens(g: MiniGraph, at: number): { g: MiniGraph; now: (k: number) => number } {
+/** A label's graph with the hydrogens written as atoms, C([H])([H])C, counted on the atom they are on, as CC has them; not those on atom `at`, nor atom `at` or `other` itself, nor a D. `now`: each atom's place in it. */
+function foldHydrogens(g: MiniGraph, at: number, other?: number): { g: MiniGraph; now: (k: number) => number } {
   const deg = g.atoms.map(() => 0), sum = g.atoms.map(() => 0), more = g.atoms.map(() => 0), to = new Map<number, number>();
   for (const b of kekulize(g)) for (const k of [b.a, b.b]) { deg[k]++; sum[k] += b.order; }
   for (const b of g.bonds) for (const [h, k] of [[b.a, b.b], [b.b, b.a]]) {
     const x = g.atoms[h];
-    if (x.z === 1 && !x.iso && !x.charge && !x.rad && !x.dummy && deg[h] === 1 && b.order === 1 && k !== at && g.atoms[k].z !== 1) { to.set(h, k); more[k]++; }
+    if (x.z === 1 && h !== at && h !== other && !x.iso && !x.charge && !x.rad && !x.dummy && deg[h] === 1 && b.order === 1 && k !== at && g.atoms[k].z !== 1) { to.set(h, k); more[k]++; }
   }
   if (!to.size) return { g, now: (k) => k };
   const gone = new Set([...to.keys()].flatMap((h) => g.atoms[h].sid ?? [])), ref = (x: StereoRef): StereoRef => (typeof x === 'number' && gone.has(x) ? 'H' : x);
@@ -62,7 +62,7 @@ function towards(g: MiniGraph, from: number, to: number): number {
 export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolean; gives?: boolean; end?: { at: number; other: number }; shared?: boolean } = {}): boolean {
   const from = own.end?.at ?? 0;
   if (whole.atoms.length < 3 || whole.atoms[from].dummy || whole.atoms[from].chiral) return false;
-  const { g, now } = whole.atoms.length > MOST_ATOMS ? { g: whole, now: (k: number) => k } : foldHydrogens(whole, from);
+  const { g, now } = whole.atoms.length > MOST_ATOMS ? { g: whole, now: (k: number) => k } : foldHydrogens(whole, from, own.end?.other);
   const at = now(from), head = g.atoms[at];
   const link = own.end ? towards(g, at, now(own.end.other)) : -1;
   // (a written hydrogen is none of the groups, as the file writer has it; a D is one)
@@ -253,3 +253,27 @@ export const ALIKE_WEDGE = "Two groups on this label's atom are alike, since the
 
 /** Of any other. */
 export const UNSAID_WEDGE = 'This label has different groups on its atom and does not say which side each is on, so its wedge or hash shows no R or S. Draw the groups out to show one.';
+
+/**
+ * Which atom of its label a dative bond from it starts from, where the label has other bonds too: the one it is drawn at, or, drawn at none or at
+ * a carbon with no pair (either C of CH2CH2OH), the one that has a pair to give (pairAfterFirst); 0 for its first. Every reader of a drawing asks this
+ * (metalEnds tells it for a label with dative bonds only). `say`: told when several different atoms could give the pair.
+ */
+export function arrowStart(doc: Doc, b: Bond, say?: { several?: boolean }): number {
+  const a = doc.atoms.get(b.a1);
+  // (nor for a label with more bonds than any can have: read again for each of thousands of them, a damaged file would stall)
+  if (b.display !== 'dative' || !a?.label || groupBeyondText(a) || isMetalAtom(a) || isCarbonylLabel(a.label) || doc.degree(a.id) > 16) return 0;
+  if (!b.beginAttach && isOxideBond(doc, b)) return oxideStart(doc, b);
+  const others = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => !outsideValence(x));
+  const own = valenceOfBonds(others.map((x) => orderOf(doc, x)));
+  const drawnAt = b.beginAttach ? labelJoinAt(a.label, own, b.beginAttach, 0, otherIsMetal(doc, b, a.id)).k ?? 0 : 0;
+  if (!others.length) return drawnAt;
+  const bridge = labelBridge(doc, a), taken = new Map<number, number>();
+  let first = own;
+  if (bridge) for (const x of others) taken.set(x.id === bridge.second ? bridge.at : 0, joinValence(x));
+  else taken.set(0, first = own - laterJoinValence(doc, a.id, a.label, own, undefined, taken));
+  const read = bridge?.graph ?? atomLabelGraph(a, first), g = read && withLabelCharge(read, a.label, a.charge, first);
+  if (!g) return drawnAt;
+  // (as drawn where no atom has a pair, CH2CH2Ph)
+  return drawnAt && !noPairAt(g, drawnAt) ? drawnAt : pairAfterFirst(g, taken, say) || (g.atoms[0].z === 6 ? drawnAt : 0);
+}

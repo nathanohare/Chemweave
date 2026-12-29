@@ -20,6 +20,9 @@ updates:
     # (scripts/fetch-onnxruntime.mjs) move together, by hand
     ignore:
       - dependency-name: onnxruntime-web
+      # jsdom 30 and later need a newer Node than the command line asks for (scripts/package-cli.mjs)
+      - dependency-name: jsdom
+        versions: ['>=30']
 
   - package-ecosystem: cargo
     directory: /src-tauri

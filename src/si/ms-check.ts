@@ -541,8 +541,10 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
   }
   // (the number that is the ee's, with its sign: "ee = −94%")
   const ee = str(beside.ee ?? (/(?:^|[^A-Za-z])ee(?![A-Za-z])|excess/i.test(text) ? P.parseValues(text).ee : undefined) ?? bare), n = numberOf(ee);
-  // (an ee below 0, "−95", is of the other enantiomer: never the same as 95)
-  return n ? [n[0] || (/^\s?([<>≥≤])/.exec(ee)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(ee) ? -n[1] : n[1], false] : null;
+  // (an ee below 0, "−95", is of the other enantiomer: never the same as 95; also after its name, "ee = −95", "e.e.: − 95%", and
+  // with no "=" where it is a true minus, not a dash, "ee − 95")
+  const minus = /^(?:\D*(?:[=:]|\sof\s|(?:ee|e\.\s?e\.|excess)(?=\s?[<>≥≤]?\s?−)))?\s?([<>≥≤]?)\s?[-−–]\s?\d/.exec(ee);
+  return n ? [n[0] || (minus?.[1] ?? /^\s?([<>≥≤])/.exec(ee)?.[1] ?? ''), minus ? -n[1] : n[1], false] : null;
 }
 
 export function sameEe(a: [string, number, boolean], b: [string, number, boolean]): boolean {
@@ -635,8 +637,10 @@ interface PieceKeys {
   formula: string;
   /** Its copies' SMILES, to tell whether two sides' counter-ions are the same. */
   copies: string[];
-  /** A common counter-ion (chem.COUNTER_ION_SMILES), a charged piece, a neutral Brønsted acid, a solvent of crystallization, a neutral amine. */
-  listed: boolean; charged: boolean; acid: boolean; solvent: boolean; amine: boolean;
+  /** A common counter-ion (chem.COUNTER_ION_SMILES), a charged piece, a neutral Brønsted acid, a solvent of crystallization, a neutral amine, a cation. */
+  listed: boolean; charged: boolean; acid: boolean; solvent: boolean; amine: boolean; cation: boolean;
+  /** Its atoms but the hydrogens. */
+  heavy: number;
 }
 
 /** What the comparison needs of a structure (keysOf). */
@@ -653,6 +657,9 @@ interface Keys {
 export type FactsOf = (mols: string[]) => Promise<(MolFacts | null)[]>;
 
 const formulaOf = (info: { formula: string; charge: number }): string => info.formula + (info.charge ? (Math.abs(info.charge) > 1 ? String(Math.abs(info.charge)) : '') + (info.charge > 0 ? '+' : '-') : '');
+
+/** The atoms of a formula but its hydrogens. */
+const heavyAtoms = (formula: string): number => [...formula.matchAll(/([A-Z][a-z]?)(\d*)/g)].reduce((t, [, el, n]) => t + (el === 'H' || el === 'D' || el === 'T' ? 0 : Number(n || 1)), 0);
 
 const keysMemo = new Map<string, Keys | null>();
 
@@ -712,6 +719,11 @@ export function basicAmine(smiles: string): boolean {
   return g.atoms.some((a, i) => a.z === 7 && !a.charge && !a.aromatic && bondsOf(i).every((b) => b.order === 1 && !oxo(other(b, i))));
 }
 
+/** An ammonium with a hydrogen to give, an amine's salt drawn with its charges. */
+const AMMONIUM = /\[N(?:@{1,2})?H\d?\+\]/;
+/** Whether a charged piece is an acid's anion (a carboxylate, a sulfonate), not one such as tetraphenylborate. */
+const acidAnion = (p: PieceKeys): boolean => p.charged && !p.cation && bronstedAcid(p.smiles.replaceAll('[O-]', 'O'));
+
 /** Facts of a structure for the comparison; null when it can't be read. */
 async function keysOf(facts: FactsOf, mol: string): Promise<Keys | null> {
   if (keysMemo.has(mol)) return keysMemo.get(mol)!;
@@ -721,7 +733,7 @@ async function keysOf(facts: FactsOf, mol: string): Promise<Keys | null> {
     if (f?.info && f.inchikey) {
       if (f.pieces.length < 2) {
         const p = f.pieces[0];
-        const one: PieceKeys = { smiles: p?.smiles ?? '', key: f.inchikey, formula: formulaOf(f.info), copies: [p?.smiles ?? ''], listed: false, charged: false, acid: false, solvent: false, amine: false };
+        const one: PieceKeys = { smiles: p?.smiles ?? '', key: f.inchikey, formula: formulaOf(f.info), copies: [p?.smiles ?? ''], listed: false, charged: false, acid: false, solvent: false, amine: false, cation: f.info.charge > 0, heavy: heavyAtoms(f.info.formula) };
         out = { whole: f.inchikey, formula: formulaOf(f.info), pieces: [one] };
       } else {
         const solvents = await solventSmiles(facts);
@@ -730,7 +742,7 @@ async function keysOf(facts: FactsOf, mol: string): Promise<Keys | null> {
           const neutral = p.info.charge === 0;
           return {
             smiles: p.smiles, key: each[j]?.inchikey ?? '', formula: formulaOf(p.info), copies: Array<string>(p.copies ?? 1).fill(p.smiles),
-            listed: p.counterIon, charged: !neutral, acid: neutral && bronstedAcid(p.smiles), solvent: neutral && solvents.has(p.smiles), amine: neutral && basicAmine(p.smiles),
+            listed: p.counterIon, charged: !neutral, cation: p.info.charge > 0, acid: neutral && bronstedAcid(p.smiles), solvent: neutral && solvents.has(p.smiles), amine: neutral && basicAmine(p.smiles), heavy: heavyAtoms(p.info.formula),
           };
         });
         out = { whole: f.inchikey, formula: formulaOf(f.info), pieces };
@@ -794,6 +806,16 @@ export async function compareStructures(facts: FactsOf | undefined, msSmiles: st
   for (const x of ca) { const y = cb.find((p) => p.key === x.key); if (y) { pair = [x, y]; break; } }
   if (!pair && ca.length && cb.length) pair = [ca[0], cb[0]];
   if (!pair) return ['different', f, a.formula, b.formula];
+  // (two salts of one acid with different amines, or of one anion with different organic cations, each larger than it: these are the
+  // compounds. A smaller one, as the triethylamine or cyclohexylamine of an acid's salts, is a counter-ion like any other. And the
+  // other way round: naproxen's and ibuprofen's salts with triethylamine. An amino acid can be either)
+  const [sa0, sb0] = pair, base = sa0.amine || AMMONIUM.test(sa0.smiles);
+  const larger = (is: (p: PieceKeys) => boolean): void => {
+    const [ba, bb] = [[a, sa0], [b, sb0]].map(([k, shared]) => (k as Keys).pieces.filter((p) => p.key && !p.listed && !p.solvent && is(p) && p.heavy > (shared as PieceKeys).heavy));
+    if (ba.length && bb.length && !ba.some((p) => bb.some((q) => p.key.slice(0, 25) === q.key.slice(0, 25)))) pair = [ba[0], bb[0]];
+  };
+  if (sa0.acid || (!sa0.amine && !sa0.cation)) larger((p) => p.amine || p.cation);
+  if (pair[0] === sa0 && base && sa0.key === sb0.key) larger((p) => p.acid || acidAnion(p));
   const [ma, mb] = pair, ra = besides(a, ma), rb = besides(b, mb);
   const formulas = (whole: boolean): [string, string] => (whole ? [a.formula, b.formula] : [ma.formula, mb.formula]);
   const mixture = ra.mixture || rb.mixture;

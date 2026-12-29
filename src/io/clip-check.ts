@@ -136,7 +136,7 @@ const highlight = { shape: '', ends: '', size: 0, fit: true, shadow: true, soft:
   glowTransparency: 0 } satisfies Record<keyof HighlightStyle, Spec>;
 const enh = { type: oneOf('abs', 'and', 'or'), group: 0 } satisfies Record<keyof EnhancedStereo, Spec>;
 const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'), gap: 0, shift: 0, align: oneOf('left', 'right'),
-  role: oneOf('label', 'caption', 'descriptors'), outer: true, show: [''], adduct: '', sig: '', keepText: true, formulaFallback: true } satisfies Record<keyof Attachment, Spec>;
+  role: oneOf('label', 'caption', 'descriptors'), outer: true, show: [''], adduct: '', sig: '', keepText: true, formulaFallback: true, problem: true } satisfies Record<keyof Attachment, Spec>;
 const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
@@ -217,7 +217,7 @@ const series = { name: '', nameText: true, x: '', xLevels: '', y: '', color: '',
   labelFmt: '', sourceFmt: '', pieLabels: '', sticks: true, as: '', secondary: true, size: '', scheme: themeColour, themeColor: '' } satisfies Record<keyof Series, Spec>;
 const chart = {
   id: 0, kind: oneOf('scatter', 'line', 'column', 'bar', 'area', 'pie', 'combo', 'histogram', 'box', 'bubble', 'radar', 'sankey', 'treemap', 'decomp'), title: '', titleRuns, titleSize: length, autoTitle: '', alt: '', series: [series],
-  x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', backgroundScheme: themeColour, border: true, showHidden: true, oneLevel: true,
+  x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', backgroundScheme: themeColour, themeGround: { scheme: themeColour, color: '' }, border: true, showHidden: true, oneLevel: true,
   bins: { width: amount, count: amount, overflow: amount, underflow: amount } satisfies Record<keyof Bins, Spec>,
   boxes: { mean: true, meanLine: true, outliers: true, points: true, quartiles: oneOf('exclusive', 'inclusive') } satisfies Record<keyof BoxOptions, Spec>,
   hole: orNull(num), filled: true, path: [''], pivot: amount, at: { row: amount, col: amount, dx: amount, dy: amount }, placement: oneOf('oneCell', 'absolute'), w: length, h: length, file: null,
@@ -345,6 +345,8 @@ function inner(o: Obj, kind: string): boolean {
   if (obj(o.table) && !soundTableShape(o.table)) return false;
   if (obj(o.step) && !needs(o.step, ['reactants', 'products', 'above', 'below'])) return false;
   if (obj(o.attach) && !needs(o.attach, ['atoms'])) return false;
+  if (obj(o.enhStereo) && !needs(o.enhStereo, ['type'])) return false;
+  if (obj(o.video) && !needs(o.video, ['src'])) return false;
   // (an energy diagram's pathways each their species: one without them can't be drawn)
   if (o.energy !== undefined && !(obj(o.energy) && Array.isArray(o.energy.paths) && o.energy.paths.every((p) => obj(p) && Array.isArray(p.points) && p.points.every((q) => obj(q) && typeof q.label === 'string' && soundDrawn(q.drawn))))) return false;
   return true;

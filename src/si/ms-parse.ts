@@ -17,7 +17,7 @@ import { after, guarded, guardedAt, notAfter } from '../regex-behind';
 import { oneSpace, trimChars, trimEndChars } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { goesOnAsSentence } from './caption-sentence';
-import { CELL_NOTE, ER_GAP, aloneInBrackets, drBeforeLabel, drPattern, labelHasOwn, ratioAfterIsOwn, ratioPoints, slashErs } from './dr';
+import { CELL_NOTE, ER_GAP, aloneInBrackets, drBeforeLabel, drPattern, labelHasOwn, outsideRatios, ratioAfterIsOwn, ratioPoints, slashErs, valuesFirst } from './dr';
 
 const NORM: Record<string, string> = {
   '−': '-', '–': '-', '—': '-', '‐': '-', '‑': '-', '：': ':', '∶': ':',
@@ -26,6 +26,17 @@ const NORM: Record<string, string> = {
 const NORM_RE = new RegExp(`[${Object.keys(NORM).join('')}]`, 'g');
 
 export const normalize = (text: unknown): string => String(text ?? '').replace(NORM_RE, (c) => NORM[c]);
+
+/**
+ * A decimal comma in a number before a unit ("94,5% yield", "2,5 h", "-78,5 °C", "1,25 equiv"),
+ * read as a decimal point; the text keeps its length. Up to two digits after the comma (one
+ * before %: "85,95% ee" is two values), more after a 0: "1,250 mmol" may be 1250. Not after a
+ * letter or a bracket, "S1,5% yield", "Pd(OAc)2,5 mol%". (Ratios are read
+ * by ratioPoints, dr.ts.)
+ */
+const decimalCommas = (t: string): string => t.replace(
+  /(^|[^\w,.)\]])(\d{1,3}),(\d{1,3})(?=(\s*)(%|(?:equiv|eq|equivalents?|mmol|µmol|μmol|umol|mol|h|hrs?|hours?|min|mins|minutes?|d|days?|M)\b|°C))/gi,
+  (all: string, before: string, int: string, dec: string, _gap: string, unit: string) => (dec.length === 1 || int === '0' || (unit !== '%' && dec.length === 2) ? `${before}${int}.${dec}` : all));
 
 /** NMR as a method, with the nucleus it was run on: "NMR", "1H NMR", "¹⁹F NMR", "qNMR", "31P{1H} NMR". */
 const NMR = String.raw`(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR`;
@@ -38,12 +49,31 @@ const DR = String.raw`(?:[<>≥≤]\s*)?${drPattern(NUM)}`;
 /** The same in a table's cell. */
 const CELL_DR = String.raw`(?:[<>≥≤]\s*)?${drPattern(NUM, true)}`;
 
+/** After a percentage: it does not go on to a name of its own, "92% yield". */
+const NOT_NAMED = String.raw`(?!\s*(?:(?:isolated|${NMR}|GC|HPLC)\s+)?(?:yield|conv|pur(?:e|ity)|[de]e\b))`;
+
+/**
+ * A text normalized for reading its values, where a true minus (U+2212) typed with a space before an ee's number is put against
+ * it, "− 94% ee" and "ee − 94%": normalized, it is a hyphen, which there could be a list's mark or a dash between two values.
+ */
+const TRUE_MINUS_BEFORE = /−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%\s*(?:ee\b|e\.\s?e\.))/gi;
+// (it ends with NOT_NAMED)
+const TRUE_MINUS_AFTER = /(\b(?:ee|e\.\s?e\.|enantiomeric\s+excess)\s*(?:[<>≥≤]\s*)?)−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%(?!\s*(?:(?:isolated|(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR|GC|HPLC)\s+)?(?:yield|conv|pur(?:e|ity)|[de]e\b)))/gi;
+/** An ee's label, its brackets and a true minus, "ee (HPLC) −94%", "ee (by HPLC) of −94%": as a hyphen it could be taken for a dash, but not after "=". */
+const MINUS_AFTER_NOTE = /(\b(?:ee|e\.\s?e\.|enantiomeric\sexcess)\s?(?:[:=]\s?)?\((?:[^()]|\([^()]{0,40}\)){1,160}\)(?:\s?\[[a-h]\])?)\s?(?:of\s|is\s|was\s|[=:]\s?)?([<>≥≤]?)\s?−\s?(?=\d{1,3}(?:[.,]\d+)?\s?%)/gi;
+const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(TRUE_MINUS_AFTER, '$1-').replace(MINUS_AFTER_NOTE, '$1=$2-'));
+
 // Order matters: specific patterns first, then the generic bare percentage. Units that collide
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
+const EE = String.raw`(?:ee|e\.\s?e\.)`;
 const PATTERNS: [string, string, true?][] = [
-  ['ee', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*ee\b`],
-  ['ee', String.raw`\bee\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
+  ['ee', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*(?:ee\b|e\.\s?e\.)`],
+  ['ee', String.raw`\b${EE}\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   ['ee', String.raw`enantiomeric\s+excess(?:\s+of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
+  // (a minus with a space after it, "ee = − 94%", only after "=", ":" or "of": in "ee – 94%" it can be a dash)
+  ['ee', String.raw`(?:\b${EE}\s*(?:[=:]|of)|enantiomeric\s+excess\s+of)\s*(?<v>[<>≥≤]?\s*-\s${NUM})\s*%`],
+  // (after such a dash the number is the ee's still, never a yield; a true minus, U+2212, is one there too: normalizeValues)
+  ['ee', String.raw`\b${EE}\s*-\s+(?<v>${NUM})\s*%${NOT_NAMED}`],
   ['de', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*de\b`],
   ['er', String.raw`(?<v>${RATIO})\s*(?:e\.?r\.?|er)\b`],
   // ("(97:3) er": all its brackets hold, compile)
@@ -90,12 +120,19 @@ const COMPILED = PATTERNS.map(compile);
 /**
  * An ee as matched, with its minus as a table's is written ("−94", the other enantiomer). One before "94% ee" is a minus at the
  * start or after a bracket, a comma, "=" or "of", not where it can be a dash between two values ("10:1 dr –94% ee", "92 –94% ee").
+ * A space may follow it ("− 94% ee"), but a hyphen or an en dash is the mark of a list's line where another line has one too
+ * ("- 92% yield\n- 94% ee").
  */
 function signedEe(t: string, m: RegExpExecArray): string {
   const v = m.groups!.v.replace(/\s+/g, '');
   if (v.includes('-')) return v.replace('-', '−');
-  const before = /(?:^|[([=:,;/\n]\s?|(?:^|\s)(?:of|in|with|and|gave)\s)([<>≥≤]?)\s?-$/i.exec(t.slice(Math.max(0, m.index - 12), m.index));
-  return before && /^\d/.test(m[0]) ? `${before[1]}−${v}` : v;
+  const near = t.slice(Math.max(0, m.index - 12), m.index);
+  const before = /(?:^|[([=:,;/\n]\s?|(?:^|\s)(?:of|in|with|and|gave)\s)([<>≥≤]?)\s?-$/i.exec(near);
+  if (!before || !/^[^\S\n\r]?\d/.test(m[0])) return v;
+  // (with a space after it, "92%; - 94% ee", it is a dash there: a true minus is put against its number, normalizeValues)
+  if (/^\s/.test(m[0]) && /[,:;/]\s?-$/.test(near)) return v;
+  const listDash = /^\s/.test(m[0]) && /(?:^|\n)\s?-$/.test(near) && /(?:^|\n)\s?-\s[^]*?\n\s?-\s/.test(t);
+  return listDash ? v : `${before[1]}−${v}`;
 }
 const PCT = () => new RegExp(String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%`, 'g');
 
@@ -106,6 +143,54 @@ const FOOT = () => guarded(/(?<f>[a-h])\b|\[(?<g>[a-h])\](?![A-Za-z])|\^(?<h>[a-
 const DESCRIPTOR = String.raw`\d*[RSEZ]\*?`;
 export const ID_PREFIX = String.raw`(?:\((?:[±+-]|${DESCRIPTOR}(?:,\s*${DESCRIPTOR})*|rac|rel)\)-|ent-|rac-|rel-|cis-|trans-|meso-|syn-|anti-)`;
 export const ID_RE = new RegExp(String.raw`^${ID_PREFIX}?(?:S|SI-)?\d{1,3}[a-z]{0,3}'*$`);
+/** An ID with capital letters after its number, "3A", "S4B", "(S)-3A": one only where capitalIdFits says so ("2H", "1M" and "4A MS" are none): what is before its number, the number and its letters. */
+function capitalId(t: string): RegExpExecArray | null {
+  const m = /^(\S{0,40}?)(\d{1,3})([A-Z]{1,2})'*$/.exec(t);
+  return m && ID_RE.test(m[1] + m[2]) ? m : null;
+}
+/** What names a compound before its ID, "Compound 3A", "ketone 3A", or gives one, "afforded 3A". */
+const COMPOUND_WORD = /^\(?(?:compounds?|cmpds?\.?|products?|substrates?|intermediates?|adducts?|\w{0,16}isomers?|\w{0,16}enantiomers?|derivatives?|analog(?:ue)?s?|precursors?|ligands?|catalysts?|\w{0,16}(?:alcohol|phenol|ketone|aldehyde|amine|amide|imine|ester|ether|lactone|lactam|alkene|alkyne|arene|olefin|epoxide|acid|salt|sulfide|sulfoxide|sulfone|nitrile|bromide|chloride|iodide|triflate|boronate|carbonate|carbamate|indole|pyrrole|pyridine|diol)s?|gave|give|giving|afford(?:ed|ing)?|furnish(?:ed|ing)?|provid(?:ed?|ing)|deliver(?:ed|ing)?|yield(?:ed|ing)|obtain(?:ed)?|isolated?)$/i;
+/** The ones of these that never name a reagent ("acid 2M", "gave 2H"). */
+const COMPOUND_NOUN = /^\(?(?:compounds?|cmpds?\.?|products?|substrates?|intermediates?|adducts?)$/i;
+/** What stands after an ID that is the subject of its sentence: "3A was isolated". */
+const ID_DOES = /^(?:was|were|is|are|has|had)$/i;
+/** A value of an ID's label: "92%", ">99%". */
+const LABEL_VALUE = /^[~≈<>≥≤]?\d{1,3}(?:\.\d+)?%/;
+/** What is numbered or measured with a number and a capital letter and is no compound, up to three words round it. (NO_COMPOUND in si-import.ts is that of a heading.) */
+const NO_COMPOUND_WORD = /^\(?(?:tables?|schemes?|figures?|figs?\.?|charts?|panels?|parts?|entry|entries|steps?|pages?|sections?|methods?|procedures?|protocols?|routes?|paths?|pathways?|conditions?|batch(?:es)?|samples?|runs?|lanes?|fractions?|buffers?|refs?\.?|sieves?|MS|M\.S\.|zeolites?|silica|grade|phase|group|current|at|HRMS|LRMS)$/i;
+const NO_COMPOUND_AFTER = /^(?:MS|M\.S\.|mol\.?|molecular|sieves?|beads|zeolites?|silica|NMR|current|amperes?|columns?|pores?|filters?)\b/i;
+/** Letters that stand for atoms, a nucleus, a unit or a dimension after a number, "4H", "13C", "2M", "10W", "2D"; and units of two letters. */
+const NOT_ONLY_LETTER = /^[HCFNPMKVWD]$/, UNIT_LETTERS = /^(?:[MK]G|ML|[MN]M|HZ|EQ|MS|PM|AM|MM)$/;
+
+/**
+ * Whether the word `at` of a text, "3A", is a compound's ID: with a stereo prefix or an S, or where the words beside it say so: after what names a compound,
+ * in a list after it ("compounds 3A, 3B and 3C"), as what a sentence is about ("3A was isolated"), or as a label, alone or before its value ("3A, 92%"). A
+ * letter that can stand for atoms, a unit or a dimension ("4H", "2M", "2D") is an ID only right after such a word, or in a list after the letter before it.
+ */
+function capitalIdFits(toks: readonly string[], at: number): boolean {
+  const bare = (t: string | undefined): string => trimChars(t ?? '', '()[].,;:');
+  const m = capitalId(bare(toks[at]).replace(/^(?=[^()]{0,30}\)-)/, '('));
+  if (!m || UNIT_LETTERS.test(m[3])) return false;
+  // (up to three words after it, no mark between them: "4A activated molecular sieves")
+  for (let n = 1; n <= 3 && at + n < toks.length && !/[.,;:)]$/.test(toks[at + n - 1]); n++) if (NO_COMPOUND_AFTER.test(toks[at + n])) return false;
+  let k = at - 1, next = false;
+  // bounded: each pass goes one word back over the other IDs of the list, 30 at most
+  while (k >= 0 && at - k < 30 && (/^(?:and|or|to|through|&|-)$/i.test(toks[k]) || ID_RE.test(bare(toks[k])) || capitalId(bare(toks[k])))) {
+    const other = capitalId(bare(toks[k]));
+    next ||= !!other && other[2] === m[2] && other[3].charCodeAt(0) === m[3].charCodeAt(0) - 1;
+    k--;
+  }
+  const head = toks[k] ?? '', last = toks[at - 1] ?? '', risky = NOT_ONLY_LETTER.test(m[3]);
+  if (NO_COMPOUND_WORD.test(head) || (!COMPOUND_WORD.test(head) && toks.slice(Math.max(0, k - 2), k + 1).some((t) => NO_COMPOUND_WORD.test(t)))) return false;
+  if (m[1]) return true;
+  if (risky ? COMPOUND_NOUN.test(head) && !toks[at].startsWith('(') && (k === at - 1 || next) : COMPOUND_WORD.test(head)) return true;
+  if (toks.length === 1) return !/^[HMKNVW]$/.test(m[3]) && !/^(?:[1-3]D|13C|1[57]N|19F|31P)$/.test(m[2] + m[3]);
+  if (/^[HMNKVW]$/.test(m[3])) return next && LABEL_VALUE.test(toks[at + 1] ?? '');
+  if (LABEL_VALUE.test(toks[at + 1] ?? '') || (toks[at + 1] === 'in' && LABEL_VALUE.test(toks[at + 2] ?? ''))) return !/^(?:of|a|in|with)$/i.test(last);
+  return ID_DOES.test(toks[at + 1] ?? '') && !/[)]$/.test(toks[at]) && !/^(?:of|the|a)$/i.test(last) && !/^(?:[1-3]D|13C|19F|31P)$/.test(m[2] + m[3]);
+}
+/** Whether an ID has a letter after its number, "3c" or "3C": more of a label than a bare number. */
+const LETTERED = /\d[A-Za-z]/;
 const NOT_ID_BEFORE = /(table|scheme|figure|fig\.?|entry|entries|ref\.?|refs\.?|eq\.?|equiv\.?|step|chart|page|ca\.?|n\s*=|section|sections)$/i;
 
 const all = (re: RegExp, text: string): RegExpExecArray[] => { re.lastIndex = 0; const out: RegExpExecArray[] = []; let m; while ((m = re.exec(text))) { out.push(m); if (!m[0].length) re.lastIndex++; } return out; };
@@ -208,13 +293,19 @@ function pyStr(v: unknown): string {
  */
 export const parseValues = (text: string): Values => valuesWithPlaces(text).found;
 
+/** A bracket that gives an isolated yield and nothing else. */
+export const ISOLATED_ONLY = /^\s?(\d+(?:\.\d+)?)\s?%\s?(?:isolated(?:\syield)?|isol\.)\s?$|^\s?(?:isolated(?:\syield)?|isol\.)[\s:=]{1,3}(\d+(?:\.\d+)?)\s?%\s?$/i;
+
 /** parseValues, with the text it read (normalized) and the places in it that its values take up. */
 function valuesWithPlaces(text: string): { found: Values; t: string; spans: [number, number][] } {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
-  const t = ratioPoints(slashErs(oneSpace(normalize(text))));
+  const t = ratioPoints(slashErs(valuesFirst(decimalCommas(oneSpace(normalizeValues(text))), true)));
   const found: Values = {};
   const spans: [number, number][] = [];
   const taken = (a: number, b: number): boolean => spans.some(([x, y]) => a < y && b > x);
+  /** The isolated yields in brackets by where they start, as they are kept among the other results; and the one right after an NMR yield. */
+  const isolated = new Map<number, { v: string; inner: string }>();
+  let own: { v: string; inner: string } | undefined;
   // a bracketed second result ("97% (58%: Pd = 3 mol %)") is kept whole as an alternative
   for (const m of all(/\((?=[^()]*%)[^()]*\)/g, t)) {
     const inner = m[0].slice(1, -1);
@@ -224,11 +315,17 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     if (PCT().test(before)) {
       ((found.alternative_results ??= []) as string[]).push(inner.trim());
       spans.push([m.index, m.index + m[0].length]);
+      const is = ISOLATED_ONLY.exec(inner);
+      if (is) isolated.set(m.index, { v: is[1] ?? is[2], inner: inner.trim() });
     }
   }
   const labelish = t.split(/\s+/).filter(Boolean).length <= 8;
-  for (const [key, rx] of COMPILED) {
-    for (const m of all(rx, t)) {
+  // (NMR yields in the order of the text, however each is written: the first is the one kept, one of a trace, "<5%", only where there is no other)
+  const trace = (m: RegExpMatchArray): number => (/^\s*[<≤]/.test(m[0]) || /^\s*[<≤]/.test(m.groups?.v ?? '') || /[<≤]\s*$/.test(t.slice(Math.max(0, m.index! - 4), m.index)) ? 1 : 0);
+  const nmr = COMPILED.filter(([k]) => k === 'yield_nmr'), inOrder = nmr.flatMap(([, rx]) => all(rx, t)).sort((a, b) => trace(a) - trace(b) || a.index - b.index);
+  for (const [n, [key, rx]] of COMPILED.entries()) {
+    if (key === 'yield_nmr' && COMPILED[n - 1]?.[0] === key) continue;
+    for (const m of key === 'yield_nmr' ? inOrder : all(rx, t)) {
       if (taken(m.index, m.index + m[0].length)) continue;
       let v = m.groups!.v.replace(/\s+/g, '');
       if (key === 'ee') v = signedEe(t, m);
@@ -240,9 +337,19 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
       if (m.groups!.u) v = `${v} ${m.groups!.u}`;
       else if (key === 'temperature' && /\d$/.test(v)) v = `${v} °C`;
       else if (key === 'loading') v = `${v} mol%`;
+      const end = m.index + m[0].length;
+      // (only after the first NMR yield, the one kept: a later one, and its bracket, is another product's)
+      if (key === 'yield_nmr' && !('yield_nmr' in found)) own = isolated.get(/\s/.test(t[end] ?? '') ? end + 1 : end);
       if (!(key in found)) found[key] = v;
       spans.push([m.index, m.index + m[0].length]);
     }
+  }
+  // ("95% NMR yield (85% isolated)": the bracket is the yield, where no other is given)
+  if (own && !('yield' in found)) {
+    const { v, inner } = own;
+    found.yield = v;
+    const others = (found.alternative_results as string[]).filter((_, i, l) => i !== l.indexOf(inner));
+    if (others.length) found.alternative_results = others; else delete found.alternative_results;
   }
   for (const m of all(PCT(), t)) {
     if (taken(m.index, m.index + m[0].length)) continue;
@@ -292,7 +399,7 @@ export function findIds(text: string): string[] {
     if (/^\d+\.$/.test(raw)) return; // "2. H2O": a numbered step
     let tok = trimEndChars(raw, '.,;:');
     if (!(tok.startsWith('(') && tok.includes(')-'))) tok = trimChars(tok, '()[]');
-    if (tok && ID_RE.test(tok) && !/^\d{4}$/.test(tok)) out.push(tok);
+    if (tok && ((ID_RE.test(tok) && !/^\d{4}$/.test(tok)) || (capitalId(tok) && capitalIdFits(toks, n)))) out.push(tok);
   });
   return out;
 }
@@ -300,7 +407,7 @@ export function findIds(text: string): string[] {
 /** Most label-like first: bold, then letter-suffixed (3c), then bare. */
 export function rankIds(ids: string[], bold: readonly string[] = []): string[] {
   const u = uniq(ids);
-  const score = (i: string): number[] => [bold.includes(i) ? 0 : 1, /\d[a-z]/.test(i) ? 0 : 1, u.indexOf(i)];
+  const score = (i: string): number[] => [bold.includes(i) ? 0 : 1, LETTERED.test(i) ? 0 : 1, u.indexOf(i)];
   return [...u].sort((a, b) => { const x = score(a), y = score(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
 }
 
@@ -309,7 +416,8 @@ const words = (s: string): string[] => s.split(/\s+/).filter(Boolean);
 /** {text, ids, values…, footnotes} for one snippet. */
 export function annotateText(text: string): Rec {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
-  const [clean, notes] = splitFootnotes(oneSpace(normalize(text)));
+  // (before the compound numbers are read: the 94 of "94,5%" is not one)
+  const [clean, notes] = splitFootnotes(decimalCommas(oneSpace(normalizeValues(text))));
   const { found: vals, t, spans } = valuesWithPlaces(clean);
   let idText = clean;
   if ('alternative_results' in vals) idText = clean.replace(/\((?=[^()]*%)[^()]*\)/g, ' '); // IDs inside "(40% recovered 8c)" aren't the label
@@ -331,7 +439,7 @@ export function singleLabel(text: string, ids: string[]): string {
   const clean = splitFootnotes(normalize(text))[0];
   const outside = findIds(clean.replace(/\([^()]*\)/g, ' ')).filter((i) => ids.includes(i));
   for (const pool of [outside, ids]) {
-    const lettered = uniq(pool).filter((i) => /\d[a-z]/.test(i));
+    const lettered = uniq(pool).filter((i) => LETTERED.test(i));
     if (lettered.length === 1) return lettered[0];
   }
   return '';
@@ -688,7 +796,7 @@ export function rowFields(cells: Record<string, string>): Values {
     const [clean, notes] = splitFootnotes(normalize(v));
     let vv = clean.trim();
     // (decimal commas, "97,5:2,5", and an er with a slash, "97/3")
-    if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? vv : slashErs(vv, true), true);
+    if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? outsideRatios(vv, true) : slashErs(vv, true), f === 'dr' ? 'dr' : true);
     const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(f === 'dr' ? CELL_DR : RATIO).exec(vv) : null;
     // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee. Only a
     // ratio that is the whole cell or is labelled er is; a dr beside an ee, "92 (dr 10:1)", is not,
@@ -723,11 +831,12 @@ export function rowFields(cells: Record<string, string>): Values {
     if (['yield', 'yield_nmr', 'ee', 'conversion'].includes(f)) {
       // (with a decimal comma, "95,6", and an ee's minus, "−95", for the other enantiomer: a dash inside the cell is no sign)
       const m = (f === 'ee' ? /[<>≥≤]?\s*\d+(?:,\d{1,2}(?!\d)|\.\d+)?/ : /[<>≥≤]?\s*\d+(?:,\d(?!\d)|\.\d+)?/).exec(vv);
-      const minus = f === 'ee' && m && /^[<>≥≤]?[-−–]$/.test(vv.slice(0, m.index).replace(/\s/g, ''));
-      if (m) vv = (minus ? (/^[<>≥≤]/.exec(vv.trim())?.[0] ?? '') + '−' : '') + m[0].replace(/\s+/g, '').replace(',', '.');
+      // (after a bare "ee" a spaced hyphen is a dash, "ee - 94%", as in a text; a true minus is not)
+      const minus = f === 'ee' && m && (/^[^\d]{0,3}\s/.test(m[0]) && !v.includes('−') ? /(?:^|[=:]|of)[<>≥≤]?[-−–]$/i : /(?:^|[=:([,;]|ee|e\.e\.|of)[<>≥≤]?[-−–]$/i).test(vv.slice(0, m.index).replace(/\s/g, ''));
+      if (m) vv = (minus ? (/([<>≥≤])\s*[-−–]$/.exec(vv.slice(0, m.index))?.[1] ?? '') + '−' : '') + m[0].replace(/\s+/g, '').replace(',', '.');
     }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;
-    if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(vv)); vv = ids.length ? ids[0] : vv; }
+    if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(`product ${vv}`)); vv = ids.length ? ids[0] : vv; }
     parsed[f] = vv;
     if (notes.length) pushAll((parsed.footnotes ??= []) as string[], notes);
   }
@@ -755,7 +864,7 @@ export function tableRecords(table: Table): Rec[] {
   const out: Rec[] = [];
   for (const f of rows) {
     const pid = String(f.product_id ?? '');
-    if (!pid || !ID_RE.test(pid)) continue;
+    if (!pid || !(ID_RE.test(pid) || findIds(`product ${pid}`).includes(pid))) continue;
     const rec: Rec = { ids: [pid], text: Object.entries(f).filter(([k]) => k !== 'footnotes').map(([k, v]) => `${k}: ${String(v)}`).join(' | '), entry: f.entry ?? '' };
     if (ids.filter((x) => x === pid).length === 1) {
       for (const k of ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion']) {
@@ -1029,14 +1138,21 @@ const NOT_A_NAME = /(?:yl|ic)$|\belectron-|-(?:poor|rich|substituted|based|deriv
 
 const stripChars = (s: string, chars: string): string => { let a = 0, b = s.length; while (a < b && chars.includes(s[a])) a++; while (b > a && chars.includes(s[b - 1])) b--; return s.slice(a, b); };
 
+/** Whether "3A" in brackets after these words can be a compound's ID: not atoms, a unit or a nucleus, nor beside what NO_COMPOUND_WORD has. */
+const namedId = (before: string, label: string): boolean => {
+  const m = capitalId(label);
+  return !!m && !UNIT_LETTERS.test(m[3]) && !NOT_ONLY_LETTER.test(m[3]) && !before.trim().split(/\s+/).slice(-3).some((w) => NO_COMPOUND_WORD.test(trimChars(w, '()[].,;:')));
+};
+
 /** [name, ID] for every "name (ID)" in running text that looks like a chemical name. */
 export function namesWithIds(text: string): [string, string][] {
   const t = normalize(text);
   const out: [string, string][] = [];
   for (const m of all(/\(\s*([^()\s,;]{1,14})\s*\)/g, t)) {
     const label = m[1];
-    if (!ID_RE.test(label) || (/^\d+$/.test(label) && label.length > 2)) continue;
-    const before = t.slice(0, m.index).trimEnd();
+    if (!(ID_RE.test(label) || (capitalId(label) && namedId(t.slice(Math.max(0, m.index - 80), m.index), label))) || (/^\d+$/.test(label) && label.length > 2)) continue;
+    // (a name's words are looked for no farther back: all the text before each ID would take too long with thousands)
+    const before = t.slice(Math.max(0, m.index - 1000), m.index).trimEnd();
     const ws = before.split(' ');
     if (!ws.length || !ws[ws.length - 1]) continue;
     const core = ws[ws.length - 1];
@@ -1059,11 +1175,12 @@ const NOT_SCOPE_SENTENCE = /\b(?:without|controls?|scale[ds]?|scale-up|mmol|gram
 /** Yields, ee and dr stated in running text: a sentence with exactly one letter-suffixed ID and an explicit "92% yield", "95% ee"… */
 export function sentenceRecords(text: string): Rec[] {
   const out: Rec[] = [];
-  const t = normalize(text);
+  const t = normalizeValues(text);
   for (const sentence of t.split(after(/\s+(?=[A-Z(])/, /[.;]/))) {
     if (NOT_SCOPE_SENTENCE.test(sentence)) continue;
     const [clean, notes] = splitFootnotes(sentence);
-    const ids = new Set(findIds(clean).filter((i) => /\d[a-z]/.test(i)));
+    // (not one with a capital letter: whose the value is can't be told from the other compounds of the sentence yet, "3A was converted in 90% yield into compound 4")
+    const ids = new Set(findIds(clean).filter((i) => LETTERED.test(i) && ID_RE.test(i)));
     if (ids.size !== 1) continue;
     const vals = parseValues(clean);
     delete vals.yield_assumed;
@@ -1078,7 +1195,10 @@ export function sentenceRecords(text: string): Rec[] {
 
 /** IDs mentioned in running text in a way that is clearly a compound: "(3a)", "compound 3h", "products 3a–3f" (the first). */
 export function mentionedIds(text: string): Set<string> {
-  return new Set(all(/(?:\b[Cc]ompounds?\s+|\b[Pp]roducts?\s+|\()((?:S|SI-)?\d{1,3}[a-z]{1,3}'*)(?=[\s),;.:]|$)/g, normalize(text)).map((m) => m[1]));
+  const t = normalize(text);
+  return new Set(all(/(?:\b[Cc]ompounds?\s+|\b[Pp]roducts?\s+|\()((?:S|SI-)?\d{1,3}(?:[a-z]{1,3}|[A-Z]{1,2})'*)(?=[\s),;.:]|$)/g, t)
+    // ("(2R,3S)-butane-2,3-diol" has a descriptor there)
+    .filter((m) => ID_RE.test(m[1]) || (m[0].startsWith('(') && /^\d+[RSEZ]$/.test(m[1]) && /^(?:,\s?\d*[RSEZ]\b|\)-)/.test(t.slice(m.index + m[0].length, m.index + m[0].length + 8)) ? false : m[0].startsWith('(') ? namedId(t.slice(Math.max(0, m.index - 80), m.index), m[1]) : findIds(m[0]).includes(m[1]))).map((m) => m[1]));
 }
 
 /** Every word of a text as an ID key (for "is this ID anywhere in the manuscript?"). */
@@ -1159,7 +1279,7 @@ const TIME_TO_MIN: Record<string, number> = { min: 1, mins: 1, minute: 1, minute
 
 /** The reaction conditions written in a text: temperatures, times ("3 h" but not "3h"), equivalents, mol%, scale, concentrations and named solvents/reagents. */
 export function quantities(text: string, reagentsToo = true): Quantity[] {
-  const t = normalize(text).replace(/�C/g, '°C');
+  const t = decimalCommas(normalize(text).replace(/�C/g, '°C'));
   const out: Quantity[] = [];
   for (const m of all(TEMP, t)) out.push({ kind: 'temperature', value: Number(m[1] ?? m[2]), text: m[0].trim() });
   for (const m of all(TEMP_WORD, t)) {

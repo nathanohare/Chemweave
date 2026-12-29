@@ -16,7 +16,7 @@ import { smilesOfPolymer } from '../chem/polymer-smiles';
 import { isDeviceName } from '../si/ids';
 import { pathKey } from './same-path';
 import { cxLeftOutNote, cxMatch } from '../chem/reaction-io';
-import { addQueryCounts, chemFormatOf, drawingSpecies, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
+import { addQueryCounts, chemFormatOf, drawingSpecies, flattenScene, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, SOLID_FORMATS, type FScene, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
 import { fxPicturesReady } from '../render/picture-fx';
@@ -95,6 +95,8 @@ export function splitSmilesList(text: string): { name: string; smiles: string }[
       // (a field of a block has a colon, or is $atom labels$, (coordinates), r or abs: ChemAxon Extended SMILES: bars round
       // anything else, "| 5 g |", are a remark, kept with the name)
       const block = cx && (!cx[2].trim() || /:|(?:^|,)\s*(?:\(|\$[^$]*\$|(?:r|abs)\s*(?:,|$))/.test(cx[2]));
+      // (an empty block says nothing of the structure: smilesNamed puts one before a name that starts with a bar)
+      if (cx && block && !cx[2].trim() && /^\s+\|/.test(cx[3])) return { smiles: cx[1], name: cx[3].trim() };
       if (cx && block && !/^\S/.test(cx[3])) return { smiles: `${cx[1]} |${cx[2]}|`, name: cx[3].trim() };
       const m = /^(\S+)(?:\s+(\S[^]*))?$/.exec(l)!;
       return { smiles: m[1], name: (m[2] ?? '').trim() };
@@ -191,12 +193,16 @@ function molDoc(molblock: string, style: DocStyle, fromFile = false, query?: Que
  */
 function sceneDoc(file: string, text: string, style: DocStyle, fromFile = true, query?: QueryCounts, lost?: { atoms: number }): Doc | null {
   const fmt = chemFormatOf(file, text);
-  const scene = fmt ? readScene(fmt, text) : null;
+  return drawnScene(fmt ? readScene(fmt, text) : null, style, fromFile, query, lost);
+}
+
+/** sceneDoc for a scene already read. */
+function drawnScene(scene: FScene | null, style: DocStyle, fromFile: boolean, query?: QueryCounts, lost?: { atoms: number }): Doc | null {
   if (!scene) return null;
   // (atoms with no place in the file (no coordinates) are counted, as opening the file says them)
   if (lost) lost.atoms += scene.leftOut ?? 0;
   try {
-    const d = sceneToDoc(scene, style, null, { fromFile }).doc;
+    const d = sceneToDoc(scene, style, null, { fromFile, either: true }).doc;
     if (query && d.atoms.size) addQueryCounts(query, scene);
     return d.atoms.size ? d : null;
   } catch {
@@ -234,11 +240,13 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
     notes = chemDrawNotes(stats);
   }
   else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) {
-    // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does)
-    const f = ext === 'mol' ? await flat(text(), deps) : { molblock: text(), failed: false };
-    const d = sceneDoc(file, f.molblock, deps.style, true, query, lost);
+    // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does; so is each 3-D molecule of an RXN, CML or Marvin file)
+    const t = text(), named = chemFormatOf(file, t), fmt = named === 'mol' ? null : named, scene = fmt && SOLID_FORMATS.includes(fmt) ? readScene(fmt, t) : null;
+    const solid = scene && deps.flatten3D ? await flattenScene(scene, (mb) => flatten3D(mb, { flatten3D: deps.flatten3D! })) : null;
+    const f = solid ? { molblock: t, failed: solid.failed > 0 } : named === 'mol' ? await flat(t, deps) : { molblock: t, failed: false };
+    const d = solid ? drawnScene(solid.scene, deps.style, true, query, lost) : sceneDoc(file, f.molblock, deps.style, true, query, lost);
     // (a record that can't be read is said once, as unreadable, not also as not laid out flat)
-    if (d) { items.push({ name: stem, doc: d }); if (f.failed) flatFailed.n++; } else failed++;
+    if (d) { items.push({ name: stem, doc: d }); flatFailed.n += solid ? solid.failed : f.failed ? 1 : 0; } else failed++;
   } else if (ext === 'sdf' || ext === 'sd') {
     // (the 3-D records go to the engine one at a time: how far it has got is said, as opening the file says it)
     const records = splitSdf(text());
@@ -323,6 +331,26 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   }
 }
 
+/**
+ * What a conversion says about a name that starts with "|" in a SMILES file: Chemweave reads it as
+ * the name (smilesNamed), while a program that reads a bar block after the
+ * SMILES however it is held apart takes it for the structure's stereochemistry.
+ */
+export const BAR_NAME_NOTE = 'names that start with “|”, which some programs read as the structure’s stereochemistry rather than the name';
+
+/** Whether a name in a SMILES file would be read as stereochemistry by a program that goes by the bar alone. */
+export const barName = (name: string): boolean => name.startsWith('|');
+
+/**
+ * A line of a SMILES file: the SMILES, a tab and the name. A name that would be read as a CXSMILES
+ * block, "|&1:1|", has an empty one put before it: a block after a tab is the structure's own in
+ * other programs' files, and without it the name would give the structure stereochemistry it hasn't got.
+ */
+export function smilesNamed(smiles: string, name: string): string {
+  const line = `${smiles}\t${name}`;
+  return barName(name) && splitSmilesList(line)[0]?.name !== name.trim() ? `${smiles} ||\t${name}` : line;
+}
+
 /** A line of a SMILES list for one drawing (null when it has no structure, or one SMILES can't show). */
 export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string | null> {
   const d = it.doc;
@@ -334,7 +362,7 @@ export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string
   // (a polymer's says which atoms repeat: one unit with its ends would be another compound)
   const polymer = await smilesOfPolymer(d, d.atoms.keys(), species, deps.molToSmiles, true).catch(() => null);
   const smi = polymer === undefined ? await deps.molToSmiles(molblock).catch(() => null) : polymer;
-  return smi ? `${smi}\t${it.name}` : null;
+  return smi ? smilesNamed(smi, it.name) : null;
 }
 
 /** What Batch Convert counted, for the message when it is done. */

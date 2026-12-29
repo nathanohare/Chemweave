@@ -43,7 +43,7 @@ describe('Check Accessibility past 50 hard-to-read texts', () => {
   });
   it('shows them in the pane as a note, counted in its totals but not as an item to go to', () => {
     document.body.replaceChildren();
-    const pane = new AccessibilityPane({ check: () => contrast(checkDocument(doc(63))), goTo: () => {}, fixAlt: async () => false });
+    const pane = new AccessibilityPane({ check: () => contrast(checkDocument(doc(63))), goTo: () => {}, fixAlt: async () => false, where: () => 'one', say: () => {} });
     pane.show();
     const el = document.querySelector<HTMLElement>('.a11y-pane')!;
     expect(el.querySelectorAll('.a11y-item')).toHaveLength(50);

@@ -48,6 +48,7 @@ import type { Contents } from '../model';
 import { popupMenu } from './popup-menu';
 import { RichField } from './rich-field';
 import { nameFromField } from './rich-names';
+import { AwaitedAnswers, arrivedText, onWindowEdit, waitingText } from './awaited-answers';
 import { AnswerOrder, NEWER_STRUCTURE } from './answer-order';
 import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
@@ -62,7 +63,7 @@ let lastLook: Pick<EnergyData, 'style' | 'values' | 'digits' | 'axis' | 'yLabel'
 /** A cell of the table: what is typed, and what came from a Gaussian or ORCA file. */
 /** `key`: the species' own number while the window is open, so a structure looked up for it finds it again after the table changes. */
 interface Cell {
-  key?: number; label: string; rich?: LabelPart[]; g: string; eh?: number; geom?: QmAtom[]; ehs?: EnergyPoint['ehs']; flat?: EnergyPoint['flat']; drawn?: Contents; view?: GeomView;
+  key?: number; label: string; rich?: LabelPart[]; g: string; eh?: number; geom?: QmAtom[]; ehs?: EnergyPoint['ehs']; flat?: EnergyPoint['flat']; drawn?: Contents; view?: GeomView; geomState?: EnergyPoint['geomState'];
   /**
    * The value as typed with its own unit ("52 kJ/mol", `from`) that a change of unit turned into `g`
    * (the text it wrote, `g`): the next change works from it while the cell still holds that text, and
@@ -322,6 +323,9 @@ function joinNames(pieces: string[]): { cells: string[]; merged: boolean } {
   }
   return { cells, merged };
 }
+
+/** What the level of theory says after it on a diagram of electronic energies. */
+const ELECTRONIC = ' (electronic energies)';
 
 /**
  * One pasted line as cells: tab-separated cells, else comma-separated when some part is a number
@@ -768,6 +772,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const importsFor = new Set<{ j: number | null }>();
     let spanMode = false;
     let spanFrom: number | null = null;
+    /** The pathway of the state a span starts at: another one can be chosen in the bar before the span's end is clicked. */
+    let spanPath = 0;
     /** What the banner says while a span is being picked: the step it is at (the starting state, then the target) and the axis quantity as chosen now. */
     const spanBannerText = () => spanFrom === null
       ? `Click starting state on the plot to measure ${qName()} span (Esc to cancel)`
@@ -880,6 +886,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       for (const r of rows) r.splice(j, 1);
       for (const w of importsFor) w.j = w.j === null || w.j === j ? null : w.j > j ? w.j - 1 : w.j;
       lastJ = lastJ === j ? 0 : lastJ > j ? lastJ - 1 : lastJ;
+      if (spanPath === j) spanFrom = null; else if (spanPath > j) spanPath--;
+      if (spanMode) stageBanner.textContent = spanBannerText();
       if (lastName) lastName = lastName.j === j ? null : { ...lastName, j: lastName.j > j ? lastName.j - 1 : lastName.j };
       brackets = brackets.filter((b) => b.path !== j).map((b) => (b.path > j ? { ...b, path: b.path - 1 } : b));
       markDialogChanged(d);
@@ -910,6 +918,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           const n = nameOf(tr.querySelector(`[data-l="${j}"]`), { label: was?.label ?? '', rich: was?.rich });
           const cell: Cell = { label: n.label, ...(n.rich ? { rich: n.rich } : {}), g: gi?.value ?? '' };
           if (was?.geom) cell.geom = was.geom;
+          if (was?.geomState !== undefined) cell.geomState = was.geomState;
           if (was?.ehs) cell.ehs = was.ehs;
           if (was?.theory) cell.theory = was.theory;
           if (was?.flat) cell.flat = was.flat;
@@ -942,6 +951,11 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     let cellKeys = 0;
     // (which of the answers asked for a species is the newest: a slow lookup never replaces a later change)
     const answers = new AnswerOrder<number>();
+    const okName = editing ? 'Redraw' : 'Insert';
+    // (a note of what went wrong with it stays)
+    const okWaits = new AwaitedAnswers(() => { const n = $<HTMLParagraphElement>('.energy-import-note'); if (n.textContent === waitingText(okName)) n.textContent = arrivedText(okName); });
+    /** The window was worked on: OK is no longer held back, nor said to be. */
+    const heldOff = (): void => { if (okWaits.callOff()) $<HTMLParagraphElement>('.energy-import-note').hidden = true; };
     /** A species' Structure button: drawn thumbnail, file geometry badge, or + Structure, with full menu. */
     const structureCell = (i: number, j: number): HTMLButtonElement => {
       const c = rows[i]?.[j];
@@ -993,6 +1007,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const editIt = async () => {
         const key = keyOf(), asked = answers.ask();
         const was = dialogChanged(d);
+        okWaits.callOff();
         d.close();
         const got = await structure!.edit(rows[i]?.[j]?.drawn ?? null, `Structure for ${who} (Energy Diagram)`);
         d.showModal();
@@ -1001,16 +1016,21 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       };
       const viewIt = async () => {
         read();
-        const cell = rows[i]?.[j];
-        if (!cell?.geom?.length) return;
+        const key = keyOf(), asked = rows[i]?.[j];
+        if (!asked?.geom?.length) return;
         const sv = $<HTMLSelectElement>('select[name=structures]').value;
         const look = (sv === '2d' ? '2d' : sv.startsWith('3d-') ? sv.slice(3) : 'ball') as GeomLook | '2d';
         const was = dialogChanged(d);
+        okWaits.callOff();
         d.close();
-        const got = await askGeomView(who, cell.geom, qmBonds(cell.geom, isTsLabel(cell.label, cell.rich)), cell.view ?? {}, look);
+        const got = await askGeomView(who, asked.geom, qmBonds(asked.geom, isTsLabel(asked.label, asked.rich)), asked.view ?? {}, look);
         d.showModal();
         if (was || got) markDialogChanged(d);
         if (!got) return;
+        // (the species it was opened for: the rows are made again when a layout comes in meanwhile)
+        read();
+        const cell = rows.flat().find((c) => c?.key === key);
+        if (!cell) return;
         if (got === 'remove') { delete cell.geom; delete cell.flat; delete cell.view; }
         else {
           cell.view = got.view;
@@ -1032,15 +1052,15 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const r = b.getBoundingClientRect();
         popupMenu(r.left, r.bottom + 2, [
           [has ? 'Edit Structure…' : 'Draw Structure…', () => void editIt()],
-          ['Paste Structure', async () => { const key = keyOf(), asked = answers.ask(); const got = await structure!.paste(); if ('error' in got) note(got.error); else set(got, key, asked); }],
+          ['Paste Structure', async () => { const key = keyOf(), asked = answers.ask(); const got = await okWaits.wait(structure!.paste()); if ('error' in got) { okWaits.refuse(); note(got.error); } else okWaits.settle(() => set(got, key, asked)); }],
           ['From Name or SMILES…', async () => {
             const key = keyOf();
             const typed = await ask('From Name or SMILES', [{ name: 'text', label: `Name, SMILES, CAS RN, or molfile for ${who}`, value: '', type: 'textarea', growRows: true, enterSubmits: true }], { ok: 'Draw', note: `Enter a name, SMILES, or CAS RN for ${who}, or paste a molfile.` });
             const text = typedChemistryText(typed?.text ?? '');
             if (!text) return;
             const asked = answers.ask();
-            const got = await structure!.fromText(text);
-            if ('error' in got) note(got.error); else set(got, key, asked);
+            const got = await okWaits.wait(structure!.fromText(text));
+            if ('error' in got) { okWaits.refuse(); note(got.error); } else okWaits.settle(() => set(got, key, asked));
           }],
           ...(rows[i]?.[j]?.geom ? [['Use the File\'s Geometry', () => set(null), has] as [string, () => void, boolean]] : []),
           ...(rows[i]?.[j]?.geom?.length ? [['Geometry View…', () => void viewIt(), !has] as [string, () => void, boolean]] : []),
@@ -1349,6 +1369,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       lastName = null;
       lastJ = 0;
       activeCol = 0;
+      // (a span begun on what was there before)
+      if (spanMode) setSpanMode(false);
       unitNote(false);
       for (const p of ps) for (const q of p.points) if (q?.flat) flatTs.set(q.flat, isTsLabel(q.label, q.rich));
       for (const w of importsFor) w.j = null;
@@ -1359,7 +1381,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const n = Math.max(...ps.map((p) => p.points.length));
       rows = Array.from({ length: n }, (_, i) => ps.map((p): Cell => {
         const q = p.points[i];
-        return { label: q?.label ?? '', ...(q?.rich ? { rich: q.rich } : {}), g: q?.g === null || q === undefined ? '' : String(q.g), ...(q?.eh !== undefined ? { eh: q.eh } : {}), ...(q?.geom ? { geom: q.geom } : {}), ...(q?.ehs ? { ehs: q.ehs } : {}), ...(q?.flat ? { flat: q.flat } : {}), ...(q?.drawn ? { drawn: q.drawn } : {}), ...(q?.view ? { view: q.view } : {}), ...(typeof q?.theory === 'string' && q.theory ? { theory: q.theory } : {}) };
+        return { label: q?.label ?? '', ...(q?.rich ? { rich: q.rich } : {}), g: q?.g === null || q === undefined ? '' : String(q.g), ...(q?.eh !== undefined ? { eh: q.eh } : {}), ...(q?.geom ? { geom: q.geom, ...(q.geomState !== undefined ? { geomState: q.geomState } : {}) } : {}), ...(q?.ehs ? { ehs: q.ehs } : {}), ...(q?.flat ? { flat: q.flat } : {}), ...(q?.drawn ? { drawn: q.drawn } : {}), ...(q?.view ? { view: q.view } : {}), ...(typeof q?.theory === 'string' && q.theory ? { theory: q.theory } : {}) };
       }));
       draw();
     };
@@ -1482,13 +1504,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     // Collapsible Bulk Table & Style panels (both collapsed by default)
     toggleTableBtn.addEventListener('click', () => {
-      const open = tableDrawer.hidden;
+      const open = !!tableDrawer.hidden;
       tableDrawer.hidden = !open;
       toggleTableBtn.setAttribute('aria-expanded', String(open));
       toggleTableBtn.classList.toggle('active', open);
     });
     toggleStyleBtn.addEventListener('click', () => {
-      const open = stylePop.hidden;
+      const open = !!stylePop.hidden;
       stylePop.hidden = !open;
       toggleStyleBtn.setAttribute('aria-expanded', String(open));
       toggleStyleBtn.classList.toggle('active', open);
@@ -1609,7 +1631,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           ...(r[j]?.rich && (r[j]?.label ?? '').trim() ? { rich: r[j].rich } : {}),
           g: energy(r[j]?.g ?? ''),
           ...(r[j]?.eh !== undefined ? { eh: r[j].eh } : {}),
-          ...(r[j]?.geom ? { geom: r[j].geom } : {}),
+          ...(r[j]?.geom ? { geom: r[j].geom, ...(r[j].geomState !== undefined ? { geomState: r[j].geomState } : {}) } : {}),
           ...(r[j]?.ehs ? { ehs: r[j].ehs } : {}),
           ...(r[j]?.flat ? { flat: r[j].flat } : {}),
           ...(r[j]?.drawn ? { drawn: r[j].drawn } : {}),
@@ -1893,12 +1915,14 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       }
 
       // Interactive state level handles (non-active pathways first, active pathway on top)
-      const ordered = [...geom.points].sort((a, b) => Number(a.path === lastJ) - Number(b.path === lastJ));
+      // (while a span is measured, its own pathway's: where two share a level, the span ends on its own)
+      const onTop = spanMode && spanFrom !== null ? spanPath : lastJ;
+      const ordered = [...geom.points].sort((a, b) => Number(a.path === onTop) - Number(b.path === onTop));
       for (const pt of ordered) {
         const c = tfm.toCanvas({ x: pt.x, y: pt.y });
         const hb = Math.max(12, (geom.bar * tfm.scale) / 2);
         const isSel = pt.path === lastJ && pt.col === activeCol;
-        const isSpanStart = spanMode && pt.path === lastJ && spanFrom === pt.col;
+        const isSpanStart = spanMode && pt.path === spanPath && spanFrom === pt.col;
         const pCol = cur.paths[pt.path]?.color || '#000000';
         const handle = svgEl('g', {
           class: `energy-level-handle${isSel ? ' is-selected' : ''}${pt.path === lastJ ? ' is-active-path' : ' is-other-path'}${isSpanStart ? ' is-span-start' : ''}`,
@@ -1973,10 +1997,11 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const handleStateClick = (hitPath: number, hitCol: number) => {
       read();
       if (spanMode) {
-        if (spanFrom === null || hitPath !== lastJ) {
+        if (spanFrom === null || hitPath !== spanPath) {
           lastJ = hitPath;
           activeCol = hitCol;
           spanFrom = hitCol;
+          spanPath = hitPath;
           stageBanner.hidden = false;
           stageBanner.textContent = spanBannerText();
           syncPathBar();
@@ -1987,15 +2012,17 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           stageBanner.textContent = spanBannerText();
           renderOverlay();
         } else {
-          if (!brackets.some((b) => b.path === lastJ && b.from === spanFrom && b.to === hitCol)) {
-            brackets.push({ path: lastJ, from: spanFrom, to: hitCol });
+          if (!brackets.some((b) => b.path === spanPath && b.from === spanFrom && b.to === hitCol)) {
+            brackets.push({ path: spanPath, from: spanFrom, to: hitCol });
             // (picked on the drawing, which an outside click knows nothing of)
             markDialogChanged(d);
           }
+          lastJ = spanPath;
           activeCol = hitCol;
           lastName = { i: hitCol, j: lastJ };
           setSpanMode(false);
           renderSpanChips();
+          syncPathBar();
           syncInspector();
           renderOverlay();
           redraw();
@@ -2074,7 +2101,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             return;
           }
         }
-        hit = energyLevelAt(cur, { x: 0, y: 0 }, L, docPt, lastJ);
+        hit = energyLevelAt(cur, { x: 0, y: 0 }, L, docPt, spanMode && spanFrom !== null ? spanPath : lastJ);
       }
       if (!hit) return;
 
@@ -2173,6 +2200,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         stageBanner.textContent = '';
       }
       if (wasMoved) {
+        heldOff();
         if (wasLevel) syncInspector();
         paintNow();
       }
@@ -2219,6 +2247,44 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       // note, so a row "12.5<tab>-<tab>3.1" pasted is three energies, not a name and two energies)
       const isNumber = (s: string) => energy(s) !== null && looksNumeric(numberText(s)?.text ?? s);
       const isNumericCell = (s: string) => s === '' || noValueMark(s) || isNumber(s);
+      const allNumbers = (cols: string[]) => fieldKind === 'g' && cols.every(isNumericCell);
+      // (names and energies in turn, as another line says they are: one whose names are left empty is no line of energies alone)
+      const named = grid.some((cols) => cols.length > 1 && !allNumbers(cols) && cols.some((v, k) => k % 2 === 1 && v !== '' && isNumericCell(v)) && cols.every((v, k) => k % 2 === 0 || isNumericCell(v)));
+      const numbersOnly = (cols: string[]) => allNumbers(cols) && !(named && cols.every((v, k) => k % 2 === 1 || v === ''));
+      // (a new pathway for each column, or name and energy, up to the last that has an energy, an empty one between them
+      // too: a pathway with none draws nothing, so a column of remarks, of "-" or of nothing beside the energies adds none)
+      // (names with no energies in any line are pathways whose energies are still to be typed)
+      const had = paths.length, given = grid.some((cols) => cols.length > 1 && cols.some((v, k) => (k % 2 === 1 || numbersOnly(cols)) && isNumber(v)));
+      const energies = new Set<number>(), texts = new Set<number>();
+      let wanted = paths.length, words = paths.length;
+      for (const cols of grid) {
+        if (cols.length === 1) continue;
+        const alone = numbersOnly(cols);
+        cols.forEach((v, k) => {
+          const at = startPath + 1 + (alone ? k : Math.floor(k / 2));
+          const text = v !== '' && !noValueMark(v);
+          if ((alone || k % 2 === 1) && isNumber(v)) { energies.add(at - 1); wanted = Math.max(wanted, at); }
+          else if (text && !given) wanted = Math.max(wanted, at);
+          else if (text) { texts.add(at - 1); words = Math.max(words, at); }
+        });
+      }
+      while (paths.length < Math.min(wanted, PATH_COLOURS.length)) { // bounded: by the colors
+        const dashes: EnergyDash[] = ['dashed', 'dotted', 'solid'];
+        paths.push({ name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
+        for (const row of rows) row.push({ label: '', g: '' });
+      }
+      // (remarks beside the energies of one pathway are not written over the energies of the next)
+      // (but "-" or "n.d." for the energy of every line says that it has none: those take the place of what was there)
+      const marked = (p: number): boolean => grid.every((cols) => cols.length === 1 || noValueMark(cols[(p - startPath) * 2 + 1] ?? ''));
+      const spared = new Set([...texts].filter((p) => p > startPath && p < had && !energies.has(p) && !marked(p) && grid.some((_, r) => rows[startRow + r][p].g.trim() !== '')));
+      const note = $<HTMLParagraphElement>('.energy-import-note');
+      if (wanted > paths.length) {
+        note.hidden = false;
+        note.textContent = `A diagram has up to ${PATH_COLOURS.length} pathways, so ${wanted - paths.length === 1 ? 'the last pathway' : `the last ${wanted - paths.length} pathways`} of what you pasted ${wanted - paths.length === 1 ? 'was' : 'were'} left out.`;
+      } else if (words > wanted || spared.size) {
+        note.hidden = false;
+        note.textContent = 'Text with no energies beside it was left out of what you pasted: a pathway needs an energy.';
+      } else if (/^(?:A diagram has up to|Text with no energies beside it)/.test(note.textContent ?? '')) note.hidden = true;
       grid.forEach((cols, rOff) => {
         const rIdx = startRow + rOff;
         if (cols.length === 1) {
@@ -2231,7 +2297,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             rows[rIdx][startPath].label = v;
             delete rows[rIdx][startPath].rich;
           }
-        } else if (fieldKind === 'g' && cols.every(isNumericCell)) {
+        } else if (numbersOnly(cols)) {
           cols.forEach((v, cOff) => {
             const pIdx = startPath + cOff;
             if (pIdx < paths.length) {
@@ -2245,13 +2311,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             const pIdx = startPath + pair;
             const lbl = cols[pair * 2] ?? '';
             const gVal = cols[pair * 2 + 1];
-            // (a new pathway only for cells that hold something: tabs left at the end of a line add none)
-            if (pIdx >= paths.length && paths.length < PATH_COLOURS.length && (lbl !== '' || (gVal !== undefined && gVal !== ''))) {
-              const dashes: EnergyDash[] = ['dashed', 'dotted', 'solid'];
-              paths.push({ name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
-              for (const row of rows) row.push({ label: '', g: '' });
-            }
             if (pIdx >= paths.length) break;
+            if (spared.has(pIdx)) continue;
             rows[rIdx][pIdx].label = lbl;
             delete rows[rIdx][pIdx].rich;
             if (gVal !== undefined) {
@@ -2325,6 +2386,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         return;
       }
       for (const c of cells) c.eh = c.ehs![kind];
+      // (the caption's level of theory says which energies these are: electronic ones only on a ΔE axis. One typed by hand is kept)
+      const theory = $<HTMLInputElement>('input[name=theory]'), plainTheory = theory.value.endsWith(ELECTRONIC) ? theory.value.slice(0, -ELECTRONIC.length) : theory.value;
+      if (cells.length && plainTheory && theory.value === autoTheory) {
+        autoTheory = kind === 'E' ? plainTheory + ELECTRONIC : plainTheory;
+        theory.value = autoTheory;
+      }
       quantityWas = quantitySel.value;
       relative();
       draw();
@@ -2558,7 +2625,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const cellOf = (r: QmResult): Cell => ({
         label: speciesName(r), g: '', eh: pick.kind === 'free' ? r.free! : r.scf!,
         ehs: { ...(r.free !== null ? { G: r.free } : {}), ...(r.enthalpy !== null ? { H: r.enthalpy } : {}), ...(r.scf !== null ? { E: r.scf } : {}) },
-        ...(r.atoms.length ? { geom: r.atoms.map((a) => ({ el: a.el, x: +a.x.toFixed(3), y: +a.y.toFixed(3), z: +a.z.toFixed(3) })) } : {}),
+        ...(r.atoms.length ? { geom: r.atoms.map((a) => ({ el: a.el, x: +a.x.toFixed(3), y: +a.y.toFixed(3), z: +a.z.toFixed(3) })), ...(r.charge !== undefined && r.multiplicity !== undefined ? { geomState: [r.charge, r.multiplicity] } : {}) } : {}),
         ...(r.theory ? { theory: r.theory } : {}),
       });
       const fresh = oneAtPick && paths.length === 1;
@@ -2676,8 +2743,18 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     /** The unreadable energies the last click of Insert warned about (a second click with the same ones draws without them). */
     let unreadWarned = '';
+    // (written on meanwhile: OK is asked about anew)
+    onWindowEdit(form, heldOff);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      // (a structure still being looked up goes in first; pressed again, the diagram is drawn without it)
+      if (okWaits.holds()) {
+        const n = $<HTMLParagraphElement>('.energy-import-note');
+        n.hidden = false;
+        n.setAttribute('role', 'status');
+        n.textContent = waitingText(okName);
+        return;
+      }
       await ensureFlat();
       const out = gather();
       if (!out.paths.some((p) => p.points.some((q) => q.g !== null))) {

@@ -148,6 +148,8 @@ export class Package {
   private types = new Map<string, string>();
   private defaults = new Map<string, string>([['rels', 'application/vnd.openxmlformats-package.relationships+xml'], ['xml', 'application/xml']]);
   private rels = new Map<string, { id: string; type: string; target: string; external?: boolean }[]>();
+  /** The ids each part's relationships have, and the first by type and target. */
+  private relIndex = new WeakMap<object, { ids: Set<string>; byTarget: Map<string, string> }>();
 
   /** Add a part. `type` is its content type (left out for pictures, which go by extension). */
   add(path: string, data: string | Uint8Array, type?: string): void {
@@ -186,11 +188,16 @@ export class Package {
     const list = this.rels.get(from) ?? [];
     this.rels.set(from, list);
     // the same target and type share one relationship
-    const same = keepId ? undefined : list.find((r) => r.type === type && r.target === target);
-    if (same) return same.id;
-    let id = keepId && !list.some((r) => r.id === keepId) ? keepId : `rId${list.length + 1}`;
-    for (let n = list.length + 2; list.some((r) => r.id === id); n++) id = `rId${n}`;
+    // (found by an index: a sheet may have a link of its own in every row)
+    let index = this.relIndex.get(list);
+    if (!index) this.relIndex.set(list, (index = { ids: new Set(), byTarget: new Map() }));
+    const goes = `${type}\n${target}`, same = keepId ? undefined : index.byTarget.get(goes);
+    if (same !== undefined) return same;
+    let id = keepId && !index.ids.has(keepId) ? keepId : `rId${list.length + 1}`;
+    for (let n = list.length + 2; index.ids.has(id); n++) id = `rId${n}`;
     list.push({ id, type, target, external });
+    index.ids.add(id);
+    if (!index.byTarget.has(goes)) index.byTarget.set(goes, id);
     return id;
   }
 
@@ -519,6 +526,8 @@ export class PackageReader {
   private files: Record<string, Uint8Array>;
   private byKey: Map<string, string> | null = null;
   private relCache = new Map<string, Map<string, { type: string; target: string; external: boolean }>>();
+  /** What was wrong with those that can't be read. */
+  private relFaults = new Map<string, unknown>();
 
   constructor(bytes: Uint8Array) {
     // (an OpenDocument file with a password, renamed .pptx say: said so here, for every command that reads an Office file)
@@ -546,6 +555,8 @@ export class PackageReader {
     if (name === undefined) return;
     delete this.files[name];
     this.byKey = null;
+    // (damaged relationships taken out read as none)
+    this.relFaults.clear();
   }
 
   /** Every part's path. */
@@ -580,9 +591,17 @@ export class PackageReader {
   rels(from: string): Map<string, { type: string; target: string; external: boolean }> {
     let m = this.relCache.get(from);
     if (m) return m;
+    // (a damaged one is parsed once too, however many places ask for it)
+    if (this.relFaults.has(from)) throw this.relFaults.get(from);
     m = new Map();
     const dir = from.includes('/') ? from.slice(0, from.lastIndexOf('/') + 1) : '';
-    const doc = this.xml(from ? `${dir}_rels/${from.slice(dir.length)}.rels` : '_rels/.rels');
+    let doc: Document | null;
+    try {
+      doc = this.xml(from ? `${dir}_rels/${from.slice(dir.length)}.rels` : '_rels/.rels');
+    } catch (e) {
+      this.relFaults.set(from, e);
+      throw e;
+    }
     if (doc) {
       for (const r of Array.from(doc.getElementsByTagNameNS(NS.rels, 'Relationship'))) {
         const external = r.getAttribute('TargetMode') === 'External';
@@ -707,15 +726,18 @@ export function zipHas(bytes: Uint8Array, entry: string): boolean {
   return false;
 }
 
-/** Whether a description is one made for a structure (structureAltText), not a person's alt text. */
-export const isMadeAlt = (t: string): boolean => /^\s*(?:$|Chemical structure (?:\(SMILES\): |or scheme\s*$))/.test(t);
+/**
+ * Whether a description is one made for a structure (structureAltText), not a person's alt text: the whole of it, as one with words
+ * added in Word or PowerPoint is a person's. (Files of before the stereo groups were said in words can have them as a CXSMILES does.)
+ */
+export const isMadeAlt = (t: string): boolean => /^\s*(?:$|Chemical structure (?:\(SMILES\): [^\s;,]*[^\s.,;](?: \|[^|]*\|)?(?:, (?:with some stereocenters racemic or relative|racemic|relative configuration))?(?:, (?:(?:with )?a polymer with each repeat unit written once|(?:including a )?polymer \(each repeat unit written once\)))?|or scheme)\s*$)/.test(t);
 /**
  * Alt text for a picture of structures: their SMILES, so screen readers, search and other
  * programs can get the chemistry back. A CXSMILES's and/or stereo groups (|&1:1|, a racemate) are
  * said in words after the plain SMILES, so a screen reader doesn't read out bars and colons:
  * "racemic" or "relative configuration" when one group holds every stereocenter, otherwise
  * "with some stereocenters racemic or relative". A polymer's repeat groups (|Sg:n:1,2:n:ht|) are said too:
- * the plain SMILES has each unit once, and would be read as a small molecule ("with a polymer" beside other species).
+ * the plain SMILES has each unit once, and would be read as a small molecule ("including a polymer" beside other species).
  */
 export function structureAltText(smiles: string | null): string {
   if (!smiles) return 'Chemical structure or scheme';
@@ -729,6 +751,6 @@ export function structureAltText(smiles: string | null): string {
   const words = !kinds.has('o') && !kinds.has('&') ? ''
     : !whole ? 'with some stereocenters racemic or relative'
     : kinds.has('&') ? 'racemic' : 'relative configuration';
-  const units = /[|,]Sg:n:/.test(smiles.slice(bar)) ? `, ${smiles.slice(0, bar).includes('.') ? 'with ' : ''}a polymer with each repeat unit written once` : '';
+  const units = /[|,]Sg:n:/.test(smiles.slice(bar)) ? `, ${smiles.slice(0, bar).includes('.') ? 'including a polymer' : 'polymer'} (each repeat unit written once)` : '';
   return `Chemical structure (SMILES): ${smiles.slice(0, bar)}${words ? `, ${words}` : ''}${units}`;
 }

@@ -16,6 +16,8 @@ export interface SiFolder {
    * such links (one in memory).
    */
   readOrLink?(rel: string): Promise<Uint8Array | null | 'link'>;
+  /** What the step of Undo that is open wrote to this file is taken off again, and another program's save stays in it (journal.ts). */
+  leaveOut?(rel: string): void;
   /** Write a file whole (through a temporary file, so a failure never leaves half of one); folders it needs are made. */
   writeText(rel: string, text: string): Promise<void>;
   writeBytes(rel: string, bytes: Uint8Array): Promise<void>;
@@ -141,7 +143,7 @@ const LEGACY_SI_TEMP_BASES = new Set([
 /** A file the app or the system makes in a project folder for itself, never part of the project (matches src-tauri/src/si_file.rs app_file and ai.rs is_key_file_name). */
 export function isAppFile(name: string): boolean {
   if (name.toLowerCase().startsWith('ai-keys.json')) return true;
-  if (name === '.lock' || name === '.DS_Store' || name === '.~hidden-kept' || (name.startsWith('.~hidden-kept.') && name.endsWith('.writing')) || name.startsWith('.~lock.') || name.startsWith('.~sweep.')) return true;
+  if (name === '.lock' || name === '.DS_Store' || name === '.~hidden-kept' || name === '.~hidden-kept.moved' || (name.startsWith('.~hidden-kept.') && name.endsWith('.writing')) || name.startsWith('.~lock.') || name.startsWith('.~sweep.')) return true;
   if (name.startsWith('.') && name.includes('.saving-')) return true;
   const m = /^(.+)\.\d+-\d+\.saving$/.exec(name);
   if (!m) return false;
@@ -159,6 +161,8 @@ export class MemoryFolder implements SiFolder {
   renamed: string[] = [];
   /** The project's own folder in that file ("" at its top, or the one folder there): the paths in `renamed` start above it. */
   renamedRoot = '';
+  /** Names that sat beside the project's folder in that file and were left there: a project file (.chemsi) or a Word snapshot, which a project keeps neither of. */
+  leftBeside: string[] = [];
   constructor(readonly where = 'memory') {}
   /** Each file's `change` number, by its bytes: new bytes for a path, or bytes written again, are a change. */
   private changes = new WeakMap<Uint8Array, number>();

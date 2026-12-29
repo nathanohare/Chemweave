@@ -13,6 +13,8 @@ import { drawnOutMolfile, toMolfile } from './molfile';
 import { chemText, ionCharge, ionWithCount, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
 import { isCondition, isStepResult, reagentPieces, strength, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
+import { isPolymer } from './polymer-smiles';
+import { visibleRepeatGroups } from './polymer';
 import { hasWildcard } from './formula';
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
@@ -33,10 +35,14 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
   // only their core, so they get no formula or weight (left for the person to type)
   // (the molfile's own wildcard atoms, an unlabeled * too, or a label the drawing reads as generic)
   // (and one with a numbered repeat group too large to draw out: its molfile is one unit of it)
-  const left = new Set<StoichRow>();
+  const left = new Set<StoichRow>(), noCount = new Set<StoichRow>();
+  // (a repeat group with no count, [CH2]n, is as many units as the person wrote: one unit's formula and weight
+  // would be another compound's, so such a structure is weighed no more than a numbered group too large to draw out)
+  const groups = visibleRepeatGroups(doc);
   const read = (row: StoichRow, ex: { molblock: string; map: number[]; generic?: unknown[]; repeatLeft?: boolean }, atoms: Iterable<number> = []) => {
     if (ex.generic?.length || genericNamesOf(doc, atoms).length) row.generic = true;
     if (ex.repeatLeft) { row.generic = true; left.add(row); }
+    else if (isPolymer(atoms, groups)) { row.generic = true; noCount.add(row); }
     at.push(rows.length); mols.push({ molblock: ex.molblock, map: ex.map }); rows.push(row);
   };
   for (const w of members) {
@@ -97,7 +103,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     if (one && !one.error && hasWildcard(one)) row.generic = true;
     if (row.generic) {
       const core = one && !one.error ? one.formula : '';
-      if (!row.name) row.name = left.has(row) ? 'Structure with a repeat group that can\'t be drawn out' : core ? `${core} (core only)` : 'Generic structure';
+      if (!row.name) row.name = left.has(row) ? 'Structure with a repeat group that can\'t be drawn out' : noCount.has(row) ? 'Structure with a repeat group that has no count' : core ? `${core} (core only)` : 'Generic structure';
       return;
     }
     if (!one || one.error) return;

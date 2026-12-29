@@ -15,6 +15,8 @@ import { isStepArrow } from '../chem/reaction';
 export const pasteQuestions: {
   groups: GroupAnswer;
   labels: Record<StyleMode, boolean>;
+  /** A pasted label is compared with every slide of a presentation or design, not only the one showing. */
+  allSlides: boolean;
   /** The kind of file worked in. */
   mode: () => StyleMode;
   /** The file itself: an answer isn't kept in another one brought to the front while the window was open. */
@@ -25,6 +27,7 @@ export const pasteQuestions: {
 } = {
   groups: 'ask',
   labels: { drawing: true, slides: true, design: true, document: true, sheet: true },
+  allSlides: false,
   mode: () => 'drawing',
   at: () => null,
   file: () => null,
@@ -89,13 +92,13 @@ export async function askStereoGroups(doc: Doc, src: Doc | Iterable<Atom>, what 
 export async function askLabelClash(texts: string[], what = 'pasted'): Promise<boolean> {
   if (!texts.length) return true;
   if (!labelsWarned()) return true;
-  const one = texts.length === 1, mode = pasteQuestions.mode(), here = mode === 'document' || mode === 'sheet' ? FILE_WORD[mode] : 'drawing';
+  const one = texts.length === 1, mode = pasteQuestions.mode(), here = mode === 'document' || mode === 'sheet' || (pasteQuestions.allSlides && (mode === 'slides' || mode === 'design')) ? FILE_WORD[mode] : 'drawing';
   const pick = await askChoice<'paste' | 'cancel'>(
     'Compound Label Already Used',
     `${one ? `A different compound in this ${here} is already labeled` : `Different compounds in this ${here} already have the labels`} ${listed(texts.map((t) => `“${t}”`))}. ${what === 'pasted' ? 'Paste' : 'Insert'} anyway?`,
     [{ value: 'paste', label: what === 'pasted' ? 'Paste Anyway' : 'Insert Anyway', primary: true }, { value: 'cancel', label: 'Cancel' }],
     'cancel',
-    `The same compound may share a label; different compounds shouldn’t. ${one ? 'The label' : 'Each label'} can be changed afterward ${here === 'drawing' ? 'by double-clicking it, or the structures numbered again with Number Compounds' : 'in the structure: double-click the structure, then its label'}.`,
+    `The same compound may share a label; different compounds shouldn’t. ${one ? 'The label' : 'Each label'} can be changed afterward ${mode !== 'document' && mode !== 'sheet' ? 'by double-clicking it, or the structures numbered again with Number Compounds' : 'in the structure: double-click the structure, then its label'}.`,
     forFile((file) => `Don’t ask again for this ${file}`, () => remember({ labels: false })),
   );
   return pick === 'paste';

@@ -31,7 +31,7 @@ import { cleanBorders } from '../document/para-borders';
 import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
-import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
+import { NS, PackageReader, REL, bytesHash, isMadeAlt, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
 import { descendants, PartTooDeep } from './xml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
@@ -84,7 +84,8 @@ import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
 import { DAMAGED_KEPT, DEEP_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
-import { cmlGuid, contentsSig } from './cml';
+import { cmlGuid } from './cml';
+import { shownSig } from '../document/shown-figure';
 import { GEOS, GEO_BY_ID, compoundPathId, freeformId } from '../design/geo';
 import { pagePenField } from '../design/ink';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
@@ -429,7 +430,7 @@ interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a 
  * text only, whether it asks for other styles or marked entries, whether its lines have Word's styles (toc 1 to toc 9) and one is past the third level, and its lines as Word last wrote them.
  */
 interface ContentsLines { at: number; levels: number; part: boolean; others: boolean; styled: boolean; deep: boolean; lines: string[]; /** The label of a table of figures ('' for every caption); left out for a table of contents. */ figures?: string }
-interface Field { /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ list?: ContentsLines; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
+interface Field { /** The part of its instruction deleted with Track Changes. */ lost?: string; /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ list?: ContentsLines; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** Word's lists as counted so far in one text: the number each level has reached, start overrides still to come, and the lists met. */
 interface WordCount { counters: Map<string, (number | undefined)[]>; pending: Map<string, (number | undefined)[]>; used: Set<string> }
 const wordCount = (): WordCount => ({ counters: new Map(), pending: new Map(), used: new Set() });
@@ -657,6 +658,8 @@ class DocxReader {
   /** Word's comments whose range the text being read is in, and those met so far. */
   private cmtOpen = new Set<number>();
   private cmtMet = new Set<number>();
+  /** The same in the order they were met, for those met since a place (its length there). */
+  private cmtMetList: number[] = [];
   /** Word's comments given to some text here so far (a range with no text in it gives none). */
   private cmtCarried = new Set<number>();
   /** The paragraph being read holds a display equation (Word's equation paragraph): centred here. */
@@ -1871,7 +1874,7 @@ class DocxReader {
     this.part = this.pkg.relOfType(this.main, end ? DOCX_REL.endnotes : DOCX_REL.footnotes) ?? part;
     this.link = undefined;
     this.pendingMarks = new Set();
-    const met = new Set(this.cmtMet);
+    const met = this.cmtMetList.length;
     this.inNote = true;
     let got: ReturnType<DocxReader['boxText']>;
     try { got = this.boxText(note, false, null, false, end ? this.noteCounts.end : this.noteCounts.foot); } finally { this.inNote = false; }
@@ -1993,7 +1996,7 @@ class DocxReader {
         case 'p': this.paragraph(el); this.endSeq = null; break;
         case 'tbl': {
           // comments on text in its cells (which keep no comment marks here) go on the whole table
-          const met = new Set(this.cmtMet), n = this.out.length;
+          const met = this.cmtMetList.length, n = this.out.length;
           // (points from an empty paragraph before it, waiting for text: the table is that text)
           const waiting = this.inCell ? [] : this.cmtNext;
           if (!this.inCell) this.cmtNext = [];
@@ -2711,7 +2714,8 @@ class DocxReader {
     let lead = 0;
     for (let next = ctx.pieces[1]; next && !ctx.pieces[lead].runs.length && !next.soft; next = ctx.pieces[lead + 1]) lead++; // bounded: lead grows to the last piece
     ctx.pieces.forEach((pc, i) => {
-      let q: ParaStyle = i < lead ? { section: ps.section, clear: ps.clear, pageBreak: ps.pageBreak } : { ...ps };
+      // (in a list's level under another, they go on in the list, with no number: a plain paragraph would begin the levels above again)
+      let q: ParaStyle = i < lead ? { section: ps.section, clear: ps.clear, pageBreak: ps.pageBreak, ...(list && ilvl > 0 ? { list, level: ps.level, scheme: ps.scheme, cont: true } : {}) } : { ...ps };
       if (i > 0) {
         q.pageBreak = pc.pageBreak || undefined;
         q.colBreak = pc.colBreak || undefined;
@@ -2926,10 +2930,16 @@ class DocxReader {
     return { cmt: cmtString(this.cmtOpen) };
   }
 
+  private cmtMeet(id: number): void {
+    if (this.cmtMet.has(id)) return;
+    this.cmtMet.add(id);
+    this.cmtMetList.push(id);
+  }
+
   private cmtRange(el: Element): void {
     const id = Number(this.a(el, 'id'));
     if (!Number.isInteger(id) || id < 0) return;
-    if (el.localName === 'commentRangeStart') { this.cmtOpen.add(id); this.cmtMet.add(id); } else if (!this.cmtOpen.delete(id)) this.cmtEnds?.add(id);
+    if (el.localName === 'commentRangeStart') { this.cmtOpen.add(id); this.cmtMeet(id); } else if (!this.cmtOpen.delete(id)) this.cmtEnds?.add(id);
   }
   /** Whether an element is in a branch of a choice of contents that isn't the one read (alternate); `read`: the branches of those met so far. */
   private unread(e: Element, read: Map<Element, Element | null>): boolean {
@@ -2958,10 +2968,10 @@ class DocxReader {
 
   /**
    * Comments met while reading a table's cells, a text box's or a note's text, which keep no marks of their own
-   * here: put on the table's, the box's or the note's character in the text (`runs`, its last object run).
+   * here: put on the table's, the box's or the note's character in the text (`runs`, its last object run). `before`: how many were met before it.
    */
-  private cmtOnObject(before: Set<number>, runs: TextRun[], carried: number[] = []): void {
-    const met = [...this.cmtMet].filter((id) => !before.has(id));
+  private cmtOnObject(before: number, runs: TextRun[], carried: number[] = []): void {
+    const met = this.cmtMetList.slice(before);
     const inside = [...met, ...carried];
     if (!inside.length) return;
     let i = runs.length - 1;
@@ -2983,7 +2993,7 @@ class DocxReader {
   private cmtPoint(el: Element, ctx: Ctx): void {
     const id = Number(this.a(el, 'id'));
     if (!Number.isInteger(id) || id < 0 || this.cmtCarried.has(id)) return;
-    this.cmtMet.add(id);
+    this.cmtMeet(id);
     // (in a table cell: the comment goes on the whole table)
     if (ctx.cell) { this.cmtCarried.add(id); return; }
     const runs = this.piece(ctx).runs;
@@ -3008,7 +3018,8 @@ class DocxReader {
     const n = first
       ? (/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(t) ? 2 : 1)
       : (/[\uDC00-\uDFFF]$/.test(t) && /[\uD800-\uDBFF]/.test(t.charAt(t.length - 2)) ? 2 : 1);
-    const one = { ...r, text: first ? t.slice(0, n) : t.slice(-n), cmt: cmtString([...cmtIds(r.cmt), ...ids]) };
+    const one = { ...r, text: first ? t.slice(0, n) : t.slice(-n), cmt: this.cmtWith(r, ids) };
+    this.cmtTop.set(one, ids.reduce<[number, number]>(([lo, hi], id) => [Math.min(lo, id), Math.max(hi, id)], this.cmtTop.get(r) ?? [Infinity, -1]));
     const rest = first ? t.slice(n) : t.slice(0, -n);
     const parts = !rest ? [one] : first ? [one, { ...r, text: rest }] : [{ ...r, text: rest }, one];
     runs[i] = parts[0];
@@ -3017,6 +3028,17 @@ class DocxReader {
     for (const id of ids) { this.cmtCarried.add(id); this.cmtSide.set(id, first ? 'before' : 'after'); }
     // (hidden text after it is not joined to this run's: the point stays where it is)
     this.lastHidden = null;
+  }
+
+  /** The lowest and highest comment ids on a run marked by cmtOn. */
+  private cmtTop = new WeakMap<TextRun, [number, number]>();
+  /** A run's comments with `ids` too. One higher or lower than all of them is put at that end: thousands on the same words would else each go through all those before. */
+  private cmtWith(r: TextRun, ids: number[]): string | undefined {
+    let ends = this.cmtTop.get(r);
+    if (!ends) this.cmtTop.set(r, ends = cmtIds(r.cmt).reduce<[number, number]>(([lo, hi], id) => [Math.min(lo, id), Math.max(hi, id)], [Infinity, -1]));
+    if (ids.length === 1 && r.cmt && ids[0] > ends[1]) return `${r.cmt},${ids[0]}`;
+    if (ids.length === 1 && r.cmt && ids[0] < ends[0]) return `${ids[0]},${r.cmt}`;
+    return cmtString([...cmtIds(r.cmt), ...ids]);
   }
 
   /** Word's comments on a point, kept as a point (on which side of their one marked character it is). */
@@ -3249,7 +3271,7 @@ class DocxReader {
     const id = this.nextId++;
     // the first drawing in a Chem4Word content control is its structure: linked to the CML, to write afresh if changed here
     if (o.kind === 'drawing' && this.c4w && !this.c4w.done) {
-      o = { ...o, c4w: { guid: this.c4w.guid, sig: contentsSig(o.contents) } };
+      o = { ...o, c4w: { guid: this.c4w.guid, sig: shownSig(o) } };
       this.c4w.done = true;
     }
     this.objects[id] = o;
@@ -3509,7 +3531,8 @@ class DocxReader {
           break;
         }
         case 'fldChar': this.fieldChar(c, r, ctx); break;
-        case 'instrText': case 'delInstrText': { const top = this.fields[this.fields.length - 1]; if (top?.phase === 'instr') top.instr += c.textContent ?? ''; break; }
+        // (a part of the instruction deleted with Track Changes is no part of it now, but in a field deleted whole)
+        case 'instrText': case 'delInstrText': { const top = this.fields[this.fields.length - 1]; if (top?.phase === 'instr') { if (top.gone || !this.revDeleted()) top.instr += c.textContent ?? ''; else top.lost = (top.lost ?? '') + (c.textContent ?? ''); } break; }
         case 'drawing': if (!this.swallowing() && !this.c4wInstead(c, r, ctx)) this.drawing(c, r, ctx); break;
         case 'pict': if (!this.swallowing() && !this.c4wInstead(c, r, ctx)) this.vml(c, r, ctx, null); break;
         case 'object': if (!this.swallowing() && !this.c4wInstead(c, r, ctx)) this.vml(c, r, ctx, c); break;
@@ -3742,6 +3765,8 @@ class DocxReader {
     if (f.done) return;
     f.done = true;
     if (this.swallowing(true)) return;
+    // (with nothing left of it but what is deleted, its characters outside the deletion: the field it was)
+    if (!f.instr.trim() && f.lost) f.instr = f.lost;
     const ins = f.instr.trim();
     const seq = /^SEQ\s+(?:"([^"]+)"|(\S+))([^]*)/i.exec(ins);
     // (one starting again (\r, \s), repeating the last number (\c), not in arabic numbers or with a numeric picture is kept
@@ -4048,9 +4073,10 @@ class DocxReader {
 
   /**
    * What a reference of ours to each caption number shows (its label and number), to tell whether
-   * that is what Word showed; and the whole text of each bookmarked paragraph with a caption number.
+   * that is what Word showed; and the whole text of each bookmarked paragraph (`held`, those in cells and
+   * boxes too) with a caption number.
    */
-  private refLabels(): { is: (seq: number, text: string) => boolean; paras: Map<string, string> } {
+  private refLabels(refText: ReadonlyMap<number, string>, held: readonly { marks: string[]; runs: TextRun[] }[]): { is: (seq: number, text: string) => boolean; paras: Map<string, string> } {
     const paras = new Map<string, string>();
     const targets = new Set(this.refs.filter((f) => !f.above && !f.page).map((f) => this.markSeq.get(f.mark.toLowerCase())).filter((x): x is number => x !== undefined));
     if (!targets.size) return { is: () => true, paras };
@@ -4059,15 +4085,25 @@ class DocxReader {
     let id = this.nextId;
     for (const target of targets) { objects[id] = { kind: 'ref', target }; runs.push({ text: OBJECT_CHAR, obj: id }); at.set(target, id++); }
     const shown = fieldTexts({ runs, objects });
-    for (const p of this.out) if (p.ps.marks?.length && p.runs.some((r) => r.obj !== undefined && this.objects[r.obj]?.kind === 'seq')) {
-      const text = p.runs.map((r) => (r.obj === undefined ? r.text : shown.get(r.obj) ?? '')).join('').trim();
-      for (const m of p.ps.marks) if (!paras.has(m.toLowerCase())) paras.set(m.toLowerCase(), text);
+    // (one text for all the bookmarks of a paragraph: a copy each took gigabytes)
+    const texts = new Map<TextRun[], string | null>();
+    for (const p of held) {
+      let text = texts.get(p.runs);
+      if (text === undefined) texts.set(p.runs, (text = p.runs.some((r) => r.obj !== undefined && this.objects[r.obj]?.kind === 'seq') ? p.runs.map((r) => (r.obj === undefined ? r.text : refText.get(r.obj) ?? shown.get(r.obj) ?? '')).join('').trim() : null));
+      if (text !== null) for (const m of p.marks) if (!paras.has(m.toLowerCase())) paras.set(m.toLowerCase(), text);
     }
     const words = (s: string) => s.replace(/\s+/g, ' ').trim();
+    // (each caption's label is read once: thousands of references can point to one long one)
+    const labelled = new Map<number, string>();
+    const labelOf = (seq: number) => {
+      let l = labelled.get(seq);
+      if (l === undefined) labelled.set(seq, (l = words(shown.get(at.get(seq)!) ?? '')));
+      return l;
+    };
     return {
       paras,
       is: (seq, text) => {
-        const label = words(shown.get(at.get(seq)!) ?? ''), num = words(shown.get(seq) ?? ''), was = words(text);
+        const label = labelOf(seq), num = words(shown.get(seq) ?? ''), was = words(text);
         // (no text, or Word's own error, says nothing of what it was to show)
         if (!was || was === label || /^Error!/.test(was)) return true;
         // (another number of the same kind: Word had not brought it up to date)
@@ -4093,23 +4129,42 @@ class DocxReader {
       const runs = this.out.flatMap((p, i): TextRun[] => (i ? [{ text: '\n' }, ...p.runs] : p.runs));
       for (const m of markedInside({ runs, paras: this.out.map((p) => p.ps), objects: this.objects, hf: this.firstHf ?? undefined })) held.push({ marks: [m.mark], runs: m.runs });
     }
-    for (const p of held) for (const m of p.marks) if (!markText.has(m.toLowerCase())) markText.set(m.toLowerCase(), p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim());
+    // (read once for each paragraph, however many bookmarks are on it: a copy each took gigabytes)
+    const wordsOf = new Map<TextRun[], string>(), parts = new Map<TextRun[], { pieces: string[]; all: string }>();
+    for (const p of held) {
+      for (const m of p.marks) {
+        if (markText.has(m.toLowerCase())) continue;
+        let words = wordsOf.get(p.runs);
+        if (words === undefined) wordsOf.set(p.runs, (words = p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim()));
+        markText.set(m.toLowerCase(), words);
+      }
+    }
     // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)
-    const between = new Map<string, string[]>();
+    // (`said`: the whole of what one with only other references in it said, with what those did)
+    const between = new Map<string, string[]>(), said = new Map<string, string>(), refText = new Map(this.refs.map((f) => [f.id, f.text]));
     for (const p of held) {
       const marks = p.marks.filter((m) => !between.has(m.toLowerCase()));
       if (!marks.length) continue;
-      const pieces = [''];
-      let whole = true;
-      for (const r of p.runs) {
-        const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
-        if (r.obj === undefined) pieces[pieces.length - 1] += r.text;
-        else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite') pieces.push('');
-        else if (kind === 'seq' || kind === 'ref') whole = false;
+      let got = parts.get(p.runs);
+      if (!got) {
+        const pieces = [''];
+        let whole = true, all: string | null = '';
+        for (const r of p.runs) {
+          const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
+          if (all !== null) { const text = r.obj === undefined ? r.text : refText.get(r.obj); all = text === undefined ? null : all + text; }
+          if (r.obj === undefined) pieces[pieces.length - 1] += r.text;
+          // (another reference too, which is not known yet itself: what it showed is part of what this one did)
+          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') pieces.push('');
+          else if (kind === 'seq') whole = false;
+        }
+        parts.set(p.runs, (got = { pieces: whole && pieces.length > 1 ? pieces : [], all: all?.trim() ?? '' }));
       }
-      for (const m of marks) between.set(m.toLowerCase(), whole && pieces.length > 1 ? pieces : []);
+      for (const m of marks) {
+        between.set(m.toLowerCase(), got.pieces);
+        if (got.all) said.set(m.toLowerCase(), got.all);
+      }
     }
-    const labels = this.refLabels();
+    const labels = this.refLabels(refText, held);
     for (const ref of this.refs) {
       const seq = this.markSeq.get(ref.mark.toLowerCase());
       // (a reference to the whole caption, or to just its number or its words, isn't one of ours, which shows the label and number)
@@ -4119,7 +4174,7 @@ class DocxReader {
       // a bookmark's page, or "above" or "below" it: a field showing it
       else if (marked && (ref.page || ref.above)) this.objects[ref.id] = { kind: 'field', code: ref.page ? 'pageref' : 'abovebelow', target: ref.mark };
       // a bookmark's text, when it is its whole paragraph (else Word's text, as a bookmark here is a paragraph)
-      else if (marked && ref.text.trim() && ([markText, labels.paras].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? []))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
+      else if (marked && ref.text.trim() && ([markText, labels.paras, said].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? []))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
       else { plain.set(ref.id, ref.text); delete this.objects[ref.id]; }
     }
     // (one showing a paragraph's number, a heading's say: Word's field, showing the number Word last gave it, so Word still updates it)
@@ -4213,7 +4268,7 @@ class DocxReader {
     const name = this.model?.floats?.[Number(pr?.getAttribute('id'))]?.was ?? ownName(pr, box) ?? pr?.getAttribute('name') ?? '';
     // alt text: a structure's own, not the description by SMILES written when it has none
     const descr = kid(box, 'docPr')?.getAttribute('descr')?.trim() ?? '';
-    const alt = descr && !MADE_ALT.test(descr) ? { alt: descr } : {};
+    const alt = descr && !isMadeAlt(descr) ? { alt: descr } : {};
     // in the line: its own name and hidden mark (a floating figure keeps them on its float)
     const pane = box.localName === 'inline' ? this.paneOf(pr, box) : {};
     const wordPr = Object.keys(pane).length ? { wordPr: pane } : {};
@@ -4339,7 +4394,7 @@ class DocxReader {
       const float = place(look);
       // (comments on its text, which keeps no comment marks of its own here, go on the text box; one round the box goes on
       // round it, up to its end, which files saved here before could have inside the box)
-      const met = new Set(this.cmtMet), open = this.cmtOpen, endsWas = this.cmtEnds;
+      const met = this.cmtMetList.length, open = this.cmtOpen, endsWas = this.cmtEnds;
       this.cmtOpen = new Set();
       this.cmtEnds = new Set();
       const { runs: marked, paras, cmtLeft } = this.boxText(content, true);
@@ -4808,6 +4863,8 @@ class DocxReader {
   private drawingOf = new Map<Element, OurDrawing>();
 
   private partsGiven = new Set<string>();
+  /** What the ChemDraw objects of each part not read yet say they are, looked at once however many headers are read before it. */
+  private laterSays = new Map<string, string[]>();
 
   /** The ChemDraw objects of a part (each w:object's first, as `vml` reads it), with their CDX's print and alt text. */
   private chemdrawsIn(doc: Document, part: string): OurOle[] {
@@ -4821,14 +4878,23 @@ class DocxReader {
     return out;
   }
 
-  /** Those of the parts whose objects have no drawings yet. */
-  private laterChemdraws(): OurOle[] {
-    const types: string[] = [DOCX_REL.header, DOCX_REL.footer, DOCX_REL.footnotes, DOCX_REL.endnotes], out: OurOle[] = [];
+  /** What a ChemDraw object says it is: its CDX and its alt text. */
+  private static oleKey(o: Pick<OurOle, 'print' | 'alt'>): string { return `${o.print} ${o.alt}`; }
+
+  /** What those of the parts whose objects have no drawings yet say they are (oleKey). */
+  private laterChemdraws(): string[] {
+    const types: string[] = [DOCX_REL.header, DOCX_REL.footer, DOCX_REL.footnotes, DOCX_REL.endnotes], out: string[] = [];
     const parts = new Set([this.main, ...[...this.pkg.rels(this.main).values()].filter((r) => !r.external && types.includes(r.type)).map((r) => r.target)]);
     for (const part of parts) {
       if (this.partsGiven.has(part)) continue;
-      // (a part that can't be read is told of when its turn comes)
-      try { const doc = this.pkg.xml(part); if (doc) pushAll(out, this.chemdrawsIn(doc, part)); } catch { /* none of it */ }
+      let says = this.laterSays.get(part);
+      if (!says) {
+        says = [];
+        // (a part that can't be read is told of when its turn comes)
+        try { const doc = this.pkg.xml(part); if (doc) says = this.chemdrawsIn(doc, part).map((o) => DocxReader.oleKey(o)); } catch { /* none of it */ }
+        this.laterSays.set(part, says);
+      }
+      pushAll(out, says);
     }
     return out;
   }
@@ -4846,11 +4912,11 @@ class DocxReader {
     const group = <T>(list: T[], key: (x: T) => string): Map<string, T[]> => { const m = new Map<string, T[]>(); for (const x of list) { const k = key(x), at = m.get(k); if (at) at.push(x); else m.set(k, [x]); } return m; };
     const drawings = group(Object.values(this.model?.drawings ?? {}).filter((d): d is OurDrawing => !!d?.cdx && !!d.contents && !this.drawingsTaken.has(d)), (d) => d.cdx!);
     this.partsGiven.add(this.part);
-    const oles = this.chemdrawsIn(doc, this.part), later = new Map<string, number>(), key = (o: OurOle): string => `${o.print} ${o.alt}`;
-    if ([...drawings.values()].some((ds) => ds.length > 1)) for (const o of this.laterChemdraws()) later.set(key(o), (later.get(key(o)) ?? 0) + 1);
+    const oles = this.chemdrawsIn(doc, this.part), later = new Map<string, number>();
+    if ([...drawings.values()].some((ds) => ds.length > 1)) for (const k of this.laterChemdraws()) later.set(k, (later.get(k) ?? 0) + 1);
     for (const [print, objects] of group(oles, (o) => o.print)) {
       // (without those that objects of other parts say they are)
-      const mine = (drawings.get(print) ?? []).filter((d) => { const k = `${print} ${writtenAlt(d.alt ?? '')}`, n = later.get(k) ?? 0; if (n) later.set(k, n - 1); return !n; });
+      const mine = (drawings.get(print) ?? []).filter((d) => { const k = DocxReader.oleKey({ print, alt: writtenAlt(d.alt ?? '') }), n = later.get(k) ?? 0; if (n) later.set(k, n - 1); return !n; });
       const byAlt = group(mine, (d) => writtenAlt(d.alt ?? ''));
       const give = (o: OurOle, d: OurDrawing) => { this.drawingOf.set(o.ole, d); this.drawingsTaken.add(d); };
       for (const [alt, same] of group(objects, (o) => o.alt)) { const ds = byAlt.get(alt); if (ds?.length === same.length) same.forEach((o, i) => give(o, ds[i])); }
@@ -4950,7 +5016,7 @@ class DocxReader {
     const turn = vmlTurn(shape?.getAttribute('style') ?? '');
     // (its alt text; not the description by SMILES written for a structure that has none of its own)
     const descr = shape?.getAttribute('alt')?.trim() ?? '';
-    const alt = descr && !MADE_ALT.test(descr) ? { alt: descr } : {};
+    const alt = descr && !isMadeAlt(descr) ? { alt: descr } : {};
     let embed: Embedded | null = null;
     if (object) {
       const ole = Array.from(object.getElementsByTagNameNS('*', 'OLEObject'))[0];
@@ -6379,6 +6445,11 @@ class DocxReader {
     if (wordStyles || this.latentXml) this.kept = { ...this.kept, ...(wordStyles ? { styles: wordStyles } : {}), ...(this.latentXml ? { latentStyles: this.latentXml } : {}) };
     // (looked for run by run: not the whole document, pictures and all, made into one string)
     const charStyles = this.charStylesRead((id) => hasCharStyle([runs, comments, hf, objects], id));
+    // (what each style of ours keeps as its own)
+    for (const all of [styles, charStyles ?? {}]) for (const s of Object.values(all)) {
+      const own = m?.ownStyles && Object.hasOwn(m.ownStyles, s.id) ? m.ownStyles[s.id] : null;
+      if (Array.isArray(own) && own.every((k) => typeof k === 'string')) all[s.id] = { ...s, own: own.slice(0, 100) } as never;
+    }
     return {
       runs: rt.normalizeRuns(runs),
       ...(comments ? { comments } : {}),
@@ -6533,17 +6604,15 @@ export function turnInGroup(inner: Turn, outer: Turn): Turn {
 type OurOle = { ole: Element; print: string; alt: string };
 type OurDrawing = NonNullable<DocxModel['drawings'][number]>;
 const plainAlt = (t: string): string => t.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim();
-/** The alt text written for a structure with none of its own (structureAltText). */
-const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
 /** An alt text to compare, none for one made so. */
-const writtenAlt = (t: string): string => (MADE_ALT.test(t) ? '' : plainAlt(t));
+const writtenAlt = (t: string): string => (isMadeAlt(t) ? '' : plainAlt(t));
 /**
  * The alt text one of our drawings has now, given what Word has for it (`descr`) and what was written (`written`, not in older
  * files). Its structures' own stays while Word has what was written; one changed or taken off in Word takes its place, so
  * theirs is taken off `contents`. The description by SMILES written for a structure with none is none.
  */
 function altOf(contents: Contents, written: string | undefined, descr: string): { alt?: string } {
-  const own = contentsAlt(contents), now = descr && !MADE_ALT.test(descr) ? { alt: descr } : {};
+  const own = contentsAlt(contents), now = descr && !isMadeAlt(descr) ? { alt: descr } : {};
   if (!own) return now;
   // (a lone shape's, which older files didn't write: what they have for the drawing is its own)
   const lone = contents.atoms.length ? undefined : contents.shapes[0];
@@ -6591,7 +6660,7 @@ function groupTexts(group: Element): Map<string, string> {
     const content = kid(sp, 'txbx', 'txbxContent');
     if (!name || !content) continue;
     // (a line break typed in a shape, Shift+Enter, is a line of its own as a paragraph is)
-    const paras = kids(content, 'p').map((p) => runsText(p, true).replace(/^•\s*/, ''));
+    const paras = kids(content, 'p').map((p) => runsText(p, true));
     out.set(name, paras.join('\n'));
   }
   return out;

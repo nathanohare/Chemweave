@@ -18,7 +18,7 @@ The Presentation ribbon has PowerPoint's tabs: **Home** (slides, sections, font,
 - **Slide size:** **Design & Transitions** tab ▸ **Size**, or **Format ▸ Slide Size ▸ Widescreen (16:9)** / **Standard (4:3)** / **Custom Slide Size…** (see [Slide size](#slide-size)).
 - **Speaker notes:** type them in the box under the slide. A slide with notes shows a small mark in the slide list. **View** tab ▸ **Notes** (or **✎ Notes** in the status bar) hides or shows the box.
 - **Moving around a slide:** each slide opens fitted to the window. Zoomed in, scrolling stops just past the slide's edges, and a slide that fits the window stays in its middle. To go on to the next slide by scrolling past the bottom of one (and back past the top), as in PowerPoint, turn on **Scroll wheel moves between slides at slide edges** in **Edit ▸ Settings ▸ Canvas Page and Navigation**.
-- **Pane sizes:** drag the slide list's right edge to make it wider or narrower (the pictures grow with it), and drag the top edge of the notes box to make it taller or shorter. Double-click an edge for the usual size. The sizes are remembered.
+- **Pane sizes:** drag the slide list's right edge to make it wider or narrower (the pictures grow with it), or move it with the arrow keys, Page Up and Page Down once it has the focus, with Home for the usual width and End for the widest it goes. Drag the top edge of the notes box to make it taller or shorter. Double-click an edge for the usual size. The sizes are remembered.
 
 ### The slide list
 
@@ -225,7 +225,8 @@ Every drawing tool in the toolbox works on a slide: draw structures, use the Che
 
 - copy a scheme from a canvas tab (or from ChemDraw, in the Windows app) and paste it onto a slide, or the other way around. It lands in the middle of the space below the title, and a scheme too wide or tall for that space is made smaller to fit;
 - choose how structures look on every slide with **Design & Transitions** tab ▸ **Drawing Style…** (a journal's style, or custom). New decks start in **Slides (ACS 1996 × 2)**, the ACS style at twice the size so structures read from the back of a room. To start new decks in another style, pick it in **Drawing Style…** and check **Use this style for new slide decks**;
-- click **Home** tab ▸ **Lock Structures** so clicks pass through structures, which makes text and pictures near them easier to pick. New bonds and atoms can still be drawn anywhere, also beside a locked structure. Click it again to edit structures.
+- click **Home** tab ▸ **Lock Structures** so clicks pass through structures, which makes text and pictures near them easier to pick. New bonds and atoms can still be drawn anywhere, also beside a locked structure. Click it again to edit structures. A structure you draw while it is on stays editable; to lock that one too, click **Lock Structures** twice. **Alt+click** changes a locked structure once;
+- if a structure you paste has a compound label (such as **1a**) that a different compound on the slide already has, you are asked before it goes in. To look at every slide, check **Compare a pasted label with every slide** in **Edit ▸ Settings ▸ Structure Drawing** under **Pasting and inserting**.
 
 To put a canvas (or any other tab) beside your slides while you work, see Split Screen in [Files and sharing](files-and-sharing.md).
 

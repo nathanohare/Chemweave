@@ -21,8 +21,8 @@ import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
 import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, withoutDelays, isAcidity } from '../chem/nmr/frequency';
-import { leftOutAt, longNumberNote, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
-import { outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
+import { leftOutAt, longNumberNote, standsAsShift, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
+import { holdsAnotherShift, unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutEarlyReference, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -327,12 +327,12 @@ const NUMBER_UNIT = /^[-+−]?[\d.,]{1,12}\s{0,3}(?:[°º˚]\s{0,3}[CK]?|℃|C|d
 export const solventAssumption = (text: string): string | null => headerSolvent(text)?.note ?? null;
 
 /** The peak list: everything after "δ" (or after the "(400 MHz, CDCl3)" header). */
-export function dataPart(text: string, /** Gets the shifts with too many digits, which are rounded. */ long: LongNumber[] = []): string {
+export function dataPart(text: string, /** Gets the shifts with too many digits, which are rounded. */ long: LongNumber[] = [], /** The report's own nucleus, for a text with no heading. */ nucleus = ''): string {
   // (every way a minus is typed, "–62.1" with an en dash too, as in Check NMR Data)
   // (and an italic 𝛿 from a PDF as δ)
   // (and a heading "RMN 13C" as "13C NMR")
   // (and with no literature's shifts after the measured ones, as in Check NMR Data)
-  text = withRoundBrackets(withoutLiteratureShifts(plainReport(plainHeading(plainMinus(plainDelta(text)))).replace(LITERATURE_SQUARE, ' ')));
+  text = withRoundBrackets(withoutLiteratureShifts(plainReport(plainHeading(plainMinus(plainDelta(text))), isCarbon(plainDigits(nucleus))).replace(LITERATURE_SQUARE, ' ')));
   // (nor a reference's in a bracket before the frequency, or a delay's time, as in Check NMR Data)
   text = withoutEarlyReference(withoutDelays(text));
   // (labels right after the header, "13C NMR (101 MHz, CDCl3) C=O (176.0), CH3 (23.2)", with the δ left out)
@@ -342,6 +342,8 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
   text = text.replace(/(^|[^\w.])([-−]?\d{1,3}(?:\.\d{1,2})?)(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
   // (and a mass spectrum's ion, "298.2 [M+H]+", as "[M+]": largeShift ends the list there)
   // (but an optical rotation's [α] or [a]D stays, never a footnote's [a], so that its number ends the list: withoutOtherData)
+  // (a longer one is no ion's, "[note … 99.9, 88.8]"; one with a list's δ or heading in it is the list)
+  text = text.replace(/\[[^[\]]{1001,}\]/g, (g) => (/[δ𝛿]|NMR/u.test(g) ? g : ' '));
   text = text.replace(/\[[^\]]{0,1000}\]/g, (g, at: number) => (/^\[\s?(?:\d?M(?:H|(?:\s?[+\-−]\s?\d?[A-Z][A-Za-z\d]{0,8}){1,3})?)[+•·⁺]{0,2}\]$/.test(g) ? '[M+]' : /^\[C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\]$/.test(g) && /^\s?[+\-−⁺⁻]/.test(text.slice(at + g.length, at + g.length + 2)) ? g : g === '[α]' || (g === '[a]' && /^\s?[_^]?\s?(?:(?:\d\d|[⁰¹²³⁴-⁹]{2})\s?_?)?(?:D|[₀-₉]{3})/.test(text.slice(at + 3, at + 12))) ? g : ' '));
   // (decimal commas, "170,5, 128,4", as points, and a solvent ratio's decimals, "CDCl3/CD3OD 9.5/0.5", taken out, as in Check NMR Data)
   // (and once more without the literature's, "lit. δ 5,32, 2,12", now that its decimals are read)
@@ -391,7 +393,7 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, 170.5", is no shift, as in Check NMR Data)
   // (and a note on which compound it is, "of 3 (major isomer)", before the first shift, as in Check NMR Data)
   const kept = shortenLongNumbers(withoutOtherData(withoutLaterLiterature(data)), long);
-  return unlabelled(withoutHeadingNote(withoutFrequencies(d >= 0 ? kept : kept.replace(/^\s{0,3}:\s{0,3}/, ''))), d >= 0, ownElement(read));
+  return unlabelled(withoutHeadingNote(withoutFrequencies(d >= 0 ? kept : kept.replace(/^\s{0,3}:\s{0,3}/, ''))), d >= 0, ownElement(read) || (isCarbon(plainDigits(nucleus)) ? 'C' : /^\s*(?:1\s?H(?![a-z])|proton)/i.test(plainDigits(nucleus)) ? 'H' : ''));
 }
 
 /** A peak list without the data an SI paragraph goes on with after its shifts, "; [α]D 25.3 (c 1.0, CHCl3)", "; HRMS … Found: 123.0443", as
@@ -534,7 +536,8 @@ function unlabelled(data: string, afterDelta: boolean, element = ''): string {
     // (what follows the shift in its brackets stays as its details, "C2 (128.4 ppm, CH)", "H-2 (7.26, 2H, d)", "C2 (128.4, 2C)", and so
     // does the other end of a multiplet's range, "H-2 (7.26–7.20, 2H, m)"; and an atom of the list's own nucleus, "Si1
     // (−5.2)" of 29Si, gives its shift too)
-    .replace(/(^\s*|[,;]\s*)(C(?:H[23]?)|NH2?|OH|[A-Z][a-z]?)-?\d+[a-z'′″]*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?(?:\s?[‒–—−-]\s?[−-]?\d+\.\d{1,3})?)\s*(?:ppm\s*)?(?:\)|(,\s*(?:\d{1,2}(?:\.\d{1,2})?\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])(?:[^()]|\([^()]{0,40}\)){0,120})\))/g, (w, pre: string, label: string, v: string, more: string | undefined, at: number, all: string) => (!outside(all, at) ? w : /^(?:[CH][a-z]?|CH[23]?|Ar|Ph)$/.test(label) || label === element || (more && /\d\s?H(?![A-Za-z])/.test(more)) ? pre + v + (more ? ` (${more.slice(1).trim()})` : '') : pre))
+    // (not a group's formula, whose 2 or 3 is no label's: "NH2 (5.20)", "CH2 (2.45, -0.10)")
+    .replace(/(^\s*|[,;]\s*)(?![CN]H[23]\s*\(\s*[−-]?\d+[.,]\d)(C(?:H[23]?)|NH2?|OH|[A-Z][a-z]?)-?\d+[a-z'′″]*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?(?:\s?[‒–—−-]\s?[−-]?\d+\.\d{1,3})?)\s*(?:ppm\s*)?(?:\)|((?:[,;]|and\s)\s*(?:\d{1,2}(?:\.\d{1,2})?\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])(?:[^()]|\([^()]{0,40}\)){0,120})\))/g, (w, pre: string, label: string, v: string, more: string | undefined, at: number, all: string) => (!outside(all, at) || (more && holdsAnotherShift(more.replace(/^(?:[,;]|and)/, ''))) ? w : /^(?:[CH][a-z]?|CH[23]?|Ar|Ph)$/.test(label) || label === element || (more && /\d\s?H(?![A-Za-z])/.test(more)) ? pre + v + (more ? ` (${more.replace(/^(?:[,;]|and)/, '').trim()})` : '') : pre))
     .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }
@@ -546,7 +549,7 @@ const LATER_NUCLEUS = /δ\s*_?\{?(?:\d{1,3})?(?:F|P|B|N|D|Si|Sn|Se|Te|Li|Al|Hg|P
 
 const NUMBER = '[−-]?\\d+(?:\\.\\d+)?';
 // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
-const PEAK_NUMBER = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$)|ppm(?![A-Za-z])|C(?![\\w{=≡-]))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
+const PEAK_NUMBER = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$)|ppm(?![A-Za-z])|C(?:q|H[23]?)?(?![\\w{=≡-]))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
 
 /** The headings of a text, [1] the nucleus or "carbon": "13C{1H} NMR", "13C-APT NMR", "Carbon NMR". */
 const HEADING = /\b(\d{1,3}\s?[A-Z][a-z]?|[Cc]arbon|[Pp]roton)(?:\s?\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR/g;
@@ -556,17 +559,21 @@ const isCarbon = (nucleus: string): boolean => /^\s{0,3}(?:13\s?C(?![a-z])|carbo
 /** Every peak in a report, with the bracketed details after it (which may hold brackets of their own). */
 export const peaks = (text: string): Peak[] => readPeaks(text).peaks;
 
+/** The word right before a shift of the product's, "; Product 4.25 (q, 2H)"; not "see product 4.1 (s)". */
+const PRODUCTS = /(?:^|[,;.)])\s{0,3}[Pp]roducts?\s{1,3}$/;
+/** An atom's label up to its number, "H-2", "C-1", as an item of a list. */
+const LABEL_BEFORE_NUMBER = /(?:^|[,;:=δ𝛿]|(?:^|\s)and)\s{0,3}[CHN](?:q|H[23]?)?-?$/u;
 /** Every peak, and what to say of numbers typed with too many digits, read rounded or left out (longNumberNote), or null. */
 export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}", for a text with no heading. */ nucleus = ''): { peaks: Peak[]; note: string | null } {
-  const long: LongNumber[] = [], leftOut: string[] = [];
-  const data = dataPart(text, long);
-  const out: Peak[] = [];
+  const long: LongNumber[] = [], leftOut: string[] = [], range: string[] = [];
+  const data = dataPart(text, long, nucleus);
+  const out: Peak[] = [], readAt: [number, number][] = [];
   // (`depth`: how many more "(" than ")" stand between `base` and `counted`, kept as the list is read, so a long one is
   // read in one pass)
   const closes = bracketCloses(data);
   const normalized = plainHeading(plainDigits(text));
   // (a number no carbon's shift can be, "1234", is none in a 13C report (on its own: another nucleus's may follow in the text); a carbene's or a metal carbonyl's, up to about 400, is one)
-  const carbonHeading = /^[^δ𝛿]*?(?:\b13\s?C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR)/u.test(normalized) && !/(?:NMR|RMN)[^]{1,4000}(?:NMR|RMN)/.test(text);
+  const carbonHeading = /^[^δ𝛿]*?(?:\b(?:13\s?C|[Cc]arbon)(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR)/u.test(normalized) && !/(?:NMR|RMN)[^]{1,4000}(?:NMR|RMN)/.test(text);
   // (whether the shift at a place is a carbon's, by the last heading before it, the report's own nucleus where it has none: the headings
   // later in the list are passed in step with it)
   // (plainDigits: "¹³C NMR" too; it changes no place)
@@ -608,6 +615,8 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     // (the number of a label after a shift, "113.8 C-3", "171.36 Cq-4", is no shift, as Check NMR Data reads it; but
     // "δF-63 (s, 3F)", with no shift before the F, is; nor is a count of carbons, "130.1, 2×C")
     if (/^\d{1,3}$/.test(m[1]) && (labelNumberAt(data, m.index) || carbonCountAt(data, m.index, /ppm\s{0,3},\s{0,3}$/.test(data.slice(Math.max(0, m.index - 9), m.index))))) { lastEnd = m.index + m[1].length; continue; }
+    // (nor a label's before a bracket that wasn't read, "H-2 (7.26, d, 7.30, d)", which the note names)
+    if (/^[−-]?\d{1,2}$/.test(m[1]) && LABEL_BEFORE_NUMBER.test(data.slice(Math.max(0, m.index - 12), m.index)) && /^\(\s{0,3}[−-]?\d{1,3}[.,]\d/.test(data.slice(mEnd, mEnd + 12))) { lastEnd = m.index + m[1].length; continue; }
     // (a number with a unit after it, or a year, is a condition and no shift: "170.5, 128.4; 16 scans", "…, 25 °C"
     // (isCondition, as Check NMR Data reads it; outside review of PR #1282)
     // (and a later list's heading with no brackets may end in its temperature, "…. 13C NMR, 101 MHz, CDCl3, 25 C, 171.4", as the first one's does: dataPart)
@@ -616,7 +625,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (next > 0 && ofCarbon && !started && out.length === before && !hasDetails && labeledCarbon(data, m.index, numberEnd)) continue;
     if (temperatureTwice(data, m.index, m.index + m[1].length) || !hasDetails && (ofCarbon ? isCarbonCondition(data, m.index, numberEnd, started || out.length > before) : isCondition(data, m.index, numberEnd))) continue;
     // (nor the number of a compound or table the text turns to after the list, "See compound 1.", as in Check NMR Data)
-    if (isAcidity(data, m.index) || (out.length && isCited(data, m.index))) continue;
+    if (isAcidity(data, m.index) || (out.length && isCited(data, m.index) && !(hasDetails && m[1].includes('.') && PRODUCTS.test(data.slice(Math.max(0, m.index - 24), m.index)) && PEAK_DETAILS_START.test(data.slice(mEnd + 1, mEnd + 40)) && !/^\s{0,3}[mbd]\.?\s?p\b/i.test(data.slice(mEnd + 1, mEnd + 10))))) continue;
     // (nor a ratio's number, "(δ ppm, CDCl3 1:1, 170.5)", as the δ bracket's reader reads it)
     // (nor a label's before a colon, "isomer 1: 7 (s, 1H)", "C-1: 7")
     if (!m[2] && (inRatio(data, m.index, m.index + m[1].length) || isLabelNumber(data, m.index, m.index + m[1].length))) continue;
@@ -626,7 +635,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     // (nor a mass spectrum's fragments after a 13C list, "…, 21.0; 310, 105, 77": the list ends there, as in Check NMR Data)
     const large = carbon && !m[2] ? largeShift(num(m[1]), !m[1].includes('.'), data.slice(lastEnd, m.index), data.slice(numberEnd, numberEnd + 24), out[0]?.shift, out[out.length - 1]?.shift) : 'shift';
     if (large === 'end') break;
-    if (large === 'skip') { lastEnd = numberEnd; continue; }
+    if (large === 'skip') { if (num(m[1]) > MAX_CARBON && standsAsShift(data, m.index, m.index + m[1].length)) range.push(m[1]); lastEnd = numberEnd; continue; }
     let details = '';
     if (hasDetails) {
       const close = closes(mEnd);
@@ -639,10 +648,11 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
       else { details = data.slice(mEnd + 1).trim(); pos = data.length; base = pos; }
     }
     lastEnd = Math.max(numberEnd, pos === mEnd ? 0 : pos);
-    if (!overlong && !(carbon && Math.abs(num(m[1])) > MAX_CARBON)) out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details });
+    if (!overlong && carbon && Math.abs(num(m[1])) > MAX_CARBON) { if (standsAsShift(data, m.index, m.index + m[1].length)) range.push(m[1]); }
+    else if (!overlong) { readAt.push([m.index, mEnd]); out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details }); }
   }
-  const note = long.length || leftOut.length ? longNumberNote(long, out.flatMap((p) => (p.end === null ? [p.shift] : [p.shift, p.end])), leftOut) : null;
-  return { peaks: out, note };
+  const shifts = out.flatMap((p) => (p.end === null ? [p.shift] : [p.shift, p.end]));
+  return { peaks: out, note: longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(data, readAt) }) };
 }
 
 // A coupling constant: "J = 8.3 Hz", "J = 8.3, 2.0 Hz", "2J = 14.0 Hz", "JH–F = 47.6 Hz",
@@ -657,7 +667,7 @@ const [LABEL, SP, VALUE] = [J_LABEL.source, J_SPACE.source, J_VALUE.source];
 // on ("J 7.5 Hz, dr = 3") is never read as this J's. A later value is no J of this one's when a J
 // ("2J 12 Hz, 3J 7 Hz") or a
 // frequency's unit ("J 8.1 Hz, 400 MHz", "400 mhz", "400-MHz"; mHz as frequency.ts has it) follows it, on the next line too.
-const COUPLING = notAfter(new RegExp(`J(?:(${LABEL})${SP}(?=${VALUE}(?:${SP}(?:,|and|&)${SP}${VALUE})*${SP}[Hh][Zz])|([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*[Hh][Zz])?(?:\\s*(?:,|and|&)\\s*${VALUE}(?:\\s*[Hh][Zz])?(?!\\s*(?:J|-?\\s*(?!mHz)[KkMmGg][Hh][Zz])))*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
+const COUPLING = notAfter(new RegExp(`J(?:(${LABEL})${SP}(?=${VALUE}(?:${SP}(?:,(?:${SP}(?:and|AND))?|and|AND|&)${SP}${VALUE})*${SP}[Hh][Zz])|([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*[Hh][Zz])?(?:\\s*(?:,(?:${SP}(?:and|AND))?|and|AND|&)\\s*${VALUE}(?:\\s*[Hh][Zz])?(?!\\s*(?:J|-?\\s*(?!mHz)[KkMmGg][Hh][Zz])))*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
 
 export interface Coupling {
   /** Hz. */

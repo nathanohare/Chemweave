@@ -1,0 +1,3 @@
+Fixed: Canvas: a dative bond from a label such as CH(OH) no longer turns over the R or S of the wedge beside it, wherever the metal stands. Nor does an N-oxide's arrow, or a line drawn to the metal from the O.
+Fixed: Files and Copy and paste: a dative bond from a label such as CH(OH), CH2NH2, CN or COMe starts at the atom that has the lone pair, not at the carbon. Check Structure asks where several atoms of the label could give it.
+Fixed: Canvas: a group between two atoms, such as CH(OH)CH2 or CONH, keeps a bond at each of its ends when a dative bond goes from it to a metal; both bonds were put on one atom.

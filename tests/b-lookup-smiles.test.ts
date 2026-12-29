@@ -1,7 +1,7 @@
 // What a drawn structure with stereo groups is looked up on PubChem and Common Chemistry by.
 import { describe, expect, it } from 'vitest';
 import { ask } from '../src/cli/engine';
-import { addLookups, lookupOf } from '../src/chem/lookup-smiles';
+import { addLookups, lookupOf, type LookedUp } from '../src/chem/lookup-smiles';
 import { toMolfile } from '../src/chem/molfile';
 import { askedAs } from '../src/chem/pubchem';
 import { Doc } from '../src/model';
@@ -33,4 +33,20 @@ describe('PubChem ▸ a racemate', () => {
     expect(askedAs(and.key)[0].smiles).not.toContain('@');
     expect(askedAs(or.key)).toMatchObject([{ as: 'drawn' }]);
   }, 60_000);
+
+  it('is not looked up as the enantiomer drawn when the engine stops part way, and is once it answers', async () => {
+    // (a center in the engine's place, its answers given here: its center in an "and" group)
+    const doc = new Doc();
+    doc.bulk(() => {
+      const c = doc.addAtom(0, 0, 6, { enhStereo: { type: 'and', group: 1 } } as never).id;
+      doc.addBond(c, doc.addAtom(-12.5, 7.2).id, 1);
+      doc.addBond(c, doc.addAtom(12.5, 7.2).id, 1);
+      doc.addBond(c, doc.addAtom(0, -14.4, 7).id, 1, 'wedge');
+    });
+    const r = { smiles: 'C[C@H](N)C' } as LookedUp, one = [{ r, atoms: doc.atoms.keys(), species: undefined }];
+    await addLookups(doc, one, [], async () => { throw new Error('the engine stopped'); });
+    expect([r.lookupFailed, lookupOf(r)]).toEqual([true, '']);
+    await addLookups(doc, [{ ...one[0], atoms: doc.atoms.keys() }], [], async () => ({ results: [{ smiles: 'C[C@H](N)C |&1:1|' } as LookedUp] }));
+    expect([!!r.lookupFailed, lookupOf(r)]).toEqual([false, 'C[C@H](N)C |&1:1|']);
+  });
 });

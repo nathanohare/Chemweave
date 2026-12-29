@@ -11,9 +11,9 @@ import type { Renderer } from '../render/renderer';
 import type { Measure } from '../editor/arrange';
 import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
 import { planOf, configOf, savedMorph, type Plan } from './clip';
-import { sceneOf } from './scene';
+import { orderOf, sameOrder, sceneOf } from './scene';
 import { atomNumbers } from './numbers';
-import { acetal, acylTransfer } from './condense';
+import { acetal, acylTransfer, isomersApart } from './condense';
 import { resolve } from './mapping';
 import { matchBonds, matchEquivalent, type NodeMap } from './match';
 import type { MScene } from './scene';
@@ -48,8 +48,8 @@ function sameMolecule(doc: Doc, plan: Plan, i: number, r: Renderer, nums: Map<nu
     const F = sceneOf(doc, plan.groups[i], r, nums), T = sceneOf(doc, plan.groups[i + 1], r, nums);
     if (F.nodes.size !== T.nodes.size || !matchEquivalent(F, T).size) return null;
     // (the matcher pairs by bonds and labels only: the same bond orders and charges too, so
-    // cyclohexene is not taken as cyclohexane redrawn; a Kekulé structure drawn the other way still is)
-    const tally = (S: MScene) => [...[...S.bonds.values()].map((b) => 'b' + b.order), ...[...S.nodes.values()].map((n) => 'q' + (n.charge?.value ?? 0))].sort().join();
+    // cyclohexene is not taken as cyclohexane redrawn; a Kekulé structure drawn the other way, or with a circle, still is)
+    const tally = (S: MScene) => [...[...S.bonds.values()].map((b) => 'b' + (b.kekule ?? b.order)), ...[...S.nodes.values()].map((n) => 'q' + (n.charge?.value ?? 0))].sort().join();
     if (tally(F) !== tally(T)) return null;
     // (its pairs only: a slide or shift saved there says how lines move, and one that no longer fits doesn't make this another molecule)
     const { pairs, exact } = configOf(savedMorph(doc, plan, i), F, T);
@@ -133,8 +133,13 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     out.steps++;
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, is paired by how it is made, as Animate Reaction
     // pairs it: the bonds kept are as many whichever C–O bond breaks)
-    const own = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? []));
-    const known = cfg.pairs?.length ? null : acylTransfer(A, B, new Map()) ?? acetal(A, B, new Map());
+    // (how the step was made, and which isomer is which, are worked out only for structures of a size
+    // the search can take, as the hint is: on a polymer the rules walk every fragment again for every
+    // leaving group)
+    const large = A.nodes.size * B.nodes.size > MADE_LIMIT || Math.max(A.nodes.size, B.nodes.size) > MADE_SIDE;
+    const mapped = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? []));
+    const own = large || (cfg.exact && cfg.pairs) ? mapped : isomersApart(A, B, mapped, new Set(cfg.pairs?.map(([a]) => a)));
+    const known = cfg.pairs?.length || large ? null : acylTransfer(A, B, new Map()) ?? acetal(A, B, new Map());
     const nmap = known ? byHowMade(doc, A, B, own, chemMap(doc, A, B, hint, known)) : own;
     const bmap = matchBonds(A, B, nmap);
     if (opts.arrow !== undefined && !inUse) {
@@ -210,6 +215,10 @@ function handPairs(A: MScene, B: MScene, pairs: [string, string][] | undefined):
 
 /** Atoms on one side times the other above which the animation's pairing is not worked out for a step. */
 const HINT_LIMIT = 50 * 50;
+/** Up to this many pairs of atoms, the ester, amide and acetal rules are tried (a polymer is far past it). */
+const MADE_LIMIT = 1000 * 1000;
+/** The most atoms on either side for that search, which goes through each side by itself too. */
+const MADE_SIDE = 3000;
 
 /**
  * What an atom is, for pairing: its element and isotope (a deuterium is not a hydrogen, nor ¹⁸O an
@@ -324,7 +333,6 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   };
   /** 1 for two atoms that are exactly alike, a CD3 label with a CD3 label rather than with a CH3 (they may pair, as a CD3 with a drawn carbon) */
   const exact = (x: string, y: string) => (info(x)?.key === info(y)?.key ? 1 : 0);
-  const order = (sc: MScene, u: string, v: string) => { const k = sc.bondBetween(u, v); return k === undefined ? 0 : sc.bonds.get(k)!.order; };
   const deg = (sc: MScene, u: string) => (sc.nbr.get(u) ?? []).length;
   const ringA = ringAtoms(A), ringB = ringAtoms(B);
   // (a group label as the atom its bonds meet would be drawn out: Ph as a ring carbon with three neighbours)
@@ -366,7 +374,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
           if (m.has(x) || !same(x, y)) continue;
           const tw = twin(x, y);
           if (tw && exactLeft) continue;
-          const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y) + tw;
+          const score = (sameOrder(A, a, x, B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y) + tw;
           if (score > bestScore) { best = x; bestScore = score; }
         }
         if (best === null) continue;
@@ -383,8 +391,8 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
     for (const u of atoms) {
       for (const v of A.nbr.get(u) ?? []) {
         if (u >= v || !m.has(u) || !m.has(v)) continue;
-        const o = order(B, m.get(u)!, m.get(v)!);
-        if (o) n += 10 + (o === order(A, u, v) ? 1 : 0);
+        const x = m.get(u)!, y = m.get(v)!;
+        if (B.bondBetween(x, y) !== undefined) n += 10 + (sameOrder(A, u, v, B, x, y) ? 1 : 0);
       }
     }
     return n;
@@ -507,7 +515,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
     const nodes = ids.map((k) => info(k)?.key ?? '');
     const keep = nodes.map((k, i) => i === 0 || !/^1(?:$|\+)/.test(k));
     const edges: [number, number, number][] = [];
-    for (const u of ids) for (const v of sc.nbr.get(u) ?? []) if (at.has(v) && at.get(u)! < at.get(v)!) edges.push([at.get(u)!, at.get(v)!, order(sc, u, v)]);
+    for (const u of ids) for (const v of sc.nbr.get(u) ?? []) if (at.has(v) && at.get(u)! < at.get(v)!) edges.push([at.get(u)!, at.get(v)!, orderOf(sc, u, v)]);
     return rootedKey(nodes.map((k) => k.replace(/\+.*$/, '')), edges, keep, false);
   };
   /** Whether the atoms drawn out from plain atom `p` (beside `anchor`) are those of group label `g`: Ph a ring of six carbons, never Boc an isopropyl. */
@@ -540,12 +548,12 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
               const plainPair = !info(x)?.attach || !info(y)?.attach;
               if (plainPair && sh(x, y) < 5) continue;
               if (plainPair && (info(x)?.attach ? !drawnAs(Q, y, b, x) : !drawnAs(P, x, a, y))) continue;
-              const score = (order(P, a, x) === order(Q, b, y) ? 4 : 0) + sh(x, y) + (hint.get(fromA ? x : y) === (fromA ? y : x) ? 1 : 0);
+              const score = (sameOrder(P, a, x, Q, b, y) ? 4 : 0) + sh(x, y) + (hint.get(fromA ? x : y) === (fromA ? y : x) ? 1 : 0);
               if (from.has(y)) {
                 // (held by a plain atom on the same anchor, not chosen by hand, that fits it worse by a ring)
                 const h = from.get(y)!;
                 if (!info(x)?.attach || info(h)?.attach || !(P.nbr.get(a) ?? []).includes(h) || (fromA ? forced.has(h) : forced.has(y))) continue;
-                const held = (order(P, a, h) === order(Q, b, y) ? 4 : 0) + sh(h, y);
+                const held = (sameOrder(P, a, h, Q, b, y) ? 4 : 0) + sh(h, y);
                 if (score < held + 3) continue;
               }
               if (score > bestScore) { best = y; bestScore = score; }

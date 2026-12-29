@@ -19,6 +19,7 @@ import { ToolWindow } from './tool-window';
 import { addInfo } from './info-tip';
 import { ask } from './ask';
 import type { Sheet, Workbook } from '../sheet/workbook';
+import { MAX_BLOCK } from '../sheet/args';
 import { contentsIn } from '../sheet/cell-holds';
 import { whyAway } from './sheet-away';
 import { cellName, parseCellRef, parseRange } from '../sheet/refs';
@@ -202,6 +203,8 @@ export function bookTable(wb: Workbook, item: string, maxRows?: number, maxCols?
   const [kind, ...rest] = item.split(':');
   const name = rest.join(':');
   const values = (s: Sheet, r1: number, c1: number, r2: number, c2: number): Value[][] => {
+    // (a cell far away makes the block of the cells in use far larger than what they hold)
+    if ((r2 - r1 + 1) * (c2 - c1 + 1) > MAX_BLOCK) throw new Error(`${s.name} has cells in use as far as ${cellName(r2, c2)}, too many to read. ${kind === 'table' ? `Make the table ${name} smaller, or load part of it as a table of its own.` : 'Delete the cells far from the data, or load a table of the workbook instead.'}`);
     const rows: Value[][] = [];
     for (let r = r1; r <= r2; r++) {
       const line: Value[] = [];
@@ -883,7 +886,7 @@ export class SheetQueries {
         const R = resultRange(at, t, own ? addedColumns(sheet, own, t, loaded).length : 0, !!own?.totals);
         const p = loadProblem(sheet, R, own);
         if (p) return p;
-        const cover = wouldCover(sheet, R, own) || wouldReplaceProperty(sheet, at, t, own, loaded);
+        const cover = wouldCover(sheet, R, own, t, loaded) || wouldReplaceProperty(sheet, at, t, own, loaded);
         const trim = wouldTrimAdded(sheet, own, t, loaded);
         const asks = JSON.stringify([cover, trim, R, own?.range, contentsIn(sheet, R, own?.range), trim && own ? contentsIn(sheet, own.range) : '']);
         if ((!cover && !trim) || asks === agreed) break;
@@ -986,7 +989,7 @@ export class SheetQueries {
     const R = resultRange(at, t, addedColumns(place.sheet, place.table, t, cur).length, !!place.table.totals);
     const p = loadProblem(place.sheet, R, place.table);
     if (p) return { problem: `${q.name}: ${p}` };
-    const cover = wouldCover(place.sheet, R, place.table) || wouldReplaceProperty(place.sheet, at, t, place.table, cur);
+    const cover = wouldCover(place.sheet, R, place.table, t, cur) || wouldReplaceProperty(place.sheet, at, t, place.table, cur);
     const trim = wouldTrimAdded(place.sheet, place.table, t, cur);
     return {
       // (`asks`: what a question about it is about, so one whose answer comes after the table changed is asked again)

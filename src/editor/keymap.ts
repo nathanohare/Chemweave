@@ -160,10 +160,10 @@ function endsOf(ch: Record<string, string | null>): Map<string, Set<string>> {
   for (const o of Object.keys(ch)) if (/[-=,./;'[\]`\\6]$/.test(o)) { const k = o.slice(0, -1), was = out.get(k); if (was) was.add(o.slice(-1)); else out.set(k, new Set(o.slice(-1))); }
   return out;
 }
-/** Whether a shortcut of the person's is kept under a name the key of `chord` can have had before. */
-const underOldName = (ch: Record<string, string | null>, chord: string, ends = endsOf(ch)): boolean => {
+/** Whether a shortcut of the person's is kept under a name the key of `chord` can have had before; a default written down (`defaults`) is that key's own. */
+const underOldName = (ch: Record<string, string | null>, chord: string, defaults: Readonly<Record<string, string>>, ends = endsOf(ch)): boolean => {
   const start = chord.slice(0, -1);
-  return marksKey(chord) && [...ends.get(start) ?? []].some((end) => start + end !== chord && ch[start + end] && oldName(start + end, chord));
+  return marksKey(chord) && [...ends.get(start) ?? []].some((end) => start + end !== chord && ch[start + end] && ch[start + end] !== defaults[start + end] && oldName(start + end, chord));
 };
 
 function keyName(key: string): string {
@@ -554,7 +554,8 @@ export class Keymap {
     const own = this.changes[ctx];
     if (e && own && !(chord in own)) {
       const was = chordBefore(e, chord);
-      if (was && own[was]) return own[was] ?? undefined;
+      // (a default written down under that name, bind and resetAction, is the other key's own)
+      if (was && own[was] && own[was] !== DEFAULT_KEYS[ctx][was]) return own[was] ?? undefined;
     }
     return this.maps[ctx].get(chord);
   }
@@ -583,7 +584,7 @@ export class Keymap {
     const def = DEFAULT_KEYS[ctx][chord];
     const ch = (this.changes[ctx] ??= {});
     const was = e ? chordBefore(e, chord) : null;
-    if ((action ?? undefined) === def && !(e ? was && ch[was] : underOldName(ch, chord))) delete ch[chord];
+    if ((action ?? undefined) === def && !(e ? was && ch[was] : underOldName(ch, chord, DEFAULT_KEYS[ctx]))) delete ch[chord];
     else ch[chord] = action;
     if (!Object.keys(ch).length) delete this.changes[ctx];
     this.rebuild(ctx);
@@ -618,7 +619,7 @@ export class Keymap {
       again = false;
       // (a shortcut kept under the name such a key had before would do its work again on a German or French
       // keyboard, as in bind: the default is written down, or that there is none)
-      for (const k of back) if (!Object.hasOwn(ch, k) && underOldName(ch, k, ends)) { ch[k] = DEFAULT_KEYS[ctx][k] ?? null; again = true; }
+      for (const k of back) if (!Object.hasOwn(ch, k) && underOldName(ch, k, DEFAULT_KEYS[ctx], ends)) { ch[k] = DEFAULT_KEYS[ctx][k] ?? null; again = true; }
     }
     if (!Object.keys(ch).length) delete this.changes[ctx];
     this.rebuild(ctx);
@@ -646,7 +647,7 @@ export class Keymap {
       for (const [k, v] of given) if (typeof v === 'string' && validAction(ctx, v)) ch[k] = v;
       // (that a key does nothing says something only of one that has a default, or an old name that is in use)
       const ends = endsOf(ch);
-      for (const [k, v] of given) if (v === null && (Object.hasOwn(DEFAULT_KEYS[ctx], k) || underOldName(ch, k, ends))) ch[k] = null;
+      for (const [k, v] of given) if (v === null && (Object.hasOwn(DEFAULT_KEYS[ctx], k) || underOldName(ch, k, DEFAULT_KEYS[ctx], ends))) ch[k] = null;
       if (Object.keys(ch).length) this.changes[ctx] = ch;
     }
     for (const ctx of CTX_IDS) this.rebuild(ctx);

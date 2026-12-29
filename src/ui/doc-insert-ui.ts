@@ -45,11 +45,12 @@ export const COVER_ACCENTS: [string, string][] = [['#1f4e79', 'Dark blue'], ['#2
  * A paragraph's text from `start` to `end` as the Cross-reference list shows it: every object
  * character (a caption's number, a field, a picture) is replaced by what `shownAt` gives for its
  * offset, or by nothing. Replaced one place at a time, so the first object on the line is never
- * mistaken for the caption's own, and a text with a `$` in it is never taken for a pattern.
+ * mistaken for the caption's own, and a text with a `$` in it is never taken for a pattern. `most`:
+ * no more is read once it is longer than this (the list shows 70 characters of a caption).
  */
-export function captionLine(text: string, start: number, end: number, shownAt: (offset: number) => string | undefined): string {
+export function captionLine(text: string, start: number, end: number, shownAt: (offset: number) => string | undefined, most = Infinity): string {
   let out = '';
-  for (let i = start; i < end; i++) out += text[i] === OBJECT_CHAR ? (shownAt(i) ?? '') : text[i];
+  for (let i = start; i < end && out.length <= most; i++) out += text[i] === OBJECT_CHAR ? (shownAt(i) ?? '') : text[i];
   return out;
 }
 
@@ -294,13 +295,13 @@ export class DocInsertUI {
     const at = objectOffsets(lined);
     const text = rt.plainText(lined);
     const shownByOffset = new Map([...at.entries()].map(([id, o]) => [o, shown.get(id)]));
-    const short = (s: string) => (s.length > 70 ? s.slice(0, 68) + '…' : s);
+    const most = 70, short = (s: string) => (s.length > most ? s.slice(0, most - 2) + '…' : s);
     const targets: { value: string; label: string }[] = [];
     const caps = [...at.entries()].filter(([id]) => { const o = f.t.objects[id]; return o?.kind === 'seq' && o.name !== COMPOUND; }).sort((a, b) => a[1] - b[1]);
     for (const [id, off] of caps) {
       const start = text.lastIndexOf('\n', off - 1) + 1;
       const end = text.indexOf('\n', off);
-      targets.push({ value: `c:${id}`, label: `Caption: ${short(captionLine(text, start, end < 0 ? text.length : end, (o) => shownByOffset.get(o)))}` });
+      targets.push({ value: `c:${id}`, label: `Caption: ${short(captionLine(text, start, end < 0 ? text.length : end, (o) => shownByOffset.get(o), most))}` });
     }
     for (const h of tocEntries(f.t, 9)) targets.push({ value: `h:${h.para}`, label: `Heading: ${short(h.text)}` });
     for (const b of bookmarksOf(f.t).filter((x) => !x.name.startsWith('_'))) targets.push({ value: `b:${b.name}`, label: `Bookmark: ${b.name}` });

@@ -20,12 +20,14 @@ describe('the app’s build', () => {
     expect((await import(/* @vite-ignore */ url)).default).toEqual(JSON.parse(text(file)));
   }, 30_000);
 
-  it('has one memory limit, on people’s computers, on pull requests and in the desktop app', () => {
+  it('has one memory limit for the web build, on people’s computers, on pull requests and in the desktop app', () => {
     const { scripts } = JSON.parse(text('package.json')) as { scripts: Record<string, string> };
     const limit = (script: string) => /^node --max-old-space-size=(\d+) node_modules\//.exec(scripts[script])?.[1];
     expect(limit('build:web')).toBeDefined();
-    expect(limit('build')).toBe(limit('build:web'));
-    expect(limit('typecheck:strict')).toBe(limit('build:web'));
+    // (the type checks run TypeScript 7, a native program: Node's limit doesn't reach it, and it has none of its own to raise)
+    for (const script of ['build', 'typecheck:strict']) {
+      for (const run of scripts[script].split('&&').filter((c) => /\btsc\b/.test(c))) expect(run.trim()).toMatch(/^node node_modules\/@typescript\/native\/bin\/tsc /);
+    }
     expect(scripts.build).toContain('npm run build:web');
     const ci = text('.github/workflows/ci.yml');
     expect(ci).toMatch(/- run: npm run build:web\r?\n/);

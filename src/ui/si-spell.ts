@@ -330,7 +330,7 @@ function keptOf(box: HTMLElement): Kept {
     k.menu = null;
     if (applying || !k.changes.length) return;
     const was = k.now, how = (e as InputEvent).inputType;
-    settleSpaces(box, k, how);
+    settleSpaces(box, k, how, was);
     k.now = box.innerHTML;
     // Ctrl+Z puts the caret back where it was before a change made here too: the browser's own Undo selects the characters
     // that were changed, so what is typed next would take the place of a digit
@@ -348,7 +348,7 @@ function keptOf(box: HTMLElement): Kept {
       }
       const block = c?.after && blocksOf(box)[c.after.block];
       if (block) caretAt(block, c.after!.to);
-      if (c) { settleSpaces(box, k, how); k.now = box.innerHTML; }
+      if (c) { settleSpaces(box, k, how, was); k.now = box.innerHTML; }
     }
   });
   return k;
@@ -364,9 +364,18 @@ const spaced = (text: string): string => text.replace(/\u00a0/g, ' ');
  * with text or a mention after it, non-breaking at the end of its line (SiRichBox reads that one as an ordinary one). One that is at the end again because what came
  * after it was undone or deleted has the caret after it (Chromium puts it in the subscript, where typing would go on).
  */
-function settleSpaces(box: HTMLElement, k: Kept, how: string): void {
+function settleSpaces(box: HTMLElement, k: Kept, how: string, /** The paragraph it is for, or the box as it was before: every one that was changed since. */ since: string | Block): void {
   if (!k.typed.size) return;
-  for (const block of blocksOf(box)) {
+  // (only the paragraphs that were changed: the same words in another one can have a non-breaking space someone wants there)
+  const htmlOf = (b: Block): string => b.nodes().map((n) => (n instanceof Element ? n.outerHTML : `#${n.textContent}`)).join('');
+  let changed: Block[];
+  if (typeof since === 'string') {
+    const old = document.createElement('template');
+    old.innerHTML = `<div>${since}</div>`;
+    const was = new Set(blocksOf(old.content.firstChild as HTMLElement).map(htmlOf));
+    changed = blocksOf(box).filter((b) => !was.has(htmlOf(b)));
+  } else changed = [since];
+  for (const block of changed) {
     const { text, at } = textOf(block), look = lookOf(at, block);
     for (let i = 1; i < text.length; i++) {
       const [t, start] = at[i];
@@ -484,15 +493,28 @@ function editAll(box: HTMLElement, block: Block, edits: readonly FixEdit[], care
   if (!sel) return;
   for (const e of [...edits].sort((a, b) => b.start - a.start)) {
     // (each change leaves the characters before it where they were)
-    const r = rangeOf(textOf(block).at, e.start, e.end);
-    if (!r) continue;
-    sel.removeAllRanges();
-    sel.addRange(r);
+    const select = (from: number, to: number): boolean => {
+      const r = rangeOf(textOf(block).at, from, to);
+      if (r) { sel.removeAllRanges(); sel.addRange(r); }
+      return !!r;
+    };
+    if (!select(e.start, e.end)) continue;
     const did = (run: () => boolean): void => { changeSelected(box, () => { run(); return true; }, caret); };
     if (e.text !== undefined) did(() => document.execCommand('insertText', false, e.text));
-    if (e.pos === 'sub') did(() => document.execCommand('subscript'));
-    else if (e.pos === 'sup') did(() => document.execCommand('superscript'));
-    if (e.italic) did(() => document.execCommand('italic'));
+    // (the commands turn off what is on already: only the characters that don't look so yet)
+    const each = (is: (l: Look) => boolean, command: string): void => {
+      if (e.text !== undefined) { did(() => document.execCommand(command)); return; }
+      const { at } = textOf(block), top = block.top();
+      for (let i = e.start; i < e.end;) {
+        const has = (k: number): boolean => !!at[k][0] && !is(fullLookOf(at[k][0]!, top));
+        let j = i + 1;
+        if (has(i)) { while (j < e.end && has(j)) j++; if (select(i, j)) did(() => document.execCommand(command)); }
+        i = j;
+      }
+    };
+    if (e.pos === 'sub') each((l) => l.pos === 'sub', 'subscript');
+    else if (e.pos === 'sup') each((l) => l.pos === 'sup', 'superscript');
+    if (e.italic) each((l) => l.italic, 'italic');
   }
 }
 
@@ -658,7 +680,7 @@ export function formatTyped(box: HTMLElement, key: string): void {
     if (k.typed.size > 500) k.typed.clear();
     k.typed.add(spaced(after.text.slice(0, index)));
     // (with bold text or a mention after it already, it is an ordinary one from the start: the box is saved now)
-    settleSpaces(box, k, 'insertText');
+    settleSpaces(box, k, 'insertText', block);
     k.now = box.innerHTML;
   }
 }

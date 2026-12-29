@@ -28,16 +28,16 @@ export function cleanPara(p: ParaStyle | undefined): ParaStyle {
 /**
  * The paragraphs as they are laid out: one that carries on the paragraph above after a line break
  * (soft) has no space between it and that one, and no first-line indent, as Word sets the lines of
- * one paragraph.
+ * one paragraph. `alone`: the paragraphs that are a table, contents or list of their own (ownParagraph), which no line goes on from.
  */
-export function laidParas(paras: ParaStyle[]): ParaStyle[] {
+export function laidParas(paras: ParaStyle[], alone: (p: number) => boolean = () => false): ParaStyle[] {
   if (!paras.some((p) => p.soft)) return paras;
   return paras.map((p, i) => {
-    const next = paras[i + 1];
-    if (!p.soft && !next?.soft) return p;
+    const on = !!p.soft && i > 0 && !alone(i) && !alone(i - 1), goesOn = !!paras[i + 1]?.soft && !alone(i) && !alone(i + 1);
+    if (!on && !goesOn) return p;
     const q: ParaStyle = { ...p };
-    if (p.soft && i > 0) { q.spaceBefore = 0; q.firstLine = 0; }
-    if (next?.soft) q.spaceAfter = 0;
+    if (on) { q.spaceBefore = 0; q.firstLine = 0; }
+    if (goesOn) q.spaceAfter = 0;
     return q;
   });
 }
@@ -331,6 +331,12 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     // (and what follows a last line break has the marks given for it: a line's end cut and put right back)
     if (endsLine && !apart) mid[breaks] = withMarksOf(mid[breaks], insertedParas[breaks]);
   }
+  // (text with line breaks put in at the start of a paragraph: what the paragraph's marks are of is below it now, as after Enter there; a line break alone is Enter's own to say: Shift+Enter keeps them)
+  if (atStart && b === a && breaks > 0 && inserted !== '\n' && !insertedParas && end < text.length && text[end] !== '\n' && (base.marks || base.xe || base.ta)) {
+    const { marks: _m, xe: _x, ta: _t, ...bare } = mid[0];
+    mid[0] = bare;
+    mid[breaks] = withMarksOf(mid[breaks], base);
+  }
   // (less only what the paragraph it ends in brings: one that says the same in another of them is of other text)
   if (tail) mid[breaks] = withMarksOf(mid[breaks], all[b]);
   // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word)
@@ -612,7 +618,7 @@ export function listMarkers(paras: ParaStyle[]): (string | null)[] {
  */
 export function paragraphMarks(runs: TextRun[]): (TextRun | undefined)[] {
   const out: (TextRun | undefined)[] = [];
-  for (const r of runs) for (const ch of r.text) if (ch === '\n') out.push(r);
+  for (const r of runs) for (let n = paraCount(r.text); n > 1; n--) out.push(r);
   out.push(undefined);
   return out;
 }

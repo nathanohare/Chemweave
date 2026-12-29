@@ -1,5 +1,5 @@
 // The charge an atom's typed label carries when the atom itself has none: CO2- is an anion, NH3+ a cation.
-import { NICKNAMES, tokenize } from './chem/labels';
+import { NICKNAMES, tokenize, unreadCharge } from './chem/labels';
 import { elementNumber } from './chem/elements';
 import { chargeAsUsual, numberFirst, oneAtomsCharge, severalAtoms } from './chem/typed-charge';
 
@@ -34,6 +34,7 @@ export function labelCharge(label: string | null | undefined): number {
   // (O2⁻: one charge on two atoms; not [S2]2⁻, whose digit after the bracket is the charge's)
   if (/[⁺⁻]$/.test(label.trim()) && !/(?:\]\d|[\]⁰¹²³⁴⁵⁶⁷⁸⁹])[⁺⁻]$/.test(label.trim()) && severalAtoms(label)) return label.trim().endsWith('⁺⁺') ? 2 : label.trim().endsWith('⁺') ? 1 : label.trim().endsWith('⁻⁻') ? -2 : -1;
   const toks = tokenize(label);
+  if (!toks.length) { const q = unreadCharge(label); return Math.abs(q) <= MAX_CHARGE ? q : 0; }
   const text = toks[toks.length - 1]?.charge ?? '';
   const m = /^(\d*)([+\-−]+)$/.exec(text);
   if (!m) return 0;
@@ -62,3 +63,6 @@ export const carboxylateBeside = (a: { charge: number; label?: string | null; gr
 export function atomCharge(a: { charge: number; label?: string | null }): number {
   return a.charge || labelCharge(a.label);
 }
+
+/** A structure read from text or SMILES: the sum of its atoms' charges. */
+export const netCharge = (g: { atoms: { charge: number }[] }): number => g.atoms.reduce((s, a) => s + a.charge, 0);

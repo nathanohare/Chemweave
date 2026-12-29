@@ -65,6 +65,7 @@ describe('Paste Reaction keeps a pasted species\' repeat brackets round its atom
     let selected: number[] = [];
     const editor = { measure: () => m, cleanUpReaction: () => false, placeClear: () => {}, structuresLocked: false, sel: null as unknown };
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups,
       isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, doc, moveStructure, rxnWrittenHere, reactionGroupNames,
       usedStereoGroups, enhancedGroupsFor, enhancedGroupsFrom, atomsBox, newArrowSizes, pastedReactionNote, isReactionSmiles: () => false,

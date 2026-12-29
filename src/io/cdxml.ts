@@ -32,9 +32,10 @@ import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, S
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
-import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
+import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetalLabel, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
+import { signedTextValences } from '../chem/given-pairs';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -61,7 +62,7 @@ import { crystalSrc, type PlateData } from '../design/plates';
 import { wholeSize } from '../render/crop';
 import { cdObjectPicture } from './chemdraw-objects';
 import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn, unreadShapedRing } from '../chem/ring-views';
-import { wedgeEnd } from '../chem/stereo';
+import { onContactsOnly, wedgeEnd } from '../chem/stereo';
 
 /** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
@@ -758,7 +759,17 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         const s0 = kids(t).find((k) => k.nodeName === 's');
         const fontName = fonts.get(s0?.getAttribute('font') ?? '')?.trim();
         if (fontName && !isSymbolFont(fontName) && fontName.toLowerCase() !== (st.labelFont || 'Arial').toLowerCase()) atom.font = fontName;
-        const shown = runs.map((r) => r.text).join('');
+        let shown = runs.map((r) => r.text).join('');
+        // (superoxide and the like with only the 2 lowered, O₂−: kept as a character of its own, since O2− typed on the line is oxide's 2−)
+        const low = !atom.charge && (!type || type === 'Element' || type === 'Unspecified' || type === 'Fragment' || type === 'Nickname') && /^[OS]2[-−]$/.test(shown) ? shown.length - 2 : -1;
+        if (low > 0) {
+          let from = 0;
+          const cut = runs.findIndex((r) => (from += r.text.length) > low);
+          const rest = runs.slice(cut + 1).filter((r) => r.text);
+          // (its sign lowered with it, in one piece, too)
+          if (runs[cut].sub && (rest.length ? runs[cut].text === '2' && !rest[0].sub : /^2[-−]$/.test(runs[cut].text))) runs[cut] = { ...runs[cut], text: runs[cut].text.replace('2', '₂'), sub: false };
+        }
+        shown = runs.map((r) => r.text).join('');
         let txt = shown;
         // the charge is part of the label text ("N+", "O2−", "Fe+2", "+H3N"); it is drawn from the charge
         // instead, and one the label doesn't show (no sign, and no circled charge beside it) isn't shown,
@@ -788,7 +799,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           const at = g ? labelIsotopeAtom(txt, atom.z, g.atoms.map((x) => x.z), atom.isotope) : -1;
           // (nor on the label's first atom, where it is another of that element's)
           const elsewhere = at === 0 && isotopeInside;
-          if (g && !g.atoms.some((x) => x.iso) && (at < 0 || elsewhere) && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) other(INNER_ISOTOPE_NOTE);
+          if (g && !g.atoms.some((x) => x.z === atom.z && x.iso === atom.isotope) && (at < 0 || elsewhere) && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) other(INNER_ISOTOPE_NOTE);
           // (in an abbreviation, the S of OTs, there is no symbol to write it before: it stays in formulas and files, and is said)
           else if (at > 0 && !labelSpec(atom.z, txt, 0, atom.isotope, 1, 1)?.isotope && !(stats.otherNotes ?? []).includes(HIDDEN_ISOTOPE_NOTE)) other(HIDDEN_ISOTOPE_NOTE);
           if (elsewhere) atom.isotope = 0;
@@ -1783,7 +1794,10 @@ function innerCharges(frag: Element): [number, number, boolean][] {
    */
   const readGroups = () => {
     // (a group holding a table among other things is a group of the drawing's own; only a table with its parts is the table's)
-    const plain = (g: Element) => g.nodeName === 'group'
+    // (asked once for each group: every object inside it asks, and the answer looks through them all)
+    const known = new Map<Element, boolean>();
+    const plain = (g: Element) => { let is = known.get(g); if (is === undefined) known.set(g, (is = plainGroup(g))); return is; };
+    const plainGroup = (g: Element) => g.nodeName === 'group'
       && !isTableGroup(g) && !kids(g).some((k) => k.nodeName === 'objecttag' && (k.getAttribute('Name') === GEO_TAG));
     const numbers = new Map<Element, number>();
     const numberOf = (g: Element) => { let n = numbers.get(g); if (n === undefined) numbers.set(g, (n = numbers.size + 1)); return n; };
@@ -2087,11 +2101,13 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     const lostStereoNicknames = new Set<string>();
     const anionEnds = plainAnionEnds(doc);
     const stated = new Map(anionEnds.size ? pendingLabels.map((p) => [p.atom.id, p.hShown]) : []);
-    for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of pendingLabels) {
+    // (those with a sign in their text last, a metal's PtCl3− before a ligand's: how one is read depends on the metal it is bonded to)
+    const turn = (p: PendingLabel) => (!p.signed ? 0 : holdsMetal(p.signed.text) || isMetalLabel(p.signed.text) ? 1 : 2);
+    for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of [0, 1, 2].flatMap((k) => pendingLabels.filter((p) => turn(p) === k))) {
       let text = bare;
       // (a sign that belongs to a later atom of the label, the N of CH2NH3+, stays in its text, as typed: beside the label it
       // would go on the CH2)
-      if (signed && signIsTheTexts(signed.text, bare, atom.charge, doc.valenceSum(atom.id), signed.inner)) {
+      if (signed && signedTextValences(doc, atom, signed.text).some((ext) => signIsTheTexts(signed.text, bare, atom.charge, ext, signed.inner, !onContactsOnly(doc, atom.id)))) {
         text = signed.text;
         atom.charge = 0;
         delete atom.hideCharge;

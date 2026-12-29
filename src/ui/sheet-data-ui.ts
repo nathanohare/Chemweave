@@ -14,7 +14,7 @@ import { spillText, type SpillHit } from '../sheet/spill-guard';
 import { Range, fitsOnSheet, rangeName, colName, cellName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   foundAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
-  unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, splitLines, textToColumnsMerge, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, copyUnderMerge, extractCovers, extractsReplaced, showAllRows,
+  unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, splitLines, textToColumnsMerge, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, copyUnderMerge, extractCovers, extractChanged, extractsReplaced, showAllRows,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
 import { SHEET_REASONS } from '../sheet/can-run';
@@ -30,6 +30,8 @@ export interface DataUiHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing; `after` is the selection afterwards. */
   edit(label: string, fn: (s: Sheet) => void, after?: () => Range): boolean | void;
+  /** Whether the values of the blocks sorted by are in: true, or a promise while they are still being calculated (false, and said, when they can't be had). */
+  sortReady?(s: Sheet, by: Range[]): true | Promise<boolean>;
   flash(msg: string, ms?: number): void;
   /** The table around the active cell: its rows of data, and its header row if it has one. */
   table(): { data: Range; header: number | null } | null;
@@ -312,11 +314,16 @@ export class SheetData {
     return [...wb.sheets.slice(i), ...wb.sheets.slice(0, i)].filter((x) => !x.dashboard);
   }
 
+  /** The blocks selected (with Ctrl+click too), where they are more than one cell: a search of the sheet stays in them. */
+  private searchedIn(s: Sheet): Range[] | null {
+    const areas = this.view.areas().map((R) => pickedCells(s, R));
+    return areas.length > 1 || areas[0].r1 !== areas[0].r2 || areas[0].c1 !== areas[0].c2 ? areas : null;
+  }
+
   /** Every match, sheet by sheet (only within the selection when several cells are selected and searching one sheet). */
   private matches(): { s: Sheet; r: number; c: number }[] {
     const v = this.view;
-    const sel = pickedCells(v.sheet!, v.sel.range);
-    const within = this.lastFind.within === 'sheet' && (sel.r1 !== sel.r2 || sel.c1 !== sel.c2) ? sel : null;
+    const within = this.lastFind.within === 'sheet' ? this.searchedIn(v.sheet!) : null;
     return this.sheetsSearched().flatMap((s) => findCells(s, this.lastFind, s === v.sheet ? within : null).map((h) => ({ s, ...h })));
   }
 
@@ -328,10 +335,8 @@ export class SheetData {
     // (typing that broke its cell's rule keeps its sheet showing until its alert is answered)
     if (v.sheet !== s) return;
     // keep a selected block selected while stepping through it, as Excel does
-    const sel = pickedCells(s, v.sel.range);
-    if (sel.r1 !== sel.r2 || sel.c1 !== sel.c2) {
-      if (r >= sel.r1 && r <= sel.r2 && c >= sel.c1 && c <= sel.c2) { v.select(sel, { r, c }, v.sel.anchor); return; }
-    }
+    const areas = this.searchedIn(s) && this.view.areas(), at = areas?.findIndex((R) => inRange(R, r, c)) ?? -1;
+    if (areas && at >= 0) { v.select(areas[at], { r, c }, at ? { r, c } : v.sel.anchor, true, areas.filter((_, k) => k !== at)); return; }
     v.selectCell(r, c);
   }
 
@@ -860,6 +865,8 @@ export class SheetData {
     const header = check('My data has headers', t.header !== null);
     const caseBox = check('Case sensitive');
     const across = check('Sort left to right (sort the columns, by rows)');
+    const filtered = s.filteredRows(all) > 0;
+    const hiddenToo = check('Sort rows hidden by the filter too');
     type Level = { key: HTMLSelectElement; order: HTMLSelectElement; custom: HTMLInputElement; line: HTMLElement };
     const levels: Level[] = [];
     const list = el('div', 'sd-levels');
@@ -933,6 +940,11 @@ export class SheetData {
     // the options mean something else left to right (rows, not columns), so each level starts again
     across.box.addEventListener('change', () => levels.forEach((l, i) => { keyOptions(l.key); l.key.value = defaultKey(l.key, i); }));
     w.form.append(bar, list, header.row, caseBox.row, across.row);
+    // (only where a filter hides rows; columns sorted left to right move whole, hidden rows and all)
+    if (filtered) {
+      w.form.append(hiddenToo.row);
+      across.box.addEventListener('change', () => { hiddenToo.box.disabled = across.box.checked; });
+    }
     w.onOk(() => {
       const keys = levels.map((l) => ({
         col: Number(l.key.value),
@@ -944,8 +956,21 @@ export class SheetData {
       // the header row (or, left to right, nothing: Excel's headers are only for top to bottom)
       const R: Range = byCols ? all : { ...all, r1: header.box.checked ? all.r1 + 1 : all.r1 };
       if (byCols ? R.c2 <= R.c1 : R.r2 <= R.r1) return byCols ? 'There is only one column to sort.' : 'There is only one row to sort.';
-      if (this.host.edit('Sort', (sh) => sh.sort(R, keys, { caseSensitive: caseBox.box.checked, byColumns: byCols })) === false) return;
-      this.host.flash(`Sorted ${byCols ? `${R.c2 - R.c1 + 1} columns` : rowCount(R.r2 - R.r1 + 1)} by ${keys.length} level${keys.length === 1 ? '' : 's'}.`);
+      const opts = { caseSensitive: caseBox.box.checked, byColumns: byCols, filteredToo: hiddenToo.box.checked };
+      const moved = R.r2 - R.r1 + 1 - (opts.filteredToo ? 0 : s.filteredRows(R));
+      const go = () => {
+        if (this.host.edit('Sort', (sh) => sh.sort(R, keys, opts)) === false) return;
+        this.host.flash(`Sorted ${byCols ? `${R.c2 - R.c1 + 1} columns` : rowCount(moved)} by ${keys.length} level${keys.length === 1 ? '' : 's'}.`);
+      };
+      // (values still being calculated are waited for, as Sort Smallest to Largest does: the rows would be sorted without them)
+      const ready = this.host.sortReady?.(s, keys.map((k) => (byCols ? { ...R, r1: k.col, r2: k.col } : { ...R, c1: k.col, c2: k.col }))) ?? true;
+      if (ready === true) go();
+      else void ready.then((ok) => {
+        if (!ok) return;
+        const away = whyAway(this.host, s);
+        if (away) this.host.flash(`The cells were not sorted: ${away}.`, 8000);
+        else go();
+      });
       return undefined;
     });
     open(w, levels[0].key);
@@ -1008,9 +1033,10 @@ export class SheetData {
           // (what is there is read only where the copy would cover something: the block can be a whole sheet)
           const covers = extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length);
           const others = extractsReplaced(s, { list: L, criteria: C, copyTo: dest }, pass.length);
-          const held = !covers ? '' : [block, ...[{ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 }, ...others].map((x) => shownIn(s, x))].join(' ');
+          const typed = extractChanged(s, { list: L, criteria: C, copyTo: dest }, pass.length);
+          const held = !covers ? '' : [block, ...[{ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 }, ...(typed ? [typed] : []), ...others].map((x) => shownIn(s, x))].join(' ');
           if (covers && held !== agreed) {
-            void ask('Replace the cells?', [], { ok: 'Replace', note: `The copied rows would overwrite existing cell data (${block}).${others.length ? ` The earlier copy they cover part of (${others.map(rangeName).join(', ')}) would be cleared.` : ''} Replace it?` }).then((ok) => {
+            void ask('Replace the cells?', [], { ok: 'Replace', note: `The copied rows would overwrite existing cell data (${block}).${typed ? ` The earlier copy there (${rangeName(typed)}) would be cleared, with what was typed in it since.` : ''}${others.length ? ` The earlier copy they cover part of (${others.map(rangeName).join(', ')}) would be cleared.` : ''} Replace it?` }).then((ok) => {
               if (!ok || !w.d.isConnected) return;
               const gone = whyAway(this.host, s), msg = gone ? `Advanced Filter was not done: ${gone}.` : run(held);
               if (msg) w.fail(msg); else if (msg !== false) w.close();

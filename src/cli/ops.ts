@@ -5,7 +5,7 @@
 
 import { setStereoShown } from '../chem/stereo';
 import { sdTitle } from '../io/sd-text';
-import { Doc, type Atom, type Contents, type Shape } from '../model';
+import { Doc, shiftDrawing, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, pushAll } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
@@ -13,13 +13,13 @@ import { chemDrawNotes, readCdxml } from '../io/cdxml';
 import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxmlToCdx, chemDrawText } from '../io/cdx';
-import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
-import { fileLines, splitSmilesList, molblockEnd } from '../io/batch-convert';
+import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat, flattenScene, SOLID_FORMATS, type FScene } from '../io/chem-formats';
+import { fileLines, splitSmilesList, molblockEnd, smilesNamed, barName, BAR_NAME_NOTE } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { repeatGroups, withoutIons, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
+import { visibleRepeatGroups, withoutIons, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -40,6 +40,7 @@ import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
 import { shownFigure } from '../document/shown-figure';
+import { shownFragments, withoutHidden } from '../live/visible';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
 export interface Drawing {
@@ -52,6 +53,8 @@ export interface Drawing {
    * parts (a salt's ions, a solvate's water) are one compound, described and written as one.
    */
   record?: boolean;
+  /** A Word figure hidden in the Selection Pane: nothing of it is told. */
+  unseen?: boolean;
   /** An SD record's data fields ("> <CAS>" and their values), written back into SD files as read. */
   fields?: string;
   /**
@@ -120,7 +123,11 @@ function style(): DocStyle {
 
 /** A molfile, RXN, Marvin, Ketcher, CML or ChemDoodle file's text as a drawing, or null when it holds no structure. */
 function sceneDoc(format: ChemFormat, text: string, lost?: { atoms: number }): Doc | null {
-  const scene = readScene(format, text);
+  return drawnScene(readScene(format, text), lost);
+}
+
+/** sceneDoc for a scene already read. */
+function drawnScene(scene: FScene | null, lost?: { atoms: number }): Doc | null {
   if (!scene) return null;
   // (said also when every atom had no place, so the file reads as holding no structure)
   if (lost) lost.atoms = scene.leftOut ?? 0;
@@ -203,7 +210,7 @@ export function showStereo(d: Drawing): void {
 
 /** A structure read from SMILES or a name, put in a drawing: its points of attachment (from a substituent's name) drawn as wavy lines. Use inside bulk. */
 function addRead(to: Doc, read: { molblock: string; attach: number[] }): number[] {
-  const ids = addMolfile(to, read.molblock, 0, 0);
+  const ids = addMolfile(to, read.molblock, 0, 0, { either: true });
   for (const i of read.attach) {
     if (ids[i] !== undefined) to.updateAtom(ids[i], { attach: 'Wavy', attachNum: undefined, z: 0, label: null, charge: 0 });
   }
@@ -418,9 +425,13 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     // file's name before the message: it is not named again in it)
     if ((fmt === 'cml' || fmt === 'mrv') && nestedDeeperThan(t, partNestingLimit())) throw partTooDeep('This file', 'objects');
     const f = fmt === 'mol' ? await flatten3D(t) : null;
+    // (each 3-D molecule of an RXN, CML or Marvin file is laid out flat too)
+    const read = SOLID_FORMATS.includes(fmt) ? readScene(fmt, t) : null;
+    const solid = read ? await flattenScene(read, (mb) => flatten3DWith(mb, { flatten3D: flattenMol })) : null;
     const placeless = { atoms: 0 };
-    const d = sceneDoc(fmt, f ? f.molblock : t, placeless);
-    if (d && f?.failed) notes.push(flatFailedNote(1, file));
+    const d = solid ? drawnScene(solid.scene, placeless) : sceneDoc(fmt, f ? f.molblock : t, placeless);
+    const unlaid = solid?.failed || (f?.failed ? 1 : 0);
+    if (d && unlaid) notes.push(flatFailedNote(unlaid, file));
     const lost = d ? leftOutOf.get(d) : placeless.atoms;
     if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
     if (d) {
@@ -621,11 +632,15 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
     const all = await structures(d);
     for (const [i, s] of all.entries()) {
       if (s.smiles) {
-        lines.push(`${s.smiles}\t${partName(d, i, all.length)}`);
+        const title = partName(d, i, all.length);
+        lines.push(smilesNamed(s.smiles, title));
+        // (Chemweave reads it as the name, smilesNamed; a program that reads a bar block
+        // after the SMILES whatever holds it apart would take this one for stereochemistry)
+        if (barName(title)) notes.push(`${title}: ${BAR_NAME_NOTE}.`);
         // (what the SMILES holds differently from the drawing: its quadruple bonds written single)
         // (not that a wildcard has no masses: a SMILES has none to give)
         const said = s.note?.replace(WILDCARD_NOTE, '').trim();
-        if (said) notes.push(`${partName(d, i, all.length)}: ${said}`);
+        if (said) notes.push(`${title}: ${said}`);
       }
       // (with the reason, where there is one: a numbered repeat group, a structure the engine can't read)
       else notes.push(`${partName(d, i, all.length)}: ${s.error || s.note ? `left out: ${s.error ?? s.note}` : 'a structure SMILES can\'t show was left out'}`);
@@ -705,6 +720,9 @@ export function asWordShows(d: Drawing): Drawing {
   const { flipH, flipV, rot = 0, ...rest } = d.figureTransform ?? {};
   if (!!flipH === !!flipV) return d;
   const doc = shownFigure({ kind: 'drawing', contents: d.doc.contents(), flipH, flipV }, d.doc.style);
+  // (where it was, not on the other side of the page's corner: off a slide)
+  const was = d.doc.bounds(), now = doc.bounds();
+  if (was && now) doc.bulk(() => shiftDrawing(doc, was.x1 - now.x1, was.y1 - now.y1));
   return { ...d, doc, figureTransform: { ...rest, rot: flipV && d.doc.atoms.size ? (((rot + 180) % 360) + 360) % 360 : rot } };
 }
 
@@ -963,7 +981,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   };
   const out: StructureInfo[] = [];
   // (as the Analysis panel counts them: brackets marked ‡ or •, or with a charge, repeat nothing)
-  const groups = withoutIons(repeatGroups(doc));
+  const groups = withoutIons(visibleRepeatGroups(doc));
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
   const usedIons = new Set<number>();
   for (const ids of sets) {
@@ -1111,12 +1129,21 @@ export async function pngsForChemDraw(doc: Doc): Promise<{ raster: (src: string)
   return { raster: (src) => made.get(src) ?? null, left };
 }
 
-/** A short account of a drawing: what objects it has and each structure's facts. */
-export async function describe(d: Drawing): Promise<{ name: string; counts: Record<string, number>; structures: StructureInfo[] }> {
-  const doc = d.doc;
+/**
+ * A short account of a drawing: what objects it has and each structure's facts. What is hidden in
+ * the drawing is not told (as the app's Assistant is told only what is shown); `hiddenStructures`
+ * says how many structures that left out. The others keep the numbers every command counts them by.
+ */
+export async function describe(d: Drawing): Promise<{ name: string; counts: Record<string, number>; structures: StructureInfo[]; hiddenStructures?: number }> {
+  const doc = d.unseen ? new Doc() : withoutHidden(d.doc);
   const counts: Record<string, number> = { atoms: doc.atoms.size, bonds: doc.bonds.size, arrows: doc.arrows.size, captions: doc.captions.size, shapes: doc.shapes.size };
   for (const k of Object.keys(counts)) if (!counts[k]) delete counts[k];
-  return { name: d.name, counts, structures: await structures(d) };
+  if (d.unseen) return { name: d.name, counts, structures: [], ...(structureSets(d.doc).length ? { hiddenStructures: structureSets(d.doc).length } : {}) };
+  const all = await structures(d);
+  const shown = new Set(shownFragments(d.doc).flatMap((f) => [...f]));
+  const hidden = new Set(structureSets(d.doc).flatMap((f, k) => ([...f].some((id) => !shown.has(id)) ? [k + 1] : [])));
+  if (!hidden.size) return { name: d.name, counts, structures: all };
+  return { name: d.name, counts, structures: all.filter((s) => ![s.structure, ...(s.includes ?? [])].some((n) => hidden.has(n))), hiddenStructures: hidden.size };
 }
 
 /** "slide 2 is empty", for the slides of a PowerPoint file (their records, counting from 0) with no drawing. */
@@ -1125,7 +1152,8 @@ export function emptyNote(file: string, empty: readonly number[] | undefined): s
 }
 
 /** All the text of a drawing, in order (for reading conditions, labels and notes): its captions, then what is typed in its shapes, tables (a table's title, each cell and its notes), TLC plates and gels (lane names and the line under them) and charts (titles and series names). */
-export function captionTexts(doc: Doc): string[] {
+export function captionTexts(all: Doc): string[] {
+  const doc = withoutHidden(all);
   const texts = [...doc.captions.values()].map((c) => c.runs);
   const seen = { cells: 0, chars: 0 };
   for (const { text, table, plate, chart } of doc.shapes.values()) {

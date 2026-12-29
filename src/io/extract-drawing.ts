@@ -5,15 +5,17 @@ import { sigmaBonds } from '../chem/orbital-follow';
 import { Doc, applyBase, carryStereo } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
-import { frameMembers } from '../editor/frames';
+import { atomDrawn, figureHeld, frameMembers } from '../editor/frames';
+import { isHidden } from '../live/visible';
 import { withCompoundParts } from '../editor/compound-parts';
 import { arrowKind } from '../chem/reaction';
+import { fragmentKey, isHeldKey } from '../design/newman';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { pushAll } from './min-max';
 import { signsOf } from '../chem/pins';
-import { repeatGroups, type RepeatGroup } from '../chem/polymer';
+import { visibleRepeatGroups, type RepeatGroup } from '../chem/polymer';
 import { flagEachPart } from '../chem/chiral-flag';
 import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
@@ -22,6 +24,16 @@ import { hydrogensReadBy } from '../chem/ring-views';
 export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
   const out = extractDrawing(doc, sel, without);
   if (sel) out.bulk(() => showLostCharges(out, [...out.atoms.keys()]));
+  return out;
+}
+
+/**
+ * The same for a structure's picture on a slide, where its orbitals stay beside it as shapes of the slide's own: the bonds the orbitals have
+ * drawn as single ones (Single Bonds, sigmaBonds) are drawn so in the picture too.
+ */
+export function drawingBeside(doc: Doc, sel: Selection, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
+  const out = extractDrawing(doc, sel, without);
+  if (doc.hasSigmaBonds) out.bulk(() => { for (const b of [...out.bonds.values()]) if (doc.bonds.get(b.id)?.sigma && !b.sigma) out.updateBond(b.id, { sigma: true }); });
   return out;
 }
 
@@ -43,11 +55,12 @@ export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
 
 /**
  * Structures of `doc` as withoutLeftOut's drawing `from` has them: one that a left-out bond cuts in two is two, and a part
- * nothing is selected of (the Cl of a C–Cl bond Shift+clicked out, which goes out of the selection with its bond) is none.
+ * nothing is selected of (the Cl of a C–Cl bond Shift+clicked out, which goes out of the selection with its bond) is none. What
+ * a selected frame brings counts as selected, as Copy takes it.
  */
 export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<number>>, selected: ReadonlySet<number>): Set<number>[] {
   if (from === doc) return [...structures];
-  const out: Set<number>[] = [];
+  const out: Set<number>[] = [], brought = taken.get(from);
   for (const whole of structures) {
     const parts: Set<number>[] = [], seen = new Set<number>();
     let cut = false;
@@ -58,7 +71,7 @@ export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<num
       // (cut: a bond of the drawing leaves the part, for another of the structure's atoms)
       const isCut = [...part].some((x) => doc.neighbors(x).some((n) => whole.has(n.id) && !part.has(n.id)));
       cut ||= isCut;
-      if (!isCut || [...part].some((x) => selected.has(x))) parts.push(part);
+      if (!isCut || [...part].some((x) => selected.has(x) || brought?.has(x))) parts.push(part);
     }
     pushAll(out, cut ? parts : [whole]);
   }
@@ -72,19 +85,17 @@ export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<num
  */
 export function speciesLeft(doc: Doc, from: Doc, atoms: readonly number[], selected: ReadonlySet<number>): { from: Doc; atoms: number[] }[] {
   if (from === doc) return [{ from: doc, atoms: [...atoms] }];
-  // (what a frame brings counts too, as Copy takes it)
-  const brought = taken.get(from), chosen = brought ? new Set([...selected, ...brought]) : selected;
   const mine = new Set(atoms), seen = new Set<number>(), rest: number[] = [], whole: number[] = [], cut: number[][] = [];
   let groups: RepeatGroup[] | undefined;
   for (const id of atoms) {
     if (seen.has(id)) continue;
     const one = new Set([...doc.fragmentOf(id)].filter((x) => mine.has(x)));
     for (const x of one) seen.add(x);
-    const [first, ...others] = structuresLeft(doc, from, [one], chosen);
+    const [first, ...others] = structuresLeft(doc, from, [one], selected);
     if (!others.length) { pushAll(first ? rest : whole, first ?? one); continue; }
     // (the two sides of a cut inside a repeat group's brackets stay one: a group is written with every atom it holds, or not at all)
     let parts = [first, ...others];
-    for (const g of (groups ??= repeatGroups(from))) {
+    for (const g of (groups ??= visibleRepeatGroups(from))) {
       const holds = parts.filter((p) => g.inner.some((x) => p.has(x)));
       if (holds.length < 2) continue;
       const joined = holds[0];
@@ -181,6 +192,11 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
         }
         copy.orb = { ...copy.orb, id: n };
       }
+      // (a Newman projection still waiting to be drawn again waits as a copy too)
+      const link = copy.newman?.link;
+      if (link?.key && !isHeldKey(link.key) && fragmentKey(doc, link.front, link.key) !== link.key) link.key = '';
+      // (a plain frame cut without what it is drawn round names nothing that stayed)
+      if (sel?.exact && copy.frame) for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) copy.frame[k] = copy.frame[k].filter((m) => ids[k].has(m));
       out.addShape(copy);
       seen(id);
     }
@@ -234,7 +250,8 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // too, so a cut copies all it deletes; coordinators #796, from #350)
   // (bonds Shift+clicked out of the selection, which Delete leaves: not copied, coordinators #1158)
   let leftOut = sel?.leftOut;
-  if (sel) sel = withFrameMembers(doc, withCompoundParts(doc, sel));
+  // (what Cut takes is worked out already: a plain frame goes without the table or text it is drawn round, which stay in the drawing)
+  if (sel) sel = sel.exact ? withCompoundParts(doc, sel) : withFrameMembers(doc, withCompoundParts(doc, sel));
   const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
   // (nor by a frame round them, which brings all it holds)
   const bonds = new Set<number>(sel ? [...sel.bonds].filter((id) => !leftOut?.has(id)) : doc.bonds.keys());
@@ -276,17 +293,22 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
 
 /**
  * A selection with what its frames hold: an energy diagram (or any framed group) picked by its
- * frame copies as the diagram, not as its invisible frame alone.
+ * frame copies as the diagram, not as its invisible frame alone. `shown`: without what is hidden in it, as a SMILES
+ * or a molfile of what the person sees leaves it out.
  */
-export function withFrameMembers(doc: Doc, sel: Selection): Selection {
+export function withFrameMembers(doc: Doc, sel: Selection, shown = false): Selection {
   if (![...sel.shapes].some((id) => doc.shapes.get(id)?.frame)) return sel;
   const out: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
   const todo = [...sel.shapes];
   while (todo.length) {
     const f = doc.shapes.get(todo.pop()!)?.frame;
     if (!f) continue;
-    const m = frameMembers(doc, f);
-    for (const k of ['atoms', 'bonds', 'captions', 'arrows'] as const) for (const id of m[k]) out[k].add(id);
+    const m = frameMembers(doc, f), drawn = (id: number) => { const c = doc.captions.get(id); return !!c && !isHidden(c) && !figureHeld(doc).hidden.captions.has(id); };
+    if (shown) {
+      for (const id of m.atoms) if (atomDrawn(doc, id)) out.atoms.add(id);
+      for (const id of m.captions) if (drawn(id)) out.captions.add(id);
+    }
+    for (const k of shown ? ['bonds', 'arrows'] as const : ['atoms', 'bonds', 'captions', 'arrows'] as const) for (const id of m[k]) out[k].add(id);
     for (const id of m.shapes) if (!out.shapes.has(id)) { out.shapes.add(id); todo.push(id); }
   }
   return out;

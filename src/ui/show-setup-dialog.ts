@@ -126,7 +126,9 @@ export function setUpShow(setup: ShowSetup | undefined, shows: CustomShow[], sli
       if (manual.i.checked && t !== 'kiosk') out.manual = true;
       if (range.i.checked) {
         const a = Math.max(1, Math.min(slides, Math.round(Number(from.value) || 1))), b = Math.max(a, Math.min(slides, Math.round(Number(to.value) || slides)));
-        if (a > 1 || b < slides) { out.from = a; out.to = b; }
+        // (also from the first slide to the last: the range chosen, not All, which takes in slides added later)
+        out.from = a;
+        out.to = b;
       } else if (cust.i.checked && pick.value) out.custom = Number(pick.value);
       done(out);
     });

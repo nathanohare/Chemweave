@@ -3,7 +3,7 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, hasBubble, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
 import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
@@ -395,15 +395,43 @@ function thinned(ctx: Ctx, pts: [number, number][], dashed = false): [number, nu
 
 /** The points kept of a run under an area's edge. */
 const EDGE_POINTS = 16;
+/** The heights read along the line from one point to the next, for an edge that is cut off. */
+const ALONG = 8;
 /**
  * The same for the edge of an area: how much of a column of pixels it fills at each height is what shows, and that is told by
  * the run's heights in order of size, evenly spread over the column (a line's lowest and highest alone would fill it too far).
+ * With the `plot` it is cut off at, by the heights along the line there, not only at its points: a high peak is over the edge for most of its width, a low one hardly.
  */
-function thinnedEdge(ctx: Ctx, pts: [number, number][]): [number, number][] {
+function thinnedEdge(ctx: Ctx, pts: [number, number][], plot?: Box): [number, number][] {
   return byColumn(ctx, pts, EDGE_POINTS, (i, end) => {
-    const ys = pts.slice(i, end + 1).map((p) => p[1]).sort((a, b) => a - b), x = pts[i][0], dx = (pts[end][0] - x) / (EDGE_POINTS - 1);
+    let ys = pts.slice(i, end + 1).map((p) => p[1]);
+    if (plot && ys.some((y) => y !== clampY(y, plot))) {
+      const along: number[] = [];
+      // budget: ALONG heights for each point of the run
+      for (let j = 1; j < ys.length; j++) for (let k = 0; k < ALONG; k++) along.push(clampY(ys[j - 1] + ((ys[j] - ys[j - 1]) * (k + 0.5)) / ALONG, plot));
+      ys = along;
+    }
+    ys.sort((a, b) => a - b);
+    const x = pts[i][0], dx = (pts[end][0] - x) / (EDGE_POINTS - 1);
     return Array.from({ length: EDGE_POINTS }, (_, j) => [x + dx * j, ys[Math.round((j * (ys.length - 1)) / (EDGE_POINTS - 1))]] as [number, number]);
   });
+}
+
+/** Further off a plot than any slope can be told by: a value too large for its place to be a number is taken as there. */
+const FAR = 1e9;
+
+/** An area's edge cut off at the plot's top and bottom: it leaves the plot where it crosses them, not at its next point. */
+function cutToPlot(pts: [number, number][], plot: Box): [number, number][] {
+  const out: [number, number][] = [];
+  pts.forEach(([x, y], j) => {
+    const [x0, y0] = j ? pts[j - 1] : [x, y];
+    if (Number.isFinite(y0) && Number.isFinite(y)) {
+      const at = [plot.y, plot.y + plot.h].filter((edge) => (y0 - edge) * (y - edge) < 0).sort((a, b) => (y > y0 ? a - b : b - a));
+      for (const edge of at) out.push([x0 + (x - x0) * ((edge - y0) / (y - y0)), edge]);
+    }
+    out.push([x, clampY(y, plot)]);
+  });
+  return out;
 }
 
 /** How many steps there are to one of the chart's pixels: the canvas's own, or those of a vector picture. */
@@ -565,9 +593,9 @@ export function histogramData(chart: Chart, data: SeriesData[]): SeriesData[] {
   return [{ ...d, cats: h.labels, texts: undefined, catFmt: undefined, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined, fmts: undefined }];
 }
 
-/** An XY series' x values that have a y to go with them (the points a fitted line is worked out from). */
+/** An XY series' x values that have a y to go with them (where a fitted line starts and ends; a bubble with no size is not drawn, so it isn't reached for). */
 function pairedXs(d: SeriesData): number[] {
-  return d.xs.filter((x, j) => Number.isFinite(x) && Number.isFinite(d.ys[j]));
+  return d.xs.filter((x, j) => Number.isFinite(x) && Number.isFinite(d.ys[j]) && hasBubble(d, j));
 }
 
 /** The fitted line of each series (worked out once and shared by the drawing and the side panel). */
@@ -576,7 +604,9 @@ export function chartFits(chart: Chart, data: SeriesData[]): (Fit | null)[] {
     const d = data[i];
     if (!s.fit || !d || !FITTED.has(chart.kind)) return null;
     const xs = isXY(chart.kind) ? d.xs : d.ys.map((_, j) => j + 1);
-    return fitPoints(s.fit.kind, xs, d.ys, s.fit.intercept, !!s.fit.celsius);
+    // (a bubble that isn't drawn is no point of the line, so the line shown is that of the bubbles shown)
+    const ys = d.sizes ? d.ys.map((y, j) => (hasBubble(d, j) ? y : NaN)) : d.ys;
+    return fitPoints(s.fit.kind, xs, ys, s.fit.intercept, !!s.fit.celsius);
   });
 }
 
@@ -611,21 +641,45 @@ export function stackLines(data: SeriesData[]): SeriesData[] {
 /** What one series of a stacked line chart sits on: points along the categories (1 is the first), as logarithms where the axis is one and they all have one. */
 interface StackBase { pts: [number, number][]; log: boolean }
 
+/** How many stretches a long line is thinned to: more than a chart is pixels wide. */
+const STRETCHES = 2000;
+
+/**
+ * The points of a line that show: all of them, or along a very long one the first, lowest, highest and last of each short
+ * stretch, so its peaks stay. `value` gives a point's height and `point` the point listed.
+ */
+function peaksKept(n: number, value: (j: number) => number, point: (j: number) => [number, number]): [number, number][] {
+  if (n <= 4 * STRETCHES) return Array.from({ length: n }, (_, j) => point(j));
+  const out: [number, number][] = [];
+  for (let k = 0; k < STRETCHES; k++) {
+    const from = Math.floor((k * n) / STRETCHES), to = Math.floor(((k + 1) * n) / STRETCHES);
+    let low = from, high = from;
+    for (let j = from + 1; j < to; j++) { if (value(j) < value(low)) low = j; if (value(j) > value(high)) high = j; }
+    for (const j of new Set([from, Math.min(low, high), Math.max(low, high), to - 1])) out.push(point(j));
+  }
+  return out;
+}
+
 /**
  * What each series with a fitted line sits on in a stacked line chart (null for the others): the values of the series
  * before it (what its own values are added to when it is drawn), as far as the longest series goes, joined as the line of
- * the series before it is, straight or smoothed (up to where that line ends), and on the axis it is drawn on.
+ * the series before it is, straight or smoothed (up to where that line ends), and on the axis it is drawn on. `reach`: how
+ * far along the categories a series' fitted line goes; what is past it is not listed (one long series can have many short ones fitted beside it).
+ * Along very many categories, only the points that show are listed (peaksKept).
  */
-function stackBases(data: SeriesData[], wanted: (i: number) => boolean, smooth: (i: number) => boolean, logAxis: boolean): (StackBase | null)[] {
+function stackBases(data: SeriesData[], wanted: (i: number) => boolean, reach: (i: number) => number, smooth: (i: number) => boolean, logAxis: boolean): (StackBase | null)[] {
   if (!data.some((_, i) => wanted(i))) return data.map(() => null);
   const run = new Array<number>(most([0, ...data.map((d) => d.ys.length)])).fill(0);
   return data.map((d, i) => {
     let base: StackBase | null = null;
     if (wanted(i)) {
       const log = logAxis && run.every((v) => v > 0);
-      const pts = run.map((v, j): [number, number] => [j + 1, log ? Math.log10(v) : v]);
-      const end = i > 0 && smooth(i - 1) ? data[i - 1].ys.length : 0;
-      base = { pts: end ? smoothPoints(pts.slice(0, end)).concat(pts.slice(end)) : pts, log };
+      // (and three more points, which a smoothed line bends by)
+      const far = Math.max(0, Math.min(run.length, Math.ceil(reach(i)) + 3));
+      const end = i > 0 && smooth(i - 1) ? Math.min(far, data[i - 1].ys.length) : 0;
+      const point = (j: number): [number, number] => [j + 1, log ? Math.log10(run[j]) : run[j]];
+      const curve = end ? smoothPoints(Array.from({ length: end }, (_, j) => point(j))) : [];
+      base = { pts: peaksKept(curve.length, (j) => curve[j][1], (j) => curve[j]).concat(peaksKept(far - end, (j) => run[end + j], (j) => point(end + j))), log };
     }
     d.ys.forEach((v, j) => { if (Number.isFinite(v)) run[j] += v; });
     return base;
@@ -699,7 +753,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const data = stackedLines(chart) ? stackLines(shares) : shares;
   // (a stacked line chart's fitted lines are worked out from each series' own values, or its shares for 100%, as the chart
   // pane does; they are drawn on top of what the series before it add up to)
-  const bases = stackedLines(chart) ? stackBases(shares, (i) => !!chart.series[i]?.fit, (i) => !!chart.series[i]?.smooth && chart.series[i].line !== false, !!chart.y?.log) : null;
+  const bases = stackedLines(chart) ? stackBases(shares, (i) => !!chart.series[i]?.fit, (i) => shares[i].ys.length + (chart.series[i].fit?.forward ?? 0), (i) => !!chart.series[i]?.smooth && chart.series[i].line !== false, !!chart.y?.log) : null;
   const lift = (i: number, x: number, y: number) => (bases ? y + baseAt(bases[i], x) : y);
   // (what a stacked line's fit sits on turns at each category, so the fit is worked out there as well as at its even steps)
   const turns = (i: number, a: number, b: number): number[] => (bases?.[i] ? bases[i].pts.map((p) => p[0]).filter((x) => x > a && x < b) : []);
@@ -826,11 +880,13 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (logSide[side] && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) grow(lowest / 10, side);
   };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
-  // (an XY point with no x or y of its own, or one a log axis has no place for, isn't drawn, so it stretches neither axis)
-  const placed = (d: SeriesData, j: number): boolean => !xy || (Number.isFinite(d.xs[j]) && Number.isFinite(d.ys[j]) && (!chart.x.log || d.xs[j] > 0) && (!logSide.l || d.ys[j] > 0));
+  // (an XY point with no x or y of its own, one a log axis has no place for, or a bubble with no size above 0, isn't drawn, so it stretches neither axis)
+  const placed = (d: SeriesData, j: number): boolean => !xy || (Number.isFinite(d.xs[j]) && Number.isFinite(d.ys[j]) && (!chart.x.log || d.xs[j] > 0) && (!logSide.l || d.ys[j] > 0) && (kind !== 'bubble' || (!!d.sizes && hasBubble(d, j))));
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
       let pos = 0, neg = 0;
+      // (an area's edges run on from one another, a negative value taking the next edge down: stackEnds)
+      if (kind === 'area') { growY(0); for (const d of data) { const v = d.ys[j]; pos += Number.isFinite(v) ? v : 0; growY(pos); } continue; }
       // (on a log axis each piece's end too: the axis can't start at 0, so it must reach down to the first piece's top)
       for (const d of data) { const v = d.ys[j]; if (Number.isFinite(v)) { if (v >= 0) pos += v; else neg += v; if (logSide.l) growY(pos); } }
       growY(pos); growY(neg);
@@ -1072,10 +1128,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     });
     // (on a log axis zero is at minus infinity: an edge there runs along the axis' lowest value, which is
     // the top of the plot when the axis is reversed, not always the bottom)
-    const edgeY = (v: number) => clampY(vAxis.log && !(v > 0) ? base : valAt(v), plot);
+    const edgeY = (v: number) => (vAxis.log && !(v > 0) ? base : valAt(v));
     for (const f of fills) {
       ctx.beginPath();
-      const edge = (vs: number[]) => thinnedEdge(ctx, vs.map((v, j) => [catAt(j), edgeY(v)] as [number, number]));
+      const edge = (vs: number[]) => cutToPlot(thinnedEdge(ctx, vs.map((v, j) => [catAt(j), Math.max(-FAR, Math.min(FAR, edgeY(v)))] as [number, number]), plot), plot);
       edge(f.up).forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       // (back along the bottom from the series' own last category: a shorter series ends where its values do)
       if (stackable) for (const [x, y] of edge(f.low.slice(0, f.up.length)).reverse()) ctx.lineTo(x, y);
@@ -1235,7 +1291,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       const ends = dir === 'plus' ? [true] : dir === 'minus' ? [false] : [false, true];
       const lines = strokes(ctx, d.ys.length);
       d.ys.forEach((v, j) => {
-        if (!Number.isFinite(v)) return;
+        if (!Number.isFinite(v) || (kind === 'bubble' && !placed(d, j))) return;
         const c = bars ? barMid(i, j) : ptX(d, j);
         const e = endOf(i, j, v);
         const hi = e + (d.plus![j] || 0), lo = e - (d.minus![j] || 0);
@@ -1346,7 +1402,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const bars = isBar(i);
     const showX = kind === 'scatter' && chart.series[i].labelX;
     d.ys.forEach((v, j) => {
-      if (!Number.isFinite(v)) return;
+      if (!Number.isFinite(v) || (kind === 'bubble' && !placed(d, j))) return;
       if (showX && !Number.isFinite(d.xs[j])) return;
       const t = labelText(i, j);
       const e = endOf(i, j, v);
@@ -1483,7 +1539,7 @@ function clipBox(r: Box, b: Box): Box | null {
   return x2 > x1 && y2 > y1 ? { x: x1, y: y1, w: x2 - x1, h: y2 - y1 } : null;
 }
 
-const clampY = (y: number, b: Box) => Math.min(b.y + b.h, Math.max(b.y, Number.isFinite(y) ? y : b.y + b.h));
+const clampY = (y: number, b: Box) => Math.min(b.y + b.h, Math.max(b.y, Number.isNaN(y) ? b.y + b.h : y));
 
 function withAlpha(hex: string, a: number): string {
   const m = /^#([0-9a-f]{6})$/i.exec(hex);

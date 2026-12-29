@@ -47,7 +47,9 @@ describe('Keyboard Shortcuts (coordinators issue 2534)', () => {
     // (a default given back that is another's old name)
     const back = new Keymap({ command: { 'Ctrl+6': 'command save', 'Ctrl+-': 'command print', 'Ctrl+[': 'command print' } });
     back.resetAction('command', 'command print');
-    expect(back.overrides()).toEqual({ command: { 'Ctrl+6': 'command save', 'Ctrl+-': 'command zoom-out', 'Ctrl+[': null } });
+    // (Ctrl+[ on a keyboard that has it where a US one has the -: the default written down under Ctrl+- isn't taken for its own, so it needs no entry to do nothing)
+    expect(back.overrides()).toEqual({ command: { 'Ctrl+6': 'command save', 'Ctrl+-': 'command zoom-out' } });
+    expect(back.lookup('command', 'Ctrl+[', { key: '[', code: 'Minus', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false })).toBeUndefined();
     const km = new Keymap({});
     km.setOverrides({ command: { 'Alt+-': null, 'Alt+/': 'command nonexistent' } });
     expect(km.overrides()).toEqual({});

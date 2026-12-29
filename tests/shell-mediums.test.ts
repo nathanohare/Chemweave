@@ -284,7 +284,7 @@ describe('a recovery note that could not be written is tried again', () => {
 
 describe('the compound library keeps a charged structure\'s counterions', () => {
   const structuresFor = runnable<(d: Doc, parts: { atoms: number[] }[]) => Promise<{ molfile: string; drawing: { captions: Caption[] } }[]>>(body('async function structuresFor('), 'structuresFor', {
-    withSalts, saltMolfile, copiedDrawing, libraryPart, flagOwners, genericNamesOf, numberedLeft, repeatGroups, polymerForm: () => null, placeSpecies, polymerFrom: async () => null,
+    withSalts, saltMolfile, copiedDrawing, libraryPart, flagOwners, genericNamesOf, numberedLeft, repeatGroups, everyRepeatGroup: repeatGroups, polymerForm: () => null, isPolymer: () => false, placeSpecies, polymerFrom: async () => null,
     weighMolfiles: async (mbs: string[]) => mbs.map(() => ({ smiles: 'x', formula: 'x', mw: 1 })),
   });
   const symbols = (mb: string) => readMolfile(mb)!.atoms.map((a) => a.sym).sort().join(' ');
@@ -508,6 +508,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     const doc = new Doc();
     const flashes: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups,
       isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, atomsBox, newArrowSizes, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
@@ -528,6 +529,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     const doc = new Doc();
     const flashes: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups,
       isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, atomsBox, newArrowSizes, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
@@ -632,8 +634,8 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
     { role: 'Starting material', name: 'A', atoms: [1], molblock: METHANE, formula: 'CH4', smiles: '', tooDeep: true },
     { role: 'Product', name: 'B', atoms: [2], molblock: METHANE, formula: 'CH4', smiles: 'C' },
   ];
-  const make = (copied: string[], flashes: string[]) => runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
-    chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
+  const make = (copied: string[], flashes: string[]) => runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', { stepArrowNotes: () => [], polymersInOneUnit,
+    chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({ step: {} }), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
     reactionSmiles, rxnBlock, molNoteSentences, copyText: async (t: string) => { copied.push(t); },
   });
   it('copies it as an RXN file', async () => {
@@ -651,8 +653,8 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
   it('an empty SMILES for another reason is not called too deeply nested', async () => {
     const copied: string[] = [], flashes: string[] = [];
     const plain = rows.map((r) => ({ ...r, tooDeep: undefined }));
-    await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
-      chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
+    await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', { stepArrowNotes: () => [], polymersInOneUnit,
+      chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({ step: {} }), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
       reactionSmiles, rxnBlock, molNoteSentences, copyText: async (t: string) => { copied.push(t); },
     })('smiles');
     expect(copied).toHaveLength(0);

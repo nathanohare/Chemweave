@@ -711,14 +711,15 @@ export class SheetFormulas {
       // the cells left once the heading rows and columns are taken off
       const body: Range = { r1: R.r1 + (b.top ? 1 : 0), r2: R.r2 - (b.bottom ? 1 : 0), c1: R.c1 + (b.left ? 1 : 0), c2: R.c2 - (b.right ? 1 : 0) };
       if (body.r1 > body.r2 || body.c1 > body.c2) { finish(); this.host.flash('That leaves no cells to name.'); return; }
-      const made: DefinedName[] = [];
+      const made: DefinedName[] = [], madeNames = new Set<string>();
       const skipped: string[] = [];
       const make = (label: string, range: Range) => {
         const nm = nameFromLabel(label);
         if (!nm) { if (label.trim()) skipped.push(label); return; }
-        if (made.some((n) => n.name.toLowerCase() === nm.toLowerCase())) { skipped.push(label); return; }
+        if (madeNames.has(nm.toLowerCase())) { skipped.push(label); return; }
         if (wb.sheets.some((sh) => tableNamed(sh, nm))) { skipped.push(label); return; }
         made.push({ name: nm, formula: refersTo(s.name, range) });
+        madeNames.add(nm.toLowerCase());
       };
       if (b.top) for (let c = body.c1; c <= body.c2; c++) make(s.shownText(R.r1, c), { r1: body.r1, r2: body.r2, c1: c, c2: c });
       if (b.bottom) for (let c = body.c1; c <= body.c2; c++) make(s.shownText(R.r2, c), { r1: body.r1, r2: body.r2, c1: c, c2: c });

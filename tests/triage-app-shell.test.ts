@@ -42,7 +42,7 @@ describe('undo from the 3-D model and Arrange goes through the deck history', ()
     expect(b).toContain('undo();');
   });
   it('Arrange\'s live preview is undone with undo() too', () => {
-    expect(main).toContain('new ArrangeDialog({ apply: (o) => editor.arrangeScheme(o), undo: () => undo() })');
+    expect(main).toMatch(/new ArrangeDialog\(\{\s*apply: \(o\) => editor\.arrangeScheme\(o\), undo: \(\) => undo\(\),/);
   });
 });
 
@@ -210,7 +210,7 @@ describe('a library entry takes its drawing together with its molfile', () => {
       genericNamesOf: () => [],
       // (no numbered repeat groups in it)
       numberedLeft: () => false,
-      repeatGroups: () => [],
+      repeatGroups: () => [], everyRepeatGroup: () => [],
       // (nor a polymer's)
       polymerForm: () => null, placeSpecies: () => [], polymerFrom: async () => null,
     });
@@ -320,7 +320,7 @@ describe('a library entry is called generic by the drawing as it was taken (outs
       flagOwners: () => new Map(),
       genericNamesOf: (doc: { hasR: boolean }) => (doc.hasR ? ['R'] : []),
       numberedLeft: () => false,
-      repeatGroups: () => [],
+      repeatGroups: () => [], everyRepeatGroup: () => [],
       // (nor a polymer's)
       polymerForm: () => null, placeSpecies: () => [], polymerFrom: async () => null,
     });

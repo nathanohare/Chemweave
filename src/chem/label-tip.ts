@@ -4,19 +4,21 @@
 
 import { groupFormula } from './group-formula';
 import { implicitHydrogens, isMetal, isMetalLabel, valenceOfBonds } from './elements';
-import { LONE_PAIR, drawnComplex, givenPairs, headDonations, ionOnMetal, labelGivesPair, labelOnMetal } from './given-pairs';
+import { LONE_PAIR, drawnComplex, givenPairs, headDonations, ionOnMetal, oxyanionOnMetal, labelGivesPair, labelOnMetal } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
 import { isMetalIonBeside, NICKNAMES, isAcylFirst, isWholeAlone, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniAtom, type MiniGraph, startsWithOxide } from './labels';
 import { labelCharge, oneCharge } from '../label-charge';
 import { chargeAsUsual } from './typed-charge';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
+import { wholeByText } from './label-respell';
 import { aloneGraph, ionCharge, isLoneCompound, netCharge, readSpecies } from './species';
-import { isOxideBond, joinValence, otherIsMetal, outsideValence, oxideStart, type Atom, type Bond, type Doc } from '../model';
+import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 import { hapticReading } from './molfile';
 import { metalCompound } from './metal-oxides';
 import { metalEnds } from './later-joins';
+import { arrowStart } from './label-sides';
 
 import { ligandByAbbr } from './ligands';
 
@@ -95,7 +97,9 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const ion = !own && taken === 0 ? chargedDiatomic(text, 0, charge) : undefined;
   // (a complex salt, [Cu(MeCN)4]BF4, whose label has no structure read as one molecule)
   const salt = !ext.length && !own && !charge && !plain && !alone && text.includes('[') ? readSpecies(text)?.graph : undefined;
-  const read = ion ?? alone ?? salt ?? (ends?.graph ?? (plain && withLabelCharge(plain, text, charge, sum)));
+  // (a complex's ion, AgSCN2− or Co(NH3)5CN2+, as a saved file has it)
+  const complex = !ext.length && !own && !charge && !alone && isComplexIon(text) ? readSpecies(text)?.graph : undefined;
+  const read = ion ?? alone ?? salt ?? complex ?? (ends?.graph ?? (plain && withLabelCharge(plain, text, charge, sum)));
   // (N2 as a diazoalkane's between a metal and a C, N or O, C=N⁺=N⁻→M: that atom's double bond on its second atom)
   const diazo = !own && !charge && text === 'N2' && ext.includes(2) && ext.every((o, i) => (o === 0 && joins?.[i] === 0) || (o === 2 && joins?.[i] === 1));
   const g = own ? atomLabelGraph({ label: text, group }, 0) : diazo ? { atoms: DIAZOALKANE.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: DIAZOALKANE.bonds } : pair && read ? { atoms: read.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: [{ a: 0, b: 1, order: pair }] } : read;
@@ -156,11 +160,11 @@ export function starAtoms(smiles: string): number[] {
   return out;
 }
 
-/** Which atom of a label each line that metalEnds knows starts from, and each arrow of an oxide, from the N of PhCH2NMe2 or the S of PhCH2SMe (oxideStart). */
+/** Which atom of a label each line that metalEnds knows starts from, and each dative bond, from the N of PhCH2NMe2 or the O of CHOH (arrowStart). */
 function tipEnds(doc: Doc, a: Atom): ReturnType<typeof metalEnds> {
   const ends = metalEnds(doc, a.id);
   if (a.label && !a.group) for (const bid of doc.adj.get(a.id) ?? []) {
-    const b = doc.bonds.get(bid)!, k = b.a1 === a.id && !ends.has(bid) && isOxideBond(doc, b) ? oxideStart(doc, b) : 0;
+    const b = doc.bonds.get(bid)!, k = b.a1 === a.id && !ends.has(bid) ? arrowStart(doc, b) : 0;
     if (k) ends.set(bid, { k, gives: true });
   }
   return ends;
@@ -172,7 +176,7 @@ const tipBonds = (doc: Doc, a: Atom, ends: ReturnType<typeof metalEnds>): Bond[]
 
 /** A label's text and charge as its tooltip reads them: an ion of two atoms of one element on a metal, O2⁻ or [S2]2−, in one spelling (ionOnMetal). */
 export function labelTipText(doc: Doc, a: Atom): { label: string; charge: number } {
-  const { label, charge } = ionOnMetal(doc, a) ?? a;
+  const { label, charge } = ionOnMetal(doc, a) ?? oxyanionOnMetal(doc, a) ?? a;
   return { label: label ?? '', charge };
 }
 
@@ -203,9 +207,13 @@ function isGroupCation(label: string): boolean {
   return first?.charge === 1 && (first.z === 6 || first.z === 16);
 }
 
+/** Whether a label is a metal complex's ion with its charge typed after it, AgSCN2− or Co(NH3)5CN2+. */
+const isComplexIon = (label: string): boolean => /[A-Za-z)\]]\d*[+\-−–⁺⁻]$/.test(label) && isMetalLabel(label);
+
 /** Whether a label is a phosphine, arsine or stibine with its three groups, P(C6H4Me)3, which is a molecule on its own. */
 function isPnictine(label: string): boolean {
-  const g = /^(?:P|As|Sb)[A-Z(]/.test(label) && (!NICKNAMES[label] || !label.startsWith('P')) ? labelGraph(label, 0) : null, head = g?.atoms[0];
+  // (also with a group before it, TolPtBu2 or o-TolPtBu2, or its tert-butyls first, PtBuPh2)
+  const g = /^(?:P|As|Sb)[A-Z(]|^P[tins]-?(?:Bu|Pr)|(?:Tol|Ph|Bn|Cy|Ad|Np|Me|Et|Bu|Pr|Mes|Xyl|Ar)P(?:[A-Z(]|[tins]-?(?:Bu|Pr))/.test(label) && (!NICKNAMES[label] || !label.startsWith('P')) ? labelGraph(label, 0) : null, head = g?.atoms[0];
   if (!g || !head || ![15, 33, 51].includes(head.z) || head.charge || netCharge(g) !== 0) return false;
   const own = g.bonds.filter((b) => !b.a || !b.b), orders: number[][] = g.atoms.map(() => []);
   for (const b of g.bonds) { orders[b.a].push(b.order); orders[b.b].push(b.order); }
@@ -262,6 +270,8 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   }
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
+  // (nor a salt or molecule read by another spelling, CaC2 or PPh2OMe)
+  if (!bonds.length && a.label && !a.group && !a.charge && wholeByText(a.label.trim())) return [];
   // (a metal's sulfate or carbonate with no bond, CuSO4 or Fe2(CO3)3, is the whole compound; SnBu3 or MgBr is a group still)
   if (!bonds.length && a.label && !a.group && /^[A-Z][a-z]?[23]?(?:SO[34]|CO3|PO4|\((?:SO[34]|CO3|PO4)\)[2-4])$/.test(a.label.trim()) && isMetalLabel(a.label)) return [];
   // (a metal's oxide on its own, Mn2O7, is a whole compound, with no bond to give; one that isn't read, V6O13, has no tooltip)
@@ -276,7 +286,7 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
     if (oxo(0) && !oxo(1)) return [];
   }
   // (nor a phosphine, arsine or stibine typed from its P, As or Sb with three bonds to its groups, P(C6H4Me)3 or P(Tol)3)
-  if (!bonds.length && !(doc.adj.get(a.id) ?? []).length && a.label && !a.group && !a.charge && isPnictine(a.label.trim())) return [];
+  if (!bonds.length && !(doc.adj.get(a.id) ?? []).length && a.label && !a.group && !a.charge && (isPnictine(a.label.trim()) || isComplexIon(a.label.trim()))) return [];
   // (nor has one that can only be read whole, MeCO2SiMe3 or (CH2PPh2)2)
   if (!bonds.length && !(doc.adj.get(a.id) ?? []).length && a.label && !a.group && readWholeOnly(a.label.trim())) return [];
   // (nor a metal's label whose ligands are counted by its state, PdOMe2: the whole Pd(OMe)2, not a group with an ether on it)

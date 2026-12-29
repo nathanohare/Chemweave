@@ -7,11 +7,24 @@
 // program's #NAME? where Excel had a number.
 
 import { pushAll } from './min-max';
-import { sumRangesFrom, sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
+import { firstCell, sumRangesFrom, sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
-import { nameParts, parseFormula, tokenize, type Token, type RefToken } from '../sheet/formula';
-import { keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
+import { nameParts, parseFormula, tokenize, type Node, type Token, type RefToken } from '../sheet/formula';
+import { formulaParts } from '../sheet/formula-parts';
+import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
+import { cellName, quoteSheet, keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
 import { isRelativeName, type DefinedName } from '../sheet/names';
+
+/** What Excel works out anew each time a workbook is opened. */
+const VOLATILE = /\b(?:TODAY|NOW|RAND|RANDBETWEEN|RANDARRAY)\s*\(/i;
+
+/** Said of formulas that keep the file's value because they read a date as a number in a workbook counting its days from 1904. */
+export function datesNote(cells: { sheet: Sheet; key: number }[]): string[] {
+  if (!cells.length) return [];
+  const some = cells.slice(0, 5).map(({ sheet, key }) => `${quoteSheet(sheet.name)}!${cellName(rowOf(key), colOf(key))}`), more = cells.length - some.length, many = cells.length > 1;
+  return [`This workbook counts its days from 1904, and Chemweave counts them from 1900, so ${many ? `${cells.length.toLocaleString('en-US')} formulas that read dates give other values here` : 'a formula that reads a date gives another value here'} than in Excel: ` +
+    `${some.join(', ')}${more ? `, and ${more.toLocaleString('en-US')} more` : ''}. ${many ? "Their values from Excel are" : 'Its value from Excel is'} kept in the file while nothing ${many ? 'they read' : 'it reads'} changes.`];
+}
 
 /** A formula cell's value as the file had it (an error by its code). */
 export interface FileValue {
@@ -29,20 +42,26 @@ interface Kept {
   over?: true;
 }
 
-/** Kept values by the cell they belong to: an edited cell is a new one, and has none. */
-const kept = new WeakMap<Cell, Kept>();
+/** Something kept for formula cells: by the cell each formula was read in, so it stays when only the formatting changes. */
+function byFormula<T>(): { get(c: Cell): T | undefined; has(c: Cell): boolean; set(c: Cell, v: T): void } {
+  const map = new WeakMap<Cell, T>();
+  return { get: (c) => map.get(firstCell(c)), has: (c) => map.has(firstCell(c)), set: (c, v) => { map.set(firstCell(c), v); } };
+}
+
+/** Kept values by the cell they belong to: one with another formula or value is a new one, and has none. */
+const kept = byFormula<Kept>();
 /** The array formulas' cells with values kept for the other cells of their blocks, where they were when the file was read, with those cells. */
 const blocksRead = new WeakMap<Workbook, { sheet: Sheet; key: number; cells: number[] }[]>();
 /** For formulas whose references can't be read here: every cell's input when the file was read. */
 const bookSigs = new WeakMap<Workbook, number>();
 /** The formula cells that gave an error here when their file was opened: what reads one of them counts it as it was. */
-const errorsRead = new WeakSet<Cell>();
+const errorsRead = byFormula<true>();
 
 /**
  * How many rows and columns the file says a dynamic array formula's cell fills, for a formula this program can't work
  * out (which fills none here): what A1# stands for then.
  */
-const fileSpills = new WeakMap<Cell, { rows: number; cols: number }>();
+const fileSpills = byFormula<{ rows: number; cols: number }>();
 
 /** Notes the block a dynamic array formula's cell fills in the file read. */
 export function noteFileSpill(cell: Cell | undefined, R: Range): void {
@@ -108,16 +127,16 @@ const MAX_BLOCK_STEPS = 20_000_000;
  * `others` are the blocks of the sheet's other legacy array formulas that fill none here
  * (legacyBlocks). `steps`: how many more blocks and cells may be gone through; null once none are left.
  */
-function freeBlock(s: Sheet, key: number, size: { rows: number; cols: number }, others: readonly { key: number; R: Range }[], steps: { left: number }): Range | null {
+function freeBlock(s: Sheet, key: number, size: { rows: number; cols: number }, others: Blocks, steps: { left: number }): Range | null {
   const r0 = rowOf(key), c0 = colOf(key);
   if (r0 + size.rows > MAX_ROWS || c0 + size.cols > MAX_COLS) return null;
   const R: Range = { r1: r0, c1: c0, r2: r0 + size.rows - 1, c2: c0 + size.cols - 1 };
   // (a damaged file can hold many thousands of blocks, each with something in the way of its last cell)
-  steps.left -= Math.min(size.rows * size.cols, s.cells.size + s.formulas.size + s.spillOwner.size) + (others.length + s.merges.length + s.tables.length) / 50;
+  steps.left -= Math.min(size.rows * size.cols, s.cells.size + s.formulas.size + s.spillOwner.size) + (s.merges.length + s.tables.length) / 50;
   if (steps.left < 0) return null;
   if (s.merges.some((m) => rangesOverlap(m, R))) return null;
   if (s.tables.some((t) => rangesOverlap(t.range, R))) return null;
-  if (others.some((o) => o.key !== key && rangesOverlap(o.R, R))) return null;
+  if (others.overlaps(key, R, steps)) return null;
   const inTheWay = (k: number) => {
     if (k === key || !inRange(R, rowOf(k), colOf(k))) return false;
     const c = s.cells.get(k);
@@ -132,6 +151,30 @@ function freeBlock(s: Sheet, key: number, size: { rows: number; cols: number }, 
   for (const k of s.formulas.keys()) if (inTheWay(k)) return null;
   for (const k of s.spillOwner.keys()) if (inTheWay(k)) return null;
   return R;
+}
+
+/**
+ * Blocks by their first row, each with the lowest row reached by it or one before: only those near a block's rows are looked
+ * at, so that a sheet of very many array formulas is gone through whole (one by one for each of them, they would use up
+ * `steps`, and the rest would be saved as formulas of one cell).
+ */
+class Blocks {
+  private readonly list: { key: number; R: Range }[];
+  private readonly reach: number[] = [];
+  constructor(list: { key: number; R: Range }[]) {
+    this.list = [...list].sort((a, b) => a.R.r1 - b.R.r1);
+    for (const { R } of this.list) this.reach.push(Math.max(R.r2, this.reach[this.reach.length - 1] ?? 0));
+  }
+  /** Does a block other than the one at `key` overlap R? */
+  overlaps(key: number, R: Range, steps: { left: number }): boolean {
+    let lo = 0, hi = this.list.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (this.list[mid].R.r1 <= R.r2) lo = mid + 1; else hi = mid; }
+    for (let i = lo - 1; i >= 0 && this.reach[i] >= R.r1; i--) {
+      steps.left -= 0.02;
+      if (this.list[i].key !== key && rangesOverlap(this.list[i].R, R)) return true;
+    }
+    return false;
+  }
 }
 
 /**
@@ -154,13 +197,13 @@ function legacyBlocks(s: Sheet): { key: number; R: Range }[] {
  * the cell holds none, or one that fills a block here).
  */
 export function blockFinder(): (s: Sheet, k: number) => Range | null {
-  const bySheet = new Map<Sheet, { others: { key: number; R: Range }[]; got: Map<number, Range | null> }>();
+  const bySheet = new Map<Sheet, { others: Blocks; got: Map<number, Range | null> }>();
   const steps = { left: MAX_BLOCK_STEPS };
   return (s, k) => {
     const c = s.cells.get(k), a = blockSize(s, k, c);
     if (!a || a.rows * a.cols === 1 || !c?.input?.startsWith('=') || s.spills.has(k)) return null;
     let on = bySheet.get(s);
-    if (!on) bySheet.set(s, (on = { others: legacyBlocks(s), got: new Map() }));
+    if (!on) bySheet.set(s, (on = { others: new Blocks(legacyBlocks(s)), got: new Map() }));
     let R = on.got.get(k);
     if (R === undefined) on.got.set(k, (R = freeBlock(s, k, a, on.others, steps)));
     return R;
@@ -235,6 +278,8 @@ const readsKey = (s: Sheet, r: Reads): string => (r.onSheet ? `${r.id}|${s.uid}`
 interface Words {
   refs: RefToken[];
   words: Map<string, number>;
+  /** The formula, when a SUMIF's or AVERAGEIF's cells are known only by what a name in it stands for. */
+  sums?: Node;
 }
 
 /** Whether a SUMIF or AVERAGEIF in a formula has a third argument, whose cells go on past those written. */
@@ -267,17 +312,25 @@ function wordsOf(text: string): Words | null {
   }
   // (SUMIF(A1:A10,">0",B1) adds B1:B10)
   if (words.has('sumif') || words.has('averageif')) {
-    let unsized = false;
     try {
-      pushAll(refs, sumRangesIn(parseFormula(text.startsWith('=') ? text.slice(1) : text), () => undefined, (criteria, sum) => {
-        // (a name for either: what it stands for isn't known here)
-        const from = sumRangesFrom(criteria, sum);
-        if (from) pushAll(refs, from); else unsized = true;
-      }));
-    } catch { unsized = addsMore(toks); /* (not a formula that can be read here: neither is what it adds) */ }
-    if (unsized) return null;
+      const tree = parseFormula(text.startsWith('=') ? text.slice(1) : text), more = sumsOf(tree, () => undefined);
+      // (a name for either: what it stands for is asked where the names are known, NameReader.reads)
+      if (!more) return { refs, words, sums: tree };
+      pushAll(refs, more);
+    } catch { if (addsMore(toks)) return null; /* (not a formula that can be read here: neither is what it adds) */ }
   }
   return { refs, words };
+}
+
+/** The cells the SUMIFs and AVERAGEIFs of a formula add up; null when they aren't all told by what is written and what `named` gives. */
+function sumsOf(tree: Node, named: (name: string) => RefToken | undefined): RefToken[] | null {
+  const from: RefToken[] = [];
+  let unsized = false;
+  const sized = sumRangesIn(tree, named, (criteria, sum) => {
+    const some = sumRangesFrom(criteria, sum);
+    if (some) pushAll(from, some); else unsized = true;
+  });
+  return unsized ? null : [...from, ...sized];
 }
 
 /**
@@ -292,6 +345,8 @@ class NameReader {
   private got = new Map<Sheet | undefined, Map<DefinedName, (Reads | null | undefined)[]>>();
   /** The same of names used by a sheet's own name, whose references that name no sheet are on that sheet too. */
   private gotOwn = new Map<Sheet, Map<DefinedName, (Reads | null | undefined)[]>>();
+  /** The names' formulas as read by `block` (null: not a formula). */
+  private trees = new Map<DefinedName, Node | null>();
   private ids = 0;
   /** How many readings `got` keeps. */
   private readings = 0;
@@ -330,6 +385,31 @@ class NameReader {
     return r;
   }
 
+  /** The name a word of a formula on `home` stands for (in small letters). */
+  private find(low: string, home: Sheet): DefinedName | undefined {
+    const { sheet, name } = nameParts(low), on = sheet === undefined ? undefined : this.book.sheetNamed(sheet);
+    return sheet !== undefined ? on && (this.byName.get(on)?.get(name) ?? this.byName.get(undefined)?.get(name)) : this.byName.get(home)?.get(low) ?? this.byName.get(undefined)?.get(low);
+  }
+
+  /** The block of cells a name used on `home` stands for, through other names too (as Workbook.nameReference); undefined when it is no one block. */
+  private block(name: string, home: Sheet): RefToken | undefined {
+    let on = home;
+    for (let depth = 0; depth < 4; depth++) {
+      const n = this.find(name.toLowerCase(), on);
+      if (!n || isRelativeName(n)) return undefined;
+      on = n.sheet ?? on;
+      let tree = this.trees.get(n);
+      if (tree === undefined) {
+        try { tree = parseFormula(n.formula.startsWith('=') ? n.formula.slice(1) : n.formula); } catch { tree = null; }
+        this.trees.set(n, tree);
+      }
+      if (tree?.t === 'ref') return tree.v.sheet === undefined && on !== home ? { ...tree.v, sheet: on.name } : tree.v;
+      if (tree?.t !== 'name') return undefined;
+      name = tree.v;
+    }
+    return undefined;
+  }
+
   /** What a formula on `home` reads, or null when it can't be read here. */
   read(home: Sheet, text: string): Reads | null {
     const words = wordsOf(text);
@@ -337,14 +417,16 @@ class NameReader {
   }
 
   /** `own`: the sheet of a sheet's own name, which its references that name none are on, and those of the workbook's names it uses, whichever sheet uses it. */
-  private reads(home: Sheet, { refs: written, words }: Words, depth: number, own?: Sheet): Reads | null {
+  private reads(home: Sheet, { refs: typed, words, sums }: Words, depth: number, own?: Sheet): Reads | null {
+    const more = sums ? sumsOf(sums, (name) => this.block(name, home)) : [];
+    if (!more) return null;
+    const written = more.length ? [...typed, ...more] : typed;
     const refs = own === undefined ? written : written.map((r) => (r.sheet === undefined ? { ...r, sheet: own.name } : r));
     const out: Reads = { refs, names: new Map(), used: 0, count: refs.length + 1, id: ++this.ids, onSheet: refs.some((r) => !r.sheet) };
     for (const [low, times] of words) {
       // (the formula's sheet's own name wins over the workbook's, as when it is worked out)
       // (Data!Loc: that sheet's own, or the workbook's where it has none: Workbook.nameFor)
-      const { sheet, name } = nameParts(low), on = sheet === undefined ? undefined : this.book.sheetNamed(sheet);
-      const n = sheet !== undefined ? on && (this.byName.get(on)?.get(name) ?? this.byName.get(undefined)?.get(name)) : this.byName.get(home)?.get(low) ?? this.byName.get(undefined)?.get(low);
+      const n = this.find(low, home);
       out.used = (out.used + Math.imul(n ? this.sigOf(n) : hash(`no|${low}`), times)) >>> 0;
       if (!n) continue;
       // (a sheet's own name uses the names of its sheet)
@@ -368,6 +450,8 @@ const FEW_COLUMNS = 8;
 
 /** The most blocks a Reader keeps what it found in (the rest are added up again each time they are read). */
 const MAX_RANGES = 200_000;
+/** The most sheets listed in all for the 3-D references of the formulas (sheetsOf): past them each is looked up again. */
+const MAX_LISTED = 2_000_000;
 
 /**
  * The most sheets' blocks of 3-D references added up when a file is opened, a block that several formulas read counting once. A
@@ -386,6 +470,7 @@ class Reader {
   private spans = new Map<string, number>();
   /** The sheets each sheet part names. */
   private sheetLists = new Map<string, Sheet[]>();
+  private listed = 0;
   /** How many sheets' blocks `spans` was added up from. */
   private spanned = 0;
   /** `most`: how many of them it adds up. */
@@ -409,7 +494,10 @@ class Reader {
     let cols = this.index.get(sheet);
     if (cols) return cols;
     const by = new Map<number, [number, number][]>();
-    for (const [k, v] of sheet.values) {
+    // (a date of a workbook counting from 1904 by its number in the file: another once its format says it is none)
+    const filed = (k: number, v: Value): Value => (this.book.date1904 && typeof v === 'number' && holdsDate(sheet.styleAt(rowOf(k), colOf(k))?.numFmt, v) ? v - DAYS_1900_TO_1904 : v);
+    for (const [k, held] of sheet.values) {
+      const v = filed(k, held);
       if (v === null) continue;
       const c = colOf(k);
       const list = by.get(c);
@@ -474,7 +562,9 @@ class Reader {
     let got = this.sheetLists.get(name);
     if (!got) {
       const one = this.book.sheetNamed(name);
-      this.sheetLists.set(name, (got = one ? [one] : this.book.sheetsSpanned(name)));
+      got = one ? [one] : this.book.sheetsSpanned(name);
+      // (while they take little memory: a file can name thousands of sheets in each of thousands of ways)
+      if ((this.listed += got.length + 1) <= MAX_LISTED) this.sheetLists.set(name, got);
     }
     return got;
   }
@@ -511,9 +601,11 @@ class Reader {
 /**
  * After a file is read and worked out: keep the file's value for each formula that gives an
  * error here but had another value in the file. `values` are the formula cells' values in the
- * file, with those of the other cells legacy array formulas fill.
+ * file, with those of the other cells legacy array formulas fill. `dates`: the cells whose dates are held
+ * here by another number than in the file (a workbook counting from 1904); the formulas that give another
+ * value here because they read one as a plain number (=A1=43000) keep the file's value too, and are given back.
  */
-export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, FileValue>>): void {
+export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, FileValue>>, dates?: Map<Sheet, Set<number>>): { sheet: Sheet; key: number }[] {
   const reader = new Reader(book, MAX_SPANNED), names = new NameReader(book), withBlocks: { sheet: Sheet; key: number; cells: number[] }[] = [];
   const steps = { left: MAX_BLOCK_STEPS };
   let unreadable = false;
@@ -535,11 +627,13 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
   }
   blocksRead.set(book, withBlocks);
   if (unreadable) bookSigs.set(book, inputsSig(book));
-  keepOver(values, reader, names);
+  keepOver(book, values, reader, names);
+  const byDate = dates ? keepOver(book, values, reader, names, dates) : [];
   for (const s of book.sheets) for (const [k, v] of s.values) {
     const cell = isError(v) ? s.cells.get(k) : undefined;
-    if (cell) errorsRead.add(cell);
+    if (cell) errorsRead.set(cell, true);
   }
+  return byDate;
 }
 
 /** The most rounds, and steps through blocks of cells, for finding the formulas whose values follow from an error only this program gives. */
@@ -553,24 +647,63 @@ function otherValue(now: Value | undefined, was: Value): boolean {
   return now !== was;
 }
 
+/** A formula without its text ("Now (local)"), its sheets' names in quotes and its table columns' names. */
+const unquoted = (formula: string): string => (/["'[]/.test(formula) ? formulaParts(formula).filter((_, i) => !(i % 2)).join('""') : formula);
+/** Whether a formula calls a function that gives another value each day (not one that only says its name in a text). */
+const isVolatile = (formula: string): boolean => VOLATILE.test(formula) && VOLATILE.test(unquoted(formula));
+
+/** The words of a formula, a name among them, each with the bracket after it that says a function is meant. */
+const FORMULA_WORDS = /[\p{L}_\\][\p{L}\p{N}_.\\?]*\(?/gu;
+
+/** Whether a formula says one of these names, whole. */
+const saysOne = (formula: string, names: ReadonlySet<string>): boolean => names.size > 0 && (formula.toLowerCase().match(FORMULA_WORDS) ?? []).some((w) => names.has(w));
+
+/** The names whose formula gives another value on another day, itself or through another such name, in small letters. */
+function namesOfToday(book: Workbook): Set<string> {
+  const out = new Set<string>();
+  let rest = book.names;
+  for (let round = 0; round < MAX_OVER_ROUNDS; round++) {
+    const next = rest.filter((n) => { if (!isVolatile(n.formula) && !saysOne(unquoted(n.formula), out)) return true; out.add(nameParts(n.name).name.toLowerCase()); return false; });
+    if (next.length === rest.length) break;
+    rest = next;
+  }
+  return out;
+}
+
 /**
  * The formulas that give a value here, but another than Excel's because a cell they read is an error only here
  * (=IFERROR(A1,0), =ISERROR(A1), =COUNT(A1:A9) over a formula this program can't work out): the file's values are kept for them too, and for
  * those that read them.
  */
-function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, names: NameReader): void {
-  // the cells with a kept value so far, by sheet and column
-  const at = new Map<Sheet, Map<number, Set<number>>>();
-  const add = (s: Sheet, k: number) => {
+function keepOver(book: Workbook, values: Map<Sheet, Map<number, FileValue>>, reader: Reader, names: NameReader, dates?: Map<Sheet, Set<number>>): { sheet: Sheet; key: number }[] {
+  const found: { sheet: Sheet; key: number }[] = [];
+  // the cells with a kept value so far, by sheet and column (and those that give another value each day)
+  type Cells = Map<Sheet, Map<number, Set<number>>>;
+  const at: Cells = new Map(), daily: Cells = new Map();
+  const add = (s: Sheet, k: number, at: Cells) => {
     let cols = at.get(s);
     if (!cols) at.set(s, (cols = new Map()));
     const rows = cols.get(colOf(k));
     if (rows) rows.add(rowOf(k)); else cols.set(colOf(k), new Set([rowOf(k)]));
   };
-  for (const [s, list] of values) for (const k of list.keys()) { const c = s.cells.get(k); if (c && kept.has(c)) { add(s, k); for (const x of keptBlockCells(s, k)) add(s, x); } }
-  if (!at.size) return;
+  for (const [s, list] of values) for (const k of list.keys()) { const c = s.cells.get(k); if (c && kept.has(c)) { add(s, k, at); for (const x of keptBlockCells(s, k)) add(s, x, at); } }
+  /** Is this value of a cell a date, whose number here is not the file's? */
+  const isDate = (s: Sheet, k: number, value: Value) => typeof value === 'number' && holdsDate(s.styleAt(rowOf(k), colOf(k))?.numFmt, value);
+  const dailyNames = dates ? namesOfToday(book) : new Set<string>();
+  const isDaily = (input: string) => isVolatile(input) || saysOne(unquoted(input), dailyNames);
+  // (the formulas shown as dates, whose values are not the file's numbers, unless they follow from today's date)
+  let dated: { s: Sheet; k: number; reads: Reads | null }[] = [];
+  if (dates) {
+    for (const [s, keys] of dates) for (const k of keys) add(s, k, at);
+    for (const [s, list] of values) for (const [k, fv] of list) {
+      const input = s.cells.get(k)?.input;
+      if (!input?.startsWith('=')) continue;
+      if (isDaily(input)) add(s, k, daily); else if (isDate(s, k, valueOf(fv))) dated.push({ s, k, reads: null });
+    }
+  }
+  if (!at.size && !dated.length) return found;
   let steps = MAX_OVER_STEPS;
-  const holds = (s: Sheet, r1: number, c1: number, r2: number, c2: number): boolean => {
+  const holds = (at: Cells, s: Sheet, r1: number, c1: number, r2: number, c2: number): boolean => {
     const cols = at.get(s);
     steps--;
     if (!cols) return false;
@@ -582,33 +715,49 @@ function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, na
     }
     return false;
   };
-  const readsKept = (s: Sheet, r: Reads, seen: Set<Reads>): boolean => {
+  const readsOf = (at: Cells, s: Sheet, r: Reads, seen: Set<Reads>): boolean => {
     let found = false;
-    reader.sig(s, r.refs, (on, r1, c1, r2, c2) => { if (!found && steps > 0) found = holds(on, r1, c1, r2, c2); });
-    for (const n of r.names.keys()) if (!found && !seen.has(n)) { seen.add(n); found = readsKept(s, n, seen); } // bounded: a name's reads are held four deep (NameReader), each looked at once
+    reader.sig(s, r.refs, (on, r1, c1, r2, c2) => { if (!found && steps > 0) found = holds(at, on, r1, c1, r2, c2); });
+    for (const n of r.names.keys()) if (!found && !seen.has(n)) { seen.add(n); found = readsOf(at, s, n, seen); } // bounded: a name's reads are held four deep (NameReader), each looked at once
     return found;
   };
   let left: { s: Sheet; k: number; cell: Cell; value: Value; reads: Reads }[] = [];
   for (const [s, list] of values) for (const [k, fv] of list) {
     const cell = s.cells.get(k), value = valueOf(fv);
     if (!cell?.input?.startsWith('=') || kept.has(cell) || cell.array || s.spills.has(k) || !otherValue(s.values.get(k), value)) continue;
+    // (a formula of today's date gives another value on another day)
+    if (dates && isDaily(cell.input)) continue;
     const reads = names.read(s, cell.input);
     if (reads) left.push({ s, k, cell, value, reads });
   }
+  // (nor one that reads such a formula, itself or through others)
+  if (daily.size) {
+    for (const x of dated) x.reads = names.read(x.s, x.s.cells.get(x.k)!.input!);
+    for (let round = 0; round < MAX_OVER_ROUNDS && steps > 0; round++) {
+      const follows = (x: { s: Sheet; k: number; reads: Reads | null }) => { if (!x.reads || !readsOf(daily, x.s, x.reads, new Set())) return false; add(x.s, x.k, daily); return true; };
+      const rest = left.filter((x) => !follows(x)), restDated = dated.filter((x) => !follows(x));
+      if (rest.length === left.length && restDated.length === dated.length) break;
+      left = rest.reverse();
+      dated = restDated.reverse();
+    }
+  }
+  for (const x of dated) add(x.s, x.k, at);
   // (one found counts for those after it at once, so a chain down or across a sheet takes one round; every other round goes backward)
   for (let round = 0; round < MAX_OVER_ROUNDS && left.length && steps > 0; round++) {
     const rest: typeof left = [];
     for (const x of left) {
-      if (steps <= 0) return;
-      if (!readsKept(x.s, x.reads, new Set())) { rest.push(x); continue; }
+      if (steps <= 0) return found;
+      if (!readsOf(at, x.s, x.reads, new Set())) { rest.push(x); continue; }
       const sum = reader.all(x.s, x.reads);
       if (sum === null) continue;
       kept.set(x.cell, { value: x.value, sig: (sum + x.reads.used) >>> 0, over: true });
-      add(x.s, x.k);
+      found.push({ sheet: x.s, key: x.k });
+      add(x.s, x.k, at);
     }
     if (rest.length === left.length) break;
     left = rest.reverse();
   }
+  return found;
 }
 
 /** A block of cells a formula reads. */

@@ -21,8 +21,8 @@ const VIS_TIP: Record<Visibility, string> = {
 export interface FeedbackHost {
   /** Open a web page in the computer's browser. */
   openWebPage(url: string): void;
-  /** Copy text to the clipboard, saying so when it's done. */
-  copyText(text: string, done: string): Promise<void>;
+  /** Copy text to the clipboard, saying so when it's done; false when the clipboard couldn't be used (said too). */
+  copyText(text: string, done: string): Promise<boolean | void>;
   /** The program's version, the computer and what is open, to add to the feedback if wanted. */
   about(): Record<string, string>;
   /** A picture of the current page (a PNG data: URL), or null when there is nothing on it. */
@@ -53,6 +53,9 @@ export class FeedbackDialog {
   about(): Record<string, string> {
     return this.host.about();
   }
+
+  /** How many times the window has been opened. */
+  private opened = 0;
 
   /** Open the window; `prefill` fills in a problem report about an error (its title and details). */
   open(kind?: FeedbackKind, prefill?: Pick<Feedback, 'title' | 'extra'>): void {
@@ -326,26 +329,44 @@ export class FeedbackDialog {
 
     // what the window holds has gone (its fields may be gone from it too): closing it keeps no draft
     let gone = false;
+    // (closed, and the window opened again since: the draft is that one's now)
+    const opened = ++this.opened;
+    const late = (): boolean => !d.isConnected && this.opened !== opened;
     const keepDraft = (): void => { if (!gone) read(); };
     const close = () => { keepDraft(); if (d.open) d.close(); };
     // (a report that is still sending when the window is closed leaves the earlier draft, now back, alone)
-    const sent = () => { gone = true; if (swapped) return; this.draft = { kind: this.draft.kind, title: '', details: '', steps: '' }; this.extra = ''; this.file = null; this.withPicture = false; };
+    const sent = () => { gone = true; if (swapped || late()) return; this.draft = { kind: this.draft.kind, title: '', details: '', steps: '' }; this.extra = ''; this.file = null; this.withPicture = false; };
     const openOnGitHub = (f: Feedback): void => {
       const issue = feedbackIssue(f);
       const { url, cut } = issueUrl(issue);
       this.host.openWebPage(url);
       if (cut) {
-        void this.host.copyText(feedbackText(issue), 'Copied the full text: paste it over the shortened text on GitHub.');
-        say('This was too long to fill in completely, so the full text is on the clipboard: paste it into the issue on GitHub.');
-        sent();
+        const text = feedbackText(issue);
+        void this.host.copyText(text, 'Copied the full text: paste it over the shortened text on GitHub.').catch(() => false).then((copied) => {
+          // (the window was closed meanwhile: its draft is kept, and another may be open)
+          if (!d.open || gone || swapped) return;
+          if (copied === false) { say('This was too long to fill in completely, and the clipboard couldn’t be used, so the full text is only here: copy it from this window into the issue on GitHub.', true); return; }
+          say('This was too long to fill in completely, so the full text is on the clipboard: paste it into the issue on GitHub.');
+          if (feedbackText(feedbackIssue(read())) === text) sent();
+        });
         return;
       }
       sent();
       if (d.open) d.close();
     };
     /** The window after a report went through: its number, and its page when public. */
-    const done = (r: Sent): void => {
+    const done = (r: Sent, f: Feedback): void => {
+      // (changed while it was being sent: that isn't in the report, so it is kept as a draft)
+      const parts = ['title', 'details', 'steps'] as const;
+      const now = !gone && !swapped && !late() ? read() : null, changed = !!now && parts.some((k) => (now[k] ?? '').trim() !== (f[k] ?? '').trim());
+      // (an earlier draft waits behind this report: what was typed is put after what it says)
+      const kept = held && this.held === held ? held.draft : null;
+      if (now && changed && kept) held!.draft = { ...kept, details: [kept.details.trim(), ...parts.map((k) => (now[k] ?? '').trim())].filter(Boolean).join('\n\n') };
+      // (nor does an earlier draft for everyone take the text of a private one with it: it is private from now on)
+      const nowPrivate = changed && !!kept && held!.visibility === 'public' && (r.visibility === 'private' || this.visibility === 'private');
+      if (nowPrivate) held!.visibility = 'private';
       sent();
+      if (now && changed) this.draft = { kind: now.kind, title: now.title, details: now.details, steps: now.steps };
       for (const el of [...form.children]) if (el !== h) el.remove();
       const ok = document.createElement('p');
       ok.className = 'feedback-sent';
@@ -358,6 +379,8 @@ export class FeedbackDialog {
         more.append(a, '. ');
       }
       if (email.value.trim()) more.append(r.contact === false ? 'Your report was filed, but your email couldn’t be saved for a reply. ' : `Any reply goes to ${email.value.trim()}. `);
+      if (changed) more.append('What you changed while it was being sent is not in it: Send Another opens with your text. ');
+      if (nowPrivate) more.append('Your earlier draft was for everyone; with this text in it, it is now set to be private. ');
       if (r.cut) more.append('The report was long and was shortened; the issue says where it was cut.');
       const row2 = document.createElement('p');
       row2.className = 'ask-buttons';
@@ -387,7 +410,7 @@ export class FeedbackDialog {
       send.textContent = 'Sending…';
       say('');
       const report = relayReport(f, this.visibility, email.value, picture());
-      void (this.host.send ?? sendReport)(report, relay).then(done, (err: unknown) => {
+      void (this.host.send ?? sendReport)(report, relay).then((r) => done(r, f), (err: unknown) => {
         sending = false;
         send.disabled = false;
         send.textContent = 'Try Again';
@@ -407,9 +430,17 @@ export class FeedbackDialog {
     copy.addEventListener('click', () => {
       const f = read();
       if (empty(f)) { say('Write a title or a few words first.', true); details.focus(); return; }
-      void this.host.copyText(feedbackText(feedbackIssue(f)), 'Copied your feedback, ready to paste into an email or message.');
-      sent();
-      if (d.open) d.close();
+      const text = feedbackText(feedbackIssue(f));
+      void this.host.copyText(text, 'Copied your feedback, ready to paste into an email or message.').catch(() => false).then((copied) => {
+        // (the window was closed meanwhile: its draft is kept, and another may be open)
+        if (!d.open || gone || swapped) return;
+        // (not copied: the draft is all there is of it)
+        if (copied === false) { say('The clipboard couldn’t be used, so nothing was copied.', true); return; }
+        // (written further meanwhile: that is not in the copy)
+        if (feedbackText(feedbackIssue(read())) !== text) return;
+        sent();
+        if (d.open) d.close();
+      });
     });
     for (const el of [title, details, steps, email]) el.addEventListener('input', () => { say(''); gone = false; });     // (typed in again: a draft again)
     cancel.addEventListener('click', close);

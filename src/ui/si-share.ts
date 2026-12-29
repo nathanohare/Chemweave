@@ -62,6 +62,20 @@ export async function hasChangesBeside(path: string, call: Call): Promise<boolea
   const at = new DiskStore(path, call);
   return (await at.changeFiles()).length > 0 || (await at.files()).length > 0;
 }
+
+/**
+ * What the change files beside the project file at `path` are now, as one text to compare with a
+ * later look: a project shared with others changes in them without its own file changing at all,
+ * so a reader that only watches the file would never see their work. '' when there are none.
+ */
+export async function changesBeside(path: string, call: Call): Promise<string> {
+  const at = new DiskStore(path, call);
+  // (what the session itself counts as theirs, and the files their changes name, which a cloud
+  // folder can deliver after the change file that names them; thrown where the folder can't be
+  // listed, so the caller keeps what it had rather than read everything again)
+  const [changes, files] = await Promise.all([at.changeFiles(), at.files()]);
+  return [...changes.filter((f) => f.name.endsWith(CHANGE_FILE_EXT)).map((f) => `${f.name}@${f.stamp}`), ...files.map((f) => `f:${f}`)].sort().join('\n');
+}
 /**
  * Save a copy without its history of a project that is open by itself (a .zip of a shared one, say). False when
  * something else was written there meanwhile; `path` is written once, whole, or not at all. It keeps no format
@@ -102,7 +116,7 @@ export async function savePlainTo(w: SiWorking, folder: SiFolder, path: string, 
  */
 export function wordsOf(got: Got, name: string): { came: string; lasting: Said[] } {
   const by = [...new Set(got.brought.map((e) => e.by || 'Someone'))], last = by.pop();
-  const said = got.problems.flatMap((p): Said[] => { const text = problemText(p, name); return text ? [{ text, kind: kindOf(p) }] : []; });
+  const said = got.problems.flatMap((p): Said[] => { const text = problemText(p, name); return text ? [{ text, kind: kindOf(p), where: p.where }] : []; });
   return {
     came: last && got.isChanged ? `${by.length ? `${by.join(', ')} and ${last}` : last} changed ${name}. The changes are in the project now, and listed in Review ▸ Reviewing Pane.` : '',
     lasting: [...said, ...(got.missing.length ? [{ text: `The new version of ${got.missing.slice(0, 3).join(', ')}${got.missing.length > 3 ? ` and ${got.missing.length - 3} more` : ''} has not arrived, so the one from before is kept.`, kind: 'once' as const }] : [])],
@@ -115,7 +129,7 @@ export function wordsOf(got: Got, name: string): { came: string; lasting: Said[]
  * project file is written (the copies beside it are read only then), `once` never by itself (it is said as it
  * happens, and nothing looks for it again).
  */
-export interface Said { text: string; kind: 'round' | 'copy' | 'once' }
+export interface Said { text: string; kind: 'round' | 'copy' | 'once'; /** The file it is about, as in Problem. */ where?: string }
 const kindOf = (p: Problem): Said['kind'] =>
   p.what === 'older' ? 'once' : p.ofCopy ? 'copy' : !p.where || p.where.endsWith(CHANGE_FILE_EXT) ? 'round' : 'copy';
 
@@ -127,7 +141,9 @@ const kindOf = (p: Problem): Said['kind'] =>
  */
 export function sharedWords(got: Got, name: string, was: readonly Said[], sawCopies: boolean): { came: string; shown: Said[]; news: string[]; gone: string[]; lasting: string[] } {
   const { came, lasting } = wordsOf(got, name), now = new Set(lasting.map((x) => x.text));
-  const mayGo = (x: Said): boolean => (x.kind === 'copy' ? sawCopies : x.kind === 'round');
+  // (a file that could not be read this time says nothing: what was wrong with it stays)
+  const unread = new Set(got.problems.flatMap((p) => (p.what === 'later' ? [p.where] : [])));
+  const mayGo = (x: Said): boolean => !(x.where !== undefined && unread.has(x.where)) && (x.kind === 'copy' ? sawCopies : x.kind === 'round');
   const kept = was.filter((x) => !now.has(x.text) && !mayGo(x));
   const gone = was.filter((x) => !now.has(x.text) && mayGo(x)).map((x) => x.text);
   const news = lasting.filter((x) => !was.some((y) => y.text === x.text)).map((x) => x.text);

@@ -30,7 +30,7 @@ export interface Reference {
   /** Never changes (citations point to it): "r-1a2b3c". */
   id: string;
   type: RefType;
-  /** One per author, "Last, First" ("Fulmer, Gregory R."). A name without a comma (a group) is printed as it is, and so is one in braces, which may have a comma ("{Example Chemicals, Inc.}": see groupName). */
+  /** One per author, "Last, First" ("Fulmer, Gregory R."). A name without a comma (a group) is printed as it is, and so is one in braces, which may have a comma and is cited whole ("{Example Chemicals, Inc.}", "{Example and Sample}": see groupName). A family name alone may end in a comma ("van der Example,": see familyAlone). */
   authors: string[];
   title: string;
   /** The journal (abbreviated, as printed: Org. Lett.), or for a chapter the book's title. */
@@ -131,16 +131,31 @@ export function groupName(author: string): string | null {
   return /^\{([^{}]+)\}$/.exec(author.trim())?.[1].trim() || null;
 }
 
-/** A group's name as an author: in braces where it has a comma, which would otherwise part a person's family name from the given one. */
+/**
+ * A group's name as an author: in braces where it would be read as a person's without them, for a comma (which parts a
+ * family name from the given one) or for its words (Example and Sample would be cited as Sample).
+ */
 export function groupAuthor(name: string): string {
   const n = name.replace(/[{}]/g, '').trim();
-  return n.includes(',') ? `{${n}}` : n;
+  return n && surname(n) !== n ? `{${n}}` : n;
 }
 
-/** An author's name to show: a group's without its braces. */
-export const authorShown = (author: string): string => groupName(author) ?? author;
+/**
+ * A family name that came with no given name, as an author: one of several words has a comma after it, "Last, First" with
+ * no first name, so it is cited whole and stays a person's ("van der Example,", or a group that Mendeley keeps as a
+ * family name). One with initials ("Doe J", "J. Doe") is a person's whole name, and is read as one.
+ */
+export function familyAlone(family: string): string {
+  if (family.includes(',')) return family;
+  const n = family.replace(/[{}]/g, '').replace(/\s+/g, ' ').trim(), last = surname(n);
+  const withInitials = /^\p{Lu}\./u.test(n) || (n.startsWith(`${last} `) && !n.endsWith(` ${last}`));
+  return last === n || withInitials ? n : `${n},`;
+}
 
-/** Typed authors, one per entry: parted at semicolons, line breaks and each "and", but not inside braces ({Bell and Howell} is one name). */
+/** An author's name to show: a group's without its braces, a family name alone without the comma after it. */
+export const authorShown = (author: string): string => groupName(author) ?? author.replace(/,$/, '');
+
+/** Typed authors, one per entry: parted at semicolons, line breaks and each "and", but not inside braces ({Example and Sample} is one name). */
 export function splitAuthors(text: string): string[] {
   const part = /;|\sand(?=\s)/iy;
   const out: string[] = [];
@@ -617,8 +632,8 @@ export function fromCrossref(m: Json): Reference {
   const type: RefType = ({ 'journal-article': 'article', book: 'book', monograph: 'book', 'edited-book': 'book', 'book-chapter': 'chapter', dissertation: 'thesis', 'posted-content': 'misc' } as Record<string, RefType>)[ctype] ?? 'misc';
   const authors: string[] = [];
   for (const a of arr(m.author) as Json[]) {
-    const family = untaggedAll(str(a?.family)), group = untaggedAll(str(a?.name));
-    if (family) authors.push(`${family}, ${untaggedAll(str(a.given))}`.trim().replace(/,$/, ''));
+    const family = untaggedAll(str(a?.family)), given = untaggedAll(str(a?.given)), group = untaggedAll(str(a?.name));
+    if (family) authors.push(given.trim() ? `${family}, ${given}`.trim() : familyAlone(family));
     else if (group) authors.push(groupAuthor(group));
   }
   const dated = [m['published-print'], m['published-online'], m.issued].find((d) => d && typeof d === 'object' && arr((d as Json)['date-parts']).length) as Json | undefined;
@@ -696,8 +711,11 @@ const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\(?:math(?:rm|it|bf|s
 /** One font's or box's command straight inside another's, \mbox{\mathrm{2+}}. */
 const FONT_IN_FONT = /\\(?:math(?:rm|it|bf|sf|tt|cal|bb|frak|scr|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|rm|it|bf|sf|tt|[mh]box|ensuremath|operatorname|boldsymbol)\s*\{\s*(\\(?:math(?:rm|it|bf|sf|tt|cal|bb|frak|scr|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|rm|it|bf|sf|tt|[mh]box|ensuremath|operatorname|boldsymbol)\s*\{[^{}]*\})\s*\}/g;
 
+/** The end of a LaTeX command's name (a private-use character) where what ends it is taken away while the text is read (\alpha\ce{Fe}, \alpha_D): a letter after it would run into the name. */
+const NAME_END = '\ue012';
+
 /** What is raised in LaTeX: the characters its commands stand for (and the dot of a radical, .- or (2.)-), without its other commands, braces, signs of math and signs of more scripts. */
-const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, '').replace(/^(\d*|\(\d*)\.(?=\)?[-+]$)/, '$1•').replace(/^\.$/, '•'), '\ue007');
+const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\ue012?\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$\ue012]/g, '').replace(/^(\d*|\(\d*)\.(?=\)?[-+]$)/, '$1•').replace(/^\.$/, '•'), '\ue007');
 
 /** The same in braces where it starts with a letter, or it would run into the name of a command before it (\alpha^{D}). */
 const raisedGroup = (s: string): string => { const r = raisedText(s); return /^[A-Za-z]/.test(r) ? `{${r}}` : r; };
@@ -713,7 +731,7 @@ function closingBraces(t: string): Map<number, number> {
   return out;
 }
 
-/** mhchem's formulas in a text (\ce{SO4^2-}) as plain text, however deep their braces go: a superscript goes on through its number (or n), its radical's dot and its sign, but not into the element after a mass number (^13C-NMR), and a subscript is on the line. */
+/** mhchem's formulas in a text (\ce{SO4^2-}) as plain text, however deep their braces go: a superscript goes on through its number (or n), its radical's dot and its sign, but not into the element after a mass number (^13C-NMR) or the hyphen before a ligand (\eta^5-C5H5), and a subscript is on the line. */
 function ceAsText(t: string): string {
   if (!t.includes('\\ce')) return t;
   const close = closingBraces(t);
@@ -723,14 +741,20 @@ function ceAsText(t: string): string {
     if (m.index < from || end === undefined) continue;
     out += t.slice(from, m.index);
     let at = start;
-    for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?!d?frac)[A-Za-z]+\s*)?\{)|(\\[A-Za-z]+(?:[-+](?![-+>A-Za-z]))?|\d*\.(?:\+|-(?:(?=->|[A-Z][a-z]?\^?\d?\+)|(?![->A-Za-z])))|\.(?!\d)|\d*[-+]|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
+    for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?!d?frac)[A-Za-z]+\s*)?\{)|(\\[A-Za-z]+(?:[-+](?![-+>A-Za-z]))?|\d*\.(?:\+|-(?:(?=->|[A-Z][a-z]?\^?\d?\+)|(?![->A-Za-z])))|\.(?!\d)|\d*\+|-|\d+-(?:(?=[A-Z][a-z]?\^?\d?\+)|(?![A-Za-z]))|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
       const i = start + s.index, brace = i + s[0].length - 1;
       if (i < at) continue;
-      const to = s[1] ? close.get(brace)! : i + s[0].length;
-      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedGroup((s[1] ? s[1] + t.slice(brace + 1, to) + '}' : s[2]));
+      let to = s[1] ? close.get(brace)! : i + s[0].length, raised = s[2];
+      // (a number's hyphen is a charge's before the next element, O^2-Ti, but joins a ligand after η, κ or µ, \eta^5-(C5H4R))
+      if (/^\d+-?$/.test(raised ?? '') && !s[1]) {
+        const joins = /\\(?:eta|kappa|mu)\s*$/.test(t.slice(Math.max(start, i - 12), i));
+        if (joins && raised.endsWith('-')) { raised = raised.slice(0, -1); to--; }
+        else if (!joins && /^-[A-Z]/.test(t.slice(to, to + 2)) && !raised.endsWith('-') && /[A-Za-z\d)\]}]\s?$/.test(t.slice(Math.max(start, i - 2), i))) { raised += '-'; to++; }
+      }
+      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedGroup((s[1] ? s[1] + t.slice(brace + 1, to) + '}' : raised));
       at = s[1] ? to + 1 : to;
     }
-    out += t.slice(at, end).replace(/_(?=[\d{])/g, '');
+    out += t.slice(at, end).replace(/_(?=[\d{])/g, '').replace(/\\[A-Za-z]+$/, `$&${NAME_END}`);
     from = end + 1;
   }
   return out + t.slice(from);
@@ -764,8 +788,9 @@ function ensuredMath(t: string): string {
 export function delatex(text: string): string {
   // (~ is a space where a line doesn't break, 100~°C, but not in a web address, nor in \~n and \~{}, a letter's mark and the sign itself)
   let t = text.replace(/\\url\s*\{[^{}]*\}|(?:https?:\/\/|www\.|\b10\.\d{4,9}\/)[^\s{}]+|\\[^A-Za-z]|~/g, (m) => (m === '~' ? ' ' : m));
-  t = ceAsText(t);
-  t = t.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');
+  // (a command's name stays apart from what follows once the \ce, the sign of a script or of math, or the mark between them has gone)
+  t = ceAsText(t.replace(/\\[A-Za-z]+(?=[\\_$])/g, `$&${NAME_END}`));
+  t = t.replace(/\\textendash\b\ue012?\s?|--/g, '–').replace(/\\textemdash\b\ue012?\s?/g, '—');
   t = t.replace(/\\~\{\}/g, '~').replace(/\\\\/g, ' ').replace(/\\([%_#$&{}])/g, (_m, c: string) => String.fromCharCode(0xe000 + LATEX_ESCAPED.indexOf(c))).replace(/\\[()]/g, '$');
   t = ensuredMath(t);
   const accent = (_m: string, mark: string, a?: string, b?: string) => {
@@ -786,14 +811,14 @@ export function delatex(text: string): string {
     return m;
   };
   const raised = (_m: string, group?: string, one?: string) => raisedGroup(group ?? one ?? '');
-  const plain = (m: string) => onePair(m).replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
-    .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd);
+  const plain = (m: string) => onePair(m).replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\ue012?\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
+    .replace(/\\([A-Za-z]+)\ue012?\s*/g, (cmd, k: string) => latexChar(k) ?? cmd);
   const math = (all: string, m: string, at: number, whole: string) => (isTwoPrices(all, whole[at + all.length]) ? all : plain(m));
   t = t.replace(/\ue010([^\ue010\ue011]*)\ue011/g, (_m, m: string) => plain(m)).replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
-  t = t.replace(/\\([A-Za-z]+)(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
+  t = t.replace(/\\([A-Za-z]+)\ue012?(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
   // small spaces, and marks that only say where a word may break
   t = t.replace(/\\[,;: ]/g, ' ').replace(/\\[-/!]/g, '');
-  return t.replace(/[{}]/g, '').replace(/[\ue000-\ue006]/g, (c) => LATEX_ESCAPED[c.charCodeAt(0) - 0xe000]).replace(/\ue007/g, '^').replace(/\s+/g, ' ').trim();
+  return t.replace(/[{}\ue012]/g, '').replace(/[\ue000-\ue006]/g, (c) => LATEX_ESCAPED[c.charCodeAt(0) - 0xe000]).replace(/\ue007/g, '^').replace(/\s+/g, ' ').trim();
 }
 
 /** A DOI or web address from BibTeX: as it is, but for the characters LaTeX has to escape ({\_}, \%, $<$, \url{…}). */
@@ -841,9 +866,9 @@ function bibtexFields(body: string): Record<string, string> {
 }
 
 /**
- * The names in a BibTeX author field: parted at each "and" outside braces ({Bell and Howell} is one
+ * The names in a BibTeX author field: parted at each "and" outside braces ({Example and Sample} is one
  * name), as "Last, First". A name wholly in braces is a group's, kept as it is (in its braces
- * where it has a comma: groupAuthor), and "others" at the end is et al.
+ * where it would be read as a person's without them: groupAuthor), and "others" at the end is et al.
  */
 function bibtexNames(field: string): string[] {
   const names: string[] = [];
@@ -882,21 +907,33 @@ function flipName(name: string): string {
   return `${n.slice(k + 1)}, ${n.slice(0, k)}`;
 }
 
+/** The kinds of BibTeX entry with a kind of reference of their own. */
+const BIBTEX_TYPES: Record<string, RefType> = { article: 'article', book: 'book', inbook: 'chapter', incollection: 'chapter', phdthesis: 'thesis', mastersthesis: 'thesis', thesis: 'thesis', online: 'web', misc: 'misc' };
+
 /** References from a BibTeX file (exported from Zotero, EndNote, Mendeley or a journal). */
 export function parseBibtex(text: string): Reference[] {
   const refs: Reference[] = [];
-  const start = /@(\w+)\s*\{/g;
+  const start = /@(\w+)\s*([{(])/g;
   let m: RegExpExecArray | null;
+  let unclosed = 0;
   while ((m = start.exec(text))) {
     const kind = m[1].toLowerCase();
-    if (kind === 'comment' || kind === 'string' || kind === 'preamble') continue;
+    const passed = kind === 'comment' || kind === 'string' || kind === 'preamble';
+    // (round brackets after an address, name@example (home), are no entry)
+    if (m[2] === '(' && !passed && !Object.hasOwn(BIBTEX_TYPES, kind)) continue;
+    if (passed && unclosed > 20) continue;
     let i = start.lastIndex, depth = 1;
     const from = i;
-    while (i < text.length && depth) { if (text[i] === '{') depth++; else if (text[i] === '}') depth--; i++; }
+    // (in round brackets too, @string(…), which end at the first one outside the braces in it; a brace after a backslash is text)
+    if (m[2] === '{') while (i < text.length && depth) { if (text[i] === '\\') i++; else if (text[i] === '{') depth++; else if (text[i] === '}') depth--; i++; }
+    else for (let inner = 0; i < text.length && depth; i++) { if (text[i] === '\\') i++; else if (text[i] === '{') inner++; else if (text[i] === '}') inner--; else if (text[i] === ')' && inner <= 0) depth = 0; }
+    // (what a comment, a string or a preamble holds is no reference: passed over whole. One never closed is passed over by its
+    // name alone; after many of those, each looked through to the end, so are the rest)
+    if (passed) { if (depth) unclosed++; else start.lastIndex = i; continue; }
     const body = text.slice(from, depth ? i : i - 1);
     start.lastIndex = i;
     const e = bibtexFields(body);
-    const type = ({ article: 'article', book: 'book', inbook: 'chapter', incollection: 'chapter', phdthesis: 'thesis', mastersthesis: 'thesis', thesis: 'thesis', online: 'web', misc: 'misc' } as Record<string, RefType>)[kind] ?? 'misc';
+    const type = BIBTEX_TYPES[kind] ?? 'misc';
     const authors = bibtexNames(e.author ?? '');
     refs.push(cleanRef({
       type, authors, title: untagged(delatex(e.title ?? '')),
@@ -912,13 +949,16 @@ export function parseBibtex(text: string): Reference[] {
 /** One RIS record: its tags (the first of each) and its authors. */
 interface RisEntry { tags: Record<string, string>; AU: string[] }
 
+/** An AU line as an author: "Last, First" as it is; with no comma, a group's name ("Example and Sample") and a family name that starts with a small letter ("van der Example") are cited whole. */
+const risAuthor = (name: string): string => (name.includes(',') ? name : /\s(?:and|&|of|for)\s/i.test(name) ? groupAuthor(name) : /^\p{Ll}/u.test(name) ? familyAlone(name) : name);
+
 function risRef({ tags: e, AU }: RisEntry): Reference {
   const type = ({ JOUR: 'article', JFULL: 'article', EJOUR: 'article', BOOK: 'book', CHAP: 'chapter', THES: 'thesis', ELEC: 'web' } as Record<string, RefType>)[e.TY] ?? 'misc';
   // (an end page alone is the page: no dash with nothing before it)
   // (C7 is an article's number, where it has no pages)
   const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || (type === 'article' ? e.C7 : '') || '';
   return cleanRef({
-    type, authors: AU.map(untagged), title: untagged(e.TI || e.T1 || ''),
+    type, authors: AU.map(untagged).map(risAuthor), title: untagged(e.TI || e.T1 || ''),
     journal: untagged(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
     year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS ?? '', pages,
     doi: e.DO ?? '', url: e.UR ?? '', publisher: untagged(e.PB ?? ''), note: plainTitle(e.N1 ?? ''),

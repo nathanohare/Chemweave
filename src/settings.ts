@@ -246,6 +246,8 @@ export interface Settings {
   pasteGroups: GroupAnswer;
   /** …and the kinds of file where a pasted or inserted compound label that a different compound has is warned about. */
   pasteLabels: Record<StyleMode, boolean>;
+  /** …with every slide (or page of a design) looked at, not only the one showing. */
+  pasteLabelsAllSlides: boolean;
   /** Settings ▸ Structure Drawing: mark atoms very close to a structure they aren't joined to, and loose atoms inside a ring (nearWarnings). */
   nearWarnings: boolean;
   /** How round bond lines' free ends are, 1 (round) to 0 (square); see bondEndPrefs. */
@@ -401,7 +403,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hotkeys: {}, keepHotspotOnBond: true, stickyHotspot: false, fixedLength: true, fixedAngles: true, snapAngleStep: 15, devTools: false, showRoles: true, showAllRoles: false,
   chemTyping: true, autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES }, stereoItalic: true, boldNumbers: false, autoLinks: true, linkCtrlClick: true, spellCheck: true, chemCheck: true, chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES }, replacements: DEFAULT_TYPING.replacements, dictionary: [],
   modeColours: DEFAULT_MODE_COLOURS, nicknames: {}, templates: [], splitWidth: 0.5, slidePaneWidth: 160, notesHeight: 32, slideNotes: true, scrollBars: true, ribbonCollapsed: false, ribbonAutoFold: false, tabsInMenu: true, menusInFile: webDefaults(), uiScale: 1, titleBar: typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || navigator.userAgent) ? 'system' : 'app', page: { name: 'letter', w: 540, h: 720, grow: true }, welcomed: false, welcomeOff: false, textBar: 'docked', appTheme: 'darkgray', density: 'cozy', shadows: 'light', iconLook: 'mode', iconSet: 'new', shapeInk: 'neutral', oneColumnTools: false, toolCells: 'off', canvasRibbon: webDefaults() ? 'simple' : 'classic', startView: true, enterFinishesText: false, offerFigures: true, templatesOnNew: { document: true, sheet: true, slides: true }, sheetTemplateUnits: 'both', sheetSmilesStructures: true, csvSeparator: 'comma', sheetEnter: 'down', groupTips: true, toolTips: true, touchMode: 'auto', penInk: false, inkLooks: defaultInkLooks(), inkSnap: false,
-  citeStyle: DEFAULT_STYLE, citeOptions: {}, methylStyle: 'Me', axialStyle: 'RaSa', stereoParens: true, stereoSize: 75, circledCharges: false, chargesClear: false, chargesOutside: false, ionCharges: false, unflaggedWedges: 'racemic', saltGroups: false, pasteGroups: 'ask', pasteLabels: { drawing: true, slides: true, design: true, document: true, sheet: true }, nearWarnings: true, groupClick: 'group', groupOutline: true, rerouteArrows: true, arrowProducts: true, arrowFromMinus: false, resonanceTips: false, arrowStartGap: null, arrowEndGap: null, superscriptR: true, superscriptRText: false, alkylLook: 'typed', warnLook: 'box', bondEnds: DEFAULT_BOND_ENDS, mapLook: 'grey', mapBox: { ...DEFAULT_MAP_BOX }, depthShade: { ...DEFAULT_DEPTH_SHADE }, linkLook: 'style', slideTemplate: null, slideThemes: [], askWholeDrawing: true, palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null,
+  citeStyle: DEFAULT_STYLE, citeOptions: {}, methylStyle: 'Me', axialStyle: 'RaSa', stereoParens: true, stereoSize: 75, circledCharges: false, chargesClear: false, chargesOutside: false, ionCharges: false, unflaggedWedges: 'racemic', saltGroups: false, pasteGroups: 'ask', pasteLabels: { drawing: true, slides: true, design: true, document: true, sheet: true }, pasteLabelsAllSlides: false, nearWarnings: true, groupClick: 'group', groupOutline: true, rerouteArrows: true, arrowProducts: true, arrowFromMinus: false, resonanceTips: false, arrowStartGap: null, arrowEndGap: null, superscriptR: true, superscriptRText: false, alkylLook: 'typed', warnLook: 'box', bondEnds: DEFAULT_BOND_ENDS, mapLook: 'grey', mapBox: { ...DEFAULT_MAP_BOX }, depthShade: { ...DEFAULT_DEPTH_SHADE }, linkLook: 'style', slideTemplate: null, slideThemes: [], askWholeDrawing: true, palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null,
   myStyles: [], modeStyles: {}, darkPage: false, darkPalette: 'Graphite', darkPalettes: [],
   guides: { slides: true, design: true },
   orient: { ...DEFAULT_ORIENT },
@@ -519,6 +521,7 @@ export function parseSettings(text: string | null | undefined): Settings {
   if (r.animations === 'off' || r.animations === 'fast' || r.animations === 'normal') s.animations = r.animations;
   if (typeof r.offerFigures === 'boolean') s.offerFigures = r.offerFigures;
   if (GROUP_ANSWERS.includes(r.pasteGroups as GroupAnswer)) s.pasteGroups = r.pasteGroups as GroupAnswer;
+  if (typeof r.pasteLabelsAllSlides === 'boolean') s.pasteLabelsAllSlides = r.pasteLabelsAllSlides;
   if (r.pasteLabels && typeof r.pasteLabels === 'object') {
     const p = r.pasteLabels as Record<string, unknown>;
     s.pasteLabels = { drawing: p.drawing !== false, slides: p.slides !== false, design: p.design !== false, document: p.document !== false, sheet: p.sheet !== false };
@@ -828,12 +831,34 @@ const BY_NAME: ReadonlySet<string> = new Set(['templates', 'slideThemes', 'palet
 const TOGETHER: readonly (readonly string[])[] = [['citeStyle', 'citeOptions']];
 /**
  * Fields of a group that say something only together, so that two tabs never make a pair that neither of them chose:
- * a service with the model and address it is reached by, and the two flags that stand for one choice of three
- * (whether the whole document is sent once, from then on, or always).
+ * the assistant's service with the model and address it is reached by, whether it stays on this computer, and the
+ * two flags that stand for one choice of three (whether the whole document is sent once, from then on, or always).
+ * What is sent is chosen for the service it is sent to, so the whole of it is taken from the tab that changed any
+ * of it: otherwise one tab's cloud service could be left with the other tab's "send the whole document", which it
+ * chose for a model on this computer.
  */
-const FIELDS_TOGETHER: Readonly<Record<string, readonly (readonly string[])[]>> = { ai: [['provider', 'model', 'base'], ['sendDocument', 'keepDocument']] };
+const FIELDS_TOGETHER: Readonly<Record<string, readonly (readonly string[])[]>> = { ai: [['provider', 'model', 'base', 'localOnly', 'sendDocument', 'keepDocument']] };
+
+/**
+ * Fields of a group whose safer answer stands when two tabs are put together: a tab that did not
+ * turn "Keep everything on this computer" off never means work to be sent away, so it stays on
+ * where either tab has it on. Turned off here on purpose, it stays off.
+ */
+const SAFER_ON: Readonly<Record<string, readonly string[]>> = { ai: ['localOnly'] };
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** `merged` with those of a group's fields whose safer answer stands (SAFER_ON) kept on. */
+function withSafer(key: string, merged: unknown, theirs: unknown, was: unknown, now: unknown): unknown {
+  const fields = SAFER_ON[key];
+  if (!fields || !isMap(merged)) return merged;
+  const they = isMap(theirs) ? theirs : {}, had = isMap(was) ? was : {}, has = isMap(now) ? now : {};
+  const out = { ...merged };
+  for (const f of fields) {
+    if (has[f] === false && had[f] === true) continue;
+    if (they[f] === true || has[f] === true) out[f] = true;
+  }
+  return out;
+}
 /** `theirs` with what was changed from `was` to `now`, field by field. */
 function withFields(theirs: unknown, was: unknown, now: unknown, together: readonly (readonly string[])[] = []): unknown {
   // (a group of choices this window or the other has none of yet, a shortcut context nobody has
@@ -912,7 +937,7 @@ function saveBesideOtherTabs(text: string): void {
       if (!changed(k)) {
         if (TOGETHER.some((l) => l.includes(k) && l.some(changed))) continue;
         if (t === undefined) delete out[k]; else out[k] = read(t);
-      } else if (BY_FIELD.has(k)) out[k] = withForced(withFields(read(t), read(was.get(k)), read(now.get(k)), FIELDS_TOGETHER[k] ?? []), read(now.get(k)), fields);
+      } else if (BY_FIELD.has(k)) out[k] = withSafer(k, withForced(withFields(read(t), read(was.get(k)), read(now.get(k)), FIELDS_TOGETHER[k] ?? []), read(now.get(k)), fields), read(t), read(was.get(k)), read(now.get(k)));
       else if (BY_NAME.has(k)) out[k] = withThings(read(t), read(was.get(k)), read(now.get(k)));
       else continue;
       theirs.add(k);

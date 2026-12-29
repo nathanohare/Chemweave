@@ -1,0 +1,5 @@
+Fixed: SI projects: a project file that holds the project's folder with other files beside it keeps those files: they are moved into the project as it is opened, and the note says where each went, so saving the project no longer writes the file back without them. The app's own files, and what a zip made in the Finder puts beside the folder, are left where they are.
+Fixed: SI projects ▸ Reload Project: changes made while the project file is being read are asked about in their turn instead of being discarded with the ones the question was about.
+Fixed: SI projects: saving no longer writes over a change that reaches the project file while the save is packing it, in the desktop app and in the browser: the save stops and says so, and the changes you made are kept.
+Fixed: SI projects in the browser: a name, a yield or another value still being typed when the page is closed counts as unsaved work, so the browser asks before it goes instead of losing it.
+Fixed: SI projects in the browser: staying on the page after the browser asks about leaving no longer leaves AutoSave and the recovery copies switched off for the rest of the session.

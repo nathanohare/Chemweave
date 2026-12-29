@@ -286,7 +286,7 @@ const main = readFileSync('src/main.ts', 'utf8');
 const body = <T>(start: string, deps: Record<string, unknown>): T => {
   const i = main.indexOf(start);
   expect(i, start).toBeGreaterThan(-1);
-  const js = ts.transpileModule(main.slice(i, main.indexOf('\n}', i) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.trim();
+  const js = ts.transpileModule(main.slice(i, main.indexOf('\n}', i) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.replace(/^"use strict";\n/, '').trim();
   return new Function(...Object.keys(deps), `return (${js.replace(/;$/, '')});`)(...Object.values(deps)) as T;
 };
 

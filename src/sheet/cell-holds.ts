@@ -37,10 +37,10 @@ export function calculatedAt(s: Sheet, key: number): boolean {
 
 /**
  * Whether cells of `area` show something worked out with no input of their own, which a block of
- * results written there would replace: a property column's values, or an array's spilled ones.
+ * results written there would replace: a property column's values, an array's spilled ones, or the results of a What-If data table.
  */
 export function calculatedIn(s: Sheet, area: Range): boolean {
   for (const [c, d] of s.colDefs) if (d.firstRow <= s.lastDataRow && rangesOverlap(area, { r1: d.firstRow, r2: s.lastDataRow, c1: c, c2: c })) return true;
   for (const r of s.spills.values()) if (rangesOverlap(area, r)) return true;
-  return false;
+  return s.dataTables.some((t) => rangesOverlap(t.ref, area));
 }

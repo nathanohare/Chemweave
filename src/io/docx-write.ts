@@ -17,6 +17,7 @@ import { inkGeomXml, inkLnXml } from './ink-xml';
 import { addInkPart, inkAlt, inkXfrmXml, keptInks, type KeptInk } from './inkml';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { bookmarksOf, captionRefName, marksOnce } from '../document/bookmarks';
+import { flippedAsDrawn } from '../document/shown-figure';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { allHf, hfFieldText, numbersFor, pageTotalOf, plainSize, boxesWithoutPageFields, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
@@ -26,13 +27,16 @@ import { DEFAULT_MARGINS, builtInStyle } from '../document/table-styles';
 import { PLAIN_LOOK, borderXml, bordersXml, lookXml as tableLookXml, marginsXml, rowHeightXml, tableFloatXml, tableStyleXml, tableWidthXml } from './docx-table-styles';
 import { BORDER_SPACE, cleanBorders } from '../document/para-borders';
 import { fieldInstr } from '../document/fields';
-import { pageOfPlace, withParas, type InnerPages, type InnerPlace } from '../document/inner-objects';
+import { hiddenObjects, pageOfPlace, withParas, type InnerPages, type InnerPlace } from '../document/inner-objects';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
 import { RepeatCache, TextAnswers, textKey } from './repeat-cache';
 import { Package, REL, NS, xml, xmlAttr, hex6, emu, MediaFiles, bytesHash, structureAltText } from './ooxml';
 import { fragment, wordTableScan } from './native-print';
 import { contentsAlt } from '../accessibility';
+
+/** A drawing's contents without the atoms hidden in the Selection Pane: their alt text is not written. */
+const shownContents = <C extends { atoms: { ole?: { hidden?: boolean } }[] }>(c: C): C => ({ ...c, atoms: c.atoms.filter((a) => !a.ole?.hidden) });
 import { THEMES, THEME_COLORS, THEME_FONTS, type DocDesign } from '../document/themes';
 import { DEFAULT_THEME, type WorkbookTheme } from '../sheet/themes';
 import { themeXml } from './xlsx-view';
@@ -44,7 +48,7 @@ import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
-import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, hfFieldsLeftOut, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
+import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, fieldTexts, savedFieldTexts, hfFieldsLeftOut, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
 import { symbolSign } from './doc-build';
 import { atFirstColumn, hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
@@ -73,7 +77,8 @@ import { isChartEx } from '../sheet/chart';
 import type { ChartBox } from '../sheet/chart-box';
 import { appPropsXml, controlTag, corePropsXml, relativeTarget, writeKeptParts, writeTree, type ContentControl, type KeptTree } from './kept-parts';
 import { defaultTabTwips, settingsChildren } from './docx-settings';
-import { cmlGuid, contentsSig, writeCml } from './cml';
+import { cmlGuid, writeCml } from './cml';
+import { shownFigure, shownSig } from '../document/shown-figure';
 import {
   BIB_MARK, CHART_NAME, CHUNK_GONE_NOTE, chunkKey, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel, badW14,
 } from './docx-base';
@@ -443,6 +448,8 @@ class DocxWriter {
   /** The same for the fields there that the view shown leaves out, which count everything. */
   private leftOutCache: typeof this.fieldCache = {};
   private hfLeftOut: Set<number> | undefined;
+  /** What the fields of the text show with everything counted: for those the view shown leaves out. */
+  private shownAll: Map<number, string> | undefined;
   private get keptNumCount(): number { return this.t.kept?.numbering?.nums.length ?? 0; }
   private get keptAbsCount(): number { return this.t.kept?.numbering?.abs.length ?? 0; }
   /** The one list each kind of bulleted list (and each numbered list in table cells) shares. */
@@ -628,6 +635,10 @@ class DocxWriter {
 
   /** The count each caption number reached (a hidden one with no cached number is written as this). */
   private seqCounts = new Map<number, number>();
+  private hiddenIds?: Set<number>;
+  /** Whether an object is hidden in Word's Selection Pane, or is inside one that is: nothing is then said of what it shows. */
+  private unseen(id: number): boolean { return (this.hiddenIds ??= hiddenObjects(this.t.objects)).has(id); }
+
   constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number, private endnotePages?: Map<number, string>, private gone?: (r: TextRun) => boolean, private innerPages?: InnerPages, refs?: Map<number, string>) {
     // the file's own lists, under ids of their own past ours (their definitions are written back whole)
     t.kept?.numbering?.nums.forEach((n, i) => { this.keptNumIds.set(n.id, String(i + 1)); this.keptAbsOf.set(String(i + 1), n.abs); });
@@ -686,6 +697,8 @@ class DocxWriter {
       if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq' && !this.bookmarks.has(o.target)) this.bookmarks.set(o.target, captionRefName(o.target, kept));
     }
     this.model = { app: 'Chem Illustrator', version: 1, drawingStyle: t.drawingStyle, drawings: {}, tables: {} };
+    const own = [...Object.values(t.styles), ...Object.values(this.charStyles)].flatMap((s) => (s.own?.length ? [[s.id, s.own] as const] : []));
+    if (own.length) this.model.ownStyles = Object.fromEntries(own);
     // (kept even when empty while citations are in the text, so they open again as citations)
     if (t.references?.length || Object.values(t.objects).some((o) => o.kind === 'cite' || o.kind === 'bib')) this.model.references = t.references ?? [];
     if (t.citeStyle) this.model.citeStyle = t.citeStyle;
@@ -2287,21 +2300,39 @@ class DocxWriter {
   }
 
   private async makeDrawingPicture(o: Extract<DocObject, { kind: 'drawing' }>, svg: boolean): ReturnType<DocxDeps['picture']> {
-    let pic: Awaited<ReturnType<DocxDeps['picture']>> = null;
+    let pic: Awaited<ReturnType<DocxDeps['picture']>> = null, scale = 1;
     try {
       // (a structure repeated in the document, its contents and frame the same, is drawn once for this save: the pictures
       // and the EMF are a function of them and the style; each use still gets its own part and relationships. A picture
       // that failed is not kept: it is asked for again. One enlarged here with a cropped picture in it is a picture of its
       // own, sharp enough for its size; so is one with no SVG, for a ChemDraw object)
-      const scale = cutsPictures(o.contents) ? Math.max(1, pictureScale(o.scale)) : 1;
+      scale = cutsPictures(o.contents) ? Math.max(1, pictureScale(o.scale)) : 1;
       const want: PictureWant = { ...(svg ? {} : { svg: false }), ...(scale > 1 ? { scale } : {}) };
       pic = (await this.drawn.get(drawingKey(o.contents, [o.frame, want]), () => this.deps.picture(o.contents, this.t.drawingStyle, o.frame, want))) ?? null;
     } catch { pic = null; }
-    if (pic) { if (pic.note) this.deps.warn?.(pic.note); return pic; }
+    if (pic) { if (pic.note) this.deps.warn?.(pic.note); return await this.readableFlipped(o, pic, scale).catch(() => null) ?? pic; }
     // (a figure still waiting for its structures has nothing to show)
     if (emptyContents(o.contents)) return null;
     this.deps.warn?.(PICTURE_STANDIN_NOTE);
     return placeholderPicture(o.contents, o.frame);
+  }
+
+  /**
+   * The picture of a figure flipped one way that has labels or words. Word turns the whole picture over, so its NH2 would be in
+   * mirror writing: the picture is made of the figure as it is seen here (flippedAsDrawn) and turned over, and Word's flip
+   * turns it back. The flip stays the figure's own, for opening it again. Null for a figure it isn't needed for, or that can't be made so.
+   */
+  private async readableFlipped(o: Extract<DocObject, { kind: 'drawing' }>, pic: NonNullable<Awaited<ReturnType<DocxDeps['picture']>>>, scale: number): ReturnType<DocxDeps['picture']> {
+    const { svgToPng } = this.deps, { x, y, w, h } = pic, style = this.t.drawingStyle;
+    if (!svgToPng || !pic.svg) return null;
+    const seen = flippedAsDrawn(o, style, () => (x === undefined || y === undefined ? null : { x, y, w, h }));
+    const got = seen && await this.deps.picture(seen.contents, style, seen.frame, scale > 1 ? { scale } : {});
+    // (a diagram's shapes go in as a group of the plain picture's size, so its picture has to keep that)
+    if (!got?.svg || (!o.contents.atoms.length && (Math.abs(got.w - w) > 0.5 || Math.abs(got.h - h) > 0.5))) return null;
+    const svg = mirroredSvg(got.svg, !!o.flipV);
+    if (!svg) return null;
+    const k = 300 / 72;
+    return { ...pic, w: got.w, h: got.h, svg, png: await svgToPng(svg, Math.max(1, Math.round(got.w * k)), Math.max(1, Math.round(got.h * k))) };
   }
 
   /**
@@ -2376,7 +2407,7 @@ class DocxWriter {
     const pic = await this.drawingPicture(o, false);
     if (!pic) return null;
     const smiles = await this.smilesOf(o, t.drawingStyle);
-    const alt = o.alt?.trim() || contentsAlt(o.contents) || structureAltText(smiles) || '';
+    const alt = o.alt?.trim() || contentsAlt(shownContents(o.contents)) || (this.unseen(id) ? '' : structureAltText(smiles) || '');
     this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png: bytesHash(pic.png), cdx: bytesHash(cdx), alt, ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
     const size = shownSize({ w: pic.w, h: pic.h }, o.scale, this.textW);
     const img = this.media(main, pic.png, 'png');
@@ -2512,7 +2543,7 @@ class DocxWriter {
     const ext = blipEffectsXml(fx) + (exts ? `<a:extLst>${exts}</a:extLst>` : '');
     const srcRect = crop && (crop.l || crop.t || crop.r || crop.b)
       ? `<a:srcRect l="${Math.round(crop.l * 100000)}" t="${Math.round(crop.t * 100000)}" r="${Math.round(crop.r * 100000)}" b="${Math.round(crop.b * 100000)}"/>` : '';
-    const alt = o.kind === 'drawing' ? o.alt?.trim() || contentsAlt(o.contents) || structureAltText(smiles) : o.kind === 'picture' ? o.alt?.trim() : '';
+    const alt = o.kind === 'drawing' ? o.alt?.trim() || contentsAlt(shownContents(o.contents)) || (this.unseen(id) ? '' : structureAltText(smiles)) : o.kind === 'picture' ? o.alt?.trim() : '';
     const descr = alt ? ` descr="${xmlAttr(alt)}"` : '';
     if (o.kind === 'drawing' && this.model.drawings[id]) this.model.drawings[id].alt = alt ?? '';
     const look = lookOf(o);
@@ -3066,7 +3097,9 @@ class DocxWriter {
           const o = t.objects[id];
           if (o?.kind === 'field' && !this.shown.has(id)) {
             const out = (this.hfLeftOut ??= hfFieldsLeftOut(t, this.gone)).has(id);
-            this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? pageOfPlace(this.pages, this.innerPages) : undefined, out ? this.leftOutCache : this.fieldCache, 0, this.shown, out ? undefined : this.gone));
+            const at = this.pages ? pageOfPlace(this.pages, this.innerPages) : undefined;
+            if (out) this.shownAll ??= fieldTexts(t, at, this.pageTotal);
+            this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, at, out ? this.leftOutCache : this.fieldCache, 0, out ? this.shownAll : this.shown, out ? undefined : this.gone));
           } else for (const inner of innerObjects(o)) todo.push(inner);
         }
       };
@@ -3540,6 +3573,15 @@ function fillStill(r: TextRun, fill: string | undefined): boolean {
   const own = fill && /<w14:solidFill\b/.test(fill) ? /<w14:srgbClr\b[^>]*?\bw14:val="([0-9a-fA-F]{6})"/.exec(fill)?.[1] : undefined;
   const was = (keptRPr(r) as { fillBy?: string }).fillBy ?? (own && r.color ? `#${own}` : undefined);
   return was === undefined || (r.color ?? '').toLowerCase() === was.toLowerCase();
+}
+
+/** An SVG picture turned over left for right, or up and down (`down`), in its own place; null for one with no viewBox. */
+function mirroredSvg(svg: string, down: boolean): string | null {
+  const open = /<svg\b[^>]*>/.exec(svg), end = svg.lastIndexOf('</svg>');
+  const [x, y, w, h] = (/\bviewBox="([^"]*)"/.exec(open?.[0] ?? '')?.[1] ?? '').trim().split(/[\s,]+/).map(Number);
+  if (!open || end < 0 || ![x, y, w, h].every(Number.isFinite)) return null;
+  const from = open.index + open[0].length;
+  return `${svg.slice(0, from)}<g transform="matrix(${down ? `1 0 0 -1 0 ${2 * y + h}` : `-1 0 0 1 ${2 * x + w} 0`})">${svg.slice(from, end)}</g>${svg.slice(end)}`;
 }
 
 /** A picture's or drawing's turn and flips, as DrawingML's a:xfrm has them (rot in 60000ths of a degree). */
@@ -4159,19 +4201,22 @@ export function c4wKeepers(t: DocText): Map<string, string> {
   const keep = new Map<string, string>();
   const objs = Object.values(t.objects).filter((o): o is Extract<DocObject, { kind: 'drawing' }> => o?.kind === 'drawing' && !!o.c4w);
   // (copies that differ though each is as read, from a file saved before copies were split, can't
-  // be told apart from the CML: left linked as they were, and their CML as it is)
+  // be told apart from the CML: left linked as they were, and their CML as it is, but for one changed here since)
   const asRead = new Map<string, Set<string>>();
-  for (const o of objs) if (contentsSig(o.contents) === o.c4w!.sig) asRead.set(o.c4w!.guid, (asRead.get(o.c4w!.guid) ?? new Set()).add(o.c4w!.sig));
+  for (const o of objs) if (shownSig(o) === o.c4w!.sig) asRead.set(o.c4w!.guid, (asRead.get(o.c4w!.guid) ?? new Set()).add(o.c4w!.sig));
   const unclear = new Set([...asRead].filter(([, sigs]) => sigs.size > 1).map(([g]) => g));
-  for (const [g, sigs] of asRead) if (sigs.size === 1) keep.set(g, [...sigs][0]);
-  for (const o of objs) if (!keep.has(o.c4w!.guid) && !unclear.has(o.c4w!.guid)) keep.set(o.c4w!.guid, contentsSig(o.contents));
+  for (const [g, sigs] of asRead) keep.set(g, unclear.has(g) ? AS_READ : [...sigs][0]);
+  for (const o of objs) if (!keep.has(o.c4w!.guid)) keep.set(o.c4w!.guid, shownSig(o));
   return keep;
 }
+
+/** For a structure whose copies differ as read (c4wKeepers): each that is still as read keeps the link. */
+const AS_READ = '';
 
 /** The drawings (by object id) taken out of their Chem4Word control (c4wKeepers). */
 export function c4wUnlinked(t: DocText, keep = c4wKeepers(t)): Set<number> {
   const out = new Set<number>();
-  for (const [id, o] of Object.entries(t.objects)) if (o?.kind === 'drawing' && o.c4w && keep.has(o.c4w.guid) && contentsSig(o.contents) !== keep.get(o.c4w.guid)) out.add(Number(id));
+  for (const [id, o] of Object.entries(t.objects)) if (o?.kind === 'drawing' && o.c4w && keep.has(o.c4w.guid) && shownSig(o) !== (keep.get(o.c4w.guid) || o.c4w.sig)) out.add(Number(id));
   return out;
 }
 
@@ -4191,9 +4236,10 @@ function changedCml(t: DocText, warn?: (note: string) => void): Map<number, stri
   for (const o of Object.values(t.objects)) {
     if (o?.kind !== 'drawing' || !o.c4w) continue;
     const i = index.get(o.c4w.guid);
-    const sig = contentsSig(o.contents);
+    const sig = shownSig(o);
     if (i === undefined || out.has(i) || sig === o.c4w.sig || sig !== keep.get(o.c4w.guid)) continue;
-    out.set(i, writeCml(o.contents, o.c4w.guid, parts[i].xml, warn));
+    // (a figure flipped one way shows the mirror image of what it keeps: that is what Chem4Word is given)
+    out.set(i, writeCml(shownFigure(o, t.drawingStyle).contents(), o.c4w.guid, parts[i].xml, warn));
   }
   return out;
 }

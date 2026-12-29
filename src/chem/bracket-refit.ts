@@ -7,7 +7,8 @@ import { Doc, type Atom, type Bond, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { add, crosses, dist, distToSegment, dot, mul, sub } from '../geom';
 import { heldGroups, repeatBracketsOf } from './move-structure';
-import { lipDirection, repeatGroupOf, repeatGroups, type RepeatGroup } from './polymer';
+import { isHidden } from '../live/visible';
+import { keptRepeatGroups, lipDirection, repeatGroupOf, repeatGroups, visibleRepeatGroups, type RepeatGroup } from './polymer';
 
 /** A structure's new layout: its atoms' places, and what else changes on its atoms and bonds. */
 export interface Relaid { atoms: [number, Partial<Atom>][]; bonds: [number, Partial<Bond>][] }
@@ -32,13 +33,26 @@ function reading(doc: Doc, g: RepeatGroup): string {
 /** What every numbered pair of repeat brackets holds, an empty pair too, by its labeled bracket: to tell whether a move changed any of it (sameRepeats). */
 export function repeatReadings(doc: Doc): Map<number, string> {
   const out = new Map<number, string>();
-  if ([...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) for (const g of repeatGroups(doc)) out.set(g.label.id, `${g.other.id}:${reading(doc, g)}`);
+  if ([...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) for (const g of keptRepeatGroups(doc)) out.set(g.label.id, `${out.has(g.label.id) ? `${out.get(g.label.id)}/` : ''}${g.other.id}:${reading(doc, g)}`);
   return out;
 }
 /** Whether every pair holds what it held at `was` (repeatReadings). */
 export function sameRepeats(doc: Doc, was: ReadonlyMap<number, string>): boolean {
   const now = was.size ? repeatReadings(doc) : was;
   return now.size === was.size && [...was].every(([id, text]) => now.get(id) === text);
+}
+
+/**
+ * The drawing without its hidden brackets where some show, or null: a hidden one lying on one that shows is paired in its place among
+ * them all (polymer.ts, visibleRepeatGroups), so the ones that show are placed by themselves too.
+ */
+function withoutHidden(doc: Doc): Doc | null {
+  const brackets = [...doc.shapes.values()].filter((s) => s.kind === 'bracket'), hidden = brackets.filter(isHidden);
+  if (!hidden.length || hidden.length === brackets.length) return null;
+  const out = new Doc();
+  out.loadFrom(doc);
+  out.bulk(() => { for (const s of hidden) out.removeShape(s.id); });
+  return out;
 }
 
 /** A bracket's spine with its middle at c, h to each side, its lips pointing along v. */
@@ -92,6 +106,18 @@ function* places(before: Doc, after: Doc, g: RepeatGroup, nested: Vec[], stay = 
  * that stays, or was left out, is left out too. The drawing itself isn't changed.
  */
 export function relaidWithBrackets<T extends Relaid>(doc: Doc, layouts: T[]): { layouts: T[]; brackets: Map<number, Ends>; left: number } {
+  const seen = withoutHidden(doc);
+  if (!seen) return relaidAmong(doc, layouts);
+  // (a layout that one of the two leaves out moves no bracket of the other: bounded, as each turn leaves out at least one)
+  // bounded: `use` is a smaller list each time round, or the loop ends
+  for (let use = layouts; ;) {
+    const all = relaidAmong(doc, use), shown = relaidAmong(seen, all.layouts);
+    if (shown.layouts.length === use.length || !shown.layouts.length) return { layouts: shown.layouts, brackets: shown.layouts.length ? new Map([...all.brackets, ...shown.brackets]) : new Map<number, Ends>(), left: layouts.length - shown.layouts.length };
+    use = shown.layouts;
+  }
+}
+/** relaidWithBrackets for the pairs that all of the drawing's brackets make among themselves. */
+function relaidAmong<T extends Relaid>(doc: Doc, layouts: T[]): { layouts: T[]; brackets: Map<number, Ends>; left: number } {
   const none = { layouts, brackets: new Map<number, Ends>(), left: 0 };
   if (![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return none;
   // (the innermost first: a bracket round another group goes round its brackets too)
@@ -293,6 +319,14 @@ export interface BracketsAt {
  * pair's repeat unit now.
  */
 export function bracketsAt(before: Doc, after: Doc, how: BracketsAt = {}): { ends: Map<number, Ends>; left: number; unsure: number } {
+  const all = bracketsAmong(before, after, how), seen = withoutHidden(before);
+  if (!seen) return all;
+  // (those that show go where the structure reads right: a hidden one's place comes after theirs)
+  const shown = bracketsAmong(seen, after, { ...how, brackets: how.brackets?.filter((s) => !isHidden(s)) });
+  return { ends: new Map([...all.ends, ...shown.ends]), left: Math.max(all.left, shown.left), unsure: Math.max(all.unsure, shown.unsure) };
+}
+/** bracketsAt for the pairs that all of the brackets of `before` make among themselves. */
+function bracketsAmong(before: Doc, after: Doc, how: BracketsAt): { ends: Map<number, Ends>; left: number; unsure: number } {
   const now = partOf(after, new Set(after.atoms.keys()), [...before.shapes.values(), ...(how.brackets ?? [])]), L = after.style.bondLength;
   // (the innermost first: a bracket round another group goes round its brackets too)
   const beside = how.beside ?? new Set<number>(), all = repeatGroups(before);
@@ -372,6 +406,12 @@ const unsettled = new WeakSet<Doc>();
 let unsettledTimes = 0;
 /** How often that has happened, for a command that changes drawings kept in slides, cells or documents: more than before it means one of them. */
 export const timesUnsettled = (): number => unsettledTimes;
+/** Say that a drawing's repeat brackets may not go round the right atoms now, for a command that puts brackets round atoms of its own (drawCopies). */
+export function markBracketsUnsettled(doc: Doc): void {
+  unsettled.add(doc);
+  unsettledTimes++;
+}
+
 /** Whether that happened in this drawing since it was last asked, for the command that did it to say so (BRACKETS_UNSETTLED). */
 export const bracketsUnsettled = (doc: Doc): boolean => unsettled.delete(doc);
 export const BRACKETS_UNSETTLED = 'Check the repeat brackets: they may not go round the right atoms now.';
@@ -424,6 +464,10 @@ export function refitBrackets(doc: Doc, before: readonly Doc[], was: ReadonlyMap
  * little less high where that is enough, else as followBrackets puts them. Call inside an edit.
  */
 export function keepRepeats(doc: Doc, before: Doc): void {
+  if (withoutHidden(before)) {
+    const is = (d: Doc): string => visibleRepeatGroups(d).filter((g) => before.shapes.has(g.label.id)).map((g) => `${g.label.id}/${g.other.id}:${reading(d, g)}`).sort().join(';');
+    if (is(doc) !== is(before)) { followBrackets(doc, before); return; }
+  }
   for (const g of repeatGroups(before)) {
     // (the same atoms, with the same bonds through the brackets)
     const was = reading(before, g), holds = () => { const s = doc.shapes.get(g.label.id), now = s && repeatGroupOf(doc, s); return !!now && reading(doc, now) === was; };

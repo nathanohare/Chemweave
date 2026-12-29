@@ -13,7 +13,7 @@
 import { labelLetters } from '../chem/label-ink';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Doc, type Shape, type ShapeMath, type EnhancedStereo } from '../model';
+import { Doc, type Shape, type ShapeMath, type EnhancedStereo, outsideValence } from '../model';
 import type { Measure } from '../editor/arrange';
 import { Renderer, withMeasure, FONT_STACK } from '../render/renderer';
 import { cliMeasure } from './png-fonts';
@@ -23,7 +23,7 @@ import { VectorContext, itemBounds } from '../render/vector';
 import { itemsToSvg } from '../render/svg';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, parseMarks, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
-import { fromAtoms, fromMolecule, moleculeHeight, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
+import { aoKind, fromAtoms, fromMolecule, moleculeHeight, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
 import { putEnergy, noValueMark, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
 import { putNewman, structureKey, newmanCentres, isEclipsed, NEWMAN_LOOK, type NewmanData } from '../design/newman';
@@ -229,7 +229,12 @@ function plateOf(kind: 'tlc' | 'gel', p: Args, L: number): { data: PlateData; no
       if (p.lanes === undefined && gelUnit !== d.unit) {
         const scale = gelSizeScale(d.unit, gelUnit);
         if (scale === null) throw new Error('Give "lanes" with protein band sizes to make a gel in kDa.');
-        for (const lane of d.lanes) lane.marks = spotText(scaleBandSizes(spotRows(lane.marks), scale));
+        for (const lane of d.lanes) {
+          const was = spotRows(lane.marks), now = scaleBandSizes(was, d.unit, gelUnit);
+          const left = was.find((x, k) => now[k] === x);
+          if (left) throw new Error(`The band size "${left.rf}" can’t be converted to ${gelUnit}. Give "lanes" with the sizes in ${gelUnit}.`);
+          lane.marks = spotText(now);
+        }
       }
       d.unit = gelUnit;
     }
@@ -287,11 +292,17 @@ function moOf(p: Args, L: number): { data: PlateData; notes: string[] } {
   // (more electrons than the diagram's orbitals hold would be dropped without a word)
   const placed = spec.levels.filter((l) => l.column === 'middle').reduce((t, l) => t + l.electrons, 0);
   if (electrons !== undefined && placed < electrons) throw new Error(`"electrons" is ${electrons}, but this diagram's molecular orbitals hold ${placed}.`);
+  const pictures = flag(p, 'pictures', false);
+  if (pictures && spec.molecule) throw new Error('"pictures" are drawn for "atoms" or "levels", not for a ready-made molecule.');
+  const shading = choice(p.picture_shading, 'picture_shading', ['line', 'matte', 'glossy'] as const, 'line'), phases = choice(p.picture_phases, 'picture_phases', ['shaded', 'solid', 'color', 'outline'] as const, 'shaded');
+  if (pictures) spec = { ...spec, pictures: true, pictureLook: phases === 'color' ? 'colour' : phases, ...(shading === 'line' ? {} : { pictureStyle: shading === 'glossy' ? '3d' : shading }) };
   d.mo = { ...spec, labelBack: 'white', ...(p.axis === undefined || p.axis === null ? {} : { axis: flag(p, 'axis', true) }) };
   d.w = size(p.width, 'width', d.w);
   // (a ready-made molecule at the height its names need, as the window has it)
   d.h = size(p.height, 'height', spec.molecule ? moleculeHeight(L) : d.h);
-  return { data: d, notes: [] };
+  // (an orbital with no picture here is said, not left to be noticed)
+  const without = pictures ? [...new Set(spec.levels.filter((l) => l.column !== 'middle' && !aoKind(l.label)).map((l) => l.label))] : [];
+  return { data: d, notes: without.length ? [`no picture of ${without.join(', ')}, or of a molecular orbital made from ${without.length > 1 ? 'them' : 'it'}: only s, p and hybrid orbitals have one`] : [] };
 }
 
 // ------------------------------------------------------------------ energy diagrams
@@ -349,7 +360,7 @@ async function drawStructure(doc: Doc, smiles: string, at: { x: number; y: numbe
   const read = await readStructureText(smiles);
   let ids: number[] = [];
   doc.edit('Paste', () => {
-    ids = addMolfile(doc, read.molblock, 0, 0);
+    ids = addMolfile(doc, read.molblock, 0, 0, { either: true });
     const xs = ids.map((id) => doc.atoms.get(id)!.x), ys = ids.map((id) => doc.atoms.get(id)!.y);
     doc.moveAtoms(ids, at.x - Math.min(...xs), at.y - Math.min(...ys));
   });
@@ -375,7 +386,8 @@ export function bondOf(doc: Doc, ids: number[], v: unknown): [number, number] {
     const fa = ids[f - 1], ba = ids[k - 1];
     const bond = [...(doc.adj.get(fa) ?? [])].map((id) => doc.bonds.get(id)!).find((x) => (x.a1 === fa ? x.a2 : x.a1) === ba);
     if (!bond) throw new Error(`Atoms ${f} and ${k} are not bonded.`);
-    if (bond.order !== 1) throw new Error(`The bond between atoms ${f} and ${k} is not a single bond, so it can't rotate.`);
+    // (a hydrogen bond, an ionic contact or a dative bond joins atoms that aren't bonded, as the app has it)
+    if (bond.order !== 1 || outsideValence(bond)) throw new Error(`The bond between atoms ${f} and ${k} is not a single bond, so it can't rotate.`);
     return [fa, ba];
   }
   const degree = (a: number) => (doc.adj.get(a) ?? []).length;
@@ -407,7 +419,7 @@ export function bondOf(doc: Doc, ids: number[], v: unknown): [number, number] {
   for (const inner of [degree, carried]) {
     const fits: [number, number][] = [];
     for (const b of doc.bonds.values()) {
-      if (b.order !== 1 || !ids.includes(b.a1) || !ids.includes(b.a2)) continue;
+      if (b.order !== 1 || outsideValence(b) || !ids.includes(b.a1) || !ids.includes(b.a2)) continue;
       if (inner(b.a1) < 2 || inner(b.a2) < 2) continue;
       if (onAxis(b.a1, b.a2) || onAxis(b.a2, b.a1)) continue;
       // (a bond in a ring: both ends are in one ring together)
@@ -460,6 +472,10 @@ async function modelOf(doc: Doc, ids: number[], front: number, back: number) {
   if (heavy > MODEL3D_MAX_HEAVY) throw new Error(`This structure has ${Number.isFinite(heavy) ? heavy : 'too many'} atoms other than hydrogen; 3-D models are made here for up to ${MODEL3D_MAX_HEAVY}, since a bigger one takes minutes. Draw the part round the bond (cut the rest down to methyl groups), or use the Chemweave app.`);
   const fi = ex.map.indexOf(front), bi = ex.map.indexOf(back);
   if (fi < 0 || bi < 0) throw new Error('The bond must be between two atoms drawn as atoms, not inside a label.');
+  // (a bond the model doesn't have is no axis to look down, as the app's newmanWork has it)
+  if (!readMolfile(ex.molblock)?.bonds.some((b) => (b.a === fi && b.b === bi) || (b.a === bi && b.b === fi))) {
+    throw new Error('These two atoms aren\'t joined by a bond the 3-D model has, so there is nothing to look down. Give a single bond between two atoms drawn as atoms.');
+  }
   const left = deadline();
   const m: Model3d | null = await modelInWorker(ex.molblock, fi, bi, left);
   if (!m || !m.conformers.length) throw new Error('No 3-D shape could be built for this structure.');
@@ -486,7 +502,9 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
   const centres = newmanCentres(doc, readMolfile(ex.molblock), ex.map, fi, bi);
   // (the rows of the app's list: each picture down the bond once, gauche either way apart)
   const all = newmanConformers(m as NewmanMol, m.conformers, fi, bi, { drawn });
-  const conf = Math.round(optNum(p.conformer, 'conformer', 0, 0, all.length - 1));
+  // (a whole number, as the atom and group numbers are: 1.4 rounded would quietly be another conformer)
+  const conf = optNum(p.conformer, 'conformer', 0, 0, all.length - 1);
+  if (!Number.isInteger(conf)) throw new Error(`"conformer" is ${conf}: a conformer's number is a whole number from 0 to ${all.length - 1}.`);
   const view = all[conf].view;
   // (a dihedral asked for: the back atom turned from the conformer until the largest groups are that far apart)
   const turn = p.dihedral === undefined ? 0 : Math.round(norm180(num(p.dihedral, 'dihedral', -360, 360) - view.dihedral) * 100) / 100;
@@ -807,7 +825,10 @@ function groupsArg(v: unknown, count: number): StereoGroupArg[] {
       const odd = atoms.find((n) => !Number.isInteger(n));
       if (odd !== undefined) throw new Error(`groups[${i}].atoms holds ${odd}: atom numbers are whole numbers.`);
     }
-    return { type, ...(type === 'and' || type === 'or' ? { group: Math.round(optNum(g.group, `groups[${i}].group`, 1, 1, 99)) } : {}), atoms };
+    // (a whole number, as the atom numbers and "structure" are: 1.2 and 1.4 rounded would both be group 1, and two groups meant to be apart would be written as one)
+    const group = type === 'and' || type === 'or' ? optNum(g.group, `groups[${i}].group`, 1, 1, 99) : undefined;
+    if (group !== undefined && !Number.isInteger(group)) throw new Error(`groups[${i}].group is ${group}: a stereo group's number is a whole number from 1 to 99.`);
+    return { type, ...(group !== undefined ? { group } : {}), atoms };
   });
   if (groups.filter((g) => g.atoms === 'all').length && groups.length > 1) throw new Error('A group with all the stereocenters ("atoms" left out or "all") can\'t go with other groups: give each group its atoms.');
   const owner = new Map<number, number>();

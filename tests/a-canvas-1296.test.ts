@@ -14,6 +14,7 @@
 // counter-ion, marks stuck to a table's structures on Ctrl+drag, the Manuscript Check reader version,
 // and what Show Them Again, the Document Warnings box and a column of names say or do.
 
+import { hiddenObjects } from '../src/document/inner-objects';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -117,7 +118,7 @@ describe('hidden structures are left out of Show Stereo Labels and Check Structu
     // (the middle atom of each chain stands in for a stereocentre the chemistry engine found)
     const centres = new Set([shown[1], hidden[1]]);
     const toggle = runnable<() => void>(mainBody('function toggleStereoLabels('), 'toggleStereoLabels', {
-      editor: { sel: sel(), changed: () => {} },
+      editor: { sel: sel(), changed: () => {}, shownAtoms: () => shownFragments(doc).flatMap((f) => [...f]) },
       doc,
       live: { atom: (id: number) => (centres.has(id) ? { descriptor: 'R' } : null), bond: () => null },
       chem: { ready: true },
@@ -786,13 +787,13 @@ describe('outside review: what is hidden in the Warnings and the Problems box', 
   it('the Document Problems box leaves out a drawing hidden in the Selection Pane', () => {
     const contents = (n: number) => ({ atoms: [{ id: n }] });
     const objects: Record<string, unknown> = {
-      a: { kind: 'drawing', contents: contents(1) },
-      b: { kind: 'drawing', contents: contents(2), float: { hidden: true } },
-      c: { kind: 'drawing', contents: contents(3) },
+      1: { kind: 'drawing', contents: contents(1) },
+      2: { kind: 'drawing', contents: contents(2), float: { hidden: true } },
+      3: { kind: 'drawing', contents: contents(3) },
     };
     const tab = { document: { t: { objects, drawingStyle: ACS_1996 } } };
     const placed = runnable<(t: unknown) => { where: string; doc: { n: number } }[]>(mainBody('function placedDrawings('), 'placedDrawings', {
-      ws: { mainOf: (t: unknown) => t }, checkedDocs: new WeakMap(), usedObjects: () => ['a', 'b', 'c'],
+      ws: { mainOf: (t: unknown) => t }, checkedDocs: new WeakMap(), usedObjects: () => [1, 2, 3], hiddenObjects,
       structureDoc: (c: { atoms: { id: number }[] }) => ({ n: c.atoms[0].id }), cellName: () => '', rowOf: () => 0, colOf: () => 0,
     })(tab);
     expect(placed.map((p) => [p.where, p.doc.n])).toEqual([['Drawing 1', 1], ['Drawing 3', 3]]);

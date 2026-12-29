@@ -156,11 +156,11 @@ export function searchedShift(q: string): number | null {
   return m ? Number(m[1].replace('−', '-')) : null;
 }
 
-/** One number as the tables write one: 7.26, −0.5, 9.8E-11, 1e-5 (or 9.8 E-11: a space only before a signed power, so "5 E2" stays two) or with a power of ten (1.5 × 10⁻⁵, 1.5 x 10^-5, 1.5 × 10−5). */
-const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+)|\s+[eE]([-−+]\d+))?/g;
+/** One number as the tables write one: 7.26, −0.5, 9.8E-11, 1e-5 (or 9.8 E-11: a space only before a signed power, so "5 E2" stays two) or with a power of ten (1.5 × 10⁻⁵, 1.5 x 10^-5, 1.5 × 10−5). An en dash typed as the power's minus (1.2E–5) is one. */
+const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−–+]?\d+)|([-−–]\d+))|[eE]([-−–+]?\d+)|\s+[eE]([-−–+]\d+))?/g;
 /** A cell that is one number and nothing else, in any of those forms. */
 // (the same pattern, kept in step with NUMBERS)
-const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+)|\s+[eE]([-−+]\d+))?$/;
+const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−–+]?\d+)|([-−–]\d+))|[eE]([-−–+]?\d+)|\s+[eE]([-−–+]\d+))?$/;
 
 /** Words a number follows in its own right, whatever is before them. */
 const LEAD_WORDS = new Set(['to', 'and', 'or', 'at', 'from', 'between', 'below', 'above', 'under', 'over', 'than', 'vs', 'versus', 'about', 'approx', 'ca', 'circa', 'lit']);
@@ -191,6 +191,15 @@ const inFull = (t: string): string => t
   .replace(/(^|[(\[,;:<>~≤≥≈±=–]|\p{L}\.?)(\s*)–(?=\d)/gu, (all, before: string, gap: string, at: number, whole: string) =>
     (/^\p{L}/u.test(before) && !minusAfterWord(whole.slice(Math.max(0, at - 24), at + before.length), gap !== '') ? all : `${before}${gap}−`));
 
+/**
+ * A cell's text with a range's en dash that would read as a power's minus set apart: compounds 3e to 3g ("3e–3g": a whole
+ * number, a small e, and one small letter joined to the digits; kept in step with firstNumber in document/sort.ts), and
+ * portions ("3 × 10–15 mL": a power below -10 is never in mL, µL, cm³, mg, mmol or min). "3e–5" and "3 × 10–15" alone stay powers.
+ */
+const rangesApart = (t: string): string => t
+  .replace(/(^|[^\d.])(\d+e)–(?=\d+[a-z](?![\p{L}\d/]))/gu, '$1$2 – ')
+  .replace(/([×xX]\s*10)–(?=(?:1[1-9]|[2-9]\d)\s*(?:[mµμu][Ll]|mg|min|cm[3³]|mmol)(?![\p{L}\d]))/gu, '$1 – ');
+
 /** What makes a number a limit, or about right: < 7.09, ≤ −0.5, <=3, ~3. */
 const LIMIT = /^(?:[<>]=|[<>~≤≥≈])\s*/;
 
@@ -201,18 +210,42 @@ export function cellNumbers(c: Cell): number[] {
   // (a typographic minus, as the tables show negative values, counts as a minus; a power of ten is one number:
   // 9.8 × 10⁻¹¹, 1.5 x 10⁻⁵, 1.5 × 10^-5, 1.5 × 10−5 or 10-5 (its raised digits lost in a paste) and 9.8E-11 or 1e-5, as
   // the table's own Copy writes it)
-  return [...inFull(c).matchAll(NUMBERS)].map((m) => Number(plainNumber(m)));
+  return [...rangesApart(inFull(c)).matchAll(NUMBERS)].map((m) => Number(plainNumber(m)));
 }
 
 /** A number as NUMBERS or WHOLE_NUMBER matched it, written as a sheet reads one: -6.4, 9.8E-11. */
 function plainNumber(m: RegExpMatchArray): string {
-  const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5] ?? m[6])?.replace('−', '-');
+  const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5] ?? m[6])?.replace(/[−–]/, '-');
   return m[1].replace('−', '-') + (pow !== undefined ? `E${pow}` : '');
 }
 
 /** Raised digits and signs (⁻¹¹) as plain ones (-11). */
 function plainRaised(t: string): string {
   return t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]/g, (c) => (c === '⁻' ? '-' : c === '⁺' ? '+' : String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))));
+}
+
+/** Where a coupling constant starts: "J = ", "3J(H,H) = ", "J1 = ", "J1,2 = ", or "J 7.1" with no sign. */
+const COUPLINGS = /\d?J(?:\s?\([^()=;]{1,11}\)|(?:[A-Za-z]\d|[^=;\d()δ]){1,12})\s*=\s*|\d?J(?:\d(?:,?\d)?)?\s*=\s*|\d?J\s+(?=\d)/g;
+const COUPLED = /^\d+(?:\.\d+)?(?:(?:\s*(?:,|and|&|–)\s*\d+(?:\.\d+)?){0,8}\s*Hz)?/;
+const COUPLED_LIST = /^\d+(?:\.\d+)?(?:\s*(?:,|and|&|–)\s*\d+(?:\.\d+)?){0,8}/;
+
+/** A shift cell's text (its ranges with an en dash) without the numbers beside its shifts: coupling constants, counts of hydrogens or carbons (3H, 2 H, 2H-3, 1C, 2 CH3), a spectrometer's MHz, and those in a formula or an atom's number (CDCl3, C6D6, DMSO-d6, H-2). */
+function onlyShifts(t: string): string {
+  let out = '', from = 0;
+  for (const m of t.matchAll(COUPLINGS)) {
+    if (m.index < from) continue;
+    const at = m.index + m[0].length, after = t.slice(at, at + 200);
+    // (in brackets every number of the list is a coupling; outside them and with no Hz, one after a comma may be a shift)
+    const inside = /^[^()]*\)/.test(after);
+    out += t.slice(from, m.index);
+    from = at + ((inside ? COUPLED_LIST : COUPLED).exec(after)?.[0].length ?? 0);
+  }
+  return (out + t.slice(from))
+    .replace(/(^|[^\d.])\d+(?:\.\d+)?(?:\s?–\s?\d+(?:\.\d+)?)?\s?M?Hz(?![\p{L}\d])/gu, '$1 ')
+    // (a whole number: 7.26 H is a shift, and its hydrogen; and 128C one, not a count)
+    .replace(/(^|[^\d.])(?:\d+\s?H(?:[-–]\d+)?|1?\dC|\d\sC|\d+\s?[×x]\s?(?=[A-Z])|\d\s(?=CH[23]))(?![\p{Ll}\d])/gu, '$1 ')
+    .replace(/\)\d{1,2}(?=[A-Z])/g, ')')
+    .replace(/(δ?)([A-Za-z]-?)\d{1,2}(?![\d.])(?:[,–]\d{1,2}(?![\d.])){0,5}/g, (all, delta: string, letter: string) => (delta ? all : `${letter} `));
 }
 
 /** A shift cell's peaks as ranges: "3.69–3.46" (or "3.69−3.46", "3.69-3.46") is one multiplet spanning
@@ -223,7 +256,7 @@ export function cellShiftRanges(c: Cell): [number, number][] {
   const out: [number, number][] = [];
   // (a hyphen or minus sign right between two digits is the range's dash, "7.40−7.28", not a minus;
   // one after a space, "7.26 −0.50", is a minus)
-  for (const m of inFull(c).replace(/(\d)[-−](?=\d)/g, '$1–').matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?))?/g)) {
+  for (const m of onlyShifts(inFull(c).replace(/(\d)[-−](?=\d)/g, '$1–')).matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?))?/g)) {
     const a = Number(m[1].replace('−', '-'));
     const b = m[2] === undefined ? a : Number(m[2].replace('−', '-'));
     out.push([Math.min(a, b), Math.max(a, b)]);
@@ -484,6 +517,8 @@ const PROTON_LETTERS = /[(,] ?(?:br )?(?:[sm]|[dtq]{1,4}|\d{1,2}H)(?= ?[,)]|$)/;
 /** What says that it is an enthalpy after all: its standard-state or activation sign, or a unit of energy, "ΔH° (s, kJ/mol)", "ΔH (kJ/mol, DMSO)". */
 const ENTHALPY = /Δ ?H ?[°⁰⊖‡]|\bk?J ?(?:[/·] ?)?\(?(?:mol|k?g\b|K)|\bkJ\b|\bk?cal\b|\bm?eV\b/;
 /** Whether a heading names a nucleus at all. */
+/** A solvent's formula, or a frequency with no space, in a heading: their digits before a capital are no nucleus, "CD3OD", "(CD3)2CO", "101MHz". */
+const NO_NUCLEUS = /\((?:[A-Z][a-z]?\d?){1,4}\)\d[A-Z]{1,2}|(?:[A-Z][a-z]?\d{0,2}){1,6}[A-Z][a-z]?\d{0,2}|\d{1,4}(?:\.\d{1,3})? ?MHz/g;
 const NAMES_ANY = /\d[A-Z]|[δΔ][ _]?\(?[A-Z]|proton|carbon|fluorine|phosphorus|nitrogen|boron|silicon/i;
 
 /**
@@ -495,9 +530,15 @@ const NAMES_ANY = /\d[A-Z]|[δΔ][ _]?\(?[A-Z]|proton|carbon|fluorine|phosphorus
 function headingShift(heading: string): '1H' | '13C' | null {
   // (¹³C as 13C; what was decoupled, the {1H} of 31P{1H}, is not whose shifts they are)
   const whole = heading.normalize('NFKC').replace(/\{[^{}]{0,20}\}/g, '').replace(IN_BRACKETS, '$1').trim();
-  const rest = whole.replace(DECOUPLED_FROM, ' ').replace(DECOUPLED, ' ').trim();
-  // (a heading that starts with the only nucleus it names, "13C decoupled (ppm)", means a decoupled spectrum of that one)
-  const h = /^[\da-z]/i.test(whole) && whole.search(DECOUPLED) === 0 && !NAMES_ANY.test(rest) ? whole : rest;
+  const from = whole.replace(DECOUPLED_FROM, ' '), all = from.replace(DECOUPLED, ' ').trim();
+  // (the nucleus before a comma is the measured one where the heading names no other: "δ 13C, 1H-decoupled")
+  const rest = NAMES_ANY.test(all.replace(NO_NUCLEUS, (m) => (/\d(?:[A-Z]| ?MHz)/.test(m) ? ' ' : m))) ? all : from.replace(DECOUPLED, (m) => /^[^A-Za-z0-9]?(\d{1,3} ?[A-Z][a-z]?) ?,/.exec(m)?.[0].replace(',', ' ') ?? ' ').trim();
+  // (where that is the only nucleus the heading names, "13C decoupled (ppm)", "δ (ppm), 13C decoupled", it means a decoupled spectrum of that one;
+  // in brackets or with a hyphen, "shift (13C-decoupled)", what was decoupled from it)
+  const alone = /(?:^|[^A-Za-z0-9({[])(?:13 ?C|carbon(?:-13)?) (?!-)/i.test(from.replace(/[([] ?(?:13 ?C|carbon)[^()[\]]{0,60}[)\]]/gi, ' '));
+  // (nor where another word says whose shifts they are, "OH shift, 13C decoupled", "Methyl shift, 13C decoupled", or "with 13C decoupled")
+  const other = /(?:^|[^A-Za-z])(?:[CNOS]?H\d?|H-?\d{1,3}[a-z]?|methyl(?:ene)?|methine|aryl|aromatic|vinyl|HSQC|HMQC|HMBC|with|under)(?![A-Za-z\d])/i.test(from.replace(DECOUPLED, ' '));
+  const h = ((alone && !other) || (/^[\da-z]/i.test(whole) && whole.search(DECOUPLED) === 0)) && !NAMES_ANY.test(rest.replace(/\(?\bppm\b/gi, ' ').replace(NO_NUCLEUS, (m) => (/\d(?:[A-Z]| ?MHz)/.test(m) ? ' ' : m))) ? whole.replace(/\b13 C\b/, '13C') : rest;
   const named = /shift|ppm|δ/i.test(h);
   if (named && startsOther(h)) return null;
   if (/Δ/.test(h) && !/ppm|shift|NMR|δ/i.test(h.replace(/Δ/g, '')) && !(PLAIN_SHIFT.test(h) && !ENTHALPY.test(h) && !COMPUTED.test(h) && (PROTON_SPECTRUM.test(h) || DEUTERATED.test(h) || PROTON_LETTERS.test(h))) && (DIFFERENCE.test(h) || DIFFERENCE_UNIT.test(h))) return null;

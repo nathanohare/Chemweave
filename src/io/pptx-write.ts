@@ -35,7 +35,7 @@ import { embedDrawingOf } from './picture-embed';
 import { REF_FIELDS, remapField, type RefKind } from './remap-refs';
 import { cdxmlToCdx } from './cdx';
 import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
-import { extractDrawing } from './clipboard';
+import { drawingBeside } from './extract-drawing';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
 import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml } from './ooxml';
@@ -76,7 +76,7 @@ import { toOmml, mathText } from '../document/math';
 import { shapeMathPicture, shapeMathScale } from '../deck/equation';
 import { wholeSize } from '../render/crop';
 import { canvasTag, type CanvasData } from '../deck/canvas';
-import { splitCanvas, slidePrintXml, type CanvasPart } from '../deck/canvas-export';
+import { picturePrintsXml, splitCanvas, slidePrintXml, type CanvasPart } from '../deck/canvas-export';
 import { fragment, textPrint, spPrPrint, slideTablePrint } from './native-print';
 import { minOf, maxOf, pushAll } from './min-max';
 
@@ -816,8 +816,10 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
     if (ps.spaceBefore) inner += `<a:spcBef><a:spcPts val="${Math.round(ps.spaceBefore * 100)}"/></a:spcBef>`;
     if (ps.spaceAfter) inner += `<a:spcAft><a:spcPts val="${Math.round(ps.spaceAfter * 100)}"/></a:spcAft>`;
     const indent = ps.indent ?? 0;
+    // (words not painted at all, a paragraph that has left its text box, have no bullet or number either, as on screen: layout.ts)
+    const said = group.flatMap((k) => paras[k].filter((r) => r.text)), unseen = said.length > 0 && said.every((r) => r.noFill && !r.outline);
     // (the bullet's colour and size come before its font and character; tab stops after: 21.1.2.2.7)
-    if (ps.list && !ps.cont && kept?.bu && same) inner += kept.bu;
+    if (ps.list && !ps.cont && !unseen && kept?.bu && same) inner += kept.bu;
     if (ps.list) {
       // the same places as on screen: the marker one step in per level, the text after it
       const level = Math.max(0, Math.min(8, ps.level ?? 0));
@@ -827,7 +829,7 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
       const textLeft = Math.max(markLeft + (ps.list === 'number' ? 1.6 : 1.1) * em, markLeft + markW + 0.3 * em);
       attrs.push(`marL="${emu(textLeft)}"`, `indent="${ps.cont ? 0 : emu(markLeft - textLeft)}"`);
       if (level) attrs.push(`lvl="${level}"`);
-      if (ps.cont) inner += '<a:buNone/>';
+      if (ps.cont || unseen) inner += '<a:buNone/>';
       else if (ps.list === 'bullet') inner += bulletXml(m ?? '•');
       else if (ps.numType && autoNumLabel(ps.numType, 1)) {
         // PowerPoint's own numbering, kept
@@ -1040,6 +1042,9 @@ class Writer {
 
   /** The pictures of the backgrounds written, by their relationship ids (for a keyframe slide's settings print). */
   private bgPictures = new Map<string, Uint8Array>();
+  /** The file each picture's relationship (its part and id) names, and each file's print, for the prints of a canvas slide's pictures. */
+  private mediaOf = new Map<string, string>();
+  private mediaPrints = new Map<string, string>();
 
   /**
    * A picture file in ppt/media (`ext` the extension it came with, `mime` its type when known);
@@ -1057,8 +1062,11 @@ class Writer {
       path = `ppt/media/image${++this.media}.${place.ext}`;
       this.pkg.addPicture(path, bytes, place);
       this.mediaFiles.note(bytes, key, path);
+      this.mediaPrints.set(path, bytesHash(bytes));
     }
-    return this.pkg.relate(from, type, fromPpt(from, path));
+    const id = this.pkg.relate(from, type, fromPpt(from, path));
+    this.mediaOf.set(`${from} ${id}`, path);
+    return id;
   }
 
   /** The CDX made so far in this save, by a fingerprint of the CDXML it came from (drawingJob), with the notes it gave. */
@@ -1745,11 +1753,12 @@ class Writer {
         // (the slide number, footer and date are PowerPoint's own, and the title is one per slide)
         return k && !/^(Title|Slide Number|Footer|Date)\b/.test(name) ? `<p:cNvPr id="${sp}" name="!!${xmlAttr(k)}"` : all;
       });
-      const { keep, ...where } = s.part;
+      // (`view` and `moved` are worked out for the figure check each time, and are not written to the file)
+      const { keep, view: _view, moved: _moved, ...where } = s.part;
       // (and a print of its background, transition and Hide Slide, as written: a change to those in
       // PowerPoint is a change to the slide too, coordinators #710)
       const look = slideSettingsPrint(new DOMParser().parseFromString(`<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}</p:cSld>${transitionXml(s.transition)}${timing()}</p:sld>`, 'application/xml').documentElement, (x) => readTransition(x, () => undefined), (rid) => { const b = this.bgPictures.get(rid); return b ? bytesHash(b) : ''; }, shapeIdsInXml(`${GROUP}${out.join('')}`));
-      part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
+      part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look, pics: picturePrintsXml(out.join(''), (id) => this.mediaPrints.get(this.mediaOf.get(`${path} ${id}`) ?? '')) }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
     }
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
@@ -1775,7 +1784,7 @@ class Writer {
     const framed = [...sel.shapes].some((x) => d.shapes.get(x)?.frame);
     const but = (k: 'captions' | 'arrows' | 'shapes') => new Set(framed ? [...parts.apart[k]].filter((x) => !sel[k].has(x)) : []);
     const without = { captions: but('captions'), arrows: but('arrows'), shapes: but('shapes') };
-    const part = shownOle(extractDrawing(d, sel, without));
+    const part = shownOle(drawingBeside(d, sel, without));
     // (a hidden arrow in a picture of its own, split-slide's hiddenArrow: the picture is what is hidden)
     if (sel.arrows.size && !sel.atoms.size && !sel.captions.size && !sel.shapes.size) for (const r of part.arrows.values()) delete r.hidden;
     // a ChemDraw object not changed here goes back as the file had it, picture and all
@@ -1784,18 +1793,24 @@ class Writer {
     const obj = was && !was.plain ? was : undefined;
     const keptOle = obj && this.deck.oleKept?.get(obj.id);
     // (a preview that is the gray box of an earlier save is never kept: the object is drawn again)
+    // (nothing of what is hidden is said in alt text: hidden in the Selection Pane as a whole, or every shape of it)
+    const secret = !!was?.hidden || [...sel.atoms].some((a) => !!d.atoms.get(a)?.ole?.hidden) ||
+      (!sel.atoms.size && !!sel.shapes.size && [...sel.shapes].every((x) => d.shapes.get(x)?.hidden || d.shapes.get(x)?.ole?.hidden));
     if (obj && keptOle && !isPlaceholderPng(keptOle.picture) && !highlightParts(d, sel).some((h) => (anims ?? []).some((a) => partHolds(h, a.target)))) {
       const now = olePrint(d, sel);
-      if (now.print === keptOle.print) {
+      // (nor one drawn before its double bonds were set to single ones under an orbital)
+      if (now.print === keptOle.print && ![...part.bonds.values()].some((b) => b.sigma)) {
         const id = next();
         mark(sel, id);
-        out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? ((part.atoms.size || part.shapes.size === 1) && !isMadeAlt(keptOle.descr) ? '' : undefined), oleIds(d, sel), obj.hidden, this.drawingGroupsTag(d, sel, id, true)));
+        // (a hidden object keeps only the words a person wrote for it)
+        const said = secret ? contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? (isMadeAlt(keptOle.descr) ? '' : undefined) : contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? ((part.atoms.size || part.shapes.size === 1) && !isMadeAlt(keptOle.descr) ? '' : undefined);
+        out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, said, oleIds(d, sel), obj.hidden, this.drawingGroupsTag(d, sel, id, true)));
         return;
       }
     }
     // highlights animated on their own go in pictures of their own, under the structure
     const moving = highlightParts(d, sel).filter((h) => (anims ?? []).some((a) => partHolds(h, a.target)));
-    const bare = moving.length ? shownOle(extractDrawing(d, sel, without)) : part;
+    const bare = moving.length ? shownOle(drawingBeside(d, sel, without)) : part;
     for (const h of moving) {
       for (const a of h.sel.atoms) { const x = bare.atoms.get(a); if (x) { delete x.highlight; delete x.hl; } }
       for (const b of h.sel.bonds) { const x = bare.bonds.get(b); if (x) { delete x.highlight; delete x.hl; } }
@@ -1803,10 +1818,12 @@ class Writer {
     // a ChemDraw object from PowerPoint goes back as one, which opens in ChemDraw (with the drawing as made here kept beside it),
     // and so does every structure when structures are saved as ChemDraw objects
     const prog = obj?.prog ?? (this.opts.chemdrawObjects && part.atoms.size ? chemdrawProg() : undefined);
+    // (the bonds drawn single under an orbital beside the picture, which the CDXML doesn't tell)
+    const sigma = [...part.bonds.values()].flatMap((b, i) => (b.sigma ? [i] : []));
     // a structure as the file read had it: its picture as the file had it, not drawn again (not for
     // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706; nor one with
-    // R/S or E/Z labels, which the file's picture may have been made without)
-    const kept = moving.length || prog || framed && without.captions.size + without.arrows.size + without.shapes.size || showsStereo(part.atoms.values(), part.bonds.values()) ? undefined : this.keptPicture(d, sel);
+    // R/S or E/Z labels or bonds single under an orbital, which the file's picture may have been made without)
+    const kept = moving.length || sigma.length || prog || framed && without.captions.size + without.arrows.size + without.shapes.size || showsStereo(part.atoms.values(), part.bonds.values()) ? undefined : this.keptPicture(d, sel);
     // (with an EMF for a ChemDraw object's preview, whatever the setting: one from the file stays one)
     // (a structure used again, its CDXML the same and no highlight of its own moving, is drawn once for this save, each use
     // still given its own picture part; one that couldn't be drawn is not kept, and is asked for again)
@@ -1816,7 +1833,7 @@ class Writer {
     // (keyed on what the picture is drawn from: an object hidden as a whole is drawn with its parts shown, and its twin
     // shown with a part hidden on its own must not take that picture)
     const drawnCdxml = hideTaken ? writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
-    const key = moving.length || drawnCdxml.length > 2_000_000 ? null : textKey(`${prog ? 'emf' : 'png'}|${drawnCdxml}`);
+    const key = moving.length || drawnCdxml.length > 2_000_000 ? null : textKey(`${prog ? 'emf' : 'png'}|${sigma.join()}|${drawnCdxml}`);
     let pic = kept ?? await this.drawnOnce(key, bare, prog ? { emf: true } : undefined);
     if (!pic) {
       // (a structure's picture that can't be made, or that the option gives nothing for though the structure has parts: the drawing is still saved, with its CDXML, under a light gray stand-in, so it stays on its slide and opens again here)
@@ -1827,7 +1844,7 @@ class Writer {
     }
     const box = [pic.box.x1, pic.box.y1, pic.box.x2, pic.box.y2].map((v) => +v.toFixed(3)).join(' ');
     for (const h of moving) {
-      const only = shownOle(extractDrawing(d, sel, without));
+      const only = shownOle(drawingBeside(d, sel, without));
       only.onlyHighlights = true;
       for (const a of only.atoms.values()) if (!h.sel.atoms.has(a.id)) { delete a.highlight; delete a.hl; }
       for (const b of only.bonds.values()) if (!h.sel.bonds.has(b.id)) { delete b.highlight; delete b.hl; }
@@ -1869,9 +1886,10 @@ class Writer {
     mark(sel, id);
     // (the alternative text's SMILES: none when the converter fails, thrown at once or rejected)
     let smiles: string | null = null;
-    try { smiles = await this.opts.smiles?.(part) ?? null; } catch { smiles = null; }
+    // (nothing of a structure hidden in the Selection Pane: `part` is drawn whole, so it is asked of `d`)
+    try { if (!secret) smiles = await this.opts.smiles?.(part) ?? null; } catch { smiles = null; }
     // (a bracket, symbol or orbital by itself has its own)
-    const alt = contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? structureAltText(smiles);
+    const alt = contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? (secret ? undefined : structureAltText(smiles));
     if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf, was?.name, was?.hidden));
     else out.push(picXml(id, was?.name || `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt, undefined, { hidden: was?.hidden }));
   }
@@ -2088,8 +2106,10 @@ class Writer {
   }
 
   /** A zoom's still picture as one that can go in its frame: an SVG one drawn as a PNG, its SVG beside it (see rasterPoster). */
-  private drawnStill(p: Shape): Promise<{ poster: string; svg?: Uint8Array }> {
-    return this.rasterPoster(p.src!, { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) });
+  private async drawnStill(p: Shape): Promise<{ poster: string; svg?: Uint8Array }> {
+    const still = await this.rasterPoster(p.src!, { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) });
+    if (still.flat && still.svg) this.pictureLost(PICTURE_STANDIN_FLAT_NOTE);
+    return still;
   }
 
   /**
@@ -2206,8 +2226,8 @@ class Writer {
    * (a sound's loudspeaker drawn here, a poster that came in from an SVG) is drawn as a PNG (at 300
    * dots per inch, as a picture's is, its longer side held to POSTER_PX), since a video's picture is a
    * bitmap in PowerPoint's own files, and its SVG goes beside it in the picture's extension list as a
-   * picture's does (svgBlip), so it comes back as the SVG; any other is as it is (and an SVG that
-   * can't be drawn is left as it is: the video is then saved as the picture, as before).
+   * picture's does (svgBlip), so it comes back as the SVG; any other is as it is (an SVG that
+   * can't be drawn has a plain gray one, `flat`).
    */
   private async rasterPoster(poster: string, box: Rect): Promise<{ poster: string; svg?: Uint8Array; flat?: boolean }> {
     let still: { mime: string; bytes: Uint8Array; ext?: string };
@@ -2225,13 +2245,15 @@ class Writer {
     // (a box with no width or height of its own is drawn at one pixel, as a picture's is: a Summary Zoom whose
     // part has none would otherwise keep its drawing, which PowerPoint can't show, and come apart)
     const w = Math.max(box.x2 - box.x1, 1), h = Math.max(box.y2 - box.y1, 1);
-    if (!Number.isFinite(w) || !Number.isFinite(h)) return { poster };
+    // (one that can't be drawn: a plain gray beside the SVG, so the video is still saved, and comes back with its own)
+    const gray = { poster: dataUrl(placeholderPng(), 'image/png'), svg: still.bytes, flat: true };
+    if (!Number.isFinite(w) || !Number.isFinite(h)) return gray;
     const k = Math.min(300 / 72, POSTER_PX / Math.max(w, h));
     try {
       const png = await this.opts.svgToPng(new TextDecoder().decode(still.bytes), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
       return { poster: dataUrl(png, 'image/png'), svg: still.bytes };
     } catch {
-      return { poster };
+      return gray;
     }
   }
 
@@ -2515,11 +2537,12 @@ class Writer {
       }
       // a crystal structure keeps its data, so it opens in its window again
       const plate = pic?.plate ? { [TAG.plate]: JSON.stringify(pic.plate) } : {};
-      // (and a cropped equation its LaTeX, with a print of the picture it goes with)
       const seen = shown ?? baked;
-      const math = pic?.math && seen ? { [TAG.math]: JSON.stringify(pic.math), [TAG.picPrint]: `${svg ? `${bytesHash(svg)} ` : ''}${bytesHash(seen)}` } : {};
+      // (and a cropped equation its LaTeX; each with a print of the picture it goes with)
+      const math = pic?.math && seen ? { [TAG.math]: JSON.stringify(pic.math) } : {};
+      const print = (pic?.math || pic?.plate) && seen ? { [TAG.picPrint]: `${svg ? `${bytesHash(svg)} ` : ''}${bytesHash(seen)}` } : {};
       const thing = this.thingTag(pic, el);
-      return Object.keys(t).length || pic?.plate || Object.keys(math).length || zoom || Object.keys(thing).length ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, canonicalPicture(orig.mime)) } : {}), ...plate, ...math, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
+      return Object.keys(t).length || pic?.plate || Object.keys(math).length || zoom || Object.keys(thing).length ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, canonicalPicture(orig.mime)) } : {}), ...plate, ...math, ...print, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
     };
     if (baked) {
       // (the original kept is the file's own, an SVG as the SVG itself, not a drawing of it at one size: it comes back as

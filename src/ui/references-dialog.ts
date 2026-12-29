@@ -108,7 +108,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
     const authors = el('textarea', { rows: 4, value: start.authors.join('\n'), placeholder: 'One per line, Last, First: Doe, Jane A.' });
     authors.setAttribute('autofocus', '');
     inputs.set('authors', authors);
-    row('Authors', authors, undefined, 'One author per line, as "Last, First" (initials are derived). A name without a comma, such as a group, is printed as typed. Put a group with a comma in braces: {Example Chemicals, Inc.}.');
+    row('Authors', authors, undefined, 'One author per line, as "Last, First" (initials are derived). A name without a comma, such as a group, is printed as typed. Put a group in braces to cite it by its whole name: {Example and Sample}, {Example Chemicals, Inc.}.');
     const text = (key: keyof Reference, label: string, placeholder = '', tip?: string, extra?: HTMLElement) => {
       const i = el('input', { type: 'text', value: String(start[key] ?? ''), placeholder });
       i.spellcheck = false;
@@ -1037,7 +1037,9 @@ export class ReferencesDialog {
   }
 
   private async importFile(): Promise<void> {
-    if (!this.holder()) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
+    // (where they go is what is shown now, not when the file or the text arrives)
+    const key = this.group;
+    if (!this.holder(key)) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
     let f: { name: string; text: string } | null;
     try {
       f = await this.host.pickFile();
@@ -1045,11 +1047,13 @@ export class ReferencesDialog {
       this.host.flash(`Could not read the file: ${e instanceof Error ? e.message : String(e)}`, 8000);
       return;
     }
-    if (f) this.importText(f.text, f.name);
+    if (f) this.importText(f.text, f.name, key);
   }
 
   private async pasteText(): Promise<void> {
-    if (!this.holder()) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
+    // (where they go is what is shown now, not when the file or the text arrives)
+    const key = this.group;
+    if (!this.holder(key)) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
     const text = await modal<string>('ref-paste', (d, done) => {
       const area = el('textarea', { rows: 14, placeholder: 'Paste BibTeX or RIS' });
       area.setAttribute('autofocus', '');
@@ -1061,16 +1065,17 @@ export class ReferencesDialog {
       form.addEventListener('submit', (e) => { e.preventDefault(); done(area.value); });
       d.append(form);
     });
-    if (text?.trim()) this.importText(text, 'the pasted text');
+    if (text?.trim()) this.importText(text, 'the pasted text', key);
   }
 
-  private importText(text: string, from: string): void {
-    const h = this.holder();
-    if (!h) return;
+  private importText(text: string, from: string, key: string | null): void {
+    const h = this.holder(key);
+    if (!h) { this.host.flash('The list these references were for was closed, so none were added.'); return; }
     const found = parseReferenceText(text);
     const list = h.refs();
     const added = newReferences(list, found);
     if (added.length) {
+      this.group = h.key;
       this.folded.delete(h.key);
       this.selected = new Set(added.map((r) => rowKey(h.key, r.id)));
       this.anchor = rowKey(h.key, added[0].id);

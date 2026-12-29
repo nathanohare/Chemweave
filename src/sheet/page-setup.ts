@@ -5,6 +5,7 @@
 // page, and fitting to pages ignores manual breaks.
 
 import { type Range, MAX_ROWS, MAX_COLS } from './refs';
+import { maxOf, minOf } from './values';
 
 /** One header or footer: text at the left, centre and right, in Excel's codes (&P for the page number). */
 export interface HeaderFooter { left?: string; center?: string; right?: string }
@@ -253,25 +254,23 @@ export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | 
   const headW = ps?.headings ? 32 : 0, headH = ps?.headings ? 20 : 0;
   const titleW = tc ? sum(tc[0], tc[1], sizes.colW) : 0, titleH = tr ? sum(tr[0], tr[1], sizes.rowH) : 0;
   const rowBreaks = new Set(ps?.rowBreaks ?? []), colBreaks = new Set(ps?.colBreaks ?? []);
-  // (Fit To cuts the areas many times over, and one can be the whole sheet: the sizes are added up once)
-  const added = new Map<string, Sums>();
-  const sums = (key: string, lo: number, hi: number, size: (i: number) => number): Sums => {
-    let got = added.get(key);
-    if (!got) {
-      const at = new Float64Array(hi - lo + 2);
-      for (let i = lo; i <= hi; i++) at[i - lo + 1] = at[i - lo] + size(i);
-      added.set(key, (got = { from: lo, at }));
-    }
-    return got;
+  // (Fit To cuts the areas many times over, and each can be the whole sheet: the sizes are added up once, for all of them)
+  const addUp = (lo: number, hi: number, size: (i: number) => number): Sums => {
+    const at = new Float64Array(hi - lo + 2);
+    for (let i = lo; i <= hi; i++) at[i - lo + 1] = at[i - lo] + size(i);
+    return { from: lo, at };
   };
+  let rowSums: Sums | undefined, colSums: Sums | undefined;
+  const allRows = () => (rowSums ??= addUp(minOf(areas.map((R) => R.r1)), maxOf(areas.map((R) => R.r2)), sizes.rowH));
+  const allCols = () => (colSums ??= addUp(minOf(areas.map((R) => R.c1)), maxOf(areas.map((R) => R.c2)), sizes.colW));
 
   const layout = (scale: number, manual: boolean) => {
     const roomW = inner.w / (PT * scale) - headW, roomH = inner.h / (PT * scale) - headH;
     // (the title rows and columns are printed again only on pages that start after them)
     const wide = (c: number) => Math.max(1, roomW - (tc && c > tc[1] ? titleW : 0)), tall = (r: number) => Math.max(1, roomH - (tr && r > tr[1] ? titleH : 0));
-    return areas.map((R, k) => {
-      const rowStarts = manual ? cut(R.r1, R.r2, sizes.rowH, tall, rowBreaks) : cutSums(R.r1, R.r2, sums(`r${k}`, R.r1, R.r2, sizes.rowH), tall);
-      const colStarts = manual ? cut(R.c1, R.c2, sizes.colW, wide, colBreaks) : cutSums(R.c1, R.c2, sums(`c${k}`, R.c1, R.c2, sizes.colW), wide);
+    return areas.map((R) => {
+      const rowStarts = manual ? cut(R.r1, R.r2, sizes.rowH, tall, rowBreaks) : cutSums(R.r1, R.r2, allRows(), tall);
+      const colStarts = manual ? cut(R.c1, R.c2, sizes.colW, wide, colBreaks) : cutSums(R.c1, R.c2, allCols(), wide);
       return { R, rowStarts, colStarts };
     });
   };

@@ -1,6 +1,7 @@
 // PivotTables on sheets: finding a PivotTable's records in the workbook, and writing its report
 // into the cells (taking away the last one first), with the PivotCharts that chart it following.
 
+import { MAX_BLOCK } from './args';
 import type { Sheet, Workbook, CellStyle } from './workbook';
 import { mergeStyle, valueInput } from './workbook';
 import { Range, fitsOnSheet, rangesOverlap, inRange, rangeName, keyOf, rowOf, colOf } from './refs';
@@ -58,7 +59,12 @@ export function isTableOnSheet(wb: Workbook, own: { sheet: string; name: string 
 export function readSource(wb: Workbook, pt: PivotTable, home: Sheet): PivotSource | string {
   const at = sourceRange(wb, pt.source, home);
   if (typeof at === 'string') return at;
-  const block = blockValues(at.sheet, at.range);
+  const { range: R } = at, rows = Math.min(R.r2, at.sheet.lastRow) - R.r1 + 1;
+  if (rows * (R.c2 - R.c1 + 1) > MAX_BLOCK) return `The source of ${pt.name} has ${rows.toLocaleString('en-US')} rows by ${(R.c2 - R.c1 + 1).toLocaleString('en-US')} columns, too many to read. Choose only the block that holds the data.`;
+  // (a source of whole columns, most of them empty: the headings say so before every row of them is read)
+  const heads = sourceOf([...blockValues(at.sheet, { ...R, r2: R.r1 }), []]);
+  if (typeof heads === 'string') return heads;
+  const block = blockValues(at.sheet, R);
   return sourceOf(block, blockFormats(at.sheet, at.range, block));
 }
 
@@ -89,6 +95,7 @@ export const sourceText = (sheet: Sheet, r: Range): string => refersTo(sheet.nam
 export function reportOf(wb: Workbook, s: Sheet, pt: PivotTable): PivotReport | string {
   // (laid out from its records, its groups and calculated fields would be gone)
   if (filePivot(pt)?.grouped) return `${pt.name} has grouped or calculated fields from Excel, which can't be refreshed here. Refresh it in Excel.`;
+  if (filePivot(pt)?.shows) return `${pt.name} has values shown as something Excel calculates (a running total, a rank, a difference), which can't be refreshed here. Refresh it in Excel.`;
   const src = readSource(wb, pt, s);
   if (typeof src === 'string') return src;
   return layoutPivot(pt, src);
@@ -119,8 +126,11 @@ export function withoutExcelFields(wb: Workbook, s: Sheet, pt: PivotTable): Pivo
 }
 
 /** What laying a PivotTable out here took away of what Excel made for it (null when nothing). */
-export const excelFieldsNote = (pt: PivotTable): string | null =>
-  (pt.file?.made ? `${pt.name} no longer has its grouped or calculated fields from Excel (${pt.file.made.join(', ')}). Undo brings them back.` : null);
+export const excelFieldsNote = (pt: PivotTable): string | null => {
+  const made = pt.file?.made ? `no longer has its grouped or calculated fields from Excel (${pt.file.made.join(', ')})` : '';
+  const shows = pt.file?.shows ? 'shows plain values now, not the running total, rank or difference it had from Excel' : '';
+  return made || shows ? `${pt.name} ${[made, shows].filter(Boolean).join(', and ')}. Undo brings ${made ? 'them' : 'that'} back.` : null;
+};
 
 /** The cells a report fills at a PivotTable's place. */
 export function reportRange(pt: PivotTable, rep: PivotReport): Range {

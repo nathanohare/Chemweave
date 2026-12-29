@@ -28,6 +28,7 @@ import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTable
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
 import { bytesHash, sameBytes } from './ooxml';
 import { equationText } from './phonetic';
+import { MOST_UNPACKED_IN_ALL, unpackBudget } from './inflate-capped';
 import { bmpOfDib, dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
 import { hasFx, hidesPart, knownShape, tidyFx } from '../render/picture-fx';
@@ -95,6 +96,8 @@ interface CharState {
   deleted?: boolean; revised?: boolean; authDel?: number; auth?: number; dttmDel?: number; dttm?: number;
   /** \ucN: how many characters after a \uN stand in for it. */
   uc: number;
+  /** In a shape's own picture (its pib property). */
+  inPib?: boolean;
   /** A footnote nested too deep (MAX_NOTE_NESTING), read as the text of the one round it: its \\ftnalt is not that one's. */
   flatNote?: boolean;
   /** In a group of shapes (\\shpgrp). */
@@ -200,6 +203,8 @@ const OBJECT_PICTURE_NOTE = 'Embedded objects (such as spreadsheets or equations
 const OBJECT_TEXT_NOTE = 'Embedded objects (such as spreadsheets or equations) came in as the text they showed: they can\'t be edited as objects, and saving keeps only the text.';
 const OBJECT_LOST_NOTE = 'Some embedded objects (such as spreadsheets or equations) had no picture that can be shown here and were left out.';
 const objectNote = (o: { shown: boolean; picture: boolean }): string => (o.picture ? OBJECT_PICTURE_NOTE : o.shown ? OBJECT_TEXT_NOTE : OBJECT_LOST_NOTE);
+/** Said when a bitmap in a Windows Metafile is too large to work out, or the file's pictures have taken all the room there is for them. */
+const WMF_LARGE_NOTE = 'Some pictures in the older Windows Metafile (WMF) format were too large to unpack: they show as gray boxes, and are saved back unchanged.';
 /** Said when a picture is a Windows Metafile (WMF), kept but not drawn here (as docx-read's). */
 const WMF_NOTE = 'Some pictures are in the older Windows Metafile (WMF) format, which can\'t be shown here yet: they show as gray boxes, and are saved back unchanged.';
 /** Said when a table's cells could not be lined up by their edges. */
@@ -267,7 +272,7 @@ interface NoteState {
   body?: { rowDefined: boolean; rowEver: boolean; maybe: RtfReader['maybe']; held: ParaStyle[]; def: RowDef; noSect: boolean };
 }
 interface ShapeState {
-  depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean; hadText: boolean; /** Its picture as its properties give it (pib), its turn, and whether it is hidden. */ pib?: RtfReader['pict']; rot?: number; hidden?: boolean; /** A picture was read in its result. */ shown?: boolean;
+  depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean; hadText: boolean; /** Its picture as its properties give it (pib), its turn and flips, and whether it is hidden. */ pib?: RtfReader['pict']; rot?: number; flipH?: boolean; flipV?: boolean; hidden?: boolean; /** A picture was read in its result. */ shown?: boolean;
   /** A picture shape's cropping (its cropFromLeft... properties), as fractions of the picture's size. */
   crop?: { l?: number; t?: number; r?: number; b?: number };
 }
@@ -443,7 +448,7 @@ function dttmDate(n: number | undefined): string {
 }
 
 /** A picture shape's cropping properties (RTF 1.9.1, Drawing Object Properties; [MS-ODRAW] 2.3.23, Blip properties): 65536ths of the picture cut off each side. */
-const SHAPE_PROPS = new Set(['cropFromLeft', 'cropFromTop', 'cropFromRight', 'cropFromBottom', 'rotation', 'fHidden']);
+const SHAPE_PROPS = new Set(['cropFromLeft', 'cropFromTop', 'cropFromRight', 'cropFromBottom', 'rotation', 'fFlipH', 'fFlipV', 'fHidden']);
 
 /** RTF's \levelnfc numbering formats as ours (RTF 1.9.1, List Table: 0 Arabic, 1 and 2 upper and lower Roman, 3 and 4 upper and lower letters). */
 const NFC_FORMAT: Record<number, NumFormat> = { 0: 'decimal', 1: 'upperRoman', 2: 'lowerRoman', 3: 'upperLetter', 4: 'lowerLetter', 22: 'decimal' };
@@ -496,6 +501,8 @@ class RtfReader {
   private fontCp = new Map<number, number>();
   /** The file's code page for \'hh characters (\ansicpg; Windows-1252 when it says none). */
   private cp = 1252;
+  /** What the bitmaps in this file's Windows Metafiles may take in all, read 6 bytes a pixel (dibInWmf). */
+  private wmfBudget = unpackBudget(MOST_UNPACKED_IN_ALL);
   /** The paragraph being read began after a line break (\line): a soft line of the one before. */
   private soft = false;
   /** The shape property being read (\sn, \sv). */
@@ -596,7 +603,7 @@ class RtfReader {
   private maybe: { raw: { runs: TextRun[]; paras: ParaStyle[]; tail?: ParaStyle }[]; cells: number; /** A \\sect or \\page read in these cells, and where (the cell, and the paragraphs of it ended before): put in the body only if the cells are not a row's. */ breaks?: { kind: 'sect' | 'page'; cell: number; paras: number; /** The section a \\sect begins: what is said about it after the break is kept here. */ sec?: SectState }[]; /** The section before the first \\sect among them, and whether it was a later one: gone back to if the cells are a row's. */ was?: { sec: SectState; later: boolean } } | null = null;
   /** Empty paragraphs that stand between a row's cells, put after the table when it ends. */
   private held: ParaStyle[] = [];
-  private cell: { runs: TextRun[]; paras: ParaStyle[] } = { runs: [], paras: [] };
+  private cell: { runs: TextRun[]; paras: ParaStyle[]; /** Its lists as they are shown: each cell's are counted by themselves. */ shown?: ListCounter } = { runs: [], paras: [] };
 
   /** Saved here (writeRtf names this program as the file's generator): its tables as wide as they were made. */
   private own: boolean;
@@ -925,7 +932,7 @@ class RtfReader {
       }
       this.name = ''; this.curStyleAlign = undefined; this.styleNum = 0;
     }
-    if (d === 'pict' && parent !== 'pict') { if (this.shape && this.stack.some((x) => x.dest === 'pib')) { this.shape.pib ??= this.pict; this.pict = null; } else this.endPicture(); }
+    if (d === 'pict' && parent !== 'pict') { if (this.shape && this.stack[this.stack.length - 1]?.inPib) { this.shape.pib ??= this.pict; this.pict = null; } else this.endPicture(); }
     if (d === 'xe' && parent !== 'xe') this.endEntry();
     if (d === 'sp' && parent !== 'sp') this.endShapeProperty();
     if (this.note && this.stack.length === this.note.depth) this.endNote();
@@ -1268,9 +1275,10 @@ class RtfReader {
     try { return this.look(); } finally { this.st = inner; }
   }
 
-  /** A table cell's paragraph: its bookmarks read so far stay on it, not on the paragraph after the table. */
-  private cellParaStyle(): ParaStyle {
-    const ps = this.paraStyle();
+  /** A table cell's paragraph: its bookmarks read so far stay on it, not on the paragraph after the table. `kept`: false for one that ends the cell after a \\par and is left out (finishCell), so never counted in its list. */
+  private cellParaStyle(kept = true): ParaStyle {
+    // (a list goes on from cell to cell, and past the table, as Word counts it; cells that may be ordinary paragraphs are counted when that is known: settleMaybe)
+    const ps = this.paraStyle(this.maybe || !kept ? null : { shown: (this.cell.shown ??= new ListCounter()), words: (this.note ? this.countIn(this.note) : this.body).words });
     if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
     // (and its index and authority entries)
     if (this.xe.length) { ps.xe = this.xe; this.xe = []; }
@@ -1682,7 +1690,7 @@ class RtfReader {
     // a shape property (RTF 1.9.1, Drawing Object Properties: {\sp{\sn name}{\sv value}}): only a picture's cropping is read
     if (st.dest === 'sp' || st.dest === 'sn' || st.dest === 'sv') {
       if (w === 'sn' && st.dest === 'sp') st.dest = 'sn';
-      else if (w === 'sv' && st.dest === 'sp' && this.spName.trim() === 'pib' && this.shape && !this.shape.hadText) st.dest = 'pib';
+      else if (w === 'sv' && st.dest === 'sp' && this.spName.trim() === 'pib' && this.shape && !this.shape.hadText) { st.dest = 'pib'; st.inPib = true; }
       else if (w === 'sv' && st.dest === 'sp') st.dest = SHAPE_PROPS.has(this.spName.trim()) ? 'sv' : 'skip';
       else if (w === 'bin') this.skipBin(n);
       else if (w === 'uc') st.uc = n ?? 1;
@@ -2263,6 +2271,8 @@ class RtfReader {
     const sh = this.shape;
     if (!sh || !SHAPE_PROPS.has(name) || !Number.isFinite(v)) return;
     if (name === 'rotation') { sh.rot = v; return; }
+    if (name === 'fFlipH') { sh.flipH = v !== 0; return; }
+    if (name === 'fFlipV') { sh.flipV = v !== 0; return; }
     if (name === 'fHidden') { sh.hidden = v !== 0; return; }
     const side = ({ cropFromLeft: 'l', cropFromTop: 't', cropFromRight: 'r', cropFromBottom: 'b' } as const)[name as 'cropFromLeft'];
     (sh.crop ??= {})[side] = Math.max(0, v / 65536);
@@ -2288,7 +2298,13 @@ class RtfReader {
     if (meta) {
       // (a Windows metafile that holds an enhanced one, or a bitmap alone, is read as that; any other is kept as it is)
       const emf = type === 'wmf' ? emfInWmf(bytes) : bytes;
-      const dib = type === 'wmf' && !emf ? dibInWmf(bytes) : null;
+      // (a bitmap drawn whole on the page is worked out as the picture, as CDXML's are, but what
+      // every such picture of the file takes is kept to one budget: 6 bytes a pixel read, about
+      // what it takes while it is worked out, so a file of many large ones can't hold the window
+      // for a minute. Past it, those pictures are left out and said once.)
+      const dib = type === 'wmf' && !emf
+        ? dibInWmf(bytes, Math.min(50e6, Math.max(0, this.wmfBudget.left) / 6), (pixels) => { this.wmfBudget.left -= pixels * 6; }, () => { this.warnings.add(WMF_LARGE_NOTE); })
+        : null;
       const got = emf && pictureMime('', emf) === 'image/x-emf' ? { bytes: emf, type: 'image/x-emf' } : dib && bmpOfDib(dib);
       const file = got || type !== 'wmf' ? null : wmfFile(bytes, p.goalW ?? (p.w ?? 100) * unit, p.goalH ?? (p.h ?? 100) * unit);
       if (got) { ({ bytes, type } = got); px = imageSize(bytes, type) ?? undefined; }
@@ -2314,8 +2330,17 @@ class RtfReader {
     const r4 = (v: number) => Math.round(v * 10000) / 10000;
     const o: Extract<DocObject, { kind: 'picture' }> = { kind: 'picture', src, w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100, ...(px ? { px } : {}), ...(cut ? { crop: { l: r4(crop.l), t: r4(crop.t), r: r4(crop.r), b: r4(crop.b) } } : {}) };
     const sh = this.shape;
-    // (as large as its shape, up to the most a picture is read as; a turned one keeps its own size, as its shape's box is the turned one's)
-    if (ofShape && sh && !sh.rot && sh.r > sh.l && sh.b > sh.t) { o.w = Math.round((Math.min(sh.r - sh.l, 31680) / TWIP) * 100) / 100; o.h = Math.round((Math.min(sh.b - sh.t, 31680) / TWIP) * 100) / 100; }
+    // (as large as its shape, up to the most a picture is read as; half a turn leaves the box as it is; one turned by another angle keeps its own size, as its shape's box is the turned one's)
+    if (ofShape && sh && !(((sh.rot ?? 0) / 65536) % 180) && sh.r > sh.l && sh.b > sh.t) { o.w = Math.round((Math.min(sh.r - sh.l, 31680) / TWIP) * 100) / 100; o.h = Math.round((Math.min(sh.b - sh.t, 31680) / TWIP) * 100) / 100; }
+    // (a quarter turn: the shape's box is that of the picture turned)
+    if (ofShape && sh?.rot && (sh.rot / 65536) % 180 && !((sh.rot / 65536) % 90) && sh.r > sh.l && sh.b > sh.t) { o.w = Math.round((Math.min(sh.b - sh.t, 31680) / TWIP) * 100) / 100; o.h = Math.round((Math.min(sh.r - sh.l, 31680) / TWIP) * 100) / 100; }
+    // (its shape's turn, in 65536ths of a degree, and flips: the picture its properties hold is as it was before them, one read as the shape's result is not)
+    if (ofShape && sh) {
+      const rot = Math.round(((((sh.rot ?? 0) / 65536) % 360 + 360) % 360) * 100) / 100;
+      if (rot && rot < 360) o.rot = rot;
+      if (sh.flipH) o.flipH = true;
+      if (sh.flipV) o.flipV = true;
+    }
     if (sh) sh.shown = true;
     this.place(o, this.outerLook());
   }
@@ -2613,7 +2638,8 @@ class RtfReader {
 
   private endCell(): void {
     this.splitRef();
-    const last = this.cellParaStyle();
+    const before = this.cell.runs, end = before[before.length - 1];
+    const last = this.cellParaStyle(!end || !endsPara(before, end.text));
     if (this.maybe) { this.maybe.raw.push({ ...this.cell, tail: last }); this.maybe.cells++; }
     this.row.push(finishCell(this.cell, last));
     this.cell = { runs: [], paras: [] };
@@ -2988,6 +3014,8 @@ function finishCell(c: { runs: TextRun[]; paras: ParaStyle[] }, last: ParaStyle)
   // (a cell ending in \par before \cell, as pandoc writes it: that \par's paragraph is the last one, its marks, index entries and citations kept)
   const ended = ends ? c.paras[count - 1] : undefined;
   const tail: ParaStyle = { ...last };
+  // (nor is that paragraph's list number the one after it)
+  if (ended && ended.list === last.list) { delete tail.startAt; delete tail.restart; if (ended.startAt !== undefined) tail.startAt = ended.startAt; if (ended.restart) tail.restart = true; }
   for (const k of ['marks', 'xe', 'ta'] as const) {
     const got = [...(ended?.[k] ?? []), ...(last[k] ?? [])];
     if (got.length) (tail as Record<string, unknown>)[k] = got;
@@ -4240,7 +4268,7 @@ class RtfWriter {
     const runsOf = splitParagraphs(t.runs), ends = endRevs(t.runs);
     const own = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
     // a line after a line break (Shift+Enter) that looks otherwise than the one above is a paragraph of its own here, with no space above it
-    const paras = laidParas(own);
+    const paras = laidParas(own, ownParagraph(t));
     let out = '';
     // each item's list, and its number or bullet as shown here (levels, Start At, restarts, numbering schemes)
     const at = this.listing(paras);

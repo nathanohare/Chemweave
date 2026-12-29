@@ -27,7 +27,7 @@ import type { ContentControl, KeptParts } from '../io/kept-parts';
 import type { ChartBox } from '../sheet/chart-box';
 import type { DocHyphenation } from '../text/hyphenate';
 import { allHf, hfObjectIds } from './hf-bodies';
-import { innerObjects, objectsInText, type PageOf } from './inner-objects';
+import { innerObjects, innerPlaces, MOST_WORDS, objectsInText, type PageOf } from './inner-objects';
 import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldDoc, type FieldObj } from './fields';
 import { pushAll } from '../io/min-max';
 
@@ -38,6 +38,8 @@ export const OBJECT_CHAR = '￼';
 export interface NamedStyle {
   /** Word's style id (Normal, Heading1…), so files keep their styles. */
   id: string;
+  /** The settings that stayed when the style it is based on changed them: its own, though that one comes to have the same. */
+  own?: string[];
   /** The name shown (Heading 1). */
   name: string;
   font: string;
@@ -94,6 +96,8 @@ export interface NamedStyle {
 export interface CharStyle {
   id: string;
   name: string;
+  /** The settings that stayed when the style it is based on changed them (NamedStyle.own). */
+  own?: string[];
   font?: string;
   size?: number;
   bold?: boolean;
@@ -970,13 +974,19 @@ export function wholeLines(t: DocText, first: number, last: number): [number, nu
   return wholeParas(t.paras, first, last, ownParagraph(t));
 }
 
+/** The kinds of object that are a paragraph of their own (ownParagraph). */
+const OWN_PARAGRAPH: ReadonlySet<string | undefined> = new Set(['table', 'bib', 'toc', 'tof', 'index', 'toa']);
+
 /** Whether a paragraph is a table, contents or reference list in the text, which no line goes on from or into (one in a text box or a note is not in this paragraph). */
 export function ownParagraph(t: Pick<DocText, 'runs' | 'objects'>): (p: number) => boolean {
   const own = new Set<number>();
-  let p = 0;
-  for (const r of t.runs) {
-    if (r.obj !== undefined) { if (['table', 'bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[r.obj]?.kind)) own.add(p); } else for (const ch of r.text) if (ch === '\n') p++;
-  }
+  // (asked at each layout: the paragraphs are counted only as far as the last such object)
+  let p = 0, counted = 0;
+  t.runs.forEach((r, i) => {
+    if (r.obj === undefined || !OWN_PARAGRAPH.has(t.objects[r.obj]?.kind)) return;
+    for (; counted < i; counted++) if (t.runs[counted].obj === undefined) p += paraCount(t.runs[counted].text) - 1;
+    own.add(p);
+  });
   return (k) => own.has(k);
 }
 
@@ -1025,10 +1035,24 @@ export function modifyStyle(t: DocText, s: NamedStyle): DocText {
 }
 
 /** A style after the one it is based on changed from `from` to `to`: each of `keys` it had as that one did follows it (`was` gives a setting as it counts: none is off, and no lines). */
-function inherited<S extends object>(s: S, from: S, to: S, keys: readonly (keyof S)[], was: (x: S, k: keyof S) => unknown): S {
+function inherited<S extends { own?: string[] }>(s: S, from: S, to: S, keys: readonly (keyof S)[], was: (x: S, k: keyof S) => unknown): S {
   const out = { ...s };
-  for (const k of keys) if (was(from, k) !== was(to, k) && was(s, k) === was(from, k)) out[k] = to[k];
+  const own = new Set(s.own);
+  for (const k of keys) {
+    if (was(from, k) === was(to, k) || own.has(k as string)) continue;
+    // (one that differs is the style's own from now on: it stays when the other passes through the same value)
+    if (was(s, k) === was(from, k)) out[k] = to[k]; else own.add(k as string);
+  }
+  if (own.size) out.own = [...own];
   return out;
+}
+
+/** A style changed by hand from `old`: what was changed is no longer noted as its own (`own`), as it may now be as the style it is based on has it. */
+function settled<S extends { own?: string[] }>(s: S, old: S | undefined): S {
+  if (!s.own || !old) return s;
+  const own = s.own.filter((k) => JSON.stringify(s[k as keyof S]) === JSON.stringify(old[k as keyof S]));
+  const { own: _own, ...rest } = s;
+  return own.length ? { ...s, own } : rest as S;
 }
 
 /** The styles to change with `first` (changed from `old`), each after the one it is based on, as [the style, what it was]. */
@@ -1058,6 +1082,7 @@ const PASSED_KEYS = ['font', 'size', 'bold', 'italic', 'color', ...PARA_KEYS, 'b
  */
 export function changeStyle(t: DocText, s: NamedStyle): DocText {
   const old = t.styles[s.id];
+  s = settled(s, old);
   let out = modifyStyle(t, s);
   if (!old) return out;
   const value = (x: NamedStyle, k: keyof NamedStyle): unknown => {
@@ -1088,7 +1113,7 @@ type InnerPlace = 'cell' | 'box' | 'note' | 'header';
 interface InnerText { runs: TextRun[]; paras?: ParaStyle[] }
 
 /** The document with `f` made of each text its objects hold (table cells, text boxes, notes) and of its and its sections' formatted headers and footers. What `f` gives back as it was stays the same object. */
-function mapInnerTexts(t: DocText, f: <X extends InnerText>(x: X, where: InnerPlace) => X): DocText {
+export function mapInnerTexts(t: DocText, f: <X extends InnerText>(x: X, where: InnerPlace) => X): DocText {
   let changed = false;
   const objects: DocText['objects'] = { ...t.objects };
   for (const [k, o] of Object.entries(t.objects)) {
@@ -1181,7 +1206,7 @@ export function newParaStyle(t: DocText, name: string, para: number, look: rt.Ru
   const from = styleOf(t, p);
   const id = styleIdFor(name, (x) => !!t.styles[x] || !!charStylesOf(t)[x] || !!t.kept?.styles?.some((k) => k.id === x));
   const s: NamedStyle = {
-    ...from, id, name: name.trim() || id, custom: true, outline: undefined, link: undefined, basedOn: undefined, wnum: undefined,
+    ...from, id, name: name.trim() || id, custom: true, outline: undefined, link: undefined, basedOn: undefined, own: undefined, wnum: undefined,
     font: look.font ?? from.font, size: look.size ?? from.size, bold: !!look.bold, italic: !!look.italic, color: look.color,
     keepLines: p.keepLines, noWidow: p.noWidow, rtl: p.rtl, align: p.align ?? 'left', spaceBefore: p.spaceBefore ?? 0, spaceAfter: p.spaceAfter ?? 0, line: p.line ?? 1,
     indent: p.indent ?? 0, firstLine: p.firstLine ?? 0, keepNext: !!p.keepNext, next: undefined,
@@ -1297,25 +1322,40 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
   const old = charStylesOf(t)[s.id];
   const charStyles = { ...(t.charStyles ?? {}), [s.id]: s };
   if (!old) return { ...t, charStyles };
-  const styled = (runs: TextRun[]): TextRun[] => rt.normalizeRuns(runs.map((r) => {
-    if (r.cstyle !== s.id) return r;
-    const out: Record<string, unknown> = { ...r };
-    for (const k of CHAR_KEYS) {
-      if (s[k] === old[k]) continue;
-      // what the style gave changes; what was changed by hand stays
-      if (old[k] === undefined || (r[k] ?? undefined) === (old[k] || undefined)) out[k] = s[k] === false ? undefined : s[k];
-    }
-    return out as unknown as TextRun;
-  }));
-  return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs) }, (x) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs) } : x));
+  const styled = (runs: TextRun[], paras: ParaStyle[] | undefined, where?: InnerPlace): TextRun[] => {
+    const plainText = where === 'cell' ? runs.filter((x) => x.text.trim() && x.cstyle !== s.id) : null;
+    /** The sizes and fonts of a cell's text that isn't in this style. */
+    const cell = plainText && { size: new Set(plainText.slice(0, 200).map((x) => x.size)), font: new Set(plainText.slice(0, 200).map((x) => x.font)) };
+    return mapInnerRuns(runs, (r, p) => {
+      if (r.cstyle !== s.id) return r;
+      // (a note's or header's text with no style named is drawn smaller than Normal's)
+      const plain = paras?.[p]?.style ? undefined : where, N = plain === 'note' ? noteStyle(t) : styleOf(t, paras?.[p]);
+      const para = runStyleOf(plain === 'header' ? { ...N, size: Math.min(10, N.size) } : N);
+      const out: Record<string, unknown> = { ...r };
+      for (const k of CHAR_KEYS) {
+        if (s[k] === old[k]) continue;
+        // what the style gave changes, or, where it gave nothing, what the paragraph's style gives; what was changed by hand stays
+        const had = r[k] ?? undefined;
+        // (a cell's size and font can be the table style's, which its runs say as if set by hand: they are by hand where the cell's other text has another)
+        const table = !!cell && (k === 'size' || k === 'font') && [...cell[k]].every((v) => v === r[k]);
+        if (had === (old[k] || undefined) || (old[k] === undefined && (table || had === (para[k as keyof typeof para] || undefined)))) out[k] = s[k] === false ? undefined : s[k];
+      }
+      return out as unknown as TextRun;
+    });
+  };
+  return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs, t.paras) }, (x, where) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs, x.paras, where) } : x));
 }
 
 /** Change a character style by hand, and with it the ones based on it (changeStyle). */
 export function changeCharStyle(t: DocText, s: CharStyle): DocText {
+  // (no underline, no kind of one)
+  if (!s.underline && s.ukind) { const { ukind: _u, ...rest } = s; s = rest; }
   const all = charStylesOf(t), old = all[s.id];
+  s = settled(s, old);
   let out = modifyCharStyle(t, s);
   if (!old) return out;
-  for (const x of passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, [...CHAR_KEYS, 'ukind'], (z, k) => z[k]))) out = modifyCharStyle(out, x);
+  // (a color is the same in either case)
+  for (const x of passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, CHAR_KEYS, (z, k) => (k === 'color' ? z.color?.toLowerCase() : z[k])))) out = modifyCharStyle(out, x);
   return out;
 }
 
@@ -1411,7 +1451,8 @@ export function equationRun(id: number, style: rt.RunStyle): TextRun {
  * leaves out (`gone`) is left out with all it holds, but for its paragraph breaks.
  */
 export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>, cellBreaks = false, gone?: (r: TextRun) => boolean): TextRun[] {
-  if (!gone && !Object.values(t.objects).some((o) => o.kind === 'table' || o.kind === 'textbox' || o.kind === 'note')) return t.runs;
+  // (only those in these runs: a document can have thousands of others, and thousands of headers to ask for)
+  if (!gone && !t.runs.some((r) => { const o = r.obj !== undefined ? t.objects[r.obj] : undefined; return o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note'; })) return t.runs;
   const out: TextRun[] = [];
   const seen = new Set<number>();
   const add = (runs: TextRun[]) => {
@@ -1716,9 +1757,9 @@ export function hfFieldsLeftOut(t: Parameters<typeof hfObjects>[0], gone?: (r: T
 /**
  * What a text's fields show (`t.shown`) with what those in its headers and footers do: the words of a bookmark there, which a reference in
  * the text or in another header shows. A page number there is the one its section starts on. `forHf`: asked for by a reference in a header or
- * footer, which needs nothing worked out where it is the only field there.
+ * footer, which needs nothing worked out where it is the only field there. `also`: the text's own references, worked out with those.
  */
-export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, forHf = false): Map<number, string> {
+export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, forHf = false, also: readonly [number, FieldObj, number][] = []): Map<number, string> {
   const all = new Map(t.shown), objects = t.objects ?? {}, theirs = hfObjects({ objects, hf: t.hf, paras: t.paras }, t.gone).filter(([id]) => !all.has(id));
   if (forHf && theirs.length < 2) return all;
   for (const [id] of theirs) {
@@ -1727,16 +1768,99 @@ export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, fo
     else if (o?.kind === 'si') all.set(id, o.text || '??');
     else if (o?.kind === 'seq' && o.text) all.set(id, o.text);
   }
-  const doc = { ...t, shown: all };
-  for (const words of [false, true]) {
-    const cache = {};
-    for (const [id, para] of theirs) {
-      const o = objects[id];
-      if (o?.kind === 'field' && (o.code === 'ref') === words) all.set(id, fieldText(o, doc, para, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
-    }
+  const doc = { ...t, shown: all }, cache = {}, refs: [number, FieldObj, number][] = [];
+  for (const [id, para] of theirs) {
+    const o = objects[id];
+    if (o?.kind !== 'field') continue;
+    if (o.code === 'ref') refs.push([id, o, para]);
+    else all.set(id, fieldText(o, doc, para, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
   }
+  refWords([...refs, ...also], doc, pages, pageCount);
   return all;
 }
+
+/** A reference among a bookmark's words, before those are known: its ID between two codes that no text can have. */
+const REF_AT = /\uFDD0(\d+)\uFDD1/g;
+/** The most that references holding others show in all: past this, one shows its words without those in it (a small made-up file could ask for more than fits in memory). */
+const MOST_REF_WORDS = 2_000_000;
+/** The most that is looked through for references in others' words, in all: a small made-up file can have thousands of bookmarks on one long paragraph. Those past it show nothing. */
+const MOST_REF_READ = 4_000_000;
+/**
+ * What references to bookmarks show (each with the paragraph it is in), put into `t.shown`: a bookmark's words can hold another
+ * reference, whose words are part of them. Worked out once for each bookmark. Where bookmarks hold one another in a circle, each
+ * shows its words without the references that go round in it.
+ */
+function refWords(refs: readonly [number, FieldObj, number][], t: FieldDoc & { shown: Map<number, string> }, pages?: PageOf, pageCount?: number): void {
+  const markOf = new Map(refs.map(([id, o]) => [id, (o.target ?? '').toLowerCase()])), plain = new Map<string, string>(), cache = {};
+  for (const [id] of refs) t.shown.set(id, `\uFDD0${id}\uFDD1`);
+  let toRead = MOST_REF_READ;
+  for (const [id, o, para] of refs) {
+    const mark = markOf.get(id)!;
+    if (plain.has(mark)) continue;
+    const text = toRead > 0 ? fieldText(o, t, para, pages, pageCount, cache) : '';
+    toRead -= text.length;
+    plain.set(mark, text);
+  }
+  // (one list for all the bookmarks with the same words, those on one paragraph)
+  const lists = new Map<string, string[]>();
+  const within = (mark: string): string[] => {
+    const text = plain.get(mark) ?? '';
+    let list = lists.get(text);
+    if (!list) lists.set(text, list = [...new Set([...text.matchAll(REF_AT)].flatMap((m) => markOf.get(Number(m[1])) ?? []))]);
+    return list;
+  };
+  const done = new Map<string, string>(), bare = new Map<string, string>();
+  let left = MOST_REF_WORDS;
+  /** The words of a bookmark with those of the references in them, but for the ones `round` in a circle with it. */
+  const words = (mark: string, round: ReadonlySet<string>): string => {
+    const text = plain.get(mark)!, own = text.replace(REF_AT, (at, n: string) => (markOf.has(Number(n)) ? '' : at));
+    if (own === text) return text;
+    bare.set(mark, own.trim());
+    let room = Math.max(0, Math.min(MOST_WORDS, left) - own.length);
+    const all = text.replace(REF_AT, (at, n: string) => {
+      const of = markOf.get(Number(n));
+      if (of === undefined) return at;
+      if (round.has(of)) return '';
+      // (cut before the half of a character that takes two)
+      const w = (done.get(of) ?? '').slice(0, room).replace(/[\uD800-\uDBFF]$/, '');
+      room -= w.length;
+      return w;
+    }).trim();
+    left -= all.length;
+    return all;
+  };
+  // (Tarjan's strongly connected components, without recursion: each circle of bookmarks comes after all that it holds)
+  const index = new Map<string, number>(), low = new Map<string, number>(), open: string[] = [], isOpen = new Set<string>();
+  const begin = (mark: string): { mark: string; next: string[]; at: number } => { index.set(mark, index.size); low.set(mark, index.size - 1); open.push(mark); isOpen.add(mark); return { mark, next: within(mark), at: 0 }; };
+  for (const start of plain.keys()) {
+    if (index.has(start)) continue;
+    // bounded: each bookmark begins once, and each one within it is looked at once
+    for (const path = [begin(start)]; path.length;) {
+      const here = path[path.length - 1], { mark } = here, next = here.next[here.at++];
+      if (next !== undefined) {
+        if (!index.has(next)) path.push(begin(next));
+        else if (isOpen.has(next)) low.set(mark, Math.min(low.get(mark)!, index.get(next)!));
+        continue;
+      }
+      path.pop();
+      const up = path[path.length - 1]?.mark;
+      if (up !== undefined) low.set(up, Math.min(low.get(up)!, low.get(mark)!));
+      if (low.get(mark) !== index.get(mark)) continue;
+      const circle = new Set(open.splice(open.lastIndexOf(mark)));
+      for (const m of circle) { isOpen.delete(m); done.set(m, words(m, circle)); }
+    }
+  }
+  // (many references to one bookmark share its words, and count each time: they are all laid out)
+  let shows = MOST_REF_WORDS;
+  for (const [id] of refs) {
+    const mark = markOf.get(id)!, all = done.get(mark) ?? '', own = bare.get(mark);
+    if (own !== undefined) shows -= all.length;
+    t.shown.set(id, own !== undefined && shows < 0 ? own : all);
+  }
+}
+
+/** The letters that the references in a caption's text bring into its label, at most: with captions that each refer to the one before, a label doubled with each. */
+const MOST_IN_LABEL = 5000;
 
 /**
  * What each field shows: a caption's number counts the captions of its name before it (the
@@ -1788,6 +1912,11 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     const lined = flatRuns({ runs: top, objects: t.objects }, true, gone);
     const text = rt.plainText(lined);
     const at = objectOffsets(lined);
+    const places: number[] = [];
+    for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 0xfffc) places.push(i);
+    const objAt = new Map<number, number | undefined>();
+    let off = 0;
+    for (const r of lined) { if (r.obj !== undefined) for (let k = 0; k < r.text.length; k++) objAt.set(off + k, r.obj); off += r.text.length; }
     let everything: Map<number, string> | null = null;
     // (what a caption with no reference of its own shows is found once for all the references to it, of which there can be thousands)
     const labels = new Map<number, string>();
@@ -1806,8 +1935,16 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
       let label = labels.get(target);
       if (label === undefined) {
-        let again = false;
-        label = labelText(text, target, (i) => { const x = objectAtChar(lined, i); again ||= x !== undefined && t.objects[x]?.kind === 'ref'; return x; }, shown).split(SEQ_HIDDEN_TEXT).join('').trim();
+        let again = false, room = MOST_IN_LABEL;
+        label = labelText(text, target, places, (i) => {
+          const x = objAt.get(i), says = x === undefined ? '' : shown.get(x) ?? '';
+          if (x === undefined || t.objects[x]?.kind !== 'ref') return says;
+          // (cut before the half of a character that takes two)
+          const some = says.length > room ? says.slice(0, room).replace(/[\uD800-\uDBFF]$/, '') : says;
+          again = true;
+          room -= some.length;
+          return some;
+        }).split(SEQ_HIDDEN_TEXT).join('').trim();
         if (!again) labels.set(target, label);
       }
       shown.set(id, label);
@@ -1817,19 +1954,19 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
-    let doc = { runs: top, paras: t.paras ?? [], objects: t.objects, hf: t.hf, props: t.props, gone, shown };
-    // (a reference to a bookmark's words last, each round with its own idea of the words: the other fields in them are part of those, also those in the headers and footers)
-    for (const words of [false, true]) {
-      const refs = words && order.some((id) => { const o = t.objects[id]; return o?.kind === 'field' && o.code === 'ref'; });
-      if (refs) doc = { ...doc, shown: withHfFields(doc, pages, pageCount) };
-      const cache = {};
-      for (const id of order) {
-        const o = t.objects[id];
-        if (o?.kind !== 'field' || (o.code === 'ref') !== words) continue;
-        const text = fieldText(o, doc, at.get(id) ?? 0, pages, pageCount, cache) || (needsPages(o) ? '1' : '');
-        shown.set(id, text);
-        doc.shown.set(id, text);
-      }
+    // (a page number in a table is its row's, in a text box or an endnote its own)
+    const inside = pages && order.some((id) => { const o = t.objects[id]; return o?.kind === 'field' && o.code === 'page'; }) ? innerPlaces({ runs: top, objects: t.objects }) : undefined;
+    const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, hf: t.hf, props: t.props, gone, shown }, cache = {}, refs: [number, FieldObj, number][] = [];
+    for (const id of order) {
+      const o = t.objects[id], para = at.get(id) ?? 0;
+      if (o?.kind !== 'field') continue;
+      if (o.code === 'ref') refs.push([id, o, para]);
+      else shown.set(id, fieldText(o, doc, para, pages, pageCount, cache, inside?.get(id)) || (needsPages(o) ? '1' : ''));
+    }
+    // (a reference to a bookmark's words last, with its own idea of the words: the other fields in them are part of those, also those in the headers and footers)
+    if (refs.length) {
+      const all = withHfFields(doc, pages, pageCount, false, refs);
+      for (const [id] of refs) shown.set(id, all.get(id)!);
     }
   }
   return shown;
@@ -1913,7 +2050,7 @@ export function objectParas(t: Pick<DocText, 'runs' | 'objects'>): Map<number, n
         out.set(inner, p);
         for (const x of innerObjects(t.objects[inner])) stack.push(x);
       }
-    } else for (const ch of r.text) if (ch === '\n') p++;
+    } else p += paraCount(r.text) - 1;
   }
   return out;
 }
@@ -1941,27 +2078,16 @@ export const FORM_SHADE = '#d9d9d9';
 /** An empty text field's look in Word: five en spaces, shaded. */
 export const EMPTY_FORM = '\u2002'.repeat(5);
 
-/** The object whose character is at an offset. */
-function objectAtChar(runs: TextRun[], offset: number): number | undefined {
-  let at = 0;
-  for (const r of runs) {
-    if (offset < at + r.text.length) return r.obj;
-    at += r.text.length;
+/** A caption's label and number: its paragraph's text from the start through the number at `at`. `places`: where the object characters of the text are, in order; `says`: what the one at a place shows. */
+function labelText(text: string, at: number, places: readonly number[], says: (i: number) => string): string {
+  // (the text between two objects is taken whole, their places known beforehand: letter by letter, or a search for each, took seconds with thousands of captions)
+  let from = text.lastIndexOf('\n', at - 1) + 1, out = '', lo = 0, hi = places.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (places[mid] < from) lo = mid + 1; else hi = mid; }
+  for (; lo < places.length && places[lo] <= at; lo++) {
+    out += text.slice(from, places[lo]) + says(places[lo]);
+    from = places[lo] + 1;
   }
-  return undefined;
-}
-
-/** A caption's label and number: its paragraph's text from the start through the number at `at`. */
-function labelText(text: string, at: number, objAt: (i: number) => number | undefined, shown: Map<number, string>): string {
-  const start = text.lastIndexOf('\n', at - 1) + 1;
-  let out = '';
-  for (let i = start; i <= at; i++) {
-    if (text[i] === OBJECT_CHAR) {
-      const id = objAt(i);
-      out += id !== undefined ? shown.get(id) ?? '' : '';
-    } else out += text[i];
-  }
-  return out;
+  return out + text.slice(from, at + 1);
 }
 
 /** The kinds of caption, with what each counts. */

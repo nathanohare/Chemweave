@@ -336,11 +336,11 @@ describe('Copy Reaction as RXN says what the file could not hold (V01-32)', () =
   async function copy(doc: Doc, groups: number[][]) {
     const said: string[] = [], copied: string[] = [];
     const stepSpecies = runnable<unknown>(mainBody('async function stepSpecies('), 'stepSpecies', {
-      doc, speciesMolfiles, toMolfile, savedMolfile, plainText, polymerForm, hasWildcard: () => false,
+      doc, speciesMolfiles, toMolfile, savedMolfile, plainText, polymerForm, isPolymer: () => false, repeatGroups: () => [], hasWildcard: () => false,
       stepMembers: () => groups.map((atoms, i) => ({ role: ['Starting material', 'Product'][i], atoms, cap: null, species: undefined })),
       chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: '', charge: 0, mw: 1, smiles: 'C' })) }) },
     });
-    await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
+    await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', { stepArrowNotes: () => [], polymersInOneUnit,
       chem: { ready: true }, editor: { hasSelection: () => true }, WHY: {}, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies, chemistryFrom: () => doc,
       reactionSmiles, rxnBlock, rxnBlockV3000, molNoteSentences, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     })('rxn');

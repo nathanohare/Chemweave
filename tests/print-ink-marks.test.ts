@@ -186,7 +186,8 @@ describe('bonds in Pure Black and White', () => {
     const [rest, own] = [...p.querySelectorAll('path')].filter((x) => !x.closest('[data-again]'));
     expect(rest.getAttribute('d')).toBe(box(60, 60, 70, 70));
     expect(own.getAttribute('d')).toBe(triangle + holes);
-    expect([rest.style.fill, own.style.fill]).toEqual(['', '#ffffff']);
+    // (a color set on a style reads back as rgb(), as in a browser)
+    expect([rest.style.fill, own.style.fill]).toEqual(['', 'rgb(255, 255, 255)']);
   });
   it('of one path are looked at apart where words are on one of them', () => {
     const p = printed(`${fill(box(10, 10, 90, 30) + box(10, 50, 90, 60), '#30a0ff', 'data-ink="1"')}<text x="30" y="22" data-w="30" fill="#000000">reflux</text>`);

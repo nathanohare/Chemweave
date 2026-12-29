@@ -83,6 +83,10 @@ export function isHeader(line: readonly string[], labels: readonly string[], col
   if (no && no !== 's' && NO_WORD.test(no)) return cells.some((c) => c && want.includes(c));
   // (R1 in the first cell is that label, not a compound's number)
   if ((!NUMBERED.test(no) || want.includes(no)) && want.every((l) => PLACE.test(l) && cells.includes(l))) return true;
+  // (nor with labels that say no place, X and R: every one of them there, in another order)
+  // (in the columns of the groups only, with nothing in the numbers' column: a compound's number or a result can be X too)
+  const from = Math.max(0, 1 - col0), span = cells.slice(from, from + want.length);
+  if (!no && want.length > 1 && new Set(want).size === want.length && want.every((l) => l && span.includes(l))) return true;
   if (NUMBERED.test(no) || !match.length || match.length < landing.length) return false;
   return match.length > 1 || PLACE.test(match[0][1]) || cells.slice(labels.length + 1 - col0).some((c) => RESULT_WORD.test(c));
 }
@@ -547,12 +551,14 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     };
     const byPlace = (at: number): Place | null => (at === 0 ? { to: 'number' } : at < first ? { to: 'group', k: at - 1 } : null);
     if (header) {
-      const named = header.map(plain), want = labels.map(plain), given = new Set(named.flatMap((n) => { const k = want.indexOf(n); return n && k >= 0 ? [k] : []; }));
+      const named = header.map(plain), want = labels.map(plain), given = new Set<number>();
+      // (headings that read alike, R1 and R¹, go to the groups called so in turn; one more than there are is a column of its own, never written over the first)
+      const groupOf = named.map((n) => { const k = n ? want.findIndex((l, i) => l === n && !given.has(i)) : -1; if (k >= 0) given.add(k); return k; });
       // the compound numbers: the column called so, or the one pasted onto them unless its heading says it is something else
       const all = [...extra, ...hidden()], called = named.findIndex((n) => NO_ANYWHERE.test(n) && !want.includes(n));
       const numberAt = called >= 0 ? called : col0 === 0 && !want.includes(named[0]) && !customFor(header[0], all) && !RESULT_WORD.test(named[0]) && !CALCULATED_WORD.test(named[0]) ? 0 : -1;
       return Array.from({ length: width }, (_, k): Place => {
-        const name = (header[k] ?? '').trim(), n = plain(name), label = n ? want.indexOf(n) : -1, at = byPlace(col0 + k);
+        const name = (header[k] ?? '').trim(), n = plain(name), label = groupOf[k] ?? -1, at = byPlace(col0 + k);
         if (label >= 0) return { to: 'group', k: label };
         if (k === numberAt) return { to: 'number' };
         if (!n) return at?.to === 'group' && !given.has(at.k) ? at : made(k, '');

@@ -12,6 +12,7 @@ import { turnOf } from '../document/arrange';
 import { structureDoc } from '../sheet/structure-doc';
 import { paraAt } from '../text/paragraphs';
 import * as rt from '../richtext';
+import { sameData, type TextRun } from '../model';
 import type { DocView } from './doc-view';
 
 /** One figure to be: the structures in it (in the text's order) and its area on the page (the document's points). */
@@ -33,12 +34,26 @@ export function plainStructures(t: DocText): number[] {
   });
 }
 
+/** Whether a stretch of the text has another comment or link in one part of it than in another, or a tracked change (of its formatting too) at all: asked of stretches in the text's order. */
+function marksApart(runs: TextRun[]): (from: number, to: number) => boolean {
+  let i = 0, at = 0;
+  return (from, to) => {
+    // bounded: i only goes up, to the number of runs
+    while (i < runs.length && at + runs[i].text.length <= from) at += runs[i++].text.length;
+    const first = runs[i];
+    // bounded: k goes up by one, to the number of runs
+    for (let k = i, p = at; k < runs.length && p < to; p += runs[k++].text.length) if (runs[k].rev !== undefined || runs[k].fmt !== undefined || runs[k].link !== first.link || !sameData(runs[k].cmt, first.cmt)) return true;
+    return false;
+  };
+}
+
 /** How the structures would be grouped into figures: one figure for structures side by side in one line (with only spaces between, and on the same line of the page: one wrapped onto the next line is a figure of its own). */
 export function proposeFigures(f: DocFile): Proposal[] {
   const t = f.t;
   const lay = f.layout();
   const at = objectOffsets(t.runs);
   const text = rt.plainText(t.runs);
+  const markedApart = marksApart(t.runs);
   const out: Proposal[] = [];
   let last: { id: number; end: number; para: number; scale: number; line: number } | null = null;
   for (const id of plainStructures(t)) {
@@ -51,10 +66,13 @@ export function proposeFigures(f: DocFile): Proposal[] {
     const scale = placed.w / Math.max(1e-6, own.w);
     const para = paraAt(text, off);
     const prev = out[out.length - 1];
-    const besides = last && prev && !o.float && !(t.objects[last.id] as { float?: unknown }).float && last.para === para
+    // (one made from a picture is a figure of its own, which keeps that picture)
+    const besides = last && prev && !o.fromPicture && !(t.objects[last.id] as typeof o).fromPicture && !o.float && !(t.objects[last.id] as { float?: unknown }).float && last.para === para
       && prev.page === placed.page && Math.abs(scale / last.scale - 1) < 0.02 && !text.slice(last.end, off).trim()
       // (side by side: on the same line of the page, so one wrapped onto the next line is not beside it)
-      && placed.line === last.line;
+      && placed.line === last.line
+      // (a tracked change, a comment or a link, on one and not the other would be lost)
+      && !markedApart(last.end - 1, off + 1);
     if (besides) {
       prev.ids.push(id);
       prev.min = union(prev.min, r);

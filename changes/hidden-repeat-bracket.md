@@ -1,0 +1,1 @@
+Fixed: Canvas: a repeat bracket hidden in the Selection Pane or Layers panel no longer multiplies the structure it is round, so the mass, formula, name and SMILES are those of the structure you see. The hidden brackets stay with the structure, and count again when shown.

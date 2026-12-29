@@ -102,9 +102,10 @@ function shownDeck(deck: Deck, seen: number) {
   const changed = slice('function deckChanged(deck: Deck): void {', '\n}\n') + '\n}\n';
   const key = slice('const slideListKey = ', '\n');
   const none = { rebuild: noop, sync: noop, mark: noop, shown: false };
-  const code = `let listKey = '', masterSeen = null, indexSeen = ${seen}; const deckWatchers = [], sorterOn = false; ${js(key)}\n${js(changed)}\n${js(enter)}\nreturn deckChanged;`;
-  const f = new Function('deck', 'slideList', 'sorterList', 'outlineView', 'notesView', 'showSlideState', 'showDesignState', 'showMasterView', 'ws', code)(
-    deck, list, list, none, none, noop, noop, noop, { active: { mode: 'slides' }, noteChange: noop }) as (d: Deck) => void;
+  // (`notesFor` and the notes box: the box follows the slide while nothing is being typed in it)
+  const code = `let listKey = '', masterSeen = null, indexSeen = ${seen}; const deckWatchers = [], sorterOn = false, notesFor = null; ${js(key)}\n${js(changed)}\n${js(enter)}\nreturn deckChanged;`;
+  const f = new Function('deck', 'slideList', 'sorterList', 'outlineView', 'notesView', 'showSlideState', 'showDesignState', 'showMasterView', 'ws', 'notesBox', 'showNotes', code)(
+    deck, list, list, none, none, noop, noop, noop, { active: { mode: 'slides' }, noteChange: noop }, { value: '' }, noop) as (d: Deck) => void;
   return { list, changed: () => f(deck) };
 }
 
