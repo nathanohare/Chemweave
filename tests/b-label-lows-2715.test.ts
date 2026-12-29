@@ -49,6 +49,17 @@ describe('a vapor pressure or a pressure beside a boiling point', () => {
     expect(readBoilingPoint(['100 °C. 10 mm Hg: 50 °C'])).toEqual({ c: 100, estimate: false });
     expect(tempCell('100 °C. 10 mm Hg: 50 °C', 'bp')?.value).toBe(100);
   });
+  it('a temperature that a colon gives to another pressure says nothing of the one before it', () => {
+    for (const text of ['100 °C, 10 mm Hg, at 25 °C: 1 mm Hg', '118 °C, 10 mm Hg, at 20 °C: 2.3 kPa']) {
+      expect(readBoilingPoint([text])?.estimate, text).toBe(true);
+      expect(tempCell(text, 'bp')?.value ?? null, text).toBeNull();
+    }
+  });
+  it('a number after "at" that no temperature comes before may be one itself', () => {
+    const at = (text: string) => { const r = readVaporPressure(text); return `${r?.v} ${r?.unit}`; };
+    expect([at('Vapor pressure at 100 760 mm Hg'), at('at 5 123 Pa')]).toEqual(['760 mm Hg', '123 Pa']);
+    expect([at('Vapor pressure 1 333 Pa'), at('VP = 1 333 Pa'), at('[1 333 Pa]')]).toEqual(['1333 Pa', '1333 Pa', '1333 Pa']);
+  });
   it('a long run of numbers is read in a moment', () => {
     const from = performance.now();
     readBoilingPoint([`100 °C${',123 456'.repeat(16_000)}`]);
@@ -60,7 +71,7 @@ describe('a vapor pressure or a pressure beside a boiling point', () => {
 });
 
 describe('a vapor pressure and the temperature of the next one', () => {
-  it.each([['At 20 °C: 2.3 kPa, at 50 °C: 12 kPa', 20], ['Vapor pressure at 20 °C 10 mm Hg, at 50 °C 40 mm Hg', null], ['10 mm Hg, at 25 °C: 20 mm Hg', null], ['10 mm Hg, at 100 °C 200 mm Hg', null], ['At –20 °C: 40 mm Hg', -20], ['At 25,0 °C: 40 mm Hg', 25]])('%s: %s °C', (text, c) => {
+  it.each([['At 20 °C: 2.3 kPa, at 50 °C: 12 kPa', 20], ['Vapor pressure at 20 °C 10 mm Hg, at 50 °C 40 mm Hg', null], ['10 mm Hg, at 25 °C: 20 mm Hg', null], ['10 mm Hg, at 100 °C 200 mm Hg', null], ['At –20 °C: 40 mm Hg', -20], ['(20 °C) 10 mm Hg, at 50 °C, >40 mm Hg', 20], ['10 mm Hg, at 50 °C, >40 mm Hg', null], ['At 25,0 °C: 40 mm Hg', 25]])('%s: %s °C', (text, c) => {
     expect(readVaporPressure(text)?.atC).toBe(c);
   });
 });
@@ -73,10 +84,11 @@ describe('a solution’s density and refractive index', () => {
   it('how pure it is says nothing of a solution', () => {
     expect(densityCell('1.23 for 99% purity')?.value).toBe(1.23);
     expect(readRefractiveIndex(['n20/D 1.4500 (99% purity, insoluble in water)'])).toBe(1.45);
-    for (const text of ['1.4500 for 99%', '1.4500 for 99.5 wt.%', '1.4500 for 80% technical grade', '1.4500 for 80% cis', 'n20/D 1.4500, purity of 85%', '1.4500 (assay of 70%)', '1.4500 for 70% ee', '1.4500, 100 wt% solution']) expect(readRefractiveIndex([text]), text).toBe(1.45);
+    for (const text of ['1.4500 for 99%', '1.4500 for 99.5 wt.%', '1.4500 for 80% technical grade', '1.4500 for 80% cis', 'n20/D 1.4500, purity of 85%', '1.4500 (assay of 70%)', '1.4500 for 70% ee', '1.4500, 100 wt% solution', '1.4500, 100.0 wt% solution', '1.4500 (pure), 1.3442 for 70% w/w', '1.4500 for 80%, cis isomer', '1.4500 for 95-99%']) expect(readRefractiveIndex([text]), text).toBe(1.45);
     expect(readDensity(['1.23, 100 percent solution'])).toBe(1.23);
+    for (const joined of [' and ', ', ']) expect(readDensity([`0.98 g/mL (pure)${joined}1.23 g/mL, 70 wt% solution`]), joined).toBe(0.98);
   });
-  it.each(['1.3330 for 70%', '1.3330 for solution of 70%', '1.3442; 10% solution', '1.3442, 10 wt% solution', '1.3442, 10 percent solution', '1.3442 of a 1 M solution', '1.3442; 1 M solution', '1.3442 for 1 mol/L solution', '1.3330 for 70-72%'])('%s is no index of the compound', (text) => {
+  it.each(['1.3330 for 70%', '1.3330 for solution of 70%', '1.3442; 10% solution', '1.3442, 10 wt% solution', '1.3442, 10 percent solution', '1.3442 of a 1 M solution', '1.3442; 1 M solution', '1.3442 for 1 mol/L solution', '1.3330 for 70-72%', '1.3330 for 70% w/w.', '1.3330 for 70% w/w (20 °C)', '1.3330 for 70% w/w (NTP, 1992)', '1.3330 FOR 70% W/W', '1.3442 of a 1 M SOLUTION'])('%s is no index of the compound', (text) => {
     expect(readRefractiveIndex([text])).toBeNull();
     // (the compound's own from another source still is)
     expect(readRefractiveIndex([text, '1.4500 at 20 °C'])).toBe(1.45);
@@ -101,6 +113,8 @@ describe('sulfur and dioxygen in a metal’s label', () => {
   it('a sulfide beside a disulfide and dithiocarbamates is Mo=S, as with an oxide', () => {
     // S2 with 2− is disulfide(2−), a ligand of two electrons: IUPAC Red Book 2005, Table IX
     expect([state('Mo(S)(S2)(dtc)2'), state('MoO(S2)(dtc)2')]).toEqual([6, 6]);
+    // (the two S before a carbon group are an ethenedithiolate's, not sulfides)
+    expect([state('Mo(S2)S2C2H4'), state('W(S2)S2C2H4')]).not.toContain(6);
   });
   it('an oxide after the sulfides is on the metal', () => {
     expect(state('[MoS2O(S2)]2-')).toBe(state('[MoOS2(S2)]2-'));

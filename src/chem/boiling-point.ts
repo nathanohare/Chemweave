@@ -239,7 +239,7 @@ function withoutVaporAt(text: string): string {
   for (const m of [...afterCommas(text), ...besideIts(text)].sort((x, y) => x.index - y.index)) {
     const end = m.index + m[0].length, at = MEASURED_AT.exec(text.slice(end, end + 80));
     if (!at) continue;
-    const after = text.slice(end + at[0].length, end + at[0].length + 80), next = /^ ?[,(/[]? ?/.exec(after)![0].length, own = pressureAtStart(after.slice(next));
+    const after = text.slice(end + at[0].length, end + at[0].length + 80), next = /^ ?[,(/[:=]? ?/.exec(after)![0].length, own = pressureAtStart(after.slice(next));
     if (/^\)? ?[,(/=]? ?(?:at\b|@|under\b|or\b)/i.test(after) || (own && !MEASURED_AT.test(after.slice(next + own.length)))) continue;
     const c = at[1] === undefined ? 25 : toC(Number(at[1].replace(/^(?:[-–—−] ?|minus )/i, '-').replace(',', '.')), at[2].toUpperCase());
     // (one right after another vapor pressure is one too, whatever it was measured at below the boiling point)
