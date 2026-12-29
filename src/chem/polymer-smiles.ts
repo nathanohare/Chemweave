@@ -84,7 +84,7 @@ const SETS_MOST = 999;
 /** The most sets numbered every way round to find the first SMILES in order (24 ways for 4). */
 const ORDERED_MOST = 4;
 /** The most SMILES steadyOrder asks for, and the most atoms in all of them together. */
-const STEADY_SMILES = 1000, STEADY_ATOMS = 200_000;
+const STEADY_SMILES = 1000, STEADY_ATOMS = 12_000;
 
 /**
  * A structure's polymer form, or null for one that isn't a polymer (or has a numbered repeat group
@@ -283,14 +283,14 @@ function orders(n: number): number[][] {
  */
 export async function polymerSmiles(form: PolymerForm, toSmiles: (mol: string) => Promise<string | null>): Promise<PolymerSmiles | null> {
   const drawn = [...new Set(form.units)];
-  const units = await Promise.all(drawn.map(toSmiles)), ends = form.ends ? await toSmiles(form.ends) : '';
+  const units = await Promise.all(drawn.map((m) => toSmiles(m))), ends = form.ends ? await toSmiles(form.ends) : '';
   if (units.some((u) => !u) || ends === null) return null;
   // (each atom goes to the engine with its set's number as its atom map number, which changes the
   // atom the SMILES starts from: with every way of numbering the sets tried, the same polymer has the
   // same SMILES whichever way round, and in whatever order, it was drawn)
   const count = Math.max(0, ...form.sets);
   let smiles: string | null = null;
-  for (const order of count <= ORDERED_MOST ? orders(count) : [await steadyOrder(form, (mols) => Promise.all(mols.map(toSmiles))) ?? drawnOrder(count)]) {
+  for (const order of count <= ORDERED_MOST ? orders(count) : [await steadyOrder(form, (mols) => Promise.all(mols.map((m) => toSmiles(m)))) ?? drawnOrder(count)]) {
     const s = await markedSmiles(form, order, toSmiles);
     if (s === null) return null;
     if (smiles === null || s < smiles) smiles = s;
@@ -409,7 +409,7 @@ async function markedSmiles(form: PolymerForm, order: readonly number[], toSmile
   });
   const bracketed = written(false), plain = written(true);
   // (without the brackets only where it is the same structure: a radical's [CH2] keeps them)
-  const same = await Promise.all([bracketed, plain].map(toSmiles));
+  const same = await Promise.all([bracketed, plain].map((m) => toSmiles(m)));
   const groups = form.groups.map((g) => {
     const its = new Set(g.sets.map((n) => order[n - 1]));
     return `Sg:n:${numbers.flatMap((n, i) => (its.has(n) ? [i] : [])).join(',')}:${unitCount(g.label)}:ht`;

@@ -13383,8 +13383,8 @@ const siFactsOf = async (mols: string[], style = siStyleNow()): ReturnType<typeo
   // gives none: no formula, carbon or hydrogen counts, pieces or InChIKey, which Name from PubChem
   // would look up; its generic atoms kept)
   return got.map((f, i) => (f && keptNumberedLeft(mols[i], style) ? { info: null, generic: f.generic, pieces: [], uniqueCarbons: 0, hTotal: 0, hExch: 0, error: NUMBERED_LEFT_NOTE }
-    // (a polymer's InChIKey would be that of one unit with its ends, another compound, which Name from PubChem would look up)
-    : f?.inchikey && keptPolymer(mols[i], style) ? { ...f, inchikey: '' } : f));
+    // (Name from PubChem would look up one unit with its ends, another compound)
+    : f && keptPolymer(mols[i], style) ? { ...f, polymer: true } : f));
 };
 
 function loadSiMode(): Promise<SiMode> {

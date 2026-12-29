@@ -697,6 +697,8 @@ export interface MolFacts {
   hExch: number;
   /** The standard InChIKey of the whole structure ('' when one can't be made), for the PubChem name lookup. */
   inchikey?: string;
+  /** A polymer: these are the facts of one unit with its ends, another compound, so it isn't looked up by its InChIKey. */
+  polymer?: true;
   /** Why there is no formula or masses for a structure without a generic atom (it couldn't be read, or an atom has no mass data): said where the formula would show. */
   error?: string;
 }

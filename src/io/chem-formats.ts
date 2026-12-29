@@ -3051,9 +3051,9 @@ export function keptNumberedLeft(mol: string, style: DocStyle): boolean {
   return left;
 }
 
-/** Is a kept molfile a polymer (brackets labeled n, or a range)? Its engine molfile is one unit with its ends: another compound, to name or to look up. */
+/** Is a kept molfile, another program's too, a polymer (brackets labeled n, or a range)? Its engine molfile is one unit with its ends: another compound, to name or to look up. */
 export function keptPolymer(mol: string, style: DocStyle): boolean {
-  if (!mol.trim() || !keptHere(mol) || !/\bSRU\b/.test(mol)) return false;
+  if (!/\bSRU\b/.test(mol)) return false;
   try { const d = keptMolfileDoc(mol, style); return !!d && isPolymer(d.atoms.keys(), repeatGroups(d)); } catch { return false; }
 }
 

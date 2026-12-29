@@ -509,7 +509,7 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
 }
 
 /** The chemistry engine's analysis of molfiles (ChemClient.analyze), as far as structure keys need it. */
-export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: { smiles?: string; error?: string }[] }>;
+export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: { smiles?: string; error?: string; engineFailed?: true }[] }>;
 
 /** What a structure's drawing says of its isomer that its SMILES leaves out, '' for nothing. */
 function isomerDrawn(doc: Doc, f: Set<number>, flagOwners: MolfileOptions['flagOwners'], groups: RepeatGroup[]): string {
@@ -563,7 +563,7 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   // (no answer from the engine is no key, as below: never one that goes by how it was drawn)
   const many = mine.filter((x) => x.form);
   try {
-    const steady = await Promise.all(many.map((x) => steadyOrder(x.form!, async (list) => (await analyze(list.map((molblock) => ({ molblock, map: [] })))).results.map((r) => (r.error ? null : r.smiles ?? null)))));
+    const steady = await Promise.all(many.map((x) => steadyOrder(x.form!, async (list) => (await analyze(list.map((molblock) => ({ molblock, map: [] })))).results.map((r) => { if (r.engineFailed) throw new Error(r.error); return r.error ? null : r.smiles ?? null; }))));
     many.forEach((x, i) => {
       if (!steady[i]) return;
       const [its] = polymerKeyMols(x.form!, steady[i]);

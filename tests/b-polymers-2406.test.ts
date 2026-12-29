@@ -96,6 +96,12 @@ describe('a polymer with five or more repeat groups', () => {
     // (and the range on another unit is another polymer)
     expect(await key(blocks(mirror, [0, 1, 2, 3, 4, 5], false, mirror.map((_, i) => (i === 1 ? '5-10' : 'n'))))).not.toEqual(await key(blocks(mirror, [0, 1, 2, 3, 4, 5], false, mirror.map((_, i) => (i === 2 ? '5-10' : 'n')))));
   });
+  it('asks for each SMILES in the one way, whichever place it has among those asked for', async () => {
+    const more: unknown[] = [];
+    setSmilesMaker((mol, ...rest) => { more.push(...rest); return molToSmiles(mol); });
+    await structureSmiles(blocks(units, [0, 1, 2, 3, 4, 5]));
+    expect(new Set(more).size).toBeLessThan(2);
+  });
   it('has no ID, rather than one that goes by how it was drawn, while the engine gives no answer', async () => {
     let calls = 0;
     const doc = blocks(units, [0, 1, 2, 3, 4, 5]);
@@ -150,7 +156,13 @@ describe('a polymer has no name of its own and is no one compound to look up', (
     const style = new Doc().style, kept = (label: string) => { const d = blocks(['CC'], [0], false, [label]); return drawingMolfileToKeep(d); };
     for (const [label, is] of [['n', true], ['10-20', true], ['3', false]] as const) expect(keptPolymer(kept(label), style), label).toBe(is);
     expect(keptPolymer('', style)).toBe(false);
-    expect(main).toMatch(/keptPolymer\(mols\[i\], style\) \? \{ \.\.\.f, inchikey: '' \}/);
+    // (another program's molfile too)
+    expect(keptPolymer(kept('n').split('\n').map((l, i) => (i === 1 ? '  Other   01012600002D' : l)).join('\n'), style)).toBe(true);
+    // (its facts keep the key they are compared by in Manuscript Check, and Name from PubChem stops before it asks)
+    expect(main).toMatch(/keptPolymer\(mols\[i\], style\) \? \{ \.\.\.f, polymer: true \}/);
+    const si = readFileSync(join(__dirname, '..', 'src/ui/si-mode.ts'), 'utf8'), body = si.slice(si.indexOf('private async nameFromPubChem('));
+    expect(body.indexOf('if (facts.polymer)')).toBeGreaterThan(0);
+    expect(body.indexOf('if (facts.polymer)')).toBeLessThan(body.indexOf('lookupName('));
   });
 });
 
