@@ -2,7 +2,8 @@
 import { isDiazoAnion } from './typed-charge';
 import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { NICKNAMES, atomLabelGraph, groupBeyondText, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
-import { isMetal, lowestValence, maxValence, valenceOfBonds } from './elements';
+import { metalZ, pairsWanted } from './metal-bonds';
+import { GROUP_13, isMetal, lowestValence, maxValence, valenceOfBonds } from './elements';
 
 /** Does this bond, one of label `id`'s, join a later atom of the label? `own`: the label's valence from its bonds. A metal's line is left as it was. */
 export function joinsLater(doc: Doc, id: number, label: string, own: number, b: Bond): boolean {
@@ -114,6 +115,82 @@ export function carboxylateEnds(a: Atom): { one: number; two: number } | null {
   return twos.length === 1 ? { one: ends[0], two: twos[0].to } : null;
 }
 
+/** The most bridging carboxylates read together (ordinaryLine): a larger net of them goes by the lines as drawn. */
+const MOST_BRIDGES = 200;
+
+/**
+ * Of a carboxylate's two lines to metals, the one that is its ordinary bond; the other metal is given the C=O's pair. An aluminum or
+ * the like with four bonds is given a pair for each past its three (pairsWanted), and has an ordinary bond to the rest: the two acetates of
+ * [Me2Al(μ-OAc)]2 give one to each Al. Other metals share them out evenly, one and one to each of Pd2(OAc)2. So all the carboxylates
+ * that share metals are read together, whichever line was drawn first; that decides only between two metals alike.
+ */
+function ordinaryLine(doc: Doc, a: Atom, lines: readonly Bond[]): Bond {
+  const metal = (b: Bond, id: number) => (b.a1 === id ? b.a2 : b.a1), z = (m: number) => metalZ(doc.atoms.get(m)!);
+  const fixed = (m: number) => GROUP_13.has(z(m));
+  // (begun with the metal that has fewer bonds, or is the lighter)
+  const ends = (id: number, on: readonly Bond[]): [number, number] => {
+    const [p, q] = on.map((b) => metal(b, id));
+    return (doc.adj.get(p)!.length - doc.adj.get(q)!.length || z(p) - z(q)) > 0 ? [q, p] : [p, q];
+  };
+  // each bridge's two metals, the one with its ordinary bond first
+  const bridges = new Map<number, [number, number]>([[a.id, ends(a.id, lines)]]);
+  const near = new Map<number, number[]>(), todo = [...bridges.get(a.id)!];
+  for (let i = 0; i < todo.length; i++) { // bounded: each metal once, and no more than MOST_BRIDGES bridges
+    const m = todo[i];
+    if (near.has(m)) continue;
+    const mine: number[] = [];
+    for (const bid of doc.adj.get(m) ?? []) {
+      const b = doc.bonds.get(bid)!, c = doc.atoms.get(metal(b, m))!, on = bridgeLines(doc, c);
+      if (!on) continue;
+      mine.push(c.id);
+      if (bridges.has(c.id)) continue;
+      const two = ends(c.id, on);
+      bridges.set(c.id, two);
+      todo.push(...two);
+      if (bridges.size > MOST_BRIDGES) return lines[0];
+    }
+    near.set(m, mine.sort((p, q) => p - q));
+  }
+  // how many ordinary bonds each metal has, and the fewest and the most it should have: an aluminum's to the number, another's by halves
+  const has = (m: number) => near.get(m)!.filter((c) => bridges.get(c)![0] === m).length;
+  const room = new Map([...near].map(([m, on]): [number, [number, number]] => {
+    if (!fixed(m)) return [m, [Math.floor(on.length / 2), Math.ceil(on.length / 2)]];
+    const n = Math.max(0, on.length - (pairsWanted(doc, doc.atoms.get(m)!) ?? 0));
+    return [m, [n, n]];
+  }));
+  // from a metal with one too many, or to one with one too few, a way along the bridges to a metal it can go to or come from:
+  // the aluminums first, from any other metal, then the rest among themselves
+  const inOrder = [...near.keys()].sort((p, q) => p - q);
+  for (const first of [true, false]) for (const sign of [1, -1]) for (const from of inOrder) {
+    if (fixed(from) !== first) continue;
+    while (sign > 0 ? has(from) > room.get(from)![1] : has(from) < room.get(from)![0]) { // bounded: each turn takes one off
+      const via = new Map<number, number>(), seen = new Set([from]), queue = [from];
+      const takes = (m: number) => (!fixed(m) && first) || (fixed(m) === first && (sign > 0 ? has(m) < room.get(m)![1] : has(m) > room.get(m)![0]));
+      let end: number | undefined;
+      for (let i = 0; i < queue.length && end === undefined; i++) for (const c of near.get(queue[i])!) {
+        const [x, l] = bridges.get(c)!, next = sign > 0 ? l : x;
+        if ((sign > 0 ? x : l) !== queue[i] || seen.has(next)) continue;
+        seen.add(next);
+        via.set(next, c);
+        queue.push(next);
+        if (takes(next)) { end = next; break; }
+      }
+      if (end === undefined) break;
+      for (let m = end; m !== from;) { const c = via.get(m)!, [x, l] = bridges.get(c)!; bridges.set(c, [l, x]); m = x === m ? l : x; }
+    }
+  }
+  return metal(lines[0], a.id) === bridges.get(a.id)![0] ? lines[0] : lines[1];
+}
+
+/** The two plain lines of a carboxylate label that bridges two metals, uncharged and drawn at none of its characters; null for any other atom. */
+function bridgeLines(doc: Doc, a: Atom): Bond[] | null {
+  const on = doc.adj.get(a.id) ?? [];
+  if (!a.label || a.charge || on.length !== 2) return null;
+  const lines = on.map((bid) => doc.bonds.get(bid)!), other = (b: Bond) => (b.a1 === a.id ? b.a2 : b.a1);
+  if (other(lines[0]) === other(lines[1]) || lines.some((b) => outsideValence(b) || b.order !== 1 || isWedge(b.display) || b.display === 'wavy' || !otherIsMetal(doc, b, a.id) || (b.a1 === a.id ? b.beginAttach : b.endAttach))) return null;
+  return groupBeyondText(a) || isMetalAtom(a) || !carboxylateEnds(a) ? null : lines;
+}
+
 /**
  * Where a label's plain lines to metals join it when its lines, taken one at a time (labelJoinAt),
  * can't be right: by bond id, the label's atom (`k`) and whether the line gives the metal that atom's
@@ -156,8 +233,8 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   if (!given && lines.length === 2 && !lines.some(charAt) && metal(lines[0]) !== metal(lines[1])) {
     const ends = carboxylateEnds(a);
     if (ends) {
-      out.set(lines[0].id, { k: ends.one, gives: !!a.charge });
-      out.set(lines[1].id, { k: ends.two, gives: true });
+      const x = a.charge ? lines[0] : ordinaryLine(doc, a, lines);
+      for (const b of lines) out.set(b.id, b === x ? { k: ends.one, gives: !!a.charge } : { k: ends.two, gives: true });
       return out;
     }
   }

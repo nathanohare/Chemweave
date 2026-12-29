@@ -13,7 +13,8 @@ import { inCisRing } from './stereo-ring';
 import { possibleStereocentres, stereoAnchor, stereoSense } from './stereo';
 import { haworthFaces } from './haworth';
 import { aromaticBondInRing } from './aromatic';
-import { givenPairs, headDonations, ionOnMetal, labelBondsAt, labelOnMetal, metalZ } from './given-pairs';
+import { givenPairs, headDonations, ionOnMetal, labelOnMetal } from './given-pairs';
+import { labelBondsAt, metalZ } from './metal-bonds';
 import { groupFormula } from './group-formula';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 

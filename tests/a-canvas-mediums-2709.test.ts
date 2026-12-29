@@ -16,6 +16,7 @@ import { atomWarnings } from '../src/chem/warnings';
 import { labelTip, labelTipBonds, labelTipJoins } from '../src/chem/label-tip';
 import { countElectrons } from '../src/chem/electrons';
 import { groupGraph } from '../src/chem/group-smiles';
+import { addNicknames, removeNickname } from '../src/chem/labels';
 import { graftGroup } from '../src/chem/rgroup-draw';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Doc, type Bond, type TextRun } from '../src/model';
@@ -109,6 +110,30 @@ describe('a carboxylate between two metals', () => {
   // (no source needed: no carbon or fluorine of a carboxylate has a pair to give)
   it.each(['CH3COO', 'MeCOO', 'PhCOO', 'CF3COO'])('%s with a − has none on its carbon or fluorine', async (label) => expect(await smiles(labelOn(label, [46, 46], { charge: -1 }).doc)).not.toMatch(/\[(?:C|c|F)[^\]]*\](?:\([^)]*\))*(?:\(->|->)/));
   it.each(['O2CCO2', 'OCO2'])('%s with a −, which can be another oxygen\'s, gains no hydrogen', async (label) => expect(await smiles(labelOn(label, [46, 46], { charge: -1 }).doc)).not.toContain('H'));
+  // (no source needed: one compound drawn in every order of its lines; an aluminum has three bonds of its own, and a pair for the fourth)
+  it.each([
+    ['[Me2Al(OAc)]2', [[13, 2], [13, 2]], 2, /\[Al-\].*\[Al-\]/], ['Me3Al(OAc)Pd', [[13, 3], [46, 0]], 1, /\[Al-\].*|.*\[Al-\]/], ['Me2Al(OAc)AlMe2', [[13, 2], [13, 2]], 1, /^(?!.*(?:H\]|H-)).*->\[Al\]/],
+    ['Me2Al(OAc)Pd', [[13, 2], [46, 0]], 1, /->\[Pd\]/], ['Pd2(OAc)2', [[46, 0], [46, 0]], 2, /->|<-/], ['Li2(OAc)2', [[3, 0], [3, 0]], 2, /->|<-/],
+  ] as [string, [number, number][], number, RegExp][])('%s is one structure, whichever line was drawn first', async (_, metals, bridges, has) => {
+    const got = new Set<string>();
+    for (let v = 0; v < 4 << bridges; v++) {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const ms = metals.map(([z, methyls], i) => {
+          const m = doc.addAtom(60 * i, 20 * i, z).id;
+          for (let k = 0; k < methyls; k++) doc.addBond(m, doc.addAtom(60 * i + 14 * Math.cos(2 * k + 1), (i ? 34 : -14) + 14 * Math.sin(2 * k + 1)).id);
+          return m;
+        });
+        const labels = Array.from({ length: bridges }, (_x, j) => doc.addAtom(30, 25 * j - 40, 8, { label: 'OAc' }).id);
+        const lines = labels.flatMap((l, j) => ((v >> j) & 1 ? [[ms[1], l], [ms[0], l]] : [[ms[0], l], [ms[1], l]]));
+        if ((v >> bridges) & 1) lines.reverse();
+        for (const [m, l] of lines) if ((v >> (bridges + 1)) & 1) doc.addBond(m, l); else doc.addBond(l, m);
+      });
+      got.add(await smiles(doc));
+    }
+    expect([...got]).toHaveLength(1);
+    expect([...got][0]).toMatch(has);
+  });
   it.each(['OC(C)=O'])('a contracted OAc over %s has them as the typed one has', async (group) => expect(await smiles(labelOn('OAc', [46, 46], { group }).doc)).toBe(await smiles(labelOn('OAc', [46, 46]).doc)));
   // (no source needed: an acetate on one metal is joined by its O, as typed)
   it('on one metal, or between a metal and a carbon, it is as before', async () => {
@@ -129,6 +154,15 @@ describe('a contracted label on a metal', () => {
   });
   it('one whose group is more than its text keeps its ordinary bond', async () => {
     expect(await smiles(labelOn('CH2CH2NH2', [6, 46], { ends: [undefined, 6], group: 'C(C)N' }).doc)).not.toContain('->');
+  });
+  it('and still is once Contract Label has made its name an abbreviation of the person\'s own', async () => {
+    const saved = (more: { group?: string }) => smiles(labelOn('CH2CH2NH2', [46], { ends: [6], ...more }).doc), typed = await saved({});
+    // (as Editor.contractLabel does)
+    addNicknames({ CH2CH2NH2: 'CCN' });
+    try {
+      expect(await saved({})).toBe(typed);
+      expect(await saved({ group: 'CCN' })).toBe(typed);
+    } finally { removeNickname('CH2CH2NH2'); }
   });
 });
 
