@@ -38,7 +38,7 @@ import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, OLE
 import { drawingBeside } from './extract-drawing';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
-import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml } from './ooxml';
+import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml, MAX_COORD } from './ooxml';
 import { SLIDE_SIZE_TYPES, hasItems, boxFrame, type Frame } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
@@ -280,10 +280,10 @@ export function tagLooksCut(value: string): boolean {
 /** The group a structure or scheme picture's things are all in, if they are all in one. */
 /**
  * A box PowerPoint can be given a length for: each side and each length is a number, and still a number once it
- * is in EMU (a width of 1e305 pt is a number, but 12,700 times it is not).
+ * is in EMU (a width of 1e305 pt is a number, but 12,700 times it is not), no longer than the largest one it reads (MAX_COORD).
  */
 const fitsEmu = (box: { x1: number; y1: number; x2: number; y2: number }): boolean =>
-  [box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1].every((v) => Number.isFinite(v) && Number.isFinite(emu(v)));
+  [box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1].every((v) => Number.isFinite(v) && Math.abs(emu(v)) <= MAX_COORD);
 
 function selGroup(doc: Doc, sel: Selection): number | undefined {
   const gs = new Set<number | undefined>();
@@ -366,6 +366,16 @@ function groupBoxes(doc: Doc, left: ReadonlySet<number>): Map<number, Rect> {
   return out;
 }
 
+/** How far text's own effects kept from the file (a shadow, a glow) may reach past it, in points: every distance and blur they name together. */
+function textEffects(runs: readonly TextRun[]): number {
+  let past = 0;
+  for (const r of runs) {
+    const fx = runKept(r)?.fx;
+    if (fx) past = Math.max(past, fromEmu([...fx.matchAll(/\s(?:blurRad|dist|rad)="(\d{1,14})"/g)].reduce((n, m) => n + Number(m[1]), 0)));
+  }
+  return past;
+}
+
 /**
  * Everything one thing on the slide may paint, rather too much than too little: with its line's width, its heads, effects,
  * turn, and text that runs past its shape. For telling whether two things can trade places in the stacking order
@@ -383,7 +393,7 @@ function paintedRect(doc: Doc, it: StackItem): Rect | null {
         past = Math.max(0, lay.box.y2 - lay.box.y1 - Math.abs(x.y2 - x.y1) * 0.7, lay.box.x2 - lay.box.x1 - Math.abs(x.x2 - x.x1) * 0.7);
       }
       // (a line's heads are up to five of its widths across; a symbol is drawn at the text's size)
-      return padRect(paintedBox(x, doc.style.lineWidth), 1 + line * (x.kind === 'line' ? 5 : 1) + (x.look?.line ?? 0) + (x.reflection?.blur ?? 0) + (x.kind === 'symbol' ? doc.style.labelSize : 0) + past);
+      return padRect(paintedBox(x, doc.style.lineWidth), 1 + line * (x.kind === 'line' ? 5 : 1) + (x.look?.line ?? 0) + (x.reflection?.blur ?? 0) + (x.kind === 'symbol' ? doc.style.labelSize : 0) + past + textEffects(x.text?.runs ?? []));
     }
     case 'arrow': {
       const x = doc.arrows.get(it.ids[0]);
@@ -392,7 +402,7 @@ function paintedRect(doc: Doc, it: StackItem): Rect | null {
     case 'caption': {
       const x = doc.captions.get(it.ids[0]), box = roughBox(doc, it);
       if (!x || !box) return null;
-      const r = padRect({ ...box, y2: Math.max(box.y2, box.y1 + (x.boxH ?? 0)) }, 4 + 0.05 * (box.x2 - box.x1));
+      const r = padRect({ ...box, y2: Math.max(box.y2, box.y1 + (x.boxH ?? 0)) }, 4 + 0.05 * (box.x2 - box.x1) + textEffects(x.runs));
       return x.rot ? boxOf(turnedCorners(r, { x: x.x, y: x.y }, x.rot)) : r;
     }
     case 'structure': {
@@ -435,7 +445,7 @@ const MAX_GATHER = 2e6;
  * A group with something that is over one of its things and under another stays as it is, and so do those not written as one (`but`).
  */
 function gatherGroups(jobs: SlideJob[], but: ReadonlySet<number>): void {
-  let broken = brokenGroups(jobs);
+  const broken = brokenGroups(jobs);
   if (!broken.size) return;
   const boxes = new Map<SlideJob, Rect | null>();
   const boxOfJob = (j: SlideJob) => { if (!boxes.has(j)) boxes.set(j, j.box()); return boxes.get(j)!; };
@@ -447,12 +457,26 @@ function gatherGroups(jobs: SlideJob[], but: ReadonlySet<number>): void {
     if (!p || !q || p.x1 < q.x2 && q.x1 < p.x2 && p.y1 < q.y2 && q.y1 < p.y2) return true;
     return !!b.needs?.some((x) => a.holds?.includes(x)) || !!a.needs?.some((x) => b.holds?.includes(x));
   };
+  // (where each group begins and ends in the list, and how many pieces it is in: kept up as things move, not counted again for each group)
+  const ends = new Map<number, [number, number]>(), pieces = new Map<number, number>();
+  /** How many pieces each group has from `from` on in the list, `list` standing there; one that goes on from what is before or after it counts once more. */
+  const piecesIn = (list: readonly SlideJob[], from: number): Map<number, number> => {
+    const out = new Map<number, number>();
+    let was = jobs[from - 1]?.grp;
+    for (const j of [...list, ...jobs.slice(from + list.length, from + list.length + 1)]) {
+      if (j.grp !== undefined && j.grp !== was) out.set(j.grp, (out.get(j.grp) ?? 0) + 1);
+      was = j.grp;
+    }
+    return out;
+  };
+  jobs.forEach((j, k) => { if (j.grp !== undefined) ends.set(j.grp, [ends.get(j.grp)?.[0] ?? k, k]); });
+  for (const [g, n] of piecesIn(jobs, 0)) pieces.set(g, n);
   for (const g of [...broken]) {
     if (!broken.has(g) || but.has(g)) continue;
-    const from = jobs.findIndex((j) => j.grp === g), to = jobs.reduce((n, j, k) => (j.grp === g ? k + 1 : n), 0);
+    const from = ends.get(g)![0], to = ends.get(g)![1] + 1, part = jobs.slice(from, to);
     const below: SlideJob[] = [], mine: SlideJob[] = [], above: SlideJob[] = [];
     let whole = true;
-    for (const j of jobs.slice(from, to)) {
+    for (const j of part) {
       if (looked > MAX_GATHER) return;
       if (j.grp === g) {
         // (it goes under what was put after the group: not where that is under it now)
@@ -462,11 +486,14 @@ function gatherGroups(jobs: SlideJob[], but: ReadonlySet<number>): void {
       else below.push(j);
     }
     if (!whole) continue;
-    const next = [...jobs.slice(0, from), ...below, ...mine, ...above, ...jobs.slice(to)], left = brokenGroups(next);
+    const next = [...below, ...mine, ...above], had = piecesIn(part, from), has = piecesIn(next, from);
+    const now = new Map([...had.keys(), ...has.keys()].map((h) => [h, pieces.get(h)! - (had.get(h) ?? 0) + (has.get(h) ?? 0)]));
     // (not where that takes another group apart)
-    if (left.size >= broken.size) continue;
-    next.forEach((j, k) => { jobs[k] = j; });
-    broken = left;
+    if ([...now].reduce((n, [h, k]) => n + (k > 1 ? 1 : 0) - (broken.has(h) ? 1 : 0), 0) >= 0) continue;
+    for (const [h, k] of now) { pieces.set(h, k); if (k > 1) broken.add(h); else broken.delete(h); }
+    const first = new Map<number, number>(), last = new Map<number, number>();
+    next.forEach((j, k) => { jobs[from + k] = j; if (j.grp !== undefined) { if (!first.has(j.grp)) first.set(j.grp, from + k); last.set(j.grp, from + k); } });
+    for (const [h, k] of first) { const e = ends.get(h)!; ends.set(h, [e[0] >= from ? k : e[0], e[1] < to ? last.get(h)! : e[1]]); }
   }
 }
 
