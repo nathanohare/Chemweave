@@ -24,6 +24,7 @@ mod recognise_model;
 mod recognise_native;
 mod si_file;
 mod si_share;
+mod stopped;
 mod test_copy;
 mod web;
 mod xtb;
@@ -1277,10 +1278,13 @@ pub fn run() {
     } else {
         builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init())
     };
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|_| stopped::note("page ended"));
     builder
         .manage(file_types::Waiting::default())
         .setup(|app| {
             catch_panics(app.handle());
+            stopped::watch(app.handle());
             // quitting asks about unsaved work, as closing the window does
             #[cfg(target_os = "macos")]
             mac_quit::install(app.handle());

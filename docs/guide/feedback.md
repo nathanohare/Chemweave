@@ -28,7 +28,14 @@ Nothing leaves your computer until you click **Send** (or submit it yourself on 
 
 If Chemweave hits an error it didn't expect, a notice at the bottom of the window says so, with a **Report It…** button. That opens **Report a Problem**, already filled in with the error and the few things Chemweave noted just before it. Under **Include the error details Chemweave wrote down**, click **Show them** to read exactly what would be sent, or clear the box to leave them out. Add what you were doing, then send it as above.
 
-If the desktop app closed unexpectedly last time (it crashed, or Windows ended it), the next start says so in a notice at the bottom left, with the same **Report It…** button. The notice stays until you click **Report It…** or **Dismiss**.
+If the desktop app closed unexpectedly last time, the next start says so in a notice at the bottom left, with the same **Report It…** button. The notice stays until you click **Report It…** or **Dismiss**. (Windows shutting down or restarting with Chemweave open doesn't count.) The report then holds:
+
+- when it was last running, and whether the window had frozen, crashed or run out of memory, when Chemweave could tell;
+- the mode, how many tabs, atoms and bonds were open, and how much memory was used;
+- the names of the last commands you ran, such as *clean-up* or *paste*, and how long before the end each one was;
+- the errors Chemweave noted in that session.
+
+Before any of this goes into a report, Chemweave takes out file and folder names, text in quotation marks and anything written like a structure (SMILES or InChI), as an error message can repeat them. Your drawings and documents are never included. It can't recognize everything, so click **Show them** to check it before you send it.
 
 Chemweave keeps a small error log **on your computer only**, and never sends it anywhere automatically. File paths in it have your user name replaced with `~`.
 
