@@ -133,7 +133,8 @@ describe('a slide of another program', () => {
     }
   });
 
-  it.each([['their picture', 1, 0], ['a large picture used a hundred times', 100, 5e6]])('has each of two layouts alike but for %s', async (_what, uses, size) => {
+  it.each([['their picture', 1, 0], ['a large picture used a hundred times', 100, 5e6], ['hundreds of pictures as long as each other', 300, 13_000]])('has each of two layouts alike but for %s', async (_what, uses, size) => {
+    const each = size === 13_000;
     const art = (n: number) => { const b = new Uint8Array(34 + size); b.set(png(n)); return b; };
     const bytes = await save(new Doc(), { layout: 'title-content' });
     const files = unzipSync(bytes);
@@ -143,8 +144,11 @@ describe('a slide of another program', () => {
     const L = `ppt/slideLayouts/${layout}`, LR = `ppt/slideLayouts/_rels/${layout}.rels`, xml = strFromU8(files[L]), rels = strFromU8(files[LR]);
     const pic = '<p:pic><p:nvPicPr><p:cNvPr id="90" name="Art"/><p:cNvPicPr/><p:nvPr userDrawn="1"/></p:nvPicPr><p:blipFill><a:blip r:embed="rId90"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="952500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>';
     const put = (name: string, bytesOf: Uint8Array, media: string) => {
-      files[`ppt/slideLayouts/${name}`] = strToU8(xml.replace('</p:spTree>', `${pic.repeat(uses)}</p:spTree>`));
-      files[`ppt/slideLayouts/_rels/${name}.rels`] = strToU8(rels.replace('</Relationships>', `<Relationship Id="rId90" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${media}"/></Relationships>`));
+      // (each a picture of its own, told apart in its middle)
+      const more = each ? Array.from({ length: uses }, (_, i) => { const b = bytesOf.slice(); new DataView(b.buffer).setUint32(6000, i + 1); b.fill(1 + (i % 251), 6100, 7000); return b; }) : [];
+      more.forEach((b, i) => { files[`ppt/media/x${i}-${media}`] = b; });
+      files[`ppt/slideLayouts/${name}`] = strToU8(xml.replace('</p:spTree>', `${each ? more.map((_, i) => pic.replace('rId90', `rIdx${i}`)).join('') : pic.repeat(uses)}</p:spTree>`));
+      files[`ppt/slideLayouts/_rels/${name}.rels`] = strToU8(rels.replace('</Relationships>', `<Relationship Id="rId90" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${media}"/>${more.map((_, i) => `<Relationship Id="rIdx${i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/x${i}-${media}"/>`).join('')}</Relationships>`));
       files[`ppt/media/${media}`] = bytesOf;
     };
     put(layout, art(11), 'art1.png');
@@ -162,6 +166,7 @@ describe('a slide of another program', () => {
     files[P] = strToU8(strFromU8(files[P]).replace('</p:sldIdLst>', '<p:sldId id="999" r:id="rId978"/></p:sldIdLst>'));
     files[PR] = strToU8(strFromU8(files[PR]).replace('</Relationships>', '<Relationship Id="rId978" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/></Relationships>'));
     const got = readPptx(zipSync(files));
+    if (each) { expect(got.slides[0].layout).not.toBe(got.slides[1].layout); return; }
     const kept = got.slides.map((x) => got.master.art?.layouts?.[x.layout]?.rels.map((r) => r.data) ?? []);
     expect(kept.map((x) => x.length > 0)).toEqual([true, true]);
     [11, 22].forEach((n, i) => { const want = dataUrl(art(n), 'image/png'); expect(kept[i].every((x) => x === want)).toBe(true); });

@@ -1316,20 +1316,27 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
   const old = charStylesOf(t)[s.id];
   const charStyles = { ...(t.charStyles ?? {}), [s.id]: s };
   if (!old) return { ...t, charStyles };
-  const styled = (runs: TextRun[], paras: ParaStyle[] | undefined, where?: InnerPlace): TextRun[] => mapInnerRuns(runs, (r, p) => {
-    if (r.cstyle !== s.id) return r;
-    // (a note's or header's text with no style named is drawn smaller than Normal's)
-    const plain = paras?.[p]?.style ? undefined : where, N = plain === 'note' ? noteStyle(t) : styleOf(t, paras?.[p]);
-    const para = runStyleOf(plain === 'header' ? { ...N, size: Math.min(10, N.size) } : N);
-    const out: Record<string, unknown> = { ...r };
-    for (const k of CHAR_KEYS) {
-      if (s[k] === old[k]) continue;
-      // what the style gave changes, or, where it gave nothing, what the paragraph's style gives; what was changed by hand stays
-      const had = r[k] ?? undefined;
-      if (had === (old[k] || undefined) || (old[k] === undefined && had === (para[k as keyof typeof para] || undefined))) out[k] = s[k] === false ? undefined : s[k];
-    }
-    return out as unknown as TextRun;
-  });
+  const styled = (runs: TextRun[], paras: ParaStyle[] | undefined, where?: InnerPlace): TextRun[] => {
+    const plainText = where === 'cell' ? runs.filter((x) => x.text.trim() && x.cstyle !== s.id) : null;
+    /** The sizes and fonts of a cell's text that isn't in this style. */
+    const cell = plainText && { size: new Set(plainText.slice(0, 200).map((x) => x.size)), font: new Set(plainText.slice(0, 200).map((x) => x.font)) };
+    return mapInnerRuns(runs, (r, p) => {
+      if (r.cstyle !== s.id) return r;
+      // (a note's or header's text with no style named is drawn smaller than Normal's)
+      const plain = paras?.[p]?.style ? undefined : where, N = plain === 'note' ? noteStyle(t) : styleOf(t, paras?.[p]);
+      const para = runStyleOf(plain === 'header' ? { ...N, size: Math.min(10, N.size) } : N);
+      const out: Record<string, unknown> = { ...r };
+      for (const k of CHAR_KEYS) {
+        if (s[k] === old[k]) continue;
+        // what the style gave changes, or, where it gave nothing, what the paragraph's style gives; what was changed by hand stays
+        const had = r[k] ?? undefined;
+        // (a cell's size and font can be the table style's, which its runs say as if set by hand: they are by hand where the cell's other text has another)
+        const table = !!cell && (k === 'size' || k === 'font') && [...cell[k]].every((v) => v === r[k]);
+        if (had === (old[k] || undefined) || (old[k] === undefined && (table || had === (para[k as keyof typeof para] || undefined)))) out[k] = s[k] === false ? undefined : s[k];
+      }
+      return out as unknown as TextRun;
+    });
+  };
   return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs, t.paras) }, (x, where) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs, x.paras, where) } : x));
 }
 

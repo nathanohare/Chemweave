@@ -1621,14 +1621,18 @@ class Reader {
     return l ? this.printed([l.xml, !!l.hideMaster, l.clrMap ?? null, l.rels]) : '';
   }
 
-  /** The print of each long text in what is compared (a picture's data URL), made once. */
-  private longPrints = new Map<string, string>();
+  /** The print of each long text in what is compared (a picture's data URL), made once; by a short sample of it, as a Map tells texts of tens of thousands of characters apart by their length alone (V8), slow with thousands of pictures. */
+  private longPrints = new Map<string, [string, string][]>();
   /** Something as text to compare, with each long text in it by its print: a picture used many times would else be written out as often. */
   private printed(x: unknown): string {
     return JSON.stringify(x, (_k, v: unknown) => {
       if (typeof v !== 'string' || v.length < 1000) return v;
-      let p = this.longPrints.get(v);
-      if (p === undefined) this.longPrints.set(v, (p = bytesHash(new TextEncoder().encode(v))));
+      let short = `${v.length} ${v.slice(-60)}`;
+      for (let i = 1; i < 32; i++) short += v.slice(Math.floor((v.length * i) / 32), Math.floor((v.length * i) / 32) + 4);
+      const like = this.longPrints.get(short) ?? [], had = like.find(([text]) => text === v);
+      if (had) return had[1];
+      const p = bytesHash(new TextEncoder().encode(v));
+      this.longPrints.set(short, [...like, [v, p]]);
       return p;
     });
   }

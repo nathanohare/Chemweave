@@ -156,6 +156,12 @@ describe('a style changed with others based on it', () => {
     // (its size was the paragraph's)
     expect(of('red').size).toBe(20);
   });
+  it('and gives a size to words in a table cell whose size is the table style\'s, not to words sized by hand among others there', () => {
+    const d = newDocument(), n = runStyleOf(d.styles.Normal), cell = (...sizes: number[]) => ({ runs: sizes.map((size, i) => ({ ...n, size, text: `w${i} `, ...(i === 0 ? { cstyle: 'A' } : {}) })), paras: [{}] });
+    const t = { ...d, charStyles: { A: { id: 'A', name: 'A' } }, runs: [objectRun(1)], paras: [{}], objects: { 1: { kind: 'table', table: { cols: [50, 50, 50], rows: [[cell(10), cell(10, 10), cell(14, 10)]] } } } } as unknown as DocText;
+    const got = changeCharStyle(t, { id: 'A', name: 'A', size: 16 });
+    expect((got.objects[1] as unknown as { table: { rows: { runs: { size?: number }[] }[][] } }).table.rows[0].map((c) => c.runs[0].size)).toEqual([16, 16, 14]);
+  });
   it('and gives a size to a footnote\'s and a header\'s words, which are smaller than Normal\'s', () => {
     const d = newDocument(), small = { text: 'x', cstyle: 'A', size: 10 };
     const t: DocText = { ...d, charStyles: { A: { id: 'A', name: 'A' } }, runs: [objectRun(1)], paras: [{}], objects: { 1: { kind: 'note', runs: [small] } as never }, hf: { ...d.hf, bodies: { header: { runs: [small], paras: [{}] } } } as never };
