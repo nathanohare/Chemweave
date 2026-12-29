@@ -19,6 +19,8 @@ import { readQmOutput } from '../src/chem/qm-output';
 import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
 import { addMolfile } from '../src/io/chem-formats';
 import { readCdxml } from '../src/io/cdxml';
+import { polymerForm } from '../src/chem/polymer-smiles';
+import { bracketsAround } from '../src/objects';
 import { build, systemOf } from './orbital-kit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -247,4 +249,28 @@ describe('a reaction step in a CDXML file', () => {
     expect(readCdxml(arrows).doc.arrows.size).toBeLessThan(3);
     expect(performance.now() - then).toBeLessThan(3000);
   }, 60_000);
+});
+
+describe('a polymer selected without a hydrogen in its brackets', () => {
+  it('has the repeat unit and the hand it has with it', () => {
+    // (no source needed: one drawing of CH3–[CHF]n–CH2Cl, selected two ways)
+    for (const mark of ['wedge', 'hashWedge'] as const) {
+      const doc = new Doc();
+      const h = doc.edit('Draw', () => {
+        const [a, c, b, cl] = ([[0, 0, 6], [12.5, 7.2, 6], [25, 0, 6], [37, 7, 17]] as const).map(([x, y, z]) => doc.addAtom(200 + x, 200 + y, z).id);
+        doc.addBond(a, c); doc.addBond(c, b); doc.addBond(b, cl);
+        doc.addBond(c, doc.addAtom(206, 219, 9).id);
+        const id = doc.addAtom(219, 219, 1).id;
+        doc.addBond(c, id, 1, mark);
+        const [l, r] = bracketsAround({ x1: 203, y1: 196, x2: 222, y2: 226 }, 'square');
+        doc.addShape(l); doc.addShape({ ...r, repeat: 'n' });
+        return id;
+      });
+      const smiles = (m: string) => { const mol = RDKit.get_mol(m); try { return mol.get_smiles() as string; } finally { mol.delete(); } };
+      const read = (ids: number[]) => { const f = polymerForm(doc, ids); return f && [smiles(f.molblock), f.units.map(smiles), f.groups.length]; };
+      const all = [...doc.atoms.keys()], whole = read(all);
+      expect(whole?.[0]).toMatch(/@/);
+      expect(read(all.filter((id) => id !== h))).toEqual(whole);
+    }
+  });
 });

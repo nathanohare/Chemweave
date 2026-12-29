@@ -7,7 +7,7 @@ import { Doc, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { minOf, pushAll } from '../io/min-max';
 import { flagOwners as flagOwnersOf } from './chiral-flag';
-import { toMolfile } from './molfile';
+import { toMolfile, withHydrogensReadBy } from './molfile';
 import { v30Lines } from './molfile-header';
 import { expandNumbered, groupsRound, ionLabel, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, unitOf } from './polymer';
 import type { PlacedSpecies } from './species';
@@ -94,6 +94,8 @@ const STEADY_SMILES = 1000, STEADY_ATOMS = 12_000;
 export function polymerForm(doc: Doc, atoms: readonly number[], species: readonly PlacedSpecies[] = [], groups: readonly RepeatGroup[] = visibleRepeatGroups(doc), owners?: Map<number, Shape>, o: { genericKeys?: Map<string, number>; mapped?: boolean } = {}): PolymerForm | null {
   if (!isPolymer(atoms, groups)) return null;
   groups = groups.filter((g) => !ionLabel(g.text));
+  // (as the molfile has them: a unit with a hydrogen left out isn't whole, and a stereocenter without the one it is read by has the other hand)
+  atoms = withHydrogensReadBy(doc, atoms, groups);
   const x = expandNumbered(doc, atoms, groups, undefined, species);
   const mine = new Set(atoms);
   // (the groups this structure is a unit of: a chain's brackets with a counterion of another

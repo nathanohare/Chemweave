@@ -726,7 +726,7 @@ function withoutStrayH(doc: Doc, atomIds: Iterable<number>, groups: readonly Rep
  * These atoms, with the hydrogens their stereocentres are read by where those were left out (hydrogensReadBy), and
  * those left out of a repeat group taken otherwise whole (hydrogensOfGroups).
  */
-function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): number[] {
+export function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): number[] {
   const ids = [...atomIds], mine = new Set(ids);
   for (const id of hydrogensReadBy(doc, mine)) if (!mine.has(id)) { mine.add(id); ids.push(id); }
   return [...ids, ...hydrogensOfGroups(doc, mine, groups)];
