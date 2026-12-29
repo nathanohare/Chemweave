@@ -20,8 +20,9 @@ describe('a complex typed as one label', () => {
   });
   it('keeps the charge written after its closing bracket where its ligands are not read', () => {
     // (nitridotrioxidoosmate(1−), the osmiamate ion: Housecroft and Sharpe, chapter 22; nitroprusside's charge is read as well)
-    const c = count('[Os(N)O3]−');
-    expect([c.charge, count('[Os(N)O₃]⁻').charge, count('[Fe(CN)5NO]2−').charge, count('[Fe(CN)₅NO]²⁻').charge]).toEqual([-1, -1, -2, -2]);
+    // (an unnamed ligand, L', is not read; osmiamate's ligands are read since: tests/a-labels-wrong-silently.test.ts)
+    const c = count("[Fe(CN)4L']2−");
+    expect([c.charge, count('[Os(N)O3]−').charge, count('[Os(N)O₃]⁻').charge, count('[Fe(CN)5NO]2−').charge, count('[Fe(CN)₅NO]²⁻').charge]).toEqual([-2, -1, -1, -2, -2]);
     expect(c.notes.join(' ')).toContain('no ligands');
     expect(c.notes.join(' ')).toContain('isn\'t read for its ligands');
     expect(c.notes.join(' ')).not.toContain('its charge');

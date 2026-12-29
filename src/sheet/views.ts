@@ -131,7 +131,7 @@ export function soundView(v: unknown): v is CustomView {
   const setup = (x: unknown) => thing(x) && (Object.keys(page) as (keyof PageSetup)[]).every((k) => x[k] === undefined || page[k]!(x[k]));
   const op = (x: unknown) => ['<', '<=', '>', '>=', '=', '<>'].includes(x as string), limit = (x: unknown) => typeof x === 'string' || Number.isFinite(x);
   const test = (x: unknown) => thing(x) && (x.kind === 'values' ? list((t) => typeof t === 'string')(x.allowed)
-    : x.kind === 'compare' ? op(x.op) && limit(x.value) && (x.join === undefined ? true : (x.join === 'and' || x.join === 'or') && op(x.op2) && limit(x.value2))
+    : x.kind === 'compare' ? op(x.op) && limit(x.value) && (x.typed === undefined || typeof x.typed === 'string') && (x.join === undefined ? true : (x.join === 'and' || x.join === 'or') && op(x.op2) && limit(x.value2))
     : x.kind === 'contains' ? typeof x.text === 'string'
     : x.kind === 'substructure' && thing(x.query) && Array.isArray(x.query.atoms) && Array.isArray(x.query.bonds));
   const look = (x: unknown) => thing(x) && (x.zoom === undefined || num(10, 400)(x.zoom)) && (x.layout === undefined || x.layout === 'pageLayout' || x.layout === 'pageBreakPreview')

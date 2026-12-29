@@ -227,6 +227,8 @@ export interface Chart {
   background?: string;
   /** The background as the color of the theme that the file read gives it in, until it is worked out in that theme (themeLook): saved as the color it is then. */
   backgroundScheme?: string;
+  /** In a workbook, the color of its theme the background is, and how that looks (unset: white): the theme's while `background` is still that. */
+  themeGround?: { scheme: string; color?: string };
   /** Draw the thin border round the chart (on unless turned off). */
   border?: boolean;
   /** Include data from hidden rows and columns (off: a filtered table charts what shows). */

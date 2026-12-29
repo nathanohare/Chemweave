@@ -95,7 +95,7 @@ describe('The block Advanced Filter copied to', () => {
     wb.edit('fill', () => { ['mL', '1', '2', '3', '4'].forEach((t, r) => s.setInput(r, 0, t)); s.setInput(0, 3, 'mL'); s.setInput(1, 3, '>=2'); });
     wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, { list: R(0, 0, 4, 0), criteria: R(0, 3, 1, 3), copyTo: { row: 0, col: 6 } }); });
     const back = (await readXlsx(await writeXlsx(wb, {}))).book, t = back.sheet;
-    expect(t.extracts).toEqual([R(0, 6, 3, 6)]);
+    expect(t.extracts).toEqual([{ ...R(0, 6, 3, 6), rows: expect.any(Array) }]);
     back.edit('Advanced Filter', () => { t.setInput(1, 3, '>=4'); });
     back.edit('Advanced Filter', () => { applyAdvancedFilter(t, { list: R(0, 0, 4, 0), criteria: R(0, 3, 1, 3), copyTo: { row: 0, col: 6 } }); });
     expect(col(t, 6, 4)).toEqual(['mL', '4', undefined, undefined]);

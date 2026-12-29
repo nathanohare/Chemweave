@@ -23,7 +23,7 @@ import { VectorContext, itemBounds } from '../render/vector';
 import { itemsToSvg } from '../render/svg';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, parseMarks, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
-import { fromAtoms, fromMolecule, moleculeHeight, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
+import { aoKind, fromAtoms, fromMolecule, moleculeHeight, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
 import { putEnergy, noValueMark, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
 import { putNewman, structureKey, newmanCentres, isEclipsed, NEWMAN_LOOK, type NewmanData } from '../design/newman';
@@ -292,11 +292,17 @@ function moOf(p: Args, L: number): { data: PlateData; notes: string[] } {
   // (more electrons than the diagram's orbitals hold would be dropped without a word)
   const placed = spec.levels.filter((l) => l.column === 'middle').reduce((t, l) => t + l.electrons, 0);
   if (electrons !== undefined && placed < electrons) throw new Error(`"electrons" is ${electrons}, but this diagram's molecular orbitals hold ${placed}.`);
+  const pictures = flag(p, 'pictures', false);
+  if (pictures && spec.molecule) throw new Error('"pictures" are drawn for "atoms" or "levels", not for a ready-made molecule.');
+  const shading = choice(p.picture_shading, 'picture_shading', ['line', 'matte', 'glossy'] as const, 'line'), phases = choice(p.picture_phases, 'picture_phases', ['shaded', 'solid', 'color', 'outline'] as const, 'shaded');
+  if (pictures) spec = { ...spec, pictures: true, pictureLook: phases === 'color' ? 'colour' : phases, ...(shading === 'line' ? {} : { pictureStyle: shading === 'glossy' ? '3d' : shading }) };
   d.mo = { ...spec, labelBack: 'white', ...(p.axis === undefined || p.axis === null ? {} : { axis: flag(p, 'axis', true) }) };
   d.w = size(p.width, 'width', d.w);
   // (a ready-made molecule at the height its names need, as the window has it)
   d.h = size(p.height, 'height', spec.molecule ? moleculeHeight(L) : d.h);
-  return { data: d, notes: [] };
+  // (an orbital with no picture here is said, not left to be noticed)
+  const without = pictures ? [...new Set(spec.levels.filter((l) => l.column !== 'middle' && !aoKind(l.label)).map((l) => l.label))] : [];
+  return { data: d, notes: without.length ? [`no picture of ${without.join(', ')}, or of a molecular orbital made from ${without.length > 1 ? 'them' : 'it'}: only s, p and hybrid orbitals have one`] : [] };
 }
 
 // ------------------------------------------------------------------ energy diagrams
