@@ -997,7 +997,7 @@ export function parseRf(textIn: string): Values {
   const [inside, end] = paren(after, 0);
   let vis: string[] = [];
   if (inside) {
-    const parts = split(rx(',\\s*'), inside).map((p) => strip(p));
+    const parts = split(rx('[,;]\\s*'), inside).map((p) => strip(p));
     vis = parts.filter((p) => match(STAINS, p));
     const eluent = parts.filter((p) => !vis.includes(p));
     if (eluent.length) value.eluent = eluent.join(', ');
@@ -1005,7 +1005,7 @@ export function parseRf(textIn: string): Values {
   // the stains may follow the parentheses: "(100% Et2O), UV – 254 nm, KMnO4 stain"
   const tail = inside ? strip(after.slice(end), ' ,;.') : '';
   if (tail) {
-    const more = split(rx(',\\s*'), tail).map((p) => strip(p));
+    const more = split(rx('[,;]\\s*'), tail).map((p) => strip(p));
     if (more.every((p) => match(STAINS, p))) vis = [...vis, ...more];
   }
   if (vis.length) value.visualization = vis.join(', ');
@@ -1190,8 +1190,8 @@ function readRotation(textIn: string): { value: Values; left: string } {
     const cm = search(rx('\\bc\\s*[=:]?\\s*(?P<c>\\d+(?:\\.\\d+)?)'), inside);
     if (cm) value.c = cm.group('c');
     // ("1,2-dichloroethane" is one)
-    const parts = inside.split(/,(?!\d+[-,])/).map((p) => strip(p));
-    const solvent = parts.filter((p) => p && !match(rx('c\\s*[=:]?\\s*\\d'), p) && !search(rx('g/(?:100\\s*)?mL'), p));
+    const parts = inside.split(/[;,](?!\d+[-,])/).map((p) => strip(p));
+    const solvent = parts.map((p) => /^c\s?[=:]?\s?\d+(?:\.\d+)?\s?(?:g\s?\/\s?(?:100\s?)?mL\s)?\s?in\s(\S.*)$/i.exec(p)?.[1] ?? p).filter((p) => p && !match(rx('c\\s*[=:]?\\s*\\d'), p) && !search(rx('g/(?:100\\s*)?mL'), p));
     if (solvent.length) value.solvent = solvent[solvent.length - 1];
   }
   return { value, left: strip(after.slice(end), ' ,;.') };

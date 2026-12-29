@@ -310,12 +310,12 @@ function mentionsIn(runs: readonly TextRun[], c: Ctx, scope: TypedScope = {}): M
   return out;
 }
 
-/** Every run list of the document that holds mentions: the text, each table cell, each note. */
+/** Every run list of the document that holds mentions: the text, each table cell, each note, each text box. */
 function allRuns(t: DocText): TextRun[][] {
   const out: TextRun[][] = [t.runs];
   for (const [, o] of liveObjects(t)) {
     if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) out.push(c.runs);
-    if (o.kind === 'note') out.push(o.runs);
+    if (o.kind === 'note' || o.kind === 'textbox') out.push(o.runs);
   }
   return out;
 }
@@ -684,31 +684,33 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
   const lines = splitParas(t.runs);
   // (bold numbers from the references on are volumes and years, as linkTypedIds reads them)
   const refsAt = referencesStart(t, lines, c);
-  lines.forEach((runs, p) => {
-    if (p >= refsAt) return;
-    const ms = mentionsIn(runs, c, { paras: [t.paras[p]] });
+  const read = (runs: TextRun[], para: DocText['paras'][number] | undefined, where: string): void => {
+    const scope: TypedScope = para ? { paras: [para] } : {};
+    const ms = mentionsIn(runs, c, scope);
     for (const m of ms) {
       if (m.inSi || (m.key && m.seq === undefined) || seenMissing.has(normId(m.id))) continue;
       // (a compound number linked to a compound that was taken out of the SI, as a field of one is)
       if (m.key) {
-        if (!seenMissing.has('gone:' + m.key)) out.push({ level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} points at a compound that is no longer in the SI.` });
+        if (!seenMissing.has('gone:' + m.key)) out.push({ level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'not in the SI', where, message: `${m.id} points at a compound that is no longer in the SI.` });
         seenMissing.add('gone:' + m.key);
         continue;
       }
       seenMissing.add(normId(m.id));
-      out.push({ level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} is mentioned in paragraph ${p + 1} but is not in the SI.` });
+      out.push({ level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where, message: `${m.id} is mentioned in ${where} but is not in the SI.` });
     }
     for (const s of sentences(runs, c)) {
-      const sm = mentionsIn(s.runs, c, { paras: [t.paras[p]] }).filter((m) => m.inSi && view.data.has(m.key));
+      const sm = mentionsIn(s.runs, c, scope).filter((m) => m.inSi && view.data.has(m.key));
       const said = new Set<string>();
       for (const { m, value } of sentenceYields(s.text, sm)) {
         const si = view.data.get(m.key)!;
         if (said.has(m.key) || !si.yield || agreeYield(value, si.yield)) continue;
         said.add(m.key);
-        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: withPct(value, 'yield'), si: si.yield, where: `paragraph ${p + 1}`, message: `${m.id}: yield ${withPct(value, 'yield')} in the text, ${withPct(si.yield, 'yield')} in the SI.` });
+        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: withPct(value, 'yield'), si: si.yield, where, message: `${m.id}: yield ${withPct(value, 'yield')} in the text, ${withPct(si.yield, 'yield')} in the SI.` });
       }
     }
-  });
+  };
+  lines.forEach((runs, p) => { if (p < refsAt) read(runs, t.paras[p], `paragraph ${p + 1}`); });
+  for (const [, o] of liveObjects(t)) if (o.kind === 'textbox' || o.kind === 'note') splitParas(o.runs).forEach((runs, p) => read(runs, o.paras?.[p], o.kind === 'note' ? 'a note' : 'a text box'));
   return out;
 }
 

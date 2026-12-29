@@ -273,9 +273,10 @@ export async function addFigures(pdf: PdfPages, plan: ImportPlan, goOn?: () => b
       if (goOn && !goOn()) return found;      // (stopped)
       let cut: Cut | null = null;
       try {
-        const [, height] = await pdf.size(fig.page);
+        const [width, height, pageLeft = 0] = await pdf.size(fig.page);
         const spans = await pdf.spans(fig.page);
-        const [left, right] = margins(spans);
+        // (a page with little text, a figure and its short caption, doesn't say how wide the figure is: the page's whole width then)
+        const text = margins(spans), [left, right] = text[1] - text[0] < 0.6 * width ? [pageLeft + 4, pageLeft + width - 4] : text;
         const boxes: [number, number][] = [];
         if (fig.is_table) boxes.push([fig.top + 1, fig.bottom + 2]);
         else {

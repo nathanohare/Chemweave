@@ -1255,7 +1255,9 @@ export async function documentPictureSvgToShare(o: { kind: 'picture'; src: strin
     const got = await drawingSvgToShare(d, null, 0);
     return got ? { svg: got.svg, missed: got.missed } : null;
   }
-  let src = o.src;
+  // (an EMF as the SVG it shows as: no program shows one inside an SVG; a picture that can't be shown is left out, and that is said)
+  let src = showableSrc(o.src);
+  if (src === null) return { svg: '', missed: 1 };
   if (/^data:image\/svg\+xml/.test(src)) {
     try {
       // (without a drawing of ours the picture holds from before, as Copy as SVG of a drawing's picture gives it)
