@@ -120,7 +120,7 @@ export const showsLaterCentre = (doc: Doc, id: number): boolean => { const link 
 const charAt = (b: Bond, a: Atom): number => { const ch = (b.a1 === a.id ? b.beginAttach : b.endAttach) ?? 0; return ch < (a.label ?? '').length ? ch : 0; };
 
 /** Whether a label is shown with its text turned round, CONH as HNOC, as one whose bonds lean to the right is (layoutLabel). */
-function shownTurned(doc: Doc, a: Atom): boolean {
+export function shownTurned(doc: Doc, a: Atom): boolean {
   const text = labelSpec(a.z, a.label, 0, 0, 1, 1, false, false), spec = text && { ...text, ...labelLook(a) }, dirs = labelBonds(doc, a);
   if (!spec || labelDir(spec, dirs, a.just) !== 'left') return false;
   const shown = layoutLabel(spec, dirs, 10, (t, size) => t.length * size, a.just).runs.sort((p, q) => p.dx - q.dx).map((r) => r.text).join('');
