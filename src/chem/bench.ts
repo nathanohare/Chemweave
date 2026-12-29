@@ -414,13 +414,13 @@ const INDEX_OF_SOLUTION = /\bfor (?:an? )?(?:(?:solutions?|solns?\.?) of )?(?!(?
 const INDEX_OF_MOLAR = /\b\d{1,3}(?:\.\d{1,3})? ?(?:[MN]|mol ?\/ ?L|mol dm-3|molar) (?:[Aa][Qq](?:ueous|UEOUS|\.)? )?(?:[Ss]olution|[Ss]oln|SOLUTION|SOLN)\b/;
 /** Where the next index starts, whose strength is its own: the comma of "1.4500 (pure), 1.3442 for 70% w/w". */
 const NEXT_INDEX = /(;|(?:, ?(?:and )?| and )(?=1\.[3-7]\d{1,4}\b(?! ?(?:atm|bar))))/;
-/** A text's indices, each with what is said of it; a strength before the first one, "10% solution, 1.3442", is that one's, and one between two, "1.4500, 10% solution, 1.3442", may be either's, so neither is read. */
+/** A text's indices, each with what is said of it. A solution's strength before the next one, "10% solution, 1.3442" or "1.4500, 10% solution, 1.3442", may be either's, so those stay together and neither is read. */
 const eachIndex = (text: string): string[] => {
   const out: string[] = [], split = text.split(NEXT_INDEX);
   // (every second one is the mark between two parts)
   for (let k = 0; k < split.length; k += 2) {
     const mark = split[k - 1];
-    if (mark && mark !== ';' && (!/(?:^|[^\d.])1\.[3-7]\d/.test(out[out.length - 1]) || /(?:solutions?|solns?\.?|\baq\.?) ?$/i.test(out[out.length - 1]))) out[out.length - 1] += mark + split[k];
+    if (mark && mark !== ';' && OF_STRENGTH.test(out[out.length - 1])) out[out.length - 1] += mark + split[k];
     else out.push(split[k]);
   }
   return out;
