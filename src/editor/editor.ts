@@ -3343,14 +3343,24 @@ export class Editor {
     straightenAt(doc, id);
   }
 
+  /** Whether a ring can't share an atom, which takes two bonds of it: it has three bonds already, or is a carbon with a double or aromatic bond that would come to more than four. */
+  private noRingRoom(id: number): boolean {
+    const doc = this.doc, a = doc.atoms.get(id)!;
+    if (doc.degree(id) >= 3) return true;
+    if (a.z !== 6 || (a.label && a.label !== 'C')) return false;
+    let n = 0;
+    for (const b of doc.adj.get(id) ?? []) { const bd = doc.bonds.get(b)!; if (!outsideValence(bd)) n += bd.order; }
+    return n + 2 > 4;
+  }
+
   /**
    * The way the new bond goes that a ring dragged from an atom hangs on, as a click there makes one (ringClick):
-   * with Alt, or where the atom has three bonds already. The way it is dragged, or a free way when an
+   * with Alt, or where the atom has no room for two more bonds (noRingRoom). The way it is dragged, or a free way when an
    * atom is there. Null: the ring shares the atom.
    */
   private ringBondDir(a: Atom, alt: boolean, dir: Vec): Vec | null {
     const doc = this.doc;
-    if (!alt && doc.degree(a.id) < 3) return null;
+    if (!alt && !this.noRingRoom(a.id)) return null;
     const L = bondLength(doc, a);
     return doc.atomsNear(add(a, mul(dir, L)), 0.5 * L).some((x) => x.id !== a.id && !x.multi) ? sproutDir(doc, a.id) : dir;
   }
@@ -3366,8 +3376,7 @@ export class Editor {
     } else if (h && h.kind === 'atom') {
       let a = doc.atoms.get(h.id)!;
       const L = bondLength(doc, a);
-      const deg = doc.degree(a.id);
-      if (alt || deg >= 3) a = sprout(doc, a.id, 1, 'solid', 6, undefined, this.pickableAtom);
+      if (alt || this.noRingRoom(a.id)) a = sprout(doc, a.id, 1, 'solid', 6, undefined, this.pickableAtom);
       const dir = ringDir(doc, a.id);
       ids = placeRing(doc, ringOnAtom(a, dir, n, L), { aromatic, shiftPhase: shift, existing: [a.id], scale: a.s, like: a, ok: this.pickableAtom });
     } else {
@@ -10274,7 +10283,8 @@ export class Editor {
         case 'b': { const b = doc.bonds.get(id); if (b && !sel.atoms.has(b.a1)) for (const x of doc.fragmentOf(b.a1)) sel.atoms.add(x); break; }
         case 'c': if (doc.captions.has(id)) sel.captions.add(id); break;
         case 'r': if (doc.arrows.has(id)) sel.arrows.add(id); break;
-        case 's': if (doc.shapes.has(id)) sel.shapes.add(id); break;
+        // (not one that is locked: a click passes through it, so Delete after Redo of Lock must not take it)
+        case 's': if (doc.shapes.get(id)?.locked) this.sel.shapes.delete(id); else if (doc.shapes.has(id)) sel.shapes.add(id); break;
       }
     }
     doc.lastApplied = [];
