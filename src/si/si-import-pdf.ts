@@ -166,8 +166,9 @@ function textInside(spans: Span[], box: Box, skip = ''): number {
   return spans.filter((s) => s.x0 >= x0 - 1 && s.x1 <= x1 + 1 && s.y0 >= y0 - 1 && s.y1 <= y1 + 1 && (!skip || idOf(s) !== skip)).reduce((n, s) => n + s.text.trim().length, 0);
 }
 
-function gapRegion(spans: Span[], headingBottom: number, textTop: number): Box | null {
-  const [left, right] = margins(spans);
+/** Between a compound's heading and its text, as wide as the page's text; the whole page (`page`: its left edge and width) where that is narrow, as a page with little on it doesn't say how wide its text can be. */
+function gapRegion(spans: Span[], headingBottom: number, textTop: number, page: readonly [number, number]): Box | null {
+  const text = margins(spans), [left, right] = !spans.length || text[1] - text[0] < 0.6 * page[1] ? [page[0] + 2, page[0] + page[1] - 2] : text;
   if (textTop - headingBottom < MIN_GAP) return null;
   return [left - 2, headingBottom + 1, right + 2, textTop - 1];
 }
@@ -224,7 +225,8 @@ export async function addPictures(pdf: PdfPages, plan: ImportPlan, progress?: (d
     try {
       if (textPage === page && textTop) {
         const spans = await pdf.spans(page);
-        const box = gapRegion(spans, headBottom, textTop);
+        const [width, , pageLeft = 0] = await pdf.size(page);
+        const box = gapRegion(spans, headBottom, textTop, [pageLeft, width]);
         if (box && textInside(spans, box) <= MAX_TEXT_CHARS) [picture, where] = [await pdf.cut(page, box), 'between its heading and its text'];
       }
       if (!picture) {
@@ -262,7 +264,7 @@ function proseInside(spans: Span[], box: Box): boolean {
 /**
  * Cut the figures and tables of a PDF SI's sections (SPEC §13u.16) out of their pages: a figure
  * from the text above it to its caption (else below its caption), a table from its caption to its
- * last row, across the text width, trimmed to the ink. Gives how many were cut out; a figure that
+ * last row, across the page's width, trimmed to the ink. Gives how many were cut out; a figure that
  * can't be (nothing there) keeps no picture, and its caption is imported as text.
  */
 export async function addFigures(pdf: PdfPages, plan: ImportPlan, goOn?: () => boolean): Promise<number> {
@@ -275,8 +277,8 @@ export async function addFigures(pdf: PdfPages, plan: ImportPlan, goOn?: () => b
       try {
         const [width, height, pageLeft = 0] = await pdf.size(fig.page);
         const spans = await pdf.spans(fig.page);
-        // (a page with little text, a figure and its short caption, doesn't say how wide the figure is: the page's whole width then)
-        const text = margins(spans), [left, right] = text[1] - text[0] < 0.6 * width ? [pageLeft + 4, pageLeft + width - 4] : text;
+        // (the page's whole width: its text doesn't say how wide a figure is)
+        const left = pageLeft, right = pageLeft + width;
         const boxes: [number, number][] = [];
         if (fig.is_table) boxes.push([fig.top + 1, fig.bottom + 2]);
         else {
@@ -285,7 +287,7 @@ export async function addFigures(pdf: PdfPages, plan: ImportPlan, goOn?: () => b
         }
         for (let k = 0; k < boxes.length; k++) {
           const [top, bottom] = boxes[k];
-          const box: Box = [left - 4, top, right + 4, bottom];
+          const box: Box = [left, top, right, bottom];
           if (bottom - top < 20 || (k === 1 && proseInside(spans, box))) continue;   // (under a caption, lines of text are no figure)
           cut = await pdf.cut(fig.page, box);
           if (cut) { fig.cut_below = k === 1; break; }

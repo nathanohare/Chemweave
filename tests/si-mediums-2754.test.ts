@@ -8,7 +8,7 @@ import type { DocText } from '../src/document/document';
 import { dataUrl } from '../src/render/images';
 import { compileSi } from '../src/si/compile-doc';
 import { MemoryFolder } from '../src/si/folder';
-import { checkAgainstSi, renumberPlan, type SiView } from '../src/si/manuscript';
+import { checkAgainstSi, linkTypedIds, renumberPlan, type SiView } from '../src/si/manuscript';
 import { HISTORY_FILE, hashOf } from '../src/si/merge/items';
 import { SI_STYLES_FILE, styleLooksJson } from '../src/si/si-styles';
 import { newCompound, newPlan, parseData, parseRf } from '../src/si/si-import';
@@ -65,6 +65,16 @@ describe('Import SI', () => {
     for (const inside of ['c 1.0 in CHCl3', 'c = 1.0 in CHCl3', 'c 1.0 g/100 mL in CHCl3', 'c 1.0; CHCl3', 'c 1.0, CHCl3']) expect(rotation(`[α]D20 +12.5 (${inside}).`), inside).toMatchObject({ value: '+12.5', c: '1.0', solvent: 'CHCl3' });
     expect(rotation('[α]D20 +12.5 (c 1.0, 1,2-dichloroethane).')).toMatchObject({ solvent: '1,2-dichloroethane' });
   });
+  it('takes nothing else in a rotation\'s brackets for its solvent, and keeps it as unread text', () => {
+    for (const inside of ['c 1.0, CHCl3; 25 °C', 'c 1.0, CHCl3; 589 nm', 'c 1.0; CHCl3; 20 °C', 'c 1.0, in CHCl3', 'c 1.0 mg/mL in CHCl3', 'c 1.0 in CHCl3, 20 °C']) expect(rotation(`[α]D +12.5 (${inside}).`), inside).toMatchObject({ value: '+12.5', c: '1.0', solvent: 'CHCl3' });
+    for (const said of ['99% ee', 'lit. +13.0', '98:2 er', 'for the (S)-enantiomer']) {
+      const c = newCompound('1', 'x');
+      parseData(`[α]D20 +12.5 (c 1.0, CHCl3; ${said}).`, c);
+      expect(c.values.rotation, said).toMatchObject({ solvent: 'CHCl3' });
+      expect(JSON.stringify([c.unrecognised, c.values.ee ?? '']), said).toContain(said);
+    }
+    expect(rotation('[α]D20 +12.5 (c 1.0 in CH2Cl2 for 96% ee).')).toMatchObject({ solvent: 'CH2Cl2' });
+  });
   it('reads an Rf\'s stain after a semicolon', () => {
     expect(parseRf('Rf = 0.35 (20% EtOAc/hexanes; UV)')).toEqual({ value: '0.35', eluent: '20% EtOAc/hexanes', visualization: 'UV' });
     expect(parseRf('Rf = 0.35 (20% EtOAc/hexanes, KMnO4)')).toEqual({ value: '0.35', eluent: '20% EtOAc/hexanes', visualization: 'KMnO4' });
@@ -93,6 +103,31 @@ describe('Manuscript Check and Renumber SI', () => {
     expect(checkAgainstSi(t, view).some((f) => f.id === '9z' && f.si === 'not in the SI')).toBe(true);
     expect(renumberPlan(linked('k', '1a'), view)).toEqual([{ key: 'k', from: '2a', to: '1a' }]);
   });
+  const view: SiView = { title: 'SI', targets: [{ key: 'k', kind: 'compound', label: '2a', caption: '', mark: '' }], pages: new Map(), data: new Map([['k', {}]]) };
+  it('leave the volumes of references in notes and text boxes alone', () => {
+    const b = new DocBuilder();
+    b.text('A sentence.', {});
+    b.object({ kind: 'note', runs: [{ text: 'Chem. Commun., 2019, ' }, { text: '55', bold: true }, { text: ', 1234.' }] } as never, {});
+    b.endPara({});
+    b.text('References', {});
+    b.endPara({});
+    b.object({ kind: 'textbox', runs: [{ text: '12', bold: true }], w: 100, float: { wrap: 'square', x: 0, y: 0 } } as never, {});
+    b.endPara({});
+    const t = b.finish({});
+    expect(checkAgainstSi(t, view)).toEqual([]);
+    expect(linkTypedIds(t, view).made).toBe(0);
+  });
+  it('are made fields with those of the text, so Renumber SI finds one number', () => {
+    const b = new DocBuilder();
+    b.text('Alcohol ', {});
+    b.text('2a', { bold: true });
+    b.object({ kind: 'textbox', runs: [{ text: 'See ' }, { text: '2a', bold: true }], w: 100, float: { wrap: 'square', x: 0, y: 0 } } as never, {});
+    b.endPara({});
+    const { t, made } = linkTypedIds(b.finish({}), view);
+    expect(made).toBe(2);
+    expect(checkAgainstSi(t, view).map((f) => f.id)).toEqual(['1a']);
+    expect(renumberPlan(t, view)).toEqual([{ key: 'k', from: '2a', to: '1a' }]);
+  });
 });
 
 describe('Copy as SVG of an EMF picture in a document', () => {
@@ -102,7 +137,7 @@ describe('Copy as SVG of an EMF picture in a document', () => {
     const emf = new Uint8Array([ints(1, 108, 0, 0, 999, 499, 0, 0, 1000, 500, 0x464d4520, 0x10000, 0, 0, 0, 0, 0, 0, 10000, 10000, 100, 100, 0, 0, 0, 100000, 100000), ints(27, 16, 0, 0), ints(54, 16, 900, 400), ints(14, 20, 0, 16, 20)].flatMap((x) => [...x]));
     const got = await documentPictureSvgToShare({ kind: 'picture', src: dataUrl(emf, 'image/x-emf'), w: 100, h: 50 });
     expect(got!.missed).toBe(0);
-    expect(got!.svg).toContain('<svg');
+    expect(got!.svg).toMatch(/^<svg [^>]*width="100pt" height="50pt"/);
     expect(got!.svg).not.toContain('x-emf');
     expect(await documentPictureSvgToShare({ kind: 'picture', src: dataUrl(new Uint8Array([1, 2, 3]), 'image/x-emf'), w: 100, h: 50 })).toEqual({ svg: '', missed: 1 });
   });
