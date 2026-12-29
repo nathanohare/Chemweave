@@ -943,6 +943,8 @@ class RtfReader {
       if (this.openRef?.field === this.field) this.openRef = null;
       // (one with hidden text in its result, and nothing else, shows nothing)
       if (!this.field.shown && !this.field.hidden) { this.symbolField(this.field.inst); this.overlaidField(this.field.inst); }
+      // (blank all through: its spaces wait with those round it)
+      if (!this.field.shown && this.field.lead && this.field.outer && !this.field.outer.shown) this.field.outer.lead = (this.field.outer.lead ?? '') + this.field.lead;
       if (this.field.shown && this.field.outer) this.field.outer.shown = true;
       if (this.field.hidden && this.field.outer) this.field.outer.hidden = true;
       // (a contents or an index with no result text)
@@ -981,11 +983,17 @@ class RtfReader {
     }
   }
 
-  /** The spaces that the results of the fields round this one start with (Field.lead), now that text of this one follows them: before it. */
+  /** Whether a field round `inner` holds spaces that wait for text (Field.lead): blank text of `inner` waits after them. */
+  private leadWaits(inner: Field): boolean {
+    for (let f = inner.outer; f && !f.shown; f = f.outer) if (f.lead) return true;
+    return false;
+  }
+
+  /** The spaces that this field's result and those of the fields round it start with (Field.lead), now that something follows them: before it. */
   private outerLead(): void {
     const inner = this.field;
     let from: Field | null | undefined, lead = '';
-    for (let f = inner?.outer; f && !f.shown; f = f.outer) if (f.lead) { lead = f.lead + lead; f.lead = undefined; from = f; }
+    for (let f = inner; f && !f.shown; f = f.outer) if (f.lead) { lead = f.lead + lead; f.lead = undefined; from = f; }
     if (!from) return;
     from.shown = true;
     this.field = from;
@@ -995,7 +1003,7 @@ class RtfReader {
 
   /** Something is shown where the text is read: in the field and the embedded object it is in, if any. */
   private showed(picture = false): void {
-    if (this.field) this.field.shown = true;
+    if (this.field && !this.field.shown) { this.outerLead(); this.field.shown = true; }
     const ob = this.objects[this.objects.length - 1];
     if (ob) { ob.shown = true; ob.picture ||= picture; }
   }
@@ -1205,9 +1213,8 @@ class RtfReader {
     // (a SYMBOL field whose result is only spaces, as some programs write it, shows its instruction's character: symbolField)
     if (!t.trim() && !this.ownSign && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
     // (an EQ field's too, overlaidField; before other text they are text)
-    if (t.trim()) this.outerLead();
     if (this.field && !this.field.shown) {
-      if (t.trim()) { if (this.field.lead) { t = this.field.lead + t; this.field.lead = undefined; } } else if ((this.field.eq ??= !!equationText(this.field.inst))) { this.field.lead = (this.field.lead ?? '') + t; return; }
+      if (t.trim()) { if (this.field.lead) { t = this.field.lead + t; this.field.lead = undefined; } } else if ((this.field.eq ??= !!equationText(this.field.inst)) || this.field.lead || this.leadWaits(this.field)) { this.field.lead = (this.field.lead ?? '') + t; return; }
     }
     if (t.trim() || (t && this.field)) this.showed();
     // (a drop-down's choice is its own, from its entries, not the text it showed)

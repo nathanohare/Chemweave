@@ -2139,7 +2139,6 @@ class Writer {
     return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:a14="${NS_A14}" Requires="a14">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`;
   }
 
-  /** A zoom's still picture as one that can go in its frame: an SVG one drawn as a PNG, its SVG beside it (see rasterPoster). */
   /** The still pictures of the slide being written, each read once: a zoom's is asked for several times. */
   private stills = new Map<string, ReturnType<typeof summaryStill>>();
   private stillOf(src: string, svgToo = false): ReturnType<typeof summaryStill> {
@@ -2148,6 +2147,7 @@ class Writer {
     return still && (svgToo || still.ext !== 'svg') ? still : null;
   }
 
+  /** A zoom's still picture as one that can go in its frame: an SVG one drawn as a PNG, its SVG beside it (see rasterPoster). */
   private async drawnStill(p: Shape): Promise<{ poster: string; svg?: Uint8Array }> {
     const still = await this.rasterPoster(p.src!, { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) });
     if (still.flat && still.svg) this.pictureLost(PICTURE_STANDIN_FLAT_NOTE);

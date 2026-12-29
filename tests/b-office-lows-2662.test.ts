@@ -17,7 +17,9 @@ import { writePdf } from '../src/io/pdf';
 import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import { Doc, type ParaStyle, type TextRun } from '../src/model';
+import { itemsToEmf } from '../src/render/emf';
 import { emfToSvg } from '../src/render/emf-read';
+import { itemsToEps } from '../src/render/eps';
 import { itemsToSvg } from '../src/render/svg';
 import type { Item } from '../src/render/vector';
 import * as rt from '../src/richtext';
@@ -126,6 +128,15 @@ describe('a heading with page fields', () => {
       for (const g of frames.splice(0)) g(0);
       expect(document.querySelector('.nav-item')!.textContent).toContain('Page 2 of 2');
       expect(headingsOf(f.t)[0].text).toBe('Page 1 of 1');
+      // (laid out on more pages with the text as it is, as another markup view can do)
+      const nav = (dm as unknown as { nav: { host: { fields(): Map<number, string> }; refresh(): void } }).nav, was = document.querySelector('.nav-item');
+      nav.refresh();
+      for (const g of frames.splice(0)) g(0);
+      expect(document.querySelector('.nav-item')).toBe(was);
+      nav.host.fields = () => new Map([[1, '3'], [2, '3']]);
+      nav.refresh();
+      for (const g of frames.splice(0)) g(0);
+      expect(document.querySelector('.nav-item')!.textContent).toContain('Page 3 of 3');
     } finally { raf.mockRestore(); }
   }, 60_000);
 });
@@ -167,8 +178,26 @@ describe('a picture turned by an angle', () => {
     // (its corners are 10 apart, as the box's were: 14.1 for the box round them)
     const c = (out[0] as { clip: { turned: { x: number; y: number }[] } }).clip.turned;
     expect(Math.hypot(c[1].x - c[0].x, c[1].y - c[0].y)).toBeCloseTo(10, 6);
-    const pdf = new TextDecoder('latin1').decode(await writePdf([{ w: 100, h: 100, items: out }] as never, { compress: false } as never));
+    const file = await writePdf([{ w: 100, h: 100, items: out }] as never, {} as never), raw = new TextDecoder('latin1').decode(file);
+    // (the page's own drawing, which is written compressed)
+    const from = raw.indexOf('stream\n') + 7, pdf = new TextDecoder('latin1').decode(unzlibSync(file.slice(from, raw.indexOf('\nendstream', from))));
     expect(pdf).not.toContain(' re W n');
+    expect(pdf).toMatch(/ m(?:\s+\S+ \S+ l){3} h W n/);
+  });
+  it('cuts it there in an EMF and an EPS too', async () => {
+    const out = turned(45), page = { x1: -20, y1: -20, x2: 50, y2: 50 };
+    const eps = await itemsToEps(out, page, async () => null);
+    expect(eps).toMatch(/gsave newpath \S+ \S+ moveto(?: \S+ \S+ lineto){3} closepath clip newpath/);
+    expect(eps).not.toContain('rectclip');
+    // (MS-EMF 2.3.2.5: EMR_SELECTCLIPPATH is record 67, RGN_AND is 1; 30 is EMR_INTERSECTCLIPRECT)
+    const records = (items: Item[]): [number, number][] => {
+      const b = itemsToEmf(items, page), v = new DataView(b.buffer, b.byteOffset, b.byteLength), all: [number, number][] = [];
+      for (let at = 0; at + 8 <= b.length; at += v.getUint32(at + 4, true)) all.push([v.getUint32(at, true), at + 12 <= b.length ? v.getUint32(at + 8, true) : 0]); // bounded: every record is at least 8 bytes long
+      return all;
+    };
+    expect(records(out)).toContainEqual([67, 1]);
+    expect(records(out).some(([type]) => type === 30)).toBe(false);
+    expect(records(turned(90)).some(([type]) => type === 30)).toBe(true);
   });
 });
 
@@ -205,6 +234,13 @@ describe('an .rtf file', () => {
   it('keeps the spaces before a field in the result of an equation field', () => {
     const t = rtf('{\\rtf1\\ansi x{\\field{\\*\\fldinst EQ \\\\o(a,b)}{\\fldrslt {  }{\\field{\\*\\fldinst QUOTE "c"}{\\fldrslt c}}}}y\\par}');
     expect(rt.plainText(t.runs).trimEnd()).toBe('x  cy');
+  });
+  it('keeps them first where the field starts with a tab or a space of its own', () => {
+    const shown = (result: string) => rt.plainText(rtf(`{\\rtf1\\ansi x{\\field{\\*\\fldinst EQ \\\\o(a,b)}{\\fldrslt {  }{\\field{\\*\\fldinst QUOTE "c"}{\\fldrslt ${result}}}}}y\\par}`).runs).trimEnd();
+    expect(shown('\\tab c')).toBe('x  \tcy');
+    expect(shown('{ }c')).toBe('x   cy');
+    // (blank all through, with text after it in the equation field)
+    expect(shown('\\tab }}{c')).toBe('x  \tcy');
   });
   it('gets a picture’s smaller copy as a PNG where one as a JPEG has no room', async () => {
     const big = new Uint8Array(60_000).fill(7);
