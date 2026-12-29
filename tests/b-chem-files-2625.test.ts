@@ -254,14 +254,15 @@ describe('a copied cell whose metal complex was drawn another way round', () => 
     const carbene: [At[], Join[]] = [[[14, 0, 6], [22, 11, 7], [22, -11, 7], [36, 7, 6], [36, -7, 6], [18, 25, 6], [18, -25, 6]], [[0, 1], [0, 2], [1, 3], [2, 4], [3, 4, 2], [1, 5], [2, 6]]];
     const apart: [At[], Join[]] = [[[14, 0, 6, { charge: -1 }], [28, 0, 7, { charge: 1 }], [42, 0, 6]], [[0, 1, 3], [1, 2]]];
     const oxide: [At[], Join[]] = [[[14, 0, 8, { charge: -1 }], [28, 0, 7, { charge: 1 }], [42, 0, 6], [28, 12, 6], [28, -12, 6]], [[0, 1], [1, 2], [1, 3], [1, 4]]];
+    const arrow = (z: number): [At[], Join[]] => [[[14, 0, 8], [28, 0, z], [42, 0, 6], [28, 12, 6], [28, -12, 6]], [[1, 0, 1, 'dative'], [1, 2], [1, 3], [1, 4]]];
     const amide: [At[], Join[]] = [[[14, 0, 7], [24, 8, 6], [24, -8, 6]], [[0, 1], [0, 2]]];
-    for (const z of [50, 82]) for (const [name, l] of [['amine', amine], ['ether', ether], ['carbonyl', carbonyl], ['carbene', carbene], ['isocyanide', apart], ['N-oxide', oxide]] as const) expect([z, name, same(complex(z, ...l, false), complex(z, ...l, true))]).toEqual([z, name, false]);
+    for (const z of [50, 82]) for (const [name, l] of [['amine', amine], ['ether', ether], ['carbonyl', carbonyl], ['carbene', carbene], ['isocyanide', apart], ['N-oxide', oxide], ['N-oxide with an arrow', arrow(7)], ['phosphine oxide with an arrow', arrow(15)]] as const) expect([z, name, same(complex(z, ...l, false), complex(z, ...l, true))]).toEqual([z, name, false]);
     // (an amide's N shares its electron: Sn(NMe2)2Cl2 is tin(IV), a tetrahedron)
     expect(same(complex(50, ...amide, false), complex(50, ...amide, true))).toBe(true);
   });
-  it('is told in a moment where one atom has very many bonds', () => {
+  it.each([['an atom', 7, undefined, 50, undefined], ['a label', 7, 'N', 50, undefined], ['a phosphine typed as a label', 15, 'PPh3', 50, undefined], ['a metal with labels', 50, undefined, 7, 'NH3']] as const)('is told in a moment where %s has very many bonds', (_name, z, label, far, farLabel) => {
     const n = 20_000, doc = new Doc();
-    doc.bulk(() => { const hub = doc.addAtom(0, 0, 7).id; for (let i = 0; i < n; i++) doc.addBond(hub, doc.addAtom(20 + i, 14, 50).id, 1); });
+    doc.bulk(() => { const hub = doc.addAtom(0, 0, z, { label }).id; for (let i = 0; i < n; i++) doc.addBond(hub, doc.addAtom(20 + i, 14, far, { label: farLabel }).id, 1); });
     const c = contents(doc), from = performance.now();
     sameMolecule(c, structuredClone(c), 'x');
     expect(performance.now() - from).toBeLessThan(10_000);

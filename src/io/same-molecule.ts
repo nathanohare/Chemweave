@@ -106,6 +106,8 @@ function lonePair(z: number, charge: number, orders: number): boolean {
 
 /** The most bonds an atom that gives a metal its pair has (DMSO's S: its O, two C and the metal). */
 const MOST_DONOR_BONDS = 4;
+/** The most a label that gives one has (a group on several metals and its own neighbors): each is asked about with all of them, so an atom with thousands is not. */
+const MOST_LABEL_BONDS = 12;
 
 /**
  * Has a neutral atom drawn without a label its usual bonds without the one to a metal, which it then gives its pair along: an amine's or a pyridine's
@@ -142,21 +144,23 @@ function toldBy(c: Contents, smiles: string): Told {
     if (b.display !== 'dative' && b.display !== 'hydrogen' && b.display !== 'ionic') { shared[i] += b.order; shared[j] += b.order; }
   }
   // (and a pair a neutral ligand gives along a plain line, NH3 typed as a label: SnCl2(NH3)2 is tin(II) however its bonds are drawn)
-  const paired = bonds.filter(({ i, j }) => [[i, j], [j, i]].some(([m, l]) => D0_OR_D10.has(atoms[m].z) && !atoms[m].label && atoms[l].label));
+  const paired = bonds.filter(({ i, j }) => [[i, j], [j, i]].some(([m, l]) => D0_OR_D10.has(atoms[m].z) && !atoms[m].label && atoms[l].label && own[l].length <= MOST_LABEL_BONDS));
   if (paired.length) {
     const d = new Doc();
     d.restoreContents({ atoms: [...atoms], bonds: list(c.bonds), captions: [], arrows: [], shapes: [] });
     for (const { b, i, j } of paired) {
       if (b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic') continue;
-      if ([i, j].some((l) => atoms[l].label && labelGivesPair(d, d.atoms.get(atoms[l].id)!, d.bonds.get(b.id)!))) { shared[i] -= b.order; shared[j] -= b.order; }
+      if ([i, j].some((l) => atoms[l].label && own[l].length <= MOST_LABEL_BONDS && labelGivesPair(d, d.atoms.get(atoms[l].id)!, d.bonds.get(b.id)!))) { shared[i] -= b.order; shared[j] -= b.order; }
     }
   }
+  const atom = (id: number): Atom | undefined => atoms[at.get(id) ?? -1], bondsAt = (id: number): readonly Bond[] => own[at.get(id) ?? -1] ?? [];
+  // (the O of an N-oxide or a phosphine oxide drawn with an arrow, R3N→O, is the O⁻ of R3N⁺–O⁻)
+  const oxide = (l: number): boolean => atoms[l].z === 8 && own[l].length === 2 && own[l].some((x) => x.display === 'dative' && x.a2 === atoms[l].id && bondsAt(x.a1).length <= MOST_DONOR_BONDS && oxideBond(x, atom, bondsAt));
   // (and one drawn out, NMe3, pyridine, THF, CO or an N-heterocyclic carbene)
   for (const { b, i, j } of bonds) {
     if (b.order !== 1 || b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic') continue;
-    for (const [m, l] of [[i, j], [j, i]]) if (D0_OR_D10.has(atoms[m].z) && !atoms[m].label && !atoms[l].label && own[l].length <= MOST_DONOR_BONDS && fullWithout(atoms, l, own[l].filter((x) => x !== b).map((x) => ({ order: x.order, to: at.get(x.a1) === l ? at.get(x.a2)! : at.get(x.a1)! })), own)) { shared[i]--; shared[j]--; }
+    for (const [m, l] of [[i, j], [j, i]]) if (D0_OR_D10.has(atoms[m].z) && !atoms[m].label && !atoms[l].label && own[l].length <= MOST_DONOR_BONDS && (oxide(l) || fullWithout(atoms, l, own[l].filter((x) => x !== b).map((x) => ({ order: x.order, to: at.get(x.a1) === l ? at.get(x.a2)! : at.get(x.a1)! })), own))) { shared[i]--; shared[j]--; }
   }
-  const atom = (id: number): Atom | undefined => atoms[at.get(id) ?? -1], bondsAt = (id: number): readonly Bond[] => own[at.get(id) ?? -1] ?? [];
   // which atom gives a dative bond, and the bonds a SMILES has no sign for (a hydrogen bond, an ionic one, a partial one)
   const extra = atoms.map((a): string[] => (a.attach || a.attachNum || a.mapNo ? [`${a.attach ?? ''}/${a.attachNum ?? ''}/${a.mapNo ?? ''}`] : []));
   const codes = bonds.map(({ b, i, j }) => {
