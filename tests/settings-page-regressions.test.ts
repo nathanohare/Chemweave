@@ -299,7 +299,8 @@ it('enables Apply when the Newman Bold or Italic button is pressed', async () =>
   vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
   settings.open();
   const dialog = document.querySelector<HTMLDialogElement>('dialog.settings-window')!;
-  await new Promise((done) => setTimeout(done, 20));
+  // (the page notes how it stood a frame after it opens, which a busy machine makes late: a click before that is part of how it stood)
+  await vi.waitFor(() => expect(settings['start']).toBeTruthy(), { timeout: 5000 });
   const apply = dialog.querySelector<HTMLButtonElement>('.sw-apply')!;
   expect(apply.disabled).toBe(true);
   dialog.querySelector<HTMLButtonElement>('.ns-face[data-face="bold"]')!.click();
