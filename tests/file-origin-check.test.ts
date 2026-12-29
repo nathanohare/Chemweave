@@ -81,7 +81,7 @@ describe('file origin check', () => {
     const rec = (by: string, note = '') => `drug\n  ${by}\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n${note}$$$$\n`;
     const plain = 'RDKit          2D';
     // (the header lines as these programs' formats describe them: initials, program, date)
-    for (const by of ['Mrv2211 01012600002D', '-ISIS-  01012600002D', 'ACCLDraw01012600002D']) {
+    for (const by of ['Mrv2211 01012600002D', '-ISIS-  01012600002D', 'ACCLDraw01012600002D', 'SMMXDraw01012600002D', 'ACD/Labs01012600002D']) {
       expect(made(strToU8(rec(plain) + rec(by)), 'a.sdf'), by).toHaveLength(1);
       expect(made(strToU8(`$RXN\n\n  ${by}\n\n  1  1\n$MOL\n${rec(plain)}`), 'a.rxn'), by).toHaveLength(1);
     }
@@ -109,6 +109,16 @@ describe('file origin check', () => {
     expect(made(Uint8Array.from([0xfe, 0xff, ...Buffer.from(cdxml(by), 'utf16le').swap16()]), 'a.cdxml')).toHaveLength(1);
     const inner = zipSync({ 'docProps/app.xml': strToU8(`<Properties><Application>${WORD}</Application></Properties>`) });
     expect(made(Uint8Array.from([1, 2, 3, ...inner]), 'oleObject1.bin')).toHaveLength(1);
+  });
+
+  it('reads a name with letters written as numbers, and drawings kept as JSON text in a project', () => {
+    expect(made(strToU8(cdxml(DRAW.replace('D', '&#68;'))), 'a.cdxml')).toHaveLength(1);
+    expect(made(zipSync({ 'project.json': strToU8(JSON.stringify({ drawing: cdxml(DRAW) })) }), 'a.chemsi')).toHaveLength(1);
+    expect(made(zipSync({ 'docProps/app.xml': strToU8(`<Properties><Application xml:space="preserve">${WORD}</Application></Properties>`) }), 'a.docx')).toHaveLength(1);
+  });
+
+  it('passes a page printed to PDF on a Mac', () => {
+    expect(made(strToU8('%PDF-1.3\n<</Creator (Chemweave)/Producer (macOS Version 12.7 \\(Build 21G\\) Quartz PDFContext)>>'), 'a.pdf')).toEqual([]);
   });
 
   it('says so when files are packed too deep to read, and reads damaged ones quietly', () => {

@@ -8,7 +8,7 @@ Textbook reactions drawn with Chemweave, with what [cdxmorph](https://github.com
 | `Aspirin synthesis` | salicylic acid to aspirin, the first drawn with its ring turned over and its double bonds in the other places |
 | `Dieckmann condensation` | diethyl adipate to ethyl 2-oxocyclopentanecarboxylate |
 | `Diels-Alder and methanolysis` | cyclopentadiene and maleic anhydride to the *endo* adduct, then its half ester with methanol |
-| `Wagner-Meerwein rearrangement` | isoborneol to camphene: a bond moves along one carbon |
+| `Wagner-Meerwein rearrangement` | isoborneol to camphene, both drawn without stereochemistry: a bond moves along one carbon |
 | `Cation-olefin cyclization` | W. S. Johnson's cyclization on the way to progesterone (*J. Am. Chem. Soc.* 1971, 93, 4332): four bonds form in one step |
 | `Hajos-Parrish sequence` | 2-methylcyclopentane-1,3-dione to the Hajos-Parrish ketone (*J. Org. Chem.* 1974, 39, 1615), its alcohol and *tert*-butyl ether, in five steps |
 | `turns/trans-decalone reduction` | *trans*-2-decalone turned in 3-D from a flat drawing into a chair (joined by an equivalency sign, each under a 3-D structure that guides it), then its equatorial alcohol and the acetate |

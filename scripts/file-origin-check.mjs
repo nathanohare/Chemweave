@@ -27,9 +27,9 @@ import { isMain } from './is-main.mjs';
 import { pngText } from './privacy-check.mjs';
 
 /** Names commercial programs give themselves in the files they save. */
-const COMMERCIAL = /chem(?:bio)?\s?draw|chem(?:bio)?\s?office|chem3d|cambridgesoft|perkin\s?elmer|revvity|marvin|chemaxon|isis[/ ]?draw|symyx|accelrys|biovia|mestrenova|mestrelab|topspin|microsoft|msftedit|adobe (?:acrobat|illustrator|indesign|photoshop|imageready|pdf library)|acrobat|coreldraw|keynote|quartz pdfcontext/i;
+const COMMERCIAL = /chem(?:bio)?\s?draw|chem(?:bio)?\s?office|chem3d|cambridgesoft|perkin\s?elmer|revvity|marvin|chemaxon|isis[/ ]?draw|symyx|accelrys|biovia|mestrenova|mestrelab|topspin|microsoft|msftedit|adobe (?:acrobat|illustrator|indesign|photoshop|imageready|pdf library)|acrobat|coreldraw|keynote|acd\/labs/i;
 /** The same on a molfile's header line, where names are cut to eight letters. */
-const ON_HEADER = /chem(?:bio)?draw|marvin|mrv\d|-isis-|accldraw|symyx|accelrys|biovia|chem3d/i;
+const ON_HEADER = /chem(?:bio)?draw|marvin|mrv\d|-isis-|accldraw|smmxdraw|symyx|accelrys|biovia|chem3d|acd\/?labs/i;
 /**
  * The same names as they stand in the middle of a binary file: with a version after them, or for
  * Office the whole of a text (the application's name in an .xls file's properties). "Microsoft Excel
@@ -37,7 +37,7 @@ const ON_HEADER = /chem(?:bio)?draw|marvin|mrv\d|-isis-|accldraw|symyx|accelrys|
  */
 const IN_BINARY = /(?:Chem(?:Bio)?Draw|Chem(?:Bio)?Office|Chem3D|MarvinSketch|ISIS\/Draw|BIOVIA Draw|MestReNova)(?: [A-Za-z]+){0,3} (?:v|version )?\d[\d.]*|Microsoft\u00ae? (?:Office )?(?:Word|Excel|PowerPoint|Visio)(?=\0| \d{1,4}(?![\d-]))(?: [\d.]+)?/;
 
-const ZIP = /\.(doc[xm]|dot[xm]|xls[xmb]|xlt[xm]|ppt[xm]|pot[xm]|pps[xm]|od[tspg]|chemsi|zip)$/i;
+const ZIP = /\.(doc[xm]|dot[xm]|xls[xmb]|xlt[xm]|ppt[xm]|pot[xm]|pps[xm]|vsdx|od[tspg]|chemsi|zip)$/i;
 const GZIP = /\.(emz|wmz|svgz|gz)$/i;
 const TEXT = /\.(cdxml|cml|mrv|ket|svg|rtf)$/i;
 const MOLFILE = /\.(mol|sdf|sd|rxn|rdf)$/i;
@@ -80,6 +80,9 @@ function textOf(b) {
   if (b[0] === 0xfe && b[1] === 0xff) return Buffer.from(b.subarray(0, b.length & ~1)).swap16().toString('utf16le');
   return b.toString('utf8');
 }
+
+/** XML text with the letters and digits written as numbers (&#68;) as themselves. */
+const plain = (s) => s.replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (m, h, d) => { const c = h ? parseInt(h, 16) : Number(d); return c > 32 && c < 127 && c !== 34 && c !== 39 ? String.fromCharCode(c) : m; });
 
 /** The PDF string that starts at `at` in `s`: (text) with its escapes and inner brackets, or <hex>. */
 function pdfString(s, at) {
@@ -146,12 +149,13 @@ function creators(bytes, name) {
   const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const out = [];
   const all = (text, re, what) => { for (const m of text.matchAll(re)) out.push([what, m[1] ?? m[2]]); };
-  if (/(?:^|[/!])docProps\/app\.xml$/i.test(name)) all(textOf(b), /<(?:\w{1,20}:)?Application>([^<]{0,200})/g, 'Application');
+  if (/(?:^|[/!])docProps\/app\.xml$/i.test(name)) all(textOf(b), /<(?:\w{1,20}:)?Application(?:\s[^>]{0,200})?>([^<]{0,200})/g, 'Application');
   else if (/(?:^|[/!])meta\.xml$/i.test(name)) all(textOf(b), /<meta:generator>([^<]{0,200})/g, 'generator');
   else if (MOLFILE.test(name)) for (const [n, l] of headerLines(b.toString('latin1'))) { if (ON_HEADER.test(l)) out.push([`line ${n}`, l.trim()]); }
-  if (TEXT.test(name)) {
-    const text = textOf(b);
-    all(text, /\bCreationProgram\s{0,20}=\s{0,20}(?:"([^"]{0,200})|'([^']{0,200}))/g, 'CreationProgram');
+  // (a project packed in a .chemsi keeps its drawings as text in JSON)
+  if (TEXT.test(name) || /!.*\.json$/i.test(name)) {
+    const text = plain(textOf(b));
+    all(text, /\bCreationProgram\s{0,20}=\s{0,20}(?:\\?"([^"\\]{0,200})|'([^']{0,200}))/g, 'CreationProgram');
     all(text, /<!--\s{0,20}(?:Generator|Creator):([^>]{0,200})/gi, 'generator');
     all(text, /\{\\\*\\generator ([^;}]{0,200})/g, 'generator');
     all(text.slice(0, 5000), /<(?:cml|MDocument)\b[^>]{0,500}?(ChemAxon[^"'>]{0,60})/g, 'version');

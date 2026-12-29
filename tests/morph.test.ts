@@ -267,6 +267,18 @@ describe('turns in 3-D (an equivalency sign)', () => {
     steps.slice(1).forEach((s, i) => expect(report(doc, s)).toEqual(theirs(check.stages[i + 1])));
   }));
 
+  it('counts the drawn atoms that its 3-D structure lacks', arial(() => {
+    const { doc } = readCdxml(readFileSync(T + '.cdxml', 'utf8'));
+    const steps = () => buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas));
+    // a methyl added to a CH₂ of the flat drawing only
+    const { A } = steps()[0];
+    const at = [...A.nodes.keys()].find((k) => [...A.bonds.values()].filter((b) => b.b === k || b.e === k).length === 2)!;
+    const c = doc.atoms.get(Number(at))!;
+    doc.edit('Add CH3', () => { doc.addBond(c.id, doc.addAtom(c.x, c.y + 14, 6).id); });
+    const [turn] = steps();
+    expect(turn.turn!.notTurning).toBe(1);
+  }));
+
   it('starts on the first drawing and lands on the second', arial(() => {
     const { doc } = readCdxml(readFileSync(T + '.cdxml', 'utf8'));
     const [turn] = buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas));
