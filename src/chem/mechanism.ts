@@ -1374,7 +1374,8 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn: 'tail' | 'head' |
   if (best.kind === 'pair') return drawn === 'head' ? gapAt(doc, p) ?? best : best;
   for (const a of doc.atoms.values()) {
     // (an atom of a hidden figure or a hidden ChemDraw object is not drawn, so nothing sits on it)
-    if (!atomDrawn(doc, a.id)) continue;
+    // (nor on the middle of an η-bonded ligand or a variable attachment, a point that is no atom: its C=C is there)
+    if (a.multi || a.attach || !atomDrawn(doc, a.id)) continue;
     const boxes = m.atomBoxes(a);
     // a labelled atom is hit on or near its label's boxes (not in a circle as wide as the label,
     // which would cover the gaps beside a long label such as CO2Me); the atoms hit are then
