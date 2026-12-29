@@ -10,7 +10,7 @@ const VIEW = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound';
 export const PUBCHEM_HOST = 'pubchem.ncbi.nlm.nih.gov';
 
 import { ownBoiling, ownTemperature, readDensity, readMeltingPoint } from './bench';
-import { meltsNot, plainDegrees, withoutSolutions } from './source-values';
+import { anotherDensity, meltsNot, plainDegrees, withoutSolutions } from './source-values';
 import { normalBoilingText } from './boiling-point';
 import { trimEndChars } from '../text/space-runs';
 import type { CompoundCard } from '../sheet/compound';
@@ -294,7 +294,8 @@ function densityTexts(view: unknown, title: string): string[] {
 
 /** Whether a melting point's text, or a density's, gives something of the compound's own and not only of a solution. */
 const ownMelting = (t: string): boolean => !!ownTemperature(t).trim();
-const ownDensity = (t: string): boolean => !!withoutSolutions(t).trim();
+// (a density's may name only the strength after the value, "1.23 for 70% solution")
+const ownDensity = (t: string): boolean => withoutSolutions(t).split(';').some((part) => !!part.trim() && !anotherDensity(part) && !anotherDensity(part.replace(/^\D{0,40}\d{1,4}(?:\.\d{1,8})?/, '')));
 
 /** Everything the Analysis panel shows for a compound, by its PubChem number; `smiles`, its structure, tells a salt's own boiling point from its solution's. */
 export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch, smiles = ''): Promise<Compound> {
