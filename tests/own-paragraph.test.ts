@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { newDocument, ownParagraph, type DocText } from '../src/document/document';
+import { newDocument, objectParas, ownParagraph, type DocText } from '../src/document/document';
 import { paragraphMarks } from '../src/text/paragraphs';
 import type { TextRun } from '../src/model';
 
@@ -28,4 +28,12 @@ test('each paragraph mark is the run that holds its line break', () => {
   expect(paragraphMarks([a, b, c])).toEqual([a, a, c, undefined]);
   expect(paragraphMarks([a, b, c])[2]).toBe(c);
   expect(paragraphMarks([])).toEqual([undefined]);
+});
+
+test('the paragraph of each object, with text after the last one; what an object run says is no line break', () => {
+  const runs = [run('a\n\n'), run('\n', { obj: 1 }), run('b\nc'), run('\ufffc', { obj: 2 }), run('\n\nend')];
+  const objects = { 1: { kind: 'drawing' }, 2: { kind: 'field' } } as unknown as DocText['objects'];
+  expect([...objectParas({ runs, objects })]).toEqual([[1, 2], [2, 3]]);
+  expect(own(runs, ['table', 'toc'], 6)).toEqual([2, 3]);
+  expect(paragraphMarks(runs).map((r) => r && runs.indexOf(r))).toEqual([0, 0, 1, 2, 4, 4, undefined]);
 });
