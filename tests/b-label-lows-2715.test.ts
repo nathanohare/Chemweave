@@ -50,7 +50,7 @@ describe('a vapor pressure or a pressure beside a boiling point', () => {
     expect(tempCell('100 °C. 10 mm Hg: 50 °C', 'bp')?.value).toBe(100);
   });
   it('a temperature that a colon gives to another pressure says nothing of the one before it', () => {
-    for (const text of ['100 °C, 10 mm Hg, at 25 °C: 1 mm Hg', '118 °C, 10 mm Hg, at 20 °C: 2.3 kPa']) {
+    for (const text of ['100 °C, 10 mm Hg, at 25 °C: 1 mm Hg', '118 °C, 10 mm Hg, at 20 °C: 2.3 kPa', ...[': <1 mm Hg', ' VP 1 mm Hg', ', VP: <1 mm Hg', ' - 1 mm Hg', ' -> 1 mm Hg', ' → ~1 mm Hg', ' = 1 mm Hg'].map((t) => `100 °C, 10 mm Hg, at 25 °C${t}`)]) {
       expect(readBoilingPoint([text])?.estimate, text).toBe(true);
       expect(tempCell(text, 'bp')?.value ?? null, text).toBeNull();
     }
@@ -84,11 +84,11 @@ describe('a solution’s density and refractive index', () => {
   it('how pure it is says nothing of a solution', () => {
     expect(densityCell('1.23 for 99% purity')?.value).toBe(1.23);
     expect(readRefractiveIndex(['n20/D 1.4500 (99% purity, insoluble in water)'])).toBe(1.45);
-    for (const text of ['1.4500 for 99%', '1.4500 for 99.5 wt.%', '1.4500 for 80% technical grade', '1.4500 for 80% cis', 'n20/D 1.4500, purity of 85%', '1.4500 (assay of 70%)', '1.4500 for 70% ee', '1.4500, 100 wt% solution', '1.4500, 100.0 wt% solution', '1.4500 (pure), 1.3442 for 70% w/w', '1.4500 for 80%, cis isomer', '1.4500 for 95-99%']) expect(readRefractiveIndex([text]), text).toBe(1.45);
+    for (const text of ['1.4500 for 99%', '1.4500 for 99.5 wt.%', '1.4500 for 80% technical grade', '1.4500 for 80% cis', 'n20/D 1.4500, purity of 85%', '1.4500 (assay of 70%)', '1.4500 for 70% ee', '1.4500, 100 wt% solution', '1.4500, 100.0 wt% solution', '1.4500 (pure), 1.3442 for 70% w/w', '1.4500 for 80%, cis isomer', '1.4500 for 80%, mixed isomers', '1.4500 for 80%, technical grade', '1.4500 for 80%, (E)-isomer', '1.4500 for 95-99%', '10% solution, 1.3442, 1.4500 (pure)']) expect(readRefractiveIndex([text]), text).toBe(1.45);
     expect(readDensity(['1.23, 100 percent solution'])).toBe(1.23);
     for (const joined of [' and ', ', ']) expect(readDensity([`0.98 g/mL (pure)${joined}1.23 g/mL, 70 wt% solution`]), joined).toBe(0.98);
   });
-  it.each(['1.3330 for 70%', '1.3330 for solution of 70%', '1.3442; 10% solution', '1.3442, 10 wt% solution', '1.3442, 10 percent solution', '1.3442 of a 1 M solution', '1.3442; 1 M solution', '1.3442 for 1 mol/L solution', '1.3330 for 70-72%', '1.3330 for 70% w/w.', '1.3330 for 70% w/w (20 °C)', '1.3330 for 70% w/w (NTP, 1992)', '1.3330 FOR 70% W/W', '1.3442 of a 1 M SOLUTION'])('%s is no index of the compound', (text) => {
+  it.each(['1.3330 for 70%', '1.3330 for solution of 70%', '1.3442; 10% solution', '1.3442, 10 wt% solution', '1.3442, 10 percent solution', '1.3442 of a 1 M solution', '1.3442; 1 M solution', '1.3442 for 1 mol/L solution', '1.3330 for 70-72%', '1.3330 for 70% w/w.', '1.3330 for 70% w/w (20 °C)', '1.3330 for 70% w/w (NTP, 1992)', '1.3330 FOR 70% W/W', '1.3442 of a 1 M SOLUTION', '1.3330 for 70%, at 20 °C', '1.3330 for 70%, n20/D', '1.3330 for 70%, w/w', '10% solution, 1.3442', '70% aqueous solution, 1.3442', 'nD of 10% aq. solution, 1.3442', '1.4500, 10% solution, 1.3442'])('%s is no index of the compound', (text) => {
     expect(readRefractiveIndex([text])).toBeNull();
     // (the compound's own from another source still is)
     expect(readRefractiveIndex([text, '1.4500 at 20 °C'])).toBe(1.45);

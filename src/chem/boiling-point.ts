@@ -229,6 +229,10 @@ const afterCommas = (text: string): RegExpExecArray[] => [...text.matchAll(AFTER
 const BESIDE = /[CFKcfk]\)? ?(?:[:[] ?|[-–—] )(?:(?:ca\.?|about|[~≈<>]) ?)?((?:\d{1,3}(?:,\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,8})?)? ?(?:mm ?[Hh][Gg]|cm ?[Hh][Gg]|[Tt]orr|TORR|mbar|[hkM]?Pa|atm|bar|psi))(?= ?(?:at|@) ?(?:[-–—−] ?|minus )?\d)/g;
 /** What a vapor pressure was measured at, straight after it: " at 25 °C", " (approx. 25 °C)", " @ 20-25 °C", " at room temperature", " at –20 °C", " at minus 20 °C", " at 25,0 °C", with the same in another unit, " at 25 °C (77 °F)". */
 const MEASURED_AT = /^(?: ?,(?= ?(?:at\b|@)))? ?(?:(?:at|@) ?|\( ?(?:(?:at|@) ?)?)(?:(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?(?:((?:[-–—−] ?|minus )?\d{1,3}(?:\.\d{1,3}|,\d{1,2})?)(?: ?(?:to|[-–−]) ?(?:[-–—−]|minus )?\d{1,3}(?:\.\d{1,3}|,\d{1,2})?)? ?(?:°|deg[a-z.]{0,5})? ?([CFK])\b(?: ?\( ?(?:[-–−] ?|minus )?\d{1,3}(?:\.\d{1,3}|,\d{1,2})? ?(?:°|deg[a-z.]{0,5})? ?[CFK] ?\))?|(?:room|ambient) temp[a-z]{0,8}\.?|r\.? ?t\b\.?)\)?/i;
+/** What stands between a temperature and the pressure it has of its own: ": ", " = ", ": <", " - ", " -> about ". */
+const OWN_AFTER = /^ ?(?:[-–—=]>|→|[,(/[:=–—-])? ?(?:(?:ca\.?|about|approx\.?|[~≈<>≤≥]) ?)?/i;
+/** The same with "VP" before it, as onePressureEach has written that; after ", at 25 °C" only, as "40 mm Hg at 25 °C; vapor pressure 5 mm Hg" gives two of the same kind. */
+const OWN_VAPOR = /^ ?[,:(]? ?(?:; ?vapor pressure|v\.? ?p\.?|vapou?r pressure) ?(?:is |of |[:=])? ?(?:(?:ca\.?|about|approx\.?|[~≈<>≤≥]) ?)?/i;
 /**
  * The text without vapor pressures given beside a boiling point, ", 10 mm Hg at 25 °C" and any after it, ", 20 mm Hg at 30 °C": a
  * pressure after a comma with room temperature or less (to 30 °C) after it, well below the boiling point. Not where that
@@ -239,7 +243,7 @@ function withoutVaporAt(text: string): string {
   for (const m of [...afterCommas(text), ...besideIts(text)].sort((x, y) => x.index - y.index)) {
     const end = m.index + m[0].length, at = MEASURED_AT.exec(text.slice(end, end + 80));
     if (!at) continue;
-    const after = text.slice(end + at[0].length, end + at[0].length + 80), next = /^ ?[,(/[:=]? ?/.exec(after)![0].length, own = pressureAtStart(after.slice(next));
+    const after = text.slice(end + at[0].length, end + at[0].length + 80), next = (at[0].startsWith(',') || at[0].startsWith(' ,') ? OWN_VAPOR.exec(after) : null)?.[0].length ?? OWN_AFTER.exec(after)![0].length, own = pressureAtStart(after.slice(next));
     if (/^\)? ?[,(/=]? ?(?:at\b|@|under\b|or\b)/i.test(after) || (own && !MEASURED_AT.test(after.slice(next + own.length)))) continue;
     const c = at[1] === undefined ? 25 : toC(Number(at[1].replace(/^(?:[-–—−] ?|minus )/i, '-').replace(',', '.')), at[2].toUpperCase());
     // (one right after another vapor pressure is one too, whatever it was measured at below the boiling point)
