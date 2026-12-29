@@ -50,6 +50,7 @@ describe('HRMS reports: which column is the calculated mass', () => {
     for (const line of ['Calcd for Expt 3: ', 'Calculated m/z (Expt 3): ']) expect(await values(`${line}${CALC.toFixed(4)}\n`, 'a.txt'), line).toEqual({ calculated: [CALC], measured: [] });
   });
   it('"Exact m/z" alone names the masses of a peak list', async () => {
+    // (no source needed: the second peak is a made-up number, only read back as it was written)
     const list = `Exact m/z,Intensity\n${FOUND.toFixed(4)},900\n167.0905,90\n`;
     expect((await readReport(new TextEncoder().encode(list), 'a.csv'))).toMatchObject({ calculated: [], mz: [FOUND, 167.0905] });
   });
