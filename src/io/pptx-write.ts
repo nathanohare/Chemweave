@@ -758,12 +758,12 @@ export function swapBox(b: Rect): Rect {
  */
 const WINGDINGS_BULLETS: Record<string, string> = { '➢': 'Ø', '✓': 'ü', '☑': 'þ', '➔': 'è', '❑': 'q', '❖': 'v', '◆': 'u' };
 
-/** A Summary Zoom part's still picture as it goes in the zoom frame (null when it can't: unreadable or damaged, or an SVG that couldn't be drawn, unless `svgToo`: one still to draw). */
-function summaryStill(src: string, svgToo = false): { mime: string; bytes: Uint8Array; ext: string } | null {
+/** A Summary Zoom part's still picture as it goes in the zoom frame (null when it can't: unreadable or damaged; an SVG, which has to be drawn first, is told by its `ext`: stillOf). */
+function summaryStill(src: string): { mime: string; bytes: Uint8Array; ext: string } | null {
   let still: { mime: string; bytes: Uint8Array; ext?: string };
   try { still = fromDataUrl(src); } catch { return null; }
   const ext = mediaExt(still);
-  return ext && (svgToo || ext !== 'svg') && !brokenBitmap(still.mime, still.bytes) ? { ...still, ext } : null;
+  return ext && !brokenBitmap(still.mime, still.bytes) ? { ...still, ext } : null;
 }
 
 /** A bullet's PowerPoint markup: in Arial, or in Wingdings for those Arial lacks. */
@@ -1590,9 +1590,10 @@ class Writer {
     const site = (g: Glue | undefined) => { const sp = g ? spOf.get(g.shape) : undefined; const sh = g ? doc.shapes.get(g.shape) : undefined; return sp && sh ? connectionSite(sh, g!.port, sp) : null; };
     // a Summary Zoom's parts go in one frame, PowerPoint's, where the first of them is
     // (each part as a Slide Zoom of its own when one of their pictures can't go in the frame, so none is lost)
-    const found = this.summaryParts(parts.pictures), parts0 = found?.every((z) => summaryStill(z.p.src!, true)) ? found : null;
+    this.stills.clear();
+    const found = this.summaryParts(parts.pictures), parts0 = found?.every((z) => this.stillOf(z.p.src!, true)) ? found : null;
     const zoomed = parts0 ? await Promise.all(parts0.map((z) => this.drawnStill(z.p))) : [];
-    let summary = parts0 && zoomed.every((s) => summaryStill(s.poster)) ? parts0 : null;
+    let summary = parts0 && zoomed.every((s) => this.stillOf(s.poster)) ? parts0 : null;
     // pictures and shapes in their order front to back (the Selection Pane's), back first
     shapeOrder([...parts.pictures, ...parts.shapes]).forEach((p, k) => job(rank ? rank.of('shape', p.id) : 1e6 + k, async () => {
       if (summary?.some((x) => x.p === p)) {
@@ -2139,6 +2140,14 @@ class Writer {
   }
 
   /** A zoom's still picture as one that can go in its frame: an SVG one drawn as a PNG, its SVG beside it (see rasterPoster). */
+  /** The still pictures of the slide being written, each read once: a zoom's is asked for several times. */
+  private stills = new Map<string, ReturnType<typeof summaryStill>>();
+  private stillOf(src: string, svgToo = false): ReturnType<typeof summaryStill> {
+    let still = this.stills.get(src);
+    if (still === undefined) this.stills.set(src, (still = summaryStill(src)));
+    return still && (svgToo || still.ext !== 'svg') ? still : null;
+  }
+
   private async drawnStill(p: Shape): Promise<{ poster: string; svg?: Uint8Array }> {
     const still = await this.rasterPoster(p.src!, { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) });
     if (still.flat && still.svg) this.pictureLost(PICTURE_STANDIN_FLAT_NOTE);
@@ -2151,9 +2160,9 @@ class Writer {
    * has everything the picture had, its SVG and its turn too, and is what comes back here. Null when it can't be written.
    */
   private async zoomPicture(from: string, p: Shape, shown: { poster: string; svg?: Uint8Array }, box: Rect): Promise<ZoomPicture | null> {
-    const still = summaryStill(shown.poster);
+    const still = this.stillOf(shown.poster);
     // (a damaged one is written as any picture is, which says that it is left out)
-    if (!still || !p.src || !summaryStill(p.src, true)) return null;
+    if (!still || !p.src || !this.stillOf(p.src, true)) return null;
     const got = await this.pictureParts(from, p.src, box, p.crop ?? null, p.look, { ...p, link: undefined }, p.alt, { tag: JSON.stringify({ v: 1, zoom: p.zoom, link: p.link }), ...(shown.svg ? { drawn: still.bytes } : {}) });
     if (!got) return null;
     const descr = got.descr ? ` descr="${xmlAttr(got.descr)}"` : '';

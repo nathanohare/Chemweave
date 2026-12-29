@@ -14,6 +14,8 @@ export interface DocNavHost {
   text(): DocText | null;
   /** Which document is shown (anything that tells one from another), so what is kept for one isn't shown for the next. */
   file?(): unknown;
+  /** What the document's fields show on its pages as laid out now. */
+  fields?(): Map<number, string>;
   /** The paragraph the caret is in (the document's text). */
   caretPara(): number;
   /** Put the caret at the start of a paragraph and scroll it to the top. */
@@ -177,7 +179,7 @@ export class DocNav {
     this.shownTab = this.tab;
     if (!t) return;
     if (this.tab === 'results') { this.renderResults(); return; }
-    const heads = headingsOf(t);
+    const heads = headingsOf(t, this.host.fields?.bind(this.host));
     this.heads = heads;
     const keys = this.foldKeys(heads);
     const index = new Map(heads.map((h, k) => [h, k]));

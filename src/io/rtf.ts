@@ -839,6 +839,8 @@ class RtfReader {
       // (a page written among capital numbers: another capital one, or one of the kinds that are a page on their
       // own, the 1 of "aspirin II,1, IV-VI")
       const amongCapitals = (t: string): boolean => /^[IVXL]{1,10}$/.test(t) || /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(t);
+      /** A range of capital numbers, IV-VI. */
+      const capitals = (t: string): boolean => /^[IVXL]{1,10}[-\u2013][IVXL]{1,10}$/.test(t);
       const listed = (line: string): boolean => {
         // (a comma can be left after the last number)
         const x = line.trimEnd().replace(/,$/, ''), places: number[] = [];
@@ -850,13 +852,13 @@ class RtfReader {
           if ((end < x.length && whole === piece && !sep!.trim()) || !whole.split(',').every((p) => isPageLabel(p.trim()))) break;
           // (after a space, a letter or a capital can be the entry's own: "vitamin C", "vitamin B12", "factor VIII")
           // (after another one, a capital that is no page number likely: "vitamin; C")
-          // (a range of capital numbers is a page wherever it stands among the commas: "aspirin II,IV-VI" too)
+          // (a range of capital numbers is a page wherever it stands among the commas, "aspirin II,IV-VI" too, but for after what is the entry's own: "vitamin B12,IV-VI")
           const parts = whole.split(',').map((t) => t.trim());
-          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole) || parts.some((t) => /^[IVXL]{1,10}[-\u2013][IVXL]{1,10}$/.test(t)) || (range && parts.every(amongCapitals))) places.push(i);
+          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole) || (parts.some(capitals) && (capitals(parts[0]) || amongCapitals(parts[0]))) || (range && parts.every(amongCapitals))) places.push(i);
           // (a capital number before a range of them is a page too: "aspirin II, IV-VI", and so is one further
           // back with pages between, "aspirin II, IV, VI-VIII" or "aspirin II, 1, IV-VI": each ends in a comma)
           // (a range of capital numbers at both its ends, IV-VI: a mixed one, IV-2, is an entry's own numbering)
-          range = parts.some((t) => /^[IVXL]{1,10}[-\u2013][IVXL]{1,10}$/.test(t)) || (range && piece.trimEnd().endsWith(','));
+          range = parts.some(capitals) || (range && piece.trimEnd().endsWith(','));
           end = i;
         }
         // (an entry that ends in numbers of its own has few of them)
@@ -977,6 +979,18 @@ class RtfReader {
       const outer = this.objects[this.objects.length - 1];
       if (outer) { outer.shown ||= ob.shown; outer.picture ||= ob.picture; }
     }
+  }
+
+  /** The spaces that the results of the fields round this one start with (Field.lead), now that text of this one follows them: before it. */
+  private outerLead(): void {
+    const inner = this.field;
+    let from: Field | null | undefined, lead = '';
+    for (let f = inner?.outer; f && !f.shown; f = f.outer) if (f.lead) { lead = f.lead + lead; f.lead = undefined; from = f; }
+    if (!from) return;
+    from.shown = true;
+    this.field = from;
+    this.chars(lead, true);
+    this.field = inner;
   }
 
   /** Something is shown where the text is read: in the field and the embedded object it is in, if any. */
@@ -1191,6 +1205,7 @@ class RtfReader {
     // (a SYMBOL field whose result is only spaces, as some programs write it, shows its instruction's character: symbolField)
     if (!t.trim() && !this.ownSign && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
     // (an EQ field's too, overlaidField; before other text they are text)
+    if (t.trim()) this.outerLead();
     if (this.field && !this.field.shown) {
       if (t.trim()) { if (this.field.lead) { t = this.field.lead + t; this.field.lead = undefined; } } else if ((this.field.eq ??= !!equationText(this.field.inst))) { this.field.lead = (this.field.lead ?? '') + t; return; }
     }
@@ -3882,7 +3897,7 @@ class RtfWriter {
   private written = new Map<string, { bytes: Uint8Array; hex: string }>();
   private pictureText = 0;
   private againText = 0;
-  private smaller = new Map<string, { of: Uint8Array; small: SmallerCopy | null }>();
+  private smaller = new Map<string, { of: Uint8Array; small: SmallerCopy | null; /** A JPEG's copy was tried as a PNG too. */ png?: boolean }>();
   /** The picture a print was first met with, so the smaller copies of one picture at many sizes hold it once. */
   private met = new Map<string, Uint8Array>();
 
@@ -3898,8 +3913,15 @@ class RtfWriter {
       const first = this.met.get(print), of = first && sameBytes(first, bytes) ? first : again ? was.bytes : bytes;
       if (!first) this.met.set(print, of);
       if (!made || !sameBytes(made.of, bytes)) this.smaller.set(key, (made = { of, small: await this.smallerCopy(bytes, kind, px) }));
+      const goesIn = (c: SmallerCopy | null) => !!c && c.bytes.length < bytes.length && this.pictureText + c.bytes.length * 2.1 <= room.all;
+      // (no room for the copy as a JPEG: a drawing or a flat color can be smaller as a PNG)
+      if (made.small?.kind === 'jpeg' && !made.png && !goesIn(made.small)) {
+        made.png = true;
+        const png = await this.smallerCopy(bytes, kind, px, true);
+        if (png && png.bytes.length < made.small.bytes.length) made.small = png;
+      }
       const { small } = made;
-      if (small && small.bytes.length < bytes.length && this.pictureText + small.bytes.length * 2.1 <= room.all) {
+      if (small && goesIn(small)) {
         this.deps.warn?.(RTF_SMALLER_NOTE);
         this.pictureText += small.bytes.length * 2.1;
         return { hex: hexLines(small.bytes), as: small.kind, px };
@@ -3914,11 +3936,11 @@ class RtfWriter {
   }
 
   /** A picture at `px` pixels, a JPEG as a JPEG (as a PNG a photo is often larger than it was), or null when it can't be made (a metafile, which goes in as it is only when it can't be drawn here, or no page to draw on). */
-  private async smallerCopy(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', px: { w: number; h: number }): Promise<SmallerCopy | null> {
+  private async smallerCopy(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', px: { w: number; h: number }, asPng = false): Promise<SmallerCopy | null> {
     if (!this.deps.svgToPng || (kind !== 'png' && kind !== 'jpeg') || px.w * px.h > 12e6 || Math.max(px.w, px.h) > 8000) return null;
     try {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${px.w}" height="${px.h}" viewBox="0 0 ${px.w} ${px.h}"><image width="${px.w}" height="${px.h}" preserveAspectRatio="none" href="${dataUrl(bytes, `image/${kind}`)}"/></svg>`;
-      const jpeg = kind === 'jpeg' ? await this.deps.svgToJpeg?.(svg, px.w, px.h) : null;
+      const jpeg = kind === 'jpeg' && !asPng ? await this.deps.svgToJpeg?.(svg, px.w, px.h) : null;
       return jpeg ? { bytes: jpeg, kind: 'jpeg' } : { bytes: await this.deps.svgToPng(svg, px.w, px.h), kind: 'png' };
     } catch { return null; }
   }

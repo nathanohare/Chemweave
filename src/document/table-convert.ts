@@ -365,7 +365,12 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
   // (a comment on the table that is on none of its text, as one read from a file is, goes on all of it)
   const onText = new Set(runs.flatMap((r) => cmtIds(r.cmt)));
   const cmts = cmtIds(rt.sliceRuns(t.runs, at, at + 1)[0]?.cmt).filter((c) => !onText.has(c));
-  if (cmts.length) runs.forEach((r, i) => { runs[i] = { ...r, cmt: cmtString([...cmtIds(r.cmt), ...cmts]) }; });
+  // (runs with the same comments of their own get one list between them: it is long where the table has thousands)
+  const together = new Map<string | undefined, string | undefined>();
+  if (cmts.length) runs.forEach((r, i) => {
+    if (!together.has(r.cmt)) together.set(r.cmt, cmtString([...cmtIds(r.cmt), ...cmts]));
+    runs[i] = { ...r, cmt: together.get(r.cmt) };
+  });
   // what belongs to the place, not the table (a section or page starting there, bookmarks) stays with its first line
   const own = paras[p] ?? {};
   const marks = [...new Set([...(own.marks ?? []), ...(ps[0]?.marks ?? [])])];

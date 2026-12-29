@@ -1954,6 +1954,8 @@ class DocxReader {
     const inWord = meant > 0 && !alone && WORD_END.test(said[meant - 1]) && WORD_END.test(said[meant] ?? '') && rt.normalizeRuns(rt.sliceRuns(runs, meant - 1, meant + 1)).length === 1;
     const typed = inWord ? 0 : meant;
     if (typed) runs = rt.sliceRuns(runs, typed, rt.plainText(runs).length);
+    // (empty paragraphs before the mark go with it, their own settings too)
+    const paras = typed ? got.paras.slice(said.slice(0, typed).split('\n').length - 1) : got.paras;
     // (what comes between the number and the text: kept when it isn't Word's one space)
     const lead = /^[ \t]*/.exec(runs.map((x) => x.text).join(''))![0];
     while (runs.length && /^[ \t]/.test(runs[0].text)) {
@@ -1962,7 +1964,7 @@ class DocxReader {
       if (runs.length === 1) { runs[0] = { ...runs[0], text: '' }; break; }
       runs.shift();
     }
-    this.emitObject(ctx, { kind: 'note', ...(end ? { end: true } : {}), runs: rt.normalizeRuns(ownFormulaPos(runs)), paras: got.paras, ...(lead !== ' ' ? { lead } : {}), ...(mark ? { mark } : {}) }, { ...r, pos: 'sup' }, true);
+    this.emitObject(ctx, { kind: 'note', ...(end ? { end: true } : {}), runs: rt.normalizeRuns(ownFormulaPos(runs)), paras, ...(lead !== ' ' ? { lead } : {}), ...(mark ? { mark } : {}) }, { ...r, pos: 'sup' }, true);
     // comments on the note's text go on its number
     this.cmtOnObject(met, this.piece(ctx).runs);
     return true;

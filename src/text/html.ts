@@ -438,12 +438,12 @@ function layers(value: string): string[] {
   let deep = 0, now = '';
   // bounded: one pass over the value
   for (const ch of value) {
-    if (ch === ',' && !deep) { out.push(cut(now)); now = ''; continue; }
+    if (ch === ',' && !deep) { out.push(cut(now)); now = ''; if (out.length >= 50) return out; continue; }
     deep += ch === '(' ? 1 : ch === ')' && deep ? -1 : 0;
     if (now.length < 600) now += ch;
   }
   out.push(cut(now));
-  return out.slice(0, 50);
+  return out;
 }
 
 /** An address in a CSS value, in quotes or not. */
@@ -811,6 +811,9 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     }
     return false;
   };
+  const isBlock = (n: Node | null): boolean => !!n && n.nodeType === 1 && BLOCKS.has((n as Element).tagName.toUpperCase());
+  /** Whether a text stands right before or after a block. */
+  const besideBlock = (n: Node): boolean => isBlock(n.previousSibling) || isBlock(n.nextSibling);
   /**
    * A comment, spaces, what isn't shown (a style), or tags with nothing else in them, but not a picture, a line break or a tab that is kept as text.
    * `left`: how many more nodes are read (a tag round more than that is taken to hold something).
@@ -820,7 +823,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     for (let x = todo.pop(); x; x = todo.pop()) {
       if (--left.n < 0) return false;
       const tag = x.nodeName.toUpperCase(), text = x.nodeType === 3 ? x.nodeValue ?? '' : '';
-      if (text.trim() || (/^[^\r\n]*\t/.test(text) && keepsSpaces(x.parentElement))) return false;
+      // (a line break kept as text is a line, but for one beside a block, which is only the source's layout)
+      if (text.trim() || (/[\t\r\n]/.test(text) && keepsSpaces(x.parentElement) && (/^[^\r\n]*\t/.test(text) || !besideBlock(x)))) return false;
       if (x.nodeType !== 1 || (SKIP.has(tag) && tag !== 'O:P')) continue;
       if (/mso-tab-count\s*:/i.test((x as Element).getAttribute('style') ?? '')) return false;
       if (BLOCKS.has(tag) || /^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/.test(tag)) return false;
@@ -902,12 +906,10 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
           // (the line break just before the end of the block shows nothing)
           let raw = (ch as Text).data.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
           // (and the line breaks between blocks inside it, "\n<p>one</p>\n<p>two</p>\n", are only the source's layout)
-          const block = (n: Node | null) => !!n && n.nodeType === 1 && BLOCKS.has((n as Element).tagName.toUpperCase());
-          const beside = block(ch.previousSibling) || block(ch.nextSibling);
-          if (beside && !raw.trim() && raw.includes('\n')) continue;
+          if (besideBlock(ch) && !raw.trim() && raw.includes('\n')) continue;
           // (the end of the text's own tag is not: <pre><span>a\n</span><span>b</span></pre>, as colored code is)
           if (raw.endsWith('\n') && blockEnds(ch)) raw = raw.replace(/\n$/, '');
-          if (block(ch.previousSibling)) raw = raw.replace(/^\n/, '');
+          if (isBlock(ch.previousSibling)) raw = raw.replace(/^\n/, '');
           if (c.font && rt.isSymbolFont(c.font)) raw = rt.fromSymbolFont(raw);
           raw.split('\n').forEach((line, i) => { if (i > 0) lineBreak(); addText(line, c); });
           continue;
