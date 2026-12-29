@@ -265,7 +265,7 @@ function ringsOf(sites: Site[], links: Link[]): Rings {
 export interface Fault { rule: 'octet' | 'six' | 'bredt' | 'strain' | 'charge' | 'like' | 'negative'; sites: number[] }
 
 /** The first rule a structure breaks that the drawn one doesn't, or null. */
-export function faultOf(f: Frame, s: Lewis, /** Only these sites and bonds can differ from the drawn structure. */ part: Part = f.whole): Fault | null {
+export function faultOf(f: Frame, s: Lewis, /** Only these sites and bonds can differ from the drawn structure. */ part: Part = f.whole, /** A sulfur that may have a charge of +2 (splitTwice). */ twice = -1): Fault | null {
   const { sites, rings, drawn } = f;
   for (const i of part.sites) {
     if (s.nb[i] < 0) return { rule: 'negative', sites: [i] };
@@ -274,7 +274,7 @@ export function faultOf(f: Frame, s: Lewis, /** Only these sites and bonds can d
     // (four electrons on a carbon: a second pair taken from one already short, as in C⁺–O⁻ from carbon monoxide)
     if (shell <= 6 && shell < was && (KEEPS_OCTET.has(x.z) || shell < 6)) return { rule: 'six', sites: [i] };
     const q = chargeOf(f, s, i), q0 = chargeOf(f, drawn, i);
-    if (Math.abs(q) > 1 && Math.abs(q) > Math.abs(q0) && !(q === -2 && azideEnd(f, s, i))) return { rule: 'charge', sites: [i] };
+    if (Math.abs(q) > 1 && Math.abs(q) > Math.abs(q0) && i !== twice && !(q === -2 && azideEnd(f, s, i))) return { rule: 'charge', sites: [i] };
     const pi = piAt(f, s, i), pi0 = piAt(f, drawn, i);
     if (pi > pi0 && rings.bridgeheads.has(i)) return { rule: 'bredt', sites: [i] };
     if (pi >= 2 && pi > pi0 && rings.inSmall.has(i) && x.limit === 8) return { rule: 'strain', sites: [i] };
@@ -654,7 +654,7 @@ export function resonanceOf(doc: Doc, atoms: Iterable<number>, /** Nothing for a
   for (const sys of free.slice(0, MAX_PARTS)) {
     const { found, full } = reach(f, sys);
     if (full && !notes.length) notes.push('This structure has too many resonance structures to look at all of them.');
-    const graded = gradeAll(f, base, choose(f, found, full, notes));
+    const graded = gradeAll(f, base, choose(f, found, full, notes), full ? [] : found);
     if (graded.length) parts.push(graded);
   }
   if (free.length > MAX_PARTS) notes.push(`This structure has ${free.length} separate conjugated parts, and ${MAX_PARTS} were looked at. Select a part to see its own.`);
@@ -765,7 +765,13 @@ function splitOnly(f: Frame, s: Lewis, best: Lewis): boolean {
   return split > 0 && scoreOf(f, s)[0] === scoreOf(f, best)[0] && apart(f, s) === apart(f, best) + 2 * split && f.sites.every((x, i) => chargeOf(f, s, i) >= 0 || holds(x.z) >= holds(8));
 }
 
-function gradeAll(f: Frame, base: Doc, found: Lewis[]): Contributor[] {
+/** A sulfone's, sulfonate's or sulfate's sulfur drawn S²⁺, with single bonds and an octet, where the first structure has S=O: as good a drawing as that one (SPLIT). */
+const splitTwice = (f: Frame, s: Lewis, i: number): boolean => f.sites[i].z === 16 && chargeOf(f, s, i) === 2 && shellOf(f, s, i) === 8 && piAt(f, s, i) === 0 && piAt(f, f.drawn, i) > 0 && splitOnly(f, s, f.drawn);
+
+/** The most structures looked through to count the equivalent ones. */
+const COUNTED_MOST = 400;
+/** The structures found, graded. `every`: all there are, where all were looked at, those not listed too (choose), so that the equivalent ones are counted right. */
+function gradeAll(f: Frame, base: Doc, found: Lewis[], every: readonly Lewis[] = []): Contributor[] {
   if (found.length < 2) return [];
   // S⁺–O⁻ against S=O: which is the better drawing is still argued about, so neither is called minor
   const expanded = (s: Lewis) => f.sites.some((x, i) => (x.z === 15 || x.z === 16) && shellOf(f, s, i) > 8);
@@ -775,13 +781,14 @@ function gradeAll(f: Frame, base: Doc, found: Lewis[]): Contributor[] {
   const best = scored.filter((x) => !compare(x.score, scored[0].score)).map((x) => x.s);
   const shape = best.length > 1 ? best.map((s) => shapeOf(f, s, base)) : [];
   const alike = shape.length > 1 && shape.every((t) => t === shape[0]);
+  const same = alike && every.length <= COUNTED_MOST ? every.filter((s) => (!plain.length || expanded(s)) && !compare(scoreOf(f, s), scored[0].score) && shapeOf(f, s, base) === shape[0]).length : 0;
   const others = scored.slice(best.length).map((x) => x.s);
   const graded = scored.map(({ s }): Contributor => {
     if (plain.length && scored.length === 1) return { ...s, grade: 'either', why: 'Phosphorus or sulfur is drawn with more than an octet, as many books do.' };
     // (S⁺–O⁻ for one of several S=O, a sulfonate's: that pair of charges is all it differs by)
     if (splitOnly(f, s, best[0])) return { ...s, grade: 'either', why: SPLIT };
     if (!best.includes(s)) return { ...s, grade: 'minor', why: whyMinor(f, s, best[0]) + (aromaticRings(f, s) > aromaticRings(f, best[0]) ? ' It makes a ring aromatic, so it matters more than most minor structures.' : '') };
-    return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${best.length} equivalent${others.length ? ' major' : ''} structures, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
+    return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${Math.max(same, best.length)} equivalent${others.length ? ' major' : ''} structures, which contribute equally${same > best.length ? ` (${best.length} are listed)` : ''}.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
   });
   const octets = plain.map((s) => ({ s, score: scoreOf(f, s) })).sort((a, b) => compare(a.score, b.score));
   pushAll(graded, octets.map(({ s, score }): Contributor => compare(score, octets[0].score) ? { ...s, grade: 'minor', why: whyMinor(f, s, octets[0].s) }
@@ -930,7 +937,7 @@ export function readLewis(r: Pick<Resonance, 'base' | 'frame'>, attempt: Doc, ma
 /** What a structure with the right atoms, charge and electrons is: the drawn one, one of the list, one the arrows reach, or one that breaks a rule. */
 export function gradeOne(r: Resonance, s: Lewis): { fault: Fault } | { same?: true; match?: number; /** As good as the best of the list, though not in it. */ good?: boolean; /** Why it is neither better nor worse than those of the list. */ either?: string; reached: boolean } {
   const f = r.frame, key = keyOf({ nb: s.nb, pi: s.pi });
-  const fault = faultOf(f, s);
+  const first = faultOf(f, s), fault = first?.rule === 'charge' && splitTwice(f, s, first.sites[0]) ? faultOf(f, s, f.whole, first.sites[0]) : first;
   if (fault) return { fault };
   if (key === keyOf(f.drawn)) return { same: true, reached: true };
   const match = r.list.findIndex((c) => keyOf(c) === key);

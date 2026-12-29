@@ -53,6 +53,12 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
   const turned = [...map].find(([a, b]) => { const was = handOf(base, a, (id) => id), now = handOf(attempt, b, (id) => back.get(id) ?? -1); return was * now < 0; });
   if (turned) return no('This stereocenter now points the other way, which makes it another molecule. Wedges stay as they are in resonance.', [turned[1]]);
 
+  const flipped = [...base.bonds.values()].find((b) => {
+    const was = sideOf(base, b.a1, b.a2, (id) => id), now = sideOf(attempt, map.get(b.a1)!, map.get(b.a2)!, (id) => back.get(id) ?? -1);
+    return was * now < 0;
+  });
+  if (flipped) return no('The groups on this double bond have changed sides, which makes it another molecule (E and Z). Nothing turns round a double bond in resonance; only electrons move.', [map.get(flipped.a1)!, map.get(flipped.a2)!]);
+
   const read = readLewis(r, attempt, map);
   if (read === null) return no('Draw it with single, double and triple bonds.');
   const { s, hydrogens, charges, unread } = read;
@@ -70,6 +76,9 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
   if (h.length) {
     const x = h[0], n = (k: number) => `${k} hydrogen${k === 1 ? '' : 's'}`;
     const moved = h.length > 1 && h.reduce((t, y) => t + y.now - y.was, 0) === 0;
+    // (an atom whose hydrogens are its label's isn't counted above, so no number is given for it)
+    const label = base.atoms.get(x.id)!.label || attempt.atoms.get(map.get(x.id)!)!.label;
+    if (label && !moved) return no(`The hydrogens on this ${word(x.id)} have changed. Hydrogens stay put in resonance: check its label and charge.`, [map.get(x.id)!]);
     return no(moved ? `A hydrogen has moved, which makes this a tautomer, not a resonance structure. If you left out the charges, add them: this ${word(x.id)} had ${n(x.was)}.`
       : `This ${word(x.id)} had ${n(x.was)} and now has ${n(x.now)}. Hydrogens stay put in resonance: check its charge.`, [map.get(x.id)!]);
   }
@@ -112,7 +121,9 @@ function madeOf(a: Atom): string | null {
   // (R1 on its own is the whole label, less a charge)
   const only = g?.atoms.length === 1 ? a.label.replace(/[+\-−⁺⁻]$/, '') : undefined;
   if (!g?.atoms.length || g.atoms.some((x) => x.dummy && !(x.generic ?? only))) return null;
-  const heavy = g.atoms.flatMap((x, i) => x.z !== 1 ? [i] : []), word = (i: number) => `${g.atoms[i].dummy ? g.atoms[i].generic ?? only : g.atoms[i].z}/${g.atoms[i].iso ?? (i ? 0 : a.isotope)}`;
+  // (deuterium and tritium are other atoms than hydrogen: CD3 is no CH3)
+  const heavyH = (i: number) => g.bonds.flatMap((b) => b.a === i ? [b.b] : b.b === i ? [b.a] : []).flatMap((k) => g.atoms[k].z === 1 && g.atoms[k].iso ? [g.atoms[k].iso] : []).sort().join(',');
+  const heavy = g.atoms.flatMap((x, i) => x.z !== 1 ? [i] : []), word = (i: number) => `${heavyH(i)}${g.atoms[i].dummy ? g.atoms[i].generic ?? only : g.atoms[i].z}/${g.atoms[i].iso ?? (i ? 0 : a.isotope)}`;
   if (heavy.length < 2) return word(heavy[0] ?? 0);
   // (each atom told apart by what is round it, further out each time; the first is the one that joins)
   let mark = g.atoms.map((x, i) => `${word(i)}${x.aromatic ? 'ar' : ''}${i ? '' : '*'}`);
@@ -143,6 +154,26 @@ function handOf(d: Doc, id: number, name: (id: number) => number): number {
   const o = v.length === 4 ? v[3] : { x: 0, y: 0, z: 0 }, [p, q, s] = v.slice(0, 3).map((u) => ({ x: u.x - o.x, y: u.y - o.y, z: u.z - o.z }));
   const det = p.x * (q.y * s.z - q.z * s.y) - p.y * (q.x * s.z - q.z * s.x) + p.z * (q.x * s.y - q.y * s.x);
   return Math.abs(det) < 0.1 ? 0 : Math.sign(det);
+}
+
+/**
+ * Which side of the double bond between `a` and `b` their groups are on, taken by the lowest `name` at each end: 1 the same
+ * side, −1 opposite sides; 0 for a bond that isn't double, has no group at one end, or doesn't say (crossed, a wavy bond, a group in line).
+ */
+function sideOf(d: Doc, a: number, b: number, name: (id: number) => number): number {
+  const bond = d.bondBetween(a, b);
+  if (bond?.order !== 2) return 0;
+  const p = d.atoms.get(a)!, q = d.atoms.get(b)!, x = q.x - p.x, y = q.y - p.y, long = Math.hypot(x, y) || 1;
+  let side = 1;
+  if (bond.display === 'wavy') return 0;
+  for (const [at, other] of [[p, b], [q, a]] as const) {
+    const near = d.neighbors(at.id).filter((n) => n.id !== other);
+    if (!near.length || near.length > 2 || near.some((n) => d.bondBetween(at.id, n.id)!.display === 'wavy' || d.bondBetween(at.id, n.id)!.order > 2)) return 0;
+    const off = near.map((n) => ({ k: name(n.id), v: (x * (n.y - at.y) - y * (n.x - at.x)) / (long * (Math.hypot(n.x - at.x, n.y - at.y) || 1)) })).sort((u, v) => u.k - v.k);
+    if (Math.abs(off[0].v) < 0.2 || off[1] && off[0].v * off[1].v > 0) return 0;
+    side *= Math.sign(off[0].v);
+  }
+  return side;
 }
 
 const signed = (n: number): string => n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0';
