@@ -122,7 +122,8 @@ describe('Import SI: pictures cut out of a PDF', () => {
     expect(await addFigures(pdf, p)).toBe(3);
     const figures = new Map((p.sections as ImportedSection[]).flatMap((s) => [...s.figures.values()]).filter((f) => f.data).map((f) => [f.label, f]));
     expect([...figures.keys()].sort()).toEqual(['Scheme S1', 'Scheme S2', 'Table S1']);
-    for (const f of figures.values()) expect(f.width_cm! > 5 && f.width_cm! < 17).toBe(true);
+    // (cut across the page's whole width, 21.59 cm of a Letter page: the real cut, not drawn here, is trimmed to its ink)
+    for (const f of figures.values()) expect(f.width_cm).toBe(21.59);
     // the scheme's picture starts below the general procedure above it on its page
     const gp = p.gps[0], scheme = figures.get('Scheme S1')!;
     expect(gp.end[0]).toBe(scheme.page);
