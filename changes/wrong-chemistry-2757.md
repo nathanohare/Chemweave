@@ -1,5 +1,5 @@
-Fixed: Structures: Cis and trans square planar complexes with cyanide, alkynyl or vinyl ligands, such as Pt(CN)₂(NH₃)₂, are told apart when structures are compared or looked up.
-Fixed: Structures: A t-Bu or i-Pr typed with its hyphen on a Cp ring's carbon no longer takes the ring's negative charge away.
+Fixed: Canvas: Cis and trans square planar complexes with cyanide, alkynyl or vinyl ligands, such as Pt(CN)₂(NH₃)₂, are told apart when structures are compared or looked up.
+Fixed: Canvas: A t-Bu or i-Pr typed with its hyphen on a Cp ring's carbon no longer takes the ring's negative charge away.
 Fixed: Canvas: Lone Pair no longer turns a neutral boron with three bonds, or a boron radical, into a borohydride.
 Fixed: Canvas: Check Arrows says so when an arrow gives NH4+, HNMe3+ or OH3+ a bond it has no room for, or when more arrows start at a labeled amine than it has lone pairs.
 Fixed: Canvas: A curved arrow drawn from the middle of a C=C that is bonded to a metal starts at that bond.
