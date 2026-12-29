@@ -25,7 +25,11 @@ describe('Copy as SVG of a figure in a document or a structure in a cell says wh
   it('adds the note in Document mode and in a sheet, as the drawing\'s Copy as SVG does', () => {
     for (const head of ["'copy-svg': async () => {\n    const o = pickedFigure();", "'copy-svg': async () => {\n    const d = activeStructureDoc();"]) {
       const src = command(head);
-      expect(src).toContain('missedPicturesNote(got.missed)');
+      expect(src).toContain('return copySvgToShare(');
     }
+    // (both copy through this, which adds it)
+    const at = main.indexOf('function copySvgToShare(');
+    expect(at).toBeGreaterThan(-1);
+    expect(main.slice(at, main.indexOf('\n}\n', at))).toContain('missedPicturesNote(got.missed)');
   });
 });

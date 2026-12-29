@@ -167,9 +167,13 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
     const command = (from: string) => { const at = main.indexOf(from); expect(at).toBeGreaterThan(-1); return main.slice(at, main.indexOf('\n  },', at)); };
     // the spreadsheet's (a structure in a cell) and the Document's
     for (const body of [command("'copy-svg': async () => {\n    const d = activeStructureDoc();"), command("'copy-svg': async () => {\n    const o = pickedFigure();")]) {
-      expect(body).toContain('SVG_NOT_READ');
-      expect(body).toContain('missedPicturesNote(got.missed)');
+      expect(body).toContain('return copySvgToShare(');
     }
+    // (both copy through this, which says it)
+    const at = main.indexOf('function copySvgToShare('), shared = main.slice(at, main.indexOf('\n}\n', at));
+    expect(at).toBeGreaterThan(-1);
+    expect(shared).toContain('SVG_NOT_READ');
+    expect(shared).toContain('missedPicturesNote(got.missed)');
     // (no message calls a picture left out for its effects a cropped one)
     expect(main).not.toMatch(/cropped picture'? : `\$\{got\.missed\} cropped pictures/);
   });
