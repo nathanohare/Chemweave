@@ -104,6 +104,22 @@ function lonePair(z: number, charge: number, orders: number): boolean {
   return group >= 0 && 5 + group - charge - orders >= 2;
 }
 
+/**
+ * Has a neutral atom drawn without a label its usual bonds without the one to a metal, which it then gives its pair along: an amine's or a pyridine's
+ * N, a phosphine's P, an ether's O, a sulfide's or sulfoxide's S, the C of carbon monoxide or an isocyanide, or one between two N (a carbene)?
+ * An acetylide's or a cyanide's C is not: its bond is an ordinary one.
+ */
+function fullWithout(atoms: readonly Atom[], l: number, others: readonly { order: number; to: number }[], own: readonly (readonly Bond[])[]): boolean {
+  const a = atoms[l], sum = others.reduce((t, x) => t + x.order, 0);
+  if (a.label || a.charge || others.some((x) => isMetalAtom(atoms[x.to]))) return false;
+  if ([7, 15, 33, 51].includes(a.z)) return sum === 3;
+  if ([8, 16, 34, 52].includes(a.z)) return sum === 2 || (a.z !== 8 && sum === 4);
+  if (a.z !== 6) return false;
+  const to = others.map((x) => atoms[x.to]);
+  if (others.length === 1) return to[0].z === 8 && !to[0].label && sum >= 2 && own[others[0].to].length === 1 || to[0].z === 7 && sum === 3 && own[others[0].to].length === 2;
+  return others.length === 2 && (a.radical === 'singlet' || to.every((x) => x.z === 7)) && sum <= 3;
+}
+
 function toldBy(c: Contents, smiles: string): Told {
   const atoms = list(c.atoms), at = new Map(atoms.map((a, i) => [a.id, i]));
   const next: number[][] = atoms.map(() => []), own: Bond[][] = atoms.map(() => []);
@@ -128,6 +144,11 @@ function toldBy(c: Contents, smiles: string): Told {
       if (b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic') continue;
       if ([i, j].some((l) => atoms[l].label && labelGivesPair(d, d.atoms.get(atoms[l].id)!, d.bonds.get(b.id)!))) { shared[i] -= b.order; shared[j] -= b.order; }
     }
+  }
+  // (and one drawn out, NMe3, pyridine, THF, CO or an N-heterocyclic carbene)
+  for (const { b, i, j } of bonds) {
+    if (b.order !== 1 || b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic') continue;
+    for (const [m, l] of [[i, j], [j, i]]) if (D0_OR_D10.has(atoms[m].z) && !atoms[m].label && fullWithout(atoms, l, own[l].filter((x) => x !== b).map((x) => ({ order: x.order, to: at.get(x.a1) === l ? at.get(x.a2)! : at.get(x.a1)! })), own)) { shared[i]--; shared[j]--; }
   }
   const atom = (id: number): Atom | undefined => atoms[at.get(id) ?? -1], bondsAt = (id: number): readonly Bond[] => own[at.get(id) ?? -1] ?? [];
   // which atom gives a dative bond, and the bonds a SMILES has no sign for (a hydrogen bond, an ionic one, a partial one)

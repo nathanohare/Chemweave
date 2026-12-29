@@ -234,6 +234,29 @@ describe('a copied cell whose metal complex was drawn another way round', () => 
     // (zinc has ten d electrons and no lone pair: Zn(NH3)2Cl2 is a tetrahedron)
     expect(same(cross(30, [amine, amine, [17], [17]]), cross(30, [amine, [17], amine, [17]]))).toBe(true);
   });
+  it('and still another where a neutral ligand is drawn out, along a plain line', () => {
+    /** A metal with two of these ligands (their atoms outward from it, and the bonds in them) and two chlorines, beside each other or across. */
+    const complex = (z: number, ligand: At[], joins: Join[], across: boolean) => {
+      const atoms: At[] = [[0, 0, z]], bonds: Join[] = [], turn = ([x, y]: readonly [number, number], k: number) => [[x, y], [-y, x], [-x, -y], [y, -x]][k];
+      for (const k of [0, 1, 2, 3]) {
+        const from = atoms.length;
+        if (k === 0 || k === (across ? 2 : 1)) {
+          for (const [x, y, e, more] of ligand) { const [u, v] = turn([x, y], k); atoms.push([u, v, e, more ?? {}]); }
+          for (const [a, b, ...rest] of joins) bonds.push([from + a, from + b, ...rest] as Join);
+        } else { const [u, v] = turn([14, 0], k); atoms.push([u, v, 17]); }
+        bonds.push([0, from]);
+      }
+      return drawn(atoms, bonds).doc;
+    };
+    const amine: [At[], Join[]] = [[[14, 0, 7], [28, 0, 6], [20, 12, 6], [20, -12, 6]], [[0, 1], [0, 2], [0, 3]]];
+    const ether: [At[], Join[]] = [[[14, 0, 8], [24, 8, 6], [24, -8, 6]], [[0, 1], [0, 2]]];
+    const carbonyl: [At[], Join[]] = [[[14, 0, 6], [28, 0, 8]], [[0, 1, 3]]];
+    const carbene: [At[], Join[]] = [[[14, 0, 6], [22, 11, 7], [22, -11, 7], [36, 7, 6], [36, -7, 6], [18, 25, 6], [18, -25, 6]], [[0, 1], [0, 2], [1, 3], [2, 4], [3, 4, 2], [1, 5], [2, 6]]];
+    const amide: [At[], Join[]] = [[[14, 0, 7], [24, 8, 6], [24, -8, 6]], [[0, 1], [0, 2]]];
+    for (const z of [50, 82]) for (const [name, l] of [['amine', amine], ['ether', ether], ['carbonyl', carbonyl], ['carbene', carbene]] as const) expect([z, name, same(complex(z, ...l, false), complex(z, ...l, true))]).toEqual([z, name, false]);
+    // (an amide's N shares its electron: Sn(NMe2)2Cl2 is tin(IV), a tetrahedron)
+    expect(same(complex(50, ...amide, false), complex(50, ...amide, true))).toBe(true);
+  });
   it('and still another where it is square planar', () => {
     const amine: [number, Partial<Atom>] = [7, { label: 'NH3' }];
     expect(same(cross(78, [amine, amine, [17], [17]]), cross(78, [amine, [17], amine, [17]]))).toBe(false);
