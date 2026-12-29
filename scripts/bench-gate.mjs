@@ -97,7 +97,7 @@ export const ALLOWANCES = {
   'document (60,000 words) / save .docx': 2.3, // 1.4 × 29 / 17.5
 };
 /** The hash of bench/core.bench.ts (sha-256, line ends as \n) that TYPICAL_MS is for: see TYPICAL_MS. */
-export const BENCH_FILE_HASH = '93db834d3b9ae243e6c9e84ce10ed1f22975ff819309723c677a4d6b21d57494';
+export const BENCH_FILE_HASH = '10b903c187c3b5118590c5e3faaa08f6d3d1dd7331b5cc5843f7ae29e96e2510';
 /** Under this a measure is instant on any machine: its budget is never lower, and it doesn't count towards the machine factor. */
 export const INSTANT_MS = 20;
 /** Over a budget (above INSTANT_MS) by less than this doesn't fail: measures of a few tens of ms jitter by a few ms. */

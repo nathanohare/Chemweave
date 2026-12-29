@@ -294,7 +294,7 @@ jobs:
       # twice each, taking turns, so a slow moment on the machine doesn't count against one side
       - run: |
           for n in 1 2; do
-            (cd base && node ../head/scripts/bench-run.mjs ../base$n.json)
+            (cd base && node ../head/scripts/bench-run.mjs ../base$n.json --allow-failures)
             (cd head && node ../head/scripts/bench-run.mjs ../head$n.json)
           done
       - run: node head/scripts/bench-gate.mjs base1.json,base2.json head1.json,head2.json

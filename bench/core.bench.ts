@@ -49,11 +49,13 @@ function group(name: string, setup: (bench: Bench) => void | Promise<void>): voi
       vitest.test(name, async (context) => {
         const { bench: register5 } = context as unknown as { bench: (n: string, fn: () => unknown) => { run(options: object): Promise<unknown> } };
         // (Vitest 4's time and warm-up: 5 would give each twice the time and three times the warm-up)
+        const failed: string[] = [];
         for (const [n, fn, options] of listed) {
-          // (one that throws is left out of the report, and the others are still timed, as under 4)
+          // (one that throws doesn't stop the others being timed, but fails the run once they are)
           try { await register5(n, fn).run({ time: 500, warmupTime: 100, warmupIterations: 5, ...options }); }
-          catch (e) { console.error(`${name} / ${n}:`, e); }
+          catch (e) { console.error(`${name} / ${n}:`, e); failed.push(n); }
         }
+        if (failed.length) throw new Error(`benchmarks failed in ${name}: ${failed.join(', ')}`);
       }, 600_000);
     };
     const made = setup((...args) => { listed.push(args); });
