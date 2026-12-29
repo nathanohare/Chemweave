@@ -4342,11 +4342,12 @@ export class Workbook {
       const seen = new Set([name]);
       for (const low of seen) { // bounded: each name is added once
         const f = formulas.get(low) ?? '';
-        // (what INDIRECT reads is told only as it is calculated)
-        if (/\bINDIRECT\b/i.test(f) || formulaRefs(f).some((r) => r.sheet === undefined)) return true;
+        if (formulaRefs(f).some((r) => r.sheet === undefined)) return true;
         let toks: Token[];
         try { toks = tokenize(f.replace(/^=/, '')); } catch { return true; }
         for (const t of toks) {
+          // (what INDIRECT reads is told only as it is calculated)
+          if (t.t === 'fn' && /^INDIRECT$/i.test(t.v)) return true;
           if (t.t !== 'name' && t.t !== 'fn') continue;
           const said = nameParts(t.v), on = said.sheet === undefined ? owners.get(said.name.toLowerCase()) : undefined;
           if (!on) continue;

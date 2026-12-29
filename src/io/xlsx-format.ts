@@ -9,11 +9,9 @@ import { mainXml, keptWithDxfs, withDxfs, X14_NS, XM_NS } from './xlsx-view';
 import type { CondFormat, CfRule, CfLook, CfValue, CfOp, IconSetName } from '../sheet/conditional';
 import { newCondFormat, isTrueFalse, ruleHome, betweenFormula } from '../sheet/conditional';
 import type { TableDef } from '../sheet/table-styles';
-import { Range, parseRange, cellName, rangeName, keyOf } from '../sheet/refs';
-import type { Sheet } from '../sheet/workbook';
-import { tokenize, formulaRefs, shiftFormula } from '../sheet/formula';
+import { Range, parseRange, cellName, rangeName } from '../sheet/refs';
+import { tokenize } from '../sheet/formula';
 import { fileFormula, readFileFormula } from '../sheet/array-formulas';
-import { mapPlain } from '../sheet/formula-parts';
 import { minOf } from './min-max';
 
 // ---------------------------------------------------------------- writing
@@ -440,54 +438,6 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
   }
   found.sort((a, b) => a.priority - b.priority);
   return { rules: found.map((f) => f.cf), skipped, cut };
-}
-
-/** How many cells of a calculated column longer than `CALC_ALL` are asked for its formula, spread over all of it; a shorter one's are all asked. */
-const CALC_CELLS = 1000, CALC_ALL = 3000;
-/** Steps of this part of a column (the golden ratio's) spread evenly over it and never fall in with formulas that take turns, every other row say; the first `CALC_CELLS` are different rows of any column longer than `CALC_ALL`. */
-const GOLDEN = (Math.sqrt(5) - 1) / 2;
-
-/**
- * A table's columns with each calculated column's formula (calculatedColumnFormula, written for the table's first record) as its cells
- * have it: one that reads cells by their address was read for where they were in the file, and its cells follow a table, or cells
- * they read, moved since. Null when none is another that most of its cells have. `write`: a cell's formula as the file has it, null for one it can't have.
- * `room`: how many cells may still be asked. A cell is in one table at most, so a sheet's tables need no more than its cells; those a damaged file puts one over another ask no more than that.
- */
-export function columnFormulas(s: Sheet, t: TableDef, names: readonly string[], write: (formula: string) => string | null, room = { cells: s.cells.size }): TableDef['columns'] | null {
-  const first = t.range.r1 + (t.header ? 1 : 0), rows = (t.totals ? t.range.r2 - 1 : t.range.r2) - first + 1, asked = rows > CALC_ALL ? CALC_CELLS : rows;
-  let changed = false;
-  // (a damaged file can say one column thousands of times: its cells are asked once)
-  const done = new Set<number>(), places = new Map<string, number>();
-  names.forEach((n, i) => { if (!places.has(n.toLowerCase())) places.set(n.toLowerCase(), i); });
-  const same = (f: string) => mapPlain(f.replace(/^\s*=/, ''), (x) => x.replace(/\s+/g, '').toLowerCase());
-  const columns = t.columns?.map((col) => {
-    const at = col.calc ? places.get(col.name.toLowerCase()) ?? -1 : -1;
-    const [, open, , close] = /^(<[^>]*>)([^<]*)(<\/[^>]*>)$/.exec(col.calc ?? '') ?? [];
-    if (at < 0 || !open || done.has(at)) return col;
-    done.add(at);
-    const saved = new DOMParser().parseFromString(col.calc!, 'application/xml').documentElement.textContent ?? '';
-    if (!formulaRefs(saved).length) return col;
-    // the formulas its cells have, each as the first record's
-    const found = new Map<string, { text: string; n: number }>(), was = same(saved);
-    for (let i = 0; i < asked; i++) {
-      const r = first + (asked < rows ? Math.floor(((i * GOLDEN) % 1) * rows) : i);
-      const cell = s.cells.get(keyOf(r, t.range.c1 + at));
-      if (!cell?.input?.startsWith('=') || cell.array) continue;
-      if (room.cells-- <= 0) return col;
-      const text = write(shiftFormula(cell.input, first - r, 0));
-      // (one that reads above its own row has nothing to read as the first record's, and one that lost its cells is no column's)
-      if (text === null || /#REF!/i.test(text)) continue;
-      const key = same(text), had = found.get(key);
-      if (key === was) return col;
-      if (had) had.n++; else found.set(key, { text, n: 1 });
-    }
-    // (one that most records have: a cell or two typed over by hand say nothing of what a new row gets)
-    const most = [...found.values()].find((x) => x.n * 2 > asked);
-    if (!most) return col;
-    changed = true;
-    return { ...col, calc: `${open}${xml(most.text.replace(/^=/, ''))}${close}` };
-  });
-  return changed ? columns! : null;
 }
 
 /**

@@ -1,17 +1,15 @@
 // @vitest-environment jsdom
 // Spreadsheet and Excel file faults left on coordinators #2573, #2574 and #2618. The numbers are made up and
 // worked by hand, not chemistry; methane's molar mass is that of IUPAC's 2021 standard atomic weights (16.043 g/mol).
-// Element names as in ECMA-376 Part 1 (18.2.28 workbookPr date1904, 18.5.1.1 calculatedColumnFormula).
+// Element names as in ECMA-376 Part 1 (18.2.28 workbookPr date1904).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
-import { columnFormulas } from '../src/io/xlsx-format';
 import { readPivot } from '../src/io/xlsx-pivot';
 import { findCells } from '../src/sheet/data-tools';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
 import { MAX_ROWS, type Range } from '../src/sheet/refs';
-import { newTableId, type TableDef } from '../src/sheet/table-styles';
 import { listItems, listSourceCells, newValidation } from '../src/sheet/validation';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { rig, stubBrowser } from './review-batch12-harness';
@@ -153,62 +151,6 @@ const excel = (row: string, pr = '') => zipSync(Object.fromEntries(Object.entrie
 }).map(([k, v]) => [k, strToU8(v)])));
 
 describe('Excel files', () => {
-  const table = (calc: string): TableDef => ({ id: newTableId(), name: 'Runs', range: R(0, 0, 3, 1), style: 'TableStyleMedium2', header: true, totals: false, bandedRows: true, bandedCols: false, firstCol: false, lastCol: false, columns: [{ name: 'Mass' }, { name: 'Twice', calc }] } as TableDef);
-  const twice = (f: string) => `<calculatedColumnFormula>${f}</calculatedColumnFormula>`;
-
-  it('save a moved table\'s calculated column with the formula its cells have', async () => {
-    const wb = new Workbook(), s = wb.sheet;
-    wb.edit('t', () => { fill(s, [['Mass', 'Twice'], ['1', '=A2*2'], ['2', '=A3*2'], ['3', '=A4*2']]); s.setTables([table(twice('A2*2'))]); });
-    expect(await part(wb, 'xl/tables/table1.xml')).toContain(twice('A2*2'));
-    wb.edit('m', () => s.move(R(0, 0, 3, 1), { row: 9, col: 3 }));
-    expect(s.cell(10, 4)?.input).toBe('=D11*2');
-    expect(await part(wb, 'xl/tables/table1.xml')).toContain(twice('D11*2'));
-    // (one cell with a formula of its own changes nothing of what new rows get)
-    wb.edit('o', () => s.setInput(11, 4, '=D12*3'));
-    expect(await part(wb, 'xl/tables/table1.xml')).toContain(twice('D11*2'));
-    // (nor does the only formula left in a column typed over with values)
-    const over = new Workbook();
-    over.edit('t', () => { fill(over.sheet, [['Mass', 'Twice'], ['1', '2'], ['2', '=A3*7'], ['3', '6']]); over.sheet.setTables([table(twice('A2*2'))]); });
-    expect(await part(over, 'xl/tables/table1.xml')).toContain(twice('A2*2'));
-    // (nor do the first thousand records, where the rest have the column's formula)
-    const long = new Workbook(), rows = 2400;
-    long.edit('t', () => {
-      fill(long.sheet, [['Mass', 'Twice'], ...Array.from({ length: rows }, (_, i) => ['1', `=A${i + 2}*${i < 1100 ? 3 : 2}`])]);
-      long.sheet.setTables([{ ...table(twice('A2*2')), range: R(0, 0, rows, 1) }]);
-    });
-    expect(await part(long, 'xl/tables/table1.xml')).toContain(twice('A2*2'));
-    // (nor does one that reads the row above, which the first record has not)
-    const above = new Workbook();
-    above.edit('t', () => { fill(above.sheet, [['Mass', 'Twice'], ['1', '2'], ['2', '=A1*2'], ['3', '=A2*2'], ['4', '=A3*2']]); above.sheet.setTables([{ ...table(twice('A9*2')), range: R(0, 0, 4, 1) }]); });
-    expect(await part(above, 'xl/tables/table1.xml')).not.toContain('#REF!');
-    // (and text that differs only in its spaces is another formula)
-    const text = new Workbook();
-    text.edit('t', () => { fill(text.sheet, [['Mass', 'Twice'], ['1', '="a b"&A2'], ['2', '="ab"&A3'], ['3', '="ab"&A4']]); text.sheet.setTables([table(twice('A9*2'))]); });
-    expect(await part(text, 'xl/tables/table1.xml')).toContain(twice('"ab"&amp;A2'.replace(/"/g, '&quot;')));
-  });
-
-  it('read the cells of a calculated column once, however often a damaged table says it', () => {
-    const wb = new Workbook(), s = wb.sheet, n = 1000;
-    wb.edit('t', () => { for (let r = 1; r <= n; r++) s.setInput(r, 1, `=A${r + 1}*3`); });
-    let asked = 0;
-    const t = { ...table(twice('A2*2')), range: R(0, 0, n, 1), columns: [{ name: 'Mass' }, ...Array.from({ length: 5000 }, () => ({ name: 'Twice', calc: twice('A2*2') }))] };
-    const got = columnFormulas(s, t, ['Mass', 'Twice'], (f) => { asked++; return f.replace(/^=/, ''); });
-    expect(got?.[1].calc).toBe(twice('A2*3'));
-    expect(asked).toBe(n);
-    // (nor more often for many tables one over another)
-    const room = { cells: s.cells.size };
-    for (let i = 0; i < 50; i++) columnFormulas(s, t, ['Mass', 'Twice'], (f) => { asked++; return f.replace(/^=/, ''); }, room);
-    expect(asked).toBe(2 * n);
-  });
-
-  it('keep a calculated column’s formula where its rows take turns with another', () => {
-    const wb = new Workbook(), s = wb.sheet, write = (f: string) => f.replace(/^=/, '');
-    wb.edit('t', () => { for (let r = 1; r <= 4000; r++) s.setInput(r, 1, `=A${r + 1}*${r % 2 ? 3 : 2}`); });
-    for (const rows of [2000, 4000]) {
-      expect(columnFormulas(s, { ...table(twice('A2*2')), range: R(0, 0, rows, 1) }, ['Mass', 'Twice'], write), String(rows)).toBeNull();
-    }
-  });
-
   it('read a PivotTable filter field once, however often a damaged file repeats it', () => {
     const xml = (s: string) => new DOMParser().parseFromString(s, 'application/xml');
     const cache = xml(`<pivotCacheDefinition xmlns="${MAIN}"><cacheSource type="worksheet"><worksheetSource ref="A1:B4" sheet="Data"/></cacheSource><cacheFields count="2"><cacheField name="Kind"><sharedItems count="3"><s v="a"/><s v="b"/><s v="c"/></sharedItems></cacheField><cacheField name="n"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1"/></cacheField></cacheFields></pivotCacheDefinition>`);
