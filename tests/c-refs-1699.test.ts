@@ -39,7 +39,7 @@ describe('a group author with a comma in its name', () => {
     // (a person beside it is read as before)
     expect(printed(['Doe, Jane', `{${NAME}}`])).toBe(`Doe, J.; ${NAME} 2020.`);
     // (typed authors are parted at each "and" and semicolon, but not inside braces)
-    expect(cleanRef({ authors: `Doe, Jane and {Bell and Howell}; {${NAME}}\nRoe, R.` }).authors).toEqual(['Doe, Jane', '{Bell and Howell}', `{${NAME}}`, 'Roe, R.']);
+    expect(cleanRef({ authors: `Doe, Jane and {Example and Sample}; {${NAME}}\nRoe, R.` }).authors).toEqual(['Doe, Jane', '{Example and Sample}', `{${NAME}}`, 'Roe, R.']);
     // (each line is its own, also where braces don't pair up, and may start with "and")
     expect(cleanRef({ authors: 'Doe, {Jane\nand Roe, R. AND Poe, E.' }).authors).toEqual(['Doe, {Jane', 'Roe, R.', 'Poe, E.']);
     expect(cleanRef({ authors: 'Doe, Jane  and  Roe, R.; Anderson, A.' }).authors).toEqual(['Doe, Jane', 'Roe, R.', 'Anderson, A.']);
@@ -64,8 +64,8 @@ describe('a group author with a comma in its name', () => {
     const back = live.fromEndNote(`<EndNote><Cite>${record}</Cite></EndNote>`)!.items[0].ref;
     expect(back.authors).toEqual([`{${NAME}}`]);
     expect(live.endNoteRecord({ ...back, authors: ['Example Chemicals,, Inc.'] })).toBe(back.live!.record);
-    const whole = live.endNoteRecord({ ...r, authors: ['{Bell and Howell}'] });
-    expect(live.fromEndNote(`<EndNote><Cite>${whole}</Cite></EndNote>`)!.items[0].ref.authors).toEqual(['{Bell and Howell}']);
+    const whole = live.endNoteRecord({ ...r, authors: ['{Example and Sample}'] });
+    expect(live.fromEndNote(`<EndNote><Cite>${whole}</Cite></EndNote>`)!.items[0].ref.authors).toEqual(['{Example and Sample}']);
     // (a group's name of one word shows as a person would, and stays EndNote's group when the reference is edited)
     const iupac = live.fromEndNote('<EndNote><Cite><record><contributors><authors><author>IUPAC,</author><author>Doe, Jane</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0].ref;
     expect(iupac.authors).toEqual(['IUPAC', 'Doe, Jane']);

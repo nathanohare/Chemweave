@@ -214,12 +214,12 @@ function formulaRing(label: string): { l: number; x: number; hapto?: number } | 
 }
 /**
  * Dianions bonded by two atoms that no list has a structure for, each two X as oxalate is: malonate, 1,1-cyclobutanedicarboxylate
- * (carboplatin's) and maleonitriledithiolate, by their usual abbreviations (ChEBI 15792, malonate(2−);
+ * (carboplatin's) and maleonitriledithiolate, by their usual abbreviations, those of the last two in capitals too, and malonate by its name (ChEBI 15792, malonate(2−);
  * ChEBI 31355, carboplatin; [Ni(mnt)2]− is Ni(III): Acta Crystallogr. 2011, E67, doi 10.1107/S1600536811042103).
  */
 const DIANION_NAMES: ReadonlySet<string> = new Set(['mal', 'cbdca', 'mnt']);
 /** The class of a ligand known by its name or formula. */
-const namedClass = (label: string): { l: number; x: number; hapto?: number } | undefined => LABEL_CLASS[label] ?? (DIANION_NAMES.has(label) ? { l: 0, x: 2 } : formulaRing(label));
+const namedClass = (label: string): { l: number; x: number; hapto?: number } | undefined => LABEL_CLASS[label] ?? (DIANION_NAMES.has(label) || /^(?:CBDCA|MNT|[Mm]alonat[eo])$/.test(label) ? { l: 0, x: 2 } : formulaRing(label));
 
 /** The atoms bonded to `id` (through ordinary bonds and through a ring's middle). */
 function neighbours(doc: Doc, id: number): number[] {

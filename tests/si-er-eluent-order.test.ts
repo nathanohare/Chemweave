@@ -114,3 +114,11 @@ describe('Which way round an er is', () => {
   });
   it('is read by the manuscript check as the same er', () => expect(eeValue('3:97 er (S/R)')).toEqual(eeValue('3:97 er')));
 });
+
+it('leaves the er where the ratio after its brackets is of isomers, not of enantiomers', () => {
+  for (const next of ['20:1 E:Z', '= 4:1 l/b', '= 1:1 keto:enol', '= 3:2 regioisomers', '= 3:2 (major:minor)']) {
+    expect([next, read(`er (97:3, hexanes/iPrOH) ${next}.`).ee]).toEqual([next, '97:3 er']);
+    expect([next, parseValues(`er (97:3, hexanes/iPrOH) ${next}`).er]).toEqual([next, '97:3']);
+  }
+  expect(read('er (90:10, hexanes/iPrOH) = 97:3, 20:1 E:Z.').ee).toBe('97:3 er');
+});

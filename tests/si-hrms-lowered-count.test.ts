@@ -82,3 +82,18 @@ describe('HRMS: a lowered count after brackets', () => {
     expect(Date.now() - t).toBeLessThan(5000);
   });
 });
+
+it('leaves the brackets of an adduct of two molecules to the adduct', () => {
+  // (aspirin, C9H8O4, PubChem CID 2244: monoisotopic mass 180.0423; 2 × 180.0423 + Na 22.9898 − 0.0005 = 383.0738)
+  for (const f of ['[C9H8O4]₂ + Na', '(C9H8O4)₂Na+', '[C9H8O4]₂Na+']) {
+    const c = newCompound();
+    parseData(`HRMS (ESI) m/z: [2M+Na]+ calcd for ${f} 383.0737; found 383.0730.`, c);
+    expect(c.values.hrms, f).toMatchObject({ adduct: '[2M+Na]+', formula: 'C9H8O4' });
+  }
+});
+it('reads a long text of brackets in a moment', () => {
+  const start = performance.now();
+  for (const t of ['[]'.repeat(3000) + '₂', '['.repeat(3000) + ']₂'.repeat(3000), '[C60]₂'.repeat(3000) + 'x']) expect(() => parseMFormulaAndCharge(t)).toThrow();
+  parseHrms(`HRMS calcd for ${'[C60]₂'.repeat(3000)} 1`);
+  expect(performance.now() - start).toBeLessThan(3000);
+});

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { eeValue, sameEe } from '../src/si/ms-check';
 import { sameEe as sameEeInDocument } from '../src/si/manuscript';
 import { annotateText, parseValues, rowFields, sentenceRecords } from '../src/si/ms-parse';
+import { newCompound, parseData } from '../src/si/si-import';
 
 const value = (t: string): number | undefined => eeValue(t)?.[1];
 
@@ -79,4 +80,21 @@ it('reads a long text of many of them in step with its length', () => {
   expect(value(`${'3a\n'.repeat(20000)}- 94% ee`)).toBe(-94);
   expect(parseValues(`${'ee '.repeat(20000)}ee${' '.repeat(50000)}94`).ee).toBeUndefined();
   expect(performance.now() - start).toBeLessThan(5000);
+});
+
+describe('an ee’s minus and "e.e." wherever an ee is read', () => {
+  const imported = (line: string) => { const c = newCompound('1a', 'Example'); parseData(line, c); return c.values.ee?.value; };
+  it('are kept by Import SI', () => {
+    for (const t of ['−94% ee', '-94% ee', 'White solid, −94% ee', '92% yield, − 94% ee', '10:1 dr, −94% ee', 'ee = −94%', 'ee = - 94%', 'e.e. = −94%', '−94% e.e.']) expect(imported(`${t}.`), t).toBe('−94% ee');
+    for (const t of ['94% ee', '94% e.e.', 'e.e. = 94%', '10:1 dr - 94% ee', '92% - 94% ee', '90–94% ee']) expect(imported(`${t}.`), t).toBe('94% ee');
+    expect(imported('>−94% ee.')).toBe('>−94% ee');
+  });
+  it('are kept in a cell of a table, where a spaced hyphen after "ee" is a dash as in a text', () => {
+    for (const t of ['−94', '-94%', 'ee = −94%', '(−94% ee)', '10:1 dr, −94% ee', 'e.e. = −94%']) expect(rowFields({ ee: t }).ee, t).toBe('−94');
+    for (const t of ['ee - 94%', 'ee – 94%', '94% e.e.']) expect(rowFields({ ee: t }).ee, t).toBe('94');
+  });
+  it('are an ee in a text, never a yield', () => {
+    expect(parseValues('gave 3a, e.e. = 94%')).toEqual({ ee: '94' });
+    expect(parseValues('92%; - 94% ee').ee).toBe('94');
+  });
 });

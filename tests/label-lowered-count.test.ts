@@ -110,3 +110,8 @@ describe('a count lowered with Subscript', () => {
     expect(typed(true, 'Fe')).toEqual([[], ['Fe2+'], expect.stringMatching(/^Fe2\+ is now an atom/)]);
   });
 });
+
+it('keeps the lowered charge of a metal’s ion', () => {
+  // (ions of one atom: calcium(2+), gold(3+), manganese(3+), ruthenium(3+), named as in the Red Book, IR-5.3.2.2; Al2+ is none of aluminum's in a salt, so it stays as typed)
+  for (const [text, is] of [['Ca₂+', 'Ca 2'], ['Au₃+', 'Au 3'], ['Mn₃+', 'Mn 3'], ['Ru₃+', 'Ru 3']]) expect(labeled(text).is, text).toBe(is);
+});

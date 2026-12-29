@@ -108,7 +108,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
     const authors = el('textarea', { rows: 4, value: start.authors.join('\n'), placeholder: 'One per line, Last, First: Doe, Jane A.' });
     authors.setAttribute('autofocus', '');
     inputs.set('authors', authors);
-    row('Authors', authors, undefined, 'One author per line, as "Last, First" (initials are derived). A name without a comma, such as a group, is printed as typed. Put a group in braces to cite it by its whole name: {Bell and Howell}, {Example Chemicals, Inc.}.');
+    row('Authors', authors, undefined, 'One author per line, as "Last, First" (initials are derived). A name without a comma, such as a group, is printed as typed. Put a group in braces to cite it by its whole name: {Example and Sample}, {Example Chemicals, Inc.}.');
     const text = (key: keyof Reference, label: string, placeholder = '', tip?: string, extra?: HTMLElement) => {
       const i = el('input', { type: 'text', value: String(start[key] ?? ''), placeholder });
       i.spellcheck = false;

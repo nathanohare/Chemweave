@@ -65,3 +65,7 @@ describe('BibTeX: text right after a LaTeX command', () => {
     expect([...new Set(words)]).toEqual(['αFe2O3']);
   });
 });
+
+it('raises a charge before the next atom and not the hyphen after a hapticity', () => {
+  for (const [tex, text] of [['\\ce{O^2-}', 'O²⁻'], ['\\ce{O^2-Ti}', 'O²⁻Ti'], ['\\ce{\\eta^5-C5H5}', 'η⁵-C5H5'], ['\\ce{\\kappa^2-O2CMe}', 'κ²-O2CMe']]) expect(delatex(tex), tex).toBe(text);
+});

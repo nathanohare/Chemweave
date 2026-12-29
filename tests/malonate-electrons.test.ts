@@ -32,7 +32,7 @@ const PT2 = { oxidation: 2, dn: 8, electrons: 16 };
 
 describe('malonate in a metal label', () => {
   it('is a dianion, X2, in the reported salts and wherever it is written', () => {
-    for (const mal of ['mal', 'cbdca', 'C3H2O4', 'O2CCH2CO2', 'OOCCH2COO', 'CH2(CO2)2', 'CH2(COO)2', 'ox', 'C2O4']) {
+    for (const mal of ['mal', 'cbdca', 'CBDCA', 'malonate', 'malonato', 'C3H2O4', 'O2CCH2CO2', 'OOCCH2COO', 'CH2(CO2)2', 'CH2(COO)2', 'ox', 'C2O4']) {
       for (const label of [`(NH4)2[PtCl2(${mal})]`, `K2[PtCl2(${mal})]`, `[PtCl2(${mal})]2-`, `Pt(${mal})(NH3)2`, `(NH3)2Pt(${mal})`, `K2[Pt(${mal})2]`]) {
         const c = count(label);
         expect(c, label).toMatchObject(PT2);
@@ -66,6 +66,7 @@ describe('malonate in a metal label', () => {
 });
 
 it('counts maleonitriledithiolate as a dianion', () => {
+  expect(count('[Ni(MNT)2]-')).toMatchObject({ oxidation: 3, dn: 7 });
   expect(count('[Ni(mnt)2]-')).toMatchObject({ oxidation: 3, dn: 7 });
   expect(count('K2[Ni(mnt)2]')).toMatchObject(PT2);
 });

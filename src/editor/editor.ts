@@ -113,7 +113,6 @@ import { moveBelow, placeNumber } from './number-place';
 import type { TextsUnder } from '../chem/scheme-layout';
 import { ionCharge, netCharge } from '../chem/species';
 import { chargeBeside, labelCharge } from '../label-charge';
-import { FIXED_CATIONS, SALT_CHARGES } from '../chem/metal-charges';
 import { canMarkH, dropStaleHMarks, removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
@@ -157,7 +156,8 @@ import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRep
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
-import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, leadingMetal, statedH, SYMBOLS } from '../chem/elements';
+import { FIXED_CATIONS } from '../chem/metal-charges';
+import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, withMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
 import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
@@ -476,12 +476,13 @@ const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**
  * Whether the one lowered digit before a label's sign, a count (O₂- and O₂− are superoxide: IUPAC Red Book 2005, Table IX), is read as
  * the charge's once it is on the line, `plain` (O2-, oxide). Not the last of several lowered digits, SO₄₂-: no sulfate has 42 oxygens.
- * Nor the usual charge of a metal alone, lowered by mistake, Ca₂+ and Fe₃+: no such ion has two or three of its atoms and one charge
- * (but mercury has pairs, Hg₂²⁺, so Hg₂+ is left as typed).
+ * Nor the charge of a metal alone, lowered by mistake, Ca₂+ and Au₃+: no such ion has two or three of its atoms and one charge
+ * (but mercury has pairs, Hg₂²⁺, so Hg₂+ is left as typed, and so is a charge that a metal of one charge hasn't, Al₂+).
  */
 function countReadAsCharge(label: string, plain: string): boolean {
-  const metal = /^([A-Z][a-z]?)(\d)\+$/.exec(plain);
-  if (metal && metal[1] !== 'Hg' && (FIXED_CATIONS[metal[1]] === Number(metal[2]) || SALT_CHARGES[metal[1]]?.includes(Number(metal[2])))) return false;
+  const metal = /^([A-Z][a-z]?)\d\+$/.exec(plain);
+  const only = metal && (FIXED_CATIONS[metal[1]] ?? (metal[1] === 'Al' ? 3 : undefined));
+  if (metal && metal[1] !== 'Hg' && isMetal(elementNumber(metal[1]) ?? 0) && (only === undefined || only === Number(plain.at(-2)))) return false;
   const signs = /[^\d₀-₉][₀-₉]([+\-−–]{1,9})$/.exec(label)?.[1].length;
   return !!signs && Math.abs(labelCharge(plain)) > signs;
 }

@@ -1,1 +1,2 @@
 Fixed: SI Project: Manuscript Check reads an ee typed with a space after its minus sign, such as "− 94% ee" or "ee = − 94%", as the other enantiomer's, so it no longer agrees with "94% ee". The same goes for "ee = −94" with no % sign, for "e.e. =", and for a true minus sign after "ee" with no "=", as in "ee − 94%", which is no longer read as a yield.
+Fixed: SI Project: Import SI keeps the minus sign of an ee such as "−94% ee" or "ee = −94%", and it and Manuscript Check read "e.e." as they do "ee".

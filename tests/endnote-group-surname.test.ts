@@ -4,7 +4,7 @@
 // EndNote writes a group's name with a comma at its end. Names are made up or placeholders.
 
 import { describe, expect, it } from 'vitest';
-import { authorShown, blankRef, cleanRef, findDuplicate, formatReference, fromCrossref, parseBibtex, piecesText, shortLabel, type Reference } from '../src/document/references';
+import { authorShown, blankRef, cleanRef, findDuplicate, formatReference, fromCrossref, parseBibtex, parseRis, piecesText, shortLabel, type Reference } from '../src/document/references';
 import { cslFromRef, endNoteRecord, fromBase64, fromEndNote, refFromCsl, withPeople, writeCite } from '../src/document/live-cites';
 import { fromPubmed, fromZotero } from '../src/library/online';
 
@@ -16,7 +16,7 @@ const recordAuthors = (r: Reference) => [...endNoteRecord(r).matchAll(/<author>(
 
 describe('a group author from EndNote', () => {
   it('is named and cited whole', () => {
-    for (const name of ['Bell and Howell', 'Example and Sons', 'Example Chemicals', 'University of Example', 'IUPAC', 'Example']) {
+    for (const name of ['Example and Sample', 'Example and Sons', 'Example Chemicals', 'University of Example', 'IUPAC', 'Example']) {
       const r = read(`${name},`);
       expect(shortLabel(r), name).toBe(`${name} 2020`);
       expect(written(r), name).toContain(`<Author>${name}</Author>`);
@@ -27,28 +27,28 @@ describe('a group author from EndNote', () => {
   it('leaves people as they were', () => {
     expect(shortLabel(read('Doe, Jane'))).toBe('Doe 2020');
     expect(shortLabel(read('Jane Doe'))).toBe('Doe 2020');
-    expect(shortLabel(read('Bell and Howell,', 'Doe, Jane'))).toBe('Bell and Howell & Doe 2020');
+    expect(shortLabel(read('Example and Sample,', 'Doe, Jane'))).toBe('Example and Sample & Doe 2020');
     expect(shortLabel(read())).toBe('T 2020');
   });
   it('goes back to EndNote as the group, changed here or not', () => {
-    const r = read('Bell and Howell,', 'Doe, Jane');
+    const r = read('Example and Sample,', 'Doe, Jane');
     expect(endNoteRecord(r)).toBe(r.live!.record);
-    expect(recordAuthors({ ...r, title: 'Another' })).toEqual(['Bell and Howell,', 'Doe, Jane']);
-    expect(recordAuthors({ ...r, authors: ['Howell, Bell', 'Doe, Jane'] })).toEqual(['Howell, Bell', 'Doe, Jane']);
+    expect(recordAuthors({ ...r, title: 'Another' })).toEqual(['Example and Sample,', 'Doe, Jane']);
+    expect(recordAuthors({ ...r, authors: ['Sample, Example', 'Doe, Jane'] })).toEqual(['Sample, Example', 'Doe, Jane']);
     // (the authors as the References window's box has them, one to a line)
     expect(cleanRef({ ...r, authors: r.authors.join('\n') }).authors).toEqual(r.authors);
   });
   it('kept without braces by a file saved before is still that group', () => {
-    const old = { ...read('Bell and Howell,', 'Doe, Jane'), authors: ['Bell and Howell', 'Doe, Jane'] };
+    const old = { ...read('Example and Sample,', 'Doe, Jane'), authors: ['Example and Sample', 'Doe, Jane'] };
     expect(endNoteRecord(old)).toBe(old.live!.record);
-    expect(recordAuthors({ ...old, title: 'Another' })).toEqual(['Bell and Howell,', 'Doe, Jane']);
-    const now = read('Bell and Howell,', 'Doe, Jane');
+    expect(recordAuthors({ ...old, title: 'Another' })).toEqual(['Example and Sample,', 'Doe, Jane']);
+    const now = read('Example and Sample,', 'Doe, Jane');
     expect(findDuplicate([{ ...old, live: undefined }], now)?.id).toBe(old.id);
   });
 });
 
 describe('a group author from elsewhere', () => {
-  const NAME = 'Bell and Howell';
+  const NAME = 'Example and Sample';
   const label = (authors: string[]) => shortLabel({ ...blankRef(), authors, year: '2020' });
   it('is cited whole too', () => {
     const creators = (c: object) => fromZotero({ key: 'A', data: { itemType: 'journalArticle', title: 'T', creators: [{ creatorType: 'author', ...c }] } }, new Map()).authors;
@@ -121,4 +121,11 @@ describe('a group author from elsewhere', () => {
     expect(r.authors).toEqual(names.map((n) => `{${n}}`));
     expect(recordAuthors({ ...r, title: 'Another' })).toEqual(names.map((n) => `${n},`));
   });
+});
+
+it('a group in a RIS file is cited whole', () => {
+  const read = (name: string) => shortLabel(parseRis(`TY  - JOUR\nAU  - ${name}\nTI  - T\nPY  - 2020\nER  - \n`)[0]);
+  for (const name of ['Example and Sample', 'University of Example', 'van der Example']) expect(read(name), name).toBe(`${name} 2020`);
+  expect(read('Doe, Jane')).toBe('Doe 2020');
+  expect(read('Jane Doe')).toBe('Doe 2020');
 });

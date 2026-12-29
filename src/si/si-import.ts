@@ -144,10 +144,10 @@ export function looksLikeName(text: string): boolean {
   return text.length > 2 && text.length <= 300 && [...text].some((c) => /\p{L}/u.test(c)) && !search(NOT_NAME, text) && !text.includes('. ');
 }
 
-/** The numbers ("3", "S4") that `ids` has with capital letters after them (3A, S4B): what capitalFits asks for. */
+/** The numbers ("3", "S4") that `ids` has with capital letters after them (3A, S4B), and its IDs with a small letter ("2a"): what capitalFits asks for. */
 export function capitalSeries(ids: Iterable<string>): Set<string> {
   const out = new Set<string>();
-  for (const id of ids) { const m = CAPITALS.exec(id); if (m) out.add(m[1]); }
+  for (const id of ids) { const m = CAPITALS.exec(id); if (m) out.add(m[1]); else if (/^\d+[a-z]+$/.test(id)) out.add(id); }
   return out;
 }
 const CAPITALS = /^(\D*\d+)([A-Z]+)/;
@@ -155,17 +155,20 @@ const CAPITALS = /^(\D*\d+)([A-Z]+)/;
 /**
  * Whether an ID with capital letters after its number, written without the word "compound", is one and not a value: "(2H)" and
  * "(2C)" count atoms, "(1M)" is a concentration, "(2R)" a stereocenter, "(13C)" a nucleus. A and B (but for boron's nuclei) are
- * read anywhere, any other letter only where the SI has that number with a capital letter already (3A, then 3C). Other IDs always fit.
+ * read anywhere but where the SI has the same ID with a small letter (after 2a, "Procedure (2A)" is none), any other letter only where the SI has
+ * that number with a capital letter already (3A, then 3C). Other IDs always fit.
  */
 function capitalFits(id: string, series?: ReadonlySet<string>): boolean {
   const m = CAPITALS.exec(id);
-  return !m || /^\D/.test(id) || !!series?.has(m[1]) || (/^(?:B|A[A-Z]*)$/.test(m[2]) && !/^1[01]B$/.test(id));
+  return !m || /^\D/.test(id) || !!series?.has(m[1]) || (/^(?:B|A[A-Z]*)$/.test(m[2]) && !/^1[01]B$/.test(id) && !series?.has(`${m[1]}${m[2].toLowerCase()}`));
 }
 
-/** Whether what is before an ID in parentheses can be a name: before one with capitals, no NMR data ("δ 128.5 (2C)") and no molecular sieves (4A). */
+/** What is numbered or measured with a number and a capital letter and is no compound: "Method (2A)", "Current density (5A)", "Zeolite (4A)", "aromatic carbons (2C)". */
+const NO_COMPOUND = /(?:^|[^A-Za-z])(?:sieves?|zeolites?|methods?|procedures?|protocols?|schemes?|tables?|figures?|routes?|entry|entries|peaks?|groups?|fractions?|buffers?|steps?|paths?|pathways?|conditions?|batch(?:es)?|samples?|runs?|lanes?|parts?|panels?|sections?|cycles?|phases?|current|density|electrolysis|amperes?|carbons?|protons?|hydrogens?|(?:Ar|Ph)?(?:CH[₂₃23]?|NH[₂2]?|OH))$/i;
+/** Whether what is before an ID in parentheses can be a name: before one with capitals, no NMR data ("δ 128.5 (2C)") and nothing of NO_COMPOUND. */
 function nameFits(name: string, id: string): boolean {
   if (!looksLikeName(name)) return false;
-  return !CAPITALS.test(id) || (/\p{L}{3}/u.test(name) && !/\b(?:NMR|MHz|ppm)\b|δ|\bsieves?$|(?:^|[\s,;(–−-])\d+(?:\.\d+)?$/i.test(name));
+  return !CAPITALS.test(id) || (/\p{L}{3}/u.test(name) && !/\b(?:NMR|MHz|ppm)\b|δ|(?:^|[\s,;(–−-])\d+(?:\.\d+)?$/i.test(name) && !NO_COMPOUND.test(name));
 }
 
 /** [name, ID] of a paragraph that is a compound's heading ("1-Phenylethan-1-ol (2a)." → ["1-Phenylethan-1-ol", "2a"]; "Compound 3b" → ["", "3b"]); `series`: the capitalSeries of the compounds before it. */
@@ -270,7 +273,7 @@ const drStarts = (m: RegExpExecArray, t: string): boolean => {
 /** How a ratio was measured, in brackets after its label ("10:1 dr (NMR)"). */
 const METHOD = '\\([^()]{0,60}\\)\\s?';
 /** An er or ee that goes on from a dr: ", 97:3 er", " (NMR), 97:3 e.r.", ", er 97:3", ", 94% ee". */
-const ER_NEXT = `(?:${METHOD})?(?:,|(?:and|&)\\s)?\\s?(?:(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?::\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:[er]r\\b|[er]\\.\\s?r\\.)|%\\s?ee\\b)|(?:er|e\\.\\s?r\\.|ee)\\s?[=:]?\\s?[<≤>≥]?\\s?\\d)`;
+const ER_NEXT = `(?:${METHOD})?(?:,|(?:and|&)\\s)?\\s?(?:(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?::\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:[er]r\\b|[er]\\.\\s?r\\.)|%\\s?(?:ee\\b|e\\.\\s?e\\.))|(?:er|e\\.\\s?[re]\\.|ee)\\s?[=:]?\\s?[<≤>≥]?\\s?[-−–]?\\d)`;
 export const KEYS: [string, RegExp][] = [
   ['nmr', NMR_HEAD],
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
@@ -279,7 +282,7 @@ export const KEYS: [string, RegExp][] = [
   ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(<>≤≥]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
   ['rotation', rx('\\[\\s*[αa]\\s*\\]')],
   ['ea', rx('\\b(?:Anal\\.|Elemental\\s+analysis|Anal\\s+[Cc]alcd)')],
-  ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,20})?\\s?(?:%\\s?ee\\b|:\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:er\\b|e\\.\\s?r\\.))|\\b(?:ee|er|e\\.\\s?r\\.)(?=\\s*[=:]|\\s(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?[:%])', '',
+  ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,20})?\\s?(?:%\\s?(?:ee\\b|e\\.\\s?e\\.)|:\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:er\\b|e\\.\\s?r\\.))|\\b(?:ee|er|e\\.\\s?[re]\\.)(?=\\s*[=:]|\\s(?:[<≤>≥]\\s?)?[-−–]?\\d{1,3}(?:\\.\\d{1,3})?\\s?[:%])', '',
     // (a percentage ee, or a ratio before er, does not go on from a word or a point)
     // (nor is one another label's: "10:1 dr" beside "97:3 er")
     ownEr, false)],
@@ -462,8 +465,8 @@ function groupsOut(f: string, ion = false): string {
 }
 /** A whole ion's brackets, square, braces or round, with a lowered count after them, [C60]₂; not an adduct's, [M]₂. */
 const COUNTED = String.raw`(?:\[(?!\s?\d?M(?![a-z]))((?:\[\d{1,3}[A-Z][a-z]?\]|[^\[\]{}]){1,120})\]|\{(?!\s?\d?M(?![a-z]))([^{}]{1,120})\}|\((?!\s?\d?M(?![a-z]))((?:[^()]|\([^()]{0,40}\)){1,120})\))([₂-₉]|[₁-₉][₀-₉])`;
-/** The charge after it, with a radical's dots (not a sign that joins an adduct or a name, +Na), or what ends a neutral one. */
-const COUNT_THEN = String.raw`(?=\s?[•·]{0,2}\s?(?:(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}|[2-9])\s?[•·]{0,2}\s?)?[+\-−–⁺⁻][•·+⁺\-−⁻]{0,3}(?![A-Za-z0-9({\[])|${NEUTRAL_END})`;
+/** The charge after it, with a radical's dots (not a sign that joins an adduct or a name, +Na or + Na), or what ends a neutral one. */
+const COUNT_THEN = String.raw`(?=\s?[•·]{0,2}\s?(?:(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}|[2-9])\s?[•·]{0,2}\s?)?[+\-−–⁺⁻][•·+⁺\-−⁻]{0,3}(?![A-Za-z0-9({\[]|\s(?:H|Na|K|Li|NH[4₄]|Cs|Ag|Cl|Br|I|HCOO)(?![A-Za-z]))|${NEUTRAL_END})`;
 const WRAPPED_COUNT = rx(String.raw`\[(${COUNTED})\]${COUNT_THEN}`, 'g');
 const WHOLE_COUNT = rx(String.raw`(^|[\s:;,=])${COUNTED}${COUNT_THEN}`, 'g');
 /** Whether an m/z printed near a lowered number is that of the number as the charge and not as a count: [Fe(CN)₆]₄− typed all in subscripts, with 52.9880. */
@@ -479,8 +482,11 @@ function loweredCharge(flat: string, n: number, near: string): boolean {
  * be counted is kept in two brackets, so that no formula is read.
  */
 function countedOut(text: string): string {
+  // (an adduct of as many molecules, [2M+Na]+, says that the brackets hold M)
+  const ofM = new Set([...text.matchAll(/[[(]\s?([2-9])\s?M(?![a-z])/g)].map((m) => m[1]));
   return text.replace(WRAPPED_COUNT, '$1').replace(WHOLE_COUNT, (all, before: string, square: string | undefined, brace: string | undefined, round: string | undefined, count: string, at: number, whole: string) => {
     const inside = subToDigits((square ?? brace ?? round)!), n = Number(subToDigits(count));
+    if (ofM.has(String(n))) return all;
     const bare = plainGroups(inside).replace(OXIDATION_STATE, '$1');
     const flat = bare.includes('(') ? groupsOut(bare, true) : bare;
     if (!/^(?:(?:\[\d{1,3}[A-Z][a-z]?\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][a-z]?)\d{0,4})+$/.test(flat)) return `${before}[(${inside})${n}]`;
@@ -623,7 +629,7 @@ function condensedIon(line: string): string {
  * bond of its nitrogen, phosphorus, arsenic or sulfur is to a group (C16H33N(CH3)3+, (C4H9)4N+, CH3P(C6H5)3+, (CH3)3S+), as
  * many such atoms as charges, or for a minus those of a boron (B(C6H5)4−, C6H5BF3−). A formula with only its atoms counted, C19H42N+, doesn't say.
  */
-function chargedByGroups(line: string, sign: string, charges: number, name: string): boolean {
+function chargedByGroups(line: string, sign: string, charges: number, name: string, halved = false): boolean {
   // (an ylide or a betaine is neutral, and took up its proton on a carbon or an oxygen)
   if (sign === '+' && /\bylide?\b|phosphoranyliden|phosphorane\b|betaine/i.test(name)) return false;
   const ion = condensedIon(line);
@@ -631,6 +637,16 @@ function chargedByGroups(line: string, sign: string, charges: number, name: stri
   // (so can the inner salt of an acid: (CH3)3NCH2COOH+ is betaine's [M+H]+ as well as its chloride's cation; and an OH on the charged atom
   // is an oxide's proton, (C6H5)3P(OH)+. One on a carbon, (CH3)3NCH2CH(OH)CH3+, is an alcohol's)
   if (sign === '+' && (/COOH|CO2H|C\(O\)\(?OH|SO3H|PO3H/.test(ion) || ACID_OH.test(ion))) return false;
+  if (chargedAtoms(ion, sign, charges > 1) === charges) return true;
+  // (one printed as two halves, [(CH3)3N(CH2)5]₂²⁺: each has half the charges, and is bonded to the other at the end of its chain)
+  if (!halved || charges % 2) return false;
+  const half = /^\((.*)\)2$/.exec(ion)?.[1] ?? ion;
+  return [half, `${half}H`, `H${half}`].some((h) => chargedAtoms(h, sign, charges > 2) * 2 === charges);
+}
+/** Whether an ion is printed as twice what is in its brackets, with a charge of its own: […]₂²⁺. */
+const HALVES = /\bcalc[^₂]{0,200}[\])}]₂\s?[²⁴⁶246]\s?[+\-−–⁺⁻]/i;
+/** How many atoms of a condensed ion have the bonds of a charged one: four on N, P, As or B, three on S. `others`: it has more than one. */
+function chargedAtoms(ion: string, sign: string, others: boolean): number {
   let depth = 0, found = 0;
   for (const m of ion.matchAll(/[()]|[A-Z][a-z]?\d*/g)) {
     if (m[0] === '(') depth++;
@@ -639,10 +655,10 @@ function chargedByGroups(line: string, sign: string, charges: number, name: stri
     const before = ion.slice(0, m.index), after = ion.slice(m.index + m[0].length);
     // (the halogens of a trifluoroborate, C6H5BF3−)
     const halogens = m[0] === 'B' ? /^(?:F|Cl|Br|I)(\d*)$/.exec(after) : null;
-    const bonds = bondsFrom(before, false, charges > 1) + (halogens ? Number(halogens[1] || 1) : bondsFrom(after, true, charges > 1));
+    const bonds = bondsFrom(before, false, others) + (halogens ? Number(halogens[1] || 1) : bondsFrom(after, true, others));
     if (bonds === (m[0] === 'S' ? 3 : 4)) found++;
   }
-  return found === charges;
+  return found;
 }
 /**
  * The base a boron compound took up in an ion printed with its groups, OH in C6H5B(OH)3− (phenylboronic acid's [M+OH]−) or OCH3 in C6H5B(OH)2(OCH3)−; '' when there
@@ -1278,15 +1294,35 @@ function erOrder(text: string, from: number, end: number): string {
 /** The same er, where only one of the two says which way round it is, "3:97 er" and "3:97 er (S/R)": the one that does; else ''. */
 const fullerEr = (a: string, b: string): string => [[a, b], [b, a]].find(([x, y]) => /^ \([SR]\/[SR]\)$/.test(x.slice(y.length)) && x.startsWith(y))?.[0] ?? '';
 
+/**
+ * An ee's number as kept, with the minus printed before it, "−94" (the other enantiomer): a true minus wherever it doesn't follow a number, "10:1 dr − 94% ee"
+ * too; a hyphen or an en dash only right before the number and after the start, a bracket, a comma or "=" (elsewhere it is a dash).
+ */
+function minusBefore(text: string, at: number, v: string): string {
+  const before = text.slice(Math.max(0, at - 24), at), number = v.replace(/\s+/g, '');
+  const m = /(^|[^\d%\s])\s?([<≤>≥]?)(?:−\s?|[-–])$/.exec(before);
+  if (!m || (/^\s/.test(v) && !/−$/.test(before))) return number;
+  return /−\s?$/.test(before) || !m[1] || /[([=:,;/]/.test(m[1]) ? `${m[2]}−${number}` : number;
+}
+
+/** Where an ee read from `at` starts: at the minus before its number, "White solid, −94% ee". */
+function eeStart(text: string, at: number): number {
+  const number = /^[<≤>≥]?\s?\d+/.exec(text.slice(at, at + 12))?.[0];
+  return number && minusBefore(text, at, number).includes('−') ? at - /[<≤>≥]?\s?(?:−\s?|[-–])$/.exec(text.slice(Math.max(0, at - 6), at))![0].length : at;
+}
+
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   const text = selectivityText(oneSpace(textIn));
   const value: Values = {};
-  let m = search(rx('(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*ee\\b'), text);
-  if (m) value.value = m.group('v')!.replace(/\s+/g, '') + '% ee';
+  let m = search(rx('(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*(?:ee\\b|e\\.\\s?e\\.)'), text);
+  if (m) value.value = minusBefore(text, m.index, m.group('v')!) + '% ee';
   else {
-    m = search(rx('\\b(?:ee|er|e\\.\\s?r\\.)\\s*[=:]?\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', '', ownAfter, false), text)
+    // (an ee's minus, for the other enantiomer: "ee = −94%"; a hyphen or a dash is one only after "=" or ":", "ee – 94%" has a dash)
+    const minus = search(rx('\\b(?:ee|e\\.\\s?e\\.|enantiomeric\\s+excess)\\s*(?:(?:[=:]|of)\\s*(?P<w>[<≤>≥]?)\\s*[-−–]|−)\\s?(?P<v>\\d+(?:\\.\\d+)?)\\s*%'), text);
+    if (minus) value.value = `${minus.group('w') ?? ''}−${minus.group('v')}% ee`;
+    m = minus ? null : search(rx('\\b(?:ee|er|e\\.\\s?[re]\\.)\\s*[=:]?\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', '', ownAfter, false), text)
       ?? search(RATIO_ER, text)
       ?? search(rx('enantiomeric\\s+(?:excess|ratio)\\b[^.;]*?(?:to\\s+be|=|:|of|was)\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', 'i'), text);
     if (m) {
@@ -1317,7 +1353,7 @@ export function parseEe(textIn: string): Values {
 /** An ee, er, de, dr, rr or E/Z ratio by its label; and the same without the ee and er. */
 const SELECTIVITY = rx('(?:^|[^A-Za-z.])(?:(?:ee|er|de|dr|rr)(?![A-Za-z])|[eEdr]\\.\\s?[er]\\.|[EZ]\\s?/\\s?[EZ](?![A-Za-z]))');
 const OTHER_SELECTIVITY = rx('(?:^|[^A-Za-z.])(?:(?:de|dr|rr)(?![A-Za-z])|[dr]\\.\\s?[er]\\.|[EZ]\\s?/\\s?[EZ](?![A-Za-z]))');
-const EE_VALUE = rx('[<≤>≥]?\\s?\\d+(?:\\.\\d+)?\\s*%\\s*ee\\b|\\bee\\s*[=:]?\\s*[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*%');
+const EE_VALUE = rx('[<≤>≥]?\\s?(?:−\\s?|-)?\\d+(?:\\.\\d+)?\\s*%\\s*(?:ee\\b|e\\.\\s?e\\.)|\\b(?:ee|e\\.\\s?e\\.)\\s*[=:]?\\s*[<≤>≥]?\\s*(?:[-−–]\\s?)?\\d+(?:\\.\\d+)?\\s*%');
 const ER_LABELLED = rx('\\b(?:er|e\\.\\s?r\\.)\\s*[=:]?\\s*[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?', '', ownAfter, false);
 
 /** A text with these parts of it blanked out, each character by a space. */
@@ -1568,7 +1604,7 @@ export function citations(textIn: string): [string, string[]] {
 export function itemSpans(textIn: string): [string, number, number][] {
   const text = selectivityText(textIn);
   const starts: [number, string][] = [];
-  for (const [kind, pattern] of KEYS) for (const m of finditer(pattern, text)) starts.push([m.index, kind]);
+  for (const [kind, pattern] of KEYS) for (const m of finditer(pattern, text)) starts.push([kind === 'ee' ? eeStart(text, m.index) : m.index, kind]);
   starts.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
   // How deep in parentheses each character is: a value inside parentheses belongs to what they follow.
   let depth = 0;
@@ -1804,7 +1840,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     const plainM = protonated(line) && !/\bhydrid[eo]|\bsalt\b|(?:phosph|bor|trifl|nitr|perchlor)ate\b/i.test(into.name);
     const complexIon = (COMPLEX_ION.test(line) || complexFormula(line)) && hasMetal(printed);
     // (a negative ion of an "iridium complex" is that of a neutral compound, as with no charge printed)
-    const ofSalt = (sign: string) => !plainM && (complexIon || (chargedByGroups(line, sign, charges, into.name) && !(sign === '−' && baseOnBoron(line, into.name))) || /\bate\b/i.test(into.name) || (sign === '−' ? namesSalt(into.name) : /ium\b|\bsalt\b/i.test(into.name)));
+    const ofSalt = (sign: string) => !plainM && (complexIon || (chargedByGroups(line, sign, charges, into.name, HALVES.test(piece)) && !(sign === '−' && baseOnBoron(line, into.name))) || /\bate\b/i.test(into.name) || (sign === '−' ? namesSalt(into.name) : /ium\b|\bsalt\b/i.test(into.name)));
     const charges = Number(superToPlain(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(printed)?.[1] ?? '')) || 1;
     const shown = (f: string) => chem.hillFormula(chem.labeledFormula(f)).replace(/\d/g, (d) => String.fromCharCode(0x2080 + Number(d)));
     // (a formula alone can't tell a protonated compound from a quaternary ion, so it is said)
@@ -2128,7 +2164,8 @@ export function analyse(paras: Para[]): ImportPlan {
   const last = (): Block => blocks[blocks.length - 1];
   let lastHeading = '', sectionForCompounds = '', compoundSeen = false;
   const allObjects: DocObject[] = [];
-  const series = new Set<string>();
+  const cids: string[] = [];
+  let series: ReadonlySet<string> = new Set<string>();
   for (const p of paras) {
     pushAll(allObjects, p.objects);
     const text = paraText(p);
@@ -2161,7 +2198,7 @@ export function analyse(paras: Para[]): ImportPlan {
         compoundSeen = true;
         sectionForCompounds = lastHeading || sectionForCompounds;
       } else if (!sectionForCompounds) sectionForCompounds = lastHeading;
-      if (kind === 'compound') { lastHeading = ''; for (const n of capitalSeries([head[1]])) series.add(n); }
+      if (kind === 'compound') { lastHeading = ''; cids.push(head[1]); series = capitalSeries(cids); }
       const blk: Block = { kind: kind as Block['kind'], head, headingPara: p, paras: [], objects: [...p.objects] };
       if (rest) blk.paras.push(rest);
       blocks.push(blk);

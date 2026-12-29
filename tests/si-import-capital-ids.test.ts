@@ -123,3 +123,9 @@ describe('a spectrum in an SI with compounds 1H and 13C', () => {
     expect(findId('2H COSY', ['2A', '2H'])).toBe('2H');
   });
 });
+
+it('takes no method, scheme or current for a compound, nor an ID the SI has with a small letter', () => {
+  for (const name of ['Method', 'General Procedure', 'Current density', 'Zeolite', 'Scheme']) expect(compoundHeading(`${name} (5A)`), name).toBeNull();
+  expect(compoundHeading('Acetone (2A)', capitalSeries(['2a', '2b']))).toBeNull();
+  expect(compoundHeading('Acetone (3A)', capitalSeries(['2a', '2b']))).toEqual(['Acetone', '3A']);
+});

@@ -56,21 +56,22 @@ const NOT_NAMED = String.raw`(?!\s*(?:(?:isolated|${NMR}|GC|HPLC)\s+)?(?:yield|c
  * A text normalized for reading its values, where a true minus (U+2212) typed with a space before an ee's number is put against
  * it, "− 94% ee" and "ee − 94%": normalized, it is a hyphen, which there could be a list's mark or a dash between two values.
  */
-const TRUE_MINUS_BEFORE = /−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%\s*ee\b)/gi;
+const TRUE_MINUS_BEFORE = /−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%\s*(?:ee\b|e\.\s?e\.))/gi;
 // (it ends with NOT_NAMED)
-const TRUE_MINUS_AFTER = /(\b(?:ee|enantiomeric\s+excess)\s*(?:[<>≥≤]\s*)?)−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%(?!\s*(?:(?:isolated|(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR|GC|HPLC)\s+)?(?:yield|conv|pur(?:e|ity)|[de]e\b)))/gi;
+const TRUE_MINUS_AFTER = /(\b(?:ee|e\.\s?e\.|enantiomeric\s+excess)\s*(?:[<>≥≤]\s*)?)−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%(?!\s*(?:(?:isolated|(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR|GC|HPLC)\s+)?(?:yield|conv|pur(?:e|ity)|[de]e\b)))/gi;
 const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(TRUE_MINUS_AFTER, '$1-'));
 
 // Order matters: specific patterns first, then the generic bare percentage. Units that collide
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
+const EE = String.raw`(?:ee|e\.\s?e\.)`;
 const PATTERNS: [string, string, true?][] = [
-  ['ee', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*ee\b`],
-  ['ee', String.raw`\bee\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
+  ['ee', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*(?:ee\b|e\.\s?e\.)`],
+  ['ee', String.raw`\b${EE}\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   ['ee', String.raw`enantiomeric\s+excess(?:\s+of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   // (a minus with a space after it, "ee = − 94%", only after "=", ":" or "of": in "ee – 94%" it can be a dash)
-  ['ee', String.raw`(?:\bee\s*(?:[=:]|of)|enantiomeric\s+excess\s+of)\s*(?<v>[<>≥≤]?\s*-\s${NUM})\s*%`],
+  ['ee', String.raw`(?:\b${EE}\s*(?:[=:]|of)|enantiomeric\s+excess\s+of)\s*(?<v>[<>≥≤]?\s*-\s${NUM})\s*%`],
   // (after such a dash the number is the ee's still, never a yield; a true minus, U+2212, is one there too: normalizeValues)
-  ['ee', String.raw`\bee\s*-\s+(?<v>${NUM})\s*%${NOT_NAMED}`],
+  ['ee', String.raw`\b${EE}\s*-\s+(?<v>${NUM})\s*%${NOT_NAMED}`],
   ['de', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*de\b`],
   ['er', String.raw`(?<v>${RATIO})\s*(?:e\.?r\.?|er)\b`],
   // ("(97:3) er": all its brackets hold, compile)
@@ -126,6 +127,8 @@ function signedEe(t: string, m: RegExpExecArray): string {
   const near = t.slice(Math.max(0, m.index - 12), m.index);
   const before = /(?:^|[([=:,;/\n]\s?|(?:^|\s)(?:of|in|with|and|gave)\s)([<>≥≤]?)\s?-$/i.exec(near);
   if (!before || !/^[^\S\n\r]?\d/.test(m[0])) return v;
+  // (with a space after it, "92%; - 94% ee", it is a dash there: a true minus is put against its number, normalizeValues)
+  if (/^\s/.test(m[0]) && /[,:;/]\s?-$/.test(near)) return v;
   const listDash = /^\s/.test(m[0]) && /(?:^|\n)\s?-$/.test(near) && /(?:^|\n)\s?-\s[^]*?\n\s?-\s/.test(t);
   return listDash ? v : `${before[1]}−${v}`;
 }
@@ -774,7 +777,8 @@ export function rowFields(cells: Record<string, string>): Values {
     if (['yield', 'yield_nmr', 'ee', 'conversion'].includes(f)) {
       // (with a decimal comma, "95,6", and an ee's minus, "−95", for the other enantiomer: a dash inside the cell is no sign)
       const m = (f === 'ee' ? /[<>≥≤]?\s*\d+(?:,\d{1,2}(?!\d)|\.\d+)?/ : /[<>≥≤]?\s*\d+(?:,\d(?!\d)|\.\d+)?/).exec(vv);
-      const minus = f === 'ee' && m && /^[<>≥≤]?[-−–]$/.test(vv.slice(0, m.index).replace(/\s/g, ''));
+      // (after a bare "ee" a spaced hyphen is a dash, "ee - 94%", as in a text; a true minus is not)
+      const minus = f === 'ee' && m && (/^[^\d]{0,3}\s/.test(m[0]) && !v.includes('−') ? /(?:^|[=:]|of)[<>≥≤]?[-−–]$/i : /(?:^|[=:([,;]|ee|e\.e\.|of)[<>≥≤]?[-−–]$/i).test(vv.slice(0, m.index).replace(/\s/g, ''));
       if (m) vv = (minus ? (/^[<>≥≤]/.exec(vv.trim())?.[0] ?? '') + '−' : '') + m[0].replace(/\s+/g, '').replace(',', '.');
     }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;

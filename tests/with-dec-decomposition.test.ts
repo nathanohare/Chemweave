@@ -46,3 +46,7 @@ it('a long text of them is read quickly', () => {
   expect(saysItBreaksDown(`${'only '.repeat(40)}x ${'only '.repeat(22)}! with DEC, `.repeat(500))).toBe(false);
   expect(performance.now() - start).toBeLessThan(5000);
 });
+
+it.each(['126 °C at 10 mmHg with DEC present', '126 °C at 10 mmHg with DEC added', '126 °C at 10 mmHg; distilled with DEC', '126 °C at 10 mmHg; co-distilled with DEC'])('diethyl carbonate that is there or was added is no decomposition: %s', (t) => {
+  expect(saysItBreaksDown(t)).toBe(false);
+});

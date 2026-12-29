@@ -30,7 +30,7 @@ export interface Reference {
   /** Never changes (citations point to it): "r-1a2b3c". */
   id: string;
   type: RefType;
-  /** One per author, "Last, First" ("Fulmer, Gregory R."). A name without a comma (a group) is printed as it is, and so is one in braces, which may have a comma and is cited whole ("{Example Chemicals, Inc.}", "{Bell and Howell}": see groupName). A family name alone may end in a comma ("van der Example,": see familyAlone). */
+  /** One per author, "Last, First" ("Fulmer, Gregory R."). A name without a comma (a group) is printed as it is, and so is one in braces, which may have a comma and is cited whole ("{Example Chemicals, Inc.}", "{Example and Sample}": see groupName). A family name alone may end in a comma ("van der Example,": see familyAlone). */
   authors: string[];
   title: string;
   /** The journal (abbreviated, as printed: Org. Lett.), or for a chapter the book's title. */
@@ -133,7 +133,7 @@ export function groupName(author: string): string | null {
 
 /**
  * A group's name as an author: in braces where it would be read as a person's without them, for a comma (which parts a
- * family name from the given one) or for its words (Bell and Howell would be cited as Howell).
+ * family name from the given one) or for its words (Example and Sample would be cited as Sample).
  */
 export function groupAuthor(name: string): string {
   const n = name.replace(/[{}]/g, '').trim();
@@ -155,7 +155,7 @@ export function familyAlone(family: string): string {
 /** An author's name to show: a group's without its braces, a family name alone without the comma after it. */
 export const authorShown = (author: string): string => groupName(author) ?? author.replace(/,$/, '');
 
-/** Typed authors, one per entry: parted at semicolons, line breaks and each "and", but not inside braces ({Bell and Howell} is one name). */
+/** Typed authors, one per entry: parted at semicolons, line breaks and each "and", but not inside braces ({Example and Sample} is one name). */
 export function splitAuthors(text: string): string[] {
   const part = /;|\sand(?=\s)/iy;
   const out: string[] = [];
@@ -744,8 +744,14 @@ function ceAsText(t: string): string {
     for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?!d?frac)[A-Za-z]+\s*)?\{)|(\\[A-Za-z]+(?:[-+](?![-+>A-Za-z]))?|\d*\.(?:\+|-(?:(?=->|[A-Z][a-z]?\^?\d?\+)|(?![->A-Za-z])))|\.(?!\d)|\d*\+|-|\d+-(?:(?=[A-Z][a-z]?\^?\d?\+)|(?![A-Za-z]))|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
       const i = start + s.index, brace = i + s[0].length - 1;
       if (i < at) continue;
-      const to = s[1] ? close.get(brace)! : i + s[0].length;
-      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedGroup((s[1] ? s[1] + t.slice(brace + 1, to) + '}' : s[2]));
+      let to = s[1] ? close.get(brace)! : i + s[0].length, raised = s[2];
+      // (a number's hyphen is a charge's before the next element, O^2-Ti, but joins a ligand after η, κ or µ, \eta^5-(C5H4R))
+      if (/^\d+-?$/.test(raised ?? '') && !s[1]) {
+        const joins = /\\(?:eta|kappa|mu)\s*$/.test(t.slice(Math.max(start, i - 12), i));
+        if (joins && raised.endsWith('-')) { raised = raised.slice(0, -1); to--; }
+        else if (!joins && /^-[A-Z]/.test(t.slice(to, to + 2)) && !raised.endsWith('-') && /[A-Za-z\d)\]}]\s?$/.test(t.slice(Math.max(start, i - 2), i))) { raised += '-'; to++; }
+      }
+      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedGroup((s[1] ? s[1] + t.slice(brace + 1, to) + '}' : raised));
       at = s[1] ? to + 1 : to;
     }
     out += t.slice(at, end).replace(/_(?=[\d{])/g, '').replace(/\\[A-Za-z]+$/, `$&${NAME_END}`);
@@ -860,7 +866,7 @@ function bibtexFields(body: string): Record<string, string> {
 }
 
 /**
- * The names in a BibTeX author field: parted at each "and" outside braces ({Bell and Howell} is one
+ * The names in a BibTeX author field: parted at each "and" outside braces ({Example and Sample} is one
  * name), as "Last, First". A name wholly in braces is a group's, kept as it is (in its braces
  * where it would be read as a person's without them: groupAuthor), and "others" at the end is et al.
  */
@@ -943,13 +949,16 @@ export function parseBibtex(text: string): Reference[] {
 /** One RIS record: its tags (the first of each) and its authors. */
 interface RisEntry { tags: Record<string, string>; AU: string[] }
 
+/** An AU line as an author: "Last, First" as it is; with no comma, a group's name ("Example and Sample") and a family name that starts with a small letter ("van der Example") are cited whole. */
+const risAuthor = (name: string): string => (name.includes(',') ? name : /\s(?:and|&|of|for)\s/i.test(name) ? groupAuthor(name) : /^\p{Ll}/u.test(name) ? familyAlone(name) : name);
+
 function risRef({ tags: e, AU }: RisEntry): Reference {
   const type = ({ JOUR: 'article', JFULL: 'article', EJOUR: 'article', BOOK: 'book', CHAP: 'chapter', THES: 'thesis', ELEC: 'web' } as Record<string, RefType>)[e.TY] ?? 'misc';
   // (an end page alone is the page: no dash with nothing before it)
   // (C7 is an article's number, where it has no pages)
   const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || (type === 'article' ? e.C7 : '') || '';
   return cleanRef({
-    type, authors: AU.map(untagged), title: untagged(e.TI || e.T1 || ''),
+    type, authors: AU.map(untagged).map(risAuthor), title: untagged(e.TI || e.T1 || ''),
     journal: untagged(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
     year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS ?? '', pages,
     doi: e.DO ?? '', url: e.UR ?? '', publisher: untagged(e.PB ?? ''), note: plainTitle(e.N1 ?? ''),

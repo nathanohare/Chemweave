@@ -162,6 +162,11 @@ const ELUENT_WORD = /hex|hept|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|
 const COLUMN_WORD = /Chiral(?:pak|cel)|mL\s?(?:\/\s?min|min)/i;
 /** What after a ratio says that it is one of another time, "5:1 before chromatography", "80:20 (crude)"; not of one written after it, "97:3 (crude: 80:20)". */
 const EARLIER_NEXT = /^\s?[([]?[^()[\].,;:]{0,20}\b(?:before(?!\sand\safter)|prior|crude)\b(?![^()[\].;]{0,40}\d\s?[:/]\s?\d)/i;
+/**
+ * What stands after the label's own ratio: the end, punctuation, how it was measured or what was done before it, or another value; not a word
+ * that says what else it is a ratio of, "20:1 E:Z", "4:1 l/b", "1:1 keto:enol", "3:2 (major:minor)", "1:1 with racemate".
+ */
+const OWN_NEXT = /^\s?(?:$|[.,;)\]|=]|[([]\s?(?!major|minor|[A-Za-z]{1,8}\s?[:/]\s?[A-Za-z]{1,8}\s?[)\]])|[([]\s?[SR]\s?[:/]|\d|[<>≥≤~≈]|(?:e|d)\.?\s?r(?![A-Za-z])|(?:enantio|diastereo)|(?:by|via|on|at|as|using|from|for|and|(?:together|along)\swith\sthe|before\sand\safter|HPLC|UPLC|SFC|GC|NMR|chiral|determined|measured|t\s?R|tr|λ|R\s?[:/]\s?S|S\s?[:/]\s?R|after\s(?:an?\s|one\s|two\s|single\s){0,2}(?:re)?(?:crystalli|triturat|purif|chromatog|column|work))(?![a-z]{0,2}\s?[:/]\s?[a-z]))/i;
 /** What after a ratio says that it is of something else: "1:1 mixture of rotamers", "2:1 THF/H2O", "3:1 E/Z". */
 const OTHER_NEXT = /^\s?(?:(?:v\/v|(?:inseparable\s)?mixture\sof|of)\s){0,2}(?:(?:amide\s|carbamate\s)?(?:rotamer|rotational|conform|tautomer|regioisomer)|E\s?\/\s?Z|Z\s?\/\s?E|(?:cis|trans|syn|anti|endo|exo)\s?[/:]|[\w-]{0,8}(?:hex|hept|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|MeCN|acetonitrile|CH3CN|CH2Cl2|DCM|MTBE|TBME|CO2|water|H2O|THF|dioxane|acetone|toluene|CHCl3|Et2O|\bether|petrol|PE\s?[/:]\s?EA|solvent|eluent))/i;
 /**
@@ -176,7 +181,7 @@ export function outsideRatios(text: string, cell = false): string {
     // (the ratio in the brackets is the label's own, "er (97:3) was 5:1 before recrystallization", unless they say that it is an eluent's)
     const after = all.slice(at + m.length, at + m.length + NEXT_REACH);
     if (!ELUENT_WORD.test(inside) && !(joint && COLUMN_WORD.test(inside))) return m;
-    if (EARLIER_NEXT.test(after) || OTHER_NEXT.test(after) || (/^[^A-Za-z]?e/i.test(label) && /^\s?(?:mixture\sof\s)?diastereo/i.test(after))) return m;
+    if (EARLIER_NEXT.test(after) || OTHER_NEXT.test(after) || !OWN_NEXT.test(after) || (/^[^A-Za-z]?e/i.test(label) && /^\s?(?:mixture\sof\s)?diastereo/i.test(after))) return m;
     // (nor another label's: "er (97:3, hexanes) = 10:1 dr")
     const next = LABEL_NEXT.exec(after)?.[0].replace(/[^A-Za-z]/g, '').toLowerCase();
     if (next && next[0] !== label.replace(/[^A-Za-z]/g, '')[0].toLowerCase()) return m;

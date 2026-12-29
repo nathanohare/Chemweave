@@ -20,7 +20,6 @@ import { passwordKind } from '../io/ooxml';
 import { WORD_MAX_COLS } from '../table';
 import { isAlnum, isLower, median, rx, search, match, strip, rstrip, lstrip, sub } from './py';
 import { pushAll } from '../io/min-max';
-import { guarded } from '../regex-behind';
 import { withOverlaidText, withoutGuides } from '../io/phonetic';
 
 /** progress(done, total): false stops reading (the result then says it was stopped). */
@@ -84,8 +83,8 @@ export const NEUTRAL_END = String.raw`(?:$|\s*(?:[,:;=)\d]|\.(?![A-Za-z0-9]))|\s
  * or NEUTRAL_END.
  */
 const COUNT_NEXT = /^\s?[•·]{0,2}\s?(?:[2-9]\s?[•·]{0,2}\s?)?[+⁺\-−–⁻][•·+⁺\-−⁻]{0,3}(?![A-Za-z0-9([{])|^(?:$|\s*(?:[,:;=)\d]|\.(?![A-Za-z0-9]))|\s+(?:$|[Ff]ound|[Rr]equires|m\/z|[\[(]\s?\d?M(?![a-z])|M(?![A-Za-z0-9])))/;
-/** "calcd", after which the HRMS reader takes its formula: not an elemental analysis's. */
-const ION_CALCD = guarded(/\bcalc/i, (m, t) => !/(?:\banal\.?|\belemental analysis)[\s:,]{0,3}$/i.test(t.slice(Math.max(0, m.index - 24), m.index)));
+/** What before a "calcd" says that it is an elemental analysis's: after any other the HRMS reader takes its formula. */
+const ANALYSIS = /(?:\banal\.?|\belemental analysis)[\s:,]{0,3}$/i;
 /**
  * The runs' text for matching. A superscript run of up to three digits set right after a letter,
  * digit or bracket and right before a capital letter (inside a formula, "C¹³CH5O2") keeps its
@@ -100,7 +99,10 @@ const ION_CALCD = guarded(/\bcalc/i, (m, t) => !/(?:\banal\.?|\belemental analys
 function matchingText(runs: Run[]): string {
   let out = '', charge = 0;
   // (the text made here has one character for each of the runs', so places in it are places in theirs)
-  const calcd = runs.some((r) => r.valign === 'sub') ? runs.map((r) => r.text).join('').search(ION_CALCD) : -1;
+  const whole = runs.some((r) => r.valign === 'sub') ? runs.map((r) => r.text).join('') : '';
+  const calcds = [...whole.matchAll(/\bcalc/gi)].map((m) => m.index).filter((at) => !ANALYSIS.test(whole.slice(Math.max(0, at - 24), at)));
+  // (only the ion's own, soon after "calcd" and before the mass found or the next data: the groups of a ¹H NMR after it have plain digits)
+  const inIon = (at: number): boolean => { const from = calcds.filter((c) => c < at).pop(); return from !== undefined && at - from <= 160 && !/found|obs|meas|NMR|;/i.test(whole.slice(from, at)); };
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i], t = r.text;
     // (and one raised after an adduct's sign, M+⁷Li)
@@ -112,7 +114,7 @@ function matchingText(runs: Run[]): string {
       for (let k = i; k < runs.length && runs[k].valign === 'super' && raised.length < 40; k++) raised += runs[k].text;
       charge = CHARGE.exec(raised)?.[0].length ?? 0;
     } else if (r.valign !== 'super') charge = 0;
-    let count = r.valign === 'sub' && calcd >= 0 && calcd < out.length && /^\d{1,2}$/.test(t) && /[\])}]$/.test(out);
+    let count = r.valign === 'sub' && /^\d{1,2}$/.test(t) && /[\])}]$/.test(out) && inIon(out.length);
     if (count) {
       let next = '';
       for (let k = i + 1; k < runs.length && next.length < 12; k++) next += runs[k].text;
