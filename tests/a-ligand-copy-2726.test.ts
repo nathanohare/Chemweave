@@ -5,7 +5,8 @@
 import { createRequire } from 'node:module';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Selection } from '../src/editor/editor';
-import { heldFrom } from '../src/chem/held-ligand';
+import { readAsIn } from '../src/chem/held-ligand';
+import { addChiralFlag } from '../src/chem/chiral-flag';
 import { smilesMolfile } from '../src/chem/molfile';
 import { polymerForm } from '../src/chem/polymer-smiles';
 import { molfileToSave } from '../src/io/chem-formats';
@@ -44,6 +45,8 @@ describe('the SMILES of an ordinary Copy', () => {
     const from = withoutLeftOut(doc, sel);
     return [await (await items.at(-1)!['text/plain']).text(), await engine(smilesMolfile(from, sel.atoms).molblock)];
   };
+  /** The molfile Copy puts on the clipboard for a part of a drawing. */
+  const clip = (doc: Doc, part: Doc): Uint8Array => { const from = readAsIn(doc, part); return mdlctOf(from.doc, true, from.held)!; };
   const picked = (atoms: Iterable<number>, more: Partial<Selection> = {}): Selection => ({ atoms: new Set(atoms), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(), ...more });
 
   /** A phosphorus or sulfur with three groups, the first on a wedge or hash, and an arrow to a metal, each at an angle in degrees. */
@@ -89,7 +92,7 @@ describe('the SMILES of an ordinary Copy', () => {
     // (no source needed: one selection, copied as SMILES and as a molfile)
     for (const z of [15, 16]) for (const at of [[90, 210, 330, 270], [90, 180, 0, 270], [0, 90, 270, 180]]) for (const mark of ['wedge', 'hashWedge'] as const) {
       const { doc, own, metal } = ligand(z, at, mark), sel = picked(own), part = copiedDrawing(doc, sel), want = await engine(smilesMolfile(doc, own).molblock);
-      const block = mdlctOf(part, true, heldFrom(doc, new Set(part.atoms.keys())))!, lines: string[] = [];
+      const block = clip(doc, part), lines: string[] = [];
       for (let i = 0; i < block.length; i += block[i] + 1) lines.push(String.fromCharCode(...block.subarray(i + 1, i + 1 + block[i])));
       expect(await engine(lines.join('\n')), `${z} ${at} ${mark}`).toBe(want);
       expect(await engine(molfileToSave(doc, own, '').molblock), `${z} ${at} ${mark}`).toBe(want);
@@ -100,7 +103,7 @@ describe('the SMILES of an ordinary Copy', () => {
 
   /** Every way a selection is copied, its brackets with it: as text by Copy, and by Copy As SMILES, the clipboard's molfile and Copy As Molfile Text. */
   const allWays = async (doc: Doc, own: number[]): Promise<(string | null)[]> => {
-    const sel = picked(own, { shapes: new Set(doc.shapes.keys()) }), part = copiedDrawing(doc, sel), block = mdlctOf(part, true, heldFrom(doc, new Set(part.atoms.keys())))!, lines: string[] = [];
+    const sel = picked(own, { shapes: new Set(doc.shapes.keys()) }), part = copiedDrawing(doc, sel), block = clip(doc, part), lines: string[] = [];
     for (let i = 0; i < block.length; i += block[i] + 1) lines.push(String.fromCharCode(...block.subarray(i + 1, i + 1 + block[i])));
     return [...await both(doc, sel), await engine(lines.join('\n')), await engine(molfileToSave(doc, own, '').molblock)];
   };
@@ -368,6 +371,50 @@ describe('the SMILES of an ordinary Copy', () => {
       // (no source needed: the same polymer with no metal)
       expect(await units(x.doc, x.own), joined).toEqual(await units(alone.doc, alone.own));
       expect((await units(x.doc, x.own))[1]!.match(/\*/g), joined).toHaveLength(2);
+    }
+  });
+
+  it('is read by the metal for a sulfoxide drawn with an arrow to its oxygen, and for a phosphine with its hydrogen drawn', async () => {
+    for (const joined of ['dative', 'solid'] as const) {
+      const hands = (['dative', 'solid'] as const).map((oxide) => {
+        const x = ligand(16, [90, 210, 330, 270], 'wedge'), o = [...x.doc.bonds.values()].find((b) => b.order === 2)!;
+        x.doc.edit('Oxide', () => { x.doc.updateBond(o.id, { order: 1, display: oxide }); if (oxide === 'solid') { x.doc.updateAtom(o.a1, { charge: 1 }); x.doc.updateAtom(o.a2, { charge: -1 }); } x.doc.updateBond(x.arrow, { display: joined }); });
+        return x;
+      });
+      // (no source needed: S→O and S+–O− are one bond, drawn two ways)
+      const [arrow, charges] = await Promise.all(hands.map((x) => engine(smilesMolfile(x.doc, x.own).molblock)));
+      expect(charges).toMatch(/S@/);
+      expect(arrow, joined).toBe(charges);
+      expect((await both(hands[0].doc, picked(hands[0].own)))[0], joined).toBe(charges);
+    }
+    const { doc, own } = row('CPCO', 'dative'), h = own.find((id) => doc.atoms.get(id)!.z === 6)!;
+    doc.edit('Hydrogen', () => doc.updateAtom(h, { z: 1 }));
+    const ways = await allWays(doc, own);
+    expect(new Set(ways), String(ways)).toHaveProperty('size', 1);
+    expect(ways[0]).toMatch(/P@/);
+  });
+
+  it('keeps the Racemic flag of two ligands on one metal, each copied alone', async () => {
+    const { doc, metal } = ligand(15, [90, 210, 330, 270], 'wedge'), far = ligand(15, [90, 210, 330, 270], 'wedge'), second: number[] = [];
+    doc.edit('Second', () => {
+      const m = doc.atoms.get(metal)!;
+      for (const id of far.own) { const a = far.doc.atoms.get(id)!; second.push(doc.addAtom(2 * m.x - a.x, 2 * m.y - a.y, a.z).id); }
+      for (const b of far.doc.bonds.values()) if (b.id !== far.arrow) doc.addBond(second[far.own.indexOf(b.a1)], second[far.own.indexOf(b.a2)], 1, b.display);
+      doc.addBond(second[0], metal, 1, 'dative');
+      addChiralFlag(doc, doc.atoms.keys(), 'Racemic');
+    });
+    for (const own of [far.own, second]) {
+      // (no source needed: the flag is the whole complex's)
+      expect(smilesMolfile(doc, own).molblock).toContain('MDLV30/STERAC1');
+      expect(molfileToSave(doc, own, '').molblock).toContain('MDLV30/STERAC1');
+    }
+  });
+
+  it('is of the label as it is shown: with a metal on its right S(NH) is drawn turned round, its N on the left', async () => {
+    for (const [deg, want] of [[20, 'ClCNSCF'], [160, 'ClCSNCF']] as const) {
+      const { doc, own } = labeled('S(NH)', 16, deg, 'dative'), smiles = RDKit.get_mol(want).get_smiles();
+      // (no source needed: CH2Cl is on the left and CH2F on the right)
+      expect(await allWays(doc, own), String(deg)).toEqual([smiles, smiles, smiles, smiles]);
     }
   });
 });

@@ -94,9 +94,9 @@ const STEADY_SMILES = 1000, STEADY_ATOMS = 12_000;
  */
 export function polymerForm(doc: Doc, atoms: readonly number[], species: readonly PlacedSpecies[] = [], groups: readonly RepeatGroup[] = visibleRepeatGroups(doc), owners?: Map<number, Shape>, o: { genericKeys?: Map<string, number>; mapped?: boolean; held?: Held } = {}): PolymerForm | null {
   if (!isPolymer(atoms, groups)) return null;
-  const alone = o.held ? null : withoutAcceptors(doc, new Set(atoms));
+  const alone = o.held ? null : withoutAcceptors(doc, new Set(atoms), owners);
   // (its brackets looked for again: a metal between them was one of a group's atoms)
-  if (alone) return polymerForm(alone.doc, atoms, species, undefined, owners, { ...o, held: alone.held });
+  if (alone) return polymerForm(alone.doc, atoms, species, undefined, alone.owners, { ...o, held: alone.held });
   groups = groups.filter((g) => !ionLabel(g.text));
   const x = expandNumbered(doc, atoms, groups, undefined, species, o.held), held = x ? x.held : o.held;
   const mine = new Set(atoms);

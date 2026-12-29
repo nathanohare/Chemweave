@@ -117,7 +117,7 @@ export interface MolfileOptions {
    */
   species?: { graph: MiniGraph; x: number; y: number; text?: string; drawn?: MiniGraph; from?: Vec; made?: MadeFor }[];
   /**
-   * Where the metals stood that these atoms were taken without, for a drawing that no longer has them (a copy of a selection: heldFrom). A drawing
+   * Where the metals stood that these atoms were taken without, for a drawing that no longer has them (a copy of a selection: readAsIn). A drawing
    * that still has them needs none: it is looked at here.
    */
   held?: Held;
@@ -748,9 +748,10 @@ function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>, groups: readon
  * for a molfile of this program's read and written again (Batch Convert), its unit alone. V3000
  * past 999 atoms or bonds, which V2000 can't count.
  */
-export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross' | 'held'> = {}): MolExport {
-  const alone = o.held ? null : withoutAcceptors(doc, new Set(ids));
-  if (alone) return savedMolfile(alone.doc, ids, name, { ...o, held: alone.held });
+export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross' | 'held' | 'flagOwners' | 'drawing'> = {}): MolExport {
+  ids = [...ids];
+  const alone = o.held ? null : withoutAcceptors(doc, new Set(ids), o.flagOwners);
+  if (alone) return savedMolfile(alone.doc, ids, name, { ...o, held: alone.held, flagOwners: alone.owners, drawing: o.drawing ?? doc });
   // (brackets marked ‡, • or with a charge repeat nothing: a molfile has no place for them)
   const groups = ids.length ? withoutStrayH(doc, ids, withoutIons(visibleRepeatGroups(doc))) : [];
   // (before its repeat groups are looked at: one with a hydrogen left out isn't whole)
@@ -764,7 +765,7 @@ export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<Molf
   // the bonds of the rest of the drawing, which would make a V3000 molfile with no reason given,
   // and so an RXN V2000 file holding it; review of #1353)
   // (the chiral flags from the drawing, which the drawn-out copy has no shapes for)
-  const ex = toMolfile(md, mids, name, { ...o, ...(o.species ? { species: speciesDrawnOut(o.species, x) } : {}), files: true, ...(x ? { flagOwners: flagOwners(doc), drawing: doc, held: x.held } : {}), ...(reps.length ? { repeats: reps } : {}) });
+  const ex = toMolfile(md, mids, name, { ...o, ...(o.species ? { species: speciesDrawnOut(o.species, x) } : {}), files: true, ...(x ? { flagOwners: o.flagOwners ?? flagOwners(doc), drawing: o.drawing ?? doc, held: x.held } : {}), ...(reps.length ? { repeats: reps } : {}) });
   const out = x ? { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)) } : ex;
   const letters = dropped.filter((g) => g.count === null).length, nested = x?.drawn.filter((d) => d.nested).length ?? 0;
   return { ...out, ...(lost ? { repeatsDropped: lost } : {}), ...(letters ? { unitLabelsDropped: letters } : {}), ...(nested ? { repeatsDrawnOut: nested } : {}) };
@@ -792,9 +793,9 @@ export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: Mol
  */
 export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: MolfileOptions = {}, groupsIn: readonly RepeatGroup[] = visibleRepeatGroups(doc)): MolExport {
   // (brackets marked ‡, • or with a charge repeat nothing: they are no part of what is drawn out)
-  const given = [...atomIds], alone = opts.held ? null : withoutAcceptors(doc, new Set(given));
+  const given = [...atomIds], alone = opts.held ? null : withoutAcceptors(doc, new Set(given), opts.flagOwners);
   // (its brackets looked for again: a metal between them was one of a group's atoms)
-  if (alone) return drawnOutMolfile(alone.doc, given, { ...opts, held: alone.held }, groupsIn.length ? visibleRepeatGroups(alone.doc) : groupsIn);
+  if (alone) return drawnOutMolfile(alone.doc, given, { ...opts, held: alone.held, flagOwners: alone.owners, drawing: opts.drawing ?? doc }, groupsIn.length ? visibleRepeatGroups(alone.doc) : groupsIn);
   const groups = withoutStrayH(doc, given, withoutIons(groupsIn));
   if (!groups.length) return toMolfile(doc, given, '', opts);
   const ids = withHydrogensReadBy(doc, given, groups);
@@ -1056,7 +1057,8 @@ function marksWithoutAcceptor(doc: Doc, ids: readonly number[], inSet: ReadonlyS
     });
     // (marks that say different things, a wedge across from a hash, stay as they are drawn)
     if (!senses[0] || senses.some((x) => x !== senses[0])) continue;
-    const pick = may.find((b) => b.order === 1 && (b.a === k || !b.stereo));
+    // (one to a hydrogen last: the engine takes that off, with its mark)
+    const free = may.filter((b) => b.order === 1 && (b.a === k || !b.stereo)), pick = free.find((b) => atoms[b.a === k ? b.b : b.a].sym !== 'H') ?? free[0];
     if (!pick) continue;
     for (const m of marks) m.stereo = 0;
     if (pick.b === k) [pick.a, pick.b] = [k, pick.a];
@@ -1093,8 +1095,8 @@ function partialContacts(doc: Doc, metal: number, written: { has(id: number): bo
 
 export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: MolfileOptions = {}): MolExport {
   if (!opts.held) {
-    const given = new Set(atomIds), alone = withoutAcceptors(doc, given);
-    if (alone) return toMolfile(alone.doc, given, name, { ...opts, held: alone.held });
+    const given = new Set(atomIds), alone = withoutAcceptors(doc, given, opts.flagOwners);
+    if (alone) return toMolfile(alone.doc, given, name, { ...opts, held: alone.held, flagOwners: alone.owners, drawing: opts.drawing ?? doc });
     atomIds = given;
   }
   // a ring's middle, where a metal is bonded (η⁵), is not an atom: it and its bonds are left out

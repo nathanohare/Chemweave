@@ -53,7 +53,7 @@ import { embedDrawingOf } from './picture-embed';
 import { STEREO_LEFT_OUT, stereoLeftOut, stereoReady } from '../chem/off-screen-stereo';
 import { isHidden } from '../live/visible';
 import { copiedDrawing, extractDrawing } from './extract-drawing';
-import { heldFrom, type Held } from '../chem/held-ligand';
+import { readAsIn, type Held } from '../chem/held-ligand';
 export { copiedDrawing, extractDrawing };
 import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, dataUrl, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
@@ -665,7 +665,7 @@ let lastText: string | null = null;
  * Reaction SMILES writes it; Daylight's reaction SMILES): one line for each step, or null when the
  * copy has no step or a species can't be written (then the plain structures' SMILES go instead).
  * Reagents written over or under the arrow (DMSO, Me₂SO) are read as the compounds they name;
- * other conditions text is left out. `held`: where the metals stood that a selection was copied without (heldFrom).
+ * other conditions text is left out. `held`: where the metals stood that a selection was copied without (readAsIn).
  */
 export async function reactionSmilesOf(part: Doc, held?: Held): Promise<string | null> {
   if (!smilesMaker) return null;
@@ -859,7 +859,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // (nor by a copy of hidden things alone, which copies nothing)
   if (hiddenOut && isEmpty(hiddenOut)) { taken(false, true); return NOTHING_TO_COPY; }
   // (a phosphine's wedge is read by where the metal it was copied without stands)
-  const metalsOf = (d: Doc) => (sel ? heldFrom(doc, new Set(d.atoms.keys()), sel.leftOut) : undefined), held = metalsOf(hiddenOut ?? part);
+  const asIn = (d: Doc) => (sel ? readAsIn(doc, d, sel.leftOut) : { doc: d, held: undefined }), forMolfile = asIn(part), forSmiles = hiddenOut ? asIn(hiddenOut) : forMolfile;
   // (in a browser the picture is promised, below, and made once the pictures in it are there)
   const later = !nativeClipboard && fxDrawingLoading(part, true);
   let pic = nativeClipboard ? null : recordPicture(part);
@@ -923,9 +923,9 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // the structures as text too, after the pictures, so Word and PowerPoint still paste the picture:
     // "SMILES" for chemistry programs, and plain text for an ELN, a search box or a text editor only
     // when no object for Word goes with it (below)
-    const smiles = table ? null : await structureSmiles(shownPart, !!sel, held);
+    const smiles = table ? null : await structureSmiles(forSmiles.doc, !!sel, forSmiles.held);
     if (turn !== copyTurn) return givenUp();
-    const mdlct = table ? null : mdlctOf(part, !!sel, hiddenOut ? metalsOf(part) : held);
+    const mdlct = table ? null : mdlctOf(forMolfile.doc, !!sel, forMolfile.held);
     lastText = smiles;
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
     const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(own)], ['Object Descriptor', objectSize(emf)]] : [];
@@ -999,7 +999,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     }
     // the structures' SMILES as text (as ChemDraw's copy has), worked out while the clipboard waits
     if (!table && smilesMaker && part.atoms.size) {
-      formats['text/plain'] = structureSmiles(shownPart, !!sel, held).then((sm) => { stale(); lastText = sm; return new Blob([sm ?? ''], { type: 'text/plain' }); });
+      formats['text/plain'] = structureSmiles(forSmiles.doc, !!sel, forSmiles.held).then((sm) => { stale(); lastText = sm; return new Blob([sm ?? ''], { type: 'text/plain' }); });
       formats['text/plain'].catch(() => { /* said below, when the clipboard gives up on it */ });
     }
     try {

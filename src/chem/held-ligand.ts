@@ -1,7 +1,10 @@
 // A phosphine, sulfoxide or the like taken without the metal it is on: which way the metal stands is how its wedge is read.
 
 import type { Vec } from '../geom';
-import { Doc, isMetalAtom, type Bond } from '../model';
+import { Doc, isMetalAtom, type Bond, type Shape } from '../model';
+import { minOf } from '../io/min-max';
+import { flagOwners } from './chiral-flag';
+import { shownTurned } from './diatomic-bridge';
 import { atomLabelGraph } from './labels';
 import { sideBonds } from './molfile';
 import { contactBond, PYRAMIDAL } from './stereo';
@@ -30,10 +33,11 @@ function acceptorsOf(doc: Doc, ids: ReadonlySet<number>, leftOut?: ReadonlySet<n
   const outside = new Set<number>(), held = new Map<number, Vec>();
   for (const id of ids) {
     const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !leftOut?.has(b.id)), far = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
-    const away = bonds.filter((b) => !ids.has(far(b)) && (contactBond(b) || holdsLonePair(doc, id, b)));
+    const away = bonds.filter((b) => !ids.has(far(b)) && (holdsLonePair(doc, id, b) || contactBond(b) && !!doc.atoms.get(id)!.label));
     if (!away.length || !isPyramidal(doc, id)) continue;
     for (const b of away) outside.add(far(b));
-    const pairs = bonds.filter((b) => holdsLonePair(doc, id, b)), others = bonds.filter((b) => !contactBond(b) && b !== pairs[0]);
+    // (the O or N of the ligand that a sulfur has an arrow to, S→O, is a group of it)
+    const pairs = bonds.filter((b) => holdsLonePair(doc, id, b) && (!ids.has(far(b)) || isMetalAtom(doc.atoms.get(far(b))))), others = bonds.filter((b) => !contactBond(b) && b !== pairs[0]);
     // (one metal, and three other groups that are taken: no other is read by it (marksWithoutAcceptor in molfile.ts). A label has one of them itself: with two in it, nothing drawn says which is where)
     const a = doc.atoms.get(id)!, to = pairs.length === 1 && !ids.has(far(pairs[0])) ? doc.atoms.get(far(pairs[0]))! : null;
     if (!to || others.some((b) => !ids.has(far(b))) || (others.length !== 3 && !(a.label && others.length === 2))) continue;
@@ -44,21 +48,56 @@ function acceptorsOf(doc: Doc, ids: ReadonlySet<number>, leftOut?: ReadonlySet<n
   return outside.size ? { outside, held } : null;
 }
 
-/** Where the metals of the atoms `ids` of a drawing stand, for a copy of those atoms alone. `leftOut`: bonds taken out of the selection, which count as not there. */
-export function heldFrom(doc: Doc, ids: ReadonlySet<number>, leftOut?: ReadonlySet<number>): Held | undefined {
-  const held = acceptorsOf(doc, ids, leftOut)?.held;
-  return held?.size ? held : undefined;
+/**
+ * A copy with each label's text turned the way it is in the drawing, with the bonds there that `out` has not (all but `leftOut`): S(NH) with a metal on its right
+ * is shown as (HN)S, whose left bond is the nitrogen's (labelBridge).
+ */
+function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut?: ReadonlySet<number>): [number, 'left' | 'right'][] {
+  const turn: [number, 'left' | 'right'][] = [];
+  for (const id of ids) {
+    const a = doc.atoms.get(id), b = a?.label ? out.atoms.get(id) : undefined;
+    if (!a || !b || !(doc.adj.get(id) ?? []).some((bid) => !out.bonds.has(bid) && !leftOut?.has(bid))) continue;
+    const was = shownTurned(doc, a);
+    if (was !== shownTurned(out, b)) turn.push([id, was ? 'left' : 'right']);
+  }
+  return turn;
+}
+
+/**
+ * What a copy `part` of some atoms of a drawing (ids kept) is written as text from: it, with its labels turned as they are in the drawing, and where the
+ * metals stood that it is without. `leftOut`: bonds taken out of the selection, which count as not there.
+ */
+export function readAsIn(doc: Doc, part: Doc, leftOut?: ReadonlySet<number>): { doc: Doc; held?: Held } {
+  const held = acceptorsOf(doc, new Set(part.atoms.keys()), leftOut)?.held, turn = turnedAsDrawn(doc, part, part.atoms.keys(), leftOut);
+  let out = part;
+  if (turn.length) {
+    out = new Doc();
+    out.loadFrom(part);
+    out.bulk(() => { for (const [id, just] of turn) out.updateAtom(id, { just }); });
+  }
+  return { doc: out, ...(held?.size ? { held } : {}) };
 }
 
 /**
  * The drawing without the metals that the atoms `ids` are taken without, and where they stood; null where there are none. A ligand is written from this,
- * as a copy of it is, so that a label is read (S(NH) from its S or its N) and a repeat group drawn out as in the ligand alone.
+ * as a copy of it is, so that a label is read (S(NH) from its S or its N) and a repeat group drawn out as in the ligand alone. `owners`: each structure's
+ * chiral flag, as flagOwners has them for the drawing, or `given`.
  */
-export function withoutAcceptors(doc: Doc, ids: ReadonlySet<number>): { doc: Doc; held: Held } | null {
+export function withoutAcceptors(doc: Doc, ids: ReadonlySet<number>, given?: ReadonlyMap<number, Shape>): { doc: Doc; held: Held; owners: Map<number, Shape> } | null {
   const found = acceptorsOf(doc, ids);
   if (!found) return null;
   const out = new Doc();
   out.loadFrom(doc);
   out.bulk(() => { for (const id of found.outside) out.removeAtom(id); });
-  return { doc: out, held: found.held };
+  const turn = turnedAsDrawn(doc, out, ids);
+  if (turn.length) out.bulk(() => { for (const [id, just] of turn) out.updateAtom(id, { just }); });
+  // (two ligands on one metal are one structure in the drawing, with one flag for both)
+  const flags = given ?? flagOwners(doc), owners = new Map<number, Shape>(), seen = new Set<number>();
+  if (flags.size) for (const id of ids) {
+    if (seen.has(id) || !out.atoms.has(id)) continue;
+    const mine = out.fragmentOf(id), flag = flags.get(minOf(doc.fragmentOf(id)));
+    for (const k of mine) seen.add(k);
+    if (flag) owners.set(minOf(mine), flag);
+  }
+  return { doc: out, held: found.held, owners };
 }
