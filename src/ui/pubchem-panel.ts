@@ -41,7 +41,7 @@ export function pubchemHtml(state: PubChemState, i: number): string {
         ${h.statements.length ? `<ul class="pc-h">${h.statements.map((s) => `<li><b>${esc(s.code)}</b> ${esc(s.text)}</li>`).join('')}</ul>` : ''}
       </details>`
     : '<p class="muted small">No GHS hazard classification on PubChem.</p>';
-  const measured = values('Melting point', c.meltingPoint, c.ofSolution) + values('Boiling point', c.boilingPoint, c.ofSolution) + values('Density', c.density, c.ofSolution);
+  const measured = values('Melting point', c.meltingPoint, c.ofSolution?.meltingPoint) + values('Boiling point', c.boilingPoint, c.ofSolution?.boilingPoint) + values('Density', c.density, c.ofSolution?.density);
   return `<div class="pubchem">
     <details class="pc" open><summary${measured ? ' data-info="Measured values as each source reports them."' : ''}>PubChem</summary>
     ${state.note ? `<p class="warn small">${esc(state.note)}</p>` : ''}${state.as === 'drawn' ? `<p class="warn small">${esc(foundAsText(state.as))}</p>` : ''}<table>

@@ -58,6 +58,11 @@ describe('boiling points from PubChem', () => {
       ['Melting point (solution)', '88% solution: 42 °C'], ['Boiling point (solution)', SOLUTION], ['Density', '0.98 g/mL'], ['Density (solution)', '10% solution: 1.03 g/mL']]);
     expect((await compound({ 'Boiling Point': [] })).boilingPoint).toEqual([]);
   });
+  it('a solution’s is told by its strength alone, and only in the list it is in', async () => {
+    const got = await compound({ 'Melting Point': ['-15 °C (37% in water)', '100 °C'], 'Boiling Point': ['100 °C'], Density: ['1.11 g/mL (40 wt. % in H2O)', '1.08 (37% aq)', '1.09 g/mL (1 M solution)'] }, '[Na+].[Cl-]');
+    expect(got.ofSolution).toEqual({ meltingPoint: ['-15 °C (37% in water)'], boilingPoint: ['100 °C'], density: got.density });
+    expect(got.density).toHaveLength(3);
+  });
   it('a salt’s own is not pushed out by its solution’s water', async () => {
     // sodium chloride boils at 1465 °C (CRC Handbook of Chemistry and Physics, Physical Constants of Inorganic Compounds); the others are made up
     const salt = '[Na+].[Cl-]', texts = { 'Boiling Point': ['900 °C at 5 mm Hg', '950 °C at 10 mm Hg', '1465 °C', '108 °C at 760 mm Hg'] };

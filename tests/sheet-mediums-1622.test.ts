@@ -20,13 +20,13 @@ afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
 const DATA: Range = { r1: 1, c1: 0, r2: 6, c2: 1 };
 /** A list of 5, 1, 4, 2, 6, 3 with "a" to "f" beside them, and a filter that hides the rows of 1 and 2. */
-function filtered(rows = 0): { wb: Workbook; s: Sheet } {
+function filtered(): { wb: Workbook; s: Sheet } {
   const wb = new Workbook(), s = wb.sheet;
   wb.edit('fill', () => {
     [['n', 'name'], ['5', 'a'], ['1', 'b'], ['4', 'c'], ['2', 'd'], ['6', 'e'], ['3', 'f']].forEach((x, r) => x.forEach((t, c) => s.setInput(r, c, t)));
   });
   wb.edit('Filter', () => {
-    s.setFilter({ range: { r1: 0, c1: 0, r2: 6 + rows, c2: 1 }, conditions: { 0: { kind: 'compare', op: '>=', value: 3 } } } as never);
+    s.setFilter({ range: { r1: 0, c1: 0, r2: 6, c2: 1 }, conditions: { 0: { kind: 'compare', op: '>=', value: 3 } } } as never);
   });
   return { wb, s };
 }
@@ -46,11 +46,11 @@ describe('Sorting a filtered list', () => {
   });
 
   it('does so in a list formatted far past its last row too', () => {
-    const { wb, s } = filtered(50000);
-    // (the empty rows are hidden by the filter as well)
+    const { wb, s } = filtered();
+    s.setRowHidden(2000, true); // (by hand, past the filtered list: it holds nothing and stays among the empty rows)
     wb.edit('Sort', () => s.sort({ ...DATA, r2: 50006 }, [{ col: 0, descending: true }]));
     expect(col(s, 0)).toEqual([6, 1, 5, 2, 4, 3]);
-    expect(hidden(s).slice(0, 3)).toEqual([2, 4, 7]);
+    expect(hidden(s)).toEqual([2, 4, 2000]);
   });
 
   it('sorts them too when Sort is asked to', () => {

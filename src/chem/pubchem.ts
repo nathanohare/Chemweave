@@ -241,7 +241,7 @@ export interface Compound {
   boilingPoint: string[];
   density: string[];
   /** Which of these three lists' texts give only a solution's value, not the compound's own. */
-  ofSolution?: string[];
+  ofSolution?: { meltingPoint: string[]; boilingPoint: string[]; density: string[] };
   /** More measured values for the bench, as each source writes them. */
   vaporPressure?: string[];
   flashPoint?: string[];
@@ -308,7 +308,7 @@ export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch, smile
   const [ghs, mp, bp, density, vp, flash, ri] = got;
   const title = typeof p.Title === 'string' ? p.Title : '';
   const meltingPoint = meltingTexts(mp), boilingPoint = boilingTexts(bp, smiles), densities = densityTexts(density, title);
-  const ofSolution = [...meltingPoint.filter((t) => !ownMelting(t)), ...boilingPoint.filter((t) => !ownBoiling(t, smiles).trim()), ...densities.filter((t) => !ownDensity(t))];
+  const ofSolution = { meltingPoint: meltingPoint.filter((t) => !ownMelting(t)), boilingPoint: boilingPoint.filter((t) => !ownBoiling(t, smiles).trim()), density: densities.filter((t) => !ownDensity(t)) };
   return {
     cid,
     title,
@@ -318,7 +318,7 @@ export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch, smile
     meltingPoint,
     boilingPoint,
     density: densities,
-    ...(ofSolution.length ? { ofSolution } : {}),
+    ...(Object.values(ofSolution).some((l) => l.length) ? { ofSolution } : {}),
     // (not listed anywhere, only read: all of them, since the readers pass over a solution's)
     vaporPressure: readValues(vp, MOST_READ),
     flashPoint: readValues(flash, MOST_READ),
