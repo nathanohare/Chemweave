@@ -66,8 +66,18 @@ export function zoomsOn(doc: Doc): Shape[] {
   return [...doc.shapes.values()].filter((s) => s.kind === 'picture' && s.zoom && s.link && slideOfLink(s.link) !== null);
 }
 
-/** Whether any slide of a deck, as it is saved, has a zoom. */
-export const hasZooms = (deck: Deck): boolean => deck.asSaved(() => deck.slides.some((_s, i) => zoomsOn(deck.docOf(i)).length > 0));
+/** The slides that the zooms on these slides show (`from`; all of them where left out), and the zooms on those, as deep as zoomsReady goes. */
+export const zoomedSlides = (deck: Deck, from?: readonly number[]): number[] => deck.asSaved(() => {
+  const at = new Map(deck.slides.map((s, i) => [s.id, i])), out = new Set<number>();
+  let now = from ?? deck.slides.map((_s, i) => i);
+  // bounded: a zoom in a zoom in a zoom at most
+  for (let k = 0; k < 3 && now.length; k++) {
+    const next = new Set(now.flatMap((i) => (deck.slides[i] ? zoomsOn(deck.docOf(i)).flatMap((z) => at.get(slideOfLink(z.link!)!) ?? []) : [])));
+    now = [...next].filter((i) => !out.has(i));
+    for (const i of now) out.add(i);
+  }
+  return [...out].sort((p, q) => p - q);
+});
 
 /** The pictures a slide is drawn with: its own, its background's, its master's and layout's. */
 function slidePictures(deck: Deck, i: number): string[] {
@@ -81,9 +91,10 @@ function slidePictures(deck: Deck, i: number): string[] {
 
 /**
  * Wait (a few seconds at most) for the pictures on the slides that zooms show, so refreshZooms can draw them again. Where
- * those are zooms too, they are drawn first, and waited for: a zoom of a zoom shows its slide as it is now.
+ * those are zooms too, they are drawn first, and waited for: a zoom of a zoom shows its slide as it is now. `only`: just
+ * the zooms on these slides are drawn, as the labels of the others' slides were not waited for.
  */
-export async function zoomsReady(deck: Deck, ms = 3000): Promise<void> {
+export async function zoomsReady(deck: Deck, ms = 3000, only?: readonly number[]): Promise<void> {
   const until = performance.now() + ms, left = () => Math.max(0, until - performance.now());
   const drawn: (() => void)[] = [];
   viewZooms.set(deck, drawn);
@@ -92,7 +103,7 @@ export async function zoomsReady(deck: Deck, ms = 3000): Promise<void> {
   // bounded: a zoom in a zoom in a zoom at most (slides that zoom to each other would never end)
   for (let k = 0; k < 2 && changed.size; k++) {
     // (in Slide Master view the slides are put back as they were: the new pictures are kept for the save or PDF after this)
-    changed = deck.asSaved(() => { putViewZooms(deck); return refreshInner(deck, changed, drawn); });
+    changed = deck.asSaved(() => { putViewZooms(deck); return refreshInner(deck, changed, drawn, only); });
     if (changed.size) await picturesShown(deck, left());
   }
 }
@@ -116,9 +127,9 @@ function picturesShown(deck: Deck, ms: number): Promise<void> {
  * `changed`; those whose slide zooms back are left, as they would never be done. The slides that got new pictures.
  * `drawn` is given what puts each new picture on its zoom again.
  */
-function refreshInner(deck: Deck, changed: Set<number>, drawn: (() => void)[]): Set<number> {
+function refreshInner(deck: Deck, changed: Set<number>, drawn: (() => void)[], only?: readonly number[]): Set<number> {
   const zooms = deck.slides.map((_s, i) => new Set(zoomsOn(deck.docOf(i)).map((z) => slideOfLink(z.link!)!)));
-  return redrawZooms(deck, (i, j) => changed.has(deck.slides[j].id) && !zooms[j].has(deck.slides[i].id) && zooms.some((z, k) => k !== i && z.has(deck.slides[i].id)), drawn);
+  return redrawZooms(deck, (i, j) => (!only || only.includes(i)) && changed.has(deck.slides[j].id) && !zooms[j].has(deck.slides[i].id) && zooms.some((z, k) => k !== i && z.has(deck.slides[i].id)), drawn);
 }
 
 /**
@@ -137,9 +148,10 @@ function redrawZooms(deck: Deck, wanted: (i: number, j: number) => boolean, draw
   const changed = new Set<number>();
   if (deck.inMasterView) return changed;
   const pics = new Map<number, ReturnType<typeof zoomPicture>>();
+  const at = new Map(deck.slides.map((s, i) => [s.id, i]));
   for (let i = 0; i < deck.slides.length; i++) {
     const doc = deck.docOf(i);
-    const zs = zoomsOn(doc).map((z) => ({ z, j: deck.slides.findIndex((s) => s.id === slideOfLink(z.link!)) })).filter(({ j }) => j >= 0 && j !== i && wanted(i, j));
+    const zs = zoomsOn(doc).map((z) => ({ z, j: at.get(slideOfLink(z.link!)!) ?? -1 })).filter(({ j }) => j >= 0 && j !== i && wanted(i, j));
     if (!zs.length) continue;
     doc.bulk(() => {
       for (const { z, j } of zs) {
