@@ -358,7 +358,8 @@ export async function steadyOrder(form: PolymerForm, toSmiles: (mols: string[]) 
   const inGroups = Array.from({ length: count }, (): string[] => []);
   form.groups.forEach((g, i) => { for (const n of g.sets) inGroups[n - 1].push(`${unit.get(form.units[i])} ${unitCount(g.label)}`); });
   let kind = ranks(inGroups.map((l) => l.sort().join('\n'))), asked = 0;
-  for (;;) {
+  // (each time round tells at least one more apart)
+  for (let round = 0; round < count; round++) {
     const size = new Map<number, number>();
     for (const k of kind) size.set(k, (size.get(k) ?? 0) + 1);
     if (size.size === count) return kind.map((k) => k + 1);
@@ -377,6 +378,7 @@ export async function steadyOrder(form: PolymerForm, toSmiles: (mols: string[]) 
     }
     kind = next;
   }
+  return null;
 }
 
 /** How often a unit repeats, as a CXSMILES says it: n for any letter (n, m and x say the same), or a range, 10-20, typed with any dash or spaces. */
