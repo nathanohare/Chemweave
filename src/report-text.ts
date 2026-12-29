@@ -6,19 +6,25 @@
 import { notAfter } from './regex-behind';
 
 /** The files people open and save. (The program's own, .js and .ts, stay: they say where an error was.) */
-const EXT = 'cdxml?|cdx|chemsi|chemws|docx?|docm|dotx|pptx?|pptm|potx|xlsx?|xlsm|xltx|csv|tsv|odt|ods|odp|rtf|txt|md|pdf|png|jpe?g|gif|svg|emf|wmf|eps|tiff?|bmp|webp|mol|mol2|sdf|sd|rxn|rdf|cml|smi|smiles|cif|pdb|xyz|json|zip|bib|ris|log|out|gjf|com|inp|mnova|jdx|dx|fid|mp4|webm|mp3|wav';
-/** The rest of a path up to a file's ending it knows, and a folder's up to the next space. */
-const TO_FILE = `[^"<>|\\r\\n]{0,400}?\\.(${EXT})(?![\\w.])`, TO_SPACE = '[^\\s"<>|:,;]*';
-/** Paths from a drive, a home folder or a network share, and the root, each to one of those ends. */
-const paths = (rest: string): RegExp[] => [
-  notAfter(new RegExp(`[A-Za-z]:[\\\\/]${rest}`, 'gi'), /[A-Za-z]/),
-  new RegExp(`(?:~[\\\\/]|\\\\\\\\)${rest}`, 'gi'),
-  notAfter(new RegExp(`/(?=\\w)${rest}`, 'gi'), /[\w:/.~\])]/),
+const EXT = new Set(('cdx cdxml chemsi chemws doc docx docm dotx ppt pptx pptm potx xls xlsx xlsm xltx csv tsv odt ods odp rtf txt md pdf png jpg jpeg gif svg emf wmf eps tif tiff bmp webp '
+  + 'mol mol2 sdf sd rxn rdf cml smi smiles cif pdb xyz json zip bib ris log out gjf com inp mnova jdx dx fid mp4 webm mp3 wav').split(' '));
+/** Stands for the dot before one of those endings while the names are looked for (a character text never has). */
+const DOT = '\uE000';
+/** Paths from a drive, a home folder or a network share, and the root: to a file's ending, spaces and all. */
+const FILES = [
+  notAfter(/[A-Za-z]:[\\/][^"<>|\r\n]{0,400}?\uE000(\w+)/g, /[A-Za-z]/),
+  /(?:~[\\/]|\\\\)[^"<>|\r\n]{0,400}?\uE000(\w+)/g,
+  notAfter(/\/(?=\w)[^"<>|\r\n]{0,400}?\uE000(\w+)/g, /[\w:/.~\])]/),
 ];
-const FILES = paths(TO_FILE), FOLDERS = paths(TO_SPACE);
+/** The same, a folder's: to the next space. */
+const FOLDERS = [
+  notAfter(/[A-Za-z]:[\\/][^\s"<>|:,;]*/g, /[A-Za-z]/),
+  /(?:~[\\/]|\\\\)[^\s"<>|:,;]*/g,
+  notAfter(/\/(?=\w)[^\s"<>|:,;]*/g, /[\w:/.~\])]/),
+];
 /** A name with spaces in it starts somewhere after what was being done to it. */
-const NAMED = new RegExp(`\\b(read|reading|open|opening|opened|save|saving|saved|write|writing|written|load|loading|loaded|find|file|delete|parse|parsing|import|importing|export|exporting|copy|keep|show|of|in|to|from|for)\\s+(?!\\[)[^"\\r\\n:]{1,200}?\\.(${EXT})(?![\\w.])`, 'gi');
-const NAME = new RegExp(`[^\\s\\\\/:"<>|()[\\]]+\\.(${EXT})(?![\\w.])`, 'gi');
+const NAMED = /\b(read|reading|open|opening|opened|save|saving|saved|write|writing|written|load|loading|loaded|find|file|delete|parse|parsing|import|importing|export|exporting|copy|keep|show|of|in|to|from|for)\s+(?!\[)[^"\r\n:]{1,200}?\uE000(\w+)/gi;
+const NAME = /[^\s\\/:"<>|()[\]\uE000]+\uE000(\w+)/g;
 /** Atoms, bonds, rings and brackets with nothing between them. */
 const SMILES = notAfter(/(?:Cl|Br|Si|[BCNOPSFIbcnops]|\[[^\][\s]{1,12}\]|[-=#@+/\\()%.>\d*])+(?![\w\]])/g, /[\w[]/);
 /** Text in straight single quotes (an apostrophe inside a word is not one). */
@@ -42,12 +48,14 @@ export function forReport(s: string): string {
       // (JSON's own names stay: {"code": 3})
       .replace(/“[^”]*”|‘[^’]*’|"[^"]*"(?!\s*:)/g, '[text]')
       // (and a name in the program's code: Cannot read properties of null (reading 'length'))
-      .replace(QUOTED, (m: string, q: string) => (/^[a-z_$][\w$]*$/.test(q) ? m : '[text]'));
+      .replace(QUOTED, (m: string, q: string) => (/^[a-z_$][\w$]*$/.test(q) ? m : '[text]'))
+      .replace(/\.(\w{2,6})(?![\w.])/g, (m: string, ext: string) => (EXT.has(ext.toLowerCase()) ? DOT + ext : m));
     for (const re of FILES) t = t.replace(re, '[file].$1');
     for (const re of FOLDERS) t = t.replace(re, '[folder]');
     return t
       .replace(NAMED, '$1 [file].$2')
-      .replace(NAME, (m: string, ext: string) => (m.startsWith('[') ? m : `[file].${ext}`))
+      .replace(NAME, '[file].$1')
+      .replaceAll(DOT, '.')
       .replace(SMILES, (m: string) => (isStructure(m) ? '[structure]' : m));
   }).join('\n');
 }
