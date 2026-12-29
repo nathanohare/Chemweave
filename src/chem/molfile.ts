@@ -993,16 +993,17 @@ function besideGap(atoms: readonly MAtom[], k: number, three: readonly MBond[]):
  * the lone pair is: with the metal across from the wedge, on the wrong side. The wedges are drawn with four bonds, so they are
  * read with all four here, and written as the one wedge or hash on the three that means the same.
  */
-function marksWithoutAcceptor(doc: Doc, ids: readonly number[], inSet: ReadonlySet<number>, atoms: readonly MAtom[], bonds: MBond[], attach: ReadonlyMap<number, number>, written: ReadonlyMap<number, unknown>, turned: boolean): void {
+function marksWithoutAcceptor(doc: Doc, ids: readonly number[], inSet: ReadonlySet<number>, atoms: readonly MAtom[], bonds: MBond[], attach: ReadonlyMap<number, number>, written: ReadonlyMap<number, unknown>, moved: (id: number) => boolean, onAtom: (id: number, b: Bond) => boolean): void {
   const given: { k: number; toward: { x: number; y: number } }[] = [], at = new Map<number, MBond[]>();
   for (const id of ids) {
     if (!PYRAMIDAL.has(doc.atoms.get(id)!.z)) continue;
-    const left = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.display === 'dative' && !written.has(b.id));
+    // (not one from another atom of its label, the O of S(O))
+    const left = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.display === 'dative' && !written.has(b.id) && onAtom(id, b));
     const k = attach.get(id), b = left[0];
     if (k === undefined || left.length !== 1 || (b.a1 !== id && !isMetalAtom(doc.atoms.get(b.a1)))) continue;
-    // (of the ligand alone, SMILES of a selection without its metal: where the metal is drawn)
+    // (of the ligand alone, SMILES of a selection without its metal: where the metal is drawn, unless the ligand is a chair laid out flat)
     const a = doc.atoms.get(id)!, m = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, to = inSet.has(m.id) ? attach.get(m.id) : undefined;
-    if (to === undefined && turned) continue;
+    if (to === undefined && moved(id)) continue;
     given.push({ k, toward: to === undefined ? { x: m.x - a.x, y: a.y - m.y } : { x: atoms[to].x - atoms[k].x, y: atoms[to].y - atoms[k].y } });
     at.set(k, []);
   }
@@ -1991,7 +1992,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (pick.b === k) [pick.a, pick.b] = [k, pick.a];
     pick.stereo = hDot === 'dot' ? 6 : 1;
   }
-  if (!files && !opts.coordination) marksWithoutAcceptor(doc, ids, inSet, atoms, bonds, attach, bondAt, !!stand);
+  if (!files && !opts.coordination) marksWithoutAcceptor(doc, ids, inSet, atoms, bonds, attach, bondAt,
+    (id) => !!stand && [id, ...doc.neighbors(id).map((n) => n.id)].some((n) => stand.moves.has(n)), (id, b) => endOf(id, b) === attach.get(id));
   // a double bond drawn in perspective (turned in 3-D, or beside a chair or boat) has its E or Z
   // read from its atoms' depths, where the picture seen edge-on can't tell it (coordinators #795);
   // a saved or copied molfile too (MOL, SDF, RXN, CML), which another program reads E or Z from

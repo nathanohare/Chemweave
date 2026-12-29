@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { stereoJobOf } from '../src/chem/live-stereo';
 import { toMolfile } from '../src/chem/molfile';
 import { stereoTags } from '../src/chem/stereo';
+import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 import { Doc, type BondDisplay } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -97,5 +98,33 @@ describe('a stereocenter that gives its lone pair to a metal', () => {
     const arrow = [...across.doc.bonds.values()].find((b) => b.display === 'dative')!, metal = arrow.a2;
     across.doc.edit('Turn', () => { across.doc.removeBond(arrow.id); across.doc.addBond(metal, across.id, 1, 'dative'); });
     expect(engine(across.doc)).toBe(all);
+  });
+
+  it('leaves the S of an S(O) label to its own three bonds when the arrow is drawn at its O', () => {
+    // (no source needed: the same label with no metal)
+    const drawn = (to?: number, from = false) => {
+      const doc = new Doc();
+      const id = doc.edit('Draw', () => {
+        const s = doc.addAtom(0, 0, 16, { label: 'S(O)' }).id;
+        doc.addBond(s, doc.addAtom(17, -10, 6).id, 1, 'wedge');
+        doc.addBond(s, doc.addAtom(-17, -10, 6, { label: 'Et' }).id);
+        if (to !== undefined) { const m = doc.addAtom(30 * Math.cos(to * Math.PI / 180), -30 * Math.sin(to * Math.PI / 180), 46).id; const b = from ? doc.addBond(m, s, 1, 'dative')! : doc.addBond(s, m, 1, 'dative')!; doc.updateBond(b.id, from ? { endAttach: 2 } : { beginAttach: 2 }); }
+        return s;
+      });
+      return shown(doc, id);
+    };
+    const alone = drawn();
+    expect(alone).toMatch(/^[RS]$/);
+    for (const to of [45, 90, 135, 180, 225, 270, 315]) for (const from of [false, true]) expect(drawn(to, from), `${to} ${from}`).toBe(alone);
+  });
+
+  it('is read from the ligand alone beside a sugar drawn as a chair', () => {
+    // (no source needed: the ligand with and without the sugar)
+    const { doc } = center(15, [{ is: 6, at: 90, mark: 'wedge' }, { is: 9, at: 210 }, { is: 17, at: 330 }], { is: 46, at: 270 });
+    const ligand = [...doc.atoms.values()].filter((a) => a.z !== 46).map((a) => a.id), had = new Set(doc.atoms.keys()), want = canonical(toMolfile(doc, ligand, '').molblock);
+    expect(want).toMatch(/P@/);
+    doc.edit('Sugar', () => placeTemplate(doc, templateById('b-glc-chair')!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)));
+    const sugar = [...doc.atoms.keys()].filter((id) => !had.has(id));
+    expect(canonical(toMolfile(doc, [...ligand, ...sugar], '').molblock).split('.')).toContain(want);
   });
 });
