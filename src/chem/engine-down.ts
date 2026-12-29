@@ -12,11 +12,12 @@ export function engineDownText(engine: { readonly ready: boolean; readonly error
 /**
  * Why Find CAS RN or Look Up on PubChem can't look up the structure picked, weighed as `whole`
  * (null when it couldn't be), or null when it can: the engine not ready (said as engineDownText
- * says it, not as a structure that can't be read), part of it undefined, or no SMILES for it.
+ * says it, not as a structure that can't be read), part of it undefined, a polymer, or no SMILES for it.
  */
-export function lookUpProblem(engine: { readonly ready: boolean; readonly error?: string }, whole: { partial?: boolean; smiles?: string | null } | null): string | null {
+export function lookUpProblem(engine: { readonly ready: boolean; readonly error?: string }, whole: { partial?: boolean; polymer?: boolean; smiles?: string | null } | null): string | null {
   if (!engine.ready) return engineDownText(engine);
   if (whole?.partial) return 'Part of the structure is undefined (an R group or a list of elements), so there is no one compound to look up.';
+  if (whole?.polymer) return 'The structure is a polymer (a repeat group labeled n, or with a range), so there is no one compound to look up. Type a number in place of the n for a molecule of that length.';
   if (!whole?.smiles) return 'Couldn\'t read that structure to look it up.';
   return null;
 }

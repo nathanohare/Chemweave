@@ -42,7 +42,8 @@ import { allSpecies, captionReading, captionSpecies, contactAtom, isListedCation
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
-import { expandNumbered, numberedLeft, repeatCount, visibleRepeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons } from '../chem/polymer';
+import { repeatGroups, expandNumbered, numberedLeft, repeatCount, visibleRepeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons } from '../chem/polymer';
+import { isPolymer } from '../chem/polymer-smiles';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { FLAT_Z, is3D, type Flattened } from './molfile-3d';
 import { parseNoDoctype, xmlChars } from './xml';
@@ -3050,6 +3051,12 @@ export function keptNumberedLeft(mol: string, style: DocStyle): boolean {
   return left;
 }
 
+/** Is a kept molfile, another program's too, a polymer (brackets labeled n, or a range)? Its engine molfile is one unit with its ends: another compound, to name or to look up. */
+export function keptPolymer(mol: string, style: DocStyle): boolean {
+  if (!/\bSRU\b/.test(mol)) return false;
+  try { const d = keptMolfileDoc(mol, style); return !!d && isPolymer(d.atoms.keys(), repeatGroups(d)); } catch { return false; }
+}
+
 /** Said where the formula would show for a structure with a numbered repeat group too large to draw out. */
 export const NUMBERED_LEFT_NOTE = 'It has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it), so no formula or mass is given for it (one unit\'s would be wrong).';
 
@@ -3380,7 +3387,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const brackets = addRepeatBrackets(doc, m, (x, y) => ({ x: cx + (x - mx) * k, y: cy - (y - my) * k }));
   opts.shapes?.push(...brackets);
   // a chiral flag of 1 comes in as an Abs flag beside each structure it applies to, so saving it again keeps it
-  addAbsFlags(doc, m, ids, !!opts.fromFile);
+  addAbsFlags(doc, m, ids, !!opts.fromFile, !!opts.keepGroups);
   return ids;
 }
 
@@ -3406,8 +3413,9 @@ function addRepeatBrackets(doc: Doc, m: FMol, at: (x: number, y: number) => { x:
  * them shows its absolute configuration (BIOVIA CTfile Formats 2020; review F1c-R03). A flag of 0
  * is drawn as a Rac flag only while Settings ▸ Preferences reads wedges alone as one enantiomer
  * (chiralPrefs), and only for a file's text (`fromFile`). `ids` are the drawing's atoms for the file's.
+ * `keepGroups`: the person chose to keep the pasted and and or groups, so none is taken for one the writer made.
  */
-function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
+function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true, keepGroups = false): void {
   // (nothing to flag: no structure is looked at, so a long chain with no chiral flag costs nothing here)
   if (!m.absAsFlags && !absFlag(m) && !(fromFile && !m.chiral && chiralPrefs.unflagged === 'absolute')) return;
   const part = m.atoms.map((_, i) => i);
@@ -3452,7 +3460,7 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
       // which then says what the drawing would otherwise lose)
       const and = list.map((k) => m.atoms[k]?.enh);
       const g = and[0]?.type === 'and' ? and[0].group ?? 1 : null;
-      if (g !== null && mixed && chiralPrefs.unflagged === 'racemic' && and.every((e) => e?.type === 'and' && (e.group ?? 1) === g)
+      if (g !== null && mixed && !keepGroups && chiralPrefs.unflagged === 'racemic' && and.every((e) => e?.type === 'and' && (e.group ?? 1) === g)
         && andIn.get(g)!.size === 1 && andIn.get(g)!.has(p)) {
         for (const k of list) if (ids[k] !== undefined) doc.updateAtom(ids[k], { enhStereo: undefined });
         continue;

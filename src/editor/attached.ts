@@ -1093,10 +1093,21 @@ export function withTiedText(doc: Doc, sel: Selection & { leftOut?: ReadonlySet<
     if (!atoms.size || ![...atoms].every((id) => sel.atoms.has(id) && !cut.has(id))) continue;
     taking().captions.add(c.id);
   }
+  // (each structure looked at once, however many signs, lone pairs and dots are on it)
+  const whole = new Map<number, boolean>();
+  const goesWhole = (at: number): boolean => {
+    let is = whole.get(at);
+    if (is === undefined) {
+      const frag = [...doc.fragmentOf(at)];
+      is = frag.every((id) => sel.atoms.has(id) && !cut.has(id));
+      for (const id of frag) whole.set(id, is);
+    }
+    return is;
+  };
   for (const s of doc.shapes.values()) {
     const at = s.pin?.on === 'atom' ? s.pin.ref[0] : undefined;
     if (at === undefined || sel.shapes.has(s.id) || !sel.atoms.has(at) || !(isChiralFlag(s) || s.kind === 'symbol') || !doc.atoms.has(at)) continue;
-    if ([...doc.fragmentOf(at)].every((id) => sel.atoms.has(id) && !cut.has(id))) taking().shapes.add(s.id);
+    if (goesWhole(at)) taking().shapes.add(s.id);
   }
   return out ?? sel;
 }

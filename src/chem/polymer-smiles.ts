@@ -83,6 +83,8 @@ function atomMapsIn(molblock: string, count: number): number[] {
 const SETS_MOST = 999;
 /** The most sets numbered every way round to find the first SMILES in order (24 ways for 4). */
 const ORDERED_MOST = 4;
+/** The most SMILES steadyOrder asks for, and the most atoms in all of them together. */
+const STEADY_SMILES = 1000, STEADY_ATOMS = 12_000;
 
 /**
  * A structure's polymer form, or null for one that isn't a polymer (or has a numbered repeat group
@@ -281,14 +283,14 @@ function orders(n: number): number[][] {
  */
 export async function polymerSmiles(form: PolymerForm, toSmiles: (mol: string) => Promise<string | null>): Promise<PolymerSmiles | null> {
   const drawn = [...new Set(form.units)];
-  const units = await Promise.all(drawn.map(toSmiles)), ends = form.ends ? await toSmiles(form.ends) : '';
+  const units = await Promise.all(drawn.map((m) => toSmiles(m))), ends = form.ends ? await toSmiles(form.ends) : '';
   if (units.some((u) => !u) || ends === null) return null;
   // (each atom goes to the engine with its set's number as its atom map number, which changes the
   // atom the SMILES starts from: with every way of numbering the sets tried, the same polymer has the
   // same SMILES whichever way round, and in whatever order, it was drawn)
   const count = Math.max(0, ...form.sets);
   let smiles: string | null = null;
-  for (const order of count <= ORDERED_MOST ? orders(count) : [Array.from({ length: count }, (_, i) => i + 1)]) {
+  for (const order of count <= ORDERED_MOST ? orders(count) : [await steadyOrder(form, (mols) => Promise.all(mols.map((m) => toSmiles(m)))) ?? drawnOrder(count)]) {
     const s = await markedSmiles(form, order, toSmiles);
     if (s === null) return null;
     if (smiles === null || s < smiles) smiles = s;
@@ -317,12 +319,66 @@ export async function smilesOfPolymer(doc: Doc, atoms: Iterable<number>, species
  * number says which repeat groups it is in, with the groups numbered every way round where they are few. The key is the first
  * in order of each one's SMILES with its `groups` after it: which numbers each group has, and how often it is there (n, 10-20).
  */
-export function polymerKeyMols(form: PolymerForm): { mol: string; groups: string }[] {
+export function polymerKeyMols(form: PolymerForm, /** steadyOrder's, for one with more groups. */ steady?: readonly number[] | null): { mol: string; groups: string }[] {
   const count = Math.max(0, ...form.sets);
-  return (count <= ORDERED_MOST ? orders(count) : [Array.from({ length: count }, (_, i) => i + 1)]).map((order) => ({
+  return (steady ? [steady] : count <= ORDERED_MOST ? orders(count) : [drawnOrder(count)]).map((order) => numbered(form, order));
+}
+
+/** The numbers as the groups were drawn. */
+const drawnOrder = (count: number): number[] => Array.from({ length: count }, (_, i) => i + 1);
+
+/** A polymer's molfile with its sets of atoms numbered in this order, and which numbers each of its groups has. */
+function numbered(form: PolymerForm, order: readonly number[]): { mol: string; groups: string } {
+  return {
     mol: withAtomMaps(form.molblock, form.sets.map((n) => (n ? order[n - 1] : 0))),
     groups: form.groups.map((g) => `${g.sets.map((n) => order[n - 1]).sort((a, b) => a - b).join('+')}:${unitCount(g.label)}`).sort().join(),
-  }));
+  };
+}
+
+/** Each of these texts as its place among the different ones, in order, from 0. */
+function ranks(texts: readonly string[]): number[] {
+  const at = new Map([...new Set(texts)].sort((p, q) => (p < q ? -1 : 1)).map((t, i) => [t, i]));
+  return texts.map((t) => at.get(t)!);
+}
+
+/**
+ * The numbers of a polymer's sets of atoms, the same whatever order its brackets were drawn in, for one with too many to
+ * try every order. The sets are first told apart by the units they are in and how often those repeat, then by the SMILES
+ * with each one marked in turn while the rest are marked by what tells them apart so far, until that says no more. Sets
+ * still alike then are so in the structure too (its two ends, the arms of a star): one of them goes first, and the rest
+ * are told apart from there. Null for one with few sets, with more than are tried, or that the engine couldn't read;
+ * rejects when the engine gave no answer.
+ */
+export async function steadyOrder(form: PolymerForm, toSmiles: (mols: string[]) => Promise<(string | null)[]>): Promise<number[] | null> {
+  const count = Math.max(0, ...form.sets);
+  if (count <= ORDERED_MOST || count >= SETS_MOST) return null;
+  const kinds = [...new Set(form.units)], said = await toSmiles(kinds);
+  if (said.some((u) => !u)) return null;
+  const unit = new Map(kinds.map((k, i) => [k, said[i]!]));
+  const inGroups = Array.from({ length: count }, (): string[] => []);
+  form.groups.forEach((g, i) => { for (const n of g.sets) inGroups[n - 1].push(`${unit.get(form.units[i])} ${unitCount(g.label)}`); });
+  let kind = ranks(inGroups.map((l) => l.sort().join('\n'))), asked = 0;
+  // (each time round tells at least one more apart)
+  for (let round = 0; round < count; round++) {
+    const size = new Map<number, number>();
+    for (const k of kind) size.set(k, (size.get(k) ?? 0) + 1);
+    if (size.size === count) return kind.map((k) => k + 1);
+    const alike = kind.flatMap((k, i) => (size.get(k)! > 1 ? [i] : []));
+    asked += alike.length;
+    if (asked > STEADY_SMILES || asked * form.sets.length > STEADY_ATOMS) return null;
+    const tries = alike.map((at) => numbered(form, kind.map((k, i) => (i === at ? count + 1 : k + 1))));
+    const got = await toSmiles(tries.map((t) => t.mol));
+    if (got.some((x) => !x)) return null;
+    const key = new Map(alike.map((at, i) => [at, `${got[i]} ${tries[i].groups}`]));
+    const place = (k: number) => String(k).padStart(4, '0');
+    let next = ranks(kind.map((k, i) => `${place(k)} ${key.get(i) ?? ''}`));
+    if (new Set(next).size === size.size) {
+      const first = next.findIndex((k) => k === Math.min(...alike.map((i) => next[i])));
+      next = ranks(next.map((k, i) => `${place(k)} ${i === first ? 0 : 1}`));
+    }
+    kind = next;
+  }
+  return null;
 }
 
 /** How often a unit repeats, as a CXSMILES says it: n for any letter (n, m and x say the same), or a range, 10-20, typed with any dash or spaces. */
@@ -353,7 +409,7 @@ async function markedSmiles(form: PolymerForm, order: readonly number[], toSmile
   });
   const bracketed = written(false), plain = written(true);
   // (without the brackets only where it is the same structure: a radical's [CH2] keeps them)
-  const same = await Promise.all([bracketed, plain].map(toSmiles));
+  const same = await Promise.all([bracketed, plain].map((m) => toSmiles(m)));
   const groups = form.groups.map((g) => {
     const its = new Set(g.sets.map((n) => order[n - 1]));
     return `Sg:n:${numbers.flatMap((n, i) => (its.has(n) ? [i] : [])).join(',')}:${unitCount(g.label)}:ht`;

@@ -481,8 +481,20 @@ export function arrowBox(r: Arrow, turnOf?: TurnOf, lineWidth = 2): Rect {
   return padRect(boxOf(arrowPoints(r, 24, turnOf)), pad);
 }
 
+/** Whether `p` is on one of the two barbs of an equilibrium arrow, which stand out past its shafts: one at its head, one at its tail on the other side. */
+function onBarbs(r: Arrow, p: Vec, tol: number): boolean {
+  const pts = arrowPoints(r, 24);
+  // (a short straight arrow's heads are shortened as its shaft is)
+  const back = isCurved(r) ? r.headLength : Math.min(r.headLength, 0.6 * dist(r.head, r.tail));
+  return [pts, [...pts].reverse()].some((l) => {
+    const tip = l[l.length - 1], d = norm(sub(tip, l[l.length - 2])), out = perp(d);
+    return distToSegment(p, sub(tip, mul(out, shaftOffset(r))), sub(sub(tip, mul(d, back)), mul(out, shaftOffset(r) + r.headWidth))) <= tol;
+  });
+}
+
 /** Whether a click at `p` is on the arrow. `lineWidth`: the drawing's own, for an arrow with none. */
 export function arrowHit(r: Arrow, p: Vec, tol: number, turnOf?: TurnOf, lineWidth = 0): boolean {
+  if (r.equilibrium && !isElbow(r) && onBarbs(r, p, tol)) return true;
   tol += waveReach(r, lineWidth);
   if (isElbow(r)) {
     const pts = elbowRoute(r, turnOf);

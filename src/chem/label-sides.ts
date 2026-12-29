@@ -1,14 +1,14 @@
 // A label with different groups on its atom, CMe(OH) or P(O)Ph between two bonds or CMeEt on one: its text doesn't say which group is on
 // which side, so a wedge from it shows no R or S. Files, the engine, Check Structure and Expand Label all ask here.
 
-import { outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { isMetalAtom, isOxideBond, joinValence, otherIsMetal, outsideValence, oxideStart, type Atom, type Bond, type Doc } from '../model';
 import { aromaticBondInRing } from './aromatic';
 import { labelBridge } from './diatomic-bridge';
 import { implicitHydrogens, isMetal, valenceOfBonds } from './elements';
 import { labelGivesPair } from './given-pairs';
 import { labelMarksGoTo, withLabelCharge } from './label-own-marks';
-import { atomLabelGraph, groupForm, kekulize, labelGraph, labelJoinAt, readAsWritten, type MiniGraph, type StereoRef } from './labels';
-import { joinsLater } from './later-joins';
+import { atomLabelGraph, groupBeyondText, groupForm, isCarbonylLabel, kekulize, labelGraph, labelJoinAt, readAsWritten, type MiniGraph, type StereoRef } from './labels';
+import { joinsLater, laterJoinValence, noPairAt, pairAfterFirst } from './later-joins';
 import { wedgeEnd } from './stereo';
 
 /** Tin and lead are metals here, but have four groups round them and an R or S as silicon does, their hydrogens left unsaid. */
@@ -59,7 +59,7 @@ function towards(g: MiniGraph, from: number, to: number): number {
  * each end, CMe(OH)CH2, the atom asked about and the one at its other end: the way to that one is a side the drawing shows. `shared`: an =O and
  * an O⁻ on it, which share the charge, are taken as alike, the two O of PO2⁻.
  */
-export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolean; gives?: boolean; end?: { at: number; other: number }; shared?: boolean } = {}): boolean {
+export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolean; gives?: boolean; end?: { at: number; other: number }; shared?: boolean; /** Later atoms with a bond to the drawing, and what it is to. */ joined?: ReadonlyMap<number, string> } = {}): boolean {
   const from = own.end?.at ?? 0;
   if (whole.atoms.length < 3 || whole.atoms[from].dummy || whole.atoms[from].chiral) return false;
   const { g, now } = whole.atoms.length > MOST_ATOMS ? { g: whole, now: (k: number) => k } : foldHydrogens(whole, from, own.end?.other);
@@ -90,7 +90,7 @@ export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolea
   const twin = (n: { to: number; order: number }): boolean => !!own.shared && next[n.to].length === 1 && !g.atoms[n.to].hCount && (n.order === 2 ? !g.atoms[n.to].charge : n.order === 1 && g.atoms[n.to].charge === -1);
   const twins = new Set(groups.filter(twin).map((n) => n.to));
   const order = (k: number, n: { to: number; order: number; ring: boolean }): string => (n.ring ? 'ring' : twins.has(n.to) || twins.has(k) ? 'shared' : String(n.order));
-  const all = g.atoms.map((_, k) => k).filter((k) => k !== at);
+  const all = g.atoms.map((_, k) => k).filter((k) => k !== at), joined = new Map([...(own.joined ?? [])].map(([k, to]) => [now(k), to]));
   let settled = true;
   const settle = (from: readonly number[], part: readonly number[]): number[] => {
     let kind = [...from], kinds = new Set(part.map((k) => kind[k])).size;
@@ -136,7 +136,7 @@ export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolea
     }
     return kind;
   };
-  const plain = settle(g.atoms.map((a, k) => id(k === at ? 'label' : `${twins.has(k) ? `shared${a.z}:${a.iso ?? 0}` : form[k]}:${a.dummy ? a.generic ?? '*' : ''}:${a.rad ?? 0}`)), all);
+  const plain = settle(g.atoms.map((a, k) => id(k === at ? 'label' : `${twins.has(k) ? `shared${a.z}:${a.iso ?? 0}` : form[k]}:${a.dummy ? a.generic ?? '*' : ''}:${a.rad ?? 0}${joined.has(k) ? `:joined ${joined.get(k)!}` : ''}`)), all);
   // (first out: the mark at a center with two groups that are alike and have no marks of their own, at CHMe2. It tells nothing, nor then does one
   // at the CH(CHMe2)2 it is in)
   const marks = new Set(g.atoms.flatMap((a, k) => (a.chiral || a.dbl?.length ? [k] : [])));
@@ -239,7 +239,13 @@ export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | 
   const drawn = bonds.length + (z === 5 || isMetal(z) ? taken : 0);
   if (drawn > 2) return [];
   const radical = !!a.radical && labelMarksGoTo(a.z, z, a.group ? null : label, 'radical');
-  return hasTwoSides(g, drawn, { shared, radical, gives: near.some((b) => b.display === 'dative' && b.a1 === id && atFirst(b.beginAttach)) }) ? out : [];
+  // (one of two alike groups with a bond of its own to the drawing, the O of C(CH2OH)CH2OH on a boron, is not the other)
+  const joined = new Map(text ? near.flatMap((b): [number, string][] => {
+    const k = b.display === 'dative' && b.a1 === id ? arrowStart(doc, b) : joinsLater(doc, id, label, own, b) ? labelJoinAt(label, own, (b.a1 === id ? b.beginAttach : b.endAttach)!, joinValence(b), false).k : 0;
+    const to = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
+    return k ? [[k, `${to.label ?? ''} ${to.z}`]] : [];
+  }) : []);
+  return hasTwoSides(g, drawn, { shared, radical, joined, gives: near.some((b) => b.display === 'dative' && b.a1 === id && atFirst(b.beginAttach)) }) ? out : [];
 }
 
 /** What Check Structure says of the wedges from a label that show no R or S; null where it has none. */
@@ -253,3 +259,27 @@ export const ALIKE_WEDGE = "Two groups on this label's atom are alike, since the
 
 /** Of any other. */
 export const UNSAID_WEDGE = 'This label has different groups on its atom and does not say which side each is on, so its wedge or hash shows no R or S. Draw the groups out to show one.';
+
+/**
+ * Which atom of its label a dative bond from it starts from, where the label has other bonds too: the one it is drawn at, or, drawn at none or at
+ * a carbon with no pair (either C of CH2CH2OH), the one that has a pair to give (pairAfterFirst); 0 for its first. Every reader of a drawing asks this
+ * (metalEnds tells it for a label with dative bonds only). `say`: told when several different atoms could give the pair.
+ */
+export function arrowStart(doc: Doc, b: Bond, say?: { several?: boolean }): number {
+  const a = doc.atoms.get(b.a1);
+  // (nor for a label with more bonds than any can have: read again for each of thousands of them, a damaged file would stall)
+  if (b.display !== 'dative' || !a?.label || groupBeyondText(a) || isMetalAtom(a) || isCarbonylLabel(a.label) || doc.degree(a.id) > 16) return 0;
+  if (!b.beginAttach && isOxideBond(doc, b)) return oxideStart(doc, b);
+  const others = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => !outsideValence(x));
+  const own = valenceOfBonds(others.map((x) => orderOf(doc, x)));
+  const drawnAt = b.beginAttach ? labelJoinAt(a.label, own, b.beginAttach, 0, otherIsMetal(doc, b, a.id)).k ?? 0 : 0;
+  if (!others.length) return drawnAt;
+  const bridge = labelBridge(doc, a), taken = new Map<number, number>();
+  let first = own;
+  if (bridge) for (const x of others) taken.set(x.id === bridge.second ? bridge.at : 0, joinValence(x));
+  else taken.set(0, first = own - laterJoinValence(doc, a.id, a.label, own, undefined, taken));
+  const read = bridge?.graph ?? atomLabelGraph(a, first), g = read && withLabelCharge(read, a.label, a.charge, first);
+  if (!g) return drawnAt;
+  // (as drawn where no atom has a pair, CH2CH2Ph)
+  return drawnAt && !noPairAt(g, drawnAt) ? drawnAt : pairAfterFirst(g, taken, say) || (g.atoms[0].z === 6 ? drawnAt : 0);
+}

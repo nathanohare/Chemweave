@@ -20,7 +20,7 @@ import { chargedBridge, labelBridge } from './diatomic-bridge';
 import { isMetalIonBeside, acylHead, atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, givesFromCarbon, labelDoubt, type LabelDoubt, labelOverValent, linkRetyped, noPairWithBond, saltAnionAt, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
-import { wedgeNote } from './label-sides';
+import { arrowStart, wedgeNote } from './label-sides';
 import { ionCharge, isLoneCompound, loneIon, readSpecies } from './species';
 import { carboxylateOnMetal, isOxyanion, givenPairs, labelOnMetal } from './given-pairs';
 import { metalEnds } from './later-joins';
@@ -339,7 +339,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
     else if (chargedBridge(doc, a)) out.push(`The charge on “${a.label}” can't be placed, because it is bonded to two atoms, so its formula may be wrong. Draw its two atoms, with the charge on one of them.`);
-    else if (labelBridge(doc, a)) { if (labelBridge(doc, a)!.gives !== undefined) out.push(`This N2 is read as part of a neutral ligand, ${n2Ligand(doc, a)}, that gives the metal a lone pair. Draw its two atoms if you mean another form.`); }
+    else if (labelBridge(doc, a)) { if (labelBridge(doc, a)!.gives !== undefined) out.push(`This N2 is read as part of a neutral ligand, ${n2Ligand(doc, a)}, that gives the metal a lone pair. Draw its two atoms if you mean another form.`); if (arrowUnsaid(doc, a)) out.push(whichAtom(doc, a)); }
     else if (!atomLabelGraph(a, ext) || (!a.group && unreadIon(a.label, ext, a.charge))) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)
@@ -386,12 +386,14 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
         const few = tooFewBonds(a, written, haptic?.charged.get(a.id));
         // (or a dative bond that several of its atoms could give the pair for)
         const say: { several?: boolean } = {}, ends = metalEnds(doc, a.id, say);
+        // (and beside its other bonds, CH(OH)(NH2)'s: arrowStart)
+        if (!ends.size && arrowUnsaid(doc, a)) say.several = true;
         // (whatever way the label was read: hydrogens it doesn't write, or a peroxide it doesn't name, mean it was likely meant as something else)
         const doubt = few || later?.taken || lone ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? (toMetal && !headExt && !ends.size && givesFromCarbon(a.label) ? 'carbon' : undefined)
           // (a salt between two metals, CH3COONa: which atoms hold them isn't told by its text)
           ?? (toMetal > 1 && !a.group && !headExt && saltAnionAt(a.label) !== null ? 'carbon' : undefined);
         if (few) out.push(few);
-        else if (say.several) out.push(drawnFrom(doc, a.id) > 1 ? `The dative bonds from “${a.label}” could be from several of its atoms. Draw each from the letter of the one you mean, or draw the label out.` : `The ${(doc.adj.get(a.id) ?? []).some((id) => doc.bonds.get(id)?.display === 'dative') ? 'dative ' : ''}bond from “${a.label}” could be from several of its atoms. Draw it from the letter of the one you mean, or draw the label out.`);
+        else if (say.several) out.push(whichAtom(doc, a));
         else if (doubt) out.push(readWrongly(given.label!, doubt));
       }
     }
@@ -414,21 +416,27 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
   return out;
 }
 
+/** Could the pair of a dative bond from a label with other bonds too be from several of its atoms (arrowStart)? */
+const arrowUnsaid = (doc: Doc, a: Atom): boolean => (doc.adj.get(a.id) ?? []).some((bid) => { const say: { several?: boolean } = {}, b = doc.bonds.get(bid)!; if (b.a1 === a.id) arrowStart(doc, b, say); return !!say.several; });
+/** Asks which atom of a label its dative bonds are from. */
+const whichAtom = (doc: Doc, a: Atom): string => drawnFrom(doc, a.id) > 1 ? `The dative bonds from “${a.label}” could be from several of its atoms. Draw each from the letter of the one you mean, or draw the label out.` : `The ${(doc.adj.get(a.id) ?? []).some((id) => doc.bonds.get(id)?.display === 'dative') ? 'dative ' : ''}bond from “${a.label}” could be from several of its atoms. Draw it from the letter of the one you mean, or draw the label out.`;
 /** How many dative bonds start at an atom. */
 const drawnFrom = (doc: Doc, id: number): number => (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!; return b.display === 'dative' && b.a1 === id; }).length;
 
 /** How many metals an uncharged N that already has its three bonds, a pyridine's or an amine's, gives its one lone pair to, where they are two or more, or 1 for a metal and another atom (a boron); else 0. */
 function pairToMetals(doc: Doc, a: Atom): number {
   if (a.charge || a.multi || a.attach || a.radical) return 0;
-  let own = 0;
+  let own = 0, double = false;
   const metals = new Set<number>();
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!, other = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
+    if (b.order > 1 && !outsideValence(b)) double = true;
     if (isMetalAtom(other)) { if (b.order === 1 && b.display !== 'hydrogen' && b.display !== 'ionic' && (b.display !== 'dative' || b.a1 === a.id)) metals.add(other!.id); } else if (!outsideValence(b)) own += b.order;
   }
   if (metals.size < 2) return 0;
   // (not one side-on, N₂ or a nitrile whose other atom is on one of those metals too: its π electrons make that bond)
-  if ((doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!, n = b.a1 === a.id ? b.a2 : b.a1; return !metals.has(n) && (doc.adj.get(n) ?? []).some((x) => { const y = doc.bonds.get(x)!; return metals.has(y.a1 === n ? y.a2 : y.a1); }); })) return 0;
+  // (an amine has none: one whose CH2 is on one of them, and one that a hydrogen or ionic bond joins to a group there, still have one pair)
+  if (double && (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!, n = b.a1 === a.id ? b.a2 : b.a1; return !outsideValence(b) && !metals.has(n) && (doc.adj.get(n) ?? []).some((x) => { const y = doc.bonds.get(x)!; return metals.has(y.a1 === n ? y.a2 : y.a1); }); })) return 0;
   if (!a.label) return a.z === 7 && own === 3 ? metals.size : 0;
   // (its N may be a later atom, PhCH2NH2, or one of two that three metals share, H2NCH2CH2NH2: metalEnds)
   // (by the atoms each gives its pair to: a second bond to the same metal is none)

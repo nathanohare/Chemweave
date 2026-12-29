@@ -264,8 +264,9 @@ function ringsOf(sites: Site[], links: Link[]): Rings {
 /** A rule a structure breaks, with the atoms it breaks it at. */
 export interface Fault { rule: 'octet' | 'six' | 'bredt' | 'strain' | 'charge' | 'like' | 'negative'; sites: number[] }
 
+const NONE: ReadonlySet<number> = new Set();
 /** The first rule a structure breaks that the drawn one doesn't, or null. */
-export function faultOf(f: Frame, s: Lewis, /** Only these sites and bonds can differ from the drawn structure. */ part: Part = f.whole): Fault | null {
+export function faultOf(f: Frame, s: Lewis, /** Only these sites and bonds can differ from the drawn structure. */ part: Part = f.whole, /** Sulfurs that may have a charge of +2 (splitTwice). */ twice: ReadonlySet<number> = NONE): Fault | null {
   const { sites, rings, drawn } = f;
   for (const i of part.sites) {
     if (s.nb[i] < 0) return { rule: 'negative', sites: [i] };
@@ -274,7 +275,7 @@ export function faultOf(f: Frame, s: Lewis, /** Only these sites and bonds can d
     // (four electrons on a carbon: a second pair taken from one already short, as in C⁺–O⁻ from carbon monoxide)
     if (shell <= 6 && shell < was && (KEEPS_OCTET.has(x.z) || shell < 6)) return { rule: 'six', sites: [i] };
     const q = chargeOf(f, s, i), q0 = chargeOf(f, drawn, i);
-    if (Math.abs(q) > 1 && Math.abs(q) > Math.abs(q0) && !(q === -2 && azideEnd(f, s, i))) return { rule: 'charge', sites: [i] };
+    if (Math.abs(q) > 1 && Math.abs(q) > Math.abs(q0) && !twice.has(i) && !(q === -2 && azideEnd(f, s, i))) return { rule: 'charge', sites: [i] };
     const pi = piAt(f, s, i), pi0 = piAt(f, drawn, i);
     if (pi > pi0 && rings.bridgeheads.has(i)) return { rule: 'bredt', sites: [i] };
     if (pi >= 2 && pi > pi0 && rings.inSmall.has(i) && x.limit === 8) return { rule: 'strain', sites: [i] };
@@ -478,23 +479,38 @@ function scoreOf(f: Frame, s: Lewis): number[] {
 const compare = (a: number[], b: number[]): number => { for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return a[k] - b[k]; return 0; };
 const firstDiff = (a: number[], b: number[]): number => a.findIndex((x, k) => x !== b[k]);
 
+/** What each atom of a structure is by itself and by what is round it, whatever its electrons, worked out once; and the sites whose electrons can move. */
+const standing = new WeakMap<Frame, { marks: ReadonlyMap<number, string>; moving: readonly number[] }>();
+function standingOf(f: Frame, doc: Doc): { marks: ReadonlyMap<number, string>; moving: readonly number[] } {
+  const had = standing.get(f);
+  if (had) return had;
+  const moving = [...new Set(systems(f).flatMap((sys) => [...sys]))], links = new Set(f.links.map((l) => l.id));
+  const still = new Set(moving.map((i) => f.sites[i].id));
+  const marks = refined([...doc.atoms.keys()], (id) => { const a = doc.atoms.get(id)!; return `${a.label ?? ''}/${a.z}/${a.isotope}/${still.has(id) ? f.sites[f.at.get(id)!].hydrogens : `${a.charge},${f.at.has(id) ? f.drawn.nb[f.at.get(id)!] : ''}`}`; },
+    (id) => (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!, to = b.a1 === id ? b.a2 : b.a1; return { to, by: links.has(bid) && still.has(id) && still.has(to) ? '' : `${b.order}${b.display}` }; }));
+  const got = { marks, moving };
+  standing.set(f, got);
+  return got;
+}
+
+/** Marks of these atoms, each with those round it, told apart further out each time. */
+function refined(ids: readonly number[], first: (id: number) => string, round: (id: number) => { to: number; by: string }[]): Map<number, string> {
+  let mark = new Map(ids.map((id) => [id, hash(first(id))]));
+  const beside = new Map(ids.map((id) => [id, round(id)]));
+  for (let k = 0; k < Math.min(16, ids.length); k++) mark = new Map(ids.map((id) => [id, hash(`${mark.get(id)}(${beside.get(id)!.map(({ to, by }) => `${by}:${mark.get(to) ?? ''}`).sort().join(' ')})`)]));
+  return mark;
+}
+
+/** Can these two atoms be told apart, whatever the electrons (a C=C's two methyl groups can't)? */
+export const alikeIn = (r: Pick<Resonance, 'base' | 'frame'>, a: number, b: number): boolean => { const { marks } = standingOf(r.frame, r.base); return marks.get(a) === marks.get(b); };
+
 /** The same for two structures that are the same molecule drawn from another side (a carboxylate's two). */
 function shapeOf(f: Frame, s: Lewis, doc: Doc): string {
-  // every atom, those that take no part too, told apart by what is round them
-  const ids = [...doc.atoms.keys()];
-  let mark = new Map(ids.map((id) => {
-    const a = doc.atoms.get(id)!, i = f.at.get(id);
-    return [id, `${a.label ?? ''}/${a.z}/${a.isotope}/${i === undefined ? a.charge : `${chargeOf(f, s, i)},${s.nb[i]}`}`];
-  }));
-  const order = new Map(f.links.map((l, k) => [l.id, s.pi[k] + 1]));
-  for (let round = 0; round < Math.min(16, ids.length); round++) {
-    const now = new Map<number, string>();
-    for (const id of ids) {
-      const around = (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return `${order.get(bid) ?? `${b.order}${b.display}`}:${mark.get(b.a1 === id ? b.a2 : b.a1)}`; }).sort();
-      now.set(id, `${mark.get(id)}(${around.join(' ')})`);
-    }
-    mark = new Map([...now].map(([id, t]) => [id, hash(t)]));
-  }
+  // (only the atoms whose electrons differ from the drawn one's are gone through for each structure, the rest once for all)
+  const { marks, moving } = standingOf(f, doc), on = new Set(moving);
+  f.sites.forEach((_x, i) => { if (s.nb[i] !== f.drawn.nb[i]) on.add(i); });
+  f.links.forEach((l, k) => { if (s.pi[k] !== f.drawn.pi[k]) { on.add(l.i); on.add(l.j); } });
+  const mark = refined([...on], (i) => `${marks.get(f.sites[i].id)}/${chargeOf(f, s, i)},${s.nb[i]}`, (i) => f.sites[i].nbrs.filter((n) => on.has(n.to)).map((n) => ({ to: n.to, by: String(s.pi[n.b] + 1) })));
   return [...mark.values()].sort().join(' ');
 }
 /** A short stand-in for a long description. */
@@ -654,7 +670,7 @@ export function resonanceOf(doc: Doc, atoms: Iterable<number>, /** Nothing for a
   for (const sys of free.slice(0, MAX_PARTS)) {
     const { found, full } = reach(f, sys);
     if (full && !notes.length) notes.push('This structure has too many resonance structures to look at all of them.');
-    const graded = gradeAll(f, base, choose(f, found, full, notes));
+    const graded = gradeAll(f, base, choose(f, found, full, notes), full ? null : found);
     if (graded.length) parts.push(graded);
   }
   if (free.length > MAX_PARTS) notes.push(`This structure has ${free.length} separate conjugated parts, and ${MAX_PARTS} were looked at. Select a part to see its own.`);
@@ -759,13 +775,19 @@ function twinKey(f: Frame, s: Lewis): string {
 }
 
 const SPLIT = 'It has S⁺–O⁻ or P⁺–O⁻ where the other has a double bond. Which is the better drawing is still argued about.';
-/** Does `s` differ from `best` only by S⁺–O⁻ or P⁺–O⁻ for a double bond to the S or P, the minus on atoms as good for it as oxygen? */
+/** Does `s` differ from `best` only by S⁺–O⁻ or P⁺–O⁻ for a double bond to the S or P, the new minus charges on atoms as good for them as oxygen? */
 function splitOnly(f: Frame, s: Lewis, best: Lewis): boolean {
   const split = f.sites.reduce((t, x, i) => t + (x.z === 15 || x.z === 16 ? chargeOf(f, s, i) - chargeOf(f, best, i) : 0), 0);
-  return split > 0 && scoreOf(f, s)[0] === scoreOf(f, best)[0] && apart(f, s) === apart(f, best) + 2 * split && f.sites.every((x, i) => chargeOf(f, s, i) >= 0 || holds(x.z) >= holds(8));
+  return split > 0 && scoreOf(f, s)[0] === scoreOf(f, best)[0] && apart(f, s) === apart(f, best) + 2 * split && f.sites.every((x, i) => chargeOf(f, s, i) >= Math.min(0, chargeOf(f, best, i)) || holds(x.z) >= holds(8));
 }
 
-function gradeAll(f: Frame, base: Doc, found: Lewis[]): Contributor[] {
+const SPLIT_BACK = 'It has a double bond where the other has S⁺–O⁻ or P⁺–O⁻. Which is the better drawing is still argued about.';
+/** Is this the sulfur of a sulfonate, sulfate or sulfonamide drawn S²⁺, with single bonds and an octet, where the first structure has S=O: as good a drawing as that one (SPLIT)? */
+const splitTwice = (f: Frame, s: Lewis, i: number): boolean => f.sites[i].z === 16 && chargeOf(f, s, i) === 2 && shellOf(f, s, i) === 8 && piAt(f, s, i) === 0 && piAt(f, f.drawn, i) > 0
+  && f.sites[i].nbrs.every((n) => chargeOf(f, s, n.to) >= chargeOf(f, f.drawn, n.to) || holds(f.sites[n.to].z) >= holds(8));
+
+/** The structures found, graded. `every`: all there are, those not listed too (choose), so that the equivalent ones are counted right; null where not all were looked at. */
+function gradeAll(f: Frame, base: Doc, found: Lewis[], every: readonly Lewis[] | null): Contributor[] {
   if (found.length < 2) return [];
   // S⁺–O⁻ against S=O: which is the better drawing is still argued about, so neither is called minor
   const expanded = (s: Lewis) => f.sites.some((x, i) => (x.z === 15 || x.z === 16) && shellOf(f, s, i) > 8);
@@ -775,13 +797,14 @@ function gradeAll(f: Frame, base: Doc, found: Lewis[]): Contributor[] {
   const best = scored.filter((x) => !compare(x.score, scored[0].score)).map((x) => x.s);
   const shape = best.length > 1 ? best.map((s) => shapeOf(f, s, base)) : [];
   const alike = shape.length > 1 && shape.every((t) => t === shape[0]);
+  const same = alike && every ? every.filter((s) => (!plain.length || expanded(s)) && !compare(scoreOf(f, s), scored[0].score) && shapeOf(f, s, base) === shape[0]).length : 0;
   const others = scored.slice(best.length).map((x) => x.s);
   const graded = scored.map(({ s }): Contributor => {
     if (plain.length && scored.length === 1) return { ...s, grade: 'either', why: 'Phosphorus or sulfur is drawn with more than an octet, as many books do.' };
     // (S⁺–O⁻ for one of several S=O, a sulfonate's: that pair of charges is all it differs by)
     if (splitOnly(f, s, best[0])) return { ...s, grade: 'either', why: SPLIT };
     if (!best.includes(s)) return { ...s, grade: 'minor', why: whyMinor(f, s, best[0]) + (aromaticRings(f, s) > aromaticRings(f, best[0]) ? ' It makes a ring aromatic, so it matters more than most minor structures.' : '') };
-    return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${best.length} equivalent${others.length ? ' major' : ''} structures, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
+    return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${every ? same : 'many'} equivalent${others.length ? ' major' : ''} structures, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
   });
   const octets = plain.map((s) => ({ s, score: scoreOf(f, s) })).sort((a, b) => compare(a.score, b.score));
   pushAll(graded, octets.map(({ s, score }): Contributor => compare(score, octets[0].score) ? { ...s, grade: 'minor', why: whyMinor(f, s, octets[0].s) }
@@ -930,7 +953,7 @@ export function readLewis(r: Pick<Resonance, 'base' | 'frame'>, attempt: Doc, ma
 /** What a structure with the right atoms, charge and electrons is: the drawn one, one of the list, one the arrows reach, or one that breaks a rule. */
 export function gradeOne(r: Resonance, s: Lewis): { fault: Fault } | { same?: true; match?: number; /** As good as the best of the list, though not in it. */ good?: boolean; /** Why it is neither better nor worse than those of the list. */ either?: string; reached: boolean } {
   const f = r.frame, key = keyOf({ nb: s.nb, pi: s.pi });
-  const fault = faultOf(f, s);
+  const first = faultOf(f, s), fault = first?.rule === 'charge' ? faultOf(f, s, f.whole, new Set(f.sites.flatMap((_x, i) => (splitTwice(f, s, i) ? [i] : [])))) : first;
   if (fault) return { fault };
   if (key === keyOf(f.drawn)) return { same: true, reached: true };
   const match = r.list.findIndex((c) => keyOf(c) === key);
@@ -939,7 +962,8 @@ export function gradeOne(r: Resonance, s: Lewis): { fault: Fault } | { same?: tr
   const shape = shapeOf(f, s, r.base), like = r.list.findIndex((c) => shapeOf(f, c, r.base) === shape);
   if (like > 0) return { match: like, reached: true };
   const good = like === 0 || r.list.some((c) => c.grade !== 'minor' && !compare(scoreOf(f, c), scoreOf(f, s)));
-  const either = !good && r.list.some((c) => c.grade !== 'minor' && splitOnly(f, s, c)) ? { either: SPLIT } : {};
+  const major = good ? [] : r.list.filter((c) => c.grade !== 'minor');
+  const either = major.some((c) => splitOnly(f, s, c)) ? { either: SPLIT } : major.some((c) => splitOnly(f, c, s) && f.sites.every((x, i) => chargeOf(f, s, i) >= Math.min(0, chargeOf(f, c, i)) || holds(x.z) >= holds(8))) ? { either: SPLIT_BACK } : {};
   return { good, ...either, reached: systems(f).some((sys) => reach(f, sys).found.some((t) => keyOf(t) === key)) || arrowsBetween(f, f.drawn, s) !== null && f.sites.every((_x, i) => s.nb[i] >= f.drawn.nb[i] || piAt(f, f.drawn, i) === 0) };
 }
 

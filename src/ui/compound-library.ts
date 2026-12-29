@@ -607,10 +607,10 @@ export class CompoundLibraryWindow {
     });
     // (one the engine stopped on may be a sound structure: said so, not counted among those that can't be read)
     // (one left out because only one unit of it is drawn is said by its own reason, as Add Selected says it)
-    const missed = said.missed ?? 0, bad = made.filter((m) => !m).length - missed - (said.repeats ?? 0);
+    const missed = said.missed ?? 0, bad = made.filter((m) => !m).length - missed - (said.repeats ?? 0) - (said.long ?? 0);
     const notes = [
       ...(missed ? [missed === 1 ? `1 record of ${f.name} was skipped: ${said.stopped}` : `${missed} records of ${f.name} were skipped: the chemistry engine stopped or took too long on them. It was restarted and works for everything else.`] : []),
-      ...(said.repeats ? leftOutNotes({ stopped: '', repeats: said.repeats }) : []),
+      ...(said.repeats || said.long ? leftOutNotes({ stopped: '', long: said.long, repeats: said.repeats }) : []),
       ...(bad > 0 ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
       ...flatNotes,
       ...(truncated ? [truncatedNote(truncated)] : []),

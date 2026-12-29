@@ -220,9 +220,14 @@ function playedParts(doc: Doc, anims: Anim[]): { whole?: Part[]; parts: Part[]; 
   return { whole, parts, live };
 }
 
+/** Whether a part is one shape and nothing else. */
+const onlyThis = (sel: Part['sel']): boolean => sel.shapes.size === 1 && !sel.atoms.size && !sel.captions.size && !sel.arrows.size;
+
 /** One slide, painted ready to play at one size. */
 export class SlideFrames {
   readonly steps: Step[];
+  /** Which videos (by their picture's id) play over the slide now, with a frame of their own showing: set by the show. */
+  playing: ((id: number) => boolean) | null = null;
   private base = document.createElement('canvas');
   /** Each moving part painted on its own, cut to its box; `x`, `y`: where its canvas goes (device pixels). */
   private layers: Layer[] = [];
@@ -803,6 +808,26 @@ export class SlideFrames {
       }
       if (e) ctx.globalAlpha *= Math.max(0, Math.min(1, e.alpha));
       const paint = () => {
+        // (a see-through video that plays over its picture: the picture isn't drawn there too, or the video's first frame would
+        // show through it. What it has round it, its frame and shadow, stays; one grouped with other things is left as it is: they may lie over it)
+        const under = this.playing && ctx.globalAlpha < 1 && onlyThis(L.part.sel) ? [...L.part.sel.shapes].flatMap((id) => { const q = this.doc.shapes.get(id); return q?.video && !q.video.audio && this.playing!(id) ? [q] : []; }) : [];
+        ctx.save();
+        if (under.length) {
+          for (const q of under) {
+            const mid = { x: (q.x1 + q.x2) / 2, y: (q.y1 + q.y2) / 2 }, rot = shapeTurn(q);
+            const c = [{ x: q.x1, y: q.y1 }, { x: q.x2, y: q.y1 }, { x: q.x2, y: q.y2 }, { x: q.x1, y: q.y2 }].map((v) => turnAbout(v, mid, rot));
+            ctx.beginPath();
+            // (all the layer but the video's place: its box, wide of any glow, with the place cut out)
+            ctx.rect(L.x, L.y, L.canvas.width, L.canvas.height);
+            c.forEach((v, i) => (i ? ctx.lineTo(px(v.x, x), px(v.y, y)) : ctx.moveTo(px(v.x, x), px(v.y, y))));
+            ctx.closePath();
+            ctx.clip('evenodd');
+          }
+        }
+        drawLayer();
+        ctx.restore();
+      };
+      const drawLayer = () => {
         // turned in 3-D: drawn turned (again only when the view has changed)
         const view = L.turner && e?.view && !isSameView(e.view) ? e.view : null;
         const own = view ? this.turnedLayer(L, view) : L.canvas;
@@ -1591,6 +1616,8 @@ export class Player {
     if (!ctx) return;
     // (its pictures made again when they were let go meanwhile: the window's size changed, or a font or picture arrived)
     if (this.coverWith && this.started) this.drawNow(ctx, -1, this.firedAt(performance.now()));
+    // (and with the picture of a see-through video, cut out while that played, now that the video is gone)
+    else if (this.cutOut && this.started && !this.moving) this.drawNow(ctx, -1, this.firedAt(performance.now()));
     else ctx.drawImage(this.canvas, 0, 0);
   }
 
@@ -1777,6 +1804,8 @@ export class Player {
         el.style.objectFit = 'fill';
         if (m.audio) el.style.display = 'none';
         else if (this.mediaHidden) el.style.visibility = 'hidden';
+        // (a see-through one's picture on the slide goes once it has a frame of its own)
+        if (!m.audio) el.addEventListener('loadeddata', () => { this.loaded.add(el); if (el.isConnected && this.started && el.style.opacity && !this.moving) this.paint(); }, { once: true });
         host.append(el);
         const win = () => playWindow(m, Number.isFinite(el.duration) ? el.duration : m.length);
         el.addEventListener('loadedmetadata', () => { if (el.currentTime < win().start) el.currentTime = win().start; });
@@ -1931,12 +1960,19 @@ export class Player {
     return this.keep(String(key), () => new SlideFrames(this.deck.page(i, key), this.deck.docOf(i), this.animsOf(i), this.w, this.h, this.dpr, this.fill));
   }
 
+  /** The videos' elements that have a frame to show (loaded far enough). */
+  private readonly loaded = new WeakSet<HTMLMediaElement>();
+  /** Whether a video plays over its picture, with a frame of its own showing there. */
+  private readonly showsFrame = (id: number): boolean => { const v = this.vids.get(id), on = !!v && !v.media.audio && this.loaded.has(v.el) && v.el.style.visibility !== 'hidden'; if (on) this.cutOut = true; return on; };
+  /** The slide as last drawn has a see-through video's picture cut out of it. */
+  private cutOut = false;
+
   /** Frames made once and kept, a few at a time (each is the size of the screen, or bigger). */
   private keep(id: string, make: () => SlideFrames): SlideFrames {
     let f = this.framesBy.get(id);
     if (!this.framesBy.size) this.labels = this.deck.docOf(this.i).stereo?.version ?? 0;
     if (f) this.framesBy.delete(id);
-    else f = make();
+    else { f = make(); f.playing = this.showsFrame; }
     this.framesBy.set(id, f);
     for (const old of this.framesBy.keys()) {
       if (this.framesBy.size <= 4) break;
@@ -2316,12 +2352,14 @@ export class Player {
   private drawFree(ctx: CanvasRenderingContext2D, t: number, fired: Map<string, { done: number; t: number }>): void {
     const fr = this.free!, view = fr.view;
     fr.frames ??= new SlideFrames({ ...this.deck.page(this.i), view: fr.sweep }, this.deck.docOf(this.i), this.animsOf(this.i), this.w * fr.f, this.h * fr.f, this.dpr, this.fill);
+    fr.frames.playing = this.showsFrame;
     ctx.save();
     this.drawUnder(ctx, view);
     fr.frames.drawAt(ctx, this.placeOf(view), this.done, t, fired);
     if (fr.settled) {
       const id = [view.x1, view.y1, view.x2, view.y2].map((v) => v.toFixed(2)).join(' ');
       if (fr.sharp?.id !== id) fr.sharp = { id, frames: new SlideFrames({ ...this.deck.page(this.i, this.keyNow), view }, this.deck.docOf(this.i), this.animsOf(this.i), this.w, this.h, this.dpr, this.fill) };
+      fr.sharp.frames.playing = this.showsFrame;
       fr.sharp.frames.draw(ctx, this.done, t, fired);
     }
     this.drawOver(ctx, view, [], []);
@@ -2393,6 +2431,7 @@ export class Player {
 
   /** Draw the slide showing, `t` seconds into the step being played (t < 0: none is). */
   private drawNow(ctx: CanvasRenderingContext2D, t: number, fired: Map<string, { done: number; t: number }>): void {
+    this.cutOut = false;
     if (!this.deck.slides[this.i]?.canvas) { this.current.draw(ctx, this.done, t, fired); return; }
     if (this.free) { this.drawFree(ctx, t, fired); return; }
     const m = this.moving;
@@ -2716,6 +2755,8 @@ export class Player {
     if (m?.kind === 'fly') {
       if ((now - m.t0) / 1000 >= m.dur) {
         this.moving = null;
+        // (its videos seen again first: a see-through one's picture isn't drawn under it)
+        this.veil(false);
         this.drawNow(ctx, -1, this.firedAt(now));
         this.videos(true);
         this.onChange();
@@ -2748,6 +2789,8 @@ export class Player {
       const f = Math.min(1, (now - m.t0) / 1000 / Math.max(0.01, m.dur));
       if (f >= 1) {
         this.moving = null;
+        // (its videos seen again first: a see-through one's picture isn't drawn under it)
+        this.veil(false);
         this.drawNow(ctx, -1, this.firedAt(now));
         this.videos(true);
         this.onChange();
@@ -2766,6 +2809,8 @@ export class Player {
       if (!st || t >= st.length) {
         this.moving = null;
         this.done = Math.min(this.current.stepCount, this.done + 1);
+        // (its videos seen again first: a see-through one's picture isn't drawn under it)
+        this.veil(false);
         this.drawNow(ctx, -1, this.firedAt(now));
         this.videos(true);
         this.onChange();

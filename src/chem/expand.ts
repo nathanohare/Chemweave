@@ -6,7 +6,7 @@
 import { labelIsotopeAtom, labelMarksGoTo, typedAnion, withLabelCharge } from './label-own-marks';
 import { labelCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
-import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart } from '../model';
+import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, bracketedComplex, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalAfterRing, lowestValence, maxValence, negativeChargeSite, negativeChargeSites, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, chargedDiatomic, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, unreadIon, type MiniGraph } from './labels';
@@ -22,7 +22,7 @@ import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { extraMarks, groupSide, shownValence, sideBonds } from './molfile';
 import { contactBond, onContactsOnly, wedgeEnd } from './stereo';
-import { unsaidWedges } from './label-sides';
+import { arrowStart, unsaidWedges } from './label-sides';
 import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound, readSpecies } from './species';
 import { labelWithoutCharge, radicalElectrons } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
@@ -191,7 +191,7 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   // (a complex ion in square brackets whose ligands can't be joined to its metal, [Al(H2O)6] with a 3+, stays a label)
   if (a.charge && !a.group && deg === 0 && bracketedComplex(a.label ?? '')) return null;
   if (a.label && !a.group && unreadIon(a.label, (doc.adj.get(a.id) ?? []).every((id) => outsideValence(doc.bonds.get(id)!)) ? 0 : deg, a.charge)) return null;
-  if (oxideFromLater(doc, a)) return null;
+  if (arrowFromLater(doc, a)) return null;
   const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
   // (N2 on a double bond, a diazo group: the one label whose double bond changes what it is)
   const double = !!b && joinValence(b) === 2 && a.label?.trim() === 'N2';
@@ -786,7 +786,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   // (its unpaired electron is one of the drawn atoms' already)
   const from = alone && a.radical ? { ...a, radical: undefined } : a;
   const q = shared || alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw, !!nb && !gives) ? 0 : a.charge ?? 0;
-  const ring = q > 0 && !nb && a.label ? metalAfterRing(a.label, raw.atoms.map((p) => elementNumber(p.sym) ?? 0)) : -1;
+  const ring = q > 0 && !nb && a.label ? metalAfterRing(a.label, raw.atoms.map((p) => elementNumber(p.sym) ?? 0), !!a.group) : -1;
   const site = labelChargeSite(raw, f, q, dummy, 0, ring < 0 ? undefined : ring);
   // (at the far end of the chain only: the trisulfide's middle S has its two bonds)
   const far = (i: number) => i !== f && raw.bonds.filter((b) => (b[0] === i || b[1] === i) && b[0] !== dummy && b[1] !== dummy).length < 2;
@@ -927,8 +927,11 @@ const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 13: 3, 14: 4, 15: 3,
 /** The further numbers of bonds a heavier head atom makes: a sulfoxide's or sulfone's S (4, 6), a phosphine oxide's P (5). */
 const HIGHER_VALENCES: Record<number, readonly number[]> = { 15: [5], 16: [4, 6], 33: [5], 34: [4, 6], 51: [5] };
 
-/** Whether an oxide's arrow attached to no letter leaves a label from an atom but its first, where drawing it out would put it (oxideStart). */
-const oxideFromLater = (doc: Doc, a: Atom): boolean => (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === a.id && !b.beginAttach && isOxideBond(doc, b) && oxideStart(doc, b) > 0; });
+/** Whether a dative bond leaves a label with other bonds from an atom but its first, the N of Me2NCH2 or the O of CHOH, where drawing it out would put it (arrowStart). */
+const arrowFromLater = (doc: Doc, a: Atom): boolean => {
+  const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!), others = bonds.some((b) => !outsideValence(b));
+  return bonds.some((b) => b.a1 === a.id && (others || (!b.beginAttach && isOxideBond(doc, b))) && arrowStart(doc, b) > 0);
+};
 
 /**
  * SMILES for a label with two or more bonds that stands for one atom with groups on it (PPh2 on
@@ -946,8 +949,8 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   // (nor N2 or O2, whose two atoms have a bond each or give a metal each a pair, nor a group with a bond at each
   // end, CH2CH2 or CONH: its atoms don't all go round one; labelBridge)
   if (!a.group && (diatomicOrder(a.label) || labelBridge(doc, a))) return null;
-  // (nor one an oxide's arrow leaves from an atom but its first, the N of Me2NCH2: oxideStart)
-  if (oxideFromLater(doc, a)) return null;
+  // (nor one a dative bond leaves from an atom but its first)
+  if (arrowFromLater(doc, a)) return null;
   const own = valenceOfBonds((doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
   // (a double bond to it takes two of its valence: COPh on one and a single bond is C(OPh))
   const taken = a.group ? deg : Math.max(deg, own);

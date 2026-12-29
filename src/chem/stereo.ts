@@ -66,11 +66,14 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
  * CHMe or CH(OH)CH2 (its element, and the order of its bond there), not of CH2, CO or CMe2, nor the N of NMe. Two more groups on one atom, CMe(OH), have no sides in a label.
  */
 function labelledCentre(doc: Doc, id: number, b: Bond): { g: MiniGraph; at: number; end: (bid: number) => number } | null {
-  const a = doc.atoms.get(id)!, adj = (doc.adj.get(id) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
+  const a = doc.atoms.get(id)!, all = (doc.adj.get(id) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
+  // (nor is a dative bond, CHOH's to a metal, one of its two)
+  const adj = all.filter((bid) => doc.bonds.get(bid)!.display !== 'dative');
   if (!a.label || adj.length !== 2) return null;
   const link = labelBridge(doc, a, undefined, false), g = link?.graph ?? atomLabelGraph(a, adj.reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0));
   if (!g || g.atoms.length < 2) return null;
   const end = (bid: number) => (link && bid === link.second ? link.at ?? 0 : 0), at = end(b.id), atom = g.atoms[at];
+  if (adj.length < all.length && atom.z !== 6) return null;
   const outside = adj.filter((bid) => end(bid) === at), inside = g.bonds.filter((x) => x.a === at || x.b === at).map((x) => ({ to: x.a === at ? x.b : x.a, order: x.order })).filter((x) => g.atoms[x.to].z !== 1 || !!g.atoms[x.to].iso);
   if (outside.length + inside.length < 3 || (outside.length > 1 && inside.length > 1) || !hasImplicitH(atom.z)) return null;
   if ((atom.z === 7 || atom.z === 8) && !atom.charge && !a.charge) return null;
@@ -112,7 +115,7 @@ export function centreRank(doc: Doc, id: number): 0 | 1 | 2 {
   return others + masses.size >= 3 && !alike ? 2 : 1;
 }
 /** Elements whose three bonds and lone pair hold still: P, S, As, Se, Sb and Te. */
-const PYRAMIDAL = new Set([15, 16, 33, 34, 51, 52]);
+export const PYRAMIDAL: ReadonlySet<number> = new Set([15, 16, 33, 34, 51, 52]);
 /** Whether an atom's double bond goes on to another at its far end, as an allene's. */
 const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).some((bid) => {
   const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
@@ -1665,10 +1668,10 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     if (!t) {
       // the typed text goes too, so it isn't shown where the rules can't decide (or haven't yet);
       // the text it was typed over (a file's) comes back
-      if (a.stereoLabel?.manual) doc.updateAtom(id, { stereoLabel: untyped(a.stereoLabel) });
+      if (a.stereoLabel?.manual) doc.updateAtom(id, { stereoLabel: untyped(a.stereoLabel, measure) });
       return;
     }
-    const p = atomStereoPlace(doc, a, t, measure);
+    const p = atomStereoPlace(doc, a.stereoLabel?.manual ? { ...a, stereoLabel: untyped(a.stereoLabel, measure) } : a, t, measure);
     doc.updateAtom(id, { showStereo: true, stereoLabel: { text: t, dx: p.x - a.x, dy: p.y - a.y, size: p.size, italic: p.italic || undefined, manual: true, ...typedOverOf(a.stereoLabel), ...placedFor(a.stereoLabel) } });
   } else {
     const b = doc.bonds.get(id);
@@ -1676,10 +1679,10 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     if (!t) {
       // the typed text goes too, so it isn't shown where the rules can't decide (or haven't yet);
       // the text it was typed over (a file's) comes back
-      if (b.stereoLabel?.manual) doc.updateBond(id, { stereoLabel: untyped(b.stereoLabel) });
+      if (b.stereoLabel?.manual) doc.updateBond(id, { stereoLabel: untyped(b.stereoLabel, measure) });
       return;
     }
-    const p = bondStereoPlace(doc, b, t, measure);
+    const p = bondStereoPlace(doc, b.stereoLabel?.manual ? { ...b, stereoLabel: untyped(b.stereoLabel, measure) } : b, t, measure);
     const m = doc.atoms.get(b.a1)!, n = doc.atoms.get(b.a2)!;
     doc.updateBond(id, { showStereo: true, stereoLabel: { text: t, dx: p.x - (m.x + n.x) / 2, dy: p.y - (m.y + n.y) / 2, size: p.size, italic: p.italic || undefined, manual: true, ...typedOverOf(b.stereoLabel), ...placedFor(b.stereoLabel) } });
   }
@@ -1729,9 +1732,13 @@ function typedOverOf(l: StereoLabel | undefined): Pick<StereoLabel, 'typedOver'>
 /** Whether a label typed over this one has a place and size Chemweave gave it (`auto`): when the typing is taken away it follows Settings again. */
 const placedFor = (l: StereoLabel | undefined): Pick<StereoLabel, 'auto'> => (!l || l.auto ? { auto: true } : {});
 
-/** A typed label with its typing taken away: the text it was typed over, or none (review F057). */
-function untyped(l: StereoLabel): StereoLabel {
+/**
+ * A typed label with its typing taken away: the text it was typed over, or none (review F057). It goes back to where it was
+ * before the typing, which moved it by placedShift (a label dragged since keeps what it was dragged by).
+ */
+function untyped(l: StereoLabel, measure: Measure): StereoLabel {
   const { typedOver, manual: _m, fromFile: _f, ...rest } = l;
   void _m; void _f;
-  return { ...rest, text: typedOver?.text ?? '', ...(typedOver?.fromFile ? { fromFile: true } : {}) };
+  const was: StereoLabel = { ...rest, text: typedOver?.text ?? '', ...(typedOver?.fromFile ? { fromFile: true } : {}) };
+  return { ...was, dx: l.dx - placedShift(was, l.text, measure) };
 }
