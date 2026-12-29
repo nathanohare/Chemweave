@@ -1982,7 +1982,7 @@ export class SheetMode {
     // (the sheet may have changed meanwhile: the sort is of the sheet it was asked on)
     if (!this.editSheet(s, descending ? 'Sort Largest to Smallest' : 'Sort Smallest to Largest', (sh) => sh.sort(t.data, [{ col, descending }]))) return;
     const what = s.cell(t.data.r1, col)?.structure ? ' (structures by molecular weight)' : '';
-    this.host.flash(`Sorted ${rowCount(t.data.r2 - t.data.r1 + 1)} by column ${colName(col)}${what}.`);
+    this.host.flash(`Sorted ${rowCount(t.data.r2 - t.data.r1 + 1 - s.filteredRows(t.data))} by column ${colName(col)}${what}.`);
   }
 
   /** Whether the cells sorted by have their values: structures sort by their weight, and formulas of them by their result, either of which may still be being worked out (waited for; false, and said, when they can't be had). */

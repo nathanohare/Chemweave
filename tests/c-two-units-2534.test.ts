@@ -29,7 +29,7 @@ describe('a boiling point in two units with one pressure', () => {
   });
   it('finds the pressure after a size in mm, and no small one in "2 x 1000 mm"', () => {
     expect(readBoilingPoint(['100 °C (2 mm × 5 mm) at 0.1 atm'])).toEqual(readBoilingPoint(['100 °C at 0.1 atm']));
-    expect(kb('100 °C (2 mm × 5 mm) at 0.1 atm')).toEqual([null, false]);
+    expect(kb('100 °C (2 mm × 5 mm) at 0.1 atm')).toEqual(kb('100 °C at 0.1 atm'));
     expect([readBoilingPoint(['180 °C at 2 x 1000 mm']), kb('180 °C at 2 x 1000 mm')]).toEqual([null, [null, false]]);
     expect(readBoilingPoint(['56 °C (Pvapor = 230 mm Hg at 25 °C)'])).toMatchObject({ c: 56, estimate: false });
   });

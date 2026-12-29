@@ -865,6 +865,8 @@ export class SheetData {
     const header = check('My data has headers', t.header !== null);
     const caseBox = check('Case sensitive');
     const across = check('Sort left to right (sort the columns, by rows)');
+    const filtered = s.filteredRows(all) > 0;
+    const hiddenToo = check('Sort rows hidden by the filter too');
     type Level = { key: HTMLSelectElement; order: HTMLSelectElement; custom: HTMLInputElement; line: HTMLElement };
     const levels: Level[] = [];
     const list = el('div', 'sd-levels');
@@ -938,6 +940,11 @@ export class SheetData {
     // the options mean something else left to right (rows, not columns), so each level starts again
     across.box.addEventListener('change', () => levels.forEach((l, i) => { keyOptions(l.key); l.key.value = defaultKey(l.key, i); }));
     w.form.append(bar, list, header.row, caseBox.row, across.row);
+    // (only where a filter hides rows; columns sorted left to right move whole, hidden rows and all)
+    if (filtered) {
+      w.form.append(hiddenToo.row);
+      across.box.addEventListener('change', () => { hiddenToo.box.disabled = across.box.checked; });
+    }
     w.onOk(() => {
       const keys = levels.map((l) => ({
         col: Number(l.key.value),
@@ -949,10 +956,11 @@ export class SheetData {
       // the header row (or, left to right, nothing: Excel's headers are only for top to bottom)
       const R: Range = byCols ? all : { ...all, r1: header.box.checked ? all.r1 + 1 : all.r1 };
       if (byCols ? R.c2 <= R.c1 : R.r2 <= R.r1) return byCols ? 'There is only one column to sort.' : 'There is only one row to sort.';
-      const opts = { caseSensitive: caseBox.box.checked, byColumns: byCols };
+      const opts = { caseSensitive: caseBox.box.checked, byColumns: byCols, filteredToo: hiddenToo.box.checked };
+      const moved = R.r2 - R.r1 + 1 - (opts.filteredToo ? 0 : s.filteredRows(R));
       const go = () => {
         if (this.host.edit('Sort', (sh) => sh.sort(R, keys, opts)) === false) return;
-        this.host.flash(`Sorted ${byCols ? `${R.c2 - R.c1 + 1} columns` : rowCount(R.r2 - R.r1 + 1)} by ${keys.length} level${keys.length === 1 ? '' : 's'}.`);
+        this.host.flash(`Sorted ${byCols ? `${R.c2 - R.c1 + 1} columns` : rowCount(moved)} by ${keys.length} level${keys.length === 1 ? '' : 's'}.`);
       };
       // (values still being calculated are waited for, as Sort Smallest to Largest does: the rows would be sorted without them)
       const ready = this.host.sortReady?.(s, keys.map((k) => (byCols ? { ...R, r1: k.col, r2: k.col } : { ...R, c1: k.col, c2: k.col }))) ?? true;

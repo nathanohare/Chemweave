@@ -18,8 +18,10 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 /** "1,1′-Bi-2-naphthol" can be long: names longer than this are folded away in the panel. */
 const LONG_NAME = 60;
 
-function values(label: string, v: string[]): string {
-  return v.length ? `<tr><th>${label}</th><td>${v.map(esc).join('<br>')}</td></tr>` : '';
+function values(label: string, v: string[], ofSolution: string[] = []): string {
+  const row = (name: string, list: string[]) => (list.length ? `<tr><th>${name}</th><td>${list.map(esc).join('<br>')}</td></tr>` : '');
+  // (a solution's value on a row of its own, so that it isn't taken for the compound's)
+  return row(label, v.filter((t) => !ofSolution.includes(t))) + row(`${label} (solution)`, v.filter((t) => ofSolution.includes(t)));
 }
 
 /** The section for structure i in the Analysis panel. */
@@ -39,7 +41,7 @@ export function pubchemHtml(state: PubChemState, i: number): string {
         ${h.statements.length ? `<ul class="pc-h">${h.statements.map((s) => `<li><b>${esc(s.code)}</b> ${esc(s.text)}</li>`).join('')}</ul>` : ''}
       </details>`
     : '<p class="muted small">No GHS hazard classification on PubChem.</p>';
-  const measured = values('Melting point', c.meltingPoint) + values('Boiling point', c.boilingPoint) + values('Density', c.density);
+  const measured = values('Melting point', c.meltingPoint, c.ofSolution?.meltingPoint) + values('Boiling point', c.boilingPoint, c.ofSolution?.boilingPoint) + values('Density', c.density, c.ofSolution?.density);
   return `<div class="pubchem">
     <details class="pc" open><summary${measured ? ' data-info="Measured values as each source reports them."' : ''}>PubChem</summary>
     ${state.note ? `<p class="warn small">${esc(state.note)}</p>` : ''}${state.as === 'drawn' ? `<p class="warn small">${esc(foundAsText(state.as))}</p>` : ''}<table>

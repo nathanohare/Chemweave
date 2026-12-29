@@ -28,9 +28,9 @@ export const SLASH_REMARK = /\/\s*(?!(?:cu|cubic|c?m|c?m[23³]|dm[3³]?|cc|m?l|l
 const STRENGTH = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//;
 /**
  * A solution's value said without slashes: "(14% aqueous solution, 20 °C)", "111 °C in solution", "at 20 °C in
- * water solution", "at 760 mm Hg (water)"; "(100% solution)" is the compound itself.
+ * water solution", "at 760 mm Hg (water)", "(37% in water)", "(37% aq.)", "(1 M solution)"; "(100% solution)" is the compound itself.
  */
-const IN_SOLUTION = /\(\s*(?!100 ?%)\d+(?:\.\d+)?(?: ?[-–] ?\d+(?:\.\d+)?)? ?%[^()]{0,30}\b(?:solutions?|solns?)\b|(?:\b(?:in|for|of|as|over) (?:an? |the )?(?:water|aqueous|saturated)|(?:[CFK]|Hg|\d)\)? in) (?:solutions?|solns?)\b|\( ?water ?\)/i;
+const IN_SOLUTION = /\(\s*(?!100 ?%)\d+(?:\.\d+)?(?: ?[-–] ?\d+(?:\.\d+)?)? ?%[^()]{0,30}\b(?:solutions?|solns?)\b|\(\s*(?!100 ?%)\d+(?:\.\d+)? ?(?:(?:wt|vol)\.? ?)?% ?(?:w\/[wv] ?|v\/v ?)?(?:aq\b|in (?:water|H2O|H₂O)\b)|\(\s*\d+(?:\.\d+)? ?M (?:aq\.? )?(?:solutions?|solns?)\b|(?:\b(?:in|for|of|as|over) (?:an? |the )?(?:water|aqueous|saturated)|(?:[CFK]|Hg|\d)\)? in) (?:solutions?|solns?)\b|\( ?water ?\)/i;
 /** A solution named before its values: "Solution: 225 °F", "88% solution: 42 °C"; "100% solution:" is the compound itself. */
 const OF_SOLUTION = /(?:^|[^%\d] ?|(?!100 ?%)\b\d+(?:\.\d+)? ?% ?)\b(?:solutions?|solns?)\.? ?:/i;
 const DISSOLVED = /\b(?:aq|aqueous|solns?|solutions?|slurry|emulsions?|mixtures?|in water)\b/i;

@@ -288,6 +288,8 @@ export interface SortOptions {
   caseSensitive?: boolean;
   /** Sort the columns of the block left to right (by rows) instead of its rows. */
   byColumns?: boolean;
+  /** Sort the rows a filter hides among the others; they stay where they are otherwise, as in Excel. */
+  filteredToo?: boolean;
 }
 
 /** What the sheet needs from the chemistry engine. Answers that aren't ready are #BUSY!; `ready` is called when they are. */
@@ -3333,7 +3335,9 @@ export class Sheet {
   /**
    * Sort the rows of a block by some columns (the first key first), or with `byColumns` its
    * columns by some rows. Empty cells go last either way, as in Excel. Structures sort by
-   * molecular weight. Formulas move with their rows (or columns), and so do notes.
+   * molecular weight. Formulas move with their rows (or columns), and so do notes. The rows a
+   * filter hides stay where they are, and the others are sorted around them, as in Excel (or are
+   * sorted too, with `filteredToo`).
    */
   sort(r: Range, keys: SortKey[], opts: SortOptions = {}): void {
     const across = !!opts.byColumns;
@@ -3341,8 +3345,14 @@ export class Sheet {
     // (a block far longer than what it holds sorts only the lines holding something: the empty
     // ones would come last, in their order, and are left out of the work, not out of the result)
     const sparse = this.sortLines(r, across);
-    const lines: number[] = sparse ?? [];
-    if (!sparse) for (let i = first; i <= (across ? r.c2 : r.r2); i++) lines.push(i);
+    const skip = across || opts.filteredToo ? () => false : this.filteredOut();
+    // the rows left where they are, in order; `rank` numbers the other lines from the top, and `slot` is the line of a number
+    const left = across ? [] : [...this.hiddenRows.keys()].filter((row) => row >= r.r1 && row <= r.r2 && skip(row)).sort((a, b) => a - b);
+    const under = (list: number[], line: number) => { let lo = 0, hi = list.length; while (lo < hi) { const m = (lo + hi) >> 1; if (list[m] < line) lo = m + 1; else hi = m; } return lo; };
+    const rank = (line: number) => line - first - under(left, line);
+    const slot = (n: number) => { let lo = 0, hi = left.length; while (lo < hi) { const m = (lo + hi) >> 1; if (left[m] - first - m <= n) lo = m + 1; else hi = m; } return first + n + lo; };
+    const lines: number[] = [];
+    if (sparse) { for (const i of sparse) if (!skip(i)) lines.push(i); } else for (let i = first; i <= (across ? r.c2 : r.r2); i++) if (!skip(i)) lines.push(i);
     const keyValue = (line: number, at: number): Value => {
       const [row, col] = across ? [at, line] : [line, at];
       const c = this.cell(row, col);
@@ -3380,8 +3390,7 @@ export class Sheet {
     // the lines with a key, in their order)
     const isEmpty = (x: Value) => x === null || x === '';
     const keyedLines = sparse ? keyed.filter((x) => !x.k.every(isEmpty)).map((x) => x.line).sort((a, b) => a - b) : [];
-    const before = (line: number) => { let lo = 0, hi = keyedLines.length; while (lo < hi) { const m = (lo + hi) >> 1; if (keyedLines[m] < line) lo = m + 1; else hi = m; } return lo; };
-    const dest = keyed.map((x, i) => (!sparse || i < keyedLines.length ? first + i : first + keyedLines.length + (x.line - first) - before(x.line)));
+    const dest = keyed.map((x, i) => slot(!sparse || i < keyedLines.length ? i : keyedLines.length + rank(x.line) - under(keyedLines, x.line)));
     if (keyed.every((x, i) => x.line === dest[i])) return;
     this.assign('lastSort', { ...r, before: this.lastSort });
     const width = across ? r.r2 - r.r1 + 1 : r.c2 - r.c1 + 1;
@@ -3499,6 +3508,14 @@ export class Sheet {
     if (!this.hiddenRows.size) return () => false;
     const rows = this.filter ? this.filterRows() : null;
     return (row) => this.hiddenRows.get(row) === 'filter' || (!!rows && row >= rows.r1 && row <= rows.r2 && this.hiddenRows.has(row));
+  }
+
+  /** How many of a block's rows are hidden in the filtered list. */
+  filteredRows(r: Range): number {
+    const out = this.filteredOut();
+    let n = 0;
+    for (const row of this.hiddenRows.keys()) if (row >= r.r1 && row <= r.r2 && out(row)) n++;
+    return n;
   }
 
   /** Hide the rows that fail the filter's conditions and show the rest (as Excel, once, not as cells change). */
