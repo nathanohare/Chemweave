@@ -21,7 +21,7 @@ import { readOds, isOds } from './ods';
 import { ODF_PASSWORD_NOTE } from './sheet-sniff';
 import { baseName } from './path-name';
 import { PASSWORD_NOTE, passwordKind, odfWithPassword } from './ooxml';
-import { sdHeader, sdTitle, sdValue } from './sd-text';
+import { sdHeader, sdTitle, sdValue, titleCut } from './sd-text';
 import { TITLE, TITLE_HEAD, cellText, sdfPlan, structureColumn } from './sdf-plan';
 import { withoutBom } from '../text/bom';
 import { guessCodePage } from '../text/code-page';
@@ -75,10 +75,12 @@ export async function readSheetFile(bytes: Uint8Array, name: string, deps: Sheet
  * Save a workbook in the format its name ends with. `notes`, when given, is told in sentences what an SD file's
  * molfiles hold differently from the structures (molNoteSentences).
  */
-export async function writeSheetFile(book: Workbook, name: string, deps: SheetFileDeps, notes?: string[]): Promise<Uint8Array | string> {
+export async function writeSheetFile(book: Workbook, name: string, deps: SheetFileDeps, notes?: string[], opts: { sheet?: Sheet; whole?: boolean } = {}): Promise<Uint8Array | string> {
+  // (the sheet a CSV or SD file is of: read now, before any wait in which another sheet may be shown)
+  const showing = opts.sheet ?? book.sheet;
   const ext = extOf(name);
   const sd = ext === 'sdf' || ext === 'sd';
-  const sdText = () => { const mols: MolNoteSource[] = []; const text = sdfText(book.sheet, book.drawingStyle, mols); notes?.push(...molNoteSentences(mols)); return text; };
+  const sdText = () => { const mols: MolNoteSource[] = []; const text = sdfText(showing, book.drawingStyle, mols); notes?.push(...molNoteSentences(mols)); return text; };
   // structures' SMILES (and property columns) must be worked out before saving
   book.recalc();
   // (bounded: a formula that asks the engine something new on every recalculation can't hold a save forever)
@@ -90,17 +92,17 @@ export async function writeSheetFile(book: Workbook, name: string, deps: SheetFi
   // only while the engine can't work anything out: one structure it skipped while it works is that
   // cell's own error, saved as the error it is, not a reason to refuse the whole file
   if (!deps.failure?.()) {
-    if (ext === 'csv') return '\ufeff' + csvText(book.sheet);
+    if (ext === 'csv') return '\ufeff' + csvText(showing);
     if (sd) return sdText();
-    return writeXlsx(book, deps, { macros: ext === 'xlsm', notes });
+    return writeXlsx(book, deps, { macros: ext === 'xlsm', notes, whole: opts.whole });
   }
-  const sheets = ext === 'csv' || sd ? [book.sheet] : book.sheets;
+  const sheets = ext === 'csv' || sd ? [showing] : book.sheets;
   for (const s of sheets) {
     const failed = s.chemistryFailures.values().next().value;
     if (failed) throw new Error(`${deps.failure?.() ?? failed.detail} The file was not saved because some chemistry results could not be calculated.`);
   }
   if (ext === 'csv' || sd) {
-    const s = book.sheet;
+    const s = showing;
     const molCol = sd ? structureColumn(s) : -1;
     for (const [key, cell] of s.cells) {
       if (!cell.structure || colOf(key) === molCol) continue;
@@ -108,9 +110,9 @@ export async function writeSheetFile(book: Workbook, name: string, deps: SheetFi
       if (failed instanceof ChemistryEngineError) throw new Error(`${deps.failure?.() ?? failed.detail} The file was not saved because some structures could not be written as SMILES. Saving as .xlsx keeps the drawn structures.`);
     }
   }
-  if (ext === 'csv') return '﻿' + csvText(book.sheet);
+  if (ext === 'csv') return '﻿' + csvText(showing);
   if (sd) return sdText();
-  return writeXlsx(book, deps, { macros: ext === 'xlsm', notes });
+  return writeXlsx(book, deps, { macros: ext === 'xlsm', notes, whole: opts.whole });
 }
 
 /** Says that a workbook's macros are kept but never run (and lost when it is saved as .xlsx). */
@@ -336,7 +338,22 @@ export function readSdRecords(text: string): { records: SdRecord[]; truncated: n
     }
     out.push({ molblock, title: lines[0].trim(), data });
   }
+  // (a name cut to fit the title line is whole in an item of its own: sdfText. Another program's item of that name stays one)
+  const isWhole = (v: string, r: SdRecord) => r.title !== '' && titleCut(v) && sdTitle(v).trim() === r.title;
+  const tags = new Set(out.flatMap((r) => r.data.map(([k]) => k).filter((k) => FULL_TITLE.test(k))));
+  // (of several, the last by number: fullTitle passes the names that columns have)
+  const number = (t: string) => Number(/\((\d+)\)$/.exec(t)?.[1] ?? 1);
+  const tag = [...tags].sort((a, b) => number(b) - number(a)).find((t) => out.every((r) => r.data.every(([k, v]) => k !== t || isWhole(v, r))));
+  if (tag !== undefined) for (const r of out) { const i = r.data.findIndex(([k]) => k === tag); if (i >= 0) r.title = r.data.splice(i, 1)[0][1].replace(/^ (?=\$\$\$\$)/, ''); }
   return { records: out, truncated };
+}
+
+/** The data item a name too long for a record's title line is written to whole: Full Name, or Full Name (2) beside a column of that name. */
+const FULL_TITLE = /^Full Name(?: \(\d{1,4}\))?$/;
+function fullTitle(headers: ReadonlySet<string>): string {
+  let tag = 'Full Name';
+  for (let n = 2; headers.has(tag); n++) tag = `Full Name (${n})`;
+  return tag;
 }
 
 /** The note for SD records left out because they were cut short. */
@@ -386,6 +403,9 @@ export function readSdf(
     // (a sheet ends at column XFD: items past it are left out, and said so)
     if (fields.length + (named ? 2 : 1) > MAX_COLS) { wide = fields.length + (named ? 2 : 1) - MAX_COLS; fields.length = MAX_COLS - (named ? 2 : 1); }
     const head = ['Structure', ...(named ? ['Name'] : []), ...fields];
+    /** Each item's columns: a record looks up its own few, not every item the file has. */
+    const columns = new Map<string, number[]>();
+    fields.forEach((f, i) => { const at = i + (named ? 2 : 1), had = columns.get(f); if (had) had.push(at); else columns.set(f, [at]); });
     // (the headers and titles are names, kept as literal text: a field named 2024 or 1/2, or a
     // title 00123, is not read as a number, a date or a formula)
     head.forEach((h, c) => { s.setInput(0, c, textInput(h)); });
@@ -406,18 +426,13 @@ export function readSdf(
       // (a record that can't be read at all is counted once, as unreadable, not also as not laid out flat)
       if (!contents) failed++;
       else if (more.flatFailed?.[i]) flatLost++;
-      let c = 1;
-      if (named) { if (rec.title) s.setInput(r, c, textInput(rec.title)); c++; }
+      if (named && rec.title) s.setInput(r, 1, textInput(rec.title));
       // (each item in the next of its header's columns, in the order the record gives them)
-      const left = new Map<string, string[]>();
-      for (const [k, v] of rec.data) { const l = left.get(k); if (l) l.push(v); else left.set(k, [v]); }
       const next = new Map<string, number>();
-      for (const f of fields) {
-        const n = next.get(f) ?? 0;
-        next.set(f, n + 1);
-        const v = left.get(f)?.[n];
-        if (v !== undefined && v !== '') s.setInput(r, c, sdfInput(v.includes('\n') ? v : v.trim()));
-        c++;
+      for (const [k, v] of rec.data) {
+        const n = next.get(k) ?? 0, c = columns.get(k)?.[n];
+        next.set(k, n + 1);
+        if (c !== undefined && v !== '') s.setInput(r, c, sdfInput(v.includes('\n') ? v : v.trim()));
       }
     });
     s.setFrozen(1, 0);
@@ -471,6 +486,7 @@ export function sdfText(s: Sheet, style: DocStyle, mols?: MolNoteSource[]): stri
   const plan = sdfPlan(s);
   if (!plan) throw new Error('There are no structures in this sheet to save as an SD file.');
   const { titleCol } = plan;
+  const tag = fullTitle(new Set(plan.records.flatMap(({ data }) => data.map(([h]) => (h === TITLE ? '' : sdHeader(h))))));
   const out: string[] = [];
   // (as Save As MOL writes a drawing: writeMolFile)
   const written = (d: Doc): string => { const ex = molfileToSave(d, [...d.atoms.keys()]); mols?.push(ex); return ex.molblock.replace(/\n$/, ''); };
@@ -481,11 +497,15 @@ export function sdfText(s: Sheet, style: DocStyle, mols?: MolNoteSource[]): stri
       : st?.contents.atoms.length ? written(structureDoc(st.contents, style)) : null;
     if (!mb) mb = `\n${molProgramLine()}\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END`;
     const lines = mb.replace(/\r\n?/g, '\n').split('\n');
-    lines[0] = titleCol !== undefined ? sdTitle(cellText(s, r, titleCol)) : '';
+    const title = titleCol !== undefined ? cellText(s, r, titleCol) : '';
+    lines[0] = sdTitle(title);
     out.push(lines.join('\n'));
+    // (a title line holds 80 characters: a longer name is written whole as an item, and read back from there)
+    if (titleCut(title)) out.push(`> <${tag}>`, sdValue(title), '');
     for (const [h, v] of data) {
       if (h === TITLE) continue;
-      out.push(`> <${sdHeader(h)}>`, sdValue(v), '');
+      const item = sdValue(v);
+      out.push(`> <${sdHeader(h)}>${item ? `\n${item}` : ''}`, '');
     }
     out.push('$$$$');
   }

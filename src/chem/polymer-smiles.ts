@@ -8,7 +8,8 @@ import type { Vec } from '../geom';
 import { minOf, pushAll } from '../io/min-max';
 import { flagOwners as flagOwnersOf } from './chiral-flag';
 import { toMolfile } from './molfile';
-import { expandNumbered, groupsRound, ionLabel, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup } from './polymer';
+import { v30Lines } from './molfile-header';
+import { expandNumbered, groupsRound, ionLabel, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, unitOf } from './polymer';
 import type { PlacedSpecies } from './species';
 
 /** What the chemistry engine is asked for a polymer: its molfile, and each repeat unit's and the end groups'. */
@@ -29,11 +30,18 @@ export interface PolymerForm {
 /** A polymer's SMILES (a CXSMILES with its repeat groups), its repeat unit's (several, with a dot between them), and that unit with the end groups, each on its own (what a search reads). */
 export interface PolymerSmiles { smiles: string; unit: string; parts: string }
 
-/** Whether a structure has a polymer's repeat group: one labeled with a letter or a range, not a count. */
+/**
+ * Whether a structure has a polymer's repeat group: one labeled with a letter or a range, not a
+ * count. A molecule of its own drawn inside the brackets, a solvent or a counterion beside the
+ * chain, is no polymer: the repeat group has to be one of this structure's (unitOf), with a bond of
+ * its own crossing a bracket.
+ */
 export function isPolymer(atoms: Iterable<number>, groups: readonly RepeatGroup[]): boolean {
   if (!groups.some((g) => g.count === null)) return false;
   const ids = new Set(atoms);
-  return groups.some((g) => g.count === null && !ionLabel(g.text) && g.inner.some((id) => ids.has(id)));
+  // (unitOf: a chain's brackets are this structure's only where one of the bonds crossing them is
+  // its own, so a counterion or another molecule drawn inside them is no polymer)
+  return groups.some((g) => g.count === null && !ionLabel(g.text) && unitOf(g, ids));
 }
 
 /** What is said of a reaction's polymers in a file that has one unit of each, with their names where they have one; '' with none. */
@@ -86,7 +94,9 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
   groups = groups.filter((g) => !ionLabel(g.text));
   const x = expandNumbered(doc, atoms, groups, undefined, species);
   const mine = new Set(atoms);
-  const left = x ? x.left : groups.filter((g) => g.count !== 1 && g.inner.some((id) => mine.has(id)));
+  // (the groups this structure is a unit of: a chain's brackets with a counterion of another
+  // structure inside them are not among them, as isPolymer counts them)
+  const left = x ? x.left : groups.filter((g) => g.count !== 1 && unitOf(g, mine));
   if (left.some((g) => g.count !== null)) return null;
   const d = x?.doc ?? doc, ids = x?.ids ?? [...atoms];
   const typed = speciesDrawnOut<PlacedSpecies & { from?: Vec; made?: MadeFor }>(species, x);
@@ -243,13 +253,6 @@ function joinMolfiles(list: readonly string[]): string | null {
   return ['', '', '', '  0  0  0     0  0            999 V3000', ...out.flatMap(v30Lines), 'M  END', ''].join('\n');
 }
 
-/** One line of a V3000 molfile, in pieces of at most 80 characters with a "-" where it goes on. */
-function v30Lines(text: string): string[] {
-  const out: string[] = [];
-  let rest = text;
-  while (rest.length > 72) { out.push(`M  V30 ${rest.slice(0, 72)}-`); rest = rest.slice(72); }
-  return [...out, `M  V30 ${rest}`];
-}
 
 /**
  * The pieces of a polymer (each one's SMILES and its molfile) as one SMILES. Two with and/or stereo
@@ -332,13 +335,17 @@ function unitCount(typed: string): string {
 async function markedSmiles(form: PolymerForm, order: readonly number[], toSmiles: (mol: string) => Promise<string | null>): Promise<string | null> {
   // (an atom with a map number of its own goes with a mark for both: which of `own` it has, and its set)
   const base = Math.max(0, ...form.sets) + 1, own = [0, ...new Set((form.maps ?? []).filter((n) => n))];
-  if (base * own.length > SETS_MOST + 1) return form.maps ? markedSmiles({ ...form, maps: undefined }, order, toSmiles) : null;
-  const mapped = await toSmiles(withAtomMaps(form.molblock, form.sets.map((n, i) => (n ? order[n - 1] : 0) + base * own.indexOf(form.maps?.[i] ?? 0))));
+  const at = new Map(own.map((n, i) => [n, i])), marks = form.sets.map((n, i) => (n ? order[n - 1] : 0) + base * at.get(form.maps?.[i] ?? 0)!);
+  // (too many to number every pair of a set and a map number: only the pairs there are, in the same order, 0 still 0)
+  const used = base * own.length > SETS_MOST + 1 ? [...new Set([0, ...marks])].sort((a, b) => a - b) : null;
+  if (used && used.length > SETS_MOST + 1) return form.maps ? markedSmiles({ ...form, maps: undefined }, order, toSmiles) : null;
+  const place = used && new Map(used.map((n, i) => [n, i]));
+  const mapped = await toSmiles(withAtomMaps(form.molblock, place ? marks.map((n) => place.get(n)!) : marks));
   if (!mapped) return null;
   const [body, fields] = splitFields(mapped);
   const numbers: number[] = [];
   const written = (plain: boolean) => body.replace(SMILES_ATOM, (atom) => {
-    const n = /:(\d+)\]$/.exec(atom), mark = n ? Number(n[1]) : 0, map = own[Math.floor(mark / base)];
+    const n = /:(\d+)\]$/.exec(atom), written = n ? Number(n[1]) : 0, mark = used ? used[written] ?? 0 : written, map = own[Math.floor(mark / base)];
     if (!plain) numbers.push(mark % base);
     if (!n) return atom;
     const sym = atom.slice(1, n.index);

@@ -90,6 +90,17 @@ function decoded(bytes: Uint8Array, charset?: string): string {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
 }
 
+/** What stands after each boundary of a multipart body, to the next: a boundary is a line of its own (RFC 2046, 5.1.1), the same letters inside a line are text. The last starts with its "--". */
+function partsOf(body: string, mark: string): string[] {
+  const parts: string[][] = [];
+  for (const line of body.split('\n')) {
+    const end = line.trimEnd();
+    if (end === mark || end === `${mark}--`) parts.push([line.slice(mark.length)]);
+    else parts[parts.length - 1]?.push(line);
+  }
+  return parts.map((lines) => lines.join('\n'));
+}
+
 /** The HTML of a web page saved as one file (MHTML: RFC 2557, its parts and encodings RFC 2045 and 2046), or null when it has none. */
 function webArchiveHtml(text: string, depth: number): string | null {
   // (blank lines before the headers, as after a part's boundary)
@@ -104,7 +115,7 @@ function webArchiveHtml(text: string, depth: number): string | null {
   if (/^multipart\//i.test(type)) {
     const m = /boundary=(?:"([^"]{1,200})"|([^\s;]{1,200}))/i.exec(type);
     if (!m || depth >= 4) return null;
-    for (const part of body.split(`--${m[1] ?? m[2]}`).slice(1)) {
+    for (const part of partsOf(body, `--${m[1] ?? m[2]}`)) {
       const got = part.startsWith('--') ? null : webArchiveHtml(part, depth + 1);
       if (got !== null) return got;
     }

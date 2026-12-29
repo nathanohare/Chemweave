@@ -494,13 +494,25 @@ export function enhancedGroupsFor(existing: Doc | Iterable<Atom>, incoming: read
   return enhancedGroupsFrom(used, incoming);
 }
 
+/** The enhanced stereo groups of some atoms, each with its atoms: abs, and each AND or OR group, told apart by its number. */
+export function enhancedCenters<T extends Pick<Atom, 'enhStereo'>>(atoms: Iterable<T>): { type: EnhancedStereo['type']; atoms: T[] }[] {
+  const out = new Map<string, { type: EnhancedStereo['type']; atoms: T[] }>();
+  for (const a of atoms) {
+    // (one with no type, as a damaged file can have, is in no group)
+    if (!a.enhStereo?.type) continue;
+    const { type, group } = a.enhStereo, key = type === 'abs' ? type : `${type} ${group ?? 1}`, g = out.get(key);
+    if (g) g.atoms.push(a); else out.set(key, { type, atoms: [a] });
+  }
+  return [...out.values()];
+}
+
 /** The AND and OR group numbers a drawing's atoms use (kept up to date by enhancedGroupsFrom as structures are added). */
 export interface UsedStereoGroups { and: Set<number>; or: Set<number> }
 
 /** The AND and OR group numbers these atoms use, read once. */
 export function usedStereoGroups(existing: Doc | Iterable<Atom>): UsedStereoGroups {
   const used: UsedStereoGroups = { and: new Set<number>(), or: new Set<number>() };
-  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
+  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo?.type === 'and' || a.enhStereo?.type === 'or') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
   return used;
 }
 
@@ -515,7 +527,7 @@ export function enhancedGroupsFrom(used: UsedStereoGroups, incoming: readonly (E
   const map = { and: new Map<number, number>(), or: new Map<number, number>() };
   // (the drawing's own numbers are taken too, so two of its groups never become one)
   const taken = { and: new Set(before.and), or: new Set(before.or) };
-  for (const e of incoming) if (e && e.type !== 'abs') taken[e.type].add(e.group ?? 1);
+  for (const e of incoming) if (e?.type === 'and' || e?.type === 'or') taken[e.type].add(e.group ?? 1);
   return (type, group) => {
     const m = map[type];
     if (!m.has(group)) {
@@ -590,6 +602,16 @@ export interface StereoInfo {
   asFirst?(kind: 'a' | 'b', id: number): boolean;
   /** What the rules first worked out for a label from ChemDraw's file that has been asked about (asFirst); undefined when nothing was. */
   firstOf?(kind: 'a' | 'b', id: number): string | null | undefined;
+  /**
+   * True while nothing has been worked out for it since its structure changed, or the engine failed
+   * on it: what it shows is what it showed before, which may now be wrong. A file made of the
+   * drawing leaves such a label out rather than write one that says the wrong thing.
+   */
+  stale?(kind: 'a' | 'b', id: number): boolean;
+  /** All the atoms `stale` is true of, asked once for a file rather than atom by atom. */
+  staleAtoms?(): ReadonlySet<number>;
+  /** The drawing is going to be swapped for another: gives back what was first read of it, which is of the other no longer. */
+  forgetFirst?(): ReadonlyMap<string, string | null>;
   /** Changes whenever a label does. */
   readonly version?: number;
   /** False while labels shown are still being worked out (chem/off-screen-stereo.ts). */
@@ -608,11 +630,12 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
   if (!info) return null;
   // (nothing asked of the engine for it: nothing to keep)
   if (!passing && (info.settled === false || (info.settled && !info.version))) return null;
-  type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean };
+  type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean; stale?: boolean };
   const keep = (kind: 'a' | 'b', id: number): Kept => ({
     label: kind === 'a' ? info.atom(id) : info.bond(id),
     ...(info.undecided ? { undecided: info.undecided(kind, id) } : {}),
     ...(info.asFirst ? { asFirst: info.asFirst(kind, id) } : {}),
+    ...(info.stale ? { stale: info.stale(kind, id) } : {}),
   });
   const a = new Map<number, Kept>(), b = new Map<number, Kept>();
   for (const id of atoms) a.set(id, keep('a', id));
@@ -623,6 +646,7 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
     bond: (id) => b.get(id)?.label,
     ...(info.undecided ? { undecided: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.undecided } : {}),
     ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
+    ...(info.stale ? { stale: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.stale } : {}),
     version: info.version ?? 0,
   };
 }
@@ -638,15 +662,30 @@ export const line2Fits = (order: number, line2: Bond['line2']): boolean => !line
 export function carryStereo(out: Doc, info: StereoInfo | null): void {
   out.stereo = frozenStereo(info, out.atoms.keys(), out.bonds.keys());
   if (out.ownsStereo || !info?.firstOf) return;
+  const first = firstLabelsIn(out, info);
+  if (first) out.firstLabels = first;
+}
+
+/**
+ * The key of what was first read of a label (Doc.firstLabels): the atom or bond, and the file's text for it, which a mirroring
+ * turns into the mirror image's ((Sa) becomes (Ra)): what the rules said of the one says nothing of the other.
+ */
+export function firstKey(kind: 'a' | 'b', id: number, x: { stereoLabel?: StereoLabel } | undefined): string {
+  const l = x?.stereoLabel;
+  return l?.fromFile && l.text !== undefined ? `${kind}${id}:${l.text}` : kind + id;
+}
+
+/** What the rules first said of a drawing's labels from ChemDraw's file (Doc.firstLabels), as `info` has them; null when nothing. */
+function firstLabelsIn(out: Doc, info: StereoInfo): Map<string, string | null> | null {
   const first = new Map<string, string | null>();
   const add = (kind: 'a' | 'b', x: { id: number; stereoLabel?: StereoLabel }) => {
     if (!x.stereoLabel?.fromFile || x.stereoLabel.manual) return;
     const l = info.firstOf!(kind, x.id);
-    if (l !== undefined) first.set(kind + x.id, l);
+    if (l !== undefined) first.set(firstKey(kind, x.id, x), l);
   };
   for (const a of out.atoms.values()) add('a', a);
   for (const b of out.bonds.values()) add('b', b);
-  if (first.size) out.firstLabels = first;
+  return first.size ? first : null;
 }
 
 export interface Bond {
@@ -732,6 +771,8 @@ export interface Bond {
    * (a wedge, hashed or hollow wedge; another look, plain bold say, keeps it), or the ring redrawn
    * (layoutRing) with a face read for the group from elsewhere (a wedge on a ring bond at its
    * centre), or drawn flat, where the next chair notes it again if no face is given by then.
+   * Also a single bond that holds the wedge of its group's own first atom; there a wedge drawn from the ring is read while
+   * it is there, and the note stays.
    */
   faceGuessed?: boolean;
   /**
@@ -1297,6 +1338,8 @@ export interface Attachment {
   sig?: string;
   /** The formula is being shown until the requested descriptors are available again. */
   formulaFallback?: boolean;
+  /** For descriptors: the text says why they could not be worked out, in place of numbers that are no longer the structure's. */
+  problem?: boolean;
   /** For descriptors: keep the text as it is (typed over by hand) instead of working it out again. */
   keepText?: boolean;
 }
@@ -2698,6 +2741,11 @@ export class Doc {
 
   /** The newest undo step, as a token: compare it before and after an edit to see if one was made. */
   get topStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
+  /** The things the newest step put in (its keys, 'c5'), not those it only changed. */
+  lastMade(): string[] {
+    const e = this.undoStack[this.undoStack.length - 1];
+    return e ? [...e.before].filter(([k, was]) => !was && !!e.after.get(k)).map(([k]) => k) : [];
+  }
 
   /**
    * Note what the editor had highlighted before and after the newest step, so an undo or redo
@@ -2715,6 +2763,14 @@ export class Doc {
   /** Does a step that can be redone change any of these things (keys such as "a12")? */
   redoHolds(keys: readonly string[]): boolean {
     return this.redoStack.some((e) => keys.some((k) => e.before.has(k) || e.after.has(k)));
+  }
+  /**
+   * Keep the steps that can be redone while a change is only tried out: what this gives puts them back once the change
+   * has been undone again (not when anything else was done meanwhile).
+   */
+  keepRedo(): () => void {
+    const kept = [...this.redoStack], top = this.topStep;
+    return () => { if (this.topStep === top) this.redoStack = kept; };
   }
   /** The name of the step Undo (or Redo) would take back, such as "Add Ring" ('' with none). */
   get undoLabel(): string { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
@@ -2931,12 +2987,13 @@ export class Doc {
       }
     } else if (kind === 'b') {
       this.dirtyBonds.add(id);
-      const old = this.bonds.get(id);
+      const old = this.bonds.get(id), to = e as Bond | null | undefined;
+      // (one that keeps its two atoms keeps its place in their lists: a loop over an atom's bonds that changes them would pass over every other one)
+      const stays = !!old && !!to && old.a1 === to.a1 && old.a2 === to.a2;
       if (old) {
         if (old.sigma) this.sigmaBondCount--;
         this.bondLenShrunk = true;
-        this.detach(old.a1, id);
-        this.detach(old.a2, id);
+        if (!stays) { this.detach(old.a1, id); this.detach(old.a2, id); }
         this.dirtyAtoms.add(old.a1);
         this.dirtyAtoms.add(old.a2);
         this.noteAtom(old.a1);
@@ -2950,8 +3007,7 @@ export class Doc {
         this.noteAtom(b.a1);
         this.noteAtom(b.a2);
         this.bonds.set(id, b);
-        this.attach(b.a1, id);
-        this.attach(b.a2, id);
+        if (!stays) { this.attach(b.a1, id); this.attach(b.a2, id); }
         this.noteBondLength(b);
       } else {
         this.bonds.delete(id);
@@ -3313,6 +3369,16 @@ export class Doc {
     return b;
   }
 
+  /**
+   * Whether a wedge just drawn, or turned end for end, on a chair's bond to a group takes the note that its face is not
+   * given (faceGuessed): from the ring to a group that starts with a double bond, a face from then on, plain again too.
+   * To another group, or where either end can be the ring's, the note stays, and the wedge is read while it is there (ring-views.ts).
+   */
+  private saysFace(now: Bond): boolean {
+    const inRing = (at: number) => (this.adj.get(at) ?? []).some((bid) => bid !== now.id && this.ringThroughBond(bid) !== null);
+    return (this.adj.get(now.a2) ?? []).some((bid) => bid !== now.id && this.bonds.get(bid)?.order === 2) && !inRing(now.a2);
+  }
+
   updateBond(id: number, patch: Partial<Bond>): void {
     const b = this.bonds.get(id);
     if (!b) return;
@@ -3327,8 +3393,8 @@ export class Doc {
     // (a single bond's face the chair noted as not given is given once a wedge is drawn on it; any
     // other look, plain bold say, gives no face and keeps the note; a ring S=O's =O keeps its note,
     // as Bond.faceGuessed says)
-    if ('display' in patch && next.order === 1 && !('faceGuessed' in patch)
-      && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge')) delete next.faceGuessed;
+    if (next.faceGuessed && ('display' in patch || (next.a1 === b.a2 && next.a2 === b.a1)) && next.order === 1 && !('faceGuessed' in patch)
+      && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.saysFace(next)) delete next.faceGuessed;
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
     if (!next.sigma) delete next.sigma;
@@ -3447,6 +3513,9 @@ export class Doc {
   loadFrom(other: Doc, own = false): void {
     // `own`: `other` is thrown away afterwards, so its things are taken rather than copied
     const take = <T>(e: T): T => (own ? e : clone(e));
+    // (another drawing: what was first read of the one before says nothing of it)
+    this.firstLabels = null;
+    this.ownStereo?.forgetFirst?.();
     this.style = { ...other.style };
     this.background = other.background;
     this.page = other.page && { ...other.page };
@@ -3477,6 +3546,16 @@ export class Doc {
   get contentsKey(): object { return this.atoms; }
 
   /**
+   * What the rules first said of the labels from ChemDraw's file, for a copy of this drawing (a duplicated or pasted slide):
+   * a copy without it would take a label changed here since to be the file's still.
+   */
+  firstRead(): Map<string, string | null> | null {
+    const here = this.ownStereo?.firstOf ? firstLabelsIn(this, this.ownStereo) : null;
+    const all = new Map([...(this.firstLabels ?? []), ...(here ?? [])]);
+    return all.size ? all : null;
+  }
+
+  /**
    * Exchange everything drawn, with its style, file, the ChemDraw objects kept for writing back
    * (`kept`, so they are saved with their own drawing) and undo history, with another document. A
    * slide deck keeps each slide in a document of its own and swaps the one being edited into
@@ -3485,8 +3564,16 @@ export class Doc {
    */
   swap(other: Doc): void {
     if (this.tx || other.tx) throw new Error('Cannot swap documents in the middle of an edit');
+    // (the labels as first read go with their drawing: a slide swapped out would otherwise trust a file's
+    // (S) again after its wedge was changed)
+    // (those of things deleted or labelled by hand since stay: undo brings them back)
+    for (const d of [this, other]) if (d.ownStereo?.firstOf) {
+      const here = firstLabelsIn(d, d.ownStereo);
+      const now = new Map([...(d.firstLabels ?? []), ...(d.ownStereo.forgetFirst?.() ?? []), ...(here ?? [])]);
+      d.firstLabels = now.size ? now : null;
+    }
     const fields = ['style', 'background', 'page', 'guides', 'source', 'kept', 'textStyles', 'atoms', 'bonds', 'captions', 'arrows', 'shapes', 'adj', 'centresOf',
-      'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'sigmaBondCount', 'undoStack', 'redoStack', 'born'] as const;
+      'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'sigmaBondCount', 'undoStack', 'redoStack', 'born', 'firstLabels'] as const;
     const a = this as unknown as Record<string, unknown>, b = other as unknown as Record<string, unknown>;
     for (const f of fields) { const t = a[f]; a[f] = b[f]; b[f] = t; }
     // ids stay unique across both, so things moved between them never clash

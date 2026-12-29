@@ -101,6 +101,8 @@ const skipped = (p: string): boolean => {
   const low = p.toLowerCase();
   return low.startsWith('build/') || low === HISTORY_FILE || low.startsWith(HISTORY_DIR + '/');
 };
+/** Where a compound's, section's or scheme's folder stands in the project: another folder can have a name like theirs, and what is left of one in the Trash is shown there. */
+const ENTITY_PLACE = /^sections\/[^/]+(?:\/compounds\/[^/]+)?$/;
 const inTrash = (p: string): boolean => p.startsWith(TRASH_DIR + '/');
 
 /** The folders that belong to an ID: one each (a second folder with the same ID stays plain files), the one outside the Trash first (none in a private folder, where people keep files of their own). */
@@ -128,21 +130,24 @@ export function foldersWith(paths: Iterable<string>): Set<string> {
 /**
  * Where files that are not the project's content (hidden ones) belong in a project that has the files `now`:
  * `to` follows a folder with an ID that was renamed, moved or put in the Trash; `isGone` when a folder that
- * had content as the file came (`had`, of foldersWith) has none any more, so was deleted.
+ * had content as the file came (`had`, of foldersWith) has none any more, so was deleted. `isOrphan`: the
+ * folder of a compound, section or scheme that is nowhere in the project (one always has a file of its own).
  */
-export function besideContent(now: readonly string[], had: ReadonlySet<string>): (p: string) => { to: string; isGone: boolean } {
+export function besideContent(now: readonly string[], had: ReadonlySet<string>): (p: string) => { to: string; isGone: boolean; isOrphan: boolean } {
   const there = foldersWith(now), owned = new Map([...ownedFolders(now)].map(([folder, id]) => [id, folder]));
   return (p) => {
     const parts = p.split('/'), end = parts.findIndex((x) => x.startsWith('.')), dirs = parts.slice(0, end < 0 ? -1 : end), own = dirs.indexOf(PRIVATE_DIR);
-    let to = p, isGone = false;
+    let to = p, isGone = false, isOrphan = false;
     for (let i = 0, at = ''; i < dirs.length; i++) {
       at = i ? `${at}/${dirs[i]}` : dirs[i];
       const was = parts.slice(0, i + 1).join('/'), id = own >= 0 && i >= own ? undefined : ENTITY.exec(dirs[i])?.[1], folder = id && !there.has(at) ? owned.get(id) : undefined;
       // (a folder with an ID inside one that is empty now is where it was moved: a section's compounds folder goes with its last compound)
-      if (folder) { at = folder; to = `${at}/${parts.slice(i + 1).join('/')}`; isGone = false; }
+      if (folder) { at = folder; to = `${at}/${parts.slice(i + 1).join('/')}`; isGone = isOrphan = false; }
+      // (a folder with a name like theirs in another place is one of the person's own, whoever saved it, and says nothing of its files)
+      else if (id && !there.has(at) && ENTITY_PLACE.test(at)) isGone = isOrphan = true;
       if (had.has(was) && !there.has(at)) isGone = true;
     }
-    return { to, isGone };
+    return { to, isGone, isOrphan };
   };
 }
 

@@ -215,7 +215,7 @@ export interface DocModeHost {
    * Open an object's file in its own program (the desktop app; a browser saves it instead).
    * `changed` gets the file each time it is saved there. Resolves to a message when it can't.
    */
-  openObjectFile?(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => void): Promise<string | null>;
+  openObjectFile?(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => unknown): Promise<string | null>;
   /** A ChemDraw drawing (CDX data) as a drawing in the document's style, with its own width in points; null when it can't be read. */
   chemdrawDrawing?(cdx: Uint8Array, style: DocStyle): { contents: Contents; w: number; notes?: ObjectNotes } | null;
   /** Another program's object copied to the clipboard (Excel cells, for one), with its picture (the Windows app). */
@@ -468,6 +468,9 @@ const BOX_NAMES: Record<OwnBox | 'cell', string> = { hf: 'a header or footer', n
 /** What the paragraphs' styles show their text in, for a paste elsewhere that keeps the source's formatting. */
 const looksOf = (t: DocText, paras: ParaStyle[] | undefined): rt.RunStyle[] => (paras?.length ? paras : [{}]).map((p) => runStyleOf(styleOf(t, p)));
 
+/** Where an object put in goes (DocumentMode.pasteSpot): the caret, and the rows of the table typed in, by which a row or column put in or taken out is seen. */
+export interface DocSpot { where: string; table: { rows: TableData['rows']; r: number; c: number } | null }
+
 /**
  * The target of a reference pasted with `ids` (its id in the copy → here): its pasted caption, or
  * the caption it pointed to here when that was not copied. A compound number pasted as another
@@ -482,6 +485,9 @@ function pastedTarget(target: number, ids: Map<number, number>, objects: Record<
   if (to?.kind === 'ref') return to.target;
   return !placed || placed.has(id) ? id : -1;
 }
+
+/** What tells one embedded file from another that has taken its object's number: its name and contents. */
+const heldKey = (e: { name?: string; data: string }): string => `${e.name ?? ''}\n${e.data}`;
 
 export class DocumentMode {
   /** The pane being worked in: the document's view, or with View > Document > Split Window, the one clicked last. */
@@ -727,6 +733,7 @@ export class DocumentMode {
       flash: (msg, ms) => this.host.flash(msg, ms),
       focus: () => this.focus(),
       insertObject: (o, kind) => this.insertObject(o, kind),
+      goToCell: (x) => { if (x) this.startCell(x.id, x.r, x.c); else this.stopBox(); },
     });
     this.tables = new DocTablesUI({
       file: () => this.file,
@@ -1660,6 +1667,7 @@ export class DocumentMode {
     // the SI changed while this document wasn't shown (or it was just opened): its labels and pages follow it now
     if (f.t.siLink && this.siSeen.get(f) !== this.siTick) {
       this.siSeen.set(f, this.siTick);
+      this.siPanel.forget();
       void this.siUi.update(false, false, true).then(() => { if (this.file === f) this.siPanel.refresh(); });
     }
     this.siPanel.refresh();
@@ -2159,7 +2167,7 @@ export class DocumentMode {
     if (!f) return;
     const v = f.review;
     const tick = (on: boolean, label: string) => `${on ? '✓' : '\u2003'} ${label}`;
-    const set = (patch: Partial<ReviewView>) => { f.review = { ...f.review, ...patch }; this.view.paint(); };
+    const set = (patch: Partial<ReviewView>) => { f.review = { ...f.review, ...patch }; this.view.paint(); this.siPanel.refresh(); };
     const people = reviewers(f.t);
     const hidden = v.hidden ?? [];
     popupMenu(x, y, [
@@ -2840,7 +2848,7 @@ export class DocumentMode {
     const hidden = runs.flatMap((r) => (r.obj !== undefined && goneInView(r, f.review) ? [r.obj] : []));
     const where = { ...(box ? { box } : {}), ...(hidden.length ? { hidden } : {}) };
     this.clip = { text: plain, runs, paras: sel.paras, objects, references, from, ...where, ...(shown ? { shown } : {}) };
-    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from, ...where });
+    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from, ...where, ...(shown && Object.keys(shown).length ? { shown } : {}) });
     try { data.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
   }
 
@@ -3160,7 +3168,12 @@ export class DocumentMode {
       // logo or page number cut): with them (copied in the text, it comes as its text, below, as
       // a header takes no citation and a note no picture)
       const kind = this.boxKind(f);
-      if (own && !plain && kind && own.box === kind) { this.pasteOwnInBox(own, kind); return; }
+      if (own && !plain && kind && own.box === kind) {
+        // (a drawing from another document brings compounds this one may not have, as one pasted into the text does)
+        const drawn = Object.values(own.objects).some((o) => o.kind === 'drawing') && BOX_TAKES[kind]('drawing');
+        if (!drawn || await this.ownLabelsFree(own)) this.pasteOwnInBox(own, kind);
+        return;
+      }
       const h = plain ? '' : html || read?.html || read?.mark || '';
       const t = text0 || read?.text || '';
       const r = h ? htmlToRich(h) : null;
@@ -3408,7 +3421,7 @@ export class DocumentMode {
   private async labelsFree(contents: Contents[], what: 'pasted' | 'inserted'): Promise<boolean> {
     const f = this.file;
     if (!f || !contents.length || !this.host.labelsAllow) return !!f;
-    const place = () => { const ed = f.textEd; return [f.box?.id, f.box?.cell?.r, f.box?.cell?.c, ed.anchor, ed.focus].join(); };
+    const place = () => { const ed = f.textEd; return [f.box?.id, f.box?.hf?.page, f.box?.hf?.kind, f.box?.cell?.r, f.box?.cell?.c, ed.anchor, ed.focus].join(); };
     const at = place(), ed = f.textEd, picked = this.pickedObject();
     const replaced = new Set(usedObjects({ objects: f.t.objects, runs: rt.sliceRuns(ed.t.runs, ed.start, ed.end) }));
     if (picked !== null) replaced.add(picked);
@@ -4246,7 +4259,12 @@ export class DocumentMode {
       };
       if (f.box) {
         e.preventDefault();
-        if (id === null || id === f.box.id) { const p = this.view.toDoc(e.clientX, e.clientY); word(f.box.ed, offsetAt(f.box.ed.layout(), p.x, p.y)); }
+        if (id === null || id === f.box.id) {
+          const p = this.view.toDoc(e.clientX, e.clientY), ed = f.box.ed, o = offsetAt(ed.layout(), p.x, p.y);
+          // (a form field: its options, as in the text)
+          const form = f.t.protect ? undefined : this.formAt(f, ed, p, o);
+          if (form !== undefined) void this.indexes.formOptions(form); else word(ed, o);
+        }
         return;
       }
       if (id !== null && f.t.objects[id]?.kind === 'textbox') { e.preventDefault(); this.startBox(id, this.view.toDoc(e.clientX, e.clientY)); return; }
@@ -4330,6 +4348,22 @@ export class DocumentMode {
     const place = f.box ? undefined : this.similar?.ranges.find(on);
     if (place) { this.similar!.at = [place[0], place[1]]; ed.select(place[0], place[1]); return; }
     ed.setCaret(placeAt(lay, p.x, p.y));
+  }
+
+  /** The form field at a place in a cell or text box, selected: the one clicked on, or the nearest within 3 points, not one beside it in a wide cell nor one deleted or hidden by the markup view. */
+  private formAt(f: DocFile, ed: TextEditing, p: { x: number; y: number }, o: number): number | undefined {
+    const lay = ed.layout();
+    let near: number | undefined, nearAt = 0;
+    for (const at of [o, o - 1]) {
+      const run = at >= 0 ? rt.sliceRuns(ed.t.runs, at, at + 1)[0] : undefined, obj = run?.obj;
+      if (!run || obj === undefined || f.t.objects[obj]?.kind !== 'form' || parseRev(run.rev)?.kind === 'del' || f.gone?.(run)) continue;
+      const a = caretPos(lay, at), b = caretPos(lay, at + 1, true), line = lay.lines[a.line], x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x);
+      if (p.x < x1 - 3 || p.x > x2 + 3 || p.y < line.y - line.ascent - 3 || p.y > line.y + line.descent + 3) continue;
+      if (p.x >= x1 && p.x <= x2) { ed.select(at, at + 1); return obj; }
+      if (near === undefined) { near = obj; nearAt = at; }
+    }
+    if (near !== undefined) ed.select(nearAt, nearAt + 1);
+    return near;
   }
 
   /** A figure, picture or text box of the document's own text floating on the page, not behind the text: over a table, it is what is clicked, not the cell. */
@@ -4559,11 +4593,21 @@ export class DocumentMode {
       return;
     }
     // a document protected for filling in forms: a click on a form field fills it in
+    if (f.t.protect?.edit === 'forms' && (!f.box || f.box.cell) && !e.shiftKey) {
+      // (one in a table's cell too)
+      const over = this.objectAt(e.clientX, e.clientY), c = over !== null && this.floatsOver(over) ? null : this.cellAt(p), table = c ? f.t.objects[c.id] : undefined, runs = c && table?.kind === 'table' ? table.table.rows[c.r]?.[c.c]?.runs : undefined;
+      if (c && runs?.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startCell(c.id, c.r, c.c) && f.box) {
+        const ed = f.box.ed, o = offsetAt(ed.layout(), p.x, p.y);
+        const obj = this.formAt(f, ed, p, o);
+        if (obj !== undefined) { void this.indexes.fill(obj); return; }
+      }
+      if (f.box && !c) this.stopBox();
+    }
     if (f.t.protect?.edit === 'forms' && !f.box && !e.shiftKey) {
       const o = offsetAt(f.layout().text, p.x, p.y);
       for (const at of [o, o - 1]) {
-        const obj = at >= 0 ? rt.sliceRuns(f.t.runs, at, at + 1)[0]?.obj : undefined;
-        if (obj === undefined || f.t.objects[obj]?.kind !== 'form') continue;
+        const run: TextRun | undefined = at >= 0 ? rt.sliceRuns(f.t.runs, at, at + 1)[0] : undefined, obj = run?.obj;
+        if (!run || obj === undefined || f.t.objects[obj]?.kind !== 'form' || parseRev(run.rev)?.kind === 'del' || f.gone?.(run)) continue;
         f.ed.select(at, at + 1);
         void this.indexes.fill(obj);
         return;
@@ -4987,6 +5031,34 @@ export class DocumentMode {
   }
 
   // ---------------------------------------------------------------- figures
+
+  /**
+   * Where an object inserted now would go: the text box, note or table cell being typed into, and
+   * the place in its text. A command that reads the clipboard or waits for the chemistry engine
+   * takes it before the wait and asks again after, so the structure is not left where the cursor
+   * has since moved to.
+   */
+  pasteSpot(): DocSpot {
+    const f = this.file;
+    if (!f) return { where: '', table: null };
+    // (a drawing typed for in a text box or a note goes into the document's own text: insertObject)
+    const b = f.box?.cell || f.box?.hf ? f.box : null;
+    const where = b ? `${b.id}${b.hf ? `h${b.hf.kind}${b.hf.page}` : ''}${b.cell ? `c${b.cell.r},${b.cell.c}` : ''}` : '';
+    const o = b?.cell ? f.t.objects[b.id] : undefined;
+    return { where: `${where}|${(b?.ed ?? f.ed).anchor},${(b?.ed ?? f.ed).focus}`, table: o?.kind === 'table' && b?.cell ? { rows: o.table.rows, r: b.cell.r, c: b.cell.c } : null };
+  }
+
+  /** Whether an object inserted now would still go where `spot` says (pasteSpot). */
+  atPasteSpot(spot: DocSpot | ''): boolean {
+    if (!this.file || !spot) return false;
+    const now = this.pasteSpot(), was = spot.table;
+    if (now.where !== spot.where) return false;
+    // (a table's cell is known by its row and column, which are another cell's once a row or column
+    // is put in or taken out: every other cell is where it was, too)
+    if (!was || !now.table || was.rows === now.table.rows) return true;
+    const rows = now.table.rows;
+    return rows.length === was.rows.length && rows.every((row, r) => row === was.rows[r] || (row.length === was.rows[r].length && row.every((cell, c) => cell === was.rows[r][c] || (r === was.r && c === was.c))));
+  }
 
   /** Put an object into the text at the caret (in place of the selection), and pick it (kind null: part of the step of Undo before). Its id, which a protected document that turned it away does not have. */
   insertObject(o: DocObject, kind: string | null = 'Insert', look: Partial<rt.RunStyle> = {}): number {
@@ -6133,6 +6205,8 @@ export class DocumentMode {
         if (!f) return true;
         f.review = { ...f.review, mode: cmd.slice(7) as MarkupView };
         this.view.paint();
+        // (the Linked SI panel compares what the view shows)
+        this.siPanel.refresh();
         break;
       }
       case 'compare-docs': case 'combine-docs': this.thenBack(this.compare(cmd === 'combine-docs')); break;
@@ -6551,7 +6625,7 @@ export class DocumentMode {
       if (v === 'none') this.setSection({ lines: undefined }, 'Line Numbers', sec.index);
       else if (v === 'continuous' || v === 'page' || v === 'section') this.setSection({ lines: { start: 1, countBy: 1, ...L, restart: v } }, 'Line Numbers', sec.index);
       else if (v === 'suppress') {
-        const [a, b] = f.ed.selectedParas();
+        const [a, b] = f.ed.wholeSelected();
         const off = !fitParas(f.t.paras, paraCount(f.ed.text))[a]?.noLineNumbers;
         f.ed.setParas(a, b, { noLineNumbers: off || undefined }, 'spacing');
         this.updateRibbon();
@@ -6560,7 +6634,7 @@ export class DocumentMode {
     } else if (what === 'hyphen') {
       if (v === 'none' || v === 'auto') f.ed.update({ ...f.t, hyphen: { ...f.t.hyphen, auto: v === 'auto' } } as DocText, 'Hyphenation');
       else if (v === 'para') {
-        const [a, b] = f.ed.selectedParas();
+        const [a, b] = f.ed.wholeSelected();
         const off = !fitParas(f.t.paras, paraCount(f.ed.text))[a]?.noHyphen;
         f.ed.setParas(a, b, { noHyphen: off || undefined }, 'Hyphenation');
         this.updateRibbon();
@@ -7008,10 +7082,12 @@ export class DocumentMode {
       measuring: known,
       style: ds,
       initial: lastEditStyle(),
-      apply: (choice, look) => {
+      apply: (choice, look, chosen) => {
         if (this.file !== f || f.t.objects[id] !== o) { this.host.flash('The picture changed while the dialog was open, so no changes were applied.'); return; }
-        setLastEditStyle(choice);
-        const fig = figureFor(pic, size, choice, look);
+        if (chosen) setLastEditStyle(choice);
+        // (a rotated one aligned on the page keeps its place: the alignment would be of the larger area)
+        const fl = pic.rot && pic.float ? unaligned(pic.float, boxWidth(pic, size.w), this.objectPage(id)) : pic.float;
+        const fig = figureFor(pic, size, choice, look, fl, pg.w - pg.left - pg.right);
         this.closeCompare();
         if (!this.putObject(id, fig, 'Convert to Figure')) return;
         this.redraw();
@@ -7175,7 +7251,10 @@ export class DocumentMode {
     const file = fileInside(o.embed);
     if (!file) { this.host.flash(`This ${objectKind(o.embed)} cannot be opened here; it is preserved unchanged and opens in Word.`, 8000); return; }
     if (!this.host.openObjectFile) { this.host.flash('Opening objects in their associated programs requires the desktop app.'); return; }
-    const err = await this.host.openObjectFile(file, (bytes) => void this.objectSaved(f, id, file.name, bytes));
+    // (what the object has held since this file was opened from it: undo frees its number, and another attachment can
+    // take it, which this file must not be saved into)
+    const held = new Set([heldKey(o.embed)]);
+    const err = await this.host.openObjectFile(file, (bytes) => this.objectSaved(f, id, file.name, bytes, held));
     if (err) this.host.flash(err, 8000);
   }
 
@@ -7215,7 +7294,7 @@ export class DocumentMode {
     const shown = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, textW);
     const natural = shownSize({ w: got.w, h: 0 }, 1, textW);
     const scale = got.w > 0 && Math.abs(natural.w - shown.w) > 0.01 * shown.w ? Math.round((shown.w / got.w) * 1e4) / 1e4 : undefined;
-    return { kind: 'drawing', contents: got.contents, ...(scale ? { scale } : {}), ...(o.look ? { look: o.look } : {}), ...(o.float ? { float: o.float } : {}), ...(o.alt ? { alt: o.alt } : {}) };
+    return { kind: 'drawing', contents: got.contents, ...(scale ? { scale } : {}), ...(o.look ? { look: o.look } : {}), ...(o.float ? { float: o.float } : {}), ...(o.alt ? { alt: o.alt } : {}), ...(o.rot ? { rot: o.rot } : {}), ...(o.flipH ? { flipH: o.flipH } : {}), ...(o.flipV ? { flipV: o.flipV } : {}) };
   }
 
   /** How many ChemDraw objects from ChemDraw a document has (kept as they came, or made drawings here). */
@@ -7252,30 +7331,34 @@ export class DocumentMode {
     return [...(failed ? [`${failed} ChemDraw object${failed === 1 ? '' : 's'} couldn't be read and stay${failed === 1 ? 's' : ''} unchanged.`] : []), ...notes.texts()];
   }
 
-  /** An embedded object's file was saved in its program: take it back, with a new picture. */
+  /** An embedded object's file was saved in its program: take it back, with a new picture. False when the document could not take it (what is in the file is then nowhere else). */
   private saveCount = new WeakMap<DocFile, Map<number, number>>();
-  private async objectSaved(f: DocFile, id: number, name: string, bytes: Uint8Array): Promise<void> {
+  private async objectSaved(f: DocFile, id: number, name: string, bytes: Uint8Array, held?: Set<string>): Promise<boolean | void> {
     const cur = f.t.objects[id];
-    if (cur?.kind !== 'picture' || !cur.embed) return;
+    // (false, and said so: the file opened from it is then kept, as it is the only place its changes are)
+    const changed = (): boolean => { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return false; };
+    if (cur?.kind !== 'picture' || !cur.embed) return held ? changed() : undefined;
+    if (held && !held.has(heldKey(cur.embed))) return changed();
     // (saves of one object are numbered as they start, and the latest started wins, whichever finishes first)
     const counts = this.saveCount.get(f) ?? new Map<number, number>();
     this.saveCount.set(f, counts);
     const mine = (counts.get(id) ?? 0) + 1;
     counts.set(id, mine);
     const embed = withFile(cur.embed, { name, bytes });
-    if (!embed) { this.host.flash(`Changes to ${name} can't be saved back into this type of object.`); return; }
+    if (!embed) { this.host.flash(`Changes to ${name} can't be saved back into this type of object.`); return false; }
     const pic = this.host.objectPicture && !embed.icon ? await this.host.objectPicture(name, bytes, !!embed.icon) : null;
     const now = f.t.objects[id];
-    if (now?.kind !== 'picture' || !now.embed) return;
+    if (now?.kind !== 'picture' || !now.embed) return held ? changed() : undefined;
     // (a save started after this one: that one is the newer file, and this one must not put its file over it)
     if (counts.get(id) !== mine) return;
     // (the object holds another file now: this one is out of date, and must not put its file over that one)
-    if (now.embed !== cur.embed) { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return; }
+    if (now.embed !== cur.embed) return changed();
     const next: DocObject = pic ? { ...now, embed, src: pic.src, w: pic.w, h: pic.h, px: pic.px, scale: undefined } : { ...now, embed };
     // (shown as its icon, no new picture: the icon keeps its own pixel size)
     if (pic && !pic.px) delete (next as { px?: unknown }).px;
     // (the document may be behind another one by now)
-    if (this.file === f ? !this.putObject(id, next, 'Edit Object') : !f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object')) return;
+    if (this.file === f ? !this.putObject(id, next, 'Edit Object') : !f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object')) return false;
+    held?.add(heldKey(embed));
     this.host.flash(`${name} was saved: the document has its changes.`);
   }
 
@@ -8161,7 +8244,7 @@ export class DocumentMode {
     // in a text box, note, cell or header: the box's typing so far is closed as its own step, and the
     // box's stops and the document's default go in as one step of the document's Undo (the box's own
     // Undo doesn't hold the document's default); the box is then opened again where it was
-    const [pa, pb] = ed.selectedParas();
+    const [pa, pb] = ed.wholeSelected();
     const paras = fitParas(ed.t.paras, paraCount(ed.text)).map((p, i) => (i < pa || i > pb ? p : cleanPara({ ...p, ...stops })));
     const runs = ed.t.runs;
     const { id, cell, hf } = b;

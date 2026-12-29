@@ -120,7 +120,7 @@ export class RichInput {
     this.remember();
   }
 
-  get hidden(): boolean { return this.el.hidden; }
+  get hidden(): boolean { return !!this.el.hidden; }
   set hidden(h: boolean) { this.el.hidden = h; }
   get style(): CSSStyleDeclaration { return this.el.style; }
   get scrollHeight(): number { return this.el.scrollHeight; }
@@ -168,14 +168,21 @@ export class RichInput {
    */
   setRangeTexts(edits: readonly { at: number; remove: number; insert: string }[]): void {
     if (!edits.length) return;
-    let text = this.text, looks = this.looks;
-    // (from the end back, so the places of those before are left as they were)
-    for (const e of [...edits].sort((a, b) => b.at - a.at)) {
-      const like = looks[e.at - 1] ?? looks[e.at + e.remove] ?? {};
-      text = text.slice(0, e.at) + e.insert + text.slice(e.at + e.remove);
-      looks = [...looks.slice(0, e.at), ...Array.from({ length: e.insert.length }, () => ({ ...like })), ...looks.slice(e.at + e.remove)];
+    const was = this.text, had = this.looks;
+    // (the kept pieces and the new ones, joined once: many bullets in long notes don't copy it all for each.
+    // Of two at one place, the later in the list comes first.)
+    const texts: string[] = [], looks: RunLook[] = [];
+    const keep = (from: number, to: number) => { texts.push(was.slice(from, to)); for (let i = from; i < to; i++) looks.push(had[i]); };
+    let at = 0;
+    for (const e of edits.map((x, i) => ({ ...x, i })).sort((a, b) => a.at - b.at || b.i - a.i)) {
+      keep(at, e.at);
+      const like = had[e.at - 1] ?? had[e.at + e.remove] ?? {};
+      texts.push(e.insert);
+      for (let i = 0; i < e.insert.length; i++) looks.push({ ...like });
+      at = Math.max(at, e.at + e.remove);
     }
-    this.text = text;
+    keep(at, was.length);
+    this.text = texts.join('');
     this.looks = looks;
     this.typing = null;
     this.render();

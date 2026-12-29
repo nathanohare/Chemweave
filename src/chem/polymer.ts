@@ -350,6 +350,21 @@ export function repeatGroups(doc: Doc): RepeatGroup[] {
   return out;
 }
 
+/**
+ * Why a group can't become one label for a repeat unit in brackets that is a part of it, or null: the label takes the unit's atoms away,
+ * and with them how many times they count. One wholly within the brackets keeps its place in them.
+ */
+export function repeatLoss(doc: Doc, ids: ReadonlySet<number>): string | null {
+  const whole = [...ids].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.attach);
+  if (whole.length < 2) return null;
+  for (const g of withoutIons(repeatGroups(doc))) {
+    if (g.count === 1) continue;
+    const inner = new Set(g.inner);
+    if (whole.some((id) => inner.has(id)) && whole.some((id) => !inner.has(id))) return 'The group holds a repeat unit in brackets, whose number a label can\'t keep. Leave the group drawn out.';
+  }
+  return null;
+}
+
 /** The repeat group a labeled bracket and the one facing it make (null for any other shape, or with none facing it). */
 export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pairs, where they are known. */ drawn?: Map<number, Shape>): RepeatGroup | null {
   if (s.kind !== 'bracket' || !s.repeat) return null;
@@ -478,7 +493,15 @@ export const REPEAT_LEFT_SHAPE = 'The structure has a numbered repeat group that
  */
 export function numberedLeft(doc: Doc, atoms: number[], groups: readonly RepeatGroup[] = repeatGroups(doc), species: Parameters<typeof expandNumbered>[4] = []): boolean {
   if (!groups.length) return false;
-  const x = expandNumbered(doc, atoms, groups, undefined, species);
+  return leftNumbered(expandNumbered(doc, atoms, groups, undefined, species), groups, atoms);
+}
+
+/**
+ * The same question of a structure already drawn out (`x`, null where nothing could be): whether a
+ * numbered repeat group of it is still only one unit, so that its formula, weight and SMILES would
+ * be another compound's. For a caller that has drawn it out already and would not draw it twice.
+ */
+export function leftNumbered(x: RepeatExpansion | null, groups: readonly RepeatGroup[], atoms: Iterable<number>): boolean {
   const ids = new Set(atoms);
   const left = x ? x.left : groups.filter((g) => g.inner.some((id) => ids.has(id)));
   return left.some((g) => g.count !== null && g.count !== 1);
@@ -512,7 +535,8 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     if (n === undefined) labelAtoms.set(label, (n = Math.max(1, labelGraph(label)?.atoms.length ?? 1)));
     return n;
   };
-  const mine = groups.filter((g) => unitOf(g, ids));
+  // (brackets marked ‡, • or with a charge repeat nothing, nor do they take an ion typed inside a repeat they lie across, whoever asks)
+  const mine = withoutIons(groups).filter((g) => unitOf(g, ids));
   // (the ions typed as text inside each group, copied with its unit (speciesDrawnOut), and the text boxes they are: with a
   // cap of their own, so a structure that can be drawn out still is with the ion each unit needs. So have the ions drawn there with no
   // bond, which the typed ones are once a file written here is opened. A group marked 1 is the drawing as it is, and has none)

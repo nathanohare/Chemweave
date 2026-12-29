@@ -197,7 +197,7 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
 // ---------------------------------------------------------------- PivotTables: reading
 
 const FNS: PivotFn[] = ['sum', 'count', 'average', 'max', 'min', 'product', 'countNums', 'stdDev', 'stdDevp', 'var', 'varp'];
-const SHOWS: ShowAs[] = ['normal', 'percentOfTotal', 'percentOfRow', 'percentOfCol'];
+export const SHOWS: ShowAs[] = ['normal', 'percentOfTotal', 'percentOfRow', 'percentOfCol'];
 
 /** The file a link to another workbook points at, by its name ("Inventory 2.xlsx"). */
 export function linkedName(target: string): string {

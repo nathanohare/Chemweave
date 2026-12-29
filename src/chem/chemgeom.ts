@@ -4,7 +4,7 @@
 
 import { Doc, Atom, Bond, BondDisplay, isMetalAtom, isWedge, outsideValence, radicalElectrons } from '../model';
 import { ringsThroughBond, takesBonds } from './aromatic';
-import { SYMBOLS, tablePosition } from './elements';
+import { groupNumber, SYMBOLS, tablePosition } from './elements';
 import { keepChairs } from './ring-views';
 import { bracketedCopy, followBrackets } from './bracket-refit';
 import { atomDrawn, atomPickable } from '../editor/frames';
@@ -418,7 +418,8 @@ export function ringDoubles(doc: Doc, ids: (number | undefined)[], opts: Pick<Pl
     const a = doc.atoms.get(id);
     if (!a) return false;
     // (nor counts its bond to a metal, Pd–N, which its lone pair makes, as in kekuleDoubles and Doc.valenceSum)
-    const metal = isMetalAtom(a) || a.z === 6;
+    // (a boron's or a silicon's is a bond of its own, a boryl or a silyl ligand, and is counted as a carbon's is: they have no lone pair to give)
+    const metal = isMetalAtom(a) || a.z === 6 || [13, 14].includes(groupNumber(a.z) ?? 0);
     let used = 0;
     for (const bid of doc.adj.get(id) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb) && (metal || !isMetalAtom(doc.atoms.get(bb.a1 === id ? bb.a2 : bb.a1)))) used += bb.order; }
     const k = ids.indexOf(id);

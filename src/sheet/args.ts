@@ -86,6 +86,15 @@ export function rowsOf(a: Arg): Value[][] {
 /** The most values an array worked out in a formula may hold. */
 export const MAX_ARRAY = 4_000_000;
 
+/** The most cells of a sheet read into a block at once: 28 whole columns filled to the foot of the sheet. */
+export const MAX_BLOCK = 30_000_000;
+
+/** The most cells, empty ones too, of a range that a formula works over. */
+export const MAX_RANGE = 100_000_000;
+
+/** Thrown where a formula reads a range past that: the whole formula is an error then, as part of it can't tell a wrong 0 from a right one. */
+export class TooManyCells extends Error {}
+
 /**
  * Work `f` out for each value of the arrays among `args`, as Excel does when an array is given
  * where one value is wanted (=A1:A5*2, =LEN(B2:B9)): an array of one row or column stretches
@@ -123,9 +132,9 @@ export function lift(args: Arg[], f: (vals: Value[], i: number, j: number) => Va
   const tall = full.some((e, k) => e && whole[k] && e.h >= MAX_ROWS), wide = full.some((e, k) => e && whole[k] && e.w >= MAX_COLS);
   if (!tall && !wide) return array(rows);
   // (each kept once worked out: one array built on another twice over, again and again, would ask twice as often at every step)
-  const known = new Map<number, Value>();
+  const known = new Map<number, Value>(), across = full.reduce((w, e) => Math.max(w, e?.w ?? 0), Math.max(MAX_COLS, W));
   const beyond = (i: number, j: number): Value => {
-    const k = i * MAX_COLS + j;
+    const k = i * across + j;
     let v = known.get(k);
     if (v === undefined) {
       v = one(i, j);

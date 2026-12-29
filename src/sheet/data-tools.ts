@@ -13,10 +13,8 @@ import { dateKind } from './numfmt';
 import { Value, isError, isPercent, percentEntry, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
-import { structurePrint } from './structure-doc';
+import { rowKey } from './cell-match';
 import { fillOnSpill, type SpillHit } from './spill-guard';
-import { elementNumber } from '../chem/elements';
-import { cxMatch } from '../chem/reaction-io';
 import { criteriaNumber, wildcardFinder, wildcardSource } from './fn-criteria';
 import { blockExtras, pasteExtras } from './paste-extras';
 import { pushAll } from '../io/min-max';
@@ -266,16 +264,29 @@ export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions
 /** What was typed in a cell without the ' that only marks it as text (00123 in a cell formatted as Text is kept as '00123). */
 const typedPart = (input: string): string => (input.startsWith("'") ? input.slice(1) : input);
 
+/** Whether a cell is in any of these ranges. Many small ones (Select All Found makes one of each cell) are looked up by row or column, not one after another. */
+function insideAny(areas: readonly Range[]): (r: number, c: number) => boolean {
+  const MOST = 50, rows = new Map<number, Range[]>(), cols = new Map<number, Range[]>(), rest: Range[] = [];
+  const add = (m: Map<number, Range[]>, k: number, R: Range) => { const l = m.get(k); if (l) l.push(R); else m.set(k, [R]); };
+  for (const R of areas) {
+    if (R.r2 - R.r1 < MOST) for (let r = R.r1; r <= R.r2; r++) add(rows, r, R);
+    else if (R.c2 - R.c1 < MOST) for (let c = R.c1; c <= R.c2; c++) add(cols, c, R);
+    else rest.push(R);
+  }
+  return (r, c) => [rows.get(r), cols.get(c), rest].some((l) => l?.some((R) => inRange(R, r, c)));
+}
+
 /** The cells that hold the words looked for, in the order Find Next visits them. */
-export function findCells(s: Sheet, o: FindOptions, within: Range | null = null): { r: number; c: number }[] {
+export function findCells(s: Sheet, o: FindOptions, within: Range | readonly Range[] | null = null): { r: number; c: number }[] {
   if (!o.text) return [];
   const test = findMatcher(o).test;
   const keys = new Set<number>(o.lookIn === 'notes' ? s.notes.keys() : [...s.cells.keys(), ...s.values.keys()]);
   // property columns' cells that are worked out are in values; a filter or chart doesn't matter here
-  const hits: { r: number; c: number }[] = [];
+  const hits: { r: number; c: number }[] = [], areas: readonly Range[] | null = within && ('r1' in within ? [within] : within);
+  const inAreas = areas && insideAny(areas);
   for (const k of keys) {
     const r = rowOf(k), c = colOf(k);
-    if (within && !inRange(within, r, c)) continue;
+    if (inAreas && !inAreas(r, c)) continue;
     const m = s.mergeAt(r, c);
     if (m && (m.r1 !== r || m.c1 !== c)) continue;
     const text = searchedText(s, r, c, o.lookIn);
@@ -827,7 +838,7 @@ function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined
  * column widths…), maybe combined with what is there by an operation, skipping blanks, or
  * turned rows to columns. Returns the block pasted into.
  */
-export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: CellBlock, o: PasteSpecialOptions, src: PasteSource | null = null, leftOut?: () => void, /** Told of each cell an operation passes over: one of the two holds text or a structure. */ passed?: () => void): Range {
+export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: CellBlock, o: PasteSpecialOptions, src: PasteSource | null = null, leftOut?: () => void, /** Told of each cell an operation passes over: one of the two holds text or a structure. */ passed?: () => void, /** Told once when a merged cell it makes covers cells with values, which stay. */ covers?: () => void): Range {
   const rows = o.transpose ? block.cols : block.rows, cols = o.transpose ? block.rows : block.cols;
   const target: Range = { r1: at.row, c1: at.col, r2: Math.min(MAX_ROWS - 1, at.row + rows - 1), c2: Math.min(MAX_COLS - 1, at.col + cols - 1) };
   const op = o.op && o.op !== 'none' ? o.op : null;
@@ -866,7 +877,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       const blank = !from?.input && !from?.structure && !richGoes && !spilled;
       // (a picture in a cell is no number, and an empty cell is 0, so times or divided by it changes a number: neither is done to text or a structure)
       const counts = !!from?.structure || (!!from?.rich && !from.input) || o.op === 'multiply' || o.op === 'divide';
-      if (o.skipBlanks && blank) { if (op && from?.rich) passed?.(); continue; }
+      if (o.skipBlanks && blank) { if (op && from?.rich && o.what !== 'notes' && o.what !== 'formats') passed?.(); continue; }
       const old = s.cell(r, c);
       if (o.what === 'notes') {
         const n = block.notes?.[si]?.[sj];
@@ -893,8 +904,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         input = e.input; foreignStyle = e.style;
       }
       // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
-      // is passed over, so the destination keeps what it held, #378)
-      if (op && (from?.structure || old?.structure || (from?.rich && !from.input))) { if (counts || input) passed?.(); continue; }
+      // is passed over, so the destination keeps what it held, #378; and so is one with only a picture in it)
+      if (op && (from?.structure || old?.structure || (from?.rich && !from.input) || (old?.rich && !old.input))) { if (counts || input) passed?.(); continue; }
       if (op) {
         // (empty over empty stays empty, however big the block)
         if (!input && !s.effectiveInput(r, c)) input = undefined;
@@ -947,14 +958,14 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
   }
   s.takeColumns(again);
   // (with an operation or Skip Blanks the cells there are changed, not replaced: they keep their own)
-  if (looks && !op && !o.skipBlanks && block.extras && !pasteExtras(s, block.extras, block, { ...at, transpose: o.transpose }, { merges: true, conditional: true, validation: o.what !== 'formats' })) leftOut?.();
+  if (looks && !op && !o.skipBlanks && block.extras && !pasteExtras(s, block.extras, block, { ...at, transpose: o.transpose, covers }, { merges: true, conditional: true, validation: o.what !== 'formats' })) leftOut?.();
   return target;
 }
 
-/** Does a copied block hold something to see at a place: typing, a structure, or a value shown with no cell of its own (a spilled one, a property's)? */
+/** Does a copied block hold something to see at a place: typing, a structure, a picture, or a value shown with no cell of its own (a spilled one, a property's)? */
 export function blockHolds(b: CellBlock, i: number, j: number): boolean {
   const x = b.cells[i]?.[j];
-  return !!x?.input || !!x?.structure || (b.shown?.[i]?.[j] ?? '') !== '';
+  return !!x?.input || !!x?.structure || !!x?.rich || (b.shown?.[i]?.[j] ?? '') !== '';
 }
 
 /** The merged cells of a block that several cells pasted over it would leave something unseen under (`holds`: is there something at a row and column of the block). */
@@ -1164,155 +1175,6 @@ export function textToColumnsMerge(s: Sheet, R: Range, o: SplitOptions, dest: { 
 }
 
 // ---------------------------------------------------------------- Remove Duplicates
-
-/**
- * Common words spelled with element symbols ("No" is nobelium, "OK" oxygen and potassium): read
- * as words, so "No" and "no" are still a repeat. Under an explicit chemistry heading, an
- * all-capitals formula made of separate element symbols (NO) keeps its own spelling.
- */
-const WORDS = new Set(['no', 'in', 'as', 'be', 'he', 'at', 'am', 'i', 'on', 'of', 'if', 'is', 'so', 'us', 'ok', 'hi', 'ho', 'now', 'sun']);
-
-/** The longest text Remove Duplicates and Advanced Filter read as a formula. */
-const FORMULA_MAX = 256;
-
-/** One piece of a chemical formula: element symbols, counts, (), [], isotope tags and an optional charge suffix. */
-function formulaPart(part: string, allowLeadCount: boolean): boolean {
-  let body = part.replace(/(?:\s+[1-9]\d*[+\-−]|\^?(?:[1-9]\d*)?[+\-−]|[\u00b9\u00b2\u00b3\u2074-\u2079][\u2070\u00b9\u00b2\u00b3\u2074-\u2079]*[⁺⁻+\-−]|[⁺⁻])$/, '');
-  if (allowLeadCount) body = body.replace(/^\d+(?:\.\d+)?/, '');
-  if (!/^[A-Z([]/.test(body)) return false;
-  const stack: string[] = [];
-  let hasAtom = false;
-  for (const m of body.matchAll(/(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)|([([])|([)\]])(\d*)|(.)/g)) {
-    if (m[6] !== undefined) return false;
-    if (m[1] !== undefined) {
-      const el = m[1].startsWith('[') ? m[1].replace(/^\[\d+|\]$/g, '') : m[1];
-      if (elementNumber(el) === undefined) return false;
-      if (m[2] === '' || Number(m[2]) > 0) hasAtom = true;
-    } else if (m[3] !== undefined) {
-      stack.push(m[3] === '(' ? ')' : ']');
-    } else if (stack.pop() !== m[4]) {
-      return false;
-    }
-  }
-  return stack.length === 0 && hasAtom;
-}
-
-/** Does this read as a formula: element symbols, counts, brackets, ion charges and hydrate dots (CO, Co+, CoCl2·6H2O, [Co(NH3)6]3+, D2O)? */
-function readsAsFormula(t: string): boolean {
-  // (no formula is this long; longer text, such as a long run of spaces, is compared as text, without
-  // the charge and hydrate patterns below taking time that grows with the square of its length)
-  if (t.length > FORMULA_MAX || !/^[A-Z([]/.test(t) || WORDS.has(t.toLowerCase())) return false;
-  const parts = t.split(/(?:\s*[·•]\s*|\.(?=\d*[A-Z([]))/);
-  if (parts.some((p) => !p)) return false;
-  return parts.every((p, i) => formulaPart(p, i > 0));
-}
-
-/**
- * SMILES atoms and the other pieces of a SMILES string: a bracket atom, the organic subset
- * (aliphatic and aromatic), bonds, branches, ring closures, the dot.
- */
-const SMILES_PIECE = /\[[^\][]+\]|Cl|Br|[BCNOPSFI]|[bcnops]|[-=#$:/\\.()]|%\d\d|\d/g;
-
-/** Is the whole text made of SMILES pieces, with branches and ring closures that pair up? */
-function smilesPieces(t: string): string[] | null {
-  const pieces = t.match(SMILES_PIECE);
-  if (!pieces || pieces.join('') !== t) return null;
-  let depth = 0;
-  const open = new Set<string>();
-  for (const p of pieces) {
-    if (p === '(') depth++;
-    else if (p === ')' && --depth < 0) return null;
-    else if (/^(?:\d|%\d\d)$/.test(p)) { if (open.has(p)) open.delete(p); else open.add(p); }
-  }
-  return depth === 0 && !open.size ? pieces : null;
-}
-
-/**
- * Does this text carry a sign only SMILES has: a bracket atom, a double, triple or stereo mark,
- * or a ring-closure digit right after an atom (c1ccccc1, C1CCCCC1, C=O, [Na+])?
- */
-function smilesSignal(t: string): boolean {
-  const pieces = smilesPieces(cxPlain(t) ?? t);
-  if (!pieces) return false;
-  return pieces.some((p, i) => p.startsWith('[') || p === '=' || p === '#' || p.includes('@')
-    || (/^(?:\d|%\d\d)$/.test(p) && i > 0 && /^(?:\[|[A-Za-z])/.test(pieces[i - 1]) && /[A-Za-z\]]$/.test(pieces[i - 1])));
-}
-
-/** Not-available marks that say nothing about what a column holds. */
-const PLACEHOLDERS = new Set(['n/a', 'na', 'none', '-', '--', '\u2014', '\u2013', '?', 'nd', 'n.d.', 'tbd']);
-
-/** The SMILES of a CXSMILES (SMILES, a space, then |…|: ChemAxon CXSMILES), or null for other text. */
-function cxPlain(t: string): string | null {
-  const m = cxMatch(t);
-  return m && !m[3] ? m[1] : null;
-}
-
-/**
- * Could this entry be a molecule if its column holds molecules: SMILES (CCO, c1ccccc1) or a
- * formula (CO, Co, CoCl2, Ca(OH)2)? Never a single letter, a word in capitals (BOOK), a common
- * word spelled with element symbols (No, OK), or an ID or address (Sample1, jd1-045, Lot3,
- * an email): those compare as Excel compares text.
- */
-function moleculeLike(t: string): boolean {
-  // a CXSMILES (a racemate's SMILES as a structure cell gives it: C[C@H](N)C(=O)O |&1:1|; ChemAxon
-  // CXSMILES) is a molecule if its SMILES is, so c1ccc… |&1:4| isn't matched to C1CCC… |&1:4|
-  const cx = cxPlain(t);
-  if (cx !== null) return cx.length >= 2 && !!smilesPieces(cx);
-  if (t.length < 2 || WORDS.has(t.toLowerCase())) return false;
-  if (!/\s/.test(t) && smilesPieces(t)) return true;
-  return readsAsFormula(t) && !/^[A-Z]{4,}$/.test(t);
-}
-
-/** Does a heading name a column of molecules? */
-const CHEMICAL_HEADING = /smiles|structure|formula/i;
-
-/**
- * How rows are told apart in these columns: by what the cells show, ignoring capitals as Excel
- * does, except where there is strong evidence that capitals mean something (c is aromatic
- * carbon, C aliphatic; Co is cobalt, CO carbon monoxide). A drawn structure always matches only
- * itself exactly. Typed text does so only in a column of molecules (its heading names SMILES,
- * structures or formulas, or most of its entries read as SMILES or formulas and at least one
- * carries a sign only SMILES has) and only when the entry itself reads as a molecule; single
- * letters, words and IDs never do.
- */
-function rowKey(s: Sheet, cols: number[], head: number | null, first: number, last: number): (r: number) => string {
-  const chemical = new Map<number, boolean>();
-  const explicit = new Set<number>();
-  for (const c of cols) {
-    if (head !== null && CHEMICAL_HEADING.test(s.shownText(head, c))) { chemical.set(c, true); explicit.add(c); continue; }
-    let n = 0, like = 0, signal = false;
-    for (let r = first; r <= last; r++) {
-      if (s.cell(r, c)?.structure) { n++; like++; signal = true; continue; }
-      const t = s.shownText(r, c).trim();
-      if (!t || PLACEHOLDERS.has(t.toLowerCase())) continue;
-      n++;
-      if (moleculeLike(t)) { like++; if (!signal && smilesSignal(t)) signal = true; }
-    }
-    chemical.set(c, signal && like * 2 > n);
-  }
-  const exact = (r: number, c: number): boolean => {
-    if (s.cell(r, c)?.structure) return true;
-    if (!chemical.get(c)) return false;
-    const t = s.shownText(r, c).trim();
-    if (explicit.has(c) && /^[A-Z]{2}$/.test(t) && WORDS.has(t.toLowerCase())) {
-      return formulaPart(t, false) && formulaPart(t[0] + t[1].toLowerCase(), false);
-    }
-    return moleculeLike(t);
-  };
-  // a drawing with no molecule worked out (still calculating, which shows as …, an error, or no
-  // SMILES: a diagram, or no chemistry engine) is matched by the drawing itself, never by what it
-  // shows: two different drawings both showing … are not duplicates (review: Remove Duplicates
-  // deleted them while they calculated)
-  const one = (r: number, c: number): string => {
-    const v = s.value(r, c);
-    // anything still being worked out (a drawing, =MW(…), a property column) matches nothing yet
-    if (isError(v) && v.code === '#BUSY!') return `\u0002${r}:${c}`;
-    const st = s.cell(r, c)?.structure;
-    if (st && (typeof v !== 'string' || v === '')) return '#' + structurePrint(st.contents);
-    return exact(r, c) ? '=' + s.shownText(r, c) : '~' + s.shownText(r, c).toLowerCase();
-  };
-  return (r) => cols.map((c) => one(r, c)).join('\u0001');
-}
 
 /**
  * Remove Duplicates: rows of a block that repeat an earlier row in the chosen columns (by what

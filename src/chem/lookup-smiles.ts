@@ -12,12 +12,20 @@ import { plainMeasure, schemeItems } from './reaction';
 import { cxStereoGroups, stereoAtoms } from './namer';
 import { smilesAtoms } from './reaction-io';
 import { labelsOf } from './scheme-layout';
+import { configurationShown } from './shown-configuration';
 
-/** A structure with what it is looked up by, when that is not its SMILES ('': it couldn't be written, and is not looked up). */
-export type LookedUp = FragmentResult & { lookup?: string };
+/**
+ * A structure with what it is looked up by, when that is not its SMILES ('': it couldn't be
+ * written, and is not looked up). `lookupFailed`: the engine or its link failed while it was being
+ * looked up, which says nothing about the structure, so a caller leaves it to be looked up again.
+ */
+export type LookedUp = FragmentResult & { lookup?: string; lookupFailed?: boolean };
 
-/** What a structure is looked up by. */
-export const lookupOf = (r: LookedUp): string => r.lookup ?? r.smiles;
+/**
+ * What a structure is looked up by: '' when there is nothing to look it up by, or when what it is
+ * couldn't be worked out this time (`lookupFailed`), where its SMILES would be one enantiomer of a racemate.
+ */
+export const lookupOf = (r: LookedUp): string => (r.lookupFailed ? '' : r.lookup ?? r.smiles);
 
 /** A label that starts by saying its structure is racemic, "(±)-3", "rac-BINAP", "(RS)-3", "DL-3", or has a relative configuration, "rel-4a" (IUPAC Recommendations 2013, P-93). */
 const SAYS_GROUP = /^(?:\(? ?(±|\+ ?\/ ?[-−–]|[-−–] ?\/ ?\+)(?! ?(?:\d{0,4}\.\d|\d{1,4} ?(?:%|°|ppm\b|m?g\/|mg\b|mL\b|min\b|mol ?%|mmol\b|equiv|[mnµμ]M\b|kcal\b|kJ\b|[µμ][glL]\b|[nµμ]mol\b)|\d{1,4} (?:k?g|u[gLl]|L|hr?s?|s|sec|[mn]m|M|K|eq|[kM]?Hz|k?Pa|m?bar|atm|torr)(?![\w-])))|\( ?(?:(rac|RS|DL|D,L|dl|d,l)|rel) ?\)|([Rr]ac[-‐‑–\s]|[Rr]acemic\b|(?:DL|dl|D,L|d,l)[-‐‑–](?!\d{3}))|rel[-‐‑–](?!\d{3}))/;
@@ -31,6 +39,19 @@ function saysOf(label: string): '&' | 'o' | null {
   if (m) return m[1] || m[2] || m[3] ? '&' : 'o';
   const after = SAYS_AFTER.exec(label);
   return after && (after[1] || after[2] ? '&' : 'o');
+}
+
+/**
+ * saidByLabel for the drawing as it is now, worked out once for each version of it: it reads every
+ * label and every structure in the drawing, which a caption's signature would otherwise do again
+ * for each caption.
+ */
+let saidFor: { key: object; version: number; said: Map<number, '&' | 'o'> } | null = null;
+export function labelsSayStereo(doc: Doc): Map<number, '&' | 'o'> {
+  if (saidFor && saidFor.key === doc.contentsKey && saidFor.version === doc.version) return saidFor.said;
+  const said = saidByLabel(doc);
+  saidFor = { key: doc.contentsKey, version: doc.version, said };
+  return said;
 }
 
 /** The structures whose own label under them says they are racemic (&) or have a relative configuration (o), by their atoms. */
@@ -70,6 +91,8 @@ function oneGroupOfAll(lookup: string): boolean {
 export async function addLookups(doc: Doc, given: { r: LookedUp; atoms: Iterable<number>; species: MolfileOptions['species'] }[], groups: readonly RepeatGroup[], analyze: (mols: { molblock: string; map: number[] }[]) => Promise<{ results: FragmentResult[] }>): Promise<void> {
   // (read twice, so not an iterator used up by the first)
   const of = given.map((x) => ({ ...x, atoms: [...x.atoms] }));
+  // (a failure is of the time before: each is worked out anew)
+  for (const { r } of of) delete r.lookupFailed;
   const said = of.some(({ r }) => !!r.smiles?.includes('@')) ? saidByLabel(doc) : new Map<number, '&' | 'o'>();
   const ask = of.flatMap(({ r, atoms, species }) => {
     if (r.error || r.tooDeep || !r.smiles || r.partial || !r.smiles.includes('@')) return [];
@@ -79,7 +102,13 @@ export async function addLookups(doc: Doc, given: { r: LookedUp; atoms: Iterable
     if (/MDLV30\/STE(?:RAC|REL)\d/.test(m.molblock)) return [{ r, mol: { molblock: m.molblock, map: m.map } }];
     // (not where the drawing itself says one enantiomer: an Abs flag, or centers marked abs)
     const g = ids.map((id) => said.get(id)).find(Boolean);
-    if (g && !ids.some((id) => doc.atoms.get(id)?.enhStereo) && !flagsByAtom(doc, ids).size) {
+    // (a label such as (±) is written under one structure: where this is a salt or another group of
+    // structures, it is written under one part of it. A counterion or a water says nothing about
+    // stereochemistry, so they are passed over; but where another part shows a configuration of its
+    // own that the label says nothing about, the group would cover centers nobody spoke for, and a
+    // mark on that part would take it away again. So nothing is written then.)
+    const covered = !!g && [...configurationShown(doc, ids)].every((id) => said.get(id) === g);
+    if (g && covered && !ids.some((id) => doc.atoms.get(id)?.enhStereo) && !flagsByAtom(doc, ids).size) {
       const at = smilesAtoms(r.smiles).flatMap((a, i) => (a.includes('@') ? [i] : []));
       if (at.length) r.lookup = `${r.smiles} |${g}1:${at.join(',')}|`;
     }
@@ -87,7 +116,9 @@ export async function addLookups(doc: Doc, given: { r: LookedUp; atoms: Iterable
   });
   if (ask.length) {
     const got = await analyze(ask.map((a) => a.mol)).catch(() => null);
-    ask.forEach(({ r }, i) => { const g = got?.results[i]; r.lookup = g && !g.error ? g.smiles : ''; });
+    // (the engine itself failed, or its link did: nothing is written down about these structures,
+    // and the caller is told, since a chemistry the engine refuses is a different thing)
+    ask.forEach(({ r }, i) => { if (!got) { r.lookupFailed = true; return; } const g = got.results[i]; r.lookup = g && !g.error ? g.smiles : ''; });
   }
   // (a meso compound is its own mirror image, so a group of all its centers says nothing, and its record is its own)
   const whole = of.flatMap(({ r, atoms, species }) => {
@@ -97,5 +128,5 @@ export async function addLookups(doc: Doc, given: { r: LookedUp; atoms: Iterable
   });
   if (!whole.length) return;
   const other = await analyze(whole.map((w) => w.mol)).catch(() => null);
-  whole.forEach(({ r }, i) => { const g = other?.results[i]; if (g && !g.error && g.smiles === r.smiles) r.lookup = r.smiles; });
+  whole.forEach(({ r }, i) => { if (!other) { r.lookupFailed = true; return; } const g = other.results[i]; if (g && !g.error && g.smiles === r.smiles) r.lookup = r.smiles; });
 }

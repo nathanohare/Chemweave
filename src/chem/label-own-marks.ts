@@ -134,10 +134,10 @@ export function labelIsotopeAtom(label: string, z: number, zs: readonly number[]
 /**
  * Whether a label written with its charge in the text (`text`, CH2NH3+) is another species than the same label with that
  * charge beside it (`bare`, CH2NH3 and `charge`), which goes on one atom by rule, the CH2: the text then has to keep its
- * sign. `inner` has the charge of each atom as the file gives them, [element, charge]: a file whose charge is
+ * sign. `inner` has the charge of each atom as the file gives them, [element, charge, whether it joins the rest, where the file says]: a file whose charge is
  * where the rule puts it says the second. `ext`: what the label's bonds to the rest use.
  */
-export function signIsTheTexts(text: string, bare: string, charge: number, ext: number, inner: readonly (readonly [number, number])[]): boolean {
+export function signIsTheTexts(text: string, bare: string, charge: number, ext: number, inner: readonly (readonly [number, number, boolean?])[], /** Whether the atom has a bond: `ext` is 0 too where its only one is a lone pair given to a metal. */ joined = ext > 0): boolean {
   if (!charge || labelCharge(text) !== charge) return false;
   const typed = labelGraph(text, ext), plain = atomLabelGraph({ label: bare, charge }, ext);
   if (!typed || !plain) return false;
@@ -147,8 +147,10 @@ export function signIsTheTexts(text: string, bare: string, charge: number, ext: 
   // species either way, and the sign stays in the text, as it was typed)
   const passed = !!plain.atoms[0].hCount && beside.atoms[0].charge === plain.atoms[0].charge;
   if ((ext > 0 || Math.abs(charge) === 1) && !passed && species(typed) === species(beside)) return false;
-  const charges = (l: readonly (readonly [number, number])[]) => l.filter(([, q]) => q).map((x) => x.join(':')).sort().join(' ');
-  return charges(inner) === charges(typed.atoms.map((m) => [m.z, m.charge] as const));
+  // (a file that says which atom joins the rest has the charge on that one where the text has it there: NN+ with its + on the first N or on the second)
+  const known = joined && inner.filter((x) => x[2]).length === 1;
+  const charges = (l: readonly (readonly [number, number, boolean?])[]) => l.filter(([, q]) => q).map(([z, q, joins]) => `${z}:${q}${known && joins ? '*' : ''}`).sort().join(' ');
+  return charges(inner) === charges(typed.atoms.map((m, k) => [m.z, m.charge, !k] as const));
 }
 
 const HALOGENS = new Set([9, 17, 35, 53]);
@@ -162,5 +164,6 @@ function species(g: MiniGraph): string {
     const c = near[k].length === 1 ? near[k][0].to : -1;
     if (m.charge && HALOGENS.has(m.z) && c >= 0 && !HALOGENS.has(g.atoms[c].z)) { charge[c] += charge[k]; charge[k] = 0; }
   });
-  return g.atoms.map((m, k) => `${m.z}:${charge[k]}(${near[k].map((n) => `${n.order}*${g.atoms[n.to].z}:${charge[n.to]}`).sort().join()})`).sort().join(' ');
+  // (the first atom, which joins the rest, is told from the others: the N of NHC6H4NH3+ with the + from the one without)
+  return g.atoms.map((m, k) => `${k ? '' : '*'}${m.z}:${charge[k]}(${near[k].map((n) => `${n.order}*${g.atoms[n.to].z}:${charge[n.to]}`).sort().join()})`).sort().join(' ');
 }

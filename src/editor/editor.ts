@@ -120,7 +120,7 @@ import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, typ
 import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
-import { RING_VIEW_NAMES, depthCentres, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
@@ -151,16 +151,16 @@ import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMember
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
-import { repeatGroups } from '../chem/polymer';
+import { repeatGroups, repeatLoss } from '../chem/polymer';
 import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
-import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
+import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, leadingMetal, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
 import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
-import { tokenize, addNicknames, isBuiltInNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { tokenize, addNicknames, isBuiltInNickname, isElementName, sameNicknameSmiles, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE, isReservedNickname } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, bracketPoints, type BracketForm, bracketLip, paintedBox, unionRect,
@@ -175,7 +175,7 @@ import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHandwriting, isHig
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
 import { isEmptyText, placeholderRect, scaleShapeData } from '../deck/deck';
-import { crossedBonds, lineAcross } from '../chem/fragments';
+import { brokenBonds, crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
 import { gridOffsets, inferGrid, sharedAnchors, usualGap, withLabels, type GridHow } from './grid-arrange';
@@ -446,6 +446,8 @@ export interface Selection {
    * made for a copy (Editor.copySelection); the editor's own selection keeps them in its notes.
    */
   leftOut?: Set<number>;
+  /** What Cut takes away, and nothing else: a plain frame without what it is drawn round, which stays (cutTargets, copiedIds). */
+  exact?: true;
 }
 
 /** The selection an undo step keeps on each side of it (Doc.markStep), for Undo and Redo to put back. */
@@ -484,6 +486,9 @@ function plainFormula(text: string): string {
   const said = /([⁰¹²³⁴-⁹]*)([⁺⁻])$/.exec(t), charge = said ? (said[2] === '⁺' ? 1 : -1) * (said[1] ? Number(plainScripts(said[1])) : 1) : 0;
   return g && (!said || netCharge(g) === charge) ? plain : text;
 }
+
+/** Whether a name typed as a label is an element, alone or with its hydrogens, as applyLabel reads it: NH₂ and ¹³C too. */
+export const typedElement = (name: string): boolean => isElementName(plainFormula(massAndLabel(name)?.label ?? name));
 
 /** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
 const freeS = (side: number): Vec[] => [{ x: 0.25, y: -0.8 * side }, { x: 0.75, y: 0.8 * side }];
@@ -1665,7 +1670,8 @@ export class Editor {
   private startGroupScale(d: Drag, grp: number): void {
     const doc = this.doc, sel = withFrameContents(doc, this.withGroupsPicked(groupMembers(doc, grp, (k, id) => this.sel[`${k}s`].has(id))));
     // (a structure is grouped whole: atoms of one drawn on in an earlier version, with no group of their own, go with it)
-    for (const id of [...sel.atoms]) for (const x of doc.fragmentOf(id)) if (!sel.atoms.has(x) && this.pickableAtom(x)) sel.atoms.add(x);
+    const seen = new Set<number>();
+    for (const id of [...sel.atoms]) if (!seen.has(id)) for (const x of doc.fragmentOf(id)) { seen.add(x); if (!sel.atoms.has(x) && this.pickableAtom(x)) sel.atoms.add(x); }
     const box = selectionBox(doc, sel, this.measure());
     if (!box) return;
     const texts = [...sel.captions].map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c).map((c) => ({ c: { ...c }, frame: this.r.captionFrame(c) }));
@@ -2413,7 +2419,12 @@ export class Editor {
       const walls = this.walls?.();
       if (walls) {
         if (!d.wallBox) { const b = this.movingBox(d.brackets); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
-        if (d.wallBox) to = clampMove(d.wallBox, to, walls);
+        if (d.wallBox) {
+          const kept = clampMove(d.wallBox, to, walls);
+          // (held back by the edge, it is not on the atom it was to join)
+          if (Math.hypot(kept.x - to.x, kept.y - to.y) > 1e-6) d.joinTo = undefined;
+          to = kept;
+        }
       }
       this.moveSelection(to.x - done.x, to.y - done.y, d.stay, d);
       // arrows and lone pairs stuck to what moves go along with it as it goes
@@ -6406,7 +6417,8 @@ export class Editor {
     const L = this.doc.style.bondLength;
     for (const id of frames) {
       const s = this.doc.shapes.get(id);
-      if (!s?.plate || s.plate.kind !== 'tlc' || s.plate.locked) continue;
+      // (a hidden or locked plate, as every ordinary press passes over it)
+      if (!s?.plate || s.plate.kind !== 'tlc' || s.plate.locked || !this.shapePickable(id)) continue;
       const at = plateFromBox(shapeBox(s), s.plate, L).at;
       const spot = tlcSpotAt(s.plate, at, L, p);
       if (spot) return { frame: id, ...spot, at };
@@ -7612,9 +7624,11 @@ export class Editor {
    * stuck to them (pinnedTo): a circled charge sign, lone pair or pinned arrow. The tables in a selected frame count too,
    * and structures that aren't shown (atomDrawn) don't.
    */
-  private withCellStructures(sel: Selection): Selection {
+  private withCellStructures(sel: Selection, going = false): Selection {
     const doc = this.doc, cells = new Set<number>();
-    for (const id of withFrameMembers(doc, sel).shapes) {
+    // (`going`: the things being taken away, where a table inside a plain frame stays behind, so the
+    // structures in its cells stay with it; a copy takes what the frame is drawn round)
+    for (const id of going ? sel.shapes : withFrameMembers(doc, sel).shapes) {
       const sh = doc.shapes.get(id);
       if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) if (atomDrawn(doc, a)) cells.add(a);
     }
@@ -7659,7 +7673,7 @@ export class Editor {
       return { took: withTiedText(doc, took), smart: true };
     }
     // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
-    const all = withCompoundParts(doc, this.withCellStructures(this.sel)), kept = this.keptByNotes(this.sel, all);
+    const all = this.withCellStructures(withCompoundParts(doc, this.sel), true), kept = this.keptByNotes(this.sel, all);
     // (and the hydrogen a stereocentre that goes is read by, or a repeat group isn't whole without, which the copy takes: not left behind on its own)
     const read = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all));
     const hs = [...read, ...hydrogensOfHeld(doc, new Set([...all.atoms, ...read]))].filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
@@ -8455,9 +8469,9 @@ export class Editor {
         const z = o.depth?.has(id) ? o.depth.get(id) : a.depth;
         // (a depth changed keeps the 3-D place in step, as the Perspective tools keep it)
         const deep = z !== a.depth ? { depth: z, ...(a.xyz ? { xyz: z === undefined ? undefined : [p.x, p.y, -z] as [number, number, number] } : {}) } : {};
-        // (an H-Dot or H-Dash turned over with a flipped layout)
+        // (an H-Dot or H-Dash turned over with a flipped layout, or put on a ring drawn flat from a chair, which showed it by its shape)
         const h = o.hDot?.get(id);
-        const dot = h && a.hDot && h !== a.hDot ? { hDot: h } : {};
+        const dot = a.hDot && o.unmark?.includes(id) ? { hDot: undefined } : h && h !== a.hDot ? { hDot: h } : {};
         if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-3 || z !== a.depth || 'hDot' in dot) moves.push([id, { x: p.x, y: p.y, ...deep, ...dot }]);
       }
       for (const [id, d] of o.displays) {
@@ -9082,7 +9096,7 @@ export class Editor {
     const g = selectedGroup(doc, this.sel.atoms);
     if ('error' in g) return g.error;
     // (its SMILES has no stereo marks and its drawn atoms go: refused rather than lost)
-    const lost = groupStereoLoss(doc, this.sel.atoms);
+    const lost = groupStereoLoss(doc, this.sel.atoms) ?? repeatLoss(doc, this.sel.atoms);
     if (lost) return lost;
     const label = name.trim();
     if (!label) return 'Type a name for the label.';
@@ -9091,8 +9105,19 @@ export class Editor {
     // (when the names couldn't be checked, a built-in name is neither accepted nor called another group's)
     if (isBuiltInNickname(label) && !same && !checked) return `Could not check whether “${label}” is the name of this group (the chemistry engine did not answer). Try again, or choose another name.`;
     if (isBuiltInNickname(label) && !same) return `“${label}” is already an abbreviation for a different group${builtIn.length ? ` (this one is ${builtIn.slice(0, 3).join(', ')})` : ''}. Choose another name.`;
-    if (!same) addNicknames({ [label]: g.smiles });
-    const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id));
+    // (an element's symbol, with its hydrogens or not, is that element wherever it is typed: O, NH2)
+    if (!same && typedElement(label)) return `“${label}” is read as an element, alone or with its hydrogens. Choose another name.`;
+    // (NC is the isocyano group's own formula: that group may be written so, no other)
+    if (isReservedNickname(label) && !same && !(label === 'NC' && g.smiles.includes('[C-]'))) return `“${label}” is ${label === 'NC' ? 'a formula' : 'an element\'s symbol'}. Choose another name.`;
+    // (a name of the person's own or a file's, for another group: labels with it would change, here, in another drawing or on a slide)
+    const taken = !same && Object.hasOwn(NICKNAMES, label) ? NICKNAMES[label] : undefined;
+    if (taken !== undefined && !sameNicknameSmiles(taken, g.smiles)) {
+      return `“${label}” is already an abbreviation for a different group. Choose another name, or change it with Define Abbreviation first.`;
+    }
+    // (one a file brought is the person's own from now on: another file's group of that name doesn't take its place)
+    if (!same) addNicknames({ [label]: taken ?? g.smiles });
+    // (an attachment point selected with it stays, the group's own as well as another structure's)
+    const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id) && !doc.atoms.get(id)!.attach);
     doc.edit('Contract Label', () => {
       // the signs the group's other atoms had (the ⊖ of a nitro group's O⁻, a radical's dot) go
       // with them: stuck to one, or nearest one of them (not a neighbour outside the group)
@@ -9586,8 +9611,9 @@ export class Editor {
     const a = this.doc.atoms.get(id);
     if (!a) return false;
     // (a mark left on an atom that can't have one now, bonded again since, comes off with either)
-    const off = !!a.hDot && (a.hDot === mark || !canMarkH(this.doc, id));
-    if (!off && !canMarkH(this.doc, id)) {
+    // (a carbon that writes its own hydrogen keeps a mark it has, so the other mark replaces it)
+    const off = !!a.hDot && (a.hDot === mark || !canMarkH(this.doc, id, true));
+    if (!off && !canMarkH(this.doc, id, !!a.hDot)) {
       // (a bold, hashed or dashed bond with no narrow end describes the atom it starts at: the other one can take the mark)
       const other = [...(this.doc.adj.get(id) ?? [])].map((bid) => this.doc.bonds.get(bid)!)
         .filter((b) => !isWedge(b.display) && b.display !== 'wavy' && stereoAnchor(this.doc, b) === id && canMarkH(this.doc, b.a1 === id ? b.a2 : b.a1))
@@ -9626,7 +9652,7 @@ export class Editor {
   /** The points of attachment put on a new bond, which the tools and the key take off with it. */
   // (by the drawing the document holds now: another tab's atoms can have the same numbers)
   // (with what the atom it hangs on was, and the label it was left with, to give its hydrogen back)
-  private readonly ownBondPoints = new WeakMap<object, Map<number, { was: Partial<Atom>; left: Pick<Atom, 'label' | 'z'> }>>();
+  private readonly ownBondPoints = new WeakMap<object, { byPoint: Map<number, number>; was: Map<string, Partial<Atom>> }>();
 
   /** Whether a point of attachment would be one bond too many for this atom: says so. */
   private noRoomForPoint(id: number): boolean {
@@ -9677,21 +9703,31 @@ export class Editor {
     // (nor an NHBoc or BocHN; an OMe or NO2 has no hydrogen to give up, so becomes the point as a carbon does)
     const less = a.label && !a.group ? labelLessOneH(a.label, a.z) : null;
     const keepsAtom = less?.group || (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order >= 2 && !outsideValence(b); }) || (a.z !== 6 && a.z !== 0 && (a.label ? !!less : implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0));
-    const own = this.ownBondPoints.get(doc.contentsKey) ?? new Map<number, { was: Partial<Atom>; left: Pick<Atom, 'label' | 'z'> }>();
+    // (the points this program made of an atom's hydrogens: which atom each is on, and what each atom
+    // was before a point took a hydrogen, looked up by what the point left it as, so that taking one
+    // away gives a hydrogen back whichever point goes and whatever has been undone since)
+    const own = this.ownBondPoints.get(doc.contentsKey) ?? { byPoint: new Map<number, number>(), was: new Map<string, Partial<Atom>>() };
     this.ownBondPoints.set(doc.contentsKey, own);
+    const leftAs = (at: number, of: Pick<Atom, 'label' | 'z'>, point?: number): string => `${point ?? ''}|${at}:${of.z}:${of.label ?? ''}`;
     const plain: Partial<Atom> = { z: 0, label: null, charge: 0, fileLabel: false, isotope: 0 };
     if (kind === null) {
-      if (whole && own.has(id) && doc.degree(id) === 1) {
-        const [host] = doc.neighbors(id), { was, left } = own.get(id)!;
+      if (whole && own.byPoint.has(id) && doc.degree(id) === 1) {
+        const [host] = doc.neighbors(id);
+        // (with several points on one atom, each took a hydrogen in turn, NH3+ to NH2+ to NH+: what
+        // comes back is what the atom was when it stood as it stands now, so one hydrogen comes back
+        // whichever of the points is taken away)
+        // (and first what it was when this very point was put on it as it stands now: another put on since and undone,
+        // with the H-Dot made an H-Dash in between, says nothing of it)
+        const back = own.was.get(leftAs(host.id, host, id)) ?? own.was.get(leftAs(host.id, host));
         doc.removeAtom(id);
         // (the hydrogen it took the place of comes back, unless the atom was changed since)
-        if (host.label === left.label && host.z === left.z && host.charge === was.charge) doc.updateAtom(host.id, was);
+        if (back && host.charge === back.charge) doc.updateAtom(host.id, back);
         return host.id;
       }
       doc.updateAtom(id, { attach: undefined, attachNum: undefined, z: 6 });
     }
     else if (a.attach) doc.updateAtom(id, look(id, a.attach === 'Unspecified' || a.attach === 'Diamond' ? a.attachNum : undefined));
-    else if (doc.degree(id) === 1 && !keepsAtom && !doc.neighbors(id).some((n) => n.attach)) { own.delete(id); doc.updateAtom(id, { ...plain, ...look(id) }); }
+    else if (doc.degree(id) === 1 && !keepsAtom && !doc.neighbors(id).some((n) => n.attach)) { own.byPoint.delete(id); doc.updateAtom(id, { ...plain, ...look(id) }); }
     else {
       // (always an atom of its own: never one of another structure that happens to be where it lands)
       const was: Partial<Atom> = { label: a.label, z: a.z, charge: a.charge, fileLabel: a.fileLabel, hByRule: a.hByRule, ringH: a.ringH, labelMarks: a.labelMarks, hDot: a.hDot };
@@ -9702,7 +9738,9 @@ export class Editor {
       else if (less) this.applyLabel(id, less.label);
       if (less && was.labelMarks) doc.updateAtom(id, { labelMarks: marksWithout(was.label!, was.labelMarks, doc.atoms.get(id)!.label) });
       const { label, z } = doc.atoms.get(id)!;
-      own.set(t.id, { was, left: { label, z } });
+      own.byPoint.set(t.id, id);
+      own.was.set(leftAs(id, { label, z }), was);
+      own.was.set(leftAs(id, { label, z }, t.id), was);
       return t.id;
     }
     return id;
@@ -10096,10 +10134,12 @@ export class Editor {
   /**
    * After Redo: a text box it brought back empty (Add Caption, then Undo before anything was
    * typed) is open for typing again, as Add Caption left it, rather than an empty box nobody sees;
-   * left empty again, it goes with its step as it would have then.
+   * left empty again, it goes with its step as it would have then. Not one that only moved or changed in that step, nor
+   * one put in with other things: closing it would take all of that back.
    */
   reopenRedone(applied: string[] = this.doc.lastApplied): void {
-    const id = applied.filter((k) => k[0] === 'c').map((k) => Number(k.slice(1)))
+    const made = new Set(this.doc.lastMade());
+    const id = applied.filter((k) => k[0] === 'c' && made.has(k) && made.size === 1).map((k) => Number(k.slice(1)))
       .find((c) => { const cap = this.doc.captions.get(c); return !!cap && !cap.ph && !plainText(cap.runs).trim(); });
     if (id !== undefined && !this.captionEd?.isOpen) this.typeInto(id);
   }
@@ -10132,7 +10172,8 @@ export class Editor {
    * no selected bracket has one.
    */
   bracketPartnerState(): 'select' | 'deselect' | null {
-    const mates = [...this.sel.shapes].map((id) => bracketPartner(this.doc, id)).filter((x): x is number => x !== undefined);
+    // (a hidden or locked half can't be picked through the other)
+    const mates = [...this.sel.shapes].map((id) => bracketPartner(this.doc, id)).filter((x): x is number => x !== undefined && (this.sel.shapes.has(x) || this.shapePickable(x)));
     if (!mates.length) return null;
     return mates.every((m) => this.sel.shapes.has(m)) ? 'deselect' : 'select';
   }
@@ -10142,7 +10183,7 @@ export class Editor {
     const state = this.bracketPartnerState();
     if (!state) return;
     const sel = { ...this.sel, shapes: new Set(this.sel.shapes) };
-    if (state === 'select') for (const id of this.sel.shapes) { const m = bracketPartner(this.doc, id); if (m !== undefined) sel.shapes.add(m); }
+    if (state === 'select') for (const id of this.sel.shapes) { const m = bracketPartner(this.doc, id); if (m !== undefined && this.shapePickable(m)) sel.shapes.add(m); }
     else {
       // keep the half that was clicked: the one first in the selection
       const keep = new Set<number>();
@@ -10513,6 +10554,8 @@ export class Editor {
         }
       }
     }
+    // (one that can't be read at all, ZnTPPS4: a label as it is typed, on its metal)
+    if (!toks.length) { doc.updateAtom(id, { label: t, z: leadingMetal(t) ?? 6, fileLabel: false, hByRule: undefined }); return; }
     const head = toks[0];
     // (an element with its hydrogens typed first, H3Sn, D3Sn or the H3Sn of H3SnCH2, is that element, as
     // SnH3 is, so the atom keeps its mass number: a hydrogen's would not be the tin's)
@@ -12854,7 +12897,7 @@ export class Editor {
       ctx.lineWidth = Math.max(ctx.lineWidth, 3 / this.r.view.scale);
       ctx.strokeStyle = '#e0141e';
       ctx.beginPath();
-      for (const id of crossedBonds(doc, d.start, d.last)) {
+      for (const id of brokenBonds(doc, d.start, d.last)) {
         const b = doc.bonds.get(id)!, a1 = doc.atoms.get(b.a1)!, a2 = doc.atoms.get(b.a2)!;
         ctx.moveTo(a1.x, a1.y); ctx.lineTo(a2.x, a2.y);
       }
@@ -13454,16 +13497,4 @@ function depthMiddles(doc: Doc, ids: number[]): Map<number, number> {
     for (const x of part) out.set(x, mid);
   }
   return out;
-}
-
-/** Do these atoms' depths show a configuration (depthCentres: as the engine is shown the drawing)? */
-function depthShowsStereo(doc: Doc, ids: number[]): boolean {
-  const seen = new Set<number>();
-  for (const id of ids) {
-    if (seen.has(id) || !doc.atoms.has(id)) continue;
-    const f = doc.fragmentOf(id);
-    for (const x of f) seen.add(x);
-    if (depthCentres(doc, f).size) return true;
-  }
-  return false;
 }

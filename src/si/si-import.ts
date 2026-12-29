@@ -17,7 +17,7 @@ import { eiIonization, negativeEsi, negativeIonization, rotationWavelength } fro
 import * as chem from './chem';
 import { parseAdduct as hrmsAdduct, raisedMassNumbers } from '../chem/hrms';
 import { labelDonates, wholeLabel } from '../chem/labels';
-import { deniedAt, meltsNot, WITH_DENIED } from '../chem/source-values';
+import { deniedAt, meltsNot, toCelsius, WITH_DENIED } from '../chem/source-values';
 import { ligandByAbbr } from '../chem/ligands';
 import { groupFormula } from '../chem/group-formula';
 import { PURIFICATION_START, purificationTextOf } from './procedures';
@@ -446,7 +446,7 @@ const hasMetal = (f: string): boolean => (f.replace(/\[\d+/g, '').match(/[A-Z][a
  */
 function chargeNotCount(ion: string, q: string, after: string): boolean {
   const printed = /\d{2,4}\.\d{2,6}/.exec(after)?.[0];
-  const off = (formula: string): number => { try { return Math.abs(chem.infoFromCounts(chem.parseFormula(formula)).exact / Number(q) - Number(printed)); } catch { return Infinity; } };
+  const off = (formula: string): number => { try { return Math.abs(chem.infoFromCounts(chem.labeledFormula(formula)).exact / Number(q) - Number(printed)); } catch { return Infinity; } };
   const [charge, count] = printed ? [off(ion), off(ion + q)] : [Infinity, Infinity];
   return Math.min(charge, count) < 0.1 ? charge < count : !/[A-Za-z]1$/.test(ion);
 }
@@ -522,8 +522,10 @@ const HYPHEN_GROUP = rx(String.raw`(${CALCD_FOR})(?:[A-Z][a-z]?\d{0,3}){1,20}\((
 function ionCharges(textIn: string, adduct: string): string {
   // (a charge on the line after an atom's count, C10H18N22+, is told from the count by the adduct's, [M]2+)
   const n = /([2-9])\s?[•·]?\s?[+\-−–]\s?[•·]?\)?$/.exec(superToPlain(adduct.trim()))?.[1];
-  const text = !n ? textIn : textIn.replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{0,60}[A-Za-z]\d{1,3})([2-9])([+⁺\-−⁻–])(?![A-Za-z0-9+\-−⁺⁻])/g, (all, ion: string, q: string, sign: string, at: number) => (q !== n || !chargeNotCount((/(?:\[\d{1,3}[A-Z][a-z]?\]\d{0,3}){1,4}$/.exec(textIn.slice(Math.max(0, at - 40), at))?.[0] ?? '') + ion, q, textIn.slice(at + all.length, at + all.length + 60)) ? all : `${ion}${plainToSuper(q)}${/[+⁺]/.test(sign) ? '+' : '−'}`));
+  const text = !n ? textIn : textIn.replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{0,60}[A-Za-z]\d{1,3})([2-9])([+⁺\-−⁻–])(?![A-Za-z0-9+\-−⁺⁻])/g, (all, ion: string, q: string, sign: string, at: number) => (q !== n || !chargeNotCount((/(?:(?:[A-Z][a-z]?\d{0,3}){0,8}\[\d{1,3}[A-Z][a-z]?\]\d{0,3}){1,4}$/.exec(textIn.slice(Math.max(0, at - 40), at))?.[0] ?? '') + ion, q, textIn.slice(at + all.length, at + all.length + 60)) ? all : `${ion}${plainToSuper(q)}${/[+⁺]/.test(sign) ? '+' : '−'}`));
   return plainGroups(text)
+    // (an iodine or fluorine on a carbon, CH3CH(I)CH2NH3+: neither a note nor an oxidation state)
+    .replace(/((?:^|[^A-Za-z]|[A-Z)\]\d])C(?:H[2₂]?)?)\(([FI])\)(?=[A-Z(\]])/g, '$1$2')
     .replace(HYPHEN_GROUP, '$1')
     // (braces round an ion are its brackets, {Ru(bpy)3}2+ and [{Ru(bpy)3}]2+)
     .replace(/(?:\[\{|\{)(?!\d?M(?![a-z]))([A-Z(][A-Za-z0-9*()-]{1,120})(?:\}\]|\})(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹]|\d{0,2}[+\-−–⁺⁻](?![A-Za-z0-9({[])|\d[•·]))/g, '[$1]')
@@ -863,6 +865,13 @@ const MELTS_NEXT = /^[\s,;]{0,4}(?:(?:and|then) )?(?:(?:melts(?: at)?|m\.?\s?p\.
 const MEASURED_BY = /^\s?\(\s?(?:DSC|DTA|TGA?|(?:open |sealed )?capillary|hot[- ]stage|Kofler)\b[^();]{0,40}\)/i;
 /** What says of a temperature that it is not the compound's own melting point. */
 const NOT_ITS_MELTING = /\b(?:b\.?\s?p|boil\w*|lit|literature|ref|reported|rate|DSC|density)\b/i;
+/** The °F or K after a temperature read as a number, "248 °F", "393 K": the letter, or ''. */
+const otherUnit = (read: string, after: string): string => (/C\s*$/.test(read) ? '' : (/°/.test(read) ? /^\s?([FK])(?![A-Za-z\d])/ : /^\s?(K)(?![A-Za-z\d])/).exec(after)?.[1] ?? '');
+/** Whether the text goes on with the same temperature in °F or K: "120 °C (loses H2O), 248 °F". */
+const sameAgain = (c: string, next: string): boolean => {
+  const m = /^[\s,;]{0,4}([-−–]?\d{1,4}(?:\.\d{1,2})?)\s?°?\s?([FK])(?![A-Za-z\d])/.exec(next);
+  return !!m && Math.abs(toCelsius(m[1].replace('–', '-'), m[2]) - Number(c)) <= 1.5;
+};
 /** The last clause of a text: what follows its last comma or semicolon outside brackets, or its last open bracket. */
 const clauseEnd = (text: string): string => text.replace(/\([^()]*\)/g, ' ').split(/[,;(]/).pop()!;
 /** A melting point, and what stands after it that isn't its solvent ("(lit. 99–101 °C)", ", lit. 99 °C"), which no box holds. */
@@ -895,7 +904,7 @@ function readMp(textIn: string): { value: Values; left: string } {
     // (said after a temperature, only where the melting point comes right after it, "105 °C (Tg), 210 °C", or it is the glass transition's
     // name alone: "mp 150 °C (−H2O)" and "150 °C (loses H2O), lit. 148 °C" stay melting points)
     const remark = /^\s?(?:\([^()]{1,20}°\s?[CFK]\)\s?)?\([^()]{0,60}\)/.exec(after)?.[0] ?? '';
-    const passes = !!remark && meltsNot('', after) && (/^\s?(?:\([^()]*\)\s?)?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || MELTS_NEXT.test(text.slice(m.end + remark.length).replace(MEASURED_BY, '')));
+    const passes = !!remark && meltsNot('', after) && (/^\s?(?:\([^()]*\)\s?)?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || (MELTS_NEXT.test(text.slice(m.end + remark.length).replace(MEASURED_BY, '')) && !sameAgain((m.group('s1') ? '-' : '') + m.group('lo')!, text.slice(m.end + remark.length))));
     // (once past one, only a temperature with its unit or said to be the melting point, not a heating rate, a boiling point or a literature value)
     // (what a bracket after the temperature before says, "(DSC)" or "(ref. 5)", is of that one)
     // (said in its own clause where that one says it melts: "loses 2H2O at 120 °C (DSC, 10 °C/min), melts at 210 °C")
@@ -912,15 +921,18 @@ function readMp(textIn: string): { value: Values; left: string } {
   if (!m) return { value: {}, left: '' };
   const passed = from > start ? strip(text.slice(start, seen), ' ,;') : '';
   const minus = (sign: string | null | undefined) => (sign ? '−' : '');
-  const value: Values = { value: (m.group('limit') ?? '').replace('>=', '≥').replace('<=', '≤') + minus(m.group('s1')) + m.group('lo')! + (m.group('hi') ? '–' + minus(m.group('s2')) + m.group('hi')! : '') };
+  // (the box is in °C)
+  const scale = otherUnit(m[0], text.slice(m.end)), inC = (sign: string | null | undefined, n: string): string => (scale ? String(toCelsius(minus(sign) + n, scale)).replace('-', '−') : minus(sign) + n);
+  const value: Values = { value: (m.group('limit') ?? '').replace('>=', '≥').replace('<=', '≤') + inC(m.group('s1'), m.group('lo')!) + (m.group('hi') ? '–' + inC(m.group('s2'), m.group('hi')!) : '') };
   // (the first brackets that hold no other temperature are the solvent: "(CH2Cl2/hexane)")
   const left: string[] = passed ? [passed] : [];
-  let tail = lstrip(text.slice(m.end), ' .,;');
+  let tail = lstrip(text.slice(m.end).replace(scale ? /^\s?[FK]/ : /^(?!)/, ''), ' .,;');
   while (/^[([]/.test(tail)) {
     const square = tail[0] === '[' ? /^\[([^\]]*)\]?/.exec(tail)! : null;
     const [inside, end] = square ? [square[1], square[0].length] : paren(tail, 0);
     // (nor how it was measured)
-    if (!value.solvent && !MEASURED_BY.test(`(${inside})`) && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) value.solvent = strip(inside);
+    // (nor what happens at it, "(loses H2O)")
+    if (!value.solvent && !meltsNot('', `(${inside})`) && !MEASURED_BY.test(`(${inside})`) && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) value.solvent = strip(inside);
     else if (strip(inside)) left.push(strip(tail.slice(0, end)));
     tail = lstrip(tail.slice(end), ' .,;');
   }
@@ -1187,7 +1199,8 @@ function unreadSelectivity(textIn: string, values: Values, inYield: boolean): st
 /** The dr printed beside an ee or er, "94% ee, 5:1 dr (NMR)", as a value of its own: not one a sentence speaks of, "from the 5:1 dr mixture". */
 function drBeside(textIn: string): Values | null {
   const text = selectivityText(oneSpace(textIn)), read = blanked(text, eeSpans(text));
-  for (const m of read.matchAll(/(?:\([^(),;]{0,60}\)|\d,(?=\d)|[^,;])+/g)) {
+  // (brackets with a comma are kept whole when they only say how it was measured, "(NMR, crude sample)": no other ratio, ee taken out or dr in them)
+  for (const m of read.matchAll(/(?:\((?![^();]{0,120}(?:\d\s?:\s?\d|\s{3}|[\s(,]d\.?\s?r))[^();]{0,120}\)|\([^(),;]{0,60}\)|\d,(?=\d)|[^,;])+/g)) {
     if (!/d\.?\s?r/.test(m[0])) continue;
     const { value, left } = readDr(m[0].trim());
     if (value.value && !left) return value;
@@ -1210,7 +1223,7 @@ const NAMED_ANION = /(?:ium|\((?:0|[IV]{1,4})\)|\]) [\w(),'′’[\]-]{0,60}(?:a
 /** Elements among those whose compounds are no salts of a cation of theirs. */
 const NO_CATION = /^(?:selenium|tellurium|germanium|deuterium|medium)$/i;
 /** A name that ends with a common counterion. */
-const ENDS_COUNTERION = /(?:^|[\s(])(?:mono|di|tri|tetra|bis\(?)?(?:chloride|bromide|iodide|fluoride|cyanide|azide|(?:thio|iso|isothio)?cyanate|(?:trifluoro)?acetate|(?:hydrogen)?(?:carbonate|sulfate|phosphate)|oxalate|nitrate|triflate|tosylate|mesylate|(?:trifluoromethane|methane|(?:p-|4-)?toluene)sulfonate|triflimide|bistriflimide|triflimidate|hydroxide|perchlorate|perrhenate|tetraphenylborate|tetrafluoroborate|hexafluoro(?:phosphate|antimonate|arsenate))\)?(?: (?:(?:hemi|sesqui|mono|di|tri|tetra|penta|hexa|hepta|octa|nona|deca)?hydrate|\(?(?:\d{1,2}|[1-9]\/\d)(?::\d{1,2}|[- ]?hydrate)\)?)|\s?[·•∙⋅]\s?(?:\d{0,2}|x|n)\s?H[2₂]O)?(?: \(?\d{1,3}[a-z]?\)?)?[.,]?$/i;
+const ENDS_COUNTERION = /(?:^|[\s(])(?:mono|di|tri|tetra|bis\(?)?(?:chloride|bromide|iodide|fluoride|cyanide|azide|(?:thio|iso|isothio)?cyanate|(?:trifluoro)?acetate|benzoate|formate|propionate|pivalate|(?:hydrogen)?(?:carbonate|sulfate|phosphate)|oxalate|nitrate|triflate|tosylate|mesylate|(?:trifluoromethane|methane|(?:p-|4-)?toluene)sulfonate|triflimide|bistriflimide|triflimidate|hydroxide|perchlorate|perrhenate|tetraphenylborate|tetrafluoroborate|hexafluoro(?:phosphate|antimonate|arsenate))\)?(?: (?:(?:hemi|sesqui|mono|di|tri|tetra|penta|hexa|hepta|octa|nona|deca)?hydrate|\(?(?:\d{1,2}|[1-9]\/\d)(?::\d{1,2}|[- ]?hydrate)\)?)|\s?[·•∙⋅]\s?(?:\d{0,2}|x|n)\s?H[2₂]O)?(?: \(?\d{1,3}[a-z]?\)?)?[.,]?$/i;
 /** Metals without a name in -ium, right before words that end with a counterion: "copper bis(phenanthroline) chloride", "zinc acetate dihydrate"; not a "tributyltin chloride". */
 const OTHER_METAL = /(?:^|[\s)\]-])(?:chromium|manganese|iron|cobalt|nickel|copper|zinc|molybdenum|silver|tungsten|platinum|gold)(?:\s?\((?:0|[IV]{1,4})\))?\s/i;
 /** What says that such a name is no salt's: a group bonded to the metal ("phenyl zinc bromide") or to what looks like the anion ("copper complex with ethyl acetate"), or a metal that is no part of the compound ("copper mediated aryl fluoride", "gold standard"). */
@@ -1258,6 +1271,8 @@ function laterRatio({ text, parts, at }: { text: string; parts: string[]; at: nu
   });
   if (!label || /^d/i.test(label) !== dr || /^ee/i.test(label) !== m[1].endsWith('%')) return null;
   const end = m.index + m[0].length;
+  // (a yield after it, "72% after chromatography (isolated yield)")
+  if (!dr && m[1].endsWith('%') && /^[^,;.\d(]{0,60}\(\s?(?:(?:isolated|overall|combined|total|crude) ){0,2}yield(?:[\s,;:](?![^()]*%)[^()]{0,40})?\)/i.test(text.slice(end, end + 90))) return null;
   return { labelled: `${label} ${m[1].trim().replace(/\s?to\s?/, ':')}`, text: `${text.slice(0, m.index)}${' '.repeat(m[0].length)}${text.slice(end)}`, after: text.slice(end) };
 }
 /** What a dr's text may say after its value when an earlier one is named: "after recrystallization (NMR)". */
@@ -1266,8 +1281,10 @@ const AFTER_ONLY = /^\.?\s?(?:after|thereafter)(?:\s[A-Za-z]{1,20}){0,3}(?:\s?\(
 function drNow(own: { text: string; parts: string[]; at: number[] }): { value: Values; left: string } {
   const read = readDr(rstrip(own.text, ' ;,')), later = read.value.value ? null : laterRatio(own, true);
   if (later) {
-    const value = parseDr(later.labelled), left = strip(later.text, ' ,;.'), after = AFTER_ONLY.exec(`after ${left}`);
-    return after ? { value: { ...value, ...(after[1] ? { method: after[1].trim() } : {}) }, left: '' } : { value, left };
+    // (a sentence after it is none of its words: "10:1 after. Product decomposed.")
+    const dot = [...later.after.matchAll(/\.\s+(?=[A-Z])/g)].find((m) => !ABBREVIATED.test(later.after.slice(0, m.index).slice(-12)))?.index ?? -1, others = dot < 0 ? '' : strip(later.after.slice(dot), ' ,;.');
+    const value = parseDr(later.labelled), left = strip(dot < 0 ? later.text : later.text.slice(0, later.text.length - later.after.length + dot), ' ,;.'), after = AFTER_ONLY.exec(`after ${left}`);
+    return after ? { value: { ...value, ...(after[1] ? { method: after[1].trim() } : {}) }, left: others } : { value, left: [left, others].filter(Boolean).join('. ') };
   }
   const after = own.parts.length ? AFTER_ONLY.exec(read.left) : null;
   return after ? { value: { ...read.value, ...(after[1] && !read.value.method ? { method: after[1].trim() } : {}) }, left: '' } : read;
@@ -1609,6 +1626,10 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       if (formula && namesSalt(into.name)) formula += '−';
       else value.adduct = '[M−H]−';
     }
+    // ("[M]" printed with no charge is the ion as it is, [M]−: with none typed it would be read as [M−H]−)
+    if (!value.adduct && charges === 1 && !'+-−'.includes(signed || 'x') && negativeEsi(ion) && /\[\s?M\s?\](?!\s?(?:\d\s?)?[+\-−–⁺⁻])/.test(piece)
+      // (not where the mass found is a proton less than the one printed)
+      && !(value.found && calcd && Math.abs(Number(value.found) - Number(calcd)) > 0.5)) value.adduct = '[M]−';
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
       // Only the ion's formula, no adduct: a salt's cation is [M]+ with M charged; anything else was protonated (or took Na).
       const sign = '-−'.includes(formula.slice(-1)) ? '−' : '+';

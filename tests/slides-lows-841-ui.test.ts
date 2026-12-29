@@ -142,6 +142,8 @@ describe('Slides ▸ a slide dropped just above the first slide of a section', (
     l.items.forEach((it, i) => { if (it) it.getBoundingClientRect = () => rect(0, 1000 + i * 100, 100, 90); });
     for (const h of l.heads) h.el.getBoundingClientRect = () => rect(0, -500, 100, 10);
     l.list.getBoundingClientRect = () => rect(0, 0, 200, 2000);
+    // (a column, as app.css sets it: with no style sheet a flex direction reads as "row")
+    l.list.style.flexDirection = 'column';
     const moved = d.slides[0];
     l.dragFrom = [0];
     // just above slide 3, the first of B

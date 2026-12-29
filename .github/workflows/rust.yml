@@ -37,3 +37,25 @@ jobs:
       - run: mkdir -p dist && echo '<!doctype html>' > dist/index.html
       - run: cargo test --locked
         working-directory: src-tauri
+
+  # The Windows-only code (ole.rs, print.rs, the clipboard) is otherwise first compiled by the
+  # installer builds on a pull request into main, so a change that breaks it could sit in staging.
+  # This only type-checks it, cross-compiled from Linux.
+  windows-check:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mingw-w64
+      - run: mkdir -p dist && echo '<!doctype html>' > dist/index.html
+      - run: cargo check --locked --target x86_64-pc-windows-gnu
+        working-directory: src-tauri

@@ -32,9 +32,10 @@ import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, S
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
-import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
+import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetalLabel, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
+import { signedTextValences } from '../chem/given-pairs';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -61,7 +62,7 @@ import { crystalSrc, type PlateData } from '../design/plates';
 import { wholeSize } from '../render/crop';
 import { cdObjectPicture } from './chemdraw-objects';
 import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn, unreadShapedRing } from '../chem/ring-views';
-import { wedgeEnd } from '../chem/stereo';
+import { onContactsOnly, wedgeEnd } from '../chem/stereo';
 
 /** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
@@ -517,7 +518,14 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     return l;
   };
 
-  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number][] } }
+/** The atoms of a label's own fragment: element, charge, and whether its connection point is on it. */
+function innerCharges(frag: Element): [number, number, boolean][] {
+  const all = kids(frag), points = new Set(all.filter((k) => k.getAttribute('NodeType') === 'ExternalConnectionPoint').map((k) => k.getAttribute('id')));
+  const joins = new Set(all.filter((k) => k.nodeName === 'b').flatMap((k) => { const b = k.getAttribute('B'), e = k.getAttribute('E'); return points.has(b) ? [e] : points.has(e) ? [b] : []; }));
+  return all.filter((k) => k.nodeName === 'n').map((k) => [num(k, 'Element', 6), num(k, 'Charge', 0), joins.has(k.getAttribute('id'))]);
+}
+
+  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number, boolean][] } }
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
@@ -781,7 +789,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
           const at = g ? labelIsotopeAtom(txt, atom.z, g.atoms.map((x) => x.z), atom.isotope) : -1;
           // (nor on the label's first atom, where it is another of that element's)
           const elsewhere = at === 0 && isotopeInside;
-          if (g && !g.atoms.some((x) => x.iso) && (at < 0 || elsewhere) && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) other(INNER_ISOTOPE_NOTE);
+          if (g && !g.atoms.some((x) => x.z === atom.z && x.iso === atom.isotope) && (at < 0 || elsewhere) && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) other(INNER_ISOTOPE_NOTE);
           // (in an abbreviation, the S of OTs, there is no symbol to write it before: it stays in formulas and files, and is said)
           else if (at > 0 && !labelSpec(atom.z, txt, 0, atom.isotope, 1, 1)?.isotope && !(stats.otherNotes ?? []).includes(HIDDEN_ISOTOPE_NOTE)) other(HIDDEN_ISOTOPE_NOTE);
           if (elsewhere) atom.isotope = 0;
@@ -823,7 +831,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
         const signed = innerEl && !lead && txt !== shown && !atom.group && !n.hasAttribute('Charge')
-          ? { text: shown, look: labelLookOf(runs, shown), inner: kids(innerEl).filter((k) => k.nodeName === 'n').map((k): [number, number] => [num(k, 'Element', 6), num(k, 'Charge', 0)]) } : undefined;
+          ? { text: shown, look: labelLookOf(runs, shown), inner: innerCharges(innerEl) } : undefined;
         pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
@@ -1776,7 +1784,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
    */
   const readGroups = () => {
     // (a group holding a table among other things is a group of the drawing's own; only a table with its parts is the table's)
-    const plain = (g: Element) => g.nodeName === 'group'
+    // (asked once for each group: every object inside it asks, and the answer looks through them all)
+    const known = new Map<Element, boolean>();
+    const plain = (g: Element) => { let is = known.get(g); if (is === undefined) known.set(g, (is = plainGroup(g))); return is; };
+    const plainGroup = (g: Element) => g.nodeName === 'group'
       && !isTableGroup(g) && !kids(g).some((k) => k.nodeName === 'objecttag' && (k.getAttribute('Name') === GEO_TAG));
     const numbers = new Map<Element, number>();
     const numberOf = (g: Element) => { let n = numbers.get(g); if (n === undefined) numbers.set(g, (n = numbers.size + 1)); return n; };
@@ -2080,11 +2091,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const lostStereoNicknames = new Set<string>();
     const anionEnds = plainAnionEnds(doc);
     const stated = new Map(anionEnds.size ? pendingLabels.map((p) => [p.atom.id, p.hShown]) : []);
-    for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of pendingLabels) {
+    // (those with a sign in their text last, a metal's PtCl3− before a ligand's: how one is read depends on the metal it is bonded to)
+    const turn = (p: PendingLabel) => (!p.signed ? 0 : holdsMetal(p.signed.text) || isMetalLabel(p.signed.text) ? 1 : 2);
+    for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of [0, 1, 2].flatMap((k) => pendingLabels.filter((p) => turn(p) === k))) {
       let text = bare;
       // (a sign that belongs to a later atom of the label, the N of CH2NH3+, stays in its text, as typed: beside the label it
       // would go on the CH2)
-      if (signed && signIsTheTexts(signed.text, bare, atom.charge, doc.valenceSum(atom.id), signed.inner)) {
+      if (signed && signedTextValences(doc, atom, signed.text).some((ext) => signIsTheTexts(signed.text, bare, atom.charge, ext, signed.inner, !onContactsOnly(doc, atom.id)))) {
         text = signed.text;
         atom.charge = 0;
         delete atom.hideCharge;

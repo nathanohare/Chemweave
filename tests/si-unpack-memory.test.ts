@@ -82,7 +82,7 @@ describe('opening a project file in memory (web version)', () => {
     expect(text['D_/spectra/a.txt']).toBe('spectrum');
     expect([text['notes.txt'], text['_notes.txt']].sort()).toEqual(['from the top', 'own']);
     expect(Object.keys(text)).toHaveLength(7);
-    expect(folder.renamed).toEqual(expect.arrayContaining(['C:data.csv → _C_data.csv', 'D:/spectra/a.txt → D_/spectra/a.txt', 'project.json → _project.json', 'notes.txt → _notes.txt']));
+    expect(folder.renamed).toEqual(expect.arrayContaining(['C:data.csv\u0000_C_data.csv', 'D:/spectra/a.txt\u0000D_/spectra/a.txt', 'project.json\u0000_project.json', 'notes.txt\u0000_notes.txt']));
     // (and a save keeps them all)
     expect([...unpackToMemory(packMemory(folder), 'Example.chemsi').files.keys()].sort()).toEqual(Object.keys(text).sort());
     // (a whole project named so opens)
@@ -139,15 +139,15 @@ describe('opening a project file in memory (web version)', () => {
     const made = (names: string[]) => unpackToMemory(zipSync(Object.fromEntries(names.map((n) => [n, strToU8(n)]))), 'Example.chemsi');
     for (const prefix of ['', 'My SI/']) {
       const folder = made(['project.json', 'build/undo.json', 'Build/notes.txt', 'snapshots/x.zip', 'SNAPSHOTS/mine.zip'].map((n) => prefix + n));
-      expect(folder.renamed.sort()).toEqual([`${prefix}Build/notes.txt → ${prefix}_Build/notes.txt`, `${prefix}SNAPSHOTS/mine.zip → ${prefix}_SNAPSHOTS/mine.zip`]);
+      expect(folder.renamed.sort()).toEqual([`${prefix}Build/notes.txt\u0000${prefix}_Build/notes.txt`, `${prefix}SNAPSHOTS/mine.zip\u0000${prefix}_SNAPSHOTS/mine.zip`]);
       expect(Object.keys(unzipSync(packMemory(folder))).sort()).toEqual(['_Build/notes.txt', '_SNAPSHOTS/mine.zip', 'project.json', 'snapshots/x.zip']);
     }
     // (a zip tool's entry for an empty build/ is a build folder too, as it is in the desktop app; one deeper down, or that would leave the project, isn't; one named from the top, "/build/", is kept as build/)
     for (const prefix of ['', 'My SI/']) {
-      expect(made(['project.json', 'build/', 'Build/notes.txt'].map((n) => prefix + n)).renamed).toEqual([`${prefix}Build/notes.txt → ${prefix}_Build/notes.txt`]);
-      expect(made(['project.json', 'build/old/', 'Build/notes.txt'].map((n) => prefix + n)).renamed).toEqual([`${prefix}Build/notes.txt → ${prefix}_Build/notes.txt`]);
+      expect(made(['project.json', 'build/', 'Build/notes.txt'].map((n) => prefix + n)).renamed).toEqual([`${prefix}Build/notes.txt\u0000${prefix}_Build/notes.txt`]);
+      expect(made(['project.json', 'build/old/', 'Build/notes.txt'].map((n) => prefix + n)).renamed).toEqual([`${prefix}Build/notes.txt\u0000${prefix}_Build/notes.txt`]);
     }
-    expect(made(['project.json', '/build/', 'Build/notes.txt']).renamed).toEqual(['Build/notes.txt → _Build/notes.txt']);
+    expect(made(['project.json', '/build/', 'Build/notes.txt']).renamed).toEqual(['Build/notes.txt\u0000_Build/notes.txt']);
     for (const dir of ['sections/build/', '../build/', 'build2/', 'Build/']) expect(made(['project.json', dir, 'Build/notes.txt']).renamed).toEqual([]);
     // (alone, or deeper in the project, a Build/ keeps its name)
     const alone = made(['project.json', 'Build/notes.txt', 'sections/build/a.txt', 'sections/Build/b.txt']);

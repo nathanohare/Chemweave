@@ -72,12 +72,32 @@ export function slugify(name: string, maxLen = 40): string {
 export function safeFilename(name: string): string {
   // eslint-disable-next-line no-control-regex
   const cleaned = trimChars(name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'), ' .');
-  return avoidDeviceName(cleaned || 'file');
+  // (a name that starts with "~$" is an Office owner file's, which no save and no snapshot takes in: "_$")
+  return avoidDeviceName(cleaned.replace(/^~\$/, '_$') || 'file');
 }
 
-/** The paths in a note of what was renamed as a project opened ("NUL/a.txt → _NUL/a.txt"), or null for another text. A name may hold
- *  " → " itself: renaming never changes how deep a file is, so the arrow told apart is the one with as many folders on each side, the middle one first. */
+/** What a note of a rename puts between the two paths: no name can hold it, so the two are always told apart. */
+export const RENAME_MARK = '\u0000';
+
+/** The note for a file or folder renamed, moved or merged as a project opened: the two paths, told apart by a mark no name can hold. */
+export function renameNote(from: string, to: string): string {
+  return `${from}${RENAME_MARK}${to}`;
+}
+
+/** A rename note as it is shown: "NUL/a.txt → _NUL/a.txt". */
+export function shownRename(note: string): string {
+  const paths = splitRename(note);
+  return paths ? `${paths[0]} → ${paths[1]}` : note;
+}
+
+/** The paths in a note of what was renamed as a project opened, or null for another text. Notes
+ *  made here hold the mark; one from an older version is split at its arrow instead, and since a
+ *  name may hold " → " itself, the arrow taken is the one with as many folders on each side (a
+ *  rename never changes how deep a file is), the middle one first. A move, which does change it,
+ *  can only be told apart by the mark. */
 export function splitRename(note: string): [from: string, to: string] | null {
+  const marked = note.split(RENAME_MARK);
+  if (marked.length === 2) return [marked[0], marked[1]];
   const ARROW = ' → ';
   const parts = note.split(ARROW);
   if (parts.length === 2) return [parts[0], parts[1]];

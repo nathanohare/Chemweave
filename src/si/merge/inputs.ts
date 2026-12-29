@@ -14,7 +14,7 @@ import { normaliseDoi } from '../../document/references';
 import { IDS_KEY } from '../ids';
 import { parsePyJson } from '../pyjson';
 import { isHeld, waitIn, type Waits } from './check';
-import { rename, type Change, type Conflict, type Entry, type State, type Ver, type View } from './engine';
+import { rename, saidByPut, type Change, type Conflict, type Entry, type State, type Ver, type View } from './engine';
 import { dec, fileKeyOf, ownerOf, type Item, type Items } from './items';
 import { HOLDERS, regOf } from './registers';
 
@@ -79,7 +79,7 @@ export function missingAfter(s: State, had: Items, known: ReadonlySet<string>, v
     if (!waits) {
       const to: Waits = (waits = new Map());
       const hold = (c: Conflict, x: string | null | undefined): void => waitIn(to, c, [...says(x, false), ...says(x, true), ...((x ?? '').match(/[0-9a-f]{64}/g) ?? [])]);
-      for (const c of conflicts) if (c.state === 'open') { hold(c, c.other); if (c.kind === 'part' && c.id.endsWith('|deleted')) hold(c, c.base); for (const [k, e, x] of c.accept) hold(c, x ?? (e === null ? null : s.version(k, e)?.value)); if (view.who !== null) for (const [, , x] of c.reject) hold(c, x); }
+      for (const c of conflicts) if (c.state === 'open') { hold(c, c.other); if (c.kind === 'part' && c.id.endsWith('|deleted')) hold(c, c.base); for (const p of c.accept) for (const x of saidByPut(s, p)) hold(c, x); if (view.who !== null) for (const p of c.reject) if (p[2] !== undefined || p[0].endsWith('@file')) for (const x of saidByPut(s, p)) hold(c, x); }
       // (and what others say in something they deleted, which waits for an answer)
       if (view.who !== null) for (const g of s.groups) if (g.contested && g.entry.who === view.who) for (const v of g.touches) hold({ key: v.key, accept: [], reject: [], ids: g.d.ids } as unknown as Conflict, v.value);
     }

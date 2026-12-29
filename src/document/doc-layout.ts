@@ -20,7 +20,8 @@ import * as rt from '../richtext';
 import type { Float, PageBorder } from './document';
 import { pictureScale } from './picture-scale';
 import { isInkId } from '../design/geo';
-import { defaultTabOf, flatRuns, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, objectOffsets, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
+import { defaultTabOf, flatRuns, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, objectOffsets, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, ownParagraph, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
+import type { PageText } from './pages-left';
 import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocLevelStyle, tocLines, tocWithLeftOut, tofEntries, type TocEntry } from './toc';
@@ -481,6 +482,24 @@ function keptClear(fl: Float, x: number, y: number, w: number, h: number): WrapR
   return { x1: x - g.l - fx.l, y1: y - g.t - fx.t, x2: x + w + g.r + fx.r, y2: y + h + g.b + fx.b, wrap: fl.wrap, ...(fl.side ? { side: fl.side } : {}) };
 }
 
+/** The text on each page (PageText): its lines', and the character of each table that has rows there. */
+function pageTextOf(t: DocText, lay: DocLayout): PageText {
+  const lines = lay.text.lines, starts = lay.pages.map((pg) => (pg.end > pg.first ? lines[pg.first].start : -1));
+  // (a page's text goes up to the next page's, the line breaks and paragraph ends between them too)
+  let next = lay.text.length + 1;
+  const out: [number, number][][] = lay.pages.map(() => []);
+  for (let i = starts.length - 1; i >= 0; i--) if (starts[i] >= 0) { out[i].push([starts[i], next]); next = starts[i]; }
+  // (a contents, index or bibliography goes on on the next pages, its lines after the first past its character)
+  lay.pages.forEach((pg, i) => { const l = pg.end > pg.first ? lines[pg.first] : undefined; if (l?.block !== undefined && !l.pieces.some((g) => g.obj === l.block)) out[i].push([l.start - 1, l.start]); });
+  let at = 0;
+  for (const r of t.runs) {
+    const tb = r.obj === undefined ? undefined : lay.tables.get(r.obj);
+    if (tb) for (const page of new Set(tb.rows.map((row) => row.page))) if (starts[page] === -1 || starts[page] > at) out[page]?.push([at, at + 1]);
+    at += r.text.length;
+  }
+  return out;
+}
+
 /** How many pages are left out of the document (ParaStyle.leftOut): counted in its number of pages. */
 const pagesLeftOut = (t: DocText): number => t.paras.reduce((n, p) => n + (p?.leftOut?.pages ?? 0), 0);
 
@@ -676,7 +695,7 @@ export class DocLayouter {
     for (const o of lay.objects) if (t.objects[o.id]?.kind === 'textbox') put(innerPageKey(o.id), o.page);
     // (an endnote is at the end, not where its mark is)
     for (const n of lay.notes.values()) { const o = t.objects[n.id]; if (o?.kind === 'note' && o.end) put(endnotePageKey(n.id), n.page); }
-    return Object.assign(out, { sheets: { inner: sheets, paras: lay.paraTops.map((pt) => pt.page) } });
+    return Object.assign(out, { sheets: { inner: sheets, paras: lay.paraTops.map((pt) => pt.page), text: pageTextOf(t, lay) } });
   }
 
   /**
@@ -784,7 +803,7 @@ export class DocLayouter {
     this.colours = tracked ? documentColours(t) : undefined;
     const text = rt.plainText(t.runs);
     const n = paraCount(text);
-    const paras = laidParas(fitParas(t.paras, n));
+    const paras = laidParas(fitParas(t.paras, n), ownParagraph(t));
     const markers = listMarkers(paras);
     const fields = this.fieldsFrom ?? fieldTexts(t, pageOfPlace(this.tocPages, this.innerPages), this.pageCount, this.goneOf(t));
     const hyph = hyphenation(t.hyphen);
@@ -1869,7 +1888,7 @@ export class DocLayouter {
       const runsOf = splitParagraphs(shownBody);
       const hfMarks = paragraphMarks(shownBody);
       // (a line after a line break, Shift+Enter, has no space above it, as in the text)
-      const ps = laidParas(fitParas(body.paras, runsOf.length));
+      const ps = laidParas(fitParas(body.paras, runsOf.length), ownParagraph({ runs: shownBody, objects: t.objects }));
       let h = 0;
       runsOf.forEach((runs, p) => {
         const solo = runs.filter((r) => r.obj !== undefined || r.text);

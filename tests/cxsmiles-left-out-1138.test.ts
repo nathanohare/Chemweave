@@ -141,12 +141,15 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES before the engine i
 describe('Document ▸ Paste SMILES with CXSMILES parts a drawing leaves out', () => {
   function makeDocPasteSmiles(o: {
     clipboard: string;
-    docMode: { file: { t?: object } | null; insertObject: (obj: unknown, kind: string) => void };
+    docMode: { file: { t?: object } | null; insertObject: (obj: unknown, kind: string) => void; pasteSpot?: () => string; atPasteSpot?: (spot: string) => boolean };
     docActive: () => boolean;
     ws?: { active: object };
     onLookup?: () => void;
     flashes: string[];
   }) {
+    // (the place asked for, held across the read: the same one all through here unless a test moves it)
+    o.docMode.pasteSpot ??= () => 'here';
+    o.docMode.atPasteSpot ??= (spot: string) => spot === 'here';
     const fnAt = mainText.indexOf('async function textToStructure(');
     expect(fnAt).toBeGreaterThan(-1);
     expect(mainText.slice(fnAt, fnAt + 1200)).toContain('cxLeftOutNote(text)');

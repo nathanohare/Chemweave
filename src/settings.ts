@@ -831,12 +831,34 @@ const BY_NAME: ReadonlySet<string> = new Set(['templates', 'slideThemes', 'palet
 const TOGETHER: readonly (readonly string[])[] = [['citeStyle', 'citeOptions']];
 /**
  * Fields of a group that say something only together, so that two tabs never make a pair that neither of them chose:
- * a service with the model and address it is reached by, and the two flags that stand for one choice of three
- * (whether the whole document is sent once, from then on, or always).
+ * the assistant's service with the model and address it is reached by, whether it stays on this computer, and the
+ * two flags that stand for one choice of three (whether the whole document is sent once, from then on, or always).
+ * What is sent is chosen for the service it is sent to, so the whole of it is taken from the tab that changed any
+ * of it: otherwise one tab's cloud service could be left with the other tab's "send the whole document", which it
+ * chose for a model on this computer.
  */
-const FIELDS_TOGETHER: Readonly<Record<string, readonly (readonly string[])[]>> = { ai: [['provider', 'model', 'base'], ['sendDocument', 'keepDocument']] };
+const FIELDS_TOGETHER: Readonly<Record<string, readonly (readonly string[])[]>> = { ai: [['provider', 'model', 'base', 'localOnly', 'sendDocument', 'keepDocument']] };
+
+/**
+ * Fields of a group whose safer answer stands when two tabs are put together: a tab that did not
+ * turn "Keep everything on this computer" off never means work to be sent away, so it stays on
+ * where either tab has it on. Turned off here on purpose, it stays off.
+ */
+const SAFER_ON: Readonly<Record<string, readonly string[]>> = { ai: ['localOnly'] };
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** `merged` with those of a group's fields whose safer answer stands (SAFER_ON) kept on. */
+function withSafer(key: string, merged: unknown, theirs: unknown, was: unknown, now: unknown): unknown {
+  const fields = SAFER_ON[key];
+  if (!fields || !isMap(merged)) return merged;
+  const they = isMap(theirs) ? theirs : {}, had = isMap(was) ? was : {}, has = isMap(now) ? now : {};
+  const out = { ...merged };
+  for (const f of fields) {
+    if (has[f] === false && had[f] === true) continue;
+    if (they[f] === true || has[f] === true) out[f] = true;
+  }
+  return out;
+}
 /** `theirs` with what was changed from `was` to `now`, field by field. */
 function withFields(theirs: unknown, was: unknown, now: unknown, together: readonly (readonly string[])[] = []): unknown {
   // (a group of choices this window or the other has none of yet, a shortcut context nobody has
@@ -915,7 +937,7 @@ function saveBesideOtherTabs(text: string): void {
       if (!changed(k)) {
         if (TOGETHER.some((l) => l.includes(k) && l.some(changed))) continue;
         if (t === undefined) delete out[k]; else out[k] = read(t);
-      } else if (BY_FIELD.has(k)) out[k] = withForced(withFields(read(t), read(was.get(k)), read(now.get(k)), FIELDS_TOGETHER[k] ?? []), read(now.get(k)), fields);
+      } else if (BY_FIELD.has(k)) out[k] = withSafer(k, withForced(withFields(read(t), read(was.get(k)), read(now.get(k)), FIELDS_TOGETHER[k] ?? []), read(now.get(k)), fields), read(t), read(was.get(k)), read(now.get(k)));
       else if (BY_NAME.has(k)) out[k] = withThings(read(t), read(was.get(k)), read(now.get(k)));
       else continue;
       theirs.add(k);

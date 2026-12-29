@@ -1,0 +1,1 @@
+Under the hood: publishing a version keeps a copy of latest.json, so a failed upload no longer drops another system's installers, and a failed update channel step no longer keeps a complete version from being marked latest.

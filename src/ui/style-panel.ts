@@ -22,6 +22,7 @@ import { arialWidth } from '../text-metrics';
 import { applyCharge, type Selection } from '../editor/editor';
 import { freeformPoints } from '../design/geo';
 import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromValue, MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS, moCounts, moMolecule, moParts, moPeriod, moPlain, parseMarkup, moSides, pickMolecule, setElectrons, setSides, sources, toRelative, withLevel, type MoLevel, type MoSpec } from '../design/mo';
+import { mixingMatters } from './mo-mix';
 import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, resetDSplitLevels, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../design/dsplit';
 import { lobeStyle, ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, ORBITAL_STYLES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec, type OrbitalStyle } from '../chem/orbitals';
 import { borrowedWords, NO_PI, piAtomName, piSystems, piValuesOf, type PiSettings, type PiSolution } from '../chem/pi-system';
@@ -60,7 +61,7 @@ import { newmanTextSize } from '../design/newman';
 import { bindNumericStep, setAutoNumber } from './num-range';
 import { TLC_LOOKS, GEL_LOOKS, LOCK_SPOTS_INFO, type PlateData } from '../design/plates';
 import { DIAGRAM_COLOURS, DIAGRAM_LAYOUTS, type DiagramData } from '../design/diagrams';
-import { LIGAND_TYPES, countRows, electronPrefs, countSummary, countsDiffer, ligandText, roman, selectedComplex, signed, sup, ligandKey, typeText, type MetalCount } from '../chem/electrons';
+import { LIGAND_TYPES, countRows, electronPrefs, countSummary, countsDiffer, ligandText, roman, selectedComplex, signed, sup, twoWayNotes, ligandKey, typeText, type MetalCount } from '../chem/electrons';
 import { ECOUNT_RANGE } from '../chem/ecount-settings';
 import type { ElectronCountSettings } from '../model';
 
@@ -321,6 +322,8 @@ export class StylePanel {
     if (atom || several) {
       const c = selectedComplex(this.doc, s.atoms);
       if (c) this.electronControls(c);
+      // (a label that can be read in two ways has no count: said here, as in the Analysis panel)
+      else for (const n of twoWayNotes(this.doc, s.atoms)) { this.heading('Electron Count'); this.note(n); }
     }
     const boxes = shapes.filter((x) => x.kind === 'rect' || x.kind === 'oval' || (x.kind === 'geo' && !isInk(x)));
     if (diagram) { /* the diagram keeps its own frame fitted */ }
@@ -1026,8 +1029,7 @@ export class StylePanel {
       this.select('Right', opts, sides.right, (v) => set(setSides(mo, { right: v })), group);
     }
     this.help(`${molecule ? 'The central atom\'s valence orbitals are on the left and the outer atoms\' group orbitals, named by their symmetry, on the right. ' : ''}Drag a level up or down. Click a level to add an electron (a full level empties). Double-click a name to change it; right-click to add or delete a level. Custom lets you set ${molecule ? 'the' : 'a side\'s'} levels manually.`);
-    const A = MO_ATOMS.find((a) => a.id === sides.left), B = MO_ATOMS.find((a) => a.id === sides.right);
-    if (!molecule && A && B && !A.orbital && !B.orbital && A.orbitals.length > 1 && B.orbitals.length > 1) {
+    if (!molecule && mixingMatters(sides.left, sides.right)) {
       this.check('π Below σ', sides.mixing, (v) => set(setSides(mo, { mixing: v })), 'With s–p mixing the π orbitals lie below σ in the p set, as in B₂, C₂ and N₂. Without it σ is lower, as in O₂ and F₂.');
     }
     // the molecule's electrons: type how many and fill them in lowest first
@@ -1734,14 +1736,14 @@ export class StylePanel {
           const now = new Set(x.show ?? []);
           if (v) now.add(d.key); else now.delete(d.key);
           // keep the usual order; the text is worked out again
-          return { show: choices.map((y) => y.key).filter((k) => now.has(k)), sig: undefined, keepText: undefined };
+          return { show: choices.map((y) => y.key).filter((k) => now.has(k)), sig: undefined, keepText: undefined, problem: undefined };
         }));
       }
       const ions: Opt<string>[] = COMMON_ADDUCTS.map((x) => [x, x]);
       const ion = desc[0].attach!.adduct ?? '[M+H]+';
       if (!COMMON_ADDUCTS.includes(ion)) ions.push([ion, ion]);
-      this.select('Ion (m/z, HRMS)', ions, ion, (v) => setA('Ion', (x) => (x.role === 'descriptors' ? { adduct: v, sig: undefined, keepText: undefined } : {})));
-      this.check('Update when the structure changes', !desc[0].attach!.keepText, (v) => setA(v ? 'Update descriptors' : 'Keep descriptor text', (x) => (x.role === 'descriptors' ? { keepText: v ? undefined : true, sig: v ? undefined : x.sig } : {})),
+      this.select('Ion (m/z, HRMS)', ions, ion, (v) => setA('Ion', (x) => (x.role === 'descriptors' ? { adduct: v, sig: undefined, keepText: undefined, problem: undefined } : {})));
+      this.check('Update when the structure changes', !desc[0].attach!.keepText, (v) => setA(v ? 'Update descriptors' : 'Keep descriptor text', (x) => (x.role === 'descriptors' ? { keepText: v ? undefined : true, sig: v ? undefined : x.sig, problem: undefined } : {})),
         'Uncheck to keep the text unchanged, for example after editing it manually.');
     }
     button('Reset to Default Style', 'Give it the ID label or caption style and position set in File ▸ Drawing Style', () =>

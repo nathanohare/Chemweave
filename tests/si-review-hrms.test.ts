@@ -68,11 +68,12 @@ describe('unpacking within limits', () => {
   it('does not unpack an Excel sheet stated to be larger than the limit', async () => {
     const zip = fflate.zipSync({ 'xl/workbook.xml': new TextEncoder().encode('<workbook/>'), 'xl/worksheets/sheet1.xml': new TextEncoder().encode('<worksheet><sheetData/></worksheet>') });
     // (the central directory's "uncompressed size" of the sheet set to 3.5 GB)
+    // (fflate refuses a deflated part stating more than 1032 times its packed size, so these say they are stored)
     const v = new DataView(zip.buffer);
     for (let i = 0; i + 46 < zip.length; i++) {
       if (v.getUint32(i, true) !== 0x02014b50) continue;
       const n = v.getUint16(i + 28, true);
-      if (new TextDecoder().decode(zip.subarray(i + 46, i + 46 + n)) === 'xl/worksheets/sheet1.xml') v.setUint32(i + 24, 0xd0000000, true);
+      if (new TextDecoder().decode(zip.subarray(i + 46, i + 46 + n)) === 'xl/worksheets/sheet1.xml') { v.setUint32(i + 24, 0xd0000000, true); v.setUint16(i + 10, 0, true); }
     }
     const d = await readReport(zip, 'peaks.xlsx');
     expect(d.readable).toBe(false);

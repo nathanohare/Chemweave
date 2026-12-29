@@ -6,7 +6,8 @@
 import { outsideValence, type Doc, type TextRun } from '../model';
 import { haptoJoins, toMolfile, type MolExport } from './molfile';
 import { buildVariant, genericSites, placeGroups } from './markush';
-import { fragmentCuts } from './polymer';
+import { fragmentCuts, hasNumbered } from './polymer';
+import { atomDrawn } from '../editor/frames';
 import type { Vec, Rect } from '../geom';
 
 /** Whether segments ab and cd cross (touching at an end doesn't count). */
@@ -16,15 +17,27 @@ function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
   return d1 * d2 < 0 && d3 * d4 < 0;
 }
 
-/** The bonds a line from p to q crosses (dative, ionic and hydrogen bonds, which hold two whole molecules together, left out). */
+/** The bonds a line from p to q crosses, in the order it meets them (dative, ionic and hydrogen bonds, which hold two whole molecules together, left out). */
 export function crossedBonds(doc: Doc, p: Vec, q: Vec): number[] {
-  const out: number[] = [];
+  const out: { id: number; at: number }[] = [];
+  const side = (a: Vec) => (q.x - p.x) * (a.y - p.y) - (q.y - p.y) * (a.x - p.x);
   for (const b of doc.bonds.values()) {
-    if (outsideValence(b)) continue;
+    // (a structure that isn't shown, in a hidden figure or ChemDraw object, is not crossed)
+    if (outsideValence(b) || !atomDrawn(doc, b.a1) || !atomDrawn(doc, b.a2)) continue;
     const a1 = doc.atoms.get(b.a1), a2 = doc.atoms.get(b.a2);
-    if (a1 && a2 && crosses(p, q, a1, a2)) out.push(b.id);
+    if (!a1 || !a2 || !crosses(p, q, a1, a2)) continue;
+    // where on the bond the line passes, then how far along the line that is
+    const t = side(a1) / (side(a1) - side(a2)), x = a1.x + t * (a2.x - a1.x), y = a1.y + t * (a2.y - a1.y);
+    out.push({ id: b.id, at: (x - p.x) * (q.x - p.x) + (y - p.y) * (q.y - p.y) });
   }
-  return out;
+  return out.sort((a, b) => a.at - b.at).map((x) => x.id);
+}
+
+/** The bonds a line from p to q breaks: those it crosses of the first structure it meets (one structure is fragmented at a time). */
+export function brokenBonds(doc: Doc, p: Vec, q: Vec): number[] {
+  const all = crossedBonds(doc, p, q);
+  const first = all.length > 1 ? doc.fragmentOf(doc.bonds.get(all[0])!.a1) : null;
+  return first ? all.filter((id) => first.has(doc.bonds.get(id)!.a1)) : all;
 }
 
 /** A line across one bond, through its middle and square to it, for clicking a bond with the tool. */
@@ -124,6 +137,8 @@ export function fragmentUnchanged(doc: Doc, root: number, frag: ReadonlySet<numb
   for (const id of frag) if (!doc.atoms.has(id)) return false;
   const now = doc.fragmentOf(root);
   if (now.size !== frag.size || [...now].some((id) => !frag.has(id))) return false;
+  // (a repeat label numbered meanwhile is in no molfile: the masses are of the units drawn)
+  if (hasNumbered(doc, frag)) return false;
   const src = fragmentSource(doc, frag, bondIds);
   return !src.refused && withoutPlaces(src.ex.molblock) === withoutPlaces(molblock);
 }

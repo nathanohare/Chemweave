@@ -440,6 +440,8 @@ class DocStore implements ZoteroStore {
   select(id: string): void { this.host.select(this.field(id).id); }
   /** Citations into footnotes (or endnotes), or out of them into the text, as Zotero's style now has them. */
   convert(ids: string[], notes: number[]): void {
+    /** For each note, the citation taken out of it last: the next one goes after it, so they keep their order. */
+    const lastOut = new Map<number, number>();
     ids.forEach((fid, i) => {
       const want = notes[i] ?? notes[0] ?? 0;
       const id = Number(fid);
@@ -471,14 +473,18 @@ class DocStore implements ZoteroStore {
       if (!mark) return;
       const citeRun: TextRun = { ...mark, obj: id, sup: undefined };
       const rest = n.runs.filter((r) => r.obj !== id);
+      const before = lastOut.get(holder), beforeRun = before === undefined ? undefined : t.runs.find((r) => r.obj === before);
       if (!rest.some((r) => r.obj !== undefined || r.text.trim())) {
-        this.host.replaceObject(holder, [citeRun]);
+        if (beforeRun) { this.host.replaceObject(before!, [beforeRun, citeRun]); this.host.replaceObject(holder, []); }
+        else this.host.replaceObject(holder, [citeRun]);
         const { [holder]: _n, ...objects } = this.t.objects;
         this.host.change({ ...this.t, objects });
         return;
       }
       this.host.change({ ...t, objects: { ...t.objects, [holder]: { ...n, runs: rest } } });
-      this.host.replaceObject(holder, [mark, citeRun]);
+      lastOut.set(holder, id);
+      if (beforeRun) this.host.replaceObject(before!, [beforeRun, citeRun]);
+      else this.host.replaceObject(holder, [mark, citeRun]);
     });
   }
   choose(text: string, labels: string[]): Promise<number> { return this.host.choose(text, labels); }

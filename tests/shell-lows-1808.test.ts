@@ -52,7 +52,7 @@ function body(start: string): string {
   return main.slice(at, main.indexOf('\n}\n', at) + 2);
 }
 const run = <T>(src: string, deps: Record<string, unknown>): T =>
-  new Function(...Object.keys(deps), `return (${ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.trim().replace(/;$/, '')});`)(...Object.values(deps)) as T;
+  new Function(...Object.keys(deps), `return (${ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.replace(/^"use strict";\n/, '').trim().replace(/;$/, '')});`)(...Object.values(deps)) as T;
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -274,7 +274,7 @@ describe('Save As of a web SI project that became read-only while open', () => {
     const said: string[] = [], wrote = vi.fn(async () => {});
     const save = run<(tab: unknown, how: string, as: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
       siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, CHEMSI: { extension: 'chemsi' },
-      saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'none' } }), siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), writeFile: wrote,
+      saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'none' } }), siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), webTooBig: async () => null, writeFile: wrote,
       ws: { noteChange: () => {} }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async (k: string) => { removed.push(k); } }),
     });
     expect(await save(tab, 'saved', true)).toBe(true);
@@ -290,9 +290,10 @@ describe('Save As of a web SI project that became read-only while open', () => {
   it('and so in the desktop app', async () => {
     const p = { readOnly: true, stoppedSaving: true, file: '/w/Example.chemsi' }, tab = { si: p, name: 'Example.chemsi' };
     const st = { counter: { saved: 0, changes: 3 } };
-    const as = run<(tab: unknown) => Promise<boolean>>(body('async function saveSiFileAs(').replaceAll(/import\('[^']*'\)/g, 'Promise.resolve({ SI_FILE_EXT: "chemsi" })'), {
+    const as = run<(tab: unknown) => Promise<boolean>>(body('async function saveSiFileAs(').replaceAll(/import\('[^']*'\)/g, 'Promise.resolve({ SI_FILE_EXT: "chemsi", asSiFile: (f) => f })'), {
       siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'path', path: '/w/Copy.chemsi' } }), siTarget: async (f: string) => f, siSettled: async () => {},
       saveSiFile: async () => { st.counter.saved = st.counter.changes; return true; }, rememberFile: () => {}, flash: () => {}, baseName: (f: string) => f,
+      samePath: (a: string, b: string) => a === b, siCall: async () => null, siGone: () => false,
     });
     expect(await as(tab)).toBe(true);
     expect(st.counter.saved).toBe(3);

@@ -5,7 +5,7 @@
 // known is painted again when they come (onStereoWorkedOut), and a file is written after waiting
 // for them (stereoReady).
 
-import { Doc, type Atom, type Bond, type Contents, type StereoInfo } from '../model';
+import { Doc, type Atom, type Bond, type Contents, type StereoInfo, firstKey } from '../model';
 import type { DocStyle } from '../style';
 import { structureDoc } from '../sheet/structure-doc';
 import { LiveStereo, STEREO_BATCH, stereoJobOf, stereoKey, type StereoJob, type StereoRunner } from './live-stereo';
@@ -134,14 +134,20 @@ class OffScreenStereo implements StereoInfo {
 
   constructor(private doc: Doc) {}
 
-  private wants(kind: 'a' | 'b', x: Atom | Bond | undefined): boolean { return !!x && wants(x, !!this.doc.firstLabels?.has(kind + x.id)); }
+  private wants(kind: 'a' | 'b', x: Atom | Bond | undefined): boolean { return !!x && wants(x, !!this.doc.firstLabels?.has(firstKey(kind, x.id, x))); }
 
   /** As LiveStereo's, for a copy of its drawing; a label from a file that nothing is known of stands as it is. */
   asFirst(kind: 'a' | 'b', id: number): boolean {
-    const first = this.doc.firstLabels;
-    if (!first?.has(kind + id)) return true;
+    const first = this.doc.firstLabels, key = this.key(kind, id);
+    if (!first?.has(key)) return true;
     const d = kind === 'a' ? this.atom(id) : this.bond(id);
-    return d === undefined || d === first.get(kind + id);
+    return d === undefined || d === first.get(key);
+  }
+
+  firstOf(kind: 'a' | 'b', id: number): string | null | undefined { return this.doc.firstLabels?.get(this.key(kind, id)); }
+
+  private key(kind: 'a' | 'b', id: number): string {
+    return firstKey(kind, id, kind === 'a' ? this.doc.atoms.get(id) : this.doc.bonds.get(id));
   }
 
   atom(id: number): string | null | undefined {
@@ -154,6 +160,21 @@ class OffScreenStereo implements StereoInfo {
     if (!this.wants('b', this.doc.bonds.get(id))) return undefined;
     this.look();
     return this.bonds.get(id);
+  }
+
+  /** Nothing worked out for it yet: it shows what the drawing was given, which an edit since may have made wrong. */
+  stale(kind: 'a' | 'b', id: number): boolean {
+    this.look();
+    if (!this.open.length) return false;
+    const b = kind === 'b' ? this.doc.bonds.get(id) : undefined;
+    if (kind === 'b' && !b) return false;
+    const ids = b ? [b.a1, b.a2] : [id];
+    return this.open.some((o) => ids.some((x) => o.frag.has(x)));
+  }
+
+  staleAtoms(): ReadonlySet<number> {
+    this.look();
+    return new Set(this.open.flatMap((o) => [...o.frag]));
   }
 
   get version(): number { this.look(); return this.got; }
@@ -185,7 +206,8 @@ class OffScreenStereo implements StereoInfo {
         for (const x of frag) done.add(x);
         const q = stereoJobOf(doc, frag);
         if (q) this.open.push({ ...q, frag });
-        else this.apply(frag, [], { ok: true, atoms: [], bonds: [] });
+        // (an answer too, "nothing there", which a copy must not take for none: a file's label is gone with its wedge)
+        else { this.apply(frag, [], { ok: true, atoms: [], bonds: [] }); this.got++; }
       }
     }
     // (asked for every atom and bond drawn: looked through again only once something was answered)

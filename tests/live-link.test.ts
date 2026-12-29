@@ -243,7 +243,9 @@ describe('live link: the app side', () => {
     const s = new LiveSession();
     expect((await handleCall({ client: 'A', op: 'read' }, t.h, s)).front).toBe(true);
     expect((await handleCall({ client: 'A', op: 'read', tab: 2 }, t.h, s)).name).toBe('2');
-    expect((await handleCall({ client: 'A', op: 'read', tab: ' Notes ' }, t.h, s)).name).toBe('Notes');
+    // (the name goes to the app as it was asked for, spaces and all: trimmed here, ' Notes ' would be
+    // read as a tab named 'Notes' even where both are open, so tabNamed does the matching, #2590)
+    expect((await handleCall({ client: 'A', op: 'read', tab: ' Notes ' }, t.h, s)).name).toBe(' Notes ');
     expect(await handleCall({ client: 'A', op: 'insert', cdxml: '<CDXML/>', replace: true }, t.h, s)).toEqual({ done: 'Added the drawing.' });
     expect(t.made[0]).toEqual({ op: 'insert', args: ['<CDXML/>', true, 'A', []] });
     // (what the file left out goes to the window to say too: text only, a few short lines)
