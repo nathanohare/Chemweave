@@ -497,6 +497,7 @@ import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, mov
 import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
 import { measuredReports } from './library/saved-reports';
 import { type LeftOut } from './library/left-out';
+import { differentIsomers, leftOutStereo } from './chem/left-out-stereo';
 import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { leftOutNotes, TOO_LONG_LEFT, TOO_LONG_SEARCH } from './library/left-out';
 import { fetchPubmed, parseZoteroLink } from './library/online';
@@ -10286,7 +10287,7 @@ const compoundHost = {
     const i = like[sameIsomer(like.map((k) => isomerMolfile(found[k])), c.molfile)] ?? -1;
     if (i >= 0) await openAt(path, found[i].spot, found[i].atoms);
   },
-  findInFiles: desktopFolders ? (c) => void openFindWindow({ smiles: c.smiles, label: c.label, ...(c.unit ? { unit: c.unit } : {}) }) : undefined,
+  findInFiles: desktopFolders ? (c) => void openFindWindow({ smiles: c.smiles, label: c.label, isomer: leftOutStereo(c.molfile), ...(c.unit ? { unit: c.unit } : {}) }) : undefined,
   pickSdf: async () => { const f = await openBytesDialog('SD file', [SDF], ['sd']); return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null; },
   // (a dialog or a write that fails rejects: the Compound Library window says so, with the reason)
   saveSdf: async (name, text, notes = []) => {
@@ -10525,7 +10526,7 @@ const findHost = {
   selected: async () => {
     const got = await selectedForLibrary();
     if (typeof got === 'string') return got;
-    return { smiles: got[0].smiles, ...(got[0].label ? { label: got[0].label } : {}), ...(got[0].unit ? { unit: got[0].unit } : {}) };
+    return { smiles: got[0].smiles, ...(got[0].label ? { label: got[0].label } : {}), ...(got[0].unit ? { unit: got[0].unit } : {}), isomer: leftOutStereo(got[0].molfile) };
   },
   toSmiles: async (text) => {
     if (!chem.ready) return { error: engineDownText() };
@@ -21786,15 +21787,17 @@ async function expandGeneric(): Promise<void> {
     if (gone()) { flash('The structure changed while the structures were being checked. Choose Expand Generic Structure again.'); return; }
     failed = !res;
     const generic = (v: Doc) => [...v.atoms.values()].some((a) => !!a.label && (isGenericLabel(a.label) || isElementList(a.label)));
-    const seen = new Set<string>();
+    const seen = new Map<string, string[]>();
     keep = keep.filter((i) => {
       const r = res?.results[i];
       if (!r || r.error || !r.smiles || mols[i].unknownLabels.length) { if (res) unchecked++; return true; }
       // a choice left generic (X, Ar, OAr, OR) reads as any atom, so it can't be told apart
       // (the molfile says which labels it wrote as generic atoms: Ar, Het and a label with an R or Ar in it among them)
       if (mols[i].generic.length || generic(variants[i])) return true;
-      if (seen.has(r.smiles)) return false;
-      seen.add(r.smiles);
+      // (cis and trans on a square planar metal have one SMILES: two compounds)
+      const isomer = leftOutStereo(toMolfile(variants[i], variants[i].atoms.keys(), '', { coordination: true }).molblock), like = seen.get(r.smiles);
+      if (like?.some((x) => !differentIsomers(isomer, x))) return false;
+      if (like) like.push(isomer); else seen.set(r.smiles, [isomer]);
       return true;
     });
   }

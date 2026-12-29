@@ -163,17 +163,17 @@ export function labelGap(doc: Doc, id: number): (dir: Vec) => number {
   };
 }
 
-/** Whether a lobe reaches over the label of an atom other than its own: it is then drawn behind the structure, so the label can be read. */
+/** Whether a lobe reaches over the label of another atom, or lies on its own atom's (seen end-on): it is then drawn behind the structure, so the label can be read. */
 export function coversLabel(doc: Doc, own: number, s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'rot' | 'kind'>): boolean {
   const c = shapeCentre(s), r = ((s.rot ?? 0) * Math.PI) / 180, half = Math.abs(s.y2 - s.y1) / 2, wide = Math.abs(s.x2 - s.x1) / 2, size = doc.style.labelSize;
   for (const a of doc.atomsNear(c, Math.max(half, wide) + size)) {
-    if (a.id === own || a.attach || a.multi || !labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon)) continue;
-    const dx = a.x - c.x, dy = a.y - c.y, x = dx * Math.cos(r) + dy * Math.sin(r), y = -dx * Math.sin(r) + dy * Math.cos(r), room = 0.4 * size;
+    if (a.attach || a.multi || !labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon)) continue;
+    const dx = a.x - c.x, dy = a.y - c.y, x = dx * Math.cos(r) + dy * Math.sin(r), y = -dx * Math.sin(r) + dy * Math.cos(r), room = a.id === own ? 0 : 0.4 * size;
     if ((x / (wide + room)) ** 2 + (y / (half + room)) ** 2 < 1) return true;
   }
   return false;
 }
-/** A lobe's tag, not over the structure where that would cover another atom's label. */
+/** A lobe's tag, not over the structure where that would cover a label. */
 export const offLabels = (doc: Doc, own: number, s: Omit<Shape, 'id'>): OrbitalTag => { const { front, ...orb } = s.orb!; return front && !coversLabel(doc, own, s) ? { ...orb, front } : orb; };
 
 /** How far out a lobe starts, by its direction (labelGap). */
