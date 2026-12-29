@@ -1315,8 +1315,13 @@ function eeStart(text: string, at: number): number {
   return number && minusBefore(text, at, number).includes('−') ? at - /[<≤>≥]?\s?(?:−\s?|[-–])$/.exec(text.slice(Math.max(0, at - 6), at))![0].length : at;
 }
 
-/** The end of a text inside the brackets of an ee that has its label and value before them, "ee = 99% (starting material ". */
-const LABELLED_EE = /(?:^|[^A-Za-z.])(?:ee|e\.\s?e\.)\s?[=:]?\s?[<≤>≥]?\s?[-−–]?\s?\d{1,3}(?:\.\d{1,3})?\s?%\s?\((?:[^()]|\([^()]{0,40}\)){0,160}$/;
+/** The end of a text inside brackets after a label and its value, "ee = 99% (HPLC) (starting material ": what the brackets say so far. */
+const LABELLED_EE = /(?:^|[^A-Za-z.])(?:e[er]|e\.\s?[er]\.|enantiomeric\s(?:excess|ratio))\s?[=:]?\s?[<≤>≥]?\s?[-−–]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?)\s?(?:\((?:[^()]|\([^()]{0,40}\)){0,160}\)\s?)?\(((?:[^()]|\([^()]{0,40}\)){0,160})$/i;
+/** Whether the ee at `at` stands in the brackets of another material or time, after the compound's own value: "ee = 99% (starting material 95% ee)". */
+function eeOfAnother(text: string, at: number): boolean {
+  const before = LABELLED_EE.exec(text.slice(Math.max(0, at - 400), at));
+  return !!before && /\b(?:starting\smaterial|SM|precursor|from|before|prior)\b/i.test(`${before[1]} ${/^[^()]{0,80}/.exec(text.slice(at))![0]}`);
+}
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -1324,7 +1329,7 @@ export function parseEe(textIn: string): Values {
   const value: Values = {};
   let m = search(rx('(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*(?:ee\\b|e\\.\\s?e\\.)'), text);
   // (a label with its value before that one has it: "ee = 99% (starting material 95% ee)")
-  if (m && LABELLED_EE.test(text.slice(Math.max(0, m.index - 200), m.index))) m = null;
+  if (m && eeOfAnother(text, m.index)) m = null;
   if (m) value.value = minusBefore(text, m.index, m.group('v')!) + '% ee';
   else {
     // (an ee's minus, for the other enantiomer: "ee = −94%"; a hyphen or a dash is one only after "=" or ":", "ee – 94%" has a dash)
@@ -1388,7 +1393,7 @@ function drSpans(text: string, dr: string): { value: [number, number][]; method:
 }
 
 /** Brackets that say what a compound was made from: a dr or er in them is not its own, "94% ee (from 10:1 dr starting material)". */
-const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|using)\s(?!(?:the\s)?(?:crude\s)?(?:[\d¹³⁹]{1,3}[HCFP]\s)?(?:NMR|HPLC|SFC|GC)(?![A-Za-z]))[^()]{0,200}\)/gi;
+const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|using)\s(?!(?:the\s)?(?:crude\s)?(?:[\d¹³⁹]{1,3}[HCFP]\s)?(?:NMR|HPLC|SFC|GC)(?![A-Za-z-]))[^()]{0,200}\)/gi;
 /** The same in a sentence, up to a comma, an arrow or its end: "prepared from 2a (10:1 dr)", "using 2a of 10:1 dr", "the starting material had 10:1 dr". Not what a ratio was measured from. */
 const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:from|using)|from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|[^.,;()→⟶⇒]){1,120}/gi;
 /** A ratio or ee of another time, "10:1 dr before recrystallization", or of another material, "10:1 dr starting material". */
