@@ -1978,11 +1978,11 @@ export class Sheet {
       if (first !== undefined && first !== corner) {
         // moved as Cut and Paste does (formulas that read it follow), in the top-left cell's own
         // format (its column's or row's when it is empty) and with its link when the value has none, with
-        // the value's number format when that one has none (a date stays a date) or shows numbers as something else
-        // (500 of a cell in µL is not 500 mL); the cell it came from keeps its own format
+        // the value's number format, if it has one, when that one has none (a date stays a date) or shows numbers as something
+        // else (500 of a cell in µL is not 500 mL); the cell it came from keeps its own format
         const was = this.cells.get(corner), home = was ? was.style : this.emptyStyle(r.r1, r.c1), link = was?.link;
         const own = this.cells.get(first)!.style;
-        const number = typeof (this.values.get(first) ?? readTyped(this.cells.get(first)!.input ?? '').value) === 'number', other = number && formatMeaning(own?.numFmt) !== formatMeaning(home?.numFmt);
+        const number = typeof (this.values.get(first) ?? readTyped(this.cells.get(first)!.input ?? '').value) === 'number', other = number && !!own?.numFmt && formatMeaning(own?.numFmt) !== formatMeaning(home?.numFmt);
         const style = other || (own?.numFmt && !home?.numFmt) ? { ...home, numFmt: own?.numFmt } : home;
         const note = this.noteAt(r.r1, r.c1);
         this.moveCells({ r1: rowOf(first), c1: colOf(first), r2: rowOf(first), c2: colOf(first) }, this, { row: r.r1, col: r.c1 }, false);

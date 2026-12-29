@@ -106,16 +106,37 @@ describe('spreadsheet faults (coordinators #2656)', () => {
     expect(extractCovers(t, f, 3)).toBe(true);
     back.edit('t', () => t.setInput(1, 3, '>=4'));
     back.edit('Advanced Filter', () => { applyAdvancedFilter(t, f); });
-    // (what the earlier copy itself put there still goes)
-    expect([1, 2, 3].map((r) => t.value(r, 6))).toEqual([4, null, 777]);
+    // (once agreed to, the whole earlier copy goes: what was left of it would read as more records)
+    expect([1, 2, 3].map((r) => t.value(r, 6))).toEqual([4, null, null]);
+  });
+
+  it('replaces the whole of an earlier Advanced Filter copy, sorted, moved apart or from an older file', () => {
+    const f = { list: R(0, 0, 4, 1), criteria: R(0, 3, 1, 3), copyTo: { row: 0, col: 6 } };
+    const after = (change: (s: Sheet) => void) => {
+      const { wb, s } = book([['n', 'a', '', 'n'], ['1', '=""', '', '>=2'], ['2', '=""'], ['3', '=""'], ['4', '=""']]);
+      wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, f); });
+      wb.edit('change', () => { change(s); s.setInput(1, 3, '>=4'); });
+      const asks = extractCovers(s, f, 1);
+      wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, f); });
+      return [asks, ...[0, 1, 2, 3, 4, 5].map((r) => s.value(r, 6))];
+    };
+    const left = ['n', 4, null, null, null, null];
+    expect(after(() => {})).toEqual([false, ...left]);
+    // (the same rows in another order are the copy's still; so are they with a column put in)
+    expect(after((s) => { s.setInput(1, 6, '4'); s.setInput(3, 6, '2'); })).toEqual([false, ...left]);
+    expect(after((s) => s.insertCols(7, 1))).toEqual([false, ...left]);
+    // (a file saved before the rows were marked: it asks)
+    expect(after((s) => s.setExtracts(s.extracts.map(({ rows: _rows, ...x }) => x)))).toEqual([true, ...left]);
+    expect(after((s) => s.setInput(3, 6, '99'))).toEqual([true, ...left]);
   });
 
   it('reads a criteria range of whole columns by the cells in use', () => {
     const { s } = book([['n', '', '', 'n'], ['1', '', '', '>=2'], ['2']]);
-    const read = vi.spyOn(s, 'effectiveInput');
+    const input = s.effectiveInput.bind(s);
+    let read = 0;
+    s.effectiveInput = (r, c) => { if (++read > 1000) throw new Error('every cell of the criteria is read'); return input(r, c); };
     // (the empty rows of the criteria match every record, as in Excel)
     expect(advancedRows(s, { list: R(0, 0, 2, 0), criteria: R(0, 3, 1_048_575, 40) })).toEqual([1, 2]);
-    expect(read.mock.calls.length).toBeLessThan(1000);
   });
 
   it('draws stacked lines with trendlines by what lies under each, not by the longest series', () => {
@@ -140,7 +161,7 @@ describe('spreadsheet faults (coordinators #2656)', () => {
     let asked = 0;
     const sizes: SheetSizes = { rowH: () => { asked++; return 20; }, colW: () => 60 };
     const areas = Array.from({ length: 30 }, (_, i) => R(0, i, 9_999, i));
-    paginate({ printArea: areas, fit: { w: 1, h: 1 } } as never, sizes, R(0, 0, 9_999, 29));
+    paginate({ printArea: areas, fit: { wide: 1, tall: 1 } } as never, sizes, R(0, 0, 9_999, 29));
     expect(asked).toBeLessThan(10_000 * 12);
   });
 
@@ -165,6 +186,11 @@ describe('spreadsheet faults (coordinators #2656)', () => {
     wb.edit('f', () => s.setColStyle(0, { numFmt: '0.0 "mL"' }));
     wb.edit('Merge', () => s.merge(R(0, 0, 0, 1)));
     expect(s.shownText(0, 0)).toMatch(/500.*µL/);
+    // (a value with no format of its own takes the corner's)
+    const plain = book([['', '500']]);
+    plain.wb.edit('f', () => plain.s.setColStyle(0, { numFmt: '0.0 "mL"' }));
+    plain.wb.edit('Merge', () => plain.s.merge(R(0, 0, 0, 1)));
+    expect(plain.s.shownText(0, 0)).toBe('500.0 mL');
   });
 
   it('takes a % out of a conditional percent format without multiplying the value', () => {

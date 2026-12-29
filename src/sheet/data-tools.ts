@@ -1378,7 +1378,7 @@ export function advancedRows(s: Sheet, f: AdvancedFilter): number[] {
   return out;
 }
 
-/** A number for what the cells of a block hold in each of its rows, however a file writes it (CopiedBlock.rows). */
+/** A number for what the cells of a block hold in each of its rows, in order and however a file writes it, so empty columns put in among them change none (CopiedBlock.rows). */
 function rowMarks(s: Sheet, R: Range): number[] {
   const held = new Map<number, number[]>();
   for (const k of s.keysIn(R)) if (cellHoldsContent(s.cells.get(k))) { const r = rowOf(k), list = held.get(r); if (list) list.push(k); else held.set(r, [k]); }
@@ -1386,18 +1386,35 @@ function rowMarks(s: Sheet, R: Range): number[] {
     let h = 0x811c9dc5;
     for (const k of (held.get(R.r1 + i) ?? []).sort((a, b) => a - b)) {
       const c = s.cells.get(k)!, input = c.input ?? '';
-      const text = JSON.stringify([colOf(k) - R.c1, input.startsWith("'") ? input.slice(1) : input.startsWith('=') ? input : readTyped(input).value, c.structure ? structurePrint(c.structure.contents) : 0, c.link ?? 0]);
+      // (a formula's empty text is copied as an apostrophe alone, which a file has as no value at all)
+      if ((!input || input === "'") && !c.structure && !c.link) continue;
+      const text = JSON.stringify([input.startsWith("'") ? input.slice(1) : input.startsWith('=') ? input : readTyped(input).value, c.structure ? structurePrint(c.structure.contents) : 0, c.link ?? 0]);
       for (let j = 0; j < text.length; j++) h = Math.imul(h ^ text.charCodeAt(j), 0x01000193); // bounded: by what the row holds
     }
     return h >>> 0;
   });
 }
 
-/** The rows of an earlier copy that still hold what it put there: the others are someone's own now. */
+/** The rows of an earlier copy that still hold what it put there, wherever in it they were sorted or moved: the others hold something of someone's own now. */
 function ownRows(s: Sheet, x: CopiedBlock | undefined): (row: number) => boolean {
-  if (!x?.rows || x.rows.length !== x.r2 - x.r1 + 1) return () => false;
-  const now = rowMarks(s, x), was = x.rows;
-  return (row) => row >= x.r1 && row <= x.r2 && now[row - x.r1] === was[row - x.r1];
+  if (!x?.rows) return () => false;
+  const now = rowMarks(s, x), was = new Set(x.rows);
+  return (row) => row >= x.r1 && row <= x.r2 && was.has(now[row - x.r1]);
+}
+
+/** The earlier copy to the same place, which a new one replaces whole: what is left of a longer one would read as more records. */
+const extractAt = (s: Sheet, to: { row: number; col: number }): CopiedBlock | undefined => s.extracts.find((x) => x.r1 === to.row && x.c1 === to.col);
+
+/** Whether the filter reads this cell, its list's or its criteria's: they may since have been typed into cells an earlier copy covered, and are never cleared with it. */
+const readsCell = (f: AdvancedFilter, r: number, c: number): boolean => inRange(f.list, r, c) || (!!f.criteria && inRange(f.criteria, r, c));
+
+/** The earlier copy to the same place, when it reaches past what a copy of `count` records covers and holds something typed there since: it goes too. */
+export function extractChanged(s: Sheet, f: AdvancedFilter, count: number): Range | null {
+  const earlier = f.copyTo && extractAt(s, f.copyTo);
+  if (!earlier) return null;
+  const block = extractBlock(f, f.copyTo!, count), own = ownRows(s, earlier);
+  const past = s.keysIn(earlier).some((k) => { const r = rowOf(k), c = colOf(k); return !inRange(block, r, c) && cellHoldsContent(s.cells.get(k)) && !readsCell(f, r, c) && !own(r); });
+  return past ? { r1: earlier.r1, c1: earlier.c1, r2: earlier.r2, c2: earlier.c2 } : null;
 }
 
 /** Where Advanced Filter's copy of `count` records goes. */
@@ -1414,12 +1431,13 @@ export const extractsReplaced = (s: Sheet, f: AdvancedFilter, count: number): Ra
 /**
  * Would copying `count` records to the filter's destination write over cells in use, or clear them with
  * another copy it covers part of? What the last copy to the same place put there is not counted: it is replaced
- * (but a row of it changed since is).
+ * (but a row of it changed since is, the ones past the new copy too: extractChanged).
  */
 export function extractCovers(s: Sheet, f: AdvancedFilter, count: number): boolean {
   if (!f.copyTo) return false;
+  if (extractChanged(s, f, count)) return true;
   const block = extractBlock(f, f.copyTo, count);
-  const earlier = s.extracts.find((x) => x.r1 === block.r1 && x.c1 === block.c1);
+  const earlier = extractAt(s, f.copyTo);
   const own = ownRows(s, earlier);
   for (const k of s.keysIn(block)) if (cellHoldsContent(s.cells.get(k)) && !(earlier && inRange(earlier, rowOf(k), colOf(k)) && own(rowOf(k)))) return true;
   if (extractsReplaced(s, f, count).some((x) => s.keysIn(x).some((k) => cellHoldsContent(s.cells.get(k))))) return true;
@@ -1458,12 +1476,10 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   // what an earlier copy to the same place put there goes (the block it wrote, remembered), so a
   // shorter result leaves none of a longer one below it; nothing else is cleared (cells under or
   // beside the copy are someone's own, however close)
-  // (but never the list or the criteria: they may since have been typed into cells the earlier copy covered)
-  const earlier = s.extracts.find((x) => x.r1 === to.row && x.c1 === to.col);
-  const kept = (r: number, c: number) => inRange(L, r, c) || (!!f.criteria && inRange(f.criteria, r, c));
-  // (nor a row of it that holds something else now)
-  const own = ownRows(s, earlier);
-  if (earlier) for (const k of s.keysIn(earlier)) if (own(rowOf(k)) && !kept(rowOf(k), colOf(k))) s.setCell(rowOf(k), colOf(k), undefined);
+  // (what was typed over it since goes too, once the question asked says so: extractCovers)
+  const earlier = extractAt(s, to);
+  const kept = (r: number, c: number) => readsCell(f, r, c);
+  if (earlier) for (const k of s.keysIn(earlier)) if (!kept(rowOf(k), colOf(k))) s.setCell(rowOf(k), colOf(k), undefined);
   const block = extractBlock(f, to, pass.length);
   // what is left of another copy that this one covers part of would read as more of its records, and
   // nothing would remember it: it goes too (the question asked names it, extractCovers)
