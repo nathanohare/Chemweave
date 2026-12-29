@@ -44,6 +44,15 @@ export function withoutPageFields(body: HfBody, objects: Record<number, DocObjec
  * a first page only without its number (Number the First Page off), as such a page is written, not one of its own.
  */
 export function onlyWithoutNumber(first: HfBody, body: HfBody, objects: Record<number, DocObject | undefined>): boolean {
+  // (compared once for each two: thousands of sections of a file can go on with the same ones)
+  let known = withoutNumber.get(first);
+  if (!known) withoutNumber.set(first, (known = new WeakMap()));
+  let same = known.get(body);
+  if (same === undefined) known.set(body, (same = sameWithoutNumber(first, body, objects)));
+  return same;
+}
+const withoutNumber = new WeakMap<HfBody, WeakMap<HfBody, boolean>>();
+function sameWithoutNumber(first: HfBody, body: HfBody, objects: Record<number, DocObject | undefined>): boolean {
   // (one with a page number, in its text or in a table or text box in it, is not without it)
   if (noPageRuns(first.runs, objects).length !== first.runs.length || boxesWithoutPageFields({ objects } as Pick<DocText, 'objects'>, first).objects !== objects) return false;
   const text = (b: HfBody): string => { const paras = b.paras ?? []; return JSON.stringify(rt.plainText(rt.normalizeRuns(noPageRuns(b.runs, objects))).split('\n').map((_l, i) => paras[i] ?? {})); };

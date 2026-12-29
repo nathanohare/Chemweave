@@ -47,6 +47,17 @@ describe('a Word file saved', () => {
     expect(numbers(again)).toEqual([1, 2, 3, 4, 5]);
   });
 
+  it('numbers its list on past a text box with items of the same list', async () => {
+    const { doc } = await readDocx(docx(item('a') + item('b') + '<w:p><w:r><w:t>Text</w:t></w:r></w:p>' + item('c') + item('d'), [['decimal', '%1.']]));
+    const shown = (d: DocText) => numbers(d).filter((n) => n !== undefined);
+    expect(shown(doc)).toEqual([1, 2, 3, 4]);
+    const box = { kind: 'textbox', w: 200, h: 60, runs: [{ text: 'a\nb' }], paras: doc.paras.slice(0, 2).map((p) => ({ ...p })) };
+    const runs = doc.runs.flatMap((r) => { const at = r.text.indexOf('Text'); return at < 0 ? [r] : [{ ...r, text: r.text.slice(0, at) }, { text: OBJECT_CHAR, obj: 900 }, { ...r, text: r.text.slice(at) }].filter((x) => x.text); });
+    const again = (await readDocx(await writeDocx({ ...doc, runs, objects: { ...doc.objects, 900: box as never } }, 'x'))).doc;
+    expect(Object.values(again.objects).some((o) => o?.kind === 'textbox')).toBe(true);
+    expect(shown(again)).toEqual([1, 2, 3, 4]);
+  });
+
   it('keeps a list\'s own levels where one of them has a format not shown here', async () => {
     const { doc } = await readDocx(docx(item('a') + item('b', 1) + item('c', 1) + item('d'), [['decimal', '%1.'], ['decimalZero', 'Step %2)']]));
     const xml = (await partsOf(doc))('word/numbering.xml'), body = (await partsOf(doc))('word/document.xml');
@@ -59,7 +70,7 @@ describe('a Word file saved', () => {
   it('closes each range of moved text it opens, at a contents, an embedded part, and a note\'s picture', async () => {
     const base = (await readDocx(docx('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Scope</w:t></w:r></w:p>'))).doc;
     const rev = (await readDocx(docx('<w:p><w:moveFromRangeStart w:id="1" w:name="move1" w:author="Researcher" w:date="2026-12-01T00:00:00Z"/><w:moveFrom w:id="2" w:author="Researcher" w:date="2026-12-01T00:00:00Z"><w:r><w:t>gone</w:t></w:r></w:moveFrom><w:moveFromRangeEnd w:id="1"/></w:p>'))).doc.runs.find((r) => r.rev)!.rev!;
-    const balanced = (xml: string) => { const ids = (side: string) => [...xml.matchAll(new RegExp(`<w:move(?:From|To)Range${side} w:id="(\\d+)"`, 'g'))].map((m) => m[1]).sort(); expect(ids('Start').length).toBeGreaterThan(0); expect(ids('End')).toEqual(ids('Start')); };
+    const balanced = (xml: string) => { const ids = (side: string) => [...xml.matchAll(new RegExp(`<w:move(?:From|To)Range${side} w:id="(\\d+)"`, 'g'))].map((m) => m[1]).sort(); expect(ids('Start').length).toBeGreaterThan(0); expect(ids('End')).toEqual(ids('Start')); for (const id of ids('Start')) expect(xml.search(new RegExp(`Range(?:Start) w:id="${id}"`))).toBeLessThan(xml.search(new RegExp(`RangeEnd w:id="${id}"`))); };
     const o = (obj: number, more = {}) => ({ text: OBJECT_CHAR, obj, ...more });
     const contents: DocText = { ...base, runs: [{ text: 'Moved ', rev }, o(1, { rev }), { text: '\nEnd' }], paras: [{}, {}], objects: { 1: { kind: 'toc', levels: 2 } as never } };
     balanced((await partsOf(contents))('word/document.xml'));
@@ -71,6 +82,11 @@ describe('a Word file saved', () => {
     const body = (await partsOf(all))('word/document.xml');
     expect(body).toContain('<w:altChunk');
     balanced(body);
+    // (a part between text that stays and text moved with it: the part is written after the line's text)
+    const part = chunk.runs.find((r) => r.obj !== undefined)!;
+    const mid = (await partsOf({ ...chunk, runs: [{ text: 'Before ' }, { ...part, rev }, { text: 'moved after', rev }], paras: [{}] }))('word/document.xml');
+    expect(mid).toContain('<w:altChunk');
+    balanced(mid);
   });
 
   it('keeps a header\'s picture as wide as it is on a page of two columns', async () => {
@@ -86,14 +102,20 @@ describe('an OpenDocument text\'s header', () => {
   const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"';
   const p1 = (size: number) => `<style:style style:name="P1" style:family="paragraph"><style:text-properties fo:font-size="${size}pt"/></style:style>`;
   const list = (more = '') => `<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>${more}`;
-  const odt = (header: string, bodySize: number) => zipSync({
+  const odt = (header: string, bodySize: number, defaults = '', own = '') => zipSync({
     mimetype: strToU8('application/vnd.oasis.opendocument.text'),
-    'content.xml': strToU8(`<?xml version="1.0"?><office:document-content ${NS}><office:automatic-styles>${p1(bodySize)}</office:automatic-styles><office:body><office:text><text:p text:style-name="P1">Body</text:p></office:text></office:body></office:document-content>`),
-    'styles.xml': strToU8(`<?xml version="1.0"?><office:document-styles ${NS}><office:automatic-styles>${p1(10)}${list()}<style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="8.5in" fo:page-height="11in" fo:margin-top="0.5in" fo:margin-bottom="0.5in" fo:margin-left="1in" fo:margin-right="1in"/><style:header-style><style:header-footer-properties fo:margin-bottom="0.1in"/></style:header-style></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1"><style:header>${header}</style:header></style:master-page></office:master-styles></office:document-styles>`),
+    'content.xml': strToU8(`<?xml version="1.0"?><office:document-content ${NS}><office:automatic-styles>${own}${p1(bodySize)}</office:automatic-styles><office:body><office:text><text:p text:style-name="P1">Body</text:p></office:text></office:body></office:document-content>`),
+    'styles.xml': strToU8(`<?xml version="1.0"?><office:document-styles ${NS}>${defaults ? `<office:styles>${defaults}</office:styles>` : ''}<office:automatic-styles>${p1(10)}${list()}<style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="8.5in" fo:page-height="11in" fo:margin-top="0.5in" fo:margin-bottom="0.5in" fo:margin-left="1in" fo:margin-right="1in"/><style:header-style><style:header-footer-properties fo:margin-bottom="0.1in"/></style:header-style></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1"><style:header>${header}</style:header></style:master-page></office:master-styles></office:document-styles>`),
   });
   it('is as tall as its own style says, whatever the text\'s style of that name', () => {
     const top = (size: number) => readOdt(odt('<text:p text:style-name="P1">Header</text:p>', size)).doc.page.top;
     expect(top(80)).toBe(top(10));
+  });
+  it('leaves the text its own default font size', () => {
+    const size = (pt: number) => `<style:default-style style:family="paragraph"><style:text-properties fo:font-size="${pt}pt"/></style:default-style>`;
+    const file = unzipSync(odt('<text:p>Header</text:p>', 12, size(12), size(20)));
+    const plain = zipSync({ ...file, 'content.xml': strToU8(strFromU8(file['content.xml']).replace('<text:p text:style-name="P1">', '<text:p>')) });
+    expect(readOdt(plain).doc.runs.find((r) => r.text.includes('Body'))!.size).toBe(20);
   });
   it('goes on with a list after a table as the text does', () => {
     const items = '<text:list text:style-name="L1"><text:list-item><text:p>a</text:p></text:list-item><text:list-item><text:p>b</text:p></text:list-item></text:list>';
@@ -115,6 +137,13 @@ describe('an RTF file', () => {
       expect(link.runs.find((r) => r.text === 'Page')?.link).toBe('https://example.com/');
     }
   });
+  it('with many sections that share a large first page header opens in step with their number', () => {
+    const rich = Array.from({ length: 3000 }, (_, i) => `{\\b word${i}} {\\i word}`).join(' ');
+    const file = `{\\rtf1\\ansi{\\header ${rich}\\par}{\\headerf ${rich}\\par}\\titlepg Text${Array.from({ length: 400 }, () => '\\sect\\sectd\\titlepg{\\footer x\\par}a').join('')}\\par}`;
+    const from = performance.now();
+    said(file);
+    expect(performance.now() - from).toBeLessThan(6000);
+  }, 120_000);
   it('with thousands of sections that go on with one large header opens in step with their number', () => {
     const rich = Array.from({ length: 3000 }, (_, i) => `{\\b word${i}} {\\i word}`).join(' ');
     const file = `{\\rtf1\\ansi\\facingp{\\header ${rich}\\par}Text${Array.from({ length: 6000 }, () => '\\sect\\sectd{\\footer x\\par}a').join('')}\\par}`;

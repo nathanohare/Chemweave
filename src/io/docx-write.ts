@@ -585,7 +585,7 @@ class DocxWriter {
     return out;
   }
 
-  /** What `write` writes, with the counts of the lists kept from the file its own: Word counts each header, each footer, the footnotes and the endnotes apart from the text (as the file reader does). */
+  /** What `write` writes, with the counts of the lists kept from the file its own: Word counts each header, each footer, each text box, the footnotes and the endnotes apart from the text (as the file reader does). */
   private async story<T>(write: () => Promise<T>): Promise<T> {
     const { wordCounts, wordUsed, keptRun } = this;
     Object.assign(this, { wordCounts: new Map(), wordUsed: new Set(), keptRun: new Map() });
@@ -1368,8 +1368,17 @@ class DocxWriter {
   /** A paragraph (paragraphXml), with the embedded parts kept that stand in it: each a w:altChunk of its own, in place of a paragraph with nothing else in it, else before it (where it begins the paragraph) or after it. */
   private async paragraph(...[main, ps, runs, listNum, index, sectXml, bodyOnly, cmtAt, note, endRev]: Parameters<DocxWriter['paragraphXml']>): Promise<string> {
     const xmls = new Map<TextRun, string>();
-    if (this.t.kept?.chunks) for (const r of runs) {
+    let textBefore = false;
+    if (this.t.kept?.chunks) for (const [i, r] of runs.entries()) {
       const x = r.obj !== undefined ? this.chunkXml(main, r.obj) : '';
+      // (a part after some of the text is written after all of it: a move it begins that ends in the text after it begins there instead, never after its end)
+      const starts = x && textBefore ? this.moveEdges.get(r) : undefined;
+      const next = starts?.before && !starts.after ? runs.slice(i + 1).find((q) => q.obj === undefined && q.text) : undefined;
+      if (starts && next) {
+        this.moveEdges.set(next, { ...this.moveEdges.get(next), before: `${starts.before}${this.moveEdges.get(next)?.before ?? ''}` });
+        this.moveEdges.set(r, { after: starts.after });
+      }
+      if (!x && r.text) textBefore = true;
       // (with the marks of the moved text it begins or ends, which stand round paragraphs too)
       const edge = x ? this.moveEdges.get(r) : undefined;
       if (x) xmls.set(r, `${edge?.before ?? ''}${x}${edge?.after ?? ''}`);
@@ -2113,7 +2122,7 @@ class DocxWriter {
   private async textBox(main: string, id: number, o: Extract<DocObject, { kind: 'textbox' }>, rPr: string): Promise<string> {
     const was = this.inside;
     this.inside = true;
-    try { return await this.textBoxXml(main, id, o, rPr); } finally { this.inside = was; }
+    try { return await this.story(() => this.textBoxXml(main, id, o, rPr)); } finally { this.inside = was; }
   }
 
   private async textBoxXml(main: string, id: number, o: Extract<DocObject, { kind: 'textbox' }>, rPr: string): Promise<string> {

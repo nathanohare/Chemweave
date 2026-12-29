@@ -605,12 +605,12 @@ class OdtReader {
 
   /** `read` with the styles of styles.xml alone: a header's or footer's paragraphs name those, whose automatic ones can have the names that the text's own in content.xml have. */
   private withStylesOf<T>(stylesDoc: Document, read: () => T): T {
-    const { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts } = this;
-    Object.assign(this, { styles: new Map(), columnWidths: new Map(), resolvedCache: new Map(), listKinds: new Map(), levelKinds: new Map(), levels: new Map(), schemes: new Map(), listStarts: new Map() });
+    const { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts, defaults, fonts } = this;
+    Object.assign(this, { styles: new Map(), columnWidths: new Map(), resolvedCache: new Map(), listKinds: new Map(), levelKinds: new Map(), levels: new Map(), schemes: new Map(), listStarts: new Map(), fonts: new Map(fonts) });
     try {
       this.readStyles(stylesDoc);
       return read();
-    } finally { Object.assign(this, { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts }); }
+    } finally { Object.assign(this, { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts, defaults, fonts }); }
   }
 
   private masterParts(stylesDoc: Document | null, content: Document, body: Element): HeaderFooter {

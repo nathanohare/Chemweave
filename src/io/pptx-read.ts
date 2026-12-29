@@ -6293,6 +6293,9 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
     else if (k === 'c') doc.updateCaption(id, set);
     else if (k === 'r') doc.updateArrow(id, set);
     else doc.updateShape(id, set);
+    // (one asked about before by its old number is known by its new one too)
+    const known = byGroup.get(doc);
+    if (known && set.grp !== undefined) noteGroup(known.of, set.grp, id);
   };
   const to = new Map<number, number>(), named = new Map<number, string>(), apart = new Set<number>(), inApart = new Set<number>();
   let saved: unknown = null;
