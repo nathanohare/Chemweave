@@ -90,6 +90,12 @@ describe('the Side Panel with cells dragged across', () => {
     expect(rules()).toEqual([false, false]);
     dm.run('undo');
     expect(rules()).toEqual([false, true]);
+    // (Home > Shading too)
+    const shades = () => (f.t.objects[2] as never as { table: { rows: { paras?: { shade?: string }[] }[][] } }).table.rows[0].map((c) => c.paras?.[0]?.shade);
+    p.startCell(2, 0, 0);
+    p.cellRange = { id: 2, r0: 0, c0: 0, r1: 0, c1: 1 };
+    dm.paragraphs.shade('#ffee00');
+    expect(shades()).toEqual(['#ffee00', '#ffee00']);
   }, 60_000);
   it('shows their settings again after Escape', async () => {
     const { dm, ta } = await docMode(twoCells(cell('A'), cell('B', { align: 'center' })));
@@ -128,6 +134,7 @@ describe('RTF', () => {
     const table = (what: string) => readRtf(strToU8(`{\\rtf1\\ansi{\\*\\revtbl {Unknown;}{Researcher;}}\\pard Before {\\deleted\\revauthdel1 gone}\\par\\trowd\\cellx3000\\pard\\intbl ${what}\\cell\\deleted\\revauthdel1\\row\\pard\\plain After\\par}`)).doc;
     const mark = (d: DocText) => parseRev(d.runs.find((r) => r.obj !== undefined && d.objects[r.obj]?.kind === 'table')?.rev)?.kind;
     expect(mark(table(`{\\plain{\\pict\\pngblip\\picw40\\pich30\\picwgoal600\\pichgoal450 ${HEX}}}`))).toBeUndefined();
+    expect(mark(table('{\\plain\\chftn{\\footnote\\pard\\plain\\chftn  A note}}'))).toBeUndefined();
     expect(mark(table('{\\deleted\\revauthdel1 text}'))).toBe('del');
   });
   it('holds a picture shown at many sizes once while it makes its smaller copies', async () => {

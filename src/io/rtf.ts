@@ -2741,7 +2741,7 @@ class RtfReader {
     const first = parseRev(this.rows[0]?.rev);
     if (!first || !this.rows.every((r) => parseRev(r.rev)?.kind === first.kind)) return undefined;
     // (the mark on a row's end can be one left on from text before the table: the cells' text is marked too where the table is)
-    if (this.rows.some((row) => row.cells.some((c) => c.runs.some((r) => !r.rev && (r.obj === undefined ? r.text.trim() : this.b.objects[r.obj]?.kind === 'picture'))))) return undefined;
+    if (this.rows.some((row) => row.cells.some((c) => c.runs.some((r) => !r.rev && (r.obj !== undefined || r.text.trim()))))) return undefined;
     // (a row another person put in or deleted keeps that person's mark on its text)
     // (a row put in and then deleted keeps its own mark too, for it goes when the deletion is rejected: the table's is then a row's that was there)
     const whole = this.rows.find((r) => !parseRev(r.rev)?.over)?.rev ?? this.rows[0].rev;

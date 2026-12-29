@@ -807,6 +807,7 @@ export class DocumentMode {
     this.paragraphs = new DocParagraphUI({
       file: () => this.file,
       ed: () => this.ed,
+      onBlock: (change) => this.onBlock(change),
       table: () => { const tg = this.tableTarget(); return tg ? { id: tg.id, t: tg.t } : null; },
       setTable: (id, t, kind) => this.setTable(id, t, kind),
       flash: (msg, ms) => this.host.flash(msg, ms),

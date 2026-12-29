@@ -6280,14 +6280,14 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
     else if (k === 'r') doc.updateArrow(id, set);
     else doc.updateShape(id, set);
   };
-  const to = new Map<number, number>(), named = new Map<number, string>(), apart = new Set<number>(), inApart = new Set<number>();
+  const to = new Map<number, number>(), named = new Map<number, string>(), apart = new Set<number>(), more = new Set<number>(), inApart = new Set<number>();
   // (the things of each group, listed once, and whether they are one thing)
   const inGroups = new Map<number, typeof all>();
   for (const t of things) { const list = inGroups.get(t.x.grp!); if (list) list.push(t); else inGroups.set(t.x.grp!, [t]); }
   const single = new Map<number, boolean>();
   let saved: unknown = null;
   try { saved = tag && tag.length <= MAX_GROUPS_TAG ? JSON.parse(tag) : null; } catch { /* not told */ }
-  for (const e of Array.isArray(saved) ? saved as ({ k?: unknown; id?: unknown; p?: unknown; name?: unknown; apart?: unknown; on?: unknown; all?: unknown; lone?: unknown } | null)[] : []) {
+  for (const e of Array.isArray(saved) ? saved as ({ k?: unknown; id?: unknown; p?: unknown; name?: unknown; apart?: unknown; on?: unknown; all?: unknown; lone?: unknown; more?: unknown } | null)[] : []) {
     const k = kinds.find((q) => q === e?.k);
     if (!e || !k || typeof e.id !== 'number' || !Array.isArray(e.p) || !e.p.length || e.p.length > MAX_GROUP_NESTING || !e.p.every(savedGroup)) continue;
     const at = now(k, e.id), x = at === undefined ? undefined : maps[k]!.get(at);
@@ -6322,7 +6322,7 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
     const p: number[] = e.p;
     local.forEach((g, i) => { if (!to.has(g)) to.set(g, p[i]); });
     if (name) named.set(x.grp, name);
-    if (piece) apart.add(x.grp);
+    if (piece) { apart.add(x.grp); if (e.more === 1) more.add(x.grp); }
   }
   things = things.filter((t) => !inApart.has(t.x.id));
   // (those not told of, each with a number of its own: groupsNumbered gives the real one)
@@ -6333,9 +6333,9 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
     if (list) list.push(k + x.id); else untold.set(x.grp!, [k + x.id]);
   }
   for (const [g, list] of untold) to.set(g, provisionalGroup(doc, list));
-  // (each molecule's first atom, for its others: a molecule is one thing)
+  // (each molecule's first atom, for its others, in a group that had more than this drawing: a molecule is one thing, left alone in none)
   const firstOf = new Map<number, number>();
-  for (const { k, x } of things) if (k === 'a' && apart.has(x.grp!) && !firstOf.has(x.id)) for (const id of doc.fragmentOf(x.id)) firstOf.set(id, x.id);
+  for (const { k, x } of things) if (k === 'a' && more.has(x.grp!) && !firstOf.has(x.id)) for (const id of doc.fragmentOf(x.id)) firstOf.set(id, x.id);
   for (const { k, x } of things) {
     const grp = to.get(x.grp!)!, name = named.get(x.grp!);
     const set = { grp, ...(x.grpPath ? { grpPath: x.grpPath.map((g) => to.get(g) ?? g) } : {}), ...(name ? { grpName: name } : {}) };

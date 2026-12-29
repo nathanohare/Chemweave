@@ -304,7 +304,7 @@ function diagramGroup(g: SlideParts['diagrams'][number]): number | undefined {
 const loneShapeAlt = (part: Doc): string | undefined => (!part.atoms.size && part.shapes.size === 1 ? [...part.shapes.values()][0].alt?.trim() || undefined : undefined);
 
 /** One group the things of a structure's or scheme's picture are in (drawingGroups). */
-interface DrawingGroup { k: string; id: number; p: number[]; name?: string; apart?: 1; on?: number; e?: number; all?: 1; lone?: 1 }
+interface DrawingGroup { k: string; id: number; p: number[]; name?: string; apart?: 1; on?: number; e?: number; all?: 1; lone?: 1; more?: 1 }
 /** What a thing says of the group it is in. */
 type InGroup = { id: number; grp?: number; grpPath?: number[]; grpName?: string };
 
@@ -314,9 +314,10 @@ type InGroup = { id: number; grp?: number; grpPath?: number[]; grpName?: string 
  * first (`p`), its name, and whether PowerPoint has the group in more than one piece (`split`), with the slide it is on (`on`). With `members`, for a ChemDraw
  * object written as the file had it, whose own data knows nothing of a group on the slide, also whether the whole object is
  * in the group: `all` where all of it is, with `lone` where it is all there is of the group. (The groups that are all in one element, `lone`, are noted as those in more
- * than one piece are, so a copy PowerPoint makes of it is not put in the same group.) (One with only a part of it in a group is drawn afresh, its groups with it.)
+ * than one piece are, so a copy PowerPoint makes of it is not put in the same group.) `more`: the group has things in other elements too (`parted`), so a
+ * molecule left alone when those are deleted is a group no longer. (One with only a part of it in a group is drawn afresh, its groups with it.)
  */
-function drawingGroups(doc: Doc, sel: Selection, split: ReadonlySet<number>, on: number, members: boolean, lone: ReadonlySet<number>): DrawingGroup[] {
+function drawingGroups(doc: Doc, sel: Selection, split: ReadonlySet<number>, on: number, members: boolean, lone: ReadonlySet<number>, parted?: ReadonlySet<number>): DrawingGroup[] {
   const out = new Map<string, DrawingGroup>(), held = new Map<string, number>();
   let things = 0;
   const lists: [string, Iterable<number>, Map<number, { grp?: number; grpPath?: number[]; grpName?: string }>][] = [['a', sel.atoms, doc.atoms], ['c', sel.captions, doc.captions], ['r', sel.arrows, doc.arrows], ['s', sel.shapes, doc.shapes]];
@@ -337,6 +338,7 @@ function drawingGroups(doc: Doc, sel: Selection, split: ReadonlySet<number>, on:
     e.all = 1;
     if (lone.has(e.p[0])) e.lone = 1;
   }
+  if (parted) for (const e of out.values()) if (e.apart && parted.has(e.p[0])) e.more = 1;
   return [...out.values()];
 }
 
@@ -366,11 +368,12 @@ function groupBoxes(doc: Doc, left: ReadonlySet<number>): Map<number, Rect> {
   return out;
 }
 
-/** How far text's own effects kept from the file (a shadow, a glow) may reach past it, in points: every distance and blur they name together. */
+/** How far text's own effects (a shadow, a glow) may reach past it, in points: every distance and blur those kept from the file name together, or the Font box's shadow. */
 function textEffects(runs: readonly TextRun[]): number {
   let past = 0;
   for (const r of runs) {
     const fx = runKept(r)?.fx;
+    if (r.shadow) past = Math.max(past, 6);
     if (fx) past = Math.max(past, fromEmu([...fx.matchAll(/\s(?:blurRad|dist|rad)="(\d{1,14})"/g)].reduce((n, m) => n + Number(m[1]), 0)));
   }
   return past;
@@ -1712,6 +1715,9 @@ class Writer {
     for (const j of list) if (j.grp !== undefined) pieces.set(j.grp, (pieces.get(j.grp) ?? 0) + 1);
     this.splitGroups = new Set([...this.splitGroups, ...brokenGroups(list), ...[...played].filter((g) => (pieces.get(g) ?? 0) > 1), ...mixed]);
     this.loneGroups = new Set([...pieces].filter(([g, n]) => n === 1 && !this.splitGroups.has(g)).map(([g]) => g));
+    const elements = new Map(pieces);
+    for (const g of mixed) elements.set(g, (elements.get(g) ?? 0) + 1);
+    this.partedGroups = new Set([...elements].filter(([, n]) => n > 1).map(([g]) => g));
     for (const j of list) {
       const n = out.length;
       await j.run();
@@ -2460,6 +2466,8 @@ class Writer {
   private splitGroups = new Set<number>();
   /** The groups of the slide being written that all go in one element of it, such as a ChemDraw object of two molecules: PowerPoint has no group of one. */
   private loneGroups = new Set<number>();
+  /** Those with things in more than one element (a picture that also holds what is outside the group counts). */
+  private partedGroups = new Set<number>();
   /** The slide being written, as the tags of a group in more than one piece name it (its own id; 0 for none). */
   private onSlide = 0;
   /** The shapes of the slide being written that something names, or that name something (namedShapes). */
@@ -2499,7 +2507,7 @@ class Writer {
   }
   /** The tag that says which of the slide's groups the things of a structure's or scheme's picture are in; none when they are in no group. */
   private drawingGroupsTag(d: Doc, sel: Selection, el: number, members = false): Record<string, string> {
-    const groups = drawingGroups(d, sel, this.splitGroups, this.onSlide, members, this.loneGroups);
+    const groups = drawingGroups(d, sel, this.splitGroups, this.onSlide, members, this.loneGroups, this.partedGroups);
     for (const x of groups) if (x.apart) { x.e = el; if (this.splitGroups.has(x.p[0])) this.pieceOf(x.p[0], x.id); }
     return groups.length ? { [TAG.drawingGroups]: JSON.stringify(groups) } : {};
   }
