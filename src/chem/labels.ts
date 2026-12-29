@@ -6937,8 +6937,8 @@ export function sideOnOxygen(g: MiniGraph): MiniGraph {
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (label.length > MAX_LABEL_TEXT) return r;
-  // (a hydrogen has one bond: C(=H)3 and C(#H) are mistyped, and not read as a CH3 or CH)
-  if (/[=#≡]H\d*(?=$|[()[\]])/.test(label) && !NICKNAMES[label]) return r;
+  // (a hydrogen, a deuterium too, has one bond: C(=H)3, C(=D)3 and C(#H) are mistyped, and not read as a CH3 or CH)
+  if (/[=#≡][HDT]\d*(?=$|[()[\]])/.test(label) && !NICKNAMES[label]) return r;
   // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone, or with its digit or all of it on the line, Ac3+, is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
   const cation = ext === 0 && !charge && !mass ? /^([A-Z][a-z])([²³⁴2-4])[⁺+]$/.exec(numberFirst(label.trim())) : null;
   if (cation && NICKNAMES[cation[1]] && isMetal(elementNumber(cation[1]) ?? 0)) {

@@ -35,7 +35,7 @@ const charged = (molblock: string) => {
 describe('labels', () => {
   it('with a double or triple bond to a hydrogen are not read', () => {
     // no source needed: none of these is given a structure
-    for (const t of ['C(=H)3', 'C(#H)', 'C(=H)', 'CH2(≡H)']) expect(labelGraph(t, 1), t).toBeNull();
+    for (const t of ['C(=H)3', 'C(=D)3', 'C(#H)', 'C(=H)', 'CH2(≡H)']) expect(labelGraph(t, 1), t).toBeNull();
     // (a hydrogen that is not at the end of the bond's own group)
     for (const t of ['CH=NH', 'C(=NH)NH2', 'CH=CHMe']) expect(labelGraph(t, 1), t).not.toBeNull();
   });
@@ -52,7 +52,10 @@ describe('labels', () => {
       const one = drawing([[0, 0, 7, { label, group: 'N(C)(C)C[Sn](C)(C)C', charge: 1 }]], []);
       return charged(toMolfile(one.doc, one.ids).molblock);
     };
-    expect([at('CpTest'), at('XyTest')]).toEqual([['N'], ['N']]);
+    expect([at('CpTest'), at('IndTest'), at('XyTest')]).toEqual([['N'], ['N'], ['N']]);
+    // (the metal its name says, on a ring the group is written from)
+    const tin = drawing([[0, 0, 50, { label: 'CpSn', group: 'C1=CC=CC1[SnH3]', charge: 1 }]], []);
+    expect(charged(toMolfile(tin.doc, tin.ids).molblock)).toEqual(['Sn']);
   });
 });
 
@@ -67,13 +70,20 @@ describe('Check Structure', () => {
     // (its CH2 on one of the metals, an aminomethyl)
     const on = drawing([[0, 0, 7], [0, 1, 6], [0.8, 0.8, 6], [-0.8, 0.8, 6], [-1, -1, 46], [1, -1, 78]], [[0, 1], [0, 2], [0, 3], [0, 4, 1, 'dative'], [0, 5, 1, 'dative'], [3, 4]]);
     expect(said(on)).toBe(true);
+    // (a pyridine whose C2 is on one of them may be side-on: silent whichever way its ring's bonds are drawn)
+    for (const first of [1, 2]) {
+      const ring = drawing([[0, 0, 7], [0.87, 0.5, 6], [0.87, 1.5, 6], [0, 2, 6], [-0.87, 1.5, 6], [-0.87, 0.5, 6], [1, -1, 46], [-1, -1, 78]],
+        [...[0, 1, 2, 3, 4, 5].map((k) => [k, (k + 1) % 6, k % 2 ? 3 - first : first] as [number, number, number]), [0, 6, 1, 'dative'], [0, 7, 1, 'dative'], [1, 6]]);
+      expect(said(ring), String(first)).toBe(false);
+    }
   });
   it('asks which nitro group holds a boron when the two differ', () => {
-    const several = (label: string) => { const { doc, ids } = drawing([[0, 0, 6, { label }], [1, 0, 5]], [[0, 1, 1, 'dative']]); const say: { several?: boolean } = {}; metalEnds(doc, ids[0], say); return !!say.several; };
+    const several = (label: string, more?: Partial<Atom>) => { const { doc, ids } = drawing([[0, 0, 6, { label, ...more }], [1, 0, 5]], [[0, 1, 1, 'dative']]); const say: { several?: boolean } = {}; metalEnds(doc, ids[0], say); return !!say.several; };
     expect(several('CH3CH(NO2)CH2NO2')).toBe(true);
     expect(several('CH3CH(OMe)CH2OMe')).toBe(true);
     // (one nitro group, or two that are alike)
     for (const t of ['CH3NO2', 'O2NCH2CH2NO2']) expect(several(t), t).toBe(false);
+    expect(several('O2NCH2CH2NO2', { isotope: 13 })).toBe(false);
   });
   it('shows no R or S for a label with one of two alike groups on a boron', () => {
     const wedges = (dative: boolean) => {
@@ -81,18 +91,24 @@ describe('Check Structure', () => {
       return unsaidWedges(doc, doc.atoms.get(ids[1])!).length;
     };
     expect([wedges(true), wedges(false)]).toEqual([1, 0]);
+    // (each on something else, or both on the same)
+    const both = (z: number) => {
+      const { doc, ids } = drawing([[0, 0, 6], [1, 0, 6, { label: 'C(CH2OH)CH2OH' }], [2, 0, 5], [2, 1, z]], [[1, 0, 1, 'wedge'], [1, 2, 1, 'dative', { beginAttach: 5 }], [1, 3, 1, 'dative', { beginAttach: 11 }]]);
+      return unsaidWedges(doc, doc.atoms.get(ids[1])!).length;
+    };
+    expect([both(22), both(5)]).toEqual([1, 0]);
   });
 });
 
 describe('Electron Count', () => {
-  it('gives three electrons from a nitrosyl over three metals, some of its lines dative', () => {
-    // (a capping nitrosyl gives three electrons: Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., table 13.1)
+  it('gives three electrons from a nitrosyl over three metals, some or all of its lines dative', () => {
+    // (a capping nitrosyl gives three electrons, as in Cp3Mn3(NO)4: the count in tests/b-electrons-2195.test.ts)
     const given = (label: boolean, dative: number) => {
       const { doc, ids } = drawing([[0, 0, 7, label ? { label: 'NO' } : {}], [-1, 1, 27], [1, 1, 27], [0, 1.4, 27], ...(label ? [] : [[0, -1, 8] as [number, number, number]])],
         [...[1, 2, 3].map((k) => [0, k, 1, k <= dative ? 'dative' : null] as [number, number, number, Bond['display']]), ...(label ? [] : [[0, 4, 2] as [number, number, number]])]);
       return countElectrons(doc, ids[1]).flatMap((m) => m.ligands).filter((r) => /N/.test(r.name)).reduce((t, r) => t + (2 * r.l + r.x) * r.count, 0);
     };
-    for (const label of [true, false]) for (const dative of [0, 1, 2]) expect(given(label, dative), `${label} ${dative}`).toBe(3);
+    for (const label of [true, false]) for (const dative of [0, 1, 2, 3]) expect(given(label, dative), `${label} ${dative}`).toBe(3);
   });
   it('takes [NiBu2Me]− as a nickel’s ion, as [NiBu2Cl]−', () => {
     for (const label of ['[NiBu2Me]-', '[NiPr2Et]-', '[NiBu2Cl]-']) {
@@ -141,7 +157,9 @@ describe('compound IDs in Manuscript Check', () => {
       expect(find(findIds(`The alcohol ${t} was isolated.`)[0]), t).toBe('3');
     }
     expect(find('5a-rel')).toBe('5a');
-    // (kept apart where the SI has both)
+    // (kept apart where the SI has both, however each writes the racemate)
+    for (const t of ['(RS)-3', '3-rac', '3(rac)', 'DL-3', '(±)-3']) expect(resolver(['3', 'rac-3'])(t), t).toBe('rac-3');
+    expect(resolver(['3', 'rac-3'])('ent-3')).toBe('3');
     expect(resolver(['3', '3-rac'])('3-rac')).toBe('3-rac');
     expect(findIds('(4a) and 3-ene')).toEqual(['4a']);
   });
@@ -154,13 +172,20 @@ describe('reaction arrows', () => {
     return readPushes(d.doc, plainMeasure(d.doc), [r]).issues.map((i) => i.text).join(' ');
   };
   it('take the pair of an amine whose oxygen is the one on the boron', () => {
-    const on = (at: number) => push(drawing([[0, 0, 7, { label: 'NMe2CH2CH2OH' }], [2, 0, 5]], [[0, 1, 1, 'dative', { beginAttach: at }]]), 0);
+    const on = (at: number, z = 5, display: Bond['display'] = 'dative') => push(drawing([[0, 0, 7, { label: 'NMe2CH2CH2OH' }], [2, 0, z]], [[0, 1, 1, display, { beginAttach: at }]]), 0);
     expect(on(11)).not.toMatch(/pair is in the bond/);
     expect(on(0)).toMatch(/pair is in the bond/);
+    // (a plain line to a metal too)
+    expect(on(11, 46, null)).not.toMatch(/pair is in the bond/);
+    expect(on(0, 46, null)).toMatch(/pair is in the bond/);
   });
   it('take a contracted trimethylamine named LAH as the amine it is', () => {
     const group = 'N(C)(C)C';
     expect(push(drawing([[0, 0, 7, { label: 'LAH', group }]], []), 0)).not.toMatch(/bond\. /);
+    expect(push(drawing([[0, 0, 7, { label: 'NaH', group }]], []), 0)).not.toMatch(/hydride/);
     expect(push(drawing([[0, 0, 13, { label: 'LAH' }]], []), 0)).toMatch(/an Al–H bond/);
+    // (the reagent itself, contracted from another of its atoms: diisobutylaluminum hydride and 9-borabicyclo[3.3.1]nonane)
+    expect(push(drawing([[0, 0, 6, { label: 'DIBAL-H', group: 'CC(C)C[AlH]CC(C)C' }]], []), 0)).toMatch(/an Al–H bond/);
+    expect(push(drawing([[0, 0, 5, { label: '9-BBN', group: 'B1C2CCCC1CCC2' }]], []), 0)).toMatch(/a B–H bond/);
   });
 });

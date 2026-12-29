@@ -501,7 +501,7 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
     if (keys.size < 2) continue;
     // (an ion drawn alone and a salt that holds it are one of the structures counted, and so are two drawings of which only one shows the isomer)
     const told = (k: string) => (k.includes(ION_JOIN) ? 2 : 0) + (k.includes(ISOMER) ? 1 : 0), byTold = [...all].sort((x, y) => told(y) - told(x));
-    // (from either end: Na+, Cl− and K+ are three beside a NaCl that two of them may be)
+    // (as many as all differ from each other, counted from either end: Na+, Cl− and K+ are three, and still are beside a NaCl)
     const apart = (keys: string[]) => keys.reduce<string[]>((got, k) => (got.some((x) => mayBeOne(k, x)) ? got : [...got, k]), []).length;
     const count = Math.max(2, apart(byTold), apart([...byTold].reverse()));
     for (const l of known) out.set(l.caption, `The label “${t}” is used for ${count} different structures.`);

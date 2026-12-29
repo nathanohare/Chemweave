@@ -426,16 +426,17 @@ const drawnFrom = (doc: Doc, id: number): number => (doc.adj.get(id) ?? []).filt
 /** How many metals an uncharged N that already has its three bonds, a pyridine's or an amine's, gives its one lone pair to, where they are two or more, or 1 for a metal and another atom (a boron); else 0. */
 function pairToMetals(doc: Doc, a: Atom): number {
   if (a.charge || a.multi || a.attach || a.radical) return 0;
-  let own = 0;
+  let own = 0, double = false;
   const metals = new Set<number>();
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!, other = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
+    if (b.order > 1 && !outsideValence(b)) double = true;
     if (isMetalAtom(other)) { if (b.order === 1 && b.display !== 'hydrogen' && b.display !== 'ionic' && (b.display !== 'dative' || b.a1 === a.id)) metals.add(other!.id); } else if (!outsideValence(b)) own += b.order;
   }
   if (metals.size < 2) return 0;
   // (not one side-on, N₂ or a nitrile whose other atom is on one of those metals too: its π electrons make that bond)
-  // (a single bond has none: an amine whose CH2 is on one of them, and one that a hydrogen or ionic bond joins to a group there, still have one pair)
-  if ((doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!, n = b.a1 === a.id ? b.a2 : b.a1; return b.order > 1 && !metals.has(n) && (doc.adj.get(n) ?? []).some((x) => { const y = doc.bonds.get(x)!; return metals.has(y.a1 === n ? y.a2 : y.a1); }); })) return 0;
+  // (an amine has none: one whose CH2 is on one of them, and one that a hydrogen or ionic bond joins to a group there, still have one pair)
+  if (double && (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!, n = b.a1 === a.id ? b.a2 : b.a1; return !outsideValence(b) && !metals.has(n) && (doc.adj.get(n) ?? []).some((x) => { const y = doc.bonds.get(x)!; return metals.has(y.a1 === n ? y.a2 : y.a1); }); })) return 0;
   if (!a.label) return a.z === 7 && own === 3 ? metals.size : 0;
   // (its N may be a later atom, PhCH2NH2, or one of two that three metals share, H2NCH2CH2NH2: metalEnds)
   // (by the atoms each gives its pair to: a second bond to the same metal is none)

@@ -1737,8 +1737,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       continue;
     }
     // dative bonds: drawn from the atom giving the pair to the one taking it
-    // (a nitrosyl over three metals or more with some of its lines dative has its three electrons in all, as with plain lines: capsMetals)
-    const caps = a.z === 7 && !a.charge && new Set(toMetal.map(metalOf)).size > 2 && toMetal.some((b) => !outsideValence(b))
+    // (a nitrosyl over three metals or more with some or all of its lines dative has its three electrons in all, as with plain lines: capsMetals)
+    const caps = a.z === 7 && !a.charge && new Set(toMetal.map(metalOf)).size > 2
       && (a.label ? a.label === 'NO' || a.label === 'N=O' : all.some((b) => { const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!; return b.order === 2 && o.z === 8 && !o.label && !o.charge; }));
     const plain = toMetal.filter((b) => !outsideValence(b) || (caps && b.display === 'dative' && b.a1 === id));
     for (const b of toMetal) {

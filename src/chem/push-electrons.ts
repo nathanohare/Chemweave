@@ -14,7 +14,7 @@ import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, distToSegment, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved, turnsIn } from '../objects';
-import { hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
+import { isMetal, hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
 import { electronsOf, OCTET } from './atom-electrons';
 import { chargesByAtoms, chargeSpot } from './charge-signs';
 import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, placedSign, symbolAt, symbolAtom, symbolPin, symbolSpot, unpairedOn, withoutCharge, type PushEnd } from './mechanism';
@@ -164,11 +164,12 @@ function hydrideInLabel(doc: Doc, id: number): { bond: string; expands: boolean 
   if (!a?.label || undrawnCount(doc, id)) return null;
   const t = a.label.trim(), alone = !doc.degree(id);
   const bond = (at: string, h: string) => `${at === 'B' ? 'a B' : 'an Al'}–${h}`;
-  // (a contracted group is what it keeps, whatever its name: LAH may be a trimethylamine's)
-  const named = alone && !a.group ? NAMED_HYDRIDE.find(([x]) => x.test(t)) : undefined;
+  // (a contracted group is what it keeps, whatever its name: LAH may be a trimethylamine's, and DIBAL-H the reagent)
+  const byName = !a.group || !!atomLabelGraph(a, 0)?.atoms.some((x) => x.z === 5 || x.z === 13);
+  const named = alone && byName ? NAMED_HYDRIDE.find(([x]) => x.test(t)) : undefined;
   if (named) return { bond: bond(named[1], /D$/i.test(t) ? 'D' : 'H'), expands: /\[(?:B|Al)H/.test(oneBondSmiles(doc, a) ?? '') };
   // (a salt, a tetraalkylammonium's Me4NBH(OAc)3 too, is the whole reagent even with a bond drawn on its label; 9-BBN on a carbon has no B–H left)
-  if (!a.group && /^(?:(?:Li|Na|K|Cs|Mg|Ca|Zn)(?![a-z])|n?-?(?:Me|Et|Bu)4N\+?(?=B)|TBA(?=B))/.test(t)) {
+  if (byName && /^(?:(?:Li|Na|K|Cs|Mg|Ca|Zn)(?![a-z])|n?-?(?:Me|Et|Bu)4N\+?(?=B)|TBA(?=B))/.test(t)) {
     const x = /(B|Al)([HD])(?![a-z])|([HD])\d?(B|Al)(?![a-z])|(B|Al)(?:\([^()]{1,20}\)\d?|(?:Et|Me|Ph|(?:[nist]-?)?(?:Bu|Pr))\d?){1,3}\(?([HD])\)?\d?$|(B|Al)\(([HD])\)/.exec(t);
     if (!x) return null;
     // (drawn out with its − on the B or Al: that of NaCNBH3 is read as on its C)
@@ -193,8 +194,9 @@ function hydrideInLabel(doc: Doc, id: number): { bond: string; expands: boolean 
  */
 const pairInBond = (doc: Doc, id: number): boolean => {
   const a = doc.atoms.get(id)!;
-  return !!a.label && !a.group && a.z === 7 && !a.charge
-    && (doc.adj.get(id) ?? []).some((x) => { const b = doc.bonds.get(x)!; return b.display === 'dative' ? b.a1 === id && !(metalEnds(doc, id).get(x)?.k ?? arrowStart(doc, b)) : !outsideValence(b); })
+  if (!a.label || a.group || a.z !== 7 || a.charge) return false;
+  const ends = metalEnds(doc, id);
+  return (doc.adj.get(id) ?? []).some((x) => { const b = doc.bonds.get(x)!; return b.display === 'dative' ? b.a1 === id && !(ends.get(x)?.k ?? arrowStart(doc, b)) : !outsideValence(b) && !ends.get(x)?.k; })
     && atomLabelGraph(a, 0)?.atoms.filter((x) => x.z === 7).length === 1 && !labelOverValent(a.label, 0, 0).length && labelOverValent(a.label, 1, 0).some((x) => x.atom === 0 && x.z === 7);
 };
 
@@ -212,6 +214,8 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
   const gaveTo = new Map<number, number[]>();
   // Which end of a bond to a hydrogen goes with its electrons, wherever along it the arrow starts: the hydrogen (a hydride, of BH4−
   // or AlH4− or in a 1,2-shift; with a fishhook a hydrogen atom), or the other where a second arrow takes the hydrogen as a proton.
+  // (a contracted group with no metal in it is no metal hydride, whatever its name)
+  const contracted = (id: number) => { const a = doc.atoms.get(id)!; return !!a.group && !atomLabelGraph(a, 0)?.atoms.some((x) => isMetal(x.z)); };
   const heads = new Map(arrows.map((r) => [r, arrowEnd(doc, m, r, 'head')])), ends = new Map(arrows.map((r) => [r, endAtoms(doc, heads.get(r)!)]));
   const goes = (r: Arrow, k: number, src: number[]): number | null => {
     const hs = src.filter((id) => { const a = doc.atoms.get(id)!; return a.z === 1 && (!a.label || /^[HDT]$/.test(a.label)); });
@@ -228,7 +232,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     const src = from.kind === 'atom' ? [from.id] : pairOf(doc, from);
     const hydride = from.kind === 'atom' ? hydrideInLabel(doc, from.id) : null;
     if (hydride) { say('error', `The electrons ${doc.atoms.get(src[0])!.label} gives are in ${hydride.bond} bond. ${hydride.expands ? 'Use Expand Label on it' : 'Draw the reagent with that bond'}, then start the arrow at that bond.`, { arrows: [r.id], atoms: src }); continue; }
-    if (from.kind === 'atom' && !doc.degree(from.id) && METAL_HYDRIDE.test(doc.atoms.get(from.id)!.label?.trim() ?? '')) {
+    if (from.kind === 'atom' && !doc.degree(from.id) && !contracted(from.id) && METAL_HYDRIDE.test(doc.atoms.get(from.id)!.label?.trim() ?? '')) {
       say('error', `“${doc.atoms.get(from.id)!.label}” gives the pair of its hydride. Draw the hydride as H⁻, then start the arrow at it.`, { arrows: [r.id], atoms: src });
       continue;
     }
