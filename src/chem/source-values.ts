@@ -148,7 +148,7 @@ const NOT_MELTING_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?(?:[-−
 const GLASS_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?Tg(?=\)|, ?(?:DSC|DTA|DMA|TMA|onset|midpoint)\b)([^();,]{0,60})/;
 /** What says that it melts there as well: "(loses water on melting)", "(dehydration with melting)"; not "before melting", nor a glass from a melt. */
 const AS_IT_MELTS = /(?:^|[^a-z])(not )?(?:on|upon|while|when|during|with|and|as it|at|at its|at the) (?:it )?(?:melt(?![a-z]{0,3}[ -]?quench)|fusion|m\.? ?p\b)/i;
-const meltsToo = (a: RegExpExecArray): boolean => { const m = AS_IT_MELTS.exec(a[1]); return !!m && !m[1] && !/glass|Tg/.test(a[0]); };
+const meltsToo = (a: RegExpExecArray): boolean => { const m = AS_IT_MELTS.exec(a[1]); return !!m && !m[1] && !/glass|Tg\b/i.test(a[0]) && !/^[a-z]{0,3},? (?:later|then|only|at (?:about |ca\.? |~ ?)?\d|at (?:a )?higher|above|after|not|never|(?:is|was) not)(?![a-z])/i.test(a[1].slice(m.index + m[0].length)); };
 /** Whether a remark after a temperature says that water is lost as it melts there. */
 export const losesWaterMelting = (after: string): boolean => { const a = NOT_MELTING_AFTER.exec(after); return !!a && meltsToo(a); };
 /** Whether what a source says happens at a temperature is the loss of water or a glass transition, not melting, from the text `before` it in its

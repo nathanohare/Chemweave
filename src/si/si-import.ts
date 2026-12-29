@@ -501,6 +501,8 @@ function balanced(t: string): boolean {
   for (const c of t) if (c === '(') open++; else if (c === ')' && --open < 0) return false;
   return open === 0;
 }
+/** An ionization with its sign, "(EI)+", "[ESI-TOF]−", "(ESI+)", which is no ion. */
+const IONIZED_BY = /^[[({]{0,2}\s?(?:HR-?)?(?:[nμµ]-?)?(?:GC-?)?(?:ESI|EI|CI|NICI|NCI|PCI|DCI|FAB|LSIMS|APCI|APPI|MALDI|DART|ASAP|FD|FI|TOF)(?![a-z])(?!\d)[A-Za-z\s/+-]{0,20}[\])}]{0,2}\s?[+⁺\-−⁻]$/;
 /**
  * An HRMS sentence with its ion before "calcd" and none after it, "m/z: [C10H13O]⁺ calcd 149.0961", in the usual order, "m/z: calcd for
  * [C10H13O]⁺ 149.0961". One with an adduct, "[M + H]⁺ calcd", stays as it is, and so does an ionization's name, "ESI+ calcd".
@@ -509,7 +511,7 @@ function ionAfterCalcd(t: string): string {
   const m = /\b(calc(?:ulate)?d\.?)(?:\s?for)?[\s:=,]{0,3}(?=\d{2,5}\.\d{3})/i.exec(t);
   if (!m || search(ADDUCT, t)) return t;
   const from = Math.max(0, m.index - 90), ion = /(?:^|[\s:,)])([[{(A-Z][^\s,;:]{1,80}[+⁺\-−⁻])[\s,;:.]{0,3}\(?$/.exec(t.slice(from, m.index));
-  if (!ion || !/[\d₀-₉([{]/.test(ion[1]) || !balanced(ion[1].replace(/[[{]/g, '(').replace(/[\]}]/g, ')'))) return t;
+  if (!ion || IONIZED_BY.test(ion[1]) || !/[\d₀-₉([{]/.test(ion[1]) || !balanced(ion[1].replace(/[[{]/g, '(').replace(/[\]}]/g, ')'))) return t;
   return `${t.slice(0, from + ion.index + ion[0].indexOf(ion[1]))}${m[1]} for ${ion[1]} ${t.slice(m.index + m[0].length)}`;
 }
 /** An ion printed in square brackets or braces with groups in round ones, [Fe(CN)6]4−, {Ru(bpy)3}2+. */
@@ -1969,7 +1971,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     } else if (formula && calcd && value.adduct) {
       into.warnings.push(`HRMS: the formula printed (${formula}) does not give the calculated m/z printed (${calcd}) for ${value.adduct}; check which is wrong. No formula was taken from it.`);
     } else if (formula && calcd) {
-      into.warnings.push(`HRMS: no adduct is printed, and no usual one gives the calculated m/z printed (${calcd}) from the formula printed (${formula.replace(/(\[\d+)|\d/g, (d, label?: string) => (label ? d : String.fromCharCode(0x2080 + Number(d))))}), so no formula was taken. Set the formula and the adduct by hand.`);
+      const told = formula.replace(/(\[\d+)|\d/g, (d, label?: string) => (label ? d : String.fromCharCode(0x2080 + Number(d))));
+      into.warnings.push(`HRMS: no adduct is printed, ${/[+\-−]$/.test(formula) ? `and no usual one gives the calculated m/z printed (${calcd}) from the formula printed (${told}), so no formula was taken` : `so the formula printed (${told}) was not taken`}. Set the formula and the adduct by hand.`);
     }
     into.hrms_calcd = calcd;
     values.hrms = value;
