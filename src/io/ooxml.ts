@@ -390,12 +390,16 @@ export function passwordKind(bytes: Uint8Array): 'ooxml' | 'doc' | 'xls' | null 
   } catch { return null; /* a damaged compound file */ }
 }
 
+/** What the files embedded in another may still take together: the bytes they unpack to, and the letters of XML read in them. */
+export interface EmbeddedRoom { unpacked: number; xml: number }
+
 /**
  * Unpack an Office or OpenDocument file (a zip). A small hostile or damaged zip can hold parts that
  * unpack to gigabytes, so the sizes in the zip's own list of contents are checked first, and a
  * file over the limits is refused before anything is unpacked (no part is unpacked past its listed size).
+ * `room`: for a file embedded in another, what is left for all of those together.
  */
-export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
+export function unzipPackage(bytes: Uint8Array, room?: EmbeddedRoom): Record<string, Uint8Array> {
   // Office saves a file with a password to open as a compound file holding the encrypted zip
   // ([MS-OFFCRYPTO]: streams EncryptionInfo and EncryptedPackage)
   // (a legacy Word or Excel file with a password, whatever its name says, is a compound file too: no zip inside)
@@ -409,6 +413,10 @@ export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
   if (largest > MAX_PART || total > MAX_UNPACKED) {
     const what = largest > MAX_PART ? `one of its parts unpacks to ${Math.round(largest / MB)} MB (at most ${MAX_PART / MB} MB is read)` : `it unpacks to ${Math.round(total / MB)} MB (at most ${MAX_UNPACKED / MB} MB is read)`;
     throw new ZipTooBigError(`This file is too big to open: ${what}. It may be damaged.`);
+  }
+  if (room) {
+    if (total > room.unpacked) throw new ZipTooBigError('The files embedded in this one are too big to open.');
+    room.unpacked -= total;
   }
   try {
     return unzipSync(bytes);
@@ -529,10 +537,10 @@ export class PackageReader {
   /** What was wrong with those that can't be read. */
   private relFaults = new Map<string, unknown>();
 
-  constructor(bytes: Uint8Array) {
+  constructor(bytes: Uint8Array, private room?: EmbeddedRoom) {
     // (an OpenDocument file with a password, renamed .pptx say: said so here, for every command that reads an Office file)
     if (odfWithPassword(bytes)) throw new PackageError(ODF_PASSWORD_NOTE);
-    this.files = unzipPackage(bytes);
+    this.files = unzipPackage(bytes, room);
   }
 
   /** The zip entry of a part: its own name, else one equal to it ignoring case and percent-encoding. */
@@ -577,6 +585,8 @@ export class PackageReader {
   xml(path: string): Document | null {
     const t = this.text(path);
     if (t === null) return null;
+    // (each time it is read, as that is what takes long)
+    if (this.room && (this.room.xml -= t.length) < 0) throw new ZipTooBigError('The files embedded in this one are too big to open.');
     // (its DOCTYPE cut out, as for OpenDocument parts: entities it declares are never expanded;
     // coordinators #805)
     const text = withoutDoctype(t);

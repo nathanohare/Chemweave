@@ -31,7 +31,7 @@ import { cleanBorders } from '../document/para-borders';
 import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
-import { NS, PackageReader, REL, bytesHash, isMadeAlt, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
+import { NS, PackageReader, REL, type EmbeddedRoom, bytesHash, isMadeAlt, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
 import { descendants, PartTooDeep } from './xml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
@@ -239,6 +239,7 @@ const WARN = {
   hidden: 'Hidden text is kept and saved back to Word, but isn\'t shown here.',
   hiddenCells: 'Hidden text in table cells and notes was left out.',
   drawingsAgain: 'Some large structures are shown many times in this file. Past a limit, they came in as pictures, or were left out where they had none.',
+  fontsMany: 'The fonts embedded in this file are very large together. Past a limit, they were left out (the fonts it names are used as the system has them).',
   notesAgain: 'Some footnotes or endnotes are used by many reference marks in this file. Past a limit, the repeats were left out.',
   headersAgain: 'Many sections of this file use the same large headers or footers. Past a limit, sections took those of the section before.',
   noteObjects: 'Some pictures, structures, equations, fields (such as page numbers and caption numbers) and other objects inside footnotes and endnotes were left out.',
@@ -533,6 +534,10 @@ const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): numbe
 
 /** The most things made from pictures, ChemDraw objects and notes used in more than one place, all those after each one's first together; and the most from headers and footers. */
 const MOST_AGAIN = 100_000, MOST_HEADERS_AGAIN = 100_000;
+/** The most that the Word files embedded in one unpack to together, in bytes; the most XML read in them, in letters; and the most that its fonts take, in bytes. */
+const MOST_EMBEDDED = 512 * 1024 * 1024, MOST_EMBEDDED_XML = 64 * 1024 * 1024, MOST_FONTS = 256 * 1024 * 1024;
+/** And the most of a font file used under more than one name, all those after each one's first together, in bytes. */
+const MOST_FONTS_AGAIN = 32 * 1024 * 1024;
 /** About how many things a drawing holds, for those. */
 const thingsIn = (c: Contents | null): number => (c ? c.atoms.length + c.bonds.length + c.captions.length + c.arrows.length + c.shapes.length : 0);
 
@@ -560,6 +565,15 @@ const PLAIN_ROW = new Map<string, 'in' | 'whole'>([
   ...['trPr', 'tblPrEx', 'tcPr', 'rPr', 't', 'tab', 'jc', 'spacing', 'ind', 'keepNext', 'keepLines', 'widowControl', 'contextualSpacing', 'lastRenderedPageBreak', 'proofErr'].map((n) => [n, 'whole'] as const),
 ]);
 
+/** What a field's result in plain text may have in a run, and beside its runs. */
+const RESULT_RUN = new Set(['rPr', 't', 'tab', 'ptab', 'noBreakHyphen', 'softHyphen', 'sym', 'lastRenderedPageBreak']);
+const RESULT_BESIDE = new Set(['bookmarkStart', 'bookmarkEnd', 'proofErr', 'permStart', 'permEnd', 'commentRangeStart', 'commentRangeEnd']);
+/**
+ * What comes after a field's mark, in the same paragraph: whether it is plain text up to the next mark, and that ends a field; whether some text
+ * is shown, or hidden, before the next end of a field; and the first run with text, for how the result looks (its own run, or one before another mark).
+ */
+interface ResultAfter { plain: boolean; text: boolean; hidden: boolean; look?: Element }
+
 class DocxReader {
   private pkg: PackageReader;
   private W = W_NS;
@@ -575,6 +589,10 @@ class DocxReader {
   /** What is made again from drawings, headers and notes used in more than one place (atoms, bonds, shapes and the like). */
   private again = new RepeatRoom(MOST_AGAIN);
   private headersAgain = new RepeatRoom(MOST_HEADERS_AGAIN);
+  /** What the Word files embedded in this one may take together, and the fonts of them all, in bytes. */
+  private embeddedRoom = { unpacked: MOST_EMBEDDED, xml: MOST_EMBEDDED_XML };
+  private fontRoom = { left: MOST_FONTS };
+  private fontsAgain = new RepeatRoom(MOST_FONTS_AGAIN);
   /** What a copy of each drawing, table and picture of our own part used so far costs: 0 while it was used once. */
   private usedOnce = new Map<object, number>();
   /** What the document's ChemDraw objects had to say when they were read, added up and said once. */
@@ -737,8 +755,8 @@ class DocxReader {
   private keptBibs: number[] = [];
 
   /** `asLines`: the tables of contents (counted from 0) kept as the lines the file has; none on a first reading (contentsKept). */
-  constructor(bytes: Uint8Array, private deps: DocxReadDeps, private asLines: ReadonlySet<number> = new Set()) {
-    this.pkg = new PackageReader(bytes);
+  constructor(bytes: Uint8Array, private deps: DocxReadDeps, private asLines: ReadonlySet<number> = new Set(), room?: EmbeddedRoom) {
+    this.pkg = new PackageReader(bytes, room);
   }
 
   /** How many tables of contents were met, and those read as live ones that may ask for more than headings 1 to 3. */
@@ -1621,16 +1639,29 @@ class DocxReader {
         const id = el ? rAttr(el, 'id') : null;
         const key = el?.getAttributeNS(W_NS, 'fontKey');
         const part = id ? this.pkg.rels(path).get(id) : undefined;
-        const bytes = part && !part.external ? this.pkg.bytes(part.target) : null;
-        if (!bytes || !key || !/^\{?[0-9A-F]{8}(-?[0-9A-F]{4}){3}-?[0-9A-F]{12}\}?$/i.test(key)) continue;
-        try {
-          const ttf = obfuscate(bytes, key);
-          // (a font whose maker restricts embedding is left to the computer's own)
-          if (embeddable(ttf)) faces.push({ bold, italic, data: ttf });
-        } catch { /* a damaged font is skipped */ }
+        const ttf = part && !part.external && key ? this.fontIn(part.target, key) : null;
+        if (!part || !ttf) continue;
+        // (any number of names may use one font file, and each is loaded for itself)
+        if (ttf.length > this.fontRoom.left || !this.fontsAgain.may(part.target, () => ttf.length)) { this.warn('fontsMany'); continue; }
+        this.fontRoom.left -= ttf.length;
+        faces.push({ bold, italic, data: ttf });
       }
       if (faces.length) this.deps.embeddedFont(name, faces);
     }
+  }
+
+  /** The fonts of the file, by part and key: null for one that is damaged, or whose maker restricts embedding (left to the computer's own). */
+  private fontsIn = new Map<string, Uint8Array | null>();
+  private fontIn(part: string, key: string): Uint8Array | null {
+    const at = `${part} ${key}`;
+    let ttf = this.fontsIn.get(at);
+    if (ttf === undefined) {
+      ttf = null;
+      const bytes = /^\{?[0-9A-F]{8}(-?[0-9A-F]{4}){3}-?[0-9A-F]{12}\}?$/i.test(key) ? this.pkg.bytes(part) : null;
+      try { if (bytes) { const got = obfuscate(bytes, key); if (embeddable(got)) ttf = got; } } catch { /* a damaged font is skipped */ }
+      this.fontsIn.set(at, ttf);
+    }
+    return ttf;
   }
 
   /** Other programs' data, kept as it is; Chem4Word's structures by their id. */
@@ -1701,7 +1732,8 @@ class DocxReader {
     });
     if (ours) return false;
     const text = this.cml.get(c4w.guid);
-    const contents = text ? this.deps.cml?.(text, this.drawingStyle) ?? null : null;
+    // (any number of controls may name one structure, each making it again)
+    const contents = text ? this.madeAgain(`cml ${c4w.guid}`, text.length / 64, () => this.deps.cml?.(text, this.drawingStyle) ?? null) : null;
     if (!contents) return false;
     const ext = Array.from(el.getElementsByTagNameNS('*', 'extent'))[0];
     const vml = Array.from(el.getElementsByTagNameNS('*', 'group')).concat(Array.from(el.getElementsByTagNameNS('*', 'shape')))[0];
@@ -2079,7 +2111,7 @@ class DocxReader {
       try {
         t = bytes && chunkText(bytes, (b) => {
           let last = this as DocxReader;
-          const chunk = (asLines?: ReadonlySet<number>) => (last = Object.assign(new DocxReader(b, this.deps, asLines), { isChunk: true }));
+          const chunk = (asLines?: ReadonlySet<number>) => (last = Object.assign(new DocxReader(b, this.deps, asLines, this.embeddedRoom), { isChunk: true, fontRoom: this.fontRoom, fontsAgain: this.fontsAgain.shared(), again: this.again.shared(), headersAgain: this.headersAgain.shared(), againRoom: this.againRoom, originalsRoom: this.originalsRoom }));
           const got = readContents(chunk(), chunk);
           Object.assign(this.chunksKept, last.chunksKept);
           for (const w of got.warnings) this.warnings.add(w);
@@ -3643,23 +3675,43 @@ class DocxReader {
    * with no result counts as plain.
    */
   private plainResult(f: Field, simple?: Element): boolean {
-    const RUN = new Set(['rPr', 't', 'tab', 'ptab', 'noBreakHyphen', 'softHyphen', 'sym', 'lastRenderedPageBreak']);
-    const BESIDE = new Set(['bookmarkStart', 'bookmarkEnd', 'proofErr', 'permStart', 'permEnd', 'commentRangeStart', 'commentRangeEnd']);
-    const runOk = (r: Element) => kids(r).every((k) => RUN.has(k.localName));
-    if (simple) return kids(simple).every((k) => (k.localName === 'r' ? runOk(k) : BESIDE.has(k.localName)));
-    const sep = f.sep;
-    const own = sep?.parentElement;
-    if (!sep || !own) return true;
-    for (let el: Element | null = own; el; el = el.nextElementSibling) {
-      if (el.localName !== 'r') { if (BESIDE.has(el.localName)) continue; return false; }
-      const ks = kids(el);
-      for (let i = el === own ? ks.indexOf(sep) + 1 : 0; i < ks.length; i++) {
-        const k = ks[i];
-        if (k.localName === 'fldChar') return this.a(k, 'fldCharType') === 'end';
-        if (!RUN.has(k.localName)) return false;
+    if (simple) return kids(simple).every((k) => (k.localName === 'r' ? kids(k).every((x) => RESULT_RUN.has(x.localName)) : RESULT_BESIDE.has(k.localName)));
+    if (!f.sep?.parentElement) return true;
+    return this.resultAt(f.sep)?.plain ?? false;
+  }
+
+  /** What follows each field mark in a paragraph (or whatever holds its runs), found once for all its marks: a small file can have thousands of them, and a search from each goes through all the rest. */
+  private results = new WeakMap<Element, Map<Element, ResultAfter>>();
+  private resultAt(sep: Element): ResultAfter | undefined {
+    const own = sep.parentElement, inside = own?.parentElement;
+    if (!own || !inside || own.localName !== 'r') return undefined;
+    let of = this.results.get(inside);
+    if (!of) {
+      this.results.set(inside, of = new Map());
+      // (from the end to the start: what comes next is known at each mark)
+      let next: ResultAfter = { plain: false, text: false, hidden: false };
+      for (let el = inside.lastElementChild; el; el = el.previousElementSibling) {
+        if (el.localName !== 'r') { if (!RESULT_BESIDE.has(el.localName)) next = { ...next, plain: false }; continue; }
+        const ks = kids(el), gone = this.vanished(el), look = next.look;
+        for (let i = ks.length - 1; i >= 0; i--) {
+          const k = ks[i], name = k.localName;
+          if (name === 'fldChar') {
+            of.set(k, next);
+            const end = this.a(k, 'fldCharType') === 'end';
+            next = end ? { plain: true, text: false, hidden: false } : { ...next, plain: false };
+          } else {
+            const text = !gone && (name === 'sym' || (name === 't' && !!k.textContent?.trim())), hidden = gone && (name === 'sym' || name === 'tab' || (name === 't' && !!k.textContent));
+            if (text || hidden || !RESULT_RUN.has(name)) next = { plain: next.plain && RESULT_RUN.has(name), text: next.text || text, hidden: next.hidden || hidden };
+          }
+        }
+        // (a run with a mark in it says nothing of the look of a result before it)
+        const marked = ks.some((k) => k.localName === 'fldChar'), texted = ks.some((k) => k.localName === 't');
+        if (texted) for (const k of ks) { const at = k.localName === 'fldChar' ? of.get(k) : undefined; if (at) of.set(k, { ...at, look: el }); }
+        else if (marked) for (const k of ks) { const at = k.localName === 'fldChar' ? of.get(k) : undefined; if (at) of.set(k, { ...at, look }); }
+        next = { ...next, look: marked ? undefined : texted ? el : look };
       }
     }
-    return false;
+    return of.get(sep);
   }
 
   /** Whether a run's text is hidden (w:vanish, which a val of 0 or false turns off). */
@@ -3676,17 +3728,8 @@ class DocxReader {
   private hasResultText(f: Field, simple?: Element, hidden = false): boolean {
     const shown = (r: Element) => this.vanished(r) === hidden, says = (t: Element) => (t.localName === 't' ? !!(hidden ? t.textContent : t.textContent?.trim()) : t.localName === 'sym' || (hidden && t.localName === 'tab'));
     if (simple) return kids(simple, 'r').some((r) => shown(r) && kids(r).some(says));
-    const sep = f.sep, own = sep?.parentElement;
-    if (!sep || !own) return false;
-    for (let el: Element | null = own; el; el = el.nextElementSibling) {
-      const ks = kids(el);
-      for (let i = el === own ? ks.indexOf(sep) + 1 : 0; i < ks.length; i++) {
-        if (ks[i].localName === 'fldChar' && this.a(ks[i], 'fldCharType') === 'end') return false;
-        // (hidden text isn't what the field shows: it isn't kept as its result)
-        if (says(ks[i]) && shown(el)) return true;
-      }
-    }
-    return false;
+    const at = f.sep && this.resultAt(f.sep);
+    return at ? (hidden ? at.hidden : at.text) : false;
   }
 
   /**
@@ -3739,14 +3782,8 @@ class DocxReader {
 
   /** How a field's result looks: its first run of text after the separator, in the same paragraph. */
   private resultLook(sep: Element, ctx: Ctx): RProps | undefined {
-    const own = sep.parentElement;
-    for (let el: Element | null = own; el; el = el.nextElementSibling) {
-      if (el.localName !== 'r') continue;
-      const ks = kids(el);
-      if (el !== own && ks.some((k) => k.localName === 'fldChar')) return undefined;
-      if (ks.some((k) => k.localName === 't')) return mergeR(ctx.base, this.readRPr(kid(el, 'rPr')));
-    }
-    return undefined;
+    const run = this.resultAt(sep)?.look;
+    return run && mergeR(ctx.base, this.readRPr(kid(run, 'rPr')));
   }
 
   private simpleField(el: Element, ctx: Ctx): void {
@@ -7047,20 +7084,15 @@ function mathStructureOf(mark: Element): Element | null {
  * formula-style run taken off where formula style puts that text there anyway (Word's runs that a
  * Chemical Formula run was written as, CH₃ as "CH" and a subscript "3"), and kept where it doesn't
  * (an isotope's mass or a charge's number raised by hand): formula style reads across the runs
- * around it (richtext.ts formulaRunParts).
+ * around it (richtext.ts formulaReader).
  */
 export function ownFormulaPos(runs: TextRun[]): TextRun[] {
   if (!runs.some((r) => r.formula && (r.sub || r.sup))) return runs;
-  // read within the run's own paragraph (from the last run with a line break before it to the next),
-  // so many paragraphs of formulas in one cell or text box cost no more than each on its own
-  let from = 0;
+  const partsOf = rt.formulaReader(runs);
   return runs.map((r, k) => {
-    if (k > 0 && runs[k - 1].text.includes('\n')) from = k - 1;
     if (!r.formula || !(r.sub || r.sup)) return r;
     const want = r.sub ? 'sub' : 'sup';
-    let to = k + 1;
-    while (to < runs.length && !runs[to].text.includes('\n')) to++;
-    if (!rt.formulaRunParts(runs.slice(from, to + 1), k - from).every((p) => p.pos === want || !p.text.trim())) return r;
+    if (!partsOf(k).every((p) => p.pos === want || !p.text.trim())) return r;
     const { sub: _s, sup: _p, ...rest } = r;
     return rest;
   });
