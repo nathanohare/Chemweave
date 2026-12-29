@@ -3,7 +3,7 @@
 // times, ChemDraw's "Multiple Group"). Which atoms are inside and which bonds cross the brackets
 // are worked out from where things are drawn, so moving atoms in or out changes the unit.
 
-import { Doc, isMetalAtom, type Atom, type Shape, type Bond } from '../model';
+import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '../geom';
 import { acceptorLeft } from './held-ligand';
@@ -553,6 +553,32 @@ export function leftNumbered(x: RepeatExpansion | null, groups: readonly RepeatG
   return left.some((g) => g.count !== null && g.count !== 1);
 }
 
+type Held = NonNullable<ReturnType<typeof acceptorLeft>>;
+/** What each phosphine or the like of these atoms is on, where that is left out of them (acceptorLeft). */
+function heldFrom(doc: Doc, ids: ReadonlySet<number>): Map<number, Held> {
+  const out = new Map<number, Held>();
+  for (const id of ids) { const h = acceptorLeft(doc, id, (x) => ids.has(x)); if (h) out.set(id, h); }
+  return out;
+}
+
+/**
+ * The repeat groups as they are for a ligand taken without its metal: the metal is none of a group's atoms where it stands between the brackets,
+ * and its bond none that crosses them, which would leave the group as it is. A group changed so is in `asGiven`, by the one it was.
+ */
+export function withoutHeld(doc: Doc, atoms: Iterable<number>, groups: RepeatGroup[], held?: ReadonlyMap<number, Held>, asGiven?: Map<RepeatGroup, RepeatGroup>): RepeatGroup[] {
+  if (!groups.length) return groups;
+  held ??= heldFrom(doc, new Set(atoms));
+  if (!held.size) return groups;
+  const aside = new Set<number>(), bonds = new Set<number>();
+  for (const { atom, bond } of held.values()) { aside.add(atom.id); bonds.add(bond.id); }
+  return groups.map((g) => {
+    if (!g.inner.some((id) => aside.has(id)) && !g.crossing.some((c) => bonds.has(c.bond))) return g;
+    const own = { ...g, inner: g.inner.filter((id) => !aside.has(id)), crossing: g.crossing.filter((c) => !bonds.has(c.bond)) };
+    asGiven?.set(own, g);
+    return own;
+  });
+}
+
 /**
  * A structure with each numbered repeat group (a Multiple Group, labeled 3) drawn out in full, so
  * that the molecule is the one the label says and every property of it (formula, mass, SMILES,
@@ -582,7 +608,10 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     return n;
   };
   // (brackets marked ‡, • or with a charge repeat nothing, nor do they take an ion typed inside a repeat they lie across, whoever asks)
-  const mine = withoutIons(groups).filter((g) => unitOf(g, ids));
+  // (what a phosphine or the like is on, left out of `atomIds`: where it stands from the atom, which can move along)
+  const held = groups.length ? heldFrom(doc, ids) : new Map<number, Held>();
+  const asGiven = new Map<RepeatGroup, RepeatGroup>();
+  const mine = withoutHeld(doc, ids, withoutIons(groups).filter((g) => unitOf(g, ids)), held, asGiven);
   // (the ions typed as text inside each group, copied with its unit (speciesDrawnOut), and the text boxes they are: with a
   // cap of their own, so a structure that can be drawn out still is with the ion each unit needs. So have the ions drawn there with no
   // bond, which the typed ones are once a file written here is opened. A group marked 1 is the drawing as it is, and has none)
@@ -652,10 +681,8 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   // (a moved bond's id in the new doc, by the drawing's: a group beside this one moves it again)
   const movedBond = new Map<number, number>();
   const drawn: RepeatExpansion['drawn'] = [];
-  // (what a phosphine or the like is on, left out of `atomIds`: where it stands from the atom, which can move along. None is in a group drawn out:
-  // its bond to the metal, in the group or across its brackets, leaves that as it is)
-  const held = new Map<number, { atom: Atom; bond: Bond; way: Vec }>();
-  for (const id of ids) { const h = acceptorLeft(doc, id, (x) => ids.has(x)), a = doc.atoms.get(id)!; if (h) held.set(id, { ...h, way: sub(h.atom, a) }); }
+  // (the drawing's atom that each copy is of)
+  const copyOf = new Map<number, number>();
   let own: number[] = [];
   // what ties an atom to one place in the drawing is not carried to a copy of it
   const OWN = ['mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'] as const;
@@ -713,6 +740,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
           const a = tmp.addAtom(x + step.x * k, y + step.y * k, z, rest);
           map.set(id, a.id);
           copies.add(a.id);
+          copyOf.set(a.id, copyOf.get(id) ?? id);
           made.push(a.id);
         }
         for (const b of internal) {
@@ -756,15 +784,17 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         for (let k = 1; k < unit.length; k++) join(g.crossing[0], unit[k].get(g.crossing[0].inner)!, outer(g.crossing[0]));
       }
       madeBy.set(g, [...members.filter((id) => !g.inner.includes(id)), ...made]);
-      drawn.push({ group: g, units: unit, nested: nestedIn(g) });
+      drawn.push({ group: asGiven.get(g) ?? g, units: unit, nested: nestedIn(g) });
     }
     own = [...tmp.atoms.keys()];
-    for (const [id, { atom, bond, way }] of held) {
-      const at = add(tmp.atoms.get(id)!, way), { id: _id, x: _x, y: _y, z, ...rest } = atom, to = tmp.addAtom(at.x, at.y, z, rest).id;
+    for (const id of own) {
+      const h = held.get(copyOf.get(id) ?? id);
+      if (!h) continue;
+      const { atom, bond } = h, was = doc.atoms.get(copyOf.get(id) ?? id)!, at = add(tmp.atoms.get(id)!, sub(atom, was)), { id: _id, x: _x, y: _y, z, ...rest } = atom, to = tmp.addAtom(at.x, at.y, z, rest).id;
       if (bond.a1 === atom.id) tmp.addBond(to, id, 1, bond.display); else tmp.addBond(id, to, 1, bond.display);
     }
   });
-  return { doc: tmp, ids: own, copies, left, moved, movedBond, drawn };
+  return { doc: tmp, ids: own, copies, left: left.map((g) => asGiven.get(g) ?? g), moved, movedBond, drawn };
 }
 
 /** The units a copy was made for: each group and which of its units (from 1, the first being the drawing's own), the outermost group first. */
@@ -785,7 +815,7 @@ export function speciesDrawnOut<T extends Vec & { from?: Vec; made?: MadeFor }>(
     // (the groups inside others come first, so an outer one copies what an inner one made)
     for (const { group, units } of x.drawn) {
       if (!round.has(group)) continue;
-      const at = (k: number) => x.doc.atoms.get(units[k].get(group.inner[0])!)!;
+      const one0 = units[0].keys().next().value!, at = (k: number) => x.doc.atoms.get(units[k].get(one0)!)!;
       const from = at(0), one = all;
       all = units.flatMap((_, k) => one.map((s): T => (k ? { ...s, x: s.x + at(k).x - from.x, y: s.y + at(k).y - from.y, from: sp.from ?? { x: sp.x, y: sp.y }, made: [[group, k], ...(s.made ?? [])] } : s)));
     }

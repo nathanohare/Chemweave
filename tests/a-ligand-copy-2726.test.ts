@@ -96,9 +96,9 @@ describe('the SMILES of an ordinary Copy', () => {
     }
   });
 
-  /** Every way a selection is copied: as text by Copy, and by Copy As SMILES, the clipboard's molfile and Copy As Molfile Text. */
+  /** Every way a selection is copied, its brackets with it: as text by Copy, and by Copy As SMILES, the clipboard's molfile and Copy As Molfile Text. */
   const allWays = async (doc: Doc, own: number[]): Promise<(string | null)[]> => {
-    const sel = picked(own), part = copiedDrawing(doc, sel), block = mdlctOf(part, true, withWhatIsHeld(doc, sel, part))!, lines: string[] = [];
+    const sel = picked(own, { shapes: new Set(doc.shapes.keys()) }), part = copiedDrawing(doc, sel), block = mdlctOf(part, true, withWhatIsHeld(doc, sel, part))!, lines: string[] = [];
     for (let i = 0; i < block.length; i += block[i] + 1) lines.push(String.fromCharCode(...block.subarray(i + 1, i + 1 + block[i])));
     return [...await both(doc, sel), await engine(lines.join('\n')), await engine(molfileToSave(doc, own, '').molblock)];
   };
@@ -223,6 +223,66 @@ describe('the SMILES of an ordinary Copy', () => {
       for (const late of [false, true]) for (const deg of [90, 120, 150, 200, 240, 270]) {
         const doc = chain(deg, late, mark);
         expect(await engine(smilesMolfile(doc, doc.atoms.keys()).molblock), `${mark} ${late} ${deg}`).toBe(`${want}.[Pd]`);
+      }
+    }
+  });
+
+  /** Atoms by place and element, bonds between them, an arrow or a plain bond to a metal from the first P, and brackets with a number. */
+  function drawn(atoms: [number, number, string][], bonds: [number, number, BondDisplay?][], metal: [number, number], joined: BondDisplay, brackets: [number, number, string]): { doc: Doc; own: number[] } {
+    const doc = new Doc(), own: number[] = [], Z: Record<string, number> = { P: 15, F: 9, O: 8, C: 6 };
+    doc.edit('Draw', () => {
+      for (const [x, y, el] of atoms) own.push(doc.addAtom(x, y, Z[el] ?? 15, Z[el] ? {} : { label: el }).id);
+      for (const [a, b, mark] of bonds) doc.addBond(own[a], own[b], 1, mark ?? 'solid');
+      doc.addBond(own[atoms.findIndex(([, , el]) => el[0] === 'P')], doc.addAtom(...metal, 46).id, 1, joined);
+      const [x1, x2, repeat] = brackets;
+      doc.addShape({ kind: 'bracket', bracket: 'square', x1, y1: 45, x2: x1, y2: -45 } as never);
+      doc.addShape({ kind: 'bracket', bracket: 'square', x1: x2, y1: -45, x2, y2: 45, repeat } as never);
+    });
+    return { doc, own };
+  }
+
+  it('is drawn out in full with the phosphorus or its metal inside the numbered brackets', async () => {
+    for (const joined of ['dative', 'solid'] as const) {
+      // CH3–[CH2–CH(PMe2)]3 on a chain, the metal above the brackets (no source needed: the three units written out by hand)
+      const chain: [number, number, string][] = [[-20, 0, 'C'], [0, 0, 'C'], [20, 0, 'C'], [40, 0, 'C'], [20, 20, 'PMe2']];
+      const inside = drawn(chain, [[0, 1], [1, 2], [2, 3], [2, 4]], [20, 60], joined, [-10, 30, '3']);
+      const want = RDKit.get_mol('CCC(P(C)C)CC(P(C)C)CC(P(C)C)C').get_smiles();
+      expect(await allWays(inside.doc, inside.own), joined).toEqual([want, want, want, want]);
+      // PMe2–CH2–[CH2]3–CH3, the metal standing between the brackets (no source needed: the same)
+      const between = drawn([[0, 0, 'P'], [-17, 10, 'C'], [-17, -10, 'C'], [20, 0, 'C'], [40, 0, 'C'], [60, 0, 'C']], [[0, 1], [0, 2], [0, 3], [3, 4], [4, 5]], [40, 25], joined, [30, 50, '3']);
+      const row3 = RDKit.get_mol('CP(C)CCCCC').get_smiles();
+      expect(await allWays(between.doc, between.own), joined).toEqual([row3, row3, row3, row3]);
+    }
+  });
+
+  it('is so in each unit of the numbered brackets, and beside them, where a reader would place the metal elsewhere', async () => {
+    // (no source needed: one compound drawn with brackets and without; the metal is below the P, between its two bonds, so the hand is not that of the three bonds alone)
+    const top: [number, number, string][] = [[-17, 10, 'C'], [0, 0, 'P'], [0, -20, 'F'], [17, 10, 'C'], [34, 0, 'C'], [51, 10, 'O']];
+    const longer: [number, number, string][] = [...top.slice(0, 5), [51, 10, 'C'], [68, 0, 'O']];
+    for (const joined of ['dative', 'solid'] as const) for (const mark of ['wedge', 'hashWedge'] as const) {
+      const bonds: [number, number, BondDisplay?][] = [[0, 1], [1, 2, mark], [1, 3], [3, 4], [4, 5]];
+      const one = drawn(top, bonds, [0, 20], joined, [25, 43, '2']), full = drawn(longer, [...bonds, [5, 6]], [0, 20], joined, [200, 300, '2']);
+      const want = await engine(smilesMolfile(full.doc, full.own).molblock);
+      expect(want).toMatch(/P@/);
+      expect(await allWays(one.doc, one.own), `${joined} ${mark}`).toEqual([want, want, want, want]);
+      // (the P in the brackets: both units are drawn alike, F > P > CH3 at each, but the CH3 is left of one P and the other P left of the next: one R, one S)
+      const two = drawn(top.slice(0, 4), bonds.slice(0, 3), [0, 20], joined, [-8, 8, '2']), ways = await allWays(two.doc, two.own);
+      expect(new Set(ways), `${joined} ${mark}`).toHaveProperty('size', 1);
+      const m = RDKit.get_mol(ways[0]!);
+      try { expect(JSON.parse(m.get_stereo_tags()).CIP_atoms.map(([, l]: [number, string]) => l).sort()).toEqual(['(R)', '(S)']); } finally { m.delete(); }
+    }
+  });
+
+  it('is the same on a plain bond as on a dative one for a sulfoxide with its S=O drawn, and is not changed by an ionic or a hydrogen bond', async () => {
+    // (no source needed: the same ligand, its metal in the same place)
+    for (const at of [[90, 210, 330, 270], [0, 90, 270, 180], [210, 330, 90, 20]]) for (const mark of ['wedge', 'hashWedge'] as const) {
+      const [arrow, plain] = (['dative', 'solid'] as const).map((display) => { const x = ligand(16, at, mark); x.doc.edit('Bond', () => x.doc.updateBond(x.arrow, { display })); return x; });
+      expect((await allWays(plain.doc, plain.own))).toEqual(await allWays(arrow.doc, arrow.own));
+      for (const display of ['ionic', 'hydrogen'] as const) {
+        const x = ligand(15, at, mark), alone = ligand(15, at, mark);
+        x.doc.edit('Bond', () => x.doc.updateBond(x.arrow, { display }));
+        alone.doc.edit('Bond', () => alone.doc.removeBond(alone.arrow));
+        expect(await engine(smilesMolfile(x.doc, x.own).molblock), `${display} ${at} ${mark}`).toBe(await engine(smilesMolfile(alone.doc, alone.own).molblock));
       }
     }
   });

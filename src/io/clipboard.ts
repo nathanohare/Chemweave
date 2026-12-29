@@ -924,7 +924,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // when no object for Word goes with it (below)
     const smiles = table ? null : await structureSmiles(shownPart, !!sel, readFrom);
     if (turn !== copyTurn) return givenUp();
-    const mdlct = table ? null : mdlctOf(part, !!sel, readFrom);
+    const mdlct = table ? null : mdlctOf(part, !!sel, hiddenOut ? withWhatIsHeld(doc, sel, part) : readFrom);
     lastText = smiles;
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
     const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(own)], ['Object Descriptor', objectSize(emf)]] : [];

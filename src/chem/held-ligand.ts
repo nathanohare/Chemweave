@@ -4,10 +4,10 @@ import { isMetalAtom, type Atom, type Bond, type Doc } from '../model';
 import { atomLabelGraph } from './labels';
 import { PYRAMIDAL } from './stereo';
 
-/** Whether a bond is a lone pair's to an acceptor, for the atom `id` that has the pair: a dative one, or a plain one to a metal, which is the same drawn otherwise. */
+/** Whether a bond is a lone pair's to an acceptor, for the atom `id` that has the pair: a dative one, or a plain one to a metal, which is the same drawn otherwise (not an ionic or a hydrogen bond, which takes no pair). */
 export function holdsLonePair(doc: Doc, id: number, b: Bond): boolean {
   const isToMetal = isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1));
-  return b.display === 'dative' ? b.a1 === id || isToMetal : b.order === 1 && isToMetal && !isMetalAtom(doc.atoms.get(id));
+  return b.display === 'dative' ? b.a1 === id || isToMetal : b.order === 1 && b.display !== 'ionic' && b.display !== 'hydrogen' && isToMetal && !isMetalAtom(doc.atoms.get(id));
 }
 
 /**
