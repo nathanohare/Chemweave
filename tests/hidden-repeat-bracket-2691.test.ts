@@ -1,9 +1,12 @@
+// @vitest-environment jsdom
+//
 // Repeat brackets hidden in the Selection Pane or the Layers panel (coordinators #2691): a structure is read as it
 // shows, and the hidden brackets stay with it.
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { heldGroups } from '../src/chem/move-structure';
 import { drawnOutMolfile } from '../src/chem/molfile';
+import { bracketedCopy, followBrackets, relaidWithBrackets } from '../src/chem/bracket-refit';
 import { copiedDrawing, copiedIds } from '../src/io/extract-drawing';
 import { libraryPart } from '../src/library/structures';
 import { labelBrackets, repeatGroups, repeatLoss, unpairedRepeats, visibleRepeatGroups } from '../src/chem/polymer';
@@ -115,6 +118,23 @@ describe('hidden repeat brackets stay with their structure', () => {
     // (its copy is hexane too)
     expect(carbons(copiedDrawing(doc, copiedIds(doc, sel)))).toBe(6);
     expect(sorted([...libraryPart(doc, { atoms, ions: [] }, new Map()).shapes])).toEqual(sorted([open, close, stray]));
+  });
+  it('moves the brackets that show with a new layout, a hidden one on them or not', () => {
+    const { doc, atoms, open } = bracketed();
+    doc.bulk(() => { doc.addShape({ kind: 'bracket', bracket: 'square', x1: 22, y1: 50, x2: 22, y2: -30, hidden: true } as never); });
+    // (laid out afresh 200 to the right)
+    const laid = [{ atoms: atoms.map((id): [number, { x: number; y: number }] => [id, { x: doc.atoms.get(id)!.x + 200, y: doc.atoms.get(id)!.y }]), bonds: [] }];
+    const fit = relaidWithBrackets(doc, laid);
+    expect(fit.layouts).toHaveLength(1);
+    const clean = new Doc(), turned = new Doc();
+    clean.loadFrom(doc); turned.loadFrom(doc);
+    clean.bulk(() => { for (const [id, p] of laid[0].atoms) clean.updateAtom(id, p); for (const [id, e] of fit.brackets) clean.updateShape(id, e); });
+    expect(clean.shapes.get(open)!.x1).toBeGreaterThan(200);
+    expect(carbons(clean)).toBe(6);
+    // (and as each atom is given a place of its own)
+    const before = bracketedCopy(turned, new Set(atoms));
+    turned.bulk(() => { for (const [id, p] of laid[0].atoms) turned.updateAtom(id, p); followBrackets(turned, before); });
+    expect(carbons(turned)).toBe(6);
   });
   it('refuses one label for part of a unit whose brackets show, whatever hidden one lies between them', () => {
     const { doc, atoms } = bracketed();
