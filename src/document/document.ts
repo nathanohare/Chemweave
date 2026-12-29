@@ -1316,9 +1316,11 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
   const old = charStylesOf(t)[s.id];
   const charStyles = { ...(t.charStyles ?? {}), [s.id]: s };
   if (!old) return { ...t, charStyles };
-  const styled = (runs: TextRun[], paras: ParaStyle[] | undefined): TextRun[] => mapInnerRuns(runs, (r, p) => {
+  const styled = (runs: TextRun[], paras: ParaStyle[] | undefined, where?: InnerPlace): TextRun[] => mapInnerRuns(runs, (r, p) => {
     if (r.cstyle !== s.id) return r;
-    const para = runStyleOf(styleOf(t, paras?.[p]));
+    // (a note's or header's text with no style named is drawn smaller than Normal's)
+    const plain = paras?.[p]?.style ? undefined : where, N = plain === 'note' ? noteStyle(t) : styleOf(t, paras?.[p]);
+    const para = runStyleOf(plain === 'header' ? { ...N, size: Math.min(10, N.size) } : N);
     const out: Record<string, unknown> = { ...r };
     for (const k of CHAR_KEYS) {
       if (s[k] === old[k]) continue;
@@ -1328,7 +1330,7 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
     }
     return out as unknown as TextRun;
   });
-  return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs, t.paras) }, (x) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs, x.paras) } : x));
+  return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs, t.paras) }, (x, where) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs, x.paras, where) } : x));
 }
 
 /** Change a character style by hand, and with it the ones based on it (changeStyle). */

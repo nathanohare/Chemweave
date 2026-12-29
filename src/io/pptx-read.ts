@@ -199,6 +199,8 @@ const isOn = (v: string | null): boolean => v === '1' || v === 'true';
 const spacingPt = (v: string): number => { const n = Number(v) / 100; return Number.isFinite(n) ? Math.min(1584, Math.max(0, n)) : 0; };
 
 /** No flip of its own: a ChemDraw object's frame flip is not applied to its drawing (chemdrawObject). */
+/** The width in points a line of no width (PowerPoint's thinnest) is drawn with here. */
+const HAIRLINE = 0.25;
 const UNFLIPPED = { flipH: false, flipV: false };
 /** A shape's flips (PowerPoint's flipH and flipV on its a:xfrm), as Shape.flipH and flipV. */
 const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | 'flipV'> => ({ ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) });
@@ -1156,7 +1158,8 @@ class Reader {
       // (and its layout's own plain color, which may have been a gradient or another color when it was saved)
       else if (out.titleSlide && tfill) {
         const color = backgroundColour(tfill).toLowerCase();
-        if (color !== `#${out.titleSlide.background.replace('#', '')}`.toLowerCase()) out.titleSlide = { ...out.titleSlide, background: color };
+        const was = out.titleSlide.background.replace('#', '').toLowerCase();
+        if (color !== `#${was.length === 3 ? was.replace(/./g, '$&$&') : was}`) out.titleSlide = { ...out.titleSlide, background: color };
       }
       return out;
     }
@@ -1601,10 +1604,16 @@ class Reader {
     if (layer && this.art) this.art.layouts = { ...this.art.layouts, [id]: layer };
   }
 
+  /** Each layout's key, made once: the slides on it can be hundreds, and its pictures large. */
+  private artKeys = new Map<string, string>();
   private artKey(layout: Part): string {
+    const had = this.artKeys.get(layout.path);
+    if (had !== undefined) return had;
     const l = this.layoutLayer(layout);
     const { boxes, pics, fmt } = this.orElse(LAYOUT_WARNING, () => this.layoutParts(layout), () => ({ boxes: [] } as LayoutParts));
-    return JSON.stringify([boxes.map(({ lst: _lst, ...b }) => b), pics ?? [], fmt ?? {}]) + this.layerKey(l);
+    const key = bytesHash(new TextEncoder().encode(JSON.stringify([boxes.map(({ lst: _lst, ...b }) => b), pics ?? [], fmt ?? {}]) + this.layerKey(l)));
+    this.artKeys.set(layout.path, key);
+    return key;
   }
 
   private layerKey(l: ArtLayer | null): string {
@@ -5238,8 +5247,8 @@ class Reader {
     if (look.dotted) sh.dotted = true;
     if (look.lineClear) sh.lineTransparency = look.lineClear;
     if (look.width > 1.75 * doc.style.lineWidth) sh.bold = true;
-    // (its width as the file has it, where it isn't the drawing's or its bold one, as a box's outline)
-    if (Math.abs(look.width - (sh.bold ? 2.5 : 1) * doc.style.lineWidth) > 0.01) sh.lineWidth = +look.width.toFixed(2);
+    // (its width as the file has it, where it isn't the drawing's or its bold one, as a box's outline; one of no width is a hairline in PowerPoint)
+    if (Math.abs(look.width - (sh.bold ? 2.5 : 1) * doc.style.lineWidth) > 0.01) sh.lineWidth = Math.max(HAIRLINE, +look.width.toFixed(2));
     doc.addShape(sh);
   }
 

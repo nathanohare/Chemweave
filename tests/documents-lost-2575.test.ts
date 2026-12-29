@@ -12,6 +12,7 @@ import { applyStyle } from '../src/drawing-styles';
 import { bracketsUnsettled } from '../src/chem/bracket-refit';
 import { readCml } from '../src/io/cml';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
+import { writeDocumentFile } from '../src/io/doc-files';
 import { readRtf } from '../src/io/rtf';
 import { newDiagram, putDiagram } from '../src/design/diagrams';
 import { listInfo } from '../src/text/paragraphs';
@@ -112,8 +113,9 @@ describe('a list in the cells of a Rich Text table', () => {
     expect(nums(doc.paras).filter((n) => n !== undefined)).toEqual([8]);
   });
   it('and a cell that ends in \\par does not count its end', () => {
-    const { cells } = cellParas(`${LISTS(5)}\\trowd\\cellx3000\\pard\\intbl\\ls1\\ilvl0 one\\par two\\par\\cell\\row\\pard After\\par`);
-    expect(cells.map(nums)).toEqual([[5, 6]]);
+    const { cells, doc } = cellParas(`${LISTS(5)}\\trowd\\cellx3000\\cellx6000\\pard\\intbl\\ls1\\ilvl0 one\\par two\\par\\cell three\\cell\\row\\pard\\ls1\\ilvl0 four\\par`);
+    expect(cells.map(nums)).toEqual([[5, 6], [7]]);
+    expect(nums(doc.paras).filter((n) => n !== undefined)).toEqual([8]);
   });
 });
 
@@ -129,6 +131,15 @@ describe('a style changed with others based on it', () => {
     t = changeStyle(t, { ...t.styles.Normal, size: 18 });
     expect(t.styles.Child.size).toBe(18);
   });
+  it('and still does after the document was saved as a Word file and opened again', async () => {
+    let t = newDocument();
+    t = { ...t, runs: [{ text: 'Words', cstyle: 'B' }, { text: '\n' }, { text: 'more' }], paras: [{ style: 'Child' }, {}], styles: { ...t.styles, Child: { ...t.styles.Normal, id: 'Child', name: 'Child', basedOn: 'Normal', size: 14 } },
+      charStyles: { A: { id: 'A', name: 'A', color: '#ff0000' }, B: { id: 'B', name: 'B', basedOn: 'A', color: '#0000ff' } } };
+    t = changeCharStyle(changeStyle(t, { ...t.styles.Normal, size: 14 }), { id: 'A', name: 'A', color: '#0000ff' });
+    let back = (await readDocx(await writeDocumentFile(t, 'docx'))).doc;
+    back = changeCharStyle(changeStyle(back, { ...back.styles.Normal, size: 16 }), { ...back.charStyles!.A, color: '#00ff00' });
+    expect([back.styles.Child.size, back.charStyles!.B.color]).toEqual([14, '#0000ff']);
+  });
 
   it('leaves the color given by hand to words in a character style that had none', () => {
     const d = newDocument(), n = runStyleOf(d.styles.Normal);
@@ -139,6 +150,13 @@ describe('a style changed with others based on it', () => {
     expect([of('red').color, of('plain').color, of('mine').color]).toEqual(['#ff0000', '#0000ff', '#ff0000']);
     // (its size was the paragraph's)
     expect(of('red').size).toBe(20);
+  });
+  it('and gives a size to a footnote\'s and a header\'s words, which are smaller than Normal\'s', () => {
+    const d = newDocument(), small = { text: 'x', cstyle: 'A', size: 10 };
+    const t: DocText = { ...d, charStyles: { A: { id: 'A', name: 'A' } }, runs: [objectRun(1)], paras: [{}], objects: { 1: { kind: 'note', runs: [small] } as never }, hf: { ...d.hf, bodies: { header: { runs: [small], paras: [{}] } } } as never };
+    const got = changeCharStyle(t, { id: 'A', name: 'A', size: 20 });
+    expect((got.objects[1] as { runs: { size?: number }[] }).runs[0].size).toBe(20);
+    expect((got.hf as unknown as { bodies: { header: { runs: { size?: number }[] } } }).bodies.header.runs[0].size).toBe(20);
   });
 });
 
@@ -156,6 +174,9 @@ describe('Convert to Figures', () => {
     expect(beside([{}, {}, { rev }])).toEqual([[1], [2]]);
     expect(beside([{ rev }, {}, {}])).toEqual([[1], [2]]);
     expect(beside([{}, {}, { cmt: '1' }])).toEqual([[1], [2]]);
+    // (nor a tracked change of its formatting, or its link)
+    expect(beside([{}, {}, { fmt: 'Researcher|2026-01-01T00:00:00Z|{}' }])).toEqual([[1], [2]]);
+    expect(beside([{}, {}, { link: 'https://example.org/' }])).toEqual([[1], [2]]);
   });
 });
 

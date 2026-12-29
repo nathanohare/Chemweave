@@ -696,6 +696,8 @@ class DocxWriter {
       if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq' && !this.bookmarks.has(o.target)) this.bookmarks.set(o.target, captionRefName(o.target, kept));
     }
     this.model = { app: 'Chem Illustrator', version: 1, drawingStyle: t.drawingStyle, drawings: {}, tables: {} };
+    const own = [...Object.values(t.styles), ...Object.values(this.charStyles)].flatMap((s) => (s.own?.length ? [[s.id, s.own] as const] : []));
+    if (own.length) this.model.ownStyles = Object.fromEntries(own);
     // (kept even when empty while citations are in the text, so they open again as citations)
     if (t.references?.length || Object.values(t.objects).some((o) => o.kind === 'cite' || o.kind === 'bib')) this.model.references = t.references ?? [];
     if (t.citeStyle) this.model.citeStyle = t.citeStyle;

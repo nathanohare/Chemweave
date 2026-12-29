@@ -43,10 +43,10 @@ describe('small files with many copies of one part', () => {
     expect(tex.length).toBeGreaterThan(8000);
   }, 60_000);
 
-  it('12,000 comments at one place are read in step with their number', async () => {
-    const n = 12_000, ids = Array.from({ length: n }, (_, i) => i);
+  it.each(['first to last', 'last to first'])('12,000 comments at one place are read in step with their number (%s)', async (order) => {
+    const n = 12_000, ids = Array.from({ length: n }, (_, i) => (order === 'first to last' ? i : n - 1 - i));
     const file = docx(`<w:p><w:r><w:t>Words</w:t></w:r>${ids.map((i) => `<w:r><w:commentReference w:id="${i}"/></w:r>`).join('')}</w:p>`,
-      { 'comments.xml': comments(ids.map((i) => `<w:p><w:r><w:t>Note ${i}</w:t></w:r></w:p>`)) });
+      { 'comments.xml': comments(Array.from({ length: n }, (_, i) => `<w:p><w:r><w:t>Note ${i}</w:t></w:r></w:p>`)) });
     let doc: DocText | undefined;
     const t = await took(async () => { doc = (await readDocx(file)).doc; });
     expect(Object.keys(doc!.comments ?? {})).toHaveLength(n);

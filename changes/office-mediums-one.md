@@ -1,6 +1,6 @@
 Fixed: Files: a crystal structure's picture replaced in PowerPoint (Change Picture) opens as the new picture, not as the crystal structure again.
 Fixed: Slides: a picture replaced in PowerPoint on the slides of a canvas presentation is no longer dropped without a word when the file is opened here again.
-Fixed: Files: arrowheads turned around, removed or changed in PowerPoint on a connector saved here open as they are there.
+Fixed: Files: arrowheads reversed, removed or changed in PowerPoint on a connector saved here open as they are there.
 Fixed: Files: a slide master or title slide whose gradient background was made one color in PowerPoint opens with that color.
 Fixed: Files: a PowerPoint paragraph's own text settings (size, font, color, superscript), which some programs write in place of each word's, are read.
 Fixed: Files: a plain line from PowerPoint keeps its thickness when it is saved again.

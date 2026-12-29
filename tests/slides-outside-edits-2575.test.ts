@@ -123,12 +123,13 @@ describe('a slide of another program', () => {
   });
 
   it('keeps the width of a plain line', async () => {
-    for (const w of [3, 6, 0.25]) {
+    for (const w of [3, 6, 0.25, 0]) {
       const c = await slideOf(`<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="9" name="Line"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="0"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln w="${w * 12700}"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></p:spPr></p:cxnSp>`);
       const d = new Doc();
       d.style = { ...defaultMaster().drawing };
       d.restoreContents(c);
-      expect(strFromU8(unzipSync(await save(d))[SLIDE]), `${w} pt`).toContain(`<a:ln w="${w * 12700}"`);
+      // (one of no width is PowerPoint's thinnest line, not one that can't be seen)
+      expect(strFromU8(unzipSync(await save(d))[SLIDE]), `${w} pt`).toContain(`<a:ln w="${(w || 0.25) * 12700}"`);
     }
   });
 

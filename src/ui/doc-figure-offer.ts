@@ -34,7 +34,7 @@ export function plainStructures(t: DocText): number[] {
   });
 }
 
-/** Whether a stretch of the text has other tracked changes or comments in one part of it than in another, or a tracked change at all: asked of stretches in the text's order. */
+/** Whether a stretch of the text has another comment or link in one part of it than in another, or a tracked change (of its formatting too) at all: asked of stretches in the text's order. */
 function marksApart(runs: TextRun[]): (from: number, to: number) => boolean {
   let i = 0, at = 0;
   return (from, to) => {
@@ -42,7 +42,7 @@ function marksApart(runs: TextRun[]): (from: number, to: number) => boolean {
     while (i < runs.length && at + runs[i].text.length <= from) at += runs[i++].text.length;
     const first = runs[i];
     // bounded: k goes up by one, to the number of runs
-    for (let k = i, p = at; k < runs.length && p < to; p += runs[k++].text.length) if (runs[k].rev !== undefined || !sameData(runs[k].cmt, first.cmt)) return true;
+    for (let k = i, p = at; k < runs.length && p < to; p += runs[k++].text.length) if (runs[k].rev !== undefined || runs[k].fmt !== undefined || runs[k].link !== first.link || !sameData(runs[k].cmt, first.cmt)) return true;
     return false;
   };
 }
@@ -71,7 +71,7 @@ export function proposeFigures(f: DocFile): Proposal[] {
       && prev.page === placed.page && Math.abs(scale / last.scale - 1) < 0.02 && !text.slice(last.end, off).trim()
       // (side by side: on the same line of the page, so one wrapped onto the next line is not beside it)
       && placed.line === last.line
-      // (a tracked change, or a comment, on one and not the other would be lost)
+      // (a tracked change, a comment or a link, on one and not the other would be lost)
       && !markedApart(last.end - 1, off + 1);
     if (besides) {
       prev.ids.push(id);

@@ -1275,10 +1275,10 @@ class RtfReader {
     try { return this.look(); } finally { this.st = inner; }
   }
 
-  /** A table cell's paragraph: its bookmarks read so far stay on it, not on the paragraph after the table. */
-  private cellParaStyle(): ParaStyle {
+  /** A table cell's paragraph: its bookmarks read so far stay on it, not on the paragraph after the table. `kept`: false for one that ends the cell after a \\par and is left out (finishCell), so never counted in its list. */
+  private cellParaStyle(kept = true): ParaStyle {
     // (a list goes on from cell to cell, and past the table, as Word counts it; cells that may be ordinary paragraphs are counted when that is known: settleMaybe)
-    const ps = this.paraStyle(this.maybe ? null : { shown: (this.cell.shown ??= new ListCounter()), words: (this.note ? this.countIn(this.note) : this.body).words });
+    const ps = this.paraStyle(this.maybe || !kept ? null : { shown: (this.cell.shown ??= new ListCounter()), words: (this.note ? this.countIn(this.note) : this.body).words });
     if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
     // (and its index and authority entries)
     if (this.xe.length) { ps.xe = this.xe; this.xe = []; }
@@ -2638,7 +2638,8 @@ class RtfReader {
 
   private endCell(): void {
     this.splitRef();
-    const last = this.cellParaStyle();
+    const before = this.cell.runs, end = before[before.length - 1];
+    const last = this.cellParaStyle(!end || !endsPara(before, end.text));
     if (this.maybe) { this.maybe.raw.push({ ...this.cell, tail: last }); this.maybe.cells++; }
     this.row.push(finishCell(this.cell, last));
     this.cell = { runs: [], paras: [] };

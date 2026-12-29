@@ -8361,7 +8361,7 @@ export class DocumentMode {
     if (!got || this.file !== f) return;
     const tv = (v: string) => (v === 'on' ? true : v === 'off' ? false : undefined);
     // (and what the dialog doesn't show: the style it is based on, its theme colour and font)
-    const next: CharStyle = { id: s.id, name: got.name.trim() || s.name, custom: s.custom, ...(s.basedOn ? { basedOn: s.basedOn } : {}), ...(s.wth ? { wth: s.wth } : {}) };
+    const next: CharStyle = { id: s.id, name: got.name.trim() || s.name, custom: s.custom, ...(s.basedOn ? { basedOn: s.basedOn } : {}), ...(s.own ? { own: s.own } : {}), ...(s.wth ? { wth: s.wth } : {}) };
     if (got.font.trim()) next.font = got.font.trim();
     const size = Number(got.size);
     if (got.size.trim() && size > 0) next.size = size;

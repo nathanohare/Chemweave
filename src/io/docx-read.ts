@@ -3019,7 +3019,7 @@ class DocxReader {
       ? (/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(t) ? 2 : 1)
       : (/[\uDC00-\uDFFF]$/.test(t) && /[\uD800-\uDBFF]/.test(t.charAt(t.length - 2)) ? 2 : 1);
     const one = { ...r, text: first ? t.slice(0, n) : t.slice(-n), cmt: this.cmtWith(r, ids) };
-    this.cmtTop.set(one, ids.reduce((m, id) => Math.max(m, id), this.cmtTop.get(r) ?? -1));
+    this.cmtTop.set(one, ids.reduce<[number, number]>(([lo, hi], id) => [Math.min(lo, id), Math.max(hi, id)], this.cmtTop.get(r) ?? [Infinity, -1]));
     const rest = first ? t.slice(n) : t.slice(0, -n);
     const parts = !rest ? [one] : first ? [one, { ...r, text: rest }] : [{ ...r, text: rest }, one];
     runs[i] = parts[0];
@@ -3030,13 +3030,15 @@ class DocxReader {
     this.lastHidden = null;
   }
 
-  /** The highest comment id on a run marked by cmtOn. */
-  private cmtTop = new WeakMap<TextRun, number>();
-  /** A run's comments with `ids` too. One higher than all of them is put at the end: thousands on the same words would else each go through all those before. */
+  /** The lowest and highest comment ids on a run marked by cmtOn. */
+  private cmtTop = new WeakMap<TextRun, [number, number]>();
+  /** A run's comments with `ids` too. One higher or lower than all of them is put at that end: thousands on the same words would else each go through all those before. */
   private cmtWith(r: TextRun, ids: number[]): string | undefined {
-    let top = this.cmtTop.get(r);
-    if (top === undefined) this.cmtTop.set(r, top = cmtIds(r.cmt).reduce((m, id) => Math.max(m, id), -1));
-    return ids.length === 1 && ids[0] > top ? (r.cmt ? `${r.cmt},${ids[0]}` : String(ids[0])) : cmtString([...cmtIds(r.cmt), ...ids]);
+    let ends = this.cmtTop.get(r);
+    if (!ends) this.cmtTop.set(r, ends = cmtIds(r.cmt).reduce<[number, number]>(([lo, hi], id) => [Math.min(lo, id), Math.max(hi, id)], [Infinity, -1]));
+    if (ids.length === 1 && r.cmt && ids[0] > ends[1]) return `${r.cmt},${ids[0]}`;
+    if (ids.length === 1 && r.cmt && ids[0] < ends[0]) return `${ids[0]},${r.cmt}`;
+    return cmtString([...cmtIds(r.cmt), ...ids]);
   }
 
   /** Word's comments on a point, kept as a point (on which side of their one marked character it is). */
@@ -6439,6 +6441,11 @@ class DocxReader {
     if (wordStyles || this.latentXml) this.kept = { ...this.kept, ...(wordStyles ? { styles: wordStyles } : {}), ...(this.latentXml ? { latentStyles: this.latentXml } : {}) };
     // (looked for run by run: not the whole document, pictures and all, made into one string)
     const charStyles = this.charStylesRead((id) => hasCharStyle([runs, comments, hf, objects], id));
+    // (what each style of ours keeps as its own)
+    for (const all of [styles, charStyles ?? {}]) for (const s of Object.values(all)) {
+      const own = m?.ownStyles && Object.hasOwn(m.ownStyles, s.id) ? m.ownStyles[s.id] : null;
+      if (Array.isArray(own) && own.every((k) => typeof k === 'string')) all[s.id] = { ...s, own: own.slice(0, 100) } as never;
+    }
     return {
       runs: rt.normalizeRuns(runs),
       ...(comments ? { comments } : {}),
