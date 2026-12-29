@@ -9,7 +9,7 @@ import { haptoJoins, toMolfile, type MolExport, type MolfileOptions } from './mo
 import { flagsByAtom, flagsOfSource, putSourceFlags } from './chiral-flag';
 import { hasWildcard } from './formula';
 import { isHidden } from '../live/visible';
-import { bracketRegions, expandNumbered, keptRepeatGroups, movedCuts, visibleRepeatGroups, cutBondAtoms, unpairedRepeatAtoms, unpairedRepeats, type RepeatGroup } from './polymer';
+import { bracketRegions, expandNumbered, keptRepeatGroups, movedCuts, visibleRepeatGroups, cutBondAtoms, ionLabel, unpairedRepeatAtoms, unpairedRepeats, type RepeatGroup } from './polymer';
 import { inPolygon } from '../geom';
 import { graftGroup, groupGiven, groupText, isDrawnGroup, openLabel, settleGroupFlags, type GroupValue, type PutGroup } from './rgroup-draw';
 import type { CopiedDrawing } from '../io/table-clip';
@@ -347,13 +347,13 @@ export type RowExport = MolExport & { left: RepeatGroup[]; groups: RepeatGroup[]
 
 /**
  * Whether brackets that say nothing of how often they repeat are drawn on this structure: a pair with no label
- * that cuts through its bonds, or a labeled half with no partner (not one hidden, nor one beside the structure whose warning the person ignores: it is only drawn there). (A pair round a whole ion or transition state repeats nothing.)
+ * that cuts through its bonds, or a labeled half with no partner (not one hidden, nor one beside the structure whose warning the person ignores: it is only drawn there). (A pair round a whole ion or transition state repeats nothing, nor does a lone half labeled ‡, • or 2+.)
  */
 function unknownRepeat(doc: Doc, ids: ReadonlySet<number>): boolean {
   const inside = (id: number, poly: readonly { x: number; y: number }[]) => inPolygon(doc.atoms.get(id)!, [...poly]);
   const cut = (poly: readonly { x: number; y: number }[]) => [...doc.bonds.values()].some((b) => ids.has(b.a1) && inside(b.a1, poly) !== inside(b.a2, poly));
   return bracketRegions(doc).some((r) => !r.shapes.some((s) => s.repeat?.trim()) && !r.shapes.every(isHidden) && cut(r.poly))
-    || unpairedRepeats(doc).some((s) => !isHidden(s) && (s.ignoreWarnings ? cutBondAtoms(doc, s) : unpairedRepeatAtoms(doc, s)).some((at) => ids.has(at)));
+    || unpairedRepeats(doc).some((s) => !isHidden(s) && !ionLabel(s.repeat!) && (s.ignoreWarnings ? cutBondAtoms(doc, s) : unpairedRepeatAtoms(doc, s)).some((at) => ids.has(at)));
 }
 
 /**

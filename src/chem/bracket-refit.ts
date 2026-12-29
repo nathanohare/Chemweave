@@ -6,7 +6,7 @@
 import { Doc, type Atom, type Bond, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { add, crosses, dist, distToSegment, dot, mul, sub } from '../geom';
-import { heldGroups, repeatBracketsOf } from './move-structure';
+import { heldGroups, repeatBracketsOf, type HeldGroup } from './move-structure';
 import { isHidden } from '../live/visible';
 import { keptRepeatGroups, lipDirection, repeatGroupOf, repeatGroups, visibleRepeatGroups, type RepeatGroup } from './polymer';
 
@@ -202,21 +202,31 @@ function relaidAmong<T extends Relaid>(doc: Doc, layouts: T[]): { layouts: T[]; 
   }
 }
 
+/** The bonds between these atoms, in the order they were drawn. */
+function bondsAmong(doc: Doc, atoms: ReadonlySet<number>): Bond[] {
+  const among = (b: Bond) => atoms.has(b.a1) && atoms.has(b.a2);
+  if (4 * atoms.size > doc.atoms.size) return [...doc.bonds.values()].filter(among);
+  return [...new Set([...atoms].flatMap((id) => doc.adj.get(id) ?? []))].sort((p, q) => p - q).map((id) => doc.bonds.get(id)!).filter(among);
+}
+
+/** A drawing's repeat groups as bracketedCopy reads them: once for all the copies made of it. */
+export const readRepeats = (doc: Doc): { groups: HeldGroup[]; brackets: ReturnType<typeof repeatBracketsOf> } => ({ groups: heldGroups(doc), brackets: repeatBracketsOf(doc) });
+
 /** Some of a drawing's atoms with the bonds between them, and these shapes, as a drawing of their own (ids kept). */
 function partOf(doc: Doc, atoms: ReadonlySet<number>, shapes: Iterable<Shape> = []): Doc {
   const out = new Doc();
   out.style = { ...doc.style };
   out.bulk(() => {
     for (const id of atoms) { const a = doc.atoms.get(id); if (a) out.addAtom(a.x, a.y, a.z, structuredClone(a)); }
-    for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
+    for (const b of bondsAmong(doc, atoms)) out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
     for (const s of shapes) out.addShape(structuredClone(s));
   });
   return out;
 }
 
 /** Some atoms with those of every structure that shares a pair of repeat brackets with them (a polymer's counter-ions). */
-export function heldWith(doc: Doc, atoms: ReadonlySet<number>): Set<number> {
-  const out = new Set(atoms), groups = heldGroups(doc);
+export function heldWith(doc: Doc, atoms: ReadonlySet<number>, groups = heldGroups(doc)): Set<number> {
+  const out = new Set(atoms);
   // (bounded: each turn adds a group's atoms, and ends when none is added)
   for (let more = groups.length > 0; more;) {
     more = false;
@@ -229,8 +239,8 @@ export function heldWith(doc: Doc, atoms: ReadonlySet<number>): Set<number> {
  * Some atoms as they are drawn, with their bonds, what shares their repeat brackets (heldWith) and those brackets (ids
  * kept), taken before each atom is given a place of its own (a 3-D turn, a chair, a swung side). Null when they have no brackets.
  */
-export function bracketedCopy(doc: Doc, some: ReadonlySet<number>): Doc | null {
-  const atoms = heldWith(doc, some), ids = repeatBracketsOf(doc)(atoms);
+export function bracketedCopy(doc: Doc, some: ReadonlySet<number>, /** The drawing's repeat groups, where many copies are made of it. */ read = readRepeats(doc)): Doc | null {
+  const atoms = heldWith(doc, some, read.groups), ids = read.brackets(atoms);
   if (!ids.length) return null;
   return partOf(doc, atoms, ids.map((id) => doc.shapes.get(id)!));
 }

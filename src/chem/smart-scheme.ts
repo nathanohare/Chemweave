@@ -659,7 +659,8 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
     for (const id of s.frame.arrows) {
       const r = doc.arrows.get(id);
       if (!r) continue;
-      const { headLength, headWidth } = styleHead(r);
+      // (by the width it is drawn at, its own where it has one; the style's head where that width is the scheme's, which sets no head: formatDefaults)
+      const { headLength, headWidth } = clean?.arrowWidth !== undefined ? styleHead(r) : newArrowSizes({ ...st, arrowWidth: r.lineWidth });
       if (r.headLength !== headLength) doc.updateArrow(id, { headLength, headWidth: r.headLength > 0 ? r.headWidth * (headLength / r.headLength) : headWidth });
     }
   }
