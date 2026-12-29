@@ -181,7 +181,10 @@ const REFERENCES_HEAD = /^\s*(?:\d+\.?\s*)?(?:references(?:\s+and\s+notes)?|note
 const HEADING_STYLE = /^(?:heading\s*\d|title|subtitle|toc\s*\d|tocheading|caption)/i;
 
 /** Where typed compound numbers are not looked for: paragraphs in heading styles, and the text from the references on. */
-export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone }
+export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone; /** The text of a note or a text box: a bold number in a line with a year is a reference's volume. */ aside?: boolean }
+
+/** A year, as a reference in a note gives it. */
+const YEAR = /(?:^|\D)(?:1[89]|20)\d\d(?!\d)/;
 
 /** A typed compound number: where it starts, its digits end and its letters end in the text its runs give (textRead), its number and the letters after it, and whether it is deleted (one that isn't can have deleted text in it, which is no part of it). `split`: its digits are not one stretch of text decided at once (some typed with Track Changes on, or with deleted text between them), so one field can't stand for them. */
 interface TypedId { at: number; digits: number; end: number; num: string; letters: string; del: boolean; split: boolean }
@@ -192,6 +195,18 @@ function textRead(runs: readonly TextRun[], gone?: Gone): { full: string; starts
   let full = '';
   for (const r of runs) { starts.push(full.length); if (!gone?.(r)) full += r.obj !== undefined ? OBJECT_CHAR : r.text; }
   return { full, starts };
+}
+
+/** Where the references start in the text read from some runs (textRead): their heading, or the bibliography itself; its end when there are none. */
+function referencesAt(runs: readonly TextRun[], full: string, starts: readonly number[], scope: TypedScope): number {
+  let stop = full.length;
+  let at = 0;
+  for (const line of full.split('\n')) {
+    if (REFERENCES_HEAD.test(line) && at > 0) { stop = at; break; }
+    at += line.length + 1;
+  }
+  if (scope.stopAt) runs.forEach((r, i) => { if (r.obj !== undefined && !scope.gone?.(r) && scope.stopAt!(r.obj) && starts[i] < stop) stop = starts[i]; });
+  return stop;
 }
 
 /**
@@ -205,13 +220,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
   // the whole text (a field is one character), to look round each number and to know its paragraph
   const { starts, full } = textRead(runs, scope.gone);
   // where the references start: their heading, or the bibliography itself
-  let stop = full.length;
-  let at = 0;
-  for (const line of full.split('\n')) {
-    if (REFERENCES_HEAD.test(line) && at > 0) { stop = at; break; }
-    at += line.length + 1;
-  }
-  if (scope.stopAt) runs.forEach((r, i) => { if (r.obj !== undefined && !scope.gone?.(r) && scope.stopAt!(r.obj) && starts[i] < stop) stop = starts[i]; });
+  const stop = referencesAt(runs, full, starts, scope);
   const paraAt = (k: number): number => { let n = 0; for (let j = full.indexOf('\n'); j >= 0 && j < k; j = full.indexOf('\n', j + 1)) n++; return n; };
   // the bold text, runs side by side as one (a letter or prime typed with Track Changes on, or in another color, is a run of its
   // own), and deleted text apart, as it is no part of a number that stays (lettersAfter)
@@ -267,6 +276,8 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
       if (!m[2] && UNIT_AFTER.test(after)) continue;
       // a heading's number: "2. Results", "3) Scope" at the start of a paragraph
       const lineStart = full.lastIndexOf('\n', a - 1) + 1;
+      // (a volume, "Chem. Commun. 2019, 55, 1234": all of a note can be references; a journal's line is short)
+      if (scope.aside && !m[2]) { const lineEnd = full.indexOf('\n', b); if (YEAR.test(full.slice(Math.max(lineStart, a - 300), lineEnd < 0 ? b + 60 : Math.min(lineEnd, b + 60)))) continue; }
       if (!full.slice(lineStart, a).trim() && /^[.)]\s+\p{Lu}/u.test(after)) continue;
       if (scope.paras && HEADING_STYLE.test(scope.paras[paraAt(a)]?.style ?? '')) continue;
       const digits = places[m.index! + m[1].length - 1] + 1;
@@ -312,12 +323,12 @@ function mentionsIn(runs: readonly TextRun[], c: Ctx, scope: TypedScope = {}): M
   return out;
 }
 
-/** Every run list of the document that holds mentions: the text, each table cell, each note. */
+/** Every run list of the document that holds mentions: the text, each table cell, each note, each text box. */
 function allRuns(t: DocText): TextRun[][] {
   const out: TextRun[][] = [t.runs];
   for (const [, o] of liveObjects(t)) {
     if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) out.push(c.runs);
-    if (o.kind === 'note') out.push(o.runs);
+    if (o.kind === 'note' || o.kind === 'textbox') out.push(o.runs);
   }
   return out;
 }
@@ -400,9 +411,9 @@ export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocTex
     if (target) objects[seq] = { ...o, si: { ...(o.si ?? {}), [letters]: target.key } };
   };
   const scope: TypedScope = { gone, paras: (gone ? withoutGone(t, gone) : t).paras, stopAt: (obj) => objects[obj]?.kind === 'bib' };
-  const convert = (runs: TextRun[], top = false): TextRun[] => {
+  const convert = (runs: TextRun[], top = false, aside = false): TextRun[] => {
     // (a number of which some digits are a tracked change stays as typed: a field in its place could not be accepted or rejected in part)
-    const found = typedIds(runs, top ? scope : { gone }).filter((x) => !x.split), { starts } = textRead(runs, gone), original = isOriginal(gone);
+    const found = typedIds(runs, top ? scope : { gone, aside }).filter((x) => !x.split), { starts, full } = textRead(runs, gone), stop = top ? referencesAt(runs, full, starts, scope) : Infinity, original = isOriginal(gone);
     let next = 0;
     const out: TextRun[] = [];
     runs.forEach((r, i) => {
@@ -416,6 +427,14 @@ export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocTex
           return runs2 === cell.runs ? cell : { ...cell, runs: runs2 };
         }));
         if (any) objects[r.obj] = { ...o, table: { ...o.table, rows } };
+        out.push(r);
+        return;
+      }
+      const box = r.obj !== undefined && !gone?.(r) ? objects[r.obj] : undefined;
+      if (box?.kind === 'textbox' || box?.kind === 'note') {
+        // a text box's or a note's text, in its place too (not one among the references)
+        const runs2 = starts[i] < stop ? convert(box.runs, false, true) : box.runs;
+        if (runs2 !== box.runs) objects[r.obj!] = { ...box, runs: runs2 };
         out.push(r);
         return;
       }
@@ -686,31 +705,38 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
   const lines = splitParas(t.runs);
   // (bold numbers from the references on are volumes and years, as linkTypedIds reads them)
   const refsAt = referencesStart(t, lines, c);
-  lines.forEach((runs, p) => {
-    if (p >= refsAt) return;
-    const ms = mentionsIn(runs, c, { paras: [t.paras[p]] });
+  const read = (runs: TextRun[], para: DocText['paras'][number] | undefined, where: string, aside = false): void => {
+    const scope: TypedScope = { ...(para ? { paras: [para] } : {}), aside };
+    const ms = mentionsIn(runs, c, scope);
     for (const m of ms) {
       if (m.inSi || (m.key && m.seq === undefined) || seenMissing.has(normId(m.id))) continue;
       // (a compound number linked to a compound that was taken out of the SI, as a field of one is)
       if (m.key) {
-        if (!seenMissing.has('gone:' + m.key)) out.push({ level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} points at a compound that is no longer in the SI.` });
+        if (!seenMissing.has('gone:' + m.key)) out.push({ level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'not in the SI', where, message: `${m.id} points at a compound that is no longer in the SI.` });
         seenMissing.add('gone:' + m.key);
         continue;
       }
       seenMissing.add(normId(m.id));
-      out.push({ level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} is mentioned in paragraph ${p + 1} but is not in the SI.` });
+      out.push({ level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where, message: `${m.id} is mentioned in ${where} but is not in the SI.` });
     }
     for (const s of sentences(runs, c)) {
-      const sm = mentionsIn(s.runs, c, { paras: [t.paras[p]] }).filter((m) => m.inSi && view.data.has(m.key));
+      const sm = mentionsIn(s.runs, c, scope).filter((m) => m.inSi && view.data.has(m.key));
       const said = new Set<string>();
       for (const { m, value } of sentenceYields(s.text, sm)) {
         const si = view.data.get(m.key)!;
         if (said.has(m.key) || !si.yield || agreeYield(value, si.yield)) continue;
         said.add(m.key);
-        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: withPct(value, 'yield'), si: si.yield, where: `paragraph ${p + 1}`, message: `${m.id}: yield ${withPct(value, 'yield')} in the text, ${withPct(si.yield, 'yield')} in the SI.` });
+        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: withPct(value, 'yield'), si: si.yield, where, message: `${m.id}: yield ${withPct(value, 'yield')} in ${aside ? where : 'the text'}, ${withPct(si.yield, 'yield')} in the SI.` });
       }
     }
-  });
+  };
+  lines.forEach((runs, p) => { if (p < refsAt) read(runs, t.paras[p], `paragraph ${p + 1}`); });
+  // (text boxes and notes, but for those among the references)
+  for (const [k, o] of liveObjects(t)) {
+    if ((o.kind !== 'textbox' && o.kind !== 'note') || (paraOf.get(Number(k)) ?? 0) >= refsAt) continue;
+    const own = splitParas(o.runs), end = referencesStart(t, own, c);
+    own.forEach((runs, p) => { if (p < end) read(runs, o.paras?.[p], o.kind === 'note' ? 'a note' : 'a text box', true); });
+  }
   return out;
 }
 
