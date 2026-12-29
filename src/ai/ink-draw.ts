@@ -225,23 +225,24 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
     return n;
   };
   // (across and down each as little as it takes: a scheme in one row is spread along it only)
-  let best = { kx: 1, ky: 1, n: clashes(1, 1) };
+  let best = { kx: 1, ky: 1, n: clashes(1, 1) }, mild = best;
   for (let both = 1; best.n && both <= 40; both++) { // bounded: 40 sizes, from 1.1 to 5
     for (let j = 0; j <= both; j++) { const kx = 1 + (both - j) * 0.1, ky = 1 + j * 0.1, n = clashes(kx, ky); if (n < best.n) best = { kx, ky, n }; }
+    if (both === 10) mild = best;
   }
-  // (two arrows a few points apart would take the whole scheme many times its size: room is put in between them instead)
+  // (two arrows a few points apart would take the whole scheme many times its size: at most twice, and room put in between those alone)
   if (best.n) {
-    best = { kx: 1, ky: 1, n: 0 };
+    best = mild;
+    let all = boxes(best.kx, best.ky);
     for (let i = 0; i < solid.length; i++) for (let j = i + 1; j < solid.length; j++) { // bounded: each pair once
-      const all = boxes(1, 1), a = all[i], b = all[j];
-      if (!rectsOverlap(a, b)) continue;
+      if (!rectsOverlap(all[i], all[j])) continue;
       // (along the way that takes less, of those they are not level in)
       const ways = (['x', 'y'] as const).flatMap((axis) => {
         const [lo, hi] = solid[i].mid[axis] < solid[j].mid[axis] ? [i, j] : [j, i], k1 = `${axis}1` as const, k2 = `${axis}2` as const;
         return solid[hi].mid[axis] > solid[lo].mid[axis] ? [{ axis, from: solid[hi].mid[axis], by: all[lo][k2] - all[hi][k1] + 0.01 }] : [];
       });
       const least = ways.sort((p, q) => p.by - q.by)[0];
-      if (least) room.push(least);
+      if (least) { room.push(least); all = boxes(best.kx, best.ky); }
     }
   }
   const spread = (p: Vec, axis: 'x' | 'y') => from[axis] + (p[axis] - from[axis]) * (axis === 'x' ? best.kx : best.ky) + pushed(p, axis);

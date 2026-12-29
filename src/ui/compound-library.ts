@@ -807,6 +807,7 @@ export class CompoundLibraryWindow {
       const files = el('ul', { className: 'compound-files' });
       for (const f of c.files) {
         const open = button('Open', `Open ${f.path}`, () => { done(null); void this.host.openFile(f.path, c); });
+        open.dataset.ownNames = '';
         const name = el('span', { textContent: `${fileOf(f.path)}${f.label ? ` (as ${f.label})` : ''}`, title: `${f.path}\nseen ${new Date(f.seen).toLocaleString()}` });
         name.dataset.ownNames = '';
         files.append(el('li', {}, name, open));

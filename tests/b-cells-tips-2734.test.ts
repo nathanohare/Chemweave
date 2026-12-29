@@ -35,12 +35,12 @@ function labelled(z: number, text = '1'): Doc {
 describe('a cell\'s structure drawn anew by hand', () => {
   const analyze = async (mols: { molblock: string }[]) => ({ results: mols.map((x) => ({ smiles: x.molblock.split('\n').slice(3).join('\n') })) });
   /** Done on a cell drawn from `from`, with `now` drawn in it, beside a cell with `beside`: the labels asked about, and whether the drawing went in. */
-  async function done(from: Contents | null, now: Doc, beside: Doc, pick: boolean, more: object = {}): Promise<{ asked: string[][]; went: boolean }> {
+  async function done(from: Contents | null, now: Doc, beside: Doc, pick: boolean, more: object = {}, closed?: () => void): Promise<{ asked: string[][]; went: boolean }> {
     const asked: string[][] = [], tab = { book: {} }, own = labelled(6), cellEdit = { from, ...more };
     let went = false;
     const run = made<() => Promise<void>>(`${['async function withinSeconds(', 'function readOnce(', 'async function clashesInFile(', 'async function labelsAllowDone(', 'async function doneCellStructure('].map((f) => (main.includes(f) ? part(f) : '')).join('\n')}`, 'doneCellStructure', {
       chem: { ready: true, smiles: analyze }, labelsWarned: () => true, askLabelClash: async (l: string[]) => { if (!l.length) return true; asked.push(l); return pick; }, plainText, plainMeasure, pastedLabelClashes, window, structureDoc,
-      placedDrawings: () => [{ where: 'Sheet1!A1', doc: own }, { where: 'Sheet1!A2', doc: beside }], place: null, kbArea: null, flash: () => {}, overlay: { focus: () => {} },
+      placedDrawings: () => [{ where: 'Sheet1!A1', doc: own }, { where: 'Sheet1!A2', doc: beside }], place: null, kbArea: null, editor: { closeCaption: () => { closed?.(); } }, flash: () => {}, overlay: { focus: () => {} },
       doc: now, focusTab: () => tab, cellEdit, checkedDocs: new WeakMap(from ? [[from, own]] : []), finishCellStructure: () => { went = true; },
     });
     await run();
@@ -52,6 +52,10 @@ describe('a cell\'s structure drawn anew by hand', () => {
     // (Cancel goes back to the drawing)
     expect(await done(was, labelled(8), labelled(6), false)).toEqual({ asked: [['1']], went: false });
     expect(await done(null, labelled(8), labelled(6), true)).toEqual({ asked: [['1']], went: true });
+  });
+  it('looks at a label still being typed too', async () => {
+    const now = labelled(8, 'x'), c = [...now.captions.values()][0];
+    expect(await done(labelled(6).contents(), now, labelled(6), true, {}, () => now.edit('type', () => { now.updateCaption(c.id, { runs: [{ text: '1' }] }); }))).toEqual({ asked: [['1']], went: true });
   });
   it('asks nothing for the same compound, or a label that clashed before or was answered as it was pasted', async () => {
     const was = labelled(6).contents();
@@ -93,6 +97,12 @@ describe('Copy Reaction as SMILES with a polymer the chemistry engine stopped on
     };
     await run(stop);
     await run('no');
+    // (a structure that is no polymer, and one with wrong valences beside it)
+    await made<(as: string) => Promise<void>>(part('async function copyReaction('), 'copyReaction', {
+      editor: { hasSelection: () => true }, chem: { ready: true }, pickedStep: () => ({}), chemistryFrom: () => null, flash: (t: string) => said.push(t), REPEAT_LEFT_SMILES: '',
+      stepSpecies: async () => [{ role: 'Starting material', name: 'A', stopped: stop }, { role: 'Product', name: 'B' }],
+    })('smiles');
+    expect(said.splice(2)).toEqual([`Not copied: B can't be read as a compound (check its valences). A: ${stop}`]);
     expect(said).toEqual([`Not copied: P1: ${stop}`, 'Not copied: P1 can\'t be read as a compound (check its valences).']);
   });
 });
@@ -105,6 +115,7 @@ describe('structures left out for more than one reason', () => {
     expect(got).toContain(leftOut.TOO_LONG_SEARCH);
     expect(leftOut.leftOfSearch({ stopped: '' })).toBeUndefined();
     expect(leftOut.noneToSearch({ stopped: '', long: 1, unread: 1 })).toContain(leftOut.TOO_LONG_SEARCH);
+    expect(leftOut.noneToSearch({ stopped: 'The chemistry engine stopped.', long: 1 })).toBe(`The chemistry engine stopped. ${leftOut.TOO_LONG_SEARCH}`);
     expect(leftOut.noneToSearch({ stopped: '', unread: 1 })).toBe('The structure couldn\'t be read (check its valences).');
   });
 });
@@ -120,7 +131,8 @@ describe('Add to SI Project of several structures with one that is too long', ()
     expect(said[0]).toContain('Added to “Example” as 2.');
     expect(said[0]).toContain('more than 500 atoms in a row');
     await add(tab, 's', 'a', '1');
-    expect(said[1]).toBe('Select one structure to put on an existing compound page.');
+    expect(said[1]).toContain('more than 500 atoms in a row');
+    expect(said[1]).toContain('Select one structure to put on an existing compound page.');
   });
 });
 
@@ -137,6 +149,12 @@ describe('retrosynthetic arrows read from ink a few points apart', () => {
       // (room only where it is needed: not the whole scheme many times its size)
       expect(all[all.length - 1].tail.y - all[0].tail.y).toBeLessThan(300 + ys.length * 60);
     }
+  });
+  it('leaves a row of the same page as it is drawn without them', () => {
+    const text = (x: number, y: number): InkThing => ({ item: { marks: [1], note: '', sure: true, kind: 'text', text: 'a name of thirty letters or so' }, box: { x1: x - 15, y1: y - 5, x2: x + 15, y2: y + 5 } } as unknown as InkThing);
+    const rows = (more: InkThing[]) => { const doc = new Doc(); doc.style = { ...doc.style, arrowWidth: 4 }; doc.edit('c', () => { drawThings(doc, [text(0, 0), text(80, -1), text(160, 1), ...more]); }); return [...doc.captions.values()].map((c) => c.y); };
+    const y = rows([arrow(300), arrow(303)]);
+    expect(Math.max(...y) - Math.min(...y)).toBeLessThan(5);
   });
 });
 

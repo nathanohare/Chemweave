@@ -4704,6 +4704,8 @@ interface StepSpecies {
   asDrawnFailed?: boolean;
   /** Read by the engine, but too deeply nested for a SMILES to be written (no SMILES). */
   tooDeep?: boolean;
+  /** The engine stopped or took too long on it: its words. */
+  stopped?: string;
   /** Read by the engine, with a wildcard atom (*): no one formula or weight, so none is given. */
   wildcard?: boolean;
   /** A polymer (brackets labeled n): what its own SMILES is made from, as `smiles` is one unit's with its ends. */
@@ -4864,9 +4866,12 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     if (needV3) try { v3 = make(); } catch (e) { v3 = e instanceof Error ? e : new Error(String(e)); }
     row.molblockV3000 = () => { if (v3 instanceof Error) throw v3; return v3; };
   }
-  const res = mols.length ? await chem.analyze(mols).catch(() => null) : null;
+  let stop = '';
+  const res = mols.length ? await chem.analyze(mols).catch((e: unknown) => { if (e instanceof Error && isEngineMessage(e.message)) stop = e.message; return null; }) : null;
   at.forEach((r, i) => {
     const one = res?.results[i];
+    if (!one && stop) rows[r].stopped = stop;
+    if (one?.error && isEngineMessage(one.error)) rows[r].stopped = one.error;
     if (!one || one.error) return;
     // (a wildcard atom, *, stands for any atom: its SMILES and molfile are copied, but it has no
     // one formula or weight to count or show)
@@ -5349,8 +5354,7 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   // (a polymer's SMILES says which atoms repeat; its and/or groups are its own, so the others' are then numbered species by species)
   // (a polymer is written on its own, so its and/or groups are numbered as its own; the other
   // species keep the names the drawing gives them, and only this one's are renamed)
-  const stopped = new Map<StepSpecies, string>();
-  if (as === 'smiles') for (const r of rows) if (r.polymer) { const said: EngineSaid = { stopped: '' }; r.smiles = (await polymerFrom(r.polymer, said))?.smiles; if (said.stopped) stopped.set(r, said.stopped); delete r.smilesAsDrawn; if (hasStereoGroups(r.smiles ?? '')) r.asDrawnFailed = true; }
+  if (as === 'smiles') for (const r of rows) if (r.polymer) { const said: EngineSaid = { stopped: '' }; r.smiles = (await polymerFrom(r.polymer, said))?.smiles; if (said.stopped) r.stopped = said.stopped; delete r.smilesAsDrawn; if (hasStereoGroups(r.smiles ?? '')) r.asDrawnFailed = true; }
   const notDrawnOut = rows.filter((r) => r.repeatLeft);
   if (notDrawnOut.length) { flash(`Not copied: ${notDrawnOut.map((r) => r.name || 'a structure').join(', ')}: ${REPEAT_LEFT_SMILES}`, 8000); return; }
   // (an RXN file needs each species read, not its SMILES: one too deeply branched for a SMILES to
@@ -5358,10 +5362,12 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   const deep = as === 'smiles' ? rows.filter((r) => r.role !== 'Conditions' && !r.smiles && r.tooDeep) : [];
   if (deep.length) { flash(`Not copied: ${deep.map((r) => r.name || 'a structure').join(', ')} can't be written as SMILES (too deeply nested). Copy Reaction as RXN keeps ${deep.length === 1 ? 'it' : 'them'}.`, 8000); return; }
   const bad = rows.filter((r) => r.role !== 'Conditions' && (as === 'rxn' ? r.formula === undefined && !r.wildcard : !r.smiles));
-  // (a polymer the engine stopped on: in its words, for its valences may be right)
-  const over = bad.filter((r) => stopped.has(r));
-  if (over.length) { flash(`Not copied: ${over.map((r) => r.name || 'a polymer').join(', ')}: ${stopped.get(over[0])!}`, 8000); return; }
-  if (bad.length) { flash(`Not copied: ${bad.map((r) => r.name || 'a structure').join(', ')} can't be read as a compound (check its valences).`, 8000); return; }
+  if (bad.length) {
+    // (one the engine stopped on: in its words, for its valences may be right)
+    const named = (xs: StepSpecies[]) => xs.map((r) => r.name || 'a structure').join(', '), over = bad.filter((r) => r.stopped), wrong = bad.filter((r) => !r.stopped);
+    flash(`Not copied: ${[...(wrong.length ? [`${named(wrong)} can't be read as a compound (check its valences).`] : []), ...(over.length ? [`${named(over)}: ${over[0].stopped!}`] : [])].join(' ')}`, 8000);
+    return;
+  }
   const parts = <T,>(f: (r: StepSpecies) => T) => ({
     reactants: rows.filter((r) => r.role === 'Starting material').map(f),
     agents: rows.filter((r) => r.role === 'Reagent').map(f),
@@ -9685,11 +9691,11 @@ function tabMenu(t: Tab, x: number, y: number): void {
   };
   const wl = why('left'), wr = why('right');
   showContextMenu(x, y, [
-    { cmd: 'tab-split-left', label: 'Split Screen Left', disabled: !!wl, title: wl ?? `Show ${ws.label(t)} on the left, beside the tab you are working on` },
-    { cmd: 'tab-split-right', label: 'Split Screen Right', disabled: !!wr, title: wr ?? `Show ${ws.label(t)} on the right, beside the tab you are working on` },
+    { cmd: 'tab-split-left', label: 'Split Screen Left', ownNames: true, disabled: !!wl, title: wl ?? `Show ${ws.label(t)} on the left, beside the tab you are working on` },
+    { cmd: 'tab-split-right', label: 'Split Screen Right', ownNames: true, disabled: !!wr, title: wr ?? `Show ${ws.label(t)} on the right, beside the tab you are working on` },
     ...(inSplit ? [{ cmd: 'close-split', label: 'Close Split', title: 'Show only the tab you are working on (both stay open)' }] : []),
     null,
-    { cmd: 'tab-close', label: 'Close', title: `Close ${ws.label(t)}` },
+    { cmd: 'tab-close', label: 'Close', ownNames: true, title: `Close ${ws.label(t)}` },
   ], {
     run: (cmd) => {
       if (cmd === 'tab-split-left' || cmd === 'tab-split-right') void splitDrop(t, cmd === 'tab-split-left' ? 'left' : 'right');
@@ -12939,6 +12945,8 @@ async function labelsAllowDone(): Promise<boolean> {
   if (!e || kbArea || !doc.canUndo() || !chem.ready || !labelsWarned() || !(tab.book || tab.document)) return true;
   if (e.asking) return false;
   e.asking = true;
+  // (not known in time what clashed before: nothing is asked)
+  let looked = false;
   const style = { ...doc.style }, found = new Set<string>(), before = new Set<string>();
   // (this drawing as it was is not another: one only, as in labelsAllowPaste)
   const others = (src: Doc, into: Set<string>, over: () => boolean) => { let own = true; return clashesInFile(tab, [src], (p) => { if (!own || p.doc !== checkedDocs.get(e.from ?? p)) return false; own = false; return true; }, into, over); };
@@ -12946,16 +12954,21 @@ async function labelsAllowDone(): Promise<boolean> {
     await withinSeconds(5, async (over) => {
       await others(structureDoc(doc.contents(), style), found, over);
       if (found.size && e.from) await others(structureDoc(e.from, style), before, over);
+      looked = !over();
     });
     if (cellEdit !== e) return false;
-    const fresh = [...found].filter((t) => !before.has(t) && !e.labelsKept?.has(t));
+    const fresh = looked ? [...found].filter((t) => !before.has(t) && !e.labelsKept?.has(t)) : [];
     const ok = await askLabelClash(fresh, 'kept');
+    // (not asked again when Done then goes back to the drawing for another reason)
+    if (ok) for (const t of fresh) (e.labelsKept ??= new Set()).add(t);
     return ok && cellEdit === e;
   } finally { e.asking = false; }
 }
 
 /** Done: a figure first checks its structures still fit it (or the user goes back to drawing). */
 async function doneCellStructure(): Promise<void> {
+  // (a label still being typed is part of what is looked at)
+  editor.closeCaption();
   const wrong = cellEdit?.problem?.(doc.contents());
   if (wrong) { flash(wrong, 6000); overlay.focus(); return; }
   if (!(await labelsAllowDone())) { if (cellEdit) overlay.focus(); return; }
@@ -13662,7 +13675,7 @@ async function addStructureToSi(tab: Tab, sectionId: string, replace?: string, n
     const there = tab.si?.compounds.find((c) => c.id === replace);
     // (one that can't be read now is not replaced unseen: '' is a page that showed none)
     const was = there && await tab.si?.readStructure(there).catch(() => '');
-    if (got.length !== 1 || passed.length) { flash('Select one structure to put on an existing compound page.', 6000); return; }
+    if (got.length !== 1 || passed.length) { flash([...passed, 'Select one structure to put on an existing compound page.'].join(' '), passed.length ? 9000 : 6000); return; }
     if (!there) { flash(`${number} is no longer in “${title}”.`, 6000); return; }
     const sure = await askChoice('Replace Structure', `Put this structure on ${number}’s page in “${title}”? The structure there now is replaced.`, [{ value: 'yes', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     if (sure !== 'yes') return;
@@ -13681,6 +13694,7 @@ async function addStructureToSi(tab: Tab, sectionId: string, replace?: string, n
     const short = title.length > 40 ? title.slice(0, 38).trimEnd() + '…' : title;
     const ids = made.map((m) => m.label).filter((x) => x !== 'ID?');
     const notes = [...passed, ...molNoteSentences(sources, { v3000: false })];
+    if (!made.length && passed.length) flash(passed.join(' '), 9000);
     if (made.length) flash([ids.length === made.length ? `Added to “${short}” as ${ids.join(', ')}.` : `Added to “${short}”: ${made.length === 1 ? 'the new compound needs' : 'the new compounds need'} a row in the section’s ID table for an ID.`, ...notes].join(' '), notes.length ? 10000 : 7000, open(made[0].id));
   }
   scheduleAnalysis(true);

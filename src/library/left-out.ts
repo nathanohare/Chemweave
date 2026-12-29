@@ -16,16 +16,16 @@ const searchReasons = (x: LeftOut, stopped: string): string[] => [...(x.missed ?
 
 /** What is said when nothing of a drawing to search for could be read. */
 export function noneToSearch(x: LeftOut): string {
-  if (x.stopped) return x.stopped;
-  if (!x.long) return 'The structure couldn\'t be read (check its valences).';
-  return x.unread ? `${TOO_LONG_SEARCH} The rest couldn't be read (check the valences).` : TOO_LONG_SEARCH;
+  const why = [...(x.stopped ? [x.stopped] : []), ...(x.long ? [TOO_LONG_SEARCH] : [])];
+  if (!why.length) return 'The structure couldn\'t be read (check its valences).';
+  return [...why, ...(x.unread ? ['The rest couldn\'t be read (check the valences).'] : [])].join(' ');
 }
 
 /** What is said when some of a drawing's structures are searched for and others couldn't be read; undefined when all were. */
 export function leftOfSearch(x: LeftOut): string | undefined {
   const out = (x.missed ?? 0) + (x.unread ?? 0) + (x.long ?? 0);
   if (!out) return undefined;
-  const reasons = searchReasons(x, `The chemistry engine stopped or took too long on ${x.missed === 1 ? 'one' : x.missed}. It was restarted and works for everything else.`);
+  const reasons = searchReasons(x, `The chemistry engine stopped or took too long on ${out === 1 ? 'it' : x.missed === 1 ? 'one' : x.missed}. It was restarted and works for everything else.`);
   return [`${out === 1 ? 'One structure in the drawing' : `${out} structures in the drawing`} couldn't be read, so the search is of the rest.`, ...reasons].join(' ');
 }
 
