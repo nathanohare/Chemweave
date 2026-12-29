@@ -1395,6 +1395,14 @@ function sameHeavyAtoms(p: MiniGraph | null, q: MiniGraph): boolean {
   return !!p && list(p) === list(q);
 }
 
+/** Whether two groups with the same heavy atoms have as many rings and atoms with multiple bonds: Cp and a cyclopentadienide, not a pentyl, pentadienyl, cyclopentenyl or cyclopentyl anion. */
+function asUnsaturated(p: MiniGraph | null, q: MiniGraph): boolean {
+  const heavy = (g: MiniGraph) => g.bonds.filter((b) => g.atoms[b.a].z !== 1 && g.atoms[b.b].z !== 1);
+  const flat = (g: MiniGraph) => new Set(heavy(g).flatMap((b) => (b.order > 1 ? [b.a, b.b] : []))).size;
+  // (the carbon with the charge has a multiple bond when the ring is drawn with aromatic bonds only)
+  return !!p && heavy(p).length === heavy(q).length && Math.abs(flat(p) - flat(q)) <= 1;
+}
+
 /**
  * Whether a neutral ring N or P on a metal, drawn with two aromatic bonds, shares an electron with it, X, as pyrrolide's and
  * indolide's do, not gives pyridine's lone pair: its aromatic system has an odd number of atoms with room for a double
@@ -1452,11 +1460,12 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
   const kept = minus > 0 ? atomLabelGraph(a, 0) : null;
   if (!kept) return undefined;
   // (a ligand kept as its anion, Cp over [CH-]1C=CC=C1, is that ligand, L₂X)
-  if (cls && cls.x === minus && sameHeavyAtoms(labelGraph(a.label), kept)) return cls;
+  if (cls && cls.x === minus && sameHeavyAtoms(labelGraph(a.label), kept) && (!cls.hapto || asUnsaturated(labelGraph(a.label), kept))) return cls;
   // (nor need a Cp's group be bare: Cp over a methyl- or trimethylsilylcyclopentadienide)
   if (cls?.hapto === 5 && cls.x === minus && ringAnion(kept)) return cls;
   // (any other anion joined by its charged atom, O2CMe, OMs, CN or NMe2, gives the one X it gives drawn out on the same bond)
-  return minus === 1 && kept.atoms[0]?.charge === -1 && !cls?.hapto ? { l: 0, x: 1 } : undefined;
+  // (so does an alkyl under a ring ligand's name, Cp over a pentyl anion)
+  return minus === 1 && kept.atoms[0]?.charge === -1 && (!cls?.hapto || kept.bonds.every((b) => b.order === 1) || (sameHeavyAtoms(labelGraph(a.label), kept) && !asUnsaturated(labelGraph(a.label), kept))) ? { l: 0, x: 1 } : undefined;
 }
 
 /**
@@ -1742,7 +1751,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       if (b.display !== 'dative') continue;
       const m = metalOf(b);
       const name = a.label ?? SYMBOLS[a.z] ?? '?';
-      if (b.a2 === m) pair(id, m, name);
+      // (a diazoalkane's N2 or N2O gives the metal its pair whichever way the arrow is drawn, as it is saved and warned of: diatomicBridge)
+      if (b.a2 === m || (a.label && labelBridge(doc, a)?.gives === b.id)) pair(id, m, name);
       else add(m, { name: `${name} (acceptor)`, l: 0, x: 0, z: 1 });
     }
     if (!plain.length) continue;
