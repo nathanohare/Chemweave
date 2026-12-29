@@ -3910,9 +3910,9 @@ export interface WrittenChem { text: string; unknown: string[]; notes?: string[]
  * bonds, hapto and variable attachment bonds, enhanced stereo and the chiral flag. `species`
  * defaults to every text box read as chemistry when all the drawing's atoms are written.
  */
-export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions & { species?: MolfileOptions['species'] } = {}): MolExport {
+export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions & Pick<MolfileOptions, 'species' | 'held'> = {}): MolExport {
   const species = o.species ?? (ids.length === doc.atoms.size ? drawingSpecies(doc) : []);
-  const ex = savedMolfile(doc, ids, name, { species, maps: true, ...(o.v3000 ? { v3000: true } : {}), ...(o.keepOrder ? { keepOrder: true } : {}) });
+  const ex = savedMolfile(doc, ids, name, { species, maps: true, ...(o.held ? { held: o.held } : {}), ...(o.v3000 ? { v3000: true } : {}), ...(o.keepOrder ? { keepOrder: true } : {}) });
   const chargeLeft = ids.length && species.some(isIon) ? molCharge(ex.molblock) : 0;
   return chargeLeft ? { ...ex, chargeLeft } : ex;
 }
