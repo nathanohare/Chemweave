@@ -1011,7 +1011,8 @@ export function bracketText(d: Pick<EnergyData, 'quantity'>, a: EnergyPoint, b: 
 export function plotFromBox(b: Rect, d: EnergyData, L: number): { at: Vec; w: number; h: number } {
   const g = d.margins ?? { l: d.axis ? 2.6 * L : 0.3 * L, t: 2.2 * L, r: 0.3 * L, b: d.axis ? 4.6 * L : 1.6 * L };
   // (never smaller than a few bonds by hand, but one that Scale has made smaller already keeps its size)
-  return { at: { x: b.x1 + g.l, y: b.y1 + g.t }, w: Math.max(Math.min(4 * L, d.w), b.x2 - b.x1 - g.l - g.r), h: Math.max(Math.min(3 * L, d.h), b.y2 - b.y1 - g.t - g.b) };
+  const least = (v: number, now: number): number => (now > 0 ? Math.min(v, now) : v);
+  return { at: { x: b.x1 + g.l, y: b.y1 + g.t }, w: Math.max(least(4 * L, d.w), b.x2 - b.x1 - g.l - g.r), h: Math.max(least(3 * L, d.h), b.y2 - b.y1 - g.t - g.b) };
 }
 
 /** A drawn state bar or peak on an energy diagram, for direct-manipulation hit-testing and dragging. */
@@ -1553,11 +1554,13 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // (`drawnFrom`: where the plot's top left was when its structures were drawn, for a frame resized
     // since: its box now is not where they sit)
     const geo = mg ? energyPlotGeometry(before, drawnFrom ?? { x: old.x1 + mg.l, y: old.y1 + mg.t }, L) : null;
+    // (further out where it had to be, with many at one level: as far as the diagram's frame goes)
+    const reach = Math.max(10 * L, (mg?.t ?? 0) + L, (mg?.b ?? 0) + L);
     // (`bb`: the stored structure's box, when the caller has it: not worked out again for each place tried)
     const nearSpot = (q: EnergyPoint, k: number, boxX1: number, boxTop: number, bb = contentsBox(q.drawn!, L)): boolean => {
       if (!geo) return true;
       const bw = bb.x2 - bb.x1, bh = bb.y2 - bb.y1, yy = geo.yOf(q.g!), gap = 0.25 * L;
-      return Math.abs(boxX1 - ((geo.cols[k] ?? boxX1 + bw / 2) - bw / 2)) < 0.3 * L && boxTop > yy - gap - bh - 10.3 * L && boxTop < yy + gap + 10.3 * L;
+      return Math.abs(boxX1 - ((geo.cols[k] ?? boxX1 + bw / 2) - bw / 2)) < 0.3 * L && boxTop > yy - gap - bh - reach - 0.3 * L && boxTop < yy + gap + reach + 0.3 * L;
     };
     // (how far a structure's box is from where drawEnergy put species `q`'s: across from its column, and up or
     // down from the gap over or under its level; with no plot geometry, nothing is nearer than another)
@@ -1594,7 +1597,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     }
     if (old.energy && made) {
       const plot = geo ? { ...(drawnFrom ?? { x: old.x1 + mg!.l, y: old.y1 + mg!.t }), w: before.w, h: before.h } : { x: old.x1, y: old.y1, w: old.x2 - old.x1, h: old.y2 - old.y1 };
-      const atPlot = (p: Vec) => p.x > plot.x - 5 * L && p.x < plot.x + plot.w + 5 * L && p.y > plot.y - 10 * L && p.y < plot.y + plot.h + 10 * L;
+      const atPlot = (p: Vec) => p.x > plot.x - 5 * L && p.x < plot.x + plot.w + 5 * L && p.y > plot.y - reach && p.y < plot.y + plot.h + reach;
       const fragOf = new Map(frags.flatMap((g) => g.atoms.map((x) => [x, g] as const)));
       const held = drew.map(({ q }, i) => heldAtoms(q.drawn!, made![i], fragOf));
       // (a structure two species were joined into by hand goes to the one with more atoms in it)
@@ -1966,7 +1969,10 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     };
     const oldOf = new Map<EnergyPoint, EnergyPoint>();
     if (asGrouped.size || fresh.size) d.paths.forEach((p, pi) => p.points.forEach((q, k) => { const o = q.drawn?.atoms.length ? oldFor(pi, k, q) : undefined; if (o) oldOf.set(q, o); }));
-    grouped = (q) => asGrouped.get(oldOf.get(q) ?? q);
+    // (one grouped or ungrouped, or given other stereo group numbers, in the Structure editor is as given there)
+    const groupsIn = (c: Contents): string => JSON.stringify([c.atoms.map((a) => [a.id, a.grp, a.grpPath, a.enhStereo?.type, a.enhStereo?.group]), c.shapes.map((s) => [s.id, s.grp, s.grpPath]), c.captions.map((t) => [t.grp, t.grpPath])]);
+    const regiven = new Set([...oldOf].flatMap(([q, o]) => (q !== o && q.drawn !== o.drawn && groupsIn(q.drawn!) !== groupsIn(o.drawn!) ? [q] : [])));
+    grouped = (q) => (regiven.has(q) ? undefined : asGrouped.get(oldOf.get(q) ?? q));
     if (fresh.size) {
       // (a species that pathways share, drawn once for all of them: each pathway's copy brought up to date)
       for (const [q, c] of [...fresh]) {
@@ -1997,6 +2003,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         if (!up) return q;
         const now = { ...q, drawn: q.drawn === up.was ? up.up : { ...up.up, captions: textsOf(q.drawn!, up.was, up.up) } };
         oldOf.set(now, oldOf.get(q)!);
+        if (regiven.has(q)) regiven.add(now);
         return now;
       }) })) };
     }

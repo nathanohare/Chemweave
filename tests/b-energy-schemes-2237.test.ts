@@ -11,12 +11,14 @@ import { Renderer } from '../src/render/renderer';
 import { groupSelection, ungroupSelection } from '../src/editor/groups';
 import type { Selection } from '../src/editor/arrange';
 import { plainMeasure } from '../src/chem/reaction';
+import { TEMPLATES } from '../src/chem/templates';
 import { sproutGroup } from '../src/chem/sprouts';
 import { putOrbital, type OrbitalSpec } from '../src/chem/orbitals';
 import { applyArrange, planArrange } from '../src/chem/scheme-arrange';
 import { arrangeSmart, formatSmart, makeSmart, readSmart, resizeSmart } from '../src/chem/smart-scheme';
 import { cleanFormat } from '../src/chem/smart-format';
-import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
+import { plateFromBox } from '../src/design/plates';
+import { ENERGY_DEFAULTS, plotFromBox, putEnergy, type EnergyData } from '../src/design/energy';
 
 const L = 14.4;
 const ed = <T,>(doc: Doc, f: () => T): T => { let r!: T; doc.edit('t', () => { r = f(); }); return r; };
@@ -103,6 +105,20 @@ describe('a species of an energy diagram grouped by hand', () => {
   });
 });
 
+describe('a structure given new groups in the Structure editor', () => {
+  it('has the groups it was given there, not the ones it had on the diagram', () => {
+    const two = (doc: Doc, ids: number[]) => doc.addAtom(ids.length * L, 3 * L, 8).id;
+    const grouped = chain(3, [], (doc, ids) => { groupSelection(doc, pick({ atoms: new Set([...ids, two(doc, ids)]) })); });
+    const plain = structuredClone(grouped);
+    for (const a of plain.atoms) delete a.grp;
+    for (const [was, now] of [[plain, grouped], [grouped, plain]]) {
+      const { redraw, half } = diagram([chain(4), was]);
+      redraw(1, (e) => { e.paths[0].points[1].drawn = structuredClone(now); });
+      expect(half(1).map((a) => a.grp !== undefined)).toEqual(half(1).map(() => now === grouped));
+    }
+  });
+});
+
 describe('one AND group given by hand to two species', () => {
   it('stays one group when the diagram is drawn again', () => {
     const { doc, redraw, half } = diagram([chain(4), chain(6)]);
@@ -145,21 +161,36 @@ describe('species at one level of an energy diagram', () => {
   });
 });
 
+describe('a structure drawn far out from its level', () => {
+  it('is found again after atoms are added to it by hand', () => {
+    const doc = new Doc();
+    const d = { ...ENERGY_DEFAULTS, axis: false, w: 300, h: 180, paths: Array.from({ length: 12 }, (_, k) => ({ name: `p${k}`, color: '#000000', points: [{ label: `X${k}`, g: 0, drawn: chain(5) }] })) } as unknown as EnergyData;
+    const id = ed(doc, () => putEnergy(doc, plainMeasure(doc), d, { x: 0, y: 0 }));
+    const top = [...doc.atoms.values()].reduce((p, a) => (a.y < p.y ? a : p));
+    ed(doc, () => { let from = top.id; for (let i = 1; i <= 6; i++) { const a = doc.addAtom(top.x + (i % 2) * 6, top.y - i * L, 8).id; doc.addBond(from, a, 1); from = a; } });
+    expect(doc.atoms.size).toBe(66);
+    ed(doc, () => { const s = doc.shapes.get(id)!, e = structuredClone(s.energy!), mg = e.margins!; e.paths[0].name = 'other'; putEnergy(doc, plainMeasure(doc), e, { x: s.x1 + mg.l, y: s.y1 + mg.t }, id); });
+    expect(doc.atoms.size).toBe(66);
+  });
+});
+
 describe('the count of a repeat unit on an energy diagram', () => {
   it('is given room, clear of the structure under it', () => {
-    const size = new Doc().style.labelSize * 0.75;
-    const repeated = chain(5, [], (doc) => {
-      doc.addShape({ kind: 'bracket', x1: 0.5 * L, y1: 14, x2: 0.5 * L, y2: -8, bracketPair: 1 });
-      doc.addShape({ kind: 'bracket', x1: 3.5 * L, y1: -8, x2: 3.5 * L, y2: 14, bracketPair: 1, repeat: 'n' });
-    });
-    const doc = new Doc();
-    const d = { ...ENERGY_DEFAULTS, axis: false, w: 300, h: 180, paths: [chain(12), repeated].map((c, k) => ({ name: `p${k}`, color: '#000000', points: [{ label: `X${k}`, g: 0, drawn: c }] })) } as unknown as EnergyData;
-    ed(doc, () => putEnergy(doc, plainMeasure(doc), d, { x: 0, y: 0 }));
-    const label = [...doc.shapes.values()].find((s) => s.repeat)!, under = Math.min(...[...doc.atoms.values()].slice(0, 12).map((a) => a.y));
-    const foot = Math.max(label.y1, label.y2);
-    expect(foot).toBeLessThan(under);
-    // (the count hangs below the foot of its bracket: its baseline 0.31 of its size under it, plus what hangs lower)
-    expect(under - foot).toBeGreaterThan(0.31 * size);
+    const size = 18;
+    for (let down = 12; down < 17; down++) {
+      const repeated = chain(5, [], (doc) => {
+        doc.addShape({ kind: 'bracket', x1: 0.5 * L, y1: down, x2: 0.5 * L, y2: -8, bracketPair: 1 });
+        doc.addShape({ kind: 'bracket', x1: 3.5 * L, y1: -8, x2: 3.5 * L, y2: down, bracketPair: 1, repeat: 'n', repeatLook: { size } });
+      });
+      const doc = new Doc();
+      const d = { ...ENERGY_DEFAULTS, axis: false, w: 300, h: 180, paths: [chain(12), repeated].map((c, k) => ({ name: `p${k}`, color: '#000000', points: [{ label: `X${k}`, g: 0, drawn: c }] })) } as unknown as EnergyData;
+      ed(doc, () => putEnergy(doc, plainMeasure(doc), d, { x: 0, y: 0 }));
+      const label = [...doc.shapes.values()].find((s) => s.repeat)!, under = Math.min(...[...doc.atoms.values()].slice(0, 12).map((a) => a.y));
+      const foot = Math.max(label.y1, label.y2);
+      expect(foot).toBeLessThan(under);
+      // (the count hangs below the foot of its bracket: its baseline 0.31 of its size under it, plus what hangs lower)
+      expect(under - foot, `${down}`).toBeGreaterThan(0.52 * size);
+    }
   });
 });
 
@@ -180,15 +211,17 @@ describe('an energy diagram made very small', () => {
 });
 
 describe('Arrange Scheme run again', () => {
-  const run = (kind: 'snake' | 'down') => {
+  const run = (kind: 'snake' | 'down', seed: number) => {
+    const rnd = (n: number) => { seed = (seed * 48271) % 2147483647; return seed % n; };
     const doc = new Doc(), m = plainMeasure(doc);
     ed(doc, () => {
-      const first = [3, 7, 2, 5, 4].map((n, i) => { const ids = Array.from({ length: n }, (_, j) => doc.addAtom(i * 200 + j * L, (j % 2) * 7, 6).id); ids.slice(1).forEach((a, j) => doc.addBond(ids[j], a, 1)); return ids[0]; });
+      const first = [0, 1, 2, 3, 4].map(() => 2 + rnd(6)).map((n, i) => { const ids = Array.from({ length: n }, (_, j) => doc.addAtom(i * 200 + j * L, (j % 2) * 7, 6).id); ids.slice(1).forEach((a, j) => doc.addBond(ids[j], a, 1)); return ids[0]; });
       first.slice(1).forEach((to, i) => {
-        const above = doc.addCaption({ x: i * 200 + 130, y: -8, runs: [{ text: 'x'.repeat(9 + 5 * i) }], justify: 'center' }).id;
+        const above = doc.addCaption({ x: i * 200 + 130, y: -8, runs: [{ text: 'x'.repeat(1 + rnd(25)) }], justify: 'center' }).id;
+        const below = doc.addCaption({ x: i * 200 + 130, y: 14, runs: [{ text: 'y'.repeat(1 + rnd(25)) }], justify: 'center' }).id;
         doc.addArrow({
           tail: { x: i * 200 + 120, y: 0 }, head: { x: i * 200 + 180, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 2.5,
-          step: { reactants: [`a${first[i]}`], products: [`a${to}`], above: [`c${above}`], below: [], manual: true },
+          step: { reactants: [`a${first[i]}`], products: [`a${to}`], above: [`c${above}`], below: [`c${below}`], manual: true },
         });
       });
     });
@@ -202,7 +235,22 @@ describe('Arrange Scheme run again', () => {
     return moves;
   };
   it('leaves a scheme it has laid out where it is', () => {
-    for (const kind of ['snake', 'down'] as const) for (const by of run(kind).slice(1)) expect(by, kind).toBeLessThan(0.05);
+    for (const kind of ['snake', 'down'] as const) for (let seed = 1; seed < 30; seed++) for (const by of run(kind, seed * 7919).slice(1)) expect(by, `${kind} ${seed}`).toBeLessThan(0.05);
+  });
+});
+
+describe('the smallest size of a diagram\'s plot', () => {
+  it('is that of a plate made smaller still, once Scale has done so', () => {
+    const at = (w: number) => plateFromBox({ x1: 0, y1: 0, x2: 10, y2: 10 }, { w, h: w, margins: { l: 1, t: 1, r: 1, b: 1 } } as unknown as Parameters<typeof plateFromBox>[1], L);
+    expect([at(8).w, at(8).h]).toEqual([8, 8]);
+    expect([at(100).w, at(100).h]).toEqual([2 * L, 2 * L]);
+  });
+  it('is a sound one for a file with no size, or a bad one', () => {
+    const d = { ...ENERGY_DEFAULTS, paths: [] } as unknown as EnergyData;
+    for (const [w, h] of [[undefined, undefined], ['x', null], [-50, 0]]) {
+      const p = plotFromBox({ x1: 0, y1: 0, x2: 20, y2: 20 }, { ...d, w, h } as unknown as EnergyData, L);
+      expect([p.w, p.h]).toEqual([4 * L, 3 * L]);
+    }
   });
 });
 
@@ -233,6 +281,15 @@ describe('a ring put on a carbon with no room for it', () => {
       expect(bonds(end.doc, end.at), how).toBe(4);
     }
   });
+  it('leaves a sugar, joined by one bond, sharing the carbon', () => {
+    const { doc, ed: e } = editor();
+    const t = TEMPLATES.find((x) => x.id === 'b-glc')!;
+    const at = ed(doc, () => { const c = [0, 1, 2].map((i) => doc.addAtom(i * L, i % 2 ? 6 : 0, 6).id); doc.addBond(c[0], c[1], 2); doc.addBond(c[1], c[2], 1); return c[1]; });
+    const a = doc.atoms.get(at)!;
+    const got = e.templateChoices(t, { kind: 'atom', id: at }, { x: a.x, y: a.y }, null, false);
+    expect(got.length).toBeGreaterThan(0);
+    expect(got.every((c: { bondFrom?: number }) => c.bondFrom === undefined)).toBe(true);
+  });
   it('hangs on a new bond from its key too', () => {
     for (const n of ['cyclohexyl', 'cyclopentyl', 'cyclopropyl'] as const) {
       const doc = new Doc();
@@ -259,8 +316,8 @@ describe('Redo of Lock', () => {
 });
 
 describe('a Smart Scheme sized by hand after a resize', () => {
-  function scheme() {
-    const doc = new Doc(), m = plainMeasure(doc);
+  function scheme(doc = new Doc()) {
+    const m = plainMeasure(doc);
     const id = ed(doc, () => {
       const cap = (x: number, y: number, text: string) => doc.addCaption({ x, y, runs: [{ text }], justify: 'center' }).id;
       const [a, b, over] = [cap(50, 100, 'Start'), cap(175, 100, 'End'), cap(112, 90, 'heat')];
@@ -291,6 +348,15 @@ describe('a Smart Scheme sized by hand after a resize', () => {
     ed(doc, () => { doc.updateCaption(text('Start').id, { runs: [{ text: 'Start', size: 30 }] }); formatSmart(doc, m, id, { ...doc.shapes.get(id)!.smart!.fmt, speciesSize: 13, byResize: [] }); });
     expect([size('Start'), size('End')]).toEqual([13, 13]);
     expect(readSmart(doc, m, id)).toBeTruthy();
+  });
+  it('brings an arrow and a condition added later, at the style\'s own sizes, to the scheme\'s', () => {
+    const doc = new Doc();
+    doc.style = { ...doc.style, arrowHeadLength: 6.25, arrowTextSize: 8 };
+    const { m, id, text } = scheme(doc);
+    const fmt = doc.shapes.get(id)!.smart!.fmt!, r = [...doc.arrows.values()][0];
+    ed(doc, () => { doc.updateArrow(r.id, { headLength: 6.25 }); doc.updateCaption(text('heat').id, { runs: [{ text: 'heat' }] }); arrangeSmart(doc, m, id); });
+    expect(doc.arrows.get(r.id)!.headLength).toBe(fmt.headLength);
+    expect(text('heat').runs[0].size).toBe(fmt.textSize);
   });
   it('reads only known sizes from a file', () => {
     expect(cleanFormat({ speciesSize: 12, byResize: ['speciesSize', 'textSize', 'x', 3] })).toEqual({ speciesSize: 12, byResize: ['speciesSize'] });

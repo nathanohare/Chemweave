@@ -1466,7 +1466,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       $<HTMLSelectElement>('select[name=size-unit]'),
       editing?.w ?? size.w,
       editing?.h ?? size.h,
-      { w: 60, h: 40 },
+      // (one that Scale has made smaller keeps its size)
+      { w: Math.min(60, editing?.w || 60), h: Math.min(40, editing?.h || 40) },
       () => { renderOverlay(); redraw(); },
     );
 

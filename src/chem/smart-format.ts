@@ -113,7 +113,9 @@ export function restyleSmart(
   if (!fr) return;
   // (a size that a resize wrote out is for what is still at the drawing's own size, added since: any other was set by hand)
   const d = f.byResize ? formatDefaults(doc) : null;
-  const kept = (key: ResizedSize, now: number): boolean => !!d && f.byResize!.includes(key) && Math.abs(now - d[key]) > 1e-3 && Math.abs(now - f[key]!) > 0.01;
+  const near = (a: number, b: number): boolean => Math.abs(a - b) <= 0.005 * Math.max(a, b);
+  const plain = { headLength: newArrowSizes(doc.style).headLength, arrowWidth: doc.style.lineWidth, speciesSize: doc.style.captionSize, textSize: doc.style.captionSize, resultsSize: doc.style.captionSize };
+  const kept = (key: ResizedSize, now: number): boolean => !!d && f.byResize!.includes(key) && !near(now, d[key]) && !near(now, plain[key]) && !near(now, f[key]!);
   const text = (ids: number[], key: 'speciesSize' | 'textSize', size: number | undefined, sizeForResults = size) => {
     for (const id of ids) {
       const c = doc.captions.get(id);
