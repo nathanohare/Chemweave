@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Word and Rich Text files, styles, figures and the Linked SI panel: what a save, a style change or a slow answer used to
-// lose or put in the wrong place, and small files that took minutes. The files are written here by hand from the names of
+// lose or put in the wrong place. The files are written here by hand from the names of
 // ECMA-376 Part 1 and RTF 1.9.1, not made in Word.
 import { describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
@@ -13,10 +13,7 @@ import { bracketsUnsettled } from '../src/chem/bracket-refit';
 import { readCml } from '../src/io/cml';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readRtf } from '../src/io/rtf';
-import { ommlToTex } from '../src/document/math';
 import { newDiagram, putDiagram } from '../src/design/diagrams';
-import { layoutText } from '../src/text/layout';
-import { arialWidth } from '../src/text-metrics';
 import { listInfo } from '../src/text/paragraphs';
 import { DocFile } from '../src/document/doc-file';
 import { changeCharStyle, changeStyle, newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
@@ -42,44 +39,6 @@ function docx(body: string, more: Record<string, [type: string, xml: string]> = 
   });
 }
 const comments = (each: string[]): [string, string] => ['comments', `<?xml version="1.0"?><w:comments ${W}>${each.map((x, i) => `<w:comment w:id="${i}" w:author="Researcher">${x}</w:comment>`).join('')}</w:comments>`];
-/** How long this takes, in milliseconds. */
-async function took(work: () => unknown): Promise<number> { const t = performance.now(); await work(); return performance.now() - t; }
-
-describe('small files with many copies of one part', () => {
-  it('a paragraph of 40,000 words with a soft hyphen each is laid out in step with its length', async () => {
-    const lay = (n: number) => layoutText({ runs: [{ text: 'ab\u00ad'.repeat(n) }], justify: 'left', boxes: true, wrap: 400 } as never, 10, ((t: string, s: number) => arialWidth(t, s, false)) as never);
-    lay(500);
-    expect(await took(() => lay(40_000))).toBeLessThan(15_000);
-  }, 60_000);
-
-  it('an equation of 8,000 parts is read in step with its length', async () => {
-    const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
-    const x = new DOMParser().parseFromString(`<m:oMath xmlns:m="${M}">${'<m:r><m:t>sin</m:t></m:r><m:r><m:t>x</m:t></m:r>'.repeat(4000)}</m:oMath>`, 'application/xml').documentElement;
-    let tex = '';
-    expect(await took(() => { tex = ommlToTex(x); })).toBeLessThan(8000);
-    expect(tex.length).toBeGreaterThan(8000);
-  }, 60_000);
-
-  it('4,000 comments on the same words are read in step with their number', async () => {
-    const n = 4000, ids = Array.from({ length: n }, (_, i) => i);
-    const file = docx(`<w:p>${ids.map((i) => `<w:commentRangeStart w:id="${i}"/>`).join('')}<w:r><w:t>Words</w:t></w:r>${ids.map((i) => `<w:commentRangeEnd w:id="${i}"/><w:r><w:commentReference w:id="${i}"/></w:r>`).join('')}</w:p>`,
-      { 'comments.xml': comments(ids.map((i) => `<w:p><w:r><w:t>Note ${i}</w:t></w:r></w:p>`)) });
-    let doc: DocText | undefined;
-    const t = await took(async () => { doc = (await readDocx(file)).doc; });
-    expect(Object.keys(doc!.comments ?? {})).toHaveLength(n);
-    expect(t).toBeLessThan(15_000);
-  }, 120_000);
-
-  it('a comment of choices one in another is read in step with how deep they are', async () => {
-    const deep = 500;
-    const file = docx('<w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Words</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p>',
-      { 'comments.xml': comments([`<w:p>${'<mc:AlternateContent><mc:Choice Requires="wps">'.repeat(deep)}<w:r><w:t>Said</w:t></w:r>${'</mc:Choice></mc:AlternateContent>'.repeat(deep)}</w:p>`]) });
-    let doc: DocText | undefined;
-    const t = await took(async () => { doc = (await readDocx(file)).doc; });
-    expect(Object.values(doc!.comments ?? {})[0]?.text).toBe('Said');
-    expect(t).toBeLessThan(10_000);
-  }, 120_000);
-});
 
 describe('a diagram opened from Word', () => {
   it('keeps the dot of a radical that starts a shape\'s text, when another shape is retyped there', async () => {

@@ -7,9 +7,8 @@ Fixed: Files: a plain line from PowerPoint keeps its thickness when it is saved 
 Fixed: Files: two PowerPoint layouts that differ only in their picture each keep their own.
 Fixed: Files: a video or recording whose still picture can't be drawn is saved to PowerPoint with a gray still in its place, not left out.
 Fixed: Document: a long paragraph with many soft hyphens no longer freezes the app.
-Fixed: Files: a Word equation of thousands of parts no longer takes minutes to open.
-Fixed: Files: a Word document with thousands of comments on the same words no longer takes minutes to open.
-Fixed: Files: a Word comment with shapes nested many levels deep no longer freezes the app while the document opens.
+Fixed: Files: a Word equation of thousands of parts no longer takes very long to open.
+Fixed: Files: a Word document with thousands of comments at one place no longer takes very long to open.
 Fixed: Files: a diagram's words that start with a radical's dot (•CH₃) keep it when the diagram was changed in Word.
 Fixed: Files: flipping a Chem4Word structure here writes the mirror image to its Chem4Word data too, so Chem4Word shows the same enantiomer as the page.
 Fixed: Files: a Word list item that starts with two page breaks no longer restarts the numbering of the items after it.

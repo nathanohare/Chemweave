@@ -1017,7 +1017,11 @@ function trimTex(s: string): string {
 }
 const group = (s: string) => (s.length === 1 || /^\\[A-Za-z]+ ?$/.test(s) ? s.trim() : `{${trimTex(s)}}`);
 const local = (e: Element) => e.localName;
-const kidsOf = (e: Element | null | undefined) => (e ? Array.from(e.children) : []);
+const kidsOf = (e: Element | null | undefined): Element[] => {
+  const out: Element[] = [];
+  for (let k = e?.firstElementChild; k; k = k.nextElementSibling) out.push(k);
+  return out;
+};
 const childOf = (e: Element, name: string) => kidsOf(e).find((k) => local(k) === name) ?? null;
 const val = (e: Element | null, name: string): string | null => {
   const c = e ? childOf(e, name) : null;
@@ -1043,17 +1047,20 @@ export function ommlToTex(el: Element): string {
 
 /** `marks`: straight in an equation array's row, where & and # are marks, not text (see eqArr). */
 function texOf(els: Element[], marks = false): string {
-  let out = '', named = false;
+  // (joined at the end: looking at the end of all there is so far, at each part, copies all of it each time)
+  const out: string[] = [];
+  let named = false, slash = false;
   for (const k of els) {
     const s = texEl(k, marks);
     if (!s) continue;
     // keep a command name apart from the letter after it
-    if (named && /^[A-Za-z]/.test(s)) out += ' ';
-    // (whether what is there now ends in a command name is told by this part alone: all of it so far isn't looked through again)
-    named = /\\[A-Za-z]+$/.test(s) || (out.endsWith('\\') && /^[A-Za-z]+$/.test(s));
-    out += s;
+    if (named && /^[A-Za-z]/.test(s)) out.push(' ');
+    // (whether what is there now ends in a command name is told by this part alone, or by a \\ right before it)
+    named = /\\[A-Za-z]+$/.test(s) || (slash && /^[A-Za-z]+$/.test(s));
+    slash = s.endsWith('\\');
+    out.push(s);
   }
-  return out;
+  return out.join('');
 }
 
 /**

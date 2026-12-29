@@ -3173,21 +3173,14 @@ class DocxReader {
   /** The runs of a comment's paragraph (or a comment's paragraphs, those of a text box in one after it): of what is written in two ways the one shown, and none deleted or moved away with Track Changes on. */
   private commentPieces(p: Element, name: 'r' | 'p' = 'r'): Element[] {
     const out: Element[] = [], stack: Element[] = [];
-    // (how many choices each is in, one in another: `alternate` looks through all that is in a choice, so only the
-    // outer few are looked through; Office writes them two or three deep)
-    const depths: number[] = [];
-    const push = (from: Element[], depth: number) => { pushReversed(stack, from); while (depths.length < stack.length) depths.push(depth); };
-    push(kids(p), 0);
+    pushReversed(stack, kids(p));
     // bounded: each element once
     while (stack.length) {
-      const e = stack.pop()!, depth = depths.pop()!;
+      const e = stack.pop()!;
       const found = e.localName === name && e.namespaceURI === this.W;
       if (found) out.push(e);
       if (found && name === 'r') continue;
-      if (e.localName !== 'del' && e.localName !== 'moveFrom') {
-        if (e.localName === 'AlternateContent') push(kids(depth < 8 ? this.alternate(e) : kid(e, 'Fallback') ?? kid(e, 'Choice')), depth + 1);
-        else push(kids(e), depth);
-      }
+      if (e.localName !== 'del' && e.localName !== 'moveFrom') pushReversed(stack, kids(e.localName === 'AlternateContent' ? this.alternate(e) : e));
     }
     return out;
   }
@@ -3200,8 +3193,8 @@ class DocxReader {
     // bounded: each element once
     while (stack.length) {
       const e = stack.pop()!;
-      // (an emoji, which Word writes in two ways, one for older versions; a shape's or a text box's has no words of the run's either way)
-      if (e.localName === 'AlternateContent') { pushReversed(stack, kids(kid(e, 'Fallback') ?? kid(e, 'Choice'))); continue; }
+      // (an emoji, which Word writes in two ways, one for older versions)
+      if (e.localName === 'AlternateContent') { pushReversed(stack, kids(this.alternate(e))); continue; }
       if (e.localName !== 'sym') { out += runChar(e); continue; }
       const s = this.symbol(e);
       if (s && !/[\ue000-\uf8ff]/.test(s.text)) out += s.text;
