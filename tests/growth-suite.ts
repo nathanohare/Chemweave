@@ -20,9 +20,6 @@ export const KNOWN: Record<string, Record<string, RegExp>> = {
     'colHasFormulas (src/sheet/workbook.ts): the columns that hold formulas are listed again for formula after formula, on opening too': /^(?:open|show): \S+sheet1\.xml: (?:what is in worksheet\/sheetData|worksheet\/sheetData\/row)(?:, each .*)?$/,
   },
   ods: { 'the cells of a row, repeated in it': /^open: \S+: what is in \S*\/table:table-row(?:, each .*)?$/ },
-  text: {
-    'shownHasRtl (src/text/layout.ts): a long word of tabs is read again for each line': /^open: a long word of tabs/,
-  },
 };
 
 /** A test for each kind of file (and the labels to try, for 'label'). */

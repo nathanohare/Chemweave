@@ -296,7 +296,7 @@ describe('an embedded object saved in its program as its tab closes', () => {
       expect(missed.mock.calls).toEqual([[true]]);
       share();
       // (and the app hands on what the document said)
-      expect(readFileSync('src/main.ts', 'utf8')).toMatch(/missed = \(await changed\(b\)\) === false;\n\s+return !missed;/);
+      expect(readFileSync('src/main.ts', 'utf8')).toMatch(/const last = lastSave\(changed\);[^]{0,3000}\bchanged: last\.put,/);
     } finally { vi.useRealTimers(); }
   });
   it('is left alone once its document is closed', async () => {
@@ -456,7 +456,8 @@ describe('a Newman projection saved before its structure\'s last change was draw
     // known as out of date, in a copy and in the next file too)
     const f = [...d.shapes.values()].find((s) => s.newman)!;
     d.edit('Note', () => d.addCaption({ x: (f.x1 + f.x2) / 2, y: (f.y1 + f.y2) / 2, runs: [{ text: '1' }] }));
-    const again = (from: Doc) => readCdxml(writeCdxml(from)).doc, held = again(again(d));
+    // (where the file no longer lists what the frame holds, so it takes what lies inside it)
+    const again = (from: Doc) => readCdxml(writeCdxml(from)).doc, held = readCdxml(writeCdxml(d).replace(/<objecttag\b[^>]*Name="Chem Illustrator settings"[^>]*\/>/g, '')).doc;
     const all = (o: Doc) => [newman.staleNewman(o).length, newman.heldNewman(o).length];
     expect([all(held), all(again(held)), all(extractDrawing(held, null))]).toEqual([[0, 1], [0, 1], [0, 1]]);
     held.edit('Copy', () => remapFrames(held, { atoms: same(held.atoms.keys()), captions: same(held.captions.keys()), arrows: same(held.arrows.keys()), shapes: same(held.shapes.keys()) } as never));

@@ -2,7 +2,7 @@
 
 import type { Range } from './refs';
 import { keyOf } from './refs';
-import type { Sheet } from './workbook';
+import type { CompareOp, Condition, Sheet } from './workbook';
 import { dateKind, formatValue } from './numfmt';
 import { readTyped } from './values';
 import { formatUnit, powerTyped } from './units';
@@ -31,6 +31,28 @@ export function filterValue(s: Sheet, rows: Rows, col: number, text: string): nu
   }
   if (first >= 0) return inUnit(s, first, col, typed, text);
   return typeof typed !== 'number' || (words && !other) ? text : typed;
+}
+
+/** A filter's test of a column's values as typed; one with a unit keeps it (`typed`), as the cells can be in several (1 h, 20 min). */
+export function filterTest(s: Sheet, rows: Rows, col: number, op: CompareOp, text: string): Condition {
+  const value = filterValue(s, rows, col, text), typed = readTyped(text);
+  const unit = /^\s*[+\-−]?\.?\d/.test(text) && (typeof typed.value !== 'number' || !!formatUnit(typed.format ?? ''));
+  return { kind: 'compare', op, value, ...(unit ? { typed: text } : {}) };
+}
+
+/**
+ * What was typed with a unit, as a number in the unit a cell's format or its heading shows; the text itself where that unit
+ * can't say it, and undefined for a cell with no unit. `had`: the answers so far, for the rows of one filter, by format and,
+ * where the format shows no unit, by the one named beside or above the cell (a row's own label can name another: "Stock (mM)").
+ */
+export function rowLimit(s: Sheet, row: number, col: number, typed: string, had?: Map<string, number | string>): number | string | undefined {
+  const code = s.styleAt(row, col)?.numFmt ?? '', named = formatUnit(code) ? '' : s.headerUnit(row, col);
+  if (named === null) return undefined;
+  const key = `${code}\n${named}`, known = had?.get(key);
+  if (known !== undefined) return known;
+  const got = inUnit(s, row, col, readTyped(typed).value, typed);
+  had?.set(key, got);
+  return got;
 }
 
 /** How many numbers of a column are looked at for one whose format shows a unit. */

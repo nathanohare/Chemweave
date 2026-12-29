@@ -61,6 +61,9 @@ export function readSource(wb: Workbook, pt: PivotTable, home: Sheet): PivotSour
   if (typeof at === 'string') return at;
   const { range: R } = at, rows = Math.min(R.r2, at.sheet.lastRow) - R.r1 + 1;
   if (rows * (R.c2 - R.c1 + 1) > MAX_BLOCK) return `The source of ${pt.name} has ${rows.toLocaleString('en-US')} rows by ${(R.c2 - R.c1 + 1).toLocaleString('en-US')} columns, too many to read. Choose only the block that holds the data.`;
+  // (a source of whole columns, most of them empty: the headings say so before every row of them is read)
+  const heads = sourceOf([...blockValues(at.sheet, { ...R, r2: R.r1 }), []]);
+  if (typeof heads === 'string') return heads;
   const block = blockValues(at.sheet, R);
   return sourceOf(block, blockFormats(at.sheet, at.range, block));
 }

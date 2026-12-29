@@ -538,6 +538,51 @@ export function slidePrint(tree: Element, old = false): string {
   return old ? printOf(bits) : `v2.${printOf(bits)}`;
 }
 
+/** Whose pictures a slide shows: for each name in the Selection Pane, the prints of the pictures under it (an SVG's and its bitmap's). */
+export type PicturePrints = Record<string, string[]>;
+
+/**
+ * The pictures of a shape tree as written here, by the name of what shows each, so that one put in another's
+ * place in PowerPoint (Change Picture, which leaves its name, place and size) is seen: slidePrint doesn't tell it.
+ * `print` gives the picture of a relationship id, or undefined for one it doesn't know: a name with one of
+ * those is left out.
+ */
+export function picturePrintsXml(xml: string, print: (id: string) => string | undefined): PicturePrints {
+  const out = new Map<string, Set<string>>(), unsure = new Set<string>();
+  let name = '';
+  // (not what stands in for something in older programs, mc:Fallback, whose pictures PowerPoint makes again)
+  for (const m of xml.replace(/<mc:Fallback>.*?<\/mc:Fallback>/gs, '').matchAll(/<[\w.-]+:cNvPr\s(?:[^>"]|"[^"]*")*>|<[\w.-]+:(?:blip|svgBlip)\s(?:[^>"]|"[^"]*")*>/g)) {
+    if (/^<[\w.-]+:cNvPr\s/.test(m[0])) { name = unescape(/\sname="([^"]*)"/.exec(m[0])?.[1] ?? ''); continue; }
+    const id = /\sr:embed="([^"]*)"/.exec(m[0])?.[1];
+    if (!id) continue;
+    const p = print(id);
+    if (p === undefined) unsure.add(name);
+    else out.set(name, (out.get(name) ?? new Set()).add(p));
+  }
+  return Object.fromEntries([...out].filter(([n]) => !unsure.has(n)).map(([n, p]) => [n, [...p]]));
+}
+
+/** Whether a slide's shape tree shows a picture that was not there under its name when the slide was saved (`was`: picturePrintsXml). */
+export function pictureReplaced(tree: Element, was: unknown, print: (id: string) => string | null): boolean {
+  if (!was || typeof was !== 'object') return false;
+  const known = new Map(Object.entries(was).filter((e): e is [string, string[]] => Array.isArray(e[1])));
+  if (!known.size) return false;
+  let name = '';
+  const walk = (el: Element): boolean => {
+    if (el.localName === 'Fallback') return false;
+    if (el.localName === 'cNvPr') name = el.getAttribute('name') ?? '';
+    return (el.localName === 'blip' && other(el)) || Array.from(el.children).some(walk);
+  };
+  const other = (el: Element): boolean => {
+    const prints = known.get(name);
+    if (!prints) return false;
+    // (one picture: its SVG, or the bitmap beside it, which PowerPoint may have made again)
+    const ids = [el, ...Array.from(el.getElementsByTagNameNS('*', 'svgBlip'))].map((e) => Array.from(e.attributes).find((a) => a.localName === 'embed')?.value).filter((x): x is string => !!x);
+    return ids.length > 0 && !ids.some((id) => { const p = print(id); return p !== null && prints.includes(p); });
+  };
+  return walk(tree);
+}
+
 /** The print's bits as a short text: how many, and an FNV-1a hash of them in hex. */
 function printOf(bits: string[]): string {
   let h = 0x811c9dc5;

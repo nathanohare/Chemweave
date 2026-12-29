@@ -866,6 +866,8 @@ const holdsContent = (c: Cell): boolean => cellHoldsContent(c);
 /** Whether the cells of a range hold anything: an entry, a drawing, a calculated value (a property column's, a spilled array's), a merged block or another table (and, with `notes`, a note). */
 export function holdsAnything(s: Sheet, r: Range, ownTable: number, notes = false): boolean {
   if (s.merges.some((m) => rangesOverlap(m, r))) return true;
+  // (a What-If data table's results have nothing typed in their cells)
+  if (s.dataTables.some((x) => rangesOverlap(x.ref, r))) return true;
   if (s.tables.some((x) => x.id !== ownTable && rangesOverlap(x.range, r))) return true;
   for (const [k, c] of s.cells) if (holdsContent(c) && inRange(r, rowOf(k), colOf(k))) return true;
   // (the table's own property columns aside: they go on down beside whatever else is on the sheet)
@@ -882,6 +884,7 @@ export function holdsAnything(s: Sheet, r: Range, ownTable: number, notes = fals
 /** Whether anything sits beside the columns c1 to c2 from a row down: an entry, a calculated value, or a merged block reaching out of them (and, with `notes`, a note). */
 function besideTable(s: Sheet, from: number, c1: number, c2: number, notes = false): boolean {
   if (s.merges.some((m) => m.r2 >= from && (m.c1 < c1 || m.c2 > c2))) return true;
+  if (s.dataTables.some(({ ref }) => ref.r2 >= from && (ref.c1 < c1 || ref.c2 > c2))) return true;
   for (const [k, c] of s.cells) {
     if (rowOf(k) >= from && (colOf(k) < c1 || colOf(k) > c2) && holdsContent(c)) return true;
   }

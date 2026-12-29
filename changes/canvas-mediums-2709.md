@@ -15,4 +15,3 @@ Fixed: Canvas: Copy as SMILES, Copy as Molfile Text and Export Molfile include t
 Fixed: Settings: Standard Key for Ctrl+/ on a German keyboard no longer changes what Ctrl+- does.
 Fixed: Document: Make Compound Numbers no longer joins two numbers whose word between them is deleted with Track Changes and hidden.
 Fixed: SI Project: Fix All in This Text keeps subscripts that were right already when a paragraph has a line break.
-Changed: Text with thousands of soft hyphens, equations of thousands of parts and Word files with thousands of comments in one place open many times faster.

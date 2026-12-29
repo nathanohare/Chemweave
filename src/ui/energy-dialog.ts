@@ -48,7 +48,7 @@ import type { Contents } from '../model';
 import { popupMenu } from './popup-menu';
 import { RichField } from './rich-field';
 import { nameFromField } from './rich-names';
-import { AwaitedAnswers, arrivedText, waitingText } from './awaited-answers';
+import { AwaitedAnswers, arrivedText, onWindowEdit, waitingText } from './awaited-answers';
 import { AnswerOrder, NEWER_STRUCTURE } from './answer-order';
 import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
@@ -954,6 +954,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const okName = editing ? 'Redraw' : 'Insert';
     // (a note of what went wrong with it stays)
     const okWaits = new AwaitedAnswers(() => { const n = $<HTMLParagraphElement>('.energy-import-note'); if (n.textContent === waitingText(okName)) n.textContent = arrivedText(okName); });
+    /** The window was worked on: OK is no longer held back, nor said to be. */
+    const heldOff = (): void => { if (okWaits.callOff()) $<HTMLParagraphElement>('.energy-import-note').hidden = true; };
     /** A species' Structure button: drawn thumbnail, file geometry badge, or + Structure, with full menu. */
     const structureCell = (i: number, j: number): HTMLButtonElement => {
       const c = rows[i]?.[j];
@@ -1050,7 +1052,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const r = b.getBoundingClientRect();
         popupMenu(r.left, r.bottom + 2, [
           [has ? 'Edit Structure…' : 'Draw Structure…', () => void editIt()],
-          ['Paste Structure', async () => { const key = keyOf(), asked = answers.ask(); const got = await okWaits.wait(structure!.paste()); if ('error' in got) { okWaits.callOff(); note(got.error); } else okWaits.settle(() => set(got, key, asked)); }],
+          ['Paste Structure', async () => { const key = keyOf(), asked = answers.ask(); const got = await okWaits.wait(structure!.paste()); if ('error' in got) { okWaits.refuse(); note(got.error); } else okWaits.settle(() => set(got, key, asked)); }],
           ['From Name or SMILES…', async () => {
             const key = keyOf();
             const typed = await ask('From Name or SMILES', [{ name: 'text', label: `Name, SMILES, CAS RN, or molfile for ${who}`, value: '', type: 'textarea', growRows: true, enterSubmits: true }], { ok: 'Draw', note: `Enter a name, SMILES, or CAS RN for ${who}, or paste a molfile.` });
@@ -1058,7 +1060,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             if (!text) return;
             const asked = answers.ask();
             const got = await okWaits.wait(structure!.fromText(text));
-            if ('error' in got) { okWaits.callOff(); note(got.error); } else okWaits.settle(() => set(got, key, asked));
+            if ('error' in got) { okWaits.refuse(); note(got.error); } else okWaits.settle(() => set(got, key, asked));
           }],
           ...(rows[i]?.[j]?.geom ? [['Use the File\'s Geometry', () => set(null), has] as [string, () => void, boolean]] : []),
           ...(rows[i]?.[j]?.geom?.length ? [['Geometry View…', () => void viewIt(), !has] as [string, () => void, boolean]] : []),
@@ -2198,6 +2200,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         stageBanner.textContent = '';
       }
       if (wasMoved) {
+        heldOff();
         if (wasLevel) syncInspector();
         paintNow();
       }
@@ -2248,25 +2251,40 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       // (names and energies in turn, as another line says they are: one whose names are left empty is no line of energies alone)
       const named = grid.some((cols) => cols.length > 1 && !allNumbers(cols) && cols.some((v, k) => k % 2 === 1 && v !== '' && isNumericCell(v)) && cols.every((v, k) => k % 2 === 0 || isNumericCell(v)));
       const numbersOnly = (cols: string[]) => allNumbers(cols) && !(named && cols.every((v, k) => k % 2 === 1 || v === ''));
-      // (a new pathway for each column, or name and energy, past the last that holds something, an empty one between them
-      // too: tabs left at the end of a line add none)
-      let wanted = paths.length;
+      // (a new pathway for each column, or name and energy, up to the last that has an energy, an empty one between them
+      // too: a pathway with none draws nothing, so a column of remarks, of "-" or of nothing beside the energies adds none)
+      // (names with no energies in any line are pathways whose energies are still to be typed)
+      const had = paths.length, given = grid.some((cols) => cols.length > 1 && cols.some((v, k) => (k % 2 === 1 || numbersOnly(cols)) && isNumber(v)));
+      const energies = new Set<number>(), texts = new Set<number>();
+      let wanted = paths.length, words = paths.length;
       for (const cols of grid) {
         if (cols.length === 1) continue;
-        let last = cols.length - 1;
-        while (last >= 0 && cols[last] === '') last--; // bounded: by the line's cells
-        if (last >= 0) wanted = Math.max(wanted, startPath + 1 + (numbersOnly(cols) ? last : Math.floor(last / 2)));
+        const alone = numbersOnly(cols);
+        cols.forEach((v, k) => {
+          const at = startPath + 1 + (alone ? k : Math.floor(k / 2));
+          const text = v !== '' && !noValueMark(v);
+          if ((alone || k % 2 === 1) && isNumber(v)) { energies.add(at - 1); wanted = Math.max(wanted, at); }
+          else if (text && !given) wanted = Math.max(wanted, at);
+          else if (text) { texts.add(at - 1); words = Math.max(words, at); }
+        });
       }
       while (paths.length < Math.min(wanted, PATH_COLOURS.length)) { // bounded: by the colors
         const dashes: EnergyDash[] = ['dashed', 'dotted', 'solid'];
         paths.push({ name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
         for (const row of rows) row.push({ label: '', g: '' });
       }
+      // (remarks beside the energies of one pathway are not written over the energies of the next)
+      // (but "-" or "n.d." for the energy of every line says that it has none: those take the place of what was there)
+      const marked = (p: number): boolean => grid.every((cols) => cols.length === 1 || noValueMark(cols[(p - startPath) * 2 + 1] ?? ''));
+      const spared = new Set([...texts].filter((p) => p > startPath && p < had && !energies.has(p) && !marked(p) && grid.some((_, r) => rows[startRow + r][p].g.trim() !== '')));
       const note = $<HTMLParagraphElement>('.energy-import-note');
       if (wanted > paths.length) {
         note.hidden = false;
         note.textContent = `A diagram has up to ${PATH_COLOURS.length} pathways, so ${wanted - paths.length === 1 ? 'the last pathway' : `the last ${wanted - paths.length} pathways`} of what you pasted ${wanted - paths.length === 1 ? 'was' : 'were'} left out.`;
-      } else if (note.textContent?.startsWith('A diagram has up to')) note.hidden = true;
+      } else if (words > wanted || spared.size) {
+        note.hidden = false;
+        note.textContent = 'Text with no energies beside it was left out of what you pasted: a pathway needs an energy.';
+      } else if (/^(?:A diagram has up to|Text with no energies beside it)/.test(note.textContent ?? '')) note.hidden = true;
       grid.forEach((cols, rOff) => {
         const rIdx = startRow + rOff;
         if (cols.length === 1) {
@@ -2294,6 +2312,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             const lbl = cols[pair * 2] ?? '';
             const gVal = cols[pair * 2 + 1];
             if (pIdx >= paths.length) break;
+            if (spared.has(pIdx)) continue;
             rows[rIdx][pIdx].label = lbl;
             delete rows[rIdx][pIdx].rich;
             if (gVal !== undefined) {
@@ -2725,7 +2744,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     /** The unreadable energies the last click of Insert warned about (a second click with the same ones draws without them). */
     let unreadWarned = '';
     // (written on meanwhile: OK is asked about anew)
-    form.addEventListener('input', () => { if (okWaits.callOff()) $<HTMLParagraphElement>('.energy-import-note').hidden = true; });
+    onWindowEdit(form, heldOff);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       // (a structure still being looked up goes in first; pressed again, the diagram is drawn without it)

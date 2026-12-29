@@ -8,7 +8,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getChecked, keepStore, putText, type KeepStore } from '../keep/store';
 import { joinPath } from '../io/workspace-file';
 import { isDeviceName } from '../si/ids';
-import { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary, pruneDeleted, type LibraryData } from './library';
+import { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary, pruneDeleted, type LibReference, type LibraryData } from './library';
 
 /** Where the library's file and its PDFs are read and written. */
 export interface LibraryPlace {
@@ -433,7 +433,7 @@ export class Library {
    * here can't be read, one there can't be read, or one can't be written, the library stays where
    * it was and this rejects, saying which. `remember` keeps the choice of place: it is part of the
    * move, so closing the app waits for it too. Gives a sentence to add to the message that it was
-   * moved, when its file could not be read at the old place any more, or ''.
+   * moved, when its file could not be read at the old place any more or PDFs were already missing there, or ''.
    */
   moveTo(place: LibraryPlace, remember: () => Promise<void> = async () => {}): Promise<string> {
     // (one move at a time: a second waits for the first. Neither that wait nor the one for PDFs being
@@ -445,8 +445,11 @@ export class Library {
       };
       if (before) await wait(before, 'it is still being moved from before');
       if (this.attaching.size) await wait(Promise.all(this.attaching), 'a PDF is still being written to it');
-      const unread = await this.moveNow(place);
-      const note = unread && `Its file in the old place could not be read any more (${unread.replace(/\.$/, '')}), so what was last read from it, with the changes made here since, was moved.`;
+      const { unread, missing } = await this.moveNow(place);
+      const note = [
+        unread && `Its file in the old place could not be read any more (${unread.replace(/\.$/, '')}), so what was last read from it, with the changes made here since, was moved.`,
+        missing.length > 0 && `${missing.length === 1 ? 'The PDF of one reference was' : `The PDFs of ${missing.length} references were`} already missing from the old place, so ${missing.length === 1 ? 'it was' : 'they were'} not moved: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ` and ${missing.length - 5} more` : ''}.`,
+      ].filter(Boolean).join(' ');
       try { await remember(); } catch (e) {
         // (the next start would open the library where it was before, without what is changed from here on)
         throw new Error(`Your library was moved, but the Library Location setting could not be saved (${e instanceof Error ? e.message : String(e)}), so the next start would open the library where it was before. Choose Library Location again before you close Chemweave.${note && ` ${note}`}`);
@@ -518,8 +521,8 @@ export class Library {
     return work;
   }
 
-  /** The move itself. Gives why the library's file at the old place couldn't be read any more, or ''. */
-  private async moveNow(place: LibraryPlace): Promise<string> {
+  /** The move itself. Gives why the library's file at the old place couldn't be read any more, or '', and the PDFs that were gone from there. */
+  private async moveNow(place: LibraryPlace): Promise<{ unread: string; missing: string[] }> {
     await this.flush();
     // (it is read again first, in its turn after any save: what another computer wrote since goes with it. One
     // that couldn't be read, moved as it is, would be an empty one, merged into the new place, and the one that
@@ -535,7 +538,7 @@ export class Library {
     const names = new Set(this.data.references.map((r) => r.pdf).filter(isAttachmentName));
     // (what the new place's own library says of each reference: a reference changed here since is newer than the one kept there)
     const newerHere = new Set<string>();
-    // (and one dated alike in both)
+    // (and one dated alike in both, or newer there but with the PDF of the same name)
     const sameAge = new Set<string>();
     // (names the PDFs there already go by, lower-cased: a name a copy would take must not be one of these, whatever its case)
     const taken = new Set<string>();
@@ -550,28 +553,37 @@ export class Library {
       const why = e instanceof BlankLibraryError ? 'its file is empty: delete it, or choose another folder' : (e instanceof Error ? e.message : String(e)).replace(/\.$/, '');
       throw new Error(`Your library was not moved, because the library already in the new place could not be read (${why}). It is still kept where it was, and nothing was copied.`);
     }
-    const theirs = new Map((their?.references ?? []).map((r) => [r.id, r.modified] as const));
+    const theirRefs = new Map((their?.references ?? []).map((r) => [r.id, r] as const)), theirs = new Map((their?.references ?? []).map((r) => [r.id, r.modified] as const));
     for (const r of their?.references ?? []) if (isAttachmentName(r.pdf)) taken.add(r.pdf.toLowerCase());
     for (const r of this.data.references) {
       // (one deleted there counts as older than a change made here since: the merge brings it back, so it shows this PDF;
       // one the place has no record of, whether its mark expired, the place holds PDFs of its own or its list can't be read, is kept the same way: the maintainer)
       const t = theirs.get(r.id) ?? their?.deleted[r.id];
       if (isAttachmentName(r.pdf) && (t === undefined || r.modified > t)) newerHere.add(r.pdf);
-      else if (isAttachmentName(r.pdf) && r.modified === t && theirs.has(r.id)) sameAge.add(r.pdf);
+      else if (isAttachmentName(r.pdf) && theirs.has(r.id) && (r.modified === t || theirRefs.get(r.id)!.pdf?.toLowerCase() === r.pdf.toLowerCase())) sameAge.add(r.pdf);
     }
     // (a PDF written beside one that differs, by the name it was first kept under: the moved reference shows it)
     const renamed = new Map<string, string>();
-    // (and those whose reference is dated alike there: it counts as the later one, or the merge would keep the earlier PDF)
+    // (and those whose reference is dated alike there, or newer: it counts as the later one, or the merge would keep the earlier PDF)
     const later = new Set<string>();
     const reserved = new Set([...names].map((n) => n.toLowerCase()));
     for (const n of taken) reserved.add(n);
     // (the names whose PDFs this move has put there or found there: where capitals don't count, one is never the cut-short copy of another)
     const placed = new Set<string>();
+    /** The references whose PDFs were gone from the old place before the move, by title. */
+    const missing: string[] = [];
     for (const name of names) {
       try {
         const bytes = await find(from, name);
         // (one not here already is not lost by the move)
-        if (!bytes) continue;
+        if (!bytes) {
+          // (one there that can't be read just now is there all the same)
+          if (await find(place, name).then((b) => !b, () => false)) {
+            const of = this.data.references.find((r) => r.pdf === name)?.title?.trim();
+            missing.push(of ? `“${of.length > 80 ? `${of.slice(0, 79)}…` : of}”` : name);
+          }
+          continue;
+        }
         const there = await find(place, name);
         const others = placed.has(name.toLowerCase()) && !!there && there.length !== bytes.length;
         if (!others && (!there || !there.length || isCutShort(there, bytes))) {
@@ -609,7 +621,12 @@ export class Library {
       throw new Error(`Your library was not moved, because ${failed.length === 1 ? 'a PDF' : `${failed.length} PDFs`} could not be copied to the new place (${list}): a PDF that can't be read here, a file of the same name there that can't be read, or a folder that can't be written stops the move. It is still kept where it was, with all its PDFs.`);
     }
     // (a PDF kept under a new name there: only the library as moved says so)
-    const asMoved = (l: LibraryData): LibraryData => (renamed.size ? { ...l, references: l.references.map((r) => (r.pdf !== undefined && renamed.has(r.pdf) && (newerHere.has(r.pdf) || later.has(r.pdf)) ? { ...r, pdf: renamed.get(r.pdf)!, ...(later.has(r.pdf) ? { modified: r.modified + 1 } : {}) } : r)) } : l);
+    // (where the reference there has the newer details, it keeps them)
+    const shows = (r: LibReference, pdf: string, last: boolean): LibReference => {
+      const other = theirRefs.get(r.id), base = last && other && other.modified > r.modified ? other : r;
+      return { ...base, pdf, ...(last ? { modified: base.modified + 1 } : {}) };
+    };
+    const asMoved = (l: LibraryData): LibraryData => (renamed.size ? { ...l, references: l.references.map((r) => (r.pdf !== undefined && renamed.has(r.pdf) && (newerHere.has(r.pdf) || later.has(r.pdf)) ? shows(r, renamed.get(r.pdf)!, later.has(r.pdf)) : r)) } : l);
     // The library is written there in its turn after any save under way, and is kept there only once
     // that has worked: until then it stays as it is, in its old place, so a write that fails leaves
     // nothing of the new place's in it, whatever was changed meanwhile.
@@ -633,7 +650,7 @@ export class Library {
     // the library couldn't be written there (a folder that can't be written, a full drive): it stays where it was
     if (why !== null) throw new Error(`Your library was not moved, because it could not be saved in the new place (${why}). It is still kept where it was.`);
     this.tell();
-    return unread;
+    return { unread, missing };
   }
 
   onChange(f: () => void): () => void {

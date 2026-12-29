@@ -675,7 +675,7 @@ describe('draft pull requests', () => {
   });
 
   it.skipIf(process.platform === 'win32')('tries a change to one of those checks on its own pull request into staging', () => {
-    for (const f of ['bench/core.bench.ts', 'bench/startup.mjs', 'bench/redraw.mjs', 'scripts/bench-gate.mjs', 'scripts/startup-gate.mjs', 'scripts/redraw-gate.mjs', 'scripts/is-main.mjs']) {
+    for (const f of ['bench/core.bench.ts', 'bench/startup.mjs', 'bench/redraw.mjs', 'scripts/bench-gate.mjs', 'scripts/startup-gate.mjs', 'scripts/redraw-gate.mjs', 'scripts/bench-run.mjs', 'scripts/is-main.mjs']) {
       expect(slowRun('staging', slowChecks('staging', ['src/main.ts', f])), f).toEqual(SPEED);
     }
     for (const f of ['scripts/essentials-check.mjs', 'scripts/smoke-essentials.mjs']) {

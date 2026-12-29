@@ -38,7 +38,7 @@ export interface NewmanData {
    * stereocenters are), so a change to it redraws the projection. In a file, ids change: `at` keeps
    * where the bond's two atoms were drawn, and they are found again there on opening.
    */
-  link?: { atoms: number[]; front: number; back: number; key: string; at?: [number, number, number, number]; /** In a file: the structure was changed and the projection not drawn again yet. */ stale?: true; /** And how many things the projection is drawn with. */ pieces?: number };
+  link?: { atoms: number[]; front: number; back: number; key: string; at?: [number, number, number, number]; /** In a file: the structure was changed and the projection not drawn again yet. */ stale?: true; /** How many things the projection is drawn with: in a file, and on one that has taken in more on opening. */ pieces?: number };
   /** The viewing mark (eye and dotted arrow) drawn on the structure, while there is one. */
   mark?: { arrows: number[]; shapes: number[]; color: string; at: [number, number, number, number]; eye?: EyeStyle };
   /** Which conformer (0 = the most stable), its energy above the lowest (kcal/mol) and how it was worked out. */
@@ -933,6 +933,8 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
     if (same && !(old && bracketTouched && unitsChanged(doc, frag, before))) continue;
     // (its key is then no longer that of the structure as it is now, or the recalculation would find nothing to do)
     if (old) doc.updateShape(s.id, { newman: { ...d, link: { ...link, key: same ? `${key}|?` : key } } });
+    // (it took in something put over it when its file was opened, which a redraw by itself would take away: held too)
+    if (link.pieces !== undefined && s.frame && piecesOf(s.frame) > link.pieces) { doc.updateShape(s.id, { newman: { ...d, link: { ...link, key: HELD_KEY } } }); continue; }
     stale.push(s.id);
   }
   return stale;
@@ -953,7 +955,7 @@ export function newmanForFile(doc: Doc, d: NewmanData, frame?: Frame): NewmanDat
   const f = d.link && doc.atoms.get(d.link.front), b = d.link && doc.atoms.get(d.link.back);
   if (!d.link || !f || !b) { const { link: _l, mark: _m, ...rest } = d; return rest; }
   const at: [number, number, number, number] = [f.x, f.y, b.x, b.y];
-  return { ...d, link: { atoms: [], front: -1, back: -1, key: '', at, ...(fragmentKey(doc, d.link.front, d.link.key) === d.link.key ? {} : { stale: true as const, ...(frame ? { pieces: d.link.pieces ?? piecesOf(frame) } : {}) }) }, ...(d.mark ? { mark: { arrows: [], shapes: [], color: d.mark.color, at: d.mark.at, ...(d.mark.eye ? { eye: d.mark.eye } : {}) } } : {}) };
+  return { ...d, link: { atoms: [], front: -1, back: -1, key: '', at, ...(fragmentKey(doc, d.link.front, d.link.key) === d.link.key ? {} : { stale: true as const }), ...(frame ? { pieces: d.link.pieces ?? piecesOf(frame) } : {}) }, ...(d.mark ? { mark: { arrows: [], shapes: [], color: d.mark.color, at: d.mark.at, ...(d.mark.eye ? { eye: d.mark.eye } : {}) } } : {}) };
 }
 
 /** The projections of a drawing that a file was saved with before their structure's last change was drawn. */
@@ -980,7 +982,7 @@ export function relinkNewman(doc: Doc): void {
     // (one saved before its change was drawn has no key, so it is drawn again: staleNewman. Not one that has taken in more on
     // opening than it was drawn with, something put over it: that would go with its old lines)
     const more = !!s.frame && d.link.pieces !== undefined && piecesOf(s.frame) > d.link.pieces;
-    const link = { atoms, front: f!, back: b!, key: !d.link.stale ? structureKey(doc, atoms) : more ? HELD_KEY : '', ...(d.link.stale && more ? { pieces: d.link.pieces } : {}) };
+    const link = { atoms, front: f!, back: b!, key: !d.link.stale ? structureKey(doc, atoms) : more ? HELD_KEY : '', ...(more ? { pieces: d.link.pieces } : {}) };
     let mark: NewmanData['mark'];
     if (d.mark) {
       // the mark as it would be drawn, matched line for line with what is on the page

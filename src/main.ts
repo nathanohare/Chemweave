@@ -119,7 +119,7 @@ import { clipboardChemistryText, molfileOrSmiles, ownMolfile } from './chem/text
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { cappedScale } from './ui/picture-scale';
-import { TEXT_OBJECT_FILE, WATCH_EVERY_MS, ZIPPED_OFFICE, bringInObjectSaves, downloadObjectFile, objectFile, watchObjectFile, wholeObjectFile } from './ui/watch-object-file';
+import { TEXT_OBJECT_FILE, WATCH_EVERY_MS, ZIPPED_OFFICE, bringInObjectSaves, downloadObjectFile, lastSave, objectFile, watchObjectFile, wholeObjectFile } from './ui/watch-object-file';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies, chargedWithRepeats, groupedIonFragments } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -9746,8 +9746,8 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   let path: string, dir = '';
   // (its temporary copy goes with the tab: the file may be private. One its program still holds open may stay, on Windows)
   // (nor does one with a save in it that the document didn't get)
-  let missed = false;
-  const discard = () => { if (dir && !missed) void invoke('ole_object_folder_remove', { dir }).catch(() => { /* left for the system's own clean-up */ }); };
+  const last = lastSave(changed);
+  const discard = () => { if (dir && !last.missed()) void invoke('ole_object_folder_remove', { dir }).catch(() => { /* left for the system's own clean-up */ }); };
   try {
     dir = await invoke<string>('ole_object_folder');
     path = joinPath(dir, written.name);
@@ -9763,16 +9763,12 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   watchObjectFile({
     stamp, read: () => readRef({ kind: 'path', path }), gone: discard,
     // (one that comes in after all, its tab kept open, is no longer missed; one the document couldn't take is, and why was said)
-    changed: async (b) => {
-      missed = true;
-      missed = (await changed(b)) === false;
-      return !missed;
-    },
+    changed: last.put,
     alive: () => ws.tabs.includes(ws.heirOf(tab)), owner: () => ws.heirOf(tab),
     emptyOk: TEXT_OBJECT_FILE.test(written.name), whole: (b) => wholeObjectFile(written.name, b), steady: ZIPPED_OFFICE.test(written.name) ? 0 : WATCH_EVERY_MS,
     // (as the tab or the window closes, in a box that waits: a message would go with the window)
     missed: (closing) => {
-      missed = true;
+      last.miss();
       const said = `The last changes to ${written.name} could not be brought into the document. They are in ${path}.`;
       return closing ? showError(said) : flash(said, 12000);
     },
