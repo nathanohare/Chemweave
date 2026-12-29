@@ -554,6 +554,10 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
         if (h && h[1] && !(Number(h[1]) >= 1)) return null;
         if (h) [name, n, used] = [t[0] + h[0], 1, t[0].length + h[0].length];
       }
+    } else if (/^[=≡#]/.test(name) && name.length > 1) {
+      // (its bond to the metal written in its brackets, Ru(=CHPh)Cl2(PCy3)2, Mo(=O)2Cl2 or W(≡CMe)(CO)4Br: the ligand without it, joined by that many bonds)
+      order = name[0] === '=' ? 2 : 3;
+      name = name.slice(1);
     } else if (n === 1) {
       // (one group in brackets is the same ligand as without them: Pd(CH2) a methylidene, as PdCH2 is. Several,
       // as in Pd(CH2)4, may be the chain of a ring closed on the metal: left one bond each)
@@ -967,6 +971,9 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
       free = 3; pos += si[0].length; onHead = false; current = si[0];
       continue;
     }
+    // (two or three alkyls or aryls in brackets that fill the first carbon, CH(CH3)2 and C(CH3)3: isopropyl and tert-butyl, not a carbyne beside them)
+    const alkyls = onHead && head === 'C' ? /^\((?:CH3|C2H5|CH2CH3|Me|Et|Ph|C6H5)\)([23])(?!\d)/.exec(at) : null;
+    if (alkyls && Number(alkyls[1]) === free) { free = 0; pos += alkyls[0].length; continue; }
     // (its groups in brackets: Si(CH3)3 is SiMe3)
     const boxed = /^(?:Si|Ge|Sn)$/.test(current) ? /^\(([A-Za-z\d-]{1,10})\)([23]?)/.exec(at) : null, name = boxed?.[1].replace(/-/g, '');
     if (boxed && Number(boxed[2] || 1) <= free && name && (/^(?:O?(?:CH3|C2H5|CH3CH2|CH2CH3)|O(?:Me|Et|Ph|[in]?Pr|[int]?Bu|SiMe3)|F|Cl|Br|I)$/.test(name) || nicknameAt(name) === name)) {
@@ -975,6 +982,8 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     }
     const c = /^C(?![a-z])(\d*)/.exec(at);
     if (c) {
+      // (what the first carbon has left for the metal: PdCHCH3's and PdCCH3's, an ethylidene and an ethylidyne)
+      if (onHead && head === 'C') more = free - 1;
       // (a chain of n carbons, CnH2n+1 when filled: OCH3, OC2H5, CH2CH3)
       const n = Number(c[1] || 1);
       if (n < 1) return null;

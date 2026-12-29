@@ -1,12 +1,15 @@
-// Labels, a wavy bond and values read wrong with no word said (coordinators issues 2755, 2750 and 2748).
+// Labels, a wavy bond and values read wrong with no word said (coordinators issues 2755, 2756, 2750 and 2748).
 // The SMILES here are the structures the names stand for, written by hand: no source needed, both sides go through the same engine.
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readBoilingPoint } from '../src/chem/boiling-point';
+import { countElectrons } from '../src/chem/electrons';
 import { labelSpec } from '../src/chem/labels';
 import { smilesMolfile } from '../src/chem/molfile';
 import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 import { anotherDensity } from '../src/chem/source-values';
+import { piSystems, solvePi, type PiSystem } from '../src/chem/pi-system';
+import { readSpecies } from '../src/chem/species';
 import { Doc } from '../src/model';
 import { formulaWithCharge, patternIon } from '../src/sheet/isotopes';
 import { annotateText } from '../src/si/ms-parse';
@@ -123,5 +126,52 @@ describe('a wavy bond on a chair', () => {
     expect(centers(chair(null))).toBe(5);
     expect(centers(chair(false))).toBe(4);
     expect(chair(true)).toBe(chair(false));
+  });
+});
+
+describe('Electron Count of a label', () => {
+  const count = (label: string) => { const d = new Doc(); d.edit('x', () => { d.addAtom(0, 0, 6, { label }); }); const c = countElectrons(d, [...d.atoms.keys()][0])[0]; return [c.oxidation, c.electrons]; };
+  it('takes the = or ≡ written in a ligand’s brackets as its bond', () => {
+    // (Grubbs's and Schrock's complexes by the covalent bond classification, Green, J. Organomet. Chem. 1995, 500, 127: an alkylidene and an oxo X2, an alkylidyne and a nitride X3)
+    for (const [label, plain, state, total] of [
+      ['Ru(=CHPh)Cl2(PCy3)2', 'Ru(CHPh)Cl2(PCy3)2', 4, 16], ['Mo(=O)2Cl2', 'MoO2Cl2', 6, 12], ['Re(=O)Cl3(PPh3)2', 'Re(O)Cl3(PPh3)2', 5, 16], ['W(≡CMe)(CO)4Br', 'W(CMe)(CO)4Br', 4, 18], ['W(≡N)Cl3', 'W(N)Cl3', 6, 12],
+      ['Mo(=NAr)(=CHCMe3)(OtBu)2', 'Mo(NAr)(CHCMe3)(OtBu)2', 6, 12],
+    ] as const) expect([label, count(label), count(plain)]).toEqual([label, [state, total], [state, total]]);
+    expect(count('Cr(=C(OMe)Ph)(CO)5')).toEqual([2, 18]);
+  });
+  it('counts an ethylidene, an ethylidyne and an isopropyl by the bonds their first carbon has left', () => {
+    // (the same classification: X2, X3 and X)
+    expect([count('PdCHCH3'), count('PdCCH3'), count('PdCH(CH3)2'), count('PdC(CH3)3'), count('PdCH2CH3')]).toEqual([[2, 12], [3, 13], [1, 11], [1, 11], [1, 11]]);
+  });
+});
+
+describe('Hückel values', () => {
+  /** Atoms [element, charge] with bonds [a, b, order], and what their π system is solved to, by atom. */
+  const solved = (atoms: [number, number][], bonds: [number, number, number][]) => {
+    const d = new Doc(), ids: number[] = [];
+    d.edit('x', () => {
+      atoms.forEach(([z, charge], i) => ids.push(d.addAtom(30 * Math.cos(i), 30 * Math.sin(i), z, { charge }).id));
+      for (const [a, b, order] of bonds) d.addBond(ids[a], ids[b], order as 1 | 2);
+    });
+    const [system] = piSystems(d, ids) as PiSystem[], p = solvePi(system)!;
+    return new Map(system.atoms.map((a, i) => [ids.indexOf(a.id), { h: p.h[i].value, q: Number(p.result.charge[i].toFixed(6)) }]));
+  };
+  it('are the same for the atoms a resonance form makes alike', () => {
+    // (no source needed: the two O of acetate and of nitromethane, the three N of guanidinium and the three O of carbonate are alike by symmetry)
+    const same = (got: ReturnType<typeof solved>, alike: number[]) => { const [first, ...rest] = alike.map((i) => got.get(i)!); for (const x of rest) { expect(x.h).toBe(first.h); expect(x.q).toBeCloseTo(first.q, 5); } };
+    same(solved([[6, 0], [6, 0], [8, 0], [8, -1]], [[0, 1, 1], [1, 2, 2], [1, 3, 1]]), [2, 3]);
+    same(solved([[6, 0], [7, 1], [8, 0], [8, -1]], [[0, 1, 1], [1, 2, 2], [1, 3, 1]]), [2, 3]);
+    same(solved([[6, 0], [7, 1], [7, 0], [7, 0]], [[0, 1, 2], [0, 2, 1], [0, 3, 1]]), [1, 2, 3]);
+    same(solved([[6, 0], [8, 0], [8, -1], [8, -1]], [[0, 1, 2], [0, 2, 1], [0, 3, 1]]), [1, 2, 3]);
+  });
+  it('are the same whichever form of an enolate is drawn', () => {
+    const one = solved([[6, 0], [6, 0], [8, -1]], [[0, 1, 2], [1, 2, 1]]), other = solved([[6, -1], [6, 0], [8, 0]], [[0, 1, 1], [1, 2, 2]]);
+    expect(one).toEqual(other);
+  });
+});
+
+describe('tin(II) typed as a formula', () => {
+  it('has no hydrogens', () => {
+    for (const label of ['SnO', 'SnS', 'SnF2', 'SnBr2', 'SnI2']) expect([label, readSpecies(label)?.graph.atoms.reduce((t, a) => t + (a.hCount ?? 0), 0), typed(label)]).toEqual([label, 0, expect.not.stringContaining('H')]);
   });
 });

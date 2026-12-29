@@ -7,3 +7,6 @@ Fixed: A density given at two temperatures for a solution, such as 37% HCl, is n
 Fixed: A boiling point written after its pressure in two units, "10⁵ Pa: 100 °C (212 °F)", is read at that pressure when another value follows.
 Fixed: Manuscript Check reads the product's ee in "ee (starting material 95% ee) = 99% ee, 90% yield"; it took the starting material's, or none.
 Fixed: The Isotope Pattern table names a charged compound's own ion, such as [M]2- for sulfate, not the adduct chosen in the dialog.
+Fixed: Electron Count reads a = or ≡ written in a ligand's parentheses, as in Ru(=CHPh)Cl2(PCy3)2 and Mo(=O)2Cl2, and counts PdCHCH3, PdCCH3 and PdCH(CH3)2 by the bonds of their first carbon; oxidation states and totals were too low or too high.
+Fixed: Hückel values and charges no longer depend on which resonance form is drawn: the two oxygens of an acetate are now alike.
+Fixed: SnO, SnS, SnF2, SnBr2 and SnI2 are read as tin(II) compounds, without the two hydrogens they were given.
