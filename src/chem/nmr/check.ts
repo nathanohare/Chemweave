@@ -12,7 +12,7 @@ import { mostlyWater, ratioAsOrder } from './exchange';
 import { preferredSolvent, plainChars } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, standsAsShift, type LongNumber } from './long-numbers';
 import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, isCitedPeak, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios, isAcidity, shiftsAfter, withoutDelays } from './frequency';
-import { bareNumbers, withoutRangeLabels, holdsAnotherShift, LABELED_CARBON_BRACKET, outsideBrackets, plainReport, RELAXATION, unreadGroups, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from './shift-labels';
+import { bareNumbers, otherBrackets, withoutRangeLabels, holdsAnotherShift, LABELED_CARBON_BRACKET, outsideBrackets, plainReport, RELAXATION, unreadGroups, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from './shift-labels';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -277,7 +277,7 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
     if (last && last.nuc === m.nuc && (more || !(last.dec || (last.bare && !m.head))) && !another) { last.text += part; last.dec = last.dec || dec(part); last.bare = last.bare || bareList(part); }
     else blocks.push({ nuc: m.nuc, text: part });
   });
-  const lists = blocks.map((b) => parseBlock(b.text, b.nuc));
+  const lists = blocks.map((b) => parseBlock(b.text, b.nuc, text));
   return { lists: lists.filter((l) => l.peaks.length), leftOut: lists.flatMap((l) => (!l.peaks.length && l.longNote ? [l.longNote] : [])) };
 }
 
@@ -316,7 +316,7 @@ function guessNucleus(t: string): CheckNucleus {
   return v.some((x) => x > 20) ? '13C' : '1H';
 }
 
-function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
+function parseBlock(given: string, nuc: CheckNucleus, /** The whole report as typed. */ typed = given): MeasuredList {
   // (as the SI Project reads it: no reference's shift in a bracket before the frequency, and no delay's time)
   const text = withoutEarlyReference(withoutDelays(given));
   const out: MeasuredList = { nuc, peaks: [] };
@@ -423,7 +423,7 @@ function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
       if (out.peaks.length && isCitedPeak(body, m.index, m.index + m[0].length - (m[3] ? 1 : 0))) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (m[3] === undefined && !(m[1].includes('.') && m[2]?.includes('.') && (a >= b ? a - b <= 3 : b - a <= 0.3) && /^[\s,;]{0,6}$/.test(body.slice(peaksEnd, m.index)))) continue;
-      if (a > 20 || b > 20) { if (a > 0 && standsAsShift(body, m.index, m.index + m[1].length)) range.push(a > 20 ? m[1] : m[2]); continue; }
+      if (a > 20 || b > 20) { if (a > 0 && standsAsShift(body, m.index, m.index + m[1].length)) range.push(m[2] === undefined ? m[1] : `${m[1]}–${m[2]}`); continue; }
       if (m[3] === undefined) { peaksEnd = m.index + m[0].length; readAt.push([m.index, peaksEnd]); out.peaks.push({ value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0].trim() }); continue; }
       const whole = peakBracket(body, m.index + m[0].length, closes);
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: body.slice(m.index, whole.end), ...readParen(whole.details, nuc) };
@@ -442,7 +442,7 @@ function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
     // (a count written before its shift, "2CH 130.1": the next shift's)
     let pending: number | undefined;
     // (a label's bracket with another shift among its details, "C-1 (128.4, d, 60.1, d)" or "C-3 (21.4 and minor 20.1)", is left out and named in the note, as in the SI Project)
-    const unread = [...body.matchAll(LABELED_CARBON_BRACKET)].filter((m) => holdsAnotherShift(m[3])).map((m) => [m.index + m[1].length, m.index + m[0].length] as const);
+    const unread = [...body.matchAll(LABELED_CARBON_BRACKET)].filter((m) => holdsAnotherShift(m[3])).map((m) => [m.index + m[1].length, m.index + m[0].length] as const).concat(otherBrackets(body)).sort((x, y) => x[0] - y[0]);
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       const at = m.index;
       while (unread.length && unread[0][1] <= at) unread.shift();
@@ -501,7 +501,7 @@ function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
       const large = m[2] === undefined ? largeShift(a, !m[1].includes('.'), gap, body.slice(m.index + m[1].length, m.index + m[1].length + 24), out.peaks[0]?.value, out.peaks[out.peaks.length - 1]?.value) : 'shift';
       if (large === 'end') break;
       if (large === 'skip') { if (a > MAX_CARBON && standsAsShift(body, m.index, m.index + m[1].length)) range.push(m[1]); if (run) runEnd = re.lastIndex; continue; }
-      if (a < -50 || a > MAX_CARBON) { if (standsAsShift(body, m.index, m.index + m[1].length)) range.push(m[1]); if (whole) re.lastIndex = whole.end; if (run && !whole && (/^\s{0,3},\s{0,3}$/.test(gap) || (!out.peaks.length && !gap.trim()))) runEnd = re.lastIndex; continue; }
+      if (Math.min(a, b) < -50 || Math.max(a, b) > MAX_CARBON) { if (standsAsShift(body, m.index, m.index + m[1].length)) range.push(m[2] === undefined ? m[1] : `${m[1]}–${m[2]}`); if (whole) re.lastIndex = whole.end; if (run && !whole && (/^\s{0,3},\s{0,3}$/.test(gap) || (!out.peaks.length && !gap.trim()))) runEnd = re.lastIndex; continue; }
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: whole ? body.slice(m.index, whole.end) : m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
       if (whole) re.lastIndex = whole.end;
       else if (MULTIPLET_LETTER.test(body.slice(re.lastIndex, re.lastIndex + 5))) re.lastIndex++;
@@ -512,7 +512,7 @@ function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
     }
   }
   const shifts = out.peaks.flatMap((p) => [p.lo, p.hi]);
-  const note = longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(body, readAt), squares });
+  const note = longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(body, readAt, typed), squares, carbon: nuc === '13C' });
   if (note) out.longNote = note;
   return out;
 }

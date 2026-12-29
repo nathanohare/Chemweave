@@ -1020,6 +1020,8 @@ export class NmrPanel {
       const note = solventNote(list.solvent, s.solvent);
       made.set(list.nuc, { list, res, pred: rows, rowIdx, basis, note });
     }
+    // (what another list of the report left out, where that one had no peak to show it with)
+    for (const text of leftOut) made.values().next().value?.res.findings.push({ severity: 'info', text });
     // (a newer prediction of this structure came meanwhile: its own check follows)
     // (or the paste box was opened: it stays open, with what is typed in it; and a list checked since stays)
     if (again && (this.shown.get(i) !== s || st.editing || st.checked !== was)) return;
