@@ -22557,7 +22557,7 @@ function bondMenu(): MenuItem[] {
   if (!bonds.length) return [];
   const all = (f: (b: Bond) => boolean) => bonds.every(f);
   const as = (order: number, display: BondDisplay, label: string): MenuItem =>
-    ({ cmd: `bond-as:${order}:${display}`, label, checked: all((b) => b.order === order && b.display === display) });
+    ({ cmd: `bond-as:${order}:${display}`, label, checked: all((b) => b.order === order && b.display === display && !b.fileOrder) });
   const doubles = all((b) => b.order === 2 && b.display !== 'wavy');
   return [
     { label: 'Single', items: [

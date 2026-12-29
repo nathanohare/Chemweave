@@ -2554,6 +2554,45 @@ export class Doc {
     }
     return out;
   }
+  /**
+   * The atoms the last step took away while some of their structure stayed, each with the atom to know that
+   * structure by from now on (a slide's animations name a structure by one of its atoms): of what the atom held
+   * together, the largest part left, by its lowest id.
+   */
+  lastAtomsGone(): Map<number, number> {
+    const out = new Map<number, number>();
+    const step = this.undoStack[this.undoStack.length - 1];
+    const gone = new Map<number, number[]>();
+    for (const [key, was] of step?.before ?? []) if (key[0] === 'a' && was && !this.atoms.has(Number(key.slice(1)))) gone.set(Number(key.slice(1)), []);
+    if (!gone.size) return out;
+    for (const [key, was] of step.before) {
+      if (key[0] !== 'b' || !was) continue;
+      const { a1, a2 } = was as Bond;
+      gone.get(a1)?.push(a2);
+      gone.get(a2)?.push(a1);
+    }
+    const seen = new Set<number>();
+    for (const start of gone.keys()) {
+      if (seen.has(start)) continue;
+      seen.add(start);
+      const lost = [start], left = new Set<number>();
+      // bounded: each atom taken away is put in the list once
+      for (let k = 0; k < lost.length; k++) for (const n of gone.get(lost[k])!) {
+        if (!gone.has(n)) { if (this.atoms.has(n)) left.add(n); } else if (!seen.has(n)) { seen.add(n); lost.push(n); }
+      }
+      let best: number | null = null, most = 0;
+      const looked = new Set<number>();
+      for (const id of left) {
+        if (looked.has(id)) continue;
+        const f = this.fragmentOf(id);
+        let low = id;
+        for (const x of f) { looked.add(x); if (x < low) low = x; }
+        if (f.size > most || (f.size === most && best !== null && low < best)) { most = f.size; best = low; }
+      }
+      if (best !== null) for (const id of lost) out.set(id, best);
+    }
+    return out;
+  }
   /** The last step on the undo list (to amend later only that step: Doc.amend's onto). */
   lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
   private redoStack: UndoEntry[] = [];

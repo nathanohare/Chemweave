@@ -226,7 +226,7 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     else if (plus ? (isMetal(z) && !/^(?:Li|Na|K|Rb|Cs|Ag)$/.test(el)) || /^(?:Si4|Ge4|Sb[35])$/.test(el + digit) : /^(?:S|Se|Te)$/.test(el) && digit === '2') { sub.delete(at); sup.add(at).add(at + 1); }
   }
   // (the sign of an ion with a charge of one, which has no number: [PF6]-, NH4+, Na+)
-  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|\]|\+[\dA-Z[(]|[-−–][A-Za-z]|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))|[+\-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {
+  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|\]|\+(?:[\dA-Z[(]|e[-−–])|[-−–](?:[A-Za-z[]|(?=[,/]|\s+(?:and|or|to)\s))|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))|[+\-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {
     const at = m.index! + 1;
     if (!sup.has(at) && singlyCharged(text, at)) sup.add(at);
   }
@@ -236,8 +236,8 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
 /** Ions with no count in them that a minus after them makes: a word such as "Ph-" or "TBS-" ends in a hyphen instead. */
 const PLAIN_ANIONS: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'OH', 'HO', 'SH', 'HS', 'CN', 'NC', 'SCN', 'NCS', 'OCN', 'NCO', 'OAc', 'AcO', 'OTf', 'TfO', 'OTs', 'TsO', 'OMs', 'MsO', 'OMe', 'MeO', 'OEt', 'EtO', 'OtBu', 'tBuO', 'OPh', 'PhO', 'ClO', 'HCOO', 'PhCOO', 'PhS', 'MeS', 'EtS', 'BArF']);
 
-/** One element with a number and a sign after it, not part of a longer word: Fe3+, N3-. */
-const LONE_ION = notAfter(/(\d{0,2})([A-Z][a-z]?)([2-6])(\+(?=[[\]]|\+[\dA-Z[(]|[-−–][A-Za-z])|[+\-−–](?=$|[\s,;:/)→]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g, /[A-Za-z\d)\]+\-−–]/);
+/** One element with a number and a sign after it, not part of a longer word: Fe3+, N3-; also after the plus between two reagents, Fe2++Cu2+, and before a hyphen that hangs in a list, Fe2+- and Fe3+-catalyzed. */
+const LONE_ION = notAfter(/(\d{0,2})([A-Z][a-z]?)([2-6])(\+(?=[[\]]|\+(?:[\dA-Z[(]|e[-−–])|[-−–](?:[A-Za-z[]|(?=[,/]|\s+(?:and|or|to)\s)))|[+\-−–](?=$|[\s,;:/)→]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g, /[A-Za-z\d)\]\-−–]/);
 
 /** A word that "F- and" before it shares its end with: bromoarenes, chlorinated, substituted. (A class of compounds, not a reagent such as chloroform or chlorobenzene.) */
 const SHARED = /^(?:(?:di|tri|tetra|per)?(?:fluoro|chloro|bromo|iodo|halo|cyano|azido|alkoxy)(?:(?:hetero)?ar(?:ene|yl)|alk(?:an|en|yn|yl))|(?:fluorin|chlorin|bromin|iodin|halogen)ated|substituted|containing|bearing)/i;
@@ -273,6 +273,8 @@ function singlyCharged(text: string, at: number): boolean {
     else if (!depth && !/[A-Za-z\d]/.test(c)) break;
     from--;
   }
+  // (an electron of a half-reaction, Fe3+ + e- and 2e-)
+  if (/^\d{0,2}e$/.test(text.slice(from, at))) return text[at] !== '+' && !/[-−–]/.test(text[from - 1] ?? '') && !leadsList(text.slice(at + 1, at + 200));
   const ion = text.slice(from, at).replace(/^\d+(?=[A-Z[(])/, ''), plus = text[at] === '+';
   // (part of a longer word, 4-Cl- and DIBAL-H-: a hyphen)
   if (/[-−–]/.test(text[from - 1] ?? '')) return plus && /(?:^|[^A-Za-z\d])[nst]$/.test(text.slice(Math.max(0, from - 3), from - 1)) && /^(?:Bu|Pr|Pent|Hex|Oct)4[NP]$/.test(ion);
