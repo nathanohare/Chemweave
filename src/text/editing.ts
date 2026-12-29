@@ -924,13 +924,13 @@ export class TextEditing {
   /** The looks of the characters from `from` up to `to` (a few words, without going through the whole text). */
   looksBetween(from: number, to: number): CharLook[] {
     if (this.lookCache?.t === this.t) return this.lookCache.looks.slice(from, to);
-    const out: CharLook[] = [];
+    const out: CharLook[] = [], partsOf = rt.formulaReader(this.t.runs);
     let at = 0;
     for (const [k, r] of this.t.runs.entries()) {
       const n = r.text.length;
       if (at + n > from && at < to) {
         const italic = !!r.italic;
-        const parts = r.formula && !r.sub && !r.sup ? rt.formulaRunParts(this.t.runs, k) : null;
+        const parts = r.formula && !r.sub && !r.sup ? partsOf(k) : null;
         const pos: CharLook['pos'][] = [];
         if (parts) for (const p of parts) for (let i = 0; i < p.text.length; i++) pos.push(p.pos);
         for (let i = Math.max(0, from - at); i < Math.min(n, to - at); i++) out.push({ pos: r.sub ? 'sub' : r.sup ? 'sup' : parts ? pos[i] : 'base', italic });
@@ -943,11 +943,11 @@ export class TextEditing {
 
   looks(): CharLook[] {
     if (this.lookCache?.t === this.t) return this.lookCache.looks;
-    const looks: CharLook[] = [];
+    const looks: CharLook[] = [], partsOf = rt.formulaReader(this.t.runs);
     for (const [k, r] of this.t.runs.entries()) {
       const italic = !!r.italic;
       if (r.sub || r.sup) for (let i = 0; i < r.text.length; i++) looks.push({ pos: r.sub ? 'sub' : 'sup', italic });
-      else if (r.formula) for (const p of rt.formulaRunParts(this.t.runs, k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic, derived: true });
+      else if (r.formula) for (const p of partsOf(k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic, derived: true });
       else for (let i = 0; i < r.text.length; i++) looks.push({ pos: 'base', italic });
     }
     this.lookCache = { t: this.t, looks };

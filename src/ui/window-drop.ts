@@ -162,11 +162,12 @@ export function keyBehindWindow(e: Event, root: ParentNode = document): boolean 
 
 /**
  * Whether a key is not for the page: it was pressed in a window, in one of `parts` (a selector: a
- * menu, the File page), or behind a modal window.
+ * menu, the File page), or behind a modal window. The User Guide and What's New are windows too: what
+ * is pasted while one of them has the focus must not go into the drawing or document behind it.
  */
 export function keyNotForPage(e: Event, parts = ''): boolean {
   const t = e.target;
-  return (t instanceof Element && !!t.closest(parts ? `dialog, ${parts}` : 'dialog')) || keyBehindWindow(e);
+  return (t instanceof Element && !!t.closest(parts ? `dialog, .guide-window, ${parts}` : 'dialog, .guide-window')) || keyBehindWindow(e);
 }
 
 /**

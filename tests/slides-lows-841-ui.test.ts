@@ -70,39 +70,40 @@ describe('Updates ▸ the update offer names the channel it checked', () => {
 });
 
 describe("Help ▸ What's New while an update is offered", () => {
-  it('shows the notes, and the offer comes back when they close', () => {
-    const host = { unkept: () => [], skipped: () => null, skip: noop, channel: () => 'latest' as const, openPage: noop, closing: async () => {} };
-    const ui = new UpdateUI(host);
-    const call = (name: string, ...a: unknown[]) => (ui as unknown as Record<string, (...x: unknown[]) => void>)[name](...a);
-    call('offer', { version: '9.9.9', notes: 'Added: Something.', install: async () => {} });
-    call('showWhatsNew', [{ version: '0.1.9', notes: 'Fixed: Something.' }], '0.1.9');
-    const notes = document.querySelector<HTMLElement>('.update-box.whats-new');
-    expect(notes).not.toBeNull();
-    const offer = [...document.querySelectorAll<HTMLElement>('.update-box')].find((b) => !b.classList.contains('whats-new'))!;
-    expect(offer.hidden).toBe(true);
-    [...notes!.querySelectorAll('button')].find((b) => b.textContent === 'Close')!.click();
-    expect(offer.isConnected && !offer.hidden).toBe(true);
-  });
-
   const whatsNewHost = () => ({ unkept: () => [], skipped: () => null, skip: noop, channel: () => 'latest' as const, openPage: noop, closing: async () => {} });
-  const offerBox = () => [...document.querySelectorAll<HTMLElement>('.update-box')].find((b) => !b.classList.contains('whats-new'));
+  const offerBox = () => document.querySelector<HTMLElement>('.update-box');
+  const news = () => document.querySelector<HTMLElement>('.whats-new');
+  beforeEach(() => {
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ versions: [{ version: '0.1.9', date: '', changes: [[2, 'Canvas: something works.']] }] }) }));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('shows the changes, and the offer comes back when they close', async () => {
+    const ui = new UpdateUI(whatsNewHost());
+    (ui as unknown as { offer: (r: unknown) => void }).offer({ version: '9.9.9', notes: 'Added: Something.', install: async () => {} });
+    await ui.whatsNew();
+    expect(news()?.hidden).toBe(false);
+    expect(offerBox()!.hidden).toBe(true);
+    news()!.querySelector<HTMLButtonElement>('.gw-close')!.click();
+    expect(offerBox()!.isConnected && !offerBox()!.hidden).toBe(true);
+  });
 
   it('File ▸ Check for Updates shows its offer at once, closing the notes', async () => {
     const ui = new UpdateUI(whatsNewHost());
-    (ui as unknown as { showWhatsNew: (f: unknown[], n: string) => void }).showWhatsNew([{ version: '0.1.9', notes: 'Fixed: Something.' }], '0.1.9');
+    await ui.whatsNew();
     await ui.check();
     const offer = offerBox();
     expect(offer?.isConnected && !offer.hidden).toBe(true);
-    expect(document.querySelector('.update-box.whats-new')).toBeNull();
+    expect(news()!.hidden).toBe(true);
   });
 
-  it('an offer waiting under the notes shows when the notes leave the page some other way', async () => {
+  it('an offer found while the window is open waits until it closes', async () => {
     const ui = new UpdateUI(whatsNewHost());
-    (ui as unknown as { showWhatsNew: (f: unknown[], n: string) => void }).showWhatsNew([{ version: '0.1.9', notes: 'Fixed: Something.' }], '0.1.9');
+    await ui.whatsNew();
     await ui.quietCheck();
     const offer = offerBox()!;
     expect(offer.hidden).toBe(true);
-    document.querySelector('.update-box.whats-new')!.remove();
+    news()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await new Promise((r) => setTimeout(r, 0));
     expect(offer.hidden).toBe(false);
   });
@@ -114,7 +115,7 @@ describe("Help ▸ What's New while an update is offered", () => {
     const offer = offerBox()!;
     [...offer.querySelectorAll('button')].find((b) => b.textContent === 'Install and Restart')!.click();
     await new Promise((r) => setTimeout(r, 0));
-    (ui as unknown as { showWhatsNew: (f: unknown[], n: string) => void }).showWhatsNew([{ version: '0.1.9', notes: 'Fixed: Something.' }], '0.1.9');
+    await ui.whatsNew();
     expect(offer.hidden).toBe(false);
     fail(new Error('no disk space'));
     await new Promise((r) => setTimeout(r, 0));
