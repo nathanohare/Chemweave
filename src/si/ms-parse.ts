@@ -141,8 +141,11 @@ const FOOT = () => guarded(/(?<f>[a-h])\b|\[(?<g>[a-h])\](?![A-Za-z])|\^(?<h>[a-
 const DESCRIPTOR = String.raw`\d*[RSEZ]\*?`;
 export const ID_PREFIX = String.raw`(?:\((?:[±+-]|${DESCRIPTOR}(?:,\s*${DESCRIPTOR})*|rac|rel)\)-|ent-|rac-|rel-|cis-|trans-|meso-|syn-|anti-)`;
 export const ID_RE = new RegExp(String.raw`^${ID_PREFIX}?(?:S|SI-)?\d{1,3}[a-z]{0,3}'*$`);
-/** An ID with capital letters after its number, "3A", "S4B", "(S)-3A": one only where capitalIdFits says so ("2H", "1M" and "4A MS" are none). */
-const CAPITAL_ID_RE = new RegExp(String.raw`^(${ID_PREFIX}?(?:S|SI-)?)(\d{1,3})([A-Z]{1,2})'*$`);
+/** An ID with capital letters after its number, "3A", "S4B", "(S)-3A": one only where capitalIdFits says so ("2H", "1M" and "4A MS" are none): what is before its number, the number and its letters. */
+function capitalId(t: string): RegExpExecArray | null {
+  const m = /^(\S{0,40}?)(\d{1,3})([A-Z]{1,2})'*$/.exec(t);
+  return m && ID_RE.test(m[1] + m[2]) ? m : null;
+}
 /** What names compounds before their IDs. */
 const COMPOUND_WORD = /^\(?(?:compounds?|cmpds?\.?|products?|substrates?|intermediates?|adducts?|isomers?|diastereomers?|enantiomers?|derivatives?|analog(?:ue)?s?|precursors?|ligands?|catalysts?)$/i;
 /** What is numbered or measured with a number and a capital letter and is no compound. (NO_COMPOUND in si-import.ts is that of a heading.) */
@@ -154,21 +157,21 @@ const NO_CAPITAL_ID = /^(?:1[01]B|13C|1[57]N|1[78]O|1H|2H|3H|19F|31P|\d+(?:[MK]G
 /**
  * Whether the word `at` of a text, "3A", is a compound's ID: after "compound" or "product", or in a list after it ("compounds 3A, 3B and 3C"), with a stereo
  * prefix or an S; A and B anywhere but beside what numbers something else ("Figures 2A and 2B", "4A MS"); any letter where the same text has that number with
- * an ID's A or B, or where its value stands right after it at the text's start ("3C, 92%").
+ * an ID's A or B (`series`), or where its value stands right after it at the text's start ("3C, 92%").
  */
-function capitalIdFits(toks: readonly string[], at: number): boolean {
+function capitalIdFits(toks: readonly string[], at: number, series: () => ReadonlySet<string>): boolean {
   const bare = (t: string | undefined): string => trimChars(t ?? '', '()[].,;:');
-  const m = CAPITAL_ID_RE.exec(bare(toks[at]).replace(/^(?=[^()]{0,30}\)-)/, '('));
+  const m = capitalId(bare(toks[at]).replace(/^(?=[^()]{0,30}\)-)/, '('));
   if (!m || NO_CAPITAL_ID.test(m[2] + m[3]) || NO_COMPOUND_AFTER.test(toks[at + 1] ?? '')) return false;
   let k = at - 1;
-  // bounded: each pass goes one word back, over the other IDs of the list
-  while (k >= 0 && (/^(?:and|or|to|through|&|-)$/i.test(toks[k]) || ID_RE.test(bare(toks[k])) || CAPITAL_ID_RE.test(bare(toks[k])))) k--;
+  // bounded: each pass goes one word back over the other IDs of the list, 60 at most
+  while (k >= 0 && at - k < 60 && (/^(?:and|or|to|through|&|-)$/i.test(toks[k]) || ID_RE.test(bare(toks[k])) || capitalId(bare(toks[k])))) k--;
   const head = toks[k] ?? '';
   if (COMPOUND_WORD.test(head)) return true;
   if (NO_COMPOUND_WORD.test(head)) return false;
   if (m[1] || /^[AB]$/.test(m[3])) return true;
   if (at === 0 && !/^[HMKNVW]$/.test(m[3]) && /^[~≈<>≥≤]?\d{1,3}(?:\.\d+)?%/.test(toks[1] ?? '')) return true;
-  return toks.some((t, n) => n !== at && (bare(t) === `${m[2]}A` || bare(t) === `${m[2]}B`) && capitalIdFits(toks, n));
+  return series().has(m[2]);
 }
 /** Whether an ID has a letter after its number, "3c" or "3C": more of a label than a bare number. */
 const LETTERED = /\d[A-Za-z]/;
@@ -370,13 +373,17 @@ export function findIds(text: string): string[] {
   // (commas inside a stereo prefix such as "(S,S)-3b" don't split it)
   const t = normalize(text).replace(new RegExp(String.raw`\(${DESCRIPTOR}(?:\s*,\s*${DESCRIPTOR})+\)-`, 'g'), (m) => m.replace(/\s*,\s*/g, '\x00'));
   const toks = t.split(/[\s,;/]+/).filter(Boolean).map((x) => x.replace(/\x00/g, ','));
+  const none = new Set<string>();
+  let found: Set<string> | undefined;
+  /** The numbers that have an ID's A or B in this text. */
+  const series = (): Set<string> => (found ??= new Set(toks.flatMap((x, n) => { const m = /^\D{0,20}(\d{1,3})[AB]\W{0,6}$/.exec(x); return m && capitalIdFits(toks, n, () => none) ? [m[1]] : []; })));
   toks.forEach((raw, n) => {
     if (n && NOT_ID_BEFORE.test(toks[n - 1])) return;
     if (/^\(\d+\)$/.test(raw)) return; // "(4)": an equation number
     if (/^\d+\.$/.test(raw)) return; // "2. H2O": a numbered step
     let tok = trimEndChars(raw, '.,;:');
     if (!(tok.startsWith('(') && tok.includes(')-'))) tok = trimChars(tok, '()[]');
-    if (tok && ((ID_RE.test(tok) && !/^\d{4}$/.test(tok)) || (CAPITAL_ID_RE.test(tok) && capitalIdFits(toks, n)))) out.push(tok);
+    if (tok && ((ID_RE.test(tok) && !/^\d{4}$/.test(tok)) || (capitalId(tok) && capitalIdFits(toks, n, series)))) out.push(tok);
   });
   return out;
 }
@@ -841,7 +848,7 @@ export function tableRecords(table: Table): Rec[] {
   const out: Rec[] = [];
   for (const f of rows) {
     const pid = String(f.product_id ?? '');
-    if (!pid || !(ID_RE.test(pid) || CAPITAL_ID_RE.test(pid))) continue;
+    if (!pid || !(ID_RE.test(pid) || capitalId(pid))) continue;
     const rec: Rec = { ids: [pid], text: Object.entries(f).filter(([k]) => k !== 'footnotes').map(([k, v]) => `${k}: ${String(v)}`).join(' | '), entry: f.entry ?? '' };
     if (ids.filter((x) => x === pid).length === 1) {
       for (const k of ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion']) {
@@ -1121,7 +1128,7 @@ export function namesWithIds(text: string): [string, string][] {
   const out: [string, string][] = [];
   for (const m of all(/\(\s*([^()\s,;]{1,14})\s*\)/g, t)) {
     const label = m[1];
-    if (!(ID_RE.test(label) || (CAPITAL_ID_RE.test(label) && findIds(`${t.slice(Math.max(0, m.index - 80), m.index)} ${label}`).includes(label))) || (/^\d+$/.test(label) && label.length > 2)) continue;
+    if (!(ID_RE.test(label) || (capitalId(label) && findIds(`${t.slice(Math.max(0, m.index - 80), m.index)} ${label}`).includes(label))) || (/^\d+$/.test(label) && label.length > 2)) continue;
     const before = t.slice(0, m.index).trimEnd();
     const ws = before.split(' ');
     if (!ws.length || !ws[ws.length - 1]) continue;
