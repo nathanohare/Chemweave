@@ -18918,6 +18918,7 @@ const updates = new UpdateUI({
   unkept: () => ws.tabs.filter((t) => t.dirty && t.si && !siFileStates.has(t.si)).map((t) => t.name),
   skipped: () => skipVersion,
   skip: (v) => { skipVersion = v; storeSettings(); },
+  updatedFrom: () => updatedFrom,
   channel: () => updateChannel,
   openPage: (url) => openWebPage(url),
   // as when the window closes: the recovery copies and lock files aren't needed
@@ -18974,6 +18975,8 @@ const updates = new UpdateUI({
 });
 /** The desktop app's version when it last ran (for What's New after an update). */
 let lastVersion: string | null = null;
+/** The version before the last update (Help ▸ What's New shows the changes since it). */
+let updatedFrom: string | null = null;
 for (const el of document.querySelectorAll<HTMLElement>('.desktop-only')) el.hidden = !canUpdate;
 let versionText = canUpdate ? '' : 'Web version';
 void Promise.all([appVersion(), portableInfo()]).then(([v, portable]) => {
@@ -20087,6 +20090,7 @@ function currentSettings(): Settings {
     reviewName: reviewAuthor(),
     skipVersion,
     lastVersion,
+    updatedFrom,
     recentFiles,
     recentSymbols,
     kbColumns,
@@ -20402,6 +20406,7 @@ function applySettings(s: Settings): void {
   setNewDocDesign(s.docDesign);
   skipVersion = s.skipVersion;
   lastVersion = s.lastVersion;
+  updatedFrom = s.updatedFrom;
   recentFiles = s.recentFiles;
   recentSymbols = s.recentSymbols;
   kbColumns = s.kbColumns;
@@ -20481,6 +20486,7 @@ void loadSettings((msg) => flash(msg, 12000)).then((s) => {
     const before = lastVersion;
     if (before === now) return;
     lastVersion = now;
+    if (before) updatedFrom = before;
     storeSettings();
     if (before) setTimeout(() => void updates.whatsNewNote(before, now), 2500);
   });
@@ -24427,7 +24433,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing
 // Style) apply to that file; their Set as Default is for new files too.
 /** Settings that change by themselves (recent files, pane sizes): never part of a page's changes. */
-const RUNNING_SETTINGS = ['recentFiles', 'recentSymbols', 'kbColumns', 'rgroupColumns', 'lastVersion', 'welcomed', 'welcomeOff', 'skipVersion', 'splitWidth', 'slidePaneWidth', 'notesHeight', 'fileTypesOffered', 'wordObjectsOffered'];
+const RUNNING_SETTINGS = ['recentFiles', 'recentSymbols', 'kbColumns', 'rgroupColumns', 'lastVersion', 'updatedFrom', 'welcomed', 'welcomeOff', 'skipVersion', 'splitWidth', 'slidePaneWidth', 'notesHeight', 'fileTypesOffered', 'wordObjectsOffered'];
 const settingsHost: SettingsHost = {
   snapshot: () => {
     const s = JSON.parse(JSON.stringify(currentSettings())) as Record<string, unknown>;
