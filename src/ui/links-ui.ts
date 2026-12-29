@@ -10,7 +10,7 @@ import { baseName, joinPath, sepOf, trimEndSep, windowsPath, networkPath } from 
 import { onAnotherComputer } from '../io/network-place';
 import { SHOW_TOOLS, describeLink, doiOf, filePath, joinPlace, keyOfLink, linkKind, normalizeLink, slideOfLink, splitPlace, type LinkKind, type LinkPlace } from '../links';
 import { askOpen, shownPath } from './confirm';
-import { BLANK_START, INVISIBLE_START, blankEnd } from '../text/invisible';
+import { BLANK_START, INVISIBLE_START, linkEnd } from '../text/invisible';
 import { macKeys } from './mac-keys';
 import { shownUrl, withoutPassword, withoutPasswords } from '../web-error';
 
@@ -87,12 +87,11 @@ export async function followLink(given: string): Promise<void> {
   // as nothing (invisible.ts BLANK_START, the same set a copied link is judged by, own-copy.ts
   // allowedLink), as the link it is: ' ms-msdt:' is still another program's address, ' https://'
   // still a web page; coordinators #808, from #908)
-  // (and past those after it, as allowedLink does, but for the variation selector that belongs to the
-  // character before it, as in ❤️, and for spaces alone, which can end a file's name)
+  // (and past those after it, as allowedLink does, but for those that belong to the emoji before them,
+  // as in ❤️ or a flag of Scotland (linkEnd), and for spaces alone, which can end a file's name)
   // (a place in this file is written #name, never with a space before it: ' #notes.cdxml' is a file)
   const spacedFile = /^[ \u00a0]+#/.test(given.replace(INVISIBLE_START, ''));
-  let end = blankEnd(given);
-  if (/^[\ufe00-\ufe0f]/.test(given.slice(end))) end++;
+  const end = linkEnd(given);
   if (!/^ +$/.test(given.slice(end)) || (!spacedFile && linkKind(given.replace(BLANK_START, '')) !== 'file')) given = given.slice(0, end);
   const link = given.replace(BLANK_START, '');
   const kind = spacedFile ? 'file' : linkKind(link);

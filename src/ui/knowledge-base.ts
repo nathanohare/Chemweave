@@ -13,7 +13,7 @@ import { addCloseX } from './window-x';
 import { BUILT_IN_TABLES, LATER_ROWS, LATER_TABLES } from '../kb/data';
 import { explainPieces, glossaryEntry } from '../kb/glossary';
 import { CANONICAL_ROWS, COL_MAX, COL_MIN, LINKS_COL, PRESENT, filterValues, findRows, groupRows, inlineGroups, isCas, isKbTable, layoutId, looksLikeSmiles, moveColumn, orderColumns, parseUserTable, sortRows, tableTsv, type KbColumn, type KbLayout, type KbTable, type RowMatch } from '../kb/tables';
-import { bestSolventHeading, isNmrSolventName, isSolventHeading, looksDeuterated, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
+import { bestSolventHeading, isNmrSolventName, isSolventHeading, listsNmrSolvents, looksDeuterated, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
 import { showContextMenu } from './context-menu';
 import { ask } from './ask';
 import { drawToolsRow, type DrawToolsHost } from './draw-tools';
@@ -120,12 +120,12 @@ function solventColumn(t: KbTable): KbColumn | undefined {
   // (or one whose names all say they are deuterated, CD3NO2 and other solvents not listed)
   const firstCells = () => t.rows.map((r) => r?.[first.key]).filter((v): v is string => typeof v === 'string' && v.trim() !== '');
   const firstNamesSolvents = !!first && isSolventHeading(first.label)
-    && (t.rows.some((r) => isNmrSolventName(r?.[first.key])) || ((cs) => cs.length > 0 && cs.every(looksDeuterated))(firstCells()));
+    && (t.rows.some((r) => isNmrSolventName(r?.[first.key])) || listsNmrSolvents(firstCells()));
   const perSolvent = !firstNamesSolvents && (multiPerNucleus || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label)));
   const isSolCol = (c: KbColumn) => !c.shift && !c.hidden && !c.picture && c.filter !== 'present' && isSolventHeading(c.label);
   // (the best such column, so a later Medium column never overrides an earlier Solvent one)
   // (a first column counts only when all it lists are NMR solvents: acetone, ethyl acetate and water (D2O) under "Solvent" are the impurities)
-  return bestSolventHeading(t, (c, k) => isSolCol(c) && (k > 0 || (!perSolvent && firstCells().every(looksDeuterated))))?.col;
+  return bestSolventHeading(t, (c, k) => isSolCol(c) && (k > 0 || (!perSolvent && listsNmrSolvents(firstCells()))))?.col;
 }
 
 export { matchSolvent };

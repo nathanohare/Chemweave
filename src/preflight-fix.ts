@@ -52,16 +52,30 @@ function labelNeed(where: Rect[], sizes: number[], want: number, labels: Rect[],
 /** Runs made bigger by `f` (runs with no size take `base`, the size they are drawn at, first). */
 const bigger = (runs: TextRun[], f: number, base: number): TextRun[] => runs.map((r) => ({ ...r, size: round2((r.size ?? base) * f) }));
 
-/** A table whose text in the places `where` is made just big enough, cell by cell, with the box it then takes; null when none of them is in it. */
-function enlargeTable(s: Shape, t: TableData, base: number, where: Rect[], sizes: number[], want: number, layout: (t: TableData) => TableLayout, used: Set<number>): Partial<Shape> | null {
+/** The middle of each place found, by how far down it is, so a table's cell looks only at those beside it. */
+type Middles = { i: number; x: number; y: number }[];
+const middlesOf = (where: Rect[]): Middles => where.map((r, i) => ({ i, x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 })).filter((m) => !Number.isNaN(m.y)).sort((a, b) => a.y - b.y);
+/** The places (by number) whose middle is in a box. */
+function middlesIn(middles: Middles, box: Rect): number[] {
+  let lo = 0, hi = middles.length;
+  // bounded: halved each time
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (middles[mid].y < box.y1) lo = mid + 1; else hi = mid; }
+  const out: number[] = [];
+  for (let k = lo; k < middles.length && middles[k].y <= box.y2; k++) if (middles[k].x >= box.x1 && middles[k].x <= box.x2) out.push(middles[k].i);
+  return out;
+}
+
+/** A table whose text in the places found (`middles`) is made just big enough, cell by cell, with the box it then takes; null when none of them is in it. */
+function enlargeTable(s: Shape, t: TableData, base: number, sizes: number[], want: number, layout: (t: TableData) => TableLayout, used: Set<number>, middles: Middles): Partial<Shape> | null {
   const lay = layout(t), size = tableSize(t, base);
   let changed = false;
   const made = (runs: TextRun[], at: Rect, own: number): TextRun[] => {
     const box = { x1: s.x1 + at.x1, y1: s.y1 + at.y1, x2: s.x1 + at.x2, y2: s.y1 + at.y2 };
     // (a place is in one text: not one only touching its edge, nor one of a caption over the table. A structure
     // in a cell is above the cell's text: its small labels are the atom labels', below)
-    const inside = where.map((_, i) => i).filter((i) => { if (used.has(i)) return false; const x = (where[i].x1 + where[i].x2) / 2, y = (where[i].y1 + where[i].y2) / 2; return x >= box.x1 && x <= box.x2 && y >= box.y1 && y <= box.y2; });
-    const f = Math.max(1, ...inside.map((i) => (sizes[i] > 0 ? want / sizes[i] : 1)));
+    const inside = middlesIn(middles, box).filter((i) => !used.has(i));
+    let f = 1;
+    for (const i of inside) if (sizes[i] > 0) f = Math.max(f, want / sizes[i]);
     if (f <= 1.0001) return runs;
     for (const i of inside) used.add(i);
     changed = true;
@@ -86,6 +100,7 @@ export function enlargeText(doc: Doc, issue: PreflightIssue, ctx: FixContext): b
   if (!where.length || !(want > 0)) return false;
   let changed = false;
   const used = new Set<number>();
+  let middles: Middles | null = null;
   doc.edit('Enlarge Small Text', () => {
     for (const c of [...doc.captions.values()]) {
       if (c.hidden) continue;
@@ -106,7 +121,7 @@ export function enlargeText(doc: Doc, issue: PreflightIssue, ctx: FixContext): b
       }
       if (s.table) {
         const base = doc.style.captionSize;
-        const patch = enlargeTable(s, s.table, base, where, sizes, want, ctx.tableLayout ?? ((t) => layoutTable(t, base, (x, sz, _f, st) => arialWidth(x, sz, st.includes('bold')))), used);
+        const patch = enlargeTable(s, s.table, base, sizes, want, ctx.tableLayout ?? ((t) => layoutTable(t, base, (x, sz, _f, st) => arialWidth(x, sz, st.includes('bold')))), used, (middles ??= middlesOf(where)));
         if (patch) { doc.updateShape(s.id, patch); changed = true; }
         continue;
       }
