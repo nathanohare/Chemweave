@@ -216,7 +216,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
   // the bold text, runs side by side as one (a letter or prime typed with Track Changes on, or in another color, is a run of its
   // own), and deleted text apart, as it is no part of a number that stays (lettersAfter)
   const original = isOriginal(scope.gone);
-  type Bold = { text: string; places: number[]; revs: string[]; del: boolean };
+  type Bold = { text: string; places: number[]; revs: string[]; /** Whether each character is in italics. */ slant: boolean[]; del: boolean };
   const bold: Bold[] = [];
   let live: Bold | null = null, cut: Bold | null = null;
   runs.forEach((r, i) => {
@@ -225,10 +225,10 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
     if (!del) cut = null;
     if (!reads) { cut = null; if (!del) live = null; return; }
     let to: Bold | null = del ? cut : live;
-    if (!to) { to = { text: '', places: [], revs: [], del }; bold.push(to); if (del) cut = to; else live = to; }
+    if (!to) { to = { text: '', places: [], revs: [], slant: [], del }; bold.push(to); if (del) cut = to; else live = to; }
     to.text += r.text;
-    const rev = parseRev(r.rev), who = rev ? `${rev.kind} ${rev.author}` : '';
-    for (let k = 0; k < r.text.length; k++) { to.places.push(starts[i] + k); to.revs.push(who); }
+    const rev = parseRev(r.rev), who = rev ? `${rev.kind} ${rev.author}${rev.over ? ` over ${rev.over.author}` : ''}` : '';
+    for (let k = 0; k < r.text.length; k++) { to.places.push(starts[i] + k); to.revs.push(who); to.slant.push(!!r.italic); }
   });
   // digits beside each other of which one is deleted and the other was there before too: parts of one number (12 with its 2 deleted), as
   // read without what was put in (also in a view that hides the deleted text: rejecting brings it back)
@@ -251,9 +251,11 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
     // (hidden text has no place in the text read)
     was = { at: hidden ? -1 : starts[i] + r.text.length - 1, digit: digit(r.text[r.text.length - 1]), del };
   });
-  for (const { text, places, revs, del } of bold) {
+  for (const { text, places, revs, slant, del } of bold) {
     for (const m of text.matchAll(ID_TOKEN)) {
-      const a = places[m.index!], b = places[m.index! + m[0].length - 1] + 1;
+      // (a second letter in another look than the first is no part of them, as lettersAfter reads them back)
+      const from = m.index! + m[1].length, letters = m[2].length > 1 && /^[a-z]{2}/.test(m[2]) && slant[from] !== slant[from + 1] ? m[2][0] : m[2];
+      const a = places[m.index!], b = places[from + letters.length - 1] + 1;
       // (a run may go on past the references' heading: one bold run over several paragraphs)
       if (a >= stop) break;
       const before = full.slice(Math.max(0, a - 48), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
@@ -268,7 +270,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
       if (!full.slice(lineStart, a).trim() && /^[.)]\s+\p{Lu}/u.test(after)) continue;
       if (scope.paras && HEADING_STYLE.test(scope.paras[paraAt(a)]?.style ?? '')) continue;
       const digits = places[m.index! + m[1].length - 1] + 1;
-      out.push({ at: a, digits, end: b, num: m[1], letters: m[2], del, split: parted.has(a) || parted.has(digits - 1) || digits - a !== m[1].length || revs.slice(m.index!, m.index! + m[1].length).some((x) => x !== revs[m.index!]) });
+      out.push({ at: a, digits, end: b, num: m[1], letters, del, split: parted.has(a) || parted.has(digits - 1) || digits - a !== m[1].length || revs.slice(m.index!, m.index! + m[1].length).some((x) => x !== revs[m.index!]) });
     }
   }
   // (in order, without a deleted number in the middle of one that stays)
@@ -791,7 +793,9 @@ const label = (c: Col): string => (c === 'yield' ? 'yield' : c);
 function agreeYield(manuscript: string, si: string): boolean {
   const mine = yieldValues(si);
   const outside = yieldValues(manuscript.replace(/[([][^)\]]*[)\]]/g, ' '));
-  const theirs = outside.length ? outside : yieldValues(manuscript);
+  const inside = /[<>≥≤]?\s*\d+(?:\.\d+)?(?:\s*%)?/.exec(manuscript);
+  // ("n.d. (24 h)", "quant. (95% ee)": what is in the brackets may be no yield either)
+  const theirs = outside.length || (inside && noYield(manuscript, inside.index, inside.index + inside[0].length)) ? outside : yieldValues(manuscript);
   if (!mine.length || !theirs.length) return true;
   return theirs.some((x) => sameYield(x, mine[0]));
 }
@@ -800,13 +804,28 @@ function agreeYield(manuscript: string, si: string): boolean {
 // is no yield; "92% yield" is one, and so is "85a" or "85 b" with a footnote letter)
 const AMOUNT_UNIT = /^\s*(?:[kmµμun]?mol|[kmµμu]?g|[mµμu]?l|equiv|eq)\.?(?![\p{L}\p{N}])/iu;
 
+/** What a number is when it is another value than the yield: an ee, a ratio, a conversion, a temperature or a time, said after it ("95% ee", "24 h", "95 (ee)") or before it ("ee 95%"). */
+const OTHER_AFTER = /^\s*(?:[([]\s*)?(?:e\.?\s?e|[ed]\.?\s?r|r\.?\s?r|d\.?\s?e|(?:enantio|diastereo|regio)\w*|ratio|selectivity|conv\w*|recover\w*|b?rsm|purity|pure|h(?:rs?|ours?)|min(?:utes?)?|sec(?:onds?)?|days?|weeks?|steps?|runs?|cycles?|[°º]\s?[CFK]|℃|[mμµ]M|nm|wt|k?bar|atm|psi|:)\.?(?![\p{L}\p{N}])/iu;
+/** What may stand beside a number in brackets that is a yield: "quant. (95)", "n.d. (95% isolated yield)", "trace (95% by NMR)". Beside any other word it is another value: "(95% HPLC purity)", "(300 W)", "(pH 7)". */
+const YIELD_NOTE = new Set('isolated isol yield yields of by from crude nmr gc hplc lc assay overall combined average avg total chemical determined'.split(' '));
+const isYieldNote = (words: string): boolean => words.toLowerCase().split(/[\s,.:=%~-]/).every((w) => !w || YIELD_NOTE.has(w));
+const OTHER_BEFORE = /(?:^|[^\p{L}])(?:e\.?\s?e|[ed]\.?\s?r|r\.?\s?r|d\.?\s?e|(?:enantio|diastereo|regio)\w*|ratio|conv\w*|brsm|purity|pH|entry|run|step)\.?\s?(?:of\s|[:=])?\s*$/iu;
+
+/** Whether the number at a place of a cell's text is no yield: an amount with its unit, or another value of the reaction. */
+function noYield(text: string, start: number, end: number): boolean {
+  const before = text.slice(0, start), after = text.slice(end), pct = text.slice(start, end).endsWith('%');
+  const open = Math.max(before.lastIndexOf('('), before.lastIndexOf('['), before.lastIndexOf(')'), before.lastIndexOf(']'));
+  if (open >= 0 && /[([]/.test(before[open])) return !isYieldNote(before.slice(open + 1)) || !isYieldNote(after.split(/[)\]]/, 1)[0]) || OTHER_AFTER.test(after.replace(/^[^)\]]*[)\]]?/, ''));
+  return OTHER_AFTER.test(after) || OTHER_BEFORE.test(before) || (!pct && (AMOUNT_UNIT.test(after) || /^\s+h(?![\p{L}\p{N}])/u.test(after)));
+}
+
 /** Where a cell's value is, when it is a single number and no amount with a unit (so the SI's can replace it). */
 function valueAt(cell: TableCell, c: Ctx, col: Col, table: number, row: number, column: number): SiFinding['at'] | undefined {
   if (col !== 'yield' || cell.runs.some((r) => r.obj !== undefined)) return undefined;
   const text = textOf(cell.runs, c);
   // (with its sign and % sign: the SI's value comes with its own sign, or is "quant.")
   const m = /(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?/.exec(text);
-  if (!m || /\d/.test(text.slice(m.index + m[0].length)) || (!m[0].endsWith('%') && AMOUNT_UNIT.test(text.slice(m.index + m[0].length)))) return undefined;
+  if (!m || /\d/.test(text.slice(m.index + m[0].length)) || noYield(text, m.index, m.index + m[0].length)) return undefined;
   return { table, row, col: column, start: m.index, end: m.index + m[0].length };
 }
 
@@ -876,7 +895,7 @@ export function useSiValue(t: DocText, f: SiFinding): DocText | null {
   // the cell as it is now still has the number the check found where it found it (typed in since, or an earlier value of another length put in: the place is no longer right)
   const cellText = cell.runs.map((r) => r.text).join('');
   const here = cellText.slice(at.start, at.end);
-  if (!here.endsWith('%') && AMOUNT_UNIT.test(cellText.slice(at.end))) return null;
+  if (noYield(cellText, at.start, at.end)) return null;
   // (the text the check recorded may hold more than the value at this place: "quant. (99%)" has the place of 99%, so the value there is one of those it recorded, not only its first)
   const was = yieldValues(f.manuscript);
   if (!/^(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?$/.test(here) || (was.length > 0 && !was.includes(yieldValues(here)[0]))) return null;

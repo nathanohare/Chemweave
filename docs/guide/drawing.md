@@ -795,7 +795,7 @@ Drag to rotate it, Shift+drag (or the right button) to rotate it in the plane of
 
 <!-- index: Reaction animation, GIF and MP4 of a reaction -->
 
-![A decalone turned in 3-D into its chair conformation, then its ketone taken on to an imine and an amine, and back again; made with Save GIF](../images/reaction-animation.gif)
+![A decalone turned in 3-D into its chair conformation, then its ketone reduced to the alcohol and acetylated, and back again; made with Save GIF](../images/reaction-animation.gif)
 
 **Chemistry ▸ Animate ▸ Animate Reaction…** turns each structure of the scheme into the next as a short animation: atoms move to where they are in the product, bonds that break fade out and bonds that form fade in. It follows the arrows from the first step to the last; with structures selected it keeps to those, and with no arrows it takes the structures from left to right. Right-click a reaction arrow (or pick it and use **Chemistry ▸ Animate ▸ Animate This Step…**) to animate just that step. Starting materials written side by side without a + sign (an enol and the ketone it attacks, with curved arrows between them) are all taken as starting materials, left to right. The animation is based on [cdxmorph](https://github.com/rshenvi/cdxmorph) by Ryan Shenvi (Shenvi Lab), used with permission.
 

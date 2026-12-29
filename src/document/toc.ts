@@ -51,10 +51,11 @@ function lineRuns(runs: TextRun[], objects: DocText['objects'], shown: (r: TextR
     if (last && !!last.sub === (at === 'sub') && !!last.sup === (at === 'sup')) last.text += text;
     else out.push({ text, ...(at ? { [at]: true } : {}) });
   };
-  for (const r of runs) {
+  const partsOf = rt.formulaReader(runs);
+  for (const [k, r] of runs.entries()) {
     const o = r.obj === undefined ? undefined : objects[r.obj];
     if (o?.kind === 'math') for (const p of mathParts(o.tex)) add(p.text, p.pos ?? (r.sub ? 'sub' : r.sup ? 'sup' : null));
-    else if (r.obj === undefined && r.formula && !r.sub && !r.sup) for (const p of rt.formulaPartsIn(runs, r)) add(p.text, p.pos === 'base' ? null : p.pos);
+    else if (r.obj === undefined && r.formula && !r.sub && !r.sup) for (const p of partsOf(k)) add(p.text, p.pos === 'base' ? null : p.pos);
     else add(shown(r), r.sub ? 'sub' : r.sup ? 'sup' : null);
   }
   const last = out[out.length - 1];
