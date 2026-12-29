@@ -839,8 +839,9 @@ export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mar
   const all = was.length ? { ...was[0], hidden: was.every((s) => s.hidden), locked: was.every((s) => s.locked) } : undefined;
   drawn.shapes.forEach((x, i) => keepHideLock(doc, was.length === drawn.shapes.length ? was[i] : all, [x]));
   // (its arrows too, which the panel lists and hides by themselves)
-  const allArrows = wasArrows.length > 0 && wasArrows.every((r) => r.hidden);
-  drawn.arrows.forEach((x, i) => { if (wasArrows.length === drawn.arrows.length ? wasArrows[i].hidden : allArrows) doc.updateArrow(x, { hidden: true }); });
+  // (the first is the dashed viewing arrow, whatever the eye; the rest are the eye's own lines)
+  const restHidden = wasArrows.length > 1 ? wasArrows.slice(1).every((r) => r.hidden) : wasArrows.length > 0 && wasArrows[0].hidden;
+  drawn.arrows.forEach((x, i) => { if (i === 0 || wasArrows.length === drawn.arrows.length ? wasArrows[i]?.hidden : restHidden) doc.updateArrow(x, { hidden: true }); });
   return { ...drawn, color, at: [f.x, f.y, b.x, b.y], ...(eye !== 'plain' ? { eye } : {}) };
 }
 

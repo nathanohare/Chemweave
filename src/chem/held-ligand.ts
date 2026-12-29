@@ -2,6 +2,7 @@
 
 import { isMetalAtom, type Atom, type Bond, type Doc } from '../model';
 import { atomLabelGraph } from './labels';
+import { sideBonds } from './molfile';
 import { PYRAMIDAL } from './stereo';
 
 /** Whether a bond is a lone pair's to an acceptor, for the atom `id` that has the pair: a dative one, or a plain one to a metal, which is the same drawn otherwise (not an ionic or a hydrogen bond, which takes no pair). */
@@ -22,7 +23,8 @@ export function acceptorLeft(doc: Doc, id: number, has: (id: number) => boolean)
   for (const bid of doc.adj.get(id) ?? []) {
     const bond = doc.bonds.get(bid)!, to = bond.a1 === id ? bond.a2 : bond.a1;
     if (has(to)) { groups++; continue; }
-    if (held || !holdsLonePair(doc, id, bond)) return null;
+    // (one on another atom of its label, the O of S(O), says nothing of the P's or S's own lone pair)
+    if (held || !holdsLonePair(doc, id, bond) || (a.label && !sideBonds(doc, id).includes(bid))) return null;
     held = { atom: doc.atoms.get(to)!, bond };
   }
   return groups === 3 || (groups < 3 && a.label) ? held : null;

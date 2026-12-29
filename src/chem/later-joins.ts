@@ -240,7 +240,7 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     const left = free.filter((f) => !taken.has(f)), settled = taken.size > 0 && left.length === 1;
     // (a plain line to a metal too, where the ones it could be from differ only farther away)
     if (say && !given && !several && !at && best.length > 1 && k !== undefined && k === best[0] && isOneKind && first < 2 && differFarther(g, best)) say.several = true;
-    if (say && given && !settled && (best.length > 1 && (k === undefined || (!at && k === best[0] && isOneKind && differFarther(g, best)))
+    if (say && given && !settled && (best.length > 1 && (k === undefined || (!at && k === best[0] && (isOneKind ? differFarther(g, best) : first === 2 && !marked)))
       // (nor which of an N and an O, or an N and a weaker donor, holds each of two metals, H2NCH2CH2OH and H2NCH2CH2SeMe)
       || (lines.length > 1 && !(isOneKind && best.length > 1) && free.length > 1))) say.several = true;
     // (a plain line from PhNO2 to a metal may stand for an aryl's own bond: read as before, with its note)

@@ -286,4 +286,16 @@ describe('the SMILES of an ordinary Copy', () => {
       }
     }
   });
+
+  it('is that of the drawing without the metal where the label\'s oxygen is what is on it', async () => {
+    // (no source needed: the same label with no metal; the bond meets the O, by its place in the label's text)
+    for (const [label, at] of [['S(O)', 2], ['SO', 1], ['S(=O)', 3]] as const) for (const joined of ['dative', 'solid'] as const) for (const deg of [0, 60, 90, 120, 180, 240, 270, 300]) {
+      const { doc, own } = labeled(label, 16, deg, joined), alone = labeled(label, 16, deg, joined), toMetal = (d: Doc) => [...d.bonds.values()].at(-1)!.id;
+      doc.edit('Bond', () => doc.updateBond(toMetal(doc), { beginAttach: at }));
+      alone.doc.edit('Bond', () => alone.doc.removeBond(toMetal(alone.doc)));
+      const want = await engine(smilesMolfile(alone.doc, alone.own).molblock);
+      expect(want).toMatch(/S@/);
+      expect(await allWays(doc, own), `${label} ${joined} ${deg}`).toEqual([want, want, want, want]);
+    }
+  });
 });

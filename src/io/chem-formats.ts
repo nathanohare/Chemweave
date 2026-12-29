@@ -3387,7 +3387,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const brackets = addRepeatBrackets(doc, m, (x, y) => ({ x: cx + (x - mx) * k, y: cy - (y - my) * k }));
   opts.shapes?.push(...brackets);
   // a chiral flag of 1 comes in as an Abs flag beside each structure it applies to, so saving it again keeps it
-  addAbsFlags(doc, m, ids, !!opts.fromFile);
+  addAbsFlags(doc, m, ids, !!opts.fromFile, !!opts.keepGroups);
   return ids;
 }
 
@@ -3413,8 +3413,9 @@ function addRepeatBrackets(doc: Doc, m: FMol, at: (x: number, y: number) => { x:
  * them shows its absolute configuration (BIOVIA CTfile Formats 2020; review F1c-R03). A flag of 0
  * is drawn as a Rac flag only while Settings ▸ Preferences reads wedges alone as one enantiomer
  * (chiralPrefs), and only for a file's text (`fromFile`). `ids` are the drawing's atoms for the file's.
+ * `keepGroups`: the person chose to keep the pasted and and or groups, so none is taken for one the writer made.
  */
-function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
+function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true, keepGroups = false): void {
   // (nothing to flag: no structure is looked at, so a long chain with no chiral flag costs nothing here)
   if (!m.absAsFlags && !absFlag(m) && !(fromFile && !m.chiral && chiralPrefs.unflagged === 'absolute')) return;
   const part = m.atoms.map((_, i) => i);
@@ -3459,7 +3460,7 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
       // which then says what the drawing would otherwise lose)
       const and = list.map((k) => m.atoms[k]?.enh);
       const g = and[0]?.type === 'and' ? and[0].group ?? 1 : null;
-      if (g !== null && mixed && chiralPrefs.unflagged === 'racemic' && and.every((e) => e?.type === 'and' && (e.group ?? 1) === g)
+      if (g !== null && mixed && !keepGroups && chiralPrefs.unflagged === 'racemic' && and.every((e) => e?.type === 'and' && (e.group ?? 1) === g)
         && andIn.get(g)!.size === 1 && andIn.get(g)!.has(p)) {
         for (const k of list) if (ids[k] !== undefined) doc.updateAtom(ids[k], { enhStereo: undefined });
         continue;

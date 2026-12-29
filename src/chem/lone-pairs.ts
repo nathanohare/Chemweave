@@ -257,8 +257,8 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
   const link = a.group ? null : labelBridge(doc, a);
   // (a dative bond is that atom's only where it starts there, not at the O of CHOH: arrowStart)
   const arrows = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!).filter((b) => b.display === 'dative'), later = arrows.filter((b) => b.a1 === id && arrowStart(doc, b) > 0).length;
-  const { orders, given: out, taken } = link ? { orders: (doc.adj.get(id) ?? []).filter((b) => b !== link.second && !outsideValence(doc.bonds.get(b)!)).map((b) => doc.bonds.get(b)!.order), given: 2 * arrows.filter((b) => b.a1 === id).length, taken: 2 * arrows.filter((b) => b.a2 === id).length }
-    : sharedOrders(doc, id, true) ?? { orders: [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!.order), given: 2 * later, taken: 0 }, given = out - 2 * later;
+  const { orders, given: out, taken } = link ? { orders: (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!).filter((b) => b.id !== link.second && (!outsideValence(b) || (b.display === 'ionic' && b.id === link.gives))).map((b) => b.order), given: 2 * arrows.filter((b) => b.a1 === id).length, taken: 2 * arrows.filter((b) => b.a2 === id).length }
+    : sharedOrders(doc, id, true) ?? { orders: (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!).filter((b) => b.display !== 'hydrogen' && b.display !== 'ionic').map((b) => b.order), given: 2 * later, taken: 0 }, given = out - 2 * later;
   const g = link?.graph ?? atomLabelGraph(a, Math.round(orders.reduce<number>((sum, o) => sum + o, 0))), head = g?.atoms[0];
   // (the atom drawn at the label's own place, not the N of a label written from its far end, O2N)
   // (nor one with the mass number of an atom inside it, the ¹⁸O of SCH2CH2OH, whose element the drawn atom then has)

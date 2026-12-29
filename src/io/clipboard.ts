@@ -50,7 +50,7 @@ import { turnItems } from '../document/doc-paint';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
-import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
+import { STEREO_LEFT_OUT, stereoLeftOut, stereoReady } from '../chem/off-screen-stereo';
 import { isHidden } from '../live/visible';
 import { copiedDrawing, extractDrawing, withWhatIsHeld } from './extract-drawing';
 export { copiedDrawing, extractDrawing };
@@ -870,7 +870,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // (found now: the selection can change while the pictures are waited for)
   const table = soleTable(part) ?? pickedTable(part, picked);
   // (a browser's clipboard cannot wait: labels still being worked out are left out, and that is said)
-  let labels = part.stereo?.settled !== false;
+  let labels = part.stereo?.settled !== false && !stereoLeftOut(part);
   // (on the desktop app's own clipboard, which needs no key press to count: its pictures waited for, as
   // embeddedPicture does those with effects, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
   if (nativeClipboard) {

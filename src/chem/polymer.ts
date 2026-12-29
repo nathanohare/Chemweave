@@ -565,7 +565,7 @@ function heldFrom(doc: Doc, ids: ReadonlySet<number>): Map<number, Held> {
  * The repeat groups as they are for a ligand taken without its metal: the metal is none of a group's atoms where it stands between the brackets,
  * and its bond none that crosses them, which would leave the group as it is. A group changed so is in `asGiven`, by the one it was.
  */
-export function withoutHeld(doc: Doc, atoms: Iterable<number>, groups: RepeatGroup[], held?: ReadonlyMap<number, Held>, asGiven?: Map<RepeatGroup, RepeatGroup>): RepeatGroup[] {
+export function withoutHeld(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[], held?: ReadonlyMap<number, Held>, asGiven?: Map<RepeatGroup, RepeatGroup>): readonly RepeatGroup[] {
   if (!groups.length) return groups;
   held ??= heldFrom(doc, new Set(atoms));
   if (!held.size) return groups;
