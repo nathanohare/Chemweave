@@ -502,17 +502,20 @@ function balanced(t: string): boolean {
   return open === 0;
 }
 /** An ionization with its sign, "(EI)+", "[ESI-TOF]−", "(ESI+)", which is no ion. */
-const IONIZED_BY = /^[[({]{0,2}\s?(?:HR-?)?(?:[nμµ]-?)?(?:GC-?)?(?:ESI|EI|CI|NICI|NCI|PCI|DCI|FAB|LSIMS|APCI|APPI|MALDI|DART|ASAP|FD|FI|TOF)(?![a-z])(?!\d)[A-Za-z\s/+-]{0,20}[\])}]{0,2}\s?[+⁺\-−⁻]$/;
+const IONIZED_BY = /^[[({]{0,2}\s?(?:HR-?)?(?:[nμµ]-?)?(?:GC-?)?(?:ESI|EI|CI|NICI|NCI|PCI|DCI|FAB|LSIMS|APCI|APPI|MALDI|DART|ASAP|FD|FI|TOF)(?![a-z])(?!\d)[A-Za-z\s/+-]{0,20}[34₃₄]?[\])}]{0,2}\s?[+⁺\-−⁻]$/;
 /**
  * An HRMS sentence with its ion before "calcd" and none after it, "m/z: [C10H13O]⁺ calcd 149.0961", in the usual order, "m/z: calcd for
- * [C10H13O]⁺ 149.0961". One with an adduct, "[M + H]⁺ calcd", stays as it is, and so does an ionization's name, "ESI+ calcd".
+ * [C10H13O]⁺ 149.0961". One with an adduct, "[M + H]⁺ calcd", stays as it is, and so does an ionization's name, "ESI+ calcd":
+ * what stands in round brackets right after "HRMS" is one whatever its name, "HRMS (Q-TOF)+" (parseHrms reads it), and an ion's formula has a count.
  */
 function ionAfterCalcd(t: string): string {
   const m = /\b(calc(?:ulate)?d\.?)(?:\s?for)?[\s:=,]{0,3}(?=\d{2,5}\.\d{3})/i.exec(t);
   if (!m || search(ADDUCT, t)) return t;
   const from = Math.max(0, m.index - 90), ion = /(?:^|[\s:,)])([[{(A-Z][^\s,;:]{1,80}[+⁺\-−⁻])[\s,;:.]{0,3}\(?$/.exec(t.slice(from, m.index));
-  if (!ion || IONIZED_BY.test(ion[1]) || !/[\d₀-₉([{]/.test(ion[1]) || !balanced(ion[1].replace(/[[{]/g, '(').replace(/[\]}]/g, ')'))) return t;
-  return `${t.slice(0, from + ion.index + ion[0].indexOf(ion[1]))}${m[1]} for ${ion[1]} ${t.slice(m.index + m[0].length)}`;
+  if (!ion || IONIZED_BY.test(ion[1]) || !/[\d₀-₉]/.test(ion[1]) || !balanced(ion[1].replace(/[[{]/g, '(').replace(/[\]}]/g, ')'))) return t;
+  const at = from + ion.index + ion[0].indexOf(ion[1]), head = search(KEY.get('hrms')!, t);
+  if (head && ion[1].startsWith('(') && /^[\s:,-]{0,4}$/.test(t.slice(head.end, at))) return t;
+  return `${t.slice(0, at)}${m[1]} for ${ion[1]} ${t.slice(m.index + m[0].length)}`;
 }
 /** An ion printed in square brackets or braces with groups in round ones, [Fe(CN)6]4−, {Ru(bpy)3}2+. */
 const COMPLEX_ION = /\bcalc[^[{]{0,40}(?:\[\{?|\{)(?!\d?M(?![a-z]))(?:[A-Z][A-Za-z0-9]{0,30})?\([^\]}]{1,80}(?:\}?\]|\})\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻]/i;
