@@ -191,7 +191,8 @@ export function decodeDib(bmi: Uint8Array, bits: Uint8Array, alpha = false): Bit
   const tableAt = size;
   const palette: number[][] = [];
   if (bpp <= 8) {
-    const n = used || 1 << bpp;
+    // (no more colors than its pixels can name: a header can say millions, [MS-WMF] 2.2.2.3 ColorUsed)
+    const n = Math.min(used || 1 << bpp, 1 << bpp);
     const step = size === 12 ? 3 : 4;
     for (let i = 0; i < n && tableAt + i * step + 2 < bmi.length; i++) {
       const o = tableAt + i * step;

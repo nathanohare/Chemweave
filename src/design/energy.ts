@@ -1537,8 +1537,10 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         // don't take it off the species, as an atom torn off one of its molecules is)
         const pieceOf = new Map(drawnPieces(drew[i].q.drawn!).flatMap((ps, k) => ps.map((a) => [a.id, k] as const)));
         const whole = (g: (typeof frags)[number]) => {
-          const inG = new Set(g.atoms.flatMap((x) => (h.has(x) ? [pieceOf.get(h.get(x) ?? NaN)] : [])));
-          return [...h].every(([x, id]) => fragOf.get(x) === g || !inG.has(pieceOf.get(id ?? NaN)));
+          // (an atom a label was drawn out as is of no stored molecule, so it says nothing of which are whole)
+          const pieceAt = (id: number | null | undefined) => (id == null ? undefined : pieceOf.get(id));
+          const inG = new Set(g.atoms.flatMap((x) => pieceAt(h.get(x)) ?? []));
+          return inG.size > 0 && [...h].every(([x, id]) => { const p = pieceAt(id); return p === undefined || fragOf.get(x) === g || !inG.has(p); });
         };
         for (const [g, n] of [...count]) if (2 * n <= g.atoms.length && ((2 * n <= h.size && !whole(g)) || !g.atoms.some((x) => h.has(x) && atPlot(doc.atoms.get(x)!)))) count.delete(g);
         for (const [g, n] of count) if (n > (most.get(g)?.n ?? 0)) most.set(g, { i, n });

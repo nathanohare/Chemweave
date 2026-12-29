@@ -1852,6 +1852,17 @@ export class Editor {
 
   /** Does Lock Structures hold this atom? (Not one of a structure drawn since it was turned on.) */
   private lockHolds(id: number): boolean { return this.structuresLocked && !this.drawnSinceLock().has(id); }
+  /**
+   * Those of these atoms whose whole structure can be picked, for a command that moves structures it was not given by a
+   * selection of them: a structure with any atom that Lock Structures or a locked figure holds is left out whole.
+   */
+  notHeld(ids: readonly number[]): number[] {
+    const held = new Map<number, boolean>();
+    return ids.filter((id) => {
+      if (!held.has(id)) { const all = this.doc.fragmentOf(id), any = [...all].some((a) => !this.pickableAtom(a)); for (const a of all) held.set(a, any); }
+      return !held.get(id);
+    });
+  }
 
   /** Can this shape be picked: not hidden, not locked (as every ordinary pick has it). */
   private shapePickable(id: number): boolean {

@@ -1132,7 +1132,7 @@ export class SiMode {
     this.ribbon.hidden = true;
     this.ribbon.innerHTML = RIBBON;
     showLengthUnits(this.ribbon);
-    onLengthUnit(() => { if (this.activeTable) this.tableState(this.activeTable); if (this.activeFigure) this.figureChosen(this.activeFigure); });
+    onLengthUnit(() => { if (this.activeTable) this.tableState(this.activeTable); if (this.activeFigure) this.figureChosen(this.activeFigure); if (this.paraBox?.box.open) this.paraBox.update(); });
     // what SI Project mode is, behind an "i" at the right of the tab row (where Canvas mode's warnings are)
     this.ribbon.querySelector('.rb-tabs')!.append(infoIcon('SI Project mode builds a Supporting Information from its sections, compounds and references; the Live Preview shows it as it compiles. An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left, or the project’s name for its cover page, table of contents and text block.', 'si-mode-info'));
     // (Bullets ▾ and Numbering ▾ offer Document mode's bullet library and number formats)
