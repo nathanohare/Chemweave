@@ -2946,7 +2946,7 @@ export class Sheet {
     const gone = (r: number | undefined) => r !== undefined && runs.some(({ at, n }) => r >= at && r < at + n);
     // (a deleted header row is left to the single deletes: they turn Header Row off and take a table's filter with it)
     // (a property column that reads another row than each cell's own is moved right only one delete at a time)
-    const readsElsewhere = (d: ColumnDef) => formulaRefs(d.formula).some((r) => r.kind !== 'cols' && ((r.sheet !== undefined && r.sheet.toLowerCase() !== this.name.toLowerCase()) || [r.a, r.b].some((x) => x && !x.absRow && x.row !== d.firstRow)));
+    const readsElsewhere = (d: ColumnDef) => formulaRefs(d.formula).some((r) => r.kind !== 'cols' && [r.a, r.b].some((x) => x && !x.absRow && (x.row !== d.firstRow || (r.sheet !== undefined && r.sheet.toLowerCase() !== this.name.toLowerCase()))));
     if (runs.length <= 20 || [...this.colDefs.values()].some(readsElsewhere) || gone(this.filter?.range.r1) || this.tables.some((t) => t.header && gone(t.range.r1))) {
       for (const { at, n } of runs) this.deleteRows(at, n);
       return;

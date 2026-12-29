@@ -10,6 +10,7 @@ import { pushAll } from './min-max';
 import { firstCell, sumRangesFrom, sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
 import { nameParts, parseFormula, tokenize, type Node, type Token, type RefToken } from '../sheet/formula';
+import { formulaParts } from '../sheet/formula-parts';
 import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
 import { cellName, quoteSheet, keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
 import { isRelativeName, type DefinedName } from '../sheet/names';
@@ -646,8 +647,8 @@ function otherValue(now: Value | undefined, was: Value): boolean {
   return now !== was;
 }
 
-/** A formula without what is between quotes: its text ("Now (local)") and its sheets' names. */
-const unquoted = (formula: string): string => (/["']/.test(formula) ? formula.replace(/"[^"]*"|'[^']*'/g, '""') : formula);
+/** A formula without its text ("Now (local)"), its sheets' names in quotes and its table columns' names. */
+const unquoted = (formula: string): string => (/["'[]/.test(formula) ? formulaParts(formula).filter((_, i) => !(i % 2)).join('""') : formula);
 /** Whether a formula calls a function that gives another value each day (not one that only says its name in a text). */
 const isVolatile = (formula: string): boolean => VOLATILE.test(formula) && VOLATILE.test(unquoted(formula));
 

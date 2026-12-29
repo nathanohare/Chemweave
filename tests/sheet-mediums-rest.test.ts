@@ -130,7 +130,7 @@ describe('spreadsheet leftovers', () => {
     await Promise.all([first, pasted]);
     expect(clip.text).toBe('later\r\n');
     expect([s.cell(3, 0)?.input, s.cell(0, 2)?.input]).toEqual([undefined, 'later']);
-    expect(flashes.some((f) => f.startsWith('Something else was copied'))).toBe(true);
+    expect(flashes.some((f) => f.startsWith('Copy was used again'))).toBe(true);
   });
 });
 
@@ -157,9 +157,17 @@ describe('Excel files', () => {
     wb.edit('m', () => s.move(R(0, 0, 3, 1), { row: 9, col: 3 }));
     expect(s.cell(10, 4)?.input).toBe('=D11*2');
     expect(await part(wb, 'xl/tables/table1.xml')).toContain(twice('D11*2'));
-    // (a column typed over by hand keeps what new rows get, and so does one with a formula of its own in one cell)
+    // (one cell with a formula of its own changes nothing of what new rows get)
     wb.edit('o', () => s.setInput(11, 4, '=D12*3'));
     expect(await part(wb, 'xl/tables/table1.xml')).toContain(twice('D11*2'));
+    // (nor does the only formula left in a column typed over with values)
+    const over = new Workbook();
+    over.edit('t', () => { fill(over.sheet, [['Mass', 'Twice'], ['1', '2'], ['2', '=A3*7'], ['3', '6']]); over.sheet.setTables([table(twice('A2*2'))]); });
+    expect(await part(over, 'xl/tables/table1.xml')).toContain(twice('A2*2'));
+    // (and text that differs only in its spaces is another formula)
+    const text = new Workbook();
+    text.edit('t', () => { fill(text.sheet, [['Mass', 'Twice'], ['1', '="a b"&A2'], ['2', '="ab"&A3'], ['3', '="ab"&A4']]); text.sheet.setTables([table(twice('A9*2'))]); });
+    expect(await part(text, 'xl/tables/table1.xml')).toContain(twice('"ab"&amp;A2'.replace(/"/g, '&quot;')));
   });
 
   it('counting from 1904 drop the kept value of a formula once a date it reads is no longer shown as one', async () => {
@@ -176,6 +184,8 @@ describe('Excel files', () => {
     const note = async (f: string) => (await readXlsx(excel(`<c r="A1" s="1"><v>43000</v></c><c r="B1" t="str"><f>${f}</f><v>as in Excel</v></c>`, '<workbookPr date1904="1"/>'))).warnings.filter((w) => w.includes('1904')).join();
     expect(await note('IF(A1=43000,"as in Excel","see TODAY() below")')).toContain('Data!B1');
     expect(await note('IF(A1=43000,"as in Excel",TODAY())')).not.toContain('Data!B1');
+    // (an apostrophe in a table column's name opens no quotes)
+    expect(await note("IF(A1=43000,Runs[Lot'#]+TODAY()+Runs[Run'#],1)")).not.toContain('Data!B1');
   });
 });
 

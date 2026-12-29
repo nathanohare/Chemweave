@@ -3328,7 +3328,7 @@ export class SheetMode {
     while (this.copying) { // bounded: one round for each copy asked for while this waits
       const copied = await this.copying;
       // (never what was copied since in its place: the paste was asked for these cells)
-      if (copied === 'replaced') this.host.flash('Something else was copied while the cells to paste were being calculated, so nothing was pasted. Paste again.', 8000);
+      if (copied === 'replaced') this.host.flash('Copy was used again while the cells to paste were being calculated, so nothing was pasted. Paste again.', 8000);
       if (copied !== true) return null;
       e = null;
     }
