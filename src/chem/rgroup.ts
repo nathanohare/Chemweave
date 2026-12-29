@@ -174,7 +174,8 @@ export function rowStructure(doc: Doc, atomIds: Iterable<number>, values: Record
     for (const s of new Set(keptRepeatGroups(doc).filter((g) => g.inner.some((id) => inside.has(id))).flatMap((g) => [g.label, g.other]))) out.addShape(structuredClone(s));
     for (const a of [...out.atoms.values()]) {
       const was = doc.atoms.get(a.id)?.label, bonds = out.adj.get(a.id) ?? [];
-      if (a.z !== 1 || a.label || !was || valueIn(values, was) !== 'H' || bonds.length !== 1) continue;
+      // (a deuterium, an ion or a radical there is no plain hydrogen: it stays to be seen)
+      if (a.z !== 1 || a.isotope === 2 || a.isotope === 3 || a.charge || a.radical || a.label || !was || valueIn(values, was) !== 'H' || bonds.length !== 1) continue;
       const b = out.bonds.get(bonds[0])!, on = out.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
       if (b.display === 'solid' && b.order === 1 && on.z === 6 && !on.label && !on.multi) out.removeAtom(a.id);
     }

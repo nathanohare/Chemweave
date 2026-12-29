@@ -327,6 +327,8 @@ function sheetPaint(look: Pick<PiLook, 'look' | 'colours' | 'flip' | 'clear' | '
   return edge < 4 ? { filled: true, fillColor: c, color: c, lineWidth: 0, transparency: see(0.82) } : { filled: true, fillColor: tint(c, 0.9), color: c, lineWidth: 0, transparency: see(0.9) };
 }
 
+const linkOf = (link: string | undefined): { link?: string } => (link ? { link } : {});
+
 /** Put the parts in the drawing (inside an edit), in the place of `was` where given: the same shapes, group and layer as far as they go. */
 function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; clear?: boolean } = {}): number[] {
   const slots = [...was].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id), first = slots[0];
@@ -355,13 +357,15 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
   // (a lobe deleted by hand stays deleted; one missing beside its other half was taken off in another program)
   for (const k of there.keys()) if (k[0] !== 's') { const other = `${k.slice(0, -1)}${1 - Number(k.slice(-1))}`; if (!there.has(other)) off.add(other); }
   const wanted = partsOf(doc, { ...m, off });
+  // (a link goes with its lobe, or with the whole object where every part had it)
+  const links = new Set(was.map((s) => s.link)), linkAll = links.size === 1 ? was[0].link : undefined;
   // the place in the stack each was given (a file gives every object one) says which side of the structure it is on: once that changes, its depth does
   const side = (o: OrbitalTag | undefined) => `${!!o?.front}${!!o?.behind}`, restack = slots.some((s) => s.stack !== undefined) && wanted.some(({ atom, shape }) => side(there.get(lobe(shape, atom))?.orb) !== side(shape.orb));
   const ids: number[] = [];
   wanted.forEach(({ atom, shape }, i) => {
     const flat = makePin(doc, 'atom', [atom], shapeCentre(shape), shapeAxis(shape)) ?? undefined;
     const pin = flat && pinIn3d(doc, flat, { up: shape.orb!.up as V3 }), home = there.get(lobe(shape, atom)) ?? first, grp = home ? home.grp : newGrp;
-    const whole: Omit<Shape, 'id'> = { ...shape, ...(shows(shape) ? hand.get(lobe(shape, atom)) ?? (isSheet(shape) ? {} : common) : {}), ...(grp !== undefined ? { grp } : {}), ...(home?.grpName ? { grpName: home.grpName } : {}), ...(home?.grpPath ? { grpPath: [...home.grpPath] } : {}), ...(pin ? { pin } : {}), ...(restack ? { stack: undefined } : {}) };
+    const whole: Omit<Shape, 'id'> = { ...shape, ...(shows(shape) ? hand.get(lobe(shape, atom)) ?? (isSheet(shape) ? {} : common) : {}), ...(grp !== undefined ? { grp } : {}), ...(home?.grpName ? { grpName: home.grpName } : {}), ...(home?.grpPath ? { grpPath: [...home.grpPath] } : {}), ...linkOf(linkAll ?? there.get(lobe(shape, atom))?.link), ...(pin ? { pin } : {}), ...(restack ? { stack: undefined } : {}) };
     const s = slots[i];
     if (!s) { ids.push(doc.addShape({ ...whole, ...(first?.z !== undefined ? { z: slots[slots.length - 1].z } : {}), ...(first?.stack !== undefined && !restack ? { stack: first.stack } : {}) }).id); return; }
     // (what the part before had and this one hasn't is taken off it)

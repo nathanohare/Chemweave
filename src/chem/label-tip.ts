@@ -107,7 +107,7 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
   if (heavy < 2) return null;
   // (a neutral ligand in it, PdCl2(dppe), keeps its own hydrogens: its bond to the metal is a lone pair given)
-  const given = givenPairs(g, text, { ext: Math.round(sum) });
+  const given = givenPairs(g, own ? '' : text, { ext: Math.round(sum) });
   // (a CH3O on a metal is bonded by its O: metalEnds)
   const by = !own && !given && ext.length && joins?.length === ext.length && joins.every((k) => k === joins[0]) && joins[0] < g.atoms.length ? joins[0] : 0;
   const formula = groupFormula(given ?? g, ion ? 0 : sum, by);
@@ -116,7 +116,7 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
   // hydrogens as the formula; review of PR #1083; read as Expand Label draws it (drawnComplex), so a
   // cod or nbd, bonded side-on, is beside its metal, never on it by one carbon)
-  const shown = given ? drawnComplex(g, text, Math.round(sum)) ?? given : g;
+  const shown = given ? drawnComplex(g, own ? '' : text, Math.round(sum)) ?? given : g;
   if (!ext.length) return { smiles: graphSmilesOf(shown), formula, name: undefined };
   // the bonds to the structure, as * atoms on the label's first atom, or on the atom a bond meets
   // (`joins`, labelTipJoins: the Cl of CH2Cl a metal's line is drawn to)
