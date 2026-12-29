@@ -61,7 +61,8 @@ export function roomForRing(doc: Doc, id: number, need = 2): boolean {
   if (!hasImplicitH(a.z)) return true;
   // (a 1½ bond that can only be single, every other bond of an old file's cyclohexane, counts as one)
   const half = (doc.adj.get(id) ?? []).filter((b) => doc.bonds.get(b)!.order === 1.5);
-  const over = half.length ? 0.5 * drawnAsSingle(doc, half).size : 0;
+  // (the whole ring system is told of: only this atom's own are counted)
+  const single = half.length ? drawnAsSingle(doc, half) : null, over = 0.5 * half.filter((b) => single!.has(b)).length;
   const sum = doc.valenceSum(id) - over;
   if (a.group || (a.label && elementNumber(a.label) !== a.z && labelHydrogens(labelWithoutCharge(a.label, a.z), a.z) === null)) return sum <= 2;
   return implicitHydrogens(a.z, sum, a.charge) >= need;
@@ -109,7 +110,7 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
       return bond(a, add(a, mul(ringModeDir(doc, id), len))).id;
     }
     case 'carbonyl': {
-      if (deg === 2 && !aromatic && !(a.z === 6 && short(2))) { grow(id, 2, 'solid', 8); return id; }
+      if (deg === 2 && !aromatic && !short(2)) { grow(id, 2, 'solid', 8); return id; }
       // an end atom becomes the C=O and the chain carries on past it (so 2 then o makes an ester
       // or acid); on a ring or branch point a new C=O is grown first
       const c = busy || short(deg === 1 ? 3 : 2) ? grow(id) : a;

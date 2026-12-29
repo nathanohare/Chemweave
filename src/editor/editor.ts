@@ -26,7 +26,7 @@ import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline
 import { distinctChoices } from '../chem/template-choices';
 import { untinted } from '../chem/pi-orbitals';
 import { angleOfDir, labelGap, lobeLine, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook, type OrbitalStyle } from '../chem/orbitals';
-import { OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
+import { bondsBrought, OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
@@ -3421,7 +3421,7 @@ export class Editor {
       if (t.onMetal) byBond = false;
       else if (!byBond && doc.degree(a.id) >= 3) byBond = true;
       // (a hydroxyl's O and an ether's have no room for a ring's two bonds, as with the ring tools; Alt asks for the atom itself)
-      else if (!byBond && !alt && !roomForRing(doc, a.id, t.bonds.reduce((n, b) => n + (b[0] === t.attach || b[1] === t.attach ? 1 : 0), 0))) byBond = true;
+      else if (!byBond && !alt && !roomForRing(doc, a.id, bondsBrought(t))) byBond = true;
       const dir = cursor && dist(cursor, a) > L * 0.3 ? norm(fromAngle(snapAngle(angleOf(sub(cursor, a))))) : byBond ? sproutDir(doc, a.id) : ringDir(doc, a.id);
       return distinctChoices(doc, t, rank(atomPlacements(t, a, dir, L, byBond), new Set([a.id])).map((pl): TemplateChoice => (
         byBond ? { pl, existing: new Map(), bondFrom: a.id, scale: a.s } : { pl, existing: new Map([[t.attach, a.id]]), scale: a.s })), true, this.pickableAtom);

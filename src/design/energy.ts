@@ -383,13 +383,15 @@ interface AsGrouped { atoms: Map<number, InGroup & { enh?: Atom['enhStereo'] }>;
  * else, a group taken apart, or one AND group given to two species stays. A structure drawn for the first time keeps
  * the numbers it was given, or a new one where one of those is such a group's.
  */
-function regroup(doc: Doc, copies: NonNullable<EnergyParts['copies']>, had: (q: EnergyPoint) => AsGrouped | undefined): void {
+function regroup(doc: Doc, copies: NonNullable<EnergyParts['copies']>, had: (q: EnergyPoint) => AsGrouped | undefined, own?: OwnGroups): void {
   const kept = { grp: new Set<number>(), and: new Set<number>(), or: new Set<number>() }, before = copies.map(({ q }) => had(q));
   for (const h of before) if (h) {
     for (const map of [h.atoms, h.shapes, h.captions]) for (const g of map.values()) if (g.grp !== undefined) { kept.grp.add(g.grp); for (const x of g.grpPath ?? []) kept.grp.add(x); }
     for (const { enh } of h.atoms.values()) if (enh && enh.type !== 'abs') kept[enh.type].add(enh.group ?? 1);
   }
-  if (!before.some(Boolean)) return;
+  // (and those its own labels and lines go back into, which are in no use while they are drawn again)
+  for (const g of own ? [...[...own.labels.values()].flat(), ...own.lines, ...own.arrows] : []) if (g?.grp !== undefined) { kept.grp.add(g.grp); for (const x of g.grpPath ?? []) kept.grp.add(x); }
+  if (!before.some(Boolean) && !kept.grp.size) return;
   const next = groupNumberSource([...groupsInUse(doc), ...kept.grp]);
   const stereo = usedStereoGroups(doc);
   for (const type of ['and', 'or'] as const) for (const n of kept[type]) stereo[type].add(n);
@@ -432,8 +434,24 @@ function regroup(doc: Doc, copies: NonNullable<EnergyParts['copies']>, had: (q: 
   });
 }
 
+/** For each text of a structure given anew, the place in the old one's list of the text it was: the one with its number and words, else its words, else (as many left in both) the next. */
+function sameTexts(was: Contents, now: Contents): (number | undefined)[] {
+  const words = was.captions.map((t) => plainText(t.runs)), free = new Set(words.keys()), out: (number | undefined)[] = now.captions.map(() => undefined);
+  for (const byId of [true, false]) now.captions.forEach((t, k) => {
+    if (out[k] !== undefined) return;
+    const text = plainText(t.runs), i = [...free].find((j) => words[j] === text && (!byId || was.captions[j].id === t.id));
+    if (i !== undefined) { out[k] = i; free.delete(i); }
+  });
+  const left = out.flatMap((i, k) => (i === undefined ? [k] : []));
+  if (left.length === free.size) { const rest = [...free]; left.forEach((k, n) => { out[k] = rest[n]; }); }
+  return out;
+}
+
 /** The groups made by hand that a diagram's own labels (by their words, those with the same words in order), lines and arrows (by their place among them) are in. */
-interface OwnGroups { labels: Map<string, (InGroup | null)[]>; lines: (InGroup | null)[]; arrows: (InGroup | null)[] }
+interface OwnGroups { labels: Map<string, (InGroup | null)[]>; lines: (InGroup | null)[]; arrows: (InGroup | null)[]; /** Its species as they were (speciesOrder), for lines and arrows known by their order alone. */ order: string }
+
+/** Which species a diagram's lines are of, in the order they are drawn: a line is known by its place only while this is the same. */
+const speciesOrder = (d: EnergyData | undefined): string => JSON.stringify((d?.paths ?? []).map((p) => p.points.map((q) => [q.label, q.g !== null && isFinite(q.g)])));
 
 function groupsOfOwn(doc: Doc, f: Frame, before: EnergyData | undefined): OwnGroups | undefined {
   const of = (x: InGroup | undefined): InGroup | null => (x?.grp === undefined ? null : inGroup(x));
@@ -446,14 +464,14 @@ function groupsOfOwn(doc: Doc, f: Frame, before: EnergyData | undefined): OwnGro
   const lines = f.shapes.flatMap((id) => { const s = doc.shapes.get(id); return s && energyDrawn(s) ? [of(s)] : []; });
   lines.length = Math.max(0, lines.length - theirs.reduce((n, c) => n + c.shapes.filter(energyDrawn).length, 0));
   const arrows = f.arrows.map((id) => of(doc.arrows.get(id)));
-  return [...labels.values()].some((l) => l.some(Boolean)) || lines.some(Boolean) || arrows.some(Boolean) ? { labels, lines, arrows } : undefined;
+  return [...labels.values()].some((l) => l.some(Boolean)) || lines.some(Boolean) || arrows.some(Boolean) ? { labels, lines, arrows, order: speciesOrder(before) } : undefined;
 }
 
 /**
  * Put a diagram's own labels and lines, drawn again, back in the groups they were in with something else: a label by its
- * words (and its place among those with the same words, while there are as many), the lines and arrows by their order while there are as many as before. A group with nothing else left in it goes.
+ * words (and its place among those with the same words, while there are as many), the lines and arrows by their order while the species are the same and there are as many as before. A group with nothing else left in it goes.
  */
-function regroupOwn(doc: Doc, parts: EnergyParts, had: OwnGroups): void {
+function regroupOwn(doc: Doc, parts: EnergyParts, had: OwnGroups, d: EnergyData): void {
   const ofSpecies = new Set((parts.copies ?? []).flatMap(({ made }) => made.captions)), shapesOf = new Set((parts.copies ?? []).flatMap(({ made }) => made.shapes));
   const lines = parts.shapes.filter((id) => !shapesOf.has(id));
   const others = new Set(groupsInUse(doc)), back = new Map<number, number>();
@@ -464,8 +482,9 @@ function regroupOwn(doc: Doc, parts: EnergyParts, had: OwnGroups): void {
     const was = had.labels.get(text);
     if (was?.length === ids.length) was.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateCaption(ids[i], g) }); });
   }
-  if (lines.length === had.lines.length) had.lines.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateShape(lines[i], g) }); });
-  if (parts.arrows.length === had.arrows.length) had.arrows.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateArrow(parts.arrows[i], g) }); });
+  const inOrder = speciesOrder(d) === had.order;
+  if (inOrder && lines.length === had.lines.length) had.lines.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateShape(lines[i], g) }); });
+  if (inOrder && parts.arrows.length === had.arrows.length) had.arrows.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateArrow(parts.arrows[i], g) }); });
   for (const { group } of put) back.set(group.grp!, (back.get(group.grp!) ?? 0) + 1);
   for (const { group, set } of put) if (others.has(group.grp!) || back.get(group.grp!)! > 1) set(inGroup(group));
 }
@@ -2030,15 +2049,21 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     const oldOf = new Map<EnergyPoint, EnergyPoint>();
     if (asGrouped.size || fresh.size) d.paths.forEach((p, pi) => p.points.forEach((q, k) => { const o = q.drawn?.atoms.length ? oldFor(pi, k, q) : undefined; if (o) oldOf.set(q, o); }));
     // (one grouped or ungrouped, or given other stereo group numbers, in the Structure editor is as given there)
-    // (an atom or text added there says nothing of the groups of the rest: only what both have is compared, a text by its place in the list, which one taken out before it changes)
+    // (an atom or text added, taken out or worded anew there says nothing of the groups of the rest: only what both have is compared)
     const groupsIn = (c: Contents): Map<string, string> => new Map([
       ...c.atoms.map((a) => [`a${a.id}`, JSON.stringify([a.grp, a.grpPath, a.enhStereo?.type, a.enhStereo?.group])] as const),
       ...c.shapes.map((s) => [`s${s.id}`, JSON.stringify([s.grp, s.grpPath])] as const),
-      ...c.captions.map((t, i) => [`c${i} ${plainText(t.runs)}`, JSON.stringify([t.grp, t.grpPath])] as const),
     ]);
-    const regrouped = (a: Contents, b: Contents): boolean => { const was = groupsIn(a); const now = groupsIn(b); return [...was].some(([k, g]) => (now.has(k) ? now.get(k) !== g : k.startsWith('c'))); };
+    const regrouped = (a: Contents, b: Contents): boolean => {
+      const was = groupsIn(a), of = (t: Caption) => JSON.stringify([t.grp, t.grpPath]);
+      return [...groupsIn(b)].some(([k, g]) => was.has(k) && was.get(k) !== g) || sameTexts(a, b).some((i, k) => i !== undefined && of(a.captions[i]) !== of(b.captions[k]));
+    };
     const regiven = new Set([...oldOf].flatMap(([q, o]) => (q !== o && q.drawn !== o.drawn && regrouped(o.drawn!, q.drawn!) ? [q] : [])));
-    grouped = (q) => (regiven.has(q) ? undefined : asGrouped.get(oldOf.get(q) ?? q));
+    grouped = (q) => {
+      const o = oldOf.get(q) ?? q, h = regiven.has(q) ? undefined : asGrouped.get(o);
+      if (!h || !q.drawn || !o.drawn || q.drawn === o.drawn) return h;
+      return { ...h, captions: new Map(sameTexts(o.drawn, q.drawn).flatMap((i, k) => { const g = i === undefined ? undefined : h.captions.get(i); return g ? [[k, g] as const] : []; })) };
+    };
     if (fresh.size) {
       // (a species that pathways share, drawn once for all of them: each pathway's copy brought up to date)
       for (const [q, c] of [...fresh]) {
@@ -2105,8 +2130,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     });
   }
   const parts = drawEnergy(doc, m, d, at, avoid);
-  if (grouped && parts.copies) regroup(doc, parts.copies, grouped);
-  if (ownGroups) regroupOwn(doc, parts, ownGroups);
+  if ((grouped || ownGroups) && parts.copies) regroup(doc, parts.copies, grouped ?? (() => undefined), ownGroups);
+  if (ownGroups) regroupOwn(doc, parts, ownGroups, d);
   // (one that would still repeat part of a structure drawn again, as it did not before, goes: the structure is what it was)
   for (let again = staying.size > 0 && !!parts.atoms?.length; again;) {
     const mine = new Set(parts.atoms);

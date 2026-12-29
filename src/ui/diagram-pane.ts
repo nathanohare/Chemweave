@@ -1043,7 +1043,8 @@ export class DiagramPane {
         let held = now();
         // (the value its file gave it, of the same zero, kept from an earlier visit too, for the energy it is shown as)
         const read = (h: ReturnType<typeof now>) => { const p = this.hooks.doc().shapes.get(id)?.energy?.paths[pIdx]; return h.point?.eh === undefined || !p ? undefined : { ...h, zero: zeroOf(p, k, h) }; };
-        let given = read(held);
+        // (read as the box is entered, not for each species as the card is drawn)
+        let given: ReturnType<typeof read>;
         // (its looks are kept from an earlier visit to the box, for the words they are of)
         rowEl.addEventListener('focusin', () => { const n = now(), rich = n.point?.rich ?? held.point?.rich; held = n.point && rich ? { ...n, point: { ...n.point, rich } } : n; given = read(n) ?? given; });
         // (in the order its parts were in, so that a species typed back is the one there was, and takes no step in Undo)

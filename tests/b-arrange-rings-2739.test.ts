@@ -100,6 +100,15 @@ describe('Arrange Scheme on loops drawn by hand', () => {
       expect(doc.captions.get(a)!.x, kind).toBeLessThan(doc.captions.get(b)!.x);
     }
   });
+  it('knows its return arrow with the head at the end drawn first', () => {
+    const doc = scheme(4, true, 7919);
+    arrange(doc, 'line');
+    const low = [...doc.arrows.values()].reduce((a, b) => (Math.min(b.tail.y, b.head.y) > Math.min(a.tail.y, a.head.y) ? b : a));
+    ed(doc, () => { doc.updateArrow(low.id, { tail: low.head, head: low.tail, headStyle: 'none', tailStyle: 'full' }); });
+    const was = [...doc.atoms.values()].map((a) => a.x);
+    arrange(doc, 'line');
+    [...doc.atoms.values()].forEach((a, i) => expect(a.x).toBeCloseTo(was[i], 1));
+  });
   it('leaves two loops that share a species where they are the second time', () => {
     const doc = new Doc();
     ed(doc, () => {
@@ -166,6 +175,20 @@ describe('a ring put on an oxygen, a nitrogen or a sulfur', () => {
   });
 });
 
+describe('the C=O key on an O or N between two carbons', () => {
+  it('grows a new carbon for it: an amide\'s, and no O with four bonds', () => {
+    for (const [z, most] of [[7, 3], [8, 3]] as const) {
+      const doc = new Doc(), at = withAtom(doc, z, 'middle');
+      ed(doc, () => sproutGroup(doc, at, 'carbonyl'));
+      expect(bonds(doc, at), `${z}`).toBe(most);
+    }
+    // (a sulfide still becomes a sulfoxide)
+    const doc = new Doc(), at = withAtom(doc, 16, 'middle');
+    ed(doc, () => sproutGroup(doc, at, 'carbonyl'));
+    expect([bonds(doc, at), doc.atoms.size]).toEqual([4, 5]);
+  });
+});
+
 describe('the number keys on an oxygen', () => {
   it('put the ring or the two methyls on a new bond', () => {
     for (const kind of ['cyclohexyl', 'cyclopentyl', 'phenyl', 'dimethyl'] as SproutKind[]) {
@@ -196,6 +219,39 @@ describe('a ring put on a cyclohexane saved with every other bond as 1½', () =>
     });
     ed(doc, () => e.ringClick({ kind: 'atom', id: c[0] }, { x: 0, y: 0 }, 6, false, false, false));
     expect(doc.atoms.size).toBe(11);
+  });
+});
+
+describe('a ring put on an aromatic CH beside other rings saved with 1½ bonds', () => {
+  it('hangs on a new bond', () => {
+    // (p-terphenyl, every ring bond 1½)
+    const { doc, ed: e } = editor();
+    const rings = ed(doc, () => {
+      const made = [0, 1, 2].map((k) => Array.from({ length: 6 }, (_, i) => doc.addAtom(3 * L * k + L * Math.cos((i * Math.PI) / 3), L * Math.sin((i * Math.PI) / 3), 6).id));
+      for (const r of made) r.forEach((a, i) => doc.addBond(a, r[(i + 1) % 6], 1.5));
+      doc.addBond(made[0][0], made[1][3], 1); doc.addBond(made[1][0], made[2][3], 1);
+      return made;
+    });
+    ed(doc, () => e.ringClick({ kind: 'atom', id: rings[1][1] }, { x: 0, y: 0 }, 6, false, false, false));
+    expect(doc.degree(rings[1][1])).toBe(3);
+  });
+});
+
+describe('a chair with its axial and equatorial bonds', () => {
+  const chain = (doc: Doc) => ed(doc, () => { const c = [0, 1, 2].map((i) => doc.addAtom(i * L, i % 2 ? 6 : 0, 6).id); c.slice(1).forEach((a, i) => doc.addBond(c[i], a, 1)); return c; });
+  it('shares the carbon of a methyl it is clicked on', () => {
+    const { doc, ed: e } = editor(), c = chain(doc), a = doc.atoms.get(c[2])!;
+    ed(doc, () => e.placeTemplateAt('chair-ae', { kind: 'atom', id: c[2] }, { x: a.x, y: a.y }, null, false));
+    expect(bonds(doc, c[2])).toBe(4);
+    expect(doc.ringThroughBond(doc.adj.get(c[2])![1], 6)?.length).toBe(6);
+  });
+  it('gives no fifth bond to an atom of another structure it is dropped on', () => {
+    for (let k = 0; k < 24; k++) {
+      const { doc, ed: e } = editor(), c = chain(doc), a = doc.atoms.get(c[1])!, way = (k * Math.PI) / 12, to = { x: a.x + L * Math.cos(way), y: a.y + L * Math.sin(way) };
+      ed(doc, () => { const m = doc.addAtom(to.x, to.y, 6); doc.addBond(m.id, doc.addAtom(to.x + L * Math.cos(way), to.y + L * Math.sin(way), 6).id, 1); });
+      ed(doc, () => e.placeTemplateAt('chair-ae', { kind: 'atom', id: c[1] }, { x: a.x, y: a.y }, to, true));
+      for (const x of doc.atoms.values()) expect(bonds(doc, x.id), `${k}`).toBeLessThanOrEqual(4);
+    }
   });
 });
 
@@ -322,6 +378,47 @@ describe('a text added to one of two species that share an AND group', () => {
     redraw(doc, id, (e) => { const c = structuredClone(e.paths[0].points[0].drawn!); c.captions.push({ id: 900, x: 0, y: 40, runs: [{ text: 'major' }], justify: 'left' }); e.paths[0].points[0] = { ...e.paths[0].points[0], drawn: c }; });
     expect([...doc.captions.values()].some((c) => c.runs[0].text === 'major')).toBe(true);
     expect([...doc.atoms.values()].flatMap((a) => (a.enhStereo ? [a.enhStereo.group] : []))).toEqual([1, 1]);
+  });
+});
+
+describe('the groups of an energy diagram drawn again', () => {
+  const words = (c: { runs: { text: string }[] }) => c.runs.map((r) => r.text).join('');
+  const label = (doc: Doc, t: string) => [...doc.captions.values()].find((c) => words(c) === t)!;
+  const group = (doc: Doc, captions: number[], shapes: number[], atoms: number[] = []) => ed(doc, () => groupSelection(doc, { atoms: new Set(atoms), bonds: new Set(), captions: new Set(captions), arrows: new Set(), shapes: new Set(shapes) }));
+  const withText = (n: number, ...texts: string[]): Contents => ({ ...chain(n), captions: texts.map((text, i) => ({ id: 900 + i, x: 0, y: 40 + 14 * i, runs: [{ text }], justify: 'left' as const })) });
+  it('keep one AND group of two species when a text of one is worded anew or taken out', () => {
+    for (const change of [(c: Contents) => { c.captions[0].runs = [{ text: 'minor' }]; }, (c: Contents) => { c.captions.shift(); }]) {
+      const doc = new Doc(), id = ed(doc, () => putEnergy(doc, plainMeasure(doc), energy([withText(4, 'major', 'dr'), chain(6)]), { x: 0, y: 0 }));
+      ed(doc, () => { for (const f of doc.fragments()) doc.updateAtom([...f][1], { enhStereo: { type: 'and', group: 1 } }); });
+      // (the last text grouped with the structure stays so)
+      const mine = [...doc.fragments()].map((f) => [...f]).sort((a, b) => a.length - b.length)[0];
+      group(doc, [label(doc, 'dr').id], [], mine);
+      redraw(doc, id, (e) => { e.paths[0].points[0].g = 1; });
+      redraw(doc, id, (e) => { const c = structuredClone(e.paths[0].points[0].drawn!); change(c); e.paths[0].points[0] = { ...e.paths[0].points[0], drawn: c }; });
+      expect([...doc.atoms.values()].flatMap((a) => (a.enhStereo ? [a.enhStereo.group] : []))).toEqual([1, 1]);
+      const g = label(doc, 'dr').grp;
+      expect(g).toBeDefined();
+      expect([...doc.atoms.values()].filter((a) => a.grp === g).length).toBe(4);
+      expect([label(doc, 'major')?.grp, label(doc, 'minor')?.grp]).toEqual([undefined, undefined]);
+    }
+  });
+  it('are not joined by a grouped structure put in since with the same number', () => {
+    const doc = new Doc(), id = ed(doc, () => putEnergy(doc, plainMeasure(doc), energy([undefined, undefined]), { x: 0, y: 0 }));
+    group(doc, [label(doc, 'A').id], [[...doc.shapes.values()].filter((s) => s.kind === 'line')[0].id]);
+    const n = label(doc, 'A').grp!, c = chain(5);
+    for (const a of c.atoms) a.grp = n;
+    redraw(doc, id, (e) => { e.paths[0].points[1] = { ...e.paths[0].points[1], drawn: c }; });
+    expect(label(doc, 'A').grp).toBe(n);
+    const of = new Set([...doc.atoms.values()].map((a) => a.grp));
+    expect(of.size).toBe(1);
+    expect(of.has(n)).toBe(false);
+    expect(of.has(undefined)).toBe(false);
+  });
+  it('do not take another species\' line when the species change places', () => {
+    const doc = new Doc(), id = ed(doc, () => putEnergy(doc, plainMeasure(doc), energy([undefined, undefined]), { x: 0, y: 0 }));
+    group(doc, [label(doc, 'A').id], [[...doc.shapes.values()].filter((s) => s.kind === 'line')[0].id]);
+    redraw(doc, id, (e) => { e.paths[0].points.reverse(); });
+    expect([...doc.shapes.values()].filter((s) => s.kind === 'line' && s.grp !== undefined)).toEqual([]);
   });
 });
 

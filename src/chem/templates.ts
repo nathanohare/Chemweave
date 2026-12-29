@@ -424,6 +424,12 @@ export function crowdingOf(doc: Doc, t: Template, pl: Placement, ignore: Set<num
 /** The templates whose one-bond carbons are bond ends (axial and equatorial, up and down, a sawhorse's), not methyls. */
 const BOND_END_TEMPLATE = /-(ae|subs)(-\d+)?$|^sawhorse-/;
 
+/** How many bonds a template brings to the atom it is put on, but for a chair's axial and equatorial ones, which are left out where there is no room. */
+export function bondsBrought(t: Template): number {
+  const ends = !!t.z && BOND_END_TEMPLATE.test(t.id), degree = (k: number) => t.bonds.filter(([p, q]) => p === k || q === k).length;
+  return t.bonds.filter(([p, q]) => (p === t.attach || q === t.attach) && !(ends && degree(p === t.attach ? q : p) === 1)).length;
+}
+
 export interface PlaceOptions {
   /** Template atom index → atom already in the drawing that it becomes. */
   existing?: Map<number, number>;
@@ -478,7 +484,9 @@ function bondEndsLeftOut(doc: Doc, t: Template, at: readonly (number | undefined
   // sawhorse has such bond ends: elsewhere, a steroid's or camphor's too, a carbon on one bond is a
   // methyl of the structure, kept, and the valence check shows an atom it overfills)
   // (not the atom a join bonds to, opts.bondFrom's: left out, its join would go to the full atom)
-  const stubOf = (k: number, from: number) => bondEnds && at[k] === undefined && !(opts.bondFrom !== undefined && k === t.attach) && tDegree[k] === 1 && t.atoms[k][2] === 'C' && !t.atoms[k][3] && !t.atoms[k][4] && !t.atoms[k][5]
+  // (nor one that lands on an atom there already, but at the atom a drag joins, where the bond of the drag comes first)
+  const free = (k: number, from: number) => at[k] === undefined || (from === t.attach && opts.bondFrom !== undefined && at[from] !== undefined && !doc.bondBetween(at[k]!, at[from]!));
+  const stubOf = (k: number, from: number) => bondEnds && free(k, from) && !(opts.bondFrom !== undefined && k === t.attach) && tDegree[k] === 1 && t.atoms[k][2] === 'C' && !t.atoms[k][3] && !t.atoms[k][4] && !t.atoms[k][5]
     && t.bonds.some(([p, q, o, d]) => ((p === k && q === from) || (q === k && p === from)) && o === 1 && (!d || d === 'solid'));
   t.atoms.forEach((_, i) => {
     const sid = at[i];
@@ -495,6 +503,8 @@ function bondEndsLeftOut(doc: Doc, t: Template, at: readonly (number | undefined
       if (other !== undefined && (other === a.id || doc.bondBetween(a.id, other))) continue;
       if (!outsideValence({ display: d ?? 'solid', order: o })) count += o;
     }
+    // (dropped on an atom drawn already, by a drag from another: the bond that joins them comes too)
+    if (i === t.attach && opts.bondFrom !== undefined && opts.bondFrom !== a.id && !doc.bondBetween(a.id, opts.bondFrom)) count++;
     for (const k of stubs) {
       if (takesBonds(a, Math.ceil(count - 1e-6) + 1, doc)) count++;
       else skip.add(k);

@@ -275,7 +275,9 @@ export function readingOrder(its: Item[], bond: number): Item[] {
 function goesRound(l: Link, boxes: Rect[], from: Rect, to: Rect, bond: number): boolean {
   const r = l.arrow;
   if (!r || r.sweep || r.bez?.length) return false;
-  const by = (k: 'x' | 'y') => Math.abs(r.tail[k] - centre(from)[k]) < bond && Math.abs(r.head[k] - centre(to)[k]) < bond;
+  // (one with its head at the end drawn first runs the other way)
+  const [tail, head] = r.headStyle === 'none' && r.tailStyle !== 'none' ? [r.head, r.tail] : [r.tail, r.head];
+  const by = (k: 'x' | 'y') => Math.abs(tail[k] - centre(from)[k]) < bond && Math.abs(head[k] - centre(to)[k]) < bond;
   return (Math.min(r.tail.y, r.head.y) > maxOf(boxes.map((b) => b.y2)) && by('x')) || (Math.max(r.tail.x, r.head.x) < minOf(boxes.map((b) => b.x1)) && by('y'));
 }
 
@@ -646,7 +648,8 @@ class Layout {
     for (const r of this.whole.values()) all = union(all, r);
     const off = 1.2 * this.bond;
     // (one whose last species is right under its first has no room for the arrow under them: it goes up the left side)
-    if (side === 'below' && Math.abs(centre(a).x - centre(b).x) >= Math.max(2.2 * this.bond, this.headRoom(l))) {
+    const across = Math.abs(centre(a).x - centre(b).x), up = Math.abs(centre(a).y - centre(b).y);
+    if (side === 'below' && (across >= Math.max(2.2 * this.bond, this.headRoom(l)) || across > up)) {
       const y = all!.y2 + off + this.reach(l, { x: 1, y: 0 }).above;
       this.straight(l, { x: centre(a).x, y }, { x: centre(b).x, y });
     } else {
