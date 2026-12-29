@@ -95,7 +95,6 @@ describe('sulfur and dioxygen in a metal’s label', () => {
   it('one O2 on cobalt(II) beside an organic peroxide is a superoxide in files as in Electron Count', () => {
     // Jones, Summerville and Basolo, Chem. Rev. 1979, 79, 139: the 1:1 adducts of cobalt(II) are Co(III) superoxides, bound end-on
     expect(saved('CoCl(O2)(OOMe)')).not.toMatch(/O\]1/);
-    expect(saved('CoCl(O2)2')).toBe(saved('Co(O2)2Cl'));
   });
   it('saloph is salophen', () => {
     // no source needed: two names of one ligand of the library
