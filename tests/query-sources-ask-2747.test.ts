@@ -66,6 +66,36 @@ describe('the sources of a workbook\'s queries', () => {
     expect(app.asked).toHaveLength(1);
   });
 
+  it('are named by the site or server each would really reach, and one yes covers all on it', async () => {
+    app.answer = true;
+    const { ui, wb } = made(text('https://user@one.example.net/y?c=@'), text('https://two.example.org:81/a@b'), text('\\\\server\\share\\a.csv'), text('//SERVER/other/b.csv'), text('Z:\\c.csv'), text('https://two.example.org:81/c'));
+    for (const q of wb.queries.slice(1)) expect(await ui.refresh(q)).toBeNull();
+    expect(app.asked.map((m) => m.split('\n')[2])).toEqual(['two.example.org:81', '\\\\server', 'z:\\']);
+    await ui.refresh(wb.queries[0]);
+    expect(app.asked[3]).toContain('\none.example.net\n');
+  });
+
+  it('are all named before a yes, ten at a time', async () => {
+    app.answer = true;
+    const { ui } = made(...Array.from({ length: 11 }, (_, i) => text(`https://a${i}.example.org/x`)), text('https://zz.example.net/x'));
+    await ui.readQueries();
+    expect(app.asked).toHaveLength(2);
+    expect(app.asked.join('\n')).toContain('zz.example.net');
+  });
+
+  it('two refreshes at once ask one question', async () => {
+    const { ui, wb } = made(text('https://example.org/a.csv'));
+    await Promise.all([ui.readQueries(), ui.readQueries(), ui.refresh(wb.queries[0])]);
+    expect(app.asked).toHaveLength(1);
+    expect(app.calls).toEqual([]);
+  });
+
+  it('a damaged query stops no other', async () => {
+    const { ui } = made({ kind: 'text' } as QuerySource, text('C:\\data\\a.csv'));
+    await ui.readQueries();
+    expect(app.calls).toEqual(['C:\\data\\a.csv']);
+  });
+
   it('on this computer are read with no question, beside one that is refused', async () => {
     const { ui } = made(text('C:\\data\\a.csv'), text('\\\\server\\share\\a.csv'));
     expect((await ui.readQueries()).problems).toHaveLength(1);
