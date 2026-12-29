@@ -246,8 +246,11 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     }
   }
   const labelish = t.split(/\s+/).filter(Boolean).length <= 8;
-  for (const [key, rx] of COMPILED) {
-    for (const m of all(rx, t)) {
+  // (NMR yields in the order of the text, however each is written: the first is the one kept)
+  const nmr = COMPILED.filter(([k]) => k === 'yield_nmr'), inOrder = nmr.flatMap(([, rx]) => all(rx, t)).sort((a, b) => a.index - b.index);
+  for (const [n, [key, rx]] of COMPILED.entries()) {
+    if (key === 'yield_nmr' && COMPILED[n - 1]?.[0] === key) continue;
+    for (const m of key === 'yield_nmr' ? inOrder : all(rx, t)) {
       if (taken(m.index, m.index + m[0].length)) continue;
       let v = m.groups!.v.replace(/\s+/g, '');
       if (key === 'ee') v = signedEe(t, m);

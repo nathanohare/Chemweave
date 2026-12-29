@@ -378,6 +378,8 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
     .replace(FORMULA_COUNT, (_w: string, before: string, n: string) => before + String.fromCharCode(0x2080 + Number(n)));
   // (an isomer's number before its bracket, "Rotamer 1 (80.1)", as a circled one, so that it is no shift: unreadGroups gives it back as typed)
   text = text.replace(/([Mm]ajor|[Mm]inor|[Rr]otamer|[Dd]iastereomer|[Ii]somer|[Cc]onformer)\s{1,3}(1\d|20|[1-9])\s{0,3}(?=[([]\s{0,3}[−-]?\d)/g, (_w: string, name: string, n: string) => `${name} ${String.fromCharCode(0x245f + Number(n))} `);
+  // (the count before a group's name with its shift after it is no shift, "2×Boc 28.4")
+  text = text.replace(/(^\s{0,3}|[,;:=]\s{0,3}(?:and\s{1,3})?|δ[CH]?\s{0,3}|\sand\s{1,3}|\)\s{0,3})\d{1,2}\s?[x×]\s?(?=[A-Z][A-Za-z][A-Za-z\d₂₃]{0,8}\s{1,3}[−-]?\d{1,3}\.\d)/g, '$1');
   // (a whole shift too, "2×Boc (28)": the count before a group is no shift)
   if (/[([]\s{0,3}[−-]?\d/.test(text)) {
     for (const [re, to] of LABELS) text = text.replace(re, to);

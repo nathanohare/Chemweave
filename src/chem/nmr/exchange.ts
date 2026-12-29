@@ -85,15 +85,15 @@ export function mostlyWater(written: string): boolean {
 }
 
 /** A ratio before a mixture of D2O and water, "1:9 D2O/H2O", "1:9 (v/v) D2O/H2O", and one after it, "H2O/D2O 0.5:9.5". */
-const RATIO_THEN_WATERS = /(^|[^\w.,:/])(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)\)?\s{0,3}(?:\(?v\/v\)?\s{0,3})?(?:mixture\s{1,3}of\s{1,3})?(D[2₂]O|H[2₂]O|deuterium oxide|water)(?:\s{0,3}[/:+‒–—−-]\s{0,3}|\s{1,3}(?:and|with)\s{1,3})(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])/gi;
+const RATIO_THEN_WATERS = /(^|[^\w.,:/])(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)\)?\s{0,3}(?:\(?v\/v\)?\s{0,3})?(?:mixture\s{1,3}of\s{1,3}|in\s{1,3})?(D[2₂]O|H[2₂]O|deuterium oxide|water)(?:\s{0,3}[/:+‒–—−-]\s{0,3}|\s{1,3}(?:and|with)\s{1,3})(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])/gi;
 const WATERS_THEN_RATIO = /(^|[^\w.,:/])(D[2₂]O|H[2₂]O|deuterium oxide|water)(?:\s{0,3}[/:+‒–—−-]\s{0,3}|\s{1,3}(?:and|with)\s{1,3})(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])[\s,(=]{0,4}(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)(?![\d.]|:\d|\s{0,3}\((?!v\/v)|\s{0,3}ppm)(?:(?:\s{0,2}v\/v)?\s{0,2}\))?/gi;
 /** The text with each ratio of D2O and water told by their order, the larger part first, as mostlyWater reads a mixture with no
  *  numbers: "1:9 D2O/H2O" is "H2O/D2O". A ratio's numbers are taken out of a report later, as they are no shifts. */
 export function ratioAsOrder(text: string): string {
   const order = (first: string, second: string, m: string, n: string): string | null => {
     const heavy = (w: string) => /^d/i.test(w), [a, b] = [m, n].map((x) => Number(x.replace(',', '.')));
-    // (a pair of shifts, "D2O/H2O 4.79/3.61", makes no whole number of parts)
-    if (heavy(first) === heavy(second) || Math.abs(a + b - Math.round(a + b)) > 0.005 || a + b > 100.005) return null;
+    // (a pair of shifts, "D2O/H2O 4.79/3.61", makes no whole number of parts; past 100 they are volumes, "540/60")
+    if (heavy(first) === heavy(second) || Math.abs(a + b - Math.round(a + b)) > 0.005 || (a + b > 100.005 && !(Number.isInteger(a) && Number.isInteger(b)))) return null;
     const water = heavy(first) ? b >= a : a >= b;
     return water ? 'H2O/D2O' : 'D2O/H2O';
   };
