@@ -7,6 +7,7 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { commandRun } from '../last-commands';
 import { savingField } from '../editor/field-keys';
 import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
@@ -8123,6 +8124,7 @@ export class SiMode {
 
   /** A ribbon command, as one step of Undo (named as on its button). */
   async run(cmd: string): Promise<void> {
+    commandRun(cmd);
     const p = this.project;
     if (!p) return;
     // (a new page to fill in: the SI page shown again if it was hidden)

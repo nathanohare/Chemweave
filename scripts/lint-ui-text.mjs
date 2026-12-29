@@ -31,7 +31,7 @@
 //
 // No packages beyond TypeScript's parser, which the repository already has.
 
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -557,9 +557,9 @@ function writeKnown(list) {
   return rows.length;
 }
 
-/** The User Guide's pages (docs/guide/*.md), whose paths into Edit ▸ Settings are checked too. */
+/** The User Guide's pages (docs/guide/*.md) and the README, whose paths into Edit ▸ Settings are checked too. */
 export function guideFiles(root = ROOT) {
-  return readdirSync(join(root, 'docs/guide')).filter((f) => f.endsWith('.md')).map((f) => `docs/guide/${f}`);
+  return readdirSync(join(root, 'docs/guide')).filter((f) => f.endsWith('.md')).map((f) => `docs/guide/${f}`).concat(['README.md', 'docs/README.md'].filter((f) => existsSync(join(root, f))));
 }
 
 /**
