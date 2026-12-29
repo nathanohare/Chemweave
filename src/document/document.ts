@@ -38,6 +38,8 @@ export const OBJECT_CHAR = '￼';
 export interface NamedStyle {
   /** Word's style id (Normal, Heading1…), so files keep their styles. */
   id: string;
+  /** The settings that stayed when the style it is based on changed them: its own, though that one comes to have the same. */
+  own?: string[];
   /** The name shown (Heading 1). */
   name: string;
   font: string;
@@ -94,6 +96,8 @@ export interface NamedStyle {
 export interface CharStyle {
   id: string;
   name: string;
+  /** The settings that stayed when the style it is based on changed them (NamedStyle.own). */
+  own?: string[];
   font?: string;
   size?: number;
   bold?: boolean;
@@ -1025,10 +1029,24 @@ export function modifyStyle(t: DocText, s: NamedStyle): DocText {
 }
 
 /** A style after the one it is based on changed from `from` to `to`: each of `keys` it had as that one did follows it (`was` gives a setting as it counts: none is off, and no lines). */
-function inherited<S extends object>(s: S, from: S, to: S, keys: readonly (keyof S)[], was: (x: S, k: keyof S) => unknown): S {
+function inherited<S extends { own?: string[] }>(s: S, from: S, to: S, keys: readonly (keyof S)[], was: (x: S, k: keyof S) => unknown): S {
   const out = { ...s };
-  for (const k of keys) if (was(from, k) !== was(to, k) && was(s, k) === was(from, k)) out[k] = to[k];
+  const own = new Set(s.own);
+  for (const k of keys) {
+    if (was(from, k) === was(to, k) || own.has(k as string)) continue;
+    // (one that differs is the style's own from now on: it stays when the other passes through the same value)
+    if (was(s, k) === was(from, k)) out[k] = to[k]; else own.add(k as string);
+  }
+  if (own.size) out.own = [...own];
   return out;
+}
+
+/** A style changed by hand from `old`: what was changed is no longer noted as its own (`own`), as it may now be as the style it is based on has it. */
+function settled<S extends { own?: string[] }>(s: S, old: S | undefined): S {
+  if (!s.own || !old) return s;
+  const own = s.own.filter((k) => JSON.stringify(s[k as keyof S]) === JSON.stringify(old[k as keyof S]));
+  const { own: _own, ...rest } = s;
+  return own.length ? { ...s, own } : rest as S;
 }
 
 /** The styles to change with `first` (changed from `old`), each after the one it is based on, as [the style, what it was]. */
@@ -1058,6 +1076,7 @@ const PASSED_KEYS = ['font', 'size', 'bold', 'italic', 'color', ...PARA_KEYS, 'b
  */
 export function changeStyle(t: DocText, s: NamedStyle): DocText {
   const old = t.styles[s.id];
+  s = settled(s, old);
   let out = modifyStyle(t, s);
   if (!old) return out;
   const value = (x: NamedStyle, k: keyof NamedStyle): unknown => {
@@ -1181,7 +1200,7 @@ export function newParaStyle(t: DocText, name: string, para: number, look: rt.Ru
   const from = styleOf(t, p);
   const id = styleIdFor(name, (x) => !!t.styles[x] || !!charStylesOf(t)[x] || !!t.kept?.styles?.some((k) => k.id === x));
   const s: NamedStyle = {
-    ...from, id, name: name.trim() || id, custom: true, outline: undefined, link: undefined, basedOn: undefined, wnum: undefined,
+    ...from, id, name: name.trim() || id, custom: true, outline: undefined, link: undefined, basedOn: undefined, own: undefined, wnum: undefined,
     font: look.font ?? from.font, size: look.size ?? from.size, bold: !!look.bold, italic: !!look.italic, color: look.color,
     keepLines: p.keepLines, noWidow: p.noWidow, rtl: p.rtl, align: p.align ?? 'left', spaceBefore: p.spaceBefore ?? 0, spaceAfter: p.spaceAfter ?? 0, line: p.line ?? 1,
     indent: p.indent ?? 0, firstLine: p.firstLine ?? 0, keepNext: !!p.keepNext, next: undefined,
@@ -1297,17 +1316,28 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
   const old = charStylesOf(t)[s.id];
   const charStyles = { ...(t.charStyles ?? {}), [s.id]: s };
   if (!old) return { ...t, charStyles };
-  const styled = (runs: TextRun[]): TextRun[] => rt.normalizeRuns(runs.map((r) => {
-    if (r.cstyle !== s.id) return r;
-    const out: Record<string, unknown> = { ...r };
-    for (const k of CHAR_KEYS) {
-      if (s[k] === old[k]) continue;
-      // what the style gave changes; what was changed by hand stays
-      if (old[k] === undefined || (r[k] ?? undefined) === (old[k] || undefined)) out[k] = s[k] === false ? undefined : s[k];
-    }
-    return out as unknown as TextRun;
-  }));
-  return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs) }, (x) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs) } : x));
+  const styled = (runs: TextRun[], paras: ParaStyle[] | undefined, where?: InnerPlace): TextRun[] => {
+    const plainText = where === 'cell' ? runs.filter((x) => x.text.trim() && x.cstyle !== s.id) : null;
+    /** The sizes and fonts of a cell's text that isn't in this style. */
+    const cell = plainText && { size: new Set(plainText.slice(0, 200).map((x) => x.size)), font: new Set(plainText.slice(0, 200).map((x) => x.font)) };
+    return mapInnerRuns(runs, (r, p) => {
+      if (r.cstyle !== s.id) return r;
+      // (a note's or header's text with no style named is drawn smaller than Normal's)
+      const plain = paras?.[p]?.style ? undefined : where, N = plain === 'note' ? noteStyle(t) : styleOf(t, paras?.[p]);
+      const para = runStyleOf(plain === 'header' ? { ...N, size: Math.min(10, N.size) } : N);
+      const out: Record<string, unknown> = { ...r };
+      for (const k of CHAR_KEYS) {
+        if (s[k] === old[k]) continue;
+        // what the style gave changes, or, where it gave nothing, what the paragraph's style gives; what was changed by hand stays
+        const had = r[k] ?? undefined;
+        // (a cell's size and font can be the table style's, which its runs say as if set by hand: they are by hand where the cell's other text has another)
+        const table = !!cell && (k === 'size' || k === 'font') && [...cell[k]].every((v) => v === r[k]);
+        if (had === (old[k] || undefined) || (old[k] === undefined && (table || had === (para[k as keyof typeof para] || undefined)))) out[k] = s[k] === false ? undefined : s[k];
+      }
+      return out as unknown as TextRun;
+    });
+  };
+  return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs, t.paras) }, (x, where) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs, x.paras, where) } : x));
 }
 
 /** Change a character style by hand, and with it the ones based on it (changeStyle). */
@@ -1315,6 +1345,7 @@ export function changeCharStyle(t: DocText, s: CharStyle): DocText {
   // (no underline, no kind of one)
   if (!s.underline && s.ukind) { const { ukind: _u, ...rest } = s; s = rest; }
   const all = charStylesOf(t), old = all[s.id];
+  s = settled(s, old);
   let out = modifyCharStyle(t, s);
   if (!old) return out;
   // (a color is the same in either case)

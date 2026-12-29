@@ -76,7 +76,8 @@ import { isChartEx } from '../sheet/chart';
 import type { ChartBox } from '../sheet/chart-box';
 import { appPropsXml, controlTag, corePropsXml, relativeTarget, writeKeptParts, writeTree, type ContentControl, type KeptTree } from './kept-parts';
 import { defaultTabTwips, settingsChildren } from './docx-settings';
-import { cmlGuid, contentsSig, writeCml } from './cml';
+import { cmlGuid, writeCml } from './cml';
+import { shownFigure, shownSig } from '../document/shown-figure';
 import {
   BIB_MARK, CHART_NAME, CHUNK_GONE_NOTE, chunkKey, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel, badW14,
 } from './docx-base';
@@ -695,6 +696,8 @@ class DocxWriter {
       if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq' && !this.bookmarks.has(o.target)) this.bookmarks.set(o.target, captionRefName(o.target, kept));
     }
     this.model = { app: 'Chem Illustrator', version: 1, drawingStyle: t.drawingStyle, drawings: {}, tables: {} };
+    const own = [...Object.values(t.styles), ...Object.values(this.charStyles)].flatMap((s) => (s.own?.length ? [[s.id, s.own] as const] : []));
+    if (own.length) this.model.ownStyles = Object.fromEntries(own);
     // (kept even when empty while citations are in the text, so they open again as citations)
     if (t.references?.length || Object.values(t.objects).some((o) => o.kind === 'cite' || o.kind === 'bib')) this.model.references = t.references ?? [];
     if (t.citeStyle) this.model.citeStyle = t.citeStyle;
@@ -4170,19 +4173,22 @@ export function c4wKeepers(t: DocText): Map<string, string> {
   const keep = new Map<string, string>();
   const objs = Object.values(t.objects).filter((o): o is Extract<DocObject, { kind: 'drawing' }> => o?.kind === 'drawing' && !!o.c4w);
   // (copies that differ though each is as read, from a file saved before copies were split, can't
-  // be told apart from the CML: left linked as they were, and their CML as it is)
+  // be told apart from the CML: left linked as they were, and their CML as it is, but for one changed here since)
   const asRead = new Map<string, Set<string>>();
-  for (const o of objs) if (contentsSig(o.contents) === o.c4w!.sig) asRead.set(o.c4w!.guid, (asRead.get(o.c4w!.guid) ?? new Set()).add(o.c4w!.sig));
+  for (const o of objs) if (shownSig(o) === o.c4w!.sig) asRead.set(o.c4w!.guid, (asRead.get(o.c4w!.guid) ?? new Set()).add(o.c4w!.sig));
   const unclear = new Set([...asRead].filter(([, sigs]) => sigs.size > 1).map(([g]) => g));
-  for (const [g, sigs] of asRead) if (sigs.size === 1) keep.set(g, [...sigs][0]);
-  for (const o of objs) if (!keep.has(o.c4w!.guid) && !unclear.has(o.c4w!.guid)) keep.set(o.c4w!.guid, contentsSig(o.contents));
+  for (const [g, sigs] of asRead) keep.set(g, unclear.has(g) ? AS_READ : [...sigs][0]);
+  for (const o of objs) if (!keep.has(o.c4w!.guid)) keep.set(o.c4w!.guid, shownSig(o));
   return keep;
 }
+
+/** For a structure whose copies differ as read (c4wKeepers): each that is still as read keeps the link. */
+const AS_READ = '';
 
 /** The drawings (by object id) taken out of their Chem4Word control (c4wKeepers). */
 export function c4wUnlinked(t: DocText, keep = c4wKeepers(t)): Set<number> {
   const out = new Set<number>();
-  for (const [id, o] of Object.entries(t.objects)) if (o?.kind === 'drawing' && o.c4w && keep.has(o.c4w.guid) && contentsSig(o.contents) !== keep.get(o.c4w.guid)) out.add(Number(id));
+  for (const [id, o] of Object.entries(t.objects)) if (o?.kind === 'drawing' && o.c4w && keep.has(o.c4w.guid) && shownSig(o) !== (keep.get(o.c4w.guid) || o.c4w.sig)) out.add(Number(id));
   return out;
 }
 
@@ -4202,9 +4208,10 @@ function changedCml(t: DocText, warn?: (note: string) => void): Map<number, stri
   for (const o of Object.values(t.objects)) {
     if (o?.kind !== 'drawing' || !o.c4w) continue;
     const i = index.get(o.c4w.guid);
-    const sig = contentsSig(o.contents);
+    const sig = shownSig(o);
     if (i === undefined || out.has(i) || sig === o.c4w.sig || sig !== keep.get(o.c4w.guid)) continue;
-    out.set(i, writeCml(o.contents, o.c4w.guid, parts[i].xml, warn));
+    // (a figure flipped one way shows the mirror image of what it keeps: that is what Chem4Word is given)
+    out.set(i, writeCml(shownFigure(o, t.drawingStyle).contents(), o.c4w.guid, parts[i].xml, warn));
   }
   return out;
 }

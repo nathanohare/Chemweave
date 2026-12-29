@@ -224,6 +224,10 @@ export function openReview(o: ReviewOptions): void {
     if (!corrected) { count(); return; }
     row.typed = false;
     if (!row.reading) {
+      // (what the correction gave is given up now, so it can't be placed if the picture can't be read)
+      row.result = undefined;
+      row.checked = undefined;
+      row.tick.disabled = true;
       row.pending = undefined;
       row.asked = readRow(row, o.read);
       return;

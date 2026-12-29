@@ -2302,7 +2302,9 @@ function docOf(c: Contents): Doc {
 export function retypedDiagram(c: Contents, said: Map<string, string>): Contents {
   const frame = c.shapes.find((s) => s.diagram && s.frame);
   if (!frame || !said.size) return c;
-  const typed = docOf({ ...c, shapes: c.shapes.map((s) => (s.name && said.has(s.name) ? { ...s, text: { runs: [{ text: said.get(s.name)! }] } } : s)) });
+  // (the bullet written before a list's paragraphs (docx-write shapeParagraphs) is not its words; a dot in other text is, a radical's: •CH3)
+  const words = (s: Shape) => (s.text?.paras?.some((p) => p.list) ? said.get(s.name!)!.replace(/^• /gm, '') : said.get(s.name!)!);
+  const typed = docOf({ ...c, shapes: c.shapes.map((s) => (s.name && said.has(s.name) ? { ...s, text: { runs: [{ text: words(s) }] } } : s)) });
   const now = typedInto(typed, typed.shapes.get(frame.id)!, (id) => c.shapes.find((s) => s.id === id));
   if (now.text === frame.diagram!.text) return c;
   const d = docOf(c);

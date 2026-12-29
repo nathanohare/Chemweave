@@ -84,7 +84,8 @@ import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
 import { DAMAGED_KEPT, DEEP_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
-import { cmlGuid, contentsSig } from './cml';
+import { cmlGuid } from './cml';
+import { shownSig } from '../document/shown-figure';
 import { GEOS, GEO_BY_ID, compoundPathId, freeformId } from '../design/geo';
 import { pagePenField } from '../design/ink';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
@@ -2713,7 +2714,8 @@ class DocxReader {
     let lead = 0;
     for (let next = ctx.pieces[1]; next && !ctx.pieces[lead].runs.length && !next.soft; next = ctx.pieces[lead + 1]) lead++; // bounded: lead grows to the last piece
     ctx.pieces.forEach((pc, i) => {
-      let q: ParaStyle = i < lead ? { section: ps.section, clear: ps.clear, pageBreak: ps.pageBreak } : { ...ps };
+      // (in a list's level under another, they go on in the list, with no number: a plain paragraph would begin the levels above again)
+      let q: ParaStyle = i < lead ? { section: ps.section, clear: ps.clear, pageBreak: ps.pageBreak, ...(list && ilvl > 0 ? { list, level: ps.level, scheme: ps.scheme, cont: true } : {}) } : { ...ps };
       if (i > 0) {
         q.pageBreak = pc.pageBreak || undefined;
         q.colBreak = pc.colBreak || undefined;
@@ -3016,7 +3018,8 @@ class DocxReader {
     const n = first
       ? (/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(t) ? 2 : 1)
       : (/[\uDC00-\uDFFF]$/.test(t) && /[\uD800-\uDBFF]/.test(t.charAt(t.length - 2)) ? 2 : 1);
-    const one = { ...r, text: first ? t.slice(0, n) : t.slice(-n), cmt: cmtString([...cmtIds(r.cmt), ...ids]) };
+    const one = { ...r, text: first ? t.slice(0, n) : t.slice(-n), cmt: this.cmtWith(r, ids) };
+    this.cmtTop.set(one, ids.reduce<[number, number]>(([lo, hi], id) => [Math.min(lo, id), Math.max(hi, id)], this.cmtTop.get(r) ?? [Infinity, -1]));
     const rest = first ? t.slice(n) : t.slice(0, -n);
     const parts = !rest ? [one] : first ? [one, { ...r, text: rest }] : [{ ...r, text: rest }, one];
     runs[i] = parts[0];
@@ -3025,6 +3028,17 @@ class DocxReader {
     for (const id of ids) { this.cmtCarried.add(id); this.cmtSide.set(id, first ? 'before' : 'after'); }
     // (hidden text after it is not joined to this run's: the point stays where it is)
     this.lastHidden = null;
+  }
+
+  /** The lowest and highest comment ids on a run marked by cmtOn. */
+  private cmtTop = new WeakMap<TextRun, [number, number]>();
+  /** A run's comments with `ids` too. One higher or lower than all of them is put at that end: thousands on the same words would else each go through all those before. */
+  private cmtWith(r: TextRun, ids: number[]): string | undefined {
+    let ends = this.cmtTop.get(r);
+    if (!ends) this.cmtTop.set(r, ends = cmtIds(r.cmt).reduce<[number, number]>(([lo, hi], id) => [Math.min(lo, id), Math.max(hi, id)], [Infinity, -1]));
+    if (ids.length === 1 && r.cmt && ids[0] > ends[1]) return `${r.cmt},${ids[0]}`;
+    if (ids.length === 1 && r.cmt && ids[0] < ends[0]) return `${ids[0]},${r.cmt}`;
+    return cmtString([...cmtIds(r.cmt), ...ids]);
   }
 
   /** Word's comments on a point, kept as a point (on which side of their one marked character it is). */
@@ -3257,7 +3271,7 @@ class DocxReader {
     const id = this.nextId++;
     // the first drawing in a Chem4Word content control is its structure: linked to the CML, to write afresh if changed here
     if (o.kind === 'drawing' && this.c4w && !this.c4w.done) {
-      o = { ...o, c4w: { guid: this.c4w.guid, sig: contentsSig(o.contents) } };
+      o = { ...o, c4w: { guid: this.c4w.guid, sig: shownSig(o) } };
       this.c4w.done = true;
     }
     this.objects[id] = o;
@@ -6427,6 +6441,11 @@ class DocxReader {
     if (wordStyles || this.latentXml) this.kept = { ...this.kept, ...(wordStyles ? { styles: wordStyles } : {}), ...(this.latentXml ? { latentStyles: this.latentXml } : {}) };
     // (looked for run by run: not the whole document, pictures and all, made into one string)
     const charStyles = this.charStylesRead((id) => hasCharStyle([runs, comments, hf, objects], id));
+    // (what each style of ours keeps as its own)
+    for (const all of [styles, charStyles ?? {}]) for (const s of Object.values(all)) {
+      const own = m?.ownStyles && Object.hasOwn(m.ownStyles, s.id) ? m.ownStyles[s.id] : null;
+      if (Array.isArray(own) && own.every((k) => typeof k === 'string')) all[s.id] = { ...s, own: own.slice(0, 100) } as never;
+    }
     return {
       runs: rt.normalizeRuns(runs),
       ...(comments ? { comments } : {}),
@@ -6637,7 +6656,7 @@ function groupTexts(group: Element): Map<string, string> {
     const content = kid(sp, 'txbx', 'txbxContent');
     if (!name || !content) continue;
     // (a line break typed in a shape, Shift+Enter, is a line of its own as a paragraph is)
-    const paras = kids(content, 'p').map((p) => runsText(p, true).replace(/^•\s*/, ''));
+    const paras = kids(content, 'p').map((p) => runsText(p, true));
     out.set(name, paras.join('\n'));
   }
   return out;

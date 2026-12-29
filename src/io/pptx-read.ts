@@ -88,7 +88,7 @@ import { cleanLook, type RunLook } from '../sheet/rich-text';
 import { NOTE_BULLET, notesCharLooks, notesLookOf, notesLookKey, type NotesLook } from '../deck/notes-look';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { canvasTag, readCanvasTag, withCameraMoves, type CanvasData } from '../deck/canvas';
-import { slidePrint, type CanvasKeep } from '../deck/canvas-export';
+import { pictureReplaced, slidePrint, type CanvasKeep } from '../deck/canvas-export';
 import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } from './native-print';
 import { applyStyle, fromSymbolFont, hasSymbolSign, isSymbolFont, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
@@ -110,6 +110,8 @@ interface PartRead {
   uid: string; index: number; count: number; print: string; now: string; keep?: CanvasKeep;
   /** The print of its background, transition and Hide Slide as saved (files saved since coordinators #710), and now. */
   look?: string; lookNow?: string;
+  /** A picture was put in another's place since (pictureReplaced). */
+  repictured?: boolean;
 }
 
 /**
@@ -197,6 +199,8 @@ const isOn = (v: string | null): boolean => v === '1' || v === 'true';
 const spacingPt = (v: string): number => { const n = Number(v) / 100; return Number.isFinite(n) ? Math.min(1584, Math.max(0, n)) : 0; };
 
 /** No flip of its own: a ChemDraw object's frame flip is not applied to its drawing (chemdrawObject). */
+/** The width in points a line of no width (PowerPoint's thinnest) is drawn with here. */
+const HAIRLINE = 0.25;
 const UNFLIPPED = { flipH: false, flipV: false };
 /** A shape's flips (PowerPoint's flipH and flipV on its a:xfrm), as Shape.flipH and flipV. */
 const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | 'flipV'> => ({ ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) });
@@ -556,7 +560,7 @@ function unstyle(t: TableData, plain: string, oldBlack = false): TableData {
 /** List styles to look through, most specific first (the shape's own, its layout's, its master's, the defaults). */
 type Chain = (Element | null)[];
 
-const lvlOf = (lst: Element | null, lvl: number) => kid(lst, `lvl${lvl + 1}pPr`);
+const lvlOf = (lst: Element | null, lvl: number) => (lst?.localName === 'pPr' ? lst : kid(lst, `lvl${lvl + 1}pPr`));
 
 /** The first value an attribute has along the chain (the run or paragraph first, then each level). */
 function inherit(own: Element | null, chain: Chain, lvl: number, get: (el: Element) => string | null, deep = false): string | null {
@@ -1140,6 +1144,9 @@ class Reader {
           if (k === 'bodyLevels') this.levelScales(out);
           else (out as unknown as Record<string, unknown>)[k] = now[k];
         }
+        // (a gradient or picture made one plain color: its print has no color, as none was saved)
+        const bg = print.background === undefined && now.background ? this.orElse(MASTER_WARNING, () => this.background(this.master), () => null) : null;
+        if (bg && isPlain(bg)) out.background = now.background!;
       }
       // gradients and pictures are PowerPoint's own backgrounds, on the master and the title slide's layout
       const fill = this.background(this.master);
@@ -1148,6 +1155,12 @@ class Reader {
       // (a title slide layout with no background of its own has the master's)
       const tfill = title ? this.background(title) ?? out.fill ?? null : null;
       if (out.titleSlide && tfill && !isPlain(tfill)) out.titleSlide = { ...out.titleSlide, fill: tfill };
+      // (and its layout's own plain color, which may have been a gradient or another color when it was saved)
+      else if (out.titleSlide && tfill) {
+        const color = backgroundColour(tfill).toLowerCase();
+        const was = out.titleSlide.background.replace('#', '').toLowerCase();
+        if (color !== `#${was.length === 3 ? was.replace(/./g, '$&$&') : was}`) out.titleSlide = { ...out.titleSlide, background: color };
+      }
       return out;
     }
     // (settings that can't be read are the usual ones; the footer, numbers, date and logo still come in)
@@ -1591,14 +1604,38 @@ class Reader {
     if (layer && this.art) this.art.layouts = { ...this.art.layouts, [id]: layer };
   }
 
+  /** Each layout's key, made once: the slides on it can be hundreds, and its pictures large. */
+  private artKeys = new Map<string, string>();
   private artKey(layout: Part): string {
+    const had = this.artKeys.get(layout.path);
+    if (had !== undefined) return had;
     const l = this.layoutLayer(layout);
     const { boxes, pics, fmt } = this.orElse(LAYOUT_WARNING, () => this.layoutParts(layout), () => ({ boxes: [] } as LayoutParts));
-    return JSON.stringify([boxes.map(({ lst: _lst, ...b }) => b), pics ?? [], fmt ?? {}]) + this.layerKey(l);
+    const key = bytesHash(new TextEncoder().encode(this.printed([boxes.map(({ lst: _lst, ...b }) => b), pics ?? [], fmt ?? {}]) + this.layerKey(l)));
+    this.artKeys.set(layout.path, key);
+    return key;
   }
 
   private layerKey(l: ArtLayer | null): string {
-    return l ? JSON.stringify([l.xml, !!l.hideMaster, l.clrMap ?? null]) : '';
+    // (its pictures and links too: the XML names them only by their place in `rels`)
+    return l ? this.printed([l.xml, !!l.hideMaster, l.clrMap ?? null, l.rels]) : '';
+  }
+
+  /** The print of each long text in what is compared (a picture's data URL), made once; by a short sample of it, as a Map tells texts of tens of thousands of characters apart by their length alone (V8), slow with thousands of pictures. */
+  private longPrints = new Map<string, [string, string][]>();
+  /** Something as text to compare, with each long text in it by its print: a picture used many times would else be written out as often. */
+  private printed(x: unknown): string {
+    return JSON.stringify(x, (_k, v: unknown) => {
+      if (typeof v !== 'string' || v.length < 1000) return v;
+      let short = `${v.length} ${v.slice(-60)}`;
+      for (let i = 1; i < 32; i++) short += v.slice(Math.floor((v.length * i) / 32), Math.floor((v.length * i) / 32) + 4);
+      const like = this.longPrints.get(short) ?? [], had = like.find(([text]) => text === v);
+      if (had) return had[1];
+      const p = bytesHash(new TextEncoder().encode(v));
+      // (few to a sample: texts made to be alike there would each be compared with all the others)
+      if (like.length < 8) this.longPrints.set(short, [...like, [v, p]]);
+      return p;
+    });
   }
 
   /**
@@ -1971,7 +2008,10 @@ class Reader {
     this.partsRead[this.slidePaths.indexOf(path)] = readPart(tags[TAG.canvasPart], tags[TAG.canvasKeep], s.tree, (legacy) => slideSettingsPrint(s.doc.documentElement, (x) => readTransition(x, () => undefined), (rid) => {
       const t = this.r.rels(path).get(rid)?.target;
       return (t && this.r.hash(t)) || '';
-    }, undefined, legacy), () => this.warnings.add(DAMAGED_WARNING));
+    }, undefined, legacy), () => this.warnings.add(DAMAGED_WARNING), (id) => {
+      const t = this.r.rels(path).get(id)?.target;
+      return t ? this.r.hash(t) : null;
+    });
     if (tags[TAG.slideId]) this.slideIds.set(Number(tags[TAG.slideId]), this.slidePaths.indexOf(path));
     doc.style = { ...this.masterOut.drawing };
     // a slide saved here: read with ids of its own, each thing given the id it was saved with
@@ -3386,7 +3426,8 @@ class Reader {
     let plate: PlateData | undefined;
     try {
       const got = tags[TAG.plate] ? storedFields<Partial<Shape>>('shapes', { plate: JSON.parse(tags[TAG.plate]) as PlateData }).plate : undefined;
-      if (got?.kind === 'crystal' && got.crystal && Array.isArray(got.crystal.atoms)) plate = { ...got, ...wholeSize({ ...at, crop: img.crop ?? undefined }) };
+      // (while PowerPoint still shows its picture: after Change Picture there it is that picture)
+      if (got?.kind === 'crystal' && got.crystal && Array.isArray(got.crystal.atoms) && this.showsOurPicture(s.path, el, tags[TAG.picPrint])) plate = { ...got, ...wholeSize({ ...at, crop: img.crop ?? undefined }) };
     } catch { plate = undefined; }
     if (plate) { img.src = crystalSrc(plate.crystal!, plate.w, plate.h); img.px = { w: Math.round(plate.w), h: Math.round(plate.h) }; }
     // a cropped equation, saved as its picture (while PowerPoint still shows that one)
@@ -4019,6 +4060,14 @@ class Reader {
       // read back as the width that writes it, so a second save doesn't make it 2.5 times wider again)
       const width = arrow.line === 'bold' ? look.width / 2.5 : look.width;
       if (Math.abs(width - doc.style.lineWidth) > 0.05) arrow.lineWidth = +width.toFixed(2); else delete arrow.lineWidth;
+      // its arrowheads, where one was put on, taken off or made another kind (a:headEnd is at the line's start); a half head
+      // or a hollow one, written as a triangle, stays as saved while it is still one
+      const ln = kid(spPr, 'ln');
+      const typeAt = (n: string) => kid(ln, n)?.getAttribute('type') || 'none';
+      const ends = [['tailStyle', typeAt('headEnd')], ['headStyle', typeAt('tailEnd')]] as const;
+      for (const [k, type] of ends) if ((type === 'none') !== (a[k] === 'none')) arrow[k] = type === 'none' ? 'none' : 'full';
+      const shown = ends.map(([, type]) => type).filter((type) => type !== 'none');
+      if (shown.length && shown.every((type) => (type === 'arrow') !== (a.headType === 'angle'))) arrow.headType = shown[0] === 'arrow' ? 'angle' : 'solid';
     }
     // a straight one moved in PowerPoint goes where it is now
     const box = boxOf(kid(kid(el, 'spPr'), 'xfrm'), t);
@@ -5215,6 +5264,8 @@ class Reader {
     if (look.dotted) sh.dotted = true;
     if (look.lineClear) sh.lineTransparency = look.lineClear;
     if (look.width > 1.75 * doc.style.lineWidth) sh.bold = true;
+    // (its width as the file has it, where it isn't the drawing's or its bold one, as a box's outline; one of no width is a hairline in PowerPoint)
+    if (Math.abs(look.width - (sh.bold ? 2.5 : 1) * doc.style.lineWidth) > 0.01) sh.lineWidth = Math.max(HAIRLINE, +look.width.toFixed(2));
     doc.addShape(sh);
   }
 
@@ -5251,9 +5302,13 @@ class Reader {
       runs.push(nl);
       lineAt.push({ nl, from: runs.length });
     };
+    const listChain = chain, listOwn = ownChain;
     ps.forEach((p, pi) => {
       const pPr = kid(p, 'pPr');
       const lvl = Math.max(0, Math.min(8, Math.trunc(Number(pPr?.getAttribute('lvl') ?? 0)) || 0));
+      // (the paragraph's own settings for its text, a:pPr/a:defRPr, as python-pptx's paragraph font writes them: over the list styles', under a run's own)
+      const says = !!kid(pPr, 'defRPr');
+      const chain = says ? [pPr, ...listChain] : listChain, ownChain = says ? [pPr, ...listOwn] : listOwn;
       const para: ParaStyle = {};
       const algn = inherit(pPr, chain, lvl, (e) => e.getAttribute('algn'));
       const align: Justify = algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' || algn === 'dist' ? 'justify' : 'left';
@@ -5778,7 +5833,7 @@ function cleanMaster(given: Record<string, unknown>): boolean {
 const DAMAGED_WARNING = 'Some charts, tables, text or canvas slides saved in this file are damaged, so they came in as PowerPoint shows them.';
 
 /** A slide's mark as a keyframe's slide (its tags), with the print of what it holds now. */
-function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: (legacy: boolean) => string, damaged: () => void): PartRead | null {
+function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: (legacy: boolean) => string, damaged: () => void, picture: (id: string) => string | null): PartRead | null {
   if (!tag) return null;
   try {
     const o = JSON.parse(tag) as Partial<PartRead>;
@@ -5799,7 +5854,7 @@ function readPart(tag: string | undefined, keep: string | undefined, tree: Eleme
       }
     }
     const look = typeof o.look === 'string' ? { look: o.look, lookNow: lookNow(!o.look.startsWith('v2.')) } : {};
-    return { uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree, !o.print.startsWith('v2.')) : '', ...look, ...(k ? { keep: k } : {}) };
+    return { uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree, !o.print.startsWith('v2.')) : '', ...look, ...(tree && pictureReplaced(tree, (o as { pics?: unknown }).pics, picture) ? { repictured: true } : {}), ...(k ? { keep: k } : {}) };
   } catch {
     return null;
   }
@@ -5823,7 +5878,7 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
     while (j < slides.length && parts[j]?.uid === first.uid && !parts[j]?.keep) j++;
     const run = parts.slice(i, j) as PartRead[];
     // (its background, transition or Hide Slide changed counts too, in files that print them: coordinators #710)
-    const changed = run.length !== first.count || run.some((p, k) => p.index !== k || p.print !== p.now || (p.look !== undefined && p.look !== p.lookNow))
+    const changed = run.length !== first.count || run.some((p, k) => p.index !== k || p.print !== p.now || (p.look !== undefined && p.look !== p.lookNow) || p.repictured)
       // (only the first keyframe's slide is saved with notes: any on a later one were put there in PowerPoint)
       || slides.slice(i + 1, j).some((s) => !!s.notes || !!s.notesKept?.shapes?.length);
     if (changed) edited++;
