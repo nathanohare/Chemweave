@@ -163,17 +163,17 @@ export function labelGap(doc: Doc, id: number): (dir: Vec) => number {
   };
 }
 
-/** Whether a lobe reaches over the label of an atom other than its own: it is then drawn behind the structure, so the label can be read. */
+/** Whether a lobe reaches over the label of another atom, or lies on its own atom's (seen end-on): it is then drawn behind the structure, so the label can be read. */
 export function coversLabel(doc: Doc, own: number, s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'rot' | 'kind'>): boolean {
   const c = shapeCentre(s), r = ((s.rot ?? 0) * Math.PI) / 180, half = Math.abs(s.y2 - s.y1) / 2, wide = Math.abs(s.x2 - s.x1) / 2, size = doc.style.labelSize;
   for (const a of doc.atomsNear(c, Math.max(half, wide) + size)) {
-    if (a.id === own || a.attach || a.multi || !labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon)) continue;
-    const dx = a.x - c.x, dy = a.y - c.y, x = dx * Math.cos(r) + dy * Math.sin(r), y = -dx * Math.sin(r) + dy * Math.cos(r), room = 0.4 * size;
+    if (a.attach || a.multi || !labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon)) continue;
+    const dx = a.x - c.x, dy = a.y - c.y, x = dx * Math.cos(r) + dy * Math.sin(r), y = -dx * Math.sin(r) + dy * Math.cos(r), room = a.id === own ? 0 : 0.4 * size;
     if ((x / (wide + room)) ** 2 + (y / (half + room)) ** 2 < 1) return true;
   }
   return false;
 }
-/** A lobe's tag, not over the structure where that would cover another atom's label. */
+/** A lobe's tag, not over the structure where that would cover a label. */
 export const offLabels = (doc: Doc, own: number, s: Omit<Shape, 'id'>): OrbitalTag => { const { front, ...orb } = s.orb!; return front && !coversLabel(doc, own, s) ? { ...orb, front } : orb; };
 
 /** How far out a lobe starts, by its direction (labelGap). */
@@ -486,10 +486,13 @@ export function pinIn3d(doc: Doc, pin: Pin, spec: Pick<OrbitalSpec, 'up' | 'righ
   return { ...rest, ...(dir3 ? { dir3 } : {}), ...(right3 ? { right3 } : {}) };
 }
 
+/** The hybrid orbitals, which point away from their atom's bonds. */
+export const HYBRIDS: ReadonlySet<OrbitalKind> = new Set(['sp', 'sp2', 'sp3']);
+
 /** Which way an orbital put on an atom seen in perspective points: a p square to the plane of the atom's bonds, a hybrid away from them, the rest (and one with a rotation typed in) along the page at its angle. */
 function standing(doc: Doc, spec: OrbitalSpec, atom: number): Pick<OrbitalSpec, 'up' | 'right'> {
   const r = (spec.angle * Math.PI) / 180, page: V3 = [Math.sin(r), -Math.cos(r), 0];
-  const hybrid = spec.kind === 'sp' || spec.kind === 'sp2' || spec.kind === 'sp3';
+  const hybrid = HYBRIDS.has(spec.kind);
   const up = (!spec.fixed && (spec.kind === 'p' ? atomNormal(doc, atom) ?? facingBond(doc, atom) : hybrid ? awayFromBonds(doc, atom) ?? atomNormal(doc, atom) : null)) || page;
   // (a p's shaded lobe toward the reader, or up the page where neither end is nearer)
   const s = spec.kind === 'p' && (Math.abs(up[2]) > 0.02 ? up[2] < 0 : up[1] > 0) ? -1 : 1;
@@ -562,10 +565,10 @@ export function redrawOrbital(doc: Doc, parts: Shape[], want: OrbitalSpec): numb
 /** The orbitals among these shapes, each as its parts (an orbital is listed once, however many of its parts are given). */
 export function orbitalsAmong(doc: Doc, ids: Iterable<number>): Shape[][] {
   const out: Shape[][] = [];
-  const seen = new Set<number>();
+  const seen = new Set<number>(), partsOf = orbitalPartsOf(doc);
   for (const id of ids) {
     if (seen.has(id)) continue;
-    const parts = orbitalParts(doc, id);
+    const parts = partsOf(id);
     if (!parts.length) continue;
     for (const s of parts) seen.add(s.id);
     out.push(parts);

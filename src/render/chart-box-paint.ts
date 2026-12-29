@@ -124,9 +124,13 @@ export function chartBoxPng(b: ChartBox, w: number, h: number, scale = 3): strin
 
 /** The most pictures drawn of a chart shown in several places. */
 const MAX_PICTURES = 20;
-/** The picture drawn of such a chart at this size, or one of another size when it has its most: always in its own colors, so the first in each colors is drawn. */
-const madeAlready = (shared: SharedLook, key: string): string | undefined =>
-  shared.pictures.get(key) ?? (shared.chart.pictures.length < MAX_PICTURES ? undefined : shared.pictures.values().next().value);
+/** The most with those in other colors counted: a deck has a few themes, a damaged or hostile file one for each of thousands of slides. */
+const MAX_LOOK_PICTURES = 60;
+/** The picture drawn of such a chart at this size, or one of another size when it has its most: in its own colors, so the first in each colors is drawn, until there are MAX_LOOK_PICTURES in all: then any of them stands in. Only programs that can't draw the chart show it. */
+const madeAlready = (shared: SharedLook, key: string): string | undefined => {
+  const all = shared.chart.pictures;
+  return shared.pictures.get(key) ?? (all.length < MAX_PICTURES ? undefined : shared.pictures.values().next().value ?? (all.length < MAX_LOOK_PICTURES ? undefined : all[0]));
+};
 const noteMade = (shared: SharedLook, key: string, url: string): void => { shared.chart.pictures.push(url); shared.pictures.set(key, url); };
 
 /** chartBoxPng, or null where the chart could not be drawn (or there is no canvas). */
