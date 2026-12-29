@@ -199,7 +199,8 @@ function cutMolfile(doc: Doc, inside: ReadonlySet<number>, species: PlacedSpecie
     const flag = from === undefined ? undefined : flags.get(minOf(doc.fragmentOf(from)));
     if (flag) flagOwners.set(minOf(piece), flag);
   }
-  return toMolfile(d, ids, '', { species, enhanced: true, flagOwners }).molblock;
+  // (the stereo groups of the whole drawing, so two structures' own stay two in the units as in the SMILES)
+  return toMolfile(d, ids, '', { species, enhanced: true, flagOwners, drawing: doc }).molblock;
 }
 
 /** One atom of a SMILES: in brackets, or one of those written without. */

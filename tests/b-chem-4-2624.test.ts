@@ -6,6 +6,7 @@ import { StructureChecks } from '../src/chem/warnings';
 import { removableHydrogens } from '../src/chem/hydrogens';
 import { bracketRegions, expandNumbered, leftUnitsProblem, unpairedRepeats, visibleRepeatGroups } from '../src/chem/polymer';
 import { rowMolfiles } from '../src/chem/rgroup';
+import { addChiralFlag } from '../src/chem/chiral-flag';
 import { bracketsAround } from '../src/objects';
 import { plainMeasure } from '../src/chem/reaction';
 import { polymerForm } from '../src/chem/polymer-smiles';
@@ -206,6 +207,21 @@ describe('large drawings', () => {
       expect(f.units[0].match(/ [CO] /g), String(k)).toHaveLength(2);
       expect([f.units.length, f.groups]).toEqual([form.units.length, form.groups]);
     }
+  });
+  it('keep the stereo groups of two polymers apart in their units, one by its flag', () => {
+    // no source needed: which atoms are in one group is asked, no chemistry value
+    const doc = new Doc(), chain = (y: number) => {
+      const got = drawing([[0, y], [1, y + 0.5], [2, y, 6], [3, y + 0.5], [4, y], [2, y - 1, 9]], [[0, 1], [1, 2], [2, 3], [3, 4]], doc);
+      doc.edit('Wedge', () => { doc.addBond(got.ids[2], got.ids[5], 1, 'wedge'); });
+      pair(doc, [1.5, y - 1.4, 3.5, y + 1.2], 'n');
+      return got.ids;
+    };
+    const a = chain(0), b = chain(10);
+    doc.edit('Groups', () => { doc.updateAtom(a[2], { enhStereo: { type: 'and', group: 1 } }); addChiralFlag(doc, b, 'Racemic' as never); });
+    const group = (ids: number[]) => /STERAC(\d+)/.exec(polymerForm(doc, ids)!.units[0])?.[1];
+    expect(group(a)).toBeTruthy();
+    expect(group(b)).toBeTruthy();
+    expect(group(b)).not.toBe(group(a));
   });
   it('stick each charge sign of a file to its atom, but not a spare one', () => {
     const { doc, ids } = drawing([[0, 0, 7, { charge: 1, hideCharge: true }], [9, 0, 7, { charge: 1, hideCharge: true }]], []);

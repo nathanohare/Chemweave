@@ -959,8 +959,9 @@ const MOST_ON_ONE_ATOM = 12;
  */
 function crowded(doc: Doc, g: RepeatGroup): boolean {
   if (!(g.count! > MOST_ON_ONE_ATOM) || g.crossing.length !== 1) return false;
-  const b = doc.bonds.get(g.crossing[0].bond)!, outer = doc.atoms.get(b.a1 === g.crossing[0].inner ? b.a2 : b.a1)!;
-  return !outer.label && !outer.multi;
+  // (the drawing may have changed while the engine worked: a bond or atom taken away since)
+  const b = doc.bonds.get(g.crossing[0].bond), outer = b && doc.atoms.get(b.a1 === g.crossing[0].inner ? b.a2 : b.a1);
+  return !!outer && !outer.label && !outer.multi;
 }
 
 /**
