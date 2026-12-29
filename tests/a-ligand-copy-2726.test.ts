@@ -5,12 +5,14 @@
 import { createRequire } from 'node:module';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Selection } from '../src/editor/editor';
+import { heldFrom } from '../src/chem/held-ligand';
 import { smilesMolfile } from '../src/chem/molfile';
+import { polymerForm } from '../src/chem/polymer-smiles';
 import { molfileToSave } from '../src/io/chem-formats';
 import { copyDrawing, mdlctOf, setSmilesMaker } from '../src/io/clipboard';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
-import { copiedDrawing, withoutLeftOut, withWhatIsHeld } from '../src/io/extract-drawing';
+import { copiedDrawing, withoutLeftOut } from '../src/io/extract-drawing';
 import { Doc, type BondDisplay } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -87,7 +89,7 @@ describe('the SMILES of an ordinary Copy', () => {
     // (no source needed: one selection, copied as SMILES and as a molfile)
     for (const z of [15, 16]) for (const at of [[90, 210, 330, 270], [90, 180, 0, 270], [0, 90, 270, 180]]) for (const mark of ['wedge', 'hashWedge'] as const) {
       const { doc, own, metal } = ligand(z, at, mark), sel = picked(own), part = copiedDrawing(doc, sel), want = await engine(smilesMolfile(doc, own).molblock);
-      const block = mdlctOf(part, true, withWhatIsHeld(doc, sel, part))!, lines: string[] = [];
+      const block = mdlctOf(part, true, heldFrom(doc, new Set(part.atoms.keys())))!, lines: string[] = [];
       for (let i = 0; i < block.length; i += block[i] + 1) lines.push(String.fromCharCode(...block.subarray(i + 1, i + 1 + block[i])));
       expect(await engine(lines.join('\n')), `${z} ${at} ${mark}`).toBe(want);
       expect(await engine(molfileToSave(doc, own, '').molblock), `${z} ${at} ${mark}`).toBe(want);
@@ -98,7 +100,7 @@ describe('the SMILES of an ordinary Copy', () => {
 
   /** Every way a selection is copied, its brackets with it: as text by Copy, and by Copy As SMILES, the clipboard's molfile and Copy As Molfile Text. */
   const allWays = async (doc: Doc, own: number[]): Promise<(string | null)[]> => {
-    const sel = picked(own, { shapes: new Set(doc.shapes.keys()) }), part = copiedDrawing(doc, sel), block = mdlctOf(part, true, withWhatIsHeld(doc, sel, part))!, lines: string[] = [];
+    const sel = picked(own, { shapes: new Set(doc.shapes.keys()) }), part = copiedDrawing(doc, sel), block = mdlctOf(part, true, heldFrom(doc, new Set(part.atoms.keys())))!, lines: string[] = [];
     for (let i = 0; i < block.length; i += block[i] + 1) lines.push(String.fromCharCode(...block.subarray(i + 1, i + 1 + block[i])));
     return [...await both(doc, sel), await engine(lines.join('\n')), await engine(molfileToSave(doc, own, '').molblock)];
   };
@@ -296,6 +298,76 @@ describe('the SMILES of an ordinary Copy', () => {
       const want = await engine(smilesMolfile(alone.doc, alone.own).molblock);
       expect(want).toMatch(/S@/);
       expect(await allWays(doc, own), `${label} ${joined} ${deg}`).toEqual([want, want, want, want]);
+    }
+  });
+
+  /** The SMILES without what a dative or a plain metal bond could add to it: the marks of a stereocenter. */
+  const flat = (smiles: string | null): string | null => smiles && RDKit.get_mol(smiles, JSON.stringify({ removeHs: true })).get_smiles(JSON.stringify({ doIsomericSmiles: false }));
+
+  it('has the atoms of the ligand alone, whichever letter of its label the metal is on, and one hand every way it is copied', async () => {
+    // (no source needed: the same label with no metal)
+    for (const [label, z] of [['PMe', 15], ['P(O)Me', 15], ['CH2PMe', 6], ['S(O)', 16], ['SO2NH', 16], ['S(NH)', 16], ['HNS', 16], ['SCH2', 16], ['S(NMe)', 16]] as const) {
+      const bare = (n: number) => { const x = labeled(label, z, 90, 'dative'), away = x.own.slice(n); x.doc.edit('Alone', () => { x.doc.removeAtom([...x.doc.atoms.keys()].at(-1)!); for (const id of away) x.doc.removeAtom(id); }); return engine(smilesMolfile(x.doc, x.own.slice(0, n)).molblock); };
+      for (const n of [3, 5]) {
+        const want = flat(await bare(n));
+        for (const joined of ['dative', 'solid', 'ionic', 'hydrogen'] as const) for (const at of [undefined, ...[...label].keys()].slice(0, 5)) for (const rev of [false, true]) {
+          const { doc, own } = labeled(label, z, 200, joined);
+          doc.edit('Bond', () => {
+            for (const id of own.slice(n)) doc.removeAtom(id);
+            const old = [...doc.bonds.values()].at(-1)!, [a, b] = rev ? [old.a2, old.a1] : [old.a1, old.a2];
+            doc.removeBond(old.id);
+            doc.addBond(a, b, 1, joined, at ? { [rev ? 'endAttach' : 'beginAttach']: at } : {});
+          });
+          const ways = await allWays(doc, own.slice(0, n)), what = `${label} ${n} ${joined} ${at} ${rev}`;
+          expect(new Set(ways), `${what}: ${ways}`).toHaveProperty('size', 1);
+          expect(flat(ways[0]), what).toBe(want);
+        }
+      }
+    }
+  }, 30000);
+
+  it('is the sulfonamide for SO2NH on a metal by its N, a CH2Cl on its S', async () => {
+    const { doc, own } = labeled('SO2NH', 16, 0, 'solid');
+    doc.edit('Bond', () => { for (const id of own.slice(3)) doc.removeAtom(id); doc.updateBond([...doc.bonds.keys()].at(-1)!, { beginAttach: 3 }); });
+    // (no source needed: the label, read from its S)
+    const want = RDKit.get_mol('NS(=O)(=O)CCl').get_smiles();
+    expect(await allWays(doc, own.slice(0, 3))).toEqual([want, want, want, want]);
+  });
+
+  it('is that of each of two ligands on one metal, and with a hydrogen or an ionic bond beside the metal, taken or not', async () => {
+    const one = ligand(15, [90, 210, 330, 270], 'wedge'), want = await engine(smilesMolfile(one.doc, one.own).molblock);
+    expect(want).toMatch(/P@/);
+    for (const display of ['ionic', 'hydrogen'] as const) for (const taken of [false, true]) {
+      const { doc, own } = ligand(15, [90, 210, 330, 270], 'wedge');
+      let near = 0;
+      doc.edit('Contact', () => { near = doc.addAtom(-20, -30, 8).id; doc.addBond(own[0], near, 1, display); });
+      const every = await allWays(doc, taken ? [...own, near] : own), said = taken ? [`O.${want}`, `${want}.O`] : [want];
+      // (a molfile has a hydrogen bond that is taken in it too)
+      const ways = taken && display === 'hydrogen' ? every.slice(0, 2) : every;
+      // (no source needed: the ligand with nothing beside the metal, and the water)
+      expect(new Set(ways), `${display} ${taken} ${ways}`).toHaveProperty('size', 1);
+      expect(said, `${display} ${taken}`).toContain(ways[0]);
+    }
+    // (the second ligand below the metal, the first one's image in it: turned half round on the page, so the same hand)
+    const { doc, own, metal } = ligand(15, [90, 210, 330, 270], 'wedge'), all = [...own], m = doc.atoms.get(metal)!;
+    doc.edit('Second', () => {
+      const made = own.map((id) => { const a = doc.atoms.get(id)!; return doc.addAtom(2 * m.x - a.x, 2 * m.y - a.y, a.z).id; });
+      for (const b of [...doc.bonds.values()]) if (own.includes(b.a1) && own.includes(b.a2)) doc.addBond(made[own.indexOf(b.a1)], made[own.indexOf(b.a2)], 1, b.display);
+      doc.addBond(made[0], metal, 1, 'dative');
+      all.push(...made);
+    });
+    expect(await allWays(doc, all)).toEqual(Array(4).fill(`${want}.${want}`));
+  });
+
+  it('has no unknown atom where the metal was, for a polymer with its phosphorus on one', async () => {
+    for (const joined of ['dative', 'solid'] as const) {
+      const chain: [number, number, string][] = [[-20, 0, 'C'], [0, 0, 'C'], [20, 0, 'C'], [40, 0, 'C'], [20, 20, 'PMe2']], bonds: [number, number][] = [[0, 1], [1, 2], [2, 3], [2, 4]];
+      const x = drawn(chain, bonds, [20, 60], joined, [-10, 30, 'n']), alone = drawn(chain, bonds, [20, 60], joined, [-10, 30, 'n']);
+      alone.doc.edit('Alone', () => alone.doc.removeAtom([...alone.doc.atoms.keys()].at(-1)!));
+      const units = (doc: Doc, own: number[]) => { const p = polymerForm(doc, own)!; return Promise.all([p.molblock, ...p.units, p.ends].map(engine)); };
+      // (no source needed: the same polymer with no metal)
+      expect(await units(x.doc, x.own), joined).toEqual(await units(alone.doc, alone.own));
+      expect((await units(x.doc, x.own))[1]!.match(/\*/g), joined).toHaveLength(2);
     }
   });
 });

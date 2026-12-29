@@ -2,8 +2,7 @@
 // Apart from the clipboard so that src/io/picture-embed.ts can use it without a circular import.
 
 import { sigmaBonds } from '../chem/orbital-follow';
-import { acceptorLeft } from '../chem/held-ligand';
-import { Doc, applyBase, carryStereo, type Atom, type Bond } from '../model';
+import { Doc, applyBase, carryStereo } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { atomDrawn, figureHeld, frameMembers } from '../editor/frames';
@@ -35,25 +34,6 @@ export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Se
 export function drawingBeside(doc: Doc, sel: Selection, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
   const out = extractDrawing(doc, sel, without);
   if (doc.hasSigmaBonds) out.bulk(() => { for (const b of [...out.bonds.values()]) if (doc.bonds.get(b.id)?.sigma && !b.sigma) out.updateBond(b.id, { sigma: true }); });
-  return out;
-}
-
-/**
- * The drawing the SMILES of `part`, copied from the selected things of `doc`, is made from: `part`, or, with a phosphine or the like copied
- * without its metal, a copy of it with the metal, since a wedge at a phosphorus or a sulfur is read by where that stands
- * (marksWithoutAcceptor in chem/molfile.ts). Only the atoms of `part` are written.
- */
-export function withWhatIsHeld(doc: Doc, sel: Selection | null, part: Doc): Doc {
-  if (!sel) return part;
-  const held: { atom: Atom; bond: Bond }[] = [], isIn = (id: number): boolean => part.atoms.has(id);
-  for (const id of part.atoms.keys()) { const h = acceptorLeft(doc, id, isIn); if (h && !sel.leftOut?.has(h.bond.id)) held.push(h); }
-  if (!held.length) return part;
-  const out = new Doc();
-  out.loadFrom(part);
-  out.bulk(() => {
-    for (const { atom } of held) if (!out.atoms.has(atom.id)) out.addAtom(atom.x, atom.y, atom.z, { ...atom });
-    for (const { bond } of held) out.addBond(bond.a1, bond.a2, 1, bond.display);
-  });
   return out;
 }
 
