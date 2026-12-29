@@ -277,10 +277,8 @@ fn owner(window: &tauri::WebviewWindow) -> *mut std::ffi::c_void {
 #[tauri::command]
 pub fn clipboard_write(window: tauri::WebviewWindow, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
     crate::test_copy::refuse("the clipboard")?;
-    let tauri::ipc::InvokeBody::Raw(block) = request.body() else {
-        return Err("expected clipboard data".into());
-    };
-    let items = unpack(block)?;
+    let block = crate::payload::bytes(request.body(), "expected clipboard data")?;
+    let items = unpack(&block)?;
     #[cfg(windows)]
     return win::write(owner(&window), &items);
     #[cfg(not(windows))]
