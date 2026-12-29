@@ -896,8 +896,18 @@ export function isCited(text: string, at: number): boolean {
   if (!m[1] && falling && Number(falling[1]) >= Number(falling[2]) && Number(falling[2]) >= Number(falling[3]) && Number(falling[1]) > Number(falling[3]) && /(?:^\s{0,3}|[^A-Za-z\s]\s{0,3})(?:compound|cmpd\.?|product)\s{1,3}$/i.test(before)) return false;
   return !/\d[a-z]?\s{0,3},\s{0,3}$/i.test(m[1]) || CITED_LIST.test(before);
 }
-/** A report without the times of its pulses, "d1 = 2.0 s", "relaxation delay 2.0 s", "2.0 s delay", which are no shifts (as many characters). */
+/** "Product" before a number, at the start of a list's part. */
+const PRODUCTS = /(?:^|[,;.)])\s{0,3}[Pp]roducts?\s{1,3}$/;
+/** Whether the number from `at` to `end` is one the text turns to (isCited) and no shift of the product's with its details, "Product 4.25 (s, 1H)", "Product 4.25 (ArH, 2H)"; "Product 101.5 (mp 90 °C)" is none. */
+export function isCitedPeak(text: string, at: number, end: number): boolean {
+  if (!isCited(text, at)) return false;
+  if (text[end] !== '(' || !/^\d{1,3}\.\d/.test(text.slice(at, at + 6)) || !PRODUCTS.test(text.slice(Math.max(0, at - 24), at))) return true;
+  const details = text.slice(end + 1, end + 90);
+  return !(PEAK_DETAILS_START.test(details) || /^[^()\d]{1,40}[,;]\s{0,3}(?:br\s{0,3}[sdtqm]{1,4}\s{0,3},\s{0,3}|[sdtqm]{1,4}\s{0,3},\s{0,3})?\d{1,2}\s?H\s{0,3}[,;)]/.test(details)) || /^\s{0,3}[mbd]\.?\s?p\b/i.test(details);
+}
+/** A report without the times of its pulses, "d1 = 2.0 s", "relaxation delay 2.0 s", "2.0 s delay", nor a relaxation time in brackets after its symbol, "T1 (2.50, inversion recovery)", which are no shifts (as many characters); not the shift of an atom called T1, "T1 (7.26, d, 1H)". */
 export const withoutDelays = (text: string): string => text
+  .replace(/(^|[^\w-])T-?[12₁₂]\s{0,3}\([^()]{0,60}(?:recover|CPMG|relax|spin[-‐–\s](?:lattice|spin|echo)|satura|\d\s?m?s\b)[^()]{0,60}\)/gi, (m, before: string) => before.padEnd(m.length))
   .replace(/\b(?:[Dd]1|(?:(?:relaxation|recycle|pulse)\s{1,3})?delay)\s{0,3}(?:[=:]|of)?\s{0,3}\d{1,3}(?:[.,]\d{1,3})?\s{0,3}m?s(?:ec(?:s|onds?)?)?(?![A-Za-z])/gi, (m) => ' '.repeat(m.length))
   .replace(/(^|[^\w.])\d{1,4}(?:[.,]\d{1,3})?\s{0,3}-?m?s(?:ec(?:onds?)?\.?)?\s{1,3}(?:(?:relaxation|acquisition|recovery|recycl(?:e|ing)|pulse|interpulse)\s{1,3})?delay(?![A-Za-z])/gi, (m, before: string) => before.padEnd(m.length));
 /** Whether a list of shifts goes on from here, within 400 characters and before another spectrum: a number that is no unit's, "101 MHz",

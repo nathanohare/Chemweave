@@ -490,7 +490,7 @@ const DEUTERIUM = /^2H[- ]{1,3}(?:NMR|(?:[Cc]hemical )?[Ss]hift)\b|^[δΔ] ?2H(?
 /** δ and another element: "δF", "δP1", "δN-1", "δ Si", "δ F1"; not "δ N-H", "δ Si-H" or "δ Si(iPr)3", a proton's, nor "δ P" with a space, whose P can be a product's letter. */
 const OTHER_ELEMENT = /[δΔ](?:_?\(?(?:F|P|N|B|Si|Se|Sn|Li|Pt)|[ _]\(?(?:Si|Se|Sn|Li|Pt|(?:F|P|N|B)(?=[-–]?\d)))(?:[-–]?\d{1,3}[a-z]?)?(?![A-Za-z0-9]|[-–‐‑−]|\(Ph\)| ?\(?(?:[tnis]-?|iso|tert-)?(?:CH|C\d+H|O?(?:Me|Et|Pr|Bu)))/;
 /** An element's name that starts the heading; the second group's are first words of a salt's name too, so only right before a shift. */
-const OTHER_NAMED = /^(?:(?:fluorine|phosphorus|nitrogen|boron|silicon|selenium|tin|lithium|platinum)\b|(?:deuterium|sodium|alumini?um|tellurium|mercury|vanadium|xenon)(?:-\d{1,3})?[- ](?:NMR|(?:chemical )?shift)\b)/i;
+const OTHER_NAMED = /^(?:δ[ _]?\(?)?(?:(?:fluorine|phosphorus|nitrogen|boron|silicon|selenium|tin|lithium|platinum)\b|(?:deuterium|sodium|alumini?um|tellurium|mercury|vanadium|xenon)(?:-\d{1,3})?[- ](?:NMR|(?:chemical )?shift)\b)/i;
 /** What was or wasn't decoupled, which is not whose shifts they are: "(1H-decoupled)", "1H broadband decoupled", "(1H and 13C decoupled)", "(1H dec.)". */
 const DECOUPLED = /(?:^|[^A-Za-z0-9])(?:\d{1,3} ?[A-Z][a-z]?|proton|hydrogen|deuterium|carbon|fluorine|phosphorus|nitrogen|boron)(?:(?: ?[,/&+] ?| and )(?:\d{1,3} ?[A-Z][a-z]?|proton|hydrogen|deuterium|carbon|fluorine|phosphorus|nitrogen|boron)){0,3}[-‐‑– ]{0,3}(?:(?:broad-?band|BB|WALTZ(?:-?\d{1,3})?|GARP|composite[- ]pulse|CPD|(?:inverse[- ])?gated|fully)[- ]){0,2}(?:(?:de)?coupl(?:ed|ing)|dec(?:oup(?:l)?)?(?![a-z]))\.?(?![a-z])/gi;
 /** The same with the nucleus after it: "decoupled from 31P", "(dec. 1H)". */
@@ -532,7 +532,7 @@ function headingShift(heading: string): '1H' | '13C' | null {
   const whole = heading.normalize('NFKC').replace(/\{[^{}]{0,20}\}/g, '').replace(IN_BRACKETS, '$1').trim();
   const from = whole.replace(DECOUPLED_FROM, ' '), all = from.replace(DECOUPLED, ' ').trim();
   // (the nucleus before a comma is the measured one where the heading names no other: "δ 13C, 1H-decoupled")
-  const rest = NAMES_ANY.test(all.replace(NO_NUCLEUS, (m) => (/\d(?:[A-Z]| ?MHz)/.test(m) ? ' ' : m))) ? all : from.replace(DECOUPLED, (m) => /^[^A-Za-z0-9]?(\d{1,3} ?[A-Z][a-z]?) ?,/.exec(m)?.[0].replace(',', ' ') ?? ' ').trim();
+  const rest = NAMES_ANY.test(all.replace(NO_NUCLEUS, (m) => (/\d(?:[A-Z]| ?MHz)/.test(m) ? ' ' : m))) ? all : from.replace(DECOUPLED, (m) => /^[^A-Za-z0-9]?(\d{1,3} ?[A-Z][a-z]?|(?:[Pp]roton|[Hh]ydrogen|[Dd]euterium|[Cc]arbon|[Ff]luorine|[Pp]hosphorus|[Nn]itrogen|[Bb]oron)) ?,/.exec(m)?.[0].replace(',', ' ') ?? ' ').trim();
   // (where that is the only nucleus the heading names, "13C decoupled (ppm)", "δ (ppm), 13C decoupled", it means a decoupled spectrum of that one;
   // in brackets or with a hyphen, "shift (13C-decoupled)", what was decoupled from it)
   const alone = /(?:^|[^A-Za-z0-9({[])(?:13 ?C|carbon(?:-13)?) (?!-)/i.test(from.replace(/[([] ?(?:13 ?C|carbon)[^()[\]]{0,60}[)\]]/gi, ' '));
