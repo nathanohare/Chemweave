@@ -1,9 +1,8 @@
 // The bonds a label's atom makes at a later atom of its label, as the molfile writer joins them.
 import { isDiazoAnion } from './typed-charge';
-import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { NICKNAMES, atomLabelGraph, groupBeyondText, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
-import { metalZ, pairsWanted } from './metal-bonds';
-import { GROUP_13, isMetal, lowestValence, maxValence, valenceOfBonds } from './elements';
+import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
+import { NICKNAMES, groupBeyondText, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
+import { isMetal, lowestValence, maxValence, valenceOfBonds } from './elements';
 
 /** Does this bond, one of label `id`'s, join a later atom of the label? `own`: the label's valence from its bonds. A metal's line is left as it was. */
 export function joinsLater(doc: Doc, id: number, label: string, own: number, b: Bond): boolean {
@@ -100,98 +99,6 @@ function differFarther(g: MiniGraph, atoms: number[]): boolean {
 const MOST_OXIDES = 12;
 
 /**
- * The two oxygens of a label that is a carboxylate, by its atoms as the label is read with that charge: `one`, the singly bonded one, by which it
- * joins, and `two`, the C=O's; the 0 and 2 of O2CMe, 0 and 3 of OAc. Null for anything else, for a − that could be another oxygen's, O2CCO2 or
- * OCO2, and for a − beside a label written from its carbon, CH3COO, which is read by its first atom.
- */
-export function carboxylateEnds(a: Atom): { one: number; two: number } | null {
-  if (a.charge && a.charge !== -1) return null;
-  const g = atomLabelGraph(a.charge ? a : { label: a.label, group: a.group }, a.charge ? 0 : 1);
-  if (!g) return null;
-  const near = bondsOfEach(g), single = (k: number) => g.atoms[k].z === 8 && !g.atoms[k].hCount && near[k].length === 1 && near[k][0].order === 1;
-  const ends = a.charge ? g.atoms.flatMap((x, k) => (x.z === 8 && near[k].length === 1 && near[k][0].order === 1 ? [k] : [])) : [0];
-  if (ends.length !== 1 || ends[0] || !single(0) || (!a.charge && g.atoms[0].charge)) return null;
-  const c = near[ends[0]][0].to, twos = g.atoms[c].z === 6 ? near[c].filter((x) => x.order === 2 && g.atoms[x.to].z === 8 && !g.atoms[x.to].charge) : [];
-  return twos.length === 1 ? { one: ends[0], two: twos[0].to } : null;
-}
-
-/** The most bridging carboxylates read together (ordinaryLine): a larger net of them goes by the lines as drawn. */
-const MOST_BRIDGES = 200;
-
-/**
- * Of a carboxylate's two lines to metals, the one that is its ordinary bond; the other metal is given the C=O's pair. An aluminum or
- * the like with four bonds is given a pair for each past its three (pairsWanted), and has an ordinary bond to the rest: the two acetates of
- * [Me2Al(μ-OAc)]2 give one to each Al. Other metals share them out evenly, one and one to each of Pd2(OAc)2. So all the carboxylates
- * that share metals are read together, whichever line was drawn first; that decides only between two metals alike.
- */
-function ordinaryLine(doc: Doc, a: Atom, lines: readonly Bond[]): Bond {
-  const metal = (b: Bond, id: number) => (b.a1 === id ? b.a2 : b.a1), z = (m: number) => metalZ(doc.atoms.get(m)!);
-  const fixed = (m: number) => GROUP_13.has(z(m));
-  // (begun with the metal that has fewer bonds, or is the lighter)
-  const ends = (id: number, on: readonly Bond[]): [number, number] => {
-    const [p, q] = on.map((b) => metal(b, id));
-    return (doc.adj.get(p)!.length - doc.adj.get(q)!.length || z(p) - z(q)) > 0 ? [q, p] : [p, q];
-  };
-  // each bridge's two metals, the one with its ordinary bond first
-  const bridges = new Map<number, [number, number]>([[a.id, ends(a.id, lines)]]);
-  const near = new Map<number, number[]>(), todo = [...bridges.get(a.id)!];
-  for (let i = 0; i < todo.length; i++) { // bounded: each metal once, and no more than MOST_BRIDGES bridges
-    const m = todo[i];
-    if (near.has(m)) continue;
-    const mine: number[] = [];
-    for (const bid of doc.adj.get(m) ?? []) {
-      const b = doc.bonds.get(bid)!, c = doc.atoms.get(metal(b, m))!, on = bridgeLines(doc, c);
-      if (!on) continue;
-      mine.push(c.id);
-      if (bridges.has(c.id)) continue;
-      const two = ends(c.id, on);
-      bridges.set(c.id, two);
-      todo.push(two[0], two[1]);
-      if (bridges.size > MOST_BRIDGES) return lines[0];
-    }
-    near.set(m, mine.sort((p, q) => p - q));
-  }
-  // how many ordinary bonds each metal has, and the fewest and the most it should have: an aluminum's to the number, another's by halves
-  const has = (m: number) => near.get(m)!.filter((c) => bridges.get(c)![0] === m).length;
-  const room = new Map([...near].map(([m, on]): [number, [number, number]] => {
-    if (!fixed(m)) return [m, [Math.floor(on.length / 2), Math.ceil(on.length / 2)]];
-    const n = Math.max(0, on.length - (pairsWanted(doc, doc.atoms.get(m)!) ?? 0));
-    return [m, [n, n]];
-  }));
-  // from a metal with one too many, or to one with one too few, a way along the bridges to a metal it can go to or come from:
-  // the aluminums first, from any other metal, then the rest among themselves
-  const inOrder = [...near.keys()].sort((p, q) => p - q);
-  for (const first of [true, false]) for (const sign of [1, -1]) for (const from of inOrder) {
-    if (fixed(from) !== first) continue;
-    while (sign > 0 ? has(from) > room.get(from)![1] : has(from) < room.get(from)![0]) { // bounded: each turn takes one off
-      const via = new Map<number, number>(), seen = new Set([from]), queue = [from];
-      const takes = (m: number) => (!fixed(m) && first) || (fixed(m) === first && (sign > 0 ? has(m) < room.get(m)![1] : has(m) > room.get(m)![0]));
-      let end: number | undefined;
-      for (let i = 0; i < queue.length && end === undefined; i++) for (const c of near.get(queue[i])!) {
-        const [x, l] = bridges.get(c)!, next = sign > 0 ? l : x;
-        if ((sign > 0 ? x : l) !== queue[i] || seen.has(next)) continue;
-        seen.add(next);
-        via.set(next, c);
-        queue.push(next);
-        if (takes(next)) { end = next; break; }
-      }
-      if (end === undefined) break;
-      for (let m = end; m !== from;) { const c = via.get(m)!, [x, l] = bridges.get(c)!; bridges.set(c, [l, x]); m = x === m ? l : x; }
-    }
-  }
-  return metal(lines[0], a.id) === bridges.get(a.id)![0] ? lines[0] : lines[1];
-}
-
-/** The two plain lines of a carboxylate label that bridges two metals, uncharged and drawn at none of its characters; null for any other atom. */
-function bridgeLines(doc: Doc, a: Atom): Bond[] | null {
-  const on = doc.adj.get(a.id) ?? [];
-  if (!a.label || a.charge || on.length !== 2) return null;
-  const lines = on.map((bid) => doc.bonds.get(bid)!), other = (b: Bond) => (b.a1 === a.id ? b.a2 : b.a1);
-  if (other(lines[0]) === other(lines[1]) || lines.some((b) => outsideValence(b) || b.order !== 1 || isWedge(b.display) || b.display === 'wavy' || !otherIsMetal(doc, b, a.id) || (b.a1 === a.id ? b.beginAttach : b.endAttach))) return null;
-  return groupBeyondText(a) || isMetalAtom(a) || !carboxylateEnds(a) ? null : lines;
-}
-
-/**
  * Where a label's plain lines to metals join it when its lines, taken one at a time (labelJoinAt),
  * can't be right: by bond id, the label's atom (`k`) and whether the line gives the metal that atom's
  * lone pair. The molfile writer, the electron count, the tooltip, the valence check and Expand Label all
@@ -209,7 +116,7 @@ function bridgeLines(doc: Doc, a: Atom): Bond[] | null {
 export function metalEnds(doc: Doc, id: number, /** Told when several different atoms could give the pair: none is chosen, or the first of those that differ only farther away. */ say?: { several?: boolean }): Map<number, { k: number; gives: boolean }> {
   const out = new Map<number, { k: number; gives: boolean }>();
   const a = doc.atoms.get(id);
-  if (!a?.label || groupBeyondText(a) || (a.charge && !carboxylateEnds(a)) || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
+  if (!a?.label || groupBeyondText(a) || a.charge || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
   // (a diazo compound's anion, EtO2CCN2−, holds a metal by its carbon: diazoOnMetal in given-pairs.ts)
   if (isDiazoAnion(a.label)) return out;
   const label = a.label;
@@ -228,17 +135,6 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     lines.forEach((b, i) => out.set(b.id, { k: own.k, gives: i > 0 }));
     return out;
   }
-  // (a carboxylate between two metals, O2CMe or OAc: one on each oxygen, the C=O's by its pair, as the acetates of [Pd(OAc)2]3 are:
-  // Crabtree, The Organometallic Chemistry of the Transition Metals, 6th ed., section 2.1)
-  if (!given && lines.length === 2 && !lines.some(charAt) && metal(lines[0]) !== metal(lines[1])) {
-    const ends = carboxylateEnds(a);
-    if (ends) {
-      const x = a.charge ? lines[0] : ordinaryLine(doc, a, lines);
-      for (const b of lines) out.set(b.id, b === x ? { k: ends.one, gives: !!a.charge } : { k: ends.two, gives: true });
-      return out;
-    }
-  }
-  if (a.charge) return out;
   if (lines.length === 1 || given) {
     // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
     // (an acid, ester, amide or aldehyde written from its O, HO2CMe, is a whole molecule too; not HO2CCH2, whose CH2 has a bond to make)

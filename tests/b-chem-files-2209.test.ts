@@ -12,7 +12,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { FIGURE_TOOLS } from '../src/cli/figure-tools';
 import { countElectrons } from '../src/chem/electrons';
 import { Doc, isMetalAtom, type Contents } from '../src/model';
-import { metalZ } from '../src/chem/metal-bonds';
+import { metalZ } from '../src/chem/given-pairs';
 import { compareDrawings, drawingObjects } from '../src/cli/compare';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';

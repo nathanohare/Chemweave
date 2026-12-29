@@ -2,7 +2,6 @@ Fixed: Check NMR Data: the shifts right after a buffer's pH and its colon, "pH 7
 Fixed: Check NMR Data and SI Project: a literature list with δH or δC before each of its shifts is left out whole. Its later shifts were taken for the compound's.
 Fixed: Check NMR Data and SI Project: a range at the start of a list, "δC20 – 22.5 (m)", stays a range when a labeled carbon stands further on.
 Fixed: Knowledge Base: an imported column headed "δ 13C decoupled" or "Shift, 13C decoupled" is searched as ¹³C, not ¹H.
-Fixed: Labels: a carboxylate such as O2CMe or OAc between two metals holds one with each oxygen, in saved files and Electron Count, whichever line was drawn first.
 Fixed: Labels: a contracted CH2CH2NH2, CH2CH2OH or CH2CH2PMe2 on a metal gives it the lone pair of its N, O or P in saved files, as the typed label does. It was joined by its carbon.
 Fixed: Labels: a nitrate or hydrogen carbonate with its charge on aluminum or gallium is saved held by its oxygen. The file couldn't be opened.
 Fixed: Canvas: the tooltips of TolPtBu2, PtBuPh2 and AgSCN2− show the whole compound or ion.

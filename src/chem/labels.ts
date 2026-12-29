@@ -646,18 +646,12 @@ function onlyThisGroup(name: string, smi: string): boolean {
 /** Whether a text's reading and a file's group are one group, charges and mass numbers too (NMe3 over [N+](C)(C)C is a name for that ion). */
 const saysGroup = (read: MiniGraph | null, g: MiniGraph | null): boolean => !!read && !!g && readAsWritten(read, g) && read.atoms.every((x, i) => (x.charge ?? 0) === (g.atoms[i].charge ?? 0) && (x.iso ?? 0) === (g.atoms[i].iso ?? 0));
 
-/** Whether a group is joined by the O of a carboxylate, as OAc or OPiv is. */
-const isAcyloxy = (g: MiniGraph | null): boolean => {
-  const c = g?.atoms[0]?.z === 8 ? g.bonds.find((b) => !b.a || !b.b) : undefined, k = c && (c.a || c.b);
-  return !!g && !!k && c.order === 1 && g.atoms[k].z === 6 && g.bonds.some((b) => b.order === 2 && (b.a === k || b.b === k) && g.atoms[b.a === k ? b.b : b.a].z === 8);
-};
-
 /** The group an atom's label keeps where it is more than its text says: not a contracted CH2CH2NH2's, whose metal then has the N's lone pair as the
- *  typed label's has, nor an abbreviated carboxylate's, OAc, which can hold two metals. */
+ *  typed label's has. */
 export function groupBeyondText(a: { label?: string | null; group?: string }): string | undefined {
   if (!a.group || !a.label || /[@/\\]/.test(a.group)) return a.group;
   const read = labelGraph(a.label), g = atomLabelGraph(a);
-  return (!NICKNAMES[a.label] || isAcyloxy(read)) && saysGroup(read, g) ? undefined : a.group;
+  return !NICKNAMES[a.label] && saysGroup(read, g) ? undefined : a.group;
 }
 
 function putNicknames(more: Record<string, string>, fromFile: boolean): { added: string[]; kept: string[] } {
@@ -2413,8 +2407,8 @@ export const sameMolecule = (a: MiniGraph, b: MiniGraph): boolean =>
 function compareNicknameSmiles(a: string, b: string): boolean {
   // The abbreviation reader does not retain stereo directions.
   if (/[@\/\\]/.test(a) || /[@\/\\]/.test(b)) return false;
-  const ga = parseSmiles(a), gb = parseSmiles(b);
   // (different sizes or elements are different groups: checked before any Kekulé structures are worked out)
+  const ga = parseSmiles(a), gb = parseSmiles(b);
   if (ga.atoms.length !== gb.atoms.length || ga.bonds.length !== gb.bonds.length || ga.atoms.length > MAX_LABEL_ATOMS) return false;
   const kinds = (g: MiniGraph) => g.atoms.map((at) => `${at.dummy ? '*' : at.z}/${at.charge}/${at.iso ?? 0}`).sort().join(',');
   if (kinds(ga) !== kinds(gb)) return false;
