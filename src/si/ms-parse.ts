@@ -13,7 +13,7 @@
 
 import { formulaMatches } from './chemtext';
 import { pyFloat } from './pyjson';
-import { after, guarded, guardedAt, notAfter } from '../regex-behind';
+import { guarded, guardedAt, notAfter } from '../regex-behind';
 import { oneSpace, trimChars, trimEndChars } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { goesOnAsSentence } from './caption-sentence';
@@ -1177,16 +1177,23 @@ export function namesWithIds(text: string): [string, string][] {
 
 const NOT_SCOPE_SENTENCE = /\b(?:without|controls?|scale[ds]?|scale-up|mmol|grams?|gram-scale|entry|entries)\b|\d\s*g\s+scale/i;
 
-/** A person's title at the end of a piece, "(Dr.": the next word is the name, not a new sentence. */
-const TITLE_LAST = /(?:^|[^A-Za-z])(?:Dr|Drs|Prof|Mr|Mrs|Ms)\.$/;
+/** Brackets left open at the end of a piece, and their end soon after it with no value before it: "(Dr. | J. Example)", "(Example et al. | Tetrahedron)". */
+const LEFT_OPEN = /\([^()]*$/, SOON_CLOSED = /^[^()%]*\)/;
 
-/** A text's sentences, and the parts of one after a semicolon. */
+/** A text's sentences, and the parts of one after a semicolon. A point inside short brackets ("(Dr. Example)") ends none. */
 function sentencesOf(t: string): string[] {
   const out: string[] = [];
-  for (const s of t.split(after(/\s+(?=[A-Z(])/, /[.;]/))) {
-    // (after a ratio, "90:10 dr. The" is the end of one: a dr is not written Dr)
-    if (out.length && TITLE_LAST.test(out[out.length - 1].slice(-8))) out[out.length - 1] += ` ${s}`; else out.push(s);
+  let from = 0, inBrackets = false;
+  for (const m of t.matchAll(/([.;])\s+(?=[A-Z(]|\d{1,3}[a-z]\s)/g)) {
+    const next = m.index + m[0].length;
+    // (a compound's number starts a sentence after one with such brackets; elsewhere it isn't known to, "cf. 3b")
+    if (/\d/.test(t[next]) && !inBrackets) continue;
+    if (m[1] === '.' && LEFT_OPEN.test(t.slice(Math.max(from, m.index - 60), m.index)) && SOON_CLOSED.test(t.slice(next, next + 60))) { inBrackets = true; continue; }
+    out.push(t.slice(from, m.index + 1));
+    from = next;
+    inBrackets = false;
   }
+  out.push(t.slice(from));
   return out;
 }
 

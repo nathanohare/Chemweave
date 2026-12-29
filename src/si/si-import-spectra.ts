@@ -434,7 +434,7 @@ const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR
 function isNucleus(text: string, at: number, end: number): boolean {
   const cid = text.slice(at, end);
   // (a compound 2D, and "2D NMR of 3A" or "2D 1H–13C HSQC of 3A": two-dimensional)
-  if (/^[1-3]D$/.test(cid) && DIMENSIONS_AFTER.test(text.slice(end, end + 80))) return true;
+  if (/^[1-3]D$/.test(cid) && (DIMENSIONS_AFTER.test(text.slice(end, end + 80)) || DIMENSIONS_OF.test(text.slice(end, end + 80)))) return true;
   if (NUMBER_THEN_NUCLEUS.exec(cid)?.[0] !== cid) return false;
   const before = text.slice(Math.max(0, at - 40), at), after = text.slice(end, end + 60);
   if (/\{[^{}]*$/.test(before) || NMR_AFTER.test(after) || SPECTRUM_AFTER.test(after)) return true;
@@ -444,7 +444,9 @@ function isNucleus(text: string, at: number, end: number): boolean {
   if (next && NUMBER_THEN_NUCLEUS.test(next[2]) && (EXPERIMENT_AFTER.test(after.slice(next[0].length)) || (!SPACED_DASH.test(next[1]) && (next[2] !== cid || DASH.test(next[1]))))) return true;
   return !!last && NUMBER_THEN_NUCLEUS.test(last[1]) && !SPACED_DASH.test(last[2]) && (last[1] !== cid || DASH.test(last[2]));
 }
-const DIMENSIONS_AFTER = /^,?[\s-](?:NMR|[Ss]pectr|(?:[1¹]?[HCNFP]\s?[-‐‑–−,\/]\s?(?:1[35]|¹[³⁵])?[HCNFP]\s)?(?:[a-z]{1,3}|DQF-?)?(?:DEPT|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE)(?![A-Za-z]))|^\s(?:\d{1,3}[A-Z][^.;]{0,30}|[a-z]{4,14}\s)(?:NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE)[^.;]{0,20}\s(?:of|for)\s/;
+/** After "2D", what says that it is two-dimensional: an experiment's name; and, where "of 3A" comes after it too, a comma, two nuclei or DEPT, which a compound 2D has as well ("2D, NMR (400 MHz)", "2D DEPT-135"). */
+const DIMENSIONS_AFTER = /^[\s-](?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE)(?![A-Za-z]))|^\s(?:\d{1,3}[A-Z][^.;]{0,30}|[a-z]{4,14}\s)(?:NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE)[^.;]{0,20}\s(?:of|for)\s/;
+const DIMENSIONS_OF = /^,?[\s-]\s?(?:[([]\s?)?(?:(?:\d{1,3}|[¹³⁵⁹]{1,2})?\s?[HCNFP][\s]?[-‐‑–−,\/]\s?(?:\d{1,3}|[¹³⁵⁹]{1,2})?\s?[HCNFP]\s?[)\]]?[\s-])?(?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:DEPT|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE|HETCOR|HOESY|EXSY)(?![A-Za-z]))[^.;]{0,30}\s(?:of|for)\s(?:compounds?\s)?\(?\d/;
 // (each starts past a decoupling in braces, 13C{1H})
 const NMR_AFTER = /^(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
 const SPECTRUM_AFTER = /^(?:\s*\{[^}]*\})?(?:\s*[-‐‑−]\s*|\s+)[Ss]pectr(?:um|a)\b/;

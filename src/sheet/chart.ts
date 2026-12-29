@@ -538,6 +538,8 @@ export interface SeriesData {
   name: string;
   /** X values for a scatter chart (NaN where a cell isn't a number). */
   xs: number[];
+  /** Whether the x values of a scatter or bubble chart are words, which count 1, 2, 3 in `xs`. */
+  words?: boolean;
   /** Category labels for other charts: what clicks on the chart and rows combined by label go by. */
   cats: string[];
   /**
@@ -823,7 +825,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
   // series don't use up what may be looked at)
   const nameTexts = seriesNames(wb, home, chart), look = chartLook(wb);
   // (categories many series share, and the numbers 1, 2, 3… of series with none, are read and kept once for all of them)
-  type Cats = Pick<SeriesData, 'xs' | 'cats' | 'texts' | 'catFmt'>;
+  type Cats = Pick<SeriesData, 'xs' | 'cats' | 'texts' | 'catFmt' | 'words'>;
   const shared = new Map<string, Cats>(), counted = new Map<number, Cats>();
   const countOf = (n: number): Cats => {
     let c = counted.get(n);
@@ -852,7 +854,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
     }, look) ?? [];
     const c: Cats = { xs: xv.map(toNum), cats: xv.map(cellLabel) };
     // (x values that are words, with no number among them, count 1, 2, 3, as in Excel)
-    if (isXY(chart.kind) && xv.some((v) => typeof v === 'string' && v.trim()) && !c.xs.some(Number.isFinite)) c.xs = c.xs.map((_, j) => j + 1);
+    if (isXY(chart.kind) && xv.some((v) => typeof v === 'string' && v.trim()) && !c.xs.some(Number.isFinite)) { c.xs = c.xs.map((_, j) => j + 1); c.words = true; }
     if (look.over) return c;
     if (texts && xv.some((v) => typeof v === 'number' || typeof v === 'boolean')) {
       drawn += long;
@@ -906,7 +908,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
         // (one error amount given for every point is no point's own)
         const bars = (list: number[], own: boolean[]): number[] => { if (own.length < 2) return list; let j = 0; return own.flatMap((hid, k) => { const v = hid ? NaN : list[j++] ?? NaN; return all.some((l) => l[k]) ? [] : [v]; }); };
         ys = kept(ys, y0);
-        c = { xs: kept(c.xs, x0), cats: kept(c.cats, x0) };
+        c = { xs: kept(c.xs, x0), cats: kept(c.cats, x0), ...(c.words ? { words: true } : {}) };
         fmts = kept(fmts, ofX ? x0 : y0);
         sizes = kept(sizes, size0);
         [plus, minus] = [bars(plus, plus0), bars(minus, minus0)];

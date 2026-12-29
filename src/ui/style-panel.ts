@@ -2211,7 +2211,8 @@ export class StylePanel {
         sel.addEventListener('change', () => set('Ligand Type', (now) => {
           const types = { ...now.types };
           // choosing the automatic type again forgets the one set by hand
-          if (sel.value === r.auto) delete types[key];
+          // (with one set before the ligand was read as it is now, which would come back)
+          if (sel.value === r.auto) { delete types[key]; if (r.auto === 'X2' && r.name !== 'O' && !c.ligands.some((o) => o.name === r.name && o.auto === 'X')) delete types[`${r.name}|X`]; }
           else types[key] = sel.value;
           return { ...now, types };
         }));

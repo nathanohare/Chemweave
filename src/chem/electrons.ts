@@ -2220,7 +2220,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // (a sulfide, selenide or telluride beside an oxide in a label was an X before it was read as X2: a type set then still holds)
     if (settings.types) for (const r of rows.get(m)!) {
       if (!r.mm && !r.setBy && r.auto === 'X2' && r.name !== 'O' && CHALCOGENS.has(r.name) && settings.types[ligandKey(r)] === undefined && settings.types[typeKey(r.name, 'X')] !== undefined
-        && !rows.get(m)!.some((o) => o.name === r.name && o.auto === 'X')) r.setBy = 'X';
+        && rows.get(m)!.some((o) => o.name === 'O') && !rows.get(m)!.some((o) => o.name === r.name && o.auto === 'X')) r.setBy = 'X';
     }
     // (nor by its present name where one set by the name it had before is all there is, and no ligand has that name)
     if (settings.types) for (const r of rows.get(m)!) {
