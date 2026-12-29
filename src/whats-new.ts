@@ -4,7 +4,7 @@
 // before those, and one newer than this copy of the app that an update offers.
 
 import { NO_AREA, AREAS, areaOf } from '../scripts/change-areas.mjs';
-import { cleanNotes, compareVersions, noteLine } from './updates';
+import { LEFT_OUT, cleanNotes, compareVersions, noteLine } from './updates';
 
 /** The kinds of change, in the order they are listed (scripts/changelog.mjs, TYPES). */
 export const CHANGE_TYPES = ['Added', 'Changed', 'Fixed', 'Removed', 'Under the hood'] as const;
@@ -33,7 +33,7 @@ export function readBundled(data: unknown): VersionNotes[] {
     if (typeof v?.version !== 'string' || !Array.isArray(v.changes)) return [];
     const changes = v.changes.flatMap((c: unknown) => {
       const [t, text] = Array.isArray(c) ? c : [];
-      const type = CHANGE_TYPES[t as number];
+      const type = Number.isInteger(t) ? CHANGE_TYPES[t as number] : undefined;
       return type && typeof text === 'string' ? [{ type, text }] : [];
     });
     return [{ version: v.version, date: typeof v.date === 'string' ? v.date : '', highlights: texts(v.highlights), changes }];
@@ -52,7 +52,7 @@ function changesOf(lines: readonly string[]): Pick<VersionNotes, 'highlights' | 
     const { heading, text } = noteLine(line);
     if (heading) { type = CHANGE_TYPES.find((t) => t.toLowerCase() === heading.toLowerCase())!; continue; }
     if (!text) continue;
-    const more = /^…and (\d+) more\b/.exec(text);
+    const more = LEFT_OUT.exec(text);
     if (more) missing += +more[1];
     else if (type === 'Highlights') highlights.push(withoutPr(text));
     else changes.push({ type, text: withoutPr(text) });
@@ -103,18 +103,30 @@ export interface Change {
   lower: string;
 }
 
+/** Units and prefixes, small wherever they stand (Mg is magnesium, not a milligram). */
+const STAY_SMALL = /^(?:[kmn]g|[cmnpk]m|m?mol|m[ls]|ppm|ppb|equiv|cis|trans|tert|sec|iso|rac|fac|mer|ortho|meta|para|syn|anti|endo|exo)\b/;
+
 /** A sentence that lost the area it began with, starting with a capital: only an ordinary word (not pKa, tert-butyl or n). */
 export function capitalized(text: string): string {
+  if (STAY_SMALL.test(text)) return text;
   return /^[a-z]{2,}(?=[\s,'’])/.test(text) || /^a\s/.test(text) ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
+/**
+ * A change file's text without its Markdown: backticks round a name typed as it is, **bold**, and
+ * *italic* small words (*tert*). An asterisk that is part of a pattern or a SMILES stays, and so does
+ * anything in backticks.
+ */
+export function plainText(text: string): string {
+  return text.split('`').map((s, i) => (i % 2 ? s : s.replace(/\*\*([^\s*][^*]*)\*\*/g, '$1').replace(/(^|[^*])\*([a-z]{1,12})\*(?!\*)/g, '$1$2'))).join('');
 }
 
 /** Every change of these versions, with its area, in the versions' order. */
 export function listChanges(versions: readonly VersionNotes[]): Change[] {
   return versions.flatMap((v) => v.changes.map(({ type, text }) => {
     const a = type === UNDER_THE_HOOD ? { area: UNDER_THE_HOOD, part: '', text } : areaOf(text);
-    // (backticks are the change files' way to quote a name typed as it is: not shown)
-    const said = (a.area === NO_AREA ? text : capitalized(a.text)).replace(/`/g, '');
-    return { type, area: a.area, part: a.part, text: said, version: v.version, lower: `${text} ${a.area}`.toLowerCase() };
+    const said = plainText(a.area === NO_AREA ? text : capitalized(a.text));
+    return { type, area: a.area, part: a.part, text: said, version: v.version, lower: `${plainText(text)} ${a.area}`.toLowerCase() };
   }));
 }
 
@@ -149,13 +161,33 @@ let bundled: Promise<VersionNotes[]> | null = null;
 
 /** The changes this copy of the app carries; none in a copy built without them (one run from the code). */
 export function bundledVersions(): Promise<VersionNotes[]> {
-  bundled ??= fetch('./whats-new.json').then(async (r) => (r.ok ? readBundled(await r.json()) : [])).catch(() => []);
+  bundled ??= fetch('./whats-new.json').then(async (r) => (r.ok ? readBundled(await r.json()) : [])).catch(() => []).then((list) => {
+    // (a read that failed is tried again the next time)
+    if (!list.length) bundled = null;
+    return list;
+  });
   return bundled;
 }
 
-/** Every version published, from CHANGELOG.md on GitHub. Throws when it can't be read. */
-export async function publishedVersions(): Promise<VersionNotes[]> {
-  const r = await fetch(CHANGELOG_URL);
-  if (!r.ok) throw new Error(`GitHub said ${r.status}`);
-  return readChangelog(await r.text());
+let published: VersionNotes[] | null = null;
+/** How long GitHub is waited for, in milliseconds (the file is a few megabytes). */
+const GITHUB_WAIT = 60_000;
+
+/**
+ * Every version published, from CHANGELOG.md on GitHub. Throws when it can't be read. What was read
+ * is kept while the app runs, and read again only for a version (`need`) it doesn't have.
+ */
+export async function publishedVersions(need = ''): Promise<VersionNotes[]> {
+  if (published && (!need || published.some((v) => v.version === need))) return published;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), GITHUB_WAIT);
+  try {
+    const r = await fetch(CHANGELOG_URL, { signal: stop.signal });
+    if (!r.ok) throw new Error(`GitHub said ${r.status}`);
+    const list = readChangelog(await r.text());
+    if (list.length) published = list;
+    return list;
+  } finally {
+    clearTimeout(timer);
+  }
 }

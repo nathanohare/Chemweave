@@ -38,7 +38,7 @@ Fixed: Canvas: undoing a pasted ChemDraw object removes it in one step. Fixes #1
 What's New and the release notes start with a release's **highlights**: the 5 to 10 changes that matter most, which the maintainer chooses. Every pull request from `staging` into `main` needs them:
 
 1. List what was added, changed and removed since the last release: `git fetch --tags origin`, then `node scripts/changelog.mjs candidates` on the newest `staging`. Look through the `Fixed` lines as well for one that many people would notice.
-2. Draft 5 to 10 in `changes/highlights/<date>.md` (such as `2027-01-05.md`), one to a line, each starting with its area, and in fewer words than the change file if that reads better:
+2. Draft 5 to 10 (fewer for a small release) in `changes/highlights/<date>.md` (such as `2027-01-05.md`), one to a line, each starting with its area, and in fewer words than the change file if that reads better:
 
    ```
    Status: draft

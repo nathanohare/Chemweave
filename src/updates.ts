@@ -145,7 +145,7 @@ export function cleanNotes(body: string): string {
   return withoutComments(body)
     .split(/\r?\n## Checklist\b/)[0]
     .split(/\r?\n/)
-    .map((l) => l.trim().replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1'))
+    .map((l) => l.trim().replace(/\[([^[\]]+)\]\(https?:\/\/[^\s)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1'))
     .filter((l) => l && !/^(Merge (pull request|branch)\b|Every version: CHANGELOG\.md|Co-Authored-By:|Claude-Session:|🤖 |https:\/\/claude\.ai\/|_Requested by|The installers? for .+ will be added here when ready\b|## What this changes$)/i.test(l))
     .join('\n');
 }
@@ -158,9 +158,12 @@ export function noteLine(line: string): { heading?: string; text?: string } {
   return { text: line.replace(/^#{1,6}\s+|^[-*]\s+/, '') };
 }
 
+/** The line that says how many changes release notes left out to fit (scripts/changelog.mjs, fitNotes). */
+export const LEFT_OUT = /^…and (\d{1,6}) more \(every one is in CHANGELOG\.md\)$/;
+
 /** The first changes in a release's notes, for the small notice (headings left out). */
 export function shortNotes(notes: string, lines = 4): string {
-  const ls = cleanNotes(notes).split('\n').filter((l) => !/^#{1,6}\s+Highlights$/i.test(l)).map(noteLine).filter((l) => l.text).map((l) => l.text!);
+  const ls = cleanNotes(notes).split('\n').filter((l) => !/^#{1,6}\s+Highlights$/i.test(l) && !LEFT_OUT.test(l.replace(/^- /, ''))).map(noteLine).filter((l) => l.text).map((l) => l.text!);
   return ls.slice(0, lines).join('\n') + (ls.length > lines ? '\n…' : '');
 }
 

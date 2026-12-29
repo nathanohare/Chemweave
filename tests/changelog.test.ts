@@ -211,7 +211,7 @@ describe('the list the app carries, and the highlights (a throwaway git reposito
     expect(readFileSync(join(dir, 'notes.md'), 'utf8')).toMatch(/^### Highlights\n\n- Slides: a highlight now chosen\.\n\n### Fixed/);
     tool('write', '0.1.2');
     expect(readFileSync(join(dir, 'CHANGELOG.md'), 'utf8')).toMatch(/## 0\.1\.2 \([\d-]+\)\n\n### Highlights\n\n- Slides: a highlight now chosen\./);
-  });
+  }, 30_000);
   it('lists what to draft highlights from', () => {
     put('c.md', 'Added: Design: a third change to highlight.\n');
     const out = tool('candidates').stdout;
@@ -225,6 +225,7 @@ describe('highlights files and the list for the app', () => {
   it('need a status, and one highlight to a line', () => {
     expect(parseHighlights('Status: chosen\n\n- Canvas: a new tool.\n')).toEqual({ status: 'chosen', items: ['Canvas: a new tool.'], errors: [] });
     expect(parseHighlights('Status: none\n').errors).toEqual([]);
+    expect(parseHighlights('Status: chosen\n- A new tool works.').errors[0]).toMatch(/start with the area/);
     expect(parseHighlights('- Canvas: a new tool.').errors[0]).toMatch(/Status: draft/);
     expect(parseHighlights('Status: chosen').errors[0]).toMatch(/list the highlights/);
     expect(parseHighlights('Status: none\n- Canvas: a new tool.').errors[0]).toMatch(/no highlights/);

@@ -193,6 +193,50 @@ describe("What's New: a large update", () => {
     button('Expand All').click();
     expect(lines()).toContain('A fix from long ago. 1.1.0');
   });
+  it('a search that finds a great many shows the first of each list, and the rest when asked', async () => {
+    serve({ versions: [{ version: '1.4.0', date: '', changes: fixed(300) }] });
+    await open();
+    const search = win()!.querySelector<HTMLInputElement>('.gw-search')!;
+    search.value = 'fix'; search.dispatchEvent(new Event('input')); await new Promise((r) => setTimeout(r, 160));
+    expect(status()).toBe('300 changes');
+    expect(lines()).toHaveLength(51);
+    button('Show 250 More').click();
+    expect(lines()).toHaveLength(300);
+    expect(document.activeElement!.textContent).toBe('Fix number 51 works.');
+  });
+  it('marks each highlight with its version when there are several', async () => {
+    serve({ versions: [{ version: '1.4.0', date: '', highlights: ['Canvas: `one`.'], changes: fixed(1) }, { version: '1.3.0', date: '', highlights: ['Canvas: two.'], changes: fixed(1) }, { version: '1.2.0', date: '', changes: fixed(1) }] });
+    await open('1.2.0');
+    expect([...win()!.querySelectorAll('.wn-highlights li')].map((l) => l.textContent)).toEqual(['Canvas: one. 1.4.0', 'Canvas: two. 1.3.0']);
+  });
+  it('keeps the window as the person left it when what GitHub has adds nothing to it', async () => {
+    let done = (): void => {};
+    const wait = new Promise<void>((r) => { done = r; });
+    vi.stubGlobal('fetch', async (url: string) => { if (url === './whats-new.json') return { ok: true, json: async () => DATA }; await wait; return { ok: true, text: async () => LOG }; });
+    await open();
+    const since = win()!.querySelector('select')!;
+    since.value = 'older'; since.dispatchEvent(new Event('change'));
+    const h = head('Canvas', 'Fixed')[1];
+    h.focus();
+    done(); await settle();
+    expect(document.activeElement).toBe(h);
+    expect([...since.options].at(-1)!.textContent).toBe('1.1.0, Dec 1');
+  });
+  it('Esc still closes it after Clear Search or Try Again, whose buttons go away', async () => {
+    serve(DATA);
+    await open('1.0.0');
+    button('Try Again').focus(); button('Try Again').click(); await settle();
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(win()!.hidden).toBe(true);
+  });
+  it('reads its list again after a read that failed', async () => {
+    serve(null);
+    const ui = await open();
+    expect(win()).toBeNull();
+    serve(DATA);
+    await ui.whatsNew();
+    expect(win()!.hidden).toBe(false);
+  });
   it('closes with Esc, and opens again as new', async () => {
     serve(DATA);
     const ui = await open();
@@ -229,6 +273,13 @@ describe('an update on offer', () => {
     button('What’s New', document.querySelector('.update-box')!).click();
     await settle();
     expect(status()).toBe('1 change. 7 more changes couldn’t be loaded from GitHub. Try Again');
+  });
+  it('says that the versions in between are missing, not older ones, when GitHub cannot be reached', async () => {
+    serve(DATA);
+    offer(await make(), '### Fixed\n\n- Canvas: one works.');
+    button('What’s New', document.querySelector('.update-box')!).click();
+    await settle();
+    expect(status()).toBe('1 change. Any versions between 1.4.0 and 1.5.0 couldn’t be loaded from GitHub. Try Again');
   });
 });
 

@@ -7,8 +7,8 @@
 //     the "no changelog" label; and checks every change file it adds or edits is written right.
 //   node scripts/changelog.mjs notes <out file> [<version>]
 //     For the release of a build of main (.github/workflows/desktop-publish.yml): the change files added
-//     since the last published version, as the release's notes (Markdown). The app's Help ▸ What's
-//     New and update notice show these notes. A version with no change files lists the titles of
+//     since the last published version, as the release's notes (Markdown). The app's update notice
+//     shows these notes. A version with no change files lists the titles of
 //     the pull requests it holds instead, never an empty pull request template.
 //   node scripts/changelog.mjs write [<version>]
 //     Makes CHANGELOG.md again: every change file under the version it was first published in
@@ -143,7 +143,10 @@ export function parseHighlights(text, name = 'highlights file') {
     if (!line.startsWith('- ')) { errors.push(`${name}:${i + 1}: start each highlight with "- "`); return; }
     const said = line.slice(2).trim();
     if (said.length < 10 || said.length > MAX_TEXT) errors.push(`${name}:${i + 1}: say it in one or two sentences (at most ${MAX_TEXT} characters)`);
-    else items.push(said);
+    else {
+      items.push(said);
+      for (const w of wordingProblems(said, 'Added')) errors.push(`${name}:${i + 1}: ${w}`);
+    }
   });
   if (!['draft', 'chosen', 'none'].includes(status)) errors.push(`${name}: start with "Status: draft" (or "Status: chosen" once the maintainer has chosen, "Status: none" for no highlights)`);
   if (status === 'none' && items.length) errors.push(`${name}: "Status: none" goes with no highlights`);

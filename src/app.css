@@ -3652,6 +3652,7 @@ dialog.diagram-dialog { width: min(96vw, 1060px); max-height: 94vh; }
 .wn-head[aria-expanded='true'] .wn-arrow { transform: rotate(90deg); }
 .wn-count { color: var(--muted); font-size: var(--fs-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
 .wn-version { padding: 0 4px; border: 1px solid var(--line); border-radius: var(--r-control); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.wn-page li.wn-more { list-style: none; }
 .wn-highlights { margin: 4px 0 6px; padding: 6px 10px 4px; border-left: 3px solid var(--accent); background: var(--accent-soft); }
 .wn-highlights h3 { position: static; background: none; }
 .wn-highlights ul { padding-left: 18px; }

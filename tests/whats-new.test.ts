@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { compareVersions, cleanNotes, withoutComments, shortNotes, noteLine } from '../src/updates';
-import { capitalized, groupChanges, listChanges, mergeVersions, readBundled, readChangelog, readNotes, versionsSince, type VersionNotes } from '../src/whats-new';
+import { CHANGE_TYPES, capitalized, groupChanges, listChanges, mergeVersions, plainText, readBundled, readChangelog, readNotes, versionsSince, type VersionNotes } from '../src/whats-new';
 import { AREAS, NO_AREA, areaOf } from '../scripts/change-areas.mjs';
+import { TYPES } from '../scripts/changelog.mjs';
 
 describe("What's New", () => {
   it('orders versions by number, not as text', () => {
@@ -110,5 +111,25 @@ describe('the versions and their changes', () => {
     const shape = (by: 'area' | 'type') => groupChanges(changes, by).map((g) => [g.name, g.count, g.parts.map((p) => p.name)]);
     expect(shape('area')).toEqual([['Canvas', 1, ['Fixed']], ['Presentation', 2, ['Added', 'Fixed']], ['General', 1, ['Fixed']], ['Under the hood', 1, ['Under the hood']]]);
     expect(shape('type')).toEqual([['Added', 1, ['Presentation']], ['Fixed', 3, ['Canvas', 'Presentation', 'General']], ['Under the hood', 1, ['Under the hood']]]);
+  });
+  it('takes only real links out of what GitHub has, never a SMILES or a formula in brackets', () => {
+    const [v] = readChangelog('## 0.1.2 (2020-01-02)\n\n### Fixed\n\n- Canvas: `C[C@H](N)C(=O)O` and [NH4](+) work. Fixes [#1](https://example.com/1). ([#2](https://example.com/2))\n');
+    expect(v.changes[0].text).toBe('Canvas: `C[C@H](N)C(=O)O` and [NH4](+) work. Fixes #1.');
+  });
+  it('reads the Markdown of change files as plain text, but no asterisk of a pattern or a name', () => {
+    expect(plainText('**Draw Arrow** on a *tert*-butyl of `C*C`')).toBe('Draw Arrow on a tert-butyl of C*C');
+    for (const t of ['a name that begins with ** in the pane', '***************x in COUNTIF', 'the center (1R*) and (2S*)', '*CC*']) expect(plainText(t)).toBe(t);
+  });
+  it('knows a kind of change only by its number', () => {
+    expect(readBundled({ versions: [{ version: '1.0.0', changes: [['length', 'x'], ['map', 'x'], [-1, 'x'], [9, 'x'], [2, 'y']] }] })[0].changes).toEqual([{ type: 'Fixed', text: 'y' }]);
+  });
+  it('counts what notes left out only from the line that says so', () => {
+    expect(readNotes('### Fixed\n\n- …and 3 more tools work.', '1.0.0')).toMatchObject({ changes: [{ text: '…and 3 more tools work.' }] });
+  });
+  it('keeps units and prefixes small', () => {
+    for (const t of ['mg values', 'ppm values', 'cis and trans']) expect(capitalized(t)).toBe(t);
+  });
+  it('numbers the kinds of change as the script that writes the list does', () => {
+    expect(CHANGE_TYPES).toEqual(TYPES);
   });
 });

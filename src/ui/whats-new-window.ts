@@ -3,7 +3,7 @@
 // so they are in groups by area of the app with the groups listed on the left, what was added or
 // changed is open, and long lists of fixes start folded with their number showing.
 
-import { CHANGE_TYPES, UNDER_THE_HOOD, bundledVersions, groupChanges, listChanges, mergeVersions, publishedVersions, versionsSince, type Change, type ChangeGroup, type ChangeType, type VersionNotes } from '../whats-new';
+import { CHANGE_TYPES, UNDER_THE_HOOD, bundledVersions, groupChanges, listChanges, mergeVersions, plainText, publishedVersions, versionsSince, type Change, type ChangeGroup, type ChangeType, type VersionNotes } from '../whats-new';
 import { compareVersions } from '../updates';
 import { dragByHead } from './window-drag';
 import { onFootChange, placeAboveFoot } from './float-box';
@@ -31,6 +31,8 @@ export const SMALL_UPDATE = 40;
 export const FEW_FIXES = 5;
 /** How long the typing pauses before a search, in milliseconds. */
 export const SEARCH_WAIT = 120;
+/** The most a search shows of each list, until the rest is asked for: a letter can match thousands of changes. */
+export const SEARCH_SHOWS = 50;
 /** The value of Older Versions… in the Changes Since list. */
 const OLDER = 'older';
 
@@ -130,7 +132,7 @@ export class WhatsNewWindow {
     this.older = 'loading';
     if (this.isOpen) this.showStatus();
     let all: VersionNotes[] | null = null;
-    try { all = await publishedVersions(); } catch { /* said in the window */ }
+    try { all = await publishedVersions(this.ask.offered?.version); } catch { /* said in the window */ }
     if (mine !== this.opening) return;
     this.older = all?.length ? 'read' : 'failed';
     if (all?.length) {
@@ -139,7 +141,13 @@ export class WhatsNewWindow {
       if (mine !== this.opening) return;
       this.versions = mergeVersions(carried, offered ? mergeVersions(all, [offered]) : all);
     }
-    if (this.isOpen) this.show();
+    if (!this.isOpen) return;
+    // (nothing new for the versions shown: what is being read stays as it is, folds, place and focus)
+    if (JSON.stringify(listChanges(this.shown())) === JSON.stringify(this.changes)) { this.fillSince(); this.showStatus(); return; }
+    const at = this.page.scrollTop, inPage = this.page.contains(document.activeElement);
+    this.show();
+    this.page.scrollTop = at;
+    if (inPage) this.page.focus({ preventScroll: true });
   }
 
   private build(): void {
@@ -224,8 +232,16 @@ export class WhatsNewWindow {
   private show(): void {
     const { upTo } = this.ask;
     this.title.textContent = `What’s New in Chemweave${upTo ? ` ${upTo}` : ''}`;
+    this.changes = listChanges(this.shown());
+    this.fillSince();
+    this.fillFilters();
+    this.fill();
+  }
+
+  /** The versions to choose from in Changes Since. */
+  private fillSince(): void {
+    const { upTo } = this.ask;
     const shown = this.shown();
-    this.changes = listChanges(shown);
     const known = versionsSince(this.versions, '0', upTo);
     const name = (v: VersionNotes) => [v.version, shortDate(v.date)].filter(Boolean).join(', ');
     // (since the version before the newest is the newest version's changes, asked for with no version)
@@ -237,8 +253,6 @@ export class WhatsNewWindow {
     // (more versions than are known here, while the rest are read or if they can't be)
     if (shown.length > 1 && !before) this.since.prepend(new Option(this.ask.after, this.ask.after));
     this.since.value = shown.length > 1 ? before || this.ask.after : '';
-    this.fillFilters();
-    this.fill();
   }
 
   private pickSince(): void {
@@ -300,20 +314,24 @@ export class WhatsNewWindow {
       b.setAttribute('aria-checked', String(on));
       b.tabIndex = on ? 0 : -1;
     }
-    const highlights = words.length ? [] : this.shown().flatMap((v) => v.highlights);
+    const shown = this.shown(), tagged = shown.length > 1;
+    const highlights = words.length ? [] : shown.flatMap((v) => v.highlights.map((text) => ({ text, version: v.version })));
     const out: HTMLElement[] = [];
     if (highlights.length) {
       const sec = el('section', 'wn-highlights');
       const ul = el('ul');
-      ul.append(...highlights.map((t) => el('li', '', t)));
+      ul.append(...highlights.map((h) => {
+        const li = el('li', '', plainText(h.text));
+        if (tagged && h.version) li.append(' ', el('span', 'wn-version', h.version));
+        return li;
+      }));
       sec.append(el('h3', '', 'Highlights'), ul);
       out.push(sec);
     }
-    const tagged = this.shown().length > 1;
     for (const g of this.groups) out.push(this.section(g, words, tagged));
     if (!found.length) {
       const p = el('p', 'muted', words.length ? `No changes match “${this.search.value.trim()}”. ` : this.changes.length ? 'No changes of the kinds checked. ' : 'No changes are listed for this version.');
-      if (this.changes.length) p.append(button('', words.length ? 'Clear Search' : 'Show All', () => { this.search.value = ''; this.hidden.clear(); this.fillFilters(); this.fill(); }));
+      if (this.changes.length) p.append(button('', words.length ? 'Clear Search' : 'Show All', () => { this.search.value = ''; this.hidden.clear(); this.fillFilters(); this.fill(); this.page.focus({ preventScroll: true }); }));
       out.push(p);
     }
     this.page.replaceChildren(...out);
@@ -365,13 +383,26 @@ export class WhatsNewWindow {
 
   private list(changes: readonly Change[], words: readonly string[], tagged: boolean): HTMLElement {
     const ul = el('ul');
-    ul.append(...changes.map((c) => {
+    const items = (some: readonly Change[]) => some.map((c) => {
       const li = el('li');
       if (c.part) li.append(this.marked('b', `${c.part}: `, words));
       li.append(this.marked('span', c.text, words));
       if (tagged && c.version) li.append(' ', el('span', 'wn-version', c.version));
       return li;
-    }));
+    });
+    // (a few over are shown rather than a button for them)
+    const first = words.length && changes.length > SEARCH_SHOWS * 1.2 ? SEARCH_SHOWS : changes.length;
+    ul.append(...items(changes.slice(0, first)));
+    if (first < changes.length) {
+      const more = el('li', 'wn-more');
+      more.append(button('', `Show ${(changes.length - first).toLocaleString('en-US')} More`, () => {
+        const rest = items(changes.slice(first));
+        rest[0].tabIndex = -1;
+        more.replaceWith(...rest);
+        rest[0].focus({ preventScroll: true });
+      }));
+      ul.append(more);
+    }
     return ul;
   }
 
@@ -438,8 +469,11 @@ export class WhatsNewWindow {
     const missing = this.shown().reduce((s, v) => s + (v.missing ?? 0), 0);
     if (this.older === 'loading') this.status.append(', loading more…');
     else if (this.older === 'failed' || missing) {
-      this.status.append(this.older === 'failed' ? `. ${missing ? `${plural(missing, 'more change')}` : 'Older versions'} couldn’t be loaded from GitHub. ` : `. ${plural(missing, 'more change')} not listed on GitHub yet. `,
-        button('', 'Try Again', () => void this.readOlder()));
+      // (an update offered: the versions between it and the one running are what this copy can't know)
+      const { offered, after } = this.ask;
+      const what = missing ? plural(missing, 'more change') : offered && after ? `Any versions between ${after} and ${offered.version}` : 'Older versions';
+      this.status.append(this.older === 'failed' ? `. ${what} couldn’t be loaded from GitHub. ` : `. ${what} not listed on GitHub yet. `,
+        button('', 'Try Again', () => { this.page.focus({ preventScroll: true }); void this.readOlder(); }));
     }
   }
 }

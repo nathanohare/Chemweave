@@ -181,7 +181,8 @@ export class UpdateUI {
   async whatsNew(): Promise<void> {
     const now = await appVersion();
     document.getElementById('status-whats-new')?.remove();
-    const from = this.host.updatedFrom?.() ?? '';
+    const kept = this.host.updatedFrom?.() ?? '';
+    const from = /^\d+(\.\d+)+/.test(kept) ? kept : '';
     const upTo = now === 'web' ? '' : now;
     // (a version older than the one before, after going back to an earlier one, is no update)
     if (!await this.news.open({ upTo, after: upTo && from && compareVersions(from, upTo) < 0 ? from : '' })) this.host.openPage(RELEASES_PAGE);
@@ -252,7 +253,7 @@ export class UpdateUI {
       if (at.stage === 'closing') this.host.keepFailed?.();
       bar.textContent = `The update didn’t install: ${why}`;
       row.hidden = false;
-      // (taller now, with its reason and its buttons back: the notes over it move up)
+      // (taller now, with its reason and its buttons back. It stays over an open What's New window, so the failure is seen)
       this.placeCard();
     } finally {
       this.busy = false;
