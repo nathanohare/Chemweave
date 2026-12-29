@@ -2942,7 +2942,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     usedLinks.add(partKey(path));
     book.externalLinks.push({ from: 'main', type: r?.type ?? `${RNS}/externalLink`, path, parts: tree.parts, rels: tree.rels });
   }
-  if (!pkg.typesSound()) say(DAMAGED_KEPT);
+  if (!pkg.typesSound()) say(pkg.typesDeep ? DEEP_KEPT : DAMAGED_KEPT);
   // another program's text is shown as it wrote it (Q1 stays Q1); ours as it was made here
   book.autoChem = !!model && model.autoChem !== false;
 

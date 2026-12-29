@@ -30,7 +30,7 @@ import { contentsAlt } from '../accessibility';
 import { PartRefused } from './xml';
 import { sameData, inBoxDy, putInBox, type BoxText } from '../model';
 import { SLIDE_SIZE_TYPES, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
-import { DAMAGED_KEPT, readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
+import { DAMAGED_KEPT, DEEP_KEPT, readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, linkOnceSaved, officeTarget, slideOfLink, relinkValues } from '../links';
 import { readCdxml, soundOrbitalTag, type ReadStats } from './cdxml';
 import { soundChart, soundStyle, soundTable, storedContents, storedFields } from './clip-check';
@@ -966,7 +966,7 @@ class Reader {
     // (PowerPoint's co-authoring history, ppt/changesInfos and ppt/revisionInfo.xml, is left out:
     // it is out of date once the deck is changed here, and PowerPoint starts it again)
     const kept = readKeptParts(this.r, { main, damaged: (note) => this.warnings.add(note) });
-    if (!this.r.typesSound()) this.warnings.add(DAMAGED_KEPT);
+    if (!this.r.typesSound()) this.warnings.add(this.r.typesDeep ? DEEP_KEPT : DAMAGED_KEPT);
     if (!ours && !this.warnings.has(TAGS_WARNING) && this.tagsLost()) {
       this.warnings.add(this.recovered
         ? 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures were read from their pictures, and some text and shapes may look a little different.'
