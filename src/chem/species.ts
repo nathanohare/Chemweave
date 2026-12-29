@@ -22,7 +22,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
+import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
 import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
@@ -441,6 +441,7 @@ function readFormula(body: string, written: number, complex = false): Species | 
   // (three or four oxides with ligands after them, [MoO3(Cl)2]2−: with its charge, which leaves the metal room for those)
   const oxides = ion ? oxideIon(label, ion) : null;
   let g = oxides ?? labelGraph(label, 0);
+  if (g && ion) g = sideOnOxygen(g);
   if (!g || g.atoms.some((a) => a.dummy)) return null;
   // (a complex ion's metal has the bonds its charge gives it, Zn(OH)4 2−)
   // (not the iron of a dppf, which has its own charge; and one metal only: which of two has the charge isn't said)

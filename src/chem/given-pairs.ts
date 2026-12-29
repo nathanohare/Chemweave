@@ -56,11 +56,11 @@ function onOneMetal(doc: Doc, a: Atom): boolean {
 
 /** Oxyanions written from their middle atom, as text with their digits on the line: each from the oxygen a metal holds, and its charge. */
 const OXYANIONS: ReadonlyMap<string, [string, number]> = new Map([
-  ['SO4', ['OSO3', 2]], ['SeO4', ['OSeO3', 2]], ['PO4', ['OPO3', 3]], ['AsO4', ['OAsO3', 3]], ['CO3', ['OCO2', 2]], ['NO3', ['ONO2', 1]], ['HSO4', ['OSO3H', 1]], ['HCO3', ['OCO2H', 1]], ['ClO4', ['OClO3', 1]],
+  ['SO4', ['OSO3', 2]], ['SeO4', ['OSeO3', 2]], ['PO4', ['OPO3', 3]], ['AsO4', ['OAsO3', 3]], ['CO3', ['OCO2', 2]], ['NO3', ['ONO2', 1]], ['HSO4', ['OSO3H', 1]], ['HCO3', ['OCO2H', 1]], ['HPO4', ['OPO3H', 2]], ['H2PO4', ['OPO3H2', 1]], ['ClO4', ['OClO3', 1]],
 ]);
 
 /** Whether a label is one of them, with its charge or without. */
-export const isOxyanion = (label: string): boolean => label.length < 15 && OXYANIONS.has(/^([A-Z][A-Za-z]{0,2}O[34])(?:[23]?[-–−]|[-–−]{2,3})?$/.exec(label.normalize('NFKC').replace(/[[\]()^\s]/g, ''))?.[1] ?? '');
+export const isOxyanion = (label: string): boolean => label.length < 15 && OXYANIONS.has(/^((?:H2(?=P))?[A-Z][A-Za-z]{0,2}O[34])(?:[23]?[-–−]|[-–−]{2,3})?$/.exec(label.normalize('NFKC').replace(/[[\]()^\s]/g, ''))?.[1] ?? '');
 
 /** Whether an atom's lines go to an aluminum or a gallium. */
 const onAluminum = (doc: Doc, a: Atom): boolean => (doc.adj.get(a.id) ?? []).some((id) => { const b = doc.bonds.get(id)!; return [13, 31].includes(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)?.z ?? 0); });
@@ -77,7 +77,7 @@ function diazoOnMetal(doc: Doc, drawn: Atom): Atom | null {
  */
 export function oxyanionOnMetal(doc: Doc, drawn: Atom): Atom | null {
   if (!drawn.label || drawn.group || drawn.isotope || drawn.radical || drawn.charge > 0 || drawn.label.length > 40 || NICKNAMES[drawn.label.trim()]) return null;
-  const text = drawn.label.normalize('NFKC').replace(/[[\]()^\s]/g, '').replace(/[-–]/g, '−'), m = /^([A-Z][A-Za-z]{0,2}O[34])(.*)$/.exec(text), ion = m && OXYANIONS.get(m[1]);
+  const text = drawn.label.normalize('NFKC').replace(/[[\]()^\s]/g, '').replace(/[-–]/g, '−'), m = /^((?:H2(?=P))?[A-Z][A-Za-z]{0,2}O[34])(.*)$/.exec(text), ion = m && OXYANIONS.get(m[1]);
   if (!ion && /N2/.test(text)) return diazoOnMetal(doc, drawn);
   if (!m || !ion || bracketsUnbalanced(drawn.label)) return null;
   // (between two metals or more, or a metal and a carbon, with its charge beside it: as with its charge typed, SO42−, whose oxygens the lines meet, oxoanionOxygens)
@@ -90,6 +90,8 @@ export function oxyanionOnMetal(doc: Doc, drawn: Atom): Atom | null {
   // (with no charge a nitrate shares its electron; a sulfate has a bond left over, which is said. PO4 has too many bonds however it is read)
   if (!typed && !drawn.charge) return q === 3 ? null : { ...drawn, label: spelled };
   // (a perchlorate's − beside it, so it goes on the oxygen the metal holds)
+  // (and a hydrogen phosphate's on the oxygens that hold no hydrogen)
+  if (m[1] === 'HPO4' || m[1] === 'H2PO4') return { ...drawn, label: `${q === 2 ? spelled : 'OP(OH)2O'}${'−'.repeat(q)}`, charge: 0 };
   return m[1] === 'ClO4' ? { ...drawn, label: spelled, charge: -1 } : { ...drawn, label: `${spelled}${q > 1 ? q : ''}−`, charge: 0 };
 }
 
