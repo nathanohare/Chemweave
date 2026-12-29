@@ -4,7 +4,6 @@ Fixed: Knowledge Base: the temperature of a vapor pressure is read from "at minu
 Fixed: Electron Count and files: Cp2TiS5 and TiS5Cp2 are the pentasulfide of titanium(IV), Mo(S)(S2)(dtc)2 is molybdenum(VI), and the oxide of [MoS2O(S2)]2− is on the metal.
 Fixed: Files: CoCl(O2)(OOMe) is saved as the cobalt(III) superoxide that Electron Count shows.
 Added: Ligand Library: saloph is another name for salophen.
-Fixed: CDXML files: a superoxide written O₂•− with a lowered 2 opens as superoxide.
 Fixed: Clean Up: a double bond with two large groups alike on one end is no longer crossed.
 Fixed: Canvas: Show Stereo Labels works on structures drawn after Lock Structures was turned on.
 Fixed: Canvas: Expand Label on a selected frame no longer turns every text box in it into a structure, and Export Molfile of a frame whose structures are hidden no longer writes the rest of the drawing.

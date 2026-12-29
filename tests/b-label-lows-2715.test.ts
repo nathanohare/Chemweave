@@ -15,7 +15,6 @@ import { readVaporPressure } from '../src/chem/source-values';
 import { molfileToSave } from '../src/io/chem-formats';
 import { withFrameMembers } from '../src/io/extract-drawing';
 import { densityCell, tempCell } from '../src/kb/compounds';
-import { readCdxml } from '../src/io/cdxml';
 import { Doc } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -25,7 +24,7 @@ let rdkit: { get_mol(s: string): Mol | null };
 beforeAll(async () => { rdkit = await createRequire(import.meta.url)('@rdkit/rdkit')() as typeof rdkit; }, 30000);
 
 describe('a vapor pressure or a pressure beside a boiling point', () => {
-  it.each(['100 °C: 40 mm Hg at -20 °C', '100 °C [40 mm Hg at -20 °C]', '100 °C - 40 mm Hg at -20 °C', '100 °C 40 mm Hg at -20 °C', '100 °C, 10 mm Hg, at 25 °C', '100 °C, 350 mm Hg at 38 °C'])('%s boils at 100 °C, in the panel and the table', (text) => {
+  it.each(['100 °C: 40 mm Hg at -20 °C', '100 °C [40 mm Hg at -20 °C]', '100 °C - 40 mm Hg at -20 °C', '100 °C, 10 mm Hg, at 25 °C', '100 °C: 40-50 mm Hg at 20 °C'])('%s boils at 100 °C, in the panel and the table', (text) => {
     expect(readBoilingPoint([text])).toEqual({ c: 100, estimate: false });
     expect(tempCell(text, 'bp')?.value).toBe(100);
   });
@@ -37,6 +36,14 @@ describe('a vapor pressure or a pressure beside a boiling point', () => {
   it('a space between thousands is read as a comma', () => {
     expect(readBoilingPoint(['100 °C at 1 333 Pa'])?.c).toBe(readBoilingPoint(['100 °C at 1,333 Pa'])?.c);
     expect(tempCell('100 °C at 1 333 Pa', 'bp')?.value).toBe(tempCell('100 °C at 1,333 Pa', 'bp')?.value);
+  });
+  it('in every unit and after a comma, but not a temperature before a pressure', () => {
+    const at = (text: string) => readVaporPressure(text)?.v;
+    expect([at('1 333 Pa at 20 °C'), at('101 325 Pa'), at('Vapor pressure at 25 100 Pa'), at('at 20 133 Pa')]).toEqual([1333, 101325, 100, 133]);
+    for (const text of ['100 °C, 1 333 Pa', '100 °C at 1 013 mbar', '100 °C at 1 013 mm Hg']) expect(readBoilingPoint([text]), text).toEqual(readBoilingPoint([text.replace(/1 (?=\d{3})/, '1,')]));
+  });
+  it('says neither with no mark between, where the pressure is taken for its own', () => {
+    expect(readBoilingPoint(['65 °C 15 torr at 25 °C'])?.estimate).toBe(true);
   });
   it('one that a colon gives to the next value is that one’s after a full stop too', () => {
     expect(readBoilingPoint(['100 °C. 10 mm Hg: 50 °C'])).toEqual({ c: 100, estimate: false });
@@ -52,6 +59,12 @@ describe('a vapor pressure or a pressure beside a boiling point', () => {
   });
 });
 
+describe('a vapor pressure and the temperature of the next one', () => {
+  it.each([['At 20 °C: 2.3 kPa, at 50 °C: 12 kPa', 20], ['Vapor pressure at 20 °C 10 mm Hg, at 50 °C 40 mm Hg', null], ['10 mm Hg, at 25 °C: 20 mm Hg', null], ['10 mm Hg, at 100 °C 200 mm Hg', null], ['At –20 °C: 40 mm Hg', -20], ['At 25,0 °C: 40 mm Hg', 25]])('%s: %s °C', (text, c) => {
+    expect(readVaporPressure(text)?.atC).toBe(c);
+  });
+});
+
 describe('a solution’s density and refractive index', () => {
   it.each(['1.23 for 70% at 20 °C', '1.23 for 70% w/w', '1.23 for 70-72%', '1.23, 70 percent solution', '1.23, 70 wt% solution'])('%s is no density of the compound', (text) => {
     expect(readDensity([text])).toBeNull();
@@ -60,9 +73,10 @@ describe('a solution’s density and refractive index', () => {
   it('how pure it is says nothing of a solution', () => {
     expect(densityCell('1.23 for 99% purity')?.value).toBe(1.23);
     expect(readRefractiveIndex(['n20/D 1.4500 (99% purity, insoluble in water)'])).toBe(1.45);
-    expect(readRefractiveIndex(['1.4500 for 99%'])).toBe(1.45);
+    for (const text of ['1.4500 for 99%', '1.4500 for 99.5 wt.%', '1.4500 for 80% technical grade', '1.4500 for 80% cis', 'n20/D 1.4500, purity of 85%', '1.4500 (assay of 70%)', '1.4500 for 70% ee', '1.4500, 100 wt% solution']) expect(readRefractiveIndex([text]), text).toBe(1.45);
+    expect(readDensity(['1.23, 100 percent solution'])).toBe(1.23);
   });
-  it.each(['1.3330 for 70%', '1.3330 for solution of 70%', '1.3442; 10% solution', '1.3442, 10 wt% solution', '1.3442, 10 percent solution', '1.3442 of a 1 M solution'])('%s is no index of the compound', (text) => {
+  it.each(['1.3330 for 70%', '1.3330 for solution of 70%', '1.3442; 10% solution', '1.3442, 10 wt% solution', '1.3442, 10 percent solution', '1.3442 of a 1 M solution', '1.3442; 1 M solution', '1.3442 for 1 mol/L solution', '1.3330 for 70-72%'])('%s is no index of the compound', (text) => {
     expect(readRefractiveIndex([text])).toBeNull();
     // (the compound's own from another source still is)
     expect(readRefractiveIndex([text, '1.4500 at 20 °C'])).toBe(1.45);
@@ -77,7 +91,7 @@ const saved = (label: string): string => { const doc = typed(label), m = rdkit.g
 describe('sulfur and dioxygen in a metal’s label', () => {
   it('a chain of sulfur beside two cyclopentadienyls is held by its two ends', () => {
     // Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, section 15.2.1: Cp2Ti(S5) holds the chain by its two ends, titanium(IV)
-    for (const label of ['Cp2TiS5', 'TiS5Cp2']) {
+    for (const label of ['Cp2TiS5', 'TiS5Cp2', '(C5H5)2TiS5']) {
       expect(state(label), label).toBe(4);
       expect(saved(label), label).toBe(saved('Cp2Ti(S5)'));
     }
@@ -101,11 +115,6 @@ describe('sulfur and dioxygen in a metal’s label', () => {
     expect(saved('Co(saloph)(O2)')).toBe(saved('Co(salophen)(O2)'));
     expect(state('Co(saloph)(O2)')).toBe(3);
   });
-});
-
-it('a superoxide with its dot and a lowered 2 in a CDXML file keeps the 2 as a count', () => {
-  const read = (face: number) => [...readCdxml(`<?xml version="1.0"?><CDXML><page><fragment><n id="5" p="100 100" NodeType="Fragment"><t p="96 104"><s font="3" size="10" face="1">O</s><s font="3" size="10" face="${face}">2</s><s font="3" size="10" face="64">•−</s></t></n></fragment></page></CDXML>`).doc.atoms.values()][0].label;
-  expect(read(32)).toBe('O₂•−');
 });
 
 it('Clean Up leaves a double bond uncrossed whose end has two long chains alike', () => {

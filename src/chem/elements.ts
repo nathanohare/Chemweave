@@ -887,7 +887,7 @@ function spellMetal(label: string): string {
   }
   // (a chain of sulfur beside two cyclopentadienyls with no brackets, Cp2TiS5 or TiS5Cp2, holds the metal by its two ends: Greenwood and Earnshaw, 2nd ed.,
   // 1997, section 15.2.1; and an oxide after the sulfides beside a disulfide, [MoS2O(S2)]2−, is on the metal, no sulfoxide)
-  if (/S/.test(label)) label = label.replace(/^(\(?Cp\*?\)?2)(Ti|Zr|Hf|V|Nb|Ta|Mo|W)(Se?[2-6])$/, '$1$2($3)').replace(/^(Ti|Zr|Hf|V|Nb|Ta|Mo|W)(Se?[2-6])(\(?Cp\*?\)?2)$/, '$3$1($2)').replace(/^(\[?(?:Mo|W))(S2?)O(?=\(S[2-6]\))/, '$1O$2');
+  if (/S/.test(label)) label = label.replace(/^(\(?Cp\*?\)?2|\(C5(?:H|Me)5\)2)(Ti|Zr|Hf|V|Nb|Ta|Mo|W)(Se?[3-6])$/, '$1$2($3)').replace(/^(Ti|Zr|Hf|V|Nb|Ta|Mo|W)(Se?[3-6])(\(?Cp\*?\)?2|\(C5(?:H|Me)5\)2)$/, '$3$1($2)').replace(/^(\[?(?:Mo|W))(S2?)O(?=\(S[2-6]\))/, '$1O$2');
   // (its butyl apart from the ligand after it, whose own name may start with one, HPtBu(tBuXPhos))
   if (PLATINUM_HYDRIDE.test(label)) label = label.replace(/^H(\d?)Pt-?Bu(?=\()/, 'PtH$1(Bu)');
   // (a tert-butylphosphorus amide in brackets of its own, PdCl2(PtBu2NMe2)2, is no platinum)

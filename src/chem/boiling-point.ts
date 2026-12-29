@@ -225,13 +225,13 @@ const VAPOR_AFTER = /, ?\d{1,6}(?:\.\d{1,4})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,4})?)
 const AFTER_COMMA = /(?:(?:, ?(?:and )?| and |\. )\(?| ?\()(?:(?:at|@|about|approx[a-z]{0,8}\.?|ca?\.?|[~≈<>≤≥]) ?)?(?:(?:\d{1,4}(?:\.\d{1,8})? ?[x×*·] ?)?10 ?(?:\^ ?[-−–+]?\d{1,2}|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}|[-−–]\d{1,2})|(?:\d{1,3}(?:[, ]\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?(?: ?(?:to|[-–−]) ?\d{1,6}(?:\.\d{1,8})?)?) ?\[?(?:mm(?: ?| of )(?:Hg|mercury)|mm|cm ?Hg|in\.? ?Hg|[uµμ]m ?(?:Hg|mercury)|microns?(?: ?Hg)?|m?torr|mbar|[hkM]?Pa|atmospheres?|atm|bar|psia?)(?![a-z])\]?/gi;
 /** The pressures a text has after a comma or the like, none after the period of "ca. 10 mm Hg" and not the "013 hPa" of "1,013 hPa"; the "10 mm Hg" of "sample 2, 10 mm Hg" is one. */
 const afterCommas = (text: string): RegExpExecArray[] => [...text.matchAll(AFTER_COMMA)].filter((m) => !(/\d/.test(text.charAt(m.index - 1)) && /^,\d{3}(?!\d)/.test(m[0])) && !(m[0].startsWith('.') && !/[CFKg\d)]/.test(text.charAt(m.index - 1))));
-/** The same with another mark before it, where "at" and a temperature follow: "100 °C: 40 mm Hg at -20 °C", "100 °C [40 mm Hg at -20 °C]", "100 °C - 40 mm Hg at …", "100 °C 40 mm Hg at …". */
-const BESIDE = /(?:[CFK]\)?) ?(?:[:[] ?|[-–—] )?((?:\d{1,3}(?:,\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})? ?(?:mm ?Hg|cm ?Hg|torr|mbar|[hkM]?Pa|atm|bar|psi))(?= ?(?:at|@) ?(?:[-–—−] ?|minus )?\d)/gi;
+/** The same with another mark before it, where "at" and a temperature follow: "100 °C: 40 mm Hg at -20 °C", "100 °C [40 mm Hg at -20 °C]", "100 °C - 40 mm Hg at …"; not with none, "65 °C 15 torr at 25 °C", which says neither. */
+const BESIDE = /[CFKcfk]\)? ?(?:[:[] ?|[-–—] )(?:(?:ca\.?|about|[~≈<>]) ?)?((?:\d{1,3}(?:,\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,8})?)? ?(?:mm ?[Hh][Gg]|cm ?[Hh][Gg]|[Tt]orr|TORR|mbar|[hkM]?Pa|atm|bar|psi))(?= ?(?:at|@) ?(?:[-–—−] ?|minus )?\d)/g;
 /** What a vapor pressure was measured at, straight after it: " at 25 °C", " (approx. 25 °C)", " @ 20-25 °C", " at room temperature", " at –20 °C", " at minus 20 °C", " at 25,0 °C", with the same in another unit, " at 25 °C (77 °F)". */
 const MEASURED_AT = /^(?: ?,(?= ?(?:at\b|@)))? ?(?:(?:at|@) ?|\( ?(?:(?:at|@) ?)?)(?:(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?(?:((?:[-–—−] ?|minus )?\d{1,3}(?:\.\d{1,3}|,\d{1,2})?)(?: ?(?:to|[-–−]) ?(?:[-–—−]|minus )?\d{1,3}(?:\.\d{1,3}|,\d{1,2})?)? ?(?:°|deg[a-z.]{0,5})? ?([CFK])\b(?: ?\( ?(?:[-–−] ?|minus )?\d{1,3}(?:\.\d{1,3}|,\d{1,2})? ?(?:°|deg[a-z.]{0,5})? ?[CFK] ?\))?|(?:room|ambient) temp[a-z]{0,8}\.?|r\.? ?t\b\.?)\)?/i;
 /**
  * The text without vapor pressures given beside a boiling point, ", 10 mm Hg at 25 °C" and any after it, ", 20 mm Hg at 30 °C": a
- * pressure after a comma with a temperature to 40 °C after it, more than 5 °C below the boiling point. Not where that
+ * pressure after a comma with room temperature or less (to 30 °C) after it, well below the boiling point. Not where that
  * temperature has a pressure of its own, "120 °C, 760 mm Hg, 25 °C at 10 mm Hg".
  */
 function withoutVaporAt(text: string): string {
@@ -245,8 +245,8 @@ function withoutVaporAt(text: string): string {
     // (one right after another vapor pressure is one too, whatever it was measured at below the boiling point)
     const again = done > 0 && !text.slice(done, m.index).trim() && c < boils;
     if (!again) {
-      const last = [...text.slice(Math.max(done, m.index - 60, text.lastIndexOf(';', m.index) + 1), m.index).matchAll(TEMPERATURE)].pop();
-      if (!(c <= 40 && last && Math.min(...endsInC(last)) > c + 5)) continue;
+      const near = text.slice(Math.max(done, m.index - 60), m.index), last = [...near.slice(near.lastIndexOf(';') + 1).matchAll(TEMPERATURE)].pop();
+      if (!(c <= 30 && last && Math.min(...endsInC(last)) > c + 10)) continue;
       boils = Math.min(...endsInC(last));
     }
     out += text.slice(done, m.index) + (again ? '' : '; ');
