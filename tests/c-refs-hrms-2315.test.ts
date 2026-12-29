@@ -69,7 +69,7 @@ describe('HRMS lines in Import SI', () => {
     expect(stored('HRMS (ESI) m/z: calcd for [M]+ Fe(η5-C5H5)2+ 186.0126; found 186.0129.')?.formula).toMatch(/^C10H10Fe/);
     // (with groups in groups: bis(trimethylphosphine)palladium, two C3H9P of NIST's trimethylphosphine)
     expect(stored('HRMS (ESI) m/z: calcd for Pd(P(CH3)3)2+ 257.9918; found 257.9920.')).toMatchObject({ adduct: '[M]+', formula: 'C6H18P2Pd+' });
-    expect(stored('HRMS (ESI) m/z: calcd for C16H33N(CH3)3+ 284.3312; found 284.3315.')?.adduct).toBe('[M+H]+');
+    expect(stored('HRMS (ESI) m/z: calcd for C16H33N(CH3)3+ 284.3312; found 284.3315.')?.adduct).toBe('[M]+');
     // (a dimer's lowered 2 is how many, not the charge)
     expect(ion('for {Rh(COD)Cl}₂⁺ 491.9')[0]).toBe(ion('for [{Rh(COD)Cl}₂]⁺ 491.9')[0]);
     expect(ion('for {Rh(COD)Cl}₂2+ 245.9')[0]).toBe(ion('for [{Rh(COD)Cl}₂]2+ 245.9')[0]);

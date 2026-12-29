@@ -1,0 +1,1 @@
+Fixed: Analysis panel: the electron count reads each oxygen and sulfur of a mixed oxo and sulfido complex typed as a label, such as (NH4)2[MoOS3], as an oxide and a sulfide, so its molybdenum is Mo(VI), d⁰, as in (NH4)2[MoS4], not Mo(II), d⁴. The same goes for selenides and tellurides.
