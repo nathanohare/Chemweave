@@ -800,13 +800,26 @@ function agreeYield(manuscript: string, si: string): boolean {
 // is no yield; "92% yield" is one, and so is "85a" or "85 b" with a footnote letter)
 const AMOUNT_UNIT = /^\s*(?:[kmµμun]?mol|[kmµμu]?g|[mµμu]?l|equiv|eq)\.?(?![\p{L}\p{N}])/iu;
 
+/** What a number is when it is another value than the yield: an ee, a ratio, a conversion, a temperature or a time, said after it ("95% ee", "24 h") or before it ("ee 95%"). */
+const OTHER_AFTER = /^\s*(?:e\.?\s?e|[ed]\.?\s?r|r\.?\s?r|d\.?\s?e|conv\w*|b?rsm|purity|pure|h(?:rs?|ours?)|min(?:utes?)?|sec(?:onds?)?|days?|[°º]\s?[CFK]|℃|[mμµ]M|bar|atm|psi|:)\.?(?![\p{L}\p{N}])/iu;
+/** The same of one letter, "24 h": right after a number, a letter may be a footnote's ("85h"), but in brackets it is a unit. */
+const OTHER_LETTER = /^(?:\s+h|\s*[hdsCKM])(?![\p{L}\p{N}])/u;
+const OTHER_BEFORE = /(?:^|[^\p{L}])(?:e\.?\s?e|[ed]\.?\s?r|r\.?\s?r|d\.?\s?e|conv\w*|brsm|purity)\.?\s?[:=]?\s*$/iu;
+
+/** Whether the number at a place of a cell's text is no yield: an amount with its unit, or another value of the reaction. */
+function noYield(text: string, start: number, end: number): boolean {
+  const before = text.slice(0, start), after = text.slice(end), pct = text.slice(start, end).endsWith('%');
+  const inBrackets = /[([][^)\]]*$/.test(before);
+  return OTHER_AFTER.test(after) || OTHER_BEFORE.test(before) || (!pct && (AMOUNT_UNIT.test(after) || (inBrackets ? OTHER_LETTER : /^\s+h(?![\p{L}\p{N}])/u).test(after)));
+}
+
 /** Where a cell's value is, when it is a single number and no amount with a unit (so the SI's can replace it). */
 function valueAt(cell: TableCell, c: Ctx, col: Col, table: number, row: number, column: number): SiFinding['at'] | undefined {
   if (col !== 'yield' || cell.runs.some((r) => r.obj !== undefined)) return undefined;
   const text = textOf(cell.runs, c);
   // (with its sign and % sign: the SI's value comes with its own sign, or is "quant.")
   const m = /(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?/.exec(text);
-  if (!m || /\d/.test(text.slice(m.index + m[0].length)) || (!m[0].endsWith('%') && AMOUNT_UNIT.test(text.slice(m.index + m[0].length)))) return undefined;
+  if (!m || /\d/.test(text.slice(m.index + m[0].length)) || noYield(text, m.index, m.index + m[0].length)) return undefined;
   return { table, row, col: column, start: m.index, end: m.index + m[0].length };
 }
 
@@ -876,7 +889,7 @@ export function useSiValue(t: DocText, f: SiFinding): DocText | null {
   // the cell as it is now still has the number the check found where it found it (typed in since, or an earlier value of another length put in: the place is no longer right)
   const cellText = cell.runs.map((r) => r.text).join('');
   const here = cellText.slice(at.start, at.end);
-  if (!here.endsWith('%') && AMOUNT_UNIT.test(cellText.slice(at.end))) return null;
+  if (noYield(cellText, at.start, at.end)) return null;
   // (the text the check recorded may hold more than the value at this place: "quant. (99%)" has the place of 99%, so the value there is one of those it recorded, not only its first)
   const was = yieldValues(f.manuscript);
   if (!/^(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?$/.test(here) || (was.length > 0 && !was.includes(yieldValues(here)[0]))) return null;

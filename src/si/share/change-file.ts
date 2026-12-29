@@ -14,7 +14,7 @@ import { HISTORY_FILE, hashOf, itemsOf, type Blobs, type BlobValue, type Files, 
 import { hasSeen, newState, type Entry } from '../merge/engine';
 import { addEntries, openHistory, recordOutside, readEntry, type History } from '../merge/history';
 import { changesOf } from '../merge/record';
-import { isObj } from '../merge/registers';
+import { isObj, regOf } from '../merge/registers';
 
 export const CHANGE_FILE_VERSION = 1;
 export const CHANGE_FILE_EXT = '.chemchanges';
@@ -31,6 +31,22 @@ export function writeChangeFile(f: ChangeFile): Uint8Array {
   return out;
 }
 
+/** The most cells of a table that only its rows and columns name: put together, 2,000 empty rows of 2,000 columns took 2.6 GB. */
+const MOST_UNSAID_CELLS = 2_000_000;
+
+/** Whether the entries make a table far larger than what they say of its cells. Chemweave writes each cell of a row or a column it adds, so none of its own do. */
+function hasHugeTable(entries: readonly Entry[]): boolean {
+  const tables = new Map<string, { row: Set<string>; col: Set<string>; cells: number }>();
+  for (const e of entries) for (const c of e.changes) {
+    const r = c.after === null ? null : regOf(c.key);
+    if (r?.type !== 'row' && r?.type !== 'col' && r?.type !== 'cell') continue;
+    let t = tables.get(r.item);
+    if (!t) tables.set(r.item, t = { row: new Set(), col: new Set(), cells: 0 });
+    if (r.type === 'cell') t.cells++; else t[r.type].add(r.part!);
+  }
+  return [...tables.values()].some((t) => t.row.size * t.col.size > MOST_UNSAID_CELLS + 5 * t.cells);
+}
+
 /** `partly`: not all of it has arrived; `damaged`: it has, and it can't be read; `newer`: made by a newer Chemweave. */
 export function readChangeFile(bytes: Uint8Array): ChangeFile | 'partly' | 'damaged' | 'newer' {
   const body = bytes.subarray(65);
@@ -41,7 +57,7 @@ export function readChangeFile(bytes: Uint8Array): ChangeFile | 'partly' | 'dama
   if (typeof v.version === 'number' && v.version > CHANGE_FILE_VERSION) return 'newer';
   if (v.version !== CHANGE_FILE_VERSION || !isText(v.history) || !Array.isArray(v.entries)) return 'damaged';
   const entries = v.entries.map(readEntry);
-  if (entries.some((e) => !e)) return 'damaged';
+  if (entries.some((e) => !e) || hasHugeTable(entries as Entry[])) return 'damaged';
   return { history: v.history, by: isText(v.by) ? v.by : '', computer: isText(v.computer) ? v.computer : '', start: isText(v.start) && isHash(v.start) ? v.start : '', done: new Map(isObj(v.done) ? Object.entries(v.done).filter((x): x is [string, string] => isText(x[1])) : []), entries: entries as Entry[] };
 }
 

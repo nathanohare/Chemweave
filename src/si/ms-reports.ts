@@ -496,6 +496,12 @@ function floats(raw: Uint8Array, size: 4 | 8, little: boolean): number[] {
   return out;
 }
 
+/** Whole numbers of 4 or 8 bytes, the low byte first, as mzML packs them. */
+function integers(raw: Uint8Array, size: 4 | 8): number[] {
+  const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  return Array.from({ length: Math.floor(raw.length / size) }, (_, i) => (size === 4 ? v.getInt32(i * size, true) : v.getInt32(i * size + 4, true) * 2 ** 32 + v.getUint32(i * size, true)));
+}
+
 /** Every element `<tag …>…</tag>` (or `<tag …/>`) in `text`: its attributes and inner text. */
 function* elements(text: string, tag: string): Generator<{ attrs: string; inner: string }> {
   const re = new RegExp(`<(?:[\\w.-]+:)?${tag}(\\s[^>]*?)?(/?)>`, 'g');
@@ -521,7 +527,7 @@ const accessions = (text: string): Set<string> => new Set([...text.matchAll(/acc
 
 // ---------------------------------------------------------------- mzML
 
-const MZML = { f32: 'MS:1000521', f64: 'MS:1000523', zlib: 'MS:1000574', mz: 'MS:1000514', inten: 'MS:1000515', level: 'MS:1000511', centroid: 'MS:1000127', profile: 'MS:1000128', negative: 'MS:1000129', positive: 'MS:1000130' };
+const MZML = { f32: 'MS:1000521', f64: 'MS:1000523', i32: 'MS:1000519', i64: 'MS:1000522', f16: 'MS:1000520', zlib: 'MS:1000574', mz: 'MS:1000514', inten: 'MS:1000515', level: 'MS:1000511', centroid: 'MS:1000127', profile: 'MS:1000128', negative: 'MS:1000129', positive: 'MS:1000130' };
 const NUMPRESS = ['MS:1002312', 'MS:1002313', 'MS:1002314', 'MS:1002746', 'MS:1002747', 'MS:1002748'];
 
 /** An mzML file's MS1 spectra; `most` is what all its packed arrays may unpack to together (MAX_UNPACKED_BYTES unless given, as in a test). */
@@ -550,10 +556,13 @@ export function readMzml(text: string, most = MAX_UNPACKED_BYTES): ReportData {
     for (const bda of elements(sp.inner, 'binaryDataArray')) {
       const accs = accessions(withGroups(bda.inner));
       if (NUMPRESS.some((a) => accs.has(a))) throw new ReportReadError("This mzML file is compressed with MS-Numpress, which Chemweave can't read. Convert it again with MSConvert with Numpress switched off.");
+      // (another array of the spectrum's, times or charges, is not read)
+      if (!accs.has(MZML.mz) && !accs.has(MZML.inten)) continue;
+      if (accs.has(MZML.f16)) throw new ReportReadError("This mzML file has 16-bit numbers, which Chemweave can't read. Convert it again with MSConvert with 32-bit or 64-bit numbers.");
       const bin = /<(?:[\w.-]+:)?binary(?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?binary>/.exec(bda.inner);
       let raw = base64Bytes(bin ? bin[1] : '');
       if (accs.has(MZML.zlib) && raw.length) raw = inflate(raw, MAX_ARRAY_BYTES, budget);
-      const values = floats(raw, accs.has(MZML.f32) ? 4 : 8, true);
+      const values = accs.has(MZML.i32) ? integers(raw, 4) : accs.has(MZML.i64) ? integers(raw, 8) : floats(raw, accs.has(MZML.f32) ? 4 : 8, true);
       if (accs.has(MZML.mz)) arrays.mz = values; else if (accs.has(MZML.inten)) arrays.i = values;
     }
     if (arrays.mz && arrays.i) {
@@ -719,6 +728,9 @@ function beforeComment(line: string): string {
 
 /** One line of JCAMP-DX XYDATA in AFFN or ASDF form: its numbers (X first), and whether it ended in DIF form (the next line's first Y is then a check value). */
 export function decodeAsdfLine(line: string): [number[], boolean] {
+  // (the X stands first, as a plain number: an E or e right after it is the first Y, squeezed, "150.0E12K4" is 150 and 512. One with a sign after it is an exponent's)
+  const x = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?=[eE]\d+(?![\d\s]))/.exec(line)?.[0];
+  if (x !== undefined) line = `${x} ${line.slice(x.length)}`;
   const values: number[] = [];
   let lastKind = '', lastDelta = 0;
   for (const tok of line.match(ASDF_TOKEN) ?? []) {
@@ -743,6 +755,8 @@ export function readJcamp(text: string): ReportData {
   const scans: [number[], number[]][] = [], flags: boolean[] = [], extra: number[] = [];
   let labels: Record<string, string> = {};
   let mode = '', rows: number[] = [], xy: number[] = [], xsFirst: number[] = [], checkNext = false, fragmentsOnly = false;
+  /** Whether the block's numbers are packed (ASDF): a line of it may have an E as its only letter. */
+  let packed = false;
   // the block's MS/MS labels, however they are written ("##.MS LEVEL", "##$PRECURSOR M/Z"…), kept by their letters
   let ms: Record<string, string> = {};
   // an MS/MS spectrum gives its precursor; its peaks only when they are a full scan (fullScan)
@@ -786,7 +800,7 @@ export function readJcamp(text: string): ReportData {
       if (['PEAK TABLE', 'XYPOINTS', 'DATA TABLE', 'XYDATA', 'END', 'PAGE', 'TITLE'].includes(label)) finish();
       const compact = value.toUpperCase().replace(/ /g, '');
       if (label === 'PEAK TABLE' || label === 'XYPOINTS' || (label === 'DATA TABLE' && compact.includes('XY..XY'))) mode = 'pairs';
-      else if ((label === 'XYDATA' || label === 'DATA TABLE') && compact.includes('Y..Y')) { mode = 'xydata'; checkNext = false; }
+      else if ((label === 'XYDATA' || label === 'DATA TABLE') && compact.includes('Y..Y')) { mode = 'xydata'; checkNext = packed = false; }
       else if (label === 'TITLE' || label === 'END') { labels = {}; ms = {}; }   // (a block starts afresh)
       labels[label] = value;
       const letters = label.replace(/[^A-Z]/g, '');
@@ -797,7 +811,7 @@ export function readJcamp(text: string): ReportData {
     const data = beforeComment(s).trim();
     if (mode === 'pairs') append(rows, numbersIn(data));
     else if (mode === 'xydata' && data) {
-      const [values, endsDif] = ASDF_CHARS.test(data) ? decodeAsdfLine(data) : [numbersIn(data), false];
+      const [values, endsDif] = (packed ||= ASDF_CHARS.test(data) || /[eE]\d+[eE]\d/.test(data)) ? decodeAsdfLine(data) : [numbersIn(data), false];
       if (!values.length) continue;
       xsFirst.push(values[0]);
       let ys = values.slice(1);
@@ -916,6 +930,9 @@ export function readNetcdf(content: Uint8Array): ReportData {
   const counts = vars.has('point_count') ? vars.get('point_count')![0].map((n) => Math.max(0, Math.trunc(n))) : index.map((s, k) => (k + 1 < index.length ? index[k + 1] : mz.length) - s).map((n) => Math.max(0, n));
   const kind = String(gatts.experiment_type ?? '').toLowerCase();
   const profile = kind.includes('continuum') || kind.includes('profile') ? true : kind.includes('centroid') ? false : null;
+  // (each point belongs to one scan: a damaged file's scans that name the same ones over and over would take minutes)
+  const named = index.reduce((n, start, k) => n + Math.max(0, Math.min(counts[k] ?? 0, mz.length - Math.max(0, start))), 0);
+  if (named > 2 * mz.length) throw new ReportReadError('This netCDF file is damaged (its scans overlap).');
   const scans: [number[], number[]][] = [], flags: boolean[] = [];
   index.forEach((start, k) => {
     const [m, i, prof] = scanPeaks(mz.slice(start, start + counts[k]), inten.slice(start, start + counts[k]), profile);
@@ -929,7 +946,7 @@ export function readNetcdf(content: Uint8Array): ReportData {
 
 // (nor after a comma or colon, but one right after a mass's name: "Found m/z,137.0599", "Found [M+H]+:137.0599"; not after
 // another setting's or sample's, "Capillary Temperature:275.000", nor the thousands of a quoted number, "1,137.0599")
-const MASS_WORD = /m\/z|\bmass\b|\bfound\b|\bcalc|\bmeas|\bobs|\btheor|\bexpected\b|\bpredicted\b|\bexp\.|\bM\s?[+−-]/i;
+const MASS_WORD = /m\/z|\bmass\b|\bfound\b|\bcalc|\bmeas|\bobs|\btheor|\bexpected\b|\bpred(?:icted)?\b|\btgt\b|\btarget\b|\bexp\.|\bM\s?[+−-]/i;
 const MZ_TEXT = guarded(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, (m, s) => m.index === 0 || (/[,:]/.test(s[m.index - 1])
   ? /[A-Za-z)\]"+⁺⁻−-]\d{0,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)) && !(s[m.index - 1] === ',' && /"\d{1,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)))
     && MASS_WORD.test(s.slice(Math.max(0, m.index - 60), m.index - 1).split(/[,;\t|]|\s{2,}/).pop()!)
@@ -938,8 +955,8 @@ const MZ_TEXT = guarded(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, (m, s) => m.index
 const mzIn = (text: string): RegExpExecArray[] => (/\d\d\.\d{3}/.test(text) ? [...text.matchAll(MZ_TEXT)] : []);
 /** The first plausible m/z of a cell, which is most often nothing but the number. */
 const mzOfCell = (cell: string): number | undefined => (/^\d{2,4}\.\d{3,7}$/.test(cell) ? [Number(cell)] : mzIn(cell).map((m) => Number(m[1]))).find(inRange);
-const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|predicted(?!\s+(?:formula|composition))|exact\s+mass|required|requires|target)(?![A-Za-z])`;
-const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|exp\.?|detected|accurate\s+mass)(?![A-Za-z])`;
+const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|pred(?:icted|\.)?(?!\s+(?:formula|composition))|exact\s+(?:mass|m/z)|computed|required|requires|target|tgt\.?)(?![A-Za-z])`;
+const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl?\.?|exp\.?|detected|accurate\s+(?:mass|m/z))(?![A-Za-z])`;
 // (a keyword does not start inside a word, nor "m/z" or "mass" after a slash)
 const KEYWORD = notAfter(new RegExp(`(?<calc>${CALC_WORDS})|(?<found>${FOUND_WORDS})`, 'gi'), /[A-Za-z]/);
 // (a word before a number, name or time of its own, "Exp. No.", "Obs. date", names no mass)
@@ -961,11 +978,13 @@ const INTENSITY_HEADER = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|
 const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal/gi;
 
 /** Columns of a header set apart by single spaces that all have m/z before their word: "m/z calcd m/z exp." */
-const WORD_LAST = guarded(/((?:m\/z|mass|m\.z\.) (?:(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|predicted(?!\s+(?:formula|composition))|exact\s+mass|required|requires|target)(?![A-Za-z])|(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|exp\.?|detected|accurate\s+mass)(?![A-Za-z]))),? (?:m\/z|mass|m\.z\.) (?:(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|predicted(?!\s+(?:formula|composition))|exact\s+mass|required|requires|target)(?![A-Za-z])|(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|exp\.?|detected|accurate\s+mass)(?![A-Za-z]))(?! ?(?:ion )?(?:m\/z|mass))/gi, (m, s) => m.index === 0 || !/[\w/]/.test(s[m.index - 1]));
+const WORD_LAST = guarded(new RegExp(String.raw`((?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_WORDS})),? (?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_WORDS})(?! ?(?:ion )?(?:m/z|mass))`, 'gi'), (m, s) => m.index === 0 || !/[\w/]/.test(s[m.index - 1]));
 
 /** The mass column names of one header cell: "m/z exp." is one column, as "m/z (exp.)" is, of the kind its second word says. */
 function cellNames(cell: string): [number, number, string][] {
   const names = rawNames(cell);
+  // ("Calculated mass, m/z": the unit after it says nothing of its own)
+  if (names.length === 2 && names[1][2] === 'plain' && names[0][2] !== 'plain' && /^\s*,?\s*$/.test(cell.slice(names[0][1], names[1][0])) && !cell.slice(names[1][1]).trim()) return [[names[0][0], names[1][1], names[0][2] === 'exp' ? 'meas' : names[0][2]]];
   if (names.length !== 2 || names[0][2] !== 'plain' || names[1][2] === 'plain' || !/^[\s,:_"-]*$/.test(cell.slice(names[0][1], names[1][0]))) return names;
   return [[names[0][0], names[1][1], names[1][2] === 'exp' ? 'meas' : names[1][2]]];
 }
@@ -1013,7 +1032,7 @@ function massNames(text: string): [number, number, string][] {
 
 /**
  * The mass column names in a text, in order: [start, end, "calc" | "meas" | "plain" | "exp"].
- * "m/z (found)" or "Mass [calc.]" is one column, of the kind its word in brackets says.
+ * "m/z (found)" or "Mass [calc.]" is one column, of the kind its word in brackets says, and "Calculated Mass (m/z)" one, of the kind its first word says.
  */
 function rawNames(text: string): [number, number, string][] {
   const ms = [...text.matchAll(HEADER_MASS)];
@@ -1023,6 +1042,9 @@ function rawNames(text: string): [number, number, string][] {
     const kind = groupOf(m), end = start + m[0].length;
     if (kind === 'plain' && next && groupOf(next) !== 'plain' && /^\s*[([]\s*$/.test(text.slice(end, next.index ?? 0))) {
       out.push([start, (next.index ?? 0) + next[0].length, groupOf(next) === 'exp' ? 'meas' : groupOf(next)]);
+      i++;
+    } else if (next && groupOf(next) === 'plain' && /^\s*[([]\s*$/.test(text.slice(end, next.index ?? 0)) && /^\s*[)\]]/.test(text.slice((next.index ?? 0) + next[0].length))) {
+      out.push([start, (next.index ?? 0) + next[0].length, kind === 'exp' ? 'meas' : kind]);
       i++;
     } else out.push([start, end, kind]);
   }
@@ -1315,7 +1337,7 @@ function twoRowHeader(rows: string[][], r: number, comma: boolean): string[] | n
 
 /** The words of a cell that only names a column of masses. */
 const NAME_WORDS = new Set(('m z mz mass masses exact accurate monoisotopic ion ions value values calc calcd calculated theor theo theory theoretical '
-  + 'expected found measured meas observed obs obsd exp exptl experimental expt da amu u predicted required requires target detected th '
+  + 'expected found measured meas observed obs obsd exp exptl experimental expt da amu u pred predicted computed tgt required requires target detected th '
   + 'esi apci pos neg positive negative mode').split(' '));
 /** Whether a cell only names a column of masses ("Calculated m/z", "Found (Da)"), and says nothing else ("not found", "Target compounds"). */
 function namesMass(cell: string): boolean {
