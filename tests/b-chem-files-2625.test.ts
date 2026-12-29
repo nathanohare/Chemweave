@@ -252,11 +252,20 @@ describe('a copied cell whose metal complex was drawn another way round', () => 
     const ether: [At[], Join[]] = [[[14, 0, 8], [24, 8, 6], [24, -8, 6]], [[0, 1], [0, 2]]];
     const carbonyl: [At[], Join[]] = [[[14, 0, 6], [28, 0, 8]], [[0, 1, 3]]];
     const carbene: [At[], Join[]] = [[[14, 0, 6], [22, 11, 7], [22, -11, 7], [36, 7, 6], [36, -7, 6], [18, 25, 6], [18, -25, 6]], [[0, 1], [0, 2], [1, 3], [2, 4], [3, 4, 2], [1, 5], [2, 6]]];
+    const apart: [At[], Join[]] = [[[14, 0, 6, { charge: -1 }], [28, 0, 7, { charge: 1 }], [42, 0, 6]], [[0, 1, 3], [1, 2]]];
+    const oxide: [At[], Join[]] = [[[14, 0, 8, { charge: -1 }], [28, 0, 7, { charge: 1 }], [42, 0, 6], [28, 12, 6], [28, -12, 6]], [[0, 1], [1, 2], [1, 3], [1, 4]]];
     const amide: [At[], Join[]] = [[[14, 0, 7], [24, 8, 6], [24, -8, 6]], [[0, 1], [0, 2]]];
-    for (const z of [50, 82]) for (const [name, l] of [['amine', amine], ['ether', ether], ['carbonyl', carbonyl], ['carbene', carbene]] as const) expect([z, name, same(complex(z, ...l, false), complex(z, ...l, true))]).toEqual([z, name, false]);
+    for (const z of [50, 82]) for (const [name, l] of [['amine', amine], ['ether', ether], ['carbonyl', carbonyl], ['carbene', carbene], ['isocyanide', apart], ['N-oxide', oxide]] as const) expect([z, name, same(complex(z, ...l, false), complex(z, ...l, true))]).toEqual([z, name, false]);
     // (an amide's N shares its electron: Sn(NMe2)2Cl2 is tin(IV), a tetrahedron)
     expect(same(complex(50, ...amide, false), complex(50, ...amide, true))).toBe(true);
   });
+  it('is told in a moment where one atom has very many bonds', () => {
+    const n = 20_000, doc = new Doc();
+    doc.bulk(() => { const hub = doc.addAtom(0, 0, 7).id; for (let i = 0; i < n; i++) doc.addBond(hub, doc.addAtom(20 + i, 14, 50).id, 1); });
+    const c = contents(doc), from = performance.now();
+    sameMolecule(c, structuredClone(c), 'x');
+    expect(performance.now() - from).toBeLessThan(10_000);
+  }, 60_000);
   it('and still another where it is square planar', () => {
     const amine: [number, Partial<Atom>] = [7, { label: 'NH3' }];
     expect(same(cross(78, [amine, amine, [17], [17]]), cross(78, [amine, [17], amine, [17]]))).toBe(false);
