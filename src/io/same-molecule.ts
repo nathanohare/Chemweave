@@ -104,6 +104,9 @@ function lonePair(z: number, charge: number, orders: number): boolean {
   return group >= 0 && 5 + group - charge - orders >= 2;
 }
 
+/** O, S, Se and Te. */
+const CHALCOGENS = [8, 16, 34, 52];
+
 /** The most bonds an atom that gives a metal its pair has (DMSO's S: its O, two C and the metal). */
 const MOST_DONOR_BONDS = 4;
 /** The most a label that gives one has (a group on several metals and its own neighbors): each is asked about with all of them, so an atom with thousands is not. */
@@ -112,16 +115,16 @@ const MOST_LABEL_BONDS = 12;
 /**
  * Has a neutral atom drawn without a label its usual bonds without the one to a metal, which it then gives its pair along: an amine's or a pyridine's
  * N, a phosphine's P, an ether's O, a sulfide's or sulfoxide's S, the C of carbon monoxide or an isocyanide, or one between two N (a carbene)?
- * Its charges may be drawn apart too: C⁻≡O⁺, R–N⁺≡C⁻, R3P⁺–O⁻, R3N⁺–O⁻.
+ * Its charges may be drawn apart too: C⁻≡O⁺, R–N⁺≡C⁻, R3P⁺–O⁻, R3N⁺–O⁻, R3P⁺–S⁻.
  * An acetylide's or a cyanide's C is not: its bond is an ordinary one.
  */
 function fullWithout(atoms: readonly Atom[], l: number, others: readonly { order: number; to: number }[], own: readonly (readonly Bond[])[]): boolean {
   const a = atoms[l], sum = others.reduce((t, x) => t + x.order, 0);
   if (a.label || others.some((x) => isMetalAtom(atoms[x.to]))) return false;
-  if (a.charge === -1) return others.length === 1 && atoms[others[0].to].charge === 1 && sum === (a.z === 6 ? 3 : a.z === 8 ? 1 : -1);
+  if (a.charge === -1) return others.length === 1 && atoms[others[0].to].charge === 1 && sum === (a.z === 6 ? 3 : CHALCOGENS.includes(a.z) ? 1 : -1);
   if (a.charge) return false;
   if ([7, 15, 33, 51].includes(a.z)) return sum === 3;
-  if ([8, 16, 34, 52].includes(a.z)) return sum === 2 || (a.z !== 8 && sum === 4);
+  if (CHALCOGENS.includes(a.z)) return sum === 2 || (a.z !== 8 && sum === 4);
   if (a.z !== 6) return false;
   const to = others.map((x) => atoms[x.to]);
   if (others.length === 1) return to[0].z === 8 && !to[0].label && sum >= 2 && own[others[0].to].length === 1 || to[0].z === 7 && sum === 3 && own[others[0].to].length === 2;
@@ -154,8 +157,8 @@ function toldBy(c: Contents, smiles: string): Told {
     }
   }
   const atom = (id: number): Atom | undefined => atoms[at.get(id) ?? -1], bondsAt = (id: number): readonly Bond[] => own[at.get(id) ?? -1] ?? [];
-  // (the O of an N-oxide or a phosphine oxide drawn with an arrow, R3N→O, is the O⁻ of R3N⁺–O⁻)
-  const oxide = (l: number): boolean => atoms[l].z === 8 && own[l].length === 2 && own[l].some((x) => x.display === 'dative' && x.a2 === atoms[l].id && bondsAt(x.a1).length <= MOST_DONOR_BONDS && oxideBond(x, atom, bondsAt));
+  // (the O of an N-oxide or a phosphine oxide drawn with an arrow, R3N→O, is the O⁻ of R3N⁺–O⁻; so is the S or Se of a phosphine sulfide or selenide)
+  const oxide = (l: number): boolean => CHALCOGENS.includes(atoms[l].z) && own[l].length === 2 && own[l].some((x) => x.display === 'dative' && x.a2 === atoms[l].id && bondsAt(x.a1).length <= MOST_DONOR_BONDS && oxideBond(x, atom, bondsAt));
   // (and one drawn out, NMe3, pyridine, THF, CO or an N-heterocyclic carbene)
   for (const { b, i, j } of bonds) {
     if (b.order !== 1 || b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic') continue;
