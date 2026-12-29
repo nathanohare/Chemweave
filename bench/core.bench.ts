@@ -48,8 +48,12 @@ function group(name: string, setup: (bench: Bench) => void | Promise<void>): voi
       // (the test's name is the group's: scripts/bench-gate.mjs names each measure by it)
       vitest.test(name, async (context) => {
         const { bench: register5 } = context as unknown as { bench: (n: string, fn: () => unknown) => { run(options: object): Promise<unknown> } };
-        // (500 ms a measure, Vitest 4's time: 5 gives each twice that)
-        for (const [n, fn, options] of listed) await register5(n, fn).run({ time: 500, ...options });
+        // (Vitest 4's time and warm-up: 5 would give each twice the time and three times the warm-up)
+        for (const [n, fn, options] of listed) {
+          // (one that throws is left out of the report, and the others are still timed, as under 4)
+          try { await register5(n, fn).run({ time: 500, warmupTime: 100, warmupIterations: 5, ...options }); }
+          catch (e) { console.error(`${name} / ${n}:`, e); }
+        }
       }, 600_000);
     };
     const made = setup((...args) => { listed.push(args); });

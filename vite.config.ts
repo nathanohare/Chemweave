@@ -75,24 +75,34 @@ function webVersion(): Plugin {
   };
 }
 
+// (polygon-clipping is dropped from a bundle that never calls it, as the build before Vite 8 did)
+const TREESHAKE = { moduleSideEffects: [{ test: /node_modules[\\/](polygon-clipping|splaytree|robust-predicates)[\\/]/, sideEffects: false }] };
+
 export default defineConfig({
   base: './',
   plugins: [webCsp(), webVersion(), pdfjsFiles()],
   // The desktop app's development mode expects this exact port (src-tauri/tauri.conf.json).
   // docs/ holds the README pictures; the picture scripts write there while the page is open, so don't reload it
   server: { port: 5173, strictPort: true, watch: { ignored: ['**/docs/**'] } },
+  // (Vite 8 takes a package's "browser" file over its "module" one; polygon-clipping's is a UMD bundle that can't be
+  // tree-shaken, so every worker would carry it, used or not. Its module build makes objects at its top level, so it
+  // must also be named as free of side effects: see treeshake below)
+  resolve: { alias: { 'polygon-clipping': 'polygon-clipping/dist/polygon-clipping.esm.js' } },
   build: {
-    // the oldest web engine the app runs on: Safari 15.4 (macOS 12.3's apps, older iPads). Vite 8 rewrites every
-    // class field and #private member for a "safari15.4" script target (6,000 more WeakMaps and helper calls), though
-    // Safari 15 reads them. What 15.4 can't read of ES2022 is the class static block, which "safari16" rewrites too;
-    // scripts/check-old-webkit.mjs fails the build if one gets through. The style sheets are still made for 15.4.
+    // the oldest web engine the app runs on: Safari 15.4 (macOS 12.3's apps, older iPads). For a "safari15.4" script
+    // target Vite 8 rewrites every class field and #private member (for a WebKit bug in field initializers that the
+    // build before never worked around either), which makes several hundred more WeakMaps and a helper call for each
+    // field. What 15.4 can't read of ES2022 is the class static block, which "safari16" rewrites too;
+    // scripts/check-old-webkit.mjs fails the build if one gets through. The style sheets are still made for 15.4, and
+    // for older Chrome and Firefox too, so that the -webkit- prefixes they need stay in.
     target: ['es2022', 'safari16'],
-    cssTarget: 'safari15.4',
+    cssTarget: ['safari15.4', 'chrome100', 'firefox100'],
     assetsInlineLimit: 0,
     rolldownOptions: {
       // the app, and the audience's window for presenter view
       input: { app: 'index.html', audience: 'audience.html' },
       output: { entryFileNames: `[name]${STAMP}.js`, assetFileNames: assetFileName, chunkFileNames: `[name]${STAMP}.js` },
+      treeshake: TREESHAKE,
     },
   },
   // Data in .json files goes into the build as text the app parses, not as code: read as code, the
@@ -103,10 +113,11 @@ export default defineConfig({
   css: { postcss: { plugins: [colorMixFallback()] } },
   // ("-run": without a build stamp, a worker and the chunk holding its ?worker&url address would otherwise
   // share a name and one would overwrite the other)
-  worker: { format: 'iife', rolldownOptions: { output: { entryFileNames: `[name]-run${STAMP}.js` } } },
+  worker: { format: 'iife', rolldownOptions: { output: { entryFileNames: `[name]-run${STAMP}.js`, strict: true }, treeshake: TREESHAKE } },
+  // (clearMocks: a mock keeps its calls from one test to the next, as the tests were written; Vitest 5 changed that)
   // Tests run on UTC, as on the Checks machines, so tests with clock times (Word comment dates)
   // give the same answer on a computer in any time zone. A test about time zones sets its own.
   // The real-file suites (tests/real-files.ts) are counted when skipped, and the count printed at the end.
   // (vitest.config.ts adds the test sequencer, so the app's builds never load tests/)
-  test: { env: { TZ: 'UTC' }, globalSetup: ['tests/setup/real-files-summary.ts'] },
+  test: { env: { TZ: 'UTC' }, clearMocks: false, globalSetup: ['tests/setup/real-files-summary.ts'] },
 });

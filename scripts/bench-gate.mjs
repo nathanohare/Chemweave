@@ -97,7 +97,7 @@ export const ALLOWANCES = {
   'document (60,000 words) / save .docx': 2.3, // 1.4 × 29 / 17.5
 };
 /** The hash of bench/core.bench.ts (sha-256, line ends as \n) that TYPICAL_MS is for: see TYPICAL_MS. */
-export const BENCH_FILE_HASH = '0750923f4d869d944f81f52dc88afcd8bd4a80627106d990430f76dbe9f6090d';
+export const BENCH_FILE_HASH = '93db834d3b9ae243e6c9e84ce10ed1f22975ff819309723c677a4d6b21d57494';
 /** Under this a measure is instant on any machine: its budget is never lower, and it doesn't count towards the machine factor. */
 export const INSTANT_MS = 20;
 /** Over a budget (above INSTANT_MS) by less than this doesn't fail: measures of a few tens of ms jitter by a few ms. */
@@ -188,7 +188,7 @@ export function budgetsFor(factor, typical = TYPICAL_MS) {
  */
 export function measures(report) {
   if (report.files) return report.files.flatMap((file) => file.groups.flatMap((g) => g.benchmarks.map((b) => ({ group: g.fullName.split(' > ').pop(), name: b.name, min: b.min, mean: b.mean }))));
-  return report.testResults.flatMap((file) => file.assertionResults.flatMap((t) => (t.benchmarks ?? []).flatMap((s) => s.tasks.map((b) => ({ group: t.title, name: b.name, min: b.latency.min, mean: b.latency.mean })))));
+  return report.testResults.flatMap((file) => file.assertionResults.flatMap((t) => (t.benchmarks ?? []).flatMap((s) => s.tasks.filter((b) => b.latency).map((b) => ({ group: t.title, name: b.name, min: b.latency.min, mean: b.latency.mean })))));
 }
 
 const read = (list) => {

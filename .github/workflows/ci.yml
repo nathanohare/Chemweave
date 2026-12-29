@@ -233,7 +233,7 @@ jobs:
             # everything but the guide, tests and other text, which can't change the timings or the layout
             if grep -qvE '^(docs/|tests/|[^/]+\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$)' files.txt; then speed=true; essentials=true; fi
           else
-            if grep -qE '^(bench/(core\.bench\.ts|startup\.mjs|redraw\.mjs|browser\.mjs)|scripts/((bench|startup|redraw)-gate|is-main)\.mjs|\.github/workflows/ci\.yml)$' files.txt; then speed=true; fi
+            if grep -qE '^(bench/(core\.bench\.ts|startup\.mjs|redraw\.mjs|browser\.mjs)|scripts/((bench|startup|redraw)-gate|bench-run|is-main)\.mjs|\.github/workflows/ci\.yml)$' files.txt; then speed=true; fi
             if grep -qE '^(scripts/(essentials-check|smoke-essentials)\.mjs|bench/browser\.mjs|\.github/workflows/ci\.yml)$' files.txt; then essentials=true; fi
           fi
           echo "speed=$speed" >> "$GITHUB_OUTPUT"
