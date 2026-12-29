@@ -6,7 +6,7 @@
 // reaction-animation) to
 // record only those.
 
-import { open, pointer, glide, look, addSmiles, record, canvasBox, screenOf, helperSpot, tool, drag, keys, newestAtom, atomAt, wordSpot, select, paletteTool, paletteItem, inputBadge, drawScheme, fitOnSlide } from './shot-lib.mjs';
+import { open, pointer, glide, look, addSmiles, record, canvasBox, screenOf, helperSpot, tool, drag, keys, newestAtom, atomAt, wordSpot, select, paletteTool, hideSide, calm, inputBadge, drawScheme, fitOnSlide } from './shot-lib.mjs';
 
 const args = process.argv.slice(2);
 const url = args[0]?.startsWith('http') ? args.shift() : 'http://localhost:5173/';
@@ -51,7 +51,7 @@ if (want('smart-arrows')) {
   await roomy(page);
   await addSmiles(page, 'O=Cc1ccc(Br)cc1', 150, 250);
   await addSmiles(page, 'O=Cc1ccc(-c2ccccc2)cc1', 300, 250);
-  await page.evaluate(() => window.__app.command('fold-side'));
+  await hideSide(page);
   await page.waitForTimeout(300);
   await look(page, 3.6, 265, 250);
   await pointer(page);
@@ -144,10 +144,10 @@ if (want('catalytic-cycle')) {
     a.command('clean-up-reaction');
     e.clearSelection();
   });
-  await page.evaluate(() => window.__app.command('fold-side'));
+  await hideSide(page);
   await page.waitForTimeout(300);
   // room for the cycle, which is taller than the row it starts as
-  await look(page, 1.6, 335, 300);
+  await look(page, 1.35, 335, 345);
   await pointer(page);
   const c = await canvasBox(page);
   await page.mouse.move(c.x + c.width * 0.5, c.y + c.height * 0.9);
@@ -164,7 +164,7 @@ if (want('catalytic-cycle')) {
       await page.waitForTimeout(1300);
     };
     await tile('Catalytic cycle');
-    await press(page, 'Done');
+    await press(page, 'Apply');
     await page.waitForTimeout(400);
     await glide(page, c.x + c.width * 0.5, c.y + c.height * 0.95, 15);
     await page.evaluate(() => window.__app.editor.clearSelection());
@@ -184,7 +184,7 @@ if (want('id-labels')) {
     a.editor.numberCompounds({ start: 1, style: 'numbers', prefix: '', suffix: '', bold: true });
     a.editor.clearSelection();
   });
-  await page.evaluate(() => window.__app.command('fold-side'));
+  await hideSide(page);
   await page.waitForTimeout(300);
   await look(page, 3.0, 232, 280);
   await pointer(page);
@@ -238,7 +238,7 @@ if (want('spelling')) {
     doc.edit('Text', () => { id = doc.addCaption({ x: 200, y: 200, runs: [{ text: 'The crude solid was recrystalized from\nCH2Cl2/hexanes (5mL) at 10-15 °C;\n1H NMR in CDCl3 matched the litterature.' }], justify: 'left' }).id; });
     a.editor.changed(); return id;
   });
-  await page.evaluate(() => window.__app.command('fold-side'));
+  await hideSide(page);
   await look(page, 3.2, 248, 205);
   await pointer(page);
   const c = await canvasBox(page);
@@ -308,6 +308,7 @@ if (want('dark-mode')) {
   await pointer(page);
   const c = await canvasBox(page);
   await page.mouse.move(c.x + c.width * 0.5, c.y + c.height * 0.8);
+  await page.waitForTimeout(800);
   await record(page, 'dark-mode', async () => {
     // (Reading Mode is no longer on the Quick Access Toolbar as it comes: from the View menu)
     await menu(page, 'view', 'dark-page');
@@ -315,14 +316,14 @@ if (want('dark-mode')) {
     for (const name of ['Slate', 'Warm dark']) {
       await menu(page, 'view', 'dark-colours');
       await page.waitForTimeout(500);
-      const s = await page.locator('dialog[open] select').first().boundingBox();
+      const s = await page.locator('dialog[open]').getByRole('combobox', { name: 'Reading Mode palette' }).boundingBox();
       await glide(page, s.x + s.width / 2, s.y + s.height / 2, 12);
-      await page.locator('dialog[open] select').first().selectOption(name);
+      await page.locator('dialog[open]').getByRole('combobox', { name: 'Reading Mode palette' }).selectOption(name);
       await page.waitForTimeout(500);
       // (the colors are a page of the Settings window now: Apply, then close it to see the page)
       await press(page, 'Apply');
       await page.waitForTimeout(500);
-      await page.keyboard.press('Escape');
+      await page.locator('dialog[open]').getByRole('button', { name: 'Close', exact: true }).last().click();
       await page.waitForTimeout(1300);
     }
     await glide(page, c.x + c.width * 0.5, c.y + c.height * 0.8, 15);
@@ -333,6 +334,9 @@ if (want('dark-mode')) {
 // ---------------------------------------------------------------- a metal complex from a template
 if (want('metal-complex')) {
   const { browser, page } = await open(url, { width: 1180, height: 900 });
+  // the Metallocenes palette is in the Templates toolbox
+  await page.evaluate(() => window.__app.command('toolbox-templates'));
+  await hideSide(page);
   await look(page, 5, 180, 128);
   await pointer(page);
   const c = await canvasBox(page);
@@ -389,7 +393,7 @@ if (want('mechanism')) {
     ...atoms.map(([el, x, y]) => `${f(x * 1.5)}${f(-y * 1.5)}${f(0)} ${el.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
     ...bonds.map(([i, j, o]) => `${n(i + 1, 3)}${n(j + 1, 3)}${n(o, 3)}  0`), 'M  END'].join('\n');
   const ids = await page.evaluate((mol) => { const a = window.__app; let ids; a.doc.edit('Structures', () => { ids = a.addMolfile(a.doc, mol, 200, 150); }); a.editor.changed?.(); return ids; }, mol);
-  await page.evaluate(() => window.__app.command('fold-side'));
+  await hideSide(page);
   await page.waitForTimeout(300);
   // zoom in and centre the two structures in the canvas
   await page.evaluate(() => {
@@ -410,7 +414,7 @@ if (want('mechanism')) {
   await record(page, 'mechanism', async () => {
     await page.waitForTimeout(500);
     // curved arrows: each C=C to where a new bond forms, and the last into the middle bond (the new C=C)
-    await paletteItem(page, 'arrow', 7);
+    await paletteTool(page, 'arrow', 'Mechanism arrow (electron pair)');
     await page.waitForTimeout(300);
     for (const [from, to] of [[await mid(2, 3), await mid(3, 4)], [await mid(4, 5), await mid(5, 0)], [await mid(0, 1), await mid(1, 2)]]) {
       await glide(page, from.x, from.y, 14); await page.waitForTimeout(200);
@@ -443,7 +447,8 @@ if (want('navigation')) {
   const text = readFileSync(new URL('../tests/morph/Hajos-Parrish sequence.cdxml', import.meta.url), 'utf8');
   await page.evaluate((t) => window.__app.openText(t, 'Hajos-Parrish sequence.cdxml'), text);
   await page.waitForTimeout(800);
-  await page.evaluate(() => { window.__app.command('fold-side'); window.__app.renderer.showWarnings = false; });
+  await hideSide(page);
+  await page.evaluate(() => { window.__app.renderer.showWarnings = false; });
   await page.waitForTimeout(300);
   const c = await canvasBox(page);
   // start zoomed in on the left end of the route
@@ -451,8 +456,9 @@ if (want('navigation')) {
   await look(page, 2, 160, 120);
   await pointer(page);
   await page.mouse.move(at(0.5, 0.5).x, at(0.5, 0.5).y);
-  // let the "Opened …" note fade first
-  await page.waitForTimeout(5000);
+  // without the "Opened …" note
+  await calm(page);
+  await page.waitForTimeout(500);
   const pan = async (button, from, to) => {
     await glide(page, from.x, from.y, 12);
     await page.mouse.down({ button });
