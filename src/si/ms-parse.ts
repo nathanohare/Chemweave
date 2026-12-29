@@ -189,14 +189,9 @@ function capitalIdFits(toks: readonly string[], at: number): boolean {
   if (LABEL_VALUE.test(toks[at + 1] ?? '') || (toks[at + 1] === 'in' && LABEL_VALUE.test(toks[at + 2] ?? ''))) return !/^(?:of|a|in|with)$/i.test(last);
   return ID_DOES.test(toks[at + 1] ?? '') && !/[)]$/.test(toks[at]) && !/^(?:of|the|a)$/i.test(last) && !/^(?:[1-3]D|13C|19F|31P)$/.test(m[2] + m[3]);
 }
-/** Whether a sentence has another word that may be a compound's ID with a capital letter: any but one that can be atoms, a unit or a dimension, or one with the ID's own number. */
-function mayHoldOther(text: string, id: string): boolean {
-  const own = capitalId(id)![2];
-  return text.split(/[\s,;/]+/).some((x, i, l) => {
-    const t = trimChars(x, '()[].,;:'), m = t === id ? null : capitalId(t);
-    return !!m && !UNIT_LETTERS.test(m[3]) && ((m[2] === own && !/^[MN]$/.test(m[3])) || !NOT_ONLY_LETTER.test(m[3])) && !NO_COMPOUND_AFTER.test(l[i + 1] ?? '') && !NO_COMPOUND_WORD.test(trimChars(l[i - 1] ?? '', '()[].,;:'));
-  });
-}
+/** Whether a sentence has another word that can be a compound's ID, or looks like one: "4", "3B", "3Aa", also the "2M" of "2M HCl". */
+const mayHoldOther = (text: string, id: string): boolean => findIds(text).some((x) => x !== id)
+  || text.split(/[\s,;/]+/).some((x) => { const t = trimChars(x, '()[].,;:'); return t !== id && (capitalId(t) !== null || /^\D{0,12}\d{1,3}[A-Za-z]{1,3}'*$/.test(t)); });
 /** Whether an ID has a letter after its number, "3c" or "3C": more of a label than a bare number. */
 const LETTERED = /\d[A-Za-z]/;
 const NOT_ID_BEFORE = /(table|scheme|figure|fig\.?|entry|entries|ref\.?|refs\.?|eq\.?|equiv\.?|step|chart|page|ca\.?|n\s*=|section|sections)$/i;
@@ -1183,10 +1178,12 @@ export function sentenceRecords(text: string): Rec[] {
   for (const sentence of t.split(after(/\s+(?=[A-Z(])/, /[.;]/))) {
     if (NOT_SCOPE_SENTENCE.test(sentence)) continue;
     const [clean, notes] = splitFootnotes(sentence);
-    const ids = new Set(findIds(clean).filter((i) => LETTERED.test(i)));
+    const lettered = findIds(clean).filter((i) => LETTERED.test(i)), small = lettered.filter((i) => ID_RE.test(i));
+    // (one with a capital letter counts only where none has a small one: "3a was isolated in 90% yield using ligand 5L")
+    const ids = new Set(small.length ? small : lettered);
     if (ids.size !== 1) continue;
-    // (another word that may be an ID, "3A was converted into 3B (90% yield)": whose the values are isn't known)
-    if (capitalId([...ids][0]) && mayHoldOther(clean, [...ids][0])) continue;
+    // (nor beside another word that may be an ID, "3A was converted into 3B (90% yield)" or "into compound 4": whose the values are isn't known)
+    if (!small.length && mayHoldOther(clean, [...ids][0])) continue;
     const vals = parseValues(clean);
     delete vals.yield_assumed;
     if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].some((k) => k in vals)) continue;
