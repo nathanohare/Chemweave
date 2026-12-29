@@ -1,6 +1,8 @@
 // HRMS report files (SI Assistant SPEC §13n.3): each made-up file in fixtures/ms-reports is read
 // as Chem SI Assistant reads it. The files and expected.json were made by SI Assistant's own test
 // makers (tests/ms_samples.py) and its reader (core/ms_reports.py), so these are parity tests.
+// One value is not SI Assistant's: it read the line "248.513918E734…" of xydata-asdf.jdx as 248.513918 × 10⁷³⁴. Read as X 248.513918 and Y 5734,
+// the file has its 366 points, and the Y at each line's end is the one the next line starts with (JCAMP-DX 4.24's check).
 
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';

@@ -2389,6 +2389,8 @@ function numTypeLevels(type: string): SchemeLevel[] {
 }
 
 class OdtWriter {
+  /** The parts of a run in formula style (formulaPartsOf), for the texts of this file. */
+  private formulaParts = rt.formulaPartsOf();
   /** The list styles used, by the numbering scheme (n) or bullet (b) they have: the usual ones and the text's own. */
   private listStyles = new Map<string, string>([['n', 'Numbering'], ['b', 'Bullets']]);
 
@@ -2595,7 +2597,7 @@ class OdtWriter {
     for (const r of rs) {
       if (r.obj !== undefined) { out += await this.object(r); continue; }
       if (!r.text) continue;
-      if (r.formula && !r.sub && !r.sup) { for (const part of rt.formulaPartsIn(rs, r)) out += this.span({ ...r, formula: undefined, sub: part.pos === 'sub' || undefined, sup: part.pos === 'sup' || undefined, text: part.text }); continue; }
+      if (r.formula && !r.sub && !r.sup) { for (const part of this.formulaParts(rs, r)) out += this.span({ ...r, formula: undefined, sub: part.pos === 'sub' || undefined, sup: part.pos === 'sup' || undefined, text: part.text }); continue; }
       out += this.span(r);
     }
     return out;

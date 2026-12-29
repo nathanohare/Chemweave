@@ -93,7 +93,7 @@ These came first and every later rule builds on them.
 | S81 | The SI Project tab has options for every look choice, with all Chemweave scheme and drawing options available under SI's own defaults; it uses Chemweave's engine and history, not SI Assistant's; nothing redundant; commands on the ribbon, not inline. | One program, not two glued together. |
 | S84 | No contextual ribbon tabs in Canvas mode only; every other mode and the SI Project tab follow Office's contextual tabs. | Office users expect them there (S53 for Canvas). |
 | S85 | Menus leave out commands that belong to another mode; commands of this mode that cannot run right now are disabled with the reason in the tooltip. | Menus show only what can matter here (S15). |
-| S86 | What's New is never shown over the canvas: a status-bar note, or Help ▸ What's New, which opens on click. | S11. |
+| S86 | What's New is never shown over the canvas by itself: a status-bar note, Help ▸ What's New or the button on an update's message opens it on click. It is a large window with every change, grouped by area with their numbers, highlights first and long lists of fixes collapsed (maintainer, 2026-12-29). | S11; an update can have hundreds of changes. |
 
 ## Wording and typography
 
