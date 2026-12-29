@@ -62,7 +62,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
-import { speciesLeft, structuresLeft, withoutLeftOut } from './io/extract-drawing';
+import { speciesLeft, structuresLeft, withFrameMembers, withoutLeftOut } from './io/extract-drawing';
 import { svgDataUrl } from './io/xml';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
@@ -6064,10 +6064,13 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
 /** Settings ▸ Structure Drawing: what happens to an ion typed as text. */
 const chemText = { ionCharges: false, saltGroups: false };
 
+/** The selection with what its frames hold and show, as Copy takes it: a molecule in a selected frame is selected too. */
+const pickedWithFrames = (): Selection => withFrameMembers(doc, editor.sel, true);
+
 /** The selected text boxes that are read as chemistry. */
 function selectedSpecies(): Caption[] {
   const m = editor.measure();
-  return [...editor.sel.captions].map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c && !!captionSpecies(doc, c, m));
+  return [...pickedWithFrames().captions].map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c && !!captionSpecies(doc, c, m));
 }
 
 /**
@@ -6078,14 +6081,14 @@ function selectedSpecies(): Caption[] {
 const loneAtomStructure = (): Set<number> | null => loneStructure(doc, editor.copySelection());
 
 /** Whether the selection holds a structure: an atom or a bond (a lone one stands for its structure), or a text box read as chemistry. */
-const selectionHoldsStructure = (): boolean => editor.sel.atoms.size > 0 || selectedSpecies().length > 0 || !!loneAtomStructure();
+const selectionHoldsStructure = (): boolean => pickedWithFrames().atoms.size > 0 || selectedSpecies().length > 0 || !!loneAtomStructure();
 
 function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   const chosen = selectedSpecies();
   const lone = chosen.length ? null : loneAtomStructure();
-  const any = editor.sel.atoms.size > 0 || chosen.length > 0 || !!lone;
+  const picked = pickedWithFrames().atoms, any = picked.size > 0 || chosen.length > 0 || !!lone;
   // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds)
-  const atoms = [...(lone ?? (any ? editor.sel.atoms : drawnAtomIds(doc)))];
+  const atoms = [...(lone ?? (any ? picked : drawnAtomIds(doc)))];
   // (nothing picked, Export Molfile: the whole drawing's rule, drawingSpecies: an ion grouped with a
   // structure, text set to Chemical, or the ions typed beside a charged structure,
   // a hidden figure's left out; a picked text box always counts)
@@ -6095,7 +6098,7 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
 }
 
 /** The drawing those atoms are written from: without the bonds Shift+clicked out of the selection, as Copy leaves them (all are written with nothing selected, or one atom or bond standing for its structure). */
-const chemistryFrom = (): Doc => (editor.sel.atoms.size && !loneAtomStructure() ? withoutLeftOut(doc, editor.copyTargets(editor.copySelection())) : doc);
+const chemistryFrom = (): Doc => (pickedWithFrames().atoms.size && !loneAtomStructure() ? withoutLeftOut(doc, editor.copyTargets(editor.copySelection())) : doc);
 
 /** Structures of the drawing as chemistryFrom has them (`from`): without the parts a bond Shift+clicked out of the selection cuts off. */
 const chemistryLeft = (from: Doc, structures: Iterable<Set<number>>): Set<number>[] => structuresLeft(doc, from, structures, editor.sel.atoms);
@@ -21326,10 +21329,11 @@ async function runAnalysis(force: boolean): Promise<void> {
   let roots: number[] = [];
   // clearing the selection clears the panel, until something is drawn again
   const texts = selectedSpecies();
-  const picked = editor.sel.atoms.size > 0 || texts.length > 0;
+  // (a frame picked alone: what it holds, its drawn ion with the counterion typed beside it, as Copy as SMILES has it)
+  const chosen = pickedWithFrames().atoms, picked = chosen.size > 0 || texts.length > 0;
   if (picked) analysisHadSel = true;
   else if (analysisHadSel) { analysisHadSel = false; clearedAt = doc.version; }
-  if (editor.sel.atoms.size) roots = [...editor.sel.atoms];
+  if (chosen.size) roots = [...chosen];
   else if (!picked && editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) && doc.version !== clearedAt) roots = [editor.lastEdited];
   const { frags, extras, more } = analysisPicks(roots, texts);
   const key = analysisRunKey(doc, live.version, frags.map((f, i) => [...f].join(',') + '+' + extras[i].map((c) => c.id).join(',')).join('|') + (more ? `+${more}` : ''));
@@ -21834,9 +21838,10 @@ async function setChiralFlag(): Promise<void> {
  * all of them) as part of the drawing, or hides them when they are all showing already.
  */
 function toggleStereoLabels(): void {
-  const s = editor.sel;
-  // (with nothing selected, the structures that are shown: not a hidden ChemDraw object's or a hidden figure's)
-  const roots = s.atoms.size || s.bonds.size ? [...s.atoms, ...[...s.bonds].map((id) => doc.bonds.get(id)?.a1 ?? -1)] : shownFragments(doc).flatMap((f) => [...f]);
+  const s = editor.sel, picked = s.atoms.size || s.bonds.size;
+  if (!picked && editor.structuresLocked) { flash(LOCKED_WHY, 6000); return; }
+  // (with nothing selected, the structures that are shown and not locked: not a hidden ChemDraw object's, nor a hidden or locked figure's)
+  const roots = picked ? [...s.atoms, ...[...s.bonds].map((id) => doc.bonds.get(id)?.a1 ?? -1)] : editor.shownAtoms();
   const atoms = new Set<number>();
   for (const r of roots) if (doc.atoms.has(r) && !atoms.has(r)) for (const id of doc.fragmentOf(r)) atoms.add(id);
   const bonds = new Set<number>();

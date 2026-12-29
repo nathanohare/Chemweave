@@ -394,7 +394,7 @@ describe('Canvas, Slides and Design: Copy as SMILES, Copy as Molfile Text and Co
   });
   it('a selection holds a structure when it has an atom, a bond or a text box read as chemistry, not an arrow', () => {
     const holds = (atoms: number[], species: number, lone: boolean) => runnable<() => boolean>('const selectionHoldsStructure', 'selectionHoldsStructure', {
-      editor: { sel: { atoms: new Set(atoms) } }, selectedSpecies: () => new Array(species).fill(0), loneAtomStructure: () => (lone ? new Set([1]) : null),
+      pickedWithFrames: () => ({ atoms: new Set(atoms) }), selectedSpecies: () => new Array(species).fill(0), loneAtomStructure: () => (lone ? new Set([1]) : null),
     })();
     expect([holds([], 0, false), holds([3], 0, false), holds([], 1, false), holds([], 0, true)]).toEqual([false, true, true, true]);
   });

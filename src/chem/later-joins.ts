@@ -1,7 +1,7 @@
 // The bonds a label's atom makes at a later atom of its label, as the molfile writer joins them.
 import { isDiazoAnion } from './typed-charge';
 import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
-import { NICKNAMES, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
+import { NICKNAMES, groupBeyondText, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
 import { isMetal, lowestValence, maxValence, valenceOfBonds } from './elements';
 
 /** Does this bond, one of label `id`'s, join a later atom of the label? `own`: the label's valence from its bonds. A metal's line is left as it was. */
@@ -116,7 +116,7 @@ const MOST_OXIDES = 12;
 export function metalEnds(doc: Doc, id: number, /** Told when several different atoms could give the pair: none is chosen, or the first of those that differ only farther away. */ say?: { several?: boolean }): Map<number, { k: number; gives: boolean }> {
   const out = new Map<number, { k: number; gives: boolean }>();
   const a = doc.atoms.get(id);
-  if (!a?.label || a.group || a.charge || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
+  if (!a?.label || groupBeyondText(a) || a.charge || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
   // (a diazo compound's anion, EtO2CCN2−, holds a metal by its carbon: diazoOnMetal in given-pairs.ts)
   if (isDiazoAnion(a.label)) return out;
   const label = a.label;
@@ -200,6 +200,8 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     const k = donors.includes(drawn) && !isEster && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : isOneKind || first === 2 ? best[0] : undefined;
     // (the donors with no line drawn at their letter: with one left, the line drawn at none is from that)
     const left = free.filter((f) => !taken.has(f)), settled = taken.size > 0 && left.length === 1;
+    // (a plain line to a metal too, where the ones it could be from differ only farther away)
+    if (say && !given && !several && !at && best.length > 1 && k !== undefined && k === best[0] && isOneKind && first < 2 && differFarther(g, best)) say.several = true;
     if (say && given && !settled && (best.length > 1 && (k === undefined || (!at && k === best[0] && isOneKind && differFarther(g, best)))
       // (nor which of an N and an O, or an N and a weaker donor, holds each of two metals, H2NCH2CH2OH and H2NCH2CH2SeMe)
       || (lines.length > 1 && !(isOneKind && best.length > 1) && free.length > 1))) say.several = true;

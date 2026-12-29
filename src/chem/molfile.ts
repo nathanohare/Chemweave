@@ -11,7 +11,7 @@ import { haptoKekule, lineLigands } from './hapto-kekule';
 import { GROUP_13, SYMBOLS, elementNumber, hasImplicitH, hypervalentAnionMax, implicitHydrogens, statedH, isMetal, metalAfterRing, maxValence, negativeChargeSite, negativeChargeSites, tablePosition, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
-import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, isOwnName, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph, oxoanionOxygens, wholeNitrate, startsWithOxide } from './labels';
+import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, groupBeyondText, isGenericLabel, isOwnName, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph, oxoanionOxygens, wholeNitrate, startsWithOxide } from './labels';
 import { unsaidWedges } from './label-sides';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
 import { onContactsOnly, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
@@ -1220,7 +1220,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const ateLater = new Map<number, number>();
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
-    if (!a.label || a.group || isMetalAtom(a)) continue;
+    if (!a.label || groupBeyondText(a) || isMetalAtom(a)) continue;
     const own = metalEnds(doc, id), mb = metalBonds(id).filter((b) => !spokes.has(b.id));
     if (!mb.length && ![...own.keys()].some((bid) => !spokes.has(bid))) continue;
     // (a group with a bond at each end, NHCO: each line is its end's own bond, whatever character it is drawn to)
@@ -1360,7 +1360,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (nor does one to a label that is a whole molecule and would be read from its other end with a bond of its own, H2NCH2Ph from its Ph)
     // (nor to a peroxide, a disulfide and the like, whose first atom has a − of its own: M⁻–O–O⁻)
     const ion = ionOnMetal(doc, d);
-    if (joinedLater.has(bid) || (d.label && !d.group && joinedFromFarEnd(d.label)) || ion) ateLater.set(bid, donor);
+    if (joinedLater.has(bid) || (d.label && !groupBeyondText(d) && joinedFromFarEnd(d.label)) || ion) ateLater.set(bid, donor);
     else charged.set(donor, (charged.get(donor) ?? 0) + 1);
     charged.set(acceptor, (charged.get(acceptor) ?? 0) - 1);
   }
@@ -1472,7 +1472,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const carbonyl = !a.group && isCarbonylLabel(a.label) && toMetal(id);
       // (a bond drawn to a later atom of the label, the =O at the P of C(O)P(CH3)2, is that atom's;
       // outside review of PR #1203)
-      later = !a.group && !carbonyl ? laterJoinValence(doc, id, a.label, own, (b) => !dative.has(b.id), laterAt) : 0;
+      later = !groupBeyondText(a) && !carbonyl ? laterJoinValence(doc, id, a.label, own, (b) => !dative.has(b.id), laterAt) : 0;
       // (in a file, a CO whose bond to the metal is written as a coordination bond, as the engine's
       // M←C⁻≡O⁺: M←C≡O with a neutral O is refused by every reader; review of the #1300 fix. A CO
       // with a bond to another atom too is an acyl, M–C(=O)–R, its metal bond an ordinary one

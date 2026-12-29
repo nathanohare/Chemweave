@@ -34,6 +34,17 @@ const COMMA_LABELED = /^\s*([CH])-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3
 
 const commaLabeled = (list: string): boolean => COMMA_LABELED.test(list) || labelsFromFirst(list);
 
+/** Whether a stretch of a list has a comma or semicolon outside its brackets, round, square or one in another. */
+function itemEndIn(text: string): boolean {
+  let depth = 0;
+  for (const ch of text) {
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    else if (!depth && (ch === ',' || ch === ';')) return true;
+  }
+  return false;
+}
+
 /** Whether the dash after the number of "δC76 – 77.5" is a range's, the C being the heading's: a number too large for a label; or, with the C
  *  right after the δ, a multiplet's, "δC20 – 30 (m)", or in a list with no other label one of whole numbers or close by, "δC20 – 21.5".
  *  "C1 – 171.36", "C14 – 17.2, C15 – 22.6" and "δ C5 – 9.8" are labels. */
@@ -42,8 +53,11 @@ function isRange(list: string, w: string, spaced: boolean, n: number, shift: str
   if (Number(shift) <= n) return true;
   const later = LATER_LABEL.exec(list);
   // (not where the next label goes on from it, "δC1 – 130.0 (m), C2 – 125.0 (m)", or the ends are too far apart for a multiplet)
+  // (a label only after other shifts, "δC20 – 22.5 (m), 14.1, C25: 60.5", doesn't make the first one a label)
+  // (unless it is the next number, "δC20 – 22.5 (m), 14.1, C21 – 23.5 (m)", or the ends are wider apart than a multiplet, "δC1 – 14.1 (m), 22.5, C2 – 60.5")
+  const goesOn = later && Number(later[1]) >= n && (Number(later[1]) === n + 1 || Number(shift) - n > 5 || !itemEndIn(list.slice(w.length + shift.length, later.index)));
   // (but "δC 10 – 30.5 (br)", with the heading's C apart from the number, is a range however wide)
-  if ((/C\s/.test(w) || (Number(shift) - n <= 15 && !(later && Number(later[1]) >= n))) && /^\s{0,3}\(\s{0,3}(?:m|br)\b/.test(list.slice(w.length + shift.length))) return true;
+  if ((/C\s/.test(w) || (Number(shift) - n <= 15 && !goesOn)) && /^\s{0,3}\(\s{0,3}(?:m|br)\b/.test(list.slice(w.length + shift.length))) return true;
   // (a number over 50 with a much smaller label after it, "δC76 – 77.5, C1: 170.5", starts no labels, which stand in order)
   if (later) return n > 50 && Number(later[1]) < n - 1 && Number(shift) - n <= 5;
   return (n > 30 || !shift.includes('.') || Number(shift) - n <= 5);

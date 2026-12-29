@@ -233,13 +233,21 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
   // digits beside each other of which one is deleted and the other was there before too: parts of one number (12 with its 2 deleted), as
   // read without what was put in (also in a view that hides the deleted text: rejecting brings it back)
   const parted = new Set<number>();
-  let was: { at: number; digit: boolean; del: boolean } | null = null;
+  let was: { at: number; digit: boolean; del: boolean } | null = null, shown: { at: number; digit: boolean } | null = null, over = false;
   runs.forEach((r, i) => {
     const hidden = !!scope.gone?.(r);
-    if (!r.text || (hidden && !deleted(r)) || parseRev(r.rev)?.kind === 'ins') return;
+    if (!r.text || (hidden && !deleted(r))) return;
+    // (text put in and shown stands between them, the ", " of "1, 2" typed over " and ")
+    if (parseRev(r.rev)?.kind === 'ins') { if (!hidden && !deleted(r)) { shown = null; over = false; } return; }
     const del = deleted(r), reads = !!r.bold && r.obj === undefined && !r.sup && !r.sub;
     const digit = (ch: string) => reads && ch >= '0' && ch <= '9';
     if (was?.digit && digit(r.text[0]) && was.del !== del) { parted.add(was.at); if (!hidden) parted.add(starts[i]); }
+    // (digits with other deleted text hidden between them, the "1 and 2" shown as 12: rejecting that brings two numbers back)
+    if (!del) {
+      if (over && shown?.digit && digit(r.text[0])) { parted.add(shown.at); parted.add(starts[i]); }
+      shown = { at: starts[i] + r.text.length - 1, digit: digit(r.text[r.text.length - 1]) };
+    }
+    over = del && (over || hidden);
     // (hidden text has no place in the text read)
     was = { at: hidden ? -1 : starts[i] + r.text.length - 1, digit: digit(r.text[r.text.length - 1]), del };
   });

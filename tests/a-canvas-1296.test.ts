@@ -118,7 +118,7 @@ describe('hidden structures are left out of Show Stereo Labels and Check Structu
     // (the middle atom of each chain stands in for a stereocentre the chemistry engine found)
     const centres = new Set([shown[1], hidden[1]]);
     const toggle = runnable<() => void>(mainBody('function toggleStereoLabels('), 'toggleStereoLabels', {
-      editor: { sel: sel(), changed: () => {} },
+      editor: { sel: sel(), changed: () => {}, shownAtoms: () => shownFragments(doc).flatMap((f) => [...f]) },
       doc,
       live: { atom: (id: number) => (centres.has(id) ? { descriptor: 'R' } : null), bond: () => null },
       chem: { ready: true },
