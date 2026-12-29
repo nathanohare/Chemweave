@@ -148,18 +148,27 @@ export function heldAtoms(doc: Doc, free = false): Set<number> {
   const hold = (pin: Pin | undefined) => { if (pin) for (const id of pin.ref.slice(0, pin.on === 'atom' ? 1 : 2)) held.add(id); };
   // (`free`: a shown curved arrow drawn with Alt is stuck to nothing, but a drawn hydrogen it starts or ends right on, or on whose bond, counts all the same)
   const reach = 0.25 * doc.style.bondLength;
-  // (as far off as the longest bond to a hydrogen, drawn longer than the others)
-  let far: number | undefined;
-  const longest = () => [...doc.bonds.values()].reduce((most, b) => {
-    const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
-    return p.z === 1 || q.z === 1 ? Math.max(most, dist(p, q)) : most;
-  }, 1.2 * doc.style.bondLength);
-  const at = (p: Vec) => {
-    for (const x of doc.atomsNear(p, far ??= longest())) {
-      if (x.z !== 1) continue;
-      const n = doc.neighbors(x.id)[0];
-      if (dist(p, x) < reach || (n && distToSegment(p, n, x) < reach && dist(p, n) > reach)) held.add(x.id);
+  // (as far off as the longest bond to a hydrogen, drawn longer than the others; the few drawn much longer are looked at one by one)
+  let far = 1.2 * doc.style.bondLength, stretched: Atom[] | undefined;
+  const longBonds = (): Atom[] => {
+    const out: Atom[] = [];
+    for (const x of doc.atoms.values()) {
+      const n = x.z === 1 ? doc.neighbors(x.id)[0] : undefined, d = n ? dist(x, n) : 0;
+      if (d > 3 * doc.style.bondLength) out.push(x); else far = Math.max(far, d);
     }
+    return out;
+  };
+  const on = (p: Vec, x: Atom) => {
+    const n = doc.neighbors(x.id)[0];
+    if (!n) { if (dist(p, x) < reach) held.add(x.id); return; }
+    // (nearer the hydrogen than the atom it is on, or along its bond: a quarter of the way out, where the bond is a short one)
+    const away = dist(p, n), end = dist(p, x);
+    if ((end < reach && end < away) || (distToSegment(p, n, x) < reach && away > Math.min(reach, 0.25 * dist(n, x)))) held.add(x.id);
+  };
+  const at = (p: Vec) => {
+    stretched ??= longBonds();
+    for (const x of doc.atomsNear(p, far)) if (x.z === 1) on(p, x);
+    for (const x of stretched) on(p, x);
   };
   for (const r of doc.arrows.values()) {
     hold(r.pin?.tail); hold(r.pin?.head);

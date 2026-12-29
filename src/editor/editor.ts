@@ -152,7 +152,7 @@ import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
 import { keptRepeatGroups, repeatLoss } from '../chem/polymer';
-import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
+import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, readRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
@@ -9793,9 +9793,10 @@ export class Editor {
     const held = [...shapes].some((id) => doc.shapes.get(id)?.repeat) ? bracketedCopy(doc, s.atoms) : null;
     // (and a structure made bigger or smaller can come into the brackets of one that isn't)
     const beside: Doc[] = [], seen = new Set<number>();
+    let read: ReturnType<typeof readRepeats> | undefined;
     if (s.atoms.size && doc.shapes.size > shapes.size) for (const g of keptRepeatGroups(doc)) {
       if (!g.inner.length || shapes.has(g.label.id) || shapes.has(g.other.id) || seen.has(g.inner[0])) continue;
-      const whole = doc.fragmentOf(g.inner[0]), copy = bracketedCopy(doc, whole);
+      const whole = doc.fragmentOf(g.inner[0]), copy = bracketedCopy(doc, whole, read ??= readRepeats(doc));
       for (const id of whole) seen.add(id);
       if (copy) beside.push(copy);
     }

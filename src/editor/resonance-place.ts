@@ -93,6 +93,14 @@ function pairAsMade(x: Shape | undefined): string {
   return JSON.stringify([rest, pin?.ref]);
 }
 
+/** Is a lone pair where it was put on its atom, wherever that has gone or turned? Not once it was dragged round the atom. */
+function pairInPlace(now: Shape | undefined, made: Shape): boolean {
+  const p = now?.pin, q = made.pin;
+  if (!p || !q) return true;
+  const u = p.len ?? 1, v = q.len ?? 1;
+  return Math.hypot(p.at.x * u - q.at.x * v, p.at.y * u - q.at.y * v) < 1;
+}
+
 /** What a hint drew: its curved arrows, and the lone pairs they start at where none was drawn. */
 export interface Hint { arrows: Arrow[]; pairs: Shape[] }
 
@@ -103,7 +111,7 @@ export function drawHint(doc: Doc, flows: readonly Flow[], measure: MeasureOf, o
     for (const h of old) {
       for (const a of h.arrows) if (arrowAsMade(doc.arrows.get(a.id)) === arrowAsMade(a)) doc.removeArrow(a.id);
       // (an arrow kept keeps the pair it starts at)
-      if (!h.arrows.some((a) => doc.arrows.has(a.id))) for (const x of h.pairs) if (pairAsMade(doc.shapes.get(x.id)) === pairAsMade(x)) doc.removeShape(x.id);
+      if (!h.arrows.some((a) => doc.arrows.has(a.id))) for (const x of h.pairs) if (pairAsMade(doc.shapes.get(x.id)) === pairAsMade(x) && pairInPlace(doc.shapes.get(x.id), x)) doc.removeShape(x.id);
     }
     const before = new Set(doc.shapes.keys());
     made = addFlows(doc, flows, measure);

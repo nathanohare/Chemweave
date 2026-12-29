@@ -891,7 +891,12 @@ export class StructureChecks {
     const doc = this.doc;
     if (this.joined.size !== doc.atoms.size) {
       const reach = looseReach(doc);
-      for (const id of seen) for (const o of doc.atomsNear(doc.atoms.get(id)!, reach)) if (!doc.adj.get(o.id)?.length) add(o.id);
+      for (const id of seen) for (const o of doc.atomsNear(doc.atoms.get(id)!, reach)) {
+        if (doc.adj.get(o.id)?.length) continue;
+        add(o.id);
+        // (and the atoms it was close to: one inside a ring now has that warning alone, and they have none for it)
+        for (const x of this.links.get(o.id) ?? []) add(x);
+      }
     }
     const done = new Set<number>();
     for (const start of rejoined) {
@@ -995,8 +1000,8 @@ export class StructureChecks {
   /** The small ring a loose atom lies inside, if any: drawn in black, whatever hangs on it, and not well in front of the atom or behind it in 3-D. */
   private ringOf(a: Atom): number[] | null {
     const doc = this.doc;
-    const ring = ringAround(doc, a, (id) => atomDrawn(doc, id) && plainInk(doc.atoms.get(id)!.color), looseReach(doc));
-    if (!ring || ring.length > LOOSE_IN_RING || !ring.every((id, k) => plainInk(doc.bondBetween(id, ring[(k + 1) % ring.length])?.color))) return null;
+    const ring = ringAround(doc, a, (id) => atomDrawn(doc, id) && plainInk(doc.atoms.get(id)!.color), looseReach(doc), (b) => plainInk(b.color));
+    if (!ring || ring.length > LOOSE_IN_RING) return null;
     const depths = ring.map((id) => doc.atoms.get(id)!.depth).filter((d) => d !== undefined);
     const middle = depths.reduce((t, d) => t + d, 0) / depths.length;
     return a.depth !== undefined && depths.length === ring.length && Math.abs(a.depth - middle) > 0.5 * doc.style.bondLength * (a.s ?? 1) ? null : ring;

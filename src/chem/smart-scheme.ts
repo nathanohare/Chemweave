@@ -653,8 +653,8 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
     const resultsSize = back.textSize === undefined ? undefined : st.resultsTextSize ?? back.textSize;
     restyleSmart(doc, frameId, back, smartParts(read), resultsSize);
   }
-  // (an arrow with no width of its own is drawn at the style's line width, whatever its arrow width: its head goes by that)
-  const styleHead = (r: Arrow) => newArrowSizes(r.lineWidth === undefined ? { ...st, arrowWidth: undefined } : st);
+  // (its head goes by the width it is drawn at: its own, or the style's line width, whatever the style's arrow width)
+  const styleHead = (r: Arrow) => newArrowSizes({ ...st, arrowWidth: r.lineWidth });
   if (was?.headLength !== undefined && clean?.headLength === undefined) {
     for (const id of s.frame.arrows) {
       const r = doc.arrows.get(id);

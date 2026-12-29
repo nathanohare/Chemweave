@@ -158,10 +158,25 @@ function originals(x: RepeatExpansion | null): (id: number) => { id: number; fro
   };
 }
 
+/** Some whole structures of a drawing as one of their own (ids kept, and none of the drawing's given again); all of it where a hapto bond may join them to others. */
+function structuresCopy(doc: Doc, atoms: ReadonlySet<number>): Doc {
+  const d = new Doc();
+  if (doc.centresOf.size || 2 * atoms.size > doc.atoms.size) { d.loadFrom(doc); return d; }
+  d.style = { ...doc.style };
+  d.reserveIds(doc.idMark);
+  d.bulk(() => {
+    for (const id of atoms) { const a = doc.atoms.get(id)!; d.addAtom(a.x, a.y, a.z, structuredClone(a)); }
+    for (const id of [...new Set([...atoms].flatMap((x) => doc.adj.get(x) ?? []))].sort((p, q) => p - q)) { const b = doc.bonds.get(id)!; d.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b)); }
+  });
+  return d;
+}
+
 /** The molfile of the atoms on one side of the brackets, with a * in place of the atom each bond crossing them goes to. `flags`: each whole structure's chiral flag (flagOwners), which every piece of it keeps. */
 function cutMolfile(doc: Doc, inside: ReadonlySet<number>, species: PlacedSpecies[], flags: ReadonlyMap<number, Shape>): string {
-  const d = new Doc();
-  d.loadFrom(doc);
+  // (the whole of the structures they are in, not the rest of the page: a drawing can hold many polymers)
+  const whole = new Set<number>();
+  for (const id of inside) if (!whole.has(id) && doc.atoms.has(id)) for (const x of doc.fragmentOf(id)) whole.add(x);
+  const d = structuresCopy(doc, whole);
   const ids = [...inside];
   d.bulk(() => {
     for (const b of [...d.bonds.values()]) {
