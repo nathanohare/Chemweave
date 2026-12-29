@@ -15,14 +15,14 @@ describe('a short PubMed ID in a list marked PMIDs', () => {
     expect(parsePmids('PMIDs: 1234 5678.')).toEqual(['1234', '5678']);
     expect(parsePmids('PubMed IDs: 1234,\n5678 123.')).toEqual(['1234', '5678', '123']);
     // the number of the next record is still none
-    for (const t of ['PMIDs: 31234567, 2: Doe J', 'PMIDs: 31234567 2.', 'PMID: 31234567 2.']) expect(parsePmids(t), t).toEqual(['31234567']);
+    for (const t of ['PMIDs: 31234567, 2019: a review', 'PMIDs: 31234567, 300: Doe J. Title', 'PMIDs: 31234567, 301: van Doe JA', 'PMIDs: 31234567, 2: Doe J', 'PMIDs: 31234567 2.', 'PMID: 31234567 2.']) expect(parsePmids(t), t).toEqual(['31234567']);
     expect(parsePmids('PMIDs: 1234 5678 2.')).toEqual(['1234', '5678']);
   });
 });
 
 describe('a person with the family name Hospital', () => {
   it('is no institution', () => {
-    for (const a of ['Hospital F.', 'Hospital J. A.', 'Hospital JA', 'L’Hospital G.']) expect(groupLike(a), a).toBe(false);
+    for (const a of ['Hospital F.', 'Hospital J. A.', 'Hospital JA', 'L’Hospital G.', 'L’Hôpital G.', "L'Hôpital GF"]) expect(groupLike(a), a).toBe(false);
     expect(surname('Hospital F.')).toBe(surname('Hospital, F.'));
     for (const a of ['Hospital de Example', 'Hospital Example', 'L’Hôpital Example', 'Hospital EXA']) expect(groupLike(a), a).toBe(true);
   });
@@ -37,9 +37,12 @@ describe('authors shown alike, when a group beside them becomes a person', () =>
     const now = (authors: string[]) => cslFromRef(withPeople(ref, { ...ref, authors })).author;
     const jane = { family: 'Example', given: 'Jane' }, [, two, three] = ref.authors;
     expect(now(['Example, Jane', two, three])).toEqual([jane, literal, person]);
-    // (moved, too: neither is given twice)
-    expect(now([two, three, 'Example, Jane'])).toHaveLength(3);
-    expect(new Set((now([two, three, 'Example, Jane']) as object[]).map((a) => JSON.stringify(a))).size).toBe(3);
+    // (moved, too, and with another beside them)
+    expect(now([two, three, 'Example, Jane'])).toEqual([literal, person, jane]);
+    expect(now(['Roe, R.', 'Example, Jane', two, three])).toEqual([{ family: 'Roe', given: 'R.' }, jane, literal, person]);
+    // (the group taken out: the person, told apart by its braces, stays a person)
+    const full: Reference = { ...ref, authors: [read.authors[0], '{van Lee}', 'van Lee'] };
+    expect(cslFromRef(withPeople(full, { ...full, authors: ['Example, Jane', 'van Lee'] })).author).toEqual([jane, person]);
   });
 });
 
@@ -50,10 +53,12 @@ describe('a person put in the place of an institution of EndNote named for the s
   };
   it('is written as a person', () => {
     expect(changed('University of Example,', 'Jane Example')).toBe('Jane Example');
-    expect(changed('Museum of the Example,', 'Jane Example')).toBe('Jane Example');
+    expect(changed('University of New Example,', 'Jane Example')).toBe('Jane Example');
+    expect(changed('Université d’Example,', 'Jane Example')).toBe('Jane Example');
     // a new name for the same group is still a group's
     expect(changed('Example Chemicals,', 'Sample Chemicals')).toBe('Sample Chemicals,');
     expect(changed('University of Example,', 'Example University')).toBe('Example University,');
+    for (const [was, now] of [['Department of Example,', 'Public Example'], ['Museum of Example,', 'Museums Example'], ['University of Medicine,', 'Sample Medicine']]) expect(changed(was, now), now).toBe(`${now},`);
   });
 });
 
@@ -70,6 +75,6 @@ describe('the window opened by File Types and Explorer Integration…', () => {
 describe('the Energy Diagram button’s tool tip', () => {
   it('says how the window works', () => {
     expect(JSON.stringify(CANVAS_TABS)).not.toContain('from a table of energies');
-    expect(JSON.stringify(CANVAS_TABS)).toContain('its levels dragged into place or typed');
+    expect(JSON.stringify(CANVAS_TABS)).toContain('drag its levels into place or type their energies');
   });
 });

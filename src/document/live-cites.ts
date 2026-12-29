@@ -194,18 +194,19 @@ export function withPeople(was: Reference, now: Reference): Reference {
     const name = cslAuthors({ author: [item] })[0] ?? '', shown = authorShown(name);
     return { item, name, shown: shown.includes(',') ? name : shown };
   });
-  // (two can show the same, a group van Lee and a person with that particle: each is the one in its own place, or else the first not taken yet)
-  const { named } = namedAuthors(now.authors), taken = new Set<(typeof had)[number]>();
-  const is = (h: (typeof had)[number] | undefined, a: string) => !!h && !taken.has(h) && (h.name === a || h.shown === a);
-  const its = named.map((a, i) => { const h = is(had[i], a) ? had[i] : undefined; if (h) taken.add(h); return h; });
-  const free = new Map<string, typeof had>();
-  for (const h of had) if (!taken.has(h)) for (const a of new Set([h.name, h.shown])) { const l = free.get(a); if (l) l.push(h); else free.set(a, [h]); }
-  const author = named.map((a, i) => {
-    // (one moved to another place, or given twice)
-    const h = its[i] ?? free.get(a)?.find((x) => x.name === a && !taken.has(x)) ?? free.get(a)?.find((x) => !taken.has(x));
-    if (h) taken.add(h);
-    return h?.item ?? cslName(a);
-  });
+  // (two can show the same, a group van Lee and a person with that particle: the first of a name is the first that had it before, and so on)
+  const { named } = namedAuthors(now.authors), before = namedAuthors(was.authors).named;
+  const aligned = before.length === had.length && had.every((h, i) => h.name === before[i] || h.shown === before[i]);
+  const taken = new Set<(typeof had)[number]>();
+  /** Takes the first not taken yet of those listed under a name. */
+  const from = (names: (h: (typeof had)[number], i: number) => string) => {
+    const lists = new Map<string, typeof had>();
+    had.forEach((h, i) => { const l = lists.get(names(h, i)); if (l) l.push(h); else lists.set(names(h, i), [h]); });
+    return (a: string) => { const h = lists.get(a)?.find((x) => !taken.has(x)); if (h) taken.add(h); return h; };
+  };
+  const found = new Map<number, Json>();
+  for (const take of [from((h, i) => (aligned ? before[i] : h.name)), from((h) => h.name), from((h) => h.shown)]) named.forEach((a, i) => { if (found.has(i)) return; const h = take(a); if (h) found.set(i, h.item); });
+  const author = named.map((a, i) => found.get(i) ?? cslName(a));
   return { ...now, live: { ...now.live, item: { ...now.live.item, author } } };
 }
 
@@ -382,9 +383,9 @@ export function endNoteRecord(r: Reference): string {
     const bare = (a: string) => a.replace(/^\{(.*)\}$/, '$1'), here = new Set(r.authors.map(bare));
     const gone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).flatMap(words));
     // (a word shared only as the name's last, which was not the group's last, is a family name, "Jane Example" for Example Chemicals, and so is any after an initial)
-    // (nor is the place or person a group is named for one of its kinds: Jane Washington for University of Washington)
-    const namedFor = /\s(?:of|for|de|di|du|do|da)\s+(?:the\s+)?\p{Lu}[^\s,]*[\s,]*$/u;
-    const lastGone = new Set([...groups.keys()].filter((a) => !here.has(bare(a)) && !namedFor.test(bare(a))).map((a) => words(a).pop()));
+    // (nor is the place a university or hospital is named for: Jane Washington for University of Washington; Technology or Medicine is no place)
+    const namedFor = (a: string) => /^(?:The\s+)?(?:Universi\p{L}*|Uniwersytet|Coll[eè]ge|H[oô]pital|Hospital)\s+(?:(?:of|de|di|du|do|da|del|della|dos)\s|d['’])/u.test(a) && !/(?:ology|istry|ics|icine|sciences?|arts|engineering|health)[\s,]*$/i.test(a);
+    const lastGone = new Set([...groups.keys()].filter((a) => !here.has(bare(a)) && !namedFor(bare(a))).map((a) => words(a).pop()));
     /** Whether all the words of a group taken out are among these. */
     const whole = (w: string[]) => [...groups.keys()].some((g) => !here.has(bare(g)) && words(g).length > 1 && words(g).every((x) => w.includes(x)));
     /** A word an institution's name starts with in several languages: Institut de Example, Banco de Example. */
