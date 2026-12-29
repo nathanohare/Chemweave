@@ -486,10 +486,13 @@ export function pinIn3d(doc: Doc, pin: Pin, spec: Pick<OrbitalSpec, 'up' | 'righ
   return { ...rest, ...(dir3 ? { dir3 } : {}), ...(right3 ? { right3 } : {}) };
 }
 
+/** The hybrid orbitals, which point away from their atom's bonds. */
+export const HYBRIDS: ReadonlySet<OrbitalKind> = new Set(['sp', 'sp2', 'sp3']);
+
 /** Which way an orbital put on an atom seen in perspective points: a p square to the plane of the atom's bonds, a hybrid away from them, the rest (and one with a rotation typed in) along the page at its angle. */
 function standing(doc: Doc, spec: OrbitalSpec, atom: number): Pick<OrbitalSpec, 'up' | 'right'> {
   const r = (spec.angle * Math.PI) / 180, page: V3 = [Math.sin(r), -Math.cos(r), 0];
-  const hybrid = spec.kind === 'sp' || spec.kind === 'sp2' || spec.kind === 'sp3';
+  const hybrid = HYBRIDS.has(spec.kind);
   const up = (!spec.fixed && (spec.kind === 'p' ? atomNormal(doc, atom) ?? facingBond(doc, atom) : hybrid ? awayFromBonds(doc, atom) ?? atomNormal(doc, atom) : null)) || page;
   // (a p's shaded lobe toward the reader, or up the page where neither end is nearer)
   const s = spec.kind === 'p' && (Math.abs(up[2]) > 0.02 ? up[2] < 0 : up[1] > 0) ? -1 : 1;
@@ -562,10 +565,10 @@ export function redrawOrbital(doc: Doc, parts: Shape[], want: OrbitalSpec): numb
 /** The orbitals among these shapes, each as its parts (an orbital is listed once, however many of its parts are given). */
 export function orbitalsAmong(doc: Doc, ids: Iterable<number>): Shape[][] {
   const out: Shape[][] = [];
-  const seen = new Set<number>();
+  const seen = new Set<number>(), partsOf = orbitalPartsOf(doc);
   for (const id of ids) {
     if (seen.has(id)) continue;
-    const parts = orbitalParts(doc, id);
+    const parts = partsOf(id);
     if (!parts.length) continue;
     for (const s of parts) seen.add(s.id);
     out.push(parts);

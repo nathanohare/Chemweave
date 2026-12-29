@@ -11,8 +11,8 @@ import { cleanTiedLook, restyleTied } from './editor/tied-look';
 import { labelSpec } from './chem/labels';
 import { lobeLine } from './chem/orbitals';
 import { ORBITAL_LOBE } from './design/geo';
-import { joinedByBrackets, repeatBracketsOf } from './chem/move-structure';
-import { bracketedCopy, refitBrackets, repeatReadings } from './chem/bracket-refit';
+import { joinedByBrackets } from './chem/move-structure';
+import { bracketedCopy, readRepeats, refitBrackets, repeatReadings } from './chem/bracket-refit';
 import { ARROW_SIDES, arrowTexts, textFont, textSize, type ArrowSide } from './chem/arrow-text';
 import { isStepArrow, itemFinder, plainMeasure, schemeItems } from './chem/reaction';
 import { ringShadowSize } from './render/fills';
@@ -292,12 +292,12 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
     // (found before anything moves)
     const sides = arrowSides(doc, next);
     // (each structure's repeat brackets are resized with it, so they go on enclosing the same atoms)
-    const bracketsOf = repeatBracketsOf(doc), readings = repeatReadings(doc), held: Doc[] = [];
+    const read = readRepeats(doc), bracketsOf = read.brackets, readings = repeatReadings(doc), held: Doc[] = [];
     // (structures in one pair, a salt's two ions, are resized as one)
     const frags = doc.fragments(), to = joinedByBrackets(doc, frags);
     to.forEach((k, i) => { if (k !== i) for (const id of frags[i]) frags[k].add(id); });
     const groups = frags.filter((_, i) => to[i] === i).map((frag) => {
-      const brackets = bracketsOf(frag), copy = brackets.length ? bracketedCopy(doc, frag) : null;
+      const brackets = bracketsOf(frag), copy = brackets.length ? bracketedCopy(doc, frag, read) : null;
       if (copy) held.push(copy);
       return { ids: [...frag], brackets };
     });

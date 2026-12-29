@@ -153,7 +153,7 @@ import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
 import { keptRepeatGroups, repeatLoss } from '../chem/polymer';
-import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, othersBrackets, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
+import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, othersBrackets, readRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
@@ -1852,6 +1852,17 @@ export class Editor {
 
   /** Does Lock Structures hold this atom? (Not one of a structure drawn since it was turned on.) */
   private lockHolds(id: number): boolean { return this.structuresLocked && !this.drawnSinceLock().has(id); }
+  /**
+   * Those of these atoms whose whole structure can be picked, for a command that moves structures it was not given by a
+   * selection of them: a structure with any atom that Lock Structures or a locked figure holds is left out whole.
+   */
+  notHeld(ids: readonly number[]): number[] {
+    const held = new Map<number, boolean>();
+    return ids.filter((id) => {
+      if (!held.has(id)) { const all = this.doc.fragmentOf(id), any = [...all].some((a) => !this.pickableAtom(a)); for (const a of all) held.set(a, any); }
+      return !held.get(id);
+    });
+  }
 
   /** Can this shape be picked: not hidden, not locked (as every ordinary pick has it). */
   private shapePickable(id: number): boolean {
@@ -3332,14 +3343,24 @@ export class Editor {
     straightenAt(doc, id);
   }
 
+  /** Whether a ring can't share an atom, which takes two bonds of it: it has three bonds already, or is a carbon with a double or aromatic bond that would come to more than four. */
+  private noRingRoom(id: number): boolean {
+    const doc = this.doc, a = doc.atoms.get(id)!;
+    if (doc.degree(id) >= 3) return true;
+    if (a.z !== 6 || (a.label && a.label !== 'C')) return false;
+    let n = 0;
+    for (const b of doc.adj.get(id) ?? []) { const bd = doc.bonds.get(b)!; if (!outsideValence(bd)) n += bd.order; }
+    return n + 2 > 4;
+  }
+
   /**
    * The way the new bond goes that a ring dragged from an atom hangs on, as a click there makes one (ringClick):
-   * with Alt, or where the atom has three bonds already. The way it is dragged, or a free way when an
+   * with Alt, or where the atom has no room for two more bonds (noRingRoom). The way it is dragged, or a free way when an
    * atom is there. Null: the ring shares the atom.
    */
   private ringBondDir(a: Atom, alt: boolean, dir: Vec): Vec | null {
     const doc = this.doc;
-    if (!alt && doc.degree(a.id) < 3) return null;
+    if (!alt && !this.noRingRoom(a.id)) return null;
     const L = bondLength(doc, a);
     return doc.atomsNear(add(a, mul(dir, L)), 0.5 * L).some((x) => x.id !== a.id && !x.multi) ? sproutDir(doc, a.id) : dir;
   }
@@ -3355,8 +3376,7 @@ export class Editor {
     } else if (h && h.kind === 'atom') {
       let a = doc.atoms.get(h.id)!;
       const L = bondLength(doc, a);
-      const deg = doc.degree(a.id);
-      if (alt || deg >= 3) a = sprout(doc, a.id, 1, 'solid', 6, undefined, this.pickableAtom);
+      if (alt || this.noRingRoom(a.id)) a = sprout(doc, a.id, 1, 'solid', 6, undefined, this.pickableAtom);
       const dir = ringDir(doc, a.id);
       ids = placeRing(doc, ringOnAtom(a, dir, n, L), { aromatic, shiftPhase: shift, existing: [a.id], scale: a.s, like: a, ok: this.pickableAtom });
     } else {
@@ -9816,9 +9836,10 @@ export class Editor {
     const held = [...shapes].some((id) => doc.shapes.get(id)?.repeat) ? bracketedCopy(doc, s.atoms) : null;
     // (and a structure made bigger or smaller can come into the brackets of one that isn't)
     const beside: Doc[] = [], seen = new Set<number>();
+    let read: ReturnType<typeof readRepeats> | undefined;
     if (s.atoms.size && doc.shapes.size > shapes.size) for (const g of keptRepeatGroups(doc)) {
       if (!g.inner.length || shapes.has(g.label.id) || shapes.has(g.other.id) || seen.has(g.inner[0])) continue;
-      const whole = doc.fragmentOf(g.inner[0]), copy = bracketedCopy(doc, whole);
+      const whole = doc.fragmentOf(g.inner[0]), copy = bracketedCopy(doc, whole, read ??= readRepeats(doc));
       for (const id of whole) seen.add(id);
       if (copy) beside.push(copy);
     }
@@ -10263,7 +10284,8 @@ export class Editor {
         case 'b': { const b = doc.bonds.get(id); if (b && !sel.atoms.has(b.a1)) for (const x of doc.fragmentOf(b.a1)) sel.atoms.add(x); break; }
         case 'c': if (doc.captions.has(id)) sel.captions.add(id); break;
         case 'r': if (doc.arrows.has(id)) sel.arrows.add(id); break;
-        case 's': if (doc.shapes.has(id)) sel.shapes.add(id); break;
+        // (not one that is locked: a click passes through it, so Delete after Redo of Lock must not take it)
+        case 's': if (doc.shapes.get(id)?.locked) this.sel.shapes.delete(id); else if (doc.shapes.has(id)) sel.shapes.add(id); break;
       }
     }
     doc.lastApplied = [];

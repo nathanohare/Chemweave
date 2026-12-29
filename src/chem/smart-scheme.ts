@@ -21,7 +21,7 @@ import { crowdedLinks, type NetJoin } from './cycle-net';
 import { moveShapesRound, moveShapesRoundAll, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
-import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
+import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SIZE_FORMAT, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt, shapeCorners } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, placesOn, type Ellipse } from './cycle-path';
@@ -659,7 +659,8 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
     for (const id of s.frame.arrows) {
       const r = doc.arrows.get(id);
       if (!r) continue;
-      const { headLength, headWidth } = styleHead(r);
+      // (by the width it is drawn at, its own where it has one; the style's head where that width is the scheme's, which sets no head: formatDefaults)
+      const { headLength, headWidth } = clean?.arrowWidth !== undefined ? styleHead(r) : newArrowSizes({ ...st, arrowWidth: r.lineWidth });
       if (r.headLength !== headLength) doc.updateArrow(id, { headLength, headWidth: r.headLength > 0 ? r.headWidth * (headLength / r.headLength) : headWidth });
     }
   }
@@ -1710,9 +1711,6 @@ export function setStepReagentArrows(doc: Doc, m: Measure, id: number, stepIdx: 
   return true;
 }
 
-/** The sizes a resized scheme writes out (scaled), so what is added later matches what was resized. */
-const SIZE_FORMAT = ['speciesSize', 'textSize', 'resultsSize', 'arrowWidth', 'headLength'] as const;
-
 /**
  * The size a scheme's species text, conditions, Results text and arrows have now: the one they all
  * share, or the drawing's own when it has none of them. Undefined where they differ (given sizes of
@@ -1843,6 +1841,8 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
     // The sizes of its text and arrows too, so what is added later comes in at the new size.
     if (fmt.textSize === undefined && looks.textSize !== undefined && looks.resultsSize !== looks.textSize) fmt.resultsSize = looks.resultsSize;
     for (const key of SIZE_FORMAT) if (key !== 'resultsSize' && fmt[key] === undefined) fmt[key] = looks[key];
+    const by = SIZE_FORMAT.filter((key) => fmt[key] !== undefined && (s.smart!.fmt?.[key] === undefined || s.smart!.fmt.byResize?.includes(key)));
+    if (by.length) fmt.byResize = by;
     for (const key of [...SIZE_FORMAT, ...SPACING_FORMAT] as const) {
       if (fmt[key] !== undefined) fmt[key] = Math.round(fmt[key]! * k * 100) / 100;
     }

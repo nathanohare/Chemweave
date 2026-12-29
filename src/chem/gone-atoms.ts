@@ -52,6 +52,8 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
 }
 
 function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, changed: Set<number>): void {
+  /** The structures this change made, looked for once a frame needs them. */
+  let newOnes: NewStructure[] | undefined;
   const gone = new Set<number>();
   // (one made and taken away in the same change too: a frame or step the change made may name it)
   for (const key of before.keys()) {
@@ -402,7 +404,7 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, chang
       }
       if (atoms.length !== f.atoms.length || atoms.some((id, i) => id !== f.atoms[i]) || f.captions.some((id) => goneLabels.has(id))) {
         const frame: Frame = { ...f, atoms, ...(f.speciesAtoms ? { speciesAtoms: mapSpeciesAtoms(f.speciesAtoms, (id) => (gone.has(id) ? undefined : id)) } : {}), captions: s.plate?.mo ? f.captions : f.captions.filter((id) => !goneLabels.has(id)) };
-        doc.updateShape(s.id, { frame: emptied(s, !atoms.length && !isDataFrame(s) ? { ...frame, atoms: madeInside(doc, (before.get('s' + s.id) as Shape | null | undefined) ?? s, before) } : frame) });
+        doc.updateShape(s.id, { frame: emptied(s, !atoms.length && !isDataFrame(s) ? { ...frame, atoms: madeInside(newOnes ??= newStructures(doc, before), (before.get('s' + s.id) as Shape | null | undefined) ?? s) } : frame) });
         changed.add(s.id);
       }
     }
@@ -454,9 +456,17 @@ function emptied(s: Shape, f: Frame): Frame {
  * fitted to it afterwards). `s`: the shape as it was before the change, as the editor has by now fitted a
  * frame that holds a caption too to the caption alone.
  */
-function madeInside(doc: Doc, s: Shape, before: ReadonlyMap<string, Entity | null>): number[] {
-  const out: number[] = [], seen = new Set<number>();
+function madeInside(made: readonly NewStructure[], s: Shape): number[] {
   const x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
+  return made.filter(({ x, y }) => x >= x1 && x <= x2 && y >= y1 && y <= y2).flatMap((m) => m.atoms);
+}
+
+/** A structure this change made, all of whose atoms are new, and its middle. */
+interface NewStructure { atoms: number[]; x: number; y: number }
+
+/** Every one of them, in the order they were made. */
+function newStructures(doc: Doc, before: ReadonlyMap<string, Entity | null>): NewStructure[] {
+  const out: NewStructure[] = [], seen = new Set<number>();
   for (const [key, was] of before) {
     if (key[0] !== 'a' || was) continue;
     const id = Number(key.slice(1));
@@ -466,7 +476,7 @@ function madeInside(doc: Doc, s: Shape, before: ReadonlyMap<string, Entity | nul
     if (!whole.every((x) => before.get('a' + x) === null)) continue;
     let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
     for (const x of whole) { const a = doc.atoms.get(x)!; l = Math.min(l, a.x); r = Math.max(r, a.x); t = Math.min(t, a.y); b = Math.max(b, a.y); }
-    if ((l + r) / 2 >= x1 && (l + r) / 2 <= x2 && (t + b) / 2 >= y1 && (t + b) / 2 <= y2) for (const x of whole) out.push(x);
+    out.push({ atoms: whole, x: (l + r) / 2, y: (t + b) / 2 });
   }
   return out;
 }

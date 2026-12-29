@@ -306,7 +306,7 @@ import { NO_PI, piSystems, solvePi, type PiSettings } from './chem/pi-system';
 import { pushAll } from './io/min-max';
 import { pageAngle, clearTurn, atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook, type PiPatch } from './chem/pi-orbitals';
 import { inPerspective } from './chem/atom-frame';
-import { ORBITAL_KINDS, ORBITAL_LOOKS, ORBITAL_STYLES, angleOfDir, labelGap, lobeLine, lobeStyle, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
+import { HYBRIDS, ORBITAL_KINDS, ORBITAL_LOOKS, ORBITAL_STYLES, angleOfDir, labelGap, lobeLine, lobeStyle, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenPart, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, BAR_NAME_NOTE, barName, batchSummary, readBatchFile, smilesLine, uniqueName, writeBatchItem, writeNewBatchFile, type BatchDeps, type BatchFormat } from './io/batch-convert';
@@ -322,7 +322,7 @@ import { parasToPaste } from './text/paragraphs';
 import { htmlToRich, leftOutNote } from './text/html';
 import { showsLaterCentre } from './chem/diatomic-bridge';
 import { LiveStereo } from './chem/live-stereo';
-import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoLeftOut, stereoReady, tellStereo } from './chem/off-screen-stereo';
+import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, showsStereo, stereoLeftOut, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
 import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, setPageInput, wheelBy, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
@@ -2285,7 +2285,9 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
 async function pasteText(text: string, html?: string, plain = false, keep = false): Promise<void> {
   const here = sameDrawing('The pasted text');
   let note = '';
-  if (!plain && looksLikeChemistry(text)) {
+  // (Keep Source Formatting on formatted text asks for that text: a word that could be SMILES, C1 or CO, is no structure then; a molfile, reaction or CXSMILES still is)
+  const asText = plain || (keep && !!html && looksLikeChemistry(text) && !text.includes('M  END') && !isReactionSmiles(text) && !cxSmiles(text) && !!htmlToRich(html, { keepFonts: true })?.runs.some((r) => r.text.trim()));
+  if (!asText && looksLikeChemistry(text)) {
     if (chem.ready) { if (await pasteChemistry(text, true)) {
       // (text that reads as a structure, copied from a document together with a drawn one: that one is left out)
       const left = leftOutNote(html);
@@ -2298,7 +2300,9 @@ async function pasteText(text: string, html?: string, plain = false, keep = fals
     else flash(note = `Pasted as text. ${engineDownText(' paste again in a moment to get a structure')}`, 6000);
   }
   if (here.left()) return;
-  const rich = html ? htmlToRich(html, { keepFonts: keep }) : null;
+  const read = html ? htmlToRich(html, { keepFonts: keep }) : null;
+  // (the plain text where the HTML beside a word that could be SMILES has no words)
+  const rich = read && !read.runs.some((r) => r.text.trim()) && looksLikeChemistry(text) ? null : read;
   // (the drawing's caption font and size, as typed text gets, unless its own are kept)
   const runs = (rich?.runs ?? [{ text } as TextRun]).map(({ size, font, obj: _o, ...r }: TextRun): TextRun => (keep ? { ...r, ...(size !== undefined ? { size } : {}), ...(font !== undefined ? { font } : {}) } : r)).filter((r) => r.text);
   // (a structure or equation in text copied from a document isn't pasted with it: said, never dropped silently)
@@ -2646,8 +2650,8 @@ function orbitalSpec(v: Record<string, string>, atom: Atom | undefined): Orbital
   const kind = (ORBITAL_KINDS.some((k) => k.value === v.kind) ? v.kind : 'p') as OrbitalKind;
   const a = readAngle(v.angle);
   return { kind, look: (ORBITAL_LOOKS.some((k) => k.value === v.look) ? v.look : 'shaded') as OrbitalLook, ...(lobeStyle(v.style) ? { style: lobeStyle(v.style) } : {}), ...(kind === 'p' ? { face: true } : {}), angle: a === 'auto' ? orbitalAngle(kind, atom) : a, size: orbitalSize(v.size) * doc.style.bondLength, ...(v.flip === 'true' ? { flip: true } : {}),
-    // (on a tilted molecule a p orbital with no angle typed leans as its atom does, so any angle typed is kept)
-    ...(kind === 'p' && a !== 'auto' && (a !== orbitalAngle(kind, atom) || (atom && inPerspective(doc, atom.id))) ? { fixed: true } : {}), ...phaseColours(v) };
+    // (on a tilted molecule a p orbital or a hybrid with no angle typed leans as its atom does, so any angle typed is kept)
+    ...(a !== 'auto' && ((kind === 'p' && a !== orbitalAngle(kind, atom)) || ((kind === 'p' || HYBRIDS.has(kind)) && atom && inPerspective(doc, atom.id))) ? { fixed: true } : {}), ...phaseColours(v) };
 }
 
 /** A picture of an orbital as the window will draw it: on its atom with the atom's bonds, as it will look there. */
@@ -2788,7 +2792,11 @@ function restylePi(ids: number[], look: PiPatch, settings?: PiSettings): void {
 }
 
 /** Tilt Molecule: the structures under some orbitals leaned back from the page, so the lobes above and below them show. */
-function tiltForOrbitals(atomIds: number[]): void {
+function tiltForOrbitals(under: number[]): void {
+  // (orbitals can be selected while Lock Structures holds the structure they are on)
+  const atomIds = editor.notHeld(under);
+  if (atomIds.length < under.length) flash(atomIds.length ? 'The locked structures were left as they are.' : editor.structuresLocked ? LOCKED_WHY : 'The structure is in a locked figure: unlock the figure to tilt it.', 6000);
+  if (!atomIds.length) return;
   const turn = sheetTurn(doc, atomIds), on = new Set(atomIds), z = clearTurn([...new Set(atomIds.map((id) => Math.min(...doc.fragmentOf(id))))].map((id) => [...doc.fragmentOf(id)].filter((a) => on.has(a)).map((a) => doc.atoms.get(a)!)), 0.5 * doc.style.bondLength);
   doc.edit('Tilt Molecule', () => { turn.apply(doc, times(turnX((-68 * Math.PI) / 180), turnZ((z * Math.PI) / 180)), true); });
   editor.changed();
@@ -10301,8 +10309,8 @@ const compoundHost = {
     if (!chem.ready) return engineDownText();
     const { checkCompounds } = await import('./library/check');
     return checkCompounds(compounds, {
-      // (one the engine can't read is left as it is; rejects when it answers none)
-      smiles: async (mbs) => (await engineSmiles(mbs, (mols) => chem.analyze(mols))).map((x) => x || null),
+      // (one the engine can't read is left as it is, one it gives no answer for is said; rejects when it answers none)
+      smiles: (mbs) => engineSmiles(mbs, (mols) => chem.analyze(mols)),
       structure: async (d, part) => (await structuresFor(d, [part]))[0] ?? null,
       file: async (path) => {
         // (a file named by a library that others use too is not read from another computer without being asked for)
@@ -12066,9 +12074,15 @@ function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
 /** Said when a drawing to export holds nothing but pictures that couldn't be read. */
 const PICTURE_NOT_READ = 'Not exported: the picture could not be read. Try again once it shows.';
 
+/** The drawings of a slide's pages that have R/S or E/Z labels to work out: a canvas slide isn't split into its pages for this where it shows none. */
+const labeledPages = (deck: Deck, i: number): Doc[] => {
+  const d = deck.docOf(i);
+  return showsStereo(d.atoms.values(), d.bonds.values(), true) ? slidePages(deck, i).map((p) => p.doc) : [];
+};
+
 /** Wait for the R/S and E/Z labels of what is about to be exported, printed or shown (`slides`: these only, a canvas slide's as its pages have them). */
 const drawnLabelsReady = (tab: Tab, slides?: number[], atMost?: number): Promise<boolean> =>
-  (tab.deck ? masterLabelsReady(tab.deck, stereoReady((slides ?? tab.deck.slides.map((_s, i) => i)).flatMap((i) => slidePages(tab.deck!, i).map((p) => p.doc)), atMost), atMost) : ws.labelsReady(tab));
+  (tab.deck ? masterLabelsReady(tab.deck, stereoReady((slides ?? tab.deck.slides.map((_s, i) => i)).flatMap((i) => labeledPages(tab.deck!, i)), atMost), atMost) : ws.labelsReady(tab));
 
 /**
  * Wait for what a deck's zooms show, the slides' pictures with effects and stereo labels first, so each zoom's picture is
@@ -18531,9 +18545,9 @@ const anyHighlight = (on: { atoms: Iterable<number>; bonds: Iterable<number> }):
   [...on.atoms].some((id) => doc.atoms.get(id)?.highlight) || [...on.bonds].some((id) => doc.bonds.get(id)?.highlight);
 
 /** Give the selection a look (the selected highlights keep their colour unless the look has its own). */
-function applyHighlightLook(look: HighlightLookPreset, on: { atoms: Iterable<number>; bonds: Iterable<number> } = editor.sel, any = anyHighlight(on)): void {
-  // nothing highlighted in the selection yet: highlight it in the last colour used
-  if (!editor.highlightLook(look.colour ?? (any ? undefined : highlightColour), look.style, on)) { flash('Select the atoms and bonds to give the style to.'); return; }
+function applyHighlightLook(look: HighlightLookPreset, on: { atoms: Iterable<number>; bonds: Iterable<number> } = editor.sel, had = false): void {
+  // nothing highlighted in the selection, now or when the look was asked for (`had`): highlight it in the last colour used
+  if (!editor.highlightLook(look.colour ?? (had || anyHighlight(on) ? undefined : highlightColour), look.style, on)) { flash('Select the atoms and bonds to give the style to.'); return; }
   highlightStyle = tidyStyle(look.style);
   if (look.colour) highlightColour = look.colour;
 }
@@ -18542,13 +18556,13 @@ function applyHighlightLook(look: HighlightLookPreset, on: { atoms: Iterable<num
 async function chooseHighlightLook(): Promise<void> {
   const looks = allLooks(), here = sameDrawing('The highlight style', 'applied');
   // (what is selected now, not when it is answered)
-  const on = { atoms: [...editor.sel.atoms], bonds: [...editor.sel.bonds] }, any = anyHighlight(on);
+  const on = { atoms: [...editor.sel.atoms], bonds: [...editor.sel.bonds] }, had = anyHighlight(on);
   const got = await ask('Highlight Style', [
     { name: 'look', label: 'Style', value: '0', options: looks.map((l, i) => ({ value: String(i), label: i >= BUILT_IN_LOOKS.length ? `${l.name} (custom)` : l.name })),
       help: 'The ready-made styles keep the highlight\'s color; custom styles have their color too. Save the style of a highlight you have set up with Chemistry ▸ Highlight and Fill ▸ Save Highlight Style.' },
   ], { ok: 'Apply', preview: { title: 'Preview', draw: (v) => { const l = looks[Number(v.look)] ?? looks[0]; return highlightSample(l.colour ?? highlightColour, l.style); } } });
   const look = got && looks[Number(got.look)];
-  if (look && !here.left()) applyHighlightLook(look, on, any);
+  if (look && !here.left()) applyHighlightLook(look, on, had);
 }
 
 /** A small structure (a benzene ring and a short chain) with a highlight in `colour` and `style`, for the Highlight Style window's preview. */
@@ -20750,7 +20764,12 @@ onAnalysisPrefs(() => {
   chartEnergy = fitEnergyUnit();
   sheetMode?.unitsChanged();
   docMode?.view.redraw();
+  // (the drawing's tiles and the pictures of the slide list, Slide Sorter and Notes Page were painted in the old unit)
+  renderer.repaintAll();
   editor.requestScene();
+  slideList.refreshAll();
+  if (sorterOn) sorterList.refreshAll();
+  if (notesView.shown) notesView.rebuild();
 });
 
 $('#analysis-gear').addEventListener('click', () => setAnalysisCustomize(!analysisCustomize));

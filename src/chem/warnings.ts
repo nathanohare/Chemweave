@@ -783,6 +783,7 @@ export class StructureChecks {
       return now !== was;
     });
     // Each entry in joined is now an atom with at least one bond.
+    const loosed = new Set<number>();
     const lookForLoose = this.near && this.joined.size !== doc.atoms.size;
     for (let k = 0; k < dirty; k++) {
       const id = queue[k];
@@ -800,7 +801,7 @@ export class StructureChecks {
       // and so do atoms that a changed atom's bonds now run over
       if (!a) continue;
       // (a loose atom may now be inside the ring, or outside it: ringAround looks as far)
-      if (lookForLoose && doc.adj.get(id)?.length) for (const o of doc.atomsNear(a, looseReach(doc))) if (!doc.adj.get(o.id)?.length) add(o.id);
+      if (lookForLoose && doc.adj.get(id)?.length) for (const o of doc.atomsNear(a, looseReach(doc))) if (!doc.adj.get(o.id)?.length) this.addLoose(o.id, add, loosed);
       const r = TOO_CLOSE_BOND * doc.style.bondLength * (a.s ?? 1);
       for (const n of doc.neighbors(id)) {
         aromatic.add(n.id);
@@ -835,7 +836,7 @@ export class StructureChecks {
       }
       front = next;
     }
-    if (this.near && rejoined.length) this.nearAgain(rejoined, seen, add);
+    if (this.near && rejoined.length) this.nearAgain(rejoined, seen, add, loosed);
     // A distant bond or donor can change the valence at a ring atom. Follow 1½ bonds
     // from the edited atoms and their neighbors even if an edit has opened the ring.
     // (The whole system joined by 1½ bonds is looked at again, not only the rings through the
@@ -885,15 +886,26 @@ export class StructureChecks {
     return changed;
   }
 
+  /** Has a loose atom looked at again, and the atoms it was close to: one inside a ring now has that warning alone, and they have none for it. `done`: those looked at again already in this update, once each. */
+  private addLoose(id: number, add: (id: number) => void, done: Set<number>): void {
+    if (done.has(id)) return;
+    done.add(id);
+    add(id);
+    for (const x of this.links.get(id) ?? []) add(x);
+  }
+
   /**
-   * After a bond is drawn or taken away: the loose atoms beside the atoms already looked at (`seen`), as a ring may be closed or open now,
+   * After a bond is drawn or taken away: the loose atoms beside the atoms already looked at (`seen`; `loosed`: addLoose), as a ring may be closed or open now,
    * and, in a structure larger than FRAGMENT_LIMIT, the atoms not looked at that nearly touch another one or are marked so.
    */
-  private nearAgain(rejoined: readonly number[], seen: ReadonlySet<number>, add: (id: number) => void): void {
+  private nearAgain(rejoined: readonly number[], seen: ReadonlySet<number>, add: (id: number) => void, loosed: Set<number>): void {
     const doc = this.doc;
     if (this.joined.size !== doc.atoms.size) {
       const reach = looseReach(doc);
-      for (const id of seen) for (const o of doc.atomsNear(doc.atoms.get(id)!, reach)) if (!doc.adj.get(o.id)?.length) add(o.id);
+      for (const id of seen) for (const o of doc.atomsNear(doc.atoms.get(id)!, reach)) {
+        if (doc.adj.get(o.id)?.length) continue;
+        this.addLoose(o.id, add, loosed);
+      }
     }
     const done = new Set<number>();
     for (const start of rejoined) {
@@ -997,8 +1009,8 @@ export class StructureChecks {
   /** The small ring a loose atom lies inside, if any: drawn in black, whatever hangs on it, and not well in front of the atom or behind it in 3-D. */
   private ringOf(a: Atom): number[] | null {
     const doc = this.doc;
-    const ring = ringAround(doc, a, (id) => atomDrawn(doc, id) && plainInk(doc.atoms.get(id)!.color), looseReach(doc));
-    if (!ring || ring.length > LOOSE_IN_RING || !ring.every((id, k) => plainInk(doc.bondBetween(id, ring[(k + 1) % ring.length])?.color))) return null;
+    const ring = ringAround(doc, a, (id) => atomDrawn(doc, id) && plainInk(doc.atoms.get(id)!.color), looseReach(doc), (b) => plainInk(b.color));
+    if (!ring || ring.length > LOOSE_IN_RING) return null;
     const depths = ring.map((id) => doc.atoms.get(id)!.depth).filter((d) => d !== undefined);
     const middle = depths.reduce((t, d) => t + d, 0) / depths.length;
     return a.depth !== undefined && depths.length === ring.length && Math.abs(a.depth - middle) > 0.5 * doc.style.bondLength * (a.s ?? 1) ? null : ring;
