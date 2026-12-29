@@ -43,7 +43,7 @@ function chargedAtom(label: string, charge: number): string {
 
 describe('ions typed as one label', () => {
   it('a carbanion has its charge on the carbon that is a bond short', () => {
-    // (the CH between the two C=O, not the ester's full carbon or a methyl)
+    // no source needed: C(CC) is an atom and its neighbors, the CH between the two C=O of the text, not the ester's full carbon or a methyl
     for (const label of ['MeO2CCHCO2Me', 'EtO2CCHCO2Et', 'MeCOCHCOMe', 'MeCOCHCO2Et', 'MeCHCO2Me']) {
       expect(chargedAtom(label, -1), label).toBe('C(CC)');
       const { doc, ids } = drawing([[0, 0, 6, { label, charge: -1 }]]);
