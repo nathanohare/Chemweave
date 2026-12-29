@@ -46,10 +46,12 @@ for (const n of Object.keys(BUILTIN_NUMFMT).map(Number)) {
     { numFmtId: n }, value, (l) => l.numFmtId === n, 'xlsx.ts:166 BUILTIN_FORMATS');
 }
 // built-in ids Excel uses that the specification doesn't list: currency (5-8), accounting (41-44), East Asian dates (27-36, 50-58)
+// (43 is not among those kept: this file gives its code a number of its own too, so it is saved by that)
+const KEPT_CURRENCY = new Set([5, 6, 7, 8, 41, 42]);
 for (const [n, what] of [[5, 'currency'], [6, 'currency red negatives'], [7, 'currency with decimals'], [8, 'currency decimals red'],
   [41, 'accounting no symbol'], [42, 'accounting'], [43, 'accounting decimals no symbol'],
   [27, 'East Asian date'], [30, 'East Asian date'], [36, 'East Asian date'], [50, 'East Asian date'], [57, 'East Asian date']] as [number, string][]) {
-  add(`Built-in format ${n} (${what}, implied by Excel's locale)`, 'loss', '§18.8.30 numFmt (ids reserved, locale dependent); Format Cells ▸ Number ▸ Currency/Accounting/Date',
+  add(`Built-in format ${n} (${what}, implied by Excel's locale)`, KEPT_CURRENCY.has(n) ? 'kept' : 'loss', '§18.8.30 numFmt (ids reserved, locale dependent); Format Cells ▸ Number ▸ Currency/Accounting/Date',
     { numFmtId: n }, n >= 27 && n <= 58 && n !== 41 && n !== 42 && n !== 43 && n !== 44 ? DATE : SAMPLE, (l) => l.numFmtId === n, 'xlsx.ts:166 (id not in BUILTIN_FORMATS: shown and written as General)');
 }
 

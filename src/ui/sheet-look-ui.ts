@@ -10,6 +10,9 @@ import type { SheetPlace, SheetView } from './sheet-view';
 import { ask } from './ask';
 import { growToMerges, type Sheet, type CellStyle, type Workbook, type Border } from '../sheet/workbook';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders, type CellStyleGroup } from '../sheet/cell-styles';
+import { chartInTheme } from '../io/chart-theme';
+import type { Chart } from '../sheet/chart';
+import type { ChartTile } from '../sheet/dashboard';
 import { WORKBOOK_THEMES, DEFAULT_THEME, themeOf, themePalette, mixTheme, sameTheme, type WorkbookTheme } from '../sheet/themes';
 import { rowOf, colOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 
@@ -72,6 +75,9 @@ export function themeColourGrid(theme: WorkbookTheme, pick: (c: string) => void)
 
 const SIDES = ['top', 'right', 'bottom', 'left'] as const;
 const sameLine = (a: Border | undefined, b: Border | undefined): boolean => a?.style === b?.style && a?.color === b?.color;
+
+/** A dashboard's chart tile with its chart changed; the same one when it isn't. */
+const withChart = (x: ChartTile, chart: Chart): ChartTile => (chart === x.chart ? x : { ...x, chart });
 
 /**
  * A cell's borders with the sides that are still the old theme's style's lines (`was`) given the
@@ -303,6 +309,11 @@ export class SheetLook {
           const now = restyled(cell.style);
           if (now) s.setCell(rowOf(k), colOf(k), { ...cell, style: now });
         }
+        // charts from a file in the theme's own colors, on the sheet and on a dashboard
+        const colors = themeOf(next).colors, charts = s.charts.map((c) => chartInTheme(c, colors));
+        if (charts.some((c, i) => c !== s.charts[i])) s.setCharts(charts);
+        const tiles = s.dashboard?.tiles.map((x) => (x.kind === 'chart' ? withChart(x, chartInTheme(x.chart, colors)) : x));
+        if (tiles?.some((x, i) => x !== s.dashboard!.tiles[i])) s.setDashboard({ ...s.dashboard!, tiles });
       }
     });
     this.view.refresh();

@@ -14,7 +14,7 @@ import { spillText, type SpillHit } from '../sheet/spill-guard';
 import { Range, fitsOnSheet, rangeName, colName, cellName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   foundAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
-  unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, splitLines, textToColumnsMerge, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, copyUnderMerge, extractCovers, extractsReplaced, showAllRows,
+  unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, splitLines, textToColumnsMerge, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, copyUnderMerge, extractCovers, extractChanged, extractsReplaced, showAllRows,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
 import { SHEET_REASONS } from '../sheet/can-run';
@@ -1025,9 +1025,10 @@ export class SheetData {
           // (what is there is read only where the copy would cover something: the block can be a whole sheet)
           const covers = extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length);
           const others = extractsReplaced(s, { list: L, criteria: C, copyTo: dest }, pass.length);
-          const held = !covers ? '' : [block, ...[{ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 }, ...others].map((x) => shownIn(s, x))].join(' ');
+          const typed = extractChanged(s, { list: L, criteria: C, copyTo: dest }, pass.length);
+          const held = !covers ? '' : [block, ...[{ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 }, ...(typed ? [typed] : []), ...others].map((x) => shownIn(s, x))].join(' ');
           if (covers && held !== agreed) {
-            void ask('Replace the cells?', [], { ok: 'Replace', note: `The copied rows would overwrite existing cell data (${block}).${others.length ? ` The earlier copy they cover part of (${others.map(rangeName).join(', ')}) would be cleared.` : ''} Replace it?` }).then((ok) => {
+            void ask('Replace the cells?', [], { ok: 'Replace', note: `The copied rows would overwrite existing cell data (${block}).${typed ? ` The earlier copy there (${rangeName(typed)}) would be cleared, with what was typed in it since.` : ''}${others.length ? ` The earlier copy they cover part of (${others.map(rangeName).join(', ')}) would be cleared.` : ''} Replace it?` }).then((ok) => {
               if (!ok || !w.d.isConnected) return;
               const gone = whyAway(this.host, s), msg = gone ? `Advanced Filter was not done: ${gone}.` : run(held);
               if (msg) w.fail(msg); else if (msg !== false) w.close();

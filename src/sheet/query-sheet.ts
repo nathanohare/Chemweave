@@ -115,8 +115,18 @@ export function loadProblem(s: Sheet, R: Range, own: TableDef | null): string | 
   return `The results (${rangeName(R)}) would overlap ${way.what === 'table' ? `table ${way.name}. Move the table or load the query elsewhere` : what}.`;
 }
 
-/** Do the results cover cells in use outside the table they replace? */
-export function wouldCover(s: Sheet, R: Range, own: TableDef | null): boolean {
+/**
+ * Do the results cover cells in use outside the table they replace? With the query's results (`t`, `q`), a note there that
+ * writing them takes away counts too: one where a column added by hand goes, or a Total Row.
+ */
+export function wouldCover(s: Sheet, R: Range, own: TableDef | null, t?: QTable, q?: Query): boolean {
+  if (own && t && q && s.notes.size) {
+    const added = keptMoves(R.c1, t, addedColumns(s, own, t, q)).moves, cleared = new Set(added.filter((m) => m.from !== m.to || !own.header).map((m) => m.to));
+    for (const k of s.notes.keys()) {
+      const r = rowOf(k), c = colOf(k);
+      if (inRange(R, r, c) && !inRange(own.range, r, c) && (cleared.has(c) || (own.totals && r === R.r2))) return true;
+    }
+  }
   const r2 = Math.min(R.r2, s.lastRow), c2 = Math.min(R.c2, s.lastCol);
   for (let r = R.r1; r <= r2; r++) {
     for (let c = R.c1; c <= c2; c++) {

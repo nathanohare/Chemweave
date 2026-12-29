@@ -4,7 +4,7 @@
 // Workbook.edit, so it is one step to undo.
 
 import { raisedOnly } from './rich-text';
-import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
+import type { Sheet, Cell, CellBlock, CellStyle, CopiedBlock } from './workbook';
 import { sumRangesFrom, sumRangesIn, valueInput } from './workbook';
 import { openShownGroups } from './outline';
 import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
@@ -14,6 +14,7 @@ import { Value, isError, isPercent, percentEntry, readTyped, compareValues, sigF
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
 import { rowKey } from './cell-match';
+import { structurePrint } from './structure-print';
 import { fillOnSpill, type SpillHit } from './spill-guard';
 import { criteriaNumber, wildcardFinder, wildcardSource } from './fn-criteria';
 import { blockExtras, pasteExtras } from './paste-extras';
@@ -315,9 +316,9 @@ export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: 
   const was = s.editInput(r, c)!, typed = typedPart(was);
   if (!m.test(typed)) return false;
   let next = m.replace(typed, by);
-  // (a percentage stays one without its %: 95% with 95% replaced by 90 is 90%, and with the % taken out still 95%, not 9500%)
+  // (a percentage stays one without its %, where the format shows what it then is as one: 95% with 95% replaced by 90 is 90%, and with the % taken out still 95%, not 9500%)
   // (text marked with a ' is no percentage; 1,200 is read without its commas, and a date or 1e-2 goes in as it is)
-  if (typed === was && /[\d.]\s*%$/.test(typed) && typeof readTyped(next).value === 'number' && isPercent(s.styleAt(r, c)?.numFmt, readTyped(next).value as number)) {
+  if (typed === was && /[\d.]\s*%$/.test(typed) && typeof readTyped(next).value === 'number' && isPercent(s.styleAt(r, c)?.numFmt, (readTyped(next).value as number) / 100)) {
     const pct = `${next.trim().replace(/,/g, '')}%`;
     if (typeof readTyped(pct).value === 'number') next = pct;
   }
@@ -950,6 +951,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         ...(everything && !o.transpose && from?.dynamic && input?.startsWith('=') ? { dynamic: from.dynamic } : {}),
       };
       s.setCell(r, c, { input: keepStructure ? undefined : input || undefined, structure: keepStructure, style, link, ...kept });
+      if (!block.moved) s.noteCopy(r, c);
       if (!op && !valuesOnly && s.pastesColumn(r, c, from, input)) again.push(keyOf(r, c));
       const n = block.notes?.[si]?.[sj];
       // (a cell copied without a note takes the note there away, as Paste does; not text from another program, or with an operation, which keeps the cell)
@@ -1299,16 +1301,28 @@ export function unmatchedCriterion(s: Sheet, f: Pick<AdvancedFilter, 'list' | 'c
   if (!C) return null;
   const heads = new Set<string>();
   for (let c = L.c1; c <= L.c2; c++) heads.add(s.shownText(L.r1, c).trim().toLowerCase());
-  for (let cc = C.c1; cc <= C.c2; cc++) {
-    const heading = s.shownText(C.r1, cc).trim();
+  const seen = new Map<number, string>();
+  let first = Infinity;
+  for (const k of criteriaCells(s, C)) {
+    const cc = colOf(k);
+    if (cc >= first) continue;
+    let heading = seen.get(cc);
+    if (heading === undefined) seen.set(cc, (heading = s.shownText(C.r1, cc).trim()));
     if (heads.has(heading.toLowerCase())) continue;
-    for (let cr = C.r1 + 1; cr <= Math.min(C.r2, Math.max(s.lastRow, s.lastDataRow)); cr++) {
-      const input = s.effectiveInput(cr, cc);
-      const owner = input === undefined ? s.spillOwner.get(keyOf(cr, cc)) : undefined;
-      if (input ? !input.startsWith('=') : owner !== undefined && rowOf(owner) <= C.r1) return { row: C.r1, col: cc, heading };
-    }
+    const input = s.effectiveInput(rowOf(k), cc);
+    const owner = input === undefined ? s.spillOwner.get(k) : undefined;
+    if (input ? !input.startsWith('=') : owner !== undefined && rowOf(owner) <= C.r1) first = cc;
   }
-  return null;
+  return first === Infinity ? null : { row: C.r1, col: first, heading: seen.get(first)! };
+}
+
+/** The cells under a criteria range's headings that hold something (typed, calculated or spilled), row by row: the range can be whole columns. */
+function criteriaCells(s: Sheet, C: Range): number[] {
+  const under = { ...C, r1: C.r1 + 1 };
+  if (under.r1 > under.r2) return [];
+  const keys = new Set(s.keysIn(under));
+  for (const k of s.values.keys()) if (inRange(under, rowOf(k), colOf(k))) keys.add(k);
+  return [...keys].filter((k) => !!s.effectiveInput(rowOf(k), colOf(k)) || s.spillOwner.has(k)).sort((a, b) => a - b);
 }
 
 /** Which rows of the list pass the criteria (and, with Unique, aren't a repeat). */
@@ -1320,14 +1334,15 @@ export function advancedRows(s: Sheet, f: AdvancedFilter): number[] {
   const ways: Test[][] = [];
   const C = f.criteria;
   if (C) {
-    for (let cr = C.r1 + 1; cr <= C.r2; cr++) {
+    const rows = new Map<number, number[]>();
+    for (const k of criteriaCells(s, C)) { const list = rows.get(rowOf(k)); if (list) list.push(colOf(k)); else rows.set(rowOf(k), [colOf(k)]); }
+    // a blank criteria row matches every record, as in Excel (an empty list of tests is always met)
+    if (rows.size < C.r2 - C.r1) ways.push([]);
+    for (const [cr, cols] of ways.length ? [] : rows) {
       const tests: Test[] = [];
-      let blank = true;
-      for (let cc = C.c1; cc <= C.c2; cc++) {
+      for (const cc of cols) {
         const input = s.effectiveInput(cr, cc);
-        const spilled = input === undefined && s.spillOwner.has(keyOf(cr, cc));
-        if (!input && !spilled) continue;
-        blank = false;
+        const spilled = input === undefined;
         const head = s.shownText(C.r1, cc).trim().toLowerCase();
         const col = heads.get(head);
         if (input?.startsWith('=') && col === undefined) {
@@ -1344,8 +1359,7 @@ export function advancedRows(s: Sheet, f: AdvancedFilter): number[] {
         const t = criterionTest(crit as string | number | boolean);
         tests.push((r) => t(s.value(r, col), s.shownText(r, col)));
       }
-      // a blank criteria row matches every record, as in Excel (an empty list of tests is always met)
-      if (tests.length || blank) ways.push(tests);
+      if (tests.length) ways.push(tests);
     }
   }
   const out: number[] = [];
@@ -1365,6 +1379,45 @@ export function advancedRows(s: Sheet, f: AdvancedFilter): number[] {
   return out;
 }
 
+/** A number for what the cells of a block hold in each of its rows, in order and however a file writes it, so empty columns put in among them change none (CopiedBlock.rows). */
+function rowMarks(s: Sheet, R: Range): number[] {
+  const held = new Map<number, number[]>();
+  for (const k of s.keysIn(R)) if (cellHoldsContent(s.cells.get(k))) { const r = rowOf(k), list = held.get(r); if (list) list.push(k); else held.set(r, [k]); }
+  return Array.from({ length: R.r2 - R.r1 + 1 }, (_, i) => {
+    let h = 0x811c9dc5;
+    for (const k of (held.get(R.r1 + i) ?? []).sort((a, b) => a - b)) {
+      const c = s.cells.get(k)!, input = c.input ?? '';
+      // (a formula's empty text is copied as an apostrophe alone, which a file has as no value at all)
+      if ((!input || input === "'") && !c.structure && !c.link && !c.compound && !c.rich) continue;
+      const text = JSON.stringify([input.startsWith("'") ? input.slice(1) : input.startsWith('=') ? input : readTyped(input).value, c.structure ? structurePrint(c.structure.contents) : 0, c.link ?? 0, ...(c.compound ? [c.compound] : []), ...(c.rich ? ['picture'] : [])]);
+      for (let j = 0; j < text.length; j++) h = Math.imul(h ^ text.charCodeAt(j), 0x01000193); // bounded: by what the row holds
+    }
+    return h >>> 0;
+  });
+}
+
+/** The rows of an earlier copy that still hold what it put there, wherever in it they were sorted or moved: the others hold something of someone's own now. */
+function ownRows(s: Sheet, x: CopiedBlock | undefined): (row: number) => boolean {
+  if (!x?.rows) return () => false;
+  const now = rowMarks(s, x), was = new Set(x.rows);
+  return (row) => row >= x.r1 && row <= x.r2 && was.has(now[row - x.r1]);
+}
+
+/** The earlier copy to the same place, which a new one replaces whole: what is left of a longer one would read as more records. */
+const extractAt = (s: Sheet, to: { row: number; col: number }): CopiedBlock | undefined => s.extracts.find((x) => x.r1 === to.row && x.c1 === to.col);
+
+/** Whether the filter reads this cell, its list's or its criteria's: they may since have been typed into cells an earlier copy covered, and are never cleared with it. */
+const readsCell = (f: AdvancedFilter, r: number, c: number): boolean => inRange(f.list, r, c) || (!!f.criteria && inRange(f.criteria, r, c));
+
+/** The earlier copy to the same place, when it reaches past what a copy of `count` records covers and holds something typed there since: it goes too. */
+export function extractChanged(s: Sheet, f: AdvancedFilter, count: number): Range | null {
+  const earlier = f.copyTo && extractAt(s, f.copyTo);
+  if (!earlier) return null;
+  const block = extractBlock(f, f.copyTo!, count), own = ownRows(s, earlier);
+  const past = s.keysIn(earlier).some((k) => { const r = rowOf(k), c = colOf(k); return !inRange(block, r, c) && cellHoldsContent(s.cells.get(k)) && !readsCell(f, r, c) && !own(r); });
+  return past ? { r1: earlier.r1, c1: earlier.c1, r2: earlier.r2, c2: earlier.c2 } : null;
+}
+
 /** Where Advanced Filter's copy of `count` records goes. */
 const extractBlock = (f: AdvancedFilter, to: { row: number; col: number }, count: number): Range =>
   ({ r1: to.row, c1: to.col, r2: to.row + count, c2: to.col + f.list.c2 - f.list.c1 });
@@ -1378,13 +1431,16 @@ export const extractsReplaced = (s: Sheet, f: AdvancedFilter, count: number): Ra
 
 /**
  * Would copying `count` records to the filter's destination write over cells in use, or clear them with
- * another copy it covers part of? What the last copy to the same place put there is not counted: it is replaced.
+ * another copy it covers part of? What the last copy to the same place put there is not counted: it is replaced
+ * (but a row of it changed since is, the ones past the new copy too: extractChanged).
  */
 export function extractCovers(s: Sheet, f: AdvancedFilter, count: number): boolean {
   if (!f.copyTo) return false;
+  if (extractChanged(s, f, count)) return true;
   const block = extractBlock(f, f.copyTo, count);
-  const earlier = s.extracts.find((x) => x.r1 === block.r1 && x.c1 === block.c1);
-  for (const k of s.keysIn(block)) if (cellHoldsContent(s.cells.get(k)) && !(earlier && inRange(earlier, rowOf(k), colOf(k)))) return true;
+  const earlier = extractAt(s, f.copyTo);
+  const own = ownRows(s, earlier);
+  for (const k of s.keysIn(block)) if (cellHoldsContent(s.cells.get(k)) && !(earlier && inRange(earlier, rowOf(k), colOf(k)) && own(rowOf(k)))) return true;
   if (extractsReplaced(s, f, count).some((x) => s.keysIn(x).some((k) => cellHoldsContent(s.cells.get(k))))) return true;
   // (the earlier copy's own cells in a property column's column are cells of the copy)
   return !(earlier && earlier.r2 >= block.r2 && earlier.c2 >= block.c2) && calculatedIn(s, block);
@@ -1421,9 +1477,9 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   // what an earlier copy to the same place put there goes (the block it wrote, remembered), so a
   // shorter result leaves none of a longer one below it; nothing else is cleared (cells under or
   // beside the copy are someone's own, however close)
-  // (but never the list or the criteria: they may since have been typed into cells the earlier copy covered)
-  const earlier = s.extracts.find((x) => x.r1 === to.row && x.c1 === to.col);
-  const kept = (r: number, c: number) => inRange(L, r, c) || (!!f.criteria && inRange(f.criteria, r, c));
+  // (what was typed over it since goes too, once the question asked says so: extractCovers)
+  const earlier = extractAt(s, to);
+  const kept = (r: number, c: number) => readsCell(f, r, c);
   if (earlier) for (const k of s.keysIn(earlier)) if (!kept(rowOf(k), colOf(k))) s.setCell(rowOf(k), colOf(k), undefined);
   const block = extractBlock(f, to, pass.length);
   // what is left of another copy that this one covers part of would read as more of its records, and
@@ -1431,8 +1487,8 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   for (const x of extractsReplaced(s, f, pass.length)) {
     for (const k of s.keysIn(x)) if (!kept(rowOf(k), colOf(k))) s.setCell(rowOf(k), colOf(k), undefined);
   }
-  lines.forEach((line, i) => line.forEach((cell, j) => s.setCell(to.row + i, to.col + j, cell)));
-  s.setExtracts([...s.extracts.filter((x) => x !== earlier && !rangesOverlap(x, block)), block]);
+  lines.forEach((line, i) => line.forEach((cell, j) => { s.setCell(to.row + i, to.col + j, cell); s.noteCopy(to.row + i, to.col + j); }));
+  s.setExtracts([...s.extracts.filter((x) => x !== earlier && !rangesOverlap(x, block)), { ...block, rows: rowMarks(s, block) }]);
   return { shown: pass.length, total };
 }
 
