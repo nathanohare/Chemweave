@@ -21,6 +21,7 @@ import { soundChart, soundCrystalLook, soundShapeField } from './clip-check';
 import { pinAxes, soundOrbitalTag } from './orbital-tag';
 import { sigmaBonds } from '../chem/orbital-follow';
 import { farPlacesRead, MAX_PLACE, placesOf } from './far-places';
+import { broughtNear } from './cdxml-near';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, ionOfOneMass, readSpecies } from '../chem/species';
 import { highlightStyleFromTag } from '../render/highlight';
@@ -240,8 +241,8 @@ export function keptAbbreviationNote(name: string): string {
  * returned, with `stats.damaged` set. With `pictures` false, pictures are not unpacked: each is
  * read as one that can't be shown.
  */
-export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: false } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
-  const t0 = performance.now(), farBefore = farPlacesRead();
+export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: false; /** The drawings brought closer to the page before this reading (broughtNear), for the note. */ brought?: number } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
+  const t0 = performance.now(), farBefore = farPlacesRead() - (opts.brought ?? 0);
   let damaged = false;
   /** Bonds drawn plain that a file from an earlier version wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
   const chairWedges = new Map<number, { display: BondDisplay; narrowFirst: boolean }>();
@@ -2365,6 +2366,16 @@ function innerCharges(frag: Element): [number, number, boolean][] {
   doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]), kept: doc.kept.map(keptKey), keptEls: doc.kept.map((k) => keptElementId(k.xml)) };
   doc.allDirty = true;
   stats.buildMs = performance.now() - t1;
+  // (something was extremely far from the page: read again with each such object moved near it whole, so a structure
+  // keeps its shape rather than having all its atoms brought to one spot)
+  if (stats.told?.farPlaces && opts.brought === undefined) {
+    const near = broughtNear(readText);
+    if (near) {
+      const again = readCdxml(near.text, { ...opts, brought: near.moved });
+      if (damaged) again.stats.damaged = true;
+      return again;
+    }
+  }
   return { doc, stats, fileIds: byFileId };
 }
 

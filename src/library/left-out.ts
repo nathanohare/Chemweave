@@ -1,9 +1,15 @@
 // What to say of the structures left out when others of a drawing or a file are added to the Compound Library.
 
+import { DEEP_LIMIT } from '../chem/engine-guard';
 import { REPEAT_LEFT_SMILES } from '../chem/polymer';
 
-/** Structures left out, by why: the chemistry engine stopped on them (`missed`, in its words `stopped`), it couldn't read them, or they have a numbered repeat group that can't be drawn out. */
-export interface LeftOut { stopped: string; missed?: number; unread?: number; repeats?: number }
+/** Structures left out, by why: the chemistry engine stopped on them (`missed`, in its words `stopped`), it couldn't read them, they have too many atoms in a row for it to write a SMILES (`long`), or they have a numbered repeat group that can't be drawn out. */
+export interface LeftOut { stopped: string; missed?: number; unread?: number; long?: number; repeats?: number }
+
+/** Why a structure with too many atoms in a row has no SMILES. */
+export const TOO_LONG_LEFT = `This structure has more than ${DEEP_LIMIT} atoms in a row, too many for the chemistry engine to write its SMILES, so it can't be used here.`;
+/** The same, of a structure to search for. */
+export const TOO_LONG_SEARCH = `A structure with more than ${DEEP_LIMIT} atoms in a row can't be searched for.`;
 
 /** A sentence for each reason structures were left out; none when all were read. */
 export function leftOutNotes(x: LeftOut): string[] {
@@ -11,6 +17,7 @@ export function leftOutNotes(x: LeftOut): string[] {
   return [
     ...(x.missed ? [`${n(x.missed)}: ${x.missed === 1 ? x.stopped : 'the chemistry engine stopped or took too long on them. It was restarted and works for everything else.'}`] : []),
     ...(x.unread ? [`${n(x.unread)}: ${x.unread === 1 ? 'it' : 'they'} couldn't be read (check the valences).`] : []),
+    ...(x.long ? [`${n(x.long)}: ${x.long === 1 ? 'it has' : 'each has'} more than ${DEEP_LIMIT} atoms in a row, too many for the chemistry engine to write a SMILES.`] : []),
     ...(x.repeats ? [x.repeats === 1 ? `${n(1)}. ${REPEAT_LEFT_SMILES}` : `${n(x.repeats)}: each has a numbered repeat group that can't be drawn out, so it has no one SMILES.`] : []),
   ];
 }
