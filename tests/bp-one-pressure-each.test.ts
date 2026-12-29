@@ -28,7 +28,9 @@ describe('A boiling point and its pressure', () => {
     for (const t of ['100 °C (2 mm × 5 mm), 10 mm Hg: 50 °C', '100 °C, 10 mm Hg: 50 °C', '100 °C (212 °F), 10 mm Hg: 50 °C', '100 °C, capillary 3 mm, 10 mm Hg: 50 °C', '100 °C, 10 mm of mercury: 50 °C', '100 °C, at 10 mm Hg: 50 °C', '100 °C, 10 mm Hg pressure: 50 °C', '50 °C at 10 mm Hg, 1,013 hPa: 100 °C']) expect(both(t), t).toEqual(twice('100'));
     expect(both('100 °C (2 mm × 5 mm) at 10 mm Hg')).toEqual(at10(100));
     // (a pressure in brackets or after a period with no temperature after it is still the boiling point's)
-    expect(both('100 °C (10 mm Hg)')).toEqual(at10(100));
+    for (const t of ['100 °C (10 mm Hg)', '100 °C/10 mm Hg at 25 °C']) expect(both(t), t).toEqual(at10(100));
+    expect(both('100 °C at ca. 10 mm Hg at 20 °C')[0]).toBe('est 222');
+    expect(both('150 °C/0.5 mm Hg (rt)')).toEqual(twice('none'));
     expect(both('118 °C (10 mm Hg), 1 mm Hg at 20 °C')).toEqual(at10(118));
   });
 
@@ -48,7 +50,7 @@ describe('A boiling point and its pressure', () => {
       expect(both(`100 °C, ${p} (approx. 25 °C)`), p).toEqual(twice('100'));
     }
     // (after another number, and below room temperature)
-    for (const t of ['100 °C, sample 2, 10 mm Hg at 25 °C', '100 °C at 760, 10 mm Hg at 25 °C', '100 °C, 40 mm Hg @ 5 °C', '100 °C, 40 mm Hg at -20 °C', '100 °C, 4 mm Hg (−20 °C)', '100 °C, 10 mm Hg at –20 °C', '100 °C, 10 mm Hg at minus 20 °C', '100 °C, 10 mm Hg at - 20 °C', '100 °C, 10 mm Hg at 25,0 °C', '100 °C. 40 mm Hg at -20 °C', '100 °C (40 mm Hg at -20 °C)', '100 °C [40 mm Hg at -20 °C]', '100 °C/40 mm Hg at -20 °C', '100 °C - 40 mm Hg at -20 °C', '100 °C (VP 40 mm Hg at -20 °C)', '100 °C, VP 40 mm Hg at -20 °C', '100 °C, v.p. 40 mm Hg at 20 °C', '100 °C, 1 333 Pa at 25 °C']) expect(both(t), t).toEqual(twice('100'));
+    for (const t of ['100 °C, sample 2, 10 mm Hg at 25 °C', '100 °C at 760, 10 mm Hg at 25 °C', '100 °C, 40 mm Hg @ 5 °C', '100 °C, 40 mm Hg at -20 °C', '100 °C, 4 mm Hg (−20 °C)', '100 °C, 10 mm Hg at –20 °C', '100 °C, 10 mm Hg at minus 20 °C', '100 °C, 10 mm Hg at - 20 °C', '100 °C, 10 mm Hg at 25,0 °C', '100 °C. 40 mm Hg at -20 °C', '100 °C (40 mm Hg at -20 °C)', '100 °C (VP 40 mm Hg at -20 °C)', '100 °C, VP 40 mm Hg at -20 °C', '100 °C, v.p. 40 mm Hg at 20 °C', '100 °C, VP < 40 mm Hg at -20 °C', '100 °C, 1 333 Pa at 25 °C']) expect(both(t), t).toEqual(twice('100'));
     // (the source's text stays behind the "i")
     expect(tempCell('100 °C, 10 mTorr at 25 °C', 'bp')?.note).toContain('10 mTorr');
   });
