@@ -37,6 +37,19 @@ export function drawingBeside(doc: Doc, sel: Selection, without?: Pick<Selection
   return out;
 }
 
+/**
+ * The drawing the SMILES of `part`, copied from the selected things of `doc`, is made from: `part`, or, with a ligand copied without
+ * its metal, the same with what each dative bond goes to, since a wedge at a phosphorus or a sulfur is read by where that stands
+ * (marksWithoutAcceptor in chem/molfile.ts). Only the atoms of `part` are written.
+ */
+export function withWhatIsHeld(doc: Doc, sel: Selection | null, part: Doc): Doc {
+  if (!sel) return part;
+  const more = new Set<number>();
+  for (const b of doc.bonds.values()) if (b.display === 'dative' && !sel.leftOut?.has(b.id) && part.atoms.has(b.a1) !== part.atoms.has(b.a2)) more.add(part.atoms.has(b.a1) ? b.a2 : b.a1);
+  if (!more.size) return part;
+  return copiedDrawing(doc, { ...sel, atoms: new Set([...sel.atoms, ...part.atoms.keys(), ...more]) });
+}
+
 /** The atoms that count as selected in each of withoutLeftOut's drawings: those Copy takes, also the ones a selected frame brings. */
 const taken = new WeakMap<Doc, ReadonlySet<number>>();
 

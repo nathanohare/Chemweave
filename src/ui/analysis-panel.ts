@@ -738,18 +738,15 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
 }
 
 /**
- * A tied descriptor text box's text for a structure as it is now: as `descriptorRuns` gives it,
- * but for a structure with a group that could be anything (an R), whose masses and the rest can't
- * be worked out, its formula when nothing that is shown is left: the old masses would be wrong for
- * it, and the box keeps what it shows (`show`) for when the structure is whole again. `wasFallback`:
- * the box's text is that stand-in formula (Attachment.formulaFallback), so once the structure is
- * whole a box that still has nothing of its own to show (its name not found) shows the whole
- * structure's formula, rather than keeping the formula with the R.
+ * A tied descriptor text box's text for a structure as it is now: as `descriptorRuns` gives it, but its formula where nothing that
+ * is shown is left, since the text of the structure as it was would be wrong for it: a name after an edit to one that can't be named
+ * (a polymer), or masses after one to a group that could be anything (an R). The box keeps what it shows (`show`) for when there is
+ * something again.
  */
-export function tiedDescriptorRuns(r: FragmentResult, show: DescriptorKey[], adductText: string, prefs: AnalysisPrefs = analysisPrefs(), bench?: Bench, name?: string | null, wasFallback = false): TextRun[] {
+export function tiedDescriptorRuns(r: FragmentResult, show: DescriptorKey[], adductText: string, prefs: AnalysisPrefs = analysisPrefs(), bench?: Bench, name?: string | null): TextRun[] {
   const runs = descriptorRuns(r, show, adductText, prefs, bench, name);
   // (only when something is chosen to show: a box set to show nothing stays empty)
-  return (r.partial || wasFallback) && show.length && !runs.some((x) => x.text.trim()) ? descriptorRuns(r, ['formula'], adductText, prefs, bench, name) : runs;
+  return show.length && !runs.some((x) => x.text.trim()) ? descriptorRuns(r, ['formula'], adductText, prefs, bench, name) : runs;
 }
 
 /** A repeat group's unit, as the chemistry engine weighed it. */
