@@ -12118,6 +12118,8 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (the name now: the Save As window below can be open while another tab comes to the front)
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
+  // (the slide and keyframe now: another can be picked while the pictures are waited for)
+  const picked = deck && currentSlide ? { slide: deck.slides[deck.index], page: pickedPage(deck) } : null;
   const zooms = await zoomPicturesReady(tab, deck && currentSlide ? [deck.index] : undefined);
   await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
   const drawn = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined), labels = zooms && drawn;
@@ -12138,10 +12140,12 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
   } else if (deck) {
     // (not the hidden slides, as PowerPoint's Save as PDF; a design's one page whatever; the current slide when asked)
-    const only = currentSlide ? pickedPage(deck) : null;
-    const which = currentSlide ? [deck.index] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
+    const at = picked ? deck.slides.indexOf(picked.slide) : -1;
+    if (picked && at < 0) { flash('The slide was deleted while its pictures were loading, so nothing was exported.'); return; }
+    const only = picked ? picked.page : null;
+    const which = picked ? [at] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
-    refreshZooms(deck, currentSlide ? deck.index : undefined);
+    refreshZooms(deck, picked ? at : undefined);
     // (a layout's picture is counted once, not for every slide it is on)
     const lost = new LeftOutPictures();
     pages = which.flatMap((i) => slidePages(deck, i).filter((_p, k) => only === null || k === only).map((p) => ({
@@ -12479,6 +12483,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
+  // (the slide and keyframe now: another can be picked while the pictures are waited for)
+  const picked = deck ? { slide: deck.slides[deck.index], page: pickedPage(deck) } : null;
   const zooms = await zoomPicturesReady(tab, deck ? [deck.index] : undefined);
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
   const drawn = await drawnLabelsReady(tab, deck ? [deck.index] : undefined), labels = zooms && drawn;
@@ -12507,12 +12513,13 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   let unmade = 0;
   const vector = type === SVG || type === EMF || type === EPS;
   if (deck) {
-    const i = deck.index;
+    const i = deck.slides.indexOf(picked!.slide);
+    if (i < 0) { flash('The slide was deleted while its pictures were loading, so nothing was exported.'); return; }
     refreshZooms(deck, i);
     // a canvas slide: the keyframe picked, as a slide of its own
     // (a keyframe picked that is gone: the last one there is, review F328)
     const split = slidePages(deck, i);
-    const at = split[pickedPage(deck)];
+    const at = split[picked!.page];
     if (!at) { flash('There is nothing to export yet.'); return; }
     const page = clear ? { ...at.page, own: solid(CLEAR) } : at.page;
     ({ w, h } = deck.size);

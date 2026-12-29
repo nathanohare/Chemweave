@@ -165,11 +165,14 @@ export function scrollBox(p: PageSetup, e: Extent, content: Rect | null): Rect {
 /** The most pages printed at once. */
 export const MAX_PRINT_PAGES = 10000;
 
+/** The most pages of one box listed one by one; over more, they are kept as a block (usedPages). */
+const MOST_WALKED = 64;
+
 /** The key of a page in the set of pages in use. */
 export const pageKey = (c: number, r: number) => `${c},${r}`;
 
 /**
- * The pages with something on them, by pageKey. Something over more pages than are printed at once is
+ * The pages with something on them, by pageKey. Something over more than a few pages (MOST_WALKED) is
  * kept as the block of pages it covers (`blocks`), which `has` answers for too.
  */
 class UsedPages extends Set<string> {
@@ -274,8 +277,9 @@ export function usedPages(p: PageSetup, boxes: Iterable<Rect>): Set<string> {
   const out = new UsedPages();
   for (const b of boxes) {
     const c0 = cell(b.x1, p.w), c1 = Math.max(c0, lastCell(b.x2, p.w)), r0 = cell(b.y1, p.h), r1 = Math.max(r0, lastCell(b.y2, p.h));
-    // (a box over a huge area is kept as one block, never walked page by page)
-    if ((c1 - c0 + 1) * (r1 - r0 + 1) > MAX_PRINT_PAGES) { out.blocks.push({ c0, c1, r0, r1 }); continue; }
+    // (a box over many pages is kept as one block, never walked page by page: thousands of such boxes would take
+    // seconds; and past the whole numbers that can be counted by ones, c++ would stay where it is for ever)
+    if ((c1 - c0 + 1) * (r1 - r0 + 1) > MOST_WALKED || ![c0, c1, r0, r1].every(Number.isSafeInteger)) { out.blocks.push({ c0, c1, r0, r1 }); continue; }
     for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) out.add(pageKey(c, r));
   }
   return out;
@@ -294,9 +298,10 @@ export function pagesToPrint(e: Extent, used: Set<string>, skipEmpty: boolean): 
       for (let r = e.r0; r <= e.r1 && out.length < MAX_PRINT_PAGES; r++) for (let c = e.c0; c <= e.c1 && out.length < MAX_PRINT_PAGES; c++) out.push({ c, r });
       return out;
     }
-    return firstPagesOf(blocksIn(e, used));
   }
-  for (let r = e.r0; r <= e.r1; r++) for (let c = e.c0; c <= e.c1; c++) if (!skipEmpty || used.has(pageKey(c, r))) out.push({ c, r });
+  // (the pages in use by their blocks, never by asking for each page whether one of thousands of them holds it)
+  if (skipEmpty) return firstPagesOf(blocksIn(e, used));
+  for (let r = e.r0; r <= e.r1; r++) for (let c = e.c0; c <= e.c1; c++) out.push({ c, r });
   return out;
 }
 

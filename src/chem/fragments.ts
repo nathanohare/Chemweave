@@ -30,14 +30,38 @@ export function crossedBonds(doc: Doc, p: Vec, q: Vec): number[] {
     const t = side(a1) / (side(a1) - side(a2)), x = a1.x + t * (a2.x - a1.x), y = a1.y + t * (a2.y - a1.y);
     out.push({ id: b.id, at: (x - p.x) * (q.x - p.x) + (y - p.y) * (q.y - p.y) });
   }
-  return out.sort((a, b) => a.at - b.at).map((x) => x.id);
+  out.sort((a, b) => a.at - b.at);
+  // (a bond to a ring's or allyl's middle isn't broken, so one is only named, for the message, where the line crosses nothing else)
+  const whole = (x: { id: number }) => { const b = doc.bonds.get(x.id)!; return !isHapto(doc, b.a1) && !isHapto(doc, b.a2); };
+  return (out.some(whole) ? out.filter(whole) : out).map((x) => x.id);
 }
+
+/** Whether an atom is the point in the middle of a ring, allyl or alkene that a metal is bonded to (not a variable attachment's, whose bond is an ordinary one). */
+const isHapto = (doc: Doc, id: number): boolean => { const a = doc.atoms.get(id); return !!a?.multi && !a.variable; };
 
 /** The bonds a line from p to q breaks: those it crosses of the first structure it meets (one structure is fragmented at a time). */
 export function brokenBonds(doc: Doc, p: Vec, q: Vec): number[] {
   const all = crossedBonds(doc, p, q);
   const first = all.length > 1 ? doc.fragmentOf(doc.bonds.get(all[0])!.a1) : null;
   return first ? all.filter((id) => first.has(doc.bonds.get(id)!.a1)) : all;
+}
+
+/**
+ * The dashed line drawn for a line from p to q: across the structure it breaks (brokenBonds), cut short halfway
+ * to the next structure's first bond, so it doesn't look as if that one were broken too. The whole line
+ * where the other structure's bonds are in among this one's.
+ */
+export function brokenLine(doc: Doc, p: Vec, q: Vec): { p: Vec; q: Vec } {
+  const all = crossedBonds(doc, p, q), own = new Set(brokenBonds(doc, p, q));
+  const n = own.size;
+  if (n === all.length || all.slice(0, n).some((id) => !own.has(id))) return { p, q };
+  const along = (id: number): number => {
+    const b = doc.bonds.get(id)!, a1 = doc.atoms.get(b.a1)!, a2 = doc.atoms.get(b.a2)!;
+    const s1 = (q.x - p.x) * (a1.y - p.y) - (q.y - p.y) * (a1.x - p.x), s2 = (q.x - p.x) * (a2.y - p.y) - (q.y - p.y) * (a2.x - p.x), t = s1 / (s1 - s2);
+    return ((a1.x + t * (a2.x - a1.x) - p.x) * (q.x - p.x) + (a1.y + t * (a2.y - a1.y) - p.y) * (q.y - p.y)) / ((q.x - p.x) ** 2 + (q.y - p.y) ** 2);
+  };
+  const t = (along(all[n - 1]) + along(all[n])) / 2;
+  return { p, q: { x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) } };
 }
 
 /** A line across one bond, through its middle and square to it, for clicking a bond with the tool. */

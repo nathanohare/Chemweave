@@ -2314,12 +2314,15 @@ export class SiMode {
   /** Paste ▸ Keep Text Only (Ctrl+Shift+V): the copied words without their formatting. */
   private async pasteTextOnly(): Promise<void> {
     if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
-    const field = this.plainTyped(), pv = this.previewTyped;
+    const field = this.plainTyped(), pv = this.previewTyped, box = this.typing, project = this.project;
     if (field ? this.isLocked(field) : !pv && this.boxLocked()) return;
     const t = await this.clipboardText();
     if (t === null) return;
     if (field) { if (this.plain === field && this.plainTyped()) this.typeInPlain(field, t); return; }
+    // (another place was clicked while the clipboard was read, or the preview has another project: nowhere)
+    if (pv !== this.previewTyped || project !== this.project) return;
     if (pv) { pv.pasteText(t); return; }
+    if (box !== this.typing) return;
     if (!this.restoreTyping()) { this.host.flash('Click in a text box on the SI page, or in the Live Preview, first.'); return; }
     typeInto(this.typing!, t, (m) => this.host.flash(m));
   }

@@ -530,8 +530,12 @@ class CdxmlWriter {
     const W = p?.w ?? 540, H = p?.h ?? 720;
     if (p?.poster) {
       // ChemDraw's poster: one sheet of its own size (Width, Height); WidthPages and HeightPages only
-      // say how many sheets of paper it prints on (the file's own, else US Letter's)
-      const own = (k: string) => Number(this.page.getAttribute(k)) || 0;
+      // say how many sheets of paper it prints on (the file's own while the poster is the size it was, else US Letter's)
+      const attr = (k: string) => Number(this.page.getAttribute(k)) || 0;
+      const box = nums(this.page.getAttribute('BoundingBox'));
+      const same = (k: string, i: number, v: number) => Math.abs((attr(k) > 10 ? attr(k) : (box[i + 2] ?? 0) - (box[i] ?? 0)) - v) <= 0.5;
+      const kept = same('Width', 0, W) && same('Height', 1, H);
+      const own = (k: string) => (kept ? attr(k) : 0);
       return {
         BoundingBox: `0 0 ${f2(W)} ${f2(H)}`, Width: f2(W), Height: f2(H), DrawingSpace: 'poster', HeaderPosition: '36', FooterPosition: '36',
         WidthPages: String(own('WidthPages') || Math.max(1, Math.ceil(W / 540))), HeightPages: String(own('HeightPages') || Math.max(1, Math.ceil(H / 720))),
