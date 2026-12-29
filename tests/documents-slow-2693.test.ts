@@ -91,4 +91,22 @@ describe('small files with many copies of one part', () => {
     expect(shown.get(n + 3)).toBe('See Figure 1, Figure 2');
     expect(performance.now() - at).toBeLessThan(2000);
   }, 120_000);
+
+  it('captions in one paragraph that each refer to the one before them have labels of a bounded length', () => {
+    const o = (obj: number) => ({ text: OBJECT_CHAR, obj }), objects: Record<number, unknown> = {}, runs: { text: string; obj?: number }[] = [];
+    const n = 24;
+    for (let i = 1; i <= n; i++) {
+      if (i > 1) { objects[100 + i] = { kind: 'ref', target: i - 1 }; runs.push({ text: ' after ' }, o(100 + i)); }
+      objects[i] = { kind: 'seq', name: 'Figure' };
+      runs.push({ text: ' Figure ' }, o(i));
+    }
+    objects[200] = { kind: 'ref', target: n };
+    const label = fieldTexts({ runs: [...runs, { text: '\n' }, o(200)], objects } as never).get(200)!;
+    expect(label.length).toBeGreaterThan(5000);
+    expect(label.length).toBeLessThan(6000);
+    expect(label.endsWith(` Figure ${n}`)).toBe(true);
+    // (an ordinary one has all of what its references show)
+    const few = fieldTexts({ runs: [{ text: 'Figure ' }, o(1), { text: ' and Figure ' }, o(2), { text: '\nFigure ' }, o(3), { text: ', from ' }, o(102), { text: ', Figure ' }, o(4), { text: '\n' }, o(200)], objects: { ...objects, 102: { kind: 'ref', target: 2 }, 200: { kind: 'ref', target: 4 } } } as never);
+    expect(few.get(200)).toBe('Figure 3, from Figure 1 and Figure 2, Figure 4');
+  });
 });
