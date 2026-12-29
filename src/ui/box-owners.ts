@@ -44,7 +44,7 @@ export class BoxOwners {
     known.set(key, [{ at: s.at, owner }, ...(known.get(key) ?? []).filter((x) => x.owner !== owner)]);
   }
 
-  /** The owner of the same structure drawn the same way: a figure read again from its file has other ids, rounded places, and can have moved on its page. */
+  /** The owner of the same structure drawn the same way in the same place: a figure read again from its file has other ids and rounded places. (One in another place can be another figure with the same drawing, whose report is not this one's.) */
   private near(tab: object, title: string, contents: object): object | undefined {
     const s = structureOf(contents);
     return s ? this.spots.get(tab)?.get(`${title}\n${s.key}`)?.find((x) => x.at.every((p, i) => Math.hypot(p.x - s.at[i].x, p.y - s.at[i].y) < SAME_PLACE))?.owner : undefined;
@@ -63,15 +63,14 @@ export class BoxOwners {
 /** How far apart (points) an atom of a drawing read again can be: files keep two decimals or more, and a bond is some 14 long. */
 const SAME_PLACE = 0.25;
 
-/** What a drawing's structure is told by when it is read again: its atoms, bonds and words in order, without their ids, and its atoms' places from their middle. */
+/** What a drawing's structure is told by when it is read again: its atoms, bonds and words in order, without their ids, and its atoms' places. */
 function structureOf(contents: object): { key: string; at: Vec[] } | null {
   const c = contents as Partial<Contents>, atoms = c.atoms ?? [];
   if (!atoms.length || atoms.some((a) => typeof a?.x !== 'number' || typeof a.y !== 'number')) return null;
-  const nth = new Map(atoms.map((a, i) => [a.id, i])), mid = { x: 0, y: 0 };
-  for (const a of atoms) { mid.x += a.x / atoms.length; mid.y += a.y / atoms.length; }
+  const nth = new Map(atoms.map((a, i) => [a.id, i]));
   const bonds = (c.bonds ?? []).map((b) => { const p = nth.get(b.a1), q = nth.get(b.a2); return `${p}-${q}:${b.order}${b.display}`; }).sort();
   const words = (c.captions ?? []).map((x) => (x.runs ?? []).map((r) => r.text).join('')).sort();
-  return { key: JSON.stringify([atoms.map((a) => [a.z, a.label, a.charge, a.isotope]), bonds, words]), at: atoms.map((a) => ({ x: a.x - mid.x, y: a.y - mid.y })) };
+  return { key: JSON.stringify([atoms.map((a) => [a.z, a.label, a.charge, a.isotope]), bonds, words]), at: atoms.map((a) => ({ x: a.x, y: a.y })) };
 }
 
 /** A title with everything the drawing holds, so two figures share one only when they are the same drawing. */

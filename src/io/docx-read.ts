@@ -4071,9 +4071,12 @@ class DocxReader {
     let id = this.nextId;
     for (const target of targets) { objects[id] = { kind: 'ref', target }; runs.push({ text: OBJECT_CHAR, obj: id }); at.set(target, id++); }
     const shown = fieldTexts({ runs, objects });
-    for (const p of held) if (p.runs.some((r) => r.obj !== undefined && this.objects[r.obj]?.kind === 'seq')) {
-      const text = p.runs.map((r) => (r.obj === undefined ? r.text : refText.get(r.obj) ?? shown.get(r.obj) ?? '')).join('').trim();
-      for (const m of p.marks) if (!paras.has(m.toLowerCase())) paras.set(m.toLowerCase(), text);
+    // (one text for all the bookmarks of a paragraph: a copy each took gigabytes)
+    const texts = new Map<TextRun[], string | null>();
+    for (const p of held) {
+      let text = texts.get(p.runs);
+      if (text === undefined) texts.set(p.runs, (text = p.runs.some((r) => r.obj !== undefined && this.objects[r.obj]?.kind === 'seq') ? p.runs.map((r) => (r.obj === undefined ? r.text : refText.get(r.obj) ?? shown.get(r.obj) ?? '')).join('').trim() : null));
+      if (text !== null) for (const m of p.marks) if (!paras.has(m.toLowerCase())) paras.set(m.toLowerCase(), text);
     }
     const words = (s: string) => s.replace(/\s+/g, ' ').trim();
     // (each caption's label is read once: thousands of references can point to one long one)

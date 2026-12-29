@@ -5,7 +5,7 @@
 // the picture Word gets of a flipped structure with labels (#2348). The texts are made up. No chemistry values.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { strFromU8, unzipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
 import { decideEverywhere, parseRev, revText } from '../src/document/revisions';
 import { tableToText } from '../src/document/table-convert';
@@ -32,6 +32,16 @@ describe('a Reference to a caption with a number and a Reference in it', () => {
     const back = (await readDocx(await writeDocumentFile(t, 'docx'))).doc;
     expect(back.runs.filter((r) => r.obj !== undefined).map((r) => { const o = back.objects[r.obj!]; return o.kind === 'field' ? o.target : o.kind; })).toEqual(['table', 'C']);
   });
+  it('takes no copy of a long caption in a cell for each bookmark on it', async () => {
+    // (20,000 copies of 300,000 letters are 6 GB, more than the app or a test has)
+    const files = unzipSync(await writeDocumentFile(newDocument(), 'docx')), D = 'word/document.xml';
+    const n = 20_000, field = (code: string, shown: string) => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>${shown}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+    const marks = Array.from({ length: n }, (_, i) => `<w:bookmarkStart w:id="${i + 10}" w:name="m${i}"/>`).join(''), ends = Array.from({ length: n }, (_, i) => `<w:bookmarkEnd w:id="${i + 10}"/>`).join('');
+    const body = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid><w:tr><w:tc><w:tcPr/><w:p>${marks}<w:bookmarkStart w:id="5" w:name="num"/><w:r><w:t xml:space="preserve">Figure </w:t></w:r>${field('SEQ Figure \\* ARABIC', '1')}<w:bookmarkEnd w:id="5"/><w:r><w:t>${'word '.repeat(60_000)}</w:t></w:r>${ends}</w:p></w:tc></w:tr></w:tbl><w:p>${field('REF num \\h', 'Figure 1')}</w:p>`;
+    files[D] = strToU8(strFromU8(files[D]).replace(/<w:body>/, `<w:body>${body}`));
+    const back = (await readDocx(zipSync(files))).doc;
+    expect(Object.values(back.objects ?? {}).map((o) => o.kind)).toContain('ref');
+  }, 60_000);
 });
 
 describe('Convert Table to Text of a table put in and then taken out, both tracked', () => {

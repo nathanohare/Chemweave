@@ -271,7 +271,7 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
   }
   const labelish = t.split(/\s+/).filter(Boolean).length <= 8;
   // (NMR yields in the order of the text, however each is written: the first is the one kept, one of a trace, "<5%", only where there is no other)
-  const trace = (m: RegExpMatchArray): number => (/^\s*[<≤]/.test(m[0]) || /[<≤]\s*$/.test(t.slice(Math.max(0, m.index! - 4), m.index)) ? 1 : 0);
+  const trace = (m: RegExpMatchArray): number => (/^\s*[<≤]/.test(m[0]) || /^\s*[<≤]/.test(m.groups?.v ?? '') || /[<≤]\s*$/.test(t.slice(Math.max(0, m.index! - 4), m.index)) ? 1 : 0);
   const nmr = COMPILED.filter(([k]) => k === 'yield_nmr'), inOrder = nmr.flatMap(([, rx]) => all(rx, t)).sort((a, b) => trace(a) - trace(b) || a.index - b.index);
   for (const [n, [key, rx]] of COMPILED.entries()) {
     if (key === 'yield_nmr' && COMPILED[n - 1]?.[0] === key) continue;

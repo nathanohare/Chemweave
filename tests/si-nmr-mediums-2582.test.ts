@@ -20,10 +20,13 @@ describe('a quantum chemistry output with very many jobs', () => {
 
 describe('what a drawing in a box keeps (a pasted peak report)', () => {
   const ethanol = (id: number, dx = 0, off = 0) => ({ atoms: [[0, 0, 6], [12.4715, -7.2, 6], [24.943, 0, 8]].map(([x, y, z], i) => ({ id: id + i, x: x + dx + (i ? off : 0), y, z, label: null, charge: 0, isotope: 0 })), bonds: [{ id: id + 7, a1: id, a2: id + 1, order: 1, display: 'solid' }, { id: id + 8, a1: id + 1, a2: id + 2, order: 1, display: 'solid' }], captions: [], arrows: [], shapes: [] });
-  it('is found again when its figure is read from the file: other ids, rounded places, moved on its page', () => {
+  it('is found again when its figure is read from the file: other ids, rounded places', () => {
     const owners = new BoxOwners(), tab = {}, own = owners.open(tab, 'Figure', ethanol(1));
     expect(owners.open(tab, 'Figure', ethanol(40, 0, 0.005))).toBe(own);
-    expect(owners.open(tab, 'Figure', ethanol(80, 200))).toBe(own);
+    // (moved while it was drawn in the box, too; but another figure with the same drawing has none of it)
+    owners.keep(own, ethanol(1, 90));
+    expect(owners.open(tab, 'Figure', ethanol(60, 90))).toBe(own);
+    expect(owners.open(tab, 'Figure', ethanol(80, 200))).not.toBe(own);
     // (not one drawn another way, another molecule, or another tab's)
     expect(owners.open(tab, 'Figure', ethanol(1, 0, 3))).not.toBe(own);
     const other = ethanol(1); other.atoms[2].z = 7;
@@ -48,6 +51,8 @@ describe('a mixture of D2O and water in a report', () => {
     const read = (head: string) => { const [l] = parsePeakReport(head + peaks).lists; return [l.solvent, !!l.water]; };
     for (const head of ['1H NMR in H2O/D2O 9:1 (600 MHz)', 'H2O/D2O 9:1,', '600 MHz, H2O/D2O 9:1,', '1H NMR (600 MHz, 9:1 in H2O/D2O)', '1H NMR (600 MHz, H2O/D2O 540:60)']) expect(read(head), head).toEqual(['D2O', true]);
     for (const head of ['1H NMR in H2O/D2O 1:9 (600 MHz)', '1H NMR (600 MHz, 1:9 in H2O/D2O)', '1H NMR (600 MHz, H2O/D2O 60:540)', '1H NMR (600 MHz, D2O)', '1H NMR in D2O (600 MHz)']) expect(read(head), head).toEqual(['D2O', false]);
+    // (nor is a ratio of isomers before the waters theirs)
+    for (const mix of ['rotamers 1:9', 'dr 1:4', '1:9 mixture of rotamers', 'E/Z = 1:9']) for (const [waters, wet] of [['H2O/D2O 9:1', true], ['H2O/D2O', true], ['H2O/D2O 1:9', false], ['D2O/H2O', false]] as const) expect(read(`1H NMR (600 MHz, ${mix} in ${waters})`), `${mix} in ${waters}`).toEqual(['D2O', wet]);
     // (two frequencies after the waters are no ratio of theirs; and with another solvent they are not the solvent)
     for (const head of ['1H NMR (H2O/D2O, 600/151 MHz)', '1H NMR (D2O/H2O 300/75 MHz)', '1H and 13C NMR (H2O/D2O 500/126 MHz)']) expect(read(head)[0], head).toBe('D2O');
     for (const head of ['1H NMR in CD3OD/D2O 9:1 (600 MHz)', '1H NMR in CD3CN/D2O 1:1 (600 MHz)', '1H NMR in D2O/CD3OD 1:4 (600 MHz)', '1H NMR in C6D6/D2O 9:1 (600 MHz)']) expect(read(head)[0], head).not.toBe('D2O');
@@ -63,10 +68,20 @@ describe('a count before a group with its shift', () => {
   });
 });
 
+describe('a count before a carbon of the molecule', () => {
+  it('is that of its shift', () => {
+    for (const label of ['2×CH', '2×CH2', '2×Cq', '2 x CH3']) {
+      const [a, b] = parsePeakReport(`13C NMR (101 MHz, CDCl3) δ ${label} 128.4, 120.2`).lists[0].peaks;
+      expect([label, a.value, a.n, b.value]).toEqual([label, 128.4, 2, 120.2]);
+    }
+  });
+});
+
 describe('two NMR yields in one sentence', () => {
   it('are taken in the order of the text, each with its own isolated yield', () => {
     expect(parseValues('The reaction gave 2a in 95% NMR yield, along with the dimer in 10% yield by NMR (8% isolated).')).toEqual({ yield_nmr: '95', alternative_results: ['8% isolated'] });
     expect(parseValues('<5% NMR yield; 95% yield by NMR (85% isolated)')).toMatchObject({ yield_nmr: '95' });
+    expect(parseValues('NMR yield <5%; 95% yield by NMR (85% isolated)')).toMatchObject({ yield_nmr: '95' });
     expect(parseValues('3a, 95% NMR yield (85% isolated)')).toEqual({ yield_nmr: '95', yield: '85' });
   });
 });
