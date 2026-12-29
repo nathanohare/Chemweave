@@ -113,6 +113,22 @@ function overArrows(doc: Doc, plan: Plan): Map<number, number>[] {
   return out;
 }
 
+/** The atoms each step brings in as a new reagent, whose own bonds it doesn't form: those a plan says (Plan.brought), and those of the structures it ends on that the next reaction uses. */
+export function newReagents(doc: Doc, plan: Plan, steps: readonly Step[]): number[][] {
+  // (only where the structures this step ends on go on into another reaction. One which that reaction takes
+  // nothing from, and whose atoms a reagent drawn over this step's arrow and the starting atoms no product has
+  // can account for, is this step's by-product: the SO₂ of a chlorination of an alcohol with SOCl₂)
+  const over = overArrows(doc, plan);
+  const byProduct = (i: number) => (atoms: number[]): boolean => {
+    if (atoms.some((a) => steps[i + 1].map.nmap.has(String(a)))) return false;
+    if (!over[i].size) return false;
+    const left = new Map(over[i]), beside = standsBeside(steps[i].A, usedAtoms(steps[i].A, steps[i].map)), z = (a: number) => doc.atoms.get(a)?.z ?? -1;
+    for (const k of steps[i].A.nodes.keys()) if (!steps[i].map.nmap.has(k) && !beside.has(k)) left.set(z(Number(k)), (left.get(z(Number(k))) ?? 0) + 1);
+    return atoms.every((a) => { const n = left.get(z(a)) ?? 0; left.set(z(a), n - 1); return n > 0; });
+  };
+  return steps.map((s, i) => [...(plan.brought?.[i] ?? []), ...(plan.kinds[i + 1] === 'morph' && steps[i + 1] ? cameIn(s, byProduct(i)) : [])]);
+}
+
 type RGB = [number, number, number];
 /** The colours bonds breaking and forming are shown in, unless chosen otherwise. */
 export const DEFAULT_CHANGE_COLORS = { breaking: '#d62828', forming: '#1e9e4a' };
@@ -245,18 +261,8 @@ export class SchemeClip {
     this.rate = gif ? gifRate(timing.fps) : timing.fps;
     this.frames = timeline(steps.length, timing, this.rate);
     this.drawing = schemeCopy(doc, plan);
-    // (only where the structures this step ends on go on into another reaction. One which that reaction takes
-    // nothing from, and whose atoms a reagent drawn over this step's arrow and the starting atoms no product has
-    // can account for, is this step's by-product: the SO₂ of a chlorination of an alcohol with SOCl₂)
-    const over = overArrows(doc, plan);
-    const byProduct = (i: number) => (atoms: number[]): boolean => {
-      if (atoms.some((a) => steps[i + 1].map.nmap.has(String(a)))) return false;
-      if (!over[i].size) return false;
-      const left = new Map(over[i]), beside = standsBeside(steps[i].A, usedAtoms(steps[i].A, steps[i].map)), z = (a: number) => doc.atoms.get(a)?.z ?? -1;
-      for (const k of steps[i].A.nodes.keys()) if (!steps[i].map.nmap.has(k) && !beside.has(k)) left.set(z(Number(k)), (left.get(z(Number(k))) ?? 0) + 1);
-      return atoms.every((a) => { const n = left.get(z(a)) ?? 0; left.set(z(a), n - 1); return n > 0; });
-    };
-    this.changes = steps.map((s, i) => bondChanges(s, [...(plan.brought?.[i] ?? []), ...(plan.kinds[i + 1] === 'morph' && steps[i + 1] ? cameIn(s, byProduct(i)) : [])]));
+    const came = newReagents(doc, plan, steps);
+    this.changes = steps.map((s, i) => bondChanges(s, came[i]));
     for (const b of this.drawing.bonds.values()) this.plain.set(b.id, b.color);
     const b = this.drawing.bounds();
     // (the drawing's bounds count each atom as a point: a label can reach well past it)

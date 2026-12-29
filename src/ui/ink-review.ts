@@ -140,7 +140,7 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     else if (item.kind === 'text' && item.text.trim()) thing = { item, box };
     const cannot = thing ? h.cannot?.(item) ?? null : null;
     if (cannot) { problems.push(cannot); thing = null; }
-    if (rows!.some((r) => r !== row && r.item.kind === 'structure' && item.kind === 'structure' && r.item.marks.some((n) => item.marks.includes(n)))) problems.push('Read from the same ink as another structure: choose one.');
+    if (rows!.some((r) => r !== row && sameInk(r.item, item))) problems.push('Read from the same ink as another structure: check the right one, or both if the ink shows both.');
     if (item.kind === 'text' && rows!.some((r) => r !== row && r.item.kind === 'text' && r.item.marks.some((n) => item.marks.includes(n)))) problems.push('Read from the same ink as another text: check that they are not the same words twice.');
     if (thing && item.kind === 'text' && !made && rows!.some((r) => r.item.kind === 'structure' && r.item.marks.some((n) => item.marks.includes(n)))) problems.push('Written against a structure, so it may be drawn over it: check where it goes.');
     if (!item.sure && item.kind !== 'other' && !made) problems.push(item.note ? `The AI model is unsure: ${item.note}` : 'The AI model is unsure of this one.');
@@ -217,7 +217,15 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     for (const r of rows) void check(r);
   }
 
-  const ticks = (on: boolean) => { for (const r of rows ?? []) { r.tick.checked = on && !r.tick.disabled; r.off = !on; } counted(); };
+  const ticks = (on: boolean) => { 
+    for (const r of rows ?? []) {
+      // (of two structures read from the same ink one is likely wrong: the one checked stays, else the first is; both only by hand)
+      const twin = on && !r.tick.checked && rows!.some((o) => o !== r && o.tick.checked && sameInk(o.item, r.item));
+      r.tick.checked = on && !r.tick.disabled && !twin;
+      r.off = !on;
+    }
+    counted();
+  };
   all.addEventListener('click', () => ticks(true));
   none.addEventListener('click', () => ticks(false));
   cancel.addEventListener('click', () => void leave());
@@ -235,6 +243,9 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   go.focus();
   return closed;
 }
+
+/** Two structures read from some of the same ink. */
+const sameInk = (a: InkItem, b: InkItem): boolean => a.kind === 'structure' && b.kind === 'structure' && a.marks.some((n) => b.marks.includes(n));
 
 /** Why to look at where an arrow goes; `own`: its lines could be told from what is near them. */
 const arrowDoubts = (item: InkItem & { kind: 'arrow' }, own: boolean): string[] => (!own ? ['Drawn too close to something else to tell its line apart: check where it goes.']

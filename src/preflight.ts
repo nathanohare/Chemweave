@@ -313,6 +313,19 @@ function photosIn(it: Extract<Item, { kind: 'image' }>, drawn: { w: number; h: n
   } catch { return metafile ? 'none' : null; }
 }
 
+/**
+ * An SVG that holds no photo: a drawing of lines, not a picture in the journals' sense. Says whether it has color
+ * (hex, rgb(), hsl() or a named one in an attribute or a style); null for any other picture, or one that can't be read.
+ */
+function drawnInLines(it: Extract<Item, { kind: 'image' }>): { colour: boolean } | null {
+  if (!/^data:image\/svg/i.test(it.src) || photosIn(it, { w: 1, h: 1 }) !== 'none') return null;
+  try {
+    const svg = new TextDecoder().decode(fromDataUrl(it.src).bytes);
+    for (const [, named, plain] of svg.matchAll(/(?:fill|stroke|color)\s{0,20}(?:=\s{0,20}["']|:)\s{0,20}(?:((?:rgb|hsl)a?\([^)"']{0,80}\))|([#\w]{1,30}))/gi)) if (isColour(named ?? plain)) return { colour: true };
+    return { colour: false };
+  } catch { return null; }
+}
+
 /** A picture's resolution at the size it prints (dots per inch), from its own pixels: the lower of
  *  across and down, so a picture stretched one way only is judged by the way it is stretched. */
 export function pictureDpi(it: Extract<Item, { kind: 'image' }>, scale: number): number | null {
@@ -522,8 +535,11 @@ export function preflight(all: Item[], box: Rect, journal: JournalRules, sizeId:
   }
 
   // ------------------------------------------------ colour, and how to send it
-  const coloured = items.some((it) => (it.kind === 'text' && isColour(it.color)) || (it.kind === 'path' && (isColour(it.fill) || isColour(it.stroke?.color))));
-  const kind: PreflightResult['kind'] = images.length ? 'combination' : coloured ? 'colour' : 'line';
+  // (a spectrum or plate kept as an SVG is lines like the rest of the drawing)
+  const lines = images.map(drawnInLines);
+  const coloured = items.some((it) => (it.kind === 'text' && isColour(it.color)) || (it.kind === 'path' && (isColour(it.fill) || isColour(it.stroke?.color))))
+    || lines.some((l) => l?.colour);
+  const kind: PreflightResult['kind'] = lines.some((l) => !l) ? 'combination' : coloured ? 'colour' : 'line';
   const d = journal.dpi;
   const dpi = kind === 'combination' ? (d.combination ?? Math.max(d.line ?? 0, d.photo ?? 0, 300))
     : kind === 'colour' ? Math.max(d.line ?? 0, d.colour ?? 0, d.combination ?? 0, 300)

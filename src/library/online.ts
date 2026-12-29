@@ -284,19 +284,24 @@ const ZOTERO_MOST = 1_000_000;
 /** Read every page of a Zotero list (it gives at most 100 at a time). */
 async function zoteroAll(base: string, link: ZoteroLink, query: string, get: WebGet): Promise<Json[]> {
   const out: Json[] = [];
+  let before = '';
   // (up to and with the page after the last: a library of just so many items is read whole)
   for (let start = 0; start <= ZOTERO_MOST; start += 100) {
     // (the key goes in Zotero's own header, so it is never part of an address shown in a message or kept in a log)
     const url = `${ZOTERO_API}/${link.library}/${base}?format=json&limit=100&start=${start}${query}`;
-    let page: unknown;
+    let page: unknown, text: string;
     try {
-      page = JSON.parse(await get(url, { 'Zotero-API-Key': link.key }));
+      text = await get(url, { 'Zotero-API-Key': link.key });
+      page = JSON.parse(text);
     } catch (e) {
       const why = hideKey(e instanceof Error ? e.message : String(e), link.key);
       throw new Error(/\b40[13]\b/.test(why) ? 'Zotero refused the key: check it at zotero.org/settings/keys (it needs "Allow library access") and the library number.' : `Could not reach Zotero: ${why}`);
     }
     if (!Array.isArray(page)) throw new Error('Zotero sent something other than a list of items. Try again later.');
     const items = page as Json[];
+    // (a server that answers every page with the same one would be asked ten thousand times)
+    if (items.length >= 100 && text === before && (items[0] as { key?: unknown } | null)?.key) throw new Error('Zotero sent the same page of its list twice, so nothing was brought in. Try again later.');
+    before = text;
     out.push(...items);
     if (items.length < 100) return out;
   }

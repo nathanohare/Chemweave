@@ -1287,6 +1287,7 @@ const pagePens: InkPens = {
     const item = (await navigator.clipboard.read()).find((it) => it.types.includes('text/html'));
     return item ? (await item.getType('text/html')).text() : '';
   },
+  reads: () => nativeClipboard,
 };
 /** Whether an AI model is linked (its settings are read after the Draw tab is first shown). */
 let aiLinked = (): boolean => false;

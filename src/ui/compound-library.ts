@@ -258,7 +258,7 @@ export class CompoundLibraryWindow {
   private selected = new Set<string>();
   private anchor: string | null = null;
   /** A drawn structure the list is cut down to (compounds containing it): its SMILES, and the ids that match. */
-  private query: { smiles: string; ids: Set<string> } | null = null;
+  private query: { smiles: string; ids: Set<string>; /** How many the engine gave no answer for. */ unread: number } | null = null;
   private tag = '';
   private pictures = new Map<string, string | null>();
   private off: (() => void) | null = null;
@@ -475,7 +475,7 @@ export class CompoundLibraryWindow {
     this.body.replaceChildren(...rows);
     this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
     this.count.textContent = `${data.compounds.length} compound${data.compounds.length === 1 ? '' : 's'}`;
-    this.queryNote.textContent = this.query ? `Containing ${this.query.smiles}: ${this.query.ids.size} found.` : '';
+    this.queryNote.textContent = this.query ? `Containing ${this.query.smiles}: ${this.query.ids.size} found.${this.query.unread ? ` ${this.query.unread === 1 ? '1 compound' : `${this.query.unread} compounds`} could not be searched: the chemistry engine gave no answer. Search again to try once more.` : ''}` : '';
     this.setInsert();
     this.problem.textContent = this.lib.problem;
     this.problem.hidden = !this.lib.problem;
@@ -571,7 +571,7 @@ export class CompoundLibraryWindow {
     // CH3–[CH2CH2]n–CH3; and a polymer searched for finds those with the same unit)
     const unit = got[0].unit;
     const res = unit ? all.map((c) => c.unit === unit) : await this.host.contains(q, all.map((c) => c.parts ?? c.smiles));
-    this.query = { smiles: q, ids: new Set(all.filter((_, i) => res[i]).map((c) => c.id)) };
+    this.query = { smiles: q, ids: new Set(all.filter((_, i) => res[i]).map((c) => c.id)), unread: all.filter((_, i) => (res[i] ?? null) === null).length };
     this.fill();
   }
 
