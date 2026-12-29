@@ -440,8 +440,8 @@ if (want('mechanism')) {
 if (want('navigation')) {
   const { readFileSync } = await import('node:fs');
   const { browser, page } = await open(url, { width: 1180, height: 820, navigator: true });
-  const text = readFileSync(new URL('../tests/morph/siccanin sequence.cdxml', import.meta.url), 'utf8');
-  await page.evaluate((t) => window.__app.openText(t, 'siccanin sequence.cdxml'), text);
+  const text = readFileSync(new URL('../tests/morph/Hajos-Parrish sequence.cdxml', import.meta.url), 'utf8');
+  await page.evaluate((t) => window.__app.openText(t, 'Hajos-Parrish sequence.cdxml'), text);
   await page.waitForTimeout(800);
   await page.evaluate(() => { window.__app.command('fold-side'); window.__app.renderer.showWarnings = false; });
   await page.waitForTimeout(300);
@@ -597,9 +597,9 @@ if (want('reaction-animation')) {
   const { browser, page } = await open(url);
   // no system save window here: the app downloads the file instead
   await page.evaluate(() => { window.showSaveFilePicker = undefined; });
-  // a test file from cdxmorph's author: a decalone turned in 3-D into its chair, then the ketone taken on to the amine
-  const text = readFileSync(new URL('../tests/morph/turns/decalone addition.cdxml', import.meta.url), 'utf8');
-  await page.evaluate((t) => window.__app.openText(t, 'decalone addition.cdxml'), text);
+  // a test file of ours: trans-2-decalone turned in 3-D into its chair, then reduced to the alcohol and acetylated
+  const text = readFileSync(new URL('../tests/morph/turns/trans-decalone reduction.cdxml', import.meta.url), 'utf8');
+  await page.evaluate((t) => window.__app.openText(t, 'trans-decalone reduction.cdxml'), text);
   await page.evaluate(() => window.__app.command('animate-reaction'));
   await page.waitForTimeout(3000);
   await page.locator('dialog[open] label', { hasText: 'Play back to the start' }).click();

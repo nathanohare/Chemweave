@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 //
 // Reaction animation (ported from cdxmorph by Ryan Shenvi, MIT). The example schemes in
-// tests/morph are cdxmorph's own (MIT), with what cdxmorph 1.47.0's `check` command reports for
-// each: which bonds break and form and which atoms have no partner, with the pairing file
+// tests/morph are textbook reactions drawn with Chemweave, with what cdxmorph 1.47.0's `check`
+// command reports for each: which bonds break and form and which atoms have no partner, with the pairing file
 // (*.check.json) and with automatic matching only (*.auto.json).
 
 import { describe, it, expect } from 'vitest';
@@ -43,6 +43,16 @@ function load(stem: string) {
   return { doc, plan: planOf(doc), r: new Renderer(noCanvas, noCanvas) };
 }
 
+/**
+ * Steps (from 0) where cdxmorph's automatic matching pairs an atom wrongly and ours finds the right
+ * pairs, those of the pairing file.
+ */
+const BY_HAND: Record<string, number[]> = {
+  'Cation-olefin cyclization': [0], // cdxmorph leaves the alkyne's methyl unpaired
+  'Diels-Alder and methanolysis': [1], // cdxmorph opens the anhydride at the wrong C-O bond
+  'Hajos-Parrish sequence': [0], // cdxmorph pairs the methyl group with the new side chain
+};
+
 describe('reaction animation matches cdxmorph', () => {
   for (const stem of stems) {
     it(`${stem}: with its pairing file`, arial(() => {
@@ -60,25 +70,17 @@ describe('reaction animation matches cdxmorph', () => {
     it(`${stem}: matched automatically`, arial(() => {
       const { doc, plan, r } = load(stem);
       const check = JSON.parse(readFileSync(DIR + stem + '.auto.json', 'utf8'));
-      buildSteps(doc, plan, r).forEach((s, i) => {
-        const ours = report(doc, s), want = theirs(check.stages[i]);
-        // siccanin step 3: we also pair the new ring's carbon cdxmorph leaves unpaired, which
-        // carries one more bond; everything else is the same
-        if (stem === 'siccanin sequence' && i === 2) {
-          expect(ours.breaking.every((b) => want.breaking.includes(b))).toBe(true);
-          expect(ours.forming.every((b) => want.forming.includes(b))).toBe(true);
-          return;
-        }
-        expect(ours).toEqual(want);
-      });
+      const byHand = JSON.parse(readFileSync(DIR + stem + '.check.json', 'utf8'));
+      // each step as cdxmorph matches it, or, in the steps named in BY_HAND, as the pairing file has it
+      buildSteps(doc, plan, r).forEach((s, i) => expect(report(doc, s)).toEqual(theirs((BY_HAND[stem]?.includes(i) ? byHand : check).stages[i])));
     }));
   }
 });
 
 describe('saving the pairing', () => {
   it('keeps a step\'s pairing in the CDXML file', arial(() => {
-    const { doc, plan } = load('himbadine to GB29');
-    const [m] = readMapping(doc, readFileSync(DIR + 'himbadine to GB29.mapping.json', 'utf8'), 1);
+    const { doc, plan } = load('Wagner-Meerwein rearrangement');
+    const [m] = readMapping(doc, readFileSync(DIR + 'Wagner-Meerwein rearrangement.mapping.json', 'utf8'), 1);
     const arrow = plan.arrows[0]!;
     doc.edit('Animation pairing', () => doc.updateArrow(arrow, { morph: m }));
     const back = readCdxml(writeCdxml(doc)).doc;
@@ -92,8 +94,8 @@ describe('saving the pairing', () => {
   }));
 
   it('writes and reads cdxmorph mapping files in ChemDraw atom numbers', arial(() => {
-    const { doc } = load('siccanin sequence');
-    const text = readFileSync(DIR + 'siccanin sequence.mapping.json', 'utf8');
+    const { doc } = load('Hajos-Parrish sequence');
+    const text = readFileSync(DIR + 'Hajos-Parrish sequence.mapping.json', 'utf8');
     const steps = readMapping(doc, text, 5);
     const again = readMapping(doc, writeMapping(doc, steps), 5);
     expect(again).toEqual(steps);
@@ -197,7 +199,7 @@ describe('GIF', () => {
 });
 
 describe('turns in 3-D (an equivalency sign)', () => {
-  const T = DIR + 'turns/decalone addition';
+  const T = DIR + 'turns/trans-decalone reduction';
   it('reads the page as a turn and two reactions, as cdxmorph does', arial(() => {
     const { doc } = readCdxml(readFileSync(T + '.cdxml', 'utf8'));
     const check = JSON.parse(readFileSync(T + '.check.json', 'utf8'));
@@ -205,7 +207,7 @@ describe('turns in 3-D (an equivalency sign)', () => {
     expect(plan.groups.length).toBe(check.structures);
     expect(plan.kinds).toEqual(check.stages.map((s: { kind: string }) => s.kind));
     // the 3-D structures guide the two drawings below them and are not steps of their own
-    expect(plan.poses.map((p) => p?.length ?? 0)).toEqual([37, 37, 0, 0]);
+    expect(plan.poses.map((p) => p?.length ?? 0)).toEqual([27, 27, 0, 0]);
     const steps = buildSteps(doc, plan, new Renderer(noCanvas, noCanvas));
     const num = atomNumbers(doc);
     const n = (k: string) => num.get(Number(k))!;
@@ -215,7 +217,7 @@ describe('turns in 3-D (an equivalency sign)', () => {
     expect(turn.turn!.degrees).toBeCloseTo(want.rotation_deg, 1);
     turn.turn!.axis.forEach((v, i) => expect(v).toBeCloseTo(want.axis[i], 3));
     expect(turn.turn!.rmsd).toBeCloseTo(want.fit_rmsd_pt, 2);
-    expect(turn.turn!.notTurning).toBe(want.not_turning);
+    expect(turn.turn!.notTurning).toBe(want.not_turning ?? 0);
     // the same drawn atoms pair (cdxmorph lists them by its node ids; ours by AtomID)
     const ids = new Map<string, string>();
     for (const [id, v] of sourceAttr(doc, 'id')) ids.set(v, String(id));
@@ -239,7 +241,7 @@ describe('turns in 3-D (an equivalency sign)', () => {
   it('keeps the 3-D coordinates when the drawing is saved', () => {
     const { doc } = readCdxml(readFileSync(T + '.cdxml', 'utf8'));
     const again = readCdxml(writeCdxml(doc)).doc;
-    expect([...again.atoms.values()].filter((a) => a.xyz).length).toBe(74);
+    expect([...again.atoms.values()].filter((a) => a.xyz).length).toBe(54);
   });
 
   it('without the 3-D structures, carries the atoms across the page', arial(() => {
@@ -251,6 +253,6 @@ describe('turns in 3-D (an equivalency sign)', () => {
     const [turn] = buildSteps(doc, plan, new Renderer(noCanvas, noCanvas));
     expect(turn.turn).toBeUndefined();
     expect(turn.opt.place).toBeUndefined();
-    expect(stepSummary(turn).paired).toBe(12);
+    expect(stepSummary(turn).paired).toBe(11);
   }));
 });
