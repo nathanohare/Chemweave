@@ -50,10 +50,15 @@ export function tagEnd(text: string, i: number): number {
 
 /** A photo with this few pixels across or down (or this few both ways) is a color or a run of shades stretched over a fill, not a photo to be sharp. */
 const STRIP_PIXELS = 2, FILL_PIXELS = 8;
-/** Photos drawn by reference (<use>) looked at, at most: past these it isn't said how sharp the picture is. */
+/** Photos drawn by reference (<use>) kept and looked at, at most, in all: past these it isn't said how sharp the picture is. */
 const MOST_USES = 20_000;
+/** SVG pictures one inside another. */
+const MOST_NESTED = 4;
+/** Pixels to a unit of length (CSS Values and Units 4, 6.2). */
+const UNIT: Record<string, number> = { '': 1, px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 96 / 72, pc: 16 };
 /** And elements one inside another. */
 const MOST_DEEP = 1000;
+const IMAGE_TAG = /<(?:\w{1,20}:)?image\b/i;
 /** What is drawn only where something else asks for it. */
 const APART = /^(?:defs|symbol|pattern|clipPath|mask|marker)$/;
 
@@ -69,15 +74,21 @@ function fineness(p: { px: { w: number; h: number }; w: number; h: number; fit: 
  * The fewest pixels to one unit any photo in the SVG has, when the whole SVG is drawn `drawn.w` by `drawn.h` units;
  * 'none' when it draws no photo, null when that can't be told. `size`: the SVG's in pixels, for one without a viewBox.
  */
-export function photoResolution(svg: string, size: { w: number; h: number } | undefined, drawn: { w: number; h: number }): number | 'none' | null {
-  if (!/<(?:\w{1,20}:)?image\b/i.test(svg)) return 'none';
+export function photoResolution(svg: string, size: { w: number; h: number } | undefined, drawn: { w: number; h: number }, deep = 0): number | 'none' | null {
+  if (!IMAGE_TAG.test(svg)) return 'none';
   type Photo = Parameters<typeof fineness>[0];
   /** An element still open: its transform with all round it, and, in one drawn by reference, what it holds. */
-  interface Open { m: M; box: { w: number; h: number }; apart: boolean; hidden: boolean; id?: string }
-  const top: Open = { m: [1, 0, 0, 1], box: { w: NaN, h: NaN }, apart: false, hidden: false };
+  interface Open { m: M; round: M; box: { w: number; h: number }; apart: boolean; hidden: boolean; id?: string }
+  const top: Open = { m: [1, 0, 0, 1], round: [1, 0, 0, 1], box: { w: NaN, h: NaN }, apart: false, hidden: false };
   const open: Open[] = [top];
-  /** The photos by the names they, or what holds them, can be asked for, each with its size there. */
+  /** The names something in the picture asks for: only their photos are kept, as every group can have a name. */
+  const asked = new Set<string>();
+  for (const [, , id] of svg.matchAll(/href\s{0,20}=\s{0,20}(["'])\s{0,20}#([^"'\s]{1,200})/g)) asked.add(id);
+  /** The open elements asked for by name, the outermost first. */
+  const wanted: Open[] = [];
+  /** The photos by the names they, or what holds them, are asked for, each with its size there; and how many there are in all. */
   const named = new Map<string, { photo: Photo | null; m: M }[]>();
+  let kept = 0;
   const uses: { of: string; m: M }[] = [];
   const pattern = /<(?:\w{1,20}:)?pattern\b/.test(svg);
   let root = true, least = Infinity, unread = false;
@@ -92,16 +103,16 @@ export function photoResolution(svg: string, size: { w: number; h: number } | un
     if (end < 0) break;
     const tag = close ? '' : svg.slice(at, end + 1);
     at = end + (close.length || 1);
-    if (tag.startsWith('</')) { if (open.length > 1) open.pop(); continue; }
+    if (tag.startsWith('</')) { if (open.length > 1 && open.pop() === wanted[wanted.length - 1]) wanted.pop(); continue; }
     const name = /^<(?:[\w-]{1,20}:)?([a-zA-Z]\w{0,40})/.exec(tag)?.[1];
     if (!name) continue;
     const up = open[open.length - 1], t = attr(tag, 'transform'), id = attr(tag, 'id');
     // (one sized by a style isn't followed)
     const own: M = /transform\s*:/.test(attr(tag, 'style') ?? '') ? [NaN, 0, 0, NaN] : t ? sizing(t) : [1, 0, 0, 1];
-    const it: Open = { m: times(up.m, own), box: up.box, apart: up.apart || APART.test(name), hidden: up.hidden || attr(tag, 'display') === 'none' || /display\s*:\s*none/.test(attr(tag, 'style') ?? ''), id };
+    const it: Open = { m: times(up.m, own), round: up.m, box: up.box, apart: up.apart || APART.test(name), hidden: up.hidden || attr(tag, 'display') === 'none' || /display\s*:\s*none/.test(attr(tag, 'style') ?? ''), id };
     const length = (which: 'width' | 'height', all: number): number => {
-      const v = attr(tag, which)?.trim() ?? '', n = /^(\d{1,12}(?:\.\d{0,20})?|\.\d{1,20})(px|%)?$/i.exec(v);
-      return !v || v === 'auto' ? 0 : !n ? NaN : n[2] === '%' ? (Number(n[1]) / 100) * all : Number(n[1]);
+      const v = attr(tag, which)?.trim() ?? '', n = /^\+?(\d{1,12}(?:\.\d{0,20})?|\.\d{1,20})(px|in|cm|mm|q|pt|pc|%)?$/i.exec(v);
+      return !v || v === 'auto' ? 0 : !n ? NaN : n[2] === '%' ? (Number(n[1]) / 100) * all : Number(n[1]) * UNIT[(n[2] ?? '').toLowerCase()];
     };
     if (name === 'svg' || name === 'symbol') {
       const b = attr(tag, 'viewBox')?.trim().split(/[\s,]+/).map(Number), box = b && b[2] > 0 && b[3] > 0 ? { w: b[2], h: b[3] } : null;
@@ -119,26 +130,31 @@ export function photoResolution(svg: string, size: { w: number; h: number } | un
     if (name === 'use' && !it.hidden) uses.push({ of: attr(tag, 'href')?.trim().replace(/^#/, '') ?? '', m: it.m });
     if (name.toLowerCase() === 'image' && !it.hidden) {
       const href = attr(tag, 'href') ?? '';
-      let px: { w: number; h: number } | null = null;
-      try { if (href.startsWith('data:')) { const got = fromDataUrl(href.replace(/&#(?:10|13|xA|xD);|\s+/gi, '')); px = imageSize(got.bytes, got.mime); } } catch { /* unread below */ }
-      if (!/^data:image\/svg/i.test(href) && !(px && (Math.min(px.w, px.h) <= STRIP_PIXELS || Math.max(px.w, px.h) <= FILL_PIXELS))) {
+      let px: { w: number; h: number; own?: { w: number; h: number } } | null = null, none = false;
+      if (/^data:image\/svg/i.test(href)) {
+        // (a picture of lines of its own: the photos in it count as one of as many pixels as they give it)
+        const inner = deep < MOST_NESTED ? photoInside(href, deep + 1) : null;
+        if (inner === 'none') none = true; else px = inner;
+      } else try { if (href.startsWith('data:')) { const got = fromDataUrl(href.replace(/&#(?:10|13|xA|xD);|\s+/gi, '')); px = imageSize(got.bytes, got.mime); } } catch { /* unread below */ }
+      if (!none && !(px && !px.own && (Math.min(px.w, px.h) <= STRIP_PIXELS || Math.max(px.w, px.h) <= FILL_PIXELS))) {
         // (a side not given follows from the other, or is the photo's own)
         let w = length('width', it.box.w), h = length('height', it.box.h);
-        if (px && !w && !h) ({ w, h } = px); else if (px) { w ||= (h * px.w) / px.h; h ||= (w * px.h) / px.w; }
+        if (Number.isNaN(w) || Number.isNaN(h)) px = null; else if (px && !w && !h) ({ w, h } = px.own ?? px); else if (px) { w ||= (h * px.w) / px.h; h ||= (w * px.h) / px.w; }
         const photo = px && w > 0 && h > 0 ? { px, w, h, fit: attr(tag, 'preserveAspectRatio') ?? '' } : null;
         if (!it.apart) see(photo, it.m);
-        for (const o of [...open.filter((x) => x.id).slice(-50), ...(id ? [it] : [])]) {
+        for (const o of id && asked.has(id) ? [...wanted, it] : wanted) {
+          // (told to the person as not known, not worked on without end: a picture made to have millions)
+          if (++kept > MOST_USES) return null;
           const list = named.get(o.id!) ?? [];
           named.set(o.id!, list);
           // (as in there: what is round the element asked for isn't round it where it is used)
-          const round = o === it ? up.m : open[Math.max(0, open.indexOf(o) - 1)].m;
-          if (list.length < MOST_USES) list.push({ photo, m: times(inverse(round), it.m) });
+          list.push({ photo, m: times(inverse(o.round), it.m) });
         }
         // (a pattern's photo is drawn by the fills that name it)
         if (it.apart && pattern) unread = true;
       }
     }
-    if (!tag.endsWith('/>')) open.push(it);
+    if (!tag.endsWith('/>')) { open.push(it); if (id && asked.has(id)) wanted.push(it); }
     if (open.length > MOST_DEEP) return null;
   }
   let looks = 0;
@@ -147,4 +163,16 @@ export function photoResolution(svg: string, size: { w: number; h: number } | un
     see(p.photo, times(u.m, p.m));
   }
   return Number.isFinite(least) ? least : unread ? null : 'none';
+}
+
+/** The photos of an SVG picture inside another as one photo: its own size, and the pixels that its coarsest photo gives all of it. */
+function photoInside(href: string, deep: number): { w: number; h: number; own: { w: number; h: number } } | 'none' | null {
+  try {
+    const got = fromDataUrl(href.replace(/&#(?:10|13|xA|xD);/gi, '')), text = new TextDecoder().decode(got.bytes);
+    if (!IMAGE_TAG.test(text)) return 'none';
+    const own = imageSize(got.bytes, got.mime);
+    if (!own) return null;
+    const by = photoResolution(text, own, own, deep);
+    return typeof by === 'number' ? { w: own.w * by, h: own.h * by, own } : by;
+  } catch { return null; }
 }

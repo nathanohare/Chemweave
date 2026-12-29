@@ -150,6 +150,31 @@ describe('text changed in the Send Feedback window while it is being sent', () =
     expect(next.querySelector<HTMLInputElement>('input[type=text]')!.value).toBe(waiting ? 'Add a ring tool' : 'Wedge flips when pasted');
     if (waiting) expect(next.querySelector('textarea')!.value).toContain('Wedge flips when pasted');
   });
+  it('does not go into an earlier draft that is for everyone without making that private', async () => {
+    let answer: (v: { number: number; visibility: 'private' }) => void = noop;
+    const w = new FeedbackDialog({
+      openWebPage: noop, copyText: async () => undefined, about: () => ({ Version: '1' }), pagePicture: () => null, relay: 'https://relay.example',
+      send: () => new Promise((r) => { answer = r; }),
+    } as never);
+    w.open('idea');
+    const first = document.querySelector<HTMLDialogElement>('dialog.feedback-dialog')!;
+    first.querySelector<HTMLInputElement>('input[type=text]')!.value = 'Add a ring tool';
+    first.querySelector<HTMLButtonElement>('[data-vis="public"]')!.click();
+    button(first, 'Close').click();
+    w.open('problem', { title: 'Error' });
+    const d = document.querySelector<HTMLDialogElement>('dialog.feedback-dialog')!, title = d.querySelector<HTMLInputElement>('input[type=text]')!;
+    title.value = 'Wedge flips';
+    d.querySelector('form')!.requestSubmit();
+    await tick();
+    title.value = 'Wedge flips when pasted';
+    answer({ number: 7, visibility: 'private' });
+    await tick();
+    expect(d.textContent).toContain('it is now set to be private');
+    button(d, 'Send Another').click();
+    const next = [...document.querySelectorAll<HTMLDialogElement>('dialog.feedback-dialog[open]')].at(-1)!;
+    expect(next.querySelector('[data-vis="public"]')!.getAttribute('aria-checked')).toBe('false');
+    expect(next.querySelector('[data-vis="private"]')!.getAttribute('aria-checked')).toBe('true');
+  });
 });
 
 describe('an R-group table pasted with two headings that read alike', () => {
@@ -275,6 +300,9 @@ describe('lines pasted into the Energy Diagram window with remarks beside the en
     const two = await open([A, B], 'SM\t0\treference\t\nTS\t12\tnot confirmed\t-');
     expect((await two.got)!.paths.map((p) => p.points.map((x) => [x.label, x.g]))).toEqual([[['SM', 0], ['TS', 12]], [['b1', 3], ['b2', 4]]]);
     expect(two.said).toMatch(/was left out/);
+    // ("n.d." for every energy says that there are none: the old ones go)
+    const none = await open([A, B], 'SM\t0\tb1\tn.d.\nTS\t12\tb2\t-');
+    expect((await none.got)?.paths.flatMap((p) => p.points.map((x) => x.g)) ?? []).not.toContain(3);
     expect((await open([A], 'SM\t\tSM-cat\t\nTS\t\tTS-cat\t')).cells).toHaveLength(2);
   });
 });
@@ -381,6 +409,27 @@ describe('the journal check of a drawing with a photo in it', () => {
     expect(dpi(image('width="100%" height="100%"'))).toBeCloseTo(600, 5);
     expect(dpi(`<g transform="scale(0.1)">${image('')}</g>`)).toBeCloseTo(1000, 4);
     expect(dpi(`<g data-x="1>0" transform="scale(0.5)">${image('width="200" height="100"')}</g>`)).toBeCloseTo(1200, 4);
+  });
+
+  it('reads sizes in inches and millimeters, and a photo in an SVG picture inside', () => {
+    const dpi = (inside: string) => pictureDpi(picture(svg(inside)), 1), photo = png(1200, 600);
+    // (96 pixels to the inch: CSS Values and Units 4, 6.2; the whole width is 2 inches and 200 units)
+    for (const [w, h] of [['1in', '0.5in'], ['25.4mm', '12.7mm'], ['1in', '']]) expect([w, dpi(`<image width="${w}" height="${h}" href="${photo}"/>`)]).toEqual([w, expect.closeTo(1250, 4)]);
+    // one side in a unit that isn't known here is not worked out from the other: the drawing's own size counts, 96 to the inch
+    expect(dpi(`<image width="10vw" height="50" href="${photo}"/>`)).toBeCloseTo(96, 5);
+    const inner = (inside: string) => `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">${inside}</svg>`)}`;
+    expect(dpi(`<image width="200" height="100" href="${inner(`<image width="40" height="20" href="${photo}"/>`)}"/>`)).toBeCloseTo(600, 4);
+    expect(dpi(`<image width="200" height="100" href="${inner('<path d="M0 0L9 9"/>')}"/>`)).toBeNull();
+  });
+
+  it('is quick for a picture made to have photos under thousands of names', () => {
+    const named = '<g id="a">'.repeat(60) + `<image width="9" height="9" href="${png(9, 9)}"/>`.repeat(30_000) + '</g>'.repeat(60);
+    const unnamed = '<g>'.repeat(60) + '<use href="#a"/>' + '<image width="9" height="9"/>'.repeat(30_000) + '</g>'.repeat(60);
+    const at = performance.now();
+    expect(pictureDpi(picture(svg(named)), 1)).toBeGreaterThan(0);
+    expect(pictureDpi(picture(svg(named.replace('<image', '<use href="#a"/><image'))), 1)).toBeCloseTo(96, 5);
+    expect(pictureDpi(picture(svg(unnamed)), 1)).toBeCloseTo(96, 5);
+    expect(performance.now() - at).toBeLessThan(6000);
   });
 });
 

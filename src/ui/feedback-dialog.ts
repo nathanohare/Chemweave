@@ -356,6 +356,9 @@ export class FeedbackDialog {
       // (an earlier draft waits behind this report: what was typed is put after what it says)
       const kept = held && this.held === held ? held.draft : null;
       if (now && changed && kept) held!.draft = { ...kept, details: [kept.details.trim(), ...parts.map((k) => (now[k] ?? '').trim())].filter(Boolean).join('\n\n') };
+      // (nor does an earlier draft for everyone take the text of a private one with it: it is private from now on)
+      const nowPrivate = changed && !!kept && held!.visibility === 'public' && (r.visibility === 'private' || this.visibility === 'private');
+      if (nowPrivate) held!.visibility = 'private';
       sent();
       if (now && changed) this.draft = { kind: now.kind, title: now.title, details: now.details, steps: now.steps };
       for (const el of [...form.children]) if (el !== h) el.remove();
@@ -371,6 +374,7 @@ export class FeedbackDialog {
       }
       if (email.value.trim()) more.append(r.contact === false ? 'Your report was filed, but your email couldn’t be saved for a reply. ' : `Any reply goes to ${email.value.trim()}. `);
       if (changed) more.append('What you changed while it was being sent is not in it: Send Another opens with your text. ');
+      if (nowPrivate) more.append('Your earlier draft was for everyone; with this text in it, it is now set to be private. ');
       if (r.cut) more.append('The report was long and was shortened; the issue says where it was cut.');
       const row2 = document.createElement('p');
       row2.className = 'ask-buttons';

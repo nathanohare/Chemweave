@@ -2274,7 +2274,9 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         for (const row of rows) row.push({ label: '', g: '' });
       }
       // (remarks beside the energies of one pathway are not written over the energies of the next)
-      const spared = new Set([...texts].filter((p) => p > startPath && p < had && !energies.has(p) && grid.some((_, r) => rows[startRow + r][p].g.trim() !== '')));
+      // (but "-" or "n.d." for the energy of every line says that it has none: those take the place of what was there)
+      const marked = (p: number): boolean => grid.every((cols) => cols.length === 1 || noValueMark(cols[(p - startPath) * 2 + 1] ?? ''));
+      const spared = new Set([...texts].filter((p) => p > startPath && p < had && !energies.has(p) && !marked(p) && grid.some((_, r) => rows[startRow + r][p].g.trim() !== '')));
       const note = $<HTMLParagraphElement>('.energy-import-note');
       if (wanted > paths.length) {
         note.hidden = false;
