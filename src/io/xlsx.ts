@@ -2758,6 +2758,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     numFmts: new Map(stylesDoc ? kids(kid(stylesDoc.documentElement, 'numFmts'), 'numFmt').map((f) => [Number(f.getAttribute('numFmtId')), f.getAttribute('formatCode') ?? 'General']) : []),
     dxfs: dxfEls.map(mainXml),
   };
+  /** The number formats the file defines, by number and by code (keepMoney): gathered once, as a PivotTable can have thousands of value fields. */
+  const saidFormats = new Set<string | number>([...pivotFormats.numFmts.keys(), ...pivotFormats.numFmts.values()]);
   const personsPath = relTarget(NOTES_REL.persons);
   const personsDoc = optionalXml(personsPath, 'The list of people who wrote this file\'s threaded comments was damaged or missing and was left out; the comments were read without their authors\' names.');
   const ssPath = relTarget(RELS.sharedStrings);
@@ -3582,6 +3584,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
 
       // what Excel can't show for itself, where the cells still hold what was saved (wherever Excel moved them)
       let mover: Mover = STILL;
+      /** Is the sheet's filter the one we saved, not one changed or cleared in Excel? */
+      let filterOurs = false;
       // (with where Excel moved every other sheet's cells too, for formulas pointing at them: coordinators #771)
       let full: Mover = STILL;
       // (a reference our copy of a chart or a dashboard has, as Excel moved its cells and named its sheet; one whose place isn't known as it was)
@@ -3654,17 +3658,12 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         for (const k of got.changedAt) changedCells.add(cellOn(s, k));
         for (const k of got.unsure) { unsure.add(k); unsureCells.push(cellOn(s, k)); }
         parts.push({ s, ms, m: full, raw, put: got.put });
-        // (a row shown in Excel meanwhile is no longer left out)
-        if (s.hiddenRows.size) for (const [a, b] of ms.leftOut ?? []) for (let r = a; r <= b; r++) { // bounded: the runs are in order and end within MAX_ROWS (soundModel)
-          const to = mover.row(r);
-          if (to !== null && s.hiddenRows.has(to)) s.setRowHidden(to, true, 'filter');
-        }
         const copied = (ms.extracts ?? []).flatMap((x) => { const to = moveFilter({ range: x, conditions: {} }, mover); return to ? [{ ...to.range, ...(x.rows ? { rows: x.rows } : {}) }] : []; });
         if (copied.length) s.setExtracts(copied);
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
         if (mine && afRange && sameRange(mine.range, afRange)) {
           const i = filters.findIndex((x) => x.s === s);
-          if (i >= 0 && filterAsExcel(mine, filters[i].f, filters[i].marked, !ms.filterMarked) && !clearedInExcel(s, ms, mine, filters[i].f, filters[i].marked)) filters[i].f = overRows(mine, afRange, ms, mover);
+          if (i >= 0 && filterAsExcel(mine, filters[i].f, filters[i].marked, !ms.filterMarked) && !clearedInExcel(s, ms, mine, filters[i].f, filters[i].marked)) { filters[i].f = overRows(mine, afRange, ms, mover); filterOurs = true; }
           else if (i >= 0) filters[i].f = withSubstructures(filters[i].f, mine, filters[i].marked);
         }
       } else if (savedStructures.size) {
@@ -3769,7 +3768,18 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const pick = ours ?? tableFilters.find((x) => x.set) ?? (ms ? undefined : tableFilters[0]);
         // (Excel's, with our substructure tests on the columns Excel still has them on)
         // (over the rows Excel's has now: some may have been added at its end, or taken off)
+        if (ours) filterOurs = true;
         if (pick) filters.push({ s, f: ours && tf ? overRows(tf, ours.range, ms!, mover) : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
+      }
+      // the rows a filter left out, but those shown in Excel meanwhile. Not in the list of a filter changed there, which left
+      // out others: its conditions are asked about them (outline.ts leftOut)
+      if (ms?.leftOut && s.hiddenRows.size) {
+        const was = ms.filter && !filterOurs ? (moveFilter(ms.filter, mover) ?? ms.filter).range : null;
+        const last = was ? Math.max(was.r2, ms.filterTo === undefined ? 0 : mover.row(ms.filterTo) ?? 0, filters.find((x) => x.s === s)?.f.range.r2 ?? 0) : 0;
+        for (const [a, b] of ms.leftOut) for (let r = a; r <= b; r++) { // bounded: the runs are in order and end within MAX_ROWS (soundModel)
+          const to = mover.row(r);
+          if (to !== null && s.hiddenRows.has(to) && !(was && to > was.r1 && to <= last)) s.setRowHidden(to, true, 'filter');
+        }
       }
       let blocks = merges, clear = apart;
       if (tables.length) {
@@ -3806,7 +3816,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const cacheTarget = td ? [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target : undefined;
         const cacheDoc = td && cacheTarget && mayRead(cacheTarget, `${si} ${rid}`, pivotsAgain, () => (pkg.bytes(cacheTarget)?.length ?? 0) / 500) ? pivotCacheOf(cacheTarget) : null;
         const got = td ? readPivot(td, cacheDoc, s.name, cacheDoc && cacheTarget ? pkg.rels(cacheTarget) : undefined, (id) => {
-          if (MONEY_FORMATS[id]) keepMoney((book.excelStyles ??= {}), id, new Set<string | number>([...pivotFormats.numFmts.keys(), ...pivotFormats.numFmts.values()]));
+          if (MONEY_FORMATS[id]) keepMoney((book.excelStyles ??= {}), id, saidFormats);
           return pivotFormats.numFmts.get(id) ?? BUILTIN_FORMATS[id] ?? MONEY_FORMATS[id];
         }) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }

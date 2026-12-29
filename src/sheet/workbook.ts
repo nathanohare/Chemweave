@@ -2399,6 +2399,7 @@ export class Sheet {
       // (a picture another workbook holds can't come, nor what the cell says in its place, #VALUE!: what is there stays)
       if (src?.rich && block.from !== this.wb && input === '#VALUE!') return;
       this.setCell(row, col, { input, structure: src?.structure, style, link: what === 'values' ? old?.link : src?.link, ...(runs ? { runs } : {}), ...compound, ...array, ...rich });
+      if (!block.moved) this.noteCopy(row, col);
       if (what === 'all' && !block.moved && this.pastesColumn(row, col, src, input)) given.push(keyOf(row, col));
       const note = block.notes?.[i]?.[j];
       if (what === 'all' && note) this.setNote(row, col, copyNote(note));
@@ -2841,6 +2842,7 @@ export class Sheet {
         // (a picture placed in the cell goes with it, as in Excel)
         const rich = (same || !s.cell?.input) && s.cell?.rich && input === s.cell.input ? { rich: { ...s.cell.rich } } : {};
         this.setCell(r, c, { input, structure: s.cell?.structure, style: this.filledStyle(s.r, s.c, r, c), link: s.cell?.link, ...(runs ? { runs } : {}), ...(same && s.cell?.compound ? { compound: s.cell.compound } : {}), ...array, ...rich });
+        this.noteCopy(r, c);
       }
     }
     this.takeColumns(again);
@@ -2902,6 +2904,18 @@ export class Sheet {
     const place = { column, at: { row, col } as At, last: { row, col }, stop: () => { this.followed.delete(place); } };
     this.followed.add(place);
     return place;
+  }
+  /** Who is told of each cell a structure is copied to while its drawing is open (watchCopies). */
+  private copyWatchers = new Set<(row: number, col: number, st: Structure) => void>();
+  /** Be told of each cell a structure is copied to (pasted, filled, by Advanced Filter), but not of one cut or sorted to another cell. Returns what ends it. */
+  watchCopies(told: (row: number, col: number, st: Structure) => void): () => void {
+    this.copyWatchers.add(told);
+    return () => { this.copyWatchers.delete(told); };
+  }
+  /** A copy was put in this cell: tells those watching, when it is a structure. */
+  noteCopy(row: number, col: number): void {
+    const st = this.copyWatchers.size ? this.cell(row, col)?.structure : undefined;
+    if (st) for (const told of this.copyWatchers) told(row, col, st);
   }
   /** Move the cells followed as rows or columns go in or out; noted with the change, so Undo and Redo move them too. */
   private moveFollowed(axis: 'row' | 'col', to: Shift['to']): void {

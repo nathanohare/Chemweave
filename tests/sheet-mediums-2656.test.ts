@@ -10,10 +10,11 @@ import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { readChartXml } from '../src/io/xlsx-chart';
 import { chartFromRange, type Chart, type SeriesData } from '../src/sheet/chart';
 import { advancedRows, applyAdvancedFilter, extractCovers, replaceCell, type FindOptions } from '../src/sheet/data-tools';
+import { filterTest } from '../src/sheet/filter-value';
 import { clearOutline, group, outlineGroups, setCollapsed } from '../src/sheet/outline';
 import { paginate, type SheetSizes } from '../src/sheet/page-setup';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
-import { readSource } from '../src/sheet/pivot-sheet';
+import { readSource, writePivot } from '../src/sheet/pivot-sheet';
 import type { Query } from '../src/sheet/query';
 import { wouldCover, writeResult } from '../src/sheet/query-sheet';
 import type { Range } from '../src/sheet/refs';
@@ -49,6 +50,26 @@ beforeEach(() => { stubBrowser(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
 describe('spreadsheet faults (coordinators #2656)', () => {
+  it('leaves a copy made while a structure is being drawn alone when the one drawn is deleted', () => {
+    const { priv, wb } = rig(), s = wb.sheet;
+    let done: (c: unknown) => void = () => {};
+    priv.host.editStructure = (_c: unknown, _t: string, cb: (c: unknown) => void) => { done = cb; };
+    const text = (r: number, c: number) => s.cell(r, c)?.structure?.contents.captions[0].runs[0].text;
+    const start = () => { wb.edit('t', () => { s.clear(R(0, 0, 9, 9), 'all'); s.setCell(1, 0, { input: '', structure: { contents: drawing('N'), smiles: 'N' } } as never); }); priv.drawStructure(1, 0); };
+    for (const copy of [() => s.paste({ row: 0, col: 2 }, s.copy(R(1, 0))), () => s.fill(R(1, 0), R(0, 0, 1, 0))]) {
+      start();
+      wb.edit('Copy', copy);
+      wb.edit('Delete', () => s.deleteRows(1));
+      done(drawing('O'));
+      expect([text(0, 2) ?? text(0, 0), [...s.cells.values()].filter((c) => c.structure).length]).toEqual(['N', 2]);
+    }
+    // (one cut to another cell is still the one drawn)
+    start();
+    wb.edit('Cut', () => s.move(R(1, 0), { row: 4, col: 3 }));
+    done(drawing('O'));
+    expect([text(4, 3), [...s.cells.values()].filter((c) => c.structure).length]).toEqual(['O', 1]);
+  });
+
   it('leaves a copy of a structure alone when the row of the one being drawn is deleted', () => {
     for (const blank of [false, true]) {
       const { priv, wb } = rig(), s = wb.sheet;
@@ -96,6 +117,25 @@ describe('spreadsheet faults (coordinators #2656)', () => {
     expect(styles).not.toMatch(/<numFmt /);
   });
 
+  it('gathers a file’s number formats once, not for every value field of a PivotTable', async () => {
+    const { wb, s } = book([['Kind', 'n'], ['a', '1'], ['b', '2']]);
+    const values = Array.from({ length: 40 }, () => ({ field: 'n', fn: 'sum' as const }));
+    wb.edit('p', () => { const pt: PivotTable = { id: newPivotId(), name: 'P', source: '=Sheet1!$A$1:$B$3', at: { row: 5, col: 0 }, rows: ['Kind'], cols: [], filters: [], values, hidden: {}, layout: 'compact', subtotals: true, grandRows: true, grandCols: true }; s.setPivots([pt]); expect(typeof writePivot(s, pt)).toBe('object'); });
+    let listed = 0;
+    const all = Map.prototype.values;
+    const spy = vi.spyOn(Map.prototype, 'values').mockImplementation(function (this: Map<unknown, unknown>) { if (this.get(200) === '0.0000" mark"') listed++; return all.call(this); });
+    try {
+      await reopened(wb, (files) => {
+        const table = Object.keys(files).find((n) => /pivotTable\d+\.xml$/.test(n))!;
+        files[table] = strToU8(strFromU8(files[table]).replace(/<dataField ([^>]*?)(?: numFmtId="\d+")?(\/?)>/g, '<dataField $1 numFmtId="44"$2>'));
+        const x = strFromU8(files['xl/styles.xml']);
+        files['xl/styles.xml'] = strToU8(x.replace(/<numFmts[^>]*>.*?<\/numFmts>/, '').replace(/(<styleSheet[^>]*>)/, '$1<numFmts count="1"><numFmt numFmtId="200" formatCode="0.0000&quot; mark&quot;"/></numFmts>'));
+      });
+    } finally { spy.mockRestore(); }
+    expect(listed).toBeGreaterThan(0);
+    expect(listed).toBeLessThan(10);
+  });
+
   it('asks before an Advanced Filter copy covers what was typed over an earlier copy', async () => {
     const { wb, s } = book([['n', '', '', 'n'], ['1', '', '', '>=2'], ['2'], ['3'], ['4']]);
     const f = { list: R(0, 0, 4, 0), criteria: R(0, 3, 1, 3), copyTo: { row: 0, col: 6 } };
@@ -130,6 +170,16 @@ describe('spreadsheet faults (coordinators #2656)', () => {
     expect(after((s) => s.setInput(3, 6, '99'))).toEqual([true, ...left]);
   });
 
+  it('asks before an Advanced Filter copy covers a Compound card put on an earlier copy', () => {
+    const { wb, s } = book([['x', '', '', 'x', '', ''], ['a'], ['b'], ['c']]);
+    const f = { list: R(0, 0, 3, 0), criteria: R(0, 3, 1, 3), copyTo: { row: 0, col: 5 } };
+    wb.edit('t', () => s.setInput(1, 3, '<>q'));
+    wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, f); });
+    expect(extractCovers(s, f, 3)).toBe(false);
+    wb.edit('Compound', () => s.setCompound(3, 5, { cid: 1, name: 'c', fields: {} }));
+    expect([extractCovers(s, f, 3), extractCovers(s, f, 1)]).toEqual([true, true]);
+  });
+
   it('reads a criteria range of whole columns by the cells in use', () => {
     const { s } = book([['n', '', '', 'n'], ['1', '', '', '>=2'], ['2']]);
     const input = s.effectiveInput.bind(s);
@@ -147,6 +197,17 @@ describe('spreadsheet faults (coordinators #2656)', () => {
     const logs = vi.spyOn(Math, 'log10');
     const drawn = (n: number) => { logs.mockClear(); drawChart(new VectorContext(), c, [of(N, 0), ...Array.from({ length: n }, (_, i) => of(2, i + 1))], 480, 290); return logs.mock.calls.length; };
     expect(drawn(fits) - drawn(1)).toBeLessThan(2 * N);
+  });
+
+  it('draws trendlines carried far past their stacked lines without listing every category under each', () => {
+    const N = 40_000, fits = 6;
+    const c = { id: 1, kind: 'line', stacked: true, x: {}, y: { log: true }, legend: 'none', at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 480, h: 290, series: Array.from({ length: fits + 1 }, (_, i) => ({ y: 'A1:A2', ...(i ? { fit: { kind: 'linear', forward: N } } : {}) })) } as unknown as Chart;
+    const of = (n: number, index: number) => ({ name: 's', cats: Array.from({ length: n }, (_, i) => String(i)), xs: Array.from({ length: n }, (_, i) => i + 1), ys: Array.from({ length: n }, (_, j) => (j === 12_345 ? 1000 : 1)), color: '#4472c4', index }) as unknown as SeriesData;
+    const logs = vi.spyOn(Math, 'log10');
+    drawChart(new VectorContext(), c, [of(N, 0), ...Array.from({ length: fits }, (_, i) => of(2, i + 1))], 480, 290);
+    expect(logs.mock.calls.length).toBeLessThan(fits * 2 * N);
+    // (the peak of the long series is still under them)
+    expect(logs.mock.calls.some(([v]) => v > 1000 && v < 1100)).toBe(true);
   });
 
   it('keeps the secondary axis of a combo chart whose second category axis is reversed', () => {
@@ -179,6 +240,12 @@ describe('spreadsheet faults (coordinators #2656)', () => {
       await vi.waitFor(() => { expect(s.hiddenRows.size).toBe(1); });
       expect(order.filter((_, i) => !s.hiddenRows.has(i + 1))).toEqual(['20 min']);
     }
+  });
+
+  it('filters a column whose row labels name several units by each row’s own', () => {
+    const { wb, s } = book([['Stock', 'Amount'], ['Acid (M)', '1'], ['Base (mM)', '20']]);
+    wb.edit('f', () => { s.setFilter({ range: R(0, 0, 2, 1), conditions: {} }); s.setCondition(1, filterTest(s, { r1: 1, r2: 2 }, 1, '<', '30 mM')); });
+    expect([...s.hiddenRows.keys()]).toEqual([1]);
   });
 
   it('keeps the unit of a value merged into an empty cell of another unit’s column', () => {
@@ -237,6 +304,13 @@ describe('spreadsheet faults (coordinators #2656)', () => {
     expect([t.hiddenRows.get(4), t.hiddenRows.has(2), t.hiddenRows.get(2) === 'filter']).toEqual(['filter', true, false]);
     back.edit('Clear Outline', () => clearOutline(t, 'row'));
     expect([...t.hiddenRows.keys()]).toEqual([4]);
+    // (the filter changed in Excel: it leaves out others, by its own condition; taken off there, none)
+    const sheet = (files: Record<string, Uint8Array>, change: (x: string) => string) => { const x = strFromU8(files['xl/worksheets/sheet1.xml']), y = change(x); expect(y).not.toBe(x); files['xl/worksheets/sheet1.xml'] = strToU8(y); };
+    for (const [change, left] of [[(x: string) => x.replace('operator="greaterThanOrEqual" val="3"', 'operator="lessThan" val="4"'), [2]], [(x: string) => x.replace(/<autoFilter.*?<\/autoFilter>/, ''), []]] as const) {
+      const other = await reopened(wb, (files) => sheet(files, change)), o = other.sheet;
+      other.edit('Clear Outline', () => clearOutline(o, 'row'));
+      expect([...o.hiddenRows.keys()].filter((r) => r >= 2 && r <= 4)).toEqual(left);
+    }
   });
 });
 

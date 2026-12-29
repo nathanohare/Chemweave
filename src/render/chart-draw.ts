@@ -639,11 +639,31 @@ export function stackLines(data: SeriesData[]): SeriesData[] {
 /** What one series of a stacked line chart sits on: points along the categories (1 is the first), as logarithms where the axis is one and they all have one. */
 interface StackBase { pts: [number, number][]; log: boolean }
 
+/** How many stretches a long line is thinned to: more than a chart is pixels wide. */
+const STRETCHES = 2000;
+
+/**
+ * The points of a line that show: all of them, or along a very long one the first, lowest, highest and last of each short
+ * stretch, so its peaks stay. `value` gives a point's height and `point` the point listed.
+ */
+function peaksKept(n: number, value: (j: number) => number, point: (j: number) => [number, number]): [number, number][] {
+  if (n <= 4 * STRETCHES) return Array.from({ length: n }, (_, j) => point(j));
+  const out: [number, number][] = [];
+  for (let k = 0; k < STRETCHES; k++) {
+    const from = Math.floor((k * n) / STRETCHES), to = Math.floor(((k + 1) * n) / STRETCHES);
+    let low = from, high = from;
+    for (let j = from + 1; j < to; j++) { if (value(j) < value(low)) low = j; if (value(j) > value(high)) high = j; }
+    for (const j of new Set([from, Math.min(low, high), Math.max(low, high), to - 1])) out.push(point(j));
+  }
+  return out;
+}
+
 /**
  * What each series with a fitted line sits on in a stacked line chart (null for the others): the values of the series
  * before it (what its own values are added to when it is drawn), as far as the longest series goes, joined as the line of
  * the series before it is, straight or smoothed (up to where that line ends), and on the axis it is drawn on. `reach`: how
  * far along the categories a series' fitted line goes; what is past it is not listed (one long series can have many short ones fitted beside it).
+ * Along very many categories, only the points that show are listed (peaksKept).
  */
 function stackBases(data: SeriesData[], wanted: (i: number) => boolean, reach: (i: number) => number, smooth: (i: number) => boolean, logAxis: boolean): (StackBase | null)[] {
   if (!data.some((_, i) => wanted(i))) return data.map(() => null);
@@ -654,9 +674,10 @@ function stackBases(data: SeriesData[], wanted: (i: number) => boolean, reach: (
       const log = logAxis && run.every((v) => v > 0);
       // (and three more points, which a smoothed line bends by)
       const far = Math.max(0, Math.min(run.length, Math.ceil(reach(i)) + 3));
-      const pts = run.slice(0, far).map((v, j): [number, number] => [j + 1, log ? Math.log10(v) : v]);
       const end = i > 0 && smooth(i - 1) ? Math.min(far, data[i - 1].ys.length) : 0;
-      base = { pts: end ? smoothPoints(pts.slice(0, end)).concat(pts.slice(end)) : pts, log };
+      const point = (j: number): [number, number] => [j + 1, log ? Math.log10(run[j]) : run[j]];
+      const curve = end ? smoothPoints(Array.from({ length: end }, (_, j) => point(j))) : [];
+      base = { pts: peaksKept(curve.length, (j) => curve[j][1], (j) => curve[j]).concat(peaksKept(far - end, (j) => run[end + j], (j) => point(end + j))), log };
     }
     d.ys.forEach((v, j) => { if (Number.isFinite(v)) run[j] += v; });
     return base;
