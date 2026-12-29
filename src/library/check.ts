@@ -129,9 +129,14 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
       // (a structure of the file the engine says nothing of may be the entry's own)
       if ([...whole, ...read].some(silent)) for (const c of entries) { unanswered.add(c.id); partly.add(c.id); }
       const places = older.map((o) => placed(o.of.older!, o.of.atoms));
-      for (const c of entries) {
+      // (by what older versions saved each as: an entry looks only at those that may be it)
+      const savedAs = new Map<string, { o: (typeof older)[number]; k: number }[]>();
+      older.forEach((o, k) => { for (const s of new Set(then[k])) if (s) { const had = savedAs.get(s); if (had) had.push({ o, k }); else savedAs.set(s, [{ o, k }]); } });
+      for (const [n, c] of entries.entries()) {
+        // (the window gets its turn, to show how far it is and to take Cancel)
+        if (n && n % BATCH === 0) { await new Promise<void>((r) => { setTimeout(r, 0); }); if (deps.progress?.(done, total) === false) return null; }
         if (all.has(c.smiles)) itself.add(c.id);
-        const mine = older.flatMap((o, k) => (o.now !== c.smiles && then[k].includes(c.smiles) ? [{ o, k }] : []));
+        const mine = (savedAs.get(c.smiles) ?? []).filter(({ o }) => o.now !== c.smiles);
         if (!mine.length) continue;
         const own = drawingOf(c), at = own && placed(own, own.atoms.keys());
         const label = c.files.find((f) => f.path === path)?.label || c.label;
@@ -150,7 +155,13 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
     if (!same.length && itself.has(id)) continue;
     // (one listed by the marks on its atoms: only a repeat group in the file says more of it)
     if (marked.has(id) && !these.some((x) => x.of.counted)) continue;
-    if (new Set(these.map((x) => x.now)).size > 1) { unsure.push({ id, file: these[0].path }); continue; }
+    if (new Set(these.map((x) => x.now)).size > 1) {
+      unsure.push({ id, file: these[0].path });
+      // (its stereo repair would keep the repeat count that is in doubt)
+      const its = problems.find((p) => p.id === id);
+      if (its) its.doubt ??= 'the file shows more than one structure it may be, with a numbered repeat group';
+      continue;
+    }
     const { path, of } = these[0], c = byId.get(id)!;
     const s = await deps.structure(of.older!, { atoms: of.atoms });
     if (!s) unanswered.add(id);

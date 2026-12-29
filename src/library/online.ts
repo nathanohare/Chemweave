@@ -43,8 +43,13 @@ const LONE_NUMBER = /^(?:\s|[,;]|\band\b|&)(?:[\s,;&]|\band\b)*\d+$/i;
 
 /** The ids listed in a line from `at` on, and whether the line has nothing else after `at`. */
 function idsFrom(line: string, at: number, goesOn = false): { ids: string[]; whole: boolean } {
-  const plain = unnumbered(line.slice(at), goesOn);
-  if (plain !== line.slice(at)) return idsFrom(plain, 0);
+  // (a list's numbers may be found once others are gone; no list has more than a few inside one another)
+  // bounded: 4 passes
+  for (let i = 0; i < 4; i++) {
+    const plain = unnumbered(line.slice(at), goesOn);
+    if (plain === line.slice(at)) break;
+    [line, at, goesOn] = [plain, 0, false];
+  }
   const ids: string[] = [];
   let long = false;
   // (a number short enough to be a list's, with a full stop and more text after it, is the next record's: "2. J Am Chem Soc")
@@ -359,9 +364,10 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
   // the references in it say (any can have been put there by hand): it is recorded as no known library's, so no later
   // sync takes it for its own either, until one brings it in again.)
   const mine = (c: LibCollection) => c.zotero === link.library;
-  const gone = lib.collections.filter((c) => c.id.startsWith('z-') && mine(c) && !cols.some((x) => x.id === c.id));
+  const colOf = new Map(cols.map((c) => [c.id, c]));
+  const gone = lib.collections.filter((c) => c.id.startsWith('z-') && mine(c) && !colOf.has(c.id)), goneNow = new Set(gone);
   /** The other libraries' collections, which stay: a reference of this one put in them stays in them. */
-  const others = new Set(lib.collections.filter((c) => c.id.startsWith('z-') && !mine(c) && !cols.some((x) => x.id === c.id)).map((c) => c.id));
+  const others = new Set(lib.collections.filter((c) => c.id.startsWith('z-') && !mine(c) && !colOf.has(c.id)).map((c) => c.id));
   /** Zotero items already counted in this sync (paging can list an item twice when it changes between pages). */
   const counted = new Set<string>();
   let added = 0, updated = 0, version = link.version;
@@ -400,8 +406,8 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
     }
   }
   const known = new Map(lib.collections.map((c) => [c.id, c]));
-  const collections = lib.collections.filter((c) => !gone.includes(c)).map((c) => {
-    const own = cols.find((x) => x.id === c.id);
+  const collections = lib.collections.filter((c) => !goneNow.has(c)).map((c) => {
+    const own = colOf.get(c.id);
     if (own) return own;
     // (a change like any other, just newer than the one kept on disk: at the same time as it, the save's merge
     // would keep that one, without its library, and the next sync would take it for this library's)

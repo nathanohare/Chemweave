@@ -8,6 +8,8 @@ const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in 
 
 /** How long the desktop app has to answer before the path is taken to be on another computer. */
 const ANSWER_MS = 5000;
+/** How many paths the desktop app is asked about at once. */
+const AT_ONCE = 8;
 
 /**
  * Whether reading `path` may ask another computer: a network path as written (`networkPath`), or, in
@@ -31,7 +33,11 @@ export async function onAnotherComputer(path: string): Promise<boolean> {
  * share, or in the workspace's own folder or below it, with no ".." in its path. A file that can't be told to be there counts as elsewhere.
  */
 export async function onOtherComputerThan(path: string, files: readonly string[]): Promise<string[]> {
-  const isFar = await Promise.all(files.map((f) => onAnotherComputer(f)));
+  // (a few at a time: hundreds asked at once would wait on one another past ANSWER_MS, and count as far. A drive that
+  // answers none is waited for once or twice, not for each of its files: the rest count as far then)
+  const isFar: boolean[] = [], until = Date.now() + 2 * ANSWER_MS;
+  // bounded: one step for each AT_ONCE files
+  for (let i = 0; i < files.length; i += AT_ONCE) for (const far of await Promise.all(files.slice(i, i + AT_ONCE).map(async (f) => Date.now() > until || onAnotherComputer(f)))) isFar.push(far);
   const far = files.filter((_, i) => isFar[i]);
   if (!far.length || !path || hasDots(path) || !(await onAnotherComputer(path))) return far;
   // (written with "//", it is a server's only on Windows: on Mac and Linux it is "/", so its first folder names no computer)

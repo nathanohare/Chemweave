@@ -34,8 +34,8 @@ export interface IndexedFile {
   read: number;
   /** Why it couldn't be read. */
   error?: string;
-  /** How many of its structures the chemistry engine stops on, and at how many readings in a row it did. */
-  broke?: { structures: number; times: number };
+  /** How many of its structures the chemistry engine stops on, at how many readings in a row it did, and which they are, by their places (not kept by earlier versions). */
+  broke?: { structures: number; times: number; which?: number[] };
   /** Atom lists, query atoms and query bonds narrowed while reading this file. */
   query?: QueryCounts;
 }
@@ -237,10 +237,12 @@ export async function searchFiles(files: { path: string; size: number; modified:
         // (one it stopped on may be read another time, but one it stops on twice in a row does so each
         // time: asked at every search, it would restart the engine at every search)
         // (one kept back was counted already when this file was read since the program started: one stop counts once)
-        const structures = smiles.filter((s) => s === false || s === 0).length;
+        const broken = smiles.flatMap((s, i) => (s === false || s === 0 ? [i] : [])), structures = broken.length;
         const was = ix.files[f.path], known = was && was.size === f.size && was.modified === f.modified ? was.broke : undefined;
         const again = smiles.includes(false) || !known || was.read < (deps.since ?? 0);
-        if (structures) entry.broke = { structures, times: (known?.times ?? 0) + (again ? 1 : 0) };
+        // (one it had not stopped on before may still be read: only the same ones again count as twice in a row)
+        const before = !known ? 0 : !known.which || broken.every((i) => known.which!.includes(i)) ? known.times : 0;
+        if (structures) entry.broke = { structures, times: Math.max(1, before + (again ? 1 : 0)), which: broken };
         else if (missed && known) entry.broke = known;
         if (missed || entry.broke?.times === 1) entry.error = `The chemistry engine gave no answer for ${ofIts(missed + structures, found.length)}.`;
       } catch (e) {

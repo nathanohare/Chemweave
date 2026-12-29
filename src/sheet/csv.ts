@@ -61,34 +61,35 @@ export function parseDelimited(text: string, sep: ',' | '\t' | ';' | 'auto' = 'a
  * most lines (then the most often) wins.
  */
 export function detectSeparator(text: string): ',' | '\t' | ';' {
-  const head = text.slice(0, 20000);
-  const whole = head.length === text.length;
+  /** What is counted: this much of the text, and more where not one line ends in it (a long first field). */
+  const HEAD = 20000;
   const digit = (ch: string | undefined) => ch !== undefined && ch >= '0' && ch <= '9';
   const scan = (sep: string) => {
     // the count on each line; a line cut off at the end of the head is left out
     const lines: number[] = [];
     let count = 0, total = 0, quoted = false, atStart = true, hasText = false, decimal = true;
     const endLine = () => { if (hasText) lines.push(count); count = 0; hasText = false; atStart = true; };
-    for (let i = 0; i < head.length; i++) {
-      const ch = head[i];
+    let i = 0;
+    for (; i < text.length && (i < HEAD || !lines.length); i++) {
+      const ch = text[i];
       if (quoted) {
         hasText = true;
-        if (ch === '"') { if (head[i + 1] === '"') i++; else quoted = false; }
+        if (ch === '"') { if (text[i + 1] === '"') i++; else quoted = false; }
         continue;
       }
-      if (ch === '\n' || ch === '\r') { if (ch === '\r' && head[i + 1] === '\n') i++; endLine(); continue; }
+      if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; endLine(); continue; }
       hasText = true;
       if (ch === '"' && atStart) { quoted = true; atStart = false; continue; }
       if (ch === sep) {
         count++; total++; atStart = true;
-        if (!digit(head[i - 1]) || !digit(head[i + 1])) decimal = false;
+        if (!digit(text[i - 1]) || !digit(text[i + 1])) decimal = false;
         continue;
       }
       // (a quote after any of the separators may open a field: "Doe, Jane" in a semicolon file
       // holds a comma that isn't one)
       atStart = ch === '\t' || ch === ';' || ch === ',';
     }
-    if (whole) endLine();
+    if (i >= text.length) endLine();
     const steady = lines.length > 0 && lines[0] > 0 && lines.every((n) => n === lines[0]);
     const onLines = lines.filter((n) => n > 0).length;
     return { steady, total, onLines, everyLine: lines.length > 0 && onLines === lines.length, perLine: lines[0] ?? 0, fewest: lines.length ? Math.min(...lines.slice(0, 1000)) : 0, decimal: decimal && total > 0 };

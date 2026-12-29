@@ -379,6 +379,17 @@ export async function stampOf(ref: FileRef): Promise<FileStamp | null> {
   return null;
 }
 
+/** How long the desktop app has to say where a file really is. */
+const REAL_PATH_MS = 3000;
+
+/** The desktop app: where a file really is, its links and those of its folders followed. Null when it isn't there, or that can't be told (soon enough). */
+export async function realPath(path: string): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), REAL_PATH_MS); });
+  const asked = Promise.resolve().then(() => invoke<string | null>('real_path', { path })).then((p) => (typeof p === 'string' ? p : null), () => null);
+  try { return await Promise.race([asked, late]); } finally { clearTimeout(timer); }
+}
+
 /**
  * A file read with `read` (a dropped file's own reader, say), with its stamp taken first when it
  * has a place on disk (`path`): a file another program writes just after the read then has a newer

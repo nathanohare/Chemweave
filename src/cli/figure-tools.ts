@@ -60,7 +60,7 @@ async function startFrom(input: string, output: string, args: Args): Promise<{ d
  */
 async function addTo(d: Drawing, type: FigureType, settings: Args): Promise<Added> {
   // (a figure flipped in Word: only what is in it is turned over, not what is added)
-  Object.assign(d, asWordShows(d));
+  Object.assign(d, asWordShows(d, true));
   const had = new Set(d.doc.atoms.keys());
   if (!had.size || !d.record || (type !== 'newman' && type !== 'torsion')) return addFigure(d.doc, type, settings);
   // (the record as it is, for SD and SMILES files, which hold one record for each compound)

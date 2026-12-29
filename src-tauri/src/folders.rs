@@ -93,7 +93,7 @@ impl<'a> Walk<'a> {
                 self.leave_out("unreadable");
                 continue;
             };
-            if kind.is_symlink() && (wanted(&e.path(), self.extensions) || (self.sub && e.path().is_dir())) {
+            if kind.is_symlink() && (wanted(&e.path(), self.extensions) || (self.sub && links_to_folder(&e.path(), kind))) {
                 self.leave_out("link");
             } else if kind.is_dir() {
                 dirs.push(e.path());
@@ -367,6 +367,25 @@ pub(crate) fn read_links(path: &Path) -> std::io::Result<PathBuf> {
         at = at.parent().unwrap_or(Path::new("")).join(to);
     }
     Err(std::io::Error::other("it leads round in circles"))
+}
+
+/// Whether a link leads to a folder. Windows marks a link to a folder as one, so what it leads to (a share on
+/// another computer, perhaps) isn't asked; elsewhere only what it leads to can tell.
+#[cfg(windows)]
+fn links_to_folder(_link: &Path, kind: std::fs::FileType) -> bool {
+    use std::os::windows::fs::FileTypeExt;
+    kind.is_symlink_dir()
+}
+#[cfg(not(windows))]
+fn links_to_folder(link: &Path, _kind: std::fs::FileType) -> bool {
+    link.is_dir()
+}
+
+/// Where a file the person chose, or has open, really is, its links and those of its folders followed, so that
+/// two names of one file are known as one. None when it isn't there or can't be told.
+#[tauri::command(async)]
+pub fn real_path(path: String) -> Option<String> {
+    std::fs::canonicalize(path).ok().map(|p| p.to_string_lossy().into_owned())
 }
 
 /// Where a save of `path` writes. A save puts a new file in the old one's place, so for a symbolic
@@ -1093,6 +1112,8 @@ mod tests {
         std::fs::write(&file, "old").unwrap();
         // a plain file, and one not there yet: themselves
         assert_eq!(save_target(&file).unwrap(), file);
+        let real = |p: &Path| real_path(p.to_string_lossy().into_owned());
+        assert_eq!(real(&base.join("new.cdxml")), None);
         assert_eq!(save_target(&base.join("new.cdxml")).unwrap(), base.join("new.cdxml"));
         // a link, a relative one, and a link to a link: the file at the end
         symlink(&file, base.join("abs.cdxml")).unwrap();
@@ -1100,6 +1121,7 @@ mod tests {
         symlink("rel.cdxml", base.join("twice.cdxml")).unwrap();
         for l in ["abs.cdxml", "rel.cdxml", "twice.cdxml"] {
             assert_eq!(save_target(&base.join(l)).unwrap(), file, "{l}");
+            assert_eq!(real(&base.join(l)).as_deref(), file.to_str(), "{l}");
         }
         // one to a file that isn't there is refused, whether its folder is (a share's empty mount point) or not
         symlink("real/gone.cdxml", base.join("dangling.cdxml")).unwrap();

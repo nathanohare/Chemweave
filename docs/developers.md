@@ -8,7 +8,7 @@ Chemweave is written in TypeScript. The drawing runs in a web page; the desktop 
 
 You need Node.js once. Everything else is installed into this folder.
 
-1. **Install Node.js** (the LTS version, 24 or newer) from [nodejs.org](https://nodejs.org). The Windows installer is fine; keep the default options.
+1. **Install Node.js** (the LTS version, 24 or newer) from [nodejs.org](https://nodejs.org). The Windows installer is fine; keep the default options. (The tests don't run on Node 23 or 25.)
 2. **Get the code.** Either use GitHub Desktop (File > Clone repository > `nathanohare/Chemweave`), or in a terminal:
    ```
    git clone https://github.com/nathanohare/Chemweave.git
@@ -200,7 +200,7 @@ Standing rule R4. Each line is a group of places that do the same job for differ
 - **File types the desktop app opens**: `TYPES` in `src-tauri/src/file_types.rs` (Windows, and Edit ▸ Settings ▸ Documents, Sheets and Export ▸ File Types and Explorer Integration); `fileAssociations` in `src-tauri/tauri.macos.conf.json` and `src-tauri/tauri.linux.conf.json`; the list in `src-tauri/Info.macos.plist` (it replaces the one Tauri writes, so a type's icon can be named there); and the uninstaller's `CI_FORGET_TYPE` lines in `src-tauri/windows/hooks.nsh`. A type with its own icon (only `.chemsi` so far, made by `scripts/make-file-icons.mjs`) also needs it in `OWN_ICONS` (`file_types.rs`: the app carries it and writes it out on Windows; the uninstaller in `hooks.nsh` removes it), the Mac app's `Resources` and, on Linux, a MIME type (`src-tauri/linux/chemweave-mime.xml`) with its icon in every size. `tests/file-icons.test.ts` checks these agree.
 - **The pages of Edit ▸ Settings**: their titles (`SETTINGS_PAGES` in `src/main.ts`); `SETTINGS_PAGE_NAMES` and the page-name rule in `scripts/lint-ui-text.mjs` (`node scripts/lint-ui-text.mjs`), which fail on a path to a page that isn't one in the app's text, in the User Guide (`docs/guide/*.md`) and in the README; and the table of pages under **Edit ▸ Settings** in `docs/guide/getting-started.md`. A page added or renamed is changed in all of them; `tests/shell-lows-935.test.ts` checks that the check's list and its rule name the pages the code has, and `tests/guide-settings-names.test.ts` that the guide's table does.
 
-The `bench/` scripts drive the app in a headless browser to measure speed. Start `npm run build` and `npm run preview` first, then for example `node bench/perf.mjs stress`. They need Playwright's Chromium once: `npx playwright install chromium`.
+The `bench/` scripts drive the app in a headless browser to measure speed. Start `npm run build` and `npm run preview` first, then for example `node bench/perf.mjs stress`. They need Playwright's Chromium once: `npx playwright install chromium`. `npm run bench:core` times the work behind each mode in Node; with `BENCH_ONLY="save CDXML"` set, only the measures with that in their names.
 
 ## The wiki
 
