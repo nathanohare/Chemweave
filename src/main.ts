@@ -1993,12 +1993,13 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     // (and a compound label a different compound here already has: said, and the paste can be cancelled)
     if (!(await labelsAllowPaste(got.doc)) || here.left()) return 'cancelled';
     const pick = await askStereoGroups(doc, got.doc).catch(() => 'renumber' as const);
+    if (pick === 'cancel' || here.left()) labelsNotPasted();
     if (pick === 'cancel' || here.left()) return 'cancelled';
     const keep = pick === 'keep';
     const before = historyMark();
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
     const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage(), !chosen); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles), keep);
-    if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
+    if ('error' in done) { labelsNotPasted(); editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
     // (a ChemDraw copy's element lists, read as plain labels or atoms, are said, as opening the file
     // says them: those of the drawing pasted, the CDXML copy's when that went in instead)
@@ -2051,6 +2052,7 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
   const here = sameDrawing('The structure');
   if (!(await labelsAllowPaste(drawing)) || here.left()) return 'cancelled';
   const pick = await askStereoGroups(doc, keeping ?? drawing).catch(() => 'renumber' as const);
+  if (pick === 'cancel' || here.left()) labelsNotPasted();
   if (pick === 'cancel' || here.left()) return 'cancelled';
   editor.fillSpeciesBox(holder, pick === 'keep' && keeping ? keeping : drawing, pick === 'keep');
   if (leftOutNote) flash(leftOutNote, 9000);
@@ -5625,8 +5627,13 @@ async function labelsAllowPaste(src: Doc, what: 'pasted' | 'inserted' = 'pasted'
   if (focusTab() !== keys) { pastedElsewhere(what); return false; }
   const ok = await askLabelClash([...found], what);
   // (not asked again at Done)
-  if (ok && edited) for (const t of found) (edited.labelsKept ??= new Set()).add(t);
+  if (ok && edited) { edited.labelsHad = new Set(edited.labelsKept); edited.labelsKept = new Set([...edited.labelsHad, ...found]); }
   return ok;
+}
+
+/** The paste labelsAllowPaste asked about was then cancelled or failed: its labels are asked about at Done if they come in after all. */
+function labelsNotPasted(): void {
+  if (cellEdit?.labelsHad) cellEdit.labelsKept = cellEdit.labelsHad;
 }
 
 const pastedElsewhere = (what: 'pasted' | 'inserted'): void => { flash(`The structure was not ${what}: another tab is showing now. Go back to it and try again.`, 6000); };
@@ -12665,7 +12672,7 @@ function loadSheetMode(): Promise<SheetMode> {
     sheetMode = new SheetMode({
       flash,
       ink: pagePens,
-      editStructure: (contents, title, done) => editCellStructure(contents, title, done),
+      editStructure: (contents, title, done, search) => { editCellStructure(contents, title, done); if (search && cellEdit) cellEdit.search = true; },
       key: (e) => sheetKey(e),
       command: (name) => command(name),
       changed: (book) => ws.noteChange(book && ws.tabs.find((t) => t.book === book)),
@@ -12871,7 +12878,7 @@ function activeStructureDoc(): Doc | null {
 // Drawing a structure for a cell: the drawing area floats over the sheet, with Done and Cancel.
 // The cell's drawing is swapped into the editor's document while it's drawn (the sheet's tab
 // leaves that document empty), so every drawing tool, key and check works on it as usual.
-let cellEdit: { done: (c: Contents | null) => void; /** What is wrong with the drawing, asked before Done: said, and the drawing goes on. */ problem?: (c: Contents) => string | null; /** What it is drawn from, as the cell or figure has it. */ from: Contents | null; saved: Doc; view: typeof renderer.view; /** The cell, compound or figure it is of (box-owners.ts). */ owner: object; /** The compound labels another compound here has that were answered "anyway" as they were pasted. */ labelsKept?: Set<string>; /** Done is looking at the labels, or asking about them. */ asking?: boolean } | null = null;
+let cellEdit: { done: (c: Contents | null) => void; /** What is wrong with the drawing, asked before Done: said, and the drawing goes on. */ problem?: (c: Contents) => string | null; /** What it is drawn from, as the cell or figure has it. */ from: Contents | null; saved: Doc; view: typeof renderer.view; /** The cell, compound or figure it is of (box-owners.ts). */ owner: object; /** The compound labels another compound here has that were answered "anyway" as they were pasted. */ labelsKept?: Set<string>; /** Those before the last paste. */ labelsHad?: Set<string>; /** A structure to search for, which goes into no file: its labels name nothing. */ search?: boolean; /** Done is looking at the labels, or asking about them. */ asking?: boolean } | null = null;
 const boxOwners = new BoxOwners();
 
 /** The drawing area holds a structure drawn for something else, not this tab's drawing (a save would write that structure to the file). */
@@ -12954,7 +12961,7 @@ function selectionContents(): Contents | string {
  */
 async function labelsAllowDone(): Promise<boolean> {
   const e = cellEdit, tab = focusTab();
-  if (!e || kbArea || !doc.canUndo() || !chem.ready || !labelsWarned() || !(tab.book || tab.document)) return true;
+  if (!e || e.search || kbArea || !doc.canUndo() || !chem.ready || !labelsWarned() || !(tab.book || tab.document)) return true;
   if (e.asking) return false;
   e.asking = true;
   // (not known in time what clashed before: nothing is asked)
@@ -12983,7 +12990,10 @@ async function doneCellStructure(): Promise<void> {
   editor.closeCaption();
   const wrong = cellEdit?.problem?.(doc.contents());
   if (wrong) { flash(wrong, 6000); overlay.focus(); return; }
+  const was = doc.version;
   if (!(await labelsAllowDone())) { if (cellEdit) overlay.focus(); return; }
+  // (drawn on while the labels were looked at: what goes in is looked at again)
+  if (doc.version !== was) return doneCellStructure();
   const p = place;
   if (p?.beforeDone && cellEdit && doc.canUndo()) {
     if (!(await p.beforeDone(doc.contents()))) { overlay.focus(); return; }
@@ -13699,9 +13709,9 @@ async function addStructureToSi(tab: Tab, sectionId: string, replace?: string, n
     const j = got.length > 1 && tab.si ? journalOf(tab.si.folder) : null;
     await (j ? j.step('Add from Canvas', addAll) : addAll());
     const short = title.length > 40 ? title.slice(0, 38).trimEnd() + '…' : title;
-    const ids = made.map((m) => m.label).filter((x) => x !== 'ID?');
-    const notes = [...passed, ...molNoteSentences(sources, { v3000: false })];
-    if (!made.length && passed.length) flash(passed.join(' '), 9000);
+    const ids = made.map((m) => m.label).filter((x) => x !== 'ID?'), failed = got.length - made.length;
+    // (with none added, why is what was just said, and stays: addFromCanvas)
+    const notes = [...(failed ? [failed === 1 ? 'One structure could not be added.' : `${failed} structures could not be added.`] : []), ...passed, ...molNoteSentences(sources, { v3000: false })];
     if (made.length) flash([ids.length === made.length ? `Added to “${short}” as ${ids.join(', ')}.` : `Added to “${short}”: ${made.length === 1 ? 'the new compound needs' : 'the new compounds need'} a row in the section’s ID table for an ID.`, ...notes].join(' '), notes.length ? 10000 : 7000, open(made[0].id));
   }
   scheduleAnalysis(true);

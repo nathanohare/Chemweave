@@ -41,7 +41,8 @@ export function offsetArea(area: MP, g: number): MP {
 function takenIn(area: MP, g: number): MP | null {
   if (area.length !== 1 || area[0].length !== 1) return null;
   const { p, out } = edgesOut(area[0][0], false);
-  if (!p.length || out.some((e, i) => { const n = out[(i + 1) % out.length]; return (e.x * n.y - e.y * n.x) * (signedArea(p) > 0 ? 1 : -1) < -1e-9 || e.x * n.x + e.y * n.y < 0; })) return null;
+  // (each cut goes over all that is left: an outline of very many points is quicker overlapped)
+  if (!p.length || p.length > 1000 || out.some((e, i) => { const n = out[(i + 1) % out.length]; return (e.x * n.y - e.y * n.x) * (signedArea(p) > 0 ? 1 : -1) < -1e-9 || e.x * n.x + e.y * n.y < 0; })) return null;
   const ways = around(0);
   let left = p;
   for (const [i, e] of out.entries()) {

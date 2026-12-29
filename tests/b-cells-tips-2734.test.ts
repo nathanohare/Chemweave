@@ -35,12 +35,12 @@ function labelled(z: number, text = '1'): Doc {
 describe('a cell\'s structure drawn anew by hand', () => {
   const analyze = async (mols: { molblock: string }[]) => ({ results: mols.map((x) => ({ smiles: x.molblock.split('\n').slice(3).join('\n') })) });
   /** Done on a cell drawn from `from`, with `now` drawn in it, beside a cell with `beside`: the labels asked about, and whether the drawing went in. */
-  async function done(from: Contents | null, now: Doc, beside: Doc, pick: boolean, more: object = {}, closed?: () => void): Promise<{ asked: string[][]; went: boolean }> {
+  async function done(from: Contents | null, now: Doc, beside: Doc, pick: boolean, more: object = {}, closed?: () => void, during?: () => void): Promise<{ asked: string[][]; went: boolean }> {
     const asked: string[][] = [], tab = { book: {} }, own = labelled(6), cellEdit = { from, ...more };
     let went = false;
     const run = made<() => Promise<void>>(`${['async function withinSeconds(', 'function readOnce(', 'async function clashesInFile(', 'async function labelsAllowDone(', 'async function doneCellStructure('].map((f) => (main.includes(f) ? part(f) : '')).join('\n')}`, 'doneCellStructure', {
       chem: { ready: true, smiles: analyze }, labelsWarned: () => true, askLabelClash: async (l: string[]) => { if (!l.length) return true; asked.push(l); return pick; }, plainText, plainMeasure, pastedLabelClashes, window, structureDoc,
-      placedDrawings: () => [{ where: 'Sheet1!A1', doc: own }, { where: 'Sheet1!A2', doc: beside }], place: null, kbArea: null, editor: { closeCaption: () => { closed?.(); } }, flash: () => {}, overlay: { focus: () => {} },
+      placedDrawings: () => { during?.(); return [{ where: 'Sheet1!A1', doc: own }, { where: 'Sheet1!A2', doc: beside }]; }, place: null, kbArea: null, editor: { closeCaption: () => { closed?.(); } }, flash: () => {}, overlay: { focus: () => {} },
       doc: now, focusTab: () => tab, cellEdit, checkedDocs: new WeakMap(from ? [[from, own]] : []), finishCellStructure: () => { went = true; },
     });
     await run();
@@ -56,6 +56,14 @@ describe('a cell\'s structure drawn anew by hand', () => {
   it('looks at a label still being typed too', async () => {
     const now = labelled(8, 'x'), c = [...now.captions.values()][0];
     expect(await done(labelled(6).contents(), now, labelled(6), true, {}, () => now.edit('type', () => { now.updateCaption(c.id, { runs: [{ text: '1' }] }); }))).toEqual({ asked: [['1']], went: true });
+  });
+  it('looks again at what is drawn while the labels are looked at, and asks nothing of a structure to search for', async () => {
+    const now = labelled(8, 'x'), c = [...now.captions.values()][0];
+    let once = false;
+    // (the label is typed only once Done has begun to look at the others)
+    const typed = (): void => { if (!once) { once = true; now.edit('type', () => { now.updateCaption(c.id, { runs: [{ text: '1' }] }); }); } };
+    expect(await done(labelled(6).contents(), now, labelled(6), true, {}, undefined, typed)).toEqual({ asked: [['1']], went: true });
+    expect(await done(labelled(6).contents(), labelled(8), labelled(6), true, { search: true })).toEqual({ asked: [], went: true });
   });
   it('asks nothing for the same compound, or a label that clashed before or was answered as it was pasted', async () => {
     const was = labelled(6).contents();
@@ -136,6 +144,20 @@ describe('Add to SI Project of several structures with one that is too long', ()
   });
 });
 
+describe('Add to SI Project when the project can\'t be written', () => {
+  it('leaves what went wrong showing, and says how many of several were not added', async () => {
+    const said: string[] = [], tab = { si: { title: 'Example', compounds: [], folder: '' } }, wrong = 'Could not add the compound: the disk is full';
+    const add = (writes: boolean[]) => made<(...a: unknown[]) => Promise<void>>(part('async function addStructureToSi('), 'addStructureToSi', {
+      finishTyping: () => {}, selectedForLibrary: async (s?: { long?: number }) => { if (s) s.long = 1; return writes.map(() => ({ molfile: 'm' })); }, flash: (t: string) => said.push(t), leftOutNotes: leftOut.leftOutNotes,
+      loadSiMode: async () => ({ addFromCanvas: async () => { if (writes.shift()) return { id: 'b', label: '2' }; said.push(wrong); return null; } }), openSiCompound: () => {}, molNoteSentences: () => [], journalOf: () => null, scheduleAnalysis: () => {}, askChoice: async () => 'yes',
+    })(tab, 's');
+    await add([false]);
+    expect(said).toEqual([wrong]);
+    await add([true, false]);
+    expect(said[2]).toContain('as 2. One structure could not be added.');
+  });
+});
+
 describe('retrosynthetic arrows read from ink a few points apart', () => {
   const arrow = (y: number, x = 0): InkThing => ({ item: { marks: [1], note: '', sure: true, kind: 'arrow', arrow: 'retro', direction: null, above: '', below: '' }, box: { x1: x, y1: y - 3, x2: x + 200, y2: y + 3 }, line: { tail: { x, y }, head: { x: x + 200, y }, sweep: 0 } } as unknown as InkThing);
   const reach = (r: { shaftSpacing?: number; headWidth: number }) => (r.shaftSpacing ?? 0) / 2 + r.headWidth;
@@ -155,6 +177,18 @@ describe('retrosynthetic arrows read from ink a few points apart', () => {
     const rows = (more: InkThing[]) => { const doc = new Doc(); doc.style = { ...doc.style, arrowWidth: 4 }; doc.edit('c', () => { drawThings(doc, [text(0, 0), text(80, -1), text(160, 1), ...more]); }); return [...doc.captions.values()].map((c) => c.y); };
     const y = rows([arrow(300), arrow(303)]);
     expect(Math.max(...y) - Math.min(...y)).toBeLessThan(5);
+  });
+});
+
+describe('a product at the right of two retrosynthetic arrows drawn close together', () => {
+  it('stays level with its starting material', () => {
+    const arrow = (y: number): InkThing => ({ item: { marks: [1], note: '', sure: true, kind: 'arrow', arrow: 'retro', direction: null, above: '', below: '' }, box: { x1: 60, y1: y - 3, x2: 160, y2: y + 3 }, line: { tail: { x: 60, y }, head: { x: 160, y }, sweep: 0 } } as unknown as InkThing);
+    const text = (x: number, y: number): InkThing => ({ item: { marks: [1], note: '', sure: true, kind: 'text', text: 'ethane' }, box: { x1: x - 15, y1: y - 8, x2: x + 15, y2: y + 8 } } as unknown as InkThing);
+    const doc = new Doc();
+    doc.style = { ...doc.style, arrowWidth: 4 };
+    doc.edit('c', () => { drawThings(doc, [text(20, 0), arrow(0), arrow(3), text(200, 4)]); });
+    const [a, b] = [...doc.captions.values()].map((c) => c.y);
+    expect(Math.abs(a - b)).toBeLessThan(10);
   });
 });
 
