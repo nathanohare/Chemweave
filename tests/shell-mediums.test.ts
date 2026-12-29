@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
 import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
-import { REPEAT_LEFT_NAME, repeatGroups } from '../src/chem/polymer';
+import { POLYMER_NAME, REPEAT_LEFT_NAME, repeatGroups } from '../src/chem/polymer';
 import { bracketsAround } from '../src/objects';
 import { descriptorSig, nameSig, weighInputs } from '../src/editor/attached';
 import { captionReading, placeSpecies } from '../src/chem/species';
@@ -76,7 +76,7 @@ describe('Structure to Name gives no name to a structure edited while it was nam
     const flashes: string[] = [];
     const structureToName = runnable<() => Promise<void>>(src, 'structureToName', {
       chosenStructures: () => [frag], WHY: { name: 'Select a structure.' }, flash: (m: string) => flashes.push(m),
-      chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, drawnOutMolfile, REPEAT_LEFT_NAME, sameDrawing: () => ({ left: () => false }),
+      chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, drawnOutMolfile, REPEAT_LEFT_NAME, POLYMER_NAME, sameDrawing: () => ({ left: () => false }),
       namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, repeatGroups, doc,
       // the oxygen made a nitrogen while the namer runs (the atom ids stay the same)
       nameOf: async () => {
