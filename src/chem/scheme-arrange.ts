@@ -12,7 +12,7 @@ import type { Measure } from '../editor/arrange';
 import { ROLE_LISTS } from './gone-atoms';
 import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, itemFinder, schemeItems, type Item, isShownStep } from './reaction';
 import { arrowTextRefs, isLockedItem, labelsOf, lockedParts, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
-import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
+import { moveShapesRound, moveTextBeside, outerBox, reachRound, shapesRound, textBeside } from './scheme-shapes';
 import { focalPoint } from './focal';
 import { smallHead } from './mechanism';
 import { figureHeld } from '../editor/frames';
@@ -234,7 +234,9 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     if (n === undefined) { n = nodes.length; nodes.push({ items: [], box: { ...it.box } }); nodeOf.set(t, n); }
     return n;
   };
-  for (const it of parent.keys()) { const n = nodeFor(it); nodes[n].items.push(it); nodes[n].box = union(nodes[n].box, it.box); }
+  // (each with the room for a box or brackets drawn round it, which go with it)
+  const round = shapesRound(doc, items), reach = reachRound(doc, m, items, round, textBeside(doc, items, round));
+  for (const it of parent.keys()) { const n = nodeFor(it); nodes[n].items.push(it); nodes[n].box = union(nodes[n].box, outerBox(it.box, reach.get(it.ref))); }
   const links: Link[] = side.map((s, i) => ({
     from: s.r.length ? nodeOf.get(top(s.r[0]))! : -1,
     to: s.p.length ? nodeOf.get(top(s.p[0]))! : -1,
@@ -250,7 +252,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     else if (!it.plus) loose.push(it);
   }
   const reading = readingOrder(extra, bond);
-  for (const it of reading) { const n = nodes.length; nodes.push({ items: [it], box: { ...it.box } }); nodeOf.set(it, n); parent.set(it, it); }
+  for (const it of reading) { const n = nodes.length; nodes.push({ items: [it], box: { ...outerBox(it.box, reach.get(it.ref)) } }); nodeOf.set(it, n); parent.set(it, it); }
 
   const { path, closed } = chainOf(nodes.length, links, reading.map((it) => nodeOf.get(it)!), nodes);
   return { nodes, links, path, closed, loose, labels };

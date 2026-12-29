@@ -6,7 +6,7 @@ import { DATA_FRAME_KINDS, isDataFrame, type Doc, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { distToSegment, inPolygon, rectContains, sub, turnAbout, turnedCorners } from '../geom';
 import { isHidden } from '../live/visible';
-import { arrowMid, boxOf, shapeMid, shapeTurn } from '../objects';
+import { arrowMid, boxOf, shapeMid, shapeTurn, turnsIn } from '../objects';
 import { inkLine, isHighlighterInk } from '../design/ink';
 import { bracketRegions } from './polymer';
 import { moveItemShape, reactionSteps, ROLES, schemeItems, type Item } from './reaction';
@@ -67,7 +67,7 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
   for (const it of items) for (const id of it.atoms) ownerOf.set(id, it);
   const others: Vec[] = [];
   // (an arrow by its middle: one whose end only reaches into the box, set close to the structure, is not what the box is round)
-  for (const r of doc.arrows.values()) if (!r.pin?.tail && !r.pin?.head) others.push(arrowMid(r));
+  for (const r of doc.arrows.values()) if (!r.pin?.tail && !r.pin?.head) others.push(arrowMid(r, turnsIn(doc.shapes)));
   const middle = (it: Item): Vec => ({ x: (it.box.x1 + it.box.x2) / 2, y: (it.box.y1 + it.box.y2) / 2 });
   for (const it of items) if (it.plus || it.shape !== undefined) others.push(middle(it));
   const texts = items.filter((it) => !it.plus && it.caption !== undefined);
@@ -128,6 +128,26 @@ export function moveShapesRound(doc: Doc, round: ReadonlyMap<string, readonly nu
   for (const id of ids) moveItemShape(doc, id, d, mine);
 }
 
+/**
+ * How far the boxes and brackets drawn round each structure (`round`, from shapesRound), with the text beside them
+ * (`beside`, from textBeside), reach past the structure's own box, by its ref: the room to leave for them.
+ */
+export function reachRound(doc: Doc, m: Measure, items: readonly Item[], round: ReadonlyMap<string, readonly number[]>, beside: ReadonlyMap<string, readonly number[]>): Map<string, { l: number; t: number; r: number; b: number }> {
+  const out = new Map<string, { l: number; t: number; r: number; b: number }>();
+  for (const it of items) {
+    const ids = round.get(it.ref);
+    if (!ids?.length) continue;
+    const pts = ids.flatMap((id) => { const s = doc.shapes.get(id)!; return turnedCorners(s, shapeMid(s), shapeTurn(s)); });
+    for (const id of beside.get(it.ref) ?? []) { const c = m.captionBox(doc.captions.get(id)!); pts.push({ x: c.x1, y: c.y1 }, { x: c.x2, y: c.y2 }); }
+    const b = boxOf(pts);
+    out.set(it.ref, { l: Math.max(0, it.box.x1 - b.x1), t: Math.max(0, it.box.y1 - b.y1), r: Math.max(0, b.x2 - it.box.x2), b: Math.max(0, b.y2 - it.box.y2) });
+  }
+  return out;
+}
+
+/** A box with the room `reach` round it (reachRound). */
+export const outerBox = (b: Item['box'], reach?: { l: number; t: number; r: number; b: number }): Item['box'] => (reach ? { x1: b.x1 - reach.l, y1: b.y1 - reach.t, x2: b.x2 + reach.r, y2: b.y2 + reach.b } : b);
+
 /** Text at a corner that is the bracket's own sign, a ‡ or a charge, and no number or name of the structure next to it. */
 const SIGN = /^(?:[‡†*]{1,2}|\d?[+\-−–⁺⁻]|\+{2,4}|[-−–]{2,4}|[+\-−–]\d|[⁰¹²³⁴⁵⁶⁷⁸⁹]?[⁺⁻])$/;
 
@@ -139,7 +159,7 @@ const BESIDE_BONDS = 0.75;
 
 /**
  * The text written beside the brackets or box round each structure (`round`, from shapesRound), by the structure's
- * ref: a ‡ or a charge at a corner, or a short name, which goes where its bracket goes. Not text a step reads as its
+ * ref: a ‡ or a charge at a corner, or a short name, which goes where its bracket goes, and a name written inside the box. Not text a step reads as its
  * own (a reagent, a species, a + sign between two) or an arrow with a structure at one end only has over or under
  * it, a number under another structure (labelsOf), text tied to a structure, grouped text, text of a diagram, a
  * locked figure or a frame the structure isn't in, text nearer another structure, or text taller than the box.
@@ -173,6 +193,9 @@ export function textBeside(doc: Doc, items: readonly Item[], round: ReadonlyMap<
     const t = it.box;
     let best: string | undefined, least = near;
     for (const { ref, box: b } of boxes) {
+      // (inside it: the box is round no other structure, and round no text read as a chemical)
+      const mx = (t.x1 + t.x2) / 2, my = (t.y1 + t.y2) / 2;
+      if (mx > b.x1 && mx < b.x2 && my > b.y1 && my < b.y2 && t.x1 > b.x1 - near && t.x2 < b.x2 + near && !elsewhere(it, ref, 0)) { least = 0; best = ref; continue; }
       if (t.y2 < b.y1 - near || t.y1 > b.y2 + near || t.y2 - t.y1 > b.y2 - b.y1) continue;
       // (from its side, right or left; text that starts well inside isn't beside it)
       const gap = Math.min(...[t.x1 - b.x2, b.x1 - t.x2].filter((g) => g > -near / 2).map(Math.abs));

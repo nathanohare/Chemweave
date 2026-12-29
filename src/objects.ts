@@ -362,7 +362,8 @@ export function portNear(shapes: Iterable<Shape>, p: Vec, tol: number, skip?: nu
     if (!ps) continue;
     ps.forEach((q, i) => {
       const d = dist(q, p);
-      if (d <= tol && d < bd) { bd = d; best = { shape: s.id, port: i, at: q }; }
+      // (as near but for rounding is as near: the top shape's point)
+      if (d <= tol && d < bd - 1e-6) { bd = d; best = { shape: s.id, port: i, at: q }; }
     });
   }
   return best;
@@ -421,8 +422,9 @@ export function elbowRoute(r: Curve, turnOf?: TurnOf): Vec[] {
   return out;
 }
 
-/** Point halfway along an arrow (on the arc, for curved arrows). */
-export function arrowMid(r: Curve): Vec {
+/** Point halfway along an arrow (on the arc, for curved arrows; on its route, for an elbow connector: elbowRoute, which `turnOf` is for). */
+export function arrowMid(r: Curve, turnOf?: TurnOf): Vec {
+  if (isElbow(r)) return polylineAt(elbowRoute(r, turnOf), 0.5).at;
   const bz = bezPoints(r);
   if (bz) return bezPathAt(bz, (bz.length - 1) / 6);
   if (!r.sweep) return mul(add(r.tail, r.head), 0.5);
