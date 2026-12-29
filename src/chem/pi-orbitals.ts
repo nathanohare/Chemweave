@@ -284,7 +284,7 @@ function partsOf(doc: Doc, m: Made): { atom: number; shape: Omit<Shape, 'id'> }[
       const way = end ? neg(up) : up, dir = laid(way), near = deep ? Math.max(-1, Math.min(1, round(d[i] + (way[2] * full) / 2 / deepness, 100))) : d[i], len = full * scaleOf(look, near), off = !!m.off?.has(`${atom}|${end}`), seen = !blended && !off && share(m.c[i], top, look.equal) > NODE;
       const orb = orbOf(2 * i + end, up, deep ? way[2] > NEARER : level && isUpper(up[1], !end), tag({ ...(off ? { off: true } : {}), ...(solid || look.near ? { d: near } : {}) }, m.c[i], m.settings.atoms?.get(atom)));
       if (seen) orb.gap = round(lobeStart(dir, gap), 1e6);
-      const shape = seen ? { ...lobeAlong(a, dir, len, gap), ...paint(look, orb) } : { ...nothing(a), ...(blended && level ? { rot: lobeAlong(a, way, 1).rot } : {}) };
+      const shape = seen ? { ...lobeAlong(a, dir, len, gap), ...paint(look, orb) } : { ...nothing(a), ...(blended && look.side ? { rot: lobeAlong(a, way, 1).rot } : {}) };
       out.push({ atom, shape: { ...shape, orb: seen ? offLabels(doc, atom, { ...shape, orb }) : orb }, depth: z[i] + (way[2] * len) / 2 });
     }
   });
@@ -377,8 +377,17 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
 export function putPi(doc: Doc, system: PiSystem, look: PiLook, part = false): number[] {
   const s = solvePi(system);
   if (!s) return [];
-  const atoms = system.atoms.map((a) => a.id), side = look.side && !atoms.some((id) => inPerspective(doc, id)) && upright(doc, atoms);
+  const atoms = system.atoms.map((a) => a.id), side = look.side && noPlaneOwn(doc, atoms) && upright(doc, atoms);
   return put(doc, { atoms, c: coefficients(s, look.level), look, up: side ? atoms.map(() => side) : facing(normalsOf(doc, atoms)), settings: {}, part, id: newOrbitalId(doc) });
+}
+
+/**
+ * Whether the drawing says nothing about which way the π system's own plane faces, so a side view
+ * stands the lobes up the page: no atom of it is drawn in perspective, or none has a plane of its
+ * own whatever its depth, as at an ethylene or a C≡O, whose two atoms are a line and no plane.
+ */
+function noPlaneOwn(doc: Doc, atoms: readonly number[]): boolean {
+  return !atoms.some((id) => inPerspective(doc, id)) || !atoms.some((id) => atomNormal(doc, id));
 }
 
 /** The side toward the reader, or up the page for a system seen edge-on. */
@@ -389,7 +398,7 @@ function facing(up: V3[]): V3[] {
 
 /** Which way the lobes point now, on the side the structure's turning took them to. */
 function upNow(doc: Doc, o: PiObject, atoms: number[]): V3[] {
-  if (o.look.side && !atoms.some((id) => inPerspective(doc, id))) {
+  if (o.look.side && noPlaneOwn(doc, atoms)) {
     // (never turned: as they start on the atoms the system has now)
     const side = sideOf(doc, o), start = upright(doc, o.atoms.filter((a) => a !== undefined)), now = (atoms.length !== o.atoms.length || atoms.some((id) => !o.atoms.includes(id))) && dot(side, start) > 1 - 1e-4 ? upright(doc, atoms) : side;
     return atoms.map(() => now);
@@ -441,8 +450,11 @@ export function redrawPi(doc: Doc, parts: Shape[], asked: PiPatch = {}, settings
   if (next.scale) { const [a, b] = next.scale.map(within); next.scale = [Math.min(a, b), Math.max(a, b)]; }
   next.level = Math.max(-1, Math.min(sol.result.orbitals.length - 1, Math.round(next.level)));
   // (on a flat drawing, to face the viewer: upright; no longer to: off the atoms' own planes)
-  // (a tilted molecule's lobes keep the side they are on)
-  const from = !('side' in look) || !!look.side === !!o.look.side || o.atoms.some((id) => inPerspective(doc, id!)) ? o : { ...o, look: next, parts: o.parts.map((s) => ({ ...s, orb: { ...s.orb!, up: undefined }, ...(s.pin ? { pin: { ...s.pin, dir3: undefined } } : {}) })) };
+  // (a tilted molecule's lobes keep the side they are on, but a system with no plane of its own,
+  // an ethylene turned in space, keeps nothing but an axis up the page, which says nothing about
+  // where its p orbitals point: that one is worked out again)
+  const kept = !noPlaneOwn(doc, o.atoms.filter((a): a is number => a !== undefined));
+  const from = !('side' in look) || !!look.side === !!o.look.side || kept ? o : { ...o, look: next, parts: o.parts.map((s) => ({ ...s, orb: { ...s.orb!, up: undefined }, ...(s.pin ? { pin: { ...s.pin, dir3: undefined } } : {}) })) };
   const atoms = o.atoms as number[];
   return put(doc, { atoms, c: coefficients(sol, next.level), look: next, up: upNow(doc, from, atoms), settings: settings ?? o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts, { paint: 'look' in look || 'colours' in look || 'flip' in look, clear: 'clear' in look });
 }
@@ -478,8 +490,9 @@ export function refitPi(doc: Doc, parts: Shape[], changed: boolean): void {
     put(doc, { atoms, c, look: { ...o.look, level }, up: upNow(doc, o, atoms), settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts);
     return;
   }
-  const deep = ids.some((id) => inPerspective(doc, id));
-  if (o.look.side && !deep) {
+  // (a system whose atoms are a line and no plane, an ethylene or a C=O tilted on the page, has no
+  // plane of its own to be read from however deep its structure is drawn: it turns with the drawing)
+  if (o.look.side && noPlaneOwn(doc, ids)) {
     // (its structure was in perspective until now: as they start on any flat drawing)
     if (o.parts.some((s) => Math.abs(s.orb!.up?.[2] ?? 0) > 1e-3)) { const side = upright(doc, ids); put(doc, { atoms: ids, c: o.c, look: o.look, up: ids.map(() => side), settings: o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts); return; }
     // turned on the page, they turn with the structure (chem/pins.ts), and are upright no more

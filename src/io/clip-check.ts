@@ -136,7 +136,7 @@ const highlight = { shape: '', ends: '', size: 0, fit: true, shadow: true, soft:
   glowTransparency: 0 } satisfies Record<keyof HighlightStyle, Spec>;
 const enh = { type: oneOf('abs', 'and', 'or'), group: 0 } satisfies Record<keyof EnhancedStereo, Spec>;
 const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'), gap: 0, shift: 0, align: oneOf('left', 'right'),
-  role: oneOf('label', 'caption', 'descriptors'), outer: true, show: [''], adduct: '', sig: '', keepText: true, formulaFallback: true } satisfies Record<keyof Attachment, Spec>;
+  role: oneOf('label', 'caption', 'descriptors'), outer: true, show: [''], adduct: '', sig: '', keepText: true, formulaFallback: true, problem: true } satisfies Record<keyof Attachment, Spec>;
 const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
@@ -345,6 +345,8 @@ function inner(o: Obj, kind: string): boolean {
   if (obj(o.table) && !soundTableShape(o.table)) return false;
   if (obj(o.step) && !needs(o.step, ['reactants', 'products', 'above', 'below'])) return false;
   if (obj(o.attach) && !needs(o.attach, ['atoms'])) return false;
+  if (obj(o.enhStereo) && !needs(o.enhStereo, ['type'])) return false;
+  if (obj(o.video) && !needs(o.video, ['src'])) return false;
   // (an energy diagram's pathways each their species: one without them can't be drawn)
   if (o.energy !== undefined && !(obj(o.energy) && Array.isArray(o.energy.paths) && o.energy.paths.every((p) => obj(p) && Array.isArray(p.points) && p.points.every((q) => obj(q) && typeof q.label === 'string' && soundDrawn(q.drawn))))) return false;
   return true;

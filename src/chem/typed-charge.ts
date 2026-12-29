@@ -5,6 +5,7 @@
 // only changes how text someone selected looks, so it also raises a digit this leaves in the count
 // (ReH92−, Sn94−), whose structure can't be read either way.
 
+import { looseChargeAt } from './loose-ligands';
 import { GROUP_LIKE, elementNumber, isMetal, metalAfterLigands } from './elements';
 
 /** A label or formula whose charge is written in superscript characters at its end, MnO4⁻ or CO3²⁻, with plain ones, each in the same place: MnO4−, CO32−. */
@@ -85,13 +86,18 @@ export function severalAtoms(label: string): boolean {
  * Where the charge starts in a formula that ends in digits and one sign ("SO42-": 3), when its last
  * digit can only be the charge; undefined when the digits count atoms (NH3+, C10H22+, NBu4+).
  * One digit is never split, Fe3+ and N3− being for digitsCountAtoms, but after square brackets round
- * the whole formula it is the charge: [PtCl4]2− (IR-4.4: the brackets enclose the ion), and after a metal written
- * after its ligands, (PPh3)2Pd2+ (metalAfterLigands).
+ * the whole formula it is the charge: [PtCl4]2− (IR-4.4: the brackets enclose the ion), after a metal written
+ * after its ligands, (PPh3)2Pd2+ (metalAfterLigands), and after one cyanide or thiocyanate on a metal, FeSCN2+.
  */
 export function chargeDigitAt(formula: string): number | undefined {
   // (a 1 there is the charge too, [Mn(CO)5]1−, though it needn't be written)
   if (/^\[(?:[^[\]]+\][2-8]|[^[\]]*[A-Z][^[\]]*\]1)[+\-−]$/.test(formula)) return formula.length - 2;
   if (/\d[+\-−]$/.test(formula) && metalAfterLigands(formula)) return formula.length - 2;
+  const loose = looseChargeAt(formula);
+  if (loose !== undefined) return loose ?? undefined;
+  // (one cyanide or thiocyanate straight on a metal, FeSCN2+: its iron(III) complex, not two on a metal with 1+)
+  const pseudo = /^([A-Z][a-z]?)(?:SCN|NCS|CN)[23]\+$/.exec(formula);
+  if (pseudo && isMetal(elementNumber(pseudo[1]) ?? 0)) return formula.length - 2;
   const m = /[A-Za-z)\]](\d{2,3})[+\-−]$/.exec(formula);
   if (!m) return undefined;
   const digits = m[1], count = Number(digits.slice(0, -1)), charge = Number(digits.slice(-1));
@@ -103,6 +109,10 @@ export function chargeDigitAt(formula: string): number | undefined {
   const z = last ? elementNumber(last) : undefined;
   if (last === head) return loneIon(z, count, charge, formula.endsWith('+')) ? at : undefined;
   // (an aryl group, not argon: BArF24−, an anion of 24 fluorines)
+  // (an open alkoxide's count and the complex's charge, PdOR42− and AlOAr42−)
+  if (/[A-Z][a-z]?O(?:R|Ar)$/.test(head) && isMetal(elementNumber(/([A-Z][a-z]?)O(?:R|Ar)$/.exec(head)![1]) ?? 0)) return at;
+  const open = /^([A-Z][a-z]?)(?:(?:Cl|Br|I|F)\d?|\([^()]{1,30}\)\d?)*(?:O(?:R|Ar)|\(O(?:R|Ar)\))$/.exec(head);
+  if (open && isMetal(elementNumber(open[1]) ?? 0)) return at;
   if (symbols.includes('Ar')) return undefined;
   // (a metal's symbol, not the start of a group's name: the Ac of AcO, the Pr of iPr, the Fm of Fmoc, the P with
   // a tBu of PtBu, the N with an iPr of NiPr, as startsAsGroup has them)
@@ -118,8 +128,8 @@ export function chargeDigitAt(formula: string): number | undefined {
   // number that no such compound has is split (C2O42−, C4H4O62−, not C10H22+ or C30H52O26−)
   // (and the boranes BnHn 2−, B12H12 2−: ch. 6 of Greenwood and Earnshaw)
   if (z === 1 && charge === 2 && head === `B${count}H` && formula.at(-1) !== '+') return at;
-  // (the water last on a metal, Co(NH3)5OH23+: two hydrogens and 3+, not 23 of them)
-  if (z === 1 && metal && count === 2 && /\)\d*OH$/.test(head)) return at;
+  // (the water or hydroxides last on a metal, Co(NH3)5OH23+ and CuOH22+: two hydrogens and 3+, not 23 of them)
+  if (z === 1 && metal && count === 2 && /(?:^(?:(?:Cl|Br|F|I)\d?|\([^()]*\)\d?)*(?!Li|Na|K|Rb|Cs)[A-Z][a-z]?|\)\d*|(?:Cl|Br|F|I|Me|Et|Ph|Cp)\d?)OH$/.test(head)) return at;
   if (z === 1 || z === 6) return undefined;
   const carbons = countOf(head, 6);
   return carbons && Number(digits) <= 3 * carbons ? undefined : at;
@@ -137,3 +147,6 @@ function countOf(formula: string, z: number): number {
   for (const [, sym, c] of formula.matchAll(/([A-Z][a-z]?)(\d*)/g)) if (elementNumber(sym) === z) n += c ? Number(c) : 1;
   return n;
 }
+
+/** Is a label a diazo compound's anion, EtO2CCN2− or EtO₂CCN₂⁻, which holds a metal by its carbon (diazoOnMetal in given-pairs.ts)? */
+export const isDiazoAnion = (label: string): boolean => /C[HD]?(?:N2|\(=?N2\))[-–−⁻]$/.test(label.normalize('NFKC'));

@@ -34,7 +34,7 @@ export interface Engine {
 /** Put what was read on a drawing at (cx, cy), inside an edit; `molblock` is the AI model's answer as a molfile. Returns the new atoms. */
 export function placeRead(doc: Doc, r: ReadResult, molblock: string | null, cx: number, cy: number): number[] {
   if (r.kind === 'graph') return addRead(doc, r.graph, r.w, r.h, cx, cy).ids;
-  return molblock ? addMolfile(doc, molblock, cx, cy) : [];
+  return molblock ? addMolfile(doc, molblock, cx, cy, { either: true }) : [];
 }
 
 export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): Promise<Checked> {
@@ -44,7 +44,7 @@ export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): P
   const pending = r.kind === 'smiles' && r.smiles ? await chem.smilesToMol(closedSmiles(r.smiles)) : null;
   doc.edit('Read', () => {
     if (r.kind === 'graph') placed = addRead(doc, r.graph, r.w, r.h, 0, 0);
-    else if (pending) placed = { ids: addMolfile(doc, pending, 0, 0), problems: [] };
+    else if (pending) placed = { ids: addMolfile(doc, pending, 0, 0, { either: true }), problems: [] };
   });
   const problems = [...placed.problems];
   if (r.kind === 'smiles') {
@@ -55,7 +55,8 @@ export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): P
     if (after) problems.push(`The AI model's SMILES has a space in it, and what comes after it (${after.slice(0, 80)}) was not read.`);
     if (r.note) problems.push('The AI model says: ' + r.note);
   } else {
-    if (!r.graph.symbols.length) problems.push('No structure was found in the picture.');
+    // (atoms read with no place in it are said above)
+    if (!r.graph.symbols.length) { if (!r.graph.smilesAtomCount) problems.push('No structure was found in the picture.'); }
     else {
       if (r.graph.confidence < SURE) problems.push(`The reader is unsure of this one (${Math.round(r.graph.confidence * 100)}% sure).`);
       const shaky = r.graph.symbols.filter((_, i) => (r.graph.atomScores[i] ?? 1) < ATOM_SURE);

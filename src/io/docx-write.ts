@@ -26,13 +26,16 @@ import { DEFAULT_MARGINS, builtInStyle } from '../document/table-styles';
 import { PLAIN_LOOK, borderXml, bordersXml, lookXml as tableLookXml, marginsXml, rowHeightXml, tableFloatXml, tableStyleXml, tableWidthXml } from './docx-table-styles';
 import { BORDER_SPACE, cleanBorders } from '../document/para-borders';
 import { fieldInstr } from '../document/fields';
-import { pageOfPlace, withParas, type InnerPages, type InnerPlace } from '../document/inner-objects';
+import { hiddenObjects, pageOfPlace, withParas, type InnerPages, type InnerPlace } from '../document/inner-objects';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
 import { RepeatCache, TextAnswers, textKey } from './repeat-cache';
 import { Package, REL, NS, xml, xmlAttr, hex6, emu, MediaFiles, bytesHash, structureAltText } from './ooxml';
 import { fragment, wordTableScan } from './native-print';
 import { contentsAlt } from '../accessibility';
+
+/** A drawing's contents without the atoms hidden in the Selection Pane: their alt text is not written. */
+const shownContents = <C extends { atoms: { ole?: { hidden?: boolean } }[] }>(c: C): C => ({ ...c, atoms: c.atoms.filter((a) => !a.ole?.hidden) });
 import { THEMES, THEME_COLORS, THEME_FONTS, type DocDesign } from '../document/themes';
 import { DEFAULT_THEME, type WorkbookTheme } from '../sheet/themes';
 import { themeXml } from './xlsx-view';
@@ -44,10 +47,10 @@ import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
-import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, hfFieldsLeftOut, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
+import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, fieldTexts, savedFieldTexts, hfFieldsLeftOut, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
 import { symbolSign } from './doc-build';
-import { hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
+import { atFirstColumn, hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
@@ -290,8 +293,7 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   const apart = tablesApart(pruned, true, () => savedFieldTexts(pruned, pages ? pageOfPlace(pages, inner) : undefined, pageTotalOf(pages, pageCount), deps.gone?.(t)));
   const from = apart.from;
   // (a paragraph that starts a new page starts at its first column here, also with Start a New Column on: Word would take its text to the second)
-  const both = (p?: ParaStyle) => !!p?.colBreak && (!!p.pageBreak || (!!p.section && p.section.kind !== 'continuous')), one = apart.t.paras.some(both) ? { ...apart.t, paras: apart.t.paras.map((p) => (both(p) ? { ...p, colBreak: undefined } : p)) } : apart.t;
-  return new DocxWriter(marksOnce(one), deps, pagesApart(pages, from), pageCount, deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner, apart.refs).write(title);
+  return new DocxWriter(marksOnce(atFirstColumn(apart.t)), deps, pagesApart(pages, from), pageCount, deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner, apart.refs).write(title);
 }
 
 /**
@@ -397,7 +399,7 @@ class DocxWriter {
   private wordNames = new Map<string, string>();
   /** The new names of contents bookmarks kept from a file whose name another paragraph's gets here (in lower case): links to them go on to them. */
   private oldToc = new Map<string, string>();
-  private placeMark(name: string): string { return this.oldToc.get(name.toLowerCase()) ?? this.wordMark(name); }
+  private placeMark(name: string): string { return this.wordMark(this.oldToc.get(name.toLowerCase()) ?? name); }
   private wordMark(name: string): string { return this.wordNames.get(name.toLowerCase()) ?? name; }
   private model: DocxModel;
   private textW: number;
@@ -444,6 +446,8 @@ class DocxWriter {
   /** The same for the fields there that the view shown leaves out, which count everything. */
   private leftOutCache: typeof this.fieldCache = {};
   private hfLeftOut: Set<number> | undefined;
+  /** What the fields of the text show with everything counted: for those the view shown leaves out. */
+  private shownAll: Map<number, string> | undefined;
   private get keptNumCount(): number { return this.t.kept?.numbering?.nums.length ?? 0; }
   private get keptAbsCount(): number { return this.t.kept?.numbering?.abs.length ?? 0; }
   /** The one list each kind of bulleted list (and each numbered list in table cells) shares. */
@@ -629,6 +633,10 @@ class DocxWriter {
 
   /** The count each caption number reached (a hidden one with no cached number is written as this). */
   private seqCounts = new Map<number, number>();
+  private hiddenIds?: Set<number>;
+  /** Whether an object is hidden in Word's Selection Pane, or is inside one that is: nothing is then said of what it shows. */
+  private unseen(id: number): boolean { return (this.hiddenIds ??= hiddenObjects(this.t.objects)).has(id); }
+
   constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number, private endnotePages?: Map<number, string>, private gone?: (r: TextRun) => boolean, private innerPages?: InnerPages, refs?: Map<number, string>) {
     // the file's own lists, under ids of their own past ours (their definitions are written back whole)
     t.kept?.numbering?.nums.forEach((n, i) => { this.keptNumIds.set(n.id, String(i + 1)); this.keptAbsOf.set(String(i + 1), n.abs); });
@@ -2377,7 +2385,7 @@ class DocxWriter {
     const pic = await this.drawingPicture(o, false);
     if (!pic) return null;
     const smiles = await this.smilesOf(o, t.drawingStyle);
-    const alt = o.alt?.trim() || contentsAlt(o.contents) || structureAltText(smiles) || '';
+    const alt = o.alt?.trim() || contentsAlt(shownContents(o.contents)) || (this.unseen(id) ? '' : structureAltText(smiles) || '');
     this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png: bytesHash(pic.png), cdx: bytesHash(cdx), alt, ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
     const size = shownSize({ w: pic.w, h: pic.h }, o.scale, this.textW);
     const img = this.media(main, pic.png, 'png');
@@ -2513,7 +2521,7 @@ class DocxWriter {
     const ext = blipEffectsXml(fx) + (exts ? `<a:extLst>${exts}</a:extLst>` : '');
     const srcRect = crop && (crop.l || crop.t || crop.r || crop.b)
       ? `<a:srcRect l="${Math.round(crop.l * 100000)}" t="${Math.round(crop.t * 100000)}" r="${Math.round(crop.r * 100000)}" b="${Math.round(crop.b * 100000)}"/>` : '';
-    const alt = o.kind === 'drawing' ? o.alt?.trim() || contentsAlt(o.contents) || structureAltText(smiles) : o.kind === 'picture' ? o.alt?.trim() : '';
+    const alt = o.kind === 'drawing' ? o.alt?.trim() || contentsAlt(shownContents(o.contents)) || (this.unseen(id) ? '' : structureAltText(smiles)) : o.kind === 'picture' ? o.alt?.trim() : '';
     const descr = alt ? ` descr="${xmlAttr(alt)}"` : '';
     if (o.kind === 'drawing' && this.model.drawings[id]) this.model.drawings[id].alt = alt ?? '';
     const look = lookOf(o);
@@ -2654,7 +2662,19 @@ class DocxWriter {
   private withoutOldToc(t: DocText): DocText {
     const old = (m: string, at: number) => { const p = tocMarkPara(m); return p >= 0 && p !== at && this.tocTargets.has(p); };
     if (!allTexts(t).some(({ paras }, k) => paras?.some((p, i) => p?.marks?.some((m) => old(m, k ? -1 : i))))) return t;
-    const renamed = (paras: ParaStyle[], body = false) => paras.map((p, i) => (p?.marks?.some((m) => old(m, body ? i : -1)) ? { ...p, marks: p.marks.map((m) => { if (!old(m, body ? i : -1)) return m; const name = `${m}_kept`; this.oldToc.set(m.toLowerCase(), name); return name; }) } : p));
+    const taken = new Set([...allTexts(t)].flatMap(({ paras }) => (paras ?? []).flatMap((p) => (p?.marks ?? []).map((m) => m.toLowerCase()))));
+    // (and form fields' names, which Word keeps as bookmarks)
+    for (const o of Object.values(t.objects)) if (o?.kind === 'form') taken.add(formName(o).toLowerCase());
+    const freeName = (m: string): string => {
+      const had = this.oldToc.get(m.toLowerCase());
+      if (had) return had;
+      let name = `${m}_kept`;
+      for (let k = 2; taken.has(name.toLowerCase()); k++) name = `${m}_kept${k}`; // bounded: one more name than there are taken
+      taken.add(name.toLowerCase());
+      this.oldToc.set(m.toLowerCase(), name);
+      return name;
+    };
+    const renamed = (paras: ParaStyle[], body = false) => paras.map((p, i) => (p?.marks?.some((m) => old(m, body ? i : -1)) ? { ...p, marks: p.marks.map((m) => (old(m, body ? i : -1) ? freeName(m) : m)) } : p));
     const out = innerMapped(t, (x) => (x.paras ? { ...x, paras: renamed(x.paras) } : x));
     return { ...out, paras: renamed(out.paras, true) };
   }
@@ -3055,7 +3075,9 @@ class DocxWriter {
           const o = t.objects[id];
           if (o?.kind === 'field' && !this.shown.has(id)) {
             const out = (this.hfLeftOut ??= hfFieldsLeftOut(t, this.gone)).has(id);
-            this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? pageOfPlace(this.pages, this.innerPages) : undefined, out ? this.leftOutCache : this.fieldCache, 0, this.shown, out ? undefined : this.gone));
+            const at = this.pages ? pageOfPlace(this.pages, this.innerPages) : undefined;
+            if (out) this.shownAll ??= fieldTexts(t, at, this.pageTotal);
+            this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, at, out ? this.leftOutCache : this.fieldCache, 0, out ? this.shownAll : this.shown, out ? undefined : this.gone));
           } else for (const inner of innerObjects(o)) todo.push(inner);
         }
       };

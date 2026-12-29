@@ -174,6 +174,7 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string, 
     return slides;
   }
   const { readDocx } = await import('../io/docx-read');
+  const { hiddenObjects } = await import('../document/inner-objects');
   const { doc: t, warnings: read } = await readDocx(bytes, {
     convertChemDraw: true,
     chemdraw: (cdx, s, notes) => styled(readChemdrawObject(cdx, notes).doc, s),
@@ -189,12 +190,14 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string, 
   });
   for (const w of read) warnings.push(w);
   let k = 0;
-  for (const o of Object.values(t.objects)) {
+  const hidden = hiddenObjects(t.objects);
+  for (const [key, o] of Object.entries(t.objects)) {
     if (o.kind === 'drawing') {
       const { scale, rot, flipH, flipV } = o;
       out.push({
         name: `${stem} figure ${++k}`, doc: structureDoc(o.contents, t.drawingStyle ?? style()),
         figureTransform: { scale, rot, flipH, flipV },
+        ...(hidden.has(Number(key)) ? { unseen: true } : {}),
       });
     } else if (o.kind === 'picture') {
       // a picture alone (not a drawing): kept as one picture, so a comparison can say a figure became a picture
@@ -205,7 +208,7 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string, 
         // (with its crop and picture corrections, as the app keeps them: an SVG or PNG made from it shows the part Word shows)
         d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: o.w, y2: o.h, rot: o.rot, flipH: o.flipH, flipV: o.flipV, src: o.src, ...(o.px ? { px: o.px } : {}), ...(o.chart ? { chart: o.chart } : {}), ...(o.crop ? { crop: { ...o.crop } } : {}), ...(o.fx ? { fx: structuredClone(o.fx) } : {}) });
       });
-      out.push({ name: `${stem} figure ${++k}`, doc: d });
+      out.push({ name: `${stem} figure ${++k}`, doc: d, ...(hidden.has(Number(key)) ? { unseen: true } : {}) });
     }
   }
   if (out.length === 1) out[0].name = stem;

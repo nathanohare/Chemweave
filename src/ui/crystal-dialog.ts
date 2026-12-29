@@ -4,6 +4,7 @@
 // the web: drag to turn, Shift+drag to turn in the page, the wheel to magnify, drag a label to move
 // it. Place on Page draws it as ovals, lines and text in a frame; double-click it to come back here.
 
+import { pushAll } from '../io/min-max';
 import { MAX_SIDE_PT } from './size-units';
 import { readCif, type CifBlock } from '../chem/cif';
 import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, siteMain, structureFromCif, type M3 } from '../chem/crystal';
@@ -597,6 +598,21 @@ function mixedSites<A extends { el: string; xyz?: readonly number[] }>(atoms: re
     const els = new Set(site.map((a) => a.el));
     if (els.size >= 2 && site.reduce((t, a) => t + share(a), 0) <= 1 + 0.02) out.push(site.sort((a, b) => place.get(a)! - place.get(b)!));
   }
+  // (and the sites too, so the formula doesn't depend on how the cell lies)
+  return out.sort((a, b) => place.get(a[0])! - place.get(b[0])!);
+}
+
+/** Shared sites in groups that have no element in common, each with its elements in the order they come. */
+function sharedGroups<A extends { el: string }>(sites: readonly A[][]): { mixed: string[]; sites: A[][] }[] {
+  const out: { mixed: string[]; sites: A[][] }[] = [];
+  for (const site of sites) {
+    const els = new Set(site.map((a) => a.el)), met = out.filter((g) => g.mixed.some((e) => els.has(e)));
+    const into = met[0] ?? { mixed: [], sites: [] };
+    if (!met.length) out.push(into);
+    for (const g of met.slice(1)) { pushAll(into.mixed, g.mixed); pushAll(into.sites, g.sites); out.splice(out.indexOf(g), 1); }
+    for (const e of els) if (!into.mixed.includes(e)) into.mixed.push(e);
+    into.sites.push(site);
+  }
   return out;
 }
 
@@ -746,54 +762,61 @@ export function formulaOf(atoms: { el: string; label?: string; part?: string; oc
   // their shares add up to; on an even split the element the figure draws there is kept, the one with the largest
   // share, the first listed on a tie (siteMain), as the formula has whole atoms only. A ring flipped over two
   // orientations, S and C swapping places, already adds up and is left)
-  const sites = mixedSites(atoms, share);
-  const mixed = [...new Set(sites.flat().map((a) => a.el))];
+  const allSites = mixedSites(atoms, share);
+  const allMixed = [...new Set(allSites.flat().map((a) => a.el))];
   const mains = new Map<string, number>();
-  for (const site of sites) { const e = siteMain(site, share).el; mains.set(e, (mains.get(e) ?? 0) + 1); }
+  for (const site of allSites) { const e = siteMain(site, share).el; mains.set(e, (mains.get(e) ?? 0) + 1); }
   const first = (e: string) => atoms.findIndex((a) => a.el === e);
-  const allowed = Math.round(mixed.reduce((t, e) => t + (sums.get(e) ?? 0), 0) + 1e-6);
-  const counted = new Map(mixed.map((e) => [e, n.get(e) ?? 0]));
-  // bounded: each pass takes one atom off a positive count, so at most as many passes as the atoms counted
-  while (mixed.reduce((t, e) => t + (n.get(e) ?? 0), 0) > allowed) {
-    const up = mixed.filter((e) => (n.get(e) ?? 0) > (sums.get(e) ?? 0) + 1e-6);
-    const pool = up.length ? up : mixed.filter((e) => (n.get(e) ?? 0) > 0);
-    const frac = (e: string) => (sums.get(e) ?? 0) - Math.floor(sums.get(e) ?? 0);
-    const drop = pool.sort((p, q) => frac(p) - frac(q) || (mains.get(p) ?? 0) - (mains.get(q) ?? 0) || first(q) - first(p))[0];
-    const k = (n.get(drop) ?? 0) - 1;
-    if (k > 0) n.set(drop, k); else n.delete(drop);
-  }
-  // (and an atom given back while those elements come to fewer atoms than their shares add up to: a site shared
-  // three ways, 40/30/30, rounds each share to none, yet holds one atom. One atom a site, a site with no share of
-  // half an atom first (the one rounding left empty); at that site to the element furthest below its share, then
-  // the one the figure draws there (siteMain), then the first listed; shortfalls within 1e-6 count as equal, as
-  // 0.1 + 0.2 and 0.3 do)
+  const counted = new Map(allMixed.map((e) => [e, n.get(e) ?? 0]));
   let given = false;
-  const filled = new Set<number>();
-  const emptySite = (i: number) => sites[i].every((a) => share(a) < 0.5 - 1e-6);
-  // bounded: each pass adds one atom, at most `allowed` passes
-  for (let pass = 0; pass < allowed && mixed.reduce((t, e) => t + (n.get(e) ?? 0), 0) < allowed; pass++) {
-    const short = (e: string) => (sums.get(e) ?? 0) - (n.get(e) ?? 0);
-    const open = sites.map((_, i) => i).filter((i) => !filled.has(i));
-    const picks = (open.length ? open : sites.map((_, i) => i)).flatMap((i) => [...new Set(sites[i].map((a) => a.el))].map((e) => ({ i, e })));
-    const best = picks.sort((p, q) => Number(emptySite(q.i)) - Number(emptySite(p.i))
-      || (Math.abs(short(q.e) - short(p.e)) > 1e-6 ? short(q.e) - short(p.e) : 0)
-      || (mains.get(q.e) ?? 0) - (mains.get(p.e) ?? 0) || first(p.e) - first(q.e))[0];
-    if (!best) break;
-    filled.add(best.i);
-    n.set(best.e, (n.get(best.e) ?? 0) + 1);
-    given = true;
+  // (the elements that share sites with one another at a time: a Fe/Co/Ni site rounded to none is not made up for by a Cl/Br one rounded to two)
+  const groups = sharedGroups(allSites), total = (els: readonly string[]) => els.reduce((t, e) => t + (sums.get(e) ?? 0), 0) + 1e-6;
+  // (each group has the whole atoms of its shares; the atoms the parts left over add up to go to the groups with most left)
+  const extra = Math.round(total(allMixed)) - groups.reduce((t, g) => t + Math.floor(total(g.mixed)), 0);
+  const rest = groups.map((g, i) => ({ i, left: total(g.mixed) % 1 })).sort((p, q) => (Math.abs(q.left - p.left) > 1e-6 ? q.left - p.left : p.i - q.i)).slice(0, Math.max(0, extra)).map((x) => x.i);
+  for (const [i, { mixed, sites }] of groups.entries()) {
+    const allowed = Math.floor(total(mixed)) + (rest.includes(i) ? 1 : 0);
+    // bounded: each pass takes one atom off a positive count, so at most as many passes as the atoms counted
+    while (mixed.reduce((t, e) => t + (n.get(e) ?? 0), 0) > allowed) {
+      const up = mixed.filter((e) => (n.get(e) ?? 0) > (sums.get(e) ?? 0) + 1e-6);
+      const pool = up.length ? up : mixed.filter((e) => (n.get(e) ?? 0) > 0);
+      const frac = (e: string) => (sums.get(e) ?? 0) - Math.floor(sums.get(e) ?? 0);
+      const drop = pool.sort((p, q) => frac(p) - frac(q) || (mains.get(p) ?? 0) - (mains.get(q) ?? 0) || first(q) - first(p))[0];
+      const k = (n.get(drop) ?? 0) - 1;
+      if (k > 0) n.set(drop, k); else n.delete(drop);
+    }
+    // (and an atom given back while those elements come to fewer atoms than their shares add up to: a site shared
+    // three ways, 40/30/30, rounds each share to none, yet holds one atom. One atom a site, a site with no share of
+    // half an atom first (the one rounding left empty); at that site to the element furthest below its share, then
+    // the one the figure draws there (siteMain), then the first listed; shortfalls within 1e-6 count as equal, as
+    // 0.1 + 0.2 and 0.3 do)
+    const filled = new Set<number>();
+    const emptySite = (i: number) => sites[i].every((a) => share(a) < 0.5 - 1e-6);
+    // bounded: each pass adds one atom, at most `allowed` passes
+    for (let pass = 0; pass < allowed && mixed.reduce((t, e) => t + (n.get(e) ?? 0), 0) < allowed; pass++) {
+      const short = (e: string) => (sums.get(e) ?? 0) - (n.get(e) ?? 0);
+      const open = sites.map((_, i) => i).filter((i) => !filled.has(i));
+      const picks = (open.length ? open : sites.map((_, i) => i)).flatMap((i) => [...new Set(sites[i].map((a) => a.el))].map((e) => ({ i, e })));
+      const best = picks.sort((p, q) => Number(emptySite(q.i)) - Number(emptySite(p.i))
+        || (Math.abs(short(q.e) - short(p.e)) > 1e-6 ? short(q.e) - short(p.e) : 0)
+        || (mains.get(q.e) ?? 0) - (mains.get(p.e) ?? 0) || first(p.e) - first(q.e))[0];
+      if (!best) break;
+      filled.add(best.i);
+      n.set(best.e, (n.get(best.e) ?? 0) + 1);
+      given = true;
+    }
   }
   // (and the formula says so, where an element of a shared site is left out of it)
-  if (given || mixed.some((e) => (n.get(e) ?? 0) < (counted.get(e) ?? 0))) {
+  if (given || allMixed.some((e) => (n.get(e) ?? 0) < (counted.get(e) ?? 0))) {
     // (the elements listed site by site, as crystalPartialNote does: a Cl/Br site and an F/I site are two pairs, not four elements at each)
     const list = (xs: string[]) => (xs.length > 2 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs.join(' and '));
-    const kinds = [...new Set(sites.map((site) => list([...new Set(site.map((a) => a.el))])))];
+    const kinds = [...new Set(allSites.map((site) => list([...new Set(site.map((a) => a.el))])))];
     // ("Cl and Br" for one kind of site; "Cl and Br, and by F and I," for two; "Cl and Br, by F and I, and by S and C," for more)
     const els = kinds.length > 1 ? `${kinds.slice(0, -1).join(', by ')}, and by ${kinds[kinds.length - 1]},` : kinds[0];
     // (as the rounding above gives the atoms: by each element's shares added up over the shared sites, two sites
     // half Cl and half Br being one Cl and one Br; on an even split, to the element the figure draws there)
-    notes?.push(sites.length > 1
-      ? `Sites shared by ${els} count as one atom each in the formula: the atoms go to the elements by their shares added up over those sites, and on an even split to the element drawn there (the first listed).`
+    notes?.push(allSites.length > 1
+      ? `Sites shared by ${els} count as ${Math.round(total(allMixed)) === allSites.length ? 'one atom each' : `${Math.round(total(allMixed))} atom${Math.round(total(allMixed)) === 1 ? '' : 's'} in all`} in the formula: the atoms go to the elements by their shares added up over those sites, and on an even split to the element drawn there (the first listed).`
       : `A site shared by ${els} counts as one atom in the formula: the element with the largest share there, or on an even split the first listed.`);
   }
   // (a hydrogen site shared by H and D, half each, is one atom, not one of each: the D is counted

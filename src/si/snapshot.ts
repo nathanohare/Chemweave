@@ -89,6 +89,9 @@ async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: num
 /** Where a desktop working copy lists the hidden files its project file held (si_file.rs KEPT_HIDDEN). */
 const KEPT_HIDDEN = '.~hidden-kept';
 
+/** Where it keeps the moves inside the project that could not be written into that list (si_file.rs KEPT_HIDDEN_MOVED). */
+const KEPT_HIDDEN_MOVED = '.~hidden-kept.moved';
+
 /**
  * The hidden files (not the app's own) that saving the project keeps, as a snapshot keeps them
  * too: those the project file it was opened from held (the web version's folder in memory lists
@@ -126,7 +129,28 @@ async function keptHidden(p: SiProject): Promise<ReadonlySet<string> | 'all'> {
   }
   if (!bytes) throw unreadable('it could not be found');
   const text = new TextDecoder().decode(bytes);
-  return new Set(text.split(text.includes('\0') ? '\0' : /\r?\n/).filter((l) => l && l !== '*'));
+  const kept = text.split(text.includes('\0') ? '\0' : /\r?\n/).filter((l) => l && l !== '*');
+  // (with the changes that could not be written into the list applied over it, as a save applies
+  // them: a hidden file moved or copied inside the project goes into the snapshot where it is now,
+  // si_file.rs kept_hidden_of. Records are "m" or "c", then the old and the new path, each ending in a NUL.)
+  let moved: Uint8Array | null = null;
+  try {
+    moved = (await p.folder.entries('', { hidden: true })).some((e) => e.name === KEPT_HIDDEN_MOVED) ? await p.folder.readBytes(KEPT_HIDDEN_MOVED) : null;
+  } catch (e) {
+    // (never read as "nothing was kept", which would leave a moved file out of the snapshot)
+    throw unreadable(e instanceof Error ? e.message : String(e));
+  }
+  const parts = moved ? new TextDecoder().decode(moved).split('\0') : [];
+  let after = kept;
+  for (let i = 0; i + 2 < parts.length; i += 3) {
+    const [kind, from, to] = [parts[i], parts[i + 1], parts[i + 2]];
+    if ((kind !== 'm' && kind !== 'c') || !from || !to) continue;
+    const moveOf = (k: string): string | null => (k === from ? to : k.startsWith(`${from}/`) ? `${to}${k.slice(from.length)}` : null);
+    after = kind === 'c'
+      ? [...after, ...after.map(moveOf).filter((k): k is string => !!k && !after.includes(k))]
+      : after.map((k) => moveOf(k) ?? k);
+  }
+  return new Set(after);
 }
 
 /**

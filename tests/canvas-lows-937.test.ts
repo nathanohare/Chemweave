@@ -254,6 +254,7 @@ describe('Pasting text that only looks like chemistry', () => {
     const text = 'Menu>Edit>Settings';
     expect(reaction.isReactionSmiles(text)).toBe(true);
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc,
@@ -273,6 +274,7 @@ describe('Pasting text that only looks like chemistry', () => {
     const flashes: string[] = [];
     const doc = new Doc();
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc,
@@ -694,11 +696,11 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     const copied: string[] = [];
     const stepSpecies = runnable<(got: unknown, maps?: boolean, enhanced?: boolean, v3000?: boolean) => Promise<unknown[]>>(mainBody('async function stepSpecies('), 'stepSpecies', {
       doc, speciesMolfiles, toMolfile: (...a: Parameters<typeof toMolfile>) => { if (a[3]?.v3000) v3000Builds++; return toMolfile(...a); },
-      savedMolfile: (...a: Parameters<typeof savedMolfile>) => { if (a[3]?.v3000) v3000Builds++; return savedMolfile(...a); }, plainText: (await import('../src/richtext')).plainText, polymerForm: () => null, hasWildcard: () => false,
+      savedMolfile: (...a: Parameters<typeof savedMolfile>) => { if (a[3]?.v3000) v3000Builds++; return savedMolfile(...a); }, plainText: (await import('../src/richtext')).plainText, polymerForm: () => null, isPolymer: () => false, repeatGroups: () => [], hasWildcard: () => false,
       stepMembers: () => groups.map((atoms, i) => ({ role: roleOf(i), atoms, cap: null, species: undefined })),
       chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: 'C4H10O', charge: 0, mw: 74.12, smiles: 'CCO' })) }) },
     });
-    const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
+    const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', { stepArrowNotes: () => [], polymersInOneUnit,
       chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
       reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, molNoteSentences: (await import('../src/io/chem-formats')).molNoteSentences, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     });
@@ -766,6 +768,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     doc.edit('build', () => { doc.addAtom(-200, 0, 6, { enhStereo: { type: 'and', group: 1 } } as never); });
     const said: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc, reactionGroupNames: reaction.reactionGroupNames,
@@ -975,6 +978,10 @@ describe('The Live Preview grip', () => {
     const self = { pane, live: { view: null }, pageCollapsed: false, syncScroll: false, setLive: () => {}, setPageCollapsed: () => {}, setSyncScroll: () => {} };
     const made = (SiMode.prototype as unknown as { livePane: (this: unknown) => { el: HTMLElement } }).livePane.call(self);
     pane.append(made.el);
+    // (the preview itself is the right-hand 400 px of the pane: a drag measures from its right edge, not the pane's,
+    // which the Reviewing Pane's width stands in front of while that pane is open)
+    const wrap = made.el;
+    wrap.getBoundingClientRect = () => ({ left: 600, top: 0, right: 1000, bottom: 700, width: 400, height: 700, x: 600, y: 0, toJSON: () => ({}) }) as DOMRect;
     const grip = made.el.querySelector<HTMLElement>('.si-live-grip')!;
     grip.setPointerCapture = () => {};
     return { pane, grip };
@@ -987,6 +994,14 @@ describe('The Live Preview grip', () => {
     expect(pane.style.getPropertyValue('--si-live-w')).toBe('');
   });
 
+  it('The Live Preview grip ▸ moves by the arrow keys from the width the preview has, not the whole pane’s', async () => {
+    const { pane, grip } = await gripOf();
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    expect([pane.style.getPropertyValue('--si-live-w'), localStorage.getItem('si.livePreviewWidth')]).toEqual(['416px', '416px']);
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+    expect(pane.style.getPropertyValue('--si-live-w')).toBe('');
+  });
+
   it('The Live Preview grip ▸ keeps its width, and saves none, when the browser calls the drag off', async () => {
     const { pane, grip } = await gripOf();
     grip.dispatchEvent(pointer('pointerdown', 700, { buttons: 1 }));
@@ -996,6 +1011,27 @@ describe('The Live Preview grip', () => {
     grip.dispatchEvent(pointer('pointercancel', 500));
     expect(pane.style.getPropertyValue('--si-live-w')).toBe('');
     expect(localStorage.getItem('si.livePreviewWidth')).toBeNull();
+  });
+
+  it('The Live Preview grip ▸ is dragged from the preview’s own edge while the Reviewing Pane is open', async () => {
+    const { pane, grip } = await gripOf();
+    // (the Reviewing Pane stands between the preview and the right of the pane: 200 px of it)
+    pane.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1200, bottom: 700, width: 1200, height: 700, x: 0, y: 0, toJSON: () => ({}) });
+    grip.dispatchEvent(pointer('pointerdown', 700, { buttons: 1 }));
+    grip.dispatchEvent(pointer('pointermove', 700, { buttons: 1 }));
+    expect(pane.style.getPropertyValue('--si-live-w')).toBe('300px');
+  });
+
+  it('The Live Preview grip ▸ goes no wider than the page leaves it, with End and for a screen reader', async () => {
+    const { pane, grip } = await gripOf();
+    // (a 1280 px window with a 260 px list: app.css leaves the preview 640 px, the page keeping 380)
+    Object.defineProperty(pane, 'clientWidth', { value: 1280, configurable: true });
+    const tree = document.createElement('div');
+    tree.className = 'si-tree';
+    tree.getBoundingClientRect = () => ({ left: 0, top: 0, right: 260, bottom: 700, width: 260, height: 700, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    pane.prepend(tree);
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    expect([pane.style.getPropertyValue('--si-live-w'), grip.getAttribute('aria-valuemax')]).toEqual(['640px', '640']);
   });
 
   it('The Live Preview grip ▸ keeps the width it was dragged to', async () => {

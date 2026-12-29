@@ -6,8 +6,8 @@
 // count as wedges and plain hashed or dashed bonds as hashed wedges, and R groups and labels
 // that can't be read rank above every real atom.
 
-import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
-import { hasImplicitH, implicitHydrogens } from './elements';
+import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, firstKey, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
+import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
 import { groupText, labelBridge } from './diatomic-bridge';
 import { axialTags } from './axial';
@@ -15,7 +15,7 @@ import { haworthEdges } from './haworth';
 import { drawnAxes } from './axis-keep';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
-import { fitsV2000, molCoord } from './molfile-header';
+import { fitsV2000, molCoord, v30Lines } from './molfile-header';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment, inPolygon } from '../geom';
 import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelGraph, labelJoinAt, labelSpec, layoutLabel, labelLook, NICKNAMES, readAsWritten, type MiniGraph } from './labels';
 import { labelIsotopeAtom, labelMarksGoTo, placeLabelCharge } from './label-own-marks';
@@ -735,9 +735,11 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
 }
 
 /** Bonds an element makes, for the stand-ins below. */
-const PROBE_VALENCE: Record<string, number> = { B: 3, C: 4, N: 3, O: 2, Si: 4, P: 3, S: 2, Se: 2, F: 1, Cl: 1, Br: 1, I: 1 };
+const PROBE_VALENCE: Record<string, number> = { B: 3, C: 4, N: 3, O: 2, Si: 4, P: 3, S: 2, Ge: 4, As: 3, Se: 2, Sn: 4, Sb: 3, Te: 2, Pb: 4, F: 1, Cl: 1, Br: 1, I: 1 };
 /** The stand-in elements in the CIP order (by atomic number), for the in-between probes. */
-const PROBE_ORDER = ['B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Se', 'Br', 'I'];
+const PROBE_ORDER = ['B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Ge', 'As', 'Se', 'Br', 'Sn', 'Sb', 'Te', 'I', 'Pb']; // duplicate-ok: must be in the CIP order; the NMR list is the order of a model's features
+/** Those of them few structures have. */
+const RARE_PROBES: ReadonlySet<string> = new Set(['Ge', 'As', 'Sn', 'Sb', 'Te', 'Pb']);
 
 /** A molfile's connection table, V2000 or V3000, and a way to write it again with atoms changed and added. */
 export interface Ctab {
@@ -863,13 +865,7 @@ function readV3000(lines: string[]): Ctab | null {
       if (b0 >= 0) out.push(...body.slice(a1 + 1, b0));
       if (bondOut.length) out.push('BEGIN BOND', ...bondOut, 'END BOND');
       out.push(...body.slice(b0 >= 0 ? b1 + 1 : a1 + 1));
-      const wrapped = out.flatMap((t) => {
-        const parts: string[] = [];
-        let rest = t;
-        while (rest.length > 72) { parts.push(`M  V30 ${rest.slice(0, 72)}-`); rest = rest.slice(72); }
-        parts.push(`M  V30 ${rest}`);
-        return parts;
-      });
+      const wrapped = out.flatMap(v30Lines);
       return [...head, ...wrapped, ...tail].join('\n');
     },
   };
@@ -897,7 +893,19 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: s
   for (const b of table.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
   // (an element between each two in the CIP order that the structure has, B counted as one)
   const present = PROBE_ORDER.map((e, i) => (e === 'B' || elements.has(e) ? i : -1)).filter((i) => i >= 0);
-  for (let k = 1; k < present.length; k++) if (present[k] - present[k - 1] > 1) elements.add(PROBE_ORDER[(present[k] + present[k - 1]) >> 1]);
+  // (each of those between, where the structure has one with no stand-in there too, gallium or iron: the middle one may be on one side of it only)
+  const others = [...new Set(table.atoms.map((a) => a.sym))].filter((s) => s !== 'Og' && !PROBE_VALENCE[s]).map((s) => elementNumber(s) ?? 0);
+  for (let k = 1; k < present.length; k++) {
+    if (present[k] - present[k - 1] < 2) continue;
+    const between = PROBE_ORDER.slice(present[k - 1] + 1, present[k]), [lo, hi] = [present[k - 1], present[k]].map((i) => elementNumber(PROBE_ORDER[i])!);
+    if (others.some((z) => z > lo && z < hi)) for (const e of between) elements.add(e);
+    else {
+      // (the middle one of the common elements too, where another of those between is the middle one of all)
+      const common = between.filter((e) => !RARE_PROBES.has(e));
+      elements.add(PROBE_ORDER[(present[k] + present[k - 1]) >> 1]);
+      if (common.length) elements.add(common[((common.length + 1) >> 1) - 1]);
+    }
+  }
   /** The molfile with each generic atom k made `pick(k)`: an element, and the atoms (Og by default) that fill its free places, all or one of them. */
   const build = (pick: (k: number) => { e: string; heavy: boolean; with?: string; one?: boolean }): string => {
     const sym = new Map<number, string>();
@@ -1154,18 +1162,30 @@ export function mirrorFileLabels(doc: Doc, ids: ReadonlySet<number>, whole: Iter
       if (!l?.fromFile || l.manual) return null;
       // (each of a list, (2R,3S), with the parentheses it came with; r, s, m, p, E and Z among them stay: (2R,3s,4E))
       const [, open, list, close] = /^(\(?)([^()]*)(\)?)$/.exec(l.text.trim()) ?? [];
-      const parts = list?.split(',').map((x) => /^(\s*(?:\d+[a-z]?)?)(R|S|Ra|Sa|Rp|Sp|M|P|r|s|m|p|E|Z)(\s*)$/.exec(x));
+      const parts = list?.split(',').map((x) => /^(\s*(?:\d+[a-z]?['′″]*)?)(R|S|Ra|Sa|Rp|Sp|M|P|r|s|m|p|E|Z)(\s*)$/.exec(x));
       return parts?.length && parts.every((x) => x) && parts.some((x) => x![2] in MIRRORED) ? { ...l, text: `${open}${parts.map((x) => `${x![1]}${MIRRORED[x![2]] ?? x![2]}${x![3]}`).join()}${close ?? ''}` } : null;
     };
     for (const id of structure) {
       const label = turned(doc.atoms.get(id)!.stereoLabel);
-      if (label) doc.updateAtom(id, { stereoLabel: label });
+      if (label) { mirrorFirst(doc, 'a', id, label); doc.updateAtom(id, { stereoLabel: label }); }
       for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!, on = b.a1 === id ? turned(b.stereoLabel) : null;
-        if (on) doc.updateBond(bid, { stereoLabel: on });
+        if (on) { mirrorFirst(doc, 'b', bid, on); doc.updateBond(bid, { stereoLabel: on }); }
       }
     }
   }
+}
+
+/**
+ * What the rules first said of a label that is about to be mirrored, kept for the mirrored one as its mirror image: a
+ * label that an edit had already made void stays void. (Kept by the label's text, so Undo finds the old record.)
+ */
+function mirrorFirst(doc: Doc, kind: 'a' | 'b', id: number, turned: NonNullable<Atom['stereoLabel']>): void {
+  const was = firstKey(kind, id, kind === 'a' ? doc.atoms.get(id) : doc.bonds.get(id));
+  const first = doc.firstRead()?.get(was);
+  if (first === undefined) return;
+  const now = firstKey(kind, id, { stereoLabel: turned });
+  doc.firstLabels = new Map(doc.firstLabels ?? []).set(now, first === null ? null : MIRRORED[first] ?? first);
 }
 
 // ------------------------------------------------------------------ where a label goes

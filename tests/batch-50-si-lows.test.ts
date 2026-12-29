@@ -13,7 +13,7 @@ describe('web unpack of an SI project file', () => {
     const folder = unpackToMemory(zipOf(['project.json', long]), 'p.chemsi');
     const cut = `${'a'.repeat(251)}.txt`;
     expect([...folder.files.keys()].sort()).toEqual([cut, 'project.json']);
-    expect(folder.renamed).toEqual([`${long} → ${cut}`]);
+    expect(folder.renamed).toEqual([`${long}\u0000${cut}`]);
     expect(renamedNote(folder.renamed)).toMatch(/^A file in this project has a name Windows can't use/);
     // (a cut that ends in a space ends in "_" instead, as the desktop app's fit_name, and one that
     // leaves a device name, "aux    .x", is made safe again)

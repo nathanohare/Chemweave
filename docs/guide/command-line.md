@@ -5,7 +5,7 @@ Chemweave has a command line for converting, drawing and describing chemistry fi
 To get it, either:
 
 - **Claude Desktop:** download `chemweave-<version>.mcpb` from the newest release on the [Releases page](https://github.com/nathanohare/Chemweave/releases) and open it; Claude Desktop asks whether to install it, and its tools then appear in Claude (below). Nothing else is needed: Claude Desktop runs it with the Node.js it comes with.
-- **The command line:** with [Node.js](https://nodejs.org) 20.19, 22.12, 24 or newer, `npm install -g chemweave`; then `chemweave --help`. To try it without installing, `npx chemweave --help`. (Each release also has `chemweave-<version>.tgz`, which installs the same way: `npm install -g chemweave-<version>.tgz`.)
+- **The command line:** with [Node.js](https://nodejs.org) 20.19, 22.13, 24 or newer, `npm install -g chemweave`; then `chemweave --help`. To try it without installing, `npx chemweave --help`. (Each release also has `chemweave-<version>.tgz`, which installs the same way: `npm install -g chemweave-<version>.tgz`.)
 - **From the source code:** in a copy of the repository, `npm install`, `npm run build:cli`, then `node dist-cli/chemweave.mjs --help`.
 
 ## Commands

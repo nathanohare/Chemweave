@@ -36,6 +36,8 @@ export interface ShowActionHooks {
 
 export class ShowActions {
   private returns: Return[] = [];
+  /** A zoom is changing the slide (into one, or back out). */
+  private zooming = false;
   /** Slides shown, most recent last (for "Last slide viewed"). */
   private seen: number[] = [];
 
@@ -45,6 +47,10 @@ export class ShowActions {
 
   /** Note the slide showing now (after each change of slide). */
   noteSlide(i: number): void {
+    // (back out of a zoom's slides with Previous, or on past them: nothing to come back from any more. Not while
+    // a zoom itself changes the slide.)
+    const r = this.returns[this.returns.length - 1];
+    if (r && !this.zooming && (i < r.from || i > r.until)) this.unwind(i);
     if (this.seen[this.seen.length - 1] !== i) this.seen.push(i);
     if (this.seen.length > 200) this.seen.shift();
   }
@@ -104,7 +110,7 @@ export class ShowActions {
           this.returns.push({ slide: cur, rect: zoom.rect, id: zoom.id, played: this.player.played, from: i, until: until >= i ? until : i });
         } else this.leaveReturns(i);
         const at = this.player.slidePlace;
-        this.player.zoom(i, zoom.rect);
+        this.zoomed(() => this.player.zoom(i, zoom.rect!));
         this.hooks.zoomed?.(i, zoom.rect, false, at);
       } else this.goTo(i);
       return;
@@ -143,9 +149,21 @@ export class ShowActions {
     if (pos === undefined) this.hooks.go(i); else this.hooks.go(i, pos);
   }
 
+  private zoomed(go: () => void): void {
+    this.zooming = true;
+    try { go(); } finally { this.zooming = false; }
+  }
+
   /** Forget the zooms to come back from whose slides don't include slide i (a link or a zoom that stays there goes to it). */
   private leaveReturns(i: number): void {
     this.returns = this.returns.filter((r) => i >= r.from && i <= r.until);
+  }
+
+  /** Forget the zooms gone out of, from the last one entered to the first that has slide i: those round it stay. */
+  private unwind(i: number): void {
+    let n = this.returns.length;
+    while (n > 0 && (i < this.returns[n - 1].from || i > this.returns[n - 1].until)) n--; // bounded: n goes down to 0
+    this.returns = this.returns.slice(0, n);
   }
 
   /** Whether the next click comes back out of a zoom (the zoom's last slide has all played). */
@@ -171,7 +189,7 @@ export class ShowActions {
     if (!r || !this.atZoomEnd(r)) return false;
     this.returns.pop();
     const at = this.player.slidePlace;
-    this.player.zoom(r.slide, r.rect, true, r.id, r.played);
+    this.zoomed(() => this.player.zoom(r.slide, r.rect, true, r.id, r.played));
     this.hooks.zoomed?.(r.slide, r.rect, true, at, r.id, r.played);
     return true;
   }

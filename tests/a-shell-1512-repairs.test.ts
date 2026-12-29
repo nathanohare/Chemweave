@@ -344,7 +344,7 @@ describe('a library that couldn\'t be read is not said to be empty', () => {
 
   it('NMR ▸ Check Data ▸ From Library', async () => {
     const flash = vi.fn();
-    const self = { items: [{ molblock: '' }], host: { flash, savedReports: async () => { throw new Error(PROBLEM); } } };
+    const self = { items: [{ molblock: '' }], checkState: () => ({ text: '' }), host: { flash, savedReports: async () => { throw new Error(PROBLEM); } } };
     await (NmrPanel.prototype as unknown as { fromLibrary(this: object, i: number, d: HTMLElement): Promise<void> }).fromLibrary.call(self, 0, document.body);
     expect(flash.mock.calls.map((c) => c[0])).toEqual([PROBLEM]);
   });

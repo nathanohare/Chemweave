@@ -115,6 +115,19 @@ describe('one wedge drawn by hand on a chair, saved and opened again', () => {
     }
   });
 
+  it('keeps it with a water held to the chair by a hydrogen, ionic or dative bond', () => {
+    for (const display of ['hydrogen', 'ionic', 'dative'] as const) for (const { doc, what } of wedged('b-glc-chair', false)) {
+      doc.edit('Water', () => {
+        const oxygen = [...doc.atoms.values()].find((a) => a.z === 8 && doc.degree(a.id) === 1)!;
+        const water = doc.addAtom(oxygen.x + 30, oxygen.y + 30, 8);
+        // (a dative bond from the water's oxygen)
+        doc.addBond(display === 'dative' ? water.id : oxygen.id, display === 'dative' ? oxygen.id : water.id, 1, display);
+      });
+      const back = readCdxml(writeCdxml(doc)).doc;
+      expect(smilesOf(back), `${display}, ${what}`).toBe(smilesOf(doc));
+    }
+  });
+
   it('writes nothing more for a structure without a wedge on a chair', () => {
     expect(writeCdxml(chair('b-glc-chair', false))).not.toContain('asDrawn');
     const [first] = wedged('b-glc-chair', false);

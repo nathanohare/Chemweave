@@ -40,14 +40,24 @@ export function mergedDictionary(was: string, mine: string, now: string): string
   const key = (l: string): string => (isWord(l) ? l.trim().toLowerCase() : l);
   const before = new Set(split(was).map(key)), theirs = split(now), there = new Set(theirs.map(key));
   const out = split(mine).filter((l) => !l || !before.has(key(l)) || there.has(key(l)));
-  const have = new Set(out.map(key));
+  // (each line knows the next, and the last line of each word is known, so a long list comes in without being searched for every word)
+  interface Line { l: string; next: Line | null }
+  const first: Line = { l: '', next: null }, at = new Map<string, Line>();
+  let last = first;
+  const add = (l: string, after: Line): void => {
+    const line: Line = { l, next: after.next };
+    after.next = line;
+    if (after === last) last = line;
+    at.set(key(l), line);
+  };
+  for (const l of out) add(l, last);
   theirs.forEach((l, i) => {
-    if (!l || before.has(key(l)) || have.has(key(l))) return;
-    const at = i ? out.map(key).lastIndexOf(key(theirs[i - 1])) : -1;
-    out.splice(at >= 0 && theirs[i - 1] ? at + 1 : i ? out.length : 0, 0, l);
-    have.add(key(l));
+    if (!l || before.has(key(l)) || at.has(key(l))) return;
+    add(l, i ? (theirs[i - 1] && at.get(key(theirs[i - 1]))) || last : first);
   });
-  return out.join('\n');
+  const merged: string[] = [];
+  for (let line = first.next; line; line = line.next) merged.push(line.l);
+  return merged.join('\n');
 }
 
 /** Add a word to the project's dictionary; false when it was there already. */

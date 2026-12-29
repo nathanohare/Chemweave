@@ -72,8 +72,15 @@ export function awayFromBonds(doc: Doc, id: number): V3 | null {
   return Math.hypot(...s) > 0.1 ? unit3(s) : null;
 }
 
-/** Square to an atom's bond, as near to facing the reader as can be: the way a p orbital points where nothing tells the plane (ethylene, C≡O). Null with no bond, or one seen end-on. */
+/**
+ * Square to an atom's bond, as near to facing the reader as can be: the way a p orbital points where
+ * nothing tells the plane (ethylene, C≡O). Null with no bond, or one seen end-on.
+ * (The multiple bond is the one it is square to where the atom has others, the hydrogens of an
+ * ethylene drawn out: square to a C–H would lean the lobes over the double bond.)
+ */
 export function facingBond(doc: Doc, id: number): V3 | null {
-  const o = place(doc, id), n = doc.neighbors(id)[0], u = o && n && unit3(minus(place(doc, n.id)!, o));
+  const near = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!).filter(Boolean);
+  const pi = near.find((b) => b.order > 1), of = pi ? doc.atoms.get(pi.a1 === id ? pi.a2 : pi.a1) : undefined;
+  const o = place(doc, id), n = of ?? doc.neighbors(id)[0], u = o && n && unit3(minus(place(doc, n.id)!, o));
   return u && Math.abs(u[2]) < 0.999 ? unit3([-u[2] * u[0], -u[2] * u[1], 1 - u[2] * u[2]]) : null;
 }

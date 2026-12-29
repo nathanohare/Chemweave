@@ -254,8 +254,9 @@ describe('typed counterions sent once, with a structure they belong to', () => {
     // main.ts runs the whole app when imported: what these paths do is read from its source
     const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n');
     const part = (from: string, to: string) => { const i = main.indexOf(from); expect(i, from).toBeGreaterThan(-1); return main.slice(i, main.indexOf(to, i)); };
-    for (const [body, frags] of [[part('async function applyAssistantAction(', '\n}\n'), 'old'], [part('insert: async (cdxml, replace', '\n  },'), 'frags']]) {
-      expect(body).toContain(`const ions = assistantIonsEach(doc, ${frags}, editor.measure()).flat();`);
+    // (each read from the drawing its SMILES were: Live Link sends them without what is hidden)
+    for (const [body, from, frags] of [[part('async function applyAssistantAction(', '\n}\n'), 'doc', 'old'], [part('insert: async (cdxml, replace', '\n  },'), 'withoutHidden(doc)', 'frags']]) {
+      expect(body).toContain(`const ions = assistantIonsEach(${from}, ${frags}, editor.measure()).flat();`);
       expect(body).toContain('for (const c of ions) doc.removeCaption(c.id);');
     }
     // (and both send the structures by the one function that gives the ions)

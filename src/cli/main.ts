@@ -5,7 +5,7 @@
 import { readFile, access } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, showStereo, emptyNote, unreadNote, type OutFormat, type Written } from './ops';
-import { writeNew, FileExists, extensionNote, convertFile, inputsOf } from './files';
+import { writeNew, FileExists, extensionNote, convertFile, inputsOf, writtenFiles } from './files';
 import { serve } from './mcp';
 import { checkColor, type PngOptions } from './png';
 import { formatNamed } from './tool-args';
@@ -120,12 +120,15 @@ async function convert(files: string[], o: Opts): Promise<number> {
   pngOnly(format, o);
   let problems = 0;
   const used = new Map<string, Set<string>>();
+  // (the files written so far, by which file on disk each is: two names for one file, a hard link,
+  // are not written one over the other with both reported as written)
+  const wrote = writtenFiles();
   // (every file this run reads, looked up once: none is written over before it is read)
   const inputs = await inputsOf(files);
   for (const file of files) {
     if (!(await exists(file))) { log(`${file}: not found.`); problems++; continue; }
     try {
-      const r = await convertFile(file, { format, output: o.output, outDir: o.outDir, overwrite: o.force, used, png: o.png, inputs });
+      const r = await convertFile(file, { format, output: o.output, outDir: o.outDir, overwrite: o.force, used, wrote, png: o.png, inputs });
       for (const w of r.wrote) log(`Wrote ${w}`);
       for (const n of r.notes) log(`  Note: ${n}`);
       for (const p of r.problems) log(p.replace(/ \(ask to overwrite to replace it\)\.$/, ' (use --force to replace it).'));
@@ -172,7 +175,7 @@ async function info(inputs: string[], o: Opts): Promise<number> {
         // (what a Word or PowerPoint reader noted about the file's own text is shown, not a failure)
         for (const n of notes ?? []) log(`Note: ${n}`);
         if (empty?.length) log(`Note: ${emptyNote(x, empty)}`);
-        for (const d of drawings) results.push({ input: x, ...(await describe(d)), text: captionTexts(d.doc) });
+        for (const d of drawings) results.push({ input: x, ...(await describe(d)), text: d.unseen ? [] : captionTexts(d.doc) });
       } else if (!typed && IN_EXTENSIONS.includes(ext)) {
         // (text ending in a file extension Chemweave reads was meant as a file)
         throw new Error('file not found.');
@@ -189,7 +192,9 @@ async function info(inputs: string[], o: Opts): Promise<number> {
   if (o.json) { process.stdout.write(JSON.stringify(results, null, 2) + '\n'); return problems ? 1 : 0; }
   for (const r of results) {
     process.stdout.write(`${plainLine(`${r.input}${r.name !== r.input ? ` (${r.name})` : ''}`)}\n`);
+    const hidden = 'hiddenStructures' in r ? r.hiddenStructures : 0;
     if (!r.structures.length) process.stdout.write('  No structures.\n');
+    if (hidden) process.stdout.write(`  Left out, being hidden: ${hidden} ${hidden === 1 ? 'structure' : 'structures'}.\n`);
     r.structures.forEach((s, i) => {
       // (numbered as set_stereo counts structures: a salt grouped with its counterions names theirs too)
       // (also for one entry that is a grouped salt, or not structure 1: the JSON says it, so the text does; outside review of #1285)

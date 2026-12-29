@@ -139,7 +139,16 @@ export function editsAroundDeleted(runs: TextRun[], start: number, end: number, 
  * no text (a change of look only) are as given.
  */
 export function keepDeleted<E extends { start: number; end: number; text?: string }>(runs: TextRun[], edits: E[]): (E | { start: number; end: number; text: string })[] {
-  return edits.flatMap((e): (E | { start: number; end: number; text: string })[] => (e.text === undefined ? [e] : editsAroundDeleted(runs, e.start, e.end, e.text).map((x, i) => (i === 0 ? { ...e, ...x } : x))));
+  // (the deleted stretches found once: Change All makes thousands of edits, few of them with one inside)
+  const deleted: [number, number][] = [];
+  let pos = 0;
+  for (const r of runs) { if (r.text && parseRev(r.rev)?.kind === 'del') deleted.push([pos, pos + r.text.length]); pos += r.text.length; }
+  const cut = (a: number, b: number): boolean => {
+    let lo = 0, hi = deleted.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (deleted[mid][1] <= a) lo = mid + 1; else hi = mid; }
+    return lo < deleted.length && deleted[lo][0] < b;
+  };
+  return edits.flatMap((e): (E | { start: number; end: number; text: string })[] => (e.text === undefined || !cut(e.start, e.end) ? [e] : editsAroundDeleted(runs, e.start, e.end, e.text).map((x, i) => (i === 0 ? { ...e, ...x } : x))));
 }
 
 /** Every change, in order: where it is, what kind, who and when, and its text. Neighbouring runs with the same mark are one change. */
@@ -750,9 +759,9 @@ export function acceptUnkept<T extends WithObjects>(t: T, kept: (r: TextRun, ch:
 /**
  * For each paragraph once the deleted text (each deleted character that `kept` doesn't say stays) is taken away, which one it was
  * before: the one its first character left was in, so what is known by the old paragraphs (the page each starts on) can still be
- * found. Undefined when no paragraph goes. `held` is given every old paragraph with a character of its text left, one joined to the paragraph before it too.
+ * found. Undefined when no paragraph goes.
  */
-export function parasAfterCuts(runs: readonly TextRun[], kept: (r: TextRun, ch: string, at: number) => boolean = () => false, held?: Set<number>): number[] | undefined {
+export function parasAfterCuts(runs: readonly TextRun[], kept: (r: TextRun, ch: string, at: number) => boolean = () => false): number[] | undefined {
   const from: number[] = [];
   let p = 0, start = -1, cut = false, at = 0;
   for (const r of runs) {
@@ -760,7 +769,7 @@ export function parasAfterCuts(runs: readonly TextRun[], kept: (r: TextRun, ch: 
     for (const ch of r.text) {
       const goes = del && !kept(r, ch, at);
       at += ch.length;
-      if (!goes) { if (start < 0) start = p; if (ch !== '\n') held?.add(p); }
+      if (!goes && start < 0) start = p;
       if (ch !== '\n') continue;
       if (goes) cut = true;
       else { from.push(start); start = -1; }

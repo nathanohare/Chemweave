@@ -27,7 +27,7 @@ import type { ContentControl, KeptParts } from '../io/kept-parts';
 import type { ChartBox } from '../sheet/chart-box';
 import type { DocHyphenation } from '../text/hyphenate';
 import { allHf, hfObjectIds } from './hf-bodies';
-import { innerObjects, objectsInText, type PageOf } from './inner-objects';
+import { innerObjects, innerPlaces, MOST_WORDS, objectsInText, type PageOf } from './inner-objects';
 import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldDoc, type FieldObj } from './fields';
 import { pushAll } from '../io/min-max';
 
@@ -1088,7 +1088,7 @@ type InnerPlace = 'cell' | 'box' | 'note' | 'header';
 interface InnerText { runs: TextRun[]; paras?: ParaStyle[] }
 
 /** The document with `f` made of each text its objects hold (table cells, text boxes, notes) and of its and its sections' formatted headers and footers. What `f` gives back as it was stays the same object. */
-function mapInnerTexts(t: DocText, f: <X extends InnerText>(x: X, where: InnerPlace) => X): DocText {
+export function mapInnerTexts(t: DocText, f: <X extends InnerText>(x: X, where: InnerPlace) => X): DocText {
   let changed = false;
   const objects: DocText['objects'] = { ...t.objects };
   for (const [k, o] of Object.entries(t.objects)) {
@@ -1312,10 +1312,13 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
 
 /** Change a character style by hand, and with it the ones based on it (changeStyle). */
 export function changeCharStyle(t: DocText, s: CharStyle): DocText {
+  // (no underline, no kind of one)
+  if (!s.underline && s.ukind) { const { ukind: _u, ...rest } = s; s = rest; }
   const all = charStylesOf(t), old = all[s.id];
   let out = modifyCharStyle(t, s);
   if (!old) return out;
-  for (const x of passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, [...CHAR_KEYS, 'ukind'], (z, k) => z[k]))) out = modifyCharStyle(out, x);
+  // (a color is the same in either case)
+  for (const x of passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, CHAR_KEYS, (z, k) => (k === 'color' ? z.color?.toLowerCase() : z[k])))) out = modifyCharStyle(out, x);
   return out;
 }
 
@@ -1411,7 +1414,8 @@ export function equationRun(id: number, style: rt.RunStyle): TextRun {
  * leaves out (`gone`) is left out with all it holds, but for its paragraph breaks.
  */
 export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>, cellBreaks = false, gone?: (r: TextRun) => boolean): TextRun[] {
-  if (!gone && !Object.values(t.objects).some((o) => o.kind === 'table' || o.kind === 'textbox' || o.kind === 'note')) return t.runs;
+  // (only those in these runs: a document can have thousands of others, and thousands of headers to ask for)
+  if (!gone && !t.runs.some((r) => { const o = r.obj !== undefined ? t.objects[r.obj] : undefined; return o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note'; })) return t.runs;
   const out: TextRun[] = [];
   const seen = new Set<number>();
   const add = (runs: TextRun[]) => {
@@ -1716,9 +1720,9 @@ export function hfFieldsLeftOut(t: Parameters<typeof hfObjects>[0], gone?: (r: T
 /**
  * What a text's fields show (`t.shown`) with what those in its headers and footers do: the words of a bookmark there, which a reference in
  * the text or in another header shows. A page number there is the one its section starts on. `forHf`: asked for by a reference in a header or
- * footer, which needs nothing worked out where it is the only field there.
+ * footer, which needs nothing worked out where it is the only field there. `also`: the text's own references, worked out with those.
  */
-export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, forHf = false): Map<number, string> {
+export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, forHf = false, also: readonly [number, FieldObj, number][] = []): Map<number, string> {
   const all = new Map(t.shown), objects = t.objects ?? {}, theirs = hfObjects({ objects, hf: t.hf, paras: t.paras }, t.gone).filter(([id]) => !all.has(id));
   if (forHf && theirs.length < 2) return all;
   for (const [id] of theirs) {
@@ -1727,15 +1731,95 @@ export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, fo
     else if (o?.kind === 'si') all.set(id, o.text || '??');
     else if (o?.kind === 'seq' && o.text) all.set(id, o.text);
   }
-  const doc = { ...t, shown: all };
-  for (const words of [false, true]) {
-    const cache = {};
-    for (const [id, para] of theirs) {
-      const o = objects[id];
-      if (o?.kind === 'field' && (o.code === 'ref') === words) all.set(id, fieldText(o, doc, para, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
+  const doc = { ...t, shown: all }, cache = {}, refs: [number, FieldObj, number][] = [];
+  for (const [id, para] of theirs) {
+    const o = objects[id];
+    if (o?.kind !== 'field') continue;
+    if (o.code === 'ref') refs.push([id, o, para]);
+    else all.set(id, fieldText(o, doc, para, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
+  }
+  refWords([...refs, ...also], doc, pages, pageCount);
+  return all;
+}
+
+/** A reference among a bookmark's words, before those are known: its ID between two codes that no text can have. */
+const REF_AT = /\uFDD0(\d+)\uFDD1/g;
+/** The most that references holding others show in all: past this, one shows its words without those in it (a small made-up file could ask for more than fits in memory). */
+const MOST_REF_WORDS = 2_000_000;
+/** The most that is looked through for references in others' words, in all: a small made-up file can have thousands of bookmarks on one long paragraph. Those past it show nothing. */
+const MOST_REF_READ = 4_000_000;
+/**
+ * What references to bookmarks show (each with the paragraph it is in), put into `t.shown`: a bookmark's words can hold another
+ * reference, whose words are part of them. Worked out once for each bookmark. Where bookmarks hold one another in a circle, each
+ * shows its words without the references that go round in it.
+ */
+function refWords(refs: readonly [number, FieldObj, number][], t: FieldDoc & { shown: Map<number, string> }, pages?: PageOf, pageCount?: number): void {
+  const markOf = new Map(refs.map(([id, o]) => [id, (o.target ?? '').toLowerCase()])), plain = new Map<string, string>(), cache = {};
+  for (const [id] of refs) t.shown.set(id, `\uFDD0${id}\uFDD1`);
+  let toRead = MOST_REF_READ;
+  for (const [id, o, para] of refs) {
+    const mark = markOf.get(id)!;
+    if (plain.has(mark)) continue;
+    const text = toRead > 0 ? fieldText(o, t, para, pages, pageCount, cache) : '';
+    toRead -= text.length;
+    plain.set(mark, text);
+  }
+  // (one list for all the bookmarks with the same words, those on one paragraph)
+  const lists = new Map<string, string[]>();
+  const within = (mark: string): string[] => {
+    const text = plain.get(mark) ?? '';
+    let list = lists.get(text);
+    if (!list) lists.set(text, list = [...new Set([...text.matchAll(REF_AT)].flatMap((m) => markOf.get(Number(m[1])) ?? []))]);
+    return list;
+  };
+  const done = new Map<string, string>(), bare = new Map<string, string>();
+  let left = MOST_REF_WORDS;
+  /** The words of a bookmark with those of the references in them, but for the ones `round` in a circle with it. */
+  const words = (mark: string, round: ReadonlySet<string>): string => {
+    const text = plain.get(mark)!, own = text.replace(REF_AT, (at, n: string) => (markOf.has(Number(n)) ? '' : at));
+    if (own === text) return text;
+    bare.set(mark, own.trim());
+    let room = Math.max(0, Math.min(MOST_WORDS, left) - own.length);
+    const all = text.replace(REF_AT, (at, n: string) => {
+      const of = markOf.get(Number(n));
+      if (of === undefined) return at;
+      if (round.has(of)) return '';
+      // (cut before the half of a character that takes two)
+      const w = (done.get(of) ?? '').slice(0, room).replace(/[\uD800-\uDBFF]$/, '');
+      room -= w.length;
+      return w;
+    }).trim();
+    left -= all.length;
+    return all;
+  };
+  // (Tarjan's strongly connected components, without recursion: each circle of bookmarks comes after all that it holds)
+  const index = new Map<string, number>(), low = new Map<string, number>(), open: string[] = [], isOpen = new Set<string>();
+  const begin = (mark: string): { mark: string; next: string[]; at: number } => { index.set(mark, index.size); low.set(mark, index.size - 1); open.push(mark); isOpen.add(mark); return { mark, next: within(mark), at: 0 }; };
+  for (const start of plain.keys()) {
+    if (index.has(start)) continue;
+    // bounded: each bookmark begins once, and each one within it is looked at once
+    for (const path = [begin(start)]; path.length;) {
+      const here = path[path.length - 1], { mark } = here, next = here.next[here.at++];
+      if (next !== undefined) {
+        if (!index.has(next)) path.push(begin(next));
+        else if (isOpen.has(next)) low.set(mark, Math.min(low.get(mark)!, index.get(next)!));
+        continue;
+      }
+      path.pop();
+      const up = path[path.length - 1]?.mark;
+      if (up !== undefined) low.set(up, Math.min(low.get(up)!, low.get(mark)!));
+      if (low.get(mark) !== index.get(mark)) continue;
+      const circle = new Set(open.splice(open.lastIndexOf(mark)));
+      for (const m of circle) { isOpen.delete(m); done.set(m, words(m, circle)); }
     }
   }
-  return all;
+  // (many references to one bookmark share its words, and count each time: they are all laid out)
+  let shows = MOST_REF_WORDS;
+  for (const [id] of refs) {
+    const mark = markOf.get(id)!, all = done.get(mark) ?? '', own = bare.get(mark);
+    if (own !== undefined) shows -= all.length;
+    t.shown.set(id, own !== undefined && shows < 0 ? own : all);
+  }
 }
 
 /**
@@ -1817,19 +1901,19 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
-    let doc = { runs: top, paras: t.paras ?? [], objects: t.objects, hf: t.hf, props: t.props, gone, shown };
-    // (a reference to a bookmark's words last, each round with its own idea of the words: the other fields in them are part of those, also those in the headers and footers)
-    for (const words of [false, true]) {
-      const refs = words && order.some((id) => { const o = t.objects[id]; return o?.kind === 'field' && o.code === 'ref'; });
-      if (refs) doc = { ...doc, shown: withHfFields(doc, pages, pageCount) };
-      const cache = {};
-      for (const id of order) {
-        const o = t.objects[id];
-        if (o?.kind !== 'field' || (o.code === 'ref') !== words) continue;
-        const text = fieldText(o, doc, at.get(id) ?? 0, pages, pageCount, cache) || (needsPages(o) ? '1' : '');
-        shown.set(id, text);
-        doc.shown.set(id, text);
-      }
+    // (a page number in a table is its row's, in a text box or an endnote its own)
+    const inside = pages && order.some((id) => { const o = t.objects[id]; return o?.kind === 'field' && o.code === 'page'; }) ? innerPlaces({ runs: top, objects: t.objects }) : undefined;
+    const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, hf: t.hf, props: t.props, gone, shown }, cache = {}, refs: [number, FieldObj, number][] = [];
+    for (const id of order) {
+      const o = t.objects[id], para = at.get(id) ?? 0;
+      if (o?.kind !== 'field') continue;
+      if (o.code === 'ref') refs.push([id, o, para]);
+      else shown.set(id, fieldText(o, doc, para, pages, pageCount, cache, inside?.get(id)) || (needsPages(o) ? '1' : ''));
+    }
+    // (a reference to a bookmark's words last, with its own idea of the words: the other fields in them are part of those, also those in the headers and footers)
+    if (refs.length) {
+      const all = withHfFields(doc, pages, pageCount, false, refs);
+      for (const [id] of refs) shown.set(id, all.get(id)!);
     }
   }
   return shown;

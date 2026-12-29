@@ -220,6 +220,7 @@ describe('a pasted reaction whose stereo group number the drawing uses', () => {
     const doc = new Doc();
     doc.edit('build', () => { doc.addAtom(-200, 0, 6, { enhStereo: { type: 'and', group: 1 } }); });
     const run = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       ...reactionIo, ...chemFormats, askStereoGroups, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, doc, atomsBox, newArrowSizes, pastedReactionNote, moveStructure,
       chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: () => {}, finishTyping: () => {},
       renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, y1: 0, x2: 5, y2: 5 }) },

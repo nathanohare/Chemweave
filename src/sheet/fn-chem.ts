@@ -35,9 +35,9 @@ const plainGroup = (group: string) => plainDigits(group.trim()).replace(/[\s−�
 
 /**
  * A group written with a hyphen or a space between S and O, which says that the O is in the chain: S-OMe, S-O-CH3 and
- * S OMe (S–O–CH3) are not SOMe, the sulfoxide S(=O)CH3. (S-O2Me, with a number after the O, is a sulfone all the same.)
+ * S OMe (S–O–CH3) are not SOMe, the sulfoxide S(=O)CH3, nor with a line before them (-S-OMe). (S-O2Me, with a number after the O, is a sulfone all the same.)
  */
-const S_THEN_O = /^S[\s-]+O(?![\d₂₃])([^]*)$/i;
+const S_THEN_O = /^[\s-]*S[\s-]+O(?![\d₂₃])([^]*)$/i;
 const S_OME = HAMMETT.find((h) => h.group === 'S-OMe');
 
 /** Every group of the Knowledge Base's Hammett table, by its name there: what HAMMETT(…,"group") gives. */

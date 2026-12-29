@@ -450,7 +450,8 @@ describe('an Excel report with a simulated pattern on another sheet', () => {
 describe('documents linked to an SI closed without saving', () => {
   it('follow its file again', () => {
     const changed = vi.fn();
-    const siClosed = runnable<(si: unknown, st: unknown) => void>(body('function siClosed('), 'siClosed', { siChanged: changed });
+    const bumped: string[] = [];
+    const siClosed = runnable<(si: unknown, st: unknown) => void>(body('function siClosed('), 'siClosed', { siChanged: changed, siBump: (k: string) => bumped.push(k) });
     siClosed({ key: '/w/Example.chemsi' }, { discarded: true, counter: { dirty: false } });
     expect(changed).toHaveBeenCalledWith('/w/Example.chemsi');
     changed.mockClear();
@@ -458,6 +459,8 @@ describe('documents linked to an SI closed without saving', () => {
     siClosed({ key: 'a' }, { discarded: false, counter: { dirty: false } });
     siClosed({ key: 'a' }, undefined);
     expect(changed).not.toHaveBeenCalled();
+    // (but what was compiled from it while it was open is dropped: nothing reads that project again)
+    expect(bumped).toEqual(['a', 'a']);
     // (once it is closed)
     expect(main).toContain('await closeSiProject(si); siClosed(si, st); })();');
   });
@@ -470,6 +473,7 @@ describe('a linked SI that could not be read', () => {
     const compile = vi.fn(async () => (there ? { title: 'Example' } : null));
     const access = runnable<Access>(body('const siAccess: SiAccess = {', '\n};\n'), 'siAccess', {
       siCompiled: new PathMap(), siVersionOf: () => '0.0', compileForLink: compile, flash: () => {}, rereadLinkedSi: async () => false,
+      siLinked: new PathMap(), siBump: () => {}, ws: { tabs: [] }, samePath: (a: string, b: string) => a === b,
     });
     const link = { path: '/w/Example.chemsi' };
     expect(await access.view(link)).toBeNull();
@@ -525,7 +529,7 @@ describe('AutoSave of an SI project', () => {
   afterEach(() => { vi.restoreAllMocks(); });
   it('switched off stays off after Reload Project', async () => {
     const deps = (reopened: { autoSave: boolean | null }) => ({
-      stampOf: async () => null, siMode: null, baseName: (f: string) => f, siSavesDone: async () => {}, siSettled: async () => {}, showError: async () => {}, flash: () => {}, renderTabs: () => {},
+      stampOf: async () => null, siMode: null, baseName: (f: string) => f, siSavesDone: async () => {}, siSettled: async () => {}, sameStamp: () => true, reloadSettled: async (st: { counter: { changes: number } }, p2: unknown, made: number, name: string, settle: () => Promise<void>, left: () => boolean) => { await settle(); return left() ? null : st.counter.changes; }, showError: async () => {}, flash: () => {}, renderTabs: () => {},
       ws: { noteChange: () => {}, close: async () => true },
       siTabOf: (p: { again?: boolean }) => (p.again ? reopened : { autoSave: false }),
     });
@@ -545,7 +549,7 @@ describe('AutoSave of an SI project', () => {
   it('is reloaded from the file it is in once a Save As that was under way is done', async () => {
     const p = { file: '/w/Example.chemsi', readOnly: false }, read: string[] = [], saved = async (): Promise<void> => { p.file = '/w/Example 2.chemsi'; };
     await runnable<(p: unknown) => Promise<void>>(body('async function reloadSiFile('), 'reloadSiFile', {
-      stampOf: async () => null, siMode: null, baseName: (f: string) => f, siSavesDone: saved, siSettled: saved, showError: async () => {}, keepAutoSave: () => {}, ws: { noteChange: () => {}, close: async () => true }, siTabOf: () => ({ autoSave: null }),
+      stampOf: async () => null, siMode: null, baseName: (f: string) => f, siSavesDone: saved, siSettled: saved, sameStamp: () => true, reloadSettled: async (st: { counter: { changes: number } }, p2: unknown, made: number, name: string, settle: () => Promise<void>, left: () => boolean) => { await settle(); return left() ? null : made; }, showError: async () => {}, keepAutoSave: () => {}, ws: { noteChange: () => {}, close: async () => true }, siTabOf: () => ({ autoSave: null }),
       siWebStates: new Map(), siFileStates: new Map([[p, { counter: { dirty: false, saved: 0, changes: 0 }, autoPaused: false }]]), siFiles: async () => ({ unpack: async (f: string) => { read.push(f); return {}; }, discard: async () => {} }), openSiWorking: async (_: unknown, f: string) => { read.push(f); return {}; },
     })(p);
     expect(read).toEqual(['/w/Example 2.chemsi', '/w/Example 2.chemsi']);

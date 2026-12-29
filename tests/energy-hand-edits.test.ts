@@ -131,3 +131,22 @@ it('Energy diagrams: atoms added to one molecule of a species of two leave both 
     expect(g.data().paths[0].points[0].drawn!.atoms).toHaveLength(3 + added);
   }
 });
+
+it('Energy diagrams: a compound number moved by hand stays there where only some of its structure\'s atoms are deleted', () => {
+  const t = new Doc();
+  t.edit('d', () => { const a = t.addAtom(0, 0, 6).id, b = t.addAtom(14.4, 0, 6).id, c = t.addAtom(28.8, 0, 8).id; t.addBond(a, b, 1); t.addBond(b, c, 1); t.addCaption({ x: 10, y: 24, runs: [{ text: '7a' }], justify: 'left' }); });
+  const doc = new Doc();
+  const d: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 300, h: 160, paths: [{ name: '', color: '#000000', points: [{ label: 'A', g: 0, drawn: t.contents() }, { label: 'B', g: 10 }] }] };
+  const id = doc.edit('e', () => putEnergy(doc, plainMeasure(doc), d, { x: 100, y: 100 }));
+  const g: Diagram = { doc, id, data: () => doc.shapes.get(id)!.energy! };
+  const number = () => [...doc.captions.values()].filter((c) => c.runs.map((r) => r.text).join('') === '7a');
+  const first = () => doc.shapes.get(id)!.frame!.speciesAtoms![0], from = () => { const a = doc.atoms.get(first()[0])!, n = number()[0]; return [n.x - a.x, n.y - a.y]; };
+  doc.edit('Move', () => doc.updateCaption(number()[0].id, { x: number()[0].x + 40, y: number()[0].y + 9 }));
+  const was = from();
+  doc.edit('Delete', () => doc.removeAtom(first()[2]));
+  for (const values of [false, true]) {
+    put(g, { ...g.data(), values });
+    expect(number()).toHaveLength(1);
+    from().forEach((v, i) => expect(v).toBeCloseTo(was[i], 3));
+  }
+});

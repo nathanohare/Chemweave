@@ -8,11 +8,13 @@ import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
 import { arrowKind } from '../chem/reaction';
+import { fragmentKey, isHeldKey } from '../design/newman';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { pushAll } from './min-max';
 import { signsOf } from '../chem/pins';
+import { repeatGroups, type RepeatGroup } from '../chem/polymer';
 import { flagEachPart } from '../chem/chiral-flag';
 import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
@@ -24,6 +26,19 @@ export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Se
   return out;
 }
 
+/**
+ * The same for a structure's picture on a slide, where its orbitals stay beside it as shapes of the slide's own: the bonds the orbitals have
+ * drawn as single ones (Single Bonds, sigmaBonds) are drawn so in the picture too.
+ */
+export function drawingBeside(doc: Doc, sel: Selection, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
+  const out = extractDrawing(doc, sel, without);
+  if (doc.hasSigmaBonds) out.bulk(() => { for (const b of [...out.bonds.values()]) if (doc.bonds.get(b.id)?.sigma && !b.sigma) out.updateBond(b.id, { sigma: true }); });
+  return out;
+}
+
+/** The atoms that count as selected in each of withoutLeftOut's drawings: those Copy takes, also the ones a selected frame brings. */
+const taken = new WeakMap<Doc, ReadonlySet<number>>();
+
 /** The drawing a structure copied as text is read from: `doc`, or, with bonds Shift+clicked out of the selection (Editor.copySelection), a copy without them (ids kept). */
 export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
   // (those Copy leaves out: not the bond to a hydrogen a stereocenter is read by, which it copies)
@@ -33,16 +48,18 @@ export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
   if (!leftOut.size) return doc;
   const out = extractDrawing(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(doc.captions.keys()), arrows: new Set(doc.arrows.keys()), shapes: new Set(doc.shapes.keys()), leftOut });
   out.bulk(() => flagEachPart(doc, out));
+  taken.set(out, ids!.atoms);
   return out;
 }
 
 /**
  * Structures of `doc` as withoutLeftOut's drawing `from` has them: one that a left-out bond cuts in two is two, and a part
- * nothing is selected of (the Cl of a C–Cl bond Shift+clicked out, which goes out of the selection with its bond) is none.
+ * nothing is selected of (the Cl of a C–Cl bond Shift+clicked out, which goes out of the selection with its bond) is none. What
+ * a selected frame brings counts as selected, as Copy takes it.
  */
 export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<number>>, selected: ReadonlySet<number>): Set<number>[] {
   if (from === doc) return [...structures];
-  const out: Set<number>[] = [];
+  const out: Set<number>[] = [], brought = taken.get(from);
   for (const whole of structures) {
     const parts: Set<number>[] = [], seen = new Set<number>();
     let cut = false;
@@ -53,11 +70,41 @@ export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<num
       // (cut: a bond of the drawing leaves the part, for another of the structure's atoms)
       const isCut = [...part].some((x) => doc.neighbors(x).some((n) => whole.has(n.id) && !part.has(n.id)));
       cut ||= isCut;
-      if (!isCut || [...part].some((x) => selected.has(x))) parts.push(part);
+      if (!isCut || [...part].some((x) => selected.has(x) || brought?.has(x))) parts.push(part);
     }
     pushAll(out, cut ? parts : [whole]);
   }
   return out;
+}
+
+/**
+ * A species of a reaction step (its atoms in `doc`) as withoutLeftOut's drawing `from` has it: the parts a left-out bond cuts one of
+ * its structures into are species of their own, after the rest of it (an ion pair stays one, and so do parts of one repeat group). A structure nothing is selected of is
+ * whole, as in `doc`: the step has it, whatever was clicked out of the selection.
+ */
+export function speciesLeft(doc: Doc, from: Doc, atoms: readonly number[], selected: ReadonlySet<number>): { from: Doc; atoms: number[] }[] {
+  if (from === doc) return [{ from: doc, atoms: [...atoms] }];
+  const mine = new Set(atoms), seen = new Set<number>(), rest: number[] = [], whole: number[] = [], cut: number[][] = [];
+  let groups: RepeatGroup[] | undefined;
+  for (const id of atoms) {
+    if (seen.has(id)) continue;
+    const one = new Set([...doc.fragmentOf(id)].filter((x) => mine.has(x)));
+    for (const x of one) seen.add(x);
+    const [first, ...others] = structuresLeft(doc, from, [one], selected);
+    if (!others.length) { pushAll(first ? rest : whole, first ?? one); continue; }
+    // (the two sides of a cut inside a repeat group's brackets stay one: a group is written with every atom it holds, or not at all)
+    let parts = [first, ...others];
+    for (const g of (groups ??= repeatGroups(from))) {
+      const holds = parts.filter((p) => g.inner.some((x) => p.has(x)));
+      if (holds.length < 2) continue;
+      const joined = holds[0];
+      for (const p of holds.slice(1)) for (const x of p) joined.add(x);
+      parts = parts.filter((p) => p === joined || !holds.includes(p));
+    }
+    pushAll(rest, parts[0]);
+    for (const x of parts.slice(1)) cut.push([...x]);
+  }
+  return [...(rest.length || !whole.length ? [{ from, atoms: rest }] : []), ...(whole.length ? [{ from: doc, atoms: whole }] : []), ...cut.map((x) => ({ from, atoms: x }))];
 }
 
 /** The selected things (everything when `sel` is null) as a drawing of their own; `without`, those of them (a frame's members) left out. */
@@ -144,6 +191,11 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
         }
         copy.orb = { ...copy.orb, id: n };
       }
+      // (a Newman projection still waiting to be drawn again waits as a copy too)
+      const link = copy.newman?.link;
+      if (link?.key && !isHeldKey(link.key) && fragmentKey(doc, link.front, link.key) !== link.key) link.key = '';
+      // (a plain frame cut without what it is drawn round names nothing that stayed)
+      if (sel?.exact && copy.frame) for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) copy.frame[k] = copy.frame[k].filter((m) => ids[k].has(m));
       out.addShape(copy);
       seen(id);
     }
@@ -197,7 +249,8 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // too, so a cut copies all it deletes; coordinators #796, from #350)
   // (bonds Shift+clicked out of the selection, which Delete leaves: not copied, coordinators #1158)
   let leftOut = sel?.leftOut;
-  if (sel) sel = withFrameMembers(doc, withCompoundParts(doc, sel));
+  // (what Cut takes is worked out already: a plain frame goes without the table or text it is drawn round, which stay in the drawing)
+  if (sel) sel = sel.exact ? withCompoundParts(doc, sel) : withFrameMembers(doc, withCompoundParts(doc, sel));
   const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
   // (nor by a frame round them, which brings all it holds)
   const bonds = new Set<number>(sel ? [...sel.bonds].filter((id) => !leftOut?.has(id)) : doc.bonds.keys());
