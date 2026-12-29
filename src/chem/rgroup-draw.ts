@@ -5,7 +5,7 @@
 import { copyCrossing, enhancedGroupsFor, usedStereoGroups, outsideValence, type Atom, type Bond, type Contents, type Doc } from '../model';
 import { ACS_1996 } from '../style';
 import { structureDoc } from '../sheet/structure-doc';
-import { atomLabelGraph, isGenericLabel, type MiniGraph } from './labels';
+import { atomLabelGraph, isGenericLabel, linkRead, type MiniGraph } from './labels';
 import { addChiralFlag, flagOwners, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
 import { labelBridge } from './diatomic-bridge';
 import { hasImplicitH, implicitHydrogens } from './elements';
@@ -112,8 +112,8 @@ const plainBond = (b: Bond): boolean => b.display === 'solid';
 const BONDS_OF: Readonly<Record<number, readonly number[]>> = { 1: [1], 5: [3], 7: [3], 8: [2], 9: [1], 14: [4], 15: [3, 5], 16: [2, 4, 6], 17: [1], 34: [2, 4, 6], 35: [1], 53: [1] };
 /**
  * Whether the atom a label is bonded by (CF3, CH3, Ph, the O of OMe, the N of NMe2 or NO2) would have more bonds than it takes, with bonds of these
- * orders in all to the core. One that is no carbon is asked only about a double or triple bond (`multiple`), with those to what is drawn on it (`drawn`):
- * between two single bonds, O2 or NHCO, it is a link, whose far end may hold the other.
+ * orders in all to the core, and to what is drawn on it (`drawn`). One that is no carbon can be a link between single bonds (not `multiple`), O2 or NHCO,
+ * whose far end holds the other: not where every other atom has all its bonds, OMe or NMe2.
  */
 function labelOverfull(a: Atom, orders: number, multiple: boolean, drawn: number): boolean {
   const own = (g: MiniGraph) => g.bonds.filter((b) => b.a === 0 || b.b === 0);
@@ -121,11 +121,12 @@ function labelOverfull(a: Atom, orders: number, multiple: boolean, drawn: number
   const g = atomLabelGraph(a), c = g?.atoms[0];
   if (!g || !c || c.dummy) return false;
   if (c.z === 6) return (c.aromatic ? 3 : sum(g)) + (c.hCount ?? 0) + Math.abs(c.charge) + orders > 4;
-  if (!multiple) return false;
   orders += drawn;
   // (read with those bonds, as N2 and NH are: =N2 is a diazo group's, and =NH an imine's)
   const h = atomLabelGraph(a, orders), x = h?.atoms[0], most = x && BONDS_OF[x.z];
   if (!h || !x || x.dummy || x.aromatic || !most) return false;
+  // (a link, NHCO, OCMe2 or OSO2, is one that reads with a bond at each end)
+  if (!multiple && a.label && h.atoms.length > 1 && linkRead(a.label)) return false;
   // (the charge typed in it, or set on the atom)
   const q = x.charge || a.charge || 0, n = sum(h) + (x.hCount ?? 0) + orders, top = most[most.length - 1];
   if (x.z === 5) return n > 3 - q;

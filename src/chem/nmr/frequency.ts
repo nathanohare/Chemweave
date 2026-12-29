@@ -229,8 +229,9 @@ export const ISOMER_BEFORE = /(?:^|[^A-Za-z])(?:major|minor|(?:[a-z]{0,12}(?:iso
 const ownShifts = (text: string): number[] => [...text.replace(/\((?:[^()]|\([^()]{0,300}\)){0,300}\)/g, ' ').matchAll(/(?:^|[^\w.])((?:[-−](?=\d))?\d{1,3}\.\d{1,3})(?![\d.])/g)].map((m) => Number(m[1].replace('−', '-')));
 /** Where a list of the literature's shifts that goes on at `at` ends: at the next semicolon, the end of the sentence, a δH or δC or another list's
  *  heading, outside brackets. `measured`: the report's own shifts, where semicolons stand between them and the literature's may go on past one,
- *  "lit. 170.6; 128.5; 21.1": as long as each is close to the next of them, else it is the list's own next shift, "128.6; 128.4; lit. 128.6; 77.2". */
-function literatureListEnd(text: string, at: number, measured: number[] = []): number {
+ *  "lit. 170.6; 128.5; 21.1": as long as each is close to the next of them, else it is the list's own next shift, "128.6; 128.4; lit. 128.6; 77.2".
+ *  `own`: the H or C of a δH or δC the literature has before each of its shifts, "lit. δH 7.25, δH 2.11", which ends no list after a comma. */
+function literatureListEnd(text: string, at: number, measured: number[] = [], own = ''): number {
   let depth = 0, k = 0;
   const goesOn = (end: number): boolean => {
     const m = ++k < measured.length ? /^;\s{0,3}([-−]?\d{1,3})(?:[.,](\d{1,3}))?(?!\d|\.\d)/.exec(text.slice(end, end + 13)) : null;
@@ -240,7 +241,7 @@ function literatureListEnd(text: string, at: number, measured: number[] = []): n
     const ch = text[end];
     if (ch === '(' || ch === '[' || ch === '{') depth++;
     else if (ch === ')' || ch === ']' || ch === '}') { if (!depth) return end; depth--; }
-    else if (!depth && ((ch === ';' && !goesOn(end)) || ch === '\n' || (ch === '.' && /\s/.test(text[end + 1] ?? '')) || (ch === 'δ' && /^δ\s{0,3}[HC]/.test(text.slice(end, end + 6)))
+    else if (!depth && ((ch === ';' && !goesOn(end)) || ch === '\n' || (ch === '.' && /\s/.test(text[end + 1] ?? '')) || (ch === 'δ' && /^δ\s{0,3}[HC]/.test(text.slice(end, end + 6)) && !(own && text.slice(end + 1, end + 6).trimStart().startsWith(own) && /(?:,|and)\s{0,3}$/.test(text.slice(Math.max(0, end - 6), end))))
       || (/[\dcprn⁰¹²³⁴-⁹]/i.test(ch) && !/[A-Za-z\d.⁰¹²³⁴-⁹]/.test(text[end - 1] ?? '') && NEXT_HEADING.test(text.slice(end, end + 50))))) return end;
   }
   return text.length;
@@ -322,7 +323,8 @@ export function withoutLiteratureShifts(text: string): string {
     // (one with a decimal comma waits for withoutLaterLiterature, after the commas are read)
     if (!whole && /^[-−]?\d{1,3},\d/.test(text.slice(end, end + 6))) continue;
     out += `${text.slice(from, start)} `;
-    from = whole ? literatureListEnd(text, end, /[;]\s{0,3}$/.test(before) && first !== last && Math.abs(value - first) < Math.abs(value - last) && /\d\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,80}\)\s{0,3})?[;,]\s{0,3}[-−]?\d/.test(text.slice(at, start)) ? ownShifts(points(text.slice(Math.max(at, from), start))) : []) : end + literatureShift(text.slice(end, end + 130));
+    from = whole ? literatureListEnd(text, end, /[;]\s{0,3}$/.test(before) && first !== last && Math.abs(value - first) < Math.abs(value - last) && /\d\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,80}\)\s{0,3})?[;,]\s{0,3}[-−]?\d/.test(text.slice(at, start)) ? ownShifts(points(text.slice(Math.max(at, from), start))) : [],
+      /δ\s{0,3}([HC])/.exec(m[0])?.[1]) : end + literatureShift(text.slice(end, end + 130));
   }
   return out + text.slice(from);
 }
@@ -910,7 +912,9 @@ export function shiftsAfter(text: string): boolean {
   // (nor a buffer's pH and the conditions after it, "pH 7.4, ionic strength 0.15": but a para proton's label has a shift, "pH 7.20 (t, 1H)", and a list
   // may start with its own δ after the conditions, "pH 7.4; δ 7.20")
   const buffer = [...before.matchAll(/(?:^|[^A-Za-z])pH(?![A-Za-z])/g)].find((m) => { const from = m.index + m[0].length, digit = before.slice(from, from + 40).search(/\d/); return digit < 0 || isAcidity(before, from + digit); });
-  const rest = buffer && !/[δ𝛿]/u.test(before.slice(buffer.index)) ? before.slice(0, buffer.index) : before;
+  // (or right after its colon, "pH 7.4: 171.4, 60.5")
+  const goesOn = buffer && /^[^A-Za-z]?pH\s{0,3}[=:]?\s{0,3}\d{1,2}(?:\.\d{1,2})?\s{0,3}[)\]]?\s{0,3}:(?=\s{0,3}[-−]?\d)/.exec(before.slice(buffer.index, buffer.index + 40));
+  const rest = goesOn ? before.slice(0, buffer.index) + ' '.repeat(goesOn[0].length) + before.slice(buffer.index + goesOn[0].length) : buffer && !/[δ𝛿]/u.test(before.slice(buffer.index)) ? before.slice(0, buffer.index) : before;
   for (const m of rest.matchAll(/(^|[^\w.])[-−]?\d{1,5}(?:[.,]\d{1,6})?/g)) {
     const at = m.index + m[1].length, end = m.index + m[0].length;
     const after = rest.slice(end, end + 40), range = /^\s{0,2}[-–−]\s{0,2}\d{1,4}(?:\.\d{1,2})?/.exec(after), unit = range ? after.slice(range[0].length) : after;

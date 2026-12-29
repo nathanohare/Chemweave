@@ -533,8 +533,12 @@ function headingShift(heading: string): '1H' | '13C' | null {
   const from = whole.replace(DECOUPLED_FROM, ' '), all = from.replace(DECOUPLED, ' ').trim();
   // (the nucleus before a comma is the measured one where the heading names no other: "δ 13C, 1H-decoupled")
   const rest = NAMES_ANY.test(all.replace(NO_NUCLEUS, (m) => (/\d(?:[A-Z]| ?MHz)/.test(m) ? ' ' : m))) ? all : from.replace(DECOUPLED, (m) => /^[^A-Za-z0-9]?(\d{1,3} ?[A-Z][a-z]?) ?,/.exec(m)?.[0].replace(',', ' ') ?? ' ').trim();
-  // (a heading that starts with the only nucleus it names, "13C decoupled (ppm)", means a decoupled spectrum of that one)
-  const h = /^[\da-z]/i.test(whole) && whole.search(DECOUPLED) === 0 && !NAMES_ANY.test(rest) ? whole : rest;
+  // (where that is the only nucleus the heading names, "13C decoupled (ppm)", "δ (ppm), 13C decoupled", it means a decoupled spectrum of that one;
+  // in brackets or with a hyphen, "shift (13C-decoupled)", what was decoupled from it)
+  const alone = /(?:^|[^A-Za-z0-9({[])(?:13 ?C|carbon(?:-13)?) (?!-)/i.test(from.replace(/[([] ?(?:13 ?C|carbon)[^()[\]]{0,60}[)\]]/gi, ' '));
+  // (nor where another word says whose shifts they are, "OH shift, 13C decoupled", "Methyl shift, 13C decoupled", or "with 13C decoupled")
+  const other = /(?:^|[^A-Za-z])(?:[CNOS]?H\d?|H-?\d{1,3}[a-z]?|methyl(?:ene)?|methine|aryl|aromatic|vinyl|HSQC|HMQC|HMBC|with|under)(?![A-Za-z\d])/i.test(from.replace(DECOUPLED, ' '));
+  const h = ((alone && !other) || (/^[\da-z]/i.test(whole) && whole.search(DECOUPLED) === 0)) && !NAMES_ANY.test(rest.replace(/\(?\bppm\b/gi, ' ').replace(NO_NUCLEUS, (m) => (/\d(?:[A-Z]| ?MHz)/.test(m) ? ' ' : m))) ? whole.replace(/\b13 C\b/, '13C') : rest;
   const named = /shift|ppm|δ/i.test(h);
   if (named && startsOther(h)) return null;
   if (/Δ/.test(h) && !/ppm|shift|NMR|δ/i.test(h.replace(/Δ/g, '')) && !(PLAIN_SHIFT.test(h) && !ENTHALPY.test(h) && !COMPUTED.test(h) && (PROTON_SPECTRUM.test(h) || DEUTERATED.test(h) || PROTON_LETTERS.test(h))) && (DIFFERENCE.test(h) || DIFFERENCE_UNIT.test(h))) return null;

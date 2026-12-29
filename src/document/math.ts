@@ -1017,7 +1017,7 @@ function trimTex(s: string): string {
 }
 const group = (s: string) => (s.length === 1 || /^\\[A-Za-z]+ ?$/.test(s) ? s.trim() : `{${trimTex(s)}}`);
 const local = (e: Element) => e.localName;
-const kidsOf = (e: Element | null | undefined) => (e ? Array.from(e.children) : []);
+const kidsOf = (e: Element | null | undefined) => (e ? Array.from(e.childNodes).filter((n): n is Element => n.nodeType === 1) : []);
 const childOf = (e: Element, name: string) => kidsOf(e).find((k) => local(k) === name) ?? null;
 const val = (e: Element | null, name: string): string | null => {
   const c = e ? childOf(e, name) : null;
@@ -1043,14 +1043,18 @@ export function ommlToTex(el: Element): string {
 
 /** `marks`: straight in an equation array's row, where & and # are marks, not text (see eqArr). */
 function texOf(els: Element[], marks = false): string {
-  let out = '';
+  // (the last piece alone is looked at, so a long equation is read in one pass)
+  const out: string[] = [];
+  let last = '';
   for (const k of els) {
     const s = texEl(k, marks);
+    if (!s) continue;
     // keep a command name apart from the letter after it
-    if (/\\[A-Za-z]+$/.test(out) && /^[A-Za-z]/.test(s)) out += ' ';
-    out += s;
+    if (/^[A-Za-z]/.test(s) && /\\[A-Za-z]+$/.test(last)) out.push(' ');
+    out.push(s);
+    last = s;
   }
-  return out;
+  return out.join('');
 }
 
 /**

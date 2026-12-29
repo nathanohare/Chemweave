@@ -87,7 +87,7 @@ export function severalAtoms(label: string): boolean {
  * digit can only be the charge; undefined when the digits count atoms (NH3+, C10H22+, NBu4+).
  * One digit is never split, Fe3+ and N3− being for digitsCountAtoms, but after square brackets round
  * the whole formula it is the charge: [PtCl4]2− (IR-4.4: the brackets enclose the ion), after a metal written
- * after its ligands, (PPh3)2Pd2+ (metalAfterLigands), and after one cyanide or thiocyanate on a metal, FeSCN2+.
+ * after its ligands, (PPh3)2Pd2+ (metalAfterLigands), and after one cyanide or thiocyanate on a metal, FeSCN2+, or after five ammonias or waters, Co(NH3)5Cl2+.
  */
 export function chargeDigitAt(formula: string): number | undefined {
   // (a 1 there is the charge too, [Mn(CO)5]1−, though it needn't be written)
@@ -96,7 +96,8 @@ export function chargeDigitAt(formula: string): number | undefined {
   const loose = looseChargeAt(formula);
   if (loose !== undefined) return loose ?? undefined;
   // (one cyanide or thiocyanate straight on a metal, FeSCN2+: its iron(III) complex, not two on a metal with 1+)
-  const pseudo = /^([A-Z][a-z]?)(?:SCN|NCS|CN)[23]\+$/.exec(formula);
+  // (and one more ligand after five, Co(NH3)5CN2+ or Co(NH3)5Cl2+: [Co(NH3)5X]2+ with six, Greenwood and Earnshaw, ch. 26, not seven)
+  const pseudo = /^([A-Z][a-z]?)(?:(?:SCN|NCS|CN)[23]|\((?:NH3|H2O|OH2)\)5(?:SCN|NCS|CN|F|Cl|Br|I)2)\+$/.exec(formula);
   if (pseudo && isMetal(elementNumber(pseudo[1]) ?? 0)) return formula.length - 2;
   const m = /[A-Za-z)\]](\d{2,3})[+\-−]$/.exec(formula);
   if (!m) return undefined;

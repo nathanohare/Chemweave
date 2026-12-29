@@ -15,7 +15,7 @@ import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, item
 import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations, ionOnMetal, oxyanionOnMetal, signedTextValences } from '../chem/given-pairs';
-import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, isOwnName, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, sameMolecule, labelJoinAt, laterAtom, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
+import { labelBonds, atomLabelGraph, groupBeyondText, chargedDiatomic, unreadIon, isOwnName, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, sameMolecule, labelJoinAt, laterAtom, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid, turnsIn, type TurnOf } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype, MAX_OBJECT_ID } from './xml';
@@ -1633,6 +1633,8 @@ class CdxmlWriter {
     // (and with that one charge from here on, where the text and the charge beside it say the same)
     const drawn = a;
     a = ion2 ?? oneCharge(a);
+    // (a contracted label that is its text read as written, on a metal: as the same label typed, CH2CH2NH2 giving its N's lone pair)
+    if (a.group && !groupBeyondText(a) && (this.doc.adj.get(a.id) ?? []).some((bid) => otherIsMetal(this.doc, this.doc.bonds.get(bid)!, a.id))) a = { ...a, group: undefined };
     const toks = tokenize(label);
     // (a contracted label is written as its own group, whatever its name means elsewhere)
     if (!a.group && (isGenericLabel(label) || (toks.length === 1 && toks[0].kind === 'generic'))) {
@@ -1656,7 +1658,7 @@ class CdxmlWriter {
         const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
         if (!at || donations.has(b.id)) continue;
         const metal = otherIsMetal(this.doc, b, a.id);
-        // (a contracted label's line to a metal is an ordinary bond, as in a molfile)
+        // (a contracted label's line to a metal is an ordinary bond where its group is more than its text says, as in a molfile)
         const j = kept && metal ? { k: laterAtom(label, all, all, at, joinValence(b), metal, kept), gives: false } : labelJoinAt(label, all, at, joinValence(b), metal, kept);
         if (j.k) joins.set(b.id, { k: j.k, dative: j.gives });
       }

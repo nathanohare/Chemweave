@@ -3016,7 +3016,10 @@ class DocxReader {
     const n = first
       ? (/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(t) ? 2 : 1)
       : (/[\uDC00-\uDFFF]$/.test(t) && /[\uD800-\uDBFF]/.test(t.charAt(t.length - 2)) ? 2 : 1);
-    const one = { ...r, text: first ? t.slice(0, n) : t.slice(-n), cmt: cmtString([...cmtIds(r.cmt), ...ids]) };
+    // (one more on the run marked last goes after the others there, whose list isn't read and sorted again for each)
+    const goesLast = this.cmtTail?.run === r && ids.length === 1 && ids[0] > this.cmtTail.top;
+    const one = { ...r, text: first ? t.slice(0, n) : t.slice(-n), cmt: goesLast ? `${r.cmt},${ids[0]}` : cmtString([...cmtIds(r.cmt), ...ids]) };
+    this.cmtTail = { run: one, top: goesLast ? ids[0] : cmtIds(one.cmt).at(-1) ?? 0 };
     const rest = first ? t.slice(n) : t.slice(0, -n);
     const parts = !rest ? [one] : first ? [one, { ...r, text: rest }] : [{ ...r, text: rest }, one];
     runs[i] = parts[0];
@@ -3026,6 +3029,9 @@ class DocxReader {
     // (hidden text after it is not joined to this run's: the point stays where it is)
     this.lastHidden = null;
   }
+
+  /** The run cmtOn marked last, and the highest of its comments. */
+  private cmtTail: { run: TextRun; top: number } | null = null;
 
   /** Word's comments on a point, kept as a point (on which side of their one marked character it is). */
   private cmtSide = new Map<number, 'before' | 'after'>();

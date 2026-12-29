@@ -526,7 +526,8 @@ export function breakPoints(text: string, around: ReadonlySet<number> = new Set(
   return out;
 }
 
-interface Word { start: number; end: number; body: number; spaces: number }
+/** A word: where it starts and ends, and how wide it and the spaces after it are; `partly`: only its start was measured, more than any line holds. */
+interface Word { start: number; end: number; body: number; spaces: number; partly?: boolean }
 
 /** Word's soft (optional) hyphen: no width, and a hyphen only where a line breaks at it. */
 const SHY = '\u00ad';
@@ -865,12 +866,25 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       return true;
     };
     const segAt = (at: number): Seg | undefined => pSegs.find((s) => s.start - paraStart <= at && at < s.start - paraStart + s.text.length);
+    let shyFrom = 0, shyAt = -1;
     /** The last soft hyphen in a word that leaves the start of it on the line; undefined when the word has none. */
     const softBreak = (w: Word, room: number): { at: number; width: number; hyphen: Glyphs } | null | undefined => {
-      const text = pText.slice(w.start, w.end);
-      if (!text.includes(SHY)) return undefined;
-      const body = text.trimEnd().length;
-      for (let k = body - 2; k >= 1; k--) {
+      // (the next one is looked for once, not again from each word before it)
+      if (w.start < shyFrom || w.start > shyAt) { shyFrom = w.start; shyAt = pText.indexOf(SHY, w.start); if (shyAt < 0) shyAt = Infinity; }
+      if (shyAt >= w.end) return undefined;
+      // (of a word far longer than a line, only as far as the line can reach)
+      let far = 256;
+      while (w.start + far < w.end && widthOf(w.start, w.start + far) <= room + 1e-6) far *= 2;
+      const long = w.start + far < w.end, text = pText.slice(w.start, long ? w.start + far : w.end);
+      let from = long ? text.length - 1 : text.trimEnd().length - 2;
+      // (of very many, those too far along to fit are passed over by halves, not measured one by one)
+      const marks = text.length > 200 ? [...text.slice(1, from + 1).matchAll(/\u00ad/g)].map((m) => m.index + 1) : [];
+      if (marks.length > 20) {
+        let lo = 0, hi = marks.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (widthOf(w.start, w.start + marks[mid] + 1) <= room + 1e-6) lo = mid + 1; else hi = mid; }
+        from = lo ? marks[lo - 1] : 0;
+      }
+      for (let k = from; k >= 1; k--) {
         if (text[k] !== SHY) continue;
         const s = segAt(w.start + k);
         if (!s || s.obj !== undefined || s.tab) continue;
@@ -951,7 +965,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       let be = w.end;
       while (be > at && pText[be - 1] === ' ') be--;
       // (of one still far longer than a line, only that it is)
-      for (let far = 256; f.boxes && !hasTabs && at + far < be; far *= 2) { const body = widthOf(at, at + far); if (body > widest) return { start: at, end: w.end, body, spaces: w.spaces }; }
+      for (let far = 256; !hasTabs && at + far < be; far *= 2) { const body = widthOf(at, at + far); if (body > widest) return { start: at, end: w.end, body, spaces: w.spaces, partly: true }; }
       return { start: at, end: w.end, body: widthOf(at, be), spaces: w.spaces };
     };
     // (a tab is as wide as where it starts on its line makes it: from each new line's start on, they are fitted again)
@@ -1018,6 +1032,8 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
           continue;
         }
       }
+      // (one left whole on a line narrower than it, as wide as it is)
+      if (w.partly) { let be = w.end; while (be > w.start && pText[be - 1] === ' ') be--; w = { ...w, body: widthOf(w.start, be), partly: false }; }
       if (!cur) { cur = { start: w.start, end: w.end, width: w.body, full: w.body + w.spaces, spc: 0 }; begun = { k, w }; }
       else { cur.spc = tabOf(w) ? 0 : cur.spc + cur.full - cur.width; cur.end = w.end; cur.width = cur.full + w.body; cur.full += w.body + w.spaces; }
       w = words[++k];

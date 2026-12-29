@@ -1,7 +1,7 @@
 // The bonds a label's atom makes at a later atom of its label, as the molfile writer joins them.
 import { isDiazoAnion } from './typed-charge';
-import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
-import { NICKNAMES, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
+import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { NICKNAMES, atomLabelGraph, groupBeyondText, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
 import { isMetal, lowestValence, maxValence, valenceOfBonds } from './elements';
 
 /** Does this bond, one of label `id`'s, join a later atom of the label? `own`: the label's valence from its bonds. A metal's line is left as it was. */
@@ -99,6 +99,22 @@ function differFarther(g: MiniGraph, atoms: number[]): boolean {
 const MOST_OXIDES = 12;
 
 /**
+ * The two oxygens of a label that is a carboxylate, by its atoms as the label is read with that charge: `one`, the singly bonded one, by which it
+ * joins, and `two`, the C=O's; the 0 and 2 of O2CMe, 0 and 3 of OAc. Null for anything else, for a − that could be another oxygen's, O2CCO2 or
+ * OCO2, and for a − beside a label written from its carbon, CH3COO, which is read by its first atom.
+ */
+function carboxylateEnds(a: Atom): { one: number; two: number } | null {
+  if (a.charge && a.charge !== -1) return null;
+  const g = atomLabelGraph(a.charge ? a : { label: a.label, group: a.group }, a.charge ? 0 : 1);
+  if (!g) return null;
+  const near = bondsOfEach(g), single = (k: number) => g.atoms[k].z === 8 && !g.atoms[k].hCount && near[k].length === 1 && near[k][0].order === 1;
+  const ends = a.charge ? g.atoms.flatMap((x, k) => (x.z === 8 && near[k].length === 1 && near[k][0].order === 1 ? [k] : [])) : [0];
+  if (ends.length !== 1 || ends[0] || !single(0) || (!a.charge && g.atoms[0].charge)) return null;
+  const c = near[ends[0]][0].to, twos = g.atoms[c].z === 6 ? near[c].filter((x) => x.order === 2 && g.atoms[x.to].z === 8 && !g.atoms[x.to].charge) : [];
+  return twos.length === 1 ? { one: ends[0], two: twos[0].to } : null;
+}
+
+/**
  * Where a label's plain lines to metals join it when its lines, taken one at a time (labelJoinAt),
  * can't be right: by bond id, the label's atom (`k`) and whether the line gives the metal that atom's
  * lone pair. The molfile writer, the electron count, the tooltip, the valence check and Expand Label all
@@ -116,7 +132,7 @@ const MOST_OXIDES = 12;
 export function metalEnds(doc: Doc, id: number, /** Told when several different atoms could give the pair: none is chosen, or the first of those that differ only farther away. */ say?: { several?: boolean }): Map<number, { k: number; gives: boolean }> {
   const out = new Map<number, { k: number; gives: boolean }>();
   const a = doc.atoms.get(id);
-  if (!a?.label || a.group || a.charge || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
+  if (!a?.label || groupBeyondText(a) || (a.charge && !carboxylateEnds(a)) || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
   // (a diazo compound's anion, EtO2CCN2−, holds a metal by its carbon: diazoOnMetal in given-pairs.ts)
   if (isDiazoAnion(a.label)) return out;
   const label = a.label;
@@ -135,6 +151,17 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     lines.forEach((b, i) => out.set(b.id, { k: own.k, gives: i > 0 }));
     return out;
   }
+  // (a carboxylate between two metals, O2CMe or OAc: one on each oxygen, the C=O's by its pair, as the acetates of [Pd(OAc)2]3 are:
+  // Crabtree, The Organometallic Chemistry of the Transition Metals, 6th ed., section 2.1)
+  if (!given && lines.length === 2 && !lines.some(charAt) && metal(lines[0]) !== metal(lines[1])) {
+    const ends = carboxylateEnds(a);
+    if (ends) {
+      out.set(lines[0].id, { k: ends.one, gives: !!a.charge });
+      out.set(lines[1].id, { k: ends.two, gives: true });
+      return out;
+    }
+  }
+  if (a.charge) return out;
   if (lines.length === 1 || given) {
     // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
     // (an acid, ester, amide or aldehyde written from its O, HO2CMe, is a whole molecule too; not HO2CCH2, whose CH2 has a bond to make)
@@ -200,6 +227,8 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     const k = donors.includes(drawn) && !isEster && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : isOneKind || first === 2 ? best[0] : undefined;
     // (the donors with no line drawn at their letter: with one left, the line drawn at none is from that)
     const left = free.filter((f) => !taken.has(f)), settled = taken.size > 0 && left.length === 1;
+    // (a plain line to a metal too, where the ones it could be from differ only farther away)
+    if (say && !given && !several && !at && best.length > 1 && k !== undefined && k === best[0] && isOneKind && first < 2 && differFarther(g, best)) say.several = true;
     if (say && given && !settled && (best.length > 1 && (k === undefined || (!at && k === best[0] && isOneKind && differFarther(g, best)))
       // (nor which of an N and an O, or an N and a weaker donor, holds each of two metals, H2NCH2CH2OH and H2NCH2CH2SeMe)
       || (lines.length > 1 && !(isOneKind && best.length > 1) && free.length > 1))) say.several = true;
