@@ -8,7 +8,7 @@ const main = readFileSync('src/main.ts', 'utf8');
 /** A function of main.ts, from its first words to its closing brace. */
 const body = (start: string): string => { const i = main.indexOf(start); expect(i, start).toBeGreaterThan(-1); return main.slice(i, main.indexOf('\n}', i) + 2); };
 const run = <T>(src: string, deps: Record<string, unknown>): T =>
-  new Function(...Object.keys(deps), `return (${ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.trim().replace(/;$/, '')});`)(...Object.values(deps)) as T;
+  new Function(...Object.keys(deps), `return (${ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.replace(/^"use strict";\n/, '').trim().replace(/;$/, '')});`)(...Object.values(deps)) as T;
 
 /** The app's drawing: one object whose contents are swapped when another drawing shows. */
 function app() {

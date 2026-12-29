@@ -12,7 +12,7 @@ import type { ExcelSheetKept, ExcelBookKept } from '../io/xlsx-view';
 import { moveSheetKept, moveSortKept } from './excel-kept';
 import type { KeptSheetOle } from '../io/xlsx-ole';
 import { shiftOle } from './ole-anchor';
-import type { RowMoves } from './row-moves';
+import { RowMoves } from './row-moves';
 import type { Contents } from '../model';
 import type { DocStyle, PasteAnswers } from '../style';
 import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
@@ -1158,8 +1158,9 @@ export class Sheet {
   headerUnit(row: number, col: number): string | null {
     const textOf = (inp: string | undefined): string | null => (!inp || inp.startsWith('=') ? null : inp.startsWith("'") ? inp.slice(1) : inp);
     const t = this.tableAt(row, col);
-    if (t?.header && row > t.range.r1) {
-      const h = textOf(this.cell(t.range.r1, col)?.input);
+    // (with Header Row off the table keeps its columns' names: the unit is the one in the name, never that of a heading above the table)
+    if (t && (t.header ? row > t.range.r1 : true)) {
+      const h = t.header ? textOf(this.cell(t.range.r1, col)?.input) : t.columns?.[col - t.range.c1]?.name;
       return h ? headingUnit(h)?.unit ?? null : null;
     }
     const fromColumn = this.headingAbove(row, col);
@@ -2514,6 +2515,12 @@ export class Sheet {
     return this.dataTables.filter((t) => within({ ...t.ref, r1: t.ref.r1 - 1, c1: t.ref.c1 - 1 }, from));
   }
 
+  /** The results of a data table staying on `dest` that cells cut from `from` and put there would cover only part of (null: none). */
+  dataTableSplit(from: Range, dest: Sheet, dr: number, dc: number): Range | null {
+    const onto = shifted(from, dr, dc), going = dest === this ? this.dataTablesIn(from) : [];
+    return dest.dataTables.find((t) => !going.includes(t) && rangesOverlap(t.ref, onto) && !within(t.ref, onto))?.ref ?? null;
+  }
+
   /** The input cell that keeps a data table wholly in a block cut from going to `dest`: another sheet, while the cell stays on this one (a data table's input cells are on its own sheet, as in Excel). */
   dataTableInputLeft(from: Range, dest: Sheet): Range | null {
     if (dest === this) return null;
@@ -2925,6 +2932,20 @@ export class Sheet {
       if (p.at) then.set(p, p.at); else then.delete(p);
       p.at = was.has(p) ? was.get(p)! : p.at && back(p.at);
     }
+  }
+
+  /** Delete Sheet Rows of many blocks (last first, none overlapping): in one pass, as each delete by itself moves every cell and reads every formula again. */
+  deleteRowRuns(runs: readonly { at: number; n: number }[]): void {
+    const gone = (r: number | undefined) => r !== undefined && runs.some(({ at, n }) => r >= at && r < at + n);
+    // (a deleted header row is left to the single deletes: they turn Header Row off and take a table's filter with it)
+    // (a property column that reads another row is moved right only one delete at a time)
+    if (runs.length <= 20 || this.colDefs.size || gone(this.filter?.range.r1) || this.tables.some((t) => t.header && gone(t.range.r1))) {
+      for (const { at, n } of runs) this.deleteRows(at, n);
+      return;
+    }
+    const rows: number[] = [];
+    for (const { at, n } of runs) for (let i = 0; i < n; i++) rows.push(at + i);
+    this.moveRows(RowMoves.remove(rows));
   }
 
   insertRows(at: number, count = 1): void { this.shiftAxis('row', at, count); }
