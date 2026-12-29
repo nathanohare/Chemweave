@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { compareVersions, notesSince, newestNotes, cleanNotes, withoutComments, shortNotes, noteLine } from '../src/updates';
+import { compareVersions, cleanNotes, withoutComments, shortNotes, noteLine } from '../src/updates';
+import { capitalized, groupChanges, listChanges, mergeVersions, readBundled, readChangelog, readNotes, versionsSince, type VersionNotes } from '../src/whats-new';
+import { AREAS, NO_AREA, areaOf } from '../scripts/change-areas.mjs';
 
 describe("What's New", () => {
   it('orders versions by number, not as text', () => {
@@ -8,28 +10,6 @@ describe("What's New", () => {
     expect(compareVersions('0.2.0', '0.1.300')).toBe(1);
   });
 
-  it('lists what changed after the last version run, up to this one, newest first', () => {
-    const rel = [
-      { tag_name: 'v0.1.140', body: 'Merge pull request #220 from nathanohare/staging\n\nCheckpoint: menus in one column' },
-      { tag_name: 'v0.1.139', body: 'Lasso select' },
-      { tag_name: 'v0.1.138', body: 'Older' },
-      { tag_name: 'v0.1.141', body: 'Not installed yet' },
-      { tag_name: 'stable', body: 'the stable pointer' },
-      { tag_name: 'v0.1.139b', body: '', draft: true },
-    ];
-    expect(notesSince(rel, '0.1.138', '0.1.140')).toEqual([
-      { version: '0.1.140', notes: 'Checkpoint: menus in one column' },
-      { version: '0.1.139', notes: 'Lasso select' },
-    ]);
-  });
-});
-
-describe("Help ▸ What's New (review of F5, R16)", () => {
-  it('shows the newest three versions up to this one, not every release', () => {
-    const rel = Array.from({ length: 12 }, (_, i) => ({ tag_name: `v0.1.${100 + i}`, body: `Change ${i}` }));
-    expect(newestNotes(rel, '0.1.110').map((r) => r.version)).toEqual(['0.1.110', '0.1.109', '0.1.108']);
-    expect(newestNotes(rel, '0.1.101', 5).map((r) => r.version)).toEqual(['0.1.101', '0.1.100']);
-  });
 });
 
 describe("What's New from change files", () => {
@@ -60,5 +40,75 @@ describe('withoutComments (release notes)', () => {
   });
   it('drops an unclosed comment to the end', () => {
     expect(withoutComments('- One.\n<!-- left open')).toBe('- One.\n');
+  });
+});
+
+describe('the area a change belongs to', () => {
+  it('is the name the line starts with, with the feature or page inside it', () => {
+    expect(areaOf('Canvas: undo works.')).toEqual({ area: 'Canvas', part: '', text: 'undo works.' });
+    expect(areaOf('SI Project ▸ Review: Undo works.')).toEqual({ area: 'SI Project', part: 'Review', text: 'Undo works.' });
+    expect(areaOf('Slides: Undo works.')).toEqual({ area: 'Presentation', part: 'Slides', text: 'Undo works.' });
+    expect(areaOf('Settings ▸ Analysis: Undo works.')).toEqual({ area: 'App and Settings', part: 'Settings ▸ Analysis', text: 'Undo works.' });
+    expect(areaOf('Desktop app (Windows): Undo works.').area).toBe('App and Settings');
+    expect(areaOf('Canvas toolboxes: Undo works.')).toEqual({ area: 'Canvas', part: 'Canvas toolboxes', text: 'Undo works.' });
+    expect(areaOf('Document, references: Undo works.').area).toBe('Document');
+  });
+  it('lists a change to several areas once, under the first', () => {
+    expect(areaOf('Slides, Design and Canvas: Undo works.')).toEqual({ area: 'Presentation', part: 'Slides, Design and Canvas', text: 'Undo works.' });
+  });
+  it('is General, with the text whole, when the line names none: never a guess', () => {
+    for (const t of ['A structure on the Canvas is drawn faster.', 'Gizmos: Undo works.', 'Canvas:', ': x', 'A very long sentence about something that goes on for a while and then has a colon: here.', ''])
+      expect(areaOf(t), t).toEqual({ area: NO_AREA, part: '', text: t });
+  });
+  it('has no name under two areas', () => {
+    const names = AREAS.flatMap((a) => [a.name.toLowerCase(), ...a.also]);
+    expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
+    expect(names.filter((n) => n !== n.toLowerCase())).toEqual([]);
+  });
+});
+
+describe('the versions and their changes', () => {
+  const v = (version: string, ...texts: string[]): VersionNotes => ({ version, date: '', highlights: [], changes: texts.map((text) => ({ type: 'Fixed', text })) });
+
+  it("reads the app's own data, leaving out what is not a change", () => {
+    const data = { versions: [{ version: '0.1.2', date: '2026-12-01', highlights: ['Canvas: a tool.', 3], changes: [[0, 'Canvas: a tool.'], [2, 'Undo works.'], [9, 'x'], 'y', [1]] }, { version: 5 }, null] };
+    expect(readBundled(data)).toEqual([{ version: '0.1.2', date: '2026-12-01', highlights: ['Canvas: a tool.'], changes: [{ type: 'Added', text: 'Canvas: a tool.' }, { type: 'Fixed', text: 'Undo works.' }] }]);
+    for (const bad of [null, [], {}, 'x', { versions: 3 }]) expect(readBundled(bad)).toEqual([]);
+  });
+  it('reads CHANGELOG.md, with its links as plain text, and its highlights', () => {
+    const md = '# Changelog\n\nIntro\n\n## Milestones\n\n- one\n\n## 0.1.3 (2026-12-02)\n\n### Highlights\n\n- Canvas: a tool.\n\n### Fixed\n\n- Undo works. Fixes [#12](https://x/issues/12). ([#40](https://x/pull/40))\n\n## 0.1.2 (2026-12-01)\n\n### Under the hood\n\n- Checks.\n';
+    expect(readChangelog(md)).toEqual([
+      { version: '0.1.3', date: '2026-12-02', highlights: ['Canvas: a tool.'], changes: [{ type: 'Fixed', text: 'Undo works. Fixes #12.' }] },
+      { version: '0.1.2', date: '2026-12-01', highlights: [], changes: [{ type: 'Under the hood', text: 'Checks.' }] },
+    ]);
+    expect(readChangelog('')).toEqual([]);
+  });
+  it("counts what a release's shortened notes leave out, and takes the whole version when it can be read", () => {
+    const cut = readNotes('v0.1.3', '### Fixed\n\n- One. (#1)\n- …and 199 more (every one is in CHANGELOG.md)\n\nEvery version: [CHANGELOG.md](https://x)');
+    expect(cut).toMatchObject({ version: '0.1.3', missing: 199, changes: [{ type: 'Fixed', text: 'One.' }] });
+    expect(mergeVersions([cut], [v('0.1.3', 'One.', 'Two.')])[0].changes).toHaveLength(2);
+    expect(mergeVersions([cut], [])[0].missing).toBe(199);
+  });
+  it('gives the versions after one, up to another, newest first', () => {
+    const list = mergeVersions([v('0.1.9'), v('0.1.10')], [v('0.1.8'), v('0.1.9', 'other'), v('0.1.11')]);
+    expect(list.map((x) => x.version)).toEqual(['0.1.11', '0.1.10', '0.1.9', '0.1.8']);
+    expect(list[2].changes).toEqual([]);
+    expect(versionsSince(list, '0.1.8', '0.1.10').map((x) => x.version)).toEqual(['0.1.10', '0.1.9']);
+    expect(versionsSince(list, '', '0.1.10').map((x) => x.version)).toEqual(['0.1.10']);
+  });
+  it("lists the web version's own changes once, not again under the version published from the same code", () => {
+    expect(mergeVersions([v('', 'New.'), v('0.1.9')], [v('0.1.10', 'New.'), v('0.1.9'), v('0.1.8')]).map((x) => x.version)).toEqual(['', '0.1.9', '0.1.8']);
+  });
+  it('starts a sentence that lost its area with a capital, but not a name that is written small', () => {
+    expect(capitalized('undo works')).toBe('Undo works');
+    expect(capitalized('a tool')).toBe('A tool');
+    for (const t of ['pKa values', 'tert-butyl labels', 'n is kept', 'xTB runs']) expect(capitalized(t)).toBe(t);
+  });
+  it('groups by area or by kind, in a fixed order, with Under the hood last and every change in exactly one place', () => {
+    const changes = listChanges([{ version: '0.1.1', date: '', highlights: [], changes: [
+      { type: 'Under the hood', text: 'Canvas: checks.' }, { type: 'Fixed', text: 'Undo works.' }, { type: 'Fixed', text: 'Slides: undo works.' }, { type: 'Added', text: 'Slides: a tool.' }, { type: 'Fixed', text: 'Canvas: undo works.' }] }]);
+    const shape = (by: 'area' | 'type') => groupChanges(changes, by).map((g) => [g.name, g.count, g.parts.map((p) => p.name)]);
+    expect(shape('area')).toEqual([['Canvas', 1, ['Fixed']], ['Presentation', 2, ['Added', 'Fixed']], ['General', 1, ['Fixed']], ['Under the hood', 1, ['Under the hood']]]);
+    expect(shape('type')).toEqual([['Added', 1, ['Presentation']], ['Fixed', 3, ['Canvas', 'Presentation', 'General']], ['Under the hood', 1, ['Under the hood']]]);
   });
 });

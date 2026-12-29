@@ -6,7 +6,7 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import { REPO_URL } from '../feedback';
 import { scrollToItem } from './motion';
-import { dragPress } from './drag-press';
+import { dragByHead } from './window-drag';
 import { onFootChange, placeAboveFoot } from './float-box';
 import { windowOpened } from './window-open';
 export { guideSpot } from './guide-spot';
@@ -239,7 +239,7 @@ export class GuideWindow {
       // a contributor page that isn't built in (the UI style guide, code signing) opens on GitHub
       else if (to.page.endsWith('.md')) this.openLink(`${REPO_URL}/blob/main/docs/${to.page}${to.anchor ? '#' + to.anchor : ''}`);
     });
-    this.wireDrag(el.querySelector('.gw-head')!, el);
+    dragByHead(el.querySelector('.gw-head')!, el, LEAST_H);
     document.body.append(el);
     this.el = el;
     onFootChange(() => this.keepAboveBar());
@@ -377,25 +377,5 @@ export class GuideWindow {
       ul.append(li);
     }
     this.article.append(p, ul);
-  }
-
-  private wireDrag(head: HTMLElement, el: HTMLElement): void {
-    head.addEventListener('pointerdown', (e) => {
-      // (the main button only: a right-click, or Control-click on a Mac, doesn't carry the window along)
-      if (!dragPress(e) || (e.target as HTMLElement).closest('button, input')) return;
-      const r = el.getBoundingClientRect();
-      const dx = e.clientX - r.left, dy = e.clientY - r.top;
-      head.setPointerCapture(e.pointerId);
-      const move = (m: PointerEvent) => {
-        el.style.left = `${Math.max(0, Math.min(innerWidth - 80, m.clientX - dx))}px`;
-        placeAboveFoot(el, m.clientY - dy, LEAST_H);
-        el.style.right = 'auto';
-      };
-      // (a drag the browser takes over, as a touch gesture, ends in pointercancel and not pointerup)
-      const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); head.removeEventListener('pointercancel', up); };
-      head.addEventListener('pointermove', move);
-      head.addEventListener('pointerup', up);
-      head.addEventListener('pointercancel', up);
-    });
   }
 }

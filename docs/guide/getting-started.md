@@ -67,8 +67,11 @@ Three file types are offered:
 A few seconds after it starts, the desktop app checks whether a newer version has been released. If there is one, a small message says which version is ready and what changed, and offers:
 
 - **Install and Restart**: downloads it, installs it and restarts the app. Every tab you had open comes back as it was: the same tabs in the same order, the one showing, Split Screen, zoom and the slide you were on, and SI projects. Tabs with unsaved changes (and new ones never saved) come back unsaved, with their changes, so nothing needs saving first; your files on disk are not changed.
+- **What's New**: lists every change since the version you have, before you install it.
 - **Later**: closes the message for now.
 - **Skip This Version**: stops asking about this one version.
+
+**Help ▸ What's New** lists every change in the version you have, and after an update a note in the status bar opens it too. The most important changes come first, as highlights, and the rest are grouped by area of the app, with the number of changes in each. Long lists of fixes start collapsed: click a heading to open one, or **Expand All**. **Search changes** finds a word in all of them, for example to see whether a problem you reported is fixed; the check boxes show or hide each kind of change; and **Group By** switches between areas and kinds of change. If you skipped some versions, their changes are in the same list, each marked with its version. **Changes Since** goes back further, to older versions.
 
 Each update is checked against the project's signing key before it installs, so only genuine releases are accepted. You can look for an update at any time with **File ▸ Check for Updates…**, and turn the automatic check off with **Check for updates on startup** in **Edit ▸ Settings ▸ General**.
 
