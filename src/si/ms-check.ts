@@ -418,14 +418,17 @@ export function resolver(keysIn: Iterable<string>): (label: string) => string {
     if (!byBase.has(b)) byBase.set(b, new Set());
     byBase.get(b)!.add(k);
   }
+  // (each racemate by its ID without what says so; null where the SI has two written differently)
+  const racemic = (k: string) => !k.startsWith('ent-') && P.idWithoutRac(k) !== k;
+  const racemates = new Map<string, string | null>();
+  for (const k of keys) if (racemic(k)) { const b = P.idWithoutRac(k); racemates.set(b, racemates.has(b) ? null : k); }
   return (label) => {
     const key = P.idKey(label);
     if (keys.has(key)) return key;
     const noRac = P.idWithoutRac(label);
     // (the SI's racemate, however each writes it: (RS)-3 is its rac-3, not its 3)
-    const racemic = (k: string) => !k.startsWith('ent-') && P.idWithoutRac(k) !== k;
-    const same = racemic(key) ? [...keys].filter((k) => racemic(k) && P.idWithoutRac(k) === noRac) : [];
-    if (same.length === 1) return same[0];
+    const same = racemic(key) ? racemates.get(noRac) : undefined;
+    if (same) return same;
     if (keys.has(noRac)) return noRac;
     const found = byBase.get(P.idBase(label)) ?? new Set();
     return found.size === 1 ? [...found][0] : key;

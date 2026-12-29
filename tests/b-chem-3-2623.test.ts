@@ -109,6 +109,19 @@ describe('Electron Count', () => {
       return countElectrons(doc, ids[1]).flatMap((m) => m.ligands).filter((r) => /N/.test(r.name)).reduce((t, r) => t + (2 * r.l + r.x) * r.count, 0);
     };
     for (const label of [true, false]) for (const dative of [0, 1, 2, 3]) expect(given(label, dative), `${label} ${dative}`).toBe(3);
+    // (a file may give a label NO no element: it is on a carbon then, and a nitrosyl all the same)
+    const { doc, ids } = drawing([[0, 0, 6, { label: 'NO' }], [-1, 1, 27], [1, 1, 27], [0, 1.4, 27]], [1, 2, 3].map((k) => [0, k, 1, 'dative'] as [number, number, number, Bond['display']]));
+    expect(countElectrons(doc, ids[1]).flatMap((m) => m.ligands).filter((r) => /N/.test(r.name)).reduce((t, r) => t + (2 * r.l + r.x) * r.count, 0)).toBe(3);
+  });
+  it('counts a metal the nitrosyl only touches as none of the three', () => {
+    // (a bridging nitrosyl with one dative line gives its pair there, whether or not it touches a third metal)
+    const row = (touch: boolean) => {
+      const { doc, ids } = drawing([[0, 0, 7, { label: 'NO' }], [-1, 1, 27], [1, 1, 27], [0, 1.4, 27]],
+        [[0, 1, 1, 'dative'], [0, 2, 1, null], ...(touch ? [[0, 3, 1, 'ionic'] as [number, number, number, Bond['display']]] : [])]);
+      return countElectrons(doc, ids[1]).filter((m) => m.metal === ids[1]).flatMap((m) => m.ligands.map((l) => [l.name, l.l, l.x]));
+    };
+    expect(row(true)).toEqual(row(false));
+    expect(row(true)).toHaveLength(1);
   });
   it('takes [NiBu2Me]− as a nickel’s ion, as [NiBu2Cl]−', () => {
     for (const label of ['[NiBu2Me]-', '[NiPr2Et]-', '[NiBu2Cl]-']) {
