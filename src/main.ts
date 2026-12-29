@@ -253,7 +253,7 @@ import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
 import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
-import { hasZooms, refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
+import { refreshZooms, summaryParts, zoomedSlides, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
 import { mayBeRaised, RAISES } from './sheet/raised-text';
 import { newChartBox, sizedBox } from './sheet/chart-box';
@@ -322,7 +322,7 @@ import { parasToPaste } from './text/paragraphs';
 import { htmlToRich, leftOutNote } from './text/html';
 import { showsLaterCentre } from './chem/diatomic-bridge';
 import { LiveStereo } from './chem/live-stereo';
-import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
+import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoLeftOut, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
 import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, setPageInput, wheelBy, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
@@ -498,6 +498,7 @@ import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/cl
 import { measuredReports } from './library/saved-reports';
 import { type LeftOut } from './library/left-out';
 import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
+import { leftOutNotes, TOO_LONG_LEFT, TOO_LONG_SEARCH } from './library/left-out';
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { shownFigure } from './document/shown-figure';
@@ -2019,7 +2020,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
 async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled' | 'cancelled' | 'refused'> {
   // (the scheme would be laid out again round it: held by Lock Structures, with the reason; nothing is pasted elsewhere instead)
   if (editor.boxHeld(holder)) { editor.onSmartLocked(); return 'cancelled'; }
-  let drawing: Doc | null = null, leftOutNote = '';
+  let drawing: Doc | null = null, keeping: Doc | null = null, leftOutNote = '';
   // (a ChemDraw copy's element lists are said, as a paste elsewhere on the page says them)
   if (got.kind === 'drawing' && !isEmpty(got.doc) && got.doc.atoms.size) { leftOutNote = pastedElementListNote(got.doc); fitPasted(got.doc, doc.style); drawing = got.doc; }
   else if (got.kind === 'text') {
@@ -2040,14 +2041,17 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
     if (told) return 'refused';
     const c = mb ? molContents(mb, [], doc.style, own) : null;
     if (c) drawing = structureDoc(c, doc.style);
+    // (with every stereo group it has, for Keep Same Number: read otherwise, one beside an Abs flag may be left out)
+    const all = mb ? molContents(mb, [], doc.style, own, true) : null;
+    if (all) keeping = structureDoc(all, doc.style);
     if (c) leftOutNote = [flatNote, ...drawnLeftOut(got.text, read!)].filter(Boolean).join(' ');
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return 'refused'; }
   const here = sameDrawing('The structure');
   if (!(await labelsAllowPaste(drawing)) || here.left()) return 'cancelled';
-  const pick = await askStereoGroups(doc, drawing).catch(() => 'renumber' as const);
+  const pick = await askStereoGroups(doc, keeping ?? drawing).catch(() => 'renumber' as const);
   if (pick === 'cancel' || here.left()) return 'cancelled';
-  editor.fillSpeciesBox(holder, drawing, pick === 'keep');
+  editor.fillSpeciesBox(holder, pick === 'keep' && keeping ? keeping : drawing, pick === 'keep');
   if (leftOutNote) flash(leftOutNote, 9000);
   return 'filled';
 }
@@ -2236,7 +2240,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   try {
     const probe = new Doc();
     // (several records always get group numbers of their own, so there is nothing to ask)
-    if (molblocks.length === 1) probe.bulk(() => { addMolfile(probe, molblocks[0], 0, 0); });
+    if (molblocks.length === 1) probe.bulk(() => { addMolfile(probe, molblocks[0], 0, 0, { keepGroups: true }); });
     const pick = await askStereoGroups(doc, probe);
     // (Esc: nothing pasted, and the paste counts as done, so the text isn't pasted instead)
     if (pick === 'cancel') return true;
@@ -2426,10 +2430,10 @@ async function energyDiagram(id: number | null): Promise<void> {
 }
 
 /** A molfile drawn on its own, in this drawing's style, as contents (null when it can't be read). */
-function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.style, fromFile = false): Contents | null {
+function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.style, fromFile = false, keepGroups = false): Contents | null {
   const tmp = new Doc();
   tmp.style = { ...style };
-  try { tmp.bulk(() => { addNamed({ mb, attach, fromFile }, 0, 0, tmp); }); } catch { return null; }
+  try { tmp.bulk(() => { addNamed({ mb, attach, fromFile, keepGroups }, 0, 0, tmp); }); } catch { return null; }
   return tmp.atoms.size ? tmp.contents() : null;
 }
 
@@ -4358,7 +4362,7 @@ async function saveSpectraToLibrary(mol: LibraryForms, entries: Omit<LibSpectrum
   let waited: [Library, Awaited<ReturnType<typeof weighMolfiles>>[number] | undefined] | undefined;
   const t = await takenBefore(() => ws.mainOf(focusTab()), async () => { const l = await useLibrary(); waited = [l, (await weighMolfiles([mol.engine], said))[0]]; });
   const [lib, w] = waited!;
-  if (!w) { flash(said.stopped || 'This structure could not be read for the Compound Library.'); return; }
+  if (!w) { flash(said.stopped || (said.long ? TOO_LONG_LEFT : 'This structure could not be read for the Compound Library.')); return; }
   const { addStructures } = await import('./ui/compound-library');
   const now = Date.now();
   let id = '', kept = 0, added = false;
@@ -4613,10 +4617,10 @@ async function casToMolfile(got: { smiles: string; note: string } | { error: str
 }
 
 /** Adds a named structure centred at (x, y), its attachment points drawn as wavy lines. Use inside doc.edit (or `to`'s bulk). */
-function addNamed(got: { mb: string; attach: number[]; fromFile?: boolean }, x: number, y: number, to: Doc = doc, query?: QueryCounts, brackets?: number[]): number[] {
+function addNamed(got: { mb: string; attach: number[]; fromFile?: boolean; keepGroups?: boolean }, x: number, y: number, to: Doc = doc, query?: QueryCounts, brackets?: number[]): number[] {
   // (a double bond whose E or Z is left open is drawn crossed; `fromFile`: a molfile typed or pasted in; `brackets`: given,
   // the repeat brackets drawn round it are added to it)
-  const ids = addMolfile(to, got.mb, x, y, { ...(query ? { query } : {}), ...(brackets ? { shapes: brackets } : {}), ...(got.fromFile ? { fromFile: true } : { either: true }) });
+  const ids = addMolfile(to, got.mb, x, y, { ...(query ? { query } : {}), ...(brackets ? { shapes: brackets } : {}), ...(got.keepGroups ? { keepGroups: true } : {}), ...(got.fromFile ? { fromFile: true } : { either: true }) });
   for (const i of got.attach) {
     if (ids[i] !== undefined) to.updateAtom(ids[i], { attach: 'Wavy', attachNum: undefined, z: 0, label: null, charge: 0 });
   }
@@ -5504,7 +5508,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
         // (a species' repeat brackets move with its atoms: a repeat group is the atoms its brackets
         // enclose, so brackets left where the file had them would make the chain shorter; outside review of #1285)
         const own: number[] = [];
-        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, either: true, groups: groupsNext(), shapes: own });
+        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, either: true, groups: groupsNext(), keepGroups: pick === 'keep', shapes: own });
         const b = boxOf(ids);
         moveStructure(doc, ids, own, { x: at - b.x1, y: y - (b.y1 + b.y2) / 2 });
         made.push(...ids);
@@ -5527,7 +5531,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       let ax = tail + gap * 0.5;
       for (const mb of mols!.agents) {
         const own: number[] = [];
-        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, either: true, groups: groupsNext(), shapes: own });
+        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, either: true, groups: groupsNext(), keepGroups: pick === 'keep', shapes: own });
         const b = boxOf(ids);
         moveStructure(doc, ids, own, { x: ax - b.x1, y: -bl * 0.6 - b.y2 });
         made.push(...ids);
@@ -5587,11 +5591,13 @@ async function labelsAllowPaste(src: Doc, what: 'pasted' | 'inserted' = 'pasted'
   if (!chem.ready || !labelsWarned()) return true;
   // (the pasted drawing measured on its own: the editor's measure is the drawing here's, by atom id)
   // (the file and the other slides as they are now: another tab can come to the front while the engine reads)
+  let own = !!cellEdit;
   const found = new Set<string>(), tab = ws.active, keys = focusTab(), edited = cellEdit, others = !edited && pasteQuestions.allSlides ? otherSlides(src) : [], smiles = readOnce();
   await withinSeconds(5, async (over) => {
     for (const t of await pastedLabelClashes(doc, src, editor.measure(), plainMeasure(src), smiles)) found.add(t);
-    // (drawn for a cell or figure: the file's other drawings count too, but not this one as it was)
-    if (edited) await clashesInFile(tab, [src], (p) => p.doc === checkedDocs.get(edited.from ?? p), found, over);
+    // (drawn for a cell or figure: the file's other drawings count too, but not this one as it was. One only: cells
+    // copied from one another share their drawing, and the others stay as they are)
+    if (edited) await clashesInFile(tab, [src], (p) => { if (!own || p.doc !== checkedDocs.get(edited.from ?? p)) return false; own = false; return true; }, found, over);
     else await clashesOnSlides(others, src, found, over, smiles);
   });
   // (nothing is asked over another file: what called this says that the paste did not go in)
@@ -5650,7 +5656,7 @@ function readOnce(): AnalyzeMols {
   // (each structure read once, however many drawings share its label; one whose reading failed is read again)
   const read = new Map<string, Promise<{ smiles?: string; error?: string }>>();
   return async (mols: { molblock: string; map: number[] }[]) => {
-    const fresh = mols.filter((x, i) => !read.has(x.molblock) && mols.findIndex((y) => y.molblock === x.molblock) === i);
+    const seen = new Set<string>(), fresh = mols.filter((x) => { if (read.has(x.molblock) || seen.has(x.molblock)) return false; seen.add(x.molblock); return true; });
     if (fresh.length) {
       const answer = chem.smiles(fresh);
       fresh.forEach((x, i) => {
@@ -5669,12 +5675,18 @@ async function clashesInFile(tab: Tab, srcs: Doc[], skip: (p: PlacedDrawing) => 
   const wanted = srcs.map((src) => ({ src, labels: new Set(words(src)) })).filter((x) => x.labels.size);
   if (!wanted.length || (!tab.book && !tab.document)) return;
   const smiles = readOnce();
+  // (which of `srcs` have each label, so thousands pasted aren't gone through again for each drawing here)
+  const having = new Map<string, Doc[]>();
+  for (const { src, labels } of wanted) for (const t of labels) { const l = having.get(t); if (l) l.push(src); else having.set(t, [src]); }
   for (const p of placedDrawings(tab)) {
     // (only the drawings with one of its texts are read: a sheet can hold thousands)
     const here = words(p.doc);
     if (!here.length || skip(p)) continue;
-    for (const { src, labels } of wanted) {
-      if (!here.some((t) => labels.has(t) && !found.has(t))) continue;
+    const looked = new Set<Doc>();
+    for (const label of new Set(here)) for (const src of having.get(label) ?? []) {
+      if (found.has(label)) break;
+      if (looked.has(src)) continue;
+      looked.add(src);
       for (const t of await pastedLabelClashes(p.doc, src, plainMeasure(p.doc), plainMeasure(src), smiles)) found.add(t);
       if (over()) return;
     }
@@ -9949,7 +9961,7 @@ async function weighMolfiles(mbs: string[], said?: EngineSaid): Promise<(Fragmen
   if (!mbs.length) return [];
   const stopped = (why: string, n: number) => { if (said && isEngineMessage(why)) { said.stopped ||= why; said.missed = (said.missed ?? 0) + n; } };
   const res = await chem.analyze(mbs.map((molblock) => ({ molblock, map: [] }))).catch((e: unknown) => { stopped(e instanceof Error ? e.message : String(e), mbs.length); return null; });
-  for (const x of res?.results ?? []) if (x?.engineFailed) stopped(x.error ?? '', 1);
+  for (const x of res?.results ?? []) if (x?.engineFailed) stopped(x.error ?? '', 1); else if (said && x?.tooDeep && !x.error && !x.smiles) said.long = (said.long ?? 0) + 1;
   return mbs.map((_, i) => { const r = res?.results[i]; return r && !r.error && r.smiles ? withoutMasses(r) : null; });
 }
 
@@ -9988,10 +10000,11 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   const own: EngineSaid = { stopped: '' }, w = await weighMolfiles(mbs, own);
   const polymers = await Promise.all(forms.map(polymerFrom));
   if (said) {
-    const none = parts.filter((_, i) => !w[i] || (forms[i] && !polymers[i])).length, missed = own.missed ?? 0;
+    const none = parts.filter((_, i) => !w[i] || (forms[i] && !polymers[i])).length, missed = own.missed ?? 0, long = own.long ?? 0;
     said.stopped ||= own.stopped;
     if (missed) said.missed = (said.missed ?? 0) + missed;
-    if (none > missed) said.unread = (said.unread ?? 0) + none - missed;
+    if (long) said.long = (said.long ?? 0) + long;
+    if (none > missed + long) said.unread = (said.unread ?? 0) + none - missed - long;
   }
   const out: StructureIn[] = [];
   parts.forEach((p, i) => {
@@ -10043,7 +10056,7 @@ async function selectedForLibrary(said: EngineSaid = { stopped: '' }): Promise<S
 function withSmiles(got: StructureIn[], said?: EngineSaid): StructureIn[] | string {
   const usable = got.filter((s) => s.smiles);
   if (said && usable.length < got.length) said.repeats = (said.repeats ?? 0) + got.length - usable.length;
-  return usable.length ? usable : got.length ? REPEAT_LEFT_SMILES : said?.stopped || 'The structure couldn\'t be read (check its valences).';
+  return usable.length ? usable : got.length ? REPEAT_LEFT_SMILES : said?.stopped || (said?.long ? (said.unread ? leftOutNotes(said).join(' ') : TOO_LONG_LEFT) : '') || 'The structure couldn\'t be read (check its valences).';
 }
 
 /** Every structure with a compound number in the tab with the keys (a canvas beside a document, once clicked). */
@@ -10060,7 +10073,7 @@ async function numberedForLibrary(said: EngineSaid = { stopped: '' }): Promise<S
   // (every drawing is read before the first wait: the slide showing is the app's own drawing, which
   // shows another slide or tab if one is picked while the weights are worked out)
   for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label), said)))) out.push(...got);
-  if (out.length || said.unread) return withSmiles(out, said);
+  if (out.length || said.unread || said.long) return withSmiles(out, said);
   return said.stopped || (t.document ? 'No structure in this document has a compound number under it: double-click a structure and type its number under it.'
     : 'No structure in this file has a compound number under it (Chemistry ▸ Labels and Numbers ▸ Number Compounds… adds them).');
 }
@@ -10182,7 +10195,7 @@ const compoundHost = {
     const d = structureDoc(r.contents, ACS_1996);
     const said: EngineSaid = { stopped: '' };
     const [s] = await structuresFor(d, [{ atoms: [...d.atoms.keys()] }], said);
-    if (!s) return { error: said.stopped || 'The structure couldn\'t be read.' };
+    if (!s) return { error: said.stopped || (said.long ? TOO_LONG_LEFT : 'The structure couldn\'t be read.') };
     // a name typed is kept as its name, a CAS RN as its CAS RN; SMILES isn't either
     const cas = readCas(text);
     if (cas?.kind === 'cas') return { ...s, cas: cas.cas, name: casMemory.byCas(cas.cas)?.name ?? '', notes };
@@ -10307,7 +10320,7 @@ async function addToCompoundLibrary(): Promise<void> {
   const t = ws.mainOf(focusTab());
   const from = t.ref.kind === 'path' ? t.ref.path : '';
   // (the structures too: they are read as this starts, before the library is loaded)
-  const reading = selectedForLibrary();
+  const said: EngineSaid = { stopped: '' }, reading = selectedForLibrary(said);
   const lib = await useLibrary();
   const got = await reading;
   if (typeof got === 'string') { flash(got, 6000); return; }
@@ -10317,7 +10330,8 @@ async function addToCompoundLibrary(): Promise<void> {
   const r = res as ReturnType<typeof addStructures> | null;
   if (!r) return;
   const names = [...r.added, ...r.known].map((c) => c.label || c.name || formulaCharacters(c.formula)).filter(Boolean).slice(0, 4).join(', ');
-  const molNotes = molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false });
+  // (those left out are said here too, as the Compound Library's Add Selected says them)
+  const molNotes = [...molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false }), ...leftOutNotes(said)];
   const unsaved = notSavedYet(lib.unsavedWhy);
   const unread = libraryNoteShowing();
   const extra = (molNotes.length ? ` ${molNotes.join(' ')}` : '') + unsaved + (unread && ` ${unread}`);
@@ -10443,13 +10457,13 @@ const knowledgeBaseHost = {
       if (on && points > 1) return `Draw the group out from one attachment point (this drawing has ${points}).`;
       const said: EngineSaid = { stopped: '' };
       const got = await structuresFor(d, partsOf(d), said);
-      if (!got.length) return said.stopped || 'The structure couldn\'t be read (check its valences).';
+      if (!got.length) return said.stopped || (said.long && !said.unread ? TOO_LONG_SEARCH : '') || 'The structure couldn\'t be read (check its valences).';
       if (got.some((g) => !g.smiles)) return REPEAT_LEFT_SMILES;
       // (the parts that couldn't be read are left out of the search, which is of the rest: said, never passed over)
       const notes: string[] = [];
-      const out = (said.missed ?? 0) + (said.unread ?? 0);
+      const out = (said.missed ?? 0) + (said.unread ?? 0) + (said.long ?? 0);
       // (said by the window, after the note about a polymer's repeat unit, so neither takes the other's place)
-      const left = out ? `${out === 1 ? 'One structure in the drawing' : `${out} structures in the drawing`} couldn't be read, so the search is of the rest. ${said.missed ? 'The chemistry engine stopped or took too long on it. It was restarted and works for everything else.' : 'Check the valences.'}` : undefined;
+      const left = out ? `${out === 1 ? 'One structure in the drawing' : `${out} structures in the drawing`} couldn't be read, so the search is of the rest. ${said.missed ? 'The chemistry engine stopped or took too long on it. It was restarted and works for everything else.' : said.unread ? 'Check the valences.' : TOO_LONG_SEARCH}` : undefined;
       if (!on || !points) { const smiles = unitToSearch(got, notes); const all = [...notes, ...(left ? [left] : [])].join(' '); return { smiles, ...(all ? { left: all } : {}) }; }
       // (one unit with its ends would be another group)
       if (got.some((g) => g.unit)) return 'The group is a polymer (brackets labeled n), which has no values of its own: draw one unit without the brackets to look that up.';
@@ -10522,7 +10536,7 @@ const findHost = {
     if (ex.repeatLeft) return { error: REPEAT_LEFT_SMILES };
     const said: EngineSaid = { stopped: '' };
     const [w] = await weighMolfiles([ex.molblock], said);
-    return w?.smiles ?? { error: said.stopped || 'The structure couldn\'t be read.' };
+    return w?.smiles ?? { error: said.stopped || (said.long ? TOO_LONG_SEARCH : 'The structure couldn\'t be read.') };
   },
   deps: {
     read: (path) => readPath(path),
@@ -12053,14 +12067,15 @@ const drawnLabelsReady = (tab: Tab, slides?: number[], atMost?: number): Promise
 
 /**
  * Wait for what a deck's zooms show, the slides' pictures with effects and stereo labels first, so each zoom's picture is
- * drawn with them; false when some labels could not be worked out in time.
+ * drawn with them; false when some labels could not be worked out in time. `slides`: only for the zooms on these.
  */
-async function zoomPicturesReady(tab: Tab): Promise<boolean> {
-  if (!tab.deck || !hasZooms(tab.deck)) return true;
-  await fxPicturesReady(tabPictures(tab));
+async function zoomPicturesReady(tab: Tab, slides?: number[]): Promise<boolean> {
+  const deck = tab.deck, shown = deck ? zoomedSlides(deck, slides) : [];
+  if (!deck || !shown.length) return true;
+  await fxPicturesReady(tabPictures(tab, shown));
   // (the slides themselves: a zoom shows a canvas slide whole, not the pages it is exported as)
-  const labels = await ws.labelsReady(tab);
-  await zoomsReady(tab.deck);
+  const labels = await ws.labelsReady(tab, shown);
+  await zoomsReady(deck, undefined, slides && shown);
   return labels;
 }
 
@@ -12072,7 +12087,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (the name now: the Save As window below can be open while another tab comes to the front)
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
-  const zooms = await zoomPicturesReady(tab);
+  const zooms = await zoomPicturesReady(tab, deck && currentSlide ? [deck.index] : undefined);
   await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
   const drawn = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined), labels = zooms && drawn;
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
@@ -12095,7 +12110,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     const only = currentSlide ? pickedPage(deck) : null;
     const which = currentSlide ? [deck.index] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
-    refreshZooms(deck);
+    refreshZooms(deck, currentSlide ? deck.index : undefined);
     // (a layout's picture is counted once, not for every slide it is on)
     const lost = new LeftOutPictures();
     pages = which.flatMap((i) => slidePages(deck, i).filter((_p, k) => only === null || k === only).map((p) => ({
@@ -12433,7 +12448,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
-  const zooms = await zoomPicturesReady(tab);
+  const zooms = await zoomPicturesReady(tab, deck ? [deck.index] : undefined);
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
   const drawn = await drawnLabelsReady(tab, deck ? [deck.index] : undefined), labels = zooms && drawn;
   if (focusTab() !== tab) return;
@@ -12612,7 +12627,7 @@ function loadSheetMode(): Promise<SheetMode> {
       changed: (book) => ws.noteChange(book && ws.tabs.find((t) => t.book === book)),
       isOpen: (book) => ws.tabs.some((t) => t.book === book),
       toStructure: (text, style, smilesOnly) => textToStructure(text, style, smilesOnly),
-      polymerSmiles: async (c, style) => { const d = structureDoc(c, style); return smilesOfPolymer(d, d.atoms.keys(), drawingSpecies(d), (mb) => chem.molToSmiles(mb), true).catch(() => null); },
+      polymerSmiles: async (c, style) => { const d = structureDoc(c, style); return smilesOfPolymer(d, d.atoms.keys(), drawingSpecies(d), (mb) => chem.molToSmiles(mb), true); },
       writeCells: (own, text, html) => writeCells(own, text, html),
       copyStructure: async (contents, style) => (await copyDrawing(structureDoc(contents, style), null)).replace(/^Copied the whole drawing/, 'Copied the structure'),
       readCells: (e, markNeeded) => readCells(e, markNeeded),
@@ -13448,7 +13463,7 @@ function loadSiMode(): Promise<SiMode> {
           else if (got?.unlabeled) flash(STEREO_LEFT_OUT, 8000);
           return files(got?.svg ?? null);
         });
-        if (drawing.stereo?.settled === false) return stereoReady([drawing]).then((ok) => { if (!ok) flash(STEREO_LEFT_OUT, 8000); return files(drawingSvg(drawing, null)); });
+        if (drawing.stereo?.settled === false || stereoLeftOut(drawing)) return stereoReady([drawing]).then((ok) => { if (!ok) flash(STEREO_LEFT_OUT, 8000); return files(drawingSvg(drawing, null)); });
         return files(drawingSvg(drawing, null));
       },
       drawingSvgNow: (d, style) => drawingSvg(d instanceof Doc ? d : structureDoc(d, style ?? siStyleNow()), null),

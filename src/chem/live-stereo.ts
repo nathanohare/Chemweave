@@ -55,6 +55,8 @@ export class LiveStereo implements StereoInfo {
   /** Atoms of structures the engine is being asked about now: their labels are the ones they had before. */
   private working = new Set<number>();
   private restarts = 0;
+  /** Atoms of structures the engine can't read (a carbon with five bonds): their labels can't be worked out until they are edited. */
+  readonly unreadable = new Set<number>();
 
   constructor(private doc: Doc, private run: StereoRunner) {
     this.watch = doc.watchAtoms();
@@ -175,6 +177,7 @@ export class LiveStereo implements StereoInfo {
       this.atomLabels.clear();
       this.bondLabels.clear();
       this.known.clear();
+      this.unreadable.clear();
       this.undecidedAtoms.clear();
       this.undecidedBonds.clear();
       frags = doc.fragments();
@@ -186,6 +189,7 @@ export class LiveStereo implements StereoInfo {
           this.failed.delete(id);
           if (this.atomLabels.delete(id)) changedAtoms.add(id);
           this.known.delete(id);
+          this.unreadable.delete(id);
           this.undecidedAtoms.delete(id);
           continue;
         }
@@ -265,6 +269,8 @@ export class LiveStereo implements StereoInfo {
     const undB = new Set<number>();
     for (const [i, j] of r.undecidedBonds ?? []) { const b = bondOf(i, j); if (b) undB.add(b.id); }
     for (const id of frag) {
+      // (one it ran out of time on is asked again)
+      if (r.ok || r.retryable) this.unreadable.delete(id); else this.unreadable.add(id);
       const l = next.get(id);
       if (this.atomLabels.get(id) !== l) {
         if (l) this.atomLabels.set(id, l); else this.atomLabels.delete(id);

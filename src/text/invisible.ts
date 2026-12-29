@@ -36,3 +36,17 @@ export function blankEnd(t: string): number {
   }
   return e;
 }
+
+/** An emoji written with tag characters and their end, as a flag of a part of a country is (🏴 then U+E0067 U+E0062 and so on, U+E007F): Unicode's emoji tag sequence (UTS #51). */
+const EMOJI_TAGS = /^[\u{E0020}-\u{E007E}]{1,32}\u{E007F}/u;
+
+/**
+ * Where a link ends once what shows as nothing is trimmed from its end: as blankEnd, but the characters that
+ * belong to the emoji before them stay, a variation selector (❤️) or a flag's tag characters (🏴󠁧󠁢󠁥󠁮󠁧󠁿), as a file's name can end in one.
+ */
+export function linkEnd(t: string): number {
+  const end = blankEnd(t), rest = t.slice(end, end + 80);
+  if (/^[\ufe00-\ufe0f]/.test(rest)) return end + 1;
+  const tags = t.slice(Math.max(0, end - 2), end) === '\u{1F3F4}' ? EMOJI_TAGS.exec(rest) : null;
+  return tags ? end + tags[0].length : end;
+}
