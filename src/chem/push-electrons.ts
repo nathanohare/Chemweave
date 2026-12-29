@@ -165,8 +165,9 @@ function hydrideInLabel(doc: Doc, id: number): { bond: string; expands: boolean 
   const t = a.label.trim(), alone = !doc.degree(id);
   const bond = (at: string, h: string) => `${at === 'B' ? 'a B' : 'an Al'}–${h}`;
   // (a contracted group is what it keeps, whatever its name: LAH may be a trimethylamine's, and DIBAL-H the reagent)
-  const byName = !a.group || !!atomLabelGraph(a, 0)?.atoms.some((x) => x.z === 5 || x.z === 13);
-  const named = alone && byName ? NAMED_HYDRIDE.find(([x]) => x.test(t)) : undefined;
+  const kept = a.group ? atomLabelGraph(a, 0)?.atoms ?? [] : null, byName = !kept || kept.some((x) => x.z === 5 || x.z === 13);
+  // (a boronic acid's named LAH has no aluminum, nor a hydrogen on its boron)
+  const named = alone && byName ? NAMED_HYDRIDE.find(([x, at]) => x.test(t) && (!kept || kept.some((k) => k.z === (at === 'B' ? 5 : 13)))) : undefined;
   if (named) return { bond: bond(named[1], /D$/i.test(t) ? 'D' : 'H'), expands: /\[(?:B|Al)H/.test(oneBondSmiles(doc, a) ?? '') };
   // (a salt, a tetraalkylammonium's Me4NBH(OAc)3 too, is the whole reagent even with a bond drawn on its label; 9-BBN on a carbon has no B–H left)
   if (byName && /^(?:(?:Li|Na|K|Cs|Mg|Ca|Zn)(?![a-z])|n?-?(?:Me|Et|Bu)4N\+?(?=B)|TBA(?=B))/.test(t)) {

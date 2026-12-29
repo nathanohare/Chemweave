@@ -243,7 +243,9 @@ export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | 
   const joined = new Map(text ? near.flatMap((b): [number, string][] => {
     const k = b.display === 'dative' && b.a1 === id ? arrowStart(doc, b) : joinsLater(doc, id, label, own, b) ? labelJoinAt(label, own, (b.a1 === id ? b.beginAttach : b.endAttach)!, joinValence(b), false).k : 0;
     const to = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
-    return k ? [[k, `${to.label ?? ''} ${to.z}`]] : [];
+    // (with what is on it: BF3 and BCl3 drawn out are two different ends)
+    const on = k && !to.label ? (doc.adj.get(to.id) ?? []).slice(0, 16).map((bid) => { const x = doc.bonds.get(bid)!, far = doc.atoms.get(x.a1 === to.id ? x.a2 : x.a1)!; return far === a ? '' : `${x.order}${far.label ?? ''}/${far.z}`; }).sort().join() : '';
+    return k ? [[k, `${to.label ?? ''} ${to.z} ${on}`]] : [];
   }) : []);
   return hasTwoSides(g, drawn, { shared, radical, joined, gives: near.some((b) => b.display === 'dative' && b.a1 === id && atFirst(b.beginAttach)) }) ? out : [];
 }

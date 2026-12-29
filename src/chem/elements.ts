@@ -1335,8 +1335,11 @@ export function bracketedComplex(label: string): string | null {
 /** A platinum hydride with a butyl and its other ligands in brackets, HPtBu(PMe3)2 or HPtBu(CO)(PPh3): no phosphine, which holds no whole phosphine or CO. */
 export const PLATINUM_HYDRIDE = /^H\d?Pt-?Bu\((?:P[A-Z(]|CO\)|CN|NC|dpp|dcpe|dmpe|cod|COD|bpy|bipy|phen|C2H4\)|AsPh3|SMe2|(?:[A-Za-z]{1,8})?[Pp]hos\)|BINAP|SEGPHOS|nbd|NBD|tmeda|TMEDA|NH[23]|NMe3|NEt3|NCMe|MeCN|py\)|THF|thf|dtbpy|S?IMes|S?IPr)/;
 
-/** [NiBu2Me]− or [NiPr2Cl]−, with brackets or none: nickel's ion with three groups, as [NiMe2Cl]− is. An amine with three has no − to take. */
-export const NICKELATE = /^(?:\[(?=.*\]))?N(?:iPr|iBu)2(?:Me|Et|Ph|Bn|Cy|Cl|Br|I|\((?:Me|Et|Ph|Bn|Cy)\))\]?[-−⁻]$/;
+/**
+ * [NiBu2Me]− or [NiPr2Cl]−, with brackets or none: nickel's ion with three groups, as [NiMe2Cl]− is, and [NiBu3]−, [NiBu2OMe]− and [NiBu2(PPh3)]−. An
+ * amine with three has no − to take; nor has a chloroamine a + without a hydrogen more, so [NiPr2Cl]+ and [NiPr2Cl]2+ are nickel's too.
+ */
+export const NICKELATE = /^(?:\[(?=.*\]))?N(?:iPr|iBu)(?:(?:3|2(?:Me|Et|Ph|Bn|Cy|Cl|Br|I|\((?:Me|Et|Ph|Bn|Cy)\)|O(?:Me|Et|Ph)|\((?:OMe|OEt|OPh|P(?:Me|Et|Ph|Cy)3)\)))\]?[-−⁻]|2(?:Cl|Br|I)\]?[2²]?[+⁺])$/;
 
 /**
  * Labels whose first letters read like a metal but are a group's: P with tert-butyls (PtBu2, not
@@ -1464,6 +1467,15 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
     const oh = acidSite(atoms, bonds, atoms.flatMap((x, i) => (i !== head && chalcogen(i) && !x.charge && hasH(i)
       && (near(i).some((k) => near(k, 2).some((o) => o !== i && chalcogen(o))) || (x.z !== 8 && near(i, 2).filter((o) => atoms[o].z === 8).length === 2)) ? [i] : [])));
     if (oh >= 0) return oh;
+  }
+  // (a carbanion with its hydrogens written, MeO2CCHCO2Me −, MeCOCHCO2Et − and NCCHCO2Et −: on the one carbon a bond short of its four, not on the
+  // group written first, which has all its bonds)
+  const lacks = (i: number): boolean => atoms[i].z === 6 && !atoms[i].charge && atoms[i].hCount !== undefined && Math.ceil(used[i] - 1e-6) + atoms[i].hCount! === 3;
+  // (nor on the O of OCH2 or the N of NCH2, which is written with none of its own)
+  const roomy = ![0, 6, 9, 17, 35, 53].includes(atoms[head].z) && atoms[head].hCount === undefined && implicitHydrogens(atoms[head].z, Math.ceil(used[head] - 1e-6), 0) > 0;
+  if (q === -1 && !metal && used[head] <= own + 1e-6 && !lacks(head) && !roomy) {
+    const short = atoms.flatMap((_, i) => (i !== head && lacks(i) ? [i] : []));
+    if (short.length === 1) return short[0];
   }
   const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && (u === 4 || ((u === 2 || (u === 3 && atoms[head].hCount === 1 && used[head] > own + 1e-6)) && q === -1));
   if ((atoms[head].hCount === undefined && implicitHydrogens(atoms[head].z, u, 0) > 0) || most === undefined || (u <= most && !oxoS)) return head;

@@ -140,14 +140,16 @@ const PCT = () => new RegExp(String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%`, 'g');
 const FOOT = () => guarded(/(?<f>[a-h])\b|\[(?<g>[a-h])\](?![A-Za-z])|\^(?<h>[a-h])(?![a-z])/g, (m, s) => m.groups!.f === undefined || s[m.index - 1] === '%');
 
 // Compound labels: 3, 3a, 12b', S1, 4aa, (±)-5, ent-7, (R)-3b, (S,S)-3b, (1R,2S)-3b, cis-5a, trans-5h
-const DESCRIPTOR = String.raw`\d*[RSEZ]\*?`;
+// (and both hands of a center, the (1RS,2SR)-3 of a racemate: IUPAC Recommendations 2013, P-93.1.3)
+const DESCRIPTOR = String.raw`\d*(?:RS|SR|[RSEZ]\*?)`;
 export const ID_PREFIX = String.raw`(?:\((?:[±+-]|${DESCRIPTOR}(?:,\s*${DESCRIPTOR})*|rac|rel|RS|DL|D,L)\)-|ent-|rac-|rel-|DL-|D,L-|cis-|trans-|meso-|syn-|anti-)`;
 /** What says the same after an ID: "3-rac", "3a(rac)", "3(±)" (a habit of papers; IUPAC's own is the prefix, rac-: Recommendations 2013, P-93.1.3). */
 const ID_SUFFIX = String.raw`(?:-(?:rac|rel)|\((?:rac|rel|RS|±)\))`;
 export const ID_RE = new RegExp(String.raw`^${ID_PREFIX}?(?:S|SI-)?\d{1,3}[a-z]{0,3}'*${ID_SUFFIX}?$`);
-/** An ID with capital letters after its number, "3A", "S4B", "(S)-3A": one only where capitalIdFits says so ("2H", "1M" and "4A MS" are none): what is before its number, the number and its letters. */
+const CAPITAL_ID = new RegExp(String.raw`^(\S{0,40}?)(\d{1,3})([A-Z]{1,2})'*(${ID_SUFFIX})?$`);
+/** An ID with capital letters after its number, "3A", "S4B", "(S)-3A": one only where capitalIdFits says so ("2H", "1M" and "4A MS" are none): what is before its number, the number, its letters and what is after them, the (rac) of 3A(rac). */
 function capitalId(t: string): RegExpExecArray | null {
-  const m = /^(\S{0,40}?)(\d{1,3})([A-Z]{1,2})'*$/.exec(t);
+  const m = CAPITAL_ID.exec(t);
   return m && ID_RE.test(m[1] + m[2]) ? m : null;
 }
 /** What names a compound before its ID, "Compound 3A", "ketone 3A", or gives one, "afforded 3A". */
@@ -171,7 +173,7 @@ const NOT_ONLY_LETTER = /^[HCFNPMKVWD]$/, UNIT_LETTERS = /^(?:[MK]G|ML|[MN]M|HZ|
  */
 function capitalIdFits(toks: readonly string[], at: number): boolean {
   const bare = (t: string | undefined): string => trimChars(t ?? '', '()[].,;:');
-  const m = capitalId(bare(toks[at]).replace(/^(?=[^()]{0,30}\)-)/, '('));
+  const own = bare(toks[at]).replace(/^(?=[^()]{0,30}\)-)/, '('), m = capitalId(/\((?:rac|rel|RS|±)$/.test(own) ? `${own})` : own);
   if (!m || UNIT_LETTERS.test(m[3])) return false;
   // (up to three words after it, no mark between them: "4A activated molecular sieves")
   for (let n = 1; n <= 3 && at + n < toks.length && !/[.,;:)]$/.test(toks[at + n - 1]); n++) if (NO_COMPOUND_AFTER.test(toks[at + n])) return false;
@@ -184,7 +186,7 @@ function capitalIdFits(toks: readonly string[], at: number): boolean {
   }
   const head = toks[k] ?? '', last = toks[at - 1] ?? '', risky = NOT_ONLY_LETTER.test(m[3]);
   if (NO_COMPOUND_WORD.test(head) || (!COMPOUND_WORD.test(head) && toks.slice(Math.max(0, k - 2), k + 1).some((t) => NO_COMPOUND_WORD.test(t)))) return false;
-  if (m[1]) return true;
+  if (m[1] || m[4]) return true;
   if (risky ? COMPOUND_NOUN.test(head) && !toks[at].startsWith('(') && (k === at - 1 || next) : COMPOUND_WORD.test(head)) return true;
   if (toks.length === 1) return !/^[HMKNVW]$/.test(m[3]) && !/^(?:[1-3]D|13C|1[57]N|19F|31P)$/.test(m[2] + m[3]);
   if (/^[HMNKVW]$/.test(m[3])) return next && LABEL_VALUE.test(toks[at + 1] ?? '');
@@ -262,7 +264,7 @@ export const idKey = (label: string): string => normalize(label).replace(/\s+/g,
 export const idBase = (label: string): string => idKey(label).replace(new RegExp(`^${ID_PREFIX}|${ID_SUFFIX}$`, 'gi'), '');
 
 /** The ID key without a prefix that only says racemic or "the enantiomer": "(±)-5", "rac-5", "ent-5" → "5". */
-export const idWithoutRac = (label: string): string => idKey(label).replace(/^(?:\((?:±|\+\/-|rac|rs|dl|d,l)\)-|rac-|ent-|dl-|d,l-)|(?:-rac|\((?:rac|rs|±)\))$/g, '');
+export const idWithoutRac = (label: string): string => idKey(label).replace(/^(?:\((?:±|\+\/-|rac|rs|dl|d,l|\d*(?:rs|sr)(?:,\d*(?:rs|sr)){1,20})\)-|rac-|ent-|dl-|d,l-)|(?:-rac|\((?:rac|rs|±)\))$/g, '');
 
 /** Remove footnote markers: [clean text, markers]. */
 export function splitFootnotes(text: string): [string, string[]] {
@@ -400,7 +402,7 @@ export function findIds(text: string): string[] {
     if (/^\(\d+\)$/.test(raw)) return; // "(4)": an equation number
     if (/^\d+\.$/.test(raw)) return; // "2. H2O": a numbered step
     let tok = trimEndChars(raw, '.,;:');
-    if (!(tok.startsWith('(') && tok.includes(')-'))) tok = trimChars(/\d[a-z]{0,3}'*\((?:rac|rel|RS|±)\)$/.test(tok) ? `${tok})` : tok, '()[]').replace(/(\((?:rac|rel|RS|±))$/, '$1)');
+    if (!(tok.startsWith('(') && tok.includes(')-'))) tok = trimChars(/\d(?:[a-z]{0,3}|[A-Z]{1,2})'*\((?:rac|rel|RS|±)\)$/.test(tok) ? `${tok})` : tok, '()[]').replace(/(\((?:rac|rel|RS|±))$/, '$1)');
     if (tok && ((ID_RE.test(tok) && !/^\d{4}$/.test(tok)) || (capitalId(tok) && capitalIdFits(toks, n)))) out.push(tok);
   });
   return out;
