@@ -211,8 +211,11 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
   const pad = L * 0.2;
   // (an electron-pushing arrow lies over the structures it is about)
   const solid = drawn.filter((d) => !d.over);
+  // (room put in between things too near to be spread apart: all from this place on goes over by so much)
+  const room: { axis: 'x' | 'y'; from: number; by: number }[] = [];
+  const pushed = (p: Vec, axis: 'x' | 'y') => room.reduce((n, r) => (r.axis === axis && p[axis] >= r.from ? n + r.by : n), 0);
   const boxes = (kx: number, ky: number) => solid.map((d): Rect => {
-    const c = { x: from.x + (d.mid.x - from.x) * kx, y: from.y + (d.mid.y - from.y) * ky };
+    const c = { x: from.x + (d.mid.x - from.x) * kx + pushed(d.mid, 'x'), y: from.y + (d.mid.y - from.y) * ky + pushed(d.mid, 'y') };
     return { x1: c.x + d.box.x1 - pad, y1: c.y + d.box.y1 - pad, x2: c.x + d.box.x2 + pad, y2: c.y + d.box.y2 + pad };
   });
   const clashes = (kx: number, ky: number) => {
@@ -226,11 +229,27 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
   for (let both = 1; best.n && both <= 40; both++) { // bounded: 40 sizes, from 1.1 to 5
     for (let j = 0; j <= both; j++) { const kx = 1 + (both - j) * 0.1, ky = 1 + j * 0.1, n = clashes(kx, ky); if (n < best.n) best = { kx, ky, n }; }
   }
+  // (two arrows a few points apart would take the whole scheme many times its size: room is put in between them instead)
+  if (best.n) {
+    best = { kx: 1, ky: 1, n: 0 };
+    for (let i = 0; i < solid.length; i++) for (let j = i + 1; j < solid.length; j++) { // bounded: each pair once
+      const all = boxes(1, 1), a = all[i], b = all[j];
+      if (!rectsOverlap(a, b)) continue;
+      // (along the way that takes less, of those they are not level in)
+      const ways = (['x', 'y'] as const).flatMap((axis) => {
+        const [lo, hi] = solid[i].mid[axis] < solid[j].mid[axis] ? [i, j] : [j, i], k1 = `${axis}1` as const, k2 = `${axis}2` as const;
+        return solid[hi].mid[axis] > solid[lo].mid[axis] ? [{ axis, from: solid[hi].mid[axis], by: all[lo][k2] - all[hi][k1] + 0.01 }] : [];
+      });
+      const least = ways.sort((p, q) => p.by - q.by)[0];
+      if (least) room.push(least);
+    }
+  }
+  const spread = (p: Vec, axis: 'x' | 'y') => from[axis] + (p[axis] - from[axis]) * (axis === 'x' ? best.kx : best.ky) + pushed(p, axis);
   // (what then passes an edge is brought back as one; too large for the page, it starts at the top left)
   const took = boxes(best.kx, best.ky), low = (key: 'x1' | 'y1') => Math.min(...took.map((b) => b[key])), top = (key: 'x2' | 'y2') => Math.max(...took.map((b) => b[key]));
   const back = (a: number, b: number, lo = -Infinity, hi = Infinity) => (b > hi ? Math.max(hi - b, lo - a) : 0) || (a < lo ? lo - a : 0);
   const by = solid.length ? { x: back(low('x1'), top('x2'), within.x1, within.x2), y: back(low('y1'), top('y2'), within.y1, within.y2) } : { x: 0, y: 0 };
-  const at = (p: Vec): Vec => ({ x: from.x + (p.x - from.x) * best.kx + by.x, y: from.y + (p.y - from.y) * best.ky + by.y });
+  const at = (p: Vec): Vec => ({ x: spread(p, 'x') + by.x, y: spread(p, 'y') + by.y });
   // an end of an electron-pushing arrow stays at the same place on (or as far off) the structure it was drawn at
   const structures = solid.filter((d) => d.atoms);
   const off = (v: number, a: number, b: number) => (v < a ? v - a : v > b ? v - b : 0);

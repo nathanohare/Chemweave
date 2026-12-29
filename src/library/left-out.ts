@@ -11,6 +11,24 @@ export const TOO_LONG_LEFT = `This structure has more than ${DEEP_LIMIT} atoms i
 /** The same, of a structure to search for. */
 export const TOO_LONG_SEARCH = `A structure with more than ${DEEP_LIMIT} atoms in a row can't be searched for.`;
 
+/** Why structures of a drawing to search for couldn't be: each reason there is, for they can be different ones. */
+const searchReasons = (x: LeftOut, stopped: string): string[] => [...(x.missed ? [stopped] : []), ...(x.unread ? ['Check the valences.'] : []), ...(x.long ? [TOO_LONG_SEARCH] : [])];
+
+/** What is said when nothing of a drawing to search for could be read. */
+export function noneToSearch(x: LeftOut): string {
+  if (x.stopped) return x.stopped;
+  if (!x.long) return 'The structure couldn\'t be read (check its valences).';
+  return x.unread ? `${TOO_LONG_SEARCH} The rest couldn't be read (check the valences).` : TOO_LONG_SEARCH;
+}
+
+/** What is said when some of a drawing's structures are searched for and others couldn't be read; undefined when all were. */
+export function leftOfSearch(x: LeftOut): string | undefined {
+  const out = (x.missed ?? 0) + (x.unread ?? 0) + (x.long ?? 0);
+  if (!out) return undefined;
+  const reasons = searchReasons(x, `The chemistry engine stopped or took too long on ${x.missed === 1 ? 'one' : x.missed}. It was restarted and works for everything else.`);
+  return [`${out === 1 ? 'One structure in the drawing' : `${out} structures in the drawing`} couldn't be read, so the search is of the rest.`, ...reasons].join(' ');
+}
+
 /** A sentence for each reason structures were left out; none when all were read. */
 export function leftOutNotes(x: LeftOut): string[] {
   const n = (k: number) => (k === 1 ? '1 structure wasn\'t added' : `${k} structures weren't added`);

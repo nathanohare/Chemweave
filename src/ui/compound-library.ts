@@ -463,6 +463,7 @@ export class CompoundLibraryWindow {
         el('td', { textContent: c.mw ? c.mw.toFixed(2) : '' }),
         el('td', { textContent: files }));
       tr.dataset.id = c.id;
+      tr.dataset.ownNames = '';
       tr.title = [compoundTitle(c), c.unit ? `Polymer: repeat unit ${c.unit}` : '', c.smiles, c.notes, c.spectra?.length ? `${c.spectra.length} NMR spectr${c.spectra.length === 1 ? 'um' : 'a'} saved` : '', ...c.files.slice(0, 8).map((f) => `• ${fileOf(f.path)}${f.label ? ` (as ${f.label})` : ''}`)].filter(Boolean).join('\n');
       if (this.selected.has(c.id)) tr.classList.add('picked');
       this.rowCache.set(c.id, { sig, tr });
@@ -806,7 +807,9 @@ export class CompoundLibraryWindow {
       const files = el('ul', { className: 'compound-files' });
       for (const f of c.files) {
         const open = button('Open', `Open ${f.path}`, () => { done(null); void this.host.openFile(f.path, c); });
-        files.append(el('li', {}, el('span', { textContent: `${fileOf(f.path)}${f.label ? ` (as ${f.label})` : ''}`, title: `${f.path}\nseen ${new Date(f.seen).toLocaleString()}` }), open));
+        const name = el('span', { textContent: `${fileOf(f.path)}${f.label ? ` (as ${f.label})` : ''}`, title: `${f.path}\nseen ${new Date(f.seen).toLocaleString()}` });
+        name.dataset.ownNames = '';
+        files.append(el('li', {}, name, open));
       }
       form.append(files);
       // the NMR spectra saved with it

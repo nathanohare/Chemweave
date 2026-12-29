@@ -7,6 +7,7 @@ import polygonClipping from 'polygon-clipping';
 import type { Vec } from '../geom';
 import type { BevelKind, Shape } from '../model';
 import { flatten, inkOutline, isPenId } from '../design/geo';
+import { maxOf } from '../io/min-max';
 import { clipHalf, fillShade, signedArea, lineClear } from './fills';
 import { minus, moveMP, outlineArea, polysMP, regionOf, rgba, type FxPaint, type MP, type Region } from './highlight-fx';
 
@@ -20,6 +21,8 @@ const around = (turn: number): Vec[] => Array.from({ length: 8 }, (_, i) => ({ x
 export function offsetArea(area: MP, g: number): MP {
   if (!area.length || Math.abs(g) < 1e-6) return area;
   // (now and then the clipping can't put a round outline's pieces together: the same a little further round works)
+  const quick = g < 0 && takenIn(area, -g);
+  if (quick) return quick;
   if (g > 0) try { return grownArea(area, g); } catch { /* moved eight ways instead */ }
   for (const turn of [0, 0.1, 0.23]) {
     const moved = around(turn).map((d) => moveMP(area, { x: d.x * Math.abs(g), y: d.y * Math.abs(g) }));
@@ -28,6 +31,27 @@ export function offsetArea(area: MP, g: number): MP {
     } catch { /* tried again */ }
   }
   return area;
+}
+
+/**
+ * A plain outline that turns one way all round (an ellipse, a rounded rectangle) taken in by `g`, the same as moved eight
+ * ways and overlapped: each edge goes in as far as the move that takes it furthest, so it is cut along each edge once,
+ * many times faster. Null for any other area.
+ */
+function takenIn(area: MP, g: number): MP | null {
+  if (area.length !== 1 || area[0].length !== 1) return null;
+  const { p, out } = edgesOut(area[0][0], false);
+  if (!p.length || out.some((e, i) => { const n = out[(i + 1) % out.length]; return (e.x * n.y - e.y * n.x) * (signedArea(p) > 0 ? 1 : -1) < -1e-9 || e.x * n.x + e.y * n.y < 0; })) return null;
+  const ways = around(0);
+  let left = p;
+  for (const [i, e] of out.entries()) {
+    const n = { x: -e.x, y: -e.y }, by = g * maxOf(ways.map((d) => d.x * n.x + d.y * n.y));
+    left = clipHalf(left, n, p[i].x * n.x + p[i].y * n.y + by);
+    if (left.length < 3) return [];
+  }
+  // (corners a hair apart that should be level make the cutter fail: each to a millionth of a point, once)
+  const r = left.map((v): Vec => ({ x: Math.round(v.x * 1e6) / 1e6, y: Math.round(v.y * 1e6) / 1e6 })).filter((v, i, all) => { const u = all[(i + all.length - 1) % all.length]; return u.x !== v.x || u.y !== v.y; });
+  return r.length < 3 ? [] : polysMP([r]);
 }
 
 /** An outline's points, each once, with the way out of the area (a unit vector) from the edge that starts at each. */
