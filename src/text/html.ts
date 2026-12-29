@@ -823,8 +823,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     for (let x = todo.pop(); x; x = todo.pop()) {
       if (--left.n < 0) return false;
       const tag = x.nodeName.toUpperCase(), text = x.nodeType === 3 ? x.nodeValue ?? '' : '';
-      // (a line break kept as text is a line, but for one beside a block, which is only the source's layout)
-      if (text.trim() || (/[\t\r\n]/.test(text) && keepsSpaces(x.parentElement) && (/^[^\r\n]*\t/.test(text) || !besideBlock(x)))) return false;
+      // (a line break kept as text in a tag of its own is a line; one beside a block, or right in the preformatted block after its last tag, is only the source's layout)
+      if (text.trim() || (/[\t\r\n]/.test(text) && keepsSpaces(x.parentElement) && (/^[^\r\n]*\t/.test(text) || !(besideBlock(x) || isBlock(x.parentElement))))) return false;
       if (x.nodeType !== 1 || (SKIP.has(tag) && tag !== 'O:P')) continue;
       if (/mso-tab-count\s*:/i.test((x as Element).getAttribute('style') ?? '')) return false;
       if (BLOCKS.has(tag) || /^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/.test(tag)) return false;
