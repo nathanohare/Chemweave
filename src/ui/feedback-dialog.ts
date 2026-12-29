@@ -54,6 +54,9 @@ export class FeedbackDialog {
     return this.host.about();
   }
 
+  /** How many times the window has been opened. */
+  private opened = 0;
+
   /** Open the window; `prefill` fills in a problem report about an error (its title and details). */
   open(kind?: FeedbackKind, prefill?: Pick<Feedback, 'title' | 'extra'>): void {
     if (prefill) {
@@ -326,10 +329,13 @@ export class FeedbackDialog {
 
     // what the window holds has gone (its fields may be gone from it too): closing it keeps no draft
     let gone = false;
+    // (closed, and the window opened again since: the draft is that one's now)
+    const opened = ++this.opened;
+    const late = (): boolean => !d.isConnected && this.opened !== opened;
     const keepDraft = (): void => { if (!gone) read(); };
     const close = () => { keepDraft(); if (d.open) d.close(); };
     // (a report that is still sending when the window is closed leaves the earlier draft, now back, alone)
-    const sent = () => { gone = true; if (swapped) return; this.draft = { kind: this.draft.kind, title: '', details: '', steps: '' }; this.extra = ''; this.file = null; this.withPicture = false; };
+    const sent = () => { gone = true; if (swapped || late()) return; this.draft = { kind: this.draft.kind, title: '', details: '', steps: '' }; this.extra = ''; this.file = null; this.withPicture = false; };
     const openOnGitHub = (f: Feedback): void => {
       const issue = feedbackIssue(f);
       const { url, cut } = issueUrl(issue);
@@ -352,7 +358,7 @@ export class FeedbackDialog {
     const done = (r: Sent, f: Feedback): void => {
       // (changed while it was being sent: that isn't in the report, so it is kept as a draft)
       const parts = ['title', 'details', 'steps'] as const;
-      const now = !gone && !swapped ? read() : null, changed = !!now && parts.some((k) => (now[k] ?? '').trim() !== (f[k] ?? '').trim());
+      const now = !gone && !swapped && !late() ? read() : null, changed = !!now && parts.some((k) => (now[k] ?? '').trim() !== (f[k] ?? '').trim());
       // (an earlier draft waits behind this report: what was typed is put after what it says)
       const kept = held && this.held === held ? held.draft : null;
       if (now && changed && kept) held!.draft = { ...kept, details: [kept.details.trim(), ...parts.map((k) => (now[k] ?? '').trim())].filter(Boolean).join('\n\n') };

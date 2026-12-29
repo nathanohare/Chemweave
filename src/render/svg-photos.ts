@@ -72,9 +72,9 @@ function fineness(p: { px: { w: number; h: number }; w: number; h: number; fit: 
 
 /**
  * The fewest pixels to one unit any photo in the SVG has, when the whole SVG is drawn `drawn.w` by `drawn.h` units;
- * 'none' when it draws no photo, null when that can't be told. `size`: the SVG's in pixels, for one without a viewBox.
+ * 'none' when it draws no photo, null when that can't be told. `all` is false when it draws others whose size can't be told. `size`: the SVG's in pixels, for one without a viewBox.
  */
-export function photoResolution(svg: string, size: { w: number; h: number } | undefined, drawn: { w: number; h: number }, deep = 0): number | 'none' | null {
+export function photoResolution(svg: string, size: { w: number; h: number } | undefined, drawn: { w: number; h: number }, deep = 0): { least: number; all: boolean } | 'none' | null {
   if (!IMAGE_TAG.test(svg)) return 'none';
   type Photo = Parameters<typeof fineness>[0];
   /** An element still open: its transform with all round it, and, in one drawn by reference, what it holds. */
@@ -130,11 +130,12 @@ export function photoResolution(svg: string, size: { w: number; h: number } | un
     if (name === 'use' && !it.hidden) uses.push({ of: attr(tag, 'href')?.trim().replace(/^#/, '') ?? '', m: it.m });
     if (name.toLowerCase() === 'image' && !it.hidden) {
       const href = attr(tag, 'href') ?? '';
-      let px: { w: number; h: number; own?: { w: number; h: number } } | null = null, none = false;
+      let px: { w: number; h: number; own?: { w: number; h: number }; all?: boolean } | null = null, none = false;
       if (/^data:image\/svg/i.test(href)) {
         // (a picture of lines of its own: the photos in it count as one of as many pixels as they give it)
         const inner = deep < MOST_NESTED ? photoInside(href, deep + 1) : null;
         if (inner === 'none') none = true; else px = inner;
+        if (px?.all === false && !it.apart) unread = true;
       } else try { if (href.startsWith('data:')) { const got = fromDataUrl(href.replace(/&#(?:10|13|xA|xD);|\s+/gi, '')); px = imageSize(got.bytes, got.mime); } } catch { /* unread below */ }
       if (!none && !(px && !px.own && (Math.min(px.w, px.h) <= STRIP_PIXELS || Math.max(px.w, px.h) <= FILL_PIXELS))) {
         // (a side not given follows from the other, or is the photo's own)
@@ -162,17 +163,17 @@ export function photoResolution(svg: string, size: { w: number; h: number } | un
     if (++looks > MOST_USES) return null;
     see(p.photo, times(u.m, p.m));
   }
-  return Number.isFinite(least) ? least : unread ? null : 'none';
+  return Number.isFinite(least) ? { least, all: !unread } : unread ? null : 'none';
 }
 
 /** The photos of an SVG picture inside another as one photo: its own size, and the pixels that its coarsest photo gives all of it. */
-function photoInside(href: string, deep: number): { w: number; h: number; own: { w: number; h: number } } | 'none' | null {
+function photoInside(href: string, deep: number): { w: number; h: number; own: { w: number; h: number }; all: boolean } | 'none' | null {
   try {
     const got = fromDataUrl(href.replace(/&#(?:10|13|xA|xD);/gi, '')), text = new TextDecoder().decode(got.bytes);
     if (!IMAGE_TAG.test(text)) return 'none';
     const own = imageSize(got.bytes, got.mime);
     if (!own) return null;
     const by = photoResolution(text, own, own, deep);
-    return typeof by === 'number' ? { w: own.w * by, h: own.h * by, own } : by;
+    return by && by !== 'none' ? { w: own.w * by.least, h: own.h * by.least, own, all: by.all } : by;
   } catch { return null; }
 }

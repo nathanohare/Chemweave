@@ -175,6 +175,31 @@ describe('text changed in the Send Feedback window while it is being sent', () =
     expect(next.querySelector('[data-vis="public"]')!.getAttribute('aria-checked')).toBe('false');
     expect(next.querySelector('[data-vis="private"]')!.getAttribute('aria-checked')).toBe('true');
   });
+
+  it('stays out of a window opened after it was closed, when the reply comes late', async () => {
+    let answer: (v: { number: number; visibility: 'private' }) => void = noop;
+    const w = new FeedbackDialog({
+      openWebPage: noop, copyText: async () => undefined, about: () => ({ Version: '1' }), pagePicture: () => null, relay: 'https://relay.example',
+      send: () => new Promise((r) => { answer = r; }),
+    } as never);
+    const shown = () => [...document.querySelectorAll<HTMLDialogElement>('dialog.feedback-dialog')].at(-1)!, field = () => shown().querySelector<HTMLInputElement>('input[type=text]')!;
+    w.open('problem');
+    field().value = 'Wedge flips';
+    shown().querySelector('form')!.requestSubmit();
+    await tick();
+    field().value = 'Wedge flips, for my notes';
+    button(shown(), 'Close').click();
+    await tick();
+    w.open('idea');
+    field().value = 'Add a ring tool';
+    shown().querySelector<HTMLButtonElement>('[data-vis="public"]')!.click();
+    button(shown(), 'Close').click();
+    await tick();
+    answer({ number: 7, visibility: 'private' });
+    await tick();
+    w.open('idea');
+    expect(field().value).toBe('Add a ring tool');
+  });
 });
 
 describe('an R-group table pasted with two headings that read alike', () => {
@@ -417,6 +442,12 @@ describe('the journal check of a drawing with a photo in it', () => {
     for (const [w, h] of [['1in', '0.5in'], ['25.4mm', '12.7mm'], ['1in', '']]) expect([w, dpi(`<image width="${w}" height="${h}" href="${photo}"/>`)]).toEqual([w, expect.closeTo(1250, 4)]);
     // one side in a unit that isn't known here is not worked out from the other: the drawing's own size counts, 96 to the inch
     expect(dpi(`<image width="10vw" height="50" href="${photo}"/>`)).toBeCloseTo(96, 5);
+    // and it is not hidden by another whose size is known, nor hides one that is too coarse
+    const fine = `<image width="200" height="100" href="${photo}"/>`, coarse = `<image width="200" height="100" href="${png(120, 60)}"/>`;
+    for (const odd of ['width="1em" height="1em"', 'width="9" height="9" style="transform: scale(9)"']) {
+      expect(dpi(`${fine}<image ${odd} href="${photo}"/>`)).toBeCloseTo(96, 5);
+      expect(dpi(`${coarse}<image ${odd} href="${photo}"/>`)).toBeCloseTo(60, 5);
+    }
     const inner = (inside: string) => `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">${inside}</svg>`)}`;
     expect(dpi(`<image width="200" height="100" href="${inner(`<image width="40" height="20" href="${photo}"/>`)}"/>`)).toBeCloseTo(600, 4);
     expect(dpi(`<image width="200" height="100" href="${inner('<path d="M0 0L9 9"/>')}"/>`)).toBeNull();
