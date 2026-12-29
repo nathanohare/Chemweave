@@ -226,7 +226,7 @@ describe('a table cell in a CDXML file', () => {
   const cell = (node: string, inner: string) => readCdxml(`<?xml version="1.0"?><CDXML BondLength="14.4" LabelSize="10" CaptionSize="10"><page id="1"><table id="2" BoundingBox="0 0 80 40"><page id="3" BoundingBox="0 0 80 40" BoundsInParent="0 0 80 40"><fragment id="4"><n id="5" p="40 20" NodeType="Fragment"${node}>`
     + `<fragment id="6"><n id="7" p="40 20" Element="5" NumHydrogens="0"${inner}/><n id="8" p="50 20" Element="9"/><n id="9" p="30 20" Element="9"/><n id="10" p="40 30" Element="9"/><n id="11" p="40 10" Element="9"/><b id="12" B="7" E="8"/><b id="13" B="7" E="9"/><b id="14" B="7" E="10"/><b id="15" B="7" E="11"/></fragment>`
     + `<t p="36 24"><s font="3" size="10" face="96">BF4</s></t></n></fragment></page></table></page></CDXML>`).doc;
-  // (tetrafluoroborate, BF4−: PubChem CID 26255)
+  // (no source needed: the label and the −1 are the file's own, read back)
   it('keeps an ion written as a label a structure where its charge is only on an atom inside the label', () => {
     const onNode = cell(' Charge="-1"', ' Charge="-1"'), inside = cell('', ' Charge="-1"');
     for (const doc of [onNode, inside]) expect([...doc.atoms.values()].map((a) => [a.label, a.charge])).toEqual([['BF4', -1]]);
