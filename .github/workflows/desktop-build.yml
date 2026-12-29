@@ -42,7 +42,10 @@ jobs:
       # the Windows signing tool (Azure Artifact Signing), built once per version and kept in the cache
       SIGNING_TOOL_VERSION: 0.12.0
     steps:
+      # the whole history and its tags: What's New lists the changes of this version and those before
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -104,6 +107,9 @@ jobs:
       - name: Number this version
         shell: bash
         run: node scripts/release.mjs prepare "$VERSION" "$RELEASE"
+      - name: List the changes for Help ▸ What's New
+        shell: bash
+        run: node scripts/changelog.mjs app public/whats-new.json "$VERSION"
       - name: Sign and notarise the Mac app (once the Apple secrets are set)
         # With a Developer ID certificate and an App Store Connect API key in the repository's
         # secrets (docs/apple-signing.md), Tauri signs the app and has Apple notarise it, so
