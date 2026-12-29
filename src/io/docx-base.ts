@@ -241,6 +241,8 @@ export interface DocxModel {
   charts?: Record<number, ChartBox>;
   /** Each chart's print as written (native-print.ts): Word's copy is still ours while it has the same type and look. */
   chartPrints?: Record<number, string>;
+  /** The settings a style keeps as its own though the style it is based on has the same (NamedStyle.own), by the style's id: Word's file doesn't tell them apart. */
+  ownStyles?: Record<string, string[]>;
   /** How near a colour Remove Background takes, for each picture by its id ("Picture 4"), which Word has no place for. */
   pictureTol?: Record<number, number>;
   /**
