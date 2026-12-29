@@ -15,6 +15,7 @@ import { parseMarkup, type Run } from './markup';
 import { newId } from './ids';
 import { eiIonization, negativeEsi, negativeIonization, rotationWavelength } from './fields';
 import * as chem from './chem';
+import { plainHeading } from '../chem/nmr/frequency';
 import { parseAdduct as hrmsAdduct, raisedMassNumbers } from '../chem/hrms';
 import { labelDonates, wholeLabel } from '../chem/labels';
 import { deniedAt, meltsNot, losesWaterMelting, toCelsius, WITH_DENIED } from '../chem/source-values';
@@ -1414,6 +1415,8 @@ const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|
 const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:from|using)|from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|[^.,;()→⟶⇒]){1,120}/gi;
 /** A ratio or ee of another time, "10:1 dr before recrystallization", or of another material, "10:1 dr starting material". */
 const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s{0,8}(?:\((?:[^()]|\([^()]{0,40}\)){1,120}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee|ee\s?(?:\((?:[^()]|\([^()]{0,40}\)){1,120}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?\s?%)(?:\s|(?=\())(?:(?:\((?:[^()]|\([^()]{0,40}\)){1,120}\)\s?)?(?:\((?![^()]{0,80}\d\s?[%:]))?(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])(?:(?!\s(?:and|to|but|then)\s(?:[A-Za-z]{1,12}\s){0,3}[<≤>≥]?\s?\d)[^(),;.→⟶⇒]){0,80}(?:\)|\((?!(?:[^()]|\([^()]{0,40}\)){0,120}\d\s?%\s?ee|(?:(?:[^()]|\([^()]{0,40}\)){0,120}[^A-Za-z()])?[ed]\.?\s?r\b)(?=(?:[^()]|\([^()]{0,40}\)){0,120}(?:HPLC|SFC|GC|[Cc]hiral|OD-?H|mL\/min))(?:[^()]|\([^()]{0,40}\)){1,120}\))?|\((?:of\s)?(?:the\s)?(?:starting\smaterial|precursor)\)|of\s(?:the\s)?(?:recovered\s)?(?:starting\smaterial|precursor)(?![A-Za-z])|(?:in\s)?(?:the\s)?(?:starting\smaterial|precursor)(?=\s{0,4}(?:[),;.→⟶⇒]|$)))/gi;
+/** Another material's ee or er with how it was measured, "94% ee (Chiralpak AD-H) in starting material". */
+const ANOTHER_MEASURED = /(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?ee|:\s?\d{1,3}(?:\.\d{1,3})?\s?[ed]\.?\s?r\.?)\s?\([^()]{1,80}\)\s?(?:in|of|for)\s(?:the\s)?(?:starting\smaterial|precursor)(?![A-Za-z])/gi;
 /** Whether a part of a text gives a ratio or an ee with its label. */
 const GIVES_SELECTIVITY = /(?:\d\s?:\s?\d|%).*?(?:[^A-Za-z.](?:[ed]r|ee|de)(?![A-Za-z])|[ed]\.\s?[er]\.)|(?:[^A-Za-z.](?:[ed]r|ee|de)|[ed]\.\s?[er]\.)\s?[=:]?\s?[<≤>≥]?\s?\d/;
 /** A clause that names a procedure, a catalyst, a column or an amount before its brackets, or whose brackets start with the yield: they are the compound's own, "using GP2 (90%, 95% ee)", "from 50 mg of 2a (90%, 97:3 er)". */
@@ -1425,6 +1428,7 @@ function withoutAnother(textIn: string): { text: string; parts: string[]; at: nu
   const blank = (p: string, at: number): string => { found.push({ part: textIn.slice(at, at + p.length).trim(), at }); return ' '.repeat(p.length); };
   // (what a value was measured from stays after it, "dr 20:1 (from crude NMR)")
   const out = arrowsRead(textIn).replace(OF_ANOTHER, (p, at: number, all: string) => (METHOD_NOTE.test(p) && /\d\s?$/.test(all.slice(Math.max(0, at - 2), at)) ? p : /\d\s?:\s?\d|%/.test(p) ? blank(p, at) : ' '.repeat(p.length)))
+    .replace(ANOTHER_MEASURED, blank)
     // (a bracket opened or closed round more than this part stays)
     .replace(BEFORE_NOW, (p, at: number) => {
       const open = p.startsWith('(') && !p.endsWith(')') ? 1 : 0, close = p.endsWith(')') && p.split('(').length < p.split(')').length ? 1 : 0;
@@ -1706,7 +1710,7 @@ function asPrinted(raw: string, at: number, own: string): string {
 export function parseData(textIn: string, into: ImportedCompound): void {
   const values = into.values;
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
-  const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(textIn)));
+  const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainHeading(textIn))));
   const text = ratioPoints(plainRatios(valuesFirst(raw))), kept = into.unrecognised.length;
   const spans = itemSpans(text);
   const prefix = spans.length ? text.slice(0, spans[0][1]) : text;

@@ -1,0 +1,15 @@
+Fixed: In typed ¹³C lists, Check NMR Data reads whole numbers after labels, "170.5, C-1 145, C-2 136" and "C1 145 C2 136", which it left out.
+Fixed: A range of shifts written in words is read as one range also after "from", with "To", or above 100 ppm, "169.0 to 168.0".
+Fixed: Check NMR Data no longer leaves out a peak such as "4.12 q (OCH2, J = 7.1 Hz, 2H)".
+Fixed: Check NMR Data reads all the couplings of "ddd, 10.2 Hz, 7.5 Hz, J = 2.0 Hz", not only the last.
+Fixed: Shifts from the literature before the measured ones, "lit. 175.0, 61.0; found: 170.5, 60.5", are no longer read as measured.
+Fixed: A literature list of whole numbers with semicolons, "lit. 175; 61", no longer adds a shift to the measured list.
+Fixed: Couplings from the literature inside a peak's brackets, or in the brackets after it, are no longer taken for the measured ones.
+Fixed: A raised dot typed with another character, as in "128∙4" or "128•4", is read as a decimal point.
+Fixed: The label in "δC1, 14, C2 (21.0)" is no longer read as a shift.
+Fixed: Check NMR Data reads every shift of a short list with no header, "13C NMR: 171 (2×C); 97".
+Fixed: In an SI Project, a pH after peaks assigned to oH and mH is no longer read as a shift.
+Fixed: The second pH of "in buffers of pH 7.4, 9.0" is no longer read as a shift.
+Fixed: Importing an SI reads spectra whose heading is written "RMN 13C" or "NMR 13C".
+Fixed: Importing an SI no longer takes the ee of a starting material for the product's where a column or method follows it in brackets.
+Fixed: Reference titles with a sign raised in LaTeX without braces, "R^\bullet", no longer show the caret.
