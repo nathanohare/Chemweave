@@ -1076,7 +1076,10 @@ export function parseYield(textIn: string): [Values, string, boolean] {
 export const parseMp = (text: string): Values => readMp(text).value;
 
 /** A temperature with its unit right after a remark on the one before it, ", 210–212 °C" or "; melts at 210 °C"; not a heating rate, ", 10 °C min⁻¹", or a literature value, ", 112 °C (lit.)". */
-const MELTS_NEXT = /^[\s,;]{0,4}(?:(?:and|then) )?(?:(?:melts(?: at)?|m\.?\s?p\.?:?) )?[<>~]?[-−–]?\d{1,4}(?:\.\d{1,2})?(?:\s?[-–—]\s?\d{1,4}(?:\.\d{1,2})?)?\s?(?:°\s?C?|K(?![A-Za-z\d]))(?!\s?[CFK]?\s?(?:\/|min|\(lit[.a-z]{0,8}\s?(?:\[\d{1,3}\]\s?)?\)|\(ref(?![a-z]{3})[^()°]{0,20}\)))/i;
+const MELTS_NEXT = /^[\s,;]{0,4}(?:(?:and|then) )?(?:(?:melts(?: at)?|m\.?\s?p\.?:?) )?[<>~]?[-−–]?\d{1,4}(?:\.\d{1,2})?(?:\s?[-–—]\s?\d{1,4}(?:\.\d{1,2})?)?\s?°\s?C?(?!\s?[CFK]?\s?(?:\/|[·⋅*]\s?min|per\s|min|\(lit[.a-z]{0,8}\s?(?:\[\d{1,3}\]\s?)?\)|\(ref(?![a-z]{3})[^()°]{0,20}\)))/i;
+
+/** The same in kelvins, ", 450 K"; not a rate, "10 K·min⁻¹", nor what something else was measured at, ", 298 K 1H NMR". */
+const MELTS_NEXT_K = /^[\s,;]{0,4}(?:(?:and|then) )?(?:(?:melts(?: at)?|m\.?\s?p\.?:?) )?[<>~]?[2-9]\d\d(?:\.\d{1,2})?(?:\s?[-–—]\s?\d{3}(?:\.\d{1,2})?)?\s?K(?=\s?(?:$|[,;]|\.(?:\s|$)|\((?!lit|ref)))/;
 
 /** A bracket on how a temperature was measured, "(DSC)" or "(DSC, 10 °C/min)". */
 const MEASURED_BY = /^\s?\(\s?(?:DSC|DTA|TGA?|(?:open |sealed )?capillary|hot[- ]stage|Kofler)\b[^();]{0,40}\)/i;
@@ -1113,7 +1116,7 @@ function readMp(textIn: string): { value: Values; left: string } {
   const pattern = rx('(?:(?P<limit>[<>]=|[<>≤≥])\\s?)?(?P<s1>[-−–])?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–](?=\\d))?(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?');
   let m = search(pattern, text), from = start, seen = start, denied = false, lost = false;
   for (let k = 0; m && k < 40; k++) { // bounded: 40 numbers
-    const before = text.slice(Math.max(from, m.index - 200), m.index), scale = otherUnit(m[0], text.slice(m.end, m.end + 4)), after = text.slice(m.end, m.end + 80).replace(scale ? /^\s?[FK]/ : /^(?!)/, ''), unit = m[0].includes('°') || scale !== '';
+    const before = text.slice(Math.max(from, m.index - 200), m.index), scale = otherUnit(m[0], text.slice(m.end, m.end + 4)), after = text.slice(m.end, m.end + 80).replace(scale ? /^\s?[FK]/ : /^(?!)/, ''), unit = m[0].includes('°') || (scale !== '' && MELTS_NEXT_K.test(text.slice(m.index)) && !/\b(?:at|to|under|below|above)\s?$/i.test(before));
     // (the numbers of "2H2O", "2 molecules of water" and "1/2 H2O")
     const water = !unit && ((/los|water|dehydr/i.test(before) && /^\s?(?:\/\s?\d\s?)?(?:H[2₂]O|mol(?:es?|ecules?)?\b|equiv|water)/i.test(after)) || /^\s?(?:\/\s?\d\s?)?(?:(?:mol(?:es?|ecules?)?|equiv(?:alents?|\.)?) (?:of )?)?(?:H[2₂]O|water) (?:(?:is|was|are|were) )?(?:lost|loss)/i.test(after) || (/H$/.test(before) && after.startsWith('O')));
     denied = !water && ((/[a-z]{4}/i.test(before) && deniedAt(before)) || (denied && WITH_DENIED.test(before)));
@@ -1121,7 +1124,7 @@ function readMp(textIn: string): { value: Values; left: string } {
     // (said after a temperature, only where the melting point comes right after it, "105 °C (Tg), 210 °C", or it is the glass transition's
     // name alone: "mp 150 °C (−H2O)" and "150 °C (loses H2O), lit. 148 °C" stay melting points)
     const remark = /^\s?(?:\([^()]{1,20}°\s?[CFK]\)\s?)?\([^()]{0,60}\)/.exec(after)?.[0] ?? '', passedTo = m.end + (scale ? text.slice(m.end).indexOf(scale) + 1 : 0) + remark.length;
-    const passes = !!remark && meltsNot('', after) && (/^\s?(?:\([^()]*\)\s?)?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || (MELTS_NEXT.test(text.slice(passedTo).replace(MEASURED_BY, '')) && !sameAgain((m.group('s1') ? '-' : '') + m.group('lo')!, scale, text.slice(passedTo))));
+    const passes = !!remark && meltsNot('', after) && (/^\s?(?:\([^()]*\)\s?)?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || ([MELTS_NEXT, MELTS_NEXT_K].some((r) => r.test(text.slice(passedTo).replace(MEASURED_BY, ''))) && !sameAgain((m.group('s1') ? '-' : '') + m.group('lo')!, scale, text.slice(passedTo))));
     // (once past one, only a temperature with its unit or said to be the melting point, not a heating rate, a boiling point or a literature value)
     // (what a bracket after the temperature before says, "(DSC)" or "(ref. 5)", is of that one)
     // (said in its own clause where that one says it melts: "loses 2H2O at 120 °C (DSC, 10 °C/min), melts at 210 °C")
@@ -1502,7 +1505,7 @@ const anionLater = (name: string): boolean => {
 /** Whether a compound's name is a salt's: "salt", a cation's name ("triethylammonium"), or a complex's metal with an anion. */
 const namesSalt = (name: string): boolean => (OTHER_METAL.test(name) && !NO_METAL_SALT.test(name) && ENDS_COUNTERION.test(name.trim())) || search(rx('ium\\b|\\bsalt\\b', 'i'), NAMED_ANION.test(name) || anionLater(name) ? name : name.replace(ELEMENT_IUM, '')) !== null;
 /** An abbreviation at a sentence's end, whose point ends no sentence. */
-const ABBREVIATED = /(?:^|[\s(])(?:[ed]\.(?:\s?[er])?|ca|approx|temp|conc|no|vs|i\.\s?d|i|det|ref|lit|e\.\s?g)$/i;
+const ABBREVIATED = /(?:^|[\s(])(?:[ed]\.(?:\s?[er])?|ca|approx|temp|conc|no|vs|i\.\s?d|i)$|\((?:[^()]{0,8}\s)?(?:det|ref|lit|e\.\s?g)$/i;
 /** The sentences of an ee's text. */
 function sentencesOf(piece: string): string[] {
   const out: string[] = [];

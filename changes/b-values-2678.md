@@ -11,9 +11,9 @@ Fixed: A boiling point's pressure in powers of ten is read right after a period 
 Fixed: A vapor pressure is no longer read below zero because the temperature before it is, "-10 ± 1 °C: 2 kPa".
 Fixed: An imported column headed "δ Carbon, 1H-decoupled" is searched as carbon shifts, and "δ Fluorine" as no proton's.
 Fixed: The solvent of an external lock is not taken for the sample's where water's temperature is written "25 deg C", in °F or "room temp.".
-Fixed: SI Projects and Check NMR Data both read "Product 4.25 (ArH, 2H)" after a list as a shift.
-Fixed: A relaxation time in brackets, "T1 (2.50, spin-lattice)", is no longer read as a proton's shift.
-Fixed: Check NMR Data reads no relaxation time as a carbon's shift.
+Fixed: SI Projects reads "Product 4.25 (ArH, 2H)" after a list as a shift, as Check NMR Data does.
+Fixed: A relaxation time, "T1 (2.50, spin-lattice)" or "T1 = 2.5 s", is no longer read as a proton's shift.
+Fixed: Check NMR Data no longer reads a relaxation time, "T1 (12.50, inversion recovery)", as a carbon's shift.
 Fixed: Check NMR Data no longer reads the number in "See Figure 2.1 (s)" as a shift.
 Fixed: Import SI keeps how a dr was measured after an abbreviation, "10:1 after (det. NMR)".
 Fixed: Import SI gives no spectrum of a page to a compound 4A, 4aa or 4a′ that only ends a column of labels.

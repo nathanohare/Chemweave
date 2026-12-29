@@ -78,7 +78,7 @@ function degreesAt(t: string): RegExpExecArray | null {
 /** A second number after a first: the end of a range, a tolerance, the next of a list ("20-25", "20±5", "20 and 25"), or the temperature of the water it is compared with ("20/4"). */
 const SECOND = /^\s?(\/|±|\+\s?\/?\s?[−-]|[−–—-]|to\b|and\b|or\b|,(?=\s))\s?[−-]?(\d+(?:\.\d+)?)/i;
 /** A number with one of these after it is a pressure. */
-const PRESSURE = /^\s?(?:atm(?:ospheres?)?|[mµμu]?bar[sag]?|[hkM]?Pa|mm(?:\.?\s?(?:of\s?)?(?:Hg|mercury))?|torr|psi[ag]?|p\.\s?s\.\s?i\.?)(?![a-z])/i;
+const PRESSURE = /^\s?(?:atm(?:ospheres?)?|[kmµμu]?bar[sag]?|[hkM]?Pa|mm(?:\.?\s?(?:of\s?)?(?:Hg|mercury))?|torr|psi[ag]?|p\.\s?s\.\s?i\.?)(?![a-z])/i;
 /** What may stand between a temperature and the density measured at it. */
 const BETWEEN = /^(?:[\s:=,~≈<>≤≥@/−–—-]|(?:is|was|at|and|or|d|D|about|circa|ca\.?|approx(?:imately|\.)?|vs\.?|water|h[2₂]o|relative|referred|compared|to|with|under|pressure|specific gravity|relative density|density|of|the|liquid|solid|pure|molten|est(?:\.|imated)?|calc(?:\.|ulated)?|lit\.?)(?![a-z]))*$/i;
 
@@ -313,7 +313,7 @@ export function readDensity(texts: string[], name = ''): number | null {
       const bare = /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)(\d+(?:\.\d+)?)(?= ?°)/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+\.\d+)(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))/i.exec(t);
       // (nor a number with a unit of mass per volume after it that the reading above doesn't take,
       // "1.2 (g/L)", "1.2/L", "1.2, mg/mL": that is the number's unit, not g/mL; kg/m³ is divided by 1000)
-      if (!bare || /mm|(?:^|[^a-z])[kmh]?Pa\b|atm|bar[sag]?\b/i.test(t) || isGasDensity('', t.slice(bare[0].length))) continue;
+      if (!bare || /mm|(?:^|[^a-z])[kmh]?Pa\b|atm|bar\b/i.test(t) || PRESSURE.test(t.slice(bare[0].length)) || isGasDensity('', t.slice(bare[0].length))) continue;
       if (isBulk('', t.slice(bare[0].length)) || anotherDensity(t.slice(bare[0].length), name)) continue;
       // (nor the temperature a density was measured at, "Density: 20 deg C: 0.98", "20/4 0.98": the density is after it)
       const start = bare[0].length - bare[1].length;
@@ -366,10 +366,10 @@ export function readPressure(texts: string[]): number | null {
   return readPressureAt(texts)?.kPa ?? null;
 }
 
-/** A number's digits with no power of ten: the 5 of 0.005. */
-const digitsOf = (v: number): string => v.toExponential().split('e')[0];
-/** A pressure written below zero, where one can start: "-5 kPa", "-10 °C: -5 kPa", the end of "-5 to -3 kPa"; [1] its number, [2] the range's other end. Not the temperature of "-10 °C: 2 kPa". */
-const BELOW_ZERO = /(?:^|[:;,=(]|\bto)\s{0,3}[−-]\s?(\d{0,6}(?:\.\d{1,8})?)(?:\s?±\s?\d{1,6}(?:\.\d{1,6})?)?(?:\s?(?:to|[-–−])\s?([−-]?\d{1,6}(?:\.\d{1,8})?))?(?:e[-−+]?\d{1,3}|\s?[x×]\s?10\s?\^?[-−+⁺⁻\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,4})?\s?\[?(?:mm|cm ?Hg|in\.? ?Hg|m?torr|[hkM]?Pa|pascal|m?bar|atm|psi)/gi;
+/** The temperature below zero a text starts with, "-10 °C: 2 kPa", "-10 ± 1 ℃", "-.5 °C", "-10 to +20 °C"; not a pressure, "-5 kPa". */
+const COLD_FIRST = /^\s{0,9}[−-]\s?[\d.][\d.,]{0,20}(?:\s?(?:±|\+\s?\/\s?[-−])\s?[\d.]{1,9})?(?:\s?(?:to|[-–−])\s?[−+-]?[\d.,]{1,20})?\s?(?:(?:[°º˚]|deg(?:rees?)?\.?)\s?[CFK]?|[℃℉]|[CFK])(?![A-Za-z])\)?/i;
+/** Whether a text gives its pressure below zero: it starts with the minus, "-5 kPa", also after its temperature, "-10 °C: -5 kPa". */
+const belowZero = (raw: string): boolean => { const cold = COLD_FIRST.exec(raw); return cold ? /^\s?[:,]\s?[−-]\s?[\d.]/.test(raw.slice(cold[0].length)) : /^\s*[−-]/.test(raw); };
 /**
  * A vapor pressure in kPa, the temperature it was measured at (°C, null when the text doesn't say)
  * and the < > ~ written before it: "20.8 mm Hg at 25 °C", "0.03 atm (20 °C)", "<0.01 mm Hg". A
@@ -383,7 +383,7 @@ export function readPressureAt(texts: string[], smiles = ''): { kPa: number; at:
     const r = readVaporPressure(raw, true);
     if (!r || waterVapor(kPaOf(r.v, r.unit) / 0.133322, smiles)) continue;
     // (a number written negative is kept so, "-5 kPa": it is no pressure, and is not to look like one)
-    const got = { kPa: kPaOf([...raw.matchAll(BELOW_ZERO)].some((m) => [m[1], /^[−-]/.test(m[2] ?? '') ? m[2].slice(1) : m[1]].some((n) => digitsOf(Number(n)) === digitsOf(r.low))) ? -r.low : r.low, r.unit), at: r.atC, q: r.q };
+    const got = { kPa: kPaOf(belowZero(raw) ? -r.low : r.low, r.unit), at: r.atC, q: r.q };
     if (r.q !== '<' && r.q !== '>') return got;
     limit ??= got;
   }

@@ -358,15 +358,19 @@ export function pastConditions(text: string): string {
 /** The word gas or vapor as the state a density is of, not the start of another word ("gas-free", "vapor-tight"). */
 const STATE = /^(?:(?:as|in|for|of|the|an?|cold|dry|relative|saturated) ){0,3}(?:gas(?:eous|es)?|vapou?rs?)(?:[ -]phase| state)?( density| specific gravity)?(?![-\w])/i;
 /** What a gas's density is compared with, at the start of a text. */
-const AGAINST_AIR = /^(?:(?:vs\.?|versus|against|(?:relative|rel\.?|compared|referred|with respect) (?:to|with)) ?(?:(?:dry|atmospheric) )?(?:air|nitrogen|hydrogen|oxygen|helium|neon|argon|krypton|xenon|methane|carbon dioxide|[NHO][2₂]|CO[2₂]|CH[4₄]|He|Ne|Ar|Kr|Xe)(?: gas)?(?![A-Za-z\d]|-free)|(?:taking )?air ?(?:[=:]|equals|as|is)? ?1(?:\.0{1,6})?(?!\d|\.\d)|air ?[)\]]|(?:times )?that of air\b(?!-free)|times (?:(?:lighter|heavier|denser) than|as (?:heavy|dense|light) as) (?:dry )?air\b(?!-free)|(?:H2|hydrogen) ?= ?1(?:\.0{1,6})?(?!\d|\.\d))/i;
+const AGAINST_AIR = /^(?:(?:vs\.?|versus|against|(?:relative|rel\.?|compared|referred|with respect) (?:to|with)) ?(?:(?:dry|atmospheric) )?(?:air|nitrogen|hydrogen|oxygen|helium|neon|argon|krypton|xenon|methane|carbon dioxide|[NHO][2₂]|CO[2₂])(?: gas)?(?![A-Za-z\d]|-free)|(?:taking )?air ?(?:[=:]|equals|as|is)? ?1(?:\.0{1,6})?(?!\d|\.\d)|air ?[)\]]|(?:times )?that of air\b(?!-free)|times (?:(?:lighter|heavier|denser) than|as (?:heavy|dense|light) as) (?:dry )?air\b(?!-free)|(?:H2|hydrogen) ?= ?1(?:\.0{1,6})?(?!\d|\.\d))/i;
+/** The same with a gas's symbol, in its own capitals: "relative to Ar", not "compared with AR grade" or "Ar-saturated water". */
+const AGAINST_SYMBOL = /^(?:[Vv]s\.?|[Vv]ersus|[Aa]gainst|(?:[Rr]elative|[Rr]el\.?|[Cc]ompared|[Rr]eferred|[Ww]ith respect) (?:to|with)) ?(?:He|Ne|Ar|Kr|Xe|CH[4₄])(?: gas)?(?![A-Za-z\d-])/;
+const againstGas = (s: string): boolean => AGAINST_AIR.test(s) || AGAINST_SYMBOL.test(s);
 /** Whether the text after "vapor density" gives something of its own, a number or words ("(air = 1): 3.2", ": approx. 1.6", ": no data"): not only what it was measured at or against. */
 function saysItsOwn(rest: string): boolean {
   // (up to the next part, or the bracket that closes round it; "vapor density, air = 1: 1.6" goes on)
   const near = rest.slice(0, 80).replace(/[([][^()[\]]{0,40}[)\]]/, ' '), own = near.split(/;|,(?! ?air\b)|[)\]]|\.(?: |$)/)[0];
-  const said = pastConditions(own), left = said.replace(AGAINST_AIR, '');
+  const said = pastConditions(own), left = said.replace(AGAINST_AIR.test(said) ? AGAINST_AIR : AGAINST_SYMBOL, '');
   if (/[a-z\d]/i.test(pastConditions(left))) return true;
   // ("vapor density relative to nitrogen, 1.53": its number after a comma)
-  return left !== said && /^, ?(?:[<>~≈=] ?)?\d/.test(near.slice(own.length)) && /^[<>~≈= ]*\d/.test(pastConditions(near.slice(own.length + 1).split(/[;)\]]/)[0]));
+  // (a decimal: "relative to air, 20" and "relative to air, 1990" give none)
+  return left !== said && /^, ?(?:(?:[<>~≈=]|about|approx(?:imately|\.)?|ca\.?|circa|est\.?) ?)?\d{1,2}\.\d/.test(near.slice(own.length)) && /\d\.\d/.test(pastConditions(near.slice(own.length + 1).split(/[;)\]]/)[0]));
 }
 /**
  * Where a gas's or vapor's density of its own starts in the text after another density (", vapor
@@ -401,14 +405,14 @@ const besideValue = (after: string): string => pastConditions(after.replace(/^ ?
 /** Whether what follows a density says straight away that it is a gas's or vapor's: "0.637, 20 C, GAS", "1.25 (20 °C) (gas)", "1.59, 20 °C, vs. air". */
 function gasFollows(after: string): boolean {
   const s = besideValue(after);
-  if (AGAINST_AIR.test(s)) return true;
+  if (againstGas(s)) return true;
   const m = STATE.exec(s);
   if (!m) return false;
   const rest = s.slice(m[0].length);
   if (/^ ?[:=]? ?$|^ ?[,.;()[\]{}'"*†‡²³]|^ ?\/(?: |$|[,.;)])/.test(rest)) return true;
   // ("vapor 25 °C", "GAS 760 mm Hg": its own conditions)
   const own = pastConditions(rest);
-  return AGAINST_AIR.test(own) || own !== rest.replace(/^ /, '');
+  return againstGas(own) || own !== rest.replace(/^ /, '');
 }
 /** A remark with a colon after it, which is no label of its own: the "est.:" of "Gas density, est.: 1.2". */
 const REMARK_LABEL = /^ ?(?:est|estimated|approx|approximate|lit|literature|calc|calculated|dry)\.? ?[:=]/i;
@@ -441,7 +445,7 @@ export function isGasDensity(before: string, after: string, unit = false): boole
   const label = labelBefore(oneSpace(before.slice(-200)));
   // (a label that says liquid or solid settles it: "Density of liquid at -34 °C: 1.56 g/mL, of gas at 0 °C: 3.2 g/L")
   // (one that names both, "Liquid/gas density", leaves it to what the value is compared with, unless it has a unit of its own)
-  if (/\bliq(?:uid|uefied)?\b|\bsolid\b/i.test(label)) return !unit && BOTH_STATES.test(label) && (AIR_LABEL.test(label) || AGAINST_AIR.test(besideValue(oneSpace(after.slice(0, 200)))));
+  if (/\bliq(?:uid|uefied)?\b|\bsolid\b/i.test(label)) return !unit && BOTH_STATES.test(label) && (AIR_LABEL.test(label) || againstGas(besideValue(oneSpace(after.slice(0, 200)))));
   if (GAS_LABEL.test(label) || AIR_LABEL.test(label)) return true;
   // (against another gas, before it or in the bracket after it: "(NO2 = 1): 1.5", "1.5 (NO2 = 1)")
   if (AGAINST_GAS.test(oneSpace(before.slice(-100))) || AGAINST_GAS.test(/^\s?\((?:[^()]|\([a-z]{1,8}\)){1,60}\)/.exec(oneSpace(after.slice(0, 80)))?.[0] ?? '')) return true;
@@ -523,10 +527,13 @@ export function anotherSubstance(after: string, name = ''): boolean {
 /** The same for a density, which may only name a solution's strength: "1.07 (10% aq.)", "1.07 (1 M)". After a melting point such a remark is what it was recrystallized from, "120 °C (from 50% aq. EtOH)". */
 export function anotherDensity(text: string, name = ''): boolean {
   const pure = OWN_PURE.exec(text), after = pure ? pure[0] : text;
-  return anotherSubstance(after, name) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || FOR_STRENGTH.test(after) || FOR_SOLUTION_OF.test(after.trimEnd()) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution);
+  return NOT_PURE.test(text) || anotherSubstance(after, name) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || FOR_STRENGTH.test(after) || FOR_SOLUTION_OF.test(after.trimEnd()) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution);
 }
 /** A value said to be the pure compound's, up to the next value with a unit, whose remarks are its own: the " (pure)" of "0.98 g/mL (pure), 1.07 g/mL (1 M)". */
 const OWN_PURE = /^(?![^;,%/]{0,40}\b(?:not|non)[- ](?:[a-z]{1,12} )?(?:pure|neat|undiluted|anhydrous)\b)[^;,%/]{0,40}\b(?:pure|neat|undiluted|anhydrous)\b[^;,%/]{0,40}(?:(?:, ?[^;,()%]{1,20}){1,3}\))?(?=, ?(?:[<>~≈] ?)?\d{1,4}(?:\.\d{1,6})? ?(?:k?g ?\/|\())/i;
+
+/** A value said not to be the pure compound's: "1.07 g/mL (not pure)". */
+const NOT_PURE = /^ ?\((?:(?:not|non)[- ](?:[a-z]{1,12} )?|im)pure\b/i;
 
 /** What makes a percentage in the brackets of a density's label a solution's: "(10% solution, 20 °C)", "(30% aq.)", "(10% w/v)", "(50% in ethanol)"; "(100% solution)" and "(99% purity)" are the compound itself. */
 const SOLUTION_WORDS = /\b(?:solutions?|solns?|aq|aqueous|w\/v|wt\/vol|v\/v|in water)\b|% ?(?:w\/w |by (?:weight|volume) )?in [a-z]/i;
@@ -546,7 +553,7 @@ export function solutionDensity(before: string): boolean {
     // (only the value's own label: another number after the bracket is another value, "(10% solution) 1.07, pure 0.98")
     const rest = label.slice(m.index + m[0].length);
     // (nor the temperature with no unit of "(10% solution) at 25: 1.08")
-    if (!rest.includes(';') && !hasNumber(rest.replace(/(?:\bat|@) ?\d{1,3}(?:\.\d{1,2})?(?= ?[:=,)] ?(?:[<>~≈≤≥]|(?:about|approx\.?|ca\.?))? ?$)/i, '').replace(/\b\d{1,2}(?:\.\d)? ?\/ ?\d{1,2}(?:\.\d)?(?![\d.])/g, ''))) return true;
+    if (!rest.includes(';') && !hasNumber(rest.replace(/(?:\bat|@) ?\d{1,3}(?:\.\d{1,2})?(?= ?[:=,)] ?(?:[<>~≈≤≥]|(?:about|approx(?:imately|\.)?|ca\.?|circa))? ?$)/i, '').replace(/\b\d{1,2}(?:\.\d)? ?\/ ?\d{1,2}(?:\.\d)?(?![\d.])/g, ''))) return true;
   }
   return false;
 }
