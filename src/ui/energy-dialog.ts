@@ -130,7 +130,9 @@ function commaValue(s: string): boolean {
 }
 
 /** Private-use marks that stand in for a quoted cell while the rest of its line is split (never in a pasted line, which is then left alone). */
-const OPEN = '\uE000', CLOSE = '\uE001';
+const OPEN = '\uE000', CLOSE = '\uE001', NUMBER = '\uE002';
+/** Whether a cell is a number: as written, or the mark of a quoted cell that holds one. */
+const isNumberCell = (cell: string): boolean => cell.includes(NUMBER) || energyNumber(cell) !== null;
 
 /** Where the quote that closes the one at `at` is, a doubled one inside standing for one; -1 where it isn't closed. */
 function closingQuote(line: string, at: number): number {
@@ -147,7 +149,7 @@ function closingQuote(line: string, at: number): number {
  * is three cells, "SM,TS,\"1,2-diol\"" three), and the quoted cells are put back.
  */
 function quotedCells(line: string): string[] | null {
-  if (!line.includes('"') || line.includes(OPEN) || line.includes(CLOSE)) return null;
+  if (!line.includes('"') || line.includes(OPEN) || line.includes(CLOSE) || line.includes(NUMBER)) return null;
   const held: string[] = [];
   let masked = '', atStart = true;
   for (let i = 0; i < line.length; i++) {
@@ -158,8 +160,10 @@ function quotedCells(line: string): string[] | null {
       i = end;
       // (text after the closing quote, up to the comma, stays with the cell)
       for (i++; i < line.length && line[i] !== ','; i++) cell += line[i];
-      masked += OPEN + held.length + CLOSE;
-      held.push(cell.trim());
+      cell = cell.trim();
+      // (a number between quotes is a number of the line all the same, so an energy beside it isn't read as the line's only one)
+      masked += OPEN + held.length + CLOSE + (energyNumber(cell) !== null || commaValue(cell) ? NUMBER : '');
+      held.push(cell);
       if (i < line.length) { masked += ','; atStart = true; }
       continue;
     }
@@ -167,7 +171,7 @@ function quotedCells(line: string): string[] | null {
     if (ch === ',') atStart = true; else if (!/\s/.test(ch)) atStart = false;
   }
   if (!held.length) return null;
-  const back = (cell: string): string => cell.replace(/\uE000(\d+)\uE001/g, (_all, k: string) => held[Number(k)] ?? '');
+  const back = (cell: string): string => cell.replace(/\uE000(\d+)\uE001\uE002?/g, (_all, k: string) => held[Number(k)] ?? '');
   // (a line with a quoted cell is a table of comma-separated values: with no number in it to tell, it splits on every comma)
   const split = splitPasteLine(masked.trim());
   if (split.length === 1 && split[0].includes(',')) return split[0].split(',').map((c) => back(c.trim()));
@@ -229,15 +233,22 @@ const startsName = (t: string): number | null => {
   return locantOf(t.slice(0, at));
 };
 
-/** Whether a locant may stand before the next one of its set: from 1 up and no more than it, or any without a prime where two rings are joined ("3,2'-bipyridine"; "12,2'-deoxyuridine" is an energy and a name). */
+/** The start of a name of two like rings joined, after its second locant ("2'-bipyridine", "1'-bi-2-naphthol", "3'-bicyclohexyl"): not biotin or biocytin, a bicyclo[...] ring or two of a group (bis). */
+const TWO_RINGS = /^\d+['"\u2032\u2033\u2019]+-bi(?!o(?!x)|s(?!il)|cyclo\[)-?(?:\d+-)?\(?[a-z]/i;
+/** The start of a name with one biotin or biocytin on a numbered place, which has no second locant ("2'-biotinyl"). */
+const ONE_BIOTIN = /^\d+['"\u2032\u2033\u2019]+-bio(?!x)/i;
+/**
+ * Whether a locant may stand before the next one of its set: from 1 up and no more than it, or any up to 10 (the most a joined
+ * ring has) without a prime where two rings are joined ("3,2'-bipyridine"; "12,2'-deoxyuridine" and "12,2'-biotinyl" are an energy and a name).
+ */
 const inStep = (piece: string, v: number, next: string, bound: number): boolean =>
-  v >= 1 && (v <= bound || (!isPrime(piece[piece.length - 1]) && /^\d+['"\u2032\u2033\u2019]+-bi[a-z]/.test(next)));
+  v >= 1 && ((v <= bound && !(ONE_BIOTIN.test(next) && !isPrime(piece[piece.length - 1]))) || (v <= 10 && !isPrime(piece[piece.length - 1]) && TWO_RINGS.test(next)));
 
 /** Where a name that ends in a hyphen and a locant at piece `end` goes on to: past each further set of its locants ("1,2-dibromo-4,5-dimethylbenzene"), each from 1 up and in any order ("4,7-dibromo-2,1,3-benzothiadiazole"). */
 function setsEnd(pieces: string[], end: number): number {
   // bounded: `end` goes up each time round, to the last piece at most
   for (;;) {
-    const first = /[A-Za-z]-(\d+['"\u2032\u2033\u2019]*)$/.exec(pieces[end])?.[1];
+    const first = /[A-Za-z)\]]-(\d+['"\u2032\u2033\u2019]*)$/.exec(pieces[end])?.[1];
     if (!first) return end;
     let m = end + 1;
     while (m < pieces.length && locantOf(pieces[m]) !== null) m++;
@@ -258,8 +269,8 @@ function rejoinExponents(cells: string[]): string[] {
   const bare = (i: number): boolean => /^\d+[eE][+\-−–]?\d+$/.test(cells[i + 1]);
   // (a line that starts with a number is energies alone, "1,5e-3,2,5e-3", or its first is a name, "1,5e-3,")
   let all = true;
-  const named = energyNumber(cells[0]) === null;
-  for (let i = 0; all && i < cells.length; i++) if (pair(i)) i++; else if (!named || energyNumber(cells[i]) !== null) all = false;
+  const named = !isNumberCell(cells[0]);
+  for (let i = 0; all && i < cells.length; i++) if (pair(i)) i++; else if (!named || isNumberCell(cells[i])) all = false;
   const out: string[] = [];
   for (let i = 0; i < cells.length; i++) {
     if (pair(i) && (all || !bare(i))) { out.push(`${cells[i]},${cells[i + 1]}`); i++; } else out.push(cells[i]);

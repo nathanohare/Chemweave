@@ -206,7 +206,7 @@ function endsOf(bs: Element[]): Map<string, string[]> {
  */
 export function drawnPrint(f: Element): string {
   const { ns, bs } = fragParts(f);
-  const places = ns.map((n) => (n.getAttribute('p') ?? '').trim().split(/\s+/).map((v) => Math.round(Number(v) * 100)));
+  const places = ns.map((n) => (n.getAttribute('p') ?? '').trim().split(/[\s,]+/).map((v) => Math.round(Number(v) * 100)));
   const left = minOf(places.map(([x]) => x)), top = minOf(places.map(([, y]) => y));
   const at = new Map(ns.map((n, i) => [n.getAttribute('id') ?? '', `${places[i][0] - left},${places[i][1] - top}`]));
   const end = (b: Element, k: string) => at.get(b.getAttribute(k) ?? '') ?? '?';

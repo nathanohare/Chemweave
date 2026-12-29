@@ -6,6 +6,7 @@
 // (ReH92−, Sn94−), whose structure can't be read either way.
 
 import { looseChargeAt } from './loose-ligands';
+import { maxOf } from '../io/min-max';
 import { GROUP_LIKE, elementNumber, isMetal, metalAfterLigands } from './elements';
 
 /** A label or formula whose charge is written in superscript characters at its end, MnO4⁻ or CO3²⁻, with plain ones, each in the same place: MnO4−, CO32−. */
@@ -119,7 +120,7 @@ export function chargeDigitAt(formula: string): number | undefined {
   // a tBu of PtBu, the N with an iPr of NiPr, as startsAsGroup has them)
   const metal = (head.replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && isMetal(elementNumber(s) ?? 0));
   // (a cluster's ligands or oxygens, Au38(SR)24− or Mo7O24 6−: a number of no more than four for each metal atom counts them)
-  const metals = metal ? Math.max(0, ...[...head.matchAll(/([A-Z][a-z]?)(\d+)/g)].filter((s) => isMetal(elementNumber(s[1]) ?? 0)).map((s) => Number(s[2]))) : 0;
+  const metals = metal ? maxOf([0, ...[...head.matchAll(/([A-Z][a-z]?)(\d+)/g)].filter((s) => isMetal(elementNumber(s[1]) ?? 0)).map((s) => Number(s[2]))]) : 0;
   if (metals > 1 && Number(digits) <= 4 * metals) return undefined;
   // a count of ligands: Fe(CN)63−, Co(NH3)63+, PtMe62−; without a metal only round a central atom
   // that isn't an organic one (Si(OH)62−), and never of a chain's links, (CH2)22 or (CH2CH2O)22

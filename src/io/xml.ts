@@ -109,19 +109,21 @@ const doctypeRefused = () => new PartRefused('This file declares XML entities, w
 /**
  * Where the DOCTYPE starting at `lt` ends (the index of its closing '>'), its internal subset stepped
  * over with the quoted values, comments and processing instructions in it; -1 when it is never closed.
- * Each internal subset is added to `subsets`, when given.
+ * Each internal subset is added to `subsets`, when given, without its comments and processing instructions
+ * (a space stands for each, so what is either side of one is never joined).
  */
 function doctypeEnd(text: string, lt: number, subsets?: string[]): number {
   let i = lt + 9, inSubset = false, subsetAt = -1;
+  const said: string[] = [];
   while (i < text.length) {
     const c = text[i];
     if (inSubset) {
-      if (c === ']') { inSubset = false; subsets?.push(text.slice(subsetAt, i)); }
+      if (c === ']') { inSubset = false; if (subsets) { said.push(text.slice(subsetAt, i)); subsets.push(said.join(' ')); said.length = 0; } }
       else if (c === '"' || c === "'") { const q = text.indexOf(c, i + 1); if (q < 0) return -1; i = q; }
       // (a comment or processing instruction in the subset is stepped over whole: a quote or "]" in
       // one is its text)
-      else if (text.startsWith('<!--', i)) { const q = text.indexOf('-->', i + 4); if (q < 0) return -1; i = q + 2; }
-      else if (text.startsWith('<?', i)) { const q = text.indexOf('?>', i + 2); if (q < 0) return -1; i = q + 1; }
+      else if (text.startsWith('<!--', i)) { const q = text.indexOf('-->', i + 4); if (q < 0) return -1; if (subsets) said.push(text.slice(subsetAt, i)); i = q + 2; subsetAt = q + 3; }
+      else if (text.startsWith('<?', i)) { const q = text.indexOf('?>', i + 2); if (q < 0) return -1; if (subsets) said.push(text.slice(subsetAt, i)); i = q + 1; subsetAt = q + 2; }
     } else if (c === '[') { inSubset = true; subsetAt = i + 1; }
     else if (c === '>') return i;
     i++;

@@ -20,7 +20,7 @@ import { isOniumSalt, leadingOnium } from './onium';
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
-import { dimerUnit } from '../text/charge-digits';
+import { dimerUnit, manyAmmines } from '../text/charge-digits';
 import { notAfter } from '../regex-behind';
 import { pushAll } from '../io/min-max';
 import { netCharge } from '../label-charge';
@@ -7048,9 +7048,20 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   // (a metal dimer with its count and sign after the brackets, [Rh(cod)Cl]2−, says two units and one minus, not a
   // charge of two: the label keeps its brackets and is read as it was)
   const dimer = /^\[([^[\]]+)\]\d[+\-−]$/.exec(label.trim());
-  const twoUnits = !!dimer && !!dimerUnit(dimer[1]);
+  const twoUnits = !!dimer && !!dimerUnit(dimer[1]) && !(/\+$/.test(label.trim()) && manyAmmines(dimer[1]));
   // (square brackets where the reading knows round ones, [(PPh3)2Pd]2+ or [NH4]2SO4. A charge beside the
   // label, from the Charge tool or a file, is placed on the complex as it was before: that reading is its own)
+  // (a metal complex's charge of two or more stays apart from its last ligands and their count, [Co(NH3)4]2+, [Co(NH3)4Cl]2+ and [Co(NH3)5(H2O)]3+: below)
+  // (not one of several metals, [Rh2(OAc)4]2+, [Mo6Cl14]2− or [Sn9]4−: how its atoms are joined isn't said; nor one whose charge the reading puts on an oxygen, [VO]2+)
+  const boxed = NICKNAMES[label] || twoUnits ? null : /^\[([^[\]]{1,80})\]([2-8]?[+\-−])$/.exec(plainSigns(label));
+  const asRaised = (): LabelRead => {
+    const own = readLabel(boxed![1] + [...boxed![2]].map((c) => (c === '+' ? '⁺' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)] ?? '⁻')).join(''), ext, charge, mass);
+    return { ...own, ...(own.pos ? { pos: new Map([...own.pos].map(([at, k]) => [at + 1, k])) } : {}) };
+  };
+  if (boxed && !charge && /^[2-8]/.test(boxed[2]) && !/^[A-Z][a-z]?\d*$/.test(boxed[1]) && holdsMetal(label)) {
+    const own = asRaised(), metals = own.g?.atoms.filter((a) => !a.dummy && isMetal(a.z)) ?? [];
+    if (metals.length && metals.every((a) => a.charge)) return own;
+  }
   const round = NICKNAMES[label] || charge || twoUnits ? null : boxedLabel(label);
   if (round) {
     const own = readLabel(round, ext, charge, mass, link);
@@ -7058,11 +7069,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     return { ...own, ...(own.pos && shift ? { pos: new Map([...own.pos].map(([at, k]) => [at + shift, k])) } : {}) };
   }
   // (an ion in square brackets with its charge after them, [Fe(CN)6]3− or [PF6]−, as it is without them: Fe(CN)6³⁻, PF6⁻)
-  const boxed = NICKNAMES[label] || twoUnits ? null : /^\[([^[\]]{1,80})\]([2-8]?[+\-−])$/.exec(plainSigns(label));
-  if (boxed) {
-    const own = readLabel(boxed[1] + [...boxed[2]].map((c) => (c === '+' ? '⁺' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)] ?? '⁻')).join(''), ext, charge, mass);
-    return { ...own, ...(own.pos ? { pos: new Map([...own.pos].map(([at, k]) => [at + 1, k])) } : {}) };
-  }
+  if (boxed) return asRaised();
   // (a complex in brackets, (FeOHSO4), or [Cu(NH3)4] with its 2+ beside it, by what is in them)
   const inner = NICKNAMES[label] ? null : bracketedComplex(label);
   if (inner) {
