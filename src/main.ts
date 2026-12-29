@@ -489,7 +489,9 @@ import { freeSpace } from './editor/free-space';
 import { canReadStructures, importPictureFiles, pastedPictureToRead, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, selectedPictures, type ImportHost, type PictureFile } from './ui/import-structures';
 import { checkRead, placeRead } from './recognise/check';
 import type { ReadGraph } from './recognise/molscribe';
-import { Diagnostics, catchErrors, errorReport, formatEntry, logOptions, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
+import { Diagnostics, catchErrors, errorReport, formatEntry, logOptions, stamp, tail as tailOf, type AppState, type LogEntry, type UnexpectedClose } from './diagnostics';
+import { commandRun, onCommand } from './last-commands';
+import { forReport } from './report-text';
 import { keepStore, keptWritten, getChecked, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
@@ -565,9 +567,10 @@ const iPadApp = isTauri() && /Mac/.test(navigator.platform) && navigator.maxTouc
 // download, and the iPad app leaves it out (the builds for both drop public/nmr).
 const nmrHere = (isTauri() && !iPadApp) || import.meta.env.DEV;
 // (one copy of the desktop app runs at a time, so a marker left by another stopped, however recent)
-const diagnostics = new Diagnostics({ store: keepStore(), ...logOptions({ app: isTauri(), iPad: iPadApp }) });
+const diagnostics = new Diagnostics({ store: keepStore(), ...logOptions({ app: isTauri(), iPad: iPadApp }), state: () => appState() });
 // (shown once the page has finished setting up: an error while it starts can come before the notice can show)
 catchErrors(window, { diagnostics, show: (e) => setTimeout(() => { try { errorNotice(e); } catch { /* the page never finished starting */ } }, 0) });
+onCommand((id) => diagnostics.did(id));
 const lastClose = diagnostics.start().catch(() => null);
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -16410,6 +16413,7 @@ function lockedCommand(name: string): boolean {
  * each one is logged with how it was run, how long it took and the undo steps it made.
  */
 function command(name: string): boolean {
+  commandRun(name);
   if (!commandLog.on || name === 'command-log') return runCommand(name);
   const tab = focusTab();
   // the undo list the command's steps go to: a deck's own (its slides' edits and its slide changes),
@@ -19032,11 +19036,28 @@ function unexpectedCloseNotice(c: UnexpectedClose): void {
     ]);
 }
 
-/** Help > Copy Diagnostics: the version, computer and mode, then the newest part of the log. */
+/** What the app is doing, for a report of an unexpected close: numbers and fixed words, nothing from a document. */
+function appState(): AppState {
+  const modes = new Map<string, number>();
+  for (const t of ws.tabs) modes.set(t.mode, (modes.get(t.mode) ?? 0) + 1);
+  // (Chromium's own reading of the memory the program's data takes; the other engines give none)
+  const heap = (performance as { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
+  const engine = (/(?:Edg|Chrome)\/\d+/.exec(navigator.userAgent) ?? /AppleWebKit\/\d+/.exec(navigator.userAgent))?.[0];
+  return {
+    mode: ws.active.mode,
+    'open tabs': [...modes].map(([m, n]) => `${n} ${m}`).join(' + '),
+    ...(ws.active.mode === 'drawing' ? { atoms: doc.atoms.size, bonds: doc.bonds.size, 'other objects': doc.arrows.size + doc.shapes.size + doc.captions.size } : {}),
+    ...(heap ? { 'memory (MB)': Math.round(heap.usedJSHeapSize / 1e6), 'of (MB)': Math.round(heap.jsHeapSizeLimit / 1e6) } : {}),
+    window: document.hidden ? 'hidden' : 'showing',
+    ...(engine ? { engine } : {}),
+  };
+}
+
+/** Help > Copy Diagnostics: the version, computer and mode, then the newest part of the log, as a report has it (the whole log: Open Log Folder). */
 function diagnosticsText(): string {
   const about = Object.entries(feedback.about()).map(([k, v]) => `${k}: ${v}`).join('\n');
-  const log = diagnostics.logText();
-  return `Chemweave diagnostics\n${about}\n\n${log.length > 20_000 ? `…\n${log.slice(-20_000)}` : log}`;
+  const log = forReport(tailOf(diagnostics.logText(), 20_000));
+  return `Chemweave diagnostics\n${about}\n\n${log}`;
 }
 
 async function openLogFolder(): Promise<void> {

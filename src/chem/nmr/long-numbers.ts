@@ -58,7 +58,7 @@ const shown = (typed: string): string => (typed.length > 24 ? `${typed.slice(0, 
 const listed = (of: string[]): string => (of.length > 5 ? `${of.slice(0, 5).join(', ')} and ${of.length - 5} more` : of.length > 1 ? `${of.slice(0, -1).join(', ')} and ${of[of.length - 1]}` : of[0]);
 
 /** What a reader leaves out of a list for another reason than its digits: numbers no shift of the nucleus can be, and groups whose numbers it could not tell for shifts. */
-export interface LeftOut { range: string[]; groups: string[] }
+export interface LeftOut { range: string[]; groups: string[]; /** Numbers alone in square brackets after a carbon's shift, "[9.8]". */ squares?: string[] }
 /** Whether a number out of a nucleus's range stands where a shift would, between a list's commas and in no bracket: "…, 401.0, …", "25 (s, 1H)", not "[M+H]+ 421.2",
  *  "ν = 2950 (m)" or "FTIR (770.5, 698.2)". A whole number only with a count of its nucleus, or between two commas. */
 export function standsAsShift(list: string, at: number, end: number): boolean {
@@ -69,7 +69,7 @@ export function standsAsShift(list: string, at: number, end: number): boolean {
 }
 /** What to say of the numbers with too many digits: the shortened ones that were read as one of these shifts, and those left out, `other` too; null when there are none. */
 export function longNumberNote(long: readonly LongNumber[], shifts: readonly number[], leftOut: readonly string[], other: LeftOut = { range: [], groups: [] }): string | null {
-  if (!long.length && !leftOut.length && !other.range.length && !other.groups.length) return null;
+  if (!long.length && !leftOut.length && !other.range.length && !other.groups.length && !other.squares?.length) return null;
   const values = new Set(shifts.map(Math.abs));
   const read = [...new Map(long.filter((n) => values.has(Math.abs(Number(n.short.replace('−', '-'))))).map((n) => [n.typed, n.short]))];
   const out: string[] = [], gone = [...new Set(leftOut)].filter(Boolean).map((n) => shown(n.replace(/^-/, '−')));
@@ -78,5 +78,7 @@ export function longNumberNote(long: readonly LongNumber[], shifts: readonly num
   const { range, groups } = other;
   if (range.length) out.push(`${listed([...new Set(range)].map((n) => n.replace(/^-/, '−')))} ${new Set(range).size > 1 ? 'were' : 'was'} left out: outside the range of this nucleus’s shifts.`);
   if (groups.length) out.push(`${listed([...new Set(groups)])} ${new Set(groups).size > 1 ? 'were' : 'was'} not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.`);
+  const squares = [...new Set(other.squares)];
+  if (squares.length) out.push(`${listed(squares)} ${squares.length > 1 ? 'were' : 'was'} not read: numbers in square brackets after a carbon’s shift are taken for its protons’. Type a carbon’s shift without brackets.`);
   return out.length ? out.join(' ') : null;
 }

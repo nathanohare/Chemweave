@@ -1281,7 +1281,8 @@ dialog.feedback-dialog .ask-buttons { display: flex; align-items: center; justif
 .feedback-other-ways button.link { text-decoration: none; font-size: var(--fs-sm); }
 .feedback-sent { color: var(--ok); font-weight: 600; margin: 6px 0; }
 dialog.feedback-dialog .name-status:empty { display: none; }
-.feedback-extra pre, .error-log pre { max-height: 160px; overflow: auto; margin: 4px 0 0; padding: 6px 8px; font: var(--fs-xs)/1.35 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel-2, rgba(127,127,127,.08)); border-radius: var(--r-control); }
+.feedback-extra textarea { box-sizing: border-box; width: 100%; resize: vertical; margin: 4px 0 0; font: var(--fs-xs)/1.35 ui-monospace, Consolas, monospace; }
+.error-log pre { max-height: 160px; overflow: auto; margin: 4px 0 0; padding: 6px 8px; font: var(--fs-xs)/1.35 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel-2, rgba(127,127,127,.08)); border-radius: var(--r-control); }
 /* View > Developer Tools: Error Console */
 .error-log { max-height: 260px; overflow: auto; font-size: var(--fs-sm); }
 .error-log .entry { padding: 3px 0; border-bottom: 1px solid var(--line, rgba(127,127,127,.2)); }
