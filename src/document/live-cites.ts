@@ -384,7 +384,7 @@ export function endNoteRecord(r: Reference): string {
     const gone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).flatMap(words));
     // (a word shared only as the name's last, which was not the group's last, is a family name, "Jane Example" for Example Chemicals, and so is any after an initial)
     // (nor is the place a university or hospital is named for: Jane Washington for University of Washington; Technology or Medicine is no place)
-    const namedFor = (a: string) => /^(?:The\s+)?(?:Universi\p{L}*|Uniwersytet|Coll[eè]ge|H[oô]pital|Hospital)\s+(?:(?:of|de|di|du|do|da|del|della|dos)\s|d['’])/u.test(a) && !/(?:ology|istry|ics|icine|sciences?|arts|engineering|health)[\s,]*$/i.test(a);
+    const namedFor = (a: string) => /^(?:The\s{1,8})?(?:Universi\p{L}{0,12}|Uniwersytet|Coll[eè]ge|H[oô]pital|Hospital)\s{1,8}(?:(?:of|de|di|du|do|da|del|della|dos)\s|d['’])/u.test(a) && !/(?:ology|istry|ics|icine|sciences?|arts|engineering|health)[\s,]{0,8}$/i.test(a);
     const lastGone = new Set([...groups.keys()].filter((a) => !here.has(bare(a)) && !namedFor(bare(a))).map((a) => words(a).pop()));
     /** Whether all the words of a group taken out are among these. */
     const whole = (w: string[]) => [...groups.keys()].some((g) => !here.has(bare(g)) && words(g).length > 1 && words(g).every((x) => w.includes(x)));
