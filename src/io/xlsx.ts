@@ -1763,6 +1763,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const cfXml = condFormatsXml(s.condFormats.filter((cf) => !cfOut.includes(cf)).map((cf) => withRuleNumbers(cf, limitIn(cf.ranges))), (l) => styles.dxf(l), ruleFormula, cfX14);
     if (s.condFormats.length) ms.cfX14 = true;
     const tableIds: string[] = [];
+    // (the cells asked for calculated columns' formulas, for all its tables together)
+    const calcRoom = { cells: s.cells.size };
     for (const t of s.tables) {
       tableNo++;
       const R = t.range;
@@ -1794,7 +1796,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       // a table a data query fills: its query table, as the file had it (once, and with the workbook's connections kept)
       const withQuery = connectionsKept && queryHolds(t, tableNames.get(t)!) && !queryParts.has(t.query!.xml);
       // (a calculated column's formula as its cells have it now, wherever the table or what it reads was moved)
-      const calcs = columnFormulas(s, t, tableNames.get(t)!, (f) => (chemHere(f) ? null : ruleFormula(normalizeFormula(f, nameCase))));
+      const calcs = columnFormulas(s, t, tableNames.get(t)!, (f) => (chemHere(f) ? null : ruleFormula(normalizeFormula(f, nameCase))), calcRoom);
       pkg.add(tpath, HEAD + tableXml({ ...t, ...(calcs ? { columns: calcs } : {}), ...(withQuery ? {} : { query: undefined }) }, tableNo, tableNames.get(t)!, totals, af, (d) => styles.keptDxf(d)), CT.table);
       tableIds.push(pkg.relate(path, RELS.table, `../tables/table${tableNo}.xml`));
       if (withQuery) {

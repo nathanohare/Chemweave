@@ -442,16 +442,19 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
   return { rules: found.map((f) => f.cf), skipped, cut };
 }
 
-/** How many cells of a calculated column are asked for its formula, spread over all of it. */
-const CALC_CELLS = 1000;
+/** How many cells of a calculated column longer than `CALC_ALL` are asked for its formula, spread over all of it; a shorter one's are all asked. */
+const CALC_CELLS = 1000, CALC_ALL = 3000;
+/** Steps of this part of a column (the golden ratio's) spread evenly over it and never fall in with formulas that take turns, every other row say; the first `CALC_CELLS` are different rows of any column longer than `CALC_ALL`. */
+const GOLDEN = (Math.sqrt(5) - 1) / 2;
 
 /**
  * A table's columns with each calculated column's formula (calculatedColumnFormula, written for the table's first record) as its cells
  * have it: one that reads cells by their address was read for where they were in the file, and its cells follow a table, or cells
  * they read, moved since. Null when none is another that most of its cells have. `write`: a cell's formula as the file has it, null for one it can't have.
+ * `room`: how many cells may still be asked. A cell is in one table at most, so a sheet's tables need no more than its cells; those a damaged file puts one over another ask no more than that.
  */
-export function columnFormulas(s: Sheet, t: TableDef, names: readonly string[], write: (formula: string) => string | null): TableDef['columns'] | null {
-  const first = t.range.r1 + (t.header ? 1 : 0), rows = (t.totals ? t.range.r2 - 1 : t.range.r2) - first + 1, asked = Math.min(rows, CALC_CELLS);
+export function columnFormulas(s: Sheet, t: TableDef, names: readonly string[], write: (formula: string) => string | null, room = { cells: s.cells.size }): TableDef['columns'] | null {
+  const first = t.range.r1 + (t.header ? 1 : 0), rows = (t.totals ? t.range.r2 - 1 : t.range.r2) - first + 1, asked = rows > CALC_ALL ? CALC_CELLS : rows;
   let changed = false;
   // (a damaged file can say one column thousands of times: its cells are asked once)
   const done = new Set<number>(), places = new Map<string, number>();
@@ -467,12 +470,13 @@ export function columnFormulas(s: Sheet, t: TableDef, names: readonly string[], 
     // the formulas its cells have, each as the first record's
     const found = new Map<string, { text: string; n: number }>(), was = same(saved);
     for (let i = 0; i < asked; i++) {
-      const r = first + Math.floor((i * rows) / asked);
+      const r = first + (asked < rows ? Math.floor(((i * GOLDEN) % 1) * rows) : i);
       const cell = s.cells.get(keyOf(r, t.range.c1 + at));
       if (!cell?.input?.startsWith('=') || cell.array) continue;
+      if (room.cells-- <= 0) return col;
       const text = write(shiftFormula(cell.input, first - r, 0));
-      // (one that reads above its own row has nothing to read as the first record's)
-      if (text === null || (/#REF!/i.test(text) && !/#REF!/i.test(cell.input))) continue;
+      // (one that reads above its own row has nothing to read as the first record's, and one that lost its cells is no column's)
+      if (text === null || /#REF!/i.test(text)) continue;
       const key = same(text), had = found.get(key);
       if (key === was) return col;
       if (had) had.n++; else found.set(key, { text, n: 1 });

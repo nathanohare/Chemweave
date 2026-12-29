@@ -4342,7 +4342,8 @@ export class Workbook {
       const seen = new Set([name]);
       for (const low of seen) { // bounded: each name is added once
         const f = formulas.get(low) ?? '';
-        if (formulaRefs(f).some((r) => r.sheet === undefined)) return true;
+        // (what INDIRECT reads is told only as it is calculated)
+        if (/\bINDIRECT\b/i.test(f) || formulaRefs(f).some((r) => r.sheet === undefined)) return true;
         let toks: Token[];
         try { toks = tokenize(f.replace(/^=/, '')); } catch { return true; }
         for (const t of toks) {

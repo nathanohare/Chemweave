@@ -73,9 +73,9 @@ describe('spreadsheet leftovers', () => {
     wb.undo();
     expect(one.cell(0, 0)?.input).toBe('=Two!Rate*2');
     // (a name of cells with no sheet is of those of the sheet it is said with, also through another name: they are gone)
-    wb.edit('n', () => { wb.setNames([{ name: 'Here', formula: '=$A$1' }, { name: 'Through', formula: '=Here+1' }]); fill(one, [['=Two!Here', '=Two!Through']]); });
+    wb.edit('n', () => { wb.setNames([{ name: 'Here', formula: '=$A$1' }, { name: 'Through', formula: '=Here+1' }, { name: 'Said', formula: '=INDIRECT("A1")' }]); fill(one, [['=Two!Here', '=Two!Through', '=Two!Said']]); });
     wb.edit('d', () => wb.removeSheet(two));
-    expect([0, 1].map((c) => one.cell(0, c)?.input)).toEqual(['=#REF!', '=#REF!']);
+    expect([0, 1, 2].map((c) => one.cell(0, c)?.input)).toEqual(['=#REF!', '=#REF!', '=#REF!']);
   });
 
   it('deletes many separate rows of a sheet with a property column in one pass', () => {
@@ -195,6 +195,18 @@ describe('Excel files', () => {
     const got = columnFormulas(s, t, ['Mass', 'Twice'], (f) => { asked++; return f.replace(/^=/, ''); });
     expect(got?.[1].calc).toBe(twice('A2*3'));
     expect(asked).toBe(n);
+    // (nor more often for many tables one over another)
+    const room = { cells: s.cells.size };
+    for (let i = 0; i < 50; i++) columnFormulas(s, t, ['Mass', 'Twice'], (f) => { asked++; return f.replace(/^=/, ''); }, room);
+    expect(asked).toBe(2 * n);
+  });
+
+  it('keep a calculated column’s formula where its rows take turns with another', () => {
+    const wb = new Workbook(), s = wb.sheet, write = (f: string) => f.replace(/^=/, '');
+    wb.edit('t', () => { for (let r = 1; r <= 4000; r++) s.setInput(r, 1, `=A${r + 1}*${r % 2 ? 3 : 2}`); });
+    for (const rows of [2000, 4000]) {
+      expect(columnFormulas(s, { ...table(twice('A2*2')), range: R(0, 0, rows, 1) }, ['Mass', 'Twice'], write), String(rows)).toBeNull();
+    }
   });
 
   it('read a PivotTable filter field once, however often a damaged file repeats it', () => {
