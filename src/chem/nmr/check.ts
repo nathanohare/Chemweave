@@ -173,7 +173,7 @@ const HEADS_ITS_LIST = /(?:^|\n|[.;])\s{0,3}$/;
 const GOES_ON = /(?:[&+/]|\b(?:and|or|from|with|by|via|using|the))\s{0,3}$/i;
 
 /** The lists of a report, and what to say of one none of whose numbers could be read, each with too many digits (longNumberNote). */
-export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut: string[] } {
+export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut: string[]; /** The nucleus of the list each of those notes is about, beside lists with peaks. */ leftOutOf?: CheckNucleus[] } {
   // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen; the minus sign
   // U+2212 that journals and Copy as SI Text print, as in "−5.3", and its full-width and small
   // forms are a minus, not a positive shift. An en dash or figure dash is a range's dash, "7.40–7.28",
@@ -278,7 +278,8 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
     else blocks.push({ nuc: m.nuc, text: part });
   });
   const lists = blocks.map((b) => parseBlock(b.text, b.nuc, text));
-  return { lists: lists.filter((l) => l.peaks.length), leftOut: lists.flatMap((l) => (!l.peaks.length && l.longNote ? [l.longNote] : [])) };
+  const read = lists.filter((l) => l.peaks.length), none = lists.filter((l) => !l.peaks.length && l.longNote);
+  return { lists: read, leftOut: none.map((l) => l.longNote!), ...(read.length && none.length ? { leftOutOf: none.map((l) => l.nuc) } : {}) };
 }
 
 /** Whether a place in the text lies inside a pair of round brackets (one never closed doesn't count). */

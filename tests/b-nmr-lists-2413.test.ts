@@ -36,6 +36,10 @@ describe('Typed NMR lists (coordinators #2413)', () => {
     for (const item of ['Ar (7.40, 7.30)', 'NH (8.10)', 'OMe (55.3, 3.80, 3.79)']) carbon(item, [], ofC(item));
     // (labels and groups with carbons keep theirs)
     read(`${C}C1 (170.5), C–2/6 (128.4), signals (77.2, 60.5), 14.1`, [170.5, 128.4, 77.2, 60.5, 14.1]);
+    for (const [item, shifts] of [
+      ['CH2 (29.7–29.1)', [[29.1, 29.7]]], ['Ar (140.2, 128.4, etc.)', [140.2, 128.4]], ['C=O (170.5 major, 169.8 minor)', [170.5, 169.8]], ['C6H5 (136.2, 128.4)', [136.2, 128.4]],
+      ['N-CH3 (35.2)', [35.2]], ['C(O) (169.1)', [169.1]], ['CH(OMe)2 (104.5, 53.2)', [104.5, 53.2]], ['Cα (55.2)', [55.2]], ['CH=CH2 (136.1, 114.2)', [136.1, 114.2]], ['N(nBu)4 (58.5, 23.9)', [58.5, 23.9]],
+    ] as [string, Shifts][]) expect([item, check(`${C}170.0, ${item}, 14.1`).shifts]).toEqual([item, [170, ...shifts, 14.1]]);
   });
   it('another atom’s shift and the literature’s in brackets are not read as carbons', () => {
     carbon('F-2 (141.2)', []);
@@ -48,6 +52,8 @@ describe('Typed NMR lists (coordinators #2413)', () => {
   it('an SI Project has the limits of Check NMR Data', () => {
     read(`${H}21.5 (s, 1H), 7.26 (s, 1H)`, [7.26], range('21.5'));
     read(`${C}170.0, -60.5, 14.1`, [170, 14.1], range('−60.5'));
+    // (each list by its own nucleus)
+    expect(si(`${H}7.26 (s, 1H). ${C}170.0, -60.5, 401.0, 14.1`)).toEqual({ shifts: [7.26, 170, 14.1], note: '−60.5 and 401.0 were left out: outside the range of this nucleus’s shifts.' });
     // (a hydride’s shift stays)
     read(`${H}7.26 (s, 1H), -25.3 (d, J = 8.0 Hz, 1H)`, [7.26, -25.3]);
   });
@@ -94,8 +100,9 @@ describe('Typed NMR lists (coordinators #2413)', () => {
     ] as [string, number[]][]) carbon(item, shifts);
     expect(readPeaks(`${C}170.0, Boc (28.3 × 3, 80.1)`).peaks[1].details).toBe('3C');
   });
-  it('a whole number beside a shift in a bracket is named, not dropped', () => {
-    carbon('Boc (80.1, -28)', [], ofC('Boc (80.1, -28)'));
+  it('a whole number beside a shift in a bracket is read, not dropped', () => {
+    carbon('Boc (80.1, -28)', [80.1, -28]);
+    carbon('C=O (170.5, 169)', [170.5, 169]);
   });
   it('half a proton in a group’s bracket is its count', () => {
     proton('CH2 (2.45, 0.5H)', [2.45]);
@@ -108,20 +115,26 @@ describe('Typed NMR lists (coordinators #2413)', () => {
   });
   it('infrared bands after a list are none of its shifts', () => {
     read(`${H}7.26 (s, 1H); ν = 2950 (m), 1715 (s) cm–1.`, [7.26]);
-    // (a frequency written with ν is no end of a list)
+    read(`${C}170.0, 14.1; νmax/cm−1 2950, 1715`, [170, 14.1]);
+    // (a frequency or a coupling written with ν is no end of a list)
+    read(`${H}7.26 (s, 1H), ν = 150 Hz, 2.10 (s, 3H)`, [7.26, 2.1]);
     read('1H NMR (ν = 400 MHz, CDCl3) δ 7.26 (s, 1H), 1.20 (s, 3H)', [7.26, 1.2]);
   });
   it('a remark on the literature or on the isomers hides no group after it', () => {
     carbon('C=O (170.5, lit. 170.9), Boc (80.1, 28.3)', [170.5, 80.1, 28.3]);
     for (const remark of ['in agreement with lit. values', 'reported as 2 rotamers']) carbon(`${remark}, Boc (80.1, 28.3)`, [80.1, 28.3]);
     // (a list of the literature's still does: named where its own shifts can't be told)
-    expect(check(`${C}170.5, 28.3, 14.1, lit. 170.4, Boc (28.4, 80.0)`).shifts).toEqual([170.5, 28.3, 14.1]);
+    expect(si(`${C}170.5, 28.3, 14.1, lit. 170.4, Boc (28.4, 80.0)`).shifts).toEqual([170.5, 28.3, 14.1]);
   });
   it('one number after “cf.” or “lit.” is no shift', () => {
     for (const remark of ['cf. 14.2', 'lit. 12']) carbon(`${remark}, Boc (80.1, 28.3)`, [80.1, 28.3]);
   });
   it('the literature’s own list after the measured one is left out', () => {
     read(`${C}170.0, 14.1; cf. lit. ${C}170.4, 14.5`, [170, 14.1]);
+    // (all of it, with a “;”, a line's end, a reference or a journal in it, and other data after it)
+    for (const lit of ['lit. 13C NMR (101 MHz; CDCl3) δ 170.4; 60.9; 14.5.', 'cf. lit. 13C NMR (101 MHz, CDCl3): δ 170.4, 60.5,\n21.0, 14.5', 'lit. 13C NMR (ref. 12): δ 170.4, 162.3 (d; J = 245 Hz), 14.5 (ref. 12).',
+      'lit. 13C NMR (J. Org. Chem. 2010, 75, 1234) δ 170.4, 14.5.', 'lit. ¹³C NMR (101 MHz, CDCl3) δ 170.4, 14.5']) read(`${C}170.0, 14.1; ${lit}`, [170, 14.1]);
+    read(`${H}7.26 (s, 1H); lit. 1H NMR (400 MHz, CDCl3) δ 7.30 (s, 1H); 1.25 (s, 3H). ${C}170.0, 14.1`, [7.26, 170, 14.1]);
   });
   it('a reference’s shift after a list is no shift of it', () => {
     read(`${C}170.0, 14.1; referenced to 77.16 ppm`, [170, 14.1]);
@@ -141,6 +154,6 @@ describe('Typed NMR lists (coordinators #2413)', () => {
     carbon('OMe (3.80)', [], ofC('OMe (3.80)'));
   });
   it('counts and ratios in brackets are not named as unread shifts', () => {
-    for (const item of ['carbons (12)', 'rotamers (85, 15)']) carbon(item, []);
+    for (const item of ['carbons (12)', 'rotamers (85, 15)', 'C(CH3)3 (9)']) carbon(item, []);
   });
 });

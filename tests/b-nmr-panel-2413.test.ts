@@ -87,6 +87,6 @@ describe('Check NMR Data ▸ two lists in one report', () => {
     p.paste('1H NMR (400 MHz, CDCl3) δ 3.70 (q, 2H), 1.22 (t, 3H). 13C NMR (101 MHz, CDCl3) δ 401.0.');
     p.press('.ck-run');
     await settle();
-    expect(document.body.textContent).toContain('401.0 was left out: outside the range of this nucleus’s shifts.');
+    expect(document.body.textContent).toContain('¹³C list: 401.0 was left out: outside the range of this nucleus’s shifts.');
   });
 });

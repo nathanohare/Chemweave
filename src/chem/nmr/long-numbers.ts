@@ -64,7 +64,7 @@ export interface LeftOut { range: string[]; groups: string[]; /** Numbers alone 
 export function standsAsShift(list: string, at: number, end: number): boolean {
   const before = list.slice(Math.max(0, at - 200), at), after = list.slice(end, end + 80);
   if (!/(?:^(?:\s{0,3}(?:[HC](?=[\s:=]))?\s{0,3}(?:\(?ppm\)?)?\s{0,3}[:=]?)|[,;δ\n]|δ\s?[HC]\s{0,3}[:=]?|δ\s{0,3}[:=]|(?:[\d)]|ppm)\s{1,3}and)\s{0,3}$/.test(before) || before.lastIndexOf('(') > before.lastIndexOf(')')) return false;
-  if (/\.\d/.test(list.slice(at, end))) return /^(?:C(?:q|H[23₂₃]?)?(?![A-Za-z\d]))?\s{0,3}(?:ppm\s{0,3})?(?:(?:br\s)?[sdtqm]\s{0,3}(?=$|[,;(\n.]))?(?:$|[,;(\n]|\.(?!\d)|and\s|[‒–—−-]\s{0,3}\d)/.test(after);
+  if (/\.\d/.test(list.slice(at, end))) return /^(?:C(?:q|H[23₂₃]?)?(?![A-Za-z\d]))?\s{0,3}(?:ppm\s{0,3})?(?:(?:br\s)?[sdtqm]\s{0,3}(?=$|[,;(\n.]))?(?:$|[,;(\n]|\.(?!\d)|and\s|[‒–—−-]\s{0,3}[−-]?\d)/.test(after);
   // (with its group in a bracket, "401 (C=O)", or at one end of the list, "401, 170.0", "14.1, 401.")
   if (end - at === 3 && (/^\s{0,3}\(\s?(?:C=[ONSC]|CO|C[qH]?|CH[23₂₃]|C-?\d{1,2})\s?\)/.test(after) || (!/[\d)]/.test(before.replace(/^\s{0,3}[HC]\s/, '')) && /^\s{0,3}(?:ppm\s{0,3})?,\s{0,3}\d{1,3}\.\d/.test(after)) || (/\d\s{0,3}(?:\([^()]{0,40}\)\s{0,3})?,\s{0,3}$/.test(before) && /^\s{0,3}(?:ppm\s{0,3})?(?:$|\.\s{0,3}$)/.test(after)))) return true;
   return /^\s{0,3}\((?:[^()]{0,40}[\s,;])?\d{1,2}\s?[HC](?![A-Za-z\d])/.test(after) || (/,\s{0,3}$/.test(before) && /^\s{0,3}(?:ppm\s{0,3})?,\s{0,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;.(]|$))/.test(after));

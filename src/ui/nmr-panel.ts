@@ -1005,7 +1005,7 @@ export class NmrPanel {
     const ta = d.querySelector<HTMLTextAreaElement>('.ck-box textarea');
     if (ta) st.text = ta.value;
     if (!s) return;
-    const text = st.text, { lists, leftOut } = parsePeakReport(text);
+    const text = st.text, { lists, leftOut, leftOutOf } = parsePeakReport(text);
     if (!lists.length) { if (!again) this.host.flash(leftOut.length ? `No peaks found. ${leftOut.join(' ')}` : 'No peaks found. Paste a list such as ¹H NMR (400 MHz, CDCl₃) δ 7.26 (s, 1H).'); return; }
     const made = new Map<CheckNucleus, CheckEntry>();
     const imported = await importedForCheck(this.host.importedTables?.bind(this.host));
@@ -1021,7 +1021,7 @@ export class NmrPanel {
       made.set(list.nuc, { list, res, pred: rows, rowIdx, basis, note });
     }
     // (what another list of the report left out, where that one had no peak to show it with)
-    for (const text of leftOut) made.values().next().value?.res.findings.push({ severity: 'info', text });
+    leftOut.forEach((note, k) => made.values().next().value?.res.findings.push({ severity: 'info', text: `${leftOutOf?.[k] === '1H' ? '¹H' : '¹³C'} list: ${note}` }));
     // (a newer prediction of this structure came meanwhile: its own check follows)
     // (or the paste box was opened: it stays open, with what is typed in it; and a list checked since stays)
     if (again && (this.shown.get(i) !== s || st.editing || st.checked !== was)) return;

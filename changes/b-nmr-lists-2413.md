@@ -11,7 +11,7 @@ Fixed: SI Projects read the carbons of more groups: ethyl, ester, acid, triflate
 Fixed: SI Projects read the carbons of "(CH3)3C", "(CH3)3Si", "CON(CH3)2" and "PO(OEt)2".
 Fixed: SI Projects read a methyl carbon below 0 ppm, "CH3 (-1.1)".
 Fixed: SI Projects read a group's bracket that has "~", "br", "× 3", "[2C]", a last comma or four decimals in it.
-Fixed: A whole number beside a decimal shift in a group's bracket, "Boc (80.1, -28)", is no longer dropped without a word.
+Fixed: A whole number beside a decimal shift in a group's bracket, "Boc (80.1, -28)", is read instead of dropped without a word.
 Fixed: SI Projects read "CH2 (2.45, 0.5H)".
 Fixed: The position number of a group, the 2 of "2-Py (149.9, 123.8)" or the 3 of "3-H (8.10)", is no longer read as a shift.
 Fixed: SI Projects no longer read infrared bands after an NMR list, "ν = 2950 (m), 1715 (s)", as shifts.
