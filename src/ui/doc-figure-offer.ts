@@ -38,8 +38,10 @@ export function plainStructures(t: DocText): number[] {
 function marksApart(runs: TextRun[]): (from: number, to: number) => boolean {
   let i = 0, at = 0;
   return (from, to) => {
+    // bounded: i only goes up, to the number of runs
     while (i < runs.length && at + runs[i].text.length <= from) at += runs[i++].text.length;
     const first = runs[i];
+    // bounded: k goes up by one, to the number of runs
     for (let k = i, p = at; k < runs.length && p < to; p += runs[k++].text.length) if (runs[k].rev !== undefined || !sameData(runs[k].cmt, first.cmt)) return true;
     return false;
   };
