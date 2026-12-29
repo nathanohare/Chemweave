@@ -12,7 +12,7 @@ import { GROUP_13, SYMBOLS, elementNumber, hasImplicitH, hypervalentAnionMax, im
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, groupBeyondText, isGenericLabel, isOwnName, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph, oxoanionOxygens, wholeNitrate, startsWithOxide } from './labels';
-import { unsaidWedges } from './label-sides';
+import { arrowStart, unsaidWedges } from './label-sides';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
 import { onContactsOnly, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
@@ -1056,6 +1056,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const metals = (doc.adj.get(id) ?? []).filter((bid) => { const x = doc.bonds.get(bid)!; return gives(x) && inSet.has(x.a1 === id ? x.a2 : x.a1) && !(x.a1 === id ? x.beginAttach : x.endAttach); }).sort((x, y) => x - y);
       return (L ? L.base : attach.get(id)!) + onO[Math.min(Math.max(0, metals.indexOf(b.id)), onO.length - 1)];
     }
+    // (a dative bond from a label with other bonds, CHOH's to Pd: from its O, not the carbon those are on)
+    const from = id === b.a1 && b.display === 'dative' ? arrowStart(doc, b) : 0;
+    if (from && from < (L?.n ?? far?.graph.atoms.length ?? 1)) return attach.get(id)! + from;
     // (a dative bond takes none of the atom's valence, any other its order)
     const takes = dative.has(b.id) || ateLater.has(b.id) ? 0 : joinValence(b), toM = otherIsMetal(doc, b, id);
     // (in the label as it was read, without this bond)
@@ -1583,7 +1586,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const shown = doc.degree(id) > 1 && (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order === 2 || wedgeEnd(doc, b)?.at === id; });
     if (files || marked || shown || bridgeEnd.has(id)) {
       // (not by a hydrogen or an ionic bond, which is no side of the label's own, but for the ionic one of a diazoalkane's N2 to its metal)
-      const joins = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.display !== 'hydrogen' && (b.display !== 'ionic' || b.id === bridgeEnd.get(id)?.gives));
+      // (nor, where a wedge or double bond is read by it, by a dative bond from its group: sideBonds)
+      const sides = new Set(shown || bridgeEnd.has(id) ? sideBonds(doc, id) : []);
+      const joins = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => (sides.size ? sides.has(b.id) : b.display !== 'hydrogen' && b.display !== 'ionic') || b.id === bridgeEnd.get(id)?.gives);
       const near = joins.map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => inSet.has(n)).map((n) => stand?.moves.get(n) ?? doc.atoms.get(n)!);
       const mx = near.reduce((t, p) => t + (p.x - first.x) / L, 0) / (near.length || 1), my = near.reduce((t, p) => t - (p.y - first.y) / L, 0) / (near.length || 1);
       const len = Math.hypot(x - mx, y - my);
@@ -2274,8 +2279,23 @@ export function extraMarks(doc: Doc, id: number, z: number): number[] {
   const lines = sideBonds(doc, id).every((bid) => doc.bonds.get(bid)!.order === 1) ? marksAround(doc, id) : null, kept = lines && keptMark(lines);
   return (lines ?? []).filter((l) => l.up && l.bid !== kept).map((l) => l.bid);
 }
-/** The bonds of an atom that take a side round it: not a hydrogen or ionic one. */
-export const sideBonds = (doc: Doc, id: number): number[] => (doc.adj.get(id) ?? []).filter((bid) => !['hydrogen', 'ionic'].includes(doc.bonds.get(bid)!.display ?? ''));
+/**
+ * The bonds of an atom that take a side round it: not a hydrogen or ionic one, nor one from a later atom of its label, the O of CHOH on Pd, nor a
+ * dative or partial one at a label's carbon: where the metal stands doesn't say which side the OH is on.
+ */
+export const sideBonds = (doc: Doc, id: number): number[] => {
+  const a = doc.atoms.get(id)!, drawn = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.display !== 'hydrogen' && b.display !== 'ionic');
+  if (!a.label || drawn.length < 2) return drawn.map((b) => b.id);
+  const ch = (b: Bond) => (b.a1 === id ? b.beginAttach : b.endAttach);
+  if (!drawn.some((b) => outsideValence(b) || ch(b))) return drawn.map((b) => b.id);
+  const own = valenceOfBonds(drawn.filter((b) => !outsideValence(b)).map((b) => b.order)), text = !groupBeyondText(a) && !labelBridge(doc, a);
+  const carbon = atomLabelGraph(a, own)?.atoms[0].z === 6;
+  return drawn.filter((b) => {
+    if (outsideValence(b) && (carbon || (b.a1 === id && arrowStart(doc, b)))) return false;
+    const at = text ? ch(b) : undefined;
+    return !at || !labelJoinAt(a.label!, own, at, joinValence(b), otherIsMetal(doc, b, id)).k;
+  }).map((b) => b.id);
+};
 
 /** A bond at an atom: its direction on the page (y up), and 1 for a wedge from the atom, −1 for a hash, 0 for any other line. */
 interface Mark { bid: number; ang: number; up: number }
