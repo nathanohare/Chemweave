@@ -5,11 +5,11 @@
 
 /**
  * The pages of Edit ▸ Settings, as the Settings window names them: the titles of SETTINGS_PAGES in
- * src/main.ts and APPS_PAGE_TITLE in src/ui/file-types-page.ts (kept in step by hand; a test checks).
+ * src/main.ts (kept in step by hand; a test checks).
  */
 export const SETTINGS_PAGE_NAMES = ['General', 'Typing and Proofing', 'Keyboard Shortcuts', 'Appearance and Colors', 'Ribbon, Toolboxes and Bars',
   'Canvas Page and Navigation', 'Structure Drawing', 'Drawing Style', 'Schemes and Reactions', 'Newman Projections', 'Analysis', 'NMR Prediction',
-  'Documents, Sheets and Export', 'AutoSave and Recovery', 'AI and Online', 'Apps and System'];
+  'Documents, Sheets and Export', 'AutoSave and Recovery', 'AI and Online'];
 export const SETTINGS_PAGE_USE = 'the name of a real page of Edit ▸ Settings';
 
 /** Words the style guide replaces, with the rule and the word to use instead. Case-insensitive. */
@@ -39,5 +39,5 @@ export const BANNED = [
   // below, in the same order (tests/shell-lows-935.test.ts checks both against src/main.ts) (an SI
   // project's own Project Settings window has pages of its own, as Windows Settings and a website's
   // settings, "zotero.org ▸ Settings", have theirs)
-  { re: /(?<!(?:Project|Windows|\.org ▸) )\bSettings…? ▸ (?!(?:General|Typing and Proofing|Keyboard Shortcuts|Appearance and Colors|Ribbon, Toolboxes and Bars|Canvas Page and Navigation|Structure Drawing|Drawing Style|Schemes and Reactions|Newman Projections|Analysis|NMR Prediction|Documents, Sheets and Export|AutoSave and Recovery|AI and Online|Apps and System)(?![\w-]| [A-Z]))[A-Z][\w-]*(?: [A-Z][\w-]*)*/, rule: 'S70', use: SETTINGS_PAGE_USE },
+  { re: /(?<!(?:Project|Windows|\.org ▸) )\bSettings…? ▸ (?!(?:General|Typing and Proofing|Keyboard Shortcuts|Appearance and Colors|Ribbon, Toolboxes and Bars|Canvas Page and Navigation|Structure Drawing|Drawing Style|Schemes and Reactions|Newman Projections|Analysis|NMR Prediction|Documents, Sheets and Export|AutoSave and Recovery|AI and Online)(?![\w-]| [A-Z]))[A-Z][\w-]*(?: [A-Z][\w-]*)*/, rule: 'S70', use: SETTINGS_PAGE_USE },
 ];
