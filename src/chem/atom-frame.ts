@@ -12,18 +12,10 @@ const dot3 = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const unit3 = (a: V3): V3 | null => { const l = Math.hypot(a[0], a[1], a[2]); return l > 1e-9 && Number.isFinite(l) ? [a[0] / l, a[1] / l, a[2] / l] : null; };
 const place = (doc: Doc, id: number): V3 | null => { const a = doc.atoms.get(id); return a ? [a.x, a.y, a.depth ?? 0] : null; };
 
-/**
- * Whether an atom or one bonded to it has a place in depth: it is on a structure turned in perspective. Not on one that
- * is all in one plane with the page, a flat molecule turned over (180°) with the Perspective tools, which is as flat as before.
- */
+/** Whether an atom or one bonded to it has a place in depth: it is on a structure turned in perspective. */
 export function inPerspective(doc: Doc, id: number): boolean {
-  const near = [doc.atoms.get(id), ...doc.neighbors(id)].flatMap((a) => (a ? [a] : []));
-  if (!near.some((a) => a.depth !== undefined)) return false;
-  const level = near[0].depth ?? 0, flat = LEVEL * doc.style.bondLength, off = (a: { depth?: number }) => Math.abs((a.depth ?? 0) - level) > flat;
-  return near.some(off) || [...doc.fragmentOf(id)].some((x) => off(doc.atoms.get(x)!));
+  return doc.atoms.get(id)?.depth !== undefined || doc.neighbors(id).some((n) => n.depth !== undefined);
 }
-/** The most that two atoms of a flat molecule differ in depth, in bond lengths: rounding only. */
-const LEVEL = 1e-3;
 
 /** The frame a pin's atoms make in space (chem/pins.ts makes the same one on the page): along the first bond, across it toward the third atom, and square to both. */
 function frame3(doc: Doc, ref: readonly number[]): [V3, V3, V3] | null {

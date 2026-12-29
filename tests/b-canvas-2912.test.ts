@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Low-severity fixes in the Canvas and on slides: animations of a structure whose first atom is erased, the preview of a template on a
-// ring, ions and electrons typed over an arrow, the way a p orbital starts, a flat molecule turned over, the bond menu and a picture held in a
+// ring, ions and electrons typed over an arrow, the way a p orbital starts, the bond menu and a picture held in a
 // bitmap. The structures (benzene, allene, butadiene) are drawn for their shape alone.
 // no source needed: no chemistry values, only how things are drawn, except where a test names its source
 
@@ -17,11 +17,10 @@ import { Renderer } from '../src/render/renderer';
 import { Editor } from '../src/editor/editor';
 import { textRuns } from '../src/chem/arrow-text';
 import { pageAngle } from '../src/chem/pi-orbitals';
-import { inPerspective } from '../src/chem/atom-frame';
 import { pictureDataUrl } from '../src/render/images';
 import { bytesDataUrl } from '../src/sheet/sheet-objects';
 import { rasterSize } from '../src/render/image-header';
-import { build, polyene, sixRing, turn } from './orbital-kit';
+import { build, polyene, sixRing } from './orbital-kit';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
@@ -130,21 +129,6 @@ describe('a p orbital', () => {
     expect(upright([[0, 0], [14, 0], [28, 0]], [2, 2])).toEqual([0, 0, 0]);
     // (a carbon with single bonds only: up the page)
     expect(upright([[0, 0], [0, 14], [0, 28]], [1, 1])).toEqual([0, 0, 0]);
-  });
-});
-
-describe('a flat molecule turned with the Perspective tools', () => {
-  it('is flat again when it is turned right over', () => {
-    const { doc, atoms } = polyene(4);
-    const tilted = () => atoms.map((id) => inPerspective(doc, id));
-    turn(doc, [0, 1, 0], 180);
-    expect(tilted()).toEqual([false, false, false, false]);
-    turn(doc, [0, 1, 0], 40);
-    expect(tilted()).toEqual([true, true, true, true]);
-    // (about the line of a bond: the atoms on it are level with each other, and the molecule is not)
-    const ring = sixRing();
-    turn(ring.doc, [0, 1, 0], 60);
-    expect(ring.atoms.every((id) => inPerspective(ring.doc, id))).toBe(true);
   });
 });
 
