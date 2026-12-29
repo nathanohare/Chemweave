@@ -3557,7 +3557,7 @@ export function stepArrowNotes(r: Arrow, by = 'this file'): string[] {
 /** What a step's arrow says that its species written as a reaction SMILES don't, in a few words ('' for an ordinary arrow). */
 export function arrowWords(r: Arrow): string {
   const kind = r.shaftSpacing ? 'retrosynthetic' : r.equilibrium ? 'equilibrium' : r.tailStyle === 'full' ? 'resonance' : '';
-  return [r.noGo ? 'no-go, crossed out: the reaction does not take place' : '', r.line === 'dashed' ? 'dashed' : '', kind].filter(Boolean).join(', ');
+  return [r.noGo ? 'no-go, crossed out: the reaction does not take place' : '', r.dipole ? 'dipole' : '', r.line && r.line !== 'solid' ? r.line : '', kind !== 'retrosynthetic' && r.headType && r.headType !== 'solid' ? `${r.headType} head` : '', kind].filter(Boolean).join(', ');
 }
 /** A note for arrows a file holds no place for at all (CML: one outside a reaction). */
 const arrowsLeftNote = (n: number) => (n ? [`${n === 1 ? 'an arrow' : `${n} arrows`} outside the reaction left out (this file keeps an arrow only as a reaction)`] : []);

@@ -2297,17 +2297,17 @@ class DocxWriter {
   }
 
   private async makeDrawingPicture(o: Extract<DocObject, { kind: 'drawing' }>, svg: boolean): ReturnType<DocxDeps['picture']> {
-    let pic: Awaited<ReturnType<DocxDeps['picture']>> = null;
+    let pic: Awaited<ReturnType<DocxDeps['picture']>> = null, scale = 1;
     try {
       // (a structure repeated in the document, its contents and frame the same, is drawn once for this save: the pictures
       // and the EMF are a function of them and the style; each use still gets its own part and relationships. A picture
       // that failed is not kept: it is asked for again. One enlarged here with a cropped picture in it is a picture of its
       // own, sharp enough for its size; so is one with no SVG, for a ChemDraw object)
-      const scale = cutsPictures(o.contents) ? Math.max(1, pictureScale(o.scale)) : 1;
+      scale = cutsPictures(o.contents) ? Math.max(1, pictureScale(o.scale)) : 1;
       const want: PictureWant = { ...(svg ? {} : { svg: false }), ...(scale > 1 ? { scale } : {}) };
       pic = (await this.drawn.get(drawingKey(o.contents, [o.frame, want]), () => this.deps.picture(o.contents, this.t.drawingStyle, o.frame, want))) ?? null;
     } catch { pic = null; }
-    if (pic) { if (pic.note) this.deps.warn?.(pic.note); return await this.readableFlipped(o, pic).catch(() => null) ?? pic; }
+    if (pic) { if (pic.note) this.deps.warn?.(pic.note); return await this.readableFlipped(o, pic, scale).catch(() => null) ?? pic; }
     // (a figure still waiting for its structures has nothing to show)
     if (emptyContents(o.contents)) return null;
     this.deps.warn?.(PICTURE_STANDIN_NOTE);
@@ -2319,11 +2319,11 @@ class DocxWriter {
    * mirror writing: the picture is made of the figure as it is seen here (flippedAsDrawn) and turned over, and Word's flip
    * turns it back. The flip stays the figure's own, for opening it again. Null for a figure it isn't needed for, or that can't be made so.
    */
-  private async readableFlipped(o: Extract<DocObject, { kind: 'drawing' }>, pic: NonNullable<Awaited<ReturnType<DocxDeps['picture']>>>): ReturnType<DocxDeps['picture']> {
+  private async readableFlipped(o: Extract<DocObject, { kind: 'drawing' }>, pic: NonNullable<Awaited<ReturnType<DocxDeps['picture']>>>, scale: number): ReturnType<DocxDeps['picture']> {
     const { svgToPng } = this.deps, { x, y, w, h } = pic, style = this.t.drawingStyle;
     if (!svgToPng || !pic.svg) return null;
     const seen = flippedAsDrawn(o, style, () => (x === undefined || y === undefined ? null : { x, y, w, h }));
-    const got = seen && await this.deps.picture(seen.contents, style, seen.frame);
+    const got = seen && await this.deps.picture(seen.contents, style, seen.frame, scale > 1 ? { scale } : {});
     // (a diagram's shapes go in as a group of the plain picture's size, so its picture has to keep that)
     if (!got?.svg || (!o.contents.atoms.length && (Math.abs(got.w - w) > 0.5 || Math.abs(got.h - h) > 0.5))) return null;
     const svg = mirroredSvg(got.svg, !!o.flipV);

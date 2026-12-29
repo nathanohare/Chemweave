@@ -60,6 +60,8 @@ describe('a step copied as a reaction SMILES', () => {
     expect(formats.arrowWords(arrow({}))).toBe('');
     expect(formats.arrowWords(arrow({ noGo: true }))).toContain('no-go');
     expect(formats.arrowWords(arrow({ equilibrium: true }))).toBe('equilibrium');
+    expect(formats.arrowWords(arrow({ line: 'bold' }))).toBe('bold');
+    expect(formats.arrowWords(arrow({ line: 'wavy', headType: 'hollow' }))).toBe('wavy, hollow head');
   });
 });
 

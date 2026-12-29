@@ -12899,7 +12899,7 @@ async function doneCellStructure(): Promise<void> {
   finishCellStructure(true);
 }
 
-function editCellStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style: DocStyle = sheetStyle(), inPlace?: InPlace, area?: () => DOMRect | null, beside?: HTMLElement | null): void {
+function editCellStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style: DocStyle = sheetStyle(), inPlace?: InPlace, area?: () => DOMRect | null, beside?: HTMLElement | null, box?: string): void {
   finishCellStructure(true);
   // (the tab the drawing area is for: a canvas live beside a document in split screen, once
   // clicked, rather than the document; asked before cellEdit is set, which gives the keys back)
@@ -12927,7 +12927,7 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   editor.finishUnfinished();
   doc.swap(drawing);
   // the drawing beside (split view) waits in `drawing`, its zoom kept for after
-  cellEdit = { done, from: contents, saved: drawing, view: { ...renderer.view }, owner: boxOwners.open(owner, title, contents) };
+  cellEdit = { done, from: contents, saved: drawing, view: { ...renderer.view }, owner: boxOwners.open(owner, title, contents, box) };
   ws.aside = ws.pane ? drawing : null;
   // (the tab showing has the keys again while the structure is drawn: File ▸ AutoSave shows its own)
   tickAutoSave();
@@ -13423,7 +13423,7 @@ function loadSiMode(): Promise<SiMode> {
         const form = d ? polymerForm(d, [...d.atoms.keys()]) : null;
         return form ? polymerFrom(form) : undefined;
       },
-      editStructure: (contents, title, done, style) => editCellStructure(contents, title, done, style ?? siStyleNow()),
+      editStructure: (contents, title, done, style, place) => editCellStructure(contents, title, done, style ?? siStyleNow(), undefined, undefined, undefined, place),
       chooseDrawingStyle: async (current, note) => {
         const got = await editDrawingStyle({
           current, own: ownStyles, kindPlural: 'SI projects', where: 'this SI project', isDefault: false, hasStructures: false, noForNew: true, note,

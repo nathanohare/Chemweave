@@ -44,6 +44,18 @@ describe('something restored from the Trash after the others were moved', () => 
     await restoreFromTrash(p, (await listTrash(p))[0].id);
     expect(names()).toBe('DABC');
   });
+  it('goes before the first of its old neighbors when it was the first of them, not to the top', async () => {
+    const { p, data } = await project(), ids: string[] = [];
+    for (const n of ['A', 'B', 'C']) ids.push((await p.addCompound(data, undefined, n)).id);
+    await p.deleteCompound(ids[0]);
+    await p.moveCompound(ids[1], data, 1);
+    await restoreFromTrash(p, (await listTrash(p))[0].id);
+    ids.push((await p.addCompound(data, undefined, 'D')).id);
+    await p.moveCompound(ids[3], data, 0);
+    await p.deleteCompound(ids[0]);
+    await restoreFromTrash(p, (await listTrash(p))[0].id);
+    expect(p.section(data).items.map((x) => 'ABCD'[ids.indexOf(x.id)]).join('')).toMatch(/^D.*AB/);
+  });
   it('goes back between its old neighbors: a section', async () => {
     const { p } = await project(), ids: Record<string, string> = {};
     for (const n of ['A', 'B', 'C', 'D']) ids[n] = (await p.addSection('text', n)).id;

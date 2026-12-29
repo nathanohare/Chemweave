@@ -86,7 +86,7 @@ export function mostlyWater(written: string): boolean {
 
 /** A ratio before a mixture of D2O and water, "1:9 D2O/H2O", "1:9 (v/v) D2O/H2O", and one after it, "H2O/D2O 0.5:9.5". */
 const RATIO_THEN_WATERS = /(^|[^\w.,:/])(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)\)?\s{0,3}(?:\(?v\/v\)?\s{0,3})?(?:mixture\s{1,3}of\s{1,3}|in\s{1,3})?(D[2₂]O|H[2₂]O|deuterium oxide|water)(?:\s{0,3}[/:+‒–—−-]\s{0,3}|\s{1,3}(?:and|with)\s{1,3})(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])/gi;
-const WATERS_THEN_RATIO = /(^|[^\w.,:/])(D[2₂]O|H[2₂]O|deuterium oxide|water)(?:\s{0,3}[/:+‒–—−-]\s{0,3}|\s{1,3}(?:and|with)\s{1,3})(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])[\s,(=]{0,4}(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)(?![\d.]|:\d|\s{0,3}\((?!v\/v)|\s{0,3}ppm)(?:(?:\s{0,2}v\/v)?\s{0,2}\))?/gi;
+const WATERS_THEN_RATIO = /(^|[^\w.,:/])(D[2₂]O|H[2₂]O|deuterium oxide|water)(?:\s{0,3}[/:+‒–—−-]\s{0,3}|\s{1,3}(?:and|with)\s{1,3})(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])[\s,(=]{0,4}(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)(?![\d.]|:\d|\s{0,3}\((?!v\/v)|\s{0,3}(?:ppm|MHz))(?:(?:\s{0,2}v\/v)?\s{0,2}\))?/gi;
 /** The text with each ratio of D2O and water told by their order, the larger part first, as mostlyWater reads a mixture with no
  *  numbers: "1:9 D2O/H2O" is "H2O/D2O". A ratio's numbers are taken out of a report later, as they are no shifts. */
 export function ratioAsOrder(text: string): string {

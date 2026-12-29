@@ -287,10 +287,10 @@ const picturesOf = (entry: unknown): string[] => {
 };
 /** X-ray structures under one compound in the order they print: their anchor_order, then their names. */
 const anchorOrder = (s: SiSection): number => (Number.isSafeInteger(s.data.anchor_order) ? (s.data.anchor_order as number) : 0);
-/** `x` in `list` again, after the nearest of those before it in `was` that is still there (first when none is). */
+/** `x` in `list` again, after the nearest of those before it in `was` that is still there; when none is, before the nearest of those after it, or first. */
 const putAfter = <T>(list: T[], was: readonly T[], x: T): void => {
-  const before = was.slice(0, was.indexOf(x)).reverse().find((y) => list.includes(y));
-  list.splice(before === undefined ? 0 : list.indexOf(before) + 1, 0, x);
+  const i = was.indexOf(x), there = (y: T) => list.includes(y), before = was.slice(0, i).reverse().find(there), next = before === undefined ? was.slice(i + 1).find(there) : undefined;
+  list.splice(before !== undefined ? list.indexOf(before) + 1 : next !== undefined ? list.indexOf(next) : 0, 0, x);
 };
 /**
  * `x` in `list` among those it stood between (`siblings`: their IDs then, with its own): others can have been moved, put in or taken out

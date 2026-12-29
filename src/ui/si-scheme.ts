@@ -37,7 +37,8 @@ export interface SiSchemeHost {
   pictureOf(mol: string): string | null;
   /** A drawing as SVG markup (its size in points). */
   drawingSvg(c: Contents): string | null;
-  editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void): void;
+  /** `place`: the box it is drawn in, where its title names no one place (BoxOwners). */
+  editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, place?: string): void;
   readClipboard(): Promise<Pasted>;
   idOf(c: SiCompound): string;
   /** A box or step was picked: the Scheme tab shows what it can do. */
@@ -500,7 +501,7 @@ export class SiSchemePage {
           const m = this.host.molfileOf(got);
           if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
           void this.putStructure('Draw Structure', str(b.id), m.molblock, mol, !!c, m.notes ?? []);
-        });
+        }, c ? undefined : `box ${str(b.id)} of ${k.id}`);
         return;
       }
       case 'paste': {

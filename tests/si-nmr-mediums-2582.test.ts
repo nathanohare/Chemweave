@@ -31,11 +31,14 @@ describe('what a drawing in a box keeps (a pasted peak report)', () => {
     expect(owners.open({}, 'Figure', ethanol(1))).not.toBe(own);
   });
   it('is one box\'s of an SI scheme, not that of another with the same label', () => {
-    expect(readFileSync('src/ui/si-scheme.ts', 'utf8')).toContain('`${str(b.label)} (Scheme)`');
+    expect(readFileSync('src/ui/si-scheme.ts', 'utf8')).toContain('c ? undefined : `box ${str(b.id)} of ${k.id}`');
     const owners = new BoxOwners(), tab = {}, other = ethanol(1); other.atoms[2].z = 7;
-    const own = owners.open(tab, 'SM (Scheme)', ethanol(1));
-    expect(owners.open(tab, 'SM (Scheme)', other)).not.toBe(own);
-    expect(owners.open(tab, 'SM (Scheme)', ethanol(9))).toBe(own);
+    const open = owners.open.bind(owners) as (tab: object, title: string, contents: object, place: string) => object;
+    const own = open(tab, 'SM (Scheme)', ethanol(1), 'box b1 of s1');
+    expect(open(tab, 'SM (Scheme)', other, 'box b2 of s1')).not.toBe(own);
+    expect(open(tab, 'SM (Scheme)', ethanol(1), 'box b1 of s2')).not.toBe(own);
+    // (its own again however it was drawn since, and however its file gives it back)
+    expect(open(tab, 'SM (Scheme)', ethanol(9, 0, 6), 'box b1 of s1')).toBe(own);
   });
 });
 
@@ -45,6 +48,9 @@ describe('a mixture of D2O and water in a report', () => {
     const read = (head: string) => { const [l] = parsePeakReport(head + peaks).lists; return [l.solvent, !!l.water]; };
     for (const head of ['1H NMR in H2O/D2O 9:1 (600 MHz)', 'H2O/D2O 9:1,', '600 MHz, H2O/D2O 9:1,', '1H NMR (600 MHz, 9:1 in H2O/D2O)', '1H NMR (600 MHz, H2O/D2O 540:60)']) expect(read(head), head).toEqual(['D2O', true]);
     for (const head of ['1H NMR in H2O/D2O 1:9 (600 MHz)', '1H NMR (600 MHz, 1:9 in H2O/D2O)', '1H NMR (600 MHz, H2O/D2O 60:540)', '1H NMR (600 MHz, D2O)', '1H NMR in D2O (600 MHz)']) expect(read(head), head).toEqual(['D2O', false]);
+    // (two frequencies after the waters are no ratio of theirs; and with another solvent they are not the solvent)
+    for (const head of ['1H NMR (H2O/D2O, 600/151 MHz)', '1H NMR (D2O/H2O 300/75 MHz)', '1H and 13C NMR (H2O/D2O 500/126 MHz)']) expect(read(head)[0], head).toBe('D2O');
+    for (const head of ['1H NMR in CD3OD/D2O 9:1 (600 MHz)', '1H NMR in CD3CN/D2O 1:1 (600 MHz)', '1H NMR in D2O/CD3OD 1:4 (600 MHz)', '1H NMR in C6D6/D2O 9:1 (600 MHz)']) expect(read(head)[0], head).not.toBe('D2O');
   });
 });
 
@@ -60,6 +66,7 @@ describe('a count before a group with its shift', () => {
 describe('two NMR yields in one sentence', () => {
   it('are taken in the order of the text, each with its own isolated yield', () => {
     expect(parseValues('The reaction gave 2a in 95% NMR yield, along with the dimer in 10% yield by NMR (8% isolated).')).toEqual({ yield_nmr: '95', alternative_results: ['8% isolated'] });
+    expect(parseValues('<5% NMR yield; 95% yield by NMR (85% isolated)')).toMatchObject({ yield_nmr: '95' });
     expect(parseValues('3a, 95% NMR yield (85% isolated)')).toEqual({ yield_nmr: '95', yield: '85' });
   });
 });

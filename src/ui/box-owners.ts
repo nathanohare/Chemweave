@@ -7,8 +7,8 @@ import type { Vec } from '../geom';
 
 /** Titles that name no one place: such a drawing is told by its contents instead. */
 const PLAIN_TITLES: ReadonlySet<string> = new Set(['Figure', 'Structure', 'New Structure', 'New structure', 'Search Structure', 'Draw Group', 'Structure in the conditions', 'Scheme structure', 'Table cell picture']);
-/** Titles that every Smart Scheme, Energy Diagram, reading of ink or sheet of a tab, or box of an SI scheme with that label, uses alike. */
-const SHARED_TITLE = /\((?:Smart Scheme|Energy Diagram|Scheme)\)$|^Item \d+$|^Draw the part to look for in column /;
+/** Titles that every Smart Scheme, Energy Diagram, reading of ink or sheet of a tab uses alike. */
+const SHARED_TITLE = /\((?:Smart Scheme|Energy Diagram)\)$|^Item \d+$|^Draw the part to look for in column /;
 
 export class BoxOwners {
   private titled = new WeakMap<object, Map<string, object>>();
@@ -18,8 +18,9 @@ export class BoxOwners {
   /** The drawings of a tab's structures told by their contents, by title and what is bonded to what, each with where its atoms are. */
   private spots = new WeakMap<object, Map<string, { at: Vec[]; owner: object }[]>>();
 
-  /** The owner of the structure opened from a tab: by its title ("Structure in B3 (Sheet1)", "3a Aspirin"), else by the contents it is drawn from. */
-  open(tab: object, title: string, contents: object | null): object {
+  /** The owner of the structure opened from a tab: by its `place` where that is given, or its title ("Structure in B3 (Sheet1)", "3a Aspirin"), else by the contents it is drawn from. */
+  open(tab: object, title: string, contents: object | null, place?: string): object {
+    if (place) return this.named(tab, `place ${place}`) ?? this.name(tab, `place ${place}`, {});
     if (!PLAIN_TITLES.has(title) && !SHARED_TITLE.test(title)) return this.named(tab, title) ?? this.name(tab, title, {});
     // (contents read again, after an Undo or from the file, are another object with the same drawing in it)
     const same = contents && this.drawn.get(contents);
