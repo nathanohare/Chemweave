@@ -5,6 +5,10 @@
 
 import { oneSpace } from '../text/space-runs';
 import { guardedAt } from '../regex-behind';
+// (kept there because the script that builds the compound tables loads that file in Node, where it can import nothing)
+import { SLASH_REMARK, ofASolution, saidInSolution, solutionNamed } from '../kb/pubchem-record';
+
+export { SLASH_REMARK, solutionNamed };
 
 export const num = (s: string): number => Number(s.replace('−', '-').replace(/[\s,]/g, ''));
 /** Up to `d` decimals, without trailing zeros. */
@@ -34,8 +38,8 @@ export const joinedMinus = (s: string): string => s.replace(/(^|[,;:(=<>~≈]|\d
 export type Change = 'decomposes' | 'sublimes' | 'explodes';
 // (a compound that is explosive explodes at no temperature given)
 const CHANGES = /\b(?:dec(?![a-z])|decomp|subl(?![a-z])|sublim|explod|explosion)/gi;
-/** What stands right before a change that is denied: "does not (readily) decompose", "no (sign of) decomposition", "without decomposition". */
-const DENIED = /\b(?:(?:does|do|did|will|would) not (?:(?:readily|easily|noticeably|appreciably) )?|(no|without) (?:(?:any|sign of|signs of|noticeable|appreciable|significant|apparent|visible|thermal) ){0,2})$/i;
+/** What stands right before a change that is denied: "does not (readily) decompose", "no (sign of) decomposition", "without decomposition", "not with decomposition". */
+const DENIED = /\b(?:(?:does|do|did|will|would) not (?:(?:readily|easily|noticeably|appreciably) )?|(?:(no|without)|not with) (?:(?:any|sign of|signs of|onset of|evidence of|noticeable|appreciable|significant|apparent|visible|thermal) ){0,2})$/i;
 /** What else a denial names before its last change: the "decomposition or " of "no decomposition or sublimation", the "melt, sublime or " of "does not melt, sublime or decompose"; not "does not melt, decomposes". */
 const LISTED = /(?:(?:melt|boil|dec|subl|explo)[a-z]{0,10}\.?, ){0,3}(?:melt|boil|dec|subl|explo)[a-z]{0,10}\.?,? n?or (?:any )?$/i;
 /** The denial that ends right before a change, past what else it denies. */
@@ -52,12 +56,28 @@ function says(text: string, what: RegExp, limited = false): boolean {
     return !d || (limited && ONLY_THERE.test(t.slice(m.index, m.index + 100).replace(/^[a-z]{1,16}\.?(?:, (?:melt|boil|dec|subl|explo)[a-z]{0,10}\.?){0,3},? n?or (?:any )?(?=melt|boil|dec|subl|explo)/i, '').replace(/^(?:decomp|explodes?|explosion|sublim|melt|boil)/i, ''))) || (!!d[1] && NOT_WITHOUT.test(before.slice(0, d.index).split(/[;,]|\. /).pop()!));
   });
 }
+// (both patterns list how a word starts that says what a compound does as it is heated, "melts", "darkens", "turns brown": keep the two lists the same)
+/** What is done or made with a solvent, at the end of the text before "with DEC": "azeotrope ", "is miscible ", "washed twice ", "solution ", "1:1 ", "in EC "; not "mixture darkens " or "reacts with water ". */
+const MIXED = /(?:\b(?:azeotrop|(?:co-?)?distilled|(?:im)?miscib|mix|blend|dilut|wash|rins|extract|tritur|(?:re)?crystalli[sz]|precipitat|co-?(?:distil|evaporat)|reflux|treat|react|solvat|satur|complex|compar|combin|(?:in)?compatib|solution|electroly|system|ratio|formulat|(?:trans)?esterif)[a-z]{0,12}(?: (?!with\b|melt|boil|distil|subl|explo|fus(?:es|ed|ion)|soften|sinter|shrink|heating|dark|black|brown|turn|chang|discolo|decolo|char|burn|ignit|foam|bubbl|effervesc|evol|gas|los[est]|dissolves|hydroly)[a-z]{1,12}){0,2}|\d ?: ?\d{1,3}|\b(?:EC|PC|DMC|EMC)) $/i;
+/** What a decomposition is told of, in the clause before "with DEC": nothing but "slowly ", a temperature or pressure, "mp 126 ", or what happens on heating. */
+const TOLD_OF = /^\W*(?:(?:[a-z]{2,14}ly|and|but|also|always|often|sometimes) )*$|\d ?(?:°|deg|[CFK]\b|mm(?!ol)|m?torr|[mhk]?pa\b|m?bar|atm)|(?:^|[^\d:/.])\d{2,4}(?:\.\d{1,2})? $|\b(?:[mb]\.?p\b|react|melt|boil|distil|subl|explo|fus(?:es|ed|ion)|soften|sinter|shrink|heating|dark|black|brown|turn|chang|discolo|decolo|char|burn|ignit|foam|bubbl|effervesc|evol|gas|los[est]|dissolves|hydroly)/i;
+/** Is "with DEC" after the text `before` said of a decomposition, as far as that text tells? */
+const toldWith = (before: string): boolean => {
+  const t = before.replace(/ ?\([^()]*\)/g, '');
+  return !MIXED.test(t) && TOLD_OF.test(t.split(/[;,(]|\. /).pop()!);
+};
+/** What follows a solvent's name: "with DEC as the solvent", "with DEC and EC", "with DEC/DMC". */
+const AS_SOLVENT = /^(?: (?:as|present|added)\b| (?:co-?)?solvent| ?(?:and|or|[,/+:]) ?(?:EC|PC|DMC|EMC)\b)/;
+/** Is the "DEC" after `word` decomposition, "126 °C with DEC.", "signs of DEC", "results in DEC", not diethyl carbonate, "azeotrope with DEC", "in DEC"? */
+const isDecomposition = (word: string, before: string, after: string): boolean =>
+  (word === 'with' ? toldWith(before) && !AS_SOLVENT.test(after) : word === 'of' ? /\b(?:signs?|onset) $/i.test(before) : word === 'in' && /\bresult(?:s|ed|ing)? $/i.test(before));
 /** The text with the "Dec" of a date, of a count of decimal places, or of a name as another word: "Dec 5, 1992", "12-Dec-1992", "Dec '92", "dec-1-ene". "dec. 1000 °C" and "dec/250 °C" are left. */
 const undated = (t: string): string => t
   .replace(/\bdec(?=\.?,? ?(?:\d{1,2},? ?)?\d{4}\b(?!(?:\.\d{1,3})?(?:\s?(?:to|[-–−—])\s?\d{1,5}(?:\.\d{1,3})?)?\s?(?:°|deg|[CFK]\b))|[-/]\d{1,4}\b(?!(?:\.\d{1,3})?(?:\s?(?:to|[-–−—])\s?\d{1,5}(?:\.\d{1,3})?)?\s?(?:°|deg|[CFK]\b))|\.? ?['’]\d\d\b)/gi, 'day')
   // ("to 3 dec. places", "2 dec pl"; and DEC, diethyl carbonate, where the text names it as the solvent)
   .replace(/\bdec(?=\.? ?(?:pl\b|places?\b))/gi, 'day')
-  .replace(/\b(in|with|of|from) DEC\b(?! ?\()|\bDEC(?= ?\(diethyl)/g, (m: string) => m.replace('DEC', 'DAY'));
+  .replace(/\b(in|with|of|from) DEC\b(?! ?\()|\bDEC(?= ?\(diethyl)/g, (m: string, word: string | undefined, at: number, all: string) =>
+    (word && isDecomposition(word, all.slice(Math.max(0, at - 120), at), all.slice(at + m.length, at + m.length + 20)) ? m : m.replace('DEC', 'DAY')));
 /** Does the text say it decomposes or explodes, "dec." too ("does not decompose" does not; "does not decompose at 100 °C" leaves it open, so it counts)? */
 export const saysItBreaksDown = (t: string): boolean => says(undated(oneSpace(plainDegrees(t))), /decomp|explodes?\b|\bdec(?![a-z])/gi, true);
 /** From a denied change to the temperature it is denied at: "decomposition below ", "decompose when heated to about "; not past what it does instead, "decompose but distills at ". */
@@ -465,23 +485,8 @@ export const densityText = (text: string): string => plainDegrees(text)
     return (hasNumber(next) && !/\bliq/i.test(next)) || /\bair\b|g\s?\/\s?L/i.test(next.slice(0, 40)) ? m : ', ';
   });
 
-/**
- * A remark between slashes after a density ("1.77 /Sodium hypophosphite monohydrate/"), as HSDB writes
- * them: a word or name ("1-Octene") that starts no unit of volume, closed by a slash that ends a word ("/cu cm at 20/4 °C" is none).
- */
-export const SLASH_REMARK = /\/\s*(?!(?:cu|cubic|c?m|c?m[23³]|dm[3³]?|cc|m?l|lit\w*|gal\w*|ft|mol)\b)(?:\d+(?:,\d+)*-)?[A-Za-z(][^/°]{0,200}\/(?=[\s.,;)]|$)/g;
-/** A remark that starts with a solution's strength: "/30% in water/", "/51% w/v aqueous technical/". */
-const STRENGTH = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//;
 /** Every one of them in a text. */
 const STRENGTHS = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//g;
-/**
- * A solution's value said without slashes: "(14% aqueous solution, 20 °C)", "111 °C in solution", "at 20 °C in
- * water solution", "at 760 mm Hg (water)"; "(100% solution)" is the compound itself.
- */
-const IN_SOLUTION = /\(\s*(?!100 ?%)\d+(?:\.\d+)?(?: ?[-–] ?\d+(?:\.\d+)?)? ?%[^()]{0,30}\b(?:solutions?|solns?)\b|(?:\b(?:in|for|of|as|over) (?:an? |the )?(?:water|aqueous|saturated)|(?:[CFK]|Hg|\d)\)? in) (?:solutions?|solns?)\b|\( ?water ?\)/i;
-/** A solution named before its values: "Solution: 225 °F", "88% solution: 42 °C"; "100% solution:" is the compound itself. */
-const OF_SOLUTION = /(?:^|[^%\d] ?|(?!100 ?%)\b\d+(?:\.\d+)? ?% ?)\b(?:solutions?|solns?)\.? ?:/i;
-const DISSOLVED = /\b(?:aq|aqueous|solns?|solutions?|slurry|emulsions?|mixtures?|in water)\b/i;
 /** The same in brackets with no word for a solution: "1.07 (10% aq.)", "(10 wt% in water)", "(5% w/v)"; "(98% w/w)" and "(99%)" are how pure it is. */
 const PART_OF_IT = /\(\s?(?!100(?:\.0+)? ?(?:wt\.? ?)?%)\d{1,3}(?:\.\d{1,3})?(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?(?:wt\.? ?)?%,? ?(?:w\/w ?|by (?:weight|volume) ?)?(?:aq(?:ueous)?(?![a-z])|w\/v|wt\/vol|v\/v|in [a-z])/i;
 /** The same after a value with no brackets: "1.07 for a 10% solution", "1.07 g/mL, 10% aq."; not the next value's label, "10% solution: 1.03". */
@@ -496,10 +501,9 @@ const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|interme
  */
 export function anotherSubstance(after: string, name = ''): boolean {
   const own = name.toLowerCase();
-  if (IN_SOLUTION.test(after) || DISSOLVED.test(STRENGTH.exec(after)?.[0] ?? '')) return true;
-  for (const [remark] of after.matchAll(SLASH_REMARK)) {
-    if (DISSOLVED.test(remark)) return true;
-    if (own && (remark.toLowerCase().replace(/\([^()]*\)/g, ' ').match(/[a-z]{3,}(?:ate|ite|ide)\b/g) ?? []).some((w) => !w.endsWith('hydrate') && !NO_SALT.test(w) && !own.includes(w))) return true;
+  if (saidInSolution(after)) return true;
+  if (own) for (const [remark] of after.matchAll(SLASH_REMARK)) {
+    if ((remark.toLowerCase().replace(/\([^()]*\)/g, ' ').match(/[a-z]{3,}(?:ate|ite|ide)\b/g) ?? []).some((w) => !w.endsWith('hydrate') && !NO_SALT.test(w) && !own.includes(w))) return true;
   }
   return false;
 }
@@ -521,8 +525,6 @@ const STRENGTH_WORDS = /\d ?(?:mol ?\/ ?l|molar|normal(?! (?:atm|press|cond|temp
 const ONLY_SOLUTION = /^[([] ?(?:aq(?:ueous)?\.?|(?:aq(?:ueous|\.)? )?(?:solution|soln\.?)) ?[)\]]$/i;
 /** Whether what stands in brackets beside a value says that it is a solution's. */
 const ofSolution = (b: string): boolean => ONLY_SOLUTION.test(b) || OF_STRENGTH.test(b) || STRENGTH_WORDS.test(b) || (SOLUTION_WORDS.test(b) && [...b.matchAll(/(\d+(?:\.\d+)?) ?(?:wt\.? ?)?(?:%|per ?cent\b)/gi)].some((p) => Number(p[1]) < 100));
-/** Whether the text before a value, or a whole text, names a solution as what it is of. */
-export const solutionNamed = (before: string): boolean => OF_SOLUTION.test(before);
 /** The same for a density, whose label may name the solution in brackets. */
 export function solutionDensity(before: string): boolean {
   if (solutionNamed(before)) return true;
@@ -552,7 +554,7 @@ export const PER_AMOUNT = /^ ?(?:\/|per\b|in\b) ?\d+ ?(?:[mcd]?l|cc|c\. ?c|cu|cu
  * A source's text without the parts, between its semicolons, that give a solution's value: "Anhydrous: 35 °C;
  * 88% solution: 42 °C" keeps the first, and "40 °C /Ammonium sulfide solution/" nothing.
  */
-export const withoutSolutions = (text: string): string => text.split(';').filter((part) => !solutionNamed(part) && !anotherSubstance(part)).join(';');
+export const withoutSolutions = (text: string): string => text.split(';').filter((part) => !ofASolution(part)).join(';');
 
 /**
  * A vapor pressure's text up to its first part, between semicolons, that is a solution's or another salt's ("5 mm Hg

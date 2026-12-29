@@ -156,11 +156,11 @@ export function searchedShift(q: string): number | null {
   return m ? Number(m[1].replace('−', '-')) : null;
 }
 
-/** One number as the tables write one: 7.26, −0.5, 9.8E-11, 1e-5 (or 9.8 E-11: a space only before a signed power, so "5 E2" stays two) or with a power of ten (1.5 × 10⁻⁵, 1.5 x 10^-5, 1.5 × 10−5). */
-const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+)|\s+[eE]([-−+]\d+))?/g;
+/** One number as the tables write one: 7.26, −0.5, 9.8E-11, 1e-5 (or 9.8 E-11: a space only before a signed power, so "5 E2" stays two) or with a power of ten (1.5 × 10⁻⁵, 1.5 x 10^-5, 1.5 × 10−5). An en dash typed as the power's minus (1.2E–5) is one. */
+const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−–+]?\d+)|([-−–]\d+))|[eE]([-−–+]?\d+)|\s+[eE]([-−–+]\d+))?/g;
 /** A cell that is one number and nothing else, in any of those forms. */
 // (the same pattern, kept in step with NUMBERS)
-const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+)|\s+[eE]([-−+]\d+))?$/;
+const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−–+]?\d+)|([-−–]\d+))|[eE]([-−–+]?\d+)|\s+[eE]([-−–+]\d+))?$/;
 
 /** Words a number follows in its own right, whatever is before them. */
 const LEAD_WORDS = new Set(['to', 'and', 'or', 'at', 'from', 'between', 'below', 'above', 'under', 'over', 'than', 'vs', 'versus', 'about', 'approx', 'ca', 'circa', 'lit']);
@@ -191,6 +191,15 @@ const inFull = (t: string): string => t
   .replace(/(^|[(\[,;:<>~≤≥≈±=–]|\p{L}\.?)(\s*)–(?=\d)/gu, (all, before: string, gap: string, at: number, whole: string) =>
     (/^\p{L}/u.test(before) && !minusAfterWord(whole.slice(Math.max(0, at - 24), at + before.length), gap !== '') ? all : `${before}${gap}−`));
 
+/**
+ * A cell's text with a range's en dash that would read as a power's minus set apart: compounds 3e to 3g ("3e–3g": a whole
+ * number, a small e, and one small letter joined to the digits; kept in step with firstNumber in document/sort.ts), and
+ * portions ("3 × 10–15 mL": a power below -10 is never in mL, µL, cm³, mg, mmol or min). "3e–5" and "3 × 10–15" alone stay powers.
+ */
+const rangesApart = (t: string): string => t
+  .replace(/(^|[^\d.])(\d+e)–(?=\d+[a-z](?![\p{L}\d/]))/gu, '$1$2 – ')
+  .replace(/([×xX]\s*10)–(?=(?:1[1-9]|[2-9]\d)\s*(?:[mµμu][Ll]|mg|min|cm[3³]|mmol)(?![\p{L}\d]))/gu, '$1 – ');
+
 /** What makes a number a limit, or about right: < 7.09, ≤ −0.5, <=3, ~3. */
 const LIMIT = /^(?:[<>]=|[<>~≤≥≈])\s*/;
 
@@ -201,12 +210,12 @@ export function cellNumbers(c: Cell): number[] {
   // (a typographic minus, as the tables show negative values, counts as a minus; a power of ten is one number:
   // 9.8 × 10⁻¹¹, 1.5 x 10⁻⁵, 1.5 × 10^-5, 1.5 × 10−5 or 10-5 (its raised digits lost in a paste) and 9.8E-11 or 1e-5, as
   // the table's own Copy writes it)
-  return [...inFull(c).matchAll(NUMBERS)].map((m) => Number(plainNumber(m)));
+  return [...rangesApart(inFull(c)).matchAll(NUMBERS)].map((m) => Number(plainNumber(m)));
 }
 
 /** A number as NUMBERS or WHOLE_NUMBER matched it, written as a sheet reads one: -6.4, 9.8E-11. */
 function plainNumber(m: RegExpMatchArray): string {
-  const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5] ?? m[6])?.replace('−', '-');
+  const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5] ?? m[6])?.replace(/[−–]/, '-');
   return m[1].replace('−', '-') + (pow !== undefined ? `E${pow}` : '');
 }
 

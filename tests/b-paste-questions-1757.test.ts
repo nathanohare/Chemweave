@@ -270,8 +270,8 @@ describe('a compound label already used in a document or spreadsheet', () => {
   const analyze = async (mols: { molblock: string }[]) => { looked++; return { results: mols.map((x) => ({ smiles: x.molblock.split('\n').slice(3).join('\n') })) }; };
   const check = (placed: { where: string; id?: number; doc: Doc }[], front: () => object = () => tab) => {
     const run = runnable<(c: Contents[], what: string, replaced: Set<number | string>) => Promise<boolean>>(
-      `${mainBody('async function withinSeconds(')}\n${mainBody('async function clashesInFile(')}\n${mainBody('async function labelsAllowInFile(')}`, 'labelsAllowInFile', {
-        focusTab: front, chem: { ready: true, analyze }, labelsWarned, askLabelClash, plainText, plainMeasure, pastedLabelClashes, placedDrawings: () => placed, window, flash: () => {}, structureDoc,
+      `${mainBody('async function withinSeconds(')}\n${mainBody('function readOnce(')}\n${mainBody('async function clashesInFile(')}\n${mainBody('async function labelsAllowInFile(')}`, 'labelsAllowInFile', {
+        focusTab: front, chem: { ready: true, smiles: analyze }, labelsWarned, askLabelClash, plainText, plainMeasure, pastedLabelClashes, placedDrawings: () => placed, window, flash: () => {}, structureDoc, pastedElsewhere: () => {},
       });
     return (c: Contents, what: string, replaced?: number | string) => run([c], what, new Set(replaced === undefined ? [] : [replaced]));
   };
@@ -305,9 +305,9 @@ describe('a compound label already used in a document or spreadsheet', () => {
   it('counts the file\'s other drawings while a structure is drawn for one of its cells', async () => {
     const was = labelled(6).contents(), wasDoc = structureDoc(was, ACS_1996), here = labelled(6);
     const run = (placed: { where: string; doc: Doc }[]) => runnable<(d: Doc) => Promise<boolean>>(
-      `${mainBody('async function withinSeconds(')}\n${mainBody('async function clashesInFile(')}\n${mainBody('async function labelsAllowPaste(')}`, 'labelsAllowPaste', {
-        chem: { ready: true, analyze }, labelsWarned, askLabelClash, plainText, plainMeasure, pastedLabelClashes, placedDrawings: () => placed, window, structureDoc,
-        doc: new Doc(), editor: { measure: () => plainMeasure(new Doc()) }, ws: { active: tab }, cellEdit: { from: was }, checkedDocs: new WeakMap([[was, wasDoc]]),
+      `${mainBody('async function withinSeconds(')}\n${mainBody('function readOnce(')}\n${mainBody('async function clashesInFile(')}\n${mainBody('async function labelsAllowPaste(')}`, 'labelsAllowPaste', {
+        chem: { ready: true, smiles: analyze }, labelsWarned, askLabelClash, plainText, plainMeasure, pastedLabelClashes, placedDrawings: () => placed, window, structureDoc,
+        doc: new Doc(), editor: { measure: () => plainMeasure(new Doc()) }, ws: { active: tab }, focusTab: () => tab, pastedElsewhere: () => {}, cellEdit: { from: was }, checkedDocs: new WeakMap([[was, wasDoc]]),
       })(labelled(8));
     expect(await run([{ where: 'Sheet1!A1', doc: wasDoc }])).toBe(true);
     expect(await run([{ where: 'Sheet1!A1', doc: wasDoc }, { where: 'Sheet1!A2', doc: here }])).toBe(false);
