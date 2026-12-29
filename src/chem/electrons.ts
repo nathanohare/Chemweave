@@ -658,8 +658,9 @@ function boxedParts(boxed: BoxedComplex, read: Pick<LabelParts, 'z' | 'ligands' 
   if (boxed.count > 1 && x) return null;
   // (I3 with no brackets of its own is three iodides on an ammine, [Co(NH3)6]I3, as Cl3 is, and one triiodide
   // otherwise: [FeCp2]I3, [Cu(bpy)2]I3, [Rh(COD)2]I3)
-  // (and three iodides where a cation stands before the complex too: K[Ni(NH3)6]I3 keeps its K+)
-  if (boxed.iodides && !counter.some((c) => c.minus < 0) && !(boxed.count === 1 && takesThreeIodides(read.z, read.ligands, l, x))) counter = [{ name: 'I3', minus: 1 }];
+  // (a cation before the complex stays: K[Ni(NH3)6]I3 has its K+ and three iodides, whatever the metal)
+  const cations = counter.filter((c) => c.minus < 0);
+  if (boxed.iodides && !(boxed.count === 1 && (cations.length ? hardLigands(read.ligands) : takesThreeIodides(read.z, read.ligands, l, x)))) counter = [...cations, { name: 'I3', minus: 1 }];
   const sum = counter.reduce((t, c) => t + c.minus, 0);
   if (sum % boxed.count) return null;
   return { ...read, counter, beside: [], sealed: true, charge: boxed.charge ?? (counter.length ? sum / boxed.count : undefined) };
@@ -671,11 +672,13 @@ export const takesTriiodide = (label: string): boolean => !!metalLabelParts(labe
 /** The ligands of the classical ammine, aqua and halide complexes, whose metals are commonly 3+ (Housecroft and Sharpe, 5th ed., 2018, chapter 21). */
 const HARD_LIGANDS: ReadonlySet<string> = new Set(['NH3', 'H2O', 'OH2', 'en', 'dien', 'py', 'MeCN', 'NCMe', 'F', 'Cl', 'Br', 'I', 'OH']);
 
+const hardLigands = (ligands: string[]): boolean => ligands.every((name) => HARD_LIGANDS.has(name) || isDiimine(name) || formulaRing(name)?.x === 0);
+
 /**
  * Whether a complex of these ligands, `l` pairs and `x` X, takes three iodides: metal(III), or Pt(IV) and Pd(IV) with all six places taken, [Pt(NH3)5Cl]I3
  * and not the platinum(II) of [Pt(terpy)Cl]I3; not Ni, Cu, Ag or the zinc group, seldom 3+.
  */
-const takesThreeIodides = (z: number, ligands: string[], l: number, x: number): boolean => ligands.every((name) => HARD_LIGANDS.has(name) || isDiimine(name) || formulaRing(name)?.x === 0)
+const takesThreeIodides = (z: number, ligands: string[], l: number, x: number): boolean => hardLigands(ligands)
   && ([46, 78].includes(z) ? x === 1 && l === 5 : x === 0 && ![28, 29, 47, 30, 48, 80].includes(z));
 
 /**

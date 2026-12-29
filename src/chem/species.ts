@@ -182,7 +182,7 @@ export const MAX_SALT_COUNT = 24;
 /** A salt written as one formula: a cation (with a count) and an anion from the list (NaBF4, K2CO3, Ca(OTf)2, NBu4PF6). */
 function readSalt(body: string): Species | null {
   // (its ions in brackets, (HPtBu3)Cl, [HNEt3]Cl or [NBu4][PF6])
-  const apart = /^(?:\(([A-Za-z0-9]+)\)|\[([A-Za-z0-9]+)\])(?:([A-Z][A-Za-z0-9]*)|\(([A-Z][A-Za-z0-9]*)\)|\[([A-Z][A-Za-z0-9]*)\])$/.exec(body), first = apart?.[1] ?? apart?.[2];
+  const apart = /^(?:\(([A-Za-z0-9]+)\)|\[([A-Za-z0-9]+)\])(?:([A-Z][A-Za-z0-9]*)|\(([A-Za-z][A-Za-z0-9]*)\)|\[([A-Za-z][A-Za-z0-9]*)\])$/.exec(body), first = apart?.[1] ?? apart?.[2];
   if (apart && first && CATION_ENTRIES.includes(first)) {
     const salt = readSalt(first + (apart[3] ?? apart[4] ?? apart[5]));
     return salt && { ...salt, body };

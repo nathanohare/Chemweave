@@ -27,7 +27,10 @@ import { belongsOver, putOrbital, type OrbitalSpec } from '../src/chem/orbitals'
 import { redrawPi } from '../src/chem/pi-orbitals';
 import { bracketedCopy, followBrackets } from '../src/chem/bracket-refit';
 import { repeatGroups } from '../src/chem/polymer';
-import { emptyIndex, searchFiles, type SearchDeps } from '../src/library/file-index';
+import { emptyIndex, indexText, parseIndex, searchFiles, type SearchDeps } from '../src/library/file-index';
+import { attachmentStart, groupOnly, type DrawnGroup } from '../src/chem/rgroup-draw';
+import { structureDoc } from '../src/sheet/structure-doc';
+import { ACS_1996 } from '../src/style';
 import { addPi, build, piParts, polyene, shapesOf, sixRing, turn } from './orbital-kit';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -60,9 +63,18 @@ describe('a complex ion’s label', () => {
     // (its charge is the 3+ written, not a 1+ and three waters)
     expect(labelGraph('[Co(NH3)5(H2O)]3+', 0)!.atoms.filter((a) => a.charge).map((a) => [a.z, a.charge])).toEqual([[27, 3]]);
   });
+  it('of several metals stays unread', () => {
+    // (how the metals of a dimer or a cluster are joined isn't in its formula)
+    // no source needed: none of these is given a structure
+    for (const t of ['[Rh2(OAc)4]2+', '[Mo6Cl14]2-', '[Fe2(CO)8]2-', '[Pt2Cl6]2-', '[Fe4S4]2+', '[V4O12]4-']) expect(labelGraph(t, 1), t).toBeNull();
+  });
   it('has the digit typed before its plus raised, and a dimer’s count left', () => {
     expect(bracketCharge('[Co(NH3)4Cl]2+', 13)).toBe(1);
+    expect(bracketCharge('[Co(en)2Cl]2+', 12)).toBe(1);
+    expect(bracketCharge('[Co(NH3)3(H2O)2Cl]2+', 19)).toBe(1);
     expect(bracketCharge('[Rh(cod)Cl]2+', 12)).toBe(0);
+    // (two digits: a count and a charge, of the dimer)
+    expect(bracketCharge('[Co(NH3)4(OH)]24+', 16)).toBe(0);
     expect(bracketCharge('[Rh(cod)Cl]2-', 12)).toBe(0);
   });
   it('is not read in an oxidation state its metal isn’t known in', () => {
@@ -74,6 +86,9 @@ describe('a complex ion’s label', () => {
     const { doc, id } = labeled('K[Ni(NH3)6]I3');
     // (one K+ and three I−: the complex is 2+)
     expect(countElectrons(doc, id).map((m) => m.charge)).toEqual([2]);
+    // (a ferrocenium takes one triiodide, as it does with nothing before it: K+ and I3− leave the complex neutral)
+    const fc = labeled('K[FeCp2]I3');
+    expect(countElectrons(fc.doc, fc.id).map((m) => m.charge)).toEqual([0]);
   });
 });
 
@@ -86,6 +101,9 @@ describe('a contracted metal group', () => {
       expect(mol.split('\n').filter((l) => /^ +\d+ +\d+ +9 /.test(l)), group).toEqual([]);
       expect(labelSmiles(doc.atoms.get(id)!, 1), group).not.toContain('-]');
     }
+    // (a carbon with no hydrogen left is still carbon monoxide's)
+    const oxo = labeled('PdX', true, { group: '[Pd]=C=O' });
+    expect(toMolfile(oxo.doc, oxo.doc.atoms.keys()).molblock).toContain('M  CHG');
     // (methyl isocyanide typed on the metal is still one)
     const { doc } = labeled('Pd(CNMe)', true);
     expect(toMolfile(doc, doc.atoms.keys()).molblock).toContain('M  CHG');
@@ -97,6 +115,7 @@ describe('a salt with both ions in brackets', () => {
     expect(readSpecies('[NH4][2SO4]')).toBeNull();
     expect(readSpecies('[NH4]2[SO4]')?.charge).toBe(0);
     expect(readSpecies('[NH4][Cl]')?.charge).toBe(0);
+    for (const t of ['[NBu4][acac]', '(NH4)(acac)', '[NEt4](tBuO)']) expect(readSpecies(t)?.charge, t).toBe(0);
   });
 });
 
@@ -123,6 +142,17 @@ describe('a nitrosyl over three metals and more', () => {
   });
 });
 
+/** Phenyl, drawn from the attachment point as in the R-Group Table's drawing window. */
+function drawnPhenyl(): DrawnGroup {
+  const d = structureDoc(attachmentStart(ACS_1996), ACS_1996), L = d.style.bondLength, c1 = [...d.atoms.values()].find((a) => !a.attach)!;
+  d.edit('draw', () => {
+    const ring = [c1.id];
+    for (let i = 1; i < 6; i++) ring.push(d.addAtom(c1.x + L + L * Math.cos(Math.PI + (i * Math.PI) / 3), c1.y + L * Math.sin(Math.PI + (i * Math.PI) / 3)).id);
+    ring.forEach((a, i) => d.addBond(a, ring[(i + 1) % 6], i % 2 ? 1 : 2));
+  });
+  return { drawing: groupOnly(d.contents()) };
+}
+
 describe('R groups', () => {
   /** A benzene ring with this label on it, and a second R group on a carbon of its own. */
   const withLabel = (label: string, more: Partial<Atom> = {}) => {
@@ -137,6 +167,18 @@ describe('R groups', () => {
     const pick = sites.map((s) => (s.kind === 'rgroup' ? (s.label === 'R1' ? 'OR2' : 'Me') : ''));
     const out = buildVariant(doc, doc.atoms.keys(), sites, pick);
     expect([out.atoms.get(r)!.label, out.atoms.get(r2)!.label]).toEqual(['OMe', 'Me']);
+  });
+  it('typed with a drawn one in it, R1 = OR2, takes its drawing, and one typed as R2 alone is left', () => {
+    const { doc, atoms, r } = withLabel('R1');
+    const r2 = doc.edit('R2', () => { const a = doc.addAtom(200, 260, 6, { label: 'R2' }); doc.addBond(atoms[3], a.id); return a.id; });
+    const sites = genericSites(doc, doc.atoms.keys()), ring = drawnPhenyl();
+    const failed = new Set<string>(), out = buildVariant(doc, doc.atoms.keys(), sites, sites.map((s) => (s.kind !== 'rgroup' ? '' : s.label === 'R1' ? 'OR2' : ring)), failed);
+    expect([...failed]).toEqual([]);
+    expect([...out.atoms.values()].some((a) => /R\d/.test(a.label ?? ''))).toBe(false);
+    // (three rings of six carbons, with the oxygen between two of them)
+    expect([...out.atoms.values()].filter((a) => a.z === 6 && !a.label).length).toBe(18);
+    const bare = buildVariant(doc, doc.atoms.keys(), sites, sites.map((s) => (s.kind !== 'rgroup' ? '' : s.label === 'R1' ? 'R2' : 'Cl')));
+    expect([bare.atoms.get(r)!.label, bare.atoms.get(r2)!.label]).toEqual(['R2', 'Cl']);
   });
   it('set to H on a deuterium, an ion or a radical stays to be seen in the table', () => {
     for (const own of [{ isotope: 2 }, { charge: 1 }, { radical: 'doublet' as const }]) {
@@ -217,6 +259,10 @@ describe('orbitals', () => {
     const { id } = piParts(doc)[0];
     doc.edit('Change', () => redrawPi(doc, piParts(doc), { size: 16 }));
     expect(doc.shapes.get(id)!.link).toBe('https://example.org');
+    // (it goes with its lobe, not to another atom's when its own is deleted)
+    const on = () => piParts(doc).filter((s) => s.link).map((s) => s.pin!.ref[0]), at = on()[0];
+    doc.edit('Delete', () => doc.removeAtom(at));
+    expect(on()).toEqual([]);
   });
   it('from a file with a part number their kind doesn’t have can be turned by hand', () => {
     const { doc, atoms } = polyene(4), ids = orbital(doc, atoms[1]);
@@ -301,6 +347,10 @@ describe('Find Structure in Files', () => {
     const hits = async (mode: 'exact' | 'contains') => (await searchFiles(files, smiles, mode, emptyIndex(), deps, undefined, leftOutStereo(cis))).hits.map((h) => [h.path, h.exact]);
     expect(await hits('exact')).toEqual([['/cis', true]]);
     expect(await hits('contains')).toEqual([['/cis', true], ['/trans', false]]);
+    // (kept in the index file)
+    const ix = emptyIndex();
+    await searchFiles(files, smiles, 'exact', ix, deps);
+    expect(parseIndex(indexText(ix)).files['/cis'].structures[0].isomer).toBe(leftOutStereo(cis));
     // (nothing known of the isomer asked for: both)
     expect((await searchFiles(files, smiles, 'exact', emptyIndex(), deps)).hits.length).toBe(2);
   });

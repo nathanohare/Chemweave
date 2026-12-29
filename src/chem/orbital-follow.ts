@@ -65,8 +65,8 @@ export function sigmaBonds(doc: Doc): void {
   for (const s of doc.shapes.values()) {
     if (!s.orb?.pi?.sigma || !isPiPart(s) || s.pin?.on !== 'atom') continue;
     const key = s.orb.id ?? `g${s.grp ?? ''}`, atoms = on.get(key);
-    // (a line of no width shows nothing, whatever its transparency)
-    if (shows(s) && !s.hidden && ((s.transparency ?? 0) < 1 || ((s.lineTransparency ?? 0) < 1 && s.lineWidth !== 0))) visible.add(key);
+    // (a line of no width shows nothing, whatever its transparency, nor does the fill of a lobe that has none)
+    if (shows(s) && !s.hidden && ((!!s.filled && (s.transparency ?? 0) < 1) || ((s.lineTransparency ?? 0) < 1 && s.lineWidth !== 0))) visible.add(key);
     // (not an atom whose lobes were deleted by hand: nothing there shows its π electrons)
     if (s.orb.pi.off) continue;
     if (atoms) atoms.add(s.pin.ref[0]); else on.set(key, new Set([s.pin.ref[0]]));
