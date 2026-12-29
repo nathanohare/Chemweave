@@ -63,12 +63,27 @@ describe('a project saved by a program that knows no history', () => {
     }
   });
 
-  it('takes one heading for a row that says one thing only, not a chain of them', () => {
+  it('takes no more than the headings of a changed row back, where some rows say more', async () => {
+    const at = (files: Files): string => [...files.keys()].find((k) => k.endsWith(`/${TABLE}`))!;
+    type Table = { rows: { text: string }[][] };
+    const table = (files: Files, f: (rows: Table['rows']) => Table['rows']): Files => { const o = JSON.parse(dec(files.get(at(files)))) as Table; o.rows = f(o.rows); return new Map([...files, [at(files), enc(JSON.stringify(o, null, 2) + '\n')]]); };
+    // (every third row with a yield, or with a note: a blank note can be meant as the one above)
+    for (const [says, most] of [['5', 3], ['a note', 4]] as const) {
+      const { cloud, pc, at: mine, session } = await one(table(fixture(), () => [['Compound', 'Notes'], ...Array.from({ length: 30 }, (_, i) => [`sample ${String.fromCharCode(97 + (i % 26))}${i}`, i % 3 ? '' : says])].map((r) => r.map((text) => ({ text })))));
+      mine.files = table(mine.files, (rows) => { rows[29][0].text = 'edited'; return rows; }); await session.save(); settle(cloud);
+      pc.put('P.chemsi', table(withoutHistory(inFile(pc)), (rows) => rows.slice(0, 1))); settle(cloud);
+      await session.keep();
+      const got = (JSON.parse(dec(mine.files.get(at(mine.files)))) as Table).rows.map((r) => r[0].text);
+      expect(got).toContain('edited');
+      expect(got.length, says).toBeLessThanOrEqual(most + 1);
+    }
+  });
+
+  it('takes the first and last of several rows as headings, not a chain of them', () => {
     // (as src/si/merge/record.ts asks it: the rows that say what a row is)
     const rows = (...l: string[]) => { const f = knownBy([['Name', 'Yield'], ...l.map((t) => t.split(' '))].map((r) => [r[0], r[1] ?? ''].map((text) => JSON.stringify([{ text }]))), 1, () => true); return l.map((_, i) => f(i + 1).rows.map((x) => l[x - 1])); };
     expect(rows('MethodA', 'indole 5', 'furan')).toEqual([[], ['MethodA'], ['MethodA']]);
-    expect(rows('MethodA', 'indole 5', 'MethodB', 'furan', 'pyrrole', 'phenol 6')).toEqual([[], ['MethodA'], ['MethodA'], ['MethodB'], ['MethodB'], ['pyrrole']]);
-    expect(rows('MethodA', 'indole 5', 'MethodB', 'furan 6', 'MethodC', 'phenol 7').filter((_, i) => i % 2 === 0)).toEqual([[], [], []]);
+    expect(rows('MethodA', 'indole 5', 'MethodB', 'furan', 'pyrrole', 'phenol 6')).toEqual([[], ['MethodA'], [], ['MethodB'], ['MethodB'], ['MethodB', 'pyrrole']]);
     expect(rows('furan', 'pyrrole', 'phenol')).toEqual([[], [], []]);
   });
 });
@@ -100,13 +115,22 @@ describe('a section break deleted with Track Changes in an RTF file', () => {
   it('is kept, with its section’s settings, and said so', async () => {
     const rev = revText({ kind: 'del', author: 'Researcher', date: '2026-01-02T03:04:05Z' });
     for (const cut of ['\n', ' gone\n']) for (const kind of ['nextPage', 'continuous'] as const) {
-      const { notes, back } = await saved(doc([{ ...N, text: 'One' }, { ...N, text: cut, rev }, { ...N, text: 'Two\nThree' }], [{}, { section: { kind } }, {}]));
+      const { notes, back } = await saved(doc([{ ...N, text: 'One' }, { ...N, text: cut, rev }, { ...N, text: 'Two\nThree' }], [{}, { section: { kind, page: { ...newDocument().page, w: 500, h: 700 } } }, {}]));
       expect(back.runs.map((r) => r.text).join('')).toBe(`One${cut}Two\nThree`);
       expect(back.paras?.map((p) => p.section?.kind)).toEqual([undefined, kind, undefined]);
+      expect(back.paras?.[1].section?.page).toMatchObject({ w: 500, h: 700 });
       // (the words before it are still marked as deleted)
       expect(back.runs.filter((r) => r.rev).map((r) => r.text)).toEqual(cut === '\n' ? [] : [' gone']);
       expect(notes).toEqual([RTF_SECTION_NOTE]);
     }
+  });
+
+  it('is not kept where it was put in with Track Changes too, or moved', async () => {
+    const at = { author: 'Researcher', date: '2026-01-02T03:04:05Z' }, brk: ParaStyle = { section: { kind: 'nextPage' } };
+    const both = await saved(doc([{ ...N, text: 'One' }, { ...N, text: '\n', rev: revText({ kind: 'del', ...at, over: at }) }, { ...N, text: 'Two' }], [{}, brk]));
+    expect(both.back.runs.map((r) => r.text).join('')).toBe('OneTwo');
+    const moved = await saved(doc([{ ...N, text: 'One' }, { ...N, text: '\n', rev: revText({ kind: 'del', ...at, move: 'm1' }) }, { ...N, text: 'Two' }, { ...N, text: '\n', rev: revText({ kind: 'ins', ...at, move: 'm1' }) }, { ...N, text: 'Three' }], [{}, brk, brk]));
+    expect(moved.back.runs.map((r) => r.text).join('')).toBe('OneTwo\nThree');
   });
 
   it('is not said of one that was put in', async () => {

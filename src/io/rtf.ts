@@ -3191,10 +3191,16 @@ function looseEnds(x: { runs: TextRun[]; paras?: ParaStyle[] }, objects: DocText
  * no \par there to mark, and accepted, the break and its section's page settings would go.
  */
 function keepSections(t: DocText): DocText {
-  const at: number[] = [];
+  const at: { n: number; move?: string }[] = [], moved = new Set<string>();
   let n = 0, p = 0;
-  for (const r of t.runs) for (let k = 0; k < r.text.length; k++, n++) if (r.text[k] === '\n' && t.paras[++p]?.section && parseRev(r.rev)?.kind === 'del') at.push(n);
-  return at.reduce((d, i) => decide(d, false, i, i + 1), t);
+  for (const r of t.runs) for (let k = 0; k < r.text.length; k++, n++) {
+    const rev = r.text[k] === '\n' && t.paras[++p]?.section ? parseRev(r.rev) : null;
+    if (rev?.kind === 'ins' && rev.move) moved.add(rev.move);
+    // (not one that was put in with Track Changes too: it is in neither the text before the changes nor the one after)
+    if (rev?.kind === 'del' && !rev.over) at.push({ n, move: rev.move });
+  }
+  // (nor one that was moved: it is where it went)
+  return at.filter((x) => !x.move || !moved.has(x.move)).reduce((d, x) => decide(d, false, x.n, x.n + 1), t);
 }
 
 /** The document as RTF. */

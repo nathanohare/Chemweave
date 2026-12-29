@@ -88,7 +88,7 @@ function last<T>(l: readonly T[], is: (x: T) => boolean): T | undefined { for (l
 /** Whether a value only says that there is a list, a table or a file with parts: the parts are registers of their own. (A paragraph can say "@…" or "text" itself.) */
 const isHolder = (r: Reg, v: string): boolean => (r.type === 'value' && v.startsWith('@')) || (r.type === 'file' && (v === 'text' || v === 'json'));
 /** Whose card it is, where a row or column that was deleted has one for each who typed in it (conflictsOf). */
-const typedBy = (c: Conflict): string | null => (c.id.endsWith('|deleted') && c.id.includes(`+${c.who}|`) ? c.who : null);
+const typedBy = (c: Conflict): string | null => (c.id.endsWith('|deleted') ? /^[^|]*\+([^|+]+)\|/.exec(c.id)?.[1] ?? null : null);
 /** A card is there whatever is in it: what can't be read of one doesn't cost the others. */
 function safely<T>(f: () => T, or: T): T { try { return f(); } catch (e) { console.error('A change could not be shown', e); return or; } }
 /** How a column is aligned (centered when nothing else is said). */
