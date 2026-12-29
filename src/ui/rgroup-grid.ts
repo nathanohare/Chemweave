@@ -363,13 +363,14 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   const groupCell = (r: Row, k: number): [HTMLElement, (i: number) => void] => {
     const td = make('td', 'rg-val'), v = r.values[k], nameAt = (i: number) => `Compound ${i + 1} ${labels[k]}`;
     if (isDrawnGroup(v)) {
-      const pic = button('rg-pic', 'Edit Drawing', '', () => void drawIn(r.id, k));
+      const why = host.cantDraw?.(labels[k]) ?? null;
+      const pic = button('rg-pic', 'Edit Drawing', '', () => { if (why) say(why); else void drawIn(r.id, k); });
       const text = groupText(v);
       if (text || !host.picture) pic.innerHTML = runsHtml(formula(text)); else pic.append(host.picture(v));
       pic.dataset.at = `v${k}`;
       // (as the pencil of a typed one: a group remembered from another file can be where none can be drawn now)
-      const why = host.cantDraw?.(labels[k]) ?? null;
-      if (why) { pic.title = why; pic.disabled = true; }
+      // (still reached by the arrow keys and Enter, which a disabled button would stop)
+      if (why) { pic.title = why; pic.setAttribute('aria-disabled', 'true'); }
       td.append(pic, button('rg-over rg-undraw', 'Remove Drawing', '×', () => setValue(r.id, k, '', `v${k}`)));
       return [td, (i) => pic.setAttribute('aria-label', `${nameAt(i)}, drawn${text ? ` (${text})` : ''}. Edit Drawing`)];
     }

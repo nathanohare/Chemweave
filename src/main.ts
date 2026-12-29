@@ -2280,8 +2280,8 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
 async function pasteText(text: string, html?: string, plain = false, keep = false): Promise<void> {
   const here = sameDrawing('The pasted text');
   let note = '';
-  // (Keep Source Formatting on formatted text asks for that text: a word that could be SMILES, C1 or CO, is no structure then; a molfile still is)
-  const asText = plain || (keep && !text.includes('M  END') && !!html && !!htmlToRich(html, { keepFonts: true })?.runs.some((r) => r.text.trim()));
+  // (Keep Source Formatting on formatted text asks for that text: a word that could be SMILES, C1 or CO, is no structure then; a molfile, reaction or CXSMILES still is)
+  const asText = plain || (keep && !!html && looksLikeChemistry(text) && !text.includes('M  END') && !isReactionSmiles(text) && !cxSmiles(text) && !!htmlToRich(html, { keepFonts: true })?.runs.some((r) => r.text.trim()));
   if (!asText && looksLikeChemistry(text)) {
     if (chem.ready) { if (await pasteChemistry(text, true)) {
       // (text that reads as a structure, copied from a document together with a drawn one: that one is left out)
@@ -2790,7 +2790,7 @@ function restylePi(ids: number[], look: PiPatch, settings?: PiSettings): void {
 function tiltForOrbitals(under: number[]): void {
   // (orbitals can be selected while Lock Structures holds the structure they are on)
   const atomIds = editor.notHeld(under);
-  if (atomIds.length < under.length) flash(atomIds.length ? 'The locked structures were left as they are.' : LOCKED_WHY, 6000);
+  if (atomIds.length < under.length) flash(atomIds.length ? 'The locked structures were left as they are.' : editor.structuresLocked ? LOCKED_WHY : 'The structure is in a locked figure: unlock the figure to tilt it.', 6000);
   if (!atomIds.length) return;
   const turn = sheetTurn(doc, atomIds), on = new Set(atomIds), z = clearTurn([...new Set(atomIds.map((id) => Math.min(...doc.fragmentOf(id))))].map((id) => [...doc.fragmentOf(id)].filter((a) => on.has(a)).map((a) => doc.atoms.get(a)!)), 0.5 * doc.style.bondLength);
   doc.edit('Tilt Molecule', () => { turn.apply(doc, times(turnX((-68 * Math.PI) / 180), turnZ((z * Math.PI) / 180)), true); });
@@ -20740,10 +20740,12 @@ onAnalysisPrefs(() => {
   chartEnergy = fitEnergyUnit();
   sheetMode?.unitsChanged();
   docMode?.view.redraw();
-  // (the drawing's tiles and the slide list's pictures were painted in the old unit)
+  // (the drawing's tiles and the pictures of the slide list, Slide Sorter and Notes Page were painted in the old unit)
   renderer.repaintAll();
   editor.requestScene();
   slideList.refreshAll();
+  if (sorterOn) sorterList.refreshAll();
+  if (notesView.shown) notesView.rebuild();
 });
 
 $('#analysis-gear').addEventListener('click', () => setAnalysisCustomize(!analysisCustomize));

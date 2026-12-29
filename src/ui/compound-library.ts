@@ -720,7 +720,7 @@ export class CompoundLibraryWindow {
       const left = [
         ...(got.unsure.length ? [`${some(got.unsure.map((u) => `${named(u.id)} (${fileOf(u.file)})`))} may be one of several structures: select the right one in the file and add it.`] : []),
         ...(got.damaged.length ? [`The saved structure of ${some(got.damaged.map(named))} couldn't be read.`] : []),
-        ...(got.unanswered?.length ? [`The chemistry engine gave no answer for ${some(got.unanswered.map(named))}, so not everything about ${got.unanswered.length === 1 ? 'it' : 'them'} was checked: run Check Library again.`] : []),
+        ...(got.unanswered?.length ? [`The chemistry engine gave no answer for ${some(got.unanswered.map(named))}, so not everything about ${got.unanswered.length === 1 ? 'it' : 'them'} was checked: run Check Library again, after restarting Chemweave if it says so twice.`] : []),
         ...(got.unread.length ? [`${got.unread.length} file${got.unread.length === 1 ? '' : 's'} couldn't be read (moved, on another computer, an SI Project, or in a browser), so what was lost can't be seen there.`] : []),
       ];
       if (!got.problems.length) { await ask('Check Library', [], { ok: 'Close', noCancel: true, note: ['No compounds to repair were found.', ...left].join(' ') }); return; }

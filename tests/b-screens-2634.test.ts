@@ -12,6 +12,7 @@ import { highlightDoc } from '../src/deck/playback';
 import { refitNewman, structureKey } from '../src/design/newman';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { plainMeasure } from '../src/chem/reaction';
+import { cxSmiles, isReactionSmiles } from '../src/chem/reaction-io';
 import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 import * as orbitals from '../src/chem/orbitals';
 import { inPerspective } from '../src/chem/atom-frame';
@@ -57,7 +58,7 @@ describe('Paste ▸ Keep Source Formatting on a word that could be a SMILES', ()
       const put: string[] = [];
       const pasteText = made<(text: string, html?: string, plain?: boolean, keep?: boolean) => Promise<void>>(part('async function pasteText(', "  if (left) flash(note = [note, left]").replace(/ {2}if \(left\) flash\(note = \[note, left\]$/, '}'), 'pasteText', {
         sameDrawing: () => ({ left: () => false }), looksLikeChemistry, htmlToRich, chem: { ready: true }, pasteChemistry: async () => { put.push('structure'); return true; }, leftOutNote: () => '', flash: () => {},
-        engineDownText: () => '', isRxn: () => false, isReactionSmiles: () => false, parasToPaste: () => undefined, finishTyping: () => {}, pastePoint: () => ({ x: 0, y: 0 }), slideContentArea: () => null, placingPage: () => null,
+        engineDownText: () => '', isRxn: () => false, isReactionSmiles, cxSmiles, parasToPaste: () => undefined, finishTyping: () => {}, pastePoint: () => ({ x: 0, y: 0 }), slideContentArea: () => null, placingPage: () => null,
         renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, x2: 1, y1: 0, y2: 1 }) }, editor: { placeClear: () => {}, changed: () => {} },
         doc: { style: { bondLength: 14.4 }, edit: (_l: string, f: () => void) => f(), addCaption: (c: { runs: { text: string; bold?: boolean }[] }) => { put.push(c.runs.map((r) => `${r.text}${r.bold ? ' bold' : ''}`).join('')); return { id: 1 }; } },
       });
@@ -66,6 +67,9 @@ describe('Paste ▸ Keep Source Formatting on a word that could be a SMILES', ()
     };
     expect(await run('CO', true)).toEqual(['CO bold']);
     expect(await run('CO', false)).toEqual(['structure']);
+    // (a reaction or CXSMILES is no word)
+    expect(await run('CCO>>CC=O', true)).toEqual(['structure']);
+    expect(await run('CCO |$;;R1$|', true)).toEqual(['structure']);
     // (with no formatting to keep, or none but a picture, it is a structure as before)
     expect(await run('CO', true, '')).toEqual(['structure']);
     expect(await run('CO', true, '<img src="x.png">')).toEqual(['structure']);
@@ -78,13 +82,13 @@ describe('changing the unit of molar energies', () => {
     let unit = 'kJ/mol', told = () => {};
     made('let chartEnergy = fitEnergyUnit();\n' + part('onAnalysisPrefs(() => {\n  if (chartEnergy === fitEnergyUnit()) return;', '\n});\n'), 'chartEnergy', {
       onAnalysisPrefs: (f: () => void) => { told = f; }, fitEnergyUnit: () => unit, sheetMode: null, docMode: null,
-      renderer: { repaintAll: say('tiles') }, editor: { requestScene: say('scene') }, slideList: { refreshAll: say('slides') },
+      renderer: { repaintAll: say('tiles') }, editor: { requestScene: say('scene') }, slideList: { refreshAll: say('slides') }, sorterOn: true, sorterList: { refreshAll: say('sorter') }, notesView: { shown: true, rebuild: say('notes') },
     });
     told();
     expect(calls).toEqual([]);
     unit = 'kcal/mol';
     told();
-    expect(calls.sort()).toEqual(['scene', 'slides', 'tiles']);
+    expect(calls.sort()).toEqual(['notes', 'scene', 'slides', 'sorter', 'tiles']);
   });
 });
 
@@ -207,6 +211,21 @@ describe('an energy diagram\'s species of two molecules, with a label of each dr
     expect(doc.shapes.get(id)!.frame!.speciesAtoms![0]).toHaveLength(all.length);
     expect(doc.shapes.get(id)!.energy!.paths[0].points[0].drawn!.atoms).toHaveLength(all.length);
   });
+  it('leaves your own molecule alone when an atom drawn out of a label was put on it', () => {
+    const t = new Doc();
+    t.edit('d', () => { const a = [0, 1, 2].map((j) => t.addAtom(j * 14.4, (j % 2) * 4).id); t.addBond(a[0], a[1]); t.addBond(a[1], a[2]); });
+    const drawn = t.contents(), doc = new Doc(), d: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 300, h: 160, paths: [{ name: '', color: '#000000', points: [{ label: 'S0', g: 0, drawn }, { label: 'S1', g: 10, drawn: { ...drawn, atoms: [], bonds: [] } }] }] };
+    const id = doc.edit('e', () => putEnergy(doc, plainMeasure(doc), d, { x: 100, y: 100 }));
+    const mine: number[] = [];
+    doc.edit('Expand Label', () => {
+      const f = doc.shapes.get(id)!.frame!, list = f.speciesAtoms![0], at = doc.atoms.get(list[2])!, torn = doc.addAtom(at.x + 30, at.y + 30).id;
+      for (let i = 0, last = torn; i < 5; i++) { const p = doc.atoms.get(last)!, a = doc.addAtom(p.x + 10, p.y + (i % 2 ? 6 : -6), 7).id; doc.addBond(last, a); mine.push(last = a); }
+      doc.updateShape(id, { frame: { ...f, atoms: [...f.atoms, torn], speciesAtoms: [[...list, torn], ...f.speciesAtoms!.slice(1)] } });
+    });
+    doc.edit('re', () => putEnergy(doc, plainMeasure(doc), doc.shapes.get(id)!.energy!, { x: 100, y: 100 }, id));
+    expect(mine.every((x) => doc.atoms.has(x))).toBe(true);
+    expect(doc.shapes.get(id)!.energy!.paths[0].points[0].drawn!.atoms.some((a) => a.z === 7)).toBe(false);
+  });
 });
 
 /** The R-Group Table on the page. */
@@ -236,7 +255,9 @@ describe('a drawn group in an R-Group Table where none can be drawn now', () => 
     const no = edit('Close the cell first.');
     no.click();
     expect(draw).not.toHaveBeenCalled();
-    expect([no.disabled, no.title]).toEqual([true, 'Close the cell first.']);
+    expect([no.getAttribute('aria-disabled'), no.title]).toEqual(['true', 'Close the cell first.']);
+    no.focus();
+    expect(document.activeElement).toBe(no);
     edit(null).click();
     expect(draw).toHaveBeenCalledTimes(1);
   });
