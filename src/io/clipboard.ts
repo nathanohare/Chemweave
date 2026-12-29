@@ -1660,7 +1660,8 @@ export async function readNativeClipboard(): Promise<Pasted> {
   // (a molfile, SD record or CXSMILES with a tab in it is a structure, not a table)
   const table = structureNotCells(text, htmlText) ? null : pastedTable(htmlText, text);
   if (table) return { kind: 'table', rows: table };
-  if (looksLikeChemistry(text)) return fromText(text);
+  // (with its HTML, for Keep Source Formatting: a word such as CO or C1 may be text)
+  if (looksLikeChemistry(text)) return fromText(text, htmlText);
   // (a list is text, though Word puts a picture of it beside it; one copied with a picture is pasted as the picture)
   if (text.trim() && listOnly(htmlText)) return fromText(text, htmlText);
   // a metafile with lines and text (a spectrum or chart from MestReNova or Excel) stays sharp, so it
@@ -1731,7 +1732,7 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
       const whole = await webDrawing();
       if (whole) return whole;
     }
-    return fromText(text);
+    return fromText(text, e.clipboardData?.getData('text/html'));
   }
   // (a list is text, though Word puts a picture of it beside it; one copied with a picture is pasted as the picture)
   const listHtml = e.clipboardData?.getData('text/html');
@@ -1852,7 +1853,7 @@ export async function readWebClipboard(cells = false, seen?: { html?: string }, 
   if (seen && items.length && !(htmlItem && html === null)) seen.html = html ?? '';
   const table = structureNotCells(text, html) ? null : pastedTable(html, text);
   if (table) return { kind: 'table', rows: table };
-  if (looksLikeChemistry(text)) return fromText(text);
+  if (looksLikeChemistry(text)) return fromText(text, html);
   if (text.trim() && listOnly(html)) return fromText(text, html);
   for (const it of items) {
     for (const type of it.types.filter((t) => t.startsWith('image/'))) {

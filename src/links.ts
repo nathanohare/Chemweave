@@ -544,8 +544,11 @@ function asReadBack(text: string): string {
   return wellFormed(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/\r\n?|[\n\t]/g, ' ');
 }
 
-/** A link from an Office file's relationship target (the other way from officeTarget), with the place the file gives apart from it (Excel's location, Word's w:anchor). */
-export function linkFromTarget(target: string, place = ''): string {
+/**
+ * A link from an Office file's relationship target (the other way from officeTarget), with the place the file gives apart
+ * from it (Excel's location, Word's w:anchor). `whole`: any %23 in it is known to be of the file's own name.
+ */
+export function linkFromTarget(target: string, place = '', whole = false): string {
   const t = target.trim();
   const url = OTHER_SCHEME.test(t);
   if (url && !/^file:/i.test(t)) return place ? `${t}#${place}` : t;
@@ -557,7 +560,7 @@ export function linkFromTarget(target: string, place = ''): string {
   const name = url ? file.replace(HASH_ESCAPES, '#') : decodedHash(file);
   // (a link as earlier versions saved it, its # taken for part of the name: Book2.xlsx%23Sheet1!A1,
   // report.docx%23Results. A file really called that is far rarer)
-  const lost = to ? -1 : placeAt(name);
+  const lost = to || whole ? -1 : placeAt(name);
   if (lost >= 0) {
     const was = name.slice(lost + 1);
     if (cellOfLink(`#${was}`)?.sheet || !endsAsFile(was)) return joinPlace(url ? name.slice(0, lost).replace(/#/g, '%23') : name.slice(0, lost), url ? decodedHash(was) : was);

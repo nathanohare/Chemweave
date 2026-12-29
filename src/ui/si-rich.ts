@@ -16,6 +16,7 @@ import { newId } from '../si/ids';
 import type { Made } from '../si/project';
 import { WORD_ENDS } from '../text/chemtext';
 import { cssLook } from './si-look';
+import { onOneLine } from '../text/one-line';
 import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
 
 export interface SiRichHost {
@@ -304,7 +305,7 @@ export function typeInto(box: HTMLElement, text: string, flash: (m: string) => v
   const t = text.replace(/\uFFFC/g, '');
   // (a table's cell takes a paste as one line too: si-table.ts)
   const oneLine = box.classList.contains('si-rich') && (!box.classList.contains('si-multi') || !!box.closest('.si-table-card .si-tgrid'));
-  document.execCommand('insertText', false, oneLine ? t.replace(/\s*\n\s*/g, ' ') : t);
+  document.execCommand('insertText', false, oneLine ? onOneLine(t) : t);
 }
 
 /** Where the selection in a box starts and ends, as [line, characters into it] (null: not in the box). */
@@ -454,11 +455,11 @@ export class SiRichBox {
           // (into the box it was given for, also when another has the keys by now)
           if (!el.contains(document.activeElement)) el.focus({ preventScroll: true });
           if (at?.startContainer.isConnected) { const now = getSelection(); now?.removeAllRanges(); now?.addRange(at); }
-          document.execCommand('insertText', false, multiline ? s : s.replace(/\s*\n\s*/g, ' '));
+          document.execCommand('insertText', false, multiline ? s : onOneLine(s));
         });
         return;
       }
-      document.execCommand('insertText', false, multiline ? plain : plain.replace(/\s*\n\s*/g, ' '));
+      document.execCommand('insertText', false, multiline ? plain : onOneLine(plain));
     });
   }
 

@@ -28,11 +28,11 @@ export function linkOfRecord(d: Uint8Array, ansi: (bytes: Uint8Array) => string)
     const flags = u32(d, take(4));
     if (flags & 0x10) text(); // what it shows: the cell's own text says it
     if (flags & 0x80) text(); // the frame it opens in
-    let target = '';
+    let target = '', named = false;
     if (flags & 1) {
       if (flags & 0x100) {
         target = text();
-        if (/^(?:\\\\|[a-z]:)/i.test(target)) target = asFile(target);
+        if (/^(?:\\\\|[a-z]:)/i.test(target)) { target = asFile(target); named = true; }
       }
       else {
         const id = Array.from(d.subarray(take(16), i), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -48,11 +48,12 @@ export function linkOfRecord(d: Uint8Array, ansi: (bytes: Uint8Array) => string)
           const name = long > 1 ? utf16(d, whole + 6, whole + 6 + long - (long % 2)) : ansi(end < 0 ? short : short.subarray(0, end));
           // budget: 255 folders up at most (above); a full path, or one that says them itself, has none before it
           target = asFile((/^(?:\.\.(?:[\\/]|$)|[a-z]:|\\\\)/i.test(name) ? '' : '..\\'.repeat(up)) + name);
+          named = true;
         } else return null;
       }
     }
     const place = flags & 8 ? text() : '';
-    return target.trim() ? linkFromTarget(target, place) : place ? `#${place}` : null;
+    return target.trim() ? linkFromTarget(target, place, named) : place ? `#${place}` : null;
   } catch {
     return null;
   }

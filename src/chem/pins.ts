@@ -288,9 +288,9 @@ export function mirrorBend(r: Arrow): Partial<Arrow> {
 const signOf = (x: Pick<Shape, 'kind' | 'symbol'>): number => (x.kind !== 'symbol' || !CHARGES.has(x.symbol ?? '') ? 0 : /Plus|Cation/.test(x.symbol ?? '') ? 1 : -1);
 
 /** Whether signs stuck to an atom, other than `but`, show the whole of its charge already: a sign beside it that is stuck to nothing is then no sign of it. */
-export function chargeShown(doc: Doc, a: Pick<Atom, 'id' | 'charge'>, but?: Shape): boolean {
+export function chargeShown(doc: Doc, a: Pick<Atom, 'id' | 'charge'>, but?: Shape, /** The shapes stuck to each atom, where many are asked about. */ signs?: ReadonlyMap<number, readonly Shape[]>): boolean {
   let shown = 0;
-  for (const x of doc.shapes.values()) if (x !== but && x.pin?.on === 'atom' && x.pin.ref[0] === a.id && signOf(x) === Math.sign(a.charge)) shown++;
+  for (const x of signs ? signs.get(a.id) ?? [] : doc.shapes.values()) if (x !== but && x.pin?.on === 'atom' && x.pin.ref[0] === a.id && signOf(x) === Math.sign(a.charge)) shown++;
   return shown > 0 && shown >= Math.abs(a.charge);
 }
 
@@ -335,11 +335,11 @@ export function symbolOwner(doc: Doc, s: Shape): number | null {
 }
 
 /** A lone pair, radical dot or circled charge, pinned to the atom it sits on (see symbolOwner). */
-export function pinSymbol(doc: Doc, s: Shape): Pin | undefined {
+export function pinSymbol(doc: Doc, s: Shape, signs?: ReadonlyMap<number, readonly Shape[]>): Pin | undefined {
   if (s.kind !== 'symbol' || !ON_ATOM.has(s.symbol ?? '')) return undefined;
   const best = symbolOwner(doc, s);
   // (a spare sign, beside an atom whose own signs show its charge, is none of that atom's)
-  if (best === null || (signOf(s) && doc.atoms.get(best)!.hideCharge && chargeShown(doc, doc.atoms.get(best)!, s))) return undefined;
+  if (best === null || (signOf(s) && doc.atoms.get(best)!.hideCharge && chargeShown(doc, doc.atoms.get(best)!, s, signs))) return undefined;
   return makePin(doc, 'atom', [best], { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, shapeAxis(s)) ?? undefined;
 }
 
@@ -364,8 +364,16 @@ function pinOrbitalOval(doc: Doc, s: Shape): Pin | undefined {
  * turned with their atoms learns which way it points.
  */
 export function pinSymbols(doc: Doc): void {
+  // (the shapes stuck to each atom as they are now; one that comes loose below no longer counts, as chargeShown looks at its pin)
+  const signs = new Map<number, Shape[]>();
+  const stuck = (s: Shape) => {
+    if (s.pin?.on !== 'atom') return;
+    const at = signs.get(s.pin.ref[0]);
+    if (at) at.push(s); else signs.set(s.pin.ref[0], [s]);
+  };
+  for (const s of doc.shapes.values()) stuck(s);
   for (const s of doc.shapes.values()) {
-    if (!s.pin) { const p = pinSymbol(doc, s) ?? pinOrbitalOval(doc, s); if (p) s.pin = p; continue; }
+    if (!s.pin) { const p = pinSymbol(doc, s, signs) ?? pinOrbitalOval(doc, s); if (p) { s.pin = p; stuck(s); } continue; }
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     const at = pinPoint(doc, s.pin);
     if (!at || dist(at, c) > FILE_EPS) { s.pin = undefined; continue; }
