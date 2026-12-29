@@ -5,5 +5,5 @@ Fixed: Document: text moved with Track Changes is saved with both ends of its mo
 Fixed: Document: pictures in the header or footer of a page with columns are saved at their own size, not as wide as one column.
 Fixed: Document: the top margin of an OpenDocument text is read from its header's own style, and a numbered list in a header goes on after a table.
 Fixed: Document: RTF files with a line break after a "{" or a "\*" no longer show hidden text or lose links.
-Fixed: Document: RTF files with thousands of sections that share a large header open much faster.
-Fixed: Presentation: slides with thousands of groups open faster.
+Changed: Document: RTF files with thousands of sections that share a large header open much faster.
+Changed: Presentation: slides with thousands of groups open faster.
