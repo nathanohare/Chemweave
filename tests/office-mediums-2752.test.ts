@@ -62,15 +62,20 @@ describe('a Word file saved', () => {
     const { doc } = await readDocx(docx(item('a') + item('b', 1) + item('c', 1) + item('d'), [['decimal', '%1.'], ['decimalZero', 'Step %2)']]));
     const xml = (await partsOf(doc))('word/numbering.xml'), body = (await partsOf(doc))('word/document.xml');
     const used = [...body.matchAll(/<w:numId w:val="(\d+)"/g)].map((m) => m[1]);
-    const kept = new RegExp(`<w:num w:numId="${used[0]}"[^>]*><w:abstractNumId w:val="(\\d+)"`).exec(xml)![1];
+    const kept = [...xml.matchAll(/<w:num w:numId="(\d+)"[^>]*><w:abstractNumId w:val="(\d+)"/g)].find((m) => m[1] === used[0])![2];
     expect(new Set(used).size).toBe(1);
-    expect(new RegExp(`<w:abstractNum [^>]*w:abstractNumId="${kept}"[^]*?</w:abstractNum>`).exec(xml)![0]).toContain('Step %2)');
+    expect([...xml.matchAll(/<w:abstractNum [^>]*w:abstractNumId="(\d+)"[^]*?<\/w:abstractNum>/g)].find((m) => m[1] === kept)![0]).toContain('Step %2)');
   });
 
   it('closes each range of moved text it opens, at a contents, an embedded part, and a note\'s picture', async () => {
     const base = (await readDocx(docx('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Scope</w:t></w:r></w:p>'))).doc;
     const rev = (await readDocx(docx('<w:p><w:moveFromRangeStart w:id="1" w:name="move1" w:author="Researcher" w:date="2026-12-01T00:00:00Z"/><w:moveFrom w:id="2" w:author="Researcher" w:date="2026-12-01T00:00:00Z"><w:r><w:t>gone</w:t></w:r></w:moveFrom><w:moveFromRangeEnd w:id="1"/></w:p>'))).doc.runs.find((r) => r.rev)!.rev!;
-    const balanced = (xml: string) => { const ids = (side: string) => [...xml.matchAll(new RegExp(`<w:move(?:From|To)Range${side} w:id="(\\d+)"`, 'g'))].map((m) => m[1]).sort(); expect(ids('Start').length).toBeGreaterThan(0); expect(ids('End')).toEqual(ids('Start')); for (const id of ids('Start')) expect(xml.search(new RegExp(`Range(?:Start) w:id="${id}"`))).toBeLessThan(xml.search(new RegExp(`RangeEnd w:id="${id}"`))); };
+    /** Every range of moved text has a start and, after it, an end. */
+    const balanced = (xml: string) => {
+      const marks = [...xml.matchAll(/<w:move(?:From|To)Range(Start|End) w:id="(\d+)"/g)].map((m) => ({ side: m[1], id: m[2] }));
+      expect(marks.length).toBeGreaterThan(0);
+      for (const { id } of marks) expect(marks.filter((m) => m.id === id).map((m) => m.side)).toEqual(['Start', 'End']);
+    };
     const o = (obj: number, more = {}) => ({ text: OBJECT_CHAR, obj, ...more });
     const contents: DocText = { ...base, runs: [{ text: 'Moved ', rev }, o(1, { rev }), { text: '\nEnd' }], paras: [{}, {}], objects: { 1: { kind: 'toc', levels: 2 } as never } };
     balanced((await partsOf(contents))('word/document.xml'));
