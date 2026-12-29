@@ -6,7 +6,7 @@
 
 import { Molecule, ForceFieldMMFF94 } from 'openchemlib';
 import { choosePose, type DepthCues, type PoseProblem, type V3 } from './perspective';
-import { drawnMolecule, putBackIons, shapesOf, withoutLoneIons } from './model3d-build';
+import { drawnMolecule, handsOf, MORE_FOR_HAND, putBackIons, shapesOf, withoutLoneIons } from './model3d-build';
 
 export interface Pose {
   /** Every atom (the molfile's first, in its order, then added hydrogens), Å, the 3-D window's frame: x right, y up, z towards the reader. */
@@ -41,18 +41,34 @@ export function buildPose(molblock: string, cues: DepthCues, L: number, count = 
   const { core, ions } = withoutLoneIons(mol);
   const next = shapesOf(core, seed);
   if (!next) return fail('build');
-  const confs: Molecule[] = [];
-  for (let k = 0; k < count; k++) {
-    const c = next();
-    if (!c) break;
-    confs.push(putBackIons(c, mol, ions));
-  }
-  if (!confs.length) return fail('build');
+  // (of an axis that can't turn, a hindered anilide's, only shapes with the hand drawn, or whose mirror image has it, are
+  // chosen from; more are tried for as many of those, and all are chosen from where that finds none)
+  const hands = handsOf(mol), right: Molecule[] = [], all: Molecule[] = [];
+  let tried = 0;
+  const make = (want: number, most: number): void => {
+    for (; tried < count || (hands && right.length < want && tried < most); tried++) {
+      const g = next();
+      if (!g) break;
+      const c = putBackIons(g, mol, ions);
+      all.push(c);
+      const h = hands?.of(Array.from({ length: c.getAllAtoms() }, (_, i) => [c.getAtomX(i), c.getAtomY(i), c.getAtomZ(i)]).flat());
+      if (h === 'drawn' || (h === 'mirror' && hands!.mirrors)) right.push(c);
+    }
+  };
+  make(count, count + MORE_FOR_HAND);
+  if (!all.length) return fail('build');
+  const confs = right.length ? right : all.slice(0, count);
   const first = confs[0];
   first.ensureHelperArrays(Molecule.cHelperNeighbours);
   const bonds: [number, number][] = [];
   for (let b = 0; b < first.getAllBonds(); b++) bonds.push([first.getBondAtom(0, b), first.getBondAtom(1, b)]);
-  const pick = choosePose(confs.map(viewOf), bonds, cues, L);
+  let pick = choosePose(confs.map(viewOf), bonds, cues, L);
+  // (none of the few with the hand drawn looks like the drawing: more of them)
+  if ('problem' in pick && pick.problem === 'hints' && right.length) {
+    const n = right.length;
+    make(4 * count, tried + MORE_FOR_HAND);
+    if (right.length > n) pick = choosePose(confs.map(viewOf), bonds, cues, L);
+  }
   if ('problem' in pick) return fail(pick.problem);
   const chosen = confs[pick.k];
   try {

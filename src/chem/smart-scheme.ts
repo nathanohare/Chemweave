@@ -1737,6 +1737,9 @@ function looksNow(doc: Doc, m: Measure, id: number): Pick<SmartFormat, (typeof S
   };
 }
 
+/** The smallest text a scheme made smaller gets, in points. */
+const LEAST_TEXT = 2;
+
 /**
  * Uniformly scale Smart Scheme `id` about its center to fit `targetW` × `targetH` points
  * (clamped to >= 40 pt), scaling atoms, bonds, captions (including font sizes), arrows, shapes,
@@ -1763,7 +1766,7 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
   const len = (v: number | undefined) => (v === undefined ? undefined : v * k);
   const baseSize = doc.style.captionSize;
   const lw0 = doc.style.lineWidth;
-  const scaleRun = (r: TextRun): TextRun => ({ ...r, size: Math.max(2, Math.round((r.size ?? baseSize) * k * 100) / 100) });
+  const scaleRun = (r: TextRun): TextRun => ({ ...r, size: Math.max(LEAST_TEXT, Math.round((r.size ?? baseSize) * k * 100) / 100) });
 
   const mem = frameMembers(doc, s.frame);
   // (the structures' repeat brackets too, which the scheme doesn't list)
@@ -1846,6 +1849,8 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
     for (const key of [...SIZE_FORMAT, ...SPACING_FORMAT] as const) {
       if (fmt[key] !== undefined) fmt[key] = Math.round(fmt[key]! * k * 100) / 100;
     }
+    // (no smaller than its text is made: scaleRun)
+    for (const key of ['speciesSize', 'textSize', 'resultsSize'] as const) if (fmt[key] !== undefined) fmt[key] = Math.max(LEAST_TEXT, fmt[key]!);
     nextSmart = { ...s.smart, fmt: cleanFormat(fmt) };
   }
   const nextBox = frameBox(doc, nextFrame, m);
