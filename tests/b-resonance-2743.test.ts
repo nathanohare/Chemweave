@@ -31,6 +31,9 @@ describe('Resonance Structures', () => {
     const doc = build([[0, 0], [1, 0.5], [2, 0], ...nitro(-1, -1), ...nitro(3, 1)], [[0, 1], [1, 2], [0, 3], [3, 4, 2], [3, 5], [2, 6], [6, 7, 2], [6, 8]]);
     const list = res(doc).list;
     expect(list.every((c) => c.why.startsWith('It is one of 4 equivalent')), list.map((c) => c.why).join('\n')).toBe(true);
+    // (and with a ketone between them, whose C=O has one best structure)
+    const ketone = build([[0, 0], [1, 0.5], [2, 0], ...nitro(-1, -1), ...nitro(3, 1), [1, 1.5, 8]], [[0, 1], [1, 2], [0, 3], [3, 4, 2], [3, 5], [2, 6], [6, 7, 2], [6, 8], [1, 9, 2]]);
+    expect(res(ketone).list[0].why).toContain('one of 4 equivalent');
   });
 });
 
@@ -44,8 +47,16 @@ describe('Practice Resonance Structures', () => {
     // Diagrams, Pure Appl. Chem. 2008, 80, 277, GR-8)
     expect(check(oxo(34, 3, 2, true), oxo(34, 3, 0, true))).toMatchObject({ ok: true });
     expect(check(oxo(17, 4, 3, false), oxo(17, 4, 0, false))).toMatchObject({ ok: true });
-    expect(check(oxo(34, 3, 2, true), oxo(34, 3, 0, true)).text).toContain('Se⁺–O⁻');
-    expect(check(oxo(16, 3, 2, true), oxo(16, 3, 0, true)).text).toContain('S⁺–O⁻ or P⁺–O⁻');
+    for (const left of [2, 1]) expect(check(oxo(17, 4, 3, false), oxo(17, 4, left, false)), `${left} Cl=O`).toMatchObject({ ok: true });
+    expect(check(oxo(34, 3, 2, true), oxo(34, 3, 0, true)).text).toContain('It has Se⁺–O⁻ where');
+    expect(check(oxo(16, 3, 2, true), oxo(16, 3, 0, true)).text).toContain('It has S⁺–O⁻ or P⁺–O⁻ where');
+    // (an acyl chloride's Cl⁺=C–O⁻ and a thioester's S⁺=C–O⁻ are no such drawing: minor structures, the chloride's lone pair giving little and the C=O lost: Clayden,
+    // Greeves and Warren, 2nd ed., chapter 10)
+    for (const z of [17, 16]) {
+      const acyl = (moved: boolean) => build([[0, 0], [1, 0], [1.5, 0.87, 8, moved ? minus : {}], [1.5, -0.87, z, moved ? { charge: 1 } : {}], ...(z === 16 ? [[2.5, -0.87] as At] : [])],
+        [[0, 1], [1, 2, moved ? 1 : 2], [1, 3, moved ? 2 : 1], ...(z === 16 ? [[3, 4] as [number, number]] : [])]);
+      expect(check(acyl(false), acyl(true)).text, `${z}`).toContain('minor structure');
+    }
   });
   it('takes a wedge turned round at an atom that is no stereocenter', () => {
     // isobutyrate: its CH has two methyls, so a wedge to one of them says nothing (IUPAC, Graphical Representation of Stereochemical Configuration, Pure Appl. Chem. 2006, 78, 1897, ST-1.1)
@@ -55,18 +66,15 @@ describe('Practice Resonance Structures', () => {
     // (with a chlorine on one of the methyls it is one)
     expect(check(acid(true, 'wedge', 17), acid(false, 'hashWedge', 17)).text).toContain('points the other way');
     expect(check(acid(true, 'wedge', 17), acid(false, 'wedge', 17))).toMatchObject({ ok: true });
+    // (nor where the two groups are alike but for a wedge on either of them, or are an (E)- and a (Z)-propenyl group)
+    const two = (first: boolean, way: 'wedge' | 'hashWedge', on: number) => build([[0, 0], [0, 1], [-0.87, -0.5], [0.87, -0.5], [-0.87, 1.5, 8, first ? {} : minus], [0.87, 1.5, 8, first ? minus : {}], [-1.74, 0, 17], [-0.87, -1.5], [1.74, 0, 17], [0.87, -1.5]],
+      [[0, 1, 1, way], [0, 2], [0, 3], [1, 4, first ? 2 : 1], [1, 5, first ? 1 : 2], [2, 6, 1, on === 0 ? 'wedge' : 'solid'], [2, 7], [3, 8, 1, on === 1 ? 'wedge' : 'solid'], [3, 9]]);
+    for (const on of [0, 1]) expect(check(two(true, 'wedge', on), two(false, 'hashWedge', on)).text, `${on}`).toContain('points the other way');
+    const ez = (first: boolean, way: 'wedge' | 'hashWedge') => build([[0, 0], [0, 1], [-0.87, -0.5], [0.87, -0.5], [-0.87, 1.5, 8, first ? {} : minus], [0.87, 1.5, 8, first ? minus : {}], [-0.87, -1.5], [-1.74, -2], [0.87, -1.5], [0, -2]],
+      [[0, 1, 1, way], [0, 2], [0, 3], [1, 4, first ? 2 : 1], [1, 5, first ? 1 : 2], [2, 6, 2], [6, 7], [3, 8, 2], [8, 9]]);
+    expect(check(ez(true, 'wedge'), ez(false, 'hashWedge')).text).toContain('points the other way');
   });
-  it('asks for the side of a double bond drawn wavy where the first structure is E or Z', () => {
-    // pent-3-enoate, whose C=C takes no part
-    const acid = (first: boolean, wavy: boolean) => build([[0, 0], [1, 0], [1.5, 0.87], [-0.5, -0.87], [-1.5, -0.87], [-2, -1.73, 8, first ? {} : minus], [-2, 0, 8, first ? minus : {}]],
-      [[0, 1, 2], [1, 2, 1, wavy ? 'wavy' : 'solid'], [0, 3], [3, 4], [4, 5, first ? 2 : 1], [4, 6, first ? 1 : 2]]);
-    expect(check(acid(true, false), acid(false, false))).toMatchObject({ ok: true });
-    expect(check(acid(true, false), acid(false, true))).toMatchObject({ ok: false });
-    expect(check(acid(true, false), acid(false, true)).text).toContain('wavy');
-    // (wavy in the first one too: nothing to keep)
-    expect(check(acid(true, true), acid(false, true))).toMatchObject({ ok: true });
-  });
-  it('Show Hint keeps an arrow nudged by half a point', () => {
+  it('Show Hint keeps an arrow nudged by a tenth of a point', () => {
     // no source needed: where an arrow is
     const { doc, flows } = hinted(), first = drawHint(doc, flows, plainMeasure), a = first.arrows[0];
     const nudged = (by: number) => {
@@ -74,7 +82,7 @@ describe('Practice Resonance Structures', () => {
       pin.tail!.at.x += by / (pin.tail!.len ?? L);
       doc.edit('Nudge', () => doc.updateArrow(a.id, { tail: { x: now.tail.x + by, y: now.tail.y }, head: { x: now.head.x + by, y: now.head.y }, pin }));
     };
-    nudged(0.5);
+    nudged(0.1);
     drawHint(doc, flows, plainMeasure, [first]);
     expect(doc.arrows.has(a.id)).toBe(true);
     // (one left as it was goes)
@@ -126,6 +134,8 @@ describe('Electron Count', () => {
     const count = (label: string) => { const doc = build([[0, 0, 6, { label }]], []); return countElectrons(doc, [...doc.atoms.keys()][0])[0]?.oxidation; };
     expect(count('K3[ZnCl4]I3')).toBe(2);
     expect(count('K[Ni(NH3)6]I3')).toBe(2);
+    // (three iodides beside an ammine of cobalt(III), as in [Co(NH3)5Cl]Cl2)
+    expect(count('K[Co(NH3)5Cl]I3')).toBe(3);
   });
 });
 

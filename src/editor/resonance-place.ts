@@ -98,7 +98,7 @@ function inPlace(p: Pin | undefined, q: Pin | undefined, length: number): boolea
   if (!p || !q) return !p === !q;
   // (on a bond, a part of its length)
   const u = p.len ?? length, v = q.len ?? length;
-  return Math.hypot(p.at.x * u - q.at.x * v, p.at.y * u - q.at.y * v) < 0.2 && (!p.dir || !q.dir || Math.abs(p.dir.x * q.dir.y - p.dir.y * q.dir.x) < 0.1);
+  return Math.hypot(p.at.x * u - q.at.x * v, p.at.y * u - q.at.y * v) < 0.05 && (!p.dir || !q.dir || Math.abs(p.dir.x * q.dir.y - p.dir.y * q.dir.x) < 0.1);
 }
 
 /** What a hint drew: its curved arrows, and the lone pairs they start at where none was drawn. */

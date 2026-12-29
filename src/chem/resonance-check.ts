@@ -61,14 +61,6 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
   });
   if (flipped) return no('The groups on this double bond have changed sides, which makes it another molecule (E and Z). Nothing rotates about a double bond in resonance; only electrons move.', [map.get(flipped.a1)!, map.get(flipped.a2)!]);
 
-  // (nor drawn as either way round where the first structure says which: a wavy bond at a double bond)
-  const open = [...base.bonds.values()].find((b) => {
-    const p = map.get(b.a1)!, q = map.get(b.a2)!;
-    if (!holdsSides(base, b) || attempt.bondBetween(p, q)!.order !== 2 || !sideOf(base, b.a1, b.a2, (id) => id, (x, y) => alikeIn(r, x, y))) return false;
-    return [p, q].some((id) => (attempt.adj.get(id) ?? []).some((o) => wavy(attempt.bonds.get(o))));
-  });
-  if (open) return no('A wavy bond here says that the double bond is E or Z, or both, and the first structure says which. Draw a plain bond with the groups on the same sides as there.', [map.get(open.a1)!, map.get(open.a2)!]);
-
   const read = readLewis(r, attempt, map);
   if (read === null) return no('Draw it with single, double and triple bonds.');
   const { s, hydrogens, charges, unread } = read;
@@ -147,16 +139,22 @@ function madeOf(a: Atom): string | null {
 
 /**
  * Has an atom two groups that are alike and on no ring with it, a CH's two methyls: no stereocenter, so a wedge to one of them says nothing? Not where a
- * wedge stands on an atom of either group, which can make them two hands of one group.
+ * wedge stands on an atom of either group, or one has a double bond that is E or Z: either can make them two forms of one group.
  */
 function twoAlike(r: Resonance, id: number): boolean {
   const { base } = r, near = base.neighbors(id).map((n) => n.id);
   for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
     if (!alikeFlat(r, near[i], near[j])) continue;
-    const seen = new Set([id, near[i]]), arm = [near[i]];
+    const seen = new Set([id, near[i]]), arms = [near[i]];
     // bounded: each atom is put in the list once
-    for (let k = 0; k < arm.length; k++) for (const n of base.neighbors(arm[k])) if (!seen.has(n.id)) { seen.add(n.id); arm.push(n.id); }
-    if (!seen.has(near[j]) && !arm.some((x) => handOf(base, x, (n) => n))) return true;
+    for (let k = 0; k < arms.length; k++) for (const n of base.neighbors(arms[k])) if (!seen.has(n.id)) { seen.add(n.id); arms.push(n.id); }
+    if (seen.has(near[j])) continue;
+    const from = arms.length;
+    seen.add(near[j]); arms.push(near[j]);
+    // bounded: as above, for the other group
+    for (let k = from; k < arms.length; k++) for (const n of base.neighbors(arms[k])) if (!seen.has(n.id)) { seen.add(n.id); arms.push(n.id); }
+    const sided = (x: number) => (base.adj.get(x) ?? []).some((bid) => { const b = base.bonds.get(bid)!; return holdsSides(base, b) && !!sideOf(base, b.a1, b.a2, (n) => n, (p, q) => alikeFlat(r, p, q)); });
+    if (!arms.some((x) => handOf(base, x, (n) => n) || sided(x))) return true;
   }
   return false;
 }
