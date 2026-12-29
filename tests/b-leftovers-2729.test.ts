@@ -156,12 +156,15 @@ describe('an energy diagram\'s species of two molecules whose first atoms were a
     doc.edit('Draw', () => {
       yours = Array.from({ length: 12 }, (_, i) => doc.addAtom(at.x + 10 + i * 10, at.y + (i % 2 ? 6 : 0)).id);
       yours.slice(1).forEach((x, i) => doc.addBond(yours[i], x));
-      const f = doc.shapes.get(id)!.frame!, all = [...mine, yours[0], yours[1]];
+      const f = doc.shapes.get(id)!.frame!, pair = [0, 1].map((k) => doc.addAtom(at.x + k * 10, at.y - 40).id), all = [...mine, yours[0], yours[1], ...pair];
+      doc.addBond(pair[0], pair[1]);
       doc.updateShape(id, { frame: { ...f, atoms: [...new Set([...f.atoms, ...all])], speciesAtoms: [all, ...f.speciesAtoms!.slice(1)] } });
     });
     doc.edit('Delete', () => { for (const a of mine) doc.removeAtom(a); });
     doc.edit('re', () => putEnergy(doc, plainMeasure(doc), doc.shapes.get(id)!.energy!, { x: 100, y: 100 }, id));
-    expect(doc.shapes.get(id)!.frame!.speciesAtoms![0].filter((x) => yours.slice(2).includes(x))).toEqual([]);
+    // (the other two are still the species', and your chain is as it was)
+    expect(doc.shapes.get(id)!.frame!.speciesAtoms![0]).toHaveLength(2);
+    expect(yours.every((x) => doc.atoms.has(x))).toBe(true);
   });
   it('is not a molecule of yours that two of those atoms were put on, while its own first atoms are there', () => {
     const t = new Doc();
