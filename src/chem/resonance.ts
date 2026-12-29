@@ -132,7 +132,7 @@ export function structureCopy(doc: Doc, atoms: ReadonlySet<number>): Doc {
 const lonelyDouble = (doc: Doc, a: Atom): boolean => { const on = doc.adj.get(a.id) ?? []; return !a.charge && on.length === 1 && doc.bonds.get(on[0])!.order === 2 && doc.neighbors(a.id)[0].z !== 6; };
 
 /** An atom's electrons where a label can be read: OMe, NMe2 and NH2 as their O or N, CH2 as its C. */
-function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigma: number; room: number } | null {
+export function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigma: number; room: number } | null {
   const g = atomLabelGraph(a, Math.max(1, Math.round(doc.bondOrderSum(a.id))));
   const head = g?.atoms[0];
   if (!g || !head || head.dummy || head.charge || head.aromatic || a.radical === 'singlet' || a.radical === 'triplet') return null;
