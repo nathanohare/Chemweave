@@ -335,7 +335,7 @@ export function kekulize(doc: Doc, bonds: Iterable<number>, failed?: { rings: nu
  * double bond; N, O, S and charged atoms (tropylium's C⁺, cyclopentadienide's C⁻) may go
  * without. Null when no such pattern exists. The drawing is not changed.
  */
-export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, written?: ReadonlyMap<number, number>): Set<number> | null {
+export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, written?: Pick<ReadonlyMap<number, number>, 'get'>): Set<number> | null {
   // (a bond outside these already written with another order, as a molfile writes the bond an η⁵
   // ring shares with a fused ring, counts with that order, not as the 1½ the drawing has)
   const ord = (b: Bond) => written?.get(b.id) ?? b.order;
@@ -540,7 +540,7 @@ export function maximumMatching(adj: number[][]): number[] {
  */
 type KekuleRole = 'must' | 'none' | 'nh' | 'pair' | 'free';
 
-function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[], written?: ReadonlyMap<number, number>): { roles: Map<number, KekuleRole>; hasCarbonIon: boolean; hasCation: boolean } {
+function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[], written?: Pick<ReadonlyMap<number, number>, 'get'>): { roles: Map<number, KekuleRole>; hasCarbonIon: boolean; hasCation: boolean } {
   const roles = new Map<number, KekuleRole>();
   let hasCarbonIon = false, hasCation = false;
   for (const id of atoms) {
@@ -731,7 +731,7 @@ function blossomMatcher(adj: number[][]) {
  * matching, without recursion. The drawing (Doc.valenceSum) and the files written from it
  * (toMolfile, through kekuleDoubles) use the same rules for placing those hydrogens.
  */
-export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[], written?: ReadonlyMap<number, number>): { doubles: Set<number>; nh: Set<number> } | null | undefined {
+export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[], written?: Pick<ReadonlyMap<number, number>, 'get'>): { doubles: Set<number>; nh: Set<number> } | null | undefined {
   const { roles, hasCarbonIon, hasCation } = kekuleRoles(doc, todo, atoms, written);
   const near = (id: number) => (doc.adj.get(id) ?? []).filter((bid) => todo.has(bid)).map((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === id ? b.a2 : b.a1; });
   // an N between two 1½ bonds that are in a ring through it (not O≈N≈O, an open chain), with the
