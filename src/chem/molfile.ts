@@ -1047,9 +1047,9 @@ function marksWithoutAcceptor(doc: Doc, ids: readonly number[], inSet: ReadonlyS
 /**
  * The atoms joined to one another that a metal has a partial bond to each of, two or more, and those bonds. Of three or
  * more, none is a hydrogen: an alkene and a C–H beside it are two contacts, and one hapto bond from all three would
- * count its electrons wrong. Those are left out, as other partial bonds are.
+ * count its electrons wrong. Those are left out, as other partial bonds are. `endOf`: the written atom a bond meets.
  */
-function partialContacts(doc: Doc, metal: number, written: { has(id: number): boolean }): { atoms: number[]; lines: number[] }[] {
+function partialContacts(doc: Doc, metal: number, written: { has(id: number): boolean }, endOf: (id: number, b: Bond) => number): { atoms: number[]; lines: number[] }[] {
   const lines = new Map<number, number>();
   for (const bid of doc.adj.get(metal) ?? []) {
     const b = doc.bonds.get(bid)!, o = b.a1 === metal ? b.a2 : b.a1, a = doc.atoms.get(o);
@@ -1063,6 +1063,8 @@ function partialContacts(doc: Doc, metal: number, written: { has(id: number): bo
     for (const id of held) for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
       if (outsideValence(b) || !lines.has(o) || seen.has(o)) continue;
+      // (a label's bond to the other may be at another of its atoms than the metal's line meets, the Si of CH2SiMe2 and its C: not bonded)
+      if (![id, o].every((m) => endOf(m, b) === endOf(m, doc.bonds.get(lines.get(m)!)!))) continue;
       seen.add(o);
       held.push(o);
     }
@@ -1268,7 +1270,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const held = new Set<number>(), bare = (x: ReadonlySet<number>) => [...ends15].filter((at) => !(doc.adj.get(at) ?? []).some((bid) => x.has(bid))).sort((p, q) => p - q).join();
     const ends15 = new Set([...part].flatMap((bid) => [doc.bonds.get(bid)!.a1, doc.bonds.get(bid)!.a2]));
     for (const at of ends15) { const w = axisWedge(doc, doc.atoms.get(at)!); if (w !== undefined && part.has(w)) held.add(w); }
-    const others = held.size && doubles ? kekuleDoubles(doc, new Set([...part].filter((bid) => !held.has(bid))), true, new Map([...kekule, ...[...held].map((bid): [number, number] => [bid, 1])])) : null;
+    const others = held.size && doubles ? kekuleDoubles(doc, new Set([...part].filter((bid) => !held.has(bid))), true, { get: (bid: number) => (held.has(bid) ? 1 : kekule.get(bid)) }) : null;
     const write = others && doubles && bare(others) === bare(doubles) ? others : needsKekule ? doubles : null;
     if (write) for (const bid of part) kekule.set(bid, write.has(bid) ? 2 : 1);
     // (another of the ring's atoms may still ask for alternating bonds: an N–H, a charge)
@@ -1848,7 +1850,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const contacts: { metal: number; atoms: number[]; lines: number[]; star: number }[] = [], inContact = new Set<number>();
   if (files && opts.multicentres !== false) for (const id of ids) {
     if (!attach.has(id) || !takesContacts(doc.atoms.get(id))) continue;
-    for (const { atoms: held, lines } of partialContacts(doc, id, attach)) {
+    for (const { atoms: held, lines } of partialContacts(doc, id, attach, endOf)) {
       const at = held.map((m) => doc.atoms.get(m)!), mid = (k: 'x' | 'y') => at.reduce((t, a) => t + a[k], 0) / at.length;
       contacts.push({ metal: id, atoms: held, lines, star: atoms.length });
       for (const bid of lines) inContact.add(bid);
@@ -2286,8 +2288,10 @@ export function alongLink(g: MiniGraph, end: number, side = 1): [number, number]
  * What a label there has beside its chain, the OH of CH(OH)CH2, goes on it, so that a drawing and its mirror image are mirror images.
  */
 export function bendSide(from: { x: number; y: number }, at: { x: number; y: number }, to: { x: number; y: number }): 1 | -1 {
-  const ux = to.x - from.x, uy = to.y - from.y, vx = at.x - from.x, vy = at.y - from.y;
-  return ux * vy - uy * vx > 0.05 * Math.hypot(ux, uy) * Math.hypot(vx, vy) ? -1 : 1;
+  const ux = at.x - from.x, uy = at.y - from.y, vx = to.x - at.x, vy = to.y - at.y;
+  // (measured at the bend itself, so one bond longer than the other doesn't make a bend pass for a straight line, nor the way it is read;
+  // a straight line is one to about half a degree, which the rounding of places in a file stays well within)
+  return vx * uy - vy * ux > (vx * ux + vy * uy > 0 ? 0.01 : 0) * Math.hypot(ux, uy) * Math.hypot(vx, vy) ? -1 : 1;
 }
 
 /**

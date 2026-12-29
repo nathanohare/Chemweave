@@ -130,7 +130,7 @@ import { moveStructure, structureRemover } from './chem/move-structure';
 import { BRACKETS_UNSETTLED, relaidWithBrackets, timesUnsettled, type Relaid } from './chem/bracket-refit';
 import { addChiralFlag, chiralPrefs, flagOwners, flagsOfSource, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
-import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readMenuClipboard, readWebClipboard, readWebMenu, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyInTurn, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readMenuClipboard, readWebClipboard, readWebMenu, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused, NO_TEXT_IN_DRAWING } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxmlToCdx } from './io/cdx';
@@ -6864,19 +6864,31 @@ async function copySvgOfSelection(): Promise<void> {
   // picture shows, picture-embed.ts; not with a cropped picture, which the drawing keeps whole)
   const copy = keepDrawingInPictures ? embedDrawingOf(doc, sel) : null;
   const was = doc.contentsKey, version = doc.version;
-  const turn = copyTurnNow();
-  const got = await drawingSvgToShare(doc, sel);
-  // (the stereo labels the picture shows: the copy holds them as they were before that wait, which
-  // is before they were worked out, so they are taken again once they have settled, where the same
-  // drawing is still showing. A picture and the drawing inside it must never say different things.)
-  if (copy && doc.stereo && doc.contentsKey === was && doc.version === version) carryStereo(copy, doc.stereo);
-  const inside = copy ? writeCdxml(copy, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : null;
-  if (!got) { flash(NOTHING_TO_COPY); return; }
-  if (!got.svg) { flash(SVG_NOT_READ, 8000); return; }
-  let svg = got.svg;
-  if (inside && !got.cropped && fitsInside(inside)) svg = svgWithDrawing(svg, inside);
-  const left = (got.missed ? ` ${missedPicturesNote(got.missed)}` : '') + unlabeledNote(got);
-  return copySvg(svg, undefined, turn).then((m) => { flash(m + left, left ? 8000 : undefined); }, (err) => { flash('Could not copy: ' + String(err)); });
+  return copyInTurn(async (turn) => {
+    const got = await drawingSvgToShare(doc, sel);
+    // (the stereo labels the picture shows: the copy holds them as they were before that wait, which
+    // is before they were worked out, so they are taken again once they have settled, where the same
+    // drawing is still showing. A picture and the drawing inside it must never say different things.)
+    if (copy && doc.stereo && doc.contentsKey === was && doc.version === version) carryStereo(copy, doc.stereo);
+    const inside = copy ? writeCdxml(copy, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : null;
+    if (!got) { flash(NOTHING_TO_COPY); return; }
+    if (!got.svg) { flash(SVG_NOT_READ, 8000); return; }
+    let svg = got.svg;
+    if (inside && !got.cropped && fitsInside(inside)) svg = svgWithDrawing(svg, inside);
+    const left = (got.missed ? ` ${missedPicturesNote(got.missed)}` : '') + unlabeledNote(got);
+    return copySvg(svg, undefined, turn).then((m) => { flash(m + left, left ? 8000 : undefined); }, (err) => { flash('Could not copy: ' + String(err)); });
+  });
+}
+
+/** Copies the picture `make` gives as SVG, in the turn it was asked for (sheets and documents), saying what it leaves out; `none` where there is no picture. */
+function copySvgToShare(make: () => Promise<Awaited<ReturnType<typeof drawingSvgToShare>> | Awaited<ReturnType<typeof pickedPictureSvg>>>, none: string): Promise<void> {
+  return copyInTurn(async (turn) => {
+    const got = await make();
+    if (got && !got.svg && got.missed) { flash(SVG_NOT_READ, 8000); return; }
+    if (!got?.svg) { flash(none); return; }
+    const left = (got.missed ? ` ${missedPicturesNote(got.missed)}` : '') + unlabeledNote(got);
+    await copySvg(got.svg, null, turn).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
+  });
 }
 
 let lastTurn = { angle: '90', dir: 'cw' };
@@ -12824,8 +12836,8 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
   }
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawingOf(d); }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
-  // (the Paste menu looks through the clipboard's other formats only when the text may have a drawing beside it)
-  const p = e ? await readPasteEvent(e, true) : text && mayHoldOwnDrawing(text) ? await readWebClipboard(true, undefined, menu!) : null;
+  // (the Paste menu looks through the clipboard's other formats only when the text may have a drawing beside it, or there is none, as when the browser does not give the text it names)
+  const p = e ? await readPasteEvent(e, true) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true, undefined, menu!) : null;
   if (p?.kind === 'drawing') return drawingOf(p.doc);
   if (text) return { text, ...(html ? { html } : {}), ...mark };
   if (!p) return {};
@@ -13242,14 +13254,9 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   },
   'copy-svg': async () => {
     const d = activeStructureDoc();
-    const turn = copyTurnNow();
-    const got = d ? await drawingSvgToShare(d, null) : null;
-    if (got && !got.svg && got.missed) { flash(SVG_NOT_READ, 8000); return; }
-    const svg = got?.svg;
-    if (!svg) { flash('Select a cell with a structure in it, or right-click a chart for Copy as SVG.'); return; }
+    if (!d) { flash('Select a cell with a structure in it, or right-click a chart for Copy as SVG.'); return; }
     // (a structure in a cell has no picture command to name)
-    const left = (got.missed ? ` ${missedPicturesNote(got.missed)}` : '') + unlabeledNote(got);
-    return copySvg(svg, null, turn).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
+    return copySvgToShare(() => drawingSvgToShare(d, null), 'Select a cell with a structure in it, or right-click a chart for Copy as SVG.');
   },
   'name-to-structure': () => sheetMode.run('structure-from-name'),
   'zoom-in': () => sheetMode.view.setZoom(sheetMode.view.zoom * 1.25),
@@ -15963,14 +15970,9 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const o = pickedFigure();
     // (turned as on its page; flipped one way as the other Copy As have it, its atom labels written the right way round, both ways as the half turn it is)
     const d = pickedFigureDoc(), turned = turnOf(o ?? undefined), half = !!turned?.flipH && turned.flipV;
-    const turn = copyTurnNow();
-    const got = d ? await drawingSvgToShare(d, null, undefined, (turned?.rot ?? 0) + (half ? 180 : 0)) : await pickedPictureSvg();
-    if (got && !got.svg && got.missed) { flash(SVG_NOT_READ, 8000); return; }
-    const svg = got?.svg;
-    if (!svg) { flash('Click a structure, diagram or picture first, then Copy as SVG.'); return; }
     // (a Document has no command that saves a figure as a picture to name: Export Picture is the drawing's, slides' and designs')
-    const left = (got.missed ? ` ${missedPicturesNote(got.missed)}` : '') + unlabeledNote(got);
-    return copySvg(svg, null, turn).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
+    return copySvgToShare(async () => (d ? drawingSvgToShare(d, null, undefined, (turned?.rot ?? 0) + (half ? 180 : 0)) : pickedPictureSvg()),
+      'Click a structure, diagram or picture first, then Copy as SVG.');
   },
   'paste-smiles': async () => {
     const file = docMode?.file;
