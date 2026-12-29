@@ -159,13 +159,13 @@ export function nameParts(v: string): { sheet?: string; name: string } {
   return at < 0 ? { name: v } : { sheet: v.slice(0, at), name: v.slice(at + 1) };
 }
 
-/** A formula with the sheets written before names changed (`to` gives the new name, null for a sheet that is gone, or undefined for one that stays). */
-export function mapNameSheets(text: string, to: (sheet: string) => string | null | undefined): string {
+/** A formula with the sheets written before names changed (`to` gives the new name, for the name said with it, null for a sheet that is gone, or undefined for one that stays). */
+export function mapNameSheets(text: string, to: (sheet: string, name: string) => string | null | undefined): string {
   if (!text.startsWith('=') || !text.includes('!')) return text;
   // (a PivotTable's source can be a name with ? or \ in it, which no formula here can hold: the text is that name alone)
   const odd = /^=\s*(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!([\p{L}_\\][\p{L}\p{M}\p{Nd}_.?\\]*)$/u.exec(text.trimEnd());
   if (odd && /[?\\]/.test(odd[3])) {
-    const now = odd[1]?.startsWith('[') ? undefined : to(odd[1]?.replace(/''/g, "'") ?? odd[2]);
+    const now = odd[1]?.startsWith('[') ? undefined : to(odd[1]?.replace(/''/g, "'") ?? odd[2], odd[3]);
     return now === undefined ? text : now === null ? '=#REF!' : `=${quoteSheet(now)}!${odd[3]}`;
   }
   let toks: Token[];
@@ -184,7 +184,7 @@ export function mapNameSheets(text: string, to: (sheet: string) => string | null
       return '';
     }
     if (t.t !== 'name' && t.t !== 'fn') return t.t === 'ref' ? refText(t.v) : t.s;
-    const { sheet, name } = nameParts(t.v), now = sheet === undefined ? undefined : to(sheet);
+    const { sheet, name } = nameParts(t.v), now = sheet === undefined ? undefined : to(sheet, name);
     if (now === undefined) return t.s;
     changed = true;
     call = now === null && t.t === 'fn';
@@ -674,10 +674,10 @@ export function qualifyRefs(text: string, sheet: string): string {
   return mapRefs(text, (r) => (r.sheet === undefined ? { ...r, sheet } : r));
 }
 
-/** A formula after a sheet is deleted: what it pointed at on that sheet is #REF! (a new sheet of the same name is not what it meant). `order`: the sheets as they stood before, for 3-D references. */
-export function breakSheetInFormula(text: string, name: string, order: readonly string[] = []): string {
+/** A formula after a sheet is deleted: what it pointed at on that sheet is #REF! (a new sheet of the same name is not what it meant). `order`: the sheets as they stood before, for 3-D references. `nameOn`: the sheet a name said with it goes on being said with (the workbook's own, which any sheet can say), undefined for one that went. */
+export function breakSheetInFormula(text: string, name: string, order: readonly string[] = [], nameOn: (name: string) => string | undefined = () => undefined): string {
   const gone = name.toLowerCase();
-  return mapRefs(mapNameSheets(text, (s) => (s.toLowerCase() === gone ? null : undefined)), (r) => {
+  return mapRefs(mapNameSheets(text, (s, n) => (s.toLowerCase() === gone ? nameOn(n) ?? null : undefined)), (r) => {
     if (r.sheet === undefined || r.broken) return r;
     if (r.sheet.toLowerCase() === gone) return { ...r, broken: true };
     // (a 3-D reference that began or ended at it: at the next sheet inside its span, as in Excel)

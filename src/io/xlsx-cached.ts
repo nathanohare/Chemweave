@@ -10,7 +10,8 @@ import { pushAll } from './min-max';
 import { firstCell, sumRangesFrom, sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
 import { nameParts, parseFormula, tokenize, type Node, type Token, type RefToken } from '../sheet/formula';
-import { holdsDate } from '../sheet/numfmt';
+import { formulaParts } from '../sheet/formula-parts';
+import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
 import { cellName, quoteSheet, keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
 import { isRelativeName, type DefinedName } from '../sheet/names';
 
@@ -493,7 +494,10 @@ class Reader {
     let cols = this.index.get(sheet);
     if (cols) return cols;
     const by = new Map<number, [number, number][]>();
-    for (const [k, v] of sheet.values) {
+    // (a date of a workbook counting from 1904 by its number in the file: another once its format says it is none)
+    const filed = (k: number, v: Value): Value => (this.book.date1904 && typeof v === 'number' && holdsDate(sheet.styleAt(rowOf(k), colOf(k))?.numFmt, v) ? v - DAYS_1900_TO_1904 : v);
+    for (const [k, held] of sheet.values) {
+      const v = filed(k, held);
       if (v === null) continue;
       const c = colOf(k);
       const list = by.get(c);
@@ -643,6 +647,11 @@ function otherValue(now: Value | undefined, was: Value): boolean {
   return now !== was;
 }
 
+/** A formula without its text ("Now (local)"), its sheets' names in quotes and its table columns' names. */
+const unquoted = (formula: string): string => (/["'[]/.test(formula) ? formulaParts(formula).filter((_, i) => !(i % 2)).join('""') : formula);
+/** Whether a formula calls a function that gives another value each day (not one that only says its name in a text). */
+const isVolatile = (formula: string): boolean => VOLATILE.test(formula) && VOLATILE.test(unquoted(formula));
+
 /** The words of a formula, a name among them, each with the bracket after it that says a function is meant. */
 const FORMULA_WORDS = /[\p{L}_\\][\p{L}\p{N}_.\\?]*\(?/gu;
 
@@ -654,7 +663,7 @@ function namesOfToday(book: Workbook): Set<string> {
   const out = new Set<string>();
   let rest = book.names;
   for (let round = 0; round < MAX_OVER_ROUNDS; round++) {
-    const next = rest.filter((n) => { if (!VOLATILE.test(n.formula) && !saysOne(n.formula, out)) return true; out.add(nameParts(n.name).name.toLowerCase()); return false; });
+    const next = rest.filter((n) => { if (!isVolatile(n.formula) && !saysOne(unquoted(n.formula), out)) return true; out.add(nameParts(n.name).name.toLowerCase()); return false; });
     if (next.length === rest.length) break;
     rest = next;
   }
@@ -681,7 +690,7 @@ function keepOver(book: Workbook, values: Map<Sheet, Map<number, FileValue>>, re
   /** Is this value of a cell a date, whose number here is not the file's? */
   const isDate = (s: Sheet, k: number, value: Value) => typeof value === 'number' && holdsDate(s.styleAt(rowOf(k), colOf(k))?.numFmt, value);
   const dailyNames = dates ? namesOfToday(book) : new Set<string>();
-  const isDaily = (input: string) => VOLATILE.test(input) || saysOne(input, dailyNames);
+  const isDaily = (input: string) => isVolatile(input) || saysOne(unquoted(input), dailyNames);
   // (the formulas shown as dates, whose values are not the file's numbers, unless they follow from today's date)
   let dated: { s: Sheet; k: number; reads: Reads | null }[] = [];
   if (dates) {

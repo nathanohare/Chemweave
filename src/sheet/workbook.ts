@@ -2961,8 +2961,9 @@ export class Sheet {
   deleteRowRuns(runs: readonly { at: number; n: number }[]): void {
     const gone = (r: number | undefined) => r !== undefined && runs.some(({ at, n }) => r >= at && r < at + n);
     // (a deleted header row is left to the single deletes: they turn Header Row off and take a table's filter with it)
-    // (a property column that reads another row is moved right only one delete at a time)
-    if (runs.length <= 20 || this.colDefs.size || gone(this.filter?.range.r1) || this.tables.some((t) => t.header && gone(t.range.r1))) {
+    // (a property column that reads another row than each cell's own is moved right only one delete at a time)
+    const readsElsewhere = (d: ColumnDef) => formulaRefs(d.formula).some((r) => r.kind !== 'cols' && [r.a, r.b].some((x) => x && !x.absRow && (x.row !== d.firstRow || (r.sheet !== undefined && r.sheet.toLowerCase() !== this.name.toLowerCase()))));
+    if (runs.length <= 20 || [...this.colDefs.values()].some(readsElsewhere) || gone(this.filter?.range.r1) || this.tables.some((t) => t.header && gone(t.range.r1))) {
       for (const { at, n } of runs) this.deleteRows(at, n);
       return;
     }
@@ -3032,7 +3033,9 @@ export class Sheet {
     change(this.dataTables, (x) => { const ref = block(x.ref); return ref === x.ref ? x : ref ? movedDataTable(x, ref, place) : null; }, (l) => this.setDataTables(l));
     change(this.pivots, (p) => {
       const last = p.last && (block(p.last) ?? undefined), next = cornerOf(p);
-      return last === p.last ? next : { ...next, last };
+      // (rows put in or taken out inside its report: Excel's parts no longer say how it is laid out)
+      const cut = p.file && (last && last.r2 - last.r1) !== (p.last && p.last.r2 - p.last.r1) ? { cut: true } : {};
+      return last === p.last ? next : { ...next, last, ...cut };
     }, (l) => this.setPivots(l));
     change(this.sparklines, (g) => {
       const items = moveList(g.items, (it) => { const r = m.row(it.row); return r === null ? null : r === it.row ? it : { ...it, row: r }; });
@@ -4347,10 +4350,40 @@ export class Workbook {
   removeSheet(s: Sheet): boolean {
     if (this.sheets.length < 2) return false;
     const order = this.sheets.map((x) => x.name);
+    // (Data!Loc, where Data has no name Loc of its own, is the workbook's Loc and outlives Data: it is said with another sheet that has none)
+    const owners = new Map<string, Set<Sheet | undefined>>(), others = this.sheets.filter((x) => x !== s);
+    for (const n of this.liveNames()) { const low = n.name.toLowerCase(), on = owners.get(low); if (on) on.add(n.sheet); else owners.set(low, new Set([n.sheet])); }
+    // (one that reads cells said with no sheet reads those of the sheet it is said with, itself or through another name: gone with that sheet's)
+    const formulas = new Map(this.liveNames().flatMap((n) => (n.sheet ? [] : [[n.name.toLowerCase(), n.formula] as const])));
+    const needsSheet = (name: string): boolean => {
+      const seen = new Set([name]);
+      for (const low of seen) { // bounded: each name is added once
+        const f = formulas.get(low) ?? '';
+        if (formulaRefs(f).some((r) => r.sheet === undefined)) return true;
+        let toks: Token[];
+        try { toks = tokenize(f.replace(/^=/, '')); } catch { return true; }
+        for (const t of toks) {
+          // (what INDIRECT reads is told only as it is calculated)
+          if (t.t === 'fn' && /^INDIRECT$/i.test(t.v)) return true;
+          if (t.t !== 'name' && t.t !== 'fn') continue;
+          const said = nameParts(t.v), on = said.sheet === undefined ? owners.get(said.name.toLowerCase()) : undefined;
+          if (!on) continue;
+          if (on.size > 1 || !on.has(undefined)) return true;
+          seen.add(said.name.toLowerCase());
+        }
+      }
+      return false;
+    };
+    const kept = new Map<string, string | undefined>();
+    const nameOn = (name: string): string | undefined => {
+      const low = name.toLowerCase(), on = owners.get(low);
+      if (!kept.has(low)) kept.set(low, on?.has(undefined) && !on.has(s) && !needsSheet(low) ? others.find((x) => !on.has(x))?.name : undefined);
+      return kept.get(low);
+    };
     this.setSheets(this.sheets.filter((x) => x !== s));
     this.active = Math.min(this.active, this.sheets.length - 1);
     // what pointed at the sheet is #REF! from now on, and stays so if a new sheet is given the same name
-    this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name, order));
+    this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name, order, nameOn));
     // a query that loaded into a table on the sheet is a connection only from then on, as in Excel
     const gone = new Set(s.tables.map((t) => t.name.toLowerCase()));
     for (const o of this.sheets) for (const t of o.tables) gone.delete(t.name.toLowerCase());

@@ -265,16 +265,28 @@ export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions
 /** What was typed in a cell without the ' that only marks it as text (00123 in a cell formatted as Text is kept as '00123). */
 const typedPart = (input: string): string => (input.startsWith("'") ? input.slice(1) : input);
 
-/** Whether a cell is in any of these ranges. Many small ones (Select All Found makes one of each cell) are looked up by row or column, not one after another. */
+/** Whether a cell is in any of these ranges. Many small ones (Select All Found makes one of each cell) are looked up by row or column, not one after another, and those of one row or column by where they start. */
 function insideAny(areas: readonly Range[]): (r: number, c: number) => boolean {
-  const MOST = 50, rows = new Map<number, Range[]>(), cols = new Map<number, Range[]>(), rest: Range[] = [];
-  const add = (m: Map<number, Range[]>, k: number, R: Range) => { const l = m.get(k); if (l) l.push(R); else m.set(k, [R]); };
+  const MOST = 50, rows = new Map<number, [number, number][]>(), cols = new Map<number, [number, number][]>(), rest: Range[] = [];
+  const add = (m: Map<number, [number, number][]>, k: number, from: number, to: number) => { const l = m.get(k); if (l) l.push([from, to]); else m.set(k, [[from, to]]); };
   for (const R of areas) {
-    if (R.r2 - R.r1 < MOST) for (let r = R.r1; r <= R.r2; r++) add(rows, r, R);
-    else if (R.c2 - R.c1 < MOST) for (let c = R.c1; c <= R.c2; c++) add(cols, c, R);
+    if (R.r2 - R.r1 < MOST) for (let r = R.r1; r <= R.r2; r++) add(rows, r, R.c1, R.c2);
+    else if (R.c2 - R.c1 < MOST) for (let c = R.c1; c <= R.c2; c++) add(cols, c, R.r1, R.r2);
     else rest.push(R);
   }
-  return (r, c) => [rows.get(r), cols.get(c), rest].some((l) => l?.some((R) => inRange(R, r, c)));
+  // each line's pieces in order, those that meet joined: a cell can only be in the last one that starts at or before it
+  for (const m of [rows, cols]) for (const [k, list] of m) {
+    const joined: [number, number][] = [];
+    for (const [from, to] of list.sort((a, b) => a[0] - b[0])) { const last = joined[joined.length - 1]; if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to); else joined.push([from, to]); }
+    m.set(k, joined);
+  }
+  const on = (list: readonly [number, number][] | undefined, i: number): boolean => {
+    if (!list) return false;
+    let lo = 0, hi = list.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid][0] <= i) lo = mid + 1; else hi = mid; } // bounded: halves each time
+    return lo > 0 && list[lo - 1][1] >= i;
+  };
+  return (r, c) => on(rows.get(r), c) || on(cols.get(c), r) || rest.some((R) => inRange(R, r, c));
 }
 
 /** The cells that hold the words looked for, in the order Find Next visits them. */

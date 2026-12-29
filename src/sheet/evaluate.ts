@@ -716,7 +716,7 @@ const FUNCTIONS: Record<string, FnDef> = {
           outer?.(r, axis);
           if (r.kind === 'cell') from.forEach((a, k) => {
             const c = cells[k];
-            if (!isBlock(a) || !c || c.a.row !== r.a.row || c.a.col !== r.a.col) return;
+            if (!isBlock(a) || !c || c.a.row !== r.a.row || c.a.col !== r.a.col || !(host.sameSheet?.(c.sheet, r.sheet) ?? true)) return;
             if ((axis !== 'col' && a.h > 1 && i >= a.block.length) || (axis !== 'row' && a.w > 1 && j >= (a.block[0]?.length ?? 0))) whole = true;
           });
         };
