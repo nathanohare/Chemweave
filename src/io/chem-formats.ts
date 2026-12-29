@@ -1060,7 +1060,7 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
           mol.atoms[p] = { sym: g.label, x: (u.x + v.x) / 2, y: (u.y + v.y) / 2, label: true };
           for (const k of g.atoms) { headOf.set(k, p); if (k !== p) { drop.add(k); moved.set(k, p); } }
           // (the bond at the right end says so, where the ends differ: by the page alone it could be read the other way round)
-          if (link.differ) { const x = link.last, i = mol.bonds.indexOf(x), ch = g.label.length - 1; mol.bonds[i] = inG.has(x.a) ? { ...x, atA: ch } : { ...x, atB: ch }; }
+          if (link.differ) { const x = link.last, i = bondIndicesAt(byAtom, g.atoms).find((k) => mol.bonds[k] === x)!, ch = g.label.length - 1; mol.bonds[i] = inG.has(x.a) ? { ...x, atA: ch } : { ...x, atB: ch }; }
         }
       }
       continue;
@@ -3209,10 +3209,15 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
   const lengths = scene.mols.flatMap((m) => m.bonds.map((b) => Math.hypot(m.atoms[b.a].x - m.atoms[b.b].x, m.atoms[b.a].y - m.atoms[b.b].y))).filter((l) => l > 1e-6);
   const unit = median(soundLengths(lengths)) || scene.unit || 1;
   // (half as far as may be: moved to the page below, none is past it)
-  const middle = bringNear(at, (MAX_PLACE * unit) / style.bondLength / 2);
+  const most = (MAX_PLACE * unit) / style.bondLength / 2;
+  let middle = bringNear(at, most);
   if (middle.far) scene.farPlaces = middle.far;
   if (!scene.arrows.length && scene.mols.some((m) => m.role)
-    && !(scene.keepPlaces && usablePlaces(scene) && (arrowBetween(scene, unit) || arrowAcross(scene, unit)))) layOutReaction(scene, unit);
+    && !(scene.keepPlaces && usablePlaces(scene) && (arrowBetween(scene, unit) || arrowAcross(scene, unit)))) {
+    layOutReaction(scene, unit);
+    // (its molecules set out in a row: the middle is that of where they are now)
+    if (middle.far) middle = { ...bringNear(scenePlaces(scene), most), far: middle.far };
+  }
   const k = style.bondLength / unit, sy = scene.yDown ? k : -k;
   const P = (x: number, y: number) => ({ x: x * k, y: y * sy });
   const stats: SceneStats = { atoms: 0, bonds: 0, arrows: 0, texts: 0 };

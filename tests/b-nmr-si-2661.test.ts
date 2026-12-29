@@ -89,7 +89,7 @@ describe('HRMS lines', () => {
     expect(read('HRMS ESI+ calcd 149.0961, found 149.0960').h.ionization).toBe('ESI+');
     // (methyl benzoate's radical cation, C8H8O2 136.0524, summed as the others)
     expect(read('HRMS (EI)+ calcd: 136.0524 (C8H8O2), found 136.0520').h).toMatchObject({ adduct: '[M]+•' });
-    for (const by of ['(EI)+', '(EI)−', '(ESI)+']) expect(JSON.stringify(read(`HRMS ${by} calcd: 136.0524 (C8H8O2), found 136.0520`).h), by).toContain(by.slice(1, 3));
+    for (const by of ['(EI)+', '(EI)−', '(ESI)+', '(Q-TOF)+', '(QTOF)+', '(LC-ESI)+', '(DEI)+', '(nanoESI)+', '(FT-ICR)+', '(LIFDI)+', '(DCI-NH3)+']) expect(JSON.stringify(read(`HRMS ${by} calcd: 136.0524 (C8H8O2), found 136.0520`).h), by).toContain(by.slice(1, by.indexOf(')')));
   });
   it('a formula left out as it doesn’t give the m/z is said, also with no adduct printed', () => {
     const { h, w } = read('HRMS (ESI) calcd for C10H12O 160.0000, found 160.0001');
