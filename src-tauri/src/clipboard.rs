@@ -8,6 +8,18 @@
 // and "CF_UNICODETEXT" for the built-in formats used here. Formats are put on the clipboard
 // in the order given, most detailed first, since programs take the first one they know.
 
+/// The clipboard formats a name is read from, in order. An object is on the clipboard as "Embed
+/// Source" when the program that made it, or a document it was just pasted in, copied it, and as
+/// "Embedded Object" when PowerPoint or Word copied one kept in a file. Here "Embed Source" asks for
+/// the drawing in one of our own objects, and "Embedded Object" for any program's object as it is.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn read_names(name: &str) -> Vec<&str> {
+    match name {
+        "Embed Source" | "Embedded Object" => vec!["Embed Source", "Embedded Object"],
+        _ => vec![name],
+    }
+}
+
 /// Split the block the page sent into (name, data) pairs.
 pub fn unpack(block: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     fn take<'a>(block: &'a [u8], at: &mut usize, n: usize) -> Result<&'a [u8], String> {
@@ -89,8 +101,6 @@ mod win {
             "CF_DIB" => CF_DIB,
             "CF_UNICODETEXT" => CF_UNICODETEXT,
             "CF_ENHMETAFILE" => CF_ENHMETAFILE,
-            // another program's object as it is (a compound file), for Paste as Object
-            "Embedded Object" => unsafe { RegisterClipboardFormatW(wide("Embed Source").as_ptr()) },
             _ => unsafe { RegisterClipboardFormatW(wide(name).as_ptr()) },
         }
     }
@@ -188,23 +198,13 @@ mod win {
         result.map(|()| note)
     }
 
-    /// The formats a name is read from. "Embedded Object" stands for another program's object as it
-    /// is: a program copying its own object puts it on the clipboard as "Embed Source", while
-    /// PowerPoint and Word copying an object kept in a file put it there as "Embedded Object".
-    fn read_ids(name: &str) -> Vec<u32> {
-        match name {
-            "Embedded Object" => vec![format_id(name), unsafe { RegisterClipboardFormatW(wide("Embedded Object").as_ptr()) }],
-            _ => vec![format_id(name)],
-        }
-    }
-
     /// The data of the first of `names` that is on the clipboard.
     pub fn read(owner: *mut c_void, names: &[String]) -> Result<Option<(String, Vec<u8>)>, String> {
         let _open = Open::new(owner)?;
-        for name in names {
-            let Some(id) = read_ids(name).into_iter().find(|&id| id != 0 && unsafe { IsClipboardFormatAvailable(id) } != 0) else {
+        for (name, id) in names.iter().flat_map(|name| super::read_names(name).into_iter().map(move |read| (name, format_id(read)))) {
+            if id == 0 || unsafe { IsClipboardFormatAvailable(id) } == 0 {
                 continue;
-            };
+            }
             unsafe {
                 let h = GetClipboardData(id);
                 if h.is_null() {
@@ -322,6 +322,13 @@ pub fn clipboard_formats(window: tauri::WebviewWindow) -> Result<Vec<String>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_object_copied_from_a_saved_file_is_read_as_our_own_too() {
+        assert_eq!(read_names("Embed Source"), ["Embed Source", "Embedded Object"]);
+        assert_eq!(read_names("Embedded Object"), ["Embed Source", "Embedded Object"]);
+        assert_eq!(read_names("CF_UNICODETEXT"), ["CF_UNICODETEXT"]);
+    }
 
     #[test]
     fn packs_and_unpacks() {
