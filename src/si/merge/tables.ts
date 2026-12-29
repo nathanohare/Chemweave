@@ -166,11 +166,31 @@ const NAMES = /\b(compounds?|cpds?|names?|numbers?|no|substrates?|products?|reag
 /** Which columns have names in them, one at least, or can have (any, in a table without headings). */
 const wordedIn = (cells: Cells, heads: number, at: readonly number[]): boolean[] => at.map((j) => j >= 0 && (!heads || cells.slice(0, heads).some((r) => NAMES.test(saysOf(r[j]))) || cells.slice(heads).some((r) => isWorded(r[j]))));
 
+/**
+ * For each row that says one thing only, the row that can be a heading over it (-1: none). Several such rows one after another:
+ * the first of them, or for that one the last row above that has a row of more under it. Taken each over the next, a list of
+ * names would be a chain of headings; so a row that is a heading itself has none, nor has any where all rows say one thing.
+ */
+function headingOver(a: Read, heads: number): number[] {
+  const out = a.sole.map(() => -1), body = a.own.flatMap((r, i) => (i >= heads && r.some((t) => t) ? [i] : [])), isSole = (i: number | undefined): boolean => i !== undefined && a.sole[i] >= 0;
+  if (body.every(isSole)) return out;
+  let first = -1, heading = -1;
+  body.forEach((i, k) => {
+    if (!isSole(i)) return;
+    const isHeading = k + 1 < body.length && !isSole(body[k + 1]);
+    if (!isSole(body[k - 1])) { first = i; if (!isHeading) out[i] = heading; } else out[i] = first;
+    if (isHeading) heading = i;
+  });
+  return out;
+}
+
 /** What the rows of a table are known by: for one, what it is about besides what it says itself in the columns `isThere` (cells as texts, for the reader), and the rows and columns that say so. */
 export function knownBy(cells: Cells, heads: number, isThere: (c: number) => boolean): (i: number) => { about: string[]; rows: number[]; cols: number[] } {
   const n = cells[0]?.length ?? 0, all = Array.from({ length: n }, (_, c) => c), a = readOf(cells, heads, all, wordedIn(cells, heads, all));
+  const under = headingOver(a, heads);
   return (i) => {
-    const above = a.sources[i].filter((x) => x.isName), said = all.filter((c) => a.own[i][c] && !isThere(c)), over = a.over[i], isUnder = over >= 0 && a.sole[i] < 0;
+    const above = a.sources[i].filter((x) => x.isName), said = all.filter((c) => a.own[i][c] && !isThere(c)), isUnder = a.over[i] >= 0 && a.sole[i] < 0;
+    const over = isUnder ? a.over[i] : under[i];
     return {
       about: [...(!isUnder ? [] : [cells[over][a.sole[over]]]), ...above.map((x) => cells[x.row][x.col]), ...said.map((c) => cells[i][c])],
       rows: [...new Set([...(over < 0 ? [] : [over]), ...above.map((x) => x.row)])],
