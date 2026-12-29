@@ -46,7 +46,7 @@ export function stereoSense(b: Bond): StereoSense | null {
 
 /**
  * The atom a stereo bond describes, or null for an ordinary bond. A wedge describes the atom at
- * its narrow end (where it starts). Plain bold, hashed and dashed bonds have no narrow end, so,
+ * its narrow end (where it starts). Plain bold, hashed, dashed and wavy bonds have no narrow end, so,
  * as in ChemDraw, they describe whichever end can be a stereocentre: where the bond starts,
  * unless only the other end has three or more bonds. An end that has them only by the hydrogens drawn
  * on it gives way to one that has them without, so the bond says the same with them shown or hidden. An end with an
@@ -55,7 +55,7 @@ export function stereoSense(b: Bond): StereoSense | null {
  */
 export function stereoAnchor(doc: Doc, b: Bond): number | null {
   if (!stereoSense(b)) return null;
-  if (isWedge(b.display) || b.display === 'wavy') return b.a1;
+  if (isWedge(b.display)) return b.a1;
   const rank = (id: number) => centreRank(doc, id) || (labelledCentre(doc, id, b) ? 2 : 0);
   const start = rank(b.a1);
   return rank(b.a2) > start && !(start && doc.atoms.get(b.a2)?.hDot) ? b.a2 : b.a1;

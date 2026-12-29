@@ -87,8 +87,8 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
   // (nor two oxygens or sulfurs on one metal: TiO2, MnO2 and MoS2 are read O=M=O already, but not CdSe, MoSe2 or
   // GaS, whose metal has a bond to spare)
   const pyrite = PYRITES.has(m[1]) && oxygens === 2 && (other === 16 || other === 34);
-  // (a germanium or silicon with one, GeO or SiS, is the element(II), which would be given two hydrogens)
-  const divalent = (z === 14 || z === 32) && oxygens === 1, low = oxygens === 1 && (tablePosition(z)?.col === 13 || z === 83) && z !== 5;
+  // (a tin, germanium or silicon with one, SnO, GeO or SiS, is the element(II), which would be given two hydrogens)
+  const divalent = (z === 14 || z === 32 || z === 50) && oxygens === 1, low = oxygens === 1 && (tablePosition(z)?.col === 13 || z === 83) && z !== 5;
   if (metals === 1 && !halogen && oxygens < 3 && (other === 8 || (other === 16 && tablePosition(z)?.col !== 13)) && !pyrite && !divalent && !word && !low) return undefined;
   // (AlO, GaO, InO, BiO and BiS, one of each: the two atoms, with no hydrogen)
   if (low && metals === 1 && !halogen) return { atoms: [ion(z, 0), ion(other, 0)], bonds: [{ a: 0, b: 1, order: 2 }] };
@@ -156,9 +156,9 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
 /** A metal's oxide or halide typed on its own (metalOxide, metalHalide): null for one that is no such compound, undefined for any other label. */
 export const metalCompound = (label: string): MiniGraph | null | undefined => metalHalide(label) ?? metalOxide(label);
 
-/** The states of the halides read here: silicon(II) and germanium(II), group 13's from (I), and those of the metals whose symbols are groups' too. */
+/** The states of the halides read here: silicon(II), germanium(II) and tin(II), group 13's from (I), and those of the metals whose symbols are groups' too. */
 const HALIDES: Record<string, readonly number[]> = Object.assign(Object.create(null) as Record<string, readonly number[]>, {
-  Si: [2], Ge: [2], Al: [1, 2], Ga: [1, 2], In: [1, 2], Pr: [3, 4], Ac: [3], Np: [3, 4, 5, 6],
+  Si: [2], Ge: [2], Sn: [2], Al: [1, 2], Ga: [1, 2], In: [1, 2], Pr: [3, 4], Ac: [3], Np: [3, 4, 5, 6],
 });
 
 /**

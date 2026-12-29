@@ -22,7 +22,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
+import { atomLabelGraph, isChelated, isDiol, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
 import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
@@ -394,6 +394,19 @@ function writtenH(body: string, freeL = false): number | null {
   return stack.length === 1 ? stack[0] : null;
 }
 
+/** How many diols by their abbreviations (pin, cat, BINOL) a formula with a boron, silicon, phosphorus or arsenic writes. */
+function chelatedDiols(body: string): number {
+  const stack = [0];
+  let on = false;
+  for (const t of tokenize(body)) {
+    if (t.text === '(') stack.push(0);
+    else if (t.text === ')' && stack.length > 1) { const inner = stack.pop()!; stack[stack.length - 1] += inner * (t.explicit ? t.count : 1); }
+    else if (t.kind === 'el') on ||= isChelated(elementNumber(t.text) ?? 0);
+    else if (isDiol(t.text)) stack[stack.length - 1] += Math.max(1, t.count);
+  }
+  return on ? stack[0] : 0;
+}
+
 /** The highest oxidation state a metal is known in (HIGHEST_STATE), one of group 1 or 2 its group's; no limit where that isn't listed. */
 function knownState(z: number): number {
   const n = groupNumber(z);
@@ -481,8 +494,9 @@ function readFormula(body: string, written: number, complex = false): Species | 
     dative = givenPairs(g, body, { charge: ion });
     if (dative) { drawn = drawnComplex(g, body, 0, undefined, ion); g = dative; }
   }
-  const h = writtenH(plain, !!dative);
-  if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
+  const h = writtenH(plain, !!dative), has = hydrogens(groupFormula(g, 0));
+  // (a diol on a boron, silicon or phosphorus by both its O, HB(cat), MeB(pin) or PCl(cat), has no hydrogen on the second)
+  if (h === null || (h !== has && h - chelatedDiols(plain) !== has)) return null;
   if (ion) {
     const charged = (m: MiniGraph) => ({ ...m, atoms: m.atoms.map((a, i) => (i !== center ? a : { ...a, charge: a.charge + ion })) });
     if (!isMetal(g.atoms[center].z) || netCharge(g)) return null;

@@ -554,6 +554,13 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
         if (h && h[1] && !(Number(h[1]) >= 1)) return null;
         if (h) [name, n, used] = [t[0] + h[0], 1, t[0].length + h[0].length];
       }
+    } else if (/^[=≡#]/.test(name) && name.length > 1) {
+      // (its bond to the metal written in its brackets, Ru(=CHPh)Cl2(PCy3)2, Mo(=O)2Cl2 or W(≡CMe)(CO)4Br: the ligand without it, joined by that many bonds)
+      order = name[0] === '=' ? 2 : 3;
+      name = name.slice(1);
+      // (a carbonyl with its bonds all written, Ni(=C=O)4; and a Fischer carbene's O or N, in brackets or not: C(OMe)Ph is C(Ph)OMe)
+      if (name === 'C=O') [name, order] = ['CO', 1];
+      else name = name.replace(/^C\(([ON][^()]*)\)([A-Z][A-Za-z\d]*)$/, 'C($2)$1');
     } else if (n === 1) {
       // (one group in brackets is the same ligand as without them: Pd(CH2) a methylidene, as PdCH2 is. Several,
       // as in Pd(CH2)4, may be the chain of a ring closed on the metal: left one bond each)
@@ -571,7 +578,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     rest = rest.slice(used);
   }
   // (an N and an O apart may be a nitride and oxides or parts of a group: not read, but for a nitride in brackets, Os(N)(O)Cl2; NO together is the nitrosyl)
-  if (ligands.includes('N') && ligands.includes('O') && !(NITRIDO_METALS.has(m[1]) && label.includes('(N)'))) return null;
+  if (ligands.includes('N') && ligands.includes('O') && !(NITRIDO_METALS.has(m[1]) && /\([≡#]?N\)/.test(label))) return null;
   if (boxed) return boxedParts(boxed, { z, ligands, orders, besideS });
   // (a BF4 or PF6 written after the ligands, Cu(MeCN)4BF4, is a counterion too, and so is every anion
   // of a metal whose places are taken, Co(NH3)6Cl3)
@@ -933,10 +940,13 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
   let best: { end: number; free: number } | null = null;
   // (the bonds a carbon has left for the metal with a silyl on it, TaCHSiMe3's and WCSiMe3's)
   let more = 0;
+  // (at its second carbon, which takes some of them where it isn't filled: the propynyl CCCH3, the vinyl CHCH2)
+  let second = false;
   const digits = (at: number) => /^\d*/.exec(text.slice(at))![0];
   for (;;) {
     // (the group may end here: on its first atom, or with a chain carbon filled)
     if (onHead || free === 0) best = { end: pos, free: onHead ? free : more };
+    else if (second && free <= more) best = { end: pos, free: more - free };
     const at = text.slice(pos);
     if (!at || free <= 0) break;
     // (the T of OTMS or OTf is no tritium)
@@ -968,9 +978,14 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     // (not on an N with nothing else on it: WNSiMe3 is an imido, as WNMe is, left to labelClass)
     if (si && !(onHead && head !== 'C' && free > 2)) {
       if (onHead && head === 'C') more = free - 1;
+      else if (second) more = Math.max(0, more - (free - 1));
+      second = false;
       free = 3; pos += si[0].length; onHead = false; current = si[0];
       continue;
     }
+    // (two or three alkyls or aryls in brackets that fill the first carbon, CH(CH3)2 and C(CH3)3: isopropyl and tert-butyl, not a carbyne beside them)
+    const alkyls = onHead && head === 'C' ? /^\((?:CH3|C2H5|CH2CH3|Me|Et|Ph|C6H5)\)([23])(?!\d)/.exec(at) : null;
+    if (alkyls && Number(alkyls[1]) === free) { free = 0; pos += alkyls[0].length; continue; }
     // (its groups in brackets: Si(CH3)3 is SiMe3)
     const boxed = /^(?:Si|Ge|Sn)$/.test(current) ? /^\(([A-Za-z\d-]{1,10})\)([23]?)/.exec(at) : null, name = boxed?.[1].replace(/-/g, '');
     if (boxed && Number(boxed[2] || 1) <= free && name && (/^(?:O?(?:CH3|C2H5|CH3CH2|CH2CH3)|O(?:Me|Et|Ph|[in]?Pr|[int]?Bu|SiMe3)|F|Cl|Br|I)$/.test(name) || nicknameAt(name) === name)) {
@@ -979,9 +994,13 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     }
     const c = /^C(?![a-z])(\d*)/.exec(at);
     if (c) {
+      // (what the first carbon has left for the metal: PdCHCH3's and PdCCH3's, an ethylidene and an ethylidyne)
+      if (onHead && head === 'C') more = free - 1;
+      else if (second) more = Math.max(0, more - (free - 1));
       // (a chain of n carbons, CnH2n+1 when filled: OCH3, OC2H5, CH2CH3)
       const n = Number(c[1] || 1);
       if (n < 1) return null;
+      second = onHead && head === 'C' && n === 1;
       free = 2 * n + 1; pos += c[0].length; onHead = false; current = 'C';
       continue;
     }
