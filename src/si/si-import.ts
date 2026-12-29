@@ -501,6 +501,11 @@ function balanced(t: string): boolean {
   for (const c of t) if (c === '(') open++; else if (c === ')' && --open < 0) return false;
   return open === 0;
 }
+/**
+ * An HRMS sentence with its ion before "calcd" and none after it, "m/z: [C10H13O]⁺ calcd 149.0961", in the usual order, "m/z: calcd for
+ * [C10H13O]⁺ 149.0961"; an adduct there, "[M+H]⁺ calcd", stays.
+ */
+const ionAfterCalcd = (t: string): string => t.replace(/(^|[\s:,)])((?![[({]{0,2}\d?\s?M(?![a-z]))(?=[^\s,;:]{0,80}[A-Z][^\s,;:]{0,80}\s?(?:calc|\())(?:\[|\{|\(|[A-Z])[^\s,;:]{1,80}[+⁺\-−⁻])[\s,;:]{0,3}\(?(calc(?:ulate)?d\.?)(?:\s?for)?[\s:=]{0,3}(?=\d{2,5}\.\d{3})/, '$1$3 for $2 ');
 /** An ion printed in square brackets or braces with groups in round ones, [Fe(CN)6]4−, {Ru(bpy)3}2+. */
 const COMPLEX_ION = /\bcalc[^[{]{0,40}(?:\[\{?|\{)(?!\d?M(?![a-z]))(?:[A-Z][A-Za-z0-9]{0,30})?\([^\]}]{1,80}(?:\}?\]|\})\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻]/i;
 /** Whether a formula has an element that is no nonmetal, nor one an adduct adds (Na, K, Li). */
@@ -764,7 +769,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   // (a dimer in braces alone, {Rh(COD)Cl}₂⁺, as one in brackets too: its lowered 2 is how many, not the charge)
   // (a mass number typed below the line in an adduct is raised first, [M+₇Li]+: it is not how many)
-  const read = noLongDigits(oneSpace(subToDigits(countedOut(textIn).replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])]/g, raisedMassNumbers).replace(/\bM\s?[+\-−–]\s?[₀-₉]{1,3}[A-Z][a-z]?(?:H[4₄])?(?![A-Za-z0-9₀-₉])/g, raisedMassNumbers).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
+  const read = noLongDigits(oneSpace(subToDigits(countedOut(textIn).replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])](?:\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}[+⁺])?/g, (w) => raisedMassNumbers(w)).replace(/\bM\s?[+\-−–]\s?[₀-₉]{1,3}[A-Z][a-z]?(?:H[4₄])?(?![A-Za-z0-9₀-₉])/g, (w) => raisedMassNumbers(w)).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
   // (no adduct stays none: adductIn('') would name one)
   const adduct = search(ADDUCT, read)?.[0];
   const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + ionCharges(read.slice(from), adduct ? adductIn(adduct) : '');
@@ -1847,6 +1852,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     return true;
   }
   if (kind === 'hrms') {
+    piece = ionAfterCalcd(piece);
     let [value, calcd, printed] = parseHrms(piece);
     // (two hyphens typed for one minus, C10H13O2-- 165.0921: the m/z tells)
     if (/²−$/.test(printed) && calcd && /[A-Za-z0-9\])]--(?!-)/.test(piece) && !mFormula(printed.slice(0, -2), '[M]2−', calcd)) [value, calcd, printed] = parseHrms(piece.replace(/--/g, '-'));
@@ -1956,6 +1962,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       }
     } else if (formula && calcd && value.adduct) {
       into.warnings.push(`HRMS: the formula printed (${formula}) does not give the calculated m/z printed (${calcd}) for ${value.adduct}; check which is wrong. No formula was taken from it.`);
+    } else if (formula && calcd) {
+      into.warnings.push(`HRMS: no adduct is printed, and the calculated m/z printed (${calcd}) is not that of the formula printed (${formula}). Set the adduct, or check which is wrong. No formula was taken from it.`);
     }
     into.hrms_calcd = calcd;
     values.hrms = value;

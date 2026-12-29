@@ -146,12 +146,14 @@ const GLASS = /(?:^|[^-\w])Tg(?!\w)/;
 const NOT_MELTING_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?(?:[-−–] ?\d{0,2}(?:\.5)? ?H[2₂]O|loses [^;.(),]{0,20}(?:H[2₂]O|water)|dehydrat(?:es|ion)|glass[ -]transition)([^();,]{0,60})/i;
 /** And its symbol in brackets, "(Tg)" or "(Tg, DSC)", again not "(TG)". */
 const GLASS_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?Tg(?=\)|, ?(?:DSC|DTA|DMA|TMA|onset|midpoint)\b)([^();,]{0,60})/;
+/** What says that it melts there as well: "(loses water on melting)", "(dehydration with melting)"; not "before melting". */
+const AS_IT_MELTS = /\b(?:on|upon|while|when|during|with|and|as it|at its|at the) (?:it )?(?:melt|fusion|m\.? ?p\b)/i;
 /** Whether what a source says happens at a temperature is the loss of water or a glass transition, not melting, from the text `before` it in its
  *  own clause ("loses 2H2O at", "Glass transition temperature:") and `after` it; never where it is said to melt or decompose there. */
 export function meltsNot(before: string, after: string): boolean {
   if (/melt|\bm\.? ?p\b|fusion/i.test(before) || changeAt(before, after)) return false;
   const a = NOT_MELTING_AFTER.exec(after) ?? GLASS_AFTER.exec(after);
-  return NOT_MELTING.test(before) || GLASS.test(before) || (!!a && !ITS_OWN.test(a[1]) && !/dec|^[\s:=]{0,3}(?:(?:is|was) )?(?:not (?:observed|seen|detected|found)|none|absent)\b/i.test(a[1]));
+  return NOT_MELTING.test(before) || GLASS.test(before) || (!!a && !ITS_OWN.test(a[1]) && !AS_IT_MELTS.test(a[1]) && !/dec|^[\s:=]{0,3}(?:(?:is|was) )?(?:not (?:observed|seen|detected|found)|none|absent)\b/i.test(a[1]));
 }
 
 /** A tolerance after a value ("± 2", "+/- 10", "+ or - 4"): part of that value, not a value of its own. */
