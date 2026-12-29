@@ -34,6 +34,7 @@ import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat, formatValue, TOO_LARGE } from '../sheet/numfmt';
 import { filterText, filterTest } from '../sheet/filter-value';
 import { UNITS, unitFormat } from '../sheet/units';
+import { isEngineMessage } from '../chem/client';
 import { isError, CellError, ChemistryEngineError, Value, readTyped } from '../sheet/values';
 import { readDateTime } from '../sheet/dates';
 import { anyElement, holdsCompound, isotopeCell, listedPeaks, noAtoms, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
@@ -162,7 +163,7 @@ export interface SheetModeHost {
   changed(book?: Workbook): void;
   /** Whether the workbook is still open in a tab (for work that finishes after an await). */
   isOpen(book: Workbook): boolean;
-  /** A polymer's SMILES, which says which atoms repeat; undefined for a structure that isn't one, null for one that can't be written. */
+  /** A polymer's SMILES, which says which atoms repeat; undefined for a structure that isn't one, null for one that can't be written. Rejects when the chemistry engine gives no answer. */
   polymerSmiles?(c: Contents, style: DocStyle): Promise<string | null | undefined>;
   /** A name or SMILES as a drawing in this style (`smilesOnly`: SMILES or a molfile, never read as a name). */
   /** `query`: the atom lists and query bonds the reading found, with their note (one of `notes`), for a column to add up. */
@@ -3638,7 +3639,14 @@ export class SheetMode {
       if (st !== whole && !st.contents.atoms.length) { allHidden = true; continue; }
       // (a polymer's SMILES says which atoms repeat: one unit with its ends would be another compound; one with a label that can't
       // be read is refused below as any structure is)
-      const polymer = await this.host.polymerSmiles?.(st.contents, s.wb.drawingStyle ?? ACS_1996);
+      let polymer: string | null | undefined;
+      try { polymer = await this.host.polymerSmiles?.(st.contents, s.wb.drawingStyle ?? ACS_1996); } catch (e) {
+        // (the engine stopped, and nothing is copied, as for any structure; or it can't take one this size, which is left out)
+        const text = e instanceof Error ? e.message : String(e);
+        if (isEngineMessage(text)) { failure ??= new ChemistryEngineError('#N/A', text); continue; }
+        other ??= new CellError('#N/A', text); refused++; why.add(text.replace(/\.$/, ''));
+        continue;
+      }
       if (polymer && !structureMolfile(st.contents, s.wb.drawingStyle ?? ACS_1996).unknown) { out.push(polymer); continue; }
       const p = this.chem.structure(st, s.wb.drawingStyle);
       if (isError(p)) {

@@ -51,7 +51,7 @@ export function soundLengths(lengths: readonly number[]): number[] {
 }
 
 /** The middle one of the most of `vs` that lie within `most` of one another (all of them, but in a damaged file); of two such lots, those nearer the origin. */
-function middle(vs: number[], most: number): number {
+export function middle(vs: number[], most: number): number {
   const s = vs.sort((a, b) => a - b), near = (i: number) => Math.min(Math.abs(s[i]), Math.abs(s[i + n - 1]));
   let at = 0, n = 0;
   for (let i = 0, j = 0; i < s.length; i++) {

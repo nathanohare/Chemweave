@@ -1,0 +1,1 @@
+Fixed: Canvas: a phosphine, sulfoxide or similar ligand with a dative bond to a metal or boron keeps its stereochemistry in SMILES and in its R or S wherever the metal is drawn. It could be read as the mirror image, or as no stereocenter, with the metal across from the wedge or left out of the selection.

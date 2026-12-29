@@ -95,6 +95,9 @@ function configurations(doc: Doc, atoms: readonly number[]): Map<string, Shown> 
     if (b.order !== 2 || b.stereo === 'wavy' || p < 0 || q < 0 || drawn === undefined || drawnCisRing(doc, doc.bonds.get(drawn)!, within)) continue;
     const ends = [[b.a, b.b], [b.b, b.a]].map(([end, far]) => near[end].filter((n) => n.to !== far));
     if (ends.some((l) => !l.length || l.length > 2 || l.some((n) => n.order !== 1))) continue;
+    // (a CH2, or the NH2⁺ of an iminium ion, with one of its two hydrogens drawn has no E or Z; the N–H of an imine has)
+    const twoH = (at: (typeof mol.atoms)[number]) => !at.rad && (at.sym === 'N' ? at.charge === 1 : /^(?:C|Si|Ge)$/.test(at.sym) && !at.charge);
+    if (ends.some((l, k) => l.length === 1 && mol.atoms[l[0].to].sym === 'H' && !mol.atoms[l[0].to].iso && twoH(mol.atoms[k ? b.b : b.a]))) continue;
     const along = from(b.a, b.b), arms = ends.map((l, k) => l.map((n) => from(k ? b.b : b.a, n.to)));
     const sines = arms.map((l) => l.map((d) => along.x * d.y - along.y * d.x)), least = Math.min(...sines.flat().map(Math.abs));
     if (least < CLEAR || inMacrocycle(doc, drawn)) continue;
