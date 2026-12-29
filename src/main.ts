@@ -253,7 +253,7 @@ import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
 import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
-import { hasZooms, refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
+import { refreshZooms, summaryParts, zoomedSlides, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
 import { mayBeRaised, RAISES } from './sheet/raised-text';
 import { newChartBox, sizedBox } from './sheet/chart-box';
@@ -5650,7 +5650,7 @@ function readOnce(): AnalyzeMols {
   // (each structure read once, however many drawings share its label; one whose reading failed is read again)
   const read = new Map<string, Promise<{ smiles?: string; error?: string }>>();
   return async (mols: { molblock: string; map: number[] }[]) => {
-    const fresh = mols.filter((x, i) => !read.has(x.molblock) && mols.findIndex((y) => y.molblock === x.molblock) === i);
+    const seen = new Set<string>(), fresh = mols.filter((x) => { if (read.has(x.molblock) || seen.has(x.molblock)) return false; seen.add(x.molblock); return true; });
     if (fresh.length) {
       const answer = chem.smiles(fresh);
       fresh.forEach((x, i) => {
@@ -12053,14 +12053,15 @@ const drawnLabelsReady = (tab: Tab, slides?: number[], atMost?: number): Promise
 
 /**
  * Wait for what a deck's zooms show, the slides' pictures with effects and stereo labels first, so each zoom's picture is
- * drawn with them; false when some labels could not be worked out in time.
+ * drawn with them; false when some labels could not be worked out in time. `slides`: only for the zooms on these.
  */
-async function zoomPicturesReady(tab: Tab): Promise<boolean> {
-  if (!tab.deck || !hasZooms(tab.deck)) return true;
-  await fxPicturesReady(tabPictures(tab));
+async function zoomPicturesReady(tab: Tab, slides?: number[]): Promise<boolean> {
+  const deck = tab.deck, shown = deck ? zoomedSlides(deck, slides) : [];
+  if (!deck || !shown.length) return true;
+  await fxPicturesReady(tabPictures(tab, shown));
   // (the slides themselves: a zoom shows a canvas slide whole, not the pages it is exported as)
-  const labels = await ws.labelsReady(tab);
-  await zoomsReady(tab.deck);
+  const labels = await ws.labelsReady(tab, shown);
+  await zoomsReady(deck, undefined, slides && shown);
   return labels;
 }
 
@@ -12072,7 +12073,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (the name now: the Save As window below can be open while another tab comes to the front)
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
-  const zooms = await zoomPicturesReady(tab);
+  const zooms = await zoomPicturesReady(tab, deck && currentSlide ? [deck.index] : undefined);
   await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
   const drawn = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined), labels = zooms && drawn;
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
@@ -12095,7 +12096,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     const only = currentSlide ? pickedPage(deck) : null;
     const which = currentSlide ? [deck.index] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
-    refreshZooms(deck);
+    refreshZooms(deck, currentSlide ? deck.index : undefined);
     // (a layout's picture is counted once, not for every slide it is on)
     const lost = new LeftOutPictures();
     pages = which.flatMap((i) => slidePages(deck, i).filter((_p, k) => only === null || k === only).map((p) => ({
@@ -12433,7 +12434,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
-  const zooms = await zoomPicturesReady(tab);
+  const zooms = await zoomPicturesReady(tab, deck ? [deck.index] : undefined);
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
   const drawn = await drawnLabelsReady(tab, deck ? [deck.index] : undefined), labels = zooms && drawn;
   if (focusTab() !== tab) return;

@@ -92,6 +92,7 @@ import {
   sproutDir, sprout, bondTo, bondLength, straightenAt, linearDir, atomAt, freeRing, fusedRing, fuseSide, ringOnAtom, ringDir,
   placeRing, ringAtomsAt, ringDoubles, chainPoints, chainFrom, MERGE_FRACTION,
 } from '../chem/chemgeom';
+import { isChiralFlag } from '../chem/chiral-flag';
 import { displayForOrder, dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { boxKeepsKey } from './field-keys';
@@ -2347,7 +2348,15 @@ export class Editor {
           const pinned = pinnedTo(doc, whole);
           for (const id of pinned.shapes) ids.shapes.add(id);
           for (const id of pinned.arrows) ids.arrows.add(id);
-          const part = copiedDrawing(this.doc, { ...withTiedText(doc, { ...ids, leftOut: undefined }), leftOut: ids.leftOut });
+          const tied = withTiedText(doc, { ...ids, leftOut: undefined });
+          // (not the chiral flag of a ring copied open)
+          const open = new Set<number>();
+          for (const b of ids.leftOut ?? []) {
+            const at = doc.bonds.get(b)?.a1;
+            if (at !== undefined && !open.has(at)) for (const x of doc.fragmentOf(at)) open.add(x);
+          }
+          const shapes = new Set([...tied.shapes].filter((id) => { const s = doc.shapes.get(id); return !s || !isChiralFlag(s) || !s.pin?.ref.some((x) => open.has(x)); }));
+          const part = copiedDrawing(this.doc, { ...tied, shapes, leftOut: ids.leftOut });
           const pb = part.bounds();
           if (pb) this.sel = insertDrawing(this.doc, part, { x: (pb.x1 + pb.x2) / 2, y: (pb.y1 + pb.y2) / 2 }, 'Copy');
         }
@@ -7157,11 +7166,11 @@ export class Editor {
   private selectLasso(loop: readonly Vec[], add: boolean): void {
     const r: Rect = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
     for (const q of loop) { r.x1 = Math.min(r.x1, q.x); r.y1 = Math.min(r.y1, q.y); r.x2 = Math.max(r.x2, q.x); r.y2 = Math.max(r.y2, q.y); }
-    this.selectWithin(r, (x, y) => insideLoop(loop, x, y), add);
+    this.selectWithin(r, (x, y) => insideLoop(loop, x, y), add, loop);
   }
 
-  /** Select the atoms, text, arrows and shapes wholly inside an area (`inside`, within the box `r`). */
-  private selectWithin(r: Rect, inside: (x: number, y: number) => boolean, add: boolean): void {
+  /** Select the atoms, text, arrows and shapes wholly inside an area (`inside`, within the box `r`; `loop`, its outline where it is a bent one). */
+  private selectWithin(r: Rect, inside: (x: number, y: number) => boolean, add: boolean, loop?: readonly Vec[]): void {
     if (!add) this.sel = emptySel();
     const doc = this.doc;
     const heldAtoms = figureHeld(doc).locked.atoms;
@@ -7172,25 +7181,28 @@ export class Editor {
         if (this.sel.atoms.has(bb.a1) && this.sel.atoms.has(bb.a2)) this.sel.bonds.add(bid);
       }
     }
-    const within = (b: Rect) => inside(b.x1, b.y1) && inside(b.x2, b.y2) && inside(b.x1, b.y2) && inside(b.x2, b.y1);
+    // (a line wholly inside: both its ends are, and no part of the loop comes between them)
+    // (a corner of the loop right on the line counts for one side of it, so a loop crossing there is seen)
+    const left = (o: Vec, p: Vec, q: Vec) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x) > 0;
+    const clear = (p: Vec, q: Vec) => !loop || loop.every((a, i) => { const b = loop[(i + 1) % loop.length]; return left(p, q, a) === left(p, q, b) || left(a, b, p) === left(a, b, q); });
+    const run = (pts: readonly Vec[]) => pts.every((q) => inside(q.x, q.y)) && pts.every((q, i) => !i || clear(pts[i - 1], q));
+    const allIn = (pts: readonly Vec[]) => pts.every((q) => inside(q.x, q.y)) && pts.every((q, i) => clear(q, pts[(i + 1) % pts.length]));
+    const within = (b: Rect) => allIn([{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }, { x: b.x1, y: b.y2 }]);
     const held = figureHeld(doc).locked;
-    for (const c of doc.captions.values()) { if (c.hidden || oleHidden(c) || held.captions.has(c.id)) continue; if (within(this.r.captionBox(c)) || (c.rot && turnedCorners(this.r.captionFrame(c), c, c.rot).every((q) => inside(q.x, q.y)))) this.sel.captions.add(c.id); }
-    for (const ar of doc.arrows.values()) if (!oleHidden(ar) && !held.arrows.has(ar.id) && arrowPoints(ar, 24, turnsIn(doc.shapes)).every((q) => inside(q.x, q.y))) this.sel.arrows.add(ar.id);
+    for (const c of doc.captions.values()) { if (c.hidden || oleHidden(c) || held.captions.has(c.id)) continue; if (within(this.r.captionBox(c)) || (c.rot && allIn(turnedCorners(this.r.captionFrame(c), c, c.rot)))) this.sel.captions.add(c.id); }
+    for (const ar of doc.arrows.values()) if (!oleHidden(ar) && !held.arrows.has(ar.id) && run(arrowPoints(ar, 24, turnsIn(doc.shapes)))) this.sel.arrows.add(ar.id);
     // (a line of ink by its points: a loop drawn close round a slanted one leaves its box's corners out)
-    const inkWithin = (s: Shape) => { const t = shapeTurn(s), m = shapeMid(s); return inkLine(s)!.pts.every((q) => { const o = t ? turnAbout(q, m, t) : q; return inside(o.x, o.y); }); };
+    const inkWithin = (s: Shape) => { const t = shapeTurn(s), m = shapeMid(s); return run(inkLine(s)!.pts.map((q) => (t ? turnAbout(q, m, t) : q))); };
     // (a turned shape by the corners it shows, an oval by its edge and a line all along, as an arrow is, so not one that leaves a bent loop between its ends: their boxes have empty corners)
     const edgeOf = (s: Shape): Vec[] => {
-      if (s.kind === 'line') {
-        const n = Math.min(400, Math.max(24, Math.ceil(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) / 5)));
-        return Array.from({ length: n + 1 }, (_, k) => ({ x: s.x1 + ((s.x2 - s.x1) * k) / n, y: s.y1 + ((s.y2 - s.y1) * k) / n }));
-      }
+      if (s.kind === 'line') return [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }];
       if (s.kind !== 'oval') return shapeTurn(s) ? shapeCorners(s) : [];
       const m = shapeMid(s), t = shapeTurn(s), a = Math.abs(s.x2 - s.x1) / 2, b = Math.abs(s.y2 - s.y1) / 2;
       return Array.from({ length: 24 }, (_, k) => turnAbout({ x: m.x + a * Math.cos((k * Math.PI) / 12), y: m.y + b * Math.sin((k * Math.PI) / 12) }, m, t));
     };
-    const edgeWithin = (s: Shape) => { const e = edgeOf(s); return e.length > 0 && e.every((q) => inside(q.x, q.y)); };
+    const edgeWithin = (s: Shape) => { const e = edgeOf(s); return e.length > 0 && allIn(e); };
     // (a bracket, each half of a pair, by its spine or by its outline as drawn: a loop close round a round one's arc leaves its spine out)
-    const bracketWithin = (s: Shape) => { const all = (l: Vec[]) => l.every((q) => inside(q.x, q.y)), drawn = bracketPoints(s, true); return bracketPoints(s, false).every((spine, k) => all(spine) || all(drawn[k])); };
+    const bracketWithin = (s: Shape) => { const drawn = bracketPoints(s, true); return bracketPoints(s, false).every((spine, k) => run(spine) || run(drawn[k])); };
     for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && (isInk(s) ? inkWithin(s) : s.kind === 'bracket' ? bracketWithin(s) : s.kind === 'line' ? edgeWithin(s) : within(shapeBox(s)) || edgeWithin(s))) this.sel.shapes.add(s.id);
   }
 
@@ -7665,7 +7677,9 @@ export class Editor {
     }
     if (!cells.size) return sel;
     const pinned = pinnedTo(doc, cells);
-    return { ...sel, atoms: new Set([...sel.atoms, ...cells]), arrows: new Set([...sel.arrows, ...pinned.arrows]), shapes: new Set([...sel.shapes, ...pinned.shapes]) };
+    // (a chiral flag goes with a structure that goes whole, which withTiedText sees to: not with a ring copied open)
+    const stuck = [...pinned.shapes].filter((id) => !isChiralFlag(doc.shapes.get(id)!));
+    return { ...sel, atoms: new Set([...sel.atoms, ...cells]), arrows: new Set([...sel.arrows, ...pinned.arrows]), shapes: new Set([...sel.shapes, ...stuck]) };
   }
 
   /**
@@ -10516,7 +10530,11 @@ export class Editor {
     const heavy = found && z && isotopeOk(z, found.mass) ? found : null;
     text = plainFormula(heavy?.label ?? text);
     // (a mass is an element's: ²²⁵Ac is no acetyl)
-    this.labelByRule(id, text, asElement || !!heavy);
+    // (and so with its charge: ⁴⁰Ar⁺ and ¹⁴¹Pr⁺ are the element's ions, not an aryl or a propyl cation)
+    const ion = heavy && /^([A-Z][a-z]?)([+\-−])$/.exec(text), named = !!ion && (ion[1] === 'Ar' || NICKNAMES[ion[1]] !== undefined);
+    this.labelByRule(id, named ? ion[1] : text, asElement || !!heavy);
+    // (a circled sign it has takes the new charge, as one set by hand does)
+    if (named) applyCharge(this.doc, id, ion[2] === '+' ? 1 : -1, false, (a, size) => this.openSpot(a, size, true).at);
     const now = this.doc.atoms.get(id);
     // (an attachment point labeled is that atom or group, a point no more, which would hide the label)
     if (was?.attach) this.doc.updateAtom(id, { attach: undefined, attachNum: undefined });
@@ -10532,7 +10550,8 @@ export class Editor {
       else if (heavy && now.z !== owner) this.doc.updateAtom(id, { z: owner });
     }
     const a = this.doc.atoms.get(id);
-    if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
+    // (not such an ion's: written out, Pr+ would be a propyl cation again)
+    if (keepText && !named && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
     if (heavy) this.doc.updateAtom(id, { isotope: heavy.mass });
   }
 
@@ -10613,7 +10632,10 @@ export class Editor {
     // (a lowered character needs no mark to lower it again)
     if (label !== styled.label) sm = [...sm].map((m, i) => (label[i] === styled.label[i] ? m : withMark(m, { pos: 'auto' }))).join('');
     // a label with a look of its own (an italic N, a bold Br) stays as typed, so it keeps it
-    this.applyLabel(id, label, false, anyMarks(sm));
+    // (the raised mass number before an element goes to the atom, and the marks on its digits with it: the C of ¹³CH₃ in italics stays the C)
+    const mass = massAndLabel(label) ? /^\s*[⁰¹²³⁴-⁹]*/.exec(label)![0].length : 0;
+    this.applyLabel(id, label, false, anyMarks(sm.slice(mass)));
+    if (mass && doc.atoms.get(id)!.label?.length === label.trimEnd().length - mass) sm = sm.slice(mass);
     const now = doc.atoms.get(id)!;
     const m = now.label !== null && anyMarks(sm) ? sm : undefined;
     if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });

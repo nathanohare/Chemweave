@@ -2864,12 +2864,18 @@ function pairBySpot(doc: Doc, xs: number[], from: Vec, piece: Contents['atoms'],
     if (spot) spot.stored.push(a); else spots.set(key, { stored: [a], live: [] });
   }
   for (const x of [...xs].sort((p, q) => p - q)) spots.get(drawnKey(doc.atoms.get(x)!, from))?.live.push(x);
-  const joined = new Map<number, number[]>();
-  for (const b of bonds) for (const [p, q] of [[b.a1, b.a2], [b.a2, b.a1]]) { const l = joined.get(p); if (l) l.push(q); else joined.set(p, [q]); }
+  // (looked up only where atoms share a spot: a species of thousands of pieces has none)
+  let joined: Map<number, number[]> | undefined;
+  const bondsOf = (): Map<number, number[]> => {
+    const to = new Map<number, number[]>();
+    for (const b of bonds) for (const [p, q] of [[b.a1, b.a2], [b.a2, b.a1]]) { const l = to.get(p); if (l) l.push(q); else to.set(p, [q]); }
+    return to;
+  };
   const keys = (ats: ({ x: number; y: number; z: number } | undefined)[], at: Vec) => ats.map((a) => (a ? drawnKey(a, at) : '')).sort().join();
   for (const { stored, live } of spots.values()) {
     if (stored.length < 2) { if (live.length) out.set(live[0], stored[0].id); continue; }
-    const was = stored.map((a) => [keys((joined.get(a.id) ?? []).map((id) => mine.get(id)), corner), keys((a.multi ?? []).map((m) => mine.get(m)), corner)]);
+    const next = (joined ??= bondsOf());
+    const was = stored.map((a) => [keys((next.get(a.id) ?? []).map((id) => mine.get(id)), corner), keys((a.multi ?? []).map((m) => mine.get(m)), corner)]);
     const now = live.map((x) => [
       keys([...(doc.adj.get(x) ?? [])].flatMap((id) => { const b = doc.bonds.get(id); return b ? [doc.atoms.get(b.a1 === x ? b.a2 : b.a1)] : []; }), from),
       keys((doc.atoms.get(x)!.multi ?? []).map((m) => doc.atoms.get(m)), from),
