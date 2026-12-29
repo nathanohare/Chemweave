@@ -408,7 +408,8 @@ export class PageInk {
   paste(e: ClipboardEvent | null): boolean | Promise<boolean> {
     if (e) return this.putDown(inkFromClip(e.clipboardData?.getData('text/html')));
     // (elsewhere reading the clipboard can ask the person each time, so it is read only when ink was copied here)
-    if (!this.pens.clip && !this.pens.reads?.()) return false;
+    // (nor where ink can't go: another window's ink doesn't keep the cells or text copied here from being pasted)
+    if (!this.pens.clip && !(this.pens.reads?.() && this.host.ready())) return false;
     const page = this.host.page();
     return this.pens.read().then((html) => { const got = inkFromClip(html); return got !== null && (this.host.page() !== page || this.putDown(got)); }, () => false);
   }

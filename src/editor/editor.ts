@@ -4782,6 +4782,9 @@ export class Editor {
    * dropped, as choosing another tool does.
    */
   finishUnfinished(): void {
+    // (a pen or eraser still held down as another slide comes: what it did is this slide's)
+    const inking = this.drag;
+    if (inking?.mode === 'ink' || inking?.mode === 'ink-erase') { this.drag = null; this.inkUp(inking); }
     this.finishPen(false);
     this.dropRoute();
   }

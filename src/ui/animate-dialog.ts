@@ -601,11 +601,13 @@ export class AnimateDialog {
     const problem = (e: unknown): string | null =>
       e instanceof MappingError ? e.message : e instanceof TurnError ? unmeasured(e.message, !!m.pairs?.length) : null;
     /** What the pairing as it is now does, with a new reagent's own bonds left out as in the animation. */
+    let did: ReturnType<typeof stepSummary> | null = null;
     const paired = () => {
       const now: Step = { ...base, B, map, opt };
-      return stepSummary(now, newReagents(this.hooks.doc(), this.plan, this.steps.map((s, j) => (j === i ? now : s)))[i]);
+      return did ??= stepSummary(now, newReagents(this.hooks.doc(), this.plan, this.steps.map((s, j) => (j === i ? now : s)))[i]);
     };
     const refresh = () => {
+      did = null;
       err.textContent = '';
       try {
         const got = measure(current());

@@ -12,7 +12,7 @@ import { canvasPngUrl } from '../render/canvas-url';
 import { resultPicture } from './import-review';
 import { Doc, type Contents } from '../model';
 import type { DocStyle } from '../style';
-import { addInfo } from './info-tip';
+import { addInfo, withInfo } from './info-tip';
 import { ask } from './ask';
 
 export interface InkReviewHost {
@@ -57,7 +57,9 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   const go = el('button', { type: 'button', className: 'primary', textContent: 'Send' });
   const all = el('button', { type: 'button', textContent: 'Select All', hidden: true });
   const none = el('button', { type: 'button', textContent: 'Deselect All', hidden: true });
-  d.append(title, status, list, el('p', { className: 'ask-buttons' }, all, none, el('span', { className: 'grow' }), cancel, go));
+  // (shown while a structure is checked and another read from the same ink isn't: that one can be a second reading of it, or a second structure drawn close to it, and only the person can tell)
+  const shared = el('input', { type: 'checkbox' }), sharedRow = el('label', { className: 'ask-row ask-check', hidden: true }, shared, withInfo(el('span', { textContent: 'Remove shared ink' }), 'For ink that a checked and an unchecked structure were both read from. On: it goes with the checked one. Off: it stays on the page.'));
+  d.append(title, status, list, sharedRow, el('p', { className: 'ask-buttons' }, all, none, el('span', { className: 'grow' }), cancel, go));
   let over = () => {};
   const closed = new Promise<void>((done) => { over = () => { asked++; d.remove(); done(); }; });
   // (it closes for a moment too while a result is being changed)
@@ -184,10 +186,14 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     if (got) { row.made = got; say(); await check(row); }
   }
 
+  /** The unchecked structures read from some of a row's ink. */
+  const twinsLeft = (row: Row): InkItem[] => rows!.filter((r) => r !== row && !r.tick.checked && sameInk(r.item, row.item)).map((r) => r.item);
+
   function counted(): void {
     if (!rows) return;
     const n = rows.filter((r) => r.tick.checked).length, waiting = rows.some((r) => r.busy);
     go.textContent = `Replace ${count(n, 'Item')}`;
+    sharedRow.hidden = !rows.some((r) => r.tick.checked && twinsLeft(r).length);
     go.disabled = !n || waiting;
     go.title = waiting ? 'Waiting for a structure to be checked' : n ? '' : 'Check what should replace its ink';
   }
@@ -232,8 +238,9 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   go.addEventListener('click', () => {
     if (!rows) { void send(); return; }
     const ticked = rows.filter((r) => r.tick.checked && r.thing), chosen = ticked.filter((r) => drawsSomething(r.thing!, h.style));
+    const gone = new Set(shared.checked && !sharedRow.hidden ? chosen.flatMap(twinsLeft) : []);
     // (the window stays open with what was read when it can't go in)
-    const why = !chosen.length && ticked.length ? 'Nothing would be drawn for what is checked, so the ink was left as it was.' : h.convert(chosen.map((r) => r.thing!), replacedInk(chosen.map((r) => r.item), rows.map((r) => r.item), marks));
+    const why = !chosen.length && ticked.length ? 'Nothing would be drawn for what is checked, so the ink was left as it was.' : h.convert(chosen.map((r) => r.thing!), replacedInk(chosen.map((r) => r.item), rows.map((r) => r.item).filter((i) => !gone.has(i)), marks));
     failed = why ?? '';
     if (why) say(); else d.close();
   });

@@ -79,7 +79,7 @@ export interface CompoundLibraryHost {
   insertsInto(): string | null;
   /** A picture of a compound (a data: URL), or null. */
   picture(c: LibCompound): string | null;
-  /** Which of these SMILES contain the query. */
+  /** Which of these SMILES contain the query (null for one that can't be read). Rejects, with the reason, when the query can't be searched for. */
   contains(query: string, smiles: string[]): Promise<(boolean | null)[]>;
   /** Open a file it appears in, at it when it can. */
   openFile(path: string, c: LibCompound): Promise<void>;
@@ -258,7 +258,7 @@ export class CompoundLibraryWindow {
   private selected = new Set<string>();
   private anchor: string | null = null;
   /** A drawn structure the list is cut down to (compounds containing it): its SMILES, and the ids that match. */
-  private query: { smiles: string; ids: Set<string>; /** How many the engine gave no answer for. */ unread: number } | null = null;
+  private query: { smiles: string; ids: Set<string>; /** How many hold a structure the engine can't read. */ unread: number } | null = null;
   private tag = '';
   private pictures = new Map<string, string | null>();
   private off: (() => void) | null = null;
@@ -475,7 +475,7 @@ export class CompoundLibraryWindow {
     this.body.replaceChildren(...rows);
     this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
     this.count.textContent = `${data.compounds.length} compound${data.compounds.length === 1 ? '' : 's'}`;
-    this.queryNote.textContent = this.query ? `Containing ${this.query.smiles}: ${this.query.ids.size} found.${this.query.unread ? ` ${this.query.unread === 1 ? '1 compound' : `${this.query.unread} compounds`} could not be searched: the chemistry engine gave no answer. Search again to try once more.` : ''}` : '';
+    this.queryNote.textContent = this.query ? `Containing ${this.query.smiles}: ${this.query.ids.size} found.${this.query.unread ? ` ${this.query.unread === 1 ? '1 compound' : `${this.query.unread} compounds`} could not be searched: the chemistry engine can\'t read ${this.query.unread === 1 ? 'its structure' : 'their structures'}.` : ''}` : '';
     this.setInsert();
     this.problem.textContent = this.lib.problem;
     this.problem.hidden = !this.lib.problem;
@@ -570,7 +570,13 @@ export class CompoundLibraryWindow {
     // (a polymer is searched by its repeat unit and its end groups, each on its own, never by one unit with its ends: butane isn't in
     // CH3–[CH2CH2]n–CH3; and a polymer searched for finds those with the same unit)
     const unit = got[0].unit;
-    const res = unit ? all.map((c) => c.unit === unit) : await this.host.contains(q, all.map((c) => c.parts ?? c.smiles));
+    let res: (boolean | null)[];
+    try {
+      res = unit ? all.map((c) => c.unit === unit) : await this.host.contains(q, all.map((c) => c.parts ?? c.smiles));
+    } catch (e) {
+      this.host.flash(`Could not search the library: ${e instanceof Error ? e.message : String(e)}`, 8000);
+      return;
+    }
     this.query = { smiles: q, ids: new Set(all.filter((_, i) => res[i]).map((c) => c.id)), unread: all.filter((_, i) => (res[i] ?? null) === null).length };
     this.fill();
   }

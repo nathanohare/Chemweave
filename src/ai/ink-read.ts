@@ -270,11 +270,9 @@ export function readInkAnswer(answer: string, marks: InkMark[]): InkItem[] | nul
   return out;
 }
 
-/** The lines the chosen items replace: a mark another item was read from too goes only when that one is chosen as well, unless that is
- * another reading of the same ink: a structure read from nothing but the marks of a structure chosen. */
+/** The lines the chosen items replace: a mark another item was read from too goes only when that one is chosen as well. */
 export function replacedInk(chosen: InkItem[], all: InkItem[], marks: InkMark[]): number[] {
-  const other = (i: InkItem) => i.kind === 'structure' && chosen.some((c) => c.kind === 'structure' && i.marks.every((n) => c.marks.includes(n)));
-  const kept = new Set(all.filter((i) => !chosen.includes(i) && !other(i)).flatMap((i) => i.marks)), gone = new Set(chosen.flatMap((i) => i.marks));
+  const kept = new Set(all.filter((i) => !chosen.includes(i)).flatMap((i) => i.marks)), gone = new Set(chosen.flatMap((i) => i.marks));
   return marks.filter((m) => gone.has(m.n) && !kept.has(m.n)).flatMap((m) => m.lines.map((l) => l.id));
 }
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Low findings on slides and Canvas screens (nathanohare/chemweavecoordinators#2585 to #2588): ink on pages, sheets and
+// Low findings on slides and Canvas screens (coordination issues #2585 to #2588): ink on pages, sheets and
 // slides, Convert Ink with AI, Import Structures, the Compound Library, the journal check, Zotero and Animate Reaction.
 
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,9 @@ vi.mock('../src/ai/link', async (real) => ({ ...(await real<object>()), aiAsk: a
 import { DEFAULT_AI } from '../src/ai/link';
 import { molToSmiles, smilesToMol } from '../src/cli/engine';
 import { inkClipHtml, inkFromClip } from '../src/design/ink-clip';
-import { defaultInkLooks, type Stroke } from '../src/design/ink';
+import { defaultInkLooks, isInk, type Stroke } from '../src/design/ink';
+import { Deck } from '../src/deck/deck';
+import { Editor } from '../src/editor/editor';
 import type { EnergyData } from '../src/design/energy';
 import { fetchZotero } from '../src/library/online';
 import { Doc } from '../src/model';
@@ -113,6 +115,10 @@ describe('Paste on the ribbon with ink copied in another window', () => {
     Object.assign(t.pens, { reads: () => true });
     expect(await t.ink.paste(null)).toBe(true);
     expect(t.host.add).toHaveBeenCalledTimes(1);
+    // (on a dashboard, where no ink goes, the cells copied here are pasted instead)
+    t.host.ready = () => false;
+    expect(await t.ink.paste(null)).toBe(false);
+    t.host.ready = () => true;
     t.pens.read.mockResolvedValue('<b>text</b>');
     expect(await t.ink.paste(null)).toBe(false);
   });
@@ -154,6 +160,43 @@ describe('the pen and eraser in a slide show that goes on to the next slide', ()
   });
 });
 
+describe('the pen and ink eraser held down on a slide while another comes to the front', () => {
+  it('do their work on the slide they were put down on, each one step of Undo', () => {
+    const [scene, overlay] = [0, 1].map(() => document.createElement('canvas')), host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    overlay.setPointerCapture = noop;
+    const doc = new Doc(), deck = Deck.blank(doc);
+    deck.attach();
+    deck.addSlide('blank');
+    deck.go(0);
+    const ed = new Editor(doc, new Renderer(scene, overlay), host);
+    // (as main.ts has it)
+    deck.onLeave = () => ed.finishUnfinished();
+    Object.assign(ed.r.view, { ox: 0, oy: 0, scale: 1 });
+    const send = (type: string, x: number, y = 100) => overlay.dispatchEvent(Object.assign(new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true }), { pointerId: 1, pointerType: 'mouse' }));
+    const inks = () => [0, 1].map((i) => [...deck.docOf(i).shapes.values()].filter(isInk).length);
+    ed.setTool('ink-pen');
+    send('pointerdown', 100);
+    send('pointermove', 160);
+    deck.go(1);
+    send('pointermove', 200);
+    send('pointerup', 200);
+    expect(inks()).toEqual([1, 0]);
+    deck.go(0);
+    ed.setTool('ink-eraser');
+    send('pointerdown', 130, 60);
+    send('pointermove', 130, 140);
+    deck.go(1);
+    send('pointerup', 130, 140);
+    expect(inks()).toEqual([0, 0]);
+    deck.undo();
+    expect(inks()).toEqual([1, 0]);
+    deck.undo();
+    expect(inks()).toEqual([0, 0]);
+  });
+});
+
 describe('Convert Ink with AI: two structures read from the same ink', () => {
   const ring = (id: number, x: number) => ({ id, width: 2, pts: Array.from({ length: 25 }, (_, i) => ({ x: x + 20 * Math.cos((i * Math.PI) / 12), y: 50 + 20 * Math.sin((i * Math.PI) / 12) })) });
   const open = async () => {
@@ -183,13 +226,17 @@ describe('Convert Ink with AI: two structures read from the same ink', () => {
     button(t.d, /^Cancel$/).click();
     await t.done;
   });
-  it('the ink goes with the one chosen, though the other was read from it too', async () => {
+  it.each([true, false])('the ink both were read from goes with the one chosen where that is asked for (%s)', async (remove) => {
     const t = await open();
     button(t.d, /^Deselect All$/).click();
     t.ticks()[0].click();
+    // (asked for: the other could be a second structure drawn close to it, and its ink would be lost)
+    const shared = [...t.d.querySelectorAll('label')].find((l) => /^Remove shared ink/.test(l.textContent!))!;
+    expect(shared.hidden).toBe(false);
+    shared.querySelector('input')!.checked = remove;
     button(t.d, /^Replace/).click();
     await t.done;
-    expect(t.convert.mock.calls[0][1]).toEqual([1]);
+    expect(t.convert.mock.calls[0][1]).toEqual(remove ? [1] : []);
   });
 });
 
@@ -215,15 +262,21 @@ describe('Import Structures: a SMILES typed and cleared before the picture is re
 });
 
 describe('Compound Library: Contains Drawn Structure', () => {
-  it('says how many compounds the chemistry engine gave no answer for', async () => {
+  it('says how many compounds the chemistry engine can\'t read, and why nothing could be searched for', async () => {
     const one = (id: string, smiles: string) => ({ id, label: id, name: '', smiles, molfile: '', formula: 'C2H6O', mw: 46, notes: '', tags: [], synonyms: [], files: [], cas: '', added: 1, modified: 1 });
     const lib = { load: async () => undefined, now: { compounds: [one('1', 'CCO'), one('2', 'CCN'), one('3', 'CC')], references: [], collections: [], deleted: {} }, on: () => noop, subscribe: () => noop, onChange: () => noop, problem: '' };
-    const w = new CompoundLibraryWindow(lib as never, { flash: noop, selected: async () => [{ smiles: 'CC' }], contains: async () => [true, null, false], insertsInto: () => null, picture: () => null, fileName: () => '' } as never);
+    const flash = vi.fn();
+    let contains = async (): Promise<(boolean | null)[]> => [true, null, false];
+    const w = new CompoundLibraryWindow(lib as never, { flash, selected: async () => [{ smiles: 'CC' }], contains: () => contains(), insertsInto: () => null, picture: () => null, fileName: () => '' } as never);
     await w.open();
     const d = [...document.querySelectorAll('dialog')].pop()!;
     button(d, /^Contains Drawn Structure$/).click();
     await tick(5);
     expect(d.querySelector('.compound-query')!.textContent).toMatch(/1 found\. 1 compound could not be searched/);
+    contains = async () => { throw new Error('The structure searched for could not be read.'); };
+    button(d, /^Contains Drawn Structure$/).click();
+    await tick(5);
+    expect(flash.mock.lastCall![0]).toBe('Could not search the library: The structure searched for could not be read.');
   });
 });
 
@@ -237,8 +290,16 @@ describe('the journal check of a drawing whose only pictures are SVGs of lines',
   it('counts it as line art or a drawing in color, not as combination art', () => {
     expect(kind('<path d="M0 0L9 9" stroke="#000"/>')).toBe('line');
     expect(kind('<path d="M0 0L9 9" stroke="#c00"/>')).toBe('colour');
-    expect(kind('<path d="M0 0L9 9" style="stroke: rgb(200, 0, 0)"/>')).toBe('colour');
+    expect(kind('<path d="M0 0L9 9" style="font-family: \'Arial\'; stroke: rgb(200, 0, 0)"/>')).toBe('colour');
+    expect(kind('<style>.a { stroke: #c00 }</style><path class="a" d="M0 0L9 9"/>')).toBe('colour');
+    // (one whose color can't be told isn't said to be black and white)
+    expect(kind('<path d="M0 0L9 9" stroke="var(--c)"/>')).toBe('colour');
     expect(kind('<image width="40" height="20" href="data:image/png;base64,AA"/>')).toBe('combination');
+    expect(kind('<foreignObject><img src="data:image/png;base64,AA"/></foreignObject>')).toBe('combination');
+    expect(kind('<filter><feImage href="data:image/png;base64,AA"/></filter>')).toBe('combination');
+  });
+  it('goes by what is drawn, not by comments, words or an editor\'s own settings', () => {
+    expect(kind('<!-- fill="#f00" --><sodipodi:namedview bordercolor="#ff0000"/><text>stroke: red</text><path d="M0 0L9 9" stroke="#000" fill="none"/>')).toBe('line');
   });
 });
 
@@ -248,6 +309,11 @@ describe('Sync with Zotero from a server that sends the same page every time', (
     const get = vi.fn(async (url: string) => (url.includes('/collections') ? '[]' : full));
     await expect(fetchZotero({ library: 'users/1', key: 'k', version: 0 }, get)).rejects.toThrow('the same page');
     expect(get).toHaveBeenCalledTimes(3);
+    // (or two pages in turn, or with something else in them each time)
+    let n = 0;
+    const turns = vi.fn(async (url: string) => (url.includes('/collections') ? '[]' : JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ key: `${n % 2 ? 'A' : 'B'}${i}`, asked: i ? 0 : n++ })))));
+    await expect(fetchZotero({ library: 'users/1', key: 'k', version: 0 }, turns)).rejects.toThrow('the same page');
+    expect(turns.mock.calls.length).toBeLessThan(6);
   });
 });
 
@@ -263,6 +329,11 @@ describe('Energy Diagram: the arrow keys in the energy of the species selected',
     expect(box.value).toBe('0.62345');
     press('ArrowDown', true);
     expect(box.value).toBe('0.52345');
+    for (const [from, to] of [['-1234.567890123', '-1234.067890123'], ['0.0000001', '0.5000001'], ['12', '12.5']]) {
+      box.value = from;
+      press('ArrowUp');
+      expect(box.value).toBe(to);
+    }
   });
 });
 

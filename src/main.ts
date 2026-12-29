@@ -10296,7 +10296,7 @@ const compoundHost = {
   insert: (c) => insertCompound(c),
   insertsInto: () => compoundInsertsInto(),
   picture: (c) => compoundPicture(c),
-  contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
+  contains: async (q, smiles) => { const got = await chem.substructure(q, smiles); if (got.error) throw new Error(got.error); return got.results; },
   openFile: async (path, c) => {
     if (!isTauri()) { flash('Files can be opened from here in the desktop app (File ▸ Open finds it in a browser).'); return; }
     await openRecent(path);

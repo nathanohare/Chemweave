@@ -461,8 +461,10 @@ export function convertTypedUnit(t: string, to: string): string | null {
   return `${Object.is(n, -0) ? 0 : n} ${to}`;
 }
 
+/** How many decimals a number is written with. */
+const decimalsOf = (v: number): number => { const [digits, e] = String(v).split('e'); return Math.max(0, (digits.split('.')[1]?.length ?? 0) - Number(e ?? 0)); };
 /** An energy moved by an arrow key: every decimal it was given stays (12.3456 up by 0.5 is 12.8456), without the last digits a computer's sum adds. */
-export const nudgedEnergy = (v: number, by: number): number => Number((v + by).toPrecision(12));
+export const nudgedEnergy = (v: number, by: number): number => Number((v + by).toFixed(Math.min(100, Math.max(decimalsOf(v), decimalsOf(by)))));
 
 /**
  * An energy as typed, in `unit`: a value typed with another of the units the window reads ("52 kJ/mol"
