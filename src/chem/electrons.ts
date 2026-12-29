@@ -33,7 +33,7 @@ import { carboxylateOnMetal, ionOnMetal } from './given-pairs';
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS } from './metal-charges';
 import { labelWithoutCharge } from './hydrogen-count';
-import { metalEnds } from './later-joins';
+import { carboxylateEnds, metalEnds } from './later-joins';
 import { drawnAsSingle } from './aromatic';
 import { ligandByAbbr } from './ligands';
 import { HIGHEST_STATE } from './metal-oxides';
@@ -1827,6 +1827,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (lines joined together where one at a time can't be right, both at the N of H2NCH2CH2 or two to
       // a bridging CN: as the molfile writer joins them)
       const ends = metalEnds(doc, id);
+      // (a carboxylate between two metals, O2CMe, with neither line drawn at a letter: which oxygen is on which isn't told, so the
+      // metal with fewest X so far has the X, as for OAc, not the one whose line was drawn first)
+      if (ends.size === 2 && plain.length === 2 && !a.charge && !plain.some((b) => (b.a1 === id ? b.beginAttach : b.endAttach)) && carboxylateEnds(a)) { share1(a.label, 1, plain); continue; }
       if (ends.size) {
         for (const b of plain) if (ends.get(b.id)?.gives) pair(id, metalOf(b), a.label);
         const own = plain.filter((b) => !ends.get(b.id)?.gives);

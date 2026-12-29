@@ -19,6 +19,7 @@ import { groupGraph } from '../src/chem/group-smiles';
 import { graftGroup } from '../src/chem/rgroup-draw';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Doc, type Bond, type TextRun } from '../src/model';
+import { withFrameMembers } from '../src/io/extract-drawing';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { Keymap, type KeyPress } from '../src/editor/keymap';
@@ -83,6 +84,27 @@ describe('a carboxylate between two metals', () => {
     expect(countElectrons(doc, id)[0]).toBeDefined();
   });
   // (no source needed: the same acetate bridge, its − on the oxygen that joins)
+  // (no source needed: a symmetric paddlewheel's metals are alike, in whichever order its lines were drawn; Rh2(OAc)4 is Rh(II), Cotton, Murillo and
+  // Walton, Multiple Bonds between Metal Atoms, 3rd ed., 2005, chapter 12)
+  it.each(['O2CMe', 'O2CPh', 'O2CCH3', 'OCOCF3', 'O2CtBu', 'MeCO2', 'OAc'])('%s leaves the metals it bridges alike', (label) => {
+    for (const order of ['one way', 'metal by metal', 'from the acetate']) {
+      const states = (metals: number, each: number, z: number) => {
+        const doc = new Doc();
+        const first = doc.edit('Draw', () => {
+          const m = Array.from({ length: metals }, (_, i) => doc.addAtom(i * 40, 0, z).id), lines: [number, number][] = [];
+          for (const [p, q] of metals === 2 ? [[0, 1]] : m.map((_, i) => [i, (i + 1) % metals])) for (let i = 0; i < each; i++) {
+            const a = doc.addAtom((p + q) * 20, 20 + 15 * i, 8, { label }).id;
+            lines.push([m[p], a], [m[q], a]);
+          }
+          if (order === 'metal by metal') lines.sort((x, y) => x[0] - y[0]);
+          for (const [x, y] of lines) if (order === 'from the acetate') doc.addBond(y, x, 1); else doc.addBond(x, y, 1);
+          return m[0];
+        });
+        return countElectrons(doc, first).map((c) => c.oxidation);
+      };
+      expect([states(2, 4, 45), states(2, 2, 46), states(3, 1, 46), states(3, 2, 46)], order).toEqual([[2, 2], [1, 1], [1, 1, 1], [2, 2, 2]]);
+    }
+  });
   it('with a − it gives both a pair', async () => expect(await smiles(labelOn('O2CMe', [46, 46], { charge: -1 }).doc)).toBe('CC(=[O]->[Pd])[O-]->[Pd]'));
   // (no source needed: no carbon or fluorine of a carboxylate has a pair to give)
   it.each(['CH3COO', 'MeCOO', 'PhCOO', 'CF3COO'])('%s with a − has none on its carbon or fluorine', async (label) => expect(await smiles(labelOn(label, [46, 46], { charge: -1 }).doc)).not.toMatch(/\[(?:C|c|F)[^\]]*\](?:\([^)]*\))*(?:\(->|->)/));
@@ -182,6 +204,24 @@ describe('Copy as SMILES of a selected frame', () => {
     const body = main.slice(main.indexOf('function chemistryInSelection()'), main.indexOf('/** The drawing those atoms are written from'));
     expect(body).toContain('pickedWithFrames().atoms');
     expect(body).not.toContain('editor.sel.atoms');
+  });
+  it('without what is hidden in it', () => {
+    const doc = new Doc();
+    const [a, h, c, k, f] = doc.edit('Draw', () => {
+      const at = [doc.addAtom(0, 0, 7).id, doc.addAtom(20, 0, 8).id, doc.addCaption({ x: 0, y: 20, runs: [{ text: 'Cl−' }], justify: 'left' }).id, doc.addCaption({ x: 20, y: 20, runs: [{ text: 'Br−' }], justify: 'left', hidden: true }).id];
+      doc.updateAtom(at[1], { ole: { id: 'o', hidden: true } } as never);
+      return [...at, doc.addShape({ kind: 'rect', x1: -10, y1: -10, x2: 50, y2: 30, frame: { atoms: at.slice(0, 2), captions: at.slice(2), arrows: [], shapes: [], padX: 4, padY: 4, fit: false } } as never).id];
+    });
+    const sel = { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set([f]) };
+    const got = (shown: boolean) => { const s = withFrameMembers(doc, sel, shown); return [[...s.atoms], [...s.captions]]; };
+    expect(got(true)).toEqual([[a], [c]]);
+    // (Copy keeps them)
+    expect(got(false)).toEqual([[a, h], [c, k]]);
+  });
+  it('and the Analysis panel weighs all of it, the drawn cation with the chloride typed beside it', () => {
+    const run = main.slice(main.indexOf('async function runAnalysis('), main.indexOf('const key = analysisRunKey('));
+    expect(run).toContain('pickedWithFrames().atoms');
+    expect(run).not.toContain('editor.sel.atoms');
   });
 });
 

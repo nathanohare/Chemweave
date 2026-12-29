@@ -6064,8 +6064,8 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
 /** Settings ▸ Structure Drawing: what happens to an ion typed as text. */
 const chemText = { ionCharges: false, saltGroups: false };
 
-/** The selection with what its frames hold, as Copy takes it: a molecule in a selected frame is selected too. */
-const pickedWithFrames = (): Selection => withFrameMembers(doc, editor.sel);
+/** The selection with what its frames hold and show, as Copy takes it: a molecule in a selected frame is selected too. */
+const pickedWithFrames = (): Selection => withFrameMembers(doc, editor.sel, true);
 
 /** The selected text boxes that are read as chemistry. */
 function selectedSpecies(): Caption[] {
@@ -21333,10 +21333,11 @@ async function runAnalysis(force: boolean): Promise<void> {
   let roots: number[] = [];
   // clearing the selection clears the panel, until something is drawn again
   const texts = selectedSpecies();
-  const picked = editor.sel.atoms.size > 0 || texts.length > 0;
+  // (a frame picked alone: what it holds, its drawn ion with the counterion typed beside it, as Copy as SMILES has it)
+  const chosen = pickedWithFrames().atoms, picked = chosen.size > 0 || texts.length > 0;
   if (picked) analysisHadSel = true;
   else if (analysisHadSel) { analysisHadSel = false; clearedAt = doc.version; }
-  if (editor.sel.atoms.size) roots = [...editor.sel.atoms];
+  if (chosen.size) roots = [...chosen];
   else if (!picked && editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) && doc.version !== clearedAt) roots = [editor.lastEdited];
   const { frags, extras, more } = analysisPicks(roots, texts);
   const key = analysisRunKey(doc, live.version, frags.map((f, i) => [...f].join(',') + '+' + extras[i].map((c) => c.id).join(',')).join('|') + (more ? `+${more}` : ''));

@@ -103,7 +103,7 @@ const MOST_OXIDES = 12;
  * joins, and `two`, the C=O's; the 0 and 2 of O2CMe, 0 and 3 of OAc. Null for anything else, for a − that could be another oxygen's, O2CCO2 or
  * OCO2, and for a − beside a label written from its carbon, CH3COO, which is read by its first atom.
  */
-function carboxylateEnds(a: Atom): { one: number; two: number } | null {
+export function carboxylateEnds(a: Atom): { one: number; two: number } | null {
   if (a.charge && a.charge !== -1) return null;
   const g = atomLabelGraph(a.charge ? a : { label: a.label, group: a.group }, a.charge ? 0 : 1);
   if (!g) return null;
