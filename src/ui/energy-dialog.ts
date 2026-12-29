@@ -1502,13 +1502,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     // Collapsible Bulk Table & Style panels (both collapsed by default)
     toggleTableBtn.addEventListener('click', () => {
-      const open = tableDrawer.hidden;
+      const open = !!tableDrawer.hidden;
       tableDrawer.hidden = !open;
       toggleTableBtn.setAttribute('aria-expanded', String(open));
       toggleTableBtn.classList.toggle('active', open);
     });
     toggleStyleBtn.addEventListener('click', () => {
-      const open = stylePop.hidden;
+      const open = !!stylePop.hidden;
       stylePop.hidden = !open;
       toggleStyleBtn.setAttribute('aria-expanded', String(open));
       toggleStyleBtn.classList.toggle('active', open);
