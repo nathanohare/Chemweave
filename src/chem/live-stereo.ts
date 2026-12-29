@@ -317,7 +317,7 @@ export class LiveStereo implements StereoInfo {
       const ask = stereoJobOf(doc, frag, true), hit = ask && this.cache.get(ask.key);
       if (hit) take({ ...ask, frag }, hit); else if (ask) asks.push({ ...ask, frag });
     }
-    for (let i = 0; i < asks.length; i += STEREO_BATCH) {
+    for (let i = 0; i < asks.length; i += STEREO_BATCH) { // bounded: a fixed step through the list
       const part = asks.slice(i, i + STEREO_BATCH);
       let results: StereoTags[];
       // (without an answer the label stands alone: nothing is said of the free ligand)
@@ -379,7 +379,8 @@ export class LiveStereo implements StereoInfo {
         } else if (knownChanged && (b.order === 2 || this.bondLabels.has(bid))) bonds.add(bid);
       }
     }
-    if (this.unedited.size) for (const key of this.keysOf(frag)) {
+    // (not yet with the setting changed again meanwhile: these are the answers under the one before)
+    if (this.unedited.size && !this.redoing && !r.retryable) for (const key of this.keysOf(frag)) {
       if (!this.unedited.delete(key)) continue;
       const id = parseInt(key.slice(1), 10), d = key[0] === 'a' ? this.atom(id) : this.bond(id);
       if (d !== undefined) this.first.set(key, d);

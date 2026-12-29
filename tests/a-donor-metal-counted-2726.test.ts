@@ -175,6 +175,22 @@ describe('a stereocenter that gives its lone pair to a metal', () => {
     }
     const { doc, id } = phosphineOn(7);
     expect(both(doc, id)).toBe('S S');
+    // (a borane on a phosphide that a metal holds)
+    const bridged = center(15, [{ is: 6, at: 90, mark: 'wedge' }, { is: 'Ph', at: 150 }], { is: 'BH3', at: 230 }), live = new LiveStereo(bridged.doc, run);
+    bridged.doc.edit('Metal', () => bridged.doc.addBond(bridged.id, bridged.doc.addAtom(13, 15, 46).id));
+    await live.update();
+    expect(live.countsMetal(bridged.id)).toBeUndefined();
+  });
+
+  it('leaves the other labels where a P or S with no lone pair is drawn on the metal', () => {
+    // (no source needed: the carbon's groups are the same, whatever is on the metal)
+    const letters = [null, 'PF6-', 'PF5', 'SF6', 'SO3'].map((to) => {
+      const { doc, id } = center(6, [{ is: 6, at: 90, mark: 'wedge' }, { is: 'Ph', at: 30 }, { is: 46, at: 270 }]), pd = [...doc.atoms.values()].find((a) => a.z === 46)!;
+      if (to) doc.edit('On', () => doc.addBond(pd.id, doc.addAtom(0, 40, 6, { label: to }).id));
+      return shown(doc, id);
+    });
+    expect(letters[0]).toMatch(/^[RS]$/);
+    expect(new Set(letters).size).toBe(1);
   });
 
   it('says nothing of the free ligand where the hydrogen of its phosphorus is not drawn', async () => {
@@ -218,6 +234,20 @@ describe('a stereocenter that gives its lone pair to a metal', () => {
       expect(live.atom(id)).toBe(free ? 'S' : 'R');
       expect([text(id), text(other)]).toEqual(['(R)', turned]);
     }
+  });
+
+  it('keeps a label from a file when the setting is changed and changed back at once', async () => {
+    const { doc, id } = phosphineOn(46), live = new LiveStereo(doc, run);
+    donorStereo.free = true;
+    doc.edit('Label', () => doc.updateAtom(id, { stereoLabel: { text: '(R)', fromFile: true } }));
+    await live.update();
+    expect(atomStereoText(doc.atoms.get(id)!, live)).toBe('(R)');
+    donorStereo.free = false;
+    void live.redo();
+    await Promise.resolve();
+    donorStereo.free = true;
+    await live.redo();
+    expect([live.atom(id), atomStereoText(doc.atoms.get(id)!, live)]).toEqual(['S', '(R)']);
   });
 
   it('gives a drawing that is not open another version when the setting changes, so that its pictures are drawn again', async () => {

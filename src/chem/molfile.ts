@@ -1023,6 +1023,8 @@ function shiftPair(atoms: MAtom[], from: number, to: number, by: 1 | -1): void {
   for (const [k, charge] of [[from, by], [to, -by]]) atoms[k] = { ...atoms[k], charge: atoms[k].charge + charge, ...(atoms[k].val !== undefined ? { val: atoms[k].val! + by } : {}) };
 }
 
+const CHALCOGENS: ReadonlySet<number> = new Set([16, 34, 52]);
+
 /** Boron, and the elements beside the metals that take a lone pair: silicon, germanium, arsenic, antimony and tellurium. */
 const METALLOIDS: ReadonlySet<number> = new Set([5, 14, 32, 33, 51, 52]);
 
@@ -1032,7 +1034,8 @@ const METALLOIDS: ReadonlySet<number> = new Set([5, 14, 32, 33, 51, 52]);
  */
 function acceptorWritten(doc: Doc, id: number, k: number, atoms: MAtom[], genericAt: [number, string][], bonds: readonly MBond[], left: readonly Bond[], lines: readonly MBond[], attach: ReadonlyMap<number, number>, written: ReadonlyMap<number, unknown>, onAtom: (id: number, b: Bond) => boolean): { id: number; to: number; known: boolean; line?: MBond } | null {
   const far = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
-  if ((doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!; return onAtom(id, b) && isMetalAtom(doc.atoms.get(far(b))); }).length > 1) return null;
+  const metals = (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!; return onAtom(id, b) && isMetalAtom(doc.atoms.get(far(b))); }).length;
+  if (metals > 1) return null;
   if (!left.length && !lines.length && atoms[k].charge > (doc.atoms.get(id)!.charge || 0)) {
     // (a plain bond to aluminum or the like is written with the charges already, P⁺–Al⁻)
     const pairs = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => written.has(b.id) && b.order === 1 && onAtom(id, b) && isMetalAtom(doc.atoms.get(far(b))));
@@ -1040,9 +1043,15 @@ function acceptorWritten(doc: Doc, id: number, k: number, atoms: MAtom[], generi
     return line && atoms[to!].charge < 0 ? { id: far(pairs[0]), to: to!, known: true, line } : null;
   }
   if (left.length + lines.length !== 1) return null;
+  // (one with no lone pair to give, the P of PF6 or the S of SO3 drawn on a metal, is no donor)
+  let used = 0;
+  for (const x of bonds) if ((x.a === k || x.b === k) && x.order !== 9 && x.order !== 10) used += x.order === 4 ? 1.5 : x.order;
+  if (used > (CHALCOGENS.has(elementNumber(atoms[k].sym) ?? 0) ? 4 : 3)) return null;
   const line = lines[0], b = line ? (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).find((x) => written.has(x.id) && onAtom(id, x) && attach.get(far(x)) === line.b) : left[0];
   if (!b || (line && line.a !== k)) return null;
   const m = doc.atoms.get(far(b))!, to = attach.get(m.id);
+  // (a borane on a phosphide that a metal holds too: two, of which neither is counted)
+  if (metals && !isMetalAtom(m)) return null;
   if (to === undefined || (!line && b.a1 !== id && !isMetalAtom(m))) return null;
   // (a metal in brackets, [Pd], ranks as that metal, whatever else is on it)
   const at = atoms[to].sym === GENERIC_STAND_IN ? genericAt.findIndex(([i]) => i === to) : -1;
