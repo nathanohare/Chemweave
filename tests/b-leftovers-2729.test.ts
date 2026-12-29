@@ -9,6 +9,7 @@ import { countElectrons } from '../src/chem/electrons';
 import { plainMeasure } from '../src/chem/reaction';
 import { savedMolfile } from '../src/chem/molfile';
 import { cxSmiles, isReactionSmiles } from '../src/chem/reaction-io';
+import { polymerForm } from '../src/chem/polymer-smiles';
 import { textRuns } from '../src/chem/arrow-text';
 import { expandNumbered, leftUnitsProblem, visibleRepeatGroups } from '../src/chem/polymer';
 import { atomWarnings } from '../src/chem/warnings';
@@ -95,6 +96,27 @@ describe('a second group that can\'t be drawn out, with a loose hydrogen inside 
   });
 });
 
+describe('a polymer inside brackets counted 2, with a loose hydrogen inside both', () => {
+  it('is two repeat groups, as without the hydrogen', () => {
+    const sets = (loose: boolean) => {
+      const doc = new Doc(), chain: number[] = [];
+      doc.edit('Draw', () => {
+        for (let k = 0; k < 6; k++) { chain.push(doc.addAtom(k * 12.5, k % 2 ? 7.2 : 0, k === 2 ? 8 : 6).id); if (k) doc.addBond(chain[k - 1], chain[k]); }
+        if (loose) doc.addAtom(30, -8, 1);
+        for (const [x1, x2, pad, repeat] of [[19, 44, 14, 'n'], [6, 56, 20, '2']] as const) {
+          const had = new Set(doc.shapes.keys());
+          for (const s of bracketsAround({ x1, y1: -pad, x2, y2: pad }, 'square', { pad: 0 } as never)) doc.addShape(s);
+          doc.updateShape([...doc.shapes.keys()].filter((id) => !had.has(id))[1], { repeat });
+        }
+      });
+      const f = polymerForm(doc, chain)!;
+      return [f.groups.map((g) => g.label), f.units.length, f.sets];
+    };
+    expect(sets(false).slice(0, 2)).toEqual([['n', 'n'], 2]);
+    expect(sets(true)).toEqual(sets(false));
+  });
+});
+
 describe('arrow text with a dash after H2', () => {
   it('is not an ion', () => {
     expect(textRuns('under H2-').filter((r) => r.sup)).toEqual([]);
@@ -123,6 +145,23 @@ describe('an energy diagram\'s species of two molecules whose first atoms were a
     // (two molecules of four carbons, still the species')
     expect(doc.shapes.get(id)!.frame!.speciesAtoms![0]).toHaveLength(8);
     expect(doc.atoms.size).toBe(8);
+  });
+  it('is not a longer chain of yours that two of them were joined to, with all the first ones deleted', () => {
+    const t = new Doc();
+    t.edit('d', () => { const a = [0, 1, 2].map((j) => t.addAtom(j * L, (j % 2) * 4).id); t.addBond(a[0], a[1]); t.addBond(a[1], a[2]); });
+    const doc = new Doc(), d: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 300, h: 160, paths: [{ name: '', color: '#000000', points: [{ label: 'S0', g: 0, drawn: t.contents() }, { label: 'TS1', g: 20, ts: true }] }] } as EnergyData;
+    const id = doc.edit('e', () => putEnergy(doc, plainMeasure(doc), d, { x: 100, y: 100 }));
+    const mine = [...doc.shapes.get(id)!.frame!.speciesAtoms![0]], at = doc.atoms.get(mine[2])!;
+    let yours: number[] = [];
+    doc.edit('Draw', () => {
+      yours = Array.from({ length: 12 }, (_, i) => doc.addAtom(at.x + 10 + i * 10, at.y + (i % 2 ? 6 : 0)).id);
+      yours.slice(1).forEach((x, i) => doc.addBond(yours[i], x));
+      const f = doc.shapes.get(id)!.frame!, all = [...mine, yours[0], yours[1]];
+      doc.updateShape(id, { frame: { ...f, atoms: [...new Set([...f.atoms, ...all])], speciesAtoms: [all, ...f.speciesAtoms!.slice(1)] } });
+    });
+    doc.edit('Delete', () => { for (const a of mine) doc.removeAtom(a); });
+    doc.edit('re', () => putEnergy(doc, plainMeasure(doc), doc.shapes.get(id)!.energy!, { x: 100, y: 100 }, id));
+    expect(doc.shapes.get(id)!.frame!.speciesAtoms![0].filter((x) => yours.slice(2).includes(x))).toEqual([]);
   });
   it('is not a molecule of yours that two of those atoms were put on, while its own first atoms are there', () => {
     const t = new Doc();
@@ -167,20 +206,22 @@ describe('Paste ▸ Keep Source Formatting on a SMILES that came with no formatt
       `${ts.transpileModule(main.slice(at, main.indexOf('\n', at)), {}).outputText}; return asText;`)(false, keep, html, 'CCO', looksLikeChemistry, isReactionSmiles, cxSmiles, htmlToRich, hasFormatting) as boolean;
     expect(asText('<meta charset="utf-8"><span>CCO</span>')).toBe(false);
     expect(asText('<p><b>CCO</b></p>')).toBe(true);
-    for (const html of ['<p style="font-family:Georgia">CCO</p>', '<span style="color: rgb(0, 0, 0)">CCO</span>', '<ul><li>CCO</li></ul>', '<p align="center">CCO</p>']) expect(asText(html), html).toBe(true);
+    for (const html of ['<p style="font-family:Georgia">CCO</p>', '<span style="color: rgb(0, 0, 0)">CCO</span>', '<ul><li>CCO</li></ul>', '<p align="center">CCO</p>', '<span title="a>b" style="font-weight:bold">CCO</span>']) expect(asText(html), html).toBe(true);
   });
 });
 
 describe('a CML bond with a dictRef mark and an MDL value that say different things', () => {
   it('is the same bond opened as a file and read from a Word file', () => {
     const both = (mark: string, order = '1') => {
-      const cml = `<?xml version="1.0"?><cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1"><atomArray><atom id="a1" elementType="C" x2="0" y2="0"/><atom id="a2" elementType="C" x2="1.5" y2="0"/></atomArray><bondArray><bond atomRefs2="a1 a2" order="${order}"><bondStereo ${mark}/></bond></bondArray></molecule></cml>`;
+      const cml = `<?xml version="1.0"?><cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1"><atomArray><atom id="a1" elementType="C" x2="0" y2="0"/><atom id="a2" elementType="C" x2="1.5" y2="0"/></atomArray><bondArray><bond atomRefs2="a1 a2" order="${order}">${mark.includes('>') ? `<bondStereo ${mark}>` : `<bondStereo ${mark}/>`}</bond></bondArray></molecule></cml>`;
       return [readCml(cml)!.bonds[0].display, [...sceneToDoc(readCmlFile(cml)!, new Doc().style).doc.bonds.values()][0].display];
     };
     expect(both('dictRef="cml:S" convention="MDL" conventionValue="1"')).toEqual(['wavy', 'wavy']);
     expect(both('dictRef="cml:H" convention="MDL" conventionValue="1"')).toEqual(['hashWedge', 'hashWedge']);
     expect(both('dictRef="W"')).toEqual(['wedge', 'wedge']);
     expect(both('convention="H"')).toEqual(['hashWedge', 'hashWedge']);
+    // (3 is a crossed double bond, whatever wedge the text beside it says)
+    expect(both('convention="MDL" conventionValue="3">W</bondStereo', '2')[0]).toBe('wavy');
     // (one alone, as before: BIOVIA CTfile Formats, bond stereo 1 wedge, 6 hash, 4 either)
     expect(both('convention="MDL" conventionValue="1"')).toEqual(['wedge', 'wedge']);
     expect(both('convention="MDL" conventionValue="6"')).toEqual(['hashWedge', 'hashWedge']);

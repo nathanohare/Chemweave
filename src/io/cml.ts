@@ -102,11 +102,11 @@ const ORDERS: Record<string, number> = { S: 1, D: 2, T: 3, A: 1.5, partial01: PA
  */
 export function stereoMark(st: Element | undefined, order: number): string {
   const text = st?.textContent?.trim() ?? '';
-  // (text that is no mark, "C", says nothing: the attributes may)
-  if (!st || /^(?:[WHS]|Thick)$/.test(text)) return text;
+  const single = order === 1 || order === 1.5;
+  // (text that is no mark, "C", or a wedge on a double bond says nothing: the attributes may)
+  if (!st || (single ? /^(?:[WHS]|Thick)$/ : /^(?:S|Thick)$/).test(text)) return text;
   // (W with no prefix too, and as the convention)
   const ref = /^(?:cml:)?([WHS])$/.exec(st.getAttribute('dictRef')?.trim() || st.getAttribute('convention')?.trim() || '')?.[1];
-  const single = order === 1 || order === 1.5;
   // (S is Chem4Word's mark on a bond of any order, as in the text)
   if (ref === 'S' || (ref && single)) return ref;
   if (st.getAttribute('convention') !== 'MDL') return '';

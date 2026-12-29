@@ -6946,7 +6946,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     return r;
   }
   // (H2+, H3+ and D2+ are that many hydrogens with one charge between them: no structure is made of them, so they are flagged)
-  if (/^[HDT][2-9][+\-−]{1,4}$/.test(label.trim())) return r;
+  if (!NICKNAMES[label] && /^[HDT][2-9][+\-−]{1,4}$/.test(label.trim())) return r;
   // (an oxidation number, Co(III), Pt(IV)Cl4 or [Fe(III)(CN)6], is not iodine or vanadium: not read, so it is flagged; by the text as typed)
   if (!NICKNAMES[label] && writesOxidation(label, ext)) return r;
   // (a phosphate, phosphinate or dithiophosphate group written before its metal, (H2PO4)K or ((EtO)2PO2)PdCl, as with

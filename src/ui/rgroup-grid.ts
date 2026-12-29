@@ -574,7 +574,8 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
         if (k === numberAt) return { to: 'number' };
         if (!n) return at?.to === 'group' && !given.has(at.k) ? at : made(k, '');
         const same = customFor(name, all.filter((c) => !taken.has(c.id)));
-        if (same && (same.is.on || room-- > 0)) return own(same);
+        // (a hidden one is shown again only when something is pasted into it)
+        if (same && (same.is.on || (used(k) && room-- > 0))) return own(same);
         if (CALCULATED_WORD.test(n)) return { to: 'none', why: `${name} is calculated` };
         return made(k, name);
       });

@@ -9,7 +9,7 @@ import { minOf, pushAll } from '../io/min-max';
 import { flagOwners as flagOwnersOf } from './chiral-flag';
 import { toMolfile } from './molfile';
 import { v30Lines } from './molfile-header';
-import { expandNumbered, groupsRound, ionLabel, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, unitOf } from './polymer';
+import { expandNumbered, withoutStrayH, groupsRound, ionLabel, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, unitOf } from './polymer';
 import type { PlacedSpecies } from './species';
 
 /** What the chemistry engine is asked for a polymer: its molfile, and each repeat unit's and the end groups'. */
@@ -93,7 +93,8 @@ const STEADY_SMILES = 1000, STEADY_ATOMS = 12_000;
  */
 export function polymerForm(doc: Doc, atoms: readonly number[], species: readonly PlacedSpecies[] = [], groups: readonly RepeatGroup[] = visibleRepeatGroups(doc), owners?: Map<number, Shape>, o: { genericKeys?: Map<string, number>; mapped?: boolean } = {}): PolymerForm | null {
   if (!isPolymer(atoms, groups)) return null;
-  groups = groups.filter((g) => !ionLabel(g.text));
+  // (a hydrogen bonded to nothing is in none of them: with it, a group inside another would not be found inside the one drawn out)
+  groups = withoutStrayH(doc, atoms, groups.filter((g) => !ionLabel(g.text)));
   const x = expandNumbered(doc, atoms, groups, undefined, species);
   const mine = new Set(atoms);
   // (the groups this structure is a unit of: a chain's brackets with a counterion of another
