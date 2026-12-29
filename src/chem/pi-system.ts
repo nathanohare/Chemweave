@@ -58,10 +58,13 @@ export const NO_PI: Record<NoPi, string> = {
 
 const bondKey = (a: number, b: number): string => `${Math.min(a, b)}-${Math.max(a, b)}`;
 
-/** Whether a site's π bond is to an atom drawn past its octet, a phosphorane's P or a sulfurane's S, which takes no part in the π system. */
+/**
+ * Whether a site's π bond is to an atom drawn past its octet, an ylide's P or S (Ph3P=CH2, Me2S=CH2, Me2S(=O)=CH2), which takes no part in the π system.
+ * (not a sulfine's or a sulfinylamine's S, C=S=O or N=S=O, which has no two groups of its own for the plus of an ylide)
+ */
 const ylidic = (f: Frame, i: number): boolean => f.sites[i].nbrs.some((n) => {
   const o = f.sites[n.to];
-  return f.drawn.pi[n.b] === 1 && o.z > 10 && o.sigma + f.drawn.nb[n.to] + 2 * o.nbrs.reduce((t, x) => t + f.drawn.pi[x.b], 0) > 8;
+  return f.drawn.pi[n.b] === 1 && o.z > 10 && o.sigma / 2 - o.nbrs.filter((x) => f.drawn.pi[x.b] > 0).length >= 2 && o.sigma + f.drawn.nb[n.to] + 2 * o.nbrs.reduce((t, x) => t + f.drawn.pi[x.b], 0) > 8;
 });
 
 /** The electrons a site brings to the π system, or null when it takes no part. */
@@ -73,7 +76,7 @@ function electronsAt(f: Frame, i: number): number | null {
   const shell = s.sigma + nb + 2 * pi;
   // (sulfones, phosphates and sulfoxides drawn S=O: the bond to oxygen isn't a π bond of this kind)
   if (shell > 8) return null;
-  // (a stabilized ylide drawn P=C or S=C, or an N on P=N: the P or S keeps to its octet, so the pair is the carbon's or nitrogen's, as in the drawing P⁺–C⁻)
+  // (an ylide drawn P=C or S=C, or an N on P=N: the P or S keeps to its octet, so the pair is the carbon's or nitrogen's, as in the drawing P⁺–C⁻)
   if (pi) return pi === 1 && ylidic(f, i) ? 2 : 1;
   // (nor is it where the same group is drawn S⁺–O⁻)
   const charge = (k: number) => f.sites[k].room - f.drawn.nb[k] - f.sites[k].nbrs.reduce((t, n) => t + f.drawn.pi[n.b], 0);

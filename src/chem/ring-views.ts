@@ -788,24 +788,24 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       const to = frame(unit([-a[0] - b[0], -a[1] - b[1], -a[2] - b[2]]), a);
       // (seen edge-on, a stereocenter in the branch would have its bonds in one line on the page, and its wedge would say nothing: such a branch is
       // turned about the double bond until it is seen, on the side it was, and back again where it can be seen as it lies)
-      if (from && to && x.branch.some((id) => doc.adj.get(id)!.some((bid) => { const b = doc.bonds.get(bid)!; return isWedge(b.display) && b.a1 === id && b.a2 !== x.first; }))) {
+      if (from && to && x.branch.some((id) => doc.adj.get(id)!.some((bid) => { const b = doc.bonds.get(bid)!; return isWedge(b.display) && b.a1 === id; }))) {
         const about = ([u, v, w]: V3[], t: number): V3[] => [u, v.map((c, j) => c * Math.cos(t) - w[j] * Math.sin(t)) as V3, w.map((c, j) => c * Math.cos(t) + v[j] * Math.sin(t)) as V3];
         const beside = doc.neighbors(x.first).find((n) => n.id !== x.at);
         if (beside) {
           const d = sub3(point(beside), point(first)), dv = dot3(d, from[1]), dw = dot3(d, from[2]);
-          if (Math.abs(dv) > 1e-6) from.splice(0, 3, ...about(from, -Math.atan(dw / dv)));
+          if (Math.abs(dv) > 1e-6) [from[0], from[1], from[2]] = about(from, -Math.atan(dw / dv));
         }
         const side = to[2][2] < 0 ? -1 : 1;
         // (a double bond that points at the reader is first leaned into the page as far as that needs)
         const flat = Math.hypot(to[0][0], to[0][1]), lean = Math.sqrt(1 - SEEN * SEEN);
         if (Math.abs(to[0][2]) > lean && flat > 1e-6) {
           const u: V3 = [(to[0][0] / flat) * SEEN, (to[0][1] / flat) * SEEN, Math.sign(to[0][2]) * lean], leaned = frame(u, to[1]);
-          if (leaned) to.splice(0, 3, ...leaned);
+          if (leaned) [to[0], to[1], to[2]] = leaned;
         }
         const most = Math.hypot(to[1][2], to[2][2]), want = Math.min(most, SEEN);
         if (side * to[2][2] < want) {
           const at = Math.atan2(side * to[1][2], side * to[2][2]), off = Math.acos(want / (most || 1));
-          to.splice(0, 3, ...about(to, at > 0 ? at - off : at + off));
+          [to[0], to[1], to[2]] = about(to, at > 0 ? at - off : at + off);
         }
       }
       if (from && to) {

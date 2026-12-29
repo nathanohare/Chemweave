@@ -9,6 +9,7 @@ import { Doc, type Arrow, type Atom } from '../src/model';
 import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
 import { leftOutStereo } from '../src/chem/left-out-stereo';
 import { bondHapto } from '../src/chem/hapto';
+import { implicitHydrogens } from '../src/chem/elements';
 import { makeRoomForPair } from '../src/chem/lone-pairs';
 import { pushArrow, pushEndAt, pushPins, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
@@ -73,6 +74,20 @@ describe('a Cp ring with a group typed on one atom', () => {
 });
 
 describe('Lone Pair', () => {
+  const hydrogens = (doc: Doc, id: number) => { const a = doc.atoms.get(id)!; return implicitHydrogens(a.z, doc.valenceSum(id), a.charge); };
+  it('still pairs the odd electron of a sulfur, phosphorus or iodine radical', () => {
+    // (no source needed: an electron added to a radical makes its anion, CH3S• to CH3S−, with nothing else changed)
+    for (const [z, n, charge] of [[16, 1, 0], [34, 1, 0], [15, 2, 0], [33, 2, 0], [53, 0, 0], [16, 2, 1], [6, 3, 0], [7, 2, 0], [8, 1, 0]]) {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const x = doc.addAtom(100, 100, z, { radical: 'doublet', ...(charge ? { charge } : {}) }).id;
+        for (let i = 0; i < n; i++) doc.addBond(x, doc.addAtom(100 + 14 * Math.cos(i * 2), 100 + 14 * Math.sin(i * 2), 6).id);
+        const h = hydrogens(doc, x);
+        expect(makeRoomForPair(doc, x, (id, to) => doc.updateAtom(id, { charge: to })), `${z}`).toBe(true);
+        expect([doc.atoms.get(x)!.charge ?? 0, !!doc.atoms.get(x)!.radical, hydrogens(doc, x)], `${z}`).toEqual([charge - 1, false, h]);
+      });
+    }
+  });
   // (no source needed: boron has three valence electrons, all in its three bonds)
   it('changes nothing on a neutral boron with three bonds, or a boron radical', () => {
     const at = (bonds: number[], more: Partial<Atom> = {}) => {
@@ -114,12 +129,18 @@ describe('Check Arrows', () => {
       expect(errors.length, label).toBeGreaterThan(0);
     }
   });
-  it('still takes one onto H3O+’s hydrogen or a CH3+', () => {
+  it('still takes one onto a CH3+', () => {
     expect(step([[8, { charge: -1 }, 100, 100], [6, { label: 'CH3+' }, 130, 100]], [], ([o, n]) => [[{ kind: 'atom', id: o }, { kind: 'atom', id: n }]]).errors).toEqual([]);
+  });
+  it('lets BH4− written as a label give its hydride', () => {
+    const { errors } = step([[5, { label: 'BH4-' }, 100, 100], [6, {}, 130, 100], [8, {}, 150, 100], [6, {}, 130, 120]], [[1, 2, 2], [1, 3, 1]], ([b, c, o], [co]) => [[{ kind: 'atom', id: b }, { kind: 'atom', id: c }], [{ kind: 'bond', id: co }, { kind: 'atom', id: o }]]);
+    expect(errors).toEqual([]);
   });
   it('refuses a second pair from a labeled amine, which has one', () => {
     const two = (label: string) => step([[7, { label }, 100, 100], [1, { charge: 1 }, 130, 100], [1, { charge: 1 }, 70, 100]], [], ([n, a, b]) => [[{ kind: 'atom', id: n }, { kind: 'atom', id: a }], [{ kind: 'atom', id: n }, { kind: 'atom', id: b }]]).errors;
-    expect(two('NMe3')).toEqual([expect.stringContaining('than it has lone pairs')]);
+    expect(two('NMe3')).toEqual([expect.stringContaining('than its N has lone pairs')]);
+    // (of the atom that is joined, though the group has more)
+    expect(two('NHNH2')).toEqual([expect.stringContaining('than its N has lone pairs')]);
     expect(two('OMe2')).toEqual([]);
   });
   it('drops an R or S read from a file where an arrow changes the atom’s bonds and not its charge', () => {
@@ -170,6 +191,13 @@ describe('a π system beside a P or S drawn with a double bond', () => {
     expect(electrons([{ z: 15 }, {}, {}, { z: 8 }, {}, {}, {}], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [0, 4, 1], [0, 5, 1], [0, 6, 1]], [1, 2, 3])).toEqual(plus);
     expect(electrons([{ z: 16 }, {}, {}, { z: 8 }, {}, {}], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [0, 4, 1], [0, 5, 1]], [1, 2, 3])).toEqual(plus);
   });
+  it('a sulfine’s C=S and a sulfinylamine’s N=S are no ylide', () => {
+    // (no source needed: C=S=O and N=S=O have no two single-bonded groups on S, so S⁺ would be left with fewer than three)
+    expect(electrons([{}, {}, {}, { z: 16 }, { z: 8 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 2]], [2])).not.toEqual([2]);
+    expect(electrons([{}, {}, { z: 7 }, { z: 16 }, { z: 8 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 2]], [2])).not.toEqual([2]);
+    // (Me2S(=O)=CH–C=O, a sulfoxonium ylide, is one)
+    expect(electrons([{ z: 16 }, {}, {}, { z: 8 }, {}, {}, { z: 8 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [0, 4, 1], [0, 5, 1], [0, 6, 2]], [1, 2, 3])).toEqual([2, 1, 1]);
+  });
   it('a thioketone’s C=S is still a double bond', () => {
     expect(electrons([{}, {}, {}, { z: 16 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2]], [0, 1, 2, 3])).toEqual([1, 1, 1, 1]);
   });
@@ -178,7 +206,7 @@ describe('a π system beside a P or S drawn with a double bond', () => {
 describe('a chair or boat with a C=C on it', () => {
   // (no source needed: made-up structures, each turned and read back as the SMILES it was drawn from)
   const canonical = (smi: string) => { const m = RDKit.get_mol(smi); try { return m.get_smiles() as string; } finally { m.delete(); } };
-  it.each(['C[C@H](O)C=C1CCCCC1', 'C[C@H](O)/C=C1/CCC[C@H](C)C1', 'C[C@H](O)N=C1CCCCC1', 'C[C@H](O)CC=C1CCCCC1', 'C1CCCCC1=CC2C[C@H](C)CO2', 'C[C@H](Cl)[C@@H](O)C=C1CCCCC1'])('keeps the configuration of its branch at every place on the ring: %s', (smi) => {
+  it.each(['C[C@H](O)C=C1CCCCC1', 'C[C@H](O)/C=C1/CCC[C@H](C)C1', 'C[C@H](O)N=C1CCCCC1', 'C[C@H](O)CC=C1CCCCC1', 'C1CCCCC1=CC2C[C@H](C)CO2', 'C1CCCCC1=C[C@@H]1CCCO1', 'C[C@H](Cl)[C@@H](O)C=C1CCCCC1'])('keeps the configuration of its branch at every place on the ring: %s', (smi) => {
     const mol = RDKit.get_mol(smi);
     mol.set_new_coords(true);
     const molblock = mol.get_molblock();
@@ -214,5 +242,9 @@ describe('a reaction step in a CDXML file', () => {
     expect(reactants(once)).toHaveLength(n);
     expect(reactants(many)).toEqual(reactants(once));
     expect(took).toBeLessThan(3000);
+    // (nor one arrow, or an arrow a large group took the place of, named as often)
+    const arrows = file(1).replace('ReactionStepArrows="3"', `ReactionStepArrows="${'3 '.repeat(12000)}"`).replace('<arrow id="3"', '<arrow id="3" SupersededBy="2"'), then = performance.now();
+    expect(readCdxml(arrows).doc.arrows.size).toBeLessThan(3);
+    expect(performance.now() - then).toBeLessThan(3000);
   }, 60_000);
 });

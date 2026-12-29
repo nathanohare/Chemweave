@@ -333,7 +333,8 @@ export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: n
   // (never with hydrogens nobody drew: a neutral boron, R2BH or R2B•, given a minus would be read as R2BH2−)
   const adds = (fewer: number, to: number) => hasImplicitH(a.z) && implicitHydrogens(a.z, doc.valenceSum(id) - fewer, to) > e.h;
   if (unpairedOn(doc, id) === 1) {
-    if (adds(0, a.charge - 1)) return false;
+    // (the odd electron counts as one of the atom's bonds while it is there: a CH3S• is not left short of a hydrogen as CH3S−)
+    if (adds(1, a.charge - 1)) return false;
     for (const s of pairsOn(doc, id)) if (s.symbol === 'Electron') doc.removeShape(s.id);
     // (a •+ or •− shows the unpaired electron too, moved away from its atom or not)
     for (const s of [...doc.shapes.values()]) if (s.symbol && RADICAL_IONS.includes(s.symbol) && (s.pin?.on === 'atom' ? s.pin.ref[0] : symbolOwner(doc, s)) === id) doc.removeShape(s.id);

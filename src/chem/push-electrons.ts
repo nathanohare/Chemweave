@@ -344,7 +344,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     if (!e) {
       // (a label's own atom, the N of NMe3: more arrows than it has pairs. One whose pairs can't be counted is let be)
       const own = a.label ? labelElectrons(doc, a) : null;
-      if (own && own.nb > 0 && own.nb + dnA < 0) say('error', own.nb === 1 ? `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.` : `More arrows start at ${who} than it has lone pairs for.`, about);
+      if (own && own.nb > 0 && own.nb + dnA < 0) say('error', own.nb === 1 ? `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.` : `More arrows start at ${who} than its ${SYMBOLS[own.z]} has lone pairs for.`, about);
       continue;
     }
     if (!Number.isInteger(charge)) continue;
@@ -371,7 +371,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     }
     if (OCTET.has(a.z) && Math.abs(charge) >= 2) say('warning', `${Who} ends up with a ${Math.abs(charge)}${charge > 0 ? '+' : '−'} charge. Check that is meant.`, about);
   }
-  const empty = new Set(issues.filter((i) => /no lone pair to give|than it has lone pairs|not a pair/.test(i.text)).flatMap((i) => i.arrows));
+  const empty = new Set(issues.filter((i) => /no lone pair to give|has lone pairs for|not a pair/.test(i.text)).flatMap((i) => i.arrows));
   issues.push(...crowded.filter((i) => !i.arrows.some((r) => empty.has(r))));
   return { steps, dn, de, after, slipped, issues };
 }
@@ -795,8 +795,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   // what the usual chemistry warnings say about the changed atoms that have labels
   for (const id of touched) {
     const a = out.atoms.get(id);
-    // (its own charge taken off it by the arrow, NH4+ now NH4, it is the same group)
-    if (!a || !a.label || (doc.atoms.get(id)!.label !== a.label && typedIon(doc, id)?.bare !== a.label)) continue;
+    // (its own plus taken off it by the arrow, NH4+ now NH4, it is the same group. BH4− that an arrow starts at gives a hydride, which no bond of its shows)
+    const was = doc.atoms.get(id)!;
+    if (!a || !a.label || (was.label !== a.label && !(typedIon(doc, id)?.bare === a.label && labelCharge(was.label ?? '') > 0))) continue;
     const w = atomWarnings(out, a).find(isTooMany);
     if (w && !reading.issues.some((i) => i.atoms.includes(id))) reading.issues.push({ level: 'error', text: w, arrows: reading.steps.filter((s) => endAtoms(doc, s.from).includes(id) || endAtoms(doc, s.to).includes(id)).map((s) => s.arrow), atoms: [id], bonds: [] });
   }

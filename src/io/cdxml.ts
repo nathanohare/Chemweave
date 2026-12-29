@@ -3110,16 +3110,17 @@ const ownTagOf = (e: Element, name: string) => kids(e).find((k) => k.nodeName ==
 
 /** A step's arrow elements: the ones it names, and the arrows that took their place. */
 function stepArrows(st: Element, byId: Map<string, Element>): Element[] {
-  const out: Element[] = [];
+  // (each once, however often the step names it)
+  const out = new Set<Element>();
   for (const id of (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean)) {
     const el = byId.get(id);
     if (!el) continue;
-    out.push(el);
+    out.add(el);
     const newer = el.getAttribute('SupersededBy');
     const n = newer ? byId.get(newer) : undefined;
-    if (n) out.push(n);
+    if (n) out.add(n);
   }
-  return out;
+  return [...out];
 }
 
 const idMap = (root: Element): Map<string, Element> => {
