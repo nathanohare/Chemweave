@@ -1,6 +1,7 @@
 // Where an SI project's files are: a folder on this computer (the desktop app), or, for the
 // tests, a folder kept in memory. Paths inside it are relative and use "/".
 
+import { rawBytes } from '../io/raw-bytes';
 import { trimEndChars } from '../text/space-runs';
 import { decodeUnmarked } from '../text/code-page';
 
@@ -315,7 +316,7 @@ export class DiskFolder implements SiFolder {
   async writeBytes(rel: string, bytes: Uint8Array): Promise<void> {
     await this.ask(rel);
     await this.parentOf(rel);
-    await this.invoke('write_binary_file', bytes as unknown as Record<string, unknown>, { headers: { path: encodeURIComponent(this.abs(rel)), root: encodeURIComponent(this.where) } });
+    await this.invoke('write_binary_file', rawBytes(bytes) as unknown as Record<string, unknown>, { headers: { path: encodeURIComponent(this.abs(rel)), root: encodeURIComponent(this.where) } });
   }
   async exists(rel: string): Promise<boolean> { return inside(rel) !== null && this.invoke<boolean>('path_exists', { path: this.abs(rel) }); }
   async list(rel: string, extensions: readonly string[], leftOut?: (why: readonly string[]) => void): Promise<string[]> {

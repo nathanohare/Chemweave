@@ -14,6 +14,7 @@
 // page's clipboard gets a PNG (and the drawing in a web format where the browser takes one),
 // and the drawing itself is kept in memory: pasting that same picture back here gives the drawing.
 
+import { rawBytes } from './raw-bytes';
 import { trimEndChars } from '../text/space-runs';
 import { copiedThumbs } from './picture-thumb';
 import { startsAsCdxml, startsAsSvg, svgStartTag } from './cdxml-sniff';
@@ -1007,7 +1008,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     ]);
     if (await overtaken(turn)) return givenUp();
     // (the app says when the object for Word couldn't be made and was left out)
-    const left = await invoke<string | null>('clipboard_write', block);
+    const left = await invoke<string | null>('clipboard_write', rawBytes(block));
     taken(true);
     // (the app's answer is the reason alone, as Windows words it: a sentence of its own, so its first letter goes small here)
     const why = left?.trim().replace(/\.$/, '').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
@@ -1090,7 +1091,7 @@ export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLC
   rememberCopiedPicture(canvas);
   lastPictureShown = { w: box.x2 - box.x1, h: box.y2 - box.y1 };
   if (nativeClipboard) {
-    await invoke('clipboard_write', packFormats([['CF_ENHMETAFILE', itemsToEmf(items, box)], ['CF_DIB', canvasDib(canvas, dpi)]]));
+    await invoke('clipboard_write', rawBytes(packFormats([['CF_ENHMETAFILE', itemsToEmf(items, box)], ['CF_DIB', canvasDib(canvas, dpi)]])));
     return 'Copied as a picture. Paste into Word, PowerPoint or a slide here.';
   }
   try {
@@ -1116,7 +1117,7 @@ export async function copySvg(svg: string, saveCommand: string | null = 'Export 
   const own = copyTurn, bytes = new TextEncoder().encode(svg);
   if (nativeClipboard) {
     // (one the clipboard doesn't take gives its turn back to a copy still being made before it)
-    try { await invoke('clipboard_write', packFormats([['image/svg+xml', bytes]])); } catch (e) { giveBackTurn(own); throw e; }
+    try { await invoke('clipboard_write', rawBytes(packFormats([['image/svg+xml', bytes]]))); } catch (e) { giveBackTurn(own); throw e; }
     return 'Copied as SVG.';
   }
   const formats: Record<string, Blob> = svgFormatOk() ? { 'image/svg+xml': new Blob([svg], { type: 'image/svg+xml' }) } : { 'text/plain': new Blob([svg], { type: 'text/plain' }) };
@@ -1259,12 +1260,16 @@ export async function documentPictureSvgToShare(o: { kind: 'picture'; src: strin
     const got = await drawingSvgToShare(d, null, 0);
     return got ? { svg: got.svg, missed: got.missed } : null;
   }
-  let src = o.src;
+  // (an EMF as the SVG it shows as: no program shows one inside an SVG; a picture that can't be shown is left out, and that is said)
+  let src = showableSrc(o.src) ?? (/^data:/i.test(o.src) ? '' : o.src);
+  if (!src) return { svg: '', missed: 1 };
+  const metafile = src !== o.src;
   if (/^data:image\/svg\+xml/.test(src)) {
     try {
       // (without a drawing of ours the picture holds from before, as Copy as SVG of a drawing's picture gives it)
       const svg = withoutDrawing(new TextDecoder().decode(fromDataUrl(src).bytes));
-      if (!frame && !shadow) return { svg, missed: 0 };
+      // (a metafile's has the size the file says, not the one it is placed at)
+      if (!frame && !shadow) return { svg: metafile ? svg.replace(/^<svg ([^>]{0,400}?)width="[^"]{0,20}" height="[^"]{0,20}"/, `<svg $1width="${w}pt" height="${h}pt" preserveAspectRatio="none"`) : svg, missed: 0 };
       src = dataUrl(new TextEncoder().encode(svg), 'image/svg+xml');
     } catch { /* goes inside an SVG below */ }
   }
@@ -1347,7 +1352,7 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
     const c = await canvas;
     const png = new Uint8Array(await (await canvasPng(c)).arrayBuffer());
     if (await overtaken(mine)) return COPIED_SINCE;
-    await invoke('clipboard_write', packFormats([['PNG', png], ['CF_DIB', canvasDib(c, 96)]]));
+    await invoke('clipboard_write', rawBytes(packFormats([['PNG', png], ['CF_DIB', canvasDib(c, 96)]])));
     return 'Copied the picture.';
   }
   try {
@@ -1925,7 +1930,7 @@ export async function clipboardFormats(): Promise<string[]> {
 
 /** Put these formats on the Windows clipboard (most detailed first). */
 export async function writeNativeFormats(items: [string, Uint8Array][]): Promise<void> {
-  await invoke('clipboard_write', packFormats(items));
+  await invoke('clipboard_write', rawBytes(packFormats(items)));
 }
 
 /** Our own copy of sheet cells on the clipboard. */

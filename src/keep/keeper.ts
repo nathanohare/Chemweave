@@ -614,7 +614,7 @@ export class Keeper {
     if (how === 'autosaved') {
       this.paused.add(tab.id);
       this.missingPaused.delete(tab.id);
-      notice(`autosave-${tab.id}`, `AutoSave didn’t save ${tab.name}`, `${text}\nAutoSave waits until you save it yourself (Ctrl+S). Your changes are still here, and in the recovery copies.`, [
+      notice(`autosave-${tab.id}`, `AutoSave didn’t save ${tab.name}`, `${text}\nAutoSave waits until you save it yourself (Ctrl+S). Your changes are still here${this.recovery.copied(tab.id, this.ws.token(tab)) ? ', and in the recovery copies' : ''}.`, [
         { label: 'Save As…', run: () => void this.ws.saveAs(tab), main: true },
         { label: 'Dismiss', run: () => {} },
       ]);
@@ -680,7 +680,7 @@ export class Keeper {
   autoSaveFailed(tab: Tab, message: string): void {
     this.paused.add(tab.id);
     this.missingPaused.delete(tab.id);
-    notice(`autosave-${tab.id}`, `AutoSave couldn’t save ${tab.name}`, `${message}\nAutoSave waits until you save it yourself (Ctrl+S). Your changes are still here, and in the recovery copies.`, [
+    notice(`autosave-${tab.id}`, `AutoSave couldn’t save ${tab.name}`, `${message}\nAutoSave waits until you save it yourself (Ctrl+S). Your changes are still here${this.recovery.copied(tab.id, this.ws.token(tab)) ? ', and in the recovery copies' : ''}.`, [
       { label: 'Save As…', run: () => void this.ws.saveAs(tab), main: true },
       { label: 'Dismiss', run: () => {} },
     ]);
