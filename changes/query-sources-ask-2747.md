@@ -1,0 +1,1 @@
+Changed: Spreadsheet: Refresh, Refresh All, and the Query Editor ask before they first connect to a web page or another computer named by a workbook you opened. Queries you make yourself, and files on your own computer, are read as before.
