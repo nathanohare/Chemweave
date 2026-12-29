@@ -10,7 +10,6 @@ import { growthOf, type Growth } from './growth';
  */
 export const KNOWN: Record<string, Record<string, RegExp>> = {
   cdxml: {
-    'readGroups (src/io/cdxml.ts): each object of a group looks at every other in it': /^open: (?:what is in )?CDXML\/page\/group\/fragment(?:, each .*)?$/,
     'the drawing of bonds and structures at one place: each looks at every other there': /^show: (?:what is in )?CDXML\/page(?:\/group)?(?:\/fragment)?(?:\/b)?$/,
   },
   'docx, notes': { 'cmtString (src/document/comments.ts): the list of comments on the same words is made again for each': /^open: .*w:body\/w:p\/w:r(?:\/w:commentReference)?, each / },
