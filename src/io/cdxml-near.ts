@@ -37,9 +37,14 @@ function along(held: readonly Held[], axis: 0 | 1): number[] {
   return out;
 }
 
+/** Whether an object has two different places past the limit, which the reader would bring to one. */
+const losesShape = (held: readonly Held[]): boolean =>
+  ([0, 1] as const).some((axis) => new Set(along(held, axis).filter((x) => Math.abs(x) > MAX_PLACE)).size > 1);
+
 /**
  * The file's text with each page's objects that are extremely far from it moved near it whole, and how many were moved;
- * null when that would change nothing. The whole drawing is moved together where its middle is that far off, and
+ * null when that would change nothing, or when no object would lose its shape as it is: one far place of an object is
+ * brought in by the reader, and the file keeps what it says there until the object is changed. The whole drawing is moved together where its middle is that far off, and
  * then any object that is still past the limit by itself, up to the limit.
  */
 export function broughtNear(text: string): { text: string; moved: number } | null {
@@ -49,7 +54,7 @@ export function broughtNear(text: string): { text: string; moved: number } | nul
   let moved = 0;
   for (const page of pages) {
     const things = Array.from(page.children).filter((c) => c.nodeName !== 'page').map(placesIn).filter((held) => held.length);
-    if (!things.length) continue;
+    if (!things.some(losesShape)) continue;
     const all = things.flat();
     const by = [0, 0];
     for (const axis of [0, 1] as const) {

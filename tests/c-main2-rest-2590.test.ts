@@ -128,7 +128,7 @@ describe('the Knowledge Base’s Draw window', () => {
   it('says what of the drawing could not be read, instead of searching for the rest in silence', () => {
     const kb = main.slice(main.indexOf('    smiles: async (c, on) => {'));
     const smiles = kb.slice(0, kb.indexOf('\n    },\n'));
-    expect(smiles).toContain('const out = (said.missed ?? 0) + (said.unread ?? 0);');
+    expect(smiles).toContain('const out = (said.missed ?? 0) + (said.unread ?? 0) + (said.long ?? 0);');
     expect(smiles).toContain("couldn't be read, so the search is of the rest.");
     // (with the note about a polymer's repeat unit, so neither is said over the other)
     expect(smiles).toContain('const smiles = unitToSearch(got, notes);');
