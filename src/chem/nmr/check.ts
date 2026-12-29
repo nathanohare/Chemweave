@@ -439,7 +439,7 @@ function parseBlock(given: string, nuc: CheckNucleus, /** The whole report as ty
     // after a δ: outside review of PR #1282); elsewhere bare whole numbers are no shifts: years, counts)
     // (the first one with its atom's label in brackets too, "14 (C2), 21, 128.4 (C3), 130")
     // (or, with neither, after the heading's colon, "13C NMR: 171 (2×C); 97")
-    const opening = delta < 0 && !head ? /^[^\d]{0,20}\d{1,3}[^\d]{1,30}NMR\s{0,3}:\s{0,3}(?=\d)/.exec(body)?.[0].length ?? 0 : 0;
+    const opening = delta < 0 && !head ? /^[^\d]{0,20}13C\s?(?:\{[^{}]{0,20}\})?[\s-]{0,3}NMR\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?:\s{0,3}(?=(?:[3-9]\d|1\d\d|2[01]\d)(?!\d|\s?C))/.exec(body)?.[0].length ?? 0 : 0;
     let run = (delta >= 0 || (!!head && !head.late) || opening > 0) && (listStartsAt(body, opening) || LABELED_START.test(body.slice(opening, opening + 200))), runEnd = opening;
     re.lastIndex = opening;
     // (a count written before its shift, "2CH 130.1": the next shift's)

@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { parsePeakReport } from '../src/chem/nmr/check';
 import { delatex } from '../src/document/references';
 import { couplings, readPeaks } from '../src/si/nmr';
-import { parseData, type ImportedCompound } from '../src/si/si-import';
+import { parseCompound, parseData, type ImportedCompound } from '../src/si/si-import';
+import { newPara } from '../src/si/si-import-read';
 
 // The numbers only try how a list is typed: they are round values inside the usual ranges of each group (carbons 0 to 220 ppm, protons 0 to 12 ppm:
 // E. Pretsch, P. Bühlmann, M. Badertscher, Structure Determination of Organic Compounds, 4th ed., Springer, 2009), of no measured compound.
@@ -30,8 +31,9 @@ describe('Labels and literature values in typed NMR lists (coordinators #2388)',
   it('whole numbers after labels are shifts, also after a shift with decimals or with no commas', () => {
     read(`${C}170.5, C-1 145, C-2 136`, [170.5, 145, 136]);
     read(`${C}C1 145 C2 136 C3 21`, [145, 136, 21]);
-    // (not where the labels don't go up one at a time)
-    expect(check(`${C}170.5, C-1 145, C-7 12`)).toEqual([170.5]);
+    read(`${C}170.5, C-1 145, C-3 136 ppm, 14.1`, [170.5, 145, 136, 14.1]);
+    // (not where the labels don't go up)
+    expect(check(`${C}170.5, C-7 145, C-1 12`)).toEqual([170.5]);
   });
   it('a range in words is one range, after "from", with a capital and above 100 ppm', () => {
     read(`${H}from 7.26 to 7.20 (m, 2H), 1.20 (s, 3H)`, [[7.2, 7.26], 1.2]);
@@ -51,7 +53,10 @@ describe('Labels and literature values in typed NMR lists (coordinators #2388)',
   it('a literature list before the measured one is left out, with no δ or the sample’s name between', () => {
     read('13C NMR (101 MHz, CDCl3) lit. 175.0, 61.0; found: 170.5, 60.5', [170.5, 60.5]);
     read('13C NMR (101 MHz, CDCl3) lit. δ 175.0. Sample found δ 170.5, 60.5', [170.5, 60.5]);
+    read('13C NMR (101 MHz, CDCl3) lit. 175.0, 61.0; found 170.5, 60.5', [170.5, 60.5]);
     read(`${C}170.5, 60.5; lit. δ 175.0, 61.0`, [170.5, 60.5]);
+    // (a mass found after the list is no shift: ethyl benzoate, C9H10O2, [M+Na]⁺ 173.0573)
+    read('13C NMR (101 MHz, CDCl3) lit. 166.6, 60.9, 14.3; HRMS calcd 173.0573, found: 173.0570', [166.6, 60.9, 14.3]);
   });
   it('a literature list of whole numbers with semicolons is left out', () => {
     read(`${C}170.5, 60.5; lit. 175; 61`, [170.5, 60.5]);
@@ -64,9 +69,18 @@ describe('Labels and literature values in typed NMR lists (coordinators #2388)',
     expect(couplings(inside).map((x) => x.value)).toEqual([8]);
     expect(couplings(after)).toEqual([]);
     read(after, [7.26, 1.2]);
+    const nested = `${H}7.26 (d, J = 8.0 Hz, 1H, lit. δ 7.30 (d, J = 8.1 Hz)), 1.20 (s, 3H)`;
+    read(nested, [7.26, 1.2]);
+    expect(couplings(nested).map((x) => x.value)).toEqual([8]);
+    expect(couplings(`${H}7.26 (quint, J = 7.0 Hz, 2H; lit. 7.30, quint, J = 7.1 Hz)`).map((x) => x.value)).toEqual([7]);
+    // (a measured one after the literature's stays)
+    expect(couplings(`${H}7.26 (d, lit. 7.30, d, J = 8.1 Hz; J = 8.0 Hz, 1H)`).map((x) => x.value)).toEqual([8]);
   });
   it('a decimal point typed as any raised dot is one', () => {
     for (const dot of ['·', '∙', '⋅', '•', '・', '˙']) read(`${C}170${dot}5, 128${dot}4, 14${dot}1`, [170.5, 128.4, 14.1]);
+    // (not one that parts two shifts)
+    expect(si(`${C}170.5•128.4•14.1`)).toEqual([170.5, 128.4, 14.1]);
+    expect(si(`${C}128•130, 14.1`)).toEqual([128, 130, 14.1]);
   });
   it('a label glued to the δ before a labeled shift in a bracket is no shift', () => {
     read('13C NMR (101 MHz, CDCl3) δC1, 14, C2 (21.0)', [14, 21]);
@@ -74,14 +88,19 @@ describe('Labels and literature values in typed NMR lists (coordinators #2388)',
   it('whole numbers after a count, with no header or δ, are all read', () => {
     read('13C NMR: 171 (2×C); 97', [171, 97]);
     read('13C NMR: 177 ppm (2C); 97', [177, 97]);
+    read('13C{1H} NMR (CDCl3): 171 (2×C); 97', [171, 97]);
   });
   it('a pH after protons labeled o and m in brackets is no shift', () => {
     read(`${H}7.35 (d, 2H, oH), 7.20 (d, 2H, mH), pH 7.4`, [7.35, 7.2]);
+    // (one with a proton's multiplicity is the para proton's)
+    read(`${H}7.35 (d, 2H, oH), 7.20 (d, 2H, mH), pH 7.05 (m)`, [7.35, 7.2, 7.05]);
     // (a proton's own label before its shift is read)
     expect(si(`${H}oH 7.50, mH 7.35, pH 7.20`)).toEqual([7.5, 7.35, 7.2]);
   });
   it('the second pH of several buffers is no shift', () => {
     read(`${C}170.5, 14.1; in buffers of pH 7.4, 9.0`, [170.5, 14.1]);
+    // (a shift after the one pH is read)
+    read('1H NMR (400 MHz, D2O) δ 7.26 (s, 1H); in buffers of pH 7.4, 4.79 (s, 1H)', [7.26, 4.79]);
   });
 });
 
@@ -91,13 +110,20 @@ describe('Import SI and references (coordinators #2169, #2185, #2455)', () => {
     expect((c.values.nmr as unknown as { nucleus: string; text: string }[]).map((r) => [r.nucleus, r.text])).toEqual([
       ['1H', '1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H).'], ['13C', '13C NMR (101 MHz, CDCl3) δ 170.5.'],
     ]);
+    // (also at the start of a paragraph, and after the procedure)
+    for (const text of ['RMN 13C (101 MHz, CDCl3) δ 170.5.', 'The product was purified by column chromatography. NMR 13C (101 MHz, CDCl3) δ 170.5.'])
+      expect((parseCompound('1', 'Example', [newPara([{ text }])]).values.nmr as unknown as { text: string }[])?.[0]?.text, text).toBe('13C NMR (101 MHz, CDCl3) δ 170.5.');
+    // (an experiment's name in a sentence is no heading)
+    expect(compound('1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H). NMR 2D experiments confirmed the structure.').values.nmr).toHaveLength(1);
   });
   it('the ee of a starting material with how it was measured is not the product’s', () => {
     const c = compound('94% ee (Chiralpak AD-H) in starting material, 99% ee product.');
     expect(c.values.ee).toEqual({ value: '99% ee' });
     expect(c.unrecognised).toEqual(['94% ee (Chiralpak AD-H) in starting material']);
+    expect(compound('er 96:4 (SFC, OD-H) in the recovered starting material, er 99:1.').values.ee).toEqual({ value: '99:1 er' });
+    expect(compound('99% ee (Chiralpak AD-H) in precursor-directed synthesis.').values.ee).toMatchObject({ value: '99% ee' });
   });
   it('a sign raised without braces or math signs has no caret left', () => {
-    expect(['R^\\bullet', 'x^\\ast y', '10^\\circ C', '$10^\\circ$C'].map(delatex)).toEqual(['R•', 'x∗ y', '10° C', '10°C']);
+    expect(['R^\\bullet', 'x^\\ast y', 'R^{\\bullet}', '10^\\circ C', '$10^\\circ$C'].map(delatex)).toEqual(['R•', 'x∗ y', 'R•', '10° C', '10°C']);
   });
 });

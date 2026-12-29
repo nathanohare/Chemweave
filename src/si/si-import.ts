@@ -15,7 +15,6 @@ import { parseMarkup, type Run } from './markup';
 import { newId } from './ids';
 import { eiIonization, negativeEsi, negativeIonization, rotationWavelength } from './fields';
 import * as chem from './chem';
-import { plainHeading } from '../chem/nmr/frequency';
 import { parseAdduct as hrmsAdduct, raisedMassNumbers } from '../chem/hrms';
 import { labelDonates, wholeLabel } from '../chem/labels';
 import { deniedAt, meltsNot, losesWaterMelting, toCelsius, WITH_DENIED } from '../chem/source-values';
@@ -256,6 +255,10 @@ const WORD = /[\p{L}\p{N}_]/u, WORD_POINT = /[\p{L}\p{N}_.]/u;
 // printing reads a heading, blocks.ts NMR_HEADING: "13C{1H, 19F} NMR", "13C{H} NMR", "1H–NMR"; a long dash
 // between spaces only before the heading's brackets, as "compound 3B – NMR data match" names a compound)
 export const NMR_HEAD = rx('(?:(?P<mass>[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\\s*(?P<el>[A-Z][a-z]?)|(?P<el2>[A-Z][a-z]?)-(?P<mass2>\\d{1,3}))(?:\\s*\\{\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?(?:\\s*,\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?)*\\s*\\})?(?:\\s*(?:[-‐‑−]\\s*)?|[–—]\\s?|\\s[–—]\\s?(?=NMR\\s?[(:]))NMR\\b', '', notFollowing(/[\p{L}\p{N}_{]/u));
+/** A text with each spectrum's heading written the Romance way, "RMN 13C (101 MHz", "NMR ¹³C{¹H}:" or "13C RMN (", as "13C NMR": as long as before, so places stay the same. */
+const plainNmrHeadings = (text: string): string => (!/RMN|NMR[\s\-‐-―]{1,3}[\d⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(text) ? text : text
+  .replace(/([\d⁰¹²³⁴⁵⁶⁷⁸⁹][A-Z][a-z]?(?:\s?\{[^{}]{0,30}\})?[\s\-‐-―]{0,3})RMN(?=\s{0,3}(?:\(|:|δ))/g, '$1NMR')
+  .replace(/(^|[^\p{L}\p{N}_-])(?:NMR|RMN)([\s\-‐-―]{1,3})((?:\d{1,3}|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})[A-Z][a-z]?(?:\s?\{[^{}]{0,30}\})?)(?=\s{0,3}(?:\([^()]{0,40}MHz|:|δ))/gu, (w: string, pre: string, gap: string, nucleus: string, at: number, all: string) => (/[\d⁰¹²³⁴⁵⁶⁷⁸⁹][A-Z][a-z]?(?:\s?\{[^{}]{0,30}\})?\s{0,3}$/.test(all.slice(Math.max(0, at - 40), at + pre.length)) ? w : `${pre}${nucleus}${gap}NMR`)));
 /** Whether a ratio before "dr" is that dr's, whole: not the end of a longer number, nor a time or a compound's number taken with it. */
 const ownDr = (m: RegExpExecArray, t: string): boolean => notFollowing(WORD_POINT)(m, t) && !/\d\s?:\s?$/.test(t.slice(Math.max(0, m.index - 4), m.index)) && drBeforeLabel(t, m.index, m.index + m[0].length, m.groups!.v!);
 /** Whether the ratio after a label at a match's start ("er 97:3"), if there is one, is that label's, not the next one's ("97:3 er 10:1 dr"). */
@@ -1415,8 +1418,8 @@ const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|
 const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:from|using)|from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|[^.,;()→⟶⇒]){1,120}/gi;
 /** A ratio or ee of another time, "10:1 dr before recrystallization", or of another material, "10:1 dr starting material". */
 const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s{0,8}(?:\((?:[^()]|\([^()]{0,40}\)){1,120}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee|ee\s?(?:\((?:[^()]|\([^()]{0,40}\)){1,120}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?\s?%)(?:\s|(?=\())(?:(?:\((?:[^()]|\([^()]{0,40}\)){1,120}\)\s?)?(?:\((?![^()]{0,80}\d\s?[%:]))?(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])(?:(?!\s(?:and|to|but|then)\s(?:[A-Za-z]{1,12}\s){0,3}[<≤>≥]?\s?\d)[^(),;.→⟶⇒]){0,80}(?:\)|\((?!(?:[^()]|\([^()]{0,40}\)){0,120}\d\s?%\s?ee|(?:(?:[^()]|\([^()]{0,40}\)){0,120}[^A-Za-z()])?[ed]\.?\s?r\b)(?=(?:[^()]|\([^()]{0,40}\)){0,120}(?:HPLC|SFC|GC|[Cc]hiral|OD-?H|mL\/min))(?:[^()]|\([^()]{0,40}\)){1,120}\))?|\((?:of\s)?(?:the\s)?(?:starting\smaterial|precursor)\)|of\s(?:the\s)?(?:recovered\s)?(?:starting\smaterial|precursor)(?![A-Za-z])|(?:in\s)?(?:the\s)?(?:starting\smaterial|precursor)(?=\s{0,4}(?:[),;.→⟶⇒]|$)))/gi;
-/** Another material's ee or er with how it was measured, "94% ee (Chiralpak AD-H) in starting material". */
-const ANOTHER_MEASURED = /(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?ee|:\s?\d{1,3}(?:\.\d{1,3})?\s?[ed]\.?\s?r\.?)\s?\([^()]{1,80}\)\s?(?:in|of|for)\s(?:the\s)?(?:starting\smaterial|precursor)(?![A-Za-z])/gi;
+/** Another material's ee or er with how it was measured, "94% ee (Chiralpak AD-H) in starting material", "er 96:4 (SFC) in the recovered starting material". */
+const ANOTHER_MEASURED = /(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?ee|:\s?\d{1,3}(?:\.\d{1,3})?\s?[ed]\.?\s?r\.?)|(?:ee|[ed]r|[ed]\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?))\s?(?:\((?:[^()]|\([^()]{0,40}\)){1,80}\)|\[[^[\]]{1,80}\])\s?(?:in|of|for)\s(?:the\s)?(?:recovered\s)?(?:starting\smaterial|precursor)(?=\s?(?:$|[,;.)]))/gi;
 /** Whether a part of a text gives a ratio or an ee with its label. */
 const GIVES_SELECTIVITY = /(?:\d\s?:\s?\d|%).*?(?:[^A-Za-z.](?:[ed]r|ee|de)(?![A-Za-z])|[ed]\.\s?[er]\.)|(?:[^A-Za-z.](?:[ed]r|ee|de)|[ed]\.\s?[er]\.)\s?[=:]?\s?[<≤>≥]?\s?\d/;
 /** A clause that names a procedure, a catalyst, a column or an amount before its brackets, or whose brackets start with the yield: they are the compound's own, "using GP2 (90%, 95% ee)", "from 50 mg of 2a (90%, 97:3 er)". */
@@ -1639,7 +1642,7 @@ export function citations(textIn: string): [string, string[]] {
 
 /** [kind, start, end] of every value in a data paragraph, in order. */
 export function itemSpans(textIn: string): [string, number, number][] {
-  const text = selectivityText(textIn);
+  const text = selectivityText(plainNmrHeadings(textIn));
   const starts: [number, string][] = [];
   for (const [kind, pattern] of KEYS) for (const m of finditer(pattern, text)) starts.push([kind === 'ee' ? eeStart(text, m.index) : m.index, kind]);
   starts.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
@@ -1710,7 +1713,7 @@ function asPrinted(raw: string, at: number, own: string): string {
 export function parseData(textIn: string, into: ImportedCompound): void {
   const values = into.values;
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
-  const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainHeading(textIn))));
+  const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(textIn))));
   const text = ratioPoints(plainRatios(valuesFirst(raw))), kept = into.unrecognised.length;
   const spans = itemSpans(text);
   const prefix = spans.length ? text.slice(0, spans[0][1]) : text;
