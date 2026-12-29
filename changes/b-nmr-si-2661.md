@@ -9,8 +9,8 @@ Fixed: Make Compound Numbers leaves a number as typed where one of its deleted d
 Fixed: Make Compound Numbers links a number followed by a letter in another style, bold 1a with an italic b, as the compound it counts it as.
 Fixed: Formula Style in SI text no longer lowers a number that starts a new line after a formula.
 Fixed: Formula Style over several paragraphs of SI text says so when the first letter would have to be put in italics, instead of leaving it upright.
-Fixed: Formula Style is fast on SI text of thousands of paragraphs.
-Fixed: Fix All in This Text is several times faster in SI text of hundreds of paragraphs.
+Changed: Formula Style is faster on SI text of thousands of paragraphs.
+Changed: Fix All in This Text is several times faster in SI text of hundreds of paragraphs.
 Fixed: Spelling in SI Projects no longer selects a word on another page opened while the word lists load.
 Fixed: Crop to Proportions in SI Projects uses the proportions a figure prints with, also where its resolution across and down differ.
 Fixed: The Spectra page shows a spectrum picture whose resolution across and down differ with the proportions Compile prints.

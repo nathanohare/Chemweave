@@ -22,7 +22,7 @@ import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, pl
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
 import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, withoutDelays, isAcidity } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, standsAsShift, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
-import { bareSquares, withoutRangeLabels, holdsAnotherShift, unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
+import { bareNumbers, withoutRangeLabels, holdsAnotherShift, unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutEarlyReference, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -564,6 +564,12 @@ export const peaks = (text: string): Peak[] => readPeaks(text).peaks;
 const PRODUCTS = /(?:^|[,;.)])\s{0,3}[Pp]roducts?\s{1,3}$/;
 /** An atom's label up to its number, "H-2", "C-1", as an item of a list. */
 const LABEL_BEFORE_NUMBER = /(?:^|[,;:=δ𝛿]|(?:^|\s)and)\s{0,3}[CHN](?:q|H[23]?)?-?$/u;
+/** The bare numbers in square brackets after the shifts read, "170.5 [9.8]", as typed: dataPart leaves them out. */
+function squaresOf(read: readonly Peak[], text: string): string[] {
+  if (!text.includes('[')) return [];
+  const shifts = new Set(read.flatMap((p) => [p.shift, p.end]));
+  return [...text.matchAll(/(\d{1,3}(?:\.\d{1,3})?)\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?\[([^[\]]{1,80})\]/g)].filter((m) => bareNumbers(m[2]) && shifts.has(Number(m[1]))).map((m) => `[${m[2]}]`);
+}
 /** Every peak, and what to say of numbers typed with too many digits, read rounded or left out (longNumberNote), or null. */
 export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}", for a text with no heading. */ nucleus = ''): { peaks: Peak[]; note: string | null } {
   const long: LongNumber[] = [], leftOut: string[] = [], range: string[] = [];
@@ -653,7 +659,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     else if (!overlong) { readAt.push([m.index, mEnd]); out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details }); }
   }
   const shifts = out.flatMap((p) => (p.end === null ? [p.shift] : [p.shift, p.end]));
-  return { peaks: out, note: longNumberNote(long, shifts, leftOut, { range, groups: [...unreadGroups(data, readAt), ...(carbon ? bareSquares(text) : [])] }) };
+  return { peaks: out, note: longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(data, readAt), squares: carbon ? squaresOf(out, text) : [] }) };
 }
 
 // A coupling constant: "J = 8.3 Hz", "J = 8.3, 2.0 Hz", "2J = 14.0 Hz", "JH–F = 47.6 Hz",

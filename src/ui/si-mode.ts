@@ -2502,7 +2502,7 @@ export class SiMode {
         for (const half of [sub, sup.nextElementSibling]) for (const x of half ? [half, ...half.querySelectorAll('b, i, u, em, strong, sub, sup, span')] : []) if (!x.textContent && !x.querySelector('br')) x.remove();
       } else { rest.replaceWith(sup); sup.append(rest); }
     }
-    if (!this.putBack(r, copy)) this.host.flash(SiMode.FIRST_LETTER);
+    if (!this.putBack(r, copy)) this.host.flash('The selection starts with a digit or sign to raise: select that paragraph alone first.');
     else if (chargeNote.text) this.host.flash(chargeNote.text, 6000);
   }
 
@@ -8532,10 +8532,10 @@ export class SiMode {
       case 'spelling':
         // (the words are gone to on the SI page: shown again if it was hidden)
         if (this.pageCollapsed) this.setPageCollapsed(false);
-        const page = this.pick;
+        const page = JSON.stringify(this.pick);
         if (typingPrefs.spelling) await spellerReady();
         // (nor on another page, gone to while the words were loading)
-        if (this.project !== p || this.pick !== page || nextMisspelled(this.page)) return;
+        if (this.project !== p || JSON.stringify(this.pick) !== page || nextMisspelled(this.page)) return;
         this.host.flash(!typingPrefs.spelling ? 'The spelling check is off (Edit ▸ Typing and Spelling).' : siSpellingProblem() || 'No misspelled words on this page.', siSpellingProblem() ? 8000 : undefined);
         return;
       case 'save-snapshot-docx':

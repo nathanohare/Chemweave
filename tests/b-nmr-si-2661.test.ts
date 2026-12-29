@@ -66,22 +66,31 @@ const boxOf = (html: string): HTMLElement => {
 
 describe('HRMS lines', () => {
   it('a number typed below the line that is the ion’s charge is how many, not a mass number', () => {
-    for (const a of ['[M+₆Li]6+', '[M+₆Li]⁶⁺']) expect(parseAdduct(a)!.parts, a).toEqual(parseAdduct('[M+6Li]6+')!.parts);
-    expect(parseAdduct('[M+₆Li]6+')!.parts[0].count).toBe(6);
+    // no source needed: how many atoms the text says, no mass
+    for (const a of ['[M+₆Li]6+', '[M+₆Li]⁶⁺', '[M-₆Li]6-']) expect(parseAdduct(a)!.parts.map((x) => [x.count, x.formula]), a).toEqual([[6, 'Li']]);
     // (the isotope still, with another charge)
-    expect(parseAdduct('[M+₆Li]+')!.parts).toEqual(parseAdduct('[M+⁶Li]+')!.parts);
+    expect(parseAdduct('[M+₆Li]+')!.parts.map((x) => [x.count, x.formula])).toEqual([[1, '[6Li]']]);
   });
   const read = (line: string) => { const c = parseCompound('1', 'Example', []); parseData(line, c); return { h: c.values.hrms as Record<string, string>, w: c.warnings }; };
+  // (m/z from the atomic masses of NIST and CODATA's electron mass, as summed at the top of this file)
   it('an ion printed before "calcd" is read as one after it', () => {
     expect(read('HRMS (ESI) m/z: {Rh(COD)Cl}₂⁺ calcd 491.9360, found 491.9358').h).toMatchObject({ adduct: '[M]+', formula: 'C16H24Cl2Rh2+' });
     expect(read('HRMS (ESI) m/z: [C10H13O]⁺ calcd 149.0961, found 149.0960').h).toEqual(read('HRMS (ESI) m/z calcd for [C10H13O]⁺ 149.0961, found 149.0960').h);
     // (an adduct there is the adduct)
     expect(read('HRMS (ESI) m/z: [M+H]⁺ calcd for C10H12O 149.0961, found 149.0960').h).toMatchObject({ adduct: '[M+H]+', formula: 'C10H12O' });
   });
+  it('an adduct typed with spaces, or an ionization, before "calcd" stays what it is', () => {
+    // no source needed: how an adduct is typed
+    for (const [typed, adduct] of [['[M + H]+', '[M+H]+'], ['(M + H)⁺', '[M+H]+'], ['[M + Na]+', '[M+Na]+'], ['[M − H]−', '[M−H]−'], ['[M + NH4]+', '[M+NH4]+'], ['[M + H – H2O]+', '[M+H−H2O]+'], ['M + Na+', '[M+Na]+']]) {
+      const { h, w } = read(`HRMS (ESI) m/z: ${typed} calcd 149.0961, found 149.0960`);
+      expect([h.adduct, w], typed).toEqual([adduct, []]);
+    }
+    expect(read('HRMS ESI+ calcd 149.0961, found 149.0960').h.ionization).toBe('ESI+');
+  });
   it('a formula left out as it doesn’t give the m/z is said, also with no adduct printed', () => {
     const { h, w } = read('HRMS (ESI) calcd for C10H12O 160.0000, found 160.0001');
     expect(h.formula).toBeUndefined();
-    expect(w.join(' ')).toContain('C10H12O');
+    expect(w.join(' ')).toContain('C₁₀H₁₂O');
   });
 });
 
@@ -90,11 +99,17 @@ describe('melting points and shift columns', () => {
     // no source needed: made-up temperatures
     expect(readMeltingPoint(['120 °C (loses water on melting)'])?.c).toBe(120);
     expect(readMeltingPoint(['120 °C (loses water)'])).toBeNull();
+    expect(readMeltingPoint(['120 °C (loses water but not on melting)'])).toBeNull();
+    expect(readMeltingPoint(['95 °C (glass transition on melt-quenched sample)'])).toBeNull();
+    const c = parseCompound('1', 'Example', []);
+    parseData('Mp 120 °C (loses water on melting)', c);
+    expect(c.values.mp).toEqual({ value: '120' });
     expect(readMeltingPoint(['120 °C (loses water before melting)'])).toBeNull();
   });
   it('a ΔH column named by a two-dimensional spectrum holds proton shifts', () => {
     const found = (heading: string) => findRows(parseUserTable(`Atom\t${heading}\nH-2\t7.26`, 'user-a', 'Shifts')!, '7.25 ppm').length;
     expect(found('ΔH (¹H–¹³C HSQC)')).toBe(1);
+    expect(found('ΔH (gHSQC)')).toBe(1);
     expect(found('ΔH (kJ/mol)')).toBe(0);
   });
 });
@@ -107,14 +122,22 @@ describe('carbon lists', () => {
     for (const read of [check, si]) {
       const [peaks, note] = read('170.5 [9.8], 128.4 (CH) [12.5], 21.0');
       expect(peaks.map((p) => p[0])).toEqual([170.5, 128.4, 21]);
-      expect(note).toContain('[9.8] and [12.5]');
+      expect(note).toContain('[9.8] and [12.5] were not read');
       expect(read('170.5 [H-2, 3.4], 21.0')[1]).toBeNull();
+      expect(read('170.5, 60.5. [α]D 20.5 [1.2] (c 1.0, CHCl3)')[1]).toBeNull();
     }
   });
   it('a range of shifts with a label after each end is one range', () => {
     for (const read of [check, si]) for (const range of ['14.1 C to 14.3 C', '14.1 C–14.3 C', '14.1C to 14.3C']) {
       expect(read(`170.5, ${range}, 60.5`)[0], range).toEqual([[170.5, 170.5], [14.1, 14.3], [60.5, 60.5]]);
       expect(read(`170.5, ${range}`)[0], range).toEqual([[170.5, 170.5], [14.1, 14.3]]);
+      expect(read(`${range}, 60.5`)[0], range).toEqual([[14.1, 14.3], [60.5, 60.5]]);
+      expect(read(`170.5, ${range}, 20.1 C to 20.3 C, 60.5`)[0], range).toEqual([[170.5, 170.5], [14.1, 14.3], [20.1, 20.3], [60.5, 60.5]]);
+    }
+    // (two carbons, with different labels or a negative shift, stay two)
+    for (const read of [check, si]) {
+      expect(read('170.5, 30.1 Cq–29.3 CH2, 14.1')[0]).toHaveLength(4);
+      expect(read('170.5, 1.2 CH3 −0.5 CH3, 60.5')[0]).toHaveLength(4);
     }
   });
 });

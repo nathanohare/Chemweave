@@ -73,7 +73,7 @@ const LIGHT_ISOTOPES: Record<string, number[]> = { Li: [6, 7], Be: [7, 9, 10], B
 export const raisedMassNumbers = (text: string): string => text.replace(/([+\-−–‐‑‒]\s{0,20})([₀-₉]{1,3})(?=([A-Z][a-z]?)([A-Za-z0-9₀-₉]{0,20}))/g, (all, sign: string, d: string, sym: string, more: string, at: number) => {
   const digits = Array.from(d, (c) => c.charCodeAt(0) - 0x2080);
   // (as many as the ion's charge is how many, [M+₆Li]6+: one of them alone would not bring it)
-  const z = /^[A-Za-z0-9₀-₉]{0,24}[\])]\s?([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s?[+⁺]/.exec(text.slice(at + all.length, at + all.length + 32))?.[1];
+  const z = /^[A-Za-z0-9₀-₉]{0,24}[\])]\s?([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s?[•·]?[+⁺\-−–⁻]/.exec(text.slice(at + all.length, at + all.length + 32))?.[1];
   if (z && z.replace(/[^\d]/g, (c) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))) === digits.join('')) return sign + digits.join('');
   const mass = Number(digits.join('')), usual = mostCommonIsotope(sym)?.[0] ?? 0;
   const near = Object.hasOwn(LIGHT_ISOTOPES, sym) ? LIGHT_ISOTOPES[sym].includes(mass) : mass > 20 && mass >= usual - 12;

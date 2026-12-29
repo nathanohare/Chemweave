@@ -507,7 +507,7 @@ const DIFFERENCE_UNIT = /Δ[^Δ]{0,200}?(?:\bk?J ?(?:[/·]|mol|K)|\bkJ\b|\bk?cal
 /** A plain ΔH or ΔC, which can be a shift's column; one with more to its symbol (ΔHf°, ΔH298, ΔCp) is a change of something else. */
 const PLAIN_SHIFT = /^Δ ?(?:H|Cq?)(?= ?[(,]|$)/;
 /** What says that a ΔH is a proton's shift: a multiplicity's name, an integration, a coupling, a two-dimensional experiment or a deuterated solvent. */
-const PROTON_SPECTRUM = /mult|\b(?:HSQC|HMQC|HMBC|H2BC|COSY|TOCSY|NOESY|ROESY)\b|integ|\bHz\b|MHz|CDCl|\bCD[23]|C6D6|\bD2O\b|MeOD|\b(?:DMSO|DMF|THF|TFA|acetone|benzene|toluene|pyridine|dioxane|chloroform|CHCl3|methanol|ethanol|MeOH|EtOH|MeCN|acetonitrile)-d(?:\d{1,2})?\b/i;
+const PROTON_SPECTRUM = /mult|\b(?:g|ed|ge)?-?(?:HSQC|HMQC|HMBC|H2BC|HETCOR|COSY|TOCSY|NOESY|ROESY)(?:AD)?\b|integ|\bHz\b|MHz|CDCl|\bCD[23]|C6D6|\bD2O\b|MeOD|\b(?:DMSO|DMF|THF|TFA|acetone|benzene|toluene|pyridine|dioxane|chloroform|CHCl3|methanol|ethanol|MeOH|EtOH|MeCN|acetonitrile)-d(?:\d{1,2})?\b/i;
 /** A solvent with its deuterium atoms counted, "d6-acetone", "nitrobenzene-d5", in small letters: a capital D is a dispersion correction's (B3LYP-D3, D3-BJ). */
 const DEUTERATED = /[a-z]-d\d{1,2}\b|\bd\d{1,2}-[A-Za-z]/;
 /** A method of calculation, whose ΔH is an enthalpy: "B3LYP-D3", "ωB97X-D", "DFT-D". */
