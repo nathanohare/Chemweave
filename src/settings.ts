@@ -356,6 +356,8 @@ export interface Settings {
   skipVersion: string | null;
   /** The version of the desktop app that ran last, to say what's new after an update. */
   lastVersion: string | null;
+  /** The version that ran before the last update: Help ▸ What's New shows the changes since it. */
+  updatedFrom: string | null;
   /** Files and workspaces opened or saved lately, newest first (File menu, desktop app). */
   recentFiles: string[];
   /** Characters typed from Insert > Symbol lately, newest first. */
@@ -416,7 +418,7 @@ export const DEFAULT_SETTINGS: Settings = {
   docWhiteSpace: true,
   siPreview: DEFAULT_SI_PREVIEW,
   sheetFormulaBar: true,
-  updateCheck: true, updateChannel: 'latest', pubchemNames: true, convertChemDraw: false, officeStructures: { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' }, pictureDrawing: true, exportDpi: 300, exportBackground: 'clear', matchStructure: true, fileTypesOffered: false, wordObjectsOffered: false, reviewName: '', skipVersion: null, lastVersion: null, recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], docDesign: null,
+  updateCheck: true, updateChannel: 'latest', pubchemNames: true, convertChemDraw: false, officeStructures: { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' }, pictureDrawing: true, exportDpi: 300, exportBackground: 'clear', matchStructure: true, fileTypesOffered: false, wordObjectsOffered: false, reviewName: '', skipVersion: null, lastVersion: null, updatedFrom: null, recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], docDesign: null,
   slideRuler: false,
   slidePanes: { warnings: false, analysis: false },
   slideGrid: false,
@@ -601,6 +603,7 @@ export function parseSettings(text: string | null | undefined): Settings {
   s.recentSymbols = parseRecent(r.recentSymbols);
   if (typeof r.skipVersion === 'string' || r.skipVersion === null) s.skipVersion = r.skipVersion as string | null;
   if (typeof r.lastVersion === 'string') s.lastVersion = r.lastVersion;
+  if (typeof r.updatedFrom === 'string') s.updatedFrom = r.updatedFrom;
   s.scheme = parseSchemePrefs(r.scheme);
   s.analysis = parseAnalysisPrefs(r.analysis);
   s.newman = parseNewmanPrefs(r.newman);
@@ -638,7 +641,7 @@ export function settingsText(s: Settings): string {
 }
 
 /** Settings that belong to this computer: left out of an export, and kept as they are by an import. */
-export const THIS_COMPUTER = ['live', 'recentFiles', 'fileTypesOffered', 'wordObjectsOffered', 'skipVersion', 'lastVersion', 'welcomed', 'welcomeOff'] as const;
+export const THIS_COMPUTER = ['live', 'recentFiles', 'fileTypesOffered', 'wordObjectsOffered', 'skipVersion', 'lastVersion', 'updatedFrom', 'welcomed', 'welcomeOff'] as const;
 
 /**
  * Every setting in one file to keep or take to another computer (Edit ▸ Settings File ▸ Export Settings): keys,

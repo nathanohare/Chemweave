@@ -9,14 +9,14 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 vi.mock('../src/render/picture', () => ({ recordPicture: () => ({}), pictureSvg: () => '<svg xmlns="http://www.w3.org/2000/svg"/>' }));
-vi.mock('../src/updates', async (orig) => ({ ...(await orig<typeof import('../src/updates')>()), findRelease: vi.fn(), publishedReleases: vi.fn(), appVersion: vi.fn(async () => '1.0.0') }));
+vi.mock('../src/updates', async (orig) => ({ ...(await orig<typeof import('../src/updates')>()), findRelease: vi.fn(), appVersion: vi.fn(async () => '1.0.0') }));
 
 import { StylesPane, type StylesPaneHost } from '../src/ui/styles-pane';
 import { newDocument, type DocText } from '../src/document/document';
 import type { ParaStyle } from '../src/model';
 import type * as rt from '../src/richtext';
 import { UpdateUI } from '../src/ui/update-ui';
-import { findRelease, publishedReleases, type Release } from '../src/updates';
+import { findRelease, type Release } from '../src/updates';
 import { askEnergy } from '../src/ui/energy-dialog';
 import type { EnergyData } from '../src/design/energy';
 
@@ -86,13 +86,14 @@ describe('Check for Updates while an update downloads', () => {
     const r: Release = { version: '9.9.8', notes: '', install: (progress) => new Promise<void>(() => { progress(0.25); }) };
     vi.mocked(findRelease).mockClear();
     vi.mocked(findRelease).mockResolvedValue(r);
-    vi.mocked(publishedReleases).mockResolvedValue([{ tag_name: 'v1.0.0', body: 'Fixed: a thing.' }]);
     const ui = new UpdateUI({ unkept: () => [], skipped: () => null, skip: () => {}, channel: () => 'latest', openPage: () => {}, closing: async () => {} });
     await ui.quietCheck();
     const card = [...document.querySelectorAll<HTMLElement>('.update-box')].at(-1)!;
     [...card.querySelectorAll('button')].find((b) => b.textContent === 'Install and Restart')!.click();
     await tick();
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ versions: [{ version: '0.1.9', date: '', changes: [[2, 'Canvas: something works.']] }] }) }));
     await ui.whatsNew();
+    vi.unstubAllGlobals();
     expect(document.querySelector('.whats-new')).not.toBeNull();
     await ui.quietCheck();
     expect(card.hidden).toBe(false);
