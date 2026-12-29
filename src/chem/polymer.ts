@@ -83,7 +83,7 @@ function bondsAcross(doc: Doc, s: Shape): Across {
   if (known) return known;
   const [p, q] = spineOf(s), bonds = new Set<number>(), structures = new Set<number>();
   const x1 = Math.min(p.x, q.x), x2 = Math.max(p.x, q.x), y1 = Math.min(p.y, q.y), y2 = Math.max(p.y, q.y);
-  for (const b of doc.bonds.values()) {
+  for (const b of doc.bondsNear({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, Math.hypot(x2 - x1, y2 - y1) / 2 + 1)) {
     const u = doc.atoms.get(b.a1)!, v = doc.atoms.get(b.a2)!;
     if ((u.x < x1 && v.x < x1) || (u.x > x2 && v.x > x2) || (u.y < y1 && v.y < y1) || (u.y > y2 && v.y > y2) || !crosses(u, v, p, q)) continue;
     bonds.add(b.id);
@@ -220,18 +220,19 @@ function partner(doc: Doc, s: Shape, /** drawnPairs, where many are asked for. *
     while (lo < hi) { const m = (lo + hi) >> 1; if (ahead[m].at < at) lo = m + 1; else hi = m; }
     return lo;
   };
-  let best: { other: Shape; d: number } | null = null, near: { other: Shape; d: number } | null = null;
+  // (the nearest first; never one drawn across another structure's bonds)
+  facing.sort((u, v) => u.at - v.at);
+  let best: Shape | null = null, near: Shape | null = null;
   for (const c of facing) {
-    if (!near || c.at < near.d) near = { other: c.o, d: c.at };
     const line = lineOf.get(c.o);
-    if (!line) continue;
     // (the brackets between: ahead of this one and nearer than the candidate, the candidate itself not)
-    const k = line.at > 0 ? nearer(line.at) : 0;
-    if (opensBefore[k] !== k - opensBefore[k]) continue;
-    if (!best || c.at < best.d) best = { other: c.o, d: c.at };
+    const k = line && line.at > 0 ? nearer(line.at) : 0, balanced = !!line && opensBefore[k] === k - opensBefore[k];
+    if ((near && !balanced) || sameStructure(doc, s, c.o) === false) continue;
+    near ??= c.o;
+    if (balanced) { best = c.o; break; }
   }
-  best = best ?? near;
-  return best ? { other: best.other, spine: spineOf(best.other) } : null;
+  best ??= near;
+  return best ? { other: best, spine: spineOf(best) } : null;
 }
 
 /**
@@ -281,17 +282,25 @@ function regionOf(a: [Vec, Vec], b: [Vec, Vec]): Vec[] {
  */
 export function bracketRegions(doc: Doc): { shapes: Shape[]; poly: Vec[] }[] {
   const brackets = [...doc.shapes.values()].filter((s) => s.kind === 'bracket');
+  if (!brackets.length) return [];
+  // (the pairs are looked for once, not again for each bracket)
+  const drawn = drawnPairs(doc, brackets), halves = new Map<number, Shape[]>();
+  for (const s of brackets) if (s.bracketPair !== undefined) { const l = halves.get(s.bracketPair); if (l) l.push(s); else halves.set(s.bracketPair, [s]); }
   const out: { shapes: Shape[]; poly: Vec[] }[] = [];
   const done = new Set<number>();
   const take = (s: Shape, pr: { other: Shape; spine: [Vec, Vec] }) => {
     for (const x of [s, pr.other]) done.add(x.id);
     out.push({ shapes: [...new Set([s, pr.other])], poly: regionOf(spineOf(s), pr.spine) });
   };
-  for (const s of brackets) if (s.repeat) { const pr = partner(doc, s); if (pr) take(s, pr); }
+  for (const s of brackets) if (s.repeat) { const pr = partner(doc, s, drawn, brackets); if (pr) take(s, pr); }
   // (drawn as a pair with the bracket tool: its own other half, whatever else faces it)
+  const known = new Map<Shape, ReturnType<typeof partner>>();
   const facing = (s: Shape) => {
-    const half = s.pair || s.bracketPair === undefined ? undefined : brackets.find((o) => o !== s && o.bracketPair === s.bracketPair);
-    return half ? { other: half, spine: spineOf(half) } : partner(doc, s);
+    const half = s.pair || s.bracketPair === undefined ? undefined : halves.get(s.bracketPair)!.find((o) => o !== s);
+    if (half) return { other: half, spine: spineOf(half) };
+    let pr = known.get(s);
+    if (pr === undefined) known.set(s, pr = partner(doc, s, drawn, brackets));
+    return pr;
   };
   for (const s of brackets) {
     if (done.has(s.id)) continue;
@@ -630,7 +639,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     const nested = todo.filter((h) => within(h, g));
     const unit = weigh(g.inner) + nested.filter((h) => !nested.some((o) => within(h, o))).reduce((t, h) => t + (unitSize.get(h)! - weigh(h.inner)), 0);
     const ions = (typedIn.get(g) ?? 0) + nested.filter((h) => !nested.some((o) => within(h, o))).reduce((t, h) => t + (typedUnit.get(h)! - (typedIn.get(h) ?? 0)), 0);
-    const ok = n > 0 && (g.crossing.length === 1 || g.crossing.length === 2)
+    const ok = n > 0 && (g.crossing.length === 1 || g.crossing.length === 2) && !crowded(doc, g)
       && g.inner.every((id) => ids.has(id) && !doc.atoms.get(id)!.multi && (!takenBy.has(id) || within(takenBy.get(id)!, g)))
       && g.crossing.every((c) => (used.get(c.bond) ?? []).every((h) => beside(g, h)) && ids.has(doc.bonds.get(c.bond)!.a1) && ids.has(doc.bonds.get(c.bond)!.a2))
       && size + (n - 1) * unit <= REPEAT_ATOM_CAP && (!ions || typed + (n - 1) * ions <= REPEAT_ATOM_CAP)
@@ -952,6 +961,20 @@ function weighedUnit(g: RepeatGroup, pieces: readonly { counts: Record<string, n
   };
 }
 
+/** The most units counted on one atom: no atom is given more, a metal's neighbors included. */
+const MOST_ON_ONE_ATOM = 12;
+/**
+ * Whether every copy of a numbered group is on the same outside atom, more than it has room for: one
+ * with one bond across its brackets (the units of one with two are joined in a row, a ring where both
+ * go to one atom). A label there, a cluster's or a dendrimer's core, may hold any number.
+ */
+function crowded(doc: Doc, g: RepeatGroup): boolean {
+  if (!(g.count! > MOST_ON_ONE_ATOM) || g.crossing.length !== 1) return false;
+  // (the drawing may have changed while the engine worked: a bond or atom taken away since)
+  const b = doc.bonds.get(g.crossing[0].bond), outer = b && doc.atoms.get(b.a1 === g.crossing[0].inner ? b.a2 : b.a1);
+  return !!outer && !outer.label && !outer.multi;
+}
+
 /**
  * Why the repeat groups `expandNumbered` left in a structure (`ids`, its atoms in the drawing: a
  * polymer's n, a numbered group that can't be drawn out) can't be counted unit by unit, as the
@@ -965,7 +988,7 @@ function weighedUnit(g: RepeatGroup, pieces: readonly { counts: Record<string, n
  * numbers would be all there is. The Analysis panel and the command line both check with it, so
  * neither gives a wrong formula.
  */
-export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly RepeatGroup[], ids: ReadonlySet<number>, hasCounts: boolean): string | null {
+export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly RepeatGroup[], ids: ReadonlySet<number>, hasCounts: boolean, doc?: Doc): string | null {
   const mine = (g: RepeatGroup) => g.count !== 1 && unitOf(g, ids);
   const counted = left.filter(mine);
   if (!counted.length) return null;
@@ -973,6 +996,8 @@ export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly 
   const why = (s: string, isNumbered: boolean) => `This structure has a ${isNumbered ? 'numbered ' : ''}repeat group ${s}, so its formula, mass and SMILES aren't given.`;
   const huge = numbered.find((g) => !Number.isSafeInteger(g.count) || g.count! > REPEAT_COUNT_MAX);
   if (huge) { const t = huge.text.trim(); return why(`labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t}, more than ${REPEAT_COUNT_MAX.toLocaleString('en-US')} units, too many to count`, true); }
+  const full = doc && numbered.find((g) => crowded(doc, g));
+  if (full) return why(`labeled ${full.text.trim()} that puts more units on one atom than it can hold`, true);
   if (numbered.some((g) => g.count === 0)) return why('labeled 0 (no units at all)', true);
   const sets = new Map(groups.map((g) => [g, new Set(g.inner)]));
   const overlap = (g: RepeatGroup, h: RepeatGroup) => g.inner.some((id) => sets.get(h)!.has(id));

@@ -195,7 +195,8 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
       $<HTMLSelectElement>('select[name=size-unit]'),
       start.w,
       start.h,
-      { w: 20, h: 20 },
+      // (one that Scale has made smaller keeps its size)
+      { w: start.w > 0 ? Math.min(20, start.w) : 20, h: start.h > 0 ? Math.min(20, start.h) : 20 },
       () => redraw(),
     );
     $<HTMLInputElement>('input[name=labels]').checked = start.labels;

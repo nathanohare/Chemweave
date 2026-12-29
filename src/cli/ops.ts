@@ -1035,7 +1035,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     if (left.length) {
       // (a count too big, a group inside or across another that is repeated, or no element counts
       // from the engine would give a wrong formula: checked as the Analysis panel checks, src/chem/polymer.ts)
-      const problem = leftUnitsProblem(groups, x ? x.left : groups, ids, !!r0.props);
+      const problem = leftUnitsProblem(groups, x ? x.left : groups, ids, !!r0.props, doc);
       if (problem) { out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: problem }); continue; }
       // (with what holds each hapto complex together, from the drawing the molfile was written from:
       // the drawn-out one, so a metal copied by a unit is joined to its own rings)

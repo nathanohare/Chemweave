@@ -73,7 +73,7 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
   const aromatic = isAromaticAtom(doc, id);
   const busy = deg >= 3 || aromatic;
   // (a =CH– has no room for two more groups either)
-  const full = busy || (doc.adj.get(id) ?? []).reduce((n, b) => n + doc.bonds.get(b)!.order, 0) > 2;
+  const full = busy || (doc.adj.get(id) ?? []).reduce((n, b) => { const bd = doc.bonds.get(b)!; return outsideValence(bd) ? n : n + bd.order; }, 0) > 2;
   const L = bondLength(doc, a);
   // (what Lock Structures holds is never joined by a new atom: ok)
   const bond = (from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6): Atom => bondTo(doc, from, p, order, display, z, false, ok);
@@ -123,7 +123,8 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
     case 'cyclopropyl': {
       const n = kind === 'cyclohexyl' ? 6 : kind === 'cyclopentyl' ? 5 : kind === 'cyclobutyl' ? 4 : 3;
       // on a CH2 in a chain every size is a spiro ring; on an end atom the small rings hang off a bond
-      const base = busy || n <= 4 && deg !== 2 ? grow(id) : a;
+      // (a carbon with a double bond and another has no room to be in a ring as well)
+      const base = busy || (full && a.z === 6) || n <= 4 && deg !== 2 ? grow(id) : a;
       return far(placeRing(doc, ringOnAtom(base, ringDir(doc, base.id), n, L), { existing: [base.id], scale: a.s, ok }));
     }
     case 'methylidene': {

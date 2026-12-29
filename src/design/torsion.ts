@@ -364,8 +364,8 @@ export function refitTorsion(doc: Doc, m: Measure, before: ReadonlyMap<string, u
       if (!at0) continue;
       const L = doc.style.bondLength;
       const ml = at0.x - a.x1, mt = at0.y - a.y1, mr = a.x2 - (at0.x + d.w), mb = a.y2 - (at0.y + d.h);
-      const nw = Math.max(6 * L, b.x2 - b.x1 - ml - mr);
-      const nh = Math.max(3 * L, b.y2 - b.y1 - mt - mb);
+      const nw = Math.max(d.w > 0 ? Math.min(6 * L, d.w) : 6 * L, b.x2 - b.x1 - ml - mr);
+      const nh = Math.max(d.h > 0 ? Math.min(3 * L, d.h) : 3 * L, b.y2 - b.y1 - mt - mb);
       const scaleX = d.w > 0 ? nw / d.w : 1;
       const shifts = d.shifts ? Object.fromEntries(Object.entries(d.shifts).map(([k, v]) => [k, v * scaleX])) : undefined;
       putTorsion(doc, m, { ...d, w: nw, h: nh, ...(shifts ? { shifts } : {}) }, { x: b.x1 + ml, y: b.y1 + mt }, s.id);
