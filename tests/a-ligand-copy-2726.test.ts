@@ -167,6 +167,7 @@ describe('the SMILES of an ordinary Copy', () => {
       for (const [x, repeat] of [[-30], [15, '2']] as [number, string?][]) doc.addShape({ kind: 'bracket', bracket: 'square', x1: x, y1: repeat ? -20 : 20, x2: x, y2: repeat ? 20 : -20, ...(repeat ? { repeat } : {}) } as never);
     });
     await copyDrawing(doc, picked(own));
+    // (no source needed: the P and three CH3 that are drawn)
     expect(await (await items.at(-1)!['text/plain']).text()).toBe('CP(C)C');
   });
 
