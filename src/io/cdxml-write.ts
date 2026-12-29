@@ -10,7 +10,7 @@ import { ruleHydrogens } from '../chem/hydrogen-count';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart, type HighlightStyle, type MorphStep, type TableData } from '../model';
+import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, type HighlightStyle, type MorphStep, type TableData } from '../model';
 import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
@@ -27,6 +27,7 @@ import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '.
 import { readMark } from '../chem/label-marks';
 import { signIsTheTexts, labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
 import { laterJoinValence, metalEnds } from '../chem/later-joins';
+import { arrowStart } from '../chem/label-sides';
 import { layoutText, SINGLE } from '../text/layout';
 import { asHybrid, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
@@ -1679,9 +1680,9 @@ class CdxmlWriter {
       for (const bid of this.doc.adj.get(a.id) ?? []) {
         const b = this.doc.bonds.get(bid)!;
         const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
-        // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
-        const start = !a.group && !at && b.a1 === a.id && isOxideBond(this.doc, b) ? oxideStart(this.doc, b) : 0;
-        if (start) joins.set(b.id, { k: start, dative: false });
+        // (a dative bond attached to no letter with a pair, from the N of Me2NCH2 or the O of CHOH: arrowStart)
+        const start = !ends.has(b.id) && b.a1 === a.id ? arrowStart(this.doc, b) : 0;
+        if (start) { donations.delete(b.id); joins.set(b.id, { k: start, dative: !isOxideBond(this.doc, b) && otherIsMetal(this.doc, b, a.id) }); continue; }
         // (nor one whose donor was found above, the O of PhCH2OH for an arrow at its first character)
         if (!at || !outsideValence(b) || donations.has(b.id) || ends.has(b.id)) continue;
         const metal = otherIsMetal(this.doc, b, a.id);
@@ -1698,7 +1699,7 @@ class CdxmlWriter {
     const later = a.group ? 0 : laterJoinValence(this.doc, a.id, label, ext, (b) => !donations.has(b.id) && !joins.get(b.id)?.dative, laterAt);
     // (N2, O2 or a group such as CH2CH2 between two atoms: a bond at each end, as the molfile writer joins it)
     const bridge = labelBridge(this.doc, a);
-    if (bridge) { joins.clear(); joins.set(bridge.second, { k: bridge.at, dative: false }); if (bridge.gives !== undefined) joins.set(bridge.gives, { k: 0, dative: true }); }
+    if (bridge) { for (const bid of joins.keys()) if (this.doc.bonds.get(bid)!.display !== 'dative') joins.delete(bid); joins.set(bridge.second, { k: bridge.at, dative: false }); if (bridge.gives !== undefined) joins.set(bridge.gives, { k: 0, dative: true }); }
     // (a charged N2 or O2 ligand with its charge, as the molfile writer has it)
     const ion = !a.group && onContactsOnly(this.doc, a.id) ? loneIonAsFiled(label, a.charge) : null;
     if (ion) {

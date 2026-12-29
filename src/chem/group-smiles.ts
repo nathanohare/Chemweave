@@ -1,11 +1,12 @@
 // A drawn group written as SMILES, starting at the atom where it joins the rest of the
 // structure, for nicknames of the person's own and contracted labels.
 
-import { isMetalAtom, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
+import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
 import { GROUP_13, SYMBOLS, implicitHydrogens, lowestValence, maxValence, valenceOfBonds, hasImplicitH } from './elements';
 import { labelIsotopeAtom, labelMarksGoTo, placeLabelCharge } from './label-own-marks';
 import { atomLabelGraph, chargedDiatomic, freshSids, kekulize, labelDonates, labelAtomAt, labelGraph, labelJoinAt, parseSmiles, readAsWritten, sidOf, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { labelBridge } from './diatomic-bridge';
+import { arrowStart } from './label-sides';
 import { chargedMetal, joinsLater, laterJoinValence } from './later-joins';
 import { shownValence } from './molfile';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
@@ -89,6 +90,8 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
         for (const bid of doc.adj.get(id) ?? []) {
           const b = doc.bonds.get(bid)!;
           const at = b.a1 === id ? b.beginAttach : b.endAttach;
+          // (nor a dative bond drawn at no letter that starts at a later atom, the O of CHOH on Pd: arrowStart)
+          if (!at && b.a1 === id && !isOxideBond(doc, b) && arrowStart(doc, b)) { if (why) why.join = 'gives'; return null; }
           if (!at) continue;
           const inside = ids.has(b.a1 === id ? b.a2 : b.a1);
           // (the label's valence with this bond: inner counts it already where it is in the group or the start's own)
