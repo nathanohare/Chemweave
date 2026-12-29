@@ -107,11 +107,12 @@ function branchKey(sc: MScene, centre: string, from: string, branch: Set<string>
   return `${order(centre, from)} ${sum.reduce((x, y) => x + y, 0)} ${rootedKey(nodes, edges, at.map(() => true), false)}`;
 }
 
-/** Whether the atoms of a pairing are drawn alike on both sides, not turned: each within a quarter of a bond of its place, on average, once the drawings are laid over one another. */
+/** Whether the atoms of a pairing are drawn alike on both sides, not turned: every one within half a bond of its place (a big molecule would hide one group that is not in an average), and a quarter of a bond on average, once the drawings are laid over one another. */
 function inPlace(A: MScene, B: MScene, m: NodeMap): boolean {
   const way = [...m].map(([a, b]) => { const p = A.nodes.get(a)!.p, q = B.nodes.get(b)!.p; return { x: q.x - p.x, y: q.y - p.y }; });
   const x = way.reduce((n, d) => n + d.x, 0) / way.length, y = way.reduce((n, d) => n + d.y, 0) / way.length;
-  return Math.sqrt(way.reduce((n, d) => n + (d.x - x) ** 2 + (d.y - y) ** 2, 0) / way.length) < 0.25 * A.style.bondLength;
+  const off = way.map((d) => (d.x - x) ** 2 + (d.y - y) ** 2), L = A.style.bondLength;
+  return off.every((o) => o < (0.5 * L) ** 2) && Math.sqrt(off.reduce((n, o) => n + o, 0) / off.length) < 0.25 * L;
 }
 
 /**
@@ -271,7 +272,7 @@ function withMoves(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): Mappin
     const tgtA = A.bondBetween(t1, t2) ?? null;
     if (tgtA !== null && A.bonds.get(tgtA)!.order === 2 && B.bonds.get(tgtB)!.order === 2) throw new MappingError(`${label}: that bond is already double in both structures.`);
     const into = B.bonds.get(tgtB)!;
-    if (tgtA !== null && into.order === 1 && !into.aromatic && !into.delocal) throw new MappingError(`${label}: that bond is single in the product too, so it has no second line for this one to become.`);
+    if (tgtA !== null && into.order === 1 && !into.aromatic && !into.delocal) throw new MappingError(`${label}: that bond is single in the product${A.bonds.get(tgtA)!.order === 1 ? ' too' : ''}, so it has no second line for this one to become.`);
     slides.push({ src, tu: t1, tv: t2, tgtA, tgtB });
   }
   return { nmap, bmap, shifts, slides };

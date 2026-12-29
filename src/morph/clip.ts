@@ -10,9 +10,10 @@ import type { Rect, Vec } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { isHidden } from '../live/visible';
 import { itemFinder, reactionSteps, schemeItems, plainMeasure, arrowFrame, inFrame, type Item } from '../chem/reaction';
+import { isPushArrow } from '../chem/push-electrons';
 import type { Measure } from '../editor/arrange';
 import { sceneOf, type MScene } from './scene';
-import { resolve, summary, type Mapping, type StepConfig, type StepSummary } from './mapping';
+import { resolve, standsBeside, summary, type Mapping, type StepConfig, type StepSummary } from './mapping';
 import { frame, type FrameData, type FrameOptions } from './frame';
 import { planSwaps, paintFrame, framesBox, type Swaps } from './paint';
 import { turnPlan, kekuleShift, kekuleTime, reflectionAxis } from './turn';
@@ -152,7 +153,8 @@ function mechanismLinks(doc: Doc, drawn: Item[]): Map<string, Set<string>> {
     out.get(a)!.add(b); out.get(b)!.add(a);
   };
   for (const r of doc.arrows.values()) {
-    if (r.step || !(r.sweep || r.bez?.length) || isHidden(r)) continue;
+    // (only one that pushes electrons: not a plain curved line, an equilibrium's or a reaction's curved arrow)
+    if (r.step || !isPushArrow(r) || isHidden(r)) continue;
     const from = at(r.tail, r.pin?.tail), to = at(r.head, r.pin?.head);
     const ends = [...from, ...to];
     for (const a of ends) for (const b of ends) join(a, b);
@@ -291,13 +293,16 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   const shares = (x: number[], y: number[]) => { const ys = new Set(y); return x.some((a) => ys.has(a)); };
   const within = (x: number[], y: number[]) => { const ys = new Set(y); return x.length > 0 && x.every((a) => ys.has(a)); };
   const same = (x: Item[], y: Item[]) => { const a = atomsOf(x), b = atomsOf(y); return a.length === b.length && a.every((v) => b.includes(v)); };
+  /** Whether an equivalency sign joins each structure of one group to one of the other. (What stands beside a redrawn structure, the same on both sides of the step, is no part of the turn.) */
+  const redrawn = (g: Item[], h: Item[]) => {
+    const from = g.filter((it) => !h.includes(it)), to = h.filter((it) => !g.includes(it));
+    return from.length > 0 && from.length === to.length && from.every((a) => to.some((b) => linked(a, b)));
+  };
   const done = () => {
     const out: Plan = { groups: groups.map(atomsOf), arrows, kinds, poses: groups.map((g) => (g.length === 1 ? guides.get(g[0].ref) ?? null : null)) };
     const signs = kinds.map((k, i) => {
       if (k !== 'turn') return false;
-      // (what stands beside a redrawn structure, the same on both sides of the step, is no part of the turn)
-      const from = groups[i].filter((it) => !groups[i + 1].includes(it)), to = groups[i + 1].filter((it) => !groups[i].includes(it));
-      return from.length > 0 && from.length === to.length && from.every((a) => to.some((b) => linked(a, b)));
+      return redrawn(groups[i], groups[i + 1]);
     });
     if (signs.some(Boolean)) out.signs = signs;
     // the structures above and below the arrows taken, that no step takes (with `atoms`, only those picked)
@@ -357,7 +362,8 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
           const made = new Set(products), extra = atomsOf(s.r[0]).filter((a) => !made.has(a));
           if (made.size && extra.length) brought[kinds.length] = extra;
         }
-        if (at < 0 && !shown) add(s.r[0], fresh || spare ? 'next' : 'morph', pending);
+        // (A → B = B′ then B → D: B′ goes back to B, the same structure redrawn, it does not make way for it)
+        if (at < 0 && !shown) add(s.r[0], pending === null && redrawn(last, s.r[0]) ? 'turn' : fresh || spare ? 'next' : 'morph', pending);
         if (shown) {
           const from = new Set(atomsOf(s.r[0])), beside = atomsOf(last).filter((a) => !from.has(a));
           if (beside.length) aside[kinds.length] = beside;
@@ -539,7 +545,9 @@ export interface SolidFrom { Bdrawn: MScene; SA: MScene | null; SB: MScene | nul
 export function solidTurn(A: MScene, from: SolidFrom, cfg: StepConfig): { B: MScene; map: Mapping; opt: FrameOptions; turn: TurnNote } {
   const { Bdrawn, SA, SB } = from;
   const given = cfg.pairs?.length || [...A.nodes.keys()].some((k) => Bdrawn.nodes.has(k)) ? resolve(cfg, A, Bdrawn, true).nmap : undefined;
-  const { setup, B } = setupTurn(A, Bdrawn, SA && SB ? SA : null, SA && SB ? SB : null, given);
+  // (a by-product beside the structure that turns is no part of the turn: it fades where it stands)
+  const beside = standsBeside(A, (cfg.pairs ?? []).map(([a]) => a));
+  const { setup, B } = setupTurn(beside.size ? A.without(beside) : A, Bdrawn, SA && SB ? SA : null, SA && SB ? SB : null, given);
   const map: Mapping = { nmap: setup.pairs, bmap: matchBonds(A, B, setup.pairs), shifts: new Map(), slides: [] };
   const G = setup.guide;
   const opt: FrameOptions = { place: (t) => guideAt(G, t), openness: ringOpenness(A, B, setup.pairs) };
@@ -601,6 +609,34 @@ export function flatFit(A: MScene, Bdrawn: MScene, map: Mapping): { B: MScene; o
   return { B, opt: { turn, kekule: kek.size ? [kek, kekuleTime(A, kek, turn)] : null, flip: reflectionAxis(A, B, map.nmap) } };
 }
 
+/** How many saved shifts and slides are tried one at a time: each means pairing the step again, and a mapping file can hold hundreds. */
+const TRIED_MOVES = 12;
+
+/**
+ * A saved pairing that failed (with `failed`), without the shifts and slides that no longer fit, tried one after another in
+ * the order saved, and why each was left out. With pairs that don't fit, or when nothing is left, the automatic pairing.
+ */
+function whatFits(cfg: StepConfig, A: MScene, B: MScene, equiv: boolean, failed: Error): { map: Mapping; kept: boolean; notes: string[] } {
+  const attempt = (c: StepConfig): Mapping | string => { try { return resolve(c, A, B, equiv); } catch (e) { return (e as Error).message; } };
+  const moves: StepConfig[] = [...(cfg.shifts ?? []).map((s): StepConfig => ({ shifts: [s] })), ...(cfg.slides ?? []).map((s): StepConfig => ({ slides: [s] }))];
+  let have: StepConfig = { ...cfg, shifts: undefined, slides: undefined };
+  const base = attempt(have);
+  if (typeof base === 'string' || moves.length > TRIED_MOVES) {
+    const kept = typeof base !== 'string' && !!cfg.pairs?.length;
+    return { map: kept ? base as Mapping : resolve({}, A, B, equiv), kept, notes: [failed.message] };
+  }
+  let map = base;
+  const notes: string[] = [];
+  for (const m of moves) {
+    const next: StepConfig = { ...have, shifts: [...(have.shifts ?? []), ...(m.shifts ?? [])], slides: [...(have.slides ?? []), ...(m.slides ?? [])] };
+    const got = attempt(next);
+    if (typeof got === 'string') notes.push(got); else { have = next; map = got; }
+  }
+  const more = notes.length - NAMED_STRAYS;
+  if (more > 0) notes.splice(NAMED_STRAYS, more, `${more} more ${more === 1 ? 'is' : 'are'} left out the same way.`);
+  return { map, kept: !!(have.pairs?.length || have.shifts?.length || have.slides?.length), notes: notes.length ? notes : [failed.message] };
+}
+
 /** Pairings for the structures of a plan, with the settings saved on each step's arrow (or those given). */
 export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphStep | undefined)[], probe = 25): Step[] {
   const anums = plan.poses.some((p) => p) || plan.kinds.includes('turn') ? sourceAttr(doc, 'AtomNumber') : undefined;
@@ -639,7 +675,8 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
         try {
           const from: SolidFrom = { Bdrawn, SA, SB };
           tried = from;
-          const { B, map, opt, turn } = solidTurn(A, from, cfg);
+          // (slides and shifts have no part in it, so one that no longer fits doesn't stop the turn)
+          const { B, map, opt, turn } = solidTurn(A, from, { ...cfg, slides: undefined, shifts: undefined });
           out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from, ...(error ? { error } : {}), ...keptTurn(error) });
           prev = B;
           continue;
@@ -664,14 +701,13 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
     try {
       map = resolve(cfg, A, Bdrawn, kind === 'turn');
     } catch (e) {
-      // a saved pairing that no longer fits the drawing: say so, and animate the pairs of it that still do (without the
-      // slides, the shifts or both), or else the automatic one
-      error = (e as Error).message;
+      // a saved pairing that no longer fits the drawing: say so, and animate what of it still does (without the shifts
+      // and slides that don't fit), or else the automatic one
       flat = false;
-      const less: StepConfig[] = [{ ...cfg, slides: undefined }, { ...cfg, shifts: undefined }, { ...cfg, slides: undefined, shifts: undefined }];
-      const rest = less.find((c) => { if (!(c.pairs?.length || c.shifts?.length || c.slides?.length)) return false; try { resolve(c, A, Bdrawn, kind === 'turn'); return true; } catch { return false; } });
-      map = resolve(rest ?? {}, A, Bdrawn, kind === 'turn');
-      if (rest) saved = { kept: true, ...(cfg.exact ? { keptExact: true } : {}) };
+      const got = whatFits(cfg, A, Bdrawn, kind === 'turn', e as Error);
+      error = [...(stray && got.kept ? [stray] : []), ...got.notes].join(' ');
+      map = got.map;
+      if (got.kept) saved = { kept: true, ...(cfg.exact ? { keptExact: true } : {}) };
     }
     const { B, opt } = flatFit(A, Bdrawn, map);
     out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...(saved ?? keptNote(error)), ...(flat ? { flat: true } : {}), ...(tried ? { solid: tried } : {}) });

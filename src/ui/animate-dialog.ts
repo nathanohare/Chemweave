@@ -12,7 +12,7 @@ import { frame, framesSavedText, type FrameOptions } from '../morph/frame';
 import { paintFrame, framesBox } from '../morph/paint';
 import type { MScene } from '../morph/scene';
 import { atomNumbers, readMapping, writeMapping, MappingFileError } from '../morph/numbers';
-import { resolve, MappingError, type Mapping } from '../morph/mapping';
+import { resolve, standsBeside, usedAtoms, MappingError, type Mapping } from '../morph/mapping';
 import { TurnError } from '../morph/rotate';
 import { configOf, flatFit, keptText, solidTurn } from '../morph/clip';
 import { encodeGif } from '../morph/gif';
@@ -497,7 +497,7 @@ export class AnimateDialog {
     let hover: { side: 'A' | 'B'; key: string } | null = null;
     const pane = this.pairPane;
     pane.replaceChildren();
-    const introText = 'Click an atom on the left, then its match on the right; click a paired atom again to unpair it. Unpaired atoms are matched automatically unless you check the box. Red bonds break, green bonds form. Blue: your pairs; gray: automatic; orange: unmatched.';
+    const introText = 'Click an atom on the left, then its match on the right; click a paired atom again to unpair it. Unpaired atoms are matched automatically unless you check the box. Red bonds break, green bonds form. Blue: your pairs; gray: automatic; orange: unmatched; light gray: a by-product that fades out.';
     const row = el('div', 'animate-pair-canvases');
     const cA = el('canvas', 'animate-pair-canvas');
     const cB = el('canvas', 'animate-pair-canvas');
@@ -627,6 +627,7 @@ export class AnimateDialog {
       const unA = new Set(sm.unpairedStart), unB = new Set(sm.unpairedProduct);
       const mine = forced();
       const mineB = new Set(mine.values());
+      const fades = standsBeside(A, usedAtoms(A, map));
       for (const side of ['A', 'B'] as const) {
         const v = views[side];
         const sc = side === 'A' ? A : B;
@@ -668,8 +669,8 @@ export class AnimateDialog {
           if ((side === 'A' ? unA : unB).has(key)) ring(ctx, p, r, 'rgba(235, 130, 0, 0.9)');
           if (pending === key && side === 'A') ring(ctx, p, r * 1.5, 'rgba(40, 90, 220, 1)');
           if (lit) ring(ctx, p, r * 1.5, 'rgba(120, 60, 200, 0.9)');
-          // numbers: orange with no partner, blue for a pair you chose, grey for one matched automatically
-          ctx.fillStyle = (side === 'A' ? unA : unB).has(key) ? 'rgba(235, 130, 0, 1)' : (side === 'A' ? mine.has(key) : mineB.has(key)) ? 'rgba(40, 90, 220, 1)' : 'rgba(110, 110, 110, 1)';
+          // numbers: orange with no partner, blue for a pair you chose, gray for one matched automatically, light gray for one of a by-product that stands beside the step
+          ctx.fillStyle = (side === 'A' ? unA : unB).has(key) ? 'rgba(235, 130, 0, 1)' : (side === 'A' ? mine.has(key) : mineB.has(key)) ? 'rgba(40, 90, 220, 1)' : side === 'A' && fades.has(key) ? 'rgba(155, 155, 155, 1)' : 'rgba(110, 110, 110, 1)';
           ctx.fillText(nn(Number(key)), p.x + r * 0.9, p.y - r * 1.1);
         }
       }
