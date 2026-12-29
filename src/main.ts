@@ -418,7 +418,7 @@ import type { LiveProject as LiveProjectT } from './si/share/live';
 import type { Got as SiGotT, Saved as SiSavedT } from './si/share/session';
 import type { SharedFile as SharedFileT, Said as SiSaidT } from './ui/si-share';
 import { allowSiRead, type SiAccess } from './ui/doc-si';
-import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts, stepArrowNotes } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts, arrowWords, stepArrowNotes } from './io/chem-formats';
 import { askLabelClash, askStereoGroups, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
 import { askNumberConflicts } from './ui/number-conflicts';
 import { cellName, colOf, rowOf } from './sheet/refs';
@@ -4941,7 +4941,9 @@ async function assistantItems(): Promise<SendItem[] | null> {
       const text = ofPolymer.size || !species.every((r) => r.smiles)
         ? `reactants: ${alone('Starting material')}; reagents: ${alone('Reagent')}; products: ${alone('Product')}`
         : reactionSmiles({ reactants: ofRole('Starting material'), agents: ofRole('Reagent'), products: ofRole('Product') }, true);
-      lines.push(`Step ${i + 1}: ${text}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}`);
+      // (a no-go or equilibrium step reads as an ordinary reaction without its arrow)
+      const arrow = arrowWords(step.arrow);
+      lines.push(`Step ${i + 1}: ${text}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}${arrow ? `  (arrow: ${arrow})` : ''}`);
     }
     items.push({ id: 'scheme', label: steps.length === 1 ? 'the reaction step as reaction SMILES, with its conditions' : `the scheme's ${steps.length} steps as reaction SMILES, with their conditions`, text: [...lines, ...polymerNotes].join('\n'), on: !picked.length });
   }
@@ -5357,12 +5359,12 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   // (bonds an RXN file has no type for, said as Save As RXN and Copy as Molfile Text say them; V3000 is said above)
   const lost = as === 'rxn' ? molNoteSentences(rows.flatMap((r) => (r.molNotes ? [r.molNotes] : [])), { v3000: false }).map((s) => ` ${s}`).join('') : '';
   // (a no-go, dashed or equilibrium arrow too, which would be pasted elsewhere as an ordinary reaction: said as Save As RXN says it)
-  const arrow = (as === 'rxn' ? stepArrowNotes(got.step.arrow) : []).map((n) => ` ${n[0].toUpperCase()}${n.slice(1)}.`).join('');
+  const arrow = stepArrowNotes(got.step.arrow, as === 'rxn' ? undefined : 'a reaction SMILES').map((n) => ` ${n[0].toUpperCase()}${n.slice(1)}.`).join('');
   // (an RXN file has a polymer as one unit with its ends, which is said; a reaction SMILES says which atoms repeat)
   const polymers = as === 'rxn' ? rows.filter((r) => r.polymer) : [];
   // (by its name in the drawing, never by the formula of one unit with its ends)
   const units = polymersInOneUnit(polymers.map((r) => (r.name === r.formula ? '' : r.name)));
-  await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}`
+  await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}${arrow}`
     : why ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold ${why}.${units}${lost}${left}${arrow}` : `Copied the reaction as an RXN file.${units}${lost}${left}${arrow}`);
 }
 

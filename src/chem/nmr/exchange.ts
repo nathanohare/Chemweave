@@ -92,8 +92,8 @@ const WATERS_THEN_RATIO = /(^|[^\w.,:/])(D[2₂]O|H[2₂]O|deuterium oxide|water
 export function ratioAsOrder(text: string): string {
   const order = (first: string, second: string, m: string, n: string): string | null => {
     const heavy = (w: string) => /^d/i.test(w), [a, b] = [m, n].map((x) => Number(x.replace(',', '.')));
-    // (a pair of shifts, "D2O/H2O 4.79/3.61", makes no whole number of parts; past 100 they are volumes, "540/60")
-    if (heavy(first) === heavy(second) || Math.abs(a + b - Math.round(a + b)) > 0.005 || (a + b > 100.005 && !(Number.isInteger(a) && Number.isInteger(b)))) return null;
+    // (a pair of shifts, "D2O/H2O 4.79/3.61", makes no whole number of parts; past 100 they are volumes, "540/60", where one is past any shift)
+    if (heavy(first) === heavy(second) || Math.abs(a + b - Math.round(a + b)) > 0.005 || (a + b > 100.005 && !(Number.isInteger(a) && Number.isInteger(b) && Math.max(a, b) > 250))) return null;
     const water = heavy(first) ? b >= a : a >= b;
     return water ? 'H2O/D2O' : 'D2O/H2O';
   };

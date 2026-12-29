@@ -232,26 +232,48 @@ export async function cropPagesForSvg(pages: { items: Item[]; origin?: { x: numb
   return missed.count;
 }
 
+/** The boxes that a list's items take up, with room for what the bounds leave out (four numbers each), and those of the pieces of each path looked into. */
+interface Places { count: number; at: Float64Array; pieces: Map<number, { segs: Seg[]; at: Float64Array }[]> }
+const PLACES = new WeakMap<readonly Item[], Places>();
+/** (One whose place isn't known, a damaged file's, is on every page.) */
+const EVERYWHERE = [-Infinity, -Infinity, Infinity, Infinity];
+function placeOf(it: Item): number[] {
+  const b = itemBounds([it]);
+  if (!b) return EVERYWHERE;
+  // (a miter's point, and letters lower or higher than most)
+  const past = 1 + (it.kind === 'text' ? it.size : it.kind === 'path' ? (it.stroke?.width ?? 0) * (it.stroke?.join === 'miter' ? Math.max(2, (it.stroke.miter ?? 10) / 2) : 2) : 0);
+  return [b.x1 - past, b.y1 - past, b.x2 + past, b.y2 + past];
+}
+/** The places of a list's items, worked out once for all the pages that it is printed on. */
+function placesOf(items: readonly Item[]): Places {
+  const had = PLACES.get(items);
+  if (had?.count === items.length) return had;
+  const at = new Float64Array(items.length * 4);
+  items.forEach((it, i) => at.set(placeOf(it), i * 4));
+  const made: Places = { count: items.length, at, pieces: new Map() };
+  PLACES.set(items, made);
+  return made;
+}
+
 /**
  * The items a page shows, for printing: what lies outside its box is left out, so a drawing over many pages isn't written whole
  * on each. All the bonds of one color are recorded as one path: of a path, only the pieces on the page.
  */
 function onPage(items: readonly Item[], box: EmfBox): Item[] {
-  const out: Item[] = [];
-  const shows = (it: Item) => {
-    const b = itemBounds([it]);
-    // (room for what the bounds leave out: a miter's point, and letters lower or higher than most)
-    const past = 1 + (it.kind === 'text' ? it.size : it.kind === 'path' ? (it.stroke?.width ?? 0) * (it.stroke?.join === 'miter' ? Math.max(2, (it.stroke.miter ?? 10) / 2) : 2) : 0);
-    // (one whose place isn't known, a damaged file's, is left in)
-    return !b || !(b.x1 > box.x2 + past || b.x2 < box.x1 - past || b.y1 > box.y2 + past || b.y2 < box.y1 - past);
-  };
-  for (const it of items) {
-    if (!shows(it)) continue;
+  const out: Item[] = [], places = placesOf(items);
+  const shows = (at: Float64Array, i: number): boolean => !(at[i] > box.x2 || at[i + 2] < box.x1 || at[i + 1] > box.y2 || at[i + 3] < box.y1);
+  for (let i = 0; i < items.length; i++) {
+    if (!shows(places.at, i * 4)) continue;
+    const it = items[i];
     if (it.kind !== 'path') { out.push(it); continue; }
-    const pieces: Seg[][] = [];
-    for (const s of it.segs) { if (s.k === 'M' || !pieces.length) pieces.push([]); pieces[pieces.length - 1].push(s); }
-    const kept = pieces.filter((segs) => shows({ ...it, segs }));
-    out.push(kept.length === pieces.length ? it : { ...it, segs: kept.flat() });
+    let pieces = places.pieces.get(i);
+    if (!pieces) {
+      const parts: Seg[][] = [];
+      for (const s of it.segs) { if (s.k === 'M' || !parts.length) parts.push([]); parts[parts.length - 1].push(s); }
+      places.pieces.set(i, pieces = parts.map((segs) => ({ segs, at: Float64Array.from(placeOf({ ...it, segs })) })));
+    }
+    const kept = pieces.filter((x) => shows(x.at, 0));
+    out.push(kept.length === pieces.length ? it : { ...it, segs: kept.flatMap((x) => x.segs) });
   }
   return out;
 }

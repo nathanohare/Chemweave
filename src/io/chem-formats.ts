@@ -3546,10 +3546,18 @@ export function arrowHeld(r: Arrow): { kind: 'retro' | 'equilibrium' | 'resonanc
     : kind === 'resonance' ? headStyle !== 'full' : headStyle !== 'full' || tailStyle !== 'none';
   return { kind, plain: !!r.noGo || !!r.dipole || (r.line ?? 'solid') !== 'solid' || (kind !== 'retro' && (r.headType ?? 'solid') !== 'solid') || heads };
 }
-/** What an RXN file made of a step by hand (Copy Reaction as RXN) leaves out of its arrow, as Save As RXN says it. */
-export function stepArrowNotes(r: Arrow): string[] {
+/**
+ * What a step written by hand (Copy Reaction as RXN or as SMILES) leaves out of its arrow, as Save As RXN says it; `by` is
+ * what it is written as, where that is no file.
+ */
+export function stepArrowNotes(r: Arrow, by = 'this file'): string[] {
   const { kind, plain } = arrowHeld(r);
-  return [...equilibriumNote(kind === 'equilibrium' ? 1 : 0), ...plainArrowNote(plain ? 1 : 0)];
+  return [...equilibriumNote(kind === 'equilibrium' ? 1 : 0), ...plainArrowNote(plain ? 1 : 0)].map((n) => n.replace('this file', by));
+}
+/** What a step's arrow says that its species written as a reaction SMILES don't, in a few words ('' for an ordinary arrow). */
+export function arrowWords(r: Arrow): string {
+  const kind = r.shaftSpacing ? 'retrosynthetic' : r.equilibrium ? 'equilibrium' : r.tailStyle === 'full' ? 'resonance' : '';
+  return [r.noGo ? 'no-go, crossed out: the reaction does not take place' : '', r.line === 'dashed' ? 'dashed' : '', kind].filter(Boolean).join(', ');
 }
 /** A note for arrows a file holds no place for at all (CML: one outside a reaction). */
 const arrowsLeftNote = (n: number) => (n ? [`${n === 1 ? 'an arrow' : `${n} arrows`} outside the reaction left out (this file keeps an arrow only as a reaction)`] : []);

@@ -17,6 +17,7 @@ import { inkGeomXml, inkLnXml } from './ink-xml';
 import { addInkPart, inkAlt, inkXfrmXml, keptInks, type KeptInk } from './inkml';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { bookmarksOf, captionRefName, marksOnce } from '../document/bookmarks';
+import { flippedAsDrawn } from '../document/shown-figure';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { allHf, hfFieldText, numbersFor, pageTotalOf, plainSize, boxesWithoutPageFields, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
@@ -2306,11 +2307,29 @@ class DocxWriter {
       const want: PictureWant = { ...(svg ? {} : { svg: false }), ...(scale > 1 ? { scale } : {}) };
       pic = (await this.drawn.get(drawingKey(o.contents, [o.frame, want]), () => this.deps.picture(o.contents, this.t.drawingStyle, o.frame, want))) ?? null;
     } catch { pic = null; }
-    if (pic) { if (pic.note) this.deps.warn?.(pic.note); return pic; }
+    if (pic) { if (pic.note) this.deps.warn?.(pic.note); return await this.readableFlipped(o, pic).catch(() => null) ?? pic; }
     // (a figure still waiting for its structures has nothing to show)
     if (emptyContents(o.contents)) return null;
     this.deps.warn?.(PICTURE_STANDIN_NOTE);
     return placeholderPicture(o.contents, o.frame);
+  }
+
+  /**
+   * The picture of a figure flipped one way that has labels or words. Word turns the whole picture over, so its NH2 would be in
+   * mirror writing: the picture is made of the figure as it is seen here (flippedAsDrawn) and turned over, and Word's flip
+   * turns it back. The flip stays the figure's own, for opening it again. Null for a figure it isn't needed for, or that can't be made so.
+   */
+  private async readableFlipped(o: Extract<DocObject, { kind: 'drawing' }>, pic: NonNullable<Awaited<ReturnType<DocxDeps['picture']>>>): ReturnType<DocxDeps['picture']> {
+    const { svgToPng } = this.deps, { x, y, w, h } = pic, style = this.t.drawingStyle;
+    if (!svgToPng || !pic.svg) return null;
+    const seen = flippedAsDrawn(o, style, () => (x === undefined || y === undefined ? null : { x, y, w, h }));
+    const got = seen && await this.deps.picture(seen.contents, style, seen.frame);
+    // (a diagram's shapes go in as a group of the plain picture's size, so its picture has to keep that)
+    if (!got?.svg || (!o.contents.atoms.length && (Math.abs(got.w - w) > 0.5 || Math.abs(got.h - h) > 0.5))) return null;
+    const svg = mirroredSvg(got.svg, !!o.flipV);
+    if (!svg) return null;
+    const k = 300 / 72;
+    return { ...pic, w: got.w, h: got.h, svg, png: await svgToPng(svg, Math.max(1, Math.round(got.w * k)), Math.max(1, Math.round(got.h * k))) };
   }
 
   /**
@@ -3551,6 +3570,15 @@ function fillStill(r: TextRun, fill: string | undefined): boolean {
   const own = fill && /<w14:solidFill\b/.test(fill) ? /<w14:srgbClr\b[^>]*?\bw14:val="([0-9a-fA-F]{6})"/.exec(fill)?.[1] : undefined;
   const was = (keptRPr(r) as { fillBy?: string }).fillBy ?? (own && r.color ? `#${own}` : undefined);
   return was === undefined || (r.color ?? '').toLowerCase() === was.toLowerCase();
+}
+
+/** An SVG picture turned over left for right, or up and down (`down`), in its own place; null for one with no viewBox. */
+function mirroredSvg(svg: string, down: boolean): string | null {
+  const open = /<svg\b[^>]*>/.exec(svg), end = svg.lastIndexOf('</svg>');
+  const [x, y, w, h] = (/\bviewBox="([^"]*)"/.exec(open?.[0] ?? '')?.[1] ?? '').trim().split(/[\s,]+/).map(Number);
+  if (!open || end < 0 || ![x, y, w, h].every(Number.isFinite)) return null;
+  const from = open.index + open[0].length;
+  return `${svg.slice(0, from)}<g transform="matrix(${down ? `1 0 0 -1 0 ${2 * y + h}` : `-1 0 0 1 ${2 * x + w} 0`})">${svg.slice(from, end)}</g>${svg.slice(end)}`;
 }
 
 /** A picture's or drawing's turn and flips, as DrawingML's a:xfrm has them (rot in 60000ths of a degree). */
