@@ -618,7 +618,7 @@ export function listMarkers(paras: ParaStyle[]): (string | null)[] {
  */
 export function paragraphMarks(runs: TextRun[]): (TextRun | undefined)[] {
   const out: (TextRun | undefined)[] = [];
-  for (const r of runs) for (const ch of r.text) if (ch === '\n') out.push(r);
+  for (const r of runs) for (let n = paraCount(r.text); n > 1; n--) out.push(r);
   out.push(undefined);
   return out;
 }
