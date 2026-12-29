@@ -899,7 +899,7 @@ details.style-group > :not(summary) { margin-left: 12px; }
 .style-row .seg.seg-align { flex: none; }
 .style-row .seg.seg-align button { padding: 1px 2px; display: inline-flex; align-items: center; }
 .style-row .seg.seg-align button svg { width: 14px; height: 14px; }
-.style-row .seg.seg-align button.own[aria-checked='true'] { background: var(--accent); color: var(--accent-ink, #fff); }
+.style-row .seg.seg-align button.own[aria-checked='true'] { background: var(--accent); color: var(--on-accent); }
 .style-row select, .style-row input:is([type='number'], [type='text']) { width: 100%; padding: 2px 4px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
 .style-row input.style-font { padding-right: 18px; background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 4'%3E%3Cpath d='M0 0h6L3 4z' fill='%234f5768'/%3E%3C/svg%3E") no-repeat right 6px center / 6px 4px; }
 .style-row input.style-font:hover, .style-row input.style-font:focus-visible { border-color: var(--accent); }
@@ -1270,7 +1270,7 @@ dialog.feedback-dialog .muted { margin: 4px 0 10px; max-width: 62ch; }
 .feedback-visibility .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
 .feedback-visibility .seg button { border: 0; border-radius: 0; padding: 2px 10px; background: transparent; font-size: var(--fs-sm); min-height: 0; }
 .feedback-visibility .seg button + button { border-left: 1px solid var(--line); }
-.feedback-visibility .seg button[aria-checked='true'] { background: var(--accent); color: var(--accent-ink, #fff); }
+.feedback-visibility .seg button[aria-checked='true'] { background: var(--accent); color: var(--on-accent); }
 .feedback-picture { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--muted); margin-top: 6px; }
 .feedback-picture img { height: 40px; max-width: 120px; object-fit: contain; border: 1px solid var(--line); background: #fff; }
 .feedback-picture img[hidden] { display: none; }
@@ -3314,11 +3314,6 @@ dialog.cf-manage button:disabled:hover { filter: none; }
 .update-box[hidden] { display: none; }
 .update-box p { margin: 0; white-space: pre-line; }
 .update-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
-.whats-new-list { display: grid; gap: 6px; max-height: 40vh; overflow-y: auto; }
-.whats-new-list section { font-size: var(--fs-sm); }
-.whats-new-list ul { margin: 2px 0 0; padding-left: 16px; }
-.whats-new-list li { margin: 1px 0; }
-.whats-new-kind { margin-top: 4px; color: var(--muted, var(--text)); font-size: var(--fs-xs, 11px); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
 .update-progress { font-variant-numeric: tabular-nums; }
 .update-restart { max-width: 420px; padding: 12px 16px; }
 .update-restart p { margin: 0 0 8px; }
@@ -3628,6 +3623,41 @@ dialog.diagram-dialog { width: min(96vw, 1060px); max-height: 94vh; }
 @keyframes gw-here { from { background: var(--accent-soft); } to { background: transparent; } }
 .gw-hits li { margin: 3px 0; }
 @media (max-width: 640px) { .gw-list { display: none; } }
+/* What's New: a guide window with groups of changes that open and fold */
+.whats-new { width: min(1000px, calc(100vw - 32px)); height: min(760px, calc(100vh - 90px)); }
+.wn-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 4px 12px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.wn-bar button, .wn-page > p button { height: 22px; padding: 0 7px; border: 1px solid var(--line); border-radius: var(--r-control); background: none; color: var(--text); font: inherit; cursor: pointer; }
+.wn-bar button:hover, .wn-page > p button:hover { background: var(--hover, rgb(0 0 0 / 0.06)); }
+.wn-bar select { height: 22px; padding: 0 4px; font: inherit; }
+.wn-types { display: flex; flex-wrap: wrap; gap: 0 10px; }
+.wn-types label { display: inline-flex; align-items: center; gap: 4px; }
+.wn-by { display: inline-flex; align-items: center; gap: 6px; }
+.wn-by .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
+.wn-by .seg button { height: 20px; border: 0; border-radius: 0; }
+.wn-by .seg button[aria-checked='true'] { background: var(--accent); color: var(--on-accent); }
+.wn-status { margin-left: auto; font-variant-numeric: tabular-nums; }
+.whats-new .gw-list { flex-basis: 212px; }
+.whats-new .gw-list button { display: flex; justify-content: space-between; gap: 8px; padding: 3px 8px; }
+.whats-new .gw-list .muted { font-variant-numeric: tabular-nums; }
+.whats-new .gw-list .wn-all { margin-top: auto; color: var(--accent); }
+.wn-page { padding: 4px 14px 14px 10px; line-height: 1.4; }
+.wn-page h3, .wn-page h4 { margin: 0; font: inherit; }
+.wn-page h3 { position: sticky; top: -4px; background: var(--panel); font-size: var(--fs-lg); font-weight: 600; }
+.wn-page ul { margin: 0 0 4px; padding-left: 34px; }
+.wn-page li { margin: 2px 0; }
+.wn-page b { font-weight: 600; }
+.wn-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 4px; border: 0; border-radius: var(--r-control); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.wn-head:hover { background: var(--hover, rgb(0 0 0 / 0.06)); }
+.wn-part .wn-head { padding-left: 18px; font-weight: 600; color: var(--muted); }
+.wn-arrow { flex: none; width: 0; height: 0; border: 4px solid transparent; border-left: 5px solid currentColor; border-right: 0; }
+.wn-head[aria-expanded='true'] .wn-arrow { transform: rotate(90deg); }
+.wn-count { color: var(--muted); font-size: var(--fs-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
+.wn-version { padding: 0 4px; border: 1px solid var(--line); border-radius: var(--r-control); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.wn-page li.wn-more { list-style: none; }
+.wn-highlights { margin: 4px 0 6px; padding: 6px 10px 4px; border-left: 3px solid var(--accent); background: var(--accent-soft); }
+.wn-highlights h3 { position: static; background: none; }
+.wn-highlights ul { padding-left: 18px; }
+.wn-page mark { background: #ffe58a; color: #222; border-radius: 2px; }
 
 /* Help under a setting, right below its box */
 .ask-help { margin: -4px 0 10px; font-size: 0.92em; max-width: 34em; }
