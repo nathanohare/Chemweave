@@ -27,7 +27,7 @@ import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline
 import { distinctChoices } from '../chem/template-choices';
 import { untinted } from '../chem/pi-orbitals';
 import { angleOfDir, labelGap, lobeLine, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook, type OrbitalStyle } from '../chem/orbitals';
-import { OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
+import { bondsBrought, OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
@@ -97,7 +97,7 @@ import { isChiralFlag } from '../chem/chiral-flag';
 import { displayForOrder, dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { boxKeepsKey } from './field-keys';
-import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
+import { sproutGroup, roomForRing, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
@@ -3345,24 +3345,14 @@ export class Editor {
     straightenAt(doc, id);
   }
 
-  /** Whether a ring can't share an atom, which takes two bonds of it: it has three bonds already, or is a carbon with a double or aromatic bond that would come to more than four. */
-  private noRingRoom(id: number): boolean {
-    const doc = this.doc, a = doc.atoms.get(id)!;
-    if (doc.degree(id) >= 3) return true;
-    if (a.z !== 6 || (a.label && a.label !== 'C')) return false;
-    let n = 0;
-    for (const b of doc.adj.get(id) ?? []) { const bd = doc.bonds.get(b)!; if (!outsideValence(bd)) n += bd.order; }
-    return n + 2 > 4;
-  }
-
   /**
    * The way the new bond goes that a ring dragged from an atom hangs on, as a click there makes one (ringClick):
-   * with Alt, or where the atom has no room for two more bonds (noRingRoom). The way it is dragged, or a free way when an
+   * with Alt, or where the atom has no room for two more bonds (roomForRing). The way it is dragged, or a free way when an
    * atom is there. Null: the ring shares the atom.
    */
   private ringBondDir(a: Atom, alt: boolean, dir: Vec): Vec | null {
     const doc = this.doc;
-    if (!alt && !this.noRingRoom(a.id)) return null;
+    if (!alt && roomForRing(doc, a.id)) return null;
     const L = bondLength(doc, a);
     return doc.atomsNear(add(a, mul(dir, L)), 0.5 * L).some((x) => x.id !== a.id && !x.multi) ? sproutDir(doc, a.id) : dir;
   }
@@ -3378,7 +3368,7 @@ export class Editor {
     } else if (h && h.kind === 'atom') {
       let a = doc.atoms.get(h.id)!;
       const L = bondLength(doc, a);
-      if (alt || this.noRingRoom(a.id)) a = sprout(doc, a.id, 1, 'solid', 6, undefined, this.pickableAtom);
+      if (alt || !roomForRing(doc, a.id)) a = sprout(doc, a.id, 1, 'solid', 6, undefined, this.pickableAtom);
       const dir = ringDir(doc, a.id);
       ids = placeRing(doc, ringOnAtom(a, dir, n, L), { aromatic, shiftPhase: shift, existing: [a.id], scale: a.s, like: a, ok: this.pickableAtom });
     } else {
@@ -3432,6 +3422,8 @@ export class Editor {
       // a ligand goes on the metal however many bonds it has already
       if (t.onMetal) byBond = false;
       else if (!byBond && doc.degree(a.id) >= 3) byBond = true;
+      // (a hydroxyl's O and an ether's have no room for a ring's two bonds, as with the ring tools; Alt asks for the atom itself)
+      else if (!byBond && !alt && !roomForRing(doc, a.id, bondsBrought(t))) byBond = true;
       const dir = cursor && dist(cursor, a) > L * 0.3 ? norm(fromAngle(snapAngle(angleOf(sub(cursor, a))))) : byBond ? sproutDir(doc, a.id) : ringDir(doc, a.id);
       return distinctChoices(doc, t, rank(atomPlacements(t, a, dir, L, byBond), new Set([a.id])).map((pl): TemplateChoice => (
         byBond ? { pl, existing: new Map(), bondFrom: a.id, scale: a.s } : { pl, existing: new Map([[t.attach, a.id]]), scale: a.s })), true, this.pickableAtom);
@@ -10320,7 +10312,7 @@ export class Editor {
     const hot = this.markedHot();
     this.doc.lastMark = undefined;
     if (hot) { this.sel = emptySel(); this.setKeyHot(hot); }
-    // (what the step hid again, as Hide done over leaves it: not shown, so not selected, for Delete to take)
+    // (what the step hid or locked again, as Hide or Lock done over leaves it: not selected, for Delete to take)
     this.dropHiddenFromSelection();
     this.changed();
   }
@@ -11597,20 +11589,20 @@ export class Editor {
   }
 
   /**
-   * Take what is hidden (in the Selection Pane: a shape's or text's Hide, or a ChemDraw object's, OleMark.hidden)
-   * out of the selection, so Delete, Cut and the arrow keys can't change something that isn't drawn. Called after
-   * the Selection Pane hides something.
+   * Take what is hidden or locked (in the Selection Pane: a shape's or text's Hide or Lock, or a ChemDraw object's
+   * OleMark.hidden) out of the selection, so Delete, Cut and the arrow keys can't change something that isn't drawn or
+   * that clicks pass through. Called after the Selection Pane hides or locks something.
    */
   dropHiddenFromSelection(): void {
     const d = this.doc, s = this.sel;
     const gone = (ids: Set<number>, hidden: (id: number) => boolean) => { let n = 0; for (const id of [...ids]) if (hidden(id)) { ids.delete(id); n++; } return n; };
-    // (and the text and arrows of a figure hidden with them, figureHeld)
-    const held = figureHeld(d).hidden;
+    // (and the text and arrows of a figure hidden or locked with them, figureHeld)
+    const held = figureHeld(d).locked;
     const dropped = gone(s.atoms, (id) => { const a = d.atoms.get(id); return !!a && (oleHidden(a) || held.atoms.has(id)); })
       + gone(s.bonds, (id) => { const b = d.bonds.get(id); return !!b && (bondOleHidden(d, b) || held.atoms.has(b.a1) || held.atoms.has(b.a2)); })
       + gone(s.captions, (id) => { const c = d.captions.get(id); return !!c && (!!c.hidden || oleHidden(c) || held.captions.has(id)); })
       + gone(s.arrows, (id) => { const r = d.arrows.get(id); return !!r && (oleHidden(r) || held.arrows.has(id)); })
-      + gone(s.shapes, (id) => { const x = d.shapes.get(id); return !!x && (!!x.hidden || oleHidden(x)); });
+      + gone(s.shapes, (id) => { const x = d.shapes.get(id); return !!x && (!!x.hidden || !!x.locked || oleHidden(x)); });
     if (!dropped) return;
     this.activeHandle = null;
     this.requestOverlay();
