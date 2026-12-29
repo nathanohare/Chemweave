@@ -536,6 +536,9 @@ export function shownAs(doc: Doc, vr: ViewRing): RingView | null {
 
 // ------------------------------------------------------------------ redrawing
 
+/** How much of its face a branch with a stereocenter shows the reader at least (the cosine of its tilt). */
+const SEEN = 0.6;
+
 export interface RingLayout {
   /** New page position (and depth) of every atom that moves; `ring`: an atom of the ring drawn, whose depth is the shape's. */
   moves: Map<number, { x: number; y: number; depth?: number; ring?: boolean }>;
@@ -778,8 +781,33 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       const p = point(moves.get(x.at)!);
       const a = unit(sub3(point(moves.get(next)!), p));
       const b = unit(sub3(point(moves.get(prev)!), p));
-      const from = frame(unit(sub3(point(first), point(ring))), sub3(point(doc.atoms.get(next)!), point(ring)));
+      // (a branch moved out along the page to be clear of the ring, below, has its double bond drawn longer than it is: its depth says how it lies)
+      const drawn = sub3(point(first), point(ring)), flatLong = Math.hypot(drawn[0], drawn[1]), flatTrue = Math.sqrt(Math.max(0, L * L - drawn[2] * drawn[2]));
+      const axis: V3 = drawn[2] && flatLong > flatTrue && flatTrue > 0 ? [(drawn[0] / flatLong) * flatTrue, (drawn[1] / flatLong) * flatTrue, drawn[2]] : drawn;
+      const from = frame(unit(axis), sub3(point(doc.atoms.get(next)!), point(ring)));
       const to = frame(unit([-a[0] - b[0], -a[1] - b[1], -a[2] - b[2]]), a);
+      // (seen edge-on, a stereocenter in the branch would have its bonds in one line on the page, and its wedge would say nothing: such a branch is
+      // turned about the double bond until it is seen, on the side it was, and back again where it can be seen as it lies)
+      if (from && to && x.branch.some((id) => doc.adj.get(id)!.some((bid) => { const b = doc.bonds.get(bid)!; return isWedge(b.display) && b.a1 === id && b.a2 !== x.first; }))) {
+        const about = ([u, v, w]: V3[], t: number): V3[] => [u, v.map((c, j) => c * Math.cos(t) - w[j] * Math.sin(t)) as V3, w.map((c, j) => c * Math.cos(t) + v[j] * Math.sin(t)) as V3];
+        const beside = doc.neighbors(x.first).find((n) => n.id !== x.at);
+        if (beside) {
+          const d = sub3(point(beside), point(first)), dv = dot3(d, from[1]), dw = dot3(d, from[2]);
+          if (Math.abs(dv) > 1e-6) from.splice(0, 3, ...about(from, -Math.atan(dw / dv)));
+        }
+        const side = to[2][2] < 0 ? -1 : 1;
+        // (a double bond that points at the reader is first leaned into the page as far as that needs)
+        const flat = Math.hypot(to[0][0], to[0][1]), lean = Math.sqrt(1 - SEEN * SEEN);
+        if (Math.abs(to[0][2]) > lean && flat > 1e-6) {
+          const u: V3 = [(to[0][0] / flat) * SEEN, (to[0][1] / flat) * SEEN, Math.sign(to[0][2]) * lean], leaned = frame(u, to[1]);
+          if (leaned) to.splice(0, 3, ...leaned);
+        }
+        const most = Math.hypot(to[1][2], to[2][2]), want = Math.min(most, SEEN);
+        if (side * to[2][2] < want) {
+          const at = Math.atan2(side * to[1][2], side * to[2][2]), off = Math.acos(want / (most || 1));
+          to.splice(0, 3, ...about(to, at > 0 ? at - off : at + off));
+        }
+      }
       if (from && to) {
         const put = x.branch.map((id): V3 => {
           const d = sub3(point(doc.atoms.get(id)!), point(first));

@@ -196,6 +196,8 @@ const BRACKETED_UNIT = /\[ ?(mm ?Hg|torr|kPa|hPa|MPa|Pa|atm|mbar|[µμu]bar|bar|
 const BEFORE_DASH = /(\d+(?:\.\d+)?)( ?)(\^? ?[-−–]|\^)( ?)$/;
 /** A range's first number written with "to" ("10 to 12 mm Hg"). */
 const BEFORE_TO = /(?:^|[^\d.,])(\d+(?:\.\d+)?) ?to ?$/i;
+/** A range's first number with a power of ten of its own ("1.0e+2 - 2.0e+3 Pa", "1 x 10^2 to 3 x 10^2 Pa"): the number, then its power. */
+const BEFORE_POWER = /(?:^|[^\d.,])(\d{1,20}(?:\.\d{1,20})?)(?: ?[xX×] ?10 ?\^? ?|e)([-+−]?\d{1,3}) ?(?:[-−–]|to) ?$/i;
 /** What a unit conversion or a saturated-air figure says before its own pressure ("1 mg/L = 137.2 ppm at 25 °C 760 mm Hg"). */
 const CONVERSION = /\bppm\b|\bmg\/(?:l|cu ?m)\b|saturated air/i;
 /** "VP:" or "Vapor pressure" with no other number between it and the reading. */
@@ -255,8 +257,13 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
     // (as one number, 5e-324: calculated as 5 * 10 ** -324 the power of ten is too small to hold and gives 0)
     let v = sci ? Number(`${sci[1]}e${sci[2].replace('−', '-')}`) : Number(s);
     let at = m.index, low = v;
-    const dash = BEFORE_DASH.exec(before), to = BEFORE_TO.exec(before);
-    if (dash) {
+    const power = BEFORE_POWER.exec(before), dash = BEFORE_DASH.exec(before), to = BEFORE_TO.exec(before);
+    if (power) {
+      const from = Number(`${power[1]}e${power[2].replace('−', '-')}`);
+      if (from >= v) continue;
+      low = from;
+      at -= power[0].length - power[0].indexOf(power[1]);
+    } else if (dash) {
       const [all, lowText, gap, sign, gap2] = dash;
       const alone = !/[\d.,xX×] ?$/.test(before.slice(0, dash.index));
       if (lowText === '10' && alone && /^\d{1,2}$/.test(s) && sign !== '^' && (sign.startsWith('^') || (!gap && !gap2 && Number(s) < 10))) {

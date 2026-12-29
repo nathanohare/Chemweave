@@ -1,0 +1,206 @@
+// @vitest-environment jsdom
+//
+// Wrong chemistry read from drawings, arrows, reports and records (coordinators #2757).
+
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+import { createRequire } from 'node:module';
+import { Doc, type Arrow, type Atom } from '../src/model';
+import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
+import { leftOutStereo } from '../src/chem/left-out-stereo';
+import { bondHapto } from '../src/chem/hapto';
+import { makeRoomForPair } from '../src/chem/lone-pairs';
+import { pushArrow, pushEndAt, pushPins, type PushEnd } from '../src/chem/mechanism';
+import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
+import { plainMeasure } from '../src/chem/reaction';
+import { readVaporPressure } from '../src/chem/source-values';
+import { readQmOutput } from '../src/chem/qm-output';
+import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
+import { addMolfile } from '../src/io/chem-formats';
+import { readCdxml } from '../src/io/cdxml';
+import { build, systemOf } from './orbital-kit';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+const smilesOf = (doc: Doc): string => { const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys()).molblock); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
+
+/** A square planar metal with these ligands round it in order, each a chain of [element, order of the bond before it]. */
+function square(z: number, ligands: [number, number][][]): string {
+  const doc = new Doc();
+  doc.edit('Draw', () => {
+    const metal = doc.addAtom(0, 0, z).id;
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([x, y], i) => {
+      let last = metal;
+      ligands[i].forEach(([el, order], k) => { const a = doc.addAtom(x * 14 * (k + 1), y * 14 * (k + 1), el).id; doc.addBond(last, a, order); last = a; });
+    });
+  });
+  return leftOutStereo(drawnOutMolfile(doc, doc.atoms.keys(), { coordination: true }).molblock);
+}
+
+describe('cis and trans square planar complexes', () => {
+  // (a cyanide, an alkynyl and a vinyl are X ligands, one electron each: Hartwig, Organotransition Metal Chemistry, 2010, ch. 1,
+  // so Pt with two of them and two ammines is Pt(II), d8, square planar)
+  it('are told apart with two cyanides, alkynyls or vinyls', () => {
+    const N: [number, number][] = [[7, 1]];
+    for (const x of [[[6, 1], [7, 3]], [[6, 1], [6, 3], [6, 1]], [[6, 1], [6, 2]]] as [number, number][][]) {
+      const cis = square(78, [x, x, N, N]), trans = square(78, [x, N, x, N]);
+      expect(cis).not.toBe('');
+      expect(cis).not.toBe(trans);
+    }
+  });
+  it('a carbonyl is still no such ligand: Pt(CO)2(NH3)2 with no charge is not Pt(II)', () => {
+    const CO: [number, number][] = [[6, 1], [8, 3]], N: [number, number][] = [[7, 1]];
+    expect(square(78, [CO, CO, N, N])).toBe('');
+  });
+});
+
+describe('a Cp ring with a group typed on one atom', () => {
+  it('keeps its minus with t-Bu and i-Pr as with tBu and iPr', () => {
+    const cp = (label: string) => {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const ring = Array.from({ length: 5 }, (_, i) => doc.addAtom(100 + 14 * Math.cos(1.2566 * i), 100 + 14 * Math.sin(1.2566 * i), 6, i ? {} : { label }).id);
+        ring.forEach((id, i) => doc.addBond(id, ring[(i + 1) % 5], 1.5, 'solid', { circle: true }));
+        bondHapto(doc, doc.addAtom(100, 150, 26).id, ring);
+      });
+      return smilesOf(doc);
+    };
+    expect(cp('C(tBu)')).toMatch(/\[c-\]/);
+    expect(cp('C(t-Bu)')).toBe(cp('C(tBu)'));
+    expect(cp('C(i-Pr)')).toBe(cp('C(iPr)'));
+  });
+});
+
+describe('Lone Pair', () => {
+  // (no source needed: boron has three valence electrons, all in its three bonds)
+  it('changes nothing on a neutral boron with three bonds, or a boron radical', () => {
+    const at = (bonds: number[], more: Partial<Atom> = {}) => {
+      const doc = new Doc();
+      return doc.edit('Draw', () => {
+        const b = doc.addAtom(100, 100, 5, more).id;
+        bonds.forEach((order, i) => doc.addBond(b, doc.addAtom(100 + 14 * Math.cos(i * 2), 100 + 14 * Math.sin(i * 2), 6).id, order));
+        const was = smilesOf(doc), did = makeRoomForPair(doc, b, (id, to) => doc.updateAtom(id, { charge: to }));
+        return [did, smilesOf(doc) === was];
+      });
+    };
+    expect(at([1, 1])).toEqual([false, true]);
+    expect(at([1, 2])).toEqual([false, true]);
+    expect(at([1, 1], { radical: 'doublet' })).toEqual([false, true]);
+  });
+});
+
+const ARROW: Omit<Arrow, 'id'> = { tail: { x: 0, y: 0 }, head: { x: 1, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 };
+/** Atoms at places with bonds, and arrows between ends. */
+function step(atoms: [number, Partial<Atom>, number, number][], bonds: [number, number, number][], arrows: (ids: number[], bondIds: number[]) => [PushEnd, PushEnd][]) {
+  const doc = new Doc();
+  doc.edit('Draw', () => {
+    const ids = atoms.map(([z, more, x, y]) => doc.addAtom(x, y, z, more).id), made = bonds.map(([a, b, o]) => doc.addBond(ids[a], ids[b], o).id);
+    for (const [from, to] of arrows(ids, made)) {
+      const p = pushArrow(doc, plainMeasure(doc), from, to, { addPair: true })!;
+      doc.addArrow({ ...ARROW, tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p) });
+    }
+  });
+  const r = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
+  const out = productDrawing(doc, r);
+  return { doc, out, errors: r.issues.filter((i) => i.level === 'error').map((i) => i.text) };
+}
+
+describe('Check Arrows', () => {
+  // (no source needed: N and O with a full octet and no empty orbital take no fifth or fourth bond)
+  it('refuses an arrow onto NH4+, NMe3+ or OH3+', () => {
+    for (const [z, label] of [[7, 'NH4+'], [8, 'OH3+'], [7, 'HNMe3+']] as const) {
+      const { errors } = step([[8, { charge: -1 }, 100, 100], [z, { label }, 130, 100]], [], ([o, n]) => [[{ kind: 'atom', id: o }, { kind: 'atom', id: n }]]);
+      expect(errors.length, label).toBeGreaterThan(0);
+    }
+  });
+  it('still takes one onto H3O+’s hydrogen or a CH3+', () => {
+    expect(step([[8, { charge: -1 }, 100, 100], [6, { label: 'CH3+' }, 130, 100]], [], ([o, n]) => [[{ kind: 'atom', id: o }, { kind: 'atom', id: n }]]).errors).toEqual([]);
+  });
+  it('refuses a second pair from a labeled amine, which has one', () => {
+    const two = (label: string) => step([[7, { label }, 100, 100], [1, { charge: 1 }, 130, 100], [1, { charge: 1 }, 70, 100]], [], ([n, a, b]) => [[{ kind: 'atom', id: n }, { kind: 'atom', id: a }], [{ kind: 'atom', id: n }, { kind: 'atom', id: b }]]).errors;
+    expect(two('NMe3')).toEqual([expect.stringContaining('than it has lone pairs')]);
+    expect(two('OMe2')).toEqual([]);
+  });
+  it('drops an R or S read from a file where an arrow changes the atom’s bonds and not its charge', () => {
+    const { out, errors } = step([[8, { charge: -1 }, 80, 100], [6, { stereoLabel: 'R' } as Partial<Atom>, 100, 100], [35, {}, 120, 100], [6, {}, 100, 80], [7, {}, 100, 120]], [[1, 2, 1], [1, 3, 1], [1, 4, 1]],
+      ([o, c, br], [cBr]) => [[{ kind: 'atom', id: o }, { kind: 'atom', id: c }], [{ kind: 'bond', id: cBr }, { kind: 'atom', id: br }]]);
+    expect(errors).toEqual([]);
+    expect([...out!.atoms.values()].filter((a) => a.stereoLabel)).toEqual([]);
+  });
+});
+
+describe('a curved arrow on an η²-alkene', () => {
+  it('starts at the C=C, not at the point in its middle', () => {
+    const doc = new Doc();
+    const cc = doc.edit('Draw', () => {
+      const [a, b, m] = [doc.addAtom(100, 100, 6).id, doc.addAtom(100, 114, 6).id, doc.addAtom(130, 107, 78).id], id = doc.addBond(a, b, 2).id;
+      bondHapto(doc, m, [a, b]);
+      return id;
+    });
+    expect(pushEndAt(doc, plainMeasure(doc), { x: 100, y: 107 })).toEqual({ kind: 'bond', id: cc });
+  });
+});
+
+describe('a vapor pressure range written with powers of ten', () => {
+  // (no source needed: made-up readings; 1.0e+2 is 100)
+  it.each([
+    ['1.0e+2 - 2.0e+3 Pa at 25 °C', 100, 2000], ['1.0 x 10^2 to 2.0 x 10^3 Pa', 100, 2000], ['1.0X10+2-2.0X10+3 Pa', 100, 2000], ['1.0e-3 - 2.0e-2 mm Hg', 0.001, 0.02], ['5e2–1e3 Pa', 500, 1000],
+  ])('%s', (text, low, v) => { expect(readVaporPressure(text)).toMatchObject({ low, v }); });
+});
+
+describe('an ORCA output', () => {
+  it('is read past a dummy or ghost atom', () => {
+    // (water, with a place that has no nucleus in the middle: no source needed, the coordinates are only read back)
+    for (const ghost of ['  DA     1.000000    1.000000    1.000000', '  C:     1.000000    1.000000    1.000000', '  C :    1.000000    1.000000    1.000000']) {
+      const text = ['                                 * O   R   C   A *', '|  1> ! B3LYP def2-SVP', '---------------------------------', 'CARTESIAN COORDINATES (ANGSTROEM)', '---------------------------------',
+        '  O      0.000000    0.000000    0.117000', ghost, '  H      0.000000    0.757000   -0.469000', '  H      0.000000   -0.757000   -0.469000', '', 'FINAL SINGLE POINT ENERGY       -76.300000000000', '                             ****ORCA TERMINATED NORMALLY****', ''].join('\n');
+      const r = readQmOutput(text, 'water.out')!;
+      expect(r.atoms.map((a) => a.el), ghost).toEqual(['O', 'H', 'H']);
+    }
+  });
+});
+
+describe('a π system beside a P or S drawn with a double bond', () => {
+  const electrons = (sites: Parameters<typeof build>[0], bonds: Parameters<typeof build>[1], ids: number[]) => { const { doc, atoms } = build(sites, bonds), s = systemOf(doc, ids.map((i) => atoms[i])); return ids.map((i) => s.atoms.find((a) => a.id === atoms[i])?.electrons ?? null); };
+  // (a stabilized ylide's carbon is a carbanion, its pair shared with the C=O: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 27)
+  it('a stabilized ylide has the same electrons drawn P=C as P⁺–C⁻', () => {
+    const plus = electrons([{ z: 15, charge: 1 }, { charge: -1 }, {}, { z: 8 }, {}, {}, {}], [[0, 1, 1], [1, 2, 1], [2, 3, 2], [0, 4, 1], [0, 5, 1], [0, 6, 1]], [1, 2, 3]);
+    expect(plus).toEqual([2, 1, 1]);
+    expect(electrons([{ z: 15 }, {}, {}, { z: 8 }, {}, {}, {}], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [0, 4, 1], [0, 5, 1], [0, 6, 1]], [1, 2, 3])).toEqual(plus);
+    expect(electrons([{ z: 16 }, {}, {}, { z: 8 }, {}, {}], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [0, 4, 1], [0, 5, 1]], [1, 2, 3])).toEqual(plus);
+  });
+  it('a thioketone’s C=S is still a double bond', () => {
+    expect(electrons([{}, {}, {}, { z: 16 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2]], [0, 1, 2, 3])).toEqual([1, 1, 1, 1]);
+  });
+});
+
+describe('a chair or boat with a C=C on it', () => {
+  // (no source needed: made-up structures, each turned and read back as the SMILES it was drawn from)
+  const canonical = (smi: string) => { const m = RDKit.get_mol(smi); try { return m.get_smiles() as string; } finally { m.delete(); } };
+  it.each(['C[C@H](O)C=C1CCCCC1', 'C[C@H](O)/C=C1/CCC[C@H](C)C1', 'C[C@H](O)N=C1CCCCC1', 'C[C@H](O)CC=C1CCCCC1', 'C1CCCCC1=CC2C[C@H](C)CO2', 'C[C@H](Cl)[C@@H](O)C=C1CCCCC1'])('keeps the configuration of its branch at every place on the ring: %s', (smi) => {
+    const mol = RDKit.get_mol(smi);
+    mol.set_new_coords(true);
+    const molblock = mol.get_molblock();
+    mol.delete();
+    for (const first of ['chair', 'chair-flip', 'boat'] as RingStep[]) for (const turn of ['cw', 'ccw'] as RingStep[]) {
+      const doc = new Doc();
+      doc.bulk(() => addMolfile(doc, molblock, 200, 200));
+      const go = (s: RingStep) => { const r = viewRingOf(doc, doc.atoms.keys()); if ('why' in r) throw new Error(r.why); doc.edit('Turn', () => stepRing(doc, r.ring, s)); return smilesOf(doc); };
+      const read = [go(first), ...Array.from({ length: 6 }, () => go(turn)), go('flat')];
+      expect(new Set(read), `${first} ${turn}`).toEqual(new Set([canonical(smi)]));
+    }
+  });
+});
+
+describe('a table cell in a CDXML file', () => {
+  /** A one-cell table with a label of one node, its charge on the node, on an atom of its inner fragment, or nowhere. */
+  const cell = (node: string, inner: string) => readCdxml(`<?xml version="1.0"?><CDXML BondLength="14.4" LabelSize="10" CaptionSize="10"><page id="1"><table id="2" BoundingBox="0 0 80 40"><page id="3" BoundingBox="0 0 80 40" BoundsInParent="0 0 80 40"><fragment id="4"><n id="5" p="40 20" NodeType="Fragment"${node}>`
+    + `<fragment id="6"><n id="7" p="40 20" Element="5" NumHydrogens="0"${inner}/><n id="8" p="50 20" Element="9"/><n id="9" p="30 20" Element="9"/><n id="10" p="40 30" Element="9"/><n id="11" p="40 10" Element="9"/><b id="12" B="7" E="8"/><b id="13" B="7" E="9"/><b id="14" B="7" E="10"/><b id="15" B="7" E="11"/></fragment>`
+    + `<t p="36 24"><s font="3" size="10" face="96">BF4</s></t></n></fragment></page></table></page></CDXML>`).doc;
+  // (tetrafluoroborate, BF4−: PubChem CID 26255)
+  it('keeps an ion written as a label a structure where its charge is only on an atom inside the label', () => {
+    const onNode = cell(' Charge="-1"', ' Charge="-1"'), inside = cell('', ' Charge="-1"');
+    for (const doc of [onNode, inside]) expect([...doc.atoms.values()].map((a) => [a.label, a.charge])).toEqual([['BF4', -1]]);
+  });
+});
