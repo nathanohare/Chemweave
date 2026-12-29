@@ -1495,7 +1495,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (and one inside a contracted label's group, the [NH3], [OH2] or [PH3] of [Pd](Cl)[NH3], which its
       // SMILES can only join by an ordinary bond: else it would lose a hydrogen. Written as a drawn line from such a
       // ligand is, a coordination bond, for the engine too; #1503)
-      if (g && !carbonyl) g = (a.group ? givenPairs(g, '', { files: true, ext: own }) : givenPairs(g, a.label, { files: files || opts.coordination, ext: own - later, later: laterAt })) ?? g;
+      if (g && !carbonyl) g = (a.group ? givenPairs(g, '', { files: true, ext: own }) : givenPairs(g, a.label, { files: files || opts.coordination, ext: own - later, later: laterAt, charge: a.charge })) ?? g;
       // (a diazoalkane's lone pair given to aluminum, gallium or indium is an ate complex's bond: its +
       // charge, added below, goes on the end N, which has none left, C=N⁺=N–Al⁻)
       const between = labelBridge(doc, a), bridge = charged.has(id) && between?.gives === undefined ? null : between;

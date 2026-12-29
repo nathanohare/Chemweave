@@ -746,7 +746,8 @@ function sameEndGroup(doc: Doc, e: number, x: number, y: number, far: number): b
       kids.push(`${b.order}${stereoSense(b) ?? ''}${key(n, id, path)}`);
       path.delete(n);
     }
-    return `(${a.z}|${a.label ?? ''}|${a.charge ?? 0}|${a.isotope ?? 0}|${a.radical ?? 0}${kids.sort().join('')})`;
+    // (a methyl typed Me is the one drawn as a line's end)
+    return `(${a.z}|${/^(?:Me|CH3|H3C)$/.test(a.label ?? '') ? '' : a.label ?? ''}|${a.charge ?? 0}|${a.isotope ?? 0}|${a.radical ?? 0}${kids.sort().join('')})`;
   };
   return key(x, e, new Set([x])) === key(y, e, new Set([y]));
 }

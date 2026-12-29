@@ -58,7 +58,19 @@ describe('a disulfide in a complex\'s label', () => {
     // (a sulfate beside a peroxide stays a sulfate: sulfur on four oxygens, not on the metal)
     expect(fileBonds(typed('Pt(O2)SO4')).filter((b) => /S/.test(b)).length).toBe(4);
     expect(fileBonds(typed('Pt(O2)SO4')).some((b) => /Pt.*S|S.*Pt/.test(b))).toBe(false);
-    expect(counted('(S2)Pt(PPh3)2')).toEqual(counted('Pt(S2)(PPh3)2'));
+    for (const [first, last] of [['(S2)Pt(PPh3)2', 'Pt(S2)(PPh3)2'], ['(Se2)Pt(PPh3)2', 'Pt(Se2)(PPh3)2'], ['(S4)Pt(PPh3)2', 'Pt(S4)(PPh3)2']]) expect(counted(first), first).toEqual(counted(last));
+    // (another ligand after it, and a sulfide in brackets of its own: neither makes the sulfurs one chain)
+    for (const [label, chain, held] of [['[MoOS(S2)(bipy)]', 1, 2], ['[W(S)(S2)(S4)]2-', 4, 4]] as const) {
+      const got = fileBonds(typed(label));
+      expect([got.filter((b) => b === 'S-S').length, got.filter((b) => /^(?:Mo|W)-S$/.test(b)).length, got.filter((b) => /^(?:Mo|W)=S$/.test(b)).length], label).toEqual([chain, held, 1]);
+    }
+  });
+});
+
+describe('a sulfide beside a peroxide on a metal', () => {
+  it('counts as X2, as the file has it', () => {
+    // no source needed: two sulfides, S2−, and one peroxide, O2 2−, or one and two, on a neutral metal make 6+
+    for (const label of ['MoS2(O2)', 'MoS(O2)2', 'WS2(O2)']) expect(counted(label)[0], label).toBe(6);
   });
 });
 
@@ -69,6 +81,17 @@ describe('dioxygen on a cobalt(II) complex', () => {
       expect(counted(label)[0], label).toBe(3);
       expect(counted(label)[1], label).toContain('O2 X');
       expect(fileBonds(typed(label)).filter((b) => /^(?:Co\W+O|O\W+Co)$/.test(b)).length - (/salen/.test(label) ? 2 : 0), label).toBe(1);
+    }
+    // (bonded to it, with the unpaired electron on the far oxygen: not O2 on its own beside it, nor a neutral O2 giving a pair)
+    for (const label of ['Co(TPP)(O2)', 'Co(salen)(O2)', 'CoCl2(O2)', '[Co(NH3)5(O2)]2+', '[Co(CN)5(O2)]3-']) {
+      expect(counted(label)[0], label).toBe(3);
+      expect(fileBonds(typed(label)).filter((b) => /^O\W+O$/.test(b)), label).toEqual(['O-O']);
+      expect(smilesOf(typed(label)), label).toMatch(/\[O\]\[?O\]?\[Co|\[Co[^\]]*\](?:\([^()]*\))*\(?\[?O\]?\[O\]/);
+    }
+    // (cobalt(0) and cobalt(I) hold a peroxide by both oxygens, [Co(en)2(O2)]+ as Greenwood and Earnshaw have the 1:1 adducts, section 14.2.1)
+    for (const label of ['Co(CO)2(O2)', 'CoCl(CO)(O2)', '[Co(en)2(O2)]+']) {
+      expect(counted(label)[1], label).toContain('O2 X2');
+      expect(fileBonds(typed(label)).filter((b) => /^(?:Co\W+O|O\W+Co)$/.test(b)), label).toEqual(['Co-O', 'Co-O']);
     }
     // Greenwood and Earnshaw, section 14.2.1: platinum's is a side-on peroxide
     expect(counted('Pt(O2)(PPh3)2')[0]).toBe(2);
@@ -82,6 +105,9 @@ describe('superoxide and disulfide(1−) from a file', () => {
     expect(read(true)).toBe('O₂−');
     expect(read(true, 'S')).toBe('S₂−');
     expect(read(false)).toBe('O2−');
+    // (the 2 and its sign lowered as one piece)
+    const one = readCdxml('<?xml version="1.0"?><CDXML><page><fragment><n id="5" p="100 100" NodeType="Fragment"><t p="96 104"><s font="3" size="10" face="1">O</s><s font="3" size="10" face="32">2−</s></t></n></fragment></page></CDXML>').doc;
+    expect([...one.atoms.values()][0].label).toBe('O₂−');
   });
 });
 
@@ -124,25 +150,27 @@ describe('a counted ion over an arrow with more after it', () => {
     // no source needed: each names a second reagent, which one structure can't stand for
     for (const more of ['XPhos', '2 M NaOH', '10 % Pd/C', '4 Å MS']) expect(over(`2 Cl− (aq) in water, ${more}`), more).toBeNull();
     expect(over('2 Cl− (aq) in water')).toMatch(/Cl2/);
+    // (how the step is run is no second reagent)
+    for (const more of ['pH 7', 'air', 'Ar', 'stirring', 'quant.', '2 steps', 'excess', 'MW']) expect(over(`2 Cl− (aq) in water, ${more}`), more).toMatch(/Cl2/);
     expect(over('2 Cl− (aq) at 25 °C, 2 h')).toMatch(/Cl2/);
   });
 });
 
 describe('two chairs joined by a bond', () => {
   it('keep the configuration as drawn, whichever is turned first', () => {
-    for (const display of ['wedge', 'hashWedge', 'solid'] as BondDisplay[]) for (const fromB of [false, true]) for (const seq of ['Bc Ac', 'Ac Bc', 'Bc Ac Bf Af', 'Bc Ac Bn']) {
+    for (const j of [3, 2]) for (const display of ['wedge', 'hashWedge', 'solid'] as BondDisplay[]) for (const fromB of [false, true]) for (const seq of ['Bc Ac', 'Ac Bc', 'Bc Ac Bf Af', 'Bc Ac Bn', 'Ab Bb', 'Bb Ab', 'Ac Bb Af']) {
       const doc = new Doc(), L = doc.style.bondLength;
       const hex = (cy: number) => { const r = Array.from({ length: 6 }, (_, k) => doc.addAtom(200 + L * Math.sin((k * Math.PI) / 3), cy - L * Math.cos((k * Math.PI) / 3)).id); r.forEach((id, k) => doc.addBond(id, r[(k + 1) % 6])); return r; };
       const [A, B] = doc.edit('Draw', () => {
         const a = hex(200), b = hex(200 + 3 * L);
-        if (fromB) doc.addBond(b[0], a[3], 1, display); else doc.addBond(a[3], b[0], 1, display);
+        if (fromB) doc.addBond(b[0], a[j], 1, display); else doc.addBond(a[j], b[0], 1, display);
         for (const [r, cy, k] of [[a, 200, 1], [b, 200 + 3 * L, 2]] as const) doc.addBond(r[k], doc.addAtom(200 + 2 * L * Math.sin((k * Math.PI) / 3), cy - 2 * L * Math.cos((k * Math.PI) / 3)).id, 1, 'wedge');
         return [a, b];
       });
       const was = smilesOf(doc);
       for (const s of seq.split(' ')) {
-        doc.edit('View', () => { stepRing(doc, (viewRingOf(doc, s[0] === 'A' ? A : B) as { ring: Parameters<typeof stepRing>[1] }).ring, ({ c: 'chair', n: 'flip', f: 'flat' } as const)[s[1] as 'c']); });
-        expect(smilesOf(doc), `${display} ${fromB} ${seq} at ${s}`).toBe(was);
+        doc.edit('View', () => { stepRing(doc, (viewRingOf(doc, s[0] === 'A' ? A : B) as { ring: Parameters<typeof stepRing>[1] }).ring, ({ c: 'chair', b: 'boat', n: 'flip', f: 'flat' } as const)[s[1] as 'c']); });
+        expect(smilesOf(doc), `${j} ${display} ${fromB} ${seq} at ${s}`).toBe(was);
       }
     }
   });
@@ -167,7 +195,10 @@ describe('a double bond with both groups of one end on the same side', () => {
     const doc = drawn(false);
     doc.edit('Clean Up', () => { const o = cleanUpOptions(doc, new Set(doc.atoms.keys()))[0]; for (const [id, p] of o.pos) doc.updateAtom(id, p); for (const [id, d] of o.displays) doc.updateBond(id, { display: d }); });
     expect(doc.bondBetween(1, 2)!.display).toBe('wavy');
-    // (one with two of the same group has no E or Z to say)
+    // (one with two of the same group has no E or Z to say, one of them typed or not)
+    const methyls = drawn(false, 6), typedOne = [...methyls.atoms.values()].find((a) => a.z === 17)!;
+    methyls.edit('Me', () => methyls.updateAtom(typedOne.id, { z: 6, label: 'Me' }));
+    expect(cleanUpOptions(methyls, new Set(methyls.atoms.keys()))[0].displays.get(methyls.bondBetween(1, 2)!.id) ?? 'solid').toBe('solid');
     const same = drawn(false, 17);
     expect(cleanUpOptions(same, new Set(same.atoms.keys()))[0].displays.get(same.bondBetween(1, 2)!.id) ?? 'solid').toBe('solid');
   });
@@ -241,9 +272,11 @@ describe('R/S labels the engine fails on after an edit', () => {
   it('are left out of a picture\'s drawing and a slide\'s', async () => {
     const doc = await edited(), part = embedDrawingOf(doc);
     // (while they are only being worked out, they stay)
+    expect(JSON.stringify(recordPicture(part)!.items)).toContain('(S)');
     expect(writeCdxml(part, { name: 'a.cdxml' })).toContain('(S)');
     expect(await stereoReady([part])).toBe(false);
     expect(writeCdxml(part, { name: 'a.cdxml' })).not.toMatch(/\(S\)|AS="S"/);
+    expect(JSON.stringify(recordPicture(part)!.items)).not.toContain('(S)');
     const zip = unzipSync(await writePptx({ size: { w: 960, h: 540 }, master: Deck.design(new Doc(), { w: 960, h: 540 }).master, slides: [{ id: 1, layout: 'blank', doc: part, notes: '' }] } as Parameters<typeof writePptx>[0],
       { async picture() { return { svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', png: new Uint8Array([1]), box: { x1: 0, y1: 0, x2: 9, y2: 9 } }; }, async svgToPng() { return new Uint8Array(); } } as unknown as Parameters<typeof writePptx>[1]));
     const all = Object.entries(zip).filter(([n]) => /\.(?:xml|svg)$/.test(n)).map(([, v]) => strFromU8(v)).join('\n');

@@ -457,8 +457,8 @@ function readFormula(body: string, written: number, complex = false): Species | 
     // are given, as the metal's bonds to them are
     // (only for a ligand written in brackets after the metal salt, PdCl2(MeCN)2: PdMeCN may as well be
     // methylpalladium cyanide, so it is left unread)
-    const given = bareDonor(body) ? null : givenPairs(g, body);
-    if (given && !stillOverValent(g, given, over)) { drawn = drawnComplex(g, body); g = given; dative = given; }
+    const given = bareDonor(body) ? null : givenPairs(g, body, { charge: ion });
+    if (given && !stillOverValent(g, given, over)) { drawn = drawnComplex(g, body, 0, undefined, ion); g = given; dative = given; }
     else {
       // a nitro group inside a formula (CH3NO2, PhNO2) is N⁺(=O)O⁻
       g = chargedNitro(g);
@@ -472,8 +472,8 @@ function readFormula(body: string, written: number, complex = false): Species | 
   // a neutral ligand on a metal (PdCl2(dppe), PtCl2(en)) gives it a lone pair: the bond takes
   // no H off the atom that gives it, which keeps the H it has as a free molecule
   if (!dative) {
-    dative = givenPairs(g, body);
-    if (dative) { drawn = drawnComplex(g, body); g = dative; }
+    dative = givenPairs(g, body, { charge: ion });
+    if (dative) { drawn = drawnComplex(g, body, 0, undefined, ion); g = dative; }
   }
   const h = writtenH(plain, !!dative);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
@@ -1046,6 +1046,9 @@ export function readReagent(name: string): Species | null {
   return m && m[1].split(/[,;]/).every((x) => USE.test(x.trim())) ? readSpecies(withoutPhase(bare.slice(0, m.index))) : null;
 }
 
+/** Words after a reagent that name no other one: how much there is of it, what it is kept under, and how the step is run. */
+const NO_REAGENT = /^(?:air|open flask|sealed tube|Ar|argon|N2|nitrogen|neat|dry|anhydrous|stir(?:ring|red)?|[µμ]w|MW|ice bath|buffer(?:ed)?|pH ?[=~≈<>]? ?\d+(?:\.\d+)?(?: buffer)?|quant\.?|cat\.?|excess|aq\.?|aqueous|sat\.?|saturated|conc\.?|dilute|\d+ (?:steps?|cycles?|times))$/i;
+
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read
  * (Copy Reaction as SMILES, Stoichiometry Table): such text stays text in the drawing's own formula
@@ -1065,7 +1068,7 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
   // (one with an amount or more in brackets, "PdCl2 (dppf)", or another counted ion, is a reagent too)
   const [piece, ...rest] = reagentPieces(text), next = rest[0], amount = (p: ReagentPiece) => p.equiv !== undefined || p.conc !== undefined;
   // (so is one that can't be read, "XPhos" or "2 M NaOH": only a condition or a yield is left off)
-  const left = (p: ReagentPiece) => !amount(p) && (isCondition(p.name) || isStepResult(p.name));
+  const left = (p: ReagentPiece) => !amount(p) && (isCondition(p.name) || isStepResult(p.name) || NO_REAGENT.test(p.name));
   const ion = (piece && amount(piece)) || !rest.every(left) ? null : countedIon(withoutPhase(text));
   if (ion) return ion;
   return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readReagent(piece.name);

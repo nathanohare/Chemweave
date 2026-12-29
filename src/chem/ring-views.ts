@@ -581,7 +581,7 @@ function facelessThere(doc: Doc, id: number, from: number): boolean {
   for (const bid of on) for (const ring of ringsThroughBond(doc, bid)) {
     if (ring.length !== 6 || ring.includes(from)) continue;
     const got = viewRingOf(doc, ring);
-    if (!('ring' in got) || !got.ring.subs.some((x) => x.at === id && x.first === from) || !shownAs(doc, got.ring)) continue;
+    if (!('ring' in got) || !got.ring.subs.some((x) => x.at === id && x.first === from) || (shownAs(doc, got.ring) ?? 'flat') === 'flat') continue;
     const faces = facesOf(doc, got.ring);
     return got.ring.subs.every((x) => x.at !== id || (faces.get(x.first) ?? 0) === 0);
   }
@@ -1152,8 +1152,9 @@ export function sheetOf(doc: Doc, ids: number[], xy?: Vec[]): Sheet | null {
     const [p, q] = got.map((k) => sub3(all[k], all[i]));
     return dot3(p, q) < -0.44 * Math.hypot(...p) * Math.hypot(...q);
   };
+  // (not a wavy bond that a chair or boat put on it, which says no face)
   const inPlane = ids.some((id, i) => possible.has(id) && near[i] && drawnFlat(i)
-    && (doc.atoms.get(id)!.hDot || (doc.adj.get(id) ?? []).some((bid) => stereoAnchor(doc, doc.bonds.get(bid)!) === id)));
+    && (doc.atoms.get(id)!.hDot || (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return stereoAnchor(doc, b) === id && !wavyFromShape(b); })));
   return inPlane ? { at: all, n, c, near } : null;
 }
 

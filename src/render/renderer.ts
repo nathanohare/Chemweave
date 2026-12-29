@@ -51,6 +51,7 @@ import { wholeSize } from './crop';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { figureHeld, atomDrawn } from '../editor/frames';
 import { pushAll } from '../io/min-max';
+import { staleStereoLabels } from '../io/stale-stereo';
 
 /** A run of objects of one kind in the drawing order (see editor/stacking.ts). */
 type StackRun = { kind: 'shape'; shapes: Shape[] } | { kind: 'arrow'; arrows: Arrow[] } | { kind: 'caption'; captions: Caption[] } | { kind: 'structure'; atoms: Set<number> };
@@ -1011,6 +1012,8 @@ export class Renderer {
    */
   private drawStereoLabels(ctx: CanvasRenderingContext2D, doc: Doc, atoms: Atom[], bonds: Set<Bond>, curFont: string): string {
     const info = doc.stereo;
+    // (a picture leaves out what a file of it does: a label the engine failed on after an edit, which may now be wrong)
+    const stale = info?.gaveUp ? staleStereoLabels(doc) : null;
     const place = this.stereoPlacer(doc);
     const draw = (text: string, p: PlacedLabel, color: string) => {
       const f = `${p.italic ? 'italic ' : ''}${p.size}px ${FONT_STACK}`;
@@ -1020,7 +1023,7 @@ export class Renderer {
     };
     for (const a of atoms) {
       if (a.attach || a.multi) continue;
-      const text = atomStereoText(a, info);
+      const text = stale?.has(`a${a.id}`) ? null : atomStereoText(a, info);
       if (text) draw(text, place.atom(a, text), '#000');
       else if (this.previewStereo && !a.showStereo && !a.stereoLabel) {
         const d = info?.atom(a.id);
@@ -1031,7 +1034,7 @@ export class Renderer {
     for (const b of bonds) {
       // double bonds (E/Z), and single bonds that are a chiral axis (Ra/Sa)
       if (b.hybrid || (b.order !== 2 && !b.stereoLabel && !info?.bond(b.id))) continue;
-      const text = bondStereoText(b, info);
+      const text = stale?.has(`b${b.id}`) ? null : bondStereoText(b, info);
       if (text) draw(text, place.bond(b, text), '#000');
       else if (this.previewStereo && !b.showStereo && !b.stereoLabel) {
         const d = info?.bond(b.id);

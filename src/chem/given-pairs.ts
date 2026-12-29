@@ -273,6 +273,26 @@ function sharedAtom(half: MiniGraph, metal: number): number {
 }
 
 /**
+ * The one O2 of a cobalt(II) complex, read as a peroxide on both oxygens, made the cobalt(III) superoxide it is, Co–O–O•, held by one
+ * oxygen: Co(salen)(O2) and Co(TPP)(O2) (R. D. Jones, D. A. Summerville and F. Basolo, Chem. Rev. 1979, 79, 139), as Electron Count has it
+ * (sideOnOxygen in electrons.ts). `given`: the atoms giving a metal their pair, which leave its oxidation state alone;
+ * `more`: the X of the bonds outside the label, and its charge. False when it is no such complex.
+ */
+function cobaltSuperoxide(g: MiniGraph, given: ReadonlySet<number>, more: number): boolean {
+  const metals = g.atoms.flatMap((a, i) => (isMetal(a.z) && !a.dummy ? [i] : [])), m = metals[0];
+  if (metals.length !== 1 || g.atoms[m].z !== 27) return false;
+  const on = (i: number) => g.bonds.filter((b) => b.a === i || b.b === i), far = (b: { a: number; b: number }, i: number) => (b.a === i ? b.b : b.a);
+  const held = on(m), ends = held.filter((b) => { const i = far(b, m), o = g.atoms[i]; return o.z === 8 && !o.charge && !o.hCount && on(i).length === 2 && on(i).every((x) => x.order === 1 && [8, 27].includes(g.atoms[far(x, i)].z)); });
+  if (ends.length !== 2) return false;
+  const x = held.reduce((t, b) => t + (ends.includes(b) || given.has(far(b, m)) || b.order > 3 ? 0 : b.order), g.atoms[m].charge + (g.atoms[m].hCount ?? 0) + more);
+  if (x !== 2) return false;
+  const far2 = far(ends[1], m);
+  g.bonds.splice(g.bonds.indexOf(ends[1]), 1);
+  g.atoms[far2] = { ...g.atoms[far2], hCount: 0, rad: 2 };
+  return true;
+}
+
+/**
  * A formula's graph with each neutral ligand written in it (dppe, en, cod, PPh3) given to its
  * metal as a lone pair, not a shared bond, so the atom giving it has the H it has as a free
  * molecule; null when there is none. A ligand is told by its atoms off the metal making up the
@@ -285,12 +305,12 @@ function sharedAtom(half: MiniGraph, metal: number): number {
  * files written before they did).
  * `ext`: the bond orders the label makes to the structure, all at its first atom (a C(O)Fe
  * acyl's carbon has one, so it is not carbon monoxide). `later`: those it makes at its later atoms, by
- * atom (one at the P of Ph3PPdCl leaves that P no lone pair to give).
+ * atom (one at the P of Ph3PPdCl leaves that P no lone pair to give). `charge`: the label's, set beside it.
  */
 /** Elements whose atom at its lowest valence keeps a lone pair (groups 15 to 17). */
 export const LONE_PAIR: ReadonlySet<number> = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
-export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; later?: ReadonlyMap<number, number>; chelates?: boolean | 'element'; sideOn?: boolean } = {}): MiniGraph | null {
+export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; later?: ReadonlyMap<number, number>; chelates?: boolean | 'element'; sideOn?: boolean; charge?: number } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   // (a dimer in brackets, [Rh(CO)2Cl]2: the ligands of each half on its own metal)
@@ -401,6 +421,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     given.add(i);
     changed = true;
   });
+  if (cobaltSuperoxide(d, given, (opts.ext ?? 0) + [...opts.later?.values() ?? []].reduce((t, n) => t + n, 0) + (opts.charge ?? 0))) changed = true;
   // the lone pair's bond to the metal is dative, which has no valence of its own: the engine gets
   // none (as for a drawn dative bond; kept, it would give the en's N four bonds and the COD's
   // carbon five, which the engine refuses), and a file a coordination bond from the atom giving it
@@ -520,8 +541,8 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
  * own written apart (dppf's iron, which would be left as a lone ion). `ext` and `later`: as
  * for givenPairs, a label's bond orders to the structure (Expand Label).
  */
-export function drawnComplex(g: MiniGraph, body: string, ext = 0, later?: ReadonlyMap<number, number>): MiniGraph | undefined {
-  const d = givenPairs(g, body, { files: true, ext, later });
+export function drawnComplex(g: MiniGraph, body: string, ext = 0, later?: ReadonlyMap<number, number>, charge = 0): MiniGraph | undefined {
+  const d = givenPairs(g, body, { files: true, ext, later, charge });
   if (!d) return undefined;
   const metal = (i: number) => isMetal(d.atoms[i].z) && !d.atoms[i].dummy;
   // each ligand's atoms: joined without passing a metal

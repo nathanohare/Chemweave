@@ -765,7 +765,9 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         if (low > 0) {
           let from = 0;
           const cut = runs.findIndex((r) => (from += r.text.length) > low);
-          if (runs[cut].sub && runs[cut].text === '2' && !runs[runs.length - 1].sub) runs[cut] = { ...runs[cut], text: '₂', sub: false };
+          const rest = runs.slice(cut + 1).filter((r) => r.text);
+          // (its sign lowered with it, in one piece, too)
+          if (runs[cut].sub && (rest.length ? runs[cut].text === '2' && !rest[0].sub : /^2[-−]$/.test(runs[cut].text))) runs[cut] = { ...runs[cut], text: runs[cut].text.replace('2', '₂'), sub: false };
         }
         shown = runs.map((r) => r.text).join('');
         let txt = shown;
