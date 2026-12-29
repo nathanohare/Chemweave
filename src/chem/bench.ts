@@ -406,9 +406,12 @@ function toKpa(v: number, unit: string): number {
   return v * 100; // bar
 }
 
-/** A refractive index (n, about 1.3–1.8) from text such as "1.5095 at 20 °C/D". */
+/** A solution's strength anywhere in a text, "1.3442 at 20 °C, 10% solution"; "100% solution" is the compound itself. */
+const OF_STRENGTH = /(?:^|[^\d.])(?!100 ?%)\d{1,3}(?:\.\d{1,3})? ?%[^;]{0,30}\b(?:solutions?|solns?|aq|aqueous|in water)\b/i;
+/** A refractive index (n, about 1.3–1.8) from text such as "1.5095 at 20 °C/D"; not a solution's. */
 export function readRefractiveIndex(texts: string[]): number | null {
-  for (const t of texts) {
+  for (const all of texts) {
+    const t = withoutSolutions(all).split(';').filter((part) => !OF_STRENGTH.test(part)).join(';');
     // (not the pressure, wavelength, temperature or density written with it, "at 1.01 atm: 1.3330")
     const m = /(?:^|[^\d.]|[^\d]\.)(1\.\d{2,5})\b(?!\s{0,2}(?:[°×]|x ?10|deg|(?:atm(?:ospheres?)?|m?bars?|mb|[hkm]?Pa|torr|mm|[nµμu]m|microns?|g)\b))/i.exec(t);
     if (m) return Number(m[1]);

@@ -779,7 +779,7 @@ export function rowFields(cells: Record<string, string>): Values {
       const m = (f === 'ee' ? /[<>≥≤]?\s*\d+(?:,\d{1,2}(?!\d)|\.\d+)?/ : /[<>≥≤]?\s*\d+(?:,\d(?!\d)|\.\d+)?/).exec(vv);
       // (after a bare "ee" a spaced hyphen is a dash, "ee - 94%", as in a text; a true minus is not)
       const minus = f === 'ee' && m && (/^[^\d]{0,3}\s/.test(m[0]) && !v.includes('−') ? /(?:^|[=:]|of)[<>≥≤]?[-−–]$/i : /(?:^|[=:([,;]|ee|e\.e\.|of)[<>≥≤]?[-−–]$/i).test(vv.slice(0, m.index).replace(/\s/g, ''));
-      if (m) vv = (minus ? (/^[<>≥≤]/.exec(vv.trim())?.[0] ?? '') + '−' : '') + m[0].replace(/\s+/g, '').replace(',', '.');
+      if (m) vv = (minus ? (/([<>≥≤])\s*[-−–]$/.exec(vv.slice(0, m.index))?.[1] ?? '') + '−' : '') + m[0].replace(/\s+/g, '').replace(',', '.');
     }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;
     if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(vv)); vv = ids.length ? ids[0] : vv; }

@@ -433,6 +433,8 @@ const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR
  */
 function isNucleus(text: string, at: number, end: number): boolean {
   const cid = text.slice(at, end);
+  // (a compound 2D, and "2D NMR of 3A" or "2D 1H–13C HSQC of 3A": two-dimensional)
+  if (/^[1-3]D$/.test(cid) && DIMENSIONS_AFTER.test(text.slice(end, end + 80))) return true;
   if (NUMBER_THEN_NUCLEUS.exec(cid)?.[0] !== cid) return false;
   const before = text.slice(Math.max(0, at - 40), at), after = text.slice(end, end + 60);
   if (/\{[^{}]*$/.test(before) || NMR_AFTER.test(after) || SPECTRUM_AFTER.test(after)) return true;
@@ -442,6 +444,7 @@ function isNucleus(text: string, at: number, end: number): boolean {
   if (next && NUMBER_THEN_NUCLEUS.test(next[2]) && (EXPERIMENT_AFTER.test(after.slice(next[0].length)) || (!SPACED_DASH.test(next[1]) && (next[2] !== cid || DASH.test(next[1]))))) return true;
   return !!last && NUMBER_THEN_NUCLEUS.test(last[1]) && !SPACED_DASH.test(last[2]) && (last[1] !== cid || DASH.test(last[2]));
 }
+const DIMENSIONS_AFTER = /^[\s-](?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE)(?![A-Za-z]))|^\s(?:\d{1,3}[A-Z][^.;]{0,30}|[a-z]{4,14}\s)(?:NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE)[^.;]{0,20}\s(?:of|for)\s/;
 // (each starts past a decoupling in braces, 13C{1H})
 const NMR_AFTER = /^(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
 const SPECTRUM_AFTER = /^(?:\s*\{[^}]*\})?(?:\s*[-‐‑−]\s*|\s+)[Ss]pectr(?:um|a)\b/;

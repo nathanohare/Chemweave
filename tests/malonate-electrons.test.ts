@@ -106,3 +106,17 @@ it('keeps a type set by hand, also one saved while malonate was counted as one X
     expect(ligandKey(c.ligands.find((l) => l.name === 'mal')!), key).toBe(key);
   }
 });
+
+it('gives one X to each of two metals it stands between, by any of its names', () => {
+  // (the drawing has one line to each metal: an anionic donor atom, X, on each)
+  for (const label of ['mal', 'malonate', 'malonato', 'cbdca', 'CBDCA', 'mnt', 'MNT']) {
+    const doc = new Doc();
+    const pt = doc.edit('Draw', () => {
+      const a = doc.addAtom(0, 0, 78).id, b = doc.addAtom(60, 0, 78).id, l = doc.addAtom(30, 30, 6, { label }).id;
+      doc.addBond(a, l, 1);
+      doc.addBond(b, l, 1);
+      return a;
+    });
+    expect(countElectrons(doc, pt).map((c) => c.ligands.map((x) => x.type)), label).toEqual([['X'], ['X']]);
+  }
+});

@@ -98,3 +98,16 @@ describe('an ee’s minus and "e.e." wherever an ee is read', () => {
     expect(parseValues('92%; - 94% ee').ee).toBe('94');
   });
 });
+
+it('two ee values of opposite signs are not one', () => {
+  for (const [t, ee] of [['ee = 94% (major), ee = −80% (minor)', '94% ee'], ['ee = −94% (major), ee = 80% (minor)', '−94% ee'], ['94% ee (major), −94% ee (minor)', '94% ee']]) {
+    const c = newCompound('1a', 'Example');
+    parseData(`${t}.`, c);
+    expect(c.values.ee?.value, t).toBe(ee);
+    expect(c.unrecognised.join(' '), t).toContain(t);
+  }
+  const one = newCompound('1a', 'Example');
+  parseData('ee = −94%, er 3:97.', one);
+  expect(one.unrecognised).toEqual([]);
+  expect(rowFields({ ee: 'ee = <−94%' }).ee).toBe('<−94');
+});

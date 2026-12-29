@@ -139,7 +139,9 @@ it('reads a thousand such lines, and one very long formula, without slowing down
 
 it('reads an ion printed as two halves as the dication', () => {
   // (decamethonium, C16H38N2 with 2+: PubChem CID 2968; its m/z is half its mass: (16 × 12 + 38 × 1.00782503 + 2 × 14.003074 − 2 × 0.00054858) / 2 = 129.1512)
-  const c = I.newCompound('1', 'Decamethonium bromide');
-  I.parseData('HRMS (ESI) m/z calcd for [(CH3)3N(CH2)5]₂²⁺ 129.1512; found 129.1510.', c);
-  expect(c.values.hrms).toMatchObject({ adduct: '[M]2+' });
+  for (const half of ['(CH3)3N(CH2)5', '(CH₃)₃N(CH₂)₅']) {
+    const c = I.newCompound('1', 'Decamethonium bromide');
+    I.parseData(`HRMS (ESI) m/z calcd for [${half}]₂²⁺ 129.1512; found 129.1510.`, c);
+    expect(c.values.hrms, half).toMatchObject({ adduct: '[M]2+' });
+  }
 });

@@ -2,6 +2,7 @@
 //
 // no source needed: the temperatures, densities and pressures are made up for the readers, which copy what is written.
 import { describe, expect, it, vi } from 'vitest';
+import { readRefractiveIndex } from '../src/chem/bench';
 import { pubchemCard, pubchemCompound, type Fetch } from '../src/chem/pubchem';
 import { benchValues } from '../src/ui/analysis-panel';
 
@@ -79,4 +80,13 @@ describe('the other values from PubChem', () => {
     const texts = { Density: ['Less dense than water', '10% solution: 1.03 g/mL'] };
     expect((await compound(texts)).density).toEqual(texts.Density);
   });
+});
+
+it('a refractive index of a solution is not the compound’s own', () => {
+  // (no source needed: made-up texts, only which of them is read is tested)
+  for (const t of ['1.3442 at 20 °C (10% solution)', '1.3442 at 20 °C, 10% solution', '1.3442 /10% aqueous solution/']) {
+    expect(readRefractiveIndex([t]), t).toBeNull();
+    expect(readRefractiveIndex([t, '1.5095 at 20 °C/D']), t).toBe(1.5095);
+  }
+  expect(readRefractiveIndex(['1.5095 (100% solution)'])).toBe(1.5095);
 });

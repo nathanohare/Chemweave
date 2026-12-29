@@ -60,6 +60,6 @@ describe('Sort by Number in a document', () => {
     expect(['3–4', '1E5–2E5', '2e', ''].map(firstNumber)).toEqual([3, 1e5, 2, null]);
     expect(['3e–3g', 'Compounds 3e–4b', '3e–5', '1.2e–3g', '3e–3 g'].map(firstNumber)).toEqual([3, 3, 3e-5, 1.2e-3, 3e-3]);
     const doc = { runs: [{ text: '1.2E–5\n0.001\n2E−7' }] };
-    expect(sortParagraphs(doc, 0, 2, { keys: [{ type: 'number' }] })?.runs.map((r) => r.text).join('')).toBe('2E−7\n1.2E–5\n0.001');
+    expect(sortParagraphs(doc as never, 0, 2, { keys: [{ type: 'number' }] })?.runs.map((r) => r.text).join('')).toBe('2E−7\n1.2E–5\n0.001');
   });
 });

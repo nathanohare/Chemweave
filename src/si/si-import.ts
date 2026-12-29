@@ -144,10 +144,10 @@ export function looksLikeName(text: string): boolean {
   return text.length > 2 && text.length <= 300 && [...text].some((c) => /\p{L}/u.test(c)) && !search(NOT_NAME, text) && !text.includes('. ');
 }
 
-/** The numbers ("3", "S4") that `ids` has with capital letters after them (3A, S4B), and its IDs with a small letter ("2a"): what capitalFits asks for. */
+/** The numbers ("3", "S4") that `ids` has with capital letters after them (3A, S4B), and its IDs that have a letter ("2a", "Int-4b"): what capitalFits and isIdLabel ask for. */
 export function capitalSeries(ids: Iterable<string>): Set<string> {
   const out = new Set<string>();
-  for (const id of ids) { const m = CAPITALS.exec(id); if (m) out.add(m[1]); else if (/^\d+[a-z]+$/.test(id)) out.add(id); }
+  for (const id of ids) { const m = CAPITALS.exec(id); if (m) out.add(m[1]); if (/[A-Za-z]/.test(id)) out.add(id); }
   return out;
 }
 const CAPITALS = /^(\D*\d+)([A-Z]+)/;
@@ -490,7 +490,8 @@ function countedOut(text: string): string {
     const bare = plainGroups(inside).replace(OXIDATION_STATE, '$1');
     const flat = bare.includes('(') ? groupsOut(bare, true) : bare;
     if (!/^(?:(?:\[\d{1,3}[A-Z][a-z]?\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][a-z]?)\d{0,4})+$/.test(flat)) return `${before}[(${inside})${n}]`;
-    if (loweredCharge(flat, n, whole.slice(Math.max(0, at - 80), at + all.length + 80))) return all;
+    // (with a charge of its own printed after it, ]₂⁴⁺, it is a count)
+    if (!/^\s?[•·]{0,2}\s?[²³⁴⁵⁶⁷⁸⁹2-9]/.test(whole.slice(at + all.length, at + all.length + 5)) && loweredCharge(flat, n, whole.slice(Math.max(0, at - 80), at + all.length + 80))) return all;
     return `${before}[${flat.replace(/(\[\d{1,3}[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g, (_a, el: string, c: string) => `${el}${Number(c || 1) * n}`)}]`;
   });
 }
@@ -644,7 +645,7 @@ function chargedByGroups(line: string, sign: string, charges: number, name: stri
   return [half, `${half}H`, `H${half}`].some((h) => chargedAtoms(h, sign, charges > 2) * 2 === charges);
 }
 /** Whether an ion is printed as twice what is in its brackets, with a charge of its own: […]₂²⁺. */
-const HALVES = /\bcalc[^₂]{0,200}[\])}]₂\s?[²⁴⁶246]\s?[+\-−–⁺⁻]/i;
+const HALVES = /\bcalc.{0,200}[\])}]₂\s?[²⁴⁶246]\s?[+\-−–⁺⁻]/i;
 /** How many atoms of a condensed ion have the bonds of a charged one: four on N, P, As or B, three on S. `others`: it has more than one. */
 function chargedAtoms(ion: string, sign: string, others: boolean): number {
   let depth = 0, found = 0;
@@ -1278,9 +1279,12 @@ export function eeDiffer(textIn: string): boolean {
   const ratio = (v: string): void => { const [a, b] = v.replace(/[<≤>≥\s]/g, '').split(':').map(Number); if (a + b > 0) ers.push((Math.abs(a - b) / (a + b)) * 100); };
   for (const m of finditer(RATIO_ER, text)) ratio(m.group('v')!);
   for (const m of finditer(rx('\\b(?:er|e\\.\\s?r\\.)\\s*[=:]?\\s*[<≤>≥]?\\s*(?P<v>\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?)', '', ownAfter, false), text)) ratio(m.group('v')!);
-  for (const m of finditer(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*%\\s*ee\\b|\\bee\\s*[=:]?\\s*[<≤>≥]?\\s*(?P<w>\\d+(?:\\.\\d+)?)\\s*%'), text)) ees.push(Number(m.group('v') ?? m.group('w')));
+  for (const m of finditer(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*%\\s*(?:ee\\b|e\\.\\s?e\\.)|\\b(?:ee|e\\.\\s?e\\.)\\s*(?:[=:]|of)?\\s*[<≤>≥]?\\s*(?P<s>[-−–]\\s?)?(?P<w>\\d+(?:\\.\\d+)?)\\s*%'), text)) {
+    const v = m.group('v'), minus = v ? minusBefore(text, m.index, v).includes('−') : m.group('s') && (/[=:]|of/.test(m[0]) || m.group('s')!.startsWith('−'));
+    ees.push(Number(v ?? m.group('w')) * (minus ? -1 : 1));
+  }
   // (an ee is worked from an er rounded to the last figure printed)
-  return ers.some((v) => Math.abs(v - ers[0]) > 0.01) || ees.some((v) => v !== ees[0]) || (ers.length > 0 && ees.length > 0 && Math.abs(ers[0] - ees[0]) > 1);
+  return ers.some((v) => Math.abs(v - ers[0]) > 0.01) || ees.some((v) => v !== ees[0]) || (ers.length > 0 && ees.length > 0 && Math.abs(ers[0] - Math.abs(ees[0])) > 1);
 }
 
 /** Which way round an er is, after it or before it: "3:97 er (S/R)", "er 3:97 (HPLC, R:S)", "er = 3:97 (90:10, hexanes/iPrOH) (S/R)", "S/R = 3:97 er"; not of a ratio of its own, "97:3 er (S/R 3:97)", nor of a ligand, "97:3 er (R/S-BINAP used)". */
@@ -1320,9 +1324,12 @@ export function parseEe(textIn: string): Values {
   if (m) value.value = minusBefore(text, m.index, m.group('v')!) + '% ee';
   else {
     // (an ee's minus, for the other enantiomer: "ee = −94%"; a hyphen or a dash is one only after "=" or ":", "ee – 94%" has a dash)
-    const minus = search(rx('\\b(?:ee|e\\.\\s?e\\.|enantiomeric\\s+excess)\\s*(?:(?:[=:]|of)\\s*(?P<w>[<≤>≥]?)\\s*[-−–]|−)\\s?(?P<v>\\d+(?:\\.\\d+)?)\\s*%'), text);
+    const signed = search(rx('\\b(?:ee|e\\.\\s?e\\.|enantiomeric\\s+excess)\\s*(?:(?:[=:]|of)\\s*(?P<w>[<≤>≥]?)\\s*[-−–]|−)\\s?(?P<v>\\d+(?:\\.\\d+)?)\\s*%'), text);
+    const plain = search(rx('\\b(?:ee|er|e\\.\\s?[re]\\.)\\s*[=:]?\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', '', ownAfter, false), text);
+    // (the first of the two, "ee = 94% (major), ee = −80% (minor)")
+    const minus = signed && plain && plain.index < signed.index ? null : signed;
     if (minus) value.value = `${minus.group('w') ?? ''}−${minus.group('v')}% ee`;
-    m = minus ? null : search(rx('\\b(?:ee|er|e\\.\\s?[re]\\.)\\s*[=:]?\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', '', ownAfter, false), text)
+    m = minus ? null : plain
       ?? search(RATIO_ER, text)
       ?? search(rx('enantiomeric\\s+(?:excess|ratio)\\b[^.;]*?(?:to\\s+be|=|:|of|was)\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', 'i'), text);
     if (m) {
@@ -2164,8 +2171,7 @@ export function analyse(paras: Para[]): ImportPlan {
   const last = (): Block => blocks[blocks.length - 1];
   let lastHeading = '', sectionForCompounds = '', compoundSeen = false;
   const allObjects: DocObject[] = [];
-  const cids: string[] = [];
-  let series: ReadonlySet<string> = new Set<string>();
+  const series = new Set<string>();
   for (const p of paras) {
     pushAll(allObjects, p.objects);
     const text = paraText(p);
@@ -2198,7 +2204,7 @@ export function analyse(paras: Para[]): ImportPlan {
         compoundSeen = true;
         sectionForCompounds = lastHeading || sectionForCompounds;
       } else if (!sectionForCompounds) sectionForCompounds = lastHeading;
-      if (kind === 'compound') { lastHeading = ''; cids.push(head[1]); series = capitalSeries(cids); }
+      if (kind === 'compound') { lastHeading = ''; for (const n of capitalSeries([head[1]])) series.add(n); }
       const blk: Block = { kind: kind as Block['kind'], head, headingPara: p, paras: [], objects: [...p.objects] };
       if (rest) blk.paras.push(rest);
       blocks.push(blk);
@@ -2574,7 +2580,8 @@ const LABEL = rx(`${STEREO}(?P<id>${ANY_ID})${STEREO_AFTER}`);
 /** A structure label: a compound ID (with its stereo prefix). `series`: the capitalSeries of the SI's compounds. */
 export const isIdLabel = (text: string, series?: ReadonlySet<string>): boolean => {
   const m = fullmatch(LABEL, strip(text));
-  return !!m && capitalFits(m.group('id')!, series);
+  // (one written as no other label is, Int-4b or s12, only where the SI has it)
+  return m ? capitalFits(m.group('id')!, series) : !!series?.has(strip(text));
 };
 
 /** A structure label's compound ID without its stereo prefix ("(S)-3a" → "3a"), as a compound heading's ID is. */

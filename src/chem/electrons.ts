@@ -217,9 +217,9 @@ function formulaRing(label: string): { l: number; x: number; hapto?: number } | 
  * (carboplatin's) and maleonitriledithiolate, by their usual abbreviations, those of the last two in capitals too, and malonate by its name (ChEBI 15792, malonate(2−);
  * ChEBI 31355, carboplatin; [Ni(mnt)2]− is Ni(III): Acta Crystallogr. 2011, E67, doi 10.1107/S1600536811042103).
  */
-const DIANION_NAMES: ReadonlySet<string> = new Set(['mal', 'cbdca', 'mnt']);
+const DIANION_NAMES: ReadonlySet<string> = new Set(['mal', 'cbdca', 'mnt', 'CBDCA', 'MNT', 'malonate', 'malonato', 'Malonate', 'Malonato']);
 /** The class of a ligand known by its name or formula. */
-const namedClass = (label: string): { l: number; x: number; hapto?: number } | undefined => LABEL_CLASS[label] ?? (DIANION_NAMES.has(label) || /^(?:CBDCA|MNT|[Mm]alonat[eo])$/.test(label) ? { l: 0, x: 2 } : formulaRing(label));
+const namedClass = (label: string): { l: number; x: number; hapto?: number } | undefined => LABEL_CLASS[label] ?? (DIANION_NAMES.has(label) ? { l: 0, x: 2 } : formulaRing(label));
 
 /** The atoms bonded to `id` (through ordinary bonds and through a ring's middle). */
 function neighbours(doc: Doc, id: number): number[] {
@@ -1780,6 +1780,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       if (!others && !a.group && !a.charge && plain.length === 1 && isDiazoAnion(a.label)) { share1(a.label, 1, plain); continue; }
       const acyl = !!others && !a.group && isCarbonylLabel(a.label);
       // (a malonate drawn with a line from each of its two O gives one X by each)
+      if (!acyl && !a.group && plain.length > 1 && DIANION_NAMES.has(a.label)) { for (const b of plain) share1(a.label, b.order, [b]); continue; }
       const known = acyl || (plain.length > 1 && DIANION_NAMES.has(a.label)) ? undefined : knownClass(a);
       if (known) {
         // A chelate of donors only (dppm, dppe) drawn to several metals gives its donors across them,

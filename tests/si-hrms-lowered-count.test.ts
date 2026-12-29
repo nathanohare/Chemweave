@@ -8,7 +8,7 @@ import { newPara, paraText, R } from '../src/si/si-import-read';
 // 1439.9995. Fullerene C60: PubChem CID 123591. Cyclooctadiene (COD) is C8H12: NIST Chemistry WebBook.
 const ion = (s: string): string => parseHrms(`HRMS (ESI) m/z calcd ${s}`)[2];
 const stored = (s: string) => {
-  const c = newCompound();
+  const c = newCompound('1', 'Example');
   parseData(s, c);
   return c.values.hrms;
 };
@@ -23,7 +23,7 @@ describe('HRMS: a lowered count after brackets', () => {
     expect(ion('for [Rh(COD)Cl]₂+ 491.9')).toBe('Rh2C16H24Cl2+');
   });
   it('stores the formula and the calculated mass', () => {
-    const c = newCompound();
+    const c = newCompound('1', 'Example');
     // (no source needed: 120 × 12, how the unit of mass is defined, less an electron, 0.00055)
     parseData('HRMS (ESI) m/z: calcd for [C60]₂+ 1439.9995; found 1439.9991.', c);
     expect(c.values.hrms).toMatchObject({ adduct: '[M]+', formula: 'C120' });
@@ -86,7 +86,7 @@ describe('HRMS: a lowered count after brackets', () => {
 it('leaves the brackets of an adduct of two molecules to the adduct', () => {
   // (aspirin, C9H8O4, PubChem CID 2244: monoisotopic mass 180.0423; 2 × 180.0423 + Na 22.9898 − 0.0005 = 383.0738)
   for (const f of ['[C9H8O4]₂ + Na', '(C9H8O4)₂Na+', '[C9H8O4]₂Na+']) {
-    const c = newCompound();
+    const c = newCompound('1', 'Example');
     parseData(`HRMS (ESI) m/z: [2M+Na]+ calcd for ${f} 383.0737; found 383.0730.`, c);
     expect(c.values.hrms, f).toMatchObject({ adduct: '[2M+Na]+', formula: 'C9H8O4' });
   }
@@ -96,4 +96,17 @@ it('reads a long text of brackets in a moment', () => {
   for (const t of ['[]'.repeat(3000) + '₂', '['.repeat(3000) + ']₂'.repeat(3000), '[C60]₂'.repeat(3000) + 'x']) expect(() => parseMFormulaAndCharge(t)).toThrow();
   parseHrms(`HRMS calcd for ${'[C60]₂'.repeat(3000)} 1`);
   expect(performance.now() - start).toBeLessThan(3000);
+});
+
+it('counts a group with a charge of its own printed after it', () => {
+  // (no source needed: 120 × 12 less four electrons, by four, is 359.9995)
+  const c = newCompound('1', 'Example');
+  parseData('HRMS (ESI) m/z calcd for [C60]₂⁴⁺ 359.9995; found 359.9990.', c);
+  expect(c.values.hrms).toMatchObject({ adduct: '[M]4+', formula: 'C120⁴⁺' });
+});
+it('reads thousands of lowered numbers in one paragraph in a moment', () => {
+  const runs = Array.from({ length: 20000 }, () => [R('calcd for [C60]'), { ...R('2'), valign: 'sub' as const }, R('+ 1; ')]).flat();
+  const start = performance.now();
+  expect(paraText(newPara(runs)).length).toBeGreaterThan(20000);
+  expect(performance.now() - start).toBeLessThan(2000);
 });

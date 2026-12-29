@@ -97,12 +97,14 @@ const ANALYSIS = /(?:\banal\.?|\belemental analysis)[\s:,]{0,3}$/i;
  * (paraMarkup) are as they were.
  */
 function matchingText(runs: Run[]): string {
-  let out = '', charge = 0;
+  // (`last`, the character before a run, kept by itself: taking it from a text still being put together copies the whole each time)
+  let out = '', charge = 0, last = '';
   // (the text made here has one character for each of the runs', so places in it are places in theirs)
   const whole = runs.some((r) => r.valign === 'sub') ? runs.map((r) => r.text).join('') : '';
   const calcds = [...whole.matchAll(/\bcalc/gi)].map((m) => m.index).filter((at) => !ANALYSIS.test(whole.slice(Math.max(0, at - 24), at)));
   // (only the ion's own, soon after "calcd" and before the mass found or the next data: the groups of a ¹H NMR after it have plain digits)
-  const inIon = (at: number): boolean => { const from = calcds.filter((c) => c < at).pop(); return from !== undefined && at - from <= 160 && !/found|obs|meas|NMR|;/i.test(whole.slice(from, at)); };
+  let near = 0;
+  const inIon = (at: number): boolean => { while (near < calcds.length && calcds[near] < at) near++; const from = calcds[near - 1]; return from !== undefined && at - from <= 160 && !/found|obs|meas|NMR|;/i.test(whole.slice(from, at)); };
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i], t = r.text;
     // (and one raised after an adduct's sign, M+⁷Li)
@@ -114,7 +116,7 @@ function matchingText(runs: Run[]): string {
       for (let k = i; k < runs.length && runs[k].valign === 'super' && raised.length < 40; k++) raised += runs[k].text;
       charge = CHARGE.exec(raised)?.[0].length ?? 0;
     } else if (r.valign !== 'super') charge = 0;
-    let count = r.valign === 'sub' && /^\d{1,2}$/.test(t) && /[\])}]$/.test(out) && inIon(out.length);
+    let count = r.valign === 'sub' && /^\d{1,2}$/.test(t) && /[\])}]/.test(last) && inIon(out.length);
     if (count) {
       let next = '';
       for (let k = i + 1; k < runs.length && next.length < 12; k++) next += runs[k].text;
@@ -122,6 +124,7 @@ function matchingText(runs: Run[]): string {
     }
     out += t.replace(/\d/g, (d, at: number) => (count ? '₀₁₂₃₄₅₆₇₈₉'[Number(d)] : mass || at < charge ? SUPER_DIGITS[Number(d)] : d));
     charge = Math.max(0, charge - t.length);
+    last = t.at(-1) ?? last;
   }
   return out;
 }

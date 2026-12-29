@@ -23,10 +23,10 @@ interface Typing {
   say: (message: string) => void;
   captionEd: { ed: { type(text: string): void; toggle(key: 'sub'): void } } | null;
 }
-function editorOf(doc: Doc): Editor & Typing {
+function editorOf(doc: Doc): Typing {
   const scene = document.createElement('canvas'), over = document.createElement('canvas'), host = document.createElement('div');
   host.append(scene, over);
-  return new Editor(doc, new Renderer(scene, over), host) as unknown as Editor & Typing;
+  return new Editor(doc, new Renderer(scene, over), host) as unknown as Typing;
 }
 /** The atoms' symbols and total charge in the molfile. */
 function structure(doc: Doc): string {

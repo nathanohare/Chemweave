@@ -129,3 +129,14 @@ it('takes no method, scheme or current for a compound, nor an ID the SI has with
   expect(compoundHeading('Acetone (2A)', capitalSeries(['2a', '2b']))).toBeNull();
   expect(compoundHeading('Acetone (3A)', capitalSeries(['2a', '2b']))).toEqual(['Acetone', '3A']);
 });
+
+it('reads "2D NMR of 3A" as two-dimensional, also beside a compound 2D', () => {
+  const both = ['2D', '3A'];
+  for (const t of ['2D NMR of 3A', '2D-NMR of 3A', '2D NOESY of 3A', '2D 1H–13C HSQC of 3A']) expect(findId(t, both), t).toBe('3A');
+  for (const t of ['1H NMR of 2D', '2D 1H NMR (400 MHz)', '2D — 1H NMR']) expect(findId(t, both), t).toBe('2D');
+});
+it('takes a drawing’s label written as no other is, Int-4b or s12, for an ID only where the SI has it', () => {
+  const series = capitalSeries(['Int-4b', 's12', '3a']);
+  expect(['Int-4b', 's12', '3a', 'Int-4c', 's13'].map((t) => isIdLabel(t, series))).toEqual([true, true, true, false, false]);
+  expect(isIdLabel('Int-4b')).toBe(false);
+});
