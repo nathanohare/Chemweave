@@ -50,6 +50,17 @@ const minus = { charge: -1 };
 const res = (doc: Doc): Resonance => { const r = resonanceOf(doc, doc.atoms.keys()); if (typeof r === 'string') throw new Error(r); return r; };
 const check = (from: Doc, to: Doc) => checkAttempt(res(from), to, new Map([...from.atoms.keys()].map((id, k) => [id, [...to.atoms.keys()][k]])));
 
+describe('where there are very many', () => {
+  /** p-Polyphenyl with this many rings: two for each. */
+  const rings = (n: number) => build(Array.from({ length: n }, (_, k) => Array.from({ length: 6 }, (_x, i): At => [3 * k + Math.cos(i * Math.PI / 3), Math.sin(i * Math.PI / 3)])).flat(),
+    Array.from({ length: n }, (_, k) => [...Array.from({ length: 6 }, (_x, i): [number, number, 1 | 2] => [6 * k + i, 6 * k + (i + 1) % 6, i % 2 ? 1 : 2]), ...(k ? [[6 * k - 6, 6 * k + 3, 1] as [number, number, 1]] : [])]).flat());
+  it('says how many while all were found, and else that there are many', () => {
+    expect(res(rings(9)).list[0].why).toContain('one of 512 equivalent');
+    expect(res(rings(11)).list[0].why).toContain('one of many equivalent');
+    expect(res(nitrobenzene([0, 1, 3, 4])).list.map((c) => c.why).join()).not.toMatch(/listed/);
+  });
+});
+
 describe('Practice', () => {
   /** A sulfonate with this many S=O; the sulfur keeps an octet with none. */
   const sulfonate = (doubles: number) => build([[0, 0, 16, { charge: 2 - doubles }], [-1, 0], [1, 0, 8, minus], [0, 1, 8, doubles > 0 ? {} : minus], [0, -1, 8, doubles > 1 ? {} : minus]],
@@ -59,6 +70,17 @@ describe('Practice', () => {
   it('takes a sulfonate drawn with S²⁺ for one drawn with S=O, and the other way', () => {
     for (const [a, b] of [[2, 0], [1, 0], [0, 2], [0, 1], [2, 1]]) expect(check(sulfonate(a), sulfonate(b)), `${a} to ${b}`).toMatchObject({ ok: true });
   });
+  it('takes S²⁺ on both sulfurs of a disulfonate, and beside an azide', () => {
+    /** –O3S–CH2–CH2–SO3–, each sulfur with this many S=O. */
+    const two = (p: number, q: number) => build([[0, 0], [1, 0], ...[[-1, p], [2, q]].flatMap(([x, d]): At[] => [[x, 0, 16, { charge: 2 - d }], [x, 1, 8, d > 0 ? {} : minus], [x, -1, 8, d > 1 ? {} : minus], [x < 0 ? x - 1 : x + 1, 0, 8, minus]])],
+      [[0, 1], [0, 2], [1, 6], ...([[2, p], [6, q]] as const).flatMap(([at, d]): [number, number, (1 | 2)?][] => [[at, at + 1, d > 0 ? 2 : 1], [at, at + 2, d > 1 ? 2 : 1], [at, at + 3]])]);
+    for (const [a, b] of [[[2, 2], [0, 0]], [[2, 0], [0, 2]], [[2, 2], [2, 0]], [[0, 0], [2, 2]]] as const) expect(check(two(...a), two(...b)), `${a} to ${b}`).toMatchObject({ ok: true });
+    expect(check(two(0, 0), two(2, 2)).text).not.toContain('less important');
+    const azide = (d: number) => build([[0, 0, 16, { charge: 2 - d }], [0, 1, 8, d ? {} : minus], [0, -1, 8, d ? {} : minus], [-1, 0, 8, minus], [1, 0], [2, 0], [3, 0, 7], [4, 0, 7, { charge: 1 }], [5, 0, 7, minus]],
+      [[0, 1, d ? 2 : 1], [0, 2, d ? 2 : 1], [0, 3], [0, 4], [4, 5], [5, 6], [6, 7, 2], [7, 8, 2]]);
+    expect(check(azide(2), azide(0))).toMatchObject({ ok: true });
+  });
+
   /** An acetate (or another carboxylate) with this label for its methyl group; `turned`: the other oxygen has the charge. */
   const acetate = (label: string, turned = false) => build([[0, 0, 6, { label }], [0.87, 0.5], [0.87, 1.5, 8, turned ? minus : {}], [1.73, 0, 8, turned ? {} : minus]], [[0, 1], [1, 2, turned ? 1 : 2], [1, 3, turned ? 2 : 1]]);
   // Isotopically substituted molecules differ in composition: IUPAC Recommendations 2013, P-80
@@ -70,6 +92,11 @@ describe('Practice', () => {
     const fewer = check(acetate('CH3'), acetate('CH2', true));
     expect(fewer.ok).toBe(false);
     expect(fewer.text).not.toMatch(/-\d|−\d/);
+    // (its hydrogen gone to the oxygen: a tautomer, with no number for the label's)
+    const enol = acetate('CH2', true);
+    enol.edit('H', () => { enol.updateAtom([...enol.atoms.keys()][2], { charge: 0 }); });
+    expect(check(acetate('CH3'), enol).ok).toBe(false);
+    expect(check(acetate('CH3'), enol).text).not.toContain('0 hydrogens');
   });
 
   /** But-2-enoate, E or Z; `turned`: the other oxygen has the charge. */
@@ -91,5 +118,20 @@ describe('Practice', () => {
     for (const d of [own, wrong]) d.edit('Flip', () => { for (const a of d.atoms.values()) d.updateAtom(a.id, { y: 600 - a.y }); });
     expect(checkRedrawn(res(butenoate(false)), own, own)?.ok).toBe(true);
     expect(checkRedrawn(res(butenoate(false)), wrong, wrong)?.ok).toBe(false);
+  });
+  it('tells E from Z also where the double bond has moved, and nothing where there is no E or Z', () => {
+    /** The hexadienyl cation CH3–CH=CH–CH=CH–CH2⁺, or with its double bonds moved; `z`: the methyl on the other side of its bond. */
+    const cation = (moved: boolean, z = false) => build([[-0.5, z ? 0.87 : -0.87], [0, 0, 6, moved ? { charge: 1 } : {}], [1, 0], [1.5, 0.87], [2.5, 0.87], [3, 1.73, 6, moved ? {} : { charge: 1 }]],
+      [[0, 1], [1, 2, moved ? 1 : 2], [2, 3, moved ? 2 : 1], [3, 4, moved ? 1 : 2], [4, 5, moved ? 2 : 1]]);
+    expect(check(cation(false), cation(true)).ok).toBe(true);
+    expect(check(cation(false), cation(true, true)).text).toContain('double bond');
+    // (3-methylbut-2-enoate with its two methyls in each other's places)
+    const senecioate = (swapped: boolean) => build([[-0.5, swapped ? -0.87 : 0.87], [-0.5, swapped ? 0.87 : -0.87], [0, 0], [1, 0], [1.5, 0.87], [1, 1.73, 8, swapped ? minus : {}], [2.5, 0.87, 8, swapped ? {} : minus]],
+      [[0, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, swapped ? 1 : 2], [4, 6, swapped ? 2 : 1]]);
+    expect(check(senecioate(false), senecioate(true)).ok).toBe(true);
+    // (an allene drawn bent has no E or Z)
+    const allene = (up: boolean) => build([[-0.5, up ? 0.87 : -0.87], [0, 0], [1, 0], [2, 0.1], [2.5, 0.97], [2, 1.83, 8, up ? minus : {}], [3.5, 0.97, 8, up ? {} : minus]],
+      [[0, 1], [1, 2, 2], [2, 3, 2], [3, 4], [4, 5, up ? 1 : 2], [4, 6, up ? 2 : 1]]);
+    expect(check(allene(false), allene(true)).ok).toBe(true);
   });
 });
