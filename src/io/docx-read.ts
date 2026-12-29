@@ -84,7 +84,8 @@ import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
 import { DAMAGED_KEPT, DEEP_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
-import { cmlGuid, contentsSig } from './cml';
+import { cmlGuid } from './cml';
+import { shownSig } from '../document/shown-figure';
 import { GEOS, GEO_BY_ID, compoundPathId, freeformId } from '../design/geo';
 import { pagePenField } from '../design/ink';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
@@ -2713,7 +2714,8 @@ class DocxReader {
     let lead = 0;
     for (let next = ctx.pieces[1]; next && !ctx.pieces[lead].runs.length && !next.soft; next = ctx.pieces[lead + 1]) lead++; // bounded: lead grows to the last piece
     ctx.pieces.forEach((pc, i) => {
-      let q: ParaStyle = i < lead ? { section: ps.section, clear: ps.clear, pageBreak: ps.pageBreak } : { ...ps };
+      // (in a list's level under another, they go on in the list, with no number: a plain paragraph would begin the levels above again)
+      let q: ParaStyle = i < lead ? { section: ps.section, clear: ps.clear, pageBreak: ps.pageBreak, ...(list && ilvl > 0 ? { list, level: ps.level, scheme: ps.scheme, cont: true } : {}) } : { ...ps };
       if (i > 0) {
         q.pageBreak = pc.pageBreak || undefined;
         q.colBreak = pc.colBreak || undefined;
@@ -3016,7 +3018,8 @@ class DocxReader {
     const n = first
       ? (/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(t) ? 2 : 1)
       : (/[\uDC00-\uDFFF]$/.test(t) && /[\uD800-\uDBFF]/.test(t.charAt(t.length - 2)) ? 2 : 1);
-    const one = { ...r, text: first ? t.slice(0, n) : t.slice(-n), cmt: cmtString([...cmtIds(r.cmt), ...ids]) };
+    const one = { ...r, text: first ? t.slice(0, n) : t.slice(-n), cmt: this.cmtWith(r, ids) };
+    this.cmtTop.set(one, ids.reduce((m, id) => Math.max(m, id), this.cmtTop.get(r) ?? -1));
     const rest = first ? t.slice(n) : t.slice(0, -n);
     const parts = !rest ? [one] : first ? [one, { ...r, text: rest }] : [{ ...r, text: rest }, one];
     runs[i] = parts[0];
@@ -3025,6 +3028,15 @@ class DocxReader {
     for (const id of ids) { this.cmtCarried.add(id); this.cmtSide.set(id, first ? 'before' : 'after'); }
     // (hidden text after it is not joined to this run's: the point stays where it is)
     this.lastHidden = null;
+  }
+
+  /** The highest comment id on a run marked by cmtOn. */
+  private cmtTop = new WeakMap<TextRun, number>();
+  /** A run's comments with `ids` too. One higher than all of them is put at the end: thousands on the same words would else each go through all those before. */
+  private cmtWith(r: TextRun, ids: number[]): string | undefined {
+    let top = this.cmtTop.get(r);
+    if (top === undefined) this.cmtTop.set(r, top = cmtIds(r.cmt).reduce((m, id) => Math.max(m, id), -1));
+    return ids.length === 1 && ids[0] > top ? (r.cmt ? `${r.cmt},${ids[0]}` : String(ids[0])) : cmtString([...cmtIds(r.cmt), ...ids]);
   }
 
   /** Word's comments on a point, kept as a point (on which side of their one marked character it is). */
@@ -3161,14 +3173,21 @@ class DocxReader {
   /** The runs of a comment's paragraph (or a comment's paragraphs, those of a text box in one after it): of what is written in two ways the one shown, and none deleted or moved away with Track Changes on. */
   private commentPieces(p: Element, name: 'r' | 'p' = 'r'): Element[] {
     const out: Element[] = [], stack: Element[] = [];
-    pushReversed(stack, kids(p));
+    // (how many choices each is in, one in another: `alternate` looks through all that is in a choice, so only the
+    // outer few are looked through; Office writes them two or three deep)
+    const depths: number[] = [];
+    const push = (from: Element[], depth: number) => { pushReversed(stack, from); while (depths.length < stack.length) depths.push(depth); };
+    push(kids(p), 0);
     // bounded: each element once
     while (stack.length) {
-      const e = stack.pop()!;
+      const e = stack.pop()!, depth = depths.pop()!;
       const found = e.localName === name && e.namespaceURI === this.W;
       if (found) out.push(e);
       if (found && name === 'r') continue;
-      if (e.localName !== 'del' && e.localName !== 'moveFrom') pushReversed(stack, kids(e.localName === 'AlternateContent' ? this.alternate(e) : e));
+      if (e.localName !== 'del' && e.localName !== 'moveFrom') {
+        if (e.localName === 'AlternateContent') push(kids(depth < 8 ? this.alternate(e) : kid(e, 'Fallback') ?? kid(e, 'Choice')), depth + 1);
+        else push(kids(e), depth);
+      }
     }
     return out;
   }
@@ -3181,8 +3200,8 @@ class DocxReader {
     // bounded: each element once
     while (stack.length) {
       const e = stack.pop()!;
-      // (an emoji, which Word writes in two ways, one for older versions)
-      if (e.localName === 'AlternateContent') { pushReversed(stack, kids(this.alternate(e))); continue; }
+      // (an emoji, which Word writes in two ways, one for older versions; a shape's or a text box's has no words of the run's either way)
+      if (e.localName === 'AlternateContent') { pushReversed(stack, kids(kid(e, 'Fallback') ?? kid(e, 'Choice'))); continue; }
       if (e.localName !== 'sym') { out += runChar(e); continue; }
       const s = this.symbol(e);
       if (s && !/[\ue000-\uf8ff]/.test(s.text)) out += s.text;
@@ -3257,7 +3276,7 @@ class DocxReader {
     const id = this.nextId++;
     // the first drawing in a Chem4Word content control is its structure: linked to the CML, to write afresh if changed here
     if (o.kind === 'drawing' && this.c4w && !this.c4w.done) {
-      o = { ...o, c4w: { guid: this.c4w.guid, sig: contentsSig(o.contents) } };
+      o = { ...o, c4w: { guid: this.c4w.guid, sig: shownSig(o) } };
       this.c4w.done = true;
     }
     this.objects[id] = o;
@@ -6637,7 +6656,7 @@ function groupTexts(group: Element): Map<string, string> {
     const content = kid(sp, 'txbx', 'txbxContent');
     if (!name || !content) continue;
     // (a line break typed in a shape, Shift+Enter, is a line of its own as a paragraph is)
-    const paras = kids(content, 'p').map((p) => runsText(p, true).replace(/^•\s*/, ''));
+    const paras = kids(content, 'p').map((p) => runsText(p, true));
     out.set(name, paras.join('\n'));
   }
   return out;

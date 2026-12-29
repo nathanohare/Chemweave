@@ -7371,6 +7371,8 @@ export class DocumentMode {
     const name = inside?.name ?? o.embed.name ?? `${objectKind(o.embed)}.${o.embed.ext}`;
     if (!icon && !inside) { this.host.flash(`What this ${objectKind(o.embed)} holds can't be shown here.`); return; }
     const pic = await this.host.objectPicture(name, inside?.bytes ?? new Uint8Array(0), icon);
+    // (another document shown meanwhile: its object of that number is another)
+    if (this.file !== f) return;
     const cur = f.t.objects[id];
     if (cur?.kind !== 'picture' || !cur.embed) return;
     const embed = { ...cur.embed };

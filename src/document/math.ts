@@ -1043,11 +1043,14 @@ export function ommlToTex(el: Element): string {
 
 /** `marks`: straight in an equation array's row, where & and # are marks, not text (see eqArr). */
 function texOf(els: Element[], marks = false): string {
-  let out = '';
+  let out = '', named = false;
   for (const k of els) {
     const s = texEl(k, marks);
+    if (!s) continue;
     // keep a command name apart from the letter after it
-    if (/\\[A-Za-z]+$/.test(out) && /^[A-Za-z]/.test(s)) out += ' ';
+    if (named && /^[A-Za-z]/.test(s)) out += ' ';
+    // (whether what is there now ends in a command name is told by this part alone: all of it so far isn't looked through again)
+    named = /\\[A-Za-z]+$/.test(s) || (out.endsWith('\\') && /^[A-Za-z]+$/.test(s));
     out += s;
   }
   return out;

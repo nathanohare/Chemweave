@@ -656,6 +656,8 @@ export class DocSiPanel {
         const btns = el('div', 'msi-btns');
         // (not offered for a value that can't be put in: the button would do nothing)
         if (x.at && writtenBy(f.t, x) !== undefined) btns.append(button(useSiLabel(x, f.t), 'Put the SI’s value in the manuscript', () => {
+          // (the panel still shows the document before while the next one's SI is read)
+          if (this.host.file() !== f) { this.refresh(); return; }
           if (!this.ui.useSiValue(x)) this.host.flash(SI_MOVED, 5000);
           this.refresh();
         }));

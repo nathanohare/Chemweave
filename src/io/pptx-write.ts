@@ -76,7 +76,7 @@ import { toOmml, mathText } from '../document/math';
 import { shapeMathPicture, shapeMathScale } from '../deck/equation';
 import { wholeSize } from '../render/crop';
 import { canvasTag, type CanvasData } from '../deck/canvas';
-import { splitCanvas, slidePrintXml, type CanvasPart } from '../deck/canvas-export';
+import { picturePrintsXml, splitCanvas, slidePrintXml, type CanvasPart } from '../deck/canvas-export';
 import { fragment, textPrint, spPrPrint, slideTablePrint } from './native-print';
 import { minOf, maxOf, pushAll } from './min-max';
 
@@ -1042,6 +1042,8 @@ class Writer {
 
   /** The pictures of the backgrounds written, by their relationship ids (for a keyframe slide's settings print). */
   private bgPictures = new Map<string, Uint8Array>();
+  /** What each picture's relationship (its part and id) names, for the prints of a canvas slide's pictures. */
+  private mediaOf = new Map<string, Uint8Array>();
 
   /**
    * A picture file in ppt/media (`ext` the extension it came with, `mime` its type when known);
@@ -1060,7 +1062,9 @@ class Writer {
       this.pkg.addPicture(path, bytes, place);
       this.mediaFiles.note(bytes, key, path);
     }
-    return this.pkg.relate(from, type, fromPpt(from, path));
+    const id = this.pkg.relate(from, type, fromPpt(from, path));
+    this.mediaOf.set(`${from} ${id}`, bytes);
+    return id;
   }
 
   /** The CDX made so far in this save, by a fingerprint of the CDXML it came from (drawingJob), with the notes it gave. */
@@ -1752,7 +1756,7 @@ class Writer {
       // (and a print of its background, transition and Hide Slide, as written: a change to those in
       // PowerPoint is a change to the slide too, coordinators #710)
       const look = slideSettingsPrint(new DOMParser().parseFromString(`<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}</p:cSld>${transitionXml(s.transition)}${timing()}</p:sld>`, 'application/xml').documentElement, (x) => readTransition(x, () => undefined), (rid) => { const b = this.bgPictures.get(rid); return b ? bytesHash(b) : ''; }, shapeIdsInXml(`${GROUP}${out.join('')}`));
-      part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
+      part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look, pics: picturePrintsXml(out.join(''), (id) => { const b = this.mediaOf.get(`${path} ${id}`); return b && bytesHash(b); }) }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
     }
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
@@ -2100,8 +2104,10 @@ class Writer {
   }
 
   /** A zoom's still picture as one that can go in its frame: an SVG one drawn as a PNG, its SVG beside it (see rasterPoster). */
-  private drawnStill(p: Shape): Promise<{ poster: string; svg?: Uint8Array }> {
-    return this.rasterPoster(p.src!, { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) });
+  private async drawnStill(p: Shape): Promise<{ poster: string; svg?: Uint8Array }> {
+    const still = await this.rasterPoster(p.src!, { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) });
+    if (still.flat && still.svg) this.pictureLost(PICTURE_STANDIN_FLAT_NOTE);
+    return still;
   }
 
   /**
@@ -2218,8 +2224,8 @@ class Writer {
    * (a sound's loudspeaker drawn here, a poster that came in from an SVG) is drawn as a PNG (at 300
    * dots per inch, as a picture's is, its longer side held to POSTER_PX), since a video's picture is a
    * bitmap in PowerPoint's own files, and its SVG goes beside it in the picture's extension list as a
-   * picture's does (svgBlip), so it comes back as the SVG; any other is as it is (and an SVG that
-   * can't be drawn is left as it is: the video is then saved as the picture, as before).
+   * picture's does (svgBlip), so it comes back as the SVG; any other is as it is (an SVG that
+   * can't be drawn has a plain gray one, `flat`).
    */
   private async rasterPoster(poster: string, box: Rect): Promise<{ poster: string; svg?: Uint8Array; flat?: boolean }> {
     let still: { mime: string; bytes: Uint8Array; ext?: string };
@@ -2237,13 +2243,15 @@ class Writer {
     // (a box with no width or height of its own is drawn at one pixel, as a picture's is: a Summary Zoom whose
     // part has none would otherwise keep its drawing, which PowerPoint can't show, and come apart)
     const w = Math.max(box.x2 - box.x1, 1), h = Math.max(box.y2 - box.y1, 1);
-    if (!Number.isFinite(w) || !Number.isFinite(h)) return { poster };
+    // (one that can't be drawn: a plain gray beside the SVG, so the video is still saved, and comes back with its own)
+    const gray = { poster: dataUrl(placeholderPng(), 'image/png'), svg: still.bytes, flat: true };
+    if (!Number.isFinite(w) || !Number.isFinite(h)) return gray;
     const k = Math.min(300 / 72, POSTER_PX / Math.max(w, h));
     try {
       const png = await this.opts.svgToPng(new TextDecoder().decode(still.bytes), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
       return { poster: dataUrl(png, 'image/png'), svg: still.bytes };
     } catch {
-      return { poster };
+      return gray;
     }
   }
 
@@ -2527,11 +2535,12 @@ class Writer {
       }
       // a crystal structure keeps its data, so it opens in its window again
       const plate = pic?.plate ? { [TAG.plate]: JSON.stringify(pic.plate) } : {};
-      // (and a cropped equation its LaTeX, with a print of the picture it goes with)
       const seen = shown ?? baked;
-      const math = pic?.math && seen ? { [TAG.math]: JSON.stringify(pic.math), [TAG.picPrint]: `${svg ? `${bytesHash(svg)} ` : ''}${bytesHash(seen)}` } : {};
+      // (and a cropped equation its LaTeX; each with a print of the picture it goes with)
+      const math = pic?.math && seen ? { [TAG.math]: JSON.stringify(pic.math) } : {};
+      const print = (pic?.math || pic?.plate) && seen ? { [TAG.picPrint]: `${svg ? `${bytesHash(svg)} ` : ''}${bytesHash(seen)}` } : {};
       const thing = this.thingTag(pic, el);
-      return Object.keys(t).length || pic?.plate || Object.keys(math).length || zoom || Object.keys(thing).length ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, canonicalPicture(orig.mime)) } : {}), ...plate, ...math, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
+      return Object.keys(t).length || pic?.plate || Object.keys(math).length || zoom || Object.keys(thing).length ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, canonicalPicture(orig.mime)) } : {}), ...plate, ...math, ...print, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
     };
     if (baked) {
       // (the original kept is the file's own, an SVG as the SVG itself, not a drawing of it at one size: it comes back as

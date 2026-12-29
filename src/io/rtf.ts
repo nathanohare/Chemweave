@@ -603,7 +603,7 @@ class RtfReader {
   private maybe: { raw: { runs: TextRun[]; paras: ParaStyle[]; tail?: ParaStyle }[]; cells: number; /** A \\sect or \\page read in these cells, and where (the cell, and the paragraphs of it ended before): put in the body only if the cells are not a row's. */ breaks?: { kind: 'sect' | 'page'; cell: number; paras: number; /** The section a \\sect begins: what is said about it after the break is kept here. */ sec?: SectState }[]; /** The section before the first \\sect among them, and whether it was a later one: gone back to if the cells are a row's. */ was?: { sec: SectState; later: boolean } } | null = null;
   /** Empty paragraphs that stand between a row's cells, put after the table when it ends. */
   private held: ParaStyle[] = [];
-  private cell: { runs: TextRun[]; paras: ParaStyle[] } = { runs: [], paras: [] };
+  private cell: { runs: TextRun[]; paras: ParaStyle[]; /** Its lists as they are shown: each cell's are counted by themselves. */ shown?: ListCounter } = { runs: [], paras: [] };
 
   /** Saved here (writeRtf names this program as the file's generator): its tables as wide as they were made. */
   private own: boolean;
@@ -1277,7 +1277,8 @@ class RtfReader {
 
   /** A table cell's paragraph: its bookmarks read so far stay on it, not on the paragraph after the table. */
   private cellParaStyle(): ParaStyle {
-    const ps = this.paraStyle();
+    // (a list goes on from cell to cell, and past the table, as Word counts it; cells that may be ordinary paragraphs are counted when that is known: settleMaybe)
+    const ps = this.paraStyle(this.maybe ? null : { shown: (this.cell.shown ??= new ListCounter()), words: (this.note ? this.countIn(this.note) : this.body).words });
     if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
     // (and its index and authority entries)
     if (this.xe.length) { ps.xe = this.xe; this.xe = []; }
@@ -3012,6 +3013,8 @@ function finishCell(c: { runs: TextRun[]; paras: ParaStyle[] }, last: ParaStyle)
   // (a cell ending in \par before \cell, as pandoc writes it: that \par's paragraph is the last one, its marks, index entries and citations kept)
   const ended = ends ? c.paras[count - 1] : undefined;
   const tail: ParaStyle = { ...last };
+  // (nor is that paragraph's list number the one after it)
+  if (ended && ended.list === last.list) { delete tail.startAt; delete tail.restart; if (ended.startAt !== undefined) tail.startAt = ended.startAt; if (ended.restart) tail.restart = true; }
   for (const k of ['marks', 'xe', 'ta'] as const) {
     const got = [...(ended?.[k] ?? []), ...(last[k] ?? [])];
     if (got.length) (tail as Record<string, unknown>)[k] = got;

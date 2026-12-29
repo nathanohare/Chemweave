@@ -294,10 +294,13 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
     // (structures in one pair, a salt's two ions, are resized as one)
     const frags = doc.fragments(), to = joinedByBrackets(doc, frags);
     to.forEach((k, i) => { if (k !== i) for (const id of frags[i]) frags[k].add(id); });
-    for (const frag of frags.filter((_, i) => to[i] === i)) {
-      const ids = [...frag];
+    const groups = frags.filter((_, i) => to[i] === i).map((frag) => {
       const brackets = bracketsOf(frag), copy = brackets.length ? bracketedCopy(doc, frag) : null;
       if (copy) held.push(copy);
+      return { ids: [...frag], brackets };
+    });
+    // (each copy is taken before anything is resized, or one resized first could reach under another's brackets in it)
+    for (const { ids, brackets } of groups) {
       const lengths: number[] = [];
       for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!;

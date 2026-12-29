@@ -4,6 +4,7 @@ import type { Contents, Doc } from '../model';
 import type { DocStyle } from '../style';
 import type { DocObject } from './document';
 import { drawnAxes } from '../chem/axis-keep';
+import { contentsSig } from '../io/cml';
 import { depthShowsStereo } from '../chem/ring-views';
 import { mirrorFileLabels, mirrorRule } from '../chem/stereo';
 import { plainMeasure } from '../chem/reaction';
@@ -35,6 +36,9 @@ function flipped(o: Extract<DocObject, { kind: 'drawing' }>, style: DocStyle, do
   d.bulk(() => mirrorFileLabels(d, new Set(ids), ids, (structure) => [...structure].some((id) => shows.has(id)) || depthShowsStereo(d, [...structure].filter((id) => d.atoms.get(id)!.depth))));
   return d;
 }
+
+/** What tells whether a figure still shows the structure it did (Chem4Word's, DocObject c4w): its drawing's fingerprint, and whether it is shown mirrored. */
+export const shownSig = (o: Extract<DocObject, { kind: 'drawing' }>): string => contentsSig(o.contents) + (!!o.flipH === !!o.flipV ? '' : ' mirrored');
 
 type Area = { x: number; y: number; w: number; h: number };
 /** The drawing of each figure flipped one way, turned over once for each figure and style. */
