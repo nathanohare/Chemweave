@@ -100,7 +100,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
+import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
 import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
@@ -9962,7 +9962,8 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // part of its salt: in its molfile, so in the formula and weight, and in the drawing kept
   const parts = withSalts(d, given);
   // (the repeat groups looked up once for the drawing, not for each structure)
-  const groups = repeatGroups(d);
+  // (`held`: with those of hidden brackets, which the drawing kept has as they are)
+  const groups = repeatGroups(d), held = everyRepeatGroup(d);
   const mbs = parts.map((p) => saltMolfile(d, p, false, undefined, undefined, groups));
   // (the library keeps the molfile written for files, labels and stereo flags and all; the engine's is
   // only weighed. Which chiral flag goes with which structure is worked out once for the drawing.)
@@ -9970,7 +9971,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   const kept = parts.map((p) => { const ms: MolNoteSource[] = []; const mb = saltMolfile(d, p, true, owners, ms, groups); return { mb, src: ms[0] }; });
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
   // (with its chiral flag and its repeat groups' brackets: put back from the library as drawn)
-  const drawn = parts.map((p) => copiedDrawing(d, libraryPart(d, p, owners, groups)).contents());
+  const drawn = parts.map((p) => copiedDrawing(d, libraryPart(d, p, owners, held)).contents());
   // (a generic structure, R groups or an element list, stands for several compounds: no formula or
   // weight, coordinators #656; read now, as the drawings are, not from whatever `d` shows after the wait)
   // (nor for one with a numbered repeat group that can't be drawn out: its molfile has one unit of it)
@@ -21504,7 +21505,7 @@ async function setRepeatGroup(): Promise<void> {
   doc.edit('Repeat Brackets', () => { on = labelBrackets(doc, br.map((s) => s.id), text); });
   editor.changed();
   if (!text) return;
-  const groups = repeatGroups(doc).filter((x) => on.includes(x.label.id));
+  const groups = everyRepeatGroup(doc).filter((x, i, all) => on.includes(x.label.id) && all.findIndex((y) => y.label === x.label) === i);
   if (groups.length < on.length) flash('Couldn\'t find the bracket facing this one. Draw both brackets, facing each other, around the repeat unit.');
   else if (groups.some((g) => !g.inner.length)) flash('There are no atoms between these brackets.');
   else if (groups.length > 1) flash(`Labeled ${groups.length} repeat units.`);

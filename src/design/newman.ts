@@ -11,7 +11,7 @@ import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
 import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
 import { labelSpec, layoutLabel, massHead, tokenize, type Token } from '../chem/labels';
-import { repeatCount, repeatGroups } from '../chem/polymer';
+import { repeatCount, visibleRepeatGroups } from '../chem/polymer';
 import { haworthFaces } from '../chem/haworth';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
 import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
@@ -804,7 +804,7 @@ export function structureKey(doc: Doc, ids: Iterable<number>, like = KEY_2, at: 
   // (a drawing in perspective shows its stereocenters by its depths)
   const deep = set.some((id) => at(id)!.depth !== undefined) ? possibleStereocentres(doc, set) : null;
   const hands = set.map((id) => { const h = handOf(doc, id, at, !!deep?.has(id)); return h ? `${id}${h > 0 ? '+' : '-'}` : ''; }).filter(Boolean);
-  const groups = repeatGroups(doc).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => inSet.has(id)))
+  const groups = visibleRepeatGroups(doc).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => inSet.has(id)))
     .map((g) => `${g.count}*${[...g.inner].sort((p, q) => p - q).join('+')}`);
   // (a Haworth ring's groups are above or below it, with no wedge or depth: the side each stands on)
   // (`^` at the start says that they were looked for, also where there are none)
@@ -878,7 +878,7 @@ function unitsChanged(doc: Doc, frag: ReadonlySet<number>, before: ReadonlyMap<s
     if (k[0] !== 's') return false;
     const old = was as Shape | null | undefined, now = doc.shapes.get(Number(k.slice(1)));
     return units(old) !== units(now) && [old, now].some((s) => !!s && at(s))
-      || (units(old) !== units(now) && !!now && repeatGroups(doc).some((g) => g.label.id === now.id && g.inner.some((id) => frag.has(id))));
+      || (units(old) !== units(now) && !!now && visibleRepeatGroups(doc).some((g) => g.label.id === now.id && g.inner.some((id) => frag.has(id))));
   });
 }
 
