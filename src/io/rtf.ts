@@ -3340,15 +3340,13 @@ class RtfWriter {
     for (const r of flatRuns(t)) { const p = headingLinkPara(r.link); if (p >= 0) this.tocTargets.add(p); }
     // (the headers and footers of the later sections too, each section's own)
     const sectionHfs = [t.hf, ...t.paras.flatMap((ps) => (ps?.section?.hf ? [ps.section.hf] : []))];
-    // (all of them at once: flatRuns looks through every object)
-    const hfRuns = flatRuns({ runs: sectionHfs.flatMap((h) => Object.values(h.bodies ?? {}).flatMap((b) => b?.runs ?? [])), objects: t.objects });
-    for (const r of hfRuns) { const p = headingLinkPara(r.link); if (p >= 0) this.tocTargets.add(p); }
+    for (const h of sectionHfs) for (const b of Object.values(h.bodies ?? {})) for (const r of flatRuns({ runs: b?.runs ?? [], objects: t.objects })) { const p = headingLinkPara(r.link); if (p >= 0) this.tocTargets.add(p); }
     for (const p of this.tocTargets) this.freshMarks.add(tocMark(p));
     // (the bookmarks links here go to by name: a contents' old _Toc one that none goes to is left out, as docx-read's keepUsedMarks)
     const note = (runs: TextRun[]) => { for (const r of runs) if (r.link?.startsWith('#')) this.usedMarks.add(r.link.slice(1).toLowerCase()); };
     note(flatRuns(t));
     for (const o of Object.values(t.objects)) if (o.kind === 'field' && o.target) this.usedMarks.add(o.target.toLowerCase());
-    note(hfRuns);
+    for (const h of sectionHfs) for (const b of Object.values(h.bodies ?? {})) note(flatRuns({ runs: b?.runs ?? [], objects: t.objects }));
   }
 
   /**

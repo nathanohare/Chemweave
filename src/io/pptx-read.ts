@@ -6757,9 +6757,10 @@ function altsInOrder(text: string, alts: string[]): boolean {
   let tries = 0;
   const from = (at: number): boolean => {
     if (!left.length) return true;
-    for (let i = 0; i < left.length && tries++ < 2000; i++) {
+    for (let i = 0; i < left.length && tries < 2000; i++) {
       const a = left[i], end = at + a.length;
       if (!text.startsWith(a, at) || (end < text.length && text[end] !== ' ')) continue;
+      tries++;
       left.splice(i, 1);
       if (from(end + 1)) return true;
       left.splice(i, 0, a);

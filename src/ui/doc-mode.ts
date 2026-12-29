@@ -371,19 +371,14 @@ const boxesOf = (f: DocFile, ids: number[]): FloatBoxAt[] => ids.flatMap((id): F
   const o = lay.objects.find((x) => x.id === id);
   const [l, t] = lookExtentOf(f.t.objects[id]);
   if (o) return [{ id, x: o.x - l, y: o.y - t, page: o.page }];
-  return placedAt(f, id);
-});
-/** Where a floating figure's settings put its box, whether it is shown there or moved in from the page's edge (the layout keeps it on its page), or hidden (`unseen`). */
-const placedAt = (f: DocFile, id: number, on?: number): FloatBoxAt[] => {
-  const lay = f.layout();
   const fl = floatOf(f.t.objects[id]), at = objectOffsets(f.t.runs).get(id);
   const top = at !== undefined ? floatTop(lay, paraAt(f.ed.text, at), id) : undefined;
-  const pg = top && lay.pages[on ?? top.page];
-  if (!fl || !top || !pg) return [];
+  const pg = top && lay.pages[top.page];
+  if (!fl || !pg) return [];
   const y = fl.yFrom === 'page' ? pg.top : fl.yFrom === 'margin' ? pg.top + pg.setup.top : top.y;
   const x = unaligned(fl, boxWidth(f.t.objects[id], lay.sizes.get(id)?.w ?? 0), pg.setup).x;
-  return [{ id, x: pg.x + (fl.xFrom === 'page' ? 0 : pg.setup.left) + x, y: y + fl.y, ...(on === undefined ? { unseen: true } : {}), page: on ?? top.page }];
-};
+  return [{ id, x: pg.x + (fl.xFrom === 'page' ? 0 : pg.setup.left) + x, y: y + fl.y, unseen: true, page: top.page }];
+});
 
 /** The page a point is on (the one above, between two pages). */
 const pageAtY = (lay: DocLayout, y: number): number => lay.pages.reduce((at, p, i) => (p.top <= y ? i : at), 0);
@@ -2862,7 +2857,7 @@ export class DocumentMode {
     const all = box || sel.runs.some((r) => r.obj !== undefined) ? copiedFieldTexts(f, sel.runs) : null;
     const shown = all ? Object.fromEntries(Object.keys(objects).flatMap((k) => (all.has(Number(k)) ? [[k, all.get(Number(k))!]] : []))) : undefined;
     const hidden = runs.flatMap((r) => (r.obj !== undefined && goneInView(r, f.review) ? [r.obj] : []));
-    const where = { ...(box ? { box } : {}), ...(hidden.length ? { hidden } : {}), ...(runs.some((r) => goneInView(r, f.review)) ? { view: { mode: f.review.mode, ...(f.review.hidden ? { hidden: f.review.hidden } : {}), ...(f.review.insDel !== undefined ? { insDel: f.review.insDel } : {}) } } : {}) };
+    const where = { ...(box ? { box } : {}), ...(hidden.length ? { hidden } : {}), ...(runs.some((r) => r.rev) ? { view: { mode: f.review.mode, ...(f.review.hidden ? { hidden: f.review.hidden } : {}), ...(f.review.insDel !== undefined ? { insDel: f.review.insDel } : {}) } } : {}) };
     this.clip = { text: plain, runs, paras: sel.paras, objects, references, from, ...where, ...(shown ? { shown } : {}) };
     this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from, ...where, ...(shown && Object.keys(shown).length ? { shown } : {}) });
     try { data.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
@@ -4085,13 +4080,17 @@ export class DocumentMode {
   /** The SI field or linked compound number under a point of the page: in the text, or in a table cell, text box or note (`over`: as for linkAtPoint). */
   private siFieldAt(f: DocFile, p: { x: number; y: number }, over: number[] | null = null): number | null {
     if (!f.t.siLink || f.box?.hf) return null;
+    let behind: number | null = null;
     for (const u of textsUnder(f.t, f.layout(), p)) {
       if (over && !over.includes(u.id)) continue;
       const id = DocSiUI.fieldAt(u.lay, f.t, u.x, u.y, f.gone);
-      if (id !== null) return id;
+      if (id === null) continue;
+      // (one in a box behind the text: the text's own over it goes first, as with links)
+      if (over || floatOf(f.t.objects[u.id])?.wrap !== 'behind') return id;
+      behind ??= id;
     }
     if (over) return null;
-    return DocSiUI.fieldAt(f.layout().text, f.t, p.x, p.y, f.gone);
+    return DocSiUI.fieldAt(f.layout().text, f.t, p.x, p.y, f.gone) ?? behind;
   }
 
   /** Insert > Link (Ctrl+K): link the selection, change the link the caret is in, or type a new one. */
@@ -4210,7 +4209,7 @@ export class DocumentMode {
       }
       // (a group's other members too, to the same paragraph as the one dragged, so the group moves with the text as one)
       // (dropped on another page than its paragraph's: to a paragraph there)
-      if (d?.kind === 'move' && d.moved && !this.dropOnPage(d.id, d.boxes, d.from, d.to)) this.reanchor(d.id, d.others.map(([x]) => x));
+      if (d?.kind === 'move' && d.moved && !this.dropOnPage(d.id, d.boxes, d.from, d.to)) this.reanchor(d.id, d.others.map(([x]) => x), this.draggedBoxes(d));
       if (d?.kind === 'offer') this.figureOffer.up();
       if (d?.kind === 'figure') { this.view.sketch = null; if (d.geo) this.placeShape(d.geo, rectOf(d.from, d.to)); else this.insertFigure(rectOf(d.from, d.to)); }
       if (d?.kind === 'inline') this.dropInline(d.id, d.to);
@@ -5656,6 +5655,14 @@ export class DocumentMode {
     return { all, dx: Math.max(pg.x - x1, Math.min(0, pg.x + pg.setup.w - x2)), dy: Math.max(pg.top - y1, Math.min(0, foot - y2)) };
   }
 
+  /** Where a dragged group's boxes are let go, all of them on the page of the figure dragged; undefined when they weren't noted. */
+  private draggedBoxes(d: { boxes?: FloatBoxAt[]; from: Vec; to?: Vec; float: Float; others: [number, Float][] }): FloatBoxAt[] | undefined {
+    const f = this.file, { boxes, from, to } = d;
+    if (!f || !boxes?.length || !to) return undefined;
+    const lay = f.layout(), dy = this.upDownFixed([d.float, ...d.others.map(([, fl]) => fl)]) ? 0 : to.y - from.y;
+    return boxes.map((b) => boxOnPage(lay, b, pageOfBox(lay, boxes[0]))).map((b) => ({ ...b, x: b.x + to.x - from.x, y: b.y + dy }));
+  }
+
   /** A dragged figure (and its group) let go over another page than it is on: put there. False when it is on that page already, or can't go there. */
   private dropOnPage(id: number, boxes: FloatBoxAt[] | undefined, from: { x: number; y: number }, to: { x: number; y: number } | undefined): boolean {
     const f = this.file;
@@ -5735,7 +5742,7 @@ export class DocumentMode {
    * After a floating figure is dragged: it belongs to the paragraph it was dropped beside
    * (its character moves to the start of that paragraph), so it moves with that text from now on.
    */
-  private reanchor(id: number, others: number[] = []): void {
+  private reanchor(id: number, others: number[] = [], dragged?: FloatBoxAt[]): void {
     const f = this.file!;
     const lay = f.layout();
     const offsets = objectOffsets(f.t.runs);
@@ -5746,9 +5753,8 @@ export class DocumentMode {
     const boxes = boxesOf(f, [id, ...others]).map((b) => (own ? boxOnPage(lay, b, pageOfBox(lay, own)) : b));
     // (then all of it is put there as one, whatever each is measured from, as a group dropped on another page is)
     if (own && boxesOf(f, others).some((b) => pageOfBox(lay, b) !== pageOfBox(lay, own))) {
-      // (each from its settings, not from where its own page's edge stopped it: the group keeps its spacing)
-      const whole = boxesOf(f, [id, ...others]).map((b) => (b.unseen ? b : placedAt(f, b.id, pageOfBox(lay, b))[0] ?? b)).map((b) => boxOnPage(lay, b, pageOfBox(lay, own)));
-      this.floatOnPage(pageOfBox(lay, own), whole);
+      // (each as it was when the drag began and as far on as the pointer went, not from where its own page's edge stopped it: the group keeps its spacing)
+      this.floatOnPage(pageOfBox(lay, own), dragged ?? boxes);
       return;
     }
     const members = [...others, id].flatMap((x) => {

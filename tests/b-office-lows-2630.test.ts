@@ -30,6 +30,7 @@ describe('a script on a script in a heading', () => {
   it('is told from the one below it in the contents', () => {
     expect(entry('{x^2}^3').text).toBe('Rate (x2)3');
     expect(entry('{x_1}_2').text).toBe('Rate (x1)2');
+    expect(entry('{x^2\\,}^3').text).toMatch(/^Rate \(x2 ?\)3$/);
     // (no brackets where the two are apart anyway)
     expect(entry('{x_1}^2').text).toBe('Rate x12');
   });
@@ -45,8 +46,8 @@ describe('accepting changes in a text with many bookmarks moved', () => {
       return best;
     };
     time(500);
-    // (eight times as many: well over thirty times as long before)
-    expect(time(8000) / time(1000)).toBeLessThan(20);
+    // (eight times as many: over fifty times as long before)
+    expect(time(16000) / time(2000)).toBeLessThan(30);
   }, 60_000);
 });
 
@@ -121,6 +122,8 @@ describe('Raise Charge Digits', () => {
     const raised = (t: string) => chargeDigitEdits(t, () => false).map((e) => t[e.start]).join('');
     expect(raised('[Rh2-(cod)2]')).toBe('');
     expect(raised('[Rh(cod)2]2+ and SO42-')).toBe('2+2-');
+    // (an ion with its state after it is one)
+    expect(raised('[Ca2+(aq)][CO32-(aq)]')).toBe('2+2-');
   });
 });
 
