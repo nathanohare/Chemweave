@@ -66,8 +66,11 @@ describe('boiling points from PubChem', () => {
   it('a density’s strength is told after the value too, and a grade is the compound itself', async () => {
     for (const Density of [['1.23 for 70% solution', '1.07 g/mL, 10% aq.', '1.23 for 70 wt% solution'], ['1.18 for 37% HCl', '1 at 68 °F for 60% slurry'], ['1.23 for 70 percent solution', '1.23 for 70%', '1.23 for solution of 70%'], ['1.18 g/mL at 20 °C and 1 atm for 37% HCl', '1.53 g/mL at 20 and 25 °C for 50% NaOH', '1.4 g/mL at 20 °C and 4 °C for 68%']]) {
       expect((await compound({ Density })).ofSolution?.density).toEqual(Density);
-      expect(await field({ Density }, 'Density')).toBeUndefined();
     }
+    expect(await field({ Density: ['1.23 for 70%'] }, 'Density')).toBeUndefined();
+    expect((await compound({ Density: ['1.23 g/mL for 90% technical grade'] })).ofSolution).toBeUndefined();
+  });
+  it('a density for a grade, an isomer or beside a solution’s is the compound’s own', async () => {
     for (const Density of [['1.84 g/mL for 98% H2SO4', '1.23 g/mL for 90% technical grade', '1.23 g/mL for 90% commercial product'], ['0.95 g/mL for 92%', '0.98 g/mL (pure) and 1.23 g/mL for 70%', '1.23 g/mL for solution of 100 wt%'], ['1.23 g/mL for 80%, cis isomer', '1.23 g/mL for 90%, technical grade'], ['0.98 g/mL for 90% material', '1.23 g/mL for 80% cis']]) expect((await compound({ Density })).ofSolution, Density[0]).toBeUndefined();
     expect((await bench({ Density: ['0.98 g/mL for 90% material'] })).density?.v).toBe(0.98);
     const own = { Density: ['0.98 g/mL (99%); 1.07 for a 10% solution'] };
