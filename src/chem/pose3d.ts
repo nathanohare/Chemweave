@@ -43,23 +43,32 @@ export function buildPose(molblock: string, cues: DepthCues, L: number, count = 
   if (!next) return fail('build');
   // (of an axis that can't turn, a hindered anilide's, only shapes with the hand drawn, or whose mirror image has it, are
   // chosen from; more are tried for as many of those, and all are chosen from where that finds none)
-  let confs: Molecule[] = [];
-  const hands = handsOf(mol), right: Molecule[] = [];
-  for (let k = 0; k < count || (hands && right.length < count && k < count + MORE_FOR_HAND); k++) {
-    const g = next();
-    if (!g) break;
-    const c = putBackIons(g, mol, ions);
-    confs.push(c);
-    const h = hands?.of(Array.from({ length: c.getAllAtoms() }, (_, i) => [c.getAtomX(i), c.getAtomY(i), c.getAtomZ(i)]).flat());
-    if (h === 'drawn' || (h === 'mirror' && hands!.mirrors)) right.push(c);
-  }
-  if (!confs.length) return fail('build');
-  confs = right.length ? right : confs.slice(0, count);
+  const hands = handsOf(mol), right: Molecule[] = [], all: Molecule[] = [];
+  let tried = 0;
+  const make = (want: number, most: number): void => {
+    for (; tried < count || (hands && right.length < want && tried < most); tried++) {
+      const g = next();
+      if (!g) break;
+      const c = putBackIons(g, mol, ions);
+      all.push(c);
+      const h = hands?.of(Array.from({ length: c.getAllAtoms() }, (_, i) => [c.getAtomX(i), c.getAtomY(i), c.getAtomZ(i)]).flat());
+      if (h === 'drawn' || (h === 'mirror' && hands!.mirrors)) right.push(c);
+    }
+  };
+  make(count, count + MORE_FOR_HAND);
+  if (!all.length) return fail('build');
+  const confs = right.length ? right : all.slice(0, count);
   const first = confs[0];
   first.ensureHelperArrays(Molecule.cHelperNeighbours);
   const bonds: [number, number][] = [];
   for (let b = 0; b < first.getAllBonds(); b++) bonds.push([first.getBondAtom(0, b), first.getBondAtom(1, b)]);
-  const pick = choosePose(confs.map(viewOf), bonds, cues, L);
+  let pick = choosePose(confs.map(viewOf), bonds, cues, L);
+  // (none of the few with the hand drawn looks like the drawing: more of them)
+  if ('problem' in pick && pick.problem === 'hints' && right.length) {
+    const n = right.length;
+    make(4 * count, tried + MORE_FOR_HAND);
+    if (right.length > n) pick = choosePose(confs.map(viewOf), bonds, cues, L);
+  }
   if ('problem' in pick) return fail(pick.problem);
   const chosen = confs[pick.k];
   try {

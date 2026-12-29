@@ -907,6 +907,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     };
     activePathDel.addEventListener('click', () => removePathway(lastJ));
 
+    /** The file's own energy of each box that had one, for its number typed back. */
+    const ehOf = new WeakMap<HTMLInputElement, number>();
     /** Read what is typed back into paths and rows (table + any unsynced inspector edits). */
     const read = () => {
       if (table.tBodies[0]?.rows.length) {
@@ -939,7 +941,10 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           // (a value a change of unit wrote keeps what it was worked out from, while the cell holds the text it wrote: see Cell.typed)
           if (was?.typed !== undefined) cell.typed = was.typed;
           // an energy typed over is the one wanted, not the file's
-          if (was?.eh !== undefined && gi && gi.value === gi.dataset.v) cell.eh = was.eh;
+          // (typed back while its box is still there, it is the file's again)
+          if (was?.eh !== undefined && gi) ehOf.set(gi, was.eh);
+          const eh = gi && gi.value === gi.dataset.v ? ehOf.get(gi) : undefined;
+          if (eh !== undefined) cell.eh = eh;
           return cell;
         }));
       }

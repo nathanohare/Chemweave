@@ -241,7 +241,7 @@ function richOf(text: string, ...held: (LabelPart[] | undefined)[]): { rich?: La
   if (!rich) return {};
   // (raised or lowered by hand in the box, X_{a} to X^{a}: where its letters sit is as typed, the rest of its looks stay)
   const words = (ps: LabelPart[]) => ps.map((p) => p.text).join('');
-  if (words(read) === text || words(read) !== words(rich) || labelFromParts(rich).label === text) return { rich };
+  if (words(read) !== words(rich) || labelFromParts(rich).label === text) return { rich };
   const looks = rich.flatMap((p) => Array.from({ length: p.text.length }, () => p));
   let i = 0;
   const as = labelFromParts(read.flatMap(({ text: t, sub, sup }) => [...t].map((c): LabelPart => {

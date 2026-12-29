@@ -992,7 +992,7 @@ export function conformerTip(method: string, energy: number | null, least: numbe
 }
 
 /** Said when none of the shapes found has the hand drawn at a hindered axis. */
-export const OTHER_HAND = 'No shape found has the axis turned the way it is drawn: these show the other hand, or a flat one.';
+export const OTHER_HAND = 'No shape found has the axis with the hand it is drawn with: these show the other hand, or a flat one.';
 
 /** What xTB Refine says it did: re-optimized the lowest few, or only worked out their energies at the shapes they had. */
 export function xtbFoundText(n: number, method: string): string {

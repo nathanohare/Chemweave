@@ -87,6 +87,34 @@ describe('Arrange Scheme run again on a closed loop', () => {
   });
 });
 
+describe('Arrange Scheme on loops drawn by hand', () => {
+  const caption = (doc: Doc, x: number, y: number, t: string) => doc.addCaption({ x, y, runs: [{ text: t }], justify: 'center' }).id;
+  const step = (doc: Doc, a: number, b: number, tail: { x: number; y: number }, head: { x: number; y: number }) => doc.addArrow({
+    tail, head, sweep: 0, headStyle: 'full', tailStyle: 'none', headType: 'solid', headLength: 6, headWidth: 1.5, line: 'solid', noGo: false, equilibrium: false,
+    step: { reactants: [`c${a}`], products: [`c${b}`], above: [], below: [], manual: true } });
+  it('starts with the first species where a step is drawn low, between two species', () => {
+    for (const kind of ['line', 'rows'] as const) {
+      const doc = new Doc();
+      const [a, b] = ed(doc, () => { const [s, e] = [caption(doc, 100, 100, 'Start'), caption(doc, 300, 100, 'End')]; step(doc, s, e, { x: 140, y: 125 }, { x: 260, y: 125 }); step(doc, e, s, { x: 260, y: 75 }, { x: 140, y: 75 }); return [s, e]; });
+      arrange(doc, kind);
+      expect(doc.captions.get(a)!.x, kind).toBeLessThan(doc.captions.get(b)!.x);
+    }
+  });
+  it('leaves two loops that share a species where they are the second time', () => {
+    const doc = new Doc();
+    ed(doc, () => {
+      const at = [[300, 300], [200, 230], [200, 370], [400, 230], [400, 370]], c = at.map(([x, y], i) => caption(doc, x, y, 'ABCDE'[i]));
+      for (const [i, j] of [[0, 1], [1, 2], [2, 0], [0, 3], [3, 4], [4, 0]]) {
+        const on = (f: number) => ({ x: at[i][0] + (at[j][0] - at[i][0]) * f, y: at[i][1] + (at[j][1] - at[i][1]) * f });
+        step(doc, c[i], c[j], on(0.3), on(0.7));
+      }
+    });
+    arrange(doc, 'cycle');
+    const was = arrange(doc, 'cycle');
+    expect(moved(was, arrange(doc, 'cycle'))).toBeLessThan(0.05);
+  });
+});
+
 describe('the return arrow of a loop whose last species is under its first', () => {
   it('goes up the left side, long enough to see', () => {
     for (const kind of ['rows', 'snake'] as const) for (let seed = 1; seed < 25; seed++) {
@@ -121,6 +149,17 @@ describe('a ring put on an oxygen, a nitrogen or a sulfur', () => {
     expect(click(7, 'double')).toEqual({ bonds: 4, added: 6 });
     expect(click(8, 'end', { label: 'O' })).toEqual({ bonds: 2, added: 6 });
   });
+  it('does so for a template, and for an atom labeled with its hydrogens', () => {
+    for (const [z, name] of [[8, 'pyridine'], [8, 'chair'], [16, 'furan'], [8, 'naphthalene']] as const) {
+      const { doc, ed: e } = editor(), at = withAtom(doc, z, 'end'), a = doc.atoms.get(at)!;
+      ed(doc, () => e.placeTemplateAt(name, { kind: 'atom', id: at }, { x: a.x, y: a.y }, null, false));
+      expect(bonds(doc, at), name).toBe(2);
+      expect(doc.fragmentOf(at).size).toBe(doc.atoms.size);
+    }
+    expect(click(8, 'end', { label: 'OH' })).toEqual({ bonds: 2, added: 6 });
+    // (a CH with a double bond and a single one has room for one bond more)
+    expect(click(6, 'double', { label: 'CH' }).bonds).toBeLessThanOrEqual(4);
+  });
   it('shares an amino group\'s nitrogen, and an ammonium one between two carbons', () => {
     expect(click(7, 'end')).toEqual({ bonds: 3, added: 5 });
     expect(click(7, 'middle', { charge: 1 })).toEqual({ bonds: 4, added: 5 });
@@ -133,6 +172,13 @@ describe('the number keys on an oxygen', () => {
       const doc = new Doc(), at = withAtom(doc, 8, 'end');
       ed(doc, () => sproutGroup(doc, at, kind));
       expect(bonds(doc, at), kind).toBe(2);
+    }
+    // (an ester's C=O, a methylidene's carbon and a wedged methyl too)
+    for (const kind of ['carbonyl', 'methylidene', 'wedge'] as SproutKind[]) {
+      const doc = new Doc(), at = withAtom(doc, 8, 'end');
+      ed(doc, () => sproutGroup(doc, at, kind));
+      expect(bonds(doc, at), kind).toBe(2);
+      expect(Math.max(...[...doc.atoms.values()].filter((a) => a.z === 6).map((a) => bonds(doc, a.id))), kind).toBeLessThanOrEqual(4);
     }
     const doc = new Doc(), at = withAtom(doc, 7, 'end');
     ed(doc, () => sproutGroup(doc, at, 'cyclohexyl'));
@@ -216,6 +262,15 @@ describe('many structures at one level of an energy diagram', () => {
     expect(tops.length).toBe(24);
     tops.slice(1).forEach((y, i) => expect(y - tops[i]).toBeGreaterThan(6));
   });
+  it('stay the species\' own when one far from its level is edited', () => {
+    const doc = new Doc();
+    const d = energy([], { w: 300, paths: Array.from({ length: 30 }, (_, k) => ({ name: `p${k}`, color: '#000000', points: [{ label: `X${k}`, g: 0, drawn: chain(5) }] })) } as Partial<EnergyData>);
+    const id = ed(doc, () => putEnergy(doc, plainMeasure(doc), d, { x: 0, y: 0 }));
+    const n = doc.atoms.size, far = [...doc.atoms.values()].reduce((a, b) => (b.y < a.y ? b : a));
+    ed(doc, () => { let last = far.id; for (let i = 1; i <= 6; i++) { const x = doc.addAtom(far.x - i * L, far.y - (i % 2 ? 6 : 0), 6).id; doc.addBond(last, x, 1); last = x; } });
+    redraw(doc, id, (e) => { e.style = e.style === 'levels' ? 'curve' as never : 'levels'; });
+    expect(doc.atoms.size).toBe(n + 6);
+  });
   it('do so for the geometries of a file too', () => {
     const doc = new Doc();
     const geom = [{ el: 'C', x: 0, y: 0, z: 0 }, { el: 'O', x: 1.2, y: 0, z: 0 }];
@@ -238,6 +293,24 @@ describe('a species of an energy diagram grouped with the diagram\'s own label',
     redraw(doc, id, (e) => { e.paths[0].points[1].g = -8; });
     expect([label().grp, line().grp]).toEqual([grp, grp]);
     expect([...doc.atoms.values()].filter((a) => a.grp === grp).length).toBe(4);
+  });
+  it('keeps the one of two labels with the same words, and takes in no label that was in no group', () => {
+    const words = (c: { runs: { text: string }[] }) => c.runs.map((r) => r.text).join('');
+    const doc = new Doc(), named = { ...chain(4), captions: [{ id: 900, x: 0, y: 40, runs: [{ text: 'Int' }], justify: 'left' as const }] };
+    const d = energy([undefined, undefined, named]);
+    d.paths[0].points.forEach((q, i) => { q.label = ['Int', 'TS', 'Int'][i]; });
+    const id = ed(doc, () => putEnergy(doc, plainMeasure(doc), d, { x: 0, y: 0 }));
+    const labels = () => [...doc.shapes.get(id)!.frame!.captions].map((c) => doc.captions.get(c)!).filter((c) => words(c) === 'Int');
+    expect(labels().length).toBe(3);
+    // the structure with its own text, and the label of the last species with a box
+    const box = ed(doc, () => doc.addShape({ kind: 'rect', x1: 0, y1: 500, x2: 40, y2: 540 }).id);
+    ed(doc, () => { groupSelection(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set([labels()[2].id]), arrows: new Set(), shapes: new Set() }); });
+    ed(doc, () => { groupSelection(doc, { atoms: new Set(), bonds: new Set(), captions: new Set([labels()[1].id]), arrows: new Set(), shapes: new Set([box]) }); });
+    const was = labels().map((c) => c.grp !== undefined);
+    expect(was).toEqual([false, true, true]);
+    redraw(doc, id, (e) => { e.paths[0].points[1].g = 12; });
+    expect(labels().map((c) => c.grp !== undefined)).toEqual(was);
+    expect(labels()[1].grp).toBe(doc.shapes.get(box)!.grp);
   });
 });
 
@@ -307,6 +380,12 @@ describe('the card of an energy diagram', () => {
     type('en-label-0', 'X^{a}');
     expect(point(0)).toMatchObject({ label: 'X^{a}', rich: [{ text: 'X', bold: true }, { text: 'a', sup: true, bold: true }] });
   });
+  it('lets go of a lowered letter typed plain', () => {
+    const { type, point } = card([{ label: 'X_{a}', rich: [{ text: 'X', bold: true }, { text: 'a', sub: true, bold: true }], g: 0 }, { label: 'P', g: -5 }]);
+    type('en-label-0', 'Xa');
+    expect(point(0).label).toBe('Xa');
+    expect((point(0).rich ?? []).some((p) => p.sub)).toBe(false);
+  });
   it('gives an energy typed back on a later visit the value from its file', () => {
     // (0.02 hartree is 12.55 kcal/mol: 627.5095 kcal/mol a hartree, CODATA 2018)
     const { type, point } = card([{ label: 'A', g: 0, eh: -1.5 }, { label: 'B', g: 12.55, eh: -1.48 }, { label: 'C', g: -12.55, eh: -1.52 }]);
@@ -326,7 +405,7 @@ describe('the 3-D window with no shape that has the hand drawn', () => {
     expect(drawnHands({ mirrors: false, of: () => 'drawn' }, [c])).toEqual({ shapes: [c] });
     const model: Model3d = { atoms: [{ z: 6, charge: 0 }, { z: 6, charge: 0 }], bonds: [{ a: 0, b: 1, order: 1, aromatic: false }], conformers: [c] };
     const said = (m: Model3d) => { editor(); const v = new Viewer3d(() => {}); v.show(m, 'Test', () => {}); return (v as unknown as { note: HTMLElement }).note.textContent; };
-    expect(said({ ...model, otherHand: true })).toContain('the axis turned the way it is drawn');
+    expect(said({ ...model, otherHand: true })).toContain('the axis with the hand it is drawn with');
     expect(said(model)).toBe('');
   });
 });

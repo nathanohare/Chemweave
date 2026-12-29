@@ -9,6 +9,7 @@ import { templateById, fusePlacements, crowdingOf, placeTemplate } from './templ
 import { fusions3d } from './fuse3d';
 import { drawnAsSingle } from './aromatic';
 import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 
 export type SproutKind =
   | 'bond' | 'ring-bond' | 'carbonyl' | 'phenyl' | 'wedge' | 'hash-wedge' | 'cyclohexyl' | 'cyclopentyl'
@@ -49,18 +50,21 @@ export function isAromaticAtom(doc: Doc, id: number): boolean {
 }
 
 /**
- * Whether an atom has room to be shared by a ring put on it: two hydrogens or more to give for the ring's two bonds,
+ * Whether an atom has room to be shared by a ring put on it: two hydrogens or more (`need`) to give for the ring's two bonds,
  * as its element, charge and bonds have it (an ether's or a hydroxyl's O and an imine's N have not, an amino group's N
- * has). One whose hydrogens aren't known, a metal or a label of more than its element, takes a ring.
+ * has; one labeled OH or CH as well). One whose hydrogens aren't known takes a ring: a metal, and a label of more than its
+ * element that has no more than two bonds.
  */
-export function roomForRing(doc: Doc, id: number): boolean {
+export function roomForRing(doc: Doc, id: number, need = 2): boolean {
   const a = doc.atoms.get(id)!;
   if (doc.degree(id) >= 3) return false;
-  if (!hasImplicitH(a.z) || a.group || (a.label && elementNumber(a.label) !== a.z)) return true;
+  if (!hasImplicitH(a.z)) return true;
   // (a 1½ bond that can only be single, every other bond of an old file's cyclohexane, counts as one)
   const half = (doc.adj.get(id) ?? []).filter((b) => doc.bonds.get(b)!.order === 1.5);
   const over = half.length ? 0.5 * drawnAsSingle(doc, half).size : 0;
-  return implicitHydrogens(a.z, doc.valenceSum(id) - over, a.charge) >= 2;
+  const sum = doc.valenceSum(id) - over;
+  if (a.group || (a.label && elementNumber(a.label) !== a.z && labelHydrogens(labelWithoutCharge(a.label, a.z), a.z) === null)) return sum <= 2;
+  return implicitHydrogens(a.z, sum, a.charge) >= need;
 }
 
 /**
@@ -90,6 +94,8 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
   const busy = deg >= 3 || aromatic;
   // (a =CH–, an O and an =N– have no room for two more groups either)
   const full = busy || !roomForRing(doc, id);
+  // (nor, for the keys that put a double bond or two bonds on an atom, a C, N or O without the hydrogens for them; an S or P takes more)
+  const short = (need: number) => (a.z === 6 || a.z === 7 || a.z === 8) && !roomForRing(doc, id, need);
   const L = bondLength(doc, a);
   // (what Lock Structures holds is never joined by a new atom: ok)
   const bond = (from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6): Atom => bondTo(doc, from, p, order, display, z, false, ok);
@@ -103,10 +109,10 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
       return bond(a, add(a, mul(ringModeDir(doc, id), len))).id;
     }
     case 'carbonyl': {
-      if (deg === 2 && !aromatic) { grow(id, 2, 'solid', 8); return id; }
+      if (deg === 2 && !aromatic && !(a.z === 6 && short(2))) { grow(id, 2, 'solid', 8); return id; }
       // an end atom becomes the C=O and the chain carries on past it (so 2 then o makes an ester
       // or acid); on a ring or branch point a new C=O is grown first
-      const c = busy ? grow(id) : a;
+      const c = busy || short(deg === 1 ? 3 : 2) ? grow(id) : a;
       if (doc.degree(c.id) === 1) {
         // the chain carries on zig-zag and the O takes the other side
         const next = bond(c, add(c, mul(sproutDir(doc, c.id), L)));
@@ -125,7 +131,7 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
     case 'hash-wedge': {
       const disp: BondDisplay = kind === 'wedge' ? 'wedge' : 'hashWedge';
       if (aromatic) return grow(grow(id).id, 1, disp).id;
-      if (deg === 1) {
+      if (deg === 1 && !short(2)) {
         // an end atom gets a methyl on the zig-zag side and the wedge in the gap left
         const me = grow(id);
         grow(id, 1, disp);
@@ -144,7 +150,7 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
       return far(placeRing(doc, ringOnAtom(base, ringDir(doc, base.id), n, L), { existing: [base.id], scale: a.s, ok }));
     }
     case 'methylidene': {
-      const base = busy ? grow(id) : a;
+      const base = busy || short(2) ? grow(id) : a;
       return grow(base.id, 2).id;
     }
     case 'dimethyl': {

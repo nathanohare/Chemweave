@@ -3420,6 +3420,8 @@ export class Editor {
       // a ligand goes on the metal however many bonds it has already
       if (t.onMetal) byBond = false;
       else if (!byBond && doc.degree(a.id) >= 3) byBond = true;
+      // (a hydroxyl's O and an ether's have no room for a ring's two bonds, as with the ring tools; Alt asks for the atom itself)
+      else if (!byBond && !alt && !roomForRing(doc, a.id, t.bonds.reduce((n, b) => n + (b[0] === t.attach || b[1] === t.attach ? 1 : 0), 0))) byBond = true;
       const dir = cursor && dist(cursor, a) > L * 0.3 ? norm(fromAngle(snapAngle(angleOf(sub(cursor, a))))) : byBond ? sproutDir(doc, a.id) : ringDir(doc, a.id);
       return distinctChoices(doc, t, rank(atomPlacements(t, a, dir, L, byBond), new Set([a.id])).map((pl): TemplateChoice => (
         byBond ? { pl, existing: new Map(), bondFrom: a.id, scale: a.s } : { pl, existing: new Map([[t.attach, a.id]]), scale: a.s })), true, this.pickableAtom);

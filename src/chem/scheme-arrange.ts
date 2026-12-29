@@ -252,7 +252,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   const reading = readingOrder(extra, bond);
   for (const it of reading) { const n = nodes.length; nodes.push({ items: [it], box: { ...it.box } }); nodeOf.set(it, n); parent.set(it, it); }
 
-  const { path, closed } = chainOf(nodes.length, links, reading.map((it) => nodeOf.get(it)!), nodes);
+  const { path, closed } = chainOf(nodes.length, links, reading.map((it) => nodeOf.get(it)!), nodes, doc.style.bondLength);
   return { nodes, links, path, closed, loose, labels };
 }
 
@@ -268,11 +268,15 @@ export function readingOrder(its: Item[], bond: number): Item[] {
   return rows.flatMap((r) => r.sort((a, b) => centre(a.box).x - centre(b.box).x));
 }
 
-/** Is this step the return arrow `closeLoop` draws round the outside of a loop: a straight one wholly under its species, or left of them? */
-function goesRound(l: Link, boxes: Rect[]): boolean {
+/**
+ * Is this step the return arrow `closeLoop` draws round the outside of a loop: a straight one wholly under its species, or
+ * left of them, from the middle of one to the middle of the other? (One between two species, drawn low, is a step like any other.)
+ */
+function goesRound(l: Link, boxes: Rect[], from: Rect, to: Rect, bond: number): boolean {
   const r = l.arrow;
   if (!r || r.sweep || r.bez?.length) return false;
-  return Math.min(r.tail.y, r.head.y) > maxOf(boxes.map((b) => b.y2)) || Math.max(r.tail.x, r.head.x) < minOf(boxes.map((b) => b.x1));
+  const by = (k: 'x' | 'y') => Math.abs(r.tail[k] - centre(from)[k]) < bond && Math.abs(r.head[k] - centre(to)[k]) < bond;
+  return (Math.min(r.tail.y, r.head.y) > maxOf(boxes.map((b) => b.y2)) && by('x')) || (Math.max(r.tail.x, r.head.x) < minOf(boxes.map((b) => b.x1)) && by('y'));
 }
 
 /**
@@ -280,7 +284,7 @@ function goesRound(l: Link, boxes: Rect[]): boolean {
  * last leads back to the first). Nodes in no step are added at the end, joined by new steps
  * (not to a closed loop, which has no end: they are left out of it).
  */
-function chainOf(n: number, links: Link[], extra: number[], nodes: Node[]): { path: number[] | null; closed: boolean } {
+function chainOf(n: number, links: Link[], extra: number[], nodes: Node[], bond: number): { path: number[] | null; closed: boolean } {
   const out = new Map<number, Link>(), into = new Map<number, Link>();
   for (const l of links) {
     if (out.has(l.from) || into.has(l.to)) return { path: null, closed: false };
@@ -294,7 +298,7 @@ function chainOf(n: number, links: Link[], extra: number[], nodes: Node[]): { pa
     // a loop: start where the return arrow of a line, rows or a column leads, or at the top of a circle
     // (by their middles: a tall species beside the first can reach higher than it does)
     closed = true;
-    start = links.find((l) => goesRound(l, inSteps.map((i) => nodes[i].box)))?.to
+    start = links.find((l) => goesRound(l, inSteps.map((i) => nodes[i].box), nodes[l.from].box, nodes[l.to].box, bond))?.to
       ?? inSteps.reduce((a, b) => (centre(nodes[b].box).y < centre(nodes[a].box).y ? b : a));
   }
   const path: number[] = [];
@@ -343,7 +347,7 @@ function arrangeIn(doc: Doc, m: Measure, scope: Scope, opts: ArrangeOptions): Ar
   const place = new Map(sh.path?.map((n, k) => [n, k]));
   const like = sh.links.reduce<Link | undefined>((a, l) => (l.arrow && (!a || (place.get(l.from) ?? 0) < (place.get(a.from) ?? 0)) ? l : a), undefined)?.arrow;
   const L = new Layout(sh, bond, like?.headLength ?? newArrowSizes(doc.style).headLength);
-  if (found) L.net(found.net, found.links, !!opts.anticlockwise, !!opts.reagentArrows, opts.startAngle);
+  if (found) { L.net(found.net, found.links, !!opts.anticlockwise, !!opts.reagentArrows, opts.startAngle); L.backToCorner(); }
   else if (branching) {
     // each branch keeps the side of its route it is on now (one just made goes where it is told, or where there is room)
     const vertical = opts.kind === 'down';
@@ -419,7 +423,7 @@ class Layout {
    * Move a cycle that has been laid out so that the corner of its species and arrows is where the scheme's was: the
    * circle's own box has room round it, and would else move the cycle down the page each time.
    */
-  private backToCorner(): void {
+  backToCorner(): void {
     const { arrows, added } = this.plan;
     const ends = [...arrows.values(), ...added.filter((r) => !r.small)].flatMap((r) => [r.tail, r.head]), boxes = [...this.at.values()];
     this.moveAll({ x: this.origin.x - minOf([...boxes.map((b) => b.x1), ...ends.map((p) => p.x)]), y: this.origin.y - minOf([...boxes.map((b) => b.y1), ...ends.map((p) => p.y)]) });
