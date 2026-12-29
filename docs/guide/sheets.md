@@ -193,7 +193,7 @@ A cell with a list shows a drop-down button beside it while selected; click it o
 
 **Data** tab ▸ **Get Data** reads data from outside the workbook into a table, as Excel's Power Query does (without its M language):
 
-- **From Text/CSV…**: a CSV, TSV or other text file, split at commas, tabs, semicolons, vertical bars, spaces or another character you give.
+- **From Text/CSV…**: a CSV, TSV or other text file, split at commas, tabs, semicolons, vertical bars, spaces or another character you give. If accented letters or symbols such as ° come out wrong, pick the file's encoding under **File Origin** in the editor.
 - **From JSON…**: a JSON file. Records (a list of objects) become rows; nested objects become columns of their own (`bp.value`, `bp.unit`). When the file has several lists, pick which in the editor.
 - **From Web…**: a web page's tables (the **Navigator** previews each one), or a CSV or JSON file at a web address. Only the address is sent. In a browser only sites that allow it can be read; the desktop app reads any page.
 - **From Workbook…**: a table or sheet of another Excel (.xlsx, .xlsm, .xls) or OpenDocument (.ods) workbook.
@@ -243,7 +243,8 @@ A **PivotChart** (Insert tab, or the PivotTable tab) charts the report and chang
 
 Select a block of cells and choose **Insert** tab ▸ **Scatter**, **Line**, **Column**, **Bar**, **Area** or **Pie**. Click a chart to open the **Chart** tab; double-click it, or click **All Settings**, for every setting in the panel on the right.
 
-- **Change Type** and **Add Series…** change what is plotted.
+- **Change Type** and **Add Series…** change what is plotted. Columns, bars and areas can be **Stacked** or **100% Stacked** (each category filled to the same height, to compare shares).
+- Two or more columns of labels make a category axis with groups (each solvent under its catalyst, say). Clear **Multi-level Category Labels** in the panel to show them on one line.
 - A **Bar** chart lists its categories from the bottom up, as Excel does. **Reverse** under **Vertical (Category) Axis** in the panel puts the first one at the top.
 - **Titles…**, **Legend**, **Colors**, **Axes…** (limits, log scale, grid lines, number format) and **Data Labels**. Titles take subscripts and superscripts: `k_{obs}` and `s^{-1}`.
 - Data labels show each number as its cell does; **Label Number Format** in the panel gives them a format of their own. A pie's labels show the percentage, the value or both (**Label Contains**).
@@ -342,6 +343,7 @@ The **Page Layout** tab sets how a sheet prints, as in Excel: **Margins**, **Ori
 - Excel has no dashboards, so it gets a plain version: each chart tile becomes a real Excel chart showing what the tile shows, and numbers, tables and text become cells.
 - Excel has no `ISOMZ`, `ISOABUND` or other chemistry functions, so the saved file keeps their values.
 - Open the .xlsx here again and the structures, chemistry formulas and full dashboard come back, even after Excel has saved the file.
+- Objects from other programs in a workbook (a Word file, or a drawing embedded in Excel) don't show here, but are kept when you save. **Edit ▸ Data Tools ▸ Remove Embedded Objects** takes them out of the sheet.
 - They come back in the right cells after rows or columns were inserted, deleted or sorted in Excel. A structure whose SMILES was changed in Excel stays as Excel left it, with the SMILES showing.
 - Workbook settings and links made in Excel are kept on save: dates in workbooks that count from 1904 (an old Mac setting) show and save as they did in Excel, formulas that read other workbooks (`[1]Sheet1!A1`) keep their links for Excel to update, and array formulas entered with Ctrl+Shift+Enter keep filling their whole block.
 - **Save As** also writes a CSV file or an SD file (.sdf). A CSV file keeps only the values of the sheet showing, separated by commas, or by semicolons or tabs if **Edit ▸ Settings ▸ Documents, Sheets and Export ▸ CSV separator** says so. An SD file keeps the structures of the sheet showing (those of one column; any others only as SMILES) and its values.

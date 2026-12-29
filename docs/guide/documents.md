@@ -192,7 +192,7 @@ For a substrate-scope or screening table, put the cursor in a cell and use **Ins
 
 ## Charts
 
-**Insert** ▸ **Chart** puts a chart in the text at the cursor, as Word's Insert Chart does, and opens the chart pane beside the page: the chart's own data in a grid (type over the sample numbers or paste from Excel or a spreadsheet), the chart type along the top, and below the grid every setting Spreadsheet mode's charts have (titles, axes, colors, error bars, fitted lines). The chart on the page changes as you type; each change is one step of Undo. The ▸ at the top folds the pane to a strip along the right, × closes it, and its left edge can be dragged to make it wider. **Templates** starts from a ready-made chart, such as **Sensitivity Screen** (a condition-based sensitivity screen as a radar chart). Double-click the chart to open the pane on it again. Charts sit in the text like pictures (wrap, frame, captions), and are saved in Word files as Word charts with their data inside, so **Edit Data** works in Word. Charts made in Word open here as charts.
+The **Insert** tab's **Chart** button (**Insert ▸ Illustrations ▸ Chart…** in the menu) puts a chart in the text at the cursor, as Word's Insert Chart does, and opens the chart pane beside the page: the chart's own data in a grid (type over the sample numbers or paste from Excel or a spreadsheet), the chart type along the top, and below the grid every setting Spreadsheet mode's charts have (titles, axes, colors, error bars, fitted lines). The chart on the page changes as you type; each change is one step of Undo. The ▸ at the top folds the pane to a strip along the right, × closes it, and its left edge can be dragged to make it wider. **Templates** starts from a ready-made chart, such as **Sensitivity Screen** (a condition-based sensitivity screen as a radar chart). Double-click the chart to open the pane on it again. Charts sit in the text like pictures (wrap, frame, captions), and are saved in Word files as Word charts with their data inside, so **Edit Data** works in Word. Charts made in Word open here as charts.
 
 ## Objects from other programs
 
@@ -456,7 +456,7 @@ On the **Review** tab:
 
 - **Spelling & Grammar** (F7) goes through the document from the cursor: misspelled words, chemistry formatting slips (formulas without subscripts, solvents, units, ranges) and a few grammar slips (a word written twice, two spaces, a space before a comma or period, "a" or "an" before the wrong sound, a sentence starting with a lowercase letter). For each: **Ignore Once**, **Ignore All**, **Add to Dictionary**, **Change** or **Change All**. Clear **Check grammar as well** to look at spelling only.
 - **Thesaurus** (Shift+F7) gives words with the same meaning as the word at the cursor, and related words; click one to put it in. It looks the word up online (Datamuse), sending only that word.
-- **Word Count** (Ctrl+Shift+G) shows pages, words, characters with and without spaces, paragraphs and lines, of the document or the selection, with or without text boxes, footnotes and endnotes. The status bar shows the word count all the time.
+- **Word Count** (Ctrl+Shift+G) shows pages, words, characters with and without spaces, paragraphs and lines, of the document or the selection, with or without text boxes, footnotes and endnotes. The status bar shows the word count all the time, and with text selected, how much of it is selected ("12 of 340 words").
 
 ## Views and windows
 
