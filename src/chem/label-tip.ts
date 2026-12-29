@@ -13,11 +13,12 @@ import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
 import { wholeByText } from './label-respell';
 import { aloneGraph, ionCharge, isLoneCompound, netCharge, readSpecies } from './species';
-import { isOxideBond, joinValence, otherIsMetal, outsideValence, oxideStart, type Atom, type Bond, type Doc } from '../model';
+import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 import { hapticReading } from './molfile';
 import { metalCompound } from './metal-oxides';
 import { metalEnds } from './later-joins';
+import { arrowStart } from './label-sides';
 
 import { ligandByAbbr } from './ligands';
 
@@ -159,11 +160,11 @@ export function starAtoms(smiles: string): number[] {
   return out;
 }
 
-/** Which atom of a label each line that metalEnds knows starts from, and each arrow of an oxide, from the N of PhCH2NMe2 or the S of PhCH2SMe (oxideStart). */
+/** Which atom of a label each line that metalEnds knows starts from, and each dative bond, from the N of PhCH2NMe2 or the O of CHOH (arrowStart). */
 function tipEnds(doc: Doc, a: Atom): ReturnType<typeof metalEnds> {
   const ends = metalEnds(doc, a.id);
   if (a.label && !a.group) for (const bid of doc.adj.get(a.id) ?? []) {
-    const b = doc.bonds.get(bid)!, k = b.a1 === a.id && !ends.has(bid) && isOxideBond(doc, b) ? oxideStart(doc, b) : 0;
+    const b = doc.bonds.get(bid)!, k = b.a1 === a.id && !ends.has(bid) ? arrowStart(doc, b) : 0;
     if (k) ends.set(bid, { k, gives: true });
   }
   return ends;

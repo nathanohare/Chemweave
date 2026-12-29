@@ -1,14 +1,14 @@
 // A label with different groups on its atom, CMe(OH) or P(O)Ph between two bonds or CMeEt on one: its text doesn't say which group is on
 // which side, so a wedge from it shows no R or S. Files, the engine, Check Structure and Expand Label all ask here.
 
-import { outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { isMetalAtom, isOxideBond, joinValence, otherIsMetal, outsideValence, oxideStart, type Atom, type Bond, type Doc } from '../model';
 import { aromaticBondInRing } from './aromatic';
 import { labelBridge } from './diatomic-bridge';
 import { implicitHydrogens, isMetal, valenceOfBonds } from './elements';
 import { labelGivesPair } from './given-pairs';
 import { labelMarksGoTo, withLabelCharge } from './label-own-marks';
-import { atomLabelGraph, groupForm, kekulize, labelGraph, labelJoinAt, readAsWritten, type MiniGraph, type StereoRef } from './labels';
-import { joinsLater } from './later-joins';
+import { atomLabelGraph, groupBeyondText, groupForm, isCarbonylLabel, kekulize, labelGraph, labelJoinAt, readAsWritten, type MiniGraph, type StereoRef } from './labels';
+import { joinsLater, laterJoinValence, noPairAt, pairAfterFirst } from './later-joins';
 import { wedgeEnd } from './stereo';
 
 /** Tin and lead are metals here, but have four groups round them and an R or S as silicon does, their hydrogens left unsaid. */
@@ -253,3 +253,27 @@ export const ALIKE_WEDGE = "Two groups on this label's atom are alike, since the
 
 /** Of any other. */
 export const UNSAID_WEDGE = 'This label has different groups on its atom and does not say which side each is on, so its wedge or hash shows no R or S. Draw the groups out to show one.';
+
+/**
+ * Which atom of its label a dative bond from it starts from, where the label has other bonds too: the one it is drawn at, or, drawn at none or at
+ * a carbon with no pair (either C of CH2CH2OH), the one that has a pair to give (pairAfterFirst); 0 for its first. Every reader of a drawing asks this
+ * (metalEnds tells it for a label with dative bonds only). `say`: told when several different atoms could give the pair.
+ */
+export function arrowStart(doc: Doc, b: Bond, say?: { several?: boolean }): number {
+  const a = doc.atoms.get(b.a1);
+  // (nor for a label with more bonds than any can have: read again for each of thousands of them, a damaged file would stall)
+  if (b.display !== 'dative' || !a?.label || groupBeyondText(a) || isMetalAtom(a) || isCarbonylLabel(a.label) || doc.degree(a.id) > 16) return 0;
+  if (!b.beginAttach && isOxideBond(doc, b)) return oxideStart(doc, b);
+  const others = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => !outsideValence(x));
+  const own = valenceOfBonds(others.map((x) => orderOf(doc, x)));
+  const drawnAt = b.beginAttach ? labelJoinAt(a.label, own, b.beginAttach, 0, otherIsMetal(doc, b, a.id)).k ?? 0 : 0;
+  if (!others.length) return drawnAt;
+  const bridge = labelBridge(doc, a), taken = new Map<number, number>();
+  let first = own;
+  if (bridge) for (const x of others) taken.set(x.id === bridge.second ? bridge.at : 0, joinValence(x));
+  else taken.set(0, first = own - laterJoinValence(doc, a.id, a.label, own, undefined, taken));
+  const read = bridge?.graph ?? atomLabelGraph(a, first), g = read && withLabelCharge(read, a.label, a.charge, first);
+  if (!g) return drawnAt;
+  // (as drawn where no atom has a pair, CH2CH2Ph)
+  return drawnAt && !noPairAt(g, drawnAt) ? drawnAt : pairAfterFirst(g, taken, say) || (g.atoms[0].z === 6 ? drawnAt : 0);
+}
