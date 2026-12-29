@@ -1683,7 +1683,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
     const metalAt = q && labelAt.has(id) ? chargedMetal(a.label!, g, new Set((doc.adj.get(id) ?? []).map((bid) => endOf(id, doc.bonds.get(bid)!) - base))) : undefined;
     if (metalAt !== undefined) qAt = metalAt;
-    else if (q > 0 && a.label && !(doc.adj.get(id) ?? []).length) qAt = Math.max(0, metalAfterRing(a.label, g.atoms.map((ga) => ga.z)));
+    else if (q > 0 && a.label && !(doc.adj.get(id) ?? []).length) qAt = Math.max(0, metalAfterRing(a.label, g.atoms.map((ga) => ga.z), !!a.group));
     else if (q < 0 && g.atoms.length > 1) {
       const used = g.atoms.map(() => 0);
       for (const gb of g.bonds) { const o = gb.order === 1.5 ? 1.5 : gb.order; used[gb.a] += o; used[gb.b] += o; }

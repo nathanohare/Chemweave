@@ -404,7 +404,8 @@ export function siCompounds(p: SiProject): [Map<string, SiEntry>, Map<string, st
 }
 
 /**
- * Which SI ID a manuscript ID stands for: the same full ID if the SI has it; else the same ID
+ * Which SI ID a manuscript ID stands for: the same full ID if the SI has it; else its racemate written another way ("(RS)-5" → rac-5);
+ * else the same ID
  * without a stereo prefix that only says racemic or "the enantiomer" ("(±)-5", "rac-5", "ent-5"
  * → 5); else the ID without any stereo prefix, if exactly one SI ID is so. Otherwise the
  * manuscript ID itself (not in the SI).
@@ -417,10 +418,17 @@ export function resolver(keysIn: Iterable<string>): (label: string) => string {
     if (!byBase.has(b)) byBase.set(b, new Set());
     byBase.get(b)!.add(k);
   }
+  // (each racemate by its ID without what says so; null where the SI has two written differently)
+  const racemic = (k: string) => !k.startsWith('ent-') && P.idWithoutRac(k) !== k;
+  const racemates = new Map<string, string | null>();
+  for (const k of keys) if (racemic(k)) { const b = P.idWithoutRac(k); racemates.set(b, racemates.has(b) ? null : k); }
   return (label) => {
     const key = P.idKey(label);
     if (keys.has(key)) return key;
     const noRac = P.idWithoutRac(label);
+    // (the SI's racemate, however each writes it: (RS)-3 is its rac-3, not its 3)
+    const same = racemic(key) ? racemates.get(noRac) : undefined;
+    if (same) return same;
     if (keys.has(noRac)) return noRac;
     const found = byBase.get(P.idBase(label)) ?? new Set();
     return found.size === 1 ? [...found][0] : key;

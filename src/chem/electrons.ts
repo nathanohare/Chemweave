@@ -1746,9 +1746,13 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       continue;
     }
     // dative bonds: drawn from the atom giving the pair to the one taking it
-    const plain = toMetal.filter((b) => !outsideValence(b));
+    // (a nitrosyl over three metals or more with some or all of its lines dative has its three electrons in all, as with plain lines: capsMetals)
+    // (metals it only touches, by an ionic or hydrogen bond, are none of them; a label NO is a nitrosyl's whatever atom a file gives it)
+    const caps = !a.charge && new Set(toMetal.filter((b) => b.display !== 'ionic' && b.display !== 'hydrogen').map(metalOf)).size > 2
+      && (a.label ? a.label === 'NO' || a.label === 'N=O' : a.z === 7 && all.some((b) => { const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!; return b.order === 2 && o.z === 8 && !o.label && !o.charge; }));
+    const plain = toMetal.filter((b) => !outsideValence(b) || (caps && b.display === 'dative' && b.a1 === id));
     for (const b of toMetal) {
-      if (b.display !== 'dative') continue;
+      if (b.display !== 'dative' || plain.includes(b)) continue;
       const m = metalOf(b);
       const name = a.label ?? SYMBOLS[a.z] ?? '?';
       // (a diazoalkane's N2 or N2O gives the metal its pair whichever way the arrow is drawn, as it is saved and warned of: diatomicBridge)
