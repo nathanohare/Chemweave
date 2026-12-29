@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readBoilingPoint } from '../src/chem/boiling-point';
 import { countElectrons } from '../src/chem/electrons';
-import { labelSpec } from '../src/chem/labels';
+import { labelGraph, labelSpec } from '../src/chem/labels';
 import { smilesMolfile } from '../src/chem/molfile';
 import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 import { anotherDensity } from '../src/chem/source-values';
@@ -48,6 +48,9 @@ describe('a diol or an oxalate on boron, silicon or phosphorus', () => {
       ['HB(cat)', `B1${CAT(1)}`], ['HB(pin)', `B1${PIN(1)}`], ['MeB(pin)', `CB1${PIN(1)}`], ['PCl(cat)', `ClP1${CAT(1)}`], ['P(cat)2F', `FP12(${CAT(1)})${CAT(2)}`], ['Si(cat)2', `[Si]12(${CAT(1)})${CAT(2)}`],
     ]);
   });
+  it('is not read where a ring of it would be left open', () => {
+    for (const label of ['Mg(B(C2O4)2)2', 'K2Si(C2O4)3', 'B(C2O4)2']) expect([label, labelGraph(label)]).toEqual([label, null]);
+  });
   it('leaves the salts that were right as they were', () => {
     all([['Na2C2O4', '[Na+].[Na+].[O-]C(=O)C(=O)[O-]'], ['LiPF6', '[Li+].F[P-](F)(F)(F)(F)F'], ['LiB(OAc)4', '[Li+].CC(=O)O[B-](OC(C)=O)(OC(C)=O)OC(C)=O'], ['PhB(OH)2', 'OB(O)c1ccccc1']]);
   });
@@ -60,12 +63,12 @@ describe('a ring written with two CH2CH2 or C2H4 counted together', () => {
   it('is one on a bond, from either end', () => {
     all([
       ['N(CH2CH2)2O', 'ClCN1CCOCC1'], ['O(CH2CH2)2N', 'ClCN1CCOCC1'], ['N(C2H4)2NMe', 'ClCN1CCN(C)CC1'], ['MeN(CH2CH2)2N', 'ClCN1CCN(C)CC1'], ['HN(C2H4)2N', 'ClCN1CCNCC1'], ['C(O)N(CH2CH2)2O', 'ClCC(=O)N1CCOCC1'],
-      ['O(CH2CH2)2NCH2', 'ClCCN1CCOCC1'], ['O(CH2CH2)2NC(O)', 'ClCC(=O)N1CCOCC1'], ['N(CH2CH2)2CH2', 'ClCN1CCCCC1'], ['N(CH2CH2)2CHOH', 'ClCN1CCC(O)CC1'],
+      ['O(CH2CH2)2NCH2', 'ClCCN1CCOCC1'], ['O(CH2CH2)2NC(O)', 'ClCC(=O)N1CCOCC1'], ['N(CH2CH2)2CH2', 'ClCN1CCCCC1'], ['N(CH2CH2)2CHOH', 'ClCN1CCC(O)CC1'], ['N(CH2CH2)2NSO2Me', 'ClCN1CCN(CC1)S(C)(=O)=O'], ['N(CH2CH2)2NTs', 'ClCN1CCN(CC1)S(=O)(=O)c1ccc(C)cc1'],
     ], true);
   });
   it('is a chain where an end has no second bond for a ring', () => {
     all([['HO(C2H4)2OH', 'OCCCCO'], ['H2N(C2H4)2NH2', 'NCCCCN'], ['O(C2H4OH)2', 'OCCOCCO']]);
-    all([['O(C2H4)2OMe', 'ClCOCCCCOC']], true);
+    all([['O(C2H4)2OMe', 'ClCOCCCCOC'], ['N(CH2CH2)2CHO', 'ClCNCCCCC=O'], ['N(CH2CH2)2CH=CH2', 'ClCNCCCCC=C']], true);
   });
 });
 
@@ -92,6 +95,8 @@ describe('a value read from a source', () => {
     for (const t of [' at 20 °C and 1.16 g/mL at 40 °C for 37% HCl', ' at 20 °C and 1.50 g/mL at 40 °C for 50% NaOH', ' at 20 °C and 1.2 g/mL at 40 °C for 70%']) expect([t, anotherDensity(t)]).toEqual([t, true]);
     expect(anotherDensity(' (pure) and 1.23 g/mL for 70%')).toBe(false);
     expect(anotherDensity(' at 20 °C and 0.77 g/mL at 40 °C')).toBe(false);
+    // (the first is the compound's own)
+    for (const t of [' at 25 °C and 1.06 g/mL for 70%', ' g/mL (liquid) and 1.23 g/mL at 20 °C for 70%', ' (100%) at 20 °C and 1.07 g/mL at 20 °C for 80%', ' and 1.40 g/mL for 70% HNO3']) expect([t, anotherDensity(t)]).toEqual([t, false]);
   });
   it('is the normal boiling point where that has a pressure before two units', () => {
     // (100 °C is 212 °F and 373 K by the definition of the scales, NIST SP 811, appendix B.8; 10⁵ Pa is about 1 atm)
@@ -137,11 +142,16 @@ describe('Electron Count of a label', () => {
       ['Ru(=CHPh)Cl2(PCy3)2', 'Ru(CHPh)Cl2(PCy3)2', 4, 16], ['Mo(=O)2Cl2', 'MoO2Cl2', 6, 12], ['Re(=O)Cl3(PPh3)2', 'Re(O)Cl3(PPh3)2', 5, 16], ['W(≡CMe)(CO)4Br', 'W(CMe)(CO)4Br', 4, 18], ['W(≡N)Cl3', 'W(N)Cl3', 6, 12],
       ['Mo(=NAr)(=CHCMe3)(OtBu)2', 'Mo(NAr)(CHCMe3)(OtBu)2', 6, 12],
     ] as const) expect([label, count(label), count(plain)]).toEqual([label, [state, total], [state, total]]);
-    expect(count('Cr(=C(OMe)Ph)(CO)5')).toEqual([2, 18]);
+    // (a Fischer carbene and a carbonyl are L there, and osmiamate is osmium(VIII))
+    for (const l of ['Cr(=C(OMe)Ph)(CO)5', 'Cr(=C(Ph)OMe)(CO)5', 'Cr(=CPhOMe)(CO)5']) expect([l, count(l)]).toEqual([l, [0, 18]]);
+    expect([count('Ni(=C=O)4'), count('Os(≡N)O3-'), count('Os(N)O3-')]).toEqual([[0, 18], [8, 18], [8, 18]]);
   });
   it('counts an ethylidene, an ethylidyne and an isopropyl by the bonds their first carbon has left', () => {
     // (the same classification: X2, X3 and X)
     expect([count('PdCHCH3'), count('PdCCH3'), count('PdCH(CH3)2'), count('PdC(CH3)3'), count('PdCH2CH3')]).toEqual([[2, 12], [3, 13], [1, 11], [1, 11], [1, 11]]);
+    // (an alkynyl and a vinyl are X: the second carbon has the other bonds)
+    for (const l of ['PdCCCH3', 'PdCCSiMe3', 'PdCCH', 'PdCCPh', 'PdCHCH2', 'PdCHCHCH3', 'PdCHCHPh', 'PdCHCHSiMe3']) expect([l, count(l)]).toEqual([l, [1, 11]]);
+    expect(count('PtCl(CCSiMe3)(PPh3)2')).toEqual([2, 16]);
   });
 });
 
@@ -163,6 +173,12 @@ describe('Hückel values', () => {
     same(solved([[6, 0], [7, 1], [8, 0], [8, -1]], [[0, 1, 1], [1, 2, 2], [1, 3, 1]]), [2, 3]);
     same(solved([[6, 0], [7, 1], [7, 0], [7, 0]], [[0, 1, 2], [0, 2, 1], [0, 3, 1]]), [1, 2, 3]);
     same(solved([[6, 0], [8, 0], [8, -1], [8, -1]], [[0, 1, 2], [0, 2, 1], [0, 3, 1]]), [1, 2, 3]);
+  });
+  it('are the same with the electrons an atom gives chosen by hand as with the same number worked out', () => {
+    const d = new Doc();
+    d.edit('x', () => { const [c, a, b, o] = [6, 6, 8, 8].map((z, i) => d.addAtom(30 * Math.cos(i), 30 * Math.sin(i), z, i === 3 ? { charge: -1 } : {}).id); d.addBond(c, a); d.addBond(a, b, 2); d.addBond(a, o); });
+    const [system] = piSystems(d, [...d.atoms.keys()]) as PiSystem[], o = system.atoms.find((a) => a.charge === -1)!;
+    expect(solvePi(system, { atoms: new Map([[o.id, { e: o.electrons }]]) })!.result.charge).toEqual(solvePi(system)!.result.charge);
   });
   it('are the same whichever form of an enolate is drawn', () => {
     const one = solved([[6, 0], [6, 0], [8, -1]], [[0, 1, 2], [1, 2, 1]]), other = solved([[6, -1], [6, 0], [8, 0]], [[0, 1, 1], [1, 2, 2]]);

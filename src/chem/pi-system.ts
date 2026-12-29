@@ -161,7 +161,7 @@ export function piValuesOf(system: PiSystem, own: PiSettings = {}): Pick<PiSolut
   for (const a of atoms) {
     const mine = own.atoms?.get(a.id), electrons = mine?.e ?? a.electrons;
     // (by its core, the charge it has without its π electrons, which is the same in every resonance form: both O of an acetate are a carbonyl's)
-    const t = piType(a.z, mine?.e ?? a.electrons + a.charge);
+    const t = piType(a.z, electrons + a.charge);
     if (!t) return null;
     kinds.push(t);
     e.push(electrons);

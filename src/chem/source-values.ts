@@ -512,10 +512,17 @@ export function anotherSubstance(after: string, name = ''): boolean {
   return false;
 }
 
-/** Two densities of one solution, "1.18 g/mL at 20 °C and 1.16 g/mL at 40 °C for 37% HCl", with the strength after the second as the first's too: only where the first isn't said to be the pure compound's. */
+/** A temperature of a value, "at 20 °C", and a density's unit: all that may stand after the first of a solution's two densities. */
+const AT_TEMPERATURE = /(?:\bat |@ ?)?-?\d{1,3}(?:\.\d)? ?(?:° ?[CF]|K\b)/, DENSITY_UNIT = /k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3)/;
+/**
+ * Two densities of one solution, "1.18 g/mL at 20 °C and 1.16 g/mL at 40 °C for 37% HCl", with the strength after the second as the first's too: only where
+ * each has its temperature and the first nothing else, as one said to be the pure compound's or another strength's has.
+ */
 function ofTwo(after: string): string {
   const m = /\band (?=(?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)/.exec(after);
-  return m && !/\b(?:pure|neat|undiluted|anhydrous)\b/i.test(after.slice(0, m.index)) ? `${after.slice(0, m.index)}& ${after.slice(m.index + 4)}` : after;
+  if (!m) return after;
+  const first = after.slice(0, m.index), rest = after.slice(m.index + 4);
+  return AT_TEMPERATURE.test(first) && !/[a-z%]/i.test(first.replace(AT_TEMPERATURE, '').replace(DENSITY_UNIT, '')) && AT_TEMPERATURE.test(rest) ? `${first}& ${rest}` : after;
 }
 
 /** The same for a density, which may only name a solution's strength: "1.07 (10% aq.)", "1.07 (1 M)". After a melting point such a remark is what it was recrystallized from, "120 °C (from 50% aq. EtOH)". */

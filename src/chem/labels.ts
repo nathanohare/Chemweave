@@ -3190,7 +3190,7 @@ class LabelBuilder {
   /** Atoms whose hydrogens the text counts for them all together, the C6 of C6H4 or the C2 of C2H5. */
   private counted: number[] = [];
   /** The second O of each diol or oxalate that is on a boron, silicon, phosphorus or arsenic (`on`) by its first so far (closeHalves). */
-  private halves: { on: number; far: number }[] = [];
+  private halves: { on: number; far: number; oxalate?: true }[] = [];
   /** The end of a ring's second chain, until the atom it closes on is there (ringOfTwo). */
   private ringTo = -1;
   /** The atoms closeHalves closed the rings of, which have the bonds their charge asks for. */
@@ -3813,6 +3813,7 @@ class LabelBuilder {
     for (const on of new Set(this.halves.map((h) => h.on))) {
       const mine = this.halves.filter((h) => h.on === on), a = this.g.atoms[on];
       if (CHELATED[a.z]?.[q]?.includes(this.used(on) + mine.length)) { for (const { far } of mine) this.bond(on, far); this.chelated.add(on); }
+      else if (mine.some((h) => h.oxalate)) this.bad = true;
     }
     this.halves = [];
   }
@@ -3828,9 +3829,9 @@ class LabelBuilder {
     if (!(isRingHetero(z) || z === 6) || y.tok.count > 1 || y.tok.charge || y.tok.mass) return false;
     // (each with two places left, and the second N with its one hydrogen or group written)
     if (this.used(b) + 2 !== (a.z === 7 ? 3 : 2) && !(b === 0 && !this.ext && a.z === 7 && this.used(b) === 0)) return false;
-    // (a piperidine's CH2 or CHOH too)
-    if (z === 6 ? !on || !isH(on) || !('tok' in on) || !!on.tok.charge || !(on.tok.count === 2 ? after.length === 2 : on.tok.count <= 1 && after.length > 2)
-      : z === 7 ? !on || isBond(on) || ('tok' in on && (on.tok.count > 1 || (isH(on) && after.length > 2) || ['N', 'O', 'S'].includes(on.tok.text))) || ('group' in on && on.count > 1) : after.length > 1) return false;
+    // (a piperidine's CH2 or CHOH too, not a CHO or CH=CH2 at the end of the chain)
+    if (z === 6 ? !on || !isH(on) || !('tok' in on) || !!on.tok.charge || !(on.tok.count === 2 ? after.length === 2 : on.tok.count <= 1 && after.length > 2 && !isBond(after[2]) && !(after.length === 3 && 'tok' in after[2] && after[2].tok.text === 'O'))
+      : z === 7 ? !on || isBond(on) || ('tok' in on && (on.tok.count > 1 || (isH(on) && after.length > 2) || ['N', 'O'].includes(on.tok.text) || (on.tok.text === 'S' && after.length === 2))) || ('group' in on && on.count > 1) : after.length > 1) return false;
     const link = () => { const from = this.add(6, { hCount: 2 }), to = this.add(6, { hCount: 2 }); this.bond(b, from); this.bond(from, to); return to; };
     const one = link(), two = link();
     this.backbone = one;
@@ -3848,6 +3849,8 @@ class LabelBuilder {
         const head = this.addSub(nickGraph('ox'));
         this.bond(b, head);
         this.closeDiol(b, 'ox', head, it.charge);
+        // (not read with a ring left open, Mg(B(C2O4)2)2: closeHalves)
+        for (const h of this.halves) if (h.far >= head) h.oxalate = true;
       }
       this.setCharge(b, it.charge);
       return true;
@@ -3975,7 +3978,7 @@ class LabelBuilder {
       sub.body = new Set([...sub.body].map(p));
       sub.heads = new Set([...sub.heads].map(p));
       sub.counted = sub.counted.map(p);
-      sub.halves = sub.halves.map((h) => ({ on: p(h.on), far: p(h.far) }));
+      sub.halves = sub.halves.map((h) => ({ ...h, on: p(h.on), far: p(h.far) }));
       sub.caps = new Map([...sub.caps].map(([i, most]) => [p(i), most]));
       sub.far = new Map([...sub.far].map(([i, o]) => [p(i), p(o)]));
       for (const [at, i] of sub.pos) if (i >= 0) sub.pos.set(at, p(i));
@@ -4033,7 +4036,7 @@ class LabelBuilder {
       // (each copy of a repeated group, (CH2)3, makes its tokens stand for no one atom)
       for (const [at, i] of sub.pos) this.mark(at, i < 0 ? -1 : i + off);
       this.counted.push(...sub.counted.map((i) => i + off));
-      pushAll(this.halves, sub.halves.map((h) => ({ on: h.on + off, far: h.far + off })));
+      pushAll(this.halves, sub.halves.map((h) => ({ ...h, on: h.on + off, far: h.far + off })));
       if (this.backbone >= 0) this.bond(this.backbone, off + join);
       if (onMetal) this.ligands.add(off + join);
       if (it.group.length === 1 && 'tok' in it.group[0]) this.closeDiol(this.backbone, it.group[0].tok.text, off, it.charge);
@@ -4105,6 +4108,7 @@ class LabelBuilder {
       }
     }
     if (this.halves.length) this.closeHalves();
+    if (this.bad) return null;
     if (!this.g.atoms.length && this.pendingH) {
       // "H" on its own is a hydrogen atom, "H2" a hydrogen molecule, "H+" a proton, "H−" hydride
       const n = this.pendingH, q = this.pendingCharge;
