@@ -3,7 +3,7 @@
 // TOROW). Their answers are arrays, which spill from the formula's cell into the cells below
 // and to the right (see Workbook.recalc).
 
-import { Arg, FnDef, array, asBlock, at, isBlock, numArg, omitted, optBool, optNumber, rowsOf, rowSize, MAX_ARRAY, pastHeld } from './args';
+import { Arg, Block, FnDef, array, asBlock, at, isBlock, numArg, omitted, optBool, optNumber, rowsOf, rowSize, MAX_ARRAY, pastHeld } from './args';
 import { CellError, ERR, Value, compareValues, isError, maxOf, toBool, toNumber } from './values';
 import { textKey } from './cell-match';
 
@@ -105,13 +105,27 @@ const takeDrop = (take: boolean): FnDef => ({
   },
 });
 
+/**
+ * The rows of two arguments that go together line by line. Whole columns (or rows) are held only as far as their own sheet
+ * is in use, so where the two are as tall (or as wide) as each other the shorter is read on to the end of the longer, or to `h` rows (`w` columns).
+ */
+function alikeRows(a: Arg, b: Arg, h = 0, w = 0): [Value[][], Value[][]] {
+  const x = asBlock(a), y = asBlock(b), rx = rowsOf(a), ry = rowsOf(b);
+  const tall = x.h === y.h ? Math.max(rx.length, ry.length, h) : 0, wide = x.w === y.w ? Math.max(rx[0]?.length ?? 0, ry[0]?.length ?? 0, w) : 0;
+  const upTo = (rows: Value[][], from: Block): Value[][] => {
+    const n = Math.max(rows.length, tall), m = Math.max(rows[0]?.length ?? 0, wide);
+    if (n === rows.length && m === (rows[0]?.length ?? 0)) return rows;
+    return Array.from({ length: n }, (_, i) => Array.from({ length: m }, (__, j) => (i < rows.length && j < rows[i].length ? rows[i][j] : at(from, i, j))));
+  };
+  return [upTo(rx, x), upTo(ry, y)];
+}
+
 export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
   // FILTER(array, include, [if empty]): the rows (or columns) whose include value is TRUE
   FILTER: {
     min: 2, max: 3,
     fn: (args) => {
-      const rows = rowsOf(args[0]);
-      const inc = rowsOf(args[1]);
+      const [rows, inc] = alikeRows(args[0], args[1]);
       const h = rows.length, w = rows[0]?.length ?? 0;
       const ih = inc.length, iw = inc[0]?.length ?? 0;
       let byRow: boolean;
@@ -162,12 +176,14 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
   SORTBY: {
     min: 2, max: 255,
     fn: (args) => {
-      const rows = rowsOf(args[0]);
+      let rows = rowsOf(args[0]);
+      // (whole columns of sheets in use to different rows: as far as the longest)
+      for (let i = 1; i < args.length; i += 2) { const [longer] = alikeRows(args[0], args[i]); if (longer.length > rows.length || (longer[0]?.length ?? 0) > (rows[0]?.length ?? 0)) rows = longer; }
       const h = rows.length, w = rows[0]?.length ?? 0;
       const keys: { v: Value[]; o: number }[] = [];
       let byRow: boolean | null = null;
       for (let i = 1; i < args.length; i += 2) {
-        const b = rowsOf(args[i]);
+        const b = alikeRows(args[0], args[i], h, w)[1];
         const rowWise = b[0]?.length === 1 && b.length === h;
         const colWise = !rowWise && b.length === 1 && b[0].length === w;
         if (!rowWise && !colWise) return ERR.value('Each "by" array is one column as tall as the array to sort (or one row as wide)');

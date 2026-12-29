@@ -68,7 +68,7 @@ import { nameProblem } from '../sheet/names';
 import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
 import { blockHasStructure, fillsOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
 import { blockExtras, pasteExtras } from '../sheet/paste-extras';
-import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
+import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, SORT_MERGED, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
 import { SheetAnalysis } from './sheet-analysis-ui';
 import { SheetPivots } from './sheet-pivot-ui';
@@ -1980,6 +1980,7 @@ export class SheetMode {
     const t = this.tableAt();
     if (t && t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
     if (!t || t.data.r2 <= t.data.r1) { this.host.flash('Click in a table (or select the rows) to sort it.'); return; }
+    if (s.sortStopped(t.data)) { this.host.flash(SORT_MERGED, 6000); return; }
     const col = Math.min(Math.max(v.sel.active.c, t.data.c1), t.data.c2);
     const ready = this.sortReady(s, [{ ...t.data, c1: col, c2: col }]);
     if (ready !== true && !(await ready)) return;

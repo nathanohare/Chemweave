@@ -55,12 +55,17 @@ export function isTableOnSheet(wb: Workbook, own: { sheet: string; name: string 
   return !!at && at.tables.some((t) => t.name.toLowerCase() === name) && !wb.names.some((n) => n.sheet === at && n.name.toLowerCase() === name);
 }
 
+/** How many rows of a source hold anything: whole columns stop at the last row in use. */
+const rowsHeld = (s: Sheet, R: Range): number => Math.min(R.r2, s.lastRow) - R.r1 + 1;
+/** Whether a source has more cells than are read at once. */
+export const tooLarge = (s: Sheet, R: Range): boolean => rowsHeld(s, R) * (R.c2 - R.c1 + 1) > MAX_BLOCK;
+
 /** A PivotTable's records, read from its source. */
 export function readSource(wb: Workbook, pt: PivotTable, home: Sheet): PivotSource | string {
   const at = sourceRange(wb, pt.source, home);
   if (typeof at === 'string') return at;
-  const { range: R } = at, rows = Math.min(R.r2, at.sheet.lastRow) - R.r1 + 1;
-  if (rows * (R.c2 - R.c1 + 1) > MAX_BLOCK) return `The source of ${pt.name} has ${rows.toLocaleString('en-US')} rows by ${(R.c2 - R.c1 + 1).toLocaleString('en-US')} columns, too many to read. Choose only the block that holds the data.`;
+  const { range: R } = at, rows = rowsHeld(at.sheet, R);
+  if (tooLarge(at.sheet, R)) return `The source of ${pt.name} has ${rows.toLocaleString('en-US')} rows by ${(R.c2 - R.c1 + 1).toLocaleString('en-US')} columns, too many to read. Choose only the block that holds the data.`;
   // (a source of whole columns, most of them empty: the headings say so before every row of them is read)
   const heads = sourceOf([...blockValues(at.sheet, { ...R, r2: R.r1 }), []]);
   if (typeof heads === 'string') return heads;

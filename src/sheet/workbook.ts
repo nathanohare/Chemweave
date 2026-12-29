@@ -3336,6 +3336,21 @@ export class Sheet {
   }
 
   /**
+   * Whether merged cells keep a block from being sorted: a value would move under one and be hidden (Excel refuses it too).
+   * Cells merged the same way in every line, within the line, move with it.
+   */
+  sortStopped(r: Range, across = false): boolean {
+    const lines = across ? r.c2 - r.c1 + 1 : r.r2 - r.r1 + 1, alike = new Map<string, number>();
+    for (const m of this.merges) {
+      if (!rangesOverlap(m, r)) continue;
+      if (across ? m.c1 !== m.c2 : m.r1 !== m.r2) return true;
+      const k = across ? `${m.r1}:${m.r2}` : `${m.c1}:${m.c2}`;
+      alike.set(k, (alike.get(k) ?? 0) + 1);
+    }
+    return [...alike.values()].some((n) => n !== lines);
+  }
+
+  /**
    * Sort the rows of a block by some columns (the first key first), or with `byColumns` its
    * columns by some rows. Empty cells go last either way, as in Excel. Structures sort by
    * molecular weight. Formulas move with their rows (or columns), and so do notes. The rows a
@@ -3344,6 +3359,7 @@ export class Sheet {
    */
   sort(r: Range, keys: SortKey[], opts: SortOptions = {}): void {
     const across = !!opts.byColumns;
+    if (this.sortStopped(r, across)) return;
     const first = across ? r.c1 : r.r1;
     // (a block far longer than what it holds sorts only the lines holding something: the empty
     // ones would come last, in their order, and are left out of the work, not out of the result)
