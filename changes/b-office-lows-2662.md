@@ -1,7 +1,7 @@
 Fixed: Document: right-clicking a link that starts with an emoji no longer lets Backspace cut the emoji in half.
 Fixed: Document: a right-click on the last letter of a link next to another link is about that link.
 Fixed: Document: a web address you type keeps a subscript you set by hand in it.
-Fixed: Document: one line pasted from a list keeps the look of its number, and gets no bullet when it had none.
+Fixed: Document: one line pasted from a list keeps the formatting of its number, and gets no bullet when it had none.
 Fixed: Document: pasted preformatted text keeps a blank line at its end, and text with a background of very many layers is pasted fast.
 Fixed: Document: Convert to Text is fast on a table with very many comments.
 Fixed: Document: the Navigation Pane shows the page numbers in headings as they are on the page.
