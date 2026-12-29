@@ -1259,12 +1259,16 @@ export async function documentPictureSvgToShare(o: { kind: 'picture'; src: strin
     const got = await drawingSvgToShare(d, null, 0);
     return got ? { svg: got.svg, missed: got.missed } : null;
   }
-  let src = o.src;
+  // (an EMF as the SVG it shows as: no program shows one inside an SVG; a picture that can't be shown is left out, and that is said)
+  let src = showableSrc(o.src) ?? (/^data:/i.test(o.src) ? '' : o.src);
+  if (!src) return { svg: '', missed: 1 };
+  const metafile = src !== o.src;
   if (/^data:image\/svg\+xml/.test(src)) {
     try {
       // (without a drawing of ours the picture holds from before, as Copy as SVG of a drawing's picture gives it)
       const svg = withoutDrawing(new TextDecoder().decode(fromDataUrl(src).bytes));
-      if (!frame && !shadow) return { svg, missed: 0 };
+      // (a metafile's has the size the file says, not the one it is placed at)
+      if (!frame && !shadow) return { svg: metafile ? svg.replace(/^<svg ([^>]{0,400}?)width="[^"]{0,20}" height="[^"]{0,20}"/, `<svg $1width="${w}pt" height="${h}pt" preserveAspectRatio="none"`) : svg, missed: 0 };
       src = dataUrl(new TextEncoder().encode(svg), 'image/svg+xml');
     } catch { /* goes inside an SVG below */ }
   }
