@@ -5100,7 +5100,7 @@ class Reader {
       const at = pos + r.text.search(/\S/);
       pos += r.text.length;
       if (r.link || r.noFill || !r.text.trim()) return r;
-      while (at >= end && k < now.length - 1) end += now[++k].text.length;
+      while (at >= end && k < now.length - 1) end += now[++k].text.length; // bounded: k goes up each time, to the last run
       const own = now[k]?.color?.toLowerCase(), c = own ?? plain;
       if (c === (r.color?.toLowerCase() ?? plain) || (theme && c !== undefined && !theme.has(c))) return r;
       const { color: _, ...rest } = r;
