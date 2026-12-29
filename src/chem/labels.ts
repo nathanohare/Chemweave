@@ -744,8 +744,8 @@ export const oxygenIsNext = (after: string, at: number): boolean =>
 
 /** Do the digits before the sign of a lone element (`tail`: "3+", "2-") count atoms, as in N2+ and Br3−, not its charge, as in Fe3+? */
 export function digitsCountAtoms(el: string, tail: string): boolean {
-  // (no ion has a charge of ten: C60− has 60 atoms)
-  return COUNTED_IONS.has(el + tail.replace('−', '-')) || /^\d\d/.test(tail);
+  // (no ion has a charge of ten: C60− has 60 atoms; nor has hydrogen one of two or more: H2+, H3+ and D2+)
+  return /^[HDT]$/.test(el) && /^[2-9]/.test(tail) || COUNTED_IONS.has(el + tail.replace('−', '-')) || /^\d\d/.test(tail);
 }
 
 /** What the innermost brackets around the character at `at` hold, or the whole label where none do. */
@@ -6945,6 +6945,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     r.g = { atoms: [{ z: elementNumber(cation[1])!, charge: '²³⁴234'.indexOf(cation[2]) % 3 + 2, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
     return r;
   }
+  // (H2+, H3+ and D2+ are that many hydrogens with one charge between them: no structure is made of them, so they are flagged)
+  if (/^[HDT][2-9][+\-−]$/.test(label.trim())) return r;
   // (an oxidation number, Co(III), Pt(IV)Cl4 or [Fe(III)(CN)6], is not iodine or vanadium: not read, so it is flagged; by the text as typed)
   if (!NICKNAMES[label] && writesOxidation(label, ext)) return r;
   // (a phosphate, phosphinate or dithiophosphate group written before its metal, (H2PO4)K or ((EtO)2PO2)PdCl, as with

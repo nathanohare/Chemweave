@@ -7,10 +7,13 @@ import ts from 'typescript';
 import { afterEach, describe, expect, it } from 'vitest';
 import { countElectrons } from '../src/chem/electrons';
 import { plainMeasure } from '../src/chem/reaction';
+import { savedMolfile } from '../src/chem/molfile';
 import { cxSmiles, isReactionSmiles } from '../src/chem/reaction-io';
 import { atomWarnings } from '../src/chem/warnings';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { looksLikeChemistry } from '../src/io/clipboard';
+import { readCmlFile, sceneToDoc } from '../src/io/chem-formats';
+import { readCml } from '../src/io/cml';
 import { copiedIds } from '../src/io/extract-drawing';
 import { saltMolfile } from '../src/library/structures';
 import { Doc, type BondDisplay } from '../src/model';
@@ -121,5 +124,38 @@ describe('Paste ▸ Keep Source Formatting on a SMILES that came with no formatt
     expect(asText('<meta charset="utf-8"><span>CCO</span>')).toBe(false);
     expect(asText('<p><b>CCO</b></p>')).toBe(true);
     expect(asText('<p style="font-family:Georgia">CCO</p>')).toBe(true);
+  });
+});
+
+describe('a CML bond with a dictRef mark and an MDL value that say different things', () => {
+  it('is the same bond opened as a file and read from a Word file', () => {
+    const both = (mark: string, order = '1') => {
+      const cml = `<?xml version="1.0"?><cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1"><atomArray><atom id="a1" elementType="C" x2="0" y2="0"/><atom id="a2" elementType="C" x2="1.5" y2="0"/></atomArray><bondArray><bond atomRefs2="a1 a2" order="${order}"><bondStereo ${mark}/></bond></bondArray></molecule></cml>`;
+      return [readCml(cml)!.bonds[0].display, [...sceneToDoc(readCmlFile(cml)!, new Doc().style).doc.bonds.values()][0].display];
+    };
+    expect(both('dictRef="cml:S" convention="MDL" conventionValue="1"')).toEqual(['wavy', 'wavy']);
+    expect(both('dictRef="cml:H" convention="MDL" conventionValue="1"')).toEqual(['hashWedge', 'hashWedge']);
+    // (one alone, as before: BIOVIA CTfile Formats, bond stereo 1 wedge, 6 hash, 4 either)
+    expect(both('convention="MDL" conventionValue="1"')).toEqual(['wedge', 'wedge']);
+    expect(both('convention="MDL" conventionValue="6"')).toEqual(['hashWedge', 'hashWedge']);
+    expect(both('convention="MDL" conventionValue="4"')).toEqual(['wavy', 'wavy']);
+  });
+});
+
+describe('an atom label H2+, H3+ or D2+', () => {
+  it('is flagged and kept as text, not written as one hydrogen with that charge', () => {
+    for (const label of ['H2+', 'H3+', 'H2-', 'D2+']) {
+      const doc = new Doc();
+      let id = 0;
+      doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6, { label }).id; });
+      const out = savedMolfile(doc, [id], '');
+      expect([label, out.unknownLabels, /M {2}CHG/.test(out.molblock), out.molblock.includes(label)]).toEqual([label, [label], false, true]);
+      expect(atomWarnings(doc, doc.atoms.get(id)!).join()).toContain(label);
+    }
+    // (H+ and He2+ are what they were)
+    const doc = new Doc();
+    let ids: number[] = [];
+    doc.edit('Draw', () => { ids = ['H+', 'He2+'].map((label, k) => doc.addAtom(40 * k, 0, 6, { label }).id); });
+    expect(savedMolfile(doc, ids, '').molblock).toContain('M  CHG  2   1   1   2   2');
   });
 });

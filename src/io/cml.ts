@@ -98,9 +98,9 @@ const ORDERS: Record<string, number> = { S: 1, D: 2, T: 3, A: 1.5, partial01: PA
  * A bond's stereo mark as Chem4Word writes it (W, H, S, Thick), from its bondStereo's text; or as a
  * dictRef, cml:W or cml:H as the CML schema has it, or cml:S as Chem4Word does; or from MDL convention values as Marvin and
  * other programs write them (BIOVIA CTfile Formats, bond stereo: 1 wedge, 6 hash, 4 either on a
- * single bond, 3 a crossed, either, double bond).
+ * single bond, 3 a crossed, either, double bond). For both readers, readCml and readCmlFile (chem-formats.ts).
  */
-function stereoMark(st: Element | undefined, order: number): string {
+export function stereoMark(st: Element | undefined, order: number): string {
   const text = st?.textContent?.trim() ?? '';
   if (text || !st) return text;
   const ref = /^cml:([WHS])$/.exec(st.getAttribute('dictRef')?.trim() ?? '')?.[1];
