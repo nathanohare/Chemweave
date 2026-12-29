@@ -54,9 +54,12 @@ export function pictureInBitmap(b: Uint8Array): { bytes: Uint8Array; mime: strin
   if (b.length < from + 40) return null;
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength), size = dv.getUint32(from, true);
   if (![40, 52, 56, 108, 124].includes(size) || ![4, 5].includes(dv.getUint32(from + 16, true))) return null;
-  const bytes = b.slice(from + size + 4 * Math.min(256, dv.getUint32(from + 32, true)));
-  if (bytes[0] === 0xff && bytes[1] === 0xd8) return { bytes, mime: 'image/jpeg' };
-  return [0x89, 0x50, 0x4e, 0x47].every((x, i) => bytes[i] === x) ? { bytes, mime: 'image/png' } : null;
+  // (right after the header, or where the file header says its pixels start)
+  for (const at of from ? [from + size, dv.getUint32(10, true)] : [size]) {
+    if (b[at] === 0xff && b[at + 1] === 0xd8) return { bytes: b.slice(at), mime: 'image/jpeg' };
+    if ([0x89, 0x50, 0x4e, 0x47].every((x, k) => b[at + k] === x)) return { bytes: b.slice(at), mime: 'image/png' };
+  }
+  return null;
 }
 
 /** A PNG, GIF, BMP, JPEG or WebP picture's size in pixels from its header; null when it can't be read. */

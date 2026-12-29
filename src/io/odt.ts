@@ -14,7 +14,7 @@ import { xmlPart } from './xml';
 import * as rt from '../richtext';
 import { countChanges, decideEverywhere, parasAfterCuts } from '../document/revisions';
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
-import { fromDataUrl, imageSize, pictureMime as sniffPicture, shownDpi, turnedSize } from '../render/images';
+import { dataUrl, fromDataUrl, imageSize, pictureMime as sniffPicture, shownDpi, turnedSize } from '../render/images';
 import { uprightPicture } from '../render/upright';
 import { cropKeeps } from '../render/crop';
 import { chartPictureAs } from '../render/chart-box-paint';
@@ -1667,7 +1667,7 @@ class OdtReader {
   private srcs = new Map<string, string>();
   private pictureSrc(path: string, bytes: Uint8Array, mime: string): string {
     let src = this.srcs.get(path);
-    if (src === undefined) this.srcs.set(path, (src = `data:${mime};base64,${base64(bytes)}`));
+    if (src === undefined) this.srcs.set(path, (src = mime === 'image/bmp' ? dataUrl(bytes, mime) : `data:${mime};base64,${base64(bytes)}`));
     return src;
   }
 

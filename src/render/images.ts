@@ -221,8 +221,9 @@ export function loadImage(src: string, keep = true): Promise<HTMLImageElement> {
   });
 }
 
-/** Bytes as a data URL. */
+/** Bytes as a data URL; a JPEG or PNG in a Windows bitmap, which no page shows, as that picture (pictureInBitmap). */
 export function dataUrl(bytes: Uint8Array, mime: string): string {
+  if (mime === 'image/bmp') ({ bytes, mime } = pictureInBitmap(bytes) ?? { bytes, mime });
   let s = '';
   const CH = 0x8000;
   for (let i = 0; i < bytes.length; i += CH) s += String.fromCharCode(...bytes.subarray(i, i + CH));

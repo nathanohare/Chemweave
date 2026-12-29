@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Doc, type Bond, type BondDisplay } from '../src/model';
+import { Doc, fileOrderShown, type Bond, type BondDisplay } from '../src/model';
 import type { Vec } from '../src/geom';
 import { Deck, WIDE, defaultMaster } from '../src/deck/deck';
 import { newAnim } from '../src/deck/animation';
@@ -17,7 +17,7 @@ import { Renderer } from '../src/render/renderer';
 import { Editor } from '../src/editor/editor';
 import { textRuns } from '../src/chem/arrow-text';
 import { pageAngle } from '../src/chem/pi-orbitals';
-import { pictureDataUrl } from '../src/render/images';
+import { dataUrl, pictureDataUrl } from '../src/render/images';
 import { bytesDataUrl } from '../src/sheet/sheet-objects';
 import { rasterSize } from '../src/render/image-header';
 import { build, polyene, sixRing } from './orbital-kit';
@@ -57,6 +57,12 @@ describe('the animation of a structure', () => {
     cut.d.setAnims([newAnim({ kind: 'atom', id: cut.c[1] }, 'wipe')]);
     cut.erase(cut.c[1]);
     expect(cut.on()).toEqual([cut.c[2]]);
+    // (a highlight too, known by one of its atoms)
+    const lit = chain();
+    lit.d.host.edit('Highlight', () => { for (const id of lit.c.slice(0, 3)) lit.d.host.updateAtom(id, { highlight: '#ffe680' }); });
+    lit.d.setAnims([newAnim({ kind: 'highlight', id: lit.c[0] }, 'fade'), newAnim({ kind: 'atom', id: lit.c[0] }, 'wipe')]);
+    lit.erase(lit.c[0]);
+    expect(lit.on()).toEqual([lit.c[1], lit.c[1]]);
     // (nothing of it left: the animation is one of a deleted thing, as before)
     const all = chain();
     all.erase(...all.c);
@@ -95,6 +101,11 @@ describe('a template about to be placed', () => {
     expect(made).toBe(7);
     // (and the one line of the bond it shares)
     expect(shown).toBe(made + 1);
+    // (on a double bond of the ring, whose second line shows already: one line there too)
+    const again = sixRing(), at = again.doc.bonds.get(again.bonds[0])!, p = again.doc.atoms.get(at.a1)!, q = again.doc.atoms.get(at.a2)!;
+    document.body.replaceChildren();
+    const double = press(again.doc, { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+    expect(double.shown).toBe(double.made + 1);
   });
 });
 
@@ -105,6 +116,9 @@ describe('ions typed over an arrow', () => {
     expect(said('SO42-+Ba2+')).toBe('SO_4_^2-^+Ba^2+^');
     expect(said('Fe3++e-')).toBe('Fe^3+^+e^-^');
     expect(said('2H+ + 2e-')).toBe('2H^+^ + 2e^-^');
+    expect(said('Fe2++ Fe3+')).toBe('Fe^2+^+ Fe^3+^');
+    expect(said('Ce4++e-→Ce3+')).toBe('Ce^4+^+e^-^→Ce^3+^');
+    expect(said('ketone 1e- (2 equiv)')).toBe('ketone 1e- (2 equiv)');
     // (a plus between two reagents, a hyphen and an e in a word stay as they are)
     expect(said('K2CO3+MeI')).toBe('K_2_CO_3_+MeI');
     expect(said('e- and f-orbitals')).toBe('e- and f-orbitals');
@@ -127,6 +141,10 @@ describe('a p orbital', () => {
     };
     expect(upright([[0, 0], [0, 14], [0, 28]], [2, 2])).toEqual([90, 90, 90]);
     expect(upright([[0, 0], [14, 0], [28, 0]], [2, 2])).toEqual([0, 0, 0]);
+    // (benzene with a palladium on it, which is read as no π system: its orbitals stay parallel)
+    const ring = sixRing(), L = ring.doc.style.bondLength, c = ring.doc.atoms.get(ring.atoms[1])!;
+    ring.doc.edit('Pd', () => ring.doc.addBond(c.id, ring.doc.addAtom(c.x + L, c.y - L / 2, 46).id, 1));
+    expect(ring.atoms.map((a) => pageAngle(ring.doc, a))).toEqual([0, 0, 0, 0, 0, 0]);
     // (a carbon with single bonds only: up the page)
     expect(upright([[0, 0], [0, 14], [0, 28]], [1, 1])).toEqual([0, 0, 0]);
   });
@@ -136,8 +154,8 @@ describe('the bond menu', () => {
   const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
   it('ticks no bond type for an order kept from the file', () => {
     const line = /const as = \(order: number, display: BondDisplay, label: string\): MenuItem =>\s*(\(\{ cmd: `bond-as:[^\n]*\}\));/.exec(main)![1];
-    const as = new Function('all', 'order', 'display', 'label', ts.transpile(`return ${line}`)) as (all: (f: (b: Bond) => boolean) => boolean, order: number, display: BondDisplay, label: string) => { checked: boolean };
-    const { doc, bonds } = polyene(2), ticked = () => as((f) => f(doc.bonds.get(bonds[0])!), 2, 'solid', 'Plain').checked;
+    const as = new Function('fileOrderShown', 'all', 'order', 'display', 'label', ts.transpile(`return ${line}`)) as (shown: typeof fileOrderShown, all: (f: (b: Bond) => boolean) => boolean, order: number, display: BondDisplay, label: string) => { checked: boolean };
+    const { doc, bonds } = polyene(2), ticked = () => as(fileOrderShown, (f) => f(doc.bonds.get(bonds[0])!), 2, 'solid', 'Plain').checked;
     expect(ticked()).toBe(true);
     // (drawn as a double bond, and 2.5 in the Style panel)
     doc.edit('File', () => doc.updateBond(bonds[0], { fileOrder: '2.5' }));
@@ -164,6 +182,7 @@ describe('a bitmap that holds a JPEG or PNG', () => {
       expect(bytesDataUrl(held(png, 5, file), 'image1.bmp')).toBe(url);
       expect(rasterSize(held(png, 5, file), 'image/bmp')).toEqual({ w: 3, h: 2 });
     }
+    expect(dataUrl(held(png, 5, true), 'image/bmp').startsWith('data:image/png;')).toBe(true);
     expect(pictureDataUrl(held([0xff, 0xd8, 0xff], 4, true), 'image/bmp', undefined).startsWith('data:image/jpeg;')).toBe(true);
     // (one that says so and holds no such picture is left as it is)
     expect(pictureDataUrl(held([1, 2, 3], 4, true), 'image/bmp', undefined).startsWith('data:image/bmp;')).toBe(true);

@@ -13007,8 +13007,9 @@ export class Editor {
         const pts = templatePoints(tp, place.pl);
         // (without the bond ends placing it leaves out, a chair's axial or equatorial bond at a full ring N)
         const how = { existing: place.existing, bondFrom: place.bondFrom, noMerge: place.noMerge, ok: this.pickableAtom };
-        const out = templateBondEndsLeftOut(doc, tp, place.pl, how), orders = templateOrders(doc, tp, place.pl, how);
-        const shown = tp.bonds.flatMap(([a, b, , display], k): [number, number, number, typeof display][] => (out.has(a) || out.has(b) ? [] : [[a, b, orders[k], display]]));
+        const out = templateBondEndsLeftOut(doc, tp, place.pl, how), { orders, drawn } = templateOrders(doc, tp, place.pl, how);
+        // (one line on a bond that is drawn already with the order it will have: its own second line shows under the preview)
+        const shown = tp.bonds.flatMap(([a, b, , display], k): [number, number, number, typeof display][] => (out.has(a) || out.has(b) ? [] : [[a, b, drawn[k] === orders[k] ? 1 : orders[k], display]]));
         ctx.beginPath();
         // (its double and triple bonds too, each second line on the side of the bond's neighbors)
         const nbrs = (i: number, skip: number) => shown.flatMap(([p, q]) => (p === i && q !== skip ? [pts[q]] : q === i && p !== skip ? [pts[p]] : []));

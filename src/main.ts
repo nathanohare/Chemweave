@@ -50,7 +50,7 @@ import { cmdSel, htmlText } from './ui/escape';
 import { QUICK_ACCESS_FROM, buttonFor, buttonsFor, commandAt, commandOf, onDropArrow, setCommandTip, under } from './ui/command-button';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
-import { Doc, Atom, Bond, carryStereo, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction } from './model';
+import { fileOrderShown, Doc, Atom, Bond, carryStereo, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { addInk } from './editor/stacking';
 import { Editor, TOOLS, typedElement, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
@@ -22557,7 +22557,7 @@ function bondMenu(): MenuItem[] {
   if (!bonds.length) return [];
   const all = (f: (b: Bond) => boolean) => bonds.every(f);
   const as = (order: number, display: BondDisplay, label: string): MenuItem =>
-    ({ cmd: `bond-as:${order}:${display}`, label, checked: all((b) => b.order === order && b.display === display && !b.fileOrder) });
+    ({ cmd: `bond-as:${order}:${display}`, label, checked: all((b) => b.order === order && b.display === display && !(b.fileOrder && fileOrderShown(b.fileOrder) === b.order)) });
   const doubles = all((b) => b.order === 2 && b.display !== 'wavy');
   return [
     { label: 'Single', items: [

@@ -222,7 +222,9 @@ function joinedByPi(doc: Doc, atom: number): number[] {
  */
 export function pageAngle(doc: Doc, atom: number): number {
   const got = doc.atoms.has(atom) ? piSystems(doc, [atom]) : 'none';
-  // (atoms the reader takes no π system from, an allene's or a ketene's: those joined to this one by double and triple bonds)
+  // (an allene's or a ketene's, which the reader takes no π system from: the atoms joined to this one by double and triple bonds.
+  // Any other it refuses, a ring on a metal, starts up the page: its Kekulé bonds would each give a way of their own)
+  if (typeof got === 'string' && got !== 'cumulated') return 0;
   const atoms = typeof got === 'string' ? joinedByPi(doc, atom) : got[0].atoms.map((a) => a.id);
   if (atoms.length < 2) return 0;
   const u = upright(doc, atoms);
