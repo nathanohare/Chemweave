@@ -40,6 +40,18 @@ describe('HRMS reports: which column is the calculated mass', () => {
   });
   it('a column of predicted formulas or target names is no mass', async () => {
     expect(await values(`Pred. formula,m/z,Intensity\nC9H11NO2,${FOUND.toFixed(4)},900\n`, 'a.csv')).toMatchObject({ calculated: [] });
+    expect(await values(`Mass,Tgt Mass,"Diff (Tgt, ppm)"\n${FOUND.toFixed(4)},${CALC.toFixed(4)},4.8\n`, 'a.csv')).toEqual(want);
+    expect(await values(`Calcd (pred.)  Found\n${CALC.toFixed(4)}  ${FOUND.toFixed(4)}\n`, 'a.txt')).toEqual(want);
+    expect(await values(`Pred. formula C9H12NO2 ${FOUND.toFixed(4)}\n`, 'a.txt')).toMatchObject({ calculated: [] });
+    expect(await values(`Scan,Target Temp:325.000\nm/z,Intensity\n${FOUND.toFixed(4)},900\n`, 'a.csv')).toMatchObject({ calculated: [] });
+  });
+  it('a sample named like a column is no word for its masses', async () => {
+    for (const name of ['Expt 3', 'pred-3', 'tgt-3', 'computed-3', 'Expt3', 'Expt. 12']) expect(await values(`Sample    Calc. m/z    Found m/z\n${name}    ${CALC.toFixed(4)}    ${FOUND.toFixed(4)}\n`, 'a.txt'), name).toEqual(want);
+    for (const line of ['Calcd for Expt 3: ', 'Calculated m/z (Expt 3): ']) expect(await values(`${line}${CALC.toFixed(4)}\n`, 'a.txt'), line).toEqual({ calculated: [CALC], measured: [] });
+  });
+  it('"Exact m/z" alone names the masses of a peak list', async () => {
+    const list = `Exact m/z,Intensity\n${FOUND.toFixed(4)},900\n167.0905,90\n`;
+    expect((await readReport(new TextEncoder().encode(list), 'a.csv'))).toMatchObject({ calculated: [], mz: [FOUND, 167.0905] });
   });
 });
 
@@ -51,6 +63,10 @@ describe('spectra read from their files', () => {
     expect(decodeAsdfLine('150.0B12K4')[0]).toEqual([150, 212, 236]);
     // (with a sign it is an exponent's)
     expect(decodeAsdfLine('1.5E+02A12K4')[0]).toEqual([150, 112, 136]);
+    // (without one, the spectrum's own X values say which)
+    expect(decodeAsdfLine('1.5E2A12K4', [100, 200])[0]).toEqual([150, 112, 136]);
+    expect(decodeAsdfLine('150.0E12 K4', [100, 200])[0]).toEqual([150, 512, 536]);
+    expect(decodeAsdfLine('150.0E12K4', [100, 200])[0]).toEqual([150, 512, 536]);
   });
   it('JCAMP-DX: a block of packed numbers has them in every line', () => {
     const read = (lines: string[]) => readJcamp(['##TITLE= x', '##JCAMP-DX= 4.24', '##DATA TYPE= MASS SPECTRUM', '##FIRSTX= 100', '##LASTX= 105', '##NPOINTS= 6', '##XYDATA= (X++(Y..Y))', ...lines, '##END='].join('\n'));
@@ -58,6 +74,8 @@ describe('spectra read from their files', () => {
     expect(packed.mz).toEqual(plain.mz);
     expect(packed.intensity).toEqual(plain.intensity);
     expect(read(['100E1E2', '102E9E3', '104E2E1']).mz).toEqual(read(['100 51 52', '102 59 53', '104 52 51']).mz);
+    expect(read(['100E1 20', '102E9 30', '104E2 10']).intensity).toEqual(read(['100 51 20', '102 59 30', '104 52 10']).intensity);
+    expect(read(['1.00E2A0B0', '1.02E2E00C0', '1.04E2B0A0']).intensity).toEqual(plain.intensity);
     // (numbers written out with exponents stay so)
     expect(read(['1.00E2 1.0E1 2.0E1', '1.02E2 5.0E2 3.0E1', '1.04E2 2.0E1 1.0E1']).mz).toEqual(plain.mz);
   });
@@ -78,7 +96,7 @@ describe('spectra read from their files', () => {
   });
   it('netCDF: scans that name the same points over and over are refused at once', () => {
     // (the classic format: a header of dimensions and variables, numbers with the high byte first)
-    const make = (index: number[], counts: number[], mz: number[], inten: number[]) => {
+    const make = (index: number[], counts: number[], mz: number[], inten: number[], floats = false) => {
       const out: number[] = [], u32 = (n: number) => out.push((n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255);
       const name = (s: string) => { u32(s.length); for (const c of s) out.push(c.charCodeAt(0)); while (out.length % 4) out.push(0); };
       const vars: [string, number, number[]][] = [['mass_values', 0, mz], ['intensity_values', 0, inten], ['scan_index', 1, index], ['point_count', 1, counts]];
@@ -88,17 +106,19 @@ describe('spectra read from their files', () => {
       u32(11); u32(vars.length);
       const head = out.length + vars.reduce((n, [s]) => n + 4 + Math.ceil(s.length / 4) * 4 + 4 + 4 + 8 + 4 + 4 + 4, 0);
       let at = head;
-      for (const [s, dim, l] of vars) { name(s); u32(1); u32(dim); u32(0); u32(0); u32(dim ? 4 : 6); u32(l.length * (dim ? 4 : 8)); u32(at); at += l.length * (dim ? 4 : 8); }
+      for (const [s, dim, l] of vars) { name(s); u32(1); u32(dim); u32(0); u32(0); u32(dim ? (floats ? 5 : 4) : 6); u32(l.length * (dim ? 4 : 8)); u32(at); at += l.length * (dim ? 4 : 8); }
       const all = new Uint8Array(at), v = new DataView(all.buffer);
       all.set(out);
       at = head;
-      for (const [, dim, l] of vars) for (const x of l) { if (dim) { v.setInt32(at, x); at += 4; } else { v.setFloat64(at, x); at += 8; } }
+      for (const [, dim, l] of vars) for (const x of l) { if (dim) { if (floats) v.setFloat32(at, x); else v.setInt32(at, x); at += 4; } else { v.setFloat64(at, x); at += 8; } }
       return all;
     };
     const mz = Array.from({ length: 3000 }, (_, i) => 100 + i / 10), inten = mz.map((_, i) => (i * 7919) % 1000);
     expect(readNetcdf(make([0, 1500], [1500, 1500], mz, inten)).scans).toBe(2);
     const from = performance.now();
     expect(() => readNetcdf(make(Array(4000).fill(0), Array(4000).fill(3000), mz, inten))).toThrow(/damaged/);
+    // (one count that is no number hides none of it)
+    expect(() => readNetcdf(make(Array(4000).fill(0), [NaN, ...Array(3999).fill(3000)], mz, inten, true))).toThrow(/damaged/);
     expect(performance.now() - from).toBeLessThan(1000);
   });
 });
@@ -108,7 +128,7 @@ describe('Import SI', () => {
     const hrms = (name: string) => { const c = I.newCompound('7', name); I.parseData('HRMS (ESI) m/z: calcd for C9H12NO2+ 166.0863; found 166.0871.', c); return c.values.hrms as { adduct?: string; formula?: string }; };
     const plain = hrms('Compound 7');
     expect(plain).toMatchObject({ adduct: '[M+H]+', formula: 'C9H11NO2' });
-    for (const name of ['Selenium-linked ester', 'Deuterium-labeled ester', 'Germanium ester']) expect(hrms(name), name).toMatchObject({ adduct: '[M+H]+', formula: 'C9H11NO2' });
+    for (const name of ['Selenium-linked ester', 'Deuterium-labeled ester', 'Tritium-labeled ester', 'Germanium ester']) expect(hrms(name), name).toMatchObject({ adduct: '[M+H]+', formula: 'C9H11NO2' });
     expect(hrms('Triethylammonium ester')).toMatchObject({ adduct: '[M]+' });
   });
   it('sentences that cite a general procedure share their words as before, and a very long one is not compared', () => {
@@ -119,7 +139,10 @@ describe('Import SI', () => {
     const long = (x: string) => `Prepared by General Procedure A (${Array.from({ length: 8000 }, (_, i) => `${x}${i % 50}`).join(' ')}`;
     const from = performance.now();
     expect(I.induceTemplate([long('a'), long('b')])).toBeNull();
-    expect(performance.now() - from).toBeLessThan(500);
+    // (nor does one under the limit, however often its words repeat)
+    const near = (x: string) => `Prepared by General Procedure A (${Array.from({ length: 480 }, (_, i) => (i % 97 ? 'a' : x)).join(' ')}`;
+    I.induceTemplate([near('b'), near('c')]);
+    expect(performance.now() - from).toBeLessThan(5000);
   });
 });
 
@@ -140,18 +163,25 @@ describe('Use SI Value', () => {
     expect(used('95')).toBe('82');
     expect(used('95%')).toBe('82%');
     expect(used('95b')).toBe('82b');
-    for (const other of ['quant. (95% ee)', 'quant. (95 % ee)', 'n.d. (24 h)', 'quant. (24h)', 'quant. (ee 95%)', 'quant. (80 °C)', 'quant. (30 min)', 'quant. (95% conv.)', 'quant. (1 mmol)', 'n.d. (2 d)']) expect(used(other), other).toBeNull();
+    for (const other of ['quant. (95% ee)', 'quant. (95 % ee)', 'n.d. (24 h)', 'quant. (24h)', 'quant. (ee 95%)', 'quant. (80 °C)', 'quant. (30 min)', 'quant. (95% conv.)', 'quant. (1 mmol)', 'n.d. (2 d)', 'quant. (ee of 95%)', 'quant. (95% enantiomeric excess)', 'quant. (95% HPLC purity)', 'quant. (95% NMR conv.)',
+      'n.d. (95% SM recovered)', 'n.d. (2 weeks)', 'quant. (5 wt%)', 'n.d. (300 W)', 'n.d. (400 nm)', 'n.d. (pH 7)', 'n.d. (entry 3)', 'quant. (95% ratio)', '95 (ee)', '95% recovery', 'pH 7']) expect(used(other), other).toBeNull();
+    for (const [cell, now] of [['n.d. (95%)', 'n.d. (82%)'], ['n.d. (95% isolated yield)', 'n.d. (82% isolated yield)'], ['trace (isolated: 95)', 'trace (isolated: 82)']]) expect(used(cell), cell).toBe(now);
+  });
+  it('Manuscript Check does not read a time or an ee in brackets as the yield', () => {
+    for (const other of ['n.d. (24 h)', 'n.d. (95% ee)']) expect(checkAgainstSi(table(other), view).filter((x) => x.what === 'yield'), other).toEqual([]);
+    expect(checkAgainstSi(table('n.d. (95%)'), view).filter((x) => x.what === 'yield')).toHaveLength(1);
   });
 });
 
 describe('a shared project\'s change file', () => {
-  const file = (rows: number, cols: number, cells: number) => {
-    const item = 'c-1:t-1.json#/rows', over: string[] = [], one = '[\n  {\n    "text": ""\n  }\n]\n';
-    const changes = [...Array.from({ length: rows }, (_, i) => ({ key: `${item}@r/${i}`, after: '1', over })), ...Array.from({ length: cols }, (_, i) => ({ key: `${item}@c/${i}`, after: '-', over })), ...Array.from({ length: cells }, (_, i) => ({ key: `${item}@x/${Math.floor(i / cols)}/${i % cols}`, after: one, over }))];
+  const file = (rows: number, cols: number, cells: number, tables = 1) => {
+    const over: string[] = [], one = '[\n  {\n    "text": ""\n  }\n]\n';
+    const changes = Array.from({ length: tables }, (_, t) => `c-1:t-${t + 1}.json#/rows`).flatMap((item) => [...Array.from({ length: rows }, (_, i) => ({ key: `${item}@r/${i}`, after: '1', over })), ...Array.from({ length: cols }, (_, i) => ({ key: `${item}@c/${i}`, after: '-', over })), ...Array.from({ length: cells }, (_, i) => ({ key: `${item}@x/${Math.floor(i / cols)}/${i % cols}`, after: one, over }))]);
     return writeChangeFile({ history: 'h', by: '', computer: '', start: '', done: new Map(), entries: [{ id: 'a.1', who: 'a', n: 1, saw: {}, by: '', at: '', changes }] } as never);
   };
   it('that names many rows and columns with nothing in them is refused', () => {
     expect(readChangeFile(file(2000, 2000, 0))).toBe('damaged');
+    expect(readChangeFile(file(500, 500, 0, 5))).toBe('damaged');
     expect(readChangeFile(file(200, 20, 4000))).toMatchObject({ history: 'h' });
     expect(readChangeFile(file(40, 40, 0))).toMatchObject({ history: 'h' });
   });

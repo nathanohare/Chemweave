@@ -25,7 +25,7 @@ import { odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
 import { charOfNumber } from '../text/char-number';
 import { unzipSync, Inflate } from 'fflate';
 import type { Peak } from './chem';
-import { guarded, notAfter } from '../regex-behind';
+import { guarded } from '../regex-behind';
 import { withoutBom } from '../text/bom';
 import { pushAll } from '../io/min-max';
 import { decodeUnmarked } from '../text/code-page';
@@ -726,11 +726,21 @@ function beforeComment(line: string): string {
   return at < 0 ? line : line.slice(0, at);
 }
 
+/** A line's first number and an E right after it, with digits and no sign: [all, the number, "E12", what stands after them]. */
+const X_THEN_E = /^(\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+))([eE]\d+)(?!\d)(\s?)/;
+/** Whether that E is the first Y, squeezed, and no exponent: as the spectrum's first and last X say, or else (numbers with spaces between them are written out) by what stands after it. */
+function isSqueezed(m: RegExpExecArray, xs: readonly [number, number] | undefined): boolean {
+  const among = (v: number): boolean => !!xs && v >= Math.min(...xs) - 1 && v <= Math.max(...xs) + 1;
+  const plain = among(Number(m[1])), whole = among(Number(m[1] + m[2]));
+  return plain === whole ? !m[3] : plain;
+}
+
 /** One line of JCAMP-DX XYDATA in AFFN or ASDF form: its numbers (X first), and whether it ended in DIF form (the next line's first Y is then a check value). */
-export function decodeAsdfLine(line: string): [number[], boolean] {
-  // (the X stands first, as a plain number: an E or e right after it is the first Y, squeezed, "150.0E12K4" is 150 and 512. One with a sign after it is an exponent's)
-  const x = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?=[eE]\d+(?![\d\s]))/.exec(line)?.[0];
-  if (x !== undefined) line = `${x} ${line.slice(x.length)}`;
+export function decodeAsdfLine(line: string, xs?: readonly [number, number]): [number[], boolean] {
+  // (the X stands first, as a plain number: an E or e right after it is the first Y, squeezed, "150.0E12K4" is 150 and 512. One with a sign after it is an
+  // exponent's, and so is one that gives an X among the spectrum's own, `xs`, where the number before it is none)
+  const x = X_THEN_E.exec(line);
+  if (x && isSqueezed(x, xs)) line = `${x[1]} ${line.slice(x[1].length)}`;
   const values: number[] = [];
   let lastKind = '', lastDelta = 0;
   for (const tok of line.match(ASDF_TOKEN) ?? []) {
@@ -790,6 +800,11 @@ export function readJcamp(text: string): ReportData {
     }
     mode = ''; rows = []; xy = []; xsFirst = [];
   };
+  /** The first and last X as its lines have them (before the factor), when the labels give them. */
+  const range = (): [number, number] | undefined => {
+    const first = firstNumber(labels.FIRSTX), last = firstNumber(labels.LASTX), xf = firstNumber(labels.XFACTOR, 1) || 1;
+    return first === null || last === null ? undefined : [first / xf, last / xf];
+  };
   for (const line of text.split(/\r\n?|\n/)) {
     const s = line.trim();
     if (s.startsWith('$$')) continue;
@@ -811,7 +826,8 @@ export function readJcamp(text: string): ReportData {
     const data = beforeComment(s).trim();
     if (mode === 'pairs') append(rows, numbersIn(data));
     else if (mode === 'xydata' && data) {
-      const [values, endsDif] = (packed ||= ASDF_CHARS.test(data) || /[eE]\d+[eE]\d/.test(data)) ? decodeAsdfLine(data) : [numbersIn(data), false];
+      const e = X_THEN_E.exec(data), xs = e ? range() : undefined;
+      const [values, endsDif] = (packed ||= ASDF_CHARS.test(data) || /[eE]\d+[eE]\d/.test(data) || (!!e && !!xs && isSqueezed(e, xs))) ? decodeAsdfLine(data, xs) : [numbersIn(data), false];
       if (!values.length) continue;
       xsFirst.push(values[0]);
       let ys = values.slice(1);
@@ -926,8 +942,8 @@ export function readNetcdf(content: Uint8Array): ReportData {
     return f !== null ? arr.map((x) => x * f) : arr;
   };
   const mz = scaled('mass_values'), inten = scaled('intensity_values');
-  const index = vars.get('scan_index')![0].map(Math.trunc);
-  const counts = vars.has('point_count') ? vars.get('point_count')![0].map((n) => Math.max(0, Math.trunc(n))) : index.map((s, k) => (k + 1 < index.length ? index[k + 1] : mz.length) - s).map((n) => Math.max(0, n));
+  const index = vars.get('scan_index')![0].map((n) => Math.trunc(n) || 0);
+  const counts = vars.has('point_count') ? vars.get('point_count')![0].map((n) => Math.max(0, Math.trunc(n) || 0)) : index.map((s, k) => (k + 1 < index.length ? index[k + 1] : mz.length) - s).map((n) => Math.max(0, n));
   const kind = String(gatts.experiment_type ?? '').toLowerCase();
   const profile = kind.includes('continuum') || kind.includes('profile') ? true : kind.includes('centroid') ? false : null;
   // (each point belongs to one scan: a damaged file's scans that name the same ones over and over would take minutes)
@@ -946,7 +962,7 @@ export function readNetcdf(content: Uint8Array): ReportData {
 
 // (nor after a comma or colon, but one right after a mass's name: "Found m/z,137.0599", "Found [M+H]+:137.0599"; not after
 // another setting's or sample's, "Capillary Temperature:275.000", nor the thousands of a quoted number, "1,137.0599")
-const MASS_WORD = /m\/z|\bmass\b|\bfound\b|\bcalc|\bmeas|\bobs|\btheor|\bexpected\b|\bpred(?:icted)?\b|\btgt\b|\btarget\b|\bexp\.|\bM\s?[+−-]/i;
+const MASS_WORD = /m\/z|\bmass\b|\bfound\b|\bcalc|\bmeas|\bobs|\btheor|\bexpected\b|\bpredicted\b|\bexp\.|\bM\s?[+−-]/i;
 const MZ_TEXT = guarded(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, (m, s) => m.index === 0 || (/[,:]/.test(s[m.index - 1])
   ? /[A-Za-z)\]"+⁺⁻−-]\d{0,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)) && !(s[m.index - 1] === ',' && /"\d{1,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)))
     && MASS_WORD.test(s.slice(Math.max(0, m.index - 60), m.index - 1).split(/[,;\t|]|\s{2,}/).pop()!)
@@ -955,16 +971,30 @@ const MZ_TEXT = guarded(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, (m, s) => m.index
 const mzIn = (text: string): RegExpExecArray[] => (/\d\d\.\d{3}/.test(text) ? [...text.matchAll(MZ_TEXT)] : []);
 /** The first plausible m/z of a cell, which is most often nothing but the number. */
 const mzOfCell = (cell: string): number | undefined => (/^\d{2,4}\.\d{3,7}$/.test(cell) ? [Number(cell)] : mzIn(cell).map((m) => Number(m[1]))).find(inRange);
-const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|pred(?:icted|\.)?(?!\s+(?:formula|composition))|exact\s+(?:mass|m/z)|computed|required|requires|target|tgt\.?)(?![A-Za-z])`;
+const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|predicted(?!\s+(?:formula|composition))|pred\.?|exact\s+mass|computed|required|requires|target|tgt\.?)(?![A-Za-z])`;
 const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl?\.?|exp\.?|detected|accurate\s+(?:mass|m/z))(?![A-Za-z])`;
+/** A pattern made of the words above. */
+const ofWords = (pattern: string, ok: Parameters<typeof guarded>[1]): ReturnType<typeof guarded> => guarded(new RegExp(pattern, 'gi'), ok);
+/**
+ * Whether a word above speaks of a mass: the short ones are names of samples and settings too ("Expt 3", "Tgt: aspirin", "Pred. formula",
+ * "Spectrum computed from scans 10-20"), and say so only right beside "m/z" or "mass".
+ */
+function speaksOfMass(m: RegExpExecArray, s: string): boolean {
+  const word = /^(?:pred(?!i)|tgt|computed|expt(?!l))\.?/i.exec(m[0])?.[0];
+  if (word === undefined) return true;
+  const after = s.slice(m.index + word.length, m.index + word.length + 30);
+  return /^\s*(?:[([]\s*)?(?:ion\s+)?(?:m\/z|mass|m\.z\.|\[M)/i.test(after)
+    || (/(?:m\/z|mass|m\.z\.)(?:\s?[([,])?\s?$/i.test(s.slice(Math.max(0, m.index - 8), m.index)) && !/^[\s#-]{0,3}\d{1,3}(?!\d|[.,]\d)/.test(after));
+}
 // (a keyword does not start inside a word, nor "m/z" or "mass" after a slash)
-const KEYWORD = notAfter(new RegExp(`(?<calc>${CALC_WORDS})|(?<found>${FOUND_WORDS})`, 'gi'), /[A-Za-z]/);
+const KEYWORD = ofWords(`(?<calc>${CALC_WORDS})|(?<found>${FOUND_WORDS})`, (m, s) => (m.index === 0 || !/[A-Za-z]/.test(s[m.index - 1])) && speaksOfMass(m, s));
 // (a word before a number, name or time of its own, "Exp. No.", "Obs. date", names no mass)
 const NOT_NUMBERED = String.raw`(?!\.?\s*(?:#|(?:nos?|nr|num|number|id|date|run|code)(?![A-Za-z])))`;
 // ("Exp" alone, or a column's space before "m/z", may be the experiment's number as well as the experimental mass: see expColumns)
-const HEADER_MASS = guarded(new RegExp(
-  `(?<exp>expt?\\.?(?![A-Za-z])${NOT_NUMBERED}(?!\\.?[^\\S\\t]?(?:ion\\s+)?(?:m/z|mass)))|(?<calc>${CALC_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
-  String.raw`(?<plain>(?:m/z|mass|m\.z\.)(?![\w/])(?!\s*(?:error|accuracy|diff|defect|range|spectr|tolerance|window|resolution|shift|delta)))`, 'gi'), (m, s) => m.index === 0 || !(m.groups!.plain === undefined ? /[A-Za-z]/ : /[\w/]/).test(s[m.index - 1]));
+// ("Exact m/z" is the calculated one beside another mass, and alone the masses of a peak list: see expColumns)
+const HEADER_MASS = ofWords(
+  `(?<exact>exact\\s+(?:m/z|m\\.z\\.)(?![\\w/]))|(?<exp>expt?\\.?(?![A-Za-z])${NOT_NUMBERED}(?!\\.?[^\\S\\t]?(?:ion\\s+)?(?:m/z|mass)))|(?<calc>${CALC_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
+  String.raw`(?<plain>(?:m/z|mass|m\.z\.)(?![\w/])(?!\s*(?:error|accuracy|diff|defect|range|spectr|tolerance|window|resolution|shift|delta)))`, (m, s) => (m.index === 0 || !(m.groups!.plain === undefined ? /[A-Za-z]/ : /[\w/]/).test(s[m.index - 1])) && (m.groups!.exp !== undefined || speaksOfMass(m, s)));
 const COLUMN_WORDS = /abund|intens|\bint\.?\b|formula|ppm|mda|\bdiff|error|\berr\b|\bdbe\b|\brdb|score|composition|\bion\b|height|area|delta|i-fit|relative|\brel\b|%|\bres\b|charge|adduct|species|\bz\b/i;
 
 const inRange = (v: number): boolean => v >= MZ_RANGE[0] && v <= MZ_RANGE[1];
@@ -978,13 +1008,13 @@ const INTENSITY_HEADER = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|
 const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal/gi;
 
 /** Columns of a header set apart by single spaces that all have m/z before their word: "m/z calcd m/z exp." */
-const WORD_LAST = guarded(new RegExp(String.raw`((?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_WORDS})),? (?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_WORDS})(?! ?(?:ion )?(?:m/z|mass))`, 'gi'), (m, s) => m.index === 0 || !/[\w/]/.test(s[m.index - 1]));
+const WORD_LAST = ofWords(String.raw`((?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_WORDS})),? (?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_WORDS})(?! ?(?:ion )?(?:m/z|mass))`, (m, s) => m.index === 0 || !/[\w/]/.test(s[m.index - 1]));
 
 /** The mass column names of one header cell: "m/z exp." is one column, as "m/z (exp.)" is, of the kind its second word says. */
 function cellNames(cell: string): [number, number, string][] {
   const names = rawNames(cell);
   // ("Calculated mass, m/z": the unit after it says nothing of its own)
-  if (names.length === 2 && names[1][2] === 'plain' && names[0][2] !== 'plain' && /^\s*,?\s*$/.test(cell.slice(names[0][1], names[1][0])) && !cell.slice(names[1][1]).trim()) return [[names[0][0], names[1][1], names[0][2] === 'exp' ? 'meas' : names[0][2]]];
+  if (names.length === 2 && names[1][2] === 'plain' && names[0][2] !== 'plain' && /^\s*(?:,\s*)?$/.test(cell.slice(names[0][1], names[1][0])) && !cell.slice(names[1][1]).trim()) return [[names[0][0], names[1][1], names[0][2] === 'exp' ? 'meas' : names[0][2]]];
   if (names.length !== 2 || names[0][2] !== 'plain' || names[1][2] === 'plain' || !/^[\s,:_"-]*$/.test(cell.slice(names[0][1], names[1][0]))) return names;
   return [[names[0][0], names[1][1], names[1][2] === 'exp' ? 'meas' : names[1][2]]];
 }
@@ -1054,9 +1084,11 @@ function rawNames(text: string): [number, number, string][] {
 /**
  * A header's mass columns with "Exp" settled: the measured mass beside a calculated one ("Theory, Exp."), and an
  * experiment's number (null) with no other mass column to go with it, or with one that is measured already ("Exp., m/z, Intensity").
+ * And with "Exact m/z" settled: calculated beside a measured or a plain m/z, plain with none.
  */
-function expColumns<T extends string | null>(kinds: T[]): (T | 'meas' | null)[] {
-  const mass = kinds.includes('calc' as T) && !kinds.includes('meas' as T) && !kinds.includes('plain' as T);
+function expColumns(named: (string | null)[]): (string | null)[] {
+  const exact = named.includes('meas') || named.includes('plain') ? 'calc' : 'plain', kinds = named.map((k) => (k === 'exact' ? exact : k));
+  const mass = kinds.includes('calc') && !kinds.includes('meas') && !kinds.includes('plain');
   return kinds.map((k) => (k === 'exp' ? (mass ? 'meas' : null) : k));
 }
 
@@ -1281,7 +1313,7 @@ export function splitRows(text: string): [string[][], boolean, boolean] {
 }
 
 // (a header cell's words after which it is no mass, in a table whose cells are told apart: "Observed RT", "Theoretical yield")
-const NO_MASS_CELL = /\b(?:rt|retention|time|yield|intensity|abundance|height|area|ppm|error|charge|formula|name)\b/i;
+const NO_MASS_CELL = /\b(?:rt|retention|time|yield|intensity|abundance|height|area|ppm|error|charge|formula|name|temp|temperature)\b/i;
 
 /** What each cell of a table's header row names: a mass ("calc", "meas", "plain", or "exp", see expColumns) or none (null). */
 function cellKinds(row: string[], comma: boolean): (string | null)[] {

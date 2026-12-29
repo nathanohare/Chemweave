@@ -31,20 +31,20 @@ export function writeChangeFile(f: ChangeFile): Uint8Array {
   return out;
 }
 
-/** The most cells of a table that only its rows and columns name: put together, 2,000 empty rows of 2,000 columns took 2.6 GB. */
-const MOST_UNSAID_CELLS = 2_000_000;
+/** The most cells of a file's tables that only their rows and columns name: put together, 2,000 empty rows of 2,000 columns took 2.6 GB. */
+const MOST_UNSAID_CELLS = 500_000;
 
-/** Whether the entries make a table far larger than what they say of its cells. Chemweave writes each cell of a row or a column it adds, so none of its own do. */
-function hasHugeTable(entries: readonly Entry[]): boolean {
-  const tables = new Map<string, { row: Set<string>; col: Set<string>; cells: number }>();
+/** Whether the entries make tables far larger than what they say of the cells. (Chemweave leaves a blank cell out, so some of its own are unsaid: a table of 5,000 rows and 100 columns may be empty.) */
+function hasHugeTables(entries: readonly Entry[]): boolean {
+  const tables = new Map<string, { row: Set<string>; col: Set<string>; cells: Set<string> }>();
   for (const e of entries) for (const c of e.changes) {
     const r = c.after === null ? null : regOf(c.key);
     if (r?.type !== 'row' && r?.type !== 'col' && r?.type !== 'cell') continue;
     let t = tables.get(r.item);
-    if (!t) tables.set(r.item, t = { row: new Set(), col: new Set(), cells: 0 });
-    if (r.type === 'cell') t.cells++; else t[r.type].add(r.part!);
+    if (!t) tables.set(r.item, t = { row: new Set(), col: new Set(), cells: new Set() });
+    if (r.type === 'cell') t.cells.add(c.key); else t[r.type].add(r.part!);
   }
-  return [...tables.values()].some((t) => t.row.size * t.col.size > MOST_UNSAID_CELLS + 5 * t.cells);
+  return [...tables.values()].reduce((n, t) => n + Math.max(0, t.row.size * t.col.size - t.cells.size), 0) > MOST_UNSAID_CELLS;
 }
 
 /** `partly`: not all of it has arrived; `damaged`: it has, and it can't be read; `newer`: made by a newer Chemweave. */
@@ -57,7 +57,7 @@ export function readChangeFile(bytes: Uint8Array): ChangeFile | 'partly' | 'dama
   if (typeof v.version === 'number' && v.version > CHANGE_FILE_VERSION) return 'newer';
   if (v.version !== CHANGE_FILE_VERSION || !isText(v.history) || !Array.isArray(v.entries)) return 'damaged';
   const entries = v.entries.map(readEntry);
-  if (entries.some((e) => !e) || hasHugeTable(entries as Entry[])) return 'damaged';
+  if (entries.some((e) => !e) || hasHugeTables(entries as Entry[])) return 'damaged';
   return { history: v.history, by: isText(v.by) ? v.by : '', computer: isText(v.computer) ? v.computer : '', start: isText(v.start) && isHash(v.start) ? v.start : '', done: new Map(isObj(v.done) ? Object.entries(v.done).filter((x): x is [string, string] => isText(x[1])) : []), entries: entries as Entry[] };
 }
 
