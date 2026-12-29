@@ -8,6 +8,7 @@ import { PASSWORD_NOTE } from '../io/ooxml';
 import type { PolymerForm, PolymerSmiles } from '../chem/polymer-smiles';
 import type { Found, Spot } from './structures';
 import { ENGINE_BROKE, ENGINE_SKIPPED } from '../chem/client';
+import { differentIsomers, leftOutStereo } from '../chem/left-out-stereo';
 import { addQueryCounts, type QueryCounts } from '../io/chem-formats';
 
 export interface IndexedStructure {
@@ -17,6 +18,8 @@ export interface IndexedStructure {
   label?: string;
   /** Null when the chemistry engine couldn't read it (a valence it doesn't allow). */
   smiles: string | null;
+  /** Which isomer it is drawn as, where its SMILES doesn't say (leftOutStereo): cis or trans on platinum. */
+  isomer?: string;
   /** A polymer's repeat unit, *CC* (polymer-smiles.ts): searched in place of its SMILES, which has one unit with its ends. */
   unit?: string;
   /** That unit and its end groups, apart: what a search for a structure inside it reads. */
@@ -48,9 +51,10 @@ export interface IndexedFile {
  * is asked again (an earlier build kept it as one that can't be read) and a slide's compound numbers
  * are found at the slide's own scale, 9 since a polymer is kept as one, with its repeat unit (an
  * earlier build kept CH3-[CH2CH2]n-CH3 as butane), 10 since a figure flipped in a document is read as it is shown,
- * 11 since a presentation's slides are named by their own numbers when it starts at another one.
+ * 11 since a presentation's slides are named by their own numbers when it starts at another one,
+ * 12 since a structure keeps which isomer it is drawn as where its SMILES doesn't say.
  */
-export const INDEX_VERSION = 11;
+export const INDEX_VERSION = 12;
 
 /**
  * The files a search couldn't read, for its status line: each name, with "has a password" for a
@@ -107,11 +111,14 @@ export function freshEntry(ix: FileIndex, f: { path: string; size: number; modif
   return e && !e.error && e.size === f.size && Math.abs(e.modified - f.modified) < 2000 ? e : null;
 }
 
+/** Its isomer by the molfile that keeps its dative bonds (isomerMolfile). */
+const isomerOf = (s: Found): { isomer?: string } => { const isomer = leftOutStereo(s.kept ?? s.molblock); return isomer ? { isomer } : {}; };
+
 /** What the index keeps for the structures found in a file, given their SMILES. */
 export function indexEntry(f: { size: number; modified: number }, found: Found[], smiles: EngineSmiles[], now = Date.now(), polymers: readonly (PolymerSmiles | null | undefined)[] = []): IndexedFile {
   return {
     size: f.size, modified: f.modified, read: now,
-    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), ...(s.polymer ? { smiles: polymers[i]?.smiles ?? null, ...(polymers[i] ? { unit: polymers[i]!.unit, parts: polymers[i]!.parts } : {}) } : { smiles: smiles[i] || null }) })),
+    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), ...(s.polymer ? { smiles: polymers[i]?.smiles ?? null, ...(polymers[i] ? { unit: polymers[i]!.unit, parts: polymers[i]!.parts } : {}) } : { smiles: smiles[i] || null, ...isomerOf(s) }) })),
   };
 }
 
@@ -182,9 +189,11 @@ export interface SearchResult {
  * Search the files for a structure (`query`: its SMILES, as RDKit writes it). Files that
  * haven't changed since they were last read come from the index; the others are read and
  * put in it. `unit`: the repeat unit of a polymer searched for: "contains" then finds the polymers
- * with the same unit, whatever their ends.
+ * with the same unit, whatever their ends. `isomer`: its leftOutStereo, for a structure whose SMILES leaves
+ * its isomer out: another isomer is then not the same structure, only one that contains it.
  */
-export async function searchFiles(files: { path: string; size: number; modified: number }[], query: string, mode: SearchMode, ix: FileIndex, deps: SearchDeps, unit?: string): Promise<SearchResult> {
+export async function searchFiles(files: { path: string; size: number; modified: number }[], query: string, mode: SearchMode, ix: FileIndex, deps: SearchDeps, unit?: string, isomer?: string): Promise<SearchResult> {
+  const same = (s: IndexedStructure): boolean => s.smiles === query && !differentIsomers(isomer, s.isomer);
   const out: SearchResult = { hits: [], read: 0, failed: [], stopped: false };
   let done = 0;
   // structures waiting for the 'contains' check: many files' at once, in one call to the engine
@@ -196,7 +205,7 @@ export async function searchFiles(files: { path: string; size: number; modified:
     // (a polymer is searched by its repeat unit and its end groups, each on its own: one unit with its ends would be found for butane)
     const inside = unit ? list.map((w) => w.s.unit === unit) : await deps.contains(query, list.map((w) => w.s.parts ?? w.s.smiles!));
     list.forEach((w, i) => {
-      const exact = w.s.smiles === query;
+      const exact = same(w.s);
       // (null: the engine gave no answer for it, so it may hold the query: the file is listed as not searched in full)
       if (!exact && inside[i] == null && !out.failed.some((x) => x.path === w.path)) out.failed.push({ path: w.path, why: 'The chemistry engine gave no answer for one or more of its structures.' });
       if (!(exact || inside[i])) return;
@@ -249,7 +258,7 @@ export async function searchFiles(files: { path: string; size: number; modified:
       if (waiting.length >= CONTAINS_BATCH) await check();
     } else {
       for (const s of withSmiles) {
-        if (s.smiles !== query) continue;
+        if (!same(s)) continue;
         const h: Hit = { path: f.path, structure: s, exact: true };
         out.hits.push(h);
         deps.hit?.(h);
