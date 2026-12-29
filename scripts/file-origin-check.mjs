@@ -4,38 +4,47 @@
 //
 // It reads the name a program leaves in the files it saves, in every tracked file of those kinds
 // and in every file packed inside one (a Word file's embedded drawings, the pictures drawn for them):
-//   1. CDXML: the CreationProgram attribute;
+//   1. CDXML: the CreationProgram attribute; Marvin's name in its own XML files;
 //   2. CDX, on its own or in an embedded object: the CreationProgram property;
-//   3. Office files: Application in docProps/app.xml, and OpenDocument's generator;
-//   4. molfiles, SD and reaction files: the program name on the header line;
-//   5. PDF: Creator and Producer; and in any of the binary files, a program's name with its version
+//   3. Office files: Application in docProps/app.xml, OpenDocument's generator, RTF's generator;
+//   4. molfiles, SD and reaction files: the program on each record's header line;
+//   5. PDF, Illustrator and PostScript files: Creator and Producer, and the same in their XMP data;
+//   6. PNG pictures: their text; and in the other binary files, a program's name with its version
 //      (as metafiles carry it).
 // A file that names no program passes: it can't be told from one written by hand. The name an
 // embedded object is opened with (ChemDraw.Document.6.0) says nothing about who made it and passes.
-// Drawings typed out as text inside a test are not read: write those by hand.
+// Drawings typed out as text inside a test are not read: write those by hand. Nor are other
+// pictures (JPEG, GIF), which rarely name a program.
 //
 // There is no list of exceptions. Draw the file again in Chemweave, or build it in the test.
 // Exit code 1 and one line per problem when anything is found.
 
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { gunzipSync, inflateSync } from 'node:zlib';
 import { unzipSync } from 'fflate';
 import { isMain } from './is-main.mjs';
+import { pngText } from './privacy-check.mjs';
 
 /** Names commercial programs give themselves in the files they save. */
-const COMMERCIAL = /chem(?:bio)?\s?draw|chem(?:bio)?\s?office|chem3d|marvin|chemaxon|isis[/ ]?draw|symyx|accelrys|biovia|mestrenova|topspin|microsoft|adobe (?:acrobat|illustrator|indesign|photoshop|pdf library)|acrobat|coreldraw|keynote|quartz pdfcontext/i;
+const COMMERCIAL = /chem(?:bio)?\s?draw|chem(?:bio)?\s?office|chem3d|cambridgesoft|perkin\s?elmer|revvity|marvin|chemaxon|isis[/ ]?draw|symyx|accelrys|biovia|mestrenova|mestrelab|topspin|microsoft|msftedit|adobe (?:acrobat|illustrator|indesign|photoshop|imageready|pdf library)|acrobat|coreldraw|keynote|quartz pdfcontext/i;
+/** The same on a molfile's header line, where names are cut to eight letters. */
+const ON_HEADER = /chem(?:bio)?draw|marvin|mrv\d|-isis-|accldraw|symyx|accelrys|biovia|chem3d/i;
 /**
  * The same names as they stand in the middle of a binary file: with a version after them, or for
  * Office the whole of a text (the application's name in an .xls file's properties). "Microsoft Excel
  * 97-Tabelle" is the type LibreOffice gives every .xls file it writes, not a maker's name.
  */
-const IN_BINARY = /(?:Chem(?:Bio)?Draw|Chem(?:Bio)?Office|Chem3D|MarvinSketch|ISIS\/Draw|BIOVIA Draw|MestReNova)(?: [A-Za-z]+){0,3} (?:v|version )?\d[\d.]*|Microsoft\u00ae? (?:Office )?(?:Word|Excel|PowerPoint|Visio)(?=\0| (?:for )?(?:\d{2,4}(?![\d-])|[A-Z]))[^\0]{0,20}/;
+const IN_BINARY = /(?:Chem(?:Bio)?Draw|Chem(?:Bio)?Office|Chem3D|MarvinSketch|ISIS\/Draw|BIOVIA Draw|MestReNova)(?: [A-Za-z]+){0,3} (?:v|version )?\d[\d.]*|Microsoft\u00ae? (?:Office )?(?:Word|Excel|PowerPoint|Visio)(?=\0| \d{1,4}(?![\d-]))(?: [\d.]+)?/;
 
-const ZIP = /\.(docx|dotx|docm|xlsx|xltx|xlsm|pptx|potx|ppsx|pptm|odt|ods|odp|odg|chemsi|zip)$/i;
-const TEXT = /\.(cdxml|cml|mrv|ket|svg|mol|sdf|rxn|rdf)$/i;
-const BINARY = /\.(cdx|cds|skc|bin|ole|emf|wmf|doc|xls|ppt|pdf|ai|eps|mnova)$/i;
+const ZIP = /\.(doc[xm]|dot[xm]|xls[xmb]|xlt[xm]|ppt[xm]|pot[xm]|pps[xm]|od[tspg]|chemsi|zip)$/i;
+const GZIP = /\.(emz|wmz|svgz|gz)$/i;
+const TEXT = /\.(cdxml|cml|mrv|ket|svg|rtf)$/i;
+const MOLFILE = /\.(mol|sdf|sd|rxn|rdf)$/i;
+const PAGE = /\.(pdf|ai|eps|ps)$/i;
+const BINARY = /\.(cdx|cds|skc|bin|ole|emf|wmf|doc|xls|ppt|mnova)$/i;
 /** The kinds of file the check reads. */
-export const isRead = (name) => ZIP.test(name) || TEXT.test(name) || BINARY.test(name);
+export const isRead = (name) => [ZIP, GZIP, TEXT, MOLFILE, PAGE, BINARY, /\.png$/i].some((k) => k.test(name));
 
 const DEPTH = 4;
 const CDX_MAGIC = 'VjCD0100';
@@ -65,39 +74,121 @@ export function cdxCreators(bytes) {
   return out;
 }
 
-/** The programs a file names as its maker, as [where in it, name]. */
-function creators(bytes, name) {
-  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+/** A text file's text, whichever way it is encoded. */
+function textOf(b) {
+  if (b[0] === 0xff && b[1] === 0xfe) return b.toString('utf16le');
+  if (b[0] === 0xfe && b[1] === 0xff) return Buffer.from(b.subarray(0, b.length & ~1)).swap16().toString('utf16le');
+  return b.toString('utf8');
+}
+
+/** The PDF string that starts at `at` in `s`: (text) with its escapes and inner brackets, or <hex>. */
+function pdfString(s, at) {
+  let raw = '';
+  if (s[at] === '<') raw = Buffer.from((/^<([0-9a-fA-F\s]{0,2000})/.exec(s.slice(at, at + 2002))?.[1] ?? '').replace(/\s/g, ''), 'hex').toString('latin1');
+  else if (s[at] === '(') {
+    for (let i = at + 1, open = 1; i < s.length && i < at + 2000; i++) {
+      if (s[i] === '\\') {
+        const o = /^[0-7]{1,3}/.exec(s.slice(i + 1, i + 4));
+        raw += o ? String.fromCharCode(parseInt(o[0], 8) & 255) : s[i + 1] ?? '';
+        i += o ? o[0].length : 1;
+        continue;
+      }
+      if (s[i] === '(') open++;
+      if (s[i] === ')' && !--open) break;
+      raw += s[i];
+    }
+  }
+  // (UTF-16 text says so with its first two bytes)
+  return /^(?:\xfe\xff|\xff\xfe)/.test(raw) ? textOf(Buffer.from(raw, 'latin1')).slice(1) : raw;
+}
+
+/** The Creator and Producer of a PDF, Illustrator or PostScript file, in its own fields, its XMP data and its packed objects. */
+function pageCreators(b) {
   const out = [];
-  if (/(?:^|[/!])docProps\/app\.xml$/i.test(name)) for (const m of b.toString('utf8').matchAll(/<(?:\w+:)?Application>([^<]*)</g)) out.push(['Application', m[1]]);
-  else if (/(?:^|[/!])meta\.xml$/i.test(name)) for (const m of b.toString('utf8').matchAll(/<meta:generator>([^<]*)</g)) out.push(['generator', m[1]]);
-  else if (/\.(mol|sdf|rxn|rdf)$/i.test(name)) {
-    // a molfile's second line, a reaction file's third: initials, program, date
-    b.toString('latin1').split(/\r\n?|\n/).forEach((l, i) => { if (COMMERCIAL.test(l) && !/^[>$]/.test(l)) out.push([`line ${i + 1}`, l.trim()]); });
-  } else if (TEXT.test(name)) {
-    const text = (b[0] === 0xff && b[1] === 0xfe ? b.toString('utf16le') : b.toString('utf8'));
-    for (const m of text.matchAll(/\bCreationProgram\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) out.push(['CreationProgram', m[1] ?? m[2]]);
-    for (const m of text.matchAll(/<!--\s*(?:Generator|Creator):\s*([^>]*?)-->/gi)) out.push(['generator', m[1]]);
-  } else if (BINARY.test(name)) {
-    for (const c of cdxCreators(bytes)) out.push(['CreationProgram', c]);
-    const latin = b.toString('latin1');
-    if (/\.pdf$/i.test(name)) for (const m of latin.matchAll(/\/(Creator|Producer)\s*\(((?:[^()\\]|\\.)*)\)/g)) out.push([m[1], m[2].replace(/\0/g, '')]);
-    // UTF-16 text starts on an even or an odd byte
-    for (const t of [latin, b.toString('utf16le'), b.subarray(1).toString('utf16le')]) { const m = IN_BINARY.exec(t); if (m) out.push(['text', m[0]]); }
+  const file = b.toString('latin1');
+  const parts = [file];
+  // objects packed together in a compressed stream (PDF 1.5)
+  for (let at = file.indexOf('/ObjStm'); at >= 0; at = file.indexOf('/ObjStm', at + 7)) {
+    const from = file.indexOf('stream', at), start = from + (file[from + 6] === '\r' ? 8 : 7);
+    if (from < 0 || from > at + 2000) continue;
+    try { parts.push(inflateSync(b.subarray(start), { maxOutputLength: 8 << 20 }).toString('latin1')); } catch { /* not a stream we can read */ }
+  }
+  for (const s of parts) {
+    for (const m of s.matchAll(/\/(Creator|Producer)\s{0,20}(?:(\d{1,9}) \d{1,5} R|(?=[(<]))/g)) {
+      const at = m.index + m[0].length;
+      if (m[2]) {
+        // the object it points at: "12 0 obj" at the start of a line
+        const head = `${m[2]} `;
+        for (let i = file.indexOf(head); i >= 0; i = file.indexOf(head, i + 1)) {
+          const obj = /^\d{1,9} \d{1,5} obj\s{0,20}/.exec(file.slice(i, i + 60));
+          if (obj && !/\d/.test(file[i - 1] ?? '')) { out.push([m[1], pdfString(file, i + obj[0].length)]); break; }
+        }
+      } else out.push([m[1], pdfString(s, at)]);
+    }
+    for (const m of s.matchAll(/(?:xmp:CreatorTool|pdf:Producer)(?:>|=["'])([^<"']{1,200})/g)) out.push(['XMP', m[1]]);
+    for (const m of s.matchAll(/^%%Creator:([^\r\n]{1,200})/gm)) out.push(['Creator', m[1].trim()]);
   }
   return out;
 }
 
+/** The header lines of a molfile, or of each record of an SD or reaction file: [line number, text]. */
+function headerLines(text) {
+  const lines = text.split(/\r\n?|\n/), out = [];
+  const add = (i) => { if (lines[i] !== undefined) out.push([i + 1, lines[i]]); };
+  if (!/^\$/.test(lines[0])) add(1);
+  // a record starts after $$$$, a molecule after $MOL, a reaction at $RXN: its program is two lines on
+  lines.forEach((l, i) => { if (/^\$(?:\$\$\$|MOL|RXN|MFMT|RFMT)/.test(l)) add(i + 2); });
+  return out;
+}
+
+/** The programs a file names as its maker, as [where in it, name]. */
+function creators(bytes, name) {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out = [];
+  const all = (text, re, what) => { for (const m of text.matchAll(re)) out.push([what, m[1] ?? m[2]]); };
+  if (/(?:^|[/!])docProps\/app\.xml$/i.test(name)) all(textOf(b), /<(?:\w{1,20}:)?Application>([^<]{0,200})/g, 'Application');
+  else if (/(?:^|[/!])meta\.xml$/i.test(name)) all(textOf(b), /<meta:generator>([^<]{0,200})/g, 'generator');
+  else if (MOLFILE.test(name)) for (const [n, l] of headerLines(b.toString('latin1'))) { if (ON_HEADER.test(l)) out.push([`line ${n}`, l.trim()]); }
+  if (TEXT.test(name)) {
+    const text = textOf(b);
+    all(text, /\bCreationProgram\s{0,20}=\s{0,20}(?:"([^"]{0,200})|'([^']{0,200}))/g, 'CreationProgram');
+    all(text, /<!--\s{0,20}(?:Generator|Creator):([^>]{0,200})/gi, 'generator');
+    all(text, /\{\\\*\\generator ([^;}]{0,200})/g, 'generator');
+    all(text.slice(0, 5000), /<(?:cml|MDocument)\b[^>]{0,500}?(ChemAxon[^"'>]{0,60})/g, 'version');
+  } else if (PAGE.test(name)) out.push(...pageCreators(b));
+  else if (/\.png$/i.test(name)) { const m = COMMERCIAL.exec(String(pngText(b))); if (m) out.push(['text', m[0]]); }
+  else if (BINARY.test(name)) {
+    for (const c of cdxCreators(bytes)) out.push(['CreationProgram', c]);
+    // (UTF-16 text starts on an even or an odd byte)
+    for (const t of [b.toString('latin1'), b.toString('utf16le'), b.subarray(1).toString('utf16le')]) { const m = IN_BINARY.exec(t); if (m) out.push(['text', m[0]]); }
+  }
+  return out;
+}
+
+/** The files packed in a zip, or null when it can't be read as one. */
+function unpacked(bytes) {
+  try { return Object.entries(unzipSync(bytes)); } catch { return null; }
+}
+
 /** One line for each commercial program a file, or a file packed inside it, says it was made by. */
 export function originProblems(bytes, name, depth = DEPTH) {
-  if (ZIP.test(name)) {
-    let files;
-    try { files = unzipSync(bytes); } catch { return []; }
-    return depth <= 0 ? [] : Object.entries(files).flatMap(([part, data]) => originProblems(data, `${name}!${part}`, depth - 1));
+  if (GZIP.test(name)) {
+    let data;
+    try { data = gunzipSync(bytes, { maxOutputLength: 256 << 20 }); } catch { return []; }
+    return originProblems(data, name.replace(GZIP, (e) => ({ '.emz': '.emf', '.wmz': '.wmf', '.svgz': '.svg' })[e.toLowerCase()] ?? ''), depth);
   }
-  const seen = new Set();
-  return creators(bytes, name).filter(([, v]) => COMMERCIAL.test(v)).map(([at, v]) => `${name}: made by "${v.slice(0, 60)}" (${at})`)
-    .filter((l) => !seen.has(l) && seen.add(l));
+  if (ZIP.test(name)) {
+    if (depth <= 0) return [`${name}: packed inside too many other files to be read`];
+    return (unpacked(bytes) ?? []).flatMap(([part, data]) => originProblems(data, `${name}!${part}`, depth - 1));
+  }
+  const out = creators(bytes, name).filter(([at, v]) => at.startsWith('line ') || COMMERCIAL.test(v)).map(([at, v]) => `${name}: made by "${v.slice(0, 60)}" (${at})`);
+  if (BINARY.test(name) && depth > 0) {
+    // an Office file kept whole inside an embedded object
+    const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const from = b.indexOf('PK\x03\x04', 0, 'latin1'), end = b.lastIndexOf('PK\x05\x06', undefined, 'latin1');
+    if (from >= 0 && end > from) for (const [part, data] of unpacked(b.subarray(from, end + 22)) ?? []) out.push(...originProblems(data, `${name}!${part}`, depth - 1));
+  }
+  return [...new Set(out)];
 }
 
 function main() {

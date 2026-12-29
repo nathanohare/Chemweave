@@ -40,10 +40,11 @@ describe('atom mapping', () => {
     doc.edit('Pairs', () => doc.updateArrow(arrow, { morph }));
     const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas), { arrow });
     // cdxmorph check with the saved mapping, which leaves both oxygens (water lost, water added) out: 21 paired, 1 broken, 4 made
+    // (all 22 starting atoms have a number, the lost oxygen one of its own)
     expect(m.numbers.size).toBe(22 + 21);
     expect(m.broken.length).toBe(1);
     expect(m.made.length).toBe(4);
-    expect(m.unmatched).toBe(1); // the new oxygen (the lost one keeps a number of its own)
+    expect(m.unmatched).toBe(1); // 22 atoms made, 21 of them paired: the ketone's oxygen, from the water added
   }));
 
   it('keeps numbers through a scheme of several steps', arial(() => {

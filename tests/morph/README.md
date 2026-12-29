@@ -5,6 +5,7 @@ Textbook reactions drawn with Chemweave, with what [cdxmorph](https://github.com
 
 | Drawing | Reaction |
 |---|---|
+| `Aspirin synthesis` | salicylic acid to aspirin, the first drawn with its ring turned over and its double bonds in the other places |
 | `Dieckmann condensation` | diethyl adipate to ethyl 2-oxocyclopentanecarboxylate |
 | `Diels-Alder and methanolysis` | cyclopentadiene and maleic anhydride to the *endo* adduct, then its half ester with methanol |
 | `Wagner-Meerwein rearrangement` | isoborneol to camphene: a bond moves along one carbon |

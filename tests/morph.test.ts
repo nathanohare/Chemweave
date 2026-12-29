@@ -14,6 +14,7 @@ import { arialWidth } from '../src/text-metrics';
 import { planOf, buildSteps, stepSummary, timeline, gifDelayMs, gifRate, DEFAULT_TIMING, type Step } from '../src/morph/clip';
 import { atomNumbers, readMapping, writeMapping, sourceAttr } from '../src/morph/numbers';
 import { encodeGif } from '../src/morph/gif';
+import { frame } from '../src/morph/frame';
 import type { Doc } from '../src/model';
 
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
@@ -75,6 +76,45 @@ describe('reaction animation matches cdxmorph', () => {
       buildSteps(doc, plan, r).forEach((s, i) => expect(report(doc, s)).toEqual(theirs((BY_HAND[stem]?.includes(i) ? byHand : check).stages[i])));
     }));
   }
+});
+
+describe('between the drawings', () => {
+  it('turns a ring over with its three double bonds always whole, wherever each drawing has them', arial(() => {
+    // salicylic acid's ring is drawn turned over from aspirin's, its double bonds in the other places
+    const { doc, plan, r } = load('Aspirin synthesis');
+    const [s] = buildSteps(doc, plan, r);
+    expect(s.opt.turn).toBeTruthy();
+    const nbrs = (k: string) => [...s.A.bonds.values()].filter((b) => b.b === k || b.e === k).length;
+    const ring = [...s.A.bonds].filter(([, b]) => nbrs(b.b) > 1 && nbrs(b.e) > 1 && s.A.nodes.get(b.b)!.element !== 8 && s.A.nodes.get(b.e)!.element !== 8);
+    expect(ring.length).toBe(7); // the ring's six bonds and the one to the acid's carbon
+    const doubled = (b: { order: number }) => b.order === 2;
+    expect(ring.filter(([, b]) => doubled(b)).length).toBe(3);
+    for (let i = 1; i < 20; i++) {
+      const F = frame(s.A, s.B, s.map, i / 20, s.opt);
+      const strokes = ring.map(([id]) => F.lines.filter((l) => l.grp === 'A' + id && l.alpha > 0.99).length);
+      expect(strokes.filter((n) => n === 2).length, `${i}/20`).toBe(3);
+      expect(strokes.filter((n) => n === 1).length, `${i}/20`).toBe(4);
+    }
+  }));
+
+  it('fades a wedge into the plain bond it becomes as the molecule turns', arial(() => {
+    const { doc } = readCdxml(readFileSync(DIR + 'turns/trans-decalone reduction.cdxml', 'utf8'));
+    // the wedged hydrogen's carbon in the flat drawing, and the same carbon of the chair, which gets one too
+    const [flat] = buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas));
+    const wedge = [...doc.bonds.values()].find((b) => b.display === 'wedge')!;
+    const chair = Number(flat.map.nmap.get(String(wedge.a1)));
+    const c = doc.atoms.get(chair)!;
+    doc.edit('Add H', () => { doc.addBond(chair, doc.addAtom(c.x, c.y - 10, 1).id); });
+    const [s] = buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas));
+    expect(s.kind).toBe('turn');
+    const of = (t: number) => frame(s.A, s.B, s.map, t, s.opt).lines.filter((l) => l.grp === 'A' + wedge.id).map((l) => l.alpha);
+    for (const t of [0.25, 0.5, 0.75]) {
+      const a = of(t), least = Math.min(...a), most = Math.max(...a);
+      expect(a.length).toBeGreaterThan(1);
+      expect(least).toBeGreaterThan(0);
+      expect(least + most).toBeCloseTo(1, 2);
+    }
+  }));
 });
 
 describe('saving the pairing', () => {
@@ -217,7 +257,7 @@ describe('turns in 3-D (an equivalency sign)', () => {
     expect(turn.turn!.degrees).toBeCloseTo(want.rotation_deg, 1);
     turn.turn!.axis.forEach((v, i) => expect(v).toBeCloseTo(want.axis[i], 3));
     expect(turn.turn!.rmsd).toBeCloseTo(want.fit_rmsd_pt, 2);
-    expect(turn.turn!.notTurning).toBe(want.not_turning ?? 0);
+    expect(turn.turn!.notTurning).toBe(want.not_turning ?? 0); // (left out of the report when none)
     // the same drawn atoms pair (cdxmorph lists them by its node ids; ours by AtomID)
     const ids = new Map<string, string>();
     for (const [id, v] of sourceAttr(doc, 'id')) ids.set(v, String(id));

@@ -4,6 +4,7 @@
 // metafile that names a commercial program as its maker is found, on its own or packed inside
 // another file; one of ours, or one that names no program, is not.
 import { describe, expect, it } from 'vitest';
+import { deflateSync, gzipSync } from 'node:zlib';
 import { strToU8, zipSync } from 'fflate';
 import { cdxCreators, isRead, originProblems } from '../scripts/file-origin-check.mjs';
 import { Doc } from '../src/model';
@@ -76,6 +77,51 @@ describe('file origin check', () => {
     expect(made(strToU8(`\0${EXCEL} 97-Tabelle\0\x06\0\0\0Biff8\0`), 'a.xls')).toEqual([]);
   });
 
+  it('reads the program on each record of an SD or reaction file, and no other line', () => {
+    const rec = (by: string, note = '') => `drug\n  ${by}\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n${note}$$$$\n`;
+    const plain = 'RDKit          2D';
+    // (the header lines as these programs' formats describe them: initials, program, date)
+    for (const by of ['Mrv2211 01012600002D', '-ISIS-  01012600002D', 'ACCLDraw01012600002D']) {
+      expect(made(strToU8(rec(plain) + rec(by)), 'a.sdf'), by).toHaveLength(1);
+      expect(made(strToU8(`$RXN\n\n  ${by}\n\n  1  1\n$MOL\n${rec(plain)}`), 'a.rxn'), by).toHaveLength(1);
+    }
+    expect(made(strToU8(rec(plain, '> <note>\nshown in the keynote lecture, drawn in Marvin\n\n')), 'a.sdf')).toEqual([]);
+    expect(made(strToU8('<cml version="ChemAxon file format v20"><MDocument/></cml>'), 'a.mrv')).toHaveLength(1);
+  });
+
+  it('reads a PDF\'s maker however it is written', () => {
+    const by = ['Adobe', 'InDesign 19.0 (Macintosh)'].join(' '), pdf = (s: string) => strToU8(`%PDF-1.7\n${s}`, true);
+    const utf16 = `FEFF${[...by].map((c) => c.charCodeAt(0).toString(16).padStart(4, '0')).join('')}`;
+    for (const s of [`<</Creator (${by})>>`, `<</Creator <${utf16}>>>`, `<</Creator (${by.replace('19.0', '19\\0560').replace('A', '\\101')})>>`,
+      `<</Creator 7 0 R>>\n7 0 obj\n(${by})\nendobj`, `<xmp:CreatorTool>${by}</xmp:CreatorTool>`]) expect(made(pdf(s), 'a.pdf'), s).toHaveLength(1);
+    const packed = deflateSync(Buffer.from(`<</Producer (${by})>>`));
+    expect(made(Uint8Array.from([...pdf('1 0 obj <</Type/ObjStm>>stream\n'), ...packed, ...strToU8('\nendstream')]), 'a.pdf')).toHaveLength(1);
+    expect(made(strToU8(`%!PS-Adobe-3.0 EPSF-3.0\n%%Creator: ${by}\n`), 'a.eps')).toHaveLength(1);
+    // words on the page are not a maker
+    expect(made(pdf(`BT (${WORD} 2016 Help) Tj ET`), 'a.pdf')).toEqual([]);
+  });
+
+  it('reads a zipped metafile, a PNG\'s text, big-endian text and a file kept whole in an object', () => {
+    const by = `${DRAW} 20.1`;
+    expect(made(gzipSync(Buffer.from(by, 'utf16le')), 'a.emz')).toHaveLength(1);
+    const body = Buffer.from(`Software\0${by}`, 'latin1');
+    expect(made(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, body.length, ...Buffer.from('tEXt'), ...body, 0, 0, 0, 0]), 'a.png')).toHaveLength(1);
+    expect(made(Uint8Array.from([0xfe, 0xff, ...Buffer.from(cdxml(by), 'utf16le').swap16()]), 'a.cdxml')).toHaveLength(1);
+    const inner = zipSync({ 'docProps/app.xml': strToU8(`<Properties><Application>${WORD}</Application></Properties>`) });
+    expect(made(Uint8Array.from([1, 2, 3, ...inner]), 'oleObject1.bin')).toHaveLength(1);
+  });
+
+  it('says so when files are packed too deep to read, and reads damaged ones quietly', () => {
+    let bytes = zipSync({ 'a.txt': strToU8('x') });
+    for (let i = 0; i < 6; i++) bytes = zipSync({ 'a.zip': bytes });
+    expect(made(bytes, 'a.zip')[0]).toContain('too many other files');
+    expect(made(strToU8('not a zip'), 'a.docx')).toEqual([]);
+    // a hostile comment takes no time
+    const from = performance.now();
+    expect(made(strToU8(`<!-- Generator:${' '.repeat(200_000)}`), 'a.svg')).toEqual([]);
+    expect(performance.now() - from).toBeLessThan(1000);
+  });
+
   it('finds molfiles and PDFs by the program they name', () => {
     expect(made(strToU8(`water\n  ${DRAW}01012600002D\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n`), 'a.mol')).toHaveLength(1);
     expect(made(strToU8('water\n     RDKit          2D\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n'), 'a.mol')).toEqual([]);
@@ -84,7 +130,7 @@ describe('file origin check', () => {
   });
 
   it('reads drawings, Office files, PDFs and metafiles, not source files', () => {
-    for (const f of ['a.cdxml', 'b.CDX', 'c.docx', 'd.pptx', 'e.pdf', 'f.emf', 'g.mol', 'h.chemsi']) expect(isRead(f)).toBe(true);
-    for (const f of ['a.ts', 'b.md', 'c.png']) expect(isRead(f)).toBe(false);
+    for (const f of ['a.cdxml', 'b.CDX', 'c.docx', 'd.pptx', 'e.pdf', 'f.emf', 'g.mol', 'h.chemsi', 'i.png', 'j.emz', 'k.rtf']) expect(isRead(f)).toBe(true);
+    for (const f of ['a.ts', 'b.md', 'c.jpg']) expect(isRead(f)).toBe(false);
   });
 });
