@@ -1047,14 +1047,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const metals = (doc.adj.get(id) ?? []).filter((bid) => { const x = doc.bonds.get(bid)!; return gives(x) && inSet.has(x.a1 === id ? x.a2 : x.a1) && !(x.a1 === id ? x.beginAttach : x.endAttach); }).sort((x, y) => x - y);
       return (L ? L.base : attach.get(id)!) + onO[Math.min(Math.max(0, metals.indexOf(b.id)), onO.length - 1)];
     }
+    // (a dative bond from a label with other bonds, CHOH's to Pd: from its O, not the carbon those are on)
+    const from = id === b.a1 && b.display === 'dative' ? arrowStart(doc, b) : 0;
+    if (from && from < (L?.n ?? far?.graph.atoms.length ?? 1)) return attach.get(id)! + from;
     // (a dative bond takes none of the atom's valence, any other its order)
     const takes = dative.has(b.id) || ateLater.has(b.id) ? 0 : joinValence(b), toM = otherIsMetal(doc, b, id);
     // (in the label as it was read, without this bond)
     const k = L && i ? laterAtom(L.label, L.ext, L.read, i, takes, toM, L.kept) : null;
-    if (L && k !== null && k > 0 && k < L.n) return L.base + k;
-    // (a dative bond from a label with other bonds, CHOH's to Pd: from its O, not the carbon those are on)
-    const from = id === b.a1 && b.display === 'dative' ? arrowStart(doc, b) : 0;
-    return attach.get(id)! + (from < (L?.n ?? far?.graph.atoms.length ?? 1) ? from : 0);
+    return L && k !== null && k < L.n ? L.base + k : attach.get(id)!;
   };
   const unknown: string[] = [];
   // (wedges from a label with two different groups, which show no R or S: unsaidWedges)

@@ -27,6 +27,7 @@ import { atomLabelGraph } from './labels';
 import { pushAll } from '../io/min-max';
 import type { Measure } from '../editor/arrange';
 import { ARROW_GAP_MAX, arrowPath, behindLabel, hybridPair, bondDirs, nearSide, isLonePair, labelParts, pairOwner, PAIR_HALF, PAIR_SIZE, pairsOn, pairWay, placedSign, symbolAt, symbolShown, unpairedOn, widePair, withoutCharge } from './mechanism';
+import { arrowStart } from './label-sides';
 
 const FULL = 2 * Math.PI;
 /** How near a pair may come to a bond, to another part of its atom's label, and to another pair. */
@@ -254,8 +255,10 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
   // (a hydrogen or ionic bond takes none of its electrons; one to a metal is counted as any other)
   // (OCH2 or CONH between two atoms: the bond that meets its other end is not this atom's)
   const link = a.group ? null : labelBridge(doc, a);
-  const { orders, given, taken } = link ? { orders: (doc.adj.get(id) ?? []).filter((b) => b !== link.second && !outsideValence(doc.bonds.get(b)!)).map((b) => doc.bonds.get(b)!.order), given: 0, taken: 0 }
-    : sharedOrders(doc, id, true) ?? { orders: [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!.order), given: 0, taken: 0 };
+  // (a dative bond is that atom's only where it starts there, not at the O of CHOH: arrowStart)
+  const arrows = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!).filter((b) => b.display === 'dative'), later = arrows.filter((b) => b.a1 === id && arrowStart(doc, b) > 0).length;
+  const { orders, given: out, taken } = link ? { orders: (doc.adj.get(id) ?? []).filter((b) => b !== link.second && !outsideValence(doc.bonds.get(b)!)).map((b) => doc.bonds.get(b)!.order), given: 2 * arrows.filter((b) => b.a1 === id).length, taken: 2 * arrows.filter((b) => b.a2 === id).length }
+    : sharedOrders(doc, id, true) ?? { orders: [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!.order), given: 2 * later, taken: 0 }, given = out - 2 * later;
   const g = link?.graph ?? atomLabelGraph(a, Math.round(orders.reduce<number>((sum, o) => sum + o, 0))), head = g?.atoms[0];
   // (the atom drawn at the label's own place, not the N of a label written from its far end, O2N)
   // (nor one with the mass number of an atom inside it, the ¹⁸O of SCH2CH2OH, whose element the drawn atom then has)

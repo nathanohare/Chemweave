@@ -130,8 +130,8 @@ function shownTurned(doc: Doc, a: Atom): boolean {
 /** An atom's bonds but the hydrogen and ionic bonds, which join no atom of its group: a ring's CH2CH(OH) with a hydrogen bond to its OH still has a bond at each end. */
 const ownBonds = (doc: Doc, a: Atom): Bond[] => (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => b.display !== 'hydrogen' && b.display !== 'ionic');
 
-/** The bonds a group between two atoms has at its ends: not a dative one it gives a metal its pair along, the arrow from the OH of CH(OH)CH2. */
-const endBonds = (doc: Doc, a: Atom): Bond[] => ownBonds(doc, a).filter((b) => b.display !== 'dative' || b.a1 !== a.id);
+/** The bonds a group between two atoms has at its ends: not a dative one, to or from a metal: the arrow from the OH of CH(OH)CH2. */
+const endBonds = (doc: Doc, a: Atom): Bond[] => ownBonds(doc, a).filter((b) => b.display !== 'dative');
 
 /** Whether `b` is drawn up or down at the label, a wedge from it or a plain bold, hashed or dashed bond, and `other` is not. */
 function onlyWedge(doc: Doc, a: Atom, b: Bond, other: Bond): boolean {

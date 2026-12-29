@@ -115,6 +115,9 @@ function pairsIn(g: MiniGraph, taken?: ReadonlyMap<number, number>) {
   return { bondsOf, around, donors, free, rank };
 }
 
+/** Is this atom of a label a carbon with neither a pair (a carbanion's) nor a π-bond to give? */
+export const noPairAt = (g: MiniGraph, k: number): boolean => g.atoms[k]?.z === 6 && !g.atoms[k].aromatic && g.atoms[k].charge >= 0 && !onPi(g, k);
+
 /**
  * The later atom of a label that a dative bond drawn at no atom with a pair starts from, where the label's first atom, the one its other
  * bonds are on, has none itself: the O of CH(OH), the N of CH2NH2, the O of C(O)Me or POPh2. 0 where its first atom has a pair or a
@@ -122,7 +125,7 @@ function pairsIn(g: MiniGraph, taken?: ReadonlyMap<number, number>) {
  */
 export function pairAfterFirst(g: MiniGraph, taken: ReadonlyMap<number, number>, say?: { several?: boolean }): number {
   const head = g.atoms[0], used = filled(g, 0) + (taken.get(0) ?? 0);
-  const spent = head.z === 6 || head.z === 14 || (head.z === 15 && used >= 5) || ([16, 34, 52].includes(head.z) && used >= 6);
+  const spent = head.charge < 0 ? false : head.z === 6 || head.z === 14 || (head.z === 15 && used >= 5) || ([16, 34, 52].includes(head.z) && used >= 6);
   if (!spent || head.dummy || head.aromatic || g.atoms.some((x) => isMetal(x.z)) || onPi(g, 0)) return 0;
   const { bondsOf, around, free, rank } = pairsIn(g, taken);
   // (an alkoxide's or carboxylate's O⁻ before any neutral one, and a pyridine's N, whose pair is not in its ring; an N-oxide's O or an azide's N with nothing else)

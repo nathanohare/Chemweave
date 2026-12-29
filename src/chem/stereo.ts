@@ -67,8 +67,8 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
  */
 function labelledCentre(doc: Doc, id: number, b: Bond): { g: MiniGraph; at: number; end: (bid: number) => number } | null {
   const a = doc.atoms.get(id)!, all = (doc.adj.get(id) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
-  // (nor is a dative bond from its group, CHOH's to a metal, one of its two)
-  const adj = all.filter((bid) => { const d = doc.bonds.get(bid)!; return d.display !== 'dative' || d.a1 !== id; });
+  // (nor is a dative bond, CHOH's to a metal, one of its two)
+  const adj = all.filter((bid) => doc.bonds.get(bid)!.display !== 'dative');
   if (!a.label || adj.length !== 2) return null;
   const link = labelBridge(doc, a, undefined, false), g = link?.graph ?? atomLabelGraph(a, adj.reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0));
   if (!g || g.atoms.length < 2) return null;

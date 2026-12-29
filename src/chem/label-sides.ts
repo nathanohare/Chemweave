@@ -8,7 +8,7 @@ import { implicitHydrogens, isMetal, valenceOfBonds } from './elements';
 import { labelGivesPair } from './given-pairs';
 import { labelMarksGoTo, withLabelCharge } from './label-own-marks';
 import { atomLabelGraph, groupBeyondText, groupForm, isCarbonylLabel, kekulize, labelGraph, labelJoinAt, readAsWritten, type MiniGraph, type StereoRef } from './labels';
-import { joinsLater, laterJoinValence, pairAfterFirst } from './later-joins';
+import { joinsLater, laterJoinValence, noPairAt, pairAfterFirst } from './later-joins';
 import { wedgeEnd } from './stereo';
 
 /** Tin and lead are metals here, but have four groups round them and an R or S as silicon does, their hydrogens left unsaid. */
@@ -256,7 +256,7 @@ export const UNSAID_WEDGE = 'This label has different groups on its atom and doe
 
 /**
  * Which atom of its label a dative bond from it starts from, where the label has other bonds too: the one it is drawn at, or, drawn at none or at
- * one with no pair (the C of CHOH), the one that has a pair to give (pairAfterFirst); 0 for its first. Every reader of a drawing asks this
+ * a carbon with no pair (either C of CH2CH2OH), the one that has a pair to give (pairAfterFirst); 0 for its first. Every reader of a drawing asks this
  * (metalEnds tells it for a label with dative bonds only). `say`: told when several different atoms could give the pair.
  */
 export function arrowStart(doc: Doc, b: Bond, say?: { several?: boolean }): number {
@@ -265,15 +265,14 @@ export function arrowStart(doc: Doc, b: Bond, say?: { several?: boolean }): numb
   if (!b.beginAttach && isOxideBond(doc, b)) return oxideStart(doc, b);
   const others = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => !outsideValence(x));
   const own = valenceOfBonds(others.map((x) => orderOf(doc, x)));
-  const drawnAt = b.beginAttach ? labelJoinAt(a.label, own, b.beginAttach, 0, otherIsMetal(doc, b, a.id)).k : 0;
-  if (drawnAt || !others.length) return drawnAt ?? 0;
+  const drawnAt = b.beginAttach ? labelJoinAt(a.label, own, b.beginAttach, 0, otherIsMetal(doc, b, a.id)).k ?? 0 : 0;
+  if (!others.length) return drawnAt;
   const bridge = labelBridge(doc, a), taken = new Map<number, number>();
-  if (bridge) {
-    for (const x of others) taken.set(x.id === bridge.second ? bridge.at : 0, joinValence(x));
-    return pairAfterFirst(bridge.graph, taken, say);
-  }
-  const first = own - laterJoinValence(doc, a.id, a.label, own, undefined, taken), g = atomLabelGraph(a, first);
-  if (!g) return 0;
-  taken.set(0, first);
-  return pairAfterFirst(g, taken, say);
+  let first = own;
+  if (bridge) for (const x of others) taken.set(x.id === bridge.second ? bridge.at : 0, joinValence(x));
+  else taken.set(0, first = own - laterJoinValence(doc, a.id, a.label, own, undefined, taken));
+  const read = bridge?.graph ?? atomLabelGraph(a, first), g = read && withLabelCharge(read, a.label, a.charge, first);
+  if (!g) return drawnAt;
+  // (as drawn where no atom has a pair, CH2CH2Ph)
+  return drawnAt && !noPairAt(g, drawnAt) ? drawnAt : pairAfterFirst(g, taken, say) || (g.atoms[0].z === 6 ? drawnAt : 0);
 }

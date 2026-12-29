@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { inPlaceSmiles } from '../src/chem/expand';
 import { stereoJobOf } from '../src/chem/live-stereo';
+import { pairCount, shellOf } from '../src/chem/lone-pairs';
 import { toMolfile } from '../src/chem/molfile';
 import { stereoTags } from '../src/chem/stereo';
 import { atomWarnings } from '../src/chem/warnings';
@@ -54,6 +55,8 @@ describe('the R or S of a label with a dative bond beside its wedge', () => {
     for (const turn of [0, 115, 200]) for (const wedge of ['wedge', 'hashWedge'] as const) for (const second of [false, true]) {
       const alone = between({ wedge, turn, second }).doc, want = { smiles: `${engine(alone)}.[Pd]`, tag: shown(alone) };
       expect(want.tag).toMatch(/^[RS]$/);
+      // (by hand, IUPAC 2013 recommendations, P-92: O before CH2Cl before CH2F before H. With the wedge to the CH2F the H is at the back, and the three go round clockwise: R)
+      if (wedge === 'wedge' && !second) expect(want.tag).toBe('R');
       for (const metal of PLACES) for (const at of [undefined, 0, 3]) {
         const { doc } = between({ label: 'CH(OH)', metal, at, wedge, turn, second }), said = JSON.stringify({ turn, wedge, second, metal, at });
         expect(engine(doc), said).toBe(want.smiles);
@@ -106,9 +109,27 @@ describe('a dative bond from a label with another bond', () => {
   });
 
   it('is asked about where several atoms that differ could give the pair', () => {
+    // (a group between two atoms too)
+    for (const label of ['CH(OH)CH(NH2)', 'CH(OH)CH2O']) { const { doc, id } = between({ label, metal: [-25, -30] }); expect(atomWarnings(doc, doc.atoms.get(id)!).join(), label).toContain('could be from several of its atoms'); }
     for (const label of ['CH(OH)NH2', 'CH(OH)CH2NH2', 'CH2N3']) { const { doc, id } = methylOn(label); expect(atomWarnings(doc, doc.atoms.get(id)!).join(), label).toContain('could be from several of its atoms'); }
     const { doc, id } = methylOn('CH(OH)NH2', 3);
     expect(atomWarnings(doc, doc.atoms.get(id)!)).toEqual([]);
+  });
+
+  it('drawn at a carbon with no pair goes to the atom that has one, but stays on a carbanion', () => {
+    // Donor atoms as above; a carbanion's pair is on its carbon (IUPAC Gold Book, carbanion)
+    for (const label of ['CH2CH2OH', 'CH2CH2NH2'] as const) expect(file(methylOn(label, 3).doc), label).toBe(canonical(label === 'CH2CH2OH' ? 'CCC[OH]->[Pd]' : 'CCC[NH2]->[Pd]'));
+    const charged = (label: string) => { const { doc, id } = methylOn(label); doc.edit('Charge', () => doc.updateAtom(id, { charge: -1 })); return file(doc); };
+    expect(charged('CHCN')).toBe(canonical('C[CH-](->[Pd])C#N'));
+    expect(charged('CH2O')).toBe(canonical('CC[O-]->[Pd]'));
+  });
+
+  it("takes the pair of that atom, not one of the label's first", () => {
+    // (no source needed: counted by hand. An sp3 carbon has none to give, and an ether O with two bonds has two, one of them given)
+    const { doc, id } = between({ label: 'CHOH', metal: [-25, -30] });
+    expect(shellOf(doc, id)).toMatchObject({ nb: 0, dative: 0 });
+    const ether = between({ label: 'OCH2', metal: [-25, -30] });
+    expect(pairCount(ether.doc, ether.id)).toBe(1);
   });
 
   it('leaves a group with a bond at each end as it is without the metal', () => {
@@ -118,6 +139,10 @@ describe('a dative bond from a label with another bond', () => {
       expect(engine(doc), label).toBe(`${engine(alone)}.[Pd]`);
       expect(shown(doc), label).toBe(shown(alone));
       expect(atomWarnings(doc, doc.atoms.get(id)!), label).toEqual([]);
+      // (and with an arrow drawn into it)
+      const into = between({ label });
+      into.doc.edit('Draw', () => into.doc.addBond(into.doc.addAtom(metal[0], metal[1], 46).id, into.id, 1, 'dative'));
+      expect(engine(into.doc), label).toBe(`${engine(alone)}.[Pd]`);
     }
     expect(file(between({ label: 'CONH', metal: [-25, -30] }).doc)).toBe(canonical('FCC(NCCl)=[O]->[Pd]'));
   });
