@@ -3320,14 +3320,14 @@ export class Editor {
     straightenAt(doc, id);
   }
 
-  /** Whether a ring (`takes`: the bonds it makes to the atom) can't share an atom: it has three bonds already, or is a carbon with a double or aromatic bond that would come to more than four. */
-  private noRingRoom(id: number, takes = 2): boolean {
+  /** Whether a ring can't share an atom, which takes two bonds of it: it has three bonds already, or is a carbon with a double or aromatic bond that would come to more than four. */
+  private noRingRoom(id: number): boolean {
     const doc = this.doc, a = doc.atoms.get(id)!;
     if (doc.degree(id) >= 3) return true;
     if (a.z !== 6 || a.label) return false;
     let n = 0;
-    for (const b of doc.adj.get(id) ?? []) { const bd = doc.bonds.get(b)!; if (bd.order >= 1 && bd.order <= 3) n += bd.order; }
-    return n + takes > 4;
+    for (const b of doc.adj.get(id) ?? []) { const bd = doc.bonds.get(b)!; if (!outsideValence(bd)) n += bd.order; }
+    return n + 2 > 4;
   }
 
   /**
@@ -3406,7 +3406,7 @@ export class Editor {
       let byBond = (t.join === 'bond') !== alt;
       // a ligand goes on the metal however many bonds it has already
       if (t.onMetal) byBond = false;
-      else if (!byBond && this.noRingRoom(a.id, t.bonds.reduce((n, b) => n + (b[0] === t.attach || b[1] === t.attach ? 1 : 0), 0))) byBond = true;
+      else if (!byBond && doc.degree(a.id) >= 3) byBond = true;
       const dir = cursor && dist(cursor, a) > L * 0.3 ? norm(fromAngle(snapAngle(angleOf(sub(cursor, a))))) : byBond ? sproutDir(doc, a.id) : ringDir(doc, a.id);
       return distinctChoices(doc, t, rank(atomPlacements(t, a, dir, L, byBond), new Set([a.id])).map((pl): TemplateChoice => (
         byBond ? { pl, existing: new Map(), bondFrom: a.id, scale: a.s } : { pl, existing: new Map([[t.attach, a.id]]), scale: a.s })), true, this.pickableAtom);

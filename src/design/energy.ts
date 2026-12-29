@@ -400,11 +400,15 @@ function regroup(doc: Doc, copies: NonNullable<EnergyParts['copies']>, had: (q: 
       const x = doc.atoms.get(made.ids.get(a.id) ?? NaN), g = h.atoms.get(a.id);
       if (x?.grp !== undefined && g && !to.has(x.grp)) to.set(x.grp, g.grp);
     }
+    const num = (n: number): number | undefined => {
+      if (!to.has(n)) to.set(n, kept.grp.has(n) ? next() : n);
+      return to.get(n);
+    };
     const other = (e: InGroup): InGroup | null => {
       if (e.grp === undefined) return null;
-      if (!to.has(e.grp)) to.set(e.grp, kept.grp.has(e.grp) ? next() : e.grp);
-      const grp = to.get(e.grp);
-      return grp === e.grp ? null : { ...inGroup(e), grp };
+      // (the groups inside it are renumbered as it is)
+      const grp = num(e.grp), grpPath = e.grpPath?.flatMap((n) => num(n) ?? []);
+      return grp === e.grp && (e.grpPath ?? []).every((n, i) => n === grpPath![i]) ? null : { ...inGroup(e), grp, grpPath };
     };
     for (const a of drawn.atoms) {
       const x = doc.atoms.get(made.ids.get(a.id) ?? NaN);
@@ -845,8 +849,6 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
             let t2 = up < 0 ? yy + gap : yy - gap - bh;
             for (let n = 0; n < 40 && !free(roomAt(t2)); n++) t2 -= up * 0.25 * L;
             if (free(roomAt(t2))) top2 = t2;
-            // (neither side: further out than looks best, but clear)
-            else { t2 = top2; for (let n = 0; n < 400 && !free(roomAt(t2)); n++) t2 += up * 0.25 * L; if (free(roomAt(t2))) top2 = t2; }
           }
           const r = at3(top2), all = roomAt(top2);
           // (with the signs stuck to its atoms: a charge shown circled is a sign, not the atom's own label)
@@ -1554,13 +1556,11 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // (`drawnFrom`: where the plot's top left was when its structures were drawn, for a frame resized
     // since: its box now is not where they sit)
     const geo = mg ? energyPlotGeometry(before, drawnFrom ?? { x: old.x1 + mg.l, y: old.y1 + mg.t }, L) : null;
-    // (further out where it had to be, with many at one level: as far as the diagram's frame goes)
-    const reach = Math.max(10 * L, (mg?.t ?? 0) + L, (mg?.b ?? 0) + L);
     // (`bb`: the stored structure's box, when the caller has it: not worked out again for each place tried)
     const nearSpot = (q: EnergyPoint, k: number, boxX1: number, boxTop: number, bb = contentsBox(q.drawn!, L)): boolean => {
       if (!geo) return true;
       const bw = bb.x2 - bb.x1, bh = bb.y2 - bb.y1, yy = geo.yOf(q.g!), gap = 0.25 * L;
-      return Math.abs(boxX1 - ((geo.cols[k] ?? boxX1 + bw / 2) - bw / 2)) < 0.3 * L && boxTop > yy - gap - bh - reach - 0.3 * L && boxTop < yy + gap + reach + 0.3 * L;
+      return Math.abs(boxX1 - ((geo.cols[k] ?? boxX1 + bw / 2) - bw / 2)) < 0.3 * L && boxTop > yy - gap - bh - 10.3 * L && boxTop < yy + gap + 10.3 * L;
     };
     // (how far a structure's box is from where drawEnergy put species `q`'s: across from its column, and up or
     // down from the gap over or under its level; with no plot geometry, nothing is nearer than another)
@@ -1597,7 +1597,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     }
     if (old.energy && made) {
       const plot = geo ? { ...(drawnFrom ?? { x: old.x1 + mg!.l, y: old.y1 + mg!.t }), w: before.w, h: before.h } : { x: old.x1, y: old.y1, w: old.x2 - old.x1, h: old.y2 - old.y1 };
-      const atPlot = (p: Vec) => p.x > plot.x - 5 * L && p.x < plot.x + plot.w + 5 * L && p.y > plot.y - reach && p.y < plot.y + plot.h + reach;
+      const atPlot = (p: Vec) => p.x > plot.x - 5 * L && p.x < plot.x + plot.w + 5 * L && p.y > plot.y - 10 * L && p.y < plot.y + plot.h + 10 * L;
       const fragOf = new Map(frags.flatMap((g) => g.atoms.map((x) => [x, g] as const)));
       const held = drew.map(({ q }, i) => heldAtoms(q.drawn!, made![i], fragOf));
       // (a structure two species were joined into by hand goes to the one with more atoms in it)

@@ -73,7 +73,7 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
   const aromatic = isAromaticAtom(doc, id);
   const busy = deg >= 3 || aromatic;
   // (a =CH– has no room for two more groups either)
-  const full = busy || (doc.adj.get(id) ?? []).reduce((n, b) => n + doc.bonds.get(b)!.order, 0) > 2;
+  const full = busy || (doc.adj.get(id) ?? []).reduce((n, b) => { const bd = doc.bonds.get(b)!; return outsideValence(bd) ? n : n + bd.order; }, 0) > 2;
   const L = bondLength(doc, a);
   // (what Lock Structures holds is never joined by a new atom: ok)
   const bond = (from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6): Atom => bondTo(doc, from, p, order, display, z, false, ok);

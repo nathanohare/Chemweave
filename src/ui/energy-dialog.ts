@@ -1467,7 +1467,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       editing?.w ?? size.w,
       editing?.h ?? size.h,
       // (one that Scale has made smaller keeps its size)
-      { w: Math.min(60, editing?.w || 60), h: Math.min(40, editing?.h || 40) },
+      { w: editing && editing.w > 0 ? Math.min(60, editing.w) : 60, h: editing && editing.h > 0 ? Math.min(40, editing.h) : 40 },
       () => { renderOverlay(); redraw(); },
     );
 

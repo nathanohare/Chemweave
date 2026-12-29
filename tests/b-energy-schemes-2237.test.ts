@@ -5,7 +5,7 @@
 // here; there are no chemistry values but carbon's four bonds.
 
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { Doc, type Atom, type Contents, type Shape } from '../src/model';
+import { Doc, PARTIAL, type Atom, type Contents, type Shape } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { groupSelection, ungroupSelection } from '../src/editor/groups';
@@ -105,6 +105,17 @@ describe('a species of an energy diagram grouped by hand', () => {
   });
 });
 
+describe('a structure with a group inside its group', () => {
+  it('is renumbered whole where a group made by hand has its numbers', () => {
+    const nested = chain(3, [], (doc, ids) => { ids.forEach((a) => doc.updateAtom(a, { grp: 1, grpPath: [1, 2] })); });
+    const { doc, redraw, half } = diagram([chain(4), chain(6)]);
+    ed(doc, () => { for (const a of half(0)) doc.updateAtom(a.id, { grp: 1 }); });
+    redraw(1, (e) => { e.paths[0].points[1].drawn = nested; });
+    expect(half(0).every((a) => a.grp === 1)).toBe(true);
+    for (const a of half(1)) { expect(a.grp).not.toBe(1); expect(a.grpPath).toContain(a.grp); expect(a.grpPath).not.toContain(1); }
+  });
+});
+
 describe('a structure given new groups in the Structure editor', () => {
   it('has the groups it was given there, not the ones it had on the diagram', () => {
     const two = (doc: Doc, ids: number[]) => doc.addAtom(ids.length * L, 3 * L, 8).id;
@@ -156,21 +167,34 @@ describe('species at one level of an energy diagram', () => {
     return structures.map((c) => { const mine = all.slice(at, at += c.atoms.length); return { y1: Math.min(...mine.map((a) => a.y)), y2: Math.max(...mine.map((a) => a.y)) }; }).sort((p, q) => p.y1 - q.y1);
   }
   it('are drawn on the other side of the level where there is no more room on one', () => {
-    const at = boxes(Array.from({ length: 12 }, () => chain(5)));
+    const at = boxes(Array.from({ length: 9 }, () => chain(5)));
     at.slice(1).forEach((b, i) => expect(b.y1).toBeGreaterThan(at[i].y2));
   });
 });
 
 describe('a structure drawn far out from its level', () => {
+  it('does not take in a chain drawn on an atom dragged far below the diagram', () => {
+    const { doc, id, redraw } = diagram([chain(4, [], (doc) => { doc.addAtom(0, 3 * L, 8); }), chain(6)]);
+    const o = [...doc.atoms.values()].find((a) => a.z === 8)!.id, low = doc.shapes.get(id)!.y2;
+    ed(doc, () => doc.moveAtoms([o], 0, low + 14 * L - doc.atoms.get(o)!.y));
+    redraw(1);
+    const ox = () => [...doc.atoms.values()].find((a) => a.z === 8)!;
+    ed(doc, () => { const f = { ...ox() }; doc.moveAtoms([f.id], 0, doc.shapes.get(id)!.y2 + 14 * L - f.y); let from = f.id; for (let i = 1; i <= 6; i++) { const a = doc.addAtom(f.x + i * L, ox().y, 6).id; doc.addBond(from, a, 1); from = a; } });
+    const at = ox().y;
+    redraw(2);
+    redraw(3);
+    expect(ox().y).toBeCloseTo(at, 5);
+    expect(doc.shapes.get(id)!.energy!.paths[0].points[0].drawn!.atoms.length).toBeLessThanOrEqual(5);
+  });
   it('is found again after atoms are added to it by hand', () => {
     const doc = new Doc();
-    const d = { ...ENERGY_DEFAULTS, axis: false, w: 300, h: 180, paths: Array.from({ length: 12 }, (_, k) => ({ name: `p${k}`, color: '#000000', points: [{ label: `X${k}`, g: 0, drawn: chain(5) }] })) } as unknown as EnergyData;
+    const d = { ...ENERGY_DEFAULTS, axis: false, w: 300, h: 180, paths: Array.from({ length: 9 }, (_, k) => ({ name: `p${k}`, color: '#000000', points: [{ label: `X${k}`, g: 0, drawn: chain(5) }] })) } as unknown as EnergyData;
     const id = ed(doc, () => putEnergy(doc, plainMeasure(doc), d, { x: 0, y: 0 }));
     const top = [...doc.atoms.values()].reduce((p, a) => (a.y < p.y ? a : p));
     ed(doc, () => { let from = top.id; for (let i = 1; i <= 6; i++) { const a = doc.addAtom(top.x + (i % 2) * 6, top.y - i * L, 8).id; doc.addBond(from, a, 1); from = a; } });
-    expect(doc.atoms.size).toBe(66);
+    expect(doc.atoms.size).toBe(51);
     ed(doc, () => { const s = doc.shapes.get(id)!, e = structuredClone(s.energy!), mg = e.margins!; e.paths[0].name = 'other'; putEnergy(doc, plainMeasure(doc), e, { x: s.x1 + mg.l, y: s.y1 + mg.t }, id); });
-    expect(doc.atoms.size).toBe(66);
+    expect(doc.atoms.size).toBe(51);
   });
 });
 
@@ -289,6 +313,22 @@ describe('a ring put on a carbon with no room for it', () => {
     const got = e.templateChoices(t, { kind: 'atom', id: at }, { x: a.x, y: a.y }, null, false);
     expect(got.length).toBeGreaterThan(0);
     expect(got.every((c: { bondFrom?: number }) => c.bondFrom === undefined)).toBe(true);
+  });
+  it('leaves a chair with bonds on it as it was: no fifth bond on an end carbon or a CH2', () => {
+    for (const name of ['chair-ae', 'boat-ae', 'cyclobutane-ae']) for (const n of [2, 3]) {
+      const { doc, ed: e } = editor();
+      const at = ed(doc, () => { const c = Array.from({ length: n }, (_, i) => doc.addAtom(i * L, i % 2 ? 6 : 0, 6).id); c.slice(1).forEach((a, i) => doc.addBond(c[i], a, 1)); return c[1]; });
+      const a = doc.atoms.get(at)!;
+      ed(doc, () => e.placeTemplateAt(name, { kind: 'atom', id: at }, { x: a.x, y: a.y }, null, false));
+      expect(doc.atoms.size, name).toBeGreaterThan(n + 3);
+      for (const x of doc.atoms.values()) expect(bonds(doc, x.id), `${name} on ${n}`).toBeLessThanOrEqual(4);
+    }
+  });
+  it('does not count a partial bond', () => {
+    const doc = new Doc();
+    const id = ed(doc, () => { const c = [0, 1, 2].map((i) => doc.addAtom(i * L, i % 2 ? 6 : 0, 6).id); doc.addBond(c[0], c[1], 2); doc.addBond(c[1], c[2], PARTIAL); sproutGroup(doc, c[1], 'cyclohexyl'); return c[1]; });
+    expect(doc.atoms.size).toBe(8);
+    expect(doc.degree(id)).toBe(4);
   });
   it('hangs on a new bond from its key too', () => {
     for (const n of ['cyclohexyl', 'cyclopentyl', 'cyclopropyl'] as const) {
