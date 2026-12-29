@@ -319,7 +319,7 @@ import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
 import { buildTextBar, type TextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
 import { parasToPaste } from './text/paragraphs';
-import { htmlToRich, leftOutNote } from './text/html';
+import { hasFormatting, htmlToRich, leftOutNote } from './text/html';
 import { showsLaterCentre } from './chem/diatomic-bridge';
 import { LiveStereo } from './chem/live-stereo';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, showsStereo, stereoLeftOut, stereoReady, tellStereo } from './chem/off-screen-stereo';
@@ -2286,7 +2286,7 @@ async function pasteText(text: string, html?: string, plain = false, keep = fals
   const here = sameDrawing('The pasted text');
   let note = '';
   // (Keep Source Formatting on text with formatting of its own asks for that text: a word that could be SMILES, C1 or CO, is no structure then; a molfile, reaction or CXSMILES still is)
-  const asText = plain || (keep && !!html && looksLikeChemistry(text) && !text.includes('M  END') && !isReactionSmiles(text) && !cxSmiles(text) && !!htmlToRich(html, { keepFonts: true })?.runs.some((r) => r.text.trim() && Object.keys(r).some((k) => k !== 'text')));
+  const asText = plain || (keep && !!html && looksLikeChemistry(text) && !text.includes('M  END') && !isReactionSmiles(text) && !cxSmiles(text) && hasFormatting(html) && !!htmlToRich(html, { keepFonts: true })?.runs.some((r) => r.text.trim()));
   if (!asText && looksLikeChemistry(text)) {
     if (chem.ready) { if (await pasteChemistry(text, true)) {
       // (text that reads as a structure, copied from a document together with a drawn one: that one is left out)

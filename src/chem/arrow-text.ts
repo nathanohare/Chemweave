@@ -222,6 +222,8 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     const [, n, el, digit, sign] = m, plus = sign === '+', at = m.index! + n.length + el.length, z = elementNumber(el) ?? 0;
     // (a place on a ring in a list, S2- and S4-linked, is no charge)
     if (!plus && leadsList(text.slice(at + 2, at + 200))) continue;
+    // (H2- in arrow text is H2 and a hyphen or a dash)
+    if (/^[HDT]$/.test(el)) continue;
     if (digitsCountAtoms(el, digit + (plus ? '+' : '-'))) { if (!plus) { sub.add(at); sup.add(at + 1); } }
     else if (plus ? (isMetal(z) && !/^(?:Li|Na|K|Rb|Cs|Ag)$/.test(el)) || /^(?:Si4|Ge4|Sb[35])$/.test(el + digit) : /^(?:S|Se|Te)$/.test(el) && digit === '2') { sub.delete(at); sup.add(at).add(at + 1); }
   }

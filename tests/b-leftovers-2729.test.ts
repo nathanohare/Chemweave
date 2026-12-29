@@ -9,6 +9,8 @@ import { countElectrons } from '../src/chem/electrons';
 import { plainMeasure } from '../src/chem/reaction';
 import { savedMolfile } from '../src/chem/molfile';
 import { cxSmiles, isReactionSmiles } from '../src/chem/reaction-io';
+import { textRuns } from '../src/chem/arrow-text';
+import { expandNumbered, leftUnitsProblem, visibleRepeatGroups } from '../src/chem/polymer';
 import { atomWarnings } from '../src/chem/warnings';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { looksLikeChemistry } from '../src/io/clipboard';
@@ -18,7 +20,7 @@ import { copiedIds } from '../src/io/extract-drawing';
 import { saltMolfile } from '../src/library/structures';
 import { Doc, type BondDisplay } from '../src/model';
 import { bracketsAround } from '../src/objects';
-import { htmlToRich } from '../src/text/html';
+import { hasFormatting, htmlToRich } from '../src/text/html';
 import { ROWS_MAX, rGroupGrid } from '../src/ui/rgroup-grid';
 
 const L = 14.4;
@@ -75,6 +77,31 @@ describe('repeat brackets round a hydrogen the structure is taken without', () =
   });
 });
 
+describe('a second group that can\'t be drawn out, with a loose hydrogen inside its brackets', () => {
+  it('is still told apart from the one that is', () => {
+    const doc = new Doc(), chain: number[] = [];
+    doc.edit('Draw', () => {
+      for (let k = 0; k < 8; k++) { chain.push(doc.addAtom(k * 12.5, k % 2 ? 7.2 : 0).id); if (k) doc.addBond(chain[k - 1], chain[k]); }
+      doc.addAtom(68, -10, 1);
+      for (const [x1, x2, n] of [[6, 31, '3'], [56, 81, '5000']] as const) {
+        const had = new Set(doc.shapes.keys());
+        for (const s of bracketsAround({ x1, y1: -14, x2, y2: 14 }, 'square', { pad: 0 } as never)) doc.addShape(s);
+        doc.updateShape([...doc.shapes.keys()].filter((id) => !had.has(id))[1], { repeat: n });
+      }
+    });
+    const groups = visibleRepeatGroups(doc), left = expandNumbered(doc, chain, groups)!.left;
+    expect([groups.length, left.map((g) => g.text), left.every((g) => groups.includes(g))]).toEqual([2, ['5000'], true]);
+    expect(leftUnitsProblem(groups, left, new Set(chain), true, doc)).toBeNull();
+  });
+});
+
+describe('arrow text with a dash after H2', () => {
+  it('is not an ion', () => {
+    expect(textRuns('under H2-').filter((r) => r.sup)).toEqual([]);
+    expect(textRuns('N3-').some((r) => r.sup)).toBe(true);
+  });
+});
+
 describe('an energy diagram\'s species of two molecules whose first atoms were all deleted by hand', () => {
   it('keeps what their labels were drawn out to', () => {
     const t = new Doc();
@@ -96,6 +123,23 @@ describe('an energy diagram\'s species of two molecules whose first atoms were a
     // (two molecules of four carbons, still the species')
     expect(doc.shapes.get(id)!.frame!.speciesAtoms![0]).toHaveLength(8);
     expect(doc.atoms.size).toBe(8);
+  });
+  it('is not a molecule of yours that two of those atoms were put on, while its own first atoms are there', () => {
+    const t = new Doc();
+    t.edit('d', () => { const a = [0, 1, 2].map((j) => t.addAtom(j * L, (j % 2) * 4).id); t.addBond(a[0], a[1]); t.addBond(a[1], a[2]); });
+    const doc = new Doc(), d: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 300, h: 160, paths: [{ name: '', color: '#000000', points: [{ label: 'S0', g: 0, drawn: t.contents() }, { label: 'TS1', g: 20, ts: true }] }] } as EnergyData;
+    const id = doc.edit('e', () => putEnergy(doc, plainMeasure(doc), d, { x: 100, y: 100 }));
+    const mine = [...doc.shapes.get(id)!.frame!.speciesAtoms![0]], at = doc.atoms.get(mine[2])!;
+    let yours: number[] = [];
+    doc.edit('Draw', () => {
+      yours = Array.from({ length: 12 }, (_, i) => doc.addAtom(at.x + 30 + i * 10, at.y + (i % 2 ? 6 : 0)).id);
+      yours.slice(1).forEach((x, i) => doc.addBond(yours[i], x));
+      const f = doc.shapes.get(id)!.frame!, all = [...mine, yours[0], yours[1]];
+      doc.updateShape(id, { frame: { ...f, atoms: [...new Set([...f.atoms, ...all])], speciesAtoms: [all, ...f.speciesAtoms!.slice(1)] } });
+    });
+    doc.edit('re', () => putEnergy(doc, plainMeasure(doc), doc.shapes.get(id)!.energy!, { x: 100, y: 100 }, id));
+    expect(doc.shapes.get(id)!.frame!.speciesAtoms![0].filter((x) => yours.includes(x))).toEqual([]);
+    expect(yours.every((x) => doc.atoms.has(x))).toBe(true);
   });
 });
 
@@ -119,11 +163,11 @@ describe('rows of different widths pasted past the end of an R-Group Table', () 
 describe('Paste ▸ Keep Source Formatting on a SMILES that came with no formatting', () => {
   it('pastes the structure, as Paste does', () => {
     const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n'), at = main.indexOf('  const asText = plain ||');
-    const asText = (html: string, keep = true) => new Function('plain', 'keep', 'html', 'text', 'looksLikeChemistry', 'isReactionSmiles', 'cxSmiles', 'htmlToRich',
-      `${ts.transpileModule(main.slice(at, main.indexOf('\n', at)), {}).outputText}; return asText;`)(false, keep, html, 'CCO', looksLikeChemistry, isReactionSmiles, cxSmiles, htmlToRich) as boolean;
+    const asText = (html: string, keep = true) => new Function('plain', 'keep', 'html', 'text', 'looksLikeChemistry', 'isReactionSmiles', 'cxSmiles', 'htmlToRich', 'hasFormatting',
+      `${ts.transpileModule(main.slice(at, main.indexOf('\n', at)), {}).outputText}; return asText;`)(false, keep, html, 'CCO', looksLikeChemistry, isReactionSmiles, cxSmiles, htmlToRich, hasFormatting) as boolean;
     expect(asText('<meta charset="utf-8"><span>CCO</span>')).toBe(false);
     expect(asText('<p><b>CCO</b></p>')).toBe(true);
-    expect(asText('<p style="font-family:Georgia">CCO</p>')).toBe(true);
+    for (const html of ['<p style="font-family:Georgia">CCO</p>', '<span style="color: rgb(0, 0, 0)">CCO</span>', '<ul><li>CCO</li></ul>', '<p align="center">CCO</p>']) expect(asText(html), html).toBe(true);
   });
 });
 
@@ -135,6 +179,8 @@ describe('a CML bond with a dictRef mark and an MDL value that say different thi
     };
     expect(both('dictRef="cml:S" convention="MDL" conventionValue="1"')).toEqual(['wavy', 'wavy']);
     expect(both('dictRef="cml:H" convention="MDL" conventionValue="1"')).toEqual(['hashWedge', 'hashWedge']);
+    expect(both('dictRef="W"')).toEqual(['wedge', 'wedge']);
+    expect(both('convention="H"')).toEqual(['hashWedge', 'hashWedge']);
     // (one alone, as before: BIOVIA CTfile Formats, bond stereo 1 wedge, 6 hash, 4 either)
     expect(both('convention="MDL" conventionValue="1"')).toEqual(['wedge', 'wedge']);
     expect(both('convention="MDL" conventionValue="6"')).toEqual(['hashWedge', 'hashWedge']);
@@ -144,7 +190,7 @@ describe('a CML bond with a dictRef mark and an MDL value that say different thi
 
 describe('an atom label H2+, H3+ or D2+', () => {
   it('is flagged and kept as text, not written as one hydrogen with that charge', () => {
-    for (const label of ['H2+', 'H3+', 'H2-', 'D2+']) {
+    for (const label of ['H2+', 'H3+', 'H2-', 'D2+', 'H2++']) {
       const doc = new Doc();
       let id = 0;
       doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6, { label }).id; });

@@ -558,6 +558,10 @@ function plainTextOf(root: Node, pre = false): string {
   return out;
 }
 
+/** Whether copied HTML has any formatting of its own: a tag that isn't only a wrapper (b, li, td), or a style, class or alignment on one. */
+export const hasFormatting = (html: string): boolean =>
+  /<(?!\/?(?:html|head|meta|body|span|p|div|br)\b|!--)\/?[a-z]|<[^>]{0,2000}\s(?:style|class|color|face|size|align|bgcolor)\s?=/i.test(html);
+
 /**
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours
  * come with the text; with `keepFonts` its fonts and sizes do too (otherwise the text takes

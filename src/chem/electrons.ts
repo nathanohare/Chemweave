@@ -1762,10 +1762,12 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const caps = !a.charge && new Set(toMetal.filter((b) => b.display !== 'ionic' && b.display !== 'hydrogen').map(metalOf)).size > 2
       && (a.label ? a.label === 'NO' || a.label === 'N=O' : a.z === 7 && all.some((b) => { const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!; return b.order === 2 && o.z === 8 && !o.label && !o.charge; }));
     const plain = toMetal.filter((b) => !outsideValence(b) || (caps && b.display === 'dative' && b.a1 === id));
+    // (asked once for the atom, not for each of its bonds)
+    const gives = a.label && plain.length < toMetal.length ? labelBridge(doc, a)?.gives : undefined;
     for (const b of toMetal) {
       if ((b.display !== 'dative' && b.display !== 'ionic') || plain.includes(b)) continue;
       // (a diazoalkane's N2 or N2O gives the metal its pair whichever way the arrow is drawn, or with an ionic bond, as it is saved and warned of: diatomicBridge)
-      const given = !!a.label && labelBridge(doc, a)?.gives === b.id;
+      const given = gives === b.id;
       if (b.display === 'ionic' && !given) continue;
       const m = metalOf(b);
       const name = a.label ?? SYMBOLS[a.z] ?? '?';

@@ -600,7 +600,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     return n;
   };
   // (brackets marked ‡, • or with a charge repeat nothing, nor do they take an ion typed inside a repeat they lie across, whoever asks)
-  const mine = withoutStrayH(doc, ids, withoutIons(groups)).filter((g) => unitOf(g, ids));
+  const told = withoutIons(groups), whole = withoutStrayH(doc, ids, told), mine = whole.filter((g) => unitOf(g, ids));
   // (the ions typed as text inside each group, copied with its unit (speciesDrawnOut), and the text boxes they are: with a
   // cap of their own, so a structure that can be drawn out still is with the ion each unit needs. So have the ions drawn there with no
   // bond, which the typed ones are once a file written here is opened. A group marked 1 is the drawing as it is, and has none)
@@ -772,7 +772,9 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       drawn.push({ group: g, units: unit, nested: nestedIn(g) });
     }
   });
-  return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved, movedBond, drawn };
+  // (those left are the caller's own groups, which it looks up among all it gave: leftUnitsProblem)
+  const given = new Map(whole.map((g, k) => [g, told[k]]));
+  return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left: left.map((g) => given.get(g)!), moved, movedBond, drawn };
 }
 
 /** The units a copy was made for: each group and which of its units (from 1, the first being the drawing's own), the outermost group first. */
