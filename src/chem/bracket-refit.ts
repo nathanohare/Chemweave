@@ -109,6 +109,7 @@ export function relaidWithBrackets<T extends Relaid>(doc: Doc, layouts: T[]): { 
   const seen = withoutHidden(doc);
   if (!seen) return relaidAmong(doc, layouts);
   // (a layout that one of the two leaves out moves no bracket of the other: bounded, as each turn leaves out at least one)
+  // bounded: `use` is a smaller list each time round, or the loop ends
   for (let use = layouts; ;) {
     const all = relaidAmong(doc, use), shown = relaidAmong(seen, all.layouts);
     if (shown.layouts.length === use.length || !shown.layouts.length) return { layouts: shown.layouts, brackets: shown.layouts.length ? new Map([...all.brackets, ...shown.brackets]) : new Map<number, Ends>(), left: layouts.length - shown.layouts.length };
