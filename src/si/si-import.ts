@@ -506,7 +506,7 @@ const IONIZED_BY = /^[[({]{0,2}\s?(?:HR-?)?(?:[nμµ]-?)?(?:GC-?)?(?:ESI|EI|CI|N
 /**
  * An HRMS sentence with its ion before "calcd" and none after it, "m/z: [C10H13O]⁺ calcd 149.0961", in the usual order, "m/z: calcd for
  * [C10H13O]⁺ 149.0961". One with an adduct, "[M + H]⁺ calcd", stays as it is, and so does an ionization's name, "ESI+ calcd":
- * what stands in round brackets right after "HRMS" is one whatever its name, "HRMS (Q-TOF)+" (parseHrms reads it), and an ion's formula has a count.
+ * what stands in round brackets right after "HRMS" is one whatever its name, "HRMS (Q-TOF)+" (parseHrms reads it), but for a formula with a count, "HRMS (C8H9O2)+".
  */
 function ionAfterCalcd(t: string): string {
   const m = /\b(calc(?:ulate)?d\.?)(?:\s?for)?[\s:=,]{0,3}(?=\d{2,5}\.\d{3})/i.exec(t);
@@ -514,7 +514,7 @@ function ionAfterCalcd(t: string): string {
   const from = Math.max(0, m.index - 90), ion = /(?:^|[\s:,)])([[{(A-Z][^\s,;:]{1,80}[+⁺\-−⁻])[\s,;:.]{0,3}\(?$/.exec(t.slice(from, m.index));
   if (!ion || IONIZED_BY.test(ion[1]) || !/[\d₀-₉]/.test(ion[1]) || !balanced(ion[1].replace(/[[{]/g, '(').replace(/[\]}]/g, ')'))) return t;
   const at = from + ion.index + ion[0].indexOf(ion[1]), head = search(KEY.get('hrms')!, t);
-  if (head && ion[1].startsWith('(') && /^[\s:,-]{0,4}$/.test(t.slice(head.end, at))) return t;
+  if (head && ion[1].startsWith('(') && !(/[A-Za-z)][\d₀-₉]{1,3}(?![\d₀-₉])/.test(ion[1]) && !/[-‐‑/]./.test(ion[1])) && /^[\s:,-]{0,4}$/.test(t.slice(head.end, at))) return t;
   return `${t.slice(0, at)}${m[1]} for ${ion[1]} ${t.slice(m.index + m[0].length)}`;
 }
 /** An ion printed in square brackets or braces with groups in round ones, [Fe(CN)6]4−, {Ru(bpy)3}2+. */
