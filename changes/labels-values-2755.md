@@ -9,4 +9,4 @@ Fixed: SI Project: Manuscript Check reads the product's ee in "ee (starting mate
 Fixed: Analysis: The Isotope Pattern table names a charged compound's own ion, such as [M]2- for sulfate, not the adduct chosen in the dialog.
 Fixed: Analysis: Electron Count reads a = or ≡ written in a ligand's parentheses, as in Ru(=CHPh)Cl2(PCy3)2 and Mo(=O)2Cl2, and counts PdCHCH3, PdCCH3 and PdCH(CH3)2 by the bonds of their first carbon; oxidation states and totals were too low or too high.
 Fixed: Analysis: Hückel values and charges no longer depend on which resonance form is drawn: the two oxygens of an acetate are now alike.
-Fixed: Structures: SnO, SnS, SnF2, SnBr2 and SnI2 are read as tin(II) compounds, without the two hydrogens they were given.
+Fixed: Canvas: SnO, SnS, SnF2, SnBr2 and SnI2 are read as tin(II) compounds, without the two hydrogens they were given.
