@@ -152,7 +152,7 @@ import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
 import { keptRepeatGroups, repeatLoss } from '../chem/polymer';
-import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
+import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, othersBrackets, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
@@ -3697,6 +3697,7 @@ export class Editor {
     // (full: ligands drawn in full; join: a further round of Expand Label Fully, taken back by the same undo)
     const step = (fn: () => void) => (join ? doc.amend('Expand Label', fn) : doc.edit('Expand Label', fn));
     step(() => {
+      const settled = othersBrackets(doc, new Set(list.map((l) => l.id)));
       for (const { id, template } of list) {
         if (!doc.atoms.has(id)) continue;
         const mb = molblocks.get(id), between = template && expandsBetween(doc, doc.atoms.get(id));
@@ -3708,6 +3709,7 @@ export class Editor {
         // (none added: not expanded, a molfile the reader couldn't read)
         if (ids?.length) { added.push(...ids); n++; this.wedgesMadePlain += template ? wedges : Math.max(wedges, drawn.filter((b) => doc.bonds.get(b)?.display === 'solid').length); }
       }
+      settled();
     });
     if (!n) return 0;
     this.r.invalidate(doc);
@@ -7706,7 +7708,9 @@ export class Editor {
     // (and the hydrogen a stereocentre that goes is read by, or a repeat group isn't whole without, which the copy takes: not left behind on its own)
     const read = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all));
     // (one that is also on an atom that stays, a hydride between two metals, is copied but stays on that one)
-    const hs = [...read, ...hydrogensOfHeld(doc, new Set([...all.atoms, ...read]))].filter((h) => doc.neighbors(h).length > 0 && doc.neighbors(h).every((n) => all.atoms.has(n.id) && !kept.has(n.id)));
+    // (a hydrogen bond holds it to nothing)
+    const holding = (h: number) => (doc.adj.get(h) ?? []).map((b) => doc.bonds.get(b)!).filter((b) => b.display !== 'hydrogen').map((b) => (b.a1 === h ? b.a2 : b.a1));
+    const hs = [...read, ...hydrogensOfHeld(doc, new Set([...all.atoms, ...read]))].filter((h) => { const on = holding(h); return on.length > 0 && on.every((n) => all.atoms.has(n) && !kept.has(n)); });
     // (that hydrogen goes with the structure, so what is tied to all of it does too)
     const stays = new Set([...kept].filter((id) => !hs.includes(id)));
     const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, stays);

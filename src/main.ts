@@ -322,7 +322,7 @@ import { parasToPaste } from './text/paragraphs';
 import { htmlToRich, leftOutNote } from './text/html';
 import { showsLaterCentre } from './chem/diatomic-bridge';
 import { LiveStereo } from './chem/live-stereo';
-import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
+import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoLeftOut, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
 import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, setPageInput, wheelBy, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
@@ -13445,7 +13445,7 @@ function loadSiMode(): Promise<SiMode> {
           else if (got?.unlabeled) flash(STEREO_LEFT_OUT, 8000);
           return files(got?.svg ?? null);
         });
-        if (drawing.stereo?.settled === false) return stereoReady([drawing]).then((ok) => { if (!ok) flash(STEREO_LEFT_OUT, 8000); return files(drawingSvg(drawing, null)); });
+        if (drawing.stereo?.settled === false || stereoLeftOut(drawing)) return stereoReady([drawing]).then((ok) => { if (!ok) flash(STEREO_LEFT_OUT, 8000); return files(drawingSvg(drawing, null)); });
         return files(drawingSvg(drawing, null));
       },
       drawingSvgNow: (d, style) => drawingSvg(d instanceof Doc ? d : structureDoc(d, style ?? siStyleNow()), null),

@@ -8,7 +8,7 @@
 import { Doc, type Contents } from '../model';
 import type { Vec } from '../geom';
 import { keptRepeatGroups } from './polymer';
-import { hydrogensOfGroups } from './ring-views';
+import { hydrogensOfGroups, looseH } from './ring-views';
 import { moveItemShape, type Item } from './reaction';
 
 /** A repeat group's bracket shapes, the atoms they enclose, and all its atoms: those and the ones bonded to them across the brackets. */
@@ -77,7 +77,8 @@ export function repeatBracketsOf(doc: Doc): (moving: Atoms, near?: Iterable<numb
       if (seen.has(g)) continue;
       seen.add(g);
       const set = (all ??= (moving as () => ReadonlySet<number>)());
-      if (g.atoms.every((a) => set.has(a))) for (const s of g.shapes) if (doc.shapes.has(s)) out.add(s);
+      // (a hydrogen bonded to nothing doesn't keep the brackets of the structure it lies on)
+      if (g.atoms.every((a) => set.has(a) || looseH(doc, a)) && g.atoms.some((a) => set.has(a) && (!looseH(doc, a) || g.atoms.every((x) => looseH(doc, x))))) for (const s of g.shapes) if (doc.shapes.has(s)) out.add(s);
     }
     return [...out];
   };

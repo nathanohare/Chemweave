@@ -346,10 +346,11 @@ function rolesAsStored(r: Arrow, st: StepRoles, items: Item[], find: (ref: strin
     const plusses: string[] = [];
     const at = (side: 'reactants' | 'products') => {
       if (st[side].length) return st[side];
-      // (the one nearest the arrow may be another step's at its other end: the B of A → B → C is made by one and used by the next)
+      // (the ones nearest the arrow may be another step's at its other end: the B of A → B → C is made by one and used by the next)
       const far = side === 'products' ? 'reactants' : 'products';
       const named = thingsOf([st, ...others], [side, 'above', 'below', 'inside']), shared = thingsOf(others, [far]), own = thingsOf([st], [far]);
-      const free = (got: StepRoles) => got[side].filter((ref, k) => { const it = find(ref) ?? ref; return !named.has(it) && !own.has(it) && (k === 0 || !shared.has(it)); });
+      // (nearest first, as interpretArrow gives them)
+      const free = (got: StepRoles) => { let near = true; return got[side].filter((ref) => { const it = find(ref) ?? ref; near &&= shared.has(it); return !named.has(it) && !own.has(it) && (near || !shared.has(it)); }); };
       // (in line with the arrow's two ends, or the way its curve runs at that end)
       let got = now, refs = free(now);
       if (!refs.length) refs = free(got = interpretArrow(endTangent(r, side === 'products'), items, bond));

@@ -9,12 +9,11 @@ import { Doc, type Arrow, type BondDisplay, type StereoInfo } from '../src/model
 import { countElectrons } from '../src/chem/electrons';
 import { atomWarnings } from '../src/chem/warnings';
 import { captionReading } from '../src/chem/species';
-import { copiedIds } from '../src/io/extract-drawing';
+import { copiedIds, extractDrawing } from '../src/io/extract-drawing';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { bracketsAround } from '../src/objects';
-import { bracketsUnsettled } from '../src/chem/bracket-refit';
-import { expandBetween } from '../src/chem/expand-bridge';
+import { timesUnsettled } from '../src/chem/bracket-refit';
 import { textRuns } from '../src/chem/arrow-text';
 import { flattenSafely, sheetTurn } from '../src/editor/perspective';
 import { anglesTurn } from '../src/chem/perspective';
@@ -24,7 +23,7 @@ import { LiveStereo, type StereoJob } from '../src/chem/live-stereo';
 import { pairCount } from '../src/chem/lone-pairs';
 import { plainMeasure, rolesOf, schemeItems } from '../src/chem/reaction';
 import { readScheme } from '../src/chem/scheme-arrange';
-import { setStereoEngine, stereoReady } from '../src/chem/off-screen-stereo';
+import { askStereo, setStereoEngine, stereoReady } from '../src/chem/off-screen-stereo';
 import { atomStereoPlace, atomStereoText, setStereoText, stereoTags } from '../src/chem/stereo';
 import { stereoLook } from '../src/chem/stereo-look';
 import { smilesMolblock } from '../src/chem/smiles-molfile';
@@ -82,11 +81,15 @@ describe('R/S and E/Z labels a file is written with', () => {
   it('are said to be left out of the drawing in the window too, until it is edited', async () => {
     const doc = bromide();
     let ok = false;
-    const live = new LiveStereo(doc, async (jobs) => jobs.map(() => ({ ok, atoms: [], bonds: [] })));
+    setStereoEngine(async (jobs) => jobs.map(() => ({ ok, atoms: [], bonds: [] })));
+    const live = new LiveStereo(doc, askStereo);
     doc.stereo = live;
-    setStereoEngine(known);
     await live.update();
     expect(await stereoReady([doc])).toBe(false);
+    // (nor does a copy have them, which keeps the drawing's labels as they are)
+    const copy = extractDrawing(doc, null);
+    expect(copy.stereo?.settled).not.toBe(false);
+    expect(await stereoReady([copy])).toBe(false);
     ok = true;
     doc.edit('F', () => doc.updateAtom([...doc.atoms.keys()][1], { z: 8 }));
     await live.update();
@@ -115,13 +118,13 @@ describe('text read as chemistry', () => {
     expect(reads('2 Cl−')).toBe(-2);
     expect(reads('2Cl−')).toBe(-2);
     expect(reads('2\u00a0Cl−')).toBe(-2);
-    for (const t of ['2\nCl−', '2\tCl−', '2 \n Cl−']) expect(reads(t), JSON.stringify(t)).toBeNull();
+    for (const t of ['2\nCl−', '2\tCl−', '2 \n Cl−', '2\u000bCl−', '2\u2028Cl−']) expect(reads(t), JSON.stringify(t)).toBeNull();
   });
   it('raises the charge of an organic dianion and lowers the count of a repeat unit', () => {
     const at = (t: string) => bracketCharge(t, t.length - 1);
     // terephthalate and malonate, two carboxylates each (IUPAC 2013 Recommendations, P-65.6.2), and cyclooctatetraenide (Wayda, Cheng and Mukerji, J. Organomet. Chem. 1987, 330, C17)
-    for (const t of ['[C6H4(CO2)2]2-', '[CH2(COO)2]2-', '[C8H8]2-']) expect(at(t), t).toBe(1);
-    for (const t of ['CH3[CH2]4-', '[CH2CH2O]2-', '[CH2CH(CO2H)]2-', '[CH2CH(CO2)]2-', '[CH(CO2Me)2]2-', '[C8H8]4-']) expect(at(t), t).toBe(0);
+    for (const t of ['[C6H4(CO2)2]2-', '[CH2(COO)2]2-', '[C8H8]2-', '[O2CC6H4CO2]2-', '[C6H3Cl(CO2)2]2-', '[C6H3(CO2)2OH]2-']) expect(at(t), t).toBe(1);
+    for (const t of ['CH3[CH2]4-', '[CH2CH2O]2-', '[CH2CH(CO2H)]2-', '[CH2CH(CO2)]2-', '[CH(CO2Me)2]2-', '[C8H8]4-', '-[CH2C(CO2)2]2-']) expect(at(t), t).toBe(0);
   });
   it('keeps the coordinates of a CXSMILES with a space before them', () => {
     // ethanol, bent the way no layout has it
@@ -131,6 +134,8 @@ describe('text read as chemistry', () => {
     expect(places('CCO |$A;B;C$; (0,0,;0,2,;0,4,)|')).toEqual(own);
     expect(places('CCO |$A;B;C$, (0,0,;0,2,;0,4,)|')).toEqual(own);
     expect(places('CCO |$A;(B);C$|')).not.toEqual(own);
+    // (ones that can't be read are laid out)
+    for (const cx of ['CCO | (junk)|', 'CCO |$A;B;C$, (0,0,;0,2,)|']) expect(new Set(places(cx).map(String)).size, cx).toBe(3);
   });
 });
 
@@ -147,6 +152,14 @@ describe('a label between two atoms', () => {
       });
       expect(pairCount(doc, o), String(display)).toBe(2);
     }
+    // (and OMe on a metal, the same with a hydrogen bond to it as without)
+    const [bare, held] = [false, true].map((bonded) => {
+      const doc = new Doc();
+      let o = 0;
+      doc.edit('Draw', () => { o = doc.addAtom(20, 0, 8, { label: 'OMe' }).id; doc.addBond(doc.addAtom(0, 0, 26).id, o); if (bonded) doc.addBond(o, doc.addAtom(20, 20, 7).id, 1, 'hydrogen'); });
+      return pairCount(doc, o);
+    });
+    expect(held).toBe(bare);
   });
   it('reads N2O on a metal as one ligand, whichever way its arrow is drawn', () => {
     const on = (from: 'metal' | 'ligand') => {
@@ -161,21 +174,26 @@ describe('a label between two atoms', () => {
     expect(on('metal').count[0][2]).toEqual([[1, 0, 0]]);
   });
   it('says so when Expand Label puts its atoms in empty repeat brackets', () => {
-    const drawn = (away: number) => {
+    const drawn = (away: number, end = false) => {
       const doc = new Doc();
       let id = 0;
       doc.edit('Draw', () => {
-        id = doc.addAtom(0, 0, 6, { label: '(CH2)4' }).id;
-        doc.addBond(doc.addAtom(-L, 0, 9).id, id); doc.addBond(id, doc.addAtom(L, 0, 17).id);
+        id = doc.addAtom(0, 0, 6, { label: end ? 'C4H9' : '(CH2)4' }).id;
+        doc.addBond(doc.addAtom(-L, 0, 9).id, id); if (!end) doc.addBond(id, doc.addAtom(L, 0, 17).id);
         for (const s of bracketsAround({ x1: 4, y1: away - 16, x2: 11, y2: away + 16 }, 'square', { pad: 0 } as never)) doc.addShape(s);
         const [, right] = [...doc.shapes.values()];
         doc.updateShape(right.id, { repeat: '3' });
       });
-      doc.edit('Expand Label', () => { expandBetween(doc, id); });
-      return bracketsUnsettled(doc);
+      const m = RDKit.get_mol('*CCCC'), block: string = m.get_new_coords(true);
+      m.delete();
+      const was = timesUnsettled();
+      expect(editorOf(doc).expandLabels([{ id, template: !end }], new Map(end ? [[id, block]] : []))).toBe(1);
+      return timesUnsettled() > was;
     };
     expect(drawn(0)).toBe(true);
     expect(drawn(300)).toBe(false);
+    expect(drawn(0, true)).toBe(true);
+    expect(drawn(300, true)).toBe(false);
   });
 });
 
@@ -192,6 +210,7 @@ describe('Electron Count of a contracted ligand', () => {
     expect(hapto('[CH-]1C=CC=C1')).toEqual([[2, 1]]);
     expect(hapto('[CH2-]CCCC')).toEqual([[0, 1]]);
     expect(hapto('[CH-]1CCCC1')).toEqual([[0, 1]]);
+    for (const smi of ['[CH2-]CC=CC', '[CH2-]C=CC=C', '[CH-]1C=CCC1', '[CH-]1CC=CC1']) expect(hapto(smi), smi).toEqual([[0, 1]]);
   });
 });
 
@@ -219,25 +238,37 @@ describe('stereocenters and hydrogens', () => {
     // (and one on nothing else goes with it)
     doc.edit('Pt', () => doc.removeAtom(pt));
     expect(ed.cutTargets().took.atoms.has(ids[4])).toBe(true);
+    // (as does one with only a hydrogen bond to what stays)
+    doc.edit('O', () => { const h = doc.atoms.get(ids[4])!; doc.addBond(h.id, doc.addAtom(h.x + 10, h.y - 10, 8).id, 1, 'hydrogen'); });
+    expect(ed.cutTargets().took.atoms.has(ids[4])).toBe(true);
   });
   it('leaves a hydrogen bonded to nothing out of a copy of the repeat unit beside it', () => {
     const doc = new Doc(), chain: number[] = [];
-    let h = 0;
+    let h = 0, own = 0;
     doc.edit('Draw', () => {
       for (let k = 0; k < 4; k++) { chain.push(doc.addAtom(k * 12.5, k % 2 ? 7.2 : 0).id); if (k) doc.addBond(chain[k - 1], chain[k]); }
       h = doc.addAtom(18, -10, 1).id;
+      own = doc.addAtom(12.5, 12, 1).id; doc.addBond(chain[1], own);
       for (const s of bracketsAround({ x1: 6, y1: -14, x2: 31, y2: 14 }, 'square', { pad: 0 } as never)) doc.addShape(s);
       doc.updateShape([...doc.shapes.keys()][1], { repeat: '3' });
     });
-    expect(copiedIds(doc, { atoms: new Set(chain), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }).atoms.has(h)).toBe(false);
+    const got = copiedIds(doc, { atoms: new Set(chain), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+    expect(got.atoms.has(h)).toBe(false);
+    // (with its brackets, and the hydrogen that is bonded to it)
+    expect([got.shapes.size, got.atoms.has(own)]).toEqual([2, true]);
+    const ed = editorOf(doc);
+    ed.sel = { ...ed.sel, atoms: new Set(chain) };
+    const { took } = ed.cutTargets();
+    expect([took.atoms.has(h), took.shapes.size]).toEqual([false, 2]);
   });
   it('flattens a turned alkene whose end CH2 has one hydrogen drawn', () => {
     // 1-fluoroethene, seen nearly edge-on
-    const turned = (hydrogens: number, z = 6) => {
+    const turned = (hydrogens: number, z = 6, charge = 0) => {
       const doc = new Doc();
       doc.edit('Draw', () => {
         const flat = Math.cos((89 * Math.PI) / 180), at = (x: number, y: number, el: number) => doc.addAtom(x, y * flat, el, { depth: y * Math.sin((89 * Math.PI) / 180) }).id;
         const a = at(0, 0, 6), b = at(L, 0, z);
+        if (charge) doc.updateAtom(b, { charge });
         doc.addBond(a, b, 2);
         doc.addBond(a, at(-7, 12, 9)); doc.addBond(a, at(-7, -12, 1));
         if (hydrogens) doc.addBond(b, at(L + 7, 12, 1));
@@ -250,6 +281,8 @@ describe('stereocenters and hydrogens', () => {
     expect([0, 1, 2].map((n) => turned(n))).toEqual([0, 0, 0]);
     // (an imine's N–H has an E and a Z)
     expect(turned(1, 7)).toBe(1);
+    // (the NH2 of an iminium ion has none)
+    expect(turned(1, 7, 1)).toBe(0);
   });
   it('asks again before Flatten changes a structure selected anew, or much later', () => {
     const run = (between: (ed: Editor) => void) => {
@@ -285,10 +318,10 @@ describe('stereocenters and hydrogens', () => {
       doc.stereo = info;
       const measure = (t: string) => t.length * 5, x = () => { const a = doc.atoms.get(ids[0])!; return atomStereoPlace(doc, a, atomStereoText(a, doc.stereo)!, measure).x; };
       const was = x();
-      for (let k = 0; k < 3; k++) {
-        doc.edit('Type', () => setStereoText(doc, 'a', ids[0], 'S', measure));
+      for (const typed of [['S'], ['S'], ['(S)'], ['R*'], ['(1S)'], ['abs-config'], ['S', '(S)'], ['(S)', 'S', 'rac']]) {
+        for (const t of typed) doc.edit('Type', () => setStereoText(doc, 'a', ids[0], t, measure));
         doc.edit('Clear', () => setStereoText(doc, 'a', ids[0], '', measure));
-        expect(x(), `${parens} ${k}`).toBeCloseTo(was, 6);
+        expect(x(), `${parens} ${typed}`).toBeCloseTo(was, 6);
       }
     }
     stereoLook.parens = true;
@@ -312,7 +345,7 @@ describe('schemes', () => {
   });
 
   /** A and what follows an arrow whose product was deleted: `later` a step from there on. */
-  function scheme(sweep: number, plus: boolean, next: 'reactant' | 'product' | 'none') {
+  function scheme(sweep: number, plus: boolean, next: 'reactant' | 'product' | 'none' | 'both') {
     const doc = new Doc(), at: Record<string, number> = {};
     let arrow = 0, sign = 0;
     doc.edit('Draw', () => {
@@ -320,7 +353,8 @@ describe('schemes', () => {
       if (plus) sign = doc.addCaption({ x: 149, y: 4, runs: [{ text: '+' }], justify: 'left' }).id;
       const arr = (x1: number, x2: number, step: NonNullable<Arrow['step']>, s: number) => doc.addArrow({ tail: { x: x1, y: 0 }, head: { x: x2, y: 0 }, headStyle: 'full', tailStyle: 'none', ...(s ? { sweep: s } : {}), step } as never).id;
       arrow = arr(30, 105, { reactants: [`a${at.a}`], products: [], above: [], below: [] }, sweep);
-      if (next !== 'none') arr(next === 'reactant' ? 150 : 40, next === 'reactant' ? 245 : 104, { reactants: next === 'reactant' ? [`a${at.b}`] : [], products: next === 'reactant' ? [`a${at.c}`] : [`a${at.b}`], above: [], below: [] }, 0);
+      if (next === 'both') arr(200, 300, { reactants: [`a${at.b}`, `a${at.c}`], products: [], above: [], below: [] }, 0);
+      else if (next !== 'none') arr(next === 'reactant' ? 150 : 40, next === 'reactant' ? 245 : 104, { reactants: next === 'reactant' ? [`a${at.b}`] : [], products: next === 'reactant' ? [`a${at.c}`] : [`a${at.b}`], above: [], below: [] }, 0);
     });
     const items = schemeItems(doc, plainMeasure(doc));
     return { doc, at, sign, roles: rolesOf(doc.arrows.get(arrow)!, items, L, doc) };
@@ -334,6 +368,9 @@ describe('schemes', () => {
     for (const sweep of [0, 40]) {
       const { doc, at, sign, roles } = scheme(sweep, true, 'none');
       expect([roles.products, roles.plusses], String(sweep)).toEqual([[`a${at.b}`, `a${at.c}`], [`c${sign}`]]);
+      // (both used by the next step)
+      const both = scheme(sweep, true, 'both');
+      expect([both.roles.products, both.roles.plusses], String(sweep)).toEqual([[`a${both.at.b}`, `a${both.at.c}`], [`c${both.sign}`]]);
       const none = { atoms: new Set<number>(), captions: new Set<number>(), shapes: new Set<number>(), arrows: new Set<number>() };
       const shape = readScheme(doc, plainMeasure(doc), none as never), node = shape.nodes.find((n) => n.items.some((i) => i.atoms.includes(at.b)))!;
       expect(node.items.some((i) => i.caption === sign), String(sweep)).toBe(true);
@@ -351,5 +388,7 @@ describe('hyphens in arrow text', () => {
     expect(raised('NO2- and Cl-')).toBe('-|-');
     expect(raised('NO2-, H2O')).toBe('-');
     expect(raised('CH3CO2- and H2O')).toBe('-');
+    for (const t of ['NO2- and 18-crown-6', 'NO2-, MeCN-H2O', 'NH2-, 2-MeTHF', 'HCO2-, Pd-C']) expect(raised(t), t).toBe('-');
+    expect(raised('NO2− and CF3-substituted')).toBe('−');
   });
 });

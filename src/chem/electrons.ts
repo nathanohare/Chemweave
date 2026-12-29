@@ -1395,11 +1395,12 @@ function sameHeavyAtoms(p: MiniGraph | null, q: MiniGraph): boolean {
   return !!p && list(p) === list(q);
 }
 
-/** Whether two groups with the same heavy atoms have as many rings and multiple bonds: Cp and a cyclopentadienide, not the pentyl or cyclopentyl anion. */
+/** Whether two groups with the same heavy atoms have as many rings and atoms with multiple bonds: Cp and a cyclopentadienide, not a pentyl, pentadienyl, cyclopentenyl or cyclopentyl anion. */
 function asUnsaturated(p: MiniGraph | null, q: MiniGraph): boolean {
-  const bonds = (g: MiniGraph) => g.bonds.reduce((t, b) => (g.atoms[b.a].z === 1 || g.atoms[b.b].z === 1 ? t : t + b.order), 0);
-  // (a ring of five with aromatic bonds adds up to half a bond more than with two double bonds)
-  return !!p && Math.abs(bonds(p) - bonds(q)) <= 1;
+  const heavy = (g: MiniGraph) => g.bonds.filter((b) => g.atoms[b.a].z !== 1 && g.atoms[b.b].z !== 1);
+  const flat = (g: MiniGraph) => new Set(heavy(g).flatMap((b) => (b.order > 1 ? [b.a, b.b] : []))).size;
+  // (the carbon with the charge has a multiple bond when the ring is drawn with aromatic bonds only)
+  return !!p && heavy(p).length === heavy(q).length && Math.abs(flat(p) - flat(q)) <= 1;
 }
 
 /**
@@ -1464,7 +1465,7 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
   if (cls?.hapto === 5 && cls.x === minus && ringAnion(kept)) return cls;
   // (any other anion joined by its charged atom, O2CMe, OMs, CN or NMe2, gives the one X it gives drawn out on the same bond)
   // (so does an alkyl under a ring ligand's name, Cp over a pentyl anion)
-  return minus === 1 && kept.atoms[0]?.charge === -1 && (!cls?.hapto || kept.bonds.every((b) => b.order === 1)) ? { l: 0, x: 1 } : undefined;
+  return minus === 1 && kept.atoms[0]?.charge === -1 && (!cls?.hapto || kept.bonds.every((b) => b.order === 1) || (sameHeavyAtoms(labelGraph(a.label), kept) && !asUnsaturated(labelGraph(a.label), kept))) ? { l: 0, x: 1 } : undefined;
 }
 
 /**

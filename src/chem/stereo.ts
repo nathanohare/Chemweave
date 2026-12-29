@@ -1665,10 +1665,10 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     if (!t) {
       // the typed text goes too, so it isn't shown where the rules can't decide (or haven't yet);
       // the text it was typed over (a file's) comes back
-      if (a.stereoLabel?.manual) doc.updateAtom(id, { stereoLabel: untyped(a.stereoLabel, doc.stereo?.atom(id), measure) });
+      if (a.stereoLabel?.manual) doc.updateAtom(id, { stereoLabel: untyped(a.stereoLabel, measure) });
       return;
     }
-    const p = atomStereoPlace(doc, a, t, measure);
+    const p = atomStereoPlace(doc, a.stereoLabel?.manual ? { ...a, stereoLabel: untyped(a.stereoLabel, measure) } : a, t, measure);
     doc.updateAtom(id, { showStereo: true, stereoLabel: { text: t, dx: p.x - a.x, dy: p.y - a.y, size: p.size, italic: p.italic || undefined, manual: true, ...typedOverOf(a.stereoLabel), ...placedFor(a.stereoLabel) } });
   } else {
     const b = doc.bonds.get(id);
@@ -1676,10 +1676,10 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     if (!t) {
       // the typed text goes too, so it isn't shown where the rules can't decide (or haven't yet);
       // the text it was typed over (a file's) comes back
-      if (b.stereoLabel?.manual) doc.updateBond(id, { stereoLabel: untyped(b.stereoLabel, doc.stereo?.bond(id), measure) });
+      if (b.stereoLabel?.manual) doc.updateBond(id, { stereoLabel: untyped(b.stereoLabel, measure) });
       return;
     }
-    const p = bondStereoPlace(doc, b, t, measure);
+    const p = bondStereoPlace(doc, b.stereoLabel?.manual ? { ...b, stereoLabel: untyped(b.stereoLabel, measure) } : b, t, measure);
     const m = doc.atoms.get(b.a1)!, n = doc.atoms.get(b.a2)!;
     doc.updateBond(id, { showStereo: true, stereoLabel: { text: t, dx: p.x - (m.x + n.x) / 2, dy: p.y - (m.y + n.y) / 2, size: p.size, italic: p.italic || undefined, manual: true, ...typedOverOf(b.stereoLabel), ...placedFor(b.stereoLabel) } });
   }
@@ -1730,13 +1730,12 @@ function typedOverOf(l: StereoLabel | undefined): Pick<StereoLabel, 'typedOver'>
 const placedFor = (l: StereoLabel | undefined): Pick<StereoLabel, 'auto'> => (!l || l.auto ? { auto: true } : {});
 
 /**
- * A typed label with its typing taken away: the text it was typed over, or none (review F057). Its middle stays where the typed text's
- * was, as typing over a label keeps it: `worked` is the descriptor it shows then, which has the place of one in parentheses (placedShift).
+ * A typed label with its typing taken away: the text it was typed over, or none (review F057). It goes back to where it was
+ * before the typing, which moved it by placedShift (a label dragged since keeps what it was dragged by).
  */
-function untyped(l: StereoLabel, worked: string | null | undefined, measure: Measure): StereoLabel {
+function untyped(l: StereoLabel, measure: Measure): StereoLabel {
   const { typedOver, manual: _m, fromFile: _f, ...rest } = l;
   void _m; void _f;
-  const next = typedOver?.text || (worked ? `(${shownDescriptor(worked)})` : '');
-  const dx = next ? l.dx + (measure(l.text, l.size) - measure(next, l.size)) / 2 : l.dx;
-  return { ...rest, dx, text: typedOver?.text ?? '', ...(typedOver?.fromFile ? { fromFile: true } : {}) };
+  const was: StereoLabel = { ...rest, text: typedOver?.text ?? '', ...(typedOver?.fromFile ? { fromFile: true } : {}) };
+  return { ...was, dx: l.dx - placedShift(was, l.text, measure) };
 }

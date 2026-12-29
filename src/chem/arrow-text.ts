@@ -242,6 +242,9 @@ const LONE_ION = notAfter(/(\d{0,2})([A-Z][a-z]?)([2-6])(\+(?=[[\]]|\+[\dA-Z[(]|
 /** A word that "F- and" before it shares its end with: bromoarenes, chlorinated, substituted. (A class of compounds, not a reagent such as chloroform or chlorobenzene.) */
 const SHARED = /^(?:(?:di|tri|tetra|per)?(?:fluoro|chloro|bromo|iodo|halo|cyano|azido|alkoxy)(?:(?:hetero)?ar(?:ene|yl)|alk(?:an|en|yn|yl))|(?:fluorin|chlorin|bromin|iodin|halogen)ated|substituted|containing|bearing)/i;
 
+/** What a list of substituents ends in: "CF3-substituted", "Cl-containing", "OMe-aryl"; not another reagent, MeCN-H2O or Pd-C. */
+const OF_SUBSTITUENTS = /^[^.;\n]{0,80}[-−–\s](?:(?:di|tri|poly)?substituted|containing|bearing|functionali[sz]ed|(?:hetero)?ar(?:yl|enes?)|alkyl|phenyl|benzenes?|anilines?|styrenes?|pyridines?|toluenes?|phenols?)(?![a-z])/i;
+
 /** Whether what follows a formula and a hyphen carries on a list that shares its last part: " and Cl-substituted", ", Cl- or Br-aryl"; not another ion, " and Cl-". */
 function leadsList(rest: string): boolean {
   let left = rest;
@@ -278,7 +281,7 @@ function singlyCharged(text: string, at: number): boolean {
   if (/^\[[A-Z][a-z]?\((?:0|[IVX]{1,4})\)\]$/.test(ion) && (!plus || ion.endsWith('(0)]'))) return false;
   if (plus) return /^\[.*\]$/.test(ion) ? /[A-Z].*[A-Z\d]/.test(ion) : ONE_PLUS.test(ion);
   // (nitro, amino and the acyloxy groups are written as their ions are: the hyphen of NO2- and CF3-substituted arenes)
-  if (/^(?:NO2|NH2|CF3(?:SO3|CO2|COO)|CH3(?:CO2|COO)|HCO2|NTf2)$/.test(ion) && leadsList(text.slice(at + 1, at + 200))) return false;
+  if (/^(?:NO2|NH2|CF3(?:SO3|CO2|COO)|CH3(?:CO2|COO)|HCO2|NTf2)$/.test(ion) && text[at] !== '−' && OF_SUBSTITUENTS.test(text.slice(at + 1, at + 200)) && leadsList(text.slice(at + 1, at + 200))) return false;
   if (ONE_MINUS.test(ion) || ion.startsWith('[') && ONE_MINUS.test(ion.slice(1, -1))) return true;
   // (one that may be a name as well: a hyphen before the rest of a list, F- and Cl-substituted or [Pd(PPh3)4]- and [Ni]-catalyzed,
   // and after a name in brackets before any word)
