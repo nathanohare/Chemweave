@@ -61,7 +61,7 @@ export const LOOK_LIMIT_MS = 30_000;
 /** How long closing a tab waits for a save of its object that is being written, and how often it looks. */
 export const BRING_IN_MS = 6000;
 const BRING_IN_EVERY_MS = 250;
-/** How long closing goes on looking for a file that isn't there: a program may delete it a moment before the new one takes its name. */
+/** How long a file has been gone, before its tab closes, for closing not to wait for it: a program can delete it a while before the new one takes its name. */
 const GONE_MS = 1500;
 
 /** Office and OpenDocument files that are zips. */
@@ -87,6 +87,25 @@ export function wholeObjectFile(name: string, b: Uint8Array): boolean {
     if (at === 0xffffffff || size === 0xffffffff || (at + size <= i && (size === 0 || (b[at] === 0x50 && b[at + 1] === 0x4b && b[at + 2] === 1 && b[at + 3] === 2)))) return true;
   }
   return false;
+}
+
+/**
+ * Whether the last save of an object's file is missing from its document, with saves that can overlap: a slow one that comes in
+ * after a later one failed doesn't make that good. `put` is what the watch hands each save to (false or an error: not taken).
+ */
+export function lastSave(changed: (bytes: Uint8Array) => unknown): { put: (bytes: Uint8Array) => Promise<boolean>; miss: () => void; missed: () => boolean } {
+  let missed = false, saves = 0;
+  return {
+    put: async (bytes) => {
+      const mine = ++saves;
+      missed = true;
+      const taken = (await changed(bytes)) !== false;
+      if (mine === saves) missed = !taken;
+      return taken;
+    },
+    miss: () => { missed = true; },
+    missed: () => missed,
+  };
 }
 
 /** The watches going on: the tab each is for, and what brings in a save it hasn't seen yet. */
@@ -134,6 +153,8 @@ export function watchObjectFile(o: {
   let putting: Promise<boolean> = Promise.resolve(true);
   // (the save the document failed to take: closing tries it once more)
   let failed = '';
+  // (since when the looks have found no file)
+  let goneSince = 0;
   // (the file was found changed since what the document has)
   let newer = false;
   // (what of the file was read and is not all of it: not read again until it changes; and what closing gave up on)
@@ -170,8 +191,9 @@ export function watchObjectFile(o: {
         if (late || (now === seen && now !== failed)) return true;
         if (now) { goneAt = 0; saving = true; } else {
           goneAt ||= Date.now();
-          // (a save that was there and went is not in the document)
-          if (Date.now() - goneAt >= GONE_MS) return !saving;
+          // (a save that was there and went is not in the document; one gone for long before has nothing to wait for, one just gone may be a slow save)
+          if (Date.now() - goneAt >= GONE_MS && (saving || (goneSince && start - goneSince >= BRING_IN_MS))) return !saving;
+          if (Date.now() >= limit) return !saving;
         }
         // (closing asked again, and the file is as it was left then: no waiting for it a second time)
         if (now && now === gaveUp) return false;
@@ -216,6 +238,7 @@ export function watchObjectFile(o: {
     const mine = ++look;
     void o.stamp().then(async (now) => {
       if (mine !== look) return;
+      if (now) goneSince = 0; else goneSince ||= Date.now();
       if (!now || now === seen) { pending = ''; looks = 0; if (now) newer = false; return; }
       newer = true;
       // wait for one more look at the same stamp: the program may still be writing

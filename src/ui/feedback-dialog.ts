@@ -349,8 +349,11 @@ export class FeedbackDialog {
       if (d.open) d.close();
     };
     /** The window after a report went through: its number, and its page when public. */
-    const done = (r: Sent): void => {
+    const done = (r: Sent, f: Feedback): void => {
+      // (changed while it was being sent: that isn't in the report, so it is kept as a draft)
+      const now = !gone && !swapped ? read() : null, changed = !!now && (['title', 'details', 'steps'] as const).some((k) => (now[k] ?? '').trim() !== (f[k] ?? '').trim());
       sent();
+      if (now && changed) this.draft = { kind: now.kind, title: now.title, details: now.details, steps: now.steps };
       for (const el of [...form.children]) if (el !== h) el.remove();
       const ok = document.createElement('p');
       ok.className = 'feedback-sent';
@@ -363,6 +366,7 @@ export class FeedbackDialog {
         more.append(a, '. ');
       }
       if (email.value.trim()) more.append(r.contact === false ? 'Your report was filed, but your email couldn’t be saved for a reply. ' : `Any reply goes to ${email.value.trim()}. `);
+      if (changed) more.append('What you changed while it was being sent is not in it: Send Another opens with your text. ');
       if (r.cut) more.append('The report was long and was shortened; the issue says where it was cut.');
       const row2 = document.createElement('p');
       row2.className = 'ask-buttons';
@@ -392,7 +396,7 @@ export class FeedbackDialog {
       send.textContent = 'Sending…';
       say('');
       const report = relayReport(f, this.visibility, email.value, picture());
-      void (this.host.send ?? sendReport)(report, relay).then(done, (err: unknown) => {
+      void (this.host.send ?? sendReport)(report, relay).then((r) => done(r, f), (err: unknown) => {
         sending = false;
         send.disabled = false;
         send.textContent = 'Try Again';

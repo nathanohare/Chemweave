@@ -23,7 +23,7 @@ import {
 } from '../design/diagram-rows';
 import { labelParts, type LabelPart } from '../design/energy';
 import type { EnergyStructureHooks } from './energy-dialog';
-import { AwaitedAnswers, arrivedText, waitingText } from './awaited-answers';
+import { AwaitedAnswers, arrivedText, onWindowEdit, waitingText } from './awaited-answers';
 import { AnswerOrder, NEWER_STRUCTURE } from './answer-order';
 import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
@@ -485,7 +485,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       if (!o.structureHooks || i < 0 || i >= rows.length) return;
       const key = rowKeys[i], asked = answers.ask();
       const got = await okWaits.wait(o.structureHooks.paste());
-      if ('error' in got) { okWaits.callOff(); setStructError(got.error); } else okWaits.settle(() => putStructure(key, got, asked));
+      if ('error' in got) { okWaits.refuse(); setStructError(got.error); } else okWaits.settle(() => putStructure(key, got, asked));
     };
 
     const fromTextRowStructure = async (i: number): Promise<void> => {
@@ -501,7 +501,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       if (!text) return;
       const asked = answers.ask();
       const got = await okWaits.wait(o.structureHooks.fromText(text));
-      if ('error' in got) { okWaits.callOff(); setStructError(got.error); } else okWaits.settle(() => putStructure(key, got, asked));
+      if ('error' in got) { okWaits.refuse(); setStructError(got.error); } else okWaits.settle(() => putStructure(key, got, asked));
     };
 
     const openStructureMenu = (btn: HTMLButtonElement, i: number): void => {
@@ -1344,7 +1344,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     d.addEventListener('cancel', () => finish(null));
     d.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
     // (written on meanwhile: OK is asked about anew)
-    form.addEventListener('input', () => { if (okWaits.callOff()) setStructError(null); });
+    onWindowEdit(form, () => { if (okWaits.callOff()) setStructError(null); });
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       rows = rows.map((_, k) => settled(k));

@@ -49,7 +49,7 @@ export function remapFrames(doc: Doc, maps: IdMaps): void {
       const arrows = d.mark?.arrows.map((x) => maps.arrows.get(x)), shapes = d.mark?.shapes.map((x) => maps.shapes.get(x));
       const mark = d.mark && arrows!.every((x) => x !== undefined) && shapes!.every((x) => x !== undefined) ? { ...d.mark, arrows: arrows as number[], shapes: shapes as number[] } : undefined;
       const { mark: _m, ...rest } = d;
-      doc.updateShape(id, { newman: { ...rest, link: { atoms, front, back, key: d.link.key && (isHeldKey(d.link.key) ? d.link.key : structureKey(doc, atoms)), ...(isHeldKey(d.link.key) && d.link.pieces !== undefined ? { pieces: d.link.pieces } : {}) }, ...(mark ? { mark } : {}) } });
+      doc.updateShape(id, { newman: { ...rest, link: { atoms, front, back, key: d.link.key && (isHeldKey(d.link.key) ? d.link.key : structureKey(doc, atoms)), ...(d.link.pieces !== undefined ? { pieces: d.link.pieces } : {}) }, ...(mark ? { mark } : {}) } });
     }
   }
 }

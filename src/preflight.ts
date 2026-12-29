@@ -16,7 +16,8 @@
 import type { Item, Seg } from './render/vector';
 import { turnedCorners, type Rect } from './geom';
 import { cropFraction } from './render/crop';
-import { fromDataUrl } from './render/images';
+import { fromDataUrl, showableSrc } from './render/images';
+import { photoPixelsAcross } from './render/svg-photos';
 import { colorChannels } from './render/css-color';
 
 const MM = 72 / 25.4;
@@ -302,21 +303,31 @@ export function isColour(c: string | undefined): boolean {
 
 const invisible = (c: string | undefined) => { const ch = channels(c); return !!ch && ch[3] < 0.02; };
 
-/** Whether an SVG picture has a picture of pixels in it. */
-function holdsPhoto(src: string): boolean {
-  try { return /<(?:\w{1,20}:)?image\b/i.test(new TextDecoder().decode(fromDataUrl(src).bytes)); } catch { return true; }
+/** What a drawing of lines (an SVG, or an EMF or WMF read as one) says of the photos in it (photoPixelsAcross); 'none' for a WMF or EMF that can't be read, whose size in pixels is only 96 to the inch. */
+function photosIn(it: Extract<Item, { kind: 'image' }>): number | 'none' | null {
+  const metafile = /^data:image\/x-[ew]mf/i.test(it.src);
+  try {
+    const src = metafile ? showableSrc(it.src) : it.src;
+    if (!src || !/^data:image\/svg/i.test(src)) return 'none';
+    return photoPixelsAcross(new TextDecoder().decode(fromDataUrl(src).bytes), metafile ? undefined : it.px);
+  } catch { return metafile ? 'none' : null; }
 }
 
 /** A picture's resolution at the size it prints (dots per inch), from its own pixels: the lower of
  *  across and down, so a picture stretched one way only is judged by the way it is stretched. */
 export function pictureDpi(it: Extract<Item, { kind: 'image' }>, scale: number): number | null {
-  // (an SVG has no pixels: its size in them says nothing of how sharp it prints, unless it holds a photo)
-  if (/^data:image\/svg/i.test(it.src) && !holdsPhoto(it.src)) return null;
-  if (!it.px || !(it.px.w > 0) || !(it.w > 0)) return null;
   const c = it.crop;
   const keepW = c ? cropFraction(Math.max(0, c.l), Math.max(0, c.r)) : 1;
   const inches = (it.w * scale) / 72;
   if (!(inches > 0)) return null;
+  // (a drawing of lines has no pixels: its size in them says nothing of how sharp it prints; a photo in it has its own)
+  if (/^data:image\/(?:svg|x-[ew]mf)/i.test(it.src)) {
+    const across = photosIn(it);
+    if (across === 'none') return null;
+    // (drawn across the width of the whole picture, of which a crop shows a part)
+    if (across !== null) return (across * keepW) / inches;
+  }
+  if (!it.px || !(it.px.w > 0)) return null;
   const across = (it.px.w * keepW) / inches;
   const tall = (it.h * scale) / 72;
   if (!(it.px.h > 0) || !(tall > 0)) return across;
