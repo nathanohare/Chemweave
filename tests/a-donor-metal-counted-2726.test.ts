@@ -5,9 +5,10 @@
 import { createRequire } from 'node:module';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { LiveStereo, stereoJobOf } from '../src/chem/live-stereo';
-import { atomSymbol, metalCountedText } from '../src/chem/held-ligand';
+import { atomSymbol, metalCounted, metalCountedText } from '../src/chem/held-ligand';
 import { toMolfile } from '../src/chem/molfile';
-import { donorStereo, stereoTags } from '../src/chem/stereo';
+import { setStereoEngine, stereoReady } from '../src/chem/off-screen-stereo';
+import { atomStereoText, donorStereo, stereoTags } from '../src/chem/stereo';
 import { Doc, type BondDisplay } from '../src/model';
 import { analysisHtml } from '../src/ui/analysis-panel';
 
@@ -118,7 +119,7 @@ describe('a stereocenter that gives its lone pair to a metal', () => {
     const { doc, id } = center(15, [{ is: 6, at: 90, mark: 'wedge' }, { is: 'Ph', at: 30 }, { is: 'Et', at: 150 }], { is: 'PtCl2', at: 270 }), [metal, free] = both(doc, id).split(' ');
     const pt = [...doc.atoms.values()].find((a) => a.label === 'PtCl2')!, live = new LiveStereo(doc, run);
     await live.update();
-    expect(live.countsMetal(id)).toEqual({ metal: pt.id, free });
+    expect(live.countsMetal(id)).toEqual({ metal: pt.id, counted: true, free });
     // (by hand, as above: R with Pt counted; on its own phenyl, ethyl, methyl, lone pair, S)
     expect(metalCountedText(metal, atomSymbol(doc.atoms.get(id)!), atomSymbol(pt), free)).toBe('R at P counts Pt as one of the four groups. The free ligand is S, with the same shape.');
     // (kept up with an edit, and nothing is said once the metal has gone or the free ligand's letter is the one shown)
@@ -131,6 +132,103 @@ describe('a stereocenter that gives its lone pair to a metal', () => {
     doc.edit('Delete', () => doc.removeAtom(pt.id));
     await live.update();
     expect(live.countsMetal(id)).toBeUndefined();
+  });
+
+  /** The phosphine of the tests above (R with a metal counted, S on its own), on `to`, with a dative bond or a plain one. */
+  const phosphineOn = (to: number | string, plain = false, z = 15) => {
+    const c = center(z, [{ is: 6, at: 90, mark: 'wedge' }, { is: 'Ph', at: 30 }, { is: 'Et', at: 150 }], { is: to, at: 270 });
+    if (plain) c.doc.edit('Plain', () => { for (const b of [...c.doc.bonds.values()]) if (b.display === 'dative') c.doc.updateBond(b.id, { display: 'solid' }); });
+    return c;
+  };
+
+  it('has its letter on boranes and other Lewis acids with their full number of bonds, and leaves the others in the structure theirs', () => {
+    // (by hand, as above: anything from aluminum on comes before phenyl, R; boron after methyl, S. On its own S)
+    for (const to of ['BF3', 'BPh3', 'BCl3', 'BEt3', 'B(OMe)3', 'BH3', 'BeCl2']) { const { doc, id } = phosphineOn(to); expect(both(doc, id), to).toBe('S S'); }
+    for (const to of ['AlCl3', 'AlMe3', 'GaCl3', 'InCl3']) for (const plain of [false, true]) { const { doc, id } = phosphineOn(to, plain); expect(both(doc, id), `${to} ${plain}`).toBe('R S'); }
+    for (const to of ['SnCl4', 'SiCl4', 'SbF5']) { const { doc, id } = phosphineOn(to); expect(both(doc, id), to).toBe('R S'); }
+  });
+
+  it('has its letter at arsenic, and at the sulfur or selenium of a thioether or selenoether', () => {
+    // (by hand, as above; a thioether on its own has two groups and no R or S. With Pd counted, Pd, ethyl, methyl, lone pair: counterclockwise with the lone pair behind, S)
+    for (const plain of [false, true]) { const { doc, id } = phosphineOn(46, plain, 33); expect(both(doc, id)).toBe('R S'); }
+    for (const z of [16, 34]) { const { doc, id } = center(z, [{ is: 6, at: 90, mark: 'wedge' }, { is: 'Et', at: 30 }], { is: 46, at: 270 }); expect(both(doc, id)).toBe('S '); }
+  });
+
+  it('counts a metal in brackets, and says that one without its element is not counted', async () => {
+    for (const plain of [false, true]) for (const [to, letter, said] of [['[Pd]', 'R', ' (Pd counted; free ligand S)'], ['M', 'S', ' (free ligand; M not counted)'], ['MLn', 'S', ' (free ligand; MLn not counted)']]) {
+      const { doc, id } = phosphineOn(to, plain), live = new LiveStereo(doc, run);
+      await live.update();
+      doc.stereo = live;
+      expect([live.atom(id), metalCounted(doc, id)], `${to} ${plain}`).toEqual([letter, said]);
+    }
+    expect(metalCountedText('S', 'P', 'M', undefined, false)).toBe('S at P is the free ligand’s: M doesn’t say which metal to count.');
+  });
+
+  it('counts neither of two metals, and only a metal, boron or the like', async () => {
+    for (const [one, two] of [['dative', 'dative'], ['solid', 'solid'], ['dative', 'solid']] as const) {
+      const { doc, id } = center(15, [{ is: 6, at: 90, mark: 'wedge' }, { is: 'Ph', at: 150 }], { is: 46, at: 230 });
+      doc.edit('Two', () => { for (const b of [...doc.bonds.values()]) if (b.display === 'dative') doc.updateBond(b.id, { display: one }); doc.addBond(id, doc.addAtom(13, 15, 78).id, 1, two); });
+      const live = new LiveStereo(doc, run), [metal, free] = both(doc, id).split(' ');
+      await live.update();
+      expect(live.countsMetal(id), `${one} ${two}`).toBeUndefined();
+      expect(metal).toBe(free);
+    }
+    const { doc, id } = phosphineOn(7);
+    expect(both(doc, id)).toBe('S S');
+  });
+
+  it('says nothing of the free ligand where the hydrogen of its phosphorus is not drawn', async () => {
+    const { doc, id } = center(15, [{ is: 6, at: 90, mark: 'wedge' }, { is: 'Ph', at: 30 }], { is: 46, at: 270 }), live = new LiveStereo(doc, run);
+    await live.update();
+    doc.stereo = live;
+    expect(live.countsMetal(id)).toMatchObject({ counted: true, free: undefined });
+    expect(metalCounted(doc, id)).toBe(' (Pd counted)');
+  });
+
+  it('asks for the free ligands of a big drawing in one go', async () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => { for (let i = 0; i < 100; i++) { const x = i * 200, p = doc.addAtom(x, 0, 15).id; doc.addBond(p, doc.addAtom(x, -20, 6).id, 1, 'wedge'); doc.addBond(p, doc.addAtom(x + 17, 10, 6, { label: 'Ph' }).id); doc.addBond(p, doc.addAtom(x - 17, 10, 6, { label: 'Et' }).id); doc.addBond(p, doc.addAtom(x + i * 0.01, 20, 46).id, 1, 'dative'); } });
+    let asked = 0;
+    const live = new LiveStereo(doc, (jobs) => { asked++; return run(jobs); });
+    await live.update();
+    expect(asked).toBe(2);
+    expect([...doc.atoms.keys()].filter((id) => live.countsMetal(id)?.free === 'S')).toHaveLength(100);
+  });
+
+  it('keeps a label from a file through a change of the setting, and does not bring back one that an edit made wrong', async () => {
+    const { doc, id } = phosphineOn(46), live = new LiveStereo(doc, run);
+    const other = doc.edit('Draw', () => {
+      const c = doc.addAtom(300, 0, 6).id;
+      doc.addBond(c, doc.addAtom(300, -20, 9).id, 1, 'wedge'); doc.addBond(c, doc.addAtom(317, 10, 17).id); doc.addBond(c, doc.addAtom(283, 10, 6).id);
+      return c;
+    });
+    await live.update();
+    const file = live.atom(other)!;
+    doc.edit('Label', () => { doc.updateAtom(id, { stereoLabel: { text: '(R)', fromFile: true } }); doc.updateAtom(other, { stereoLabel: { text: `(${file})`, fromFile: true } }); });
+    await live.update();
+    const text = (x: number) => atomStereoText(doc.atoms.get(x)!, live);
+    expect([text(id), text(other)]).toEqual(['(R)', `(${file})`]);
+    doc.edit('Turn over', () => { for (const b of [...doc.bonds.values()]) if (b.a1 === other && b.display === 'wedge') doc.updateBond(b.id, { display: 'hashWedge' }); });
+    await live.update();
+    const turned = file === 'R' ? '(S)' : '(R)';
+    expect(text(other)).toBe(turned);
+    for (const free of [true, false]) {
+      donorStereo.free = free;
+      await live.redo();
+      expect(live.atom(id)).toBe(free ? 'S' : 'R');
+      expect([text(id), text(other)]).toEqual(['(R)', turned]);
+    }
+  });
+
+  it('gives a drawing that is not open another version when the setting changes, so that its pictures are drawn again', async () => {
+    const { doc, id } = phosphineOn(46);
+    doc.edit('Show', () => doc.updateAtom(id, { showStereo: true }));
+    setStereoEngine(run);
+    try {
+      const seen = new Set<number>();
+      for (const free of [false, true, false, true]) { donorStereo.free = free; await stereoReady([doc]); expect(doc.stereo!.atom(id)).toBe(free ? 'S' : 'R'); seen.add(doc.stereo!.version); }
+      expect(seen.size).toBe(4);
+    } finally { setStereoEngine(null); }
   });
 
   it('says nothing at a carbon, or at a phosphorus on no metal', async () => {

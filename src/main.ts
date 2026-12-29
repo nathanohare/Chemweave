@@ -324,7 +324,7 @@ import { showsLaterCentre } from './chem/diatomic-bridge';
 import { LiveStereo } from './chem/live-stereo';
 import { atomSymbol, metalCounted, metalCountedText } from './chem/held-ligand';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, showsStereo, stereoLeftOut, stereoReady, tellStereo } from './chem/off-screen-stereo';
-import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle, donorStereo } from './chem/stereo';
+import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle, donorStereo, atomStereoText, bareLabel } from './chem/stereo';
 import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
 import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, setPageInput, wheelBy, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
 import { keymap, COMMAND_NAMES, nameNudges, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
@@ -22016,8 +22016,9 @@ function updateWarnings(): void {
       tip = checks.forAtom(a);
       at = a;
       // (an R or S that counts the metal says so, warnings shown or not, where the label is)
-      const d = a.showStereo || renderer.previewStereo ? live.countsMetal(a.id) : undefined, metal = d && doc.atoms.get(d.metal);
-      if (metal) said = metalCountedText(shownDescriptor(live.atom(a.id)!), atomSymbol(a), atomSymbol(metal), d.free && shownDescriptor(d.free));
+      // (not a label typed by hand, or one from a file that says another)
+      const label = live.atom(a.id), text = atomStereoText(a, live), d = label && (text === null ? renderer.previewStereo : bareLabel(text) === shownDescriptor(label)) ? live.countsMetal(a.id) : undefined, metal = d && doc.atoms.get(d.metal);
+      if (metal) said = metalCountedText(shownDescriptor(label!), atomSymbol(a), d.counted ? atomSymbol(metal) : metal.label?.trim() ?? '', d.free && shownDescriptor(d.free), d.counted);
     }
   } else if (h?.kind === 'caption') {
     const c = doc.captions.get(h.id);

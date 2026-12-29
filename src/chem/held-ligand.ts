@@ -92,16 +92,18 @@ export function atomSymbol(a: Atom): string {
 }
 
 /** Said beside an R or S that counts a metal, in the Analysis and Style panels. */
-export const METAL_COUNTED_INFO = 'An R or S at a phosphorus, sulfur or similar atom on a metal is found with the metal as one of its four groups. The free ligand’s is in parentheses: it is often the opposite letter, though the shape is the same. Settings ▸ Structure Drawing can show the free ligand’s instead.';
+export const METAL_COUNTED_INFO = 'An R or S at a phosphorus, sulfur or similar atom on a metal is found with the metal as one of its four groups. The free ligand’s is in parentheses: it is often the opposite letter, though the shape is the same. A metal written without its element, M or MLn, can’t be ranked, so the free ligand’s is shown. Settings ▸ Structure Drawing can show the free ligand’s instead.';
 
-/** What the Analysis and Style panels add to an R or S that a metal is counted for: " (Pd counted; free ligand R)", or '' for any other. */
+/** What the Analysis and Style panels add to an R or S at an atom on a metal: " (Pd counted; free ligand R)", " (free ligand; M not counted)", or '' for any other. */
 export function metalCounted(doc: Doc, id: number): string {
   const at = doc.stereo?.countsMetal?.(id), metal = at && doc.atoms.get(at.metal);
+  if (metal && !at.counted) return ` (free ligand; ${metal.label?.trim()} not counted)`;
   return metal ? ` (${atomSymbol(metal)} counted${at.free === undefined ? '' : `; free ligand ${at.free ? shownDescriptor(at.free) : 'none'}`})` : '';
 }
 
-/** What is said of an R or S read with a metal (or boron) counted, where it is pointed at: `metal`, its symbol; `free`: the free ligand's, null for none, undefined where it isn't known. */
-export function metalCountedText(label: string, donor: string, metal: string, free: string | null | undefined): string {
+/** What is said of an R or S at an atom on a metal (or boron), where it is pointed at: `metal`, its symbol; `free`: the free ligand's, null for none, undefined where it isn't known; `counted`: false for a metal whose element isn't given. */
+export function metalCountedText(label: string, donor: string, metal: string, free: string | null | undefined, counted = true): string {
+  if (!counted) return `${label} at ${donor} is the free ligand’s: ${metal} doesn’t say which metal to count.`;
   const alone = free === undefined ? '' : free === null ? ` The free ligand has no R or S at ${donor}.` : ` The free ligand is ${free}${free === label ? ' too' : ', with the same shape'}.`;
   return `${label} at ${donor} counts ${metal} as one of the four groups.${alone}`;
 }

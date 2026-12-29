@@ -608,8 +608,8 @@ export interface StereoInfo {
    * drawing leaves such a label out rather than write one that says the wrong thing.
    */
   stale?(kind: 'a' | 'b', id: number): boolean;
-  /** For an R or S read with the metal or boron the atom is on as one of its groups: that atom, and the free ligand's label (null: none; undefined: not known). */
-  countsMetal?(id: number): { metal: number; free: string | null | undefined } | undefined;
+  /** For an R or S at an atom that gives its lone pair to a metal or boron: that atom, whether it is one of the groups the label is read by, and the free ligand's label (null: none; undefined: not known). */
+  countsMetal?(id: number): { metal: number; counted: boolean; free: string | null | undefined } | undefined;
   /** All the atoms `stale` is true of, asked once for a file rather than atom by atom. */
   staleAtoms?(): ReadonlySet<number>;
   /** The drawing is going to be swapped for another: gives back what was first read of it, which is of the other no longer. */

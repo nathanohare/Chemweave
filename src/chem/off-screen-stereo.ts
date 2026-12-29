@@ -147,6 +147,8 @@ class OffScreenStereo implements StereoInfo {
   /** Questions with no answer yet. */
   private open: { key: string; map: number[]; frag: Set<number>; job: StereoJob }[] = [];
   private got = 0;
+  /** What `version` counts from: another number after each change of the setting, as the same number of answers can then give other letters. */
+  private from = 0;
   /** Atoms of structures the engine can't read (a carbon with five bonds). */
   private unread = new Set<number>();
   /** `answers` when the open questions were last looked at. */
@@ -197,7 +199,7 @@ class OffScreenStereo implements StereoInfo {
     return new Set(this.open.flatMap((o) => [...o.frag]));
   }
 
-  get version(): number { this.look(); return this.got; }
+  get version(): number { this.look(); return this.from + this.got; }
   get settled(): boolean { this.look(); return !this.open.length; }
   /** Not merely still being worked out: the engine failed on some, or has kept a file waiting its whole time (stereoReady) and said nothing since. */
   get gaveUp(): boolean { this.look(); return this.open.length > 0 && (stalled || this.open.some((o) => failed.has(o.key))); }
@@ -215,6 +217,7 @@ class OffScreenStereo implements StereoInfo {
     const doc = this.doc;
     if (this.seen !== doc.version || this.at !== doc.contentsKey || this.free !== donorStereo.free) {
       this.seen = doc.version;
+      if (this.free !== donorStereo.free) this.from += 1e6;
       this.free = donorStereo.free;
       this.at = doc.contentsKey;
       this.atoms.clear(); this.bonds.clear();
