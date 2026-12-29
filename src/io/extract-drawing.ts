@@ -5,7 +5,8 @@ import { sigmaBonds } from '../chem/orbital-follow';
 import { Doc, applyBase, carryStereo } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
-import { frameMembers } from '../editor/frames';
+import { atomDrawn, figureHeld, frameMembers } from '../editor/frames';
+import { isHidden } from '../live/visible';
 import { withCompoundParts } from '../editor/compound-parts';
 import { arrowKind } from '../chem/reaction';
 import { fragmentKey, isHeldKey } from '../design/newman';
@@ -292,17 +293,22 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
 
 /**
  * A selection with what its frames hold: an energy diagram (or any framed group) picked by its
- * frame copies as the diagram, not as its invisible frame alone.
+ * frame copies as the diagram, not as its invisible frame alone. `shown`: without what is hidden in it, as a SMILES
+ * or a molfile of what the person sees leaves it out.
  */
-export function withFrameMembers(doc: Doc, sel: Selection): Selection {
+export function withFrameMembers(doc: Doc, sel: Selection, shown = false): Selection {
   if (![...sel.shapes].some((id) => doc.shapes.get(id)?.frame)) return sel;
   const out: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
   const todo = [...sel.shapes];
   while (todo.length) {
     const f = doc.shapes.get(todo.pop()!)?.frame;
     if (!f) continue;
-    const m = frameMembers(doc, f);
-    for (const k of ['atoms', 'bonds', 'captions', 'arrows'] as const) for (const id of m[k]) out[k].add(id);
+    const m = frameMembers(doc, f), drawn = (id: number) => { const c = doc.captions.get(id); return !!c && !isHidden(c) && !figureHeld(doc).hidden.captions.has(id); };
+    if (shown) {
+      for (const id of m.atoms) if (atomDrawn(doc, id)) out.atoms.add(id);
+      for (const id of m.captions) if (drawn(id)) out.captions.add(id);
+    }
+    for (const k of shown ? ['bonds', 'arrows'] as const : ['atoms', 'bonds', 'captions', 'arrows'] as const) for (const id of m[k]) out[k].add(id);
     for (const id of m.shapes) if (!out.shapes.has(id)) { out.shapes.add(id); todo.push(id); }
   }
   return out;

@@ -89,11 +89,11 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
   const part = (start: string, end: string) => { const at = mainSrc.indexOf(start); return at < 0 ? '' : mainSrc.slice(at, mainSrc.indexOf(end, at) + end.length); };
   const run = async (name: 'copyMolfile' | 'copySmiles' | 'exportMolfile', doc: Doc, ed: Editor): Promise<string> => {
     const head = { copyMolfile: 'function copyMolfile(', copySmiles: 'async function copySmiles(', exportMolfile: 'async function exportMolfile(' }[name];
-    const code = [part('const loneAtomStructure = ', ';\n'), part('function chemistryInSelection(', '\n}\n'), part('const chemistryFrom = ', ';\n'), part(head, '\n}\n')].join('\n');
+    const code = [part('const pickedWithFrames = ', ';\n'), part('const loneAtomStructure = ', ';\n'), part('function chemistryInSelection(', '\n}\n'), part('const chemistryFrom = ', ';\n'), part(head, '\n}\n')].join('\n');
     const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
     let text = '';
     const deps = {
-      doc, editor: ed, molfileToSave, smilesMolfile, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, selectionHoldsStructure: () => true, selectedSpecies: () => [], groupedIons: () => [], placeSpecies: () => [], drawingSpecies: () => [],
+      doc, editor: ed, molfileToSave, smilesMolfile, loneStructure, withoutLeftOut: extract.withoutLeftOut, withFrameMembers: extract.withFrameMembers, structuresLeft: extract.structuresLeft, selectionHoldsStructure: () => true, selectedSpecies: () => [], groupedIons: () => [], placeSpecies: () => [], drawingSpecies: () => [],
       drawnAtomIds: () => doc.atoms.keys(), chem: { ready: true }, sameDrawing: () => ({ left: () => false }), polymerForm: () => null, isPolymer: () => false, repeatGroups: () => [], smilesForCopy: async (molblock: string) => { text = molblock; return null; },
       flash: () => undefined, WHY: {}, NOTHING_TO_COPY: '', SELECT_STRUCTURE_TO_COPY: '', NO_STRUCTURE_TO_COPY: '', REPEAT_LEFT_SMILES: '', molfileNote: () => '', copyText: async (t: string) => { text = t; },
       withExtension: (n: string) => n, focusTab: () => ({ name: 'a' }), MOL: { extension: 'mol' }, saveCopy: async (_n: string, _t: unknown, write: (t: object) => Promise<void>) => write({}), writeFile: async (_r: unknown, _n: unknown, t: string) => { text = t; },
@@ -118,12 +118,12 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
     }
   });
   it('and the Assistant and Copy Reaction are given the structure without it too', async () => {
-    const { doc, ids, ed } = ring(), out = doc.bondBetween(ids[0], ids[1])!.id, head = [part('const loneAtomStructure = ', ';\n'), part('const chemistryFrom = ', ';\n'), part('const chemistryLeft = ', ';\n')].join('\n');
+    const { doc, ids, ed } = ring(), out = doc.bondBetween(ids[0], ids[1])!.id, head = [part('const pickedWithFrames = ', ';\n'), part('const loneAtomStructure = ', ';\n'), part('const chemistryFrom = ', ';\n'), part('const chemistryLeft = ', ';\n')].join('\n');
     /** What a function of main.ts gives the writers. */
     const given = async (code: string, call: string): Promise<Doc[]> => {
       const got: Doc[] = [], js = ts.transpileModule(`${head}\n${code}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
       const deps = {
-        doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, WHY: {}, chem: { ready: true, molToSmiles: async () => null }, flash: () => undefined, pickedStep: () => ({}),
+        doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, withFrameMembers: extract.withFrameMembers, structuresLeft: extract.structuresLeft, WHY: {}, chem: { ready: true, molToSmiles: async () => null }, flash: () => undefined, pickedStep: () => ({}),
         stepSpecies: async (...a: unknown[]) => { got.push((a[5] ?? doc) as Doc); return [{ role: 'Conditions', repeatLeft: true }]; }, REPEAT_LEFT_SMILES: '',
         structuresSmiles: async (from: Doc) => { got.push(from); return { count: 0 }; }, picked: [new Set(ids)], items: [], gone: () => false,
       };
@@ -140,12 +140,12 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
   });
   it('and so are the library, the Draw window and a linked AI app', async () => {
     const { doc, ids, ed } = ring(), out = doc.bondBetween(ids[0], ids[1])!.id;
-    const head = [part('const loneAtomStructure = ', ';\n'), part('const chemistryFrom = ', ';\n'), part('const chemistryLeft = ', ';\n')].join('\n');
+    const head = [part('const pickedWithFrames = ', ';\n'), part('const loneAtomStructure = ', ';\n'), part('const chemistryFrom = ', ';\n'), part('const chemistryLeft = ', ';\n')].join('\n');
     const library = part('async function selectedForLibrary(', '\n}\n'), draw = part('function selectionContents(', '\n}\n');
     const linked = `function link(d, t) { ${part('const from = chem.ready && d === doc', ';\n')} return shown; }`;
     const js = ts.transpileModule([head, library, draw, linked].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
     const deps = {
-      doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, WHY: {}, chem: { ready: true }, docActive: () => false, sheetActive: () => false, chosenStructures: () => [new Set(ids)],
+      doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, withFrameMembers: extract.withFrameMembers, structuresLeft: extract.structuresLeft, WHY: {}, chem: { ready: true }, docActive: () => false, sheetActive: () => false, chosenStructures: () => [new Set(ids)],
       partsOf: () => [], structuresFor: async (from: Doc) => from.bonds.size, withSmiles: (n: number) => n, focusTab: () => 1, withoutHidden: (d: Doc) => d,
       copiedDrawing: (from: Doc, sel: { bonds: Set<number> }) => ({ contents: () => [from.bonds.size, sel.bonds.size] }),
       // (the counterions grouped with a charged structure go with it: this one is uncharged, #2590)
@@ -196,8 +196,8 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
   it('and what is put in its place by the Assistant or a linked AI app takes only what was sent', () => {
     const { doc, ids, ed, click } = chloride();
     click(0, 1); click(1, 2); click(1, 2);
-    const js = ts.transpileModule(['const loneAtomStructure = ', 'const chemistryFrom = ', 'const chemistryLeft = ', 'const chosenLeft = '].map((x) => part(x, ';\n')).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    const deps = { doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, chosenStructures: () => [new Set(ids.slice(0, 3))] };
+    const js = ts.transpileModule(['const pickedWithFrames = ', 'const loneAtomStructure = ', 'const chemistryFrom = ', 'const chemistryLeft = ', 'const chosenLeft = '].map((x) => part(x, ';\n')).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const deps = { doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, withFrameMembers: extract.withFrameMembers, structuresLeft: extract.structuresLeft, chosenStructures: () => [new Set(ids.slice(0, 3))] };
     // (one bond of another molecule clicked out: a lone bond still stands for its structure)
     const other = doc.bondBetween(ids[3], ids[4])!.id, sel = { ...selection({ atoms: ids.slice(0, 2), bonds: [doc.bondBetween(ids[0], ids[1])!.id] }), leftOut: new Set([other]) };
     expect(loneStructure(doc, sel)?.size).toBe(3);

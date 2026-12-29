@@ -3,7 +3,7 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, hasBubble, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
 import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
@@ -595,7 +595,7 @@ export function histogramData(chart: Chart, data: SeriesData[]): SeriesData[] {
 
 /** An XY series' x values that have a y to go with them (where a fitted line starts and ends; a bubble with no size is not drawn, so it isn't reached for). */
 function pairedXs(d: SeriesData): number[] {
-  return d.xs.filter((x, j) => Number.isFinite(x) && Number.isFinite(d.ys[j]) && (!d.sizes || d.sizes[j] > 0));
+  return d.xs.filter((x, j) => Number.isFinite(x) && Number.isFinite(d.ys[j]) && hasBubble(d, j));
 }
 
 /** The fitted line of each series (worked out once and shared by the drawing and the side panel). */
@@ -604,7 +604,9 @@ export function chartFits(chart: Chart, data: SeriesData[]): (Fit | null)[] {
     const d = data[i];
     if (!s.fit || !d || !FITTED.has(chart.kind)) return null;
     const xs = isXY(chart.kind) ? d.xs : d.ys.map((_, j) => j + 1);
-    return fitPoints(s.fit.kind, xs, d.ys, s.fit.intercept, !!s.fit.celsius);
+    // (a bubble that isn't drawn is no point of the line, so the line shown is that of the bubbles shown)
+    const ys = d.sizes ? d.ys.map((y, j) => (hasBubble(d, j) ? y : NaN)) : d.ys;
+    return fitPoints(s.fit.kind, xs, ys, s.fit.intercept, !!s.fit.celsius);
   });
 }
 
@@ -879,7 +881,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
   // (an XY point with no x or y of its own, one a log axis has no place for, or a bubble with no size above 0, isn't drawn, so it stretches neither axis)
-  const placed = (d: SeriesData, j: number): boolean => !xy || (Number.isFinite(d.xs[j]) && Number.isFinite(d.ys[j]) && (!chart.x.log || d.xs[j] > 0) && (!logSide.l || d.ys[j] > 0) && (kind !== 'bubble' || (d.sizes?.[j] ?? NaN) > 0));
+  const placed = (d: SeriesData, j: number): boolean => !xy || (Number.isFinite(d.xs[j]) && Number.isFinite(d.ys[j]) && (!chart.x.log || d.xs[j] > 0) && (!logSide.l || d.ys[j] > 0) && (kind !== 'bubble' || (!!d.sizes && hasBubble(d, j))));
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
       let pos = 0, neg = 0;

@@ -48,7 +48,7 @@ describe('an arrow whose look an exchange file cannot keep', () => {
     expect(stepArrowNotes(arrow({}))).toEqual([]);
     for (const look of [{ noGo: true }, { line: 'dashed' }, { headType: 'hollow' }]) expect(stepArrowNotes(arrow(look)).join(' '), JSON.stringify(look)).toContain('written as a plain arrow');
     expect(stepArrowNotes(arrow({ equilibrium: true, headStyle: 'halfLeft', tailStyle: 'halfLeft' })).join(' ')).toContain('equilibrium');
-    expect(main).toMatch(/const arrow = \(as === 'rxn' \? stepArrowNotes\(got\.step\.arrow\) : \[\]\)/);
+    expect(main).toContain("const arrow = stepArrowNotes(got.step.arrow, as === 'rxn' ? undefined : 'a reaction SMILES')");
     expect(main.match(/\$\{lost\}\$\{left\}\$\{arrow\}`/g)).toHaveLength(2);
     expect((writeKetFile(reaction({ shaftSpacing: 4, headType: 'angle' })).notes ?? []).join(' ')).not.toContain('plain arrow');
   });

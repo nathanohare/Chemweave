@@ -24,7 +24,7 @@ import { CYANAMIDES, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, brac
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
 import { isDiimine, outerSphere } from './outer-sphere';
 import { labelBridge } from './diatomic-bridge';
-import { countedInBrackets, oxygenIsNext, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
+import { groupBeyondText, countedInBrackets, oxygenIsNext, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
@@ -1822,7 +1822,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (a contracted label is read by the group it keeps, not its text; a label written with its
       // joining atom last, H2NCH2CH2 or HOCH2, from that atom, as labelDonates reads it: its C shares
       // an electron, X, and a chelate's second line is the N's lone pair, L)
-      const own = carboxylateOnMetal(doc, a), g = a.group ? atomLabelGraph(a, 0) : labelHeadGraph(own ? `${chargeAsUsual(a.label.trim()).replace(/[-−⁻]$/, '')}−` : a.label, others), q = own ? 0 : a.charge;
+      const kept = groupBeyondText(a), own = carboxylateOnMetal(doc, a), g = kept ? atomLabelGraph(a, 0) : labelHeadGraph(own ? `${chargeAsUsual(a.label.trim()).replace(/[-−⁻]$/, '')}−` : a.label, others), q = own ? 0 : a.charge;
       const ext = others + plain.reduce((s, b) => s + joinValence(b), 0);
       // (lines joined together where one at a time can't be right, both at the N of H2NCH2CH2 or two to
       // a bridging CN: as the molfile writer joins them)
@@ -1836,7 +1836,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (a metal's line to a later atom of the label joined as that atom's own bond (labelJoinAt), the O
       // of CH2CH(Me)O with a Cl on its CH2, shares an electron, X, as the molfile writer saves it,
       // whatever the label's first atom would give)
-      if (!a.group) {
+      if (!kept) {
         const later = plain.filter((b) => { const at = b.a1 === id ? b.beginAttach : b.endAttach; if (!at) return false; const j = labelJoinAt(a.label!, ext, at, joinValence(b), true); return !j.gives && !!j.k; });
         if (later.length) {
           share1(a.label, later.reduce((s, b) => s + b.order, 0), later);
@@ -1845,10 +1845,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
           plain.splice(0, plain.length, ...rest);
         }
       }
-      if (!own && labelDonates(a.label, others, a.group ? g : undefined)) { for (const b of plain) pair(id, metalOf(b), a.label); continue; }
+      if (!own && labelDonates(a.label, others, kept ? g : undefined)) { for (const b of plain) pair(id, metalOf(b), a.label); continue; }
       // (a metal's line to a later atom of the label that gives its lone pair, the N of CH2NH2 or the P
       // of CH2OH (labelJoinAt), is an L ligand, as the molfile writer saves it and Expand Label draws it)
-      if (!a.group) {
+      if (!kept) {
         const gives = plain.filter((b) => { const at = b.a1 === id ? b.beginAttach : b.endAttach; return !!at && labelJoinAt(a.label!, ext, at, joinValence(b), true).gives; });
         if (gives.length) {
           for (const b of gives) pair(id, metalOf(b), a.label);

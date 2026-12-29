@@ -493,15 +493,28 @@ function editAll(box: HTMLElement, block: Block, edits: readonly FixEdit[], care
   if (!sel) return;
   for (const e of [...edits].sort((a, b) => b.start - a.start)) {
     // (each change leaves the characters before it where they were)
-    const r = rangeOf(textOf(block).at, e.start, e.end);
-    if (!r) continue;
-    sel.removeAllRanges();
-    sel.addRange(r);
+    const select = (from: number, to: number): boolean => {
+      const r = rangeOf(textOf(block).at, from, to);
+      if (r) { sel.removeAllRanges(); sel.addRange(r); }
+      return !!r;
+    };
+    if (!select(e.start, e.end)) continue;
     const did = (run: () => boolean): void => { changeSelected(box, () => { run(); return true; }, caret); };
     if (e.text !== undefined) did(() => document.execCommand('insertText', false, e.text));
-    if (e.pos === 'sub') did(() => document.execCommand('subscript'));
-    else if (e.pos === 'sup') did(() => document.execCommand('superscript'));
-    if (e.italic) did(() => document.execCommand('italic'));
+    // (the commands turn off what is on already: only the characters that don't look so yet)
+    const each = (is: (l: Look) => boolean, command: string): void => {
+      if (e.text !== undefined) { did(() => document.execCommand(command)); return; }
+      const { at } = textOf(block), top = block.top();
+      for (let i = e.start; i < e.end;) {
+        const has = (k: number): boolean => !!at[k][0] && !is(fullLookOf(at[k][0]!, top));
+        let j = i + 1;
+        if (has(i)) { while (j < e.end && has(j)) j++; if (select(i, j)) did(() => document.execCommand(command)); }
+        i = j;
+      }
+    };
+    if (e.pos === 'sub') each((l) => l.pos === 'sub', 'subscript');
+    else if (e.pos === 'sup') each((l) => l.pos === 'sup', 'superscript');
+    if (e.italic) each((l) => l.italic, 'italic');
   }
 }
 

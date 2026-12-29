@@ -4,7 +4,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readRefractiveIndex } from '../src/chem/bench';
 import { pubchemCard, pubchemCompound, type Fetch } from '../src/chem/pubchem';
+import { cardFields } from '../src/sheet/compound';
 import { benchValues } from '../src/ui/analysis-panel';
+import { pubchemHtml } from '../src/ui/pubchem-panel';
 
 vi.setConfig({ testTimeout: 30000 });   // (each request waits its turn, a fifth of a second apart)
 
@@ -42,12 +44,35 @@ describe('boiling points from PubChem', () => {
     const pure = `200 °C; ${SOLUTION}`;
     expect(await field({ 'Boiling Point': [VACUUM[0], pure] }, 'Boiling point')).toBe(pure);
   });
-  it('a solution’s is still listed when there is no other, and never read as the compound’s', async () => {
+  it('a solution’s is still listed when there is no other, and never read or shown as the compound’s', async () => {
     const texts = { 'Boiling Point': [SOLUTION] };
     expect((await compound(texts)).boilingPoint).toEqual([SOLUTION]);
     expect((await bench(texts)).bp).toBeUndefined();
-    expect(await field(texts, 'Boiling point')).toBe(SOLUTION);
+    expect(await field(texts, 'Boiling point')).toBeUndefined();
+    // (on the Compound card of a sheet and in the Analysis panel alike)
+    const solutions = { 'Melting Point': ['88% solution: 42 °C'], 'Boiling Point': [SOLUTION], Density: ['10% solution: 1.03 g/mL'] };
+    const card = (await pubchemCard({ cid: 1 }, true, answering(solutions)))!;
+    expect(cardFields(card).map(([k]) => k).filter((k) => /point|Density/.test(k))).toEqual([]);
+    const html = pubchemHtml({ kind: 'found', c: await compound({ ...solutions, Density: ['0.98 g/mL', ...solutions.Density] }) }, 0);
+    expect([...html.matchAll(/<th>([^<]*)<\/th><td>([^<]*)/g)].map((m) => [m[1], m[2]]).filter(([k]) => /point|Density/.test(k))).toEqual([
+      ['Melting point (solution)', '88% solution: 42 °C'], ['Boiling point (solution)', SOLUTION], ['Density', '0.98 g/mL'], ['Density (solution)', '10% solution: 1.03 g/mL']]);
     expect((await compound({ 'Boiling Point': [] })).boilingPoint).toEqual([]);
+  });
+  it('a solution’s is told by its strength alone, and only in the list it is in', async () => {
+    const got = await compound({ 'Melting Point': ['-15 °C (37% in water)', '100 °C'], 'Boiling Point': ['100 °C'], Density: ['1.11 g/mL (40 wt. % in H2O)', '1.08 (37% aq)', '1.09 g/mL (1 M solution)'] }, '[Na+].[Cl-]');
+    expect(got.ofSolution).toEqual({ meltingPoint: ['-15 °C (37% in water)'], boilingPoint: ['100 °C'], density: got.density });
+    expect(got.density).toHaveLength(3);
+  });
+  it('a density’s strength is told after the value too, and a grade is the compound itself', async () => {
+    for (const Density of [['1.23 for 70% solution', '1.07 g/mL, 10% aq.', '1.23 for 70 wt% solution'], ['1.18 for 37% HCl', '1 at 68 °F for 60% slurry']]) {
+      expect((await compound({ Density })).ofSolution?.density).toEqual(Density);
+      expect(await field({ Density }, 'Density')).toBeUndefined();
+    }
+    for (const Density of [['1.84 g/mL for 98% H2SO4', '1.23 g/mL for 90% technical grade', '1.23 g/mL for 90% commercial product'], ['0.98 g/mL for 90% material', '1.23 g/mL for 80% cis']]) expect((await compound({ Density })).ofSolution, Density[0]).toBeUndefined();
+    expect((await bench({ Density: ['0.98 g/mL for 90% material'] })).density?.v).toBe(0.98);
+    const own = { Density: ['0.98 g/mL (99%); 1.07 for a 10% solution'] };
+    expect((await compound(own)).ofSolution).toBeUndefined();
+    expect(await field(own, 'Density')).toBe(own.Density[0]);
   });
   it('a salt’s own is not pushed out by its solution’s water', async () => {
     // sodium chloride boils at 1465 °C (CRC Handbook of Chemistry and Physics, Physical Constants of Inorganic Compounds); the others are made up

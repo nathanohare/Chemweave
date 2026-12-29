@@ -128,7 +128,7 @@ describe('typed ions counted with a whole drawing', () => {
     const js = ts.transpileModule(mainSrc.slice(at, mainSrc.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
     const m = plainMeasure(doc);
     const deps = {
-      doc, editor: { sel: { atoms: new Set<number>() }, measure: () => m },
+      doc, editor: { measure: () => m }, pickedWithFrames: () => ({ atoms: new Set<number>() }),
       selectedSpecies: () => [], loneAtomStructure: () => null, drawnAtomIds: () => ethanol,
       groupedIons, placeSpecies, drawingSpecies,
     };

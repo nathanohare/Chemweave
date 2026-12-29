@@ -570,6 +570,9 @@ export interface SeriesData {
   fmts?: (string | undefined)[];
 }
 
+/** Whether a point of a series is drawn as far as its bubble goes: true in other charts, and in a bubble chart for one with a size above 0 and an x. */
+export const hasBubble = (d: Pick<SeriesData, 'sizes' | 'xs'>, j: number): boolean => !d.sizes || (d.sizes[j] > 0 && Number.isFinite(d.xs[j]));
+
 const toNum = (v: Value): number => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
 /** A cell as the label of a category (a number to 10 significant figures, an error or empty cell as ''). */
 export function cellLabel(v: Value): string {
@@ -949,7 +952,8 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
         d.plus = ys.map((_, j) => plus[j] ?? NaN);
         d.minus = ys.map((_, j) => minus[j] ?? NaN);
       } else if (e.kind === 'stdev') {
-        const ok = ys.filter(Number.isFinite);
+        // (a bubble that isn't drawn is none of the points spread)
+        const ok = ys.filter((y, j) => Number.isFinite(y) && hasBubble(d, j));
         const mean = ok.reduce((a, b) => a + b, 0) / (ok.length || 1);
         const sd = ok.length > 1 ? Math.sqrt(ok.reduce((a, b) => a + (b - mean) ** 2, 0) / (ok.length - 1)) : 0;
         d.plus = ys.map(() => sd * (e.value ?? 1));

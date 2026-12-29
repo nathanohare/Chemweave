@@ -646,13 +646,21 @@ function onlyThisGroup(name: string, smi: string): boolean {
 /** Whether a text's reading and a file's group are one group, charges and mass numbers too (NMe3 over [N+](C)(C)C is a name for that ion). */
 const saysGroup = (read: MiniGraph | null, g: MiniGraph | null): boolean => !!read && !!g && readAsWritten(read, g) && read.atoms.every((x, i) => (x.charge ?? 0) === (g.atoms[i].charge ?? 0) && (x.iso ?? 0) === (g.atoms[i].iso ?? 0));
 
+/** The group an atom's label keeps where it is more than its text says: not a contracted CH2CH2NH2's, whose metal then has the N's lone pair as the
+ *  typed label's has. */
+export function groupBeyondText(a: { label?: string | null; group?: string }): string | undefined {
+  if (!a.group || !a.label || /[@/\\]/.test(a.group)) return a.group;
+  const read = labelGraph(a.label), g = atomLabelGraph(a);
+  return !NICKNAMES[a.label] && saysGroup(read, g) ? undefined : a.group;
+}
+
 function putNicknames(more: Record<string, string>, fromFile: boolean): { added: string[]; kept: string[] } {
   const added: string[] = [], kept: string[] = [];
   for (const [name, smi] of Object.entries(more)) {
     if (!name || BUILT_IN.has(name) || RESERVED.has(name) || typeof smi !== 'string' || !smi) continue;
     if (fromFile && onlyThisGroup(name, smi)) continue;
-    // (nor a formula's text over the group it says, CH3CH2NH: as a name, none of its characters would tell an atom any more; labelAtomAt)
-    if (fromFile && !(name in NICKNAMES) && !/[@/\\]/.test(smi) && readsAsFormula(name, false) && saysGroup(labelGraph(name), atomLabelGraph({ group: smi }))) continue;
+    // (nor a formula's text over the group it says, CH3CH2NH, a file's or the person's own from Contract Label: as a name, none of its characters would tell an atom any more; labelAtomAt)
+    if (!(name in NICKNAMES) && !/[@/\\]/.test(smi) && readsAsFormula(name, false) && saysGroup(labelGraph(name), atomLabelGraph({ group: smi }))) continue;
     if (fromFile && name in NICKNAMES && !FROM_FILE.has(name)) {
       if (!sameNicknameSmiles(NICKNAMES[name], smi)) kept.push(name);
       continue;
@@ -7540,7 +7548,7 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
   if (/^\[[A-Z][a-z]?[2-9₂-₉]\][2-8][⁺⁻]$/.test(label.trim())) label = plainSigns(label.trim()).replace(/[₂-₉]/, (d) => String(d.charCodeAt(0) - 0x2080));
   // (N2+, O2+ and O3- with their sign typed: the same ions; and the O2 of [O2], with its charge beside the brackets)
   const name = charge ? label.trim().replace(/^\[([A-Z][a-z]?[2-9])\]$/, '$1') : label.trim();
-  const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(name === 'O3⁻' ? 'O3-' : name) : null;
+  const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(/^(?:O3|\[O3\])[–−⁻]$/.test(name) ? 'O3-' : name) : null;
   // (its brackets round them, [O3]-, say no more)
   if (typed) typed.body = typed.body.replace(/^\[([A-Z][a-z]?[2-9])\]$/, '$1');
   if (typed && (typed.digit || /^[NO]2$/.test(typed.body) && typed.charge === 1 || typed.body === 'O3' && typed.charge === -1 || oxoMetalate(typed.body, typed.charge))) return chargedDiatomic(typed.body, ext, typed.charge);

@@ -87,9 +87,10 @@ export function oxyanionOnMetal(doc: Doc, drawn: Atom): Atom | null {
   // (between two metals or more, or a metal and a carbon, with its charge beside it: as with its charge typed, SO42−, whose oxygens the lines meet, oxoanionOxygens)
   if (!m[2] && drawn.charge === -ion[1] && m[1] !== 'ClO4' && bridgesMetal(doc, drawn)) return { ...drawn, label: `${m[1]}${ion[1] > 1 ? ion[1] : ''}−`, charge: 0 };
   if (!onOneMetal(doc, drawn)) return null;
-  // (aluminum and gallium with one line would take hydrogens for the bond: as typed, it is said to be unread)
-  if ((m[2] || drawn.charge) && onAluminum(doc, drawn)) return null;
-  const [spelled, q] = ion, typed = m[2] === `${q > 1 ? q : ''}−` || m[2] === '−'.repeat(q);
+  // (aluminum and gallium with one line would take hydrogens for the bond: as typed, it is said to be unread. Not a nitrate or hydrogen carbonate, held by its O as OAc− is, in an aluminate)
+  const [spelled, q] = ion;
+  if ((m[2] || drawn.charge) && onAluminum(doc, drawn) && !(q === 1 && /^H?[NC]O3$/.test(m[1]))) return null;
+  const typed = m[2] === `${q > 1 ? q : ''}−` || m[2] === '−'.repeat(q);
   if ((m[2] && !typed) || (drawn.charge && drawn.charge !== -q)) return null;
   // (with no charge a nitrate shares its electron; a sulfate has a bond left over, which is said. PO4 has too many bonds however it is read)
   if (!typed && !drawn.charge) return q === 3 ? null : { ...drawn, label: spelled };
