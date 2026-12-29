@@ -89,10 +89,10 @@ const D0_OR_D10: ReadonlySet<number> = new Set([22, 40, 72, 30, 48, 80, 13, 31, 
 
 /**
  * Are a metal's four ligands a tetrahedron, as round Sn(IV), Ti(IV) or Zn(II) (d0 and d10: Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed.,
- * Pearson 2014, §9.3.2)? Which two are beside each other on the page then says nothing, as with a carbon's. Of groups 4 and 14 only with four
- * single bonds: tin(II) has a lone pair.
+ * Pearson 2014, §9.3.2)? Which two are beside each other on the page then says nothing, as with a carbon's. Of groups 4 and 14 only
+ * where the charge and the bonds (`shared`, less those the ligand gives) take all four electrons: tin(II), as in SnCl2(NH3)2 or [SnCl2Br2]2−, has a lone pair.
  */
-const tetrahedron = (z: number, ligands: number, orders: number): boolean => ligands === 4 && D0_OR_D10.has(z) && (![22, 40, 72, 32, 50, 82].includes(z) || orders === 4);
+const tetrahedron = (z: number, charge: number, ligands: number, shared: number): boolean => ligands === 4 && D0_OR_D10.has(z) && (![22, 40, 72, 32, 50, 82].includes(z) || 4 - charge - shared === 0);
 
 /**
  * Has a main group atom with these bonds a lone pair? Four ligands round one are then not a tetrahedron: SeF2Cl2 is a seesaw and
@@ -108,7 +108,7 @@ function toldBy(c: Contents, smiles: string): Told {
   const next: number[][] = atoms.map(() => []), own: Bond[][] = atoms.map(() => []);
   const bonds = list(c.bonds).flatMap((b) => { const i = at.get(b.a1), j = at.get(b.a2); return i === undefined || j === undefined ? [] : [{ b, i, j }]; });
   // (the orders of each atom's bonds together, not each bond's own: a benzene ring's double bonds may be drawn either way round)
-  const orders = atoms.map(() => 0), charges = atoms.map((a) => a.charge || 0);
+  const orders = atoms.map(() => 0), shared = atoms.map(() => 0), charges = atoms.map((a) => a.charge || 0);
   for (const { b, i, j } of bonds) {
     next[i].push(j);
     next[j].push(i);
@@ -116,6 +116,7 @@ function toldBy(c: Contents, smiles: string): Told {
     own[j].push(b);
     orders[i] += b.order;
     orders[j] += b.order;
+    if (b.display !== 'dative' && b.display !== 'hydrogen' && b.display !== 'ionic') { shared[i] += b.order; shared[j] += b.order; }
   }
   const atom = (id: number): Atom | undefined => atoms[at.get(id) ?? -1], bondsAt = (id: number): readonly Bond[] => own[at.get(id) ?? -1] ?? [];
   // which atom gives a dative bond, and the bonds a SMILES has no sign for (a hydrogen bond, an ionic one, a partial one)
@@ -164,7 +165,7 @@ function toldBy(c: Contents, smiles: string): Told {
   // biaryl's), and any where more are drawn than it has stereocenters
   const starred = smiles.includes('*');
   const doubled = new Set(bonds.flatMap(({ b, i, j }) => (b.order === 2 || b.order === 1.5 ? [i, j] : [])));
-  const centers = atoms.flatMap((a, i) => (next[i].length > ((isMetalAtom(a) && !tetrahedron(a.z, next[i].length, orders[i])) || (next[i].length === 4 && lonePair(a.z, charges[i], orders[i])) ? 3 : 4) ? [i] : []));
+  const centers = atoms.flatMap((a, i) => (next[i].length > ((isMetalAtom(a) && !tetrahedron(a.z, charges[i], next[i].length, shared[i])) || (next[i].length === 4 && lonePair(a.z, charges[i], orders[i])) ? 3 : 4) ? [i] : []));
   const ordered = centers.length <= MAX_CENTERS && centers.every((i) => next[i].length <= MAX_LIGANDS && !ringThrough(i, next)) ? new Set(centers) : null;
   if (!ordered) draw = true;
   const kindOf = (i: number) => `${atoms[i].label ?? ''}/${atoms[i].z}/${charges[i]}/${atoms[i].isotope || 0}/${extra[i].join()}`;

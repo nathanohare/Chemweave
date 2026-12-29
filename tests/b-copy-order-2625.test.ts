@@ -8,11 +8,12 @@ const app = vi.hoisted(() => {
   Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chemweave', configurable: true });
   // (jsdom measures no text)
   (globalThis as Record<string, unknown>).OffscreenCanvas = class { getContext() { return { measureText: (s: string) => ({ width: 50 * s.length }) }; } };
-  return { writes: [] as Uint8Array[], hidden: new Set<string>(), pictures: 0 };
+  return { writes: [] as Uint8Array[], hidden: new Set<string>(), pictures: 0, refuse: 0 };
 });
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => true,
   invoke: async (cmd: string, args: unknown) => {
+    if (cmd === 'clipboard_write' && app.refuse) { app.refuse--; throw new Error('in use'); }
     if (cmd === 'clipboard_write') { app.writes.push(new Uint8Array(args as Uint8Array)); return null; }
     if (cmd !== 'clipboard_read') return null;
     const last = app.writes.at(-1), k = last && (args as { names: string[] }).names.map((n) => unpackFormats(last).find(([name]) => name === n && !app.hidden.has(n))).find((x) => x);
@@ -63,6 +64,13 @@ describe('Copy as SVG', () => {
     const svg = copyInTurn(async (turn) => { answers[0].refuse(); await words; return copySvg(SVG('one'), null, turn); });
     expect(await svg).toBe('Copied as SVG.');
     expect(text()).toEqual([SVG('one')]);
+  });
+  it('that the clipboard does not take leaves a drawing being copied to be copied', async () => {
+    const drawing = copyDrawing(water(), null);
+    app.refuse = 1;
+    await expect(copyInTurn((turn) => copySvg(SVG('one'), null, turn))).rejects.toThrow();
+    expect(await drawing).toMatch(/^Copied/);
+    expect(app.writes).toHaveLength(1);
   });
   it('that finds nothing to copy leaves a drawing being copied to be copied', async () => {
     const drawing = copyDrawing(water(), null);

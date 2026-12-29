@@ -299,9 +299,11 @@ export function cardPixels(p: Pixels, side: number): Uint8Array {
   const least = 0.02 * n;
   const cards = found.length > 20 ? found : found.filter((_, c) => over[c] >= least);
   // (a structure drawn in a card's own gray elsewhere on the page is ink: only what lies where a card does is paper)
-  const inCard = (i: number) => tones[gray[i]] === 1 && cards.some((c) => near(c, i));
+  const card = new Uint8Array(n);
+  if (found.length <= 20) for (let i = 0; i < n; i++) if (tones[gray[i]] && cards.some((c) => near(c, i))) card[i] = 1;
+  const inCard = (i: number) => card[i] === 1;
   const where = found.length > 20 ? null : areasOf(squares.filter(inCard), inCard, W, p.height);
-  for (let i = 0; i < n; i++) if (tones[gray[i]] && (!where || d[i * 4 + 3] < 255 || (where[i] && cards.some((c) => near(c, i))))) on[i] = 1;
+  for (let i = 0; i < n; i++) if (tones[gray[i]] && (!where || d[i * 4 + 3] < 255 || (where[i] && card[i]))) on[i] = 1;
   return on;
 }
 

@@ -1,9 +1,9 @@
-Fixed: Canvas: a wedge on a label between two bonds of different lengths, such as CH(OH)CH2, no longer gives the same R or S as its mirror image when the bend is shallow.
+Fixed: Canvas: a wedge on a label between two bonds of different lengths, such as CH(OH)CH2, no longer gives the same R or S as its mirror image when the bend is slight.
 Fixed: ChemDraw files: a label H1+, D1+ or H1− is saved as that ion, not as text with no atom.
 Fixed: Molfiles: a metal's partial bonds to a hydrogen and to a label such as CH2SiMe2 are no longer written as one bond from two atoms that aren't bonded to each other.
-Fixed: CML files: a bond marked as wavy only by its reference (cml:S) opens as wavy, also with an older note of another style beside it.
-Fixed: ChemDraw files: a file with a damaged note of where a stereo label was placed opens.
-Fixed: Chemistry files: two bonded atoms placed extremely far off stay a bond apart when they are moved closer, instead of landing on one spot.
+Fixed: CML files: a bond marked as wavy only by its reference opens as wavy, also with another style noted beside it.
+Fixed: ChemDraw files: a file whose saved place of a stereo label is damaged opens.
+Fixed: Molfiles, CML and Ketcher files: two bonded atoms placed extremely far off stay a bond apart when they are moved closer, instead of landing on one spot.
 Fixed: Chemistry files: a reaction with no arrow and one molecule extremely far off opens where it can be seen, not far off the page.
 Fixed: Spreadsheet: a copied cell with a tin, titanium or zinc complex keeps its structure in the reopened Excel file when its ligands were drawn in another order round the metal.
 Fixed: Import Structures: a structure drawn in the same gray as a card elsewhere on the page is read.

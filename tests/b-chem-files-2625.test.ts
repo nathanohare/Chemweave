@@ -4,10 +4,12 @@
 
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
-import { Doc, PARTIAL, type Atom, type Bond, type Contents } from '../src/model';
+import { Doc, PARTIAL, type Arrow, type Atom, type Bond, type Contents } from '../src/model';
 import { ACS_1996 } from '../src/style';
-import { toMolfile } from '../src/chem/molfile';
+import { bendSide, toMolfile } from '../src/chem/molfile';
 import { readCdxml } from '../src/io/cdxml';
+import { MAX_PLACE } from '../src/io/far-places';
+import { arrowMoreIn } from '../src/io/cdxml-more';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCml, writeCml } from '../src/io/cml';
 import { insertDrawing, keepPasted } from '../src/io/clipboard';
@@ -38,14 +40,20 @@ describe('a label between two bonds of different lengths', () => {
   // F–CH(OH)CH2–Cl, wedged to the F
   const bent = (y: number, long: number, short: number) => smilesOf(drawn([[0, 0, 6, { label: 'CH(OH)CH2' }], [-long, 0, 9], [short, y, 17]], [[0, 1, 1, 'wedge'], [0, 2]]).doc);
   it('gives two mirror drawings two mirror structures', () => {
-    for (const [long, short] of [[40, 20], [20, 40], [14.4, 14.4]]) {
-      const y = short * 0.125, up = bent(-y, long, short), down = bent(y, long, short);
+    // (a slight bend, and one of 2 degrees)
+    for (const [long, short, y] of [[40, 20, 2.5], [20, 40, 5], [14.4, 14.4, 1.8], [40, 20, 0.7], [20, 20, 0.7]]) {
+      const up = bent(-y, long, short), down = bent(y, long, short);
       expect(up, `${long} ${short}`).toMatch(/@/);
       expect([long, short, up === down]).toEqual([long, short, false]);
       // (a shallow bend is read as a deep one the same way is)
       expect([up, down]).toEqual([bent(-short / 2, long, short), bent(short / 2, long, short)]);
     }
   });
+});
+
+it('a bend whose two bonds all but fold onto each other still has a side', () => {
+  const side = (y: number) => bendSide({ x: -20, y: 0 }, { x: 0, y: 0 }, { x: -20, y });
+  expect([side(0.7), side(-0.7)].sort()).toEqual([-1, 1]);
 });
 
 describe('a label that is one hydrogen ion with its charge as a number', () => {
@@ -58,6 +66,8 @@ describe('a label that is one hydrogen ion with its charge as a number', () => {
       const { node, atoms } = back(label);
       expect(node, label).toContain('Element="1"');
       expect(node, label).toContain(`Charge="${charge}"`);
+      // (deuterium has the mass number 2 and tritium 3: IUPAC Red Book 2005, IR-3.3.2)
+      expect(/ Isotope="(\d)"/.exec(node)?.[1], label).toBe({ H: undefined, D: '2', T: '3' }[label[0]]);
       expect(atoms, label).toEqual([[1, charge]]);
     }
   });
@@ -100,6 +110,8 @@ it('a ChemDraw file with a damaged note of a stereo label’s place still opens'
     expect(got).toMatchObject({ text: '(R)' });
     expect(got!.auto).toBeUndefined();
   }
+  // (nor does one naming the arrow a reagent is for)
+  expect(() => arrowMoreIn({} as Arrow, { reagentFor: { toString: 0 } }, () => undefined)).not.toThrow();
 });
 
 describe('work that grows no faster than the drawing', () => {
@@ -176,6 +188,13 @@ describe('places extremely far apart in a file', () => {
     expect(first).toBeCloseTo(ACS_1996.bondLength, 3);
     expect(last).toBeCloseTo(ACS_1996.bondLength, 3);
   });
+  it('one so far off that a place there has no units left is still at the limit, not among the others', () => {
+    for (const far of [1e19, 1e22, 1e99]) {
+      const xs = [...sceneToDoc(carbons([0, 1, 2, far], [[0, 1], [1, 2]]), ACS_1996).doc.atoms.values()].map((a) => a.x);
+      expect(xs[3], String(far)).toBeGreaterThan(1e5);
+      expect(xs[3], String(far)).toBeLessThanOrEqual(MAX_PLACE);
+    }
+  });
   it('and so do two pasted', () => {
     const line = (k: number, x: number) => `M  V30 ${k} C ${x} 0 0 0`;
     const text = ['', '  x', '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 5 2 0 0 0', 'M  V30 BEGIN ATOM', ...[0, 1, 30000, 59999, 60000].map((x, k) => line(k + 1, x)), 'M  V30 END ATOM', 'M  V30 BEGIN BOND', 'M  V30 1 1 1 2', 'M  V30 2 1 4 5', 'M  V30 END BOND', 'M  V30 END CTAB', 'M  END', ''].join('\n');
@@ -202,6 +221,12 @@ describe('a copied cell whose metal complex was drawn another way round', () => 
   // two compounds (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., Pearson 2014, 9.3.2 and 9.3.4)
   it('is the same compound where its metal is tetrahedral', () => {
     for (const z of [50, 32, 82, 22]) expect([z, same(cross(z, [[6], [6], [17], [17]]), cross(z, [[6], [17], [6], [17]]))]).toEqual([z, true]);
+  });
+  it('and still another where the metal has a lone pair, as tin(II) has', () => {
+    const [cl, br]: [number, Partial<Atom>?][] = [[17], [35]];
+    const tin = (l: [number, Partial<Atom>?][], charge: number) => { const d = cross(50, l); d.edit('Charge', () => { d.updateAtom([...d.atoms.keys()][0], { charge }); }); return d; };
+    expect(same(tin([cl, cl, br, br], -2), tin([cl, br, cl, br], -2))).toBe(false);
+    expect(same(tin([cl, cl, br, br], 0), tin([cl, br, cl, br], 0))).toBe(true);
   });
   it('and still another where it is square planar', () => {
     const amine: [number, Partial<Atom>] = [7, { label: 'NH3' }];

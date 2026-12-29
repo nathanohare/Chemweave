@@ -38,11 +38,14 @@ export function pinOut(p: Pin, ref: RefOut): Record<string, unknown> | null {
   return { ...p, ref: atoms };
 }
 
+/** The name of an object in a note of a file: what isn't text or a number, in a damaged one, names none (and one that can't be made text must not stop the file opening). */
+const nameIn = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+
 /** A pin read back (undefined when damaged or its atoms are gone). */
 export function pinIn(v: unknown, ref: RefIn): Pin | undefined {
   const p = v as Partial<Record<keyof Pin, unknown>> | undefined;
   if (!p || (p.on !== 'atom' && p.on !== 'bond' && p.on !== 'gap') || !Array.isArray(p.ref) || !vec(p.at) || !num(p.hand) || !vec(p.was)) return undefined;
-  const atoms = p.ref.map((x) => { const r = ref(String(x)); return r?.kind === 'a' ? r.id : undefined; });
+  const atoms = p.ref.map((x) => { const r = ref(nameIn(x)); return r?.kind === 'a' ? r.id : undefined; });
   if (!atoms.length || atoms.some((x) => x === undefined)) return undefined;
   return {
     on: p.on, ref: atoms as number[], at: { x: p.at.x, y: p.at.y }, hand: p.hand, was: { x: p.was.x, y: p.was.y },
@@ -453,7 +456,7 @@ export function arrowMoreIn(r: Arrow, v: Record<string, unknown>, ref: RefIn): v
   if (typeof v.name === 'string' && v.name) r.name = v.name;
   if (v.hidden === true) r.hidden = true;
   if (v.reagentFor !== undefined) {
-    const to = ref(String(v.reagentFor));
+    const to = ref(nameIn(v.reagentFor));
     if (to?.kind === 'r') r.reagentFor = to.id;
   }
 }
@@ -498,10 +501,10 @@ export function shapeMoreIn(s: Shape, v: Record<string, unknown>, ref: RefIn): v
   }
   const fm = v.frame as Record<string, unknown> | undefined;
   if (s.frame && fm && typeof fm === 'object') {
-    const ids = (kind: RefKind, list: unknown) => (Array.isArray(list) ? list : []).map((x) => ref(String(x))).filter((r): r is { kind: RefKind; id: number } => r?.kind === kind).map((r) => r.id);
+    const ids = (kind: RefKind, list: unknown) => (Array.isArray(list) ? list : []).map((x) => ref(nameIn(x))).filter((r): r is { kind: RefKind; id: number } => r?.kind === kind).map((r) => r.id);
     s.frame = { ...s.frame, atoms: ids('a', fm.atoms), captions: ids('c', fm.captions), arrows: ids('r', fm.arrows), shapes: ids('s', fm.shapes) };
     // (an atom no longer there keeps its place in the list, as 0)
-    if (Array.isArray(fm.speciesAtoms)) s.frame.speciesAtoms = fm.speciesAtoms.map((list) => (Array.isArray(list) ? list : []).map((x) => { const r = x ? ref(String(x)) : null; return r?.kind === 'a' ? r.id : 0; }));
+    if (Array.isArray(fm.speciesAtoms)) s.frame.speciesAtoms = fm.speciesAtoms.map((list) => (Array.isArray(list) ? list : []).map((x) => { const r = x ? ref(nameIn(x)) : null; return r?.kind === 'a' ? r.id : 0; }));
   }
   const pin = pinIn(v.pin, ref);
   if (pin) s.pin = pin;

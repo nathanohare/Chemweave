@@ -76,8 +76,8 @@ function broughtIn(offs: readonly number[], most: number): Map<number, number> {
     for (let i = 0; i < s.length && s[i] > most;) {
       let j = i;
       while (j + 1 < s.length && s[j] - s[j + 1] <= most * GROUP_GAP) j++;
-      const by = s[i] - most, whole = s[i] - s[j] <= most / 2 && s[j] > most / 2;
-      for (; i <= j; i++) if (whole) to.set(s[i] * way, (s[i] - by) * way); else if (s[i] > most) to.set(s[i] * way, most * way);
+      const top = s[i], whole = s[i] - s[j] <= most / 2 && s[j] > most / 2;
+      for (; i <= j; i++) if (whole) to.set(s[i] * way, (most - (top - s[i])) * way); else if (s[i] > most) to.set(s[i] * way, most * way);
     }
   }
   return to;

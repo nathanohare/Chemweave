@@ -1109,9 +1109,10 @@ export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLC
 export async function copySvg(svg: string, saveCommand: string | null = 'Export Picture', turn = copyTurn): Promise<string> {
   if (nativeClipboard ? await overtaken(turn) : turn !== copyTurn) return COPIED_SINCE;
   forgetCopy();
-  const bytes = new TextEncoder().encode(svg);
+  const own = copyTurn, bytes = new TextEncoder().encode(svg);
   if (nativeClipboard) {
-    await invoke('clipboard_write', packFormats([['image/svg+xml', bytes]]));
+    // (one the clipboard doesn't take gives its turn back to a copy still being made before it)
+    try { await invoke('clipboard_write', packFormats([['image/svg+xml', bytes]])); } catch (e) { giveBackTurn(own); throw e; }
     return 'Copied as SVG.';
   }
   const formats: Record<string, Blob> = svgFormatOk() ? { 'image/svg+xml': new Blob([svg], { type: 'image/svg+xml' }) } : { 'text/plain': new Blob([svg], { type: 'text/plain' }) };

@@ -1753,6 +1753,8 @@ class CdxmlWriter {
       // (not an O−, C− or N+ on its own with no hydrogens written: with its charge beside it, it is read as hydroxide, methanide or ammonium)
       const bare = !(this.doc.adj.get(a.id) ?? []).length && gainsHydrogens(g.atoms[0]);
       if (!a.charge && g.atoms[0].charge && !bare) n.setAttribute('Charge', String(g.atoms[0].charge));
+      // (D and T by their mass, for a program that goes by the element and not the text; not an atom of either all alone, which with a mass beside it reads as HD)
+      if (g.atoms[0].iso && !a.isotope && (g.atoms[0].charge || a.charge || (this.doc.adj.get(a.id) ?? []).length)) n.setAttribute('Isotope', String(g.atoms[0].iso));
       return;
     }
     // (a CO on a metal is carbon monoxide giving its lone pair, C⁻≡O⁺ with no hydrogen, as the molfile

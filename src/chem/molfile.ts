@@ -2220,8 +2220,9 @@ export function alongLink(g: MiniGraph, end: number, side = 1): [number, number]
  */
 export function bendSide(from: { x: number; y: number }, at: { x: number; y: number }, to: { x: number; y: number }): 1 | -1 {
   const ux = at.x - from.x, uy = at.y - from.y, vx = to.x - at.x, vy = to.y - at.y;
-  // (measured at the bend itself, so one bond longer than the other doesn't make a bend pass for a straight line, nor the way it is read)
-  return vx * uy - vy * ux > 0.1 * Math.hypot(ux, uy) * Math.hypot(vx, vy) ? -1 : 1;
+  // (measured at the bend itself, so one bond longer than the other doesn't make a bend pass for a straight line, nor the way it is read;
+  // a straight line is one to about half a degree, which the rounding of places in a file stays well within)
+  return vx * uy - vy * ux > (vx * ux + vy * uy > 0 ? 0.01 : 0) * Math.hypot(ux, uy) * Math.hypot(vx, vy) ? -1 : 1;
 }
 
 /**
