@@ -1,23 +1,28 @@
 // Small faults in ions typed as labels, stereo beside a boron, compound IDs, schemes read from a picture and retrosynthetic arrows (coordinators
 // #2741 and #2744). Each failed before its fix. No chemistry value is taken from the code under test: a structure is compared with what its text
 // says, and where a value stands on its own its source is in a comment.
-import { describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { Doc, type Arrow, type Atom, type Bond } from '../src/model';
 import { countElectrons } from '../src/chem/electrons';
 import { atomWarnings } from '../src/chem/warnings';
 import { labelGraph } from '../src/chem/labels';
+import { withLabelCharge } from '../src/chem/label-own-marks';
+import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
 import { unsaidWedges } from '../src/chem/label-sides';
 import { metalEnds } from '../src/chem/later-joins';
 import { readPushes } from '../src/chem/push-electrons';
 import { plainMeasure } from '../src/chem/reaction';
 import { toMolfile } from '../src/chem/molfile';
-import { findIds } from '../src/si/ms-parse';
+import { findIds, mentionedIds } from '../src/si/ms-parse';
 import { resolver } from '../src/si/ms-check';
 import { chemWord } from '../src/recognise/scheme-extras';
 import { dimerUnit } from '../src/text/charge-digits';
 import { arrowHit } from '../src/objects';
 
 const L = 14.4;
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
 /** Atoms at these places with these bonds, each by the two atoms' places in the list. */
 function drawing(atoms: [x: number, y: number, z: number, more?: Partial<Atom>][], bonds: [a: number, b: number, order?: number, display?: Bond['display'], more?: Partial<Bond>][] = []) {
   const doc = new Doc(), ids: number[] = [], lines: number[] = [];
@@ -47,8 +52,22 @@ describe('ions typed as one label', () => {
     // (an acid's O before it, the carbon written first where that is the short one, and a CH2 that has all its bonds keeps its warning)
     expect(chargedAtom('MeCHCO2H', -1)).toBe('O(C)');
     expect(chargedAtom('CH2COMe', -1)).toBe('C(C)');
+    // (and wherever an O, N or S has a hydrogen, a stronger acid than any CH: carboxylic acids pKa about 5, alcohols about 16; not on the CH)
+    for (const [label, at] of [['HOC(=O)CH2', 'O(C)'], ['MeOCHCO2H', 'O(C)'], ['PhSO2CHCO2H', 'O(C)'], ['HOCH2CH2', 'O(C)'], ['HSCH2', 'S(C)'], ['H2NCH2', 'N(C)']] as const) expect(chargedAtom(label, -1), label).toBe(at);
     const { doc, ids } = drawing([[0, 0, 6, { label: 'MeO2CCH2CO2Me', charge: -1 }]]);
     expect(atomWarnings(doc, doc.atoms.get(ids[0])!)).toHaveLength(1);
+  });
+  it('a carbanion keeps its hydrogen, and Expand Label draws the charge on the same carbon', () => {
+    for (const [label, formula] of [['MeO2CCHCO2Me', 'C5H7O4'], ['MeCHCO2Me', 'C4H7O2']]) {
+      // no source needed: each formula is the count of the atoms its label writes
+      const { doc, ids } = drawing([[0, 0, 6, { label, charge: -1 }]]);
+      const g = withLabelCharge(labelGraph(label, 0)!, label, -1, 0), at = g.atoms.findIndex((x) => x.charge === -1);
+      expect([g.atoms[at].z, g.atoms[at].hCount], formula).toEqual([6, 1]);
+      const smiles = expandSmiles(doc, ids[0], oneBondSmiles(doc, doc.atoms.get(ids[0])!)), mb = RDKit.get_mol(smiles).get_molblock();
+      doc.edit('Expand Label', () => { expandWithMolblock(doc, ids[0], mb); });
+      const ion = [...doc.atoms.values()].filter((x) => x.charge);
+      expect(ion.map((x) => [x.z, x.charge, x.radical ?? null, doc.degree(x.id)]), label).toEqual([[6, -1, null, 2]]);
+    }
   });
   it('nickel’s with three groups, and its halide cation, are nickel’s', () => {
     for (const [label, charge] of [['[NiBu3]-', -1], ['[NiBu2OMe]-', -1], ['[NiBu2(PPh3)]-', -1], ['[NiPr2Cl]+', 1], ['[NiPr2Br]+', 1]] as const) {
@@ -74,6 +93,10 @@ describe('labels beside a boron or metal', () => {
       return unsaidWedges(doc, doc.atoms.get(ids[1])!).length;
     };
     expect([both(9, 17), both(9, 9)]).toEqual([1, 0]);
+    // (a fluorine typed as a label is one too)
+    const { doc, ids } = drawing([[0, 0, 6], [1, 0, 6, { label: 'C(CH2OH)CH2OH' }], [2, 0, 5], [2, 1, 5], [3, 0, 9], [3, -0.7, 9], [2, -1, 9], [3, 1, 6, { label: 'F' }], [3, 1.7, 9], [2, 2, 9]],
+      [[1, 0, 1, 'wedge'], [1, 2, 1, 'dative', { beginAttach: 5 }], [1, 3, 1, 'dative', { beginAttach: 11 }], [2, 4], [2, 5], [2, 6], [3, 7], [3, 8], [3, 9]]);
+    expect(unsaidWedges(doc, doc.atoms.get(ids[1])!)).toEqual([]);
   });
   it('a line to a metal is read the same with a hydrogen bond beside it', () => {
     const ends = (touch: boolean) => {
@@ -84,34 +107,53 @@ describe('labels beside a boron or metal', () => {
     expect(ends(true)).toEqual(ends(false));
   });
   it('a boronic acid one has named LAH is no aluminum hydride', () => {
-    const push = (group?: string, z = 5) => {
-      const d = drawing([[0, 0, z, { label: 'LAH', ...(group ? { group } : {}) }]]);
+    const push = (group?: string, z = 5, label = 'LAH') => {
+      const d = drawing([[0, 0, z, { label, ...(group ? { group } : {}) }]]);
       const r = d.doc.edit('Arrow', () => { const c = d.doc.addAtom(0, -40, 6, { charge: 1 }); return d.doc.addArrow({ tail: { x: 0, y: 0 }, head: { x: c.x, y: c.y }, headStyle: 'full', tailStyle: 'none', sweep: 90 } as never); });
       return readPushes(d.doc, plainMeasure(d.doc), [r]).issues.map((i) => i.text).join(' ');
     };
     expect(push('B(O)(O)c1ccccc1')).not.toMatch(/Al–H/);
+    expect(push('B(O)(O)c1ccccc1', 5, '9-BBN')).not.toMatch(/B–H/);
     expect(push(undefined, 13)).toMatch(/an Al–H bond/);
+    // (the reagents themselves, contracted: diisobutylaluminum hydride and 9-borabicyclo[3.3.1]nonane)
+    expect(push('[AlH](CC(C)C)CC(C)C', 13, 'DIBAL-H')).toMatch(/an Al–H bond/);
+    expect(push('B1C2CCCC1CCC2', 5, '9-BBN')).toMatch(/a B–H bond/);
   });
 });
 
 describe('compound IDs in Manuscript Check', () => {
-  it('with capital letters say racemic after them, and (1RS,2SR)-3 is one ID', () => {
-    // (IUPAC Recommendations 2013, P-93.1.3: rac-(1R,2S) or (1RS,2SR))
-    for (const t of ['3A(rac)', '3A-rac', '3A(±)', '(1RS,2SR)-3', '(1RS,2SR)-3b']) expect(findIds(`The alcohol ${t} was isolated.`), t).toEqual([t]);
-    const find = resolver(['3A', '3b', '5']);
+  it('with capital letters say racemic after them', () => {
+    // no source needed: where an ID starts and ends in a text
+    for (const t of ['3A(rac)', '3A-rac', '3A(±)']) expect(findIds(`The alcohol ${t} was isolated.`), t).toEqual([t]);
+    const find = resolver(['3A', '5']);
     expect(find('3A(rac)')).toBe(find('rac-3A'));
-    expect(find('(1RS,2SR)-3b')).toBe('3b');
+    for (const t of ['over 4A MS', 'over 4A(rac) MS', 'The 1H(rac) signal', 'See 13C(±) spectrum', 'in 1M(rac) HCl']) expect(findIds(t), t).toEqual([]);
+  });
+  it('(1RS,2SR)-3 is one ID, the racemate’s', () => {
+    // (IUPAC Recommendations 2013, P-93.1.3: rac-(1R,2S) or (1RS,2SR))
+    for (const t of ['(1RS,2SR)-3', '(1RS,2SR)-3b']) expect(findIds(`The alcohol ${t} was isolated.`), t).toEqual([t]);
+    expect(resolver(['3b', '5'])('(1RS,2SR)-3b')).toBe('3b');
     expect(resolver(['5', 'rac-5'])('(1RS,2SR)-5')).toBe('rac-5');
-    // (one hand is no racemate)
+    expect(resolver(['5', 'rac-5'])('(1RS)-5')).toBe('rac-5');
+    // (one hand is no racemate, and another pair of hands is a diastereomer; the same pair may start with either)
     expect(resolver(['5', 'rac-5'])('(1R,2S)-5')).toBe('(1r,2s)-5');
-    expect(findIds('over 4A MS')).toEqual([]);
+    expect(resolver(['5', '(1rs,2rs)-5'])('(1RS,2SR)-5')).toBe('(1rs,2sr)-5');
+    expect(resolver(['5', '(1sr,2rs)-5'])('(1RS,2SR)-5')).toBe('(1sr,2rs)-5');
+    expect([...mentionedIds('The diol (1RS,2SR)-3 was isolated.')]).not.toContain('1RS');
+  });
+  it('are not the first number of a name with descriptors', () => {
+    // no source needed: these are names, none an ID, and an ID after such a prefix
+    expect(findIds('(2R,3S)-2,3-dibromobutane')).toEqual([]);
+    expect(findIds('A solution of (3RS,4SR)-3,4-dimethylhexane in THF')).toEqual([]);
+    expect(findIds('(1RS)-1,2,3,4-tetrahydronaphthalen-1-ol')).toEqual([]);
+    expect(findIds('(S,S)-3, 4 and (R)-5b')).toEqual(['(S,S)-3', '4', '(R)-5b']);
   });
 });
 
 describe('schemes read from a picture', () => {
   it('keep the comma between an alkoxide on phosphorus and the next reagent', () => {
     // no source needed: each word is a list of two reagents, or one formula with a lowered 2
-    for (const t of ['Ph2POEt,THF', 'Ph2POMe,DMF', 'Ph2POMe,Cl-', 'Ph2POEt,Cl–', 'Ph2POiPr,Cl–']) expect(chemWord(t), t).toBe(t);
+    for (const t of ['Ph2POEt,THF', 'Ph2POMe,DMF', 'Ph2POMe,Cl-', 'Ph2POEt,Cl–', 'Ph2POiPr,Cl–', 'Ph2POEt,DMAP', 'Ph2POEt,CuCl2']) expect(chemWord(t), t).toBe(t);
     expect([chemWord('POEt,Cl'), chemWord('PhPOMe,H'), chemWord('POEt,Ph')]).toEqual(['POEt2Cl', 'PhPOMe2H', 'POEt2Ph']);
   });
   it('take a chloride-bridged hexaethylbenzene complex for the dimer it is', () => {

@@ -637,7 +637,7 @@ function readV3000(lines: string[]): RawMol {
  */
 function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, outside = 0, /** The metal of a CpSn on its own. */ ring?: number): { at: number; dropH: number } {
   if (q >= 0) return { at: q && ring !== undefined ? ring : head, dropH: -1 };
-  const zs = raw.atoms.map((p) => ({ z: elementNumber(p.sym) ?? 0, charge: p.chg }));
+  const zs: { z: number; charge: number; hCount?: number }[] = raw.atoms.map((p) => ({ z: elementNumber(p.sym) ?? 0, charge: p.chg }));
   const used = raw.atoms.map(() => 0);
   const hOn = raw.atoms.map(() => -1);
   for (const [i, j, o] of raw.bonds) {
@@ -646,6 +646,8 @@ function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, ou
     if (zs[j].z === 1 && i !== dummy) hOn[i] = j;
     if (zs[i].z === 1 && j !== dummy) hOn[j] = i;
   }
+  // (a carbon the engine left an electron on, the CH of MeO2CCHCO2Me, has the hydrogens its text writes and no more: the charge is its)
+  raw.atoms.forEach((p, i) => { if (p.rad && i !== head && zs[i].z === 6) zs[i].hCount = Math.max(0, 3 - Math.ceil(used[i] - 1e-6)); });
   used[head] += outside;
   // (the * stands for the atom the label hangs from: not an atom of the group)
   const atoms = dummy >= 0 ? zs.map((x, i) => (i === dummy ? { z: 0 } : x)) : zs;

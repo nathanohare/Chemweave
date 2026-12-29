@@ -146,7 +146,8 @@ export const ID_PREFIX = String.raw`(?:\((?:[±+-]|${DESCRIPTOR}(?:,\s*${DESCRIP
 /** What says the same after an ID: "3-rac", "3a(rac)", "3(±)" (a habit of papers; IUPAC's own is the prefix, rac-: Recommendations 2013, P-93.1.3). */
 const ID_SUFFIX = String.raw`(?:-(?:rac|rel)|\((?:rac|rel|RS|±)\))`;
 export const ID_RE = new RegExp(String.raw`^${ID_PREFIX}?(?:S|SI-)?\d{1,3}[a-z]{0,3}'*${ID_SUFFIX}?$`);
-const CAPITAL_ID = new RegExp(String.raw`^(\S{0,40}?)(\d{1,3})([A-Z]{1,2})'*(${ID_SUFFIX})?$`);
+/** (its last part is ID_SUFFIX) */
+const CAPITAL_ID = /^(\S{0,40}?)(\d{1,3})([A-Z]{1,2})'*(-(?:rac|rel)|\((?:rac|rel|RS|±)\))?$/;
 /** An ID with capital letters after its number, "3A", "S4B", "(S)-3A": one only where capitalIdFits says so ("2H", "1M" and "4A MS" are none): what is before its number, the number, its letters and what is after them, the (rac) of 3A(rac). */
 function capitalId(t: string): RegExpExecArray | null {
   const m = CAPITAL_ID.exec(t);
@@ -176,7 +177,7 @@ function capitalIdFits(toks: readonly string[], at: number): boolean {
   const own = bare(toks[at]).replace(/^(?=[^()]{0,30}\)-)/, '('), m = capitalId(/\((?:rac|rel|RS|±)$/.test(own) ? `${own})` : own);
   if (!m || UNIT_LETTERS.test(m[3])) return false;
   // (up to three words after it, no mark between them: "4A activated molecular sieves")
-  for (let n = 1; n <= 3 && at + n < toks.length && !/[.,;:)]$/.test(toks[at + n - 1]); n++) if (NO_COMPOUND_AFTER.test(toks[at + n])) return false;
+  for (let n = 1; n <= 3 && at + n < toks.length && !/[.,;:)]$/.test(n === 1 && m[4] && toks[at].endsWith(m[4]) ? m[2] : toks[at + n - 1]); n++) if (NO_COMPOUND_AFTER.test(toks[at + n])) return false;
   let k = at - 1, next = false;
   // bounded: each pass goes one word back over the other IDs of the list, 30 at most
   while (k >= 0 && at - k < 30 && (/^(?:and|or|to|through|&|-)$/i.test(toks[k]) || ID_RE.test(bare(toks[k])) || capitalId(bare(toks[k])))) {
@@ -186,7 +187,8 @@ function capitalIdFits(toks: readonly string[], at: number): boolean {
   }
   const head = toks[k] ?? '', last = toks[at - 1] ?? '', risky = NOT_ONLY_LETTER.test(m[3]);
   if (NO_COMPOUND_WORD.test(head) || (!COMPOUND_WORD.test(head) && toks.slice(Math.max(0, k - 2), k + 1).some((t) => NO_COMPOUND_WORD.test(t)))) return false;
-  if (m[1] || m[4]) return true;
+  // (13C(rac) or 1H-rac says no more than 13C and 1H do)
+  if (m[1] || (m[4] && !risky)) return true;
   if (risky ? COMPOUND_NOUN.test(head) && !toks[at].startsWith('(') && (k === at - 1 || next) : COMPOUND_WORD.test(head)) return true;
   if (toks.length === 1) return !/^[HMKNVW]$/.test(m[3]) && !/^(?:[1-3]D|13C|1[57]N|19F|31P)$/.test(m[2] + m[3]);
   if (/^[HMNKVW]$/.test(m[3])) return next && LABEL_VALUE.test(toks[at + 1] ?? '');
@@ -264,7 +266,18 @@ export const idKey = (label: string): string => normalize(label).replace(/\s+/g,
 export const idBase = (label: string): string => idKey(label).replace(new RegExp(`^${ID_PREFIX}|${ID_SUFFIX}$`, 'gi'), '');
 
 /** The ID key without a prefix that only says racemic or "the enantiomer": "(±)-5", "rac-5", "ent-5" → "5". */
-export const idWithoutRac = (label: string): string => idKey(label).replace(/^(?:\((?:±|\+\/-|rac|rs|dl|d,l|\d*(?:rs|sr)(?:,\d*(?:rs|sr)){1,20})\)-|rac-|ent-|dl-|d,l-)|(?:-rac|\((?:rac|rs|±)\))$/g, '');
+export const idWithoutRac = (label: string): string => idKey(label).replace(/^(?:\((?:±|\+\/-|rac|rs|dl|d,l|\d*(?:rs|sr)(?:,\d*(?:rs|sr)){0,20})\)-|rac-|ent-|dl-|d,l-)|(?:-rac|\((?:rac|rs|±)\))$/g, '');
+
+/**
+ * Which hands go together in the descriptors of a racemate's ID with two centers or more: the same for (1RS,2SR)-5 and (1SR,2RS)-5, another for
+ * (1RS,2RS)-5, its diastereomer. '' for an ID that doesn't say.
+ */
+export function racemateHands(label: string): string {
+  const m = /^\(((?:\d{0,3}(?:rs|sr),){1,20}\d{0,3}(?:rs|sr))\)-/.exec(idKey(label));
+  if (!m) return '';
+  const each = m[1].split(','), first = each[0].slice(-2);
+  return each.map((d) => `${d.slice(0, -2)}${d.slice(-2) === first ? '=' : '!'}`).join();
+}
 
 /** Remove footnote markers: [clean text, markers]. */
 export function splitFootnotes(text: string): [string, string[]] {
@@ -395,7 +408,9 @@ export function erToEe(ratio: string): number | null {
 export function findIds(text: string): string[] {
   const out: string[] = [];
   // (commas inside a stereo prefix such as "(S,S)-3b" don't split it)
-  const t = normalize(text).replace(new RegExp(String.raw`\((?:${DESCRIPTOR}(?:\s*,\s*${DESCRIPTOR})+|D,L)\)-|\bD,L-(?=S?\d)`, 'g'), (m) => m.replace(/\s*,\s*/g, '\x00'));
+  const t = normalize(text).replace(new RegExp(String.raw`\((?:${DESCRIPTOR}(?:\s*,\s*${DESCRIPTOR})+|D,L)\)-|\bD,L-(?=S?\d)`, 'g'), (m) => m.replace(/\s*,\s*/g, '\x00'))
+    // (nor do those of a name after one: (2R,3S)-2,3-dibromobutane is no compound 2)
+    .replace(/\)-\d{1,2}(?:,\d{1,2}){1,12}(?=-[a-z(])/g, (m) => m.replace(/,/g, '\x00'));
   const toks = t.split(/[\s,;/]+/).filter(Boolean).map((x) => x.replace(/\x00/g, ','));
   toks.forEach((raw, n) => {
     if (n && NOT_ID_BEFORE.test(toks[n - 1])) return;
@@ -1202,7 +1217,7 @@ export function mentionedIds(text: string): Set<string> {
   const t = normalize(text);
   return new Set(all(/(?:\b[Cc]ompounds?\s+|\b[Pp]roducts?\s+|\()((?:S|SI-)?\d{1,3}(?:[a-z]{1,3}|[A-Z]{1,2})'*)(?=[\s),;.:]|$)/g, t)
     // ("(2R,3S)-butane-2,3-diol" has a descriptor there)
-    .filter((m) => ID_RE.test(m[1]) || (m[0].startsWith('(') && /^\d+[RSEZ]$/.test(m[1]) && /^(?:,\s?\d*[RSEZ]\b|\)-)/.test(t.slice(m.index + m[0].length, m.index + m[0].length + 8)) ? false : m[0].startsWith('(') ? namedId(t.slice(Math.max(0, m.index - 80), m.index), m[1]) : findIds(m[0]).includes(m[1]))).map((m) => m[1]));
+    .filter((m) => ID_RE.test(m[1]) || (m[0].startsWith('(') && /^\d+(?:RS|SR|[RSEZ])$/.test(m[1]) && /^(?:,\s?\d*(?:RS|SR|[RSEZ])\b|\)-)/.test(t.slice(m.index + m[0].length, m.index + m[0].length + 8)) ? false : m[0].startsWith('(') ? namedId(t.slice(Math.max(0, m.index - 80), m.index), m[1]) : findIds(m[0]).includes(m[1]))).map((m) => m[1]));
 }
 
 /** Every word of a text as an ID key (for "is this ID anywhere in the manuscript?"). */

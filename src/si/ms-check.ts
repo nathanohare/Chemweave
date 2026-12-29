@@ -428,6 +428,9 @@ export function resolver(keysIn: Iterable<string>): (label: string) => string {
     const noRac = P.idWithoutRac(label);
     // (the SI's racemate, however each writes it: (RS)-3 is its rac-3, not its 3)
     const same = racemic(key) ? racemates.get(noRac) : undefined;
+    // (but (1RS,2SR)-3 is not its (1RS,2RS)-3, a diastereomer)
+    const hands = same ? [P.racemateHands(key), P.racemateHands(same)] : [];
+    if (hands[0] && hands[1] && hands[0] !== hands[1]) return key;
     if (same) return same;
     if (keys.has(noRac)) return noRac;
     const found = byBase.get(P.idBase(label)) ?? new Set();
