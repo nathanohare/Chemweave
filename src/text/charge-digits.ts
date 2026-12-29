@@ -81,7 +81,7 @@ function ligandsAsDots(f: string): string {
 
 /** How many alkyls and aryls are on the metal of a complex's formula, one after another too: 2 in [PtMe2Cl2], [PtMePhCl2] and [Pt(Me)(Ph)Cl2]. */
 function metalAlkyls(formula: string): number {
-  const f = ligandsAsDots(formula).replace(/C\d{1,2}(?:H\d{0,2})?Me\d?/g, '·');
+  const f = ligandsAsDots(formula).replace(/C\d{1,2}(?:H\d{0,2})?(?:Me|\((?:Me|Et|Ph|CH3)\))\d?/g, '·');
   const before = /^\[?[A-Z][a-z]?(?=\(?(?:Me|Et|Ph|CH3))|[\d)·]|Cl|Br/g, alkyl = /\(?(?:Me|Et|Ph|CH3)(?![a-z])\)?(\d?)/y;
   let count = 0;
   while (before.exec(f)) {

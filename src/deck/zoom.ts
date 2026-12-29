@@ -66,8 +66,18 @@ export function zoomsOn(doc: Doc): Shape[] {
   return [...doc.shapes.values()].filter((s) => s.kind === 'picture' && s.zoom && s.link && slideOfLink(s.link) !== null);
 }
 
-/** Whether any slide of a deck, as it is saved, has a zoom. */
-export const hasZooms = (deck: Deck): boolean => deck.asSaved(() => deck.slides.some((_s, i) => zoomsOn(deck.docOf(i)).length > 0));
+/** The slides that the zooms on these slides show (`from`; all of them where left out), and the zooms on those, as deep as zoomsReady goes. */
+export const zoomedSlides = (deck: Deck, from?: readonly number[]): number[] => deck.asSaved(() => {
+  const at = new Map(deck.slides.map((s, i) => [s.id, i])), out = new Set<number>();
+  let now = from ?? deck.slides.map((_s, i) => i);
+  // bounded: a zoom in a zoom in a zoom at most
+  for (let k = 0; k < 3 && now.length; k++) {
+    const next = new Set(now.flatMap((i) => (deck.slides[i] ? zoomsOn(deck.docOf(i)).flatMap((z) => at.get(slideOfLink(z.link!)!) ?? []) : [])));
+    now = [...next].filter((i) => !out.has(i));
+    for (const i of now) out.add(i);
+  }
+  return [...out].sort((p, q) => p - q);
+});
 
 /** The pictures a slide is drawn with: its own, its background's, its master's and layout's. */
 function slidePictures(deck: Deck, i: number): string[] {
@@ -137,9 +147,10 @@ function redrawZooms(deck: Deck, wanted: (i: number, j: number) => boolean, draw
   const changed = new Set<number>();
   if (deck.inMasterView) return changed;
   const pics = new Map<number, ReturnType<typeof zoomPicture>>();
+  const at = new Map(deck.slides.map((s, i) => [s.id, i]));
   for (let i = 0; i < deck.slides.length; i++) {
     const doc = deck.docOf(i);
-    const zs = zoomsOn(doc).map((z) => ({ z, j: deck.slides.findIndex((s) => s.id === slideOfLink(z.link!)) })).filter(({ j }) => j >= 0 && j !== i && wanted(i, j));
+    const zs = zoomsOn(doc).map((z) => ({ z, j: at.get(slideOfLink(z.link!)!) ?? -1 })).filter(({ j }) => j >= 0 && j !== i && wanted(i, j));
     if (!zs.length) continue;
     doc.bulk(() => {
       for (const { z, j } of zs) {

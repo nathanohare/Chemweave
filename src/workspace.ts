@@ -2098,11 +2098,11 @@ export class Workspace {
    * Wait for the R/S and E/Z labels of everything drawn in a tab (off-screen-stereo.ts), before a
    * file or printout is made of it; false when some could not be worked out in time.
    */
-  labelsReady(tab: Tab): Promise<boolean> {
+  labelsReady(tab: Tab, slides?: readonly number[]): Promise<boolean> {
     if (tab.deck) {
-      const deck = tab.deck;
+      const deck = tab.deck, on = () => slides ?? deck.slides.map((_, i) => i);
       // (in Slide Master view, copies of the slides as they are saved: a drawing style picked there may redraw their structures)
-      return masterLabelsReady(deck, stereoReady(deck.inMasterView ? deck.asSaved(() => deck.slides.map((_, i) => frozenCopy(deck.docOf(i)))) : deck.slides.map((_, i) => deck.docOf(i))));
+      return masterLabelsReady(deck, stereoReady(deck.inMasterView ? deck.asSaved(() => on().map((i) => frozenCopy(deck.docOf(i)))) : on().map((i) => deck.docOf(i))));
     }
     if (tab.book) {
       const drawn: Contents[] = [];

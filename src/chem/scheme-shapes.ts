@@ -4,9 +4,10 @@
 
 import { DATA_FRAME_KINDS, isDataFrame, type Doc, type Shape } from '../model';
 import type { Vec } from '../geom';
-import { inPolygon, rectContains, turnedCorners } from '../geom';
+import { dist, inPolygon, rectContains, turnAbout, turnedCorners } from '../geom';
 import { isHidden } from '../live/visible';
 import { arrowMid, boxOf, shapeMid, shapeTurn } from '../objects';
+import { inkLine } from '../design/ink';
 import { bracketRegions } from './polymer';
 import { moveItemShape, reactionSteps, ROLES, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
@@ -17,6 +18,12 @@ import { plainText } from '../richtext';
 
 /** A closed shape drawn round things: a box, an oval or a design shape, not a picture, a table, a line, a ring's fill, an orbital or a frame. */
 const outlines = (s: Shape): boolean => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && !s.frame && !s.holder && !s.pin && !s.orb && !isDataFrame(s);
+
+/** Does a stroke come back to where it started, as one drawn round something does: its ends no farther apart than a fifth of its box? */
+const closes = (pts: Vec[]): boolean => {
+  const b = boxOf(pts);
+  return pts.length > 3 && dist(pts[0], pts[pts.length - 1]) <= 0.2 * Math.hypot(b.x2 - b.x1, b.y2 - b.y1);
+};
 
 /** How far past a structure, in bond lengths and in parts of its longer side, a shape drawn round it reaches at most: a larger one is a panel behind the scheme. */
 const REACH_BONDS = 3, REACH_PART = 0.25;
@@ -35,7 +42,12 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
   for (const s of doc.shapes.values()) if (s.frame && !s.smart && DATA_FRAME_KINDS.some((k) => s[k] !== undefined)) for (const id of s.frame.shapes) drawn.add(id);
   const own = new Set(items.map((it) => it.shape));
   const regions: { shapes: Shape[]; poly: Vec[] }[] = bracketRegions(doc);
-  for (const s of doc.shapes.values()) if (outlines(s) && !own.has(s.id)) regions.push({ shapes: [s], poly: turnedCorners(s, shapeMid(s), shapeTurn(s)) });
+  for (const s of doc.shapes.values()) if (outlines(s) && !own.has(s.id)) {
+    // (a pen or highlighter stroke is round what its line goes round, not all of its box: an underline, a check mark or an L is round nothing)
+    const ink = inkLine(s), mid = shapeMid(s), turn = shapeTurn(s);
+    if (ink && !closes(ink.pts)) continue;
+    regions.push({ shapes: [s], poly: ink ? ink.pts.map((q) => turnAbout(q, mid, turn)) : turnedCorners(s, mid, turn) });
+  }
   if (!regions.length) return out;
   const ownerOf = new Map<number, Item>();
   for (const it of items) for (const id of it.atoms) ownerOf.set(id, it);

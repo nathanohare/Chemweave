@@ -32,10 +32,10 @@ function atomsMiddle(doc: Doc, f: Set<number>): Vec {
 function inCells(doc: Doc, t: TableData, lay: TableLayout, at: Vec, frags: Set<number>[], pick: (f: Set<number>) => boolean): Map<string, Set<number>> {
   const out = new Map<string, Set<number>>();
   for (const f of frags) {
-    if (!pick(f)) continue;
     const c = atomsMiddle(doc, f);
     const part = partAt(t, lay, { x: c.x - at.x, y: c.y - at.y });
-    if (!part || typeof part === 'string') continue;
+    // (whose it is is asked last, of the few over this table: that looks at every other table)
+    if (!part || typeof part === 'string' || !pick(f)) continue;
     const k = `${part.r},${part.c}`;
     const had = out.get(k);
     if (had) for (const id of f) had.add(id);
