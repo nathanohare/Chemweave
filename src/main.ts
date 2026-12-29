@@ -12822,6 +12822,9 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
       const h = mayBeRaised(text) ? await nativeFirst(['HTML Format']) : null;
       return { text, ...(h ? { html: fromCfHtml(h[1]) } : {}), foreign: true };
     }
+    // (a drawing from here copied back out of Word or PowerPoint, which has no text beside it, as readNativeClipboard finds it for the other modes)
+    const object = await nativeClipboardDrawing(['Embed Source']);
+    if (object) return { ...drawingOf(object), foreign: true };
     return { picture: !!(await nativeFirst(['PNG', 'CF_ENHMETAFILE', 'CF_DIB'])), foreign: true };
   }
   const menu = e ? null : await readMenuClipboard();
