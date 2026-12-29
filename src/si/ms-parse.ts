@@ -17,7 +17,7 @@ import { after, guarded, guardedAt, notAfter } from '../regex-behind';
 import { oneSpace, trimChars, trimEndChars } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { goesOnAsSentence } from './caption-sentence';
-import { CELL_NOTE, ER_GAP, aloneInBrackets, drBeforeLabel, drPattern, labelHasOwn, ratioAfterIsOwn, ratioPoints, slashErs } from './dr';
+import { CELL_NOTE, ER_GAP, aloneInBrackets, drBeforeLabel, drPattern, labelHasOwn, outsideRatios, ratioAfterIsOwn, ratioPoints, slashErs } from './dr';
 
 const NORM: Record<string, string> = {
   '−': '-', '–': '-', '—': '-', '‐': '-', '‑': '-', '：': ':', '∶': ':',
@@ -49,12 +49,29 @@ const DR = String.raw`(?:[<>≥≤]\s*)?${drPattern(NUM)}`;
 /** The same in a table's cell. */
 const CELL_DR = String.raw`(?:[<>≥≤]\s*)?${drPattern(NUM, true)}`;
 
+/** After a percentage: it does not go on to a name of its own, "92% yield". */
+const NOT_NAMED = String.raw`(?!\s*(?:(?:isolated|${NMR}|GC|HPLC)\s+)?(?:yield|conv|pur(?:e|ity)|[de]e\b))`;
+
+/**
+ * A text normalized for reading its values, where a true minus (U+2212) typed with a space before an ee's number is put against
+ * it, "− 94% ee" and "ee − 94%": normalized, it is a hyphen, which there could be a list's mark or a dash between two values.
+ */
+const TRUE_MINUS_BEFORE = /−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%\s*(?:ee\b|e\.\s?e\.))/gi;
+// (it ends with NOT_NAMED)
+const TRUE_MINUS_AFTER = /(\b(?:ee|e\.\s?e\.|enantiomeric\s+excess)\s*(?:[<>≥≤]\s*)?)−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%(?!\s*(?:(?:isolated|(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR|GC|HPLC)\s+)?(?:yield|conv|pur(?:e|ity)|[de]e\b)))/gi;
+const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(TRUE_MINUS_AFTER, '$1-'));
+
 // Order matters: specific patterns first, then the generic bare percentage. Units that collide
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
+const EE = String.raw`(?:ee|e\.\s?e\.)`;
 const PATTERNS: [string, string, true?][] = [
-  ['ee', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*ee\b`],
-  ['ee', String.raw`\bee\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
+  ['ee', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*(?:ee\b|e\.\s?e\.)`],
+  ['ee', String.raw`\b${EE}\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   ['ee', String.raw`enantiomeric\s+excess(?:\s+of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
+  // (a minus with a space after it, "ee = − 94%", only after "=", ":" or "of": in "ee – 94%" it can be a dash)
+  ['ee', String.raw`(?:\b${EE}\s*(?:[=:]|of)|enantiomeric\s+excess\s+of)\s*(?<v>[<>≥≤]?\s*-\s${NUM})\s*%`],
+  // (after such a dash the number is the ee's still, never a yield; a true minus, U+2212, is one there too: normalizeValues)
+  ['ee', String.raw`\b${EE}\s*-\s+(?<v>${NUM})\s*%${NOT_NAMED}`],
   ['de', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*de\b`],
   ['er', String.raw`(?<v>${RATIO})\s*(?:e\.?r\.?|er)\b`],
   // ("(97:3) er": all its brackets hold, compile)
@@ -101,12 +118,19 @@ const COMPILED = PATTERNS.map(compile);
 /**
  * An ee as matched, with its minus as a table's is written ("−94", the other enantiomer). One before "94% ee" is a minus at the
  * start or after a bracket, a comma, "=" or "of", not where it can be a dash between two values ("10:1 dr –94% ee", "92 –94% ee").
+ * A space may follow it ("− 94% ee"), but a hyphen or an en dash is the mark of a list's line where another line has one too
+ * ("- 92% yield\n- 94% ee").
  */
 function signedEe(t: string, m: RegExpExecArray): string {
   const v = m.groups!.v.replace(/\s+/g, '');
   if (v.includes('-')) return v.replace('-', '−');
-  const before = /(?:^|[([=:,;/\n]\s?|(?:^|\s)(?:of|in|with|and|gave)\s)([<>≥≤]?)\s?-$/i.exec(t.slice(Math.max(0, m.index - 12), m.index));
-  return before && /^\d/.test(m[0]) ? `${before[1]}−${v}` : v;
+  const near = t.slice(Math.max(0, m.index - 12), m.index);
+  const before = /(?:^|[([=:,;/\n]\s?|(?:^|\s)(?:of|in|with|and|gave)\s)([<>≥≤]?)\s?-$/i.exec(near);
+  if (!before || !/^[^\S\n\r]?\d/.test(m[0])) return v;
+  // (with a space after it, "92%; - 94% ee", it is a dash there: a true minus is put against its number, normalizeValues)
+  if (/^\s/.test(m[0]) && /[,:;/]\s?-$/.test(near)) return v;
+  const listDash = /^\s/.test(m[0]) && /(?:^|\n)\s?-$/.test(near) && /(?:^|\n)\s?-\s[^]*?\n\s?-\s/.test(t);
+  return listDash ? v : `${before[1]}−${v}`;
 }
 const PCT = () => new RegExp(String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%`, 'g');
 
@@ -225,7 +249,7 @@ export const ISOLATED_ONLY = /^\s?(\d+(?:\.\d+)?)\s?%\s?(?:isolated(?:\syield)?|
 /** parseValues, with the text it read (normalized) and the places in it that its values take up. */
 function valuesWithPlaces(text: string): { found: Values; t: string; spans: [number, number][] } {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
-  const t = ratioPoints(slashErs(decimalCommas(oneSpace(normalize(text)))));
+  const t = ratioPoints(slashErs(decimalCommas(oneSpace(normalizeValues(text)))));
   const found: Values = {};
   const spans: [number, number][] = [];
   const taken = (a: number, b: number): boolean => spans.some(([x, y]) => a < y && b > x);
@@ -342,7 +366,7 @@ const words = (s: string): string[] => s.split(/\s+/).filter(Boolean);
 export function annotateText(text: string): Rec {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
   // (before the compound numbers are read: the 94 of "94,5%" is not one)
-  const [clean, notes] = splitFootnotes(decimalCommas(oneSpace(normalize(text))));
+  const [clean, notes] = splitFootnotes(decimalCommas(oneSpace(normalizeValues(text))));
   const { found: vals, t, spans } = valuesWithPlaces(clean);
   let idText = clean;
   if ('alternative_results' in vals) idText = clean.replace(/\((?=[^()]*%)[^()]*\)/g, ' '); // IDs inside "(40% recovered 8c)" aren't the label
@@ -721,7 +745,7 @@ export function rowFields(cells: Record<string, string>): Values {
     const [clean, notes] = splitFootnotes(normalize(v));
     let vv = clean.trim();
     // (decimal commas, "97,5:2,5", and an er with a slash, "97/3")
-    if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? vv : slashErs(vv, true), f === 'dr' ? 'dr' : true);
+    if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? outsideRatios(vv, true) : slashErs(vv, true), f === 'dr' ? 'dr' : true);
     const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(f === 'dr' ? CELL_DR : RATIO).exec(vv) : null;
     // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee. Only a
     // ratio that is the whole cell or is labelled er is; a dr beside an ee, "92 (dr 10:1)", is not,
@@ -756,8 +780,9 @@ export function rowFields(cells: Record<string, string>): Values {
     if (['yield', 'yield_nmr', 'ee', 'conversion'].includes(f)) {
       // (with a decimal comma, "95,6", and an ee's minus, "−95", for the other enantiomer: a dash inside the cell is no sign)
       const m = (f === 'ee' ? /[<>≥≤]?\s*\d+(?:,\d{1,2}(?!\d)|\.\d+)?/ : /[<>≥≤]?\s*\d+(?:,\d(?!\d)|\.\d+)?/).exec(vv);
-      const minus = f === 'ee' && m && /^[<>≥≤]?[-−–]$/.test(vv.slice(0, m.index).replace(/\s/g, ''));
-      if (m) vv = (minus ? (/^[<>≥≤]/.exec(vv.trim())?.[0] ?? '') + '−' : '') + m[0].replace(/\s+/g, '').replace(',', '.');
+      // (after a bare "ee" a spaced hyphen is a dash, "ee - 94%", as in a text; a true minus is not)
+      const minus = f === 'ee' && m && (/^[^\d]{0,3}\s/.test(m[0]) && !v.includes('−') ? /(?:^|[=:]|of)[<>≥≤]?[-−–]$/i : /(?:^|[=:([,;]|ee|e\.e\.|of)[<>≥≤]?[-−–]$/i).test(vv.slice(0, m.index).replace(/\s/g, ''));
+      if (m) vv = (minus ? (/([<>≥≤])\s*[-−–]$/.exec(vv.slice(0, m.index))?.[1] ?? '') + '−' : '') + m[0].replace(/\s+/g, '').replace(',', '.');
     }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;
     if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(vv)); vv = ids.length ? ids[0] : vv; }
@@ -1092,7 +1117,7 @@ const NOT_SCOPE_SENTENCE = /\b(?:without|controls?|scale[ds]?|scale-up|mmol|gram
 /** Yields, ee and dr stated in running text: a sentence with exactly one letter-suffixed ID and an explicit "92% yield", "95% ee"… */
 export function sentenceRecords(text: string): Rec[] {
   const out: Rec[] = [];
-  const t = normalize(text);
+  const t = normalizeValues(text);
   for (const sentence of t.split(after(/\s+(?=[A-Z(])/, /[.;]/))) {
     if (NOT_SCOPE_SENTENCE.test(sentence)) continue;
     const [clean, notes] = splitFootnotes(sentence);
