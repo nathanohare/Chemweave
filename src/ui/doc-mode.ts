@@ -4,6 +4,7 @@
 // spelling check knows chemistry words. The panel on the right shows the paragraph's formatting,
 // its style, the page and the figure picked, every value of which can be typed in.
 
+import { commandRun } from '../last-commands';
 import { charBefore } from '../regex-behind';
 import { SCALE_MOST, pictureScale } from '../document/picture-scale';
 import { sameThumb } from '../io/picture-thumb';
@@ -5923,6 +5924,7 @@ export class DocumentMode {
 
   /** Run a command from the ribbon, the menus or a key. False when it doesn't apply here. */
   run(cmd: string): boolean {
+    commandRun(cmd);
     this.left = null;
     return this.runNow(cmd);
   }
