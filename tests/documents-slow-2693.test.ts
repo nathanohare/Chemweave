@@ -58,10 +58,14 @@ describe('small files with many copies of one part', () => {
     const n = 1500;
     const field = (code: string, shows: string) => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>${shows}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
     const each = (one: (i: number) => string) => Array.from({ length: n }, (_, i) => one(i)).join('');
-    const file = docx(`<w:p><w:r><w:t>${'a'.repeat(300_000)}</w:t></w:r>${each((i) => `<w:bookmarkStart w:id="${i}" w:name="_Ref${i}"/>${field('SEQ Figure \\* ARABIC', String(i + 1))}<w:bookmarkEnd w:id="${i}"/>`)}</w:p><w:p>${each((i) => field(`REF _Ref${i} \\h`, String(i + 1)))}</w:p>`);
+    const file = docx(`<w:p><w:r><w:t>${'a'.repeat(300_000)}</w:t></w:r>${each((i) => `<w:bookmarkStart w:id="${i}" w:name="_Ref${i}"/>${field('SEQ Figure \\* ARABIC', String(i + 1))}<w:bookmarkEnd w:id="${i}"/>`)}</w:p><w:p>${each((i) => field(`REF _Ref${i} \\h`, ''))}</w:p>`);
     let doc: DocText | undefined;
     const t = await took(async () => { doc = (await readDocx(file)).doc; });
     expect(Object.values(doc!.objects).filter((o) => o.kind === 'seq')).toHaveLength(n);
+    // (each still one, with the whole label)
+    const refs = Object.entries(doc!.objects).filter(([, o]) => o.kind === 'ref').map(([id]) => Number(id));
+    expect(refs).toHaveLength(n);
+    expect(fieldTexts(doc!).get(refs[0])).toBe(`${'a'.repeat(300_000)}1`);
     expect(t).toBeLessThan(6000);
   }, 120_000);
 
@@ -77,5 +81,14 @@ describe('small files with many copies of one part', () => {
     for (let i = 0; i < 4000; i++) expect(captionLine(text, 0, text.length, () => undefined, 70).length).toBe(71);
     expect(performance.now() - at).toBeLessThan(3000);
     expect(captionLine(`Figure ${OBJECT_CHAR}. Aspirin`, 0, 17, () => '12', 70)).toBe('Figure 12. Aspirin');
+  }, 120_000);
+
+  it.each(['a', '\u00ff', '\u4e00'])('4,000 references to a caption with a reference in it and 300,000 of %s after it are read in step with their number', (letter) => {
+    const n = 4000, o = (obj: number) => ({ text: OBJECT_CHAR, obj }), objects: Record<number, unknown> = { 1: { kind: 'seq', name: 'Figure' }, 2: { kind: 'ref', target: 1 }, 3: { kind: 'seq', name: 'Figure' } };
+    const runs = [{ text: 'Figure ' }, o(1), { text: '\nSee ' }, o(2), { text: ', Figure ' }, o(3), { text: letter.repeat(300_000) }];
+    for (let i = 4; i < n + 4; i++) { objects[i] = { kind: 'ref', target: 3 }; runs.push(o(i)); }
+    const at = performance.now(), shown = fieldTexts({ runs, objects } as never);
+    expect(shown.get(n + 3)).toBe('See Figure 1, Figure 2');
+    expect(performance.now() - at).toBeLessThan(2000);
   }, 120_000);
 });
