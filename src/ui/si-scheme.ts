@@ -494,7 +494,7 @@ export class SiSchemePage {
         if (!b) return;
         const mol = await E.boxMol(p, k, b);
         const c = E.boxCompound(k, b);
-        this.host.editStructure(mol ? this.host.contentsOf(mol) : null, c ? `${this.host.idOf(c)} ${compoundName(c)}`.trim() : str(b.label) || 'Scheme structure', (got) => {
+        this.host.editStructure(mol ? this.host.contentsOf(mol) : null, c ? `${this.host.idOf(c)} ${compoundName(c)}`.trim() : str(b.label) ? `${str(b.label)} (Scheme)` : 'Scheme structure', (got) => {
           if (!got) return;
           if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
           const m = this.host.molfileOf(got);

@@ -7,8 +7,8 @@ import type { Vec } from '../geom';
 
 /** Titles that name no one place: such a drawing is told by its contents instead. */
 const PLAIN_TITLES: ReadonlySet<string> = new Set(['Figure', 'Structure', 'New Structure', 'New structure', 'Search Structure', 'Draw Group', 'Structure in the conditions', 'Scheme structure', 'Table cell picture']);
-/** Titles that every Smart Scheme, Energy Diagram, reading of ink or sheet of a tab uses alike. */
-const SHARED_TITLE = /\((?:Smart Scheme|Energy Diagram)\)$|^Item \d+$|^Draw the part to look for in column /;
+/** Titles that every Smart Scheme, Energy Diagram, reading of ink or sheet of a tab, or box of an SI scheme with that label, uses alike. */
+const SHARED_TITLE = /\((?:Smart Scheme|Energy Diagram|Scheme)\)$|^Item \d+$|^Draw the part to look for in column /;
 
 export class BoxOwners {
   private titled = new WeakMap<object, Map<string, object>>();

@@ -1,4 +1,5 @@
 // SI projects, NMR reports and calculation outputs: what was read wrong, lost or took minutes (textbook compounds; made-up values).
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { readQmOutput } from '../src/chem/qm-output';
 import { parsePeakReport } from '../src/chem/nmr/check';
@@ -28,6 +29,13 @@ describe('what a drawing in a box keeps (a pasted peak report)', () => {
     const other = ethanol(1); other.atoms[2].z = 7;
     expect(owners.open(tab, 'Figure', other)).not.toBe(own);
     expect(owners.open({}, 'Figure', ethanol(1))).not.toBe(own);
+  });
+  it('is one box\'s of an SI scheme, not that of another with the same label', () => {
+    expect(readFileSync('src/ui/si-scheme.ts', 'utf8')).toContain('`${str(b.label)} (Scheme)`');
+    const owners = new BoxOwners(), tab = {}, other = ethanol(1); other.atoms[2].z = 7;
+    const own = owners.open(tab, 'SM (Scheme)', ethanol(1));
+    expect(owners.open(tab, 'SM (Scheme)', other)).not.toBe(own);
+    expect(owners.open(tab, 'SM (Scheme)', ethanol(9))).toBe(own);
   });
 });
 
