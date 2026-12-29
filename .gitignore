@@ -12,6 +12,9 @@ public/ort-wasm-simd-threaded.mjs
 public/ocl-resources.json
 public/pyodide/
 
+# The newest versions' changes for Help > What's New, made by scripts/changelog.mjs app when the app is built
+public/whats-new.json
+
 # Native ONNX Runtime for the structure reader, put there by scripts/fetch-onnxruntime.mjs
 src-tauri/ort/
 
@@ -23,7 +26,7 @@ src/design/icons/mdi.json
 *.cdx
 *.cds
 *.pdf
-# except cdxmorph's public example schemes (MIT), the reaction animation's test files
+# except our own drawings for the reaction animation's tests (tests/morph/README.md)
 !tests/morph/*.cdxml
 !tests/morph/turns/*.cdxml
 

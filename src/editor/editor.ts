@@ -2,6 +2,7 @@
 // pan. The editor changes the document and asks for a repaint; hover and drawing previews
 // only repaint the overlay layer.
 
+import { commandRun } from '../last-commands';
 import { labelLetters } from '../chem/label-ink';
 import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type GuideLine as CanvasGuideLine, type CanvasGuides } from './guides';
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
@@ -121,6 +122,7 @@ import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, typ
 import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
+import { hydrogensHeldBy } from '../chem/held-ligand';
 import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
@@ -7732,7 +7734,7 @@ export class Editor {
     // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
     const all = this.withCellStructures(withCompoundParts(doc, this.sel), true), kept = this.keptByNotes(this.sel, all);
     // (and the hydrogen a stereocentre that goes is read by, or a repeat group isn't whole without, which the copy takes: not left behind on its own)
-    const read = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all));
+    const out = this.leftOutOf(all), read = [...new Set([...hydrogensReadBy(doc, all.atoms, out), ...hydrogensHeldBy(doc, all.atoms, out)])];
     // (one that is also on an atom that stays, a hydride between two metals, is copied but stays on that one)
     // (a hydrogen bond holds it to nothing)
     const holding = (h: number) => (doc.adj.get(h) ?? []).map((b) => doc.bonds.get(b)!).filter((b) => b.display !== 'hydrogen').map((b) => (b.a1 === h ? b.a2 : b.a1));
@@ -10129,6 +10131,7 @@ export class Editor {
 
   /** Do what a key is bound to. False when it doesn't apply here (the key then does nothing). */
   runAction(action: string, hs: Hit = this.hotspot()): boolean {
+    commandRun(action);
     const { verb, arg } = parseAction(action);
     switch (verb) {
       case 'label':

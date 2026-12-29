@@ -21,20 +21,24 @@ export function raisedAt(text: Node): 'sub' | 'sup' | null {
 }
 
 /** Whether text is in italics by the elements around it (the nearest that says so: one set back to normal inside an <i> isn't). */
-const italicAt = (text: Node): boolean => lookAround(text.parentElement, () => false).italic;
+export const italicAt = (text: Node): boolean => lookAround(text.parentElement, () => false).italic;
 
+/** Part of a text node; `broken`: a line break stands before it, so it goes on with nothing. */
+interface Part { node: Text; from: number; to: number; broken: boolean }
 /** The selected part of each text node in `range`, in order. */
-function selectedText(range: Range): { node: Text; from: number; to: number }[] {
+function selectedText(range: Range): Part[] {
   const root = range.commonAncestorContainer;
   const doc = root.ownerDocument ?? (root as Document);
-  const out: { node: Text; from: number; to: number }[] = [];
-  if (root instanceof Text) return [{ node: root, from: range.startOffset, to: range.endOffset }];
-  const walk = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
+  const out: Part[] = [];
+  if (root instanceof Text) return [{ node: root, from: range.startOffset, to: range.endOffset, broken: false }];
+  let broken = false;
+  const walk = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (!(n instanceof Text)) { broken ||= n.nodeName === 'BR'; continue; }
     if (!range.intersectsNode(n)) continue;
     const from = n === range.startContainer ? range.startOffset : 0;
     const to = n === range.endContainer ? range.endOffset : n.length;
-    if (to > from) out.push({ node: n, from, to });
+    if (to > from) { out.push({ node: n, from, to, broken: broken && out.length > 0 }); broken = false; }
   }
   return out;
 }
@@ -45,13 +49,14 @@ function selectedText(range: Range): { node: Text; from: number; to: number }[] 
  */
 export function formulaStyleRange(range: Range): boolean {
   const parts = selectedText(range);
-  const text = parts.map((p) => p.node.data.slice(p.from, p.to)).join('');
+  const text = parts.map((p) => (p.broken ? '\n' : '') + p.node.data.slice(p.from, p.to)).join('');
   // each character's look, from the same rules as a cell's Chemistry look and typing in a caption
   const looks: Look[] = chemPieces(text).flatMap((p) => Array.from({ length: p.text.length }, () => ({ pos: p.pos, italic: p.italic })));
   let at = 0, changed = false;
   // where the selection starts and ends once the text is rewrapped: a place in a text node, or beside a new piece
   let start: (() => void) | null = null, end: (() => void) | null = null;
-  for (const { node, from, to } of parts) {
+  for (const { node, from, to, broken } of parts) {
+    if (broken) at++;
     const mine = looks.slice(at, at + to - from);
     at += to - from;
     const doc = node.ownerDocument;
