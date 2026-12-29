@@ -139,6 +139,21 @@ describe('one AND group given by hand to two species', () => {
   });
 });
 
+describe('a copy of a species put in before it', () => {
+  it('has a stereo group of its own', () => {
+    const one = chain(4, [], (doc, ids) => doc.updateAtom(ids[1], { enhStereo: { type: 'and', group: 1 } }));
+    const { doc, id } = diagram([one, chain(6)]);
+    ed(doc, () => {
+      const s = doc.shapes.get(id)!, mg = s.energy!.margins!, was = s.energy!, q = was.paths[0].points;
+      putEnergy(doc, plainMeasure(doc), { ...was, paths: [{ ...was.paths[0], points: [{ ...q[0], drawn: structuredClone(q[0].drawn!) }, ...q] }] }, { x: s.x1 + mg.l, y: s.y1 + mg.t }, id);
+    });
+    const groups = [...doc.atoms.values()].flatMap((a) => a.enhStereo?.group ?? []);
+    expect(groups).toHaveLength(2);
+    expect(new Set(groups).size).toBe(2);
+    expect(groups).toContain(1);
+  });
+});
+
 describe('an orbital on a species of an energy diagram', () => {
   const lobes = (doc: Doc): Shape[] => [...doc.shapes.values()].filter((s) => s.orb);
   it('stays taken apart, and grouped again, when the diagram is drawn again', () => {
@@ -336,6 +351,12 @@ describe('a ring put on a carbon with no room for it', () => {
       const id = ed(doc, () => { const c = [0, 1, 2].map((i) => doc.addAtom(i * L, i % 2 ? 6 : 0, 6).id); doc.addBond(c[0], c[1], 2); doc.addBond(c[1], c[2], 1); sproutGroup(doc, c[1], n); return c[1]; });
       expect(bonds(doc, id), n).toBe(4);
     }
+  });
+  it('hangs on a new bond where the carbon is written as C', () => {
+    const { doc, ed: e } = editor();
+    const at = ed(doc, () => { const c = [0, 1, 2].map((i) => doc.addAtom(i * L, i % 2 ? 6 : 0, 6).id); doc.addBond(c[0], c[1], 2); doc.addBond(c[1], c[2], 1); doc.updateAtom(c[1], { label: 'C' }); return c[1]; });
+    ed(doc, () => e.ringClick({ kind: 'atom', id: at }, { x: 0, y: 0 }, 6, false, false, false));
+    expect(bonds(doc, at)).toBe(4);
   });
   it('shares a carbon with room for it, as before', () => {
     for (const how of ['click', 'drag'] as const) expect(ring('methyl', how).doc.atoms.size, how).toBe(8);

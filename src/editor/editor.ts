@@ -3324,7 +3324,7 @@ export class Editor {
   private noRingRoom(id: number): boolean {
     const doc = this.doc, a = doc.atoms.get(id)!;
     if (doc.degree(id) >= 3) return true;
-    if (a.z !== 6 || a.label) return false;
+    if (a.z !== 6 || (a.label && a.label !== 'C')) return false;
     let n = 0;
     for (const b of doc.adj.get(id) ?? []) { const bd = doc.bonds.get(b)!; if (!outsideValence(bd)) n += bd.order; }
     return n + 2 > 4;

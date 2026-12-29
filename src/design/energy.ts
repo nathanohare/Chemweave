@@ -1959,13 +1959,14 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     const olds = before.paths.flatMap((p, pi) => p.points.map((q, k) => ({ q, k, pi })));
     // (the settings drawn now: the same point, or one holding the same stored structure (a name, energy or column
     // changed in the window keeps it), or else one at the same pathway and column, with the same name and structure)
-    const isOld = new Set(olds.map((o) => o.q));
+    // (not one whose structure another point still has: a copy put in before it has groups of its own)
+    const isOld = new Set(olds.map((o) => o.q)), held = new Set(d.paths.flatMap((p) => p.points.map((q) => q.drawn)));
     const oldFor = (pi: number, k: number, q: EnergyPoint): EnergyPoint | undefined => {
       if (isOld.has(q)) return q;
       const same = olds.filter((o) => o.q.drawn === q.drawn);
       if (same.length) return (same.length === 1 ? same[0] : same.find((o) => o.pi === pi && o.k === k && o.q.label === q.label) ?? same.find((o) => o.pi === pi && o.q.label === q.label) ?? same.find((o) => o.pi === pi && o.k === k))?.q;
       const sig = speciesSig(q.drawn!);
-      return olds.find((x) => x.pi === pi && x.k === k && x.q.label === q.label && x.q.drawn?.atoms.length && speciesSig(x.q.drawn) === sig)?.q;
+      return olds.find((x) => x.pi === pi && x.k === k && x.q.label === q.label && x.q.drawn?.atoms.length && !held.has(x.q.drawn) && speciesSig(x.q.drawn) === sig)?.q;
     };
     const oldOf = new Map<EnergyPoint, EnergyPoint>();
     if (asGrouped.size || fresh.size) d.paths.forEach((p, pi) => p.points.forEach((q, k) => { const o = q.drawn?.atoms.length ? oldFor(pi, k, q) : undefined; if (o) oldOf.set(q, o); }));
