@@ -54,6 +54,9 @@ export class FeedbackDialog {
     return this.host.about();
   }
 
+  /** How many times the window has been opened. */
+  private opened = 0;
+
   /** Open the window; `prefill` fills in a problem report about an error (its title and details). */
   open(kind?: FeedbackKind, prefill?: Pick<Feedback, 'title' | 'extra'>): void {
     if (prefill) {
@@ -326,10 +329,13 @@ export class FeedbackDialog {
 
     // what the window holds has gone (its fields may be gone from it too): closing it keeps no draft
     let gone = false;
+    // (closed, and the window opened again since: the draft is that one's now)
+    const opened = ++this.opened;
+    const late = (): boolean => !d.isConnected && this.opened !== opened;
     const keepDraft = (): void => { if (!gone) read(); };
     const close = () => { keepDraft(); if (d.open) d.close(); };
     // (a report that is still sending when the window is closed leaves the earlier draft, now back, alone)
-    const sent = () => { gone = true; if (swapped) return; this.draft = { kind: this.draft.kind, title: '', details: '', steps: '' }; this.extra = ''; this.file = null; this.withPicture = false; };
+    const sent = () => { gone = true; if (swapped || late()) return; this.draft = { kind: this.draft.kind, title: '', details: '', steps: '' }; this.extra = ''; this.file = null; this.withPicture = false; };
     const openOnGitHub = (f: Feedback): void => {
       const issue = feedbackIssue(f);
       const { url, cut } = issueUrl(issue);
@@ -349,8 +355,18 @@ export class FeedbackDialog {
       if (d.open) d.close();
     };
     /** The window after a report went through: its number, and its page when public. */
-    const done = (r: Sent): void => {
+    const done = (r: Sent, f: Feedback): void => {
+      // (changed while it was being sent: that isn't in the report, so it is kept as a draft)
+      const parts = ['title', 'details', 'steps'] as const;
+      const now = !gone && !swapped && !late() ? read() : null, changed = !!now && parts.some((k) => (now[k] ?? '').trim() !== (f[k] ?? '').trim());
+      // (an earlier draft waits behind this report: what was typed is put after what it says)
+      const kept = held && this.held === held ? held.draft : null;
+      if (now && changed && kept) held!.draft = { ...kept, details: [kept.details.trim(), ...parts.map((k) => (now[k] ?? '').trim())].filter(Boolean).join('\n\n') };
+      // (nor does an earlier draft for everyone take the text of a private one with it: it is private from now on)
+      const nowPrivate = changed && !!kept && held!.visibility === 'public' && (r.visibility === 'private' || this.visibility === 'private');
+      if (nowPrivate) held!.visibility = 'private';
       sent();
+      if (now && changed) this.draft = { kind: now.kind, title: now.title, details: now.details, steps: now.steps };
       for (const el of [...form.children]) if (el !== h) el.remove();
       const ok = document.createElement('p');
       ok.className = 'feedback-sent';
@@ -363,6 +379,8 @@ export class FeedbackDialog {
         more.append(a, '. ');
       }
       if (email.value.trim()) more.append(r.contact === false ? 'Your report was filed, but your email couldn’t be saved for a reply. ' : `Any reply goes to ${email.value.trim()}. `);
+      if (changed) more.append('What you changed while it was being sent is not in it: Send Another opens with your text. ');
+      if (nowPrivate) more.append('Your earlier draft was for everyone; with this text in it, it is now set to be private. ');
       if (r.cut) more.append('The report was long and was shortened; the issue says where it was cut.');
       const row2 = document.createElement('p');
       row2.className = 'ask-buttons';
@@ -392,7 +410,7 @@ export class FeedbackDialog {
       send.textContent = 'Sending…';
       say('');
       const report = relayReport(f, this.visibility, email.value, picture());
-      void (this.host.send ?? sendReport)(report, relay).then(done, (err: unknown) => {
+      void (this.host.send ?? sendReport)(report, relay).then((r) => done(r, f), (err: unknown) => {
         sending = false;
         send.disabled = false;
         send.textContent = 'Try Again';

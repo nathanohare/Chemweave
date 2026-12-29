@@ -449,7 +449,7 @@ export class AnimationUI {
       const t = targetOf(p);
       const copy: Anim = { ...structuredClone(a), target: t, ...(k && !j ? { start: 'with' as const } : {}) };
       // (what starts it is a thing on the slide it came from: on another slide it is the object itself, when it was that there, or a click anywhere)
-      if (elsewhere && copy.trigger) { if (partHolds(pt.from, copy.trigger)) copy.trigger = t; else { delete copy.trigger; if (!k && !j) copy.start = 'click'; } }
+      if (elsewhere && copy.trigger) { if (partHolds(pt.from, copy.trigger)) { copy.trigger = t; copy.start = a.start; } else { delete copy.trigger; if (!k && !j) copy.start = 'click'; } }
       if (t.kind !== 'caption') { delete copy.byPara; delete copy.lastFirst; }
       return copy;
     }));

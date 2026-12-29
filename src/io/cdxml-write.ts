@@ -3086,7 +3086,8 @@ class CdxmlWriter {
       const ord = this.doc.source?.ord.get('s' + s.id);
       if (area && !area.parentNode && ord !== undefined && this.all[ord] === area) this.all[ord] = g;
     }
-    for (const c of kids(g)) g.removeChild(c);
+    // (its settings tag stays: its name, Hide and what a frame holds are written again only where they changed, writeMore)
+    for (const c of kids(g)) if (c.nodeName !== 'objecttag' || c.getAttribute('Name') !== MORE_TAG) g.removeChild(c);
     const b = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
     const def = geoDef(s.geo);
     // a ring's fill: the ring's corners, filled, with no outline (in ChemDraw a plain fill)
