@@ -504,6 +504,9 @@ export class Diagnostics {
   }
 }
 
+/** Whether only the window's page crashed: the app went on and loaded it again (src-tauri/src/stopped.rs). */
+export const pageCrashed = (c: UnexpectedClose): boolean => !!c.stops?.some((t) => t.startsWith('page ended')) && !c.stops.some((t) => t.startsWith('app fault'));
+
 /** A problem report, filled in for Send Feedback, about an error or an unexpected close. */
 export function errorReport(d: Diagnostics, about: { entry?: LogEntry; closed?: UnexpectedClose }): Pick<Feedback, 'title' | 'extra'> {
   if (about.closed) {
@@ -516,7 +519,7 @@ export function errorReport(d: Diagnostics, about: { entry?: LogEntry; closed?: 
     if (c.commands?.length) lines.push(`Last commands: ${c.commands.map((x) => `${x.id} (${shortTime(x.ago)} before)`).join(', ')}.`);
     for (const p of c.panics) lines.push('', forReport(tail(p, 1500)));
     if (c.log) lines.push('', 'Log of that session:', forReport(tail(c.log, 2500)));
-    return { title: 'Chemweave closed unexpectedly', extra: lines.join('\n') };
+    return { title: pageCrashed(c) ? 'Chemweave’s window crashed' : 'Chemweave closed unexpectedly', extra: lines.join('\n') };
   }
   const e = about.entry;
   const msg = forReport(e?.message.split('\n')[0] ?? '').replace(/^(?:Uncaught )?Error:\s*/, '') || 'Error';
