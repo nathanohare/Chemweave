@@ -268,6 +268,13 @@ export function readingOrder(its: Item[], bond: number): Item[] {
   return rows.flatMap((r) => r.sort((a, b) => centre(a.box).x - centre(b.box).x));
 }
 
+/** Is this step the return arrow `closeLoop` draws round the outside of a loop: a straight one wholly under its species, or left of them? */
+function goesRound(l: Link, boxes: Rect[]): boolean {
+  const r = l.arrow;
+  if (!r || r.sweep || r.bez?.length) return false;
+  return Math.min(r.tail.y, r.head.y) > maxOf(boxes.map((b) => b.y2)) || Math.max(r.tail.x, r.head.x) < minOf(boxes.map((b) => b.x1));
+}
+
 /**
  * The nodes in order when every node has at most one step in and one out (a closed loop when the
  * last leads back to the first). Nodes in no step are added at the end, joined by new steps
@@ -284,9 +291,11 @@ function chainOf(n: number, links: Link[], extra: number[], nodes: Node[]): { pa
   let start = inSteps.find((i) => !into.has(i));
   let closed = false;
   if (start === undefined && inSteps.length) {
-    // a loop: start at the top
+    // a loop: start where the return arrow of a line, rows or a column leads, or at the top of a circle
+    // (by their middles: a tall species beside the first can reach higher than it does)
     closed = true;
-    start = inSteps.reduce((a, b) => (nodes[b].box.y1 < nodes[a].box.y1 ? b : a));
+    start = links.find((l) => goesRound(l, inSteps.map((i) => nodes[i].box)))?.to
+      ?? inSteps.reduce((a, b) => (centre(nodes[b].box).y < centre(nodes[a].box).y ? b : a));
   }
   const path: number[] = [];
   const seen = new Set<number>();
@@ -406,6 +415,16 @@ class Layout {
     this.origin = { x: b!.x1, y: b!.y1 };
   }
 
+  /**
+   * Move a cycle that has been laid out so that the corner of its species and arrows is where the scheme's was: the
+   * circle's own box has room round it, and would else move the cycle down the page each time.
+   */
+  private backToCorner(): void {
+    const { arrows, added } = this.plan;
+    const ends = [...arrows.values(), ...added.filter((r) => !r.small)].flatMap((r) => [r.tail, r.head]), boxes = [...this.at.values()];
+    this.moveAll({ x: this.origin.x - minOf([...boxes.map((b) => b.x1), ...ends.map((p) => p.x)]), y: this.origin.y - minOf([...boxes.map((b) => b.y1), ...ends.map((p) => p.y)]) });
+  }
+
   /** The left edge of the structures, arrows and arrow text, as they are (`now`) or as they have been laid out. */
   private leftEdge(now: boolean): number {
     const { arrows, added, shifts } = this.plan, texts = this.sh.links.flatMap((l) => [...l.above, ...l.inside, ...l.below]);
@@ -419,11 +438,16 @@ class Layout {
    * snake's row that runs back past the first one, would else move the scheme left each time it is laid out.
    */
   private backToLeft(): void {
-    const dx = this.leftEdge(true) - this.leftEdge(false), { shifts, arrows, added } = this.plan;
-    if (!Number.isFinite(dx) || Math.abs(dx) < 1e-6) return;
-    for (const [ref, d] of shifts) shifts.set(ref, { x: d.x + dx, y: d.y });
-    for (const r of [...arrows.values(), ...added]) { r.tail = { x: r.tail.x + dx, y: r.tail.y }; r.head = { x: r.head.x + dx, y: r.head.y }; }
-    for (const map of [this.at, this.whole]) for (const [i, b] of map) map.set(i, { ...b, x1: b.x1 + dx, x2: b.x2 + dx });
+    this.moveAll({ x: this.leftEdge(true) - this.leftEdge(false), y: 0 });
+  }
+
+  /** Move everything that has been laid out. */
+  private moveAll(by: Vec): void {
+    const { shifts, arrows, added } = this.plan;
+    if (!Number.isFinite(by.x + by.y) || Math.hypot(by.x, by.y) < 1e-6) return;
+    for (const [ref, d] of shifts) shifts.set(ref, add(d, by));
+    for (const r of [...arrows.values(), ...added]) { r.tail = add(r.tail, by); r.head = add(r.head, by); }
+    for (const map of [this.at, this.whole]) for (const [i, b] of map) map.set(i, { x1: b.x1 + by.x, y1: b.y1 + by.y, x2: b.x2 + by.x, y2: b.y2 + by.y });
   }
 
   // ---------------------------------------------------------------- moving things
@@ -601,7 +625,7 @@ class Layout {
       lay(ks.slice(1), dir > 0 ? tb.x2 + g : tb.x1 - g, axis, dir);
     }
     this.closeLoop();
-    if (snake) this.backToLeft();
+    if (snake || this.sh.closed) this.backToLeft();
   }
 
   /**
@@ -617,7 +641,8 @@ class Layout {
     let all: Rect | null = null;
     for (const r of this.whole.values()) all = union(all, r);
     const off = 1.2 * this.bond;
-    if (side === 'below') {
+    // (one whose last species is right under its first has no room for the arrow under them: it goes up the left side)
+    if (side === 'below' && Math.abs(centre(a).x - centre(b).x) >= Math.max(2.2 * this.bond, this.headRoom(l))) {
       const y = all!.y2 + off + this.reach(l, { x: 1, y: 0 }).above;
       this.straight(l, { x: centre(a).x, y }, { x: centre(b).x, y });
     } else {
@@ -658,6 +683,7 @@ class Layout {
 
   cycle(anticlockwise: boolean, reagentArrows: boolean, start?: string, startAngle = -Math.PI / 2): void {
     this.settle(1, (least) => [this.oneCycle(anticlockwise, reagentArrows, start, startAngle, least[0])], () => [0]);
+    this.backToCorner();
   }
 
   /** One loop round its circle, at least `least` in radius; its radius. */

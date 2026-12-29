@@ -9,7 +9,7 @@ import { radioArrowKeys, rovingTabStop } from './radio-keys';
 import type { Contents, Doc, Shape } from '../model';
 import type { Rect } from '../geom';
 import { besideSpot } from './beside';
-import { energyZero, isTsLabel, keptZero, labelParts, nextTsName, type LabelPart, type EnergyData, type EnergyLook, type EnergyPoint } from '../design/energy';
+import { energyZero, isTsLabel, keptZero, labelFromParts, labelParts, nextTsName, type LabelPart, type EnergyData, type EnergyLook, type EnergyPath, type EnergyPoint } from '../design/energy';
 import { HARTREE } from '../chem/qm-output';
 import { GEL_LOOKS, TLC_LOOKS, type PlateData } from '../design/plates';
 import {
@@ -233,11 +233,27 @@ function applyOutlineRowText(prev: DiagramRow, rawText: string, layout: string, 
   };
 }
 
+const sameLook = (a: LabelPart, b: LabelPart): boolean => (['sub', 'sup', 'bold', 'italic', 'underline'] as const).every((k) => !!a[k] === !!b[k]);
+
 /** The looks a name keeps with the text typed in its box: its own, or those it had when the box was entered, once it says the same words again (a letter typed and deleted). */
 function richOf(text: string, ...held: (LabelPart[] | undefined)[]): { rich?: LabelPart[] } {
-  const rich = held.find((h) => h && labelParts(text, h) === h);
-  return rich ? { rich } : {};
+  const rich = held.find((h) => h && labelParts(text, h) === h), read = labelParts(text);
+  if (!rich) return {};
+  // (raised or lowered by hand in the box, X_{a} to X^{a}: where its letters sit is as typed, the rest of its looks stay)
+  const words = (ps: LabelPart[]) => ps.map((p) => p.text).join('');
+  if (words(read) === text || words(read) !== words(rich) || labelFromParts(rich).label === text) return { rich };
+  const looks = rich.flatMap((p) => Array.from({ length: p.text.length }, () => p));
+  let i = 0;
+  const as = labelFromParts(read.flatMap(({ text: t, sub, sup }) => [...t].map((c): LabelPart => {
+    const { sub: _b, sup: _p, text: _t, ...look } = looks[i];
+    i += c.length;
+    return { ...look, text: c, ...(sub ? { sub } : {}), ...(sup ? { sup } : {}) };
+  })).reduce<LabelPart[]>((out, p) => { const last = out[out.length - 1]; if (last && sameLook(last, p)) last.text += p.text; else out.push({ ...p }); return out; }, []));
+  return as.rich ? { rich: as.rich } : {};
 }
+
+/** What a route's energies are measured from, leaving out species `k`: to tell whether an energy read from a file is still the one its number says. */
+const zeroOf = (p: EnergyPath, k: number, d: { quantity?: string; unit?: string }): string | undefined => JSON.stringify(energyZero({ ...(p.zero ? { zero: p.zero } : {}), points: p.points.filter((_, i) => i !== k) }, d.quantity ?? '', d.unit ?? ''));
 
 const LOSES = 'That would lose a structure. Remove the structure first.';
 
@@ -1025,8 +1041,11 @@ export class DiagramPane {
         // its energy the value read from a file again)
         const now = () => { const e = this.hooks.doc().shapes.get(id)?.energy; return { point: e?.paths[pIdx]?.points[k], unit: e?.unit, quantity: e?.quantity }; };
         let held = now();
+        // (the value its file gave it, of the same zero, kept from an earlier visit too, for the energy it is shown as)
+        const read = (h: ReturnType<typeof now>) => { const p = this.hooks.doc().shapes.get(id)?.energy?.paths[pIdx]; return h.point?.eh === undefined || !p ? undefined : { ...h, zero: zeroOf(p, k, h) }; };
+        let given = read(held);
         // (its looks are kept from an earlier visit to the box, for the words they are of)
-        rowEl.addEventListener('focusin', () => { const n = now(), rich = n.point?.rich ?? held.point?.rich; held = n.point && rich ? { ...n, point: { ...n.point, rich } } : n; });
+        rowEl.addEventListener('focusin', () => { const n = now(), rich = n.point?.rich ?? held.point?.rich; held = n.point && rich ? { ...n, point: { ...n.point, rich } } : n; given = read(n) ?? given; });
         // (in the order its parts were in, so that a species typed back is the one there was, and takes no step in Undo)
         const inOrder = (pt: EnergyPoint): EnergyPoint => ({ ...Object.fromEntries(Object.entries(held.point ?? {}).filter(([key]) => key in pt)), ...pt });
 
@@ -1093,7 +1112,8 @@ export class DiagramPane {
             const points = p.points.map((pt) => ({ ...pt }));
             while (points.length <= k) points.push({ label: '', g: null });
             const { eh: _eh, ...rest } = points[k];
-            const back = held.point?.g === parsed.value && held.unit === cur.unit && held.quantity === cur.quantity ? held.point.eh : undefined;
+            const as = (h: typeof held | undefined) => (h?.point?.g === parsed.value && h.unit === cur.unit && h.quantity === cur.quantity ? h.point.eh : undefined);
+            const back = as(held) ?? (given?.zero === zeroOf(p, k, cur) ? as(given) : undefined);
             points[k] = inOrder({ ...rest, g: parsed.value, ...(back !== undefined ? { eh: back } : {}) });
             return { ...p, points };
           });

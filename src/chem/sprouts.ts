@@ -8,6 +8,7 @@ import { sproutDir, sproutPair, sprout, bondTo, bondLength, ringOnAtom, ringDir,
 import { templateById, fusePlacements, crowdingOf, placeTemplate } from './templates';
 import { fusions3d } from './fuse3d';
 import { drawnAsSingle } from './aromatic';
+import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 
 export type SproutKind =
   | 'bond' | 'ring-bond' | 'carbonyl' | 'phenyl' | 'wedge' | 'hash-wedge' | 'cyclohexyl' | 'cyclopentyl'
@@ -48,6 +49,21 @@ export function isAromaticAtom(doc: Doc, id: number): boolean {
 }
 
 /**
+ * Whether an atom has room to be shared by a ring put on it: two hydrogens or more to give for the ring's two bonds,
+ * as its element, charge and bonds have it (an ether's or a hydroxyl's O and an imine's N have not, an amino group's N
+ * has). One whose hydrogens aren't known, a metal or a label of more than its element, takes a ring.
+ */
+export function roomForRing(doc: Doc, id: number): boolean {
+  const a = doc.atoms.get(id)!;
+  if (doc.degree(id) >= 3) return false;
+  if (!hasImplicitH(a.z) || a.group || (a.label && elementNumber(a.label) !== a.z)) return true;
+  // (a 1½ bond that can only be single, every other bond of an old file's cyclohexane, counts as one)
+  const half = (doc.adj.get(id) ?? []).filter((b) => doc.bonds.get(b)!.order === 1.5);
+  const over = half.length ? 0.5 * drawnAsSingle(doc, half).size : 0;
+  return implicitHydrogens(a.z, doc.valenceSum(id) - over, a.charge) >= 2;
+}
+
+/**
  * The direction for 0 ("ring mode"): on an end atom, the other of the two 120° directions from
  * the one 1 uses (so 1 zig-zags and 0 curls back, as for a ring); elsewhere the same widest gap.
  */
@@ -72,8 +88,8 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
   const deg = doc.degree(id);
   const aromatic = isAromaticAtom(doc, id);
   const busy = deg >= 3 || aromatic;
-  // (a =CH– has no room for two more groups either)
-  const full = busy || (doc.adj.get(id) ?? []).reduce((n, b) => { const bd = doc.bonds.get(b)!; return outsideValence(bd) ? n : n + bd.order; }, 0) > 2;
+  // (a =CH–, an O and an =N– have no room for two more groups either)
+  const full = busy || !roomForRing(doc, id);
   const L = bondLength(doc, a);
   // (what Lock Structures holds is never joined by a new atom: ok)
   const bond = (from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6): Atom => bondTo(doc, from, p, order, display, z, false, ok);
@@ -102,7 +118,7 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
       return bond(c, add(c, mul(d2, L))).id;
     }
     case 'phenyl': {
-      const base = deg >= 2 ? grow(id) : a;
+      const base = deg >= 2 || full ? grow(id) : a;
       return far(placeRing(doc, ringOnAtom(base, ringDir(doc, base.id), 6, L), { aromatic: true, existing: [base.id], scale: a.s, ok }));
     }
     case 'wedge':
@@ -123,8 +139,8 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
     case 'cyclopropyl': {
       const n = kind === 'cyclohexyl' ? 6 : kind === 'cyclopentyl' ? 5 : kind === 'cyclobutyl' ? 4 : 3;
       // on a CH2 in a chain every size is a spiro ring; on an end atom the small rings hang off a bond
-      // (a carbon with a double bond and another has no room to be in a ring as well)
-      const base = busy || (full && a.z === 6) || n <= 4 && deg !== 2 ? grow(id) : a;
+      // (a carbon with a double bond and another, or a hydroxyl's O, has no room to be in a ring as well)
+      const base = full || n <= 4 && deg !== 2 ? grow(id) : a;
       return far(placeRing(doc, ringOnAtom(base, ringDir(doc, base.id), n, L), { existing: [base.id], scale: a.s, ok }));
     }
     case 'methylidene': {

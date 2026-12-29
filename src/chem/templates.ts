@@ -10,7 +10,7 @@ import ligandData from './ligand-library.json';
 import { enhancedGroupsFor, isMetalAtom, outsideValence, radicalElectrons, type Doc, type BondDisplay, type EnhancedStereo } from '../model';
 import { mirrorRule, possibleStereocentres, turnedHDot } from './stereo';
 import { atomDrawn, atomPickable } from '../editor/frames';
-import { Vec, add, sub, mul, dist, angleOf, DEG } from '../geom';
+import { Vec, add, sub, mul, dot, norm, dist, angleOf, DEG } from '../geom';
 import { elementNumber, implicitHydrogens, isMetal, SYMBOLS } from './elements';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { circledRingsThroughBond, circleRing, takesBonds } from './aromatic';
@@ -462,10 +462,10 @@ function landingAtoms(doc: Doc, t: Template, pts: Vec[], tol: number, used: Set<
  */
 export function templateBondEndsLeftOut(doc: Doc, t: Template, pl: Placement, opts: PlaceOptions = {}): Set<number> {
   const at = landingAtoms(doc, t, templatePoints(t, pl), pl.scale * MERGE_FRACTION, new Set<number>(opts.existing?.values() ?? []), opts);
-  return bondEndsLeftOut(doc, t, at, opts);
+  return bondEndsLeftOut(doc, t, at, opts, templatePoints(t, pl));
 }
 
-function bondEndsLeftOut(doc: Doc, t: Template, at: readonly (number | undefined)[], opts: PlaceOptions): Set<number> {
+function bondEndsLeftOut(doc: Doc, t: Template, at: readonly (number | undefined)[], opts: PlaceOptions, pts: readonly Vec[]): Set<number> {
   // A template's plain bond end (an axial or equatorial bond of a chair) on a shared atom with no
   // room for it is left out: fused at a ring N, a chair's bond end there would give a neutral N
   // four bonds. Each shared atom's own bonds, and the template's ring bonds to it, are counted
@@ -500,6 +500,14 @@ function bondEndsLeftOut(doc: Doc, t: Template, at: readonly (number | undefined
       else skip.add(k);
     }
   });
+  // The new carbon a join bonds to has its own axial and equatorial bonds: the join takes the place of the
+  // one that points most nearly the way it goes, or the carbon would have five bonds.
+  const from = opts.bondFrom === undefined ? undefined : doc.atoms.get(opts.bondFrom), i = t.attach;
+  if (from && at[i] === undefined && t.atoms[i][2] === 'C' && t.bonds.reduce((n, [p, q, o]) => (p === i || q === i ? n + o : n), 0) > 3) {
+    const to = norm(sub(from, pts[i])), along = (k: number) => dot(norm(sub(pts[k], pts[i])), to);
+    const stubs = t.atoms.map((_, k) => k).filter((k) => stubOf(k, i));
+    if (stubs.length) skip.add(stubs.reduce((a, k) => (along(k) > along(a) ? k : a)));
+  }
   return skip;
 }
 
@@ -586,16 +594,12 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   const groupFor = tEs.some((e) => e && e.type !== 'abs') ? enhancedGroupsFor(doc, tEs) : (_t: 'and' | 'or', g: number) => g;
   // which drawn atom each template atom lands on (shared), worked out before any is made
   const at = landingAtoms(doc, t, pts, tol, used, opts);
-  const skip = bondEndsLeftOut(doc, t, at, opts);
+  const skip = bondEndsLeftOut(doc, t, at, opts, pts);
   const sharedMarks: [number, 'dot' | 'dash' | undefined, EnhancedStereo | undefined][] = [];
   t.atoms.forEach(([, , el, charge, label, more], i) => {
     let id = at[i];
     // (a bond end left out is the atom it hangs from, in the list of atoms placed)
-    if (skip.has(i)) {
-      const [p, q] = t.bonds.find(([p, q]) => p === i || q === i)!;
-      ids.push(at[p === i ? q : p]!);
-      return;
-    }
+    if (skip.has(i)) { ids.push(-1); return; }
     const { group, fileLabel, hByRule, ...m } = moreOf(more), hDot = placedHDot(more, pl.mirror);
     const es = m.enhStereo && m.enhStereo.type !== 'abs' ? { type: m.enhStereo.type, group: groupFor(m.enhStereo.type, m.enhStereo.group ?? 1) } : m.enhStereo;
     if (id !== undefined) {
@@ -614,6 +618,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     used.add(id);
     ids.push(id);
   });
+  for (const i of skip) { const [p, q] = t.bonds.find(([p, q]) => p === i || q === i)!; ids[i] = ids[p === i ? q : p]; }
   // (worked out before the template's bonds are made)
   const orders = placedOrders(doc, t, at, skip);
   const added: number[] = [];

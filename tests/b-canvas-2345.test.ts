@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { Molecule, Resources } from 'openchemlib';
 import { axisSenses, readMol } from '../src/chem/axial';
 import { buildModel, searchModel, type Model3d } from '../src/chem/model3d-build';
+import { buildPose } from '../src/chem/pose3d';
 import { DEFAULT_SEARCH } from '../src/chem/conformer-rank';
 
 beforeAll(() => { Resources.registerFromNodejs(); });
@@ -78,6 +79,20 @@ describe('the conformers of a molecule whose chiral axis one wedge shows', () =>
       const { drawn, found } = turns(other(look, true), buildModel(other(look, true), 1, seed)!);
       expect(drawn).toHaveLength(1);
       expect(found, `${look} ${seed}`).toEqual(drawn);
+    }
+  }, 60_000);
+});
+
+describe('the shape Show in Perspective takes of a hindered anilide with a stereocenter', () => {
+  it('has the hand drawn', () => {
+    const L = 14.4, block = other(1, true), m = readMol(block)!;
+    const wedges = block.split('\n').filter((l) => /^( +\d+){4}$/.test(l)).map((l) => l.trim().split(/ +/).map(Number)).filter((b) => b[3]).map((b) => ({ a: b[0] - 1, b: b[1] - 1, toward: b[3] === 1 }));
+    const cues = { xy: m.atoms.map((a): [number, number] => [(a.x * L) / 1.5, (-a.y * L) / 1.5]), wedges, near: [], far: [] };
+    for (const seed of [1, 6, 10, 11]) {
+      const r = buildPose(block, cues, L, 8, seed);
+      if (!('pose' in r)) throw new Error(`${seed}: ${r.message}`);
+      const { drawn, found } = turns(block, { conformers: [{ xyz: r.pose.pts.flatMap(([x, y, z]) => [x, -y, -z]) }] } as unknown as Model3d);
+      expect(found, `${seed}`).toEqual(drawn);
     }
   }, 60_000);
 });
