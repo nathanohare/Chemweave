@@ -11,6 +11,7 @@ import { readPptx } from '../src/io/pptx-read';
 import { readXlsx } from '../src/io/xlsx';
 import { readCdxml } from '../src/io/cdxml';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
+import { readCml } from '../src/io/cml';
 import { checkedOwn } from '../src/document/own-clip';
 import { readDocx as readSource } from '../src/si/ms-read';
 import { readSiDocx } from '../src/si/si-import-read';
@@ -38,11 +39,19 @@ const showDrawing = (doc: Doc) => { recordPicture(doc, 0, undefined, measure); f
 /** Works every formula out and gives each cell's text, as the grid does. */
 const showBook = (book: Workbook) => { book.recalc(); for (const s of book.sheets) for (const at of s.cells.keys()) s.shownText(rowOf(at), colOf(at)) };
 // (stored, not compressed: the time to unpack isn't the reader's)
-const zip = (p: Parts) => zipSync(Object.fromEntries(Object.entries(p).map(([k, v]) => [k, strToU8(v)])), { level: 0 });
+// (a Word file inside another is given as its text, and is compressed: many of them that unpack to much are a small file)
+const inner = (body: string) => zipSync({
+  '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>'),
+  '_rels/.rels': strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+  'word/document.xml': strToU8(body),
+});
+const zip = (p: Parts) => zipSync(Object.fromEntries(Object.entries(p).map(([k, v]) => [k, k.endsWith('.docx') ? inner(v) : strToU8(v)])), { level: 0 });
+/** What the app gives the Word reader: each font it is handed is kept (as a copy, src/fonts.ts), and a Chem4Word structure is read. */
+const readWord = async (b: Uint8Array) => { const fonts: Uint8Array[] = []; const { doc } = await readDocx(b, { embeddedFont: (_name, faces) => { for (const f of faces) fonts.push(f.data.slice()); }, cml: (text) => readCml(text) }); return { doc, fonts }; };
 
 /** Makes the file, untimed, and gives the steps, each timed by itself: opening it, then showing what opening gave. */
 export const OPEN: Record<string, (p: Parts) => [open: () => unknown, show?: (got: never) => unknown]> = {
-  docx: (p) => { const b = zip(p); return [async () => (await readDocx(b)).doc, layDoc]; },
+  docx: (p) => { const b = zip(p); return [() => readWord(b), ({ doc }: { doc: DocText }) => layDoc(doc)]; },
   odt: (p) => { const b = zip(p); return [() => readOdt(b).doc, layDoc]; },
   rtf: (p) => { const b = strToU8(p['']); return [() => readRtf(b).doc, layDoc]; },
   pptx: (p) => { const b = zip(p); return [() => readPptx(b).slides, (slides: ReturnType<typeof readPptx>['slides']) => { for (const s of slides) recordPicture(structureDoc(s.contents, { ...ACS_1996 }), 0, undefined, measure); }]; },

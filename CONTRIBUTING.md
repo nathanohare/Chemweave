@@ -19,7 +19,9 @@ or its licence allows this).
 To keep the project free of other people's rights:
 
 - No code, documentation, icons, artwork, templates or example files from ChemDraw or other
-  commercial chemistry programs, and no files those programs produced.
+  commercial chemistry programs, and no files those programs produced (nor files made by Word,
+  PowerPoint, Excel or another commercial program). `node scripts/file-origin-check.mjs` checks this
+  in CI by the program each drawing, Office file and PDF names as its maker; it has no exceptions.
 - No benchmark or comparison results from programs whose licences forbid publishing them.
 - No structures, figures or tables copied from textbooks, papers or catalogues: draw your own.
 - Fonts only under the SIL Open Font License; libraries only under licences compatible with GPL
