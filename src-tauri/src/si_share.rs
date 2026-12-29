@@ -241,11 +241,8 @@ fn answer(b: Option<Vec<u8>>) -> tauri::ipc::Response {
 fn header(request: &tauri::ipc::Request<'_>, name: &str) -> Result<Option<String>, String> {
     request.headers().get(name).map(|v| v.to_str().map_err(|_| "a name can't be read".to_string()).and_then(crate::percent_decode)).transpose()
 }
-fn body<'a>(request: &'a tauri::ipc::Request<'_>) -> Result<&'a [u8], String> {
-    match request.body() {
-        tauri::ipc::InvokeBody::Raw(b) => Ok(b),
-        _ => Err("expected the file's bytes".into()),
-    }
+fn body<'a>(request: &'a tauri::ipc::Request<'_>) -> Result<std::borrow::Cow<'a, [u8]>, String> {
+    crate::payload::bytes(request.body(), "expected the file's bytes")
 }
 
 /// The stamp of a project file: null when it isn't there.
@@ -277,7 +274,7 @@ pub fn si_share_replace(app: tauri::AppHandle, request: tauri::ipc::Request<'_>)
     let project = header(&request, "project")?.ok_or("No project given.")?;
     crate::test_copy::may_change(&project)?;
     crate::ai::guard_key_file(&app, &project)?;
-    replace(Path::new(&project), header(&request, "over")?.as_deref(), body(&request)?, || {})
+    replace(Path::new(&project), header(&request, "over")?.as_deref(), &body(&request)?, || {})
 }
 #[tauri::command(async)]
 pub fn si_share_put_away(project: String, copy: String) -> Result<(), String> {
@@ -294,7 +291,7 @@ pub fn si_share_write(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -
     if let Some(p) = &project {
         crate::test_copy::may_change(p)?;
     }
-    write(&asked(&app, project.as_deref(), backup.as_deref(), &header(&request, "name")?.ok_or("no file name given")?)?, body(&request)?)
+    write(&asked(&app, project.as_deref(), backup.as_deref(), &header(&request, "name")?.ok_or("no file name given")?)?, &body(&request)?)
 }
 #[tauri::command(async)]
 pub fn si_share_remove(app: tauri::AppHandle, project: Option<String>, backup: Option<String>, name: String) -> Result<(), String> {
