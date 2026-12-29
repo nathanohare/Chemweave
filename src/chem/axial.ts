@@ -718,6 +718,19 @@ export function axesInSpace(m: Mol): { ends: [number, number]; turn: 1 | -1 | 0;
   return out;
 }
 
+/**
+ * Whether a single bond drawn as an axis is one its molecule can keep: between two rings, or from a ring to an amide's N or
+ * another flat atom, where the places beside it are crowded (2,2′,6-trisubstituted biphenyl's, BINOL's; N-methyl-N-(2-tert-butylphenyl)acetamide's N, a
+ * 2,6-disubstituted benzamide's C=O). Not an ester, a nitro group or the amide's own C–N, which a wedge on the ring tilts too.
+ */
+export function keepsHand(m: Mol, [a, b]: readonly [number, number]): boolean {
+  const cyclic = inRing(m.atoms.length, m.bonds.map((x): [number, number] => [x.a, x.b])), ring = (i: number) => m.nbrs[i].some((n) => cyclic[n.bond]);
+  if (!ring(a) && !ring(b)) return false;
+  const open = ring(a) && ring(b) ? (m.atoms[a].z === 7 ? a : b) : ring(a) ? b : a, beside = [...m.nbrs[a].filter((n) => n.to !== b), ...m.nbrs[b].filter((n) => n.to !== a)];
+  const crowded = beside.filter(({ to }) => m.nbrs[to].filter((n) => m.atoms[n.to].z > 1 && m.atoms[n.to].z !== 9).length > 2).length;
+  return crowded >= (m.atoms[open].z === 7 && m.nbrs[open].every((n) => n.order === 1) ? 2 : 3);
+}
+
 /** Which way round an axis is with its atoms where they are in space, or null where its ends lie flat (within about 6° of one plane). */
 function turnInSpace(m: Mol, a: End, b: End, depth: readonly number[]): AxialLabel | null {
   const at = (i: number): V3 => [m.atoms[i].x, m.atoms[i].y, depth[i]];

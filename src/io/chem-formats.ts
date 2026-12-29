@@ -42,7 +42,8 @@ import { allSpecies, captionReading, captionSpecies, contactAtom, isListedCation
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
-import { expandNumbered, numberedLeft, repeatCount, visibleRepeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons } from '../chem/polymer';
+import { repeatGroups, expandNumbered, numberedLeft, repeatCount, visibleRepeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons } from '../chem/polymer';
+import { isPolymer } from '../chem/polymer-smiles';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { FLAT_Z, is3D, type Flattened } from './molfile-3d';
 import { parseNoDoctype, xmlChars } from './xml';
@@ -3048,6 +3049,12 @@ export function keptNumberedLeft(mol: string, style: DocStyle): boolean {
   if (leftOfKept.size >= ENGINE_OF_KEPT_MOST) leftOfKept.delete(leftOfKept.keys().next().value!);
   leftOfKept.set(mol, left);
   return left;
+}
+
+/** Is a kept molfile, another program's too, a polymer (brackets labeled n, or a range)? Its engine molfile is one unit with its ends: another compound, to name or to look up. */
+export function keptPolymer(mol: string, style: DocStyle): boolean {
+  if (!/\bSRU\b/.test(mol)) return false;
+  try { const d = keptMolfileDoc(mol, style); return !!d && isPolymer(d.atoms.keys(), repeatGroups(d)); } catch { return false; }
 }
 
 /** Said where the formula would show for a structure with a numbered repeat group too large to draw out. */
