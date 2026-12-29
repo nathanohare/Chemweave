@@ -420,7 +420,7 @@ const eachIndex = (text: string): string[] => {
   // (every second one is the mark between two parts)
   for (let k = 0; k < split.length; k += 2) {
     const mark = split[k - 1];
-    if (mark && mark !== ';' && OF_STRENGTH.test(out[out.length - 1])) out[out.length - 1] += mark + split[k];
+    if (mark && mark !== ';' && (OF_STRENGTH.test(out[out.length - 1]) || INDEX_OF_MOLAR.test(out[out.length - 1]))) out[out.length - 1] += mark + split[k];
     else out.push(split[k]);
   }
   return out;
