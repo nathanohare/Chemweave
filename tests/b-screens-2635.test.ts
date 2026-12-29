@@ -224,11 +224,19 @@ describe('two retrosynthetic arrows read from ink, one close over the other', ()
   it('are drawn with their open heads clear of each other', () => {
     const arrow = (y: number): InkThing => ({ item: { marks: [1], note: '', sure: true, kind: 'arrow', arrow: 'retro', direction: null, above: '', below: '' }, box: { x1: 0, y1: y - 3, x2: 200, y2: y + 3 }, line: { tail: { x: 0, y }, head: { x: 200, y }, sweep: 0 } } as unknown as InkThing);
     const doc = new Doc();
+    // (a drawing style with wide arrows)
+    doc.style = { ...doc.style, arrowWidth: 2 };
     doc.edit('c', () => { drawThings(doc, [arrow(0), arrow(7)]); });
     const [p, q] = [...doc.arrows.values()];
     // (each head reaches out by half the distance between its two lines and the head's own width)
     const reach = (r: typeof p) => (r.shaftSpacing ?? 0) / 2 + r.headWidth;
     expect(Math.abs(q.tail.y - p.tail.y)).toBeGreaterThanOrEqual(reach(p) + reach(q));
+    // (and one near the top edge stays inside it)
+    const page = new Doc();
+    page.style = { ...page.style, arrowWidth: 2 };
+    page.edit('c', () => { drawThings(page, [arrow(5)], { y1: 0 }); });
+    const [r] = [...page.arrows.values()];
+    expect(r.tail.y - reach(r)).toBeGreaterThanOrEqual(0);
   });
 });
 
@@ -324,9 +332,9 @@ describe('a word one browser tab added to the dictionary and took out again', ()
     await b.save({ dictionary: [...many, 'b'] });
     let looked = 0;
     const has = Map.prototype.has;
-    vi.spyOn(Map.prototype, 'has').mockImplementation(function (this: Map<unknown, unknown>, k: unknown) { looked++; return has.call(this, k); });
-    await a.save({ dictionary: [...many, 'a'] });
-    vi.restoreAllMocks();
+    // (not a spy, which keeps every one of millions of calls)
+    Map.prototype.has = function (this: Map<unknown, unknown>, k: unknown) { looked++; return has.call(this, k); };
+    try { await a.save({ dictionary: [...many, 'a'] }); } finally { Map.prototype.has = has; }
     expect(stored().dictionary.slice(-2)).toEqual(['b', 'a']);
     expect(looked).toBeLessThan(200_000);
   });
@@ -358,9 +366,9 @@ describe('long speaker notes scaled to fit their page', () => {
     const text = Array.from({ length: 20_000 }, (_, k) => `word${k % 10}`).join(' ');
     let got = 0;
     const own = Array.prototype.flatMap;
-    vi.spyOn(Array.prototype, 'flatMap').mockImplementation(function (this: unknown[], ...a: unknown[]) { got += this.length; return (own as (...x: unknown[]) => unknown[]).apply(this, a); } as never);
+    Array.prototype.flatMap = function (this: unknown[], ...a: unknown[]) { got += this.length; return (own as (...x: unknown[]) => unknown[]).apply(this, a); } as never;
     notesPagesSvg({} as never, { w: 960, h: 540 }, '<svg/>', { text }, 1, (s, z) => s.length * z * 0.5, (s) => s, { long: 'shrink', formatted: false });
-    vi.restoreAllMocks();
+    Array.prototype.flatMap = own;
     expect(got).toBeLessThan(200_000);
   });
 });

@@ -33,6 +33,7 @@ function placesIn(top: Element): Held[] {
 /** The numbers along x (0) or y (1) of an object's places. */
 function along(held: readonly Held[], axis: 0 | 1): number[] {
   const out: number[] = [];
+  // bounded: the step is 2 or 3
   for (const h of held) for (let i = axis; i < h.v.length; i += h.step) out.push(h.v[i]);
   return out;
 }
