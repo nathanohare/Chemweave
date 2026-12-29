@@ -134,9 +134,8 @@ describe('Messages ▸ the wording check\'s Settings pages', () => {
     const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8');
     const pages = main.slice(main.indexOf('const SETTINGS_PAGES: SettingsPage[] = ['), main.indexOf('\n];', main.indexOf('const SETTINGS_PAGES: SettingsPage[] = [')));
     const titles = [...pages.matchAll(/\btitle: '([^']+)'/g)].map((m) => m[1]);
-    const { APPS_PAGE_TITLE } = await import('../src/ui/file-types-page');
     expect(titles.length).toBeGreaterThan(10);
-    expect(lint.SETTINGS_PAGE_NAMES).toEqual([...titles, APPS_PAGE_TITLE]);
+    expect(lint.SETTINGS_PAGE_NAMES).toEqual(titles);
     const rule = lint.BANNED.find((b) => b.use === 'the name of a real page of Edit ▸ Settings')!;
     expect(rule.re.source).toContain(`(?!(?:${lint.SETTINGS_PAGE_NAMES.join('|')})(?![\\w-]| [A-Z]))`);
   });
