@@ -508,13 +508,20 @@ class Compiler {
     if (!this.styles[id]) {
       const s: NamedStyle = { ...this.styles.Normal, id, name: listed ? `SI Compound ${level}` : 'SI Compound', ...SI_COMPOUND_LOOK, keepNext: true, next: 'Normal', custom: true };
       if (listed) s.outline = level;
-      this.styles[id] = s;
+      this.styles[id] = this.asSet(s);
     }
     return id;
   }
 
+  /** One of the SI's own styles with its changes in Project Settings ▸ Styles: on it before any text is written in it. */
+  private asSet(s: NamedStyle): NamedStyle {
+    const styles = { [s.id]: s };
+    applyStyleLooks(styles, this.styleLooks);
+    return styles[s.id];
+  }
+
   private plainStyle(id: string, name: string, more: Partial<NamedStyle>): string {
-    if (!this.styles[id]) this.styles[id] = { ...this.styles.Normal, id, name, next: 'Normal', custom: true, ...more };
+    if (!this.styles[id]) this.styles[id] = this.asSet({ ...this.styles.Normal, id, name, next: 'Normal', custom: true, ...more });
     return id;
   }
 
@@ -1081,7 +1088,8 @@ class Compiler {
     const st = got && 'o' in got ? got : null;
     const placed = st && st.float ? st : null;
     if (placed?.top === 'title') this.pendingFloat = { o: placed.o, compound: c.id };
-    this.para(block.title, { style: this.compoundStyle(level, this.lists.compounds), marks: [compoundBookmark(c.id)] }, where);
+    // (bold or not is its style's to say)
+    this.para(block.title.map((r) => ({ ...r, bold: undefined })), { style: this.compoundStyle(level, this.lists.compounds), marks: [compoundBookmark(c.id)] }, where);
     this.targets.push({ key: c.id, kind: 'compound', label: id, caption: printedName(c), mark: compoundBookmark(c.id) });
     if (placed?.top === 'below') this.pendingFloat = { o: placed.o, compound: c.id };
     else if (st && !placed) {
