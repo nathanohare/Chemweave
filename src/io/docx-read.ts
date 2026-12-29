@@ -4219,7 +4219,7 @@ class DocxReader {
       // a bookmark's page, or "above" or "below" it: a field showing it
       else if (marked && (ref.page || ref.above)) this.objects[ref.id] = { kind: 'field', code: ref.page ? 'pageref' : 'abovebelow', target: ref.mark };
       // a bookmark's text, when it is its whole paragraph (else Word's text, as a bookmark here is a paragraph)
-      else if (marked && ref.text.trim() && ([markText, labels.paras, said].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? []))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
+      else if (marked && ref.text.trim() && ([between.get(ref.mark.toLowerCase())?.some((x) => x.trim()) ? new Map<string, string>() : markText, labels.paras, said].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? []))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
       else { plain.set(ref.id, ref.text); delete this.objects[ref.id]; }
     }
     // (one showing a paragraph's number, a heading's say: Word's field, showing the number Word last gave it, so Word still updates it)

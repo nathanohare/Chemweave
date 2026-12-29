@@ -10,7 +10,7 @@ import { allTexts, innerMapped, isCutCell, movedBetween, stillCut, noteCopied, o
 import type { LinkPlace } from '../links';
 import type { DocObject, DocText, HeaderFooter, HfKey } from './document';
 import { innerMarks, type InnerPlace } from './inner-objects';
-import { tocEntries, tocMarkPara } from './toc';
+import { entryMarkPlace, tocEntries, tocMarkPara } from './toc';
 
 /** Word's built-in bookmark for the start of the document. */
 export const TOP = '_top';
@@ -161,7 +161,7 @@ export function bookmarkPara(t: Marked, name: string): number {
   const at = firstMarks(t.paras).get(low);
   if (at !== undefined) return at;
   // a contents line's link to its heading (made from the heading's paragraph, see tocMark); looked for before the cells, which cost a walk of the text
-  const head = tocMarkPara(name);
+  const head = entryMarkPlace(name)?.para ?? tocMarkPara(name);
   if (head >= 0 && head < t.paras.length) return head;
   return cellFirst(cellBookmarks(t)).get(low) ?? cellFirst(hfBookmarks(t)).get(low) ?? -1;
 }
@@ -170,7 +170,7 @@ export function bookmarkPara(t: Marked, name: string): number {
 export function bookmarkInner(t: Marked, name: string): InnerPlace | null {
   const low = name.toLowerCase();
   if (firstMarks(t.paras).has(low)) return null;
-  return cellBookmarks(t).find((b) => b.name.toLowerCase() === low)?.inner ?? null;
+  return cellBookmarks(t).find((b) => b.name.toLowerCase() === low)?.inner ?? entryMarkPlace(name)?.inner ?? null;
 }
 
 /** The paragraphs with one bookmark more or fewer. */

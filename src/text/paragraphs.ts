@@ -514,7 +514,7 @@ export function numberLabel(n: number, level: number): string {
 }
 
 /** Each paragraph's bullet or number (null for none), and whether a numbered list starts again there (at its top level); a numbered one's number at its level (n). */
-export interface ListInfo { marker: string | null; start: boolean; n?: number }
+export interface ListInfo { marker: string | null; start: boolean; n?: number; /** How many items its level has come to: a number's own, and a bullet's, which the number of an item below it counts (2.1). */ count?: number }
 
 /**
  * A number as one of PowerPoint's numbering types (a:buAutoNum's type: arabicPeriod, alphaUcParenR,
@@ -577,9 +577,9 @@ export class ListCounter {
     counts.length = level + 1;
     kinds.length = level + 1;
     ats.length = level + 1;
-    if (p.list === 'bullet') return { marker: p.bullet || BULLETS[level % BULLETS.length], start: false };
+    if (p.list === 'bullet') return { marker: p.bullet || BULLETS[level % BULLETS.length], start: false, count: counts[level] };
     const own = p.numType ? autoNumLabel(p.numType, counts[level]) : null;
-    return { marker: own ?? schemeLabel(schemeOf(p.scheme), level, counts), start: level === 0 && counts[0] === (at !== undefined && at !== 1 ? at : 1), n: counts[level] };
+    return { marker: own ?? schemeLabel(schemeOf(p.scheme), level, counts), start: level === 0 && counts[0] === (at !== undefined && at !== 1 ? at : 1), n: counts[level], count: counts[level] };
   }
 }
 

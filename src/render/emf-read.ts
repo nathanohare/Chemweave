@@ -550,6 +550,21 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     const c = parseInt(s.brush.color.slice(1), 16);
     return [c >> 16, (c >> 8) & 255, c & 255].map((v) => Math.round(255 - (255 - v) * s.brush.opacity));
   };
+  /** An operation that takes no bitmap but works on what is there (what is under it turned over, DSTINVERT; the brush XORed on, PATINVERT): on what the records before it made in the same place, or on the page while it is white. Over a drawing, which isn't known here, nothing. */
+  const onWhatIsThere = (place: M, op: number): void => {
+    if (pending) flush();
+    const key = mul(place, T).map(num).join(' ');
+    const under = ground && ground.at === body.length && ground.place === key && ground.clip === s.clip ? ground : null;
+    if (!under && drawn) return;
+    const on = under ?? { rgba: new Uint8Array(4), blank: true, place: key, w: 1, h: 1, clip: s.clip, at: 0 }, r = rasterOp(op, brushColor());
+    if (r.idle || !room(on.w * on.h)) return;
+    for (let i = 0; i < on.rgba.length; i += 4) combineAt(on, i, r, on.rgba);
+    const el = `<image width="1" height="1" preserveAspectRatio="none" transform="matrix(${key})" href="data:image/png;base64,${base64(rgbaToPng(shownPixels(on), on.w, on.h))}"/>`;
+    if (under) body[body.length - 1] = el;
+    else { put(el); images++; }
+    on.at = body.length;
+    ground = on;
+  };
   /** Draw the bitmap `rgba` on `on` as a record with a mask does: its own operation where the mask is 1, the mask's where it is 0. False when the mask can't be read: then nothing is drawn, not all of it. */
   const masked = (on: Ground, rgba: Uint8Array, w: number, h: number, op: number, m: BlitMask, off: number, size: number): boolean => {
     const bits = maskBits(off, size, m);
@@ -600,6 +615,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       else if (op === 0xff) fill(area, { color: '#ffffff', opacity: 1 });
       else if (op === 0xf0) fill(area);
       else if (op === 0x0f) { const c = brushColor(); if (c) fill(area, { color: `#${c.map((v) => (255 - v).toString(16).padStart(2, '0')).join('')}`, opacity: 1 }); }
+      else if (op !== 0xaa) onWhatIsThere(place, op);
       return;
     }
     if (bmiOff + bmiSize > size || bitsOff + bitsSize > size) return;
