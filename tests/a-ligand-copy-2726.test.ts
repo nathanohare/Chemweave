@@ -4,7 +4,7 @@
 // is drawn on its metal.
 import { createRequire } from 'node:module';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Selection } from '../src/editor/editor';
+import { Editor, type Selection } from '../src/editor/editor';
 import { addChiralFlag } from '../src/chem/chiral-flag';
 import { smilesMolfile } from '../src/chem/molfile';
 import { polymerForm } from '../src/chem/polymer-smiles';
@@ -14,6 +14,7 @@ import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { copiedDrawing, readAsIn, withoutLeftOut } from '../src/io/extract-drawing';
 import { Doc, type BondDisplay } from '../src/model';
+import { Renderer } from '../src/render/renderer';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 // (jsdom has no canvas)
@@ -427,6 +428,16 @@ describe('the SMILES of an ordinary Copy', () => {
       const without = await allWays(doc, own), all = await allWays(doc, [...own, h]);
       expect(all[0], `${joined} ${mark} ${at} ${marked}`).toMatch(/P@/);
       expect([...without, ...all], `${joined} ${mark} ${at} ${marked}`).toEqual(Array.from({ length: 8 }, () => all[0]));
+      // (and with the bond to the metal Shift+clicked out, the metal selected or not)
+      const metal = [...doc.atoms.values()].find((a) => a.z === 46)!.id, leftOut = new Set([doc.bondBetween(own[0], metal)!.id]);
+      for (const ids of [own, [...own, metal]]) for (const smiles of await both(doc, picked(ids, { leftOut }))) expect(smiles.split('.').sort().find((s) => /P(?!d)/.test(s)), `${joined} ${mark} ${at} ${marked}`).toBe(all[0]);
+      // Cut takes the hydrogen with it, so it isn't in the copy and left in the drawing too
+      const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+      host.append(scene, overlay);
+      const ed = new Editor(doc, new Renderer(scene, overlay), host);
+      ed.paused = true;
+      ed.sel = picked(own);
+      expect([...ed.cutTargets().took.atoms].sort((a, b) => a - b), `${joined} ${mark} ${at} ${marked}`).toEqual([...own, h].sort((a, b) => a - b));
     }
   });
 

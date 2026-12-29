@@ -36,11 +36,12 @@ export function hydrogensHeldBy(doc: Doc, ids: ReadonlySet<number>, leftOut?: Re
   const out: number[] = [];
   for (const id of ids) {
     const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !contactBond(b)), far = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
-    const missing = bonds.filter((b) => !ids.has(far(b)));
+    // (a bond taken out of the selection counts as one to an atom that isn't in it)
+    const missing = bonds.filter((b) => !ids.has(far(b)) || !!leftOut?.has(b.id));
     if (missing.length < 2 || !isPyramidal(doc, id) || !bonds.some((b) => isWedge(b.display) && b.a1 === id)) continue;
     const isH = (b: Bond) => { const h = doc.atoms.get(far(b))!; return !h.multi && doc.degree(h.id) === 1 && (h.z === 1 && !h.label || ['H', 'D', 'T'].includes(h.label ?? '')); };
     const hs = missing.filter(isH), rest = missing.filter((b) => !isH(b));
-    if (hs.length && rest.length && rest.every((b) => !leftOut?.has(b.id) && holdsLonePair(doc, id, b))) out.push(...hs.map(far));
+    if (hs.length && rest.length && rest.every((b) => holdsLonePair(doc, id, b))) for (const b of hs) if (!ids.has(far(b))) out.push(far(b));
   }
   return out;
 }
