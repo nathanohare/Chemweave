@@ -235,6 +235,51 @@ const BRACKETS_FIRST = /[([]\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:
 /** What says that a ratio is one of another time or material. */
 const NOT_NOW = /\b(?:before|prior|crude|from|starting)\b/i;
 
+/** A label of an ee, er or dr, its brackets, what joins them to what comes next, and the value after them: "ee (HPLC) = 99%", "ee (starting material 95% ee) => 99% ee", "dr (from crude NMR) =>20:1". */
+const AFTER_NOTE = /((?:^|[^A-Za-z.])(?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)(?![A-Za-z]))\s?(\((?:[^()]|\([^()]{0,40}\)){1,160}\))(\s?(?:=>|[-–—=]{0,2}>|→|[=:≥≤<]|(?:of|is|was)\s)?\s?)((?:[<>≥≤]\s?)?(?:[-−–]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}))(?!\.?\d|[A-Za-z])(\s?(?:e\.\s?e\.|ee(?![A-Za-z])|[ed]\.\s?r\.|[ed]r(?![A-Za-z])))?/gi;
+/** A label with how an ee was measured before it in its brackets: "ee (HPLC: 99%)". (HOW_INSIDE is that of a ratio.) */
+const EE_INSIDE = /((?:^|[^A-Za-z.])(?:e\.\s?e\.|ee|enantiomeric\sexcess)(?![A-Za-z]))\s?\(\s?((?:(?:by|via|chiral)\s){0,2}(?:HPLC|UPLC|SFC|GC|LC|NMR)(?:[\s-]MS)?(?:\sanalysis)?)\s?:\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?\s?%)\s?\)/gi;
+/** What brackets after a label say when they are of another material or time, which has a value of its own there. */
+const NOTE_OF_ANOTHER = /\b(?:starting\smaterial|precursor|from|using|before|prior)\b/i;
+/** An ee, er or dr with its value in brackets: "95% ee", "90:10 er", "starting material 95%". */
+const NOTE_VALUE = /\d\s?%\s?(?:e\.?\s?e|d\.?\s?e)(?![A-Za-z])|\d\s?:\s?\d{1,3}(?:[.,]\d{1,3})?\s?[ed]\.?\s?r(?![A-Za-z])|(?:^|[^A-Za-z])(?:ee|[ed]r)\s?[=:]?\s?\d/i;
+/** How a value was measured. */
+const NOTE_METHOD = /\b(?:HPLC|UPLC|SFC|GC|LC|NMR|chiral\w*|Mosher)(?![a-z])/i;
+
+/**
+ * The text with the value of an ee, er or dr put before the brackets that stand between it and its label, as many characters: "ee (HPLC) =>99%" as
+ * "ee=>99% (HPLC)", "ee (starting material 95% ee) => 99% ee" as "ee = 99% (starting material 95% ee)". Every reader of an ee, er or dr in Import SI
+ * reads this text, so that they agree on which value the label has. Brackets that say neither how it was measured nor another material's value are left.
+ */
+export function valuesFirst(text: string): string {
+  if (!text.includes('(')) return text;
+  return text
+    .replace(AFTER_NOTE, (m, label: string, note: string, joint: string, value: string, own: string | undefined, at: number, all: string) => {
+      const ratio = !value.includes('%'), name = label.replace(/[^A-Za-z]/g, '').toLowerCase(), after = all.slice(at + m.length, at + m.length + NEXT_REACH), inside = note.slice(1, -1);
+      // (the value must be of the label's kind, and no other label's: "ee (HPLC) 10:1 dr", "dr (NMR) 94% ee", "ee (HPLC) 90% yield")
+      if (ratio === (name === 'ee' || name.endsWith('excess'))) return m;
+      if (own && own.replace(/[^A-Za-z]/g, '').toLowerCase() !== (name === 'ee' || name.endsWith('excess') ? 'ee' : name.startsWith('d') ? 'dr' : 'er')) return m;
+      if (!own && (LABEL_NEXT.test(after) || OTHER_NEXT.test(after) || /^\s?(?:de(?![A-Za-z])|d\.\s?e|yield|conv|pur|brsm|isolated|[A-Za-z]{0,3}-?[A-Z][A-Za-z]*(?:OH|CN|O2))/.test(after))) return m;
+      // (nor has the label one before it: "94% ee (HPLC) 10%", "97:3 er (HPLC) 90:10")
+      const before = /(.{0,12}?)[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:[.,]\d{1,3})?)\s?[)\]]?\s?$/s.exec(all.slice(Math.max(0, at - 36), at + (/^[^A-Za-z]/.test(label) ? 1 : 0)));
+      if (before && !(ratio ? LABEL_LAST : /(?:^|[^A-Za-z])(?:ee|e\.\s?e\.)\s?[=:]?\s?$/i).test(before[1].replace(/[([]\s?$/, '')) && !/[.,;]\s?$/.test(all.slice(Math.max(0, at - 2), at + 1))) return m;
+      const another = NOTE_VALUE.test(inside) || (NOTE_OF_ANOTHER.test(inside) && /\d\s?(?:%|:\s?\d)/.test(inside));
+      // (of an eluent or a time with no value, "er (hexanes) 90:10", "ee (starting material) = 95%", nothing is known)
+      if (!another && (!NOTE_METHOD.test(inside) || (NOTE_OF_ANOTHER.test(inside) && !/^from\s(?:the\s)?(?:crude|NMR|[\d¹³¹⁹]{1,3}[HCFP]\s?NMR|HPLC|SFC|GC)/i.test(inside)))) return m;
+      if (another && !NOTE_OF_ANOTHER.test(inside)) return m;
+      // (typed with no space, "=>" is "at least" or "more than" after how it was measured, and an arrow after another material's value)
+      const sign = !another && /[<>≥≤]/.test(joint) && !/[-–—]{1,2}>/.test(joint) && !/^[<>≥≤]/.test(value) ? /[<>≥≤]/.exec(joint)![0] : '';
+      const said = `=${sign}${value.trim()}`, room = m.length - label.length - said.length - note.length;
+      if (room < 0) return m;
+      // (the readers know one space at most round "=": what room is left stays in the brackets)
+      return `${label}${room > 1 ? ' ' : ''}${said}${room > 0 ? ' ' : ''}${note.slice(0, -1)}${' '.repeat(Math.max(0, room - 2))})`;
+    })
+    .replace(EE_INSIDE, (m, label: string, how: string, value: string) => {
+      const said = `=${value.trim()}`, room = m.length - label.length - said.length - how.length - 2;
+      return room < 0 ? m : `${label}${said}${room > 0 ? ' ' : ''}(${how}${' '.repeat(Math.max(0, room - 1))})`;
+    });
+}
+
 /**
  * The text with each dr and er in the form the readers know, as many characters: "10:1 D.R." as "10:1 d.r.", "er 97/3" as "er 97:3",
  * "er (97:3)" and "er of 97:3" as "er =97:3", "er (HPLC) 97:3" as "er=97:3 (HPLC)", "er (S/R = 3:97)" as "er =3:97 (S/R)", "(97:3) er" as "97:3 er".

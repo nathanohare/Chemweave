@@ -27,7 +27,7 @@ import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matching
 import { charBefore } from '../regex-behind';
 import { oneSpace, trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
-import { drBeforeLabel, drPattern, plainRatios, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios } from './dr';
+import { drBeforeLabel, drPattern, plainRatios, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios, valuesFirst } from './dr';
 import { goesOnAsSentence } from './caption-sentence';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1214,12 +1214,12 @@ export function parseEa(textIn: string): Values {
 }
 
 /** The label of an ee, er or dr that has no value yet, with how it was measured in brackets: what stands before the "=>" of "ee =>99%" and "ee (HPLC) =>99%", not of "95% ee =>" or "ee (95%) =>". */
-const LABEL_WAITS = /(?:^|[^A-Za-z\d%\s])\s*(?:[A-Za-z]+\s)*(?:[ed][er]|[ed]\.\s?r\.|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)\s?(?:\((?!\s?(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?[%:]|(?:was|from|before|prior)\s))[^()]{1,80}\)\s?)?$/i;
+const LABEL_WAITS = /(?:^|[^A-Za-z\d%\s])\s*(?:[A-Za-z]+\s)*(?:[ed][er]|[ed]\.\s?r\.|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)\s?(?:\((?!\s?(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?[%:]|(?:was|from|before|prior)\s|[^()]{0,80}(?:\d\s?%\s?e\.?\s?e|\d\s?:\s?\d{1,3}(?:\.\d{1,3})?\s?[ed]\.?\s?r)(?![A-Za-z])))[^()]{1,80}\)\s?)?$/i;
 /** A text with each typed arrow, "->", "-->" or "=>", as →, whose ">" is no "more than" ("starting material (95% ee) -> 99% ee"); not the one of "ee =>99%". As many characters. */
 const arrowsRead = (text: string): string => text
   .replace(/[-–—=]{1,3}>/g, (m, at: number, all: string) => (m === '=>' && LABEL_WAITS.test(all.slice(Math.max(0, at - 120), at)) ? m : `→${' '.repeat(m.length - 1)}`));
-/** A text as an ee, er or dr is read from it: a ratio's comma as its point, no long runs of digits, and arrows as →. As many characters. */
-const selectivityText = (text: string): string => arrowsRead(ratioPoints(noLongDigits(text)));
+/** A text as an ee, er or dr is read from it: a ratio's comma as its point, no long runs of digits, each value beside its label (valuesFirst), and arrows as →. As many characters. */
+const selectivityText = (text: string): string => arrowsRead(ratioPoints(valuesFirst(noLongDigits(text))));
 
 /** A dr with its label before it, all its parts ("dr 90:5:5"). */
 const DR_LABELLED = rx(`(?:d\\.\\s?r\\.|dr\\.?)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*${drPattern('\\d+(?:\\.\\d+)?')})`, '', ownAfter, false);
@@ -1315,12 +1315,16 @@ function eeStart(text: string, at: number): number {
   return number && minusBefore(text, at, number).includes('−') ? at - /[<≤>≥]?\s?(?:−\s?|[-–])$/.exec(text.slice(Math.max(0, at - 6), at))![0].length : at;
 }
 
+/** The end of a text inside the brackets of an ee that has its label and value before them, "ee = 99% (starting material ". */
+const LABELLED_EE = /(?:^|[^A-Za-z.])(?:ee|e\.\s?e\.)\s?[=:]?\s?[<≤>≥]?\s?[-−–]?\s?\d{1,3}(?:\.\d{1,3})?\s?%\s?\((?:[^()]|\([^()]{0,40}\)){0,160}$/;
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   const text = selectivityText(oneSpace(textIn));
   const value: Values = {};
   let m = search(rx('(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*(?:ee\\b|e\\.\\s?e\\.)'), text);
+  // (a label with its value before that one has it: "ee = 99% (starting material 95% ee)")
+  if (m && LABELLED_EE.test(text.slice(Math.max(0, m.index - 200), m.index))) m = null;
   if (m) value.value = minusBefore(text, m.index, m.group('v')!) + '% ee';
   else {
     // (an ee's minus, for the other enantiomer: "ee = −94%"; a hyphen or a dash is one only after "=" or ":", "ee – 94%" has a dash)
@@ -1384,7 +1388,7 @@ function drSpans(text: string, dr: string): { value: [number, number][]; method:
 }
 
 /** Brackets that say what a compound was made from: a dr or er in them is not its own, "94% ee (from 10:1 dr starting material)". */
-const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|using)\s[^()]{0,200}\)/gi;
+const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|using)\s(?!(?:the\s)?(?:crude\s)?(?:[\d¹³⁹]{1,3}[HCFP]\s)?(?:NMR|HPLC|SFC|GC)(?![A-Za-z]))[^()]{0,200}\)/gi;
 /** The same in a sentence, up to a comma, an arrow or its end: "prepared from 2a (10:1 dr)", "using 2a of 10:1 dr", "the starting material had 10:1 dr". Not what a ratio was measured from. */
 const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:from|using)|from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|[^.,;()→⟶⇒]){1,120}/gi;
 /** A ratio or ee of another time, "10:1 dr before recrystallization", or of another material, "10:1 dr starting material". */
@@ -1681,7 +1685,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
   const values = into.values;
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
   const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(textIn)));
-  const text = ratioPoints(plainRatios(raw)), kept = into.unrecognised.length;
+  const text = ratioPoints(plainRatios(valuesFirst(raw))), kept = into.unrecognised.length;
   const spans = itemSpans(text);
   const prefix = spans.length ? text.slice(0, spans[0][1]) : text;
   let labelNext = '';
@@ -1732,7 +1736,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     let from = 0;
     into.unrecognised = into.unrecognised.map((t, k) => {
       const own = t.replace(/\.$/, ''), after = k < kept ? -1 : text.indexOf(own, from), at = k < kept || after >= 0 ? after : text.indexOf(own);
-      if (at < 0) return t;
+      if (at < 0) return t.replace(/\s+\)/g, ')');
       from = at;
       const printed = asPrinted(raw, at, own);
       return printed + (printed.endsWith('.') ? '' : t.slice(own.length));
@@ -2576,13 +2580,21 @@ function link(c: ImportedCompound, gp: ImportedGP, sentence: string, values: Rec
 }
 
 const LABEL = rx(`${STEREO}(?P<id>${ANY_ID})${STEREO_AFTER}`);
+/** The same round an ID written as no other label is, Int-4b or s12. */
+const LABEL_OF_SI = rx(`${STEREO}(?P<id>[A-Za-z]{1,4}-?\\d{1,3}[A-Za-z]{0,3}[′'″‴]*(?:-[A-Z][A-Za-z]{0,3})?)${STEREO_AFTER}`);
+
+/** The compound ID of a structure label, without its stereo prefix or what says the same after it, or null for another text. */
+function labelId(textIn: string, series?: ReadonlySet<string>): string | null {
+  const text = strip(textIn), m = fullmatch(LABEL, text);
+  if (m) return capitalFits(m.group('id')!, series) ? m.group('id')! : null;
+  if (series?.has(text)) return text;
+  // (only where the SI has it, or has it without the label's prime, "Int-4b′")
+  const id = fullmatch(LABEL_OF_SI, text)?.group('id');
+  return id && (series?.has(id) || series?.has(id.replace(/[′'″‴]+/, ''))) ? id : null;
+}
 
 /** A structure label: a compound ID (with its stereo prefix). `series`: the capitalSeries of the SI's compounds. */
-export const isIdLabel = (text: string, series?: ReadonlySet<string>): boolean => {
-  const m = fullmatch(LABEL, strip(text));
-  // (one written as no other label is, Int-4b or s12, only where the SI has it)
-  return m ? capitalFits(m.group('id')!, series) : !!series?.has(strip(text));
-};
+export const isIdLabel = (text: string, series?: ReadonlySet<string>): boolean => labelId(text, series) !== null;
 
-/** A structure label's compound ID without its stereo prefix ("(S)-3a" → "3a"), as a compound heading's ID is. */
-export const bareId = (text: string): string => fullmatch(LABEL, strip(text))?.group('id') ?? strip(text);
+/** A structure label's compound ID without its stereo prefix ("(S)-3a" → "3a", "(S)-Int-4b" → "Int-4b"), as a compound heading's ID is. */
+export const bareId = (text: string, series?: ReadonlySet<string>): string => labelId(text, series) ?? fullmatch(LABEL, strip(text))?.group('id') ?? strip(text);

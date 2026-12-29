@@ -141,6 +141,37 @@ const FOOT = () => guarded(/(?<f>[a-h])\b|\[(?<g>[a-h])\](?![A-Za-z])|\^(?<h>[a-
 const DESCRIPTOR = String.raw`\d*[RSEZ]\*?`;
 export const ID_PREFIX = String.raw`(?:\((?:[±+-]|${DESCRIPTOR}(?:,\s*${DESCRIPTOR})*|rac|rel)\)-|ent-|rac-|rel-|cis-|trans-|meso-|syn-|anti-)`;
 export const ID_RE = new RegExp(String.raw`^${ID_PREFIX}?(?:S|SI-)?\d{1,3}[a-z]{0,3}'*$`);
+/** An ID with capital letters after its number, "3A", "S4B", "(S)-3A": one only where capitalIdFits says so ("2H", "1M" and "4A MS" are none). */
+const CAPITAL_ID_RE = new RegExp(String.raw`^(${ID_PREFIX}?(?:S|SI-)?)(\d{1,3})([A-Z]{1,2})'*$`);
+/** What names compounds before their IDs. */
+const COMPOUND_WORD = /^\(?(?:compounds?|cmpds?\.?|products?|substrates?|intermediates?|adducts?|isomers?|diastereomers?|enantiomers?|derivatives?|analog(?:ue)?s?|precursors?|ligands?|catalysts?)$/i;
+/** What is numbered or measured with a number and a capital letter and is no compound. (NO_COMPOUND in si-import.ts is that of a heading.) */
+const NO_COMPOUND_WORD = /^\(?(?:tables?|schemes?|figures?|figs?\.?|charts?|panels?|parts?|entry|entries|steps?|pages?|sections?|methods?|procedures?|protocols?|routes?|paths?|pathways?|conditions?|batch(?:es)?|samples?|runs?|lanes?|fractions?|buffers?|refs?\.?|sieves?|MS|zeolites?|current|at)$/i;
+const NO_COMPOUND_AFTER = /^(?:MS|M\.S\.|mol\.?|molecular|sieves?|zeolites?|NMR|current|amperes?|columns?|pores?|filters?)\b/i;
+/** Atoms' nuclei, and amounts typed in capitals. */
+const NO_CAPITAL_ID = /^(?:1[01]B|13C|1[57]N|1[78]O|1H|2H|3H|19F|31P|\d+(?:[MK]G|ML|[MN]M|HZ|EQ|MS|PM|AM|MM))$/;
+
+/**
+ * Whether the word `at` of a text, "3A", is a compound's ID: after "compound" or "product", or in a list after it ("compounds 3A, 3B and 3C"), with a stereo
+ * prefix or an S; A and B anywhere but beside what numbers something else ("Figures 2A and 2B", "4A MS"); any letter where the same text has that number with
+ * an ID's A or B, or where its value stands right after it at the text's start ("3C, 92%").
+ */
+function capitalIdFits(toks: readonly string[], at: number): boolean {
+  const bare = (t: string | undefined): string => trimChars(t ?? '', '()[].,;:');
+  const m = CAPITAL_ID_RE.exec(bare(toks[at]).replace(/^(?=[^()]{0,30}\)-)/, '('));
+  if (!m || NO_CAPITAL_ID.test(m[2] + m[3]) || NO_COMPOUND_AFTER.test(toks[at + 1] ?? '')) return false;
+  let k = at - 1;
+  // bounded: each pass goes one word back, over the other IDs of the list
+  while (k >= 0 && (/^(?:and|or|to|through|&|-)$/i.test(toks[k]) || ID_RE.test(bare(toks[k])) || CAPITAL_ID_RE.test(bare(toks[k])))) k--;
+  const head = toks[k] ?? '';
+  if (COMPOUND_WORD.test(head)) return true;
+  if (NO_COMPOUND_WORD.test(head)) return false;
+  if (m[1] || /^[AB]$/.test(m[3])) return true;
+  if (at === 0 && !/^[HMKNVW]$/.test(m[3]) && /^[~≈<>≥≤]?\d{1,3}(?:\.\d+)?%/.test(toks[1] ?? '')) return true;
+  return toks.some((t, n) => n !== at && (bare(t) === `${m[2]}A` || bare(t) === `${m[2]}B`) && capitalIdFits(toks, n));
+}
+/** Whether an ID has a letter after its number, "3c" or "3C": more of a label than a bare number. */
+const LETTERED = /\d[A-Za-z]/;
 const NOT_ID_BEFORE = /(table|scheme|figure|fig\.?|entry|entries|ref\.?|refs\.?|eq\.?|equiv\.?|step|chart|page|ca\.?|n\s*=|section|sections)$/i;
 
 const all = (re: RegExp, text: string): RegExpExecArray[] => { re.lastIndex = 0; const out: RegExpExecArray[] = []; let m; while ((m = re.exec(text))) { out.push(m); if (!m[0].length) re.lastIndex++; } return out; };
@@ -345,7 +376,7 @@ export function findIds(text: string): string[] {
     if (/^\d+\.$/.test(raw)) return; // "2. H2O": a numbered step
     let tok = trimEndChars(raw, '.,;:');
     if (!(tok.startsWith('(') && tok.includes(')-'))) tok = trimChars(tok, '()[]');
-    if (tok && ID_RE.test(tok) && !/^\d{4}$/.test(tok)) out.push(tok);
+    if (tok && ((ID_RE.test(tok) && !/^\d{4}$/.test(tok)) || (CAPITAL_ID_RE.test(tok) && capitalIdFits(toks, n)))) out.push(tok);
   });
   return out;
 }
@@ -353,7 +384,7 @@ export function findIds(text: string): string[] {
 /** Most label-like first: bold, then letter-suffixed (3c), then bare. */
 export function rankIds(ids: string[], bold: readonly string[] = []): string[] {
   const u = uniq(ids);
-  const score = (i: string): number[] => [bold.includes(i) ? 0 : 1, /\d[a-z]/.test(i) ? 0 : 1, u.indexOf(i)];
+  const score = (i: string): number[] => [bold.includes(i) ? 0 : 1, LETTERED.test(i) ? 0 : 1, u.indexOf(i)];
   return [...u].sort((a, b) => { const x = score(a), y = score(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
 }
 
@@ -385,7 +416,7 @@ export function singleLabel(text: string, ids: string[]): string {
   const clean = splitFootnotes(normalize(text))[0];
   const outside = findIds(clean.replace(/\([^()]*\)/g, ' ')).filter((i) => ids.includes(i));
   for (const pool of [outside, ids]) {
-    const lettered = uniq(pool).filter((i) => /\d[a-z]/.test(i));
+    const lettered = uniq(pool).filter((i) => LETTERED.test(i));
     if (lettered.length === 1) return lettered[0];
   }
   return '';
@@ -782,7 +813,7 @@ export function rowFields(cells: Record<string, string>): Values {
       if (m) vv = (minus ? (/([<>≥≤])\s*[-−–]$/.exec(vv.slice(0, m.index))?.[1] ?? '') + '−' : '') + m[0].replace(/\s+/g, '').replace(',', '.');
     }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;
-    if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(vv)); vv = ids.length ? ids[0] : vv; }
+    if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(`product ${vv}`)); vv = ids.length ? ids[0] : vv; }
     parsed[f] = vv;
     if (notes.length) pushAll((parsed.footnotes ??= []) as string[], notes);
   }
@@ -810,7 +841,7 @@ export function tableRecords(table: Table): Rec[] {
   const out: Rec[] = [];
   for (const f of rows) {
     const pid = String(f.product_id ?? '');
-    if (!pid || !ID_RE.test(pid)) continue;
+    if (!pid || !(ID_RE.test(pid) || CAPITAL_ID_RE.test(pid))) continue;
     const rec: Rec = { ids: [pid], text: Object.entries(f).filter(([k]) => k !== 'footnotes').map(([k, v]) => `${k}: ${String(v)}`).join(' | '), entry: f.entry ?? '' };
     if (ids.filter((x) => x === pid).length === 1) {
       for (const k of ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion']) {
@@ -1090,7 +1121,7 @@ export function namesWithIds(text: string): [string, string][] {
   const out: [string, string][] = [];
   for (const m of all(/\(\s*([^()\s,;]{1,14})\s*\)/g, t)) {
     const label = m[1];
-    if (!ID_RE.test(label) || (/^\d+$/.test(label) && label.length > 2)) continue;
+    if (!(ID_RE.test(label) || (CAPITAL_ID_RE.test(label) && findIds(`${t.slice(Math.max(0, m.index - 80), m.index)} ${label}`).includes(label))) || (/^\d+$/.test(label) && label.length > 2)) continue;
     const before = t.slice(0, m.index).trimEnd();
     const ws = before.split(' ');
     if (!ws.length || !ws[ws.length - 1]) continue;
@@ -1118,7 +1149,7 @@ export function sentenceRecords(text: string): Rec[] {
   for (const sentence of t.split(after(/\s+(?=[A-Z(])/, /[.;]/))) {
     if (NOT_SCOPE_SENTENCE.test(sentence)) continue;
     const [clean, notes] = splitFootnotes(sentence);
-    const ids = new Set(findIds(clean).filter((i) => /\d[a-z]/.test(i)));
+    const ids = new Set(findIds(clean).filter((i) => LETTERED.test(i)));
     if (ids.size !== 1) continue;
     const vals = parseValues(clean);
     delete vals.yield_assumed;
@@ -1133,7 +1164,9 @@ export function sentenceRecords(text: string): Rec[] {
 
 /** IDs mentioned in running text in a way that is clearly a compound: "(3a)", "compound 3h", "products 3a–3f" (the first). */
 export function mentionedIds(text: string): Set<string> {
-  return new Set(all(/(?:\b[Cc]ompounds?\s+|\b[Pp]roducts?\s+|\()((?:S|SI-)?\d{1,3}[a-z]{1,3}'*)(?=[\s),;.:]|$)/g, normalize(text)).map((m) => m[1]));
+  const t = normalize(text);
+  return new Set(all(/(?:\b[Cc]ompounds?\s+|\b[Pp]roducts?\s+|\()((?:S|SI-)?\d{1,3}(?:[a-z]{1,3}|[A-Z]{1,2})'*)(?=[\s),;.:]|$)/g, t)
+    .filter((m) => ID_RE.test(m[1]) || findIds(`${t.slice(Math.max(0, m.index - 80), m.index)} ${m[0]}`).includes(m[1])).map((m) => m[1]));
 }
 
 /** Every word of a text as an ID key (for "is this ID anywhere in the manuscript?"). */

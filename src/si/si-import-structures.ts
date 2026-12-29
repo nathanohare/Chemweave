@@ -132,7 +132,7 @@ export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'mo
     } else if (el.tagName === 't') {
       const text = textOf(el), box = boxOf(el);
       // (as a bare ID, as the compound headings give it: "(S)-3a" labels 3a)
-      if (text && box && isIdLabel(text, series)) labels.push({ text: bareId(text), box });
+      if (text && box && isIdLabel(text, series)) labels.push({ text: bareId(text, series), box });
     }
   }
   // each label goes to the nearest structure under it (or beside it); a structure takes only one label
@@ -154,7 +154,7 @@ export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'mo
 export function drawingLabels(cdxml: string, series?: ReadonlySet<string>): string[] {
   const root = parseCdxml(cdxml);
   if (!root || root.tagName === 'parsererror') return [];
-  return topLevel(root).filter((el) => el.tagName === 't').map(textOf).filter((t) => t && isIdLabel(t, series)).map(bareId);
+  return topLevel(root).filter((el) => el.tagName === 't').map(textOf).filter((t) => t && isIdLabel(t, series)).map((t) => bareId(t, series));
 }
 
 /** Fragments of a drawing as one molfile. */
