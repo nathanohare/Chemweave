@@ -146,7 +146,7 @@ function ordinaryLine(doc: Doc, a: Atom, lines: readonly Bond[]): Bond {
       if (bridges.has(c.id)) continue;
       const two = ends(c.id, on);
       bridges.set(c.id, two);
-      todo.push(...two);
+      todo.push(two[0], two[1]);
       if (bridges.size > MOST_BRIDGES) return lines[0];
     }
     near.set(m, mine.sort((p, q) => p - q));
