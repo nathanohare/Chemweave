@@ -530,7 +530,10 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
       }
     });
     // (a group typed with another R group in it, R1 = OR2, has that one's choice written in, or its drawing put on, as in the R-Group Table)
-    for (const [at, own] of typed) for (const id of fillLabels(tmp, [at], Object.fromEntries(Object.entries(values).filter(([l]) => l !== own)), L, failed)) {
+    // (the other choices, once for each R group)
+    const besides = new Map<string, Record<string, GroupValue>>();
+    for (const [, own] of typed) if (!besides.has(own)) besides.set(own, Object.fromEntries(Object.entries(values).filter(([l]) => l !== own)));
+    for (const [at, own] of typed) for (const id of fillLabels(tmp, [at], besides.get(own)!, L, failed)) {
       const label = tmp.atoms.get(id)?.label, v = label ? values[label] : undefined;
       if (isDrawnGroup(v)) { if (!graftGroup(tmp, id, v, L, put)) failed?.add(label!); }
       else if (v === 'H') tmp.updateAtom(id, { z: 1, isotope: 0, label: null, ...fresh });

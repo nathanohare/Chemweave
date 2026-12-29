@@ -3,7 +3,7 @@
 import type { Atom, Bond, Doc } from '../model';
 import { atomLabelGraph } from './labels';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
-import { alikeIn, elementWord, gradeOne, hash, readLewis, reasonFor, type Lewis, type Resonance } from './resonance';
+import { alikeFlat, alikeIn, elementWord, gradeOne, hash, readLewis, reasonFor, type Lewis, type Resonance } from './resonance';
 import type { Flow } from './resonance';
 import { stereoAnchor, stereoSense } from './stereo';
 
@@ -50,7 +50,7 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
     if (p !== undefined && q !== undefined && !base.bondBetween(p, q)) return no('There is a new single bond. Resonance never joins atoms that weren’t bonded.', [b.a1, b.a2]);
   }
 
-  const turned = [...map].find(([a, b]) => { const was = handOf(base, a, (id) => id), now = handOf(attempt, b, (id) => back.get(id) ?? -1); return was * now < 0; });
+  const turned = [...map].find(([a, b]) => { const was = handOf(base, a, (id) => id), now = handOf(attempt, b, (id) => back.get(id) ?? -1); return was * now < 0 && !twoAlike(r, a); });
   if (turned) return no('This stereocenter now points the other way, which makes it another molecule. Wedges stay as they are in resonance.', [turned[1]]);
 
   // (a bond that is double in the first structure, also where it is single in this one: the atoms stay where they are)
@@ -60,6 +60,14 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
     return was * now < 0;
   });
   if (flipped) return no('The groups on this double bond have changed sides, which makes it another molecule (E and Z). Nothing rotates about a double bond in resonance; only electrons move.', [map.get(flipped.a1)!, map.get(flipped.a2)!]);
+
+  // (nor drawn as either way round where the first structure says which: a wavy bond at a double bond)
+  const open = [...base.bonds.values()].find((b) => {
+    const p = map.get(b.a1)!, q = map.get(b.a2)!;
+    if (!holdsSides(base, b) || attempt.bondBetween(p, q)!.order !== 2 || !sideOf(base, b.a1, b.a2, (id) => id, (x, y) => alikeIn(r, x, y))) return false;
+    return [p, q].some((id) => (attempt.adj.get(id) ?? []).some((o) => wavy(attempt.bonds.get(o))));
+  });
+  if (open) return no('A wavy bond here says that the double bond is E or Z, or both, and the first structure says which. Draw a plain bond with the groups on the same sides as there.', [map.get(open.a1)!, map.get(open.a2)!]);
 
   const read = readLewis(r, attempt, map);
   if (read === null) return no('Draw it with single, double and triple bonds.');
@@ -135,6 +143,22 @@ function madeOf(a: Atom): string | null {
     mark = mark.map((m, i) => hash(`${m}(${around[i].sort().join(' ')})`));
   }
   return heavy.map((i) => mark[i]).sort().join(' ');
+}
+
+/**
+ * Has an atom two groups that are alike and on no ring with it, a CH's two methyls: no stereocenter, so a wedge to one of them says nothing? Not where a
+ * wedge stands on an atom of either group, which can make them two hands of one group.
+ */
+function twoAlike(r: Resonance, id: number): boolean {
+  const { base } = r, near = base.neighbors(id).map((n) => n.id);
+  for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
+    if (!alikeFlat(r, near[i], near[j])) continue;
+    const seen = new Set([id, near[i]]), arm = [near[i]];
+    // bounded: each atom is put in the list once
+    for (let k = 0; k < arm.length; k++) for (const n of base.neighbors(arm[k])) if (!seen.has(n.id)) { seen.add(n.id); arm.push(n.id); }
+    if (!seen.has(near[j]) && !arm.some((x) => handOf(base, x, (n) => n))) return true;
+  }
+  return false;
 }
 
 /**

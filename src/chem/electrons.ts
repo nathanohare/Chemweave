@@ -658,9 +658,9 @@ function boxedParts(boxed: BoxedComplex, read: Pick<LabelParts, 'z' | 'ligands' 
   if (boxed.count > 1 && x) return null;
   // (I3 with no brackets of its own is three iodides on an ammine, [Co(NH3)6]I3, as Cl3 is, and one triiodide
   // otherwise: [FeCp2]I3, [Cu(bpy)2]I3, [Rh(COD)2]I3)
-  // (a cation before the complex stays: K[Ni(NH3)6]I3 has its K+ and three iodides, whatever the metal)
+  // (a cation before the complex stays: K[Ni(NH3)6]I3 has its K+ and three iodides, whatever the metal; not one of an ion that is an anion itself, K3[ZnCl4]I3)
   const cations = counter.filter((c) => c.minus < 0);
-  if (boxed.iodides && !(boxed.count === 1 && (cations.length ? hardLigands(read.ligands) : takesThreeIodides(read.z, read.ligands, l, x)))) counter = [...cations, { name: 'I3', minus: 1 }];
+  if (boxed.iodides && !(boxed.count === 1 && (cations.length ? !x && hardLigands(read.ligands) : takesThreeIodides(read.z, read.ligands, l, x)))) counter = [...cations, { name: 'I3', minus: 1 }];
   const sum = counter.reduce((t, c) => t + c.minus, 0);
   if (sum % boxed.count) return null;
   return { ...read, counter, beside: [], sealed: true, charge: boxed.charge ?? (counter.length ? sum / boxed.count : undefined) };
