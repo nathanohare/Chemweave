@@ -35,12 +35,12 @@ describe('small files with many copies of one part', () => {
     expect(await took(() => lay(4000))).toBeLessThan(4000);
   }, 60_000);
 
-  it('an equation of 16,000 parts is read in step with its length', async () => {
+  it('an equation of 48,000 parts is read in step with its length', async () => {
     const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
-    const x = new DOMParser().parseFromString(`<m:oMath xmlns:m="${M}">${'<m:r><m:t>sin</m:t></m:r><m:r><m:t>x</m:t></m:r>'.repeat(8000)}</m:oMath>`, 'application/xml').documentElement;
+    const x = new DOMParser().parseFromString(`<m:oMath xmlns:m="${M}">${'<m:r><m:t>sin</m:t></m:r><m:r><m:t>x</m:t></m:r>'.repeat(24000)}</m:oMath>`, 'application/xml').documentElement;
     let tex = '';
-    expect(await took(() => { tex = ommlToTex(x); })).toBeLessThan(2500);
-    expect(tex.length).toBeGreaterThan(8000);
+    expect(await took(() => { tex = ommlToTex(x); })).toBeLessThan(6000);
+    expect(tex.length).toBeGreaterThan(24000);
   }, 60_000);
 
   it.each(['first to last', 'last to first'])('12,000 comments at one place are read in step with their number (%s)', async (order) => {
