@@ -286,7 +286,8 @@ function stereoIn(o: Atom | Bond, s: unknown): void {
   const st = s as { manual?: unknown; auto?: unknown; fromFile?: unknown; seen?: unknown; typedOver?: unknown } | undefined;
   const l = o.stereoLabel;
   if (!st || !l || l.text !== st.seen) return;
-  if (Array.isArray(st.auto) && [l.size, l.dx, l.dy].every((n, i) => Math.abs(n - Number((st.auto as unknown[])[i])) < 0.03)) l.auto = true;
+  const auto: readonly unknown[] = Array.isArray(st.auto) ? st.auto : [];
+  if ([l.size, l.dx, l.dy].every((n, i) => { const was = auto[i]; return num(was) && Math.abs(n - was) < 0.03; })) l.auto = true;
   if (st.manual !== true) return;
   const { fromFile: _f, typedOver: _t, ...rest } = l;
   // (the text it was typed over, which comes back when the typed text is cleared: review F057)

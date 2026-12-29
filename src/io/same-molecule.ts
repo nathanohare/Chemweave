@@ -84,6 +84,16 @@ function ringThrough(center: number, next: readonly number[][]): boolean {
   return false;
 }
 
+/** Metals of groups 4 and 12 to 14, which have no d electrons or ten of them in their usual ions. */
+const D0_OR_D10: ReadonlySet<number> = new Set([22, 40, 72, 30, 48, 80, 13, 31, 49, 32, 50, 82]);
+
+/**
+ * Are a metal's four ligands a tetrahedron, as round Sn(IV), Ti(IV) or Zn(II) (d0 and d10: Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed.,
+ * Pearson 2014, §9.3.2)? Which two are beside each other on the page then says nothing, as with a carbon's. Of groups 4 and 14 only with four
+ * single bonds: tin(II) has a lone pair.
+ */
+const tetrahedron = (z: number, ligands: number, orders: number): boolean => ligands === 4 && D0_OR_D10.has(z) && (![22, 40, 72, 32, 50, 82].includes(z) || orders === 4);
+
 /**
  * Has a main group atom with these bonds a lone pair? Four ligands round one are then not a tetrahedron: SeF2Cl2 is a seesaw and
  * XeF2Cl2 a square, so which ligands are beside each other tells isomers apart (VSEPR; polyhedral symbols SS-4 and SP-4, IUPAC Red Book 2005, IR-9.3.2.1).
@@ -154,7 +164,7 @@ function toldBy(c: Contents, smiles: string): Told {
   // biaryl's), and any where more are drawn than it has stereocenters
   const starred = smiles.includes('*');
   const doubled = new Set(bonds.flatMap(({ b, i, j }) => (b.order === 2 || b.order === 1.5 ? [i, j] : [])));
-  const centers = atoms.flatMap((a, i) => (next[i].length > (isMetalAtom(a) || (next[i].length === 4 && lonePair(a.z, charges[i], orders[i])) ? 3 : 4) ? [i] : []));
+  const centers = atoms.flatMap((a, i) => (next[i].length > ((isMetalAtom(a) && !tetrahedron(a.z, next[i].length, orders[i])) || (next[i].length === 4 && lonePair(a.z, charges[i], orders[i])) ? 3 : 4) ? [i] : []));
   const ordered = centers.length <= MAX_CENTERS && centers.every((i) => next[i].length <= MAX_LIGANDS && !ringThrough(i, next)) ? new Set(centers) : null;
   if (!ordered) draw = true;
   const kindOf = (i: number) => `${atoms[i].label ?? ''}/${atoms[i].z}/${charges[i]}/${atoms[i].isotope || 0}/${extra[i].join()}`;
