@@ -247,6 +247,8 @@ const NOTE_VALUE = /\d\s?%\s?(?:e\.?\s?e|d\.?\s?e)(?![A-Za-z])|\d\s?:\s?\d{1,3}(
 const NOTE_VALUE_ENDS = /^\s?(?:$|[.,;)\]]|\((?!\s?(?:brsm|isolated|yield))|(?:and|after|before|prior|by|on)(?![A-Za-z]))/i;
 /** What says that the value is an earlier one or a range, with the compound's own after it: "80% → 99%", "90% (crude), 99% (after recrystallization)". */
 const NOTE_VALUE_EARLIER = /^\s?(?:[-–—→]|to\s|\([^()]{0,30}\b(?:crude|before|prior)\b)|^[^;]{0,60},\s?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:\(|after)/i;
+/** A label with its value, how it was measured in brackets, and brackets after them: "ee = 99% (HPLC) (starting material 95% ee)". */
+const THEN_NOTE = /((?:^|[^A-Za-z.])(?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)\s?[=:]?\s?[<>≥≤]?\s?[-−–]?\s?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6})\s{0,8}(?:\([^()]{0,160}\)\s{0,8})?)(\((?:[^()]|\([^()]{0,40}\)){1,160}\))/gi;
 /** How a value was measured. */
 const NOTE_METHOD = /\b(?:HPLC|UPLC|SFC|GC|LC|NMR|chiral\w*|Mosher)(?![a-z])/i;
 
@@ -257,7 +259,7 @@ const NOTE_METHOD = /\b(?:HPLC|UPLC|SFC|GC|LC|NMR|chiral\w*|Mosher)(?![a-z])/i;
  */
 export function valuesFirst(text: string, alone = false): string {
   if (!text.includes('(')) return text;
-  return text
+  const first = text
     .replace(AFTER_NOTE, (m, label: string, note: string, joint: string, value: string, own: string | undefined, at: number, all: string) => {
       const ratio = !value.includes('%'), name = label.replace(/[^A-Za-z]/g, '').toLowerCase(), after = all.slice(at + m.length, at + m.length + NEXT_REACH), inside = note.slice(1, -1);
       // (the value must be of the label's kind, and no other label's: "ee (HPLC) 10:1 dr", "dr (NMR) 94% ee", "ee (HPLC) 90% yield")
@@ -288,6 +290,7 @@ export function valuesFirst(text: string, alone = false): string {
       const said = `=${value.trim()}`, room = m.length - label.length - said.length - how.length - 2;
       return room < 0 ? m : `${label}${said}${room > 0 ? ' ' : ''}(${how}${' '.repeat(Math.max(0, room - 1))})`;
     });
+  return alone ? first.replace(THEN_NOTE, (m, value: string, note: string) => (/\b(?:starting\smaterial|SM|precursor|from|before|prior)\b/i.test(note) && NOTE_VALUE.test(note) ? value.padEnd(m.length) : m)) : first;
 }
 
 /**

@@ -59,7 +59,9 @@ const NOT_NAMED = String.raw`(?!\s*(?:(?:isolated|${NMR}|GC|HPLC)\s+)?(?:yield|c
 const TRUE_MINUS_BEFORE = /−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%\s*(?:ee\b|e\.\s?e\.))/gi;
 // (it ends with NOT_NAMED)
 const TRUE_MINUS_AFTER = /(\b(?:ee|e\.\s?e\.|enantiomeric\s+excess)\s*(?:[<>≥≤]\s*)?)−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%(?!\s*(?:(?:isolated|(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR|GC|HPLC)\s+)?(?:yield|conv|pur(?:e|ity)|[de]e\b)))/gi;
-const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(TRUE_MINUS_AFTER, '$1-'));
+/** An ee's label and its brackets before a true minus, "ee (HPLC) −94%": as a hyphen it would be taken for a dash (valuesFirst), but not after "=". */
+const MINUS_AFTER_NOTE = /(\b(?:ee|e\.\s?e\.|enantiomeric\sexcess)\s?\((?:[^()]|\([^()]{0,40}\)){1,160}\))\s?−\s?(?=\d{1,3}(?:[.,]\d+)?\s?%)/gi;
+const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(TRUE_MINUS_AFTER, '$1-').replace(MINUS_AFTER_NOTE, '$1=-'));
 
 // Order matters: specific patterns first, then the generic bare percentage. Units that collide
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
@@ -150,6 +152,8 @@ function capitalId(t: string): RegExpExecArray | null {
 const COMPOUND_WORD = /^\(?(?:compounds?|cmpds?\.?|products?|substrates?|intermediates?|adducts?|\w{0,16}isomers?|\w{0,16}enantiomers?|derivatives?|analog(?:ue)?s?|precursors?|ligands?|catalysts?|\w{0,16}(?:alcohol|phenol|ketone|aldehyde|amine|amide|imine|ester|ether|lactone|lactam|alkene|alkyne|arene|olefin|epoxide|acid|salt|sulfide|sulfoxide|sulfone|nitrile|bromide|chloride|iodide|triflate|boronate|carbonate|carbamate|indole|pyrrole|pyridine|diol)s?|gave|give|giving|afford(?:ed|ing)?|furnish(?:ed|ing)?|provid(?:ed?|ing)|deliver(?:ed|ing)?|yield(?:ed|ing)|obtain(?:ed)?|isolated?)$/i;
 /** What stands after an ID that is the subject of its sentence: "3A was isolated". */
 const ID_DOES = /^(?:was|were|is|are|has|had)$/i;
+/** Words that can come after an ID, and not after a concentration, "2M HCl", "2M in THF". */
+const MAY_FOLLOW_ID = /^(?:was|were|is|are|has|had|and|or|to|through|&|-|as|by|with|from|via|which|that|than|gave|afforded|\()/i;
 /** A value of an ID's label: "92%", ">99%". */
 const LABEL_VALUE = /^[~≈<>≥≤]?\d{1,3}(?:\.\d+)?%/;
 /** What is numbered or measured with a number and a capital letter and is no compound, up to three words round it. (NO_COMPOUND in si-import.ts is that of a heading.) */
@@ -179,6 +183,8 @@ function capitalIdFits(toks: readonly string[], at: number): boolean {
   const head = toks[k] ?? '', last = toks[at - 1] ?? '', risky = NOT_ONLY_LETTER.test(m[3]);
   if (NO_COMPOUND_WORD.test(head) || (!COMPOUND_WORD.test(head) && toks.slice(Math.max(0, k - 2), k + 1).some((t) => NO_COMPOUND_WORD.test(t)))) return false;
   if (m[1]) return true;
+  // (a concentration: "acid (2M HCl)", "acid (2M)", "acid 2N HCl", but "acid 2M was isolated")
+  if (/^[MN]$/.test(m[3]) && ((toks[at].startsWith('(') && !/^\(?(?:compounds?|cmpds?\.?|products?)$/i.test(head)) || (toks[at + 1] !== undefined && !/[.,;:)]$/.test(toks[at]) && !MAY_FOLLOW_ID.test(toks[at + 1]) && !LABEL_VALUE.test(toks[at + 1]) && !(toks[at + 1] === 'in' && LABEL_VALUE.test(toks[at + 2] ?? ''))))) return false;
   if (COMPOUND_WORD.test(head) && (!risky || k === at - 1 || next)) return true;
   if (toks.length === 1) return !/^[HMKNVW]$/.test(m[3]) && !/^(?:[1-3]D|13C|1[57]N|19F|31P)$/.test(m[2] + m[3]);
   if (/^[HMNKVW]$/.test(m[3])) return next && LABEL_VALUE.test(toks[at + 1] ?? '');
@@ -1143,7 +1149,8 @@ export function namesWithIds(text: string): [string, string][] {
   for (const m of all(/\(\s*([^()\s,;]{1,14})\s*\)/g, t)) {
     const label = m[1];
     if (!(ID_RE.test(label) || (capitalId(label) && namedId(t.slice(Math.max(0, m.index - 80), m.index), label))) || (/^\d+$/.test(label) && label.length > 2)) continue;
-    const before = t.slice(0, m.index).trimEnd();
+    // (a name's words are looked for no farther back: all the text before each ID would take too long with thousands)
+    const before = t.slice(Math.max(0, m.index - 1000), m.index).trimEnd();
     const ws = before.split(' ');
     if (!ws.length || !ws[ws.length - 1]) continue;
     const core = ws[ws.length - 1];
@@ -1187,7 +1194,8 @@ export function sentenceRecords(text: string): Rec[] {
 export function mentionedIds(text: string): Set<string> {
   const t = normalize(text);
   return new Set(all(/(?:\b[Cc]ompounds?\s+|\b[Pp]roducts?\s+|\()((?:S|SI-)?\d{1,3}(?:[a-z]{1,3}|[A-Z]{1,2})'*)(?=[\s),;.:]|$)/g, t)
-    .filter((m) => ID_RE.test(m[1]) || (m[0].startsWith('(') ? namedId(t.slice(Math.max(0, m.index - 80), m.index), m[1]) : findIds(m[0]).includes(m[1]))).map((m) => m[1]));
+    // ("(2R,3S)-butane-2,3-diol" has a descriptor there)
+    .filter((m) => ID_RE.test(m[1]) || (m[0].startsWith('(') && /^\d+[RSEZ]$/.test(m[1]) && /^(?:,\s?\d*[RSEZ]\b|\)-)/.test(t.slice(m.index + m[0].length, m.index + m[0].length + 8)) ? false : m[0].startsWith('(') ? namedId(t.slice(Math.max(0, m.index - 80), m.index), m[1]) : findIds(m[0]).includes(m[1]))).map((m) => m[1]));
 }
 
 /** Every word of a text as an ID key (for "is this ID anywhere in the manuscript?"). */
