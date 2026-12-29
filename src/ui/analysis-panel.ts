@@ -832,7 +832,7 @@ export async function withLeftUnits(
   ex = { ...ex, left: withoutIons(ex.left) };
   groups = withoutIons(groups);
   if (!ex.left.length) return { r: wild ? { ...r, partial: true } : r };
-  const problem = leftUnitsProblem(groups, ex.left, new Set(ex.map.filter((id) => id >= 0)), !!r.props);
+  const problem = leftUnitsProblem(groups, ex.left, new Set(ex.map.filter((id) => id >= 0)), !!r.props, doc);
   if (problem) return { r: { ...r, formula: '', smiles: '', error: problem } };
   const misses: (UnitMiss | null)[] = [];
   const weighed = await weighLeftUnits(doc, ex, ex.left, fragments, stale, misses);

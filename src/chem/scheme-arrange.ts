@@ -21,7 +21,7 @@ import { isHidden } from '../live/visible';
 import { arcBetweenBoxes, crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
 import { layoutTree, readTree, type Tree } from './scheme-tree';
 import { structureMover } from './move-structure';
-import { maxOf } from '../io/min-max';
+import { maxOf, minOf } from '../io/min-max';
 
 /**
  * `fan`: a scheme that branches, its branches fanning out in columns (a Smart Scheme's Tree layout).
@@ -406,6 +406,26 @@ class Layout {
     this.origin = { x: b!.x1, y: b!.y1 };
   }
 
+  /** The left edge of the structures, arrows and arrow text, as they are (`now`) or as they have been laid out. */
+  private leftEdge(now: boolean): number {
+    const { arrows, added, shifts } = this.plan, texts = this.sh.links.flatMap((l) => [...l.above, ...l.inside, ...l.below]);
+    const ends = now ? this.sh.links.flatMap((l) => (l.arrow ? [l.arrow] : [])) : [...arrows.values(), ...added];
+    const boxes = now ? (this.sh.path?.length ? this.sh.path : this.sh.nodes.map((_, k) => k)).map((i) => this.sh.nodes[i].box) : [...this.at.values()];
+    return minOf([...boxes.map((b) => b.x1), ...ends.flatMap((r) => [r.tail.x, r.head.x]), ...texts.map((it) => it.box.x1 + (now ? 0 : shifts.get(it.ref)?.x ?? 0))]);
+  }
+
+  /**
+   * Move what has been laid out so that its left edge is where the scheme's was: text beside an arrow down the page, or a
+   * snake's row that runs back past the first one, would else move the scheme left each time it is laid out.
+   */
+  private backToLeft(): void {
+    const dx = this.leftEdge(true) - this.leftEdge(false), { shifts, arrows, added } = this.plan;
+    if (!Number.isFinite(dx) || Math.abs(dx) < 1e-6) return;
+    for (const [ref, d] of shifts) shifts.set(ref, { x: d.x + dx, y: d.y });
+    for (const r of [...arrows.values(), ...added]) { r.tail = { x: r.tail.x + dx, y: r.tail.y }; r.head = { x: r.head.x + dx, y: r.head.y }; }
+    for (const map of [this.at, this.whole]) for (const [i, b] of map) map.set(i, { ...b, x1: b.x1 + dx, x2: b.x2 + dx });
+  }
+
   // ---------------------------------------------------------------- moving things
 
   /** Text already put on a step: one that two steps share stays on the first, not moved by both. */
@@ -581,6 +601,7 @@ class Layout {
       lay(ks.slice(1), dir > 0 ? tb.x2 + g : tb.x1 - g, axis, dir);
     }
     this.closeLoop();
+    if (snake) this.backToLeft();
   }
 
   /**
@@ -630,6 +651,7 @@ class Layout {
       y += len + g;
     }
     this.closeLoop('left');
+    this.backToLeft();
   }
 
   // ---------------------------------------------------------------- catalytic cycle

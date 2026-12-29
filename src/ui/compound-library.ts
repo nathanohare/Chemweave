@@ -607,10 +607,10 @@ export class CompoundLibraryWindow {
     });
     // (one the engine stopped on may be a sound structure: said so, not counted among those that can't be read)
     // (one left out because only one unit of it is drawn is said by its own reason, as Add Selected says it)
-    const missed = said.missed ?? 0, bad = made.filter((m) => !m).length - missed - (said.repeats ?? 0);
+    const missed = said.missed ?? 0, bad = made.filter((m) => !m).length - missed - (said.repeats ?? 0) - (said.long ?? 0);
     const notes = [
       ...(missed ? [missed === 1 ? `1 record of ${f.name} was skipped: ${said.stopped}` : `${missed} records of ${f.name} were skipped: the chemistry engine stopped or took too long on them. It was restarted and works for everything else.`] : []),
-      ...(said.repeats ? leftOutNotes({ stopped: '', repeats: said.repeats }) : []),
+      ...(said.repeats || said.long ? leftOutNotes({ stopped: '', long: said.long, repeats: said.repeats }) : []),
       ...(bad > 0 ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
       ...flatNotes,
       ...(truncated ? [truncatedNote(truncated)] : []),
@@ -720,6 +720,7 @@ export class CompoundLibraryWindow {
       const left = [
         ...(got.unsure.length ? [`${some(got.unsure.map((u) => `${named(u.id)} (${fileOf(u.file)})`))} may be one of several structures: select the right one in the file and add it.`] : []),
         ...(got.damaged.length ? [`The saved structure of ${some(got.damaged.map(named))} couldn't be read.`] : []),
+        ...(got.unanswered?.length ? [`The chemistry engine gave no answer for ${some(got.unanswered.map(named))}, so not everything about ${got.unanswered.length === 1 ? 'it' : 'them'} was checked: run Check Library again, after restarting Chemweave if it says so twice.`] : []),
         ...(got.unread.length ? [`${got.unread.length} file${got.unread.length === 1 ? '' : 's'} couldn't be read (moved, on another computer, an SI Project, or in a browser), so what was lost can't be seen there.`] : []),
       ];
       if (!got.problems.length) { await ask('Check Library', [], { ok: 'Close', noCancel: true, note: ['No compounds to repair were found.', ...left].join(' ') }); return; }

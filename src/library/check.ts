@@ -12,11 +12,12 @@ import { isChiralFlag } from '../chem/chiral-flag';
 import type { LibCompound } from './library';
 import type { LibraryCheck, LibraryProblem } from './repair';
 import { firstVersions, foundIn, type Found } from './structures';
+import type { EngineSmiles } from './file-index';
 import type { StructureIn } from '../ui/compound-library';
 
 export interface CheckDeps {
-  /** The chemistry engine's SMILES for molfiles, null for one it can't read. */
-  smiles(molblocks: string[]): Promise<(string | null)[]>;
+  /** The chemistry engine's SMILES for molfiles: null for one it can't read; undefined, false or 0 for one it gave no answer for. */
+  smiles(molblocks: string[]): Promise<EngineSmiles[]>;
   /** A structure of a drawing as Add to Compound Library takes it. */
   structure(doc: Doc, part: { atoms: number[]; label?: string }): Promise<StructureIn | null>;
   /** The structures in a file the library names; throws when it can't be read. */
@@ -77,6 +78,9 @@ interface Candidate { path: string; of: Found; now: string; same: boolean }
 /** Looks through the library's compounds for those older versions saved as another compound. Changes nothing. Null when stopped. */
 export async function checkCompounds(compounds: readonly LibCompound[], deps: CheckDeps): Promise<LibraryCheck | null> {
   const problems: LibraryProblem[] = [], unread: string[] = [], unsure: LibraryCheck['unsure'] = [], damaged: string[] = [];
+  const unanswered = new Set<string>();
+  /** No answer from the engine, unlike null: it read it and refused it. */
+  const silent = (s: EngineSmiles): boolean => s === undefined || s === false || s === 0;
   const paths = new Map<string, LibCompound[]>();
   for (const c of compounds) if (c.smiles) for (const f of c.files) { const has = paths.get(f.path); if (has) has.push(c); else paths.set(f.path, [c]); }
   const total = compounds.length + paths.size;
@@ -93,12 +97,15 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
       } catch { damaged.push(c.id); return []; }
     });
     const now = await deps.smiles(one.map((x) => x.found.molblock));
+    one.forEach((x, k) => { if (silent(now[k])) unanswered.add(x.c.id); });
     const differ = one.filter((x, k) => now[k] && now[k] !== x.c.smiles);
     const then = await deps.smiles(differ.map((x) => firstVersions(x.doc, x.found.atoms).at(-1)!));
     for (const [k, x] of differ.entries()) {
+      if (silent(then[k])) unanswered.add(x.c.id);
       if (then[k] !== x.c.smiles) continue;
       if (deps.progress?.(i, total) === false) return null;
       const s = await deps.structure(x.doc, { atoms: x.found.atoms });
+      if (!s) unanswered.add(x.c.id);
       if (s?.smiles && s.smiles !== x.c.smiles) problems.push({ id: x.c.id, kind: 'stereo', now: s });
     }
     if (deps.progress?.(Math.min(i + BATCH, compounds.length), total) === false) return null;
@@ -119,6 +126,8 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
       const forms = older.map((o) => firstVersions(o.of.older!, o.of.atoms));
       const read = await deps.smiles(forms.flat());
       const then = forms.map((_f, k) => read.slice(2 * k, 2 * k + 2));
+      // (a structure of the file the engine says nothing of may be the entry's own)
+      if ([...whole, ...read].some(silent)) for (const c of entries) { unanswered.add(c.id); partly.add(c.id); }
       const places = older.map((o) => placed(o.of.older!, o.of.atoms));
       for (const c of entries) {
         if (all.has(c.smiles)) itself.add(c.id);
@@ -144,6 +153,7 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
     if (new Set(these.map((x) => x.now)).size > 1) { unsure.push({ id, file: these[0].path }); continue; }
     const { path, of } = these[0], c = byId.get(id)!;
     const s = await deps.structure(of.older!, { atoms: of.atoms });
+    if (!s) unanswered.add(id);
     if (!s?.smiles || s.smiles === c.smiles) continue;
     const kind = of.counted ? 'repeat' as const : 'stereo' as const;
     // (what is marked here on its stereocenters, by hand or since it was added, and not in the file: the repair would take it off)
@@ -153,7 +163,7 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
     const doubt = !same.length ? 'it is drawn otherwise in the file, so it may be another compound seen there'
       : itself.has(id) ? 'the compound it is saved as is in one of its files too'
       : lost ? 'its stereochemistry is marked in the library and not in the file'
-      : partly.has(id) ? 'not all of its files could be read'
+      : partly.has(id) ? 'not all of its files could be read in full'
       : c.cas || [c.name, ...c.synonyms].some((n) => (kind === 'repeat' ? n : ONE_FORM.test(n))) ? `its ${c.cas ? 'CAS number' : 'name'} may be the compound's it is saved as`
       : c.drawing?.shapes.some((x) => isChiralFlag(x)) ? 'it has a chiral flag of its own'
       : c.drawing?.atoms.some((a) => a.enhStereo?.type === 'abs') ? 'atoms of it are marked absolute' : undefined;
@@ -161,5 +171,6 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
     if (k >= 0) problems.splice(k, 1);
     problems.push({ id, kind, now: s, file: path, ...(doubt ? { doubt } : {}) });
   }
-  return { problems, unread, unsure, damaged };
+  for (const p of problems) unanswered.delete(p.id);
+  return { problems, unread, unsure, damaged, ...(unanswered.size ? { unanswered: [...unanswered] } : {}) };
 }

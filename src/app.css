@@ -6915,6 +6915,7 @@ form .rg-grid .rg-no input { font-weight: 700; }
 .rg-grid .rg-val { padding-right: 27px; padding-left: 27px; }
 .rg-grid .rg-pic { display: inline-flex; padding: 0; color: #000000; font: inherit; }
 .rg-pic canvas, .rg-preview canvas { display: block; }
+.rg-pic[aria-disabled='true'] { cursor: default; opacity: 0.6; }
 .col-drop-before { box-shadow: inset 2px 0 0 var(--accent); }
 .col-drop-after { box-shadow: inset -2px 0 0 var(--accent); }
 /* Draw R1: the drawing area is placed over the window's box, so the window dims the page itself (it can't be modal) */
