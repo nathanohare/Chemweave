@@ -29,7 +29,7 @@ import { metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium, unboxed } from './onium';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
-import { reagentPieces, type ReagentPiece } from './stoichiometry';
+import { isCondition, isStepResult, reagentPieces, type ReagentPiece } from './stoichiometry';
 import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 import { visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
@@ -1064,8 +1064,9 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
   // (a counted ion's conditions after it are left off, "2 Cl− (aq) at 25 °C, 2 h", but not another reagent)
   // (one with an amount or more in brackets, "PdCl2 (dppf)", or another counted ion, is a reagent too)
   const [piece, ...rest] = reagentPieces(text), next = rest[0], amount = (p: ReagentPiece) => p.equiv !== undefined || p.conc !== undefined;
-  const another = (p: ReagentPiece) => { const name = withoutPhase(p.name); return amount(p) || !!readSpecies(name.replace(/ ?\([^()]{1,60}\)$/, '')) || !!readReagent(name) || !!ionWithCount(name); };
-  const ion = (piece && amount(piece)) || rest.some(another) ? null : countedIon(withoutPhase(text));
+  // (so is one that can't be read, "XPhos" or "2 M NaOH": only a condition or a yield is left off)
+  const left = (p: ReagentPiece) => !amount(p) && (isCondition(p.name) || isStepResult(p.name));
+  const ion = (piece && amount(piece)) || !rest.every(left) ? null : countedIon(withoutPhase(text));
   if (ion) return ion;
   return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readReagent(piece.name);
 }

@@ -1878,7 +1878,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       bonds.push({ a: endOf(from, b), b: endOf(to, b), order, stereo });
     }
   }
-  if (sideless.length) {
+  /** Writes those of these double bonds that could be E or Z as either one. */
+  const leaveOpen = (which: readonly number[]): void => {
     // (R groups by their names, and atoms by their isotopes: R1 is not R2, nor CH3 CD3)
     const named = new Map(genericAt), kind = (x: MAtom, k: number) => ({ z: elementNumber(x.sym) ?? 0, charge: x.charge, aromatic: false, ...(x.iso ? { iso: x.iso } : {}), ...(named.has(k) ? { dummy: true, generic: named.get(k) } : { dummy: false }) });
     const whole: MiniGraph = { atoms: atoms.map(kind), bonds: bonds.map((x) => ({ a: x.a, b: x.b, order: x.order })) };
@@ -1891,9 +1892,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (x.val !== undefined) at.hCount = Math.max(0, x.val - sums[k]);
       else if (x.rad && hasImplicitH(at.z)) at.hCount = Math.max(0, implicitHydrogens(at.z, sums[k], at.charge) - (x.rad === 2 ? 1 : 2));
     });
-    const either = eitherDoubles(whole, atoms.map(() => 0), Infinity, new Set(sideless));
-    for (const k of sideless) if (either[k]) bonds[k] = { ...bonds[k], stereo: 3 };
-  }
+    const either = eitherDoubles(whole, atoms.map(() => 0), Infinity, new Set(which));
+    for (const k of which) if (either[k]) bonds[k] = { ...bonds[k], stereo: 3 };
+  };
+  if (sideless.length) leaveOpen(sideless);
 
   // An H-Dot or H-Dash (a ring-fusion carbon's hydrogen toward or away from the reader, as the
   // Ring-fusion H setting says) is written as the hydrogen it stands for implies: the carbon's
@@ -1939,6 +1941,15 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // a saved or copied molfile too (MOL, SDF, RXN, CML), which another program reads E or Z from
   // the same way (review of #795)
   keepDepthDoubles(doc, inSet, atoms, bonds, attach);
+  // (an end with both its groups on one side of the double bond's line has no sides to read: the engine would take whichever was drawn first)
+  const beside = new Map<number, number[]>();
+  for (const w of bonds) if (w.order === 2 && !w.stereo) { beside.set(w.a, []); beside.set(w.b, []); }
+  if (beside.size) for (const w of bonds) if (w.order < 9) { beside.get(w.a)?.push(w.b); beside.get(w.b)?.push(w.a); }
+  const oneSided = bonds.flatMap((w, k) => (w.order === 2 && !w.stereo && (bothOneSide(atoms, beside, w.a, w.b) || bothOneSide(atoms, beside, w.b, w.a)) ? [k] : [])).filter((k) => {
+    const [x, y] = [map[bonds[k].a], map[bonds[k].b]], b = x >= 0 && y >= 0 ? doc.bondBetween(x, y) : undefined;
+    return !!b && !drawnCisRing(doc, b, inSet);
+  });
+  if (oneSided.length) leaveOpen(oneSided);
   writeLabelStereo(stereoLabels, atoms, bonds);
   labelAdductsAsAte(atoms, bonds, bondAt.values(), files);
   if (files) hydridesAsAtoms(atoms, bonds, map, inLabel, sgroups, (id) => doc.atoms.get(id)?.label ?? undefined);
@@ -2373,6 +2384,15 @@ function keepAcross(drawing: Doc, owners: unknown, ranks: AcrossRanks): AcrossRa
 /** A fiftieth of a bond: a stereocentre's bond shorter in the page, or its bonds nearer a line, can't be read at all. */
 const UNREAD = 0.02;
 
+/** Whether the end `e` of a double bond to `far` has two groups, both drawn on one side of the bond's line (a twentieth of a bond or more off it). */
+function bothOneSide(atoms: readonly MAtom[], beside: ReadonlyMap<number, number[]>, e: number, far: number): boolean {
+  const u = { x: atoms[far].x - atoms[e].x, y: atoms[far].y - atoms[e].y }, l = Math.hypot(u.x, u.y);
+  const on = (beside.get(e) ?? []).filter((k) => k !== far);
+  if (on.length !== 2 || !(l > 0)) return false;
+  const [p, q] = on.map((k) => { const o = atoms[k], x = o.x - atoms[e].x, y = o.y - atoms[e].y; return (u.x * y - u.y * x) / (l * (Math.hypot(x, y) || 1)); });
+  return p * q > 0 && Math.min(Math.abs(p), Math.abs(q)) >= 0.05;
+}
+
 /**
  * Double bonds whose atoms have depth (a drawing in perspective: turned in 3-D, or a chain beside a
  * ring drawn as a chair or boat) say E or Z by where their atoms are in 3-D, which a turn keeps.
@@ -2539,7 +2559,9 @@ function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: M
     // plane, so its picture can tell the other way round at a turn that shows it nearly edge-on;
     // review of #795)
     const endOn = Math.hypot(atoms[Q].x - atoms[P].x, atoms[Q].y - atoms[P].y) < 0.3;
-    if (!endOn && o1.every((o) => side(P, Q, P, attach.get(o)!)) && o2.every((o) => side(P, Q, Q, attach.get(o)!))
+    // (nor an end with both its groups on one side of the line)
+    const across = (e: number, on: number[]) => on.length < 2 || side(P, Q, e, attach.get(on[0])!) !== side(P, Q, e, attach.get(on[1])!);
+    if (!endOn && across(P, o1) && across(Q, o2) && o1.every((o) => side(P, Q, P, attach.get(o)!)) && o2.every((o) => side(P, Q, Q, attach.get(o)!))
       && ![b.a1, b.a2, ...o1, ...o2].some(puckered)) continue;
     const want = cisTrans3d(pts[0]!, pts[1]!, pts[2]!, pts[3]!);
     if (!want) continue;

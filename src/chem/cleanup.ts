@@ -557,8 +557,8 @@ function sideSense(i: number, j: number, ri: number, rj: number, pos: Vec[]): nu
  * drawn as a chair or boat, whose tilt can show the picture the other way round; otherwise, or where
  * the depths can't tell, from the picture. `deep`: the depths told it.
  */
-function doubleBondReadings(doc: Doc, ids: number[], index: Map<number, number>, nbr: number[][], before: Vec[]): { bid: number; i: number; j: number; ni: number[]; nj: number[]; was: number; deep: boolean }[] {
-  const out: { bid: number; i: number; j: number; ni: number[]; nj: number[]; was: number; deep: boolean }[] = [];
+function doubleBondReadings(doc: Doc, ids: number[], index: Map<number, number>, nbr: number[][], before: Vec[]): { bid: number; i: number; j: number; ni: number[]; nj: number[]; was: number; deep: boolean; open: boolean }[] {
+  const out: { bid: number; i: number; j: number; ni: number[]; nj: number[]; was: number; deep: boolean; open: boolean }[] = [];
   const sense3d = (i: number, j: number, ri: number, rj: number): number => {
     const p = [i, j, ri, rj].map((k) => { const a = doc.atoms.get(ids[k])!; return a.depth === undefined ? null : [before[k].x, before[k].y, a.depth] as V3; });
     if (p.some((v) => !v) || p.every((v) => Math.abs(v![2] - p[0]![2]) < 1e-6)) return 0;
@@ -585,13 +585,15 @@ function doubleBondReadings(doc: Doc, ids: number[], index: Map<number, number>,
     // with none off the line, by the first, however little it is off)
     const straight = ni.some((x) => inLine(i, j, i, x)) || nj.some((x) => inLine(i, j, j, x));
     const si = ni.find((x) => x === ri && !inLine(i, j, i, x)) ?? ni.find((x) => !inLine(i, j, i, x)) ?? ri, sj = nj.find((x) => x === rj && !inLine(i, j, j, x)) ?? nj.find((x) => !inLine(i, j, j, x)) ?? rj;
-    const pic = sideSense(i, j, si, sj, before) * (si === ri ? 1 : -1) * (sj === rj ? 1 : -1);
+    // (an end with both its groups on one side of the line has no sides: neither E nor Z, as the molfile has it)
+    const oneSided = (ni.length === 2 && sideSense(i, j, ni[0], ni[1], before) > 0) || (nj.length === 2 && sideSense(j, i, nj[0], nj[1], before) > 0);
+    const pic = oneSided ? 0 : sideSense(i, j, si, sj, before) * (si === ri ? 1 : -1) * (sj === rj ? 1 : -1);
     // (a drawing turned in 3-D so the bond is seen edge-on has its picture in line, but its E or Z
     // in its depths; beside a chair or boat the depths come first, since the ring's tilt can show
     // the picture the other way round; review of #795)
-    const unclear = dist(before[i], before[j]) < 0.3 * L || straight;
+    const unclear = dist(before[i], before[j]) < 0.3 * L || straight || oneSided;
     const d3 = unclear || [i, j, ...ni, ...nj].some((k) => puckeredSixRing(doc, ids[k], puckeredAt)) ? sense3d(i, j, ri, rj) : 0;
-    out.push({ bid, i, j, ni, nj, was: d3 || pic, deep: !!d3 });
+    out.push({ bid, i, j, ni, nj, was: d3 || pic, deep: !!d3, open: oneSided && !d3 });
   }
   return out;
 }
@@ -644,7 +646,14 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
   };
   // cis/trans: the lowest-numbered neighbour at each end, on the same side or not (as drawn, or
   // as `given`: read from the drawing a flat stand-in was made from)
-  for (const { bid, i, j, ni, nj, was: drawnWas } of doubleBondReadings(doc, ids, index, cov, before)) {
+  const crossed: [number, BondDisplay][] = [];
+  for (const { bid, i, j, ni, nj, was: drawnWas, open } of doubleBondReadings(doc, ids, index, cov, before)) {
+    // (one whose drawing gave no sides, both groups of an end on one side of its line: laid out as it comes, and crossed where that would give it an E or Z)
+    if (open && !given?.has(bid)) {
+      const twins = (e: number, far: number, on: number[]) => on.length === 2 && sameEndGroup(doc, ids[e], ids[on[0]], ids[on[1]], ids[far]);
+      if (ringSize(cov, i, j) >= 8 && !twins(i, j, ni) && !twins(j, i, nj)) crossed.push([bid, 'wavy']);
+      continue;
+    }
     const ri = Math.min(...ni), rj = Math.min(...nj);
     const was = given?.has(bid) ? given.get(bid)! : drawnWas, now = sideSense(i, j, ri, rj, after);
     if (!now || was === now) continue;
@@ -691,7 +700,7 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
   // Its wedges and H-Dots describe its own plane even when the page view has collapsed.
   before = sheetView(doc, ids, before) ?? before;
   // stereocentres: the handedness the wedges give, before and after
-  const out: [number, BondDisplay][] = [];
+  const out: [number, BondDisplay][] = crossed;
   for (const id of ids) {
     const c = index.get(id)!;
     const wedges = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => index.has(b.a1 === id ? b.a2 : b.a1) && wedgeZ(doc, b, id) !== 0);
@@ -717,6 +726,29 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     if (was && now && was !== now) hDots.push([id, turnedHDot(h)]);
   }
   return out;
+}
+
+/** The most atoms two groups on one end of a double bond are compared over; larger ones are taken as different. */
+const END_ATOMS = 200;
+
+/** Are the two groups `x` and `y` on the end `e` of a double bond (to `far`) the same, the CMe₂ of an isopropylidene, so that it has no E or Z? Each read as the tree of its atoms from the end. */
+function sameEndGroup(doc: Doc, e: number, x: number, y: number, far: number): boolean {
+  let left = END_ATOMS;
+  const key = (id: number, from: number, path: Set<number>): string => {
+    if (--left < 0) return `#${id}`;
+    const a = doc.atoms.get(id)!, kids: string[] = [];
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!, n = b.a1 === id ? b.a2 : b.a1;
+      if (n === from) continue;
+      if (n === e || n === far) { kids.push(`${b.order}@`); continue; }
+      if (path.has(n)) { kids.push(`${b.order}~`); continue; }
+      path.add(n);
+      kids.push(`${b.order}${stereoSense(b) ?? ''}${key(n, id, path)}`);
+      path.delete(n);
+    }
+    return `(${a.z}|${a.label ?? ''}|${a.charge ?? 0}|${a.isotope ?? 0}|${a.radical ?? 0}${kids.sort().join('')})`;
+  };
+  return key(x, e, new Set([x])) === key(y, e, new Set([y]));
 }
 
 /** The fewest atoms in a ring through the bond between atoms i and j (Infinity when it is in none). */

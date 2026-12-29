@@ -1682,10 +1682,8 @@ export class Renderer {
       // a scrap left between a gap and the bond's end (or between two gaps) would show as a dot
       const scrap = (2 * st.lineWidth) / (len(sub(c, a)) || 1);
       const piece = (t0: number, t1: number) => { if (t1 - t0 < scrap) return; seg(path, at(t0), at(t1), t0 > 0 || capA, t1 < 1 || capC); };
-      // (from a to c, so from the last gap back for a line drawn backwards)
-      for (const [g0, g1] of fc < fa ? [...gaps].reverse() : gaps) {
-        let t0 = (g0 - fa) / (fc - fa), t1 = (g1 - fa) / (fc - fa);
-        if (t0 > t1) [t0, t1] = [t1, t0];
+      // (in order of where each starts from a to c: for a line drawn backwards by where it ended, one gap inside another too)
+      for (const [t0, t1] of gaps.map(([g0, g1]) => [(g0 - fa) / (fc - fa), (g1 - fa) / (fc - fa)].sort((x, y) => x - y)).sort((x, y) => x[0] - y[0])) {
         if (t1 <= from || t0 >= 1) continue;
         if (t0 > from) piece(from, t0);
         from = Math.max(from, t1);

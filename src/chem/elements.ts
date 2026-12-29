@@ -776,9 +776,9 @@ export function peroxideAfter(label: string): string {
     const own = PEROXY_REST.exec(rest);
     if (own && porphyrinWithO(front)) return `${front}${boxed[0].slice(0, -2)}(O2${own[0]})${rest.slice(own[0].length)}`;
   }
-  // (dihydrogen too, (H2)W(CO)3(PCy3)2)
-  return label.replace(/(^|\[)\((O2|H2)\)([23]?)([A-Z][a-z]?)(?=[([A-Z]|$)/, (all, open: string, two: string, n: string, m: string, at: number) =>
-    (isMetal(elementNumber(m) ?? 0) && !(n && two === 'O2') && !startsAsGroup(label.slice(at + all.length - m.length)) ? `${open}${m}(${two})${n}` : all));
+  // (dihydrogen and a disulfide too, (H2)W(CO)3(PCy3)2 and (S2)Pt(PPh3)2)
+  return label.replace(/(^|\[)\((O2|S2|H2)\)([23]?)([A-Z][a-z]?)(?=[([A-Z]|$)/, (all, open: string, two: string, n: string, m: string, at: number) =>
+    (isMetal(elementNumber(m) ?? 0) && !(n && two !== 'H2') && !startsAsGroup(label.slice(at + all.length - m.length)) ? `${open}${m}(${two})${n}` : all));
 }
 
 /** Where a label's first metal that is no alkali metal ends, not one whose letters are a group's (Ac, Pr, PtBu); -1 for none. */

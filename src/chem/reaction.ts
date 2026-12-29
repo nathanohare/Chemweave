@@ -492,7 +492,9 @@ function runsUnder(r: Arrow, st: StepRoles, find: (ref: string) => Item | undefi
     const on = refs.map(find);
     return on.length > 0 && on.every((it) => !!it && it.box.y2 < p.y) && Math.min(...on.map((it) => it!.box.x1)) <= p.x && Math.max(...on.map((it) => it!.box.x2)) >= p.x;
   };
-  return over(st.reactants, r.tail) && over(st.products, r.head);
+  // (one drawn with only a tail head starts at its head)
+  const back = r.headStyle === 'none' && r.tailStyle !== 'none';
+  return over(st.reactants, back ? r.head : r.tail) && over(st.products, back ? r.tail : r.head);
 }
 
 /**

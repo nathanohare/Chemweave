@@ -574,6 +574,20 @@ function turnOf(a: Vec, b: Vec, c: Vec): number {
   return Math.sign(round(c) - round(b));
 }
 
+/** Is this atom, bonded to atom `from` outside it, in a ring drawn as a chair or boat that gives no face for its groups there? */
+function facelessThere(doc: Doc, id: number, from: number): boolean {
+  const on = (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!; return b.a1 !== from && b.a2 !== from; });
+  if (on.length < 2) return false;
+  for (const bid of on) for (const ring of ringsThroughBond(doc, bid)) {
+    if (ring.length !== 6 || ring.includes(from)) continue;
+    const got = viewRingOf(doc, ring);
+    if (!('ring' in got) || !got.ring.subs.some((x) => x.at === id && x.first === from) || !shownAs(doc, got.ring)) continue;
+    const faces = facesOf(doc, got.ring);
+    return got.ring.subs.every((x) => x.at !== id || (faces.get(x.first) ?? 0) === 0);
+  }
+  return false;
+}
+
 /**
  * Where everything goes to draw the ring as `view`, with ring atom i at shape place pos[i],
  * keeping each substituent on its face. The ring keeps its middle; substituents move as a piece.
@@ -801,6 +815,21 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       const depth = id === x.first ? t.depth : t.depth === undefined && Math.abs(shifted) < 1e-9 ? undefined : shifted;
       moves.set(id, { x: to.x + r.x, y: to.y + r.y, depth });
     }
+  }
+  // (a bond to another ring drawn as a chair or boat, a bicyclohexyl's: where that ring's end was put with no face given, it still says so,
+  // or its place there would be read as one)
+  for (const x of vr.subs) {
+    const b = doc.bonds.get(x.bond)!;
+    if (b.order !== 1 || outsideValence(b) || !real.has(x.first) || !facelessThere(doc, x.first, x.at)) continue;
+    const f = real.has(x.at) ? faces.get(x.first) ?? 0 : 0, now = bonds.get(x.bond)?.display ?? b.display;
+    const wavy = !nextToDouble(doc, x.first) && (now === 'solid' || (view !== 'flat' && f !== 0));
+    if (wavy && (view !== 'flat' || f === 0)) { bonds.set(x.bond, { display: 'wavy', a1: x.first, a2: x.at, wavyFromShape: true }); if (b.faceGuessed) (given ??= new Set()).add(x.bond); continue; }
+    // (its face on this ring is said by a wedge from this end, and the note is of the other)
+    if (view !== 'flat' && f !== 0) {
+      const page = Math.sign(normalOf(ringAt.map((p): V3 => [p.x, p.y, 0]))[2]) || 1;
+      bonds.set(x.bond, { display: f * page > 0 ? 'wedge' : 'hashWedge', a1: x.at, a2: x.first });
+    }
+    (guessed ??= new Set()).add(x.bond);
   }
   const dots: NonNullable<RingLayout['dots']> = new Map();
   for (const w of ownWedges) {

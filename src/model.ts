@@ -616,6 +616,8 @@ export interface StereoInfo {
   readonly version?: number;
   /** False while labels shown are still being worked out (chem/off-screen-stereo.ts). */
   readonly settled?: boolean;
+  /** True when some could not be worked out, so a file made of the drawing leaves those out (WriteOptions.staleStereoOut); not while they are only waited for. */
+  readonly gaveUp?: boolean;
 }
 
 /**

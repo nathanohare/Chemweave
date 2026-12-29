@@ -179,6 +179,8 @@ class OffScreenStereo implements StereoInfo {
 
   get version(): number { this.look(); return this.got; }
   get settled(): boolean { this.look(); return !this.open.length; }
+  /** Not merely still being worked out: the engine failed on some, or has kept a file waiting its whole time (stereoReady) and said nothing since. */
+  get gaveUp(): boolean { this.look(); return this.open.length > 0 && (stalled || this.open.some((o) => failed.has(o.key))); }
 
   /** Resolves when nothing is left to answer, asking again what failed; false when some could not be. */
   async ready(): Promise<boolean> {

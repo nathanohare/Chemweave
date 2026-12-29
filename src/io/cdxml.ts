@@ -759,7 +759,15 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         const s0 = kids(t).find((k) => k.nodeName === 's');
         const fontName = fonts.get(s0?.getAttribute('font') ?? '')?.trim();
         if (fontName && !isSymbolFont(fontName) && fontName.toLowerCase() !== (st.labelFont || 'Arial').toLowerCase()) atom.font = fontName;
-        const shown = runs.map((r) => r.text).join('');
+        let shown = runs.map((r) => r.text).join('');
+        // (superoxide and the like with only the 2 lowered, O₂−: kept as a character of its own, since O2− typed on the line is oxide's 2−)
+        const low = !atom.charge && (!type || type === 'Element' || type === 'Unspecified' || type === 'Fragment' || type === 'Nickname') && /^[OS]2[-−]$/.test(shown) ? shown.length - 2 : -1;
+        if (low > 0) {
+          let from = 0;
+          const cut = runs.findIndex((r) => (from += r.text.length) > low);
+          if (runs[cut].sub && runs[cut].text === '2' && !runs[runs.length - 1].sub) runs[cut] = { ...runs[cut], text: '₂', sub: false };
+        }
+        shown = runs.map((r) => r.text).join('');
         let txt = shown;
         // the charge is part of the label text ("N+", "O2−", "Fe+2", "+H3N"); it is drawn from the charge
         // instead, and one the label doesn't show (no sign, and no circled charge beside it) isn't shown,

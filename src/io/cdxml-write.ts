@@ -114,7 +114,9 @@ export interface WriteOptions {
    * each label of a part edited since it was last worked out is left out of the file, rather than
    * written as it was before the edit, which may now say the wrong thing. A label typed by hand
    * stays, and so does one from the file on a structure nothing has changed in. The labels to leave out
-   * (staleStereoLabels), or true to work them out here.
+   * (staleStereoLabels), or true to work them out here. Not given, a copy of a drawing leaves them out where the
+   * engine failed on it (StereoInfo.gaveUp), as in a PowerPoint slide, a Word figure, the clipboard or a picture;
+   * one whose labels are only still being worked out keeps them.
    */
   staleStereoOut?: boolean | ReadonlySet<string>;
 }
@@ -284,7 +286,7 @@ class CdxmlWriter {
 
   write(): string {
     const doc = this.doc;
-    const src = doc.source, stale = this.opts.staleStereoOut;
+    const src = doc.source, stale = this.opts.staleStereoOut ?? doc.stereo?.gaveUp;
     if (stale) this.staleLabels = stale === true ? staleStereoLabels(doc) : stale;
     // (worked out first: opening the file may take an id, for a page the file hasn't got; review F540)
     let maxId = src?.maxId ?? 0;

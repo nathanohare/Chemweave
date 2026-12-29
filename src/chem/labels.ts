@@ -2545,8 +2545,13 @@ const OXYANION_LIGANDS: Record<string, { smiles: string; ends: number[] } | unde
   NO3: { smiles: 'O[N+](=O)[O-]', ends: [0] }, ClO4: { smiles: 'OCl(=O)(=O)=O', ends: [0] }, CO3: { smiles: 'OC(=O)O', ends: [0, 3] }, SO4: { smiles: 'OS(=O)(=O)O', ends: [0, 4] }, SO3: { smiles: 'OS(=O)O', ends: [0, 3] },
   // (a peroxide on the metal by both its O, as in Pt(O2)(PPh3)2)
   O2: { smiles: 'OO', ends: [0, 1] },
+  // (a disulfide the same way, [MoO(S2)2]2−, and a longer chain by its two ends, the pentasulfide of Cp2Ti(S5): Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, section 15.2.1)
+  ...Object.fromEntries(['S', 'Se', 'Te'].flatMap((e) => [2, 3, 4, 5, 6].map((n) => [`${e}${n}`, { smiles: (e === 'S' ? 'S' : `[${e}]`).repeat(n), ends: [0, n - 1] }]))),
   C2O4: { smiles: 'OC(=O)C(=O)O', ends: [0, 5] }, S2O3: { smiles: 'SS(=O)(=O)O', ends: [0, 4] },
 });
+
+/** A peroxide, a disulfide or the like in brackets after a metal, the (S2) of [MoO(S2)2]2−. */
+const bracketedPair = (it: Item): boolean => !isBond(it) && 'group' in it && !it.rev && !it.hang && /^(?:O|S|Se|Te)2$/.test(it.group.map(itemText).join(''));
 
 /**
  * A metal's label whose sulfates, sulfites and carbonates are written without brackets (FeOHSO4, VOSO4, PdClSO4,
@@ -2560,6 +2565,10 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
   const metal = !!m && 'tok' in m && m.tok.kind === 'el' && isMetal(elementNumber(m.tok.text) ?? 0) && !ALKALI.has(m.tok.text) ? m.tok : null;
   if (!metal || items.length < 2) return items;
   if (items.length === 3 && OXYANION_BONDS[items.slice(1).map(itemText).join('')] && items.slice(1).every((x) => plainItem(x))) return ext && metal.count > 1 ? null : items;
+  // (sulfides before a disulfide or a peroxide in brackets, [MoOS2(S2)]2− and MoS(O2)2: each S²⁻ on the metal, Mo=S, not a chain the brackets go on, nor the S of a sulfate, Pt(O2)SO4)
+  if (metal.count === 1 && items.some((x) => bracketedPair(x)) && items.slice(1).every((x) => bracketedPair(x) || ['O', 'S', 'Se', 'Te', ...HALIDE_SYMBOLS].some((e) => plainItem(x, e))) && items.some((x) => ['S', 'Se', 'Te'].some((e) => plainItem(x, e))) && !items.some((x, i) => i > 0 && plainItem(x, 'O') && ['S', 'Se', 'Te'].some((e) => plainItem(items[i - 1], e)))) {
+    items = items.map((x) => ('tok' in x && ['S', 'Se', 'Te'].some((e) => plainItem(x, e)) ? { group: [{ tok: { ...x.tok, count: 1 } }], count: Math.max(1, x.tok.count), charge: '', order: 2 } as Item : x));
+  }
   // (of more than one metal, Fe2(HSO4)6, only an anion in brackets)
   // (or carboxylates counted without them, Rh2OAc4)
   if (metal.count > 1 && items.length > 2 && plainItem(items[1], 'O', 1) && 'tok' in items[2] && /^(?:Ac|Piv|Bz|Tf|Ts|Ms)$/.test(items[2].tok.text) && items[2].tok.count > 1) {
@@ -3975,7 +3984,7 @@ class LabelBuilder {
     const { atoms, bonds } = this.g, m = atoms.findIndex((a) => (a.z === 26 || a.z === 27) && !a.charge && !a.dummy);
     if (m < 0) return;
     const on = (i: number) => bonds.filter((b) => b.a === i || b.b === i), far = (b: MiniBond, i: number) => (b.a === i ? b.b : b.a);
-    const held = on(m).map((b) => far(b, m)), oxygens = held.filter((i) => atoms[i].z === 8 && !atoms[i].charge && !atoms[i].hCount && on(i).length === 2 && on(i).every((b) => b.order === 1));
+    const held = on(m).map((b) => far(b, m)), oxygens = held.filter((i) => atoms[i].z === 8 && !atoms[i].charge && !atoms[i].hCount && on(i).length === 2 && on(i).every((b) => b.order === 1 && [8, atoms[m].z].includes(atoms[far(b, i)].z)));
     const link = oxygens.length === 2 ? bonds.find((b) => oxygens.includes(b.a) && oxygens.includes(b.b)) : undefined;
     if (!link) return;
     // (two of the macrocycle's N have the metal's own bonds, in one group of atoms with the other two, whose pairs are given later: not two amides, nor a bipyridine)
@@ -3989,7 +3998,11 @@ class LabelBuilder {
       for (let k = 0; k < part.length; k++) for (const b of on(part[k])) { const j = far(b, part[k]); if (j !== m && !seen.has(j)) { seen.add(j); part.push(j); } } // bounded: each atom once
       return part.filter((i) => ring.includes(i)).length > 1 && part.filter(twoCarbons).length > 3;
     });
-    if (!macrocycle) return;
+    // (and one on another cobalt(II), Co(salen)(O2), a superoxide held the same way: Jones, Summerville and Basolo, Chem. Rev. 1979, 79, 139)
+    // (a pyridine or a phosphine beside it, with all its own bonds, gives its pair and no X)
+    const full = (i: number) => on(i).reduce((t, b) => t + (far(b, i) === m ? 0 : b.order), atoms[i].hCount ?? 0) >= (lowestValence(atoms[i].z, atoms[i].charge) ?? Infinity);
+    const two = atoms[m].z === 27 && on(m).reduce((t, b) => t + (oxygens.includes(far(b, m)) || b.order > 3 || full(far(b, m)) ? 0 : b.order), 0) === 2;
+    if (!macrocycle && !two) return;
     const [own, other] = oxygens;
     link.order = 2;
     bonds.splice(bonds.findIndex((b) => (b.a === other && b.b === m) || (b.a === m && b.b === other)), 1);
