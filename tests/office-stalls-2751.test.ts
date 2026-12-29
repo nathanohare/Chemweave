@@ -144,7 +144,8 @@ describe('small Word files with many copies of one part', () => {
     expect(text).toContain('Part 7');
     expect(text).not.toContain('Part 9');
     // (each part not shown is still in the document, to be saved again)
-    expect(Object.values(got.doc.objects).filter((o) => o.kind === 'field')).toHaveLength(n - ids.filter((i) => new RegExp(`Part ${i}(?!\\d)`).test(text)).length);
+    const shown = new Set(text.match(/Part \d+/g));
+    expect(Object.values(got.doc.objects).filter((o) => o.kind === 'field')).toHaveLength(n - shown.size);
     expect(Object.keys(got.doc.kept?.chunks ?? {}).length).toBeGreaterThan(10);
   }, 180_000);
 

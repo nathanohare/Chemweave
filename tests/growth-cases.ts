@@ -97,7 +97,7 @@ export function fileCases(sample: Parts, rtf = false, skip?: RegExp): Case[] {
     }
     // many files of the kind of one it names, each in its own place
     for (const m of (sample[path.replace(/([^/]*)$/, '_rels/$1.rels')] ?? '').matchAll(/<Relationship Id="(\w+)"[^>]*Target="([^"]*)"\/>/g)) {
-      const from = path.slice(0, path.lastIndexOf('/') + 1), file = from + m[2], u = units.filter((x) => new RegExp(`\\sr:(?:id|embed)="${m[1]}"`).test(t.slice(x.from, x.inFrom))).pop();
+      const from = path.slice(0, path.lastIndexOf('/') + 1), file = from + m[2], u = units.filter((x) => ['id', 'embed'].some((n) => t.slice(x.from, x.inFrom).includes(` r:${n}="${m[1]}"`))).pop();
       if (!u || sample[file] === undefined) continue;
       const nthOf = (s: string, i: number) => s.replaceAll(`"${m[1]}"`, `"${m[1]}x${i}"`), s = t.slice(u.from, u.to), dot = file.lastIndexOf('.');
       out.push({ name: `${where}files such as ${m[2]}, each named once`, make: (k) => {
