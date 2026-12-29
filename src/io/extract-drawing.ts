@@ -2,7 +2,8 @@
 // Apart from the clipboard so that src/io/picture-embed.ts can use it without a circular import.
 
 import { sigmaBonds } from '../chem/orbital-follow';
-import { Doc, applyBase, carryStereo } from '../model';
+import { acceptorLeft } from '../chem/held-ligand';
+import { Doc, applyBase, carryStereo, type Atom, type Bond } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { atomDrawn, figureHeld, frameMembers } from '../editor/frames';
@@ -38,16 +39,22 @@ export function drawingBeside(doc: Doc, sel: Selection, without?: Pick<Selection
 }
 
 /**
- * The drawing the SMILES of `part`, copied from the selected things of `doc`, is made from: `part`, or, with a ligand copied without
- * its metal, the same with what each dative bond goes to, since a wedge at a phosphorus or a sulfur is read by where that stands
+ * The drawing the SMILES of `part`, copied from the selected things of `doc`, is made from: `part`, or, with a phosphine or the like copied
+ * without its metal, a copy of it with the metal, since a wedge at a phosphorus or a sulfur is read by where that stands
  * (marksWithoutAcceptor in chem/molfile.ts). Only the atoms of `part` are written.
  */
 export function withWhatIsHeld(doc: Doc, sel: Selection | null, part: Doc): Doc {
   if (!sel) return part;
-  const more = new Set<number>();
-  for (const b of doc.bonds.values()) if (b.display === 'dative' && !sel.leftOut?.has(b.id) && part.atoms.has(b.a1) !== part.atoms.has(b.a2)) more.add(part.atoms.has(b.a1) ? b.a2 : b.a1);
-  if (!more.size) return part;
-  return copiedDrawing(doc, { ...sel, atoms: new Set([...sel.atoms, ...part.atoms.keys(), ...more]) });
+  const held: { atom: Atom; bond: Bond }[] = [], isIn = (id: number): boolean => part.atoms.has(id);
+  for (const id of part.atoms.keys()) { const h = acceptorLeft(doc, id, isIn); if (h && !sel.leftOut?.has(h.bond.id)) held.push(h); }
+  if (!held.length) return part;
+  const out = new Doc();
+  out.loadFrom(part);
+  out.bulk(() => {
+    for (const { atom } of held) if (!out.atoms.has(atom.id)) out.addAtom(atom.x, atom.y, atom.z, { ...atom });
+    for (const { bond } of held) out.addBond(bond.a1, bond.a2, 1, bond.display);
+  });
+  return out;
 }
 
 /** The atoms that count as selected in each of withoutLeftOut's drawings: those Copy takes, also the ones a selected frame brings. */

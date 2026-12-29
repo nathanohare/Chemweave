@@ -14,6 +14,7 @@ import { drawnCisRing } from './stereo-ring';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, groupBeyondText, isGenericLabel, isOwnName, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph, oxoanionOxygens, wholeNitrate, startsWithOxide } from './labels';
 import { arrowStart, unsaidWedges } from './label-sides';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
+import { acceptorLeft, holdsLonePair } from './held-ligand';
 import { onContactsOnly, PYRAMIDAL, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { ringsThroughBond } from './rings-through-bond';
@@ -996,11 +997,13 @@ function besideGap(atoms: readonly MAtom[], k: number, three: readonly MBond[]):
 function marksWithoutAcceptor(doc: Doc, ids: readonly number[], inSet: ReadonlySet<number>, atoms: readonly MAtom[], bonds: MBond[], attach: ReadonlyMap<number, number>, written: ReadonlyMap<number, unknown>, moved: (id: number) => boolean, onAtom: (id: number, b: Bond) => boolean): void {
   const given: { k: number; toward: { x: number; y: number } }[] = [], at = new Map<number, MBond[]>();
   for (const id of ids) {
-    if (!PYRAMIDAL.has(doc.atoms.get(id)!.z)) continue;
+    // (by the element written, not the drawn atom's: a PMe read from a file can be on a carbon)
+    const k = attach.get(id);
+    if (k === undefined || !PYRAMIDAL.has(elementNumber(atoms[k].sym) ?? 0)) continue;
     // (not one from another atom of its label, the O of S(O))
-    const left = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.display === 'dative' && !written.has(b.id) && onAtom(id, b));
-    const k = attach.get(id), b = left[0];
-    if (k === undefined || left.length !== 1 || (b.a1 !== id && !isMetalAtom(doc.atoms.get(b.a1)))) continue;
+    const left = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !written.has(b.id) && holdsLonePair(doc, id, b) && onAtom(id, b));
+    const b = left[0];
+    if (left.length !== 1) continue;
     // (of the ligand alone, SMILES of a selection without its metal: where the metal is drawn, unless the ligand is a chair laid out flat)
     const a = doc.atoms.get(id)!, m = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, to = inSet.has(m.id) ? attach.get(m.id) : undefined;
     if (to === undefined && moved(id)) continue;
@@ -1638,8 +1641,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (not by a hydrogen or an ionic bond, which is no side of the label's own, but for the ionic one of a diazoalkane's N2 to its metal)
       // (nor, where a wedge or double bond is read by it, by a dative bond from its group: sideBonds)
       const sides = new Set(shown || bridgeEnd.has(id) ? sideBonds(doc, id) : []);
-      const joins = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => (sides.size ? sides.has(b.id) : b.display !== 'hydrogen' && b.display !== 'ionic') || b.id === bridgeEnd.get(id)?.gives);
-      const near = joins.map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => inSet.has(n)).map((n) => stand?.moves.get(n) ?? doc.atoms.get(n)!);
+      // (nor, in a chain, the OCH(Me) of a diether, by one to a metal: its two ends are the bonds of the chain)
+      const chain = bridgeEnd.get(id);
+      const joins = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => ((sides.size ? sides.has(b.id) : b.display !== 'hydrogen' && b.display !== 'ionic') && !(chain && outsideValence(b))) || b.id === chain?.gives);
+      // (also by the metal a phosphine's PMe or a sulfoxide's S(O) is on, where only the ligand is taken: marksWithoutAcceptor)
+      const held = shown && !stand?.moves.has(id) ? acceptorLeft(doc, id, (n) => inSet.has(n)) : null;
+      const near = joins.map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => inSet.has(n) || n === held?.atom.id).map((n) => stand?.moves.get(n) ?? doc.atoms.get(n)!);
       const mx = near.reduce((t, p) => t + (p.x - first.x) / L, 0) / (near.length || 1), my = near.reduce((t, p) => t - (p.y - first.y) / L, 0) / (near.length || 1);
       const len = Math.hypot(x - mx, y - my);
       if (near.length === 2) {
@@ -1992,7 +1999,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (pick.b === k) [pick.a, pick.b] = [k, pick.a];
     pick.stereo = hDot === 'dot' ? 6 : 1;
   }
-  // (in a file, where a dative bond is written, only that of a ligand written without its metal)
+  // (in a file, where a dative bond is written, only that of a ligand written without its metal, as for a plain bond to one)
   marksWithoutAcceptor(doc, ids, inSet, atoms, bonds, attach, bondAt,
     (id) => !!stand && [id, ...doc.neighbors(id).map((n) => n.id)].some((n) => stand.moves.has(n)), (id, b) => endOf(id, b) === attach.get(id));
   // a double bond drawn in perspective (turned in 3-D, or beside a chair or boat) has its E or Z

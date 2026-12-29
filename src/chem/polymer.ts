@@ -3,9 +3,10 @@
 // times, ChemDraw's "Multiple Group"). Which atoms are inside and which bonds cross the brackets
 // are worked out from where things are drawn, so moving atoms in or out changes the unit.
 
-import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
+import { Doc, isMetalAtom, type Atom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '../geom';
+import { acceptorLeft } from './held-ligand';
 import { labelGraph } from './labels';
 import { ENGINE_SKIPPED } from './client';
 import { isHidden } from '../live/visible';
@@ -483,7 +484,7 @@ export const REPEAT_FILE_CAP = 20_000;
 export interface RepeatExpansion {
   /** The structure with its numbered repeat groups drawn out: a group labeled 3 is three units. */
   doc: Doc;
-  /** The atoms of that structure in the new doc. */
+  /** The atoms of that structure in the new doc (it can have the metal of a ligand taken without it too: not one of them, but where a wedge is read from). */
   ids: number[];
   /** The atoms made for the extra units: they are not in the drawing. */
   copies: Set<number>;
@@ -649,6 +650,11 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   // (a moved bond's id in the new doc, by the drawing's: a group beside this one moves it again)
   const movedBond = new Map<number, number>();
   const drawn: RepeatExpansion['drawn'] = [];
+  // (what a phosphine or the like is on, left out of `atomIds`: where it stands from the atom, which can move along. None is in a group drawn out:
+  // its bond to the metal, in the group or across its brackets, leaves that as it is)
+  const held = new Map<number, { atom: Atom; bond: Bond; way: Vec }>();
+  for (const id of ids) { const h = acceptorLeft(doc, id, (x) => ids.has(x)), a = doc.atoms.get(id)!; if (h) held.set(id, { ...h, way: sub(h.atom, a) }); }
+  let own: number[] = [];
   // what ties an atom to one place in the drawing is not carried to a copy of it
   const OWN = ['mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'] as const;
   tmp.edit('expand', () => {
@@ -750,8 +756,13 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       madeBy.set(g, [...members.filter((id) => !g.inner.includes(id)), ...made]);
       drawn.push({ group: g, units: unit, nested: nestedIn(g) });
     }
+    own = [...tmp.atoms.keys()];
+    for (const [id, { atom, bond, way }] of held) {
+      const at = add(tmp.atoms.get(id)!, way), { id: _id, x: _x, y: _y, z, ...rest } = atom, to = tmp.addAtom(at.x, at.y, z, rest).id;
+      if (bond.a1 === atom.id) tmp.addBond(to, id, 1, bond.display); else tmp.addBond(id, to, 1, bond.display);
+    }
   });
-  return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved, movedBond, drawn };
+  return { doc: tmp, ids: own, copies, left, moved, movedBond, drawn };
 }
 
 /** The units a copy was made for: each group and which of its units (from 1, the first being the drawing's own), the outermost group first. */
