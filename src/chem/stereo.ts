@@ -1665,7 +1665,7 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     if (!t) {
       // the typed text goes too, so it isn't shown where the rules can't decide (or haven't yet);
       // the text it was typed over (a file's) comes back
-      if (a.stereoLabel?.manual) doc.updateAtom(id, { stereoLabel: untyped(a.stereoLabel) });
+      if (a.stereoLabel?.manual) doc.updateAtom(id, { stereoLabel: untyped(a.stereoLabel, doc.stereo?.atom(id), measure) });
       return;
     }
     const p = atomStereoPlace(doc, a, t, measure);
@@ -1676,7 +1676,7 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     if (!t) {
       // the typed text goes too, so it isn't shown where the rules can't decide (or haven't yet);
       // the text it was typed over (a file's) comes back
-      if (b.stereoLabel?.manual) doc.updateBond(id, { stereoLabel: untyped(b.stereoLabel) });
+      if (b.stereoLabel?.manual) doc.updateBond(id, { stereoLabel: untyped(b.stereoLabel, doc.stereo?.bond(id), measure) });
       return;
     }
     const p = bondStereoPlace(doc, b, t, measure);
@@ -1729,9 +1729,14 @@ function typedOverOf(l: StereoLabel | undefined): Pick<StereoLabel, 'typedOver'>
 /** Whether a label typed over this one has a place and size Chemweave gave it (`auto`): when the typing is taken away it follows Settings again. */
 const placedFor = (l: StereoLabel | undefined): Pick<StereoLabel, 'auto'> => (!l || l.auto ? { auto: true } : {});
 
-/** A typed label with its typing taken away: the text it was typed over, or none (review F057). */
-function untyped(l: StereoLabel): StereoLabel {
+/**
+ * A typed label with its typing taken away: the text it was typed over, or none (review F057). Its middle stays where the typed text's
+ * was, as typing over a label keeps it: `worked` is the descriptor it shows then, which has the place of one in parentheses (placedShift).
+ */
+function untyped(l: StereoLabel, worked: string | null | undefined, measure: Measure): StereoLabel {
   const { typedOver, manual: _m, fromFile: _f, ...rest } = l;
   void _m; void _f;
-  return { ...rest, text: typedOver?.text ?? '', ...(typedOver?.fromFile ? { fromFile: true } : {}) };
+  const next = typedOver?.text || (worked ? `(${shownDescriptor(worked)})` : '');
+  const dx = next ? l.dx + (measure(l.text, l.size) - measure(next, l.size)) / 2 : l.dx;
+  return { ...rest, dx, text: typedOver?.text ?? '', ...(typedOver?.fromFile ? { fromFile: true } : {}) };
 }

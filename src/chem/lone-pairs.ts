@@ -254,7 +254,7 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
   // (a hydrogen or ionic bond takes none of its electrons; one to a metal is counted as any other)
   // (OCH2 or CONH between two atoms: the bond that meets its other end is not this atom's)
   const link = a.group ? null : labelBridge(doc, a);
-  const { orders, given, taken } = link ? { orders: (doc.adj.get(id) ?? []).filter((b) => b !== link.second).map((b) => doc.bonds.get(b)!.order), given: 0, taken: 0 }
+  const { orders, given, taken } = link ? { orders: (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!).filter((b) => b.id !== link.second && b.display !== 'hydrogen' && (b.display !== 'ionic' || b.id === link.gives)).map((b) => b.order), given: 0, taken: 0 }
     : sharedOrders(doc, id, true) ?? { orders: [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!.order), given: 0, taken: 0 };
   const g = link?.graph ?? atomLabelGraph(a, Math.round(orders.reduce<number>((sum, o) => sum + o, 0))), head = g?.atoms[0];
   // (the atom drawn at the label's own place, not the N of a label written from its far end, O2N)

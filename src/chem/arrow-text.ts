@@ -277,6 +277,8 @@ function singlyCharged(text: string, at: number): boolean {
   // (nor is it after an oxidation state, [Pd(0)]- and)
   if (/^\[[A-Z][a-z]?\((?:0|[IVX]{1,4})\)\]$/.test(ion) && (!plus || ion.endsWith('(0)]'))) return false;
   if (plus) return /^\[.*\]$/.test(ion) ? /[A-Z].*[A-Z\d]/.test(ion) : ONE_PLUS.test(ion);
+  // (nitro, amino and the acyloxy groups are written as their ions are: the hyphen of NO2- and CF3-substituted arenes)
+  if (/^(?:NO2|NH2|CF3(?:SO3|CO2|COO)|CH3(?:CO2|COO)|HCO2|NTf2)$/.test(ion) && leadsList(text.slice(at + 1, at + 200))) return false;
   if (ONE_MINUS.test(ion) || ion.startsWith('[') && ONE_MINUS.test(ion.slice(1, -1))) return true;
   // (one that may be a name as well: a hyphen before the rest of a list, F- and Cl-substituted or [Pd(PPh3)4]- and [Ni]-catalyzed,
   // and after a name in brackets before any word)

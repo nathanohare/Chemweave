@@ -12,7 +12,7 @@ import { plainWedges, tookPlace } from './expand';
 import { alongLink, bendSide } from './molfile';
 import { stereoAnchor, turnedDisplay, wedgeEnd } from './stereo';
 import { keepChairs } from './ring-views';
-import { bracketedCopy, followBrackets } from './bracket-refit';
+import { bracketedCopy, followBrackets, markBracketsUnsettled, repeatReadings } from './bracket-refit';
 
 /**
  * The reading of every other label with a bond at each end among `ids`, as the drawing has it now:
@@ -109,7 +109,7 @@ export function expandBetween(doc: Doc, id: number): number[] {
   const past = (b: Bond) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, second = doc.bonds.get(link.second)!;
   const out = bendSide(past(doc.bonds.get((doc.adj.get(id) ?? []).find((b) => b !== link.second)!)!), a, past(second));
   const near = bond.a1 === id ? bond.a2 : bond.a1, was = { ...doc.atoms.get(near)! }, length = dist(was, a);
-  const group = a.enhStereo, brackets = bracketedCopy(doc, doc.fragmentOf(id));
+  const group = a.enhStereo, brackets = bracketedCopy(doc, doc.fragmentOf(id)), held = repeatReadings(doc);
   const extra = a.s && a.s !== 1 ? { s: a.s } : {}, look = { ...extra, ...(a.color ? { color: a.color } : {}) };
   const said = new Map([bond, ...(doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!)].map((b) => [b.id, { of: stereoAnchor(doc, b), wedge: wedgeEnd(doc, b)?.at === id }]));
   const wedged = (b: Bond) => said.get(b.id)!.wedge;
@@ -176,6 +176,9 @@ export function expandBetween(doc: Doc, id: number): number[] {
   tookPlace(doc, a, ids);
   if (brackets) drawIn(doc, brackets, a, ids, bond);
   followBrackets(doc, brackets);
+  // (a pair of brackets that went round none of it, an empty one say, now holds some: said, as it repeats them)
+  const now = held.size ? repeatReadings(doc) : held;
+  if ([...held].some(([k, was]) => !brackets?.shapes.has(k) && now.get(k) !== was)) markBracketsUnsettled(doc);
   return ids;
 }
 

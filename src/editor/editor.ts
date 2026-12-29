@@ -456,6 +456,9 @@ interface SelMark { kind: 'sel'; sel: Selection }
 
 const copySel = (s: Selection): Selection => ({ atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes) });
 
+/** How long Flatten chosen again flattens a structure it kept the depth of: a little longer than its notice shows. */
+const FLATTEN_AGAIN_MS = 15000;
+
 /** Text that is only an atom or a group label: Br, OMe, CO2Me, NHBoc (no spaces, not a number). */
 function isAtomText(text: string): boolean {
   if (!text || text.length > 12 || /\s/.test(text) || /^[\d.,]+$/.test(text) || !/^[A-Z(]/.test(text)) return false;
@@ -7096,7 +7099,7 @@ export class Editor {
   }
 
   /** The drawing as Flatten left it when it last kept a structure's depth, and which structures it was asked for. */
-  private flattenHeld: { version: number; key: string } | null = null;
+  private flattenHeld: { version: number; key: string; sel: Selection; at: number } | null = null;
 
   /**
    * Flatten: the selected structures become ordinary flat drawings, looking as they do now. One that
@@ -7107,13 +7110,14 @@ export class Editor {
     const structures = structuresOf(this.doc, this.sel.atoms);
     if (!structures.length) return false;
     const key = structures.flat().sort((a, b) => a - b).join(), held = this.flattenHeld;
-    const anyway = held?.version === this.doc.version && held.key === key;
+    // (asked again of the selection it was asked of, soon after its notice: selected anew or later on, it is looked at and told of again)
+    const anyway = held?.version === this.doc.version && held.key === key && held.sel === this.sel && Date.now() - held.at < FLATTEN_AGAIN_MS;
     let n = 0, kept = 0;
     this.doc.edit('Flatten', () => {
       if (anyway) n = flatten(this.doc, structures.flat());
       else ({ flattened: n, kept } = flattenSafely(this.doc, structures));
     });
-    this.flattenHeld = kept ? { version: this.doc.version, key } : null;
+    this.flattenHeld = kept ? { version: this.doc.version, key, sel: this.sel, at: Date.now() } : null;
     if (kept) {
       const one = kept === 1;
       this.onNotice(`${one ? 'A structure keeps its' : `${kept} structures keep their`} depth, because flat ${one ? 'it' : 'they'} may not show the same configuration. Rotate ${one ? 'it' : 'them'} back first, or choose Flatten again to flatten ${one ? 'it' : 'them'} anyway.`, 9000);
@@ -7701,7 +7705,8 @@ export class Editor {
     const all = this.withCellStructures(withCompoundParts(doc, this.sel), true), kept = this.keptByNotes(this.sel, all);
     // (and the hydrogen a stereocentre that goes is read by, or a repeat group isn't whole without, which the copy takes: not left behind on its own)
     const read = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all));
-    const hs = [...read, ...hydrogensOfHeld(doc, new Set([...all.atoms, ...read]))].filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
+    // (one that is also on an atom that stays, a hydride between two metals, is copied but stays on that one)
+    const hs = [...read, ...hydrogensOfHeld(doc, new Set([...all.atoms, ...read]))].filter((h) => doc.neighbors(h).length > 0 && doc.neighbors(h).every((n) => all.atoms.has(n.id) && !kept.has(n.id)));
     // (that hydrogen goes with the structure, so what is tied to all of it does too)
     const stays = new Set([...kept].filter((id) => !hs.includes(id)));
     const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, stays);

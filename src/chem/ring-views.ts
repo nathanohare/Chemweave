@@ -21,6 +21,7 @@ import { bracketedCopy, followBrackets } from './bracket-refit';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
 import { haworthDepths, haworthEdges, haworthFaces, type HaworthFaces } from './haworth';
+import { hasImplicitH, implicitHydrogens } from './elements';
 import { atomLabelGraph } from './labels';
 import { centreRank, mayHaveStereo, stereoAnchor, stereoSense, MOST_GROUP_ATOMS, possibleStereocentres } from './stereo';
 import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
@@ -861,13 +862,14 @@ function plainH(doc: Doc, id: number): boolean {
 
 /**
  * The plain hydrogens left out of repeat groups (`inner`: the atoms inside the brackets) that are otherwise whole among
- * `atoms`: the group is there all the same, and a hydrogen not taken is on its atom either way.
+ * `atoms`: the group is there all the same, and a hydrogen not taken is on its atom either way. One bonded to nothing
+ * is on no atom of theirs.
  */
 export function hydrogensOfGroups(doc: Doc, atoms: ReadonlySet<number>, groups: readonly { inner: readonly number[] }[]): number[] {
   const out = new Set<number>();
   for (const g of groups) {
     const left = g.inner.filter((id) => !atoms.has(id));
-    if (left.length && left.length < g.inner.length && left.every((id) => plainH(doc, id) && doc.neighbors(id).every((n) => atoms.has(n.id)))) for (const id of left) out.add(id);
+    if (left.length && left.length < g.inner.length && left.every((id) => plainH(doc, id) && doc.neighbors(id).length && doc.neighbors(id).every((n) => atoms.has(n.id)))) for (const id of left) out.add(id);
   }
   return [...out];
 }
@@ -1305,6 +1307,11 @@ export function needsHydrogen(doc: Doc, c: number, h: number): boolean {
   return Math.abs(said[0]) < 0.05 || said.some((d) => d * Math.sign(said[0]) < -0.05);
 }
 
+/** Whether a drawn hydrogen is a D, a T or one with a mass number. */
+const heavyH = (doc: Doc, id: number): boolean => { const a = doc.atoms.get(id)!; return !!a.isotope || a.label === 'D' || a.label === 'T'; };
+/** Whether an atom has a hydrogen of no said mass, drawn or left out of the drawing. */
+const hasPlainH = (doc: Doc, c: number): boolean => { const a = doc.atoms.get(c)!; return doc.neighbors(c).some((n) => plainH(doc, n.id)) || (!a.label && hasImplicitH(a.z) && implicitHydrogens(a.z, doc.valenceSum(c), a.charge) > 0); };
+
 /**
  * The hydrogens drawn on stereocentres among `atoms`, and not among them, that those centres are read by (needsHydrogen):
  * taken out alone, the atoms would lose the configuration, or show the mirror image, without a word. None where another
@@ -1325,7 +1332,8 @@ export function hydrogensReadBy(doc: Doc, atoms: ReadonlySet<number>, leftOut?: 
     }
     if (!hs?.length) continue;
     // (an H and a D are two of its groups: with neither copied, both say what it is)
-    const needed = hs.length === 1 ? needsHydrogen(doc, c, hs[0]) : centreRank(doc, c) === 2 && adj.some((bid) => wedgeFrom(doc, doc.bonds.get(bid)!, c) !== 0);
+    // (and so are a D and the H beside it, drawn or not, with only the D left out: it would be read as a second H)
+    const needed = hs.length === 1 && !(heavyH(doc, hs[0]) && hasPlainH(doc, c)) ? needsHydrogen(doc, c, hs[0]) : centreRank(doc, c) === 2 && adj.some((bid) => wedgeFrom(doc, doc.bonds.get(bid)!, c) !== 0);
     // (one between two centers that both read it, a bridging hydride, once)
     if (needed) for (const h of hs) if (!out.includes(h)) out.push(h);
   }
