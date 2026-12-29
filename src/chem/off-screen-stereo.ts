@@ -9,7 +9,7 @@ import { Doc, type Atom, type Bond, type Contents, type StereoInfo, firstKey } f
 import type { DocStyle } from '../style';
 import { structureDoc } from '../sheet/structure-doc';
 import { LiveStereo, STEREO_BATCH, stereoJobOf, stereoKey, type StereoJob, type StereoRunner } from './live-stereo';
-import type { StereoTags } from './stereo';
+import { donorStereo, type StereoTags } from './stereo';
 
 const KNOWN_MAX = 20000;
 /** How long a file being written waits for the engine's next answer: a stalled engine must not hold up a save. */
@@ -140,6 +140,7 @@ function ask(key: string, job: StereoJob): Promise<void> {
 
 class OffScreenStereo implements StereoInfo {
   private seen = -1;
+  private free = donorStereo.free;
   private at: object | null = null;
   private atoms = new Map<number, string | null>();
   private bonds = new Map<number, string | null>();
@@ -212,8 +213,9 @@ class OffScreenStereo implements StereoInfo {
 
   private look(): void {
     const doc = this.doc;
-    if (this.seen !== doc.version || this.at !== doc.contentsKey) {
+    if (this.seen !== doc.version || this.at !== doc.contentsKey || this.free !== donorStereo.free) {
       this.seen = doc.version;
+      this.free = donorStereo.free;
       this.at = doc.contentsKey;
       this.atoms.clear(); this.bonds.clear();
       this.open = [];

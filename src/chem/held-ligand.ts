@@ -1,9 +1,11 @@
 // A phosphine, sulfoxide or the like taken without the metal it is on: which way the metal stands is how its wedge is read.
 
 import type { Vec } from '../geom';
-import { Doc, isMetalAtom, isWedge, type Bond, type Shape } from '../model';
+import { Doc, isMetalAtom, isWedge, type Atom, type Bond, type Shape } from '../model';
 import { minOf } from '../io/min-max';
 import { flagOwners } from './chiral-flag';
+import { SYMBOLS } from './elements';
+import { metalZ } from './given-pairs';
 import { shownTurned } from './diatomic-bridge';
 import { atomLabelGraph } from './labels';
 import { sideBonds } from './molfile';
@@ -81,6 +83,18 @@ export function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut
     if (was !== shownTurned(out, b)) turn.push([id, was ? 'left' : 'right']);
   }
   return turn;
+}
+
+/** An atom's symbol, in a label that of the metal or the atom it is bonded by: the Pt of PtCl2, the B of BH3, the P of PMe. */
+export function atomSymbol(a: Atom): string {
+  const z = isMetalAtom(a) || !a.label ? metalZ(a) : atomLabelGraph(a, 1)?.atoms[0]?.z ?? a.z;
+  return SYMBOLS[z] ?? a.label ?? '';
+}
+
+/** What is said of an R or S read with a metal (or boron) counted, where it is pointed at: `metal`, its symbol; `free`: the free ligand's, null for none, undefined where it isn't known. */
+export function metalCountedText(label: string, donor: string, metal: string, free: string | null | undefined): string {
+  const alone = free === undefined ? '' : free === null ? ` The free ligand has no R or S at ${donor}.` : ` The free ligand is ${free}${free === label ? ' too' : ', with the same shape'}.`;
+  return `${label} at ${donor} counts ${metal} as one of the four groups.${alone}`;
 }
 
 /**

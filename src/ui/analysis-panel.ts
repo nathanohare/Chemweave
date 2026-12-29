@@ -462,9 +462,14 @@ function control(key: string, on: boolean, name: string): string {
   return `<span class="an-ctl"><span class="an-grip" data-grip title="Drag to move ${esc(name)}">${GRIP}</span><input type="checkbox" data-show="${esc(key)}"${on ? ' checked' : ''} aria-label="Show ${esc(name)}"></span>`;
 }
 
+/** Said beside Stereo where an R or S counts a metal. */
+const METAL_COUNTED_INFO = 'An R or S at a phosphorus, sulfur or similar atom on a metal is found with the metal as one of its four groups. The free ligand’s is in parentheses: it is often the opposite letter, though the shape is the same. Settings ▸ Structure Drawing can show the free ligand’s instead.';
+
 export interface PanelExtras {
   ions?: readonly string[];
   stereo?: string;
+  /** An R or S among them counts a metal the atom is on: the row says what that means. */
+  metalCounted?: boolean;
   unknown?: string[];
   pubchem?: string;
   electrons?: string;
@@ -527,7 +532,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         if (!ea) return '';
         eaPlaced = true;
         return row('Elemental', reported(ea).map((x) => `${x.el}, ${x.pct.toFixed(prefs.dp.ea)}`).join('; '), eaBtn);
-      case 'stereo': return extras.stereo ? row('Stereo', esc(extras.stereo)) : '';
+      case 'stereo': return extras.stereo ? row(extras.metalCounted ? `<span data-info="${esc(METAL_COUNTED_INFO)}">Stereo</span>` : 'Stereo', esc(extras.stereo)) : '';
       case 'cas': return extras.cas && !core ? extras.cas.row.replace(/<tr( class="([^"]*)")?/, (_m, _c, cls = '') => `<tr data-row="cas" class="${cls}${on.get('cas') === false ? ' an-off' : ''}"`).replace(/<th([^>]*)>/, (m) => (edit ? m + control('cas', on.get('cas') !== false, 'CAS RN') : m)) : '';
       case 'density': case 'bp': case 'mp': case 'vp': case 'flash': case 'ri': {
         if (core) return '';

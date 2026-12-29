@@ -4,7 +4,7 @@
 
 import { Doc, AtomWatch, StereoInfo, firstKey } from '../model';
 import { toMolfile } from './molfile';
-import { mayHaveStereo, StereoTags } from './stereo';
+import { donorStereo, mayHaveStereo, StereoTags } from './stereo';
 import { flatStandIn } from './ring-views';
 
 /** The atom of the drawing that shows the R or S of each atom of the molfile: a stereocentre written later in a label, the CH(OH) of CH2CH(OH), is that label's. */
@@ -18,13 +18,13 @@ export interface StereoJob { molblock: string; skip: number[]; generic: [number,
 export type StereoRunner = (jobs: StereoJob[]) => Promise<StereoTags[]>;
 
 /** What the engine is asked for one structure of `doc`, or null when it can have no R/S or E/Z; `map` gives the atom behind each atom of the molfile, `key` is the same for the same question. */
-export function stereoJobOf(doc: Doc, frag: Set<number>): { map: number[]; key: string; job: StereoJob } | null {
+export function stereoJobOf(doc: Doc, frag: Set<number>, freeDonors?: boolean): { map: number[]; key: string; job: StereoJob; donors?: Map<number, number> } | null {
   // (a ring drawn as a chair or boat shows its stereo by its shape, with no wedge)
   if (!mayHaveStereo(doc, frag) && !flatStandIn(doc, frag)) return null;
   // (in the order of the ids, not of the atom it was found from: a copy asks the same question)
-  const ex = toMolfile(doc, [...frag].sort((a, b) => a - b), '', { stereo: true });
+  const ex = toMolfile(doc, [...frag].sort((a, b) => a - b), '', { stereo: true, ...(freeDonors === undefined ? {} : { freeDonors }) });
   const job = { molblock: ex.molblock, skip: ex.inLabel, generic: ex.generic };
-  return { map: centreMap(ex), key: stereoKey(job), job };
+  return { map: centreMap(ex), key: stereoKey(job), job, ...(ex.donors ? { donors: ex.donors } : {}) };
 }
 export const stereoKey = (j: StereoJob): string => j.molblock + '|' + j.skip.join(',') + '|' + j.generic.map(([i, l]) => i + ':' + l).join(',');
 
@@ -55,6 +55,8 @@ export class LiveStereo implements StereoInfo {
   /** Atoms of structures the engine is being asked about now: their labels are the ones they had before. */
   private working = new Set<number>();
   private restarts = 0;
+  /** The P, S and similar atoms on a metal or boron: which atom that is, and their R or S as the free ligand's (null: none; undefined: not known yet). */
+  private onMetal = new Map<number, { metal: number; free: string | null | undefined }>();
   /** Atoms of structures the engine can't read (a carbon with five bonds): their labels can't be worked out until they are edited. */
   readonly unreadable = new Set<number>();
 
@@ -134,6 +136,11 @@ export class LiveStereo implements StereoInfo {
     return out;
   }
 
+  /** For an R or S read with the metal or boron the atom is on as one of its groups: that atom, and what the free ligand's label is (null: none; undefined: not known yet). */
+  countsMetal(id: number): { metal: number; free: string | null | undefined } | undefined {
+    return donorStereo.free || !this.atomLabels.get(id) ? undefined : this.onMetal.get(id);
+  }
+
   /** All atoms with an R/S label, and all bonds with an E/Z label. */
   atomEntries(): IterableIterator<[number, string]> { return this.atomLabels.entries(); }
   bondEntries(): [number, string][] { return [...this.bondLabels].map(([id, l]) => [id, l.label]); }
@@ -163,6 +170,12 @@ export class LiveStereo implements StereoInfo {
     return this.update();
   }
 
+  /** Works every label out again: a setting that changes the rules was changed. */
+  redo(): Promise<void> {
+    this.watch.all = true;
+    return this.update();
+  }
+
   private async pass(): Promise<void> {
     const doc = this.doc, w = this.watch;
     const changedAtoms = new Set<number>(), changedBonds = new Set<number>();
@@ -180,6 +193,7 @@ export class LiveStereo implements StereoInfo {
       this.unreadable.clear();
       this.undecidedAtoms.clear();
       this.undecidedBonds.clear();
+      this.onMetal.clear();
       frags = doc.fragments();
     } else {
       frags = [];
@@ -191,6 +205,7 @@ export class LiveStereo implements StereoInfo {
           this.known.delete(id);
           this.unreadable.delete(id);
           this.undecidedAtoms.delete(id);
+          this.onMetal.delete(id);
           continue;
         }
         if (seen.has(id)) continue;
@@ -206,9 +221,15 @@ export class LiveStereo implements StereoInfo {
     for (const id of this.undecidedBonds) if (!doc.bonds.has(id)) this.undecidedBonds.delete(id);
 
     const pending: { frag: Set<number>; map: number[]; key: string; job: StereoJob }[] = [];
+    const donors: Set<number>[] = [];
     for (const frag of frags) {
       if (this.failed.size) for (const id of frag) this.failed.delete(id);
       const ask = stereoJobOf(doc, frag);
+      if (this.onMetal.size) for (const id of frag) this.onMetal.delete(id);
+      if (ask?.donors && !donorStereo.free) {
+        for (const [id, metal] of ask.donors) this.onMetal.set(id, { metal, free: undefined });
+        donors.push(frag);
+      }
       if (!ask) { this.apply(frag, [], { ok: true, atoms: [], bonds: [] }, changedAtoms, changedBonds); continue; }
       const hit = this.cache.get(ask.key);
       if (hit) this.apply(frag, ask.map, hit, changedAtoms, changedBonds);
@@ -252,6 +273,34 @@ export class LiveStereo implements StereoInfo {
         if (!edited) this.apply(p.frag, p.map, results[k], changedAtoms, changedBonds);
       });
       this.report(changedAtoms, changedBonds);
+    }
+    if (donors.length) await this.freeLabels(donors);
+  }
+
+  /** The R or S that the P, S and similar atoms of these structures have as free ligands, beside the one with their metal counted. */
+  private async freeLabels(frags: readonly Set<number>[]): Promise<void> {
+    const w = this.watch;
+    for (const frag of frags) {
+      // (one edited meanwhile is asked about on the next pass)
+      const edited = () => w.all || [...frag].some((id) => w.ids.has(id) || !this.doc.atoms.has(id));
+      if (edited() || ![...frag].some((id) => this.onMetal.has(id) && this.atomLabels.has(id))) continue;
+      const ask = stereoJobOf(this.doc, frag, true);
+      if (!ask) continue;
+      let tags = this.cache.get(ask.key);
+      if (!tags) {
+        // (without an answer the label stands alone: nothing is said of the free ligand)
+        try { [tags] = await this.run([ask.job]); } catch { continue; }
+        if (!tags.retryable) this.cache.set(ask.key, tags);
+      }
+      if (!tags.ok || edited()) continue;
+      const free = new Map(tags.atoms.map(([i, l]) => [ask.map[i], l])), open = new Set((tags.undecided ?? []).map((i) => ask.map[i])), changed = new Set<number>();
+      for (const id of frag) {
+        const at = this.onMetal.get(id);
+        if (!at) continue;
+        at.free = open.has(id) ? undefined : free.get(id) ?? null;
+        changed.add(id);
+      }
+      this.report(changed, new Set());
     }
   }
 
