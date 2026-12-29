@@ -7709,7 +7709,7 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   if (ext > 0 && (severalAtoms(raw.trim()) || severalAtoms(label)) && !/^\[?N[2₂]\]?[+⁺]$/.test(raw.trim())) return true;
   if (ext === 0 && !charge && severalAtoms(label)) {
     const m = /^\[?([A-Z][a-z]?)(\d)\]?([2-8]?)([+−-])$/.exec(plainSigns(label.trim()).replace(/[₂-₉]/, (d) => String('₀₁₂₃₄₅₆₇₈₉'.indexOf(d))).replace(/([+−-])\1$/, '2$1'));
-    return !m || (chargedDiatomic(m[1] + m[2], 0, (m[4] === '+' ? 1 : -1) * Number(m[3] || 1)) === undefined && (!!m[3] || !digitsCountAtoms(m[1], m[2] + m[4])));
+    return !m || (chargedDiatomic(m[1] + m[2], 0, (m[4] === '+' ? 1 : -1) * Number(m[3] || 1)) === undefined && (!!m[3] || /^[HDT]$/.test(m[1]) || !digitsCountAtoms(m[1], m[2] + m[4])));
   }
   if (/^\[CO2\][−⁻-]$/.test(label.trim())) return true;
   if (/^B\d+H\d+2[-−]$/.test(label.trim()) && chargeDigitAt(label.trim()) !== undefined) return true;
