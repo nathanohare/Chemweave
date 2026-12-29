@@ -79,7 +79,11 @@ export function oxyanionOnMetal(doc: Doc, drawn: Atom): Atom | null {
   if (!drawn.label || drawn.group || drawn.isotope || drawn.radical || drawn.charge > 0 || drawn.label.length > 40 || NICKNAMES[drawn.label.trim()]) return null;
   const text = drawn.label.normalize('NFKC').replace(/[[\]()^\s]/g, '').replace(/[-–]/g, '−'), m = /^((?:H2(?=P))?[A-Z][A-Za-z]{0,2}O[34])(.*)$/.exec(text), ion = m && OXYANIONS.get(m[1]);
   if (!ion && /N2/.test(text)) return diazoOnMetal(doc, drawn);
-  if (!m || !ion || bracketsUnbalanced(drawn.label)) return null;
+  if (bracketsUnbalanced(drawn.label)) return null;
+  // (a hydrogen sulfite with its − beside it, HSO3 or TeO3H, as with it typed, SO3H−: an oxygen's, and its hydrogen kept)
+  const sulfite = drawn.charge === -1 ? /^(?:H(S|Se|Te)O3|(S|Se|Te)O3H)$/.exec(text) : null;
+  if (sulfite && onOneMetal(doc, drawn) && !onAluminum(doc, drawn)) return { ...drawn, label: `${sulfite[1] ?? sulfite[2]}O3H−`, charge: 0 };
+  if (!m || !ion) return null;
   // (between two metals or more, or a metal and a carbon, with its charge beside it: as with its charge typed, SO42−, whose oxygens the lines meet, oxoanionOxygens)
   if (!m[2] && drawn.charge === -ion[1] && m[1] !== 'ClO4' && bridgesMetal(doc, drawn)) return { ...drawn, label: `${m[1]}${ion[1] > 1 ? ion[1] : ''}−`, charge: 0 };
   if (!onOneMetal(doc, drawn)) return null;

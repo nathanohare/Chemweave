@@ -32,7 +32,7 @@ import { arrowTexts } from './arrow-text';
 import { reagentPieces, type ReagentPiece } from './stoichiometry';
 import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
-import { repeatGroups, withoutIons, type RepeatGroup } from './polymer';
+import { visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
 import { trimEndChars } from '../text/space-runs';
 
 export interface Species {
@@ -1129,7 +1129,7 @@ export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] 
   for (const id of frag) { const g = doc.atoms.get(id)?.grp; if (g !== undefined) groups.add(g); }
   if (!groups.size) return [];
   let repeats: RepeatGroup[] | undefined;
-  const charged = (f: Iterable<number>) => chargedWithRepeats(doc, f, () => (repeats ??= withoutIons(repeatGroups(doc))));
+  const charged = (f: Iterable<number>) => chargedWithRepeats(doc, f, () => (repeats ??= withoutIons(visibleRepeatGroups(doc))));
   if (!charged(frag)) return [];
   const shown = anyDrawn(doc, frag);
   const seen = new Set(frag);

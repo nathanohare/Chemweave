@@ -10,7 +10,7 @@ import { withSharedStereo } from './copy-smiles';
 import { drawnOutMolfile } from './molfile';
 import { polymerForm, polymerNote, polymerSmiles, type PolymerForm, type PolymerSmiles } from './polymer-smiles';
 import { plainMeasure } from './reaction';
-import { groupsRound, repeatGroups, withoutIons } from './polymer';
+import { groupsRound, visibleRepeatGroups, withoutIons } from './polymer';
 import { captionSpecies, chargeWithRepeats, placeSpecies } from './species';
 
 /**
@@ -22,7 +22,7 @@ import { captionSpecies, chargeWithRepeats, placeSpecies } from './species';
  */
 export function assistantIonsEach(doc: Doc, frags: readonly Iterable<number>[], m: Measure = plainMeasure(doc)): Caption[][] {
   const out = frags.map((): Caption[] => []);
-  const charge: number[] = [], repeats = withoutIons(repeatGroups(doc));
+  const charge: number[] = [], repeats = withoutIons(visibleRepeatGroups(doc));
   // (the charged structures in each group)
   const inGroup = new Map<number, number[]>();
   frags.forEach((f, i) => {

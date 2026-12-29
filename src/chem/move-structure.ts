@@ -1,5 +1,5 @@
 // Moving structures with their repeat brackets. A repeat group is the atoms its brackets enclose
-// (polymer.ts repeatGroups), so a structure moved without them slides out of its brackets and becomes
+// (polymer.ts keptRepeatGroups), so a structure moved without them slides out of its brackets and becomes
 // another compound: CH3-[CH2]4-CH3 reads as propane beside a pair of empty brackets. Everything that
 // moves whole structures by itself (a scheme laid out, Align, a paste moved clear, a table's cells)
 // moves them through structureMover, or asks repeatBracketsOf which brackets go too; everything that takes
@@ -7,7 +7,7 @@
 
 import { Doc, type Contents } from '../model';
 import type { Vec } from '../geom';
-import { repeatGroups } from './polymer';
+import { keptRepeatGroups } from './polymer';
 import { hydrogensOfGroups } from './ring-views';
 import { moveItemShape, type Item } from './reaction';
 
@@ -22,7 +22,7 @@ export function heldGroups(doc: Doc): HeldGroup[] {
   const told = known.get(doc);
   if (told) return told.filter((g) => g.shapes.every((id) => doc.shapes.has(id)) && g.atoms.every((id) => doc.atoms.has(id)));
   if (![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return [];
-  return repeatGroups(doc).filter((g) => g.inner.length).map((g) => ({
+  return keptRepeatGroups(doc).filter((g) => g.inner.length).map((g) => ({
     shapes: [...new Set([g.label.id, g.other.id])],
     inner: g.inner,
     atoms: [...new Set([...g.inner, ...g.crossing.map((c) => { const b = doc.bonds.get(c.bond)!; return b.a1 === c.inner ? b.a2 : b.a1; })])],
@@ -118,7 +118,7 @@ export function repeatPairsIn(c: Contents): { shapes: number[]; poly: Vec[] }[] 
   if (!c.shapes.some((s) => s.kind === 'bracket' && s.repeat)) return [];
   const d = new Doc();
   d.restoreContents(structuredClone(c));
-  return repeatGroups(d).filter((g) => g.inner.length).map((g) => ({ shapes: [...new Set([g.label.id, g.other.id])], poly: g.poly }));
+  return keptRepeatGroups(d).filter((g) => g.inner.length).map((g) => ({ shapes: [...new Set([g.label.id, g.other.id])], poly: g.poly }));
 }
 
 /**

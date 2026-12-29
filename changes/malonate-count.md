@@ -1,0 +1,1 @@
+Fixed: Analysis panel: Electron Count reads malonate (mal, or written out as O2CCH2CO2, CH2(CO2)2 or C3H2O4) as a dianion on two sites, as it does oxalate, so (NH4)2[PtCl2(mal)] is Pt(II) with 16 electrons, not Pt(I) with 15. The same goes for cbdca (carboplatin's dicarboxylate) and mnt (maleonitriledithiolate).

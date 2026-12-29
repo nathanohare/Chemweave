@@ -9,7 +9,7 @@ import { minOf, pushAll } from '../io/min-max';
 import { flagOwners as flagOwnersOf } from './chiral-flag';
 import { toMolfile } from './molfile';
 import { v30Lines } from './molfile-header';
-import { expandNumbered, groupsRound, ionLabel, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, unitOf } from './polymer';
+import { expandNumbered, groupsRound, ionLabel, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, unitOf } from './polymer';
 import type { PlacedSpecies } from './species';
 
 /** What the chemistry engine is asked for a polymer: its molfile, and each repeat unit's and the end groups'. */
@@ -89,7 +89,7 @@ const ORDERED_MOST = 4;
  * that can't be drawn out: it has no SMILES at all). `species`: the ions typed as text in its salt, placed.
  * `genericKeys`: numbers for undefined groups, as structureKeys has them. `mapped`: with the atoms' own map numbers.
  */
-export function polymerForm(doc: Doc, atoms: readonly number[], species: readonly PlacedSpecies[] = [], groups: readonly RepeatGroup[] = repeatGroups(doc), owners?: Map<number, Shape>, o: { genericKeys?: Map<string, number>; mapped?: boolean } = {}): PolymerForm | null {
+export function polymerForm(doc: Doc, atoms: readonly number[], species: readonly PlacedSpecies[] = [], groups: readonly RepeatGroup[] = visibleRepeatGroups(doc), owners?: Map<number, Shape>, o: { genericKeys?: Map<string, number>; mapped?: boolean } = {}): PolymerForm | null {
   if (!isPolymer(atoms, groups)) return null;
   groups = groups.filter((g) => !ionLabel(g.text));
   const x = expandNumbered(doc, atoms, groups, undefined, species);

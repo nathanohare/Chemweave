@@ -15,7 +15,7 @@ import { kindIn } from './kind';
 import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from '../render/depth-shade';
-import { circledRingsThroughBond } from '../chem/aromatic';
+import { circledRingsThroughBond, ringDoubles } from '../chem/aromatic';
 import { lineOffsets } from '../chem/double-bond-side';
 import { asHybrid } from '../chem/hybrid';
 import type { Rect, Vec } from '../geom';
@@ -132,6 +132,11 @@ export interface MBond {
    * order 1 here, drawn as single lines): no whole count of pairs, so no π bond made or broken.
    */
   delocal?: boolean;
+  /**
+   * Its order with the double bonds written out (1 or 2), where it is drawn delocalized and that is known: what tells a
+   * benzene drawn with a circle or dashes from a cyclohexane, and makes it the same as one drawn with double bonds.
+   */
+  kekule?: number;
   display: BondDisplay;
   dpos: DoublePos;
   z: number;
@@ -502,7 +507,15 @@ export function marksAlong(main: MainLook, L: number, k: BondLook, bare: readonl
   }
 }
 
+/** The order of a bond drawn delocalized when its double bonds are written out: the ring system's own pattern, or the order kept under the look (a hybrid's, or a ring's on a metal). */
+function writtenOrder(doc: Doc, b: Bond): number | undefined {
+  if (b.order !== 1.5) return b.order;
+  const doubles = ringDoubles(doc, b.id);
+  return doubles ? (doubles.has(b.id) ? 2 : 1) : undefined;
+}
+
 function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
+  const kekule = writtenOrder(doc, b);
   // (an orbital's lobes aren't animated: the π bonds they stood for are drawn)
   const hidden = !!b.sigma;
   b = asHybrid(b);
@@ -535,7 +548,7 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
   return {
     key: String(b.id), id: b.id, b: String(b.a1), e: String(b.a2),
     order, aromatic,
-    ...(b.order === 1.5 || ringed ? { delocal: true } : {}),
+    ...(b.order === 1.5 || ringed ? { delocal: true, ...(kekule !== undefined && b.display !== 'dative' ? { kekule } : {}) } : {}),
     display: b.display, dpos: b.dpos,
     // (lines to each atom of a ligand pass behind the other bonds, as the still drawing has them)
     z: multi ? b.z ?? -b.id : bondLayer(b), color: hexRgb(b.color),
@@ -543,6 +556,27 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
     look, main, side, bare, farLabel, ...(second ? { second } : {}),
     ...(multi ? { spokes: { from: String(multi === q ? p.id : q.id), to: multi.multi!.map(String), ...(multi === p && isWedge(b.display) ? { narrowAtRing: true } : {}) } } : {}),
   };
+}
+
+/**
+ * A bond's order for comparing structures, not for drawing them: with the double bonds written out where it is drawn
+ * delocalized, so a ring counts the same with a circle, with dashes or with double bonds. 0 for two atoms not bonded.
+ */
+export function orderOf(sc: MScene, u: string, v: string): number {
+  const b = sc.bonds.get(sc.bondBetween(u, v) ?? '');
+  return b ? b.kekule ?? b.order : 0;
+}
+
+/**
+ * Whether the bond p–q of A has the order of r–s in B. A delocalized bond has no order of its own (either way of writing
+ * its double bonds would do), so it is alike any bond between two atoms that have a double bond where its own two do.
+ */
+export function sameOrder(A: MScene, p: string, q: string, B: MScene, r: string, s: string): boolean {
+  const a = A.bonds.get(A.bondBetween(p, q) ?? ''), b = B.bonds.get(B.bondBetween(r, s) ?? '');
+  if (!a || !b) return a === b;
+  if (!a.delocal && !b.delocal) return a.order === b.order;
+  const double = (sc: MScene, k: string) => sc.nbr.get(k)!.some((n) => orderOf(sc, k, n) > 1);
+  return double(A, p) === double(B, r) && double(A, q) === double(B, s);
 }
 
 /** A bond's widths: its own, or the drawing's at its size. */

@@ -10,7 +10,7 @@ import { POINTS, rememberingMeasure, selectionBox, type Measure, type Selection 
 import { alignPoint, focalDefault } from '../chem/focal';
 import { chemText, groupedIonFragments, groupedIons, saltFragment } from '../chem/species';
 import { plainMeasure } from '../chem/reaction';
-import { groupsRound, repeatGroups, type RepeatGroup } from '../chem/polymer';
+import { groupsRound, visibleRepeatGroups, type RepeatGroup } from '../chem/polymer';
 import { labelsSayStereo } from '../chem/lookup-smiles';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 import { flatStandIn } from '../chem/ring-views';
@@ -568,7 +568,7 @@ export function stereoSig(doc: Doc, atoms: Set<number>, older: boolean | 'v2' = 
  * the counterions drawn and grouped with it, the ion text boxes grouped with it, and the repeat
  * groups (`groups`, every one in the drawing: pass them in to look them up once for many structures).
  */
-export function weighInputs(doc: Doc, atoms: Set<number>, m?: Measure, groups: RepeatGroup[] = repeatGroups(doc)): { atoms: Set<number>; ions: Caption[]; groups: RepeatGroup[] } {
+export function weighInputs(doc: Doc, atoms: Set<number>, m?: Measure, groups: RepeatGroup[] = visibleRepeatGroups(doc)): { atoms: Set<number>; ions: Caption[]; groups: RepeatGroup[] } {
   const f = new Set(atoms);
   for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
   return { atoms: f, ions: groupedIons(doc, f, m), groups };

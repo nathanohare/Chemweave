@@ -235,11 +235,11 @@ describe('the tip on a repeated label', () => {
 
 describe('a structure compared with many drawings', () => {
   it('is read by the engine once', async () => {
-    const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n'), at = main.indexOf('async function clashesInFile(');
+    const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n'), body = (name: string) => main.slice(main.indexOf(name), main.indexOf('\n}\n', main.indexOf(name)) + 2);
     let read = 0;
     const analyze = async (mols: { molblock: string }[]) => { read += mols.length; return { results: mols.map((x) => ({ smiles: x.molblock.split('\n').slice(3).join('\n') })) }; };
-    const deps: Record<string, unknown> = { plainText, plainMeasure, pastedLabelClashes, chem: { analyze }, labelsWarned, placedDrawings: () => Array.from({ length: 30 }, (_, i) => ({ where: cellName(i, 0), doc: structureDoc(drawing(6, '1'), ACS_1996) })) };
-    const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const deps: Record<string, unknown> = { plainText, plainMeasure, pastedLabelClashes, chem: { smiles: analyze }, labelsWarned, placedDrawings: () => Array.from({ length: 30 }, (_, i) => ({ where: cellName(i, 0), doc: structureDoc(drawing(6, '1'), ACS_1996) })) };
+    const js = ts.transpileModule(`${body('function readOnce(')}\n${body('async function clashesInFile(')}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const build = () => new Function(...Object.keys(deps), `${js}; return clashesInFile;`)(...Object.values(deps)) as (tab: unknown, srcs: Doc[], skip: () => boolean, found: Set<string>, over: () => boolean) => Promise<void>;
     const run = build();
     const found = new Set<string>();
@@ -251,7 +251,7 @@ describe('a structure compared with many drawings', () => {
     expect([...found]).toEqual(['1']);
     // (a reading that failed is tried again for the next drawing)
     let calls = 0;
-    deps.chem = { analyze: async (mols: { molblock: string }[]) => { if (++calls === 1) throw new Error('stopped'); return analyze(mols); } };
+    deps.chem = { smiles: async (mols: { molblock: string }[]) => { if (++calls === 1) throw new Error('stopped'); return analyze(mols); } };
     found.clear();
     await build()({ book: {} }, [structureDoc(drawing(8, '1'), ACS_1996)], () => false, found, () => false);
     expect([...found]).toEqual(['1']);

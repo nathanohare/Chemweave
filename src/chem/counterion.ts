@@ -6,7 +6,7 @@ import type { Atom, Caption, Doc } from '../model';
 import type { Rect } from '../geom';
 import { drawnAtomIds, figureHeld } from '../editor/frames';
 import { isHidden } from '../live/visible';
-import { expandNumbered, repeatGroups, unitsAt } from './polymer';
+import { expandNumbered, visibleRepeatGroups, unitsAt } from './polymer';
 import { ionCharge, signedCharge } from './species';
 
 export interface CounterionPartner { atoms: number[]; caption?: number }
@@ -121,7 +121,7 @@ interface ChargedPart { q: number; atoms: Atom[]; grp?: number }
  */
 export function chargedParts(doc: Doc, ids: Iterable<number>): ChargedPart[] {
   const given = [...ids];
-  const groups = repeatGroups(doc);
+  const groups = visibleRepeatGroups(doc);
   const x = groups.length ? expandNumbered(doc, given, groups) : null;
   const d = x?.doc ?? doc;
   const out: ChargedPart[] = [], seen = new Set<number>();
@@ -159,7 +159,7 @@ export function unbalancedIons(doc: Doc, box: (caption: number) => Rect, chargeO
   const ions = [...doc.captions.values()].flatMap((c) => { const q = isHidden(c) || hidden.has(c.id) ? 0 : chargeOf(c.id) ?? 0; return q ? [{ c, q, b: box(c.id) }] : []; });
   if (!ions.length || !doc.atoms.size) return out;
   // (one inside the brackets of a numbered group is there once for each unit, as the group's own charges are)
-  const groups = repeatGroups(doc), x = groups.length ? expandNumbered(doc, drawnAtomIds(doc), groups) : null;
+  const groups = visibleRepeatGroups(doc), x = groups.length ? expandNumbered(doc, drawnAtomIds(doc), groups) : null;
   if (x) for (const i of ions) i.q *= unitsAt({ x: (i.b.x1 + i.b.x2) / 2, y: (i.b.y1 + i.b.y2) / 2 }, x);
   const parts = chargedParts(doc, drawnAtomIds(doc)).filter((p) => !p.atoms.some((a) => isHidden(a)));
   const total = (l: readonly { q: number }[]) => l.reduce((t, x) => t + x.q, 0);

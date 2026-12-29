@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, type Change } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterBoils, waterVapor, withLeadingZero, withoutSolutions, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -204,6 +204,18 @@ export function readTemperature(texts: string[]): number | null {
   return null;
 }
 
+/** A melting or boiling point's text without the parts that are a solution's; empty when no temperature is left in it. */
+export function ownTemperature(text: string): string {
+  const own = withoutSolutions(text);
+  return own !== text && readTemperature([own]) === null ? '' : own;
+}
+
+/** The same for a boiling point, empty too when it can only be the water's of a salt's solution (`smiles`: the compound's). */
+export function ownBoiling(text: string, smiles: string | null | undefined): string {
+  const own = ownTemperature(text);
+  return waterBoils(readTemperature([own]) ?? 0, own, smiles) ? '' : own;
+}
+
 /** The °C of a temperature found by `temperatures`. */
 function celsiusOf(m: RegExpExecArray): number {
   const v = toNum(m[1]), u = m[2].toUpperCase();
@@ -394,9 +406,12 @@ function toKpa(v: number, unit: string): number {
   return v * 100; // bar
 }
 
-/** A refractive index (n, about 1.3–1.8) from text such as "1.5095 at 20 °C/D". */
+/** A solution's strength anywhere in a text, "1.3442 at 20 °C, 10% solution"; "100% solution" is the compound itself. */
+const OF_STRENGTH = /(?:^|[^\d.])(?!100 ?%)\d{1,3}(?:\.\d{1,3})? ?%[^;]{0,30}\b(?:solutions?|solns?|aq|aqueous|in water)\b/i;
+/** A refractive index (n, about 1.3–1.8) from text such as "1.5095 at 20 °C/D"; not a solution's. */
 export function readRefractiveIndex(texts: string[]): number | null {
-  for (const t of texts) {
+  for (const all of texts) {
+    const t = withoutSolutions(all).split(';').filter((part) => !OF_STRENGTH.test(part)).join(';');
     // (not the pressure, wavelength, temperature or density written with it, "at 1.01 atm: 1.3330")
     const m = /(?:^|[^\d.]|[^\d]\.)(1\.\d{2,5})\b(?!\s{0,2}(?:[°×]|x ?10|deg|(?:atm(?:ospheres?)?|m?bars?|mb|[hkm]?Pa|torr|mm|[nµμu]m|microns?|g)\b))/i.exec(t);
     if (m) return Number(m[1]);

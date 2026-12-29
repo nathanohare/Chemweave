@@ -31,7 +31,7 @@ import { withOverlaidText, withoutGuides } from '../io/phonetic';
 import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 11;
+export const READER_VERSION = 13;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;
@@ -1028,7 +1028,7 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
 let cdxmlMol: ((cdxml: string) => { molblock: string | null; engine: string | null; elementLists: number; quadruple?: number; higher?: boolean }) | null = null;
 export async function loadCdxmlReader(): Promise<void> {
   if (cdxmlMol) return;
-  const [{ readCdxml: read }, { toMolfile }, { repeatGroups }, { drawingMolfileToKeep }] = await Promise.all([import('../io/cdxml'), import('../chem/molfile'), import('../chem/polymer'), import('../io/chem-formats')]);
+  const [{ readCdxml: read }, { toMolfile }, { visibleRepeatGroups }, { drawingMolfileToKeep }] = await Promise.all([import('../io/cdxml'), import('../chem/molfile'), import('../chem/polymer'), import('../io/chem-formats')]);
   cdxmlMol = (cdxml) => {
     const { doc, stats } = read(cdxml);
     const elementLists = stats.elementLists ?? 0;
@@ -1038,7 +1038,7 @@ export async function loadCdxmlReader(): Promise<void> {
     // (a structure with repeat brackets is kept as an SI compound drawn here is: the whole molecule,
     // its numbered groups drawn out as multiple groups, read back as drawn, CH3–[CH2]4–CH3 as hexane
     // and never the propane its drawn atoms alone are)
-    if (repeatGroups(doc).length) {
+    if (visibleRepeatGroups(doc).length) {
       const kept = drawingMolfileToKeep(doc);
       const m = toMolfile(doc, doc.atoms.keys()), known = !m.unknownLabels.length;
       return { molblock: known ? kept : null, engine: known ? kept : null, elementLists, quadruple: m.quadrupleAsSingle, higher };

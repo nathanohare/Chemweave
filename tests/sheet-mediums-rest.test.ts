@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { readPivot } from '../src/io/xlsx-pivot';
 import { findCells } from '../src/sheet/data-tools';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
 import { MAX_ROWS, type Range } from '../src/sheet/refs';
@@ -168,6 +169,14 @@ describe('Excel files', () => {
     const text = new Workbook();
     text.edit('t', () => { fill(text.sheet, [['Mass', 'Twice'], ['1', '="a b"&A2'], ['2', '="ab"&A3'], ['3', '="ab"&A4']]); text.sheet.setTables([table(twice('A9*2'))]); });
     expect(await part(text, 'xl/tables/table1.xml')).toContain(twice('"ab"&amp;A2'.replace(/"/g, '&quot;')));
+  });
+
+  it('read a PivotTable filter field once, however often a damaged file repeats it', () => {
+    const xml = (s: string) => new DOMParser().parseFromString(s, 'application/xml');
+    const cache = xml(`<pivotCacheDefinition xmlns="${MAIN}"><cacheSource type="worksheet"><worksheetSource ref="A1:B4" sheet="Data"/></cacheSource><cacheFields count="2"><cacheField name="Kind"><sharedItems count="3"><s v="a"/><s v="b"/><s v="c"/></sharedItems></cacheField><cacheField name="n"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1"/></cacheField></cacheFields></pivotCacheDefinition>`);
+    const table = xml(`<pivotTableDefinition xmlns="${MAIN}" name="P"><location ref="D3:E4" firstHeaderRow="1" firstDataRow="1" firstDataCol="1" rowPageCount="1" colPageCount="1"/><pivotFields count="2"><pivotField axis="axisPage"><items count="3"><item x="0"/><item x="1"/><item x="2"/></items></pivotField><pivotField dataField="1"/></pivotFields><pageFields>${'<pageField fld="0" item="1"/>'.repeat(50)}</pageFields><dataFields count="1"><dataField name="Sum of n" fld="1"/></dataFields></pivotTableDefinition>`);
+    const got = readPivot(table, cache, 'Data');
+    expect([got?.filters, got?.hidden.Kind]).toEqual([['Kind'], ['a', 'c']]);
   });
 
   it('counting from 1904 drop the kept value of a formula once a date it reads is no longer shown as one', async () => {

@@ -156,7 +156,7 @@ describe('a complex typed as one label', () => {
     for (const label of ['H₂O', 'CO₂Me', 'P(C₆H₅)₃']) expect(count(label), label).toBeUndefined();
   });
   it('says that no ligands are read from the label, where one is drawn too', () => {
-    const c = count('[Os(N)O₃]⁻', 'Cl');
+    const c = count("[Fe(CN)₄L']²⁻", 'Cl');
     expect(c.notes.join(' ')).toContain('no ligands from the label');
   });
 });
