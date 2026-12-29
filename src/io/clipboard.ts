@@ -255,12 +255,23 @@ export function keepPasted(doc: Doc, src: Doc, ids: Record<RefKind, Map<number, 
   const own = ownObjects(doc, src, ids);
   // (one that names nothing belongs to its whole ChemDraw object from PowerPoint: a copy of the object
   // beside it shares it, so copying it again and again doesn't add one each time)
-  const have = (k: Doc['kept'][number]) => k.ole !== undefined && !Object.keys(k.refs).length && doc.kept.some((x) => x.ole === k.ole && x.xml === k.xml);
+  // (what is here already by object, looked through once and not for each pasted record)
+  const here = bareByObject(doc);
+  const have = (k: Doc['kept'][number]) => k.ole !== undefined && !Object.keys(k.refs).length && !!here.get(k.ole)?.has(k.xml);
   // (one step of Undo takes them back with the paste)
   doc.addKept(remapKept(src.kept, ids).map((k) => (k.ole !== undefined && own.has(k.ole) ? { ...k, ole: own.get(k.ole)! } : k)).filter((k) => !have(k)));
 }
 
-const bareOf = (doc: Doc, ole: number): string => [...new Set(doc.kept.filter((k) => k.ole === ole && !Object.keys(k.refs).length).map((k) => k.xml))].sort().join('\n');
+/** The kept records that name nothing of each ChemDraw object from PowerPoint, by its number. */
+function bareByObject(doc: Doc): Map<number, Set<string>> {
+  const out = new Map<number, Set<string>>();
+  for (const k of doc.kept) {
+    if (k.ole === undefined || Object.keys(k.refs).length) continue;
+    const l = out.get(k.ole);
+    if (l) l.add(k.xml); else out.set(k.ole, new Set([k.xml]));
+  }
+  return out;
+}
 
 /**
  * ChemDraw objects from PowerPoint are numbered from 1 in each file read, so a pasted one can have the number of another
@@ -276,7 +287,9 @@ function ownObjects(doc: Doc, src: Doc, ids: Record<RefKind, Map<number, number>
   for (const k of doc.kept) if (k.ole !== undefined && !Object.keys(k.refs).length) here.add(k.ole);
   // (past any number a file's objects get, so not another slide's object either)
   let next = Math.max(1_000_000, maxOf(here), maxOf(pasted));
-  for (const id of pasted) if (here.has(id) && bareOf(doc, id) !== bareOf(src, id)) out.set(id, ++next);
+  const bareHere = bareByObject(doc), bareThere = bareByObject(src);
+  const bareOf = (bare: Map<number, Set<string>>, id: number) => [...(bare.get(id) ?? [])].sort().join('\n');
+  for (const id of pasted) if (here.has(id) && bareOf(bareHere, id) !== bareOf(bareThere, id)) out.set(id, ++next);
   if (!out.size) return out;
   const mark = <T extends { ole?: OleMark }>(x: T | undefined): { ole: OleMark } | null => (x?.ole && out.has(x.ole.id) ? { ole: { ...x.ole, id: out.get(x.ole.id)! } } : null);
   for (const id of ids.a.values()) { const m = mark(doc.atoms.get(id)); if (m) doc.updateAtom(id, m); }
@@ -370,6 +383,43 @@ if (typeof window !== 'undefined') {
 let watchedClipboard: object | null = null;
 /** Copies by other commands that the browser refused, counted while a later one still waited for its answer: taken back once that is refused too. */
 const refusedTurns = new Set<number>();
+/** The copy of this turn put nothing on the clipboard: an earlier one that still waits is the newest again. */
+function giveBackTurn(turn: number): void {
+  refusedTurns.add(turn);
+  while (refusedTurns.delete(copyTurn)) copyTurn--; // bounded: each turn is given back once
+}
+/** Copies by other commands, by their turns, that may still come to nothing: one asked for before them waits to hear (overtaken). */
+const waitingCopies = new Set<{ turn: number; over: Promise<unknown> }>();
+function waitingCopy<T>(turn: number, over: Promise<T>): Promise<T> {
+  const one = { turn, over };
+  waitingCopies.add(one);
+  const gone = () => { waitingCopies.delete(one); };
+  over.then(gone, gone);
+  return over;
+}
+/**
+ * Whether something was copied after the copy of this turn. One still being made or asked for is waited for, as it may be
+ * refused, and then neither would reach the clipboard. For the desktop app's own clipboard only: a browser's takes one
+ * copy after the other, and the later one could be waiting for this one.
+ */
+async function overtaken(turn: number): Promise<boolean> {
+  // bounded: each round waits for a copy asked for after this one to end
+  while (turn !== copyTurn) {
+    const later = [...waitingCopies].filter((w) => w.turn > turn);
+    if (!later.length) return true;
+    await Promise.allSettled(later.map((w) => w.over));
+  }
+  return false;
+}
+/**
+ * A copy whose picture has to be made first (Copy as SVG): `make` is given its turn, for copySvg, so of two asked for one
+ * after the other the later one is copied, whichever is made first. One that copies nothing gives its turn back.
+ */
+export function copyInTurn<T>(make: (turn: number) => Promise<T>): Promise<T> {
+  watchLaterWrites();
+  const turn = ++copyTurn;
+  return waitingCopy(turn, (async () => { try { return await make(turn); } finally { giveBackTurn(turn); } })());
+}
 /** copyDrawing is asking the clipboard to take the drawing itself (not a write by another command, while that one waits). */
 let ownWriting = false;
 /** Asks a browser's clipboard to take a drawing copied here. */
@@ -410,13 +460,13 @@ function watchLaterWrites(): void {
       if (!own) copyTurn++;
       const mine = copyTurn;
       // (called at once, as the browser wants it while the key press still counts; a throw or a plain value is taken as a promise's)
-      return new Promise<unknown>((ok) => ok((f as (...b: unknown[]) => unknown).apply(c, a)))
+      const answer = new Promise<unknown>((ok) => ok((f as (...b: unknown[]) => unknown).apply(c, a)))
         .then((r) => { if (!own) { writeRefused = false; copiedSince = true; lastText = null; lastTableText = null; } return r; }, (e) => {
           // (refused, so the clipboard is as it was: a drawing still being made hasn't been copied over)
-          if (!own) refusedTurns.add(mine);
-          while (refusedTurns.delete(copyTurn)) copyTurn--;
+          if (!own) giveBackTurn(mine);
           throw e;
         });
+      return own ? answer : waitingCopy(mine, answer);
     };
     try { Object.defineProperty(c, k, { configurable: true, writable: true, value: later }); } catch { /* left as it is */ }
   }
@@ -859,8 +909,12 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // (in a browser the picture is promised, below, and made once the pictures in it are there)
   const later = !nativeClipboard && fxDrawingLoading(part, true);
   let pic = nativeClipboard ? null : recordPicture(part);
-  // (nor by a copy that draws nothing, such as an empty text box; on the desktop app only what has no bond is asked, as the picture is made again below: a bare carbon alone draws nothing)
-  if (nativeClipboard ? !part.bonds.size && !fxDrawingLoading(part, true) && !recordPicture(part) : !pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
+  // (nor by a copy that draws nothing, such as an empty text box; on the desktop app only what has no bond is asked, as the picture of the rest is made below: a bare carbon alone draws nothing)
+  // (that picture is the one copied when there is nothing to wait for)
+  const settled = nativeClipboard && !part.bonds.size && !fxDrawingLoading(part, true);
+  if (settled) pic = recordPicture(part);
+  if (settled ? !pic : !nativeClipboard && !pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
+  const unlabeled = part.stereo?.settled === false;
   const turn = ++copyTurn;
   // (text another command copies while this waits counts on the desktop app too)
   watchLaterWrites();
@@ -873,8 +927,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   if (nativeClipboard) {
     await fxDrawingReady(part, true);
     labels = await stereoReady([part]);
-    if (turn !== copyTurn) { taken(false); return COPIED_SINCE; }
-    pic = recordPicture(part);
+    if (await overtaken(turn)) { taken(false); return COPIED_SINCE; }
+    if (!settled || unlabeled) pic = recordPicture(part);
   }
   if (!pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
@@ -920,7 +974,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // "SMILES" for chemistry programs, and plain text for an ELN, a search box or a text editor only
     // when no object for Word goes with it (below)
     const smiles = table ? null : await structureSmiles(shownPart, !!sel);
-    if (turn !== copyTurn) return givenUp();
+    if (await overtaken(turn)) return givenUp();
     const mdlct = table ? null : mdlctOf(part, !!sel);
     lastText = smiles;
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
@@ -947,7 +1001,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
       ['CF_DIB', canvasDib(canvas, dpi)],
       ...text,
     ]);
-    if (turn !== copyTurn) return givenUp();
+    if (await overtaken(turn)) return givenUp();
     // (the app says when the object for Word couldn't be made and was left out)
     const left = await invoke<string | null>('clipboard_write', block);
     taken(true);
@@ -1053,11 +1107,12 @@ export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLC
  * Save as Picture; null where there is none, as for a Document's figure or a sheet's cell).
  */
 export async function copySvg(svg: string, saveCommand: string | null = 'Export Picture', turn = copyTurn): Promise<string> {
-  if (turn !== copyTurn) return COPIED_SINCE;
+  if (nativeClipboard ? await overtaken(turn) : turn !== copyTurn) return COPIED_SINCE;
   forgetCopy();
-  const bytes = new TextEncoder().encode(svg);
+  const own = copyTurn, bytes = new TextEncoder().encode(svg);
   if (nativeClipboard) {
-    await invoke('clipboard_write', packFormats([['image/svg+xml', bytes]]));
+    // (one the clipboard doesn't take gives its turn back to a copy still being made before it)
+    try { await invoke('clipboard_write', packFormats([['image/svg+xml', bytes]])); } catch (e) { giveBackTurn(own); throw e; }
     return 'Copied as SVG.';
   }
   const formats: Record<string, Blob> = svgFormatOk() ? { 'image/svg+xml': new Blob([svg], { type: 'image/svg+xml' }) } : { 'text/plain': new Blob([svg], { type: 'text/plain' }) };
@@ -1287,7 +1342,7 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
     const mine = copyTurn;
     const c = await canvas;
     const png = new Uint8Array(await (await canvasPng(c)).arrayBuffer());
-    if (mine !== copyTurn) return COPIED_SINCE;
+    if (await overtaken(mine)) return COPIED_SINCE;
     await invoke('clipboard_write', packFormats([['PNG', png], ['CF_DIB', canvasDib(c, 96)]]));
     return 'Copied the picture.';
   }
@@ -1605,7 +1660,8 @@ export async function readNativeClipboard(): Promise<Pasted> {
   // (a molfile, SD record or CXSMILES with a tab in it is a structure, not a table)
   const table = structureNotCells(text, htmlText) ? null : pastedTable(htmlText, text);
   if (table) return { kind: 'table', rows: table };
-  if (looksLikeChemistry(text)) return fromText(text);
+  // (with its HTML, for Keep Source Formatting: a word such as CO or C1 may be text)
+  if (looksLikeChemistry(text)) return fromText(text, htmlText);
   // (a list is text, though Word puts a picture of it beside it; one copied with a picture is pasted as the picture)
   if (text.trim() && listOnly(htmlText)) return fromText(text, htmlText);
   // a metafile with lines and text (a spectrum or chart from MestReNova or Excel) stays sharp, so it
@@ -1676,7 +1732,7 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
       const whole = await webDrawing();
       if (whole) return whole;
     }
-    return fromText(text);
+    return fromText(text, e.clipboardData?.getData('text/html'));
   }
   // (a list is text, though Word puts a picture of it beside it; one copied with a picture is pasted as the picture)
   const listHtml = e.clipboardData?.getData('text/html');
@@ -1797,7 +1853,7 @@ export async function readWebClipboard(cells = false, seen?: { html?: string }, 
   if (seen && items.length && !(htmlItem && html === null)) seen.html = html ?? '';
   const table = structureNotCells(text, html) ? null : pastedTable(html, text);
   if (table) return { kind: 'table', rows: table };
-  if (looksLikeChemistry(text)) return fromText(text);
+  if (looksLikeChemistry(text)) return fromText(text, html);
   if (text.trim() && listOnly(html)) return fromText(text, html);
   for (const it of items) {
     for (const type of it.types.filter((t) => t.startsWith('image/'))) {
