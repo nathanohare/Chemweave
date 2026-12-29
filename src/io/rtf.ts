@@ -45,7 +45,7 @@ import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep,
 import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
-import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutNumberOnce, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { COL_GAP, MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, roomyPage, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
@@ -2447,6 +2447,7 @@ class RtfReader {
     if (!got || !size1.takes(got.full)) return null;
     return { zones: [...got.zones], page: got.page && { ...got.page } };
   }
+  private onlyWithoutNumber = withoutNumberOnce();
   private plainHfs = [new WeakMap<HfBody, PlainHf | null>(), new WeakMap<HfBody, PlainHf | null>()];
   private readPlainHf(b: HfBody, footer: boolean): PlainHf | null {
     // how the three places' text is shown, as docx-read has Word's: in Normal's font, at 10 pt at most (as saved here) or all at Normal's size
@@ -2544,7 +2545,7 @@ class RtfReader {
       // (kept without Different First Page too, as docx-read does: a section linked to this one may show it)
       if (fb) {
         const b0 = bodies[kind];
-        const alike = !!sec.titlePg && !!b0 && onlyWithoutNumber(fb, b0, this.b.objects);
+        const alike = !!sec.titlePg && !!b0 && this.onlyWithoutNumber(fb, b0, this.b.objects);
         const p = alike ? null : this.plainHf(fb, kind === 'footer', size1);
         if (alike) unnumbered.push([`first${Kind}`, fb]);
         else if (p && (!p.page || (page && p.page.zone === page.zone && p.page.prefix === page.prefix))) {
