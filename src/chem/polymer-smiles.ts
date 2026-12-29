@@ -7,6 +7,7 @@ import { Doc, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { minOf, pushAll } from '../io/min-max';
 import { flagOwners as flagOwnersOf } from './chiral-flag';
+import { withoutAcceptors, type Held } from './held-ligand';
 import { toMolfile, withHydrogensReadBy } from './molfile';
 import { v30Lines } from './molfile-header';
 import { expandNumbered, groupsRound, ionLabel, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, unitOf } from './polymer';
@@ -91,12 +92,15 @@ const STEADY_SMILES = 1000, STEADY_ATOMS = 12_000;
  * that can't be drawn out: it has no SMILES at all). `species`: the ions typed as text in its salt, placed.
  * `genericKeys`: numbers for undefined groups, as structureKeys has them. `mapped`: with the atoms' own map numbers.
  */
-export function polymerForm(doc: Doc, atoms: readonly number[], species: readonly PlacedSpecies[] = [], groups: readonly RepeatGroup[] = visibleRepeatGroups(doc), owners?: Map<number, Shape>, o: { genericKeys?: Map<string, number>; mapped?: boolean } = {}): PolymerForm | null {
+export function polymerForm(doc: Doc, atoms: readonly number[], species: readonly PlacedSpecies[] = [], groups: readonly RepeatGroup[] = visibleRepeatGroups(doc), owners?: Map<number, Shape>, o: { genericKeys?: Map<string, number>; mapped?: boolean; held?: Held } = {}): PolymerForm | null {
   if (!isPolymer(atoms, groups)) return null;
+  const alone = o.held ? null : withoutAcceptors(doc, new Set(atoms), owners);
+  // (its brackets looked for again: a metal between them was one of a group's atoms)
+  if (alone) return polymerForm(alone.doc, alone.ids, species, undefined, alone.owners, { ...o, held: alone.held });
   groups = groups.filter((g) => !ionLabel(g.text));
   // (as the molfile has them: a unit with a hydrogen left out isn't whole, and a stereocenter without the one it is read by has the other hand)
   atoms = withHydrogensReadBy(doc, atoms, groups);
-  const x = expandNumbered(doc, atoms, groups, undefined, species);
+  const x = expandNumbered(doc, atoms, groups, undefined, species, o.held), held = x ? x.held : o.held;
   const mine = new Set(atoms);
   // (the groups this structure is a unit of: a chain's brackets with a counterion of another
   // structure inside them are not among them, as isPolymer counts them)
@@ -121,7 +125,7 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
     return [...copies].map(([key, inside]) => ({ group, inside, holds: (s: Vec & { from?: Vec; made?: MadeFor }) => copyOf(s.made ?? []) === key && groupsRound(left, s.from ?? s).includes(group) }));
   });
   const flags = owners ?? flagOwnersOf(doc);
-  const ex = toMolfile(d, ids, '', { species: typed, enhanced: true, flagOwners: flags, ...(o.genericKeys ? { genericKeys: o.genericKeys } : {}) });
+  const ex = toMolfile(d, ids, '', { species: typed, enhanced: true, flagOwners: flags, held, ...(o.genericKeys ? { genericKeys: o.genericKeys } : {}) });
   const typedIn = all.map(({ holds }) => new Set((ex.typed ?? []).filter(holds).flatMap((t) => t.atoms)));
   const numbers = new Map<string, number>();
   // (every atom of an abbreviation in the brackets repeats, not only the one it is joined by: all six of Ph's)
@@ -134,13 +138,13 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
   });
   if (numbers.size > SETS_MOST) return null;
   const maps = o.mapped && ids.some((id) => d.atoms.get(id)?.mapNo)
-    ? atomMapsIn(toMolfile(d, ids, '', { species: typed, enhanced: true, flagOwners: flags, maps: true }).molblock, sets.length) : undefined;
+    ? atomMapsIn(toMolfile(d, ids, '', { species: typed, enhanced: true, flagOwners: flags, held, maps: true }).molblock, sets.length) : undefined;
   const outside = new Set(ids.filter((id) => !all.some((g) => g.inside.has(id))));
   return {
     molblock: ex.molblock, sets, ...(maps ? { maps } : {}),
     groups: all.map(({ group }, i) => ({ label: group.text, sets: [...numbers].filter(([key]) => key.split(',').includes(String(i))).map(([, n]) => n) })),
-    units: all.map(({ inside, holds }) => cutMolfile(d, inside, typed.filter(holds), flags)),
-    ends: outside.size ? cutMolfile(d, outside, typed.filter((s) => !groupsRound(left, s.from ?? s).length), flags) : '',
+    units: all.map(({ inside, holds }) => cutMolfile(d, ids, inside, typed.filter(holds), flags, held)),
+    ends: outside.size ? cutMolfile(d, ids, outside, typed.filter((s) => !groupsRound(left, s.from ?? s).length), flags, held) : '',
   };
 }
 
@@ -175,17 +179,18 @@ function structuresCopy(doc: Doc, atoms: ReadonlySet<number>): Doc {
   return d;
 }
 
-/** The molfile of the atoms on one side of the brackets, with a * in place of the atom each bond crossing them goes to. `flags`: each whole structure's chiral flag (flagOwners), which every piece of it keeps. */
-function cutMolfile(doc: Doc, inside: ReadonlySet<number>, species: PlacedSpecies[], flags: ReadonlyMap<number, Shape>): string {
+/** The molfile of the atoms on one side of the brackets, with a * in place of the atom each bond crossing them goes to. `own`: the structure's atoms (no * for a bond to one that isn't taken). `flags`: each whole structure's chiral flag (flagOwners), which every piece of it keeps. */
+function cutMolfile(doc: Doc, own: readonly number[], inside: ReadonlySet<number>, species: PlacedSpecies[], flags: ReadonlyMap<number, Shape>, held: Held | undefined): string {
   // (the whole of the structures they are in, not the rest of the page: a drawing can hold many polymers)
   const whole = new Set<number>();
   for (const id of inside) if (!whole.has(id) && doc.atoms.has(id)) for (const x of doc.fragmentOf(id)) whole.add(x);
   const d = structuresCopy(doc, whole);
-  const ids = [...inside];
+  const ids = [...inside], among = new Set(own);
   d.bulk(() => {
     for (const b of [...d.bonds.values()]) {
       if (inside.has(b.a1) === inside.has(b.a2)) continue;
       const end = inside.has(b.a1) ? 'a2' as const : 'a1' as const;
+      if (!among.has(b[end])) continue;
       const out = d.atoms.get(b[end])!;
       const star = d.addAtom(out.x, out.y, 6, { label: 'R' }).id;
       d.updateBond(b.id, { [end]: star });
@@ -204,7 +209,7 @@ function cutMolfile(doc: Doc, inside: ReadonlySet<number>, species: PlacedSpecie
     if (flag) flagOwners.set(minOf(piece), flag);
   }
   // (the stereo groups of the whole drawing, so two structures' own stay two in the units as in the SMILES)
-  return toMolfile(d, ids, '', { species, enhanced: true, flagOwners, drawing: doc }).molblock;
+  return toMolfile(d, ids, '', { species, enhanced: true, flagOwners, drawing: doc, held }).molblock;
 }
 
 /** One atom of a SMILES: in brackets, or one of those written without. */
@@ -327,8 +332,8 @@ export async function polymerSmiles(form: PolymerForm, toSmiles: (mol: string) =
  * written as any structure is, and null for a polymer that can't be written. For Copy as SMILES, the clipboard, a picture's
  * alt text and a SMILES list, where one unit with its ends would be another compound. `mapped`: with the atoms' map numbers.
  */
-export async function smilesOfPolymer(doc: Doc, atoms: Iterable<number>, species: readonly PlacedSpecies[] | undefined, toSmiles: (mol: string) => Promise<string | null>, mapped = false): Promise<string | null | undefined> {
-  const form = polymerForm(doc, [...atoms], species ?? [], undefined, undefined, { mapped });
+export async function smilesOfPolymer(doc: Doc, atoms: Iterable<number>, species: readonly PlacedSpecies[] | undefined, toSmiles: (mol: string) => Promise<string | null>, mapped = false, held?: Held): Promise<string | null | undefined> {
+  const form = polymerForm(doc, [...atoms], species ?? [], undefined, undefined, { mapped, ...(held ? { held } : {}) });
   return form ? (await polymerSmiles(form, toSmiles))?.smiles ?? null : undefined;
 }
 
