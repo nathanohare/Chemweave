@@ -1013,7 +1013,7 @@ export function parseRf(textIn: string): Values {
   const [inside, end] = paren(after, 0);
   let vis: string[] = [];
   if (inside) {
-    const parts = split(rx(',\\s*'), inside).map((p) => strip(p));
+    const parts = split(rx('[,;]\\s*'), inside).map((p) => strip(p));
     vis = parts.filter((p) => match(STAINS, p));
     const eluent = parts.filter((p) => !vis.includes(p));
     if (eluent.length) value.eluent = eluent.join(', ');
@@ -1021,7 +1021,7 @@ export function parseRf(textIn: string): Values {
   // the stains may follow the parentheses: "(100% Et2O), UV – 254 nm, KMnO4 stain"
   const tail = inside ? strip(after.slice(end), ' ,;.') : '';
   if (tail) {
-    const more = split(rx(',\\s*'), tail).map((p) => strip(p));
+    const more = split(rx('[,;]\\s*'), tail).map((p) => strip(p));
     if (more.every((p) => match(STAINS, p))) vis = [...vis, ...more];
   }
   if (vis.length) value.visualization = vis.join(', ');
@@ -1168,6 +1168,9 @@ function readMp(textIn: string): { value: Values; left: string } {
 export const parseRotation = (text: string): Values => readRotation(text).value;
 
 /** A rotation, and what stands after it that no box holds (", lit. +12.0 (c 1.0, CHCl3)"). */
+/** A text cut in two at the first `re` in it, which goes with the second. */
+const cutAt = (text: string, re: RegExp): [string, string] => { const m = re.exec(text); return m ? [text.slice(0, m.index).trim(), text.slice(m.index).trim()] : [text, '']; };
+
 function readRotation(textIn: string): { value: Values; left: string } {
   const none = { value: {}, left: '' };
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
@@ -1204,16 +1207,25 @@ function readRotation(textIn: string): { value: Values; left: string } {
   const after = lstrip(rest.replace(/^\s?(?:°|º|deg\b\.?)/, ''), ' ,');
   const [within, end] = paren(after, 0);
   // (the c's own decimal comma: "c 1,0, CHCl3"; not that of "1,2-dichloroethane")
+  const aside: string[] = [];
   const inside = within.replace(/(\bc\s?[=:]?\s?\d{1,3}),(\d{1,3})(?=\s?(?:,|;|$|g|mg|in\b))/, '$1.$2');
   if (inside) {
     const cm = search(rx('\\bc\\s*[=:]?\\s*(?P<c>\\d+(?:\\.\\d+)?)'), inside);
     if (cm) value.c = cm.group('c');
     // ("1,2-dichloroethane" is one)
-    const parts = inside.split(/,(?!\d+[-,])/).map((p) => strip(p));
-    const solvent = parts.filter((p) => p && !match(rx('c\\s*[=:]?\\s*\\d'), p) && !search(rx('g/(?:100\\s*)?mL'), p));
+    const parts = inside.split(/[;,](?!\d+[-,])/).map((p) => strip(p));
+    // (after its concentration, "c 1.0 g/100 mL in CHCl3", or a piece of its own; not a temperature, a lamp's line or a cell, and what else is said there, "99% ee", "lit. +13", is no solvent)
+    const solvent: string[] = [];
+    for (const p of parts) {
+      const amount = /^c\s?[=:]?\s?\d/i.test(p), named = /(?:^|\s)in\s(\S.*)$/i.exec(amount ? p : /^in\s/i.test(p) ? p : '')?.[1];
+      if (!p || (amount && !named) || (!named && search(rx('g/(?:100\\s*)?mL'), p))) continue;
+      const [what, aim] = cutAt(named ?? p, /\sfor\s/i);
+      if (/^(?:for|lit|ref|see|cf|at|ee|er|dr|de)\b|^\d{1,4}(?:\.\d{1,4})?\s?%\s?[ed][er]\b|\d\s?:\s?\d.{0,3}[ed]r\b/i.test(what)) aside.push(p);
+      else if (!/^[+-]?\d{1,4}(?:\.\d{1,4})?\s?(?:°.{0,2}|º.{0,2}|K|nm|dm|cm|mm)?$/.test(what) && !/^(?:l\s?=|λ|Na\b|Hg\b|D[-\s]line)/.test(what)) { solvent.push(what); if (aim) aside.push(aim); }
+    }
     if (solvent.length) value.solvent = solvent[solvent.length - 1];
   }
-  return { value, left: strip(after.slice(end), ' ,;.') };
+  return { value, left: [...aside, strip(after.slice(end), ' ,;.')].filter(Boolean).join('; ') };
 }
 
 export function parseEa(textIn: string): Values {

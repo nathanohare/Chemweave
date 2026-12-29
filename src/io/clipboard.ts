@@ -52,7 +52,8 @@ import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { STEREO_LEFT_OUT, stereoLeftOut, stereoReady } from '../chem/off-screen-stereo';
 import { isHidden } from '../live/visible';
-import { copiedDrawing, extractDrawing } from './extract-drawing';
+import { copiedDrawing, extractDrawing, readAsIn } from './extract-drawing';
+import type { Held } from '../chem/held-ligand';
 export { copiedDrawing, extractDrawing };
 import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, dataUrl, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
@@ -714,9 +715,9 @@ let lastText: string | null = null;
  * Reaction SMILES writes it; Daylight's reaction SMILES): one line for each step, or null when the
  * copy has no step or a species can't be written (then the plain structures' SMILES go instead).
  * Reagents written over or under the arrow (DMSO, Me₂SO) are read as the compounds they name;
- * other conditions text is left out.
+ * other conditions text is left out. `held`: where the metals stood that a selection was copied without (readAsIn).
  */
-export async function reactionSmilesOf(part: Doc): Promise<string | null> {
+export async function reactionSmilesOf(part: Doc, held?: Held): Promise<string | null> {
   if (!smilesMaker) return null;
   const m = plainMeasure(part);
   const items = schemeItems(part, m, { keepHidden: true });
@@ -727,9 +728,9 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
     const parts: Record<'reactants' | 'agents' | 'products', SpeciesSmiles[]> = { reactants: [], agents: [], products: [] };
     for (const w of stepMembers(part, step.roles, items, m)) {
       if (w.role === 'Conditions') continue;
-      const ex = smilesMolfile(part, new Set(w.atoms), w.species);
+      const ex = smilesMolfile(part, new Set(w.atoms), w.species, undefined, held);
       if (ex.generic.length || ex.repeatLeft) return null;
-      const polymer = await smilesOfPolymer(part, w.atoms, w.species, smilesMaker!, true).catch(() => null);
+      const polymer = await smilesOfPolymer(part, w.atoms, w.species, smilesMaker!, true, held).catch(() => null);
       if (polymer === null) return null;
       // (the and/or groups as the drawing names them, so one spanning two species stays one group; outside review of #1078)
       let sm = polymer?.trim();
@@ -753,18 +754,19 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
  * so a salt's typed counterion (Na⁺ beside an acetate) is in it; `picked`, a selection's text boxes
  * that are ions or set to Chemical. Other text read as chemistry, a compound number "IV", a name
  * "EtOH" or a note "THF", is a label of the structure and stays out of the SMILES text.
+ * `held`: as for reactionSmilesOf.
  */
-export async function structureSmiles(part: Doc, picked = false): Promise<string | null> {
+export async function structureSmiles(part: Doc, picked = false, held?: Held): Promise<string | null> {
   if (!smilesMaker || !part.atoms.size) return null;
   try {
-    const rxn = await reactionSmilesOf(part).catch(() => null);
+    const rxn = await reactionSmilesOf(part, held).catch(() => null);
     if (rxn) return rxn;
     const m = plainMeasure(part);
     const species = picked ? placeSpecies(part, [...part.captions.values()].filter((c) => c.chem === true || !!captionSpecies(part, c, m)?.charge), m) : drawingSpecies(part, m);
-    const ex = smilesMolfile(part, part.atoms.keys(), species);
+    const ex = smilesMolfile(part, part.atoms.keys(), species, undefined, held);
     if (ex.generic.length || ex.repeatLeft) return null;
     // (a polymer's says which atoms repeat: one unit with its ends would be another compound)
-    const polymer = await smilesOfPolymer(part, part.atoms.keys(), species, smilesMaker, true);
+    const polymer = await smilesOfPolymer(part, part.atoms.keys(), species, smilesMaker, true, held);
     return (polymer === undefined ? await smilesMaker(ex.molblock) : polymer)?.trim() || null;
   } catch {
     return null;
@@ -775,13 +777,13 @@ export async function structureSmiles(part: Doc, picked = false): Promise<string
  * ChemDraw's MDLCT clipboard format: a molfile with each line as a byte giving its length and
  * then its characters, no line ends (MDL's clipboard form of a CTfile). Null when the drawing has
  * no structures. `picked`: `part` is a selection, whose text read as chemistry all counts, as a
- * selection counts what was selected (Copy as Molfile Text); otherwise the whole drawing's rule.
+ * selection counts what was selected (Copy as Molfile Text); otherwise the whole drawing's rule. `held`: as for reactionSmilesOf.
  */
-export function mdlctOf(part: Doc, picked = false): Uint8Array | null {
+export function mdlctOf(part: Doc, picked = false, held?: Held): Uint8Array | null {
   if (!part.atoms.size) return null;
   try {
     const species = picked ? placeSpecies(part, part.captions.values(), plainMeasure(part)) : undefined;
-    const lines = (species ? molfileToSave(part, [...part.atoms.keys()], '', { species }).molblock : writeMolFile(part).text).replace(/\r/g, '').split('\n');
+    const lines = (species ? molfileToSave(part, [...part.atoms.keys()], '', { species, held }).molblock : writeMolFile(part).text).replace(/\r/g, '').split('\n');
     while (lines.length && lines[lines.length - 1] === '') lines.pop();
     const out: number[] = [];
     for (const l of lines) {
@@ -906,6 +908,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const hiddenOut = !isEmpty(part) && holdsHidden(doc) ? embedDrawingOf(doc, sel) : null;
   // (nor by a copy of hidden things alone, which copies nothing)
   if (hiddenOut && isEmpty(hiddenOut)) { taken(false, true); return NOTHING_TO_COPY; }
+  // (a phosphine's wedge is read by where the metal it was copied without stands)
+  const asIn = (d: Doc) => (sel ? readAsIn(doc, d, sel.leftOut) : { doc: d, held: undefined }), forMolfile = asIn(part), forSmiles = hiddenOut ? asIn(hiddenOut) : forMolfile;
   // (in a browser the picture is promised, below, and made once the pictures in it are there)
   const later = !nativeClipboard && fxDrawingLoading(part, true);
   let pic = nativeClipboard ? null : recordPicture(part);
@@ -973,9 +977,9 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // the structures as text too, after the pictures, so Word and PowerPoint still paste the picture:
     // "SMILES" for chemistry programs, and plain text for an ELN, a search box or a text editor only
     // when no object for Word goes with it (below)
-    const smiles = table ? null : await structureSmiles(shownPart, !!sel);
+    const smiles = table ? null : await structureSmiles(forSmiles.doc, !!sel, forSmiles.held);
     if (await overtaken(turn)) return givenUp();
-    const mdlct = table ? null : mdlctOf(part, !!sel);
+    const mdlct = table ? null : mdlctOf(forMolfile.doc, !!sel, forMolfile.held);
     lastText = smiles;
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
     const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(own)], ['Object Descriptor', objectSize(emf)]] : [];
@@ -1049,7 +1053,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     }
     // the structures' SMILES as text (as ChemDraw's copy has), worked out while the clipboard waits
     if (!table && smilesMaker && part.atoms.size) {
-      formats['text/plain'] = structureSmiles(shownPart, !!sel).then((sm) => { stale(); lastText = sm; return new Blob([sm ?? ''], { type: 'text/plain' }); });
+      formats['text/plain'] = structureSmiles(forSmiles.doc, !!sel, forSmiles.held).then((sm) => { stale(); lastText = sm; return new Blob([sm ?? ''], { type: 'text/plain' }); });
       formats['text/plain'].catch(() => { /* said below, when the clipboard gives up on it */ });
     }
     try {
@@ -1255,12 +1259,16 @@ export async function documentPictureSvgToShare(o: { kind: 'picture'; src: strin
     const got = await drawingSvgToShare(d, null, 0);
     return got ? { svg: got.svg, missed: got.missed } : null;
   }
-  let src = o.src;
+  // (an EMF as the SVG it shows as: no program shows one inside an SVG; a picture that can't be shown is left out, and that is said)
+  let src = showableSrc(o.src) ?? (/^data:/i.test(o.src) ? '' : o.src);
+  if (!src) return { svg: '', missed: 1 };
+  const metafile = src !== o.src;
   if (/^data:image\/svg\+xml/.test(src)) {
     try {
       // (without a drawing of ours the picture holds from before, as Copy as SVG of a drawing's picture gives it)
       const svg = withoutDrawing(new TextDecoder().decode(fromDataUrl(src).bytes));
-      if (!frame && !shadow) return { svg, missed: 0 };
+      // (a metafile's has the size the file says, not the one it is placed at)
+      if (!frame && !shadow) return { svg: metafile ? svg.replace(/^<svg ([^>]{0,400}?)width="[^"]{0,20}" height="[^"]{0,20}"/, `<svg $1width="${w}pt" height="${h}pt" preserveAspectRatio="none"`) : svg, missed: 0 };
       src = dataUrl(new TextEncoder().encode(svg), 'image/svg+xml');
     } catch { /* goes inside an SVG below */ }
   }

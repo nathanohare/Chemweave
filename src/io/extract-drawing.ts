@@ -1,6 +1,7 @@
 // The selected things of a drawing as a drawing of their own (copy, export and the pictures kept inside files).
 // Apart from the clipboard so that src/io/picture-embed.ts can use it without a circular import.
 
+import { acceptorsOf, hydrogensHeldBy, turnedAsDrawn, type Held } from '../chem/held-ligand';
 import { sigmaBonds } from '../chem/orbital-follow';
 import { Doc, applyBase, carryStereo } from '../model';
 import type { Selection } from '../editor/editor';
@@ -35,6 +36,21 @@ export function drawingBeside(doc: Doc, sel: Selection, without?: Pick<Selection
   const out = extractDrawing(doc, sel, without);
   if (doc.hasSigmaBonds) out.bulk(() => { for (const b of [...out.bonds.values()]) if (doc.bonds.get(b.id)?.sigma && !b.sigma) out.updateBond(b.id, { sigma: true }); });
   return out;
+}
+
+/**
+ * What a copy `part` of some atoms of a drawing (ids kept) is written as text from: it, with its labels turned as they are in the drawing, and where the
+ * metals stood that it is without. `leftOut`: bonds taken out of the selection, which count as not there.
+ */
+export function readAsIn(doc: Doc, part: Doc, leftOut?: ReadonlySet<number>): { doc: Doc; held?: Held } {
+  const held = acceptorsOf(doc, new Set(part.atoms.keys()), leftOut)?.held, turn = turnedAsDrawn(doc, part, part.atoms.keys(), leftOut);
+  let out = part;
+  if (turn.length) {
+    out = new Doc();
+    out.loadFrom(part);
+    out.bulk(() => { for (const [id, just] of turn) out.updateAtom(id, { just }); });
+  }
+  return { doc: out, ...(held?.size ? { held } : {}) };
 }
 
 /** The atoms that count as selected in each of withoutLeftOut's drawings: those Copy takes, also the ones a selected frame brings. */
@@ -264,7 +280,7 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // would lose the configuration (as Hide Hydrogens keeps it). So does a repeat group the plain hydrogens inside it: without
   // them it isn't whole, and its brackets would stay behind
   if (sel) {
-    const hs = hydrogensReadBy(doc, atoms, leftOut);
+    const hs = [...new Set([...hydrogensReadBy(doc, atoms, leftOut), ...hydrogensHeldBy(doc, atoms, leftOut)])];
     for (const h of hs) atoms.add(h);
     for (const h of hydrogensOfHeld(doc, atoms)) { atoms.add(h); hs.push(h); }
     if (hs.length && leftOut?.size) leftOut = new Set([...leftOut].filter((id) => { const b = doc.bonds.get(id); return !b || !hs.includes(b.a1) && !hs.includes(b.a2); }));
