@@ -149,7 +149,7 @@ function systemOf(f: Frame, comp: number[], e: (number | null)[]): PiSystem {
     const s = f.sites[i], pi = s.nbrs.reduce((t, n) => t + f.drawn.pi[n.b], 0);
     return { id: s.id, z: s.z, electrons: e[i]!, charge: s.room - f.drawn.nb[i] - pi };
   });
-  if (atoms.some((a) => a.charge && a.z !== 6 && a.z !== 5)) notes.push('The published values are for neutral atoms, and are used for the charged ones here too.');
+  if (atoms.some((a) => a.charge && a.z !== 6 && a.z !== 5)) notes.push('The published values are for neutral atoms. A charged atom takes those of the neutral one with the same core charge (an O⁻ those of a carbonyl’s O, an iminium’s N⁺ those of an amine’s N), so every resonance form gives the same values.');
   return { atoms, bonds, notes };
 }
 
@@ -160,7 +160,8 @@ export function piValuesOf(system: PiSystem, own: PiSettings = {}): Pick<PiSolut
   const h: PiSolution['h'] = [], e: number[] = [];
   for (const a of atoms) {
     const mine = own.atoms?.get(a.id), electrons = mine?.e ?? a.electrons;
-    const t = piType(a.z, electrons);
+    // (by its core, the charge it has without its π electrons, which is the same in every resonance form: both O of an acetate are a carbonyl's)
+    const t = piType(a.z, electrons + a.charge);
     if (!t) return null;
     kinds.push(t);
     e.push(electrons);

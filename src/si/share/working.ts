@@ -6,7 +6,7 @@
 //                         that goes with its files, and, while others' changes are being put in,
 //                         which files that is about
 //   "history-a.json", "history-b.json"   the history as of the last time, and the time before
-//   "history/<SHA-256>"   the replaced files it names
+//   "history/files/<SHA-256>"   the replaced files it names
 //
 // Others' changes go in file by file. Before the first one, share.json says which files are
 // about to be changed, from what to what; once all are in, it names the history they go with.
@@ -76,7 +76,7 @@ export class WorkingCopy implements Copy {
     if (!text || hashOf(text) !== note.history.hash) return null;
     const copy = new WorkingCopy(folder, beside, own, note.who, o), history: Files = new Map([[HISTORY_FILE, text]]);
     copy.note = note; copy.isHalf = !!note.applying;
-    for (const h of filesNamed(text)) { const x = await beside.read(`history/${h}`); if (x && hashOf(x) === h) history.set(`${HISTORY_DIR}/${h}`, x); }
+    for (const h of filesNamed(text)) { const x = await beside.read(`history/files/${h}`); if (x && hashOf(x) === h) history.set(`${HISTORY_DIR}/files/${h}`, x); }
     await copy.putRight();
     return { copy, who: note.who, history };
   }
