@@ -332,7 +332,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
       const output = resolve(str(args, 'output'));
       const format = outFormat(args, output);
       const { d, notes: readNotes } = await readOne(input, args);
-      const done = await setStereo(Object.assign(d, asWordShows(d)).doc, { structure: args.structure, flag: args.flag, groups: args.groups });
+      const done = await setStereo(Object.assign(d, asWordShows(d, true)).doc, { structure: args.structure, flag: args.flag, groups: args.groups });
       const notes = await saveTo(d, output, format, { overwrite: args.overwrite === true, inputs: [input] });
       return [...done, `Wrote ${output} (${format}).`, ...NOTE([...readNotes, ...notes])].join('\n');
     },
@@ -589,7 +589,7 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
         if (v.flag === undefined && v.groups === undefined) return usage('Give --flag, --groups, or both.');
         let groups: unknown;
         if (v.groups !== undefined) { try { groups = JSON.parse(v.groups); } catch { return usage('--groups must be JSON: [{"type": "and", "group": 1, "atoms": [2, 5]}].'); } }
-        const done = await setStereo(Object.assign(d, asWordShows(d)).doc, { structure: v.structure, flag: v.flag, groups });
+        const done = await setStereo(Object.assign(d, asWordShows(d, true)).doc, { structure: v.structure, flag: v.flag, groups });
         for (const x of done) log(x);
         await cliSave(d, output, format, { force: !!v.force, inputs: [input], ...writeOpts }, '', readNotes);
         return 0;

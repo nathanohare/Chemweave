@@ -8,7 +8,7 @@ Chemweave is written in TypeScript. The drawing runs in a web page; the desktop 
 
 You need Node.js once. Everything else is installed into this folder.
 
-1. **Install Node.js** (the LTS version, 24 or newer) from [nodejs.org](https://nodejs.org). The Windows installer is fine; keep the default options. (The tests don't run on Node 23 or 25.)
+1. **Install Node.js** (the LTS version, 24 or newer) from [nodejs.org](https://nodejs.org). The Windows installer is fine; keep the default options. (Vitest, which runs the tests, doesn't support Node 23 or 25.)
 2. **Get the code.** Either use GitHub Desktop (File > Clone repository > `nathanohare/Chemweave`), or in a terminal:
    ```
    git clone https://github.com/nathanohare/Chemweave.git

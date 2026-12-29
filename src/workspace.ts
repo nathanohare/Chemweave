@@ -1268,7 +1268,10 @@ export class Workspace {
       const under = () => this.writing.get(main) ?? (main.mode === 'si' ? this.hooks.si?.saving?.(main) : null);
       let still: boolean;
       do {
-        for (let w = under(); w; w = under()) if (!(await within(w.then(() => {}, () => {}), OPEN_WAIT_MS))) throw new Error(STILL_SAVED);
+        for (let w = under(); w; w = under()) if (!(await within(w.then(() => {}, () => {}), OPEN_WAIT_MS))) {
+          if (released.size) this.hooks.secure?.([...released]);
+          throw new Error(STILL_SAVED);
+        }
         still = await has();
       } while (still && under());
       if (!still) continue;
@@ -2413,9 +2416,11 @@ export class Workspace {
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       if (movedOff()) return false;
+      // (formatting added while the file is written isn't in it)
+      const formats = tab.book && VALUES_FILES.has(extensionOf(name)) ? formatsOf(tab.book, extensionOf(name)) : null;
       await writeFile(ref, name, enc.data, enc.type, { own: !!own, ...(own === 'new' ? { createNew: true } : {}) });
       // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
-      if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, { ext: extensionOf(name), formats: formatsOf(tab.book, extensionOf(name)) });
+      if (tab.book && formats) formatsRead.set(tab.book, { ext: extensionOf(name), formats });
       if (!auto) { enc.note = saveNoteWith(enc.note, [...said, this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
       // (AutoSave shows no save note: a picture it could not make, or a PivotTable saved as plain cells, is still said, once until a save has none to say, as Save says it)
       else if (!enc.pictureNote) this.autoTold.delete(tab);

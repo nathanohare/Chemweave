@@ -14,6 +14,9 @@ export const TOO_LONG_SEARCH = `A structure with more than ${DEEP_LIMIT} atoms i
 /** Whether the chemistry engine never loaded or is stopped for good, by its words (they all say to restart Chemweave): then it wasn't restarted, and works for nothing else. */
 export const engineIsDown = (stopped: string): boolean => /restart Chemweave/i.test(stopped);
 
+/** The engine's words to keep of two: the first, but for its going down for good, which says more than a stop before it. */
+export const stoppedBy = (was: string, now: string): string => (!was || (engineIsDown(now) && !engineIsDown(was)) ? now : was);
+
 /** Why the engine gave no answer for several, from its words for one. */
 export const missedThem = (stopped: string): string => (!engineIsDown(stopped) ? 'the chemistry engine stopped or took too long on them. It was restarted and works for everything else.' : stopped);
 

@@ -34,8 +34,8 @@ export interface IndexedFile {
   read: number;
   /** Why it couldn't be read. */
   error?: string;
-  /** How many of its structures the chemistry engine stops on, at how many readings in a row it did, and which they are, by their places (not kept by earlier versions). */
-  broke?: { structures: number; times: number; which?: number[] };
+  /** How many of its structures the chemistry engine stops on, at how many readings it did (of the one it did at fewest), and at how many for each it ever did, by its place (not kept by earlier versions). */
+  broke?: { structures: number; times: number; each?: Record<number, number> };
   /** Atom lists, query atoms and query bonds narrowed while reading this file. */
   query?: QueryCounts;
 }
@@ -239,10 +239,12 @@ export async function searchFiles(files: { path: string; size: number; modified:
         // (one kept back was counted already when this file was read since the program started: one stop counts once)
         const broken = smiles.flatMap((s, i) => (s === false || s === 0 ? [i] : [])), structures = broken.length;
         const was = ix.files[f.path], known = was && was.size === f.size && was.modified === f.modified ? was.broke : undefined;
-        const again = smiles.includes(false) || !known || was.read < (deps.since ?? 0);
-        // (one it had not stopped on before may still be read: only the same ones again count as twice in a row)
-        const before = !known ? 0 : !known.which || broken.every((i) => known.which!.includes(i)) ? known.times : 0;
-        if (structures) entry.broke = { structures, times: Math.max(1, before + (again ? 1 : 0)), which: broken };
+        // (the same structure twice in the file: it stopped on the first, and the other was kept back for that)
+        const stoppedOn = new Set(found.flatMap((x, i) => (smiles[i] === false ? [x.molblock] : [])));
+        const again = (i: number) => stoppedOn.has(found[i].molblock) || !known || was.read < (deps.since ?? 0);
+        // (each counted for itself: another one it stops on may still be read)
+        const each = Object.fromEntries(broken.map((i) => [i, (known ? (known.each ? known.each[i] ?? 0 : known.times) : 0) + (again(i) ? 1 : 0) || 1]));
+        if (structures) entry.broke = { structures, times: Math.min(...Object.values(each)), each: { ...known?.each, ...each } };
         else if (missed && known) entry.broke = known;
         if (missed || entry.broke?.times === 1) entry.error = `The chemistry engine gave no answer for ${ofIts(missed + structures, found.length)}.`;
       } catch (e) {

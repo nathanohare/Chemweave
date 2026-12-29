@@ -374,7 +374,7 @@ describe('a structure with more than 500 atoms in a row added to the Compound Li
     const none = () => null, each = [{ atoms: [1] }, { atoms: [2] }, { atoms: [3] }], said = { stopped: '' };
     const structuresFor = made<(d: unknown, given: unknown[], said: object) => Promise<unknown[]>>(part('async function structuresFor('), 'structuresFor', {
       withSalts: () => each, repeatGroups: none, everyRepeatGroup: none, saltMolfile: () => '', flagOwners: none, copiedDrawing: () => ({ contents: none }), libraryPart: none, numberedLeft: none, genericNamesOf: () => [],
-      polymerForm: none, placeSpecies: none, polymerFrom: async () => null, weighMolfiles: weigh,
+      polymerForm: none, placeSpecies: none, polymerFrom: async () => null, weighMolfiles: weigh, stoppedBy: leftOut.stoppedBy,
     });
     expect(await structuresFor(null, each, said)).toHaveLength(1);
     const notes = leftOut.leftOutNotes(said);

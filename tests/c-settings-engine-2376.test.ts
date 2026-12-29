@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stoppedBy } from '../src/library/left-out';
 import { emptyLibrary, type LibraryData } from '../src/library/library';
 import type { Library } from '../src/library/library-store';
 import * as st from '../src/settings';
@@ -188,7 +189,7 @@ describe('structures left out as others are added to the Compound Library', () =
     const none = () => null, each = [{ atoms: [1] }, { atoms: [2] }, { atoms: [3] }];
     const deps: Record<string, unknown> = {
       withSalts: () => each, repeatGroups: none, everyRepeatGroup: none, saltMolfile: () => '', flagOwners: none, copiedDrawing: () => ({ contents: none }), libraryPart: none, numberedLeft: none, genericNamesOf: () => [],
-      polymerForm: none, placeSpecies: none, polymerFrom: async () => null,
+      polymerForm: none, placeSpecies: none, polymerFrom: async () => null, stoppedBy,
       weighMolfiles: async (_: string[], said: { stopped: string; missed?: number }) => { Object.assign(said, { stopped: 'It stopped.', missed: 1 }); return [{ smiles: 'C', formula: 'CH4', mw: 16.04 }, null, null]; },
     };
     const structuresFor = new Function(...Object.keys(deps), `${js}; return structuresFor;`)(...Object.values(deps)) as (d: unknown, given: unknown[], said: object) => Promise<unknown[]>;

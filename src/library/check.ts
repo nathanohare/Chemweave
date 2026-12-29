@@ -120,11 +120,23 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
     let got: Found[] | null = null;
     try { got = await deps.file(path); } catch { unread.push(path); for (const c of entries) partly.add(c.id); }
     if (got) {
-      const whole = await deps.smiles(got.map((f) => f.molblock));
+      // (a part at a time: Cancel is seen between them)
+      const smiles = async (mbs: string[]): Promise<EngineSmiles[] | null> => {
+        const out: EngineSmiles[] = [];
+        // bounded: one step for each BATCH structures
+        for (let i = 0; i < mbs.length; i += BATCH) {
+          if (i && deps.progress?.(done, total) === false) return null;
+          for (const s of await deps.smiles(mbs.slice(i, i + BATCH))) out.push(s);
+        }
+        return out;
+      };
+      const whole = await smiles(got.map((f) => f.molblock));
+      if (!whole) return null;
       const all = new Set(whole);
       const older = got.flatMap((of, k) => (of.older && whole[k] ? [{ of, now: whole[k] as string }] : []));
       const forms = older.map((o) => firstVersions(o.of.older!, o.of.atoms));
-      const read = await deps.smiles(forms.flat());
+      const read = await smiles(forms.flat());
+      if (!read) return null;
       const then = forms.map((_f, k) => read.slice(2 * k, 2 * k + 2));
       // (a structure of the file the engine says nothing of may be the entry's own)
       if ([...whole, ...read].some(silent)) for (const c of entries) { unanswered.add(c.id); partly.add(c.id); }
@@ -164,7 +176,11 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
     }
     const { path, of } = these[0], c = byId.get(id)!;
     const s = await deps.structure(of.older!, { atoms: of.atoms });
-    if (!s) unanswered.add(id);
+    if (!s) {
+      unanswered.add(id);
+      const its = problems.find((p) => p.id === id);
+      if (its) its.doubt ??= 'the structure in its file, with a numbered repeat group, could not be read';
+    }
     if (!s?.smiles || s.smiles === c.smiles) continue;
     const kind = of.counted ? 'repeat' as const : 'stereo' as const;
     // (what is marked here on its stereocenters, by hand or since it was added, and not in the file: the repair would take it off)

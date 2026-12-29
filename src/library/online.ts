@@ -41,6 +41,15 @@ function unnumbered(text: string, goesOn = false): string {
 /** A list's number alone before a mark: only spaces, marks or "and" before it. */
 const LONE_NUMBER = /^(?:\s|[,;]|\band\b|&)(?:[\s,;&]|\band\b)*\d+$/i;
 
+/** Where the list numbers a text starts with end: "1) 1) 31234567" is 6. */
+function leadingNumbers(text: string): number {
+  const one = /\s*\(?\d{1,4}\)/y;
+  let end = 0;
+  // bounded: one step for each number, each longer than nothing
+  while (one.test(text)) end = one.lastIndex;
+  return end;
+}
+
 /** The ids listed in a line from `at` on, and whether the line has nothing else after `at`. */
 function idsFrom(line: string, at: number, goesOn = false): { ids: string[]; whole: boolean } {
   // (a list's numbers may be found once others are gone; no list has more than a few inside one another)
@@ -49,6 +58,8 @@ function idsFrom(line: string, at: number, goesOn = false): { ids: string[]; who
     const plain = unnumbered(line.slice(at), goesOn);
     if (plain === line.slice(at)) break;
     [line, at, goesOn] = [plain, 0, false];
+    // (one number over and over, "1) 1) 1)": none of them is an id)
+    if (i === 3) line = line.slice(leadingNumbers(line));
   }
   const ids: string[] = [];
   let long = false;

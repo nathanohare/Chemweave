@@ -13,7 +13,7 @@ import { Workbook, Sheet, makeStructure } from '../sheet/workbook';
 import { molProgramLine } from '../chem/molfile-header';
 import { keyOf, colOf, fixSheetName, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { ChemistryEngineError, readTyped } from '../sheet/values';
-import { detectSeparator, parseDelimited, toDelimited } from '../sheet/csv';
+import { detectSeparator, SEPARATOR_HEAD, parseDelimited, toDelimited } from '../sheet/csv';
 import { structureDoc, structurePrint } from '../sheet/structure-doc';
 import { writeXlsx, readXlsx, XlsxPictures } from './xlsx';
 import { readXls, isXls } from './xls';
@@ -219,8 +219,9 @@ export function csvText(s: Sheet, sep: ',' | ';' | '\t' = CSV_SEPARATORS[sheetPr
   if (!rows.length) return '';
   // (how it would be read back is told from its first lines alone, detectSeparator, so the rest is written once)
   let n = 0, head = '';
+  const most = SEPARATOR_HEAD * 2 + (sep === ',' ? csvRows(s, rows.slice(0, 1), sep, false).length : 0);
   // bounded: one step for each 50 rows
-  for (; sep === ',' && n < rows.length && head.length <= 20000; n += 50) head += csvRows(s, rows.slice(n, n + 50), sep, false, n);
+  for (; sep === ',' && n < rows.length && head.length <= most; n += 50) head += csvRows(s, rows.slice(n, n + 50), sep, false, n);
   if (sep !== ',' || (/[;\t]/.test(head) && detectSeparator(head) !== ',')) return csvRows(s, rows, sep, true);
   return n < rows.length ? head + csvRows(s, rows.slice(n), sep, false, n) : head;
 }

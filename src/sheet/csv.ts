@@ -49,6 +49,9 @@ export function parseDelimited(text: string, sep: ',' | '\t' | ';' | 'auto' = 'a
   return rows;
 }
 
+/** How much of a text detectSeparator looks at. */
+export const SEPARATOR_HEAD = 20000;
+
 /**
  * The separator a table of text most likely uses: tab, semicolon or comma. Each is counted on each
  * line, outside quotes, with quotes read as the parser reads them for that separator (a quote opens
@@ -61,23 +64,22 @@ export function parseDelimited(text: string, sep: ',' | '\t' | ';' | 'auto' = 'a
  * most lines (then the most often) wins.
  */
 export function detectSeparator(text: string): ',' | '\t' | ';' {
-  /** What is counted: this much of the text, and more where not one line ends in it (a long first field). */
-  const HEAD = 20000;
   const digit = (ch: string | undefined) => ch !== undefined && ch >= '0' && ch <= '9';
   const scan = (sep: string) => {
     // the count on each line; a line cut off at the end of the head is left out
     const lines: number[] = [];
     let count = 0, total = 0, quoted = false, atStart = true, hasText = false, decimal = true;
     const endLine = () => { if (hasText) lines.push(count); count = 0; hasText = false; atStart = true; };
-    let i = 0;
-    for (; i < text.length && (i < HEAD || !lines.length); i++) {
+    // (what is counted: the head, or where its first line is longer, that line and as much again after it)
+    let i = 0, stop = SEPARATOR_HEAD;
+    for (; i < text.length && (i < stop || !lines.length); i++) {
       const ch = text[i];
       if (quoted) {
         hasText = true;
         if (ch === '"') { if (text[i + 1] === '"') i++; else quoted = false; }
         continue;
       }
-      if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; endLine(); continue; }
+      if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; endLine(); if (lines.length === 1 && stop === SEPARATOR_HEAD && i >= stop) stop = i + SEPARATOR_HEAD; continue; }
       hasText = true;
       if (ch === '"' && atStart) { quoted = true; atStart = false; continue; }
       if (ch === sep) {

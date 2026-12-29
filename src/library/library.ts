@@ -287,7 +287,13 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
     // (when what is held twice or more under one id was last changed: the one of them kept is as new as the newest)
     const last = new Map<string, number>();
     const heldKey = (x: T): string => `${x.id}\n${holds(x)}`;
-    const asNew = (x: T): T => { const t = last.get(heldKey(x)) ?? x.modified; return t > x.modified ? { ...x, modified: t } : x; };
+    // (and it was seen in the files of all of them)
+    const seenIn = new Map<string, FileMention[]>();
+    const filesOf = (x: T): FileMention[] => (x as { files?: FileMention[] }).files ?? [];
+    const asNew = (x: T): T => {
+      const k = heldKey(x), t = last.get(k) ?? x.modified, files = seenIn.get(k) ?? [];
+      return t > x.modified || files.length > filesOf(x).length ? { ...x, modified: t, ...(files.length ? { files: sortMentions(files) } : {}) } : x;
+    };
     // (one that doesn't say when it was added is no older than one that does)
     const addedAt = (x: T): number => (x as { added?: number }).added || Infinity;
     for (const x of xs) {
@@ -297,7 +303,12 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
       shared.add(x.id);
       if (addedAt(x) < addedAt(had) || (addedAt(x) === addedAt(had) && holds(x) < holds(had))) first.set(x.id, x);
     }
-    for (const x of xs) if (counted(x) && shared.has(x.id)) last.set(heldKey(x), Math.max(last.get(heldKey(x)) ?? -Infinity, x.modified));
+    for (const x of xs) {
+      if (!counted(x) || !shared.has(x.id)) continue;
+      const k = heldKey(x), had = seenIn.get(k);
+      last.set(k, Math.max(last.get(k) ?? -Infinity, x.modified));
+      if (had) for (const f of filesOf(x)) had.push(f); else seenIn.set(k, [...filesOf(x)]);
+    }
     // (what those met so far under a shared id hold: each is written out once, however many share it)
     const met = new Map<string, Set<string>>();
     for (const x0 of xs) {

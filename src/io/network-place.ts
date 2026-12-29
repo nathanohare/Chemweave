@@ -19,10 +19,15 @@ const AT_ONCE = 8;
  * a browser, by the path alone.
  */
 export async function onAnotherComputer(path: string): Promise<boolean> {
+  return (await askedFar(path)) !== false;
+}
+
+/** onAnotherComputer's answer, 'late' when the desktop app gave none in time. */
+async function askedFar(path: string): Promise<boolean | 'late'> {
   if (networkPath(path)) return true;
   if (!isTauri()) return false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<boolean>((r) => { timer = setTimeout(() => r(true), ANSWER_MS); });
+  const late = new Promise<'late'>((r) => { timer = setTimeout(() => r('late'), ANSWER_MS); });
   const asked = invoke<boolean>('path_on_network', { path }).then((far) => far !== false, () => true);
   try { return await Promise.race([asked, late]); } finally { clearTimeout(timer); }
 }
@@ -33,11 +38,17 @@ export async function onAnotherComputer(path: string): Promise<boolean> {
  * share, or in the workspace's own folder or below it, with no ".." in its path. A file that can't be told to be there counts as elsewhere.
  */
 export async function onOtherComputerThan(path: string, files: readonly string[]): Promise<string[]> {
-  // (a few at a time: hundreds asked at once would wait on one another past ANSWER_MS, and count as far. A drive that
-  // answers none is waited for once or twice, not for each of its files: the rest count as far then)
-  const isFar: boolean[] = [], until = Date.now() + 2 * ANSWER_MS;
-  // bounded: one step for each AT_ONCE files
-  for (let i = 0; i < files.length; i += AT_ONCE) for (const far of await Promise.all(files.slice(i, i + AT_ONCE).map(async (f) => Date.now() > until || onAnotherComputer(f)))) isFar.push(far);
+  // (a few at a time: hundreds asked at once would wait on one another past ANSWER_MS, and count as far. Where some of
+  // them never answer, twice, the rest are asked at once, so a drive that is away is not waited for file by file)
+  const isFar: boolean[] = [];
+  let late = 0;
+  // bounded: one step for each AT_ONCE files, or for all that are left
+  while (isFar.length < files.length) {
+    const some = files.slice(isFar.length, late < 2 ? isFar.length + AT_ONCE : undefined);
+    const got = await Promise.all(some.map(askedFar));
+    if (got.includes('late')) late++;
+    for (const x of got) isFar.push(x !== false);
+  }
   const far = files.filter((_, i) => isFar[i]);
   if (!far.length || !path || hasDots(path) || !(await onAnotherComputer(path))) return far;
   // (written with "//", it is a server's only on Windows: on Mac and Linux it is "/", so its first folder names no computer)

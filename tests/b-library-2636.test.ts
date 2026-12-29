@@ -60,6 +60,8 @@ describe('PubMed IDs pasted with list numbers over and over', () => {
     expect(performance.now() - t).toBeLessThan(1500);
     // (a list's numbers are still taken off)
     expect(parsePmids('PMIDs: 1) 31234567 2) 31234568')).toEqual(['31234567', '31234568']);
+    // (more numbers in a row than a list has: none is taken for an ID)
+    expect(parsePmids('PMID: ' + '1) '.repeat(7) + '31234567')).toEqual(['31234567']);
   });
 });
 
@@ -152,6 +154,10 @@ describe('two items of one ID in a library file', () => {
       expect(lib.compounds.map((c) => c.modified)).toEqual([10]);
       expect(mergeLibraries(lib, emptyLibrary()).compounds).toHaveLength(1);
     }
+    // (the one kept was seen in the files of both)
+    const seen = (path: string, modified: number) => ({ ...item(1, modified), files: [{ path, seen: modified }] });
+    const lib = parseLibrary(JSON.stringify({ version: 1, references: [], compounds: [seen('/w/a.cdxml', 1), seen('/w/b.cdxml', 2)], collections: [] }));
+    expect(lib.compounds.map((c) => c.files.map((f) => f.path).sort())).toEqual([['/w/a.cdxml', '/w/b.cdxml']]);
   });
 });
 
@@ -189,6 +195,16 @@ describe('a file whose structures the chemistry engine stops on one after anothe
       if (i === 3) expect(r.hits).toHaveLength(1);
     }
   });
+  it('is not read again and again once it stopped on each of them twice', async () => {
+    const files = [{ path: '/w/a.cdxml', size: 1, modified: 1 }], ix = emptyIndex();
+    let reads = 0;
+    // (one stop at a reading, on the first and the second by turns)
+    for (let i = 0; i < 8; i++) await searchFiles(files, 'CCO', 'exact', ix, {
+      read: async () => { reads++; return new Uint8Array(); }, found: async () => [0, 1].map(() => ({ spot: { kind: 'drawing' as const }, atoms: [1], molblock: '' })),
+      smiles: async () => (i % 2 ? ['CCN', false] : [false, 'CCN']), contains: async () => [],
+    });
+    expect(reads).toBeLessThan(8);
+  });
 });
 
 describe('a formula with raised digits searched for in the Compound Library', () => {
@@ -206,6 +222,8 @@ describe('a formula with raised digits searched for in the Compound Library', ()
     expect(find('N₃⁻')).toEqual(['azide']);
     expect(find('N³⁻')).toEqual(['nitride']);
     expect(find('C₈H₂₂N₂²⁺')).toEqual(['diammonium']);
+    // (its sign not typed yet)
+    expect(find('N³')).toEqual(['nitride']);
     // (typed plain it can be either)
     expect(find('O2-')).toEqual(['oxide', 'superoxide']);
   });
@@ -228,6 +246,13 @@ describe('a CSV file whose first field is longer than what is looked at', () => 
       const back = bookFromText(csvText(s, sep), 'auto').sheets[0];
       expect([0, 1, 2].map((c) => back.cell(1, c)?.input)).toEqual(['d', 'e', 'f']);
     }
+  });
+  it('is told from more lines than its long first one', () => {
+    // (a wide header with a tab in one name, and a title line with commas and no separator)
+    const wide = Array.from({ length: 4000 }, (_, i) => (i ? `column ${i}` : 'a\tb')).join(','), row = Array.from({ length: 4000 }, (_, i) => i).join(',');
+    expect(detectSeparator([wide, row, row, ''].join('\r\n'))).toBe(',');
+    expect(detectSeparator(['one, two and three '.repeat(1200), 'a;b;c', 'd;e;f', 'g;h;i', ''].join('\r\n'))).toBe(';');
+    expect(detectSeparator(['a title '.repeat(3000), 'a;b;c', 'd;e;f', ''].join('\r\n'))).toBe(';');
   });
   it('is written as before where semicolons could be taken for its separator', () => {
     const wb = new Workbook(), s = wb.sheets[0];
@@ -299,6 +324,11 @@ describe('hundreds of files listed in a workspace', () => {
     const asked = onOtherComputerThan('', Array.from({ length: 200 }, (_, i) => `/away/${i}.cdxml`));
     await vi.advanceTimersByTimeAsync(20_000);
     expect(await Promise.race([asked, Promise.resolve(null)])).toHaveLength(200);
+    // (files on this computer after those of a drive that is away)
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke: (_: string, a: { path: string }) => (a.path.startsWith('/away/') ? new Promise(() => {}) : Promise.resolve(false)), transformCallback: () => 0 });
+    const mixed = onOtherComputerThan('', Array.from({ length: 60 }, (_, i) => (i < 30 ? `/away/${i}.cdxml` : `/w/${i}.cdxml`)));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await Promise.race([mixed, Promise.resolve(null)])).toHaveLength(30);
   });
 });
 
