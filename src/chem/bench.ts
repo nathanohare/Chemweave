@@ -407,11 +407,16 @@ function toKpa(v: number, unit: string): number {
 }
 
 /** A solution's strength anywhere in a text, "1.3442 at 20 °C, 10% solution"; "100% solution" is the compound itself. */
-const OF_STRENGTH = /(?:^|[^\d.])(?!100 ?%)\d{1,3}(?:\.\d{1,3})? ?%[^;]{0,30}\b(?:solutions?|solns?|aq|aqueous|in water)\b/i;
+const OF_STRENGTH = /(?:^|[^\d.])(?!100 ?%)\d{1,3}(?:\.\d{1,3})? ?(?:wt\.? ?)?(?:%|per ?cent\b)[^;]{0,30}\b(?:solutions?|solns?|aq|aqueous|in water)\b/i;
+/** The same after an index: "1.3330 for 70%", "1.3330 for solution of 70%", "1.3442 of a 1 M solution"; "for 99%" is how pure it is. */
+const INDEX_OF_SOLUTION = /\b(?:for|of) (?:an? )?(?:(?:solutions? of )?(?!(?:9\d|100)(?:\.\d{1,3})? ?(?:%|per))\d{1,2}(?:\.\d{1,3})? ?(?:wt\.? ?)?(?:%|per ?cent\b)|\d{1,3}(?:\.\d{1,3})? ?[mM] (?:aq(?:ueous|\.)? )?(?:solution|soln))/i;
 /** A refractive index (n, about 1.3–1.8) from text such as "1.5095 at 20 °C/D"; not a solution's. */
 export function readRefractiveIndex(texts: string[]): number | null {
   for (const all of texts) {
-    const t = withoutSolutions(all).split(';').filter((part) => !OF_STRENGTH.test(part)).join(';');
+    // (what it dissolves in says nothing of what was measured: "1.4500 (99% purity, insoluble in water)"; and a strength
+    // alone after a ";" is of the value before it, "1.3442; 10% solution")
+    const said = all.replace(/\b(?:(?:in|un)?soluble|miscible|dissolves) (?:in|with) (?:cold |hot )?water\b/gi, ' ').replace(/; ?(?=\d{1,3}(?:\.\d{1,3})? ?(?:wt\.? ?)?(?:%|per ?cent) (?:aq(?:ueous|\.)? )?(?:solution|soln\.?) ?(?:;|$))/gi, ', ');
+    const t = withoutSolutions(said).split(';').filter((part) => !OF_STRENGTH.test(part) && !INDEX_OF_SOLUTION.test(part)).join(';');
     // (not the pressure, wavelength, temperature or density written with it, "at 1.01 atm: 1.3330")
     const m = /(?:^|[^\d.]|[^\d]\.)(1\.\d{2,5})\b(?!\s{0,2}(?:[°×]|x ?10|deg|(?:atm(?:ospheres?)?|m?bars?|mb|[hkm]?Pa|torr|mm|[nµμu]m|microns?|g)\b))/i.exec(t);
     if (m) return Number(m[1]);

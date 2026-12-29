@@ -760,14 +760,14 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         const fontName = fonts.get(s0?.getAttribute('font') ?? '')?.trim();
         if (fontName && !isSymbolFont(fontName) && fontName.toLowerCase() !== (st.labelFont || 'Arial').toLowerCase()) atom.font = fontName;
         let shown = runs.map((r) => r.text).join('');
-        // (superoxide and the like with only the 2 lowered, O₂−: kept as a character of its own, since O2− typed on the line is oxide's 2−)
-        const low = !atom.charge && (!type || type === 'Element' || type === 'Unspecified' || type === 'Fragment' || type === 'Nickname') && /^[OS]2[-−]$/.test(shown) ? shown.length - 2 : -1;
+        // (superoxide and the like with only the 2 lowered, O₂− or O₂•−: kept as a character of its own, since O2− typed on the line is oxide's 2−)
+        const low = !atom.charge && (!type || type === 'Element' || type === 'Unspecified' || type === 'Fragment' || type === 'Nickname') && /^[OS]2[•·]?[-−]$/.test(shown) ? 1 : -1;
         if (low > 0) {
           let from = 0;
           const cut = runs.findIndex((r) => (from += r.text.length) > low);
           const rest = runs.slice(cut + 1).filter((r) => r.text);
           // (its sign lowered with it, in one piece, too)
-          if (runs[cut].sub && (rest.length ? runs[cut].text === '2' && !rest[0].sub : /^2[-−]$/.test(runs[cut].text))) runs[cut] = { ...runs[cut], text: runs[cut].text.replace('2', '₂'), sub: false };
+          if (runs[cut].sub && (rest.length ? runs[cut].text === '2' && !rest[0].sub : /^2[•·]?[-−]$/.test(runs[cut].text))) runs[cut] = { ...runs[cut], text: runs[cut].text.replace('2', '₂'), sub: false };
         }
         shown = runs.map((r) => r.text).join('');
         let txt = shown;

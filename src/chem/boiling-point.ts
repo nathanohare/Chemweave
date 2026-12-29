@@ -50,11 +50,11 @@ export interface BoilingPoint { c: number; estimate: boolean; how?: Change; q?: 
 
 // (a number is up to 6 digits, or thousands with commas, and up to 8 decimals, so a long run of digits costs little)
 /** A temperature or a range of them with its unit, on text tidied by `tidy`: "118 °C", "-42 to -41 °C", "388 K". */
-const TEMPERATURE = /([-−]?(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?)(?: ?(?:to|[-–−]) ?[-−]?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))?(?: ?°| ?deg(?:rees?)?\.?)? ?([CFK])(?![A-Za-z])/g;
+const TEMPERATURE = /([-−]?(?:\d{1,3}(?:,\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})?)(?: ?(?:to|[-–−]) ?[-−]?((?:\d{1,3}(?:,\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})?))?(?: ?°| ?deg(?:rees?)?\.?)? ?([CFK])(?![A-Za-z])/g;
 /** The same at the start of a text. */
-const TEMPERATURE_FIRST = /^[-−]?(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?(?: ?(?:to|[-–−]) ?[-−]?(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?)?(?: ?°| ?deg(?:rees?)?\.?)? ?[CFK](?![A-Za-z])/;
+const TEMPERATURE_FIRST = /^[-−]?(?:\d{1,3}(?:,\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})?(?: ?(?:to|[-–−]) ?[-−]?(?:\d{1,3}(?:,\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})?)?(?: ?°| ?deg(?:rees?)?\.?)? ?[CFK](?![A-Za-z])/;
 /** A pressure or a range of them: "10 mm Hg", "10-12 Torr", "1.5e-3 mbar". */
-const PRESSURES = /((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?)(?: ?(?:to|[-–−]) ?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))? ?\[?(mm of mercury|mm mercury|mm(?: ?| of )Hg|cm ?Hg|in\.? ?Hg|(?:[uµμ]m|micromet(?:er|re)s?(?: of)?) ?(?:Hg|mercury)|microns?(?: ?Hg|(?! ?-?(?:filt|pore|sieve|mesh|partic|powder|membrane|syringe|frit|film|column|silica|size|thick)))|m?torr|mbar|hPa|kPa|MPa|Pa|atmospheres?|atm|barg?|psi[ag]?|mm(?! ?(?!pressure)[a-z]))(?![A-Za-z])\]?/gi;
+const PRESSURES = /((?:\d{1,3}(?:,\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?)(?: ?(?:to|[-–−]) ?((?:\d{1,3}(?:,\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})?))? ?\[?(mm of mercury|mm mercury|mm(?: ?| of )Hg|cm ?Hg|in\.? ?Hg|(?:[uµμ]m|micromet(?:er|re)s?(?: of)?) ?(?:Hg|mercury)|microns?(?: ?Hg|(?! ?-?(?:filt|pore|sieve|mesh|partic|powder|membrane|syringe|frit|film|column|silica|size|thick)))|m?torr|mbar|hPa|kPa|MPa|Pa|atmospheres?|atm|barg?|psi[ag]?|mm(?! ?(?!pressure)[a-z]))(?![A-Za-z])\]?/gi;
 /** The first pressure in a text, or null. */
 const pressureIn = (text: string): RegExpExecArray | null => text.matchAll(PRESSURES).next().value ?? null;
 /** The first pressure in a text that is no length: the 0.1 atm of "(2 mm × 5 mm) at 0.1 atm"; or null. */
@@ -222,19 +222,21 @@ interface Reading { c: number; /** null: none given; NaN: under vacuum, or a pre
 /** A pressure after a comma that is said to be a vapor pressure: ", 44 mm Hg (vapor pressure)". */
 const VAPOR_AFTER = /, ?\d{1,6}(?:\.\d{1,4})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,4})?)? ?(?:mm(?: ?Hg)?|torr|mbar|[hkM]?Pa|atm|bar|psi) ?,? ?\(?(?=(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b)/gi;
 /** A pressure after a comma, a period, an opening bracket or "and", however it is written: ", 10 mm Hg", ", 10-12 Torr", ", 1.5×10⁻³ mbar", ", about 0.4 in. Hg", " and 10 microns", ", <10 mm Hg", ", 1,013 hPa", ", 1 333 Pa", ". 40 mm Hg", " (40 mm Hg"; not after a slash, "150 °C/0.5 mm Hg (rt)", which is how a boiling point's own is written. */
-const AFTER_COMMA = /(?:(?:, ?(?:and )?| and |\. )\(?| ?\()(?:(?:at|@|about|approx[a-z]{0,8}\.?|ca?\.?|[~≈<>≤≥]) ?)?(?:(?:\d{1,4}(?:\.\d{1,8})? ?[x×*·] ?)?10 ?(?:\^ ?[-−–+]?\d{1,2}|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}|[-−–]\d{1,2})|(?:\d{1,3}(?:[, ]\d{3})+|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?(?: ?(?:to|[-–−]) ?\d{1,6}(?:\.\d{1,8})?)?) ?\[?(?:mm(?: ?| of )(?:Hg|mercury)|mm|cm ?Hg|in\.? ?Hg|[uµμ]m ?(?:Hg|mercury)|microns?(?: ?Hg)?|m?torr|mbar|[hkM]?Pa|atmospheres?|atm|bar|psia?)(?![a-z])\]?/gi;
+const AFTER_COMMA = /(?:(?:, ?(?:and )?| and |\. )\(?| ?\()(?:(?:at|@|about|approx[a-z]{0,8}\.?|ca?\.?|[~≈<>≤≥]) ?)?(?:(?:\d{1,4}(?:\.\d{1,8})? ?[x×*·] ?)?10 ?(?:\^ ?[-−–+]?\d{1,2}|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}|[-−–]\d{1,2})|(?:\d{1,3}(?:[, ]\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?(?: ?(?:to|[-–−]) ?\d{1,6}(?:\.\d{1,8})?)?) ?\[?(?:mm(?: ?| of )(?:Hg|mercury)|mm|cm ?Hg|in\.? ?Hg|[uµμ]m ?(?:Hg|mercury)|microns?(?: ?Hg)?|m?torr|mbar|[hkM]?Pa|atmospheres?|atm|bar|psia?)(?![a-z])\]?/gi;
 /** The pressures a text has after a comma or the like, none after the period of "ca. 10 mm Hg" and not the "013 hPa" of "1,013 hPa"; the "10 mm Hg" of "sample 2, 10 mm Hg" is one. */
 const afterCommas = (text: string): RegExpExecArray[] => [...text.matchAll(AFTER_COMMA)].filter((m) => !(/\d/.test(text.charAt(m.index - 1)) && /^,\d{3}(?!\d)/.test(m[0])) && !(m[0].startsWith('.') && !/[CFKg\d)]/.test(text.charAt(m.index - 1))));
+/** The same with another mark before it, where "at" and a temperature follow: "100 °C: 40 mm Hg at -20 °C", "100 °C [40 mm Hg at -20 °C]", "100 °C - 40 mm Hg at …", "100 °C 40 mm Hg at …". */
+const BESIDE = /(?:[CFK]\)?) ?(?:[:[] ?|[-–—] )?((?:\d{1,3}(?:,\d{3}){1,4}|\d{1,6})(?:\.\d{1,8})? ?(?:mm ?Hg|cm ?Hg|torr|mbar|[hkM]?Pa|atm|bar|psi))(?= ?(?:at|@) ?(?:[-–—−] ?|minus )?\d)/gi;
 /** What a vapor pressure was measured at, straight after it: " at 25 °C", " (approx. 25 °C)", " @ 20-25 °C", " at room temperature", " at –20 °C", " at minus 20 °C", " at 25,0 °C", with the same in another unit, " at 25 °C (77 °F)". */
-const MEASURED_AT = /^ ?(?:(?:at|@) ?|\( ?(?:(?:at|@) ?)?)(?:(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?(?:((?:[-–—−] ?|minus )?\d{1,3}(?:\.\d{1,3}|,\d{1,2})?)(?: ?(?:to|[-–−]) ?(?:[-–—−]|minus )?\d{1,3}(?:\.\d{1,3}|,\d{1,2})?)? ?(?:°|deg[a-z.]{0,5})? ?([CFK])\b(?: ?\( ?(?:[-–−] ?|minus )?\d{1,3}(?:\.\d{1,3}|,\d{1,2})? ?(?:°|deg[a-z.]{0,5})? ?[CFK] ?\))?|(?:room|ambient) temp[a-z]{0,8}\.?|r\.? ?t\b\.?)\)?/i;
+const MEASURED_AT = /^(?: ?,(?= ?(?:at\b|@)))? ?(?:(?:at|@) ?|\( ?(?:(?:at|@) ?)?)(?:(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?(?:((?:[-–—−] ?|minus )?\d{1,3}(?:\.\d{1,3}|,\d{1,2})?)(?: ?(?:to|[-–−]) ?(?:[-–—−]|minus )?\d{1,3}(?:\.\d{1,3}|,\d{1,2})?)? ?(?:°|deg[a-z.]{0,5})? ?([CFK])\b(?: ?\( ?(?:[-–−] ?|minus )?\d{1,3}(?:\.\d{1,3}|,\d{1,2})? ?(?:°|deg[a-z.]{0,5})? ?[CFK] ?\))?|(?:room|ambient) temp[a-z]{0,8}\.?|r\.? ?t\b\.?)\)?/i;
 /**
  * The text without vapor pressures given beside a boiling point, ", 10 mm Hg at 25 °C" and any after it, ", 20 mm Hg at 30 °C": a
- * pressure after a comma with room temperature or less (to 30 °C) after it, well below the boiling point. Not where that
+ * pressure after a comma with a temperature to 40 °C after it, more than 5 °C below the boiling point. Not where that
  * temperature has a pressure of its own, "120 °C, 760 mm Hg, 25 °C at 10 mm Hg".
  */
 function withoutVaporAt(text: string): string {
   let out = '', done = 0, boils = NaN;
-  for (const m of afterCommas(text)) {
+  for (const m of [...afterCommas(text), ...besideIts(text)].sort((x, y) => x.index - y.index)) {
     const end = m.index + m[0].length, at = MEASURED_AT.exec(text.slice(end, end + 80));
     if (!at) continue;
     const after = text.slice(end + at[0].length, end + at[0].length + 80), next = /^ ?[,(/[]? ?/.exec(after)![0].length, own = pressureAtStart(after.slice(next));
@@ -244,7 +246,7 @@ function withoutVaporAt(text: string): string {
     const again = done > 0 && !text.slice(done, m.index).trim() && c < boils;
     if (!again) {
       const last = [...text.slice(Math.max(done, m.index - 60, text.lastIndexOf(';', m.index) + 1), m.index).matchAll(TEMPERATURE)].pop();
-      if (!(c <= 30 && last && Math.min(...endsInC(last)) > c + 10)) continue;
+      if (!(c <= 40 && last && Math.min(...endsInC(last)) > c + 5)) continue;
       boils = Math.min(...endsInC(last));
     }
     out += text.slice(done, m.index) + (again ? '' : '; ');
@@ -252,6 +254,8 @@ function withoutVaporAt(text: string): string {
   }
   return out + text.slice(done);
 }
+/** The pressures found by BESIDE, from the number on, each with where it starts. */
+const besideIts = (text: string): { 0: string; index: number }[] => [...text.matchAll(BESIDE)].map((m) => ({ 0: m[1], index: m.index + m[0].length - m[1].length }));
 /** The "bp" that gives a value's pressure after it, "65 °C (bp10)", "65 °C (212 °F), bp10", "65 °C (bp 10-3)" or "(bp 10^-3)" for 10⁻³ mmHg. */
 const BP_AFTER = /([CFK]\)? ?)[([,/] ?[bB]\.?[pP]\.?(?:(\d{1,3}(?:\.\d{1,3})?(?: ?[-–−] ?\d{1,3}(?:\.\d{1,3})?)?)| ?(?:\d{1,3}(?:\.\d{1,3})? ?[x×*·] ?)?10 ?\^? ?[-−–—] ?0?[1-9]) ?(?:[)\]]|(?=;|$))/g;
 /** "VP" or "v.p." before a number, which is a vapor pressure; in a clause of its own, so that a pressure before it, "118 °C, 10 mm Hg, VP 0.1 mm Hg", stays the boiling point's. */
@@ -270,8 +274,8 @@ export function onePressureEach(text: string): string {
   const all = [...out.matchAll(TEMPERATURE)];
   // bounded: once for each temperature
   for (let k = all.length - 1; k > 0; k--) {
-    const from = all[k - 1].index + all[k - 1][0].length, between = out.slice(from, all[k].index), m = between.length <= 200 ? afterCommas(between).filter((x) => /^(?:,| and )/i.test(x[0])).pop() : undefined;
-    if (m && FOR_NEXT.test(between.slice(m.index + m[0].length))) out = `${out.slice(0, from + m.index)}; ${out.slice(from + m.index + /^(?:, ?(?:and )?| and )/i.exec(m[0])![0].length)}`;
+    const from = all[k - 1].index + all[k - 1][0].length, between = out.slice(from, all[k].index), m = between.length <= 200 ? afterCommas(`C${between}`).map((x) => Object.assign(x, { index: x.index - 1 })).filter((x) => /^(?:,| and |\.)/i.test(x[0])).pop() : undefined;
+    if (m && FOR_NEXT.test(between.slice(m.index + m[0].length))) out = `${out.slice(0, from + m.index)}; ${out.slice(from + m.index + /^(?:, ?(?:and )?| and |\. ?)/i.exec(m[0])![0].length)}`;
   }
   // "50 °C at 10 mm Hg; 760 mm Hg; 100 °C" as "...; 760 mm Hg: 100 °C": a normal pressure alone is the next one's where the one before has its own
   const parts = withoutVaporAt(out).split(';'), alone = (s: string) => s.search(TEMPERATURE) < 0 && nearNormal(pressureBefore(`${s.trim()}: `, false) ?? 0);

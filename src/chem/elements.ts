@@ -885,6 +885,9 @@ function spellMetal(label: string): string {
     label = label.replace(/\(((?:Ph|Cy|Me|Et)2PO)\((Me|Et|iPr|tBu|nBu|Ph|Bn)\)\)/g, '($1$2)').replace(/\((Ph|Cy|Me|Et)2P\(=?O\)(Me|Et|iPr|tBu|nBu|Ph|Bn)\)/g, '(O=P$2$12)').replace(/\(OP((?:(?:Ph|Cy|Me|Et|iPr|tBu|nBu|Bu|Oct)[23]?){1,3})\)/g, (t, groups: string) => (/^(?:Ph|Me|Et|Bu|Cy)3$/.test(groups) ? t : `(O=P${groups})`))
       .replace(/(Au|Ag|Cu)SH$/, '$1(SH)');
   }
+  // (a chain of sulfur beside two cyclopentadienyls with no brackets, Cp2TiS5 or TiS5Cp2, holds the metal by its two ends: Greenwood and Earnshaw, 2nd ed.,
+  // 1997, section 15.2.1; and an oxide after the sulfides beside a disulfide, [MoS2O(S2)]2−, is on the metal, no sulfoxide)
+  if (/S/.test(label)) label = label.replace(/^(\(?Cp\*?\)?2)(Ti|Zr|Hf|V|Nb|Ta|Mo|W)(Se?[2-6])$/, '$1$2($3)').replace(/^(Ti|Zr|Hf|V|Nb|Ta|Mo|W)(Se?[2-6])(\(?Cp\*?\)?2)$/, '$3$1($2)').replace(/^(\[?(?:Mo|W))(S2?)O(?=\(S[2-6]\))/, '$1O$2');
   // (its butyl apart from the ligand after it, whose own name may start with one, HPtBu(tBuXPhos))
   if (PLATINUM_HYDRIDE.test(label)) label = label.replace(/^H(\d?)Pt-?Bu(?=\()/, 'PtH$1(Bu)');
   // (a tert-butylphosphorus amide in brackets of its own, PdCl2(PtBu2NMe2)2, is no platinum)
