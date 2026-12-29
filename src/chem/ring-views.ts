@@ -657,7 +657,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         // (as long as it was, but never shorter than nine tenths of a bond)
         subTo.set(x.first, { dir: rot(radial, here.length === 2 ? (k === 0 ? -spread : spread) : 0), len: Math.max(0.9, Math.hypot(first.x - ring.x, first.y - ring.y) / L) });
         const b = doc.bonds.get(x.bond)!;
-        if (b.faceGuessed && b.order === 1) (given ??= new Set()).add(x.bond);
+        if (b.faceGuessed) (given ??= new Set()).add(x.bond);
         // (only a plain single bond can show a face as a wedge: a C=O, a dative or an ionic bond
         // keeps its look)
         const f = b.order === 1 && !outsideValence(b) && real.has(id) ? faces.get(x.first) ?? 0 : 0;
@@ -741,7 +741,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         const b = doc.bonds.get(x.bond)!;
         // (a face given to a group the last chair noted as not given: the note goes, so the shape
         // now shows that face and is read so)
-        if (b.faceGuessed && b.order === 1 && want[k] !== 0) (given ??= new Set()).add(x.bond);
+        if (b.faceGuessed && want[k] !== 0) (given ??= new Set()).add(x.bond);
         // the shape shows the face now: a wedge from the ring atom becomes a plain bond
         if (wedgeFrom(doc, b, id)) bonds.set(x.bond, { display: 'solid', a1: b.a1, a2: b.a2 });
         // a group whose face was not given, on a ring stereocenter with another one in the ring

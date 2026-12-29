@@ -15,7 +15,8 @@ export function freeSpace(doc: Doc, w: number, h: number, near: Vec, margin: num
   if (!b) return near;
   const cell = Math.max(1, margin / 2);
   // the grid covers the drawing and the place asked for, with room for the rectangle all round
-  const pad = Math.max(w, h) + 2 * margin;
+  // (and a little more: a tall one just fitted above or below touched the drawing, and went to its far end)
+  const pad = Math.max(w, h) + 3 * margin;
   const ox = Math.min(b.x1, near.x) - pad, oy = Math.min(b.y1, near.y) - pad;
   const gw = Math.ceil((Math.max(b.x2, near.x) + pad - ox) / cell) + 1;
   const gh = Math.ceil((Math.max(b.y2, near.y) + pad - oy) / cell) + 1;
@@ -66,13 +67,17 @@ export function freeSpace(doc: Doc, w: number, h: number, near: Vec, margin: num
   // rings of growing size round the place asked for: the first clear spot is the nearest
   const most = Math.max(gw, gh);
   for (let k = 0; k <= most; k++) {
-    let best: [number, number] | null = null, bestD = Infinity;
-    for (let dj = -k; dj <= k; dj++) {
-      for (let di = -k; di <= k; di += (Math.abs(dj) === k ? 1 : 2 * k || 1)) {
-        const i = ni + di, j = nj + dj;
-        const d = di * di + dj * dj;
-        if (d < bestD && clear(i, j)) { best = [i, j]; bestD = d; }
-      }
+    let best = null as [number, number] | null, bestD = Infinity;
+    const look = (di: number, dj: number) => {
+      const i = ni + di, j = nj + dj, d = di * di + dj * dj;
+      if (d < bestD && clear(i, j)) { best = [i, j]; bestD = d; }
+    };
+    // (only the part of the ring that is on the grid, so each cell is looked at once: a long, narrow grid has rings a thousand times its size)
+    const left = Math.max(-k, -ni), right = Math.min(k, gw - 1 - ni), sides = left === -k || right === k;
+    for (let dj = Math.max(-k, -nj), end = Math.min(k, gh - 1 - nj); dj <= end; dj++) {
+      if (Math.abs(dj) === k) for (let di = left; di <= right; di++) look(di, dj);
+      else if (sides) { look(-k, dj); look(k, dj); }
+      else dj = Math.max(dj, k - 1);
     }
     if (best) return { x: ox + (best[0] + cw / 2) * cell, y: oy + (best[1] + ch / 2) * cell };
   }

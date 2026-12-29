@@ -299,14 +299,17 @@ function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<stri
   };
   for (const r of doc.arrows.values()) {
     if (isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id)) continue;
-    if (r.step) {
-      const over = [...r.step.above, ...r.step.below];
-      for (const refs of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) {
+    const readNow = !r.step?.manual && (isReactionArrow(r) || isSequenceArrow(r)) && !chartArrow(doc, r.id), now = readNow ? rolesOf(r, items, bond, doc) : null;
+    // (what its step says, less what has since been moved off the arrow)
+    const step = r.step && (now ?? r.step);
+    if (step) {
+      const over = [...step.above, ...step.below];
+      for (const refs of [step.reactants, step.products, step.above, step.below, step.inside ?? []]) {
         for (const ref of refs) note(stored, ref, over);
       }
     }
-    if (r.step?.manual || (!isReactionArrow(r) && !isSequenceArrow(r)) || chartArrow(doc, r.id)) continue;
-    const { above, below } = rolesOf(r, items, bond, doc);
+    if (!now) continue;
+    const { above, below } = now;
     for (const ref of [...above, ...below]) note(read, ref, [...above, ...below]);
   }
   // (an ID label tied to a structure stays its label, whatever an arrow reads it as)
@@ -333,12 +336,17 @@ export function compoundLabels(items: Item[], doc: Doc, bond: number): Map<Item,
     if (kept.length < ls.length) { if (kept.length) labels.set(s, kept); else labels.delete(s); }
   }
   const away = arrowTexts(items, doc, bond);
-  if (!away.size) return labels;
+  takeArrowTexts(labels, away);
+  return labels;
+}
+
+/** Takes what an arrow has as its text (arrowTexts) out of the numbers under each structure, unless the structure is itself over or under that arrow. */
+function takeArrowTexts(labels: Map<Item, Item[]>, away: ReadonlyMap<string, ReadonlySet<string>>): void {
+  if (!away.size) return;
   for (const [s, ls] of labels) {
     const kept = ls.filter((l) => !away.has(l.ref) || away.get(l.ref)!.has(s.ref));
     if (kept.length) labels.set(s, kept); else labels.delete(s);
   }
-  return labels;
 }
 
 /** The texts standing under a structure, top first. */
@@ -493,6 +501,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   const used = new Set<Item>();
   for (const { roles } of steps) for (const k of ['reactants', 'products', 'above', 'below', 'plusses'] as const) for (const ref of roles[k] ?? []) { const it = find(ref); if (it) used.add(it); }
   const labels = labelsOf(items, used, doc, bond);
+  // (a short condition of an arrow that is not being laid out is that arrow's, not the number of the structure over it)
+  if (labels.size) takeArrowTexts(labels, arrowTexts(items, doc, bond));
 
   // steps in order: a step whose starting material is another's product comes after it
   const producedBy = new Map<Item, Step>();
