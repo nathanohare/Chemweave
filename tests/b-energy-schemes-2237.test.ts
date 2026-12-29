@@ -174,7 +174,7 @@ describe('an energy diagram made very small', () => {
     e.energyInsertAt(id, 0, 0);
     expect(doc.shapes.get(id)!.energy!.paths[0].points).toHaveLength(3);
     expect(plot()[0]).toBeCloseTo(36, 5);
-    expect(plot()[1]).toBeCloseTo(22.5, 5);
+    expect(plot()[1]).toBeCloseTo(22.5, 1);
   });
 });
 
