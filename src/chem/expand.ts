@@ -786,7 +786,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   // (its unpaired electron is one of the drawn atoms' already)
   const from = alone && a.radical ? { ...a, radical: undefined } : a;
   const q = shared || alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw, !!nb && !gives) ? 0 : a.charge ?? 0;
-  const ring = q > 0 && !nb && a.label ? metalAfterRing(a.label, raw.atoms.map((p) => elementNumber(p.sym) ?? 0)) : -1;
+  const ring = q > 0 && !nb && a.label ? metalAfterRing(a.label, raw.atoms.map((p) => elementNumber(p.sym) ?? 0), !!a.group) : -1;
   const site = labelChargeSite(raw, f, q, dummy, 0, ring < 0 ? undefined : ring);
   // (at the far end of the chain only: the trisulfide's middle S has its two bonds)
   const far = (i: number) => i !== f && raw.bonds.filter((b) => (b[0] === i || b[1] === i) && b[0] !== dummy && b[1] !== dummy).length < 2;

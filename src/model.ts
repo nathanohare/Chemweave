@@ -618,6 +618,8 @@ export interface StereoInfo {
   readonly settled?: boolean;
   /** True when some could not be worked out, so a file made of the drawing leaves those out (WriteOptions.staleStereoOut); not while they are only waited for. */
   readonly gaveUp?: boolean;
+  /** Atoms of structures the engine can't read (a carbon with five bonds): the labels they are to show are left out (stereoLeftOut). */
+  readonly unreadable?: ReadonlySet<number>;
 }
 
 /**
@@ -650,6 +652,7 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
     ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
     ...(info.stale ? { stale: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.stale } : {}),
     version: info.version ?? 0,
+    ...(info.unreadable?.size ? { unreadable: new Set([...a.keys()].filter((id) => info.unreadable!.has(id))) } : {}),
   };
 }
 
