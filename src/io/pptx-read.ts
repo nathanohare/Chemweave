@@ -93,7 +93,7 @@ import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } fr
 import { applyStyle, fromSymbolFont, hasSymbolSign, isSymbolFont, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf, pushAll } from './min-max';
-import { GROUP_LIMIT, groupNumberSource, keptName, newGroupNumber } from '../group-numbers';
+import { GROUP_LIMIT, groupNumberSource, groupsInUse, keptName } from '../group-numbers';
 import { chiralShown } from '../chem/shown-configuration';
 import { plainMeasure } from '../chem/reaction';
 import { presetColorHex } from '../css-colors';
@@ -6148,13 +6148,37 @@ function provisionalGroup(doc: Doc, things: string[], inside: ReadonlySet<object
   // (the next number of a counter of this drawing's, passing any a tag happens to hold: those are held by a thing outside the group)
   const mine = provisional.get(doc) ?? { next: FRESH_GROUP, given: new Set<number>(), things: new Set<string>() };
   provisional.set(doc, mine);
-  const held = (g: number) => ([doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { grp?: number }>[]).some((m) => [...m.values()].some((e) => e.grp === g && !inside.has(e)));
   // bounded: each step passes a number some thing of the drawing holds
-  while (held(mine.next)) mine.next++;
+  while (groupHeld(doc, mine.next, (e) => !inside.has(e))) mine.next++;
   const grp = mine.next++;
   mine.given.add(grp);
   for (const t of things) mine.things.add(t);
   return grp;
+}
+
+type Grouped = { id: number; grp?: number };
+const groupedMaps = (doc: Doc) => [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, Grouped>[];
+/**
+ * The things of a slide being read by the group number they were read with, those made before `upTo`: a slide can have thousands of
+ * groups, and each asks who else has a number. One whose number changed since is passed over (groupHeld), and noted again where it joined a group with a saved number (groupNew).
+ */
+const byGroup = new WeakMap<Doc, { upTo: number; of: Map<number, Set<Grouped['id']>> }>();
+function noteGroup(of: Map<number, Set<number>>, grp: number, id: number): void {
+  const ids = of.get(grp);
+  if (ids) ids.add(id); else of.set(grp, new Set([id]));
+}
+/** Whether a thing of the slide being read has the group number `g`, of those `counts` says count. */
+function groupHeld(doc: Doc, g: number, counts: (e: Grouped) => boolean): boolean {
+  const maps = groupedMaps(doc), known = byGroup.get(doc) ?? { upTo: 0, of: new Map<number, Set<number>>() };
+  byGroup.set(doc, known);
+  for (const m of maps) for (const x of newSince(doc, m, known.upTo)) if (x.grp !== undefined) noteGroup(known.of, x.grp, x.id);
+  known.upTo = doc.idMark;
+  const ids = known.of.get(g);
+  for (const id of ids ?? []) {
+    const e = maps.map((m) => m.get(id)).find((x) => x);
+    if (e?.grp !== g) ids!.delete(id); else if (counts(e)) return true;
+  }
+  return false;
 }
 
 /**
@@ -6400,7 +6424,7 @@ function groupNew(doc: Doc, mark: number, tables: QueuedTable[] = [], others: Qu
   const s = apartThings.get(doc), split = allApart(doc, was);
   const copies = split ? all.filter((x) => !isApart(doc, x.id) && s!.copies.get(x.id) === was) : [], tableCopies = split ? tables.filter((tb) => !tb.apart && tb.copyOf === was) : [];
   const own = savedGroup(was) && marked.every((x) => x.grp === was) && (!split || (pieces > 0 && pieces + copies.length + tableCopies.length === all.length + tables.length))
-    && (allApart(doc, was) || !([doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number }>[]).some((m) => [...m.values()].some((e) => e.grp === was && !inside.has(e) && !isApart(doc, e.id)))
+    && (allApart(doc, was) || !groupHeld(doc, was, (e) => !inside.has(e) && !isApart(doc, e.id))
     && !others.some((tb) => tb.grp === was && !tb.apart));
   if (own) { for (const x of copies) noteApart(doc, x.id, s!.next++, was); for (const tb of tableCopies) { tb.apart = s!.next++; tb.apartOf = was; } }
   const grp = own ? was! : provisionalGroup(doc, [...atoms.map((a) => 'a' + a.id), ...captions.map((c) => 'c' + c.id), ...arrows.map((r) => 'r' + r.id), ...shapes.map((x) => 's' + x.id)], inside);
@@ -6410,6 +6434,9 @@ function groupNew(doc: Doc, mark: number, tables: QueuedTable[] = [], others: Qu
   for (const r of arrows) doc.updateArrow(r.id, { grp });
   for (const sh of shapes) doc.updateShape(sh.id, { grp });
   for (const tb of tables) tb.grp = grp;
+  // (those of them that had no number have the group's saved one now: groupHeld)
+  const known = own ? byGroup.get(doc) : undefined;
+  if (known) for (const x of all) noteGroup(known.of, grp, x.id);
   return own ? grp : null;
 }
 
@@ -6465,18 +6492,26 @@ function partsUngrouped(doc: Doc, tag: string | undefined, groups: OwnGroup[]): 
  * the group it was in): the group takes a new number, so that thing stays out of it. Things saved `apart` are the group's all the same.
  */
 function ownGroupsAlone(doc: Doc, groups: OwnGroup[]): void {
-  const maps = [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number }>[];
+  if (!groups.length) return;
+  // (the things of each group's number, gone through once: a slide can have thousands of groups)
+  const wanted = new Set(groups.map((g) => g.grp)), held = new Map<number, Grouped[]>();
+  for (const m of groupedMaps(doc)) for (const e of m.values()) if (e.grp !== undefined && wanted.has(e.grp)) { const list = held.get(e.grp); if (list) list.push(e); else held.set(e.grp, [e]); }
+  let next: (() => number) | undefined;
   for (const g of groups) {
     // (its tables came in after the rest of the slide)
     const inside = (id: number) => (id >= g.from && id < g.to) || g.tables.some((tb) => tb.made === id);
     // (nor a group from another slide, copied to one that has a group of its number in more than one piece)
-    const mine = maps.flatMap((m) => [...m.values()].filter((e) => e.grp === g.grp));
+    const mine = held.get(g.grp) ?? [];
     if (allApart(doc, g.grp) ? mine.every((e) => !inside(e.id) || isApart(doc, e.id)) : !mine.some((e) => !inside(e.id) && !isApart(doc, e.id))) continue;
-    const grp = newGroupNumber(doc);
-    for (const a of [...doc.atoms.values()]) if (a.grp === g.grp && inside(a.id)) doc.updateAtom(a.id, { grp });
-    for (const c of [...doc.captions.values()]) if (c.grp === g.grp && inside(c.id)) doc.updateCaption(c.id, { grp });
-    for (const r of [...doc.arrows.values()]) if (r.grp === g.grp && inside(r.id)) doc.updateArrow(r.id, { grp });
-    for (const sh of [...doc.shapes.values()]) if (sh.grp === g.grp && inside(sh.id)) doc.updateShape(sh.id, { grp });
+    const grp = (next ??= groupNumberSource(groupsInUse(doc)))();
+    held.set(g.grp, mine.filter((e) => !inside(e.id)));
+    for (const { id } of mine) {
+      if (!inside(id)) continue;
+      if (doc.atoms.has(id)) doc.updateAtom(id, { grp });
+      else if (doc.captions.has(id)) doc.updateCaption(id, { grp });
+      else if (doc.arrows.has(id)) doc.updateArrow(id, { grp });
+      else doc.updateShape(id, { grp });
+    }
   }
 }
 
