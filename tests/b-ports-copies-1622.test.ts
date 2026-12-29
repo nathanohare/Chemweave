@@ -193,6 +193,7 @@ describe('a table removed from the Knowledge Base during a structure search', ()
     await wait(() => !!document.querySelector('dialog:not(.kb-window) button'));
     [...document.querySelectorAll<HTMLElement>('dialog:not(.kb-window) button')].find((b) => b.textContent === 'Remove')!.click();
     await wait(() => asked.length > 1);
+    // (no source needed: a made-up row put in the table, only looked up again as typed here)
     expect(asked[1]).toContain('CCCCCCCCCCCCCCCCCCCCCCCCCc1ccncc1');
     kb.close();
   }, 30000);
