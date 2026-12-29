@@ -27,7 +27,8 @@ describe('a metal complex printed as an ion', () => {
     expect(into.values.hrms).toMatchObject({ adduct: '[M]+', formula: 'C10H10Fe+' });
     // (an organic ion in brackets is as before)
     expect(stored('(C10H12N)+ 146.0964')?.adduct).toBe('[M+H]+');
-    expect(stored('C16H33N(CH3)3+ 284.3312')?.adduct).toBe('[M+H]+');
+    // (and a quaternary ammonium ion, four groups on its nitrogen, is M itself)
+    expect(stored('C16H33N(CH3)3+ 284.3312')?.adduct).toBe('[M]+');
   });
   it('is M itself with groups in groups of any depth', () => {
     // (tris(ethyl) phosphite C6H15O3P written out; 1,1′-di-tert-butylferrocene, C18H26Fe)

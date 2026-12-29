@@ -20836,7 +20836,7 @@ async function lookUpOnPubChem(smiles: string, molfile = ''): Promise<void> {
   scheduleAnalysis(true);
   try {
     const got = await pubchemFind(smiles);
-    const c = got ? await pubchemCompound(got.cid) : null;
+    const c = got ? await pubchemCompound(got.cid, undefined, smiles) : null;
     const as = got?.as, note = isomerNote(foundAsText(as) ?? '', molfile);
     pubchemStates.set(smiles, c ? { kind: 'found', c, ...(as && { as }), ...(isomerNote('', molfile) && { note: isomerNote('', molfile) }) } : { kind: 'none' });
     // its CAS RNs fill in the CAS RN line too
