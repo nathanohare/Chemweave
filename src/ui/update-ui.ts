@@ -42,6 +42,8 @@ export interface UpdateHost {
 export class UpdateUI {
   private box: HTMLElement | null = null;
   private busy = false;
+  /** The update on the card failed to install: the card says why, so it stays in sight. */
+  private failed = false;
   /** The version being downloaded or installed, and a newer one a check found meanwhile. */
   private installing: string | null = null;
   private newer: { r: Release; channel: UpdateChannel } | null = null;
@@ -100,6 +102,7 @@ export class UpdateUI {
       return;
     }
     this.box?.remove();
+    this.failed = false;
     const box = document.createElement('div');
     box.className = 'update-box';
     box.setAttribute('role', 'status');
@@ -139,7 +142,7 @@ export class UpdateUI {
    */
   private placeCard(): void {
     const box = this.box?.isConnected ? this.box : null;
-    if (box) box.hidden = this.news.isOpen && !this.busy;
+    if (box) box.hidden = this.news.isOpen && !this.busy && !this.failed;
     if (box) { box.style.bottom = `${window.innerHeight - windowFoot() + 16}px`; this.following ??= onFootChange(() => this.placeCard()); }
     else { this.following?.(); this.following = null; }
   }
@@ -206,6 +209,7 @@ export class UpdateUI {
     }
     this.unkeptAgreed = open;
     this.busy = true;
+    this.failed = false;
     this.installing = r.version;
     // (one newer than this, found before, is still said and still to be had should this fail again)
     if (this.newer && compareVersions(this.newer.r.version, r.version) <= 0) this.newer = null;
@@ -252,6 +256,7 @@ export class UpdateUI {
       if (wait) endWindow(wait);
       if (at.stage === 'closing') this.host.keepFailed?.();
       bar.textContent = `The update didn’t install: ${why}`;
+      this.failed = true;
       row.hidden = false;
       // (taller now, with its reason and its buttons back. It stays over an open What's New window, so the failure is seen)
       this.placeCard();

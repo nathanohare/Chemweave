@@ -179,7 +179,7 @@ describe("What's New: a large update", () => {
     expect(status()).toBe('54 changes');
     since.value = 'older'; since.dispatchEvent(new Event('change'));
     await settle();
-    expect([...since.options].map((o) => o.textContent)).toEqual(['1.3.0, Dec 20', '1.2.0, Dec 10', '1.1.0, Dec 1']);
+    expect([...since.options].map((o) => o.textContent)).toEqual(['1.3.0, Dec 20', '1.2.0, Dec 10', '1.1.0, Dec 1', 'All Versions']);
     expect(since.value).toBe('1.2.0');
   });
   it('a person who skipped more versions than the app carries gets them all, or is told and can try again', async () => {
@@ -220,7 +220,7 @@ describe("What's New: a large update", () => {
     h.focus();
     done(); await settle();
     expect(document.activeElement).toBe(h);
-    expect([...since.options].at(-1)!.textContent).toBe('1.1.0, Dec 1');
+    expect([...since.options].map((o) => o.textContent)).toContain('1.1.0, Dec 1');
   });
   it('Esc still closes it after Clear Search or Try Again, whose buttons go away', async () => {
     serve(DATA);
@@ -236,6 +236,39 @@ describe("What's New: a large update", () => {
     serve(DATA);
     await ui.whatsNew();
     expect(win()!.hidden).toBe(false);
+  });
+  it('is a window of its own: what is pasted or pressed in it is not for the drawing behind', async () => {
+    const { keyNotForPage } = await import('../src/ui/window-drop');
+    serve(DATA);
+    await open();
+    let not = false;
+    window.addEventListener('paste', (e) => { not = keyNotForPage(e); }, { once: true });
+    expect(win()!.contains(document.activeElement)).toBe(true);
+    document.activeElement!.dispatchEvent(new Event('paste', { bubbles: true }));
+    expect(not).toBe(true);
+  });
+  it('comes back onto the screen when the app is made narrower', async () => {
+    serve(DATA);
+    await open();
+    const w = win()!, was = window.innerWidth;
+    w.style.left = '1300px';
+    w.getBoundingClientRect = () => ({ left: parseFloat(w.style.left), top: 70, width: 400, height: 300 }) as DOMRect;
+    try {
+      window.innerWidth = 1000; window.dispatchEvent(new Event('resize'));
+      expect(w.style.left).toBe('600px');
+    } finally { window.innerWidth = was; }
+  });
+  it('shows every version there is, once GitHub has been read, and reads it once however often it is asked', async () => {
+    const f = serve(DATA, LOG);
+    await open();
+    const since = win()!.querySelector('select')!;
+    for (let i = 0; i < 3; i++) { since.value = 'older'; since.dispatchEvent(new Event('change')); }
+    await settle();
+    expect(f.mock.calls.flat().filter((u) => u === CHANGELOG_URL)).toHaveLength(1);
+    expect([...since.options].at(-1)!.textContent).toBe('All Versions');
+    since.value = '0'; since.dispatchEvent(new Event('change'));
+    expect(status()).toBe('56 changes');
+    expect(since.selectedOptions[0].textContent).toBe('All Versions');
   });
   it('closes with Esc, and opens again as new', async () => {
     serve(DATA);
@@ -280,6 +313,32 @@ describe('an update on offer', () => {
     button('What’s New', document.querySelector('.update-box')!).click();
     await settle();
     expect(status()).toBe('1 change. Any versions between 1.4.0 and 1.5.0 couldn’t be loaded from GitHub. Try Again');
+  });
+  it("says so when GitHub's list is behind the update, whose skipped versions it can't know", async () => {
+    serve(DATA, LOG);
+    const ui = await make();
+    (ui as unknown as { offer(r: unknown): void }).offer({ version: '1.6.0', notes: '### Fixed\n\n- Canvas: one works.', install: async () => {} });
+    button('What’s New', document.querySelector('.update-box')!).click();
+    await settle();
+    expect(status()).toBe('1 change. Any versions between 1.4.0 and 1.6.0 aren’t listed on GitHub yet. Try Again');
+    // and the list is read again, now with both
+    serve(DATA, '## 1.6.0 (2026-12-31)\n\n### Fixed\n\n- Canvas: one works.\n\n## 1.5.0 (2026-12-30)\n\n### Fixed\n\n- Canvas: a skipped one works.\n\n' + LOG);
+    button('Try Again').click();
+    await settle();
+    expect(status()).toBe('2 changes');
+    expect(lines()).toContain('A skipped one works. 1.5.0');
+  });
+  it('a failed install keeps its card, with the reason, in sight beside the window', async () => {
+    serve(DATA);
+    const ui = await make();
+    (ui as unknown as { offer(r: unknown): void }).offer({ version: '1.5.0', notes: '', install: async () => { throw new Error('no disk space'); } });
+    const card = document.querySelector<HTMLElement>('.update-box')!;
+    button('Install and Restart', card).click();
+    await settle();
+    await ui.whatsNew();
+    window.dispatchEvent(new Event('resize'));
+    expect(card.hidden).toBe(false);
+    expect(card.textContent).toContain('no disk space');
   });
 });
 

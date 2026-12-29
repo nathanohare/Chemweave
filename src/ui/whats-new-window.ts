@@ -5,8 +5,8 @@
 
 import { CHANGE_TYPES, UNDER_THE_HOOD, bundledVersions, groupChanges, listChanges, mergeVersions, plainText, publishedVersions, versionsSince, type Change, type ChangeGroup, type ChangeType, type VersionNotes } from '../whats-new';
 import { compareVersions } from '../updates';
-import { dragByHead } from './window-drag';
-import { onFootChange, placeAboveFoot } from './float-box';
+import { dragByHead, keepOnScreen } from './window-drag';
+import { onFootChange } from './float-box';
 import { scrollToItem } from './motion';
 import { windowOpened } from './window-open';
 
@@ -33,6 +33,8 @@ export const FEW_FIXES = 5;
 export const SEARCH_WAIT = 120;
 /** The most a search shows of each list, until the rest is asked for: a letter can match thousands of changes. */
 export const SEARCH_SHOWS = 50;
+/** The value of All Versions in the Changes Since list: every version is newer. */
+const EVERY = '0';
 /** The value of Older Versions… in the Changes Since list. */
 const OLDER = 'older';
 
@@ -74,6 +76,8 @@ export class WhatsNewWindow {
   private folds = new Map<string, boolean>();
   /** CHANGELOG.md on GitHub: being read, read, or not read. */
   private older: 'no' | 'loading' | 'read' | 'failed' = 'no';
+  /** The newest version GitHub's list has when it doesn't have the one offered yet, or ''. */
+  private behind = '';
   /** Counts the openings, so what an earlier one was still waiting for is left alone. */
   private opening = 0;
   private typing = 0;
@@ -90,6 +94,7 @@ export class WhatsNewWindow {
     if (mine !== this.opening) return true;
     this.ask = ask;
     this.older = 'no';
+    this.behind = '';
     this.versions = ask.offered ? mergeVersions(carried, [ask.offered]) : carried;
     // (a copy run from the code carries no changes: all there is to show is what GitHub has)
     if (!this.versions.length) {
@@ -135,6 +140,10 @@ export class WhatsNewWindow {
     try { all = await publishedVersions(this.ask.offered?.version); } catch { /* said in the window */ }
     if (mine !== this.opening) return;
     this.older = all?.length ? 'read' : 'failed';
+    // (GitHub's list can be behind an update just offered: what lies between them is not known then)
+    const { offered: want, after } = this.ask;
+    this.behind = '';
+    if (all?.length && want && after && !all.some((v) => v.version === want.version)) this.behind = compareVersions(all[0].version, after) > 0 ? all[0].version : after;
     if (all?.length) {
       const { offered } = this.ask;
       const carried = await bundledVersions();
@@ -221,7 +230,7 @@ export class WhatsNewWindow {
 
   /** Not over the status bar, where it is now. */
   private keepAboveBar(): void {
-    if (this.el && this.isOpen) placeAboveFoot(this.el, this.el.getBoundingClientRect().top, LEAST_H);
+    if (this.el && this.isOpen) keepOnScreen(this.el, LEAST_H);
   }
 
   private shown(): VersionNotes[] {
@@ -248,17 +257,18 @@ export class WhatsNewWindow {
     const options = [new Option(known[1] ? name(known[1]) : 'Previous version', '')];
     for (const v of known.slice(2)) options.push(new Option(name(v), v.version));
     if (this.older !== 'read') options.push(new Option('Older Versions…', OLDER));
+    else if (known.length > 1) options.push(new Option('All Versions', EVERY));
     this.since.replaceChildren(...options);
     const before = known[shown.length]?.version ?? '';
     // (more versions than are known here, while the rest are read or if they can't be)
-    if (shown.length > 1 && !before) this.since.prepend(new Option(this.ask.after, this.ask.after));
+    if (shown.length > 1 && !before && this.ask.after !== EVERY) this.since.prepend(new Option(this.ask.after, this.ask.after));
     this.since.value = shown.length > 1 ? before || this.ask.after : '';
   }
 
   private pickSince(): void {
     if (this.since.value === OLDER) {
       // (the list goes back to what is shown; the versions read are in it to choose from)
-      void this.readOlder();
+      if (this.older !== 'loading') void this.readOlder();
       this.show();
       return;
     }
@@ -363,6 +373,7 @@ export class WhatsNewWindow {
   private folder(tag: 'h3' | 'h4', key: string, group: string, part: ChangeGroup['parts'][number] | null, name: string, count: number, under: HTMLElement, fill: () => void): HTMLElement {
     const h = el(tag), b = el('button', 'wn-head');
     b.type = 'button';
+    b.setAttribute('aria-label', `${name}, ${plural(count, 'change')}`);
     b.append(el('span', 'wn-arrow'), name, el('span', 'wn-count', count.toLocaleString('en-US')));
     let made = false;
     const set = (open: boolean) => {
@@ -426,6 +437,7 @@ export class WhatsNewWindow {
   private fillNav(highlights: boolean): void {
     const go = (name: string, to: () => HTMLElement | null, count?: number) => {
       const b = button('', name, () => { const t = to(); if (t) scrollToItem(t, 'start'); });
+      if (count !== undefined) b.setAttribute('aria-label', `${name}, ${plural(count, 'change')}`);
       if (count !== undefined) b.append(el('span', 'muted', count.toLocaleString('en-US')));
       return b;
     };
@@ -468,11 +480,12 @@ export class WhatsNewWindow {
     this.status.replaceChildren(text);
     const missing = this.shown().reduce((s, v) => s + (v.missing ?? 0), 0);
     if (this.older === 'loading') this.status.append(', loading more…');
-    else if (this.older === 'failed' || missing) {
+    else if (this.older === 'failed' || missing || this.behind) {
       // (an update offered: the versions between it and the one running are what this copy can't know)
       const { offered, after } = this.ask;
-      const what = missing ? plural(missing, 'more change') : offered && after ? `Any versions between ${after} and ${offered.version}` : 'Older versions';
-      this.status.append(this.older === 'failed' ? `. ${what} couldn’t be loaded from GitHub. ` : `. ${what} not listed on GitHub yet. `,
+      const between = offered && after ? `Any versions between ${this.behind || after} and ${offered.version}` : 'Older versions';
+      const what = missing ? plural(missing, 'more change') + (this.behind ? `, and any versions between ${this.behind} and ${offered!.version},` : '') : between;
+      this.status.append(this.older === 'failed' ? `. ${what} couldn’t be loaded from GitHub. ` : `. ${what} ${missing === 1 && !this.behind ? 'isn’t' : 'aren’t'} listed on GitHub yet. `,
         button('', 'Try Again', () => { this.page.focus({ preventScroll: true }); void this.readOlder(); }));
     }
   }

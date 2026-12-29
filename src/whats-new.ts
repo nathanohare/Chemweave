@@ -104,7 +104,7 @@ export interface Change {
 }
 
 /** Units and prefixes, small wherever they stand (Mg is magnesium, not a milligram). */
-const STAY_SMALL = /^(?:[kmn]g|[cmnpk]m|m?mol|m[ls]|ppm|ppb|equiv|cis|trans|tert|sec|iso|rac|fac|mer|ortho|meta|para|syn|anti|endo|exo)\b/;
+const STAY_SMALL = /^(?:[kmn]g|[cmnpk]m|m?mol|m[ls]|m?bar|dpp[a-z]*|ppm|ppb|equiv|cis|trans|tert|sec|iso|rac|fac|mer|ortho|meta|para|syn|anti|endo|exo)\b/;
 
 /** A sentence that lost the area it began with, starting with a capital: only an ordinary word (not pKa, tert-butyl or n). */
 export function capitalized(text: string): string {
@@ -112,13 +112,16 @@ export function capitalized(text: string): string {
   return /^[a-z]{2,}(?=[\s,'’])/.test(text) || /^a\s/.test(text) ? text[0].toUpperCase() + text.slice(1) : text;
 }
 
+/** An *italic* prefix or word of chemistry; not a SMILES of aromatic atoms between two open ends (*cc*). */
+const ITALIC = /(^|[^*])\*(tert|sec|cis|trans|fac|mer|syn|anti|rac|ortho|meta|para|exo|endo|[a-z](?=\*-))\*(?!\*)/g;
+
 /**
  * A change file's text without its Markdown: backticks round a name typed as it is, **bold**, and
  * *italic* small words (*tert*). An asterisk that is part of a pattern or a SMILES stays, and so does
  * anything in backticks.
  */
 export function plainText(text: string): string {
-  return text.split('`').map((s, i) => (i % 2 ? s : s.replace(/\*\*([^\s*][^*]*)\*\*/g, '$1').replace(/(^|[^*])\*([a-z]{1,12})\*(?!\*)/g, '$1$2'))).join('');
+  return text.split('`').map((s, i) => (i % 2 ? s : s.replace(/\*\*([^\s*][^*]*)\*\*/g, '$1').replace(ITALIC, '$1$2'))).join('');
 }
 
 /** Every change of these versions, with its area, in the versions' order. */
@@ -126,7 +129,7 @@ export function listChanges(versions: readonly VersionNotes[]): Change[] {
   return versions.flatMap((v) => v.changes.map(({ type, text }) => {
     const a = type === UNDER_THE_HOOD ? { area: UNDER_THE_HOOD, part: '', text } : areaOf(text);
     const said = plainText(a.area === NO_AREA ? text : capitalized(a.text));
-    return { type, area: a.area, part: a.part, text: said, version: v.version, lower: `${plainText(text)} ${a.area}`.toLowerCase() };
+    return { type, area: a.area, part: plainText(a.part), text: said, version: v.version, lower: `${plainText(text)} ${a.area}`.toLowerCase() };
   }));
 }
 
@@ -170,6 +173,7 @@ export function bundledVersions(): Promise<VersionNotes[]> {
 }
 
 let published: VersionNotes[] | null = null;
+let reading: Promise<VersionNotes[]> | null = null;
 /** How long GitHub is waited for, in milliseconds (the file is a few megabytes). */
 const GITHUB_WAIT = 60_000;
 
@@ -179,6 +183,12 @@ const GITHUB_WAIT = 60_000;
  */
 export async function publishedVersions(need = ''): Promise<VersionNotes[]> {
   if (published && (!need || published.some((v) => v.version === need))) return published;
+  // (asked for twice at once: one read does for both)
+  reading ??= readPublished().finally(() => { reading = null; });
+  return reading;
+}
+
+async function readPublished(): Promise<VersionNotes[]> {
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), GITHUB_WAIT);
   try {

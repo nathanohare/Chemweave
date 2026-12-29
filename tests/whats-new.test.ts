@@ -118,7 +118,7 @@ describe('the versions and their changes', () => {
   });
   it('reads the Markdown of change files as plain text, but no asterisk of a pattern or a name', () => {
     expect(plainText('**Draw Arrow** on a *tert*-butyl of `C*C`')).toBe('Draw Arrow on a tert-butyl of C*C');
-    for (const t of ['a name that begins with ** in the pane', '***************x in COUNTIF', 'the center (1R*) and (2S*)', '*CC*']) expect(plainText(t)).toBe(t);
+    for (const t of ['a name that begins with ** in the pane', '***************x in COUNTIF', 'the center (1R*) and (2S*)', '*CC*', '*cc*', 'c*c*c']) expect(plainText(t)).toBe(t);
   });
   it('knows a kind of change only by its number', () => {
     expect(readBundled({ versions: [{ version: '1.0.0', changes: [['length', 'x'], ['map', 'x'], [-1, 'x'], [9, 'x'], [2, 'y']] }] })[0].changes).toEqual([{ type: 'Fixed', text: 'y' }]);
@@ -127,7 +127,7 @@ describe('the versions and their changes', () => {
     expect(readNotes('### Fixed\n\n- …and 3 more tools work.', '1.0.0')).toMatchObject({ changes: [{ text: '…and 3 more tools work.' }] });
   });
   it('keeps units and prefixes small', () => {
-    for (const t of ['mg values', 'ppm values', 'cis and trans']) expect(capitalized(t)).toBe(t);
+    for (const t of ['mbar values', 'dppf complexes', 'mg values', 'ppm values', 'cis and trans']) expect(capitalized(t)).toBe(t);
   });
   it('numbers the kinds of change as the script that writes the list does', () => {
     expect(CHANGE_TYPES).toEqual(TYPES);

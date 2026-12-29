@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-// The two faults What's New had before it became a window: it could not load in the desktop app, and a
-// large update's list was cut. (Only what the code before had is imported, so both can fail on it.)
+// The two faults What's New had before it became a window (it could not load in the desktop app, and a
+// large update's list was cut), and one it shared with the User Guide. (Only what the code before had is imported, so both can fail on it.)
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 
 vi.mock('../src/updates', async (orig) => ({ ...(await orig<typeof import('../src/updates')>()), appVersion: vi.fn(async () => '1.0.2') }));
 
 import { UpdateUI } from '../src/ui/update-ui';
+import { keyNotForPage } from '../src/ui/window-drop';
 
 beforeAll(() => { Element.prototype.scrollIntoView ??= function () {}; });
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
@@ -36,4 +37,12 @@ it("What's New lists a change that the release's notes left out", async () => {
   await ui.whatsNew();
   expect(document.body.textContent).toContain('Undo works.');
   expect(document.body.textContent).toContain('Redo works.');
+});
+
+it('what is pasted in the User Guide window is not for the page behind it', () => {
+  document.body.innerHTML = '<div class="guide-window" role="dialog"><div tabindex="-1"></div></div>';
+  let not = false;
+  window.addEventListener('paste', (e) => { not = keyNotForPage(e); }, { once: true });
+  document.querySelector('[tabindex]')!.dispatchEvent(new Event('paste', { bubbles: true }));
+  expect(not).toBe(true);
 });

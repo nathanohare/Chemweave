@@ -3,6 +3,20 @@
 import { dragPress } from './drag-press';
 import { placeAboveFoot } from './float-box';
 
+/** How much of a window's width stays on the screen, in pixels, to drag it back by. */
+const LEAST_W = 80;
+
+/**
+ * Put `el` where all of it that can be is on the screen and above the status bar again, once the app
+ * has been made smaller. `least` is the height it keeps above the bar.
+ */
+export function keepOnScreen(el: HTMLElement, least: number): void {
+  const r = el.getBoundingClientRect();
+  // (one never dragged is held by its right edge, and follows by itself)
+  if (el.style.left) el.style.left = `${Math.max(0, Math.min(r.left, innerWidth - LEAST_W, Math.max(0, innerWidth - r.width)))}px`;
+  placeAboveFoot(el, r.top, least);
+}
+
 /** Drag `el` by `head`, keeping `least` pixels of its height above the status bar. */
 export function dragByHead(head: HTMLElement, el: HTMLElement, least: number): void {
   head.addEventListener('pointerdown', (e) => {
@@ -12,7 +26,7 @@ export function dragByHead(head: HTMLElement, el: HTMLElement, least: number): v
     const dx = e.clientX - r.left, dy = e.clientY - r.top;
     head.setPointerCapture(e.pointerId);
     const move = (m: PointerEvent) => {
-      el.style.left = `${Math.max(0, Math.min(innerWidth - 80, m.clientX - dx))}px`;
+      el.style.left = `${Math.max(0, Math.min(innerWidth - LEAST_W, m.clientX - dx))}px`;
       placeAboveFoot(el, m.clientY - dy, least);
       el.style.right = 'auto';
     };

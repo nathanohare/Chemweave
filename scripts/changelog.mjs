@@ -164,11 +164,14 @@ export function highlightFiles(paths) {
 export function highlightProblems(files) {
   if (!files.length) return [`No highlights for this release yet. Draft 5 to ${MAX_HIGHLIGHTS} in changes/highlights/<date>.md (node scripts/changelog.mjs candidates lists what to draft from), and ask the maintainer to choose them (changes/README.md, Highlights).`];
   const out = [];
+  let chosen = 0;
   for (const f of files) {
-    const { status, errors } = parseHighlights(f.text, f.name);
+    const { status, items, errors } = parseHighlights(f.text, f.name);
     out.push(...errors);
+    chosen += items.length;
     if (!errors.length && status === 'draft') out.push(`${f.name}: these highlights are a draft. Ask the maintainer to choose them, then set "Status: chosen" (changes/README.md, Highlights).`);
   }
+  if (files.length > 1 && chosen > MAX_HIGHLIGHTS) out.push(`${files.map((f) => f.name).join(', ')}: at most ${MAX_HIGHLIGHTS} highlights together (${chosen} here)`);
   return out;
 }
 
@@ -412,7 +415,11 @@ function firstTags(tags, pick = changeFiles) {
 }
 
 function versions(headVersion, { prs = true } = {}) {
-  const tags = sortTags(lines(git('tag', '--list', 'v*')));
+  // (a build takes a while: a version after the one being built can have its tag already, and nothing
+  // in this one is listed under that)
+  const all = sortTags(lines(git('tag', '--list', 'v*')));
+  const at = sortTags([...all, `v${headVersion}`]).indexOf(`v${headVersion}`);
+  const tags = at < 0 ? all : sortTags([...all, `v${headVersion}`]).slice(0, at + 1).filter((t) => all.includes(t));
   const first = firstTags(tags, (paths) => [...changeFiles(paths), ...highlightFiles(paths)]);
   const by = prs ? addedMap() : new Map();
   const byVersion = new Map();

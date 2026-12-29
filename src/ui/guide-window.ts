@@ -6,8 +6,8 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import { REPO_URL } from '../feedback';
 import { scrollToItem } from './motion';
-import { dragByHead } from './window-drag';
-import { onFootChange, placeAboveFoot } from './float-box';
+import { dragByHead, keepOnScreen } from './window-drag';
+import { onFootChange } from './float-box';
 import { windowOpened } from './window-open';
 export { guideSpot } from './guide-spot';
 
@@ -201,7 +201,7 @@ export class GuideWindow {
 
   /** Not over the status bar, where it is now. */
   private keepAboveBar(): void {
-    if (this.el && this.isOpen) placeAboveFoot(this.el, this.el.getBoundingClientRect().top, LEAST_H);
+    if (this.el && this.isOpen) keepOnScreen(this.el, LEAST_H);
   }
 
   private build(): void {

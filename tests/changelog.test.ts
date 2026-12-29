@@ -191,6 +191,12 @@ describe('the list the app carries, and the highlights (a throwaway git reposito
     // (the web version is built without a number)
     expect(data()[0]).toMatchObject({ version: '', date: expect.stringMatching(/^\d{4}/) });
   });
+  it('a version published while an older one is still being built takes nothing out of the older one', () => {
+    git('tag', 'v0.1.3');
+    try {
+      expect(data('0.1.2').map((v: { version: string; changes: unknown[] }) => [v.version, v.changes.length])).toEqual([['0.1.2', 1], ['0.1.1', 1]]);
+    } finally { git('tag', '-d', 'v0.1.3'); }
+  });
   it('is refused in a copy without the history, where every change would seem new', () => {
     execFileSync('git', ['clone', '-q', '--depth', '1', `file://${dir}`, join(dir, 'shallow')]);
     const r = spawnSync('node', ['scripts/changelog.mjs', 'app', 'out.json'], { cwd: join(dir, 'shallow'), encoding: 'utf8' });
@@ -222,6 +228,11 @@ describe('the list the app carries, and the highlights (a throwaway git reposito
 });
 
 describe('highlights files and the list for the app', () => {
+  it('are at most ten together, in however many files', () => {
+    const file = (name: string) => ({ name, text: `Status: chosen\n${'- Canvas: a new tool.\n'.repeat(6)}` });
+    expect(highlightProblems([file('a.md')])).toEqual([]);
+    expect(highlightProblems([file('a.md'), file('b.md')])).toEqual(['a.md, b.md: at most 10 highlights together (12 here)']);
+  });
   it('need a status, and one highlight to a line', () => {
     expect(parseHighlights('Status: chosen\n\n- Canvas: a new tool.\n')).toEqual({ status: 'chosen', items: ['Canvas: a new tool.'], errors: [] });
     expect(parseHighlights('Status: none\n').errors).toEqual([]);
