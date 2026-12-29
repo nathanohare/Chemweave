@@ -1853,6 +1853,9 @@ function refWords(refs: readonly [number, FieldObj, number][], t: FieldDoc & { s
   }
 }
 
+/** The letters that the references in a caption's text bring into its label, at most: with captions that each refer to the one before, a label doubled with each. */
+const MOST_IN_LABEL = 5000;
+
 /**
  * What each field shows: a caption's number counts the captions of its name before it (the
  * third Figure caption shows 3); a reference shows its caption's label and number, as Word's
@@ -1926,8 +1929,16 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
       let label = labels.get(target);
       if (label === undefined) {
-        let again = false;
-        label = labelText(text, target, places, (i) => { const x = objAt.get(i); again ||= x !== undefined && t.objects[x]?.kind === 'ref'; return x; }, shown).split(SEQ_HIDDEN_TEXT).join('').trim();
+        let again = false, room = MOST_IN_LABEL;
+        label = labelText(text, target, places, (i) => {
+          const x = objAt.get(i), says = x === undefined ? '' : shown.get(x) ?? '';
+          if (x === undefined || t.objects[x]?.kind !== 'ref') return says;
+          // (cut before the half of a character that takes two)
+          const some = says.length > room ? says.slice(0, room).replace(/[\uD800-\uDBFF]$/, '') : says;
+          again = true;
+          room -= some.length;
+          return some;
+        }).split(SEQ_HIDDEN_TEXT).join('').trim();
         if (!again) labels.set(target, label);
       }
       shown.set(id, label);
@@ -2061,14 +2072,13 @@ export const FORM_SHADE = '#d9d9d9';
 /** An empty text field's look in Word: five en spaces, shaded. */
 export const EMPTY_FORM = '\u2002'.repeat(5);
 
-/** A caption's label and number: its paragraph's text from the start through the number at `at`. `places`: where the object characters of the text are, in order. */
-function labelText(text: string, at: number, places: readonly number[], objAt: (i: number) => number | undefined, shown: Map<number, string>): string {
+/** A caption's label and number: its paragraph's text from the start through the number at `at`. `places`: where the object characters of the text are, in order; `says`: what the one at a place shows. */
+function labelText(text: string, at: number, places: readonly number[], says: (i: number) => string): string {
   // (the text between two objects is taken whole, their places known beforehand: letter by letter, or a search for each, took seconds with thousands of captions)
   let from = text.lastIndexOf('\n', at - 1) + 1, out = '', lo = 0, hi = places.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (places[mid] < from) lo = mid + 1; else hi = mid; }
   for (; lo < places.length && places[lo] <= at; lo++) {
-    const id = objAt(places[lo]);
-    out += text.slice(from, places[lo]) + (id !== undefined ? shown.get(id) ?? '' : '');
+    out += text.slice(from, places[lo]) + says(places[lo]);
     from = places[lo] + 1;
   }
   return out + text.slice(from, at + 1);
