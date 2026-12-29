@@ -33,6 +33,7 @@ describe('A boiling point and its pressure', () => {
     for (const t of ['50 °C at 10 mm Hg; 760 mm Hg; 100 °C; 210 °F at 695 mm Hg', '760 mm Hg: 100 °C (212 °F); 373 K at 10 mm Hg', '760 mm Hg; 100 °C (212 °F); 373 K at 10 mm Hg', 'BP: 760 mm Hg; 100 °C (212 °F); 373 K at 10 mm Hg']) expect(both(t), t).toEqual(twice('100'));
     // (a pressure in powers of ten: 10⁵ Pa is 750 mmHg, NIST SP 811)
     for (const p of ['10⁵ Pa', '1.0×10⁵ Pa', '10^5 Pa']) for (const s of [':', ';']) expect(both(`${p}${s} 100 °C; 212 °F at 10 mm Hg`)[0], p + s).toBe('100');
+    for (const p of ['Pressure: 760 mm Hg', 'at 760 mm Hg', '@ 760 mm Hg', 'BP at 760 mm Hg', 'Atmospheric pressure: 760 mm Hg', 'b.p. (760 mm Hg)']) expect(both(`${p}; 100 °C; 212 °F at 10 mm Hg`)[0], p).toBe('100');
     // (still the same temperature again, and a semicolon in a bracket)
     for (const t of ['100 °C; 212 °F at 10 mm Hg', '100 °C (212 °F); 373 K at 10 mm Hg']) expect(both(t), t).toEqual(at10(100));
     expect(both('353.2 K (176 °F; 80 °C) at 10 mm Hg')).toEqual(at10(80));

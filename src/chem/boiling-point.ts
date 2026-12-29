@@ -272,11 +272,7 @@ export function onePressureEach(text: string): string {
     if (m && FOR_NEXT.test(between.slice(m.index + m[0].length))) out = `${out.slice(0, from + m.index)}; ${out.slice(from + m.index + /^(?:, ?(?:and )?| and )/i.exec(m[0])![0].length)}`;
   }
   // "50 °C at 10 mm Hg; 760 mm Hg; 100 °C" as "...; 760 mm Hg: 100 °C": a normal pressure alone is the next one's where the one before has its own
-  const parts = withoutVaporAt(out).split(';'), alone = (s: string) => {
-    const t = s.trim().replace(/^(?:b\.? ?p\.?|boiling point) ?[:=]? ?/i, ''), p = pressureAtStart(t);
-    // ("10⁵ Pa" is one too)
-    return p ? p.length === t.length && nearNormal(p.mmHg) : RAISED_BEFORE.exec(`${t}:`)?.index === 0 && nearNormal(raisedBefore(`${t}:`) ?? 0);
-  };
+  const parts = withoutVaporAt(out).split(';'), alone = (s: string) => s.search(TEMPERATURE) < 0 && nearNormal(pressureBefore(`${s.trim()}: `, false) ?? 0);
   out = parts.map((s, i) => {
     if (i === parts.length - 1) return s;
     const mine = alone(s) && TEMPERATURE_FIRST.test(parts[i + 1].trim()) && !pressureIn(parts[i + 1]) && (i === 0 || (parts[i - 1].search(TEMPERATURE) >= 0 && pressureIn(parts[i - 1]) !== null));
