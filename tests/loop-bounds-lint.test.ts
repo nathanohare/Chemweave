@@ -97,7 +97,7 @@ export const KNOWN: Record<string, number> = {
   'src/sheet/chart.ts': 2,
   'src/sheet/csv.ts': 1,
   'src/sheet/fn-date.ts': 1,
-  'src/sheet/formula-parts.ts': 2,
+  'src/sheet/formula-parts.ts': 1,
   'src/sheet/formula.ts': 5,
   'src/sheet/query.ts': 2,
   'src/sheet/refs.ts': 1,

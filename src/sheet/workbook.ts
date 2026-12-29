@@ -3340,7 +3340,8 @@ export class Sheet {
    * Cells merged the same way in every line, within the line, move with it.
    */
   sortStopped(r: Range, across = false): boolean {
-    const lines = across ? r.c2 - r.c1 + 1 : r.r2 - r.r1 + 1, alike = new Map<string, number>();
+    // (whole columns, or rows: as far as the sheet is in use, which is all a sort moves)
+    const lines = across ? Math.min(r.c2, this.lastCol) - r.c1 + 1 : Math.min(r.r2, this.lastRow) - r.r1 + 1, alike = new Map<string, number>();
     for (const m of this.merges) {
       if (!rangesOverlap(m, r)) continue;
       if (across ? m.c1 !== m.c2 : m.r1 !== m.r2) return true;

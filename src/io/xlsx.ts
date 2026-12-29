@@ -4327,7 +4327,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (damagedKept.structures) warnings.push(`${damagedKept.structures} structure${damagedKept.structures > 1 ? 's' : ''} saved in this workbook ${damagedKept.structures > 1 ? 'are' : 'is'} damaged: ${damagedKept.structures > 1 ? 'their cells' : 'its cell'} came in as Excel has ${damagedKept.structures > 1 ? 'them' : 'it'}.`);
   if (damagedKept.charts) warnings.push(`${damagedKept.charts} chart${damagedKept.charts > 1 ? 's' : ''} saved in this workbook ${damagedKept.charts > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.charts > 1 ? 'them' : 'it'}.`);
   if (damagedKept.rules) warnings.push(`${damagedKept.rules} conditional formatting or Data Validation rule${damagedKept.rules > 1 ? 's' : ''} saved in this workbook ${damagedKept.rules > 1 ? 'are' : 'is'} damaged: ${damagedKept.rules > 1 ? 'they' : 'it'} came in as Excel has ${damagedKept.rules > 1 ? 'them' : 'it'}, or ${damagedKept.rules > 1 ? 'were' : 'was'} left out where Excel has none.`);
-  if (damagedKept.filters) warnings.push(`${damagedKept.filters} filter${damagedKept.filters > 1 ? 's' : ''} by part of a structure saved in this workbook ${damagedKept.filters > 1 ? 'are' : 'is'} damaged and ${damagedKept.filters > 1 ? 'were' : 'was'} left out.`);
+  if (damagedKept.filters) warnings.push(`The structure of ${damagedKept.filters} saved filter${damagedKept.filters > 1 ? 's' : ''} is damaged: clear the filter to show its rows, or choose the structure again.`);
   if (damagedKept.dashboards) warnings.push(`${damagedKept.dashboards} dashboard${damagedKept.dashboards > 1 ? 's' : ''} saved in this workbook ${damagedKept.dashboards > 1 ? 'are' : 'is'} damaged and came in as the charts and cells Excel shows.`);
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved${changedCells.size ? `. ${restored.changed > 1 ? 'Cells' : 'Cell'}: ${firstOf([...changedCells], restored.changed)}` : ''}.`);
   if (cutFormulas.length) {
@@ -4524,13 +4524,14 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing, pivotFormats: (x) => typeof x === 'boolean', namesOfTables: list((x) => typeof x === 'string'),
     condFormats: Array.isArray, tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };
-  // (a filter by a part of a structure whose drawing can't be read is left out: it could pass no row)
+  // (a filter by a part of a structure whose drawing can't be read is kept with none, and said: it can still be cleared, which shows its rows again)
   const queries = (f: unknown) => {
     if (!thing(f) || !thing(f.conditions)) return;
-    for (const [c, t] of Object.entries(f.conditions)) {
+    for (const t of Object.values(f.conditions)) {
       if (!thing(t) || t.kind !== 'substructure') continue;
       const sound = storedContents(t.query);
-      if (sound) t.query = sound; else { delete f.conditions[c]; filters++; }
+      t.query = sound ?? { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
+      if (!sound) filters++;
     }
   };
   for (const v of Array.isArray(model.customViews) ? model.customViews as unknown[] : []) if (thing(v) && Array.isArray(v.sheets)) for (const s of v.sheets) if (thing(s)) queries(s.filter);

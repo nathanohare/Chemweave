@@ -114,7 +114,8 @@ function alikeRows(a: Arg, b: Arg, h = 0, w = 0): [Value[][], Value[][]] {
   const tall = x.h === y.h ? Math.max(rx.length, ry.length, h) : 0, wide = x.w === y.w ? Math.max(rx[0]?.length ?? 0, ry[0]?.length ?? 0, w) : 0;
   const upTo = (rows: Value[][], from: Block): Value[][] => {
     const n = Math.max(rows.length, tall), m = Math.max(rows[0]?.length ?? 0, wide);
-    if (n === rows.length && m === (rows[0]?.length ?? 0)) return rows;
+    // (one value far down one sheet, and a hundred columns of the other: more than an array can hold, and so not alike)
+    if ((n === rows.length && m === (rows[0]?.length ?? 0)) || n * m > MAX_ARRAY) return rows;
     return Array.from({ length: n }, (_, i) => Array.from({ length: m }, (__, j) => (i < rows.length && j < rows[i].length ? rows[i][j] : at(from, i, j))));
   };
   return [upTo(rx, x), upTo(ry, y)];

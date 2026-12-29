@@ -122,6 +122,12 @@ describe('FILTER and SORTBY', () => {
     expect([0, 1, 2, 3, 4].map((r) => out.value(r, 2))).toEqual(['a', 'c', 'b', 'd', 'e']);
     expect(out.value(0, 4)).toBe(0);
   });
+  it('refuse two whole blocks with more cells between them than an array holds', () => {
+    const wb = new Workbook(['Data', 'Keys', 'Out']), [data, keys, out] = wb.sheets;
+    wb.build(() => { data.setInput(0, 200, 'x'); keys.setInput(49_999, 0, '1'); out.setInput(0, 0, '=ROWS(FILTER(Data!A:GS,Keys!A:A>0))'); });
+    wb.recalc();
+    expect(out.value(0, 0)).toMatchObject({ code: '#VALUE!' });
+  });
 });
 
 describe('charts', () => {
@@ -162,11 +168,13 @@ describe('a damaged structure', () => {
     expect(chem.substructureError(broken as never)).toBeTruthy();
   });
 
-  it('in a saved filter is left out, and said', async () => {
+  it('in a saved filter is said, and the filter can be cleared', async () => {
     const wb = new Workbook(['Sheet1']), s = wb.sheet;
     const query = new Doc().contents();
     wb.build(() => {
       fill(s, [['Name'], ['a'], ['b']]);
+      s.restoreFilter({ range: R(0, 0, 2, 0), conditions: { 0: { kind: 'substructure', query } } } as never);
+      s.setRowHidden(1, true, 'filter');
       wb.setCustomViews([{ name: 'V', guid: newGuid(), activeSheet: 'Sheet1', printSettings: false, hiddenAndFilters: true, sheets: [{ sheet: 'Sheet1', hiddenRows: [], hiddenCols: [], filter: { range: R(0, 0, 2, 0), conditions: { 0: { kind: 'substructure', query } } } }] } as never]);
     });
     const files = unzipSync(await writeXlsx(wb, pictures)), part = 'customXml/item1.xml';
@@ -174,10 +182,14 @@ describe('a damaged structure', () => {
     const was = text.includes(at) ? at : at.replace(/"/g, '&quot;');
     expect(text).toContain(was);
     const bad = '"query":' + JSON.stringify({ atoms: [{ id: 1 }], bonds: [{}] });
-    const back = await readXlsx(zipSync({ ...files, [part]: strToU8(text.replace(was, was === at ? bad : bad.replace(/"/g, '&quot;'))) }));
+    const back = await readXlsx(zipSync({ ...files, [part]: strToU8(text.split(was).join(was === at ? bad : bad.replace(/"/g, '&quot;'))) }));
     expect(back.book.customViews.map((v) => v.name)).toEqual(['V']);
-    expect(back.book.customViews[0].sheets[0].filter?.conditions).toEqual({});
-    expect(back.warnings.join(' ')).toContain('filter by part of a structure');
+    expect(back.book.customViews[0].sheets[0].filter?.conditions[0]).toMatchObject({ kind: 'substructure', query: { atoms: [], bonds: [] } });
+    expect(back.warnings.join(' ')).toContain('The structure of 2 saved filters is damaged');
+    const sheet = back.book.sheet;
+    expect([...sheet.hiddenRows.keys()]).toEqual([1]);
+    back.book.edit('clear', () => sheet.setFilter({ ...sheet.filter!, conditions: {} }));
+    expect(sheet.hiddenRows.size).toBe(0);
   });
 });
 
@@ -197,9 +209,10 @@ describe('a file made to hold the window up', () => {
     const cells = Array.from({ length: N }, (_, r) => ({ r, c: 0, formula: '=ROW(A1)', wrote: r, array: [MAX_ROWS - r, 1] }));
     const ms = { name: 'Sheet1', cells, defs: [], chemCols: [], filter: null } as never;
     let asked = 0;
-    const m = { row: (r: number) => { if (++asked > 5_000_000) throw new Error('too many rows'); return r < N ? r : null; }, col: (c: number) => c, rowListed: (r: number) => r };
+    const m = { row: (r: number) => { if (++asked > 6_000_000) throw new Error('too many rows'); return r < N ? r : null; }, col: (c: number) => c, rowListed: (r: number) => r };
     wb.build(() => { restoreSheet(s, ms, new Map(cells.map((x) => [x.r * MAX_COLS, x.wrote])), m, new Map(), (a, b) => a === b, ''); });
-    expect(s.cell(0, 0)?.array).toBeDefined();
+    // (one no longer on the sheet but for its first row fills that)
+    expect(s.cell(N - 1, 0)?.array).toEqual({ rows: 1, cols: 1 });
   });
 
   it('with a PivotTable over whole rows and columns is not read whole to be saved', () => {
