@@ -66,15 +66,10 @@ export function exchangeKind(g: JGraph, i: number): ExchangeKind | null {
 /** "Deuterated water" and "heavy water" in a header are D2O. */
 const heavyWater = (header: string): string => header.replace(/(?:deuterated|heavy)[ \u00a0-]water/gi, 'D2O');
 
-/** A ratio of isomers beside a mixture, which is none of the solvents: "rotamers 1:9", "dr = 1:4", "1:9 mixture of rotamers", "1:4 dr". */
-const ISOMER_RATIO = /(^|[^A-Za-z])(?:(?:rota|\w{0,16}iso|confor)mers?|[der]r|[der]\.\s?r\.|E\s?\/\s?Z|Z\s?\/\s?E|major\s?[:/]\s?minor)\s{0,3}[=:(,]?\s{0,3}\d{1,3}(?:\.\d{1,2})?\s{0,2}[:/]\s{0,2}\d{1,3}(?:\.\d{1,2})?|\d{1,3}(?:\.\d{1,2})?\s{0,2}[:/]\s{0,2}\d{1,3}(?:\.\d{1,2})?\s{0,3}(?:(?:mixture|ratio)\s{1,3}of\s{1,3})?(?:(?:rota|\w{0,16}iso|confor)mers?|[der]r|[der]\.\s?r\.|E\s?\/\s?Z|Z\s?\/\s?E|major\s?[:/]\s?minor)(?![A-Za-z])/gi;
-/** What stands before a ratio of isomers. */
-const ISOMERS_BEFORE = /(?:^|[^A-Za-z])(?:(?:rota|\w{0,16}iso|confor)mers?|[der]r|[der]\.\s?r\.|E\s?\/\s?Z|Z\s?\/\s?E|major\s?[:/]\s?minor)\s{0,3}[=:(,]?\s{0,3}$/i;
-
 /** Whether a header's D2O is mixed with as much water or more: by a percent, "10% D2O in H2O", or a ratio, "D2O/H2O 1:9"; with
  *  neither, "H2O/D2O" is the usual water with a little D2O for the lock, and "D2O/H2O" and "H2O in D2O", where the D2O is named as the solvent, are not. Water only named, "D2O, water suppressed", is no solvent. */
 export function mostlyWater(written: string): boolean {
-  const header = heavyWater(written).replace(ISOMER_RATIO, '$1');
+  const header = heavyWater(written);
   const light = /^(?:H2O|water)$/i;
   const mix = /(?:^|[^A-Za-z\d])(D2O|H2O|deuterium oxide|water)\s{0,3}(?:[([]\s{0,2}\d{1,3}(?:\.\d{1,2})?\s{0,2}%\s{0,2}[)\]]\s{0,3})?([/:+–-]|,|and\b|in\b|with\b|containing\b)?\s{0,3}[([]?\s{0,2}(?:\d{1,3}(?:\.\d{1,2})?\s{0,2}%\s{0,3}(?:v\/v\s{0,3})?)?(D2O|H2O|deuterium oxide|water)(?![A-Za-z\d])/i.exec(header);
   if (!mix || light.test(mix[1]) === light.test(mix[3])) return false;
@@ -90,8 +85,10 @@ export function mostlyWater(written: string): boolean {
 }
 
 /** A ratio before a mixture of D2O and water, "1:9 D2O/H2O", "1:9 (v/v) D2O/H2O", and one after it, "H2O/D2O 0.5:9.5". */
-const RATIO_THEN_WATERS = /(^|[^\w.,:/])(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)\)?\s{0,3}(?:\(?v\/v\)?\s{0,3})?(?:mixture\s{1,3}of\s{1,3}|in\s{1,3})?(D[2₂]O|H[2₂]O|deuterium oxide|water)(?:\s{0,3}[/:+‒–—−-]\s{0,3}|\s{1,3}(?:and|with)\s{1,3})(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])/gi;
+const RATIO_THEN_WATERS = /(^|[^\w.,:/])(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)\)?\s{0,3}(?:\(?v\/v\)?\s{0,3})?(?:mixture\s{1,3}of\s{1,3})?(D[2₂]O|H[2₂]O|deuterium oxide|water)(?:\s{0,3}[/:+‒–—−-]\s{0,3}|\s{1,3}(?:and|with)\s{1,3})(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])/gi;
 const WATERS_THEN_RATIO = /(^|[^\w.,:/])(D[2₂]O|H[2₂]O|deuterium oxide|water)(?:\s{0,3}[/:+‒–—−-]\s{0,3}|\s{1,3}(?:and|with)\s{1,3})(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])[\s,(=]{0,4}(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)(?![\d.]|:\d|\s{0,3}\((?!v\/v)|\s{0,3}(?:ppm|MHz))(?:(?:\s{0,2}v\/v)?\s{0,2}\))?/gi;
+/** "9:1 in H2O/D2O" with nothing before the ratio that it could be of ("dr 1:4 in H2O/D2O", "rotamers (1:9) in H2O/D2O"), only the heading, the frequency or the temperature, and no ratio after the waters. */
+const RATIO_IN_WATERS = /(^\s{0,3}|(?:NMR|MHz|°C|\dK|\d K)[\s,;(]{0,4})(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)\s{1,3}in\s{1,3}(D[2₂]O|H[2₂]O)\s{0,3}[/:+‒–—−-]\s{0,3}(D[2₂]O|H[2₂]O)(?![A-Za-z\d]|[\s,(=]{0,4}\d{1,3}(?:[.,]\d{1,2})?\s{0,2}[:/])/gi;
 /** The text with each ratio of D2O and water told by their order, the larger part first, as mostlyWater reads a mixture with no
  *  numbers: "1:9 D2O/H2O" is "H2O/D2O". A ratio's numbers are taken out of a report later, as they are no shifts. */
 export function ratioAsOrder(text: string): string {
@@ -110,7 +107,8 @@ export function ratioAsOrder(text: string): string {
     return `${lead}${after ? '' : ')'.repeat(shut)}${o}${after ? ')'.repeat(shut) : ''}${open ? ' ' : ''}${'('.repeat(open)}`;
   };
   return text
-    .replace(RATIO_THEN_WATERS, (all: string, lead: string, m: string, n: string, p: string, q: string, at: number, whole: string) => (ISOMERS_BEFORE.test(whole.slice(Math.max(0, at - 30), at + lead.length)) ? all : put(all, lead, order(p, q, m, n), false)))
+    .replace(RATIO_IN_WATERS, (all: string, lead: string, m: string, n: string, p: string, q: string) => put(all, lead, order(p, q, m, n), false))
+    .replace(RATIO_THEN_WATERS, (all: string, lead: string, m: string, n: string, p: string, q: string) => put(all, lead, order(p, q, m, n), false))
     .replace(WATERS_THEN_RATIO, (all: string, lead: string, p: string, q: string, m: string, n: string) => put(all, lead, order(p, q, m, n), true));
 }
 
