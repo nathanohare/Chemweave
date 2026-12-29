@@ -963,6 +963,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         ...(everything && !o.transpose && from?.dynamic && input?.startsWith('=') ? { dynamic: from.dynamic } : {}),
       };
       s.setCell(r, c, { input: keepStructure ? undefined : input || undefined, structure: keepStructure, style, link, ...kept });
+      if (!block.moved) s.noteCopy(r, c);
       if (!op && !valuesOnly && s.pastesColumn(r, c, from, input)) again.push(keyOf(r, c));
       const n = block.notes?.[si]?.[sj];
       // (a cell copied without a note takes the note there away, as Paste does; not text from another program, or with an operation, which keeps the cell)
@@ -1399,8 +1400,8 @@ function rowMarks(s: Sheet, R: Range): number[] {
     for (const k of (held.get(R.r1 + i) ?? []).sort((a, b) => a - b)) {
       const c = s.cells.get(k)!, input = c.input ?? '';
       // (a formula's empty text is copied as an apostrophe alone, which a file has as no value at all)
-      if ((!input || input === "'") && !c.structure && !c.link) continue;
-      const text = JSON.stringify([input.startsWith("'") ? input.slice(1) : input.startsWith('=') ? input : readTyped(input).value, c.structure ? structurePrint(c.structure.contents) : 0, c.link ?? 0]);
+      if ((!input || input === "'") && !c.structure && !c.link && !c.compound && !c.rich) continue;
+      const text = JSON.stringify([input.startsWith("'") ? input.slice(1) : input.startsWith('=') ? input : readTyped(input).value, c.structure ? structurePrint(c.structure.contents) : 0, c.link ?? 0, ...(c.compound ? [c.compound] : []), ...(c.rich ? ['picture'] : [])]);
       for (let j = 0; j < text.length; j++) h = Math.imul(h ^ text.charCodeAt(j), 0x01000193); // bounded: by what the row holds
     }
     return h >>> 0;
@@ -1498,7 +1499,7 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   for (const x of extractsReplaced(s, f, pass.length)) {
     for (const k of s.keysIn(x)) if (!kept(rowOf(k), colOf(k))) s.setCell(rowOf(k), colOf(k), undefined);
   }
-  lines.forEach((line, i) => line.forEach((cell, j) => s.setCell(to.row + i, to.col + j, cell)));
+  lines.forEach((line, i) => line.forEach((cell, j) => { s.setCell(to.row + i, to.col + j, cell); s.noteCopy(to.row + i, to.col + j); }));
   s.setExtracts([...s.extracts.filter((x) => x !== earlier && !rangesOverlap(x, block)), { ...block, rows: rowMarks(s, block) }]);
   return { shown: pass.length, total };
 }

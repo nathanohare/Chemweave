@@ -2328,7 +2328,9 @@ export class SheetMode {
     const cell = s.cell(r, c), place = s.follow(r, c), holds = (k: number) => s.cells.get(k)?.structure === cell?.structure;
     // (the copies there are of it, wherever they go meanwhile: the drawing is none of theirs)
     const copies = cell?.structure ? [...s.cells.keys()].filter((k) => holds(k) && k !== keyOf(r, c)).map((k) => s.follow(rowOf(k), colOf(k))) : [];
-    const stop = () => { for (const p of [place, ...copies]) p.stop(); };
+    // (those made while the drawing window is open too)
+    const unwatch = cell?.structure ? s.watchCopies((row, col, st) => { if (st === cell.structure) copies.push(s.follow(row, col)); }) : () => {};
+    const stop = () => { unwatch(); for (const p of [place, ...copies]) p.stop(); };
     this.host.editStructure(cell?.structure?.contents ?? null, `Structure in ${cellName(r, c)}${wb.sheets.length > 1 ? ` (${s.name})` : ''}`, (contents) => {
       // (nor on a sheet deleted while the drawing window was open)
       if (!contents) stop();

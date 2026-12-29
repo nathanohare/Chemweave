@@ -42,14 +42,16 @@ export function filterTest(s: Sheet, rows: Rows, col: number, op: CompareOp, tex
 
 /**
  * What was typed with a unit, as a number in the unit a cell's format or its heading shows; the text itself where that unit
- * can't say it, and undefined for a cell with no unit. `had`: the answers so far, by format, for the rows of one filter.
+ * can't say it, and undefined for a cell with no unit. `had`: the answers so far, for the rows of one filter, by format and,
+ * where the format shows no unit, by the one named beside or above the cell (a row's own label can name another: "Stock (mM)").
  */
 export function rowLimit(s: Sheet, row: number, col: number, typed: string, had?: Map<string, number | string>): number | string | undefined {
-  const code = s.styleAt(row, col)?.numFmt ?? '', known = had?.get(code);
+  const code = s.styleAt(row, col)?.numFmt ?? '', named = formatUnit(code) ? '' : s.headerUnit(row, col);
+  if (named === null) return undefined;
+  const key = `${code}\n${named}`, known = had?.get(key);
   if (known !== undefined) return known;
-  if (!formatUnit(code) && !s.headerUnit(row, col)) return undefined;
   const got = inUnit(s, row, col, readTyped(typed).value, typed);
-  had?.set(code, got);
+  had?.set(key, got);
   return got;
 }
 
