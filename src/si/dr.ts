@@ -131,9 +131,9 @@ export function unclearRatios(text: string): string {
 
 /** Words in brackets after a label that say no method: the eluent, whose ratio may come next, "er (hexanes) 90:10". */
 const NOT_HOW = String.raw`[^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent)`;
-/** What may stand between an er's label and its ratio: how it was measured or which way round it is, in brackets (not Er(III)'s charge); "=", ":", "of", "was" or "is"; and an opened bracket with "S/R =" in it. */
-const HOW = String.raw`\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?!${NOT_HOW})[^()\d\/:]{1,24})\)`;
-export const ER_GAP = String.raw`\s?(?:${HOW}\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?`;
+/** What may stand between an er's label and its ratio: how it was measured or which way round it is, in brackets (not Er(III)'s charge), with a comma or a dash after them or none; "=", ":", "of", "was" or "is"; and an opened bracket with "S/R =" in it. */
+const HOW = String.raw`[([](?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?!${NOT_HOW})[^()[\]\d\/:]{1,24})[)\]]`;
+export const ER_GAP = String.raw`\s?(?:${HOW}(?:\s?[,-](?=\s))?\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?`;
 const ER_FIRST = /((?:^|[^A-Za-z])(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])\s?(?:\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?![^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\)\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(\s?\d{1,3}(?:[.,]\d{1,3})?)(?!\.?\d|\s?[\/%]|[A-Za-z])/gi;
 const ER_LAST = /([([]\s?)?(\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(?=(?:[)\]]\s?)?(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])(?!\())/gi;
 /** Whether two numbers with "to" between them are a ratio, "97 to 3", not a range, "90 to 95". */

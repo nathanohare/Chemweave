@@ -851,6 +851,8 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
       return as ? as(v, at, row, col) : v;
     }, look) ?? [];
     const c: Cats = { xs: xv.map(toNum), cats: xv.map(cellLabel) };
+    // (x values that are words, with no number among them, count 1, 2, 3, as in Excel)
+    if (isXY(chart.kind) && xv.some((v) => typeof v === 'string' && v.trim()) && !c.xs.some(Number.isFinite)) c.xs = c.xs.map((_, j) => j + 1);
     if (look.over) return c;
     if (texts && xv.some((v) => typeof v === 'number' || typeof v === 'boolean')) {
       drawn += long;

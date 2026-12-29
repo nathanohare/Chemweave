@@ -304,7 +304,10 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
   const t = ratioPoints(slashErs(valuesFirst(decimalCommas(oneSpace(normalizeValues(text))), true)));
   const found: Values = {};
   const spans: [number, number][] = [];
-  const taken = (a: number, b: number): boolean => spans.some(([x, y]) => a < y && b > x);
+  // (each character that a value has, so that a text with thousands of values isn't read again for each)
+  const used = new Uint8Array(t.length);
+  const take = (a: number, b: number): void => { spans.push([a, b]); used.fill(1, a, b); };
+  const taken = (a: number, b: number): boolean => { for (let k = a; k < b; k++) if (used[k]) return true; return false; };
   /** The isolated yields in brackets by where they start, as they are kept among the other results; and the one right after an NMR yield. */
   const isolated = new Map<number, { v: string; inner: string }>();
   let own: { v: string; inner: string } | undefined;
@@ -316,7 +319,7 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     if (onlySelectivity(inner)) continue; // "92% (95% ee)": the ee of this same result
     if (PCT().test(before)) {
       ((found.alternative_results ??= []) as string[]).push(inner.trim());
-      spans.push([m.index, m.index + m[0].length]);
+      take(m.index, m.index + m[0].length);
       const is = ISOLATED_ONLY.exec(inner);
       if (is) isolated.set(m.index, { v: is[1] ?? is[2], inner: inner.trim() });
     }
@@ -334,7 +337,7 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
       if (key === 'yield_nmr') {
         const is = methodYield(t, m, labelish);
         if (is === 'isolated') continue;
-        if (is === 'other') { ((found.other_percent ??= []) as string[]).push(v); spans.push([m.index, m.index + m[0].length]); continue; }
+        if (is === 'other') { ((found.other_percent ??= []) as string[]).push(v); take(m.index, m.index + m[0].length); continue; }
       }
       if (m.groups!.u) v = `${v} ${m.groups!.u}`;
       else if (key === 'temperature' && /\d$/.test(v)) v = `${v} °C`;
@@ -343,7 +346,7 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
       // (only after the first NMR yield, the one kept: a later one, and its bracket, is another product's)
       if (key === 'yield_nmr' && !('yield_nmr' in found)) own = isolated.get(/\s/.test(t[end] ?? '') ? end + 1 : end);
       if (!(key in found)) found[key] = v;
-      spans.push([m.index, m.index + m[0].length]);
+      take(m.index, m.index + m[0].length);
     }
   }
   // ("95% NMR yield (85% isolated)": the bracket is the yield, where no other is given)
@@ -362,7 +365,7 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     const named = /(?:^|[^A-Za-z])(?:(?:im)?purity|conversion)(?:\s?\([^()]{1,30}\)|\s(?:determined\s|measured\s)?by\s(?:(?:chiral|quantitative|analytical|reversed?[- ]phase)\s)?(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:[HBCFNP]|S[ein]|Pt)(?:\s?\{[1¹]H\})?\s)?[\w/-]{1,10}(?:\s?\([^()]{1,30}\))?|\sof\s\d{1,3}[a-z]?(?=\s?[=:]))?\s?(?:(?:of|was|is|[=:])\s?)?(?:[<>≥≤~≈]\s?)?$/i.test(t.slice(Math.max(0, m.index - 100), m.index));
     if (!('yield' in found) && labelish && !purity && !named) { found.yield = v; found.yield_assumed = true; }
     else ((found.other_percent ??= []) as string[]).push(v);
-    spans.push([m.index, m.index + m[0].length]);
+    take(m.index, m.index + m[0].length);
   }
   if ('er' in found && !('ee' in found)) {
     const ee = erToEe(String(found.er));
@@ -1174,11 +1177,24 @@ export function namesWithIds(text: string): [string, string][] {
 
 const NOT_SCOPE_SENTENCE = /\b(?:without|controls?|scale[ds]?|scale-up|mmol|grams?|gram-scale|entry|entries)\b|\d\s*g\s+scale/i;
 
+/** A person's title at the end of a piece, "(Dr.": the next word is the name, not a new sentence. */
+const TITLE_LAST = /(?:^|[^A-Za-z])(?:Dr|Drs|Prof|Mr|Mrs|Ms)\.$/;
+
+/** A text's sentences, and the parts of one after a semicolon. */
+function sentencesOf(t: string): string[] {
+  const out: string[] = [];
+  for (const s of t.split(after(/\s+(?=[A-Z(])/, /[.;]/))) {
+    // (after a ratio, "90:10 dr. The" is the end of one: a dr is not written Dr)
+    if (out.length && TITLE_LAST.test(out[out.length - 1].slice(-8))) out[out.length - 1] += ` ${s}`; else out.push(s);
+  }
+  return out;
+}
+
 /** Yields, ee and dr stated in running text: a sentence with exactly one letter-suffixed ID and an explicit "92% yield", "95% ee"… */
 export function sentenceRecords(text: string): Rec[] {
   const out: Rec[] = [];
   const t = normalizeValues(text);
-  for (const sentence of t.split(after(/\s+(?=[A-Z(])/, /[.;]/))) {
+  for (const sentence of sentencesOf(t)) {
     if (NOT_SCOPE_SENTENCE.test(sentence)) continue;
     const [clean, notes] = splitFootnotes(sentence);
     // (not one with a capital letter: whose the value is can't be told from the other compounds of the sentence yet, "3A was converted in 90% yield into compound 4")

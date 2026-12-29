@@ -444,7 +444,7 @@ function isNucleus(text: string, at: number, end: number): boolean {
   if (next && NUMBER_THEN_NUCLEUS.test(next[2]) && (EXPERIMENT_AFTER.test(after.slice(next[0].length)) || (!SPACED_DASH.test(next[1]) && (next[2] !== cid || DASH.test(next[1]))))) return true;
   return !!last && NUMBER_THEN_NUCLEUS.test(last[1]) && !SPACED_DASH.test(last[2]) && (last[1] !== cid || DASH.test(last[2]));
 }
-const DIMENSIONS_AFTER = /^[\s-](?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE)(?![A-Za-z]))|^\s(?:\d{1,3}[A-Z][^.;]{0,30}|[a-z]{4,14}\s)(?:NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE)[^.;]{0,20}\s(?:of|for)\s/;
+const DIMENSIONS_AFTER = /^,?[\s-](?:NMR|[Ss]pectr|(?:[1¹]?[HCNFP]\s?[-‐‑–−,\/]\s?(?:1[35]|¹[³⁵])?[HCNFP]\s)?(?:[a-z]{1,3}|DQF-?)?(?:DEPT|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE)(?![A-Za-z]))|^\s(?:\d{1,3}[A-Z][^.;]{0,30}|[a-z]{4,14}\s)(?:NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE)[^.;]{0,20}\s(?:of|for)\s/;
 // (each starts past a decoupling in braces, 13C{1H})
 const NMR_AFTER = /^(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
 const SPECTRUM_AFTER = /^(?:\s*\{[^}]*\})?(?:\s*[-‐‑−]\s*|\s+)[Ss]pectr(?:um|a)\b/;
