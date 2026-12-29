@@ -183,6 +183,12 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
   return { peaks, adduct };
 }
 
+/** The ion the pattern is of, for the table's Ion cell: the adduct asked for, or a charged molecule's own ion (SO4 2-: [M]2-), whatever was asked for. */
+export function patternIon(src: IsotopeSource, adductText: string): string {
+  const charge = 'mol' in src ? src.mol.charge : formulaWithCharge(src.formula)?.charge, got = charge ? ionPeaks(src, adductText) : null;
+  return got && 'adduct' in got ? got.adduct.label : adductText;
+}
+
 /** ISOMZ or ISOABUND of a molecule: "" past the end of the pattern. */
 export function isotopeValue(name: string, src: IsotopeSource, adductText: string, k: number): Value | CellError {
   if (!Number.isInteger(k) || k < 0) return ERR.value(`The peak is a whole number: 0 for M, 1 for M+1, 2 for M+2…`);

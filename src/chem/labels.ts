@@ -1241,8 +1241,8 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
     const head = isotope > 0 ? massHead(label) : undefined;
     const own = !!head && !head.dummy && !head.iso && labelMarksGoTo(z, head.z, label, isotope);
     const tokens = shownTokens(label);
-    // (or on an atom inside the label, the O of CH2OH, before its own symbol there)
-    const inner = !own && head && !head.dummy && z > 1 && z !== 6 ? labelGraph(label)?.atoms : undefined;
+    // (or on an atom inside the label, the O of CH2OH or the C of H3CO, before its own symbol there)
+    const inner = !own && head && !head.dummy && z > 1 ? labelGraph(label)?.atoms : undefined;
     const at = inner ? labelIsotopeAtom(label, z, inner.map((x) => x.z), isotope) : -1;
     const sym = at > 0 && !inner![at].iso ? tokens.findIndex((t) => t.kind === 'el' && t.text === SYMBOLS[z]) : -1;
     // (the first symbol, the Cl of ClCH2, counts: the label joins by its CH2)
@@ -2529,6 +2529,15 @@ const signedCharge = (text: string) => {
 
 /** The Ligand Library's diols and oxalate, whose two O both bond a boron or a metal (LabelBuilder.closeDiol). */
 const DIOLS = new Set(['pin', 'cat', 'BINOL', 'binol', 'H8-BINOL', 'ox']);
+/**
+ * How many bonds a boron, silicon, phosphorus or arsenic has with both O of its diols and oxalates on it, by its charge: a boronic ester and a borate, B(ox)2−;
+ * a silane and a silicate, Si(cat)3 2−; a phosphite, a phosphorane and a phosphate, P(cat)3− (IUPAC Red Book 2005, IR-9.3.3.4 for the coordination numbers).
+ */
+const CHELATED: Record<number, Record<number, number[]> | undefined> = { 5: { 0: [3], [-1]: [4] }, 14: { 0: [4], [-1]: [5], [-2]: [6] }, 15: { 0: [3, 5], 1: [4], [-1]: [6] }, 33: { 0: [3, 5], 1: [4], [-1]: [6] } };
+/** Is an element N, O or S, the two atoms of a morpholine's, piperazine's or thiomorpholine's ring (LabelBuilder.ringOfTwo)? */
+const isRingHetero = (z: number): boolean => z === 7 || z === 8 || z === 16;
+/** Is a name a diol's or oxalate's of DIOLS, and does an element take both O of one (CHELATED)? */
+export const isDiol = (name: string): boolean => DIOLS.has(name), isChelated = (z: number): boolean => !!CHELATED[z];
 /** Its other ligands with two acid hydrogens, both given up on a metal: salens, VANOL and TADDOL, esp, and porphyrins (two N). One written with its two, H2salen, keeps them. */
 const DIANIONS = new Set(LIGANDS.filter((l) => l.x === 2 && !l.hapto).flatMap((l) => l.abbr).filter((n) => !/^H\d/.test(n)));
 /** Does an abbreviation's ligand bond a metal by two atoms that each give up a hydrogen (closeDiol)? */
@@ -3180,6 +3189,12 @@ class LabelBuilder {
   private firstDiol: { name: string; head: number; end: number } | null = null;
   /** Atoms whose hydrogens the text counts for them all together, the C6 of C6H4 or the C2 of C2H5. */
   private counted: number[] = [];
+  /** The second O of each diol or oxalate that is on a boron, silicon, phosphorus or arsenic (`on`) by its first so far (closeHalves). */
+  private halves: { on: number; far: number; oxalate?: true }[] = [];
+  /** The end of a ring's second chain, until the atom it closes on is there (ringOfTwo). */
+  private ringTo = -1;
+  /** The atoms closeHalves closed the rings of, which have the bonds their charge asks for. */
+  readonly chelated = new Set<number>();
   /** Where the hydrogens written before any atom (H2N, HO) start in the text: they go on the next atom. */
   private pendingHAt: (number | undefined)[] = [];
 
@@ -3353,7 +3368,7 @@ class LabelBuilder {
     // OH of OPO3H or CH2CO2H, the B of CH2BF3)
     const site = charge0 === -1 ? negativeChargeSite(this.g.atoms, this.g.atoms.map((a, i) => this.used(i) - (a.hCount ?? 0)), 0, charge0, undefined, this.g.bonds) : 0;
     this.g.atoms.forEach((a, i) => {
-      if (a.dummy || this.body.has(i)) return;
+      if (a.dummy || this.body.has(i) || this.chelated.has(i)) return;
       // (an abbreviation has one bond: the last Me of PhNHMe or PhCOMe, a whole molecule with no bond
       // to give, joined to the structure by it too, would be a CH2; #1503)
       if (i === 0 && this.ext > 0 && this.heads.has(0) && this.g.bonds.some((b) => (b.a === 0 && this.leaves(0, b.b)) || (b.b === 0 && this.leaves(0, b.a)))) {
@@ -3492,6 +3507,7 @@ class LabelBuilder {
       const more = k < items.length - 1;
       if (isBond(it)) { this.nextOrder = it.bond; return; }
       const oxo = 'group' in it ? this.countedOxo(it, more) : null;
+      if ('group' in it && !oxo && this.ringOfTwo(it, items.slice(k + 1))) { run = []; return; }
       if ('group' in it && !oxo) { this.group(it, more, k < lastMetal); run = []; return; }
       const t = oxo ?? (it as { tok: Token }).tok;
       if (t.kind === 'el' && t.text === 'H') {
@@ -3573,6 +3589,15 @@ class LabelBuilder {
       }
       const z = t.text === 'D' || t.text === 'T' ? 1 : elementNumber(t.text) ?? 0;
       const iso = t.mass ?? (t.text === 'D' ? 2 : t.text === 'T' ? 3 : undefined);
+      if (this.ringTo >= 0) {
+        const at = this.add(z);
+        this.mark(t.at, at);
+        this.bond(this.backbone, at);
+        this.bond(this.ringTo, at);
+        this.backbone = at;
+        this.ringTo = -1;
+        return;
+      }
       // (the atom the token makes, for labelAtomAt: none to tell for two or more, CF3's F3 or CO2's O2)
       const before = this.g.atoms.length;
       const made = () => { const n = this.g.atoms.length - before; if (n) this.mark(t.at, n === 1 ? before : -1); };
@@ -3765,9 +3790,7 @@ class LabelBuilder {
     if (b < 0 && DIOLS.has(name)) this.firstDiol = { name, head, end };
     const metal = b >= 0 && !this.g.atoms[b].dummy && isMetal(this.g.atoms[b].z);
     const z = this.g.atoms[head].z;
-    if (b < 0 || !(metal ? twoAcidH(name) : DIOLS.has(name) && this.g.atoms[b].z === 5) || (this.heads.has(b) && !first) || (z !== 8 && !(metal && z === 7))) return;
-    // (four bonds on a borate's B, B(cat)2−, its charge written after)
-    if (!metal && this.used(b) + 1 > (charge && signedCharge(charge) < 0 ? 4 : 3)) return;
+    if (b < 0 || !(metal ? twoAcidH(name) : DIOLS.has(name) && !!CHELATED[this.g.atoms[b].z]) || (this.heads.has(b) && !first) || (z !== 8 && !(metal && z === 7))) return;
     const ends: number[] = [];
     for (let i = head + 1; i < end; i++) {
       const a = this.g.atoms[i], own = this.g.bonds.filter((x) => x.a === i || x.b === i);
@@ -3775,12 +3798,63 @@ class LabelBuilder {
     }
     // (of a salt of two alkali metals, Na2(ox) or Li2(BINOL), each has one)
     const second = metal && ALKALI.has(SYMBOLS[this.g.atoms[b].z]) ? this.g.atoms.findIndex((a, i) => i !== b && i < head && a.z === this.g.atoms[b].z && !this.g.bonds.some((x) => x.a === i || x.b === i)) : -1;
-    if (ends.length === 1) this.bond(second < 0 ? b : second, ends[0]);
+    if (ends.length !== 1) return;
+    // (four bonds on a borate's B, B(cat)2−, its charge written after; what else is on it, and the charge of a salt's, are known once all is read)
+    if (!metal && (this.g.atoms[b].z !== 5 || this.used(b) + 1 > (charge && signedCharge(charge) < 0 ? 4 : 3))) this.halves.push({ on: b, far: ends[0] });
+    else this.bond(second < 0 ? b : second, ends[0]);
+  }
+
+  /**
+   * The rings of the diols and oxalates on one atom by one O so far, once the label is read: LiB(ox)2, KB(pin)2, LiPF2(ox)2, PF4(ox)−, PCl(cat). All of
+   * an atom's or none, and only where it then has as many bonds as its charge asks for (CHELATED).
+   */
+  private closeHalves(): void {
+    const q = netCharge(this.g) + this.given;
+    for (const on of new Set(this.halves.map((h) => h.on))) {
+      const mine = this.halves.filter((h) => h.on === on), a = this.g.atoms[on];
+      if (CHELATED[a.z]?.[q]?.includes(this.used(on) + mine.length)) { for (const { far } of mine) this.bond(on, far); this.chelated.add(on); }
+      else if (mine.some((h) => h.oxalate)) this.bad = true;
+    }
+    this.halves = [];
+  }
+
+  /**
+   * The ring of a morpholine, piperazine or dioxane written with its two CH2CH2 counted together, N(CH2CH2)2O, HN(C2H4)2NH or O(CH2CH2)2O: both go
+   * from the atom before them to the one after, where each has two bonds for them. False for any other: HN(CH2CH2)2, O(CH2CH2)2OH and S(CH2CH2)2NMe2.
+   */
+  private ringOfTwo(it: GroupItem, after: Item[]): boolean {
+    const b = this.backbone, [y, on] = after, a = this.g.atoms[b];
+    if (it.count !== 2 || it.charge || it.order || it.rev || it.group.map(itemText).join('') !== 'CH2CH2' || !a || a.dummy || a.charge || this.heads.has(b) || !isRingHetero(a.z) || !y || !('tok' in y)) return false;
+    const z = y.tok.kind === 'el' ? elementNumber(y.tok.text) ?? 0 : 0;
+    if (!(isRingHetero(z) || z === 6) || y.tok.count > 1 || y.tok.charge || y.tok.mass) return false;
+    // (each with two places left, and the second N with its one hydrogen or group written)
+    if (this.used(b) + 2 !== (a.z === 7 ? 3 : 2) && !(b === 0 && !this.ext && a.z === 7 && this.used(b) === 0)) return false;
+    // (a piperidine's CH2 or CHOH too, not a CHO or CH=CH2 at the end of the chain)
+    if (z === 6 ? !on || !isH(on) || !('tok' in on) || !!on.tok.charge || !(on.tok.count === 2 ? after.length === 2 : on.tok.count <= 1 && after.length > 2 && !isBond(after[2]) && !(after.length === 3 && 'tok' in after[2] && after[2].tok.text === 'O'))
+      : z === 7 ? !on || isBond(on) || ('tok' in on && (on.tok.count > 1 || (isH(on) && after.length > 2) || ['N', 'O'].includes(on.tok.text) || (on.tok.text === 'S' && after.length === 2))) || ('group' in on && on.count > 1) : after.length > 1) return false;
+    const link = () => { const from = this.add(6, { hCount: 2 }), to = this.add(6, { hCount: 2 }); this.bond(b, from); this.bond(from, to); return to; };
+    const one = link(), two = link();
+    this.backbone = one;
+    // (closed on the atom after it, made next)
+    this.ringTo = two;
+    return true;
   }
 
   /** A counted oxyanion in brackets on a metal (OXYANION_LIGANDS); false for any other group. */
   private oxyanion(it: GroupItem): boolean {
     const b = this.backbone, known = it.rev || b < 0 || this.g.atoms[b].dummy || !isMetal(this.g.atoms[b].z) || ALKALI.has(SYMBOLS[this.g.atoms[b].z]) ? undefined : OXYANION_LIGANDS[it.group.map(itemText).join('')];
+    // (the oxalate of a borate or a phosphate too, LiB(C2O4)2: as its abbreviation, ox)
+    if (!known && !it.rev && b >= 0 && !this.g.atoms[b].dummy && CHELATED[this.g.atoms[b].z] && it.group.map(itemText).join('') === 'C2O4') {
+      for (let r = 0; r < it.count; r++) {
+        const head = this.addSub(nickGraph('ox'));
+        this.bond(b, head);
+        this.closeDiol(b, 'ox', head, it.charge);
+        // (not read with a ring left open, Mg(B(C2O4)2)2: closeHalves)
+        for (const h of this.halves) if (h.far >= head) h.oxalate = true;
+      }
+      this.setCharge(b, it.charge);
+      return true;
+    }
     if (!known) return false;
     for (let r = 0; r < it.count; r++) {
       const off = this.g.atoms.length;
@@ -3904,6 +3978,7 @@ class LabelBuilder {
       sub.body = new Set([...sub.body].map(p));
       sub.heads = new Set([...sub.heads].map(p));
       sub.counted = sub.counted.map(p);
+      sub.halves = sub.halves.map((h) => ({ ...h, on: p(h.on), far: p(h.far) }));
       sub.caps = new Map([...sub.caps].map(([i, most]) => [p(i), most]));
       sub.far = new Map([...sub.far].map(([i, o]) => [p(i), p(o)]));
       for (const [at, i] of sub.pos) if (i >= 0) sub.pos.set(at, p(i));
@@ -3961,6 +4036,7 @@ class LabelBuilder {
       // (each copy of a repeated group, (CH2)3, makes its tokens stand for no one atom)
       for (const [at, i] of sub.pos) this.mark(at, i < 0 ? -1 : i + off);
       this.counted.push(...sub.counted.map((i) => i + off));
+      pushAll(this.halves, sub.halves.map((h) => ({ ...h, on: h.on + off, far: h.far + off })));
       if (this.backbone >= 0) this.bond(this.backbone, off + join);
       if (onMetal) this.ligands.add(off + join);
       if (it.group.length === 1 && 'tok' in it.group[0]) this.closeDiol(this.backbone, it.group[0].tok.text, off, it.charge);
@@ -4031,6 +4107,8 @@ class LabelBuilder {
         this.closeDiol(on, d.name, d.head, boron.charge < 0 ? '−' : '', d.end, true);
       }
     }
+    if (this.halves.length) this.closeHalves();
+    if (this.bad) return null;
     if (!this.g.atoms.length && this.pendingH) {
       // "H" on its own is a hydrogen atom, "H2" a hydrogen molecule, "H+" a proton, "H−" hydride
       const n = this.pendingH, q = this.pendingCharge;
@@ -4923,6 +5001,15 @@ function arylFirst(nick: Item, ar: Item, tail: Item[], ext: number): { items: It
   return { items: back && back !== 'unread' ? back : whole, full: false };
 }
 
+/** The ring of a morpholine or piperazine written with its bond last, O(CH2CH2)2N, MeN(CH2CH2)2N or O(CH2CH2)2NCH2, from that end: N(CH2CH2)2O (LabelBuilder.ringOfTwo). Any other label as it is. */
+function ringBackwards(items: Item[]): Item[] {
+  const at = items.findIndex((it) => !isBond(it) && 'group' in it && it.count === 2 && it.group.map(itemText).join('') === 'CH2CH2'), n = items[at + 1];
+  if (at < 1 || at > 2 || !n || itemText(n) !== 'N') return items;
+  const x = items[at - 1], on = items.slice(0, at - 1), rest = items.slice(at + 2), text = itemText(x);
+  if (at === 1 ? text !== 'O' && text !== 'S' : text !== 'N' || isBond(on[0]) || ('tok' in on[0] && ((!isH(on[0]) && on[0].tok.kind === 'el') || on[0].tok.count > 1)) || ('group' in on[0] && on[0].count > 1)) return items;
+  return /^(?:(?:CH2){0,6}|\(CH2\)[2-9]|CO|C\(O\)|SO2|S\(O\)2)$/.test(rest.map(itemText).join('')) ? [...rest, n, items[at], x, ...on] : items;
+}
+
 /**
  * A formula with an N2 written on a carbon, as the diazo compound it stands for: CH2N2, EtO2CCHN2, N2CHCO2Et, COCHN2, C(N2)CO2Et.
  * Read as a chain it would be a hydrazine, with hydrogens the text doesn't write. Its carbon has two hydrogens at most; an N2 with
@@ -5001,8 +5088,8 @@ function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
   const end = double(items[k - 1]) ? k - 1 : k, c = hydrogens(items[end - 1]) ? end - 2 : end - 1;
   // (with the groups before and after it and its hydrogens the carbon has two bonds left for the N2: not CH2N2CH3, a chain)
   // (groups written before their carbon each take a bond of it, the Me3 of Me3CN2CMe3; joined to an N2 before, it has that bond too)
-  // (a nitrile's carbon has none left: NCN2CN)
-  if (k === 2 && c === 1 && el(items[0], 'N') && items[3] && !('group' in items[k])) {
+  // (a nitrile's carbon has none left: NCN2CN; NMeN2Ph is a triazene)
+  if (k === 2 && c === 1 && el(items[0], 'N') && el(items[1], 'C') && items[3] && !('group' in items[k])) {
     const out = azo();
     return out === items ? items : [{ tok: { kind: 'nick', text: 'CN', count: 1, charge: '' } }, ...out.slice(2)];
   }
@@ -7167,6 +7254,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     items = joinedByLast(groupItems(formulaGroups(tokenize(label))));
     if (items) items = carboxylatesInside(items);
     if (items && !mass && !charge) items = diazoItems(items, ext);
+    if (items && ext && !mass && !charge) items = ringBackwards(items);
     // (a hydrogen phosphate's 2− on its own, written from its oxygens, as OPO3 is read)
     if (items && ext === 0 && charge === -2 && !mass && label === 'O3PO') items = [...items.slice(1).reverse(), items[0]];
     // (a mass number written before it goes with the first element's atoms, wherever they end up)
