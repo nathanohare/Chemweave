@@ -83,6 +83,8 @@ function atomMapsIn(molblock: string, count: number): number[] {
 const SETS_MOST = 999;
 /** The most sets numbered every way round to find the first SMILES in order (24 ways for 4). */
 const ORDERED_MOST = 4;
+/** The most sets steadyOrder numbers one at a time (300 SMILES for 24). */
+const STEADY_MOST = 24;
 
 /**
  * A structure's polymer form, or null for one that isn't a polymer (or has a numbered repeat group
@@ -288,7 +290,7 @@ export async function polymerSmiles(form: PolymerForm, toSmiles: (mol: string) =
   // same SMILES whichever way round, and in whatever order, it was drawn)
   const count = Math.max(0, ...form.sets);
   let smiles: string | null = null;
-  for (const order of count <= ORDERED_MOST ? orders(count) : [Array.from({ length: count }, (_, i) => i + 1)]) {
+  for (const order of count <= ORDERED_MOST ? orders(count) : [await steadyOrder(form, (mols) => Promise.all(mols.map(toSmiles))) ?? drawnOrder(count)]) {
     const s = await markedSmiles(form, order, toSmiles);
     if (s === null) return null;
     if (smiles === null || s < smiles) smiles = s;
@@ -317,12 +319,46 @@ export async function smilesOfPolymer(doc: Doc, atoms: Iterable<number>, species
  * number says which repeat groups it is in, with the groups numbered every way round where they are few. The key is the first
  * in order of each one's SMILES with its `groups` after it: which numbers each group has, and how often it is there (n, 10-20).
  */
-export function polymerKeyMols(form: PolymerForm): { mol: string; groups: string }[] {
+export function polymerKeyMols(form: PolymerForm, /** steadyOrder's, for one with more groups. */ steady?: readonly number[] | null): { mol: string; groups: string }[] {
   const count = Math.max(0, ...form.sets);
-  return (count <= ORDERED_MOST ? orders(count) : [Array.from({ length: count }, (_, i) => i + 1)]).map((order) => ({
+  return (steady ? [steady] : count <= ORDERED_MOST ? orders(count) : [drawnOrder(count)]).map((order) => numbered(form, order));
+}
+
+/** The numbers as the groups were drawn. */
+const drawnOrder = (count: number): number[] => Array.from({ length: count }, (_, i) => i + 1);
+
+/** A polymer's molfile with its sets of atoms numbered in this order, and which numbers each of its groups has. */
+function numbered(form: PolymerForm, order: readonly number[]): { mol: string; groups: string } {
+  return {
     mol: withAtomMaps(form.molblock, form.sets.map((n) => (n ? order[n - 1] : 0))),
     groups: form.groups.map((g) => `${g.sets.map((n) => order[n - 1]).sort((a, b) => a - b).join('+')}:${unitCount(g.label)}`).sort().join(),
-  }));
+  };
+}
+
+/**
+ * The numbers of a polymer's sets of atoms, the same whatever order its brackets were drawn in, for one with too many to
+ * try every order: each number in turn goes to the set that gives the first SMILES in order, while those with none yet
+ * share one. Two sets that give the same SMILES are alike in the structure, so either may have it. Null for one with few
+ * sets, with more than are tried, or that the engine couldn't read.
+ */
+export async function steadyOrder(form: PolymerForm, toSmiles: (mols: string[]) => Promise<(string | null)[]>): Promise<number[] | null> {
+  const count = Math.max(0, ...form.sets);
+  if (count <= ORDERED_MOST || count > STEADY_MOST) return null;
+  let order = Array.from({ length: count }, () => count);
+  const left = new Set(order.keys());
+  for (let n = 1; n < count; n++) {
+    const tries = [...left].map((at) => { const o = order.slice(); o[at] = n; return { at, o, ...numbered(form, o) }; });
+    const said = await toSmiles(tries.map((t) => t.mol));
+    let best: { at: number; o: number[]; key: string } | null = null;
+    for (const [i, t] of tries.entries()) {
+      if (!said[i]) return null;
+      const key = `${said[i]} ${t.groups}`;
+      if (!best || key < best.key) best = { at: t.at, o: t.o, key };
+    }
+    order = best!.o;
+    left.delete(best!.at);
+  }
+  return order;
 }
 
 /** How often a unit repeats, as a CXSMILES says it: n for any letter (n, m and x say the same), or a range, 10-20, typed with any dash or spaces. */

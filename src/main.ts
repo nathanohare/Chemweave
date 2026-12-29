@@ -100,7 +100,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
+import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
 import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
@@ -4498,6 +4498,7 @@ async function structureToName(): Promise<void> {
     const ex = drawnOutMolfile(doc, salt.atoms, { species: placeSpecies(doc, salt.ions, m0), enhanced: true });
     if (ex.generic.length) { skip('A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'); continue; }
     if (ex.repeatLeft) { skip(REPEAT_LEFT_NAME); continue; }
+    if (ex.polymer) { skip(POLYMER_NAME); continue; }
     let failed = '';
     const smiles = await chem.molToSmiles(ex.molblock).catch((e: unknown) => { failed = e instanceof Error ? e.message : String(e); return ''; });
     if (here.left()) return;
@@ -13455,6 +13456,8 @@ function loadSiMode(): Promise<SiMode> {
       toStructure: (text, style) => textToStructure(text, style),
       nameStructure: async (kept) => {
         if (keptNumberedLeft(kept, siStyleNow())) return { ok: false, message: REPEAT_LEFT_NAME };
+        const unit = /\bSRU\b/.test(kept) ? keptMolfileDoc(kept, siStyleNow()) : null;
+        if (unit && isPolymer(unit.atoms.keys(), repeatGroups(unit))) return { ok: false, message: POLYMER_NAME };
         const mol = engineMolfileOf(kept, siStyleNow());
         if (!chem.ready) return { ok: false, message: engineDownText() };
         const smiles = await chem.molToSmiles(mol);
@@ -21088,7 +21091,7 @@ async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boo
 
 /** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. */
 async function descriptorName(ex: AnalysisExport | undefined, r: LookedUp | null): Promise<string | null> {
-  if (!r?.smiles || r.partial || !ex) return null;
+  if (!r?.smiles || r.partial || r.polymer || !ex) return null;
   if (ex.generic.length) return null;
   const key = nameKey(r);
   if (!key) return null;

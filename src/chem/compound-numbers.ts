@@ -2,7 +2,7 @@
 // following the arrows of a scheme (starting materials before products), else left to right
 // and top to bottom. Structures drawn as reagents over an arrow get none.
 
-import { polymerForm, polymerKeyMols } from './polymer-smiles';
+import { polymerForm, polymerKeyMols, steadyOrder, type PolymerForm } from './polymer-smiles';
 import type { Doc } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -541,7 +541,7 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   const list: Set<number>[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   // (where each structure's molfiles start in `mols`, and for a polymer what each one's key says besides its SMILES)
-  const mine: { from: number; groups?: string[]; isomer: string }[] = [];
+  const mine: { from: number; groups?: string[]; isomer: string; form?: PolymerForm | null }[] = [];
   for (const f of frags) {
     if (!f.size) continue;
     const ex = drawnOutMolfile(doc, f, { genericKeys, enhanced: true, flagOwners: owners }, groups);
@@ -549,7 +549,7 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
     list.push(f);
     // (a polymer is keyed with the atoms that repeat, so CH3–[CH2CH2]n–CH3 isn't butane)
     const form = polymerForm(doc, [...f], [], groups, owners, { genericKeys }), poly = form && polymerKeyMols(form);
-    mine.push({ from: mols.length, ...(poly ? { groups: poly.map((p) => p.groups) } : {}), isomer: poly ? '' : isomerDrawn(doc, f, owners, groups) });
+    mine.push({ from: mols.length, ...(poly ? { groups: poly.map((p) => p.groups) } : {}), isomer: poly ? '' : isomerDrawn(doc, f, owners, groups), form });
     if (poly) for (const p of poly) mols.push({ molblock: p.mol, map: [] });
     else mols.push({ molblock: ex.molblock, map: ex.map });
   }
@@ -559,6 +559,14 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   const schemes = schemeGroups(doc), end = mols.length, typed = new Map<Species, number>();
   const ionsBeside = list.map((f) => textIons(doc, f, schemes));
   for (const sp of ionsBeside.flat()) if (!typed.has(sp)) { typed.set(sp, mols.length); mols.push({ molblock: toMolfile(doc, [], '', { species: [{ graph: sp.graph, x: 0, y: 0 }] }).molblock, map: [] }); }
+  // (one with many repeat groups has them numbered the same way whatever order they were drawn in; the drawing is read above, before the wait)
+  for (const x of mine) {
+    const steady = x.form ? await steadyOrder(x.form, async (list) => (await analyze(list.map((molblock) => ({ molblock, map: [] })))).results.map((r) => (r.error ? null : r.smiles ?? null))).catch(() => null) : null;
+    if (!steady) continue;
+    const [its] = polymerKeyMols(x.form!, steady);
+    mols[x.from] = { molblock: its.mol, map: [] };
+    x.groups = [its.groups];
+  }
   const res = await analyze(mols).catch(() => null);
   // (an ion with a number before it, 2 Cl−, is as many ions; one the engine can't read is as it is written)
   const ionKeys = (sp: Species): string[] => { const r = res?.results[typed.get(sp)!]; return r?.smiles && !r.error ? (/[|*]/.test(r.smiles) ? [r.smiles] : r.smiles.split('.')) : [speciesSmiles(sp)]; };
