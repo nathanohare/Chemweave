@@ -158,19 +158,24 @@ function handOf(d: Doc, id: number, name: (id: number) => number): number {
   return Math.abs(det) < 0.1 ? 0 : Math.sign(det);
 }
 
+/** Drawn as either way up? */
+const wavy = (b: Bond | null | undefined): boolean => b?.display === 'wavy' || b?.display === 'wavyWedge';
+
 /** Is this a double bond with an E and a Z (not wavy, nor one of a cumulene's)? */
-const holdsSides = (d: Doc, b: Bond): boolean => b.order === 2 && b.display !== 'wavy' && [b.a1, b.a2].every((id) => (d.adj.get(id) ?? []).every((o) => o === b.id || d.bonds.get(o)!.order < 2));
+const holdsSides = (d: Doc, b: Bond): boolean => b.order === 2 && !wavy(b) && [b.a1, b.a2].every((id) => (d.adj.get(id) ?? []).every((o) => o === b.id || d.bonds.get(o)!.order < 2));
 
 /**
  * Which side of the bond between `a` and `b` their groups are on, taken by the lowest `name` at each end: 1 the same side,
- * −1 opposite sides; 0 where one end has no group or two that are alike (`alike`), or the drawing doesn't say (a wavy bond, a group in line).
+ * −1 opposite sides; 0 where one end has no group, two that are alike (`alike`) or only one of its two hydrogens drawn, or the drawing doesn't say (a wavy bond, a group in line).
  */
 function sideOf(d: Doc, a: number, b: number, name: (id: number) => number, alike: (p: number, q: number) => boolean = () => false): number {
   const p = d.atoms.get(a)!, q = d.atoms.get(b)!, x = q.x - p.x, y = q.y - p.y, long = Math.hypot(x, y) || 1;
-  let side = d.bondBetween(a, b)?.display === 'wavy' ? 0 : 1;
+  let side = wavy(d.bondBetween(a, b)) ? 0 : 1;
   for (const [at, other] of [[p, b], [q, a]] as const) {
     const near = d.neighbors(at.id).filter((n) => n.id !== other);
-    if (!near.length || near.length > 2 || near.some((n) => d.bondBetween(at.id, n.id)!.display === 'wavy') || near.length === 2 && alike(near[0].id, near[1].id)) return 0;
+    if (!near.length || near.length > 2 || near.some((n) => wavy(d.bondBetween(at.id, n.id))) || near.length === 2 && alike(near[0].id, near[1].id)) return 0;
+    // (=CH2 with one of its hydrogens drawn; an N's one hydrogen has two places)
+    if (near.length === 1 && near[0].z === 1 && !near[0].isotope && !near[0].label && at.z === 6 && !at.charge && !at.label) return 0;
     const off = near.map((n) => ({ k: name(n.id), v: (x * (n.y - at.y) - y * (n.x - at.x)) / (long * (Math.hypot(n.x - at.x, n.y - at.y) || 1)) })).sort((u, v) => u.k - v.k);
     if (Math.abs(off[0].v) < 0.2 || off[1] && off[0].v * off[1].v > 0) return 0;
     side *= Math.sign(off[0].v);

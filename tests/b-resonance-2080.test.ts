@@ -50,6 +50,14 @@ const minus = { charge: -1 };
 const res = (doc: Doc): Resonance => { const r = resonanceOf(doc, doc.atoms.keys()); if (typeof r === 'string') throw new Error(r); return r; };
 const check = (from: Doc, to: Doc) => checkAttempt(res(from), to, new Map([...from.atoms.keys()].map((id, k) => [id, [...to.atoms.keys()][k]])));
 
+describe('structures that are not alike', () => {
+  it('are not called equivalent: a vinyl and an ethynyl group at the ends', () => {
+    // CH2=CH–CH2–CH=CH–CH(+)–CH2–C≡CH: the charge beside one chain or the other
+    const r = res(build([[0, 0], [1, 0.5], [2, 0], [3, 0.5], [4, 0], [5, 0.5, 6, { charge: 1 }], [6, 0], [7, 0.5], [8, 1]], [[0, 1, 2], [1, 2], [2, 3], [3, 4, 2], [4, 5], [5, 6], [6, 7], [7, 8, 3]]));
+    expect(r.list.map((c) => c.why).join()).not.toContain('equivalent');
+  });
+});
+
 describe('where there are very many', () => {
   /** p-Polyphenyl with this many rings: two for each. */
   const rings = (n: number) => build(Array.from({ length: n }, (_, k) => Array.from({ length: 6 }, (_x, i): At => [3 * k + Math.cos(i * Math.PI / 3), Math.sin(i * Math.PI / 3)])).flat(),
@@ -76,6 +84,10 @@ describe('Practice', () => {
       [[0, 1], [0, 2], [1, 6], ...([[2, p], [6, q]] as const).flatMap(([at, d]): [number, number, (1 | 2)?][] => [[at, at + 1, d > 0 ? 2 : 1], [at, at + 2, d > 1 ? 2 : 1], [at, at + 3]])]);
     for (const [a, b] of [[[2, 2], [0, 0]], [[2, 0], [0, 2]], [[2, 2], [2, 0]], [[0, 0], [2, 2]]] as const) expect(check(two(...a), two(...b)), `${a} to ${b}`).toMatchObject({ ok: true });
     expect(check(two(0, 0), two(2, 2)).text).not.toContain('less important');
+    // (a double bond to the sulfur doesn't hide a minus charge gone from an oxygen to a carbon)
+    const enolate = (moved: boolean) => build([[0, 0, 16, { charge: moved ? 0 : 2 }], [0, 1, 8, moved ? {} : minus], [0, -1, 8, moved ? {} : minus], [-1, 0, 8, minus], [1, 0], [2, 0], [2.5, 0.87, 8, moved ? {} : minus], [2.5, -0.87, 6, moved ? minus : {}]],
+      [[0, 1, moved ? 2 : 1], [0, 2, moved ? 2 : 1], [0, 3], [0, 4], [4, 5], [5, 6, moved ? 2 : 1], [5, 7, moved ? 1 : 2]]);
+    expect(check(enolate(false), enolate(true)).text).toContain('less important');
     const azide = (d: number) => build([[0, 0, 16, { charge: 2 - d }], [0, 1, 8, d ? {} : minus], [0, -1, 8, d ? {} : minus], [-1, 0, 8, minus], [1, 0], [2, 0], [3, 0, 7], [4, 0, 7, { charge: 1 }], [5, 0, 7, minus]],
       [[0, 1, d ? 2 : 1], [0, 2, d ? 2 : 1], [0, 3], [0, 4], [4, 5], [5, 6], [6, 7, 2], [7, 8, 2]]);
     expect(check(azide(2), azide(0))).toMatchObject({ ok: true });
@@ -129,6 +141,10 @@ describe('Practice', () => {
     const senecioate = (swapped: boolean) => build([[-0.5, swapped ? -0.87 : 0.87], [-0.5, swapped ? 0.87 : -0.87], [0, 0], [1, 0], [1.5, 0.87], [1, 1.73, 8, swapped ? minus : {}], [2.5, 0.87, 8, swapped ? {} : minus]],
       [[0, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, swapped ? 1 : 2], [4, 6, swapped ? 2 : 1]]);
     expect(check(senecioate(false), senecioate(true)).ok).toBe(true);
+    // (propenoate with one hydrogen of its =CH2 drawn, on either side)
+    const propenoate = (up: boolean) => build([[-0.5, up ? 0.87 : -0.87, 1], [0, 0], [1, 0], [1.5, 0.87], [1, 1.73, 8, up ? minus : {}], [2.5, 0.87, 8, up ? {} : minus]],
+      [[0, 1], [1, 2, 2], [2, 3], [3, 4, up ? 1 : 2], [3, 5, up ? 2 : 1]]);
+    expect(check(propenoate(false), propenoate(true)).ok).toBe(true);
     // (an allene drawn bent has no E or Z)
     const allene = (up: boolean) => build([[-0.5, up ? 0.87 : -0.87], [0, 0], [1, 0], [2, 0.1], [2.5, 0.97], [2, 1.83, 8, up ? minus : {}], [3.5, 0.97, 8, up ? {} : minus]],
       [[0, 1], [1, 2, 2], [2, 3, 2], [3, 4], [4, 5, up ? 1 : 2], [4, 6, up ? 2 : 1]]);

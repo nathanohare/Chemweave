@@ -486,7 +486,7 @@ function standingOf(f: Frame, doc: Doc): { marks: ReadonlyMap<number, string>; m
   if (had) return had;
   const moving = [...new Set(systems(f).flatMap((sys) => [...sys]))], links = new Set(f.links.map((l) => l.id));
   const still = new Set(moving.map((i) => f.sites[i].id));
-  const marks = refined([...doc.atoms.keys()], (id) => { const a = doc.atoms.get(id)!; return `${a.label ?? ''}/${a.z}/${a.isotope}/${still.has(id) ? '' : `${a.charge},${f.at.has(id) ? f.drawn.nb[f.at.get(id)!] : ''}`}`; },
+  const marks = refined([...doc.atoms.keys()], (id) => { const a = doc.atoms.get(id)!; return `${a.label ?? ''}/${a.z}/${a.isotope}/${still.has(id) ? f.sites[f.at.get(id)!].hydrogens : `${a.charge},${f.at.has(id) ? f.drawn.nb[f.at.get(id)!] : ''}`}`; },
     (id) => (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!, to = b.a1 === id ? b.a2 : b.a1; return { to, by: links.has(bid) && still.has(id) && still.has(to) ? '' : `${b.order}${b.display}` }; }));
   const got = { marks, moving };
   standing.set(f, got);
@@ -963,7 +963,7 @@ export function gradeOne(r: Resonance, s: Lewis): { fault: Fault } | { same?: tr
   if (like > 0) return { match: like, reached: true };
   const good = like === 0 || r.list.some((c) => c.grade !== 'minor' && !compare(scoreOf(f, c), scoreOf(f, s)));
   const major = good ? [] : r.list.filter((c) => c.grade !== 'minor');
-  const either = major.some((c) => splitOnly(f, s, c)) ? { either: SPLIT } : major.some((c) => splitOnly(f, c, s)) ? { either: SPLIT_BACK } : {};
+  const either = major.some((c) => splitOnly(f, s, c)) ? { either: SPLIT } : major.some((c) => splitOnly(f, c, s) && f.sites.every((x, i) => chargeOf(f, s, i) >= Math.min(0, chargeOf(f, c, i)) || holds(x.z) >= holds(8))) ? { either: SPLIT_BACK } : {};
   return { good, ...either, reached: systems(f).some((sys) => reach(f, sys).found.some((t) => keyOf(t) === key)) || arrowsBetween(f, f.drawn, s) !== null && f.sites.every((_x, i) => s.nb[i] >= f.drawn.nb[i] || piAt(f, f.drawn, i) === 0) };
 }
 
