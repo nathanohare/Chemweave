@@ -2386,6 +2386,8 @@ const UNREAD = 0.02;
 
 /** Whether the end `e` of a double bond to `far` has two groups, both drawn on one side of the bond's line (a twentieth of a bond or more off it). */
 function bothOneSide(atoms: readonly MAtom[], beside: ReadonlyMap<number, number[]>, e: number, far: number): boolean {
+  // (one with more bonds than two and this one isn't gone through, for each of its bonds)
+  if (beside.get(e)?.length !== 3) return false;
   const u = { x: atoms[far].x - atoms[e].x, y: atoms[far].y - atoms[e].y }, l = Math.hypot(u.x, u.y);
   const on = (beside.get(e) ?? []).filter((k) => k !== far);
   if (on.length !== 2 || !(l > 0)) return false;

@@ -2550,8 +2550,8 @@ const OXYANION_LIGANDS: Record<string, { smiles: string; ends: number[] } | unde
   C2O4: { smiles: 'OC(=O)C(=O)O', ends: [0, 5] }, S2O3: { smiles: 'SS(=O)(=O)O', ends: [0, 4] },
 });
 
-/** A peroxide, a disulfide or the like in brackets after a metal, the (S2) of [MoO(S2)2]2−. */
-const bracketedPair = (it: Item): boolean => !isBond(it) && 'group' in it && !it.rev && !it.hang && /^(?:O|S|Se|Te)2$/.test(it.group.map(itemText).join(''));
+/** A peroxide, a disulfide or a longer chain in brackets after a metal, the (S2) of [MoO(S2)2]2− or the (S4) of W(S4)(S). */
+const bracketedPair = (it: Item): boolean => !isBond(it) && 'group' in it && !it.rev && !it.hang && /^(?:O2|(?:S|Se|Te)[2-6])$/.test(it.group.map(itemText).join(''));
 
 /** A sulfide, selenide or telluride written on a metal, the S2 of MoS2(O2) or the (S) of [W(S)(S2)(S4)]2−, and how many; null for anything else. */
 const sulfideItem = (it: Item): { tok: Token; count: number } | null => {

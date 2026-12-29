@@ -18,6 +18,7 @@ import { reagentSpecies, speciesFormula } from '../src/chem/species';
 import { stereoTags } from '../src/chem/stereo';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
+import { readScene, sceneToDoc, writeMolFile } from '../src/io/chem-formats';
 import { embedDrawingOf } from '../src/io/picture-embed';
 import { writePptx } from '../src/io/pptx-write';
 import { recordPicture } from '../src/render/picture';
@@ -60,7 +61,7 @@ describe('a disulfide in a complex\'s label', () => {
     expect(fileBonds(typed('Pt(O2)SO4')).some((b) => /Pt.*S|S.*Pt/.test(b))).toBe(false);
     for (const [first, last] of [['(S2)Pt(PPh3)2', 'Pt(S2)(PPh3)2'], ['(Se2)Pt(PPh3)2', 'Pt(Se2)(PPh3)2'], ['(S4)Pt(PPh3)2', 'Pt(S4)(PPh3)2']]) expect(counted(first), first).toEqual(counted(last));
     // (another ligand after it, and a sulfide in brackets of its own: neither makes the sulfurs one chain)
-    for (const [label, chain, held] of [['[MoOS(S2)(bipy)]', 1, 2], ['[W(S)(S2)(S4)]2-', 4, 4]] as const) {
+    for (const [label, chain, held] of [['[MoOS(S2)(bipy)]', 1, 2], ['[W(S)(S2)(S4)]2-', 4, 4], ['W(S4)(S)', 3, 2]] as const) {
       const got = fileBonds(typed(label));
       expect([got.filter((b) => b === 'S-S').length, got.filter((b) => /^(?:Mo|W)-S$/.test(b)).length, got.filter((b) => /^(?:Mo|W)=S$/.test(b)).length], label).toEqual([chain, held, 1]);
     }
@@ -93,8 +94,21 @@ describe('dioxygen on a cobalt(II) complex', () => {
       expect(counted(label)[1], label).toContain('O2 X2');
       expect(fileBonds(typed(label)).filter((b) => /^(?:Co\W+O|O\W+Co)$/.test(b)), label).toEqual(['Co-O', 'Co-O']);
     }
+    // no source needed: OOMe and OOH are held by one oxygen each, two of them no O2
+    for (const [label, smiles] of [['CoCl2(OOMe)2', 'CO[O][Co]([Cl])([Cl])[O]OC'], ['CoCl2(OOH)2', 'O[O][Co]([Cl])([Cl])[O]O']] as const) expect(smilesOf(typed(label)), label).toBe(smiles);
     // Greenwood and Earnshaw, section 14.2.1: platinum's is a side-on peroxide
     expect(counted('Pt(O2)(PPh3)2')[0]).toBe(2);
+  });
+  it('is held alike in a CDXML file and a molfile with a charge beside the label, and opens as the label again', () => {
+    for (const label of ['CoCl2(O2)', 'CoCl(O2)', 'Co(O2)', 'Co(en)2(O2)']) for (const charge of [-1, 0, 1, 2]) {
+      const doc = typed(label);
+      doc.edit('Charge', () => doc.updateAtom(1, { charge }));
+      const page = new DOMParser().parseFromString(writeCdxml(doc), 'text/xml'), element = (id: string | null) => [...page.querySelectorAll('n')].find((n) => n.getAttribute('id') === id)?.getAttribute('Element');
+      const inCdxml = [...page.querySelectorAll('b')].filter((b) => [element(b.getAttribute('B')), element(b.getAttribute('E'))].sort().join() === '27,8').length;
+      expect(inCdxml, `${label} ${charge}`).toBe(fileBonds(doc).filter((b) => /^(?:Co\W+O|O\W+Co)$/.test(b)).length);
+      const back = [...sceneToDoc(readScene('mol', writeMolFile(doc).text)!, doc.style).doc.atoms.values()];
+      expect(back.map((a) => [a.label, a.charge]), `${label} ${charge}`).toEqual([[label, charge]]);
+    }
   });
 });
 
@@ -148,7 +162,7 @@ describe('a counted ion over an arrow with more after it', () => {
   };
   it('is not read as the only reagent', () => {
     // no source needed: each names a second reagent, which one structure can't stand for
-    for (const more of ['XPhos', '2 M NaOH', '10 % Pd/C', '4 Å MS']) expect(over(`2 Cl− (aq) in water, ${more}`), more).toBeNull();
+    for (const more of ['XPhos', '2 M NaOH', '10 % Pd/C', '4 Å MS', '2 K+', '2 Na+']) expect(over(`2 Cl− (aq) in water, ${more}`), more).toBeNull();
     expect(over('2 Cl− (aq) in water')).toMatch(/Cl2/);
     // (how the step is run is no second reagent)
     for (const more of ['pH 7', 'air', 'Ar', 'stirring', 'quant.', '2 steps', 'excess', 'MW']) expect(over(`2 Cl− (aq) in water, ${more}`), more).toMatch(/Cl2/);
@@ -199,6 +213,14 @@ describe('a double bond with both groups of one end on the same side', () => {
     const methyls = drawn(false, 6), typedOne = [...methyls.atoms.values()].find((a) => a.z === 17)!;
     methyls.edit('Me', () => methyls.updateAtom(typedOne.id, { z: 6, label: 'Me' }));
     expect(cleanUpOptions(methyls, new Set(methyls.atoms.keys()))[0].displays.get(methyls.bondBetween(1, 2)!.id) ?? 'solid').toBe('solid');
+    // (nor one that only shares its name: two contracted groups of one label)
+    const groups = drawn(false, 6), [one, two] = [...groups.atoms.values()].filter((a) => groups.bondBetween(1, a.id) && a.id !== 2);
+    groups.edit('Groups', () => { groups.updateAtom(one.id, { label: 'Foo', group: 'CC' }); groups.updateAtom(two.id, { label: 'Foo', group: 'CO' }); });
+    expect(cleanUpOptions(groups, new Set(groups.atoms.keys()))[0].displays.get(groups.bondBetween(1, 2)!.id)).toBe('wavy');
+    // (nor has an allene's end an E or Z to leave open)
+    const allene = drawn(false), far = [...allene.atoms.values()].at(-1)!;
+    allene.edit('Allene', () => { allene.updateBond(allene.bondBetween(2, far.id)!.id, { order: 2 }); allene.updateAtom(far.id, { x: 2 * allene.style.bondLength, y: 0 }); });
+    expect(cleanUpOptions(allene, new Set(allene.atoms.keys()))[0].displays.get(allene.bondBetween(1, 2)!.id) ?? 'solid').toBe('solid');
     const same = drawn(false, 17);
     expect(cleanUpOptions(same, new Set(same.atoms.keys()))[0].displays.get(same.bondBetween(1, 2)!.id) ?? 'solid').toBe('solid');
   });

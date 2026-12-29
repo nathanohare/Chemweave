@@ -651,7 +651,9 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     // (one whose drawing gave no sides, both groups of an end on one side of its line: laid out as it comes, and crossed where that would give it an E or Z)
     if (open && !given?.has(bid)) {
       const twins = (e: number, far: number, on: number[]) => on.length === 2 && sameEndGroup(doc, ids[e], ids[on[0]], ids[on[1]], ids[far]);
-      if (ringSize(cov, i, j) >= 8 && !twins(i, j, ni) && !twins(j, i, nj)) crossed.push([bid, 'wavy']);
+      // (nor an end of an allene, which has no E or Z)
+      const more = [i, j].some((e) => (doc.adj.get(ids[e]) ?? []).some((x) => x !== bid && doc.bonds.get(x)!.order === 2));
+      if (!more && ringSize(cov, i, j) >= 8 && !twins(i, j, ni) && !twins(j, i, nj)) crossed.push([bid, 'wavy']);
       continue;
     }
     const ri = Math.min(...ni), rj = Math.min(...nj);
@@ -747,7 +749,7 @@ function sameEndGroup(doc: Doc, e: number, x: number, y: number, far: number): b
       path.delete(n);
     }
     // (a methyl typed Me is the one drawn as a line's end)
-    return `(${a.z}|${/^(?:Me|CH3|H3C)$/.test(a.label ?? '') ? '' : a.label ?? ''}|${a.charge ?? 0}|${a.isotope ?? 0}|${a.radical ?? 0}${kids.sort().join('')})`;
+    return `(${a.z}|${/^(?:Me|CH3|H3C)$/.test(a.label ?? '') ? '' : a.label ?? ''}|${a.group ?? ''}|${a.charge ?? 0}|${a.isotope ?? 0}|${a.radical ?? 0}${kids.sort().join('')})`;
   };
   return key(x, e, new Set([x])) === key(y, e, new Set([y]));
 }

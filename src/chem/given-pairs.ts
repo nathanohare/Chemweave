@@ -283,7 +283,8 @@ function cobaltSuperoxide(g: MiniGraph, given: ReadonlySet<number>, more: number
   if (metals.length !== 1 || g.atoms[m].z !== 27) return false;
   const on = (i: number) => g.bonds.filter((b) => b.a === i || b.b === i), far = (b: { a: number; b: number }, i: number) => (b.a === i ? b.b : b.a);
   const held = on(m), ends = held.filter((b) => { const i = far(b, m), o = g.atoms[i]; return o.z === 8 && !o.charge && !o.hCount && on(i).length === 2 && on(i).every((x) => x.order === 1 && [8, 27].includes(g.atoms[far(x, i)].z)); });
-  if (ends.length !== 2) return false;
+  // (the two oxygens of one O2, not of two peroxides each held by one, CoCl2(OOMe)2)
+  if (ends.length !== 2 || !on(far(ends[0], m)).some((b) => far(b, far(ends[0], m)) === far(ends[1], m))) return false;
   const x = held.reduce((t, b) => t + (ends.includes(b) || given.has(far(b, m)) || b.order > 3 ? 0 : b.order), g.atoms[m].charge + (g.atoms[m].hCount ?? 0) + more);
   if (x !== 2) return false;
   const far2 = far(ends[1], m);

@@ -1068,7 +1068,8 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
   // (one with an amount or more in brackets, "PdCl2 (dppf)", or another counted ion, is a reagent too)
   const [piece, ...rest] = reagentPieces(text), next = rest[0], amount = (p: ReagentPiece) => p.equiv !== undefined || p.conc !== undefined;
   // (so is one that can't be read, "XPhos" or "2 M NaOH": only a condition or a yield is left off)
-  const left = (p: ReagentPiece) => !amount(p) && (isCondition(p.name) || isStepResult(p.name) || NO_REAGENT.test(p.name));
+  // (nor is another counted ion a condition: 2 K+ is no temperature)
+  const left = (p: ReagentPiece) => !amount(p) && !ionWithCount(withoutPhase(p.name)) && (isCondition(p.name) || isStepResult(p.name) || NO_REAGENT.test(p.name));
   const ion = (piece && amount(piece)) || !rest.every(left) ? null : countedIon(withoutPhase(text));
   if (ion) return ion;
   return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readReagent(piece.name);

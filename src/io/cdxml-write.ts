@@ -1765,7 +1765,7 @@ class CdxmlWriter {
     }
     n.removeAttribute('Element');
     n.setAttribute('NodeType', toks.length === 1 && toks[0].kind === 'nick' && toks[0].count <= 1 ? 'Nickname' : 'Fragment');
-    const read = a.group ? g : givenPairs(g, label, { files: true, ext: ext - later, later: laterAt }) ?? g;
+    const read = a.group ? g : givenPairs(g, label, { files: true, ext: ext - later, later: laterAt, charge: a.charge }) ?? g;
     // (the charge beside the label is on one of the group's atoms, as in a molfile: another program reads the inner atoms)
     const inner = a.group || bridge || diatomic ? read : withLabelCharge(read, label, a.charge, ext - later, labelChargeOnRing(this.doc, a) ? 0 : undefined);
     n.insertBefore(this.innerFragment(a, inner, donations, joins, !!bridge), n.firstChild);
