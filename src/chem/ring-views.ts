@@ -373,7 +373,9 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
       // a wavy bond from the ring atom: either face (the configuration is not given)
       for (const x of here) {
         const b = doc.bonds.get(x.bond)!;
-        if (unknownFrom(doc, b, vr.ring[i]) || unsaid(doc, b, vr.ring[i])) { out.set(x.first, 0); continue; }
+        if (unknownFrom(doc, b, vr.ring[i])) { out.set(x.first, 0); continue; }
+        // (nor that of a ring S=O the shape was given with none, unless a wedge drawn on a ring bond since says it)
+        if (unsaid(doc, b, vr.ring[i])) { out.set(x.first, (saidSince(doc, vr.ring[i], here) * (out.get(x.first) ?? 0)) as Face); continue; }
         // a group starting with a double bond (vinyl, acyl, carboxyl), whose place the chair took
         // with no face given, given its face by a wedge drawn on its bond since: the wedge says the
         // face, as on the flat ring (toward the reader is the face the ring is seen from), not the
@@ -431,6 +433,19 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
     });
   }
   return out;
+}
+
+/**
+ * Whether a wedge drawn along the ring from a ring atom whose groups' places (`here`) say nothing by themselves, a chair's S=O,
+ * gives the hand those places show (1) or the other one (−1); 0 with no such wedge, or one that can't be read.
+ */
+function saidSince(doc: Doc, at: number, here: ViewRing['subs']): 1 | -1 | 0 {
+  const own = here.map((x) => x.bond);
+  if (own.some((id) => unknownFrom(doc, doc.bonds.get(id)!, at))) return 0;
+  const b = (doc.adj.get(at) ?? []).map((id) => doc.bonds.get(id)!).find((x) => !own.includes(x.id) && wedgeFrom(doc, x, at) !== 0);
+  if (!b) return 0;
+  const drawnAs = drawnHand(doc, at, b.id, wedgeFrom(doc, b, at) > 0), deep = depthHand(doc, at);
+  return !drawnAs || !deep ? 0 : drawnAs === deep ? 1 : -1;
 }
 
 /**
@@ -637,7 +652,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       // flat wedges a single bond of the atom for it as for any centre, drawnDepthWedges: the ring bond's
       // stereo bond, drawn for the flat ring, can read the other way at the shape's places, a boat's
       // bow S-oxide; coordinators #1172)
-      return (sb.order === 1 || (fromShape && !sb.faceGuessed) || (view !== 'flat' && !sb.faceGuessed)) && !outsideValence(sb);
+      return (sb.order === 1 || fromShape || view !== 'flat') && !outsideValence(sb);
     });
     if (shown) { bonds.set(bid, { display: 'solid', a1: b.a1, a2: b.a2 }); redrawn.add(bid); }
   }
@@ -677,7 +692,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       // (not when the shape put the =O there with no face given, or a group beside it is wavy: the
       // configuration is not known)
       if (!real.has(id)) return;
-      const oxo = here.find((x) => { const b = doc.bonds.get(x.bond)!; return b.order !== 1 && !outsideValence(b) && !b.faceGuessed && (faces.get(x.first) ?? 0) !== 0; });
+      const oxo = here.find((x) => { const b = doc.bonds.get(x.bond)!; return b.order !== 1 && !outsideValence(b) && (faces.get(x.first) ?? 0) !== 0; });
       if (!oxo || here.some((x) => { const b = doc.bonds.get(x.bond)!; return b.order === 1 && !outsideValence(b) && ((faces.get(x.first) ?? 0) !== 0 || unknownFrom(doc, b, id)); })) return;
       const n = vr.ring.length;
       const ringBondTo = (j: number) => [...(doc.adj.get(id) ?? [])].map((bid) => doc.bonds.get(bid)!).find((b) => (b.a1 === vr.ring[j] || b.a2 === vr.ring[j]) && (b.a1 === id || b.a2 === id));

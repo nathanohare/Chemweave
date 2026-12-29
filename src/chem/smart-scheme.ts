@@ -860,9 +860,11 @@ export function removeSlot(doc: Doc, m: Measure, frameId: number, k: number): bo
   if (read.net || read.tree) {
     const into = read.links.find((l) => l.to === k), out = read.links.find((l) => l.from === k);
     const drop = (out ?? into)!;
-    // (the step into it takes the place of the one out of it, also where that one turns with a step of another loop)
-    const stays = (id: number) => (id === drop.arrow.id && into && out ? into.arrow.id : id);
-    const pairs = meshPairs(read)?.map(([a, b]): [number, number] => [stays(a), stays(b)]).filter(([a, b]) => a !== b && a !== drop.arrow.id && b !== drop.arrow.id);
+    // (the step into it takes the place of the one out of it, also where that one turns with a step of another loop,
+    // unless it turns with one already: two loops at one step would lie on each other)
+    const all = meshPairs(read), via = into && out && !all?.some((q) => q.includes(into.arrow.id)) ? into.arrow.id : drop.arrow.id;
+    const stays = (id: number) => (id === drop.arrow.id ? via : id);
+    const pairs = all?.map(([a, b]): [number, number] => [stays(a), stays(b)]).filter((q) => !q.includes(drop.arrow.id));
     // the step out of it goes, and the step into it leads on to the next species (at the end of a branch its one step goes)
     dropSteps(doc, frameId, read, [drop], new Set([k]));
     if (into && out) doc.updateArrow(into.arrow.id, { step: roles(read.slots[into.from], read.slots[out.to], into, { products: out.arrow.step?.products }) });
@@ -1906,7 +1908,7 @@ export function refitSmart(doc: Doc, before: ReadonlyMap<string, Entity | null>,
     }
     if (read.net) { refitNet(doc, read, gap, before, !!s.smart.reagentArrows, keepStructures); continue; }
     // (the first arrow of each later row comes from the row's left edge, not from the species before it)
-    const per = read.chain && s.smart.layout === 'rows' ? s.smart.perRow ?? 0 : 0;
+    const per = read.chain && s.smart.layout === 'rows' ? s.smart.perRow ?? 3 : 0;
     for (const l of read.links) refitLink(doc, read, l, gap, before, keepStructures, per > 0 && l.from > 0 && l.from % per === 0);
   }
 }
@@ -1935,7 +1937,7 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
   const fwd = r.headStyle !== 'none' || r.tailStyle === 'none';
   const start = fwd ? r.tail : r.head, end = fwd ? r.head : r.tail;
   // (where it does come from there, left of the species before last, and was not run by hand from the last one)
-  const edge = rowStart && !curved && Math.abs(end.y - start.y) < 0.1 * (end.x - start.x) && start.x < mid(read.slots[l.from - 1].box).x;
+  const edge = rowStart && !curved && end.x > start.x && start.x < mid(read.slots[l.from - 1].box).x;
   if (edge && !slotTouched(b, before)) return;
   const tail = edge ? { ...start } : leave(pa, pb, a.box, gap), head = leave(pb, edge ? start : pa, b.box, gap);
   const was = arrowMid(r);

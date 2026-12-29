@@ -13,15 +13,19 @@ import type { Rect, Vec } from '../geom';
 export function freeSpace(doc: Doc, w: number, h: number, near: Vec, margin: number): Vec {
   const b = doc.bounds();
   if (!b) return near;
-  const cell = Math.max(1, margin / 2);
-  // the grid covers the drawing and the place asked for, with room for the rectangle all round
-  // (and a little more: a tall one just fitted above or below touched the drawing, and went to its far end)
-  const pad = Math.max(w, h) + 3 * margin;
-  const ox = Math.min(b.x1, near.x) - pad, oy = Math.min(b.y1, near.y) - pad;
-  const gw = Math.ceil((Math.max(b.x2, near.x) + pad - ox) / cell) + 1;
-  const gh = Math.ceil((Math.max(b.y2, near.y) + pad - oy) / cell) + 1;
-  // a drawing too spread out for a grid: below everything
-  if (gw * gh > 4e6) return { x: near.x, y: b.y2 + margin + h / 2 };
+  let cell = Math.max(1, margin / 2), ox = 0, oy = 0, gw = 0, gh = 0;
+  // (a drawing too spread out for a grid this fine takes a coarser one)
+  for (let tries = 0; tries < 60; tries++) {
+    // the grid covers the drawing and the place asked for, with room for the rectangle all round
+    // (and a little more: a tall one just fitted above or below touched the drawing, and went to its far end)
+    const pad = Math.max(w, h) + 2 * margin + Math.max(margin, 2 * cell);
+    ox = Math.min(b.x1, near.x) - pad; oy = Math.min(b.y1, near.y) - pad;
+    gw = Math.ceil((Math.max(b.x2, near.x) + pad - ox) / cell) + 1;
+    gh = Math.ceil((Math.max(b.y2, near.y) + pad - oy) / cell) + 1;
+    if (gw * gh <= 4e6) break;
+    cell *= 1.5;
+  }
+  if (!(gw * gh <= 4e6)) return { x: near.x, y: b.y2 + margin + h / 2 };
   const used = new Uint8Array(gw * gh);
   const fill = (r: Rect) => {
     const i1 = Math.max(0, Math.floor((r.x1 - ox) / cell)), i2 = Math.min(gw - 1, Math.floor((r.x2 - ox) / cell));

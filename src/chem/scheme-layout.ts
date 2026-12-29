@@ -340,6 +340,13 @@ export function compoundLabels(items: Item[], doc: Doc, bond: number): Map<Item,
   return labels;
 }
 
+/** The texts under each structure that move with it (labelsOf), less a short condition of another arrow, which stays with that arrow. */
+export function numbersOf(items: Item[], used: Set<Item>, doc: Doc, bond: number): Map<Item, Item[]> {
+  const labels = labelsOf(items, used, doc, bond);
+  if (labels.size) takeArrowTexts(labels, arrowTexts(items, doc, bond));
+  return labels;
+}
+
 /** Takes what an arrow has as its text (arrowTexts) out of the numbers under each structure, unless the structure is itself over or under that arrow. */
 function takeArrowTexts(labels: Map<Item, Item[]>, away: ReadonlyMap<string, ReadonlySet<string>>): void {
   if (!away.size) return;
@@ -500,9 +507,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
 
   const used = new Set<Item>();
   for (const { roles } of steps) for (const k of ['reactants', 'products', 'above', 'below', 'plusses'] as const) for (const ref of roles[k] ?? []) { const it = find(ref); if (it) used.add(it); }
-  const labels = labelsOf(items, used, doc, bond);
-  // (a short condition of an arrow that is not being laid out is that arrow's, not the number of the structure over it)
-  if (labels.size) takeArrowTexts(labels, arrowTexts(items, doc, bond));
+  const labels = numbersOf(items, used, doc, bond);
 
   // steps in order: a step whose starting material is another's product comes after it
   const producedBy = new Map<Item, Step>();
