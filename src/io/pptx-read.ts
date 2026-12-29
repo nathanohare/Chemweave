@@ -1632,7 +1632,8 @@ class Reader {
       const like = this.longPrints.get(short) ?? [], had = like.find(([text]) => text === v);
       if (had) return had[1];
       const p = bytesHash(new TextEncoder().encode(v));
-      this.longPrints.set(short, [...like, [v, p]]);
+      // (few to a sample: texts made to be alike there would each be compared with all the others)
+      if (like.length < 8) this.longPrints.set(short, [...like, [v, p]]);
       return p;
     });
   }
