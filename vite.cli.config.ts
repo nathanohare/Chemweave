@@ -21,9 +21,9 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'node20',
     minify: false,
-    rollupOptions: {
+    rolldownOptions: {
       external: ['@rdkit/rdkit', 'jsdom'],
-      output: { entryFileNames: 'chemweave.mjs', banner: '#!/usr/bin/env node', inlineDynamicImports: true },
+      output: { entryFileNames: 'chemweave.mjs', banner: '#!/usr/bin/env node', codeSplitting: false },
     },
   },
   ssr: { noExternal: true, external: ['@rdkit/rdkit', 'jsdom'] },
