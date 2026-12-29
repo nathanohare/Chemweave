@@ -115,7 +115,7 @@ export function centreRank(doc: Doc, id: number): 0 | 1 | 2 {
   return others + masses.size >= 3 && !alike ? 2 : 1;
 }
 /** Elements whose three bonds and lone pair hold still: P, S, As, Se, Sb and Te. */
-const PYRAMIDAL = new Set([15, 16, 33, 34, 51, 52]);
+export const PYRAMIDAL: ReadonlySet<number> = new Set([15, 16, 33, 34, 51, 52]);
 /** Whether an atom's double bond goes on to another at its far end, as an allene's. */
 const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).some((bid) => {
   const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;

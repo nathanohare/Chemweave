@@ -14,7 +14,7 @@ import { drawnCisRing } from './stereo-ring';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, groupBeyondText, isGenericLabel, isOwnName, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph, oxoanionOxygens, wholeNitrate, startsWithOxide } from './labels';
 import { arrowStart, unsaidWedges } from './label-sides';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
-import { onContactsOnly, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
+import { onContactsOnly, PYRAMIDAL, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { ringsThroughBond } from './rings-through-bond';
 import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
@@ -974,6 +974,65 @@ function axisWedge(doc: Doc, a: Atom): number | undefined {
   return bonded === 3 && others.some((b) => b.order === 1.5 || b.order === 2) && others.every((b) => ringsThroughBond(doc, b.id).length) ? wedge.id : undefined;
 }
 
+/** The bonds of an atom's three whose wedge or hash reads as drawn, its other two and its lone pair or hydrogen behind: all of them, or the two beside a gap of half a turn or more. */
+function besideGap(atoms: readonly MAtom[], k: number, three: readonly MBond[]): MBond[] {
+  const angle = (b: MBond) => { const o = atoms[b.a === k ? b.b : b.a]; return Math.atan2(o.y - atoms[k].y, o.x - atoms[k].x); };
+  const round = [...three].sort((p, q) => angle(p) - angle(q));
+  let wide = 0, gap = -1;
+  for (let i = 0; i < 3; i++) {
+    // (two bonds drawn one over the other leave no gap between them, not the widest)
+    const g = ((angle(round[(i + 1) % 3]) - angle(round[i])) + 2 * Math.PI) % (2 * Math.PI);
+    if (g > gap) { gap = g; wide = i; }
+  }
+  // (a gap a degree short of half a turn is one to the engine)
+  return gap >= Math.PI - 0.02 ? [round[wide], round[(wide + 1) % 3]] : round;
+}
+
+/**
+ * The engine gets a phosphine, a sulfoxide or the like without its dative bond, and would guess from the three bonds left where
+ * the lone pair is: with the metal across from the wedge, on the wrong side. The wedges are drawn with four bonds, so they are
+ * read with all four here, and written as the one wedge or hash on the three that means the same.
+ */
+function marksWithoutAcceptor(doc: Doc, ids: readonly number[], inSet: ReadonlySet<number>, atoms: readonly MAtom[], bonds: MBond[], attach: ReadonlyMap<number, number>, written: ReadonlyMap<number, unknown>, moved: (id: number) => boolean, onAtom: (id: number, b: Bond) => boolean): void {
+  const given: { k: number; toward: { x: number; y: number } }[] = [], at = new Map<number, MBond[]>();
+  for (const id of ids) {
+    if (!PYRAMIDAL.has(doc.atoms.get(id)!.z)) continue;
+    // (not one from another atom of its label, the O of S(O))
+    const left = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.display === 'dative' && !written.has(b.id) && onAtom(id, b));
+    const k = attach.get(id), b = left[0];
+    if (k === undefined || left.length !== 1 || (b.a1 !== id && !isMetalAtom(doc.atoms.get(b.a1)))) continue;
+    // (of the ligand alone, SMILES of a selection without its metal: where the metal is drawn, unless the ligand is a chair laid out flat)
+    const a = doc.atoms.get(id)!, m = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, to = inSet.has(m.id) ? attach.get(m.id) : undefined;
+    if (to === undefined && moved(id)) continue;
+    given.push({ k, toward: to === undefined ? { x: m.x - a.x, y: a.y - m.y } : { x: atoms[to].x - atoms[k].x, y: atoms[to].y - atoms[k].y } });
+    at.set(k, []);
+  }
+  if (!given.length) return;
+  for (const b of bonds) { at.get(b.a)?.push(b); at.get(b.b)?.push(b); }
+  for (const { k, toward } of given) {
+    const mine = at.get(k)!, marks = mine.filter((b) => b.a === k && b.stereo);
+    if (mine.length !== 3 || mine.some((b) => b.order > 3 || b.endpts) || !marks.length || marks.some((b) => b.stereo !== 1 && b.stereo !== 6)) continue;
+    const unit = ({ x, y }: { x: number; y: number }) => { const l = Math.hypot(x, y); return { x: x / l, y: y / l }; };
+    const way = (j: number) => unit({ x: atoms[j].x - atoms[k].x, y: atoms[j].y - atoms[k].y });
+    const metal = unit(toward), may = besideGap(atoms, k, mine);
+    // (each mark alone: up, the other three go round it as they are drawn; the three bonds in the order they go round, seen from the front)
+    const angle = (b: MBond) => { const v = way(b.a === k ? b.b : b.a); return Math.atan2(v.y, v.x); };
+    const round = [...mine].sort((p, q) => angle(p) - angle(q));
+    const senses = marks.map((m) => {
+      const i = round.indexOf(m), [p, q] = [1, 2].map((n) => { const b = round[(i + n) % 3]; return way(b.a === k ? b.b : b.a); });
+      const turn = (q.x - p.x) * (metal.y - p.y) - (q.y - p.y) * (metal.x - p.x);
+      return !(Math.abs(turn) > 1e-6) ? 0 : Math.sign(turn) * (m.stereo === 1 ? 1 : -1);
+    });
+    // (marks that say different things, a wedge across from a hash, stay as they are drawn)
+    if (!senses[0] || senses.some((x) => x !== senses[0])) continue;
+    const pick = may.find((b) => b.order === 1 && (b.a === k || !b.stereo));
+    if (!pick) continue;
+    for (const m of marks) m.stereo = 0;
+    if (pick.b === k) [pick.a, pick.b] = [k, pick.a];
+    pick.stereo = senses[0] > 0 ? 1 : 6;
+  }
+}
+
 /**
  * The atoms joined to one another that a metal has a partial bond to each of, two or more, and those bonds. Of three or
  * more, none is a hydrogen: an alkene and a C–H beside it are two contacts, and one hapto bond from all three would
@@ -1922,15 +1981,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (mine.length !== 3 || mine.some((b) => b.order !== 1 || b.endpts) || mine.some((b) => b.a === k && b.stereo)) continue;
     // With the three bonds within half a turn (a bridgehead drawn in perspective, a T), a hash on
     // the middle one reads the other way round: one of the two beside the widest gap is used.
-    const angle = (b: MBond) => { const o = atoms[b.a === k ? b.b : b.a]; return Math.atan2(o.y - atoms[k].y, o.x - atoms[k].x); };
-    const round = [...mine].sort((p, q) => angle(p) - angle(q));
-    let wide = 0, gap = -1;
-    for (let i = 0; i < 3; i++) {
-      // (two bonds drawn one over the other leave no gap between them, not the widest)
-      const g = ((angle(round[(i + 1) % 3]) - angle(round[i])) + 2 * Math.PI) % (2 * Math.PI);
-      if (g > gap) { gap = g; wide = i; }
-    }
-    const may = gap >= Math.PI - 1e-6 ? [round[wide], round[(wide + 1) % 3]] : round;
+    const may = besideGap(atoms, k, mine);
     // (a bond to an atom that is itself marked is left to that atom's mark, when there's another)
     const marked = (i: number) => map[i] >= 0 && !!doc.atoms.get(map[i])?.hDot;
     const free = may.filter((b) => !b.stereo);
@@ -1941,6 +1992,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (pick.b === k) [pick.a, pick.b] = [k, pick.a];
     pick.stereo = hDot === 'dot' ? 6 : 1;
   }
+  if (!files && !opts.coordination) marksWithoutAcceptor(doc, ids, inSet, atoms, bonds, attach, bondAt,
+    (id) => !!stand && [id, ...doc.neighbors(id).map((n) => n.id)].some((n) => stand.moves.has(n)), (id, b) => endOf(id, b) === attach.get(id));
   // a double bond drawn in perspective (turned in 3-D, or beside a chair or boat) has its E or Z
   // read from its atoms' depths, where the picture seen edge-on can't tell it (coordinators #795);
   // a saved or copied molfile too (MOL, SDF, RXN, CML), which another program reads E or Z from
