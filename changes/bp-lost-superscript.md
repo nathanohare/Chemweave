@@ -1,0 +1,1 @@
+Fixed: A boiling point written as "bp10-3" (10⁻³ mmHg with the raised digits lost) or "bp10⁻³" is no longer read as measured at 10 mmHg or at normal pressure, so no wrong boiling point is shown for it.

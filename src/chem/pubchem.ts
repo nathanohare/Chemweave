@@ -9,7 +9,7 @@ const PUG = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug';
 const VIEW = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound';
 export const PUBCHEM_HOST = 'pubchem.ncbi.nlm.nih.gov';
 
-import { readMeltingPoint } from './bench';
+import { ownBoiling, ownTemperature, readDensity, readMeltingPoint } from './bench';
 import { meltsNot, plainDegrees } from './source-values';
 import { normalBoilingText } from './boiling-point';
 import { trimEndChars } from '../text/space-runs';
@@ -246,10 +246,32 @@ export interface Compound {
   refractiveIndex?: string[];
 }
 
-/** The first boiling points as written, with the one at normal pressure among them when a later source gives it. */
-function boilingTexts(view: unknown): string[] {
-  const all = readValues(view, 20), first = all.slice(0, 3), normal = normalBoilingText(all);
-  return normal === undefined || first.includes(normal) ? first : [normal, ...first.slice(0, 2)];
+/** How many of a heading's values are read, to choose among (a limit on the work, not on what is listed). */
+const MOST_READ = 20;
+/** How many of them the Analysis panel lists. */
+const LISTED = 3;
+
+/** The texts `isOwn` holds for first, the others after them, each in PubChem's order: so that a solution's value never takes the place of the compound's own in a list cut short. */
+function ownFirst(texts: string[], isOwn: (t: string) => boolean): string[] {
+  const own: string[] = [], others: string[] = [];
+  for (const t of texts) (isOwn(t) ? own : others).push(t);
+  return [...own, ...others];
+}
+
+/** The boiling point to show for the compound, as its source writes it: the one at normal pressure, a solution's only when there is no other. */
+function boilingText(all: string[], smiles: string): string | undefined {
+  // (chosen by what is the compound's own in each text, "200 °C; 88% solution: 110 °C at 760 mm Hg", and given whole)
+  const own = all.map((t) => ({ t, own: ownBoiling(t, smiles) })).filter((x) => x.own);
+  if (!own.length) return normalBoilingText(all);
+  const normal = normalBoilingText(own.map((x) => x.own));
+  return own.find((x) => x.own === normal)?.t;
+}
+
+/** The first boiling points as written, solutions' last, with the one at normal pressure among them when a later source gives it. */
+function boilingTexts(view: unknown, smiles: string): string[] {
+  const all = readValues(view, MOST_READ), normal = boilingText(all, smiles);
+  const first = ownFirst(all, (t) => !!ownBoiling(t, smiles)).slice(0, LISTED);
+  return normal === undefined || first.includes(normal) ? first : [normal, ...first.slice(0, LISTED - 1)];
 }
 
 /** Whether a source's text gives only the temperature the compound loses its water at, or a glass transition. */
@@ -259,14 +281,18 @@ function noMelting(t: string): boolean {
   return all.some((m) => meltsNot(trimEndChars(p.slice(0, m.index), '0123456789.'), p.slice(m.index + m[0].length))) && readMeltingPoint([t]) === null;
 }
 
-/** The first melting points as written, those that are none last: not "loses 2H2O at 120 °C" first while another source gives one. */
+/** The first melting points as written, those that are none last: not "loses 2H2O at 120 °C", or a solution's, first while another source gives one. */
 function meltingTexts(view: unknown): string[] {
-  const all = readValues(view, 20);
-  return [...all.filter((t) => !noMelting(t)), ...all.filter(noMelting)].slice(0, 3);
+  return ownFirst(readValues(view, MOST_READ), (t) => { const own = ownTemperature(t); return !!own && !noMelting(own); }).slice(0, LISTED);
 }
 
-/** Everything the Analysis panel shows for a compound, by its PubChem number. */
-export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch): Promise<Compound> {
+/** The first densities as written, those that aren't the compound's own last: a solution's, a gas's, or only words. */
+function densityTexts(view: unknown, title: string): string[] {
+  return ownFirst(readValues(view, MOST_READ), (t) => readDensity([t], title) !== null).slice(0, LISTED);
+}
+
+/** Everything the Analysis panel shows for a compound, by its PubChem number; `smiles`, its structure, tells a salt's own boiling point from its solution's. */
+export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch, smiles = ''): Promise<Compound> {
   const props = (await get(`${PUG}/compound/cid/${cid}/property/Title,IUPACName/JSON`, fetchFn)) as { PropertyTable?: { Properties?: Record<string, unknown>[] } } | null;
   const p = props?.PropertyTable?.Properties?.[0] ?? {};
   const syn = (await get(`${PUG}/compound/cid/${cid}/synonyms/JSON`, fetchFn)) as { InformationList?: { Information?: { Synonym?: string[] }[] } } | null;
@@ -275,18 +301,20 @@ export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch): Prom
   const got: unknown[] = [];
   for (const h of ['GHS Classification', 'Melting Point', 'Boiling Point', 'Density', 'Vapor Pressure', 'Flash Point', 'Refractive Index']) got.push(await view(h));
   const [ghs, mp, bp, density, vp, flash, ri] = got;
+  const title = typeof p.Title === 'string' ? p.Title : '';
   return {
     cid,
-    title: typeof p.Title === 'string' ? p.Title : '',
+    title,
     iupac: typeof p.IUPACName === 'string' ? p.IUPACName : '',
     cas: casNumbers(syn?.InformationList?.Information?.[0]?.Synonym ?? []),
     hazards: readHazards(ghs),
     meltingPoint: meltingTexts(mp),
-    boilingPoint: boilingTexts(bp),
-    density: readValues(density),
-    vaporPressure: readValues(vp),
-    flashPoint: readValues(flash),
-    refractiveIndex: readValues(ri),
+    boilingPoint: boilingTexts(bp, smiles),
+    density: densityTexts(density, title),
+    // (not listed anywhere, only read: all of them, since the readers pass over a solution's)
+    vaporPressure: readValues(vp, MOST_READ),
+    flashPoint: readValues(flash, MOST_READ),
+    refractiveIndex: readValues(ri, MOST_READ),
   };
 }
 
@@ -345,8 +373,8 @@ export async function pubchemCard(q: { name: string } | { smiles: string } | { c
   if (measured) {
     const view = (heading: string) => get(`${VIEW}/${cid}/JSON?heading=${encodeURIComponent(heading)}`, fetchFn);
     put('Melting point', meltingTexts(await view('Melting Point'))[0]);
-    put('Boiling point', normalBoilingText(readValues(await view('Boiling Point'), 20)));
-    put('Density', readValues(await view('Density'), 1)[0]);
+    put('Boiling point', boilingText(readValues(await view('Boiling Point'), MOST_READ), smilesOf(p) ?? ''));
+    put('Density', densityTexts(await view('Density'), title)[0]);
     const hz = readHazards(await view('GHS Classification'));
     put('GHS signal', hz.signal ?? undefined);
     put('Hazard statements', hz.statements.map((s) => s.code).join(', '));

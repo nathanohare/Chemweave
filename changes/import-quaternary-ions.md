@@ -1,0 +1,1 @@
+Fixed: SI Project: Import SI reads the HRMS of a quaternary ammonium, phosphonium, sulfonium or borate ion printed with its groups, such as C₁₆H₃₃N(CH₃)₃⁺, as [M]⁺ of the ion, not as [M+H]⁺ of a neutral amine. A formula that could be either gets a warning, and a boronic acid's ion with hydroxide or methoxide on its boron, such as C₆H₅B(OH)₃⁻, is read as [M+OH]⁻ or [M+OCH₃]⁻.

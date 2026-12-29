@@ -154,11 +154,59 @@ export function aloneInBrackets(text: string, at: number, end: number): boolean 
   return /^\s?[)\]]/.test(text.slice(end, end + 2)) && /[([]\s?$/.test(text.slice(Math.max(0, at - 2), at)) && !/(?:^|[^A-Za-z])(?:[der]\.?\s?r\.?|[EZ]\s?\/\s?[EZ])\s?[=:]?\s?[([]\s?$/i.test(text.slice(Math.max(0, at - 16), at));
 }
 
+/** A label, brackets with a ratio in them, what joins them to what comes next, and the ratio after them: "er (90:10, hexanes/iPrOH) = 97:3". */
+const OUTSIDE = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.?|(?:enantio|diastereo)meric\sratios?)(?![A-Za-z]))\s?([([](?:[^()[\]]|\([^()]{0,40}\)){1,160}[)\]])\s?((?:[=:]|of|(?:is|was)(?:\s(?:determined|found|measured)\s(?:to\sbe|as))?)\s?)?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?(?:[:/]|to)\s?\d{1,3}(?:[.,]\d{1,3})?){1,6})(?!\.?\d|\s?[%/:]|[A-Za-z])/gi;
+/** An eluent in a text: a solvent's name, or the word. (OTHER_NEXT ends with the same list: keep the two the same.) */
+const ELUENT_WORD = /hex|hept|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|MeCN|acetonitrile|CH3CN|CH2Cl2|DCM|MTBE|TBME|CO2|water|H2O|THF|dioxane|acetone|toluene|CHCl3|Et2O|\bether|petrol|PE\s?[/:]\s?EA|solvent|eluent/i;
+/** What else says that a ratio in brackets is an eluent's: the column or the flow rate beside it, "er (90:10, Chiralpak AD-H) = 97:3". */
+const COLUMN_WORD = /Chiral(?:pak|cel)|mL\s?(?:\/\s?min|min)/i;
+/** What after a ratio says that it is one of another time, "5:1 before chromatography", "80:20 (crude)"; not of one written after it, "97:3 (crude: 80:20)". */
+const EARLIER_NEXT = /^\s?[([]?[^()[\].,;:]{0,20}\b(?:before(?!\sand\safter)|prior|crude)\b(?![^()[\].;]{0,40}\d\s?[:/]\s?\d)/i;
+/**
+ * What stands after the label's own ratio: the end, punctuation, how it was measured or what was done before it, or another value; not a word
+ * that says what else it is a ratio of, "20:1 E:Z", "4:1 l/b", "1:1 keto:enol", "3:2 (major:minor)", "1:1 with racemate".
+ */
+const OWN_NEXT = /^\s?(?:$|[.,;)\]|=]|[([]\s?(?!major|minor|[A-Za-z]{1,8}\s?[:/]\s?[A-Za-z]{1,8}\s?[)\]])|[([]\s?[SR]\s?[:/]|\d|[<>≥≤~≈]|(?:e|d)\.?\s?r(?![A-Za-z])|(?:enantio|diastereo)|(?:by|via|on|at|as|using|from|for|and|(?:together|along)\swith\sthe|before\sand\safter|HPLC|UPLC|SFC|GC|NMR|chiral|determined|measured|t\s?R|tr|λ|R\s?[:/]\s?S|S\s?[:/]\s?R|after\s(?:an?\s|one\s|two\s|single\s){0,2}(?:re)?(?:crystalli|triturat|purif|chromatog|column|work))(?![a-z]{0,2}\s?[:/]\s?[a-z]))/i;
+/** What after a ratio says that it is of something else: "1:1 mixture of rotamers", "2:1 THF/H2O", "3:1 E/Z". */
+const OTHER_NEXT = /^\s?(?:(?:v\/v|(?:inseparable\s)?mixture\sof|of)\s){0,2}(?:(?:amide\s|carbamate\s)?(?:rotamer|rotational|conform|tautomer|regioisomer)|E\s?\/\s?Z|Z\s?\/\s?E|(?:cis|trans|syn|anti|endo|exo)\s?[/:]|[\w-]{0,8}(?:hex|hept|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|MeCN|acetonitrile|CH3CN|CH2Cl2|DCM|MTBE|TBME|CO2|water|H2O|THF|dioxane|acetone|toluene|CHCl3|Et2O|\bether|petrol|PE\s?[/:]\s?EA|solvent|eluent))/i;
+/**
+ * The text with a ratio after its label's brackets put before them, where the ratio in the brackets is the eluent's:
+ * "er (90:10, hexanes/iPrOH) = 97:3" as "er = 97:3 (90:10, hexanes/iPrOH)" (as many characters).
+ * `cell`: of a table's cell, where the brackets are blanked out, as any ratio or number left in one would be read.
+ */
+export function outsideRatios(text: string, cell = false): string {
+  if (!/[)\]]\s?(?:[=:<>≥≤\d]|of|is|was)/i.test(text)) return text;
+  return text.replace(OUTSIDE, (m, label: string, inside: string, joint: string | undefined, ratio: string, at: number, all: string) => {
+    if (!/\d\s?[:/]\s?\d/.test(inside) || NOT_NOW.test(inside) || (/to/i.test(ratio) && !addsUp(ratio))) return m;
+    // (the ratio in the brackets is the label's own, "er (97:3) was 5:1 before recrystallization", unless they say that it is an eluent's)
+    const after = all.slice(at + m.length, at + m.length + NEXT_REACH);
+    if (!ELUENT_WORD.test(inside) && !(joint && COLUMN_WORD.test(inside))) return m;
+    if (EARLIER_NEXT.test(after) || OTHER_NEXT.test(after) || !OWN_NEXT.test(after) || (/^[^A-Za-z]?e/i.test(label) && /^\s?(?:mixture\sof\s)?diastereo/i.test(after))) return m;
+    // (nor another label's: "er (97:3, hexanes) = 10:1 dr")
+    const next = LABEL_NEXT.exec(after)?.[0].replace(/[^A-Za-z]/g, '').toLowerCase();
+    if (next && next[0] !== label.replace(/[^A-Za-z]/g, '')[0].toLowerCase()) return m;
+    // (with only a space or a colon between, the ratio must be no other label's, "er (90:10, hexanes) 10:1 dr", nor an eluent's, "er (97:3, hexanes) 90:10 iPrOH")
+    if (!joint || joint.startsWith(':')) {
+      if (!ratioAfterIsOwn(ratio.replace(/\/|to/gi, ':') + after, 0) || (/^\s?[([]?[\w-]/.test(after) && ELUENT_WORD.test(after.slice(0, 16)))) return m;
+      // (nor does a label with its ratio before it have another: "97:3 er (90:10, hexanes/iPrOH) 5:95")
+      const before = /(.{0,12}?)[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?(?:[:/]|to)\s?\d{1,3}(?:[.,]\d{1,3})?\s?[)\]]?\s?$/s.exec(all.slice(Math.max(0, at - 24), at + (/^[^A-Za-z]/.test(label) ? 1 : 0)));
+      if (before && !LABEL_LAST.test(before[1].replace(/[([]\s?$/, ''))) return m;
+    }
+    // (with a colon, as a cell's dr is read with no other: "dr (90:10, hexanes/EtOAc) = 20/1")
+    if (cell && !inside.includes('%')) return `${label}=${ratio.replace(/\//g, ':')}`.padEnd(m.length);
+    // (what room is left stays in the brackets, as the readers know one space at most round "="; with no space anywhere, "er(90:10,hexanes/iPrOH)97:3", their first comma makes the room)
+    const room = m.length - label.length - ratio.length - inside.length - 1;
+    if (room < 0) return `${label}=${ratio}${inside.replace(/[,;]/, '')}`.padEnd(m.length);
+    return `${label}${room > 1 ? ' ' : ''}=${room > 2 ? ' ' : ''}${ratio}${room > 0 ? ' ' : ''}${inside.slice(0, -1)}${' '.repeat(Math.max(0, room - 3))}${inside.slice(-1)}`;
+  });
+}
+
 /**
  * The text with an er written with a slash or "to", "97/3 er" or "er 97 to 3", as "97:3 er" (as many characters). `cell`: of a cell or
  * value of its own, where two numbers of 100 together are one without a label.
  */
-export function slashErs(text: string, cell: boolean | 'dr' = false): string {
+export function slashErs(textIn: string, cell: boolean | 'dr' = false): string {
+  const text = outsideRatios(textIn, !!cell);
   if (!/\/|to/i.test(text)) return text;
   // (the label first, "er 97/3", "e.r. = 97/3", "er (97/3)", "er of 97/3", "er (HPLC) 97/3", "e.r. (S/R = 3/97)")
   const first = text.replace(ER_FIRST, (m, before: string, sep: string, second: string) => {
@@ -178,8 +226,8 @@ export function slashErs(text: string, cell: boolean | 'dr' = false): string {
 }
 /** A label, how the ratio was measured in brackets or the words before it, and the ratio: "er (HPLC) 97:3", "er of 97:3". */
 const HOW_FIRST = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))(?:\s?(\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?![^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\))\s?(?:(?:[=:]|of|is|was)\s?)?|\s(?:of|is|was)\s)((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))/gi;
-/** A label and the ratio in brackets, with what else they say: "er (97:3)", "e.r. (S/R = 3:97)", "er (97:3, HPLC)". */
-const IN_BRACKETS = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))\s?(?:(?:[=:]|of|is|was)\s?)?[([]\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?(?:[,;]\s?([^()[\]]{1,60})|((?:by|via|determined)\s[^()[\]]{1,60}))?[)\]]/gi;
+/** A label and the ratio in brackets, with which way round it is and what else they say: "er (97:3)", "e.r. (S/R = 3:97)", "er (97:3, HPLC)". */
+const IN_BRACKETS = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))\s?(?:(?:[=:]|of|is|was)\s?)?[([]\s?(?:([SR]\s?[\/:]\s?[SR])\s?[=:]?\s?)?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?(?:[,;]\s?([^()[\]]{1,60})|((?:by|via|determined)\s[^()[\]]{1,60}))?[)\]]/gi;
 /** A label with how the ratio was measured before it in its brackets: "er (HPLC: 97:3)"; not an eluent's or another material's, "er (hexanes: 90:10)", "er (racemate: 50:50)". */
 const HOW_INSIDE = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))\s?[([]\s?((?:(?:by|via|chiral)\s){0,2}(?:[\d¹³⁹]{1,2}[HCFP]\s)?(?:HPLC|UPLC|SFC|GC|LC|NMR)(?:[\s-]MS)?(?:\sanalysis)?)\s?:\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?[)\]]/gi;
 /** The ratio in brackets before its label: "(97:3) er". */
@@ -189,12 +237,12 @@ const NOT_NOW = /\b(?:before|prior|crude|from|starting)\b/i;
 
 /**
  * The text with each dr and er in the form the readers know, as many characters: "10:1 D.R." as "10:1 d.r.", "er 97/3" as "er 97:3",
- * "er (97:3)" and "er of 97:3" as "er =97:3", "er (HPLC) 97:3" as "er=97:3 (HPLC)", "(97:3) er" as "97:3 er".
+ * "er (97:3)" and "er of 97:3" as "er =97:3", "er (HPLC) 97:3" as "er=97:3 (HPLC)", "er (S/R = 3:97)" as "er =3:97 (S/R)", "(97:3) er" as "97:3 er".
  */
 export function plainRatios(textIn: string): string {
   if (!/\d\s?(?::|\/|to)\s?\d/.test(textIn)) return textIn;
   const lower = (_m: string, before: string, label: string): string => before + label.toLowerCase();
-  const text = slashErs(textIn
+  const text = slashErs(outsideRatios(textIn)
     .replace(/(\d\s?(?:[:/]|to)\s?\d{1,3}(?:\.\d{1,3})?\s?[)\]]?\s?)([DE](?:\.\s?R\.|R(?!\.?[A-Za-z\d])))/g, lower)
     .replace(/((?:^|[^A-Za-z.]))([DE](?:\.\s?R\.|R\.?))(?=(?:\s?\([^()\d]{1,24}\))?\s?(?:[=:]|of\s|is\s|was\s)?\s?[([]?\s?(?:[SR]\s?[/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:[:/]|to)\s?\d)/g, lower));
   const put = (m: string, label: string, ratio: string, after: string): string => {
@@ -208,9 +256,12 @@ export function plainRatios(textIn: string): string {
   };
   return text
     .replace(HOW_FIRST, (m, label: string, how: string | undefined, ratio: string, at: number, all: string) => ((how && NOT_NOW.test(how)) || valued(all, at, label) || LABEL_NEXT.test(all.slice(at + m.length, at + m.length + 12)) ? m : put(m, label, ratio, how ? ` ${how}` : '')))
-    .replace(IN_BRACKETS, (m, label: string, ratio: string, more: string | undefined, by: string | undefined, at: number, all: string) => {
+    .replace(IN_BRACKETS, (m, label: string, order: string | undefined, ratio: string, more: string | undefined, by: string | undefined, at: number, all: string) => {
       const rest = (more ?? by ?? '').trim();
-      return valued(all, at, label) || NOT_NOW.test(rest) || /\d\s?:\s?\d/.test(rest) ? m : put(m, label, ratio, rest && `(${rest})`);
+      if (valued(all, at, label) || NOT_NOW.test(rest) || /\d\s?:\s?\d/.test(rest)) return m;
+      const way = order?.replace(/\s/g, ''), said = [way, rest].filter(Boolean).join(', '), out = put(m, label, ratio, said && `(${said})`);
+      // (with no room for its brackets, "er(S/R3:97)")
+      return out === m && way && !rest ? put(m, label, ratio, ` ${way}`) : out;
     })
     .replace(HOW_INSIDE, (m, label: string, how: string, ratio: string, at: number, all: string) => (valued(all, at, label) ? m : put(m, label, ratio, `(${how.trim()})`)))
     .replace(BRACKETS_FIRST, (m, ratio: string, at: number, all: string) => (labelHasOwn(all, at + m.length) || !aloneInBrackets(all, at + m.indexOf(ratio), at + m.indexOf(ratio) + ratio.length) ? m : ' '.repeat(m.length - ratio.length) + ratio));

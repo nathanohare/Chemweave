@@ -16,7 +16,7 @@
 import { trimEndChars } from '../text/space-runs';
 import { pdfSpans, readingTask } from './ms-read';
 import type { Span } from './ms-parse';
-import { isIdLabel, STEREO, type ImportPlan } from './si-import';
+import { capitalSeries, isIdLabel, STEREO, type ImportPlan } from './si-import';
 import { linePlain, shownPage, toLines } from './si-import-read';
 import type { ImportedFigure, ImportedSection } from './si-import-text';
 
@@ -173,10 +173,10 @@ function gapRegion(spans: Span[], headingBottom: number, textTop: number): Box |
 }
 
 /** The drawing above the compound's label in a scheme (see the top). */
-function labelRegion(spans: Span[], cid: string): Box | null {
+function labelRegion(spans: Span[], cid: string, series: ReadonlySet<string>): Box | null {
   const [left, right] = margins(spans);
   const width = right - left;
-  const labels = spans.filter((s) => isIdLabel(plainOf(s)));
+  const labels = spans.filter((s) => isIdLabel(plainOf(s), series));
   const mid = (s: Span): number => (s.y0 + s.y1) / 2;
   const cx = (s: Span): number => (s.x0 + s.x1) / 2;
   for (const lab of labels.filter((s) => idOf(s) === cid)) {
@@ -211,6 +211,7 @@ function labelRegion(spans: Span[], cid: string): Box | null {
  * how many were found.
  */
 export async function addPictures(pdf: PdfPages, plan: ImportPlan, progress?: (done: number, total: number) => boolean | void): Promise<number> {
+  const series = capitalSeries(plan.compounds.map((c) => c.cid));
   let found = 0;
   for (let k = 0; k < plan.compounds.length; k++) {
     if (progress?.(k, plan.compounds.length) === false) return found;      // (stopped)
@@ -230,7 +231,7 @@ export async function addPictures(pdf: PdfPages, plan: ImportPlan, progress?: (d
         for (const n of [page, page - 1]) {
           if (n < 1) continue;
           const spans = await pdf.spans(n);
-          const box = labelRegion(spans, c.cid);
+          const box = labelRegion(spans, c.cid, series);
           if (box && textInside(spans, box, c.cid) <= MAX_TEXT_CHARS) {
             picture = await pdf.cut(n, box);
             where = `above its label “${c.cid}” in a scheme`;
