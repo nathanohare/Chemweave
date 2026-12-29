@@ -10,7 +10,7 @@ import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
 import type { PictureWant } from './docx-write';
 import * as rt from '../richtext';
-import { acceptUnkept, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
+import { acceptUnkept, decide, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, atFirstColumn, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, samePaper, sectionsOf, withKeptFirst, type Section } from '../document/sections';
@@ -3186,12 +3186,32 @@ function looseEnds(x: { runs: TextRun[]; paras?: ParaStyle[] }, objects: DocText
   return out;
 }
 
+/**
+ * The document with each section break kept that Track Changes has as deleted (the paragraph mark before a section): RTF has
+ * no \par there to mark, and accepted, the break and its section's page settings would go.
+ */
+function keepSections(t: DocText): DocText {
+  const at: { n: number; move?: string }[] = [], moved = new Set<string>();
+  let n = 0, p = 0;
+  for (const r of t.runs) for (let k = 0; k < r.text.length; k++, n++) {
+    const rev = r.text[k] === '\n' && t.paras[++p]?.section ? parseRev(r.rev) : null;
+    if (rev?.kind === 'ins' && rev.move) moved.add(rev.move);
+    // (not one that was put in with Track Changes too: it is in neither the text before the changes nor the one after)
+    if (rev?.kind === 'del' && !rev.over) at.push({ n, move: rev.move });
+  }
+  // (nor one that was moved: it is where it went)
+  return at.filter((x) => !x.move || !moved.has(x.move)).reduce((d, x) => decide(d, false, x.n, x.n + 1), t);
+}
+
 /** The document as RTF. */
 export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Array> {
   // tracked insertions and deletions of text and paragraph marks are written as RTF's revision marks (\revised,
   // \deleted), in headers and footers as in the body, and so are a table's there: its rows are marked, as Word marks a table
   // deleted or inserted whole; another changed object, a paragraph mark that has no \par in the
-  // file (looseEnds), and formatting changes, which aren't written, are accepted, and said so
+  // file (looseEnds), and formatting changes, which aren't written, are accepted, and said so (a deleted section break is kept)
+  const whole = keepSections(t);
+  if (whole !== t) deps.warn?.(RTF_SECTION_NOTE);
+  t = whole;
   const loose = new WeakMap<object, Set<number>>(), objects = t.objects, tables = markedTables(t);
   const marked = (r: TextRun, ch: string, at: number, x: { runs: TextRun[]; paras?: ParaStyle[] }): boolean => {
     if (r.obj !== undefined) return tables.has(r.obj);
@@ -3251,6 +3271,9 @@ export const boxLen = (v: number | null | undefined, lo: number, or: number): nu
 
 /** Said when tracked changes RTF can't mark (formatting changes, and changes to a paragraph mark with no \par or an object that isn't a table) are accepted in a saved RTF file. */
 export const RTF_CHANGES_NOTE = 'Tracked formatting changes, and tracked changes to objects other than tables in the text and to paragraph marks beside a table or a section break, were accepted in the RTF file: save as .docx to keep them.';
+
+/** Said when a section break deleted with Track Changes, which RTF can't mark, is kept in a saved RTF file. */
+export const RTF_SECTION_NOTE = 'A section break deleted with Track Changes was kept in the RTF file, without its mark: save as .docx to keep the change.';
 
 /**
  * A tracked change's date and time as RTF's DTTM (RTF 1.9.1, Character Formatting Properties: \revdttmN;
