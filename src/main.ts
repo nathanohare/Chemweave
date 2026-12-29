@@ -100,7 +100,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
+import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
 import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
@@ -21441,7 +21441,7 @@ async function setRepeatGroup(): Promise<void> {
   doc.edit('Repeat Brackets', () => { on = labelBrackets(doc, br.map((s) => s.id), text); });
   editor.changed();
   if (!text) return;
-  const groups = everyRepeatGroup(doc).filter((x) => on.includes(x.label.id));
+  const groups = everyRepeatGroup(doc).filter((x, i, all) => on.includes(x.label.id) && all.findIndex((y) => y.label === x.label) === i);
   if (groups.length < on.length) flash('Couldn\'t find the bracket facing this one. Draw both brackets, facing each other, around the repeat unit.');
   else if (groups.some((g) => !g.inner.length)) flash('There are no atoms between these brackets.');
   else if (groups.length > 1) flash(`Labeled ${groups.length} repeat units.`);

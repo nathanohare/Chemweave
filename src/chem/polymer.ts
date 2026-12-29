@@ -383,13 +383,24 @@ export function visibleRepeatGroups(doc: Doc): RepeatGroup[] {
 }
 
 /**
+ * The groups whose brackets stay with a structure (moved, copied, kept in the library): every one, and beside them those it is read
+ * with, where a hidden bracket on top of one that shows takes its place among all of them. A bracket can be in two of these.
+ */
+export function keptRepeatGroups(doc: Doc): RepeatGroup[] {
+  const all = repeatGroups(doc);
+  if (!shownBrackets(doc)) return all;
+  const pair = (g: RepeatGroup) => `${g.label.id}/${g.other.id}`, had = new Set(all.map(pair));
+  return all.concat(visibleRepeatGroups(doc).filter((g) => !had.has(pair(g))));
+}
+
+/**
  * Why a group can't become one label for a repeat unit in brackets that is a part of it, or null: the label takes the unit's atoms away,
  * and with them how many times they count. One wholly within the brackets keeps its place in them.
  */
 export function repeatLoss(doc: Doc, ids: ReadonlySet<number>): string | null {
   const whole = [...ids].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.attach);
   if (whole.length < 2) return null;
-  for (const g of withoutIons(repeatGroups(doc))) {
+  for (const g of withoutIons(keptRepeatGroups(doc))) {
     if (g.count === 1) continue;
     const inner = new Set(g.inner);
     if (whole.some((id) => inner.has(id)) && whole.some((id) => !inner.has(id))) return 'The group holds a repeat unit in brackets, whose number a label can\'t keep. Leave the group drawn out.';

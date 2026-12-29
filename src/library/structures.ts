@@ -10,7 +10,7 @@ import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { expandNumbered, numberedLeft as leftInDrawing, repeatGroups, visibleRepeatGroups, speciesDrawnOut, withoutIons, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft as leftInDrawing, keptRepeatGroups, visibleRepeatGroups, speciesDrawnOut, withoutIons, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
@@ -194,7 +194,7 @@ export function libraryForms(doc: Doc, s: { atoms: number[]; ions: Caption[] }, 
  * put back as drawn (CH3–[CH2]4–CH3 with its brackets, not the propane its atoms alone are).
  * `owners`: each structure's chiral flag (flagOwners).
  */
-export function libraryPart(doc: Doc, part: { atoms: number[]; ions: Caption[] }, owners: Map<number, Shape>, groups: readonly RepeatGroup[] = repeatGroups(doc)): Selection {
+export function libraryPart(doc: Doc, part: { atoms: number[]; ions: Caption[] }, owners: Map<number, Shape>, groups: readonly RepeatGroup[] = keptRepeatGroups(doc)): Selection {
   const atoms = new Set(part.atoms);
   const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
   const shapes = new Set([...owners].filter(([first]) => atoms.has(first)).map(([, s]) => s.id));

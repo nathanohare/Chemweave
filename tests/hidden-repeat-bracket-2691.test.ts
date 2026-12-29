@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { heldGroups } from '../src/chem/move-structure';
 import { drawnOutMolfile } from '../src/chem/molfile';
-import { copiedIds } from '../src/io/extract-drawing';
+import { copiedDrawing, copiedIds } from '../src/io/extract-drawing';
+import { libraryPart } from '../src/library/structures';
 import { labelBrackets, repeatGroups, repeatLoss, unpairedRepeats, visibleRepeatGroups } from '../src/chem/polymer';
 
 /** Propane drawn as a chain with repeat brackets round its middle carbon, labeled 4 on the closing one: hexane. */
@@ -102,6 +103,24 @@ describe('hidden repeat brackets stay with their structure', () => {
     expect(heldGroups(doc).map((g) => sorted(g.shapes))).toEqual([sorted([open, close])]);
     const sel = { atoms: new Set(atoms), bonds: new Set(doc.bonds.keys()), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
     expect(sorted([...copiedIds(doc, sel).shapes])).toEqual(sorted([open, close]));
+    expect(repeatLoss(doc, new Set([atoms[0], atoms[1]]))).not.toBeNull();
+  });
+  it('keeps the brackets that show with their structure when a hidden one lies on them', () => {
+    const { doc, atoms, open, close } = bracketed();
+    let stray = 0;
+    doc.bulk(() => { stray = doc.addShape({ kind: 'bracket', bracket: 'square', x1: 22, y1: 50, x2: 22, y2: -30, hidden: true } as never).id; });
+    expect(carbons(doc)).toBe(6);
+    const sel = { atoms: new Set(atoms), bonds: new Set(doc.bonds.keys()), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
+    expect(sorted([...copiedIds(doc, sel).shapes])).toEqual(sorted([open, close, stray]));
+    // (its copy is hexane too)
+    expect(carbons(copiedDrawing(doc, copiedIds(doc, sel)))).toBe(6);
+    expect(sorted([...libraryPart(doc, { atoms, ions: [] }, new Map()).shapes])).toEqual(sorted([open, close, stray]));
+  });
+  it('refuses one label for part of a unit whose brackets show, whatever hidden one lies between them', () => {
+    const { doc, atoms } = bracketed();
+    // (a hidden bracket past the carbon: with it the closing one goes round nothing)
+    doc.bulk(() => { doc.addShape({ kind: 'bracket', bracket: 'square', x1: 50, y1: 50, x2: 50, y2: -30, hidden: true } as never); });
+    expect(carbons(doc)).toBe(6);
     expect(repeatLoss(doc, new Set([atoms[0], atoms[1]]))).not.toBeNull();
   });
   it('labels a half-hidden pair once', () => {

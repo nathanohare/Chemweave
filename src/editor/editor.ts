@@ -151,7 +151,7 @@ import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMember
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
-import { repeatGroups, repeatLoss } from '../chem/polymer';
+import { keptRepeatGroups, repeatLoss } from '../chem/polymer';
 import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
@@ -9759,7 +9759,7 @@ export class Editor {
     const held = [...shapes].some((id) => doc.shapes.get(id)?.repeat) ? bracketedCopy(doc, s.atoms) : null;
     // (and a structure made bigger or smaller can come into the brackets of one that isn't)
     const beside: Doc[] = [], seen = new Set<number>();
-    if (s.atoms.size && doc.shapes.size > shapes.size) for (const g of repeatGroups(doc)) {
+    if (s.atoms.size && doc.shapes.size > shapes.size) for (const g of keptRepeatGroups(doc)) {
       if (!g.inner.length || shapes.has(g.label.id) || shapes.has(g.other.id) || seen.has(g.inner[0])) continue;
       const whole = doc.fragmentOf(g.inner[0]), copy = bracketedCopy(doc, whole);
       for (const id of whole) seen.add(id);
