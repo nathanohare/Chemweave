@@ -27,7 +27,7 @@ import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matching
 import { charBefore } from '../regex-behind';
 import { oneSpace, trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
-import { drBeforeLabel, drPattern, plainRatios, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios, valuesFirst } from './dr';
+import { drBeforeLabel, drPattern, plainRatios, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios, valuesFirst, ofMaterial, METHOD_NOTE } from './dr';
 import { goesOnAsSentence } from './caption-sentence';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -303,7 +303,7 @@ const YIELD_WORD = rx('^(?:Yield|Isolated\\s+yield)\\b\\s*[:=]?\\s*(?P<inside>[\
 const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b');
 const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))', '',
   // (nor one after its own "ee", "ee 97%", or the end of such a number)
-  (m, t) => !/(?:(?:^|[^A-Za-z])(?:ee|de|e\.\s?e\.)\s?[=:]?\s?[<>≤≥]?\s?(?:[-−–]\s?)?|[\d.])$/.test(t.slice(Math.max(0, m.index - 12), m.index)));
+  (m, t) => !/(?:(?:^|[^A-Za-z])(?:ee|de|e\.\s?e\.|excess)\s?[=:]?\s?[<>≤≥]?\s?(?:[-−–]\s?)?|[\d.])$/.test(t.slice(Math.max(0, m.index - 12), m.index)));
 const LABEL_BEFORE = rx("(?:^|[.;]\\s+)(?P<label>[A-Za-z][A-Za-z ,'′-]{1,40}):\\s*$");
 const unitOf = (u: string): string => (u === 'μg' ? 'µg' : u);
 
@@ -1214,7 +1214,7 @@ export function parseEa(textIn: string): Values {
 }
 
 /** The label of an ee, er or dr that has no value yet, with how it was measured in brackets: what stands before the "=>" of "ee =>99%" and "ee (HPLC) =>99%", not of "95% ee =>" or "ee (95%) =>". */
-const LABEL_WAITS = /(?:^|[^A-Za-z\d%\s])\s*(?:[A-Za-z]+\s)*(?:[ed][er]|[ed]\.\s?r\.|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)\s?(?:\((?!\s?(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?[%:]|(?:was|from|before|prior)\s|[^()]{0,80}(?:\d\s?%\s?e\.?\s?e|\d\s?:\s?\d{1,3}(?:\.\d{1,3})?\s?[ed]\.?\s?r)(?![A-Za-z])))[^()]{1,80}\)\s?)?$/i;
+const LABEL_WAITS = /(?:^|[^A-Za-z\d%\s])\s*(?:[A-Za-z]+\s)*(?:[ed][er]|[ed]\.\s?[er]\.|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)\s?(?:\((?!\s?(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?[%:]|(?:was|from|before|prior)\s|[^()]{0,80}(?:\d\s?%\s?e\.?\s?e|\d\s?:\s?\d{1,3}(?:\.\d{1,3})?\s?[ed]\.?\s?r)(?![A-Za-z])))[^()]{1,80}\)\s?)?$/i;
 /** A text with each typed arrow, "->", "-->" or "=>", as →, whose ">" is no "more than" ("starting material (95% ee) -> 99% ee"); not the one of "ee =>99%". As many characters. */
 const arrowsRead = (text: string): string => text
   .replace(/[-–—=]{1,3}>/g, (m, at: number, all: string) => (m === '=>' && LABEL_WAITS.test(all.slice(Math.max(0, at - 120), at)) ? m : `→${' '.repeat(m.length - 1)}`));
@@ -1315,12 +1315,12 @@ function eeStart(text: string, at: number): number {
   return number && minusBefore(text, at, number).includes('−') ? at - /[<≤>≥]?\s?(?:−\s?|[-–])$/.exec(text.slice(Math.max(0, at - 6), at))![0].length : at;
 }
 
-/** The end of a text inside brackets after a label and its value, "ee = 99% (HPLC) (starting material ": what the brackets say so far. */
-const LABELLED_EE = /(?:^|[^A-Za-z.])(?:e[er]|e\.\s?[er]\.|enantiomeric\s(?:excess|ratio))\s?[=:]?\s?[<≤>≥]?\s?[-−–]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?)\s?(?:\((?:[^()]|\([^()]{0,40}\)){0,160}\)\s?)?\(((?:[^()]|\([^()]{0,40}\)){0,160})$/i;
-/** Whether the ee at `at` stands in the brackets of another material or time, after the compound's own value: "ee = 99% (starting material 95% ee)". */
+/** The end of a text inside brackets after a label and its value, "ee = 99% (HPLC) (starting material ": the label, and what the brackets say so far. */
+const LABELLED_EE = /(?:^|[^A-Za-z.])(e[er]|e\.\s?[er]\.|enantiomeric\s(?:excess|ratio))\s?[=:]?\s?[<≤>≥]?\s?[-−–]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?)\s?(?:\([^()]{0,120}\)\s?)?(\([^()]{0,120})$/i;
+/** Whether the ee at `at` stands in the brackets of another material, after the compound's own value: "ee = 99% (starting material 95% ee)". */
 function eeOfAnother(text: string, at: number): boolean {
-  const before = LABELLED_EE.exec(text.slice(Math.max(0, at - 400), at));
-  return !!before && /\b(?:starting\smaterial|SM|precursor|from|before|prior)\b/i.test(`${before[1]} ${/^[^()]{0,80}/.exec(text.slice(at))![0]}`);
+  const before = LABELLED_EE.exec(text.slice(Math.max(0, at - 300), at));
+  return !!before && ofMaterial(before[2] + (/^[^()]{0,120}\)/.exec(text.slice(at, at + 122))?.[0] ?? ''), before[1]);
 }
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
@@ -1393,7 +1393,7 @@ function drSpans(text: string, dr: string): { value: [number, number][]; method:
 }
 
 /** Brackets that say what a compound was made from: a dr or er in them is not its own, "94% ee (from 10:1 dr starting material)". */
-const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|using)\s(?!(?:the\s)?(?:crude\s)?(?:[\d¹³⁹]{1,3}[HCFP]\s)?(?:NMR|HPLC|SFC|GC)(?![A-Za-z-]|\s(?:purified|pure|separated)(?![A-Za-z])))[^()]{0,200}\)/gi;
+const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|using)\s[^()]{0,200}\)/gi;
 /** The same in a sentence, up to a comma, an arrow or its end: "prepared from 2a (10:1 dr)", "using 2a of 10:1 dr", "the starting material had 10:1 dr". Not what a ratio was measured from. */
 const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:from|using)|from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|[^.,;()→⟶⇒]){1,120}/gi;
 /** A ratio or ee of another time, "10:1 dr before recrystallization", or of another material, "10:1 dr starting material". */
@@ -1407,7 +1407,8 @@ function withoutAnother(textIn: string): { text: string; parts: string[]; at: nu
   const found: { part: string; at: number }[] = [];
   // (each part as it was printed; an arrow read as → has as many characters)
   const blank = (p: string, at: number): string => { found.push({ part: textIn.slice(at, at + p.length).trim(), at }); return ' '.repeat(p.length); };
-  const out = arrowsRead(textIn).replace(OF_ANOTHER, (p, at: number) => (/\d\s?:\s?\d|%/.test(p) ? blank(p, at) : ' '.repeat(p.length)))
+  // (what a value was measured from stays after it, "dr 20:1 (from crude NMR)")
+  const out = arrowsRead(textIn).replace(OF_ANOTHER, (p, at: number, all: string) => (METHOD_NOTE.test(p) && /\d\s?$/.test(all.slice(Math.max(0, at - 2), at)) ? p : /\d\s?:\s?\d|%/.test(p) ? blank(p, at) : ' '.repeat(p.length)))
     // (a bracket opened or closed round more than this part stays)
     .replace(BEFORE_NOW, (p, at: number) => {
       const open = p.startsWith('(') && !p.endsWith(')') ? 1 : 0, close = p.endsWith(')') && p.split('(').length < p.split(')').length ? 1 : 0;
@@ -1741,7 +1742,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     let from = 0;
     into.unrecognised = into.unrecognised.map((t, k) => {
       const own = t.replace(/\.$/, ''), after = k < kept ? -1 : text.indexOf(own, from), at = k < kept || after >= 0 ? after : text.indexOf(own);
-      if (at < 0) return t.replace(/\s+\)/g, ')');
+      if (at < 0) return k < kept ? t : t.replace(/\s+\)/g, ')');
       from = at;
       const printed = asPrinted(raw, at, own);
       return printed + (printed.endsWith('.') ? '' : t.slice(own.length));

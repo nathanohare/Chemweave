@@ -24,8 +24,10 @@ describe('Manuscript Check, a compound ID with a capital letter', () => {
     ] as [string, string[]][]) expect([t, findIds(t)]).toEqual([t, ids]);
     expect(sentenceRecords('Compound 2A was isolated in 80% yield, using 2N HCl.')).toMatchObject([{ ids: ['2A'], yield: '80' }]);
     for (const t of ['7.35 (m, 2H), 1.2 (d, 3H)', '1M HCl and 2N NaOH', '4A MS', '5A mol. sieves', 'Figures 2A and 2B', 'Table 2A', '13C NMR and 11B NMR', 'electrolysis at 5A', 'product 50MG', 'the 3D structure', 'a 100A column']) expect([t, findIds(t)]).toEqual([t, []]);
-    for (const t of ['After addition of acid (2M HCl), 3a was isolated in 90% yield.', 'After addition of acid (2M in THF), 3a was isolated in 90% yield.', 'Treatment with acid 2N HCl gave 3a in 90% yield.']) expect([t, sentenceRecords(t)]).toMatchObject([t, [{ ids: ['3a'], yield: '90' }]]);
-    expect(findIds('Ketone 2M was isolated in 90% yield.')).toEqual(['2M']);
+    for (const t of ['After addition of acid (2M HCl), 3a was isolated in 90% yield.', 'After addition of acid (2M in THF), 3a was isolated in 90% yield.', 'Treatment with acid 2N HCl gave 3a in 90% yield.', 'After addition of acid 2M and water, 3a was isolated in 90% yield.']) expect([t, sentenceRecords(t)]).toMatchObject([t, [{ ids: ['3a'], yield: '90' }]]);
+    expect(findIds('Compound 2M was isolated in 90% yield.')).toEqual(['2M']);
+    // (whose a value is, is not known where two compounds may be named)
+    for (const t of ['Compound 3A was converted into 3B (90% yield).', 'Compound 3A was converted into 3H (90% yield).']) expect([t, sentenceRecords(t).filter((x) => x.ids[0] === '3A')]).toEqual([t, []]);
     expect([...mentionedIds('(2R,3S)-butane-2,3-diol (3a), (4E)-hex-4-enal and (3R)')]).toEqual(['3a', '3R']);
     expect(tableRecords({ rows: [{ fields: { product_id: '50MG', yield: '92' } }] } as unknown as Table)).toEqual([]);
     expect(sentenceRecords('Method 2B gave 3a in 90% yield.')).toMatchObject([{ ids: ['3a'], yield: '90' }]);
@@ -55,16 +57,23 @@ describe('Import SI, an ee, er or dr with a note in brackets before its value', 
     expect(parseEe('ee (starting material 95% ee) => 99% ee').value).toBe('99% ee');
     for (const t of ['ee (HPLC) = 99% (starting material 95% ee)', 'ee (SM 95% ee) => 99% ee', 'Enantiomeric excess (starting material 95% ee) => 99% ee']) expect([t, parseEe(t).value]).toEqual([t, '99% ee']);
     for (const t of ['ee = 80% (99% ee after recrystallization)', 'ee 90% (HPLC; 99% ee after one recrystallization)']) expect([t, parseEe(t).value]).toEqual([t, '99% ee']);
+    // (a bracket with another quantity is left: read, or kept as text)
+    expect(read('ee = 94% (dr 20:1 from crude NMR).')).toMatchObject({ ee: '94% ee', left: ['ee = 94% (dr 20:1 from crude NMR)'] });
+    expect(read('dr (from crude NMR) 20:1, 90% yield.').dr).toBe('20:1');
+    expect(read('e.e. (HPLC) > 99%.').ee).toBe('>99% ee');
+    expect(read('er (from 90:10 er alcohol) − 97:3 er.').ee).toBe('97:3 er');
+    expect(annotateText('3a, 90% yield, ee = 94% (dr 20:1 from crude NMR)')).toMatchObject({ ee: '94', dr: '20:1' });
+    expect(annotateText('3a, 90% yield, dr = 20:1 (94% ee from chiral HPLC)')).toMatchObject({ ee: '94', dr: '20:1' });
+    expect(parseEe('ee = 80% (99% ee after recrystallization from hexanes)').value).toBe('99% ee');
     // (a sign before the value stays)
     for (const [t, v] of [['ee (starting material 95% ee) >99% ee', '>99% ee'], ['ee (starting material 95% ee) ≥99% ee', '≥99% ee'], ['er (starting material 90:10 er) >99:1 er', '>99:1 er']]) expect([t, read(`${t}.`).ee]).toEqual([t, v]);
     expect(read('dr (from 5:1 dr alcohol) >20:1.').dr).toBe('>20:1');
     // (a value with no label there has no other place: all of it is kept as text)
-    for (const t of ['ee (before recrystallization, 95%) 99%', 'ee (starting material, 80%) => 99%', 'er (starting material 90:10) => 97:3', 'ee (HPLC) = 90% (crude), 99% (after recrystallization)', 'ee (HPLC) 80%-99%']) expect([t, read(`${t}.`).left.join(' ')]).toEqual([t, `${t}.`]);
+    for (const t of ['ee (before recrystallization, 95%) 99%', 'ee (starting material, 80%) => 99%', 'er (starting material 90:10) => 97:3', 'dr (starting material 10:1) => 20:1', 'ee (HPLC) = 90% (crude), 99% (after recrystallization)', 'ee (HPLC) 80%-99%']) expect([t, read(`${t}.`).left.join(' ')]).toEqual([t, `${t}.`]);
     // (nor is a purified starting material a way of measuring)
     expect(read('94% ee (from HPLC purified 2a, 5:1 dr).')).toMatchObject({ ee: '94% ee', dr: undefined });
     expect(read('94% ee (from HPLC-purified 2a, 5:1 dr).').dr).toBeUndefined();
     expect(read('er (starting material 90:10 er) => 97:3 er.')).toMatchObject({ ee: '97:3 er', left: ['starting material 90:10 er'] });
-    expect(read('dr (starting material 10:1) => 20:1.')).toMatchObject({ dr: '20:1', left: ['(starting material 10:1).'] });
   });
   it('is read after how it was measured, by every reader alike', () => {
     for (const [t, ee] of [['ee (HPLC) =>99%', '>99% ee'], ['ee (HPLC) = 99%', '99% ee'], ['ee (HPLC) 99%', '99% ee'], ['ee (HPLC: 99%)', '99% ee'], ['er (HPLC: 97:3)', '97:3 er'], ['er (HPLC) =>97:3', '>97:3 er']]) expect([t, read(`${t}.`)]).toEqual([t, { ee, dr: undefined, how: 'HPLC', left: [] }]);
@@ -72,11 +81,12 @@ describe('Import SI, an ee, er or dr with a note in brackets before its value', 
       expect([t, read(`${t}.`)]).toEqual([t, { ee: undefined, dr, how, left: [] }]);
       expect([t, parseDr(t).value]).toEqual([t, dr]);
     }
-    for (const t of ['ee (HPLC) – 99%', 'ee (HPLC) - 99%', 'ee (HPLC)-99%']) expect([t, read(`${t}.`).ee]).toEqual([t, '99% ee']);
+    // (a dash there can be a minus or not: kept as text)
+    for (const t of ['ee (HPLC) – 99%', 'ee (HPLC) - 99%', 'ee (HPLC)-99%']) expect([t, read(`${t}.`).left]).toEqual([t, [`${t}.`]]);
     expect(read('ee (HPLC) = -99%.').ee).toBe('−99% ee');
     // (Manuscript Check too)
     for (const [t, ee] of [['3a, 90% yield, ee (starting material 95% ee) => 99% ee', '99'], ['3a, 90% yield, ee (HPLC) =>99%', '>99'], ['3a, 90% yield, ee (HPLC: 99%)', '99']]) expect([t, annotateText(t)]).toMatchObject([t, { ee, yield: '90' }]);
-    for (const [t, ee] of [['ee (HPLC) −94%', '−94'], ['ee (HPLC)−94%', '−94'], ['ee (HPLC) = −94%', '−94'], ['ee (HPLC) - 94%', '94'], ['ee (HPLC) 99% ee (starting material 95% ee)', '99'], ['ee = 99% (starting material 95% ee)', '99']]) expect([t, annotateText(`3a, 90% yield, ${t}`).ee]).toEqual([t, ee]);
+    for (const [t, ee] of [['ee (by HPLC) of −94%', '−94'], ['ee (HPLC) was −94%', '−94'], ['ee: (HPLC) −94%', '−94'], ['ee (HPLC) −94%', '−94'], ['ee = 80% (99% ee after recrystallization from hexanes)', '99'], ['ee = 99% (starting material 95% ee) (HPLC)', '99'], ['ee (HPLC)−94%', '−94'], ['ee (HPLC) = −94%', '−94'], ['ee (HPLC) - 94%', undefined], ['ee (HPLC) 99% ee (starting material 95% ee)', '99'], ['ee = 99% (starting material 95% ee)', '99']]) expect([t, annotateText(`3a, 90% yield, ${t}`).ee]).toEqual([t, ee]);
     expect(annotateText('3a, 90% yield, dr (from crude NMR) =>20:1')).toMatchObject({ dr: '>20:1' });
     expect([parseEe('ee (HPLC) =>99%').value, itemSpans('ee (HPLC) =>99%').map(([k]) => k), eeDiffer('ee (HPLC) = 99%, ee (HPLC) = 80%')]).toEqual(['>99% ee', ['ee'], true]);
   });

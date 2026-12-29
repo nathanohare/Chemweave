@@ -59,9 +59,9 @@ const NOT_NAMED = String.raw`(?!\s*(?:(?:isolated|${NMR}|GC|HPLC)\s+)?(?:yield|c
 const TRUE_MINUS_BEFORE = /−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%\s*(?:ee\b|e\.\s?e\.))/gi;
 // (it ends with NOT_NAMED)
 const TRUE_MINUS_AFTER = /(\b(?:ee|e\.\s?e\.|enantiomeric\s+excess)\s*(?:[<>≥≤]\s*)?)−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%(?!\s*(?:(?:isolated|(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR|GC|HPLC)\s+)?(?:yield|conv|pur(?:e|ity)|[de]e\b)))/gi;
-/** An ee's label and its brackets before a true minus, "ee (HPLC) −94%": as a hyphen it would be taken for a dash (valuesFirst), but not after "=". */
-const MINUS_AFTER_NOTE = /(\b(?:ee|e\.\s?e\.|enantiomeric\sexcess)\s?\((?:[^()]|\([^()]{0,40}\)){1,160}\))\s?−\s?(?=\d{1,3}(?:[.,]\d+)?\s?%)/gi;
-const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(TRUE_MINUS_AFTER, '$1-').replace(MINUS_AFTER_NOTE, '$1=-'));
+/** An ee's label, its brackets and a true minus, "ee (HPLC) −94%", "ee (by HPLC) of −94%": as a hyphen it could be taken for a dash, but not after "=". */
+const MINUS_AFTER_NOTE = /(\b(?:ee|e\.\s?e\.|enantiomeric\sexcess)\s?(?:[:=]\s?)?\((?:[^()]|\([^()]{0,40}\)){1,160}\)(?:\s?\[[a-h]\])?)\s?(?:of\s|is\s|was\s|[=:]\s?)?([<>≥≤]?)\s?−\s?(?=\d{1,3}(?:[.,]\d+)?\s?%)/gi;
+const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(TRUE_MINUS_AFTER, '$1-').replace(MINUS_AFTER_NOTE, '$1=$2-'));
 
 // Order matters: specific patterns first, then the generic bare percentage. Units that collide
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
@@ -150,10 +150,10 @@ function capitalId(t: string): RegExpExecArray | null {
 }
 /** What names a compound before its ID, "Compound 3A", "ketone 3A", or gives one, "afforded 3A". */
 const COMPOUND_WORD = /^\(?(?:compounds?|cmpds?\.?|products?|substrates?|intermediates?|adducts?|\w{0,16}isomers?|\w{0,16}enantiomers?|derivatives?|analog(?:ue)?s?|precursors?|ligands?|catalysts?|\w{0,16}(?:alcohol|phenol|ketone|aldehyde|amine|amide|imine|ester|ether|lactone|lactam|alkene|alkyne|arene|olefin|epoxide|acid|salt|sulfide|sulfoxide|sulfone|nitrile|bromide|chloride|iodide|triflate|boronate|carbonate|carbamate|indole|pyrrole|pyridine|diol)s?|gave|give|giving|afford(?:ed|ing)?|furnish(?:ed|ing)?|provid(?:ed?|ing)|deliver(?:ed|ing)?|yield(?:ed|ing)|obtain(?:ed)?|isolated?)$/i;
+/** The ones of these that never name a reagent ("acid 2M", "gave 2H"). */
+const COMPOUND_NOUN = /^\(?(?:compounds?|cmpds?\.?|products?|substrates?|intermediates?|adducts?)$/i;
 /** What stands after an ID that is the subject of its sentence: "3A was isolated". */
 const ID_DOES = /^(?:was|were|is|are|has|had)$/i;
-/** Words that can come after an ID, and not after a concentration, "2M HCl", "2M in THF". */
-const MAY_FOLLOW_ID = /^(?:was|were|is|are|has|had|and|or|to|through|&|-|as|by|with|from|via|which|that|than|gave|afforded|\()/i;
 /** A value of an ID's label: "92%", ">99%". */
 const LABEL_VALUE = /^[~≈<>≥≤]?\d{1,3}(?:\.\d+)?%/;
 /** What is numbered or measured with a number and a capital letter and is no compound, up to three words round it. (NO_COMPOUND in si-import.ts is that of a heading.) */
@@ -183,13 +183,19 @@ function capitalIdFits(toks: readonly string[], at: number): boolean {
   const head = toks[k] ?? '', last = toks[at - 1] ?? '', risky = NOT_ONLY_LETTER.test(m[3]);
   if (NO_COMPOUND_WORD.test(head) || (!COMPOUND_WORD.test(head) && toks.slice(Math.max(0, k - 2), k + 1).some((t) => NO_COMPOUND_WORD.test(t)))) return false;
   if (m[1]) return true;
-  // (a concentration: "acid (2M HCl)", "acid (2M)", "acid 2N HCl", but "acid 2M was isolated")
-  if (/^[MN]$/.test(m[3]) && ((toks[at].startsWith('(') && !/^\(?(?:compounds?|cmpds?\.?|products?)$/i.test(head)) || (toks[at + 1] !== undefined && !/[.,;:)]$/.test(toks[at]) && !MAY_FOLLOW_ID.test(toks[at + 1]) && !LABEL_VALUE.test(toks[at + 1]) && !(toks[at + 1] === 'in' && LABEL_VALUE.test(toks[at + 2] ?? ''))))) return false;
-  if (COMPOUND_WORD.test(head) && (!risky || k === at - 1 || next)) return true;
+  if (risky ? COMPOUND_NOUN.test(head) && !toks[at].startsWith('(') && (k === at - 1 || next) : COMPOUND_WORD.test(head)) return true;
   if (toks.length === 1) return !/^[HMKNVW]$/.test(m[3]) && !/^(?:[1-3]D|13C|1[57]N|19F|31P)$/.test(m[2] + m[3]);
   if (/^[HMNKVW]$/.test(m[3])) return next && LABEL_VALUE.test(toks[at + 1] ?? '');
   if (LABEL_VALUE.test(toks[at + 1] ?? '') || (toks[at + 1] === 'in' && LABEL_VALUE.test(toks[at + 2] ?? ''))) return !/^(?:of|a|in|with)$/i.test(last);
   return ID_DOES.test(toks[at + 1] ?? '') && !/[)]$/.test(toks[at]) && !/^(?:of|the|a)$/i.test(last) && !/^(?:[1-3]D|13C|19F|31P)$/.test(m[2] + m[3]);
+}
+/** Whether a sentence has another word that may be a compound's ID with a capital letter: any but one that can be atoms, a unit or a dimension, or one with the ID's own number. */
+function mayHoldOther(text: string, id: string): boolean {
+  const own = capitalId(id)![2];
+  return text.split(/[\s,;/]+/).some((x, i, l) => {
+    const t = trimChars(x, '()[].,;:'), m = t === id ? null : capitalId(t);
+    return !!m && !UNIT_LETTERS.test(m[3]) && ((m[2] === own && !/^[MN]$/.test(m[3])) || !NOT_ONLY_LETTER.test(m[3])) && !NO_COMPOUND_AFTER.test(l[i + 1] ?? '') && !NO_COMPOUND_WORD.test(trimChars(l[i - 1] ?? '', '()[].,;:'));
+  });
 }
 /** Whether an ID has a letter after its number, "3c" or "3C": more of a label than a bare number. */
 const LETTERED = /\d[A-Za-z]/;
@@ -1179,6 +1185,8 @@ export function sentenceRecords(text: string): Rec[] {
     const [clean, notes] = splitFootnotes(sentence);
     const ids = new Set(findIds(clean).filter((i) => LETTERED.test(i)));
     if (ids.size !== 1) continue;
+    // (another word that may be an ID, "3A was converted into 3B (90% yield)": whose the values are isn't known)
+    if (capitalId([...ids][0]) && mayHoldOther(clean, [...ids][0])) continue;
     const vals = parseValues(clean);
     delete vals.yield_assumed;
     if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].some((k) => k in vals)) continue;
