@@ -3296,6 +3296,8 @@ export const RTF_INK_NOTE = 'Ink was left out of the RTF file: save as .docx to 
 export const RTF_NESTED_NOTE = 'Notes, text boxes and tables inside a note, a text box or a table cell were left out of the file: save as .docx to keep them.';
 
 class RtfWriter {
+  /** The parts of a run in formula style (formulaPartsOf), for the texts of this file. */
+  private formulaParts = rt.formulaPartsOf();
   /** What the fields' look-ups work out from the whole text, once for all of a header's or footer's fields. */
   private fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
   private fonts: string[] = [];
@@ -3653,7 +3655,7 @@ class RtfWriter {
   /** A run's text (a formula's digits as subscripts), inside a group with its look. */
   private run(r: TextRun, para?: readonly TextRun[]): string {
     if (!r.text) return '';
-    if (r.formula && !r.sub && !r.sup) return rt.formulaPartsIn(para, r).map((p) => this.run({ ...r, formula: undefined, sub: p.pos === 'sub' || undefined, sup: p.pos === 'sup' || undefined, text: p.text })).join('');
+    if (r.formula && !r.sub && !r.sup) return this.formulaParts(para, r).map((p) => this.run({ ...r, formula: undefined, sub: p.pos === 'sub' || undefined, sup: p.pos === 'sup' || undefined, text: p.text })).join('');
     const props = this.runProps(r);
     return `{${props}${props ? ' ' : ''}${rtfText(r.text)}}`;
   }

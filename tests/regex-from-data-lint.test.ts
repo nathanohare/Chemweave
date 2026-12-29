@@ -45,7 +45,7 @@ const BASELINE: Record<string, number> = {
   'src/si/chemtext.ts': 4,
   'src/si/manuscript.ts': 2,
   'src/si/ms-parse.ts': 9,
-  'src/si/ms-reports.ts': 6,
+  'src/si/ms-reports.ts': 5,
   'src/si/nmr.ts': 2,
   'src/si/py.ts': 3,
   'src/si/si-import-pdf.ts': 1,
