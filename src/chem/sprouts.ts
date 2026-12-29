@@ -123,7 +123,8 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
     case 'cyclopropyl': {
       const n = kind === 'cyclohexyl' ? 6 : kind === 'cyclopentyl' ? 5 : kind === 'cyclobutyl' ? 4 : 3;
       // on a CH2 in a chain every size is a spiro ring; on an end atom the small rings hang off a bond
-      const base = busy || n <= 4 && deg !== 2 ? grow(id) : a;
+      // (a carbon with a double bond and another has no room to be in a ring as well)
+      const base = busy || (full && a.z === 6) || n <= 4 && deg !== 2 ? grow(id) : a;
       return far(placeRing(doc, ringOnAtom(base, ringDir(doc, base.id), n, L), { existing: [base.id], scale: a.s, ok }));
     }
     case 'methylidene': {

@@ -5,6 +5,6 @@ Fixed: Energy diagrams: with many structures at one level, the last ones are dra
 Fixed: Energy diagrams: the count beside a repeat unit's bracket has room of its own, clear of the other structures.
 Fixed: Energy diagrams: one made very small with Scale keeps its size when it is changed later.
 Fixed: Canvas: Arrange Scheme leaves a scheme it has laid out already where it is, also in the snake layout and down the page, where it moved a little each time.
-Fixed: Canvas: a ring clicked or dragged onto a carbon with a double bond and no room for two more bonds hangs on a new bond, no longer giving the carbon five.
+Fixed: Canvas: a ring clicked, dragged or typed (its key) onto a carbon with a double bond and no room for two more bonds hangs on a new bond, no longer giving the carbon five.
 Fixed: Canvas: Redo of Lock no longer leaves the locked object selected.
 Fixed: Smart Schemes: a text size set by hand after the scheme was resized is kept at its next change.

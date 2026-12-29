@@ -11,6 +11,7 @@ import { Renderer } from '../src/render/renderer';
 import { groupSelection, ungroupSelection } from '../src/editor/groups';
 import type { Selection } from '../src/editor/arrange';
 import { plainMeasure } from '../src/chem/reaction';
+import { sproutGroup } from '../src/chem/sprouts';
 import { putOrbital, type OrbitalSpec } from '../src/chem/orbitals';
 import { applyArrange, planArrange } from '../src/chem/scheme-arrange';
 import { arrangeSmart, formatSmart, makeSmart, readSmart, resizeSmart } from '../src/chem/smart-scheme';
@@ -230,6 +231,13 @@ describe('a ring put on a carbon with no room for it', () => {
       expect(doc.atoms.size, how).toBe(9);
       const end = ring('CH2', how);
       expect(bonds(end.doc, end.at), how).toBe(4);
+    }
+  });
+  it('hangs on a new bond from its key too', () => {
+    for (const n of ['cyclohexyl', 'cyclopentyl', 'cyclopropyl'] as const) {
+      const doc = new Doc();
+      const id = ed(doc, () => { const c = [0, 1, 2].map((i) => doc.addAtom(i * L, i % 2 ? 6 : 0, 6).id); doc.addBond(c[0], c[1], 2); doc.addBond(c[1], c[2], 1); sproutGroup(doc, c[1], n); return c[1]; });
+      expect(bonds(doc, id), n).toBe(4);
     }
   });
   it('shares a carbon with room for it, as before', () => {
