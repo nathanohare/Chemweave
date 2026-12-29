@@ -36,7 +36,7 @@ Draw an arrow between two structures and a **+** box appears above and below it.
 
 **Chemistry ▸ Animate ▸ Animate Reaction…** turns a drawn scheme into an animation: the atoms of each structure move to their places in the next, bonds that break fade out and new ones fade in. An equivalency sign between two drawings of the same molecule turns it in 3-D. Save the clip as a GIF or MP4, or put it on a slide as a looping video that plays in PowerPoint too. Based on [cdxmorph](https://github.com/rshenvi/cdxmorph) by Ryan Shenvi, used with permission.
 
-![A decalone turned in 3-D into its chair conformation, then its ketone taken on to an imine and an amine, and back again; made with Save GIF](docs/images/reaction-animation.gif)
+![A decalone turned in 3-D into its chair conformation, then its ketone reduced to the alcohol and acetylated, and back again; made with Save GIF](docs/images/reaction-animation.gif)
 
 ## Labels and frames that follow your structures
 

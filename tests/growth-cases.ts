@@ -42,10 +42,12 @@ const ROWS = 10;
 const ID = /(\s(?:w:|text:|draw:|table:|style:|office:)?(?:id|name|ref-name|change-id|spid|styleId|abstractNumId|sheetId|idx|r|ref|sqref|displayName|colId|B|E|GraphicID)=")([^"]*)(")|(<c:(?:axId|crossAx|idx|order) val=")([^"]*)(")|(\\bkmk(?:start|end) )(\w+)(\})/g;
 /** A place in a ChemDraw file, for copy i: beside the one before it, fifty in a row. */
 const place = (s: string, i: number) => s.replace(/(\s(?:p|BoundingBox|CurvePoints|Head3D|Tail3D)=")([^"]*)/g, (_m, a: string, v: string) => a + v.split(' ').map((n, j) => (/3D/.test(a) && j > 1 ? n : Number(n) + 60 * (j % 2 ? Math.floor(i / 50) : i % 50))).join(' '));
-const copy = (s: string, i: number): string => (i ? place(s, i).replace(ID, (_m, a, b, c, d, e, f, g, h, j) => (a ? a + nth(b, i, a) + c : d ? d + nth(e, i) + f : g + nth(h, i) + j)) : s);
+/** The bookmarks that a piece both sets and refers to: each copy refers to its own. */
+const ownRefs = (s: string, i: number) => s.replace(/( (?:PAGE)?REF )(\w+)/g, (m, a: string, name: string) => (s.includes(`w:name="${name}"`) ? a + nth(name, i) : m));
+const copy = (s: string, i: number): string => (i ? ownRefs(place(s, i), i).replace(ID, (_m, a, b, c, d, e, f, g, h, j) => (a ? a + nth(b, i, a) + c : d ? d + nth(e, i) + f : g + nth(h, i) + j)) : s);
 
 /** Every text with words in it, k characters longer (not numbers or a style sheet). Texts inside [from, to) stay as they are. */
-const WORDS = 'many words in a row ', CJK = '中文文字';
+const OBJECT = '\ufffc', WORDS = 'many words in a row ', CJK = '中文文字';
 const long = (s: string, k: number): string => (/[一-鿿]/.test(s) ? s + CJK.repeat(Math.ceil(k / 4)) : s + ` ${WORDS.repeat(Math.ceil(k / WORDS.length))}`.slice(0, k));
 /** A field's instruction isn't laid out, so it can be this much longer: what is looked through once for each copy shows sooner. */
 const CODES = 100;
@@ -66,7 +68,7 @@ const COUNT = /\s(?:table:number-(?:rows|columns)-(?:repeated|spanned)|text:c|co
 export function fileCases(sample: Parts, rtf = false, skip?: RegExp): Case[] {
   const out: Case[] = [];
   // (the other texts long and the pictures big, in step with the copies; but not the texts of a slide, sheet or chart read again for each copy)
-  const around = (path: string | undefined, make: (k: number) => string, linked = false) => (k: number): Parts => Object.fromEntries(Object.entries(sample).map(([p, t]) => [p, p === path ? make(k) : p.endsWith('.svg') ? `<!--${'x'.repeat(1000 * k)}-->${t}` : p.endsWith('.rels') || p === '[Content_Types].xml' || p === 'mimetype' || linked ? t : lengthen(t, k, rtf)]));
+  const around = (path: string | undefined, make: (k: number) => string, linked = false) => (k: number): Parts => Object.fromEntries(Object.entries(sample).map(([p, t]) => [p, p === path ? make(k) : p.endsWith('.svg') || p.endsWith('.docx') ? `<!--${'x'.repeat(1000 * k)}-->${t}` : p.endsWith('.odttf') ? t + '\0'.repeat(1000 * k) : p.endsWith('.rels') || p === '[Content_Types].xml' || p === 'mimetype' || linked ? t : lengthen(t, k, rtf)]));
   for (const [path, t] of Object.entries(sample)) {
     if (/\.(svg|rels)$|^\[|^mimetype$/.test(path) || skip?.test(path)) continue;
     const where = path ? `${path}: ` : '', seen = new Set<string>();
@@ -84,7 +86,27 @@ export function fileCases(sample: Parts, rtf = false, skip?: RegExp): Case[] {
       const up = u.up && s.length < 200 ? u.up : u, x = Math.max(0, up.from), y = up.to, by = longer(t.slice(x, from) + t.slice(to, y), rtf);
       const among = (copies: (k: number) => number) => around(path, (k) => lengthen(t.slice(0, x), k, rtf) + lengthen(t.slice(x, from), by * k, rtf) + Array.from({ length: copies(k) }, (_, i) => copy(s, i)).join('') + lengthen(t.slice(to, y), by * k, rtf) + lengthen(t.slice(y), k, rtf), linked);
       out.push({ name: `${where}${name}, each with its own id, beside long texts`, make: among(many), without: among(() => 1) });
+      // (a text's object characters stand for its figures and fields; a file can have any number that stand for nothing)
+      const stray = (parts: Parts): Parts => Object.fromEntries(Object.entries(parts).map(([p, x]) => [p, x.replaceAll(WORDS, OBJECT.repeat(WORDS.length))]));
+      if (/SEQ/.test(s) && / REF /.test(s)) out.push({ name: `${where}${name}, each with its own id, beside stray object characters`, make: (k) => stray(among(many)(k)), without: (k) => stray(among(() => 1)(k)) });
     };
+    // a field with no end: a search for it goes through all that follows
+    for (const m of t.matchAll(/<w:r><w:fldChar w:fldCharType="begin"\/><\/w:r>.*?(?=<w:r><w:fldChar w:fldCharType="end")/gs)) {
+      const what = /<w:instrText[^>]*> (\w+)/.exec(m[0])![1];
+      out.push({ name: `${where}a field with no end, ${what}`, make: (k) => ({ ...sample, [path]: t.slice(0, m.index) + m[0].repeat(k) + t.slice(m.index) }) });
+    }
+    // many files of the kind of one it names, each in its own place
+    for (const m of (sample[path.replace(/([^/]*)$/, '_rels/$1.rels')] ?? '').matchAll(/<Relationship Id="(\w+)"[^>]*Target="([^"]*)"\/>/g)) {
+      const from = path.slice(0, path.lastIndexOf('/') + 1), file = from + m[2], u = units.filter((x) => ['id', 'embed'].some((n) => t.slice(x.from, x.inFrom).includes(` r:${n}="${m[1]}"`))).pop();
+      if (!u || sample[file] === undefined) continue;
+      const nthOf = (s: string, i: number) => s.replaceAll(`"${m[1]}"`, `"${m[1]}x${i}"`), s = t.slice(u.from, u.to), dot = file.lastIndexOf('.');
+      out.push({ name: `${where}files such as ${m[2]}, each named once`, make: (k) => {
+        const each = Array.from({ length: k }, (_, i) => i + 1), named = (i: number) => `${file.slice(0, dot)}x${i}${file.slice(dot)}`;
+        const rel = path.replace(/([^/]*)$/, '_rels/$1.rels');
+        return { ...sample, ...Object.fromEntries(each.map((i) => [named(i), sample[file]])), [path]: t.slice(0, u.to) + each.map((i) => nthOf(s, i)).join('') + t.slice(u.to),
+          [rel]: sample[rel].replace('</Relationships>', `${each.map((i) => nthOf(m[0], i).replace(`"${m[2]}"`, `"${named(i).slice(from.length)}"`)).join('')}</Relationships>`) };
+      } });
+    }
     for (const u of units) {
       const up = u.path.slice(0, -u.name.length), key = `${up}${shape(u)}`;
       if (seen.has(key) || (up === '' && !rtf)) continue;

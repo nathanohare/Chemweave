@@ -1,0 +1,42 @@
+{
+ "structures": 2,
+ "stages": [
+  {
+   "kind": "morph",
+   "from": "Dieckmann condensation #1",
+   "to": "Dieckmann condensation #2",
+   "atoms": "11 paired of 14 -> 11",
+   "bonds": "10 carried of 13 -> 11",
+   "shifts": 0,
+   "breaking": [
+    "10-12",
+    "12-13",
+    "13-14"
+   ],
+   "forming": [
+    "24-20"
+   ],
+   "unpaired_start": [
+    "12",
+    "13",
+    "14"
+   ],
+   "unpaired_product": [],
+   "mirrored_rings": []
+  }
+ ],
+ "crossings": {
+  "Dieckmann condensation #1": {
+   "drawn": 0,
+   "declared_by_chemdraw": 0,
+   "drawn_but_not_declared": 0,
+   "declared_but_not_drawn": 0
+  },
+  "Dieckmann condensation #2": {
+   "drawn": 0,
+   "declared_by_chemdraw": 0,
+   "drawn_but_not_declared": 0,
+   "declared_but_not_drawn": 0
+  }
+ }
+}
