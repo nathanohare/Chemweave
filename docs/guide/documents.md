@@ -456,7 +456,7 @@ On the **Review** tab:
 
 - **Spelling & Grammar** (F7) goes through the document from the cursor: misspelled words, chemistry formatting slips (formulas without subscripts, solvents, units, ranges) and a few grammar slips (a word written twice, two spaces, a space before a comma or period, "a" or "an" before the wrong sound, a sentence starting with a lowercase letter). For each: **Ignore Once**, **Ignore All**, **Add to Dictionary**, **Change** or **Change All**. Clear **Check grammar as well** to look at spelling only.
 - **Thesaurus** (Shift+F7) gives words with the same meaning as the word at the cursor, and related words; click one to put it in. It looks the word up online (Datamuse), sending only that word.
-- **Word Count** (Ctrl+Shift+G) shows pages, words, characters with and without spaces, paragraphs and lines, of the document or the selection, with or without text boxes, footnotes and endnotes. The status bar shows the word count all the time.
+- **Word Count** (Ctrl+Shift+G) shows pages, words, characters with and without spaces, paragraphs and lines, of the document or the selection, with or without text boxes, footnotes and endnotes. The status bar shows the word count all the time, and with text selected, how much of it is selected ("12 of 340 words").
 
 ## Views and windows
 
