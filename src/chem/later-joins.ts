@@ -98,6 +98,51 @@ function differFarther(g: MiniGraph, atoms: number[]): boolean {
 /** The most dative bonds from one label looked at as an oxide's: each look goes through them all, and no label has pairs for more. */
 const MOST_OXIDES = 12;
 
+/** The atoms of a label (`g`) that have a lone pair to give, and what is round each. `taken`: the valence that bonds drawn to its atoms take, by the atom. */
+function pairsIn(g: MiniGraph, taken?: ReadonlyMap<number, number>) {
+  const bondsOf = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
+  const full = (k: number) => filled(g, k) + (taken?.get(k) ?? 0);
+  // (hydrogens written or not: CH3 and Me)
+  const hydrogens = (k: number) => g.atoms[k].hCount ?? Math.max(0, (lowestValence(g.atoms[k].z) ?? 0) - full(k));
+  /** What is round an atom, up to so many bonds away, in words: two atoms of one kind have the same. */
+  const around = (k: number, deep: number, from = -1): string => (deep ? bondsOf(k).filter((x) => x.to !== from).map((x) => `${x.order}${g.atoms[x.to].z}/${hydrogens(x.to)}/${g.atoms[x.to].charge}(${around(x.to, deep - 1, k)})`).sort().join() : '');
+  // (an O, N, P or S at its lowest valence has a pair, as has a sulfoxide S; the S of a sulfone or the P of a phosphine oxide has none)
+  const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (full(k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && full(k) === 4)));
+  // (an acid's OH, an ester's OR or an amide's N shares its pair with the C=O, whose O is the donor)
+  const free = donors.filter((k) => bondsOf(k).some((x) => x.order >= 2) || !bondsOf(k).some((x) => bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z))));
+  // (Se or Te only in a label with no N, O, P or S to give a pair, and the O of a nitro group, a weak donor, only in one with nothing else)
+  const rank = (k: number) => (bondsOf(k).some((x) => g.atoms[x.to].z === 7 && g.atoms[x.to].charge === 1) ? 2 : g.atoms[k].z > 16 ? 1 : 0);
+  return { bondsOf, around, donors, free, rank };
+}
+
+/**
+ * The later atom of a label that a dative bond drawn at no atom with a pair starts from, where the label's first atom, the one its other
+ * bonds are on, has none itself: the O of CH(OH), the N of CH2NH2, the O of C(O)Me or POPh2. 0 where its first atom has a pair or a
+ * π-bond to give, and where no atom of it has one (CHMe) or several that differ do (`say`). `taken`: as in pairsIn.
+ */
+export function pairAfterFirst(g: MiniGraph, taken: ReadonlyMap<number, number>, say?: { several?: boolean }): number {
+  const head = g.atoms[0], used = filled(g, 0) + (taken.get(0) ?? 0);
+  const spent = head.z === 6 || head.z === 14 || (head.z === 15 && used >= 5) || ([16, 34, 52].includes(head.z) && used >= 6);
+  if (!spent || head.dummy || head.aromatic || g.atoms.some((x) => isMetal(x.z)) || onPi(g, 0)) return 0;
+  const { bondsOf, around, free, rank } = pairsIn(g, taken);
+  // (an alkoxide's or carboxylate's O⁻ before any neutral one, and a pyridine's N, whose pair is not in its ring; an N-oxide's O or an azide's N with nothing else)
+  const minus = g.atoms.flatMap((x, k) => (DONORS.has(x.z) && x.charge < 0 ? [k] : [])), beside = (k: number) => bondsOf(k).find((x) => g.atoms[x.to].charge > 0);
+  const pyridines = g.atoms.flatMap((x, k) => (x.z === 7 && x.aromatic && !x.charge && !x.hCount && !taken.has(k) && bondsOf(k).length === 2 ? [k] : []));
+  const plain = minus.filter((k) => !beside(k)), neutral = [...free, ...pyridines], azide = minus.find((k) => g.atoms[k].z === 7 && beside(k)?.order === 2);
+  if (!plain.length && !neutral.some((k) => !beside(k)) && azide !== undefined) {
+    // (which end of an azide isn't told: the N its group is on, as metalEnds has it)
+    const middle = beside(azide)!.to;
+    if (say) say.several = true;
+    return bondsOf(middle).find((x) => x.to !== azide)?.to ?? azide;
+  }
+  const all = plain.length ? plain : neutral.length ? neutral : minus, first = Math.min(...all.map(rank)), best = all.filter((k) => rank(k) === first);
+  if (!best.length) return 0;
+  const kind = (k: number) => `${g.atoms[k].z} ${around(k, 3)}`;
+  if (best.every((k) => kind(k) === kind(best[0]))) return best[0];
+  if (say) say.several = true;
+  return 0;
+}
+
 /**
  * Where a label's plain lines to metals join it when its lines, taken one at a time (labelJoinAt),
  * can't be right: by bond id, the label's atom (`k`) and whether the line gives the metal that atom's
@@ -160,13 +205,7 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
       return out;
     }
     if (g.atoms.some((a, k) => a.hCount !== undefined && !a.aromatic && !a.charge && !a.dummy && filled(g, k) < (lowestValence(a.z) ?? 0))) return out;
-    const bondsOf = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
-    // (hydrogens written or not: CH3 and Me)
-    const hydrogens = (k: number) => g.atoms[k].hCount ?? Math.max(0, (lowestValence(g.atoms[k].z) ?? 0) - filled(g, k));
-    /** What is round an atom, up to so many bonds away, in words: two atoms of one kind have the same. */
-    const around = (k: number, from: number, deep: number): string => (deep ? bondsOf(k).filter((x) => x.to !== from).map((x) => `${x.order}${g.atoms[x.to].z}/${hydrogens(x.to)}/${g.atoms[x.to].charge}(${around(x.to, k, deep - 1)})`).sort().join() : '');
-    // (an O, N, P or S at its lowest valence has a pair, as has a sulfoxide S; the S of a sulfone or the P of a phosphine oxide has none)
-    const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (filled(g, k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && filled(g, k) === 4)));
+    const { bondsOf, around, donors, free, rank } = pairsIn(g);
     // (of several, those drawn at a letter start there, and what follows is for the others)
     const loose: Bond[] = [], taken = new Set<number>(), several = lines.length > 1;
     for (const b of lines) {
@@ -182,17 +221,13 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     if (pi && (at || !boron.length)) return out;
     /** The lines whose atom is looked for. */
     const asked = pi ? boron : loose;
-    // (an acid's OH, an ester's OR or an amide's N shares its pair with the C=O, whose O is the donor)
-    const free = donors.filter((k) => bondsOf(k).some((x) => x.order >= 2) || !bondsOf(k).some((x) => bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z))));
-    // (Se or Te only in a label with no N, O, P or S to give a pair, and the O of a nitro group, a weak donor, only in one with nothing else)
-    const rank = (k: number) => (bondsOf(k).some((x) => g.atoms[x.to].z === 7 && g.atoms[x.to].charge === 1) ? 2 : g.atoms[k].z > 16 ? 1 : 0);
     const first = Math.min(...free.map(rank)), best = free.filter((k) => rank(k) === first);
     // (its own mass number or unpaired electron is on its first atom: read as before)
     const marked = !!a.isotope || !!a.radical;
     // (several that are the same, the oxygens of a sulfone or a diether: the first. Several that differ are for the person to tell: Check Structure asks)
     // (CO2, CS2 or SO3 on a metal is bound by its C or S, or a C=O, which nobody can tell from the label: Miessler, Inorganic Chemistry, 5th ed., ch. 14)
     if (!at && g.bonds.length > 1 && g.bonds.every((b) => b.order === 2 && (b.a === 0 || b.b === 0))) return out;
-    const kind = (b: number) => `${g.atoms[b].z} ${around(b, -1, 3)}`, isOneKind = best.length > 0 && best.every((b) => kind(b) === kind(best[0])) && (best.length === 1 || !marked)
+    const kind = (b: number) => `${g.atoms[b].z} ${around(b, 3)}`, isOneKind = best.length > 0 && best.every((b) => kind(b) === kind(best[0])) && (best.length === 1 || !marked)
       // (a plain line from a sulfone, whose O is a poor donor, may be a bond of its carbon)
       && (given || best.length === 1 || !bondsOf(best[0]).some((x) => x.order === 2 && g.atoms[x.to].z === 16));
     // (nor is it from the single-bonded O, N or S that an ester, amide or thioester is written from, MeOC(=O)Me, where its C=O is one with nothing better; an acid drawn by its OH is as drawn)

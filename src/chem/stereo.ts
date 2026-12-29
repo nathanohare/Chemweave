@@ -66,11 +66,14 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
  * CHMe or CH(OH)CH2 (its element, and the order of its bond there), not of CH2, CO or CMe2, nor the N of NMe. Two more groups on one atom, CMe(OH), have no sides in a label.
  */
 function labelledCentre(doc: Doc, id: number, b: Bond): { g: MiniGraph; at: number; end: (bid: number) => number } | null {
-  const a = doc.atoms.get(id)!, adj = (doc.adj.get(id) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
+  const a = doc.atoms.get(id)!, all = (doc.adj.get(id) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
+  // (nor is a dative bond from its group, CHOH's to a metal, one of its two)
+  const adj = all.filter((bid) => { const d = doc.bonds.get(bid)!; return d.display !== 'dative' || d.a1 !== id; });
   if (!a.label || adj.length !== 2) return null;
   const link = labelBridge(doc, a, undefined, false), g = link?.graph ?? atomLabelGraph(a, adj.reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0));
   if (!g || g.atoms.length < 2) return null;
   const end = (bid: number) => (link && bid === link.second ? link.at ?? 0 : 0), at = end(b.id), atom = g.atoms[at];
+  if (adj.length < all.length && atom.z !== 6) return null;
   const outside = adj.filter((bid) => end(bid) === at), inside = g.bonds.filter((x) => x.a === at || x.b === at).map((x) => ({ to: x.a === at ? x.b : x.a, order: x.order })).filter((x) => g.atoms[x.to].z !== 1 || !!g.atoms[x.to].iso);
   if (outside.length + inside.length < 3 || (outside.length > 1 && inside.length > 1) || !hasImplicitH(atom.z)) return null;
   if ((atom.z === 7 || atom.z === 8) && !atom.charge && !a.charge) return null;

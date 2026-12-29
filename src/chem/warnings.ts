@@ -20,7 +20,7 @@ import { chargedBridge, labelBridge } from './diatomic-bridge';
 import { isMetalIonBeside, acylHead, atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, givesFromCarbon, labelDoubt, type LabelDoubt, labelOverValent, linkRetyped, noPairWithBond, saltAnionAt, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
-import { wedgeNote } from './label-sides';
+import { arrowStart, wedgeNote } from './label-sides';
 import { ionCharge, isLoneCompound, loneIon, readSpecies } from './species';
 import { carboxylateOnMetal, isOxyanion, givenPairs, labelOnMetal } from './given-pairs';
 import { metalEnds } from './later-joins';
@@ -386,6 +386,8 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
         const few = tooFewBonds(a, written, haptic?.charged.get(a.id));
         // (or a dative bond that several of its atoms could give the pair for)
         const say: { several?: boolean } = {}, ends = metalEnds(doc, a.id, say);
+        // (and beside its other bonds, CH(OH)(NH2)'s: arrowStart)
+        for (const bid of ends.size ? [] : doc.adj.get(a.id) ?? []) { const b = doc.bonds.get(bid)!; if (b.a1 === a.id) arrowStart(doc, b, say); }
         // (whatever way the label was read: hydrogens it doesn't write, or a peroxide it doesn't name, mean it was likely meant as something else)
         const doubt = few || later?.taken || lone ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? (toMetal && !headExt && !ends.size && givesFromCarbon(a.label) ? 'carbon' : undefined)
           // (a salt between two metals, CH3COONa: which atoms hold them isn't told by its text)
