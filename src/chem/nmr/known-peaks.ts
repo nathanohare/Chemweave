@@ -348,11 +348,6 @@ function solventRead(text: string): HeaderSolvent | null {
   const own = !label || label[1] === '1H' || label[1] === '13C';
   const asStandard = own ? solventAsStandard(early ? `${early.before},${early.after}` : '') ?? solventAsStandard(pre.slice(start)) : null;
   if (asStandard) return asStandard;
-  // (else a mixture of D2O and water on its own before the shifts, "1H NMR in H2O/D2O 9:1 (600 MHz)", "H2O/D2O 9:1, δ …")
-  if (own) for (const part of all) {
-    const written = tidy(part);
-    if (/D2O|deuterium oxide/i.test(written) && onlySolvents(written, true) && !/[A-Z]{3}|C\d{0,2}[DH]/i.test(part.replace(/deuterium oxide|water|D[2₂]O|v\/v|\bNMR\b/gi, '')) && !LOCK_PART.test(part)) return { solvent: 'D2O', written, plain: false, note: null };
-  }
   const late = heads.find((h) => h.late);
   if (!late) return null;
   return headerSolventOf(late.before, late.after, true, protiated) ?? (own ? solventAsStandard(`${late.before},${late.after}`) : null);

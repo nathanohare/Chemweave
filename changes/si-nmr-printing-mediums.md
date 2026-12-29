@@ -1,6 +1,5 @@
 Fixed: Gaussian and ORCA outputs: a long output of very many jobs one after another no longer freezes the app when it is opened.
 Fixed: Check NMR Data and SI Project: a peak report pasted for a figure is found again when the figure is read from its file again; two boxes with the same label in different schemes each keep their own.
-Fixed: Check NMR Data: a mixture of D₂O and water is read as the solvent also where it is written before the frequency, with no heading, with its ratio first ("1:9 in H₂O/D₂O") or in volumes ("540/60").
 Fixed: SI projects: NMR data with "2×Boc" at the start of a list is read as two groups, not as a shift of 2 ppm.
 Fixed: Check NMR Data and SI Project: with two NMR yields written in different ways in one sentence, the first in the text is taken, each with its own isolated yield.
 Fixed: SI Project: a compound, a scheme, a section or a general procedure restored from the Trash goes back among its old neighbors, also when these were moved since.

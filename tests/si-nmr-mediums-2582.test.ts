@@ -45,20 +45,6 @@ describe('what a drawing in a box keeps (a pasted peak report)', () => {
   });
 });
 
-describe('a mixture of D2O and water in a report', () => {
-  it('is read before the bracket with the frequency, with no heading, with its ratio first, and in volumes past 100', () => {
-    const peaks = ' δ 8.10 (d, J = 7.0 Hz, 1H), 3.61 (s, 2H)';
-    const read = (head: string) => { const [l] = parsePeakReport(head + peaks).lists; return [l.solvent, !!l.water]; };
-    for (const head of ['1H NMR in H2O/D2O 9:1 (600 MHz)', 'H2O/D2O 9:1,', '600 MHz, H2O/D2O 9:1,', '1H NMR (600 MHz, 9:1 in H2O/D2O)', '1H NMR (600 MHz, H2O/D2O 540:60)']) expect(read(head), head).toEqual(['D2O', true]);
-    for (const head of ['1H NMR in H2O/D2O 1:9 (600 MHz)', '1H NMR (600 MHz, 1:9 in H2O/D2O)', '1H NMR (600 MHz, H2O/D2O 60:540)', '1H NMR (600 MHz, D2O)', '1H NMR in D2O (600 MHz)']) expect(read(head), head).toEqual(['D2O', false]);
-    // (nor is a ratio of isomers before the waters theirs)
-    for (const mix of ['rotamers 1:9', 'dr 1:4', '1:9 mixture of rotamers', 'E/Z = 1:9', 'dr > 1:20', 'dr ca. 1:4', 'rotamer ratio 1:9', 'rotamers (ratio 1:9)', 'cis:trans 1:9', 'keto/enol 1:9', 'anomers 1:9', '1:4 dr']) for (const [waters, wet] of [['H2O/D2O 9:1', true], ['H2O/D2O', true], ['H2O/D2O 1:9', false], ['D2O/H2O', false]] as const) expect(read(`1H NMR (600 MHz, ${mix} in ${waters})`), `${mix} in ${waters}`).toEqual(['D2O', wet]);
-    // (two frequencies after the waters are no ratio of theirs; and with another solvent they are not the solvent)
-    for (const head of ['1H NMR (H2O/D2O, 600/151 MHz)', '1H NMR (D2O/H2O 300/75 MHz)', '1H and 13C NMR (H2O/D2O 500/126 MHz)']) expect(read(head)[0], head).toBe('D2O');
-    for (const head of ['1H NMR in CD3OD/D2O 9:1 (600 MHz)', '1H NMR in CD3CN/D2O 1:1 (600 MHz)', '1H NMR in D2O/CD3OD 1:4 (600 MHz)', '1H NMR in C6D6/D2O 9:1 (600 MHz)']) expect(read(head)[0], head).not.toBe('D2O');
-  });
-});
-
 describe('a count before a group with its shift', () => {
   it('is no shift', () => {
     for (const list of ['13C NMR (101 MHz, CDCl3) δ 2×Boc 28.4, 80.1', '13C NMR δ 2 x Boc 28.4, 80.1', '13C NMR (101 MHz, CDCl3) δ 28.4, 2×OMe 80.1']) {
