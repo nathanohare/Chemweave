@@ -810,7 +810,7 @@ function splitOnly(f: Frame, s: Lewis, best: Lewis): boolean {
 const splitBack = (f: Frame, s: Lewis, other: Lewis): string => `It has a double bond where the other has ${splitPairs(f, other, s)}. Which is the better drawing is still argued about.`;
 /** The charge an atom of a sulfate, selenate or perchlorate has drawn with single bonds alone, S²⁺, Se²⁺ and Cl³⁺. */
 const SINGLE_BONDED: Readonly<Record<number, number>> = { 16: 2, 17: 3, 34: 2 };
-/** Is this the sulfur of a sulfonate, sulfate or sulfonamide drawn S²⁺ (or a selenate's Se²⁺, a perchlorate's Cl³⁺ or Cl²⁺), with single bonds and an octet (chlorine also with some of its double bonds left), where the first structure has S=O: as good a drawing as that one (SPLIT)? */
+/** Is this the sulfur of a sulfonate, sulfate or sulfonamide drawn S²⁺ (or a selenate's Se²⁺, a perchlorate's Cl³⁺ or Cl²⁺), with single bonds and an octet (chlorine also with some of its double bonds left), where the first structure has S=O: as good a drawing as that one (splitWords)? */
 const splitTwice = (f: Frame, s: Lewis, i: number): boolean => chargeOf(f, s, i) >= 2 && chargeOf(f, s, i) <= (SINGLE_BONDED[f.sites[i].z] ?? 0) && (shellOf(f, s, i) === 8 && piAt(f, s, i) === 0 || f.sites[i].z === 17) && piAt(f, f.drawn, i) > piAt(f, s, i)
   && f.sites[i].nbrs.every((n) => chargeOf(f, s, n.to) >= chargeOf(f, f.drawn, n.to) || holds(f.sites[n.to].z) >= holds(8));
 
