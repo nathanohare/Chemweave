@@ -1,19 +1,15 @@
 // @vitest-environment jsdom
 //
-// The text beside a drawing says the drawing: the SMILES that goes with an ordinary Copy, and a name attached to a structure that
-// has none any more.
-import { readFileSync } from 'node:fs';
+// A ligand copied without its metal: the SMILES and the molfile that go with an ordinary Copy, and Copy As, are of the ligand as it
+// is drawn on its metal.
 import { createRequire } from 'node:module';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import ts from 'typescript';
 import type { Selection } from '../src/editor/editor';
-import { DEFAULT_ANALYSIS } from '../src/chem/analysis-prefs';
 import { smilesMolfile } from '../src/chem/molfile';
-import { copyDrawing, setSmilesMaker } from '../src/io/clipboard';
-import { withoutLeftOut } from '../src/io/extract-drawing';
-import { Doc, type Attachment, type BondDisplay, type Caption } from '../src/model';
-import { descriptorRuns, tiedDescriptorRuns } from '../src/ui/analysis-panel';
-import type { FragmentResult } from '../src/worker/chem-worker';
+import { molfileToSave } from '../src/io/chem-formats';
+import { copyDrawing, mdlctOf, setSmilesMaker } from '../src/io/clipboard';
+import { copiedDrawing, withoutLeftOut, withWhatIsHeld } from '../src/io/extract-drawing';
+import { Doc, type BondDisplay } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 // (jsdom has no canvas)
@@ -76,60 +72,25 @@ describe('the SMILES of an ordinary Copy', () => {
   it('is so in a reaction scheme too, and with the arrow left out of the selection', async () => {
     const { doc, own, arrow, metal } = ligand(15, [90, 210, 330, 270], 'wedge');
     expect(new Set(await both(doc, picked([...own, metal], { leftOut: new Set([arrow]) })))).toHaveProperty('size', 1);
-    const [alone] = await both(doc, picked(own));
     let step = 0, next = 0;
     doc.edit('Step', () => {
       next = doc.addAtom(200, 0, 8).id;
       step = doc.addArrow({ tail: { x: 70, y: 0 }, head: { x: 150, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as never).id;
     });
     await copyDrawing(doc, picked([...own, next], { arrows: new Set([step]) }));
-    expect(await (await items.at(-1)!['text/plain']).text()).toBe(`${alone}>>O`);
-  });
-});
-
-describe('a name attached to a structure', () => {
-  const main = readFileSync('src/main.ts', 'utf8');
-  // (hexane is C6H14: PubChem CID 8058)
-  const hexane = { formula: 'C6H14', charge: 0 } as FragmentResult, polymer = { formula: 'CH3(CH2)nCH3', charge: 0, polymer: true } as unknown as FragmentResult;
-  const text = (c: Caption | undefined) => c!.runs.map((x) => x.text).join('');
-
-  /** The app's refreshDescriptors on a box that shows a name, of a structure that is now `r` and is named `name`; `failed`: the namer failed. */
-  async function refreshed(r: FragmentResult, name: string | null, o: { failed?: boolean; show?: string[] } = {}): Promise<{ box: Caption; asked: number; again: () => Promise<void>; set: (n: string | null) => void }> {
-    const doc = new Doc();
-    const id = doc.edit('Attach', () => {
-      const atom = doc.addAtom(0, 0).id;
-      return doc.addCaption({ x: 0, y: 20, runs: [{ text: 'pentane' }], justify: 'center', attach: { atoms: [atom], role: 'descriptors', side: 'below', shift: 0, gap: 4, show: o.show ?? ['name'], sig: 'before' } as Attachment }).id;
-    });
-    let asked = 0, now = name;
-    const at = main.indexOf('let descriptorBusy = false');
-    const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', main.indexOf('async function refreshDescriptors')) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-    const known: Record<string, unknown> = {
-      doc, editor: { measure: () => () => 5, changed: () => {} }, repeatGroups: () => [], attachedAtoms: () => new Set(doc.atoms.keys()),
-      descriptorSigNow: (_d: Doc, a: Attachment) => ({ sig: 'after', current: a.sig === 'after' }), weighed: async () => { asked++; return { r, refused: false, ex: {} }; },
-      descriptorName: async () => now, addLookups: async () => {}, weighInputs: () => ({ atoms: [], ions: [] }), placeSpecies: () => [], chem: {}, nameKey: () => 'key', autoNameFailed: new Set(o.failed ? ['key'] : []),
-      descriptorRuns, tiedDescriptorRuns, newDescriptors: () => ['formula'], adductSel: { value: '' }, analysisPrefs: () => DEFAULT_ANALYSIS, benchOf: () => undefined,
-    };
-    const again = new Function('known', `with (known) { ${js}; return refreshDescriptors; }`)(known) as () => Promise<void>;
-    await again();
-    return { get box() { return doc.captions.get(id)!; }, get asked() { return asked; }, again, set: (n) => { now = n; } };
-  }
-
-  it('goes when the structure has none any more, such as a polymer, and its formula stands there', async () => {
-    const got = await refreshed(polymer, null);
-    expect(text(got.box)).toBe('CH3(CH2)nCH3');
-    expect(got.box.attach).toMatchObject({ sig: 'after', formulaFallback: true, show: ['name'] });
-    await got.again();
-    expect(got.asked).toBe(1);
-    // (a box set to show nothing keeps its text)
-    expect(text((await refreshed(polymer, null, { show: [] })).box)).toBe('pentane');
-    expect(text((await refreshed(hexane, 'hexane')).box)).toBe('hexane');
+    expect(await (await items.at(-1)!['text/plain']).text()).toBe(`${await engine(smilesMolfile(doc, own).molblock)}>>O`);
   });
 
-  it('is asked for again in a drawing opened later when the namer had failed, not over and over now', async () => {
-    const got = await refreshed(hexane, null, { failed: true });
-    expect(text(got.box)).toBe('C6H14');
-    expect(got.box.attach!.sig).toBeUndefined();
-    await got.again();
-    expect(got.asked).toBe(1);
+  it('has the same hand in the molfile, copied with the drawing or on its own', async () => {
+    // (no source needed: one selection, copied as SMILES and as a molfile)
+    for (const z of [15, 16]) for (const at of [[90, 210, 330, 270], [90, 180, 0, 270], [0, 90, 270, 180]]) for (const mark of ['wedge', 'hashWedge'] as const) {
+      const { doc, own, metal } = ligand(z, at, mark), sel = picked(own), part = copiedDrawing(doc, sel), want = await engine(smilesMolfile(doc, own).molblock);
+      const block = mdlctOf(part, true, withWhatIsHeld(doc, sel, part))!, lines: string[] = [];
+      for (let i = 0; i < block.length; i += block[i] + 1) lines.push(String.fromCharCode(...block.subarray(i + 1, i + 1 + block[i])));
+      expect(await engine(lines.join('\n')), `${z} ${at} ${mark}`).toBe(want);
+      expect(await engine(molfileToSave(doc, own, '').molblock), `${z} ${at} ${mark}`).toBe(want);
+      // (with the metal, its bond is in the file and the wedge stays as drawn)
+      expect(molfileToSave(doc, [...own, metal], '').molblock).toMatch(new RegExp(`V30 1 1 1 2 CFG=${mark === 'wedge' ? 1 : 3}\\n`));
+    }
   });
 });

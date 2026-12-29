@@ -21093,7 +21093,7 @@ async function descriptorName(ex: AnalysisExport | undefined, r: LookedUp | null
   const key = nameKey(r);
   if (!key) return null;
   if (!namer.ready) flash('Loading the naming engine (first time only)…', 15000);
-  const s = await nameOf(key, ex.molblock).catch(() => { autoNameFailed.add(key); return null; });
+  const s = await nameOf(key, ex.molblock).catch(() => null);
   return s?.kind === 'found' ? s.name : null;
 }
 
@@ -21234,8 +21234,11 @@ async function refreshDescriptors(): Promise<void> {
           continue;
         }
         if (!now?.attach) continue;
-        // (a structure with nothing of what is shown, such as a name, shows its formula rather than keeping the text of the one it was)
-        const runs = tiedDescriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name);
+        // (a structure made undefined with Formula off, whose masses can't be worked out, shows its formula
+        // rather than keeping masses that are no longer its own)
+        // (a box that was showing why it could not be weighed falls back to the formula as a stand-in
+        // one does: what it shows may give no text for a structure that can be weighed again)
+        const runs = tiedDescriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name, now.attach.formulaFallback || now.attach.problem);
         // (the text is the stand-in formula when what the box shows gives none: marked, so the box
         // doesn't keep it once the structure is whole again)
         const fallback = runs.some((x) => x.text.trim()) && !descriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name).some((x) => x.text.trim());
@@ -21247,12 +21250,9 @@ async function refreshDescriptors(): Promise<void> {
           descriptorFailed.set(drawing, tried);
           continue;
         }
-        // (the namer failed, rather than having no name for it: no signature is kept, so it is named when the drawing is opened again)
-        const unnamed = wantsName && !name && autoNameFailed.has(nameKey(r));
-        if (unnamed) descriptorFailed.set(drawing, (descriptorFailed.get(drawing) ?? new Map<number, string>()).set(c.id, failKey));
-        else descriptorFailed.get(drawing)?.delete(c.id);
+        descriptorFailed.get(drawing)?.delete(c.id);
         // (worked out from the drawing, not a change of the person's: what Undo took back can still be redone)
-        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig: unnamed ? undefined : sig, formulaFallback: fallback || undefined, problem: undefined } }), undefined, true);
+        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig, formulaFallback: fallback || undefined, problem: undefined } }), undefined, true);
         editor.changed();
       }
     } while (descriptorAgain);

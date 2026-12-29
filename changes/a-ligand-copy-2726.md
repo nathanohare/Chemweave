@@ -1,0 +1,1 @@
+Fixed: Copy: a phosphine or sulfoxide selected without its metal goes to the clipboard with the same SMILES as Copy As SMILES gives, not sometimes its mirror image. Its molfile, from Copy, Copy As or a saved selection, is right too.

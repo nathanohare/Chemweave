@@ -727,12 +727,13 @@ export async function structureSmiles(part: Doc, picked = false, from: Doc = par
  * then its characters, no line ends (MDL's clipboard form of a CTfile). Null when the drawing has
  * no structures. `picked`: `part` is a selection, whose text read as chemistry all counts, as a
  * selection counts what was selected (Copy as Molfile Text); otherwise the whole drawing's rule.
+ * `from`: the drawing a selection's structures are read from (withWhatIsHeld).
  */
-export function mdlctOf(part: Doc, picked = false): Uint8Array | null {
+export function mdlctOf(part: Doc, picked = false, from: Doc = part): Uint8Array | null {
   if (!part.atoms.size) return null;
   try {
     const species = picked ? placeSpecies(part, part.captions.values(), plainMeasure(part)) : undefined;
-    const lines = (species ? molfileToSave(part, [...part.atoms.keys()], '', { species }).molblock : writeMolFile(part).text).replace(/\r/g, '').split('\n');
+    const lines = (species ? molfileToSave(from, [...part.atoms.keys()], '', { species }).molblock : writeMolFile(part).text).replace(/\r/g, '').split('\n');
     while (lines.length && lines[lines.length - 1] === '') lines.pop();
     const out: number[] = [];
     for (const l of lines) {
@@ -923,7 +924,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // when no object for Word goes with it (below)
     const smiles = table ? null : await structureSmiles(shownPart, !!sel, readFrom);
     if (turn !== copyTurn) return givenUp();
-    const mdlct = table ? null : mdlctOf(part, !!sel);
+    const mdlct = table ? null : mdlctOf(part, !!sel, readFrom);
     lastText = smiles;
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
     const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(own)], ['Object Descriptor', objectSize(emf)]] : [];
