@@ -90,7 +90,7 @@ describe('the SMILES of an ordinary Copy', () => {
       expect(await engine(lines.join('\n')), `${z} ${at} ${mark}`).toBe(want);
       expect(await engine(molfileToSave(doc, own, '').molblock), `${z} ${at} ${mark}`).toBe(want);
       // (with the metal, its bond is in the file and the wedge stays as drawn)
-      expect(molfileToSave(doc, [...own, metal], '').molblock).toMatch(new RegExp(`V30 1 1 1 2 CFG=${mark === 'wedge' ? 1 : 3}\\n`));
+      expect(molfileToSave(doc, [...own, metal], '').molblock).toContain(`V30 1 1 1 2 CFG=${mark === 'wedge' ? 1 : 3}\n`);
     }
   });
 });
