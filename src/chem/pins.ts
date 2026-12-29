@@ -288,7 +288,7 @@ export function mirrorBend(r: Arrow): Partial<Arrow> {
 const signOf = (x: Pick<Shape, 'kind' | 'symbol'>): number => (x.kind !== 'symbol' || !CHARGES.has(x.symbol ?? '') ? 0 : /Plus|Cation/.test(x.symbol ?? '') ? 1 : -1);
 
 /** Whether signs stuck to an atom, other than `but`, show the whole of its charge already: a sign beside it that is stuck to nothing is then no sign of it. */
-export function chargeShown(doc: Doc, a: Pick<Atom, 'id' | 'charge'>, but?: Shape, /** The signs stuck to each atom, where many are asked about. */ signs?: ReadonlyMap<number, readonly Shape[]>): boolean {
+export function chargeShown(doc: Doc, a: Pick<Atom, 'id' | 'charge'>, but?: Shape, /** The shapes stuck to each atom, where many are asked about. */ signs?: ReadonlyMap<number, readonly Shape[]>): boolean {
   let shown = 0;
   for (const x of signs ? signs.get(a.id) ?? [] : doc.shapes.values()) if (x !== but && x.pin?.on === 'atom' && x.pin.ref[0] === a.id && signOf(x) === Math.sign(a.charge)) shown++;
   return shown > 0 && shown >= Math.abs(a.charge);
@@ -364,10 +364,10 @@ function pinOrbitalOval(doc: Doc, s: Shape): Pin | undefined {
  * turned with their atoms learns which way it points.
  */
 export function pinSymbols(doc: Doc): void {
-  // (the signs stuck to each atom as they are now; one that comes loose below no longer counts, as chargeShown looks at its pin)
+  // (the shapes stuck to each atom as they are now; one that comes loose below no longer counts, as chargeShown looks at its pin)
   const signs = new Map<number, Shape[]>();
   const stuck = (s: Shape) => {
-    if (s.pin?.on !== 'atom' || !signOf(s)) return;
+    if (s.pin?.on !== 'atom') return;
     const at = signs.get(s.pin.ref[0]);
     if (at) at.push(s); else signs.set(s.pin.ref[0], [s]);
   };

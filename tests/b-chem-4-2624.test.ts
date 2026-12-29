@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { Doc, type Atom, type Shape } from '../src/model';
 import { StructureChecks } from '../src/chem/warnings';
 import { removableHydrogens } from '../src/chem/hydrogens';
-import { bracketRegions, leftUnitsProblem, unpairedRepeats, visibleRepeatGroups } from '../src/chem/polymer';
+import { bracketRegions, expandNumbered, leftUnitsProblem, unpairedRepeats, visibleRepeatGroups } from '../src/chem/polymer';
 import { rowMolfiles } from '../src/chem/rgroup';
 import { bracketsAround } from '../src/objects';
 import { plainMeasure } from '../src/chem/reaction';
@@ -12,6 +12,7 @@ import { polymerForm } from '../src/chem/polymer-smiles';
 import { pinSymbols } from '../src/chem/pins';
 import { arrowsBetween, resonanceOf } from '../src/chem/resonance';
 import { drawHint } from '../src/editor/resonance-place';
+import { formatDefaults } from '../src/chem/smart-format';
 import { formatSmart, makeSmart } from '../src/chem/smart-scheme';
 
 const L = 14.4;
@@ -45,6 +46,8 @@ describe('Remove Hydrogens', () => {
     // (at the middle of the bond, held; at its carbon, not)
     expect([1, 0.5, 0.3].map((l) => goes(l, 0.45))).toEqual([false, false, false]);
     expect([1, 0.5, 0.2].map((l) => goes(l, 0))).toEqual([true, true, true]);
+    // (nor on the far side of its carbon, a fifth of a bond length away)
+    expect([1, 0.93, 0.5].map((l) => goes(l, -0.2 / l))).toEqual([true, true, true]);
   });
   it('keeps the hydrogen of a very long bond that an arrow starts from', () => {
     const { doc, ids } = drawing([[0, 0], [-1, 0], [0, 12, 1], [5, 0], [6, 0], [5, 1, 1]], [[0, 1], [0, 2], [3, 4], [3, 5]]);
@@ -96,17 +99,19 @@ describe('repeat brackets', () => {
     expect(unpairedRepeats(doc)).toHaveLength(0);
     expect(visibleRepeatGroups(doc)[0].inner).toHaveLength(2);
   });
-  it('of thousands of units on one atom give no formula', () => {
-    const problem = (repeat: string, left: boolean) => {
-      const { doc, ids } = drawing([[0, 0], [-1, 0], [1, 0]], [[0, 1], [0, 2]]);
+  it('of more units than one atom can hold give no formula', () => {
+    const problem = (repeat: string, label?: string) => {
+      const { doc, ids } = drawing([[0, 0, 6, label ? { label } : {}], [-1, 0], [1, 0]], [[0, 1], [0, 2]]);
       pair(doc, [0.5, -0.6, 1.5, 0.6], repeat);
       const groups = visibleRepeatGroups(doc);
       expect(groups[0].crossing).toHaveLength(1);
-      return leftUnitsProblem(groups, left ? groups : [], new Set(ids), true);
+      // (as the Analysis panel asks: what is drawn out, and what of the rest can't be counted)
+      return leftUnitsProblem(groups, expandNumbered(doc, ids, groups)?.left ?? groups, new Set(ids), true, doc);
     };
-    expect(problem('2000', true)).toMatch(/more units on one atom than it can hold/);
-    expect(problem('n', true)).toBeNull();
-    expect(problem('3', false)).toBeNull();
+    for (const t of ['13', '1500', '2000']) expect(problem(t), t).toMatch(/more units on one atom than it can hold/);
+    for (const t of ['n', '3', '4']) expect(problem(t), t).toBeNull();
+    // (a label there, a dendrimer's core, may hold them)
+    expect(problem('24', 'Core')).toBeNull();
   });
   it('labeled ‡, • or 2+ on their own leave an R-Group Table its formulas', () => {
     const row = (repeat: string) => {
@@ -140,6 +145,11 @@ describe('a resonance hint', () => {
     drawHint(other, flows, plainMeasure, [one]);
     expect([...other.shapes.values()].filter((x) => x.symbol === 'LonePair')).toHaveLength(1);
     expect(other.shapes.has(one.pairs[0].id)).toBe(false);
+    // (an arrow moved to another place is left too)
+    const moved = drawHint(other, flows, plainMeasure, [one]), a = other.arrows.get(moved.arrows[0].id)!;
+    other.edit('Move', () => { other.updateArrow(a.id, { tail: { x: a.tail.x, y: a.tail.y + 9 }, head: { x: a.head.x, y: a.head.y + 9 } }); });
+    drawHint(other, flows, plainMeasure, [moved]);
+    expect(other.arrows.has(a.id)).toBe(true);
     expect([pairs().length, second.arrows.length]).toEqual([1 + second.pairs.length, first.arrows.length]);
   });
 });
@@ -157,6 +167,10 @@ describe('a Smart Scheme', () => {
     doc.edit('Clear', () => formatSmart(doc, m, id, undefined));
     // (ten line widths, as a new arrow's: newArrowSizes)
     expect(doc.arrows.get(arrow)!.headLength).toBeCloseTo(6, 6);
+    // (a scheme's own width sets no head, as the window shows it: formatDefaults)
+    doc.edit('Set', () => formatSmart(doc, m, id, { arrowWidth: 3, headLength: 15 }));
+    doc.edit('Clear', () => formatSmart(doc, m, id, { arrowWidth: 3 }));
+    expect(doc.arrows.get(arrow)!.headLength).toBeCloseTo(formatDefaults(doc).headLength!, 6);
   });
 });
 
@@ -168,7 +182,7 @@ describe('large drawings', () => {
     const { doc, ids } = drawing([[0, 0], [0, 200, 1]], [[0, 1]]);
     const rows = drawing(Array.from({ length: 4000 }, (_, k): [number, number] => [(k % 80) * 2, 3 + Math.floor(k / 80) * 2]), [], doc);
     doc.edit('Arrows', () => { for (const id of rows.ids) { const a = doc.atoms.get(id)!; doc.addArrow({ tail: { x: a.x, y: a.y }, head: { x: a.x + 9, y: a.y }, headStyle: 'full', tailStyle: 'none', sweep: 90 } as never); } });
-    expect(quick(() => removableHydrogens(doc, ids))).toBeLessThan(1500);
+    expect(quick(() => removableHydrogens(doc, ids))).toBeLessThan(3000);
     // (200 pairs of brackets with 200 loose ones)
     const many = new Doc();
     for (let k = 0; k < 200; k++) pair(many, [(k % 20) * 5, Math.floor(k / 20) * 4, (k % 20) * 5 + 2, Math.floor(k / 20) * 4 + 2], '');

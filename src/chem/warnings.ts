@@ -798,7 +798,7 @@ export class StructureChecks {
       // and so do atoms that a changed atom's bonds now run over
       if (!a) continue;
       // (a loose atom may now be inside the ring, or outside it: ringAround looks as far)
-      if (lookForLoose && doc.adj.get(id)?.length) for (const o of doc.atomsNear(a, looseReach(doc))) if (!doc.adj.get(o.id)?.length) add(o.id);
+      if (lookForLoose && doc.adj.get(id)?.length) for (const o of doc.atomsNear(a, looseReach(doc))) if (!doc.adj.get(o.id)?.length) this.addLoose(o.id, add);
       const r = TOO_CLOSE_BOND * doc.style.bondLength * (a.s ?? 1);
       for (const n of doc.neighbors(id)) {
         aromatic.add(n.id);
@@ -883,6 +883,12 @@ export class StructureChecks {
     return changed;
   }
 
+  /** Has a loose atom looked at again, and the atoms it was close to: one inside a ring now has that warning alone, and they have none for it. */
+  private addLoose(id: number, add: (id: number) => void): void {
+    add(id);
+    for (const x of this.links.get(id) ?? []) add(x);
+  }
+
   /**
    * After a bond is drawn or taken away: the loose atoms beside the atoms already looked at (`seen`), as a ring may be closed or open now,
    * and, in a structure larger than FRAGMENT_LIMIT, the atoms not looked at that nearly touch another one or are marked so.
@@ -893,9 +899,7 @@ export class StructureChecks {
       const reach = looseReach(doc);
       for (const id of seen) for (const o of doc.atomsNear(doc.atoms.get(id)!, reach)) {
         if (doc.adj.get(o.id)?.length) continue;
-        add(o.id);
-        // (and the atoms it was close to: one inside a ring now has that warning alone, and they have none for it)
-        for (const x of this.links.get(o.id) ?? []) add(x);
+        this.addLoose(o.id, add);
       }
     }
     const done = new Set<number>();

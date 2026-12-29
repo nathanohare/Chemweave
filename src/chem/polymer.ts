@@ -82,7 +82,7 @@ function bondsAcross(doc: Doc, s: Shape): Across {
   if (known) return known;
   const [p, q] = spineOf(s), bonds = new Set<number>(), structures = new Set<number>();
   const x1 = Math.min(p.x, q.x), x2 = Math.max(p.x, q.x), y1 = Math.min(p.y, q.y), y2 = Math.max(p.y, q.y);
-  for (const b of doc.bonds.values()) {
+  for (const b of doc.bondsNear({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, Math.hypot(x2 - x1, y2 - y1) / 2 + 1)) {
     const u = doc.atoms.get(b.a1)!, v = doc.atoms.get(b.a2)!;
     if ((u.x < x1 && v.x < x1) || (u.x > x2 && v.x > x2) || (u.y < y1 && v.y < y1) || (u.y > y2 && v.y > y2) || !crosses(u, v, p, q)) continue;
     bonds.add(b.id);
@@ -633,7 +633,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     const nested = todo.filter((h) => within(h, g));
     const unit = weigh(g.inner) + nested.filter((h) => !nested.some((o) => within(h, o))).reduce((t, h) => t + (unitSize.get(h)! - weigh(h.inner)), 0);
     const ions = (typedIn.get(g) ?? 0) + nested.filter((h) => !nested.some((o) => within(h, o))).reduce((t, h) => t + (typedUnit.get(h)! - (typedIn.get(h) ?? 0)), 0);
-    const ok = n > 0 && (g.crossing.length === 1 || g.crossing.length === 2)
+    const ok = n > 0 && (g.crossing.length === 1 || g.crossing.length === 2) && !crowded(doc, g)
       && g.inner.every((id) => ids.has(id) && !doc.atoms.get(id)!.multi && (!takenBy.has(id) || within(takenBy.get(id)!, g)))
       && g.crossing.every((c) => (used.get(c.bond) ?? []).every((h) => beside(g, h)) && ids.has(doc.bonds.get(c.bond)!.a1) && ids.has(doc.bonds.get(c.bond)!.a2))
       && size + (n - 1) * unit <= REPEAT_ATOM_CAP && (!ions || typed + (n - 1) * ions <= REPEAT_ATOM_CAP)
@@ -950,8 +950,18 @@ function weighedUnit(g: RepeatGroup, pieces: readonly { counts: Record<string, n
   };
 }
 
-/** The most units counted on one atom: more than any atom has bonds for, a metal's too. */
+/** The most units counted on one atom: no atom is given more, a metal's neighbors included. */
 const MOST_ON_ONE_ATOM = 12;
+/**
+ * Whether every copy of a numbered group is on the same outside atom, more than it has room for: one
+ * with one bond across its brackets (the units of one with two are joined in a row, a ring where both
+ * go to one atom). A label there, a cluster's or a dendrimer's core, may hold any number.
+ */
+function crowded(doc: Doc, g: RepeatGroup): boolean {
+  if (!(g.count! > MOST_ON_ONE_ATOM) || g.crossing.length !== 1) return false;
+  const b = doc.bonds.get(g.crossing[0].bond)!, outer = doc.atoms.get(b.a1 === g.crossing[0].inner ? b.a2 : b.a1)!;
+  return !outer.label && !outer.multi;
+}
 
 /**
  * Why the repeat groups `expandNumbered` left in a structure (`ids`, its atoms in the drawing: a
@@ -966,7 +976,7 @@ const MOST_ON_ONE_ATOM = 12;
  * numbers would be all there is. The Analysis panel and the command line both check with it, so
  * neither gives a wrong formula.
  */
-export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly RepeatGroup[], ids: ReadonlySet<number>, hasCounts: boolean): string | null {
+export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly RepeatGroup[], ids: ReadonlySet<number>, hasCounts: boolean, doc?: Doc): string | null {
   const mine = (g: RepeatGroup) => g.count !== 1 && unitOf(g, ids);
   const counted = left.filter(mine);
   if (!counted.length) return null;
@@ -974,9 +984,8 @@ export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly 
   const why = (s: string, isNumbered: boolean) => `This structure has a ${isNumbered ? 'numbered ' : ''}repeat group ${s}, so its formula, mass and SMILES aren't given.`;
   const huge = numbered.find((g) => !Number.isSafeInteger(g.count) || g.count! > REPEAT_COUNT_MAX);
   if (huge) { const t = huge.text.trim(); return why(`labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t}, more than ${REPEAT_COUNT_MAX.toLocaleString('en-US')} units, too many to count`, true); }
-  // (each copy of one with one bond across its brackets is on the same outside atom, and no atom has room for so many)
-  const crowded = numbered.find((g) => g.crossing.length === 1 && g.count! > MOST_ON_ONE_ATOM);
-  if (crowded) return why(`labeled ${crowded.text.trim()} with one bond across its brackets, which puts more units on one atom than it can hold`, true);
+  const full = doc && numbered.find((g) => crowded(doc, g));
+  if (full) return why(`labeled ${full.text.trim()} that puts more units on one atom than it can hold`, true);
   if (numbered.some((g) => g.count === 0)) return why('labeled 0 (no units at all)', true);
   const sets = new Map(groups.map((g) => [g, new Set(g.inner)]));
   const overlap = (g: RepeatGroup, h: RepeatGroup) => g.inner.some((id) => sets.get(h)!.has(id));
