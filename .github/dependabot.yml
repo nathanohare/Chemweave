@@ -44,6 +44,11 @@ updates:
       - dependency-name: windows
       - dependency-name: windows-core
       - dependency-name: webview2-com
+      # (Tauri's own minor versions too: both of its halves move together, by hand; see npm above)
+      - dependency-name: tauri
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: 'tauri-*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
     groups:
       cargo-minor-and-patch:
         update-types: [minor, patch]
