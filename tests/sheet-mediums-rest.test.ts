@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { columnFormulas } from '../src/io/xlsx-format';
 import { readPivot } from '../src/io/xlsx-pivot';
 import { findCells } from '../src/sheet/data-tools';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
@@ -71,6 +72,10 @@ describe('spreadsheet leftovers', () => {
     expect(one.cell(0, 2)?.input).toBe('=#REF!');
     wb.undo();
     expect(one.cell(0, 0)?.input).toBe('=Two!Rate*2');
+    // (a name of cells with no sheet is of those of the sheet it is said with, also through another name: they are gone)
+    wb.edit('n', () => { wb.setNames([{ name: 'Here', formula: '=$A$1' }, { name: 'Through', formula: '=Here+1' }]); fill(one, [['=Two!Here', '=Two!Through']]); });
+    wb.edit('d', () => wb.removeSheet(two));
+    expect([0, 1].map((c) => one.cell(0, c)?.input)).toEqual(['=#REF!', '=#REF!']);
   });
 
   it('deletes many separate rows of a sheet with a property column in one pass', () => {
@@ -165,10 +170,31 @@ describe('Excel files', () => {
     const over = new Workbook();
     over.edit('t', () => { fill(over.sheet, [['Mass', 'Twice'], ['1', '2'], ['2', '=A3*7'], ['3', '6']]); over.sheet.setTables([table(twice('A2*2'))]); });
     expect(await part(over, 'xl/tables/table1.xml')).toContain(twice('A2*2'));
+    // (nor do the first thousand records, where the rest have the column's formula)
+    const long = new Workbook(), rows = 2400;
+    long.edit('t', () => {
+      fill(long.sheet, [['Mass', 'Twice'], ...Array.from({ length: rows }, (_, i) => ['1', `=A${i + 2}*${i < 1100 ? 3 : 2}`])]);
+      long.sheet.setTables([{ ...table(twice('A2*2')), range: R(0, 0, rows, 1) }]);
+    });
+    expect(await part(long, 'xl/tables/table1.xml')).toContain(twice('A2*2'));
+    // (nor does one that reads the row above, which the first record has not)
+    const above = new Workbook();
+    above.edit('t', () => { fill(above.sheet, [['Mass', 'Twice'], ['1', '2'], ['2', '=A1*2'], ['3', '=A2*2'], ['4', '=A3*2']]); above.sheet.setTables([{ ...table(twice('A9*2')), range: R(0, 0, 4, 1) }]); });
+    expect(await part(above, 'xl/tables/table1.xml')).not.toContain('#REF!');
     // (and text that differs only in its spaces is another formula)
     const text = new Workbook();
     text.edit('t', () => { fill(text.sheet, [['Mass', 'Twice'], ['1', '="a b"&A2'], ['2', '="ab"&A3'], ['3', '="ab"&A4']]); text.sheet.setTables([table(twice('A9*2'))]); });
     expect(await part(text, 'xl/tables/table1.xml')).toContain(twice('"ab"&amp;A2'.replace(/"/g, '&quot;')));
+  });
+
+  it('read the cells of a calculated column once, however often a damaged table says it', () => {
+    const wb = new Workbook(), s = wb.sheet, n = 1000;
+    wb.edit('t', () => { for (let r = 1; r <= n; r++) s.setInput(r, 1, `=A${r + 1}*3`); });
+    let asked = 0;
+    const t = { ...table(twice('A2*2')), range: R(0, 0, n, 1), columns: [{ name: 'Mass' }, ...Array.from({ length: 5000 }, () => ({ name: 'Twice', calc: twice('A2*2') }))] };
+    const got = columnFormulas(s, t, ['Mass', 'Twice'], (f) => { asked++; return f.replace(/^=/, ''); });
+    expect(got?.[1].calc).toBe(twice('A2*3'));
+    expect(asked).toBe(n);
   });
 
   it('read a PivotTable filter field once, however often a damaged file repeats it', () => {

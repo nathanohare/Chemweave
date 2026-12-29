@@ -4336,9 +4336,30 @@ export class Workbook {
     // (Data!Loc, where Data has no name Loc of its own, is the workbook's Loc and outlives Data: it is said with another sheet that has none)
     const owners = new Map<string, Set<Sheet | undefined>>(), others = this.sheets.filter((x) => x !== s);
     for (const n of this.liveNames()) { const low = n.name.toLowerCase(), on = owners.get(low); if (on) on.add(n.sheet); else owners.set(low, new Set([n.sheet])); }
+    // (one that reads cells said with no sheet reads those of the sheet it is said with, itself or through another name: gone with that sheet's)
+    const formulas = new Map(this.liveNames().flatMap((n) => (n.sheet ? [] : [[n.name.toLowerCase(), n.formula] as const])));
+    const needsSheet = (name: string): boolean => {
+      const seen = new Set([name]);
+      for (const low of seen) { // bounded: each name is added once
+        const f = formulas.get(low) ?? '';
+        if (formulaRefs(f).some((r) => r.sheet === undefined)) return true;
+        let toks: Token[];
+        try { toks = tokenize(f.replace(/^=/, '')); } catch { return true; }
+        for (const t of toks) {
+          if (t.t !== 'name' && t.t !== 'fn') continue;
+          const said = nameParts(t.v), on = said.sheet === undefined ? owners.get(said.name.toLowerCase()) : undefined;
+          if (!on) continue;
+          if (on.size > 1 || !on.has(undefined)) return true;
+          seen.add(said.name.toLowerCase());
+        }
+      }
+      return false;
+    };
+    const kept = new Map<string, string | undefined>();
     const nameOn = (name: string): string | undefined => {
-      const on = owners.get(name.toLowerCase());
-      return on?.has(undefined) && !on.has(s) ? others.find((x) => !on.has(x))?.name : undefined;
+      const low = name.toLowerCase(), on = owners.get(low);
+      if (!kept.has(low)) kept.set(low, on?.has(undefined) && !on.has(s) && !needsSheet(low) ? others.find((x) => !on.has(x))?.name : undefined);
+      return kept.get(low);
     };
     this.setSheets(this.sheets.filter((x) => x !== s));
     this.active = Math.min(this.active, this.sheets.length - 1);
