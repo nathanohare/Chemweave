@@ -963,7 +963,7 @@ const KEYWORD = notAfter(new RegExp(`(?<calc>${CALC_WORDS})|(?<found>${FOUND_WOR
 const NOT_NUMBERED = String.raw`(?!\.?\s*(?:#|(?:nos?|nr|num|number|id|date|run|code)(?![A-Za-z])))`;
 // ("Exp" alone, or a column's space before "m/z", may be the experiment's number as well as the experimental mass: see expColumns)
 const HEADER_MASS = guarded(new RegExp(
-  `(?<exp>exp\\.?(?![A-Za-z])${NOT_NUMBERED}(?!\\.?[^\\S\\t]?(?:ion\\s+)?(?:m/z|mass)))|(?<calc>${CALC_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
+  `(?<exp>expt?\\.?(?![A-Za-z])${NOT_NUMBERED}(?!\\.?[^\\S\\t]?(?:ion\\s+)?(?:m/z|mass)))|(?<calc>${CALC_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
   String.raw`(?<plain>(?:m/z|mass|m\.z\.)(?![\w/])(?!\s*(?:error|accuracy|diff|defect|range|spectr|tolerance|window|resolution|shift|delta)))`, 'gi'), (m, s) => m.index === 0 || !(m.groups!.plain === undefined ? /[A-Za-z]/ : /[\w/]/).test(s[m.index - 1]));
 const COLUMN_WORDS = /abund|intens|\bint\.?\b|formula|ppm|mda|\bdiff|error|\berr\b|\bdbe\b|\brdb|score|composition|\bion\b|height|area|delta|i-fit|relative|\brel\b|%|\bres\b|charge|adduct|species|\bz\b/i;
 
