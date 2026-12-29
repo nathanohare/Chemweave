@@ -918,7 +918,8 @@ function countedIon(text: string): Species | null {
 
 /** An ion with how many there are of it written first (countedIon): the number and one of the ion, or null. */
 export function ionWithCount(text: string): { n: number; ion: Species } | null {
-  const m = /^\s*([2-9])\s*(?=[A-Z([])/.exec(text), ion = m && readSpecies(text.slice(m[0].length));
+  // (on one line, with no tab: as readSpecies takes any other)
+  const m = /^\s*([2-9])[^\S\n\r\t\v\f\u2028\u2029]*(?=[A-Z([])/.exec(text), ion = m && readSpecies(text.slice(m[0].length));
   // (2B−, 3C+: a compound's number as soon as a boron's or carbon's ion, unless a space sets it apart)
   if (!m || !ion || !ion.written || ion.expected !== undefined || (/^[A-Z]$/.test(ion.body) && !/\s$/.test(m[0]) && !/^[HFIK]$/.test(ion.body))) return null;
   return { n: Number(m[1]), ion };

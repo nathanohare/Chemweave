@@ -24,7 +24,7 @@ import ts from 'typescript';
 import { plainMeasure } from '../src/chem/reaction';
 import { nameSig, weighInputs } from '../src/editor/attached';
 import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
-import { REPEAT_LEFT_NAME, repeatGroups } from '../src/chem/polymer';
+import { POLYMER_NAME, REPEAT_LEFT_NAME, repeatGroups } from '../src/chem/polymer';
 import { allSpecies, placeSpecies } from '../src/chem/species';
 import { molProps } from '../src/chem/props';
 import { Workbook, type ChemHost } from '../src/sheet/workbook';
@@ -312,7 +312,7 @@ describe('Structure to Name names a salt and a racemate as drawn', () => {
       sameDrawing: () => ({ left: () => false }), namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, doc,
       nameOf: async (_s: string, mb: string) => { got = mb; return { kind: 'none', message: '' }; },
       editor: { measure: () => plainMeasure(doc), changed: () => {} }, lookCaption: () => ({}), nameRuns: () => [], placeAttached: () => {},
-      weighInputs, placeSpecies, drawnOutMolfile, repeatGroups, REPEAT_LEFT_NAME,
+      weighInputs, placeSpecies, drawnOutMolfile, repeatGroups, REPEAT_LEFT_NAME, POLYMER_NAME,
     });
     await go();
     return got;
@@ -331,7 +331,7 @@ describe('Structure to Name names a salt and a racemate as drawn', () => {
       sameDrawing: () => ({ left: () => false }), namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, doc: d,
       nameOf: async () => ({ kind: 'found', name: 'N,N,N-trimethylmethanaminium chloride' }),
       editor: { measure: () => plainMeasure(d), changed: () => {} }, lookCaption: () => ({ x: 0, y: 0, runs: textRuns('x'), justify: 'left' }), nameRuns: () => [],
-      placeAttached: () => { names++; }, weighInputs, placeSpecies, drawnOutMolfile, repeatGroups, REPEAT_LEFT_NAME,
+      placeAttached: () => { names++; }, weighInputs, placeSpecies, drawnOutMolfile, repeatGroups, REPEAT_LEFT_NAME, POLYMER_NAME,
     });
     await go();
     expect(names).toBe(1);
@@ -343,7 +343,7 @@ describe('Structure to Name names a salt and a racemate as drawn', () => {
       sameDrawing: () => ({ left: () => false }), namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, doc: d,
       nameOf: async () => { edit(); return { kind: 'found', name: 'x' }; },
       editor: { measure: () => plainMeasure(d), changed: () => {} }, lookCaption: () => ({ x: 0, y: 0, runs: textRuns('x'), justify: 'left' }), nameRuns: () => [],
-      placeAttached: () => {}, weighInputs, placeSpecies, drawnOutMolfile, repeatGroups, REPEAT_LEFT_NAME,
+      placeAttached: () => {}, weighInputs, placeSpecies, drawnOutMolfile, repeatGroups, REPEAT_LEFT_NAME, POLYMER_NAME,
     });
     const before = d.captions.size;
     await go();

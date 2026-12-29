@@ -36,6 +36,18 @@ export function repeatReadings(doc: Doc): Map<number, string> {
   if ([...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) for (const g of keptRepeatGroups(doc)) out.set(g.label.id, `${out.has(g.label.id) ? `${out.get(g.label.id)}/` : ''}${g.other.id}:${reading(doc, g)}`);
   return out;
 }
+/**
+ * For a command that draws atoms where these are (Expand Label), called before it: gives what to call after, which marks the repeat
+ * brackets unsettled when a pair that went round none of them, an empty one say, holds other atoms now.
+ */
+export function othersBrackets(doc: Doc, atoms: ReadonlySet<number>): () => void {
+  const held = () => new Map([...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat) ? keptRepeatGroups(doc).map((g) => [`${g.label.id} ${g.other.id}`, g.inner] as const) : []);
+  const was = [...held()].filter(([, inner]) => !inner.some((id) => atoms.has(id)));
+  return () => {
+    const now = was.length ? held() : null;
+    if (now && was.some(([k, inner]) => { const it = now.get(k); return !!it && (it.length !== inner.length || it.some((id) => !inner.includes(id))); })) markBracketsUnsettled(doc);
+  };
+}
 /** Whether every pair holds what it held at `was` (repeatReadings). */
 export function sameRepeats(doc: Doc, was: ReadonlyMap<number, string>): boolean {
   const now = was.size ? repeatReadings(doc) : was;

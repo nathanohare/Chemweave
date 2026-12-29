@@ -12,7 +12,7 @@ import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
 import { borateSalt, plainSalt, respelled } from './label-respell';
-import { GROUP_13, ownName, AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, isImido, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END, besideOxides } from './elements';
+import { GROUP_13, ownName, AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, NICKELATE, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, isImido, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END, besideOxides } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { lacksCharge, paddlewheelHalves, BONDED_PAIRS, raisedCount, twoCompounds } from './loose-ligands';
@@ -894,7 +894,7 @@ export function tokenize(label: string): Token[] {
       // (and inside a label, CH2NiPr2 or SiMe2NiPr2: never nickel with praseodymium)
       // (but after a metal or a ligand's bracket, L2NiBu2 or (PPh3)2NiPr2, it stays nickel)
       // (and alone in brackets of its own, [NiPr2] or Pd(NiPr2)2, but not [NiBu2(PPh3)2], nickel)
-      const aminoN = /^N(?:i-?Pr|i-?Bu)(?![a-z])/.test(rest) && (AMINE_FIRST.test(spelled) || i === 0 || afterMain || bracketed || /^(?:C|H|O|S|N|P|Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
+      const aminoN = /^N(?:i-?Pr|i-?Bu)(?![a-z])/.test(rest) && !NICKELATE.test(label.trim()) && (AMINE_FIRST.test(spelled) || i === 0 || afterMain || bracketed || /^(?:C|H|O|S|N|P|Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
       // (the O of a sec-butoxide, Al(OsBu)3, not osmium)
       const butoxide = /^Os-?Bu(?![a-z])/.test(rest);
       // (nor the C of an n-butyl or sec-butyl carboxylate copernicium or cesium, PdO2CnBu)
@@ -6471,6 +6471,8 @@ function acylOver(g: MiniGraph, charge: number): OverValent[] {
   const used = (k: number) => valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), g.atoms[k].z);
   if (charge === -1 && g.atoms.some((a, k) => k === 2 && ((a.z === 8 && used(2) === 1) || (a.z === 7 && used(2) < 3)))) return [];
   const h = g.atoms[0].hCount ?? 0;
+  // (the acid at its other end, the CO2H of MeO2CCO2H and EtO2CCH2CO2H, whose proton the molfile writer takes: negativeChargeSite)
+  if (charge === -1 && negativeChargeSite(g.atoms, g.atoms.map((_, k) => used(k)), 0, charge, undefined, g.bonds) > 0) return [];
   return used(0) + h > 3 ? [{ atom: 0, z: 6, used: used(0) + h, max: 3, h }] : [];
 }
 
@@ -6935,6 +6937,8 @@ export function sideOnOxygen(g: MiniGraph): MiniGraph {
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (label.length > MAX_LABEL_TEXT) return r;
+  // (a hydrogen, a deuterium too, has one bond: C(=H)3, C(=D)3 and C(#H) are mistyped, and not read as a CH3 or CH)
+  if (/[=#≡][HDT]\d*(?=$|[()[\]])/.test(label) && !NICKNAMES[label]) return r;
   // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone, or with its digit or all of it on the line, Ac3+, is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
   const cation = ext === 0 && !charge && !mass ? /^([A-Z][a-z])([²³⁴2-4])[⁺+]$/.exec(numberFirst(label.trim())) : null;
   if (cation && NICKNAMES[cation[1]] && isMetal(elementNumber(cation[1]) ?? 0)) {

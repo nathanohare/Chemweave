@@ -518,6 +518,8 @@ export function unitOf(g: RepeatGroup, ids: ReadonlySet<number>): boolean {
 export const REPEAT_LEFT_SMILES = 'The structure has a numbered repeat group that can\'t be drawn out (labeled 0, too large to draw out, or with no one way to repeat it), so it has no one SMILES (one unit\'s would be another compound).';
 /** Said when a structure with a numbered repeat group too large to draw out is asked for its name. */
 export const REPEAT_LEFT_NAME = 'The structure has a numbered repeat group that can\'t be drawn out (labeled 0, too large to draw out, or with no one way to repeat it), so it has no one name (one unit\'s would be another compound).';
+/** Said when a polymer is asked for its name, or to be looked up as one compound. */
+export const POLYMER_NAME = 'The structure is a polymer (a repeat group labeled n, or with a range), so it has no one name (one unit\'s would be another compound). Type a number in place of the n for a molecule of that length.';
 /** Whether a structure has a numbered repeat group, only one of whose units is drawn. */
 export function hasNumbered(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[] = visibleRepeatGroups(doc)): boolean {
   const ids = new Set(atoms);

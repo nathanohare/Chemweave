@@ -153,14 +153,24 @@ class Same {
   private readonly known = new Map<Keys, Map<Keys, NodeMap[]>>();
   private readonly standing = new Map<Keys, [number, number]>();
   private readonly before = new Map<Keys, boolean>();
+  private readonly told = new Map<Keys, string>();
   constructor(private readonly A: Graph, private readonly B: Graph) {}
+  /** A molecule's bond orders and atoms, worked out once: two that differ in these aren't the same. */
+  private say(g: Graph, ks: Keys): string {
+    let is = this.told.get(ks);
+    if (is === undefined) this.told.set(ks, is = `${g.orders(ks)} ${kinds(g, ks)}`);
+    return is;
+  }
   /** The ways of pairing molecule `f` of A with molecule `g` of B, none when they aren't the same. */
   ways(f: Keys, g: Keys): NodeMap[] {
     const { A, B } = this;
+    // (only a pair that may be the same is kept: a thousand ions on each side are a million pairs, and one of a single atom has one way)
+    if (f.size !== g.size || this.say(A, f) !== this.say(B, g)) return [];
+    if (f.size === 1) return [new Map([[[...f][0], [...g][0]]])];
     let of = this.known.get(f);
     if (!of) this.known.set(f, of = new Map());
     let ways = of.get(g);
-    if (!ways) of.set(g, ways = f.size === g.size && A.orders(f) === B.orders(g) && kinds(A, f) === kinds(B, g) ? isomorphisms(A, B, f, g, [], [], () => ++this.spent <= SAME_BUDGET) : []);
+    if (!ways) of.set(g, ways = isomorphisms(A, B, f, g, [], [], () => ++this.spent <= SAME_BUDGET));
     return ways;
   }
   /** How many atoms of `f` have double bonds other than their partners' in `g`, and how many double bonds are cis for trans, the way that agrees best: none for a benzene ring drawn either way. */
@@ -329,6 +339,18 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
     return A.z(c) === '6' && o.length === 1 && A.z(o[0]) === '8' && A.order(c, o[0]) === 2 && A.nbr(o[0]).length === 1 ? [{ c, o: o[0], frag }] : [];
   }));
   if (!carbonyls.length) return null;
+  // the molecules with an O or S, by their number of atoms, each with its place among them
+  const bySize = new Map<number, { f: Keys; i: number }[]>(), able: Keys[] = [];
+  for (const f of A.frags.values()) if ([...f].some((k) => ['8', '16'].includes(A.z(k)))) {
+    const l = bySize.get(f.size), x = { f, i: able.length };
+    if (l) l.push(x); else bySize.set(f.size, [x]);
+    able.push(f);
+  }
+  /** One diol, or two molecules of an alcohol (drawn as two), of `size` atoms together and not `not`: found by their sizes, not from every pair. */
+  function* together(size: number, not: Keys): Generator<Keys[]> {
+    for (const { f } of bySize.get(size) ?? []) if (f !== not) yield [f];
+    for (const [i, f] of able.entries()) if (f !== not) for (const g of bySize.get(size - f.size) ?? []) if (g.i > i && g.f !== not) yield [f, g.f];
+  }
   const same = new Same(A, B);
   let best: [cost: Cost, m: NodeMap, group: Keys, product: Keys] | null = null;
   for (const product of B.frags.values()) {
@@ -339,11 +361,8 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
       const on = B.z(c) === '6' ? single(B, c) : [];
       if (on.length !== 2 || !on.every((x) => fromAlcohol(c, x))) continue;
       for (const { c: centre, o, frag } of carbonyls) {
-        const stays = [...frag].filter((k) => k !== o), others = [...A.frags.values()].filter((f) => f !== frag && [...f].some((k) => ['8', '16'].includes(A.z(k))));
-        // one diol, or two molecules of an alcohol (drawn as two)
-        const taken = [...others.map((f) => [f]), ...others.flatMap((f, i) => others.slice(i + 1).map((g) => [f, g]))];
-        for (const fs of taken) {
-          if (stays.length + fs.reduce((n, f) => n + f.size, 0) !== product.size) continue;
+        const stays = [...frag].filter((k) => k !== o);
+        for (const fs of together(product.size - stays.length, frag)) {
           if ((walked += product.size) > WALKED) return null;
           const as = new Set([...stays, ...fs.flatMap((f) => [...f])]);
           if (kinds(A, as) !== made) continue;

@@ -2,7 +2,7 @@
 // following the arrows of a scheme (starting materials before products), else left to right
 // and top to bottom. Structures drawn as reagents over an arrow get none.
 
-import { polymerForm, polymerKeyMols } from './polymer-smiles';
+import { polymerForm, polymerKeyMols, steadyOrder, type PolymerForm } from './polymer-smiles';
 import type { Doc } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -500,16 +500,17 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
     const keys = new Set(all.filter((k) => all.some((x) => !mayBeOne(k, x))));
     if (keys.size < 2) continue;
     // (an ion drawn alone and a salt that holds it are one of the structures counted, and so are two drawings of which only one shows the isomer)
-    const told = (k: string) => (k.includes(ION_JOIN) ? 2 : 0) + (k.includes(ISOMER) ? 1 : 0), counted: string[] = [];
-    for (const k of [...all].sort((x, y) => told(y) - told(x))) if (!counted.some((x) => mayBeOne(k, x))) counted.push(k);
-    const count = Math.max(2, counted.length);
+    const told = (k: string) => (k.includes(ION_JOIN) ? 2 : 0) + (k.includes(ISOMER) ? 1 : 0), byTold = [...all].sort((x, y) => told(y) - told(x));
+    // (as many as all differ from each other, counted from either end: Na+, Cl− and K+ are three, and still are beside a NaCl)
+    const apart = (keys: string[]) => keys.reduce<string[]>((got, k) => (got.some((x) => mayBeOne(k, x)) ? got : [...got, k]), []).length;
+    const count = Math.max(2, apart(byTold), apart([...byTold].reverse()));
     for (const l of known) out.set(l.caption, `The label “${t}” is used for ${count} different structures.`);
   }
   return out;
 }
 
 /** The chemistry engine's analysis of molfiles (ChemClient.analyze), as far as structure keys need it. */
-export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: { smiles?: string; error?: string }[] }>;
+export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: { smiles?: string; error?: string; engineFailed?: true }[] }>;
 
 /** What a structure's drawing says of its isomer that its SMILES leaves out, '' for nothing. */
 function isomerDrawn(doc: Doc, f: Set<number>, flagOwners: MolfileOptions['flagOwners'], groups: RepeatGroup[]): string {
@@ -541,7 +542,7 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   const list: Set<number>[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   // (where each structure's molfiles start in `mols`, and for a polymer what each one's key says besides its SMILES)
-  const mine: { from: number; groups?: string[]; isomer: string }[] = [];
+  const mine: { from: number; groups?: string[]; isomer: string; form?: PolymerForm | null }[] = [];
   for (const f of frags) {
     if (!f.size) continue;
     const ex = drawnOutMolfile(doc, f, { genericKeys, enhanced: true, flagOwners: owners }, groups);
@@ -549,7 +550,7 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
     list.push(f);
     // (a polymer is keyed with the atoms that repeat, so CH3–[CH2CH2]n–CH3 isn't butane)
     const form = polymerForm(doc, [...f], [], groups, owners, { genericKeys }), poly = form && polymerKeyMols(form);
-    mine.push({ from: mols.length, ...(poly ? { groups: poly.map((p) => p.groups) } : {}), isomer: poly ? '' : isomerDrawn(doc, f, owners, groups) });
+    mine.push({ from: mols.length, ...(poly ? { groups: poly.map((p) => p.groups) } : {}), isomer: poly ? '' : isomerDrawn(doc, f, owners, groups), form });
     if (poly) for (const p of poly) mols.push({ molblock: p.mol, map: [] });
     else mols.push({ molblock: ex.molblock, map: ex.map });
   }
@@ -559,6 +560,18 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   const schemes = schemeGroups(doc), end = mols.length, typed = new Map<Species, number>();
   const ionsBeside = list.map((f) => textIons(doc, f, schemes));
   for (const sp of ionsBeside.flat()) if (!typed.has(sp)) { typed.set(sp, mols.length); mols.push({ molblock: toMolfile(doc, [], '', { species: [{ graph: sp.graph, x: 0, y: 0 }] }).molblock, map: [] }); }
+  // (one with many repeat groups has them numbered the same way whatever order they were drawn in; the drawing is read above, before the wait)
+  // (no answer from the engine is no key, as below: never one that goes by how it was drawn)
+  const many = mine.filter((x) => x.form);
+  try {
+    const steady = await Promise.all(many.map((x) => steadyOrder(x.form!, async (list) => (await analyze(list.map((molblock) => ({ molblock, map: [] })))).results.map((r) => { if (r.engineFailed) throw new Error(r.error); return r.error ? null : r.smiles ?? null; }))));
+    many.forEach((x, i) => {
+      if (!steady[i]) return;
+      const [its] = polymerKeyMols(x.form!, steady[i]);
+      mols[x.from] = { molblock: its.mol, map: [] };
+      x.groups = [its.groups];
+    });
+  } catch { return out; }
   const res = await analyze(mols).catch(() => null);
   // (an ion with a number before it, 2 Cl−, is as many ions; one the engine can't read is as it is written)
   const ionKeys = (sp: Species): string[] => { const r = res?.results[typed.get(sp)!]; return r?.smiles && !r.error ? (/[|*]/.test(r.smiles) ? [r.smiles] : r.smiles.split('.')) : [speciesSmiles(sp)]; };
@@ -699,6 +712,8 @@ export async function pastedLabelClashes(doc: Doc, src: Doc, m: Measure, mSrc: M
   const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(here), analyze, generic, true), structureKeys(src, frags(pasted), analyze, generic, true)]);
   return shared.filter((t) => {
     const a = here.get(t)!.flatMap((s) => partsKey(hereKeys, s) ?? []), b = pasted.get(t)!.flatMap((s) => partsKey(pastedKeys, s) ?? []);
-    return a.length > 0 && b.some((k) => !a.some((x) => mayBeOne(x, k)));
+    // (an ion drawn alone beside a salt may be NaBr's, and the salt is NaCl all the same: a salt is compared with the salts there are)
+    const like = (k: string) => { const salts = a.filter((x) => x.includes(ION_JOIN)); return k.includes(ION_JOIN) && salts.length ? salts : a; };
+    return a.length > 0 && b.some((k) => !like(k).some((x) => mayBeOne(x, k)));
   });
 }

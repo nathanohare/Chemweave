@@ -10,7 +10,7 @@
 // by hand keeps its new place, and the arrows to and from it follow it.
 
 import { scaleInBox, type Arrow, type Caption, type Doc, type Entity, type Frame, type StepRoles, type TextRun } from '../model';
-import { add, arcCenter, cross, dist, dot, mul, sub, type Rect, type Vec } from '../geom';
+import { add, arcCenter, cross, dist, dot, inPolygon, mul, sub, type Rect, type Vec } from '../geom';
 import { newArrowSizes, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { chemRuns } from '../text/chemtext';
 import { plainText } from '../richtext';
@@ -22,7 +22,7 @@ import { moveShapesRound, moveShapesRoundAll, moveTextBeside, shapesRound, textB
 import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
-import { arrowMid, bezPathAt, shapeRect } from '../objects';
+import { arrowMid, bezPathAt, shapeCorners } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, placesOn, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
@@ -1161,8 +1161,9 @@ export function fillHoldersDrawn(doc: Doc, before: ReadonlyMap<string, Entity | 
     if (frame === null) continue;
     // (a box that is hidden or locked, or whose scheme is, stays: the structure is drawn over it)
     if ([s, doc.shapes.get(frame)].some((x) => x?.hidden || x?.locked || x?.ole?.hidden)) continue;
-    const b = shapeRect(s);
-    const inside = made.filter((id) => { const a = doc.atoms.get(id)!; return a.x >= b.x1 && a.x <= b.x2 && a.y >= b.y1 && a.y <= b.y2; });
+    // (a turned box by the corners it shows)
+    const corners = shapeCorners(s);
+    const inside = made.filter((id) => inPolygon(doc.atoms.get(id)!, corners));
     if (inside.length) fillHolder(doc, m, s.id, inside, [], false);
   }
 }

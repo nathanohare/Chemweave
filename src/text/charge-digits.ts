@@ -81,7 +81,7 @@ function ligandsAsDots(f: string): string {
 
 /** How many alkyls and aryls are on the metal of a complex's formula, one after another too: 2 in [PtMe2Cl2], [PtMePhCl2] and [Pt(Me)(Ph)Cl2]. */
 function metalAlkyls(formula: string): number {
-  const f = ligandsAsDots(formula).replace(/C\d{1,2}(?:H\d{0,2})?Me\d?/g, '·');
+  const f = ligandsAsDots(formula).replace(/C\d{1,2}(?:H\d{0,2})?Me\d?|C(?:[5-9]|1\d)(?:H\d{0,2})?\((?:Me|Et|Ph|CH3)\)\d?/g, '·');
   const before = /^\[?[A-Z][a-z]?(?=\(?(?:Me|Et|Ph|CH3))|[\d)·]|Cl|Br/g, alkyl = /\(?(?:Me|Et|Ph|CH3)(?![a-z])\)?(\d?)/y;
   let count = 0;
   while (before.exec(f)) {
@@ -175,7 +175,20 @@ export function bracketCharge(text: string, sign: number): number {
   const formula = bracketBefore(text, at);
   // (a carbonyl counts as a dimer only with a 2: [Mn(CO)5]3-)
   if (CARBONYL_DIMER.test(formula) && text.slice(at, sign) !== '2') return sign - at;
+  // (nor is it a unit of a chain, bonded to what is before it or after its count)
+  if (text[sign] !== '+' && organicUnit(formula) && organicAnion(formula, Number(text.slice(at, sign))) && !/[A-Za-z\d)\]\-−–]/.test(text[at - formula.length - 1] ?? '') && !/[A-Za-z([]/.test(text[sign + 1] ?? '')) return sign - at;
   return (dimerUnit(formula) && !(text[sign] === '+' && (CARBONYL_DIMER.test(formula) || (sign - at === 1 && manyAmmines(formula))))) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
+}
+
+/**
+ * Whether an organic bracket's formula is an ion of this charge, not a unit that repeats: as many carboxylates or sulfonates as charges,
+ * [C6H4(CO2)2]2-, [CH2(COO)2]2- and [O2CC6H4CO2]2-, or cyclooctatetraene's dianion (Wayda, Cheng and Mukerji, J. Organomet. Chem. 1987, 330, C17).
+ */
+function organicAnion(formula: string, charge: number): boolean {
+  if (charge < 2) return false;
+  if (charge === 2 && /^\[?C8H8\]?$/.test(formula)) return true;
+  // (none with its hydrogen or an ester's group after it, CO2H and CO2Me)
+  return [...formula.matchAll(/\((?:CO2|COO|O2C|OOC|SO3|O3S)\)(\d*)|^\[?(?:O2C|OOC|O3S)|(?:CO2|COO|SO3)\]?$/g)].reduce((t, m) => t + Number(m[1] || 1), 0) === charge && !/(?:CO2|COO|SO3)(?:H|Me|Et|R|[a-z])/.test(formula);
 }
 
 /** Whether a bracket's formula is an organic group, which repeats, not an ion: a carbon with hydrogens or a group such as Me, and no metal ([CH2], [CH2CH2O], [SiMe2O]; not [SO4], [Fe(CN)6] or [PtMe4]). */

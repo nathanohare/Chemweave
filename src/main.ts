@@ -100,7 +100,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
+import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
 import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
@@ -253,7 +253,7 @@ import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
 import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
-import { hasZooms, refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
+import { refreshZooms, summaryParts, zoomedSlides, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
 import { mayBeRaised, RAISES } from './sheet/raised-text';
 import { newChartBox, sizedBox } from './sheet/chart-box';
@@ -322,7 +322,7 @@ import { parasToPaste } from './text/paragraphs';
 import { htmlToRich, leftOutNote } from './text/html';
 import { showsLaterCentre } from './chem/diatomic-bridge';
 import { LiveStereo } from './chem/live-stereo';
-import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
+import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoLeftOut, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
 import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, setPageInput, wheelBy, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
@@ -419,7 +419,7 @@ import type { LiveProject as LiveProjectT } from './si/share/live';
 import type { Got as SiGotT, Saved as SiSavedT } from './si/share/session';
 import type { SharedFile as SharedFileT, Said as SiSaidT } from './ui/si-share';
 import { allowSiRead, type SiAccess } from './ui/doc-si';
-import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts, stepArrowNotes, arrowWords } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, keptPolymer, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts, stepArrowNotes, arrowWords } from './io/chem-formats';
 import { askLabelClash, askStereoGroups, groupAnswer, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
 import { askNumberConflicts } from './ui/number-conflicts';
 import { cellName, colOf, rowOf } from './sheet/refs';
@@ -4499,6 +4499,7 @@ async function structureToName(): Promise<void> {
     const ex = drawnOutMolfile(doc, salt.atoms, { species: placeSpecies(doc, salt.ions, m0), enhanced: true });
     if (ex.generic.length) { skip('A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'); continue; }
     if (ex.repeatLeft) { skip(REPEAT_LEFT_NAME); continue; }
+    if (ex.polymer) { skip(POLYMER_NAME); continue; }
     let failed = '';
     const smiles = await chem.molToSmiles(ex.molblock).catch((e: unknown) => { failed = e instanceof Error ? e.message : String(e); return ''; });
     if (here.left()) return;
@@ -5650,7 +5651,7 @@ function readOnce(): AnalyzeMols {
   // (each structure read once, however many drawings share its label; one whose reading failed is read again)
   const read = new Map<string, Promise<{ smiles?: string; error?: string }>>();
   return async (mols: { molblock: string; map: number[] }[]) => {
-    const fresh = mols.filter((x, i) => !read.has(x.molblock) && mols.findIndex((y) => y.molblock === x.molblock) === i);
+    const seen = new Set<string>(), fresh = mols.filter((x) => { if (read.has(x.molblock) || seen.has(x.molblock)) return false; seen.add(x.molblock); return true; });
     if (fresh.length) {
       const answer = chem.smiles(fresh);
       fresh.forEach((x, i) => {
@@ -12053,14 +12054,15 @@ const drawnLabelsReady = (tab: Tab, slides?: number[], atMost?: number): Promise
 
 /**
  * Wait for what a deck's zooms show, the slides' pictures with effects and stereo labels first, so each zoom's picture is
- * drawn with them; false when some labels could not be worked out in time.
+ * drawn with them; false when some labels could not be worked out in time. `slides`: only for the zooms on these.
  */
-async function zoomPicturesReady(tab: Tab): Promise<boolean> {
-  if (!tab.deck || !hasZooms(tab.deck)) return true;
-  await fxPicturesReady(tabPictures(tab));
+async function zoomPicturesReady(tab: Tab, slides?: number[]): Promise<boolean> {
+  const deck = tab.deck, shown = deck ? zoomedSlides(deck, slides) : [];
+  if (!deck || !shown.length) return true;
+  await fxPicturesReady(tabPictures(tab, shown));
   // (the slides themselves: a zoom shows a canvas slide whole, not the pages it is exported as)
-  const labels = await ws.labelsReady(tab);
-  await zoomsReady(tab.deck);
+  const labels = await ws.labelsReady(tab, shown);
+  await zoomsReady(deck, undefined, slides && shown);
   return labels;
 }
 
@@ -12072,7 +12074,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (the name now: the Save As window below can be open while another tab comes to the front)
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
-  const zooms = await zoomPicturesReady(tab);
+  const zooms = await zoomPicturesReady(tab, deck && currentSlide ? [deck.index] : undefined);
   await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
   const drawn = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined), labels = zooms && drawn;
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
@@ -12095,7 +12097,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     const only = currentSlide ? pickedPage(deck) : null;
     const which = currentSlide ? [deck.index] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
-    refreshZooms(deck);
+    refreshZooms(deck, currentSlide ? deck.index : undefined);
     // (a layout's picture is counted once, not for every slide it is on)
     const lost = new LeftOutPictures();
     pages = which.flatMap((i) => slidePages(deck, i).filter((_p, k) => only === null || k === only).map((p) => ({
@@ -12433,7 +12435,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
-  const zooms = await zoomPicturesReady(tab);
+  const zooms = await zoomPicturesReady(tab, deck ? [deck.index] : undefined);
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
   const drawn = await drawnLabelsReady(tab, deck ? [deck.index] : undefined), labels = zooms && drawn;
   if (focusTab() !== tab) return;
@@ -13382,7 +13384,9 @@ const siFactsOf = async (mols: string[], style = siStyleNow()): ReturnType<typeo
   // (a numbered repeat group too large to draw out: none of one unit's facts, as unreadableFacts
   // gives none: no formula, carbon or hydrogen counts, pieces or InChIKey, which Name from PubChem
   // would look up; its generic atoms kept)
-  return got.map((f, i) => (f && keptNumberedLeft(mols[i], style) ? { info: null, generic: f.generic, pieces: [], uniqueCarbons: 0, hTotal: 0, hExch: 0, error: NUMBERED_LEFT_NOTE } : f));
+  return got.map((f, i) => (f && keptNumberedLeft(mols[i], style) ? { info: null, generic: f.generic, pieces: [], uniqueCarbons: 0, hTotal: 0, hExch: 0, error: NUMBERED_LEFT_NOTE }
+    // (Name from PubChem would look up one unit with its ends, another compound)
+    : f && keptPolymer(mols[i], style) ? { ...f, polymer: true } : f));
 };
 
 function loadSiMode(): Promise<SiMode> {
@@ -13446,7 +13450,7 @@ function loadSiMode(): Promise<SiMode> {
           else if (got?.unlabeled) flash(STEREO_LEFT_OUT, 8000);
           return files(got?.svg ?? null);
         });
-        if (drawing.stereo?.settled === false) return stereoReady([drawing]).then((ok) => { if (!ok) flash(STEREO_LEFT_OUT, 8000); return files(drawingSvg(drawing, null)); });
+        if (drawing.stereo?.settled === false || stereoLeftOut(drawing)) return stereoReady([drawing]).then((ok) => { if (!ok) flash(STEREO_LEFT_OUT, 8000); return files(drawingSvg(drawing, null)); });
         return files(drawingSvg(drawing, null));
       },
       drawingSvgNow: (d, style) => drawingSvg(d instanceof Doc ? d : structureDoc(d, style ?? siStyleNow()), null),
@@ -13456,6 +13460,7 @@ function loadSiMode(): Promise<SiMode> {
       toStructure: (text, style) => textToStructure(text, style),
       nameStructure: async (kept) => {
         if (keptNumberedLeft(kept, siStyleNow())) return { ok: false, message: REPEAT_LEFT_NAME };
+        if (keptPolymer(kept, siStyleNow())) return { ok: false, message: POLYMER_NAME };
         const mol = engineMolfileOf(kept, siStyleNow());
         if (!chem.ready) return { ok: false, message: engineDownText() };
         const smiles = await chem.molToSmiles(mol);
@@ -20872,7 +20877,7 @@ function nmrSolventMenu(): void {
 /** What a structure picked is looked up by, its and/or stereo groups kept; null (said why) when it can't be looked up. */
 async function chosenLookup(f: Set<number>): Promise<string | null> {
   const here = sameDrawing('The structure', 'looked up');
-  const { r } = await weighed(f);
+  const { r, polymer } = await weighed(f);
   // (another tab's drawing has atoms of the same numbers)
   if (here.left()) return null;
   if (r) {
@@ -20882,7 +20887,7 @@ async function chosenLookup(f: Set<number>): Promise<string | null> {
   }
   // (the engine stopped answering part way: nothing is wrong with the structure, and it isn't looked up as one enantiomer)
   if (r?.lookupFailed) { flash('The chemistry engine stopped before the structure could be looked up; try again.', 6000); return null; }
-  const key = r ? lookupOf(r) : '', problem = lookUpProblem(chem, r && { ...r, smiles: key });
+  const key = r ? lookupOf(r) : '', problem = lookUpProblem(chem, r && { ...r, polymer, smiles: key });
   if (problem) flash(problem, 6000);
   return problem ? null : key;
 }
@@ -21031,7 +21036,7 @@ function chosenStructures(): Set<number>[] {
 }
 
 /** A structure's analysis as the Analysis panel takes it, and whether the engine answered that it can't weigh it (not: not loaded yet, or it stopped). */
-async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: LookedUp | null; refused: boolean; ex?: AnalysisExport; why?: string }> {
+async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: LookedUp | null; refused: boolean; ex?: AnalysisExport; why?: string; /** A polymer: `r` is one unit of it with its ends, whose name and SMILES are another compound's. */ polymer?: boolean }> {
   if (!chem.ready || !atoms.size) return { r: null, refused: false };
   // as the Analysis panel takes it: with its drawn counterions, the ion text boxes grouped with it, and its numbered repeat groups drawn out
   // (`groups`: the drawing's repeat groups, when the caller has them already)
@@ -21048,7 +21053,7 @@ async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r:
   // (and no answer about the unit of a repeat group is the same: asked again, not written under it)
   const noAnswer = !!w?.r.engineFailed || w?.r.error === unitMissText('engine', false) || w?.r.error === unitMissText('engine', true);
   if (w?.r.error) return { r: null, refused: !noAnswer, ex, why: noAnswer ? undefined : w.r.error };
-  return { r: !w || (w.polymer && !w.r.partial) ? r : w.r, refused: false, ex };
+  return { r: !w || (w.polymer && !w.r.partial) ? r : w.r, refused: false, ex, ...(w?.polymer ? { polymer: true } : {}) };
 }
 
 /** A structure's molfile for the chemistry engine, and the repeat groups left to count by arithmetic. */
@@ -21088,8 +21093,8 @@ async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boo
 }
 
 /** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. */
-async function descriptorName(ex: AnalysisExport | undefined, r: LookedUp | null): Promise<string | null> {
-  if (!r?.smiles || r.partial || !ex) return null;
+async function descriptorName({ ex, r, polymer }: Pick<Awaited<ReturnType<typeof weighed>>, 'ex' | 'r' | 'polymer'>): Promise<string | null> {
+  if (!r?.smiles || r.partial || polymer || !ex) return null;
   if (ex.generic.length) return null;
   const key = nameKey(r);
   if (!key) return null;
@@ -21133,7 +21138,7 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
   }
   // (only the structures that were looked up: one edited while it was weighed was not, and naming it
   // now would name the one enantiomer drawn under the key of the structure as it was)
-  const names = show.includes('name') ? await Promise.all(weighedAll.map((w, i) => (lookedUp[i] ? descriptorName(w.ex, w.r) : null))) : [];
+  const names = show.includes('name') ? await Promise.all(weighedAll.map((w, i) => (lookedUp[i] ? descriptorName(w) : null))) : [];
   if (here.left()) return;
   // (a structure deleted while it was weighed or named gets no descriptors: they would be tied to nothing)
   const kept = frags.map((f) => new Set([...f].filter((id) => doc.atoms.has(id))));
@@ -21198,7 +21203,7 @@ async function refreshDescriptors(): Promise<void> {
         const failKey = `${sig}\u0000${(a.show ?? newDescriptors()).join(',')}\u0000${a.adduct ?? adductSel.value}`;
         if (descriptorFailed.get(drawing)?.get(c.id) === failKey) continue;
         const version = doc.version;
-        const { r, refused, ex, why } = await weighed(atoms, groups);
+        const { r, refused, ex, why, polymer } = await weighed(atoms, groups);
         // (edited while it was weighed: look again from the start, before it is looked up or named, so no
         // name is kept under the key of a structure the molfile named is no longer of)
         if (doc.version !== version) { descriptorAgain = true; break; }
@@ -21211,7 +21216,7 @@ async function refreshDescriptors(): Promise<void> {
         // (the engine or its link failed while it was looked up: nothing is written down for it, and
         // it is looked at again as one the engine has not answered for is)
         if (r?.lookupFailed) continue;
-        const name = wantsName ? await descriptorName(ex, r) : null;
+        const name = wantsName ? await descriptorName({ ex, r, polymer }) : null;
         // something else changed meanwhile: look again from the start
         if (doc.version !== version) { descriptorAgain = true; break; }
         const now = doc.captions.get(c.id);

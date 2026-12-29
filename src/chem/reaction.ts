@@ -340,18 +340,31 @@ function rolesAsStored(r: Arrow, st: StepRoles, items: Item[], find: (ref: strin
   if (open) {
     // (nothing this step or another names already: the next step's product, in line past an empty place, is not this one's)
     // (a hidden arrow takes nothing from a shown one, as in otherStepsSpecies)
-    const named = new Set<Item | string>(), shown = !!within && !arrowHidden(within, r);
-    for (const s of [st, ...[...(within?.arrows.values() ?? [])].flatMap((a) => (a.id !== r.id && a.step && !(shown && arrowHidden(within!, a)) ? [a.step] : []))]) {
-      for (const ref of [...s.reactants, ...s.products, ...s.above, ...s.below, ...(s.inside ?? [])]) named.add(find(ref) ?? ref);
-    }
+    const shown = !!within && !arrowHidden(within, r);
+    const others = [...(within?.arrows.values() ?? [])].flatMap((a) => (a.id !== r.id && a.step && !(shown && arrowHidden(within!, a)) ? [a.step] : []));
+    const thingsOf = (steps: StepRoles[], lists: readonly ('reactants' | 'products' | 'above' | 'below' | 'inside')[]) => new Set(steps.flatMap((s) => lists.flatMap((k) => s[k] ?? [])).map((ref) => find(ref) ?? ref));
+    const plusses: string[] = [];
     const at = (side: 'reactants' | 'products') => {
       if (st[side].length) return st[side];
-      const free = (refs: string[]) => refs.filter((ref) => !named.has(find(ref) ?? ref));
+      // (the ones nearest the arrow may be another step's at its other end: the B of A → B → C is made by one and used by the next)
+      const far = side === 'products' ? 'reactants' : 'products';
+      const named = thingsOf([st, ...others], [side, 'above', 'below', 'inside']), shared = thingsOf(others, [far]), own = thingsOf([st], [far]);
+      // (nearest first, as interpretArrow gives them)
+      const free = (got: StepRoles) => { let near = true; return got[side].filter((ref) => { const it = find(ref) ?? ref; near &&= shared.has(it); return !named.has(it) && !own.has(it) && (near || !shared.has(it)); }); };
       // (in line with the arrow's two ends, or the way its curve runs at that end)
-      const straightOn = free(now[side]);
-      return straightOn.length ? straightOn : free(interpretArrow(endTangent(r, side === 'products'), items, bond)[side]);
+      let got = now, refs = free(now);
+      if (!refs.length) refs = free(got = interpretArrow(endTangent(r, side === 'products'), items, bond));
+      // (with the + signs between those taken: interpretArrow gives one for each after the first, in their order)
+      if (refs.length > 1) {
+        const f = arrowFrame(got === now ? r : endTangent(r, side === 'products')), taken = refs.flatMap((ref) => find(ref) ?? []);
+        const mid = (it: Item) => { const q = inFrame(f, it.box); return (q.t1 + q.t2) / 2; };
+        const places = taken.map(mid), lo = Math.min(...places), hi = Math.max(...places);
+        for (const ref of got.plusses ?? []) { const it = find(ref); if (it && mid(it) > lo && mid(it) < hi) plusses.push(ref); }
+      }
+      return refs;
     };
-    out = { ...st, reactants: at('reactants'), products: at('products') };
+    const reactants = at('reactants'), products = at('products'), had = st.plusses ?? [], more = plusses.filter((ref) => !had.includes(ref));
+    out = { ...st, reactants, products, ...(more.length ? { plusses: [...had, ...more] } : {}) };
   }
   if (straight) {
     // (an arrow is never a role; a thing that can't be found, such as an empty caption, is left as it is)
