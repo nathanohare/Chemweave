@@ -31,11 +31,13 @@ export interface SortOptions {
   caseSensitive?: boolean;
 }
 
-/** The first number in some text (with its sign and decimals; thousands commas skipped), or null. */
+/** The first number in some text (with its sign and decimals; thousands commas skipped; a power's minus may be a minus sign or an en dash, 1.2E–5), or null. */
 export function firstNumber(s: string): number | null {
-  const m = /[-−+]?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?|[-−+]?\.\d+(?:[eE][-+]?\d+)?/.exec(s);
+  // (compounds 3e to 3g, "3e–3g", are a range, not 3E-3; kept in step with rangesApart in kb/tables.ts)
+  const text = s.replace(/(^|[^\d.])(\d+e)–(?=\d+[a-z](?![\p{L}\d/]))/gu, '$1$2 – ');
+  const m = /[-−+]?\d[\d,]*(?:\.\d+)?(?:[eE][-−–+]?\d+)?|[-−+]?\.\d+(?:[eE][-−–+]?\d+)?/.exec(text);
   if (!m) return null;
-  const v = Number(m[0].replace(/,/g, '').replace('−', '-'));
+  const v = Number(m[0].replace(/,/g, '').replace(/[−–]/g, '-'));
   return Number.isFinite(v) ? v : null;
 }
 

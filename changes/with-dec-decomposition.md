@@ -1,0 +1,1 @@
+Fixed: Analysis panel and Knowledge Base: a boiling point written "with DEC." in capitals is read as one with decomposition, not as measured with diethyl carbonate, so one measured under vacuum is no longer carried to an estimated boiling point at normal pressure.

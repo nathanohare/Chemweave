@@ -1,0 +1,92 @@
+// A solution's value among PubChem's never takes the place of the compound's own.
+//
+// no source needed: the temperatures, densities and pressures are made up for the readers, which copy what is written.
+import { describe, expect, it, vi } from 'vitest';
+import { readRefractiveIndex } from '../src/chem/bench';
+import { pubchemCard, pubchemCompound, type Fetch } from '../src/chem/pubchem';
+import { benchValues } from '../src/ui/analysis-panel';
+
+vi.setConfig({ testTimeout: 30000 });   // (each request waits its turn, a fifth of a second apart)
+
+const SOLUTION = '88% solution: 110 °C at 760 mm Hg';
+
+/** A PubChem that gives these texts under these headings. */
+const answering = (texts: Record<string, string[]>, SMILES = 'C'): Fetch => (async (url: string) => {
+  const heading = decodeURIComponent(/heading=([^&]+)/.exec(url)?.[1] ?? '');
+  const body = /\/property\//.test(url) ? { PropertyTable: { Properties: [{ CID: 1, Title: 'Example', SMILES }] } }
+    : texts[heading] ? { Record: { Section: [{ TOCHeading: heading, Information: texts[heading].map((String) => ({ Value: { StringWithMarkup: [{ String }] } })) }] } } : null;
+  return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404 });
+}) as unknown as Fetch;
+
+const compound = (texts: Record<string, string[]>, smiles = 'C') => pubchemCompound(1, answering(texts, smiles), smiles);
+const bench = async (texts: Record<string, string[]>, smiles = 'C') => benchValues({ smiles } as Parameters<typeof benchValues>[0], await compound(texts, smiles));
+const field = async (texts: Record<string, string[]>, name: string, smiles = 'C') => (await pubchemCard({ cid: 1 }, true, answering(texts, smiles)))?.fields[name];
+
+const VACUUM = ['60 °C at 5 mm Hg', '70 °C at 10 mm Hg', '80 °C at 15 mm Hg'];
+
+describe('boiling points from PubChem', () => {
+  it('a solution at normal pressure does not push out the pure compound’s value', async () => {
+    const texts = { 'Boiling Point': [...VACUUM, '200 °C', SOLUTION] };
+    expect((await compound(texts)).boilingPoint).toEqual(['200 °C', VACUUM[0], VACUUM[1]]);
+    expect((await bench(texts)).bp).toEqual({ v: 200, measured: true });
+    expect(await field(texts, 'Boiling point')).toBe('200 °C');
+  });
+  it('nor do solutions listed first', async () => {
+    const texts = { 'Boiling Point': [SOLUTION, '50% solution: 105 °C', '105 °C /30% aqueous solution/', '200 °C'] };
+    expect((await compound(texts)).boilingPoint).toEqual(['200 °C', SOLUTION, '50% solution: 105 °C']);
+    expect((await bench(texts)).bp).toEqual({ v: 200, measured: true });
+  });
+  it('a text that gives both is chosen by the compound’s own part and shown whole', async () => {
+    const both = `70 °C at 10 mm Hg; ${SOLUTION}`, texts = { 'Boiling Point': [both, '71 °C at 10 mm Hg', '72 °C at 10 mm Hg', '200 °C'] };
+    expect((await compound(texts)).boilingPoint).toEqual(['200 °C', both, '71 °C at 10 mm Hg']);
+    const pure = `200 °C; ${SOLUTION}`;
+    expect(await field({ 'Boiling Point': [VACUUM[0], pure] }, 'Boiling point')).toBe(pure);
+  });
+  it('a solution’s is still listed when there is no other, and never read as the compound’s', async () => {
+    const texts = { 'Boiling Point': [SOLUTION] };
+    expect((await compound(texts)).boilingPoint).toEqual([SOLUTION]);
+    expect((await bench(texts)).bp).toBeUndefined();
+    expect(await field(texts, 'Boiling point')).toBe(SOLUTION);
+    expect((await compound({ 'Boiling Point': [] })).boilingPoint).toEqual([]);
+  });
+  it('a salt’s own is not pushed out by its solution’s water', async () => {
+    // sodium chloride boils at 1465 °C (CRC Handbook of Chemistry and Physics, Physical Constants of Inorganic Compounds); the others are made up
+    const salt = '[Na+].[Cl-]', texts = { 'Boiling Point': ['900 °C at 5 mm Hg', '950 °C at 10 mm Hg', '1465 °C', '108 °C at 760 mm Hg'] };
+    expect((await bench(texts, salt)).bp).toEqual({ v: 1465, measured: true });
+    expect(await field(texts, 'Boiling point', salt)).toBe('1465 °C');
+  });
+});
+
+describe('the other values from PubChem', () => {
+  it('melting point', async () => {
+    const texts = { 'Melting Point': ['88% solution: 42 °C', '70% solution: 30 °C', '50% solution: 20 °C', '35 °C'] };
+    expect((await compound(texts)).meltingPoint[0]).toBe('35 °C');
+    expect((await bench(texts)).mp).toEqual({ v: 35, measured: true });
+    expect(await field(texts, 'Melting point')).toBe('35 °C');
+  });
+  it('density, vapor pressure, flash point and refractive index', async () => {
+    const texts = {
+      Density: ['10% solution: 1.03 g/mL', '20% solution: 1.07 g/mL', '30% solution: 1.11 g/mL', '0.98 g/mL'],
+      'Vapor Pressure': ['3 mm Hg at 25 °C /30% aqueous solution/', '4 mm Hg at 25 °C /20% aqueous solution/', '5 mm Hg at 25 °C /10% aqueous solution/', '9 kPa at 25 °C'],
+      'Flash Point': ['50 °C /30% aqueous solution/', '55 °C /20% aqueous solution/', '60 °C /10% aqueous solution/', '40 °C'],
+      'Refractive Index': ['Index of refraction not given', 'High', 'See the source', '1.4567 at 20 °C'],
+    };
+    const got = await bench(texts);
+    expect([got.density?.v, got.vp?.v, got.flash?.v, got.ri?.v]).toEqual([0.98, 9, 40, 1.4567]);
+    expect((await compound(texts)).density).toEqual(['0.98 g/mL', texts.Density[0], texts.Density[1]]);
+    expect(await field(texts, 'Density')).toBe('0.98 g/mL');
+  });
+  it('a density no text gives as the compound’s own is listed in PubChem’s order', async () => {
+    const texts = { Density: ['Less dense than water', '10% solution: 1.03 g/mL'] };
+    expect((await compound(texts)).density).toEqual(texts.Density);
+  });
+});
+
+it('a refractive index of a solution is not the compound’s own', () => {
+  // (no source needed: made-up texts, only which of them is read is tested)
+  for (const t of ['1.3442 at 20 °C (10% solution)', '1.3442 at 20 °C, 10% solution', '1.3442 /10% aqueous solution/']) {
+    expect(readRefractiveIndex([t]), t).toBeNull();
+    expect(readRefractiveIndex([t, '1.5095 at 20 °C/D']), t).toBe(1.5095);
+  }
+  expect(readRefractiveIndex(['1.5095 (100% solution)'])).toBe(1.5095);
+});

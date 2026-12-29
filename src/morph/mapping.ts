@@ -4,12 +4,12 @@
 // A step's settings (the pairs the person chose, 1,2-shifts, lines that slide) turned into the
 // full pairing the animation runs on, with every request checked against the two structures.
 
-import { acetal, acylTransfer, eachToItsOwn } from './condense';
+import { acetal, acylTransfer, eachToItsOwn, isomersApart } from './condense';
 import { rootedKey } from './kind';
 import { linearSumAssignment } from './assign';
 import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
-import type { MNode, MScene } from './scene';
+import { orderOf, type MNode, type MScene } from './scene';
 
 /** One step's settings, in atom keys of the drawing (start atom, then product atom). */
 export interface StepConfig {
@@ -86,13 +86,25 @@ const alikeGroup = (x: MNode, y: MNode): boolean => {
   return !carbon && massOf(x) === massOf(y) || sameAtom(x, y) && (!carbon || x.el.startsWith('group:') === y.el.startsWith('group:'));
 };
 
-/** What a group is, read from the atom that joins it to `centre`: the same for two groups drawn alike in every atom, bond and double bond. */
+/**
+ * What a group is, read from the atom that joins it to `centre`: the same for two groups drawn alike in every atom, bond and
+ * double bond, each atom going by the orders of its bonds added up. Which nitrogen (or phosphorus) of an imidazole has the
+ * double bond and which the H is only a choice when its ring is drawn delocalized, so those atoms count in the group's sum alone.
+ */
 function branchKey(sc: MScene, centre: string, from: string, branch: Set<string>): string {
   const at = [from, ...[...branch].filter((k) => k !== from)], place = new Map(at.map((k, i) => [k, i]));
   const edges: [number, number, number][] = [];
-  const order = (u: string, v: string) => { const b = sc.bonds.get(sc.bondBetween(u, v) ?? ''); return b?.delocal ? 1.5 : b?.order ?? 1; };
-  for (const [k, i] of place) for (const n of sc.nbr.get(k)!) { const o = place.get(n); if (o !== undefined && o > i) edges.push([i, o, order(k, n)]); }
-  return `${order(centre, from)} ${rootedKey(at.map((k) => sc.nodes.get(k)!.el), edges, at.map(() => true), true)}`;
+  const order = (u: string, v: string) => { const b = sc.bonds.get(sc.bondBetween(u, v) ?? ''); return b?.kekule ?? (b?.delocal ? 1.5 : b?.order ?? 1); };
+  const sum = at.map(() => 0);
+  for (const [k, i] of place) for (const n of sc.nbr.get(k)!) {
+    const o = place.get(n);
+    if (o === undefined) continue;
+    const by = order(k, n);
+    sum[i] += by;
+    if (o > i) edges.push([i, o, by]);
+  }
+  const nodes = at.map((k, i) => { const el = sc.nodes.get(k)!.el; return /^(?:7|15)(?!\d)/.test(el) ? el : `${el}~${sum[i]}`; });
+  return `${order(centre, from)} ${sum.reduce((x, y) => x + y, 0)} ${rootedKey(nodes, edges, at.map(() => true), false)}`;
 }
 
 /** Whether the atoms of a pairing are drawn alike on both sides, not turned: each within a quarter of a bond of its place, on average, once the drawings are laid over one another. */
@@ -114,7 +126,7 @@ function notCrossed(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap 
   const byHand = new Set(forced.values());
   // (the atoms that stay what they are, the bonds between them, and those of them that stay single or double)
   // (a =O is not the O of an OEt label, whose bond is single)
-  const twice = (sc: MScene, k: string) => sc.nbr.get(k)!.some((n) => sc.bonds.get(sc.bondBetween(k, n) ?? '')?.order === 2);
+  const twice = (sc: MScene, k: string) => sc.nbr.get(k)!.some((n) => orderOf(sc, k, n) === 2);
   const staysAs = (a: string, b: string) => {
     const x = A.nodes.get(a)!, y = B.nodes.get(b)!, group = x.el.startsWith('group:');
     return sameAtom(x, y) && (group === y.el.startsWith('group:') || !(group ? twice(B, b) : twice(A, a)));
@@ -345,7 +357,8 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     nmap = keepWhole(P, B, bestPairing(P, B, cands, forced), forced);
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, pairs by its bonds, however it is drawn)
     const known = forced.size ? null : acylTransfer(P, B, nmap) ?? acetal(P, B, nmap);
-    const found = known ?? eachToItsOwn(P, B, nmap, forced);
+    // (an atom named by a pair, shift or slide set by hand keeps its molecule where it is)
+    const found = known ?? isomersApart(P, B, eachToItsOwn(P, B, nmap, forced), new Set(named));
     nmap = notCrossed(P, B, found, forced);
     // (a slide or shift set by hand on the pairing as it was found, which has no place in this one, keeps that one)
     // (nor has a slide off a bond that would still be double)
