@@ -68,7 +68,7 @@ describe('boiling points from PubChem', () => {
       expect((await compound({ Density })).ofSolution?.density).toEqual(Density);
       expect(await field({ Density }, 'Density')).toBeUndefined();
     }
-    for (const Density of [['1.84 g/mL for 98% H2SO4', '1.23 g/mL for 90% technical grade', '1.23 g/mL for 90% commercial product'], ['0.95 g/mL for 92%', '1.23 g/mL for 80%, cis isomer', '1.23 g/mL for 90%, technical grade'], ['0.98 g/mL for 90% material', '1.23 g/mL for 80% cis']]) expect((await compound({ Density })).ofSolution, Density[0]).toBeUndefined();
+    for (const Density of [['1.84 g/mL for 98% H2SO4', '1.23 g/mL for 90% technical grade', '1.23 g/mL for 90% commercial product'], ['0.95 g/mL for 92%', '0.98 g/mL (pure) and 1.23 g/mL for 70%', '1.23 g/mL for solution of 100 wt%'], ['1.23 g/mL for 80%, cis isomer', '1.23 g/mL for 90%, technical grade'], ['0.98 g/mL for 90% material', '1.23 g/mL for 80% cis']]) expect((await compound({ Density })).ofSolution, Density[0]).toBeUndefined();
     expect((await bench({ Density: ['0.98 g/mL for 90% material'] })).density?.v).toBe(0.98);
     const own = { Density: ['0.98 g/mL (99%); 1.07 for a 10% solution'] };
     expect((await compound(own)).ofSolution).toBeUndefined();

@@ -31,6 +31,9 @@ describe('A boiling point and its pressure', () => {
     for (const t of ['100 °C (10 mm Hg)', '100 °C/10 mm Hg at 25 °C']) expect(both(t), t).toEqual(at10(100));
     expect(both('100 °C at ca. 10 mm Hg at 20 °C')[0]).toBe('est 222');
     expect(both('150 °C/0.5 mm Hg (rt)')).toEqual(twice('none'));
+    for (const t of ['118 °C, 10 mm Hg, VP 0.1 mm Hg', '118 °C at 10 mm Hg (VP 0.1 mm Hg)', '118 °C at 10 mm Hg, VP 0.1 mm Hg at 20 °C']) expect(both(t)[0], t).toBe('est 246');
+    // (a comma for thousands is no decimal one: 1,112 °F is 600 °C)
+    expect(both('600 °C, 10 mm Hg (1,112 °F)')[0]).toMatch(/^est /);
     expect(both('118 °C (10 mm Hg), 1 mm Hg at 20 °C')).toEqual(at10(118));
   });
 
