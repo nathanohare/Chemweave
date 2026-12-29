@@ -78,7 +78,7 @@ export async function shot(page, name, { clip, mouseAway = true } = {}) {
   if (mouseAway) await page.mouse.move(2, 400);
   await calm(page);
   await page.waitForTimeout(500);
-  // SHOT_SUFFIX names a second set (such as -dark-ui) beside the usual pictures
+  // SHOT_SUFFIX names a second set (such as -light) beside the usual pictures
   const file = `${name}${process.env.SHOT_SUFFIX ?? ''}.png`;
   await page.screenshot({ path: `${out}${file}`, ...(clip ? { clip } : {}) });
   console.log(`docs/images/${file}`);

@@ -83,7 +83,7 @@ Text on canvases, slides and documents is spell-checked, and a second check catc
 
 ## Dark mode
 
-The eye button shows the page dark on screen, with your structures in light ink. Files, printing and copies keep their white paper. Choose Graphite, Slate or Warm dark, or mix your own in **View ▸ Window and Colors ▸ Reading Mode Colors…**.
+**View ▸ Reading Mode** shows the page dark on screen, with your structures in light ink. Files, printing and copies keep their white paper. Choose Graphite, Slate or Warm dark, or mix your own in **View ▸ Window and Colors ▸ Reading Mode Colors…**.
 
 ![Turning Reading Mode on, then switching its colors between palettes](docs/images/dark-mode.gif)
 

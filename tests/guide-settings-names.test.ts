@@ -1,36 +1,21 @@
-// The guide and the README send people to pages of the Settings window by name (Edit ▸ Settings ▸
-// Analysis). These check that each page they name is still there, so a page that is renamed or taken
-// out of the window is changed in the guide too.
+// Getting started has a table of the pages of the Settings window. This checks that the table lists the
+// pages the window has, in its order. (That every other path in the guide and the README leads to a
+// real page is scripts/lint-ui-text.mjs's check, and tests/shell-lows-935.test.ts that its list is right.)
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+// @ts-ignore the wording check, plain JavaScript
+import { SETTINGS_PAGE_NAMES, guideFiles } from '../scripts/lint-ui-text.mjs';
 
 const root = join(__dirname, '..');
-const read = (f: string) => readFileSync(join(root, f), 'utf8');
-/** The pages as the Settings window lists them (settingsPages in src/main.ts). */
-const pages = [...read('src/main.ts').matchAll(/\bid: '[\w-]+', group: '[^']+',(?: \w+: true,)? title: '([^']+)'/g)].map((m) => m[1]);
-const docs = ['README.md', 'docs/README.md', 'docs/developers.md', ...readdirSync(join(root, 'docs/guide')).filter((f) => f.endsWith('.md')).map((f) => `docs/guide/${f}`)];
 
-/** What follows "Edit ▸ Settings ▸" where it isn't the name of a page. */
-const wrong = (md: string) => [...md.replaceAll('**', '').matchAll(/Edit ▸ Settings…? ▸ (?=([^\n]{1,60}))/g)]
-  .map((m) => m[1]).filter((rest) => !pages.some((p) => rest.startsWith(p)));
-
-describe('Settings pages named in the guide', () => {
-  it('finds the pages in the program', () => {
-    expect(pages.length).toBeGreaterThan(10);
-    expect(pages).toContain('Drawing Style');
-  });
-
-  it('notices a page that is not there', () => {
-    expect(wrong('**Edit ▸ Settings ▸ Analysis** or **Edit ▸ Settings** ▸ **No Such Page**, say')).toHaveLength(1);
-  });
-
-  it.each(docs)('%s names only pages that are there', (f) => {
-    expect(wrong(read(f))).toEqual([]);
-  });
-
+describe('Settings pages in the guide', () => {
   it('Getting started lists every page once, and no others', () => {
-    const table = read('docs/guide/getting-started.md').split('| Page | What it holds |')[1].split('\n\n')[0];
-    expect([...table.matchAll(/^\| \*\*(.+?)\*\*/gm)].map((m) => m[1])).toEqual(pages);
+    const table = readFileSync(join(root, 'docs/guide/getting-started.md'), 'utf8').split('| Page | What it holds |')[1].split('\n\n')[0];
+    expect([...table.matchAll(/^\| \*\*(.+?)\*\*/gm)].map((m) => m[1])).toEqual(SETTINGS_PAGE_NAMES);
+  });
+
+  it('the wording check reads the README as well as the guide', () => {
+    expect(guideFiles()).toEqual(expect.arrayContaining(['README.md', 'docs/README.md', 'docs/guide/drawing.md']));
   });
 });

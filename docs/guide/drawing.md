@@ -586,15 +586,63 @@ You can also color each atom and its partner the same, and mark bonds made in gr
 
 ### Lab Calculator
 
-**Lab Calculator** is a small pane that stays open over the canvas while you work. Open it from the button at the right end of the Canvas ribbon's tabs, from **Chemistry ▸ Look Up**, or from Search. Select a structure and its molecular weight is filled in; **Freeze** holds the values while you select other structures. The pane turns see-through when the pointer is elsewhere, and its pushpin pins it to the right side of the window.
+**Lab Calculator** is a small pane that stays open over the canvas while you work. Open it from the button at the right end of the Canvas ribbon's tabs, from **Chemistry ▸ Reactions and Schemes** in the menu, or from Search. Select a structure and its molecular weight is filled in; **Freeze** holds the values while you select other structures. The pane turns see-through when the pointer is elsewhere, and its pushpin pins it to the right side of the window.
 
 - **Amounts**: the mass, amount and volume of a compound, neat (from its density) or as a solution of known concentration, with its purity. Pick what you know (**Amount**, **Mass**, **Neat vol.**, **Soln vol.** or **Equiv**, for equivalents of a limiting reagent), type it, and **Calculated Bench Values** gives the rest. Click a value to copy it.
 - **Make a Solution**: the mass to weigh for a volume and concentration.
 - **Dilution**: c₁V₁ = c₂V₂, solved for the one you pick.
 
-**Save to History** keeps the calculation in a list under the pane, where **Copy All** and **Print** take all of them together, for a notebook page. The list lasts until Chemweave closes.
+**+ Save to History** keeps the calculation in a list under the pane, where **Copy All** and **Print** take all of them together, for a notebook page. The list lasts until Chemweave closes.
 
 The pane comes in three layouts, under **Edit ▸ Settings ▸ Analysis** (or the pane's gear): **Guided**, described above; **Two-column**, where you type in any box and the others follow; and **Compact**, the smallest, which the button in the pane's title also switches to.
+
+### Number Compounds
+
+<!-- index: Compound numbers -->
+
+![Moving, growing and flipping structures: each compound number stays underneath its structure](../images/id-labels.gif)
+
+**Number Compounds…** puts numbers under the structures in scheme order. Choose 1, 2, 3; 1a, 1b; a, b; A, B; i, ii or I, II; where to start; text before and after (S for S1, S2); bold (the drawing style's ID label bold: changing it here changes it there); whether copies of one structure share a number (**Same structure, same ID**); whether to renumber or keep existing numbers; whether reagents over arrows get numbers; and whether the numbers in each row of a scheme line up on one line (on unless you turn it off). A structure with a yield under it gets its number below the yield, or above it with **Number a structure that has a yield** in Scheme Settings. Each number is an ordinary caption you can retype. If two different structures end up with the same number, the Warnings panel says so.
+
+Before it replaces text that may be something else, such as a yield typed as 95 without its % sign, a **Replace These Texts?** window lists each one with its structure and the number suggested for it. Clear the box of a text to keep it: the structure then gets a number of its own, below that text or above it as Scheme Settings say. Text with a % sign and plain numbers from 10 to 100 that aren't bold start cleared, since they may be yields. ID labels already linked to their structures are renumbered without asking, unless they say more than an ID (3a, 85%).
+
+### Smart Scheme
+
+<!-- index: Catalytic cycles -->
+
+**Smart Scheme…** makes a scheme or catalytic cycle kept as one object. It opens a gallery. The layouts at the top (line, rows, snake, down, tree, cycle) make a scheme of the selected structures, or a blank one to retype when fewer than two are selected (the caret goes straight into its first species, ready to type). **Tree** makes the first structure lead to each of the others.
+
+Below them are eleven ready-made catalytic cycles (Suzuki, Heck, Buchwald–Hartwig, Wilkinson hydrogenation, olefin metathesis, Monsanto, and with two loops: Sonogashira's Pd and Cu cycles, Wacker's Pd and Cu cycles, Ni/Ir metallaphotoredox, neutral and cationic Heck sharing Pd(0), Pd(0)/Pd(II) beside Pd(II)/Pd(IV) C–H arylation), each placed as a Smart Scheme to change into your own; selected structures stand for its first species. Searching the commands for "catalytic cycle" finds it.
+
+**Convert to Smart Scheme** turns a scheme you drew into one, **Ungroup** turns it back into ordinary arrows and text. It is kept in CDXML, PowerPoint, Word and Excel files, and other programs see an ordinary scheme.
+
+#### Changing a Smart Scheme
+
+Selecting it shows a dashed box around each species and **+** buttons between steps (click one to add a species there), and a pane beside it lists the species and each step's conditions: type in it or on the canvas and the other follows. Drag a species in the pane to reorder (or Alt+Up and Alt+Down in its row), **×** to remove it, and pick the layout (line, rows, snake, down, tree, cycle); arrows and conditions follow. In a row, **Enter** goes on to the next species, and at the end of a line or a branch it adds one; **Backspace** in an emptied row takes that species out. The row of the species you are typing in is marked on the page, and a species clicked on the page is marked in the pane. **Delete** with a species selected on the page removes it the same way as **×**: the arrows join up behind it. Retyping a species or its conditions lays a tidy scheme out again so the spacing stays even; a scheme you have nudged by hand is left where it is.
+
+#### Branches in a Smart Scheme
+
+A scheme in a line can **branch**: a side product leading away, a second route or fragment leading in, or a species in equilibrium. Click a species on the page and a **+** appears on each side of it; click one to start a branch there. Or use **+ Add ▸ Branch…** in the pane (or **Add Branch…** on a right-click), which asks which species and whether the branch leads away, leads in or is in equilibrium. The pane then lists the **Main Route** and each **Branch** under its own heading, with **⇄** to reverse the branch, **+** to add a species to it and **×** to take it out; right-click a step for **Reverse Step**. The main route stays the one drawn in the line, however long a branch grows.
+
+A scheme that branches takes three layouts: **Line** (the main route across the page, each branch squarely below or above the species it joins and then alongside), **Down** (the main route down the page, branches beside it) and **Tree** (branches fanned out a column on, on slanted arrows: one species leading to several, or several coming together); Rows, Snake and Cycle are grayed for it. All its arrows are straight, so it opens as an ordinary scheme in other programs. A branching scheme you drew by hand becomes a live one with **Convert to Smart Scheme**, in the layout it is drawn in, and branching Smart Schemes from older files (which could only be retyped) can now be changed and laid out too.
+
+#### Cycles with several loops
+
+A cycle can have any number of loops, and species off it. **+ Add** at the bottom of a cycle's pane adds a **Species**, a **Loop…** or an **Off-Cycle Species…**, starting at the species or step you are typing in; a right-click on the cycle has **Add Loop…** and **Add Off-Cycle Species…** too, starting at what you clicked. A new loop joins the cycle one of four ways: it shares a species (drawn once, between the loops), shares a stretch of two or more species and the steps between them (two pathways with steps in common), turns with a step where the two loops meet like gears (as the Pd and Cu loops of Sonogashira do), or sits beside the cycle. An off-cycle species enters the cycle (a precatalyst), leaves it (deactivation), or is in equilibrium with one of its species (a resting state).
+
+The pane lists each loop under its own heading, with the text in its middle, **+** to add a species to that loop and **×** to take the loop out, and then the off-cycle species. Where another loop is on the far side of a step there is no room for small arrows, so what joins and leaves there is written inside the loop under the step's name, marked + and −. **Step names** switches every step between its short name (OA, TM, RE) and its full one, and **Counterclockwise** turns the cycle the other way. The loops and how they join are read from the arrows themselves, so cycles of two loops from older files open looking as they did and can be changed the same way.
+
+In a cycle, the main arrows run along one smooth loop through every species: drag a species and the arrows on either side reshape so each one leaves it along the same line the one before came in, and the step names and small in and out arrows go with them. **Clean Up** at the bottom of a cycle's pane (also **Clean Up Cycle** on the right-click **Scheme** menu and in the Smart Schemes toolbox) moves the species onto one ellipse that fits where they are, with the arrows along it.
+
+#### The Smart Scheme Species Table
+
+The Smart Scheme Species Table appears by itself beside a Smart Scheme when you select it, so it has no entry under View ▸ Toolboxes. It is compact: the layouts are the small pictures in its title row. Its pin button docks it as a toolbox at the right (or drag its title to any edge of the drawing, or anywhere to leave it floating as a toolbox), where it stays and lists whichever Smart Scheme is selected; the pin again puts it back beside the scheme, and so does closing its toolbox.
+
+The pane's rows show the text as it looks on the page, subscripts and superscripts included; the bar above them works on the row you are typing in: **X₂** subscript (Ctrl+=), **X²** superscript (Ctrl+Shift+=), **Chem** for chemical interpretation (numbers in formulas drop as you type; turn it off to keep the text exactly as typed), **‡ ′ ° •**, **Ω** for Greek letters, arrows and other symbols, and the gear for **Scheme Format**: this scheme's own font, the size of its species typed as text and of its conditions, its arrows (line width, head, head length, shortest arrow) and its spacing (arrow to species, arrow to text). Changes show at once and can be undone; a box left empty follows the drawing style (its value shows grayed in it), and **Use Drawing Style** clears them all. Species and conditions added later take the same look, and the style is kept in the file.
+
+Under each species, the row marked **T** is the text on the arrow to the next one: above and below it, or for a cycle the step's name, what **joins** the cycle there and what **leaves** it. The small hexagon at the end of a joins or leaves box (or, in a scheme, the text above or below an arrow) makes it a structure: a dashed box takes its place on the page, which you draw in or select and paste into, and pressing the hexagon again brings the text back. **Arrows in and out** draws what joins and leaves, text or structures, on small curved arrows into and out of the loop; without it they are written outside the loop. The **i** beside the pane's title sums up how the pane works.
+
+The hexagon button beside a species makes it a structure: a dashed box takes its place in the scheme, which you can draw in (what you draw there becomes the species) or select and paste a structure, SMILES or molfile into with Ctrl+V. Pressing the hexagon again brings the text label back.
 
 ### Energy diagrams
 
@@ -617,11 +665,11 @@ The bar at the top sets the axis (ΔG, ΔG°, ΔH, E or ΔE, in kcal/mol, kJ/mol
 
 - **Max ΔG‡**: the largest barrier on each pathway, from the lowest point up to the highest after it.
 - **Overall ΔG**: the change from the first species to the last. Pathways that start and end at the same two levels share one arrow.
-- **+ ΔG Span**: an arrow between any two states; click one, then the other. It is labeled ΔG‡ when it climbs to a transition state, and otherwise ΔG.
+- **+ ΔG Span**: an arrow between any two states of one pathway; click one, then the other. It is labeled ΔG‡ when it climbs to a transition state, and otherwise ΔG.
 
 **Style** has the decimal places, where structures go (above or below each level, or above peaks and below valleys), the fonts and sizes, line widths, axis titles of your own, background and border. An empty box follows the drawing style, and **Use Drawing Style** clears them all.
 
-**On the canvas**, select the diagram and drag its levels, or click a **+** to add a species, just as in the window; drag a **Max ΔG‡** or **Overall ΔG** arrow sideways to move it clear of the rest. The quick controls beside it list the species and energies to type over (the gear has the settings, **‹** folds it away), and **Edit…**, or a double-click on the diagram, opens the window again. Drag a corner to resize the diagram; it is drawn again to fill the box. Structures you draw on it stay when it is redrawn, and one you delete stays deleted.
+**On the canvas**, select the diagram and drag its levels just as in the window, or click a **+** to add a species to the first pathway; drag a **Max ΔG‡** or **Overall ΔG** arrow sideways to move it clear of the rest. The quick controls beside it list the species and energies to type over (the gear has the settings, **‹** folds it away), and **Edit…**, or a double-click on the diagram, opens the window again (so does **Edit Energy Diagram…** in the Style panel, which has the common switches too). Drag a corner to resize the diagram; it is drawn again to fill the box. Structures you draw on it stay when it is redrawn, and one you delete stays deleted.
 
 ChemDraw has no dotted line, so a dotted line saved to CDXML shows as dashes there and comes back dotted here; PowerPoint keeps the dots.
 
@@ -629,9 +677,9 @@ ChemDraw has no dotted line, so a dotted line saved to CDXML shows as dashes the
 
 <!-- index: Gaussian, ORCA, DFT results on an energy diagram -->
 
-**Import Gaussian/ORCA…** reads output files (.log, .out) into the pathway you were last in, one row per file in file-name order (drag a row's ⋮⋮ handle to move it). It reads the free energy when every file has a frequency job, otherwise the electronic energy, relative to the first file and in the unit chosen (changing the unit converts them; they stay relative to that file's species if you delete or move it). A file with one imaginary frequency is a transition state and its name gets a ‡; a number at the start of the file name (1-SM, 2-TS1) only sets the order. The level of theory is read from the route line or input (B3LYP-D3(BJ)/def2-TZVP, SMD(THF)) and written under the diagram, and the last geometry of each file can be drawn over a transition state or under a minimum (**File geometries**: 3-D as balls and sticks, sticks, space-filling spheres or lines, or 2-D structures laid out flat by the chemistry engine, with double and triple bonds calculated from the bond lengths).
+**Import Gaussian/ORCA…** reads output files (.log, .out) into the pathway you were last in, one row per file in file-name order (drag a row's ⋮⋮ handle in **Bulk Table** to move it). It reads the free energy when every file has a frequency job, otherwise the electronic energy, relative to the first file and in the unit chosen (changing the unit converts them; they stay relative to that file's species if you delete or move it). A file with one imaginary frequency is a transition state and its name gets a ‡; a number at the start of the file name (1-SM, 2-TS1) only sets the order. The level of theory is read from the route line or input (B3LYP-D3(BJ)/def2-TZVP, SMD(THF)) and written under the diagram, and the last geometry of each file can be drawn over a transition state or under a minimum (**File geometries**: 3-D as balls and sticks, sticks, space-filling spheres or lines, or 2-D structures laid out flat by the chemistry engine, with double and triple bonds calculated from the bond lengths).
 
-**Geometry View…** on a species' Structure menu sets how its own geometry is drawn: its look (any of those, or 2-D for this species alone), the angle it is seen from (drag it around, Shift+drag to turn it in the page, or **Best side**, **↻ 90°** and **⇄ Flip**), which hydrogens show (all, only those on bonds being made or broken, or none), and atoms faded or hidden: pick **Fade**, **Hide** or **Show** and click atoms (check **its whole molecule** to do a whole molecule at once), or **Fade all but the reacting atoms** on a transition state. Hidden atoms stay in the window as ghosts so you can click them back, and the slider sets how pale faded parts are. Check **Use this style and these hydrogens for every species** to match the rest. **Remove Geometry** takes the file's geometry away from that species, so you can draw your own in the Structure column instead (or choose **None** under File geometries to show none at all).
+**Geometry View…** on a species' Structure menu sets how its own geometry is drawn: its look (any of those, or 2-D for this species alone), the angle it is seen from (drag it around, Shift+drag to turn it in the page, or **Best side**, **↻ 90°** and **⇄ Flip**), which hydrogens show (all, only those on bonds being made or broken, or none), and atoms faded or hidden: pick **Fade**, **Hide** or **Show** and click atoms (check **its whole molecule** to do a whole molecule at once), or **Fade all but the reacting atoms** on a transition state. Hidden atoms stay in the window as ghosts so you can click them back, and the slider sets how pale faded parts are. Check **Use this style and these hydrogens for every species** to match the rest. **Remove Geometry** takes the file's geometry away from that species, so you can draw your own in Bulk Table's Structure column instead (or choose **None** under File geometries to show none at all).
 
 On a transition state the bonds being made and broken are dashed, and **Bond distances on transition states** writes their lengths in Å beside them. The files' free energies, enthalpies and electronic energies are all kept: choose ΔG, ΔH or ΔE on the axis to switch between them.
 
@@ -826,7 +874,7 @@ A drawing is laid out on pages, as in ChemDraw, so you can see how it will print
 
 <!-- index: Dark mode, Dark page -->
 
-**View ▸ Reading Mode**, or the eye button at the top, shows the page dark: black ink as light gray, white paper as dark gray, and pale fills dimmed. It changes the screen only; saved files, printing, copies and exports stay black on white. **View ▸ Window and Colors ▸ Reading Mode Colors…** picks **Graphite**, **Slate** or **Warm dark**, or custom paper and ink colors.
+**View ▸ Reading Mode** (you can add its eye button to the quick bar) shows the page dark: black ink as light gray, white paper as dark gray, and pale fills dimmed. It changes the screen only; saved files, printing, copies and exports stay black on white. **View ▸ Window and Colors ▸ Reading Mode Colors…** picks **Graphite**, **Slate** or **Warm dark**, or custom paper and ink colors.
 
 ![The same drawing with Reading Mode on](../images/dark-page.png)
 
@@ -983,7 +1031,7 @@ Every color button opens a palette: Automatic, the standard colors, the colors a
 Five more toolboxes stay hidden until you open them, and come out on their own while their kind of object is selected (and go away again after). One you open yourself stays open, and one you close stays closed until you select something else.
 
 - **Toolbox: Smart Schemes**: make, convert, ungroup and lay out (including Clean Up Cycle) Smart Schemes, with the stoichiometry table, Check Balance, Map Atoms and Animate.
-- **Toolbox: Diagrams**: energy and MO diagrams, torsional energy charts, orbitals, transition state brackets, and Newman projections. (Diagrams of lists, processes and cycles are under **Diagrams** on the ribbon's Insert tab.)
+- **Toolbox: Diagrams**: energy and MO diagrams, torsional energy charts, orbitals, transition state brackets, and Newman projections. (Diagrams of lists, processes and cycles are under **Insert ▸ Illustrations ▸ Diagram…** in the menu.)
 - **Toolbox: Tables and Charts**: tables, R-group and stoichiometry tables, charts, TLC plates and gels.
 - **Toolbox: Biopolymers**: Structure from Sequence and the amino acid, sugar and nucleic acid templates. (It has no object of its own, so it only opens from the menu.)
 - **Toolbox: Perspective and 3-D**: 3-D models, 3-D Rotation, Flatten, depth shading, chairs and ring flips, crystal structures, and the perspective, conformer and projection templates. It comes out for atoms with 3-D positions.

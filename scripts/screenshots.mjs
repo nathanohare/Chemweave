@@ -6,7 +6,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { open, shot, pointer, glide, look, addSmiles, atomAt, canvasBox, tool, drawScheme, select, fitOnSlide, fitClear, contentClip } from './shot-lib.mjs';
+import { open, shot, pointer, glide, look, addSmiles, atomAt, canvasBox, tool, drawScheme, select, fitOnSlide, fitClear, contentClip, hideSide } from './shot-lib.mjs';
 
 // node scripts/screenshots.mjs [address] [scene ...]: with scene names (modes, ring-fills,
 // group-tooltip, customize, energy-diagram, si-project) only those are taken
@@ -310,7 +310,7 @@ if (want('energy-diagram')) {
     a.doc.edit('Energy Diagram', () => { id = en.putEnergy(a.doc, a.renderer.fullMeasure?.() ?? a.editor.fullMeasure(), { ...en.ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', paths, barrier: true, w: 330, h: 250 }, { x: 40, y: 40 }); });
     a.editor.selectThese({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([id]) });
   });
-  await page.evaluate(() => window.__app.command('fold-side'));
+  await hideSide(page);
   await look(page, 1.6, 290, 165);
   await page.waitForTimeout(800);
   const c = await canvasBox(page);
