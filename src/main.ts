@@ -143,6 +143,7 @@ import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, removeLink, retypedLink, setLink, slideOfLink } from './links';
 import { mayOpenObject } from './ui/confirm';
 import { saveCopy, setOpenFiles } from './io/save-copy';
+import { rawBytes } from './io/raw-bytes';
 import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, saveFileDialog, writeFile, fileThereAlready, showError, baseName, extensionOf as fileExtension, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
@@ -489,7 +490,7 @@ import { freeSpace } from './editor/free-space';
 import { canReadStructures, importPictureFiles, pastedPictureToRead, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, selectedPictures, type ImportHost, type PictureFile } from './ui/import-structures';
 import { checkRead, placeRead } from './recognise/check';
 import type { ReadGraph } from './recognise/molscribe';
-import { Diagnostics, catchErrors, errorReport, formatEntry, logOptions, stamp, tail as tailOf, type AppState, type LogEntry, type UnexpectedClose } from './diagnostics';
+import { Diagnostics, catchErrors, errorReport, pageCrashed, formatEntry, logOptions, stamp, tail as tailOf, type AppState, type LogEntry, type UnexpectedClose } from './diagnostics';
 import { commandRun, onCommand } from './last-commands';
 import { forReport } from './report-text';
 import { keepStore, keptWritten, getChecked, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
@@ -19029,8 +19030,10 @@ function errorNotice(e: LogEntry): void {
  */
 function unexpectedCloseNotice(c: UnexpectedClose): void {
   const when = `${stamp(c.beat).slice(11, 16)} on ${stamp(c.beat).slice(0, 10)}`;
-  notice('unexpected-close', 'Chemweave closed unexpectedly last time',
-    `It stopped without closing (last running at ${when}). Reporting it, with the log of what it was doing, helps find the cause.`, [
+  // (when only its window crashed, the app went on and loaded it again: src-tauri/src/stopped.rs)
+  const crashed = pageCrashed(c);
+  notice('unexpected-close', crashed ? 'Chemweave’s window crashed' : 'Chemweave closed unexpectedly last time',
+    `It ${crashed ? 'was ' : 'stopped without closing ('}last running at ${when}${crashed ? '' : ')'}. Reporting it, with the log of what it was doing, helps find the cause.`, [
       { label: 'Report It…', main: true, run: () => feedback.open('problem', errorReport(diagnostics, { closed: c })) },
       { label: 'Dismiss', run: () => {} },
     ]);
@@ -19149,7 +19152,7 @@ async function startWordObjects(): Promise<void> {
   setEmbeddedWriter(async (ref, cdxml) => {
     const word = await embeddedForWord(readCdxml(cdxml).doc, cdxml);
     const block = packFormats([['CDXML', new TextEncoder().encode(word.cdxml)], ['EMF', word.picture]]);
-    await invoke('ole_save', block, { headers: { 'ole-id': String(ref.id) } });
+    await invoke('ole_save', rawBytes(block), { headers: { 'ole-id': String(ref.id) } });
   });
   await listen<EmbeddedEdit>('ole-edit', (e) => void openEmbedded(e.payload));
   await listen<number>('ole-show', (e) => { const t = embeddedTab(e.payload); if (t) ws.activate(t); });

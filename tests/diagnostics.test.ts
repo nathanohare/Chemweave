@@ -218,6 +218,11 @@ describe('the report', () => {
     expect(r.extra).toContain('Version 2');
     expect(r.extra).toContain('panicked at a.rs:1:2');
   });
+  it('says the window crashed when the app itself went on', () => {
+    const title = (stops: string[]) => errorReport(new Diagnostics({ store: memoryStore() }), { closed: { started: 0, beat: 1000, version: '', panics: [], stops } }).title;
+    expect(title(['page ended: crashed'])).toBe('Chemweave’s window crashed');
+    expect(title(['page ended: crashed', 'app fault: 0xC0000005 in example.dll+0x10'])).toBe('Chemweave closed unexpectedly');
+  });
 });
 
 describe('catching errors', () => {
