@@ -6,9 +6,9 @@ Fixed: Document: pasted preformatted text keeps a blank line at its end, and tex
 Fixed: Document: Convert to Text is fast on a table with very many comments.
 Fixed: Document: the Navigation Pane shows the page numbers in headings as they are on the page.
 Fixed: Document: a turned figure stays in place when its frame is dragged wider than the text, and is outlined as it shows when dragged to another page.
-Fixed: Document: hatching in a turned figure stays in its box in a copied SVG and in a PDF.
+Fixed: Document: hatching in a turned figure stays in its box in a copied SVG, a PDF, an EMF and an EPS.
 Fixed: Files: a Word footnote with a mark of its own after an empty paragraph has its own paragraph's settings.
-Fixed: Files: an RTF index line with a number of its own, as in vitamin B12, stays text, and an equation field keeps the spaces before a field in it.
+Fixed: Files: an RTF index line with a number of its own, as in vitamin B12, stays text, and an equation field keeps the spaces before a field or a tab in it.
 Fixed: Files: a photo with little room left in an RTF file is saved as a PNG where that fits.
 Fixed: Slides: saving a Summary Zoom reads each of its pictures fewer times.
 Fixed: Files: a chart with one long, nearly empty series no longer loses another series.
