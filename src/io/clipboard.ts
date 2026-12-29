@@ -1357,12 +1357,11 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
 }
 
 /** Is this the table last copied here (so the copy with its title and column widths can be pasted)? */
-const ownTable = (text: string, html?: string | null) => {
+const ownTable = (text: string) => {
   if (!lastCopy || lastTableText === null) return false;
   const own = text.replace(/\r\n/g, '\n'), last = lastTableText.replace(/\r\n/g, '\n');
-  // (a table of empty cells is only the tabs and line ends between them; in one column only line ends, which are the
-  // table's while its cells are there as HTML too)
-  return own.trim() ? own.trim() === last.trim() : own === last && (/\t/.test(own) || /<table[\s>]/i.test(html ?? ''));
+  // (a table of empty cells is only the tabs and line ends between them)
+  return own.trim() ? own.trim() === last.trim() : /\t/.test(own) && own === last;
 };
 /**
  * Is this the SMILES put on the clipboard with the last drawing copied here (so the drawing itself
@@ -1652,12 +1651,12 @@ export async function readNativeClipboard(): Promise<Pasted> {
   const text = await nativeText();
   // a table copied here, then cells from Excel, Word or a sheet here, before a word that could be
   // SMILES: a one-cell table's word is the table's (review F553); Excel also puts a picture of them on the clipboard
-  const html = await nativeFirst(['HTML Format']);
-  const htmlText = html ? fromCfHtml(html[1]) : null;
-  if (ownTable(text, htmlText)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   // an SVG copied from here as text, with its drawing inside (as the paste event and Edit ▸ Paste read it)
   const svgDrawing = svgTextPasted(text);
   if (svgDrawing) return svgDrawing;
+  const html = await nativeFirst(['HTML Format']);
+  const htmlText = html ? fromCfHtml(html[1]) : null;
   // (a molfile, SD record or CXSMILES with a tab in it is a structure, not a table)
   const table = structureNotCells(text, htmlText) ? null : pastedTable(htmlText, text);
   if (table) return { kind: 'table', rows: table };
@@ -1717,7 +1716,7 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
   }
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553.
   // A sheet or document takes the table's own cells instead, so it passes `cells`)
-  if (!cells && ownTable(text, e.clipboardData?.getData('text/html'))) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  if (!cells && ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   if (looksLikeCdxml(text)) return fromText(text);
   // an SVG copied from here as text (browsers that can't copy SVG as a picture), with its drawing inside
   const svgDrawing = svgTextPasted(text);
@@ -1834,9 +1833,7 @@ export async function readWebClipboard(cells = false, seen?: { html?: string }, 
     return whole ?? { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   }
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553)
-  // (line ends alone are an empty one-column table's while its HTML is there)
-  const blank = !cells && text && !text.trim() ? await items.find((it) => it.types.includes('text/html'))?.getType('text/html').then((b) => b.text()).catch(() => null) : null;
-  if (!cells && ownTable(text, blank)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
+  if (!cells && ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   // our drawing, where the browser kept a format of our own, before the structure's text beside
   // it: a copy made in another window here pastes whole, not as its SMILES (when it can't be
   // read, the text below is pasted)

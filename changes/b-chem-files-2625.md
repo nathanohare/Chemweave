@@ -10,6 +10,5 @@ Fixed: Import Structures: a structure drawn in the same gray as a card elsewhere
 Fixed: Copy and paste: of two Copy as SVG commands one after the other, the later one is copied, also when the first is ready sooner.
 Fixed: Copy and paste: Copy as SVG works when a text copied just before it is refused.
 Fixed: Desktop app: a drawing being copied is still copied when a text copied after it is refused.
-Fixed: Copy and paste: an empty table with one column pastes back on the canvas as the table that was copied, with its title and column width.
 Fixed: Spreadsheet: Paste from the menu pastes a copied drawing when the browser doesn't give the text beside it.
 Under the hood: Four steps no longer slow down with the square of the drawing's size (pasting many ChemDraw objects from PowerPoint, saving many metals as CML, wedged biaryls in a molfile, groups in a molfile), and a drawing without bonds is drawn once for a copy on Windows, not twice.

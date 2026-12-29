@@ -102,9 +102,9 @@ it('a drawing with no bonds is drawn once for its copy', async () => {
   expect(app.pictures).toBe(1);
 });
 
-it('an empty table of one column pastes back as the table that was copied', async () => {
+it('an empty table of two columns pastes back as the table that was copied', async () => {
   const doc = new Doc();
-  doc.bulk(() => { doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: 60, y2: 40, table: emptyTable(2, 1, 10) } as never); });
+  doc.bulk(() => { doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: 120, y2: 40, table: emptyTable(2, 2, 10) } as never); });
   await copyDrawing(doc, null);
   // (as where the app's own formats are lost on the way, through a remote desktop say)
   for (const k of unpackFormats(app.writes[0]).map(([name]) => name)) if (!['HTML Format', 'CF_UNICODETEXT'].includes(k)) app.hidden.add(k);

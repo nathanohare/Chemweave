@@ -228,6 +228,12 @@ describe('a copied cell whose metal complex was drawn another way round', () => 
     expect(same(tin([cl, cl, br, br], -2), tin([cl, br, cl, br], -2))).toBe(false);
     expect(same(tin([cl, cl, br, br], 0), tin([cl, br, cl, br], 0))).toBe(true);
   });
+  it('and still another where a neutral ligand typed as a label gives the pair, along a plain line', () => {
+    const amine: [number, Partial<Atom>] = [7, { label: 'NH3' }];
+    for (const z of [50, 82]) expect([z, same(cross(z, [amine, amine, [17], [17]]), cross(z, [amine, [17], amine, [17]]))]).toEqual([z, false]);
+    // (zinc has ten d electrons and no lone pair: Zn(NH3)2Cl2 is a tetrahedron)
+    expect(same(cross(30, [amine, amine, [17], [17]]), cross(30, [amine, [17], amine, [17]]))).toBe(true);
+  });
   it('and still another where it is square planar', () => {
     const amine: [number, Partial<Atom>] = [7, { label: 'NH3' }];
     expect(same(cross(78, [amine, amine, [17], [17]]), cross(78, [amine, [17], amine, [17]]))).toBe(false);

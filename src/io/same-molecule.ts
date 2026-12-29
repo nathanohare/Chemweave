@@ -2,6 +2,7 @@
 // for, captions, cis and trans at a metal (cisplatin and transplatin), the enantiomers of an allene or a hindered biaryl,
 // which atoms a repeat unit's brackets are round. The Excel reader asks this before it gives a copied cell a structure back.
 
+import { labelGivesPair } from '../chem/given-pairs';
 import { Doc, isMetalAtom, oxideBond, PARTIAL, type Atom, type Bond, type Contents } from '../model';
 import { bracketRegions } from '../chem/polymer';
 import { inPolygon } from '../geom';
@@ -117,6 +118,16 @@ function toldBy(c: Contents, smiles: string): Told {
     orders[i] += b.order;
     orders[j] += b.order;
     if (b.display !== 'dative' && b.display !== 'hydrogen' && b.display !== 'ionic') { shared[i] += b.order; shared[j] += b.order; }
+  }
+  // (and a pair a neutral ligand gives along a plain line, NH3 typed as a label: SnCl2(NH3)2 is tin(II) however its bonds are drawn)
+  const paired = bonds.filter(({ i, j }) => [[i, j], [j, i]].some(([m, l]) => D0_OR_D10.has(atoms[m].z) && !atoms[m].label && atoms[l].label));
+  if (paired.length) {
+    const d = new Doc();
+    d.restoreContents({ atoms: [...atoms], bonds: list(c.bonds), captions: [], arrows: [], shapes: [] });
+    for (const { b, i, j } of paired) {
+      if (b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic') continue;
+      if ([i, j].some((l) => atoms[l].label && labelGivesPair(d, d.atoms.get(atoms[l].id)!, d.bonds.get(b.id)!))) { shared[i] -= b.order; shared[j] -= b.order; }
+    }
   }
   const atom = (id: number): Atom | undefined => atoms[at.get(id) ?? -1], bondsAt = (id: number): readonly Bond[] => own[at.get(id) ?? -1] ?? [];
   // which atom gives a dative bond, and the bonds a SMILES has no sign for (a hydrogen bond, an ionic one, a partial one)

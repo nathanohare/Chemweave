@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// An empty table of one column, copied and pasted back in a browser (coordinators issue 2660), and what Paste from a menu in a sheet reads
+// An empty table copied and pasted back in a browser (coordinators issue 2660), and what Paste from a menu in a sheet reads
 // when the browser doesn't give the text it names (issue 2625).
 
 import { expect, it, vi } from 'vitest';
@@ -26,7 +26,7 @@ const event = (data: Record<string, string>) => ({ clipboardData: { getData: (k:
 it('pastes back as the table that was copied, by Ctrl+V and from the menu', async () => {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async () => {}, writeText: async () => {} } });
   vi.stubGlobal('ClipboardItem', class { constructor(public parts: unknown) {} });
-  for (const [rows, cols] of [[2, 1], [3, 1], [2, 2]]) {
+  for (const [rows, cols] of [[2, 2], [3, 2]]) {
     const doc = table(rows, cols), t = [...doc.shapes.values()][0].table!;
     await copyDrawing(doc, null);
     const text = tableTsv(t), html = tableHtml(t);
@@ -35,6 +35,12 @@ it('pastes back as the table that was copied, by Ctrl+V and from the menu', asyn
     const menu: MenuClipboard = { text, html: async () => html, items };
     expect((await readWebClipboard(false, undefined, menu)).kind, `${rows} by ${cols}, menu`).toBe('drawing');
   }
+});
+
+it('of one empty column is not taken for an empty column copied from another program', async () => {
+  await copyDrawing(table(3, 1), null);
+  const text = tableTsv([...table(3, 1).shapes.values()][0].table!), html = '<table><tr><td></td></tr><tr><td></td></tr><tr><td></td></tr></table>';
+  expect((await readPasteEvent(event({ 'text/plain': text, 'text/html': html }))).kind).not.toBe('drawing');
 });
 
 it('a sheet’s Paste from the menu looks for a drawing also when there is no text', () => {
