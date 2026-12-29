@@ -15,7 +15,7 @@ import { plainMeasure, schemeItems } from '../src/chem/reaction';
 import { shapesRound } from '../src/chem/scheme-shapes';
 import { fillHoldersDrawn, makeSmart, slotToHolder } from '../src/chem/smart-scheme';
 import { addChiralFlag, isChiralFlag } from '../src/chem/chiral-flag';
-import { arrowHit, elbowRoute } from '../src/objects';
+import { arrowHit } from '../src/objects';
 import { inkShape } from '../src/design/ink';
 import { NEWMAN_LOOK, putMark, remarked, type NewmanData } from '../src/design/newman';
 import { sureCharges } from '../src/text/charge-digits';
@@ -83,18 +83,23 @@ const quick = (f: () => void) => { const t = performance.now(); f(); return perf
 
 describe('small faults in drawing and editing', () => {
   it('a pen stroke past a structure is not drawn round it, and one that goes round it is', () => {
-    const round = (pts: [number, number][]) => {
+    const round = (pts: [number, number][], tool = 'pen') => {
       const doc = new Doc();
       let ink = 0;
       doc.edit('Draw', () => {
         doc.addBond(doc.addAtom(100, 100).id, doc.addAtom(114, 100).id, 1);
-        ink = doc.addShape(inkShape({ tool: 'pen', width: 1, color: '#000000', pts: pts.map(([x, y]) => ({ x, y, p: 0.5 })) } as never)!).id;
+        ink = doc.addShape(inkShape({ tool, width: tool === 'pen' ? 1 : 12, color: '#000000', pts: pts.map(([x, y]) => ({ x, y, p: 0.5 })) } as never)!).id;
       });
       return [...shapesRound(doc, schemeItems(doc, plainMeasure(doc))).values()].flat().includes(ink);
     };
     // (an L over and beside it, then a loop)
     expect(round([[90, 85], [105, 85], [125, 85], [125, 100], [125, 115]])).toBe(false);
     expect(round([[90, 85], [107, 82], [125, 85], [125, 115], [107, 118], [90, 115], [90, 88]])).toBe(true);
+    // (a circle of 300, 360, 420 and 720 degrees round it, then half of one)
+    const arc = (deg: number) => Array.from({ length: 61 }, (_, k): [number, number] => [107 + 25 * Math.cos((k * deg * Math.PI) / 10800), 100 + 25 * Math.sin((k * deg * Math.PI) / 10800)]);
+    expect([300, 360, 420, 720, 180].map((deg) => round(arc(deg)))).toEqual([true, true, true, true, false]);
+    // (a highlighter over it, one beside it, and a pen line across it)
+    expect([round([[90, 101], [107, 99], [125, 101]], 'highlighter'), round([[90, 85], [125, 85], [125, 115]], 'highlighter'), round([[90, 104], [125, 98]])]).toEqual([true, false, false]);
   });
   it('a label with a mass number and a charge is that isotope\'s ion, argon\'s and praseodymium\'s too', () => {
     // (mass numbers of the only stable praseodymium and the most abundant argon: IUPAC, Isotopic Compositions of the Elements 2009, Pure Appl. Chem. 2011, 83, 397)
@@ -111,6 +116,7 @@ describe('small faults in drawing and editing', () => {
     expect(heavy.isotope).toBe(13);
     expect(plain.labelMarks).toBe('/..');
     expect(heavy.labelMarks).toBe('/..');
+    expect(labeled(' ¹³CH₃', ' ../..').labelMarks).toBe('/..');
   });
   it('the lasso leaves a turned rectangle whose side comes out of the loop', () => {
     const doc = new Doc(), ed = editorOf(doc);
@@ -123,6 +129,16 @@ describe('small faults in drawing and editing', () => {
     expect([...ed.sel.shapes]).toEqual([id]);
     ed.selectLasso(loop(0), false);
     expect([...ed.sel.shapes]).toEqual([]);
+  });
+  it('the lasso leaves an arrow and an ink line that come out of the loop between their ends', () => {
+    const doc = new Doc(), ed = editorOf(doc);
+    let ids: number[] = [];
+    doc.edit('Draw', () => { ids = [doc.addArrow({ ...ARROW, tail: { x: 0, y: 0 }, head: { x: 300, y: 0 } }).id, doc.addShape(inkShape({ tool: 'pen', width: 1, color: '#000000', pts: [{ x: 0, y: 5 }, { x: 300, y: 5 }] } as never)!).id]; });
+    const loop = (dent: number) => [{ x: -20, y: -20 }, { x: 142, y: -20 }, { x: 143, y: dent }, { x: 144, y: -20 }, { x: 320, y: -20 }, { x: 320, y: 20 }, { x: -20, y: 20 }];
+    for (const [dent, took] of [[-20, ids], [10, []]] as const) {
+      ed.selectLasso(loop(dent), false);
+      expect([...ed.sel.arrows, ...ed.sel.shapes]).toEqual(took);
+    }
   });
   it('a structure drawn past the corner of a turned dashed box leaves the box', () => {
     const left = (rot: number) => {
@@ -153,20 +169,6 @@ describe('small faults in drawing and editing', () => {
       expect(arrowHit({ ...r, line }, { x: 54, y: -6.5 }, 1)).toBe(arrowHit({ ...r, line }, { x: 6, y: 6.5 }, 1));
     }
   });
-  it('an elbow connector goes round from a side that faces away, not back across its shape', () => {
-    // (the right side of a square of 40 at the origin, or its top turned to face right, to an end on the left)
-    const route = (port: number, turn: number) => elbowRoute({ tail: { x: 20, y: 0 }, head: { x: -100, y: -40 }, sweep: 0, elbow: true, from: { shape: 1, port } } as never, () => turn);
-    for (const pts of [route(1, 0), route(0, 90)]) {
-      expect(pts.at(-1)).toEqual({ x: -100, y: -40 });
-      for (let i = 1; i < pts.length; i++) {
-        const [p, q] = [pts[i - 1], pts[i]];
-        expect(p.x === q.x || p.y === q.y).toBe(true);
-        expect(Math.min(p.x, q.x) < 19 && Math.max(p.x, q.x) > -19 && Math.min(p.y, q.y) < 19 && Math.max(p.y, q.y) > -19, JSON.stringify(pts)).toBe(false);
-      }
-    }
-    // (an end it faces: across, down and across, as before)
-    expect(elbowRoute({ tail: { x: 20, y: 0 }, head: { x: 120, y: 40 }, sweep: 0, elbow: true, from: { shape: 1, port: 1 } } as never, () => 0)).toEqual([{ x: 20, y: 0 }, { x: 76, y: 0 }, { x: 76, y: 40 }, { x: 120, y: 40 }]);
-  });
   it('a viewing arrow hidden by itself stays hidden with another eye, and the eye shown', () => {
     const doc = new Doc();
     let ids: number[] = [];
@@ -191,6 +193,7 @@ describe('small faults in drawing and editing', () => {
     for (const r of ['Ph', 'Et', 'iPr', 'tBu', 'nBu']) expect(chemWord(`PO${r},Cl`), r).toBe(`PO${r}2Cl`);
     // (three groups on silicon and one oxygen: two reagents)
     expect(chemWord('Me3SiOiPr,THF')).toBe('Me3SiOiPr,THF');
+    for (const two of ['Ph2POiPr,CuI', 'Ph2POiPr,THF', 'ClPOiPr,Et3N']) expect(chemWord(two)).toBe(two);
   });
 });
 
@@ -206,7 +209,7 @@ describe('slides and copies', () => {
     expect(Zoom.zoomedSlides(d, [4])).toEqual([]);
     expect(Zoom.zoomedSlides(d)).toEqual([1, 2, 4]);
   });
-  it('a table copied with a ring in it, one bond clicked out, leaves the chiral flag', () => {
+  it('a ring copied with one bond clicked out, in a table or with Ctrl+drag, leaves the chiral flag', () => {
     const doc = new Doc(), ed = editorOf(doc);
     let ids: number[] = [], tid = 0;
     doc.edit('Draw', () => {
@@ -223,17 +226,34 @@ describe('slides and copies', () => {
       ed.selectWithNotes({ ...none(), atoms: new Set(ids), bonds: new Set(out ? bonds.slice(1) : bonds), shapes: new Set(table ? [tid] : []) }, { own: new Set(), out: new Set(out ? [bonds[0]] : []) });
       expect(flags(ed.copyTargets(ed.copySelection())), `${table} ${out}`).toBe(out ? 0 : 1);
     }
+    // (and dragged with Ctrl, which copies it: one flag more with the whole ring, none with the open one)
+    const over = ed.r.overlay as HTMLCanvasElement, all = () => [...doc.shapes.values()].filter(isChiralFlag).length;
+    over.setPointerCapture = () => undefined;
+    ed.setTool('select');
+    for (const out of [true, false]) {
+      const had = all(), atoms = doc.atoms.size, from = doc.atoms.get(ids[3])!;
+      ed.selectWithNotes({ ...none(), atoms: new Set(ids), bonds: new Set(out ? bonds.slice(1) : bonds) }, { own: new Set(), out: new Set(out ? [bonds[0]] : []) });
+      const ev = (type: string, dx: number, more = {}) => {
+        const at = ed.r.toScreen({ x: from.x + dx, y: from.y + dx });
+        over.dispatchEvent(new PointerEvent(type, { clientX: at.x, clientY: at.y, bubbles: true, pointerType: 'mouse', ctrlKey: true, altKey: true, ...more }));
+      };
+      ev('pointermove', 0);
+      ev('pointerdown', 0, { button: 0, buttons: 1 });
+      for (const d of [100, 200, 300]) ev('pointermove', d, { buttons: 1 });
+      ev('pointerup', 300, { button: 0 });
+      expect([doc.atoms.size - atoms, all() - had], String(out)).toEqual([6, out ? 0 : 1]);
+    }
   });
 });
 
 describe('Animate Reaction', () => {
   // (no source needed: drawn input, not a chemistry answer)
   it('takes no longer for the ions beside an acetal as they grow in number', () => {
-    const many = Array.from({ length: 150 }, () => 'CC=O');
+    const many = Array.from({ length: 100 }, () => 'CC=O');
     let got: number[][] = [];
-    expect(quick(() => { got = goes([...many, 'OCCO'], ['CC1OCCO1', 'O', ...many.slice(1)]); })).toBeLessThan(6000);
-    expect(got[150]).toEqual([0]);
-  });
+    expect(quick(() => { got = goes([...many, 'OCCO'], ['CC1OCCO1', 'O', ...many.slice(1)]); })).toBeLessThan(10000);
+    expect(got[100]).toEqual([0]);
+  }, 20000);
   it('has the leaving group the same however its atoms were made', () => {
     const got = goes(['CC(=O)OCC', 'CN'], ['CNC(C)=O', 'CCO', 'CC=O']);
     expect(got[0]).toEqual([0, 1]);

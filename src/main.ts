@@ -12060,7 +12060,7 @@ async function zoomPicturesReady(tab: Tab, slides?: number[]): Promise<boolean> 
   await fxPicturesReady(tabPictures(tab, shown));
   // (the slides themselves: a zoom shows a canvas slide whole, not the pages it is exported as)
   const labels = await ws.labelsReady(tab, shown);
-  await zoomsReady(deck);
+  await zoomsReady(deck, undefined, slides && shown);
   return labels;
 }
 
@@ -12095,7 +12095,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     const only = currentSlide ? pickedPage(deck) : null;
     const which = currentSlide ? [deck.index] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
-    refreshZooms(deck);
+    refreshZooms(deck, currentSlide ? deck.index : undefined);
     // (a layout's picture is counted once, not for every slide it is on)
     const lost = new LeftOutPictures();
     pages = which.flatMap((i) => slidePages(deck, i).filter((_p, k) => only === null || k === only).map((p) => ({

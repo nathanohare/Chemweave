@@ -4,10 +4,10 @@
 
 import { DATA_FRAME_KINDS, isDataFrame, type Doc, type Shape } from '../model';
 import type { Vec } from '../geom';
-import { dist, inPolygon, rectContains, turnAbout, turnedCorners } from '../geom';
+import { distToSegment, inPolygon, rectContains, sub, turnAbout, turnedCorners } from '../geom';
 import { isHidden } from '../live/visible';
 import { arrowMid, boxOf, shapeMid, shapeTurn } from '../objects';
-import { inkLine } from '../design/ink';
+import { inkLine, pagePenOf } from '../design/ink';
 import { bracketRegions } from './polymer';
 import { moveItemShape, reactionSteps, ROLES, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
@@ -19,11 +19,18 @@ import { plainText } from '../richtext';
 /** A closed shape drawn round things: a box, an oval or a design shape, not a picture, a table, a line, a ring's fill, an orbital or a frame. */
 const outlines = (s: Shape): boolean => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && !s.frame && !s.holder && !s.pin && !s.orb && !isDataFrame(s);
 
-/** Does a stroke come back to where it started, as one drawn round something does: its ends no farther apart than a fifth of its box? */
-const closes = (pts: Vec[]): boolean => {
-  const b = boxOf(pts);
-  return pts.length > 3 && dist(pts[0], pts[pts.length - 1]) <= 0.2 * Math.hypot(b.x2 - b.x1, b.y2 - b.y1);
+/** Does a stroke go round `p`: seven tenths of the way at least, so a circle left open or drawn past its start or twice does, and an underline, a check mark or an L does not? */
+const goesRound = (pts: readonly Vec[], p: Vec): boolean => {
+  let turned = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = sub(pts[i - 1], p), b = sub(pts[i], p);
+    turned += Math.atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y);
+  }
+  return Math.abs(turned) >= 1.4 * Math.PI;
 };
+
+/** Is `p` under a highlighter's line? */
+const marked = (pts: readonly Vec[], half: number, p: Vec): boolean => pts.some((q, i) => distToSegment(p, pts[Math.max(0, i - 1)], q) <= half);
 
 /** How far past a structure, in bond lengths and in parts of its longer side, a shape drawn round it reaches at most: a larger one is a panel behind the scheme. */
 const REACH_BONDS = 3, REACH_PART = 0.25;
@@ -41,12 +48,13 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
   const drawn = new Set<number>();
   for (const s of doc.shapes.values()) if (s.frame && !s.smart && DATA_FRAME_KINDS.some((k) => s[k] !== undefined)) for (const id of s.frame.shapes) drawn.add(id);
   const own = new Set(items.map((it) => it.shape));
-  const regions: { shapes: Shape[]; poly: Vec[] }[] = bracketRegions(doc);
+  const regions: { shapes: Shape[]; poly: Vec[]; has?: (p: Vec) => boolean }[] = bracketRegions(doc);
   for (const s of doc.shapes.values()) if (outlines(s) && !own.has(s.id)) {
-    // (a pen or highlighter stroke is round what its line goes round, not all of its box: an underline, a check mark or an L is round nothing)
+    // (a pen or highlighter stroke holds what its line goes round, and a highlighter's what it is drawn over, not all of its box)
     const ink = inkLine(s), mid = shapeMid(s), turn = shapeTurn(s);
-    if (ink && !closes(ink.pts)) continue;
-    regions.push({ shapes: [s], poly: ink ? ink.pts.map((q) => turnAbout(q, mid, turn)) : turnedCorners(s, mid, turn) });
+    if (!ink) { regions.push({ shapes: [s], poly: turnedCorners(s, mid, turn) }); continue; }
+    const pts = ink.pts.map((q) => turnAbout(q, mid, turn)), half = pagePenOf({ clear: s.transparency }) === 'highlighter' ? ink.width / 2 : 0;
+    regions.push({ shapes: [s], poly: turnedCorners(s, mid, turn), has: (p) => goesRound(pts, p) || (half > 0 && marked(pts, half, p)) });
   }
   if (!regions.length) return out;
   const ownerOf = new Map<number, Item>();
@@ -63,10 +71,10 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
     if (g.shapes.some((s) => drawn.has(s.id))) continue;
     const labeled = g.shapes.some((s) => s.repeat);
     if (!labeled && g.shapes.some(isHidden)) continue;
-    const box = boxOf(g.poly);
+    const box = boxOf(g.poly), has = g.has ?? ((p: Vec) => inPolygon(p, g.poly));
     let owner: Item | undefined, alone = true;
     for (const a of doc.atoms.values()) {
-      if (!rectContains(box, a) || !inPolygon(a, g.poly)) continue;
+      if (!rectContains(box, a) || !has(a)) continue;
       const it = ownerOf.get(a.id);
       if (it === undefined || (owner !== undefined && owner !== it)) { alone = false; break; }
       owner = it;
@@ -75,7 +83,7 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
     if (!labeled) {
       const b = owner.box, reach = REACH_BONDS * doc.style.bondLength + REACH_PART * Math.max(b.x2 - b.x1, b.y2 - b.y1);
       if (box.x1 < b.x1 - reach || box.y1 < b.y1 - reach || box.x2 > b.x2 + reach || box.y2 > b.y2 + reach) continue;
-      if (others.some((p) => inPolygon(p, g.poly)) || texts.some((it) => inPolygon(middle(it), g.poly) && chemical(it))) continue;
+      if (others.some(has) || texts.some((it) => has(middle(it)) && chemical(it))) continue;
     }
     if (labeled) for (const s of g.shapes) counted.add(s.id);
     // (a pair of brackets with one that is locked stays whole)

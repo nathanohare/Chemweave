@@ -402,15 +402,11 @@ export function elbowRoute(r: Curve, turnOf?: TurnOf): Vec[] {
   const a = outT ? add(r.tail, mul(outT, stub)) : r.tail;
   const b = outH ? add(r.head, mul(outH, stub)) : r.head;
   const sh = horiz(outT, across), eh = horiz(outH, across);
-  // (a side that faces away from the other end: the way there turns off at its stub, so it never runs back over it and across the shape)
-  const awayT = !!outT && dot(outT, sub(b, a)) < -1e-6, awayH = !!outH && dot(outH, sub(a, b)) < -1e-6;
   let mid: Vec[];
-  if (sh === eh) {
-    const [p, q] = sh ? ['x', 'y'] as const : ['y', 'x'] as const;
-    const across1 = (at: number): Vec[] => [{ [p]: at, [q]: a[q] }, { [p]: at, [q]: b[q] }] as unknown as Vec[];
-    if (awayT && awayH) { const m = (a[q] + b[q]) / 2; mid = [{ [p]: a[p], [q]: m }, { [p]: b[p], [q]: m }] as unknown as Vec[]; }
-    else mid = across1(awayT ? a[p] : awayH ? b[p] : (a[p] + b[p]) / 2);
-  } else mid = sh !== (awayT || awayH) ? [{ x: b.x, y: a.y }] : [{ x: a.x, y: b.y }];
+  if (sh && eh) { const mx = (a.x + b.x) / 2; mid = [{ x: mx, y: a.y }, { x: mx, y: b.y }]; }
+  else if (!sh && !eh) { const my = (a.y + b.y) / 2; mid = [{ x: a.x, y: my }, { x: b.x, y: my }]; }
+  else if (sh) mid = [{ x: b.x, y: a.y }];
+  else mid = [{ x: a.x, y: b.y }];
   const pts = [r.tail, a, ...mid, b, r.head];
   // drop repeated points and the middle of three in a line
   const out: Vec[] = [];
@@ -496,7 +492,7 @@ function onBarbs(r: Arrow, p: Vec, tol: number): boolean {
 
 /** Whether a click at `p` is on the arrow. `lineWidth`: the drawing's own, for an arrow with none. */
 export function arrowHit(r: Arrow, p: Vec, tol: number, turnOf?: TurnOf, lineWidth = 0): boolean {
-  if (r.equilibrium && onBarbs(r, p, tol)) return true;
+  if (r.equilibrium && !isElbow(r) && onBarbs(r, p, tol)) return true;
   tol += waveReach(r, lineWidth);
   if (isElbow(r)) {
     const pts = elbowRoute(r, turnOf);
