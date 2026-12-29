@@ -18,6 +18,7 @@ import { placeAboveFoot } from './float-box';
 import { ToolWindow } from './tool-window';
 import { addInfo } from './info-tip';
 import { ask } from './ask';
+import { askOpen, shownPath } from './confirm';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { MAX_BLOCK } from '../sheet/args';
 import { contentsIn } from '../sheet/cell-holds';
@@ -33,7 +34,8 @@ import {
 } from '../sheet/query';
 import { queryTable, queryOfTable, resultRange, addedColumns, sizeProblem, loadProblem, wouldCover, wouldReplaceProperty, wouldTrimAdded, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
 import { openBytesDialog, readPath, type FileType } from '../io/files';
-import { baseName, windowsPath } from '../io/path-name';
+import { baseName, hasDots, mountOf, shareHost, windowsPath } from '../io/path-name';
+import { onAnotherComputer } from '../io/network-place';
 import { decodeCsvText, decodeText, detectFileOrigin } from '../io/sheet-files';
 import { readXlsx } from '../io/xlsx';
 import { readXls, isXls } from '../io/xls';
@@ -79,6 +81,63 @@ const pickedIn = (wb: Workbook): Map<string, Uint8Array> => {
   return m;
 };
 
+/** Whether a query's file is read by its path (in the desktop app, one with a folder), not picked again. */
+const byPath = (file: string): boolean => desktop && (windowsPath(file) ? /[\\/]/ : /\//).test(file);
+
+/** The address or path a source is read from, as it is read (a file made by hand may have anything there). */
+const sourceAddress = (src: QuerySource): string => String((src.kind === 'web' ? src.url : src.kind === 'json' ? src.url || src.file : src.file) ?? '');
+/**
+ * What a source is on that must be asked about before it is read: its site, or the server or the drive of another computer.
+ * Null for a file on this computer, or one a browser asks for.
+ */
+async function farPlace(src: QuerySource): Promise<string | null> {
+  const at = sourceAddress(src);
+  if (src.kind === 'web' || (src.kind === 'json' && !!src.url) || isUrl(at)) {
+    // (the host that would be asked, whatever is before an "@" in the address; one that is no address is shown as it is)
+    try { return new URL(at).host || shownPath(at.slice(0, 200)); } catch { return shownPath(at.slice(0, 200)); }
+  }
+  if (!byPath(at) || !await onAnotherComputer(at)) return null;
+  const host = shareHost(at), mount = hasDots(at) ? null : mountOf(at);
+  // (a folder of this computer's drive may only link to a share: then the path itself)
+  return shownPath(host !== null ? `\\\\${host}` : mount !== null && await onAnotherComputer(mount) ? mount : at);
+}
+
+/** The places the person said yes to, or read a source from themselves, while a workbook is open: those of its other sources came with its file. */
+const allowed = new WeakMap<Workbook, Set<string>>();
+const allowedIn = (wb: Workbook): Set<string> => {
+  let m = allowed.get(wb);
+  if (!m) allowed.set(wb, (m = new Set()));
+  return m;
+};
+const allowSource = (wb: Workbook, src: QuerySource): void => { void farPlace(src).then((p) => { if (p !== null) allowedIn(wb).add(p); }); };
+/** The question a workbook has open now, and the places it names: another refresh meanwhile takes its answer. */
+const asking = new WeakMap<Workbook, { places: Set<string>; answer: Promise<boolean> }>();
+/** The most places one question names: each is shown, so none is said yes to unseen. */
+const MOST_PLACES = 10;
+
+/**
+ * Which of these sources may not be read (by their places in the list). One on the web or on another computer that came with the
+ * workbook's file is read only once the person says so, once for each place until the workbook is closed: reading it tells
+ * that computer who asks.
+ */
+async function refusedSources(wb: Workbook, sources: readonly QuerySource[]): Promise<Set<number>> {
+  const at = await Promise.all(sources.map(farPlace));
+  const ok = allowedIn(wb);
+  const left = (): string[] => [...new Set(at.filter((p): p is string => p !== null && !ok.has(p)))].sort();
+  const open = asking.get(wb);
+  let yes = !open || await open.answer || left().some((p) => !open.places.has(p));
+  while (yes && left().length) {   // bounded: each yes takes places off the list, and a no ends it
+    const names = left().slice(0, MOST_PLACES), more = left().length - names.length;
+    const answer = (async () => askOpen('Connect to These Sources?', `This workbook's queries read data from:\n\n${names.join('\n')}\n\nReading it connects to ${names.length > 1 ? 'these sites or computers' : 'this site or computer'}, which may sign in with your account. Only connect if you trust where the workbook came from.${more ? ` (You are asked about ${more} more next.)` : ''}`, 'Connect'))();
+    asking.set(wb, { places: new Set(names), answer });
+    try { yes = await answer; } finally { asking.delete(wb); }
+    if (yes) for (const p of names) ok.add(p);
+  }
+  const no = new Set(left());
+  return new Set(at.flatMap((p, i) => (p !== null && no.has(p) ? [i] : [])));
+}
+const NOT_CONNECTED = 'The source was not read because you chose not to connect to it.';
+
 /**
  * A web address read (in the desktop app, by the app; in a browser, where the site allows it).
  * A message names only the site, never the whole address: its query can hold a key.
@@ -104,7 +163,7 @@ export async function fetchWebSource(url: string): Promise<Uint8Array> {
 /** A source file read again: by its path (desktop), from this session's copy, or asked for. */
 async function readFile(file: string, types: FileType[], wb: Workbook, queryId: number): Promise<Uint8Array> {
   if (isUrl(file)) return fetchWebSource(file);
-  if (desktop && (windowsPath(file) ? /[\\/]/ : /\//).test(file)) {
+  if (byPath(file)) {
     try {
       return await readPath(file);
     } catch {
@@ -268,6 +327,7 @@ function sourceTable(src: QuerySource, got: Fetched): { table: QTable; headed: b
 }
 
 async function fetchSource(src: QuerySource, wb: Workbook, queryId: number): Promise<Fetched> {
+  if ((await refusedSources(wb, [src])).size) throw new Error(NOT_CONNECTED);
   switch (src.kind) {
     case 'text': return { bytes: await readFile(src.file, TEXT_TYPES, wb, queryId) };
     case 'json': return { bytes: src.url ? await fetchWebSource(src.url) : await readFile(src.file ?? '', JSON_TYPES, wb, queryId) };
@@ -471,6 +531,8 @@ export class SheetQueries {
     const wb = this.wb;
     let q: Query = { ...query, steps: query.steps.slice() };
     let fetched = got;
+    // (a source just picked or typed in: the person's own)
+    if (got) allowSource(this.wb, query.source);
     /** How many files Change Source was given: only the last one is shown, however long an earlier one takes to read. */
     let given = 0;
     // browser session bytes are staged and committed only when Close & Load succeeds, so Cancel leaves the previous source untouched
@@ -705,6 +767,7 @@ export class SheetQueries {
           // (steps nobody changed are made again for the new file: its columns may have other names)
           const auto = untouched();
           q.source = { ...q.source, file } as QuerySource;
+          allowSource(wb, q.source);
           reparseWith(auto);
           renderSettings();
         });
@@ -1075,7 +1138,10 @@ export class SheetQueries {
     // (the workbook the sources were read for: the writing goes into it, whichever one is showing later)
     const wb = this.wb;
     const requests = wb.queries.map((q) => ({ q, token: this.beginRefresh(wb, q) }));
-    for (const { q, token } of requests) {
+    // (one question for all of them, not one for each)
+    const refused = await refusedSources(wb, requests.map(({ q }) => q.source));
+    for (const [i, { q, token }] of requests.entries()) {
+      if (refused.has(i)) { problems.push(`${q.name}: ${NOT_CONNECTED}`); continue; }
       try {
         read.push({ q, token, t: await runQuery(q, wb) });
       } catch (e) {

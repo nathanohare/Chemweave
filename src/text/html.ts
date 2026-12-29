@@ -112,13 +112,14 @@ function runSpan(r: TextRun, t: string, pos: rt.Part['pos'], opts: RunHtmlOpts):
 
 /**
  * Runs (one paragraph's, or a table cell's) as HTML. A run in formula style shows its digits
- * lowered and its charges raised as the drawing does (rt.formulaRunParts, reading across the runs
+ * lowered and its charges raised as the drawing does (rt.formulaReader, reading across the runs
  * round it), so "2H2O" stays 2H₂O and "SO42-" SO₄²⁻.
  */
 export function runsHtml(runs: readonly TextRun[], opts: RunHtmlOpts = {}): string {
   let out = '';
+  const partsOf = rt.formulaReader(runs);
   for (const [k, r] of runs.entries()) {
-    if (r.formula && !r.sub && !r.sup) for (const p of rt.formulaRunParts(runs, k)) out += runSpan(r, p.text, p.pos, opts);
+    if (r.formula && !r.sub && !r.sup) for (const p of partsOf(k)) out += runSpan(r, p.text, p.pos, opts);
     else out += runSpan(r, r.text, r.sub ? 'sub' : r.sup ? 'sup' : 'base', opts);
   }
   return out;

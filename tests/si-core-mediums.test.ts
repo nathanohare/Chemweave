@@ -224,7 +224,8 @@ describe('Use SI Value with a value in brackets', () => {
 
   it('never puts the SI\'s yield in place of the scale', () => {
     expect(use('quant. (1 mmol)', '82')).toBeNull();
-    expect(use('n.d. (0.5 mmol)', '82')).toBeNull();
+    // (a scale alone in the brackets is not read as a yield that differs either)
+    expect(use('n.d. (0.5 mmol)', '82')).toBe('no finding');
   });
 
   it('still puts it in place of a yield with a footnote letter, but not of a mass', () => {

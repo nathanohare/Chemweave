@@ -30,6 +30,8 @@ const wPic = '<pic:pic><pic:nvPicPr><pic:cNvPr id="4" name="p"/><pic:cNvPicPr/><
 const inline = (uri: string, inner: string) => `<w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="914400"/><wp:docPr id="4" name="p" descr="A box"/><a:graphic><a:graphicData uri="${uri}">${inner}</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
 const wBox = `<w:r><w:drawing><wp:anchor simplePos="0" relativeHeight="5" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="457200"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="5" name="t"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent>${wp(wt('box'))}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
 const mr = (s: string) => `<m:r><m:t>${s}</m:t></m:r>`;
+/** The name a Chem4Word structure has in its part, and the key a font is stored with (here one that changes nothing). */
+const GUID = '{00000001-2222-3333-4444-555555555555}', FONT_KEY = '{00000000-0000-0000-0000-000000000000}';
 /** The pieces of a document, put together below in documents of a few each: opening one takes less than one of everything, and every part is tried. */
 const W = {
   heading: wp(`<w:bookmarkStart w:id="1" w:name="_Ref1"/>${wt('Heading')}<w:bookmarkEnd w:id="1"/>`, '<w:pStyle w:val="Heading1"/>'),
@@ -47,6 +49,11 @@ const W = {
   control: `<w:sdt><w:sdtPr><w:id w:val="9"/><w:dropDownList><w:listItem w:displayText="One" w:value="1"/></w:dropDownList></w:sdtPr><w:sdtContent>${wp(wt('One'))}</w:sdtContent></w:sdt>`,
   cjk: wp(`<w:r><w:ruby><w:rt>${wt('kan')}</w:rt><w:rubyBase>${wt('漢')}</w:rubyBase></w:ruby></w:r>${wt('中文文字')}`, '<w:jc w:val="both"/><w:sectPr><w:headerReference w:type="default" r:id="rId3"/><w:pgSz w:w="12240" w:h="15840"/><w:cols w:num="2"/></w:sectPr>'),
   chunk: '<w:altChunk r:id="rId4"/>',
+  inner: '<w:altChunk r:id="rId10"/>',
+  formula: wp(`${wt('CH', '<w:rStyle w:val="ChemFormula"/>')}${wt('3', '<w:rStyle w:val="ChemFormula"/><w:vertAlign w:val="subscript"/>')}`),
+  symbol: wp(`${fld('SYMBOL 97', '')}${fld('EQ \\o(a,b)', '')}`),
+  numbered: wp(`<w:bookmarkStart w:id="20" w:name="_Ref20"/>${wt('Scheme ')}${fld('SEQ Scheme', '1')}<w:bookmarkEnd w:id="20"/>${fld('REF _Ref20 \\h', 'Scheme 1')}`),
+  cml: `<w:p><w:sdt><w:sdtPr><w:alias w:val="Chemistry"/><w:tag w:val="${GUID}"/></w:sdtPr><w:sdtContent><w:r><w:pict/></w:r></w:sdtContent></w:sdt></w:p>`,
 };
 /** Its other parts, by their paths in word/: the id and kind of each one's relationship, and its text. */
 const W_PARTS: Record<string, [id: string, kind: string, text: string]> = {
@@ -54,6 +61,11 @@ const W_PARTS: Record<string, [id: string, kind: string, text: string]> = {
   'charts/chart1.xml': ['rId2', 'chart', CHART],
   'header1.xml': ['rId3', 'header', `${X}<w:hdr ${WN}>${wp(`${wt('head ')}${fld('PAGE', '1')}`)}</w:hdr>`],
   'a.html': ['rId4', 'aFChunk', '<html><body><p>one <b>two</b></p><ul><li>three</li></ul></body></html>'],
+  'b.docx': ['rId10', 'aFChunk', `<w:document ${WN}><w:body>${wp(wt('embedded'))}</w:body></w:document>`],
+  'fontTable.xml': ['rId11', 'fontTable', `${X}<w:fonts ${WN}><w:font w:name="Example Font"><w:embedRegular r:id="rId1" w:fontKey="${FONT_KEY}"/></w:font></w:fonts>`],
+  // (the start of a TrueType font that has no tables)
+  'fonts/a.odttf': ['rId12', 'font', `\0\x01${'\0'.repeat(62)}`],
+  '../customXml/item1.xml': ['rId13', 'customXml', `${X}<cml:cml xmlns:cml="http://www.xml-cml.org/schema"><cml:customXmlPartGuid>${GUID}</cml:customXmlPartGuid><cml:molecule id="m1"><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0"/><cml:atom id="a2" elementType="O" x2="1" y2="0"/></cml:atomArray><cml:bondArray><cml:bond atomRefs2="a1 a2" order="S"/></cml:bondArray></cml:molecule></cml:cml>`],
   'styles.xml': ['rId5', 'styles', `${X}<w:styles ${WN}><w:docDefaults/><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/></w:style></w:styles>`],
   'numbering.xml': ['rId6', 'numbering', `${X}<w:numbering ${WN}><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`],
   'footnotes.xml': ['rId7', 'footnotes', `${X}<w:footnotes ${WN}><w:footnote w:id="2">${wp(wt('a note'))}</w:footnote></w:footnotes>`],
@@ -61,11 +73,12 @@ const W_PARTS: Record<string, [id: string, kind: string, text: string]> = {
   'comments.xml': ['rId9', 'comments', `${X}<w:comments ${WN}><w:comment w:id="1" w:author="Researcher" w:date="2026-01-01T00:00:00Z">${wp(wt('a comment'))}</w:comment></w:comments>`],
 };
 const docx = (pieces: (keyof typeof W)[], parts: string[]): Parts => ({
-  '[Content_Types].xml': types([['word/document.xml', 'wordprocessingml.document.main']]).replace('<Override', '<Default Extension="html" ContentType="text/html"/><Override'),
+  '[Content_Types].xml': types([['word/document.xml', 'wordprocessingml.document.main']]).replace('<Override', '<Default Extension="html" ContentType="text/html"/><Default Extension="docx" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"/><Override'),
   '_rels/.rels': rels([['rId1', 'officeDocument', 'word/document.xml']]),
   'word/_rels/document.xml.rels': rels(parts.map((p) => [W_PARTS[p][0], W_PARTS[p][1], p])),
   'word/document.xml': `${X}<w:document ${WN}><w:body>${pieces.map((p) => W[p]).join('')}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
-  ...Object.fromEntries(parts.map((p) => [`word/${p}`, W_PARTS[p][2]])),
+  ...Object.fromEntries(parts.map((p) => [p.startsWith('../') ? p.slice(3) : `word/${p}`, W_PARTS[p][2]])),
+  ...(parts.includes('fontTable.xml') ? { 'word/_rels/fontTable.xml.rels': rels([['rId1', 'font', 'fonts/a.odttf']]) } : {}),
 });
 
 // OpenDocument (OASIS OpenDocument 1.3)
@@ -189,6 +202,7 @@ export const SAMPLES: Record<string, { parts: Parts | (() => Promise<Parts>); sk
   'docx, text': { parts: docx(['heading', 'plain', 'changes', 'item', 'control', 'cjk'], ['styles.xml', 'numbering.xml', 'header1.xml']) },
   'docx, notes': { parts: docx(['notes'], ['footnotes.xml', 'endnotes.xml', 'comments.xml']) },
   'docx, tables and references': { parts: docx(['heading', 'caption', 'refs', 'table'], []) },
+  'docx, fields and shared parts': { parts: docx(['formula', 'symbol', 'numbered', 'inner', 'cml'], ['b.docx', 'fontTable.xml', 'fonts/a.odttf', '../customXml/item1.xml']), skip: /\.odttf$/ },
   'docx, objects': { parts: docx(['picture', 'box', 'math', 'chunk'], ['media/a.svg', 'a.html']) },
   si: { parts: docx(['heading', 'plain', 'changes', 'item', 'control', 'table'], []) },
   // (one reader reads the charts of all three Office formats: src/io/office-chart.ts)
