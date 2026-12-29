@@ -17,7 +17,7 @@ import { eiIonization, negativeEsi, negativeIonization, rotationWavelength } fro
 import * as chem from './chem';
 import { parseAdduct as hrmsAdduct, raisedMassNumbers } from '../chem/hrms';
 import { labelDonates, wholeLabel } from '../chem/labels';
-import { deniedAt, meltsNot, toCelsius, WITH_DENIED } from '../chem/source-values';
+import { deniedAt, meltsNot, losesWaterMelting, toCelsius, WITH_DENIED } from '../chem/source-values';
 import { ligandByAbbr } from '../chem/ligands';
 import { groupFormula } from '../chem/group-formula';
 import { PURIFICATION_START, purificationTextOf } from './procedures';
@@ -501,6 +501,22 @@ function balanced(t: string): boolean {
   for (const c of t) if (c === '(') open++; else if (c === ')' && --open < 0) return false;
   return open === 0;
 }
+/** An ionization with its sign, "(EI)+", "[ESI-TOF]−", "(ESI+)", which is no ion. */
+const IONIZED_BY = /^[[({]{0,2}\s?(?:HR-?)?(?:[nμµ]-?)?(?:GC-?)?(?:ESI|EI|CI|NICI|NCI|PCI|DCI|FAB|LSIMS|APCI|APPI|MALDI|DART|ASAP|FD|FI|TOF)(?![a-z])(?!\d)[A-Za-z\s/+-]{0,20}[34₃₄]?[\])}]{0,2}\s?[+⁺\-−⁻]$/;
+/**
+ * An HRMS sentence with its ion before "calcd" and none after it, "m/z: [C10H13O]⁺ calcd 149.0961", in the usual order, "m/z: calcd for
+ * [C10H13O]⁺ 149.0961". One with an adduct, "[M + H]⁺ calcd", stays as it is, and so does an ionization's name, "ESI+ calcd":
+ * what stands in round brackets right after "HRMS" is one whatever its name, "HRMS (Q-TOF)+" (parseHrms reads it), but for a formula with a count, "HRMS (C8H9O2)+".
+ */
+function ionAfterCalcd(t: string): string {
+  const m = /\b(calc(?:ulate)?d\.?)(?:\s?for)?[\s:=,]{0,3}(?=\d{2,5}\.\d{3})/i.exec(t);
+  if (!m || search(ADDUCT, t)) return t;
+  const from = Math.max(0, m.index - 90), ion = /(?:^|[\s:,)])([[{(A-Z][^\s,;:]{1,80}[+⁺\-−⁻])[\s,;:.]{0,3}\(?$/.exec(t.slice(from, m.index));
+  if (!ion || IONIZED_BY.test(ion[1]) || !/[\d₀-₉]/.test(ion[1]) || !balanced(ion[1].replace(/[[{]/g, '(').replace(/[\]}]/g, ')'))) return t;
+  const at = from + ion.index + ion[0].indexOf(ion[1]), head = search(KEY.get('hrms')!, t);
+  if (head && ion[1].startsWith('(') && !(/[A-Za-z)][\d₀-₉]{1,3}(?![\d₀-₉])/.test(ion[1]) && !/[-‐‑/]./.test(ion[1])) && /^[\s:,-]{0,4}$/.test(t.slice(head.end, at))) return t;
+  return `${t.slice(0, at)}${m[1]} for ${ion[1]} ${t.slice(m.index + m[0].length)}`;
+}
 /** An ion printed in square brackets or braces with groups in round ones, [Fe(CN)6]4−, {Ru(bpy)3}2+. */
 const COMPLEX_ION = /\bcalc[^[{]{0,40}(?:\[\{?|\{)(?!\d?M(?![a-z]))(?:[A-Z][A-Za-z0-9]{0,30})?\([^\]}]{1,80}(?:\}?\]|\})\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻]/i;
 /** Whether a formula has an element that is no nonmetal, nor one an adduct adds (Na, K, Li). */
@@ -764,7 +780,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   // (a dimer in braces alone, {Rh(COD)Cl}₂⁺, as one in brackets too: its lowered 2 is how many, not the charge)
   // (a mass number typed below the line in an adduct is raised first, [M+₇Li]+: it is not how many)
-  const read = noLongDigits(oneSpace(subToDigits(countedOut(textIn).replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])]/g, raisedMassNumbers).replace(/\bM\s?[+\-−–]\s?[₀-₉]{1,3}[A-Z][a-z]?(?:H[4₄])?(?![A-Za-z0-9₀-₉])/g, raisedMassNumbers).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
+  const read = noLongDigits(oneSpace(subToDigits(countedOut(textIn).replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])](?:\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}\s?[•·]?[+⁺\-−–⁻])?/g, (w) => raisedMassNumbers(w)).replace(/\bM\s?[+\-−–]\s?[₀-₉]{1,3}[A-Z][a-z]?(?:H[4₄])?(?![A-Za-z0-9₀-₉])/g, (w) => raisedMassNumbers(w)).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
   // (no adduct stays none: adductIn('') would name one)
   const adduct = search(ADDUCT, read)?.[0];
   const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + ionCharges(read.slice(from), adduct ? adductIn(adduct) : '');
@@ -1138,7 +1154,7 @@ function readMp(textIn: string): { value: Values; left: string } {
     const [inside, end] = square ? [square[1], square[0].length] : paren(tail, 0);
     // (nor how it was measured)
     // (nor what happens at it, "(loses H2O)")
-    if (!value.solvent && !meltsNot('', `(${inside})`) && !MEASURED_BY.test(`(${inside})`) && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) value.solvent = strip(inside);
+    if (!value.solvent && !meltsNot('', `(${inside})`) && !losesWaterMelting(`(${inside})`) && !MEASURED_BY.test(`(${inside})`) && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) value.solvent = strip(inside);
     else if (strip(inside)) left.push(strip(tail.slice(0, end)));
     tail = lstrip(tail.slice(end), ' .,;');
   }
@@ -1469,12 +1485,12 @@ const DONE_WITH_IT = /\b(?:stored?|kept|dried|stirred|heated|cooled|warmed|reflu
 /** A retention time's symbol; "rt" is room temperature. */
 const RETENTION = /\bRt\b|\bRT(?=\s?[=:]\s?\d)/;
 const saysHow = (t: string): boolean => search(EE_METHOD, t) !== null || RETENTION.test(t) || (EE_SETTING.test(t) && !DONE_WITH_IT.test(t));
-/** Elements (and "medium") whose names end like a cation's: an "iridium complex" or a "selenium derivative" is neutral, a sodium or lithium compound a salt. */
-const ELEMENT_IUM = /\b(?:beryllium|alumini?um|scandium|titanium|vanadium|chromium|gallium|germanium|selenium|yttrium|zirconium|niobium|technetium|ruthenium|rhodium|palladium|cadmium|indium|tellurium|hafnium|rhenium|osmium|iridium|thallium|cerium|praseodymium|neodymium|samarium|europium|gadolinium|terbium|dysprosium|holmium|erbium|thulium|ytterbium|lutetium|thorium|uranium|deuterium|medium)\b/gi;
+/** Elements (and "medium", "equilibrium") whose names end like a cation's: an "iridium complex" or a "selenium derivative" is neutral, a sodium or lithium compound a salt. */
+const ELEMENT_IUM = /\b(?:beryllium|alumini?um|scandium|titanium|vanadium|chromium|gallium|germanium|selenium|yttrium|zirconium|niobium|technetium|ruthenium|rhodium|palladium|cadmium|indium|tellurium|hafnium|rhenium|osmium|iridium|thallium|cerium|praseodymium|neodymium|samarium|europium|gadolinium|terbium|dysprosium|holmium|erbium|thulium|ytterbium|lutetium|thorium|uranium|deuterium|tritium|medium|equilibrium)\b/gi;
 /** An anion in a name, "iridium(III) hexafluorophosphate", "ruthenium(II) chloride", "iridium(III) PF6": right after the metal, or one no neutral compound's name ends with (not the "amide" of a "selenium-containing amide"). */
 const NAMED_ANION = /(?:ium|\((?:0|[IV]{1,4})\)|\]) [\w(),'′’[\]-]{0,60}(?:ate|ide|ite)\b|hexafluoro(?:phosphate|antimonate|arsenate)\b|(?:borate|perchlorate)\b(?! ester)|\b(?:PF6|BF4|SbF6|AsF6|BArF\w*|OTf|NTf2|ClO4)\b|\]\s?(?:PF6|BF4|SbF6|OTf|NTf2|ClO4|Cl|Br|I)/;
-/** Elements among those whose compounds are no salts of a cation of theirs. */
-const NO_CATION = /^(?:selenium|tellurium|germanium|deuterium|medium)$/i;
+/** Those of them whose compounds are no salts of a cation of theirs. */
+const NO_CATION = /^(?:selenium|tellurium|germanium|deuterium|tritium|medium|equilibrium)$/i;
 /** A name that ends with a common counterion. */
 const ENDS_COUNTERION = /(?:^|[\s(])(?:mono|di|tri|tetra|bis\(?)?(?:chloride|bromide|iodide|fluoride|cyanide|azide|(?:thio|iso|isothio)?cyanate|(?:trifluoro)?acetate|benzoate|formate|propionate|pivalate|(?:hydrogen)?(?:carbonate|sulfate|phosphate)|oxalate|nitrate|triflate|tosylate|mesylate|(?:trifluoromethane|methane|(?:p-|4-)?toluene)sulfonate|triflimide|bistriflimide|triflimidate|hydroxide|perchlorate|perrhenate|tetraphenylborate|tetrafluoroborate|hexafluoro(?:phosphate|antimonate|arsenate))\)?(?: (?:(?:hemi|sesqui|mono|di|tri|tetra|penta|hexa|hepta|octa|nona|deca)?hydrate|\(?(?:\d{1,2}|[1-9]\/\d)(?::\d{1,2}|[- ]?hydrate)\)?)|\s?[·•∙⋅]\s?(?:\d{0,2}|x|n)\s?H[2₂]O)?(?: \(?\d{1,3}[a-z]?\)?)?[.,]?$/i;
 /** Metals without a name in -ium, right before words that end with a counterion: "copper bis(phenanthroline) chloride", "zinc acetate dihydrate"; not a "tributyltin chloride". */
@@ -1847,6 +1863,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     return true;
   }
   if (kind === 'hrms') {
+    piece = ionAfterCalcd(piece);
     let [value, calcd, printed] = parseHrms(piece);
     // (two hyphens typed for one minus, C10H13O2-- 165.0921: the m/z tells)
     if (/²−$/.test(printed) && calcd && /[A-Za-z0-9\])]--(?!-)/.test(piece) && !mFormula(printed.slice(0, -2), '[M]2−', calcd)) [value, calcd, printed] = parseHrms(piece.replace(/--/g, '-'));
@@ -1857,7 +1874,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     const plainM = protonated(line) && !/\bhydrid[eo]|\bsalt\b|(?:phosph|bor|trifl|nitr|perchlor)ate\b/i.test(into.name);
     const complexIon = (COMPLEX_ION.test(line) || complexFormula(line)) && hasMetal(printed);
     // (a negative ion of an "iridium complex" is that of a neutral compound, as with no charge printed)
-    const ofSalt = (sign: string) => !plainM && (complexIon || (chargedByGroups(line, sign, charges, into.name, HALVES.test(piece)) && !(sign === '−' && baseOnBoron(line, into.name))) || /\bate\b/i.test(into.name) || (sign === '−' ? namesSalt(into.name) : /ium\b|\bsalt\b/i.test(into.name)));
+    const ofSalt = (sign: string) => !plainM && (complexIon || (chargedByGroups(line, sign, charges, into.name, HALVES.test(piece)) && !(sign === '−' && baseOnBoron(line, into.name))) || /\bate\b/i.test(into.name) || (sign === '−' ? namesSalt(into.name) : /ium\b|\bsalt\b/i.test(into.name.replace(ELEMENT_IUM, (m) => (NO_CATION.test(m) ? '' : m)))));
     const charges = Number(superToPlain(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(printed)?.[1] ?? '')) || 1;
     const shown = (f: string) => chem.hillFormula(chem.labeledFormula(f)).replace(/\d/g, (d) => String.fromCharCode(0x2080 + Number(d)));
     // (a formula alone can't tell a protonated compound from a quaternary ion, so it is said)
@@ -1956,6 +1973,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       }
     } else if (formula && calcd && value.adduct) {
       into.warnings.push(`HRMS: the formula printed (${formula}) does not give the calculated m/z printed (${calcd}) for ${value.adduct}; check which is wrong. No formula was taken from it.`);
+    } else if (formula && calcd) {
+      const told = formula.replace(/(\[\d+)|\d/g, (d, label?: string) => (label ? d : String.fromCharCode(0x2080 + Number(d))));
+      into.warnings.push(`HRMS: no adduct is printed, ${/[+\-−]$/.test(formula) ? `and no usual one gives the calculated m/z printed (${calcd}) from the formula printed (${told}), so no formula was taken` : `so the formula printed (${told}) was not taken`}. Set the formula and the adduct by hand.`);
     }
     into.hrms_calcd = calcd;
     values.hrms = value;
@@ -2339,24 +2359,18 @@ const TOKEN = /\*\*|\^\{|_\{|\}|[\p{L}\p{N}_′'-]*[\p{L}\p{Nl}\p{No}][\p{L}\p{N
 
 export const tokens = (text: string): string[] => text.match(TOKEN) ?? [];
 
-/** Positions in `seq` of the tokens of `common`, in order (a longest-common-subsequence alignment); null if `common` is not a subsequence of `seq`. */
-function lcsAlign(common: string[], seq: string[]): number[] | null {
-  const n = common.length, m = seq.length;
-  const dp: Int32Array[] = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) dp[i][j] = common[i] === seq[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-  }
-  if (dp[0][0] !== n) return null;
+/** Positions in `seq` of the tokens of `common`, in order; null if `common` is not a subsequence of `seq`. */
+function alignTokens(common: string[], seq: string[]): number[] | null {
   const out: number[] = [];
-  let i = 0, j = 0;
-  while (i < n) {
-    if (common[i] === seq[j] && dp[i][j] === dp[i + 1][j + 1] + 1) { out.push(j); i++; }
-    j++;
-  }
-  return out;
+  // (the first place each can have: all of them have one that way whenever they have one at all)
+  for (let j = 0; j < seq.length && out.length < common.length; j++) if (seq[j] === common[out.length]) out.push(j);
+  return out.length === common.length ? out : null;
 }
 
 const reversed = (s: string): string => [...s].reverse().join('');
+
+/** The most tokens of a sentence compared with others, about 500 words: the time grows with the square of them, and with how often they repeat, and one so long is no sentence (a bracket never closed, say). */
+const MOST_TOKENS = 1000;
 
 /**
  * What a general procedure's sentences in several compounds share: [the template's pieces —
@@ -2365,11 +2379,12 @@ const reversed = (s: string): string => [...s].reverse().join('');
  */
 export function induceTemplate(texts: string[]): [(string | null)[], string[][]] | null {
   const seqs = texts.map(tokens);
+  if (seqs.some((s) => s.length > MOST_TOKENS)) return null;
   let common = seqs[0];
   for (const s of seqs.slice(1)) common = matchingBlocks(common, s).flatMap(([a, , size]) => common.slice(a, a + size));
   const alignments: number[][] = [];
   for (const s of seqs) {
-    const al = lcsAlign(common, s);
+    const al = alignTokens(common, s);
     if (!al) return null;
     alignments.push(al);
   }

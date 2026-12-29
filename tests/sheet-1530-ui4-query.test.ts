@@ -105,13 +105,15 @@ describe('Change Source to a file without what the query reads', () => {
 
 describe('a slow read of the old source', () => {
   it('does not replace a file chosen with Change Source meanwhile, whether it is read or fails', async () => {
+    // (yes to connecting to it)
+    vi.stubGlobal('confirm', () => true);
     for (const fails of [false, true]) {
-      let answer!: () => void;
+      let answer: () => void = undefined!;
       vi.stubGlobal('fetch', () => new Promise((ok, no) => { answer = () => (fails ? no(new Error('offline')) : ok({ ok: true, arrayBuffer: async () => bytesOf('Old\n1\n').buffer })); }));
       // (a file whose address is on the web stands for one that takes long to read)
       const slow = editor({ kind: 'json', file: 'https://example.org/old.json', path: '' }, null, []);
       await slow.change('new.json', bytesOf('[{"New":2}]'));
-      await until(() => slow.heads().includes('New'));
+      await until(() => slow.heads().includes('New') && !!answer);
       answer();
       await wait(20);
       expect(slow.error(), String(fails)).toBeNull();

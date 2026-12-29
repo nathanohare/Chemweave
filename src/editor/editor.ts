@@ -2,6 +2,7 @@
 // pan. The editor changes the document and asks for a repaint; hover and drawing previews
 // only repaint the overlay layer.
 
+import { commandRun } from '../last-commands';
 import { labelLetters } from '../chem/label-ink';
 import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type GuideLine as CanvasGuideLine, type CanvasGuides } from './guides';
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
@@ -10137,6 +10138,7 @@ export class Editor {
 
   /** Do what a key is bound to. False when it doesn't apply here (the key then does nothing). */
   runAction(action: string, hs: Hit = this.hotspot()): boolean {
+    commandRun(action);
     const { verb, arg } = parseAction(action);
     switch (verb) {
       case 'label':
