@@ -261,10 +261,10 @@ describe('H-Dot and H-Dash', () => {
       const { doc, click, said } = setup();
       const { c, b } = butanol(doc);
       const o = doc.bonds.get(b[2])!;
-      const narrow = !['bold', 'hash', 'dash'].includes(display);
+      const narrow = !['bold', 'hash', 'dash', 'wavy'].includes(display);
       doc.edit('Draw', () => doc.updateBond(b[2], { display, ...(flip ? { a1: o.a2, a2: o.a1 } : {}) }));
       click('sym-hdot', atom(c));
-      // (a wedge or wavy bond that starts at the other end describes that end)
+      // (a wedge that starts at the other end describes that end; a wavy bond has no narrow end, as a bold one: coordinators issue 2755)
       expect(!!doc.atoms.get(c)!.hDot).toBe(flip && narrow);
       expect(said).toHaveLength(flip && narrow ? 0 : 1);
     }
