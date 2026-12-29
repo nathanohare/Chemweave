@@ -99,6 +99,12 @@ const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA|O2CH(?=[)\]])|(
 /** An acid or its ester given to a metal whole, which has no charge: the (HOAc)2 of [PdCl2(HOAc)2]. */
 const WHOLE_ACID = /\((?:(?:H|D|Me|CD3|Et|[in]Pr|[nt]Bu|Ph|Bn)(?:O(?:Ac|Piv|Tf|Bz|Ts|Ms)|O2CH|TFA)|H(?:TsO|MsO|TfO)|H\(TFA\)|(?:H|Me|CH3|CF3|Et|Ph|tBu)(?:COOH|CO2H)|(?:H|Me|Et)O2C(?:Me|CH3|CF3|Et|Ph|tBu|H)|(?:Ac|Piv|Bz)O(?:H|Me|Et))\)\d*/g;
 /**
+ * Whether a complex has four or more ammines or waters: with a plus after its brackets it is one metal's ion, [Co(NH3)4Cl]2+ and
+ * [Cr(H2O)5Cl]2+ (Housecroft and Sharpe, Inorganic Chemistry, 5th ed., 2018, chapter 21), not two units.
+ */
+export const manyAmmines = (formula: string): boolean => /\((?:NH3|H2O|OH2|ND3|D2O)\)[4-6]/.test(formula);
+
+/**
  * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
  * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
  * [Ir(cod)(OMe)]2, or a ring ligand such as Cp. [PtCl4]2- and [Si(cat)3]2- are dianions, and so is a complex whose
@@ -167,7 +173,7 @@ export function bracketCharge(text: string, sign: number): number {
   const formula = bracketBefore(text, at);
   // (a carbonyl counts as a dimer only with a 2: [Mn(CO)5]3-)
   if (CARBONYL_DIMER.test(formula) && text.slice(at, sign) !== '2') return sign - at;
-  return (dimerUnit(formula) && !(text[sign] === '+' && CARBONYL_DIMER.test(formula))) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
+  return (dimerUnit(formula) && !(text[sign] === '+' && (CARBONYL_DIMER.test(formula) || manyAmmines(formula)))) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
 }
 
 /** Whether a bracket's formula is an organic group, which repeats, not an ion: a carbon with hydrogens or a group such as Me, and no metal ([CH2], [CH2CH2O], [SiMe2O]; not [SO4], [Fe(CN)6] or [PtMe4]). */

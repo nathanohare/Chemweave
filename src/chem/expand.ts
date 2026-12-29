@@ -147,8 +147,9 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number, single = true)
   // (N2 with the charge tool's + is a diazonium's N≡N: its + written in, as N≡N on a bond is no
   // structure without it; expandWithMolblock doesn't add it again)
   if (isChargedN2(a, ext)) return '[N+]#N';
-  const given = givenPairs(g, a.label, { ext, charge: a.charge });
-  if (given) return miniSmiles(drawnComplex(g, a.label, ext, undefined, a.charge) ?? given);
+  // (a contracted group is read by its own SMILES, not its name)
+  const named = a.group ? '' : a.label, given = givenPairs(g, named, { ext, charge: a.charge });
+  if (given) return miniSmiles(drawnComplex(g, named, ext, undefined, a.charge) ?? given);
   // (a − beside the label written in where a later atom or a boron takes it, the O of CH2CO2 or the B of BF3, as
   // the molfile writer has it: the label's written hydrogens, which say so, aren't in the drawn-out group)
   // (and the charge of a hydroxide complex written on its metal, Sn(OH)6 2−, which no engine reads without it)

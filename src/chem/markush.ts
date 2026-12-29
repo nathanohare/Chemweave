@@ -5,7 +5,7 @@
 
 import { Doc, copyCrossing, enhancedGroupsFor, outsideValence, type Atom, type Bond, type Caption, type Shape } from '../model';
 import { maxOf, minOf } from '../io/min-max';
-import { fillLabels, rGroupsOf } from './rgroup';
+import { fillLabels, labelWithGroups, rGroupsOf } from './rgroup';
 import { graftGroup, isDrawnGroup, OWN_FIELDS, settleGroupFlags, type DrawnGroup, type GroupValue, type PutGroup } from './rgroup-draw';
 import { toMolfile, type MolExport } from './molfile';
 import { anyGroupNames, isElementList } from './labels';
@@ -483,7 +483,8 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         return;
       }
       if (s.kind === 'rgroup') {
-        const t = String(v).trim();
+        // (a group typed with another R group in it, R1 = OR2, has that one's choice written in, as the R-Group Table has it)
+        const { [s.label]: _own, ...others } = values, typed = String(v).trim(), t = labelWithGroups(typed, others) ?? typed;
         for (const id of rAtoms[i]) {
           if (!tmp.atoms.has(id)) continue;
           if (t !== 'H') { relabel(id, t); continue; }

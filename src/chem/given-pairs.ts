@@ -343,7 +343,8 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   // the same, with a coordination bond, which any reader takes: M–C≡O with a neutral O is refused)
   const carbonyl = new Set<number>();
   g.atoms.forEach((a, i) => {
-    if (a.z !== 6 || a.dummy || a.charge || a.hCount !== undefined) return;
+    // (a contracted group's own SMILES, given with no text, says its hydrogens: [Pd]C=O is a formyl, whose carbon has one)
+    if (a.z !== 6 || a.dummy || a.charge || a.hCount !== undefined || !body) return;
     const mine = onAtom[i];
     const off = mine.filter((b) => !metal(other(b, i)));
     if (outward(i) || off.length !== 1 || off[0].order !== 2 || off.length === mine.length) return;
@@ -362,7 +363,8 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   // with the charge on the metal and none on the carbon: that is metalAdduct's, not a pair given here)
   const transition = (i: number) => { const n = groupNumber(g.atoms[i].z); return n !== null && n >= 3 && n <= 12; };
   g.atoms.forEach((a, i) => {
-    if (a.z !== 6 || a.dummy || a.charge || a.hCount || carbonyl.has(i)) return;
+    // (and [Pd]C=NC there is a formimidoyl, whose carbon has one)
+    if (a.z !== 6 || a.dummy || a.charge || a.hCount || carbonyl.has(i) || (!body && a.hCount === undefined)) return;
     if (!onAtom[i].some((b) => transition(other(b, i)))) return;
     const mine = onAtom[i];
     const off = mine.filter((b) => !metal(other(b, i)));

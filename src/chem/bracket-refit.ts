@@ -331,9 +331,9 @@ function bracketsAmong(before: Doc, after: Doc, how: BracketsAt): { ends: Map<nu
   // (the innermost first: a bracket round another group goes round its brackets too)
   const beside = how.beside ?? new Set<number>(), all = repeatGroups(before);
   const groups = all.map((g) => {
-    const { inner: held, unsure } = innerAfter(before, now, g, all), inner = held.filter((id) => now.atoms.has(id)), stay = g.inner.filter((id) => now.atoms.has(id) && inner.includes(id));
+    const { inner: held, unsure } = innerAfter(before, now, g, all), inner = held.filter((id) => now.atoms.has(id)), set = new Set(inner), stay = g.inner.filter((id) => set.has(id));
     const kept = new Set(g.crossing.map((c) => before.bonds.get(c.bond)!).filter((b) => now.bondBetween(b.a1, b.a2)).map((b) => (b.a1 < b.a2 ? `${b.a1}-${b.a2}` : `${b.a2}-${b.a1}`)));
-    return { g, inner, stay, kept, unsure, set: new Set(inner), atoms: structuresOf(now, inner), want: sides(before, g, kept) };
+    return { g, inner, stay, kept, unsure, set, atoms: structuresOf(now, inner), want: sides(before, g, kept) };
   }).filter((x) => x.stay.length).sort((a, b) => a.inner.length - b.inner.length);
   type Item = (typeof groups)[number];
   const put = ({ g }: Item, [a, b]: [Spine, Spine]) => now.bulk(() => { now.updateShape(g.label.id, endsOf(a)); if (g.other !== g.label) now.updateShape(g.other.id, endsOf(b)); });
@@ -422,6 +422,11 @@ function besides(doc: Doc, own: Doc, before: Doc): { atoms: Set<number>; bracket
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity, reach = 0;
   for (const a of own.atoms.values()) { x1 = Math.min(x1, a.x); y1 = Math.min(y1, a.y); x2 = Math.max(x2, a.x); y2 = Math.max(y2, a.y); }
   for (const s of before.shapes.values()) reach = Math.max(reach, dist(...spineOf(s)));
+  // (and as far as the brackets stand from their atoms, a pair drawn wide)
+  const was = [...before.atoms.values()];
+  let u1 = Infinity, v1 = Infinity, u2 = -Infinity, v2 = -Infinity;
+  for (const a of was) { u1 = Math.min(u1, a.x); v1 = Math.min(v1, a.y); u2 = Math.max(u2, a.x); v2 = Math.max(v2, a.y); }
+  if (was.length) for (const s of before.shapes.values()) for (const p of spineOf(s)) reach = Math.max(reach, u1 - p.x, p.x - u2, v1 - p.y, p.y - v2);
   reach += 2 * L;
   const near = (p: Vec) => p.x > x1 - reach && p.x < x2 + reach && p.y > y1 - reach && p.y < y2 + reach;
   const atoms = new Set<number>(), brackets: Shape[] = [];

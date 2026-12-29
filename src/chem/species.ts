@@ -15,7 +15,7 @@ import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
 import { hasSixPlaces, outerSphere } from './outer-sphere';
-import { GROUP_LIKE, boxedLabel, bracketedSalt, elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
+import { GROUP_LIKE, SYMBOLS, boxedLabel, bracketedSalt, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula, valenceOfBonds } from './elements';
 import { chargeText } from './formula';
 import { onContactsOnly } from './stereo';
 import { takesTriiodide } from './electrons';
@@ -25,7 +25,7 @@ import { drawnComplex, givenPairs } from './given-pairs';
 import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
 import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
-import { metalCompound } from './metal-oxides';
+import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium, unboxed } from './onium';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
@@ -182,7 +182,7 @@ export const MAX_SALT_COUNT = 24;
 /** A salt written as one formula: a cation (with a count) and an anion from the list (NaBF4, K2CO3, Ca(OTf)2, NBu4PF6). */
 function readSalt(body: string): Species | null {
   // (its ions in brackets, (HPtBu3)Cl, [HNEt3]Cl or [NBu4][PF6])
-  const apart = /^(?:\(([A-Za-z0-9]+)\)|\[([A-Za-z0-9]+)\])(?:([A-Z][A-Za-z0-9]*)|\(([A-Za-z0-9]+)\)|\[([A-Za-z0-9]+)\])$/.exec(body), first = apart?.[1] ?? apart?.[2];
+  const apart = /^(?:\(([A-Za-z0-9]+)\)|\[([A-Za-z0-9]+)\])(?:([A-Z][A-Za-z0-9]*)|\(([A-Z][A-Za-z0-9]*)\)|\[([A-Z][A-Za-z0-9]*)\])$/.exec(body), first = apart?.[1] ?? apart?.[2];
   if (apart && first && CATION_ENTRIES.includes(first)) {
     const salt = readSalt(first + (apart[3] ?? apart[4] ?? apart[5]));
     return salt && { ...salt, body };
@@ -394,6 +394,12 @@ function writtenH(body: string, freeL = false): number | null {
   return stack.length === 1 ? stack[0] : null;
 }
 
+/** The highest oxidation state a metal is known in (HIGHEST_STATE), one of group 1 or 2 its group's; no limit where that isn't listed. */
+function knownState(z: number): number {
+  const n = groupNumber(z);
+  return HIGHEST_STATE[SYMBOLS[z]] ?? (n === 1 || n === 2 ? n : Infinity);
+}
+
 /**
  * A condensed formula read on its own (CH2Cl2, MeOH, Pd(OAc)2, NaH, HNEt3+): every part an
  * element or an abbreviation, nothing left open (OMe and NHBoc are groups, not molecules), at
@@ -480,6 +486,8 @@ function readFormula(body: string, written: number, complex = false): Species | 
   if (ion) {
     const charged = (m: MiniGraph) => ({ ...m, atoms: m.atoms.map((a, i) => (i !== center ? a : { ...a, charge: a.charge + ion })) });
     if (!isMetal(g.atoms[center].z) || netCharge(g)) return null;
+    // (a state the metal isn't known in, the Al(IV) of Al(OH)6 2−, is a charge typed wrong: said, not read)
+    if (ion + valenceOfBonds(g.bonds.filter((b) => b.order !== 9 && (b.a === center || b.b === center)).map((b) => b.order)) > knownState(g.atoms[center].z)) return null;
     g = charged(g);
     // (aluminum's six waters as coordination bonds are refused by the engine: beside it instead)
     drawn = drawn && g.atoms[center].z !== 13 ? charged(drawn) : undefined;

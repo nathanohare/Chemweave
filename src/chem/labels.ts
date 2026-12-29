@@ -20,7 +20,7 @@ import { isOniumSalt, leadingOnium } from './onium';
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
-import { dimerUnit } from '../text/charge-digits';
+import { dimerUnit, manyAmmines } from '../text/charge-digits';
 import { notAfter } from '../regex-behind';
 import { pushAll } from '../io/min-max';
 import { netCharge } from '../label-charge';
@@ -7044,10 +7044,13 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   // (a metal dimer with its count and sign after the brackets, [Rh(cod)Cl]2−, says two units and one minus, not a
   // charge of two: the label keeps its brackets and is read as it was)
   const dimer = /^\[([^[\]]+)\]\d[+\-−]$/.exec(label.trim());
-  const twoUnits = !!dimer && !!dimerUnit(dimer[1]);
+  const twoUnits = !!dimer && !!dimerUnit(dimer[1]) && !(/\+$/.test(label.trim()) && manyAmmines(dimer[1]));
   // (square brackets where the reading knows round ones, [(PPh3)2Pd]2+ or [NH4]2SO4. A charge beside the
   // label, from the Charge tool or a file, is placed on the complex as it was before: that reading is its own)
-  const round = NICKNAMES[label] || charge || twoUnits ? null : boxedLabel(label);
+  // (a metal complex's charge of two or more stays apart from its last ligands and their count, [Co(NH3)4]2+, [Co(NH3)4Cl]2+ and [Co(NH3)5(H2O)]3+: below)
+  // (a cluster of the metal alone, [Sn9]4−, isn't read: how its atoms are joined isn't said)
+  const apart = /^\[(?![A-Z][a-z]?\d*\])[^[\]]+\][2-8][+\-−]$/.test(label.trim()) && holdsMetal(label);
+  const round = NICKNAMES[label] || charge || twoUnits || apart ? null : boxedLabel(label);
   if (round) {
     const own = readLabel(round, ext, charge, mass, link);
     const shift = round.length === label.trim().length ? 0 : 1;

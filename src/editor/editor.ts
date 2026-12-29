@@ -11047,7 +11047,7 @@ export class Editor {
   /** The space before and after every paragraph of the text boxes and shapes picked, null where they differ. */
   private spacingPicked(): { before: number | null; after: number | null } {
     const texts = [...[...this.sel.captions].map((id) => this.doc.captions.get(id)), ...[...this.sel.shapes].map((id) => this.doc.shapes.get(id)?.text)];
-    const paras = texts.flatMap((t) => (t?.runs.length ? fitParas(t.paras, paraCount(plainText(t.runs))) : []));
+    const paras = texts.flatMap((t) => (t && (t.runs.length || t.paras?.length) ? fitParas(t.paras, t.runs.length ? paraCount(plainText(t.runs)) : 1) : []));
     return { before: paraShared(paras, 'spaceBefore'), after: paraShared(paras, 'spaceAfter') };
   }
 

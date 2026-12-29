@@ -214,7 +214,7 @@ export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | 
   const wedges = near.filter((b) => !outsideValence(b) && wedgeEnd(doc, b)?.at === id);
   if (!wedges.length) return [];
   // (a hydrogen bond or a metal's dative bond to it says nothing of its sides, nor does a plain line it gives a metal its lone pair along take its valence)
-  const all = near.filter((b) => !outsideValence(b)), pair = new Set(all.filter((b) => labelGivesPair(doc, a, b, { files: true, kekule: new Map(all.map((x) => [x.id, orderOf(doc, x)])) })));
+  const all = near.filter((b) => !outsideValence(b)), kekule = new Map(all.map((x) => [x.id, orderOf(doc, x)])), pair = new Set(all.filter((b) => labelGivesPair(doc, a, b, { files: true, kekule })));
   const own = valenceOfBonds(all.filter((b) => !pair.has(b)).map((b) => orderOf(doc, b)));
   const bridge = labelBridge(doc, a);
   if (bridge) {

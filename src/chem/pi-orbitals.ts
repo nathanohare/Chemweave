@@ -365,7 +365,7 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
     const s = slots[i];
     if (!s) { ids.push(doc.addShape({ ...whole, ...(first?.z !== undefined ? { z: slots[slots.length - 1].z } : {}), ...(first?.stack !== undefined && !restack ? { stack: first.stack } : {}) }).id); return; }
     // (what the part before had and this one hasn't is taken off it)
-    const gone = Object.fromEntries(Object.keys(s).filter((key) => !(key in whole) && !['id', 'z', 'stack', 'name', 'alt', 'locked', 'hidden', 'piece'].includes(key)).map((key) => [key, undefined]));
+    const gone = Object.fromEntries(Object.keys(s).filter((key) => !(key in whole) && !['id', 'z', 'stack', 'name', 'alt', 'locked', 'hidden', 'piece', 'link'].includes(key)).map((key) => [key, undefined]));
     doc.updateShape(s.id, { ...gone, ...whole });
     ids.push(s.id);
   });

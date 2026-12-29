@@ -7,7 +7,7 @@
 // pointed by hand; the others, and those, keep the direction they have on their atom. On a flat
 // drawing nothing here applies: a p orbital stands up the page, as it is drawn in books.
 
-import type { Atom, Bond, Doc, Entity, Shape } from '../model';
+import { outsideValence, type Atom, type Bond, type Doc, type Entity, type Shape } from '../model';
 import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
 import { angleOfDir, belongsOver, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
@@ -65,7 +65,8 @@ export function sigmaBonds(doc: Doc): void {
   for (const s of doc.shapes.values()) {
     if (!s.orb?.pi?.sigma || !isPiPart(s) || s.pin?.on !== 'atom') continue;
     const key = s.orb.id ?? `g${s.grp ?? ''}`, atoms = on.get(key);
-    if (shows(s) && !s.hidden && ((s.transparency ?? 0) < 1 || (s.lineTransparency ?? 0) < 1)) visible.add(key);
+    // (a line of no width shows nothing, whatever its transparency)
+    if (shows(s) && !s.hidden && ((s.transparency ?? 0) < 1 || ((s.lineTransparency ?? 0) < 1 && s.lineWidth !== 0))) visible.add(key);
     // (not an atom whose lobes were deleted by hand: nothing there shows its π electrons)
     if (s.orb.pi.off) continue;
     if (atoms) atoms.add(s.pin.ref[0]); else on.set(key, new Set([s.pin.ref[0]]));
@@ -181,7 +182,8 @@ function changedAtoms(doc: Doc, before: Before): { moved: Set<number>; other: Se
       if (!now || !was || what(now) !== what(was as Atom)) other.add(id);
     } else if (key[0] === 'b') {
       const now = doc.bonds.get(id), old = was as Bond | null;
-      if (now && old && now.order === old.order && now.a1 === old.a1 && now.a2 === old.a2) continue;
+      // (a bond made a hydrogen or ionic bond, or an ordinary one again, holds other electrons at the same order)
+      if (now && old && now.order === old.order && outsideValence(now) === outsideValence(old) && now.a1 === old.a1 && now.a2 === old.a2) continue;
       for (const b of [now, old]) if (b) for (const a of [b.a1, b.a2]) { moved.add(a); other.add(a); }
     }
   }
@@ -292,5 +294,6 @@ function turnedByHand(doc: Doc, parts: Shape[], spec: OrbitalSpec): void {
   if (Math.abs(by) < 0.005) return;
   const next = { ...spec, up: turnedOnPage(spec.up, by), ...(spec.right ? { right: turnedOnPage(spec.right, by) } : {}), fixed: true };
   const tags = orbitalShapes(next, { x: 0, y: 0 }, lobe.orb!.id);
-  for (const p of parts) doc.updateShape(p.id, { orb: tags[p.orb!.part].orb, ...(p.pin ? { pin: pinIn3d(doc, p.pin, next) } : {}) });
+  // (a part a file numbers past those this kind of orbital has stays as it is)
+  for (const p of parts) if (tags[p.orb!.part]) doc.updateShape(p.id, { orb: tags[p.orb!.part].orb, ...(p.pin ? { pin: pinIn3d(doc, p.pin, next) } : {}) });
 }

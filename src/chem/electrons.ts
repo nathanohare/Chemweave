@@ -658,7 +658,8 @@ function boxedParts(boxed: BoxedComplex, read: Pick<LabelParts, 'z' | 'ligands' 
   if (boxed.count > 1 && x) return null;
   // (I3 with no brackets of its own is three iodides on an ammine, [Co(NH3)6]I3, as Cl3 is, and one triiodide
   // otherwise: [FeCp2]I3, [Cu(bpy)2]I3, [Rh(COD)2]I3)
-  if (boxed.iodides && !(boxed.count === 1 && takesThreeIodides(read.z, read.ligands, l, x))) counter = [{ name: 'I3', minus: 1 }];
+  // (and three iodides where a cation stands before the complex too: K[Ni(NH3)6]I3 keeps its K+)
+  if (boxed.iodides && !counter.some((c) => c.minus < 0) && !(boxed.count === 1 && takesThreeIodides(read.z, read.ligands, l, x))) counter = [{ name: 'I3', minus: 1 }];
   const sum = counter.reduce((t, c) => t + c.minus, 0);
   if (sum % boxed.count) return null;
   return { ...read, counter, beside: [], sealed: true, charge: boxed.charge ?? (counter.length ? sum / boxed.count : undefined) };
@@ -1689,7 +1690,14 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   }
 
   // bonds to the metals, atom by atom (in order, so a bridging ligand's X goes to the metal with fewest so far)
-  const donors = [...frag].filter((id) => !isMetalId.has(id)).sort((a, b) => a - b);
+  // (the nitrosyls over three metals or more last: which metals they give an electron goes by the X the others have, whatever was drawn first)
+  const capping = (id: number): boolean => {
+    const a = doc.atoms.get(id)!;
+    return (a.z === 7 || !!a.label) && new Set(doc.neighbors(id).filter((n) => isMetalId.has(n.id)).map((n) => n.id)).size >= 3
+      && (/^(?:NO|N=O)$/.test(a.label ?? '') || (!a.label && doc.neighbors(id).some((n) => n.z === 8 && doc.bondBetween(id, n.id)?.order === 2)));
+  };
+  const nonMetals = [...frag].filter((id) => !isMetalId.has(id)).sort((a, b) => a - b), caps = new Set(nonMetals.filter(capping));
+  const donors = caps.size ? [...nonMetals.filter((id) => !caps.has(id)), ...caps] : nonMetals;
   for (const id of donors) {
     const a = doc.atoms.get(id)!;
     const all = (doc.adj.get(id) ?? []).filter((bid) => !onLines.has(bid)).map((bid) => doc.bonds.get(bid)!);
