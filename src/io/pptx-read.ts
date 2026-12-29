@@ -930,7 +930,7 @@ class Reader {
     const place = (k: number) => (k < 0 ? k : joined.place[k] ?? k);
     placeSlideLinks(slides, new Map([...this.slideIds].map(([id, k]) => [id, place(k)])), place);
     // the slides' ids in the file (as PowerPoint's sections name them)
-    const sldIds = kids(kid(root, 'sldIdLst'), 'sldId').filter((x) => { const t = rels.get(rAttr(x, 'id') ?? '')?.target; return !!t && this.r.has(t); }).map((x) => x.getAttribute('id') ?? '');
+    const sldIds = kids(kid(root, 'sldIdLst'), 'sldId').filter((x) => { const r = rels.get(rAttr(x, 'id') ?? ''); return !!r?.target && !r.external && this.r.has(r.target); }).map((x) => x.getAttribute('id') ?? '');
     let sections = readSections(root, sldIds);
     if (sections && joined.edited + joined.joined > 0) {
       // the sections count the canvases' slides as one each
@@ -956,7 +956,7 @@ class Reader {
     }
     // (a canvas's keyframe slides, each straight after the one before, are its one slide; a slide
     // or canvas the show plays twice, even twice running, stays twice)
-    const customShows = readCustShows(root, (rid) => { const t = rels.get(rid)?.target; return t ? slidePaths.indexOf(t) : -1; }, (el) => rAttr(el, 'id'))
+    const customShows = readCustShows(root, (rid) => { const r = rels.get(rid); return r?.target && !r.external ? slidePaths.indexOf(r.target) : -1; }, (el) => rAttr(el, 'id'))
       .map((c) => ({ ...c, slides: c.slides.filter((x, k, all) => !(k > 0 && x === all[k - 1] + 1 && place(x) === place(all[k - 1]))).map(place) }));
     const vp = this.r.relOfType(main, REL.viewProps);
     let view = readViewProps(this.sidePart(vp, VIEW_WARNING)?.documentElement);
@@ -2768,8 +2768,8 @@ class Reader {
       const own = contentsAlt({ atoms });
       if (own === alt) return;
       // (those of several structures are joined in the order the structures were in when saved, which can be another now)
-      const words = (t: string) => t.split(/\s+/).sort().join(' ');
-      if (own && atoms.filter((a) => a.alt).length > 1 && words(own) === words(alt)) return;
+      const plain = (t: string) => t.trim().replace(/\s+/g, ' ');
+      if (own && altsInOrder(plain(alt), [...new Set(atoms.flatMap((a) => (a.alt?.trim() ? [plain(a.alt)] : [])))])) return;
       for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });
       doc.updateAtom(minOf(atoms.map((a) => a.id)), { alt });
     }
@@ -5094,12 +5094,14 @@ class Reader {
    */
   private recoloredRuns(saved: TextRun[] | undefined, now: TextRun[] | undefined, plain: string | undefined, theme?: Set<string>): TextRun[] | null {
     if (!Array.isArray(saved) || !now || saved.map((r) => r.text).join('') !== now.map((r) => r.text).join('')) return null;
-    let pos = 0;
+    // (both have the same text: the run of `now` a character is in is found going on from the one before)
+    let pos = 0, k = 0, end = now[0]?.text.length ?? 0;
     return saved.map((r) => {
       const at = pos + r.text.search(/\S/);
       pos += r.text.length;
       if (r.link || r.noFill || !r.text.trim()) return r;
-      const own = sliceRuns(now, at, at + 1)[0]?.color?.toLowerCase(), c = own ?? plain;
+      while (at >= end && k < now.length - 1) end += now[++k].text.length;
+      const own = now[k]?.color?.toLowerCase(), c = own ?? plain;
       if (c === (r.color?.toLowerCase() ?? plain) || (theme && c !== undefined && !theme.has(c))) return r;
       const { color: _, ...rest } = r;
       // (black is written out where words with no color have another, as in the white heading row of a table)
@@ -6747,6 +6749,26 @@ function flipCounter(flipped: readonly FlippedGroup[]): (shape: number, h: boole
   return (shape, h) => { const [from, to] = bounds[h ? 'h' : 'v']; return upTo(from, shape) - upTo(to, shape); };
 }
 
+/** Whether a text is these alt texts one after the other, each once, in any order (a space between). */
+function altsInOrder(text: string, alts: string[]): boolean {
+  if (alts.length < 2 || text.length !== alts.reduce((n, a) => n + a.length + 1, -1)) return false;
+  // (the longest that fits first, then the others; a damaged file's many alike are not all tried)
+  const left = [...alts].sort((a, b) => b.length - a.length);
+  let tries = 0;
+  const from = (at: number): boolean => {
+    if (!left.length) return true;
+    for (let i = 0; i < left.length && tries++ < 2000; i++) {
+      const a = left[i], end = at + a.length;
+      if (!text.startsWith(a, at) || (end < text.length && text[end] !== ' ')) continue;
+      left.splice(i, 1);
+      if (from(end + 1)) return true;
+      left.splice(i, 0, a);
+    }
+    return false;
+  };
+  return from(0);
+}
+
 /**
  * The connectors read back, each end stuck to a thing put on that thing's connection point, where the thing now is. An end
  * moved in PowerPoint and now away from that point, or that PowerPoint no longer joins to it, was taken off the thing: it stays where it was put. An end on the
@@ -6805,6 +6827,8 @@ function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyM
       const near = (x: Shape, port: number) => { const q = gluePoint(x, port); return Math.hypot(q.x - p.x, q.y - p.y) <= 1; };
       const own = on(sh, sideNow(sh.id, g.port));
       if (near(sh, own.g.port)) return own;
+      // (taken off its shape in PowerPoint and put elsewhere: on nothing, whatever it is near now)
+      if (moved && loose) return { g: undefined, p };
       const other = copiesOf(g.shape)[firstAt(g.shape, `shown ${g.port}`, (x) => sideNow(x.id, g.port))(p)];
       if (other) return on(other, sideNow(other.id, g.port));
       // (nor one drawn as a shape goes to a copy of the shape it was on, which is gone)

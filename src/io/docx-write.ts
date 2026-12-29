@@ -874,6 +874,8 @@ class DocxWriter {
     // (and each paragraph mark's look: the run its line break is in)
     const markRuns: TextRun[] = [];
     for (const r of t.runs) for (const ch of r.text) if (ch === '\n') markRuns.push(r);
+    // (the lines after line breaks go into one Word paragraph: its mark is the one its last line ends with)
+    for (let i = Math.min(markRuns.length, n - 1) - 1; i >= 0; i--) if (joins(paras[i], paras[i + 1])) markRuns[i] = markRuns[i + 1] ?? {};
     this.markRuns = markRuns;
     const out: string[] = [];
     let lastWasTable = false, lastFloats = false;

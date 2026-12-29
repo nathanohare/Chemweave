@@ -371,14 +371,19 @@ const boxesOf = (f: DocFile, ids: number[]): FloatBoxAt[] => ids.flatMap((id): F
   const o = lay.objects.find((x) => x.id === id);
   const [l, t] = lookExtentOf(f.t.objects[id]);
   if (o) return [{ id, x: o.x - l, y: o.y - t, page: o.page }];
+  return placedAt(f, id);
+});
+/** Where a floating figure's settings put its box, whether it is shown there or moved in from the page's edge (the layout keeps it on its page), or hidden (`unseen`). */
+const placedAt = (f: DocFile, id: number, on?: number): FloatBoxAt[] => {
+  const lay = f.layout();
   const fl = floatOf(f.t.objects[id]), at = objectOffsets(f.t.runs).get(id);
   const top = at !== undefined ? floatTop(lay, paraAt(f.ed.text, at), id) : undefined;
-  const pg = top && lay.pages[top.page];
-  if (!fl || !pg) return [];
+  const pg = top && lay.pages[on ?? top.page];
+  if (!fl || !top || !pg) return [];
   const y = fl.yFrom === 'page' ? pg.top : fl.yFrom === 'margin' ? pg.top + pg.setup.top : top.y;
   const x = unaligned(fl, boxWidth(f.t.objects[id], lay.sizes.get(id)?.w ?? 0), pg.setup).x;
-  return [{ id, x: pg.x + (fl.xFrom === 'page' ? 0 : pg.setup.left) + x, y: y + fl.y, unseen: true, page: top.page }];
-});
+  return [{ id, x: pg.x + (fl.xFrom === 'page' ? 0 : pg.setup.left) + x, y: y + fl.y, ...(on === undefined ? { unseen: true } : {}), page: on ?? top.page }];
+};
 
 /** The page a point is on (the one above, between two pages). */
 const pageAtY = (lay: DocLayout, y: number): number => lay.pages.reduce((at, p, i) => (p.top <= y ? i : at), 0);
@@ -2857,7 +2862,7 @@ export class DocumentMode {
     const all = box || sel.runs.some((r) => r.obj !== undefined) ? copiedFieldTexts(f, sel.runs) : null;
     const shown = all ? Object.fromEntries(Object.keys(objects).flatMap((k) => (all.has(Number(k)) ? [[k, all.get(Number(k))!]] : []))) : undefined;
     const hidden = runs.flatMap((r) => (r.obj !== undefined && goneInView(r, f.review) ? [r.obj] : []));
-    const where = { ...(box ? { box } : {}), ...(hidden.length ? { hidden } : {}) };
+    const where = { ...(box ? { box } : {}), ...(hidden.length ? { hidden } : {}), ...(runs.some((r) => goneInView(r, f.review)) ? { view: { mode: f.review.mode, ...(f.review.hidden ? { hidden: f.review.hidden } : {}), ...(f.review.insDel !== undefined ? { insDel: f.review.insDel } : {}) } } : {}) };
     this.clip = { text: plain, runs, paras: sel.paras, objects, references, from, ...where, ...(shown ? { shown } : {}) };
     this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from, ...where, ...(shown && Object.keys(shown).length ? { shown } : {}) });
     try { data.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
@@ -3190,8 +3195,8 @@ export class DocumentMode {
       const r = h ? htmlToRich(h) : null;
       // (copied in the text or a table cell: its citations, fields and numbers go in live, the rest as its
       // text, formatted as the text of any copy pasted here is; with a table or list in it, all as text)
-      // (as the markup view shows it: what is deleted there was not in the copy)
-      const seen = own && !own.box && !plain ? shownOnly({ runs: own.runs, paras: own.paras }, f.review) : null;
+      // (as the markup view showed it where it was copied: what it left out was not in the copy)
+      const seen = own && !own.box && !plain ? shownOnly({ runs: own.runs, paras: own.paras }, own.view ?? f.review) : null;
       if (own && seen && kind && r && Math.abs(r.paras.length - seen.paras.length) < 2) {
         const kinds = seen.runs.flatMap((x) => (x.obj === undefined ? [] : [own!.objects[x.obj]?.kind]));
         if (kinds.some(takesFromText(kind)) && !kinds.some((k) => k !== 'note' && LISTS_AND_BOXES.includes(k))) {
@@ -4063,14 +4068,18 @@ export class DocumentMode {
       if (s) return s.link;
     }
     // (in a table cell, text box or note not typed in too)
+    let behind: string | null = null;
     for (const u of textsUnder(f.t, f.layout(), p)) {
       if (over && !over.includes(u.id)) continue;
       const s = linkAtPoint(u.lay, u.runs, u.x, u.y);
-      if (s) return s.link;
+      if (!s) continue;
+      // (a box behind the text: a link of the text drawn over it goes first)
+      if (over || floatOf(f.t.objects[u.id])?.wrap !== 'behind') return s.link;
+      behind ??= s.link;
     }
     if (over) return null;
     const lay = f.layout().text;
-    return linkAtPoint(lay, f.t.runs, p.x, p.y)?.link ?? shownLinkAt(lay, p.x, p.y);
+    return linkAtPoint(lay, f.t.runs, p.x, p.y)?.link ?? shownLinkAt(lay, p.x, p.y) ?? behind;
   }
 
   /** The SI field or linked compound number under a point of the page: in the text, or in a table cell, text box or note (`over`: as for linkAtPoint). */
@@ -5736,7 +5745,12 @@ export class DocumentMode {
     const own = boxesOf(f, [id])[0];
     const boxes = boxesOf(f, [id, ...others]).map((b) => (own ? boxOnPage(lay, b, pageOfBox(lay, own)) : b));
     // (then all of it is put there as one, whatever each is measured from, as a group dropped on another page is)
-    if (own && boxesOf(f, others).some((b) => pageOfBox(lay, b) !== pageOfBox(lay, own))) { this.floatOnPage(pageOfBox(lay, own), boxes); return; }
+    if (own && boxesOf(f, others).some((b) => pageOfBox(lay, b) !== pageOfBox(lay, own))) {
+      // (each from its settings, not from where its own page's edge stopped it: the group keeps its spacing)
+      const whole = boxesOf(f, [id, ...others]).map((b) => (b.unseen ? b : placedAt(f, b.id, pageOfBox(lay, b))[0] ?? b)).map((b) => boxOnPage(lay, b, pageOfBox(lay, own)));
+      this.floatOnPage(pageOfBox(lay, own), whole);
+      return;
+    }
     const members = [...others, id].flatMap((x) => {
       const fl = floatOf(f.t.objects[x]);
       const placed = boxes.find((b) => b.id === x);

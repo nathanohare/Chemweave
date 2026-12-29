@@ -3397,7 +3397,7 @@ const MOST_PIXELS = 6000;
 const levelScale = (m: Master, level: number): number => (level > 0 ? m.bodyScale?.[level - 1] ?? 1 : 1);
 
 /** The size of each level of the master's body text, as written (hundredths of a point). */
-const levelSizes = (m: Master): number[] => Array.from({ length: 9 }, (_, l) => Math.round(m.bodySize * levelScale(m, l) * 100));
+const levelSizes = (m: Master): number[] => Array.from({ length: 9 }, (_, l) => Math.max(100, Math.min(400_000, Math.round(m.bodySize * levelScale(m, l) * 100))));
 
 /** A text placeholder with the size it shows at written on its lines of a level PowerPoint has at another size (Master.bodyScale), and not on their own runs. */
 function sizedLevels(c: Caption, m: Master, size: number): Caption {

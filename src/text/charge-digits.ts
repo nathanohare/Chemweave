@@ -314,6 +314,8 @@ function readCharges(text: string, isUp: (i: number) => boolean, from = 0, to = 
       else if (NON_METALS.has(formula) || elementNumber(formula) === undefined) { leave(); continue; }
       else n = 1;
     } else continue;
+    // (inside a bracket that goes on after it, a count and a bond: [Rh2-(cod)2])
+    if (n && m[2] !== '+' && prev !== ']' && text[formulaStart(text, at) - 1] === '[' && /^[([]/.test(text.slice(sign + 1, sign + 2))) continue;
     if (n === 0 || /^0+$/.test(digits.slice(digits.length - n)) || digits[digits.length - n] === '0') continue;
     for (let i = sign - n; i < sign; i++) if (i >= from) raise(i);
     raise(sign);
