@@ -23,7 +23,7 @@ src/design/icons/mdi.json
 *.cdx
 *.cds
 *.pdf
-# except cdxmorph's public example schemes (MIT), the reaction animation's test files
+# except our own drawings for the reaction animation's tests (tests/morph/README.md)
 !tests/morph/*.cdxml
 !tests/morph/turns/*.cdxml
 
