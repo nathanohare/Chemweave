@@ -681,7 +681,7 @@ export interface MoCounts { atomElectrons: number; moElectrons: number; atomOrbi
 
 /**
  * Bond order = (electrons in bonding orbitals − electrons in antibonding ones) / 2. A molecular
- * orbital made from one side only (or joined to nothing) is nonbonding; otherwise mixOf says
+ * orbital made from one side only (or joined to nothing) is nonbonding; otherwise isBonding says
  * which it is (a * in its name: antibonding).
  */
 export function moCounts(levels: MoLevel[]): MoCounts {
@@ -693,8 +693,9 @@ export function moCounts(levels: MoLevel[]): MoCounts {
     out.moElectrons += e;
     out.moOrbitals += fill.length;
     out.unpaired += fill.filter((x) => x === 1).length;
-    const mix = l.fromSide && l.fromSide !== 'each' ? null : mixOf(levels, l);
-    if (mix && mix.left && mix.right) net += mix.bonding ? e : -e;
+    // (counted by where it comes from and its name, also when it has no picture: one of a metal's d orbitals and the ligands')
+    const from = l.fromSide && l.fromSide !== 'each' ? [] : sources(levels, l);
+    if (from.some((x) => x.column === 'left') && from.some((x) => x.column === 'right')) net += isBonding(l, from) ? e : -e;
   }
   out.bondOrder = net / 2;
   return out;
@@ -748,9 +749,13 @@ export function sources(levels: MoLevel[], mo: MoLevel): MoLevel[] {
 /** The shapes an atomic orbital can be drawn as. */
 export type MoAo = 's' | 'p' | 'sp' | 'sp2' | 'sp3';
 
-/** What an atomic orbital is, from its name: an sp, sp² or sp³ hybrid, a p orbital (a "p" in its name), or else s-like. */
-export function aoKind(label: string): MoAo {
-  const t = moPlain(label).toLowerCase();
+/**
+ * What an atomic orbital is, from its name: an sp, sp² or sp³ hybrid, a p orbital (a "p" in its name), or else s-like. Null
+ * for one with no picture here: a d, f or g orbital (3d, d_{xy}) or orbitals of a group named by symmetry (a_{1g}, 2e, E, t_{2}), by their own kind (π, π*) or by their place (HOMO, LUMO).
+ */
+export function aoKind(label: string): MoAo | null {
+  const plain = moPlain(label), t = plain.toLowerCase();
+  if (/(?:^|[^A-Za-z])[dfg](?:$|[^A-Za-z]|[xyz])/.test(plain) || plain.split(',').some((x) => /^\d*(?:[abtABT](?:[1-3][gu]?|[gu])|e[1-3]?[gu]?|E(?:[1-3][gu]?|[gu])?)['′″]*$/.test(x.trim())) || /π|HOMO|LUMO|SOMO/.test(plain)) return null;
   if (/sp(3|³)/.test(t)) return 'sp3';
   if (/sp(2|²)/.test(t)) return 'sp2';
   if (/sp(?![0-9²³])/.test(t)) return 'sp';
@@ -759,6 +764,13 @@ export function aoKind(label: string): MoAo {
 
 /** What a molecular orbital's picture shows: its left and right atomic orbitals, end on (σ) or side by side (π), in phase or out of phase. */
 export interface MoMix { left: MoAo | null; right: MoAo | null; sym: 'σ' | 'π'; bonding: boolean }
+
+/** Whether a molecular orbital made `from` these is bonding: not with a * in its name, nor, with neither σ nor π in it, when it lies above them. */
+function isBonding(mo: MoLevel, from: readonly MoLevel[]): boolean {
+  const name = moPlain(mo.label);
+  if (/[*∗⁎﹡]/.test(name) || /σ[^a-z]*u(?![a-z])/i.test(name) || /π[^a-z]*g(?![a-z])/i.test(name)) return false;
+  return /[σπ]/.test(name) || mo.e <= from.reduce((t, x) => t + x.e, 0) / from.length;
+}
 
 /**
  * How a molecular orbital is made, read from its name and the atomic orbitals it comes from: π
@@ -772,11 +784,10 @@ export function mixOf(levels: MoLevel[], mo: MoLevel): MoMix | null {
   const name = moPlain(mo.label);
   const l = from.find((x) => x.column === 'left'), r = from.find((x) => x.column === 'right');
   const left = l ? aoKind(l.label) : null, right = r ? aoKind(r.label) : null;
+  // (made of one that has no picture: none either, never as if the other were alone)
+  if ((l && !left) || (r && !right)) return null;
   const sym = name.includes('π') && left !== 's' && right !== 's' && (left === 'p' || right === 'p') ? 'π' : 'σ';
-  const mean = from.reduce((t, x) => t + x.e, 0) / from.length;
-  const anti = /[*∗⁎﹡]/.test(name) || /σ[^a-z]*u(?![a-z])/i.test(name) || /π[^a-z]*g(?![a-z])/i.test(name);
-  const bonding = anti ? false : /[σπ]/.test(name) ? true : mo.e <= mean;
-  return { left, right, sym, bonding };
+  return { left, right, sym, bonding: isBonding(mo, from) };
 }
 
 type Piece = Omit<Shape, 'id'>;
@@ -1307,7 +1318,9 @@ export function drawMo(doc: Doc, m: Measure, spec: MoSpec, at: Vec, w: number, h
     const side = (col: 'left' | 'right') => {
       // atomic orbitals: one picture per name, outside it (the degenerate p orbitals share one)
       for (const l of levels.filter((x) => x.column === col)) {
-        const pic = aoPicture(aoKind(l.label), col, u, look);
+        const ao = aoKind(l.label);
+        if (!ao) continue;
+        const pic = aoPicture(ao, col, u, look);
         const b = labelBox.get(l), [s0, s1] = span(l);
         const x = col === 'left' ? (b ? b.x1 : s0) - gap - pic.w : (b ? b.x2 : s1) + gap + pic.w;
         leftmost = Math.min(leftmost, x - pic.w);
