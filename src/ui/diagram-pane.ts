@@ -9,7 +9,7 @@ import { radioArrowKeys, rovingTabStop } from './radio-keys';
 import type { Contents, Doc, Shape } from '../model';
 import type { Rect } from '../geom';
 import { besideSpot } from './beside';
-import { energyZero, isTsLabel, keptZero, labelParts, nextTsName, type EnergyData, type EnergyLook, type EnergyPoint } from '../design/energy';
+import { energyZero, isTsLabel, keptZero, labelParts, nextTsName, type LabelPart, type EnergyData, type EnergyLook, type EnergyPoint } from '../design/energy';
 import { HARTREE } from '../chem/qm-output';
 import { GEL_LOOKS, TLC_LOOKS, type PlateData } from '../design/plates';
 import {
@@ -212,8 +212,8 @@ function outlineRowDisplay(row: DiagramRow, layout: string): string {
   return row.label;
 }
 
-/** The row with the text typed in its box; `held`: its pieces when the box was entered (an icon list's icon, not read again as its words are typed). */
-function applyOutlineRowText(prev: DiagramRow, rawText: string, layout: string, held: RowParts): DiagramRow {
+/** The row with the text typed in its box; `held` and `was`: its pieces (an icon list's icon, not read again as its words are typed) and its looks when the box was entered. */
+function applyOutlineRowText(prev: DiagramRow, rawText: string, layout: string, held: RowParts, was?: LabelPart[]): DiagramRow {
   const trimmed = rawText.trim();
   if (!trimmed) {
     if (layout === 'icon-list' && prev.level === 0) {
@@ -229,8 +229,14 @@ function applyOutlineRowText(prev: DiagramRow, rawText: string, layout: string, 
   return {
     level: prev.level,
     label: rawText,
-    ...(prev.rich && labelParts(rawText, prev.rich) === prev.rich ? { rich: prev.rich } : {}),
+    ...richOf(rawText, prev.rich, was),
   };
+}
+
+/** The looks a name keeps with the text typed in its box: its own, or those it had when the box was entered, once it says the same words again (a letter typed and deleted). */
+function richOf(text: string, ...held: (LabelPart[] | undefined)[]): { rich?: LabelPart[] } {
+  const rich = held.find((h) => h && labelParts(text, h) === h);
+  return rich ? { rich } : {};
 }
 
 const LOSES = 'That would lose a structure. Remove the structure first.';
@@ -1015,6 +1021,12 @@ export class DiagramPane {
         rowEl.className = 'dp-energy-row';
         rowEl.dataset.row = String(k);
 
+        // (the species as it was when one of its boxes was entered: typed over and typed back, its name has its looks and
+        // its energy the value read from a file again)
+        const now = () => { const e = this.hooks.doc().shapes.get(id)?.energy; return { point: e?.paths[pIdx]?.points[k], unit: e?.unit, quantity: e?.quantity }; };
+        let held = now();
+        rowEl.addEventListener('focusin', () => { held = now(); });
+
         const lblIn = document.createElement('input');
         lblIn.type = 'text';
         lblIn.className = 'dp-en-label';
@@ -1033,9 +1045,8 @@ export class DiagramPane {
             const points = p.points.map((pt) => ({ ...pt }));
             while (points.length <= k) points.push({ label: '', g: null });
             const old = points[k];
-            const nextRich = old.rich && labelParts(lblIn.value, old.rich) === old.rich ? old.rich : undefined;
             const { rich: _r, ...rest } = old;
-            points[k] = { ...rest, label: lblIn.value, ...(nextRich ? { rich: nextRich } : {}) };
+            points[k] = { ...rest, label: lblIn.value, ...richOf(lblIn.value, old.rich, held.point?.rich) };
             return { ...p, points };
           });
           this.typed(`en-label-${k}`, (onto) => this.hooks.restyleEnergy(id, { paths }, onto));
@@ -1079,7 +1090,8 @@ export class DiagramPane {
             const points = p.points.map((pt) => ({ ...pt }));
             while (points.length <= k) points.push({ label: '', g: null });
             const { eh: _eh, ...rest } = points[k];
-            points[k] = { ...rest, g: parsed.value };
+            const back = held.point?.g === parsed.value && held.unit === cur.unit && held.quantity === cur.quantity ? held.point.eh : undefined;
+            points[k] = { ...rest, g: parsed.value, ...(back !== undefined ? { eh: back } : {}) };
             return { ...p, points };
           });
           this.typed(`en-val-${k}`, (onto) => this.hooks.restyleEnergy(id, { paths }, onto));
@@ -1229,11 +1241,11 @@ export class DiagramPane {
         inp.placeholder = `Item ${i + 1}`;
         inp.setAttribute('aria-label', `Item ${i + 1}`);
 
-        let held = readRow(row, d0.layout);
+        let held = readRow(row, d0.layout), was = row.rich;
         const readHeld = (): DiagramRow | null => {
           const cur = this.hooks.doc().shapes.get(id)?.diagram;
           const now = cur?.layout === d0.layout ? rowsOf(cur)[i] : undefined;
-          if (now) held = readRow(now, d0.layout);
+          if (now) { held = readRow(now, d0.layout); was = now.rich; }
           return now ?? null;
         };
         /** Put the box's words in the drawing; false when they'd lose the item's structure (a swimlane's "Lane:" with no step yet), and the drawing waits for more. `done`: the box is left. */
@@ -1243,7 +1255,7 @@ export class DiagramPane {
           const curRows = rowsOf(cur);
           if (i >= curRows.length) return true;
           const nextRows = curRows.slice();
-          nextRows[i] = applyOutlineRowText(curRows[i], inp.value, cur.layout, held);
+          nextRows[i] = applyOutlineRowText(curRows[i], inp.value, cur.layout, held, was);
           const holds = readDiagramStructures(this.hooks.doc(), id);
           const structs = curRows.map((_, k) => holds[String(k + 1)]);
           if (losesStructure(curRows, structs, nextRows, structs, cur.layout)) {

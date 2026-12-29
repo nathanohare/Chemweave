@@ -2472,7 +2472,7 @@ export class Doc {
    * Called as an undoable change finishes, with what it changed (and how those things were
    * before); changes made here join the same undo step (frames follow what they surround).
    */
-  beforeCommit: ((before: ReadonlyMap<string, Entity | null>) => void) | null = null;
+  beforeCommit: ((before: ReadonlyMap<string, Entity | null>, label: string) => void) | null = null;
   /** Called after what names atoms the change took away has let go of them (chem/gone-atoms.ts), with the shapes whose frame lists it changed (frames fit what they hold now). */
   afterForget: ((changed: ReadonlySet<number>) => void) | null = null;
   atoms = new Map<number, Atom>();
@@ -2604,7 +2604,7 @@ export class Doc {
       this.dropLoneCentres(tx.before);
       // arrow ends, lone pairs and charges stuck to atoms that moved go with them
       if (tx.before.size) followPins(this, tx.before);
-      if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
+      if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before), tx.label);
       // what still names an atom the change took away (a frame, a label, a reaction step) lets go of it
       if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }
     } finally {
@@ -2694,7 +2694,7 @@ export class Doc {
     try {
       fn();
       if (tx.before.size) followPins(this, tx.before);
-      if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
+      if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before), tx.label);
       if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }
     } finally {
       this.tx = null;

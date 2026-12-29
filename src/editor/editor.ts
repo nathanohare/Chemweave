@@ -1014,7 +1014,7 @@ export class Editor {
     window.addEventListener('keyup', modKeys);
     window.addEventListener('blur', () => this.setMods({ shiftKey: false, altKey: false, ctrlKey: false, metaKey: false }));
     // frames that follow what they surround are refitted as each change finishes
-    doc.beforeCommit = (before) => {
+    doc.beforeCommit = (before, label) => {
       dropStaleHMarks(this.doc, before);
       refitHybridBrackets(this.doc, before);
       let frames = false, rings = false, tied = false, energy = false, tables = false, diagrams = false, plates = false, smart = false, newman = false, torsion = false;
@@ -1030,7 +1030,7 @@ export class Editor {
       let marked = tables || diagrams;
       if (!marked) for (const a of this.doc.atoms.values()) if (a.loose) { marked = true; break; }
       const over: Over = (s, shapeOf) => (s.kind === 'table' ? overCells(s, (t) => this.r.tableLayout(t)) : overItems(s, shapeOf));
-      const was = marked ? settleLoose(this.doc, before, over) : null, none: ReadonlySet<number> = new Set();
+      const was = marked ? settleLoose(this.doc, before, over, { sized: /^(Scale|Resize|Rotate|Flip)/.test(label), chosen: this.sel.shapes }) : null, none: ReadonlySet<number> = new Set();
       // structures in table cells: room kept for them, and centred there
       const inCells = !tables ? none : refitTableFigures(this.doc, before, this.measure(), (t) => this.r.tableLayout(t));
       if (tied) refitAttached(this.doc, before, this.measure());

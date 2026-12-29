@@ -7,6 +7,7 @@
 // in xtb.ts and qm-input.ts.
 
 import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
+import { axisSenses, readMol, type AxisRanks, type AxisSense } from './axial';
 import { doubleBonds } from './matching';
 import { DEFAULT_SEARCH, allForms, finiteEnergies, fittedRmsd, heavyByMolecule, NOT_RELAXED, symmetryOps, withPopulations, worstRmsd, type SearchOptions } from './conformer-rank';
 
@@ -160,10 +161,48 @@ function chiralAxes(mol: Molecule): { axes?: [number, number][] } {
   mol.ensureHelperArrays(Molecule.cHelperParities);
   const axes: [number, number][] = [];
   for (let b = 0; b < mol.getBonds(); b++) {
-    const p = mol.getBondParity(b);
-    if (mol.getBondOrder(b) === 1 && (p === Molecule.cBondParityEor1 || p === Molecule.cBondParityZor2)) axes.push([mol.getBondAtom(0, b), mol.getBondAtom(1, b)]);
+    if (mol.getBondOrder(b) === 1 && known(mol.getBondParity(b))) axes.push([mol.getBondAtom(0, b), mol.getBondAtom(1, b)]);
   }
+  for (const { ends } of drawnTurns(mol)) axes.push(ends);
   return axes.length ? { axes } : {};
+}
+
+const known = (parity: number): boolean => parity === Molecule.cBondParityEor1 || parity === Molecule.cBondParityZor2;
+
+/**
+ * The other single bonds drawn as a chiral axis, which OpenChemLib doesn't read, each with its way round: one that ends at
+ * a flat N (a hindered anilide's or N-aryl lactam's), and a biaryl's shown by a wedge to a group beside the axis.
+ */
+function drawnTurns(mol: Molecule): AxisSense[] {
+  mol.ensureHelperArrays(Molecule.cHelperParities);
+  const m = readMol(mol.toMolfile());
+  if (!m) return [];
+  return axisSenses(m).filter(({ ends, ranked }) => {
+    const b = mol.getBond(ends[0], ends[1]);
+    return ranked && b >= 0 && mol.getBondOrder(b) === 1 && !known(mol.getBondParity(b));
+  });
+}
+
+/**
+ * Only the conformers with the hand drawn at every such axis. Where nothing else in the molecule is one hand of two, a
+ * conformer with every axis the other way round is the drawn one's mirror image, of the same energy, and is mirrored
+ * instead. All of them, where that leaves none.
+ */
+function drawnHands(mol: Molecule, found: Conformer[]): Conformer[] {
+  const drawn = drawnTurns(mol), m = drawn.length ? readMol(mol.toMolfile()) : null;
+  if (!m) return found;
+  let mirrors = true;
+  for (let i = 0; i < mol.getAtoms(); i++) if (mol.getAtomParity(i) !== Molecule.cAtomParityNone) mirrors = false;
+  for (let b = 0; b < mol.getBonds(); b++) if (mol.getBondOrder(b) === 1 && known(mol.getBondParity(b))) mirrors = false;
+  const ranks: AxisRanks = new Map();
+  const right = found.flatMap((c) => {
+    const at = { ...m, atoms: m.atoms.map((a, i) => ({ ...a, x: c.xyz[3 * i], y: c.xyz[3 * i + 1] })) };
+    const turns = axisSenses(at, m.atoms.map((_, i) => c.xyz[3 * i + 2]), ranks);
+    const wrong = drawn.filter((d) => turns.some((t) => t.ends[0] === d.ends[0] && t.ends[1] === d.ends[1] && t.turn !== d.turn)).length;
+    if (!wrong) return [c];
+    return mirrors && wrong === drawn.length ? [{ ...c, xyz: c.xyz.map((v, k) => (k % 3 === 2 ? -v : v)) }] : [];
+  });
+  return right.length ? right : found;
 }
 
 /** Stereocentres and diastereotopic CH2 carbons of a molecule (heavy-atom indices, molfile order). */
@@ -329,7 +368,7 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
   }
   if (!shape || !found.length) return null;
   const model = { ...describe(shape), ...chiralAxes(mol) };
-  return { ...model, ...drawnMultiplicity(mol), conformers: distinct(found, model, shape, opts.rmsd, opts.window), method: relaxed ? 'MMFF94s+' : NOT_RELAXED, starts: tried };
+  return { ...model, ...drawnMultiplicity(mol), conformers: distinct(drawnHands(mol, found), model, shape, opts.rmsd, opts.window), method: relaxed ? 'MMFF94s+' : NOT_RELAXED, starts: tried };
 }
 
 /**
@@ -489,5 +528,5 @@ export function buildModel(molblock: string, count: number, seed: number): Model
   const model = { ...describe(shape), ...chiralAxes(mol) };
   let flags: { stereo: number[]; diaCH2: number[] } | Record<string, never> = {};
   try { flags = ch2Flags(mol); } catch { /* the NMR CH2 split is left out */ }
-  return { ...model, ...flags, ...drawnMultiplicity(mol), conformers: distinct(conformers, model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: relaxed ? 'MMFF94s+' : NOT_RELAXED };
+  return { ...model, ...flags, ...drawnMultiplicity(mol), conformers: distinct(drawnHands(mol, conformers), model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: relaxed ? 'MMFF94s+' : NOT_RELAXED };
 }
