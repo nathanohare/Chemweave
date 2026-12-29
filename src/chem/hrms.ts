@@ -74,7 +74,8 @@ export const raisedMassNumbers = (text: string): string => text.replace(/([+\-�
   const digits = Array.from(d, (c) => c.charCodeAt(0) - 0x2080);
   // (as many as the ion's charge is how many, [M+₆Li]6+: one of them alone would not bring it)
   const z = /^[A-Za-z0-9₀-₉]{0,24}[\])]\s?([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s?[•·]?[+⁺\-−–⁻]/.exec(text.slice(at + all.length, at + all.length + 32))?.[1];
-  if (z && z.replace(/[^\d]/g, (c) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))) === digits.join('')) return sign + digits.join('');
+  // (only of the one atom it adds: in [M+5H+₆Li]6+ the protons bring the rest)
+  if (z && /M\s{0,3}$/.test(text.slice(Math.max(0, at - 4), at)) && z.replace(/[^\d]/g, (c) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))) === digits.join('')) return sign + digits.join('');
   const mass = Number(digits.join('')), usual = mostCommonIsotope(sym)?.[0] ?? 0;
   const near = Object.hasOwn(LIGHT_ISOTOPES, sym) ? LIGHT_ISOTOPES[sym].includes(mass) : mass > 20 && mass >= usual - 12;
   const group = Object.hasOwn(ALIASES, (sym + more).replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080)));

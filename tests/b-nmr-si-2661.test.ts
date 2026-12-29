@@ -68,6 +68,7 @@ describe('HRMS lines', () => {
   it('a number typed below the line that is the ion’s charge is how many, not a mass number', () => {
     // no source needed: how many atoms the text says, no mass
     for (const a of ['[M+₆Li]6+', '[M+₆Li]⁶⁺', '[M-₆Li]6-']) expect(parseAdduct(a)!.parts.map((x) => [x.count, x.formula]), a).toEqual([[6, 'Li']]);
+    expect(parseAdduct('[M+5H+₆Li]6+')!.parts.map((x) => [x.count, x.formula])).toEqual([[5, 'H'], [1, '[6Li]']]);
     // (the isotope still, with another charge)
     expect(parseAdduct('[M+₆Li]+')!.parts.map((x) => [x.count, x.formula])).toEqual([[1, '[6Li]']]);
   });
@@ -86,11 +87,16 @@ describe('HRMS lines', () => {
       expect([h.adduct, w], typed).toEqual([adduct, []]);
     }
     expect(read('HRMS ESI+ calcd 149.0961, found 149.0960').h.ionization).toBe('ESI+');
+    // (methyl benzoate's radical cation, C8H8O2 136.0524, summed as the others)
+    expect(read('HRMS (EI)+ calcd: 136.0524 (C8H8O2), found 136.0520').h).toMatchObject({ adduct: '[M]+•' });
+    for (const by of ['(EI)+', '(EI)−', '(ESI)+']) expect(JSON.stringify(read(`HRMS ${by} calcd: 136.0524 (C8H8O2), found 136.0520`).h), by).toContain(by.slice(1, 3));
   });
   it('a formula left out as it doesn’t give the m/z is said, also with no adduct printed', () => {
     const { h, w } = read('HRMS (ESI) calcd for C10H12O 160.0000, found 160.0001');
     expect(h.formula).toBeUndefined();
     expect(w.join(' ')).toContain('C₁₀H₁₂O');
+    // (nothing is said of adducts that were not tried)
+    expect(read('HRMS (ESI) calcd for C10H12O 149.0961, found 149.0960').w.join(' ')).not.toContain('no usual one');
   });
 });
 
@@ -105,11 +111,14 @@ describe('melting points and shift columns', () => {
     parseData('Mp 120 °C (loses water on melting)', c);
     expect(c.values.mp).toEqual({ value: '120' });
     expect(readMeltingPoint(['120 °C (loses water before melting)'])).toBeNull();
+    expect(readMeltingPoint(['120 °C (loses water and melts later); mp 180 °C'])?.c).toBe(180);
+    for (const t of ['(loses water and melting not observed)', '(Glass transition on melted sample)']) expect(readMeltingPoint([`120 °C ${t}`])?.c, t).not.toBe(120);
+    expect(readMeltingPoint(['120 °C (loses water as it melts slowly)'])?.c).toBe(120);
   });
   it('a ΔH column named by a two-dimensional spectrum holds proton shifts', () => {
     const found = (heading: string) => findRows(parseUserTable(`Atom\t${heading}\nH-2\t7.26`, 'user-a', 'Shifts')!, '7.25 ppm').length;
     expect(found('ΔH (¹H–¹³C HSQC)')).toBe(1);
-    expect(found('ΔH (gHSQC)')).toBe(1);
+    for (const h of ['ΔH (gHSQC)', 'ΔH (¹³C–¹H HSQC)', 'δH (¹³C–¹H HSQC)']) expect(found(h), h).toBe(1);
     expect(found('ΔH (kJ/mol)')).toBe(0);
   });
 });
@@ -134,6 +143,7 @@ describe('carbon lists', () => {
       expect(read(`${range}, 60.5`)[0], range).toEqual([[14.1, 14.3], [60.5, 60.5]]);
       expect(read(`170.5, ${range}, 20.1 C to 20.3 C, 60.5`)[0], range).toEqual([[170.5, 170.5], [14.1, 14.3], [20.1, 20.3], [60.5, 60.5]]);
     }
+    for (const read of [check, si]) for (const list of ['C 14.1 C to 14.3 C, 60.5', ': 14.1 C to 14.3 C, 60.5', '14.123 C to 14.321 C, 60.5']) expect(read(list)[0][0].map((x) => Math.round(x * 10) / 10), list).toEqual([14.1, 14.3]);
     // (two carbons, with different labels or a negative shift, stay two)
     for (const read of [check, si]) {
       expect(read('170.5, 30.1 Cq–29.3 CH2, 14.1')[0]).toHaveLength(4);
