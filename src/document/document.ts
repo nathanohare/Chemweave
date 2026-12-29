@@ -1903,6 +1903,11 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     const lined = flatRuns({ runs: top, objects: t.objects }, true, gone);
     const text = rt.plainText(lined);
     const at = objectOffsets(lined);
+    const places: number[] = [];
+    for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 0xfffc) places.push(i);
+    const objAt = new Map<number, number | undefined>();
+    let off = 0;
+    for (const r of lined) { if (r.obj !== undefined) for (let k = 0; k < r.text.length; k++) objAt.set(off + k, r.obj); off += r.text.length; }
     let everything: Map<number, string> | null = null;
     // (what a caption with no reference of its own shows is found once for all the references to it, of which there can be thousands)
     const labels = new Map<number, string>();
@@ -1922,7 +1927,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       let label = labels.get(target);
       if (label === undefined) {
         let again = false;
-        label = labelText(text, target, (i) => { const x = objectAtChar(lined, i); again ||= x !== undefined && t.objects[x]?.kind === 'ref'; return x; }, shown).split(SEQ_HIDDEN_TEXT).join('').trim();
+        label = labelText(text, target, places, (i) => { const x = objAt.get(i); again ||= x !== undefined && t.objects[x]?.kind === 'ref'; return x; }, shown).split(SEQ_HIDDEN_TEXT).join('').trim();
         if (!again) labels.set(target, label);
       }
       shown.set(id, label);
@@ -2056,27 +2061,17 @@ export const FORM_SHADE = '#d9d9d9';
 /** An empty text field's look in Word: five en spaces, shaded. */
 export const EMPTY_FORM = '\u2002'.repeat(5);
 
-/** The object whose character is at an offset. */
-function objectAtChar(runs: TextRun[], offset: number): number | undefined {
-  let at = 0;
-  for (const r of runs) {
-    if (offset < at + r.text.length) return r.obj;
-    at += r.text.length;
+/** A caption's label and number: its paragraph's text from the start through the number at `at`. `places`: where the object characters of the text are, in order. */
+function labelText(text: string, at: number, places: readonly number[], objAt: (i: number) => number | undefined, shown: Map<number, string>): string {
+  // (the text between two objects is taken whole, their places known beforehand: letter by letter, or a search for each, took seconds with thousands of captions)
+  let from = text.lastIndexOf('\n', at - 1) + 1, out = '', lo = 0, hi = places.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (places[mid] < from) lo = mid + 1; else hi = mid; }
+  for (; lo < places.length && places[lo] <= at; lo++) {
+    const id = objAt(places[lo]);
+    out += text.slice(from, places[lo]) + (id !== undefined ? shown.get(id) ?? '' : '');
+    from = places[lo] + 1;
   }
-  return undefined;
-}
-
-/** A caption's label and number: its paragraph's text from the start through the number at `at`. */
-function labelText(text: string, at: number, objAt: (i: number) => number | undefined, shown: Map<number, string>): string {
-  const start = text.lastIndexOf('\n', at - 1) + 1;
-  let out = '';
-  for (let i = start; i <= at; i++) {
-    if (text[i] === OBJECT_CHAR) {
-      const id = objAt(i);
-      out += id !== undefined ? shown.get(id) ?? '' : '';
-    } else out += text[i];
-  }
-  return out;
+  return out + text.slice(from, at + 1);
 }
 
 /** The kinds of caption, with what each counts. */
