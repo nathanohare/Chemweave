@@ -12,7 +12,7 @@ import { mostlyWater, ratioAsOrder } from './exchange';
 import { preferredSolvent, plainChars } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, standsAsShift, type LongNumber } from './long-numbers';
 import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios, isAcidity, shiftsAfter, withoutDelays } from './frequency';
-import { holdsAnotherShift, LABELED_CARBON_BRACKET, outsideBrackets, plainReport, RELAXATION, unreadGroups, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from './shift-labels';
+import { bareNumbers, withoutRangeLabels, holdsAnotherShift, LABELED_CARBON_BRACKET, outsideBrackets, plainReport, RELAXATION, unreadGroups, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from './shift-labels';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -380,9 +380,11 @@ function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
   // ("δC128 (2C)" is a shift with its count, so its δ stays: only a decimal in the brackets is a shift)
   body = body.replace(/δ\s*(?=[HC][-−]?\d+\s*\(\s*[-−]?\d+\.\d)/g, ' ');
   // (a carbon's partners in square brackets, all of protons, "170.5 [H-2, 3.4]", are none of its list)
-  if (nuc === '13C') body = body.replace(/((?:\d\.\d{1,3}|(?:^|[\s,;])\d{2,3})\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?)\[([^[\]]{1,80})\]/g, (w: string, shift: string, inside: string) => { const n = inside.match(/\d{1,3}\.\d{1,3}/g) ?? []; return n.length && n.every((x) => Number(x) < 15) ? shift : w; });
+  const squares: string[] = [];
+  if (nuc === '13C') body = body.replace(/((?:\d\.\d{1,3}|(?:^|[\s,;])\d{2,3})\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?)\[([^[\]]{1,80})\]/g, (w: string, shift: string, inside: string) => { const n = inside.match(/\d{1,3}\.\d{1,3}/g) ?? []; return n.length && n.every((x) => Number(x) < 15) ? (bareNumbers(inside) && squares.push(`[${inside}]`), shift) : w; });
   // (nor are a literature's in the bracket straight after the heading, "(101 MHz, CDCl3) (lit. 77.0)")
   body = body.replace(/^\s{0,3}\(\s{0,3}(?:cf\.?\s{0,3})?(?:lit|literature|reported)(?![A-Za-z])(?:[^()]|\([^()]{0,40}\)){0,300}\)/i, ' ');
+  if (nuc === '13C') body = withoutRangeLabels(body);
   body = withoutGroupLabels(body, nuc === '1H' ? 'H' : 'C');
   body = withoutListLabels(body).replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   // (labels before the shifts of a list, "C 1 171, C 2 60", "C2: 128.4", as the SI Project reads past them: withoutShiftLabels)
@@ -508,7 +510,7 @@ function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
     }
   }
   const shifts = out.peaks.flatMap((p) => [p.lo, p.hi]);
-  const note = longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(body, readAt) });
+  const note = longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(body, readAt), squares });
   if (note) out.longNote = note;
   return out;
 }
