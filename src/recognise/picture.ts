@@ -298,8 +298,47 @@ export function cardPixels(p: Pixels, side: number): Uint8Array {
   }
   const least = 0.02 * n;
   const cards = found.length > 20 ? found : found.filter((_, c) => over[c] >= least);
-  for (let i = 0; i < n; i++) if (tones[gray[i]] && (found.length > 20 || d[i * 4 + 3] < 255 || cards.some((c) => near(c, i)))) on[i] = 1;
+  // (a structure drawn in a card's own gray elsewhere on the page is ink: only what lies where a card does is paper)
+  const card = new Uint8Array(n);
+  if (found.length <= 20) for (let i = 0; i < n; i++) if (tones[gray[i]] && cards.some((c) => near(c, i))) card[i] = 1;
+  const inCard = (i: number) => card[i] === 1;
+  const where = found.length > 20 ? null : areasOf(squares.filter(inCard), inCard, W, p.height);
+  for (let i = 0; i < n; i++) if (tones[gray[i]] && (!where || d[i * 4 + 3] < 255 || (where[i] && card[i]))) on[i] = 1;
   return on;
+}
+
+/** 1 for each pixel in the box round a patch of joined pixels that `holds` is true of, a patch for each of these pixels to start from; a pixel or two more for its soft edge. */
+function areasOf(starts: readonly number[], holds: (i: number) => boolean, w: number, h: number): Uint8Array {
+  const seen = new Uint8Array(w * h), EDGE = 2;
+  // (each box as its corners' steps, added up over the picture at the end: many boxes take no longer than one)
+  const steps = new Int32Array((w + 1) * (h + 1));
+  for (const start of starts) {
+    if (seen[start]) continue;
+    seen[start] = 1;
+    let x1 = w, y1 = h, x2 = 0, y2 = 0;
+    const todo = [start];
+    // bounded: each pixel is put on the list once
+    for (let i = todo.pop(); i !== undefined; i = todo.pop()) {
+      const x = i % w, y = (i - x) / w;
+      if (x < x1) x1 = x;
+      if (x > x2) x2 = x;
+      if (y < y1) y1 = y;
+      if (y > y2) y2 = y;
+      for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < w * h && !seen[j] && holds(j)) { seen[j] = 1; todo.push(j); }
+    }
+    x1 = Math.max(0, x1 - EDGE); y1 = Math.max(0, y1 - EDGE); x2 = Math.min(w, x2 + 1 + EDGE); y2 = Math.min(h, y2 + 1 + EDGE);
+    steps[y1 * (w + 1) + x1]++;
+    steps[y1 * (w + 1) + x2]--;
+    steps[y2 * (w + 1) + x1]--;
+    steps[y2 * (w + 1) + x2]++;
+  }
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y <= h; y++) for (let x = 0; x <= w; x++) {
+    const k = y * (w + 1) + x;
+    steps[k] += (x ? steps[k - 1] : 0) + (y ? steps[k - w - 1] : 0) - (x && y ? steps[k - w - 2] : 0);
+    if (x < w && y < h && steps[k] > 0) out[y * w + x] = 1;
+  }
+  return out;
 }
 
 /** How dark each pixel is as a gray level (0 black, 255 white), over white where it is see-through. */
