@@ -253,10 +253,12 @@ describe('a copied cell whose metal complex was drawn another way round', () => 
     const carbonyl: [At[], Join[]] = [[[14, 0, 6], [28, 0, 8]], [[0, 1, 3]]];
     const carbene: [At[], Join[]] = [[[14, 0, 6], [22, 11, 7], [22, -11, 7], [36, 7, 6], [36, -7, 6], [18, 25, 6], [18, -25, 6]], [[0, 1], [0, 2], [1, 3], [2, 4], [3, 4, 2], [1, 5], [2, 6]]];
     const apart: [At[], Join[]] = [[[14, 0, 6, { charge: -1 }], [28, 0, 7, { charge: 1 }], [42, 0, 6]], [[0, 1, 3], [1, 2]]];
-    const oxide: [At[], Join[]] = [[[14, 0, 8, { charge: -1 }], [28, 0, 7, { charge: 1 }], [42, 0, 6], [28, 12, 6], [28, -12, 6]], [[0, 1], [1, 2], [1, 3], [1, 4]]];
-    const arrow = (z: number): [At[], Join[]] => [[[14, 0, 8], [28, 0, z], [42, 0, 6], [28, 12, 6], [28, -12, 6]], [[1, 0, 1, 'dative'], [1, 2], [1, 3], [1, 4]]];
+    const oxide = (y = 8, z = 7): [At[], Join[]] => [[[14, 0, y, { charge: -1 }], [28, 0, z, { charge: 1 }], [42, 0, 6], [28, 12, 6], [28, -12, 6]], [[0, 1], [1, 2], [1, 3], [1, 4]]];
+    const arrow = (z: number, y = 8): [At[], Join[]] => [[[14, 0, y], [28, 0, z], [42, 0, 6], [28, 12, 6], [28, -12, 6]], [[1, 0, 1, 'dative'], [1, 2], [1, 3], [1, 4]]];
     const amide: [At[], Join[]] = [[[14, 0, 7], [24, 8, 6], [24, -8, 6]], [[0, 1], [0, 2]]];
-    for (const z of [50, 82]) for (const [name, l] of [['amine', amine], ['ether', ether], ['carbonyl', carbonyl], ['carbene', carbene], ['isocyanide', apart], ['N-oxide', oxide], ['N-oxide with an arrow', arrow(7)], ['phosphine oxide with an arrow', arrow(15)]] as const) expect([z, name, same(complex(z, ...l, false), complex(z, ...l, true))]).toEqual([z, name, false]);
+    for (const z of [50, 82]) for (const [name, l] of [['amine', amine], ['ether', ether], ['carbonyl', carbonyl], ['carbene', carbene], ['isocyanide', apart], ['N-oxide', oxide()], ['N-oxide with an arrow', arrow(7)], ['phosphine oxide with an arrow', arrow(15)],
+      // (and their sulfur and selenium kin: Me3P=S, Me3As=S, Me3P=Se and Me3N–S)
+      ...([[16, 15], [16, 33], [34, 15], [16, 7]] as const).flatMap(([y, x]) => [[`${y} on ${x}`, oxide(y, x)], [`${y} on ${x} with an arrow`, arrow(x, y)]] as const)] as const) expect([z, name, same(complex(z, ...l, false), complex(z, ...l, true))]).toEqual([z, name, false]);
     // (an amide's N shares its electron: Sn(NMe2)2Cl2 is tin(IV), a tetrahedron)
     expect(same(complex(50, ...amide, false), complex(50, ...amide, true))).toBe(true);
   });
