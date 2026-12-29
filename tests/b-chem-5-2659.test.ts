@@ -7,7 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc, type Arrow, type Entity, type Shape } from '../src/model';
 import { emptyTable } from '../src/table';
-import { Editor } from '../src/editor/editor';
+import { applyCharge, Editor } from '../src/editor/editor';
 import { POINTS } from '../src/editor/arrange';
 import { tableContents } from '../src/editor/table-figs';
 import { withTiedText } from '../src/editor/attached';
@@ -101,12 +101,33 @@ describe('small faults in drawing and editing', () => {
     // (a highlighter over it, one beside it, and a pen line across it)
     expect([round([[90, 101], [107, 99], [125, 101]], 'highlighter'), round([[90, 85], [125, 85], [125, 115]], 'highlighter'), round([[90, 104], [125, 98]])]).toEqual([true, false, false]);
   });
+  it('a long stroke round many atoms is looked at quickly', () => {
+    const doc = new Doc();
+    let ink = 0;
+    doc.edit('Draw', () => {
+      const ids = Array.from({ length: 5000 }, (_, k) => doc.addAtom((k % 70) * 14, Math.floor(k / 70) * 14).id);
+      for (let k = 1; k < 5000; k++) doc.addBond(ids[k - 1], ids[k], 1);
+      ink = doc.addShape(inkShape({ tool: 'pen', width: 1, color: '#000000', pts: Array.from({ length: 40000 }, (_, k) => ({ x: 483 + 700 * Math.cos((k * Math.PI) / 20000), y: 500 + 720 * Math.sin((k * Math.PI) / 20000) })) } as never)!).id;
+    });
+    const items = schemeItems(doc, plainMeasure(doc));
+    let got: number[] = [];
+    expect(quick(() => { got = [...shapesRound(doc, items).values()].flat(); })).toBeLessThan(3000);
+    expect(got).toEqual([ink]);
+  });
   it('a label with a mass number and a charge is that isotope\'s ion, argon\'s and praseodymium\'s too', () => {
     // (mass numbers of the only stable praseodymium and the most abundant argon: IUPAC, Isotopic Compositions of the Elements 2009, Pure Appl. Chem. 2011, 83, 397)
     for (const [t, z, mass] of [['⁴⁰Ar⁺', 18, 40], ['¹⁴¹Pr⁺', 59, 141]] as const) {
       const a = labeled(t);
       expect([a.z, a.isotope, a.charge, a.label], t).toEqual([z, mass, 1, null]);
     }
+    // (with a look of its own too, and over a circled minus, which takes the new charge)
+    const pr = labeled('¹⁴¹Pr⁺', '.../..');
+    expect([pr.z, pr.isotope, pr.charge, pr.label]).toEqual([59, 141, 1, null]);
+    const doc = new Doc(), ed = editorOf(doc);
+    let id = 0;
+    doc.edit('Draw', () => { id = doc.addAtom(0, 0, 8).id; applyCharge(doc, id, -1, true, () => ({ x: 8, y: -8 })); });
+    doc.edit('Label', () => ed.applyTypedLabel(id, '⁴⁰Ar⁺'));
+    expect([doc.atoms.get(id)!.charge, [...doc.shapes.values()].map((s) => s.symbol)]).toEqual([1, ['CirclePlus']]);
     // (typed with no mass, the aryl group as before)
     expect(labeled('Ar').label).toBe('Ar');
   });

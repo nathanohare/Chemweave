@@ -7,7 +7,7 @@ import type { Vec } from '../geom';
 import { distToSegment, inPolygon, rectContains, sub, turnAbout, turnedCorners } from '../geom';
 import { isHidden } from '../live/visible';
 import { arrowMid, boxOf, shapeMid, shapeTurn } from '../objects';
-import { inkLine, pagePenOf } from '../design/ink';
+import { inkLine, isHighlighterInk } from '../design/ink';
 import { bracketRegions } from './polymer';
 import { moveItemShape, reactionSteps, ROLES, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
@@ -18,6 +18,12 @@ import { plainText } from '../richtext';
 
 /** A closed shape drawn round things: a box, an oval or a design shape, not a picture, a table, a line, a ring's fill, an orbital or a frame. */
 const outlines = (s: Shape): boolean => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && !s.frame && !s.holder && !s.pin && !s.orb && !isDataFrame(s);
+
+/** A long stroke by some hundreds of its points, its ends among them: enough to tell what it goes round, however many structures it is asked for. */
+const thinned = (pts: readonly Vec[]): readonly Vec[] => {
+  const n = Math.ceil(pts.length / 500);
+  return n > 1 ? pts.filter((_, i) => i % n === 0 || i === pts.length - 1) : pts;
+};
 
 /** Does a stroke go round `p`: seven tenths of the way at least, so a circle left open or drawn past its start or twice does, and an underline, a check mark or an L does not? */
 const goesRound = (pts: readonly Vec[], p: Vec): boolean => {
@@ -53,7 +59,7 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
     // (a pen or highlighter stroke holds what its line goes round, and a highlighter's what it is drawn over, not all of its box)
     const ink = inkLine(s), mid = shapeMid(s), turn = shapeTurn(s);
     if (!ink) { regions.push({ shapes: [s], poly: turnedCorners(s, mid, turn) }); continue; }
-    const pts = ink.pts.map((q) => turnAbout(q, mid, turn)), half = pagePenOf({ clear: s.transparency }) === 'highlighter' ? ink.width / 2 : 0;
+    const pts = thinned(ink.pts).map((q) => turnAbout(q, mid, turn)), half = isHighlighterInk(s) ? ink.width / 2 : 0;
     regions.push({ shapes: [s], poly: turnedCorners(s, mid, turn), has: (p) => goesRound(pts, p) || (half > 0 && marked(pts, half, p)) });
   }
   if (!regions.length) return out;

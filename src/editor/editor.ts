@@ -2347,7 +2347,11 @@ export class Editor {
           for (const id of pinned.arrows) ids.arrows.add(id);
           const tied = withTiedText(doc, { ...ids, leftOut: undefined });
           // (not the chiral flag of a ring copied open)
-          const open = new Set([...ids.leftOut ?? []].flatMap((b) => [...doc.fragmentOf(doc.bonds.get(b)?.a1 ?? -1)]));
+          const open = new Set<number>();
+          for (const b of ids.leftOut ?? []) {
+            const at = doc.bonds.get(b)?.a1;
+            if (at !== undefined && !open.has(at)) for (const x of doc.fragmentOf(at)) open.add(x);
+          }
           const shapes = new Set([...tied.shapes].filter((id) => { const s = doc.shapes.get(id); return !s || !isChiralFlag(s) || !s.pin?.ref.some((x) => open.has(x)); }));
           const part = copiedDrawing(this.doc, { ...tied, shapes, leftOut: ids.leftOut });
           const pb = part.bounds();
@@ -10520,7 +10524,8 @@ export class Editor {
     // (and so with its charge: ⁴⁰Ar⁺ and ¹⁴¹Pr⁺ are the element's ions, not an aryl or a propyl cation)
     const ion = heavy && /^([A-Z][a-z]?)([+\-−])$/.exec(text), named = !!ion && (ion[1] === 'Ar' || NICKNAMES[ion[1]] !== undefined);
     this.labelByRule(id, named ? ion[1] : text, asElement || !!heavy);
-    if (named) this.doc.updateAtom(id, { charge: ion[2] === '+' ? 1 : -1 });
+    // (a circled sign it has takes the new charge, as one set by hand does)
+    if (named) applyCharge(this.doc, id, ion[2] === '+' ? 1 : -1, false, (a, size) => this.openSpot(a, size, true).at);
     const now = this.doc.atoms.get(id);
     // (an attachment point labeled is that atom or group, a point no more, which would hide the label)
     if (was?.attach) this.doc.updateAtom(id, { attach: undefined, attachNum: undefined });
@@ -10536,7 +10541,8 @@ export class Editor {
       else if (heavy && now.z !== owner) this.doc.updateAtom(id, { z: owner });
     }
     const a = this.doc.atoms.get(id);
-    if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
+    // (not such an ion's: written out, Pr+ would be a propyl cation again)
+    if (keepText && !named && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
     if (heavy) this.doc.updateAtom(id, { isotope: heavy.mass });
   }
 

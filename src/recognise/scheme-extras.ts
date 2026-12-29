@@ -459,7 +459,7 @@ const NEEDS_3 = /(^|[^A-Za-z0-9)])(CrO|PPh|(Li|Na|K|Rb|Cs|Ag|Tl|\(NH4\))2CO|(Li|
 /** A silanol or silyl ether whose Si has its three groups, "Me3SiOH", "Ph2tBuSiOH", "MeEtPhSiOH", "MeH2SiOMe", and no more; not CH3SiOEt, whose 3 is of its CH3. */
 const THREE_ON_SI = /(?:(?:^|[^H]|(?:^|[^C])H)3|2(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H)|(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H)(?:(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H)2|(?:Me|Et|Ph|[in]?Pr|[istn]?Bu|Bn|Vi|Cy|H){2}))SiO[inst]?[A-Z][a-z]?$/;
 /** What goes on after two alkoxides on P or Si: a halogen, an H at the end or an amine (POiPr2Cl, POtBu2NiPr2), not a reagent of its own (Ph2POiPr,CuI and Ph2POiPr,THF). */
-const ON_P = /^(?:(?:Cl|Br|I|F)(?![A-Za-z\d])|H$|N(?:H2|Me2|Et2|iPr2)(?![A-Za-z\d]))/;
+const ON_P = /^(?:(?:Cl|Br|I|F)(?![A-Za-z\d+\-−⁻])|H$|N(?:H2|Me2|Et2|iPr2)(?![A-Za-z\d]))/;
 /**
  * A word read as a chemist wrote it. The text reader knows English, not formulas: it reads a
  * subscript as a comma (CO,Me, Et,O), chlorine's l as I (HCI, CICO,Et) and O beside a subscript as

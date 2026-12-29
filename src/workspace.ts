@@ -2100,7 +2100,7 @@ export class Workspace {
    */
   labelsReady(tab: Tab, slides?: readonly number[]): Promise<boolean> {
     if (tab.deck) {
-      const deck = tab.deck, on = () => slides ?? deck.slides.map((_, i) => i);
+      const deck = tab.deck, on = () => slides?.filter((i) => deck.slides[i]) ?? deck.slides.map((_, i) => i);
       // (in Slide Master view, copies of the slides as they are saved: a drawing style picked there may redraw their structures)
       return masterLabelsReady(deck, stereoReady(deck.inMasterView ? deck.asSaved(() => on().map((i) => frozenCopy(deck.docOf(i)))) : on().map((i) => deck.docOf(i))));
     }
