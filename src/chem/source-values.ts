@@ -491,6 +491,8 @@ const STRENGTHS = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//g;
 const PART_OF_IT = /\(\s?(?!100(?:\.0+)? ?(?:wt\.? ?)?%)\d{1,3}(?:\.\d{1,3})?(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?(?:wt\.? ?)?%,? ?(?:w\/w ?|by (?:weight|volume) ?)?(?:aq(?:ueous)?(?![a-z])|w\/v|wt\/vol|v\/v|in [a-z])/i;
 /** The same after a value with no brackets: "1.07 for a 10% solution", "1.07 g/mL, 10% aq."; not the next value's label, "10% solution: 1.03". */
 const LOOSE_SOLUTION = /^(?:[^;:]{0,40}?[^;:\d.])?(?!100(?:\.0+)? ?%)\d{1,3}(?:\.\d{1,3})? ?% ?(?:w\/[wv] ?|by weight ?)?(?:aq(?:ueous)?|solutions?|solns?)\b(?! ?[:=]| \w{1,12}:)/i;
+/** What a density is said to be for, less than pure: "1.23 for 70 wt% solution", "1.18 for 37% HCl", "1 at 68 °F for 60% slurry"; "1.84 for 98% H2SO4" and "for 90% purity" are how pure it is. */
+const FOR_STRENGTH = /^[^;:,]{0,60}?\bfor (?:an? )?(?!(?:9[5-9]|100)(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?%)\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt|vol)\.? ?)?% ?(?!pur|grade|of\b)[a-z]/i;
 const IN_BRACKETS = /\([^()]{0,100}\)|\[[^[\]]{0,100}\]/g;
 /** Words with a salt's ending that name none: "/estimate/", "/approximate value/". */
 const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|intermediate|immediate|moderate|(?:in)?accurate|separate|appropriate|alternate|ultimate|calculate|evaluate|extrapolate|interpolate|saturate|evaporate|indicate|(?:du|tri)plicate|replicate|certificate|composite|opposite|(?:in)?definite|(?:in)?finite|website|despite|inside|outside|beside|provide|guide)$/;
@@ -511,7 +513,7 @@ export function anotherSubstance(after: string, name = ''): boolean {
 /** The same for a density, which may only name a solution's strength: "1.07 (10% aq.)", "1.07 (1 M)". After a melting point such a remark is what it was recrystallized from, "120 °C (from 50% aq. EtOH)". */
 export function anotherDensity(text: string, name = ''): boolean {
   const pure = OWN_PURE.exec(text), after = pure ? pure[0] : text;
-  return anotherSubstance(after, name) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution);
+  return anotherSubstance(after, name) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || FOR_STRENGTH.test(after) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution);
 }
 /** A value said to be the pure compound's, up to the next value with a unit, whose remarks are its own: the " (pure)" of "0.98 g/mL (pure), 1.07 g/mL (1 M)". */
 const OWN_PURE = /^[^;,%/]{0,40}\b(?:pure|neat|undiluted|anhydrous)\b[^;,%/]{0,40}(?:, ?[^;,()%]{1,20}\))?(?=, ?(?:[<>~≈] ?)?\d{1,4}(?:\.\d{1,6})? ?k?g ?\/)/i;

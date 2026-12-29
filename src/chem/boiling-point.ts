@@ -226,7 +226,7 @@ const AFTER_COMMA = /(?:, ?(?:and )?| and )\(?(?:(?:at|@|about|approx[a-z]{0,8}\
 /** The pressures a text has after a comma, not the "013 hPa" of "1,013 hPa"; the "10 mm Hg" of "sample 2, 10 mm Hg" is one. */
 const afterCommas = (text: string): RegExpExecArray[] => [...text.matchAll(AFTER_COMMA)].filter((m) => !(/\d/.test(text.charAt(m.index - 1)) && /^,\d{3}(?!\d)/.test(m[0])));
 /** What a vapor pressure was measured at, straight after it: " at 25 °C", " (approx. 25 °C)", " @ 20-25 °C", " at room temperature", with the same in another unit, " at 25 °C (77 °F)". */
-const MEASURED_AT = /^ ?(?:(?:at|@) ?|\( ?(?:(?:at|@) ?)?)(?:(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?(?:(\d{1,3}(?:\.\d{1,3})?)(?: ?(?:to|[-–−]) ?\d{1,3}(?:\.\d{1,3})?)? ?(?:°|deg[a-z.]{0,5})? ?([CFK])\b(?: ?\( ?\d{1,3}(?:\.\d{1,3})? ?(?:°|deg[a-z.]{0,5})? ?[CFK] ?\))?|(?:room|ambient) temp[a-z]{0,8}\.?|r\.? ?t\b\.?)\)?/i;
+const MEASURED_AT = /^ ?(?:(?:at|@) ?|\( ?(?:(?:at|@) ?)?)(?:(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?(?:([-−]?\d{1,3}(?:\.\d{1,3})?)(?: ?(?:to|[-–−]) ?[-−]?\d{1,3}(?:\.\d{1,3})?)? ?(?:°|deg[a-z.]{0,5})? ?([CFK])\b(?: ?\( ?[-−]?\d{1,3}(?:\.\d{1,3})? ?(?:°|deg[a-z.]{0,5})? ?[CFK] ?\))?|(?:room|ambient) temp[a-z]{0,8}\.?|r\.? ?t\b\.?)\)?/i;
 /**
  * The text without vapor pressures given beside a boiling point, ", 10 mm Hg at 25 °C" and any after it, ", 20 mm Hg at 30 °C": a
  * pressure after a comma with room temperature or less (to 30 °C) after it, well below the boiling point. Not where that
@@ -239,7 +239,7 @@ function withoutVaporAt(text: string): string {
     if (!at) continue;
     const after = text.slice(end + at[0].length, end + at[0].length + 80), next = /^ ?[,(/[]? ?/.exec(after)![0].length, own = pressureAtStart(after.slice(next));
     if (/^\)? ?[,(/=]? ?(?:at\b|@|under\b|or\b)/i.test(after) || (own && !MEASURED_AT.test(after.slice(next + own.length)))) continue;
-    const c = at[1] === undefined ? 25 : toC(Number(at[1]), at[2].toUpperCase());
+    const c = at[1] === undefined ? 25 : toC(toNum(at[1]), at[2].toUpperCase());
     // (one right after another vapor pressure is one too, whatever it was measured at below the boiling point)
     const again = done > 0 && !text.slice(done, m.index).trim() && c < boils;
     if (!again) {
@@ -272,7 +272,11 @@ export function onePressureEach(text: string): string {
     if (m && FOR_NEXT.test(between.slice(m.index + m[0].length))) out = `${out.slice(0, from + m.index)}; ${out.slice(from + m.index + /^(?:, ?(?:and )?| and )/i.exec(m[0])![0].length)}`;
   }
   // "50 °C at 10 mm Hg; 760 mm Hg; 100 °C" as "...; 760 mm Hg: 100 °C": a normal pressure alone is the next one's where the one before has its own
-  const parts = withoutVaporAt(out).split(';'), alone = (s: string) => { const t = s.trim().replace(/^(?:b\.? ?p\.?|boiling point) ?[:=]? ?/i, ''), p = pressureAtStart(t); return !!p && p.length === t.length && nearNormal(p.mmHg); };
+  const parts = withoutVaporAt(out).split(';'), alone = (s: string) => {
+    const t = s.trim().replace(/^(?:b\.? ?p\.?|boiling point) ?[:=]? ?/i, ''), p = pressureAtStart(t);
+    // ("10⁵ Pa" is one too)
+    return p ? p.length === t.length && nearNormal(p.mmHg) : RAISED_BEFORE.exec(`${t}:`)?.index === 0 && nearNormal(raisedBefore(`${t}:`) ?? 0);
+  };
   out = parts.map((s, i) => {
     if (i === parts.length - 1) return s;
     const mine = alone(s) && TEMPERATURE_FIRST.test(parts[i + 1].trim()) && !pressureIn(parts[i + 1]) && (i === 0 || (parts[i - 1].search(TEMPERATURE) >= 0 && pressureIn(parts[i - 1]) !== null));

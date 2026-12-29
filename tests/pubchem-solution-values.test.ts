@@ -63,9 +63,12 @@ describe('boiling points from PubChem', () => {
     expect(got.ofSolution).toEqual({ meltingPoint: ['-15 °C (37% in water)'], boilingPoint: ['100 °C'], density: got.density });
     expect(got.density).toHaveLength(3);
     // (the strength after the value, with no brackets)
-    const loose = { Density: ['1.23 for 70% solution', '1.07 g/mL, 10% aq.'] };
-    expect((await compound(loose)).ofSolution?.density).toEqual(loose.Density);
-    expect(await field(loose, 'Density')).toBeUndefined();
+    for (const Density of [['1.23 for 70% solution', '1.07 g/mL, 10% aq.', '1.23 for 70 wt% solution'], ['1.18 for 37% HCl', '1 at 68 °F for 60% slurry']]) {
+      expect((await compound({ Density })).ofSolution?.density).toEqual(Density);
+      expect(await field({ Density }, 'Density')).toBeUndefined();
+      expect((await bench({ Density })).density).toBeUndefined();
+    }
+    expect(await field({ Density: ['1.84 g/mL for 98% grade'] }, 'Density')).toBe('1.84 g/mL for 98% grade');
     const own = { Density: ['0.98 g/mL (99%); 1.07 for a 10% solution'] };
     expect((await compound(own)).ofSolution).toBeUndefined();
     expect(await field(own, 'Density')).toBe(own.Density[0]);
