@@ -3,7 +3,7 @@ Fixed: Structures: A t-Bu or i-Pr typed with its hyphen on a Cp ring's carbon no
 Fixed: Canvas: Lone Pair no longer turns a neutral boron with three bonds, or a boron radical, into a borohydride.
 Fixed: Canvas: Check Arrows says so when an arrow gives NH4+, HNMe3+ or OH3+ a bond it has no room for, or when more arrows start at a labeled amine than it has lone pairs.
 Fixed: Canvas: A curved arrow drawn from the middle of a C=C that is bonded to a metal starts at that bond.
-Fixed: Canvas: A vapor pressure range written with powers of ten, such as 1.0e+2 - 2.0e+3 Pa, is read with its real low end.
+Fixed: Analysis: A vapor pressure range written with powers of ten, such as 1.0e+2 - 2.0e+3 Pa, is read with its real low end.
 Fixed: Analysis: An ORCA output is read past a dummy or ghost atom, not only up to it.
 Fixed: Analysis: Hückel Values give a stabilized ylide drawn P=C or S=C, or an iminophosphorane, the same π electrons as one drawn with charges.
 Fixed: Canvas: Turning a chair or boat keeps the R or S of a stereocenter on its C=C or C=N group at every place on the ring.
