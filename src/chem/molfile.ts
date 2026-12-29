@@ -712,6 +712,15 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
 }
 
 /**
+ * The repeat groups without the hydrogens bonded to nothing that lie in their brackets and aren't among these atoms: such a one is
+ * no part of what the brackets repeat, so the chain is written with its count, not as one unit for want of it.
+ */
+function withoutStrayH(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): readonly RepeatGroup[] {
+  const mine = new Set(atomIds), stray = (id: number) => !mine.has(id) && looseH(doc, id);
+  return groups.map((g) => (g.inner.some(stray) ? { ...g, inner: g.inner.filter((id) => !stray(id)) } : g));
+}
+
+/**
  * These atoms, with the hydrogens their stereocentres are read by where those were left out (hydrogensReadBy), and
  * those left out of a repeat group taken otherwise whole (hydrogensOfGroups).
  */
@@ -732,10 +741,8 @@ function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>, groups: readon
  * past 999 atoms or bonds, which V2000 can't count.
  */
 export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross'> = {}): MolExport {
-  // (brackets marked ‡, • or with a charge repeat nothing: a molfile has no place for them. A hydrogen bonded to nothing that lies in a
-  // pair and isn't written is no part of what it repeats: the chain is written with its count)
-  const written = new Set(ids);
-  const groups = ids.length ? withoutIons(visibleRepeatGroups(doc)).map((g) => ({ ...g, inner: g.inner.filter((id) => written.has(id) || !looseH(doc, id)) })) : [];
+  // (brackets marked ‡, • or with a charge repeat nothing: a molfile has no place for them)
+  const groups = ids.length ? withoutStrayH(doc, ids, withoutIons(visibleRepeatGroups(doc))) : [];
   // (before its repeat groups are looked at: one with a hydrogen left out isn't whole)
   if (groups.length) ids = withHydrogensReadBy(doc, ids, groups);
   const x = groups.length ? expandNumbered(doc, ids, groups, undefined, o.species) : null;
@@ -775,9 +782,9 @@ export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: Mol
  */
 export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: MolfileOptions = {}, groupsIn: readonly RepeatGroup[] = visibleRepeatGroups(doc)): MolExport {
   // (brackets marked ‡, • or with a charge repeat nothing: they are no part of what is drawn out)
-  const groups = withoutIons(groupsIn);
-  if (!groups.length) return toMolfile(doc, atomIds, '', opts);
-  const ids = withHydrogensReadBy(doc, atomIds, groups);
+  const given = [...atomIds], groups = withoutStrayH(doc, given, withoutIons(groupsIn));
+  if (!groups.length) return toMolfile(doc, given, '', opts);
+  const ids = withHydrogensReadBy(doc, given, groups);
   const x = expandNumbered(doc, ids, groups, undefined, opts.species);
   const mine = new Set(ids);
   const left = (x ? x.left : groups.filter((g) => g.inner.some((id) => mine.has(id)))).some((g) => g.count !== null && g.count !== 1);

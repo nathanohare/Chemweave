@@ -28,7 +28,7 @@ import { atomStereoPlace, atomStereoText, setStereoText, stereoTags } from '../s
 import { stereoLook } from '../src/chem/stereo-look';
 import { smilesMolblock } from '../src/chem/smiles-molfile';
 import { bracketCharge } from '../src/text/charge-digits';
-import { savedMolfile, toMolfile } from '../src/chem/molfile';
+import { drawnOutMolfile, savedMolfile, toMolfile } from '../src/chem/molfile';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 window.requestAnimationFrame = () => 0;
@@ -261,6 +261,8 @@ describe('stereocenters and hydrogens', () => {
     // (a molfile of the chain has the repeat unit three times: C1 and C4 with C2 and C3 between them, eight carbons)
     const carbons = (ids: number[]) => (savedMolfile(doc, ids, '').molblock.match(/^.{30} C  /gm) ?? []).length;
     expect(carbons([...chain, own])).toBe(8);
+    const out = drawnOutMolfile(doc, [...chain, own]);
+    expect([out.repeatLeft, (out.molblock.match(/ C  /g) ?? []).length]).toEqual([undefined, 8]);
     const ed = editorOf(doc);
     ed.sel = { ...ed.sel, atoms: new Set(chain) };
     const { took } = ed.cutTargets();
