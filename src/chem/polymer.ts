@@ -9,6 +9,7 @@ import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '..
 import { labelGraph } from './labels';
 import { ENGINE_SKIPPED } from './client';
 import { isHidden } from '../live/visible';
+import { looseH } from './ring-views';
 
 /**
  * A ligand's donor atom, an end of a chelate on a metal: N, O, P, S, As or Se, drawn as the
@@ -562,6 +563,15 @@ export function leftNumbered(x: RepeatExpansion | null, groups: readonly RepeatG
 }
 
 /**
+ * The repeat groups without the hydrogens bonded to nothing that lie in their brackets and aren't among these atoms: such a one is
+ * no part of what the brackets repeat, so the chain is written with its count, not as one unit for want of it.
+ */
+export function withoutStrayH(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): readonly RepeatGroup[] {
+  const mine = atomIds instanceof Set ? atomIds as ReadonlySet<number> : new Set(atomIds), stray = (id: number) => !mine.has(id) && looseH(doc, id);
+  return groups.map((g) => (g.inner.some(stray) ? { ...g, inner: g.inner.filter((id) => !stray(id)) } : g));
+}
+
+/**
  * A structure with each numbered repeat group (a Multiple Group, labeled 3) drawn out in full, so
  * that the molecule is the one the label says and every property of it (formula, mass, SMILES,
  * name, CAS number, NMR) is of that one molecule. A group with two bonds crossing its brackets is
@@ -590,7 +600,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     return n;
   };
   // (brackets marked ‡, • or with a charge repeat nothing, nor do they take an ion typed inside a repeat they lie across, whoever asks)
-  const mine = withoutIons(groups).filter((g) => unitOf(g, ids));
+  const mine = withoutStrayH(doc, ids, withoutIons(groups)).filter((g) => unitOf(g, ids));
   // (the ions typed as text inside each group, copied with its unit (speciesDrawnOut), and the text boxes they are: with a
   // cap of their own, so a structure that can be drawn out still is with the ion each unit needs. So have the ions drawn there with no
   // bond, which the typed ones are once a file written here is opened. A group marked 1 is the drawing as it is, and has none)

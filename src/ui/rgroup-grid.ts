@@ -549,8 +549,9 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     const n = plain(name), customs = n ? among.filter((c) => c.is.kind === 'custom' && c.is.name.trim()) : [];
     return customs.find((c) => plain(nameOf(c)) === n) ?? (n.includes('(') ? undefined : customs.find((c) => unbracketed(nameOf(c)) === n));
   };
-  const placesFor = (header: readonly string[] | null, lines: readonly (readonly string[])[], col0: number): Place[] => {
-    const width = Math.max(...lines.map((l) => l.length)), extra = shown(), first = 1 + labels.length, taken = new Set<number>();
+  // (`width`: the block's columns, those of rows left out past the end of the table too, which its alignment with the table goes by)
+  const placesFor = (header: readonly string[] | null, lines: readonly (readonly string[])[], col0: number, width = lines.reduce((w, l) => Math.max(w, l.length), 0)): Place[] => {
+    const extra = shown(), first = 1 + labels.length, taken = new Set<number>();
     let room = CUSTOM_MAX - extra.filter((c) => c.is.kind === 'custom').length;
     const used = (k: number) => lines.some((l) => l[k]);
     const own = (col: Col): Place => { taken.add(col.id); return { to: 'own', col }; };
@@ -608,9 +609,10 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     const header = lines.length > 1 && (col0 <= labels.length ? isHeader(lines[0], labels, col0) : named(lines[0])) ? lines[0] : null;
     if (header) lines = lines.slice(1);
     // (those past the end of the table go first: a column with nothing in the rest isn't made, and a whole sheet's rows aren't gone through)
+    const width = lines.reduce((w, l) => Math.max(w, l.length), 0);
     const left = Math.max(0, row0 + lines.length - ROWS_MAX);
     if (left) lines = lines.slice(0, lines.length - left);
-    const places = placesFor(header, lines, col0);
+    const places = placesFor(header, lines, col0, width);
     const all = rows.slice();
     while (all.length < row0 + lines.length) all.push(blankRow());
     lines.forEach((cells, i) => {

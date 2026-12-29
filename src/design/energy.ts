@@ -1615,7 +1615,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
           // (an atom a label was drawn out as is of no stored molecule, so it says nothing of which are whole)
           const pieceAt = (id: number | null | undefined) => (id == null ? undefined : pieceOf.get(id));
           const inG = new Set(g.atoms.flatMap((x) => pieceAt(h.get(x)) ?? []));
-          return inG.size > 0 && [...h].every(([x, id]) => { const p = pieceAt(id); return p === undefined || fragOf.get(x) === g || !inG.has(p); });
+          // (or two or more atoms its labels were drawn out as, with all the stored ones deleted; one alone may be on a molecule of yours)
+          return (inG.size > 0 || g.atoms.filter((x) => h.has(x)).length > 1) && [...h].every(([x, id]) => { const p = pieceAt(id); return p === undefined || fragOf.get(x) === g || !inG.has(p); });
         };
         for (const [g, n] of [...count]) if (2 * n <= g.atoms.length && ((2 * n <= h.size && !whole(g)) || !g.atoms.some((x) => h.has(x) && atPlot(doc.atoms.get(x)!)))) count.delete(g);
         for (const [g, n] of count) if (n > (most.get(g)?.n ?? 0)) most.set(g, { i, n });

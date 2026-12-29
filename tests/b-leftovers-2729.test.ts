@@ -1,0 +1,125 @@
+// @vitest-environment jsdom
+//
+// Small faults left from earlier reviews (coordinators #2729, #2731 and #2732). Each failed before its fix. No chemistry
+// value is taken from the code under test: a structure is compared with the same one drawn another way, or counted by hand.
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import { afterEach, describe, expect, it } from 'vitest';
+import { countElectrons } from '../src/chem/electrons';
+import { plainMeasure } from '../src/chem/reaction';
+import { cxSmiles, isReactionSmiles } from '../src/chem/reaction-io';
+import { atomWarnings } from '../src/chem/warnings';
+import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
+import { looksLikeChemistry } from '../src/io/clipboard';
+import { copiedIds } from '../src/io/extract-drawing';
+import { saltMolfile } from '../src/library/structures';
+import { Doc, type BondDisplay } from '../src/model';
+import { bracketsAround } from '../src/objects';
+import { htmlToRich } from '../src/text/html';
+import { ROWS_MAX, rGroupGrid } from '../src/ui/rgroup-grid';
+
+const L = 14.4;
+afterEach(() => { document.body.replaceChildren(); });
+
+describe('Electron Count of an N2 label with a double bond to an O and an ionic bond to a metal', () => {
+  it('counts the ligand the warning names', () => {
+    const on = (display: BondDisplay) => {
+      const doc = new Doc();
+      let fe = 0, n = 0;
+      doc.edit('Draw', () => { fe = doc.addAtom(0, 0, 26).id; n = doc.addAtom(20, 0, 6, { label: 'N2' }).id; doc.addBond(n, fe, 1, display); doc.addBond(n, doc.addAtom(40, 0, 8).id, 2); });
+      return { count: countElectrons(doc, fe).map((m) => [m.electrons, m.oxidation, m.ligands.map((l) => [l.l, l.x, l.z])]), warned: atomWarnings(doc, doc.atoms.get(n)!) };
+    };
+    // (N2O gives a metal its end nitrogen's pair, L: [Ru(NH3)5(N2O)]2+, J. Chem. Soc. D 1970, 819)
+    expect(on('ionic')).toEqual(on('dative'));
+    expect(on('ionic').count[0][2]).toEqual([[1, 0, 0]]);
+  });
+  it('still counts nothing for an ion beside the metal', () => {
+    const doc = new Doc();
+    let fe = 0;
+    doc.edit('Draw', () => { fe = doc.addAtom(0, 0, 26).id; doc.addBond(fe, doc.addAtom(20, 0, 17, { charge: -1 }).id, 1, 'ionic'); });
+    expect(countElectrons(doc, fe).flatMap((m) => m.ligands)).toEqual([]);
+  });
+});
+
+/** Butane with its two middle carbons in brackets labeled 3: eight carbons in all. */
+function chainInBrackets(more: (doc: Doc, chain: number[]) => void): { doc: Doc; chain: number[] } {
+  const doc = new Doc(), chain: number[] = [];
+  doc.edit('Draw', () => {
+    for (let k = 0; k < 4; k++) { chain.push(doc.addAtom(k * 12.5, k % 2 ? 7.2 : 0).id); if (k) doc.addBond(chain[k - 1], chain[k]); }
+    more(doc, chain);
+    for (const s of bracketsAround({ x1: 6, y1: -14, x2: 31, y2: 14 }, 'square', { pad: 0 } as never)) doc.addShape(s);
+    doc.updateShape([...doc.shapes.keys()][1], { repeat: '3' });
+  });
+  return { doc, chain };
+}
+
+describe('repeat brackets round a hydrogen the structure is taken without', () => {
+  it('are copied when the hydrogen has a hydrogen bond to another structure', () => {
+    let own = 0, o = 0;
+    const { doc, chain } = chainInBrackets((d, c) => {
+      own = d.addAtom(12.5, 12, 1).id; d.addBond(c[1], own);
+      o = d.addAtom(12.5, 40, 8).id; d.addBond(own, o, 1, 'hydrogen');
+    });
+    const got = copiedIds(doc, { atoms: new Set(chain), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+    expect([got.atoms.has(own), got.atoms.has(o), got.shapes.size]).toEqual([true, false, 2]);
+  });
+  it('repeat the chain in the Compound Library too when the hydrogen is bonded to nothing', () => {
+    const { doc, chain } = chainInBrackets((d) => { d.addAtom(18, -10, 1); });
+    const carbons = (forFile: boolean) => (saltMolfile(doc, { atoms: chain, ions: [] }, forFile).match(/^.{30} C  /gm) ?? []).length;
+    expect([carbons(false), carbons(true)]).toEqual([8, 8]);
+    // (and the brackets are kept with it)
+    expect(saltMolfile(doc, { atoms: chain, ions: [] }, true)).toMatch(/M {2}STY.*MUL/);
+  });
+});
+
+describe('an energy diagram\'s species of two molecules whose first atoms were all deleted by hand', () => {
+  it('keeps what their labels were drawn out to', () => {
+    const t = new Doc();
+    t.edit('d', () => [0, 1].forEach((i) => { const a = [0, 1, 2].map((j) => t.addAtom(i * 80 + j * L, (j % 2) * 4).id); t.addBond(a[0], a[1]); t.addBond(a[1], a[2]); }));
+    const doc = new Doc(), d: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 300, h: 160, paths: [{ name: '', color: '#000000', points: [{ label: 'S0', g: 0, drawn: t.contents() }, { label: 'TS1', g: 20, ts: true }] }] } as EnergyData;
+    const id = doc.edit('e', () => putEnergy(doc, plainMeasure(doc), d, { x: 100, y: 100 }));
+    const mine = [...doc.shapes.get(id)!.frame!.speciesAtoms![0]];
+    const grow = (on: number, n: number) => { const more: number[] = []; let last = on; for (let i = 0; i < n; i++) { const p = doc.atoms.get(last)!, a = doc.addAtom(p.x + 10, p.y + (i % 2 ? 6 : -6)); doc.addBond(last, a.id); more.push(a.id); last = a.id; } return more; };
+    let made: number[][] = [];
+    // (as Expand Label does: the new atoms are listed with the species)
+    doc.edit('Expand Label', () => {
+      made = [grow(mine[2], 2), grow(mine[5], 2)];
+      const f = doc.shapes.get(id)!.frame!, all = [...mine, ...made.flat()];
+      doc.updateShape(id, { frame: { ...f, atoms: [...new Set([...f.atoms, ...all])], speciesAtoms: [all, ...f.speciesAtoms!.slice(1)] } });
+    });
+    doc.edit('Delete', () => { for (const a of mine) doc.removeAtom(a); });
+    doc.edit('Draw', () => { for (const m of made) grow(m[1], 2); });
+    doc.edit('re', () => putEnergy(doc, plainMeasure(doc), doc.shapes.get(id)!.energy!, { x: 100, y: 100 }, id));
+    // (two molecules of four carbons, still the species')
+    expect(doc.shapes.get(id)!.frame!.speciesAtoms![0]).toHaveLength(8);
+    expect(doc.atoms.size).toBe(8);
+  });
+});
+
+describe('rows of different widths pasted past the end of an R-Group Table', () => {
+  it('go into the columns they would if all the rows fitted', () => {
+    const notes = (rows: number) => {
+      const g = rGroupGrid(['R1'], [], {}, [{ kind: 'formula', on: true }, { kind: 'custom', name: 'Notes', on: true }] as never);
+      document.body.append(g.el);
+      // (number, R1, the calculated formula, Notes: only the last row, the one left out, is as wide as the table)
+      const text = [...Array.from({ length: rows - 1 }, (_, i) => `${i}\tMe\tCH4`), 'x\tEt\tC2H6\tpure'].join('\n');
+      const e = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: { getData: (t: string) => string } };
+      e.clipboardData = { getData: () => text };
+      g.el.querySelector<HTMLInputElement>('tbody input')!.dispatchEvent(e);
+      return [...g.el.querySelectorAll('tbody tr')[0].querySelectorAll('input')].map((i) => i.value);
+    };
+    expect(notes(20)).toEqual(['0', 'Me', '']);
+    expect(notes(ROWS_MAX + 1)).toEqual(['0', 'Me', '']);
+  });
+});
+
+describe('Paste ▸ Keep Source Formatting on a SMILES that came with no formatting', () => {
+  it('pastes the structure, as Paste does', () => {
+    const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n'), at = main.indexOf('  const asText = plain ||');
+    const asText = (html: string, keep = true) => new Function('plain', 'keep', 'html', 'text', 'looksLikeChemistry', 'isReactionSmiles', 'cxSmiles', 'htmlToRich',
+      `${ts.transpileModule(main.slice(at, main.indexOf('\n', at)), {}).outputText}; return asText;`)(false, keep, html, 'CCO', looksLikeChemistry, isReactionSmiles, cxSmiles, htmlToRich) as boolean;
+    expect(asText('<meta charset="utf-8"><span>CCO</span>')).toBe(false);
+    expect(asText('<p><b>CCO</b></p>')).toBe(true);
+    expect(asText('<p style="font-family:Georgia">CCO</p>')).toBe(true);
+  });
+});
