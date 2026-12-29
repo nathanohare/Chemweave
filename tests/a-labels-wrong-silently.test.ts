@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { molfileToSave } from '../src/io/chem-formats';
 import { atomWarnings } from '../src/chem/warnings';
 import { countElectrons } from '../src/chem/electrons';
-import { Doc } from '../src/model';
+import { Doc, PARTIAL } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 
@@ -140,6 +140,8 @@ describe('imidos and nitrides', () => {
   it('an N with a group on copper is no imido', () => expect(ligands('Cu(NPh)')).toEqual(['1 NPh X']));
 });
 
+it('a hydrogen sulfite with a bracket missing is not read as one', () => expect(warnings(drawn('HSO3)', [46], -1)).length).toBeGreaterThan(0));
+
 describe('Electron Count of a chain, a cyanamide and a peroxide', () => {
   it.each([['Cu(CH2)3OH', 1], ['Cu(CH2)3SO3Me', 1], ['Zn(CH2)3CO2Et', 1], ['ClHg(C2H4)OH', 2]])('the chain of %s is one alkyl: oxidation state %i', (label, ox) => {
     expect(count(label).oxidation).toBe(ox);
@@ -151,6 +153,13 @@ describe('Electron Count of a chain, a cyanamide and a peroxide', () => {
     expect(ligands('Pt(C2H4)Cl2')).toEqual(['1 C2H4 L', '2 Cl X']);
   });
   it.each(['CaCN2', 'PbCN2'])('%s has one cyanamide, not two cyanides', (label) => expect(ligands(label)).toEqual(['1 NCN X2']));
+  it.each(['CaCN2', 'PbCN2'])('%s has it beside a contact to another atom too', (label) => {
+    for (const contact of [{ display: 'ionic' as const }, { display: 'hydrogen' as const }, { display: 'dative' as const }, { order: PARTIAL }]) {
+      const doc = drawn(label), id = [...doc.atoms.keys()][0];
+      doc.edit('Contact', () => { const b = doc.addBond(doc.addAtom(30, 0, 8).id, id, 1); doc.updateBond(b.id, contact); });
+      expect(countElectrons(doc, id)[0].ligands.find((l) => l.name === 'NCN'), JSON.stringify(contact)).toMatchObject({ count: 1, type: 'X2' });
+    }
+  });
   // (zinc is 2+ in its compounds: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 29)
   it('the O2 of Zn(O2)(NH3)4 is a peroxide on zinc(II)', () => expect(count('Zn(O2)(NH3)4').oxidation).toBe(2));
 });

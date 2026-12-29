@@ -1562,7 +1562,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
           // (an O2 beside an oxide is a peroxide, X₂: CrO(O2)2 is Cr(VI) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 23))
           // (and so is one in a neutral complex, Ti(O2) or Pt(O2)(PPh3)2, as the label is drawn)
           // (NCN alone on a metal is cyanamide, NCN²⁻, as its formula is read, not a pincer ligand: Zn(NCN))
-          : lig === 'NCN' && parts!.ligands.length === 1 && !chargeAt(m) && !(doc.adj.get(m) ?? []).length ? { l: 0, x: 2, hapto: undefined }
+          : lig === 'NCN' && parts!.ligands.length === 1 && !chargeAt(m) && (doc.adj.get(m) ?? []).every((id) => outsideValence(doc.bonds.get(id)!)) ? { l: 0, x: 2, hapto: undefined }
           : lig === 'O2' && (peroxo || !neutralO2(z, chargeAt(m), beside)) ? { l: 0, x: 2, hapto: undefined } : isImido(SYMBOLS[z], lig) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
         const row = add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         // (its type set by hand while it was counted as a neutral ligand, on a main-group metal with a charge, still holds)
