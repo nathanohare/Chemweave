@@ -59,7 +59,7 @@ function towards(g: MiniGraph, from: number, to: number): number {
  * each end, CMe(OH)CH2, the atom asked about and the one at its other end: the way to that one is a side the drawing shows. `shared`: an =O and
  * an O⁻ on it, which share the charge, are taken as alike, the two O of PO2⁻.
  */
-export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolean; gives?: boolean; end?: { at: number; other: number }; shared?: boolean } = {}): boolean {
+export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolean; gives?: boolean; end?: { at: number; other: number }; shared?: boolean; /** Later atoms with a bond to the drawing. */ joined?: ReadonlySet<number> } = {}): boolean {
   const from = own.end?.at ?? 0;
   if (whole.atoms.length < 3 || whole.atoms[from].dummy || whole.atoms[from].chiral) return false;
   const { g, now } = whole.atoms.length > MOST_ATOMS ? { g: whole, now: (k: number) => k } : foldHydrogens(whole, from, own.end?.other);
@@ -90,7 +90,7 @@ export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolea
   const twin = (n: { to: number; order: number }): boolean => !!own.shared && next[n.to].length === 1 && !g.atoms[n.to].hCount && (n.order === 2 ? !g.atoms[n.to].charge : n.order === 1 && g.atoms[n.to].charge === -1);
   const twins = new Set(groups.filter(twin).map((n) => n.to));
   const order = (k: number, n: { to: number; order: number; ring: boolean }): string => (n.ring ? 'ring' : twins.has(n.to) || twins.has(k) ? 'shared' : String(n.order));
-  const all = g.atoms.map((_, k) => k).filter((k) => k !== at);
+  const all = g.atoms.map((_, k) => k).filter((k) => k !== at), joined = new Set([...(own.joined ?? [])].map(now));
   let settled = true;
   const settle = (from: readonly number[], part: readonly number[]): number[] => {
     let kind = [...from], kinds = new Set(part.map((k) => kind[k])).size;
@@ -136,7 +136,7 @@ export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolea
     }
     return kind;
   };
-  const plain = settle(g.atoms.map((a, k) => id(k === at ? 'label' : `${twins.has(k) ? `shared${a.z}:${a.iso ?? 0}` : form[k]}:${a.dummy ? a.generic ?? '*' : ''}:${a.rad ?? 0}`)), all);
+  const plain = settle(g.atoms.map((a, k) => id(k === at ? 'label' : `${twins.has(k) ? `shared${a.z}:${a.iso ?? 0}` : form[k]}:${a.dummy ? a.generic ?? '*' : ''}:${a.rad ?? 0}${joined.has(k) ? ':joined' : ''}`)), all);
   // (first out: the mark at a center with two groups that are alike and have no marks of their own, at CHMe2. It tells nothing, nor then does one
   // at the CH(CHMe2)2 it is in)
   const marks = new Set(g.atoms.flatMap((a, k) => (a.chiral || a.dbl?.length ? [k] : [])));
@@ -239,7 +239,12 @@ export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | 
   const drawn = bonds.length + (z === 5 || isMetal(z) ? taken : 0);
   if (drawn > 2) return [];
   const radical = !!a.radical && labelMarksGoTo(a.z, z, a.group ? null : label, 'radical');
-  return hasTwoSides(g, drawn, { shared, radical, gives: near.some((b) => b.display === 'dative' && b.a1 === id && atFirst(b.beginAttach)) }) ? out : [];
+  // (one of two alike groups with a bond of its own to the drawing, the O of C(CH2OH)CH2OH on a boron, is not the other)
+  const joined = new Set(text ? near.flatMap((b) => {
+    const k = b.display === 'dative' && b.a1 === id ? arrowStart(doc, b) : joinsLater(doc, id, label, own, b) ? labelJoinAt(label, own, (b.a1 === id ? b.beginAttach : b.endAttach)!, joinValence(b), false).k : 0;
+    return k ? [k] : [];
+  }) : []);
+  return hasTwoSides(g, drawn, { shared, radical, joined, gives: near.some((b) => b.display === 'dative' && b.a1 === id && atFirst(b.beginAttach)) }) ? out : [];
 }
 
 /** What Check Structure says of the wedges from a label that show no R or S; null where it has none. */

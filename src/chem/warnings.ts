@@ -434,7 +434,8 @@ function pairToMetals(doc: Doc, a: Atom): number {
   }
   if (metals.size < 2) return 0;
   // (not one side-on, N₂ or a nitrile whose other atom is on one of those metals too: its π electrons make that bond)
-  if ((doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!, n = b.a1 === a.id ? b.a2 : b.a1; return !metals.has(n) && (doc.adj.get(n) ?? []).some((x) => { const y = doc.bonds.get(x)!; return metals.has(y.a1 === n ? y.a2 : y.a1); }); })) return 0;
+  // (a single bond has none: an amine whose CH2 is on one of them, and one that a hydrogen or ionic bond joins to a group there, still have one pair)
+  if ((doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!, n = b.a1 === a.id ? b.a2 : b.a1; return b.order > 1 && !metals.has(n) && (doc.adj.get(n) ?? []).some((x) => { const y = doc.bonds.get(x)!; return metals.has(y.a1 === n ? y.a2 : y.a1); }); })) return 0;
   if (!a.label) return a.z === 7 && own === 3 ? metals.size : 0;
   // (its N may be a later atom, PhCH2NH2, or one of two that three metals share, H2NCH2CH2NH2: metalEnds)
   // (by the atoms each gives its pair to: a second bond to the same metal is none)

@@ -33,7 +33,8 @@ import { chargeAsUsual } from './typed-charge';
 import { typedPlusOnly } from './arrow-ends';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { undrawnCount } from './undrawn-hydrogens';
-import { joinsLater, laterJoinValence } from './later-joins';
+import { joinsLater, laterJoinValence, metalEnds } from './later-joins';
+import { arrowStart } from './label-sides';
 import { stereoSense } from './stereo';
 import { layerByDepth } from './crossing';
 import { bracketedCopy, BRACKETS_UNSETTLED, bracketsUnsettled, followBrackets, heldWith } from './bracket-refit';
@@ -163,10 +164,11 @@ function hydrideInLabel(doc: Doc, id: number): { bond: string; expands: boolean 
   if (!a?.label || undrawnCount(doc, id)) return null;
   const t = a.label.trim(), alone = !doc.degree(id);
   const bond = (at: string, h: string) => `${at === 'B' ? 'a B' : 'an Al'}–${h}`;
-  const named = alone ? NAMED_HYDRIDE.find(([x]) => x.test(t)) : undefined;
+  // (a contracted group is what it keeps, whatever its name: LAH may be a trimethylamine's)
+  const named = alone && !a.group ? NAMED_HYDRIDE.find(([x]) => x.test(t)) : undefined;
   if (named) return { bond: bond(named[1], /D$/i.test(t) ? 'D' : 'H'), expands: /\[(?:B|Al)H/.test(oneBondSmiles(doc, a) ?? '') };
   // (a salt, a tetraalkylammonium's Me4NBH(OAc)3 too, is the whole reagent even with a bond drawn on its label; 9-BBN on a carbon has no B–H left)
-  if (/^(?:(?:Li|Na|K|Cs|Mg|Ca|Zn)(?![a-z])|n?-?(?:Me|Et|Bu)4N\+?(?=B)|TBA(?=B))/.test(t)) {
+  if (!a.group && /^(?:(?:Li|Na|K|Cs|Mg|Ca|Zn)(?![a-z])|n?-?(?:Me|Et|Bu)4N\+?(?=B)|TBA(?=B))/.test(t)) {
     const x = /(B|Al)([HD])(?![a-z])|([HD])\d?(B|Al)(?![a-z])|(B|Al)(?:\([^()]{1,20}\)\d?|(?:Et|Me|Ph|(?:[nist]-?)?(?:Bu|Pr))\d?){1,3}\(?([HD])\)?\d?$|(B|Al)\(([HD])\)/.exec(t);
     if (!x) return null;
     // (drawn out with its − on the B or Al: that of NaCNBH3 is read as on its C)
@@ -186,13 +188,13 @@ function hydrideInLabel(doc: Doc, id: number): { bond: string; expands: boolean 
 }
 
 /**
- * Whether the nitrogen of a typed amine (NMe3, NEt3) has its lone pair in a bond drawn on it, to boron or a metal: with all
+ * Whether the nitrogen of a typed amine (NMe3, NEt3) has its lone pair in a bond drawn on it (not on the O of NMe2CH2CH2OH), to boron or a metal: with all
  * its groups it has no other place for one. A hydrogen or ionic bond leaves it the pair, and DABCO on one boron has another.
  */
 const pairInBond = (doc: Doc, id: number): boolean => {
   const a = doc.atoms.get(id)!;
   return !!a.label && !a.group && a.z === 7 && !a.charge
-    && (doc.adj.get(id) ?? []).some((x) => { const b = doc.bonds.get(x)!; return b.display === 'dative' ? b.a1 === id : !outsideValence(b); })
+    && (doc.adj.get(id) ?? []).some((x) => { const b = doc.bonds.get(x)!; return b.display === 'dative' ? b.a1 === id && !(metalEnds(doc, id).get(x)?.k ?? arrowStart(doc, b)) : !outsideValence(b); })
     && atomLabelGraph(a, 0)?.atoms.filter((x) => x.z === 7).length === 1 && !labelOverValent(a.label, 0, 0).length && labelOverValent(a.label, 1, 0).some((x) => x.atom === 0 && x.z === 7);
 };
 
@@ -437,7 +439,11 @@ function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
   // (the nearest first, each sign for one atom)
   const signed = new Set([...doc.shapes.values()].filter((s) => s.kind === 'symbol' && showsCharge(s)).map((s) => symbolAtom(doc, s).id));
   const bare = [...doc.atoms.values()].filter((a) => a.hideCharge && Math.abs(a.charge) === 1 && atomDrawn(doc, a.id) && !signed.has(a.id));
-  const near = bare.flatMap((a) => loose.filter((s) => signOf(s) === a.charge).map((s) => ({ a, s, d: dist(centre(s), a) }))).filter((x) => x.d < 1.5 * doc.style.bondLength).sort((x, y) => x.d - y.d);
+  // (looked up by where they are, not each sign with each atom)
+  const reach = 1.5 * doc.style.bondLength, square = (p: Vec, dx = 0, dy = 0) => `${Math.floor(p.x / reach) + dx} ${Math.floor(p.y / reach) + dy}`, at = new Map<string, Shape[]>();
+  for (const s of loose) { const k = square(centre(s)), had = at.get(k); if (had) had.push(s); else at.set(k, [s]); }
+  const beside = (a: Atom): Shape[] => [-1, 0, 1].flatMap((dx) => [-1, 0, 1].flatMap((dy) => at.get(square(a, dx, dy)) ?? []));
+  const near = bare.flatMap((a) => beside(a).filter((s) => signOf(s) === a.charge).map((s) => ({ a, s, d: dist(centre(s), a) })).filter((x) => x.d < reach)).sort((x, y) => x.d - y.d);
   const used = new Set<object>();
   for (const { a, s } of near) {
     if (used.has(a) || used.has(s)) continue;

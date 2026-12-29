@@ -500,9 +500,10 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
     const keys = new Set(all.filter((k) => all.some((x) => !mayBeOne(k, x))));
     if (keys.size < 2) continue;
     // (an ion drawn alone and a salt that holds it are one of the structures counted, and so are two drawings of which only one shows the isomer)
-    const told = (k: string) => (k.includes(ION_JOIN) ? 2 : 0) + (k.includes(ISOMER) ? 1 : 0), counted: string[] = [];
-    for (const k of [...all].sort((x, y) => told(y) - told(x))) if (!counted.some((x) => mayBeOne(k, x))) counted.push(k);
-    const count = Math.max(2, counted.length);
+    const told = (k: string) => (k.includes(ION_JOIN) ? 2 : 0) + (k.includes(ISOMER) ? 1 : 0), byTold = [...all].sort((x, y) => told(y) - told(x));
+    // (from either end: Na+, Cl− and K+ are three beside a NaCl that two of them may be)
+    const apart = (keys: string[]) => keys.reduce<string[]>((got, k) => (got.some((x) => mayBeOne(k, x)) ? got : [...got, k]), []).length;
+    const count = Math.max(2, apart(byTold), apart([...byTold].reverse()));
     for (const l of known) out.set(l.caption, `The label “${t}” is used for ${count} different structures.`);
   }
   return out;
@@ -699,6 +700,8 @@ export async function pastedLabelClashes(doc: Doc, src: Doc, m: Measure, mSrc: M
   const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(here), analyze, generic, true), structureKeys(src, frags(pasted), analyze, generic, true)]);
   return shared.filter((t) => {
     const a = here.get(t)!.flatMap((s) => partsKey(hereKeys, s) ?? []), b = pasted.get(t)!.flatMap((s) => partsKey(pastedKeys, s) ?? []);
-    return a.length > 0 && b.some((k) => !a.some((x) => mayBeOne(x, k)));
+    // (an ion drawn alone beside a salt may be NaBr's, and the salt is NaCl all the same: a salt is compared with the salts there are)
+    const like = (k: string) => { const salts = a.filter((x) => x.includes(ION_JOIN)); return k.includes(ION_JOIN) && salts.length ? salts : a; };
+    return a.length > 0 && b.some((k) => !like(k).some((x) => mayBeOne(x, k)));
   });
 }

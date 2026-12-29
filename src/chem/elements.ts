@@ -1335,6 +1335,9 @@ export function bracketedComplex(label: string): string | null {
 /** A platinum hydride with a butyl and its other ligands in brackets, HPtBu(PMe3)2 or HPtBu(CO)(PPh3): no phosphine, which holds no whole phosphine or CO. */
 export const PLATINUM_HYDRIDE = /^H\d?Pt-?Bu\((?:P[A-Z(]|CO\)|CN|NC|dpp|dcpe|dmpe|cod|COD|bpy|bipy|phen|C2H4\)|AsPh3|SMe2|(?:[A-Za-z]{1,8})?[Pp]hos\)|BINAP|SEGPHOS|nbd|NBD|tmeda|TMEDA|NH[23]|NMe3|NEt3|NCMe|MeCN|py\)|THF|thf|dtbpy|S?IMes|S?IPr)/;
 
+/** [NiBu2Me]− or [NiPr2Cl]−, with brackets or none: nickel's ion with three groups, as [NiMe2Cl]− is. An amine with three has no − to take. */
+export const NICKELATE = /^(?:\[(?=.*\]))?N(?:iPr|iBu)2(?:Me|Et|Ph|Bn|Cy|Cl|Br|I|\((?:Me|Et|Ph|Bn|Cy)\))\]?\d?[-−⁻]$/;
+
 /**
  * Labels whose first letters read like a metal but are a group's: P with tert-butyls (PtBu2, not
  * Pt), N with isopropyls or isobutyls (NiPr2, diisopropylamino, not Ni), and MOM or MEM ethers;
@@ -1344,6 +1347,7 @@ export const PLATINUM_HYDRIDE = /^H\d?Pt-?Bu\((?:P[A-Z(]|CO\)|CN|NC|dpp|dcpe|dmp
  */
 export function startsAsGroup(label: string): boolean {
   const t = label.trim();
+  if (NICKELATE.test(t)) return false;
   if (/^(?:PtBu|Os-?Bu|N(?:iPr|iBu)|MOM|MEM)/.test(t) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(t) && !PLATINUM_HYDRIDE.test(t))) return true;
   const own = /^[[(]/.test(t) ? BRACKETED_GROUP.exec(t.slice(1)) : null;
   // (the P or N of another such group after it, (NiPr2)2PtBu, is no metal either)
