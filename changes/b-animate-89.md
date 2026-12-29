@@ -1,4 +1,4 @@
-Fixed: Animate Reaction: a saved shift or slide that no longer fits the drawing is left out by itself; the others of the step are kept, and each one left out is named.
+Fixed: Animate Reaction: a saved shift or slide that no longer fits the drawing is the only one left out; the others of the step are kept, and each one left out is named.
 Fixed: Animate Reaction: a slide onto a double bond that becomes single says that the bond is single in the product, no longer that it is single "too".
 Fixed: Animate Reaction: a turn measured in 3-D leaves a by-product drawn beside the structure where it stands, and turns about the structure alone.
 Fixed: Animate Reaction: a saved shift or slide that no longer fits no longer makes a turn measured in 3-D flat.

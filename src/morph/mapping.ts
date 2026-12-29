@@ -107,12 +107,10 @@ function branchKey(sc: MScene, centre: string, from: string, branch: Set<string>
   return `${order(centre, from)} ${sum.reduce((x, y) => x + y, 0)} ${rootedKey(nodes, edges, at.map(() => true), false)}`;
 }
 
-/** Whether the atoms of a pairing are drawn alike on both sides, not turned: every one within half a bond of its place (a big molecule would hide one group that is not in an average), and a quarter of a bond on average, once the drawings are laid over one another. */
-function inPlace(A: MScene, B: MScene, m: NodeMap): boolean {
-  const way = [...m].map(([a, b]) => { const p = A.nodes.get(a)!.p, q = B.nodes.get(b)!.p; return { x: q.x - p.x, y: q.y - p.y }; });
-  const x = way.reduce((n, d) => n + d.x, 0) / way.length, y = way.reduce((n, d) => n + d.y, 0) / way.length;
-  const off = way.map((d) => (d.x - x) ** 2 + (d.y - y) ** 2), L = A.style.bondLength;
-  return off.every((o) => o < (0.5 * L) ** 2) && Math.sqrt(off.reduce((n, o) => n + o, 0) / off.length) < 0.25 * L;
+/** Whether two atoms of a pairing (their centers `c` and `d` laid over one another) are drawn in one place: within half a bond. */
+function inPlace(A: MScene, B: MScene, [c, d]: [string, string], [a, b]: [string, string]): boolean {
+  const p = A.nodes.get(a)!.p, q = B.nodes.get(b)!.p, u = A.nodes.get(c)!.p, v = B.nodes.get(d)!.p;
+  return Math.hypot(q.x - v.x - p.x + u.x, q.y - v.y - p.y + u.y) < 0.5 * A.style.bondLength;
 }
 
 /**
@@ -197,8 +195,10 @@ function notCrossed(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap 
     };
     const other = uncrossed([]), still = [...oxo.slice(0, oxide.length), ...oxide.slice(0, oxo.length)];
     const same = still.length ? uncrossed(still) : other;
-    // (only where the product is drawn as the start is, so that its atoms then stay in place: one that is turned or flipped over keeps its double bonds)
-    const next = same !== other && inPlace(A, B, same) && !inPlace(A, B, other) ? same : other;
+    // (only where those atoms then stay in place, as they don't in the other pairing: one that is turned or flipped over keeps its double
+    // bonds. The rest of the molecule has no say in it, however big it is and wherever else it is drawn anew)
+    const stays = (map: NodeMap) => xs.filter((x) => same.get(x) !== other.get(x)).every((x) => { const y = map.get(x); return y !== undefined && inPlace(A, B, [c, d], [x, y]); });
+    const next = same !== other && stays(same) && !stays(other) ? same : other;
     if (next === m) continue;
     had ??= kept(m);
     const now = kept(next);
@@ -236,7 +236,7 @@ function withTurned(A: MScene, B: MScene, m: NodeMap): NodeMap {
 }
 
 /** A pairing with the shifts and slides set by hand checked on it; it throws where one of them has nothing to move or nowhere to go. */
-function withMoves(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): Mapping {
+export function withMoves(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): Mapping {
   const name = (sc: MScene, k: string) => sc.nameOf(k);
   const bmap = matchBonds(A, B, nmap);
 

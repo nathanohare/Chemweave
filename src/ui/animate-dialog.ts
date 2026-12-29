@@ -578,7 +578,7 @@ export class AnimateDialog {
      * measured again. Throws MappingError (the pairing doesn't fit) or TurnError (the turn can't be
      * measured with it); anything else is a fault, not the pairing's, and is not caught here.
      */
-    const measure = (mm: MorphStep): { B: MScene; map: Mapping; opt: FrameOptions; flat?: string } => {
+    const measure = (mm: MorphStep): { B: MScene; map: Mapping; opt: FrameOptions; flat?: string; left?: string[] } => {
       if (base.solid) {
         const Bd = base.solid.Bdrawn;
         try {
@@ -604,6 +604,7 @@ export class AnimateDialog {
       try {
         const got = measure(current());
         B = got.B; map = got.map; opt = got.opt;
+        if (got.left?.length) err.textContent = `${got.left.join(' ')} A turn measured in 3-D uses only the pairs.`;
         if (got.flat !== undefined) err.textContent = unmeasured(got.flat, !!m.pairs?.length, ', so the atoms move across the page instead');
       } catch (e) {
         const say = problem(e);

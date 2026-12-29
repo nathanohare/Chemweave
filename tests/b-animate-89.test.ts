@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Doc, type MorphStep } from '../src/model';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
-import { buildSteps, planOf, type Plan } from '../src/morph/clip';
+import { buildSteps, planOf, setTurnMorph, type Plan } from '../src/morph/clip';
 import { resolve } from '../src/morph/mapping';
 import { frame } from '../src/morph/frame';
 import { sceneOf } from '../src/morph/scene';
@@ -50,6 +50,11 @@ describe('Animate Reaction: a saved pairing that no longer fits', () => {
     // (alone, the one that doesn't fit leaves nothing of what was saved)
     const bad = step([[[2, 3], [0, 1]]]);
     expect([bad.map.slides, bad.kept]).toEqual([[], undefined]);
+    // (however many are saved: the ones that fit stay, the first few of the others are named and the rest counted)
+    const good = [[0, 1], [1, 2]] as [[number, number], [number, number]], stale = [[2, 3], [0, 1]] as [[number, number], [number, number]];
+    const many = step([...Array.from({ length: 12 }, () => good), ...Array.from({ length: 5 }, () => stale)]);
+    expect([many.map.slides.length, many.kept]).toEqual([12, true]);
+    expect(many.error).toMatch(/^(?:Slide [^.]*\. ){3}2 more are left out the same way\.$/);
   }));
   it('says that a double bond which becomes single is single in the product, not that it is there too', arial(() => {
     expect(step([[[2, 3], [0, 1]]]).error).toMatch(/that bond is single in the product, so/);
@@ -84,7 +89,8 @@ describe('Animate Reaction: a turn measured in 3-D', () => {
   }));
   it('still turns when a saved slide no longer fits, as slides have no part in it', arial(() => {
     const { step } = turned((a, b) => ({ pairs: [[a[0], b[0]]], slides: [[[a[0], a[1]], [a[1], a[2]]]] }));
-    expect([step.flat, step.turn?.mode]).toEqual([undefined, '3d']);
+    expect([step.flat, step.turn?.mode, step.kept]).toEqual([undefined, '3d', true]);
+    expect(step.error).toMatch(/^Slide .*only a double bond has a second line to move\.$/);
   }));
 });
 
@@ -106,43 +112,57 @@ describe('Animate Reaction: which structures a step takes', () => {
   };
   it('reads a curved arrow that pushes electrons, and no plain curved line or equilibrium arrow', arial(() => {
     expect(withCurve({})).toBe(true);
+    // (drawn from its head to its tail, it pushes them just the same)
+    expect(withCurve({ headStyle: 'none', tailStyle: 'full' })).toBe(true);
     expect(withCurve({ headStyle: 'none' })).toBe(false);
     expect(withCurve({ equilibrium: true })).toBe(false);
   }));
-  it('goes back over the equivalency sign where A → B = B′ is followed by B → D', arial(() => {
-    const s = sheet();
-    let b: number[] = [], b2: number[] = [], d: number[] = [];
-    s.doc.edit('scheme', () => {
+  /** Acetyl chloride → B = B′ (= B″), then B → D below, B an acid. */
+  const redrawnThen = (forms: number) => {
+    const s = sheet(), b: number[][] = [];
+    const d = s.doc.edit('scheme', () => {
       s.chain(0, 0, [6, 6, 17], true);
       s.arrow(3, 0.25, 6, 0.25);
-      b = s.chain(7, 0, [6, 6, 8], true);
-      s.equals(10.5, 0.25);
-      b2 = s.chain(12, 0, [6, 6, 8], true);
+      for (let i = 0; i < forms; i++) { if (i) s.equals(5.5 + 5 * i, 0.25); b.push(s.chain(7 + 5 * i, 0, [6, 6, 8], true)); }
       s.arrow(8, 2.5, 8, 5.5);
-      d = s.chain(7, 6.5, [6, 6, 7], true);
+      return s.chain(7, 6.5, [6, 6, 7], true);
     });
-    const plan = planOf(s.doc);
+    return { doc: s.doc, b, d, plan: planOf(s.doc) };
+  };
+  it('goes back over the equivalency sign where A → B = B′ is followed by B → D', arial(() => {
+    const { doc, b: [b, b2], d, plan } = redrawnThen(2);
     expect([plan.groups.slice(1), plan.kinds]).toEqual([[b, b2, b, d], ['morph', 'turn', 'turn', 'morph']]);
-    expect(buildSteps(s.doc, plan, renderer())[2].map.nmap.size).toBe(4);
+    expect(buildSteps(doc, plan, renderer())[2].map.nmap.size).toBe(4);
+    // (over two signs too)
+    expect(redrawnThen(3).plan.kinds).toEqual(['morph', 'turn', 'turn', 'turn', 'morph']);
+  }));
+  it('goes back with the pairing chosen for the way out', arial(() => {
+    const { doc, b: [b, b2], plan } = redrawnThen(2);
+    const pairs: [number, number][] = [[b[2], b2[3]], [b[3], b2[2]]];
+    doc.edit('pairing', () => setTurnMorph(doc, plan.groups[2], { pairs }));
+    const back = buildSteps(doc, plan, renderer())[2].map.nmap;
+    expect(pairs.map(([, to]) => back.get(String(to)))).toEqual(pairs.map(([from]) => String(from)));
   }));
 });
 
 describe('Animate Reaction: the other form of a carboxylate where another group is lost too', () => {
   it('moves its electrons and leaves both oxygens where they are, however long the chain', arial(() => {
-    for (const n of [2, 120]) {
+    // (also where a methyl elsewhere is drawn anew)
+    for (const [n, methyl] of [[2, 0], [120, 0], [4, 1], [40, 1], [120, 1]]) {
       const s = sheet(), L = s.L;
       const acid = (x: number, up: boolean) => {
         // (and a chlorine at the other end of the first that the second has lost)
         const c = s.chain(x, 0, Array.from({ length: n }, () => 6)), end = s.doc.atoms.get(c[n - 1])!, side = n % 2 ? -1 : 1;
         const o = [-1, 1].map((k) => s.doc.addAtom(end.x + 0.5 * L + (k < 0 ? 0.3 : 0) * L, end.y + k * side * 0.87 * L, 8).id);
         o.forEach((id, i) => { const twice = (i === 0) === up; s.doc.addBond(c[n - 1], id, twice ? 2 : 1); if (!twice) s.doc.updateAtom(id, { charge: -1 }); });
+        if (methyl) { const at = s.doc.atoms.get(c[1])!, a = up ? 1.2 : 0.4; c.push(s.doc.addAtom(at.x + Math.cos(a) * L, at.y + Math.sin(a) * L, 6).id); s.doc.addBond(c[1], c[n]); }
         const cl = up ? [s.doc.addAtom((x - 0.87) * L, 0.5 * L, 17).id] : [];
         if (cl.length) s.doc.addBond(cl[0], c[0]);
         return { all: [...cl, ...c, ...o], o };
       };
       const [a, b] = s.doc.edit('scheme', () => [acid(0, true), acid(130, false)]);
       const { nmap } = resolve({}, sceneOf(s.doc, a.all, renderer()), sceneOf(s.doc, b.all, renderer()));
-      expect([n, a.o.map((id) => b.o.indexOf(Number(nmap.get(String(id)))))]).toEqual([n, [0, 1]]);
+      expect([n, methyl, a.o.map((id) => b.o.indexOf(Number(nmap.get(String(id)))))]).toEqual([n, methyl, [0, 1]]);
     }
   }));
 });
