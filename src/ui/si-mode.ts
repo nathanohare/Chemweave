@@ -7,6 +7,7 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { commandRun } from '../last-commands';
 import { savingField } from '../editor/field-keys';
 import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
@@ -133,7 +134,7 @@ import { FIGURE_WRAPS, figureKey, POSITIONS, POSITION_NAMES, WRAPS, WRAP_NAMES, 
 import { DIALOG_LAUNCHER_ICON, fontGroupHtml, siFontBoxes, SI_FONT_OFF, SI_FONT_REASON } from './font-group';
 import { RIBBON_ICONS } from './ribbon-icons';
 import { paintCanRun } from './can-run';
-import { formulaStyleRange, italicBy, raisedAt, raisedBy } from './si-formula';
+import { formulaStyleRange, italicAt, italicBy, raisedAt, raisedBy } from './si-formula';
 import { allBoxes, renameScheme } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
 import { paneEdge } from './pane-edge';
@@ -925,14 +926,17 @@ const NOT_PLAIN = ':not(b, i, u, sub, sup, strong, em, span:not([class]), br, di
  * The paragraphs of text taken from a box, the last first (so that changing one leaves the places of those
  * still to come): its lines, and what stands beside them in none (a box's first line can).
  */
-function paragraphsIn(copy: HTMLElement): Range[] {
-  const out: Range[] = [];
-  let open: Range | null = null;
-  for (const n of [...copy.childNodes]) {
-    const isLine = n instanceof HTMLElement && n.tagName === 'DIV';
-    if (isLine || !open) { const r = document.createRange(); if (isLine) r.selectNodeContents(n); else r.selectNode(n); out.unshift(r); open = isLine ? null : r; } else open.setEndAfter(n);
+function* paragraphsIn(copy: HTMLElement): Generator<Range> {
+  // (one range for them all, moved: the browser keeps every range of a page right at each change, so thousands of them took seconds)
+  const r = document.createRange(), nodes = [...copy.childNodes], isLine = (n: Node): boolean => n instanceof HTMLElement && n.tagName === 'DIV';
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    if (isLine(nodes[i])) { r.selectNodeContents(nodes[i]); yield r; continue; }
+    const last = i;
+    while (i > 0 && !isLine(nodes[i - 1])) i--; // bounded: i goes down
+    r.setStartBefore(nodes[i]);
+    r.setEndAfter(nodes[last]);
+    yield r;
   }
-  return out;
 }
 
 /** The text in a selection, or in a copy of one, in order. */
@@ -952,7 +956,7 @@ function lineAt(n: Node, top?: HTMLElement): Node | null {
 /**
  * The first character of the paragraphs in `r`, with the spaces after it, left where it is: taken out of the changed
  * copy of them, and out of `r`. A paragraph that is no more than that is left out whole, and the next one's is then
- * the first. False when that character is itself lowered or raised by the change.
+ * the first. False when that character is itself lowered, raised or put in italics by the change.
  */
 function leaveFirst(r: Range, copy: HTMLElement): boolean {
   const was = textIn(r).map((n) => ({ n, from: n === r.startContainer ? r.startOffset : 0 }));
@@ -970,6 +974,7 @@ function leaveFirst(r: Range, copy: HTMLElement): boolean {
     // (the last one alone: put back in its own paragraph, nothing need stay)
     if (other < 0) { if (gone && line instanceof HTMLElement) copy.replaceChildren(...line.childNodes); return true; }
     if (words[0].parentElement?.closest('sub, sup') && !at[0].parentElement?.closest('sub, sup')) return false;
+    if (italicAt(words[0]) && !italicAt(at[0])) return false;
     let size = [...words[0].data][0].length, end: [Text, number] = at;
     for (const [i, n] of words.slice(0, other).entries()) {
       while (size < n.length && !n.data[size].trim()) size++; // bounded: size grows to the end of the text
@@ -1531,7 +1536,9 @@ export class SiMode {
         // (its size read from the file itself: an SVG without a set size has no natural width in an image)
         const dims = await sourceSize(whole.svg ? 'preview.svg' : 'preview.png', whole.bytes);
         if (!dims) { this.host.flash('This picture could not be read.'); return; }
-        crop = await askCrop(url, dims.w, dims.h, now.crop);
+        // (as it prints: a picture's resolution across and down can differ, and Crop to Proportions is of the printed picture)
+        const print = await printedSize(st.original, bytes), side = now.rotate % 2 ? print && print.w / print.h : print && print.h / print.w;
+        crop = await askCrop(url, dims.w, side ? dims.w * side : dims.h, now.crop);
       } finally { URL.revokeObjectURL(url); }
       if (!crop) return;
     }
@@ -2433,7 +2440,7 @@ export class SiMode {
     if (box && done) caretPast(box);
     return true;
   }
-  private static FIRST_LETTER = 'The selection starts with a number or sign to lower or raise: select that paragraph alone first.';
+  private static FIRST_LETTER = 'The selection starts with a character to lower, raise or put in italics: select that paragraph alone first.';
 
   /** Formula style on the selected text: numbers lowered (CH₂Cl₂), charges raised (PF₆⁻), as the other modes do. */
   private formulaStyle(): void {
@@ -2442,7 +2449,8 @@ export class SiMode {
     if (!r) return;
     // only the numbers and charges are wrapped, where they are: bold, italic and underline round them stay (F5b-R04)
     const copy = this.copyInPlace(r);
-    const isChanged = paragraphsIn(copy).map((x) => formulaStyleRange(x)).includes(true);
+    let isChanged = false;
+    for (const x of paragraphsIn(copy)) if (formulaStyleRange(x)) isChanged = true;
     if (!isChanged) { this.host.flash('Nothing to change: the selection has no numbers or charges to lower or raise.'); return; }
     if (!this.putBack(r, copy)) this.host.flash(SiMode.FIRST_LETTER);
   }
@@ -2495,7 +2503,7 @@ export class SiMode {
         for (const half of [sub, sup.nextElementSibling]) for (const x of half ? [half, ...half.querySelectorAll('b, i, u, em, strong, sub, sup, span')] : []) if (!x.textContent && !x.querySelector('br')) x.remove();
       } else { rest.replaceWith(sup); sup.append(rest); }
     }
-    if (!this.putBack(r, copy)) this.host.flash(SiMode.FIRST_LETTER);
+    if (!this.putBack(r, copy)) this.host.flash('The selection starts with a digit or sign to raise: select that paragraph alone first.');
     else if (chargeNote.text) this.host.flash(chargeNote.text, 6000);
   }
 
@@ -8117,6 +8125,7 @@ export class SiMode {
 
   /** A ribbon command, as one step of Undo (named as on its button). */
   async run(cmd: string): Promise<void> {
+    commandRun(cmd);
     const p = this.project;
     if (!p) return;
     // (a new page to fill in: the SI page shown again if it was hidden)
@@ -8526,8 +8535,10 @@ export class SiMode {
       case 'spelling':
         // (the words are gone to on the SI page: shown again if it was hidden)
         if (this.pageCollapsed) this.setPageCollapsed(false);
+        const page = JSON.stringify(this.pick);
         if (typingPrefs.spelling) await spellerReady();
-        if (this.project !== p || nextMisspelled(this.page)) return;
+        // (nor on another page, gone to while the words were loading)
+        if (this.project !== p || JSON.stringify(this.pick) !== page || nextMisspelled(this.page)) return;
         this.host.flash(!typingPrefs.spelling ? 'The spelling check is off (Edit ▸ Typing and Spelling).' : siSpellingProblem() || 'No misspelled words on this page.', siSpellingProblem() ? 8000 : undefined);
         return;
       case 'save-snapshot-docx':

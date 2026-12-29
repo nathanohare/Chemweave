@@ -216,7 +216,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
   // the bold text, runs side by side as one (a letter or prime typed with Track Changes on, or in another color, is a run of its
   // own), and deleted text apart, as it is no part of a number that stays (lettersAfter)
   const original = isOriginal(scope.gone);
-  type Bold = { text: string; places: number[]; revs: string[]; del: boolean };
+  type Bold = { text: string; places: number[]; revs: string[]; /** Whether each character is in italics. */ slant: boolean[]; del: boolean };
   const bold: Bold[] = [];
   let live: Bold | null = null, cut: Bold | null = null;
   runs.forEach((r, i) => {
@@ -225,10 +225,10 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
     if (!del) cut = null;
     if (!reads) { cut = null; if (!del) live = null; return; }
     let to: Bold | null = del ? cut : live;
-    if (!to) { to = { text: '', places: [], revs: [], del }; bold.push(to); if (del) cut = to; else live = to; }
+    if (!to) { to = { text: '', places: [], revs: [], slant: [], del }; bold.push(to); if (del) cut = to; else live = to; }
     to.text += r.text;
-    const rev = parseRev(r.rev), who = rev ? `${rev.kind} ${rev.author}` : '';
-    for (let k = 0; k < r.text.length; k++) { to.places.push(starts[i] + k); to.revs.push(who); }
+    const rev = parseRev(r.rev), who = rev ? `${rev.kind} ${rev.author}${rev.over ? ` over ${rev.over.author}` : ''}` : '';
+    for (let k = 0; k < r.text.length; k++) { to.places.push(starts[i] + k); to.revs.push(who); to.slant.push(!!r.italic); }
   });
   // digits beside each other of which one is deleted and the other was there before too: parts of one number (12 with its 2 deleted), as
   // read without what was put in (also in a view that hides the deleted text: rejecting brings it back)
@@ -251,9 +251,11 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
     // (hidden text has no place in the text read)
     was = { at: hidden ? -1 : starts[i] + r.text.length - 1, digit: digit(r.text[r.text.length - 1]), del };
   });
-  for (const { text, places, revs, del } of bold) {
+  for (const { text, places, revs, slant, del } of bold) {
     for (const m of text.matchAll(ID_TOKEN)) {
-      const a = places[m.index!], b = places[m.index! + m[0].length - 1] + 1;
+      // (a second letter in another look than the first is no part of them, as lettersAfter reads them back)
+      const from = m.index! + m[1].length, letters = m[2].length > 1 && /^[a-z]{2}/.test(m[2]) && slant[from] !== slant[from + 1] ? m[2][0] : m[2];
+      const a = places[m.index!], b = places[from + letters.length - 1] + 1;
       // (a run may go on past the references' heading: one bold run over several paragraphs)
       if (a >= stop) break;
       const before = full.slice(Math.max(0, a - 48), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
@@ -268,7 +270,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
       if (!full.slice(lineStart, a).trim() && /^[.)]\s+\p{Lu}/u.test(after)) continue;
       if (scope.paras && HEADING_STYLE.test(scope.paras[paraAt(a)]?.style ?? '')) continue;
       const digits = places[m.index! + m[1].length - 1] + 1;
-      out.push({ at: a, digits, end: b, num: m[1], letters: m[2], del, split: parted.has(a) || parted.has(digits - 1) || digits - a !== m[1].length || revs.slice(m.index!, m.index! + m[1].length).some((x) => x !== revs[m.index!]) });
+      out.push({ at: a, digits, end: b, num: m[1], letters, del, split: parted.has(a) || parted.has(digits - 1) || digits - a !== m[1].length || revs.slice(m.index!, m.index! + m[1].length).some((x) => x !== revs[m.index!]) });
     }
   }
   // (in order, without a deleted number in the middle of one that stays)

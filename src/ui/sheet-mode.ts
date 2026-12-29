@@ -4,6 +4,7 @@
 // by a part of a structure drawn as a query. The panel on the right shows what the selected
 // cell holds and how its value was worked out.
 
+import { commandRun } from '../last-commands';
 import { cssEscape, tickMenuItems } from './escape';
 import { buttonFor, under } from './command-button';
 import { copyTurnNow } from '../io/clipboard';
@@ -968,6 +969,7 @@ export class SheetMode {
 
   /** Sheet commands (from the ribbon, the menus and keys). False when the name isn't one. */
   run(name: string): boolean {
+    commandRun(name);
     const v = this.view;
     if (!this.book || !v.sheet) return false;
     const a = v.sheet.styleAt(v.sel.active.r, v.sel.active.c) ?? {};
