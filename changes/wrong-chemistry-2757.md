@@ -10,4 +10,3 @@ Fixed: Canvas: Turning a chair or boat keeps the R or S of a stereocenter on its
 Fixed: Files: An ion written as a label in a table of a CDXML file stays a structure when only an atom inside the label has its charge.
 Fixed: Canvas: The next structure from curved arrows drops an R or S read from a file on an atom whose bonds changed.
 Fixed: Files: A small CDXML or CDX file whose reaction step names one large group many times opens at once; it could freeze the app for many seconds.
-Fixed: Canvas: Copy as SMILES of a polymer selected without a hydrogen that its stereocenter is read by keeps the repeat unit and the hand.
