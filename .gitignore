@@ -12,6 +12,9 @@ public/ort-wasm-simd-threaded.mjs
 public/ocl-resources.json
 public/pyodide/
 
+# The newest versions' changes for Help > What's New, made by scripts/changelog.mjs app when the app is built
+public/whats-new.json
+
 # Native ONNX Runtime for the structure reader, put there by scripts/fetch-onnxruntime.mjs
 src-tauri/ort/
 
