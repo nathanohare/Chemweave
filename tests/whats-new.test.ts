@@ -84,7 +84,7 @@ describe('the versions and their changes', () => {
     expect(readChangelog('')).toEqual([]);
   });
   it("counts what a release's shortened notes leave out, and takes the whole version when it can be read", () => {
-    const cut = readNotes('v0.1.3', '### Fixed\n\n- One. (#1)\n- …and 199 more (every one is in CHANGELOG.md)\n\nEvery version: [CHANGELOG.md](https://x)');
+    const cut = readNotes('### Fixed\n\n- One. (#1)\n- …and 199 more (every one is in CHANGELOG.md)\n\nEvery version: [CHANGELOG.md](https://x)', 'v0.1.3');
     expect(cut).toMatchObject({ version: '0.1.3', missing: 199, changes: [{ type: 'Fixed', text: 'One.' }] });
     expect(mergeVersions([cut], [v('0.1.3', 'One.', 'Two.')])[0].changes).toHaveLength(2);
     expect(mergeVersions([cut], [])[0].missing).toBe(199);

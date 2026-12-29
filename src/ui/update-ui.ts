@@ -190,7 +190,7 @@ export class UpdateUI {
   /** What an update on offer brings: every change since the version running. */
   private async whatsNewIn(r: Release): Promise<void> {
     const now = await appVersion();
-    await this.news.open({ upTo: r.version.replace(/^v/, ''), after: now === 'web' ? '' : now, offered: readNotes(r.version, r.notes) });
+    await this.news.open({ upTo: r.version.replace(/^v/, ''), after: now === 'web' ? '' : now, offered: readNotes(r.notes, r.version) });
   }
 
   private async install(r: Release, bar: HTMLElement, row: HTMLElement): Promise<void> {

@@ -41,7 +41,7 @@ export function readBundled(data: unknown): VersionNotes[] {
 }
 
 /** One line of a list of changes without its pull request number at the end ("... (#40)"). */
-const withoutPr = (text: string): string => text.replace(/\s*\(#\d+\)$/, '');
+const withoutPr = (text: string): string => text.replace(/ ?\(#\d+\)$/, '');
 
 /** Lines of cleaned notes (cleanNotes) as changes: under their headings, or all as Changed when there are none (older releases). */
 function changesOf(lines: readonly string[]): Pick<VersionNotes, 'highlights' | 'changes' | 'missing'> {
@@ -61,7 +61,7 @@ function changesOf(lines: readonly string[]): Pick<VersionNotes, 'highlights' | 
 }
 
 /** A release's own notes from GitHub, for when nothing fuller can be read. */
-export function readNotes(version: string, notes: string): VersionNotes {
+export function readNotes(notes: string, version: string): VersionNotes {
   return { version: version.replace(/^v/, ''), date: '', ...changesOf(cleanNotes(notes).split('\n')) };
 }
 
