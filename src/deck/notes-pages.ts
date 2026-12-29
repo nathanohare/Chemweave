@@ -182,6 +182,18 @@ interface NotesLine { x: number; bullet?: boolean; runs: ({ text: string } & Lin
 
 const styleKey = (l: LineStyle) => (l.bold ? 'b' : '') + (l.italic ? 'i' : '') + (l.underline ? 'u' : '') + (l.strike ? 's' : '');
 
+/** A paragraph's words and the spaces between them (`from` to `to` in the text), one at a time: only as much of a long one is looked at as is laid out. */
+function* piecesOf(text: string, from: number, to: number): Generator<string> {
+  // bounded: a piece of at least one character each time
+  while (from < to) {
+    const blank = !text[from].trim();
+    let end = from + 1;
+    while (end < to && !text[end].trim() === blank) end++;
+    yield* widePieces(text.slice(from, end));
+    from = end;
+  }
+}
+
 /**
  * Notes as lines `width` wide, at most `most` of them: with `formatted`, in their own looks (one entry a
  * character) and a bulleted line's later lines set in under its words. Breaks as notesLines does.
@@ -216,7 +228,7 @@ function styledLines(text: string, looks: readonly LineStyle[] | null, width: nu
       lead = false;
       from = to = next;
     };
-    for (const w of text.slice(first, start + para.length).split(/(\s+)/).flatMap(widePieces)) {
+    for (const w of piecesOf(text, first, start + para.length)) {
       if (out.length >= most) return out;
       const blank = !w.trim(), a = to;
       // (spaces a paragraph starts with, when the word after them doesn't fit beside them or they fill the line, make no line of their own)

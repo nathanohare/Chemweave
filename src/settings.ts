@@ -800,6 +800,8 @@ type Texts = Map<string, string>;
 const textsOf = (text: string): Texts => new Map(Object.entries(JSON.parse(text) as Record<string, unknown>).map(([k, v]) => [k, JSON.stringify(v)]));
 /** This window's settings as it last read or saved them, and as they stood in the browser's storage then: another tab of the page saves there too. */
 let mine: Texts | null = null, seen: Texts = new Map();
+/** Settings another tab changed that this window hasn't taken in: the browser's storage holds more of them than this window, so what is there is looked at each time. */
+const behind = new Set<string>();
 /** Those set on purpose since (settingsSet): whole, or only the fields named. */
 const forced = new Map<string, ReadonlySet<string> | null>();
 
@@ -807,6 +809,7 @@ const forced = new Map<string, ReadonlySet<string> | null>();
 export function settingsInUse(s: Settings): void {
   mine = textsOf(settingsText(s));
   forced.clear();
+  behind.clear();
   if (isTauri()) return;
   try { seen = textsOf(localStorage.getItem(STORAGE_KEY) ?? '{}'); } catch { seen = new Map(); }
 }
@@ -898,7 +901,7 @@ function withForced(merged: unknown, now: unknown, fields: ReadonlySet<string> |
 /** A list's things by what names each (its id where it has one, else its name: a word is its own, a replacement's the text typed); null when one has neither, or two have the same. */
 function byName(list: unknown): Map<string, unknown> | null {
   if (!Array.isArray(list)) return null;
-  const out = new Map<string, unknown>();
+  const out = new Map<string, unknown>(), next = new Map<string, number>();
   for (const x of list) {
     // (a template or a slide theme is told by its id, which stays as its name is typed over)
     const id: unknown = isMap(x) && (typeof x.id === 'string' || typeof x.id === 'number') ? `id:${String(x.id)}` : null;
@@ -906,8 +909,9 @@ function byName(list: unknown): Map<string, unknown> | null {
     if (typeof name !== 'string') return null;
     // (two of one name, as two palettes or one word typed twice may be: each is told by which of them it is)
     let key = name;
+    // (from where the last of its name left off: those before are taken)
     // bounded: at most once around for each thing already in the list
-    for (let n = 2; out.has(key); n++) key = `${name}#${n}`;
+    for (let n = next.get(name) ?? 2; out.has(key); n++) { key = `${name}#${n}`; next.set(name, n + 1); }
     out.set(key, x);
   }
   return out;
@@ -932,7 +936,7 @@ function saveBesideOtherTabs(text: string): void {
     for (const k of new Set([...now.keys(), ...seen.keys(), ...there.keys()])) {
       const t = there.get(k), fields = forced.get(k);
       // (set on purpose whole, or in a group that is not put together field by field: written over the other tab's)
-      if (k === 'app' || k === 'version' || (forced.has(k) && !(fields && BY_FIELD.has(k))) || t === seen.get(k)) continue;
+      if (k === 'app' || k === 'version' || (forced.has(k) && !(fields && BY_FIELD.has(k))) || (t === seen.get(k) && !behind.has(k))) continue;
       const read = (x: string | undefined): unknown => (x === undefined ? undefined : JSON.parse(x));
       if (!changed(k)) {
         if (TOGETHER.some((l) => l.includes(k) && l.some(changed))) continue;
@@ -947,7 +951,10 @@ function saveBesideOtherTabs(text: string): void {
   // (only once saved: a full storage leaves them to be written next time)
   mine = now;
   forced.clear();
-  // (what another tab changed is still that, next time)
+  // (what another tab changed is still that, next time: also where that tab has since put back what was there at first,
+  // a word added and deleted again)
+  behind.clear();
+  for (const k of theirs) behind.add(k);
   for (const k of new Set([...now.keys(), ...seen.keys()])) if (!theirs.has(k)) { const v = now.get(k); if (v === undefined) seen.delete(k); else seen.set(k, v); }
 }
 
