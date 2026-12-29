@@ -65,6 +65,14 @@ describe('the conformers of a molecule whose chiral axis one wedge shows', () =>
     }
   }, 60_000);
 
+  // Biphenyls with two small ortho groups turn freely at room temperature (Eliel and Wilen, Stereochemistry of Organic Compounds, Wiley 1994, 14-5)
+  it('counts no bond between two rings with one group each beside it as an axis', () => {
+    // (2,2′-dichlorobiphenyl with a 1-hydroxyethyl group, wedged, and a wedge to one chlorine)
+    const free = molfile([...ring(0, 0), ...ring(4.5, 180), ['Cl', 1.5, 2.6], ['Cl', 3, 2.6], ['C', -3, 0], ['O', -3.75, 1.3], ['C', -3.75, -1.3]],
+      [...RING, ...RING.map(([a, b, o]) => [a + 6, b + 6, o]), [0, 6, 1], [1, 12, 1, 1], [11, 13, 1], [3, 14, 1], [14, 15, 1, 1], [14, 16, 1]]);
+    expect(buildModel(free, 6, 1)!.axes ?? []).toEqual([]);
+  }, 60_000);
+
   it('has the hand drawn also from one starting point and beside a stereocenter', () => {
     for (const look of [1, 6]) for (const seed of [1, 2, 3, 4, 5, 6]) {
       const { drawn, found } = turns(other(look, true), buildModel(other(look, true), 1, seed)!);
