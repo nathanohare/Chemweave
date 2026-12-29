@@ -14,7 +14,7 @@ export function base64Of(b: Uint8Array): string {
 /** The most bytes sent as JSON: past it the text would be longer than a browser allows, and the message would never be answered. */
 export const MOST_AS_JSON = 380_000_000;
 
-/** `data` to give invoke() as its bytes. Every command that takes raw bytes is sent them this way (tests/raw-bytes.test.ts checks). */
+/** `data` to give invoke() as its bytes. Every command that takes raw bytes is sent them this way (tests/raw-bytes-sent.test.ts checks). */
 export function rawBytes(data: Uint8Array): Uint8Array {
   // (the same memory, not a copy: the array given is left as it was)
   const view = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
