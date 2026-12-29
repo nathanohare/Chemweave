@@ -1368,9 +1368,12 @@ function orcaGeometry(text: string, before = text.length): QmAtom[] {
   const out: QmAtom[] = [];
   for (const l of text.slice(at).split(/\r?\n/).slice(2)) {
     const p = l.trim().split(/\s+/);
-    if (p.length !== 4 || !/^[A-Z][a-z]?$/.test(p[0])) break;
-    const [x, y, z] = p.slice(1).map(Number);
+    // (a dummy atom, DA, and a ghost atom, C: or "C :", are places with no nucleus: passed over, and the atoms after them read)
+    const ghost = p[0] === 'DA' || /^[A-Z][a-z]?:$/.test(p[0]) || (p.length === 5 && p[1] === ':' && /^[A-Z][a-z]?$/.test(p[0]));
+    if (p.length !== (p[1] === ':' ? 5 : 4) || (!ghost && !/^[A-Z][a-z]?$/.test(p[0]))) break;
+    const [x, y, z] = p.slice(-3).map(Number);
     if (![x, y, z].every(Number.isFinite)) break;
+    if (ghost) continue;
     out.push({ el: p[0], x, y, z });
   }
   return out;
