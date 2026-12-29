@@ -3,6 +3,7 @@
 // mode), and the panels on the right.
 
 // every modal window keeps the title bar usable and opens on the screen, before any window opens
+import { rawBytes } from './io/raw-bytes';
 import './ui/modal-guard';
 import { onWindowOpen } from './ui/window-open';
 // the developer tools' first look at every pointer and key event: before any other module, so before
@@ -19023,8 +19024,10 @@ function errorNotice(e: LogEntry): void {
  */
 function unexpectedCloseNotice(c: UnexpectedClose): void {
   const when = `${stamp(c.beat).slice(11, 16)} on ${stamp(c.beat).slice(0, 10)}`;
-  notice('unexpected-close', 'Chemweave closed unexpectedly last time',
-    `It stopped without closing (last running at ${when}). Reporting it, with the log of what it was doing, helps find the cause.`, [
+  // (when only its window crashed, the app went on and loaded it again: src-tauri/src/stopped.rs)
+  const crashed = c.stops?.some((t) => t.startsWith('page ended'));
+  notice('unexpected-close', crashed ? 'Chemweave’s window crashed' : 'Chemweave closed unexpectedly last time',
+    `It ${crashed ? 'was ' : 'stopped without closing ('}last running at ${when}${crashed ? '' : ')'}. Reporting it, with the log of what it was doing, helps find the cause.`, [
       { label: 'Report It…', main: true, run: () => feedback.open('problem', errorReport(diagnostics, { closed: c })) },
       { label: 'Dismiss', run: () => {} },
     ]);
@@ -19143,7 +19146,7 @@ async function startWordObjects(): Promise<void> {
   setEmbeddedWriter(async (ref, cdxml) => {
     const word = await embeddedForWord(readCdxml(cdxml).doc, cdxml);
     const block = packFormats([['CDXML', new TextEncoder().encode(word.cdxml)], ['EMF', word.picture]]);
-    await invoke('ole_save', block, { headers: { 'ole-id': String(ref.id) } });
+    await invoke('ole_save', rawBytes(block), { headers: { 'ole-id': String(ref.id) } });
   });
   await listen<EmbeddedEdit>('ole-edit', (e) => void openEmbedded(e.payload));
   await listen<number>('ole-show', (e) => { const t = embeddedTab(e.payload); if (t) ws.activate(t); });

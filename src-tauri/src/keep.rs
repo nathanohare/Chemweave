@@ -72,15 +72,13 @@ pub fn keep_folder(app: tauri::AppHandle) -> Result<String, String> {
 /// Keep bytes under a key (sent raw, with the key in a "key" header), making folders as needed.
 #[tauri::command(async)]
 pub fn keep_put(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("expected the copy's bytes".into());
-    };
+    let bytes = crate::payload::bytes(request.body(), "expected the copy's bytes")?;
     let key = request.headers().get("key").and_then(|v| v.to_str().ok()).ok_or("no key given")?;
     let path = key_path(&app, key)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("Could not make {}: {e}", dir.display()))?;
     }
-    crate::write_bytes(&path.to_string_lossy(), bytes)
+    crate::write_bytes(&path.to_string_lossy(), &bytes)
 }
 
 #[tauri::command(async)]

@@ -48,16 +48,14 @@ pub fn ole_pending() -> Vec<Edit> {
 /// as the clipboard commands pack formats, with the object's number in an "ole-id" header.
 #[tauri::command(async)]
 pub fn ole_save(request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    let tauri::ipc::InvokeBody::Raw(block) = request.body() else {
-        return Err("expected the drawing".into());
-    };
+    let block = crate::payload::bytes(request.body(), "expected the drawing")?;
     let id: u32 = request
         .headers()
         .get("ole-id")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse().ok())
         .ok_or("no object given")?;
-    let items = crate::clipboard::unpack(block)?;
+    let items = crate::clipboard::unpack(&block)?;
     let get = |name: &str| items.iter().find(|(n, _)| n == name).map(|(_, d)| d.clone()).unwrap_or_default();
     let cdxml = String::from_utf8(get("CDXML")).map_err(|_| "the drawing is not text")?;
     let emf = get("EMF");
