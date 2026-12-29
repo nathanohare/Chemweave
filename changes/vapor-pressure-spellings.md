@@ -1,0 +1,2 @@
+Fixed: Analysis panel and Physical Constants: a vapor pressure given beside a boiling point is no longer read as the pressure it boils at when it is in brackets, after a period or a slash, or called VP, or when its temperature is below zero with a long dash or has a decimal comma.
+Fixed: Compound card and Analysis panel: a density given for 70 percent solution, for 70% or for solution of 70% is no longer shown as the compound's own.

@@ -64,7 +64,7 @@ describe('boiling points from PubChem', () => {
     expect(got.density).toHaveLength(3);
   });
   it('a density’s strength is told after the value too, and a grade is the compound itself', async () => {
-    for (const Density of [['1.23 for 70% solution', '1.07 g/mL, 10% aq.', '1.23 for 70 wt% solution'], ['1.18 for 37% HCl', '1 at 68 °F for 60% slurry']]) {
+    for (const Density of [['1.23 for 70% solution', '1.07 g/mL, 10% aq.', '1.23 for 70 wt% solution'], ['1.18 for 37% HCl', '1 at 68 °F for 60% slurry'], ['1.23 for 70 percent solution', '1.23 for 70%', '1.23 for solution of 70%']]) {
       expect((await compound({ Density })).ofSolution?.density).toEqual(Density);
       expect(await field({ Density }, 'Density')).toBeUndefined();
     }
