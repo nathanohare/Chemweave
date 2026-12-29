@@ -8,6 +8,7 @@ import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '../geom';
 import { labelGraph } from './labels';
 import { ENGINE_SKIPPED } from './client';
+import { isHidden } from '../live/visible';
 
 /**
  * A ligand's donor atom, an end of a chelate on a metal: N, O, P, S, As or Se, drawn as the
@@ -137,16 +138,16 @@ function faceEachOther(doc: Doc, a: Shape, b: Shape): boolean {
  * The brackets drawn as a pair (Shape.bracketPair), each with its other half, where both halves are there, once each, and still face each other.
  * A pair split by brackets added one at a time between its halves, a closing one and then an opening one, is two groups now: its halves pair by where they are.
  */
-function drawnPairs(doc: Doc): Map<number, Shape> {
-  const byNumber = new Map<number, Shape[]>();
-  for (const s of doc.shapes.values()) {
+function drawnPairs(doc: Doc, /** The brackets to pair, where not every one in the drawing. */ among: Iterable<Shape> = doc.shapes.values()): Map<number, Shape> {
+  const all = [...among], byNumber = new Map<number, Shape[]>();
+  for (const s of all) {
     if (s.kind !== 'bracket' || s.pair || s.bracketPair === undefined) continue;
     const at = byNumber.get(s.bracketPair);
     if (at) at.push(s); else byNumber.set(s.bracketPair, [s]);
   }
   const pairs = [...byNumber.values()].filter(([a, b, more]) => b && !more && faceEachOther(doc, a, b)).map(([a, b]) => ({ a, b, wide: Math.hypot(a.x1 + a.x2 - b.x1 - b.x2, a.y1 + a.y2 - b.y1 - b.y2) }));
   const paired = new Set(pairs.flatMap((p) => [p.a.id, p.b.id]));
-  const loose = [...doc.shapes.values()].filter((s) => s.kind === 'bracket' && !s.pair && !paired.has(s.id));
+  const loose = all.filter((s) => s.kind === 'bracket' && !s.pair && !paired.has(s.id));
   const out = new Map<number, Shape>();
   // (the innermost first: one round a pair that was split has two whole groups in it)
   for (const { a, b } of pairs.sort((p, q) => p.wide - q.wide)) {
@@ -176,7 +177,7 @@ function splitBetween(a: Shape, b: Shape, loose: readonly Shape[]): boolean {
  * The bracket that pairs with this one: the other half it was drawn with, while the two still face
  * each other; for one with no other half, the nearest bracket on its lips' side whose lips face back.
  */
-function partner(doc: Doc, s: Shape, /** drawnPairs, where many are asked for. */ drawn = drawnPairs(doc)): { other: Shape; spine: [Vec, Vec] } | null {
+function partner(doc: Doc, s: Shape, /** drawnPairs, where many are asked for. */ drawn = drawnPairs(doc), /** The brackets one may pair with, where not every one in the drawing. */ among: Iterable<Shape> = doc.shapes.values()): { other: Shape; spine: [Vec, Vec] } | null {
   const [p, q] = spineOf(s);
   if (s.pair) {
     const l = Math.hypot(q.x - p.x, q.y - p.y);
@@ -195,7 +196,7 @@ function partner(doc: Doc, s: Shape, /** drawnPairs, where many are asked for. *
   const across = (m: Vec) => Math.abs((m.x - mid.x) * lip.y - (m.y - mid.y) * lip.x);
   const inLine: { o: Shape; at: number; opens: boolean }[] = [];
   const facing: { o: Shape; at: number }[] = [];
-  for (const o of doc.shapes.values()) {
+  for (const o of among) {
     // (a bracket with its own other half is neither this one's partner nor one to count between)
     if (o.kind !== 'bracket' || o.id === s.id || drawn.has(o.id)) continue;
     const om = { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 };
@@ -302,13 +303,16 @@ export function bracketRegions(doc: Doc): { shapes: Shape[]; poly: Vec[] }[] {
 
 /**
  * The labeled repeat brackets that count for nothing, as no bracket faces them (the other half was
- * deleted, turned round or moved out of reach). A bracket with no label is only decoration, and is left out.
+ * deleted, hidden, turned round or moved out of reach). A bracket with no label is only decoration, and is left out.
  */
 export function unpairedRepeats(doc: Doc): Shape[] {
   const labeled = [...doc.shapes.values()].filter((s) => s.kind === 'bracket' && !s.pair && !!s.repeat?.trim());
   if (!labeled.length) return [];
-  const drawn = drawnPairs(doc);
-  return labeled.filter((s) => !partner(doc, s, drawn));
+  const drawn = drawnPairs(doc), shown = shownBrackets(doc);
+  if (!shown) return labeled.filter((s) => !partner(doc, s, drawn));
+  // (one that shows counts for nothing beside a hidden half: visibleRepeatGroups)
+  const seen = drawnPairs(doc, shown);
+  return labeled.filter((s) => !(isHidden(s) ? partner(doc, s, drawn) : partner(doc, s, seen, shown)));
 }
 
 /** What the Warnings panel and the Analysis panel say about a bracket of unpairedRepeats. */
@@ -338,16 +342,55 @@ export function unpairedRepeatAtoms(doc: Doc, s: Shape): number[] {
   return best === null ? [] : [best];
 }
 
-/** Every labeled repeat group in the drawing. */
-export function repeatGroups(doc: Doc): RepeatGroup[] {
+/** The labeled groups these brackets make among themselves. */
+function groupsAmong(doc: Doc, among: readonly Shape[]): RepeatGroup[] {
   const out: RepeatGroup[] = [];
   let drawn: Map<number, Shape> | undefined;
-  for (const s of doc.shapes.values()) {
-    if (s.kind !== 'bracket' || !s.repeat) continue;
-    const g = repeatGroupOf(doc, s, drawn ??= drawnPairs(doc));
+  for (const s of among) {
+    if (!s.repeat) continue;
+    const g = repeatGroupOf(doc, s, drawn ??= drawnPairs(doc, among), among);
     if (g) out.push(g);
   }
   return out;
+}
+
+const bracketsOf = (doc: Doc): Shape[] => [...doc.shapes.values()].filter((s) => s.kind === 'bracket');
+
+/** The brackets that show, or null where none is hidden. */
+function shownBrackets(doc: Doc): Shape[] | null {
+  const all = bracketsOf(doc), shown = all.filter((s) => !isHidden(s));
+  return shown.length < all.length ? shown : null;
+}
+
+/**
+ * Every labeled repeat group in the drawing, those of hidden brackets too: which atoms each pair of brackets is round,
+ * for what keeps the brackets with them (saving, moving, copying, scaling, labeling). What a structure is (its formula,
+ * mass, SMILES, name, a file for another program) is read by visibleRepeatGroups.
+ */
+export const repeatGroups = (doc: Doc): RepeatGroup[] => groupsAmong(doc, bracketsOf(doc));
+
+/**
+ * The labeled repeat groups a structure is read with: those the brackets that show make among themselves, so a hidden
+ * bracket neither repeats anything nor comes between two that show. A structure hidden itself (a ChemDraw object from
+ * PowerPoint) is read with the brackets hidden with it.
+ */
+export function visibleRepeatGroups(doc: Doc): RepeatGroup[] {
+  const shown = shownBrackets(doc);
+  if (!shown) return repeatGroups(doc);
+  const out = groupsAmong(doc, shown);
+  if (![...doc.atoms.values()].some(isHidden)) return out;
+  return out.concat(groupsAmong(doc, bracketsOf(doc).filter(isHidden)).filter((g) => g.inner.length && g.inner.every((id) => isHidden(doc.atoms.get(id)!))));
+}
+
+/**
+ * The groups whose brackets stay with a structure (moved, copied, kept in the library): every one, and beside them those it is read
+ * with, where a hidden bracket on top of one that shows takes its place among all of them. A bracket can be in two of these.
+ */
+export function keptRepeatGroups(doc: Doc): RepeatGroup[] {
+  const all = repeatGroups(doc);
+  if (!shownBrackets(doc)) return all;
+  const pair = (g: RepeatGroup) => `${g.label.id}/${g.other.id}`, had = new Set(all.map(pair));
+  return all.concat(visibleRepeatGroups(doc).filter((g) => !had.has(pair(g))));
 }
 
 /**
@@ -357,7 +400,7 @@ export function repeatGroups(doc: Doc): RepeatGroup[] {
 export function repeatLoss(doc: Doc, ids: ReadonlySet<number>): string | null {
   const whole = [...ids].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.attach);
   if (whole.length < 2) return null;
-  for (const g of withoutIons(repeatGroups(doc))) {
+  for (const g of withoutIons(keptRepeatGroups(doc))) {
     if (g.count === 1) continue;
     const inner = new Set(g.inner);
     if (whole.some((id) => inner.has(id)) && whole.some((id) => !inner.has(id))) return 'The group holds a repeat unit in brackets, whose number a label can\'t keep. Leave the group drawn out.';
@@ -366,9 +409,9 @@ export function repeatLoss(doc: Doc, ids: ReadonlySet<number>): string | null {
 }
 
 /** The repeat group a labeled bracket and the one facing it make (null for any other shape, or with none facing it). */
-export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pairs, where they are known. */ drawn?: Map<number, Shape>): RepeatGroup | null {
+export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pairs, where they are known. */ drawn?: Map<number, Shape>, /** The brackets one may pair with, where not every one in the drawing. */ among?: Iterable<Shape>): RepeatGroup | null {
   if (s.kind !== 'bracket' || !s.repeat) return null;
-  const pr = partner(doc, s, drawn);
+  const pr = partner(doc, s, drawn, among);
   if (!pr) return null;
   const a = spineOf(s), b = pr.spine;
   const poly = regionOf(a, b);
@@ -476,7 +519,7 @@ export const REPEAT_LEFT_SMILES = 'The structure has a numbered repeat group tha
 /** Said when a structure with a numbered repeat group too large to draw out is asked for its name. */
 export const REPEAT_LEFT_NAME = 'The structure has a numbered repeat group that can\'t be drawn out (labeled 0, too large to draw out, or with no one way to repeat it), so it has no one name (one unit\'s would be another compound).';
 /** Whether a structure has a numbered repeat group, only one of whose units is drawn. */
-export function hasNumbered(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[] = repeatGroups(doc)): boolean {
+export function hasNumbered(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[] = visibleRepeatGroups(doc)): boolean {
   const ids = new Set(atoms);
   return groups.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id)));
 }
@@ -491,7 +534,7 @@ export const REPEAT_LEFT_SHAPE = 'The structure has a numbered repeat group that
  * `groups`: every repeat group in the drawing, to look them up once for many structures; `species`:
  * the ions typed as text that are written with it (expandNumbered).
  */
-export function numberedLeft(doc: Doc, atoms: number[], groups: readonly RepeatGroup[] = repeatGroups(doc), species: Parameters<typeof expandNumbered>[4] = []): boolean {
+export function numberedLeft(doc: Doc, atoms: number[], groups: readonly RepeatGroup[] = visibleRepeatGroups(doc), species: Parameters<typeof expandNumbered>[4] = []): boolean {
   if (!groups.length) return false;
   return leftNumbered(expandNumbered(doc, atoms, groups, undefined, species), groups, atoms);
 }
@@ -849,7 +892,7 @@ export async function weighLeftUnits(
   ex.map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
   const units: (WeighedUnit | null)[] = [];
   // (each text box's own groups, by the labeled bracket: repeatGroups makes new objects each time it is asked)
-  const groups = ex.typed?.length ? repeatGroups(doc).filter((g) => g.count !== 1 && g.inner.some((id) => index.has(id))) : [];
+  const groups = ex.typed?.length ? visibleRepeatGroups(doc).filter((g) => g.count !== 1 && g.inner.some((id) => index.has(id))) : [];
   const typedIn = (ex.typed ?? []).map((t) => ({ atoms: t.atoms, groups: new Set(groupsRound(groups, t).map((g) => g.label.id)) }));
   for (const g of left) {
     const cuts = g.crossing.flatMap((c) => {

@@ -10,7 +10,7 @@ import { isPictureNote, isPivotLostNote } from './io/picture-note';
 import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
 import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, carryStereo, keepOnPage, type Contents, type PageSetup } from './model';
-import { repeatGroups, withoutIons } from './chem/polymer';
+import { visibleRepeatGroups, withoutIons } from './chem/polymer';
 import { STEREO_LEFT_OUT, stereoReady, stereoReadyFor } from './chem/off-screen-stereo';
 import { atFirstPage } from './page-grid';
 import { Deck, type SlideSize, type Master } from './deck/deck';
@@ -342,7 +342,7 @@ export function drawingFileLoses(doc: Doc, ext: string, ketJson = false): boolea
   // (a bracket marked with an ion's charge repeats nothing, and is written by none of them: withoutIons)
   // (an empty pair holds nothing to repeat and is written by none of them; a Marvin or Ketcher file
   // writes a repeat unit alone, so a group of one is not written there either: repeatsToWrite, docToScene)
-  if (type !== CML && type !== CDJSON) for (const g of withoutIons(repeatGroups(doc))) {
+  if (type !== CML && type !== CDJSON) for (const g of withoutIons(visibleRepeatGroups(doc))) {
     if (g.text && g.inner.length && !((type === MRV || type === KET) && g.count === 1)) { kept.add(g.label.id); kept.add(g.other.id); }
   }
   if ([...doc.shapes.values()].some((x) => !kept.has(x.id))) return true;

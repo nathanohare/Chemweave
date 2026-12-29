@@ -11,7 +11,7 @@ import { compoundLabels, textsUnder, type TextsUnder } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
 import { drawnOutMolfile, toMolfile, type MolfileOptions } from './molfile';
-import { repeatGroups, type RepeatGroup } from './polymer';
+import { visibleRepeatGroups, type RepeatGroup } from './polymer';
 import { flagOwners } from './chiral-flag';
 import { SMALL_FORMULAS } from './small-formulas';
 import { isFormula } from '../text/chemtext';
@@ -537,7 +537,7 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   // enantiomer's: the engine's SMILES of it is a CXSMILES naming its group, &1)
   // (whose structure each flag is beside, worked out once for them all, not again for each structure)
   const owners = flagOwners(doc);
-  const groups = repeatGroups(doc);
+  const groups = visibleRepeatGroups(doc);
   const list: Set<number>[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   // (where each structure's molfiles start in `mols`, and for a polymer what each one's key says besides its SMILES)

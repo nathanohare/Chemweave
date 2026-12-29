@@ -5,7 +5,7 @@
 import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
 import { Doc as Drawing } from '../model';
 import type { Rect, Vec } from '../geom';
-import { repeatGroups } from './polymer';
+import { visibleRepeatGroups } from './polymer';
 import { newBracketPair } from '../editor/groups';
 import { angleOf, DEG, fromAngle, normAngle, passParam, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -253,7 +253,7 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
     odds.sort((p, q) => +(d.neighbors(p).length > 2) - +(d.neighbors(q).length > 2));
     for (const id of odds) deltaBy(d, measure(d), id, '•');
     // (a charge in a numbered repeat is there that many times; one repeated n times has no number to write, and is written inside its brackets)
-    const groups = repeatGroups(d).map((g) => ({ count: g.count, inner: new Set(g.inner) }));
+    const groups = visibleRepeatGroups(d).map((g) => ({ count: g.count, inner: new Set(g.inner) }));
     const times = (id: number): number => groups.reduce((t, g) => (g.inner.has(id) ? t * (g.count ?? NaN) : t), 1);
     const total = (sys: ReadonlySet<number>, each: (id: number) => number) => [...sys].reduce((t, i) => { const q = chargeOf(f, f.drawn, i); return q ? t + q * each(f.sites[i].id) : t; }, 0);
     // (round the whole ion, or round each part where others have charges of their own)

@@ -4,7 +4,7 @@
 import { Doc, isMetalAtom, Contents } from '../model';
 import type { DocStyle } from '../style';
 import { drawnOutMolfile } from '../chem/molfile';
-import { repeatGroups } from '../chem/polymer';
+import { visibleRepeatGroups } from '../chem/polymer';
 import { isPolymer } from '../chem/polymer-smiles';
 import { drawingSpecies } from '../io/chem-formats';
 import { isHidden, withoutHidden } from '../live/visible';
@@ -45,7 +45,7 @@ export function structureMolfile(contents: Contents, style: DocStyle, opts: { at
   // (each once, however many units of a repeat group have it)
   const unread = [...new Set(m.unknownLabels)];
   if (unread.length) return { molblock: null, problem: `Can't read the label${unread.length > 1 ? 's' : ''} ${unread.join(', ')}`, unknown: true };
-  if (opts.molecule && isPolymer(d.atoms.keys(), repeatGroups(d))) return { molblock: null, problem: 'The structure is a polymer (a repeat group labeled n), so it has no one formula, weight, SMILES or InChI' };
+  if (opts.molecule && isPolymer(d.atoms.keys(), visibleRepeatGroups(d))) return { molblock: null, problem: 'The structure is a polymer (a repeat group labeled n), so it has no one formula, weight, SMILES or InChI' };
   if (m.repeatLeft) return { molblock: null, problem: 'The structure has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it)', repeatLeft: true };
   // (the engine's molfile leaves out a bond drawn dative to a metal and an η-bonded ring, so which of a metal's ligands are opposite each
   // other is read from the molfile written for files, as the Compound Library keeps it; '' where it doesn't show it)
