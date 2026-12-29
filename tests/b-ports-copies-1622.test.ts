@@ -9,7 +9,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import ts from 'typescript';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { addChiralFlag, isChiralFlag } from '../src/chem/chiral-flag';
-import { plainMeasure, schemeItems } from '../src/chem/reaction';
+import { plainMeasure, reactionSteps, schemeItems } from '../src/chem/reaction';
 import { applyArrange, planArrange } from '../src/chem/scheme-arrange';
 import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
 import { shapesRound } from '../src/chem/scheme-shapes';
@@ -58,17 +58,34 @@ describe('a box drawn round a structure in a scheme that is tidied', () => {
   for (const [what, tidy] of [
     ['Clean Up Reaction', (d: Doc) => { const m = plainMeasure(d), plan = planCleanUp(d, m); if (plan) applySchemePlan(d, m, plan); }],
     ['Arrange Scheme', (d: Doc) => { const m = plainMeasure(d), plan = planArrange(d, m, { atoms: new Set(d.atoms.keys()), arrows: new Set(d.arrows.keys()), captions: new Set(d.captions.keys()), shapes: new Set(d.shapes.keys()) }, { kind: 'line' }); if (plan) applyArrange(d, m, plan); }],
-  ] as const) for (const wide of [25, 45]) it(`${what} keeps the arrow and boxes ${wide} wider than the structures clear of one another`, () => {
+  ] as const) for (const wide of [25, 30]) it(`${what} keeps the arrow and boxes ${wide} wider than the structures clear of one another`, () => {
     const { doc, boxes } = boxed(wide);
     tidy(doc);
     const [l, r] = boxes.map((id) => doc.shapes.get(id)!), arrow = [...doc.arrows.values()][0];
     expect(arrow.tail.x).toBeGreaterThan(l.x2);
     expect(arrow.head.x).toBeLessThan(r.x1);
+    // (still read as the step, so what is said of the reaction names them)
+    const roles = reactionSteps(doc, schemeItems(doc, plainMeasure(doc))).map((s) => [s.roles.reactants.length, s.roles.products.length]);
+    expect(roles).toEqual([[1, 1]]);
     // (done again, nothing moves)
     const was = [arrow.tail.x, arrow.head.x, r.x1];
     tidy(doc);
     const again = [...doc.arrows.values()][0];
     expect([again.tail.x, again.head.x, doc.shapes.get(boxes[1])!.x1].map((x) => Math.round(x * 10))).toEqual(was.map((x) => Math.round(x * 10)));
+  });
+});
+
+describe('structures in uneven or very wide boxes in a scheme that is arranged', () => {
+  const all = (d: Doc) => ({ atoms: new Set(d.atoms.keys()), arrows: new Set(d.arrows.keys()), captions: new Set(d.captions.keys()), shapes: new Set(d.shapes.keys()) });
+  it('line up by the structures, and stay the arrow\'s own', () => {
+    for (const [wide, low] of [[25, 45], [45, 30]]) for (const how of ['clean', 'arrange']) {
+      const { doc, a, p, boxes } = boxed(wide), m = plainMeasure(doc);
+      doc.edit('lower', () => { doc.updateShape(boxes[1], { y2: low }); });
+      if (how === 'clean') applySchemePlan(doc, m, planCleanUp(doc, m)!); else applyArrange(doc, m, planArrange(doc, m, all(doc), { kind: 'line' })!);
+      expect(doc.atoms.get(a)!.y).toBeCloseTo(doc.atoms.get(p)!.y, 1);
+      expect([...doc.arrows.values()][0].tail.y).toBeCloseTo(doc.atoms.get(p)!.y, 1);
+      expect(reactionSteps(doc, schemeItems(doc, m)).map((s) => [s.roles.reactants.length, s.roles.products.length]), `${wide} ${how}`).toEqual([[1, 1]]);
+    }
   });
 });
 

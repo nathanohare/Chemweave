@@ -92,7 +92,7 @@ import {
   sproutDir, sprout, bondTo, bondLength, straightenAt, linearDir, atomAt, freeRing, fusedRing, fuseSide, ringOnAtom, ringDir,
   placeRing, ringAtomsAt, ringDoubles, chainPoints, chainFrom, MERGE_FRACTION,
 } from '../chem/chemgeom';
-import { flagOwners, isChiralFlag } from '../chem/chiral-flag';
+import { isChiralFlag } from '../chem/chiral-flag';
 import { displayForOrder, dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { boxKeepsKey } from './field-keys';
@@ -2366,7 +2366,7 @@ export class Editor {
             const at = doc.bonds.get(b)?.a1;
             if (at !== undefined && !open.has(at)) for (const x of doc.fragmentOf(at)) open.add(x);
           }
-          const loose = new Set(open.size ? [...flagOwners(doc)].filter(([first, s]) => !s.pin && open.has(first)).map(([, s]) => s.id) : []);
+          const loose = new Set(open.size ? looseFlags(doc, (first) => open.has(first)) : []);
           const shapes = new Set([...tied.shapes].filter((id) => { const s = doc.shapes.get(id); return !s || !isChiralFlag(s) || !(loose.has(id) || s.pin?.ref.some((x) => open.has(x))); }));
           const part = copiedDrawing(this.doc, { ...tied, shapes, leftOut: ids.leftOut });
           const pb = part.bounds();

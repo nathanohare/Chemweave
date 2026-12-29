@@ -234,9 +234,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     if (n === undefined) { n = nodes.length; nodes.push({ items: [], box: { ...it.box } }); nodeOf.set(t, n); }
     return n;
   };
-  // (each with the room for a box or brackets drawn round it, which go with it)
-  const round = shapesRound(doc, items), reach = reachRound(doc, m, items, round, textBeside(doc, items, round));
-  for (const it of parent.keys()) { const n = nodeFor(it); nodes[n].items.push(it); nodes[n].box = union(nodes[n].box, outerBox(it.box, reach.get(it.ref))); }
+  for (const it of parent.keys()) { const n = nodeFor(it); nodes[n].items.push(it); nodes[n].box = union(nodes[n].box, it.box); }
   const links: Link[] = side.map((s, i) => ({
     from: s.r.length ? nodeOf.get(top(s.r[0]))! : -1,
     to: s.p.length ? nodeOf.get(top(s.p[0]))! : -1,
@@ -252,7 +250,15 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     else if (!it.plus) loose.push(it);
   }
   const reading = readingOrder(extra, bond);
-  for (const it of reading) { const n = nodes.length; nodes.push({ items: [it], box: { ...outerBox(it.box, reach.get(it.ref)) } }); nodeOf.set(it, n); parent.set(it, it); }
+  for (const it of reading) { const n = nodes.length; nodes.push({ items: [it], box: { ...it.box } }); nodeOf.set(it, n); parent.set(it, it); }
+
+  // (with the room for a box or brackets drawn round a structure, which go with it: as much on both sides, so the structures and not the boxes line up)
+  const round = shapesRound(doc, items), reach = reachRound(doc, m, items, round, textBeside(doc, items, round), spacing(bond).gap);
+  if (reach.size) for (const n of nodes) {
+    const o = n.items.map((it) => outerBox(it.box, reach.get(it.ref))).reduce(union), b = n.box;
+    const x = Math.max(b.x1 - o.x1, o.x2 - b.x2, 0), y = Math.max(b.y1 - o.y1, o.y2 - b.y2, 0);
+    n.box = { x1: b.x1 - x, y1: b.y1 - y, x2: b.x2 + x, y2: b.y2 + y };
+  }
 
   const { path, closed } = chainOf(nodes.length, links, reading.map((it) => nodeOf.get(it)!), nodes);
   return { nodes, links, path, closed, loose, labels };

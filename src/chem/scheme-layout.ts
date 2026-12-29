@@ -513,7 +513,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   const placed = new Map<Item, Rect>();
   const boxOf = (it: Item) => placed.get(it) ?? it.box;
   // (with the room for a box or brackets drawn round a structure, which go with it)
-  const round = shapesRound(doc, items), reach = reachRound(doc, m, items, round, textBeside(doc, items, round));
+  const round = shapesRound(doc, items), reach = reachRound(doc, m, items, round, textBeside(doc, items, round), spacing(bond).gap);
   const outerOf = (it: Item): Rect => outerBox(boxOf(it), reach.get(it.ref));
   // (what a skipped step has is placed where it is already, so a step from it goes on from there, and it never moves)
   for (const it of fixed) placed.set(it, it.box);

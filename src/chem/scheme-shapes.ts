@@ -9,7 +9,7 @@ import { isHidden } from '../live/visible';
 import { arrowMid, boxOf, shapeMid, shapeTurn, turnsIn } from '../objects';
 import { inkLine, isHighlighterInk } from '../design/ink';
 import { bracketRegions } from './polymer';
-import { moveItemShape, reactionSteps, ROLES, schemeItems, type Item } from './reaction';
+import { moveItemShape, reactionSteps, ROLE_LIMITS, ROLES, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 import { arrowTextRefs, labelsOf } from './scheme-layout';
 import { captionSpecies } from './species';
@@ -130,17 +130,19 @@ export function moveShapesRound(doc: Doc, round: ReadonlyMap<string, readonly nu
 
 /**
  * How far the boxes and brackets drawn round each structure (`round`, from shapesRound), with the text beside them
- * (`beside`, from textBeside), reach past the structure's own box, by its ref: the room to leave for them.
+ * (`beside`, from textBeside), reach past the structure's own box, by its ref: the room to leave for them. No more than lets an arrow that is put
+ * `gap` past it still be read as the structure's (ROLE_LIMITS.reach).
  */
-export function reachRound(doc: Doc, m: Measure, items: readonly Item[], round: ReadonlyMap<string, readonly number[]>, beside: ReadonlyMap<string, readonly number[]>): Map<string, { l: number; t: number; r: number; b: number }> {
+export function reachRound(doc: Doc, m: Measure, items: readonly Item[], round: ReadonlyMap<string, readonly number[]>, beside: ReadonlyMap<string, readonly number[]>, gap: number): Map<string, { l: number; t: number; r: number; b: number }> {
   const out = new Map<string, { l: number; t: number; r: number; b: number }>();
+  const most = Math.max(0, (ROLE_LIMITS.reach - 0.1) * doc.style.bondLength - gap), room = (v: number): number => Math.min(most, Math.max(0, v));
   for (const it of items) {
     const ids = round.get(it.ref);
     if (!ids?.length) continue;
     const pts = ids.flatMap((id) => { const s = doc.shapes.get(id)!; return turnedCorners(s, shapeMid(s), shapeTurn(s)); });
     for (const id of beside.get(it.ref) ?? []) { const c = m.captionBox(doc.captions.get(id)!); pts.push({ x: c.x1, y: c.y1 }, { x: c.x2, y: c.y2 }); }
     const b = boxOf(pts);
-    out.set(it.ref, { l: Math.max(0, it.box.x1 - b.x1), t: Math.max(0, it.box.y1 - b.y1), r: Math.max(0, b.x2 - it.box.x2), b: Math.max(0, b.y2 - it.box.y2) });
+    out.set(it.ref, { l: room(it.box.x1 - b.x1), t: room(it.box.y1 - b.y1), r: room(b.x2 - it.box.x2), b: room(b.y2 - it.box.y2) });
   }
   return out;
 }
@@ -195,7 +197,7 @@ export function textBeside(doc: Doc, items: readonly Item[], round: ReadonlyMap<
     for (const { ref, box: b } of boxes) {
       // (inside it: the box is round no other structure, and round no text read as a chemical)
       const mx = (t.x1 + t.x2) / 2, my = (t.y1 + t.y2) / 2;
-      if (mx > b.x1 && mx < b.x2 && my > b.y1 && my < b.y2 && t.x1 > b.x1 - near && t.x2 < b.x2 + near && !elsewhere(it, ref, 0)) { least = 0; best = ref; continue; }
+      if (mx > b.x1 && mx < b.x2 && my > b.y1 && my < b.y2 && t.x1 > b.x1 - near && t.x2 < b.x2 + near && t.y1 > b.y1 - near && t.y2 < b.y2 + near && !elsewhere(it, ref, 0)) { least = 0; best = ref; continue; }
       if (t.y2 < b.y1 - near || t.y1 > b.y2 + near || t.y2 - t.y1 > b.y2 - b.y1) continue;
       // (from its side, right or left; text that starts well inside isn't beside it)
       const gap = Math.min(...[t.x1 - b.x2, b.x1 - t.x2].filter((g) => g > -near / 2).map(Math.abs));
