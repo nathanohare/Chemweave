@@ -307,7 +307,7 @@ if (want('energy-diagram')) {
       { name: 'BF3-catalyzed', color: '#2f5597', points: at([['SM', 0], ['SM·BF3', -4], ['TS‡', 13], ['P·BF3', -23], ['P', -18]]) },
     ];
     let id = 0;
-    a.doc.edit('Energy Diagram', () => { id = en.putEnergy(a.doc, a.renderer.fullMeasure?.() ?? a.editor.fullMeasure(), { ...en.ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', paths, barrier: true, w: 330, h: 250 }, { x: 40, y: 40 }); });
+    a.doc.edit('Energy Diagram', () => { id = en.putEnergy(a.doc, a.editor.fullMeasure(), { ...en.ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', paths, barrier: true, w: 330, h: 250 }, { x: 40, y: 40 }); });
     a.editor.selectThese({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([id]) });
   });
   await hideSide(page);
