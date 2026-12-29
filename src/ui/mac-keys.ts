@@ -7,10 +7,10 @@ export const isMacComputer = typeof navigator !== 'undefined' && /Mac|iPhone|iPa
  * "Ctrl+" where a key or what the mouse does follows it (Ctrl+Z, Ctrl+Shift+V, Ctrl+F1, Ctrl+click): not in a file's or
  * a tab's name that has it in it ("Ctrl+Experiment.cdxml", "Notes/Ctrl+C.docx"), which a tool tip shows as it is.
  */
-const CTRL_KEY = /(^|[^\w\\.+-])Ctrl\+(?=(?:(?:Shift|Alt|Cmd|Option|Win)\b|(?:F\d{1,2}|Enter|Return|Tab|Space(?:bar)?|Backspace|Del(?:ete)?|Ins(?:ert)?|Home|End|Esc(?:ape)?|Page ?(?:Up|Down)|Pg ?(?:Up|Dn|Down)|Up|Down|Left|Right|Plus|Minus|arrows?|click(?:ing|s|ed)?|drag(?:ging|s|ged)?|wheel|scroll(?:ing|s)?|[A-Za-z0-9])(?![A-Za-z0-9_-])|[^A-Za-z0-9\s]|$)(?!\.[A-Za-z]))/gi;
+const CTRL_KEY = /(^|[^\w\\.+-])((?:(?:Shift|Alt)\+)*)Ctrl\+(?=(?:(?:Shift|Alt|Cmd|Option|Win)\b|(?:F\d{1,2}|Enter|Return|Tab|Space(?:bar)?|Backspace|Del(?:ete)?|Ins(?:ert)?|Home|End|Esc(?:ape)?|Page ?(?:Up|Down)|Pg ?(?:Up|Dn|Down)|Up|Down|Left|Right|Plus|Minus|arrows?|click(?:ing|s|ed)?|drag(?:ging|s|ged)?|wheel|scroll(?:ing|s)?|[A-Za-z0-9])(?![A-Za-z0-9_-])|[^A-Za-z0-9\s]|$)(?!\.[A-Za-z]))/gi;
 
 /** Text that names the Ctrl key, as a Mac reads it. */
-export const macKeys = (text: string, mac = isMacComputer): string => (mac ? text.replace(CTRL_KEY, '$1Cmd+') : text);
+export const macKeys = (text: string, mac = isMacComputer): string => (mac ? text.replace(CTRL_KEY, '$1$2Cmd+') : text);
 
 /**
  * On a Mac, put right the tool tips of what the pointer or the focus comes to, and of what holds it,

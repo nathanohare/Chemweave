@@ -219,6 +219,9 @@ function playedParts(doc: Doc, anims: Anim[]): { whole?: Part[]; parts: Part[]; 
   return { whole, parts, live };
 }
 
+/** Whether a part is one shape and nothing else. */
+const onlyThis = (sel: Part['sel']): boolean => sel.shapes.size === 1 && !sel.atoms.size && !sel.captions.size && !sel.arrows.size;
+
 /** One slide, painted ready to play at one size. */
 export class SlideFrames {
   readonly steps: Step[];
@@ -805,8 +808,8 @@ export class SlideFrames {
       if (e) ctx.globalAlpha *= Math.max(0, Math.min(1, e.alpha));
       const paint = () => {
         // (a see-through video that plays over its picture: the picture isn't drawn there too, or the video's first frame would
-        // show through it. What it has round it, its frame and shadow, stays)
-        const under = this.playing && ctx.globalAlpha < 1 ? [...L.part.sel.shapes].flatMap((id) => { const q = this.doc.shapes.get(id); return q?.video && !q.video.audio && this.playing!(id) ? [q] : []; }) : [];
+        // show through it. What it has round it, its frame and shadow, stays; one grouped with other things is left as it is: they may lie over it)
+        const under = this.playing && ctx.globalAlpha < 1 && onlyThis(L.part.sel) ? [...L.part.sel.shapes].flatMap((id) => { const q = this.doc.shapes.get(id); return q?.video && !q.video.audio && this.playing!(id) ? [q] : []; }) : [];
         ctx.save();
         if (under.length) {
           for (const q of under) {
@@ -1612,6 +1615,8 @@ export class Player {
     if (!ctx) return;
     // (its pictures made again when they were let go meanwhile: the window's size changed, or a font or picture arrived)
     if (this.coverWith && this.started) this.drawNow(ctx, -1, this.firedAt(performance.now()));
+    // (and with the picture of a see-through video, cut out while that played, now that the video is gone)
+    else if (this.cutOut && this.started && !this.moving) this.drawNow(ctx, -1, this.firedAt(performance.now()));
     else ctx.drawImage(this.canvas, 0, 0);
   }
 
@@ -1957,7 +1962,9 @@ export class Player {
   /** The videos' elements that have a frame to show (loaded far enough). */
   private readonly loaded = new WeakSet<HTMLMediaElement>();
   /** Whether a video plays over its picture, with a frame of its own showing there. */
-  private readonly showsFrame = (id: number): boolean => { const v = this.vids.get(id); return !!v && !v.media.audio && this.loaded.has(v.el) && v.el.style.visibility !== 'hidden'; };
+  private readonly showsFrame = (id: number): boolean => { const v = this.vids.get(id), on = !!v && !v.media.audio && this.loaded.has(v.el) && v.el.style.visibility !== 'hidden'; if (on) this.cutOut = true; return on; };
+  /** The slide as last drawn has a see-through video's picture cut out of it. */
+  private cutOut = false;
 
   /** Frames made once and kept, a few at a time (each is the size of the screen, or bigger). */
   private keep(id: string, make: () => SlideFrames): SlideFrames {
@@ -2423,6 +2430,7 @@ export class Player {
 
   /** Draw the slide showing, `t` seconds into the step being played (t < 0: none is). */
   private drawNow(ctx: CanvasRenderingContext2D, t: number, fired: Map<string, { done: number; t: number }>): void {
+    this.cutOut = false;
     if (!this.deck.slides[this.i]?.canvas) { this.current.draw(ctx, this.done, t, fired); return; }
     if (this.free) { this.drawFree(ctx, t, fired); return; }
     const m = this.moving;
@@ -2746,6 +2754,8 @@ export class Player {
     if (m?.kind === 'fly') {
       if ((now - m.t0) / 1000 >= m.dur) {
         this.moving = null;
+        // (its videos seen again first: a see-through one's picture isn't drawn under it)
+        this.veil(false);
         this.drawNow(ctx, -1, this.firedAt(now));
         this.videos(true);
         this.onChange();
@@ -2778,6 +2788,8 @@ export class Player {
       const f = Math.min(1, (now - m.t0) / 1000 / Math.max(0.01, m.dur));
       if (f >= 1) {
         this.moving = null;
+        // (its videos seen again first: a see-through one's picture isn't drawn under it)
+        this.veil(false);
         this.drawNow(ctx, -1, this.firedAt(now));
         this.videos(true);
         this.onChange();
@@ -2796,6 +2808,8 @@ export class Player {
       if (!st || t >= st.length) {
         this.moving = null;
         this.done = Math.min(this.current.stepCount, this.done + 1);
+        // (its videos seen again first: a see-through one's picture isn't drawn under it)
+        this.veil(false);
         this.drawNow(ctx, -1, this.firedAt(now));
         this.videos(true);
         this.onChange();

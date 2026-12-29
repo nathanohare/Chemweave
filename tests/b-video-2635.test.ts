@@ -74,4 +74,18 @@ describe('a slide show\'s video made see-through by an animation', () => {
     expect(corners).toEqual([[100, 100], [300, 100], [300, 200], [100, 200]]);
     expect(now.slice(at).some((c) => c.name === 'drawImage')).toBe(true);
   });
+  it('has its picture back in what a transition to the next slide goes from', () => {
+    const { p, canvas, video } = show(0.5);
+    p.paint();
+    video().dispatchEvent(new Event('loadeddata'));
+    expect(lastPaint(canvas).some((c) => c.args[0] === 'evenodd')).toBe(true);
+    p.deck.slides.push(Deck.blank(new Doc()).slides[0]);
+    p.deck.slides[1].transition = { kind: 'fade', dur: 1 } as never;
+    const had = new Set(calls.keys());
+    p.show(1, { transition: true });
+    // (drawn again without the video's place cut out, not copied from the screen)
+    const from = [...calls].filter(([c]) => !had.has(c)).map(([, l]) => l).find((l) => l.some((c) => c.name === 'setTransform'))!;
+    expect(from.some((c) => c.name === 'drawImage')).toBe(true);
+    expect(from.some((c) => c.name === 'drawImage' && c.args[0] === canvas) || from.some((c) => c.args[0] === 'evenodd')).toBe(false);
+  });
 });

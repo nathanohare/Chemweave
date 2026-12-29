@@ -82,7 +82,7 @@ function mapLookText(doc: Doc): string | null {
 }
 
 /** Numbers in an attribute such as "12.5 30 0". */
-const pts = (v: string | null): number[] => (v ?? '').trim().split(/\s+/).filter(Boolean).map(Number);
+const pts = (v: string | null): number[] => (v ?? '').trim().split(/[\s,]+/).filter(Boolean).map(Number);
 
 
 export interface WriteOptions {

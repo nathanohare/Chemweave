@@ -233,20 +233,22 @@ const startsName = (t: string): number | null => {
   return locantOf(t.slice(0, at));
 };
 
-/** The start of a name of two like rings joined, after its second locant ("2'-bipyridine", "1'-bi-2-naphthol", "3'-bicyclohexyl"): not biotin, a bicyclo[...] ring or two of a group (bis). */
-const TWO_RINGS = /^\d+['"\u2032\u2033\u2019]+-bi-?(?:\d+-)?\(?(?:phen|naphth|anthr|pyr|thi|fur|selenoph|phosph|(?:iso)?ind|(?:iso)?quin|imidaz|(?:is)?oxaz|triaz|tetraz|benz|fluoren|carbazol|acridin|azulen|adamant|cyclo[a-z])/i;
+/** The start of a name of two like rings joined, after its second locant ("2'-bipyridine", "1'-bi-2-naphthol", "3'-bicyclohexyl"): not biotin or biocytin, a bicyclo[...] ring or two of a group (bis). */
+const TWO_RINGS = /^\d+['"\u2032\u2033\u2019]+-bi(?!o(?!x)|s(?!il)|cyclo\[)-?(?:\d+-)?\(?[a-z]/i;
+/** The start of a name with one biotin or biocytin on a numbered place, which has no second locant ("2'-biotinyl"). */
+const ONE_BIOTIN = /^\d+['"\u2032\u2033\u2019]+-bio(?!x)/i;
 /**
  * Whether a locant may stand before the next one of its set: from 1 up and no more than it, or any up to 10 (the most a joined
  * ring has) without a prime where two rings are joined ("3,2'-bipyridine"; "12,2'-deoxyuridine" and "12,2'-biotinyl" are an energy and a name).
  */
 const inStep = (piece: string, v: number, next: string, bound: number): boolean =>
-  v >= 1 && (v <= bound || (v <= 10 && !isPrime(piece[piece.length - 1]) && TWO_RINGS.test(next)));
+  v >= 1 && ((v <= bound && !(ONE_BIOTIN.test(next) && !isPrime(piece[piece.length - 1]))) || (v <= 10 && !isPrime(piece[piece.length - 1]) && TWO_RINGS.test(next)));
 
 /** Where a name that ends in a hyphen and a locant at piece `end` goes on to: past each further set of its locants ("1,2-dibromo-4,5-dimethylbenzene"), each from 1 up and in any order ("4,7-dibromo-2,1,3-benzothiadiazole"). */
 function setsEnd(pieces: string[], end: number): number {
   // bounded: `end` goes up each time round, to the last piece at most
   for (;;) {
-    const first = /[A-Za-z]-(\d+['"\u2032\u2033\u2019]*)$/.exec(pieces[end])?.[1];
+    const first = /[A-Za-z)\]]-(\d+['"\u2032\u2033\u2019]*)$/.exec(pieces[end])?.[1];
     if (!first) return end;
     let m = end + 1;
     while (m < pieces.length && locantOf(pieces[m]) !== null) m++;

@@ -2020,7 +2020,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
 async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled' | 'cancelled' | 'refused'> {
   // (the scheme would be laid out again round it: held by Lock Structures, with the reason; nothing is pasted elsewhere instead)
   if (editor.boxHeld(holder)) { editor.onSmartLocked(); return 'cancelled'; }
-  let drawing: Doc | null = null, leftOutNote = '';
+  let drawing: Doc | null = null, keeping: Doc | null = null, leftOutNote = '';
   // (a ChemDraw copy's element lists are said, as a paste elsewhere on the page says them)
   if (got.kind === 'drawing' && !isEmpty(got.doc) && got.doc.atoms.size) { leftOutNote = pastedElementListNote(got.doc); fitPasted(got.doc, doc.style); drawing = got.doc; }
   else if (got.kind === 'text') {
@@ -2041,14 +2041,17 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
     if (told) return 'refused';
     const c = mb ? molContents(mb, [], doc.style, own) : null;
     if (c) drawing = structureDoc(c, doc.style);
+    // (with every stereo group it has, for Keep Same Number: read otherwise, one beside an Abs flag may be left out)
+    const all = mb ? molContents(mb, [], doc.style, own, true) : null;
+    if (all) keeping = structureDoc(all, doc.style);
     if (c) leftOutNote = [flatNote, ...drawnLeftOut(got.text, read!)].filter(Boolean).join(' ');
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return 'refused'; }
   const here = sameDrawing('The structure');
   if (!(await labelsAllowPaste(drawing)) || here.left()) return 'cancelled';
-  const pick = await askStereoGroups(doc, drawing).catch(() => 'renumber' as const);
+  const pick = await askStereoGroups(doc, keeping ?? drawing).catch(() => 'renumber' as const);
   if (pick === 'cancel' || here.left()) return 'cancelled';
-  editor.fillSpeciesBox(holder, drawing, pick === 'keep');
+  editor.fillSpeciesBox(holder, pick === 'keep' && keeping ? keeping : drawing, pick === 'keep');
   if (leftOutNote) flash(leftOutNote, 9000);
   return 'filled';
 }
@@ -2237,7 +2240,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   try {
     const probe = new Doc();
     // (several records always get group numbers of their own, so there is nothing to ask)
-    if (molblocks.length === 1) probe.bulk(() => { addMolfile(probe, molblocks[0], 0, 0); });
+    if (molblocks.length === 1) probe.bulk(() => { addMolfile(probe, molblocks[0], 0, 0, { keepGroups: true }); });
     const pick = await askStereoGroups(doc, probe);
     // (Esc: nothing pasted, and the paste counts as done, so the text isn't pasted instead)
     if (pick === 'cancel') return true;
@@ -2427,10 +2430,10 @@ async function energyDiagram(id: number | null): Promise<void> {
 }
 
 /** A molfile drawn on its own, in this drawing's style, as contents (null when it can't be read). */
-function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.style, fromFile = false): Contents | null {
+function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.style, fromFile = false, keepGroups = false): Contents | null {
   const tmp = new Doc();
   tmp.style = { ...style };
-  try { tmp.bulk(() => { addNamed({ mb, attach, fromFile }, 0, 0, tmp); }); } catch { return null; }
+  try { tmp.bulk(() => { addNamed({ mb, attach, fromFile, keepGroups }, 0, 0, tmp); }); } catch { return null; }
   return tmp.atoms.size ? tmp.contents() : null;
 }
 
@@ -4359,7 +4362,7 @@ async function saveSpectraToLibrary(mol: LibraryForms, entries: Omit<LibSpectrum
   let waited: [Library, Awaited<ReturnType<typeof weighMolfiles>>[number] | undefined] | undefined;
   const t = await takenBefore(() => ws.mainOf(focusTab()), async () => { const l = await useLibrary(); waited = [l, (await weighMolfiles([mol.engine], said))[0]]; });
   const [lib, w] = waited!;
-  if (!w) { flash(said.stopped || 'This structure could not be read for the Compound Library.'); return; }
+  if (!w) { flash(said.stopped || (said.long ? TOO_LONG_LEFT : 'This structure could not be read for the Compound Library.')); return; }
   const { addStructures } = await import('./ui/compound-library');
   const now = Date.now();
   let id = '', kept = 0, added = false;
@@ -4613,10 +4616,10 @@ async function casToMolfile(got: { smiles: string; note: string } | { error: str
 }
 
 /** Adds a named structure centred at (x, y), its attachment points drawn as wavy lines. Use inside doc.edit (or `to`'s bulk). */
-function addNamed(got: { mb: string; attach: number[]; fromFile?: boolean }, x: number, y: number, to: Doc = doc, query?: QueryCounts, brackets?: number[]): number[] {
+function addNamed(got: { mb: string; attach: number[]; fromFile?: boolean; keepGroups?: boolean }, x: number, y: number, to: Doc = doc, query?: QueryCounts, brackets?: number[]): number[] {
   // (a double bond whose E or Z is left open is drawn crossed; `fromFile`: a molfile typed or pasted in; `brackets`: given,
   // the repeat brackets drawn round it are added to it)
-  const ids = addMolfile(to, got.mb, x, y, { ...(query ? { query } : {}), ...(brackets ? { shapes: brackets } : {}), ...(got.fromFile ? { fromFile: true } : { either: true }) });
+  const ids = addMolfile(to, got.mb, x, y, { ...(query ? { query } : {}), ...(brackets ? { shapes: brackets } : {}), ...(got.keepGroups ? { keepGroups: true } : {}), ...(got.fromFile ? { fromFile: true } : { either: true }) });
   for (const i of got.attach) {
     if (ids[i] !== undefined) to.updateAtom(ids[i], { attach: 'Wavy', attachNum: undefined, z: 0, label: null, charge: 0 });
   }
@@ -10052,7 +10055,7 @@ async function selectedForLibrary(said: EngineSaid = { stopped: '' }): Promise<S
 function withSmiles(got: StructureIn[], said?: EngineSaid): StructureIn[] | string {
   const usable = got.filter((s) => s.smiles);
   if (said && usable.length < got.length) said.repeats = (said.repeats ?? 0) + got.length - usable.length;
-  return usable.length ? usable : got.length ? REPEAT_LEFT_SMILES : said?.stopped || (said?.long && !said.unread ? TOO_LONG_LEFT : '') || 'The structure couldn\'t be read (check its valences).';
+  return usable.length ? usable : got.length ? REPEAT_LEFT_SMILES : said?.stopped || (said?.long ? (said.unread ? leftOutNotes(said).join(' ') : TOO_LONG_LEFT) : '') || 'The structure couldn\'t be read (check its valences).';
 }
 
 /** Every structure with a compound number in the tab with the keys (a canvas beside a document, once clicked). */
@@ -10191,7 +10194,7 @@ const compoundHost = {
     const d = structureDoc(r.contents, ACS_1996);
     const said: EngineSaid = { stopped: '' };
     const [s] = await structuresFor(d, [{ atoms: [...d.atoms.keys()] }], said);
-    if (!s) return { error: said.stopped || 'The structure couldn\'t be read.' };
+    if (!s) return { error: said.stopped || (said.long ? TOO_LONG_LEFT : 'The structure couldn\'t be read.') };
     // a name typed is kept as its name, a CAS RN as its CAS RN; SMILES isn't either
     const cas = readCas(text);
     if (cas?.kind === 'cas') return { ...s, cas: cas.cas, name: casMemory.byCas(cas.cas)?.name ?? '', notes };
@@ -10532,7 +10535,7 @@ const findHost = {
     if (ex.repeatLeft) return { error: REPEAT_LEFT_SMILES };
     const said: EngineSaid = { stopped: '' };
     const [w] = await weighMolfiles([ex.molblock], said);
-    return w?.smiles ?? { error: said.stopped || 'The structure couldn\'t be read.' };
+    return w?.smiles ?? { error: said.stopped || (said.long ? TOO_LONG_SEARCH : 'The structure couldn\'t be read.') };
   },
   deps: {
     read: (path) => readPath(path),

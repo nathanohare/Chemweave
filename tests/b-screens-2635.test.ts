@@ -18,6 +18,7 @@ import { notesPagesSvg } from '../src/deck/notes-pages';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { addMolfile } from '../src/io/chem-formats';
+import { sharedStereoGroups } from '../src/io/ole-kept';
 import { declaresEntities } from '../src/io/xml';
 import * as leftOut from '../src/library/left-out';
 import { Doc, type Caption, type Contents } from '../src/model';
@@ -58,9 +59,10 @@ describe('a pasted energy before a name such as 2\'-biotinyl', () => {
     expect(splitPasteLine("SM,12,2'-biotinyl-UTP,0")).toEqual(['SM', '12', "2'-biotinyl-UTP", '0']);
     expect(splitPasteLine("SM,3,2'-bis(hydroxymethyl),0")).toEqual(['SM', '3', "2'-bis(hydroxymethyl)", '0']);
     expect(splitPasteLine("SM,12,2'-bipyridine,0")).toEqual(['SM', '12', "2'-bipyridine", '0']);
+    expect(splitPasteLine("SM,2,2'-biotinyl-UTP,0")).toEqual(['SM', '2', "2'-biotinyl-UTP", '0']);
   });
   it('and the names of two joined rings stay whole', () => {
-    for (const name of ["3,2'-bipyridine", "4,2'-biphenyldiol", "2,1'-binaphthyl", "3,2'-bithiophene", "1,1'-bi-2-naphthol", "3,2'-biindole"]) expect(splitPasteLine(`SM,${name},0`), name).toEqual(['SM', name, '0']);
+    for (const name of ["3,2'-bipyridine", "4,2'-biphenyldiol", "2,1'-binaphthyl", "3,2'-bithiophene", "1,1'-bi-2-naphthol", "3,2'-biindole", "3,2'-bipiperidine", "4,2'-bimorpholine", "3,2'-bianiline", "3,2'-bioxirane", "2,2'-bis(diphenylphosphino)-1,1'-binaphthyl"]) expect(splitPasteLine(`SM,${name},0`), name).toEqual(['SM', name, '0']);
   });
 });
 
@@ -73,6 +75,7 @@ describe('the Knowledge Base\'s NMR solvent filter', () => {
     expect(col(['CDCl3', 'DMSO', 'CD3OD'])).toBe('s');
     expect(col(['CDCl3', '-', 'D2O'])).toBe('s');
     expect(col(['CDCl3', 'n/a', 'CD3NO2'])).toBe('s');
+    expect(col(['CDCl3', 'DMSO'])).toBe('s');
   });
   it('and not for one of impurities', () => {
     expect(col(['acetone', 'ethyl acetate', 'water (D2O)'])).toBeUndefined();
@@ -101,6 +104,15 @@ describe('Keep Same Number for a pasted structure with an Abs flag beside a race
   const groups = (opts: object) => { const d = new Doc(); d.edit('p', () => { addMolfile(d, mol, 0, 0, { fromFile: true, ...opts }); }); return [...d.atoms.values()].flatMap((a) => (a.enhStereo?.type === 'and' ? [a.enhStereo.group] : [])); };
   it('keeps the group', () => {
     expect(groups({ keepGroups: true })).toEqual([1]);
+  });
+  it('is asked about, for a molfile pasted on the page or in a species box', () => {
+    // (what the question looks at has the group)
+    const doc = new Doc(), probe = new Doc();
+    doc.edit('b', () => { doc.addAtom(0, 0, 6, { enhStereo: { type: 'and', group: 1 } }); });
+    probe.bulk(() => { addMolfile(probe, mol, 0, 0, { keepGroups: true }); });
+    expect(sharedStereoGroups(doc, probe)).toHaveLength(1);
+    expect(part('async function pasteChemistry(')).toContain('addMolfile(probe, molblocks[0], 0, 0, { keepGroups: true })');
+    expect(part('async function pasteIntoSpeciesBox(')).toContain('askStereoGroups(doc, keeping ?? drawing)');
   });
   it('is what Paste Reaction asks for too', () => {
     expect(part('async function pasteReaction(').match(/addMolfile\([^\n]*keepGroups: pick === 'keep'/g)).toHaveLength(2);
@@ -154,7 +166,7 @@ describe('a tool tip on a Mac with a file\'s name that has Ctrl+ in it', () => {
     for (const t of ['Ctrl+Experiment.cdxml', 'C:/Example/Ctrl+Notes.docx', 'Notes/Ctrl+C.docx', 'My Ctrl+Z.cdxml']) expect(macKeys(t, true), t).toBe(t);
   });
   it('and a key\'s name as a Mac has it', () => {
-    for (const t of ['Undo (Ctrl+Z)', 'Ctrl+Shift+V pastes', 'Ctrl+click follows it', 'Ctrl+clicking a cell', 'Press Ctrl+Z.', 'Ctrl+= and Ctrl+Shift+=', 'Ctrl+F1', 'Or Ctrl+wheel. Only', 'Ctrl+Page Up', 'Ctrl+→', 'Ctrl+/', 'Ctrl+Enter', 'Ctrl+drag copies', 'Copy\nCtrl+C', 'or Ctrl+C/Ctrl+V. Documents']) expect(macKeys(t, true), t).toBe(t.replaceAll('Ctrl+', 'Cmd+'));
+    for (const t of ['Undo (Ctrl+Z)', 'Shift+Ctrl+Z', 'Ctrl+Shift+V pastes', 'Ctrl+click follows it', 'Ctrl+clicking a cell', 'Press Ctrl+Z.', 'Ctrl+= and Ctrl+Shift+=', 'Ctrl+F1', 'Or Ctrl+wheel. Only', 'Ctrl+Page Up', 'Ctrl+→', 'Ctrl+/', 'Ctrl+Enter', 'Ctrl+drag copies', 'Copy\nCtrl+C', 'or Ctrl+C/Ctrl+V. Documents']) expect(macKeys(t, true), t).toBe(t.replaceAll('Ctrl+', 'Cmd+'));
   });
   it('covers every Ctrl+ in the app\'s own texts', () => {
     // (each place in the page's markup, as its tool tips are written)
@@ -206,6 +218,20 @@ describe('a ChemDraw file with a structure extremely far from the page', () => {
     expect(lengths(doc)).toEqual([14.4, 14.4, 14.4, 14.4, 14.4]);
     expect([...doc.atoms.values()].filter((a) => a.x === 100 && a.y === 100)).toHaveLength(1);
     expect([...doc.atoms.values()].every((a) => Math.abs(a.x) <= 1e6 && Math.abs(a.y) <= 1e6)).toBe(true);
+  });
+  it('and leaves one bond near the page where it is, beside more atoms far off', () => {
+    const { doc } = readCdxml(file(5e6, '<fragment id="20"><n id="21" p="100 300"/><n id="22" p="114.4 300"/><b id="23" B="21" E="22"/></fragment>'));
+    expect(lengths(doc)).toEqual([14.4, 14.4, 14.4]);
+    expect([...doc.atoms.values()].filter((a) => a.y === 300).map((a) => a.x)).toEqual([100, 114.4]);
+    expect([...readCdxml(writeCdxml(doc)).doc.atoms.values()].filter((a) => a.y === 300).map((a) => a.x)).toEqual([100, 114.4]);
+  });
+  it('also in a group with a structure near the page, and with its places in 3-D', () => {
+    const near = '<fragment id="20"><n id="21" p="100 300"/><n id="22" p="114.4 300"/><b id="23" B="21" E="22"/></fragment>';
+    const text = file(5e6).replace('<fragment id="2">', `<group id="30">${near}<fragment id="2">`).replace('</fragment></page>', '</fragment></group></page>').replace('p="5000000 5000100"', 'p="5000000 5000100" xyz="5000000 5000100 0"');
+    expect(text).toContain('</group>');
+    const { doc } = readCdxml(text), with3d = [...doc.atoms.values()].find((a) => a.xyz)!;
+    expect(lengths(doc)).toEqual([14.4, 14.4, 14.4]);
+    expect(with3d.xyz!.slice(0, 2)).toEqual([with3d.x, with3d.y]);
   });
 });
 

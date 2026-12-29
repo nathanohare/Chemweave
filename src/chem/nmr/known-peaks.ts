@@ -426,14 +426,14 @@ export function isSolventHeading(label: unknown): boolean {
 /** Whether a cell names one of the NMR solvents by a deuterated name or formula (not a plain name). */
 export const isNmrSolventName = (v: unknown): boolean => typeof v === 'string' && solventKey(v) !== null && looksDeuterated(v);
 /**
- * Whether a column's cells are all NMR solvents: most of them deuterated names, the rest plain names of the same solvents
+ * Whether a column's cells are all NMR solvents: at least half of them deuterated names, the rest plain names of the same solvents
  * ("DMSO" beside CDCl3 and CD3OD). Cells that say there is none ("-", "n/a") count for nothing. A list with more
  * plain names than deuterated ones (acetone, ethyl acetate, water (D2O)) is one of impurities.
  */
 export function listsNmrSolvents(cells: readonly string[]): boolean {
   const said = cells.filter((v) => /[\p{L}\p{N}]/u.test(v) && !/^\W*(?:n\/?a|n\.\s?[ad]\.|nd|none|not (?:applicable|available|given|reported))\W*$/i.test(v.trim()));
   const deuterated = said.filter(looksDeuterated).length;
-  return deuterated * 2 > said.length && (deuterated === said.length || said.every((v) => looksDeuterated(v) || solventKey(v, true) !== null));
+  return deuterated > 0 && deuterated * 2 >= said.length && (deuterated === said.length || said.every((v) => looksDeuterated(v) || solventKey(v, true) !== null));
 }
 /** A name that says it is deuterated (CDCl3, DMSO-d6, C6D6, [D8]THF, MeOD, D2O, Chloroform-d), not a
  *  plain name that also names an impurity (acetone, toluene, THF). */
