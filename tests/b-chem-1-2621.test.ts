@@ -28,7 +28,7 @@ import { atomStereoPlace, atomStereoText, setStereoText, stereoTags } from '../s
 import { stereoLook } from '../src/chem/stereo-look';
 import { smilesMolblock } from '../src/chem/smiles-molfile';
 import { bracketCharge } from '../src/text/charge-digits';
-import { toMolfile } from '../src/chem/molfile';
+import { savedMolfile, toMolfile } from '../src/chem/molfile';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 window.requestAnimationFrame = () => 0;
@@ -133,6 +133,8 @@ describe('text read as chemistry', () => {
     expect(places('CCO |$A;B;C$,(0,0,;0,2,;0,4,)|')).toEqual(own);
     expect(places('CCO |$A;B;C$; (0,0,;0,2,;0,4,)|')).toEqual(own);
     expect(places('CCO |$A;B;C$, (0,0,;0,2,;0,4,)|')).toEqual(own);
+    // (ones with a depth keep it, atoms over one another too)
+    expect(places('CCO |(0,0,0;0,0,1.5;0,1.2,2)|')).toEqual([[0, 0], [0, 0], [0, 1.2]]);
     expect(places('CCO |$A;(B);C$|')).not.toEqual(own);
     // (ones that can't be read are laid out)
     for (const cx of ['CCO | (junk)|', 'CCO |$A;B;C$, (0,0,;0,2,)|']) expect(new Set(places(cx).map(String)).size, cx).toBe(3);
@@ -256,6 +258,9 @@ describe('stereocenters and hydrogens', () => {
     expect(got.atoms.has(h)).toBe(false);
     // (with its brackets, and the hydrogen that is bonded to it)
     expect([got.shapes.size, got.atoms.has(own)]).toEqual([2, true]);
+    // (a molfile of the chain has the repeat unit three times: C1 and C4 with C2 and C3 between them, eight carbons)
+    const carbons = (ids: number[]) => (savedMolfile(doc, ids, '').molblock.match(/^.{30} C  /gm) ?? []).length;
+    expect(carbons([...chain, own])).toBe(8);
     const ed = editorOf(doc);
     ed.sel = { ...ed.sel, atoms: new Set(chain) };
     const { took } = ed.cutTargets();
@@ -342,6 +347,10 @@ describe('schemes', () => {
       return item?.atoms.includes(a) ? 'under' : item ? 'beside' : 'none';
     };
     for (const lower of [0, 2, 5]) expect(owner(lower), String(lower)).toBe('under');
+    // (a very long one far off to the side, just at the edge of reach, is nobody's)
+    const doc = new Doc();
+    doc.edit('Draw', () => { doc.addBond(doc.addAtom(0, 0).id, doc.addAtom(30, 0).id); doc.addCaption({ x: 20, y: 26, runs: [{ text: `rac-2-amino-3-${'phenyl'.repeat(100)}propanoic acid` }], justify: 'left' }); });
+    expect(labelsOf(schemeItems(doc, plainMeasure(doc)), new Set(), doc, L, true).size).toBe(0);
   });
 
   /** A and what follows an arrow whose product was deleted: `later` a step from there on. */
@@ -388,7 +397,7 @@ describe('hyphens in arrow text', () => {
     expect(raised('NO2- and Cl-')).toBe('-|-');
     expect(raised('NO2-, H2O')).toBe('-');
     expect(raised('CH3CO2- and H2O')).toBe('-');
-    for (const t of ['NO2- and 18-crown-6', 'NO2-, MeCN-H2O', 'NH2-, 2-MeTHF', 'HCO2-, Pd-C']) expect(raised(t), t).toBe('-');
+    for (const t of ['NO2- and 18-crown-6', 'NO2-, MeCN-H2O', 'NH2-, 2-MeTHF', 'HCO2-, Pd-C', 'NO2-, Pd-C, benzene', 'NO2-, Pd-C, toluene']) expect(raised(t), t).toBe('-');
     expect(raised('NO2− and CF3-substituted')).toBe('−');
   });
 });

@@ -17,7 +17,7 @@ import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stere
 import { onContactsOnly, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { ringsThroughBond } from './rings-through-bond';
-import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
+import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy, looseH } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { abbreviatedCation, contactAtom, isLoneCompound, loneIon, loneIonAsFiled, readSpecies, type Species } from './species';
 import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
@@ -732,8 +732,10 @@ function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>, groups: readon
  * past 999 atoms or bonds, which V2000 can't count.
  */
 export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross'> = {}): MolExport {
-  // (brackets marked ‡, • or with a charge repeat nothing: a molfile has no place for them)
-  const groups = ids.length ? withoutIons(visibleRepeatGroups(doc)) : [];
+  // (brackets marked ‡, • or with a charge repeat nothing: a molfile has no place for them. A hydrogen bonded to nothing that lies in a
+  // pair and isn't written is no part of what it repeats: the chain is written with its count)
+  const written = new Set(ids);
+  const groups = ids.length ? withoutIons(visibleRepeatGroups(doc)).map((g) => ({ ...g, inner: g.inner.filter((id) => written.has(id) || !looseH(doc, id)) })) : [];
   // (before its repeat groups are looked at: one with a hydrogen left out isn't whole)
   if (groups.length) ids = withHydrogensReadBy(doc, ids, groups);
   const x = groups.length ? expandNumbered(doc, ids, groups, undefined, o.species) : null;

@@ -265,9 +265,10 @@ export function labelsOf(items: Item[], used: Set<Item>, doc: Doc, bond: number,
     for (const s of structures) {
       if (long ? it.box.x1 > s.box.x2 || it.box.x2 < s.box.x1 : cx < s.box.x1 || cx > s.box.x2) continue;
       const under = it.box.y1 >= s.box.y2 - 2 ? it.box.y1 - s.box.y2 : Infinity;
-      if (under >= 1.4 * bond) continue;
+      const off = long ? 0.01 * Math.abs(cx - (s.box.x1 + s.box.x2) / 2) : 0;
+      if (under + off >= 1.4 * bond) continue;
       // (under two structures at once, it is that of the one its middle is under, or nearer to, whichever reaches a little lower)
-      const d = under + (long ? Math.max(0, s.box.x1 - cx, cx - s.box.x2) + 0.01 * Math.abs(cx - (s.box.x1 + s.box.x2) / 2) : 0);
+      const d = under + (long ? Math.max(0, s.box.x1 - cx, cx - s.box.x2) : 0) + off;
       if (d < bestD) { best = s; bestD = d; }
     }
     if (best) out.set(best, [...(out.get(best) ?? []), it]);

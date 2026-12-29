@@ -243,7 +243,7 @@ const LONE_ION = notAfter(/(\d{0,2})([A-Z][a-z]?)([2-6])(\+(?=[[\]]|\+[\dA-Z[(]|
 const SHARED = /^(?:(?:di|tri|tetra|per)?(?:fluoro|chloro|bromo|iodo|halo|cyano|azido|alkoxy)(?:(?:hetero)?ar(?:ene|yl)|alk(?:an|en|yn|yl))|(?:fluorin|chlorin|bromin|iodin|halogen)ated|substituted|containing|bearing)/i;
 
 /** What a list of substituents ends in: "CF3-substituted", "Cl-containing", "OMe-aryl"; not another reagent, MeCN-H2O or Pd-C. */
-const OF_SUBSTITUENTS = /^[^.;\n]{0,80}[-−–\s](?:(?:di|tri|poly)?substituted|containing|bearing|functionali[sz]ed|(?:hetero)?ar(?:yl|enes?)|alkyl|phenyl|benzenes?|anilines?|styrenes?|pyridines?|toluenes?|phenols?)(?![a-z])/i;
+const OF_SUBSTITUENTS = /^[^.;\n]{0,80}[-−–](?:(?:di|tri|poly)?substituted|containing|bearing|functionali[sz]ed|(?:hetero)?ar(?:yl|enes?)|alkyl|phenyl|benzenes?|anilines?|styrenes?|pyridines?|toluenes?|phenols?)(?![a-z])/i;
 
 /** Whether what follows a formula and a hyphen carries on a list that shares its last part: " and Cl-substituted", ", Cl- or Br-aryl"; not another ion, " and Cl-". */
 function leadsList(rest: string): boolean {
