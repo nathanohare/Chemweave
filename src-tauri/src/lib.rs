@@ -1280,6 +1280,11 @@ pub fn run() {
     };
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|w| {
+        // (a slide show's audience window is only loaded again: the main one is well)
+        if w.label() != "main" {
+            let _ = w.reload();
+            return;
+        }
         stopped::note("page ended");
         stopped::page_ended(tauri::Manager::app_handle(w));
     });

@@ -11,13 +11,14 @@
 //! A Rust panic has a file of its own (catch_panics in lib.rs).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The diagnostics folder, set once at the start.
 static DIR: OnceLock<PathBuf> = OnceLock::new();
-/// When the app started.
-static STARTED: OnceLock<Instant> = OnceLock::new();
+/// Whether the page loaded last has started (page_back).
+static BACK: AtomicBool = AtomicBool::new(true);
 /// How often the app says it is running (BEAT_MS in src/diagnostics.ts).
 const BEAT: Duration = Duration::from_secs(30);
 /// At most this many notes in a run: a page that keeps failing must not fill the folder.
@@ -37,7 +38,9 @@ fn write_note(dir: &Path, ms: u128, n: usize, text: &str) -> std::io::Result<()>
 /// again and again), and past the most, only the two that say how the app itself ended.
 fn wanted(said: &mut Vec<String>, text: &str) -> bool {
     let last = text == CLOSING || text.starts_with("app fault");
-    if said.iter().any(|t| t == text) || (said.len() >= MOST && !last) {
+    // (each page that ended counts: the notes are read, and gone, once the page is loaded again)
+    let again = !text.starts_with("page ended") && said.iter().any(|t| t == text);
+    if again || (said.len() >= MOST && !last) {
         return false;
     }
     said.push(text.to_owned());
@@ -104,31 +107,63 @@ pub(crate) fn page_ended(app: &tauri::AppHandle) {
         std::thread::sleep(Duration::from_millis(300));
         // (no window: the app is closing)
         let Some(page) = tauri::Manager::get_webview_window(&app, "main") else { return };
-        if !more || page.reload().is_err() {
+        if !more {
+            ask(&app);
+            return;
+        }
+        // what the page that ended had open, or had asked to be told of, is the new page's to ask for
+        crate::file_types::page_gone(&app);
+        crate::ole::page_gone();
+        crate::si_file::page_gone();
+        #[cfg(target_os = "macos")]
+        let _ = app.run_on_main_thread(crate::mac_quit::cancelled);
+        // (a slide show's audience window has lost the show it follows)
+        for (label, other) in tauri::Manager::webview_windows(&app) {
+            if label != "main" {
+                let _ = other.destroy();
+            }
+        }
+        BACK.store(false, Ordering::SeqCst);
+        // (a reload that fails says so only in the log, so the new page's first question is waited for)
+        let failed = page.reload().is_err();
+        if !failed {
+            std::thread::sleep(BACK_IN);
+        }
+        if (failed || !BACK.load(Ordering::SeqCst)) && tauri::Manager::get_webview_window(&app, "main").is_some() {
             ask(&app);
         }
     });
 }
 
+/// How long a page loaded again may take to start.
+const BACK_IN: Duration = Duration::from_secs(90);
+
+/// The page has started (keep_list).
+pub(crate) fn page_back() {
+    BACK.store(true, Ordering::SeqCst);
+}
+
 /// WebView2's browser process ended, and the page's view with it: only a new start brings it back.
+/// (Windows ends it too as it closes, which is no reason to ask.)
 #[cfg_attr(not(windows), allow(dead_code))]
 fn browser_ended(app: &tauri::AppHandle) {
     let app = app.clone();
-    // (a browser that ends soon after each start is asked about, not started for ever)
-    let soon = STARTED.get().is_none_or(|t| t.elapsed() < Duration::from_secs(60));
     std::thread::spawn(move || {
-        if soon {
+        std::thread::sleep(Duration::from_secs(1));
+        if !SAID.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|t| t == CLOSING) {
             ask(&app);
-        } else {
-            app.restart();
         }
     });
 }
 
 /// The window can't be brought back by itself: a message of the system's own says so.
 fn ask(app: &tauri::AppHandle) {
-    use std::sync::atomic::{AtomicBool, Ordering};
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    // (a test copy has no dialogs: nobody is there to answer)
+    if crate::test_copy::on() {
+        app.exit(1);
+        return;
+    }
     static ASKED: AtomicBool = AtomicBool::new(false);
     if ASKED.swap(true, Ordering::SeqCst) {
         return;
@@ -149,7 +184,6 @@ fn ask(app: &tauri::AppHandle) {
 
 /// Start watching, from the app's setup.
 pub(crate) fn watch(app: &tauri::AppHandle) {
-    let _ = STARTED.set(Instant::now());
     let Ok(dir) = crate::keep::root(app).map(|r| r.join("diagnostics")) else { return };
     if DIR.set(dir.clone()).is_err() {
         return;
@@ -385,6 +419,8 @@ mod tests {
         let mut said = Vec::new();
         assert!(wanted(&mut said, "page not answering"));
         assert!(!wanted(&mut said, "page not answering"));
+        // a second crash alike is a crash of its own (its note is read when the page is loaded again)
+        assert!(wanted(&mut vec!["page ended: crashed".to_string()], "page ended: crashed"));
         for i in 0..20 {
             wanted(&mut said, &format!("graphics process ended (0x{i:08X})"));
         }

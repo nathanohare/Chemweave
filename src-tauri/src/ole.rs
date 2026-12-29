@@ -44,6 +44,15 @@ pub fn ole_pending() -> Vec<Edit> {
     std::mem::take(&mut w.1)
 }
 
+/// The page is being loaded again: the drawings open for other programs are handed to the new one, as
+/// they were last saved. (A thread of its own: a dialog of Word's can hold the object thread a while.)
+#[cfg(desktop)]
+pub(crate) fn page_gone() {
+    *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = (false, Vec::new());
+    #[cfg(windows)]
+    std::thread::spawn(|| win::call(win::hand_over_again));
+}
+
 /// The page saved a drawing being edited for Word: the CDXML and its picture (an EMF), packed
 /// as the clipboard commands pack formats, with the object's number in an "ole-id" header.
 #[tauri::command(async)]
@@ -1143,6 +1152,22 @@ pub(crate) mod win {
             site.SaveObject().map_err(|e| format!("The other program did not take the drawing: {}", e.message()))?;
             if let Some(a) = advise {
                 let _ = a.SendOnSave();
+            }
+        }
+        Ok(())
+    }
+
+    /// Hand every open drawing to the page once more (a new page, which has none of them).
+    pub fn hand_over_again() -> Result<(), String> {
+        let open: Vec<Edit> = OPEN.with(|o| {
+            o.borrow().iter().map(|(&id, obj)| {
+                let s = obj.s.borrow();
+                Edit { id, cdxml: s.cdxml.clone(), app: s.app.clone(), doc: s.doc.clone() }
+            }).collect()
+        });
+        if let Some(app) = APP.get() {
+            for edit in open {
+                hand_over(app, edit);
             }
         }
         Ok(())

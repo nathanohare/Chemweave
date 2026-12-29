@@ -98,6 +98,9 @@ fn read_error(key: &str, e: &std::io::Error) -> String {
 /// copies only when a folder lists none, so a folder it couldn't read must not look empty.
 #[tauri::command(async)]
 pub fn keep_list(app: tauri::AppHandle, key: String) -> Result<Vec<serde_json::Value>, String> {
+    // (one of the first things a page does)
+    #[cfg(desktop)]
+    crate::stopped::page_back();
     let path = key_path(&app, &key)?;
     list_kept(&path).map_err(|e| format!("Could not list {key}: {e}"))
 }

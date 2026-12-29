@@ -21,6 +21,10 @@ pub(crate) fn bytes<'a>(body: &'a InvokeBody, wanted: &str) -> Result<Cow<'a, [u
         }
         _ => None,
     };
+    // (what src/io/raw-bytes.ts sends when the text would be too long)
+    if json.get("tooLarge").is_some() {
+        return Err("This file is too large to save until Chemweave is restarted. Save your other work first, then restart it.".into());
+    }
     read.map(Cow::Owned).ok_or_else(|| wanted.to_string())
 }
 
@@ -37,6 +41,11 @@ mod tests {
         // an empty file is one too
         assert!(bytes(&InvokeBody::Json(json!({ "base64": "" })), "no").unwrap().is_empty());
         assert!(bytes(&InvokeBody::Json(json!([])), "no").unwrap().is_empty());
+    }
+
+    #[test]
+    fn one_too_large_to_send_says_so() {
+        assert!(bytes(&InvokeBody::Json(json!({ "tooLarge": true })), "no").unwrap_err().contains("too large"));
     }
 
     #[test]
