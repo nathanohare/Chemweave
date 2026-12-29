@@ -974,13 +974,19 @@ export function wholeLines(t: DocText, first: number, last: number): [number, nu
   return wholeParas(t.paras, first, last, ownParagraph(t));
 }
 
+/** The kinds of object that are a paragraph of their own (ownParagraph). */
+const OWN_PARAGRAPH: ReadonlySet<string | undefined> = new Set(['table', 'bib', 'toc', 'tof', 'index', 'toa']);
+
 /** Whether a paragraph is a table, contents or reference list in the text, which no line goes on from or into (one in a text box or a note is not in this paragraph). */
 export function ownParagraph(t: Pick<DocText, 'runs' | 'objects'>): (p: number) => boolean {
   const own = new Set<number>();
-  let p = 0;
-  for (const r of t.runs) {
-    if (r.obj !== undefined) { if (['table', 'bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[r.obj]?.kind)) own.add(p); } else for (const ch of r.text) if (ch === '\n') p++;
-  }
+  // (asked at each layout: the paragraphs are counted only as far as the last such object)
+  let p = 0, counted = 0;
+  t.runs.forEach((r, i) => {
+    if (r.obj === undefined || !OWN_PARAGRAPH.has(t.objects[r.obj]?.kind)) return;
+    for (; counted < i; counted++) if (t.runs[counted].obj === undefined) p += paraCount(t.runs[counted].text) - 1;
+    own.add(p);
+  });
   return (k) => own.has(k);
 }
 
@@ -2044,7 +2050,7 @@ export function objectParas(t: Pick<DocText, 'runs' | 'objects'>): Map<number, n
         out.set(inner, p);
         for (const x of innerObjects(t.objects[inner])) stack.push(x);
       }
-    } else for (const ch of r.text) if (ch === '\n') p++;
+    } else p += paraCount(r.text) - 1;
   }
   return out;
 }
