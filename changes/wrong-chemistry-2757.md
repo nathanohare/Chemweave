@@ -8,3 +8,4 @@ Fixed: An ORCA output is read past a dummy or ghost atom, not only up to it.
 Fixed: Hückel Values give a stabilized ylide drawn P=C or S=C, or an iminophosphorane, the same π electrons as one drawn with charges.
 Fixed: Turning a chair or boat keeps the R or S of a stereocenter on its C=C or C=N group at every place on the ring.
 Fixed: An ion written as a label in a table of a CDXML file stays a structure when only an atom inside the label has its charge.
+Fixed: A small CDXML or CDX file whose reaction step names one large group many times opens at once; it could freeze the app for many seconds.

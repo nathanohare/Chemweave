@@ -2513,52 +2513,59 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
   const byId = new Map<string, Element>();
   // (fonts are numbered on their own: a font's id can be the same as a drawn object's)
   for (const el of all) { const id = el.getAttribute('id'); if (id && el.nodeName !== 'font' && !byId.has(id)) byId.set(id, el); }
-  const refsOf = (el: Element | undefined, out: string[]) => {
-    if (!el) return;
-    const own = refOf.get(el);
-    if (own) { if (!out.includes(own)) out.push(own); return; }
-    // (a lone label read as text, readFragment's asText: the step may name its node)
-    if (el.nodeName === 'n') { for (const t of kids(el)) if (t.nodeName === 't' && refOf.has(t)) refsOf(t, out); return; }
-    if (el.nodeName === 'fragment') {
-      const n = kids(el).find((k) => k.nodeName === 'n' && refOf.has(k));
-      if (n) refsOf(n, out);
-      for (const k of kids(el)) if (k.nodeName === 'n' && !refOf.has(k)) refsOf(k, out);
-      return;
-    }
-    if (el.nodeName === 'group') for (const k of kids(el)) refsOf(k, out);
+  /** What the elements with these ids are, or hold where they are groups, each once: an id given again, or an element inside two of them, is not walked again (a file of 65 KB took 19 s). */
+  const refsOf = (els: Iterable<Element | undefined>): string[] => {
+    const out = new Set<string>(), seen = new Set<Element>();
+    const add = (el: Element | undefined): void => {
+      if (!el || seen.has(el)) return;
+      seen.add(el);
+      const own = refOf.get(el);
+      if (own) { out.add(own); return; }
+      // (a lone label read as text, readFragment's asText: the step may name its node)
+      if (el.nodeName === 'n') { for (const t of kids(el)) if (t.nodeName === 't' && refOf.has(t)) add(t); return; }
+      if (el.nodeName === 'fragment') {
+        const n = kids(el).find((k) => k.nodeName === 'n' && refOf.has(k));
+        if (n) add(n);
+        for (const k of kids(el)) if (k.nodeName === 'n' && !refOf.has(k)) add(k);
+        return;
+      }
+      if (el.nodeName === 'group') for (const k of kids(el)) add(k);
+    };
+    for (const el of els) add(el);
+    return [...out];
   };
+  const idsIn = (text: string | null | undefined): string[] => [...new Set((text ?? '').split(/\s+/).filter(Boolean))];
   /** The roles of steps that name more than one arrow, for the arrows after the first (below). */
   const shared: { arrows: Arrow[]; roles: StepRoles }[] = [];
   for (const st of all) {
     if (st.nodeName !== 'step') continue;
-    const arrows: string[] = [];
-    for (const id of (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean)) {
-      let el = byId.get(id);
-      const newer = el?.getAttribute('SupersededBy');
-      if (el && !refOf.has(el) && newer) el = byId.get(newer);
-      refsOf(el, arrows);
-    }
+    const named = idsIn(st.getAttribute('ReactionStepArrows'));
+    const arrows = refsOf(named.map((id) => {
+      const el = byId.get(id), newer = el?.getAttribute('SupersededBy');
+      return el && !refOf.has(el) && newer ? byId.get(newer) : el;
+    }));
     // (a step can name more than one arrow: each has its roles, up to the most writeSteps looks at)
     const own = arrows.map((a) => (a[0] === 'r' ? doc.arrows.get(Number(a.slice(1))) : undefined)).filter((r): r is Arrow => !!r && !r.step).slice(0, MAX_STEP_ARROWS);
     if (!own.length) continue;
     const roles: StepRoles = { reactants: [], products: [], above: [], below: [] };
     // (a group that holds the step's own arrow is the scheme round it, not one of its roles: ChemDraw
     // keeps steps that later grouping and edits have left behind; and an arrow is never a role)
-    const arrowEls = new Set((st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).flatMap((id) => { const e = byId.get(id), n = e?.getAttribute('SupersededBy'); return [e, n ? byId.get(n) : undefined].filter((x): x is Element => !!x); }));
-    const holdsArrow = (el: Element | undefined): boolean => !!el && el.nodeName === 'group' && kids(el).some((k) => arrowEls.has(k) || holdsArrow(k));
+    const round = new Set<Element>();
+    for (const id of named) {
+      const e = byId.get(id), n = e?.getAttribute('SupersededBy');
+      for (const x of [e, n ? byId.get(n) : undefined]) for (let up = x?.parentElement; up && up.nodeName === 'group' && !round.has(up); up = up.parentElement) round.add(up);
+    }
     for (const [attr, key] of STEP_ROLES) {
-      const list: string[] = [];
-      for (const id of (st.getAttribute(attr) ?? '').split(/\s+/).filter(Boolean)) { const el = byId.get(id); if (!holdsArrow(el)) refsOf(el, list); }
-      for (let i = list.length - 1; i >= 0; i--) if (list[i][0] === 'r') list.splice(i, 1);
+      const list = refsOf(idsIn(st.getAttribute(attr)).map((id) => byId.get(id)).filter((el) => !el || !round.has(el))).filter((x) => x[0] !== 'r');
       if (list.length || key !== 'plusses') (roles[key] as string[]) = list;
     }
     // a cycle's step names, written inside it (ChemDraw counts them as below the arrow)
-    const inside: string[] = [];
     const tag = kids(st).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === INSIDE_TAG)?.getAttribute('Value');
-    for (const id of (tag ?? '').split(/\s+/).filter(Boolean)) refsOf(byId.get(id), inside);
+    const inside = refsOf(idsIn(tag).map((id) => byId.get(id)));
     if (inside.length) {
+      const held = new Set(inside);
       roles.inside = inside;
-      roles.below = roles.below.filter((x) => !inside.includes(x));
+      roles.below = roles.below.filter((x) => !held.has(x));
     }
     // roles chosen by hand (G1-15) and per-step cycle reagent-arrow override
     const chosen = kids(st).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === STEP_TAG)?.getAttribute('Value');

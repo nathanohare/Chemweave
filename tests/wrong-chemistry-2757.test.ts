@@ -204,3 +204,15 @@ describe('a table cell in a CDXML file', () => {
     for (const doc of [onNode, inside]) expect([...doc.atoms.values()].map((a) => [a.label, a.charge])).toEqual([['BF4', -1]]);
   });
 });
+
+describe('a reaction step in a CDXML file', () => {
+  it('that names one large group thousands of times opens quickly, with each thing in it once', () => {
+    const n = 1200, text = Array.from({ length: n }, (_, i) => `<t id="${i + 10}" p="${i} 200"><s font="3" size="10">x</s></t>`).join('');
+    const file = (times: number) => `<?xml version="1.0"?><CDXML><page id="1"><group id="2">${text}</group><arrow id="3" Head3D="80 100 0" Tail3D="40 100 0" ArrowheadHead="Full"/><scheme id="4"><step id="5" ReactionStepArrows="3" ReactionStepReactants="${'2 '.repeat(times)}"/></scheme></page></CDXML>`;
+    const once = readCdxml(file(1)).doc, from = performance.now(), many = readCdxml(file(12000)).doc, took = performance.now() - from;
+    const reactants = (doc: Doc) => [...doc.arrows.values()][0].step!.reactants;
+    expect(reactants(once)).toHaveLength(n);
+    expect(reactants(many)).toEqual(reactants(once));
+    expect(took).toBeLessThan(3000);
+  }, 60_000);
+});
