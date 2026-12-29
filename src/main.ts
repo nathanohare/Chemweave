@@ -352,7 +352,7 @@ import { guideSpot } from './ui/guide-spot';
 import type { GuideWindow, GuideHeading } from './ui/guide-window';
 import { SettingsWindow, type SettingsAlias, type SettingsHost, type SettingsPage } from './ui/settings-window';
 import { appearanceSettingsPage } from './ui/appearance-settings';
-import { fileTypesPage, FILE_TYPES } from './ui/file-types-page';
+import { fileTypesPage, FILE_TYPES, FILE_TYPES_TITLE } from './ui/file-types-page';
 import { watchRibbons, registerRibbon, fitRibbons, setRibbonCollapsed, ribbonCollapsed, repaintArrows, foldWhen } from './ui/ribbon-fit';
 import { CANVAS_TABS, CanvasRibbon, INK_TIPS } from './ui/canvas-ribbon';
 import { inkOptions, type InkOptionsHost } from './ui/draw-tab';
@@ -19138,7 +19138,7 @@ async function openEmbedded(e: EmbeddedEdit): Promise<void> {
 /**
  * Windows: drawings in Word, PowerPoint and Excel that open here when double-clicked. The first
  * time the app starts it registers them (a portable copy leaves the computer alone); after that it
- * keeps the registration pointing at this copy of the app (a portable copy only one that is its own). Settings ▸ Apps and System turns it off.
+ * keeps the registration pointing at this copy of the app (a portable copy only one that is its own). File Types and Explorer Integration (Settings ▸ Documents, Sheets and Export) turns it off.
  */
 async function startWordObjects(): Promise<void> {
   if (platform !== 'windows') return;
@@ -19199,7 +19199,7 @@ async function openOutsideFiles(): Promise<void> {
   // SI projects left unsaved by a crash: offered back
   void recoverSiCopies().catch(() => {});
   // the first time the Windows app starts, it joins the chemistry files' "Open with" lists
-  // (never the default: Settings ▸ Apps and System explains how); a portable copy leaves the computer alone
+  // (never the default: File Types and Explorer Integration explains how); a portable copy leaves the computer alone
   if (platform === 'windows' && !fileTypesOffered && !(await portableInfo())) {
     fileTypesOffered = true;
     const now = await fileTypesHost.get().catch(() => [] as string[]);
@@ -19580,7 +19580,7 @@ async function officeExportPreferences(): Promise<void> {
     ...(platform === 'windows' ? {
       actions: {
         label: 'System file associations',
-        buttons: [{ text: 'File Types and Explorer Integration…', run: () => void fileTypesPage(fileTypesHost) }],
+        buttons: [{ text: `${FILE_TYPES_TITLE}…`, run: () => void fileTypesPage(fileTypesHost) }],
       },
     } : {}),
   });
