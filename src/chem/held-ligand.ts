@@ -9,7 +9,7 @@ import { metalZ } from './given-pairs';
 import { shownTurned } from './diatomic-bridge';
 import { atomLabelGraph } from './labels';
 import { sideBonds } from './molfile';
-import { contactBond, PYRAMIDAL } from './stereo';
+import { contactBond, PYRAMIDAL, shownDescriptor } from './stereo';
 
 /**
  * Which way from a phosphorus or sulfur the metal its lone pair goes to is drawn, for each one taken without it (its atom id): all that is
@@ -89,6 +89,15 @@ export function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut
 export function atomSymbol(a: Atom): string {
   const z = isMetalAtom(a) || !a.label ? metalZ(a) : atomLabelGraph(a, 1)?.atoms[0]?.z ?? a.z;
   return SYMBOLS[z] ?? a.label ?? '';
+}
+
+/** Said beside an R or S that counts a metal, in the Analysis and Style panels. */
+export const METAL_COUNTED_INFO = 'An R or S at a phosphorus, sulfur or similar atom on a metal is found with the metal as one of its four groups. The free ligand’s is in parentheses: it is often the opposite letter, though the shape is the same. Settings ▸ Structure Drawing can show the free ligand’s instead.';
+
+/** What the Analysis and Style panels add to an R or S that a metal is counted for: " (Pd counted; free ligand R)", or '' for any other. */
+export function metalCounted(doc: Doc, id: number): string {
+  const at = doc.stereo?.countsMetal?.(id), metal = at && doc.atoms.get(at.metal);
+  return metal ? ` (${atomSymbol(metal)} counted${at.free === undefined ? '' : `; free ligand ${at.free ? shownDescriptor(at.free) : 'none'}`})` : '';
 }
 
 /** What is said of an R or S read with a metal (or boron) counted, where it is pointed at: `metal`, its symbol; `free`: the free ligand's, null for none, undefined where it isn't known. */

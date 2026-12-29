@@ -322,7 +322,7 @@ import { parasToPaste } from './text/paragraphs';
 import { htmlToRich, leftOutNote } from './text/html';
 import { showsLaterCentre } from './chem/diatomic-bridge';
 import { LiveStereo } from './chem/live-stereo';
-import { atomSymbol, metalCountedText } from './chem/held-ligand';
+import { atomSymbol, metalCounted, metalCountedText } from './chem/held-ligand';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, showsStereo, stereoLeftOut, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle, donorStereo } from './chem/stereo';
 import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
@@ -21949,16 +21949,10 @@ function toggleStereoLabels(): void {
 }
 
 /** The R/S and E/Z labels of a structure in reading order, e.g. "R, S; E". */
-/** What the Analysis panel adds to an R or S that a metal is counted for: " (Pd counted; free ligand R)", or '' for any other. */
-function metalCounted(id: number): string {
-  const at = live.countsMetal(id), metal = at && doc.atoms.get(at.metal);
-  return metal ? ` (${atomSymbol(metal)} counted${at.free === undefined ? '' : `; free ligand ${at.free ? shownDescriptor(at.free) : 'none'}`})` : '';
-}
-
 function stereoSummary(frag: Set<number>): string {
   const byPlace = (p: { x: number; y: number }, q: { x: number; y: number }) => p.y - q.y || p.x - q.x;
   // the drawing may have changed while the analysis ran: skip atoms that have gone
-  const centres = [...frag].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && !!live.atom(a.id)).sort(byPlace).map((a) => shownDescriptor(live.atom(a.id)!) + metalCounted(a.id));
+  const centres = [...frag].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && !!live.atom(a.id)).sort(byPlace).map((a) => shownDescriptor(live.atom(a.id)!) + metalCounted(doc, a.id));
   const dbl: { x: number; y: number; l: string }[] = [];
   for (const id of frag) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid);
@@ -22044,6 +22038,7 @@ function updateWarnings(): void {
   if (lines.length && at) {
     const s = renderer.toScreen(at);
     warnTip.textContent = lines.join(' ');
+    warnTip.classList.toggle('note', lines.length === 1 && !!said);
     warnTip.hidden = false;
     const w = warnTip.offsetWidth, ht = warnTip.offsetHeight;
     warnTip.style.left = `${Math.max(4, Math.min(renderer.width - w - 4, s.x + 14))}px`;

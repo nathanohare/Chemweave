@@ -1,6 +1,7 @@
 // The Analysis panel's contents for one structure, and the journal-style text it can put in the
 // drawing (HRMS and elemental analysis lines, as ACS journals write them).
 
+import { METAL_COUNTED_INFO } from '../chem/held-ligand';
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
@@ -461,9 +462,6 @@ const GRIP = '<svg viewBox="0 0 10 14" width="8" height="12" aria-hidden="true" 
 function control(key: string, on: boolean, name: string): string {
   return `<span class="an-ctl"><span class="an-grip" data-grip title="Drag to move ${esc(name)}">${GRIP}</span><input type="checkbox" data-show="${esc(key)}"${on ? ' checked' : ''} aria-label="Show ${esc(name)}"></span>`;
 }
-
-/** Said beside Stereo where an R or S counts a metal. */
-const METAL_COUNTED_INFO = 'An R or S at a phosphorus, sulfur or similar atom on a metal is found with the metal as one of its four groups. The free ligand’s is in parentheses: it is often the opposite letter, though the shape is the same. Settings ▸ Structure Drawing can show the free ligand’s instead.';
 
 export interface PanelExtras {
   ions?: readonly string[];
