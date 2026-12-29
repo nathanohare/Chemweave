@@ -294,8 +294,8 @@ function readings(text: string): Reading[] {
       // (or after a pressure, "599 °F at 760 mmHg (sublimes)": it boils there, with that)
       const change = beside ?? (after ? changeAt('', rest.slice(after.index + after[0].length).replace(/^\]? ?\)/, '')) : null);
       const breaksAt = !!beside && (beside.only || !/boil|distil|\bb\.?p\b/i.test(before));
-      // ("decomposes above 200 °C" says where that starts, no limit; ">200 °C (dec.)" is one)
-      const said = breaksAt && (beside.only || !/[<>≤≥]=? ?$/.test(before)) ? '' : qualifier(before);
+      // ("decomposes above 200 °C" says where that starts, no limit; ">200 °C (dec.)" and "greater than 200 °C (dec.)" are one)
+      const said = breaksAt && (beside.only || (!/[<>≤≥]=? ?$/.test(before) && !!changeAt(before, ''))) ? '' : qualifier(before);
       out.push({ c, mmHg, pressure, breaksAt, ...(change ? { how: change.how } : {}), ...(said === '<' || said === '>' ? { q: said } : {}) });
     });
   }
