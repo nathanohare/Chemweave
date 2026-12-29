@@ -1,6 +1,6 @@
 Fixed: Library: moving it to another place says which PDFs were already missing from the old one, by name; they were left out without a word before.
 Fixed: Library: moving it onto a library whose record of a reference is newer keeps a PDF marked up here, with the newer details from there; the PDF without the marks was shown before.
-Fixed: Embedded files open in their own program: a slow earlier save no longer hides that a later one failed, and closing the tab waits a few seconds for a file the program has just deleted to write it again.
+Fixed: Embedded files opened from Chemweave: a slow earlier save no longer hides that a later one failed, and closing the tab waits a few seconds for a file deleted a moment before its new copy takes the name.
 Fixed: Send Feedback: what you type while a report is being sent is kept for the next one, and the window says it was not in the report.
 Fixed: R-Group Table: pasting a table with two headings that read alike (R1 and R¹) keeps both columns; the second was written over the first.
 Fixed: Import Structures: a SMILES typed for a picture that is still being read, then cleared, can no longer be placed when the picture turns out to be unreadable.
