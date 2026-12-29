@@ -74,7 +74,7 @@ function area2(pts: Vec[]): number {
 export const PICK_MAX_RING = 9;
 
 /** The smallest ring drawn round a point (its atoms in order), or null: one with an atom within `reach` of it. */
-export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean, reach = 2.2 * (doc.style.bondLength || 14.4)): number[] | null {
+export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean, reach = 2.2 * (doc.style.bondLength || 14.4), /** Which bonds a ring may be made of. */ okBond: (b: Bond) => boolean = () => true): number[] | null {
   let best: number[] | null = null, bestArea = Infinity;
   const seen = new Set<number>();
   for (const a of doc.atomsNear(p, reach)) {
@@ -82,9 +82,10 @@ export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean, r
     for (const bid of doc.adj.get(a.id) ?? []) {
       if (seen.has(bid)) continue;
       seen.add(bid);
+      if (!okBond(doc.bonds.get(bid)!)) continue;
       // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond, nor through an atom that can't be picked: a hidden
       // shortcut atom inside a ring would otherwise make every shortest ring pass through it)
-      for (const ring of ringsThroughBond(doc, bid, PICK_MAX_RING, (e) => !outsideValence(e) && (!ok || (ok(e.a1) && ok(e.a2))))) {
+      for (const ring of ringsThroughBond(doc, bid, PICK_MAX_RING, (e) => !outsideValence(e) && okBond(e) && (!ok || (ok(e.a1) && ok(e.a2))))) {
         if (ring.some((id) => doc.atoms.get(id)?.multi)) continue;
         // (a ring with an atom that can't be picked is no ring to pick: the next one out may be)
         if (ok && !ring.every(ok)) continue;

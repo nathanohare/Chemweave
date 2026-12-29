@@ -46,13 +46,13 @@ describe('the lasso', () => {
       ids.push(doc.addShape({ kind: 'line', x1: 0, y1: 0, x2: 90, y2: 0 } as never).id);
       ids.push(doc.addShape({ kind: 'line', x1: 0, y1: 0, x2: 90, y2: 30 } as never).id);
     });
-    const pick = (inside: (x: number, y: number) => boolean) => {
-      (ed as unknown as { selectWithin(r: object, inside: (x: number, y: number) => boolean, add: boolean): void }).selectWithin({ x1: -99, y1: -99, x2: 99, y2: 99 }, inside, false);
+    const pick = (loop: [number, number][]) => {
+      (ed as unknown as { selectLasso(loop: { x: number; y: number }[], add: boolean): void }).selectLasso(loop.map(([x, y]) => ({ x, y })), false);
       return [...ed.sel.shapes];
     };
     // (a C lying on its back: both sides, joined below)
-    expect(pick((x, y) => x < 20 || x > 70 || y > 40)).toEqual([]);
-    expect(pick((x, y) => y > -5 && y < 35 && x > -5 && x < 95)).toEqual(ids);
+    expect(pick([[-9, -9], [20, -9], [20, 40], [70, 40], [70, -9], [99, -9], [99, 60], [-9, 60]])).toEqual([]);
+    expect(pick([[-5, -5], [95, -5], [95, 35], [-5, 35]])).toEqual(ids);
   });
 });
 

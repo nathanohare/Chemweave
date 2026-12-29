@@ -658,7 +658,9 @@ function boxedParts(boxed: BoxedComplex, read: Pick<LabelParts, 'z' | 'ligands' 
   if (boxed.count > 1 && x) return null;
   // (I3 with no brackets of its own is three iodides on an ammine, [Co(NH3)6]I3, as Cl3 is, and one triiodide
   // otherwise: [FeCp2]I3, [Cu(bpy)2]I3, [Rh(COD)2]I3)
-  if (boxed.iodides && !(boxed.count === 1 && takesThreeIodides(read.z, read.ligands, l, x))) counter = [{ name: 'I3', minus: 1 }];
+  // (a cation before the complex stays: K[Ni(NH3)6]I3 has its K+ and three iodides, whatever the metal)
+  const cations = counter.filter((c) => c.minus < 0);
+  if (boxed.iodides && !(boxed.count === 1 && (cations.length ? hardLigands(read.ligands) : takesThreeIodides(read.z, read.ligands, l, x)))) counter = [...cations, { name: 'I3', minus: 1 }];
   const sum = counter.reduce((t, c) => t + c.minus, 0);
   if (sum % boxed.count) return null;
   return { ...read, counter, beside: [], sealed: true, charge: boxed.charge ?? (counter.length ? sum / boxed.count : undefined) };
@@ -670,11 +672,13 @@ export const takesTriiodide = (label: string): boolean => !!metalLabelParts(labe
 /** The ligands of the classical ammine, aqua and halide complexes, whose metals are commonly 3+ (Housecroft and Sharpe, 5th ed., 2018, chapter 21). */
 const HARD_LIGANDS: ReadonlySet<string> = new Set(['NH3', 'H2O', 'OH2', 'en', 'dien', 'py', 'MeCN', 'NCMe', 'F', 'Cl', 'Br', 'I', 'OH']);
 
+const hardLigands = (ligands: string[]): boolean => ligands.every((name) => HARD_LIGANDS.has(name) || isDiimine(name) || formulaRing(name)?.x === 0);
+
 /**
  * Whether a complex of these ligands, `l` pairs and `x` X, takes three iodides: metal(III), or Pt(IV) and Pd(IV) with all six places taken, [Pt(NH3)5Cl]I3
  * and not the platinum(II) of [Pt(terpy)Cl]I3; not Ni, Cu, Ag or the zinc group, seldom 3+.
  */
-const takesThreeIodides = (z: number, ligands: string[], l: number, x: number): boolean => ligands.every((name) => HARD_LIGANDS.has(name) || isDiimine(name) || formulaRing(name)?.x === 0)
+const takesThreeIodides = (z: number, ligands: string[], l: number, x: number): boolean => hardLigands(ligands)
   && ([46, 78].includes(z) ? x === 1 && l === 5 : x === 0 && ![28, 29, 47, 30, 48, 80].includes(z));
 
 /**
@@ -1395,6 +1399,14 @@ function sameHeavyAtoms(p: MiniGraph | null, q: MiniGraph): boolean {
   return !!p && list(p) === list(q);
 }
 
+/** Whether two groups with the same heavy atoms have as many rings and atoms with multiple bonds: Cp and a cyclopentadienide, not a pentyl, pentadienyl, cyclopentenyl or cyclopentyl anion. */
+function asUnsaturated(p: MiniGraph | null, q: MiniGraph): boolean {
+  const heavy = (g: MiniGraph) => g.bonds.filter((b) => g.atoms[b.a].z !== 1 && g.atoms[b.b].z !== 1);
+  const flat = (g: MiniGraph) => new Set(heavy(g).flatMap((b) => (b.order > 1 ? [b.a, b.b] : []))).size;
+  // (the carbon with the charge has a multiple bond when the ring is drawn with aromatic bonds only)
+  return !!p && heavy(p).length === heavy(q).length && Math.abs(flat(p) - flat(q)) <= 1;
+}
+
 /**
  * Whether a neutral ring N or P on a metal, drawn with two aromatic bonds, shares an electron with it, X, as pyrrolide's and
  * indolide's do, not gives pyridine's lone pair: its aromatic system has an odd number of atoms with room for a double
@@ -1452,11 +1464,12 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
   const kept = minus > 0 ? atomLabelGraph(a, 0) : null;
   if (!kept) return undefined;
   // (a ligand kept as its anion, Cp over [CH-]1C=CC=C1, is that ligand, L₂X)
-  if (cls && cls.x === minus && sameHeavyAtoms(labelGraph(a.label), kept)) return cls;
+  if (cls && cls.x === minus && sameHeavyAtoms(labelGraph(a.label), kept) && (!cls.hapto || asUnsaturated(labelGraph(a.label), kept))) return cls;
   // (nor need a Cp's group be bare: Cp over a methyl- or trimethylsilylcyclopentadienide)
   if (cls?.hapto === 5 && cls.x === minus && ringAnion(kept)) return cls;
   // (any other anion joined by its charged atom, O2CMe, OMs, CN or NMe2, gives the one X it gives drawn out on the same bond)
-  return minus === 1 && kept.atoms[0]?.charge === -1 && !cls?.hapto ? { l: 0, x: 1 } : undefined;
+  // (so does an alkyl under a ring ligand's name, Cp over a pentyl anion)
+  return minus === 1 && kept.atoms[0]?.charge === -1 && (!cls?.hapto || kept.bonds.every((b) => b.order === 1) || (sameHeavyAtoms(labelGraph(a.label), kept) && !asUnsaturated(labelGraph(a.label), kept))) ? { l: 0, x: 1 } : undefined;
 }
 
 /**
@@ -1689,7 +1702,14 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   }
 
   // bonds to the metals, atom by atom (in order, so a bridging ligand's X goes to the metal with fewest so far)
-  const donors = [...frag].filter((id) => !isMetalId.has(id)).sort((a, b) => a - b);
+  // (the nitrosyls over three metals or more last: which metals they give an electron goes by the X the others have, whatever was drawn first)
+  const capping = (id: number): boolean => {
+    const a = doc.atoms.get(id)!;
+    return (a.z === 7 || !!a.label) && new Set(doc.neighbors(id).filter((n) => isMetalId.has(n.id)).map((n) => n.id)).size >= 3
+      && (/^(?:NO|N=O)$/.test(a.label ?? '') || (!a.label && doc.neighbors(id).some((n) => n.z === 8 && doc.bondBetween(id, n.id)?.order === 2)));
+  };
+  const nonMetals = [...frag].filter((id) => !isMetalId.has(id)).sort((a, b) => a - b), caps = new Set(nonMetals.filter(capping));
+  const donors = caps.size ? [...nonMetals.filter((id) => !caps.has(id)), ...caps] : nonMetals;
   for (const id of donors) {
     const a = doc.atoms.get(id)!;
     const all = (doc.adj.get(id) ?? []).filter((bid) => !onLines.has(bid)).map((bid) => doc.bonds.get(bid)!);
@@ -1737,12 +1757,17 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       continue;
     }
     // dative bonds: drawn from the atom giving the pair to the one taking it
-    const plain = toMetal.filter((b) => !outsideValence(b));
+    // (a nitrosyl over three metals or more with some or all of its lines dative has its three electrons in all, as with plain lines: capsMetals)
+    // (metals it only touches, by an ionic or hydrogen bond, are none of them; a label NO is a nitrosyl's whatever atom a file gives it)
+    const caps = !a.charge && new Set(toMetal.filter((b) => b.display !== 'ionic' && b.display !== 'hydrogen').map(metalOf)).size > 2
+      && (a.label ? a.label === 'NO' || a.label === 'N=O' : a.z === 7 && all.some((b) => { const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!; return b.order === 2 && o.z === 8 && !o.label && !o.charge; }));
+    const plain = toMetal.filter((b) => !outsideValence(b) || (caps && b.display === 'dative' && b.a1 === id));
     for (const b of toMetal) {
-      if (b.display !== 'dative') continue;
+      if (b.display !== 'dative' || plain.includes(b)) continue;
       const m = metalOf(b);
       const name = a.label ?? SYMBOLS[a.z] ?? '?';
-      if (b.a2 === m) pair(id, m, name);
+      // (a diazoalkane's N2 or N2O gives the metal its pair whichever way the arrow is drawn, as it is saved and warned of: diatomicBridge)
+      if (b.a2 === m || (a.label && labelBridge(doc, a)?.gives === b.id)) pair(id, m, name);
       else add(m, { name: `${name} (acceptor)`, l: 0, x: 0, z: 1 });
     }
     if (!plain.length) continue;

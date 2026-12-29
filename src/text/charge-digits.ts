@@ -81,7 +81,7 @@ function ligandsAsDots(f: string): string {
 
 /** How many alkyls and aryls are on the metal of a complex's formula, one after another too: 2 in [PtMe2Cl2], [PtMePhCl2] and [Pt(Me)(Ph)Cl2]. */
 function metalAlkyls(formula: string): number {
-  const f = ligandsAsDots(formula).replace(/C\d{1,2}(?:H\d{0,2})?Me\d?/g, '·');
+  const f = ligandsAsDots(formula).replace(/C\d{1,2}(?:H\d{0,2})?Me\d?|C(?:[5-9]|1\d)(?:H\d{0,2})?\((?:Me|Et|Ph|CH3)\)\d?/g, '·');
   const before = /^\[?[A-Z][a-z]?(?=\(?(?:Me|Et|Ph|CH3))|[\d)·]|Cl|Br/g, alkyl = /\(?(?:Me|Et|Ph|CH3)(?![a-z])\)?(\d?)/y;
   let count = 0;
   while (before.exec(f)) {
@@ -98,6 +98,14 @@ function metalAlkyls(formula: string): number {
 const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA|O2CH(?=[)\]])|(?:Ac|Piv|Bz|Tf|Ts|Ms)O(?=[)\]\d])|(?:CH3|CF3|Me|Ph|tBu|\(H)C(?:O2|OO)(?=\)))(?![a-z])\)?(\d*)/g;
 /** An acid or its ester given to a metal whole, which has no charge: the (HOAc)2 of [PdCl2(HOAc)2]. */
 const WHOLE_ACID = /\((?:(?:H|D|Me|CD3|Et|[in]Pr|[nt]Bu|Ph|Bn)(?:O(?:Ac|Piv|Tf|Bz|Ts|Ms)|O2CH|TFA)|H(?:TsO|MsO|TfO)|H\(TFA\)|(?:H|Me|CH3|CF3|Et|Ph|tBu)(?:COOH|CO2H)|(?:H|Me|Et)O2C(?:Me|CH3|CF3|Et|Ph|tBu|H)|(?:Ac|Piv|Bz)O(?:H|Me|Et))\)\d*/g;
+/**
+ * Whether ammines, waters, pyridines and ethylenediamines (two places each) take four or more places of a complex: with a plus after its
+ * brackets it is one metal's ion, [Co(NH3)4Cl]2+, [Cr(H2O)5Cl]2+ and [Co(en)2Cl]2+ (Housecroft and Sharpe, Inorganic Chemistry, 5th ed.,
+ * 2018, chapter 21), not two units.
+ */
+export const manyAmmines = (formula: string): boolean =>
+  [...formula.matchAll(/\((NH3|H2O|OH2|ND3|D2O|py|en)\)(\d?)/g)].reduce((t, m) => t + Number(m[2] || 1) * (m[1] === 'en' ? 2 : 1), 0) >= 4;
+
 /**
  * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
  * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
@@ -167,7 +175,20 @@ export function bracketCharge(text: string, sign: number): number {
   const formula = bracketBefore(text, at);
   // (a carbonyl counts as a dimer only with a 2: [Mn(CO)5]3-)
   if (CARBONYL_DIMER.test(formula) && text.slice(at, sign) !== '2') return sign - at;
-  return (dimerUnit(formula) && !(text[sign] === '+' && CARBONYL_DIMER.test(formula))) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
+  // (nor is it a unit of a chain, bonded to what is before it or after its count)
+  if (text[sign] !== '+' && organicUnit(formula) && organicAnion(formula, Number(text.slice(at, sign))) && !/[A-Za-z\d)\]\-−–]/.test(text[at - formula.length - 1] ?? '') && !/[A-Za-z([]/.test(text[sign + 1] ?? '')) return sign - at;
+  return (dimerUnit(formula) && !(text[sign] === '+' && (CARBONYL_DIMER.test(formula) || (sign - at === 1 && manyAmmines(formula))))) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
+}
+
+/**
+ * Whether an organic bracket's formula is an ion of this charge, not a unit that repeats: as many carboxylates or sulfonates as charges,
+ * [C6H4(CO2)2]2-, [CH2(COO)2]2- and [O2CC6H4CO2]2-, or cyclooctatetraene's dianion (Wayda, Cheng and Mukerji, J. Organomet. Chem. 1987, 330, C17).
+ */
+function organicAnion(formula: string, charge: number): boolean {
+  if (charge < 2) return false;
+  if (charge === 2 && /^\[?C8H8\]?$/.test(formula)) return true;
+  // (none with its hydrogen or an ester's group after it, CO2H and CO2Me)
+  return [...formula.matchAll(/\((?:CO2|COO|O2C|OOC|SO3|O3S)\)(\d*)|^\[?(?:O2C|OOC|O3S)|(?:CO2|COO|SO3)\]?$/g)].reduce((t, m) => t + Number(m[1] || 1), 0) === charge && !/(?:CO2|COO|SO3)(?:H|Me|Et|R|[a-z])/.test(formula);
 }
 
 /** Whether a bracket's formula is an organic group, which repeats, not an ion: a carbon with hydrogens or a group such as Me, and no metal ([CH2], [CH2CH2O], [SiMe2O]; not [SO4], [Fe(CN)6] or [PtMe4]). */

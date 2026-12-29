@@ -28,10 +28,11 @@ import { trimEndChars, trimEndWhere } from '../text/space-runs';
 import { maxOf, minOf, pushAll } from '../io/min-max';
 import { placesOf } from '../io/far-places';
 import { withOverlaidText, withoutGuides } from '../io/phonetic';
+import { onOneLine } from '../text/one-line';
 import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 14;
+export const READER_VERSION = 15;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;
@@ -179,7 +180,7 @@ export function dehyphenate(textIn: string): string {
       || /^\d/.test(after) || '(['.includes(after[0]) || isUpper(after[0]);
     return before + (keep ? '-' : '') + after;
   });
-  return joined.replace(/\s*\n\s*/g, ' ');
+  return onOneLine(joined);
 }
 
 // ---------------------------------------------------------------- PDF

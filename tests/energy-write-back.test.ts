@@ -72,6 +72,8 @@ function diagram(a: Contents, b: Contents) {
     redraw: () => ed(doc, () => { const s = doc.shapes.get(id)!, mg = s.energy!.margins!; putEnergy(doc, plainMeasure(doc), s.energy!, { x: s.x1 + mg.l, y: s.y1 + mg.t }, id); }),
     reopen: () => { const c = JSON.parse(JSON.stringify(doc.contents())) as Contents; doc = new Doc(); doc.restoreContents(c); },
     edit: (f: (doc: Doc) => void) => ed(doc, () => f(doc)),
+    /** Each structure's stereo groups by their numbers on the drawing: a redraw changes none, also one number given to both by hand. */
+    groups: () => [0, 1].map((k) => atoms(k).map((x) => (x.enhStereo ? `${x.enhStereo.type}${x.enhStereo.group ?? ''}` : '')).filter(Boolean).sort().join(' ')),
     /** No stereo group is in two structures. */
     apart: () => {
       const names = [0, 1].map((k) => new Set(atoms(k).flatMap((x) => (x.enhStereo && x.enhStereo.type !== 'abs' ? [`${x.enhStereo.type}${x.enhStereo.group}`] : []))));
@@ -171,12 +173,13 @@ describe('a structure changed by hand on an energy diagram', () => {
   it('keeps a stereo group set, changed or cleared by hand', () => {
     for (const enhStereo of [{ type: 'abs' as const }, or(1), and(9), undefined]) {
       const g = two();
+      expect(g.apart()).toBe(true);
       const a = g.atoms(1).find((x) => x.enhStereo)!;
       g.edit((doc) => doc.updateAtom(a.id, { enhStereo }));
-      const shown = g.words();
+      const shown = g.words(), groups = g.groups();
       g.redraw();
       expect(g.words()).toEqual(shown);
-      expect(g.apart()).toBe(true);
+      expect(g.groups()).toEqual(groups);
     }
   });
 
@@ -201,6 +204,7 @@ describe('a structure changed by hand on an energy diagram', () => {
       const sets = [[and(1), undefined, and(1), or(1)], [and(1), and(2), and(1), and(2)], [or(2), and(3), or(2), { type: 'abs' as const }, and(3)], [and(2), and(1), or(1), and(1), or(1)]];
       const g = diagram(species(pick(sets), rnd(9)), species(pick(sets), rnd(9)));
       const done: string[] = [];
+      expect(g.apart()).toBe(true);
       for (let round = 0; round < 6; round++) {
         const k = rnd(2), plain = g.atoms(k).filter((x) => !x.multi && x.z === 6), a = pick(plain);
         const what = pick(['move', 'element', 'charge', 'order', 'add', 'delete', 'group', 'attach', 'twist']);
@@ -216,11 +220,11 @@ describe('a structure changed by hand on an energy diagram', () => {
           if (what === 'twist') { const e = plain.filter((x) => x.enhStereo); if (e.length) doc.moveAtoms([pick(e).id], 0, 3); const b = [...doc.bonds.values()].find((x) => x.order === 2 && x.a1 === plain[0].id); if (b) doc.updateBond(b.id, { order: 1 }); }
         });
         done.push(`${what} ${k}`);
-        const shown = g.words();
+        const shown = g.words(), groups = g.groups();
         if (rnd(2)) { g.reopen(); done.push('reopen'); }
         g.redraw();
         expect(g.words(), `run ${run}: ${done.join(', ')}`).toEqual(shown);
-        expect(g.apart(), done.join(', ')).toBe(true);
+        expect(g.groups(), done.join(', ')).toEqual(groups);
         const stored = [0, 1].map((i) => storedText(g.stored(i)));
         g.reopen();
         g.redraw();

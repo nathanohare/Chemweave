@@ -478,19 +478,22 @@ function animateNew(list: Anim[], id: number, { was, now }: { was: string[]; now
   // (a text box played from its last paragraph to its first gets its new ones in that order too)
   const back = mine.length > 1 && mine.every((a, i) => !i || mine[i - 1].target.para! > a.target.para!);
   const ahead = (x: number, k: number) => (back ? x < k : x > k), lines = shown(now), all = new Set(mine);
-  let added = false, prev: Anim | undefined;
+  // (the paragraphs with animations in the order the lines are gone through, and the first of them not passed yet)
+  const order = [...before].sort((x, y) => (back ? y - x : x - y));
+  let added = false, prev: Anim | undefined, prevAt = -1, passed = 0;
   for (const k of back ? lines.reverse() : lines) {
     const own = of.get(k);
-    if (own) { prev = own; continue; }
+    if (own) { prev = own; prevAt = -1; continue; }
     if (kept.has(k)) continue;
-    const later = before.filter((x) => ahead(x, k)), next = later.length ? of.get(back ? Math.max(...later) : Math.min(...later)) : undefined;
+    while (passed < order.length && !ahead(order[passed], k)) passed++;
+    const next = passed < order.length ? of.get(order[passed]) : undefined;
     // (every paragraph ahead of this one is blank now: it goes by the nearest one behind it instead,
     // and comes in after it, as it would after a paragraph that still has text)
-    const earlier = before.filter((x) => x !== k && !ahead(x, k)), behind = earlier.length ? of.get(back ? Math.min(...earlier) : Math.max(...earlier)) : undefined;
+    const behind = passed ? of.get(order[passed - 1]) : undefined;
     const like = prev ?? next ?? behind, after = prev ?? (next ? undefined : behind);
     if (!like) continue;
     const a: Anim = { ...like, target: { ...like.target, para: k } };
-    let at = list.indexOf(like);
+    let at = like === prev && prevAt >= 0 ? prevAt : list.indexOf(like);
     if (after) {
       // (paragraphs that come in together stay together; what plays with or after the one before goes on doing so)
       if (next && next.start !== 'click') a.start = next.start;
@@ -509,6 +512,7 @@ function animateNew(list: Anim[], id: number, { was, now }: { was: string[]; now
     list.splice(at, 0, a);
     all.add(a);
     prev = a;
+    prevAt = at;
     added = true;
   }
   return added;

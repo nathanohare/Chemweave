@@ -17,14 +17,14 @@ import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stere
 import { onContactsOnly, PYRAMIDAL, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { ringsThroughBond } from './rings-through-bond';
-import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
+import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy, looseH } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { abbreviatedCation, contactAtom, isLoneCompound, loneIon, loneIonAsFiled, readSpecies, type Species } from './species';
 import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
 import { bridgingPairs, pairsWanted, givenPairs, ionOnMetal, oxyanionOnMetal, labelGivesPair, labelOnMetal, metalZ } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import type { Vec } from '../geom';
-import { expandNumbered, groupsRound, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, type TypedAtoms, withoutIons } from './polymer';
+import { expandNumbered, unitOf, groupsRound, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, type TypedAtoms, withoutIons } from './polymer';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
 import { fitsV2000, molCoord, molProgramLine, v30Lines } from './molfile-header';
@@ -77,6 +77,8 @@ export interface MolExport {
    * one way to repeat it), so the molfile has one unit of it: not the compound drawn.
    */
   repeatLeft?: boolean;
+  /** A repeat group of it is labeled n: the molfile has one unit of a polymer (drawnOutMolfile). */
+  polymer?: boolean;
   /**
    * With savedMolfile: numbered repeat groups held in a group drawn out that could not be drawn out
    * themselves (too large), so they are written as one unit, without their brackets and number
@@ -712,6 +714,15 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
 }
 
 /**
+ * The repeat groups without the hydrogens bonded to nothing that lie in their brackets and aren't among these atoms: such a one is
+ * no part of what the brackets repeat, so the chain is written with its count, not as one unit for want of it.
+ */
+function withoutStrayH(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): readonly RepeatGroup[] {
+  const mine = new Set(atomIds), stray = (id: number) => !mine.has(id) && looseH(doc, id);
+  return groups.map((g) => (g.inner.some(stray) ? { ...g, inner: g.inner.filter((id) => !stray(id)) } : g));
+}
+
+/**
  * These atoms, with the hydrogens their stereocentres are read by where those were left out (hydrogensReadBy), and
  * those left out of a repeat group taken otherwise whole (hydrogensOfGroups).
  */
@@ -733,7 +744,7 @@ function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>, groups: readon
  */
 export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross'> = {}): MolExport {
   // (brackets marked ‡, • or with a charge repeat nothing: a molfile has no place for them)
-  const groups = ids.length ? withoutIons(visibleRepeatGroups(doc)) : [];
+  const groups = ids.length ? withoutStrayH(doc, ids, withoutIons(visibleRepeatGroups(doc))) : [];
   // (before its repeat groups are looked at: one with a hydrogen left out isn't whole)
   if (groups.length) ids = withHydrogensReadBy(doc, ids, groups);
   const x = groups.length ? expandNumbered(doc, ids, groups, undefined, o.species) : null;
@@ -773,15 +784,15 @@ export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: Mol
  */
 export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: MolfileOptions = {}, groupsIn: readonly RepeatGroup[] = visibleRepeatGroups(doc)): MolExport {
   // (brackets marked ‡, • or with a charge repeat nothing: they are no part of what is drawn out)
-  const groups = withoutIons(groupsIn);
-  if (!groups.length) return toMolfile(doc, atomIds, '', opts);
-  const ids = withHydrogensReadBy(doc, atomIds, groups);
+  const given = [...atomIds], groups = withoutStrayH(doc, given, withoutIons(groupsIn));
+  if (!groups.length) return toMolfile(doc, given, '', opts);
+  const ids = withHydrogensReadBy(doc, given, groups);
   const x = expandNumbered(doc, ids, groups, undefined, opts.species);
   const mine = new Set(ids);
   const left = (x ? x.left : groups.filter((g) => g.inner.some((id) => mine.has(id)))).some((g) => g.count !== null && g.count !== 1);
   // (the chiral flags from the drawing, which the drawn-out copy has no shapes for)
   const ex = x ? toMolfile(x.doc, x.ids, '', { ...opts, ...(opts.species ? { species: speciesDrawnOut(opts.species, x) } : {}), flagOwners: opts.flagOwners ?? flagOwners(doc), drawing: opts.drawing ?? doc }) : toMolfile(doc, ids, '', opts);
-  return { ...ex, ...(x ? { map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)) } : {}), ...(left ? { repeatLeft: true } : {}) };
+  return { ...ex, ...(x ? { map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)) } : {}), ...(left ? { repeatLeft: true } : {}), ...(groups.some((g) => g.count === null && unitOf(g, mine)) ? { polymer: true } : {}) };
 }
 
 /**
@@ -1036,9 +1047,9 @@ function marksWithoutAcceptor(doc: Doc, ids: readonly number[], inSet: ReadonlyS
 /**
  * The atoms joined to one another that a metal has a partial bond to each of, two or more, and those bonds. Of three or
  * more, none is a hydrogen: an alkene and a C–H beside it are two contacts, and one hapto bond from all three would
- * count its electrons wrong. Those are left out, as other partial bonds are.
+ * count its electrons wrong. Those are left out, as other partial bonds are. `endOf`: the written atom a bond meets.
  */
-function partialContacts(doc: Doc, metal: number, written: { has(id: number): boolean }): { atoms: number[]; lines: number[] }[] {
+function partialContacts(doc: Doc, metal: number, written: { has(id: number): boolean }, endOf: (id: number, b: Bond) => number): { atoms: number[]; lines: number[] }[] {
   const lines = new Map<number, number>();
   for (const bid of doc.adj.get(metal) ?? []) {
     const b = doc.bonds.get(bid)!, o = b.a1 === metal ? b.a2 : b.a1, a = doc.atoms.get(o);
@@ -1052,6 +1063,8 @@ function partialContacts(doc: Doc, metal: number, written: { has(id: number): bo
     for (const id of held) for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
       if (outsideValence(b) || !lines.has(o) || seen.has(o)) continue;
+      // (a label's bond to the other may be at another of its atoms than the metal's line meets, the Si of CH2SiMe2 and its C: not bonded)
+      if (![id, o].every((m) => endOf(m, b) === endOf(m, doc.bonds.get(lines.get(m)!)!))) continue;
       seen.add(o);
       held.push(o);
     }
@@ -1257,7 +1270,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const held = new Set<number>(), bare = (x: ReadonlySet<number>) => [...ends15].filter((at) => !(doc.adj.get(at) ?? []).some((bid) => x.has(bid))).sort((p, q) => p - q).join();
     const ends15 = new Set([...part].flatMap((bid) => [doc.bonds.get(bid)!.a1, doc.bonds.get(bid)!.a2]));
     for (const at of ends15) { const w = axisWedge(doc, doc.atoms.get(at)!); if (w !== undefined && part.has(w)) held.add(w); }
-    const others = held.size && doubles ? kekuleDoubles(doc, new Set([...part].filter((bid) => !held.has(bid))), true, new Map([...kekule, ...[...held].map((bid): [number, number] => [bid, 1])])) : null;
+    const others = held.size && doubles ? kekuleDoubles(doc, new Set([...part].filter((bid) => !held.has(bid))), true, { get: (bid: number) => (held.has(bid) ? 1 : kekule.get(bid)) }) : null;
     const write = others && doubles && bare(others) === bare(doubles) ? others : needsKekule ? doubles : null;
     if (write) for (const bid of part) kekule.set(bid, write.has(bid) ? 2 : 1);
     // (another of the ring's atoms may still ask for alternating bonds: an N–H, a charge)
@@ -1672,7 +1685,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
     const metalAt = q && labelAt.has(id) ? chargedMetal(a.label!, g, new Set((doc.adj.get(id) ?? []).map((bid) => endOf(id, doc.bonds.get(bid)!) - base))) : undefined;
     if (metalAt !== undefined) qAt = metalAt;
-    else if (q > 0 && a.label && !(doc.adj.get(id) ?? []).length) qAt = Math.max(0, metalAfterRing(a.label, g.atoms.map((ga) => ga.z)));
+    else if (q > 0 && a.label && !(doc.adj.get(id) ?? []).length) qAt = Math.max(0, metalAfterRing(a.label, g.atoms.map((ga) => ga.z), !!a.group));
     else if (q < 0 && g.atoms.length > 1) {
       const used = g.atoms.map(() => 0);
       for (const gb of g.bonds) { const o = gb.order === 1.5 ? 1.5 : gb.order; used[gb.a] += o; used[gb.b] += o; }
@@ -1837,7 +1850,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const contacts: { metal: number; atoms: number[]; lines: number[]; star: number }[] = [], inContact = new Set<number>();
   if (files && opts.multicentres !== false) for (const id of ids) {
     if (!attach.has(id) || !takesContacts(doc.atoms.get(id))) continue;
-    for (const { atoms: held, lines } of partialContacts(doc, id, attach)) {
+    for (const { atoms: held, lines } of partialContacts(doc, id, attach, endOf)) {
       const at = held.map((m) => doc.atoms.get(m)!), mid = (k: 'x' | 'y') => at.reduce((t, a) => t + a[k], 0) / at.length;
       contacts.push({ metal: id, atoms: held, lines, star: atoms.length });
       for (const bid of lines) inContact.add(bid);
@@ -2275,8 +2288,10 @@ export function alongLink(g: MiniGraph, end: number, side = 1): [number, number]
  * What a label there has beside its chain, the OH of CH(OH)CH2, goes on it, so that a drawing and its mirror image are mirror images.
  */
 export function bendSide(from: { x: number; y: number }, at: { x: number; y: number }, to: { x: number; y: number }): 1 | -1 {
-  const ux = to.x - from.x, uy = to.y - from.y, vx = at.x - from.x, vy = at.y - from.y;
-  return ux * vy - uy * vx > 0.05 * Math.hypot(ux, uy) * Math.hypot(vx, vy) ? -1 : 1;
+  const ux = at.x - from.x, uy = at.y - from.y, vx = to.x - at.x, vy = to.y - at.y;
+  // (measured at the bend itself, so one bond longer than the other doesn't make a bend pass for a straight line, nor the way it is read;
+  // a straight line is one to about half a degree, which the rounding of places in a file stays well within)
+  return vx * uy - vy * ux > (vx * ux + vy * uy > 0 ? 0.01 : 0) * Math.hypot(ux, uy) * Math.hypot(vx, vy) ? -1 : 1;
 }
 
 /**

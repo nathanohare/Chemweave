@@ -42,7 +42,8 @@ import { allSpecies, captionReading, captionSpecies, contactAtom, isListedCation
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
-import { expandNumbered, numberedLeft, repeatCount, visibleRepeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons } from '../chem/polymer';
+import { repeatGroups, expandNumbered, numberedLeft, repeatCount, visibleRepeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons } from '../chem/polymer';
+import { isPolymer } from '../chem/polymer-smiles';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { FLAT_Z, is3D, type Flattened } from './molfile-3d';
 import { parseNoDoctype, xmlChars } from './xml';
@@ -1059,7 +1060,7 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
           mol.atoms[p] = { sym: g.label, x: (u.x + v.x) / 2, y: (u.y + v.y) / 2, label: true };
           for (const k of g.atoms) { headOf.set(k, p); if (k !== p) { drop.add(k); moved.set(k, p); } }
           // (the bond at the right end says so, where the ends differ: by the page alone it could be read the other way round)
-          if (link.differ) { const x = link.last, i = mol.bonds.indexOf(x), ch = g.label.length - 1; mol.bonds[i] = inG.has(x.a) ? { ...x, atA: ch } : { ...x, atB: ch }; }
+          if (link.differ) { const x = link.last, i = bondIndicesAt(byAtom, g.atoms).find((k) => mol.bonds[k] === x)!, ch = g.label.length - 1; mol.bonds[i] = inG.has(x.a) ? { ...x, atA: ch } : { ...x, atB: ch }; }
         }
       }
       continue;
@@ -3050,6 +3051,12 @@ export function keptNumberedLeft(mol: string, style: DocStyle): boolean {
   return left;
 }
 
+/** Is a kept molfile, another program's too, a polymer (brackets labeled n, or a range)? Its engine molfile is one unit with its ends: another compound, to name or to look up. */
+export function keptPolymer(mol: string, style: DocStyle): boolean {
+  if (!/\bSRU\b/.test(mol)) return false;
+  try { const d = keptMolfileDoc(mol, style); return !!d && isPolymer(d.atoms.keys(), repeatGroups(d)); } catch { return false; }
+}
+
 /** Said where the formula would show for a structure with a numbered repeat group too large to draw out. */
 export const NUMBERED_LEFT_NOTE = 'It has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it), so no formula or mass is given for it (one unit\'s would be wrong).';
 
@@ -3202,10 +3209,15 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
   const lengths = scene.mols.flatMap((m) => m.bonds.map((b) => Math.hypot(m.atoms[b.a].x - m.atoms[b.b].x, m.atoms[b.a].y - m.atoms[b.b].y))).filter((l) => l > 1e-6);
   const unit = median(soundLengths(lengths)) || scene.unit || 1;
   // (half as far as may be: moved to the page below, none is past it)
-  const middle = bringNear(at, (MAX_PLACE * unit) / style.bondLength / 2);
+  const most = (MAX_PLACE * unit) / style.bondLength / 2;
+  let middle = bringNear(at, most);
   if (middle.far) scene.farPlaces = middle.far;
   if (!scene.arrows.length && scene.mols.some((m) => m.role)
-    && !(scene.keepPlaces && usablePlaces(scene) && (arrowBetween(scene, unit) || arrowAcross(scene, unit)))) layOutReaction(scene, unit);
+    && !(scene.keepPlaces && usablePlaces(scene) && (arrowBetween(scene, unit) || arrowAcross(scene, unit)))) {
+    layOutReaction(scene, unit);
+    // (its molecules set out in a row: the middle is that of where they are now)
+    if (middle.far) middle = { ...bringNear(scenePlaces(scene), most), far: middle.far };
+  }
   const k = style.bondLength / unit, sy = scene.yDown ? k : -k;
   const P = (x: number, y: number) => ({ x: x * k, y: y * sy });
   const stats: SceneStats = { atoms: 0, bonds: 0, arrows: 0, texts: 0 };
@@ -3380,7 +3392,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const brackets = addRepeatBrackets(doc, m, (x, y) => ({ x: cx + (x - mx) * k, y: cy - (y - my) * k }));
   opts.shapes?.push(...brackets);
   // a chiral flag of 1 comes in as an Abs flag beside each structure it applies to, so saving it again keeps it
-  addAbsFlags(doc, m, ids, !!opts.fromFile);
+  addAbsFlags(doc, m, ids, !!opts.fromFile, !!opts.keepGroups);
   return ids;
 }
 
@@ -3406,8 +3418,9 @@ function addRepeatBrackets(doc: Doc, m: FMol, at: (x: number, y: number) => { x:
  * them shows its absolute configuration (BIOVIA CTfile Formats 2020; review F1c-R03). A flag of 0
  * is drawn as a Rac flag only while Settings ▸ Preferences reads wedges alone as one enantiomer
  * (chiralPrefs), and only for a file's text (`fromFile`). `ids` are the drawing's atoms for the file's.
+ * `keepGroups`: the person chose to keep the pasted and and or groups, so none is taken for one the writer made.
  */
-function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
+function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true, keepGroups = false): void {
   // (nothing to flag: no structure is looked at, so a long chain with no chiral flag costs nothing here)
   if (!m.absAsFlags && !absFlag(m) && !(fromFile && !m.chiral && chiralPrefs.unflagged === 'absolute')) return;
   const part = m.atoms.map((_, i) => i);
@@ -3452,7 +3465,7 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
       // which then says what the drawing would otherwise lose)
       const and = list.map((k) => m.atoms[k]?.enh);
       const g = and[0]?.type === 'and' ? and[0].group ?? 1 : null;
-      if (g !== null && mixed && chiralPrefs.unflagged === 'racemic' && and.every((e) => e?.type === 'and' && (e.group ?? 1) === g)
+      if (g !== null && mixed && !keepGroups && chiralPrefs.unflagged === 'racemic' && and.every((e) => e?.type === 'and' && (e.group ?? 1) === g)
         && andIn.get(g)!.size === 1 && andIn.get(g)!.has(p)) {
         for (const k of list) if (ids[k] !== undefined) doc.updateAtom(ids[k], { enhStereo: undefined });
         continue;

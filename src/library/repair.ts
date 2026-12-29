@@ -26,6 +26,8 @@ export interface LibraryCheck {
   unsure: { id: string; file: string }[];
   /** Entries whose own structure can't be read. */
   damaged: string[];
+  /** Entries the chemistry engine gave no answer for (it stopped, or ran out of time), so they aren't checked, or not whole; left out when there are none. */
+  unanswered?: string[];
 }
 
 /** An entry a repair changed, to take it back: as it was, and as the repair left it. */

@@ -196,7 +196,9 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
       const off = 0.3 * look.size + (retro || item.arrow === 'equilibrium' ? aw * 3 : 0) + (arc ? 0 : level ? (Math.abs(d.y / d.x) * wide) / 2 : (Math.abs(d.x / d.y) * high) / 2);
       // (text at an upright arrow goes beside it: what is "over" it at its left)
       const side = (arc ? Math.abs(way.x) : 0) + off + wide / 2;
-      const span = level ? { x: half, up: Math.max(Math.abs(way.y) + 2, above === null ? 0 : off + tall(above)), down: Math.max(Math.abs(way.y) + 2, below === null ? 0 : off + tall(below)) } : { x: Math.max(Math.abs(way.x) + 2, wide ? side + wide / 2 : 0), up: Math.abs(way.y), down: Math.abs(way.y) };
+      // (how far the line, and the open head of a retrosynthetic arrow, wider than its two lines, reach to each side of the way it runs)
+      const reachBy = retro ? aw * 4.5 : 2;
+      const span = level ? { x: half, up: Math.max(Math.abs(way.y) + reachBy, above === null ? 0 : off + tall(above)), down: Math.max(Math.abs(way.y) + reachBy, below === null ? 0 : off + tall(below)) } : { x: Math.max(Math.abs(way.x) + reachBy, wide ? side + wide / 2 : 0), up: Math.abs(way.y), down: Math.abs(way.y) };
       const c = middle({ x1: line.tail.x, y1: line.tail.y, x2: line.head.x, y2: line.head.y });
       return [{ item, ink, mid: c, over: arc, ...(arc ? { ends: [line.tail, line.head] as const } : {}), box: { x1: -span.x, y1: -span.up, x2: span.x, y2: span.down }, to: (at: Vec, ends) => {
         doc.updateArrow(id, ends ? { tail: ends[0], head: ends[1] } : { tail: { x: at.x - way.x, y: at.y - way.y }, head: { x: at.x + way.x, y: at.y + way.y } });

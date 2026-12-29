@@ -107,6 +107,7 @@ import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrms
 import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, withFilledFrom, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, parseAdduct, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
+import { POLYMER_NAME } from '../chem/polymer';
 import { ENGINE_SKIPPED } from '../chem/client';
 import { chargeAtEnd, formulaCharacters } from '../chem/formula';
 import { addInfo, infoIcon } from './info-tip';
@@ -1131,7 +1132,7 @@ export class SiMode {
     this.ribbon.hidden = true;
     this.ribbon.innerHTML = RIBBON;
     showLengthUnits(this.ribbon);
-    onLengthUnit(() => { if (this.activeTable) this.tableState(this.activeTable); if (this.activeFigure) this.figureChosen(this.activeFigure); });
+    onLengthUnit(() => { if (this.activeTable) this.tableState(this.activeTable); if (this.activeFigure) this.figureChosen(this.activeFigure); if (this.paraBox?.box.open) this.paraBox.update(); });
     // what SI Project mode is, behind an "i" at the right of the tab row (where Canvas mode's warnings are)
     this.ribbon.querySelector('.rb-tabs')!.append(infoIcon('SI Project mode builds a Supporting Information from its sections, compounds and references; the Live Preview shows it as it compiles. An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left, or the project’s name for its cover page, table of contents and text block.', 'si-mode-info'));
     // (Bullets ▾ and Numbering ▾ offer Document mode's bullet library and number formats)
@@ -4212,6 +4213,7 @@ export class SiMode {
     const mol = this.mols.get(c.id);
     const facts = mol ? this.facts.get(mol) ?? null : null;
     if (!facts) { this.host.flash('This structure could not be read, so it can’t be looked up.', 6000); return; }
+    if (facts.polymer) { this.host.flash(POLYMER_NAME, 8000); return; }
     // (no InChIKey, with the reason: a numbered repeat group too large to draw out, say)
     if (!facts.inchikey && !facts.info && facts.error) { this.host.flash(`${facts.error} It can’t be looked up in PubChem.`, 8000); return; }
     if (!(await SiMode.pubchemOk())) return;

@@ -10,7 +10,7 @@
 // by hand keeps its new place, and the arrows to and from it follow it.
 
 import { scaleInBox, type Arrow, type Caption, type Doc, type Entity, type Frame, type StepRoles, type TextRun } from '../model';
-import { add, arcCenter, cross, dist, dot, mul, sub, type Rect, type Vec } from '../geom';
+import { add, arcCenter, cross, dist, dot, inPolygon, mul, sub, type Rect, type Vec } from '../geom';
 import { newArrowSizes, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { chemRuns } from '../text/chemtext';
 import { plainText } from '../richtext';
@@ -21,8 +21,8 @@ import { crowdedLinks, type NetJoin } from './cycle-net';
 import { moveShapesRound, moveShapesRoundAll, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
-import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
-import { arrowMid, bezPathAt, shapeRect } from '../objects';
+import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SIZE_FORMAT, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
+import { arrowMid, bezPathAt, shapeCorners } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, placesOn, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
@@ -659,7 +659,8 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
     for (const id of s.frame.arrows) {
       const r = doc.arrows.get(id);
       if (!r) continue;
-      const { headLength, headWidth } = styleHead(r);
+      // (by the width it is drawn at, its own where it has one; the style's head where that width is the scheme's, which sets no head: formatDefaults)
+      const { headLength, headWidth } = clean?.arrowWidth !== undefined ? styleHead(r) : newArrowSizes({ ...st, arrowWidth: r.lineWidth });
       if (r.headLength !== headLength) doc.updateArrow(id, { headLength, headWidth: r.headLength > 0 ? r.headWidth * (headLength / r.headLength) : headWidth });
     }
   }
@@ -1161,8 +1162,9 @@ export function fillHoldersDrawn(doc: Doc, before: ReadonlyMap<string, Entity | 
     if (frame === null) continue;
     // (a box that is hidden or locked, or whose scheme is, stays: the structure is drawn over it)
     if ([s, doc.shapes.get(frame)].some((x) => x?.hidden || x?.locked || x?.ole?.hidden)) continue;
-    const b = shapeRect(s);
-    const inside = made.filter((id) => { const a = doc.atoms.get(id)!; return a.x >= b.x1 && a.x <= b.x2 && a.y >= b.y1 && a.y <= b.y2; });
+    // (a turned box by the corners it shows)
+    const corners = shapeCorners(s);
+    const inside = made.filter((id) => inPolygon(doc.atoms.get(id)!, corners));
     if (inside.length) fillHolder(doc, m, s.id, inside, [], false);
   }
 }
@@ -1709,9 +1711,6 @@ export function setStepReagentArrows(doc: Doc, m: Measure, id: number, stepIdx: 
   return true;
 }
 
-/** The sizes a resized scheme writes out (scaled), so what is added later matches what was resized. */
-const SIZE_FORMAT = ['speciesSize', 'textSize', 'resultsSize', 'arrowWidth', 'headLength'] as const;
-
 /**
  * The size a scheme's species text, conditions, Results text and arrows have now: the one they all
  * share, or the drawing's own when it has none of them. Undefined where they differ (given sizes of
@@ -1842,6 +1841,8 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
     // The sizes of its text and arrows too, so what is added later comes in at the new size.
     if (fmt.textSize === undefined && looks.textSize !== undefined && looks.resultsSize !== looks.textSize) fmt.resultsSize = looks.resultsSize;
     for (const key of SIZE_FORMAT) if (key !== 'resultsSize' && fmt[key] === undefined) fmt[key] = looks[key];
+    const by = SIZE_FORMAT.filter((key) => fmt[key] !== undefined && (s.smart!.fmt?.[key] === undefined || s.smart!.fmt.byResize?.includes(key)));
+    if (by.length) fmt.byResize = by;
     for (const key of [...SIZE_FORMAT, ...SPACING_FORMAT] as const) {
       if (fmt[key] !== undefined) fmt[key] = Math.round(fmt[key]! * k * 100) / 100;
     }

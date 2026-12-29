@@ -147,8 +147,9 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number, single = true)
   // (N2 with the charge tool's + is a diazonium's N≡N: its + written in, as N≡N on a bond is no
   // structure without it; expandWithMolblock doesn't add it again)
   if (isChargedN2(a, ext)) return '[N+]#N';
-  const given = givenPairs(g, a.label, { ext, charge: a.charge });
-  if (given) return miniSmiles(drawnComplex(g, a.label, ext, undefined, a.charge) ?? given);
+  // (a contracted group is read by its own SMILES, not its name)
+  const named = a.group ? '' : a.label, given = givenPairs(g, named, { ext, charge: a.charge });
+  if (given) return miniSmiles(drawnComplex(g, named, ext, undefined, a.charge) ?? given);
   // (a − beside the label written in where a later atom or a boron takes it, the O of CH2CO2 or the B of BF3, as
   // the molfile writer has it: the label's written hydrogens, which say so, aren't in the drawn-out group)
   // (and the charge of a hydroxide complex written on its metal, Sn(OH)6 2−, which no engine reads without it)
@@ -786,7 +787,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   // (its unpaired electron is one of the drawn atoms' already)
   const from = alone && a.radical ? { ...a, radical: undefined } : a;
   const q = shared || alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw, !!nb && !gives) ? 0 : a.charge ?? 0;
-  const ring = q > 0 && !nb && a.label ? metalAfterRing(a.label, raw.atoms.map((p) => elementNumber(p.sym) ?? 0)) : -1;
+  const ring = q > 0 && !nb && a.label ? metalAfterRing(a.label, raw.atoms.map((p) => elementNumber(p.sym) ?? 0), !!a.group) : -1;
   const site = labelChargeSite(raw, f, q, dummy, 0, ring < 0 ? undefined : ring);
   // (at the far end of the chain only: the trisulfide's middle S has its two bonds)
   const far = (i: number) => i !== f && raw.bonds.filter((b) => (b[0] === i || b[1] === i) && b[0] !== dummy && b[1] !== dummy).length < 2;

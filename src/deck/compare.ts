@@ -707,13 +707,16 @@ function someMoved(a: Looked[], b: Looked[]): boolean {
 }
 
 /**
- * Where a text box is on its slide, and how wide: its box's top, where its text sits in the middle or at the
+ * Where a text box is on its slide, how wide, and how high where its height is its own (not its text's): its box's top, where its text sits in the middle or at the
  * bottom of the box, as its first line then moves with the number of lines.
  */
-function textPlace(c: Caption): { x: number; y: number; w?: number } {
+function textPlace(c: Caption): { x: number; y: number; w?: number; h?: number } {
   const down = c.inBox && c.boxH !== undefined ? c.inBox.dy : 0, turn = ((c.rot ?? 0) * Math.PI) / 180;
-  return { x: c.x + down * Math.sin(turn), y: c.y - down * Math.cos(turn), ...(c.wrap ? { w: c.wrap } : {}) };
+  return { x: c.x + down * Math.sin(turn), y: c.y - down * Math.cos(turn), ...(c.wrap ? { w: c.wrap } : {}), ...((c.ph || c.fit) && c.boxH !== undefined ? { h: c.boxH } : {}) };
 }
+
+/** Whether two are of another size: their widths, or their heights where both have one of their own. */
+const otherSize = (x: { w?: number; h?: number }, y: { w?: number; h?: number }): boolean => Math.abs((x.w ?? 0) - (y.w ?? 0)) > 2 || (x.h !== undefined && y.h !== undefined && Math.abs(x.h - y.h) > 2);
 
 /**
  * Take out what both lists have (by key), and say what is left: added, removed, or (paired in
@@ -728,7 +731,7 @@ function diffLists<T extends { key: string; x: number; y: number; w?: number; h?
   for (const [x, y] of pairs) {
     if (Math.hypot(x.x - y.x, x.y - y.y) > 2) moved++;
     // a picture or shape made bigger or smaller (about its centre, or from a corner) is the same thing at the same place, but changed
-    if (Math.abs((x.w ?? 0) - (y.w ?? 0)) > 2 || Math.abs((x.h ?? 0) - (y.h ?? 0)) > 2) resized++;
+    if (otherSize(x, y)) resized++;
   }
   const lines: string[] = [];
   const both = Math.min(gone.length, left.length);
@@ -795,7 +798,7 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
   const pa = ha && textPlace(ha), pb = hb && textPlace(hb);
   const moved = (pa && pb && Math.hypot(pa.x - pb.x, pa.y - pb.y) > 2 ? 1 : 0) + t.moved + s.moved + sh.moved + arrowMoved;
   if (moved) out.push(`Moved: ${moved} object${moved > 1 ? 's' : ''}`);
-  const resized = (pa && pb && Math.abs((pa.w ?? 0) - (pb.w ?? 0)) > 2 ? 1 : 0) + t.resized + sh.resized + arrowResized;
+  const resized = (pa && pb && otherSize(pa, pb) ? 1 : 0) + t.resized + sh.resized + arrowResized;
   if (resized) out.push(`Resized: ${resized} object${resized > 1 ? 's' : ''}`);
   if (a.notes.trim() !== b.notes.trim()) out.push('Speaker notes changed');
   if (a.show && b.show) {

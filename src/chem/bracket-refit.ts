@@ -6,7 +6,7 @@
 import { Doc, type Atom, type Bond, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { add, crosses, dist, distToSegment, dot, mul, sub } from '../geom';
-import { heldGroups, repeatBracketsOf } from './move-structure';
+import { heldGroups, repeatBracketsOf, type HeldGroup } from './move-structure';
 import { isHidden } from '../live/visible';
 import { keptRepeatGroups, lipDirection, repeatGroupOf, repeatGroups, visibleRepeatGroups, type RepeatGroup } from './polymer';
 
@@ -35,6 +35,18 @@ export function repeatReadings(doc: Doc): Map<number, string> {
   const out = new Map<number, string>();
   if ([...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) for (const g of keptRepeatGroups(doc)) out.set(g.label.id, `${out.has(g.label.id) ? `${out.get(g.label.id)}/` : ''}${g.other.id}:${reading(doc, g)}`);
   return out;
+}
+/**
+ * For a command that draws atoms where these are (Expand Label), called before it: gives what to call after, which marks the repeat
+ * brackets unsettled when a pair that went round none of them, an empty one say, holds other atoms now.
+ */
+export function othersBrackets(doc: Doc, atoms: ReadonlySet<number>): () => void {
+  const held = () => new Map([...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat) ? keptRepeatGroups(doc).map((g) => [`${g.label.id} ${g.other.id}`, g.inner] as const) : []);
+  const was = [...held()].filter(([, inner]) => !inner.some((id) => atoms.has(id)));
+  return () => {
+    const now = was.length ? held() : null;
+    if (now && was.some(([k, inner]) => { const it = now.get(k); return !!it && (it.length !== inner.length || it.some((id) => !inner.includes(id))); })) markBracketsUnsettled(doc);
+  };
 }
 /** Whether every pair holds what it held at `was` (repeatReadings). */
 export function sameRepeats(doc: Doc, was: ReadonlyMap<number, string>): boolean {
@@ -190,21 +202,31 @@ function relaidAmong<T extends Relaid>(doc: Doc, layouts: T[]): { layouts: T[]; 
   }
 }
 
+/** The bonds between these atoms, in the order they were drawn. */
+function bondsAmong(doc: Doc, atoms: ReadonlySet<number>): Bond[] {
+  const among = (b: Bond) => atoms.has(b.a1) && atoms.has(b.a2);
+  if (4 * atoms.size > doc.atoms.size) return [...doc.bonds.values()].filter(among);
+  return [...new Set([...atoms].flatMap((id) => doc.adj.get(id) ?? []))].sort((p, q) => p - q).map((id) => doc.bonds.get(id)!).filter(among);
+}
+
+/** A drawing's repeat groups as bracketedCopy reads them: once for all the copies made of it. */
+export const readRepeats = (doc: Doc): { groups: HeldGroup[]; brackets: ReturnType<typeof repeatBracketsOf> } => ({ groups: heldGroups(doc), brackets: repeatBracketsOf(doc) });
+
 /** Some of a drawing's atoms with the bonds between them, and these shapes, as a drawing of their own (ids kept). */
 function partOf(doc: Doc, atoms: ReadonlySet<number>, shapes: Iterable<Shape> = []): Doc {
   const out = new Doc();
   out.style = { ...doc.style };
   out.bulk(() => {
     for (const id of atoms) { const a = doc.atoms.get(id); if (a) out.addAtom(a.x, a.y, a.z, structuredClone(a)); }
-    for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
+    for (const b of bondsAmong(doc, atoms)) out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
     for (const s of shapes) out.addShape(structuredClone(s));
   });
   return out;
 }
 
 /** Some atoms with those of every structure that shares a pair of repeat brackets with them (a polymer's counter-ions). */
-export function heldWith(doc: Doc, atoms: ReadonlySet<number>): Set<number> {
-  const out = new Set(atoms), groups = heldGroups(doc);
+export function heldWith(doc: Doc, atoms: ReadonlySet<number>, groups = heldGroups(doc)): Set<number> {
+  const out = new Set(atoms);
   // (bounded: each turn adds a group's atoms, and ends when none is added)
   for (let more = groups.length > 0; more;) {
     more = false;
@@ -217,8 +239,8 @@ export function heldWith(doc: Doc, atoms: ReadonlySet<number>): Set<number> {
  * Some atoms as they are drawn, with their bonds, what shares their repeat brackets (heldWith) and those brackets (ids
  * kept), taken before each atom is given a place of its own (a 3-D turn, a chair, a swung side). Null when they have no brackets.
  */
-export function bracketedCopy(doc: Doc, some: ReadonlySet<number>): Doc | null {
-  const atoms = heldWith(doc, some), ids = repeatBracketsOf(doc)(atoms);
+export function bracketedCopy(doc: Doc, some: ReadonlySet<number>, /** The drawing's repeat groups, where many copies are made of it. */ read = readRepeats(doc)): Doc | null {
+  const atoms = heldWith(doc, some, read.groups), ids = read.brackets(atoms);
   if (!ids.length) return null;
   return partOf(doc, atoms, ids.map((id) => doc.shapes.get(id)!));
 }
@@ -331,9 +353,9 @@ function bracketsAmong(before: Doc, after: Doc, how: BracketsAt): { ends: Map<nu
   // (the innermost first: a bracket round another group goes round its brackets too)
   const beside = how.beside ?? new Set<number>(), all = repeatGroups(before);
   const groups = all.map((g) => {
-    const { inner: held, unsure } = innerAfter(before, now, g, all), inner = held.filter((id) => now.atoms.has(id)), stay = g.inner.filter((id) => now.atoms.has(id) && inner.includes(id));
+    const { inner: held, unsure } = innerAfter(before, now, g, all), inner = held.filter((id) => now.atoms.has(id)), set = new Set(inner), stay = g.inner.filter((id) => set.has(id));
     const kept = new Set(g.crossing.map((c) => before.bonds.get(c.bond)!).filter((b) => now.bondBetween(b.a1, b.a2)).map((b) => (b.a1 < b.a2 ? `${b.a1}-${b.a2}` : `${b.a2}-${b.a1}`)));
-    return { g, inner, stay, kept, unsure, set: new Set(inner), atoms: structuresOf(now, inner), want: sides(before, g, kept) };
+    return { g, inner, stay, kept, unsure, set, atoms: structuresOf(now, inner), want: sides(before, g, kept) };
   }).filter((x) => x.stay.length).sort((a, b) => a.inner.length - b.inner.length);
   type Item = (typeof groups)[number];
   const put = ({ g }: Item, [a, b]: [Spine, Spine]) => now.bulk(() => { now.updateShape(g.label.id, endsOf(a)); if (g.other !== g.label) now.updateShape(g.other.id, endsOf(b)); });
@@ -422,6 +444,11 @@ function besides(doc: Doc, own: Doc, before: Doc): { atoms: Set<number>; bracket
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity, reach = 0;
   for (const a of own.atoms.values()) { x1 = Math.min(x1, a.x); y1 = Math.min(y1, a.y); x2 = Math.max(x2, a.x); y2 = Math.max(y2, a.y); }
   for (const s of before.shapes.values()) reach = Math.max(reach, dist(...spineOf(s)));
+  // (and as far as the brackets stand from their atoms, a pair drawn wide)
+  const was = [...before.atoms.values()];
+  let u1 = Infinity, v1 = Infinity, u2 = -Infinity, v2 = -Infinity;
+  for (const a of was) { u1 = Math.min(u1, a.x); v1 = Math.min(v1, a.y); u2 = Math.max(u2, a.x); v2 = Math.max(v2, a.y); }
+  if (was.length) for (const s of before.shapes.values()) for (const p of spineOf(s)) reach = Math.max(reach, u1 - p.x, p.x - u2, v1 - p.y, p.y - v2);
   reach += 2 * L;
   const near = (p: Vec) => p.x > x1 - reach && p.x < x2 + reach && p.y > y1 - reach && p.y < y2 + reach;
   const atoms = new Set<number>(), brackets: Shape[] = [];
