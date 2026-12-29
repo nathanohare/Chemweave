@@ -6,7 +6,7 @@
 // a carbanion), one when it has an unpaired electron, and none when its shell has six (a cation, boron).
 // The molecule is taken as flat across the whole system, as the method does.
 
-import { isMetalAtom, type Doc } from '../model';
+import { isMetalAtom, outsideValence, type Doc } from '../model';
 import { resonanceFrame, elementWord, foldsPi, type Frame, type NoResonance } from './resonance';
 import { hOf, huckel, kOf, piType, MAX_PI_ATOMS, type HuckelResult, type ParameterSet, type PiType } from './huckel';
 import { SYMBOLS } from './elements';
@@ -125,11 +125,14 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
     if (comp.some((i) => !piType(f.sites[i].z, e[i]!))) { why = 'element'; continue; }
     // (also for the atoms asked about on their own, which is what the Style panel reads: the warning
     // that a group written as a label leaves its π bonds out was never shown without this)
-    const beside = comp.flatMap((i) => doc.neighbors(f.sites[i].id)).find((x) => !f.at.has(x.id) && foldsPi(x));
+    const beside = comp.flatMap((i) => bondedTo(doc, f.sites[i].id)).find((x) => !f.at.has(x.id) && foldsPi(x));
     out.push({ ...systemOf(f, order(f, comp, on), e), ...(beside ? { folded: beside.label! } : {}) });
   }
   return out.length ? out : why;
 }
+
+/** The atoms bonded to this one, those of a hydrogen, ionic or partial bond left out: another molecule's π bonds are none of its own. */
+const bondedTo = (doc: Doc, id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!);
 
 /** The atoms in order: from an end of the system (or the ring atom that isn't carbon), along its bonds. */
 function order(f: Frame, comp: number[], on: ReadonlySet<number>): number[] {

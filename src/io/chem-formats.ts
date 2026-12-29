@@ -3214,7 +3214,16 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
   if (middle.far) scene.farPlaces = middle.far;
   if (!scene.arrows.length && scene.mols.some((m) => m.role)
     && !(scene.keepPlaces && usablePlaces(scene) && (arrowBetween(scene, unit) || arrowAcross(scene, unit)))) {
+    // (a file whose y goes down, Chem4Word's: laid out the other way up, or its agents would stand below the arrow)
+    const turn = () => {
+      for (const m of scene.mols) {
+        for (const a of m.atoms) a.y = -a.y;
+        for (const r of [...m.repeats ?? [], ...m.groups ?? []]) r.brackets = r.brackets.map(([x1, y1, x2, y2]) => [x1, -y1, x2, -y2]);
+      }
+    };
+    if (scene.yDown) turn();
     layOutReaction(scene, unit);
+    if (scene.yDown) turn();
     // (its molecules set out in a row: the middle is that of where they are now)
     if (middle.far) middle = { ...bringNear(scenePlaces(scene), most), far: middle.far };
   }

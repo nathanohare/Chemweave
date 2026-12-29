@@ -161,16 +161,18 @@ function wayRound(ts: number[]): 1 | -1 {
 /**
  * Where a cycle's species, their middles `pts` in the order of its steps, go on the ellipse: each along the line from its
  * middle, but when that isn't the order of the steps round it, they change places so that it is, or the
- * arrow from one to the next would run through another. The first keeps its place.
+ * arrow from one to the next would run through another. The first keeps its place, and the way round is the one that
+ * moves fewer of the others.
  */
 export function placesOn(e: Ellipse, pts: Vec[]): Vec[] {
   const at = pts.map((p) => ontoEllipse(e, p)), ts = at.map((p) => paramOf(e, p));
-  const dir = wayRound(ts);
   // (all the way round once, whatever the size of each step)
-  const on = (t: number) => { const d = dir * (t - ts[0]); return d - 2 * Math.PI * Math.floor(d / (2 * Math.PI)); };
-  if (ts.every((t, k) => !k || on(t) > on(ts[k - 1]))) return at;
-  const order = ts.map((_, k) => k).sort((a, b) => (a && b ? on(ts[a]) - on(ts[b]) : a - b));
-  return order.map((k) => at[k]);
+  const round = (dir: 1 | -1): number[] => {
+    const on = (t: number) => { const d = dir * (t - ts[0]); return d - 2 * Math.PI * Math.floor(d / (2 * Math.PI)); };
+    return ts.map((_, k) => k).sort((a, b) => (a && b ? on(ts[a]) - on(ts[b]) : a - b));
+  };
+  const dir = wayRound(ts), one = round(dir), other = round(dir === 1 ? -1 : 1), moved = (order: number[]) => order.filter((k, i) => k !== i).length;
+  return (moved(other) < moved(one) ? other : one).map((k) => at[k]);
 }
 
 /** The ellipse from angle t0 to t1 (either way round), as cubic pieces of a quarter turn at most. */

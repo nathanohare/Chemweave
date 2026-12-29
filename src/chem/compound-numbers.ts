@@ -15,7 +15,7 @@ import { visibleRepeatGroups, type RepeatGroup } from './polymer';
 import { flagOwners } from './chiral-flag';
 import { SMALL_FORMULAS } from './small-formulas';
 import { isFormula } from '../text/chemtext';
-import { captionSpecies, groupedIonFragments, groupedIons, ionCharge, speciesSmiles, type Species } from './species';
+import { captionSpecies, groupedIonFragments, groupedIons, chargeWithRepeats, speciesSmiles, type Species } from './species';
 import { differentIsomers, leftOutStereo } from './left-out-stereo';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
@@ -218,11 +218,13 @@ function saltLeaders(doc: Doc, structures: Item[]): Map<Item, Item[]> {
   const byGroup = new Map<number, Item[]>();
   const charge = new Map<Item, number>();
   const paths = new Map<Item, number[]>();
+  const repeats = visibleRepeatGroups(doc);
   for (const it of structures) {
-    let q = 0, path: number[] = [];
+    // (a numbered repeat group's charges as many times as it says)
+    const q = chargeWithRepeats(doc, it.atoms, repeats);
+    let path: number[] = [];
     for (const id of it.atoms) {
       const a = doc.atoms.get(id)!;
-      q += ionCharge(a, doc);
       if (a.grp !== undefined && !path.length) path = a.grpPath?.length ? a.grpPath : [a.grp];
     }
     charge.set(it, q);
@@ -617,7 +619,8 @@ function schemeGroups(doc: Doc): Set<number> {
  * figure keeps its own number, as a drawn ion beside one does (species.ts groupedIonFragments).
  */
 function textIons(doc: Doc, atoms: ReadonlySet<number>, schemes: ReadonlySet<number>): Species[] {
-  const chargeOf = (ids: Iterable<number>): number => { let n = 0; for (const id of ids) { const a = doc.atoms.get(id); if (a) n += ionCharge(a, doc); } return n; };
+  let repeats: ReturnType<typeof visibleRepeatGroups> | undefined;
+  const chargeOf = (ids: Iterable<number>): number => chargeWithRepeats(doc, ids, (repeats ??= visibleRepeatGroups(doc)));
   const pathOf = (ids: Iterable<number>): number[] => { for (const id of ids) { const a = doc.atoms.get(id); if (a?.grp !== undefined) return groupsOf(a); } return []; };
   const q = chargeOf(atoms);
   if (!q) return [];

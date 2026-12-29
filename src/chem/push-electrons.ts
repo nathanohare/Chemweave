@@ -340,6 +340,9 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     const who = atomWord(a), Who = who[0].toUpperCase() + who.slice(1);
     // (a carbon on a metal, whose electrons aren't counted: its drawn bonds still are)
     const [five, itsH] = !e && share > 0 && Number.isInteger(share) ? bondsOnMetalCarbon(doc, id, de, slipped) : [0, 0];
+    // (a carbanion's pair too, unless an arrow takes it)
+    const pair = five && a.charge === -1 && !a.radical && dnA > -2;
+    if (five === 4 && pair) crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with 4 bonds${itsH ? ` (counting its ${itsH} H)` : ''} and its lone pair: more than an octet. An arrow should take that pair, or one of its bonds, away.` });
     if (five > 4) crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with ${five} bonds${itsH ? ` (counting its ${itsH} H)` : ''}: more than an octet. Another arrow should take a pair away from it, such as from its bond to the metal.` });
     if (!e) {
       // (a label's own atom, the N of NMe3: more arrows than it has pairs. One whose pairs can't be counted is let be)
