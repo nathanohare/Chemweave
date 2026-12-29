@@ -69,8 +69,9 @@ describe('moving the library when a PDF is already gone from its old place', () 
     const lib = new Library(here, 1e6, 1e9);
     await lib.load();
     const note = await lib.moveTo(there);
-    expect(note).toContain('two.pdf');
-    expect(note).not.toContain('one.pdf');
+    // (by its reference's title: the files are named by Chemweave)
+    expect(note).toContain('“Title r-2”');
+    expect(note).not.toContain('Title r-1');
     expect(there.files.has('one.pdf')).toBe(true);
   });
 });
@@ -123,13 +124,19 @@ describe('saves of an embedded file as its tab closes', () => {
 });
 
 describe('text changed in the Send Feedback window while it is being sent', () => {
-  it('is kept for the next report, and the window says so', async () => {
+  it.each([false, true])('is kept for the next report, and the window says so (an earlier draft waiting: %s)', async (waiting) => {
     let answer: (v: { number: number; visibility: 'private' }) => void = noop;
     const w = new FeedbackDialog({
       openWebPage: noop, copyText: async () => undefined, about: () => ({ Version: '1' }), pagePicture: () => null, relay: 'https://relay.example',
       send: () => new Promise((r) => { answer = r; }),
     } as never);
-    w.open('problem');
+    if (waiting) {
+      w.open('idea');
+      const first = document.querySelector<HTMLDialogElement>('dialog.feedback-dialog')!;
+      first.querySelector<HTMLInputElement>('input[type=text]')!.value = 'Add a ring tool';
+      button(first, 'Close').click();
+    }
+    w.open('problem', waiting ? { title: 'Error' } : undefined);
     const d = document.querySelector<HTMLDialogElement>('dialog.feedback-dialog')!, title = d.querySelector<HTMLInputElement>('input[type=text]')!;
     title.value = 'Wedge flips';
     d.querySelector('form')!.requestSubmit();
@@ -138,9 +145,10 @@ describe('text changed in the Send Feedback window while it is being sent', () =
     answer({ number: 7, visibility: 'private' });
     await tick();
     expect(d.textContent).toContain('What you changed while it was being sent is not in it');
-    d.close();
-    w.open('problem');
-    expect([...document.querySelectorAll<HTMLInputElement>('dialog.feedback-dialog[open] input[type=text]')].at(-1)!.value).toBe('Wedge flips when pasted');
+    if (waiting) button(d, 'Send Another').click(); else { d.close(); w.open('problem'); }
+    const next = [...document.querySelectorAll<HTMLDialogElement>('dialog.feedback-dialog[open]')].at(-1)!;
+    expect(next.querySelector<HTMLInputElement>('input[type=text]')!.value).toBe(waiting ? 'Add a ring tool' : 'Wedge flips when pasted');
+    if (waiting) expect(next.querySelector('textarea')!.value).toContain('Wedge flips when pasted');
   });
 });
 
@@ -212,7 +220,18 @@ describe('OK pressed while a structure is still being read, then more work in th
     await tick(650);
     await w.ok();
     expect(w.closed()).toBe(false);
-  });
+    // (lines pasted in, an item dragged, and a menu, which stands beside the form)
+    for (const kind of ['paste', 'drop', 'menu']) {
+      await tick(650);
+      const now = w.d.querySelector<HTMLElement>('form [role=textbox]')!;
+      if (kind === 'menu') {
+        w.d.querySelectorAll<HTMLButtonElement>('.dg-struct-btn')[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        w.d.querySelector<HTMLButtonElement>('.popup-menu button:not([disabled])')!.click();
+      } else now.dispatchEvent(new Event(kind, { bubbles: true, cancelable: true }));
+      await w.ok();
+      expect([kind, w.closed()]).toEqual([kind, false]);
+    }
+  }, 20_000);
   it('and of two structures that come in together, the first is not taken for the last', async () => {
     const w = await open();
     await w.paste(0);
@@ -235,9 +254,28 @@ describe('lines pasted into the Energy Diagram window with remarks beside the en
     const d = [...document.querySelectorAll<HTMLDialogElement>('dialog.energy-dialog')].at(-1)!;
     const e = Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: () => 'SM\t0\treference\t\nTS\t12\tnot confirmed\t-\nP\t-4\tisolated\t' } });
     d.querySelector('.energy-table tbody tr [data-l]')!.dispatchEvent(e);
-    expect(d.querySelector('.energy-import-note')!.textContent).toBe('Text past the last energy of the lines you pasted was left out: a pathway needs an energy.');
+    expect(d.querySelector('.energy-import-note')!.textContent).toBe('Text with no energies beside it was left out of what you pasted: a pathway needs an energy.');
     d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
     expect((await got)!.paths.map((p) => p.points.map((x) => x.g))).toEqual([[0, 12, -4]]);
+  });
+
+  it('leave the next pathway’s energies as they are; names with no energies yet make one', async () => {
+    // no source needed: made-up energies
+    const point = (label: string, g: number) => ({ label, g });
+    const open = async (paths: unknown[], text: string) => {
+      const got = askEnergy({ paths } as unknown as EnergyData, { w: 300, h: 180 });
+      await tick();
+      const d = [...document.querySelectorAll<HTMLDialogElement>('dialog.energy-dialog')].at(-1)!;
+      d.querySelector('.energy-table tbody tr [data-l]')!.dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: () => text } }));
+      const cells = [...d.querySelectorAll<HTMLInputElement>('.energy-table tbody [data-l="1"]')].map((x) => (x.value ?? x.textContent));
+      d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      return { cells, said: d.querySelector('.energy-import-note')!.textContent, got };
+    };
+    const A = { name: 'A', color: '#000000', points: [point('SM', 0), point('TS', 1)] }, B = { name: 'B', color: '#ff0000', points: [point('b1', 3), point('b2', 4)] };
+    const two = await open([A, B], 'SM\t0\treference\t\nTS\t12\tnot confirmed\t-');
+    expect((await two.got)!.paths.map((p) => p.points.map((x) => [x.label, x.g]))).toEqual([[['SM', 0], ['TS', 12]], [['b1', 3], ['b2', 4]]]);
+    expect(two.said).toMatch(/was left out/);
+    expect((await open([A], 'SM\t\tSM-cat\t\nTS\t\tTS-cat\t')).cells).toHaveLength(2);
   });
 });
 
@@ -326,6 +364,23 @@ describe('the journal check of a drawing with a photo in it', () => {
     // one written in a comment isn't there, nor is a fill of one color a photo
     expect(pictureDpi(picture(svg(`<!-- <image width="200" height="100" href="${png(100, 50)}"/> --><path d="M0 0L9 9"/>`)), 1)).toBeNull();
     expect(pictureDpi(picture(svg(`<image width="200" height="100" href="${png(1, 1)}"/>`)), 1)).toBeNull();
+  });
+
+  it('goes by the lower of across and down, and by where a photo is drawn', () => {
+    const dpi = (inside: string, more = {}) => pictureDpi({ ...picture(svg(inside)), ...more }, 1), photo = png(1200, 600);
+    const image = (more: string) => `<image ${more} href="${photo}"/>`;
+    // stretched down only: 600 pixels over 10 inches
+    expect(dpi(image('width="200" height="100" preserveAspectRatio="none"'), { h: 720 })).toBeCloseTo(60, 5);
+    // drawn by reference, from an image and from a group; one never drawn, and one hidden, count for nothing
+    expect(dpi(`<defs>${image('id="a" width="20" height="10"')}</defs><use href="#a" transform="scale(10)"/>`)).toBeCloseTo(600, 5);
+    expect(dpi(`<defs><g id="g" transform="scale(0.5)">${image('width="200" height="100"')}</g></defs><g transform="scale(0.5)"><use xlink:href="#g"/></g>`)).toBeCloseTo(2400, 4);
+    expect(dpi(`<defs>${image('width="2000" height="1000"')}</defs>${image('width="2000" height="1000" display="none"')}${image('width="200" height="100"')}`)).toBeCloseTo(600, 5);
+    // a picture in the picture, with a scale of its own
+    expect(dpi(`<svg width="200" height="100" viewBox="0 0 20 10">${image('width="20" height="10"')}</svg>`)).toBeCloseTo(600, 5);
+    // sizes in percent, or none; a > in a value
+    expect(dpi(image('width="100%" height="100%"'))).toBeCloseTo(600, 5);
+    expect(dpi(`<g transform="scale(0.1)">${image('')}</g>`)).toBeCloseTo(1000, 4);
+    expect(dpi(`<g data-x="1>0" transform="scale(0.5)">${image('width="200" height="100"')}</g>`)).toBeCloseTo(1200, 4);
   });
 });
 

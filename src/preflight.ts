@@ -17,7 +17,7 @@ import type { Item, Seg } from './render/vector';
 import { turnedCorners, type Rect } from './geom';
 import { cropFraction } from './render/crop';
 import { fromDataUrl, showableSrc } from './render/images';
-import { photoPixelsAcross } from './render/svg-photos';
+import { photoResolution } from './render/svg-photos';
 import { colorChannels } from './render/css-color';
 
 const MM = 72 / 25.4;
@@ -303,13 +303,13 @@ export function isColour(c: string | undefined): boolean {
 
 const invisible = (c: string | undefined) => { const ch = channels(c); return !!ch && ch[3] < 0.02; };
 
-/** What a drawing of lines (an SVG, or an EMF or WMF read as one) says of the photos in it (photoPixelsAcross); 'none' for a WMF or EMF that can't be read, whose size in pixels is only 96 to the inch. */
-function photosIn(it: Extract<Item, { kind: 'image' }>): number | 'none' | null {
+/** How finely the photos in a drawing of lines (an SVG, or an EMF or WMF read as one) print when all of it is drawn this large in inches (photoResolution); 'none' for a WMF or EMF that can't be read, whose size in pixels is only 96 to the inch. */
+function photosIn(it: Extract<Item, { kind: 'image' }>, drawn: { w: number; h: number }): number | 'none' | null {
   const metafile = /^data:image\/x-[ew]mf/i.test(it.src);
   try {
     const src = metafile ? showableSrc(it.src) : it.src;
     if (!src || !/^data:image\/svg/i.test(src)) return 'none';
-    return photoPixelsAcross(new TextDecoder().decode(fromDataUrl(src).bytes), metafile ? undefined : it.px);
+    return photoResolution(new TextDecoder().decode(fromDataUrl(src).bytes), metafile ? undefined : it.px, drawn);
   } catch { return metafile ? 'none' : null; }
 }
 
@@ -321,17 +321,18 @@ export function pictureDpi(it: Extract<Item, { kind: 'image' }>, scale: number):
   const inches = (it.w * scale) / 72;
   if (!(inches > 0)) return null;
   // (a drawing of lines has no pixels: its size in them says nothing of how sharp it prints; a photo in it has its own)
+  const tall = (it.h * scale) / 72;
+  const keepH = c ? cropFraction(Math.max(0, c.t), Math.max(0, c.b)) : 1;
+  // (it is drawn whole, of which a crop shows a part)
   if (/^data:image\/(?:svg|x-[ew]mf)/i.test(it.src)) {
-    const across = photosIn(it);
-    if (across === 'none') return null;
-    // (drawn across the width of the whole picture, of which a crop shows a part)
-    if (across !== null) return (across * keepW) / inches;
+    const found = tall > 0 ? photosIn(it, { w: inches / keepW, h: tall / keepH }) : 'none';
+    if (found === 'none') return null;
+    // (a photo whose size there can't be told: judged by the picture's own size, as one that can't be read is)
+    if (found !== null) return found;
   }
   if (!it.px || !(it.px.w > 0)) return null;
   const across = (it.px.w * keepW) / inches;
-  const tall = (it.h * scale) / 72;
   if (!(it.px.h > 0) || !(tall > 0)) return across;
-  const keepH = c ? cropFraction(Math.max(0, c.t), Math.max(0, c.b)) : 1;
   return Math.min(across, (it.px.h * keepH) / tall);
 }
 

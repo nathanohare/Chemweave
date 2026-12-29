@@ -54,14 +54,15 @@ export class AwaitedAnswers {
 
 /**
  * Call `edited` when the window is worked on: typed in (a field that keeps its typing to itself too), a choice changed,
- * or a button pressed other than OK and Cancel.
+ * something pasted, dragged or picked from a menu over it, or a button pressed other than OK and Cancel.
  */
 export function onWindowEdit(form: HTMLElement, edited: () => void): void {
-  form.addEventListener('input', edited, true);
-  form.addEventListener('change', edited, true);
-  form.addEventListener('click', (e) => {
+  // (a menu stands beside the form in the dialog, not in it)
+  const all = form.closest('dialog') ?? form;
+  for (const kind of ['input', 'change', 'paste', 'drop']) all.addEventListener(kind, edited, true);
+  all.addEventListener('click', (e) => {
     const b = (e.target as Element | null)?.closest?.('button');
-    if (b && (b as HTMLButtonElement).type !== 'submit' && b.dataset.act !== 'cancel') edited();
+    if (b && !(b.form && b.type === 'submit') && b.dataset.act !== 'cancel') edited();
   }, true);
 }
 

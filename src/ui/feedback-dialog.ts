@@ -351,7 +351,11 @@ export class FeedbackDialog {
     /** The window after a report went through: its number, and its page when public. */
     const done = (r: Sent, f: Feedback): void => {
       // (changed while it was being sent: that isn't in the report, so it is kept as a draft)
-      const now = !gone && !swapped ? read() : null, changed = !!now && (['title', 'details', 'steps'] as const).some((k) => (now[k] ?? '').trim() !== (f[k] ?? '').trim());
+      const parts = ['title', 'details', 'steps'] as const;
+      const now = !gone && !swapped ? read() : null, changed = !!now && parts.some((k) => (now[k] ?? '').trim() !== (f[k] ?? '').trim());
+      // (an earlier draft waits behind this report: what was typed is put after what it says)
+      const kept = held && this.held === held ? held.draft : null;
+      if (now && changed && kept) held!.draft = { ...kept, details: [kept.details.trim(), ...parts.map((k) => (now[k] ?? '').trim())].filter(Boolean).join('\n\n') };
       sent();
       if (now && changed) this.draft = { kind: now.kind, title: now.title, details: now.details, steps: now.steps };
       for (const el of [...form.children]) if (el !== h) el.remove();

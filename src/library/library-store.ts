@@ -560,7 +560,7 @@ export class Library {
       // one the place has no record of, whether its mark expired, the place holds PDFs of its own or its list can't be read, is kept the same way: the maintainer)
       const t = theirs.get(r.id) ?? their?.deleted[r.id];
       if (isAttachmentName(r.pdf) && (t === undefined || r.modified > t)) newerHere.add(r.pdf);
-      else if (isAttachmentName(r.pdf) && theirs.has(r.id) && (r.modified === t || theirRefs.get(r.id)!.pdf === r.pdf)) sameAge.add(r.pdf);
+      else if (isAttachmentName(r.pdf) && theirs.has(r.id) && (r.modified === t || theirRefs.get(r.id)!.pdf?.toLowerCase() === r.pdf.toLowerCase())) sameAge.add(r.pdf);
     }
     // (a PDF written beside one that differs, by the name it was first kept under: the moved reference shows it)
     const renamed = new Map<string, string>();
@@ -570,13 +570,20 @@ export class Library {
     for (const n of taken) reserved.add(n);
     // (the names whose PDFs this move has put there or found there: where capitals don't count, one is never the cut-short copy of another)
     const placed = new Set<string>();
-    /** The PDFs that were gone from the old place before the move. */
+    /** The references whose PDFs were gone from the old place before the move, by title. */
     const missing: string[] = [];
     for (const name of names) {
       try {
         const bytes = await find(from, name);
         // (one not here already is not lost by the move)
-        if (!bytes) { if (!(await find(place, name))) missing.push(name); continue; }
+        if (!bytes) {
+          // (one there that can't be read just now is there all the same)
+          if (await find(place, name).then((b) => !b, () => false)) {
+            const of = this.data.references.find((r) => r.pdf === name)?.title?.trim();
+            missing.push(of ? `“${of.length > 80 ? `${of.slice(0, 79)}…` : of}”` : name);
+          }
+          continue;
+        }
         const there = await find(place, name);
         const others = placed.has(name.toLowerCase()) && !!there && there.length !== bytes.length;
         if (!others && (!there || !there.length || isCutShort(there, bytes))) {

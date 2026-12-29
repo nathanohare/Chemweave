@@ -17,6 +17,8 @@
 // picture drawn as SVG stays SVG (its drawing turned in a group, the crop as its view box); a
 // photo is drawn at the original's resolution, so it prints the same size.
 
+import { tagEnd } from '../render/svg-photos';
+
 export const EDIT_KEY = 'chemweave_picture';
 
 export type Quarter = 0 | 1 | 2 | 3;
@@ -161,16 +163,6 @@ function blanked(text: string): string | null {
   }
   out.push(text.slice(from));
   return out.join('');
-}
-
-/** Where a tag that starts before `i` ends (its ">"), quoted values stepped over whole; -1 when it doesn't. */
-function tagEnd(text: string, i: number): number {
-  for (; i < text.length; i++) {
-    const c = text[i];
-    if (c === '>') return i;
-    if (c === '"' || c === "'") { i = text.indexOf(c, i + 1); if (i < 0) return -1; }
-  }
-  return -1;
 }
 
 /** An SVG's root tag (its place in the text) and its size in pixels as drawn; null when it has none. */
