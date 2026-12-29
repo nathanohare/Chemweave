@@ -57,7 +57,7 @@ describe('the growth check', () => {
   // (what each sample holds, seen in what its reader gives: a sample nothing is read of would try nothing)
   const HOLDS: Record<string, string[]> = {
     'docx, text': ['Heading', 'bold', 'new', 'item', 'One', '中文文字'], 'docx, notes': ['a note', 'an end note', 'a comment'], 'docx, tables and references': ['Yields', 'tall', 'aspirin'],
-    'docx, objects': ['image/svg+xml', 'box', 'three'], 'docx, chart': ['Yield'], 'odt, text': ['Heading', 'bold', 'a note', 'item'], 'odt, tables and references': ['Yields', 'tall', 'aspirin'], 'odt, objects': ['image/svg+xml', 'box'],
+    'docx, objects': ['image/svg+xml', 'box', 'three'], 'docx, chart': ['Yield'], 'docx, fields and shared parts': ['CH', 'Scheme ', 'embedded', 'Example Font'], 'odt, text': ['Heading', 'bold', 'a note', 'item'], 'odt, tables and references': ['Yields', 'tall', 'aspirin'], 'odt, objects': ['image/svg+xml', 'box'],
     rtf: ['Heading', 'bold', 'a note', 'item', 'box'], 'pptx, shapes': ['one', 'two', 'appear'], 'pptx, objects': ['image/svg+xml', 'Yield'], 'pptx, written here': ['rect'], xlsx: ['Yield', 'note', 'total', 'T1'], ods: ['Yield', 'a note', 'total'],
     html: ['Title', 'item', 'inner'], 'own copy': ['Aspirin ', 'bold', 'a note', 'a cell', 'a paper'], cdxml: ['OMe', 'OH'], cdx: ['OMe', 'OH'], si: ['Heading', 'bold', 'item'],
   };
