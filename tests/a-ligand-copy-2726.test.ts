@@ -407,6 +407,27 @@ describe('the SMILES of an ordinary Copy', () => {
       expect(smilesMolfile(doc, own).molblock).toContain('MDLV30/STERAC1');
       expect(molfileToSave(doc, own, '').molblock).toContain('MDLV30/STERAC1');
     }
+    // (both together: one group, as in the complex. Two would add the meso form to the racemic pair)
+    for (const block of [smilesMolfile(doc, [...far.own, ...second]).molblock, molfileToSave(doc, [...far.own, ...second], '').molblock]) {
+      expect(block.match(/STERAC\d+/g)).toEqual(['STERAC1']);
+      expect(block).toMatch(/STERAC1 ATOMS=\(2 /);
+    }
+  });
+
+  it('of a phosphine with a hydrogen drawn on its P is the same with the hydrogen selected and without', async () => {
+    // (no source needed: one compound selected two ways)
+    for (const joined of ['dative', 'solid'] as const) for (const mark of ['wedge', 'hashWedge'] as const) for (const at of [0, 90, 200]) for (const marked of [0, 1]) {
+      const doc = new Doc();
+      const [h, own] = doc.edit('Draw', () => {
+        const put = (el: number, deg: number, r = 20) => doc.addAtom(r * Math.cos((deg + at) * Math.PI / 180), -r * Math.sin((deg + at) * Math.PI / 180), el).id;
+        const p = doc.addAtom(0, 0, 15).id, me = put(6, 90), hy = put(1, 180), et = put(6, 0), far = put(6, 20, 34), metal = put(46, 270);
+        doc.addBond(p, me, 1, marked ? 'solid' : mark); doc.addBond(p, hy, 1, marked ? mark : 'solid'); doc.addBond(p, et); doc.addBond(et, far); doc.addBond(p, metal, 1, joined);
+        return [hy, [p, me, et, far]];
+      });
+      const without = await allWays(doc, own), all = await allWays(doc, [...own, h]);
+      expect(all[0], `${joined} ${mark} ${at} ${marked}`).toMatch(/P@/);
+      expect([...without, ...all], `${joined} ${mark} ${at} ${marked}`).toEqual(Array.from({ length: 8 }, () => all[0]));
+    }
   });
 
   it('is of the label as it is shown: with a metal on its right S(NH) is drawn turned round, its N on the left', async () => {

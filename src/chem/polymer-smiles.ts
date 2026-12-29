@@ -96,7 +96,7 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
   if (!isPolymer(atoms, groups)) return null;
   const alone = o.held ? null : withoutAcceptors(doc, new Set(atoms), owners);
   // (its brackets looked for again: a metal between them was one of a group's atoms)
-  if (alone) return polymerForm(alone.doc, atoms, species, undefined, alone.owners, { ...o, held: alone.held });
+  if (alone) return polymerForm(alone.doc, alone.ids, species, undefined, alone.owners, { ...o, held: alone.held });
   groups = groups.filter((g) => !ionLabel(g.text));
   const x = expandNumbered(doc, atoms, groups, undefined, species, o.held), held = x ? x.held : o.held;
   const mine = new Set(atoms);

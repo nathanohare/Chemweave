@@ -1,7 +1,7 @@
 // A phosphine, sulfoxide or the like taken without the metal it is on: which way the metal stands is how its wedge is read.
 
 import type { Vec } from '../geom';
-import { Doc, isMetalAtom, type Bond, type Shape } from '../model';
+import { Doc, isMetalAtom, isWedge, type Bond, type Shape } from '../model';
 import { minOf } from '../io/min-max';
 import { flagOwners } from './chiral-flag';
 import { shownTurned } from './diatomic-bridge';
@@ -28,8 +28,27 @@ function isPyramidal(doc: Doc, id: number): boolean {
   return PYRAMIDAL.has(a.z) || !!a.label && !!atomLabelGraph(a, doc.degree(id))?.atoms.some((g) => PYRAMIDAL.has(g.z));
 }
 
-/** The atoms that `ids` are taken without, each on the lone pair of a phosphorus or a sulfur of theirs or a contact beside it, and where those they are read by stand. Null for none. */
-export function acceptorsOf(doc: Doc, ids: ReadonlySet<number>, leftOut?: ReadonlySet<number>): { outside: Set<number>; held: Map<number, Vec> } | null {
+/**
+ * The hydrogens drawn on a phosphorus or sulfur of `ids` with a wedge, and not among them, where `ids` are taken without the metal on its lone pair too:
+ * its hand is read from them, a P–H phosphine's, so they are taken with it (as hydrogensReadBy says for a carbon's).
+ */
+export function hydrogensHeldBy(doc: Doc, ids: ReadonlySet<number>, leftOut?: ReadonlySet<number>): number[] {
+  const out: number[] = [];
+  for (const id of ids) {
+    const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !contactBond(b)), far = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
+    const missing = bonds.filter((b) => !ids.has(far(b)));
+    if (missing.length < 2 || !isPyramidal(doc, id) || !bonds.some((b) => isWedge(b.display) && b.a1 === id)) continue;
+    const isH = (b: Bond) => { const h = doc.atoms.get(far(b))!; return !h.multi && doc.degree(h.id) === 1 && (h.z === 1 && !h.label || ['H', 'D', 'T'].includes(h.label ?? '')); };
+    const hs = missing.filter(isH), rest = missing.filter((b) => !isH(b));
+    if (hs.length && rest.length && rest.every((b) => !leftOut?.has(b.id) && holdsLonePair(doc, id, b))) out.push(...hs.map(far));
+  }
+  return out;
+}
+
+/** The atoms that `ids` are taken without, each on the lone pair of a phosphorus or a sulfur of theirs or a contact beside it, and where those they are read by stand. Null for none. `ids`: with hydrogensHeldBy's. */
+export function acceptorsOf(doc: Doc, ids: ReadonlySet<number>, leftOut?: ReadonlySet<number>): { outside: Set<number>; held: Map<number, Vec>; ids: ReadonlySet<number> } | null {
+  const hs = hydrogensHeldBy(doc, ids, leftOut);
+  if (hs.length) ids = new Set([...ids, ...hs]);
   const outside = new Set<number>(), held = new Map<number, Vec>();
   for (const id of ids) {
     const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !leftOut?.has(b.id)), far = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
@@ -45,7 +64,7 @@ export function acceptorsOf(doc: Doc, ids: ReadonlySet<number>, leftOut?: Readon
     if (a.label && (!PYRAMIDAL.has(atomLabelGraph(a, others.length)?.atoms[0]?.z ?? 0) || !sideBonds(doc, id).includes(pairs[0].id))) continue;
     held.set(id, { x: to.x - a.x, y: to.y - a.y });
   }
-  return outside.size ? { outside, held } : null;
+  return outside.size ? { outside, held, ids } : null;
 }
 
 /**
@@ -66,11 +85,12 @@ export function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut
 /**
  * The drawing without the metals that the atoms `ids` are taken without, and where they stood; null where there are none. A ligand is written from this,
  * as a copy of it is, so that a label is read (S(NH) from its S or its N) and a repeat group drawn out as in the ligand alone. `owners`: each structure's
- * chiral flag, as flagOwners has them for the drawing, or `given`.
+ * chiral flag, as flagOwners has them for the drawing, or `given`. `ids`: the atoms to write, with the hydrogens they are read by (hydrogensHeldBy).
  */
-export function withoutAcceptors(doc: Doc, ids: ReadonlySet<number>, given?: ReadonlyMap<number, Shape>): { doc: Doc; held: Held; owners: Map<number, Shape> } | null {
+export function withoutAcceptors(doc: Doc, ids: ReadonlySet<number>, given?: ReadonlyMap<number, Shape>): { doc: Doc; ids: number[]; held: Held; owners: Map<number, Shape> } | null {
   const found = acceptorsOf(doc, ids);
   if (!found) return null;
+  ids = found.ids;
   const out = new Doc();
   out.loadFrom(doc);
   out.bulk(() => { for (const id of found.outside) out.removeAtom(id); });
@@ -84,5 +104,5 @@ export function withoutAcceptors(doc: Doc, ids: ReadonlySet<number>, given?: Rea
     for (const k of mine) seen.add(k);
     if (flag) owners.set(minOf(mine), flag);
   }
-  return { doc: out, held: found.held, owners };
+  return { doc: out, ids: [...ids], held: found.held, owners };
 }

@@ -1,7 +1,7 @@
 // The selected things of a drawing as a drawing of their own (copy, export and the pictures kept inside files).
 // Apart from the clipboard so that src/io/picture-embed.ts can use it without a circular import.
 
-import { acceptorsOf, turnedAsDrawn, type Held } from '../chem/held-ligand';
+import { acceptorsOf, hydrogensHeldBy, turnedAsDrawn, type Held } from '../chem/held-ligand';
 import { sigmaBonds } from '../chem/orbital-follow';
 import { Doc, applyBase, carryStereo } from '../model';
 import type { Selection } from '../editor/editor';
@@ -280,7 +280,7 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // would lose the configuration (as Hide Hydrogens keeps it). So does a repeat group the plain hydrogens inside it: without
   // them it isn't whole, and its brackets would stay behind
   if (sel) {
-    const hs = hydrogensReadBy(doc, atoms, leftOut);
+    const hs = [...new Set([...hydrogensReadBy(doc, atoms, leftOut), ...hydrogensHeldBy(doc, atoms, leftOut)])];
     for (const h of hs) atoms.add(h);
     for (const h of hydrogensOfHeld(doc, atoms)) { atoms.add(h); hs.push(h); }
     if (hs.length && leftOut?.size) leftOut = new Set([...leftOut].filter((id) => { const b = doc.bonds.get(id); return !b || !hs.includes(b.a1) && !hs.includes(b.a2); }));

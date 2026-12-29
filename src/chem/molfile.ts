@@ -751,7 +751,7 @@ function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>, groups: readon
 export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross' | 'held' | 'flagOwners' | 'drawing'> = {}): MolExport {
   ids = [...ids];
   const alone = o.held ? null : withoutAcceptors(doc, new Set(ids), o.flagOwners);
-  if (alone) return savedMolfile(alone.doc, ids, name, { ...o, held: alone.held, flagOwners: alone.owners, drawing: o.drawing ?? doc });
+  if (alone) return savedMolfile(alone.doc, alone.ids, name, { ...o, held: alone.held, flagOwners: alone.owners, drawing: o.drawing ?? doc });
   // (brackets marked ‡, • or with a charge repeat nothing: a molfile has no place for them)
   const groups = ids.length ? withoutStrayH(doc, ids, withoutIons(visibleRepeatGroups(doc))) : [];
   // (before its repeat groups are looked at: one with a hydrogen left out isn't whole)
@@ -795,7 +795,7 @@ export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: Molfi
   // (brackets marked ‡, • or with a charge repeat nothing: they are no part of what is drawn out)
   const given = [...atomIds], alone = opts.held ? null : withoutAcceptors(doc, new Set(given), opts.flagOwners);
   // (its brackets looked for again: a metal between them was one of a group's atoms)
-  if (alone) return drawnOutMolfile(alone.doc, given, { ...opts, held: alone.held, flagOwners: alone.owners, drawing: opts.drawing ?? doc }, groupsIn.length ? visibleRepeatGroups(alone.doc) : groupsIn);
+  if (alone) return drawnOutMolfile(alone.doc, alone.ids, { ...opts, held: alone.held, flagOwners: alone.owners, drawing: opts.drawing ?? doc }, groupsIn.length ? visibleRepeatGroups(alone.doc) : groupsIn);
   const groups = withoutStrayH(doc, given, withoutIons(groupsIn));
   if (!groups.length) return toMolfile(doc, given, '', opts);
   const ids = withHydrogensReadBy(doc, given, groups);
@@ -1098,7 +1098,7 @@ function partialContacts(doc: Doc, metal: number, written: { has(id: number): bo
 export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: MolfileOptions = {}): MolExport {
   if (!opts.held) {
     const given = new Set(atomIds), alone = withoutAcceptors(doc, given, opts.flagOwners);
-    if (alone) return toMolfile(alone.doc, given, name, { ...opts, held: alone.held, flagOwners: alone.owners, drawing: opts.drawing ?? doc });
+    if (alone) return toMolfile(alone.doc, alone.ids, name, { ...opts, held: alone.held, flagOwners: alone.owners, drawing: opts.drawing ?? doc });
     atomIds = given;
   }
   // a ring's middle, where a metal is bonded (η⁵), is not an atom: it and its bonds are left out
@@ -2200,16 +2200,18 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const f = from(b.a) >= 0 ? flagOf.get(from(b.a)) : undefined;
       if (!f || f.flag === 'Absolute' || atoms[b.a].enh) continue;
       const type = f.flag === 'Racemic' ? 'and' : 'or';
-      if (!groupOf.has(f.frag)) {
+      // (the ligands of one complex, taken without its metal, share its flag: one group, or a racemic pair would be a mixture with the meso form)
+      const shared = opts.flagOwners?.get(f.frag)?.id ?? -1 - f.frag;
+      if (!groupOf.has(shared)) {
         // (the rank is above every group drawn in the drawing, so it is used as it is: never
         // dropped for the next free number here, which could be another structure's rank)
         const acr = across?.();
         const at = acr?.rank[type].get(f.frag);
         const group = at ?? Math.max(next[type], acr?.top[type] ?? 0) + 1;
         next[type] = Math.max(next[type], group);
-        groupOf.set(f.frag, { type, group });
+        groupOf.set(shared, { type, group });
       }
-      atoms[b.a] = { ...atoms[b.a], enh: groupOf.get(f.frag)! };
+      atoms[b.a] = { ...atoms[b.a], enh: groupOf.get(shared)! };
     }
   }
   const chiral = hasAbs && (v3 || !racRel) && !(v3 && mixedAbs);
