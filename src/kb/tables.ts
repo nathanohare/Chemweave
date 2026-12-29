@@ -506,8 +506,8 @@ const DIFFERENCE = /^(?:(?:calc|exp)[a-z]{0,8}\.? )?[-−–]?(?:T ?)?Δ{1,2}[ _
 const DIFFERENCE_UNIT = /Δ[^Δ]{0,200}?(?:\bk?J ?(?:[/·]|mol|K)|\bkJ\b|\bk?cal\b|\bm?eV\b|°|%|\b(?:K|nm|cm|mg|g|min|m?Da|mV)\b)/;
 /** A plain ΔH or ΔC, which can be a shift's column; one with more to its symbol (ΔHf°, ΔH298, ΔCp) is a change of something else. */
 const PLAIN_SHIFT = /^Δ ?(?:H|Cq?)(?= ?[(,]|$)/;
-/** What says that a ΔH is a proton's shift: a multiplicity's name, an integration, a coupling or a deuterated solvent. */
-const PROTON_SPECTRUM = /mult|integ|\bHz\b|MHz|CDCl|\bCD[23]|C6D6|\bD2O\b|MeOD|\b(?:DMSO|DMF|THF|TFA|acetone|benzene|toluene|pyridine|dioxane|chloroform|CHCl3|methanol|ethanol|MeOH|EtOH|MeCN|acetonitrile)-d(?:\d{1,2})?\b/i;
+/** What says that a ΔH is a proton's shift: a multiplicity's name, an integration, a coupling, a two-dimensional experiment or a deuterated solvent. */
+const PROTON_SPECTRUM = /mult|\b(?:g|ed|ge)?-?(?:HSQC|HMQC|HMBC|H2BC|HETCOR|COSY|TOCSY|NOESY|ROESY)(?:AD)?\b|integ|\bHz\b|MHz|CDCl|\bCD[23]|C6D6|\bD2O\b|MeOD|\b(?:DMSO|DMF|THF|TFA|acetone|benzene|toluene|pyridine|dioxane|chloroform|CHCl3|methanol|ethanol|MeOH|EtOH|MeCN|acetonitrile)-d(?:\d{1,2})?\b/i;
 /** A solvent with its deuterium atoms counted, "d6-acetone", "nitrobenzene-d5", in small letters: a capital D is a dispersion correction's (B3LYP-D3, D3-BJ). */
 const DEUTERATED = /[a-z]-d\d{1,2}\b|\bd\d{1,2}-[A-Za-z]/;
 /** A method of calculation, whose ΔH is an enthalpy: "B3LYP-D3", "ωB97X-D", "DFT-D". */
@@ -543,7 +543,7 @@ function headingShift(heading: string): '1H' | '13C' | null {
   if (named && startsOther(h)) return null;
   if (/Δ/.test(h) && !/ppm|shift|NMR|δ/i.test(h.replace(/Δ/g, '')) && !(PLAIN_SHIFT.test(h) && !ENTHALPY.test(h) && !COMPUTED.test(h) && (PROTON_SPECTRUM.test(h) || DEUTERATED.test(h) || PROTON_LETTERS.test(h))) && (DIFFERENCE.test(h) || DIFFERENCE_UNIT.test(h))) return null;
   // (δC and δH before the experiment they were measured by, "δC (1H-13C HMBC)")
-  const measured = /^δ[ _]?([CH])(?:q|O|ipso|quat|ar|\d{1,3}(?:[a-z]|ax|eq)?)? ?\(\d/.exec(h);
+  const measured = /^[δΔ][ _]?([CH])(?:q|O|ipso|quat|ar|\d{1,3}(?:[a-z]|ax|eq)?)? ?\(\d/.exec(h);
   if (measured) return measured[1] === 'C' ? '13C' : '1H';
   const lead = /^(1h|13c)/i.exec(h) ?? (named ? /(?:^|[^\d.])(1H|13C)(?![A-Za-z0-9])/.exec(h) : null) ?? /δ[ _]?\(?(1h|13c)(?![a-z0-9])/i.exec(h)
     ?? /[δΔ][ _]?\(?([CcHh])(?:\d{1,3}[a-z]?)?(?![A-Za-z0-9])/.exec(h)

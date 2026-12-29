@@ -2,7 +2,7 @@
 // Crash handling: the error log, the unexpected-close marker and the problem report it fills in.
 
 import { describe, it, expect, vi } from 'vitest';
-import { Diagnostics, catchErrors, errorReport, redact, describe as describeError, tail, BEAT_MS, STALE_MS, NOTICE_GAP_MS } from '../src/diagnostics';
+import { Diagnostics, catchErrors, errorReport, redact, describe as describeError, tail, BEAT_MS, STALE_MS, NOTICE_GAP_MS, FROZEN_MS } from '../src/diagnostics';
 import { memoryStore, putText, getText } from '../src/keep/store';
 import { feedbackIssue } from '../src/feedback';
 
@@ -101,7 +101,100 @@ describe('closing unexpectedly', () => {
   });
 });
 
+describe('how it stopped, and what it was doing', () => {
+  const at = Date.UTC(2026, 0, 5, 12);
+  /** A session that stopped without closing, `minutes` after it started, then the next start. */
+  async function crashed(files: Record<string, string> = {}) {
+    let now = at;
+    const store = memoryStore(() => now);
+    const opts = { store, markers: true, oneCopy: true, now: () => now };
+    const first = new Diagnostics({ ...opts, version: 'Version 1.0', state: () => ({ mode: 'drawing', atoms: 12, 'memory (MB)': 340 }) });
+    first.did('add-ring');
+    now += 5_000;
+    first.did('atom-label:Ph');
+    await first.start();
+    first.record('error', 'RangeError: too deep', 'at draw (main.js:1:2)');
+    await first.write();
+    now += 60_000;
+    for (const [k, v] of Object.entries(files)) await putText(store, `diagnostics/${k}`, v);
+    const second = new Diagnostics(opts);
+    return { closed: await second.start(), second, store };
+  }
+  it('puts the last session\'s log, its state and its last commands in the report', async () => {
+    const { closed, second } = await crashed();
+    const text = errorReport(second, { closed: closed! }).extra!;
+    expect(text).toContain('RangeError: too deep');
+    expect(text).toContain('at draw (main.js:1:2)');
+    expect(text).toContain('mode drawing, atoms 12, memory (MB) 340');
+    // (the marker was written when the second command had just run)
+    expect(text).toContain('add-ring (5 s before), atom-label (0 s before)');
+    expect(text).not.toContain('Ph');
+  });
+  it('says what the desktop app noted, once', async () => {
+    const { closed, second, store } = await crashed({ [`stop-${at + 9_000}-0.txt`]: 'page ended: out of memory (0xE0000008)' });
+    expect(errorReport(second, { closed: closed! }).extra).toContain('Noted by the desktop app: page ended: out of memory (0xE0000008).');
+    expect(second.logText()).toContain('NOTE (desktop app) page ended: out of memory');
+    expect(await getText(store, `diagnostics/stop-${at + 9_000}-0.txt`)).toBeNull();
+  });
+  it('says when the window had frozen: the app went on long after the page', async () => {
+    const { closed, second } = await crashed({ 'shell-last.txt': `${at + 5_000 + FROZEN_MS + 60_000} ${at - 1_000}` });
+    expect(errorReport(second, { closed: closed! }).extra).toContain('The window had stopped answering: the app went on for 4 min after it.');
+    const soon = await crashed({ 'shell-last.txt': `${at + 65_000} ${at - 1_000}` });
+    expect(soon.closed!.frozen).toBeUndefined();
+    // a later run of the app, whose page never started, says nothing of this one; nor does one left open after its page ended
+    const later = await crashed({ 'shell-last.txt': `${at + 9 * FROZEN_MS} ${at + 8 * FROZEN_MS}` });
+    expect(later.closed!.frozen).toBeUndefined();
+    const dead = await crashed({ 'shell-last.txt': `${at + 9 * FROZEN_MS} ${at - 1_000}`, [`stop-${at + 9_000}-0.txt`]: 'page ended: crashed' });
+    expect(dead.closed!.frozen).toBeUndefined();
+  });
+  it('does not call Windows shutting down an unexpected close, unless something had failed before it', async () => {
+    const shut = await crashed({ [`stop-${at + 60_000}-0.txt`]: 'windows closing' });
+    expect(shut.closed).toBeNull();
+    expect(shut.second.logText()).toContain('ended by Windows closing');
+    const both = await crashed({ [`stop-${at + 9_000}-0.txt`]: 'page ended: crashed', [`stop-${at + 60_000}-1.txt`]: 'windows closing' });
+    expect(both.closed?.stops).toEqual(['page ended: crashed', 'windows closing']);
+    // a page that was only slow for a while is not a failure, nor is what Windows ends as it closes
+    expect((await crashed({ [`stop-${at + 9_000}-0.txt`]: 'page not answering', [`stop-${at + 60_000}-1.txt`]: 'windows closing', [`stop-${at + 60_100}-2.txt`]: 'browser ended: terminated' })).closed).toBeNull();
+    // a note from an earlier session is not this one's
+    expect((await crashed({ [`stop-${at - 60_000}-0.txt`]: 'windows closing' })).closed).not.toBeNull();
+  });
+  it('writes the marker as a command starts, and never after closing', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = memoryStore();
+      const d = new Diagnostics({ store, markers: true });
+      await d.start();
+      const marker = `diagnostics/sessions/${d.session}.json`;
+      d.did('clean-up');
+      // (no timer has run: the command may hang the window)
+      expect(await getText(store, marker)).toContain('clean-up');
+      d.did('copy');
+      d.did('paste');
+      expect(await getText(store, marker)).not.toContain('paste');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await getText(store, marker)).toContain('paste');
+      d.did('undo');
+      await d.end();
+      d.did('redo');
+      await vi.advanceTimersByTimeAsync(BEAT_MS * 2);
+      expect(await getText(store, marker)).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+});
+
 describe('the report', () => {
+  it('has the end of a log so long that its heading was cut off', async () => {
+    const store = memoryStore(() => 1);
+    await putText(store, 'diagnostics/log.txt', '2026-01-05 12:00:00 ERROR RangeError: too deep');
+    await putText(store, 'diagnostics/sessions/a.json', JSON.stringify({ session: 'a', started: 1, beat: 2 }));
+    expect((await new Diagnostics({ store, markers: true, oneCopy: true }).start())!.log).toContain('RangeError');
+  });
+  it('an error\'s report and its title leave them out too', () => {
+    const d = new Diagnostics({ store: memoryStore() });
+    const r = errorReport(d, { entry: d.record('error', 'Error: Could not open My new route.cdxml') });
+    expect(r.title).toBe('Error: Could not open … new ….cdxml');
+    expect(r.extra).not.toContain('route');
+  });
   it('fills in a problem report with the error and the entries before it', async () => {
     const d = new Diagnostics({ store: memoryStore() });
     d.record('warning', 'first');
@@ -116,14 +209,14 @@ describe('the report', () => {
   it('does not double the word Error in the report title', () => {
     const d = new Diagnostics({ store: memoryStore() });
     expect(errorReport(d, { entry: d.record('error', 'Error: the file could not be read') }).title).toBe('Error: the file could not be read');
-    expect(errorReport(d, { entry: d.record('error', 'Uncaught Error: boom') }).title).toBe('Error: boom');
+    expect(errorReport(d, { entry: d.record('error', 'Uncaught Error: stream closed') }).title).toBe('Error: stream closed');
     expect(errorReport(d, { entry: d.record('error', 'RangeError: too deep') }).title).toBe('Error: RangeError: too deep');
   });
   it('describes an unexpected close', () => {
-    const r = errorReport(new Diagnostics({ store: memoryStore() }), { closed: { started: 0, beat: 1000, version: 'Version 2', panics: ['panicked at a.rs'] } });
+    const r = errorReport(new Diagnostics({ store: memoryStore() }), { closed: { started: 0, beat: 1000, version: 'Version 2', panics: ['panicked at a.rs:1:2'] } });
     expect(r.title).toBe('Chemweave closed unexpectedly');
     expect(r.extra).toContain('Version 2');
-    expect(r.extra).toContain('panicked at a.rs');
+    expect(r.extra).toContain('panicked at a.rs:1:2');
   });
 });
 

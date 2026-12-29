@@ -68,10 +68,14 @@ const LIGHT_ISOTOPES: Record<string, number[]> = { Li: [6, 7], Be: [7, 9, 10], B
 /**
  * An adduct with a mass number typed below the line raised, [M+₇Li]+ → [M+⁷Li]+: only where the element has that isotope,
  * and not for a number that is as well how many: under 6 (₂H, ₃Li), before H (₆H₂O) or a group's short name (₁₆OAc), or of an
- * isotope nobody weighs (₁₀NH₄, ₁₆NH₄, ₁₈Na).
+ * isotope nobody weighs (₁₀NH₄, ₁₆NH₄, ₁₈Na), or that is the ion's charge ([M+₆Li]6+).
  */
-export const raisedMassNumbers = (text: string): string => text.replace(/([+\-−–‐‑‒]\s{0,20})([₀-₉]{1,3})(?=([A-Z][a-z]?)([A-Za-z0-9₀-₉]{0,20}))/g, (all, sign: string, d: string, sym: string, more: string) => {
+export const raisedMassNumbers = (text: string): string => text.replace(/([+\-−–‐‑‒]\s{0,20})([₀-₉]{1,3})(?=([A-Z][a-z]?)([A-Za-z0-9₀-₉]{0,20}))/g, (all, sign: string, d: string, sym: string, more: string, at: number) => {
   const digits = Array.from(d, (c) => c.charCodeAt(0) - 0x2080);
+  // (as many as the ion's charge is how many, [M+₆Li]6+: one of them alone would not bring it)
+  const z = /^[A-Za-z0-9₀-₉]{0,24}[\])]\s?([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s?[•·]?[+⁺\-−–⁻]/.exec(text.slice(at + all.length, at + all.length + 32))?.[1];
+  // (only of the one atom it adds: in [M+5H+₆Li]6+ the protons bring the rest)
+  if (z && /M\s{0,3}$/.test(text.slice(Math.max(0, at - 4), at)) && z.replace(/[^\d]/g, (c) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))) === digits.join('')) return sign + digits.join('');
   const mass = Number(digits.join('')), usual = mostCommonIsotope(sym)?.[0] ?? 0;
   const near = Object.hasOwn(LIGHT_ISOTOPES, sym) ? LIGHT_ISOTOPES[sym].includes(mass) : mass > 20 && mass >= usual - 12;
   const group = Object.hasOwn(ALIASES, (sym + more).replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080)));

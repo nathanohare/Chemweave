@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 //
 // Reaction animation (ported from cdxmorph by Ryan Shenvi, MIT). The example schemes in
-// tests/morph are cdxmorph's own (MIT), with what cdxmorph 1.47.0's `check` command reports for
-// each: which bonds break and form and which atoms have no partner, with the pairing file
+// tests/morph are textbook reactions drawn with Chemweave, with what cdxmorph 1.47.0's `check`
+// command reports for each: which bonds break and form and which atoms have no partner, with the pairing file
 // (*.check.json) and with automatic matching only (*.auto.json).
 
 import { describe, it, expect } from 'vitest';
@@ -14,6 +14,7 @@ import { arialWidth } from '../src/text-metrics';
 import { planOf, buildSteps, stepSummary, timeline, gifDelayMs, gifRate, DEFAULT_TIMING, type Step } from '../src/morph/clip';
 import { atomNumbers, readMapping, writeMapping, sourceAttr } from '../src/morph/numbers';
 import { encodeGif } from '../src/morph/gif';
+import { frame } from '../src/morph/frame';
 import type { Doc } from '../src/model';
 
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
@@ -43,6 +44,16 @@ function load(stem: string) {
   return { doc, plan: planOf(doc), r: new Renderer(noCanvas, noCanvas) };
 }
 
+/**
+ * Steps (from 0) where cdxmorph's automatic matching pairs an atom wrongly and ours finds the right
+ * pairs, those of the pairing file.
+ */
+const BY_HAND: Record<string, number[]> = {
+  'Cation-olefin cyclization': [0], // cdxmorph leaves the alkyne's methyl unpaired
+  'Diels-Alder and methanolysis': [1], // cdxmorph opens the anhydride at the wrong C-O bond
+  'Hajos-Parrish sequence': [0], // cdxmorph pairs the methyl group with the new side chain
+};
+
 describe('reaction animation matches cdxmorph', () => {
   for (const stem of stems) {
     it(`${stem}: with its pairing file`, arial(() => {
@@ -60,25 +71,56 @@ describe('reaction animation matches cdxmorph', () => {
     it(`${stem}: matched automatically`, arial(() => {
       const { doc, plan, r } = load(stem);
       const check = JSON.parse(readFileSync(DIR + stem + '.auto.json', 'utf8'));
-      buildSteps(doc, plan, r).forEach((s, i) => {
-        const ours = report(doc, s), want = theirs(check.stages[i]);
-        // siccanin step 3: we also pair the new ring's carbon cdxmorph leaves unpaired, which
-        // carries one more bond; everything else is the same
-        if (stem === 'siccanin sequence' && i === 2) {
-          expect(ours.breaking.every((b) => want.breaking.includes(b))).toBe(true);
-          expect(ours.forming.every((b) => want.forming.includes(b))).toBe(true);
-          return;
-        }
-        expect(ours).toEqual(want);
-      });
+      const byHand = JSON.parse(readFileSync(DIR + stem + '.check.json', 'utf8'));
+      // each step as cdxmorph matches it, or, in the steps named in BY_HAND, as the pairing file has it
+      buildSteps(doc, plan, r).forEach((s, i) => expect(report(doc, s)).toEqual(theirs((BY_HAND[stem]?.includes(i) ? byHand : check).stages[i])));
     }));
   }
 });
 
+describe('between the drawings', () => {
+  it('turns a ring over with its three double bonds always whole, wherever each drawing has them', arial(() => {
+    // salicylic acid's ring is drawn turned over from aspirin's, its double bonds in the other places
+    const { doc, plan, r } = load('Aspirin synthesis');
+    const [s] = buildSteps(doc, plan, r);
+    expect(s.opt.turn).toBeTruthy();
+    const nbrs = (k: string) => [...s.A.bonds.values()].filter((b) => b.b === k || b.e === k).length;
+    const ring = [...s.A.bonds].filter(([, b]) => nbrs(b.b) > 1 && nbrs(b.e) > 1 && s.A.nodes.get(b.b)!.element !== 8 && s.A.nodes.get(b.e)!.element !== 8);
+    expect(ring.length).toBe(7); // the ring's six bonds and the one to the acid's carbon
+    const doubled = (b: { order: number }) => b.order === 2;
+    expect(ring.filter(([, b]) => doubled(b)).length).toBe(3);
+    for (let i = 1; i < 20; i++) {
+      const F = frame(s.A, s.B, s.map, i / 20, s.opt);
+      const strokes = ring.map(([id]) => F.lines.filter((l) => l.grp === 'A' + id && l.alpha > 0.99).length);
+      expect(strokes.filter((n) => n === 2).length, `${i}/20`).toBe(3);
+      expect(strokes.filter((n) => n === 1).length, `${i}/20`).toBe(4);
+    }
+  }));
+
+  it('fades a wedge into the plain bond it becomes as the molecule turns', arial(() => {
+    const { doc } = readCdxml(readFileSync(DIR + 'turns/trans-decalone reduction.cdxml', 'utf8'));
+    // the wedged hydrogen's carbon in the flat drawing, and the same carbon of the chair, which gets one too
+    const [flat] = buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas));
+    const wedge = [...doc.bonds.values()].find((b) => b.display === 'wedge')!;
+    const chair = Number(flat.map.nmap.get(String(wedge.a1)));
+    const c = doc.atoms.get(chair)!;
+    doc.edit('Add H', () => { doc.addBond(chair, doc.addAtom(c.x, c.y - 10, 1).id); });
+    const [s] = buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas));
+    expect(s.kind).toBe('turn');
+    const of = (t: number) => frame(s.A, s.B, s.map, t, s.opt).lines.filter((l) => l.grp === 'A' + wedge.id).map((l) => l.alpha);
+    for (const t of [0.25, 0.5, 0.75]) {
+      const a = of(t), least = Math.min(...a), most = Math.max(...a);
+      expect(a.length).toBeGreaterThan(1);
+      expect(least).toBeGreaterThan(0);
+      expect(least + most).toBeCloseTo(1, 2);
+    }
+  }));
+});
+
 describe('saving the pairing', () => {
   it('keeps a step\'s pairing in the CDXML file', arial(() => {
-    const { doc, plan } = load('himbadine to GB29');
-    const [m] = readMapping(doc, readFileSync(DIR + 'himbadine to GB29.mapping.json', 'utf8'), 1);
+    const { doc, plan } = load('Wagner-Meerwein rearrangement');
+    const [m] = readMapping(doc, readFileSync(DIR + 'Wagner-Meerwein rearrangement.mapping.json', 'utf8'), 1);
     const arrow = plan.arrows[0]!;
     doc.edit('Animation pairing', () => doc.updateArrow(arrow, { morph: m }));
     const back = readCdxml(writeCdxml(doc)).doc;
@@ -92,8 +134,8 @@ describe('saving the pairing', () => {
   }));
 
   it('writes and reads cdxmorph mapping files in ChemDraw atom numbers', arial(() => {
-    const { doc } = load('siccanin sequence');
-    const text = readFileSync(DIR + 'siccanin sequence.mapping.json', 'utf8');
+    const { doc } = load('Hajos-Parrish sequence');
+    const text = readFileSync(DIR + 'Hajos-Parrish sequence.mapping.json', 'utf8');
     const steps = readMapping(doc, text, 5);
     const again = readMapping(doc, writeMapping(doc, steps), 5);
     expect(again).toEqual(steps);
@@ -197,7 +239,7 @@ describe('GIF', () => {
 });
 
 describe('turns in 3-D (an equivalency sign)', () => {
-  const T = DIR + 'turns/decalone addition';
+  const T = DIR + 'turns/trans-decalone reduction';
   it('reads the page as a turn and two reactions, as cdxmorph does', arial(() => {
     const { doc } = readCdxml(readFileSync(T + '.cdxml', 'utf8'));
     const check = JSON.parse(readFileSync(T + '.check.json', 'utf8'));
@@ -205,7 +247,7 @@ describe('turns in 3-D (an equivalency sign)', () => {
     expect(plan.groups.length).toBe(check.structures);
     expect(plan.kinds).toEqual(check.stages.map((s: { kind: string }) => s.kind));
     // the 3-D structures guide the two drawings below them and are not steps of their own
-    expect(plan.poses.map((p) => p?.length ?? 0)).toEqual([37, 37, 0, 0]);
+    expect(plan.poses.map((p) => p?.length ?? 0)).toEqual([27, 27, 0, 0]);
     const steps = buildSteps(doc, plan, new Renderer(noCanvas, noCanvas));
     const num = atomNumbers(doc);
     const n = (k: string) => num.get(Number(k))!;
@@ -215,7 +257,7 @@ describe('turns in 3-D (an equivalency sign)', () => {
     expect(turn.turn!.degrees).toBeCloseTo(want.rotation_deg, 1);
     turn.turn!.axis.forEach((v, i) => expect(v).toBeCloseTo(want.axis[i], 3));
     expect(turn.turn!.rmsd).toBeCloseTo(want.fit_rmsd_pt, 2);
-    expect(turn.turn!.notTurning).toBe(want.not_turning);
+    expect(turn.turn!.notTurning).toBe(want.not_turning ?? 0); // (left out of the report when none)
     // the same drawn atoms pair (cdxmorph lists them by its node ids; ours by AtomID)
     const ids = new Map<string, string>();
     for (const [id, v] of sourceAttr(doc, 'id')) ids.set(v, String(id));
@@ -223,6 +265,18 @@ describe('turns in 3-D (an equivalency sign)', () => {
     expect([...turn.map.nmap].map(([a, b]) => [n(a), n(b)]).sort()).toEqual(theirPairs);
     expect(stepSummary(turn).unpairedStart.map(n).sort()).toEqual(want.fading_out);
     steps.slice(1).forEach((s, i) => expect(report(doc, s)).toEqual(theirs(check.stages[i + 1])));
+  }));
+
+  it('counts the drawn atoms that its 3-D structure lacks', arial(() => {
+    const { doc } = readCdxml(readFileSync(T + '.cdxml', 'utf8'));
+    const steps = () => buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas));
+    // a methyl added to a CH₂ of the flat drawing only
+    const { A } = steps()[0];
+    const at = [...A.nodes.keys()].find((k) => [...A.bonds.values()].filter((b) => b.b === k || b.e === k).length === 2)!;
+    const c = doc.atoms.get(Number(at))!;
+    doc.edit('Add CH3', () => { doc.addBond(c.id, doc.addAtom(c.x, c.y + 14, 6).id); });
+    const [turn] = steps();
+    expect(turn.turn!.notTurning).toBe(1);
   }));
 
   it('starts on the first drawing and lands on the second', arial(() => {
@@ -239,7 +293,7 @@ describe('turns in 3-D (an equivalency sign)', () => {
   it('keeps the 3-D coordinates when the drawing is saved', () => {
     const { doc } = readCdxml(readFileSync(T + '.cdxml', 'utf8'));
     const again = readCdxml(writeCdxml(doc)).doc;
-    expect([...again.atoms.values()].filter((a) => a.xyz).length).toBe(74);
+    expect([...again.atoms.values()].filter((a) => a.xyz).length).toBe(54);
   });
 
   it('without the 3-D structures, carries the atoms across the page', arial(() => {
@@ -251,6 +305,6 @@ describe('turns in 3-D (an equivalency sign)', () => {
     const [turn] = buildSteps(doc, plan, new Renderer(noCanvas, noCanvas));
     expect(turn.turn).toBeUndefined();
     expect(turn.opt.place).toBeUndefined();
-    expect(stepSummary(turn).paired).toBe(12);
+    expect(stepSummary(turn).paired).toBe(11);
   }));
 });

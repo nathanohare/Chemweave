@@ -1,0 +1,39 @@
+{
+ "structures": 2,
+ "stages": [
+  {
+   "kind": "morph",
+   "from": "Wagner-Meerwein rearrangement #1",
+   "to": "Wagner-Meerwein rearrangement #2",
+   "atoms": "10 paired of 11 -> 10",
+   "bonds": "10 carried of 12 -> 11",
+   "shifts": 0,
+   "breaking": [
+    "6-7",
+    "9-10"
+   ],
+   "forming": [
+    "17-18"
+   ],
+   "unpaired_start": [
+    "10"
+   ],
+   "unpaired_product": [],
+   "mirrored_rings": []
+  }
+ ],
+ "crossings": {
+  "Wagner-Meerwein rearrangement #1": {
+   "drawn": 1,
+   "declared_by_chemdraw": 1,
+   "drawn_but_not_declared": 0,
+   "declared_but_not_drawn": 0
+  },
+  "Wagner-Meerwein rearrangement #2": {
+   "drawn": 1,
+   "declared_by_chemdraw": 1,
+   "drawn_but_not_declared": 0,
+   "declared_but_not_drawn": 0
+  }
+ }
+}

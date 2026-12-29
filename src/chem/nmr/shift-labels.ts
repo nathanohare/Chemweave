@@ -133,6 +133,17 @@ export function withoutGroupLabels(list: string, element: 'H' | 'C'): string {
     : list.replace(/(^\s{0,3}(?:[:=]\s{0,3})?(?:C\s{1,3})?|[,;]\s{0,3})((?:[nit]-?)?[A-Z][A-Za-z₂₃23=]{0,8}(?:[-‐‑–=≡][A-Za-z]{1,6})?)\s{0,3}\(\s{0,3}([−-]?\d{2,3}\.\d{1,3})\s{0,3}(?:ppm\s{0,3})?(?:,(?!\s{0,3}[−-]?\d{1,3}(?:\.\d|,\d{1,2}\s{0,3}[,;)]))((?:[^()]|\([^()]{0,40}\)){1,120}))?\)/g, item);
 }
 
+/** A range of carbon shifts with the same label after each end, "14.1 C to 14.3 C", as one with none, "14.1–14.3": as an item of the list, with ends at
+ *  most 1 ppm apart, as a range of temperatures is wider. A minus glued to the second number, "1.2 CH3 −0.5 CH3", joins none. */
+export const withoutRangeLabels = (list: string): string => (!/\dC|\d\s{1,3}C/.test(list) ? list : list.replace(/(\d{1,3}\.\d{1,3})\s{0,3}C(q|H[23]?)?(?:\s{0,3}(?:[‐‑‒–—]\s{0,3}|to\s{1,3})|\s{1,3}[-−]\s{1,3}|[-−])(\d{1,3}\.\d{1,3})\s{0,3}C(q|H[23]?)?(?=\s{0,3}(?:[,;(]|\.?\s{0,3}$|\.\s)|\s{1,3}\d)/g,
+  (w: string, a: string, one: string | undefined, b: string, two: string | undefined, at: number, all: string) =>
+    (one === two && Math.abs(Number(a) - Number(b)) <= 1 && /(?:^\s{0,3}(?:δ\s{0,3})?(?:C(?=[\s:=]))?\s{0,3}[:=]?|\d[^\d,;]{0,80}[,;])\s{0,3}(?:and\s{1,3})?$/.test(all.slice(Math.max(0, at - 90), at)) ? `${a}–${b}` : w)));
+
+/** Whether what stands in the square brackets after a carbon's shift is bare numbers, "170.5 [9.8]": taken for its protons' shifts, as in "[H-2, 3.4]", they may
+ *  as well be a carbon's, so a reader says that it read none of them. */
+const BARE_NUMBERS = /^\s{0,3}\d{1,3}\.\d{1,3}(?:\s{0,3}[,;]\s{0,3}\d{1,3}\.\d{1,3}){0,8}\s{0,3}(?:ppm\s{0,3})?$/;
+export const bareNumbers = (inside: string): boolean => BARE_NUMBERS.test(inside);
+
 /** A peak list, from just after its δ (`afterDelta`) or with none, without the heading's H or C and without its atom labels before a
  *  shift: "C7 – 6.8" of a δC is a range, "C1 – 171.36" none. A label in brackets, or in a peak's, stays. */
 export function withoutShiftLabels(data: string, afterDelta: boolean): string {
