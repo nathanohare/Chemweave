@@ -1736,8 +1736,8 @@ class CdxmlWriter {
     const heavy = (!a.group || readAsWritten(diatomic ?? labelGraph(label, bonds), g)) && g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el') && !donations.size && ![...joins.values()].some((j) => j.dative);
     // (O2, O3 or N2 typed with its − on it, with no bonds: every atom of the ion, as with the charge beside it)
     if (heavy && this.typedChain(n, a, label, donations)) return;
-    // (H2+, H2− and H3+ are more than one atom: not one hydrogen with that charge)
-    if (heavy && /^[HDT]\d[+\-−]$/.test(label.trim())) { n.removeAttribute('Element'); n.setAttribute('NodeType', 'Unspecified'); return; }
+    // (H2+, H2− and H3+ are more than one atom: not one hydrogen with that charge, as H1+ is)
+    if (heavy && /^[HDT][02-9][+\-−]$/.test(label.trim())) { n.removeAttribute('Element'); n.setAttribute('NodeType', 'Unspecified'); return; }
     if (heavy) {
       // e.g. "NH" typed as a label: an element with its hydrogens
       n.setAttribute('Element', String(g.atoms[0].z));
@@ -1754,6 +1754,8 @@ class CdxmlWriter {
       // (not an O−, C− or N+ on its own with no hydrogens written: with its charge beside it, it is read as hydroxide, methanide or ammonium)
       const bare = !(this.doc.adj.get(a.id) ?? []).length && gainsHydrogens(g.atoms[0]);
       if (!a.charge && g.atoms[0].charge && !bare) n.setAttribute('Charge', String(g.atoms[0].charge));
+      // (D and T by their mass, for a program that goes by the element and not the text; not an atom of either all alone, which with a mass beside it reads as HD)
+      if (g.atoms[0].iso && !a.isotope && (g.atoms[0].charge || a.charge || (this.doc.adj.get(a.id) ?? []).length)) n.setAttribute('Isotope', String(g.atoms[0].iso));
       return;
     }
     // (a CO on a metal is carbon monoxide giving its lone pair, C⁻≡O⁺ with no hydrogen, as the molfile
