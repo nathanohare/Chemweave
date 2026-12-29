@@ -65,11 +65,12 @@ function subDoc(doc: Doc, keep: (kind: 'atom' | 'caption' | 'arrow' | 'shape', i
   d.style = doc.style;
   d.background = doc.background;
   d.textStyles = doc.textStyles;
-  d.stereo = frozenStereo(doc.stereo, doc.atoms.keys(), doc.bonds.keys(), true);
   const atoms = c.atoms.filter((a) => keep('atom', a.id)).map((a) => (strip?.atoms.has(a.id) ? { ...a, highlight: undefined, hl: undefined } : a));
-  const ids = new Set(atoms.map((a) => a.id));
+  const ids = new Set(atoms.map((a) => a.id)), bonds = c.bonds.filter((b) => ids.has(b.a1) && ids.has(b.a2));
+  // (of its own atoms and bonds only: a slide has a copy for each part that moves)
+  d.stereo = frozenStereo(doc.stereo, ids, bonds.map((b) => b.id), true);
   d.restoreContents({
-    atoms, bonds: c.bonds.filter((b) => ids.has(b.a1) && ids.has(b.a2)).map((b) => (strip?.bonds.has(b.id) ? { ...b, highlight: undefined, hl: undefined } : b)),
+    atoms, bonds: bonds.map((b) => (strip?.bonds.has(b.id) ? { ...b, highlight: undefined, hl: undefined } : b)),
     captions: c.captions.filter((x) => keep('caption', x.id)), arrows: c.arrows.filter((x) => keep('arrow', x.id)), shapes: c.shapes.filter((x) => keep('shape', x.id)),
   });
   return d;

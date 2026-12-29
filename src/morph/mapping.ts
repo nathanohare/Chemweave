@@ -358,14 +358,15 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, pairs by its bonds, however it is drawn)
     const known = forced.size ? null : acylTransfer(P, B, nmap) ?? acetal(P, B, nmap);
     // (an atom named by a pair, shift or slide set by hand keeps its molecule where it is)
-    const found = known ?? isomersApart(P, B, eachToItsOwn(P, B, nmap, forced), new Set(named));
-    nmap = notCrossed(P, B, found, forced);
-    // (a slide or shift set by hand on the pairing as it was found, which has no place in this one, keeps that one)
+    // (a slide or shift set by hand on the pairing as it was found, which has no place in a later one, keeps that one)
     // (nor has a slide off a bond that would still be double)
-    if ((cfg.slides?.length || cfg.shifts?.length) && nmap !== found) {
-      const now = withTurned(P, B, nmap), before = withTurned(P, B, found);
-      if ((!fits(cfg, A, B, now) || stillDouble(cfg, B, now) > stillDouble(cfg, B, before)) && fits(cfg, A, B, before)) nmap = found;
-    }
+    const unlessMoved = (was: NodeMap, next: NodeMap): NodeMap => {
+      if ((!cfg.slides?.length && !cfg.shifts?.length) || next === was) return next;
+      const now = withTurned(P, B, next), before = withTurned(P, B, was);
+      return (!fits(cfg, A, B, now) || stillDouble(cfg, B, now) > stillDouble(cfg, B, before)) && fits(cfg, A, B, before) ? was : next;
+    };
+    const found = known ? unlessMoved(nmap, known) : isomersApart(P, B, unlessMoved(nmap, eachToItsOwn(P, B, nmap, forced)), new Set(named));
+    nmap = unlessMoved(found, notCrossed(P, B, found, forced));
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
   return withMoves(cfg, A, B, nmap);
