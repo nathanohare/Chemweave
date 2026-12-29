@@ -419,7 +419,7 @@ import type { LiveProject as LiveProjectT } from './si/share/live';
 import type { Got as SiGotT, Saved as SiSavedT } from './si/share/session';
 import type { SharedFile as SharedFileT, Said as SiSaidT } from './ui/si-share';
 import { allowSiRead, type SiAccess } from './ui/doc-si';
-import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts, stepArrowNotes } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts, stepArrowNotes, arrowWords } from './io/chem-formats';
 import { askLabelClash, askStereoGroups, groupAnswer, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
 import { askNumberConflicts } from './ui/number-conflicts';
 import { cellName, colOf, rowOf } from './sheet/refs';
@@ -4948,7 +4948,9 @@ async function assistantItems(): Promise<SendItem[] | null> {
       const text = ofPolymer.size || !species.every((r) => r.smiles)
         ? `reactants: ${alone('Starting material')}; reagents: ${alone('Reagent')}; products: ${alone('Product')}`
         : reactionSmiles({ reactants: ofRole('Starting material'), agents: ofRole('Reagent'), products: ofRole('Product') }, true);
-      lines.push(`Step ${i + 1}: ${text}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}`);
+      // (a no-go or equilibrium step reads as an ordinary reaction without its arrow)
+      const arrow = arrowWords(step.arrow);
+      lines.push(`Step ${i + 1}: ${text}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}${arrow ? `  (arrow: ${arrow})` : ''}`);
     }
     items.push({ id: 'scheme', label: steps.length === 1 ? 'the reaction step as reaction SMILES, with its conditions' : `the scheme's ${steps.length} steps as reaction SMILES, with their conditions`, text: [...lines, ...polymerNotes].join('\n'), on: !picked.length });
   }
@@ -5369,12 +5371,12 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   // (bonds an RXN file has no type for, said as Save As RXN and Copy as Molfile Text say them; V3000 is said above)
   const lost = as === 'rxn' ? molNoteSentences(rows.flatMap((r) => (r.molNotes ? [r.molNotes] : [])), { v3000: false }).map((s) => ` ${s}`).join('') : '';
   // (a no-go, dashed or equilibrium arrow too, which would be pasted elsewhere as an ordinary reaction: said as Save As RXN says it)
-  const arrow = (as === 'rxn' ? stepArrowNotes(got.step.arrow) : []).map((n) => ` ${n[0].toUpperCase()}${n.slice(1)}.`).join('');
+  const arrow = stepArrowNotes(got.step.arrow, as === 'rxn' ? undefined : 'a reaction SMILES').map((n) => ` ${n[0].toUpperCase()}${n.slice(1)}.`).join('');
   // (an RXN file has a polymer as one unit with its ends, which is said; a reaction SMILES says which atoms repeat)
   const polymers = as === 'rxn' ? rows.filter((r) => r.polymer) : [];
   // (by its name in the drawing, never by the formula of one unit with its ends)
   const units = polymersInOneUnit(polymers.map((r) => (r.name === r.formula ? '' : r.name)));
-  await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}`
+  await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}${arrow}`
     : why ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold ${why}.${units}${lost}${left}${arrow}` : `Copied the reaction as an RXN file.${units}${lost}${left}${arrow}`);
 }
 
@@ -12897,7 +12899,7 @@ async function doneCellStructure(): Promise<void> {
   finishCellStructure(true);
 }
 
-function editCellStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style: DocStyle = sheetStyle(), inPlace?: InPlace, area?: () => DOMRect | null, beside?: HTMLElement | null): void {
+function editCellStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style: DocStyle = sheetStyle(), inPlace?: InPlace, area?: () => DOMRect | null, beside?: HTMLElement | null, box?: string): void {
   finishCellStructure(true);
   // (the tab the drawing area is for: a canvas live beside a document in split screen, once
   // clicked, rather than the document; asked before cellEdit is set, which gives the keys back)
@@ -12925,7 +12927,7 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   editor.finishUnfinished();
   doc.swap(drawing);
   // the drawing beside (split view) waits in `drawing`, its zoom kept for after
-  cellEdit = { done, from: contents, saved: drawing, view: { ...renderer.view }, owner: boxOwners.open(owner, title, contents) };
+  cellEdit = { done, from: contents, saved: drawing, view: { ...renderer.view }, owner: boxOwners.open(owner, title, contents, box) };
   ws.aside = ws.pane ? drawing : null;
   // (the tab showing has the keys again while the structure is drawn: File ▸ AutoSave shows its own)
   tickAutoSave();
@@ -13421,7 +13423,7 @@ function loadSiMode(): Promise<SiMode> {
         const form = d ? polymerForm(d, [...d.atoms.keys()]) : null;
         return form ? polymerFrom(form) : undefined;
       },
-      editStructure: (contents, title, done, style) => editCellStructure(contents, title, done, style ?? siStyleNow()),
+      editStructure: (contents, title, done, style, place) => editCellStructure(contents, title, done, style ?? siStyleNow(), undefined, undefined, undefined, place),
       chooseDrawingStyle: async (current, note) => {
         const got = await editDrawingStyle({
           current, own: ownStyles, kindPlural: 'SI projects', where: 'this SI project', isDefault: false, hasStructures: false, noForNew: true, note,

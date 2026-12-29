@@ -3,6 +3,7 @@
 // many imaginary frequencies there are (one: a transition state), the level of theory from the
 // route line or input, and the last geometry. Read from the plain text the programs write.
 
+import { maxOf } from '../io/min-max';
 import { SYMBOLS } from './elements';
 import { COVALENT } from './crystal';
 import { baseName } from '../io/path-name';
@@ -652,10 +653,10 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
     const g = groups.find((x) => sameBonding(x.atoms, x.pairs, atoms, pairs));
     if (g) g.members.push(i); else groups.push({ atoms, pairs, members: [i] });
   }
-  const best = groups.reduce<(typeof groups)[number] | undefined>((x, g) => (!x || g.members.length > x.members.length || (g.members.length === x.members.length && Math.max(...g.members) > Math.max(...x.members)) ? g : x), undefined);
+  const best = groups.reduce<(typeof groups)[number] | undefined>((x, g) => (!x || g.members.length > x.members.length || (g.members.length === x.members.length && g.members.at(-1)! > x.members.at(-1)!) ? g : x), undefined);
   const chosen = new Set([...(best?.members ?? []), ...ofFormula.filter(({ i }) => i === loose).map(({ i }) => i)]);
   const kept = all.map((p, i) => ({ p, i })).filter(({ p, i }) => (p.atoms.length ? chosen.has(i) : maybe(p)));
-  const other = all.map((_, i) => i + 1).filter((n) => !kept.some((k) => k.i + 1 === n));
+  const keptAt = new Set(kept.map((k) => k.i)), other = all.flatMap((_, i) => (keptAt.has(i) ? [] : [i + 1]));
   const parts = kept.map((k) => k.p);
   const no = (k: number) => kept[k].i + 1;
   // the energy: the last job's at a correlated level (MP2, CCSD(T), a composite…) if there is one,
@@ -664,7 +665,7 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   // with its correlated method (its FINAL SINGLE POINT ENERGY is at it already), so there the last job's is
   // taken: a TD-DFT job never goes before a coupled-cluster one after it.
   const rank = (p: QmResult) => (p.scf === null ? -1 : p.energyFrom && p.program !== 'ORCA' ? 1 : 0);
-  const top = Math.max(...parts.map(rank));
+  const top = maxOf(parts.map(rank));
   const eAt = parts.map((p) => rank(p) === top && top >= 0).lastIndexOf(true);
   const eIdx = eAt >= 0 ? eAt : parts.length - 1;
   const e = parts[eIdx];
@@ -677,7 +678,9 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   // job, whose own (0 K) based values give no thermal correction, if there is one)
   // (and at the energy's geometry: not frequencies run before a job that moves the atoms, up to the energy's own,
   // nor at coordinates that differ from the energy's, in a job before it or after it)
-  const moveBetween = (i: number): number => parts.findIndex((p, k) => k > i && k <= eIdx && !!p.movesGeometry);
+  const nextMove: number[] = [];
+  for (let k = parts.length - 1, next = -1; k >= 0; k--) { nextMove[k] = next; if (k <= eIdx && parts[k].movesGeometry) next = k; }
+  const moveBetween = (i: number): number => nextMove[i];
   const onState = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e));
   const change = parts.map((p) => geometryChange(p.atoms, e.atoms));
   const fits = onState.map((f, i) => f && moveBetween(i) < 0 && (change[i] ?? Infinity) <= OTHER_GEOMETRY);
@@ -1136,10 +1139,13 @@ function readOrca(text: string, name: string): QmResult {
   // (each input's formula worked out once, however many banners name it)
   const made: ReturnType<typeof orcaMade>[] = [];
   const madeOf = (k: number, own: string) => { const m = made[k] ??= orcaMade(inputs[k] ?? [], ''); return m.made ? m : orcaMade([], own); };
+  // (each input's block, or the last one before it)
+  const lastBlock: typeof blocks = [];
+  for (const b of blocks) lastBlock.push(b ?? lastBlock.at(-1) ?? null);
   return combineJobs(jobs.map((j, at) => {
     const k = Math.max(0, Math.min(j.n - 1, theories.length - 1));
     // (a job without a block of its own that prints excited states has the block of a job before it)
-    const from = blocks.slice(0, k + 1).reverse().find((b) => b) ?? null;
+    const from = lastBlock[k] ?? null;
     const one = readOrcaJob(j.text, name, theories[k], unfinished && at === jobs.length - 1);
     return { ...orcaExcited(one, j.text, blocks[k], from), ...(one.atoms.length ? {} : madeOf(k, j.text)), ...states[k], ...(moves[k] ? { movesGeometry: true } : {}) };
   }), unfinished);

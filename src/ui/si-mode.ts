@@ -164,7 +164,7 @@ export interface SiModeHost {
   /** A polymer's own SMILES and repeat unit, as the Compound Library keeps it; undefined for a structure that isn't one, null for one the engine couldn't write. */
   polymer?(molfile: string): Promise<{ smiles: string; unit: string; parts: string } | null | undefined>;
   /** Draw a structure with the drawing tools, in `style` (else the project's); `done` gets it (null: cancelled). */
-  editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
+  editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle, place?: string): void;
   /** A drawing as an SVG picture and as CDXML (to draw it again), in `style` (else the project's); null when empty. */
   drawingFiles(d: Contents | Doc, style?: DocStyle): { svg: string; cdxml: string } | null | Promise<{ svg: string; cdxml: string } | null>;
   /** A drawing as an SVG right away, for showing on screen only (never a file: a cropped picture is whole in it). */
@@ -1818,7 +1818,7 @@ export class SiMode {
       pictureOf: (m) => this.host.pictureOf(m),
       // (display only, so the quick drawing: drawingFiles is a Promise when a cropped picture is in it)
       drawingSvg: (c) => { if (this.host.drawingSvgNow) return this.host.drawingSvgNow(c); const f = this.host.drawingFiles(c); return f && !(f instanceof Promise) ? f.svg : null; },
-      editStructure: (c, t, done) => this.draw(c, t, done),
+      editStructure: (c, t, done, place) => this.draw(c, t, done, undefined, place),
       readClipboard: () => this.host.readClipboard(),
       idOf: (c) => this.idOf(c),
       chosen: (x) => { if (x === this.schemePage) this.schemeShown(x); },
@@ -7309,11 +7309,11 @@ export class SiMode {
   /** Something typed since it was last all saved (commitAll), when that was, and whether a character is being composed. */
   /** Structures of the project being drawn in the editor: they go into a page that others' changes would replace. */
   private drawings = 0;
-  private draw(contents: Parameters<SiModeHost['editStructure']>[0], title: string, done: Parameters<SiModeHost['editStructure']>[2], style?: Parameters<SiModeHost['editStructure']>[3]): void {
+  private draw(contents: Parameters<SiModeHost['editStructure']>[0], title: string, done: Parameters<SiModeHost['editStructure']>[2], style?: Parameters<SiModeHost['editStructure']>[3], place?: string): void {
     this.drawings++;
     let isOver = false;
     const over = (): void => { if (!isOver) { isOver = true; this.drawings--; } };
-    try { this.host.editStructure(contents, title, (got) => { over(); done(got); }, style); } catch (e) { over(); throw e; }
+    try { this.host.editStructure(contents, title, (got) => { over(); done(got); }, style, place); } catch (e) { over(); throw e; }
   }
   /** Others' changes are being put in the project shown, or in another tab's. */
   isTakingIn = false;

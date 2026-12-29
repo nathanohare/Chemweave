@@ -287,11 +287,20 @@ const picturesOf = (entry: unknown): string[] => {
 };
 /** X-ray structures under one compound in the order they print: their anchor_order, then their names. */
 const anchorOrder = (s: SiSection): number => (Number.isSafeInteger(s.data.anchor_order) ? (s.data.anchor_order as number) : 0);
-/** `x` in `list` again, after the nearest of those before it in `was` that is still there (first when none is). */
+/** `x` in `list` again, after the nearest of those before it in `was` that is still there; when none is, before the nearest of those after it, or first. */
 const putAfter = <T>(list: T[], was: readonly T[], x: T): void => {
-  const before = was.slice(0, was.indexOf(x)).reverse().find((y) => list.includes(y));
-  list.splice(before === undefined ? 0 : list.indexOf(before) + 1, 0, x);
+  const i = was.indexOf(x), there = (y: T) => list.includes(y), before = was.slice(0, i).reverse().find(there), next = before === undefined ? was.slice(i + 1).find(there) : undefined;
+  list.splice(before !== undefined ? list.indexOf(before) + 1 : next !== undefined ? list.indexOf(next) : 0, 0, x);
 };
+/**
+ * `x` in `list` among those it stood between (`siblings`: their IDs then, with its own): others can have been moved, put in or taken out
+ * since. Where none of them is there, or it isn't known, at the number `at` it had (null: at the end).
+ */
+export function putAmong<T>(list: T[], x: T, idOf: (x: T) => string, siblings: readonly string[], at: number | null): void {
+  const id = idOf(x), was = siblings.map((y) => (y === id ? x : list.find((z) => idOf(z) === y)));
+  if (siblings.includes(id) && was.some((y) => y !== undefined && y !== x)) putAfter<T | undefined>(list, was, x);
+  else list.splice(at === null ? list.length : Math.max(0, Math.min(at, list.length)), 0, x);
+}
 const byAnchorOrder = (a: SiSection, b: SiSection): number => anchorOrder(a) - anchorOrder(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 /** Files written for a change that could not be saved yet: each with what was written, as another program can write one meanwhile. */
@@ -1232,9 +1241,9 @@ export class SiProject {
    * `index` among the sections of `parentId` (the top level when that is gone or can't hold it),
    * save, and read the project again. Gives a note when it went to the top level instead.
    */
-  restoreTreeNode(node: Json, parentId: string | null, index: number | null): Promise<string> { return this.exclusive(() => this.restoreTreeNodeNow(node, parentId, index)); }
+  restoreTreeNode(node: Json, parentId: string | null, index: number | null, siblings: readonly string[] = []): Promise<string> { return this.exclusive(() => this.restoreTreeNodeNow(node, parentId, index, siblings)); }
 
-  private async restoreTreeNodeNow(node: Json, parentId: string | null, index: number | null): Promise<string> {
+  private async restoreTreeNodeNow(node: Json, parentId: string | null, index: number | null, siblings: readonly string[]): Promise<string> {
     this.checkWritable();
     const tree = await this.treeToSave();
     const find = (ns: Json[], id: string): Json | null => {
@@ -1249,7 +1258,6 @@ export class SiProject {
       if (ok) list = ((parent.children as Json[] | undefined) ?? (parent.children = [])) as Json[];
       else note = ' Its parent section no longer exists, so it was put at the top level.';
     }
-    const at = note || index === null ? list.length : Math.max(0, Math.min(index, list.length));
     // (it, or some of its sub-sections, may be there already, when only a part stayed in the Trash: each goes back under the one it was in)
     const kids = (n: Json): Json[] => (Array.isArray(n.children) ? (n.children as Json[]) : []);
     const takeOut = (ns: Json[], id: string): Json | null => {
@@ -1262,7 +1270,10 @@ export class SiProject {
       return now;
     };
     const there = find(tree, str(node.id));
-    if (there) joined(there, node); else list.splice(at, 0, kids(node).length ? withKids(node) : node);
+    if (there) joined(there, node); else {
+      const whole = kids(node).length ? withKids(node) : node;
+      putAmong(list, whole, (x) => str(x.id), note ? [] : siblings, note ? null : index);
+    }
     await this.writeSettings(tree);
     await this.reloadNow();
     return note;
@@ -1719,7 +1730,7 @@ export class SiProject {
     const find = (ns: Json[]): Json | null => { for (const n of ns) { if (n.id === s.id) return n; const got = find((n.children as Json[]) ?? []); if (got) return got; } return null; };
     const tree = find(this.mergeTree(this.treeJson(this.top), this.savedTree)) ?? this.treeJson([s])[0] ?? { id: s.id };
     const entry = await this.moveToTrash(all.map((x) => x.folder), 'section', s.name, {
-      section_id: s.id, type: s.type, original_index: index, parent_id: s.parentId ?? '', tree, subsections: all.length - 1,
+      section_id: s.id, type: s.type, original_index: index, siblings: list.map((x) => x.id), parent_id: s.parentId ?? '', tree, subsections: all.length - 1,
       ...(anchoredTo ? { anchored_to: anchoredTo } : {}),
     });
     if (index >= 0) list.splice(index, 1);
@@ -1801,7 +1812,7 @@ export class SiProject {
     const index = s.items.indexOf(k), had = [...s.items], order = s.data.compound_order;
     const folders = k.children.map((c) => c.folder);
     const entry = await this.moveToTrash([k.folder, ...folders], 'scheme', str(k.data.name) || 'Scheme', {
-      scheme_id: k.id, section_id: s.id, section_name: s.name, original_index: index, children: folders.map(nameOf),
+      scheme_id: k.id, section_id: s.id, section_name: s.name, original_index: index, siblings: had.map((x) => x.id), children: folders.map(nameOf),
     });
     if (index >= 0) s.items.splice(index, 1);
     this.gone.add(k);
@@ -2393,7 +2404,7 @@ export class SiProject {
     const path = join(s.folder, GP_DIR, `${safeFilename(gpId)}.txt`);
     if (!(await this.folder.exists(path))) await this.folder.writeText(path, '');
     const list = s.data.general_procedures as Json[];
-    const entry = await this.moveToTrash([path], 'gp', str(gp.name) || 'General procedure', { section_id: s.id, section_name: s.name, gp: cloneJson(gp), index: list.indexOf(gp) });
+    const entry = await this.moveToTrash([path], 'gp', str(gp.name) || 'General procedure', { section_id: s.id, section_name: s.name, gp: cloneJson(gp), index: list.indexOf(gp), siblings: list.map((x) => str(x.id)) });
     try { await this.savedOr([[s.data, ['general_procedures']]], () => { list.splice(list.indexOf(gp), 1); }, () => this.saveSection(s)); } catch (e) {
       // (still listed: its text comes back out of the Trash)
       if (entry && this.generalProcedure(gpId)) await this.untrash(entry, path);
@@ -3683,7 +3694,7 @@ export class SiProject {
     const entry = join(TRASH_DIR, stamp + newId('t').slice(2));
     const info: Json = {
       kind: 'compound', name: compoundName(c) || 'unnamed compound', item: nameOf(c.folder), deleted_at: localIso(now), deleted_by: this.byName,
-      compound_id: c.id, section_id: s.id, section_name: s.name, scheme_id: k?.id ?? '', original_index: index,
+      compound_id: c.id, section_id: s.id, section_name: s.name, scheme_id: k?.id ?? '', original_index: index, siblings: where.list.map((x) => x.id),
     };
     // A scheme page's box that showed it keeps a copy of its structure and picture.
     const editorBefore = k ? cloneJson(k.data.editor) : undefined;

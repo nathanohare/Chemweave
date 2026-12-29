@@ -22,6 +22,7 @@ import { bookmarkPara } from '../document/bookmarks';
 import { askEquation } from './equation-dialog';
 import { askLink, followLink, linkMenuLines, linkTip, type LinkPlace } from './links-ui';
 import { LINK_COLOUR, linkAt, linkAtPoint } from '../links';
+import { textsUnder } from '../document/text-under';
 import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
@@ -2196,7 +2197,18 @@ export class SiPreview {
     const f = this.file;
     if (!f) return null;
     const p = this.view.toDoc(e.clientX, e.clientY);
-    return linkAtPoint(f.layout().text, f.t.runs, p.x, p.y)?.link ?? null;
+    return this.boxedLinkAt(e) ?? linkAtPoint(f.layout().text, f.t.runs, p.x, p.y)?.link ?? null;
+  }
+
+  /** The link under a pointer in a table's cell, a text box or a note, which are not typed in here, or null. */
+  private boxedLinkAt(e: MouseEvent): string | null {
+    const f = this.file;
+    if (!f) return null;
+    for (const u of textsUnder(f.t, f.layout(), this.view.toDoc(e.clientX, e.clientY))) {
+      const link = linkAtPoint(u.lay, u.runs, u.x, u.y)?.link;
+      if (link) return link;
+    }
+    return null;
   }
 
   /** The equation (its object's id) at `at` or just before it, or null. */
@@ -2220,6 +2232,13 @@ export class SiPreview {
   private textMenu(e: MouseEvent): void {
     const at = this.offsetAt(e);
     if (at === null || !this.file) return;
+    const boxed = this.boxedLinkAt(e);
+    if (boxed) {
+      e.preventDefault();
+      this.ta.focus({ preventScroll: true });
+      showContextMenu(e.clientX, e.clientY, linkMenuLines(boxed), { run: () => {} });
+      return;
+    }
     const link = this.linkAtPointer(e), eq = this.equationUnder(at);
     if (!link && eq === null) return;
     e.preventDefault();

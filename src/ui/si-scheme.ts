@@ -37,7 +37,8 @@ export interface SiSchemeHost {
   pictureOf(mol: string): string | null;
   /** A drawing as SVG markup (its size in points). */
   drawingSvg(c: Contents): string | null;
-  editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void): void;
+  /** `place`: the box it is drawn in, where its title names no one place (BoxOwners). */
+  editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, place?: string): void;
   readClipboard(): Promise<Pasted>;
   idOf(c: SiCompound): string;
   /** A box or step was picked: the Scheme tab shows what it can do. */
@@ -494,13 +495,13 @@ export class SiSchemePage {
         if (!b) return;
         const mol = await E.boxMol(p, k, b);
         const c = E.boxCompound(k, b);
-        this.host.editStructure(mol ? this.host.contentsOf(mol) : null, c ? `${this.host.idOf(c)} ${compoundName(c)}`.trim() : str(b.label) || 'Scheme structure', (got) => {
+        this.host.editStructure(mol ? this.host.contentsOf(mol) : null, c ? `${this.host.idOf(c)} ${compoundName(c)}`.trim() : str(b.label) ? `${str(b.label)} (Scheme)` : 'Scheme structure', (got) => {
           if (!got) return;
           if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
           const m = this.host.molfileOf(got);
           if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
           void this.putStructure('Draw Structure', str(b.id), m.molblock, mol, !!c, m.notes ?? []);
-        });
+        }, c ? undefined : `box ${str(b.id)} of ${k.id}`);
         return;
       }
       case 'paste': {

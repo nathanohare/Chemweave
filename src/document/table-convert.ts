@@ -263,7 +263,8 @@ function trackedAs(r: TextRun, rev: string): TextRun {
   const change = parseRev(rev), own = parseRev(r.rev);
   if (!change || !own) return { ...r, rev };
   // (what someone else had taken out before is theirs, as in a Word file: docx-write.ts trackedTable)
-  if (change.kind === 'del' && own.kind === 'del') return r;
+  // (in a table that was itself put in first, that goes with it: Reject All takes the text away with the table)
+  if (change.kind === 'del' && own.kind === 'del') return change.over && !own.over ? { ...r, rev: revText({ ...own, over: change.over }) } : r;
   if (change.kind === 'ins') return own.kind === 'ins' ? r : r.text.includes('\n') ? { ...r, rev } : { ...r, text: '' };
   const over = { author: own.author, date: own.date };
   return { ...r, rev: change.over ? rev : revText({ kind: 'del', author: change.author, date: change.date, over }) };

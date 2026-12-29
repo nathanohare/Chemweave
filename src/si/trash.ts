@@ -16,7 +16,7 @@ import { parsePyJson, dumpPyJson } from './pyjson';
 import { newFilename, newId, safeFilename } from './ids';
 import { withOwnIds } from './table-ids';
 import { tableFile } from './tables';
-import { ChangedOutsideError, COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TEXT_CONTENT_FILE, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type Made, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
+import { ChangedOutsideError, COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TEXT_CONTENT_FILE, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, putAmong, removedFieldsOf, valuesOf, type Json, type Made, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
 import { isAppFile } from './folder';
 import { editorData, findStep, savedOr, START, syncChildren } from './scheme-edit';
 import { fieldDef } from './fields';
@@ -48,6 +48,10 @@ const indexOf = (info: Json, key = 'original_index'): number | null => {
   const n = Number(info[key]);
   return info[key] !== null && info[key] !== '' && Number.isInteger(n) ? n : null;
 };
+/** Put `x` back in a list among those it stood between when it went to the Trash (`siblings`: their IDs then), or at the number `at` it had, which is all an older Trash item says (null: at the end). */
+function putBack<T>(list: T[], x: T, idOf: (x: T) => string, info: Json, at: number | null): void {
+  putAmong(list, x, idOf, names(info, 'siblings'), at);
+}
 /** A file name's extension, with its dot ('' for none, and for a name that only starts with one). */
 const extOf = (name: string): string => { const dot = name.lastIndexOf('.'); return dot > 0 ? name.slice(dot) : ''; };
 /** `name`, or when a file or folder in `dir` has it, `name` with " (2)" and so on, cut to a length every disk can hold (`others`: as newFilename). */
@@ -215,7 +219,7 @@ const RESTORE: Record<string, Restore> = {
       });
     }
     const note = await orBack(p, moves, async () => {
-      try { return await p.restoreTreeNode(tree, str(e.info.parent_id) || null, indexOf(e.info)); } catch (err) {
+      try { return await p.restoreTreeNode(tree, str(e.info.parent_id) || null, indexOf(e.info), names(e.info, 'siblings')); } catch (err) {
         // (it goes back to the Trash as it was there: still under its compound)
         await asKept().catch(() => {});
         throw err;
@@ -239,11 +243,11 @@ const RESTORE: Record<string, Restore> = {
     const at = pageGone ? null : indexOf(e.info);
     if (k && k.kind === 'scheme') {
       const order = Array.isArray(k.data.children) ? (k.data.children as unknown[]).filter((x): x is string => typeof x === 'string' && x !== cid) : [];
-      order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, cid);
+      putBack(order, cid, (x) => x, e.info, at);
       await orBack(p, [[join(folder, item), dest]], () => p.saveOrder(k, order));
     } else {
       const order = s.items.map((x) => x.id).filter((x) => x !== cid);
-      order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, cid);
+      if (pageGone) order.push(cid); else putBack(order, cid, (x) => x, e.info, at);
       await orBack(p, [[join(folder, item), dest]], () => p.saveOrder(s, order));
     }
     await p.reload();
@@ -280,7 +284,7 @@ const RESTORE: Record<string, Restore> = {
     const kid = str(data.id) || str(e.info.scheme_id) || item.split('_')[0];
     const order = s.items.map((x) => x.id).filter((x) => back || x !== kid);
     const at = indexOf(e.info);
-    if (!back) order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, kid);
+    if (!back) putBack(order, kid, (x) => x, e.info, at);
     // (the compounds of a page that is back go where they were among those that stayed: their numbers go by that order)
     const ids = new Map<string, string>(back ? page.children.map((c) => [c.folder.slice(c.folder.lastIndexOf('/') + 1), c.id]) : []);
     if (back) for (const n of moving) ids.set(n, str((await readTrashedJson(p, join(folder, n, COMPOUND_FILE))).id) || n.split('_')[0]);
@@ -314,8 +318,7 @@ const RESTORE: Record<string, Restore> = {
     await orBack(p, [[join(folder, item), text]], () => p.changeSection(s, ['general_procedures'], () => {
       if (!Array.isArray(s.data.general_procedures)) s.data.general_procedures = [];
       const list = s.data.general_procedures as Json[];
-      const at = indexOf(e.info, 'index');
-      list.splice(at === null ? list.length : Math.max(0, Math.min(at, list.length)), 0, gp);
+      putBack(list, gp, (x) => str(x.id), e.info, indexOf(e.info, 'index'));
     }));
     return `Restored “${str(gp.name)}” to “${s.name}”.`;
   },

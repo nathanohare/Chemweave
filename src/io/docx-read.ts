@@ -4073,9 +4073,10 @@ class DocxReader {
 
   /**
    * What a reference of ours to each caption number shows (its label and number), to tell whether
-   * that is what Word showed; and the whole text of each bookmarked paragraph with a caption number.
+   * that is what Word showed; and the whole text of each bookmarked paragraph (`held`, those in cells and
+   * boxes too) with a caption number.
    */
-  private refLabels(refText: ReadonlyMap<number, string>): { is: (seq: number, text: string) => boolean; paras: Map<string, string> } {
+  private refLabels(refText: ReadonlyMap<number, string>, held: readonly { marks: string[]; runs: TextRun[] }[]): { is: (seq: number, text: string) => boolean; paras: Map<string, string> } {
     const paras = new Map<string, string>();
     const targets = new Set(this.refs.filter((f) => !f.above && !f.page).map((f) => this.markSeq.get(f.mark.toLowerCase())).filter((x): x is number => x !== undefined));
     if (!targets.size) return { is: () => true, paras };
@@ -4084,9 +4085,12 @@ class DocxReader {
     let id = this.nextId;
     for (const target of targets) { objects[id] = { kind: 'ref', target }; runs.push({ text: OBJECT_CHAR, obj: id }); at.set(target, id++); }
     const shown = fieldTexts({ runs, objects });
-    for (const p of this.out) if (p.ps.marks?.length && p.runs.some((r) => r.obj !== undefined && this.objects[r.obj]?.kind === 'seq')) {
-      const text = p.runs.map((r) => (r.obj === undefined ? r.text : refText.get(r.obj) ?? shown.get(r.obj) ?? '')).join('').trim();
-      for (const m of p.ps.marks) if (!paras.has(m.toLowerCase())) paras.set(m.toLowerCase(), text);
+    // (one text for all the bookmarks of a paragraph: a copy each took gigabytes)
+    const texts = new Map<TextRun[], string | null>();
+    for (const p of held) {
+      let text = texts.get(p.runs);
+      if (text === undefined) texts.set(p.runs, (text = p.runs.some((r) => r.obj !== undefined && this.objects[r.obj]?.kind === 'seq') ? p.runs.map((r) => (r.obj === undefined ? r.text : refText.get(r.obj) ?? shown.get(r.obj) ?? '')).join('').trim() : null));
+      if (text !== null) for (const m of p.marks) if (!paras.has(m.toLowerCase())) paras.set(m.toLowerCase(), text);
     }
     const words = (s: string) => s.replace(/\s+/g, ' ').trim();
     // (each caption's label is read once: thousands of references can point to one long one)
@@ -4160,7 +4164,7 @@ class DocxReader {
         if (got.all) said.set(m.toLowerCase(), got.all);
       }
     }
-    const labels = this.refLabels(refText);
+    const labels = this.refLabels(refText, held);
     for (const ref of this.refs) {
       const seq = this.markSeq.get(ref.mark.toLowerCase());
       // (a reference to the whole caption, or to just its number or its words, isn't one of ours, which shows the label and number)
