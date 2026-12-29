@@ -163,7 +163,7 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
     const doubt = !same.length ? 'it is drawn otherwise in the file, so it may be another compound seen there'
       : itself.has(id) ? 'the compound it is saved as is in one of its files too'
       : lost ? 'its stereochemistry is marked in the library and not in the file'
-      : partly.has(id) ? 'not all that is in its files could be read'
+      : partly.has(id) ? 'not all of its files could be read in full'
       : c.cas || [c.name, ...c.synonyms].some((n) => (kind === 'repeat' ? n : ONE_FORM.test(n))) ? `its ${c.cas ? 'CAS number' : 'name'} may be the compound's it is saved as`
       : c.drawing?.shapes.some((x) => isChiralFlag(x)) ? 'it has a chiral flag of its own'
       : c.drawing?.atoms.some((a) => a.enhStereo?.type === 'abs') ? 'atoms of it are marked absolute' : undefined;

@@ -19,5 +19,5 @@ Fixed: Slides: a slide show of a large drawing with many highlights takes much l
 Fixed: Slides: exporting or showing drawings without R/S or E/Z labels no longer copies every page first, so it starts sooner.
 Fixed: Slides: a file whose one chart has other colors on each of hundreds of slides no longer has a picture made for every one.
 Fixed: Files: a damaged metafile picture that claims millions of colors opens without using hundreds of megabytes of memory.
-Fixed: Canvas: selecting and turning thousands of orbitals is faster.
-Fixed: Slides: pasting thousands of paragraphs into an animated text box is faster.
+Changed: Canvas: selecting and turning thousands of orbitals is faster.
+Changed: Slides: pasting thousands of paragraphs into an animated text box is faster.
