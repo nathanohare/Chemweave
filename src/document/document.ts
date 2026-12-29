@@ -1861,8 +1861,10 @@ function refWords(refs: readonly [number, FieldObj, number][], t: FieldDoc & { s
 
 /** The letters that the references in a caption's text bring into its label, at most: with captions that each refer to the one before, a label doubled with each. */
 const MOST_IN_LABEL = 5000;
-/** The most letters that the references to captions show in all, each with everything before its caption's number: past it, one shows only what stands between the number before and its own. */
+/** The most letters that the references to captions show in all, each with everything before its caption's number: past it, one with a long text before the number shows only the last of it. */
 const MOST_LABEL_WORDS = 2_000_000;
+/** The letters before a caption's number that a reference shows all the same: a label such as "Supplementary Figure S12". */
+const LEAST_IN_LABEL = 100;
 
 /**
  * What each field shows: a caption's number counts the captions of its name before it (the
@@ -1922,7 +1924,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     for (const r of lined) { if (r.obj !== undefined) for (let k = 0; k < r.text.length; k++) objAt.set(off + k, r.obj); off += r.text.length; }
     let everything: Map<number, string> | null = null;
     // (what a caption with no reference of its own shows is found once for all the references to it, of which there can be thousands)
-    const labels = new Map<number, string>();
+    const labels = new Map<number, string>(), shorts = new Map<number, string>(), lineAt = new Map<number, number>();
     // (each caption number's place, and the one before it)
     const before = new Map<number, number>();
     let last = -1, toShow = MOST_LABEL_WORDS;
@@ -1940,12 +1942,15 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       }
       const seq = t.objects[o.target];
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
-      let label = labels.get(target);
+      let start = lineAt.get(target);
+      if (start === undefined) lineAt.set(target, start = text.lastIndexOf('\n', target - 1) + 1);
+      // (a short one is whole, however many there are)
+      const short = target - start > Math.max(toShow, LEAST_IN_LABEL), known = short ? shorts : labels;
+      let label = known.get(target);
       if (label === undefined) {
-        let again = false, room = MOST_IN_LABEL, from = text.lastIndexOf('\n', target - 1) + 1;
-        const short = target - from > toShow;
+        let again = false, room = toShow > 0 ? MOST_IN_LABEL : LEAST_IN_LABEL, from = start;
         if (short) {
-          from = Math.max(from, (before.get(target) ?? -1) + 1, target - MOST_IN_LABEL);
+          from = Math.max(from, (before.get(target) ?? -1) + 1, target - LEAST_IN_LABEL);
           if (/[\uDC00-\uDFFF]/.test(text[from])) from++;
         }
         label = labelText(text, from, target, places, (i) => {
@@ -1957,9 +1962,11 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
           room -= some.length;
           return some;
         }).split(SEQ_HIDDEN_TEXT).join('').trim();
-        if (!again && !short) labels.set(target, label);
+        if (!again) known.set(target, label);
+        // (gone through, whatever it shows)
+        toShow -= target - from;
       }
-      toShow = Math.max(0, toShow - label.length);
+      toShow -= label.length;
       shown.set(id, label);
     }
   }

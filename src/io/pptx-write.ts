@@ -20,7 +20,7 @@ import { blipEffectsXml, pictureGeomXml } from './picture-xml';
 import { turnAbout, turnedCorners, type Rect, type Vec } from '../geom';
 import { layoutText, ASCENT, FONT_STACK, PPT_ASCENT, PPT_SINGLE, type Measure } from '../text/layout';
 import { fitParas, lineGroups, listInfo, autoNumLabel, splitParagraphs } from '../text/paragraphs';
-import { formulaPartsIn, plainText } from '../richtext';
+import { formulaParts, formulaPartsOf, plainText } from '../richtext';
 import { officeTarget, slideOfLink } from '../links';
 import { arrowPoints, arrowBox, shapeBox, paintedBox, boxOf, shapeOrder, elbowRoute, isElbow, padRect, unionRect, turnsIn, type TurnOf } from '../objects';
 import { geoDef, textArea, type GeoStep } from '../design/geo';
@@ -658,9 +658,9 @@ export const srgbXml: ColourXml = (color, inner = '') => `<a:srgbClr val="${hex6
 type ExplicitLook = { size: number; font: string; color?: null };
 
 /** One run as PowerPoint runs (formula style turns into subscripts and superscripts). */
-function runXml(r: TextRun, explicit: ExplicitLook | null, hlink?: LinkXml, clr: ColourXml = srgbXml, para?: readonly TextRun[]): string {
+function runXml(r: TextRun, explicit: ExplicitLook | null, hlink?: LinkXml, clr: ColourXml = srgbXml, partsOf: (r: TextRun) => ReturnType<typeof formulaParts> = (r) => formulaParts(r.text)): string {
   const click = r.link && hlink ? hlink(r.link) : '';
-  const parts = r.formula && !r.sub && !r.sup ? formulaPartsIn(para, r) : [{ text: r.text, pos: r.sub ? 'sub' : r.sup ? 'sup' : 'base' }];
+  const parts = r.formula && !r.sub && !r.sup ? partsOf(r) : [{ text: r.text, pos: r.sub ? 'sub' : r.sup ? 'sup' : 'base' }];
   // what the file had that isn't read here, while the looks it goes with are unchanged (pptx-keep.ts)
   const kept = runKept(r);
   const now = keptNow(r, kept);
@@ -859,7 +859,7 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
       return size ? ` sz="${Math.round(size * 100)}"` : '';
     };
     const last = group[group.length - 1];
-    const body = group.map((j) => paras[j].map((r) => runXml(r, explicit, hlink, clr, paras[j])).join('') + (j === last ? '' : `<a:br><a:rPr ${lang}${sizeAttr(j)} dirty="0"/></a:br>`)).join('');
+    const body = group.map((j) => { const partsOf = formulaPartsOf(); return paras[j].map((r) => runXml(r, explicit, hlink, clr, (x) => partsOf(paras[j], x))).join('') + (j === last ? '' : `<a:br><a:rPr ${lang}${sizeAttr(j)} dirty="0"/></a:br>`); }).join('');
     const end = `<a:endParaRPr ${lang}${sizeAttr(last)} dirty="0"/>`;
     return `<a:p><a:pPr ${attrs.join(' ')}>${inner}</a:pPr>${body}${end}</a:p>`;
   }).join('');

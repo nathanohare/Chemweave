@@ -5,11 +5,14 @@
 import { describe, expect, it } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 import { readDocx, type DocxReadDeps } from '../src/io/docx-read';
+import { writeDocx } from '../src/io/docx-write';
+import { writeOdt } from '../src/io/odt';
+import { writeRtf } from '../src/io/rtf';
 import { obfuscate } from '../src/io/font-embed';
 import { formulaParts, formulaReader } from '../src/richtext';
 import { layoutText } from '../src/text/layout';
 import { Doc } from '../src/model';
-import { OBJECT_CHAR, fieldTexts, type DocObject, type DocText } from '../src/document/document';
+import { OBJECT_CHAR, fieldTexts, newDocument, type DocObject, type DocText } from '../src/document/document';
 
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -90,6 +93,47 @@ describe('small Word files with many copies of one part', () => {
     expect(got.warnings.join(' ')).toContain('The fonts embedded in this file are very large');
     expect(says(got.doc)).toBe('Words');
   }, 120_000);
+
+  it('a font file named with a new key each time is counted before it is unpacked', async () => {
+    const key = (i: number) => `{${i.toString(16).padStart(8, '0')}-2222-3333-4444-555555555555}`, size = 4 * 1024 * 1024;
+    const names = Array.from({ length: 120 }, (_, i) => `<w:font w:name="Face ${i}"><w:embedRegular r:id="rId1" w:fontKey="${key(i + 1)}"/></w:font>`).join('');
+    const file = docx(p(t('Words')), [['rId1', 'fontTable', 'fontTable.xml']], { 'word/fontTable.xml': u8(`<?xml version="1.0"?><w:fonts ${W}>${names}</w:fonts>`), 'word/_rels/fontTable.xml.rels': rels([['rId1', 'font', 'fonts/font1.odttf']]), 'word/fonts/font1.odttf': new Uint8Array(size) });
+    // (every copy of the part's bytes, whoever makes it)
+    const slice = Uint8Array.prototype.slice;
+    let copied = 0;
+    Uint8Array.prototype.slice = function (this: Uint8Array, ...a: [number?, number?]) { const got = slice.apply(this, a) as Uint8Array; if (got.length === size) copied += size; return got; } as typeof slice;
+    try { await readDocx(file, { embeddedFont: () => {} }); } finally { Uint8Array.prototype.slice = slice; }
+    expect(copied).toBeLessThanOrEqual(12 * size);
+  }, 120_000);
+
+  it('an embedded Word file there is no more room for is kept whole, not shown without its styles', async () => {
+    const pad = (n: number) => `<!--${' '.repeat(n)}-->`;
+    const styles = (n: number) => u8(`<?xml version="1.0"?><w:styles ${W}><w:style w:type="paragraph" w:styleId="Big"><w:name w:val="Big"/><w:rPr><w:b/></w:rPr></w:style>${pad(n)}</w:styles>`);
+    const big = docx(`${p(t('First'))}${pad(66_000_000)}`), second = docx(p(`<w:pPr><w:pStyle w:val="Big"/></w:pPr>${t('Second')}`), [['rId1', 'styles', 'styles.xml']], { 'word/styles.xml': styles(1_500_000) });
+    const got = await readDocx(docx('<w:altChunk r:id="rId1"/><w:altChunk r:id="rId2"/>', [['rId1', 'aFChunk', 'a.docx'], ['rId2', 'aFChunk', 'b.docx']], { 'word/a.docx': big, 'word/b.docx': second }));
+    expect(says(got.doc)).toContain('First');
+    expect(says(got.doc)).not.toContain('Second');
+    expect(got.warnings.join(' ')).not.toContain('damaged');
+    expect(Object.keys(got.doc.kept?.chunks ?? {})).toHaveLength(1);
+  }, 180_000);
+
+  it('references to a caption far into a long paragraph are short after a time, and those to one in a short paragraph never', () => {
+    const o = (obj: number) => ({ text: OBJECT_CHAR, obj }), n = 5000, objects: Record<number, DocObject> = { 1: { kind: 'seq', name: 'Figure' }, 2: { kind: 'seq', name: 'Table' }, 3: { kind: 'ref', target: 2 } };
+    for (let i = 0; i < n; i++) objects[10 + i] = { kind: 'ref', target: 1 };
+    const shown = fieldTexts({ runs: [{ text: `${'words '.repeat(800)}Figure ` }, o(1), { text: '\n' }, ...Array.from({ length: n }, (_, i) => o(10 + i)), { text: '\nFigure 1 and Table ' }, o(2), { text: '\nSee ' }, o(3)], objects });
+    expect(shown.get(10)).toHaveLength(4800 + 'Figure 1'.length);
+    expect(shown.get(9 + n)).toMatch(/^(?:\w* )?(?:words )+Figure 1$/);
+    expect(shown.get(9 + n)!.length).toBeLessThan(110);
+    expect(shown.get(3)).toBe('Figure 1 and Table 1');
+    let all = 0;
+    for (const s of shown.values()) all += s.length;
+    expect(all).toBeLessThan(3_000_000);
+  });
+
+  it('16,000 formula-style runs in one paragraph are written in step with their number', async () => {
+    const runs = Array.from({ length: 16_000 }, (_, i) => ({ text: i % 2 ? '3' : 'CH', formula: true, bold: i % 4 > 1 || undefined })), doc = { ...newDocument(), runs };
+    for (const [name, write] of [['docx', () => writeDocx(doc, { async picture() { return null; } } as never)], ['odt', () => writeOdt(doc)], ['rtf', () => writeRtf(doc)]] as const) expect(await took(write), name).toBeLessThan(6000);
+  }, 180_000);
 
   it('Word files embedded in one are read up to a size for all of them together, and the rest are kept', async () => {
     const inner = (i: number) => docx(`${p(t(`Part ${i}`))}<!--${' '.repeat(8_000_000)}-->`);

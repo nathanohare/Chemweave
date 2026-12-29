@@ -1639,11 +1639,13 @@ class DocxReader {
         const id = el ? rAttr(el, 'id') : null;
         const key = el?.getAttributeNS(W_NS, 'fontKey');
         const part = id ? this.pkg.rels(path).get(id) : undefined;
-        const ttf = part && !part.external && key ? this.fontIn(part.target, key) : null;
-        if (!part || !ttf) continue;
-        // (any number of names may use one font file, and each is loaded for itself)
-        if (ttf.length > this.fontRoom.left || !this.fontsAgain.may(part.target, () => ttf.length)) { this.warn('fontsMany'); continue; }
-        this.fontRoom.left -= ttf.length;
+        const size = (part && !part.external && this.pkg.bytes(part.target)?.length) || 0;
+        if (!part || !key || !size || this.fontsIn.get(`${part.target} ${key}`) === null) continue;
+        // (any number of names may use one font file, each with a key of its own, and each is unpacked and loaded for itself: counted before it is)
+        if (size > this.fontRoom.left || !this.fontsAgain.may(part.target, () => size)) { this.warn('fontsMany'); continue; }
+        this.fontRoom.left -= size;
+        const ttf = this.fontIn(part.target, key);
+        if (!ttf) continue;
         faces.push({ bold, italic, data: ttf });
       }
       if (faces.length) this.deps.embeddedFont(name, faces);
@@ -2111,7 +2113,8 @@ class DocxReader {
       try {
         t = bytes && chunkText(bytes, (b) => {
           let last = this as DocxReader;
-          const chunk = (asLines?: ReadonlySet<number>) => (last = Object.assign(new DocxReader(b, this.deps, asLines, this.embeddedRoom), { isChunk: true, fontRoom: this.fontRoom, fontsAgain: this.fontsAgain.shared(), again: this.again.shared(), headersAgain: this.headersAgain.shared(), againRoom: this.againRoom, originalsRoom: this.originalsRoom }));
+          // (the second reading of the same file, for its contents' lines, unpacks no more than the first)
+          const chunk = (asLines?: ReadonlySet<number>) => (last = Object.assign(new DocxReader(b, this.deps, asLines, asLines ? undefined : this.embeddedRoom), { isChunk: true, fontRoom: this.fontRoom, fontsAgain: this.fontsAgain.shared(), again: this.again.shared(), headersAgain: this.headersAgain.shared(), againRoom: this.againRoom, originalsRoom: this.originalsRoom }));
           const got = readContents(chunk(), chunk);
           Object.assign(this.chunksKept, last.chunksKept);
           for (const w of got.warnings) this.warnings.add(w);

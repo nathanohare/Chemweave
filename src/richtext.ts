@@ -523,10 +523,28 @@ export function formulaReader(runs: readonly TextRun[]): (k: number) => Part[] {
   };
 }
 
-/** formulaRunParts for run `r` among `runs` (its paragraph's, or more); r alone when it isn't among them. */
+/** formulaRunParts for run `r` among `runs` (its paragraph's, or more); r alone when it isn't among them. For more than one run, formulaPartsOf. */
 export function formulaPartsIn(runs: readonly TextRun[] | undefined, r: TextRun): Part[] {
   const k = runs ? runs.indexOf(r) : -1;
   return k >= 0 ? formulaRunParts(runs!, k) : formulaParts(r.text);
+}
+
+/**
+ * What gives the parts of run `r` among `runs` (its paragraph's, or more), and of r alone when it isn't among them. For
+ * one writing of a file, whose texts don't change meanwhile: each list of runs is gone through once.
+ */
+export function formulaPartsOf(): (runs: readonly TextRun[] | undefined, r: TextRun) => Part[] {
+  const known = new WeakMap<readonly TextRun[], { at: Map<TextRun, number>; partsOf: (k: number) => Part[] }>();
+  return (runs, r) => {
+    if (!runs) return formulaParts(r.text);
+    let of = known.get(runs);
+    if (!of) {
+      known.set(runs, of = { at: new Map(), partsOf: formulaReader(runs) });
+      for (const [k, x] of runs.entries()) if (!of.at.has(x)) of.at.set(x, k);
+    }
+    const k = of.at.get(r);
+    return k === undefined ? formulaParts(r.text) : of.partsOf(k);
+  };
 }
 
 // ------------------------------------------------------------------ the Symbol font

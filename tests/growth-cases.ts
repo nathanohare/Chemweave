@@ -88,7 +88,7 @@ export function fileCases(sample: Parts, rtf = false, skip?: RegExp): Case[] {
       out.push({ name: `${where}${name}, each with its own id, beside long texts`, make: among(many), without: among(() => 1) });
       // (a text's object characters stand for its figures and fields; a file can have any number that stand for nothing)
       const stray = (parts: Parts): Parts => Object.fromEntries(Object.entries(parts).map(([p, x]) => [p, x.replaceAll(WORDS, OBJECT.repeat(WORDS.length))]));
-      if (/SEQ/.test(s) && / REF /.test(s)) { out.pop(); out.push({ name: `${where}${name}, each with its own id, beside stray object characters`, make: (k) => stray(among(many)(k)), without: (k) => stray(among(() => 1)(k)) }); }
+      if (/SEQ/.test(s) && / REF /.test(s)) out.push({ name: `${where}${name}, each with its own id, beside stray object characters`, make: (k) => stray(among(many)(k)), without: (k) => stray(among(() => 1)(k)) });
     };
     // a field with no end: a search for it goes through all that follows
     for (const m of t.matchAll(/<w:r><w:fldChar w:fldCharType="begin"\/><\/w:r>.*?(?=<w:r><w:fldChar w:fldCharType="end")/gs)) {
