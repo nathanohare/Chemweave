@@ -442,6 +442,7 @@ describe('the SMILES of an ordinary Copy', () => {
   });
 
   it('is of the label as it is shown: with a metal on its right S(NH) is drawn turned round, its N on the left', async () => {
+    // (no source needed: each says what is drawn, CH2Cl on the left and CH2F on the right)
     for (const [deg, want] of [[20, 'ClCNSCF'], [160, 'ClCSNCF']] as const) {
       const { doc, own } = labeled('S(NH)', 16, deg, 'dative'), smiles = RDKit.get_mol(want).get_smiles();
       // (no source needed: CH2Cl is on the left and CH2F on the right)
