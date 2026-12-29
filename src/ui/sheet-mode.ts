@@ -1690,6 +1690,7 @@ export class SheetMode {
   /** Escape: no cells are marked as copied, and a pending Cut is off. */
   escapeCopy(): void {
     // (nor does one that still waits for results go on the clipboard)
+    this.copyEscapes++;
     if (this.copying) { this.copyAsked++; this.copying = null; this.copyOver(false); this.host.flash('The cells were not copied.'); }
     if (this.view.copied) { this.view.copied = null; this.view.render(); }
     this.endCut();
@@ -2935,10 +2936,12 @@ export class SheetMode {
 
   /** How many copies were asked for (one that waits for results gives way to a later one). */
   private copyAsked = 0;
-  /** A copy waiting for results, over once its cells are on the clipboard (true, as when another copy took its place) or it gave up (false: a paste waiting for it has nothing to paste). */
-  private copying: Promise<boolean> | null = null;
+  /** A copy waiting for results, over once its cells are on the clipboard (true) or it gave up (false; 'replaced' when another copy took its place): a paste waiting for it has nothing to paste then. */
+  private copying: Promise<boolean | 'replaced'> | null = null;
   /** Ends the wait of a paste for that copy. */
-  private copyOver: (ok: boolean) => void = () => {};
+  private copyOver: (ok: boolean | 'replaced') => void = () => {};
+  /** How often Escape was pressed: it ends every copy that waits, one that another took the place of too. */
+  private copyEscapes = 0;
 
   /** Copy (or cut) the selected cells. A single structure goes as a drawing, for ChemDraw and Word. */
   async copy(cut = false): Promise<void> {
@@ -3008,12 +3011,13 @@ export class SheetMode {
       const turn = copyTurnNow();
       const wait = this.settledValues(s, pending);
       // (a paste asked for meanwhile is of these cells: it waits until they are on the clipboard)
-      let done = (_ok: boolean): void => {}, ok = false;
-      const copying = this.copying = new Promise<boolean>((over) => { done = this.copyOver = over; });
+      const escapes = this.copyEscapes;
+      let done = (_ok: boolean | 'replaced'): void => {}, ok: boolean | 'replaced' = false;
+      const copying = this.copying = new Promise<boolean | 'replaced'>((over) => { done = this.copyOver = over; });
       try {
         const got = await wait;
         // (another copy asked for meanwhile, here or elsewhere in Chemweave, is the one wanted)
-        if (asked !== this.copyAsked || turn !== copyTurnNow()) { ok = true; return; }
+        if (asked !== this.copyAsked || turn !== copyTurnNow()) { ok = escapes === this.copyEscapes ? 'replaced' : false; return; }
         if (!this.host.isOpen(wb)) return;
         if (got === 'changed') { this.host.flash('The workbook changed while the selected cells were being calculated, so they were not copied. Copy them again.', 8000); return; }
         if (got === 'busy') { this.host.flash('The selected cells are still being calculated, so they were not copied. Copy them again in a moment.', 8000); return; }
@@ -3322,7 +3326,10 @@ export class SheetMode {
     this.endStaleCut();
     // (what the paste's own event holds is from before that copy)
     while (this.copying) { // bounded: one round for each copy asked for while this waits
-      if (!(await this.copying)) return null;
+      const copied = await this.copying;
+      // (never what was copied since in its place: the paste was asked for these cells)
+      if (copied === 'replaced') this.host.flash('Something else was copied while the cells to paste were being calculated, so nothing was pasted. Paste again.', 8000);
+      if (copied !== true) return null;
       e = null;
     }
     let got: ClipboardCells;

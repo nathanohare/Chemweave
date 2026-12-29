@@ -9,8 +9,9 @@ import { mainXml, keptWithDxfs, withDxfs, X14_NS, XM_NS } from './xlsx-view';
 import type { CondFormat, CfRule, CfLook, CfValue, CfOp, IconSetName } from '../sheet/conditional';
 import { newCondFormat, isTrueFalse, ruleHome, betweenFormula } from '../sheet/conditional';
 import type { TableDef } from '../sheet/table-styles';
-import { Range, parseRange, cellName, rangeName } from '../sheet/refs';
-import { tokenize } from '../sheet/formula';
+import { Range, parseRange, cellName, rangeName, keyOf } from '../sheet/refs';
+import type { Sheet } from '../sheet/workbook';
+import { tokenize, formulaRefs, shiftFormula } from '../sheet/formula';
 import { fileFormula, readFileFormula } from '../sheet/array-formulas';
 import { minOf } from './min-max';
 
@@ -438,6 +439,42 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
   }
   found.sort((a, b) => a.priority - b.priority);
   return { rules: found.map((f) => f.cf), skipped, cut };
+}
+
+/** How many cells of a calculated column are asked for its formula. */
+const CALC_CELLS = 1000;
+
+/**
+ * A table's columns with each calculated column's formula (calculatedColumnFormula, written for the table's first record) as its cells
+ * have it: one that reads cells by their address was read for where they were in the file, and its cells follow a table, or cells
+ * they read, moved since. Null when none is another. `write`: a cell's formula as the file has it, null for one it can't have.
+ */
+export function columnFormulas(s: Sheet, t: TableDef, names: readonly string[], write: (formula: string) => string | null): TableDef['columns'] | null {
+  const first = t.range.r1 + (t.header ? 1 : 0), last = Math.min(t.totals ? t.range.r2 - 1 : t.range.r2, first + CALC_CELLS - 1);
+  let changed = false;
+  const same = (f: string) => f.replace(/^\s*=/, '').replace(/\s+/g, '').toLowerCase();
+  const columns = t.columns?.map((col) => {
+    const at = col.calc ? names.findIndex((n) => n.toLowerCase() === col.name.toLowerCase()) : -1;
+    const [, open, , close] = /^(<[^>]*>)([^<]*)(<\/[^>]*>)$/.exec(col.calc ?? '') ?? [];
+    if (at < 0 || !open) return col;
+    const saved = new DOMParser().parseFromString(col.calc!, 'application/xml').documentElement.textContent ?? '';
+    if (!formulaRefs(saved).length) return col;
+    // the formula most of the cells have, as the first record's
+    const found = new Map<string, { text: string; n: number }>();
+    for (let r = first; r <= last; r++) {
+      const cell = s.cells.get(keyOf(r, t.range.c1 + at));
+      if (!cell?.input?.startsWith('=') || cell.array) continue;
+      const text = write(shiftFormula(cell.input, first - r, 0));
+      if (text === null) continue;
+      const had = found.get(same(text));
+      if (had) had.n++; else found.set(same(text), { text, n: 1 });
+    }
+    if (!found.size || found.has(same(saved))) return col;
+    const [most] = [...found.values()].sort((a, b) => b.n - a.n);
+    changed = true;
+    return { ...col, calc: `${open}${xml(most.text.replace(/^=/, ''))}${close}` };
+  });
+  return changed ? columns! : null;
 }
 
 /**
