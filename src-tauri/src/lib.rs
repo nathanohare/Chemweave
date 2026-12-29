@@ -1279,11 +1279,17 @@ pub fn run() {
         builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init())
     };
     #[cfg(target_os = "macos")]
-    let builder = builder.on_web_content_process_terminate(|_| stopped::note("page ended"));
+    let builder = builder.on_web_content_process_terminate(|w| {
+        stopped::note("page ended");
+        // (as Tauri does when nothing is set here: the window would stay blank)
+        let _ = w.reload();
+    });
     builder
         .manage(file_types::Waiting::default())
         .setup(|app| {
             catch_panics(app.handle());
+            // (the iPad's page doesn't read these: the system ends apps there whenever it likes)
+            #[cfg(desktop)]
             stopped::watch(app.handle());
             // quitting asks about unsaved work, as closing the window does
             #[cfg(target_os = "macos")]
