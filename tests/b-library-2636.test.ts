@@ -257,12 +257,12 @@ describe('a CSV file whose first field is longer than what is looked at', () => 
   });
   it('is written as before where semicolons could be taken for its separator', () => {
     const wb = new Workbook(), s = wb.sheets[0];
-    for (let r = 0; r < 4000; r++) { s.setInput(r, 0, 'a;b;c;d;e;f'); s.setInput(r, 1, 'abc'); }
+    for (let r = 0; r < 900; r++) { s.setInput(r, 0, 'a;b;c;d;e;f'); s.setInput(r, 1, 'abc'.repeat(20)); }
     const text = csvText(s, ',');
-    expect(text.split('\r\n').slice(0, -1).every((l) => l === '"a;b;c;d;e;f",abc')).toBe(true);
+    expect(text.split('\r\n').slice(0, -1).every((l) => l === `"a;b;c;d;e;f",${'abc'.repeat(20)}`)).toBe(true);
     // a formula look-alike far down keeps its apostrophe
-    s.setInput(3999, 0, "'=1+1"); s.setInput(0, 0, 'a'); for (let r = 1; r < 3999; r++) s.setInput(r, 0, 'plain text');
-    expect(parseDelimited(csvText(s, ','), ',')[3999][0]).toBe("'=1+1");
+    s.setInput(899, 0, "'=1+1"); s.setInput(0, 0, 'a'); for (let r = 1; r < 899; r++) s.setInput(r, 0, 'plain text '.repeat(8));
+    expect(parseDelimited(csvText(s, ','), ',')[899][0]).toBe("'=1+1");
   });
 });
 
