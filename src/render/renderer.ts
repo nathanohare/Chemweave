@@ -51,6 +51,7 @@ import { wholeSize } from './crop';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { figureHeld, atomDrawn } from '../editor/frames';
 import { pushAll } from '../io/min-max';
+import { staleStereoLabels } from '../io/stale-stereo';
 
 /** A run of objects of one kind in the drawing order (see editor/stacking.ts). */
 type StackRun = { kind: 'shape'; shapes: Shape[] } | { kind: 'arrow'; arrows: Arrow[] } | { kind: 'caption'; captions: Caption[] } | { kind: 'structure'; atoms: Set<number> };
@@ -1011,6 +1012,8 @@ export class Renderer {
    */
   private drawStereoLabels(ctx: CanvasRenderingContext2D, doc: Doc, atoms: Atom[], bonds: Set<Bond>, curFont: string): string {
     const info = doc.stereo;
+    // (a picture leaves out what a file of it does: a label the engine failed on after an edit, which may now be wrong)
+    const stale = info?.gaveUp ? staleStereoLabels(doc) : null;
     const place = this.stereoPlacer(doc);
     const draw = (text: string, p: PlacedLabel, color: string) => {
       const f = `${p.italic ? 'italic ' : ''}${p.size}px ${FONT_STACK}`;
@@ -1020,7 +1023,7 @@ export class Renderer {
     };
     for (const a of atoms) {
       if (a.attach || a.multi) continue;
-      const text = atomStereoText(a, info);
+      const text = stale?.has(`a${a.id}`) ? null : atomStereoText(a, info);
       if (text) draw(text, place.atom(a, text), '#000');
       else if (this.previewStereo && !a.showStereo && !a.stereoLabel) {
         const d = info?.atom(a.id);
@@ -1031,7 +1034,7 @@ export class Renderer {
     for (const b of bonds) {
       // double bonds (E/Z), and single bonds that are a chiral axis (Ra/Sa)
       if (b.hybrid || (b.order !== 2 && !b.stereoLabel && !info?.bond(b.id))) continue;
-      const text = bondStereoText(b, info);
+      const text = stale?.has(`b${b.id}`) ? null : bondStereoText(b, info);
       if (text) draw(text, place.bond(b, text), '#000');
       else if (this.previewStereo && !b.showStereo && !b.stereoLabel) {
         const d = info?.bond(b.id);
@@ -1682,10 +1685,8 @@ export class Renderer {
       // a scrap left between a gap and the bond's end (or between two gaps) would show as a dot
       const scrap = (2 * st.lineWidth) / (len(sub(c, a)) || 1);
       const piece = (t0: number, t1: number) => { if (t1 - t0 < scrap) return; seg(path, at(t0), at(t1), t0 > 0 || capA, t1 < 1 || capC); };
-      // (from a to c, so from the last gap back for a line drawn backwards)
-      for (const [g0, g1] of fc < fa ? [...gaps].reverse() : gaps) {
-        let t0 = (g0 - fa) / (fc - fa), t1 = (g1 - fa) / (fc - fa);
-        if (t0 > t1) [t0, t1] = [t1, t0];
+      // (in order of where each starts from a to c: for a line drawn backwards by where it ended, one gap inside another too)
+      for (const [t0, t1] of gaps.map(([g0, g1]) => [(g0 - fa) / (fc - fa), (g1 - fa) / (fc - fa)].sort((x, y) => x - y)).sort((x, y) => x[0] - y[0])) {
         if (t1 <= from || t0 >= 1) continue;
         if (t0 > from) piece(from, t0);
         from = Math.max(from, t1);

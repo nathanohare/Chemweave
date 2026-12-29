@@ -74,7 +74,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       if (ion?.atoms.some((x) => x.rad)) { if (why) why.join = 'radical'; return null; }
       const asRead = bridge?.graph ?? ion ?? atomLabelGraph(a, read, doc.degree(id));
       if (!asRead) return null;
-      const lg = a.group || plain ? asRead : givenPairs(asRead, a.label, { files: true, ext: read, sideOn: false }) ?? asRead;
+      const lg = a.group || plain ? asRead : givenPairs(asRead, a.label, { files: true, ext: read, sideOn: false, charge: a.charge }) ?? asRead;
       const base = g.atoms.length;
       // (also one with its group kept from the file, where that group is the label read as written)
       // (the same test the molfile writer makes, hydrogens included, so both join a bond at one atom)

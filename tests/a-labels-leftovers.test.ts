@@ -34,11 +34,13 @@ const onMetal = (z: number, label: string, charge = 0): Doc => {
 };
 const warnings = (doc: Doc): string[] => [...doc.atoms.values()].flatMap((a) => atomWarnings(doc, a));
 
-describe('the O2 of an iron or cobalt porphyrin or phthalocyanine', () => {
+describe('the O2 of an iron porphyrin or phthalocyanine', () => {
   // Held end-on and bent, Fe–O–O about 131° in Fe(PF)(1-MeIm)(O2): Bertini, Gray, Lippard and Valentine, Bioinorganic Chemistry, 1994, table 4.8.
-  it.each(['Fe(TPP)O2', 'FeTPPO2', 'Fe(TPP)(O2)', 'CoTPPO2', 'Fe(Pc)O2', 'FePcO2', 'Fe(TPP)(O2)(py)', 'Fe(TPP)(1-MeIm)(O2)', 'Fe(py)(TPP)(O2)'])('%s is held by one oxygen', (label) => {
-    expect(saved(label)).toMatch(/O=\[O\]->\[(?:Fe|Co)\]|\[(?:Fe|Co)\]\d?\d?\(?<-\[O\]=O/);
+  it.each(['Fe(TPP)O2', 'FeTPPO2', 'Fe(TPP)(O2)', 'Fe(Pc)O2', 'FePcO2', 'Fe(TPP)(O2)(py)', 'Fe(TPP)(1-MeIm)(O2)', 'Fe(py)(TPP)(O2)'])('%s is held by one oxygen', (label) => {
+    expect(saved(label)).toMatch(/O=\[O\]->\[Fe\]|\[Fe\]\d?\d?\(?<-\[O\]=O/);
   });
+  // A cobalt(II) one's is a superoxide on cobalt(III), Co–O–O•: R. D. Jones, D. A. Summerville and F. Basolo, Chem. Rev. 1979, 79, 139.
+  it.each(['CoTPPO2', 'Co(TPP)(O2)', 'CoPcO2'])('%s is held by one oxygen, as a superoxide', (label) => expect(saved(label)).toMatch(/^\[O\]\[O\]\[Co\]/));
   it('agrees with its electron count, a neutral ligand on iron(II)', () => {
     const doc = alone('Fe(TPP)O2'), [c] = countElectrons(doc, [...doc.atoms.keys()][0]);
     expect(c.oxidation).toBe(2);

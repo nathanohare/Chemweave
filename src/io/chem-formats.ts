@@ -1342,11 +1342,19 @@ function sameAsLabel(label: string, g: MiniGraph, mol: FMol, ids: number[], ext:
   return !!ate && sameAsWritten(label, g, ate.mol, ids, ext, head, ate.near);
 }
 
+/** The charge beside a label, which tells a cobalt's superoxide from its peroxide: the group's in the file less what the label itself says. */
+const chargeBeside = (g: MiniGraph, mol: FMol, ids: number[]): number => ids.reduce((t, k) => t + (mol.atoms[k]?.charge ?? 0), 0) - netCharge(g);
+
 function sameAsWritten(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[]): boolean {
   // (an ion's complex, [Co(NH3)6]3+, comes with its ligands' coordination bonds: a file from before they were written has none)
   const own = g.bonds.filter((b) => b.order === 9), bare: MiniGraph = own.length ? { atoms: g.atoms, bonds: g.bonds.filter((b) => b.order !== 9) } : g;
   if (sameGroupAsLabel(bare, mol, ids, ext, head, near)) return true;
-  if (own.length) return sameWithBonds(own, bare, mol, ids, ext, head, near);
+  if (own.length) {
+    if (sameWithBonds(own, bare, mol, ids, ext, head, near)) return true;
+    // (a cobalt complex of O2, a superoxide or a peroxide by the charge beside it, Co(en)2(O2) with a 2+)
+    const q = ext || !g.atoms.some((a) => a.z === 27) ? 0 : chargeBeside(g, mol, ids), lone = q ? labelGraph(label, 0) : null, given = lone && givenPairs(lone, label, { files: true, ext: 0, charge: q });
+    return !!given && sameWithBonds(given.bonds.filter((b) => b.order === 9), { atoms: given.atoms, bonds: given.bonds.filter((b) => b.order !== 9) }, mol, ids, ext, head, near);
+  }
   // (a chelate with a coordination bond from each donor atom, as written now, or from its first
   // only, as written before; review of PR #1083)
   // (and dba, bonded side-on, with no coordination bond, as written now, or with one from
@@ -1365,7 +1373,10 @@ function sameWithCoordination(label: string, g: MiniGraph, mol: FMol, ids: numbe
   // label joined only by a dative bond is carbon monoxide, not an acyl)
   const outward = near.reduce((t, b) => t + (inGroup.has(b.a) !== inGroup.has(b.b) && !b.dative ? Math.round(b.order) : 0), 0);
   const lone = ext ? null : labelGraph(label, 0);
-  const given = givenPairs(g, label, { files: true, ext: outward, chelates, sideOn }) ?? (lone && givenPairs(lone, label, { files: true, ext: 0, chelates, sideOn }));
+  const charge = chargeBeside(g, mol, ids);
+  const given = givenPairs(g, label, { files: true, ext: outward, chelates, sideOn, charge }) ?? (lone && (givenPairs(lone, label, { files: true, ext: 0, chelates, sideOn, charge })
+    // (a neutral cobalt(II) label's superoxide, read above, is a peroxide with a charge that makes it another state)
+    ?? (charge && g.atoms.some((x) => x.rad) ? lone : null)));
   if (!given) return false;
   // (the coordination bonds take no valence, so the Kekulé structures are the rest's)
   return sameWithBonds(given.bonds.filter((b) => b.order === 9), { atoms: given.atoms, bonds: given.bonds.filter((b) => b.order !== 9) }, mol, ids, ext, head, near);

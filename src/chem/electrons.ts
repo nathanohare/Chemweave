@@ -1117,6 +1117,8 @@ function sideOnOxygen(z: number, n: number, x: number, electrons: number): 0 | 1
   // (zinc, cadmium and mercury have no odd state for a superoxide: ZnO2 and Zn(O2)(NH3)4 are peroxides)
   if (g === 12) return x + 2 * n <= highest ? 2 : 0;
   if (n === 1 && electrons + 2 > 18) return x + 1 <= highest ? 1 : 0;
+  // (cobalt(II) with one O2 is a cobalt(III) superoxide, Co(salen)(O2) and Co(TPP)(O2), not a cobalt(IV) peroxide: R. D. Jones, D. A. Summerville and F. Basolo, Chem. Rev. 1979, 79, 139)
+  if (z === 27 && n === 1 && x === 2) return 1;
   return x + 2 * n <= highest ? 2 : 0;
 }
 
@@ -1163,18 +1165,26 @@ function labelOxo({ z, ligands, besideS }: LabelParts, charge: number, drawn: bo
   // (the X of the ligands beside them: one for each halide or alkyl, and an anion's own, the two of a sulfate)
   // (on a metal whose oxo complexes hold any ligand, MoO2(acac)2 or VO(cat)2, each by its class: a catecholate two, a THF none)
   const oxoMetal = kinds.has('O') && (DIOXO.has(SYMBOLS[z]) || z === 22 || z === 40 || z === 72 || z === 41 || z === 73);
-  const xOf = (l: string) => SPELLED_ANIONS[l] ?? ((oxoMetal || nitrido) && !HALOGENS.has(elementNumber(l) ?? 0) ? (isImido(SYMBOLS[z], l) ? 2 : labelClass(l, 1, 0).x) : 1);
+  // (and a peroxide beside sulfides alone, MoS2(O2))
+  const pair = (l: string) => POLYCHALCOGENIDE.test(l) || (l === 'O2' && [...kinds].every((k) => k !== 'O' && CHALCOGENS.has(k)));
+  const xOf = (l: string) => (pair(l) ? 2 : undefined) ?? SPELLED_ANIONS[l] ?? ((oxoMetal || nitrido) && !HALOGENS.has(elementNumber(l) ?? 0) ? (isImido(SYMBOLS[z], l) ? 2 : labelClass(l, 1, 0).x) : 1);
   const besides = ligands.reduce((t, l) => t + (kinds.has(l) ? 0 : xOf(l)), 0);
   // (each ligand that isn't a bare one is checked; an alkyl or aryl, one X joined by its carbon, may be beside them as a halide may: ReO3Me,
   // methyltrioxorhenium, is Re(VII); and an anion written out, SPELLED_ANIONS: VOSO4, vanadyl
   // sulfate, is V(IV) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 22); and a hydroxide: K2[OsO2(OH)4], potassium
   // osmate, is Os(VI) (ibid., ch. 25))
-  if (!oxoMetal && !nitrido && ligands.some((l) => !kinds.has(l) && SPELLED_ANIONS[l] === undefined && l !== 'OH' && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
+  if (!oxoMetal && !nitrido && ligands.some((l) => !kinds.has(l) && SPELLED_ANIONS[l] === undefined && !pair(l) && l !== 'OH' && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
   if (!['O', 'N', 'P'].some((l) => kinds.has(l)) && bare.length === 2 && !besides && g >= 7 && g <= 10 && z !== 43 && z !== 75 && z !== 78) return false;
   // (Cu(III)/Au(III); Zn, Cd, Hg(II); and no more than the metal is known in, nickel's 4, not its group's 10)
   const highest = Math.min(g <= 10 ? g : g === 11 ? 3 : g === 12 ? 2 : g - 10, HIGHEST_STATE[SYMBOLS[z]] ?? 10);
   return bare.reduce((t, l) => t + lowestValence(elementNumber(l)!)!, 0) + besides + charge <= highest;
 }
+
+/**
+ * A disulfide, or a longer chain of S, Se or Te, written in brackets on a metal, the (S2) of [MoO(S2)2]2− and the (S5) of Cp2Ti(S5): a 2− ion that
+ * gives an X at each end (IUPAC Red Book 2005, table IX: disulfido(2−); Greenwood and Earnshaw, 2nd ed., 1997, section 15.2.1). Two sulfides are written without them.
+ */
+const POLYCHALCOGENIDE = /^(?:S|Se|Te)[2-6]$/;
 
 /** The elements whose bare atoms on a metal are counted together, each X₂: oxide, sulfide, selenide and telluride. */
 const CHALCOGENS: ReadonlySet<string> = new Set(['O', 'S', 'Se', 'Te']);
@@ -1608,7 +1618,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (the charge set by hand, where there is one)
       const net = sanitizeEcount(doc.atoms.get(m)!.ecount)?.charge ?? chargeAt(m);
       const oxo = parts ? labelOxo(parts, net, !!doc.adj.get(m)?.length) : false;
-      const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 || isImido(SYMBOLS[z], l) || (oxo && CHALCOGENS.has(l)) ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
+      const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || POLYCHALCOGENIDE.test(l) || elementNumber(l) === 8 || isImido(SYMBOLS[z], l) || (oxo && CHALCOGENS.has(l)) ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
       const peroxo = oxo && !!parts?.ligands.includes('O') && beside + net <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
       const trisulfide = !!parts && !chargeAt(m) && disulfideBeside(z, parts.ligands);
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {
@@ -1618,7 +1628,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
           // (and so is one in a neutral complex, Ti(O2) or Pt(O2)(PPh3)2, as the label is drawn)
           // (NCN alone on a metal is cyanamide, NCN²⁻, as its formula is read, not a pincer ligand: Zn(NCN))
           : lig === 'NCN' && parts!.ligands.length === 1 && !chargeAt(m) && (doc.adj.get(m) ?? []).every((id) => outsideValence(doc.bonds.get(id)!)) ? { l: 0, x: 2, hapto: undefined }
-          : lig === 'O2' && (peroxo || !neutralO2(z, chargeAt(m), beside)) ? { l: 0, x: 2, hapto: undefined } : isImido(SYMBOLS[z], lig) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
+          : lig === 'O2' && (peroxo || !neutralO2(z, chargeAt(m), beside)) ? { l: 0, x: 2, hapto: undefined } : isImido(SYMBOLS[z], lig) || POLYCHALCOGENIDE.test(lig) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
         const row = add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         // (its type set by hand while it was counted as a neutral ligand, on a main-group metal with a charge, still holds)
         if (lig === 'O2' && chargeAt(m) && !peroxo && !neutralO2(z, chargeAt(m), beside)) row.setBy = 'L';
@@ -1845,6 +1855,12 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
           plain.splice(0, plain.length, ...rest);
         }
       }
+      // (a ring's P or N typed as its letter is the one drawn without a label; and a phosphole's P=O or PMe2, a phosphorus(V) with all its
+      // electrons in bonds, shares one with the metal, as one drawn with its two double bonds does)
+      if (plain.length === 1 && plain[0].order === 1 && !a.charge && !a.radical && all.filter((b) => b.order === 1.5 && !outsideValence(b)).length === 2 && all.length === 3) {
+        const at = g?.atoms[0], groups = g && at?.z === 15 && !at.charge ? (at.hCount ?? 0) + g.bonds.filter((x) => x.a === 0 || x.b === 0).reduce((t, x) => t + x.order, 0) : 0;
+        if (groups === 2 || (/^[NP]$/.test(a.label.trim()) && givesRingPair(doc, id))) { share1(a.label, 1, plain); continue; }
+      }
       if (!own && labelDonates(a.label, others, kept ? g : undefined)) { for (const b of plain) pair(id, metalOf(b), a.label); continue; }
       // (a metal's line to a later atom of the label that gives its lone pair, the N of CH2NH2 or the P
       // of CH2OH (labelJoinAt), is an L ligand, as the molfile writer saves it and Expand Label draws it)
@@ -1885,11 +1901,14 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // as many bonds as the atom has room for are X (shared), the rest L (a lone pair given)
     let own = 0;
     for (const b of all) if (!outsideValence(b) && !toMetal.includes(b)) own += b.order; else if (oxide && b.a2 === id && isOxideBond(doc, b)) own += 2; // (a phosphine oxide's O gives a lone pair)
+    const drawnOwn = own;
     if (plain.length === 1 && own === 3 && !a.charge && !a.radical && (a.z === 7 || a.z === 15) && givesRingPair(doc, id)) own = 2;
     // (the P of a phosphole that has a hydrogen or group too gives its pair: the ring's other atoms share double bonds among them)
     const aromatic = all.filter((b) => b.order === 1.5 && !outsideValence(b)).length;
     if (plain.length === 1 && own === 4 && a.z === 15 && aromatic === 2 && !a.charge && !a.radical) { const { room: r } = ringRoom(doc, id); if (r && r % 2 === 0) own = doc.valenceSum(id); }
-    const room = Math.max(0, doc.valenceSum(id) - own - radicalElectrons(a));
+    // (and one with two groups or a =O besides, a phosphorus(V), shares an electron, as it does drawn with the ring's two double bonds)
+    const five = plain.length === 1 && plain[0].order === 1 && drawnOwn === 5 && a.z === 15 && aromatic === 2 && !a.charge && !a.radical;
+    const room = five ? 1 : Math.max(0, doc.valenceSum(id) - own - radicalElectrons(a));
     share1(SYMBOLS[a.z] ?? '?', room, plain);
     if (bent) for (const r of xRows.get(id) ?? []) bentRows.add(r);
   }
@@ -2134,13 +2153,15 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
 
   // (an O2 typed in a metal's label is a peroxide or a superoxide by all the metal's ligands, the drawn ones too)
   const dioxygen = new Map<number, 0 | 1 | 2>();
-  const endOn = new Set<number>();
+  const endOn = new Set<number>(), cobalt = new Set<number>();
   for (const [m, { peroxo, z, rows: own }] of oxygens) {
     // (with the charge and the ligands' types set by hand, where they are)
     const set = sanitizeEcount(doc.atoms.get(m)!.ecount) ?? {};
     const others = rows.get(m)!.filter((r) => !own.includes(r)).map((r) => { const t = r.mm ? null : parseType(set.types?.[ligandKey(r)] ?? ''); return t ? { ...r, ...t } : r; });
     const q = counted.get(m)! + (set.charge === undefined ? 0 : set.charge - drawn.get(m)!);
-    const kind = sideOnOxygen(z, own.length, others.reduce((t, r) => t + r.x, q), (groupNumber(z) ?? 0) + others.reduce((t, r) => t + 2 * r.l + r.x + r.mm, 0) - q);
+    const x0 = others.reduce((t, r) => t + r.x, q), e0 = (groupNumber(z) ?? 0) + others.reduce((t, r) => t + 2 * r.l + r.x + r.mm, 0) - q;
+    const kind = sideOnOxygen(z, own.length, x0, e0);
+    if (z === 27 && kind === 1 && e0 + 2 <= 18) cobalt.add(m);
     // (one O2 on a porphyrin or another such macrocycle is held end-on and bent, not side-on: it is
     // counted neutral, the metal's state left as the macrocycle alone makes it, and the note says so)
     const bent = own.length === 1 && !peroxo && !q && z === 26 && others.some((r) => macrocycleO2(r.name));
@@ -2186,7 +2207,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // (said once the types set by hand are in, so neither contradicts one)
     if (endOn.has(m) && oxygens.get(m)!.rows.every((r) => r.l === 1 && !r.x)) notes.get(m)!.push('O₂ is counted as a neutral ligand, as on an iron porphyrin or phthalocyanine, so it leaves the iron the oxidation state its other ligands give it. For a superoxide, O₂⁻, or a side-on peroxide, O₂²⁻, set its type by hand.');
     const dioxygenX = dioxygen.get(m);
-    if (dioxygenX && oxygens.get(m)!.rows.every((r) => !r.l && r.x === dioxygenX)) notes.get(m)!.push(dioxygenX === 2 ? 'O₂ is counted as a peroxide, O₂²⁻. For a superoxide, O₂⁻, set its type by hand.' : 'O₂ is counted as a superoxide, O₂⁻: as a peroxide it would give the metal more than 18 electrons.');
+    if (dioxygenX && oxygens.get(m)!.rows.every((r) => !r.l && r.x === dioxygenX)) notes.get(m)!.push(dioxygenX === 2 ? 'O₂ is counted as a peroxide, O₂²⁻. For a superoxide, O₂⁻, set its type by hand.' : cobalt.has(m) ? 'O₂ is counted as a superoxide, O₂⁻, as in a cobalt(III) complex of O₂. For a peroxide, O₂²⁻, set its type by hand.' : 'O₂ is counted as a superoxide, O₂⁻: as a peroxide it would give the metal more than 18 electrons.');
     // (a positive atom giving X by its own bond has its + left out above, since that bond is its lone
     // pair given; once its type is set by hand to give no X, as H₃N⁺– set to L, the + is counted, so
     // the oxidation state follows the type chosen)

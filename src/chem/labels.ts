@@ -2545,8 +2545,24 @@ const OXYANION_LIGANDS: Record<string, { smiles: string; ends: number[] } | unde
   NO3: { smiles: 'O[N+](=O)[O-]', ends: [0] }, ClO4: { smiles: 'OCl(=O)(=O)=O', ends: [0] }, CO3: { smiles: 'OC(=O)O', ends: [0, 3] }, SO4: { smiles: 'OS(=O)(=O)O', ends: [0, 4] }, SO3: { smiles: 'OS(=O)O', ends: [0, 3] },
   // (a peroxide on the metal by both its O, as in Pt(O2)(PPh3)2)
   O2: { smiles: 'OO', ends: [0, 1] },
+  // (a disulfide the same way, [MoO(S2)2]2−, and a longer chain by its two ends, the pentasulfide of Cp2Ti(S5): Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, section 15.2.1)
+  ...Object.fromEntries(['S', 'Se', 'Te'].flatMap((e) => [2, 3, 4, 5, 6].map((n) => [`${e}${n}`, { smiles: (e === 'S' ? 'S' : `[${e}]`).repeat(n), ends: [0, n - 1] }]))),
   C2O4: { smiles: 'OC(=O)C(=O)O', ends: [0, 5] }, S2O3: { smiles: 'SS(=O)(=O)O', ends: [0, 4] },
 });
+
+/** A peroxide, a disulfide or a longer chain in brackets after a metal, the (S2) of [MoO(S2)2]2− or the (S4) of W(S4)(S). */
+const bracketedPair = (it: Item): boolean => !isBond(it) && 'group' in it && !it.rev && !it.hang && /^(?:O2|(?:S|Se|Te)[2-6])$/.test(it.group.map(itemText).join(''));
+
+/** A sulfide, selenide or telluride written on a metal, the S2 of MoS2(O2) or the (S) of [W(S)(S2)(S4)]2−, and how many; null for anything else. */
+const sulfideItem = (it: Item): { tok: Token; count: number } | null => {
+  const alone = !isBond(it) && 'group' in it && !it.rev && !it.hang && !it.charge && it.group.length === 1 ? it.group[0] : null, x = alone ?? it;
+  if (!['S', 'Se', 'Te'].some((e) => plainItem(x, e, alone ? 1 : undefined))) return null;
+  const { tok } = x as { tok: Token };
+  return { tok, count: alone ? (it as { count: number }).count : tok.count };
+};
+
+/** A ligand in brackets of its own, joined by its first atom. */
+const inBrackets = (it: Item): boolean => !isBond(it) && 'group' in it && !it.rev && !it.hang;
 
 /**
  * A metal's label whose sulfates, sulfites and carbonates are written without brackets (FeOHSO4, VOSO4, PdClSO4,
@@ -2560,6 +2576,10 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
   const metal = !!m && 'tok' in m && m.tok.kind === 'el' && isMetal(elementNumber(m.tok.text) ?? 0) && !ALKALI.has(m.tok.text) ? m.tok : null;
   if (!metal || items.length < 2) return items;
   if (items.length === 3 && OXYANION_BONDS[items.slice(1).map(itemText).join('')] && items.slice(1).every((x) => plainItem(x))) return ext && metal.count > 1 ? null : items;
+  // (sulfides before a disulfide or a peroxide in brackets, [MoOS2(S2)]2− and MoS(O2)2: each S²⁻ on the metal, Mo=S, not a chain the brackets go on, nor the S of a sulfate, Pt(O2)SO4)
+  if (metal.count === 1 && items.some((x) => bracketedPair(x)) && items.slice(1).every((x, i) => bracketedPair(x) || ['O', 'S', 'Se', 'Te', ...HALIDE_SYMBOLS].some((e) => plainItem(x, e)) || (inBrackets(x) && (!i || inBrackets(items[i]) || [...HALIDE_SYMBOLS].some((e) => plainItem(items[i], e))))) && items.some((x) => sulfideItem(x)) && !items.some((x, i) => i > 0 && plainItem(x, 'O') && ['S', 'Se', 'Te'].some((e) => plainItem(items[i - 1], e)))) {
+    items = items.map((x) => { const at = sulfideItem(x); return at ? { group: [{ tok: { ...at.tok, count: 1 } }], count: Math.max(1, at.count), charge: '', order: 2 } as Item : x; });
+  }
   // (of more than one metal, Fe2(HSO4)6, only an anion in brackets)
   // (or carboxylates counted without them, Rh2OAc4)
   if (metal.count > 1 && items.length > 2 && plainItem(items[1], 'O', 1) && 'tok' in items[2] && /^(?:Ac|Piv|Bz|Tf|Ts|Ms)$/.test(items[2].tok.text) && items[2].tok.count > 1) {
@@ -3966,16 +3986,17 @@ class LabelBuilder {
   }
 
   /**
-   * The O2 on an iron or cobalt porphyrin or phthalocyanine, held by one of its oxygens, Fe←O=O, not by both as a peroxide's are: Fe–O–O is
-   * about 131° in Fe(PF)(1-MeIm)(O₂) (Bertini, Gray, Lippard and Valentine, Bioinorganic Chemistry, 1994, chapter 4, table 4.8).
+   * The O2 on an iron porphyrin or phthalocyanine, held by one of its oxygens, Fe←O=O, not by both as a peroxide's are: Fe–O–O is
+   * about 131° in Fe(PF)(1-MeIm)(O₂) (Bertini, Gray, Lippard and Valentine, Bioinorganic Chemistry, 1994, chapter 4, table 4.8). A cobalt one's is a
+   * superoxide (cobaltSuperoxide in given-pairs.ts).
    */
   private endOnOxygen(): void {
     // (not in a complex ion, NaFe(TPP)(O2): a peroxide or superoxide)
     if (this.given) return;
-    const { atoms, bonds } = this.g, m = atoms.findIndex((a) => (a.z === 26 || a.z === 27) && !a.charge && !a.dummy);
+    const { atoms, bonds } = this.g, m = atoms.findIndex((a) => a.z === 26 && !a.charge && !a.dummy);
     if (m < 0) return;
     const on = (i: number) => bonds.filter((b) => b.a === i || b.b === i), far = (b: MiniBond, i: number) => (b.a === i ? b.b : b.a);
-    const held = on(m).map((b) => far(b, m)), oxygens = held.filter((i) => atoms[i].z === 8 && !atoms[i].charge && !atoms[i].hCount && on(i).length === 2 && on(i).every((b) => b.order === 1));
+    const held = on(m).map((b) => far(b, m)), oxygens = held.filter((i) => atoms[i].z === 8 && !atoms[i].charge && !atoms[i].hCount && on(i).length === 2 && on(i).every((b) => b.order === 1 && [8, atoms[m].z].includes(atoms[far(b, i)].z)));
     const link = oxygens.length === 2 ? bonds.find((b) => oxygens.includes(b.a) && oxygens.includes(b.b)) : undefined;
     if (!link) return;
     // (two of the macrocycle's N have the metal's own bonds, in one group of atoms with the other two, whose pairs are given later: not two amides, nor a bipyridine)
@@ -6899,7 +6920,7 @@ function inOnePair(label: string): boolean {
   return false;
 }
 
-/** A complex ion, its O2 held by both oxygens where the neutral label would have it as a molecule on its iron or cobalt: K[Fe(TPP)(O2)] is a peroxide or superoxide (LabelBuilder.endOnOxygen). */
+/** A complex ion, its O2 held by both oxygens where the neutral label would have it as a molecule on its iron: K[Fe(TPP)(O2)] is a peroxide or superoxide (LabelBuilder.endOnOxygen). */
 export function sideOnOxygen(g: MiniGraph): MiniGraph {
   const ends = g.bonds.flatMap((b) => {
     const link = b.order === 9 && g.atoms[b.a].z === 8 && isMetal(g.atoms[b.b].z) ? g.bonds.find((x) => x !== b && x.order === 2 && (x.a === b.a || x.b === b.a)) : undefined;
