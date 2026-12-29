@@ -369,6 +369,8 @@ const MOST_SVG_KEPT = 64 * 1024 * 1024;
 const cutsPictures = (c: Contents): boolean => c.shapes.some((s) => s.kind === 'picture' && !!s.crop && (s.crop.l > 0 || s.crop.t > 0 || s.crop.r > 0 || s.crop.b > 0));
 
 class DocxWriter {
+  /** The parts of a run in formula style (formulaPartsOf), for the texts of this file. */
+  private formulaParts = rt.formulaPartsOf();
   private pkg = new Package();
   private docPr = 1;
   /**
@@ -1839,7 +1841,7 @@ class DocxWriter {
   private textRuns(r: TextRun, st: NamedStyle, para?: readonly TextRun[]): string {
     if (!r.text) return '';
     if (r.formula && !r.sub && !r.sup) {
-      return rt.formulaPartsIn(para, r).map((part) => run(this.runProps(r, st, { formula: true, pos: part.pos }) + this.fmtChange(r, st), part.text)).join('');
+      return this.formulaParts(para, r).map((part) => run(this.runProps(r, st, { formula: true, pos: part.pos }) + this.fmtChange(r, st), part.text)).join('');
     }
     // a formula run raised or lowered by hand keeps the Chemical Formula style with its own position
     if (r.formula) return run(this.runProps(r, st, { formula: true }) + this.fmtChange(r, st), r.text);
@@ -2631,7 +2633,7 @@ class DocxWriter {
         const gone = outside && rev ? `<w:rPr>${this.revMark(rev)}</w:rPr>` : '';
         const ppr = `<w:pPr>${page ? '<w:pageBreakBefore/>' : ''}<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:firstLine="0"/><w:jc w:val="${JC[ps[i]?.align ?? jc]}"/>${gone}</w:pPr>`;
         page = false;
-        out.push(`<w:p>${ppr}${this.linkedRuns(main, rs, (r) => this.tracked(r.rev, tableRun(r, font, size * k, rs)), ps[i]?.cc)}</w:p>`);
+        out.push(`<w:p>${ppr}${this.linkedRuns(main, rs, (r) => this.tracked(r.rev, tableRun(r, font, size * k, (x) => this.formulaParts(rs, x))), ps[i]?.cc)}</w:p>`);
       });
       blockTo(undefined);
       return out.join('') || `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>`;
@@ -3600,7 +3602,7 @@ function shortNumbers(_key: string, v: unknown): unknown {
 }
 
 /** A table cell's run: its font and size always given (tables are set in the drawing's font); `para` its paragraph's runs. */
-function tableRun(r: TextRun, font: string, size: number, para?: readonly TextRun[]): string {
+function tableRun(r: TextRun, font: string, size: number, partsOf = (x: TextRun) => rt.formulaParts(x.text)): string {
   const parts: string[] = [fontsXml(r.font ?? font)];
   if (r.bold) parts.push('<w:b/><w:bCs/>');
   if (r.italic) parts.push('<w:i/><w:iCs/>');
@@ -3617,7 +3619,7 @@ function tableRun(r: TextRun, font: string, size: number, para?: readonly TextRu
   if (r.underline) parts.push(underlineXml(r));
   if (r.highlight && !hl) parts.push(`<w:shd w:val="clear" w:color="auto" w:fill="${hex6(r.highlight)}"/>`);
   if (r.formula && !r.sub && !r.sup) {
-    return rt.formulaPartsIn(para, r).map((p) => run(`<w:rStyle w:val="${FORMULA_STYLE}"/>${parts.join('')}${p.pos !== 'base' ? `<w:vertAlign w:val="${p.pos === 'sub' ? 'subscript' : 'superscript'}"/>` : ''}`, p.text)).join('');
+    return partsOf(r).map((p) => run(`<w:rStyle w:val="${FORMULA_STYLE}"/>${parts.join('')}${p.pos !== 'base' ? `<w:vertAlign w:val="${p.pos === 'sub' ? 'subscript' : 'superscript'}"/>` : ''}`, p.text)).join('');
   }
   if (r.sub || r.sup) parts.push(`<w:vertAlign w:val="${r.sub ? 'subscript' : 'superscript'}"/>`);
   return run(parts.join(''), r.text);
@@ -4175,8 +4177,8 @@ function shapeParagraphs(runs: TextRun[], paras: ParaStyle[] | undefined, align:
     const jc = JC[p.align ?? align];
     const lvl = p.level ?? 0;
     const ind = p.list ? `<w:ind w:left="${twips(12 + 12 * lvl)}" w:hanging="${twips(9)}"/>` : '';
-    const bullet = p.list ? tableRun({ text: '• ', size: rs[0]?.size, color: rs[0]?.color }, font, size) : '';
-    return `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${ind}<w:jc w:val="${jc}"/></w:pPr>${bullet}${linked(rs.filter((r) => r.text), (r) => tableRun(r, font, size, rs))}</w:p>`;
+    const partsOf = rt.formulaPartsOf(), bullet = p.list ? tableRun({ text: '• ', size: rs[0]?.size, color: rs[0]?.color }, font, size) : '';
+    return `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${ind}<w:jc w:val="${jc}"/></w:pPr>${bullet}${linked(rs.filter((r) => r.text), (r) => tableRun(r, font, size, (x) => partsOf(rs, x)))}</w:p>`;
   }).join('') || '<w:p/>';
 }
 
