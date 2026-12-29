@@ -120,7 +120,7 @@ describe('a structure the engine could not be asked to look up', () => {
     // (no signature is kept for it, so its text is worked out again)
     expect(b).toContain('const keep = weighedAll[i].r?.lookupFailed ? { show, adduct } : { show, adduct, sig: sigs[i] };');
     // (and one not looked up is not named: the key would be of the structure as it was)
-    expect(b).toContain('lookedUp[i] ? descriptorName(w.ex, w.r) : null');
+    expect(b).toContain('lookedUp[i] ? descriptorName(w) : null');
     expect(fn('async function refreshDescriptors(')).toContain('if (r?.lookupFailed) continue;');
     // (Find CAS RN and Look Up on PubChem say so, and the panel's run is made once more)
     expect(fn('async function chosenLookup(')).toContain('if (r?.lookupFailed) {');

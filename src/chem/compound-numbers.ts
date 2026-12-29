@@ -560,13 +560,17 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   const ionsBeside = list.map((f) => textIons(doc, f, schemes));
   for (const sp of ionsBeside.flat()) if (!typed.has(sp)) { typed.set(sp, mols.length); mols.push({ molblock: toMolfile(doc, [], '', { species: [{ graph: sp.graph, x: 0, y: 0 }] }).molblock, map: [] }); }
   // (one with many repeat groups has them numbered the same way whatever order they were drawn in; the drawing is read above, before the wait)
-  for (const x of mine) {
-    const steady = x.form ? await steadyOrder(x.form, async (list) => (await analyze(list.map((molblock) => ({ molblock, map: [] })))).results.map((r) => (r.error ? null : r.smiles ?? null))).catch(() => null) : null;
-    if (!steady) continue;
-    const [its] = polymerKeyMols(x.form!, steady);
-    mols[x.from] = { molblock: its.mol, map: [] };
-    x.groups = [its.groups];
-  }
+  // (no answer from the engine is no key, as below: never one that goes by how it was drawn)
+  const many = mine.filter((x) => x.form);
+  try {
+    const steady = await Promise.all(many.map((x) => steadyOrder(x.form!, async (list) => (await analyze(list.map((molblock) => ({ molblock, map: [] })))).results.map((r) => (r.error ? null : r.smiles ?? null)))));
+    many.forEach((x, i) => {
+      if (!steady[i]) return;
+      const [its] = polymerKeyMols(x.form!, steady[i]);
+      mols[x.from] = { molblock: its.mol, map: [] };
+      x.groups = [its.groups];
+    });
+  } catch { return out; }
   const res = await analyze(mols).catch(() => null);
   // (an ion with a number before it, 2 Cl−, is as many ions; one the engine can't read is as it is written)
   const ionKeys = (sp: Species): string[] => { const r = res?.results[typed.get(sp)!]; return r?.smiles && !r.error ? (/[|*]/.test(r.smiles) ? [r.smiles] : r.smiles.split('.')) : [speciesSmiles(sp)]; };

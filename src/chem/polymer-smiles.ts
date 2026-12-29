@@ -83,8 +83,8 @@ function atomMapsIn(molblock: string, count: number): number[] {
 const SETS_MOST = 999;
 /** The most sets numbered every way round to find the first SMILES in order (24 ways for 4). */
 const ORDERED_MOST = 4;
-/** The most sets steadyOrder numbers one at a time (300 SMILES for 24). */
-const STEADY_MOST = 24;
+/** The most SMILES steadyOrder asks for, and the most atoms in all of them together. */
+const STEADY_SMILES = 1000, STEADY_ATOMS = 200_000;
 
 /**
  * A structure's polymer form, or null for one that isn't a polymer (or has a numbered repeat group
@@ -335,30 +335,48 @@ function numbered(form: PolymerForm, order: readonly number[]): { mol: string; g
   };
 }
 
+/** Each of these texts as its place among the different ones, in order, from 0. */
+function ranks(texts: readonly string[]): number[] {
+  const at = new Map([...new Set(texts)].sort((p, q) => (p < q ? -1 : 1)).map((t, i) => [t, i]));
+  return texts.map((t) => at.get(t)!);
+}
+
 /**
  * The numbers of a polymer's sets of atoms, the same whatever order its brackets were drawn in, for one with too many to
- * try every order: each number in turn goes to the set that gives the first SMILES in order, while those with none yet
- * share one. Two sets that give the same SMILES are alike in the structure, so either may have it. Null for one with few
- * sets, with more than are tried, or that the engine couldn't read.
+ * try every order. The sets are first told apart by the units they are in and how often those repeat, then by the SMILES
+ * with each one marked in turn while the rest are marked by what tells them apart so far, until that says no more. Sets
+ * still alike then are so in the structure too (its two ends, the arms of a star): one of them goes first, and the rest
+ * are told apart from there. Null for one with few sets, with more than are tried, or that the engine couldn't read;
+ * rejects when the engine gave no answer.
  */
 export async function steadyOrder(form: PolymerForm, toSmiles: (mols: string[]) => Promise<(string | null)[]>): Promise<number[] | null> {
   const count = Math.max(0, ...form.sets);
-  if (count <= ORDERED_MOST || count > STEADY_MOST) return null;
-  let order = Array.from({ length: count }, () => count);
-  const left = new Set(order.keys());
-  for (let n = 1; n < count; n++) {
-    const tries = [...left].map((at) => { const o = order.slice(); o[at] = n; return { at, o, ...numbered(form, o) }; });
-    const said = await toSmiles(tries.map((t) => t.mol));
-    let best: { at: number; o: number[]; key: string } | null = null;
-    for (const [i, t] of tries.entries()) {
-      if (!said[i]) return null;
-      const key = `${said[i]} ${t.groups}`;
-      if (!best || key < best.key) best = { at: t.at, o: t.o, key };
+  if (count <= ORDERED_MOST || count >= SETS_MOST) return null;
+  const kinds = [...new Set(form.units)], said = await toSmiles(kinds);
+  if (said.some((u) => !u)) return null;
+  const unit = new Map(kinds.map((k, i) => [k, said[i]!]));
+  const inGroups = Array.from({ length: count }, (): string[] => []);
+  form.groups.forEach((g, i) => { for (const n of g.sets) inGroups[n - 1].push(`${unit.get(form.units[i])} ${unitCount(g.label)}`); });
+  let kind = ranks(inGroups.map((l) => l.sort().join('\n'))), asked = 0;
+  for (;;) {
+    const size = new Map<number, number>();
+    for (const k of kind) size.set(k, (size.get(k) ?? 0) + 1);
+    if (size.size === count) return kind.map((k) => k + 1);
+    const alike = kind.flatMap((k, i) => (size.get(k)! > 1 ? [i] : []));
+    asked += alike.length;
+    if (asked > STEADY_SMILES || asked * form.sets.length > STEADY_ATOMS) return null;
+    const tries = alike.map((at) => numbered(form, kind.map((k, i) => (i === at ? count + 1 : k + 1))));
+    const got = await toSmiles(tries.map((t) => t.mol));
+    if (got.some((x) => !x)) return null;
+    const key = new Map(alike.map((at, i) => [at, `${got[i]} ${tries[i].groups}`]));
+    const place = (k: number) => String(k).padStart(4, '0');
+    let next = ranks(kind.map((k, i) => `${place(k)} ${key.get(i) ?? ''}`));
+    if (new Set(next).size === size.size) {
+      const first = next.findIndex((k) => k === Math.min(...alike.map((i) => next[i])));
+      next = ranks(next.map((k, i) => `${place(k)} ${i === first ? 0 : 1}`));
     }
-    order = best!.o;
-    left.delete(best!.at);
+    kind = next;
   }
-  return order;
 }
 
 /** How often a unit repeats, as a CXSMILES says it: n for any letter (n, m and x say the same), or a range, 10-20, typed with any dash or spaces. */

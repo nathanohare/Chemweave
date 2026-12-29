@@ -17,7 +17,7 @@ export function engineDownText(engine: { readonly ready: boolean; readonly error
 export function lookUpProblem(engine: { readonly ready: boolean; readonly error?: string }, whole: { partial?: boolean; polymer?: boolean; smiles?: string | null } | null): string | null {
   if (!engine.ready) return engineDownText(engine);
   if (whole?.partial) return 'Part of the structure is undefined (an R group or a list of elements), so there is no one compound to look up.';
-  if (whole?.polymer) return 'The structure is a polymer (a repeat group labeled n), so there is no one compound to look up. Type a number in place of the n for a molecule of that length.';
+  if (whole?.polymer) return 'The structure is a polymer (a repeat group labeled n, or with a range), so there is no one compound to look up. Type a number in place of the n for a molecule of that length.';
   if (!whole?.smiles) return 'Couldn\'t read that structure to look it up.';
   return null;
 }

@@ -10,14 +10,16 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { structureKeys, type AnalyzeMols } from '../src/chem/compound-numbers';
 import { lookUpProblem } from '../src/chem/engine-down';
-import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
-import { POLYMER_NAME, REPEAT_LEFT_NAME, repeatGroups } from '../src/chem/polymer';
+import { drawnOutMolfile, haptoJoins, toMolfile } from '../src/chem/molfile';
+import { expandNumbered, movedCuts, POLYMER_NAME, REPEAT_LEFT_NAME, repeatGroups, speciesDrawnOut, unitMissText, unitOf } from '../src/chem/polymer';
 import { plainMeasure } from '../src/chem/reaction';
+import { drawingMolfileToKeep, keptPolymer } from '../src/io/chem-formats';
 import { setSmilesMaker, structureSmiles } from '../src/io/clipboard';
 import { Doc } from '../src/model';
 import { bracketsAround } from '../src/objects';
 import { drawingLabels, drawingStructures } from '../src/si/si-import-structures';
 import { readCdxml } from '../src/si/ms-read';
+import { withLeftUnits } from '../src/ui/analysis-panel';
 import { respond } from '../src/worker/chem-respond';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -27,18 +29,19 @@ afterEach(() => { setSmilesMaker(null); });
 const molToSmiles = async (molblock: string): Promise<string | null> => { const r = respond(RDKit, { type: 'molToSmiles', id: 1, molblock }); return r.type === 'molToSmiles' ? r.smiles : null; };
 const analyze: AnalyzeMols = async (mols) => { const r = respond(RDKit, { type: 'analyze', id: 1, mols }); if (r.type !== 'analyze') throw new Error('no analysis'); return { results: r.results }; };
 
-/** A block copolymer: a chain of these two-atom units between two methyls, with their brackets and atoms drawn in this order, from the left or the right. */
+/** A block copolymer: a chain of these units between two methyls, with their brackets and atoms drawn in this order, from the left or the right. */
 function blocks(units: string[], order: number[], turned = false, labels: string[] = units.map(() => 'n')): Doc {
   const doc = new Doc(), atoms = ['C', ...units.flatMap((u) => [...u]), 'C'], n = atoms.length;
+  const start = units.map((_, k) => 1 + units.slice(0, k).join('').length);
   const x = (i: number) => 100 + (turned ? n - 1 - i : i) * 12.47, y = (i: number) => (i % 2 ? 92.8 : 100);
   doc.edit('Draw', () => {
     const Z: Record<string, number> = { C: 6, O: 8, N: 7, S: 16 };
     const ids: number[] = [];
     // (the atoms drawn in another order too: 0, 5, 10… round the chain)
-    for (let k = 0; k < n; k++) { const i = order[0] ? (order[0] * 5 + k * 5) % n : k; ids[i] = doc.addAtom(x(i), y(i), Z[atoms[i]]).id; }
+    for (let k = 0; k < n; k++) { const i = order[0] && n % 5 ? (order[0] * 5 + k * 5) % n : k; ids[i] = doc.addAtom(x(i), y(i), Z[atoms[i]]).id; }
     for (let i = 1; i < n; i++) doc.addBond(ids[i - 1], ids[i], 1);
     for (const k of order) {
-      const a = Math.min(x(1 + 2 * k), x(2 + 2 * k)), [l, r] = bracketsAround({ x1: a - 6.2, y1: 84, x2: a + 18.67, y2: 108 }, 'square');
+      const p = x(start[k]), q = x(start[k] + units[k].length - 1), [l, r] = bracketsAround({ x1: Math.min(p, q) - 6.2, y1: 84, x2: Math.max(p, q) + 6.2, y2: 108 }, 'square');
       doc.addShape(l);
       doc.addShape({ ...r, repeat: labels[k] });
     }
@@ -73,6 +76,31 @@ describe('a polymer with five or more repeat groups', () => {
     const same = ['CC', 'CC', 'CC', 'CC', 'CC', 'CC'];
     expect(await key(blocks(same, [3, 0, 4, 1, 2, 5]))).toEqual(await key(blocks(same, [0, 1, 2, 3, 4, 5], true)));
   });
+  it('that reads the same from both ends, but for its labels or the lengths of its units, has one ID and one SMILES', async () => {
+    const shuffled = (n: number) => Array.from({ length: n }, (_, i) => i).sort((a, b) => (a * 7 + 3) % n - (b * 7 + 3) % n || a - b);
+    const mirror = ['CC', 'CO', 'CC', 'CC', 'OC', 'CC'];
+    const cases: [of: string[], labels: string[]][] = [
+      [mirror, mirror.map((_, i) => (i === 1 ? '5-10' : 'n'))], [new Array<string>(6).fill('CC'), Array.from({ length: 6 }, (_, i) => (i === 1 ? '5-10' : 'n'))],
+      [['CC', 'CCC', 'CCC', 'CC', 'CC'], new Array<string>(5).fill('n')], [['CC', 'CCC', 'CC', 'CC', 'CCC', 'CCC'], new Array<string>(6).fill('n')],
+      [Array.from({ length: 30 }, (_, i) => (i % 3 ? 'CC' : 'CO')), new Array<string>(30).fill('n')],
+    ];
+    setSmilesMaker(molToSmiles);
+    for (const [of, labels] of cases) {
+      const n = of.length, docs = () => [blocks(of, shuffled(n), false, labels), blocks(of, shuffled(n).reverse(), true, labels), blocks(of, Array.from({ length: n }, (_, i) => i), true, labels)];
+      const keys = await Promise.all(docs().map(key)), smiles: string[] = [];
+      for (const doc of docs()) smiles.push(await structureSmiles(doc));
+      expect(keys[0], of.join()).toHaveLength(1);
+      expect(new Set(keys.map(String)).size, `ID of ${of.join()}`).toBe(1);
+      expect(new Set(smiles).size, `SMILES of ${of.join()}`).toBe(1);
+    }
+    // (and the range on another unit is another polymer)
+    expect(await key(blocks(mirror, [0, 1, 2, 3, 4, 5], false, mirror.map((_, i) => (i === 1 ? '5-10' : 'n'))))).not.toEqual(await key(blocks(mirror, [0, 1, 2, 3, 4, 5], false, mirror.map((_, i) => (i === 2 ? '5-10' : 'n')))));
+  });
+  it('has no ID, rather than one that goes by how it was drawn, while the engine gives no answer', async () => {
+    let calls = 0;
+    const doc = blocks(units, [0, 1, 2, 3, 4, 5]);
+    expect((await structureKeys(doc, doc.fragments(), async (mols) => { if (!calls++) throw new Error('stopped'); return analyze(mols); })).size).toBe(0);
+  });
 });
 
 describe('a polymer has no name of its own and is no one compound to look up', () => {
@@ -97,11 +125,32 @@ describe('a polymer has no name of its own and is no one compound to look up', (
     // (a count is drawn out, and a charge or a dot at the brackets repeats nothing)
     for (const label of ['3', '•']) expect(await named(label), label).toEqual(['none', 1]);
   });
+  /** These functions of main.ts, with what they need. */
+  const several = <T>(names: string[], deps: Record<string, unknown>): T => {
+    const text = names.map((n) => { const plain = main.indexOf(`\nfunction ${n}(`), at = plain < 0 ? main.indexOf(`\nasync function ${n}(`) : plain; return main.slice(at, main.indexOf('\n}\n', at) + 2); }).join('\n');
+    return new Function(...Object.keys(deps), `${ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText}; return { ${names.join()} };`)(...Object.values(deps)) as T;
+  };
   it('in attached descriptors, Find CAS RN and Look Up on PubChem', async () => {
-    const name = run<(ex: unknown, r: unknown) => Promise<string | null>>('async function descriptorName(', 'descriptorName', { nameKey: () => 'CCCC', namer: { ready: true }, flash: () => {}, nameOf: async () => ({ kind: 'found', name: 'butane' }) });
-    expect(await name({ generic: [], molblock: '' }, { smiles: 'CCCC' })).toBe('butane');
-    expect(await name({ generic: [], molblock: '' }, { smiles: 'CCCC', polymer: true })).toBeNull();
-    expect(lookUpProblem({ ready: true }, { smiles: 'CCCC', polymer: true })).toMatch(/is a polymer/);
+    for (const [label, name, key, said] of [['n', null, null, /is a polymer/], ['10-20', null, null, /is a polymer/], ['3', 'a name', 'CCCCCCCC', /^$/]] as const) {
+      const doc = blocks(['CC'], [0], false, [label]);
+      let flashed = '';
+      const run = several<{ weighed: (f: Set<number>) => Promise<object>; descriptorName: (w: object) => Promise<string | null>; chosenLookup: (f: Set<number>) => Promise<string | null> }>(['analysisExport', 'withUnits', 'weighed', 'descriptorName', 'chosenLookup'], {
+        doc, editor: { measure: () => plainMeasure(doc) }, chem: { ready: true, analyze, fragments: async (molblock: string, cuts: unknown, joins: unknown) => { const got = respond(RDKit, { type: 'fragments', id: 1, molblock, cuts, joins } as never); return got.type === 'fragments' ? got.results : null; } },
+        weighInputs: (_d: Doc, f: Set<number>) => ({ atoms: f, ions: [], groups: repeatGroups(doc) }), placeSpecies: () => [], genericNames: () => [], expandNumbered, toMolfile, speciesDrawnOut, movedCuts, haptoJoins, unitOf, withLeftUnits, unitMissText,
+        nameKey: () => 'key', namer: { ready: true }, flash: (t: string) => { flashed = t; }, nameOf: async () => ({ kind: 'found', name: 'a name' }),
+        sameDrawing: () => ({ left: () => false }), addLookups: async () => {}, lookupOf: (r: { smiles: string }) => r.smiles, lookUpProblem,
+      });
+      const f = new Set(doc.atoms.keys());
+      expect(await run.descriptorName(await run.weighed(f)), label).toBe(name);
+      expect(await run.chosenLookup(f), label).toBe(key);
+      expect(flashed, label).toMatch(said);
+    }
+  });
+  it('in an SI project, by the molfile kept in it', () => {
+    const style = new Doc().style, kept = (label: string) => { const d = blocks(['CC'], [0], false, [label]); return drawingMolfileToKeep(d); };
+    for (const [label, is] of [['n', true], ['10-20', true], ['3', false]] as const) expect(keptPolymer(kept(label), style), label).toBe(is);
+    expect(keptPolymer('', style)).toBe(false);
+    expect(main).toMatch(/keptPolymer\(mols\[i\], style\) \? \{ \.\.\.f, inchikey: '' \}/);
   });
 });
 
