@@ -163,7 +163,7 @@ describe('Folded groups and filters', () => {
     wb.edit('File', () => { s.restoreFilter(from3); s.setRowHidden(1, true); s.setRowHidden(2, true); });
     wb.edit('t', () => { ['mL', '1', '5'].forEach((x, r) => s.setInput(9 + r, 0, x)); s.setInput(9, 3, 'mL'); s.setInput(10, 3, '>=4'); group(s, 'row', 10, 11); });
     wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, { list: R(9, 0, 11, 0), criteria: R(9, 3, 10, 3) }); });
-    wb.edit('Sort', () => s.sort(R(10, 0, 11, 0), [{ col: 0, descending: true }]));
+    wb.edit('Sort', () => s.sort(R(10, 0, 11, 0), [{ col: 0, descending: true }], { filteredToo: true }));
     wb.edit('Clear', () => clearOutline(s, 'row'));
     expect(hiddenRows(s)).toEqual([1, 2, 11]);
   });

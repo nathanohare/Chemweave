@@ -4,7 +4,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readRefractiveIndex } from '../src/chem/bench';
 import { pubchemCard, pubchemCompound, type Fetch } from '../src/chem/pubchem';
+import { cardFields } from '../src/sheet/compound';
 import { benchValues } from '../src/ui/analysis-panel';
+import { pubchemHtml } from '../src/ui/pubchem-panel';
 
 vi.setConfig({ testTimeout: 30000 });   // (each request waits its turn, a fifth of a second apart)
 
@@ -42,11 +44,18 @@ describe('boiling points from PubChem', () => {
     const pure = `200 °C; ${SOLUTION}`;
     expect(await field({ 'Boiling Point': [VACUUM[0], pure] }, 'Boiling point')).toBe(pure);
   });
-  it('a solution’s is still listed when there is no other, and never read as the compound’s', async () => {
+  it('a solution’s is still listed when there is no other, and never read or shown as the compound’s', async () => {
     const texts = { 'Boiling Point': [SOLUTION] };
     expect((await compound(texts)).boilingPoint).toEqual([SOLUTION]);
     expect((await bench(texts)).bp).toBeUndefined();
-    expect(await field(texts, 'Boiling point')).toBe(SOLUTION);
+    expect(await field(texts, 'Boiling point')).toBeUndefined();
+    // (on the Compound card of a sheet and in the Analysis panel alike)
+    const solutions = { 'Melting Point': ['88% solution: 42 °C'], 'Boiling Point': [SOLUTION], Density: ['10% solution: 1.03 g/mL'] };
+    const card = (await pubchemCard({ cid: 1 }, true, answering(solutions)))!;
+    expect(cardFields(card).map(([k]) => k).filter((k) => /point|Density/.test(k))).toEqual([]);
+    const html = pubchemHtml({ kind: 'found', c: await compound({ ...solutions, Density: ['0.98 g/mL', ...solutions.Density] }) }, 0);
+    expect([...html.matchAll(/<th>([^<]*)<\/th><td>([^<]*)/g)].map((m) => [m[1], m[2]]).filter(([k]) => /point|Density/.test(k))).toEqual([
+      ['Melting point (solution)', '88% solution: 42 °C'], ['Boiling point (solution)', SOLUTION], ['Density', '0.98 g/mL'], ['Density (solution)', '10% solution: 1.03 g/mL']]);
     expect((await compound({ 'Boiling Point': [] })).boilingPoint).toEqual([]);
   });
   it('a salt’s own is not pushed out by its solution’s water', async () => {

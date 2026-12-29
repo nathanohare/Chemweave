@@ -75,7 +75,7 @@ describe('A boiling point', () => {
     // (nor a vapor pressure's)
     for (const v of ['bp 78 °C, 44 mm Hg (vapor pressure)', 'bp 78 °C, 44 mm Hg vapor pressure', 'bp 78 °C, 44 mm Hg, vapor pressure']) expect([v, boils(v), cell(v)]).toEqual([v, 78, null]);
     expect(cell('100 °C (212 °F), 44 mm Hg (vapor pressure)')).toBeNull();
-    expect(cell('100 °C (212 °F), 10 mm Hg: 120 °C')).toBe(Math.round(boils('10 mm Hg: 120 °C')!));
+    expect([boils('100 °C (212 °F), 10 mm Hg: 120 °C'), cell('100 °C (212 °F), 10 mm Hg: 120 °C')]).toEqual([100, 100]);
     // (a range of pressures is taken at its middle)
     for (const s of ['bp10-15.5 mm Hg 100 °C', '100 °C at 10-15.5 mm Hg']) expect([s, cell(s)]).toEqual([s, Math.round(boils(s)!)]);
     // (a range of temperatures goes with it end by end)
