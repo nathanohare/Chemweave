@@ -45,7 +45,7 @@ import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep,
 import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
-import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutNumberOnce, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { COL_GAP, MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, roomyPage, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
@@ -83,6 +83,8 @@ const refMark = (id: number): string => `_Ref${100000000 + id}`;
 
 // ---------------------------------------------------------------- reading
 
+/** A plain header or footer as its three places' text and where its page number is, with the size it needs (OneSize). */
+interface PlainHf { zones: [string, string, string]; page: { zone: number; prefix: string } | null; full: boolean | undefined }
 interface CharState {
   bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; dstrike?: boolean; sub?: boolean; sup?: boolean;
   /** The underline's kind by Word's name (none for a single line), and its color by number (\\ulcN). */
@@ -893,9 +895,12 @@ class RtfReader {
   private groupOpened(): void {
     // (nothing in what isn't read is a destination of its own: a bookmark in a contents' line is not the text's)
     if (this.st.dest === 'skip') return;
+    // (line breaks in the file are no text, RTF 1.9.1, Conventions of an RTF Reader: one can stand before the \* and after it)
+    const pastBreaks = (at: number): number => { while (this.src[at] === '\n' || this.src[at] === '\r') at++; return at; };
+    this.i = pastBreaks(this.i);
     // \*\dest: an optional destination we don't read
     if (this.src.startsWith('\\*', this.i)) {
-      const m = /^\\\*\\([a-zA-Z]+)/.exec(this.src.slice(this.i, this.i + 40));
+      const at = pastBreaks(this.i + 2), m = /^\\([a-zA-Z]+)/.exec(this.src.slice(at, at + 40));
       const word = m?.[1] ?? '';
       if (word === 'fldinst' || (word === 'result' && this.st.dest === 'object')) return;
       // a nested table's row (RTF 1.9.1, Nested Tables): only its end is read
@@ -2435,6 +2440,16 @@ class RtfReader {
    * above it (or below it, in a footer). Null when it is more, and is kept as its paragraphs.
    */
   private plainHf(b: HfBody, footer: boolean, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
+    // (read once for each: thousands of sections can go on with the same one)
+    const known = this.plainHfs[footer ? 1 : 0];
+    let got = known.get(b);
+    if (got === undefined) known.set(b, (got = this.readPlainHf(b, footer)));
+    if (!got || !size1.takes(got.full)) return null;
+    return { zones: [...got.zones], page: got.page && { ...got.page } };
+  }
+  private onlyWithoutNumber = withoutNumberOnce();
+  private plainHfs = [new WeakMap<HfBody, PlainHf | null>(), new WeakMap<HfBody, PlainHf | null>()];
+  private readPlainHf(b: HfBody, footer: boolean): PlainHf | null {
     // how the three places' text is shown, as docx-read has Word's: in Normal's font, at 10 pt at most (as saved here) or all at Normal's size
     const normalFont = this.fonts.get(this.normalFont ?? this.defaultFont) || 'Times New Roman', normalSize = this.normalSize ?? 12;
     const mine = new OneSize();
@@ -2481,8 +2496,8 @@ class RtfReader {
       if (own.some((x) => x.trim())) { lines++; texted = true; blankBelow = 0; } else if (!field) { if (texted) blankBelow++; else blankAbove++; } else { texted = true; blankBelow = 0; }
       own.forEach((x, i) => { if (x.trim()) texts[i] = x; });
     }
-    if (lines > 1 || (texted && blankAbove > 0) || (texted && blankBelow > 0 && footer) || !size1.takes(mine.full)) return null;
-    return { zones: texts.map((x) => x.trim()) as [string, string, string], page };
+    if (lines > 1 || (texted && blankAbove > 0) || (texted && blankBelow > 0 && footer)) return null;
+    return { zones: texts.map((x) => x.trim()) as [string, string, string], page, full: mine.full };
   }
 
 
@@ -2530,7 +2545,7 @@ class RtfReader {
       // (kept without Different First Page too, as docx-read does: a section linked to this one may show it)
       if (fb) {
         const b0 = bodies[kind];
-        const alike = !!sec.titlePg && !!b0 && onlyWithoutNumber(fb, b0, this.b.objects);
+        const alike = !!sec.titlePg && !!b0 && this.onlyWithoutNumber(fb, b0, this.b.objects);
         const p = alike ? null : this.plainHf(fb, kind === 'footer', size1);
         if (alike) unnumbered.push([`first${Kind}`, fb]);
         else if (p && (!p.page || (page && p.page.zone === page.zone && p.page.prefix === page.prefix))) {
@@ -2600,8 +2615,14 @@ class RtfReader {
 
   /** What a header or footer holds, its objects by what they are and not their numbers, to tell two apart. */
   private hfPrint(b: HfBody): string {
-    return JSON.stringify([rt.normalizeRuns(b.runs), b.paras ?? []], (k, v) => (k === 'obj' && typeof v === 'number' ? this.b.objects[v] ?? v : v));
+    // (once for each: thousands of sections can go on with the same one)
+    const known = this.hfPrints.get(b);
+    if (known !== undefined) return known;
+    const print = JSON.stringify([rt.normalizeRuns(b.runs), b.paras ?? []], (k, v) => (k === 'obj' && typeof v === 'number' ? this.b.objects[v] ?? v : v));
+    this.hfPrints.set(b, print);
+    return print;
   }
+  private hfPrints = new WeakMap<HfBody, string>();
 
   private endNote(): void {
     if (this.note!.hf) { this.endHf(); return; }
