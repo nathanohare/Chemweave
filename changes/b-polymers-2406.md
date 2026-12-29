@@ -1,0 +1,2 @@
+Fixed: Canvas: a polymer with five or more repeat groups has one ID and one SMILES whatever order its atoms and brackets were drawn in. It could get two.
+Fixed: Structure to Name, Find CAS RN, Look Up on PubChem, the name in attached descriptors, and Name from PubChem in an SI project: a polymer (brackets labeled n) is said to have no one name and isn't looked up. It got the name of one unit with its ends, so polyethylene's drawing was named butane.

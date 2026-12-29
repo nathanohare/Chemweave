@@ -25,7 +25,7 @@ import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
 import { bridgingPairs, pairsWanted, givenPairs, ionOnMetal, oxyanionOnMetal, labelGivesPair, labelOnMetal, metalZ } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import type { Vec } from '../geom';
-import { expandNumbered, groupsRound, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, type TypedAtoms, withoutIons } from './polymer';
+import { expandNumbered, unitOf, groupsRound, visibleRepeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, type TypedAtoms, withoutIons } from './polymer';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
 import { fitsV2000, molCoord, molProgramLine, v30Lines } from './molfile-header';
@@ -78,6 +78,8 @@ export interface MolExport {
    * one way to repeat it), so the molfile has one unit of it: not the compound drawn.
    */
   repeatLeft?: boolean;
+  /** A repeat group of it is labeled n: the molfile has one unit of a polymer (drawnOutMolfile). */
+  polymer?: boolean;
   /**
    * With savedMolfile: numbered repeat groups held in a group drawn out that could not be drawn out
    * themselves (too large), so they are written as one unit, without their brackets and number
@@ -782,7 +784,7 @@ export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: Molfi
   const left = (x ? x.left : groups.filter((g) => g.inner.some((id) => mine.has(id)))).some((g) => g.count !== null && g.count !== 1);
   // (the chiral flags from the drawing, which the drawn-out copy has no shapes for)
   const ex = x ? toMolfile(x.doc, x.ids, '', { ...opts, ...(opts.species ? { species: speciesDrawnOut(opts.species, x) } : {}), flagOwners: opts.flagOwners ?? flagOwners(doc), drawing: opts.drawing ?? doc }) : toMolfile(doc, ids, '', opts);
-  return { ...ex, ...(x ? { map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)) } : {}), ...(left ? { repeatLeft: true } : {}) };
+  return { ...ex, ...(x ? { map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)) } : {}), ...(left ? { repeatLeft: true } : {}), ...(groups.some((g) => g.count === null && unitOf(g, mine)) ? { polymer: true } : {}) };
 }
 
 /**

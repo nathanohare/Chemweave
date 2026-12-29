@@ -1,0 +1,3 @@
+Fixed: 3-D models: the conformers of a hindered anilide or N-aryl lactam, and of a biaryl whose wedge is drawn to a group beside its axis, have the hand that is drawn. Some were the mirror image.
+Fixed: Canvas: a letter typed in an item of a diagram or a species of an energy diagram and deleted again leaves its bold, italic and color as they were, and an energy typed over and typed back before the box is left keeps the exact value read from a file.
+Fixed: Canvas: a structure that a table or diagram only lies over is still not part of it after a frame around the structure is moved, or after a small one, such as a single atom, is resized, rotated or flipped with others. The table took it into a cell.
