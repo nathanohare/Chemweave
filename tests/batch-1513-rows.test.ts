@@ -565,7 +565,7 @@ describe('typing in the quick controls beside a figure', () => {
     const at = { x: 300, y: 200 };
     const pane = new DiagramPane({
       doc: () => doc, shown: () => true, selected: () => id, screenRect: (r) => r, area: () => ({ x1: 0, y1: 0, x2: 900, y2: 700 }),
-      edit: () => {}, restyleNewman: () => {},
+      edit: () => {}, restyleNewman: () => {}, forget: (t, step) => ed.forgetStep(t, step),
       restyleEnergy: (t, patch, onto) => ed.putEnergyDiagram({ ...doc.shapes.get(t)!.energy!, ...patch }, at, t, undefined, onto),
       restylePlate: (t, patch, onto) => ed.putPlateAt({ ...doc.shapes.get(t)!.plate!, ...patch }, at, t, undefined, onto),
       restyleDiagram: (t, patch, structures, onto) => { ed.putDiagramAt({ ...doc.shapes.get(t)!.diagram!, ...patch }, at, t, undefined, structures, onto); },
@@ -618,12 +618,23 @@ describe('typing in the quick controls beside a figure', () => {
     const w = beside((ed) => { ed.putDiagramAt({ ...newDiagram('process', 'Step\nEnd'), rich: { 1: bold } }, { x: 300, y: 200 }); });
     back(w, 'dg-row-0', 'x');
     expect(w.shape().diagram).toMatchObject({ text: 'Step\nEnd', rich: { 1: bold } });
+    // (also when another box was entered in between)
+    w.type('dg-row-0', 'x');
+    w.field('dg-row-1').focus();
+    w.field('dg-row-0').focus();
+    w.field('dg-row-0').value = 'Step';
+    w.field('dg-row-0').dispatchEvent(new Event('input'));
+    expect(w.shape().diagram).toMatchObject({ text: 'Step\nEnd', rich: { 1: bold } });
     const e = beside((ed) => ed.putEnergyDiagram({
       ...structuredClone(ENERGY_DEFAULTS), quantity: 'ΔG', unit: 'kcal/mol', w: 280, h: 180,
-      paths: [{ name: '', color: '#000000', points: [{ label: 'A', g: 0, eh: -1.5 }, { label: 'TS', g: 12.5, eh: -1.48, rich: [{ text: 'TS', bold: true }] }, { label: 'B', g: -2, eh: -1.503 }] }],
+      paths: [{ name: '', color: '#000000', points: [{ label: 'A', g: 0, eh: -1.5 }, { label: 'TS', rich: [{ text: 'TS', bold: true }], g: 12.5, eh: -1.48 }, { label: 'B', g: -2, eh: -1.503 }] }],
     }, { x: 300, y: 200 }));
+    const was = JSON.stringify(e.shape().energy), steps = e.steps();
     back(e, 'en-label-1', '1');
     back(e, 'en-val-1', '4');
+    // (the same diagram to the letter: no step is left in Undo)
+    expect(JSON.stringify(e.shape().energy)).toBe(was);
+    expect(e.steps()).toBe(steps);
     expect(e.shape().energy!.paths[0].points[1]).toMatchObject({ label: 'TS', g: 12.5, eh: -1.48, rich: [{ text: 'TS', bold: true }] });
     // (another energy is the person's own)
     e.type('en-val-1', '4');

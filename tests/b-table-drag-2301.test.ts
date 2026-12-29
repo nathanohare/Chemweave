@@ -538,15 +538,36 @@ describe('a structure a table lies over, moved by something else than a drag of 
     expect(rooms(doc, tid)).toBe(1);
   });
 
-  it('of one atom is still not the table\'s after it is scaled or flipped with others', () => {
+  it('goes into the table when it is dragged with the frame round it selected too', () => {
+    const page = setup(), { doc, ed } = page, ids = addEthane(doc, { x: 500, y: 500 }), tid = under(page, ids);
+    pick(page, ids, []);
+    ed.addFrame();
+    pick(page, ids, [[...doc.shapes.values()].find((s) => s.frame)!.id]);
+    nudge(page, 3, 0);
+    expect(doc.atoms.get(ids[0])!.loose).toBeUndefined();
+    expect(rooms(doc, tid)).toBe(1);
+  });
+
+  it('is still not the table\'s after a flip that moves its two atoms alike', () => {
+    const page = setup(), { doc, ed } = page, ids = addEthane(doc, { x: 500, y: 500 });
+    doc.edit('Upright', () => { const [a, b] = ids.map((id) => doc.atoms.get(id)!); doc.updateAtom(b.id, { x: a.x, y: a.y + 14 }); });
+    const tid = under(page, ids), other = addEthane(doc, { x: 420, y: 215 }), was = places(doc, ids);
+    pick(page, [...ids, ...other], []);
+    ed.flip('h');
+    expect(places(doc, ids)).not.toEqual(was);
+    expect(doc.atoms.get(ids[0])!.loose).toBe('table');
+    expect(rooms(doc, tid)).toBe(0);
+  });
+
+  it('of one atom is still not the table\'s after it is scaled or flipped with others', async () => {
     const page = setup(), { doc, ed } = page;
     let water = 0;
     doc.edit('Draw', () => { water = doc.addAtom(500, 500, 8).id; });
     const tid = under(page, [water]), other = addEthane(doc, { x: 420, y: 215 });
-    for (const change of [() => ed.scaleSelection(1.05), () => ed.flip('h'), () => ed.rotateBy(0.5)]) {
+    for (const change of [() => ed.scaleSelection(1.05), () => ed.flip('h'), () => ed.rotateBy(0.5), () => ed.turnSelectionBy(0, 20, 0, true)]) {
       const was = places(doc, [water]);
       pick(page, [water, ...other], []);
-      change();
+      await change();
       expect(places(doc, [water])).not.toEqual(was);
       expect(doc.atoms.get(water)!.loose).toBe('table');
       expect(rooms(doc, tid)).toBe(0);

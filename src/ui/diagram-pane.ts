@@ -1025,7 +1025,10 @@ export class DiagramPane {
         // its energy the value read from a file again)
         const now = () => { const e = this.hooks.doc().shapes.get(id)?.energy; return { point: e?.paths[pIdx]?.points[k], unit: e?.unit, quantity: e?.quantity }; };
         let held = now();
-        rowEl.addEventListener('focusin', () => { held = now(); });
+        // (its looks are kept from an earlier visit to the box, for the words they are of)
+        rowEl.addEventListener('focusin', () => { const n = now(), rich = n.point?.rich ?? held.point?.rich; held = n.point && rich ? { ...n, point: { ...n.point, rich } } : n; });
+        // (in the order its parts were in, so that a species typed back is the one there was, and takes no step in Undo)
+        const inOrder = (pt: EnergyPoint): EnergyPoint => ({ ...Object.fromEntries(Object.entries(held.point ?? {}).filter(([key]) => key in pt)), ...pt });
 
         const lblIn = document.createElement('input');
         lblIn.type = 'text';
@@ -1046,7 +1049,7 @@ export class DiagramPane {
             while (points.length <= k) points.push({ label: '', g: null });
             const old = points[k];
             const { rich: _r, ...rest } = old;
-            points[k] = { ...rest, label: lblIn.value, ...richOf(lblIn.value, old.rich, held.point?.rich) };
+            points[k] = inOrder({ ...rest, label: lblIn.value, ...richOf(lblIn.value, old.rich, held.point?.rich) });
             return { ...p, points };
           });
           this.typed(`en-label-${k}`, (onto) => this.hooks.restyleEnergy(id, { paths }, onto));
@@ -1091,7 +1094,7 @@ export class DiagramPane {
             while (points.length <= k) points.push({ label: '', g: null });
             const { eh: _eh, ...rest } = points[k];
             const back = held.point?.g === parsed.value && held.unit === cur.unit && held.quantity === cur.quantity ? held.point.eh : undefined;
-            points[k] = { ...rest, g: parsed.value, ...(back !== undefined ? { eh: back } : {}) };
+            points[k] = inOrder({ ...rest, g: parsed.value, ...(back !== undefined ? { eh: back } : {}) });
             return { ...p, points };
           });
           this.typed(`en-val-${k}`, (onto) => this.hooks.restyleEnergy(id, { paths }, onto));
@@ -1245,7 +1248,7 @@ export class DiagramPane {
         const readHeld = (): DiagramRow | null => {
           const cur = this.hooks.doc().shapes.get(id)?.diagram;
           const now = cur?.layout === d0.layout ? rowsOf(cur)[i] : undefined;
-          if (now) { held = readRow(now, d0.layout); was = now.rich; }
+          if (now) { held = readRow(now, d0.layout); was = now.rich ?? was; }
           return now ?? null;
         };
         /** Put the box's words in the drawing; false when they'd lose the item's structure (a swimlane's "Lane:" with no step yet), and the drawing waits for more. `done`: the box is left. */

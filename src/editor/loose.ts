@@ -57,10 +57,11 @@ export interface HeldBefore { shapes: ReadonlyMap<number, Shape | null>; moved: 
  * brought up to date (one it uncovers is still not the table's while the table is fitted: see markLoose). Gives how
  * things were, for markLoose. Call inside the edit.
  *
- * `sized`: the change is one that sizes, turns or flips, which moves a single atom as a drag would. `chosen`: the shapes
- * selected, which tell a frame moved with what it holds from one that only goes along with a structure dragged.
+ * `sized`: the change is one that sizes, turns or flips, which moves a single atom, or a structure that
+ * lies along the axis of a flip, as a drag would. `chosen`, `atoms`: the shapes and atoms selected, which tell a frame moved
+ * with what it holds from a structure dragged with the frame round it.
  */
-export function settleLoose(doc: Doc, before: Before, over: Over, by: { sized?: boolean; chosen?: ReadonlySet<number> } = {}): HeldBefore {
+export function settleLoose(doc: Doc, before: Before, over: Over, by: { sized?: boolean; chosen?: ReadonlySet<number>; atoms?: ReadonlySet<number> } = {}): HeldBefore {
   const now = (id: number) => doc.shapes.get(id);
   const holders = [...doc.shapes.values()].filter(holds), shapes = new Map<number, Shape | null>(), moved = new Set<number>();
   const keep = (id: number) => {
@@ -71,7 +72,7 @@ export function settleLoose(doc: Doc, before: Before, over: Over, by: { sized?: 
     keep(s.id);
     if (s.diagram) for (const id of [...s.frame!.shapes, ...((before.get('s' + s.id) as Shape | null | undefined)?.frame?.shapes ?? [])]) keep(id);
   }
-  const framed = [...(by.chosen ?? [])].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s?.frame && s.frame.fit && !s.diagram && before.has('s' + s.id));
+  const framed = [...(by.chosen ?? [])].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s?.frame && s.frame.fit && !s.diagram && !!before.get('s' + s.id));
   const seen = new Set<number>();
   for (const a of [...doc.atoms.values()]) {
     const o = before.get('a' + a.id) as Atom | null | undefined;
@@ -82,8 +83,8 @@ export function settleLoose(doc: Doc, before: Before, over: Over, by: { sized?: 
     const atoms = atomsOf(doc, f), at = middle(atoms);
     // (dragged, or put down as a copy, by itself: it goes where it was put)
     // (not sized or turned with others where it is, nor carried by a frame round it)
-    const untouched = holders.every((s) => !inBox(s, at) || !before.has('s' + s.id)) && !(by.sized && atoms.length === 1) && !framed.some((s) => atoms.every((x) => s.frame!.atoms.includes(x.id)));
-    if (untouched && (!!shifted(atoms, before) || atoms.every((x) => before.get('a' + x.id) === null))) { setLoose(doc, atoms, undefined); continue; }
+    const untouched = holders.every((s) => !inBox(s, at) || !before.has('s' + s.id)) && !framed.some((s) => atoms.every((x) => s.frame!.atoms.includes(x.id) && !by.atoms?.has(x.id)));
+    if (untouched && ((!by.sized && !!shifted(atoms, before)) || atoms.every((x) => before.get('a' + x.id) === null))) { setLoose(doc, atoms, undefined); continue; }
     // (joined to a structure that a cell or item holds: held with it; two loose ones joined: the marks of both)
     let loose: Atom['loose'];
     for (const k of ['table', 'diagram'] as const) {

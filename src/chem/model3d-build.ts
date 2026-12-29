@@ -7,7 +7,7 @@
 // in xtb.ts and qm-input.ts.
 
 import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
-import { axisSenses, readMol, type AxisRanks, type AxisSense } from './axial';
+import { axisSenses, keepsHand, readMol, type AxisRanks, type AxisSense } from './axial';
 import { doubleBonds } from './matching';
 import { DEFAULT_SEARCH, allForms, finiteEnergies, fittedRmsd, heavyByMolecule, NOT_RELAXED, symmetryOps, withPopulations, worstRmsd, type SearchOptions } from './conformer-rank';
 
@@ -179,28 +179,48 @@ function drawnTurns(mol: Molecule): AxisSense[] {
   if (!m) return [];
   return axisSenses(m).filter(({ ends, ranked }) => {
     const b = mol.getBond(ends[0], ends[1]);
-    return ranked && b >= 0 && mol.getBondOrder(b) === 1 && !known(mol.getBondParity(b));
+    return ranked && b >= 0 && mol.getBondOrder(b) === 1 && !known(mol.getBondParity(b)) && keepsHand(m, ends);
   });
 }
 
-/**
- * Only the conformers with the hand drawn at every such axis. Where nothing else in the molecule is one hand of two, a
- * conformer with every axis the other way round is the drawn one's mirror image, of the same energy, and is mirrored
- * instead. All of them, where that leaves none.
- */
-function drawnHands(mol: Molecule, found: Conformer[]): Conformer[] {
+/** The hands of a molecule's conformers at the axes drawnTurns finds (null where it has none). */
+interface Hands {
+  /** Every axis as drawn, every one the other way round (`mirror`), or some of each. One that lies flat has neither hand. */
+  of(xyz: readonly number[]): 'drawn' | 'mirror' | 'other';
+  /** Whether nothing else in the molecule is one hand of two: its mirror image is then the drawn one, of the same energy. */
+  mirrors: boolean;
+}
+
+function handsOf(mol: Molecule): Hands | null {
   const drawn = drawnTurns(mol), m = drawn.length ? readMol(mol.toMolfile()) : null;
-  if (!m) return found;
+  if (!m) return null;
   let mirrors = true;
   for (let i = 0; i < mol.getAtoms(); i++) if (mol.getAtomParity(i) !== Molecule.cAtomParityNone) mirrors = false;
   for (let b = 0; b < mol.getBonds(); b++) if (mol.getBondOrder(b) === 1 && known(mol.getBondParity(b))) mirrors = false;
   const ranks: AxisRanks = new Map();
+  return {
+    mirrors,
+    of: (xyz) => {
+      const turns = axisSenses({ ...m, atoms: m.atoms.map((a, i) => ({ ...a, x: xyz[3 * i], y: xyz[3 * i + 1] })) }, m.atoms.map((_, i) => xyz[3 * i + 2]), ranks);
+      const its = drawn.flatMap((d) => turns.filter((t) => t.ends[0] === d.ends[0] && t.ends[1] === d.ends[1]).map((t) => t.turn === d.turn));
+      return its.every((x) => x) ? 'drawn' : its.some((x) => x) ? 'other' : 'mirror';
+    },
+  };
+}
+
+/** How many starting points past those asked for are tried for one with the hand drawn. */
+const MORE_FOR_HAND = 60;
+
+/** Whether to try one more starting point, the `tried`th: as many as asked for, and some more while none has the hand drawn or its mirror image. */
+const oneMore = (hands: Hands | null, found: readonly Conformer[], tried: number, asked: number): boolean =>
+  tried < asked || (!!hands && tried < asked + MORE_FOR_HAND && !found.some((c) => { const h = hands.of(c.xyz); return h === 'drawn' || (h === 'mirror' && hands.mirrors); }));
+
+/** Only the conformers with the hand drawn at every such axis, and the mirror images of the drawn one's turned into it. All of them, where that leaves none. */
+function drawnHands(hands: Hands | null, found: Conformer[]): Conformer[] {
+  if (!hands) return found;
   const right = found.flatMap((c) => {
-    const at = { ...m, atoms: m.atoms.map((a, i) => ({ ...a, x: c.xyz[3 * i], y: c.xyz[3 * i + 1] })) };
-    const turns = axisSenses(at, m.atoms.map((_, i) => c.xyz[3 * i + 2]), ranks);
-    const wrong = drawn.filter((d) => turns.some((t) => t.ends[0] === d.ends[0] && t.ends[1] === d.ends[1] && t.turn !== d.turn)).length;
-    if (!wrong) return [c];
-    return mirrors && wrong === drawn.length ? [{ ...c, xyz: c.xyz.map((v, k) => (k % 3 === 2 ? -v : v)) }] : [];
+    const h = hands.of(c.xyz);
+    return h === 'drawn' ? [c] : h === 'mirror' && hands.mirrors ? [{ ...c, xyz: c.xyz.map((v, k) => (k % 3 === 2 ? -v : v)) }] : [];
   });
   return right.length ? right : found;
 }
@@ -345,9 +365,9 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
   const { core, ions } = withoutLoneIons(mol);
   const next = shapesOf(core, seed, { strategy: ConformerGenerator.STRATEGY_ADAPTIVE_RANDOM, maxTorsionSets: Math.max(1000, opts.starts * 10) });
   if (!next) return null;
-  const found: Conformer[] = [];
+  const found: Conformer[] = [], hands = handsOf(mol);
   let shape: Molecule | null = null, tried = 0, relaxed = false;
-  for (; tried < opts.starts; tried++) {
+  for (; oneMore(hands, found, tried, opts.starts); tried++) {
     const g = next();
     if (!g) break;
     let energy: number | null = null;
@@ -368,7 +388,7 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
   }
   if (!shape || !found.length) return null;
   const model = { ...describe(shape), ...chiralAxes(mol) };
-  return { ...model, ...drawnMultiplicity(mol), conformers: distinct(drawnHands(mol, found), model, shape, opts.rmsd, opts.window), method: relaxed ? 'MMFF94s+' : NOT_RELAXED, starts: tried };
+  return { ...model, ...drawnMultiplicity(mol), conformers: distinct(drawnHands(hands, found), model, shape, opts.rmsd, opts.window), method: relaxed ? 'MMFF94s+' : NOT_RELAXED, starts: tried };
 }
 
 /**
@@ -503,9 +523,9 @@ export function buildModel(molblock: string, count: number, seed: number): Model
   const { core, ions } = withoutLoneIons(mol);
   const next = shapesOf(core, seed);
   if (!next) return null;
-  const conformers: Conformer[] = [];
+  const conformers: Conformer[] = [], hands = handsOf(mol);
   let shape: Molecule | null = null, relaxed = false;
-  for (let k = 0; k < count; k++) {
+  for (let k = 0; oneMore(hands, conformers, k, count); k++) {
     const g = next();
     if (!g) break;
     let energy: number | null = null;
@@ -528,5 +548,5 @@ export function buildModel(molblock: string, count: number, seed: number): Model
   const model = { ...describe(shape), ...chiralAxes(mol) };
   let flags: { stereo: number[]; diaCH2: number[] } | Record<string, never> = {};
   try { flags = ch2Flags(mol); } catch { /* the NMR CH2 split is left out */ }
-  return { ...model, ...flags, ...drawnMultiplicity(mol), conformers: distinct(drawnHands(mol, conformers), model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: relaxed ? 'MMFF94s+' : NOT_RELAXED };
+  return { ...model, ...flags, ...drawnMultiplicity(mol), conformers: distinct(drawnHands(hands, conformers), model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: relaxed ? 'MMFF94s+' : NOT_RELAXED };
 }

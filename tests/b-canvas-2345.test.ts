@@ -22,6 +22,15 @@ const biaryl = (on: 'ring' | 'methyl') => (look: number): string => molfile(
   [...ring(0, 0), ...ring(4.5, 180), ['C', 1.5, 2.6], ['Cl', 1.5, -2.6], ['C', 3, -2.6], ['Cl', 3, 2.6]],
   [...RING.slice(0, 5), [0, 5, 1, on === 'ring' ? look : 0], ...RING.map(([a, b, o]) => [a + 6, b + 6, o]), [0, 6, 1], [1, 12, 1, on === 'methyl' ? look : 0], [5, 13, 1], [7, 14, 1], [11, 15, 1]]);
 
+/** The anilide with its wedge on the ring's bond at the N, which tilts the amide's own C–N bond too; `chiral`: with a stereocenter, a wedged OH, on the acetyl. */
+const other = (look: number, chiral = false): string => molfile(
+  [...ring(0, 0), ['N', 3, 0], ['C', 3.75, 1.3], ['C', 3.75, -1.3], ['O', 5.25, -1.3], ['C', 3, -2.6], ['C', 1.5, 2.6], ['C', 0.2, 3.4], ['C', 2.8, 3.4], ['C', 1.5, 4.1], ['C', 1.5, -2.6], ...(chiral ? [['O', 1.5, -4.1], ['C', 4.3, -3.6]] as A[] : [])],
+  [...RING.slice(0, 5), [0, 5, 1, chiral ? 0 : look], [0, 6, 1], [6, 7, 1], [6, 8, 1], [8, 9, 2], [8, 10, 1], [1, 11, 1, chiral ? look : 0], [11, 12, 1], [11, 13, 1], [11, 14, 1], [5, 15, 1], ...(chiral ? [[10, 16, 1, 1], [10, 17, 1]] : [])]);
+/** Dimethyl 6,6′-dimethylbiphenyl-2,2′-dicarboxylate, its wedge on the ring. */
+const diester = (look: number): string => molfile(
+  [...ring(0, 0), ...ring(4.5, 180), ['C', 1.5, 2.6], ['C', 1.5, -2.6], ['C', 3, -2.6], ['C', 3, 2.6], ['O', 0.4, -3.5], ['O', 2.2, -3.9], ['C', 1.4, -5.1], ['O', 4.1, 3.5], ['O', 2.3, 3.9], ['C', 3.1, 5.1]],
+  [...RING.slice(0, 5), [0, 5, 1, look], ...RING.map(([a, b, o]) => [a + 6, b + 6, o]), [0, 6, 1], [1, 12, 1], [5, 13, 1], [7, 14, 1], [11, 15, 1], [13, 16, 2], [13, 17, 1], [17, 18, 1], [15, 19, 2], [15, 20, 1], [20, 21, 1]]);
+
 /** The ways round of the axes in each conformer, and the one drawn. */
 function turns(block: string, model: Model3d): { drawn: number[]; found: number[] } {
   const mol = Molecule.fromMolfile(block);
@@ -48,4 +57,19 @@ describe('the conformers of a molecule whose chiral axis one wedge shows', () =>
       expect(new Set(seen).size).toBe(2);
     }, 60_000);
   }
+
+  it('counts no bond that turns freely beside it, the amide\'s own or an ester\'s, as an axis', () => {
+    for (const look of [1, 6]) {
+      expect(buildModel(other(look), 6, 1)!.axes).toEqual([[0, 6]]);
+      expect(buildModel(diester(look), 6, 1)!.axes).toEqual([[0, 6]]);
+    }
+  }, 60_000);
+
+  it('has the hand drawn also from one starting point and beside a stereocenter', () => {
+    for (const look of [1, 6]) for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const { drawn, found } = turns(other(look, true), buildModel(other(look, true), 1, seed)!);
+      expect(drawn).toHaveLength(1);
+      expect(found, `${look} ${seed}`).toEqual(drawn);
+    }
+  }, 60_000);
 });
