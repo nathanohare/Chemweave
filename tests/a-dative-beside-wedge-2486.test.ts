@@ -5,6 +5,7 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { inPlaceSmiles } from '../src/chem/expand';
+import { arrowStart } from '../src/chem/label-sides';
 import { stereoJobOf } from '../src/chem/live-stereo';
 import { pairCount, shellOf } from '../src/chem/lone-pairs';
 import { toMolfile } from '../src/chem/molfile';
@@ -156,4 +157,12 @@ describe('a dative bond from a label with another bond', () => {
       expect(inPlaceSmiles(doc, doc.atoms.get(id)!), label).toBeNull();
     }
   });
+
+  it('does not stall on a damaged file whose label has thousands of dative bonds', () => {
+    const { doc, id } = between({ label: 'CHOH' });
+    doc.edit('Draw', () => { for (let k = 0; k < 10000; k++) doc.addBond(id, doc.addAtom(k, -40, 46).id, 1, 'dative'); });
+    const arrows = [...doc.bonds.values()].filter((b) => b.display === 'dative'), start = performance.now();
+    for (const b of arrows) arrowStart(doc, b);
+    expect(performance.now() - start).toBeLessThan(2000);
+  }, 60000);
 });

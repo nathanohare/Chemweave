@@ -261,7 +261,8 @@ export const UNSAID_WEDGE = 'This label has different groups on its atom and doe
  */
 export function arrowStart(doc: Doc, b: Bond, say?: { several?: boolean }): number {
   const a = doc.atoms.get(b.a1);
-  if (b.display !== 'dative' || !a?.label || groupBeyondText(a) || isMetalAtom(a) || isCarbonylLabel(a.label)) return 0;
+  // (nor for a label with more bonds than any can have: read again for each of thousands of them, a damaged file would stall)
+  if (b.display !== 'dative' || !a?.label || groupBeyondText(a) || isMetalAtom(a) || isCarbonylLabel(a.label) || doc.degree(a.id) > 16) return 0;
   if (!b.beginAttach && isOxideBond(doc, b)) return oxideStart(doc, b);
   const others = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => !outsideValence(x));
   const own = valenceOfBonds(others.map((x) => orderOf(doc, x)));
