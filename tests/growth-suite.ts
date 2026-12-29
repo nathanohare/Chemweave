@@ -18,10 +18,6 @@ export const KNOWN: Record<string, Record<string, RegExp>> = {
   'docx, tables and references': { 'resultLook (src/io/docx-read.ts): each mark of a field looks through all that follows it in the paragraph': /^open: \S+: \S*\/w:r\/w:fldChar(?:, each .*)?$/ },
   si: { 'readDocx (src/si/ms-read.ts): the text of a cell merged downward is read again for each row under it': /^show: \S+: \S*\/w:tbl\/w:tr(?:, each .*)?$/ },
   'docx, text': { 'readHeaderFooter (src/io/docx-read.ts): what a field says so far is read again at each mark inside it': /^open: \S+header1\.xml: w:hdr\/w:p\/w:r(?:\/w:fldChar)?, each/ },
-  label: {
-    'isocyanideR (src/chem/labels.ts): CN over and over is read again from each CN on': /^show: the label CN…/,
-    'givenPairs (src/chem/given-pairs.ts): each of hundreds of ligands in one label looks through all of them': /^show: the label C\(VANOL…/,
-  },
   xlsx: {
     'edit (src/sheet/workbook.ts): each picture put on a sheet is compared with all those there': /^open: \S+drawing1\.xml: (?:what is in )?xdr:wsDr(?:\/xdr:twoCellAnchor)?(?:, each .*)?$/,
     'colHasFormulas (src/sheet/workbook.ts): the columns that hold formulas are listed again for formula after formula, on opening too': /^(?:open|show): \S+sheet1\.xml: (?:what is in worksheet\/sheetData|worksheet\/sheetData\/row)(?:, each .*)?$/,
