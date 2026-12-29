@@ -4173,19 +4173,22 @@ export function c4wKeepers(t: DocText): Map<string, string> {
   const keep = new Map<string, string>();
   const objs = Object.values(t.objects).filter((o): o is Extract<DocObject, { kind: 'drawing' }> => o?.kind === 'drawing' && !!o.c4w);
   // (copies that differ though each is as read, from a file saved before copies were split, can't
-  // be told apart from the CML: left linked as they were, and their CML as it is)
+  // be told apart from the CML: left linked as they were, and their CML as it is, but for one changed here since)
   const asRead = new Map<string, Set<string>>();
   for (const o of objs) if (shownSig(o) === o.c4w!.sig) asRead.set(o.c4w!.guid, (asRead.get(o.c4w!.guid) ?? new Set()).add(o.c4w!.sig));
   const unclear = new Set([...asRead].filter(([, sigs]) => sigs.size > 1).map(([g]) => g));
-  for (const [g, sigs] of asRead) if (sigs.size === 1) keep.set(g, [...sigs][0]);
-  for (const o of objs) if (!keep.has(o.c4w!.guid) && !unclear.has(o.c4w!.guid)) keep.set(o.c4w!.guid, shownSig(o));
+  for (const [g, sigs] of asRead) keep.set(g, unclear.has(g) ? AS_READ : [...sigs][0]);
+  for (const o of objs) if (!keep.has(o.c4w!.guid)) keep.set(o.c4w!.guid, shownSig(o));
   return keep;
 }
+
+/** For a structure whose copies differ as read (c4wKeepers): each that is still as read keeps the link. */
+const AS_READ = '';
 
 /** The drawings (by object id) taken out of their Chem4Word control (c4wKeepers). */
 export function c4wUnlinked(t: DocText, keep = c4wKeepers(t)): Set<number> {
   const out = new Set<number>();
-  for (const [id, o] of Object.entries(t.objects)) if (o?.kind === 'drawing' && o.c4w && keep.has(o.c4w.guid) && shownSig(o) !== keep.get(o.c4w.guid)) out.add(Number(id));
+  for (const [id, o] of Object.entries(t.objects)) if (o?.kind === 'drawing' && o.c4w && keep.has(o.c4w.guid) && shownSig(o) !== (keep.get(o.c4w.guid) || o.c4w.sig)) out.add(Number(id));
   return out;
 }
 

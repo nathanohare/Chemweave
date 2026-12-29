@@ -1611,14 +1611,26 @@ class Reader {
     if (had !== undefined) return had;
     const l = this.layoutLayer(layout);
     const { boxes, pics, fmt } = this.orElse(LAYOUT_WARNING, () => this.layoutParts(layout), () => ({ boxes: [] } as LayoutParts));
-    const key = bytesHash(new TextEncoder().encode(JSON.stringify([boxes.map(({ lst: _lst, ...b }) => b), pics ?? [], fmt ?? {}]) + this.layerKey(l)));
+    const key = bytesHash(new TextEncoder().encode(this.printed([boxes.map(({ lst: _lst, ...b }) => b), pics ?? [], fmt ?? {}]) + this.layerKey(l)));
     this.artKeys.set(layout.path, key);
     return key;
   }
 
   private layerKey(l: ArtLayer | null): string {
     // (its pictures and links too: the XML names them only by their place in `rels`)
-    return l ? JSON.stringify([l.xml, !!l.hideMaster, l.clrMap ?? null, l.rels]) : '';
+    return l ? this.printed([l.xml, !!l.hideMaster, l.clrMap ?? null, l.rels]) : '';
+  }
+
+  /** The print of each long text in what is compared (a picture's data URL), made once. */
+  private longPrints = new Map<string, string>();
+  /** Something as text to compare, with each long text in it by its print: a picture used many times would else be written out as often. */
+  private printed(x: unknown): string {
+    return JSON.stringify(x, (_k, v: unknown) => {
+      if (typeof v !== 'string' || v.length < 1000) return v;
+      let p = this.longPrints.get(v);
+      if (p === undefined) this.longPrints.set(v, (p = bytesHash(new TextEncoder().encode(v))));
+      return p;
+    });
   }
 
   /**

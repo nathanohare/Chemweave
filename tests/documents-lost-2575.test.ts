@@ -3,6 +3,7 @@
 // Word and Rich Text files, styles, figures and the Linked SI panel: what a save, a style change or a slow answer used to
 // lose or put in the wrong place. The files are written here by hand from the names of
 // ECMA-376 Part 1 and RTF 1.9.1, not made in Word.
+import * as docxWrite from '../src/io/docx-write';
 import { describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Doc, type ParaStyle, type TableData } from '../src/model';
@@ -81,6 +82,10 @@ describe('a Chem4Word structure flipped here', () => {
     expect(cmlOf(await writeDocx(again.doc, deps))).toBe(cmlOf(flipped));
     const { flipH: _f, ...back } = again.o;
     expect(turn(cmlOf(await writeDocx({ ...again.doc, objects: { ...again.doc.objects, [again.at]: back } }, deps)))).toBe(turn(cml));
+    // copies of it in one file, one of them flipped in Word: both stay Chem4Word's, a third changed here doesn't
+    const link = { guid: o.c4w!.guid, sig: o.c4w!.sig }, moved = { ...o.contents, atoms: o.contents.atoms.map((a) => (a.z === 7 ? { ...a, z: 15 } : a)) };
+    const copies = { ...doc, objects: { 1: o, 2: { ...o, flipH: true, c4w: { ...link, sig: `${link.sig} mirrored` } }, 3: { ...o, contents: moved, c4w: link } } };
+    expect([...docxWrite.c4wUnlinked(copies)]).toEqual([3]);
   });
 });
 

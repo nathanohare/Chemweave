@@ -1042,8 +1042,9 @@ class Writer {
 
   /** The pictures of the backgrounds written, by their relationship ids (for a keyframe slide's settings print). */
   private bgPictures = new Map<string, Uint8Array>();
-  /** What each picture's relationship (its part and id) names, for the prints of a canvas slide's pictures. */
-  private mediaOf = new Map<string, Uint8Array>();
+  /** The file each picture's relationship (its part and id) names, and each file's print, for the prints of a canvas slide's pictures. */
+  private mediaOf = new Map<string, string>();
+  private mediaPrints = new Map<string, string>();
 
   /**
    * A picture file in ppt/media (`ext` the extension it came with, `mime` its type when known);
@@ -1061,9 +1062,10 @@ class Writer {
       path = `ppt/media/image${++this.media}.${place.ext}`;
       this.pkg.addPicture(path, bytes, place);
       this.mediaFiles.note(bytes, key, path);
+      this.mediaPrints.set(path, bytesHash(bytes));
     }
     const id = this.pkg.relate(from, type, fromPpt(from, path));
-    this.mediaOf.set(`${from} ${id}`, bytes);
+    this.mediaOf.set(`${from} ${id}`, path);
     return id;
   }
 
@@ -1756,7 +1758,7 @@ class Writer {
       // (and a print of its background, transition and Hide Slide, as written: a change to those in
       // PowerPoint is a change to the slide too, coordinators #710)
       const look = slideSettingsPrint(new DOMParser().parseFromString(`<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}</p:cSld>${transitionXml(s.transition)}${timing()}</p:sld>`, 'application/xml').documentElement, (x) => readTransition(x, () => undefined), (rid) => { const b = this.bgPictures.get(rid); return b ? bytesHash(b) : ''; }, shapeIdsInXml(`${GROUP}${out.join('')}`));
-      part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look, pics: picturePrintsXml(out.join(''), (id) => { const b = this.mediaOf.get(`${path} ${id}`); return b && bytesHash(b); }) }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
+      part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look, pics: picturePrintsXml(out.join(''), (id) => this.mediaPrints.get(this.mediaOf.get(`${path} ${id}`) ?? '')) }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
     }
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
