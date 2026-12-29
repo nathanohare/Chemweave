@@ -245,6 +245,8 @@ export const METHOD_NOTE = /^\(\s?(?:(?:by|via|from|using)\s)?(?:the\s)?(?:(?:ch
 const MATERIAL_NOTE = /^\(\s?(?:from|SM|(?:the\s)?(?:starting\smaterial|precursor))(?:\s?[:=]|\s(?:had|was|of))?\s(?:[<>≥≤]\s?)?(?:[-−–]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6})\s?(e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)(?:\s[A-Za-z][\w-]{0,30}){0,2}\s{0,12}\)$/i;
 /** A label with its value, how it was measured in brackets, and brackets after them: "ee = 99% (HPLC) (starting material 95% ee)". */
 const THEN_NOTE = /((?:^|[^A-Za-z.])((?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)(?![A-Za-z]))\s?[=:]?\s?[<>≥≤]{0,2}\s?[-−–]?\s?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6})(?:\s?(?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r)(?![A-Za-z]))?\s{0,8}(?:\([^()%:]{0,120}\)\s{0,8})?)(\([^()]{1,120}\))/gi;
+/** What may stand after an ee, er or dr that is its label's: nothing, a mark, or a comma, with no other value after that but a yield, a conversion or a dr, ", 90% yield"; not "80%, 99% after recrystallization". */
+const VALUE_ENDS = /^\s?(?:$|[.;)\]]|,(?!\s?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%(?!\s?(?:(?:isolated|NMR|GC|HPLC)\s)?(?:yield|conv))|:(?!\s?\d{1,3}(?:\.\d{1,3})?\s?d\.?r(?![A-Za-z])))))/;
 /** Which value a label names. */
 const kindOf = (label: string): 'ee' | 'er' | 'dr' => { const l = label.replace(/[^A-Za-z]/g, '').toLowerCase(); return l === 'ee' || l.endsWith('excess') ? 'ee' : l.startsWith('d') ? 'dr' : 'er'; };
 
@@ -268,7 +270,10 @@ export function valuesFirst(text: string, alone = false): string {
       // (nor is it the label's where the label has one before it, "94% ee (HPLC) 10%", or where another comes after it, "80%, 99% after recrystallization")
       const after = all.slice(at + m.length, at + m.length + NEXT_REACH);
       if (/[\d%]\s?[)\]]?\s?$/.test(all.slice(Math.max(0, at - 4), at + (/^[^A-Za-z]/.test(label) ? 1 : 0)))) return m;
-      if (!/^\s?(?:$|[.;)\]]|,(?!\s?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?[%:]))/.test(after) && !ofMaterial(/^\s?(\([^()]{1,120}\))/.exec(after)?.[1] ?? '', label)) return m;
+      // (with how it was measured after it, "= 99% ee (HPLC), 90% yield", as with nothing)
+      const told = /^\s?(\([^()]{1,120}\))/.exec(after), noted = told?.[1] ?? '';
+      const then = told && METHOD_NOTE.test(noted) ? after.slice(told[0].length) : after;
+      if ((!VALUE_ENDS.test(then) || (kind === 'dr' && /^\s?,[\s\d.:<>≥≤]{1,24}d\.?r(?![A-Za-z])/.test(then))) && !ofMaterial(noted, label)) return m;
       // (a hyphen or a dash is a minus only after "=" or ":"; else it can be either, and a true minus always is one)
       if (/^(?:[<>≥≤]\s?)?[-–]/.test(value) && !/[=:]/.test(joint)) return m;
       // (a ratio has no minus)
