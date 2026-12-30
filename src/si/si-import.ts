@@ -116,7 +116,9 @@ export const newPlan = (): ImportPlan => ({
 
 // A compound ID as printed: 2a, 3b′, 10aa, S12, SI-3, 3a-DA, int-4b (with an optional "rac-"/"(S)-"… before it, not part of the ID).
 export const ID = "(?:[A-Z]{1,4}-?|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(?:-[A-Z][A-Za-z]{0,3})?";
-export const STEREO = '(?:\\((?:[RSEZ](?:,\\s*[RSEZ])*|rac|RS|DL|D,L|rel|ent|±|[+−-])\\)-|(?:rac|rel|ent|DL|D,L)-|\\(±\\)-)?';
+// A center or double bond in such a prefix: R, (1R,2S), a racemate's (1RS,2SR) or a relative (3R*); two can follow one another, (±)-(1R,2S)-3 and (1R,2S)-rel-3.
+const CENTER = "(?:\\d{1,2}[a-z]?[′']?)?(?:RS|SR|[RSEZ])\\*?";
+export const STEREO = '(?:\\((?:' + CENTER + '(?:,\\s*' + CENTER + ')*|rac|DL|D,L|rel|ent|±|[+−-])\\)-|(?:rac|rel|ent|DL|D,L)-|\\(±\\)-){0,2}';
 // What says the same after the ID: "3-rac", "3a (rac)", "3 (±)" (IUPAC Recommendations 2013, P-93).
 const STEREO_AFTER = '(?:[-\\s]?\\((?:rac|rel|RS|±)\\)|-(?:rac|rel))?';
 // An ID with capital letters after its number: 3A, 12AB, S4B, Int-4B, 3A-DA. Not a formula (H2O, D2O), and not a range (3A-C).
