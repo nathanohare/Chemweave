@@ -65,8 +65,8 @@ export function typeFromText(text: string): string {
   if (TWO_D.test(text)) {
     if (twoD(text)) return '2D NMR';
     // (a 1-D experiment of another nucleus named with no "NMR", "19F 1D NOESY": its nucleus; else a proton's)
-    // (the first of the nuclei it names that has a type of its own: "400 MHz 19F 1D NOESY" is 19F, not "400M")
-    for (const m of text.matchAll(/(?:^|[^\w{])([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*([A-CE-Z][a-z]?)(?![a-z])/g)) {
+    // (the first of the nuclei it names that has a type of its own: "400 MHz 19F 1D NOESY" is 19F, not "400M"; one decoupled in square brackets before it, "[1H]19F", is not the one seen)
+    for (const m of text.matchAll(/(?:^|[^\w{])([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*([A-CE-Z][a-z]?)(?![a-z]|(?:,\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[A-Z][a-z]?)?\][\s-]{0,2}(?:1H|13C|19F|31P|11B|¹H|¹³C|¹⁹F|³¹P|¹¹B)(?![A-Za-z]))/g)) {
       const nucleus = `${plainDigits(m[1])}${m[2]}`;
       if (OWN_TYPES.includes(nucleus)) return nucleus;
     }
@@ -415,7 +415,9 @@ function settle(spectra: ImportedSpectrum[]): void {
 // ---------------------------------------------------------------------- PDF
 
 // STEREO (si-import.ts) without its "?", ending the text before the ID, itself not inside a word
-const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:[RSEZ](?:,\s*[RSEZ])*|rac|RS|DL|D,L|rel|ent|±|[+−-])\)-|(?:rac|rel|ent|DL|D,L)-|\(±\)-)$/;
+const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:(?:\d{1,2}[a-z]?[′']?)?(?:RS|SR|[RSEZ])\*?(?:,\s*(?:\d{1,2}[a-z]?[′']?)?(?:RS|SR|[RSEZ])\*?)*|rac|DL|D,L|rel|ent|±|[+−-])\)-|(?:rac|rel|ent|DL|D,L)-|\(±\)-){1,2}$/;
+// what follows such a prefix's number where it is a name's own locant: "(2R)-2,3-dihydroxypropanal"
+const NAME_AFTER = /^(?:,\s?\d{1,2}[a-z]?[′']?){1,9}-[A-Za-z([]/;
 const WORDLIKE = /[\w-]/;
 // What says the ID's structure is racemic, written after it (STEREO_AFTER in si-import.ts)
 const STEREO_AFTER_ID = /^(?:[-\s]?\((?:rac|rel|RS|±)\)|-(?:rac|rel))(?![\w-])/;
@@ -469,7 +471,7 @@ function idPlaces(text: string, cid: string): number[] {
   for (let at = text.indexOf(cid); at >= 0; at = text.indexOf(cid, at + 1)) {
     const end = at + cid.length;
     const after = end >= text.length || !WORDLIKE.test(text[end]) || (number ? NUMBER_THEN_NUCLEUS : ID_THEN_NUCLEUS).test(text.slice(end)) || STEREO_AFTER_ID.test(text.slice(end));
-    const before = at === 0 || !WORDLIKE.test(text[at - 1]) || STEREO_BEFORE.test(text.slice(Math.max(0, at - 40), at));
+    const before = at === 0 || !WORDLIKE.test(text[at - 1]) || STEREO_BEFORE.test(text.slice(Math.max(0, at - 40), at)) && !NAME_AFTER.test(text.slice(end, end + 60));
     if (after && before && !NUMBERED_BEFORE.test(text.slice(Math.max(0, at - 12), at))) out.push(at);
   }
   return out;

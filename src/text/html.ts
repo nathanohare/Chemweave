@@ -303,6 +303,12 @@ function displayTakes(v: string): boolean {
   return listed < 2 && words.length > 1 && rest.length - inside.length < 2 && inside.length < 2
     && inside.every((w) => (listed ? /^flow(?:-root)?$/ : /^(?:flow|flow-root|table|flex|grid|grid-lanes|ruby|math)$/).test(w));
 }
+/** A property's name or a word it has as value with its escapes as the characters they stand for (CSS Syntax 3 §4.3.7: \69 is an i); one with a string or a function is left. */
+const plainWord = (v: string): string => (!v.includes('\\') || /["'(]/.test(v) ? v : v.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|\s)?|([^\n]))/gi, (_m, hex: string | undefined, c: string | undefined) => {
+  if (hex === undefined) return c!;
+  const n = parseInt(hex, 16);
+  return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : '\ufffd';
+}));
 const VERTICAL = /^(?:baseline|sub|super|top|text-top|middle|bottom|text-bottom)$/i;
 const SIZE_WORD = /^(?:(?:xx?-|xxx-)?(?:small|large)|medium|larger|smaller)$/i;
 
@@ -404,12 +410,13 @@ export function styleDecl(el: Element, ...props: string[]): string | null {
   const isFont = FONT_PARTS.has(props[0]);
   for (const part of declarations(s)) {
     const i = part.indexOf(':');
-    const prop = i > 0 ? part.slice(0, i).trim().toLowerCase() : '';
+    const prop = i > 0 ? plainWord(part.slice(0, i).trim()).toLowerCase() : '';
     if (prop && (props.includes(prop) || (isFont && prop === 'font'))) {
       const v = part.slice(i + 1).trim();
       const mark = v.lastIndexOf('!');
       const important = mark >= 0 && v.slice(mark + 1).trim().toLowerCase() === 'important';
-      const said = important ? v.slice(0, mark).trim() : v, value = isFont && prop === 'font' ? fontPart(said, props[0]) : said;
+      const said = important ? v.slice(0, mark).trim() : v, one = isFont && prop === 'font' ? fontPart(said, props[0]) : said;
+      const value = one === null ? null : plainWord(one);
       if (value === null || (strong && !important) || !cssTakes(isFont ? props[0] : prop, value)) continue;
       got = value;
       strong = important;
@@ -545,10 +552,10 @@ const unkept = (s: string): string => s.replace(/\ufdd0/g, ' ').replace(/\ufdd1/
 /** An element its page or Word hides (display: none, or Word's mso-hide: all, in its own style; the hidden attribute): nobody saw its text when it was copied. */
 const notShown = (el: Element, word: boolean): boolean => {
   const style = el.getAttribute('style') ?? '';
-  const display = /display/i.test(style) ? styleDecl(el, 'display') : null;
+  const display = /display|\\/i.test(style) ? styleDecl(el, 'display') : null;
   if (display ? /^none$/i.test(display) : el.hasAttribute('hidden')) return true;
   // (beside a display that shows it, only in Word's own HTML: an e-mail's button has the two so that Outlook alone leaves it out)
-  return (word || !display) && (/mso-hide/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
+  return (word || !display) && (/mso-hide|\\/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
 };
 /** Take what isn't shown out of pasted HTML, before any of it is read. A table's hidden rows and cells stay, as Excel pastes those of the cells copied, so its columns stay in line. */
 export function dropHidden(dom: Document): void {

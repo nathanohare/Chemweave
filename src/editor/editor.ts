@@ -131,7 +131,7 @@ import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnE
 import { electronsOf } from '../chem/atom-electrons';
 import { arrowFromPair, drawPairs, loosePairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
 import { chargesBack, chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
-import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, signsOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
+import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, marksOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { markLoose, settleLoose, type Over } from './loose';
@@ -6027,7 +6027,7 @@ export class Editor {
     if (!atoms.size) return null;
     const bonds = new Set([...this.doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
     const captions = new Set([...this.doc.captions.values()].filter((c) => c.attach?.atoms.some((a) => atoms.has(a))).map((c) => c.id));
-    return copiedDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
+    return copiedDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set(marksOf(this.doc, atoms)) }).contents();
   }
   /** The existing 2-D structure held on step k (above or below) of Smart Scheme `id` (null when text-only or empty). */
   smartStepContents(id: number, k: number, part: 'above' | 'below'): Contents | null {
@@ -6038,7 +6038,7 @@ export class Editor {
     if (!atoms.size) return null;
     const bonds = new Set([...this.doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
     const captions = new Set([...this.doc.captions.values()].filter((c) => c.attach?.atoms.some((a) => atoms.has(a))).map((c) => c.id));
-    return copiedDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
+    return copiedDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set(marksOf(this.doc, atoms)) }).contents();
   }
   /** Place a drawn 2-D structure directly into species k of Smart Scheme `id` in one atomic step (no placeholder box left on canvas). */
   smartPutSlotStructure(id: number, k: number, drawing: Doc): boolean {
@@ -7656,9 +7656,9 @@ export class Editor {
         if (a && !a.label && a.z === 6 && (doc.adj.get(id) ?? []).every((x) => s.bonds.has(x))) gone.add(id);
       }
     }
-    // (and the signs of charges that go, moved away from their atoms and not picked: the copy of a Cut has them)
+    // (and the signs of charges, lone pairs, radical dots and orbitals of atoms that go, not picked: the copy of a Cut has them)
     // (and a ligand's own brackets with its metal in them, which its copy has: left behind, they would say the metal is there three times)
-    return [...new Set([...repeatBracketsOf(doc)(gone), ...ligandBrackets(doc, gone), ...signsOf(doc, gone)])];
+    return [...new Set([...repeatBracketsOf(doc)(gone), ...ligandBrackets(doc, gone), ...marksOf(doc, gone)])];
   }
 
   /** The atoms Delete keeps of `s` (`picked` with its compound parts): those of a bond Shift+clicked out of the selection, unless picked on their own. */
@@ -7810,8 +7810,8 @@ export class Editor {
   private erase(h: NonNullable<Hit>): void {
     const doc = this.doc;
     if (h.kind === 'atom') {
-      // (with the signs that show its charge, as Delete takes them)
-      for (const id of signsOf(doc, new Set([h.id]))) doc.removeShape(id);
+      // (with the signs, lone pairs and orbitals on it, as Delete takes them)
+      for (const id of marksOf(doc, new Set([h.id]))) doc.removeShape(id);
       doc.removeAtom(h.id);
     } else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
     else if (h.kind === 'caption') doc.removeCaption(h.id);
@@ -7845,8 +7845,8 @@ export class Editor {
       const a = doc.atoms.get(aid);
       if (point && !a?.multi) continue;
       if (!a || doc.degree(aid) !== 0 || a.label || a.z !== 6) continue;
-      // (with its charge sign, wherever that was moved to)
-      for (const s of signsOf(doc, new Set([aid]))) doc.removeShape(s);
+      // (with its charge sign, wherever that was moved to, and its other marks)
+      for (const s of marksOf(doc, new Set([aid]))) doc.removeShape(s);
       doc.removeAtom(aid);
     }
   }
@@ -9273,6 +9273,7 @@ export class Editor {
       const SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus', 'RadicalCation', 'RadicalAnion', 'Electron', 'LonePair', 'LonePairBar'];
       const gone = new Set<number>();
       for (const id of ids) { const a = doc.atoms.get(id); if (a) for (const s of ownSymbols(doc, a, SIGNS)) gone.add(s.id); }
+      for (const id of marksOf(doc, new Set(ids))) gone.add(id);
       for (const id of gone) doc.removeShape(id);
       for (const id of ids) doc.removeAtom(id);
       // the group's SMILES holds the first atom's charge and isotope already, so the atom keeps
@@ -10490,7 +10491,11 @@ export class Editor {
           ];
           for (const sh of signs) doc.removeShape(sh.id);
           if (a.label || a.z !== 6 || a.charge || a.attach || a.radical || a.isotope) doc.updateAtom(id, { label: null, z: 6, charge: 0, hideCharge: undefined, isotope: 0, fileLabel: false, attach: undefined, attachNum: undefined, group: undefined, radical: undefined, hByRule: undefined });
-          else doc.removeAtom(id);
+          else {
+            // (with its lone pairs and orbitals, as Delete takes them)
+            for (const mark of marksOf(doc, new Set([id]))) doc.removeShape(mark);
+            doc.removeAtom(id);
+          }
         });
         break;
       default: return false;
@@ -13136,6 +13141,13 @@ export class Editor {
           const rx = ax ? Math.hypot(ax.major.x, ax.major.y) : c.radius, ry = ax ? Math.hypot(ax.minor.x, ax.minor.y) : c.radius, turn = ax ? Math.atan2(ax.major.y, ax.major.x) : 0;
           ctx.moveTo(c.center.x + rx * Math.cos(turn), c.center.y + rx * Math.sin(turn));
           ctx.ellipse(c.center.x, c.center.y, rx, ry, turn, 0, Math.PI * 2);
+        }
+        // (a metal's bond to the middle of its ring or π-bond, and a group's to the middle of the ring it may be anywhere on)
+        for (const [from, over, ring] of [...(tp.hapto ?? []), ...(tp.variable ?? [])] as (readonly [number, readonly number[], unknown?])[]) {
+          const on = Array.isArray(ring) && ring.length > 2 ? ring as number[] : over;
+          if (out.has(from) || !on.length) continue;
+          ctx.moveTo(pts[from].x, pts[from].y);
+          ctx.lineTo(on.reduce((s, i) => s + pts[i].x, 0) / on.length, on.reduce((s, i) => s + pts[i].y, 0) / on.length);
         }
         if (place.bondFrom !== undefined) { const f = doc.atoms.get(place.bondFrom)!; ctx.moveTo(f.x, f.y); ctx.lineTo(pts[tp.attach].x, pts[tp.attach].y); }
         for (const [kind, x1, y1, x2, y2] of tp.shapes ?? []) {
