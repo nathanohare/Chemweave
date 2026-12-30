@@ -1473,14 +1473,14 @@ function twoRowHeader(rows: string[][], r: number, comma: boolean): string[] | n
 /** The words of a cell that only names a column of masses. */
 const NAME_WORDS = new Set(('m z mz mass masses exact accurate monoisotopic ion ions value values calc calcd calculated theor theo theory theoretical '
   + 'expected found measured meas observed obs obsd exp exptl experimental expt da amu u pred predicted computed tgt required requires target detected th '
-  + 'esi apci pos neg positive negative mode').split(' '));
+  + 'esi apci appi ei ci fab fd fi ldi maldi dart tof q qtof qqq orbitrap ft fticr icr ltq trap uplc uhplc hplc hr lr hrms lrms hresi ms lc gc nesi hesi dci asap by pos neg positive negative mode').split(' '));
 /** Whether a cell only names a column of masses ("Calculated m/z", "Found (Da)"), and says nothing else ("not found", "Target compounds"). */
 function namesMass(cell: string): boolean {
   if (cell.length > 60) return false;
   // (with the ion they are of, before or after: "Found [M+H]+", "[M+H]+ Calcd", "Calcd (M+H)+")
   const text = cell.replace(/[[(]\d?M[^\][()]{0,30}[\])]\s?\d?[+⁺−⁻-]?/g, ' ');
   if (!/^\s*[a-z]/i.test(text)) return false;
-  const words = text.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  const words = text.toLowerCase().replace(/\b\d{1,3}\s?ev\b/g, ' ').split(/[^a-z]+/).filter(Boolean);
   return words.length > 0 && words.every((w) => NAME_WORDS.has(w));
 }
 
