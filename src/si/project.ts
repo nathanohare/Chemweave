@@ -1767,7 +1767,11 @@ export class SiProject {
         if (index >= 0) list.splice(index, 0, s);
         if (anchoredTo) this.anchored.set(anchoredTo, list);
         await this.backFromTrash(pages, e);
-      } else this.stillInTrash([s.name], e);
+      } else {
+        this.stillInTrash([s.name], e);
+        // (as below: they aren't in the Trash with it)
+        await this.freeAnchored(all.filter((x) => x.type === 'data').flatMap((x) => compoundsOf(x).map((c) => c.id)), null).catch(() => {});
+      }
       throw e;
     }
     // X-ray structures under the compounds of a deleted Data section stay in the project, in the tree
@@ -1846,7 +1850,11 @@ export class SiProject {
       if (!entry || await this.untrash(entry, k.folder, folders, true)) {
         this.pagesBack(s, had, order, e);
         await this.backFromTrash([k, ...k.children], e);
-      } else this.stillInTrash([str(k.data.name) || 'Scheme'], e);
+      } else {
+        this.stillInTrash([str(k.data.name) || 'Scheme'], e);
+        // (the X-ray structures under its compounds aren't in the Trash with them)
+        await this.freeAnchored(k.children.map((c) => c.id), s).catch(() => {});
+      }
       throw e;
     }
     await this.freeAnchored(k.children.map((c) => c.id), s);

@@ -5,6 +5,8 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { beforeAll, beforeEach, expect, it, describe } from 'vitest';
+import { ANSWER_MS, inTime } from '../src/keep/store';
+import * as closing from '../src/si/closing';
 import { nmrSentence } from '../src/si/blocks';
 import { planNmr } from '../src/si/live-si';
 import { valuesOf, type Json } from '../src/si/project';
@@ -19,8 +21,10 @@ beforeEach(() => { document.body.replaceChildren(); });
 const main = readFileSync('src/main.ts', 'utf8');
 /** A command of main.ts as it is there, with what it uses made here. */
 const command = <T>(name: string, deps: Record<string, unknown>): T => {
-  const at = main.indexOf(`async function ${name}(`), js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 3).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as T;
+  const cut = (of: string): string => { const at = main.indexOf(`async function ${of}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
+  const js = ts.transpileModule(((main.match(/^const (?:noAnswerFrom|notRead|webStampSoon|webSlowNote) = .*$/gm) ?? []).join('\n') + '\n' + cut('siThere') + cut(name)).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const all: Record<string, unknown> = { inTime, ANSWER_MS, ...closing, ...deps };
+  return new Function(...Object.keys(all), `${js}; return ${name};`)(...Object.values(all)) as T;
 };
 const nothing = (): void => {};
 
