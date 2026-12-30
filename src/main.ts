@@ -14628,7 +14628,8 @@ async function siTyped(p: SiProjectT, wait: (typed: Promise<void>) => Promise<vo
   const lost = (): number => mode.failures(p) + p.refusals + ((siFileStates.get(p) ?? siWebStates.get(p))?.counter.failed ?? 0);
   const before = lost();
   await wait(mode.saved(p)).catch(() => {});
-  return lost() === before;
+  // (what the Live Preview still holds, as it couldn't be written there, is lost with the tab)
+  return lost() === before && !mode.unwritten(p);
 }
 const siNotAllNote = (name: string): string => `${name} was saved without your latest change, which could not be written (another program may have changed the same thing, or the drive may be full). Look at what you changed last, and save again.`;
 /** A change of a project's could not be written, found with no save going on: the project is unsaved until one has it. One unsaved already stays as it is (a Don't Save answered for it still holds), and one asked about says so itself. */
