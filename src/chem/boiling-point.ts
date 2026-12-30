@@ -180,8 +180,10 @@ function endsInC(m: RegExpExecArray): number[] {
 function wholeBefore(text: string, a: RegExpExecArray, at: number): boolean {
   const from = text.lastIndexOf(';', a.index) + 1, clause = text.slice(from, at), c = endsInC(a)[0];
   // (from the last other temperature on, whose pressure is its own unless a colon gives it to this one: "50 °C at 10 mm Hg, 100 °C; 212 °F at 20 mm Hg")
-  const other = [...text.slice(from, a.index).matchAll(TEMPERATURE)].filter((m) => Math.abs(endsInC(m)[0] - c) > 1.5).pop();
-  const before = text.slice(from + (other ? other.index + other[0].length : 0), a.index);
+  const earlier = [...text.slice(from, a.index).matchAll(TEMPERATURE)], other = earlier.filter((m) => Math.abs(endsInC(m)[0] - c) > 1.5).pop();
+  // (and up to the first unit it is given in, the 100 °C of "10⁵ Pa: 100 °C (212 °F)", which its pressure stands right before)
+  const first = earlier.find((m) => !other || m.index > other.index);
+  const before = text.slice(from + (other ? other.index + other[0].length : 0), first ? from + first.index : a.index);
   // (a ";" in a bracket ends nothing: "353 K (176 °F; 80 °C) at 10 mm Hg")
   if (clause.lastIndexOf('(') > clause.lastIndexOf(')')) return false;
   if (other && !before.includes(':')) return false;

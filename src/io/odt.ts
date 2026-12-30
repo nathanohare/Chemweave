@@ -600,13 +600,17 @@ class OdtReader {
    */
   private masterHf(stylesDoc: Document | null, content: Document, body: Element): HeaderFooter {
     if (!stylesDoc) return this.masterParts(null, content, body);
-    // (its paragraphs name styles of styles.xml, whose automatic ones can have the names that the text's own in content.xml have)
-    const { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts } = this;
-    Object.assign(this, { styles: new Map(), columnWidths: new Map(), resolvedCache: new Map(), listKinds: new Map(), levelKinds: new Map(), levels: new Map(), schemes: new Map(), listStarts: new Map() });
+    return this.withStylesOf(stylesDoc, () => this.masterParts(stylesDoc, content, body));
+  }
+
+  /** `read` with the styles of styles.xml alone: a header's or footer's paragraphs name those, whose automatic ones can have the names that the text's own in content.xml have. */
+  private withStylesOf<T>(stylesDoc: Document, read: () => T): T {
+    const { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts, defaults, fonts } = this;
+    Object.assign(this, { styles: new Map(), columnWidths: new Map(), resolvedCache: new Map(), listKinds: new Map(), levelKinds: new Map(), levels: new Map(), schemes: new Map(), listStarts: new Map(), fonts: new Map(fonts) });
     try {
       this.readStyles(stylesDoc);
-      return this.masterParts(stylesDoc, content, body);
-    } finally { Object.assign(this, { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts }); }
+      return read();
+    } finally { Object.assign(this, { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts, defaults, fonts }); }
   }
 
   private masterParts(stylesDoc: Document | null, content: Document, body: Element): HeaderFooter {
@@ -880,8 +884,9 @@ class OdtReader {
     // the page's margins run to the header and the footer, where it has them: the text starts below the header's area and
     // ends above the footer's (style:header-style and style:footer-style, ODF 1.3 Part 3, 16.6 and 16.7); here the top
     // margin is where the text starts, and the header's own distance is kept beside it
-    for (const kind of ['header', 'footer'] as const) {
-      const area = this.hfArea(master, kid(pl.parentElement, `${kind}-style`), kind);
+    // (their paragraphs name styles of styles.xml, as masterHf reads them)
+    const areas = this.withStylesOf(d, () => (['header', 'footer'] as const).map((kind) => [kind, this.hfArea(master, kid(pl.parentElement, `${kind}-style`), kind)] as const));
+    for (const [kind, area] of areas) {
       if (area === null) continue;
       const side = kind === 'header' ? 'top' : 'bottom';
       const margin = this.page[side] ?? this.b.doc.page[side];
@@ -1830,7 +1835,8 @@ class OdtReader {
 
   private table(el: Element, title?: TextRun[], notes?: TextRun[], into?: Into, titlePage?: ParaProps): void {
     // (a table ends a numbered list: what follows it counts again)
-    this.counter.step({});
+    // (of the header, footer, note, or cell it is in, where it is in one)
+    (into ? (into.counter ??= new ListCounter()) : this.counter).step({});
     const cols: number[] = [];
     const colEls: Element[] = [], colStyles: (string | null)[] = [];
     const tableFill = this.lookOf('table', attr(el, 'table', 'style-name')).fill;
@@ -2389,6 +2395,8 @@ function numTypeLevels(type: string): SchemeLevel[] {
 }
 
 class OdtWriter {
+  /** The parts of a run in formula style (formulaPartsOf), for the texts of this file. */
+  private formulaParts = rt.formulaPartsOf();
   /** The list styles used, by the numbering scheme (n) or bullet (b) they have: the usual ones and the text's own. */
   private listStyles = new Map<string, string>([['n', 'Numbering'], ['b', 'Bullets']]);
 
@@ -2595,7 +2603,7 @@ class OdtWriter {
     for (const r of rs) {
       if (r.obj !== undefined) { out += await this.object(r); continue; }
       if (!r.text) continue;
-      if (r.formula && !r.sub && !r.sup) { for (const part of rt.formulaPartsIn(rs, r)) out += this.span({ ...r, formula: undefined, sub: part.pos === 'sub' || undefined, sup: part.pos === 'sup' || undefined, text: part.text }); continue; }
+      if (r.formula && !r.sub && !r.sup) { for (const part of this.formulaParts(rs, r)) out += this.span({ ...r, formula: undefined, sub: part.pos === 'sub' || undefined, sup: part.pos === 'sup' || undefined, text: part.text }); continue; }
       out += this.span(r);
     }
     return out;

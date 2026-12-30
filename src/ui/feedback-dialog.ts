@@ -249,9 +249,15 @@ export class FeedbackDialog {
     const extraShow = document.createElement('details');
     const extraSum = document.createElement('summary');
     extraSum.textContent = 'Show them';
-    const extraPre = document.createElement('pre');
-    extraPre.textContent = this.extra;
-    extraShow.append(extraSum, extraPre);
+    // (they can be changed: a word the person would rather not send is taken out here)
+    const extraText = document.createElement('textarea');
+    extraText.className = 'feedback-extra-text';
+    extraText.rows = 9;
+    extraText.spellcheck = false;
+    extraText.setAttribute('aria-label', 'Error details');
+    extraText.value = this.extra;
+    extraText.addEventListener('input', () => { this.extra = extraText.value; });
+    extraShow.append(extraSum, extraText);
     extraWrap.append(extraLab, extraShow);
 
     const status = document.createElement('p');

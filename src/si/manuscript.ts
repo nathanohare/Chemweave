@@ -181,7 +181,10 @@ const REFERENCES_HEAD = /^\s*(?:\d+\.?\s*)?(?:references(?:\s+and\s+notes)?|note
 const HEADING_STYLE = /^(?:heading\s*\d|title|subtitle|toc\s*\d|tocheading|caption)/i;
 
 /** Where typed compound numbers are not looked for: paragraphs in heading styles, and the text from the references on. */
-export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone }
+export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone; /** The text of a note or a text box: a bold number in a line with a year is a reference's volume. */ aside?: boolean }
+
+/** A year, as a reference in a note gives it. */
+const YEAR = /(?:^|\D)(?:1[89]|20)\d\d(?!\d)/;
 
 /** A typed compound number: where it starts, its digits end and its letters end in the text its runs give (textRead), its number and the letters after it, and whether it is deleted (one that isn't can have deleted text in it, which is no part of it). `split`: its digits are not one stretch of text decided at once (some typed with Track Changes on, or with deleted text between them), so one field can't stand for them. */
 interface TypedId { at: number; digits: number; end: number; num: string; letters: string; del: boolean; split: boolean }
@@ -192,6 +195,18 @@ function textRead(runs: readonly TextRun[], gone?: Gone): { full: string; starts
   let full = '';
   for (const r of runs) { starts.push(full.length); if (!gone?.(r)) full += r.obj !== undefined ? OBJECT_CHAR : r.text; }
   return { full, starts };
+}
+
+/** Where the references start in the text read from some runs (textRead): their heading, or the bibliography itself; its end when there are none. */
+function referencesAt(runs: readonly TextRun[], full: string, starts: readonly number[], scope: TypedScope): number {
+  let stop = full.length;
+  let at = 0;
+  for (const line of full.split('\n')) {
+    if (REFERENCES_HEAD.test(line) && at > 0) { stop = at; break; }
+    at += line.length + 1;
+  }
+  if (scope.stopAt) runs.forEach((r, i) => { if (r.obj !== undefined && !scope.gone?.(r) && scope.stopAt!(r.obj) && starts[i] < stop) stop = starts[i]; });
+  return stop;
 }
 
 /**
@@ -205,18 +220,12 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
   // the whole text (a field is one character), to look round each number and to know its paragraph
   const { starts, full } = textRead(runs, scope.gone);
   // where the references start: their heading, or the bibliography itself
-  let stop = full.length;
-  let at = 0;
-  for (const line of full.split('\n')) {
-    if (REFERENCES_HEAD.test(line) && at > 0) { stop = at; break; }
-    at += line.length + 1;
-  }
-  if (scope.stopAt) runs.forEach((r, i) => { if (r.obj !== undefined && !scope.gone?.(r) && scope.stopAt!(r.obj) && starts[i] < stop) stop = starts[i]; });
+  const stop = referencesAt(runs, full, starts, scope);
   const paraAt = (k: number): number => { let n = 0; for (let j = full.indexOf('\n'); j >= 0 && j < k; j = full.indexOf('\n', j + 1)) n++; return n; };
   // the bold text, runs side by side as one (a letter or prime typed with Track Changes on, or in another color, is a run of its
   // own), and deleted text apart, as it is no part of a number that stays (lettersAfter)
   const original = isOriginal(scope.gone);
-  type Bold = { text: string; places: number[]; revs: string[]; del: boolean };
+  type Bold = { text: string; places: number[]; revs: string[]; /** Whether each character is in italics. */ slant: boolean[]; del: boolean };
   const bold: Bold[] = [];
   let live: Bold | null = null, cut: Bold | null = null;
   runs.forEach((r, i) => {
@@ -225,10 +234,10 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
     if (!del) cut = null;
     if (!reads) { cut = null; if (!del) live = null; return; }
     let to: Bold | null = del ? cut : live;
-    if (!to) { to = { text: '', places: [], revs: [], del }; bold.push(to); if (del) cut = to; else live = to; }
+    if (!to) { to = { text: '', places: [], revs: [], slant: [], del }; bold.push(to); if (del) cut = to; else live = to; }
     to.text += r.text;
-    const rev = parseRev(r.rev), who = rev ? `${rev.kind} ${rev.author}` : '';
-    for (let k = 0; k < r.text.length; k++) { to.places.push(starts[i] + k); to.revs.push(who); }
+    const rev = parseRev(r.rev), who = rev ? `${rev.kind} ${rev.author}${rev.over ? ` over ${rev.over.author}` : ''}` : '';
+    for (let k = 0; k < r.text.length; k++) { to.places.push(starts[i] + k); to.revs.push(who); to.slant.push(!!r.italic); }
   });
   // digits beside each other of which one is deleted and the other was there before too: parts of one number (12 with its 2 deleted), as
   // read without what was put in (also in a view that hides the deleted text: rejecting brings it back)
@@ -251,9 +260,11 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
     // (hidden text has no place in the text read)
     was = { at: hidden ? -1 : starts[i] + r.text.length - 1, digit: digit(r.text[r.text.length - 1]), del };
   });
-  for (const { text, places, revs, del } of bold) {
+  for (const { text, places, revs, slant, del } of bold) {
     for (const m of text.matchAll(ID_TOKEN)) {
-      const a = places[m.index!], b = places[m.index! + m[0].length - 1] + 1;
+      // (a second letter in another look than the first is no part of them, as lettersAfter reads them back)
+      const from = m.index! + m[1].length, letters = m[2].length > 1 && /^[a-z]{2}/.test(m[2]) && slant[from] !== slant[from + 1] ? m[2][0] : m[2];
+      const a = places[m.index!], b = places[from + letters.length - 1] + 1;
       // (a run may go on past the references' heading: one bold run over several paragraphs)
       if (a >= stop) break;
       const before = full.slice(Math.max(0, a - 48), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
@@ -265,10 +276,12 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
       if (!m[2] && UNIT_AFTER.test(after)) continue;
       // a heading's number: "2. Results", "3) Scope" at the start of a paragraph
       const lineStart = full.lastIndexOf('\n', a - 1) + 1;
+      // (a volume, "Chem. Commun. 2019, 55, 1234": all of a note can be references; a journal's line is short)
+      if (scope.aside && !m[2]) { const lineEnd = full.indexOf('\n', b); if (YEAR.test(full.slice(Math.max(lineStart, a - 300), lineEnd < 0 ? b + 60 : Math.min(lineEnd, b + 60)))) continue; }
       if (!full.slice(lineStart, a).trim() && /^[.)]\s+\p{Lu}/u.test(after)) continue;
       if (scope.paras && HEADING_STYLE.test(scope.paras[paraAt(a)]?.style ?? '')) continue;
       const digits = places[m.index! + m[1].length - 1] + 1;
-      out.push({ at: a, digits, end: b, num: m[1], letters: m[2], del, split: parted.has(a) || parted.has(digits - 1) || digits - a !== m[1].length || revs.slice(m.index!, m.index! + m[1].length).some((x) => x !== revs[m.index!]) });
+      out.push({ at: a, digits, end: b, num: m[1], letters, del, split: parted.has(a) || parted.has(digits - 1) || digits - a !== m[1].length || revs.slice(m.index!, m.index! + m[1].length).some((x) => x !== revs[m.index!]) });
     }
   }
   // (in order, without a deleted number in the middle of one that stays)
@@ -310,12 +323,12 @@ function mentionsIn(runs: readonly TextRun[], c: Ctx, scope: TypedScope = {}): M
   return out;
 }
 
-/** Every run list of the document that holds mentions: the text, each table cell, each note. */
+/** Every run list of the document that holds mentions: the text, each table cell, each note, each text box. */
 function allRuns(t: DocText): TextRun[][] {
   const out: TextRun[][] = [t.runs];
   for (const [, o] of liveObjects(t)) {
     if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) out.push(c.runs);
-    if (o.kind === 'note') out.push(o.runs);
+    if (o.kind === 'note' || o.kind === 'textbox') out.push(o.runs);
   }
   return out;
 }
@@ -398,9 +411,9 @@ export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocTex
     if (target) objects[seq] = { ...o, si: { ...(o.si ?? {}), [letters]: target.key } };
   };
   const scope: TypedScope = { gone, paras: (gone ? withoutGone(t, gone) : t).paras, stopAt: (obj) => objects[obj]?.kind === 'bib' };
-  const convert = (runs: TextRun[], top = false): TextRun[] => {
+  const convert = (runs: TextRun[], top = false, aside = false): TextRun[] => {
     // (a number of which some digits are a tracked change stays as typed: a field in its place could not be accepted or rejected in part)
-    const found = typedIds(runs, top ? scope : { gone }).filter((x) => !x.split), { starts } = textRead(runs, gone), original = isOriginal(gone);
+    const found = typedIds(runs, top ? scope : { gone, aside }).filter((x) => !x.split), { starts, full } = textRead(runs, gone), stop = top ? referencesAt(runs, full, starts, scope) : Infinity, original = isOriginal(gone);
     let next = 0;
     const out: TextRun[] = [];
     runs.forEach((r, i) => {
@@ -414,6 +427,14 @@ export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocTex
           return runs2 === cell.runs ? cell : { ...cell, runs: runs2 };
         }));
         if (any) objects[r.obj] = { ...o, table: { ...o.table, rows } };
+        out.push(r);
+        return;
+      }
+      const box = r.obj !== undefined && !gone?.(r) ? objects[r.obj] : undefined;
+      if (box?.kind === 'textbox' || box?.kind === 'note') {
+        // a text box's or a note's text, in its place too (not one among the references)
+        const runs2 = starts[i] < stop ? convert(box.runs, false, true) : box.runs;
+        if (runs2 !== box.runs) objects[r.obj!] = { ...box, runs: runs2 };
         out.push(r);
         return;
       }
@@ -684,31 +705,38 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
   const lines = splitParas(t.runs);
   // (bold numbers from the references on are volumes and years, as linkTypedIds reads them)
   const refsAt = referencesStart(t, lines, c);
-  lines.forEach((runs, p) => {
-    if (p >= refsAt) return;
-    const ms = mentionsIn(runs, c, { paras: [t.paras[p]] });
+  const read = (runs: TextRun[], para: DocText['paras'][number] | undefined, where: string, aside = false): void => {
+    const scope: TypedScope = { ...(para ? { paras: [para] } : {}), aside };
+    const ms = mentionsIn(runs, c, scope);
     for (const m of ms) {
       if (m.inSi || (m.key && m.seq === undefined) || seenMissing.has(normId(m.id))) continue;
       // (a compound number linked to a compound that was taken out of the SI, as a field of one is)
       if (m.key) {
-        if (!seenMissing.has('gone:' + m.key)) out.push({ level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} points at a compound that is no longer in the SI.` });
+        if (!seenMissing.has('gone:' + m.key)) out.push({ level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'not in the SI', where, message: `${m.id} points at a compound that is no longer in the SI.` });
         seenMissing.add('gone:' + m.key);
         continue;
       }
       seenMissing.add(normId(m.id));
-      out.push({ level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} is mentioned in paragraph ${p + 1} but is not in the SI.` });
+      out.push({ level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where, message: `${m.id} is mentioned in ${where} but is not in the SI.` });
     }
     for (const s of sentences(runs, c)) {
-      const sm = mentionsIn(s.runs, c, { paras: [t.paras[p]] }).filter((m) => m.inSi && view.data.has(m.key));
+      const sm = mentionsIn(s.runs, c, scope).filter((m) => m.inSi && view.data.has(m.key));
       const said = new Set<string>();
       for (const { m, value } of sentenceYields(s.text, sm)) {
         const si = view.data.get(m.key)!;
         if (said.has(m.key) || !si.yield || agreeYield(value, si.yield)) continue;
         said.add(m.key);
-        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: withPct(value, 'yield'), si: si.yield, where: `paragraph ${p + 1}`, message: `${m.id}: yield ${withPct(value, 'yield')} in the text, ${withPct(si.yield, 'yield')} in the SI.` });
+        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: withPct(value, 'yield'), si: si.yield, where, message: `${m.id}: yield ${withPct(value, 'yield')} in ${aside ? where : 'the text'}, ${withPct(si.yield, 'yield')} in the SI.` });
       }
     }
-  });
+  };
+  lines.forEach((runs, p) => { if (p < refsAt) read(runs, t.paras[p], `paragraph ${p + 1}`); });
+  // (text boxes and notes, but for those among the references)
+  for (const [k, o] of liveObjects(t)) {
+    if ((o.kind !== 'textbox' && o.kind !== 'note') || (paraOf.get(Number(k)) ?? 0) >= refsAt) continue;
+    const own = splitParas(o.runs), end = referencesStart(t, own, c);
+    own.forEach((runs, p) => { if (p < end) read(runs, o.paras?.[p], o.kind === 'note' ? 'a note' : 'a text box', true); });
+  }
   return out;
 }
 
@@ -791,7 +819,9 @@ const label = (c: Col): string => (c === 'yield' ? 'yield' : c);
 function agreeYield(manuscript: string, si: string): boolean {
   const mine = yieldValues(si);
   const outside = yieldValues(manuscript.replace(/[([][^)\]]*[)\]]/g, ' '));
-  const theirs = outside.length ? outside : yieldValues(manuscript);
+  const inside = /[<>≥≤]?\s*\d+(?:\.\d+)?(?:\s*%)?/.exec(manuscript);
+  // ("n.d. (24 h)", "quant. (95% ee)": what is in the brackets may be no yield either)
+  const theirs = outside.length || (inside && noYield(manuscript, inside.index, inside.index + inside[0].length)) ? outside : yieldValues(manuscript);
   if (!mine.length || !theirs.length) return true;
   return theirs.some((x) => sameYield(x, mine[0]));
 }
@@ -800,13 +830,28 @@ function agreeYield(manuscript: string, si: string): boolean {
 // is no yield; "92% yield" is one, and so is "85a" or "85 b" with a footnote letter)
 const AMOUNT_UNIT = /^\s*(?:[kmµμun]?mol|[kmµμu]?g|[mµμu]?l|equiv|eq)\.?(?![\p{L}\p{N}])/iu;
 
+/** What a number is when it is another value than the yield: an ee, a ratio, a conversion, a temperature or a time, said after it ("95% ee", "24 h", "95 (ee)") or before it ("ee 95%"). */
+const OTHER_AFTER = /^\s*(?:[([]\s*)?(?:e\.?\s?e|[ed]\.?\s?r|r\.?\s?r|d\.?\s?e|(?:enantio|diastereo|regio)\w*|ratio|selectivity|conv\w*|recover\w*|b?rsm|purity|pure|h(?:rs?|ours?)|min(?:utes?)?|sec(?:onds?)?|days?|weeks?|steps?|runs?|cycles?|[°º]\s?[CFK]|℃|[mμµ]M|nm|wt|k?bar|atm|psi|:)\.?(?![\p{L}\p{N}])/iu;
+/** What may stand beside a number in brackets that is a yield: "quant. (95)", "n.d. (95% isolated yield)", "trace (95% by NMR)". Beside any other word it is another value: "(95% HPLC purity)", "(300 W)", "(pH 7)". */
+const YIELD_NOTE = new Set('isolated isol yield yields of by from crude nmr gc hplc lc assay overall combined average avg total chemical determined'.split(' '));
+const isYieldNote = (words: string): boolean => words.toLowerCase().split(/[\s,.:=%~-]/).every((w) => !w || YIELD_NOTE.has(w));
+const OTHER_BEFORE = /(?:^|[^\p{L}])(?:e\.?\s?e|[ed]\.?\s?r|r\.?\s?r|d\.?\s?e|(?:enantio|diastereo|regio)\w*|ratio|conv\w*|brsm|purity|pH|entry|run|step)\.?\s?(?:of\s|[:=])?\s*$/iu;
+
+/** Whether the number at a place of a cell's text is no yield: an amount with its unit, or another value of the reaction. */
+function noYield(text: string, start: number, end: number): boolean {
+  const before = text.slice(0, start), after = text.slice(end), pct = text.slice(start, end).endsWith('%');
+  const open = Math.max(before.lastIndexOf('('), before.lastIndexOf('['), before.lastIndexOf(')'), before.lastIndexOf(']'));
+  if (open >= 0 && /[([]/.test(before[open])) return !isYieldNote(before.slice(open + 1)) || !isYieldNote(after.split(/[)\]]/, 1)[0]) || OTHER_AFTER.test(after.replace(/^[^)\]]*[)\]]?/, ''));
+  return OTHER_AFTER.test(after) || OTHER_BEFORE.test(before) || (!pct && (AMOUNT_UNIT.test(after) || /^\s+h(?![\p{L}\p{N}])/u.test(after)));
+}
+
 /** Where a cell's value is, when it is a single number and no amount with a unit (so the SI's can replace it). */
 function valueAt(cell: TableCell, c: Ctx, col: Col, table: number, row: number, column: number): SiFinding['at'] | undefined {
   if (col !== 'yield' || cell.runs.some((r) => r.obj !== undefined)) return undefined;
   const text = textOf(cell.runs, c);
   // (with its sign and % sign: the SI's value comes with its own sign, or is "quant.")
   const m = /(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?/.exec(text);
-  if (!m || /\d/.test(text.slice(m.index + m[0].length)) || (!m[0].endsWith('%') && AMOUNT_UNIT.test(text.slice(m.index + m[0].length)))) return undefined;
+  if (!m || /\d/.test(text.slice(m.index + m[0].length)) || noYield(text, m.index, m.index + m[0].length)) return undefined;
   return { table, row, col: column, start: m.index, end: m.index + m[0].length };
 }
 
@@ -876,7 +921,7 @@ export function useSiValue(t: DocText, f: SiFinding): DocText | null {
   // the cell as it is now still has the number the check found where it found it (typed in since, or an earlier value of another length put in: the place is no longer right)
   const cellText = cell.runs.map((r) => r.text).join('');
   const here = cellText.slice(at.start, at.end);
-  if (!here.endsWith('%') && AMOUNT_UNIT.test(cellText.slice(at.end))) return null;
+  if (noYield(cellText, at.start, at.end)) return null;
   // (the text the check recorded may hold more than the value at this place: "quant. (99%)" has the place of 99%, so the value there is one of those it recorded, not only its first)
   const was = yieldValues(f.manuscript);
   if (!/^(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?$/.test(here) || (was.length > 0 && !was.includes(yieldValues(here)[0]))) return null;

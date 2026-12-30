@@ -81,7 +81,12 @@ export class SheetChem implements ChemHost {
    * @param molfile a structure's drawing as a molfile, or null (with the reason) when it has no structure in it;
    * `style` is the drawing style of its workbook, when known
    */
-  constructor(private engine: ChemEngine, private molfile: (c: Contents, opts?: { attachKinds?: boolean; molecule?: boolean }, style?: DocStyle) => { molblock: string | null; problem?: string; empty?: boolean; isomer?: string }) {}
+  constructor(private engine: ChemEngine, private readMolfile: (c: Contents, opts?: { attachKinds?: boolean; molecule?: boolean }, style?: DocStyle) => { molblock: string | null; problem?: string; empty?: boolean; isomer?: string }) {}
+
+  /** The structure's molfile; one that can't be read says so in its own cell, and the others are still worked out. */
+  private molfile: typeof this.readMolfile = (c, opts, style) => {
+    try { return this.readMolfile(c, opts, style); } catch { return { molblock: null, problem: 'The structure could not be read.' }; }
+  };
 
   structure(s: Structure, style?: DocStyle): Answer {
     const got = this.got(this.byStructure, s.id);

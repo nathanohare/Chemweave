@@ -10,7 +10,7 @@ import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
 import type { PictureWant } from './docx-write';
 import * as rt from '../richtext';
-import { acceptUnkept, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
+import { acceptUnkept, decide, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, atFirstColumn, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, samePaper, sectionsOf, withKeptFirst, type Section } from '../document/sections';
@@ -45,7 +45,7 @@ import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep,
 import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
-import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutNumberOnce, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { COL_GAP, MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, roomyPage, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
@@ -83,6 +83,8 @@ const refMark = (id: number): string => `_Ref${100000000 + id}`;
 
 // ---------------------------------------------------------------- reading
 
+/** A plain header or footer as its three places' text and where its page number is, with the size it needs (OneSize). */
+interface PlainHf { zones: [string, string, string]; page: { zone: number; prefix: string } | null; full: boolean | undefined }
 interface CharState {
   bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; dstrike?: boolean; sub?: boolean; sup?: boolean;
   /** The underline's kind by Word's name (none for a single line), and its color by number (\\ulcN). */
@@ -893,9 +895,12 @@ class RtfReader {
   private groupOpened(): void {
     // (nothing in what isn't read is a destination of its own: a bookmark in a contents' line is not the text's)
     if (this.st.dest === 'skip') return;
+    // (line breaks in the file are no text, RTF 1.9.1, Conventions of an RTF Reader: one can stand before the \* and after it)
+    const pastBreaks = (at: number): number => { while (this.src[at] === '\n' || this.src[at] === '\r') at++; return at; };
+    this.i = pastBreaks(this.i);
     // \*\dest: an optional destination we don't read
     if (this.src.startsWith('\\*', this.i)) {
-      const m = /^\\\*\\([a-zA-Z]+)/.exec(this.src.slice(this.i, this.i + 40));
+      const at = pastBreaks(this.i + 2), m = /^\\([a-zA-Z]+)/.exec(this.src.slice(at, at + 40));
       const word = m?.[1] ?? '';
       if (word === 'fldinst' || (word === 'result' && this.st.dest === 'object')) return;
       // a nested table's row (RTF 1.9.1, Nested Tables): only its end is read
@@ -2435,6 +2440,16 @@ class RtfReader {
    * above it (or below it, in a footer). Null when it is more, and is kept as its paragraphs.
    */
   private plainHf(b: HfBody, footer: boolean, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
+    // (read once for each: thousands of sections can go on with the same one)
+    const known = this.plainHfs[footer ? 1 : 0];
+    let got = known.get(b);
+    if (got === undefined) known.set(b, (got = this.readPlainHf(b, footer)));
+    if (!got || !size1.takes(got.full)) return null;
+    return { zones: [...got.zones], page: got.page && { ...got.page } };
+  }
+  private onlyWithoutNumber = withoutNumberOnce();
+  private plainHfs = [new WeakMap<HfBody, PlainHf | null>(), new WeakMap<HfBody, PlainHf | null>()];
+  private readPlainHf(b: HfBody, footer: boolean): PlainHf | null {
     // how the three places' text is shown, as docx-read has Word's: in Normal's font, at 10 pt at most (as saved here) or all at Normal's size
     const normalFont = this.fonts.get(this.normalFont ?? this.defaultFont) || 'Times New Roman', normalSize = this.normalSize ?? 12;
     const mine = new OneSize();
@@ -2481,8 +2496,8 @@ class RtfReader {
       if (own.some((x) => x.trim())) { lines++; texted = true; blankBelow = 0; } else if (!field) { if (texted) blankBelow++; else blankAbove++; } else { texted = true; blankBelow = 0; }
       own.forEach((x, i) => { if (x.trim()) texts[i] = x; });
     }
-    if (lines > 1 || (texted && blankAbove > 0) || (texted && blankBelow > 0 && footer) || !size1.takes(mine.full)) return null;
-    return { zones: texts.map((x) => x.trim()) as [string, string, string], page };
+    if (lines > 1 || (texted && blankAbove > 0) || (texted && blankBelow > 0 && footer)) return null;
+    return { zones: texts.map((x) => x.trim()) as [string, string, string], page, full: mine.full };
   }
 
 
@@ -2530,7 +2545,7 @@ class RtfReader {
       // (kept without Different First Page too, as docx-read does: a section linked to this one may show it)
       if (fb) {
         const b0 = bodies[kind];
-        const alike = !!sec.titlePg && !!b0 && onlyWithoutNumber(fb, b0, this.b.objects);
+        const alike = !!sec.titlePg && !!b0 && this.onlyWithoutNumber(fb, b0, this.b.objects);
         const p = alike ? null : this.plainHf(fb, kind === 'footer', size1);
         if (alike) unnumbered.push([`first${Kind}`, fb]);
         else if (p && (!p.page || (page && p.page.zone === page.zone && p.page.prefix === page.prefix))) {
@@ -2600,8 +2615,14 @@ class RtfReader {
 
   /** What a header or footer holds, its objects by what they are and not their numbers, to tell two apart. */
   private hfPrint(b: HfBody): string {
-    return JSON.stringify([rt.normalizeRuns(b.runs), b.paras ?? []], (k, v) => (k === 'obj' && typeof v === 'number' ? this.b.objects[v] ?? v : v));
+    // (once for each: thousands of sections can go on with the same one)
+    const known = this.hfPrints.get(b);
+    if (known !== undefined) return known;
+    const print = JSON.stringify([rt.normalizeRuns(b.runs), b.paras ?? []], (k, v) => (k === 'obj' && typeof v === 'number' ? this.b.objects[v] ?? v : v));
+    this.hfPrints.set(b, print);
+    return print;
   }
+  private hfPrints = new WeakMap<HfBody, string>();
 
   private endNote(): void {
     if (this.note!.hf) { this.endHf(); return; }
@@ -3186,12 +3207,32 @@ function looseEnds(x: { runs: TextRun[]; paras?: ParaStyle[] }, objects: DocText
   return out;
 }
 
+/**
+ * The document with each section break kept that Track Changes has as deleted (the paragraph mark before a section): RTF has
+ * no \par there to mark, and accepted, the break and its section's page settings would go.
+ */
+function keepSections(t: DocText): DocText {
+  const at: { n: number; move?: string }[] = [], moved = new Set<string>();
+  let n = 0, p = 0;
+  for (const r of t.runs) for (let k = 0; k < r.text.length; k++, n++) {
+    const rev = r.text[k] === '\n' && t.paras[++p]?.section ? parseRev(r.rev) : null;
+    if (rev?.kind === 'ins' && rev.move) moved.add(rev.move);
+    // (not one that was put in with Track Changes too: it is in neither the text before the changes nor the one after)
+    if (rev?.kind === 'del' && !rev.over) at.push({ n, move: rev.move });
+  }
+  // (nor one that was moved: it is where it went)
+  return at.filter((x) => !x.move || !moved.has(x.move)).reduce((d, x) => decide(d, false, x.n, x.n + 1), t);
+}
+
 /** The document as RTF. */
 export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Array> {
   // tracked insertions and deletions of text and paragraph marks are written as RTF's revision marks (\revised,
   // \deleted), in headers and footers as in the body, and so are a table's there: its rows are marked, as Word marks a table
   // deleted or inserted whole; another changed object, a paragraph mark that has no \par in the
-  // file (looseEnds), and formatting changes, which aren't written, are accepted, and said so
+  // file (looseEnds), and formatting changes, which aren't written, are accepted, and said so (a deleted section break is kept)
+  const whole = keepSections(t);
+  if (whole !== t) deps.warn?.(RTF_SECTION_NOTE);
+  t = whole;
   const loose = new WeakMap<object, Set<number>>(), objects = t.objects, tables = markedTables(t);
   const marked = (r: TextRun, ch: string, at: number, x: { runs: TextRun[]; paras?: ParaStyle[] }): boolean => {
     if (r.obj !== undefined) return tables.has(r.obj);
@@ -3252,6 +3293,9 @@ export const boxLen = (v: number | null | undefined, lo: number, or: number): nu
 /** Said when tracked changes RTF can't mark (formatting changes, and changes to a paragraph mark with no \par or an object that isn't a table) are accepted in a saved RTF file. */
 export const RTF_CHANGES_NOTE = 'Tracked formatting changes, and tracked changes to objects other than tables in the text and to paragraph marks beside a table or a section break, were accepted in the RTF file: save as .docx to keep them.';
 
+/** Said when a section break deleted with Track Changes, which RTF can't mark, is kept in a saved RTF file. */
+export const RTF_SECTION_NOTE = 'A section break deleted with Track Changes was kept in the RTF file, without its mark: save as .docx to keep the change.';
+
 /**
  * A tracked change's date and time as RTF's DTTM (RTF 1.9.1, Character Formatting Properties: \revdttmN;
  * [MS-DOC] 2.9.75 DTTM), read from the stored date's own digits, as dttmDate reads one back; null when it
@@ -3273,6 +3317,8 @@ export const RTF_INK_NOTE = 'Ink was left out of the RTF file: save as .docx to 
 export const RTF_NESTED_NOTE = 'Notes, text boxes and tables inside a note, a text box or a table cell were left out of the file: save as .docx to keep them.';
 
 class RtfWriter {
+  /** The parts of a run in formula style (formulaPartsOf), for the texts of this file. */
+  private formulaParts = rt.formulaPartsOf();
   /** What the fields' look-ups work out from the whole text, once for all of a header's or footer's fields. */
   private fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
   private fonts: string[] = [];
@@ -3630,7 +3676,7 @@ class RtfWriter {
   /** A run's text (a formula's digits as subscripts), inside a group with its look. */
   private run(r: TextRun, para?: readonly TextRun[]): string {
     if (!r.text) return '';
-    if (r.formula && !r.sub && !r.sup) return rt.formulaPartsIn(para, r).map((p) => this.run({ ...r, formula: undefined, sub: p.pos === 'sub' || undefined, sup: p.pos === 'sup' || undefined, text: p.text })).join('');
+    if (r.formula && !r.sub && !r.sup) return this.formulaParts(para, r).map((p) => this.run({ ...r, formula: undefined, sub: p.pos === 'sub' || undefined, sup: p.pos === 'sup' || undefined, text: p.text })).join('');
     const props = this.runProps(r);
     return `{${props}${props ? ' ' : ''}${rtfText(r.text)}}`;
   }

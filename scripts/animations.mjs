@@ -444,8 +444,8 @@ if (want('mechanism')) {
 if (want('navigation')) {
   const { readFileSync } = await import('node:fs');
   const { browser, page } = await open(url, { width: 1180, height: 820, navigator: true });
-  const text = readFileSync(new URL('../tests/morph/siccanin sequence.cdxml', import.meta.url), 'utf8');
-  await page.evaluate((t) => window.__app.openText(t, 'siccanin sequence.cdxml'), text);
+  const text = readFileSync(new URL('../tests/morph/Hajos-Parrish sequence.cdxml', import.meta.url), 'utf8');
+  await page.evaluate((t) => window.__app.openText(t, 'Hajos-Parrish sequence.cdxml'), text);
   await page.waitForTimeout(800);
   await hideSide(page);
   await page.evaluate(() => { window.__app.renderer.showWarnings = false; });
@@ -453,10 +453,7 @@ if (want('navigation')) {
   const c = await canvasBox(page);
   // start zoomed in on the left end of the route
   const at = (fx, fy) => ({ x: c.x + c.width * fx, y: c.y + c.height * fy });
-  await page.mouse.move(at(0.2, 0.45).x, at(0.2, 0.45).y);
-  await page.keyboard.down('Control');
-  for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(60); }
-  await page.keyboard.up('Control');
+  await look(page, 2, 160, 120);
   await pointer(page);
   await page.mouse.move(at(0.5, 0.5).x, at(0.5, 0.5).y);
   // without the "Opened …" note
@@ -476,18 +473,20 @@ if (want('navigation')) {
   await record(page, 'navigation', async () => {
     await inputBadge(page, { button: 'right', text: 'pan' });
     await page.waitForTimeout(600);
-    await pan('right', at(0.75, 0.5), at(0.3, 0.42));
+    await pan('right', at(0.75, 0.6), at(0.3, 0.52));
     await page.waitForTimeout(700);
     await inputBadge(page, { button: 'middle', text: 'pan' });
     await page.waitForTimeout(600);
-    await pan('middle', at(0.7, 0.35), at(0.35, 0.6));
+    await pan('middle', at(0.7, 0.62), at(0.35, 0.7));
     await page.waitForTimeout(700);
     await inputBadge(page, { keys: ['Ctrl'], button: 'wheel', text: 'zoom in and out where the pointer is' });
-    await glide(page, at(0.62, 0.5).x, at(0.62, 0.5).y, 15);
+    // (on the row of structures, so it stays in view)
+    await glide(page, at(0.62, 0.39).x, at(0.62, 0.39).y, 15);
     await page.waitForTimeout(400);
     await wheel('Control', 0, 120, 5);
     await page.waitForTimeout(500);
-    await glide(page, at(0.3, 0.45).x, at(0.3, 0.45).y, 15);
+    // (zoomed out, the page sits at the top of the window, and the row with it)
+    await glide(page, at(0.3, 0.17).x, at(0.3, 0.17).y, 15);
     await wheel('Control', 0, -120, 5);
     await page.waitForTimeout(700);
     await inputBadge(page, { keys: ['Shift'], button: 'wheel', text: 'scroll sideways' });
@@ -603,9 +602,9 @@ if (want('reaction-animation')) {
   const { browser, page } = await open(url);
   // no system save window here: the app downloads the file instead
   await page.evaluate(() => { window.showSaveFilePicker = undefined; });
-  // a test file from cdxmorph's author: a decalone turned in 3-D into its chair, then the ketone taken on to the amine
-  const text = readFileSync(new URL('../tests/morph/turns/decalone addition.cdxml', import.meta.url), 'utf8');
-  await page.evaluate((t) => window.__app.openText(t, 'decalone addition.cdxml'), text);
+  // a test file of ours: trans-2-decalone turned in 3-D into its chair, then reduced to the alcohol and acetylated
+  const text = readFileSync(new URL('../tests/morph/turns/trans-decalone reduction.cdxml', import.meta.url), 'utf8');
+  await page.evaluate((t) => window.__app.openText(t, 'trans-decalone reduction.cdxml'), text);
   await page.evaluate(() => window.__app.command('animate-reaction'));
   await page.waitForTimeout(3000);
   await page.locator('dialog[open] label', { hasText: 'Play back to the start' }).click();

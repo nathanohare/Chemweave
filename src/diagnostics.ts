@@ -5,13 +5,17 @@
 //
 // The desktop app also notices when it stopped without closing last time (a crash, or Windows
 // ending it): each running app keeps a small marker file up to date, and a normal close deletes
-// it. A Rust panic is written to "diagnostics/panic-<time>.txt" by src-tauri/src/lib.rs.
+// it. A Rust panic is written to "diagnostics/panic-<time>.txt" by src-tauri/src/lib.rs, and what
+// else ended the app or its page to "diagnostics/stop-<time>-<n>.txt" by src-tauri/src/stopped.rs.
+// The marker also says what the app was doing (the mode, how much is open, the memory used and the
+// names of the last commands), never what is in a document.
 
 import { cutAt } from './feedback';
 import type { KeepStore } from './keep/store';
 import { getChecked, putText, keyPart } from './keep/store';
 import type { Feedback } from './feedback';
 import { withoutPasswords } from './web-error';
+import { commandWord, forReport } from './report-text';
 
 export type LogLevel = 'error' | 'warning' | 'note';
 
@@ -34,7 +38,20 @@ export interface UnexpectedClose {
   version: string;
   /** What the Rust side wrote when it panicked, if it did. */
   panics: string[];
+  /** What the app was doing, as the marker last had it. */
+  state?: AppState;
+  /** The last commands run, oldest first, with how long before it was last heard from (seconds). */
+  commands?: { id: string; ago: number }[];
+  /** What the desktop app noted at the time: "page ended: out of memory". */
+  stops?: string[];
+  /** The app itself went on for this long (ms) after the page was last heard from: the page had frozen. */
+  frozen?: number;
+  /** That session's part of the log. */
+  log?: string;
 }
+
+/** What the app is doing, in numbers and fixed words only: it goes into reports. */
+export type AppState = Record<string, string | number>;
 
 const FOLDER = 'diagnostics';
 const LOG = `${FOLDER}/log.txt`;
@@ -49,6 +66,14 @@ const MAX_ENTRIES = 200;
 const MAX_LOG_CHARS = 200_000;
 /** Logs kept beside a main log that can't be read, this session's included (the oldest go first). */
 const MAX_SIDE_LOGS = 5;
+/** The last commands kept in the marker. */
+const MAX_COMMANDS = 15;
+/** The marker is written as a command starts, then not again for this long. */
+const COMMAND_MS = 500;
+/** The same command again this soon is one: a mode passing it on, or a key held down. */
+const REPEAT_MS = 100;
+/** The page is taken to have frozen when the app went on this much longer (a hidden window's timers run only once a minute). */
+export const FROZEN_MS = 3 * 60_000;
 /** A log kept beside the main one, not written for this long, is from a copy of the app that has gone (where more than one can run). */
 const SIDE_LOG_IDLE_MS = 24 * 3_600_000;
 
@@ -123,13 +148,41 @@ export function joinTails(texts: readonly string[], max: number): string {
   return list.map((t) => tail(t, most)).filter(Boolean).join('\n');
 }
 
-interface Marker { session: string; started: number; beat: number; version: string }
+interface Marker { session: string; started: number; beat: number; version: string; state?: AppState; commands?: { id: string; at: number }[] }
+
+/** A marker's state: short words and numbers, whatever else the file holds. */
+function readState(v: unknown): AppState | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: AppState = {};
+  for (const [k, x] of Object.entries(v).slice(0, 20)) {
+    if (typeof x === 'string') out[k.slice(0, 40)] = x.slice(0, 80);
+    else if (typeof x === 'number' && Number.isFinite(x)) out[k.slice(0, 40)] = x;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function readCommands(v: unknown): Marker['commands'] {
+  if (!Array.isArray(v)) return undefined;
+  return v.filter((c): c is { id: string; at: number } => typeof c?.id === 'string' && Number.isFinite(c?.at))
+    .slice(-MAX_COMMANDS).map((c) => ({ id: commandWord(c.id), at: c.at }));
+}
+
+/** A session's part of a log, without its heading: from "=== Started <time>" to the next heading. */
+function sessionPart(log: string, started: number): string {
+  const at = log.lastIndexOf(`=== Started ${stamp(started)}`);
+  // (a long log keeps only its end: with its heading gone, the newest session's is what comes before any other)
+  if (at < 0) return /^=== /m.test(log) ? '' : log.trim();
+  const from = log.indexOf('\n', at);
+  if (from < 0) return '';
+  const end = log.indexOf('\n=== ', from);
+  return log.slice(from + 1, end < 0 ? undefined : end).trim();
+}
 
 function parseMarker(text: string | null): Marker | null {
   if (!text) return null;
   try {
     const o = JSON.parse(text) as Partial<Marker>;
-    return typeof o.beat === 'number' ? { session: String(o.session ?? ''), started: Number(o.started) || o.beat, beat: o.beat, version: String(o.version ?? '') } : null;
+    return typeof o.beat === 'number' ? { session: String(o.session ?? ''), started: Number(o.started) || o.beat, beat: o.beat, version: String(o.version ?? ''), state: readState(o.state), commands: readCommands(o.commands) } : null;
   } catch { return null; }
 }
 
@@ -145,6 +198,8 @@ export interface DiagnosticsOptions {
    * straight away).
    */
   oneCopy?: boolean;
+  /** What the app is doing, for the marker: numbers and fixed words, nothing from a document. */
+  state?: () => AppState;
   now?: () => number;
 }
 
@@ -174,6 +229,14 @@ export class Diagnostics {
    * and this session's log (with any crash report read at start) is kept beside it instead.
    */
   private unread = false;
+  private commands: { id: string; at: number }[] = [];
+  private markerTimer: ReturnType<typeof setTimeout> | null = null;
+  /** More commands have come since the marker was written. */
+  private markerLate = false;
+  /** The state as last read: a command doesn't wait for it to be read again. */
+  private lastState: AppState | undefined;
+  /** The app is closing: no marker is written once it has been taken away. */
+  private ended = false;
   version: string;
 
   constructor(private opts: DiagnosticsOptions) {
@@ -207,6 +270,25 @@ export class Diagnostics {
     for (const f of this.listeners) f();
     this.queueWrite();
     return e;
+  }
+
+  /** A command was run: its name goes in the marker, so a report can say what came before a close. */
+  did(command: string): void {
+    if (!this.opts.markers) return;
+    const id = commandWord(command), at = this.now(), last = this.commands[this.commands.length - 1];
+    if (last?.id === id && at - last.at < REPEAT_MS) { last.at = at; return; }
+    this.commands.push({ id, at });
+    if (this.commands.length > MAX_COMMANDS) this.commands.shift();
+    if (!this.loaded || this.ended) return;
+    if (this.markerTimer) { this.markerLate = true; return; }
+    this.commandMarker();
+  }
+
+  /** Write the marker now (a command that hangs the window lets nothing run after it), and again later if more have come. */
+  private commandMarker(): void {
+    this.markerLate = false;
+    void this.writeMarker(this.lastState);
+    this.markerTimer = setTimeout(() => { this.markerTimer = null; if (this.markerLate) this.commandMarker(); }, COMMAND_MS);
   }
 
   /** Something thrown, as an error entry. */
@@ -266,14 +348,38 @@ export class Diagnostics {
     try { await putText(this.opts.store, key, tail(this.logText(), MAX_LOG_CHARS + 50_000)); return true; } catch { return false; /* nowhere to keep it: the log stays in memory */ }
   }
 
-  private async writeMarker(): Promise<void> {
-    const m: Marker = { session: this.session, started: this.started, beat: this.now(), version: this.version };
+  private async writeMarker(state?: AppState): Promise<void> {
+    if (this.ended) return;
+    if (!state) { try { state = this.lastState = this.opts.state?.(); } catch { /* the page is still starting: the time alone */ } }
+    const m: Marker = { session: this.session, started: this.started, beat: this.now(), version: this.version, state, commands: this.commands };
     try { await putText(this.opts.store, `${SESSIONS}/${this.session}.json`, JSON.stringify(m)); } catch { /* as above */ }
+  }
+
+  /** What the desktop app noted of how it or its page stopped (src-tauri/src/stopped.rs), read once; `shell`: when it last ran. */
+  private async stopNotes(): Promise<{ notes: { time: number; text: string }[]; shell: { on: number; from: number } | null }> {
+    const store = this.opts.store;
+    const notes: { time: number; text: string }[] = [];
+    let shell: { on: number; from: number } | null = null;
+    if (!this.opts.markers) return { notes, shell };
+    try {
+      for (const e of await store.list(FOLDER)) {
+        const stop = /^stop-(\d+)-\d+\.txt$/.exec(e.name);
+        if (e.folder || !(stop || e.name === 'shell-last.txt')) continue;
+        let b: Uint8Array | null;
+        try { b = await getChecked(store, `${FOLDER}/${e.name}`); } catch { continue; } // (kept until it can be read)
+        const text = b ? new TextDecoder().decode(b).trim() : '';
+        if (stop) { if (text) notes.push({ time: Number(stop[1]), text: text.slice(0, 300) }); }
+        else if (/^\d+ \d+$/.test(text)) { const [on, from] = text.split(' ').map(Number); shell = { on, from }; }
+        await store.remove(`${FOLDER}/${e.name}`);
+      }
+    } catch { /* none */ }
+    return { notes: notes.sort((a, b) => a.time - b.time), shell };
   }
 
   /**
    * Read the log kept from earlier sessions and start this session's marker. Returns the
-   * session that stopped without closing last time, if one did (and forgets its marker).
+   * session that stopped without closing last time, if one did (and forgets its marker). One that
+   * Windows ended (shutting down, signing out, updating) is only logged: nothing went wrong.
    */
   async start(): Promise<UnexpectedClose | null> {
     const store = this.opts.store;
@@ -285,6 +391,7 @@ export class Diagnostics {
     const { texts, gone: beside } = await this.sideLogs();
     this.loaded = true;
     let found: UnexpectedClose | null = null;
+    const stops = await this.stopNotes();
     // what the Rust side wrote when it panicked
     const panics: { time: number; text: string }[] = [];
     try {
@@ -311,7 +418,10 @@ export class Diagnostics {
           const beat = m?.beat ?? e.modified;
           if (!this.opts.oneCopy && now - beat < STALE_MS) continue; // another copy of the app, still running
           await store.remove(key);
-          if (!found || beat > found.beat) found = { started: m?.started ?? beat, beat, version: m?.version ?? '', panics: [] };
+          if (!found || beat > found.beat) found = {
+            started: m?.started ?? beat, beat, version: m?.version ?? '', panics: [], state: m?.state,
+            commands: m?.commands?.map((c) => ({ id: c.id, ago: Math.max(0, Math.round((beat - c.at) / 1000)) })),
+          };
         }
       } catch { /* none */ }
     }
@@ -321,7 +431,24 @@ export class Diagnostics {
       found.panics = panics.map((p) => p.text);
       last += `\n${panics.map((p) => `${stamp(p.time)} ERROR (desktop app) ${p.text}`).join('\n')}`;
     }
-    if (found) last += `\n=== ${stamp(found.beat)}: last heard from before it stopped without closing ===`;
+    let byWindows = false;
+    if (stops.notes.length) last += `\n${stops.notes.map((n) => `${stamp(n.time)} NOTE (desktop app) ${n.text}`).join('\n')}`;
+    if (found) {
+      // (kept beside the main log, when that one couldn't be read)
+      for (const t of [this.earlier, ...texts]) found.log ||= sessionPart(t, found.started);
+      const from = found.started;
+      const said = found.stops = stops.notes.filter((n) => n.time >= from).map((n) => n.text);
+      // the page went quiet long before the app did. (Not one that ended, nor a hidden window's, whose timers the
+      // system may stop; and only if that was the app's last run, not one whose page never started)
+      const on = stops.shell && stops.shell.from <= from ? stops.shell.on - found.beat : 0;
+      if (on >= FROZEN_MS && found.state?.window !== 'hidden' && !said.some((t) => t.startsWith('page ended'))) found.frozen = on;
+      // (a page that only stopped answering for a while, or a graphics process started again, went on; and what
+      // Windows ends as it closes is not a fault)
+      const closing = said.indexOf('windows closing');
+      byWindows = closing >= 0 && !said.slice(0, closing).some((t) => /^(?:page ended|browser ended|app fault)/.test(t)) && !found.frozen && !found.panics.length;
+    }
+    if (found && byWindows) last += `\n=== ${stamp(found.beat)}: ended by Windows closing ===`;
+    else if (found) last += `\n=== ${stamp(found.beat)}: last heard from before it stopped without closing ===`;
     // (room is left for what this start adds, so it doesn't push out a log that has just joined)
     if (texts.length) this.earlier = joinTails(texts, Math.max(0, MAX_LOG_CHARS - last.length));
     this.earlier = tail(`${this.earlier}${last}`.replace(/^\n+/, ''), MAX_LOG_CHARS);
@@ -331,7 +458,7 @@ export class Diagnostics {
     }
     // (the logs kept beside this one go once their text is saved in it, never before)
     if (await this.put()) for (const key of beside) { try { await store.remove(key); } catch { /* next time */ } }
-    return found;
+    return byWindows ? null : found;
   }
 
   /**
@@ -368,6 +495,8 @@ export class Diagnostics {
   /** The app is closing normally: save the log and take away the marker. */
   async end(): Promise<void> {
     if (this.beatTimer) { clearInterval(this.beatTimer); this.beatTimer = null; }
+    this.ended = true;
+    if (this.markerTimer) { clearTimeout(this.markerTimer); this.markerTimer = null; }
     await this.write();
     if (this.opts.markers) {
       try { await this.opts.store.remove(`${SESSIONS}/${this.session}.json`); } catch { /* it will look like a crash next time; harmless */ }
@@ -375,17 +504,31 @@ export class Diagnostics {
   }
 }
 
+/** Whether only the window's page crashed: the app went on and loaded it again (src-tauri/src/stopped.rs). */
+export const pageCrashed = (c: UnexpectedClose): boolean => !!c.stops?.some((t) => t.startsWith('page ended')) && !c.stops.some((t) => t.startsWith('app fault'));
+
 /** A problem report, filled in for Send Feedback, about an error or an unexpected close. */
 export function errorReport(d: Diagnostics, about: { entry?: LogEntry; closed?: UnexpectedClose }): Pick<Feedback, 'title' | 'extra'> {
   if (about.closed) {
     const c = about.closed;
     const lines = [`Stopped without closing; last heard from at ${stamp(c.beat)} (started ${stamp(c.started)}${c.version ? `, ${c.version}` : ''}).`];
-    for (const p of c.panics) lines.push('', tail(p, 1500));
-    return { title: 'Chemweave closed unexpectedly', extra: lines.join('\n') };
+    for (const t of c.stops ?? []) lines.push(`Noted by the desktop app: ${t}.`);
+    if (c.frozen) lines.push(`The window had stopped answering: the app went on for ${shortTime(c.frozen / 1000)} after it.`);
+    const state = Object.entries(c.state ?? {});
+    if (state.length) lines.push(`At that time: ${state.map(([k, v]) => `${k} ${v}`).join(', ')}.`);
+    if (c.commands?.length) lines.push(`Last commands: ${c.commands.map((x) => `${x.id} (${shortTime(x.ago)} before)`).join(', ')}.`);
+    for (const p of c.panics) lines.push('', forReport(tail(p, 1500)));
+    if (c.log) lines.push('', 'Log of that session:', forReport(tail(c.log, 2500)));
+    return { title: pageCrashed(c) ? 'Chemweave’s window crashed' : 'Chemweave closed unexpectedly', extra: lines.join('\n') };
   }
   const e = about.entry;
-  const msg = (e?.message.split('\n')[0] ?? '').replace(/^(?:Uncaught )?Error:\s*/, '') || 'Error';
-  return { title: `Error: ${msg.length > 80 ? `${cutAt(msg, 79)}…` : msg}`, extra: d.reportText(2500, e) };
+  const msg = forReport(e?.message.split('\n')[0] ?? '').replace(/^(?:Uncaught )?Error:\s*/, '') || 'Error';
+  return { title: `Error: ${msg.length > 80 ? `${cutAt(msg, 79)}…` : msg}`, extra: forReport(d.reportText(2500, e)) };
+}
+
+/** A length of time in seconds, in short words. */
+function shortTime(s: number): string {
+  return s < 120 ? `${Math.round(s)} s` : s < 7200 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
 }
 
 export interface CatchHost {

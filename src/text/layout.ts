@@ -11,7 +11,7 @@ import { UNSEEN } from './graphemes';
 import type { Justify, ParaStyle, TabStop, TextFx, TextRun } from '../model';
 import { textFx } from './fx';
 import type { Rect } from '../geom';
-import { formulaRunParts } from '../richtext';
+import { formulaReader } from '../richtext';
 import { fitParas, laidParas, listMarkers, paraCount } from './paragraphs';
 import { fallbackFonts, lineFactor } from './font-standins';
 import { bracketDirs, dirChunks, hasRtl, visualOrder, type Dir } from './bidi';
@@ -354,6 +354,7 @@ function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS,
   const sizes: number[] = Array.from({ length: n }, () => 0);
   const fams: string[] = Array.from({ length: n }, () => (font ? withStack(font) : FONT_STACK));
   let p = 0, off = 0;
+  const partsOf = formulaReader(runs);
   if (runs.length) { sizes[0] = runs[0].size ?? defaultSize; if (runs[0].font) fams[0] = withStack(runs[0].font); }
   for (const [k, r] of runs.entries()) {
     const from0 = { p, k: segs[p]?.length ?? 0 };
@@ -380,7 +381,7 @@ function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS,
       return;
     }
     const from = { p, k: segs[p]?.length ?? 0 };
-    const parts = r.formula && !r.sub && !r.sup ? formulaRunParts(runs, k) : [{ text: r.text, pos: r.sub ? 'sub' : r.sup ? 'sup' : 'base' }];
+    const parts = r.formula && !r.sub && !r.sup ? partsOf(k) : [{ text: r.text, pos: r.sub ? 'sub' : r.sup ? 'sup' : 'base' }];
     for (const part of parts) {
       const small = part.pos !== 'base';
       const size = small ? base * sc.size : base;

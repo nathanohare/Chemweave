@@ -842,23 +842,30 @@ export class SheetFormatting {
 
   /** Make the table plain cells again, keeping its look as ordinary formatting (Excel's Convert to Range). */
   convertToRange(t: TableDef): void {
-    this.host.edit('Convert to Range', (s) => {
-      for (let row = t.range.r1; row <= t.range.r2; row++) {
-        for (let col = t.range.c1; col <= t.range.c2; col++) {
-          const look = s.tableLookAt(t, row, col);
-          if (!look) continue;
-          // (its column's, row's or block's formatting shows over the table's look too, shownStyleAt)
-          const own = s.styleAt(row, col);
-          s.patchStyle({ r1: row, c1: col, r2: row, c2: col }, {
-            fill: own?.fill ?? look.fill, color: own?.color ?? look.color, bold: own?.bold ?? look.bold,
-            borders: { ...look.borders, ...own?.borders },
-          });
-        }
-      }
+    const R = t.range;
+    // (a table of whole columns: millions of empty cells would each be given formatting of their own. Its first rows keep it, and below them each cell in use)
+    const cols = R.c2 - R.c1 + 1;
+    const last = (R.r2 - R.r1 + 1) * cols <= MOST_CELLS_STYLED ? R.r2 : Math.min(R.r2, R.r1 + Math.max(1, Math.floor(MOST_CELLS_STYLED / 5 / cols)) - 1);
+    const done = this.host.edit('Convert to Range', (s) => {
+      const keep = (row: number, col: number) => {
+        const look = s.tableLookAt(t, row, col);
+        if (!look) return;
+        // (its column's, row's or block's formatting shows over the table's look too, shownStyleAt)
+        const own = s.styleAt(row, col);
+        s.patchStyle({ r1: row, c1: col, r2: row, c2: col }, {
+          fill: own?.fill ?? look.fill, color: own?.color ?? look.color, bold: own?.bold ?? look.bold,
+          borders: { ...look.borders, ...own?.borders },
+        });
+      };
+      for (let row = R.r1; row <= last; row++) for (let col = R.c1; col <= R.c2; col++) keep(row, col);
+      if (last < R.r2) for (const k of [...s.cells.keys()]) if (rowOf(k) > last && inRange(R, rowOf(k), colOf(k))) keep(rowOf(k), colOf(k));
       s.setTables(s.tables.filter((x) => x.id !== t.id));
     });
+    if (last < R.r2 && done !== false) this.host.flash(`Below row ${last + 1}, only cells in use keep the table's formatting.`, 6000);
   }
 }
+/** The most cells, empty ones included, Convert to Range gives formatting of their own: a larger table's first fifth of that many. */
+const MOST_CELLS_STYLED = 500_000;
 
 /** Whether a cell holds something of its own: an entry, a drawn structure, a link, a compound card or an array formula. */
 const holdsContent = (c: Cell): boolean => cellHoldsContent(c);

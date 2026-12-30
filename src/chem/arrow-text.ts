@@ -24,7 +24,7 @@ import { isNumberedList, STEP_MARK } from './step-list';
 import { moveItem, structureMover } from './move-structure';
 
 export { isNumberedList };
-import { alignFor, alignOn, fittedLength, justifyFor, labelsOf, lineStart, prefsOf, schemePrefs, resultsFloor, spacing, textGapOn } from './scheme-layout';
+import { alignFor, alignOn, fittedLength, justifyFor, lineStart, numbersOf, prefsOf, schemePrefs, resultsFloor, spacing, textGapOn } from './scheme-layout';
 
 export type ArrowSide = ArrowTextSide;
 export const ARROW_SIDES: ArrowSide[] = ['above', 'below', 'results'];
@@ -423,7 +423,7 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     }
     const used = new Set<Item>();
     for (const k of ['reactants', 'products', 'above', 'below'] as const) for (const ref of roles[k]) { const it = find(ref); if (it) used.add(it); }
-    const labels = labelsOf(items, used, doc, bond);
+    const labels = numbersOf(items, used, doc, bond);
     // (and so are the boxes and brackets round them: the longer arrow could reach into one)
     const round = shapesRound(doc, items), beside = textBeside(doc, items, round);
     doc.updateArrow(r.id, fwd ? { head: add(r.head, d) } : { tail: add(r.tail, d) });

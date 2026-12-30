@@ -34,7 +34,7 @@ const text = (b: Uint8Array | null) => (b ? new TextDecoder().decode(b) : null);
 afterEach(() => { disk.stamp = null; disk.bytes = null; disk.onRead = null; disk.exists = null; ui.answer = 1; ui.asked.length = 0; closeNotice('autosave-1'); document.body.replaceChildren(); });
 
 function keeperFor(tab: Tab, ws: Partial<Workspace> = {}, store: KeepStore = memoryStore()) {
-  const w = { tabs: [tab], fileTabs: [tab], ...ws } as unknown as Workspace;
+  const w = { tabs: [tab], fileTabs: [tab], token: () => 1, ...ws } as unknown as Workspace;
   const prefs = { ...DEFAULT_KEEP, versionsKeep: 30, versionsDays: 0, autoSave: true, recoveryMinutes: 0 };
   return new Keeper({ ws: w, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, store);
 }
