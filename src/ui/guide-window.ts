@@ -6,7 +6,7 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import { REPO_URL } from '../feedback';
 import { scrollToItem } from './motion';
-import { dragByHead, keepOnScreen } from './window-drag';
+import { dragByHead, keepOnScreen, listByRoom } from './window-drag';
 import { onFootChange } from './float-box';
 import { windowOpened } from './window-open';
 export { guideSpot } from './guide-spot';
@@ -240,6 +240,7 @@ export class GuideWindow {
       else if (to.page.endsWith('.md')) this.openLink(`${REPO_URL}/blob/main/docs/${to.page}${to.anchor ? '#' + to.anchor : ''}`);
     });
     dragByHead(el.querySelector('.gw-head')!, el, LEAST_H);
+    listByRoom(el);
     document.body.append(el);
     this.el = el;
     onFootChange(() => this.keepAboveBar());
@@ -288,6 +289,8 @@ export class GuideWindow {
       b.classList.toggle('on', current);
       if (current) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     }
+    const on = this.list.querySelector<HTMLElement>('button.on');
+    if (on) scrollToItem(on);
     const md = this.texts.get(page)!;
     this.article.innerHTML = await this.md.parse(md);
     // (the anchors as search and Search Commands reckon them; a heading the Markdown doesn't make,

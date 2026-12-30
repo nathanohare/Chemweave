@@ -1003,7 +1003,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
 };
 
 /** The functions of LAZY that hand back what one of their arguments, or the cells they point at, is a reference to: they leave it in `given`. */
-const HAND_BACK = new Set(['IF', 'IFS', 'IFERROR', 'IFNA', 'SWITCH', 'CHOOSE', 'LET', 'OFFSET', 'INDIRECT']);
+export const HAND_BACK = new Set(['IF', 'IFS', 'IFERROR', 'IFNA', 'SWITCH', 'CHOOSE', 'LET', 'OFFSET', 'INDIRECT']);
 
 /**
  * FIELDVALUE(A2,"Molecular weight"): a field of the compound card in A2, or of each cell of a

@@ -54,6 +54,7 @@ import { keepDirectBorders, wordKind } from './docx-table-styles';
 import { PAGE_SWITCHES, pageNumberAs, pageSwitchFormat, seqShowsOther, type FieldObj } from '../document/fields';
 import { lookBudget, rowAheadIn } from './rtf-look';
 import { linePoints } from '../text/line-spacing';
+import { isRtf } from './doc-sniff';
 import { chunkLostNote, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
 
 const TWIP = 20;
@@ -232,14 +233,16 @@ export function readRtf(bytes: Uint8Array): { doc: DocText; warnings: string[] }
   let src = '';
   const CH = 0x8000;
   for (let i = 0; i < bytes.length; i += CH) src += String.fromCharCode(...bytes.subarray(i, i + CH));
-  if (!/^\s*\{\\rtf/.test(src)) throw new Error('Not an RTF file');
+  if (!isRtf(bytes)) throw new Error('Not an RTF file');
+  // (what stands before its first brace, a UTF-8 mark say, is no text)
+  src = src.slice(src.indexOf('{'));
   const reader = new RtfReader(src), got = reader.read();
   // (read again with the lists that can be worked out here in place of their lines: which ones is known only with the whole text read)
   const live = reader.liveLists(got.doc);
   return live.size ? new RtfReader(src, live).read() : got;
 }
 
-export { isRtf } from './doc-sniff';
+export { isRtf };
 
 /** A note's or text box's paragraphs with the index entries and citations read in it (`cut`: how many paragraphs were taken off its start). */
 function withListed(paras: ParaStyle[], listed: NoteState['listed'], cut = 0): ParaStyle[] {
