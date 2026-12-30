@@ -17,6 +17,9 @@ const DYNAMIC_FUNCTIONS = new Set(['FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUEN
 /** Functions told by a number, or a text made from one, which cell to take. */
 const PLACES = new Set(['INDEX', 'INDIRECT', 'OFFSET', 'ADDRESS']);
 
+/** Other functions whose answer can be a block of values. */
+const GIVES_BLOCK = new Set(['INDEX', 'XLOOKUP', 'LINEST', 'LOGEST', 'TREND', 'GROWTH', 'FREQUENCY', 'MMULT', 'MINVERSE', 'MUNIT', 'MODE.MULT', ...HAND_BACK]);
+
 const PAIRED = ['SUMPRODUCT', 'SLOPE', 'INTERCEPT', 'RSQ', 'CORREL', 'STEYX', 'COVAR', 'COVARIANCE.P', 'COVARIANCE.S', 'SUMXMY2', 'SUMX2MY2', 'SUMX2PY2', 'F.TEST', 'FTEST', 'CHISQ.TEST', 'CHITEST', 'MODE', 'LINEST', 'LOGEST'];
 /**
  * Does Excel work out argument k (from 0) of a function as an array, however the formula was
@@ -45,7 +48,7 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
     // (in an argument that takes a block, the old way would take all of it: =SUM(@A1:A3))
     // (nor would it take one of the answers of a function that can give a block: =@IFERROR(A1:A3,0) is the first of them, where the old way gave the function one cell)
     case 'at':
-      if (!old && (n.x.t === 'fn' ? n.x.name === 'INDEX' || HAND_BACK.has(n.x.name) : !value && (n.x.t === 'ref' ? n.x.v.kind !== 'cell' || n.x.v.spill : isBlockName(n.x)))) out.push(0);
+      if (!old && (n.x.t === 'arr' || (n.x.t === 'fn' ? GIVES_BLOCK.has(n.x.name) : !value && (n.x.t === 'ref' ? n.x.v.kind !== 'cell' || n.x.v.spill : isBlockName(n.x))))) out.push(0);
       if (!old) valueBlocks(n.x, false, out, old, inArray, place, among, names);
       return;
     case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among, names); return;

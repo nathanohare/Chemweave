@@ -123,8 +123,8 @@ export interface SheetViewHost {
   dropDown?(r: number, c: number, at: { x: number; y: number }): void;
   /** Typing broke a cell's data validation rule: what to do about it. */
   invalid?(rule: Validation, text: string): Promise<'retry' | 'keep' | 'cancel'>;
-  /** Bring the workbook's tab to the front; the answer brings back the one that showed (null: it is open in no tab any more). */
-  showBook?(book: Workbook): (() => void) | null;
+  /** The tab showing, to come back to: the answer brings it to the front, and gives what brings back the one that showed (null: it was closed). */
+  holdTab?(): () => (() => void) | null;
   /** The file's name, for &[File] in the headers and footers Page Layout view shows. */
   fileName?(): string;
   /** Page Layout view: a header or footer was double-clicked (open the Header and Footer window). */
@@ -3702,6 +3702,7 @@ export class SheetView {
     const rule = !force && text !== e.original && this.host.invalid ? s.validationAt(e.r, e.c) : undefined;
     if (rule && !rule.noAlert && !this.typedPasses(s, rule, e.r, e.c, text)) {
       this.alerting = true;
+      const bring = this.host.holdTab?.();
       void this.host.invalid!(rule, text).then((what) => {
         this.alerting = false;
         if (this.editing !== e) {
@@ -3709,8 +3710,8 @@ export class SheetView {
           this.aside = null;
           if (what === 'cancel') return;
           // (typed on in its own workbook, as if that had shown all along; Keep Value goes back to the tab showing now)
-          const back = this.host.showBook?.(wb), at = wb.sheets.indexOf(s);
-          if (!back || this.wb !== wb || at < 0) { this.host.flash(`What was typed was not kept: its ${back && at < 0 ? 'sheet was deleted' : 'workbook was closed'}.`, 6000); return; }
+          const at = wb.sheets.indexOf(s), back = at < 0 ? null : bring?.();
+          if (!back || this.wb !== wb) { this.host.flash(`What was typed was not kept: its ${at < 0 ? 'sheet was deleted' : 'workbook was closed'}.`, 6000); return; }
           this.goSheet(at);
           this.editing = e;
           this.input.setText(text, looksForInput(text, runs));

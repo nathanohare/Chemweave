@@ -12799,9 +12799,9 @@ function loadSheetMode(): Promise<SheetMode> {
       command: (name) => command(name),
       changed: (book) => ws.noteChange(book && ws.tabs.find((t) => t.book === book)),
       isOpen: (book) => ws.tabs.some((t) => t.book === book),
-      showBook: (book) => {
-        const was = ws.active, t = was.book === book ? was : ws.tabs.find((x) => x.book === book);
-        if (!t) return null;
+      showTab: (t) => {
+        if (!ws.tabs.includes(t)) return null;
+        const was = ws.active;
         ws.activate(t);
         return () => ws.activate(was);
       },
@@ -18438,7 +18438,7 @@ function showTab(t: Tab): void {
   const st = splitState();
   if (st?.live && t === st.main) { setSplitSide(false); return; }
   // (typing that broke its cell's rule stays until its alert is answered, as when another sheet is clicked)
-  if (t !== ws.active && ws.active.mode === 'sheet') {
+  if (t !== ws.active && t !== ws.pane && ws.active.mode === 'sheet') {
     (sheetMode as SheetMode | undefined)?.commitTyping();
     if (ws.typingWaits) return;
   }

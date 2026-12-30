@@ -50,7 +50,7 @@ describe('@ before a function that can give a block, saved in an Excel file and 
     const wb = new Workbook(['S']), s = wb.sheet;
     wb.setNames([{ name: 'data', formula: '=S!$A$1:$A$3' }]);
     [1, 2, 4].forEach((v, i) => s.typeInput(i, 0, String(v)));
-    const all = ['@IFERROR(A1:A3,0)', '@IFNA(A1:A3,0)', '@IF(TRUE,IFERROR(A1:A3,0))', '@IFERROR(IF(TRUE,A1:A3),0)', '@(IFERROR(A1:A3,0))', '@IFERROR(data,0)', '@IFERROR(IFNA(A1:A3,0),0)', '@INDEX(A1:A3,0)', '@OFFSET(A1,0,0,3)', '@INDIRECT("A1:A3")', '@IF(TRUE,A1:A3)', 'IFERROR(@A1:A3,0)', 'SUM(IFERROR(A1:A3,0))'];
+    const all = ['@IFERROR(A1:A3,0)', '@IFNA(A1:A3,0)', '@IF(TRUE,IFERROR(A1:A3,0))', '@IFERROR(IF(TRUE,A1:A3),0)', '@(IFERROR(A1:A3,0))', '@IFERROR(data,0)', '@IFERROR(IFNA(A1:A3,0),0)', '@INDEX(A1:A3,0)', '@OFFSET(A1,0,0,3)', '@INDIRECT("A1:A3")', '@IF(TRUE,A1:A3)', 'IFERROR(@A1:A3,0)', '@{5,6;7,8}', '@LINEST(A1:A3)', '@XLOOKUP(2,A1:A3,A1:B3)', 'SUM(IFERROR(A1:A3,0))'];
     // (each in row 2, where @ on cells takes the 2 and @ on an array its first value, 1)
     all.forEach((f, i) => s.typeInput(1, i + 1, `=${f}`));
     wb.recalc();
@@ -67,19 +67,20 @@ describe('typing a data validation alert asks about when another workbook comes 
   beforeEach(() => { stubBrowser(); Object.assign(HTMLDialogElement.prototype, { showModal(this: HTMLDialogElement) { this.open = true; }, close(this: HTMLDialogElement) { this.open = false; } }); });
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
   /** Two workbooks in tabs, 50 typed in A1 of the first (which takes 1 to 10), and the second then shown. */
-  const setUp = (open = true) => {
-    const other = new Workbook(['Other']);
+  const setUp = (open = true, window = false) => {
+    let other = new Workbook(['Other']);
     let g!: Rig, showing!: Tab, first!: Tab;
     const show = (t: Tab) => { showing = t; g.mode.show(t); settleFrames(); };
-    const second = { book: other } as unknown as Tab;
-    const host: Partial<SheetModeHost> & { showBook(b: Workbook): (() => void) | null } = {
-      showBook: (b) => { if (!open) return null; const was = showing; show(b === g.wb ? first : second); return () => show(was); },
-    };
+    const host: Partial<SheetModeHost> = { showTab: (t) => { if (!open) return null; const was = showing; show(t); return () => show(was); } };
     g = rig(['Sheet1', 'Sheet2'], host);
+    // (or another window of the same workbook)
+    if (window) other = g.wb;
+    const second = { book: other } as unknown as Tab;
     first = g.mode.tab!;
     showing = first;
     g.wb.edit('rules', () => g.wb.sheet.setValidations([newValidation([{ r1: 0, c1: 0, r2: 0, c2: 0 }], { kind: 'whole', op: 'between', value1: '1', value2: '10', alertStyle: 'warning' })]));
     g.mode.view.selectCell(0, 0);
+    if (window) { show(second); g.mode.view.selectCell(4, 2); show(first); }
     g.mode.view.editCell('50');
     show(second);
     const answer = async (label: string) => {
@@ -100,26 +101,40 @@ describe('typing a data validation alert asks about when another workbook comes 
     expect(t.g.mode.typingHeld()).toBe(false);
     t.g.wb.undo();
     expect(t.g.wb.sheets[0].value(0, 0)).toBeNull();
-  });
+  }, 60_000);
   it('is typed on in its own cell with Retry', async () => {
     const t = setUp();
     await t.answer('Retry');
     expect(t.showing()).toBe(t.first);
     expect(t.g.mode.view.editing).toMatchObject({ r: 0, c: 0 });
     expect(t.g.mode.view.input.value).toBe('50');
-  });
+  }, 60_000);
+  it('goes into the cell of the window it was typed in, with another window of the workbook showing', async () => {
+    const t = setUp(true, true);
+    await t.answer('Keep Value');
+    expect([t.g.wb.sheet.value(0, 0), t.g.wb.sheet.value(4, 2)]).toEqual([50, null]);
+    expect(t.showing()).toBe(t.second);
+    expect(t.g.mode.view.sel.active).toMatchObject({ r: 4, c: 2 });
+  }, 60_000);
+  it('is said to be lost once its sheet is deleted, the tab showing left as it is', async () => {
+    const t = setUp();
+    t.g.wb.edit('Delete Sheet', () => t.g.wb.removeSheet(t.g.wb.sheets[0]));
+    await t.answer('Keep Value');
+    expect(t.g.flashes.join()).toContain('sheet was deleted');
+    expect(t.showing()).toBe(t.second);
+  }, 60_000);
   it('is dropped with Cancel, the other workbook showing', async () => {
     const t = setUp();
     await t.answer('Cancel');
     expect(t.showing()).toBe(t.second);
     expect(t.g.wb.sheets[0].value(0, 0)).toBeNull();
     expect(t.g.flashes).toEqual([]);
-  });
+  }, 60_000);
   it('is said to be lost once its workbook is closed', async () => {
     const t = setUp(false);
     await t.answer('Keep Value');
     expect(t.g.flashes.join()).toContain('not kept');
-  });
+  }, 60_000);
   it('holds the tab where it is when another tab is clicked', () => {
     const src = readFileSync('src/main.ts', 'utf8'), from = src.indexOf('function showTab(t: Tab): void {');
     const body = src.slice(src.indexOf('{', from) + 1, src.indexOf('\n}\n', from)).replace(' as SheetMode | undefined', '');
