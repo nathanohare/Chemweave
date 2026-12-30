@@ -2483,7 +2483,7 @@ function readGlueTags(tags: [number, string][], refOf: Map<Element, string>, doc
       if (!near(v.seen?.tail, r.tail) || !near(v.seen?.head, r.head)) continue;
       const glue = (g: typeof v.from) => {
         const shape = g ? shapeOf.get(String(g.shape)) : undefined;
-        return shape !== undefined && typeof g?.port === 'number' && doc.shapes.has(shape) ? { shape, port: g.port } : undefined;
+        return shape !== undefined && Number.isInteger(g?.port) && doc.shapes.has(shape) ? { shape, port: g!.port as number } : undefined;
       };
       const from = glue(v.from), to = glue(v.to);
       if (from) r.from = from;

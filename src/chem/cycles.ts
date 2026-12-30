@@ -391,7 +391,7 @@ const scopeSel = (s: Scope) => {
 function moveScope(doc: Doc, m: Measure, s: Scope, d: Vec): void {
   if (Math.hypot(d.x, d.y) < 1e-9) return;
   // (with the boxes and brackets drawn round them, which laying out the cycle took along: applyArrange)
-  moveShapesRoundAll(doc, m, s.atoms, d);
+  moveShapesRoundAll(doc, m, s.atoms, d, s.captions);
   structureMover(doc)(s.atoms, d);
   for (const id of s.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + d.x, y: c.y + d.y }); }
   for (const id of s.arrows) {
