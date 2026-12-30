@@ -758,7 +758,8 @@ function plainYlidene(text: string): string {
  */
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
   // (a trade name's ® or ™ says nothing about the compound: Oxone®)
-  const own = plainYlidene(text.trim().replace(/[®™]$/, ''));
+  // (a ketone with its double bond typed, Me2C=O: as Me2CO)
+  const own = plainYlidene(text.trim().replace(/[®™]$/, '')).replace(/^((?:H|D|Me|Et|Ph|[in]?Pr|[int]?Bu|Cy|Bn|Ar|\(C[HDF][3₃]\)|\(C6H5\))[2₂]C)=O$/, '$1O');
   // (its charge typed first, ⁻NO3)
   const read = signLast(own) ?? own;
   // (only its sign raised after the bracket's digit or one set apart, [S2]2⁻ and Fe(CN)6 3⁻: the same as [S2]2− and Fe(CN)6 3−)
@@ -1439,8 +1440,8 @@ function acceptorOf(g: MiniGraph): number {
   const first = (is: (x: MiniAtom, k: number) => boolean) => Math.max(0, atoms.findIndex((x, k) => k > 0 && is(x, k)));
   // (an oxide's O drawn O− beside the + of its S, N or P is its double-bonded O)
   const oxo = (k: number) => atoms[k].z === 8 && next[k].length === 1 && (next[k][0].order === 2 || (atoms[k].charge === -1 && atoms[next[k][0].to].charge === 1));
-  // (a sulfoxide's, a sulfone's or a phosphine oxide's S or P read first, Me2SO: by its oxygen; not an acid's, whose own H the bond may be)
-  const oxide = (head.z === 15 || head.z === 16 || head.z === 34) && next[lead].some((n) => oxo(n.to)) && !atoms.some((x) => x.z === 8 && x.hCount);
+  // (a sulfoxide's, a sulfone's or a phosphine oxide's S or P read first, Me2SO: by its oxygen; an acid's too, MeSO3H, as AcOH by its C=O)
+  const oxide = (head.z === 15 || head.z === 16 || head.z === 34) && next[lead].some((n) => oxo(n.to));
   if (!oxide && (head.z !== 6 ? head.z !== 8 || next[lead].length !== 2 : head.charge || head.rad || (head.hCount === 0 && next[lead].reduce((t, n) => t + n.order, 0) <= 3))) return 0;
   const nitro = (k: number) => atoms[k].z === 7 && next[k].filter((n) => oxo(n.to)).length > 1;
   const amine = (x: MiniAtom, k: number) => x.z === 7 && !x.charge && !next[k].some((n) => next[n.to].some((m) => oxo(m.to)));
