@@ -125,6 +125,7 @@ describe('masses', () => {
     expect(ionCounts(new Map([['C', 2], ['H', 6], ['[18O]', 1]]), parsePanelAdduct('[M-H2O+MeOH+H]+')!)!.has('[18O]')).toBe(false);
   });
   it('a second heading of a table of masses may name how they were ionized', () => {
+    // (no source needed: made-up numbers in two columns, told apart by their headings)
     for (const how of ['(EI+)', 'MALDI+', '(CI)', '(APPI+)', '(HR-ESI)', '(EI 70 eV)', '(ESI+ Orbitrap)', '(HRMS)']) {
       const d = tableValues(`Found m/z,Calculated m/z\n181.0497,181.0495\nCalculated m/z ${how},Found m/z ${how}\n203.0315,203.0321`.split('\n').map((l) => l.split(',')))!;
       expect([d.mz, d.calculated], how).toEqual([[181.0497, 203.0321], [181.0495, 203.0315]]);
