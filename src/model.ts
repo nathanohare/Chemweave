@@ -2575,8 +2575,7 @@ export class Doc {
       if (key[0] === 'a' && was && !this.atoms.has(id)) gone.set(id, []);
       if (key[0] === 'b' && was && !this.bonds.has(id)) bonds.set(id, was as Bond);
     }
-    this.litGone(step, gone, bonds, lit);
-    if (!gone.size) return { atoms: out, lit, alone };
+    if (!gone.size) { this.litGone(step, gone, bonds, lit); return { atoms: out, lit, alone }; }
     for (const id of gone.keys()) {
       // (a point in the middle of a ring holds the ring's atoms as a bond would)
       for (const n of (step.before.get(`a${id}`) as Atom).multi ?? []) { gone.get(id)!.push(n); gone.get(n)?.push(id); }
@@ -2587,6 +2586,7 @@ export class Doc {
       gone.get(a1)?.push(a2);
       gone.get(a2)?.push(a1);
     }
+    this.litGone(step, gone, bonds, lit);
     // (each part left with its size and lowest id, looked through once however many hydrogens it lost)
     const parts = new Map<number, { low: number; size: number }>();
     const partAt = (id: number): { low: number; size: number } => {
@@ -2618,8 +2618,8 @@ export class Doc {
     }
     return { atoms: out, lit, alone };
   }
-  /** What is left of each highlight the step took atoms or bonds from (lastAtomsGone): highlighted atoms and bonds of one color and look that meet are one. */
-  private litGone(step: UndoEntry | undefined, gone: ReadonlyMap<number, unknown>, bonds: ReadonlyMap<number, Bond>, lit: Map<string, { id: number; bond?: true }>): void {
+  /** What is left of each highlight the step took atoms or bonds from (lastAtomsGone): highlighted atoms and bonds of one color and look that meet are one, atoms beside each other too. */
+  private litGone(step: UndoEntry | undefined, gone: ReadonlyMap<number, readonly number[]>, bonds: ReadonlyMap<number, Bond>, lit: Map<string, { id: number; bond?: true }>): void {
     const look = (x: { highlight?: string; hl?: object } | undefined) => (x?.highlight ? x.highlight + JSON.stringify(x.hl ?? {}) : null);
     // (each atom's highlighted bonds by their look: those taken away, and the lowest id of those left)
     const at = new Map<number, Map<string, number[]>>(), left = new Map<number, Map<string, number>>();
@@ -2646,7 +2646,8 @@ export class Doc {
       // bounded: each atom and bond taken away is put in the list once
       for (let k = 0; k < lost.length; k++) {
         const of = Number(lost[k].slice(1)), b = lost[k][0] === 'b' ? bonds.get(of)! : null;
-        for (const end of b ? [b.a1, b.a2] : [of]) {
+        // (a highlighted atom taken away: the ones it was bonded to, when they have its look)
+        for (const end of b ? [b.a1, b.a2] : [of, ...gone.get(of)!.filter((n) => look(atomWas(n)) === mark)]) {
           if (ends.has(end)) continue;
           ends.add(end);
           if (look(atomWas(end)) === mark) {
