@@ -10,7 +10,7 @@ import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
 import type { PictureWant } from './docx-write';
 import * as rt from '../richtext';
-import { acceptUnkept, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
+import { acceptUnkept, decide, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, atFirstColumn, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, samePaper, sectionsOf, withKeptFirst, type Section } from '../document/sections';
@@ -45,7 +45,7 @@ import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep,
 import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
-import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutNumberOnce, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { COL_GAP, MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, roomyPage, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
@@ -83,6 +83,8 @@ const refMark = (id: number): string => `_Ref${100000000 + id}`;
 
 // ---------------------------------------------------------------- reading
 
+/** A plain header or footer as its three places' text and where its page number is, with the size it needs (OneSize). */
+interface PlainHf { zones: [string, string, string]; page: { zone: number; prefix: string } | null; full: boolean | undefined }
 interface CharState {
   bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; dstrike?: boolean; sub?: boolean; sup?: boolean;
   /** The underline's kind by Word's name (none for a single line), and its color by number (\\ulcN). */
@@ -634,10 +636,16 @@ class RtfReader {
   private captionRefs = new CaptionRefs();
   private captionMarks: Set<string>;
   private openCaptions = new Set<string>();
+  /** Those begun and not ended yet, whether a caption number came or not, and all begun so far. */
+  private captionsNow = new Set<string>();
+  private captionsBegun = new Set<string>();
+  /** The caption number right before what is read next, if one is. */
+  private endSeq: DocObject | null = null;
   /** The cross-reference whose text is being gathered, and that text. */
   private openRef: { field: Field; shown: { runs: TextRun[] } } | null = null;
   /** Something else follows in the text (an object, a paragraph's or cell's end, a note, another field's text): what the reference shows after it stays there, as text. */
   private splitRef(): void {
+    this.endSeq = null;
     if (!this.openRef) return;
     this.openRef.field.ref!.over = true;
     this.captionRefs.split(this.openRef.shown);
@@ -899,9 +907,12 @@ class RtfReader {
   private groupOpened(): void {
     // (nothing in what isn't read is a destination of its own: a bookmark in a contents' line is not the text's)
     if (this.st.dest === 'skip') return;
+    // (line breaks in the file are no text, RTF 1.9.1, Conventions of an RTF Reader: one can stand before the \* and after it)
+    const pastBreaks = (at: number): number => { while (this.src[at] === '\n' || this.src[at] === '\r') at++; return at; };
+    this.i = pastBreaks(this.i);
     // \*\dest: an optional destination we don't read
     if (this.src.startsWith('\\*', this.i)) {
-      const m = /^\\\*\\([a-zA-Z]+)/.exec(this.src.slice(this.i, this.i + 40));
+      const at = pastBreaks(this.i + 2), m = /^\\([a-zA-Z]+)/.exec(this.src.slice(at, at + 40));
       const word = m?.[1] ?? '';
       if (word === 'fldinst' || (word === 'result' && this.st.dest === 'object')) return;
       // a nested table's row (RTF 1.9.1, Nested Tables): only its end is read
@@ -925,8 +936,13 @@ class RtfReader {
     const parent = this.stack[this.stack.length - 1]?.dest;
     if (d === 'leveltxt' && parent !== 'leveltxt') this.endLevelText();
     if (d === 'fonttbl' && parent === 'fonttbl' && this.name) this.endFont();
-    if (d === 'bkmk' && parent !== 'bkmk') { const nm = this.bkmkName.trim(); if (nm) { addUnique(this.marks, nm); if (this.captionMarks.has(nm.toLowerCase())) this.openCaptions.add(nm.toLowerCase()); } }
-    if (d === 'bkmkend' && parent !== 'bkmkend') this.openCaptions.delete(this.bkmkName.trim().toLowerCase());
+    if (d === 'bkmk' && parent !== 'bkmk') { const nm = this.bkmkName.trim(); if (nm) { addUnique(this.marks, nm); const name = nm.toLowerCase(); if (this.captionMarks.has(name)) { this.openCaptions.add(name); if (!this.captionsBegun.has(name)) this.captionsNow.add(name); this.captionsBegun.add(name); } } }
+    if (d === 'bkmkend' && parent !== 'bkmkend') {
+      const name = this.bkmkName.trim().toLowerCase();
+      this.openCaptions.delete(name);
+      // (a bookmark that ends right after a caption number, which others in the paragraph began with it, is that number's, as docx-read reads Word's)
+      if (this.captionsNow.delete(name) && this.endSeq) this.captionRefs.number(name, this.endSeq, true);
+    }
     if (d === 'listtxt' && parent !== 'listtxt') this.pendingText = this.listText;
     if (d === 'colortbl') return;
     // (a style's entry ends at its own group's end, not at a group inside it)
@@ -1228,6 +1244,7 @@ class RtfReader {
         return;
       }
     }
+    if (t) this.endSeq = null;
     if (t.trim() || (t && this.field)) this.showed();
     // (a drop-down's choice is its own, from its entries, not the text it showed)
     if (this.field?.drop && this.isDropDown(this.field)) return;
@@ -1932,6 +1949,8 @@ class RtfReader {
           this.flushTable();
           // (first on a new page, it leaves the page's first column empty: a paragraph there with nothing of the text's own, as Word's files are read)
           if (this.b.pendingBreak || (!begun && (top || this.sectOnNewPage()))) this.b.endPara(top ? { pageBreak: true } : {});
+          // (one right after another passes over a column: an empty paragraph has the first of them)
+          else if (!begun && this.b.pendingColumn) this.b.endPara({});
           this.pageTaken = true;
           this.b.pendingColumn = true;
         }
@@ -2337,13 +2356,14 @@ class RtfReader {
       // every such picture of the file takes is kept to one budget: 6 bytes a pixel read, about
       // what it takes while it is worked out, so a file of many large ones can't hold the window
       // for a minute. Past it, those pictures are left out and said once.)
+      let large = false;
       const dib = type === 'wmf' && !emf
-        ? dibInWmf(bytes, Math.min(50e6, Math.max(0, this.wmfBudget.left) / 6), (pixels) => { this.wmfBudget.left -= pixels * 6; }, () => { this.warnings.add(WMF_LARGE_NOTE); })
+        ? dibInWmf(bytes, Math.min(50e6, Math.max(0, this.wmfBudget.left) / 6), (pixels) => { this.wmfBudget.left -= pixels * 6; }, () => { large = true; this.warnings.add(WMF_LARGE_NOTE); })
         : null;
       const got = emf && pictureMime('', emf) === 'image/x-emf' ? { bytes: emf, type: 'image/x-emf' } : dib && bmpOfDib(dib);
       const file = got || type !== 'wmf' ? null : wmfFile(bytes, p.goalW ?? (p.w ?? 100) * unit, p.goalH ?? (p.h ?? 100) * unit);
       if (got) { ({ bytes, type } = got); px = imageSize(bytes, type) ?? undefined; }
-      else if (file) { this.warnings.add(WMF_NOTE); bytes = file; type = 'image/x-wmf'; px = undefined; }
+      else if (file) { if (!large) this.warnings.add(WMF_NOTE); bytes = file; type = 'image/x-wmf'; px = undefined; }
       else { this.warnings.add(older); return; }
     } else if (type === 'dib' || type === 'ddb') {
       const dib = type === 'ddb' ? dibOfDdb(bytes, p) : bytes;
@@ -2384,7 +2404,7 @@ class RtfReader {
   private place(o: DocObject, look: rt.RunStyle): void {
     this.splitRef();
     this.showed(o.kind === 'picture');
-    if (o.kind === 'seq') { for (const name of this.openCaptions) this.captionRefs.number(name, o); this.openCaptions.clear(); }
+    if (o.kind === 'seq') { for (const name of this.openCaptions) this.captionRefs.number(name, o); this.openCaptions.clear(); this.endSeq = o; }
     const outer = this.hfCell() ? null : this.note;
     if (outer) { this.flushHfTable(); outer.runs.push({ ...look, obj: this.b.reserve(o), text: '￼' }); return; }
     if (this.ps.intbl) { this.cell.runs.push({ ...look, obj: this.b.reserve(o), text: '￼' }); return; }
@@ -2470,6 +2490,16 @@ class RtfReader {
    * above it (or below it, in a footer). Null when it is more, and is kept as its paragraphs.
    */
   private plainHf(b: HfBody, footer: boolean, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
+    // (read once for each: thousands of sections can go on with the same one)
+    const known = this.plainHfs[footer ? 1 : 0];
+    let got = known.get(b);
+    if (got === undefined) known.set(b, (got = this.readPlainHf(b, footer)));
+    if (!got || !size1.takes(got.full)) return null;
+    return { zones: [...got.zones], page: got.page && { ...got.page } };
+  }
+  private onlyWithoutNumber = withoutNumberOnce();
+  private plainHfs = [new WeakMap<HfBody, PlainHf | null>(), new WeakMap<HfBody, PlainHf | null>()];
+  private readPlainHf(b: HfBody, footer: boolean): PlainHf | null {
     // how the three places' text is shown, as docx-read has Word's: in Normal's font, at 10 pt at most (as saved here) or all at Normal's size
     const normalFont = this.fonts.get(this.normalFont ?? this.defaultFont) || 'Times New Roman', normalSize = this.normalSize ?? 12;
     const mine = new OneSize();
@@ -2516,8 +2546,8 @@ class RtfReader {
       if (own.some((x) => x.trim())) { lines++; texted = true; blankBelow = 0; } else if (!field) { if (texted) blankBelow++; else blankAbove++; } else { texted = true; blankBelow = 0; }
       own.forEach((x, i) => { if (x.trim()) texts[i] = x; });
     }
-    if (lines > 1 || (texted && blankAbove > 0) || (texted && blankBelow > 0 && footer) || !size1.takes(mine.full)) return null;
-    return { zones: texts.map((x) => x.trim()) as [string, string, string], page };
+    if (lines > 1 || (texted && blankAbove > 0) || (texted && blankBelow > 0 && footer)) return null;
+    return { zones: texts.map((x) => x.trim()) as [string, string, string], page, full: mine.full };
   }
 
 
@@ -2565,7 +2595,7 @@ class RtfReader {
       // (kept without Different First Page too, as docx-read does: a section linked to this one may show it)
       if (fb) {
         const b0 = bodies[kind];
-        const alike = !!sec.titlePg && !!b0 && onlyWithoutNumber(fb, b0, this.b.objects);
+        const alike = !!sec.titlePg && !!b0 && this.onlyWithoutNumber(fb, b0, this.b.objects);
         const p = alike ? null : this.plainHf(fb, kind === 'footer', size1);
         if (alike) unnumbered.push([`first${Kind}`, fb]);
         else if (p && (!p.page || (page && p.page.zone === page.zone && p.page.prefix === page.prefix))) {
@@ -2635,8 +2665,14 @@ class RtfReader {
 
   /** What a header or footer holds, its objects by what they are and not their numbers, to tell two apart. */
   private hfPrint(b: HfBody): string {
-    return JSON.stringify([rt.normalizeRuns(b.runs), b.paras ?? []], (k, v) => (k === 'obj' && typeof v === 'number' ? this.b.objects[v] ?? v : v));
+    // (once for each: thousands of sections can go on with the same one)
+    const known = this.hfPrints.get(b);
+    if (known !== undefined) return known;
+    const print = JSON.stringify([rt.normalizeRuns(b.runs), b.paras ?? []], (k, v) => (k === 'obj' && typeof v === 'number' ? this.b.objects[v] ?? v : v));
+    this.hfPrints.set(b, print);
+    return print;
   }
+  private hfPrints = new WeakMap<HfBody, string>();
 
   private endNote(): void {
     if (this.note!.hf) { this.endHf(); return; }
@@ -2683,7 +2719,7 @@ class RtfReader {
 
   private endRow(rev?: string): void {
     // (a last cell with no \\cell: one with only a bookmark or index entry too, or that would go on to the paragraph after the table)
-    if (this.cell.runs.length || (!this.note && (this.marks.length || this.xe.length || this.ta.length) && this.row.length < (this.def?.cells?.length ?? 0))) this.endCell();
+    if (this.cell.runs.length || ((this.marks.length || this.xe.length || this.ta.length) && this.row.length < (this.def?.cells?.length ?? 0))) this.endCell();
     this.rows.push({ cells: this.row, def: this.def, rev });
     this.row = [];
     // (the row is over in the groups round this one too: a \\row in a group of its own, {\\row}, ends it there)
@@ -2776,7 +2812,10 @@ class RtfReader {
     const first = parseRev(this.rows[0]?.rev);
     if (!first || !this.rows.every((r) => parseRev(r.rev)?.kind === first.kind)) return undefined;
     // (the mark on a row's end can be one left on from text before the table: the cells' text is marked too where the table is)
-    if (this.rows.some((row) => row.cells.some((c) => c.runs.some((r) => !r.rev && (r.obj !== undefined || r.text.trim()))))) return undefined;
+    // (a picture or a note with no mark says so only where no text is marked: files saved here before had none on them)
+    const inCells = this.rows.flatMap((row) => row.cells.flatMap((c) => c.runs));
+    const textMarked = inCells.some((r) => r.rev && r.obj === undefined && r.text.trim());
+    if (inCells.some((r) => !r.rev && (r.obj !== undefined ? !textMarked : r.text.trim()))) return undefined;
     // (a row another person put in or deleted keeps that person's mark on its text)
     // (a row put in and then deleted keeps its own mark too, for it goes when the deletion is rejected: the table's is then a row's that was there)
     const whole = this.rows.find((r) => !parseRev(r.rev)?.over)?.rev ?? this.rows[0].rev;
@@ -3221,12 +3260,32 @@ function looseEnds(x: { runs: TextRun[]; paras?: ParaStyle[] }, objects: DocText
   return out;
 }
 
+/**
+ * The document with each section break kept that Track Changes has as deleted (the paragraph mark before a section): RTF has
+ * no \par there to mark, and accepted, the break and its section's page settings would go.
+ */
+function keepSections(t: DocText): DocText {
+  const at: { n: number; move?: string }[] = [], moved = new Set<string>();
+  let n = 0, p = 0;
+  for (const r of t.runs) for (let k = 0; k < r.text.length; k++, n++) {
+    const rev = r.text[k] === '\n' && t.paras[++p]?.section ? parseRev(r.rev) : null;
+    if (rev?.kind === 'ins' && rev.move) moved.add(rev.move);
+    // (not one that was put in with Track Changes too: it is in neither the text before the changes nor the one after)
+    if (rev?.kind === 'del' && !rev.over) at.push({ n, move: rev.move });
+  }
+  // (nor one that was moved: it is where it went)
+  return at.filter((x) => !x.move || !moved.has(x.move)).reduce((d, x) => decide(d, false, x.n, x.n + 1), t);
+}
+
 /** The document as RTF. */
 export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Array> {
   // tracked insertions and deletions of text and paragraph marks are written as RTF's revision marks (\revised,
   // \deleted), in headers and footers as in the body, and so are a table's there: its rows are marked, as Word marks a table
   // deleted or inserted whole; another changed object, a paragraph mark that has no \par in the
-  // file (looseEnds), and formatting changes, which aren't written, are accepted, and said so
+  // file (looseEnds), and formatting changes, which aren't written, are accepted, and said so (a deleted section break is kept)
+  const whole = keepSections(t);
+  if (whole !== t) deps.warn?.(RTF_SECTION_NOTE);
+  t = whole;
   const loose = new WeakMap<object, Set<number>>(), objects = t.objects, tables = markedTables(t);
   const marked = (r: TextRun, ch: string, at: number, x: { runs: TextRun[]; paras?: ParaStyle[] }): boolean => {
     if (r.obj !== undefined) return tables.has(r.obj);
@@ -3286,6 +3345,9 @@ export const boxLen = (v: number | null | undefined, lo: number, or: number): nu
 
 /** Said when tracked changes RTF can't mark (formatting changes, and changes to a paragraph mark with no \par or an object that isn't a table) are accepted in a saved RTF file. */
 export const RTF_CHANGES_NOTE = 'Tracked formatting changes, and tracked changes to objects other than tables in the text and to paragraph marks beside a table or a section break, were accepted in the RTF file: save as .docx to keep them.';
+
+/** Said when a section break deleted with Track Changes, which RTF can't mark, is kept in a saved RTF file. */
+export const RTF_SECTION_NOTE = 'A section break deleted with Track Changes was kept in the RTF file, without its mark: save as .docx to keep the change.';
 
 /**
  * A tracked change's date and time as RTF's DTTM (RTF 1.9.1, Character Formatting Properties: \revdttmN;
@@ -3660,6 +3722,12 @@ class RtfWriter {
     return (del ? '\\deleted' : '\\revised') + (a ? `\\revauth${del ? 'del' : ''}${a}` : '') + (when !== null ? `\\revdttm${del ? 'del' : ''}${when}` : '');
   }
 
+  /** A picture or a note in a table put in or deleted whole: the group round it says so, as its text's runs do (alone in a text one is accepted, acceptUnkept). */
+  private tracked(r: TextRun, body: string): string {
+    const words = body && this.revWords(r.rev);
+    return words ? `{${words}${body}}` : body;
+  }
+
   /** A paragraph's end (or a line break in it), put in or deleted with Track Changes on where `rev` says so. */
   private end(rev: string | undefined, word: 'par' | 'line' = 'par'): string {
     const words = this.revWords(rev);
@@ -3842,7 +3910,7 @@ class RtfWriter {
         const groups = lineGroups(ps);
         for (let k = 0; k < groups.length; k++) inner += (k ? this.end(ends[groups[k][0] - 1]) : '') + await this.lines(groups[k], paras, ps, at(groups[k][0]), at, ends, false, undefined, k ? '' : `{\\super${mark}} `);
       } finally { this.nested--; }
-      return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}${mark}}{\\footnote${o.end ? '\\ftnalt' : ''}${inner}}`;
+      return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}${mark}}${this.tracked(r, `{\\footnote${o.end ? '\\ftnalt' : ''}${inner}}`)}`;
     }
     if (o.kind === 'textbox') return await this.textBox(o, r);
     if (o.kind === 'picture') {
@@ -3852,7 +3920,7 @@ class RtfWriter {
       // (and drawn whole into its box, as on the page: a crop or settings left on it are not worked into the new picture)
       const shown = o.chart ? { ...o, ...chartPictureAs(o.chart, pw, ph, o.src) } : o;
       const got = await shownSrc(shown, this.deps);
-      return got === null ? '' : await this.picture(got.src, pw, ph, got.worked ? undefined : shown.px, shown.crop, turnOf(o));
+      return got === null ? '' : this.tracked(r, await this.picture(got.src, pw, ph, got.worked ? undefined : shown.px, shown.crop, turnOf(o)));
     }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o) && !emptyContents(o.contents)) this.deps.warn?.(TURN_PICTURE_NOTE);
@@ -3862,7 +3930,7 @@ class RtfWriter {
       try { pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame, { svg: false, emf: false }); } catch { pic = null; }
       // (a drawing with something in it whose picture can't be made: a light gray box in its place, and said so; a figure with nothing in it yet has nothing to show)
       if (!pic && !emptyContents(o.contents)) { this.deps.warn?.(PICTURE_STANDIN_FLAT_NOTE); pic = placeholderPicture(o.contents, o.frame); }
-      if (pic) return this.pictureBytes(pic.png, 'png', pic.w * pictureScale(o.scale), pic.h * pictureScale(o.scale));
+      if (pic) return this.tracked(r, await this.pictureBytes(pic.png, 'png', pic.w * pictureScale(o.scale), pic.h * pictureScale(o.scale)));
     }
     // (a figure with nothing in it yet: nothing to show and nothing left out, so no note)
     if (o.kind === 'drawing' && emptyContents(o.contents)) return '';

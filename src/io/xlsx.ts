@@ -2772,7 +2772,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const shared = sharedDoc ? kids(sharedDoc.documentElement, 'si').map((si) => stringItem(si, theme)) : [];
 
   // our own part, if this file was saved here (found by name: programs that keep it don't all keep its link)
-  let model: Model | null = null, damagedKept = { structures: 0, charts: 0, dashboards: 0, rules: 0 };
+  let model: Model | null = null, damagedKept = { structures: 0, charts: 0, dashboards: 0, rules: 0, filters: 0 };
   const custom = pkg.names().filter((n) => /^customXml\/item\d*\.xml$/i.test(n)).map((n) => {
     try { return pkg.xml(n); } catch { return null; }
   }).find((d) => d?.documentElement.namespaceURI === MODEL_NS);
@@ -4206,6 +4206,11 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     // (the rows hidden under its conditions are the filter's, as before saving: they go with a table cut and pasted, and show again with them)
     // (not where the list has a folded group: its rows would be taken to pass)
     if (Object.keys(f.conditions).length && !foldedSpans(s, 'row').some((g) => g.from <= f.range.r2 && g.to >= f.range.r1)) markFiltered(s, f.range);
+    // (where a condition that can't be asked marked the rows outside the groups, those in them that fail another are the filter's too)
+    else if ([...s.hiddenRows].some(([r, by]) => by === 'filter' && r > f.range.r1 && r <= f.range.r2)) {
+      const conds = Object.entries(f.conditions);
+      for (const [r, by] of [...s.hiddenRows]) if (by !== 'filter' && r > f.range.r1 && r <= f.range.r2 && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false)) s.setRowHidden(r, true, 'filter');
+    }
   } });
   for (const t of foreignTables) t.id = newTableId();
   // conditional formatting and validation rules from Excel's copy were given ids as read, which
@@ -4328,6 +4333,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (damagedKept.structures) warnings.push(`${damagedKept.structures} structure${damagedKept.structures > 1 ? 's' : ''} saved in this workbook ${damagedKept.structures > 1 ? 'are' : 'is'} damaged: ${damagedKept.structures > 1 ? 'their cells' : 'its cell'} came in as Excel has ${damagedKept.structures > 1 ? 'them' : 'it'}.`);
   if (damagedKept.charts) warnings.push(`${damagedKept.charts} chart${damagedKept.charts > 1 ? 's' : ''} saved in this workbook ${damagedKept.charts > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.charts > 1 ? 'them' : 'it'}.`);
   if (damagedKept.rules) warnings.push(`${damagedKept.rules} conditional formatting or Data Validation rule${damagedKept.rules > 1 ? 's' : ''} saved in this workbook ${damagedKept.rules > 1 ? 'are' : 'is'} damaged: ${damagedKept.rules > 1 ? 'they' : 'it'} came in as Excel has ${damagedKept.rules > 1 ? 'them' : 'it'}, or ${damagedKept.rules > 1 ? 'were' : 'was'} left out where Excel has none.`);
+  if (damagedKept.filters) warnings.push(`The structure of ${damagedKept.filters} saved filter${damagedKept.filters > 1 ? 's' : ''} is damaged: clear the filter to show its rows, or choose the structure again.`);
   if (damagedKept.dashboards) warnings.push(`${damagedKept.dashboards} dashboard${damagedKept.dashboards > 1 ? 's' : ''} saved in this workbook ${damagedKept.dashboards > 1 ? 'are' : 'is'} damaged and came in as the charts and cells Excel shows.`);
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved${changedCells.size ? `. ${restored.changed > 1 ? 'Cells' : 'Cell'}: ${firstOf([...changedCells], restored.changed)}` : ''}.`);
   if (cutFormulas.length) {
@@ -4506,8 +4512,8 @@ function soundCondFormat(x: unknown): boolean {
  * Our own part with only what is sound of its sheets' structures and charts, each checked field by field as a pasted
  * one is (clip-check.ts): a cell whose structure isn't is read as Excel has it, a chart from its own part, and a dashboard as the sheet of charts and cells Excel shows. How many were left out.
  */
-function soundModel(model: Model): { structures: number; charts: number; dashboards: number; rules: number } {
-  let structures = 0, charts = 0, dashboards = 0, rules = 0;
+function soundModel(model: Model): { structures: number; charts: number; dashboards: number; rules: number; filters: number } {
+  let structures = 0, charts = 0, dashboards = 0, rules = 0, filters = 0;
   const whole = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
   const list = (ok: (x: unknown) => boolean) => (v: unknown) => Array.isArray(v) && v.every(ok);
   const pairs = list((x) => Array.isArray(x) && whole(x[0]) && x.length === 2);
@@ -4524,6 +4530,17 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing, pivotFormats: (x) => typeof x === 'boolean', namesOfTables: list((x) => typeof x === 'string'),
     condFormats: Array.isArray, tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };
+  // (a filter by a part of a structure whose drawing can't be read is kept with none, and said: it can still be cleared, which shows its rows again)
+  const queries = (f: unknown) => {
+    if (!thing(f) || !thing(f.conditions)) return;
+    for (const t of Object.values(f.conditions)) {
+      if (!thing(t) || t.kind !== 'substructure') continue;
+      const sound = storedContents(t.query);
+      t.query = sound ?? { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
+      if (!sound) filters++;
+    }
+  };
+  for (const v of Array.isArray(model.customViews) ? model.customViews as unknown[] : []) if (thing(v) && Array.isArray(v.sheets)) for (const s of v.sheets) if (thing(s)) queries(s.filter);
   // (a sheet that is no sheet keeps its place, as sheets may be told by their order)
   if (model.customViews !== undefined) model.customViews = Array.isArray(model.customViews) && model.customViews.every(soundView) ? model.customViews : undefined;
   model.sheets = (Array.isArray(model.sheets) ? model.sheets : []).map((ms) => (ms && typeof ms === 'object' ? ms : { name: '', cells: [], defs: [], chemCols: [], filter: null }));
@@ -4533,6 +4550,7 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     ms.defs = (Array.isArray(ms.defs) ? ms.defs : []).filter((d) => thing(d) && whole(d.col) && thing(d.def) && typeof d.def.formula === 'string' && whole(d.def.firstRow));
     ms.chemCols = (Array.isArray(ms.chemCols) ? ms.chemCols : []).filter(whole);
     if (!thing(ms.filter) || !thing(ms.filter.range) || !thing(ms.filter.conditions)) ms.filter = null;
+    queries(ms.filter);
     for (const k of Object.keys(ofSheet) as (keyof ModelSheet)[]) if (ms[k] !== undefined && !ofSheet[k]!(ms[k])) delete ms[k];
     // (a damaged rule is left out alone: the others may be kept nowhere else)
     if (ms.condFormats) {
@@ -4561,7 +4579,7 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
       ms.charts = sound;
     }
   }
-  return { structures, charts, dashboards, rules };
+  return { structures, charts, dashboards, rules, filters };
 }
 
 /**
@@ -4857,8 +4875,14 @@ function unescapeWildcards(t: string): string | null {
 
 /** Mark the hidden rows of a filter's list as the filter's (setRowHidden), but for a folded group's: for one with a condition that can't be asked about a row. */
 function markFiltered(s: Sheet, R: Range): void {
-  const folds = foldedSpans(s, 'row');
-  for (const r of [...s.hiddenRows.keys()]) if (r > R.r1 && r <= R.r2 && !folds.some((g) => r >= g.from && r <= g.to)) s.setRowHidden(r, true, 'filter');
+  // (the folded groups' rows, one stretch after another: a sheet can have thousands of both)
+  const folds: { from: number; to: number }[] = [];
+  for (const g of foldedSpans(s, 'row').sort((a, b) => a.from - b.from)) { const l = folds[folds.length - 1]; if (l && g.from <= l.to + 1) l.to = Math.max(l.to, g.to); else folds.push({ from: g.from, to: g.to }); }
+  let k = 0;
+  for (const r of [...s.hiddenRows.keys()].sort((a, b) => a - b)) {
+    while (k < folds.length && folds[k].to < r) k++; // bounded: by the folded groups
+    if (r > R.r1 && r <= R.r2 && !(k < folds.length && folds[k].from <= r)) s.setRowHidden(r, true, 'filter');
+  }
 }
 
 /** Our filter over the rows Excel's has now, where they aren't those it was given (ModelSheet.filterTo): some were added at its end there, or taken off. */

@@ -31,7 +31,7 @@ function show(menu: HTMLElement, by: HTMLElement): void {
   menu.dispatchEvent(new CustomEvent('rb-fly-open')); // a gallery fills itself with the choices as they are now
   menu.hidden = false;
   menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 4))}px`;
-  menu.style.top = `${r.bottom + 2}px`;
+  menu.style.top = `${Math.max(4, Math.min(r.bottom + 2, innerHeight - menu.offsetHeight - 4))}px`;
   by.setAttribute('aria-expanded', 'true');
   openMenu = menu;
   // (the list itself takes the focus when no button in it can, and from a click on a heading or a

@@ -20,7 +20,7 @@ import { after, notAfter } from '../regex-behind';
 import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
-import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, withoutDelays, isAcidity } from '../chem/nmr/frequency';
+import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCitedPeak, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, withoutDelays, isAcidity } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, standsAsShift, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
 import { bareNumbers, withoutRangeLabels, holdsAnotherShift, unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutEarlyReference, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
@@ -553,15 +553,14 @@ const NUMBER = '[−-]?\\d+(?:\\.\\d+)?';
 const PEAK_NUMBER = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$)|ppm(?![A-Za-z])|C(?:q|H[23]?)?(?![\\w{=≡-]))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
 
 /** The headings of a text, [1] the nucleus or "carbon": "13C{1H} NMR", "13C-APT NMR", "Carbon NMR". */
-const HEADING = /\b(\d{1,3}\s?[A-Z][a-z]?|[Cc]arbon|[Pp]roton)(?:\s?\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR/g;
+const HEADING = /\b(\d{1,3}\s?[A-Z][a-z]?|[Cc]arbon|[Pp]roton)(?:[\s\-‐-―−]{0,2}\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR/g;
 const plainNucleus = (nucleus: string): string => nucleus.replace(/\s/, '').toLowerCase();
+const isProton = (nucleus: string): boolean => /^\s{0,3}(?:1\s?H(?![a-z])|proton)/i.test(nucleus);
 const isCarbon = (nucleus: string): boolean => /^\s{0,3}(?:13\s?C(?![a-z])|carbon)/i.test(nucleus);
 
 /** Every peak in a report, with the bracketed details after it (which may hold brackets of their own). */
 export const peaks = (text: string): Peak[] => readPeaks(text).peaks;
 
-/** The word right before a shift of the product's, "; Product 4.25 (q, 2H)"; not "see product 4.1 (s)". */
-const PRODUCTS = /(?:^|[,;.)])\s{0,3}[Pp]roducts?\s{1,3}$/;
 /** An atom's label up to its number, "H-2", "C-1", as an item of a list. */
 const LABEL_BEFORE_NUMBER = /(?:^|[,;:=δ𝛿]|(?:^|\s)and)\s{0,3}[CHN](?:q|H[23]?)?-?$/u;
 /** The bare numbers in square brackets after the shifts read, "170.5 [9.8]", as typed: dataPart leaves them out. */
@@ -590,7 +589,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   const first = headings[0]?.index < 400 ? headings[0] : undefined;
   // (a list with no heading of its own is of the nucleus the report is kept under)
   const carbon = carbonHeading || (!headings.length && isCarbon(plainDigits(nucleus)));
-  let next = 0, ofCarbon = isCarbon(first ? first[1] : plainDigits(nucleus));
+  let next = 0, ofCarbon = isCarbon(first ? first[1] : plainDigits(nucleus)), ofProton = !!first && isProton(first[1]);
   // (a list with a δ, or that stands right after its heading, has started: each nucleus's own, never by the δ of another's)
   const begun = (part: string): boolean => /[δ𝛿]/u.test(part) || listAfterHeading(part);
   const begunFor = new Map<string, boolean[]>();
@@ -610,7 +609,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (counted < base) { counted = base; depth = 0; }
     for (; counted < m.index; counted++) { if (data[counted] === '(') depth++; else if (data[counted] === ')' && depth) depth--; }
     if (depth > 0) continue;
-    for (; next < later.length && later[next].index < m.index; next++) { ofCarbon = isCarbon(later[next][1]); started = nextBegun(later[next][1]); before = out.length; }
+    for (; next < later.length && later[next].index < m.index; next++) { ofCarbon = isCarbon(later[next][1]); ofProton = isProton(later[next][1]); started = nextBegun(later[next][1]); before = out.length; }
     // (a C glued to a number is a carbon's label only on a shift, "25.0C", "171C": not "2C", "13C" or "at 25.0C")
     const glued = /\s$/.test(m[0]) ? '' : data[mEnd];
     if (glued === 'C' && (!ofCarbon || !gluedCarbon(data, m.index, mEnd, m[1]))) continue;
@@ -632,7 +631,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (next > 0 && ofCarbon && !started && out.length === before && !hasDetails && labeledCarbon(data, m.index, numberEnd)) continue;
     if (temperatureTwice(data, m.index, m.index + m[1].length) || !hasDetails && (ofCarbon ? isCarbonCondition(data, m.index, numberEnd, started || out.length > before) : isCondition(data, m.index, numberEnd))) continue;
     // (nor the number of a compound or table the text turns to after the list, "See compound 1.", as in Check NMR Data)
-    if (isAcidity(data, m.index) || (out.length && isCited(data, m.index) && !(hasDetails && m[1].includes('.') && PRODUCTS.test(data.slice(Math.max(0, m.index - 24), m.index)) && PEAK_DETAILS_START.test(data.slice(mEnd + 1, mEnd + 40)) && !/^\s{0,3}[mbd]\.?\s?p\b/i.test(data.slice(mEnd + 1, mEnd + 10))))) continue;
+    if (isAcidity(data, m.index) || (out.length && isCitedPeak(data, m.index, mEnd))) continue;
     // (nor a ratio's number, "(δ ppm, CDCl3 1:1, 170.5)", as the δ bracket's reader reads it)
     // (nor a label's before a colon, "isomer 1: 7 (s, 1H)", "C-1: 7")
     if (!m[2] && (inRatio(data, m.index, m.index + m[1].length) || isLabelNumber(data, m.index, m.index + m[1].length))) continue;
@@ -655,11 +654,13 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
       else { details = data.slice(mEnd + 1).trim(); pos = data.length; base = pos; }
     }
     lastEnd = Math.max(numberEnd, pos === mEnd ? 0 : pos);
-    if (!overlong && carbon && Math.abs(num(m[1])) > MAX_CARBON) { if (standsAsShift(data, m.index, m.index + m[1].length)) range.push(m[1]); }
+    const a = num(m[1]), b = m[2] ? num(m[2]) : a;
+    // (the limits of Check NMR Data, for both ends of a range)
+    if (!overlong && (carbon || ofCarbon ? Math.min(a, b) < -50 || Math.max(a, b) > MAX_CARBON : ofProton && Math.max(a, b) > 20 && standsAsShift(data, m.index, m.index + m[1].length))) { if (standsAsShift(data, m.index, m.index + m[1].length)) range.push(m[2] ? `${m[1]}–${m[2]}` : m[1]); }
     else if (!overlong) { readAt.push([m.index, mEnd]); out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details }); }
   }
   const shifts = out.flatMap((p) => (p.end === null ? [p.shift] : [p.shift, p.end]));
-  return { peaks: out, note: longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(data, readAt), squares: carbon ? squaresOf(out, text) : [] }) };
+  return { peaks: out, note: longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(data, readAt, text), squares: carbon ? squaresOf(out, text) : [], carbon: headings.length ? headings.every((h) => isCarbon(h[1])) : carbon }) };
 }
 
 // A coupling constant: "J = 8.3 Hz", "J = 8.3, 2.0 Hz", "2J = 14.0 Hz", "JH–F = 47.6 Hz",

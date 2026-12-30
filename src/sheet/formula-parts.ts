@@ -11,6 +11,22 @@ export function formulaParts(text: string): string[] {
   const parts: string[] = [];
   let from = 0;
   const protect = (start: number, end: number) => { parts.push(text.slice(from, start), text.slice(start, end)); from = end; };
+  // Where the text in single quotes that begins at `i` closes: the run of 's after it closes it when it is odd ('' is a quote inside it),
+  // else the next odd run does. Each run is gone through once, however many 's no ! follows (a file can have thousands in a row).
+  let runEnd = -1, odd = -1;
+  const closing = (i: number): number => {
+    if (runEnd < i) { runEnd = i; while (text[runEnd + 1] === "'") runEnd++; }
+    if ((runEnd - i) % 2) return runEnd;
+    if (odd <= runEnd) {
+      for (odd = runEnd + 1; odd < text.length; odd++) {
+        if (text[odd] !== "'") continue;
+        const from = odd;
+        while (text[odd + 1] === "'") odd++;
+        if ((odd - from) % 2 === 0) break;
+      }
+    }
+    return odd;
+  };
   for (let i = 0; i < text.length;) {
     const ch = text[i];
     if (ch === '"') {
@@ -19,9 +35,8 @@ export function formulaParts(text: string): string[] {
       protect(i, Math.min(text.length, j + 1));
       i = from;
     } else if (ch === "'") {
-      // a quoted sheet name ('' is a quote inside it), when a ! follows it
-      let j = i + 1;
-      while (j < text.length && !(text[j] === "'" && text[j + 1] !== "'")) j += text[j] === "'" ? 2 : 1;
+      // a quoted sheet name, when a ! follows it
+      const j = closing(i);
       if (j < text.length && text[j + 1] === '!') { protect(i, j + 1); i = from; } else i++;
     } else if (ch === '[') {
       // brackets may nest ([[#This Row],[Col]]); a ' inside takes the next character as a plain one

@@ -800,7 +800,9 @@ function electronsToward(doc: Doc, m: Measure, id: number, c1: Vec, o: Pick<Push
   const want = norm(sub(c1, a));
   const on = pairsOn(doc, id);
   const dots = on.filter((s) => s.symbol === 'Electron'), drawn = on.filter(isLonePair), signs = on.filter((s) => s.symbol === 'CircleMinus');
-  let use = o.fishhook && dots.length ? dots : o.fishhook === false && drawn.length ? drawn : on;
+  let use = o.fishhook && dots.length ? dots : o.fishhook === false && drawn.length ? drawn
+    // (a full arrow moves a pair: never one dot, a radical's)
+    : o.fishhook === false && dots.length === 1 ? signs : on;
   if (o.addPair) {
     if (o.fishhook && !dots.length && unpairedOn(doc, id)) return { facing: [], toDraw: radicalStarts(doc, m, id) };
     use = o.fishhook && dots.length ? dots : drawn.length ? drawn : arrowRules.fromMinus ? signs : [];
@@ -1374,7 +1376,8 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn: 'tail' | 'head' |
   if (best.kind === 'pair') return drawn === 'head' ? gapAt(doc, p) ?? best : best;
   for (const a of doc.atoms.values()) {
     // (an atom of a hidden figure or a hidden ChemDraw object is not drawn, so nothing sits on it)
-    if (!atomDrawn(doc, a.id)) continue;
+    // (nor on the middle of an η-bonded ligand or a variable attachment, a point that is no atom: its C=C is there)
+    if (a.multi || a.attach || !atomDrawn(doc, a.id)) continue;
     const boxes = m.atomBoxes(a);
     // a labelled atom is hit on or near its label's boxes (not in a circle as wide as the label,
     // which would cover the gaps beside a long label such as CO2Me); the atoms hit are then
@@ -1517,7 +1520,7 @@ export function cleanUpArrow(doc: Doc, m: Measure, r: Pick<Arrow, 'tail' | 'head
   let to = drawnEnd(doc, m, r, 'head');
   if (sameEnd(from, to)) to = { kind: 'point', p: r.head };
   if (from.kind === 'point' && to.kind === 'point') return freeArc(doc, m, r);
-  return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id, lineWidth: r.lineWidth || doc.style.lineWidth, ...(addPair ? { addPair, fishhook: halfHead(r) } : halfHead(r) ? { fishhook: true } : {}) });
+  return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id, lineWidth: r.lineWidth || doc.style.lineWidth, fishhook: halfHead(r), ...(addPair ? { addPair } : {}) });
 }
 
 /**

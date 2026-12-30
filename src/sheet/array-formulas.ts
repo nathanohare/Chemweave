@@ -42,6 +42,8 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
     case 'ref':
       if (value && !inArray && (n.v.kind !== 'cell' || n.v.spill) && n.i !== undefined) out.push(n.i);
       return;
+    // (@ on a block takes one cell of it, as the old way did; what else it stands before is worked out as anywhere: =@SUM(A1:A5*B1:B5))
+    case 'at': if (!old) valueBlocks(n.x, false, out, old, inArray, place, among, names); return;
     case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among, names); return;
     case 'bin': valueBlocks(n.l, true, out, old, inArray, place, among, names); valueBlocks(n.r, true, out, old, inArray, place, among, names); return;
     case 'call': valueBlocks(n.f, false, out, old, false, false, false, names); n.args.forEach((a) => valueBlocks(a, false, out, old, false, false, false, names)); return;
@@ -237,7 +239,7 @@ export function fileFormula(text: string, dynamic: boolean, /** Excel's own func
     // a formula this program can't take apart (a union in brackets, say): written as it is, with
     // @( … ) as Excel spells it (SINGLE in a dynamic array formula, left out in an old-style one),
     // outside text in quotes and quoted sheet names (a table's [@Column] has no bracket after its @)
-    const raw = text.startsWith('=') ? text.slice(1) : text;
+    const raw = toks ? toks.all.map((x) => (x.t === ',' ? ',' : x.s)).join('') : text.startsWith('=') ? text.slice(1) : text;
     return raw.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((p, i) => (i % 2 ? p : p.replace(/@\s*\(/g, dynamic ? '_xlfn.SINGLE(' : '('))).join('');
   }
   const all = toks.all;
@@ -310,7 +312,8 @@ function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: 
     }
     if (tok.t === 'ref' && tok.v.spill) { out.push(`_xlfn.ANCHORARRAY(${untokenize([{ ...tok, v: { ...tok.v, spill: false } }])})`); continue; }
     if (bound.has(i)) { out.push('_xlpm.' + tok.s); continue; }
-    out.push(tok.t === 'ref' ? untokenize([tok]) : tok.s);
+    // (a ; between arguments, as some countries' Excel shows them, is a , in every file)
+    out.push(tok.t === 'ref' ? untokenize([tok]) : tok.t === ',' ? ',' : tok.s);
   }
   return out.join('');
 }

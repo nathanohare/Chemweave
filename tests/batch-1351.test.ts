@@ -36,7 +36,7 @@ it('keeps an explicitly saved style when other settings are discarded', () => {
 
 it('reports failed Windows clipboard writes before Cut can remove the selection', () => {
   const win = source('src-tauri/src/clipboard.rs');
-  const write = between(win, 'pub fn write(owner:', 'fn read_ids(');
+  const write = between(win, 'pub fn write(owner:', 'pub fn read(');
   expect(write).toMatch(/if unsafe \{ EmptyClipboard\(\) \} == 0 \{ return Err/);
   expect(write.match(/if SetClipboardData\([^\n]+\.is_null\(\) \{\s*(?:GlobalFree|DeleteEnhMetaFile)\([^)]+\);\s*return Err/g)).toHaveLength(3);
   expect(write).toMatch(/if id == 0 \{\s*return Err/);
@@ -186,7 +186,7 @@ it('writes the R-Group Table message for several unknown formulas in the plural'
 });
 
 it('words a failed Windows clipboard write plainly, after “Could not copy: ”', () => {
-  const write = between(source('src-tauri/src/clipboard.rs'), 'pub fn write(owner:', 'fn read_ids(');
+  const write = between(source('src-tauri/src/clipboard.rs'), 'pub fn write(owner:', 'pub fn read(');
   // (the Windows format names, CF_DIB and the like, mean nothing to the person copying)
   expect(write).not.toMatch(/Err\(format!\("Could not (copy|register)[^"]*\{name\}/);
   expect(write).not.toMatch(/Err\("Could not/);

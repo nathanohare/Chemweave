@@ -5,7 +5,7 @@
 // file showing, or an SD file; find one by number, name, formula or tag, or by a drawn
 // substructure; insert it into the drawing, slide, document or cell showing, as it was drawn.
 
-import { repeatCount } from '../chem/polymer';
+import { ionLabel, repeatCount } from '../chem/polymer';
 import { withInfo } from './info-tip';
 import { formulaHtml } from './analysis-panel';
 import { formulaCharacters } from '../chem/formula';
@@ -158,7 +158,7 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
 
 /** The compounds an earlier version kept as one unit of a polymer (CH3–[CH2CH2]n–CH3 as butane): those drawn with brackets that aren't labeled with a count, or imported from a file with a repeat unit (holdsRepeatUnit), and not marked as polymers. */
 export function polymersToMark(lib: LibraryData): LibCompound[] {
-  return lib.compounds.filter((c) => !c.unit && (holdsRepeatUnit(c.molfile) || c.drawing?.shapes?.some((s) => s.kind === 'bracket' && !!s.repeat && repeatCount(s.repeat) === null)));
+  return lib.compounds.filter((c) => !c.unit && (holdsRepeatUnit(c.molfile) || c.drawing?.shapes?.some((s) => s.kind === 'bracket' && !!s.repeat && repeatCount(s.repeat) === null && !ionLabel(s.repeat))));
 }
 
 /** Whether a molfile has a repeat unit (an SRU S-group), which an earlier version may have left out of the drawing it kept. */
@@ -463,6 +463,7 @@ export class CompoundLibraryWindow {
         el('td', { textContent: c.mw ? c.mw.toFixed(2) : '' }),
         el('td', { textContent: files }));
       tr.dataset.id = c.id;
+      tr.dataset.ownNames = '';
       tr.title = [compoundTitle(c), c.unit ? `Polymer: repeat unit ${c.unit}` : '', c.smiles, c.notes, c.spectra?.length ? `${c.spectra.length} NMR spectr${c.spectra.length === 1 ? 'um' : 'a'} saved` : '', ...c.files.slice(0, 8).map((f) => `• ${fileOf(f.path)}${f.label ? ` (as ${f.label})` : ''}`)].filter(Boolean).join('\n');
       if (this.selected.has(c.id)) tr.classList.add('picked');
       this.rowCache.set(c.id, { sig, tr });
@@ -806,7 +807,10 @@ export class CompoundLibraryWindow {
       const files = el('ul', { className: 'compound-files' });
       for (const f of c.files) {
         const open = button('Open', `Open ${f.path}`, () => { done(null); void this.host.openFile(f.path, c); });
-        files.append(el('li', {}, el('span', { textContent: `${fileOf(f.path)}${f.label ? ` (as ${f.label})` : ''}`, title: `${f.path}\nseen ${new Date(f.seen).toLocaleString()}` }), open));
+        open.dataset.ownNames = '';
+        const name = el('span', { textContent: `${fileOf(f.path)}${f.label ? ` (as ${f.label})` : ''}`, title: `${f.path}\nseen ${new Date(f.seen).toLocaleString()}` });
+        name.dataset.ownNames = '';
+        files.append(el('li', {}, name, open));
       }
       form.append(files);
       // the NMR spectra saved with it
