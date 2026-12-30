@@ -448,10 +448,23 @@ function sameTexts(was: Contents, now: Contents): (number | undefined)[] {
 }
 
 /** The groups made by hand that a diagram's own labels (by their words, those with the same words in order), lines and arrows (by their place among them) are in. */
-interface OwnGroups { labels: Map<string, (InGroup | null)[]>; lines: (InGroup | null)[]; arrows: (InGroup | null)[]; /** Its species as they were (speciesOrder), for lines and arrows known by their order alone. */ order: string }
+interface OwnGroups { labels: Map<string, (InGroup | null)[]>; lines: (InGroup | null)[]; arrows: (InGroup | null)[]; /** Its species as they were (speciesOrder), for lines and arrows known by their order alone. */ order: SpeciesOrder }
 
 /** Which species a diagram's lines are of, in the order they are drawn: a line is known by its place only while this is the same. */
-const speciesOrder = (d: EnergyData | undefined): string => JSON.stringify((d?.paths ?? []).map((p) => p.points.map((q) => [q.label, q.g !== null && isFinite(q.g)])));
+type SpeciesOrder = { label: string; drawn: boolean }[][];
+const speciesOrder = (d: EnergyData | undefined): SpeciesOrder => (d?.paths ?? []).map((p) => p.points.map((q) => ({ label: plainText(labelParts(q.label, q.rich)), drawn: q.g !== null && isFinite(q.g) })));
+
+/** The words each species' name had, by its words now, where the species are the same in the same order and some have only been given another name; null where they aren't, or may have changed places. */
+function renamedSpecies(was: SpeciesOrder, now: SpeciesOrder): Map<string, string> | null {
+  if (was.length !== now.length || was.some((p, i) => p.length !== now[i].length || p.some((q, k) => q.drawn !== now[i][k].drawn))) return null;
+  const later = now.flat(), changed = was.flat().flatMap(({ label }, k) => (later[k].label === label ? [] : [{ from: label, to: later[k].label }]));
+  // (a name that another of those had: they may have changed places)
+  const from = new Set(changed.map((c) => c.from)), out = new Map<string, string>(), two = new Set<string>();
+  if (changed.some((c) => from.has(c.to))) return null;
+  for (const c of changed) { if ((out.get(c.to) ?? c.from) !== c.from) two.add(c.to); out.set(c.to, c.from); }
+  for (const to of two) out.delete(to);
+  return out;
+}
 
 function groupsOfOwn(doc: Doc, f: Frame, before: EnergyData | undefined): OwnGroups | undefined {
   const of = (x: InGroup | undefined): InGroup | null => (x?.grp === undefined ? null : inGroup(x));
@@ -469,7 +482,7 @@ function groupsOfOwn(doc: Doc, f: Frame, before: EnergyData | undefined): OwnGro
 
 /**
  * Put a diagram's own labels and lines, drawn again, back in the groups they were in with something else: a label by its
- * words (and its place among those with the same words, while there are as many), the lines and arrows by their order while the species are the same and there are as many as before. A group with nothing else left in it goes.
+ * words, or those it had before its species was renamed (and its place among those with the same words, while there are as many), the lines and arrows by their order while the species are the same and there are as many as before. A group with nothing else left in it goes.
  */
 function regroupOwn(doc: Doc, parts: EnergyParts, had: OwnGroups, d: EnergyData): void {
   const ofSpecies = new Set((parts.copies ?? []).flatMap(({ made }) => made.captions)), shapesOf = new Set((parts.copies ?? []).flatMap(({ made }) => made.shapes));
@@ -478,11 +491,12 @@ function regroupOwn(doc: Doc, parts: EnergyParts, had: OwnGroups, d: EnergyData)
   const put: { group: InGroup; set: (g: InGroup) => void }[] = [];
   const labels = new Map<string, number[]>();
   for (const id of parts.captions) if (!ofSpecies.has(id)) { const t = plainText(doc.captions.get(id)!.runs), l = labels.get(t); if (l) l.push(id); else labels.set(t, [id]); }
+  const renamed = renamedSpecies(had.order, speciesOrder(d));
   for (const [text, ids] of labels) {
-    const was = had.labels.get(text);
+    const was = had.labels.get(text) ?? had.labels.get(renamed?.get(text) ?? text);
     if (was?.length === ids.length) was.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateCaption(ids[i], g) }); });
   }
-  const inOrder = speciesOrder(d) === had.order;
+  const inOrder = renamed !== null;
   if (inOrder && lines.length === had.lines.length) had.lines.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateShape(lines[i], g) }); });
   if (inOrder && parts.arrows.length === had.arrows.length) had.arrows.forEach((group, i) => { if (group) put.push({ group, set: (g) => doc.updateArrow(parts.arrows[i], g) }); });
   for (const { group } of put) back.set(group.grp!, (back.get(group.grp!) ?? 0) + 1);

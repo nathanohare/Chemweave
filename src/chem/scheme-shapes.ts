@@ -221,11 +221,13 @@ export function moveTextBeside(doc: Doc, beside: ReadonlyMap<string, readonly nu
   }
 }
 
-/** Move the shapes drawn round the structures whose atoms all are in `atoms` by `d` (before the atoms move), but not `skip`, which the caller moves itself. Call inside an edit. */
-export function moveShapesRoundAll(doc: Doc, m: Measure, atoms: ReadonlySet<number>, d: Vec, skip?: ReadonlySet<number>): void {
-  const items = schemeItems(doc, m), round = shapesRound(doc, items);
+/** Move the shapes drawn round the structures whose atoms all are in `atoms`, and the text in or beside them, by `d` (before the atoms move), but not `skip` and the text `captions`, which the caller moves itself. Call inside an edit. */
+export function moveShapesRoundAll(doc: Doc, m: Measure, atoms: ReadonlySet<number>, d: Vec, captions: ReadonlySet<number>, skip?: ReadonlySet<number>): void {
+  const items = schemeItems(doc, m), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
   for (const it of items) {
-    const ids = it.atoms.length && it.atoms.every((id) => atoms.has(id)) ? round.get(it.ref)?.filter((id) => !skip?.has(id)) : undefined;
-    if (ids?.length) moveShapesRound(doc, new Map([[it.ref, ids]]), it, d);
+    const ids = it.atoms.length && it.atoms.every((id) => atoms.has(id)) ? round.get(it.ref) : undefined;
+    if (!ids?.length) continue;
+    moveShapesRound(doc, new Map([[it.ref, ids.filter((id) => !skip?.has(id))]]), it, d);
+    moveTextBeside(doc, beside, it, d, (ref) => captions.has(Number(ref.slice(1))));
   }
 }
