@@ -7195,7 +7195,12 @@ export class SiMode {
   isAskingOf(p: SiProject): boolean { return this.asked === p; }
   /** Something typed here was changed by another program too, and not saved: whose version stays is the person's to say. Cancel: what was typed in a text stays in its box, unsaved (`isText`); a field shows what is saved. */
   private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void, isText = true): void {
-    if (this.asked) { this.host.flash(e.message, 8000); return; }
+    // (said, not answered: the next save of it is refused again, and asks)
+    if (this.asked) {
+      p.asking(e);
+      this.host.flash(`Another program changed ${e.path} too, so your change was not saved. Answer the question that is open first. ${isText ? 'You are asked about this change at the next save.' : 'Then make this change again to be asked about it.'}`, 8000);
+      return;
+    }
     this.asked = p;
     p.asking(e);
     const cancel = isText ? 'Cancel saves nothing for now; you are asked again at the next save.' : 'Cancel leaves the other version.';
