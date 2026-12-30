@@ -48,10 +48,10 @@ export function solvateDot(label: string): string {
 /** Groups typed in an order or with brackets the label reader does not follow, as it does read them: a peroxy acid CO3H, C(OMe)(=O), a carboxylate OOCMe. Null for any other label. */
 export function respelledGroup(label: string, ext: number): string | null {
   if (label.length > 60) return null;
-  // (a peroxy acid and its tert-butyl ester, MeCO3H, CO3H or PhCO3tBu: C(=O)–O–O–, not a carbon with three oxygens. A carbonate's metal is not a carbon: NaHCO3)
+  // (a peroxy acid and its tert-butyl ester, MeCO3H, CO3H or PhCO3tBu: C(=O)–O–O–, not a carbon with three oxygens. A carbonate's metal is not a carbon: NaHCO3; and CO3H with nothing before it and no bond is a hydrogen carbonate)
   const peroxy = /^((?:Me|Et|Ph|Bn|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|nPr|(?:[2-4omp]-)?[A-Za-z\d()]{0,30}(?:CH2|CH|C6H4(?:Cl|NO2)?))?)CO3(H|tBu|t-Bu|\(tBu\))$/.exec(label);
-  if (peroxy) return `${peroxy[1].replace(/^(\w-)?O2N/, '$1NO2')}C(O)OO${peroxy[2].replace(/[()]/g, '')}`;
-  if (label === 'HO3C') return 'C(O)OOH';
+  if (peroxy && (ext || peroxy[1])) return `${peroxy[1].replace(/^(\w-)?O2N/, '$1NO2')}C(O)OO${peroxy[2].replace(/[()]/g, '')}`;
+  if (label === 'HO3C') return ext ? 'C(O)OOH' : 'CO3H';
   // (the O of a C=O, S=O or the like after the other group, C(OMe)(=O) or P(OEt)2(=O))
   const oxo = /^(C|S|P)((?:\([A-Za-z\d]{1,12}\)[23]?){1,2})(\(=(?:O|S|NH)\)2?)$/.exec(label);
   if (oxo) return oxo[1] + oxo[3] + oxo[2];
@@ -71,12 +71,71 @@ export function respelledGroup(label: string, ext: number): string | null {
 /** An acetate or benzoate of a metal, tin or silicon written from its other oxygen, Me3SnOOCMe. */
 const ACETATE_O_FIRST = /^(.{0,40}(?:Sn|Pb|Hg|Tl|Ag|Cu|Zn|Cd|Pd|Pt|Na|K|Li|Si|Cs))OOC(Me|Et|Ph|CH3|CF3|C6H5|tBu|iPr|nPr|nBu)$/;
 
+/** A phenylene's ring with its other group's position after a hyphen, inside brackets: (C6H4Me-4). */
+const GROUP_THEN_PLACE = /\(C6H4((?:Me|CH3|Et|Ph|OMe|OCH3|OEt|OH|NH2|NMe2|NO2|CN|CF3|OCF3|F|Cl|Br|I|SMe|CO2Me|CO2H|SO3H|SO3Na|[inst]-?Pr|[inst]-?Bu|SiMe3))[-‐‑–]([2-4]|[omp])\)/g;
+/** The groups a phenylene may have, as written before the ring, and as written after it. */
+const ARYL_GROUPS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
+  Me: 'Me', CH3: 'CH3', Et: 'Et', Ph: 'Ph', MeO: 'OMe', CH3O: 'OCH3', EtO: 'OEt', HO: 'OH', H2N: 'NH2', Me2N: 'NMe2', O2N: 'NO2', NO2: 'NO2', NC: 'CN', CN: 'CN', CF3: 'CF3', F3C: 'CF3', CF3O: 'OCF3',
+  F: 'F', Cl: 'Cl', Br: 'Br', I: 'I', MeS: 'SMe', Me3Si: 'SiMe3', iPr: 'iPr', nPr: 'nPr', tBu: 'tBu', nBu: 'nBu', 'i-Pr': 'iPr', 'n-Pr': 'nPr', 't-Bu': 'tBu', 'n-Bu': 'nBu', OMe: 'OMe', OCH3: 'OCH3', OEt: 'OEt', OH: 'OH', NH2: 'NH2', NMe2: 'NMe2', OCF3: 'OCF3', SMe: 'SMe',
+});
+/** One group, a position before it and hyphens on both sides of the ring, with more of the label ([4]) after it: 4-Me-C6H4-SO2. */
+const HYPHENED_RING = /(^|\()([2-4]|[omp])[-‐‑–]([A-Z][A-Za-z\d]{0,4}|[int]-?(?:Pr|Bu))[-‐‑–]C6H4[-‐‑–](?=([A-Z][A-Za-z\d]{0,3}))/g;
+/** Groups written with the atom that joins them first, OMe, as written before a ring, where that atom would be the label's own: MeO. */
+const BEFORE_RING: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { OMe: 'MeO', OCH3: 'CH3O', OEt: 'EtO', OH: 'HO', NH2: 'H2N', NMe2: 'Me2N', SMe: 'MeS', OCF3: 'F3CO', CF3O: 'F3CO', NO2: 'O2N', CN: 'NC' });
+/** The groups a donor atom may have beside its ring (AFTER_DONOR), and such a donor with a carbon of its own between it and the ring or none: P(OEt)2, CH2NH2, NHtBu. */
+const AFTER_DONOR = /H[23]?|(?:\((?![OS]\)|NH?\))(?:[A-Z][A-Za-z\d]{0,7}|[inopst]-?[A-Z][A-Za-z\d]{0,3})\)|[inost]-?(?:Pr|Bu)|Mes|Me|Et|Ph|Bn|Cy|Pr|Bu|Ad|Tol|Np|Cl|F|Br)[23]?/g;
+const DONOR = /^(CH2)?(P|As|Sb|N|Se|S)((?:H[23]?|(?:\((?![OS]\)|NH?\))(?:[A-Z][A-Za-z\d]{0,7}|[inopst]-?[A-Z][A-Za-z\d]{0,3})\)|[inost]-?(?:Pr|Bu)|Mes|Me|Et|Ph|Bn|Cy|Pr|Bu|Ad|Tol|Np|Cl|F|Br)[23]?){1,3})$/;
+/** Such a donor written before its ring, each group in brackets so that none is read together with it, P(tBu)2 for PtBu2 (no platinum); null for anything else. */
+function donorBefore(donor: string): string | null {
+  if (donor === 'CN') return 'N≡C';
+  const own = DONOR.exec(donor);
+  if (!own) return null;
+  const groups = (own[3].match(AFTER_DONOR) ?? []).map((group) => (/^[H(]/.test(group) ? group : `(${group.replace(/[23]$/, '')})${/[23]$/.exec(group)?.[0] ?? ''}`)).join('');
+  return own[2] + groups + (own[1] ?? '');
+}
+/** Whether a ring's group begins with a donor atom, P(OEt)2, SH or CH2NMe2, not a sulfone, a nitro group, a diazonium or a silyl. */
+const DONOR_AFTER = /^(?:CH2)?(?:P|As|Sb|Se|S(?![iO])|N(?![Oa2]))/;
+/** A ring's group that begins with a carbon or an oxygen and is joined by its far end, C6H4-CH2 or C6H4-CO. */
+const OPEN_AFTER = /^(?:O|CO|COO|CO2|C\(=?O\)O?|C|CH|CHOH|(?:CH2){1,4}|C2H4|\(CH2\)\d|C6H4|O(?:CH2){1,3}|OC2H4|OCO|OC\(=?O\)|CH2(?:O|S|NH|CO|CO2|C\(=?O\)O?)|C(?:O|\(=?O\))(?:NH|CH2)|CH=(?:CH|N)|C[≡#]C)$/;
+/** One such group with its position and no hyphen after it, 4-OMeC6H4NH. */
+const DONOR_FIRST = /^([2-4]|[omp])[-‐‑–](OMe|OCH3|OEt|OH|NH2|NMe2|SMe|OCF3|CF3O)(?=C6H4[A-Z(])/;
+/** The same as a metal's ligand that is on it by what comes after its ring ([3]): (4-MeC6H4NH) or (4-Me-C6H4-PPh2). */
+const RING_THEN_DONOR = /\(([2-4]|[omp])[-‐‑–]([A-Z][A-Za-z\d]{0,4}|[int]-?(?:Pr|Bu))[-‐‑–]?C6H4[-‐‑–]?(NH2?|NMe2|O|S|CH2|PPh2|CO2|COO)\)/g;
+/** A halobenzoic acid or its ester with that group first, 4-MeO2C-C6H4-Br. */
+const ESTER_FIRST = /^([2-4])[-‐‑–](?:(Me|Et|H)O2C|CO2(Me|Et|H))[-‐‑–]?C6H4[-‐‑–]?(Br|Cl|I|F)$/;
+const PLACES: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { o: '2', m: '3', p: '4' });
+
+/** Such aryl groups as the label reader reads them, P(C6H4-4-Me)3 for P(C6H4Me-4)3 and 4-MeC6H4SO2 for 4-Me-C6H4-SO2; any other label as it is. `metal`: whether it has one. */
+export function arylPlaces(label: string, metal: boolean): string {
+  if (label.length > 100 || !label.includes('C6H4')) return label;
+  const ester = ESTER_FIRST.exec(label);
+  if (ester) return `${ester[4]}C6H4-${ester[1]}-CO2${ester[2] ?? ester[3]}`;
+  let own = label.replace(GROUP_THEN_PLACE, (all, group: string, place: string) => (metal && group === 'SO3Na' ? all : `(C6H4-${PLACES[place] ?? place}-${group})`));
+  // (as a metal's ligand, only one whose atom on the metal is told)
+  if (metal) own = own.replace(RING_THEN_DONOR, (all, place: string, group: string, donor: string) => (ARYL_GROUPS[group] ? `(${donor === 'CO2' || donor === 'COO' ? 'O2C' : donor}C6H4-${PLACES[place] ?? place}-${ARYL_GROUPS[group]})` : all));
+  own = own.replace(HYPHENED_RING, (all, open: string, place: string, group: string, after: string) => (!ARYL_GROUPS[group] || (metal && !/^SO[23]/.test(after)) ? all : `${open}${place}-${BEFORE_RING[group] ?? group}C6H4`));
+  // (a phosphine, arsine, amine, sulfide or nitrile whose ring has an oxygen, nitrogen, sulfur or halogen at its far end is joined by its own atom, 4-MeO-C6H4-PPh2 or 4-OMe-C6H4-NH2; one with groups that aren't known, or an Sb or Se with a better donor at that end, stays unread)
+  const far = metal ? null : /^([2-4]|[omp])[-‐‑–]([A-Z][A-Za-z\d]{0,4})[-‐‑–]?C6H4[-‐‑–]?(.{1,30})$/.exec(label);
+  if (far && /^(?:[ONSFI]|Cl|Br|CN)/.test(ARYL_GROUPS[far[2]] ?? '') && (far[3] === 'CN' || DONOR_AFTER.test(far[3]))) {
+    const donor = /^(?:CH2)?S[be]/.test(far[3]) && !/^(?:[FI]|Cl|Br)/.test(ARYL_GROUPS[far[2]]) ? null : donorBefore(far[3]);
+    return donor ? `${donor}C6H4-${PLACES[far[1]] ?? far[1]}-${ARYL_GROUPS[far[2]]}` : label;
+  }
+  // (and one whose ring has a carbon chain or an oxygen that goes on to another group, 4-MeO-C6H4-CH2CH2PPh2, stays unread too: which of its atoms is on the metal isn't told)
+  if (far && /^(?:[ONSFI]|Cl|Br|CN)/.test(ARYL_GROUPS[far[2]] ?? '') && /^(?:C(?![Nl]$)|O)/.test(far[3]) && !OPEN_AFTER.test(far[3])) return label;
+  if (!metal) own = own.replace(DONOR_FIRST, (_all, place: string, group: string) => `${place}-${BEFORE_RING[group]}`);
+  // (the ring alone in its brackets)
+  const alone = /^\(C6H4-(\d)-([A-Za-z\d-]{1,6})\)$/.exec(own);
+  return alone ? `C6H4-${alone[1]}-${alone[2]}` : own;
+}
+
 /** The same compound as the label reader reads it, (COCl)2 for (ClOC)2; null for any other label. */
 export function respelled(label: string): string | null {
   if (label.length > 60) return null;
   // (two groups in square brackets on an N, [Me3Si]2NLi)
   const boxed = /^\[(Ph3P|Me3Si|Et3Si)\]2N([+⁺]|Li|Na|K)?$/.exec(label);
   if (boxed) return `(${boxed[1]})2N${boxed[2] ?? ''}`;
+  const porphyrin = /^H2\((TPP|TTP|OEP|TPFPP)\)$/.exec(label);
+  if (porphyrin) return `H2${porphyrin[1]}`;
   // (two metals with a bond between them and four carboxylates, [Rh(OAc)2]2: as (Rh(OAc)2)2 and Rh2(OAc)4 are read)
   const paddle = /^\[((?:Rh|Ru|Mo|Cr|W)\((?:OAc|OPiv|TFA|O2C(?:Me|CH3|CF3|tBu))\)2)\]2$/.exec(label);
   if (paddle) return `(${paddle[1]})2`;
