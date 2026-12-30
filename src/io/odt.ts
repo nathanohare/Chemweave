@@ -941,6 +941,8 @@ class OdtReader {
     // (a size in percent, of a default style that gives it so, is of the size the text has here)
     const sizeOf = (t: TextProps) => t.size ?? (t.sizeOf !== undefined ? overText(this.b.styleLook({}), t).size : undefined) ?? 12;
     let tall = 0;
+    // (the cells over several rows, by the rows each has left: what it needs more than they have goes to the last)
+    let over: { left: number; to: number }[] = [];
     for (const k of kids(e).filter((x) => isPara(x) || x.localName === 'table-row' || (LINES_IN.has(x.localName) && !(inCell && x.localName === 'table'))).slice(0, 100)) {
       if (isPara(k)) {
         // (a picture or text box in the line makes it as tall)
@@ -950,13 +952,18 @@ class OdtReader {
         const style = (family: string, of: Element) => this.styles.get(styleKey(family, attr(of, 'table', 'style-name') ?? ''));
         const cells = kids(k).filter((c) => c.localName === 'table-cell').slice(0, 20).map((c) => {
           const pad = style('table-cell', c)?.cell?.pad;
-          return ((pad?.top ?? 0) + (pad?.bottom ?? 0) + this.linesTall(c, depth + 1, true)) / Math.max(1, Number(attr(c, 'table', 'number-rows-spanned')) || 1);
+          const its = (pad?.top ?? 0) + (pad?.bottom ?? 0) + this.linesTall(c, depth + 1, true), rows = Number(attr(c, 'table', 'number-rows-spanned')) || 1;
+          if (rows <= 1) return its;
+          over.push({ left: rows, to: tall + its });
+          return 0;
         });
         tall += maxOf([style('table-row', k)?.tall ?? 0, ...cells]) * Math.max(1, Math.min(100, Number(attr(k, 'table', 'number-rows-repeated')) || 1));
+        for (const o of over) if (--o.left <= 0) tall = Math.max(tall, o.to);
+        over = over.filter((o) => o.left > 0);
       }
       else tall += this.linesTall(k, depth + 1, inCell);
     }
-    return tall;
+    return Math.max(tall, maxOf(over.map((o) => o.to)));
   }
 
   /** The pictures, text boxes and shapes in the line of a paragraph: not what is inside one of them, nor one that floats. */

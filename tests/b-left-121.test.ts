@@ -24,7 +24,7 @@ import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write
 import { readPptx } from '../src/io/pptx-read';
 import { readOdt, zipFiles } from '../src/io/odt';
 import { readDocx } from '../src/io/docx';
-import { fileFormula } from '../src/sheet/array-formulas';
+import { fileFormula, needsDynamic } from '../src/sheet/array-formulas';
 import { splitText } from '../src/sheet/data-tools';
 
 const words = (t: { runs: { text: string }[] }) => t.runs.map((r) => r.text).join('');
@@ -94,6 +94,10 @@ describe('the header of an OpenDocument file', () => {
     expect(performance.now() - start).toBeLessThan(2000);
     const cell = '<table:table-cell table:style-name="c"><text:p>Head</text:p></table:table-cell>', styles = '<style:style style:name="c" style:family="table-cell"><style:table-cell-properties fo:padding="5pt"/></style:style><style:style style:name="r" style:family="table-row"><style:table-row-properties style:min-row-height="40pt"/></style:style>';
     expect(top(`<table:table><table:table-row>${cell}</table:table-row></table:table>`, styles) - 36).toBeCloseTo(line + 10, 1);
+    // (a cell over two rows: what its picture needs more than they have goes to the last of them)
+    const two = '<table:table-cell table:number-rows-spanned="2"><text:p><draw:frame text:anchor-type="as-char" svg:height="80pt"><draw:image/></draw:frame></text:p></table:table-cell>', one = '<table:table-cell><text:p>Head</text:p></table:table-cell>';
+    expect(top(`<table:table><table:table-row>${two}${one}</table:table-row><table:table-row><table:covered-table-cell/>${one}</table:table-row></table:table>`)).toBe(36 + 80);
+    expect(top(`<table:table><table:table-row>${two}${one}</table:table-row></table:table>`)).toBe(36 + 80);
     expect(top(`<table:table><table:table-row table:style-name="r" table:number-rows-repeated="3">${cell}</table:table-row></table:table>`, styles)).toBe(36 + 120);
   });
 });
@@ -169,6 +173,10 @@ it('a formula that can\'t be split has no @ left in front of a function or a col
   expect(one('@SUM(@A1:A3,"a@b")', true)).toBe('_xlfn.SINGLE(SUM(_xlfn.SINGLE(A1:A3),"a@b"))');
   // (a column of the same row, and a bracket, as before)
   expect(one('Table1[@Col]+@(A1:A3)', true)).toBe('Table1[@Col]+_xlfn.SINGLE(A1:A3)');
+  // (after a list of texts too)
+  expect(one('SUM(COUNTIF(Table1[Col],{"a","b}"}))+@(Table1[Col])', true)).toBe('SUM(COUNTIF(Table1[Col],{"a","b}"}))+_xlfn.SINGLE(Table1[Col])');
+  // (in a function the old way would go over the whole column: such a formula is saved as a dynamic one)
+  expect(['=SUM(@Table1[Col])', '=SUM(@(Table1[Col]))', '=@Table1[Col]*2', '=SUM(Table1[@Col])', '=SUM(Table1[Col],"@x",{"@a"})', '=SUM(jdoe@example)+Table1[Col]'].map((f) => needsDynamic(f))).toEqual([true, true, false, false, false, false]);
   expect([one('@@SUM(A1)', true), one('@@SUM(A1)', false), one('@SUM (A1)', true), one('@-A1', true), one('@"x"', true), one('@{1,2}', true)])
     .toEqual(['_xlfn.SINGLE(SUM(A1))', 'SUM(A1)', '_xlfn.SINGLE(SUM (A1))', '_xlfn.SINGLE(-A1)', '_xlfn.SINGLE("x")', '_xlfn.SINGLE({1,2})']);
   expect(one("@'My Sheet'!A1:'My Sheet'!A3", true)).toBe("_xlfn.SINGLE('My Sheet'!A1:'My Sheet'!A3)");

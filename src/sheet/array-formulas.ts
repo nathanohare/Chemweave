@@ -120,7 +120,7 @@ export function needsDynamic(text: string): boolean { return isDynamicWith(text,
 /** needsDynamic, in a workbook with these names that stand for blocks, in capitals (=SUM(ROW(data))). */
 export function isDynamicWith(text: string, names: ReadonlySet<string> | undefined): boolean {
   const toks = tokens(text);
-  if (!toks) return false;
+  if (!toks) return hasSingleInCall(text);
   if (toks.all.some((t) => (t.t === 'fn' && DYNAMIC_FUNCTIONS.has(t.v)) || (t.t === 'ref' && t.v.spill))) return true;
   const t = tree(text);
   // (one this program can't take apart, a union in brackets say, may have its @ on a block)
@@ -259,10 +259,12 @@ export function fileFormula(text: string, dynamic: boolean, /** Excel's own func
   try { return written(all, 0, all.length, dynamic, bound, closings(all)); } catch { return asTyped(); }
 }
 
-/** The text of a formula that can't be split into its parts, with each @ before a bracket, a function, a cell or a table's column written as Excel spells it. */
-function singlesTyped(raw: string, dynamic: boolean): string {
-  const n = raw.length, NAME = /[\p{L}\p{N}_.$!:#\\]/u;
-  // (where each text in quotes, table's bracket and ( that is closed ends)
+/** Whether the character at i of a formula that can't be split is an @ of its own: one right after a name, as in an email address, is not. */
+const isSingleAt = (raw: string, i: number): boolean => raw[i] === '@' && !(i > 0 && /[\p{L}\p{N}_.)\]]/u.test(raw[i - 1]));
+
+/** Where each text in quotes, table's bracket, list in braces and ( that is closed ends, by its start, in a formula that can't be split. */
+function closedEnds(raw: string): Map<number, number> {
+  const n = raw.length;
   const ends = new Map<number, number>(), round: number[] = [];
   for (let i = 0; i < n;) {
     const c = raw[i];
@@ -280,13 +282,32 @@ function singlesTyped(raw: string, dynamic: boolean): string {
     else if (c === ')') { const from = round.pop(); if (from !== undefined) ends.set(from, e); }
     i = e;
   }
+  return ends;
+}
+
+/** Whether a formula that can't be split has an @ in brackets, as in SUM(@Table1[Qty]): the old way it would go over the whole column there, not take one value. */
+function hasSingleInCall(raw: string): boolean {
+  if (!raw.includes('@')) return false;
+  const ends = closedEnds(raw);
+  let deep = 0;
+  for (let i = 0; i < raw.length;) {
+    const c = raw[i];
+    if (c === '"' || c === "'" || c === '[' || c === '{') { i = Math.max(i + 1, ends.get(i) ?? raw.length); continue; }
+    if (c === '(') deep++; else if (c === ')') deep--; else if (deep > 0 && isSingleAt(raw, i)) return true;
+    i++;
+  }
+  return false;
+}
+
+/** The text of a formula that can't be split into its parts, with each @ before a bracket, a function, a cell or a table's column written as Excel spells it. */
+function singlesTyped(raw: string, dynamic: boolean): string {
+  const n = raw.length, NAME = /[\p{L}\p{N}_.$!:#\\]/u, ends = closedEnds(raw);
   const write = (lo: number, hi: number, depth: number): string => {
     let out = '';
     for (let i = lo; i < hi;) {
       const c = raw[i];
-      if (c === '"' || c === "'" || c === '[') { const e = Math.min(ends.get(i) ?? hi, hi); out += raw.slice(i, e); i = e; continue; }
-      // (one right after a name, as in an email address, is not the operator)
-      if (c !== '@' || (i > 0 && /[\p{L}\p{N}_.)\]]/u.test(raw[i - 1]))) { out += c; i++; continue; }
+      if (c === '"' || c === "'" || c === '[' || c === '{') { const e = Math.min(ends.get(i) ?? hi, hi); out += raw.slice(i, e); i = e; continue; }
+      if (!isSingleAt(raw, i)) { out += c; i++; continue; }
       let j = i + 1;
       while (j < hi && /\s/.test(raw[j])) j++;
       // (@@A1 is @A1)
