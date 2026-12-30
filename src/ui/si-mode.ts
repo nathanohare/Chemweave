@@ -4139,7 +4139,8 @@ export class SiMode {
       rel = await pics.fromPasted(got);
       if (!rel && got.kind !== 'picture') this.host.flash('The clipboard has no picture or drawing. Copy a structure in ChemDraw or Chemweave, or a picture, first.');
     } catch (err) { this.host.flash(`The picture could not be added: ${err instanceof Error ? err.message : String(err)}`); return; }
-    if (!rel || this.project !== p) return;
+    if (!rel) return;
+    if (this.project !== p) { this.host.flash('Another file was opened while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
     // (the text it was pasted into has gone from the page: put in that box it would be saved over what the text says now)
     if (!box.el.isConnected) { this.host.flash('The page was drawn again while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
     const id = newId('f');

@@ -117,7 +117,10 @@ const nextNumber = new WeakMap<Set<string>, Map<string, number>>();
 /** A file name safe on Windows and Mac, made different from the ones used already. */
 export function uniqueName(stem: string, ext: string, used: Set<string>): string {
   // (cut to length first, so no dot or space is left at the end; a device name gets a _ before it; review F534)
-  let clean = trimEndChars(stem.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120), '. ') || 'structure';
+  // (and to 220 bytes: a name has room for 255 on Linux, where a letter of some scripts takes three; the rest is for the number and the extension)
+  let clean = '', bytes = 0;
+  for (const ch of stem.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120)) { const n = ch.codePointAt(0)!; if (n >= 0xd800 && n <= 0xdfff) continue; if ((bytes += n < 0x80 ? 1 : n < 0x800 ? 2 : n < 0x10000 ? 3 : 4) > 220) break; clean += ch; }
+  clean = trimEndChars(clean, '. ') || 'structure';
   // (Windows' device names, as an SI project's: CLOCK$, CONIN$, COM¹ and the rest, si/ids.ts)
   if (isDeviceName(clean.trimStart())) clean = `_${clean}`;
   let name = `${clean}.${ext}`;

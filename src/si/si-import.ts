@@ -1800,7 +1800,12 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     // ("6:1 dr before recrystallization, 10:1 dr after.": the one before is kept as text)
     const own = withoutAnother(rest), dr = 'dr' in values ? null : drNow(own);
     if (dr?.value.value && !dr.left) { values.dr = dr.value; pushAll(into.unrecognised, own.parts); }
-    else if (strip(rest, ' .;,')) into.unrecognised.push(strip(rest));
+    else {
+      // ("10:1 dr. The minor isomer decomposes.": the sentence after it is kept as text)
+      const said = sentencesOf(strip(rest)), first = said.length > 1 && !('dr' in values) ? withoutAnother(said[0]) : null, alone = first && drNow(first);
+      if (first && alone?.value.value && !alone.left) { values.dr = alone.value; pushAll(into.unrecognised, [...first.parts, said.slice(1).join(' ')]); }
+      else if (strip(rest, ' .;,')) into.unrecognised.push(strip(rest));
+    }
   }
   for (const [kind, start, end] of spans) {
     let piece = strip(text.slice(start, end));
