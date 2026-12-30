@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { Doc, type Entity, type Shape, type TableData } from '../src/model';
-import { planNumbers } from '../src/chem/compound-numbers';
+import { planNumbers, structureKeys } from '../src/chem/compound-numbers';
 import { counterionPartner } from '../src/chem/counterion';
 import { placesOn } from '../src/chem/cycle-path';
 import { pushArrow, pushPins } from '../src/chem/mechanism';
@@ -111,6 +111,25 @@ describe('small chemistry fixes', () => {
     expect(says()).toEqual([]);
   });
 
+  it('an ylide on a metal, whose C− is the pair of its bond to the metal, is not', () => {
+    // Pd–CH2−–P+ with the bond to phosphorus or to palladium pushed onto the carbon, and Pd–CH2=P with its π bond
+    for (const [charge, order] of [[-1, 1], [0, 2]]) for (const from of ['P', 'Pd']) {
+      const d = new Doc(), L = d.style.bondLength, m = plainMeasure(d), ends: Record<string, number> = {};
+      let c = 0;
+      d.edit('Draw', () => {
+        c = d.addAtom(0, 0, 6, { charge }).id;
+        ends.Pd = d.addBond(d.addAtom(-L, 0, 46).id, c, 1).id;
+        const p = d.addAtom(L, 0, 15, { charge: -charge }).id;
+        ends.P = d.addBond(c, p, order).id;
+        for (const [x, y] of [[2, 0], [1.5, 1], [1.5, -1]]) d.addBond(p, d.addAtom(x * L, y * L, 6).id, 1);
+        for (const y of [L, -L]) d.addBond(c, d.addAtom(0, y, 1).id, 1);
+      });
+      const p = pushArrow(d, m, { kind: 'bond', id: ends[from] }, { kind: 'atom', id: c })!;
+      d.edit('Arrow', () => { d.addArrow({ ...PUSH, tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(d, p) }); });
+      expect(readPushes(d, m, [...d.arrows.values()]).issues.filter((i) => /octet/.test(i.text)), `${from} ${charge}`).toEqual([]);
+    }
+  });
+
   it('the agents of a Chem4Word reaction with no arrow stand over the arrow', () => {
     const mol = (id: string, el: string) => `<molecule id="${id}"><atomArray><atom id="${id}a" elementType="${el}" x2="0" y2="0"/><atom id="${id}b" elementType="C" x2="20" y2="0"/></atomArray><bondArray><bond atomRefs2="${id}a ${id}b" order="S"/></bondArray></molecule>`;
     const file = (ns: string) => `<cml xmlns="http://www.xml-cml.org/schema"${ns}><reaction><reactantList><reactant>${mol('m1', 'O')}</reactant></reactantList><spectatorList><spectator>${mol('m2', 'N')}</spectator></spectatorList><productList><product>${mol('m3', 'S')}</product></productList></reaction></cml>`;
@@ -147,6 +166,30 @@ describe('small chemistry fixes', () => {
     d.edit('Second', () => { d.removeCaption(ion); cl.push(d.addAtom(105, 130, 17, { charge: -1, grp: 1 }).id); });
     const plan = planNumbers(d, plainMeasure(d), new Set(), { start: 1 } as Parameters<typeof planNumbers>[3]);
     expect(plan.labels.length).toBe(1);
+    // (and with the second one typed)
+    d.edit('Typed', () => { d.removeAtom(cl.pop()!); d.addCaption({ x: 100, y: 134, grp: 1, runs: [{ text: 'Cl⁻' }] }); });
+    expect(planNumbers(d, plainMeasure(d), new Set(), { start: 1 } as Parameters<typeof planNumbers>[3]).labels.length).toBe(1);
+  });
+
+  it('an ion typed inside the brackets of a numbered repeat group is there for each unit in the key of its salt', async () => {
+    // CH3–[CH2–NH2⁺]2–CH3 with a chloride inside the brackets, or 2 Cl⁻ outside them: the same salt; not the one with a single chloride
+    const key = async (text: string, x: number, y: number) => {
+      const d = new Doc();
+      d.edit('Draw', () => {
+        const a = [0, 1, 2, 3].map((i) => d.addAtom(100 + i * 12.47, i % 2 ? 92.8 : 100, i === 2 ? 7 : 6, { grp: 1, ...(i === 2 ? { charge: 1 } : {}) }));
+        for (let i = 0; i < 3; i++) d.addBond(a[i].id, a[i + 1].id, 1);
+        const [l, r] = bracketsAround({ x1: 106, y1: 76, x2: 131, y2: 108 }, 'square');
+        d.addShape({ ...l, grp: 1 }); d.addShape({ ...r, grp: 1, repeat: '2' });
+        d.addCaption({ x, y, grp: 1, runs: [{ text }] });
+      });
+      // (each molfile as itself, its ions apart: the keys are what is compared)
+      const analyze = async (mols: { molblock: string }[]) => ({ results: mols.map(({ molblock }) => { const n = Number(molblock.split('\n')[3].slice(0, 3)), cl = (molblock.match(/ Cl /g) ?? []).length; return { smiles: cl ? Array(cl).fill('[Cl-]').join('.') : `C${n}` }; }) });
+      return [...(await structureKeys(d, d.fragments(), analyze as Parameters<typeof structureKeys>[2])).values()][0];
+    };
+    const inside = await key('Cl⁻', 113, 86);
+    expect(inside.match(/Cl/g)).toHaveLength(2);
+    expect(inside).toBe(await key('2 Cl⁻', 113, 134));
+    expect((await key('Cl⁻', 113, 134)).match(/Cl/g)).toHaveLength(1);
   });
 
   it('pasted SD records keep their gap from each other\'s repeat brackets', () => {

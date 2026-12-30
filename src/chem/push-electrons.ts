@@ -340,9 +340,9 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     const who = atomWord(a), Who = who[0].toUpperCase() + who.slice(1);
     // (a carbon on a metal, whose electrons aren't counted: its drawn bonds still are)
     const [five, itsH] = !e && (share > 0 || dnA > 0) && Number.isInteger(share) ? bondsOnMetalCarbon(doc, id, de, slipped) : [0, 0];
-    // (a carbanion's lone pairs too, with those that arrows bring or take)
-    const pairs = five && !a.radical ? Math.max(0, -a.charge) + Math.trunc(dnA / 2) : 0;
-    if (five <= 4 && pairs > 0 && five + pairs > 4) crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with ${five} bonds${itsH ? ` (counting its ${itsH} H)` : ''} and ${pairs === 1 ? 'a lone pair' : `${pairs} lone pairs`}: more than an octet. An arrow should take a pair, or one of its bonds, away.` });
+    // (a carbanion's lone pairs too, with those that arrows bring or take, where they bring more than they take; not the pair of an ylide that its bond to the metal is drawn with: four bonds and a −)
+    const pairs = five && !a.radical ? Math.max(0, Math.min(-a.charge, 4 - (five - share))) + Math.trunc(dnA / 2) : 0;
+    if (five <= 4 && pairs > 0 && five + pairs > 4 && share + dnA / 2 > 0) crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with ${five} bonds${itsH ? ` (counting its ${itsH} H)` : ''} and ${pairs === 1 ? 'a lone pair' : `${pairs} lone pairs`}: more than an octet. An arrow should take a pair, or one of its bonds, away.` });
     if (five > 4) crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with ${five} bonds${itsH ? ` (counting its ${itsH} H)` : ''}: more than an octet. Another arrow should take a pair away from it, such as from its bond to the metal.` });
     if (!e) {
       // (a label's own atom, the N of NMe3: more arrows than it has pairs. One whose pairs can't be counted is let be)
