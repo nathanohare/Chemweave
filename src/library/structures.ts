@@ -7,7 +7,7 @@ import { PASSWORD_NOTE, odfWithPassword, passwordKind } from '../io/ooxml';
 import { ODF_PASSWORD_NOTE } from '../io/sheet-sniff';
 import { Doc, isMetalAtom, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
-import { labelsOf } from '../chem/scheme-layout';
+import { compoundLabels } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
 import { expandNumbered, numberedLeft as leftInDrawing, keptRepeatGroups, visibleRepeatGroups, speciesDrawnOut, withoutIons, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
@@ -92,7 +92,7 @@ const labelText = (doc: Doc, caption: number | undefined): string | undefined =>
 export function structuresIn(doc: Doc): { atoms: number[]; label?: string }[] {
   if (!doc.atoms.size) return [];
   const items = schemeItems(doc, plainMeasure(doc));
-  const labels = labelsOf(items, new Set(), doc, doc.style.bondLength || 14.4);
+  const labels = compoundLabels(items, doc, doc.style.bondLength || 14.4);
   const out: { atoms: number[]; label?: string }[] = [];
   for (const it of items) {
     if (!it.atoms.length) continue;
