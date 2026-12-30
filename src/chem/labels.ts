@@ -6291,7 +6291,7 @@ const typedSign = (label: string): number => (/[A-Za-z\d)][-−⁻]$/.test(label
 interface LabelRead { g: MiniGraph | null; over: OverValent[]; dianion?: true; oxyanion?: true; /** Rings of diols or oxalates closed on an atom that has the charge set beside the label. */ chelated?: true; /** An alkali metal's salt with a charge beside it, which could be of either ion. */ chargedSalt?: true; pos?: Map<number, number>; written?: Set<number>; doubt?: LabelDoubt; salt?: Set<number>; /** A carbon on the label's metal is given hydrogens the text doesn't have. */ carbon?: boolean }
 
 /** What says that a label may have been read wrongly: hydrogens it doesn't write (Me2CHX joined by its X), or two of its oxygens joined to each other. */
-export type LabelDoubt = 'hydrogens' | 'oxygens' | 'open' | 'state' | 'ion' | 'cluster' | 'halogen';
+export type LabelDoubt = 'hydrogens' | 'oxygens' | 'open' | 'state' | 'ion' | 'cluster' | 'halogen' | 'cation';
 
 const graphCache = new Map<string, LabelRead>();
 
@@ -7255,11 +7255,13 @@ const joinsLast = (g: MiniGraph): boolean => {
 /** Metals of groups 4 to 9, whose CHR in brackets is an alkylidene. */
 const carbenesOn = (z: number): boolean => { const n = groupNumber(z) ?? 0; return n >= 4 && n <= 9; };
 
+/** A ligand of one electron, in brackets or not. */
+const ONE_ELECTRON = /^\(?(?:Cl|Br|I|F|H|Me|CH3|Et|Ph|C6H5|Bn|tBu|OMe|OCH3|OEt|OPh|OtBu|OiPr|OH|CF3|CH2tBu|SMe|SPh|NMe2|SnMe3|SiMe3|SnPh3|OTf|OAc|CN)\)?/;
 /** The electrons of the ligands a carbonyl or cyclopentadienyl complex may have beside its alkylidene, each a covalent count (M. L. H. Green, J. Organomet. Chem. 1995, 500, 127). */
 const COUNTED: readonly [RegExp, number][] = [
   [/^\(?(?:Cp\*?|C5H5|C5Me5|Tp\*?)\)?/, 5], [/^\(?(?:CO|PPh3|PMe3|PEt3|PCy3|PBu3|PiPr3|PtBu3|P\([^()]{1,20}\)3|PPh2(?:Me|Et|Cy)|P(?:Me|Et|Cy)2Ph|PMePh2|PEtPh2|py|MeCN|NCMe|THF|NH3|IMes|IPr|SIMes)\)?/, 2], [/^\(?NO\)?/, 3],
   [/^\(P(?:\([^()]{1,20}\)3|(?:Ph|Me|Et|Cy|i-?Pr|[nt]-?Bu)\d?(?:Ph|Me|Et|Cy|i-?Pr|[nt]-?Bu))\)/, 2], [/^\(?(?:dppe|dppm|dppp|dppb|dppf|dmpe|dcpe|depe|dippe|dtbpe|tmeda|TMEDA|en|bpy|phen|cod|COD|nbd|NBD)\)?/, 4],
-  [/^\(?(?:Cl|Br|I|F|H|Me|CH3|Et|Ph|C6H5|Bn|tBu|OMe|OCH3|OEt|OPh|OtBu|OiPr|OH|CF3|CH2tBu|SMe|SPh|NMe2|SnMe3|SiMe3|SnPh3|OTf|OAc|CN)\)?/, 1],
+  [ONE_ELECTRON, 1],
 ];
 /** The metal's electrons with a complex's CHR as an alkylidene, 2 each, the least there can be with ligands that aren't in the list; 0 where it writes a charge. */
 function electronsWith(label: string, ylidene: RegExpExecArray): number {
@@ -7293,7 +7295,7 @@ export function cationYlidene(label: string): string {
 }
 
 /** A label with its alkylidenes before the metal, (PhCH)RuCl2(PCy3)2, with them after it; any other as it is. */
-function ylideneBehind(label: string): string {
+export function ylideneBehind(label: string): string {
   // (a ring between the two, (PhCH)CpFe(CO)2)
   const ring = /^(\((?:(?:Ph|C6H5|Cy|Mes)CH|CH(?:Ph|C6H5|Cy|Mes))\))(Cp\*?)([A-Z][a-z]?)(?=[A-Z(])/.exec(label);
   if (ring) label = `${ring[1]}${ring[3]}(${ring[2]})${label.slice(ring[0].length)}`;
@@ -7448,18 +7450,20 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     if (boxed && YLIDENE.test(boxed[1])) return { ...readLabel(boxed[1], 0, 0, 0, link), pos: undefined };
     const typed = ylideneBehind(label);
     const ylidene = YLIDENE.exec(typed), rest = ylidene ? typed.slice(ylidene.index + ylidene[0].length) : '';
+    const electrons = ylidene ? electronsWith(typed, ylidene) : 0;
     const carbene = ylidene && (ylidene[1] || (ylidene[2] === 'CH2'
       // (a methylidene with no = only beside one group on a tantalocene, Cp2Ta(CH2)Me; elsewhere a benzyl's or a neopentyl's CH2)
       ? /Cp/.test(typed) && /^(?:Cp\*?2)?(?:Ta|Nb)(?:\(?Cp\*?\)?2)?\(CH2\)\(?(?:Me|CH3|Cl|I)\)?$|^Cp\*?2(?:Ta|Nb)(?:\((?:Me|CH3|Cl)\)|Me|Cl)\(CH2\)$/.test(typed)
-      // (not an alkyl with one more group on a Cp(CO)2 iron or ruthenium, CpFe(CO)2(CHPh)OMe, 18 electrons as that; a cation's has one more here, cationYlidene)
-      : carbenesOn(leadingMetal(metalFormula(typed)) ?? 0) && !(/Cp/.test(typed) && /\(CO\)2/.test(typed) && /^(?:O(?:Me|Et)|Cl|I|F|SMe|SPh|NMe2)$/.test(rest)) && electronsWith(typed, ylidene) <= 18));
+      // (not an alkyl with one more group, CpFe(CO)2(CHPh)OMe or CpMo(CO)3(CHPh)OMe, 18 electrons as that and 20 with it on the metal, nor the carbanion of CpFe(CO)2(CHPh)−; a cation's has one more here, cationYlidene)
+      : carbenesOn(leadingMetal(metalFormula(typed)) ?? 0) && (electrons <= 18 || !(ONE_ELECTRON.exec(rest)?.[0] === rest || /^[-−⁻]$/.test(rest) || /^CHO(?:Me|Et)$/.test(ylidene[2])))));
     // (an alkoxycarbene that would give its metal more than 18 electrons, a cation's written with no charge, is not read, never as an acyl)
-    if (ylidene && !carbene && /^CHO(?:Me|Et)$/.test(ylidene[2]) && electronsWith(typed, ylidene) === 19) return r;
+    if (ylidene && !carbene && /^CHO(?:Me|Et)$/.test(ylidene[2]) && electrons === 19) return r;
     alkyl = !!ylidene && !carbene && ylidene[2] !== 'CH2' && carbenesOn(leadingMetal(metalFormula(typed)) ?? 0);
     if (ylidene && carbene) {
       const marked = `(${ylidene[2] === 'CH2' ? 'CH2Br' : `CHBr${ylidene[2].slice(2).replace(/^t-?Bu$/, 'CMe3')}`})`, count = Number(ylidene[3] || 1);
       const own = readLabel(typed.slice(0, ylidene.index) + marked.repeat(count) + rest, 0, 0, 0, link), g = own.over.length ? null : withYlidenes(own.g, count);
-      if (g) return { ...own, g, pos: undefined, written: undefined };
+      // (19 electrons with no charge, CpFe(CO)2(CHPh): a cation's whose + was left out)
+      if (g) return { ...own, g, pos: undefined, written: undefined, ...(electrons === 19 && !ylidene[1] && !own.doubt ? { doubt: 'cation' as const } : {}) };
     }
   }
   // (TBACl or TBAPF6, tetrabutylammonium's, where it isn't read as that salt: no tritium on a boron)
@@ -8954,7 +8958,7 @@ export function labelDoubt(label: string, ext = 1, charge = 0, alone = false): L
   // (two oxygens joined are said even where another atom has too many bonds, which a metal may take; so is a metal over its highest state)
   // (nor do the bonds of a metal's label, which Check Structure counts only on the metal, for its written hydrogens)
   const said = r.g?.atoms[0] && isMetal(r.g.atoms[0].z) ? r.over.filter((o) => o.atom === 0 && o.h > 0) : r.over;
-  return r.g && (!said.length || r.doubt === 'oxygens' || r.doubt === 'state' || r.doubt === 'halogen' || r.doubt === 'ion' || r.doubt === 'cluster') ? r.doubt : undefined;
+  return r.g && (!said.length || r.doubt === 'oxygens' || r.doubt === 'state' || r.doubt === 'halogen' || r.doubt === 'ion' || r.doubt === 'cluster' || (r.doubt === 'cation' && !charge)) ? r.doubt : undefined;
 }
 
 /**

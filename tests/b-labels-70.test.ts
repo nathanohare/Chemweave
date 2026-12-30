@@ -148,3 +148,20 @@ describe('labels the outside review found', () => {
   it('a whole salt with one more charge beside it is not read', () => { for (const label of ['NaO2CMe', 'KO2CPh', 'Ph3CBF4', 'Et4NBF4']) for (const q of [1, -1]) expect(warned(label, q), `${label} ${q}`).not.toBe(''); expect(warned('NaO2CMe')).toBe(''); });
   it('Electron Count gives ⁻O2C the charge of O2C−', () => { const q = (label: string) => { const { doc, metal } = drawn(label, 0, -46); return countElectrons(doc, metal)[0].charge; }; expect([q('⁻O2C'), q('O2C−'), q('O2C')]).toEqual([-1, -1, 0]); });
 });
+
+describe('donors at a ring\'s end and alkylidenes on 18-electron metals', () => {
+  // no source needed: a phosphine, arsine, amine or nitrile is on the metal by its own atom, whatever the ring has at its far end
+  it.each([['4-OMe-C6H4-PCy2', 'P'], ['4-OMe-C6H4-NH2', 'NH2'], ['4-MeO-C6H4-P(Ph)2', 'P'], ['4-SMe-C6H4-PMe2', 'P'], ['2-NMe2-C6H4-PtBu2', 'P'], ['4-MeO-C6H4-PiPr2', 'P'], ['4-MeO-C6H4-AsPh2', 'As'], ['AsPh2C6H4OMe', 'As'], ['4-OH-C6H4-NHMe', 'NH'], ['4-CN-C6H4-PPh2', 'P'], ['4-OMe-C6H4-CN', 'N']])('%s is on palladium by its %s', (label, atom) => {
+    expect(saved(label, 0, -46)).toMatch(atom === 'N' ? /#\[N\]->\[Pd\]/ : /\[(?:P|As|NH2?)\](?:\([A-Z]\))*(?:\(->\[Pd\]\)|->\[Pd\])/);
+    expect(saved(label, 0, -46)).not.toMatch(/\[(?:O|OH|S|C)\][^c]{0,6}->/);
+    expect(warned(label, 0, -46)).toBe('');
+  });
+  // no source needed: a carbonyl typed after an alkylidene is the metal's, as in CpFe(CO)2(CHPh)
+  it.each(['CpFe(CHPh)(CO)2', '[CpFe(CHPh)(CO)2]', 'CpRu(CHPh)(CO)2', 'Cp*Fe(CHMe)(CO)2', 'Mn(CHPh)(CO)5', 'Co(CHPh)(CO)4', '(CHPh)CpFe(CO)2', '(PhCH)CpFe(CO)2'])('%s has its alkylidene, and says that its + may be missing', (label) => {
+    expect(saved(label)).toMatch(/(?:Fe|Ru|Mn|Co)\]=\[CH\]|\[CH\]=\[(?:Fe|Ru|Mn|Co)\]/);
+    expect(warned(label)).toContain('19 electrons'); expect(count(label)).toMatch(/ 19 /);
+    expect(warned(label, 1)).toBe('');
+  });
+  // no source needed: 18 electrons with the halide on the metal, 6 + 5 + 4 + 2 + 1
+  it.each(['CpMo(CO)2(CHPh)Cl', 'CpW(CO)2(CHPh)I'])('%s has its halide on the metal', (label) => { expect(saved(label)).toMatch(/\]=\[CH\]|=\[CH\]/); expect(count(label)).toMatch(/^(?:Mo|W)\(4\) 18 /); expect(warned(label)).toBe(''); });
+});
