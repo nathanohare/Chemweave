@@ -51,12 +51,13 @@ function linkish(word: string, whole: string): boolean {
 }
 
 /** A web address, DOI or e-mail address just finished becomes a link (its own undo step). */
-function autoLink(ed: TextEditing, end: number): void {
+function autoLink(ed: TextEditing, end: number, prefs: TypingPrefs): void {
   const { from, word } = unopened(tokenBefore(ed.text, end));
   const link = typedLink(word);
   if (!link || linkOfChar(ed.t.runs, from) !== undefined) return;
   const to = from + typedLinkLength(word);
-  ed.linkRange(from, to, link, true);
+  // (figures the chemistry formatting lowered before the word read as an address, Fe3O4@SiO2, go back on the line; one that starts as an address was never formatted, so what is lowered in it was lowered by hand)
+  ed.linkRange(from, to, link, true, prefs.chemistry && !LINK_START.test(word));
 }
 
 export interface TypingPrefs {
@@ -115,7 +116,7 @@ export function afterTyping(ed: TextEditing, typed: string, prefs: TypingPrefs =
   // once a space or a line break ends it, it becomes a link
   const whole = tokenBefore(ed.text, /\s/.test(typed) ? end : ed.focus), token = unopened(whole);
   if (linkish(token.word, whole.word) || linkOfChar(ed.t.runs, token.from) !== undefined) {
-    if (prefs.links && /\s/.test(typed)) autoLink(ed, end);
+    if (prefs.links && /\s/.test(typed)) autoLink(ed, end, prefs);
     return;
   }
   // (where the new word starts after a replacement: the deleted text Track Changes keeps before it isn't part of it)
@@ -253,7 +254,7 @@ export function finishWord(ed: TextEditing, prefs: TypingPrefs = typingPrefs): v
   if (end === 0 || /\s/.test(text[end - 1]) || (end < text.length && !/\s/.test(text[end]) && !WORD_ENDS.includes(text[end]))) return;
   const whole = tokenBefore(text, end), token = unopened(whole);
   if (linkish(token.word, whole.word) || linkOfChar(ed.t.runs, token.from) !== undefined) {
-    if (prefs.links) autoLink(ed, end);
+    if (prefs.links) autoLink(ed, end, prefs);
     return;
   }
   let floor = 0;
