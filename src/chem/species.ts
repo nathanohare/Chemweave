@@ -22,7 +22,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { cationYlidene, openGroup, atomLabelGraph, isChelated, isDiol, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
+import { cationYlidene, openGroup, atomLabelGraph, isChelated, isDiol, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, PRASEODYMIUM, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
 import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
@@ -781,6 +781,12 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     const text = now + (written ? chargeText(written) : '');
     return text === raw || text === body ? null : readSpecies(text, as);
   };
+  // (praseodymium's, Pr(NO3)3·6H2O, as neodymium's are read)
+  const praseodymium = NICKNAMES[body] || written ? null : PRASEODYMIUM.exec(body);
+  if (praseodymium) {
+    const own = reread(`Nd${praseodymium[1]}`), swapped = (g: MiniGraph): MiniGraph => ({ ...g, atoms: g.atoms.map((a) => (a.z === 60 ? { ...a, z: 59 } : a)) });
+    if (own) return { ...own, body, ...(own.name ? { name: own.name.replace(/Nd/g, 'Pr') } : {}), graph: swapped(own.graph), ...(own.drawn ? { drawn: swapped(own.drawn) } : {}) };
+  }
   // (an aryl group with its position after it, P(C6H4Me-4)3, and a porphyrin in brackets, H2(TPP), as the label reader has them)
   const placed = NICKNAMES[body] ? body : body === 'H2(TPP)' ? 'H2TPP' : arylPlaces(body, holdsMetal(body));
   if (placed !== body) { const own = reread(placed); if (own) return { ...own, body }; }

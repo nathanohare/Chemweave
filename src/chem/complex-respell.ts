@@ -24,19 +24,21 @@ const CHELATE_FIRST = /^(\[?(?:Cp\*?)?)(\((?:dpp[mepb]|dcpe|dmpe|depe|dippe|dtbp
 const TRANSITION: readonly [RegExp, string | ((...m: string[]) => string)][] = [
   // (a nitride with a halide after it and no brackets, MoNCl3 or ReNCl2(PPh3)2: no nitrogen chloride beside the metal)
   [/^()(V|Nb|Ta|Cr|Mo|W|Tc|Re|Ru|Os)N(?=(?:Cl|Br|I|F)\d)/, '$2(N)'],
+  // (alkoxides before an imide, (tBuO)3VNtBu: after it, on the metal by their oxygens)
+  [/^()\((?:tBu|iPr|Me|Et|Ph)O\)[2-4](V|Nb|Ta|Cr|Mo|W|Re)N(?:[inst]-?Bu|[in]-?Pr|Ar|Ph|Ad|Mes|Cy|Dipp)$/, (all) => { const [, r, n, metal, imide] = /^\((\w+)O\)(\d)([A-Z][a-z]?)N(.+)$/.exec(all)!; return `${metal}(N${imide})(O${r})${n}`; }],
   // (an imide on a metal with no H of its own: before one with a ring, (tBuN)IrCp*, or with no brackets, (Et2N)3TaNtBu and TaNtBu(NEt2)3)
   [/^\(([inst]-?Bu|[in]-?Pr|Ar|Ph|Ad|Mes|Cy|Dipp)N\)(Co|Rh|Ir)(Cp\*?)$/, '$3$2(N$1)'],
   [/^((?:Cp\*?2?)?|(?:\((?:[^()]|\([^()]{1,8}\)){1,16}\)\d?){1,2})(Ti|Zr|Hf|V|Nb|Ta|Cr|Mo|W|Re|Fe|Ru|Os|Co|Rh|Ir)((?:Cl|Br|I)\d?|)N([inst]-?Bu|[in]-?Pr|Ar|Ph|Ad|Mes|Cy|Dipp)(?=$|\(|Cl|Br|I(?![a-z]))/, '$1$2(N$4)$3'],
   // (an acyl with no brackets before a ligand in them, PdCOMe(PPh3)Cl: the ligand is the metal's)
   [/^()(Pd|Pt|Ni|Rh|Ir|Co|Mn|Re|Fe|Ru|Os)CO(Me|CH3|Et|Ph)(?=\((?:P[A-Z(]|PCy|dpp[a-z]|dmpe|bpy|py|phen|CO))/, '$2(CO$3)'],
   // (an acetate, a phosphine and a halide with no brackets, PdOAcPPh3Cl: the halide is no phosphorus's)
-  [/^()(Pd|Pt|Ni|Rh|Ir|Ru|Cu|Ag|Au)(OAc|OCOMe)(P(?:Ph|Me|Et|Cy)3)(Cl|Br|I)$/, '$2(OAc)($4)$5'],
+  [/^()(Pd|Pt|Ni|Rh|Ir|Ru|Cu|Ag|Au)(OAc|OCOMe)(P(?:Ph|Me|Et|Cy|tBu|iPr)3)(Cl|Br|I)$/, '$2(OAc)($4)$5'],
   // (a hydrogen cyanide after a halide or before its metal, PdCl2NCH and HCNPd)
   [/^()(Pd|Pt|Ni|Rh|Cu|Ag|Au)((?:Cl|Br|I)\d?)NCH$/, '$2$3(NCH)'],
-  [/^HCN()(Pd|Pt|Ni|Cu|Ag|Au)$/, '$2(NCH)'],
+  [/^HCN()(Pd|Pt|Ni|Rh|Ir|Cu|Ag|Au)((?:Cl|Br|I)\d?|)$/, '$2(NCH)$3'],
   [/^(?:NC|CN)()(Pd|Pt|Ni)CN$/, '$2(CN)2'],
   // (alkyls after a dioxide, CpMoO2Me2: on the metal, not an ether)
-  [/^(Cp\*?)(Mo|W|Re|Tc)O2(Me|Et|Ph)([2-4])$/, '$2O2($3)$4($1)'],
+  [/^(Cp\*?)(Mo|W|Re|Tc)O2\(?(Me|Et|Ph|Bn|nBu)\)?([2-4])$/, '$2O2($3)$4($1)'],
   // (a cyanide or hydrogen cyanide on each side of the metal or after it, PdNCH; NCCuLi is respelled in label-respell.ts)
   [/^()((?!Th|Pa|U)[A-Z][a-z]?)NCH$/, '$2(NCH)'],
   // (a methyl or trifluoromethyl before a carbonyl, RhMeCO(PPh3)2: no acetyl, which is written COMe)
@@ -50,9 +52,9 @@ const TRANSITION: readonly [RegExp, string | ((...m: string[]) => string)][] = [
   [/^((?:\((?:PPh3|PMe3|py|THF|bpy|phen|OPPh3|DMF|DMSO)\)\d?){1,2})(Mo|W)\(O\)2((?:\([A-Z][A-Za-z\d]{1,9}\)\d?|Cl2|Br2){1,2})$/, '$2O2$3$1'],
   [/^((?:\((?:PPh3|PMe3|PEt3|PCy3|py|bpy|phen|OPPh3)\)\d?){1,2})(Ru|Os)O2(Cl2|Br2|I2|F2)$/, '$2O2$3$1'],
   // (an ethoxide after a cyclopentadienyl metal, CpMoOC2H5, as CpMoOCH3 is)
-  [/^(Cp\*?2?|C5H5|Ind)([A-Z][a-z]?)(OC2H5|OCH2CH3|OC3H7|OC4H9|SC2H5|SCH2CH3|SC3H7|SC4H9)$/, '$1$2($3)'],
+  [/^(Cp\*?2?|C5H5|Ind|)([A-Z][a-z]?)(OC2H5|OCH2CH3|OC3H7|OC4H9|OC5H11|OC6H5|SC2H5|SCH2CH3|SC3H7|SC4H9|SC6H5)$/, '$1$2($3)'],
   // (a silyloxide with a halide, a hydrogen or an alkoxide on its silicon, no oxide with a silyl)
-  [/^(Cp\*?2?|)([A-Z][a-z]?)O(Si(?:(?:Me2|Ph2|Et2)(?:Cl|Br|F|H|OH|OMe|OEt)|Cl3|\((?:OMe|OEt)\)3))$/, '$1$2(O$3)'],
+  [/^(Cp\*?2?|)([A-Z][a-z]?)O(Si(?:(?:Me2|Ph2|Et2)(?:Cl|Br|F|H|OH|OMe|OEt)|(?:Cl|F|Br)3|\((?:OMe|OEt)\)3))$/, '$1$2(O$3)'],
   [/^()([A-Z][a-z]?)OSiCH3Ph2$/, '$2(OSiPh2(CH3))'],
   // (two acetates or triflates before a metal and its diphosphine, (OAc)2Pd(dppe))
   [/^(\((?:OAc|OTf|O2CCF3)\)2)([A-Z][a-z]?)(\((?:dpp[mepbf]|dcpe|dmpe|depe|dippe|dtbpe|P[^()]{2,5}2?[^\s]{3,18}2)\))$/, '$2$1$3'],
@@ -104,7 +106,7 @@ export function clearerComplex(label: string, transition: (symbol: string) => bo
   // (such an anion before its metal, (HCO3)2Cu)
   const acidFirst = /^\((HCO3|HSO4|OSO3(?:Me|Et|Ph|Bn|tBu|iPr|nBu)|OSO2N[A-Za-z\d]{1,5})\)(2?)([A-Z][a-z]?)$/.exec(label);
   // (a dithiocarbamate or xanthate written from its group, Zn(Et2NCS2)2 or (Et2NCS2)2Zn: on the metal by its sulfurs)
-  const thio = /^(?:([A-Z][a-z]?)\((Me|Et|iPr|Bn|Bu|nBu)2NCS2\)([234]?)|\((Me|Et|iPr|Bn|Bu|nBu)2NCS2\)([234]?)([A-Z][a-z]?))$/.exec(label), carrier = thio && (thio[1] ?? thio[6]);
+  const thio = /^(?:([A-Z][a-z]?)\((Me|Et|iPr|nPr|Pr|Bn|Bu|nBu|Ph|Cy)2NCS2\)([234]?)|\((Me|Et|iPr|nPr|Pr|Bn|Bu|nBu|Ph|Cy)2NCS2\)([234]?)([A-Z][a-z]?))$/.exec(label), carrier = thio && (thio[1] ?? thio[6]);
   if (thio && carrier && (transition(carrier) || MAIN.test(carrier))) return `${carrier}(S2CN${thio[2] ?? thio[4]}2)${thio[3] ?? thio[5]}`;
   if (boxed && acidFirst) return `${acidFirst[3]}(${acidFirst[1]})${acidFirst[2]}`;
   // (phosphines with brackets of their own before the metal, (P(C6H5)3)2PdCl2: after it, as Pd(P(C6H5)3)2Cl2)

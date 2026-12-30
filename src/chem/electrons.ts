@@ -25,7 +25,7 @@ import { negativeChargeSite, CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, 
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
 import { isDiimine, outerSphere } from './outer-sphere';
 import { labelBridge } from './diatomic-bridge';
-import { groupBeyondText, countedInBrackets, oxygenIsNext, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
+import { ylideneBehind, groupBeyondText, countedInBrackets, oxygenIsNext, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
@@ -433,7 +433,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     return parts && { ...parts, counter: [...parts.counter, ...spheres.ions.map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 }))], sealed: true, charge: spheres.charge };
   }
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
-  const named = joinedAlkyl(bareGroups(oniumOxide(solvateDot(labelAsRead(label, false)))));
+  const named = joinedAlkyl(bareGroups(oniumOxide(solvateDot(labelAsRead(/^\(CHCH=C/.test(label) ? ylideneBehind(label) : label, false)))));
   if (named === null) return null;
   if (!charged && !q && /^\[[^[\]]{0,76}\((?:CH[A-Z]|[A-Z][A-Za-z\d]*CH\))[^[\]]*\]$/.test(named)) return metalLabelParts(named.slice(1, -1), charged, ext, q);
   label = oneGroupFirst(ext ? named : acidInBrackets(named));
@@ -629,7 +629,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
       const chain = chainGroupAt(name);
       if (chain?.name === name) order = chain.order;
       // (a vinylcarbene, RuCl2(CHCH=CPh2)(PCy3)2, or (CHAr), where the structure has its double bond)
-      else if (/^CH(?:CH=C(?:Ph2|Me2|HPh)|Ar)$/.test(name) && carbonDoubles(label) === 1) order = 2;
+      else if (/^CH(?:CH=C(?:Ph2|Me2|HPh|HMe)|Ar)$/.test(name) && carbonDoubles(label) === 1) order = 2;
     } else if (n === 2 && /^CH(?:Me|CH3|Et|Ph|C6H5|Cy|Mes|t-?Bu|CMe3|CMe2Ph|SiMe3)$/.test(name) && carbonDoubles(label) === 2) order = 2; // (two alkylidenes, Os(CHtBu)2(CH2tBu)2)
     // (no real complex holds more than a few dozen ligands: a label that says so isn't read for them, rather
     // than one entry each for a typed count of millions; a count of 0, as in PdCl0, is no formula either,

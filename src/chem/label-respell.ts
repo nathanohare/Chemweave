@@ -83,7 +83,7 @@ const HYPHENED_RING = /(^|\()([2-4]|[omp])[-‐‑–]([A-Z][A-Za-z\d]{0,4}|[int
 /** Groups written with the atom that joins them first, OMe, as written before a ring, where that atom would be the label's own: MeO. */
 const BEFORE_RING: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { OMe: 'MeO', OCH3: 'CH3O', OEt: 'EtO', OH: 'HO', NH2: 'H2N', NMe2: 'Me2N', SMe: 'MeS', OCF3: 'F3CO', CF3O: 'F3CO', NO2: 'O2N', CN: 'NC' });
 /** An aldehyde's or alkyl's aryl halide with no position given, OHC-C6H4-Br: as OHCC6H4Br. */
-const PLAIN_RING = /^(OHC|Me|MeO|HO|H2N|O2N|NC|F3C|tBu|Et)[-‐‑–]C6H4[-‐‑–](F|Cl|Br|I|OH|NH2|CHO|NO2|CN)$/;
+const PLAIN_RING = /^(OHC|Me|MeO|HO|H2N|O2N|NC|F3C|tBu|Et|F|Cl|Br|I)[-‐‑–]C6H4[-‐‑–](F|Cl|Br|I|OH|OMe|NH2|CHO|NO2|CN)$/;
 /** One such group with its position and no hyphen after it, 4-OMeC6H4NH. */
 const DONOR_FIRST = /^([2-4]|[omp])[-‐‑–](OMe|OCH3|OEt|OH|NH2|NMe2|SMe|OCF3|CF3O)(?=C6H4[A-Z(])/;
 /** The same as a metal's ligand that is on it by what comes after its ring ([3]): (4-MeC6H4NH) or (4-Me-C6H4-PPh2). */
@@ -101,7 +101,7 @@ export function arylPlaces(label: string, metal: boolean): string {
   if (plain) return `${plain[1]}C6H4${plain[2]}`;
   let own = label.replace(GROUP_THEN_PLACE, (all, donor: string, group: string, place: string) => (metal && group === 'SO3Na' ? all : `(${donor}C6H4-${PLACES[place] ?? place}-${group})`));
   // (an ether, amine or acid group typed with its other end first after the ring's position, OC6H4-4-MeO: joined by its O or N)
-  own = own.replace(/C6H4-([2-4])-(MeO|CH3O|EtO|HO|H2N|Me2N|O2N|NC|MeS|F3C|CF3O)(?=\)|$)/g, (_all, place: string, group: string) => `C6H4-${place}-${ARYL_GROUPS[group]}`);
+  own = own.replace(/C6H4-([2-4])-(MeO|CH3O|EtO|HO|H2N|Me2N|O2N|MeS|F3C|CF3O)(?=\)|$)/g, (_all, place: string, group: string) => `C6H4-${place}-${ARYL_GROUPS[group]}`);
   // (as a metal's ligand, only one whose atom on the metal is told)
   if (metal) own = own.replace(RING_THEN_DONOR, (all, place: string, group: string, donor: string) => (ARYL_GROUPS[group] ? `(${donor === 'CO2' || donor === 'COO' ? 'O2C' : donor}C6H4-${PLACES[place] ?? place}-${ARYL_GROUPS[group]})` : all));
   own = own.replace(HYPHENED_RING, (all, open: string, place: string, group: string, after: string) => (!ARYL_GROUPS[group] || (metal && !/^SO[23]/.test(after)) ? all : `${open}${place}-${BEFORE_RING[group] ?? group}C6H4`));
@@ -150,14 +150,14 @@ export function respelled(label: string): string | null {
   if (diphosphine) return `tBu2P${diphosphine[1]}PtBu2`;
   // (an ammonium salt: NH4Ac, the acetate and no acetamide; CH3CO2−NH4+ and CH3CO2−Na+ with both charges typed; and CH2(CO2NH4)2)
   if (label === 'NH4Ac') return 'CH3CO2NH4';
-  const charged = /^((?:CH3|Me|Et|Ph|CF3|H|C6H5|C2H5)(?:CO2|COO)|AcO|BzO|PivO|TfO|TsO|MsO|MeO|EtO|tBuO|PhO)[-−⁻](NH4|Li|Na|K|Cs)[+⁺]$/.exec(label);
+  const charged = /^((?:CH3|Me|Et|Ph|CF3|H|C6H5|C2H5)(?:CO2|COO)|tBuCO2|tBuCOO|AcO|BzO|PivO|TfO|TsO|MsO|MeO|CH3O|EtO|iPrO|tBuO|PhO|PhS)[-‐−⁻](NH4|Li|Na|K|Cs)[+⁺]$/.exec(label);
   if (charged) return `${charged[1]}${charged[2]}`;
   // (the acetate by its short name, NaAc: no acetyl anion)
-  const acetateSalt = /^(Li|Na|K|Cs)Ac$/.exec(label);
+  const acetateSalt = /^(Li|Na|K|Rb|Cs|Ag)Ac$/.exec(label);
   if (acetateSalt) return `${acetateSalt[1]}OAc`;
   if (/^DI?GLYME$|^Diglyme$/.test(label)) return 'diglyme';
-  // (a sulfone or sulfonyl halide with its oxygens first and two groups, O2SMePh or O2SPhCl)
-  const sulfone = /^O2S(?:(R|Ar|[int]Bu|[in]Pr|Bu|Pr|Bn|Cy|CF3)2|\(?(Me|Et|Ph|Bn|Ar|R|Tol|CF3|[int]Bu|[in]Pr|Cy)\)?\(?(Me|Et|Ph|Bn|Ar|R|Tol|CF3|[int]Bu|[in]Pr|Cy|Cl|F|Br|NH2|OH|OMe|OEt)\)?|\(?(Cl|F|Br)\)?\(?(Me|Et|Ph|Bn|Ar|R|Tol|CF3|[int]Bu|[in]Pr|Cy)\)?)$/.exec(label);
+  // (a sulfone or sulfonyl halide with its oxygens first and two groups, O2SMePh or O2SPhCl; not tin's or silicon's O2SnBu2 and O2SiPr2)
+  const sulfone = /^O2S(?![in](?:Pr|Bu))(?:(R|Ar|[int]Bu|[in]Pr|Bu|Pr|Bn|Cy|CF3)2|\(?(Me|Et|Ph|Bn|Ar|R|Tol|CF3|[int]Bu|[in]Pr|Cy)\)?\(?(Me|Et|Ph|Bn|Ar|R|Tol|CF3|[int]Bu|[in]Pr|Cy|Cl|F|Br|NH2|OH|OMe|OEt)\)?|\(?(Cl|F|Br)\)?\(?(Me|Et|Ph|Bn|Ar|R|Tol|CF3|[int]Bu|[in]Pr|Cy)\)?)$/.exec(label);
   if (sulfone) { const [, two, one, other, halide, group] = sulfone; return two ? `${two}SO2${two}` : halide ? `${group}SO2${halide}` : `${one}SO2${other}`; }
   const malonate = /^(CH2|\(CH2\)\d)\(CO2NH4\)2$/.exec(label);
   if (malonate) return `NH4O2C${malonate[1]}CO2NH4`;
