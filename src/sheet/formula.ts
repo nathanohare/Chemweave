@@ -612,7 +612,7 @@ export function adjustRef(r: RefToken, home: string, ch: SheetChange): RefToken 
  * A defined name's reference after rows or columns of a sheet moved (`move`: what becomes of an ordinary reference). As in
  * Excel, only the parts with a $ follow their cells: the others count from the cell using the name.
  */
-export function moveNameRef(r: RefToken, axis: 'row' | 'col', move: (r: RefToken) => RefToken): RefToken {
+export function moveNameRef(r: RefToken, axis: 'row' | 'col', move: (r: RefToken) => RefToken, past: (at: number, step: 1 | -1) => number): RefToken {
   const fixed = (c: CellRef) => (axis === 'row' ? c.absRow : c.absCol);
   if (!isRelativeRef(r) || (r.kind === 'cols' && axis === 'row')) return move(r);
   if (fixed(r.a) && (!r.b || fixed(r.b))) return move(r);
@@ -622,8 +622,8 @@ export function moveNameRef(r: RefToken, axis: 'row' | 'col', move: (r: RefToken
   const end = (c: CellRef, step: 1 | -1): CellRef | null => {
     if (!fixed(c)) return c;
     // (its row taken out: the block shrinks, to the first one left inside it)
-    // bounded: at most the sheet's rows or columns
-    for (let at = c[axis]; at >= 0 && at < size; at += step) {
+    // bounded: a step or more on each time, at most the sheet's rows or columns
+    for (let at = c[axis]; at >= 0 && at < size; at = past(at, step)) {
       const to = move({ ...r, kind: 'cell', a: { ...c, [axis]: at }, b: undefined });
       if (!to.broken) return { ...c, [axis]: to.a[axis] };
     }

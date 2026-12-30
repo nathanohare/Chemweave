@@ -9,7 +9,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Deck } from '../src/deck/deck';
 import { writePptx } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
-import { DAMAGED_KEPT } from '../src/io/kept-parts';
+import { DAMAGED_KEPT, DEEP_KEPT } from '../src/io/kept-parts';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { readDocx } from '../src/io/docx';
 import { Workbook } from '../src/sheet/workbook';
@@ -122,6 +122,27 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     expect(linksOf(saved)).toEqual([first, 'Prices.xlsx']);
     expect(strFromU8(unzipSync(saved)['xl/worksheets/sheet1.xml'])).toContain('[2]Sheet1!A1');
   });
+  it('a damaged link with only a web link among its relationships names no workbook', async () => {
+    const f = hurt(linked(), /externalLink1\.xml$/);
+    f['xl/externalLinks/_rels/externalLink1.xml.rels'] = strToU8(rels([['rId1', 'hyperlink', 'https://example.com/', true]]));
+    const got = await readXlsx(zip(f));
+    expect(got.warnings.filter((w) => w.startsWith('A link to'))).toEqual([LOST]);
+    expect(linksOf(await writeXlsx(got.book, pictures))).toEqual(['Missing workbook.xlsx', 'Prices.xlsx']);
+  });
+  it('a damaged link with only the long path of its workbook keeps the name', async () => {
+    const f = hurt(linked(), /externalLink1\.xml$/);
+    f['xl/externalLinks/_rels/externalLink1.xml.rels'] = strToU8(rels([['rId1', 'externalLinkPath', 'file:///C:/Data/Stock.xlsx', true]]).replace('/externalLinkPath"', '/externalLinkLongPath"'));
+    expect(linksOf(await writeXlsx((await readXlsx(zip(f))).book, pictures))).toEqual(['file:///C:/Data/Stock.xlsx', 'Prices.xlsx']);
+  });
+  it('a link with another one in a comment before it is sound', async () => {
+    const f = linked(), at = 'xl/externalLinks/externalLink1.xml';
+    f[at] = strToU8(strFromU8(f[at]).replace('<externalBook ', '<!-- <externalBook r:id="oldId"/> --><externalBook '));
+    const got = await readXlsx(zip(f));
+    expect(got.warnings).not.toContain(LINK);
+    const saved = await writeXlsx(got.book, pictures);
+    expect(linksOf(saved)).toEqual(['Stock.xlsx', 'Prices.xlsx']);
+    expect(Object.entries(unzipSync(saved)).filter(([n, b]) => /externalLinks\/[^/]*\.xml$/.test(n) && strFromU8(b).includes('<v>7</v>'))).toHaveLength(2);
+  });
   it('damaged content types leave sound links as they are', async () => {
     const got = await readXlsx(zip(hurt(linked(), /^\[Content_Types\]\.xml$/)));
     expect(got.warnings).not.toContain(LINK);
@@ -133,7 +154,7 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     const f = linked();
     f['[Content_Types].xml'] = strToU8(`${'<a>'.repeat(6000)}${'</a>'.repeat(6000)}`);
     const got = await readXlsx(zip(f));
-    expect(got.warnings).toContain(DAMAGED_KEPT);
+    expect(got.warnings).toContain(DEEP_KEPT);
     expect(got.warnings).not.toContain(LINK);
     expect(linksOf(await writeXlsx(got.book, pictures))).toEqual(['Stock.xlsx', 'Prices.xlsx']);
   });

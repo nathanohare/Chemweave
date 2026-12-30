@@ -14,7 +14,7 @@ import { labelNumber } from './compound-numbers';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
 import { atomsShiftedBy, moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, ROLE_LIMITS, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
-import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
+import { moveShapesRound, moveTextBeside, mostRoom, mostStackRoom, outerBox, reachRound, shapesRound, textBeside } from './scheme-shapes';
 import { plainText } from '../richtext';
 import { minOf } from '../io/min-max';
 import { clampSchemeDistance, SCHEME_LIMITS, type SchemeDistance } from '../style';
@@ -481,6 +481,23 @@ export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable
   return stepsRead(doc, items).some((s) => isLaid(s) && (!ids || ids.has(s.arrow.id)) && PARTS.some((k) => (s.roles[k] ?? []).some((ref) => find(ref)?.atoms.some(held))));
 }
 
+/** The steps Clean Up Reaction would lay out with no atom that `held` says yes to, nor ending at a structure of a step that has one, as that one stays where it is: their arrows. */
+export function stepsNotHeld(doc: Doc, m: Measure, held: (atom: number) => boolean): number[] {
+  const items = itemsOf(doc, m), find = itemFinder(items);
+  const parts = (s: Step, ks: readonly (typeof PARTS)[number][]): Item[] => ks.flatMap((k) => (s.roles[k] ?? []).map((ref) => find(ref)).filter((it): it is Item => !!it));
+  let free = stepsRead(doc, items).filter(isLaid);
+  const stays = new Set<Item>();
+  for (let n = -1; n !== free.length;) { // bounded: free gets shorter each time
+    n = free.length;
+    free = free.filter((s) => {
+      if (!parts(s, PARTS).some((it) => it.atoms.some(held)) && !parts(s, ['products', 'above', 'below', 'plusses']).some((it) => stays.has(it))) return true;
+      for (const it of parts(s, PARTS)) stays.add(it);
+      return false;
+    });
+  }
+  return free.map((s) => s.arrow.id);
+}
+
 function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanExtra): SchemePlan | null {
   const bond = doc.style.bondLength;
   const items = itemsOf(doc, m, extra?.only);
@@ -538,6 +555,16 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   /** Where each item's box is once moved. */
   const placed = new Map<Item, Rect>();
   const boxOf = (it: Item) => placed.get(it) ?? it.box;
+  // (with the room for a box or brackets drawn round a structure, which go with it)
+  const round = shapesRound(doc, items), reach = reachRound(doc, m, items, round, textBeside(doc, items, round));
+  const most = mostRoom(bond, spacing(bond).gap);
+  /** Where an item is along and across an arrow, with that room along it; `across`: with this much of the room at most across it too. */
+  const roomy = (f: Frame, it: Item, across?: { s1: number; s2: number }) => {
+    const q = inFrame(f, boxOf(it)), room = reach.get(it.ref);
+    if (!room) return q;
+    const o = inFrame(f, outerBox(boxOf(it), room));
+    return { t1: Math.max(o.t1, q.t1 - most), t2: Math.min(o.t2, q.t2 + most), s1: across ? Math.max(o.s1, q.s1 - across.s1) : q.s1, s2: across ? Math.min(o.s2, q.s2 + across.s2) : q.s2 };
+  };
   // (what a skipped step has is placed where it is already, so a step from it goes on from there, and it never moves)
   for (const it of fixed) placed.set(it, it.box);
   // (a step that is not chosen stays as it is: the starting material of a chosen step that it ends at is already in its place,
@@ -581,7 +608,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   const way = (f: Frame, s: Step) => (f.u.x % 1 === 0 && f.u.y % 1 === 0 ? `${f.u.x},${f.u.y}${s.plain ? ` ${arrowLook(s.arrow)}` : ''}` : `arrow ${s.arrow.id}`);
   for (const s of order) {
     const f = straighten(arrowFrame(s.arrow));
-    const len = ownLength(s, f, find, bond, sp.minArrow);
+    const len = ownLength(s, f, find, roomy, bond, sp.minArrow);
     own.set(s, len);
     longest.set(way(f, s), Math.max(longest.get(way(f, s)) ?? 0, len));
   }
@@ -604,9 +631,10 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
     const plusAll = uniq((roles.plusses ?? []).map(find));
     const plusMid = (it: Item) => { const q = inFrame(f, boxOf(it)); return (q.t1 + q.t2) / 2; };
     const plusPools = { reactants: plusAll.filter((it) => plusMid(it) < f.length / 2), products: plusAll.filter((it) => plusMid(it) >= f.length / 2) };
-    const span = (its: Item[]) => {
+    // (along the arrow with what is drawn round each structure; across it by the structure itself, which is what lines up, unless `across` says how much of the room is taken there)
+    const span = (its: Item[], across?: { s1: number; s2: number }) => {
       let t1 = Infinity, t2 = -Infinity, s1 = Infinity, s2 = -Infinity;
-      for (const it of its) { const q = inFrame(f, boxOf(it)); t1 = Math.min(t1, q.t1); t2 = Math.max(t2, q.t2); s1 = Math.min(s1, q.s1); s2 = Math.max(s2, q.s2); }
+      for (const it of its) { const q = roomy(f, it, across); t1 = Math.min(t1, q.t1); t2 = Math.max(t2, q.t2); s1 = Math.min(s1, q.s1); s2 = Math.max(s2, q.s2); }
       return { t1, t2, s1, s2 };
     };
     // the starting material nearest the arrow (or one already placed by an earlier step) stays put
@@ -703,12 +731,16 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
       const j = justifyFor(arrow, side, caps, schemePrefs);
       if (j) for (const c of caps) if (c.justify !== j) (plan.justify ??= new Map()).set(c.id, j);
       const near = (it: Item) => { const q = span([it]); return sign > 0 ? q.s1 : -q.s2; };
+      // (the room is no more than lets each still be read as over or under this arrow)
+      const past = mostStackRoom(bond, Math.max(sp.stack, sp.results));
+      let before = from;
       for (const it of its.sort((a, b) => near(a) - near(b))) {
-        const q = span([it]);
+        const nearest = mostStackRoom(bond, before), q = span([it], sign > 0 ? { s1: nearest, s2: past } : { s1: past, s2: nearest }), bare = span([it]);
         const dt = lineStart(q.t2 - q.t1, widest, L, headLen, bond, schemePrefs, side, how) + slack - q.t1;
         const ds = sign > 0 ? cursor - q.s1 : -cursor - q.s2;
         moveIn(it, dt, ds);
         cursor += q.s2 - q.s1 + sp.stack;
+        before = sp.stack + (sign > 0 ? q.s2 - bare.s2 : bare.s1 - q.s1);
       }
       return cursor - sp.stack;
     };
@@ -741,13 +773,13 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
 const arrowLook = (r: Arrow) => (r.shaftSpacing ? 'retro' : r.headStyle !== 'none' && r.tailStyle !== 'none' ? 'resonance' : 'plain');
 
 /** How long a step's arrow is on its own: fitted to its conditions, or (not fitting) as drawn. */
-function ownLength(s: Step, f: Frame, find: (ref: string) => Item | undefined, bond: number, minArrow: number): number {
+function ownLength(s: Step, f: Frame, find: (ref: string) => Item | undefined, roomy: (f: Frame, it: Item) => { t1: number; t2: number }, bond: number, minArrow: number): number {
   if (!schemePrefs.fit) return Math.max(f.length, minArrow);
   let widest = 0;
   for (const ref of [...s.roles.above, ...s.roles.below]) {
     const it = find(ref);
     if (!it) continue;
-    const q = inFrame(f, it.box);
+    const q = roomy(f, it);
     widest = Math.max(widest, q.t2 - q.t1);
   }
   const headLen = s.arrow.headStyle !== 'none' || s.arrow.tailStyle !== 'none' ? s.arrow.headLength : 0;

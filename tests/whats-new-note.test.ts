@@ -64,6 +64,11 @@ describe("What's New (S86)", () => {
     expect(lines()).toContain('Slides: An older fix. 1.3.0');
     expect(win()!.textContent).not.toContain('oldest carried');
   });
+  it('a version with highlights only has its note too', async () => {
+    serve({ versions: [{ version: '1.4.0', date: '2026-01-02', highlights: ['Canvas: a highlight.'], changes: [] }] });
+    await (await make()).whatsNewNote('1.3.0', '1.4.0');
+    expect(document.getElementById('status-whats-new')).not.toBeNull();
+  });
   it('no note when nothing changed for people to read, or the app carries no list', async () => {
     serve(DATA);
     await (await make()).whatsNewNote('1.4.0', '1.4.0');

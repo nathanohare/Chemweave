@@ -138,7 +138,7 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
     return { type: 'smiles', id: m.id, results, ms: performance.now() - t0 };
   } else if (m.type === 'stereo') {
     const t0 = performance.now();
-    const results = mapBeating(m.mols, (x) => stereoTags(RDKit, x.molblock, x.skip, undefined, x.generic));
+    const results = mapBeating(m.mols, (x) => stereoTags(RDKit, x.molblock, x.skip, undefined, x.generic, beat));
     return { type: 'stereo', id: m.id, results, ms: performance.now() - t0 };
   } else if (m.type === 'smilesToMol') {
     if (deep(m.smiles)) return { type: 'error', id: m.id, message: TOO_DEEP };
