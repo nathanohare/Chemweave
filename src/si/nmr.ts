@@ -326,6 +326,43 @@ const NUMBER_UNIT = /^[-+−]?[\d.,]{1,12}\s{0,3}(?:[°º˚]\s{0,3}[CK]?|℃|C|d
 /** The note for a report whose header gives acetone with no deuteration, or methanol-d; null otherwise. */
 export const solventAssumption = (text: string): string | null => headerSolvent(text)?.note ?? null;
 
+/** What says that the shift in a square bracket is a reference's, "[4.79, HOD]", "[77.16, CDCl3 reference]". */
+const REFERENCE_NOTE = /(?:^|[^A-Za-z])(?:ref(?![a-df-rt-z])|TMS|DSS|TSP|solvent|residual|H[OD]D|D2O|CDCl3|CHCl3|DMSO|(?:1,4-)?dioxane|C6D6|CD[23]|lit(?![a-df-z]))/i;
+/** What stands in round brackets after a peak, with its hydrogens: "(s, 9H, TMS)" names a group there, no reference. */
+const PEAK_NOTE = /\((?=[^()]{0,80}\d\s?H\b)[^()]{0,120}\)/g;
+/** A bracket with shifts and nothing else, whole numbers and decimal commas too: "170, 128, 21", "170,5, 128,4", "7,26 (m, 5H), 3,10 (s, 3H)". */
+const ONLY_SHIFTS = /^\s{0,3}[-−]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}\([^()]{0,120}\))?(?:\s{0,3}(?:;|,(?=\s))\s{0,3}[-−]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}\([^()]{0,120}\))?)+\s{0,3}$/;
+/** A shift or a range of them with a decimal, as an item of a list. */
+const LIST_ITEM = /(?:^|[,;]|\band)\s{0,3}[-−]?\d{1,3}\.\d{1,3}(?:\s{0,3}[-–−]\s{0,3}\d{1,3}\.\d{1,3})?(?=\s{0,3}(?:[,;(]|and\b|$))/g;
+/**
+ * A report without its square-bracketed notes over 1,000 characters, whatever stands in them (notes in brackets of their own, a δ): each gone with
+ * its inner ones. One right after the list's δ or header, or that starts with a δ or a heading, or is mostly numbers, is the list; its brackets go.
+ */
+function withoutLongNotes(text: string): string {
+  if (!text.includes('[')) return text;
+  // (each bracket with its own end; one that is never closed is none)
+  const opens: number[] = [], pairs: [number, number][] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '[') opens.push(i);
+    else if (text[i] === ']' && opens.length) pairs.push([opens.pop()!, i]);
+  }
+  let out = '', from = 0, past = -1;
+  for (const [open, end] of pairs.sort((a, b) => a[0] - b[0])) {
+    // (only the outermost)
+    if (open < past) continue;
+    past = end;
+    const inside = text.slice(open + 1, end), long = inside.length > 1000, after = /(?:δ\s{0,3}[HC]?\s{0,3}(?:\(\s?ppm\s?\)|\/?\s?ppm)?\s{0,3}[:=]?|MHz[^()]{0,40}\)\s{0,3}:?)\s{0,3}$/.test(text.slice(Math.max(0, open - 60), open));
+    // ("δ [170.5, 128.4]" at any length, not "δ [25 °C]" or a reference's shift, "δ [4.79, HOD]")
+    // (with no shift right after the bracket, it is the list whatever its notes say, "δ [170.5, 0.1 (TMS)]", and with whole numbers or decimal commas)
+    const alone = after && !/^[^\dA-Za-z]{0,6}\d/.test(text.slice(end + 1, end + 9));
+    const list = (after && /^\s{0,3}[-−]?\d{1,3}\.\d/.test(inside) && (inside.match(LIST_ITEM)?.length ?? 0) > 1 && (alone || !REFERENCE_NOTE.test(inside.replace(PEAK_NOTE, ' ')))) || (alone && ONLY_SHIFTS.test(inside)) || (long && (/^\s{0,3}(?:δ|(?:13C|1H)[^δ]{0,20}NMR)/.test(inside) || (inside.match(/[\d.,\s]/g)?.length ?? 0) > inside.length * 0.8));
+    if (!list && !long) continue;
+    out += `${text.slice(from, open)} ${list ? inside : ''} `;
+    from = end + 1;
+  }
+  return out + text.slice(from);
+}
+
 /** The peak list: everything after "δ" (or after the "(400 MHz, CDCl3)" header). */
 export function dataPart(text: string, /** Gets the shifts with too many digits, which are rounded. */ long: LongNumber[] = [], /** The report's own nucleus, for a text with no heading. */ nucleus = ''): string {
   // (every way a minus is typed, "–62.1" with an en dash too, as in Check NMR Data)
@@ -342,8 +379,8 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
   text = text.replace(/(^|[^\w.])([-−]?\d{1,3}(?:\.\d{1,2})?)(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
   // (and a mass spectrum's ion, "298.2 [M+H]+", as "[M+]": largeShift ends the list there)
   // (but an optical rotation's [α] or [a]D stays, never a footnote's [a], so that its number ends the list: withoutOtherData)
-  // (a longer one is no ion's, "[note … 99.9, 88.8]"; one with a list's δ or heading in it is the list)
-  text = text.replace(/\[[^[\]]{1001,}\]/g, (g) => (/[δ𝛿]|NMR/u.test(g) ? g : ' '));
+  // (a longer one is no ion's, "[note … 99.9, 88.8]"; one after the list's δ is the list)
+  text = withoutLongNotes(text);
   text = text.replace(/\[[^\]]{0,1000}\]/g, (g, at: number) => (/^\[\s?(?:\d?M(?:H|(?:\s?[+\-−]\s?\d?[A-Z][A-Za-z\d]{0,8}){1,3})?)[+•·⁺]{0,2}\]$/.test(g) ? '[M+]' : /^\[C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\]$/.test(g) && /^\s?[+\-−⁺⁻]/.test(text.slice(at + g.length, at + g.length + 2)) ? g : g === '[α]' || (g === '[a]' && /^\s?[_^]?\s?(?:(?:\d\d|[⁰¹²³⁴-⁹]{2})\s?_?)?(?:D|[₀-₉]{3})/.test(text.slice(at + 3, at + 12))) ? g : ' '));
   // (decimal commas, "170,5, 128,4", as points, and a solvent ratio's decimals, "CDCl3/CD3OD 9.5/0.5", taken out, as in Check NMR Data)
   // (and once more without the literature's, "lit. δ 5,32, 2,12", now that its decimals are read)
@@ -381,7 +418,11 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
     }
     // (a label's bracket that ends the preamble, "C1 (170.5), C2 (60.5)", is read with its label)
     if (text[e] === '(') e -= LABEL_JUST_BEFORE.exec(text.slice(Math.max(0, e - 14), e))?.[0].length ?? 0;
-    const start = e < text.length ? e : /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(read)?.[0].length ?? 0;
+    let start = e < text.length ? e : /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(read)?.[0].length ?? 0;
+    // (nor the pH of a heading, "13C NMR (101 MHz, D2O), pH 7.4: 171.4, 60.5", with its margin, another buffer's or a note: "pH 7.4 ± 0.1",
+    // "pH 7.4, 9.0 buffers", "pH 7.4 (50 mM phosphate)", "pH 7.4 phosphate buffer")
+    const acid = /^\d{1,2}(?:\.\d{1,2})?(?:\s?[-–−±]\s?\d{1,2}(?:\.\d{1,2})?)?(?:(?:\s{0,3}(?:,|and|or)\s{0,3}\d{1,2}(?:\.\d{1,2})?){0,3}\s{0,3}buffers?\b)?(?:\s{1,3}[A-Za-z][A-Za-z-]{0,15}){0,2}\s{0,3}(?:\((?![^()]{0,40}\d\s?H\b)[^()]{1,40}\)|[)\]])?\s{0,3}(?:,\s{0,3}\d{3}(?:\.\d{1,2})?\s?K\s{0,3})?[:;,]/.exec(text.slice(start, start + 100));
+    if (acid && isAcidity(text, start)) start += acid[0].length;
     data = text.slice(start);
   }
   // (a header after the shifts with only conditions after it, "7 (ArH), 2 (CH3) (400 MHz, CDCl3), 25 °C" or ", 2019":

@@ -400,7 +400,7 @@ export class DocPanel {
         const f = this.host.file();
         if (!f) return;
         const cur = styleOf(f.t, f.ed.currentPara());
-        const orig = defaultStyles()[cur.id];
+        const all = defaultStyles(), orig = Object.hasOwn(all, cur.id) ? all[cur.id] : undefined;
         if (orig) this.change('Reset Style', (t) => changeStyle(t, orig));
       }],
     ]);

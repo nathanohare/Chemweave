@@ -213,9 +213,9 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
     // digits above), when a sign or a number follows it: "J 7.5, 2H", "J 7Hz, 2H" and "J 2H, 3H" keep their counts;
     // outside review of PR #1244)
     .replace(/J[ \t\u00a0]{0,3}_?\{?(?:\d{1,3}(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}(?:\d{1,3})?|[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}\d{1,3})[A-Z][a-z]?(?![a-z])\}?(?=[ \t\u00a0]{0,3}(?:[=:≈~]|\d))/g, 'J');
-  // (an integration with a decimal comma, "0,5H" or "2,97H", in details that write no number with a point: no 5H. Two positions,
+  // (an integration with a decimal comma, "0,5H", "2,97H" or "1,000H", in details that write no number with a point: no 5H. Two positions,
   // "3,5H", beside a count of its own, "(d, 2H, 3,5H)", are none, nor is a coupling with no Hz, "J 7, 2,2H")
-  const comma = unit === 'H' && !/\d\.\d/.test(count) ? /(?:^|[\s(;]|[a-z],)(\d{1,3}),(\d{1,2})\s{0,3}H\b/.exec(count) : null;
+  const comma = unit === 'H' && !/\d\.\d/.test(count) ? /(?:^|[\s(;]|[a-z],)(\d{1,3}),(\d{1,3})\s{0,3}H\b/.exec(count) : null;
   const lead = comma ? count.slice(0, comma.index + 1) : '';
   if (comma && !/(?:^|[^A-WYZa-wyz\d.,]|[^\d],)\d{1,3}\s{0,3}H\b/.test(count) && lead.lastIndexOf('J') <= Math.max(lead.lastIndexOf('z'), lead.lastIndexOf('Z'), -1)) return Number(`${comma[1]}.${comma[2]}`);
   const m = unit === 'H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(count) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(count);

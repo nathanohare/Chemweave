@@ -789,3 +789,6 @@ export function structureAltText(smiles: string | null): string {
   const units = /[|,]Sg:n:/.test(smiles.slice(bar)) ? `, ${smiles.slice(0, bar).includes('.') ? 'including a polymer' : 'polymer'} (each repeat unit written once)` : '';
   return `Chemical structure (SMILES): ${smiles.slice(0, bar)}${words ? `, ${words}` : ''}${units}`;
 }
+
+/** A text size (points) as PowerPoint and Excel take one in a drawing: hundredths of a point from 100 to 400000 (ST_TextFontSize, ECMA-376 Part 1, 20.1.10.68), 18 pt where it is no number. */
+export const szOf = (pt: number): number => (Number.isFinite(pt) ? Math.max(100, Math.min(400_000, Math.round(pt * 100))) : 1800);

@@ -567,6 +567,19 @@ export const namedBipyridine = (label: string): string => (!label.includes('bpy'
 const CARBONYLS_THEN = /^((?:\((?:CO|OC|PPh3|PMe3|PEt3|PCy3|Ph3P|Me3P|NO|py|THF|MeCN|Cp\*?|Cp′|C5H5|C5Me5|C6H6|p-cymene|Ind|Tp\*?|acac|hfac|Cl|Br|I|H|Me|Et|Ph|OAc|O2CMe)\)[2-6]?){2,5})([A-Z][a-z]?)(?![a-z\d])((?:Cl|Br|I|H|Me|Et|Ph|\((?![IV]+\))[A-Z][A-Za-z\d]{0,5}\))?(?:[+\-−]|[23]\+)?)$/;
 /** Whether those ligands are surely the metal's: carbonyls with a count, or one with no alkyl or aryl beside it, as an acyl has; and a ligand beside them that is no neutral phosphine or solvent. */
 const onOneMetal = (ligands: string, after: string): boolean => /\((?:Cp|C5|C6|p-c|Ind|Tp|acac|hfac|Cl|Br|I\)|H\)|Me\)|Et\)|Ph\)|OAc|O2C|NO)/.test(ligands) && (/\((?:CO|OC)\)[2-6]/.test(ligands) || (/\((?:CO|OC)\)/.test(ligands) && !/\((?:Me|Et|Ph)\)|\)[2-6]/.test(ligands.replace(/\((?:PPh3|PMe3|PEt3|PCy3|Ph3P|Me3P)\)[2-6]/g, '')) && !/^(?:Me|Et|Ph)|^\((?:Me|Et|Ph)\)/.test(after)));
+/** What may stand right before a carbene's name with no bracket between: a halide, or a metal that seldom has two hydrides, whose H2 is the carbene's: AuClH2IMes and PdH2IMes, but not CH2IMes or RuH2IPr. */
+const BEFORE_CARBENE: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'Ni', 'Pd', 'Cu', 'Ag', 'Au']);
+/** The hydrogens of a water, an amine or hydrogen sulfide after IMes or IPr, IMesH2O or IMesH2NPh, not those of its ring; IPrH2OTf, IPrH2NTf2 and IMesH2NiCl2 have the ligand or the metal after it. */
+const OTHER_H2 = /^(?:\d|O(?!s|Ac|Tf|Ts|Ms|Bz|Piv|H(?![a-z\d])|Me|Et|Ph|Bn|C(?![a-z])|[inst]?-?(?:Pr|Bu))|N(?![abdp]|i(?!-?(?:Pr|Bu))|Tf|C(?![a-z])|O(?![a-z])|3)|S(?:$|[^A-Za-z]))/;
+/**
+ * The saturated carbenes SIMes and SIPr by those names where they are written as IMes and IPr with two hydrogens on the ring, H2IMes and
+ * IMesH2. Not where the H2 is another atom's: CH2IMes, NH2IPr, IMesH2O.
+ */
+const saturatedCarbene = (label: string): string => (!/H2I(?:Mes|Pr)|I(?:Mes|Pr)H2/.test(label) ? label
+  : label.replace(/H2I(Mes|Pr)(?![a-z*])|I(Mes|Pr)H2/g, (all: string, after: string | undefined, before: string | undefined, at: number) => {
+    const beside = /[A-Za-z]{1,2}$/.exec(label.slice(Math.max(0, at - 2), at))?.[0], atom = beside && (/[A-Z][a-z]?$/.exec(beside)?.[0] ?? beside);
+    return (atom && !BEFORE_CARBENE.has(atom) && !/I(?:Mes|Pr)$/.test(label.slice(Math.max(0, at - 4), at))) || (before && OTHER_H2.test(label.slice(at + all.length, at + all.length + 6))) ? all : `SI${after ?? before}`;
+  }));
 
 /** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
 export function metalFormula(label: string): string {
@@ -574,7 +587,7 @@ export function metalFormula(label: string): string {
   let t = spelled.get(label);
   if (t === undefined) {
     // (a substituted Cp with a typewriter's apostrophe, Cp'Mn(CO)3, is Cp′)
-    t = spellMetal(looseLigands(namedBipyridine(label.length < 200 ? label.replace(/Cp['’](?![a-z])/g, 'Cp′') : label)));
+    t = spellMetal(looseLigands(saturatedCarbene(namedBipyridine(label.length < 200 ? label.replace(/Cp['’](?![a-z])/g, 'Cp′') : label))));
     if (spelled.size >= 5000) spelled.clear();
     if (label.length > 200) { for (const long of spelled.keys()) if (long.length > 200) { spelled.delete(long); break; } }
     spelled.set(label, t);
