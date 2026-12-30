@@ -4,6 +4,7 @@
 // by a part of a structure drawn as a query. The panel on the right shows what the selected
 // cell holds and how its value was worked out.
 
+import { focusWhenShown } from './focus-shown';
 import { commandRun } from '../last-commands';
 import { cssEscape, tickMenuItems } from './escape';
 import { buttonFor, under } from './command-button';
@@ -155,7 +156,8 @@ export interface SheetModeHost {
   /** The Draw tab's pens. */
   ink?: InkPens;
   /** Open the drawing tools on a structure (null to draw a new one). `done` gets the drawing, or null when cancelled. */
-  editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void): void;
+  /** `search`: a structure to look for, which goes in no cell. */
+  editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, search?: boolean): void;
   /** A key the sheet doesn't use itself (menu commands, hotkeys). True when it did something. */
   key(e: KeyboardEvent): boolean;
   /** A ribbon command the sheet doesn't run itself (Format Painter, Insert Symbol: the same in every mode). */
@@ -530,7 +532,8 @@ export class SheetMode {
     this.view.show(wb, (tab?.sheetState as ReturnType<SheetView['state']>) ?? null);
     if (wb) {
       this.selectionChanged();
-      requestAnimationFrame(() => this.view.focus());
+      // (a box someone went to while the sheet was first drawn, as in the window of templates, keeps the keyboard)
+      focusWhenShown(() => { if (this.tab === tab) this.view.focus(); });
     }
   }
 
@@ -2128,7 +2131,7 @@ export class SheetMode {
       if (now === undefined) { this.host.flash('The column was deleted meanwhile, so nothing was filtered.', 6000); return; }
       if (!c.atoms.length) { if (old) void this.setCondition(now, null); return; }
       void this.setCondition(now, { kind: 'substructure', query: c }, start);
-    });
+    }, true);
   }
 
   private freezeHeader(): void {
@@ -3211,6 +3214,8 @@ export class SheetMode {
     // (moved in from the side it is set to, as in the grid; wrapped text keeps that room on both sides, so its lines break where the grid's do)
     const side = st?.align ?? formatValue(v ?? null, st?.numFmt).align;
     const pad = fit && st?.indent && !st.rotate && side !== 'center' && drawn === null && text ? Math.min(textPad(st, side), Math.floor(fit.w / (st.wrap && !num ? 2 : 1))) : 0;
+    // (copied: as Excel's own HTML says it, in characters and as room)
+    if (!fit && st?.indent && st.indent > 0 && st.indent <= 250 && !st.rotate && side !== 'center') css.push(`padding-${side === 'right' ? 'right' : 'left'}:${textPad(st, side) - 3}px`, `mso-char-indent-count:${Math.round(st.indent)}`);
     if (pad) css.push(st?.wrap && !num ? `padding:0 ${pad}px` : `padding-${side === 'right' ? 'right' : 'left'}:${pad}px`);
     if (fit && st?.rotate && drawn === null && text) {
       // turned text, where the grid has it: its middle placed in the cell, then turned about it

@@ -206,7 +206,8 @@ describe('an aldehyde written OHC', () => {
 
 describe('a label that may be read wrongly, however it was taken apart', () => {
   it('is flagged when it is given hydrogens it does not show', () => {
-    for (const text of ['MeC=O', 'MeCH=CH2', 'EtO2CCH=CH2', 'HCO2H', 'NCOMe', 'CPh2', 'CMe', 'S=C=NPh', 'CHPh', 'CHMe', 'CHCl', 'PhCH', 'SiHMe']) expect(warned(label(text, 6)), text).not.toBe('');
+    // (MeC=O, once in this list, is now read as the acetyl it writes: tests/b-ligand-labels.test.ts)
+    for (const text of ['CH2C=O', 'MeCH=CH2', 'EtO2CCH=CH2', 'HCO2H', 'NCOMe', 'CPh2', 'CMe', 'S=C=NPh', 'CHPh', 'CHMe', 'CHCl', 'PhCH', 'SiHMe']) expect(warned(label(text, 6)), text).not.toBe('');
   });
   it('is flagged when two oxygens are joined that it does not write so', () => {
     for (const text of ['O4P', 'O4Os', 'O2CCH=CH2']) expect(warned(label(text)), text).toMatch(/oxygens are joined/);

@@ -20,7 +20,7 @@ import { after, notAfter } from '../regex-behind';
 import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
-import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, withoutDelays, isAcidity } from '../chem/nmr/frequency';
+import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCitedPeak, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, withoutDelays, isAcidity } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, standsAsShift, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
 import { bareNumbers, withoutRangeLabels, holdsAnotherShift, unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutEarlyReference, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
@@ -560,8 +560,6 @@ const isCarbon = (nucleus: string): boolean => /^\s{0,3}(?:13\s?C(?![a-z])|carbo
 /** Every peak in a report, with the bracketed details after it (which may hold brackets of their own). */
 export const peaks = (text: string): Peak[] => readPeaks(text).peaks;
 
-/** The word right before a shift of the product's, "; Product 4.25 (q, 2H)"; not "see product 4.1 (s)". */
-const PRODUCTS = /(?:^|[,;.)])\s{0,3}[Pp]roducts?\s{1,3}$/;
 /** An atom's label up to its number, "H-2", "C-1", as an item of a list. */
 const LABEL_BEFORE_NUMBER = /(?:^|[,;:=δ𝛿]|(?:^|\s)and)\s{0,3}[CHN](?:q|H[23]?)?-?$/u;
 /** The bare numbers in square brackets after the shifts read, "170.5 [9.8]", as typed: dataPart leaves them out. */
@@ -632,7 +630,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (next > 0 && ofCarbon && !started && out.length === before && !hasDetails && labeledCarbon(data, m.index, numberEnd)) continue;
     if (temperatureTwice(data, m.index, m.index + m[1].length) || !hasDetails && (ofCarbon ? isCarbonCondition(data, m.index, numberEnd, started || out.length > before) : isCondition(data, m.index, numberEnd))) continue;
     // (nor the number of a compound or table the text turns to after the list, "See compound 1.", as in Check NMR Data)
-    if (isAcidity(data, m.index) || (out.length && isCited(data, m.index) && !(hasDetails && m[1].includes('.') && PRODUCTS.test(data.slice(Math.max(0, m.index - 24), m.index)) && PEAK_DETAILS_START.test(data.slice(mEnd + 1, mEnd + 40)) && !/^\s{0,3}[mbd]\.?\s?p\b/i.test(data.slice(mEnd + 1, mEnd + 10))))) continue;
+    if (isAcidity(data, m.index) || (out.length && isCitedPeak(data, m.index, mEnd))) continue;
     // (nor a ratio's number, "(δ ppm, CDCl3 1:1, 170.5)", as the δ bracket's reader reads it)
     // (nor a label's before a colon, "isomer 1: 7 (s, 1H)", "C-1: 7")
     if (!m[2] && (inRatio(data, m.index, m.index + m[1].length) || isLabelNumber(data, m.index, m.index + m[1].length))) continue;

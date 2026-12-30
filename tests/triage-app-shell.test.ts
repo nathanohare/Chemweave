@@ -216,7 +216,7 @@ describe('a library entry takes its drawing together with its molfile', () => {
       // (no R groups or element lists in it)
       genericNamesOf: () => [],
       // (no numbered repeat groups in it)
-      numberedLeft: () => false,
+      repeatsDrawnOut: (_d: unknown, parts: unknown[]) => parts.map(() => ({ x: null, left: false })),
       repeatGroups: () => [], everyRepeatGroup: () => [],
       // (nor a polymer's)
       polymerForm: () => null, placeSpecies: () => [], polymerFrom: async () => null,
@@ -326,7 +326,7 @@ describe('a library entry is called generic by the drawing as it was taken (outs
       saltMolfile: (_d: unknown, p: { atoms: number[] }) => `mb${p.atoms.join('-')}`,
       flagOwners: () => new Map(),
       genericNamesOf: (doc: { hasR: boolean }) => (doc.hasR ? ['R'] : []),
-      numberedLeft: () => false,
+      repeatsDrawnOut: (_d: unknown, parts: unknown[]) => parts.map(() => ({ x: null, left: false })),
       repeatGroups: () => [], everyRepeatGroup: () => [],
       // (nor a polymer's)
       polymerForm: () => null, placeSpecies: () => [], polymerFrom: async () => null,

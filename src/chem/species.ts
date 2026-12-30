@@ -699,6 +699,30 @@ export function ionOfOne(label: string, bonds: number): MiniAtom | null {
   return Math.abs(at.charge) > 1 && [1, 9, 17, 35, 53].includes(at.z) ? null : at;
 }
 
+/** The states metals whose complex acids are written so are met in, carbonylmetalates aside (N. N. Greenwood and A. Earnshaw, Chemistry of the Elements, 2nd ed., 1997, chapters 25 to 28). */
+const ACID_STATES: Record<string, readonly number[] | undefined> = { Au: [1, 3], Pt: [2, 4], Pd: [2, 4], Ir: [1, 3, 4], Rh: [1, 3], Fe: [2, 3], Cu: [1, 2], Ag: [1] };
+/** Whether each metal of a complex anion is in one of those states: not the platinum(V) of H[PtCl6]. Any metal not listed, or with ligands that only give pairs, is. */
+const knownStates = (g: MiniGraph): boolean => g.atoms.every((a, i) => {
+  const states = isMetal(a.z) ? ACID_STATES[SYMBOLS[a.z]] : undefined, held = states ? valenceOfBonds(g.bonds.filter((b) => b.order !== 9 && (b.a === i || b.b === i)).map((b) => b.order)) : 0;
+  return !states || !held || states.includes(held + a.charge);
+});
+
+/**
+ * An acid written as its H and the complex anion in square brackets, H[AuCl4], H2[PtCl6] or H[BF4], or as the H of a hexafluoride, H2SiF6 or HSbF6:
+ * the potassium salt of that anion with H⁺ for each K⁺, as HAuCl4 and HBF4 are listed. Null for any other text.
+ */
+function acidOfAnion(body: string): Species | null {
+  const m = /^H([2-6]?)(?:(\[[^[\]]{2,60}\])|((?:Si|Ge|Sn|Ti|Zr|Hf|P|As|Sb|Nb|Ta)F6))$/.exec(body);
+  // (a hexafluoride with its own number of H: H2SiF6, HSbF6)
+  if (!m || NICKNAMES[body] || (m[3] && (/^(?:Si|Ge|Sn|Ti|Zr|Hf)/.test(m[3]) ? '2' : '') !== m[1])) return null;
+  const salt = readSpecies(`K${m[1]}${m[2] ?? m[3]}`), n = Number(m[1] || 1);
+  const lone = (g: MiniGraph) => g.atoms.flatMap((a, i) => (a.z === 19 && a.charge === 1 && !g.bonds.some((b) => b.a === i || b.b === i) ? [i] : []));
+  const protons = (g: MiniGraph): MiniGraph => { const at = new Set(lone(g)); return { ...g, atoms: g.atoms.map((a, i) => (at.has(i) ? { ...a, z: 1, hCount: 0 } : a)) }; };
+  // (the anion of a metal, boron or the like, not acetate or sulfate, whose hydrogen is on an oxygen)
+  if (!salt || salt.expected || !knownStates(salt.graph) || !salt.graph.atoms.some((a) => a.charge < 0 && (isMetal(a.z) || a.z === 5 || a.z === 14 || a.z === 15 || a.z > 30)) || lone(salt.graph).length !== n || (salt.drawn && lone(salt.drawn).length !== n)) return null;
+  return { body, written: 0, charge: 0, graph: protons(salt.graph), kind: 'reagent', ...(salt.drawn ? { drawn: protons(salt.drawn) } : {}) };
+}
+
 /** As ionOfOne, and one whose mass is typed raised before it or that is hydrogen's D or T, with its charge raised (¹⁸O²⁻, ²³Na⁺, D⁺), which no label reading takes. */
 export function ionOfOneMass(label: string, bonds: number): MiniAtom | null {
   const heavy = bonds ? null : /^\s*([DT])([⁺⁻])\s*$/.exec(label);
@@ -763,6 +787,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   const inside = written > 0 ? /^\(([A-Za-z0-9]+)\)$/.exec(body)?.[1] : undefined;
   const entry = GROUP_LIKE.has(body) && Math.abs(written) > 1 ? null : lookUp(inside && CATION_ENTRIES.includes(inside) ? inside : body, written), known = entry && fromEntry(entry, body, written);
   if (known && !known.expected) return known;
+  // (an oxoacid's alkali salt with its metal written last, H2PO4Na or HPO3Na2: as with it first)
+  const turned = written || body !== plainSubs(raw) ? null : metalLastSalt(body);
+  if (turned) return turned;
   // (chromate, dichromate, manganate, uranyl: the metal's oxo ion with the charge written)
   const metal = oxoMetalate(body, written);
   if (metal) return { body, written, charge: written, graph: metal, kind: 'formula' };
@@ -810,6 +837,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
       const z = elementNumber(m[1])!;
       return { body, written: 0, charge: 0, graph: joined([{ atoms: [{ z, charge: 1, aromatic: false, dummy: false, hCount: 0 }], bonds: [] }, ion]), name: `${elementName(m[1])} ${m[2] === 'O2' ? 'superoxide' : 'ozonide'}`, kind: 'reagent' };
     }
+    const acid = acidOfAnion(body);
+    if (acid) return acid;
     const spheres = boxedText ? null : readSpheres(body);
     if (spheres) return spheres;
     const salt = readSalt(body) ?? readOxyanionSalt(body);
@@ -1385,11 +1414,29 @@ function acceptorOf(g: MiniGraph): number {
     || first((x, k) => amine(x, k) && !shared(x, k) && !cumulated(k)) || first(amine) || first((x, k) => x.z === 8 && !oxo(k)) || first((_, k) => oxo(k));
 }
 
+/** A text with its lowered digits as plain ones, HPO₄Na₂ as HPO4Na2: as arrow text and text boxes write a formula. */
+const plainSubs = (t: string): string => t.replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050));
+
+/**
+ * An oxoacid's alkali salt written with its metal last, H2PO4Na or CO3Na2, read as with it first, NaH2PO4 or Na2CO3. Null for any
+ * other text, and where the metals' charges are not the anion's (NO3Na2): that is no salt, and its label is checked as it is written.
+ */
+function metalLastSalt(text: string): Species | null {
+  const m = /^((?:H2?)?(?:P|As|S|Se|C|N|Cl)O[2-4])(Li|Na|K|Rb|Cs)([23]?)$/.exec(plainSubs(text));
+  const salt = m && readSpecies(m[2] + m[3] + m[1], { fragments: true });
+  if (!m || !salt || salt.expected || salt.charge || salt.kind === 'radical' || !salt.graph) return null;
+  const { atoms, bonds } = salt.graph, z = elementNumber(m[2]), metals = atoms.flatMap((x, i) => (x.z === z ? [i] : []));
+  // (each metal an ion of its own, with nothing on it; what is left has the opposite charge, in one piece)
+  if (metals.length !== Number(m[3] || 1) || metals.some((i) => atoms[i].charge !== 1 || atoms[i].hCount || bonds.some((b) => b.a === i || b.b === i))) return null;
+  if (atoms.reduce((t, x) => t + x.charge, 0) || bonds.length < atoms.length - metals.length - 1) return null;
+  return { ...salt, body: text };
+}
+
 /** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3, or a metal's salt, Pr2(SO4)3: drawn and checked as that (aloneGraph), not atom by atom from its text. */
 export const isLoneCompound = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>): boolean => {
   if (a.charge || !a.label || !aloneGraph(a, 0)) return false;
   const read = readSpecies(a.label, { fragments: true });
-  return read?.kind === 'reagent' || abbreviatedCation(a.label, read) || !!readMetalSalt(a.label.trim());
+  return read?.kind === 'reagent' || abbreviatedCation(a.label, read) || !!readMetalSalt(a.label.trim()) || !!metalLastSalt(a.label.trim());
 };
 
 /**
