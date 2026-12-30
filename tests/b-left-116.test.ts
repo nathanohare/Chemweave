@@ -5,7 +5,7 @@
 import { docMode } from './doc-mode-harness';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync, zlibSync } from 'fflate';
-import { BOX_PAD, changeCharStyle, newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
+import { BOX_PAD, changeCharStyle, changeStyle, newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
 import { boxTextTop, movedLayout } from '../src/document/doc-layout';
 import { parseToc, tocIsPart } from '../src/document/toc';
 import { snapshot, transform } from '../src/editor/arrange';
@@ -75,6 +75,13 @@ describe('the left border of a table', () => {
     expect(drag(20)).toEqual([[100, 100], undefined]);
     const left = f.layout().pages[0].setup.left;
     expect(drag(-500)).toEqual([[100 + left, 100], -left]);
+    // (in the second of two columns, no farther than its column)
+    const page = { ...newDocument().page, cols: 2 as const };
+    const two = await open({ page, runs: [{ text: 'the word\n' }, objectRun(1, {}), { text: '\nthe yield' }], paras: [{}, { colBreak: true } as never, {}], objects: { 1: { kind: 'table', table: { cols: [60, 60], rows: [[cell('a'), cell('b')]], head: 0, lines: 'grid' } } as DocObject } });
+    const tb = two.f.layout().tables.get(1)!, x = tb.rows[0].x + tb.xs[0], y = tb.rows[0].y + tb.hs[0] / 2;
+    expect(x).toBeGreaterThan(300);
+    for (const [kind, to] of [['pointerdown', x], ['pointermove', x - 60], ['pointermove', x - 200], ['pointerup', x - 200]] as const) two.mouse(kind, to, y);
+    expect((two.f.t.objects[1] as { table: { cols: number[] } }).table.cols).toEqual([60, 60]);
   }, SLOW);
 });
 
@@ -100,10 +107,12 @@ describe('an animated PNG shown turned', () => {
   });
 });
 
-describe('a character style', () => {
+describe('a style', () => {
   it('gives its new font to text that names the old one in other capitals', () => {
     const t = { ...newDocument(), charStyles: { Code: { id: 'Code', name: 'Code', font: 'Courier New' } }, runs: [{ text: 'a', cstyle: 'Code', font: 'courier new' }, { text: 'b', cstyle: 'Code', font: 'Georgia' }], paras: [{}] } as unknown as DocText;
     expect(changeCharStyle(t, { id: 'Code', name: 'Code', font: 'Consolas' } as never).runs.map((r) => r.font)).toEqual(['Consolas', 'Georgia']);
+    const N = newDocument().styles.Normal, body = { ...newDocument(), runs: [{ text: 'a', font: N.font.toUpperCase() }, { text: 'b', font: 'Georgia' }], paras: [{}] } as unknown as DocText;
+    expect(changeStyle(body, { ...N, font: 'Consolas' }).runs.map((x) => x.font)).toEqual(['Consolas', 'Georgia']);
   });
 });
 
@@ -139,7 +148,7 @@ describe('BYCOL and BYROW', () => {
 });
 
 describe('an underlined word in a shape', () => {
-  it('gets its corrections with a right-click', async () => {
+  it.each([false, true])('gets its corrections with a right-click (picked before: %s)', async (picked) => {
     const { f, v, mouse } = await open({ runs: [{ text: 'the word\n' }, objectRun(1, {}), { text: '\nthe yield' }], paras: [{}, {}, {}], objects: { 1: { kind: 'textbox', w: 200, h: 80, geo: 'rect', runs: [{ text: 'the wrod' }] } as unknown as DocObject } });
     v.overlay();
     await settle();
@@ -147,6 +156,7 @@ describe('an underlined word in a shape', () => {
     const at = f.layout().objects.find((o) => o.id === 1)!, bl = f.layout().boxes.get(1)!, line = movedLayout(bl, at.x + BOX_PAD.x, boxTextTop(f.t.objects[1] as never, at, bl)).lines[0], end = line.pieces[line.pieces.length - 1];
     // (the page in view, so nothing scrolls when the shape is typed in)
     v.scroller.scrollTop = 0;
+    if (picked) { mouse('pointerdown', at.x + 1, at.y + 1); mouse('pointerup', at.x + 1, at.y + 1); }
     mouse('contextmenu', end.x + end.w - 4, line.y - 2);
     [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === 'word')!.click();
     expect(plain((f.t.objects[1] as { runs: TextRun[] }).runs)).toBe('the word');
@@ -165,6 +175,6 @@ describe('Indent in the Styles pane', () => {
       field.dispatchEvent(new Event('change', { bubbles: true }));
       return f.t.styles.Normal.indent ?? 0;
     };
-    expect([await set({}), await set({ style: 'Heading1' })]).toEqual([0, 60]);
+    expect([await set({}), await set({ style: 'Quote' }), await set({ style: 'Heading1' })]).toEqual([0, 0, 60]);
   }, SLOW);
 });

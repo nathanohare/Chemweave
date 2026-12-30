@@ -946,7 +946,8 @@ export function restylePara(p: ParaStyle, from: NamedStyle, to: NamedStyle): Par
 /** A run after its paragraph's style changed: each setting that matched the old style takes the new one. */
 export function restyleRun(r: TextRun, from: NamedStyle, to: NamedStyle): TextRun {
   const out: TextRun = { ...r };
-  if ((r.font ?? from.font) === from.font) out.font = to.font;
+  // (a font's name, too)
+  if ((r.font ?? from.font).toLowerCase() === from.font.toLowerCase()) out.font = to.font;
   if ((r.size ?? from.size) === from.size) out.size = to.size;
   if (!!r.bold === from.bold) out.bold = to.bold || undefined;
   if (!!r.italic === from.italic) out.italic = to.italic || undefined;
@@ -1091,7 +1092,7 @@ export function changeStyle(t: DocText, s: NamedStyle): DocText {
   if (!old) return modifyStyle(t, s);
   const value = (x: NamedStyle, k: keyof NamedStyle): unknown => {
     if (k === 'border') return JSON.stringify(cleanBorders(x.border) ?? null);
-    if (k === 'shade' || k === 'color') return x[k]?.toLowerCase();
+    if (k === 'shade' || k === 'color' || k === 'font') return x[k]?.toLowerCase();
     return k === 'keepLines' || k === 'noWidow' || k === 'rtl' ? !!x[k] : x[k];
   };
   const baseOf = (x: NamedStyle) => (x.id === 'Normal' ? undefined : x.basedOn && t.styles[x.basedOn] ? x.basedOn : STANDARD_STYLES.has(x.id) ? undefined : 'Normal');
@@ -1337,7 +1338,7 @@ function modifyCharStyles(t: DocText, all: CharStyle[]): DocText {
         // (a color, and a font's name, is the same in either case)
         const same = (v: unknown): unknown => ((k === 'color' || k === 'font') && typeof v === 'string' ? v.toLowerCase() : v) ?? undefined, had = same(r[k]);
         // (a cell's size and font can be the table style's, which its runs say as if set by hand: they are by hand where the cell's other text has another)
-        const table = !!cell && (k === 'size' || k === 'font') && [...cell[k]].every((v) => v === r[k]);
+        const table = !!cell && (k === 'size' || k === 'font') && [...cell[k]].every((v) => same(v) === had);
         if (had === same(old[k] || undefined) || (old[k] === undefined && (table || had === same(para[k as keyof typeof para] || undefined)))) out[k] = s[k] === false ? undefined : s[k];
       }
       return out as unknown as TextRun;

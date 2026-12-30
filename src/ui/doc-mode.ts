@@ -4365,8 +4365,8 @@ export class DocumentMode {
       if (cell && !(b?.cell && b.id === cell.id && b.cell.r === cell.r && b.cell.c === cell.c)) this.startCell(cell.id, cell.r, cell.c, p);
       // in a footnote: typing there, so the menu is about it
       const over = hit !== null ? this.file.t.objects[hit] : undefined;
-      // (a text box's too, as a click in it does, and a shape's where the word clicked is underlined; one already picked stays picked)
-      if (hit !== null && hit !== b?.id && (over?.kind === 'note' || (over?.kind === 'textbox' && (!over.geo || this.slipAt(hit, p)) && !this.nearEdge(hit, p) && this.pickedObject() !== hit))) this.startBox(hit, p);
+      // (a text box's too, as a click in it does, and one already picked stays picked; a shape's where the word clicked is underlined, picked or not, as a click only picks it)
+      if (hit !== null && hit !== b?.id && (over?.kind === 'note' || (over?.kind === 'textbox' && !this.nearEdge(hit, p) && (over.geo ? this.slipAt(hit, p) : this.pickedObject() !== hit)))) this.startBox(hit, p);
       // a box typed in stays only when the pointer is in it: on the body's text, the menu is about the body (as a click there leaves the box)
       const box = this.file.box;
       if (box) {
@@ -4760,8 +4760,8 @@ export class DocumentMode {
     if (edge && edged?.kind === 'table') {
       const last = edge.c + 1 >= edged.table.cols.length, by = last && this.tableAlign(f, edge.id) === 'center' ? 2 : 1;
       const pages = f.layout().pages, page = pages.find((g) => p.y < g.top + g.h) ?? pages[pages.length - 1], indent = f.layout().tables.get(edge.id)?.indent ?? 0;
-      // (a table of the text can go out into the margin, as far as the page's edge, as in Word; one in a cell or a text box keeps to it)
-      const out = edge.c < 0 && page && objectOffsets(f.t.runs).has(edge.id) ? Math.max(0, edge.x - page.x - indent) : 0;
+      // (a table of the text can go out into the margin, as far as the page's edge, as in Word; one in a cell, a text box or a column with another before it keeps to that)
+      const out = edge.c < 0 && page && objectOffsets(f.t.runs).has(edge.id) && Math.abs(edge.x - indent - page.x - page.setup.left) < 1 ? Math.max(0, edge.x - page.x - indent) : 0;
       const [a, b] = columnReach(edged.table, edge.c, this.tableRoom(f, edge.id), indent, out);
       this.dragging = { kind: 'column', edge, press: e, from: p.x, dx: 0, reach: [a / by, b / by], by, moved: false };
       s.setPointerCapture(e.pointerId);
