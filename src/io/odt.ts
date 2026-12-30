@@ -205,7 +205,7 @@ const NOTES_STYLE = 'Table_20_Notes';
 interface OdStyle { /** A table row's height, or its least. */ tall?: number; name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string; /** The master page it starts a page of (style:master-page-name; '' for none, over its parent's). */ master?: string; /** A frame's style (family graphic): its style:graphic-properties. */ graphic?: Element; /** A table cell's style: the way its text runs (TableCell.textDir), null for across. */ dir?: TableCell['textDir'] | null; /** Its lines, shading, place up and down and margins. */ cell?: CellLook }
 
 /** The height, or least height, a table row's style gives, in points. */
-const rowTall = (el: Element | null): number => Math.max(0, points(attr(el, 'style', 'row-height')) ?? points(attr(el, 'style', 'min-row-height')) ?? 0);
+const rowTall = (el: Element | null): number | undefined => { const h = points(attr(el, 'style', 'row-height')) ?? points(attr(el, 'style', 'min-row-height')); return h == null ? undefined : Math.max(0, h); };
 
 /** What a table cell's style says of how it looks, each setting on its own; null for none. */
 interface CellLook extends Partial<Record<BorderSide, BorderLine | null>> { fill?: string | null; valign?: TableCell['valign'] | null; pad?: Partial<CellMargins> }
@@ -949,15 +949,19 @@ class OdtReader {
         const inLine = this.inLine(k).map((f) => points(attr(f, 'svg', 'height')) ?? points(attr(kid(f, 'text-box'), 'fo', 'min-height')) ?? 0);
         tall += maxOf([1.15 * sizeOf(this.resolved(attr(k, 'text', 'style-name'), 'paragraph').text), ...inLine]);
       } else if (k.localName === 'table-row') {
-        const style = (family: string, of: Element) => this.styles.get(styleKey(family, attr(of, 'table', 'style-name') ?? ''));
+        // (what a style gives, or the nearest it inherits from; styles that go round in a circle, in a damaged file, end the search)
+        const row = attr(k, 'table', 'style-name');
+        let s = row ? this.styles.get(styleKey('table-row', row)) : undefined;
+        for (let n = 0; s && s.tall === undefined && n < 20; n++) s = s.parent ? this.styles.get(styleKey('table-row', s.parent)) : undefined;
         const cells = kids(k).filter((c) => c.localName === 'table-cell').slice(0, 20).map((c) => {
-          const pad = style('table-cell', c)?.cell?.pad;
+          // (a cell with no style of its own has the one its row gives its cells)
+          const pad = this.lookOf('table-cell', attr(c, 'table', 'style-name') ?? attr(k, 'table', 'default-cell-style-name')).pad;
           const its = (pad?.top ?? 0) + (pad?.bottom ?? 0) + this.linesTall(c, depth + 1, true), rows = Number(attr(c, 'table', 'number-rows-spanned')) || 1;
           if (rows <= 1) return its;
           over.push({ left: rows, to: tall + its });
           return 0;
         });
-        tall += maxOf([style('table-row', k)?.tall ?? 0, ...cells]) * Math.max(1, Math.min(100, Number(attr(k, 'table', 'number-rows-repeated')) || 1));
+        tall += maxOf([s?.tall ?? 0, ...cells]) * Math.max(1, Math.min(100, Number(attr(k, 'table', 'number-rows-repeated')) || 1));
         for (const o of over) if (--o.left <= 0) tall = Math.max(tall, o.to);
         over = over.filter((o) => o.left > 0);
       }
