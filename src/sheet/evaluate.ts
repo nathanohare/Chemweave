@@ -851,6 +851,15 @@ function byLine(args: Arg[], byRow: boolean, host: EvalHost): Arg {
     }
     return v;
   };
+  // (one of those stands for all of them, unless the LAMBDA asks where it is)
+  const outer = placeAsked, held = byRow ? got.h : got.w;
+  let placed = false;
+  placeAsked = (r, axis) => {
+    outer?.(r, axis);
+    if (axis !== (byRow ? 'col' : 'row') && from.at && (byRow ? r.a.row === from.at.r + held : r.a.col === from.at.c + held)) placed = true;
+  };
+  try { line(held); } finally { placeAsked = outer; }
+  if (placed) return byRow ? array(Array.from({ length: from.h }, (_, i) => [i < held ? got.block[i][0] : line(i)])) : array([Array.from({ length: from.w }, (_, j) => (j < held ? got.block[0][j] : line(j)))]);
   return { ...got, ...(byRow ? { h: from.h } : { w: from.w }), beyond: (i, j) => line(byRow ? i : j) };
 }
 

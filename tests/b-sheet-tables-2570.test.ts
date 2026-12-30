@@ -11,6 +11,7 @@ import { CHART_TEXT, chartInk } from '../src/sheet/chart';
 import { inRaisedLetters } from '../src/sheet/raised-text';
 import { centered } from '../src/sheet/stats';
 import { readWithUnit, unitEntry } from '../src/sheet/units';
+import { readTyped } from '../src/sheet/values';
 import { Workbook } from '../src/sheet/workbook';
 
 const deps = { async picture() { return null; } } as unknown as Parameters<typeof writeXlsx>[1];
@@ -28,6 +29,9 @@ describe('BYROW and BYCOL', () => {
     expect(value('=SUM(BYROW(A:B,LAMBDA(r,SUM(r))))')).toBe(3);
     expect(value('=SUM(BYCOL(3:4,LAMBDA(c,1)))')).toBe(16384);
     expect(value('=SUM(BYROW(A1:B3,LAMBDA(r,1)))')).toBe(3);
+    // (a LAMBDA that asks where its line is: 1 + 2 + … + n is n(n+1)/2)
+    expect(value('=SUM(BYROW(A:B,LAMBDA(r,ROW(r))))')).toBe((1048576 * 1048577) / 2);
+    expect(value('=MAX(BYCOL(3:4,LAMBDA(c,COLUMN(c))))')).toBe(16384);
   });
 });
 
@@ -37,12 +41,14 @@ describe('A number typed with a unit', () => {
     expect(unitEntry('1e+2%', '0"%"')).toEqual({ input: '1e+2' });
   });
   it('shows 30 decimal places at most', () => {
+    expect(readTyped(`0.${'1'.repeat(60)}%`).format).toMatch(/^0\.0{30}%/);
+    expect(readTyped(`1,000.${'1'.repeat(60)}`).format).toMatch(/^#,##0\.0{30}$/);
     expect(readWithUnit(`0.${'1'.repeat(60)} mL`)?.format).toMatch(/^0\.0{30}"/);
   });
 });
 
-describe('Numbers near the largest there is', () => {
-  it('have a mean', () => {
+describe('A straight line through numbers near the largest there is', () => {
+  it('has the mean of them', () => {
     // (no source needed: two and one less of the same number, over three)
     const { mean } = centered(3, (i) => [1.7e308, 1.7e308, -1.7e308][i]);
     expect(mean / 1.7e308).toBeCloseTo(1 / 3, 12);
@@ -52,6 +58,8 @@ describe('Numbers near the largest there is', () => {
 describe('A chart’s text', () => {
   it('is dark on a background that is nearly see-through', () => {
     expect(chartInk({ background: '#00000019' })).toBe(CHART_TEXT);
+    // (half black on white is a middle gray, which white shows better on: WCAG 2.2, contrast ratio)
+    expect(chartInk({ background: '#0000007f' })).toBe('#ffffff');
     expect(chartInk({ background: '#000000' })).toBe('#ffffff');
   });
 });

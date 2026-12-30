@@ -350,7 +350,7 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
     lvls.forEach((lvl, li) => {
       const pts = kids(lvl, 'pt');
       const sparse = isSparse(n, pts.length);
-      if (li >= block.levels || !room(n, pts.length, emptyIn(placesOf(pts), n, sparse, block.ref(li)))) return;
+      if (li >= block.levels || !room(n, keptOf(placesOf(pts), n), emptyIn(placesOf(pts), n, sparse, block.ref(li)))) return;
       const values = emptyValues(n, sparse);
       for (const pt of pts) {
         const i = Number(pt.getAttribute('idx'));

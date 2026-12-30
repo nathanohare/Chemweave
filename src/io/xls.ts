@@ -455,7 +455,7 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
         if (code === 255) {
           const [fn] = n > 0 && st.length >= n ? st.splice(st.length - n, 1) : [''];
           if (!fn.startsWith(NEWER)) throw new Unreadable('function');
-          call(fn.slice(1), n - 1);
+          call(fn.slice(NEWER.length), n - 1);
           break;
         }
         const f = FTAB.get(tab);
