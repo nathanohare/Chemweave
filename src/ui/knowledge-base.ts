@@ -670,6 +670,8 @@ export class KnowledgeBaseWindow {
 
   private canonicalRows(): Promise<void> {
     // (cleared after it is stored: a pass with nothing to do ends at once, and must not stay stored for the tables imported later)
+    // (one that couldn't be read is tried again at the next search: the engine may only have been starting again)
+    if (!this.canonPass) for (const [s, c] of this.canon) if (c === null) this.canon.delete(s);
     this.canonPass ??= (async () => {
       // (again until nothing is left: a table imported while the pass runs is taken in too)
       for (;;) {

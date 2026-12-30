@@ -114,7 +114,7 @@ const linesOf = (e: Element): string[] => (styleDecl(e, 'text-decoration', 'text
 
 /**
  * What a cell holds, in the bold, italic, underline, capitals and color set on the cell itself (Google Sheets
- * puts them there), or on its row, section or table where it says none; a line under or through a row is drawn
+ * puts them there), or on its row, section, table or what the table is in where it says none; a line under or through a row is drawn
  * in its cells whatever they say (CSS Text Decoration 3 §2).
  */
 function cellHtml(td: Element, over: Map<Element, { says: (string | null)[]; lines: string[] }>): string {
@@ -128,7 +128,16 @@ function cellHtml(td: Element, over: Map<Element, { says: (string | null)[]; lin
   const own = saysOf(td), lines = linesOf(td), mine = lines.length;
   for (let e = td.tagName === 'TABLE' ? null : td.parentElement; e; e = e.tagName === 'TABLE' ? null : e.parentElement) {
     let says = over.get(e);
-    if (!says) over.set(e, (says = { says: saysOf(e), lines: linesOf(e) }));
+    if (!says) {
+      says = { says: saysOf(e), lines: linesOf(e) };
+      // (a table's with those of what it is in, once for all its cells; not a pale color there: it stood on a dark page, which is not pasted)
+      if (e.tagName === 'TABLE') for (let up = e.parentElement; up && up.tagName !== 'BODY'; up = up.parentElement) {
+        const more = saysOf(up).map((v, k) => (v && FROM_ROW[k][0] === 'color' && paleColor(v) ? null : v));
+        says.says = says.says.map((v, k) => v ?? more[k]);
+        for (const l of linesOf(up)) if (!says.lines.includes(l)) says.lines.push(l);
+      }
+      over.set(e, says);
+    }
     own.forEach((v, k) => { own[k] = v ?? says!.says[k]; });
     for (const l of says.lines) if (!lines.includes(l)) lines.push(l);
   }

@@ -19,6 +19,7 @@ import { protection } from '../src/document/protect';
 import { revText } from '../src/document/revisions';
 import { tableToText } from '../src/document/table-convert';
 import { readOdt, zipFiles } from '../src/io/odt';
+import { htmlToRich } from '../src/text/html';
 import { readDocx } from '../src/io/docx';
 import type { TableData, TextRun } from '../src/model';
 
@@ -105,4 +106,9 @@ it('a table in an OpenDocument header is as tall as the styles its cells and row
   expect(top('table:default-cell-style-name="c"', '')).toBeCloseTo(line + 10, 1);
   expect(top('table:style-name="r2"', '')).toBe(36 + 40);
   expect(top('table:style-name="round"', '')).toBe(line);
+});
+
+it('pasted text struck through as Word names it is struck through, once or twice', () => {
+  const got = htmlToRich('<p><span style="text-line-through:single">a</span><span style="text-line-through:double">b</span><span style="text-line-through:none">c</span><span style="text-decoration:line-through;text-decoration-style:double">d</span></p>')!.runs;
+  expect(got.map((r) => [r.text, !!r.strike, !!r.dstrike])).toEqual([['a', true, false], ['b', true, true], ['c', false, false], ['d', true, true]]);
 });
