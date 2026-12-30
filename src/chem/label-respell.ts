@@ -71,12 +71,29 @@ export function respelledGroup(label: string, ext: number): string | null {
 /** An acetate or benzoate of a metal, tin or silicon written from its other oxygen, Me3SnOOCMe. */
 const ACETATE_O_FIRST = /^(.{0,40}(?:Sn|Pb|Hg|Tl|Ag|Cu|Zn|Cd|Pd|Pt|Na|K|Li|Si|Cs))OOC(Me|Et|Ph|CH3|CF3|C6H5|tBu|iPr|nPr|nBu)$/;
 
+/** A phenylene's ring with its other group's position after a hyphen, inside brackets: (C6H4Me-4). */
+const GROUP_THEN_PLACE = /\(C6H4((?:Me|Et|Ph|OMe|OEt|OH|NH2|NMe2|NO2|CN|CF3|OCF3|F|Cl|Br|I|SMe|CO2Me|CO2H|SO3H|SO3|SO3Na|[inst]-?Pr|[inst]-?Bu|SiMe3))-([2-4]|[omp])\)/g;
+/** One group, a position before it and hyphens on both sides of the ring, with more of the label after it: 4-Me-C6H4-SO2. */
+const HYPHENED_RING = /(^|\()([2-4]|[omp])-((?:Me|Et|Ph|MeO|EtO|HO|H2N|Me2N|O2N|NO2|NC|CN|CF3|F3C|CF3O|F|Cl|Br|I|MeS|MeO2C|HO2C|[inst]-?Pr|[inst]-?Bu|Me3Si))-C6H4-(?=[A-Z])/g;
+const PLACES: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { o: '2', m: '3', p: '4' });
+
+/** Such aryl groups as the label reader reads them, P(C6H4-4-Me)3 for P(C6H4Me-4)3 and 4-MeC6H4SO2 for 4-Me-C6H4-SO2; any other label as it is. */
+export function arylPlaces(label: string): string {
+  if (label.length > 100 || !label.includes('C6H4')) return label;
+  const own = label.replace(GROUP_THEN_PLACE, (_all, group: string, place: string) => `(C6H4-${PLACES[place] ?? place}-${group})`).replace(HYPHENED_RING, '$1$2-$3C6H4');
+  // (the ring alone in its brackets)
+  const alone = /^\(C6H4-(\d)-([A-Za-z\d-]{1,6})\)$/.exec(own);
+  return alone ? `C6H4-${alone[1]}-${alone[2]}` : own;
+}
+
 /** The same compound as the label reader reads it, (COCl)2 for (ClOC)2; null for any other label. */
 export function respelled(label: string): string | null {
   if (label.length > 60) return null;
   // (two groups in square brackets on an N, [Me3Si]2NLi)
   const boxed = /^\[(Ph3P|Me3Si|Et3Si)\]2N([+⁺]|Li|Na|K)?$/.exec(label);
   if (boxed) return `(${boxed[1]})2N${boxed[2] ?? ''}`;
+  const porphyrin = /^H2\((TPP)\)$/.exec(label);
+  if (porphyrin) return 'H2TPP';
   const hyphened = HYPHENED.exec(label);
   if (hyphened) return hyphened[1] ? hyphened[1] + hyphened[2] : hyphened[3] + hyphened[4];
   // (a glyme after a dot, on its metal; another compound after a dot is beside this one, readSpecies)

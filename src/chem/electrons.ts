@@ -1361,6 +1361,8 @@ export function countSaltElectrons(doc: Doc, atoms: Iterable<number>, typedIons 
 }
 
 /** Said of a metal whose label the count and the structure take apart differently (countedAsDrawn). */
+/** A metal's oxide with four oxygens or more, WO4. */
+const BARE_OXIDE = /^[A-Z][a-z]?O[4-9]$/;
 const READ_TWO_WAYS = 'The ligands of this label can be read in more than one way. Put each ligand in parentheses.';
 /** Said of a metal that a nitrosyl over four or more gives no electron. */
 const NO_ELECTRON_HERE = 'A nitrosyl over more than three metals gives its three electrons to three of them, and none here.';
@@ -1406,6 +1408,8 @@ function countedAsDrawn(a: Atom, parts: LabelParts, drawnBonds: number): boolean
   // carboxylate or hydroperoxide, (PPh3)2ClFeTPPO2CMe)
   if (parts.ligands.includes('OT') && /[^(]OT[A-Z]/.test(text)) return false;
   if (parts.ligands.filter((x) => x === 'TPPO').length > (text.match(/\(TPPO\)/g) ?? []).length && /TPPO2(?:H(?!\d)|C(?:Me|Et|Ph|Bn|[nist]?(?:Bu|Pr)|Br|[HCFI\d(]))/.test(text)) return false;
+  // (an oxide of a metal that has no such oxide, WO4 or FeO4 without its charge: not read as a structure, so with no count either)
+  if (!a.charge && !drawnBonds && BARE_OXIDE.test(text) && !labelGraph(text, 0)) return false;
   if (!SPLIT_OTHERWISE.test(text)) return true;
   let label = a.label.replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)); // (lowered counts as plain digits)
   if (parts.counter.length) {
@@ -1745,7 +1749,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         if (lead === null) continue;
         z = lead;
         notes.get(m)!.push(`The label ${a.label} isn't read for its ligands${unclearCharge(a) ? ' or its charge' : ''}.${chargeAt(m) ? ' The oxidation state and the count are those of the metal with the complex\'s charge and no ligands from the label.' : ''}`);
-        if (own) notes.get(m)!.push(READ_TWO_WAYS);
+        if (own && !BARE_OXIDE.test(text)) notes.get(m)!.push(READ_TWO_WAYS);
       }
       metalZ.set(m, z);
       // (the complex has the charge opposite to its counterions', unless one is given beside the label)
