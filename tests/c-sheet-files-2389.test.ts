@@ -196,7 +196,7 @@ describe('an old Excel file (.xls)', () => {
     expect(book.sheet.cell(0, 0)?.input).toBe('=__RUN1*2');
     expect(book.sheet.value(0, 0)).toBe(14);
     expect(book.names.map((n) => [n.name, n.formula])).toEqual([['__RUN1', '=7'], ['_run1', '=9'], ['Dose', '=__RUN1']]);
-    expect(warnings.join(' ')).toContain('RUN1 is __RUN1');
+    expect(warnings.join(' ')).toContain('RUN1 is now __RUN1');
     // (a name of each sheet: the same new one for both, as they had one)
     const two = readXls(file([...NAME('RUN1', 1, INT(7)), ...NAME('RUN1', 2, INT(9))], [[...BOF(0x10), ...FORMULA(0, 7, USE(1)), ...EOF], [...BOF(0x10), ...FORMULA(0, 9, USE(2)), ...EOF]])).book;
     expect(two.sheets.map((s) => [s.cell(0, 0)?.input, s.value(0, 0)])).toEqual([['=_RUN1', 7], ['=_RUN1', 9]]);
