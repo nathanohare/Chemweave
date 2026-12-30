@@ -563,12 +563,19 @@ function chainGoesOn(text: string): boolean {
 export const namedBipyridine = (label: string): string => (!label.includes('bpy') || label.length > 200 ? label
   : label.replace(/4,4['′’]-?(?:(Me2|\(Me\)2|\(CH3\)2)|t-?Bu2|\(t-?Bu\)2)-?bpy(?![a-z])/g, (_all, methyl: string | undefined) => (methyl ? 'dmbpy' : 'dtbbpy')).replace(/(^|\()t-?Bu2-?bpy(?![a-z])/g, '$1dtbbpy'));
 
+/**
+ * The saturated carbenes SIMes and SIPr by those names where they are written as IMes and IPr with two hydrogens on the ring, H2IMes and
+ * IMesH2. Not where the H2 is another atom's: CH2IMes, NH2IPr, IMesH2O.
+ */
+const saturatedCarbene = (label: string): string => (!/H2I(?:Mes|Pr)|I(?:Mes|Pr)H2/.test(label) ? label
+  : label.replace(/(^|[^A-Za-z])H2I(Mes|Pr)(?![a-z])/g, '$1SI$2').replace(/(^|[^S])I(Mes|Pr)H2(?![\dON])/g, '$1SI$2'));
+
 /** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
 export function metalFormula(label: string): string {
   // (asked several times for every label each time a drawing is read: kept, of the very long ones only the last)
   let t = spelled.get(label);
   if (t === undefined) {
-    t = spellMetal(looseLigands(namedBipyridine(label)));
+    t = spellMetal(looseLigands(saturatedCarbene(namedBipyridine(label))));
     if (spelled.size >= 5000) spelled.clear();
     if (label.length > 200) { for (const long of spelled.keys()) if (long.length > 200) { spelled.delete(long); break; } }
     spelled.set(label, t);
