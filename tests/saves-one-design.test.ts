@@ -66,7 +66,7 @@ describe('one place for every save', () => {
     expect([await first, await second, wrote]).toEqual(['saved', 'saved', ['/b']]);
     const held = d.save(tab, '/b', 2);
     await settle();
-    d.saves.letGo(tab);
+    d.saves.letGo(tab, at('/b'));
     d.going[0].end();
     expect([await held, tab.holds]).toEqual(['passed over', 1]);
   });
@@ -76,27 +76,56 @@ describe('one place for every save', () => {
     expect(await Promise.all(all)).toEqual(['saved', 'saved', 'saved']);
     expect([d.disk.get('/a'), tab.holds, d.most()]).toEqual([3, 3, 1]);
   });
-  it('changes nothing, and says nothing, for a tab closed meanwhile', async () => {
+  it('leaves a tab as it is when the file it gave up is written, and still saves it elsewhere', async () => {
     const d = drive(), tab = { file: '', holds: 0 };
     void d.save(tab, '/a', 1);
-    void d.save(tab, '/b', 2);
     await past();
-    d.saves.letGo(tab, true);
-    d.going[0].fail();
+    void d.save(tab, '/b', 2);
+    await settle();
+    d.saves.letGo(tab, at('/a'));
     d.going[0].end();
     await settle();
-    expect([tab, d.said]).toEqual([{ file: '', holds: 0 }, []]);
+    expect(tab).toEqual({ file: '', holds: 0 });
+    d.going[0].end();
+    await settle();
+    expect(tab).toEqual({ file: '/b', holds: 2 });
+  });
+  it('is no longer saving once a later save has given the tab its file, and still says that the first failed', async () => {
+    const d = drive(), tab = { file: '', holds: 0 };
+    void d.save(tab, '/a', 1);
+    await past();
+    expect(d.saves.isSaving(tab)).toBe(true);
+    void d.save(tab, '/b', 2);
+    await settle();
+    d.going[1].end();
+    await settle();
+    expect([d.saves.isSaving(tab), d.saves.end(tab), d.saves.isLate(at('/a'))]).toEqual([false, null, true]);
+    d.going[0].fail();
+    await settle();
+    expect([d.said, tab.file]).toEqual([['/a'], '/b']);
+  });
+  it('asks the browser whether two handles are one file with a limit', async () => {
+    const saves = new Saves(), dead = () => ({ name: 'a', isSameEntry: () => new Promise(() => {}) }) as unknown as FileHandle;
+    const save = (ref: FileRef, write: () => Promise<void>) => saves.save({ owner: {}, ref, ms: MS, prepare: () => 1, write, apply: () => {}, failed: () => {} });
+    void save({ kind: 'handle', handle: dead() }, () => new Promise(() => {}));
+    const second = save({ kind: 'handle', handle: dead() }, async () => {}), other = save(at('/a'), async () => {});
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await Promise.all([second, other])).toEqual(['saved', 'saved']);
   });
   it('goes on for another window that took over from the tab', async () => {
     const d = drive(), tab = { file: '', holds: 0 }, next = { file: '', holds: 0 };
     void d.save(tab, '/a', 1);
     await past();
     d.saves.handOver(tab, next);
-    d.saves.letGo(tab, true);
     expect(d.saves.isSaving(next)).toBe(true);
+    // (a save of the window that took over counts as a later one of the same document)
+    void d.save(next, '/b', 2);
+    await settle();
+    d.going[1].end();
+    await settle();
     d.going[0].end();
     await settle();
-    expect(tab.file).toBe('/a');
+    expect([tab.file, next.file]).toEqual(['', '/b']);
   });
   it('waits for the writes under way as Chemweave closes, and for one that has not ended only once', async () => {
     const d = drive(), quick = { file: '', holds: 0 }, slow = { file: '', holds: 0 }, skip = new Set<object>();
@@ -125,33 +154,31 @@ describe('one place for every save', () => {
   });
 });
 
-describe('any order of saves, slow drives, closing and other windows', () => {
+describe('any order of saves, slow drives and files given up', () => {
   /** A repeatable run of numbers from 0 to 1 (mulberry32). */
   const numbers = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   it('never writes one file twice at once, never takes a tab back to an older save, and always ends', async () => {
     for (let seed = 1; seed <= 300; seed++) {
       const r = numbers(seed), pick = (n: number) => Math.floor(r() * n), d = drive(), log: string[] = [];
-      const tabs = [0, 1].map(() => ({ file: '', holds: 0, gone: false, newest: 0 })), ends: Promise<SaveEnd>[] = [];
+      const by = new Map<number, Tab>(), given = new Set<number>(), tabs = [0, 1].map(() => ({ file: '', holds: 0, newest: 0 })), ends: Promise<SaveEnd>[] = [];
       let n = 0;
-      const landed = (what: number) => { for (const t of tabs) if (t.holds === what && !t.gone) { expect(what, `seed ${seed}: ${log.join(' ')}`).toBeGreaterThanOrEqual(t.newest); t.newest = what; } };
+      const landed = (what: number) => { for (const t of tabs) if (t.holds === what) { expect(given.has(what), `seed ${seed}: ${log.join(' ')}`).toBe(false); expect(what, `seed ${seed}: ${log.join(' ')}`).toBeGreaterThanOrEqual(t.newest); t.newest = what; } };
       for (let step = 0; step < 25; step++) {
         const t = tabs[pick(2)], path = `/${'ab'[pick(2)]}`, was = JSON.stringify(tabs.map((x) => [x.file, x.holds]));
         switch (pick(6)) {
-          case 0: case 1: ends.push(d.save(t, path, ++n)); log.push(`save${n}${path}`); break;
+          case 0: case 1: by.set(++n, t); ends.push(d.save(t, path, n)); log.push(`save${n}${path}`); break;
           case 2: if (d.going.length) { const g = d.going[pick(d.going.length)]; log.push(`land${g.what}`); g.end(); await settle(); landed(g.what); } break;
           case 3: if (d.going.length) { const g = d.going[pick(d.going.length)]; log.push(`fail${g.what}`); g.fail(); await settle(); expect(JSON.stringify(tabs.map((x) => [x.file, x.holds]))).toBe(was); } break;
           case 4: log.push('wait'); await past(); break;
-          default: if (r() < 0.3) { log.push('close'); d.saves.letGo(t, true); t.gone = true; } break;
+          default: if (r() < 0.5) { log.push(`giveup${path}`); d.saves.letGo(t, at(path)); d.going.filter((g) => g.path === path && by.get(g.what) === t).forEach((g) => given.add(g.what)); } break;
         }
         await settle();
       }
-      const shut = tabs.map((t) => (t.gone ? t.file : null));
       // (every save tells its caller something, each no later than its turn, whatever the drive does)
       for (let i = 0; i < ends.length; i++) await past();
       expect((await Promise.all(ends)).length).toBe(ends.length);
       for (let i = 0; d.going.length && i < 60; i++) { d.going[0].end(); await settle(); }
       expect([d.going.length, d.saves.isSaving(tabs[0]), d.saves.isSaving(tabs[1]), d.most() <= 1], `seed ${seed}: ${log.join(' ')}`).toEqual([0, false, false, true]);
-      tabs.forEach((t, i) => { if (t.gone) expect(t.file).toBe(shut[i]); });
     }
   });
 });

@@ -1303,7 +1303,7 @@ export class Workspace {
       } while (still && under());
       if (!still) continue;
       released.add(main);
-      this.saves.letGo(main);
+      this.saves.letGo(main, main.ref);
       main.ref = { kind: 'none' };
       main.stamp = null;
       main.stampUnknown = false;
@@ -1953,8 +1953,6 @@ export class Workspace {
     if (heir) this.heirs.set(tab, heir);
     const i = this.tabs.indexOf(tab);
     if (i < 0) return;
-    // (a save of it that ends later has no tab to change)
-    if (!heir) this.saves.letGo(tab, true);
     this.discardedTabs.delete(tab);
     // a tab in the split screen: the split closes
     if (tab === this.pane) this.paneOut();
@@ -2159,7 +2157,7 @@ export class Workspace {
 
   /** The tab's file is no longer its own (Work on a Copy): a save to it still going on changes the tab no more. */
   letGoOfFile(tab: Tab): void {
-    this.saves.letGo(this.heirOf(tab));
+    this.saves.letGo(tab, tab.ref);
   }
 
   /** Whether Save writes straight back to the tab's file. */
@@ -2421,6 +2419,8 @@ export class Workspace {
       owner: tab, ms: this.slowAfter,
       ref: () => {
         if (ref !== null && name !== null) return ref;
+        // (a tab closed with Don't Save while this save waited: its file may be open and saved in another tab by now)
+        if (!this.tabs.includes(this.heirOf(tab))) return null;
         // a Save As that went first moved the tab to another file: Save follows it there, and AutoSave
         // only when it keeps that file saved (else it is dropped, and the changes stay unsaved)
         if (auto && !this.canAutoSave(tab)) return null;
@@ -2483,7 +2483,7 @@ export class Workspace {
         return { enc, formats };
       },
       write: async (made, to) => { await writeFile(to, as, made.enc.data, made.enc.type, { own: !!own, ...(own === 'new' ? { createNew: true } : {}) }); return { ...made, to }; },
-      apply: async ({ enc, formats, to }, { isCurrent }) => {
+      apply: async ({ enc, formats, to }, { isLate, isCurrent, isGivenUp }) => {
         // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
         if (tab.book && formats) formatsRead.set(tab.book, { ext: extensionOf(as), formats });
         if (!auto) { enc.note = saveNoteWith(enc.note, [...said, this.officeNoteFor(tab, as)]); this.autoTold.delete(tab); }
@@ -2498,7 +2498,8 @@ export class Workspace {
         // later saves of a ChemDraw file rewrite only what changed since this one (unless it changed while being written)
         if (enc.type === CDXML && this.countChanges(tab) === changes) adoptSaved(this.docOf(tab), enc.data as string);
         // (an earlier slow save may have given it another file meanwhile)
-        was = tab.ref;
+        // (nor does a tab closed meanwhile have a lock to move to the new file: keeper.ts saved)
+        was = this.tabs.includes(this.heirOf(tab)) ? tab.ref : to;
         if (!drawing) {
           tab.savedEdits = edits;
           tab.dirty = editsNow() !== edits;
@@ -2518,12 +2519,14 @@ export class Workspace {
         tab.savedHow = how;
         // (the file is written: a drive that stops answering now leaves it unchecked, as one that can't tell)
         const stamp = await inTime(stampOf(to), this.slowAfter, '').catch(() => null);
+        // (another save gave the tab its file meanwhile)
+        if (!isCurrent() && !isGivenUp()) { isMoved = true; return; }
         if (!isCurrent()) {
           // (nor is the copy said to be saved, or to hold what the file does)
           if (tab.savedAt === at) Object.assign(tab, { savedAt, savedHow });
           Object.assign(tab, { ketJson, wordInside, macrosLeftOut });
           isMoved = true;
-          if (this.tabs.includes(this.heirOf(tab))) saidMoved();
+          if (this.tabs.includes(this.heirOf(tab)) && (!isLate || this.heirOf(tab).ref.kind === 'none')) saidMoved();
           return;
         }
         tab.stamp = stamp;
@@ -2539,18 +2542,19 @@ export class Workspace {
         this.hooks.changed();
         if (!auto) this.hooks.flash((to.kind === 'none' ? `Downloaded ${as}` : to.kind === 'embedded' ? `Put the drawing back in ${to.doc || to.app}` : `Saved ${as}`) + enc.note, enc.note ? 8000 : 3500);
       },
-      failed: async (e, { isLate }) => {
+      failed: async (e, { isLate, isCurrent }) => {
         if (e instanceof LentNow) {
           if (!auto) this.hooks.flash(`${tab.name} was not saved: finish the structure being drawn first (Apply or Cancel), then save.`, 7000);
           return;
         }
         if (own === 'new' && !isLate && fileThereAlready(e)) { kept = e; return; }
         const msg = `Could not save ${as}: ${e instanceof Error ? e.message : String(e)}`;
-        if (auto) this.hooks.autoSaveFailed?.(this.heirOf(tab), msg);
+        // (AutoSave's own is nothing to a tab that is closed, or has another file since)
+        if (auto) { if (isCurrent && this.tabs.includes(this.heirOf(tab))) this.hooks.autoSaveFailed?.(this.heirOf(tab), msg); }
         else await showError(msg);
       },
-      // (a slow one, when the tab has a file from a later save, is over without a word)
-      passed: ({ isLate }) => { const t = this.heirOf(tab); if (this.tabs.includes(t) && (!isLate || t.ref.kind === 'none')) saidMoved(); },
+      // (one whose tab has a file from a later save is over without a word)
+      passed: ({ isLate, isGivenUp }) => { const t = this.heirOf(tab); if (isGivenUp && this.tabs.includes(t) && (!isLate || t.ref.kind === 'none')) saidMoved(); },
       over: () => { if (begun) this.hooks.written?.(tab, begun); },
     });
     if (kept) throw kept;

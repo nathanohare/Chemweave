@@ -181,6 +181,19 @@ const calleeText = (c: ts.CallExpression, sf: ts.SourceFile): string => c.expres
 
 export const RAW_FORMS: RawForm[] = [
   {
+    use: 'Saves (src/keep/saves.ts)',
+    what: 'writeFile() outside the `write` step of a save of it',
+    // (the SI project saves of src/main.ts come with the next part, coordinators #2880)
+    scope: ['src/workspace.ts'],
+    isRaw: (n) => {
+      if (!ts.isCallExpression(n) || !ts.isIdentifier(n.expression) || n.expression.text !== 'writeFile') return false;
+      for (let p: ts.Node = n.parent; p; p = p.parent) if (ts.isPropertyAssignment(p) && p.name.getText() === 'write') return false;
+      return true;
+    },
+    known: {},
+    why: 'each way of saving had its own guards for a drive that stops answering, and each fix left the same gap in the others (coordinators #2877, #2878, #2880)',
+  },
+  {
     use: 'structureMover (src/chem/move-structure.ts; repeatBracketsOf for a mover of its own)',
     what: 'doc.moveAtoms() on a whole structure, which leaves its repeat brackets behind',
     scope: ['src/'],

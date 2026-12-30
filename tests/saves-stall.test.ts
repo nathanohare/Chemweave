@@ -30,7 +30,8 @@ vi.mock('@tauri-apps/api/core', () => ({
     } finally { if (writing) writes.set(path, writes.get(path)! - 1); }
   },
 }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ message: async () => "Don't Save", ask: async () => false }));
+const said: string[] = [];
+vi.mock('@tauri-apps/plugin-dialog', () => ({ message: async (m: string) => { said.push(m); return "Don't Save"; }, ask: async () => false }));
 
 import { writeCdxml } from '../src/io/cdxml-write';
 import type { FileRef } from '../src/io/files';
@@ -47,11 +48,11 @@ afterEach(() => { vi.useRealTimers(); document.body.innerHTML = ''; });
 
 /** A drawing open from a share, with a change not saved, its workspace and a real keeper. */
 async function setUp() {
-  disk.clear(); writes.clear(); calls = []; stall = -1; go = null; most = 0;
-  const host = new Doc();
+  disk.clear(); writes.clear(); calls = []; stall = -1; go = null; most = 0; said.length = 0;
+  const host = new Doc(), flashes: string[] = [];
   let keeper!: Keeper;
   const ws = new Workspace(host, {
-    leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {}, measure,
+    leave: () => {}, enter: () => {}, changed: () => {}, flash: (m: string) => { flashes.push(m); }, measure,
     beforeWrite: (t: Tab, r: FileRef, n: string, h: 'saved' | 'autosaved') => keeper.beforeWrite(t, r, n, h), written: (t: Tab, r?: FileRef) => keeper.written(t, r),
     saved: (t: Tab, d: Uint8Array, h: 'saved' | 'autosaved', was: FileRef) => keeper.saved(t, d, h, was), autoSaveFailed: (t: Tab, m: string) => keeper.autoSaveFailed(t, m),
   } as unknown as WorkspaceHooks);
@@ -63,7 +64,7 @@ async function setUp() {
   const to = (path: string) => (ws as unknown as { writeTo(t: Tab, r: FileRef, n: string): Promise<boolean> }).writeTo(tab, { kind: 'path', path }, path.split('/').pop()!);
   const tab = ws.active;
   calls = [];
-  return { ws, tab, change, to };
+  return { ws, tab, change, to, keeper, flashes };
 }
 type World = Awaited<ReturnType<typeof setUp>>;
 const ways: Record<string, (w: World) => Promise<unknown>> = {
@@ -91,8 +92,9 @@ const meanwhile: Record<string, (w: World) => Promise<() => void>> = {
     void w.ws.close(w.tab).then((v) => { got = v; });
     await vi.advanceTimersByTimeAsync(LONG);
     expect(got).toBe(true);
-    const was = state(w.tab);
-    return () => { expect(state(w.tab)).toBe(was); };
+    // (what it was still writing is said to be saved, or not; no lock is taken for a tab that is closed)
+    calls = [];
+    return () => { expect(calls.filter((c) => c.startsWith('write_') && c.includes('.~')).join('; ')).toBe(''); };
   },
   'another Save and AutoSave': async (w) => {
     w.change(60);
@@ -129,4 +131,93 @@ describe('a drive that stops answering at any one thing', () => {
       }
     });
   }
+});
+
+/** Holds the `cmd` on `path` that comes next. */
+async function holdNext(w: World, cmd: string, run: () => Promise<unknown>): Promise<() => unknown> {
+  let got: unknown = 'waiting';
+  calls = [];
+  stall = -1;
+  const real = calls.push.bind(calls);
+  calls.push = (...c: string[]) => { const n = real(...c); if (stall < 0 && c[0].startsWith(cmd)) stall = n - 1; return n; };
+  void run().then((v) => { got = v; }, (e) => { got = e; });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(stall).toBeGreaterThanOrEqual(0);
+  return () => got;
+}
+
+describe('what a tab is told of a save that a slow drive held', () => {
+  it('is not saving any more once it was saved elsewhere, so its new file is looked after', async () => {
+    const w = await setUp();
+    await holdNext(w, 'write_', () => w.ws.save(w.tab));
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(w.ws.saving(w.tab)).toBe(true);
+    const saved = w.to('/home/b.cdxml');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([await saved, w.ws.saving(w.tab)]).toEqual([true, false]);
+  });
+  it('is written, and said, when its tab was closed while it waited for its turn', async () => {
+    const w = await setUp();
+    await holdNext(w, 'write_', () => w.ws.save(w.tab));
+    const copy = w.to('/home/copy.cdxml');
+    w.tab.dirty = false;
+    const closed = w.ws.close(w.tab);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(await closed).toBe(true);
+    go!('ends');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([await copy, disk.has('/home/copy.cdxml'), w.flashes.includes('Saved copy.cdxml')]).toEqual([true, true, true]);
+  });
+  it('is not written when its tab was closed with Don’t Save while it waited for the file it already had', async () => {
+    const w = await setUp();
+    await holdNext(w, 'write_', () => w.ws.save(w.tab));
+    w.change(60);
+    const second = w.ws.save(w.tab);
+    void w.ws.close(w.tab);
+    await vi.advanceTimersByTimeAsync(11_000);
+    calls = [];
+    go!('ends');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([await second, calls.filter((c) => c.startsWith('write_') && !c.includes('.~'))]).toEqual([false, []]);
+  });
+  it('is said to have failed when its tab was closed', async () => {
+    const w = await setUp();
+    await holdNext(w, 'write_', () => w.to('/home/copy.cdxml'));
+    w.tab.dirty = false;
+    void w.ws.close(w.tab);
+    await vi.advanceTimersByTimeAsync(11_000);
+    go!('fails');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(said).toEqual(['Could not save copy.cdxml: gone']);
+  });
+  for (const cmd of ['read_binary_file /home/b.cdxml', 'write_text_file /home/b.cdxml']) it(`goes on to the other file chosen when Work on a Copy is clicked meanwhile (at ${cmd})`, async () => {
+    const w = await setUp();
+    disk.set('/home/b.cdxml', { data: drawing(3), modified: 7 });
+    const got = await holdNext(w, cmd, () => w.to('/home/b.cdxml'));
+    (w.keeper as unknown as { workOnCopy(t: Tab): void }).workOnCopy(w.tab);
+    go!('ends');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([got(), w.tab.ref, w.tab.dirty]).toEqual([true, { kind: 'path', path: '/home/b.cdxml' }, false]);
+  });
+  it('leaves the copy a copy when Work on a Copy is clicked while its own file is written', async () => {
+    const w = await setUp(), got = await holdNext(w, 'write_', () => w.ws.save(w.tab));
+    (w.keeper as unknown as { workOnCopy(t: Tab): void }).workOnCopy(w.tab);
+    go!('ends');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([got(), w.tab.ref.kind, w.tab.dirty]).toEqual([false, 'none', true]);
+    expect(w.flashes.join()).toContain('when the copy was made');
+  });
+  it('is not called a copy when another save gave the tab its file while its own was looked at', async () => {
+    const w = await setUp();
+    await holdNext(w, 'write_', () => w.ws.save(w.tab));
+    await vi.advanceTimersByTimeAsync(31_000);
+    const ends = go!;
+    stall = calls.length;
+    ends('ends');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls[stall]).toContain('file_stamp');
+    void w.to('/home/b.cdxml');
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect([w.tab.name, w.tab.dirty, w.flashes.join().includes('copy was made')]).toEqual(['b.cdxml', false, false]);
+  });
 });
