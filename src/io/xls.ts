@@ -666,6 +666,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
           const book = u16(d, 2 + 6 * k), first = i16(d, 4 + 6 * k), last = i16(d, 6 + 6 * k);
           xtiRaw.push({ book, first, last });
         }
+        // (one that ends before the entries it says it has: those are sheets not known, and the next record's keep their numbers)
+        for (let k = Math.max(0, Math.floor((d.length - 2) / 6)), n = Math.min(u16(d, 0), k + MAX_XTI - xtiRaw.length); k < n; k++) xtiRaw.push({ book: 0, first: -1, last: -1 }); // bounded: MAX_XTI
         break;
       case R.NAME: {
         if (!biff8) break;
@@ -1009,7 +1011,11 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         definedAt.add(i);
       } catch (e) {
         // a name this program can't read is left out
-        if (e instanceof Unreadable && e.message === NO_ROOM) longNames++;
+        if (!(e instanceof Unreadable) || e.message !== NO_ROOM) continue;
+        longNames++;
+        // (a sheet's own name left out: its cells would read the workbook's name of the same words, another value, without a word)
+        const local = n.itab ? tabs[n.itab - 1] : undefined, name = world.names[i].toLowerCase();
+        if (local !== undefined && nameRecs.some((x, j) => !x.itab && world.names[j]?.toLowerCase() === name)) defined.push({ name: world.names[i], formula: '=#N/A', sheet: book.sheets[local] });
       }
     }
     if (defined.length) book.setNames(defined);

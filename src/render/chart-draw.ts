@@ -971,15 +971,18 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
+    // (a log x axis has no place for the line at 0 or less: from the power of ten under the points on it)
+    const from = xy && chart.x.log && !(a > 0) ? Math.pow(10, Math.floor(Math.log10(least(xs.filter((x) => x > 0))))) : a;
+    if (!(from <= b)) return;
     const side = onRight(i) ? 'r' : 'l';
     // (a curve that only touches 0 is no more than rounding above it: no power of ten for a log axis to reach; an exponential or a power only comes near 0)
-    const least0 = logSide[side] && (f.kind === 'linear' || f.kind === 'log' || f.kind.startsWith('poly')) ? 1e-9 * data[i].ys.reduce((m, y, j) => (Number.isFinite(y) && placed(data[i], j) ? Math.max(m, Math.abs(y)) : m), 0) : 0;
-    for (const x of [a, ...turns(i, a, b), b]) { const v = lift(i, x, fitAt(f, x)); if (!(v > 0 && v <= least0)) grow(v, side); }
+    const least0 = logSide[side] && (f.kind === 'linear' || f.kind === 'log' || f.kind.startsWith('poly')) ? (f.kind.startsWith('poly') ? 1e-9 : 1e-12) * data[i].ys.reduce((m, y, j) => (Number.isFinite(y) && placed(data[i], j) ? Math.max(m, Math.abs(y)) : m), 0) : 0;
+    for (const x of [from, ...turns(i, from, b), b]) { const v = lift(i, x, fitAt(f, x)); if (!(v > 0 && v <= least0)) grow(v, side); }
     // (a polynomial can turn between two points, or where it is carried on past them: the axis reaches its peak, unless it runs far away from the rest there)
     // (on a log axis as far away as that on it; on a stacked chart what is under the curve moves its peak: found among points along it)
     const scale = (v: number) => (logSide[side] ? Math.log10(v) : v), low = scale(lim[side][0]), high = scale(lim[side][1]), span = high - low || Math.abs(high) || 1;
     let peak = 0;
-    if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, a, b), ...(bases ? Array.from({ length: 79 }, (_, k) => a + ((b - a) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (!none[side] && at >= low - span && at <= high + span) grow(v, side); else if (none[side] && v > peak && Number.isFinite(v)) peak = v; }
+    if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, from, b), ...(bases ? Array.from({ length: 79 }, (_, k) => from + ((b - from) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (!none[side] && at >= low - span && at <= high + span) grow(v, side); else if (none[side] && v > peak && Number.isFinite(v)) peak = v; }
     if (peak > least0) grow(peak, side);
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
@@ -1503,10 +1506,14 @@ const pathKey = (path: string[]): string => path.slice(path.findIndex((t) => t))
 /** Labels one after another on one line, drawn as their cells show them (a formula's numbers lowered) where one has something to lower or raise. */
 function oneLine(labels: string[], looks: LabelLooks): string {
   const path = labels.filter(Boolean), line = path.join(' ');
-  if (path.length > 1 && !looks.cells.has(line) && path.some((t) => looks.cells.has(t))) {
-    looks.cells.set(line, path.flatMap((t, i): Piece[] => [...(i ? [{ text: ' ', pos: 'base' as const }] : []), ...(looks.cells.get(t) ?? [{ text: t, pos: 'base' as const }])]));
-  }
-  return line;
+  if (path.length < 2 || !looks.cells.size) return line;
+  const pieces = path.flatMap((t, i): Piece[] => [...(i ? [{ text: ' ', pos: 'base' as const }] : []), ...(looks.cells.get(t) ?? [{ text: t, pos: 'base' as const }])]);
+  // (labels that read the same but are drawn differently, 'Run A' 'H₂O' and 'Run' 'A H2O': the second is known by a mark that isn't drawn)
+  const as = JSON.stringify(pieces);
+  let key = line;
+  while (looks.cells.has(key) && JSON.stringify(looks.cells.get(key)) !== as) key += '\u200b'; // bounded: one letter more for each look a line has
+  looks.cells.set(key, pieces);
+  return key;
 }
 
 /** Category labels with their outer levels' labels in front of them on one line (the labels of an axis set to show one level, c:noMultiLvlLbl). */

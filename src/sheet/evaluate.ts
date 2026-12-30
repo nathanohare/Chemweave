@@ -217,7 +217,8 @@ function evalNode(n: Node, host: EvalHost): Arg {
     }
     case 'neg': { const a = evalNode(n.x, host), one = oneOfArray(a); return valueFrom(unary(a, (x) => -x), one); }
     case 'pct': { const a = evalNode(n.x, host), one = oneOfArray(a); return valueFrom(unary(a, (x) => x / 100), one); }
-    case 'at': return intersect(evalNode(n.x, host), host);
+    // (one value of an array is a value, no array of one)
+    case 'at': { const a = intersect(evalNode(n.x, host), host); if (given === 'array') given = undefined; return a; }
     case 'arr': return plain(array(n.rows.map((r) => r.map((x) => scalar(evalNode(x, host))))));
     case 'bin': {
       const l = evalNode(n.l, host), one = oneOfArray(l), r = evalNode(n.r, host), either = oneOfArray(r) || one;
@@ -447,7 +448,7 @@ const text1 = (f: (s: string) => Value): Fn => (args) => {
 const is = (test: (v: Value) => boolean): Fn => (args) => test(scalar(args[0]));
 
 /** Straight-line statistics of known y's against known x's (SLOPE, INTERCEPT, RSQ, CORREL, STEYX, FORECAST). */
-const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: number; syy: number; sxy: number; past: (x: number) => number; my: number }) => Value, yArg = 0, xArg = 1): Fn => (args) => {
+const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: number; syy: number; sxy: number; past: (x: number) => number; my: number; near: (x: number) => number }) => Value, yArg = 0, xArg = 1): Fn => (args) => {
   const p = pairs(args[yArg], args[xArg]);
   if (isError(p)) return p;
   const { xs: ys, ys: xs, ns, n } = p;
@@ -462,7 +463,13 @@ const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: num
   // (values near 1E200: their squares are past the largest number, and 0 would pass for a slope)
   if (!Number.isFinite(sxx) || !Number.isFinite(sxy)) return ERR.num();
   const slope = sxy / sxx;
-  return f({ n, slope, intercept: my - slope * mx, sxx, syy, sxy, past, my });
+  // (the line's value at x, from the known point next to it: from the means, a value far smaller than they are is lost)
+  const near = (x: number): number => {
+    let k = 0;
+    for (let i = 1; i < xs.length; i++) if (Math.abs(xs[i] - x) < Math.abs(xs[k] - x)) k = i;
+    return ys[k] - (Y[k] - slope * X[k]) + slope * (x - xs[k]);
+  };
+  return f({ n, slope, intercept: my - slope * mx, sxx, syy, sxy, past, my, near });
 };
 
 /** AND (any = false) or OR (any = true) over the arguments: an error if any value is one, else whether none (AND) or some (OR) of them is as asked. */
@@ -496,7 +503,7 @@ const FUNCTIONS: Record<string, FnDef> = {
     fn: (args, host) => {
       const x = numArg(args, 0);
       if (isError(x)) return x;
-      return lineStat((p) => p.my + p.slope * p.past(x))([args[1], args[2]], host);
+      return lineStat((p) => { const v = p.my + p.slope * p.past(x); return Math.abs(v) < 1e-9 * Math.abs(p.my) ? p.near(x) : v; })([args[1], args[2]], host);
     },
   },
   SUM: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s) => s) },

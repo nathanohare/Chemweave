@@ -32,7 +32,9 @@ export function splitsNumber(runs: readonly DrawnRun[]): boolean {
  * drawing are a formula. A raised part of the unit alone, as in 1.05 g/cm³, leaves the number one.
  */
 export function lineCell(line: readonly DrawnRun[]): Cell | undefined {
-  const words = line.map((r) => r.text).join('');
+  const all = line.map((r) => r.text).join('');
+  // (a measurement with spaces round it is that measurement)
+  const words = readWithUnit(all.trim()) ? all.trim() : all;
   if (!words.trim()) return undefined;
   const runs: TextRun[] = line.filter((r) => r.text).map((r) => ({ text: r.text, ...look(r) }));
   // (some of it, that is: a 5 raised as a whole is a 5)

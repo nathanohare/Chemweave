@@ -57,7 +57,7 @@ import type { Query } from './query';
 import type { HammettResult } from '../chem/hammett-match';
 import { hasWildcard } from '../chem/formula';
 import { splitDigits } from '../text/digits';
-import { pushAll } from '../io/min-max';
+import { maxOf, minOf, pushAll } from '../io/min-max';
 
 export type BorderStyle = 'thin' | 'medium' | 'thick' | 'double' | 'dashed' | 'dotted';
 export interface Border { style: BorderStyle; color?: string }
@@ -459,7 +459,8 @@ type ValueField = 'merges' | 'extracts' | 'filter' | 'frozen' | 'split' | 'name'
 const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'excel', 'rangeStyles', 'lastSort']);
 
 /** A sort made: its block and the sort before it. */
-export interface SortMade extends Range { before: SortMade | null }
+export interface SortMade extends Range { id: number; /** The id of the sort before it (0: none). */ before: number }
+let sortsMade = 0;
 
 interface Change {
   sheet: Sheet | null; // null: the workbook's list of sheets, its names, theme or custom views
@@ -2953,7 +2954,7 @@ export class Sheet {
     };
     for (const p of this.followed) {
       if (p.column && axis === 'row') continue;
-      if (p.at) then.set(p, p.at); else then.delete(p);
+      if (p.at) { then.set(p, p.at); p.last = p.at; } else then.delete(p);
       p.at = was.has(p) ? was.get(p)! : p.at && back(p.at);
     }
   }
@@ -3413,7 +3414,9 @@ export class Sheet {
     const keyedLines = sparse ? keyed.filter((x) => !x.k.every(isEmpty)).map((x) => x.line).sort((a, b) => a - b) : [];
     const dest = keyed.map((x, i) => slot(!sparse || i < keyedLines.length ? i : keyedLines.length + rank(x.line) - under(keyedLines, x.line)));
     if (keyed.every((x, i) => x.line === dest[i])) return;
-    this.assign('lastSort', { ...r, before: this.lastSort });
+    // (only the lines from the first that moves to the last: one that stays where it is can still be cut)
+    const ends = keyed.flatMap((x, i) => (x.line === dest[i] ? [] : [x.line, dest[i]])), from = minOf(ends), to = maxOf(ends);
+    this.assign('lastSort', { ...r, ...(across ? { c1: from, c2: to } : { r1: from, r2: to }), id: ++sortsMade, before: this.lastSort?.id ?? 0 });
     const width = across ? r.r2 - r.r1 + 1 : r.c2 - r.c1 + 1;
     const at = (line: number, j: number): [number, number] => (across ? [r.r1 + j, line] : [line, r.c1 + j]);
     const blocks = keyed.map(({ line }) => {
