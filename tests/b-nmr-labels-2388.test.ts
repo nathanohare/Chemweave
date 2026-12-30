@@ -44,6 +44,7 @@ describe('Labels and literature values in typed NMR lists (coordinators #2388)',
   });
   it('a multiplicity before a bracket that starts with a label and a coupling is read', () => {
     read(`${H}4.12 q (OCH2, J = 7.1 Hz, 2H), 1.20 (s, 3H)`, [4.12, 1.2]);
+    for (const j of ['J(H,H)', '³J(H,H)', '3J(H-H)', 'JHH']) read(`${H}4.12 q (OCH2, ${j} = 7.1 Hz, 2H), 1.20 (t, 3H)`, [4.12, 1.2]);
     expect(parsePeakReport(`${H}4.12 q (OCH2, J = 7.1 Hz, 2H)`).lists[0].peaks[0]).toMatchObject({ mult: 'q', j: [7.1], n: 2 });
   });
   it('couplings with their own Hz before the J are read', () => {
@@ -57,6 +58,7 @@ describe('Labels and literature values in typed NMR lists (coordinators #2388)',
     read(`${C}170.5, 60.5; lit. δ 175.0, 61.0`, [170.5, 60.5]);
     // (a mass found after the list is no shift: ethyl benzoate, C9H10O2, [M+Na]⁺ 173.0573)
     read('13C NMR (101 MHz, CDCl3) lit. 166.6, 60.9, 14.3; HRMS calcd 173.0573, found: 173.0570', [166.6, 60.9, 14.3]);
+    for (const ms of ['ESI-MS calculated for C9H10O2Na 173.0573', 'MS (ESI) calculated 173.0573', 'LC-MS calcd 173.0573']) read(`13C NMR (101 MHz, CDCl3) lit. 166.6, 60.9, 14.3; ${ms}, found: 173.0570`, [166.6, 60.9, 14.3]);
   });
   it('a literature list of whole numbers with semicolons is left out', () => {
     read(`${C}170.5, 60.5; lit. 175; 61`, [170.5, 60.5]);
@@ -121,6 +123,10 @@ describe('Import SI and references (coordinators #2169, #2185, #2455)', () => {
     expect(c.values.ee).toEqual({ value: '99% ee' });
     expect(c.unrecognised).toEqual(['94% ee (Chiralpak AD-H) in starting material']);
     expect(compound('er 96:4 (SFC, OD-H) in the recovered starting material, er 99:1.').values.ee).toEqual({ value: '99:1 er' });
+    for (const of of ['in the recovered starting material 1a', 'of starting material 1a', 'for the starting material (S)-1a', 'in the starting material rac-12']) {
+      expect(compound(`94% ee (HPLC) ${of}.`).values.ee, of).toBeUndefined();
+      expect(compound(`94% ee (HPLC) ${of}, 99% ee product.`).values.ee, of).toEqual({ value: '99% ee' });
+    }
     expect(compound('99% ee (Chiralpak AD-H) in precursor-directed synthesis.').values.ee).toMatchObject({ value: '99% ee' });
   });
   it('a sign raised without braces or math signs has no caret left', () => {

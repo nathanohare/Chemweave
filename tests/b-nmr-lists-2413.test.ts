@@ -129,11 +129,17 @@ describe('Typed NMR lists (coordinators #2413)', () => {
   it('one number after “cf.” or “lit.” is no shift', () => {
     for (const remark of ['cf. 14.2', 'lit. 12']) carbon(`${remark}, Boc (80.1, 28.3)`, [80.1, 28.3]);
   });
+  it('what follows the literature\'s list stays apart from the list before it', () => {
+    const lit = 'lit. 13C NMR (101 MHz, CDCl3) δ 170.4, 14.5';
+    expect(check(`${C}170.0, 14.1; ${lit}; ${H}7.26 (s, 1H)`).shifts).toEqual([170, 14.1, 7.26]);
+    expect(check(`13C NMR (101 MHz, CDCl3) δ 58.4, 18.3; lit. 13C NMR (101 MHz, CDCl3) δ 58.9, 18.6\n${H}7.26 (s, 1H)`).shifts).toEqual([58.4, 18.3, 7.26]);
+    for (const rest of ['; IR (neat) 1740 cm-1', '; HRMS (ESI) m/z calcd for C9H10O2Na 173.0573, found 173.0570', '. IR (neat) 1740 cm-1']) read(`${C}170.0, 14.1; ${lit}${rest}`, [170, 14.1]);
+  });
   it('the literature’s own list after the measured one is left out', () => {
     read(`${C}170.0, 14.1; cf. lit. ${C}170.4, 14.5`, [170, 14.1]);
     // (all of it, with a “;”, a line's end, a reference or a journal in it, and other data after it)
     for (const lit of ['lit. 13C NMR (101 MHz; CDCl3) δ 170.4; 60.9; 14.5.', 'cf. lit. 13C NMR (101 MHz, CDCl3): δ 170.4, 60.5,\n21.0, 14.5', 'lit. 13C NMR (ref. 12): δ 170.4, 162.3 (d; J = 245 Hz), 14.5 (ref. 12).',
-      'lit. 13C NMR (J. Org. Chem. 2010, 75, 1234) δ 170.4, 14.5.', 'lit. ¹³C NMR (101 MHz, CDCl3) δ 170.4, 14.5']) read(`${C}170.0, 14.1; ${lit}`, [170, 14.1]);
+      'lit. 13C NMR (J. Org. Chem. 2010, 75, 1234) δ 170.4, 14.5.', 'lit. 13C NMR, J. Org. Chem. 2010, 75, 1234, δ 170.4, 60.9, 14.5.', 'lit. 13C NMR, Angew. Chem. Int. Ed. 2011, 50, 1234, δ 170.4, 60.9, 14.5.', 'lit. ¹³C NMR (101 MHz, CDCl3) δ 170.4, 14.5']) read(`${C}170.0, 14.1; ${lit}`, [170, 14.1]);
     read(`${H}7.26 (s, 1H); lit. 1H NMR (400 MHz, CDCl3) δ 7.30 (s, 1H); 1.25 (s, 3H). ${C}170.0, 14.1`, [7.26, 170, 14.1]);
   });
   it('a reference’s shift after a list is no shift of it', () => {
@@ -154,6 +160,6 @@ describe('Typed NMR lists (coordinators #2413)', () => {
     carbon('OMe (3.80)', [], ofC('OMe (3.80)'));
   });
   it('counts and ratios in brackets are not named as unread shifts', () => {
-    for (const item of ['carbons (12)', 'rotamers (85, 15)', 'C(CH3)3 (9)']) carbon(item, []);
+    for (const item of ['carbons (12)', 'mixture of rotamers (80.0/20.0)', 'mixture of diastereomers (75.0/25.0)', 'rotamers (85, 15)', 'C(CH3)3 (9)']) carbon(item, []);
   });
 });

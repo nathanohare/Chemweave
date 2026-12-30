@@ -1132,13 +1132,13 @@ function readMp(textIn: string): { value: Values; left: string } {
   // 2H2O at 120 °C, melts at 210 °C", nor is the 2 of "2H2O": what was read past stays with the text no box holds)
   const start = /^\s?(?:m\.?\s?p\.?|melting\s+point)?[\s:=.,]*/i.exec(text)![0].length;
   const pattern = rx('(?:(?P<limit>[<>]=|[<>≤≥])\\s?)?(?P<s1>[-−–])?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–](?=\\d))?(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?');
-  let m = search(pattern, text), from = start, seen = start, denied = false, lost = false;
+  let m = search(pattern, text), from = start, seen = start, denied = false, lost = false, last: { v: string; unit: string; end: number } | null = null;
   for (let k = 0; m && k < 40; k++) { // bounded: 40 numbers
     const before = text.slice(Math.max(from, m.index - 200), m.index), scale = otherUnit(m[0], text.slice(m.end, m.end + 4)), after = text.slice(m.end, m.end + 80).replace(scale ? /^\s?[FK]/ : /^(?!)/, ''), unit = m[0].includes('°') || (scale !== '' && MELTS_NEXT_K.test(text.slice(m.index)) && !/\b(?:at|to|under|below|above)\s?$/i.test(before));
     // (the numbers of "2H2O", "2 molecules of water" and "1/2 H2O")
     const water = !unit && ((/los|water|dehydr/i.test(before) && /^\s?(?:\/\s?\d\s?)?(?:H[2₂]O|mol(?:es?|ecules?)?\b|equiv|water)/i.test(after)) || /^\s?(?:\/\s?\d\s?)?(?:(?:mol(?:es?|ecules?)?|equiv(?:alents?|\.)?) (?:of )?)?(?:H[2₂]O|water) (?:(?:is|was|are|were) )?(?:lost|loss)/i.test(after) || (/H$/.test(before) && after.startsWith('O')));
     denied = !water && ((/[a-z]{4}/i.test(before) && deniedAt(before)) || (denied && WITH_DENIED.test(before)));
-    lost = !water && (/[(,;]\s?[-−–]\s?\d{0,2}(?:\.5)?\s?H[2₂]O (?:at|above|by|from) (?:(?:ca\.?|about|approx\.?|~) ?)?$/.test(before) || (/[a-z]{2}/i.test(before) && meltsNot(before, '')) || (lost && WITH_DENIED.test(before)));
+    lost = !water && (/[(,;]\s?[-−–]\s?\d{0,2}(?:\.5)?\s?H[2₂]O (?:at|above|by|from) (?:(?:ca\.?|about|approx\.?|~) ?)?$/.test(before) || (/[a-z]{2}/i.test(before) && meltsNot(before, '')) || (lost && WITH_DENIED.test(before)) || (!!last && sameAgain(last.v, last.unit, text.slice(last.end)) && !/[a-z]{3}/i.test(text.slice(last.end, m.index))));
     // (said after a temperature, only where the melting point comes right after it, "105 °C (Tg), 210 °C", or it is the glass transition's
     // name alone: "mp 150 °C (−H2O)" and "150 °C (loses H2O), lit. 148 °C" stay melting points)
     const remark = /^\s?(?:\([^()]{1,20}°\s?[CFK]\)\s?)?\([^()]{0,60}\)/.exec(after)?.[0] ?? '', passedTo = m.end + (scale ? text.slice(m.end).indexOf(scale) + 1 : 0) + remark.length;
@@ -1147,11 +1147,13 @@ function readMp(textIn: string): { value: Values; left: string } {
     // (what a bracket after the temperature before says, "(DSC)" or "(ref. 5)", is of that one)
     // (said in its own clause where that one says it melts: "loses 2H2O at 120 °C (DSC, 10 °C/min), melts at 210 °C")
     const melting = /melt|\bm\.?\s?p\b/i.test(clauseEnd(before));
-    const other = from > start && ((!unit && !melting) || /^\s?(?:\/\s?min|min|\(lit[.a-z]{0,8}\s?(?:\[\d{1,3}\]\s?)?\)|\(ref(?![a-z]{3})[^()°]{0,20}\))/i.test(after) || NOT_ITS_MELTING.test(melting ? clauseEnd(before) : before.replace(/\([^()]*\)/g, ' ')));
+    const other = from > start && ((!unit && !melting) || /^\s?(?:(?:\/|[·⋅*]|per)\s?min|min|\(lit[.a-z]{0,8}\s?(?:\[\d{1,3}\]\s?)?\)|\(ref(?![a-z]{3})[^()°]{0,20}\))/i.test(after) || NOT_ITS_MELTING.test(melting ? clauseEnd(before) : before.replace(/\([^()]*\)/g, ' ')));
     if (!water && !denied && !lost && !passes && !other) break;
     // (with the rest of its bracket, "(248 °F)", and of a heating rate)
     // (not past the temperature the water of "(loses 2H2O at 120 °C)" is lost at)
-    const next = m.end + (water && (/los[ets]|dehydr|[(,;]\s?[-−–]\s?\d{0,2}(?:\.5)?\s?H?$/i.test(before) || /^[^(),;]{0,30}\blos[ts]/i.test(after)) ? 0 : passes ? passedTo - m.end : /^(?:\s?(?:\/\s?min|min\s?(?:[-−⁻][1¹])?))?(?:[^(),;]{0,40}\))?/.exec(after)![0].length + passedTo - m.end - remark.length), more = water ? '' : /^\s?\([^()°]{0,40}\)/.exec(text.slice(next))?.[0] ?? '';
+    const next = m.end + (water && (/los[ets]|dehydr|[(,;]\s?[-−–]\s?\d{0,2}(?:\.5)?\s?H?$/i.test(before) || /^[^(),;]{0,30}\blos[ts]/i.test(after)) ? 0 : passes ? passedTo - m.end : /^(?:\s?(?:(?:\/|per)\s?min|[·⋅*]?\s?min\s?(?:[-−⁻][1¹])?))?(?:[^(),;]{0,40}\))?/.exec(after)![0].length + passedTo - m.end - remark.length), more = water ? '' : /^\s?\([^()°]{0,40}\)/.exec(text.slice(next))?.[0] ?? '';
+    // (the same temperature given again in another unit, "loses water at 120 °C, 393 K", is that one)
+    last = !water && (denied || lost) ? { v: (m.group('s1') ? '-' : '') + m.group('lo')!, unit: scale, end: m.end + (scale ? text.slice(m.end).indexOf(scale) + 1 : 0) } : null;
     // (with a bracket on it, "(DSC)" or "(ref. 5)")
     if (!water) { seen = next + more.length; if (!other) from = next; }
     m = search(pattern, text, next);
@@ -1451,7 +1453,7 @@ const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:
 /** A ratio or ee of another time, "10:1 dr before recrystallization", or of another material, "10:1 dr starting material". */
 const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s{0,8}(?:\((?:[^()]|\([^()]{0,40}\)){1,120}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee|ee\s?(?:\((?:[^()]|\([^()]{0,40}\)){1,120}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?\s?%)(?:\s|(?=\())(?:(?:\((?:[^()]|\([^()]{0,40}\)){1,120}\)\s?)?(?:\((?![^()]{0,80}\d\s?[%:]))?(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])(?:(?!\s(?:and|to|but|then)\s(?:[A-Za-z]{1,12}\s){0,3}[<≤>≥]?\s?\d)[^(),;.→⟶⇒]){0,80}(?:\)|\((?!(?:[^()]|\([^()]{0,40}\)){0,120}\d\s?%\s?ee|(?:(?:[^()]|\([^()]{0,40}\)){0,120}[^A-Za-z()])?[ed]\.?\s?r\b)(?=(?:[^()]|\([^()]{0,40}\)){0,120}(?:HPLC|SFC|GC|[Cc]hiral|OD-?H|mL\/min))(?:[^()]|\([^()]{0,40}\)){1,120}\))?|\((?:of\s)?(?:the\s)?(?:starting\smaterial|precursor)\)|of\s(?:the\s)?(?:recovered\s)?(?:starting\smaterial|precursor)(?![A-Za-z])|(?:in\s)?(?:the\s)?(?:starting\smaterial|precursor)(?=\s{0,4}(?:[),;.→⟶⇒]|$)))/gi;
 /** Another material's ee or er with how it was measured, "94% ee (Chiralpak AD-H) in starting material", "er 96:4 (SFC) in the recovered starting material". */
-const ANOTHER_MEASURED = /(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?ee|:\s?\d{1,3}(?:\.\d{1,3})?\s?[ed]\.?\s?r\.?)|(?:ee|[ed]r|[ed]\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?))\s?(?:\((?:[^()]|\([^()]{0,40}\)){1,80}\)|\[[^[\]]{1,80}\])\s?(?:in|of|for)\s(?:the\s)?(?:recovered\s)?(?:starting\smaterial|precursor)(?=\s?(?:$|[,;.)]))/gi;
+const ANOTHER_MEASURED = /(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?ee|:\s?\d{1,3}(?:\.\d{1,3})?\s?[ed]\.?\s?r\.?)|(?:ee|[ed]r|[ed]\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?))\s?(?:\((?:[^()]|\([^()]{0,40}\)){1,80}\)|\[[^[\]]{1,80}\])\s?(?:in|of|for)\s(?:the\s)?(?:recovered\s)?(?:starting\smaterial|precursor)(?:\s(?:compound\s)?(?:\((?:±|\d{0,2}[RS](?:,\s?\d{0,2}[RS]){0,4})\)-|rac-)?\(?S?\d{1,3}[a-z]{0,2}['′]?\)?)?(?=\s?(?:$|[,;.)]))/gi;
 /** Whether a part of a text gives a ratio or an ee with its label. */
 const GIVES_SELECTIVITY = /(?:\d\s?:\s?\d|%).*?(?:[^A-Za-z.](?:[ed]r|ee|de)(?![A-Za-z])|[ed]\.\s?[er]\.)|(?:[^A-Za-z.](?:[ed]r|ee|de)|[ed]\.\s?[er]\.)\s?[=:]?\s?[<≤>≥]?\s?\d/;
 /** A clause that names a procedure, a catalyst, a column or an amount before its brackets, or whose brackets start with the yield: they are the compound's own, "using GP2 (90%, 95% ee)", "from 50 mg of 2a (90%, 97:3 er)". */
@@ -2185,7 +2187,7 @@ interface Block {
   objects: DocObject[];
 }
 
-const NUCLEUS = /^(?:[123]H|1[01]B|13C|1[45]N|17O|19F|31P|33S)$/;
+const NUCLEUS = /^(?:[123]H|1[01]B|13C|1[45]N|17O|19F|31P|33S|45Sc|6[35]Cu|133Cs)$/;
 const ONLY_ID = rx(`${STEREO}(?P<id>${ANY_ID})${STEREO_AFTER}\\s*[.:]`);
 
 /** A paragraph that starts a block: [kind, head, heading runs, the rest as a paragraph or null]; ["", [], [], null] if it starts none. `series`: as for compoundHeading. */

@@ -16,6 +16,8 @@ export interface DocParagraphHost {
   file(): DocFile | null;
   /** Where typing goes now (the text box or cell typed into, or the body). */
   ed(): TextEditing;
+  /** Change the text of every table cell dragged across; false (nothing done) with none. */
+  onBlock?(change: (ed: TextEditing) => void): boolean;
   /** The table the caret is in, if any. */
   table(): { id: number; t: TableData } | null;
   setTable(id: number, t: TableData, kind: string): void;
@@ -75,7 +77,8 @@ export class DocParagraphUI {
   /** Home > Shading: a background colour behind the selected paragraphs (or none). */
   shade(fill: string | undefined): void {
     if (!this.host.file()) return;
-    this.host.ed().setSelectedParas({ shade: fill && fill.toLowerCase() !== '#ffffff' ? fill : undefined }, 'Shading');
+    const set = (ed: TextEditing) => ed.setSelectedParas({ shade: fill && fill.toLowerCase() !== '#ffffff' ? fill : undefined }, 'Shading');
+    if (!this.host.onBlock?.(set)) set(this.host.ed());
     this.host.focus();
   }
 

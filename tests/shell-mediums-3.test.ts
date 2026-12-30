@@ -464,6 +464,43 @@ describe('the journal check of a drawing with a photo in it', () => {
   });
 });
 
+describe('the journal check of a drawing that keeps photos aside', () => {
+  const dpi = (inside: string) => pictureDpi(picture(svg(inside)), 1), image = (more: string) => `<image ${more} href="${png(1200, 600)}"/>`;
+  it('goes by the photo where it also has a pattern of lines', () => {
+    const hatch = '<pattern id="h" width="4" height="4"><path d="M0 0L4 4"/></pattern>', used = `${image('id="a" width="200" height="100"')}</defs><use href="#a"/>`;
+    expect(dpi(`<defs>${hatch}${used}`)).toBeCloseTo(600, 5);
+    // a photo in the pattern itself, there or by reference, is drawn at a size that isn't known, where something is filled with it
+    for (const inside of [image('width="20" height="10"'), '<use href="#a"/>']) {
+      expect(dpi(`<defs><pattern id="h">${inside}</pattern>${used}<rect fill="url(#h)" width="9" height="9"/>`)).toBeCloseTo(96, 5);
+      expect(dpi(`<defs><pattern id="h">${inside}</pattern>${used}`)).toBeCloseTo(600, 5);
+    }
+    // one that a line's end or a mask draws by reference counts, as before
+    for (const [tag, by] of [['marker', 'marker-end'], ['mask', 'mask']]) expect(dpi(`<defs><${tag} id="h"><use href="#a"/></${tag}>${image('id="a" width="200" height="100"')}</defs><path d="M0 0L9 9" ${by}="url(#h)"/>`), tag).toBeCloseTo(600, 5);
+  });
+  it('counts one asked for by a group kept aside only where that group is drawn', () => {
+    const defs = `<defs>${image('id="a" width="200" height="100"')}<g id="g" transform="scale(2)"><use href="#a" transform="scale(0.5)"/></g></defs>`;
+    expect(dpi(`${defs}<path d="M0 0L9 9"/>`)).toBeNull();
+    expect(dpi(`${defs}<use href="#g"/>`)).toBeCloseTo(600, 4);
+    expect(dpi(`${defs}<use href="#g" transform="scale(0.5)"/>`)).toBeCloseTo(1200, 4);
+    // an <svg> kept aside is drawn at the size its use gives (SVG 2, 5.5), its photo there or asked for in it
+    for (const inside of [image('width="20" height="10"'), '<use href="#s"/>']) {
+      const aside = `<defs>${image('id="s" width="20" height="10"')}<svg id="v" width="200" height="100" viewBox="0 0 20 10">${inside}</svg><g id="w"><use href="#v" width="400" height="200"/></g></defs>`;
+      for (const [use, is] of [['<use href="#v"/>', 600], ['<use href="#v" width="400" height="200"/>', 300], ['<use href="#v" width="800" height="50"/>', 1200], ['<use href="#w"/>', 300]] as const) expect(dpi(aside + use), use).toBeCloseTo(is, 4);
+    }
+    // groups that ask for each other, and ones made to be drawn millions of times, end
+    expect(dpi(`<defs>${image('id="a" width="200" height="100"')}<g id="p"><use href="#q"/></g><g id="q"><use href="#p"/><use href="#a"/></g></defs><use href="#p"/>`)).toBeCloseTo(600, 5);
+    // a chain of more than are followed isn't told; letters used thousands of times are no photos
+    const chain = Array.from({ length: 25 }, (_, i) => `<g id="g${i + 1}"><use href="#g${i}"/></g>`).join('');
+    expect(dpi(`<defs><g id="g0">${image('width="200" height="100"')}</g>${chain}</defs><use href="#g25"/>`)).toBeCloseTo(96, 5);
+    const letters = Array.from({ length: 5 }, (_, i) => `<g id="t${i + 1}">${`<use href="#t${i}"/>`.repeat(12)}</g>`).join('');
+    expect(dpi(`<defs><path id="t0" d="M0 0L4 4"/>${letters}</defs><use href="#t5"/>${image('width="200" height="100"')}`)).toBeCloseTo(600, 5);
+    expect(dpi(`<g id="layer">${'<use href="#m"/>'.repeat(25_000)}${image('width="200" height="100"')}</g><a href="#layer"/>`)).toBeCloseTo(600, 5);
+    const many = Array.from({ length: 15 }, (_, i) => `<g id="g${i + 1}">${`<use href="#g${i}"/>`.repeat(9)}</g>`).join(''), at = performance.now();
+    expect(dpi(`<defs><g id="g0">${image('width="200" height="100"')}</g>${many}</defs><use href="#g15"/>`)).toBeCloseTo(96, 5);
+    expect(performance.now() - at).toBeLessThan(3000);
+  });
+});
+
 describe('the journal check of a Windows metafile', () => {
   it('of lines alone gives it no resolution', () => {
     // an EMF of a header, a line and its end ([MS-EMF] 2.3.4.2, 2.3.5.24, 2.3.5.13, 2.3.4.1)

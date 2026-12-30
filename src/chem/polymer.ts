@@ -4,7 +4,7 @@
 // are worked out from where things are drawn, so moving atoms in or out changes the unit.
 
 import { Doc, isMetalAtom, isWedge, outsideValence, type Shape, type Bond, type BondDisplay } from '../model';
-import type { Vec } from '../geom';
+import type { Rect, Vec } from '../geom';
 import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '../geom';
 import { labelGraph } from './labels';
 import { det3, type V3 } from './perspective';
@@ -54,15 +54,21 @@ export function repeatCount(text: string): number | null {
   return /^\d+$/.test(t) ? Number(t) : null;
 }
 
-/** Whether a bracket's label is an ion's charge, a radical's dot or a transition state's double dagger ([M]2+, [M]•+, [TS]‡), which repeats nothing. */
+/** A bracket's label with its charge on the line: raised (²⁺) and circled (⊕) ones as 2+ and +. */
+const onLine = (text: string): string => text.trim().normalize('NFKC').replace(/[⊕⨁]/g, '+').replace(/[⊖⊝]/g, '−');
+
+/**
+ * Whether a bracket's label is an ion's charge, a radical's dot or a transition state's double dagger ([M]2+, [M]•+, [TS]‡), which
+ * repeats nothing. A charge may be raised, circled or written sign first (+2), too.
+ */
 export const ionLabel = (text: string): boolean => {
-  const t = text.trim();
+  const t = onLine(text);
   // (the double dagger may stand before the dot or the charge, too)
-  return /[+\-−–•·‡]/.test(t) && /^\d{0,2}[•·]?\d{0,2}[+\-−–]?[•·]?$/.test(t.replace('‡', ''));
+  return /[+\-−–•·‡]/.test(t) && /^\d{0,2}[•·]?\d{0,2}[+\-−–]?[•·]?$|^[•·]?[+\-−–]\d{1,2}[•·]?$/.test(t.replace('‡', ''));
 };
 
 /** One of those with no charge to count: a transition state's ‡ or a radical's dot alone. */
-export const isStateLabel = (text: string): boolean => ionLabel(text) && /[•·‡]/.test(text) && !/[+\-−–]/.test(text);
+export const isStateLabel = (text: string): boolean => ionLabel(text) && /[•·‡]/.test(text) && !/[+\-−–]/.test(onLine(text));
 
 /** The repeat groups without every bracket that repeats nothing: an ion's charge, a radical's dot or a transition state's double dagger (ionLabel). */
 export const withoutIons = (groups: readonly RepeatGroup[]): RepeatGroup[] => groups.filter((g) => !ionLabel(g.text));
@@ -88,6 +94,8 @@ function bondsAcross(doc: Doc, s: Shape): Across {
   for (const b of doc.bondsNear({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, Math.hypot(x2 - x1, y2 - y1) / 2 + 1)) {
     const u = doc.atoms.get(b.a1)!, v = doc.atoms.get(b.a2)!;
     if ((u.x < x1 && v.x < x1) || (u.x > x2 && v.x > x2) || (u.y < y1 && v.y < y1) || (u.y > y2 && v.y > y2) || !crosses(u, v, p, q)) continue;
+    // (a hidden one is not seen to run through a bracket that shows)
+    if (!isHidden(s) && (isHidden(u) || isHidden(v))) continue;
     bonds.add(b.id);
     if (!memo.roots.has(b.a1)) for (const id of doc.fragmentOf(b.a1)) memo.roots.set(id, b.a1);
     structures.add(memo.roots.get(b.a1)!);
@@ -330,6 +338,8 @@ export function unpairedRepeats(doc: Doc): Shape[] {
 /** What the Warnings panel and the Analysis panel say about a bracket of unpairedRepeats. */
 export function unpairedRepeatText(s: Shape): string {
   const t = (s.repeat ?? '').trim();
+  // (one marked ‡, • or 2+ repeats nothing: it has no count to miss, but its charge)
+  if (ionLabel(t)) return `The bracket labeled ${t} has no partner facing it${isStateLabel(t) ? '' : ', so its charge isn\'t counted'}.`;
   return `The repeat bracket labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t} has no partner facing it, so it isn't counted.`;
 }
 
@@ -462,6 +472,10 @@ export function groupsRound(groups: readonly RepeatGroup[], p: Vec): RepeatGroup
   return at.filter((g) => g === own || holds(g, own));
 }
 
+/** How many of a text with this box a structure with these groups stands for: one for each unit of the numbered groups round its middle. */
+export const timesIn = (groups: readonly RepeatGroup[], b: Rect): number =>
+  (groups.length ? groupsRound(groups, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }).reduce((n, g) => n * (g.count ?? 1), 1) : 1);
+
 /** Where a bracket's label goes: by its lower end, outside the brackets. Returns the text's left baseline point. */
 export function repeatLabelPlace(s: Shape, size: number, width: number): Vec {
   const lip = lipDirection(s);
@@ -537,7 +551,8 @@ export const POLYMER_NAME = 'The structure is a polymer (a repeat group labeled 
 /** Whether a structure has a numbered repeat group, only one of whose units is drawn. */
 export function hasNumbered(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[] = visibleRepeatGroups(doc)): boolean {
   const ids = new Set(atoms);
-  return groups.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id)));
+  // (a loose hydrogen in the brackets has none: withoutStrays)
+  return withoutStrays(doc, groups).some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id)));
 }
 
 /** Said when a 3-D model or a Newman projection is asked for of a structure with a numbered repeat group that can't be drawn out. */
@@ -552,7 +567,7 @@ export const REPEAT_LEFT_SHAPE = 'The structure has a numbered repeat group that
  */
 export function numberedLeft(doc: Doc, atoms: number[], groups: readonly RepeatGroup[] = visibleRepeatGroups(doc), species: Parameters<typeof expandNumbered>[4] = []): boolean {
   if (!groups.length) return false;
-  return leftNumbered(expandNumbered(doc, atoms, groups, undefined, species), groups, atoms);
+  return leftNumbered(expandNumbered(doc, atoms, groups, undefined, species), withoutStrays(doc, groups), atoms);
 }
 
 /**
@@ -636,12 +651,16 @@ function keepMarks(doc: Doc, c: number, was: Marks, to: readonly number[]): void
 }
 
 /**
- * The repeat groups without the hydrogens bonded to nothing that lie in their brackets and aren't among these atoms: such a one is
- * no part of what the brackets repeat, so the chain is written with its count, not as one unit for want of it.
+ * The repeat groups without what is no part of what their brackets repeat: the hydrogens bonded to nothing that lie in them
+ * (one is there once, however many units), and the hydrogen bonds that cross them, which only touch another structure (the
+ * first unit's stays). So the chain is drawn out and written with its count, not as one unit. A group with nothing else is left.
  */
-export function withoutStrayH(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): readonly RepeatGroup[] {
-  const mine = atomIds instanceof Set ? atomIds as ReadonlySet<number> : new Set(atomIds), stray = (id: number) => !mine.has(id) && looseH(doc, id);
-  return groups.map((g) => (g.inner.some(stray) ? { ...g, inner: g.inner.filter((id) => !stray(id)) } : g));
+export function withoutStrays(doc: Doc, groups: readonly RepeatGroup[]): readonly RepeatGroup[] {
+  const stray = (id: number) => looseH(doc, id), touches = (c: RepeatGroup['crossing'][number]) => doc.bonds.get(c.bond)?.display === 'hydrogen';
+  return groups.map((g) => {
+    const inner = g.inner.some(stray) ? g.inner.filter((id) => !stray(id)) : g.inner, crossing = g.crossing.some(touches) ? g.crossing.filter((c) => !touches(c)) : g.crossing;
+    return (inner === g.inner || !inner.length) && (crossing === g.crossing || !crossing.length) ? g : { ...g, ...(inner.length ? { inner } : {}), ...(crossing.length ? { crossing } : {}) };
+  });
 }
 
 /**
@@ -674,7 +693,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     return n;
   };
   // (brackets marked ‡, • or with a charge repeat nothing, nor do they take an ion typed inside a repeat they lie across, whoever asks)
-  const told = withoutIons(groups), whole = withoutStrayH(doc, ids, told), mine = whole.filter((g) => unitOf(g, ids));
+  const told = withoutIons(groups), whole = withoutStrays(doc, told), mine = whole.filter((g) => unitOf(g, ids));
   // (the ions typed as text inside each group, copied with its unit (speciesDrawnOut), and the text boxes they are: with a
   // cap of their own, so a structure that can be drawn out still is with the ion each unit needs. So have the ions drawn there with no
   // bond, which the typed ones are once a file written here is opened. A group marked 1 is the drawing as it is, and has none)
@@ -958,12 +977,13 @@ function farSideAlong(tmp: Doc, from: number, units: ReadonlySet<number>, by: Ve
     for (const bid of tmp.adj.get(id) ?? []) {
       const b = tmp.bonds.get(bid)!;
       const o = b.a1 === id ? b.a2 : b.a1;
-      if (units.has(o)) { touches++; continue; }
+      // (a hydrogen bond back to a unit only touches it)
+      if (units.has(o)) { if (b.display !== 'hydrogen') touches++; continue; }
       if (!seen.has(o)) { seen.add(o); todo.push(o); }
     }
   }
-  // (the far bond itself, from the last unit, is the one bond to the units allowed)
-  if (touches !== 1) return;
+  // (the far bond itself, from the last unit, is the one bond to the units allowed: none is counted where it is a hydrogen bond, as all that cross such a group are)
+  if (touches > 1) return;
   tmp.moveAtoms(seen, by.x, by.y);
 }
 
@@ -1015,7 +1035,7 @@ export async function weighLeftUnits(
   // (each text box's own groups, by the labeled bracket: repeatGroups makes new objects each time it is asked)
   const groups = ex.typed?.length ? visibleRepeatGroups(doc).filter((g) => g.count !== 1 && g.inner.some((id) => index.has(id))) : [];
   const typedIn = (ex.typed ?? []).map((t) => ({ atoms: t.atoms, groups: new Set(groupsRound(groups, t).map((g) => g.label.id)) }));
-  for (const g of left) {
+  for (const g of withoutStrays(doc, left)) {
     const cuts = g.crossing.flatMap((c) => {
       const m = ex.moved?.get(c.bond), b = doc.bonds.get(c.bond);
       return m ?? (b ? fragmentCuts([b], index, ex.bondAt) : []);
@@ -1097,7 +1117,7 @@ export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly 
   const why = (s: string, isNumbered: boolean) => `This structure has a ${isNumbered ? 'numbered ' : ''}repeat group ${s}, so its formula, mass and SMILES aren't given.`;
   const huge = numbered.find((g) => !Number.isSafeInteger(g.count) || g.count! > REPEAT_COUNT_MAX);
   if (huge) { const t = huge.text.trim(); return why(`labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t}, more than ${REPEAT_COUNT_MAX.toLocaleString('en-US')} units, too many to count`, true); }
-  const full = doc && numbered.find((g) => crowded(doc, g));
+  const full = doc && numbered.find((g) => crowded(doc, withoutStrays(doc, [g])[0]));
   if (full) return why(`labeled ${full.text.trim()} that puts more units on one atom than it can hold`, true);
   if (numbered.some((g) => g.count === 0)) return why('labeled 0 (no units at all)', true);
   const sets = new Map(groups.map((g) => [g, new Set(g.inner)]));
