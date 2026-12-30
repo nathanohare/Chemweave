@@ -9,6 +9,7 @@ import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
 import { bibliography, citationTexts, piecesText } from '../src/document/references';
 import { toBase64 } from '../src/document/live-cites';
 import type { DocText } from '../src/document/document';
+import { revText } from '../src/document/revisions';
 import type { CiteManager } from '../src/document/live-cites';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -129,6 +130,18 @@ describe('keeping a reference manager\'s bibliography as Word had it', () => {
     const again = (await readDocx(bytes, keep([]))).doc;
     expect([...citationTexts(again).values()]).toEqual(['1', '2c']);
     expect(bibliography(again).map((e) => [e.label, e.pieces])).toEqual(bibliography(doc).map((e) => [e.label, e.pieces]));
+  });
+
+  it('asks and keeps the citations too where the bibliography was put in, taken out or moved with Track Changes', async () => {
+    const { doc } = await readDocx(endNoteDoc(), keep([]));
+    for (const kind of ['ins', 'del'] as const) for (const move of [undefined, 'move1']) {
+      const rev = revText({ kind, author: 'Researcher', date: '2024-01-01T00:00:00Z', ...(move ? { move } : {}) });
+      const runs = doc.runs.map((r) => (r.obj !== undefined && doc.objects[r.obj].kind === 'bib' ? { ...r, rev } : r));
+      const asked: CiteManager[] = [], again = (await readDocx(await writeDocx({ ...doc, runs }, deps), keep(asked))).doc;
+      expect([asked, [...citationTexts(again).values()]], `${kind} ${move}`).toEqual([['endnote'], ['1', '2c']]);
+      expect(again.runs.find((r) => r.obj !== undefined && again.objects[r.obj].kind === 'bib')?.rev).toBe(rev);
+      expect(Object.values(again.objects).flatMap((o) => (o.kind === 'bib' ? (o.live?.entries ?? []).map((e) => e.label) : []))).toEqual(['1.', '2.']);
+    }
   });
 
   it('keeps the bibliography while what is cited, in order, is the same', async () => {

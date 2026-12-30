@@ -444,6 +444,9 @@ const wordCount = (): WordCount => ({ counters: new Map(), pending: new Map(), u
 interface CellNum { num: { id: string; abs: string; ilvl: number }; at: { cell?: TableCell }; idx: number }
 interface OutPara { ps: ParaStyle; runs: TextRun[]; mark: rt.RunStyle; style: string; contextual: boolean; table?: boolean; bib?: string; markRev?: string; /** A list item: Word's list (numId), the levels it uses (abstractNumId) and its level. */ num?: { id: string; abs: string; ilvl: number }; /** A list item's own w:ind as written (empty: none). */ ind?: string; /** A table's: the list items in its cells, in order, which Word counts with the rest (F2b-R05). */ cellNums?: CellNum[] }
 
+/** The change a paragraph's end is in (`end`), as that of the empty list before it (`rev`) where the two are one change: a move's name is on the list only. */
+const withList = (end: string | undefined, rev: string | undefined): string | undefined => (end && rev && parseRev(rev)?.kind === parseRev(end)?.kind && parseRev(rev)?.author === parseRev(end)?.author ? rev : end);
+
 /** Open a Word file. Throws only when the file is not a Word file at all. */
 export async function readDocx(bytes: Uint8Array, deps: DocxReadDeps = {}): Promise<{ doc: DocText; warnings: string[] }> {
   const reader = new DocxReader(bytes, deps);
@@ -810,7 +813,8 @@ class DocxReader {
     const root = this.pkg.xml(main)?.documentElement;
     if (!root) return null;
     // a field's instruction can be split over runs: all of them joined, each field's apart
-    const instr = Array.from(root.getElementsByTagNameNS('*', 'instrText')).map((e) => e.textContent ?? '').join('')
+    // (and of one deleted with Track Changes, which is still there until the change is accepted)
+    const instr = ['instrText', 'delInstrText'].map((name) => Array.from(root.getElementsByTagNameNS('*', name)).map((e) => e.textContent ?? '').join('')).join(' ')
       + Array.from(root.getElementsByTagNameNS('*', 'fldSimple')).map((e) => ` ${e.getAttributeNS(this.W, 'instr') ?? e.getAttribute('w:instr') ?? ''} `).join('');
     for (const m of instr.matchAll(/ADDIN\s+(?:EN\.REFLIST|ZOTERO_BIBL|Mendeley\s+Bibliography)\b/gi)) {
       const app = bibFieldApp(m[0]);
@@ -2094,6 +2098,7 @@ class DocxReader {
             if (!this.capture) {
               this.capture = { id, paras: [], revs: new Set() };
               this.blocks(kids(kid(el, 'sdtContent')));
+              this.emptyBibRev(el, id);
               if (this.keepBib) this.keepEntries(); else this.capture = null;
             }
             break;
@@ -2247,6 +2252,17 @@ class DocxReader {
     const ps = cleanPara({ ...this.takePage(), section: this.takeBreak() });
     this.out.push({ ps, runs: [{ ...this.runStyle(base), obj: id, text: OBJECT_CHAR }], mark: this.runStyle(base), style: 'Normal', contextual: false });
     return id;
+  }
+
+  /** The tracked change of a bibliography of Mendeley Cite's with no entries saved here, which has no text to be in it: as it was saved. */
+  private emptyBibRev(control: Element, id: number): void {
+    const held = this.out[this.out.length - 1], at = (held?.runs.length ?? 0) - 1;
+    if (!this.capture || this.capture.revs?.size || held?.runs[at]?.obj !== id || this.capture.paras.some((x) => x.some((r) => r.text))) return;
+    const pr = kid(kid(control, 'sdtPr'), 'id'), sdt = pr ? Number(this.a(pr, 'val')) : NaN;
+    const mine = Object.values(this.model?.bibliographies ?? {}).find((b) => b.sdt === sdt);
+    if (typeof mine?.rev !== 'string') return;
+    held.runs[at] = { ...held.runs[at], rev: mine.rev };
+    held.markRev = withList(held.markRev, mine.rev);
   }
 
   /**
@@ -4219,7 +4235,7 @@ class DocxReader {
         this.objects[id] = { kind: 'bib' };
         // (put in, taken out or moved while tracking: each of its runs is in the change)
         const revs = new Set(group.flatMap((g) => g.runs.map((r) => r.rev))), rev = revs.size === 1 ? [...revs][0] : revs.size === 0 && typeof mine.rev === 'string' ? mine.rev : undefined, end = group[group.length - 1].markRev;
-        out.push({ ...p, ps: cleanPara(mine.ps ?? {}), runs: [{ ...p.mark, rev, obj: id, text: OBJECT_CHAR }], style: mine.ps?.style ?? 'Normal', bib: undefined, markRev: end && !revs.size && rev && parseRev(rev)?.kind === parseRev(end)?.kind && parseRev(rev)?.author === parseRev(end)?.author ? rev : end });
+        out.push({ ...p, ps: cleanPara(mine.ps ?? {}), runs: [{ ...p.mark, rev, obj: id, text: OBJECT_CHAR }], style: mine.ps?.style ?? 'Normal', bib: undefined, markRev: revs.size ? end : withList(end, rev) });
       } else for (const g of group) out.push(g);
       i = j;
     }
