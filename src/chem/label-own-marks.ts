@@ -146,8 +146,9 @@ export function signIsTheTexts(text: string, bare: string, charge: number, ext: 
   // (sulfate alone is read whole with its two charges, one on each of two oxygens, which one atom's −2 is not)
   const beside = withLabelCharge(plain, bare, charge, ext);
   // (a first atom full with its written hydrogens, the CH2 of CH2CO2−, passes the charge on: the same
-  // species either way, and the sign stays in the text, as it was typed)
-  const passed = !!plain.atoms[0].hCount && beside.atoms[0].charge === plain.atoms[0].charge;
+  // species either way, and the sign stays in the text, as it was typed; and so does the + of an
+  // ammonium at the other end, Me2NCH2CH2NMe3+)
+  const passed = (!!plain.atoms[0].hCount || charge === 1) && beside.atoms[0].charge === plain.atoms[0].charge;
   if ((ext > 0 || Math.abs(charge) === 1) && !passed && species(typed) === species(beside)) return false;
   // (a file that says which atom joins the rest has the charge on that one where the text has it there: NN+ with its + on the first N or on the second)
   const known = joined && inner.filter((x) => x[2]).length === 1;
