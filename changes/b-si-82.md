@@ -7,4 +7,5 @@ Fixed: SI Projects: when a compound can't be moved off a scheme page because ano
 Fixed: SI Projects: when a compound of a scheme page can't be deleted and the page can't be saved again, the pictures and structures the page still names are no longer deleted, and the message says that the page still has to be saved.
 Fixed: SI Projects: Import SI no longer leaves a structure's picture in the project's folder when the compound can't be saved, and puts back the picture that was there.
 Fixed: SI Projects: in a shared project, adding an empty field to a compound no longer asks you to compare its structure and data.
+Fixed: SI Projects: when a compound can't be deleted, the order another program gave the pages of its section meanwhile is kept.
 Under the hood: SI Projects: checking whether an Undo step changed anything takes less time after large deletions.

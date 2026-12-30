@@ -203,6 +203,19 @@ describe('a compound of a scheme page', () => {
       expect([what, e instanceof ChangedOutsideError, findBox(page, box)?.box.compound]).toEqual([what, true, 'c-theirs']);
     }
   });
+  it('that could not be deleted leaves its page in the order another program gave it', async () => {
+    const { p, f, page } = await pictured();
+    for (const name of ['One', 'Two']) await p.addCompound(page.sectionId, undefined, name);
+    const section = p.section(page.sectionId), file = `${section.folder}/section.json`, one = p.compounds.find((c) => c.schemeId === null && c.sectionId === section.id)!;
+    const theirs = json(f, file), order = [...(theirs.compound_order as string[])].reverse();
+    await f.writeText(file, JSON.stringify({ ...theirs, compound_order: order }));
+    const folder = p.folder, move = folder.move.bind(folder);
+    const open = vi.spyOn(folder, 'move').mockImplementation((from, to) => (from === one.folder ? Promise.reject(new Error('It is open.')) : move(from, to)));
+    await expect(p.deleteCompound(one.id)).rejects.toThrow('It is open.');
+    open.mockRestore();
+    expect(order.length).toBeGreaterThan(2);
+    expect([json(f, file).compound_order, section.items.map((x) => x.id)]).toEqual([order, order]);
+  });
   it('that could not be deleted keeps the copies its page’s file names', async () => {
     const { p, f, page, c, file } = await pictured(), folder = p.folder, [move, write] = [folder.move.bind(folder), folder.writeText.bind(folder)];
     let refused = false;

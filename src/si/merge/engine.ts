@@ -1273,11 +1273,11 @@ function saysNothing(key: string, text: string): boolean {
   const def = ALL_FIELDS.get(name), first = def && emptyValue(def);
   return Object.keys(v).every((k) => none(v[k]) || (isObj(first) && k in first && v[k] === first[k]));
 }
-/** Whether a field says nothing in this version nor in any before it. */
+/** Whether a field says nothing in this version nor in any before it (one that was a list or object of parts, "@list" or "@obj", said something: its parts are elsewhere). */
 function neverSaid(key: string, last: Ver): boolean {
   const seen = new Set([last]);
   // bounded: each version is looked at once
-  for (const v of seen) { if (v.value !== null && !saysNothing(key, v.value)) return false; for (const x of v.over) seen.add(x); }
+  for (const v of seen) { if (v.value !== null && (!v.value.startsWith('{') || !saysNothing(key, v.value))) return false; for (const x of v.over) seen.add(x); }
   return true;
 }
 /** The registers of a compound's data that goes with its structure. */

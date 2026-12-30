@@ -3723,8 +3723,11 @@ export class SiProject {
     const copies = k ? await (await import('./scheme-edit')).compoundLeaving(this, k, c.id, false, after) : [];
     const editorNow = k ? cloneJson(k.data.editor) : undefined;
     // (after a save refused for another program's change the scheme is the file's, and stays that)
+    // (the order another program gave the page is taken in with the save: it goes back beside those it stood between there)
+    const listed = await this.orderInFile(this.containerFile(where), k ? 'children' : 'compound_order', [...where.list]);
+    let isOut = false;
     const putBack = async (e: unknown): Promise<void> => {
-      if (!where.list.includes(c)) where.list.splice(Math.min(index, where.list.length), 0, c);
+      if (!where.list.includes(c)) { if (isOut) putAfter(where.list, listed, c); else where.list.splice(Math.min(index, where.list.length), 0, c); }
       this.isHere(c);
       if (!k) return;
       if (!(e instanceof ChangedOutsideError)) undoEditor(k, editorNow, editorBefore);
@@ -3734,6 +3737,7 @@ export class SiProject {
     where.list.splice(index, 1);
     try {
       await this.saveContainer(where);
+      isOut = true;
     } catch (e) {
       await putBack(e);
       await dropCopies();
