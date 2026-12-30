@@ -173,8 +173,7 @@ export class CaptionRefs {
       if (o.kind === 'note' || o.kind === 'textbox') o.runs = words(o.runs);
       if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) c.runs = words(c.runs);
     }
-    // (sections can share one header: gone through once, or its words would be put round it again for each)
-    for (const b of new Set([doc.hf, ...doc.paras.map((p) => p.section?.hf)].flatMap((hf) => Object.values(hf?.bodies ?? {})))) if (b) b.runs = words(b.runs);
+    for (const hf of [doc.hf, ...doc.paras.map((p) => p.section?.hf)]) for (const b of Object.values(hf?.bodies ?? {})) if (b) b.runs = words(b.runs);
   }
 }
 
