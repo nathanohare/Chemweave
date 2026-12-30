@@ -649,13 +649,20 @@ const paintIn = (el: Element | null): { color?: string; scheme?: string } | null
   return color ? { color } : { scheme: schemeOf(kid(of, 'schemeClr')) };
 };
 
+/** A gradient's colors by how much of it each is: from the place of the one before to that of the next, half of each stretch (20.1.8.36 gs, the place along it). */
+const gradientShares = (gradient: Element): { of: Element; much: number }[] => {
+  const stops = kids(kid(gradient, 'gsLst'), 'gs').map((of) => ({ of, at: Math.min(1, Math.max(0, dmlFraction(of.getAttribute('pos'), 0))) })).sort((a, b) => a.at - b.at);
+  // (before the first and past the last, it is all theirs)
+  return stops.map(({ of, at }, i) => ({ of, much: (i ? (at - stops[i - 1].at) / 2 : at) + (i < stops.length - 1 ? (stops[i + 1].at - at) / 2 : 1 - at) }));
+};
+
 /** The one color that stands for a chart's background, which its text has to show on: a gradient's or a pattern's colors mixed (a pattern's foreground by its share, pct20: 20.1.10.33 ST_PresetPatternVal). */
 const groundIn = (sp: Element | null): string | undefined => {
   const gradient = kid(sp, 'gradFill'), pattern = kid(sp, 'pattFill');
   if (!gradient && !pattern) return paintIn(sp)?.color;
   // (no share is past the whole, whatever a file says)
   const share = Math.min(100, Number(/^pct(\d+)$/.exec(pattern?.getAttribute('prst') ?? '')?.[1] ?? 30)) / 100;
-  const parts = gradient ? kids(kid(gradient, 'gsLst'), 'gs').map((of) => ({ of, much: 1 })) : [{ of: kid(pattern, 'fgClr'), much: share }, { of: kid(pattern, 'bgClr'), much: 1 - share }];
+  const parts = gradient ? gradientShares(gradient) : [{ of: kid(pattern, 'fgClr'), much: share }, { of: kid(pattern, 'bgClr'), much: 1 - share }];
   const sum = [0, 0, 0];
   let all = 0;
   for (const { of, much } of parts) {

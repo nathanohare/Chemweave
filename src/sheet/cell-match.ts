@@ -2,6 +2,7 @@
 // Highlight Duplicate Values: text as Excel compares it, ignoring capitals, but molecules exactly.
 
 import type { Sheet } from './workbook';
+import type { Range } from './refs';
 import { isError } from './values';
 import { structurePrint } from './structure-print';
 import { elementNumber } from '../chem/elements';
@@ -177,7 +178,7 @@ export function cellKey(s: Sheet, cols: number[], head: number | null, first: nu
  * text itself (a number format can hide it): one column of molecules makes them all read so, or CCO in one would not match
  * CCO in the next. A column's heading is the cell above the first of them, or that one (a rule on the whole column).
  */
-export function textCellKey(s: Sheet, cells: readonly (readonly [number, number])[]): (r: number, c: number) => string {
+export function textCellKey(s: Sheet, cells: readonly (readonly [number, number])[], /** The blocks they are of, which may start above them. */ over: readonly Range[] = []): (r: number, c: number) => string {
   const text = (r: number, c: number): string => { const v = s.value(r, c); return typeof v === 'string' ? v : s.shownText(r, c); };
   const reads = moleculeReader(), cols = new Map<number, { top: number; col: Column }>();
   let drawn = false;
@@ -187,6 +188,7 @@ export function textCellKey(s: Sheet, cells: readonly (readonly [number, number]
     else if (r < at.top) at.top = r;
     if (s.cell(r, c)?.structure) { drawn = true; at.col.drawing(); } else at.col.text(text(r, c).trim());
   }
+  for (const [c, at] of cols) for (const R of over) if (c >= R.c1 && c <= R.c2 && R.r1 < at.top) at.top = R.r1;
   const explicit = [...cols].some(([c, { top }]) => CHEMICAL_HEADING.test(text(top, c)) || (top > 0 && CHEMICAL_HEADING.test(text(top - 1, c))));
   const chemical = explicit || drawn || [...cols.values()].some(({ col }) => col.chemical);
   return keyOfCell(s, reads, () => chemical, () => explicit, text);

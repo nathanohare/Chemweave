@@ -884,7 +884,7 @@ export class Sheet {
   private cfHost(): CfHost {
     return {
       value: (r: number, c: number) => this.value(r, c),
-      keyIn: (cells) => textCellKey(this, cells),
+      keyIn: (cells, over) => textCellKey(this, cells, over),
       formulaAt: (f: string, home: { row: number; col: number }, r: number, c: number) => this.wb.formulaAt(this, f, home, r, c),
       // (null where a quarter of them or more hold something: going through them all is quicker then)
       usedIn: (r: Range) => ((this.cells.size + this.values.size) * 4 > (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) ? null : [...new Set([...this.keysIn(r), ...[...this.values.keys()].filter((k) => inRange(r, rowOf(k), colOf(k)))])].filter((k) => !this.emptyAt(rowOf(k), colOf(k))).sort((a, b) => a - b)),
@@ -1775,10 +1775,10 @@ export class Sheet {
     if (wholeRows && !wholeCols) this.keepCrossings(this.wholeRowsIn(r), [...this.colStyles.keys()], next, true);
     else if (wholeCols && !wholeRows) this.keepCrossings([...this.rowStyles.keys()], span(r.c1, Math.min(r.c2, MAX_COLS - 1)), next);
     if (r.r1 === 0 && r.r2 >= MAX_ROWS - 1) {
-      for (let c = r.c1; c <= Math.min(r.c2, MAX_COLS - 1); c++) this.put('colStyles', this.colStyles, c, patchStyleWith(this.colStyles.get(c), change(this.colStyles.get(c) ?? {})));
+      for (let c = r.c1; c <= Math.min(r.c2, MAX_COLS - 1); c++) this.put('colStyles', this.colStyles, c, this.lineLook(this.colStyles.get(c), next));
     }
     if (r.c1 === 0 && r.c2 >= MAX_COLS - 1) {
-      for (const row of this.wholeRowsIn(r)) this.put('rowStyles', this.rowStyles, row, patchStyleWith(this.rowStyles.get(row), change(this.rowStyles.get(row) ?? {})));
+      for (const row of this.wholeRowsIn(r)) this.put('rowStyles', this.rowStyles, row, this.lineLook(this.rowStyles.get(row), next));
     }
   }
 
@@ -3775,6 +3775,25 @@ const spillText = (r: Range | undefined): string => (r ? `${r.r1},${r.c1},${r.r2
 const MADE_LINKS = 4_000_000;
 /** The longest ring of formulas looked through for ones that show their own result (ownReaders): each is worked out as often as the ring is long. */
 const OWN_RING = 100;
+/** The most formulas in rings looked through so in one go. */
+const MOST_OWN = 2000;
+/** Formulas in rings, each ring with those it is joined to by reading (`readers`: by each formula, those that read it). */
+function ringsApart(ring: readonly number[], readers: ReadonlyMap<number, readonly number[]>): number[][] {
+  const near = new Map<number, number[]>(ring.map((i) => [i, []]));
+  for (const i of ring) for (const j of readers.get(i) ?? []) { const l = near.get(j); if (l) { l.push(i); near.get(i)!.push(j); } }
+  const of = new Map<number, number>();
+  let n = 0;
+  for (const i of ring) {
+    if (of.has(i)) continue;
+    const todo = [i];
+    of.set(i, n);
+    for (let k = 0; k < todo.length; k++) for (const j of near.get(todo[k])!) if (!of.has(j)) { of.set(j, n); todo.push(j); } // bounded: each formula goes in once
+    n++;
+  }
+  const out = Array.from({ length: n }, (): number[] => []);
+  for (const i of ring) out[of.get(i)!].push(i);
+  return out;
+}
 /** Functions given a block whose cells they need not all read, or may leave out, though they are read here. */
 const PLACE_ONLY = /\b(?:INDEX|ROWS|COLUMNS|LET|LAMBDA|[VHX]?LOOKUP|X?MATCH|(?:SUM|COUNT|AVERAGE)IFS?|(?:MAX|MIN)IFS|SUBTOTAL|AGGREGATE|TAKE|DROP|CHOOSE(?:ROWS|COLS)|FILTER|TRIMRANGE)\s*\(/i;
 /** Whether a formula has such a function: CHOOSE too, where it can choose a block, =SUM(CHOOSE(2,A1:A3,B1:B3)), not only among single values. */
@@ -5062,7 +5081,7 @@ export class Workbook {
    * These formulas with each after those it reads, by its text and by what its INDIRECT and OFFSET
    * pointed at (`made`); the ones reading each other in a ring last, as they were (`ring`: those, and any reading its own cell). Null when there are too many links to follow.
    */
-  private orderByMade(g: Graph, work: number[], made: Map<number, { s: Sheet; r: Range }[]>): { order: number[]; ring: Set<number> } | null {
+  private orderByMade(g: Graph, work: number[], made: Map<number, { s: Sheet; r: Range }[]>): { order: number[]; ring: Set<number>; readers: ReadonlyMap<number, readonly number[]> } | null {
     const place = new Map(work.map((i, at) => [i, at]));
     const bySheet = new Map<Sheet, { at: Map<number, number>; all: { i: number; row: number; col: number; spill?: Range }[] }>();
     for (const i of work) {
@@ -5118,7 +5137,7 @@ export class Workbook {
       }
       for (const i of inside) ring.add(i);
     }
-    return { order: out, ring };
+    return { order: out, ring, readers };
   }
 
   /**
@@ -5130,8 +5149,17 @@ export class Workbook {
     if (![...made.values()].some((refs) => refs.length)) return [];
     const found = this.orderByMade(g, work, made), ring = found ? found.order.filter((i) => found.ring.has(i)) : [];
     const now = this.namesCalling(/\bNOW\s*\(/i);
+    // (formulas that have nothing to do with each other are rings of their own, however many there are)
+    if (found && ring.length > OWN_RING) return ring.length > MOST_OWN ? [] : ringsApart(ring, found.readers).flatMap((r) => this.ownOfRing(g, r, now));
+    return this.ownOfRing(g, ring, now);
+  }
+
+  /** ownReaders, of the formulas of one ring (in the order they are worked out). */
+  private ownOfRing(g: Graph, ring: number[], now: ReadonlySet<string>): number[] {
     if (!ring.length || ring.length > OWN_RING || ring.some((i) => g.nodes[i].link || /\bNOW\s*\(/i.test(g.nodes[i].text) || usesName(g.nodes[i].text, now) || g.nodes[i].s.spills.has(g.nodes[i].key))) return [];
     const readers = this.ringReaders(g, ring);
+    // (the cells in use, which a value put in below can spill past)
+    const used = this.sheets.map((s) => ({ s, lastRow: s.lastRow, lastCol: s.lastCol, lastDataRow: s.lastDataRow }));
     const was = ring.map((i) => { const n = g.nodes[i]; return n.s.values.get(n.key); });
     const about = ring.map((i) => { const { s, key } = g.nodes[i]; return { wanted: s.spillWanted.get(key), one: s.oneCellArrays.has(key), failure: s.chemistryFailures.get(key) }; });
     // (a number so large that one more is the same is doubled)
@@ -5152,6 +5180,7 @@ export class Workbook {
       if (one) s.oneCellArrays.add(key);
       if (failure) s.chemistryFailures.set(key, failure); else s.chemistryFailures.delete(key);
     });
+    for (const { s, ...was } of used) Object.assign(s, was);
     return ring.filter((i) => readers.has(i) || off.includes(i));
   }
 

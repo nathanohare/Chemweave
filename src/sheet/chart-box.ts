@@ -6,7 +6,7 @@
 
 import { Workbook, type Sheet } from './workbook';
 import { Chart, ChartKind, SeriesData, NameCount, chartData, seriesNames, nameIsRef, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels, catTexts } from './chart';
-import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap, type Range, type CellRef } from './refs';
+import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangeName, rangesOverlap, type Range, type CellRef } from './refs';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
 import { refRange } from './evaluate';
 import { formulaRefs, mapRefs } from './formula';
@@ -162,7 +162,10 @@ export const boxData = (b: ChartBox): SeriesData[] => seriesMade.get(b);
  */
 export function boxSeriesNames(b: ChartBox, seen?: NameCount): string[] {
   // (only the cells the names are in are put in a sheet: the data can be far more, and none of it is asked for)
-  const refs = b.chart.series.flatMap((s) => (nameIsRef(s) ? formulaRefs(s.name!) : [])).filter((r) => !r.broken).map(refRange);
+  // (a block that many series are named by is gone through once)
+  const blocks = new Map<string, Range>();
+  for (const s of b.chart.series) if (nameIsRef(s)) for (const x of formulaRefs(s.name!)) if (!x.broken) { const r = refRange(x); blocks.set(rangeName(r), r); }
+  const refs = [...blocks.values()];
   const typed: string[][] = [];
   for (const { r1, r2, c1, c2 } of refs) for (let r = r1; r <= r2 && r < b.cells.length; r++) {
     const from = b.cells[r], row = (typed[r] ??= []);
@@ -333,8 +336,8 @@ function cacheBlock(ref: string): { sheet: string; r1: number; c1: number; r2: n
 }
 /** How many cells a cache's reference has for its values: those placed past them are left out. */
 export function cacheCells(ref: string): number { const b = cacheBlock(ref); return b ? (b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1) : 0; }
-/** The most sheets a chart's data is taken from (as many as Excel lets a chart have series). */
-const MAX_BOX_SHEETS = 255;
+/** The most sheets a chart's data is taken from: the name, x, y and size of each of the 255 series Excel lets a chart have. */
+const MAX_BOX_SHEETS = 4 * 255;
 
 /**
  * A box from a chart and the numbers and labels Word, PowerPoint or Excel cached beside its
