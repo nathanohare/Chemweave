@@ -59,10 +59,10 @@ function idsFrom(line: string, at: number, goesOn = false, many = false): { ids:
     // (a number followed by a colon is one only after ids too long to be a list's: "PMIDs: 123 456: notes")
     // (and one with a colon and more text after it: "31234567 2: Doe J")
     const inList = many && m[1].length > 2;
-    // (in a list marked so, one after a comma is an id with a note, but not a year, nor before an author: "2019: a review", "300: Doe J")
+    // (in a list marked so, one after a comma is an id with a note, but not a year, nor before an author: "2019: a review", "300: Doe J", "300: Doe, Jane")
     const after = line.slice(next.lastIndex, next.lastIndex + 80);
     // redos-ok: 80 characters at most (cut above)
-    if (long && !(inList && /[,;]/.test(m[0]) && !/^(?:19|20)\d\d$/.test(m[1]) && !/^:\s*(?:\p{Ll}{2,4}\s+)?\p{Lu}[\p{L}'’-]*(?:\s+\p{L}[\p{L}'’-]*)?,?\s+\p{Lu}{1,3}(?![\p{L}])/u.test(after)) && m[1].length <= 4 && LONE_NUMBER.test(m[0]) && (m[1].length < 4 || !/and|&/i.test(m[0])) && /^:\s*[\p{L}\p{N}]/u.test(after)) break;
+    if (long && !(inList && /[,;]/.test(m[0]) && !/^(?:19|20)\d\d$/.test(m[1]) && !/^:\s*(?:\p{Ll}{2,4}\s+)?\p{Lu}[\p{L}'’-]*(?:\s+\p{L}[\p{L}'’-]*)?(?:,?\s+\p{Lu}{1,3}(?![\p{L}])|,\s+\p{Lu})/u.test(after)) && m[1].length <= 4 && LONE_NUMBER.test(m[0]) && (m[1].length < 4 || !/and|&/i.test(m[0])) && /^:\s*[\p{L}\p{N}]/u.test(after)) break;
     // (and one with a full stop or colon that ends the line, only a space before it: "PMID: 31234567 2.")
     if (ids.length && !(inList && !long) && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(after)) break;
     long = m[1].length > 4 && (long || !ids.length);

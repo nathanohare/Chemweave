@@ -15,7 +15,7 @@ describe('a short PubMed ID in a list marked PMIDs', () => {
     expect(parsePmids('PMIDs: 1234 5678.')).toEqual(['1234', '5678']);
     expect(parsePmids('PubMed IDs: 1234,\n5678 123.')).toEqual(['1234', '5678', '123']);
     // the number of the next record is still none
-    for (const t of ['PMIDs: 31234567, 2019: a review', 'PMIDs: 31234567, 300: Doe J. Title', 'PMIDs: 31234567, 301: van Doe JA', 'PMIDs: 31234567, 2: Doe J', 'PMIDs: 31234567 2.', 'PMID: 31234567 2.']) expect(parsePmids(t), t).toEqual(['31234567']);
+    for (const t of ['PMIDs: 31234567, 2019: a review', 'PMIDs: 31234567, 300: Doe J. Title', 'PMIDs: 31234567, 301: van Doe JA', 'PMIDs: 31234567, 300: Doe, Jane', 'PMIDs: 31234567, 2: Doe J', 'PMIDs: 31234567 2.', 'PMID: 31234567 2.']) expect(parsePmids(t), t).toEqual(['31234567']);
     expect(parsePmids('PMIDs: 1234 5678 2.')).toEqual(['1234', '5678']);
   });
 });

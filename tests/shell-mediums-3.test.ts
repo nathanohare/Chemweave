@@ -482,6 +482,11 @@ describe('the journal check of a drawing that keeps photos aside', () => {
     expect(dpi(`${defs}<path d="M0 0L9 9"/>`)).toBeNull();
     expect(dpi(`${defs}<use href="#g"/>`)).toBeCloseTo(600, 4);
     expect(dpi(`${defs}<use href="#g" transform="scale(0.5)"/>`)).toBeCloseTo(1200, 4);
+    // an <svg> kept aside is drawn at the size its use gives (SVG 2, 5.5), its photo there or asked for in it
+    for (const inside of [image('width="20" height="10"'), '<use href="#s"/>']) {
+      const aside = `<defs>${image('id="s" width="20" height="10"')}<svg id="v" width="200" height="100" viewBox="0 0 20 10">${inside}</svg><g id="w"><use href="#v" width="400" height="200"/></g></defs>`;
+      for (const [use, is] of [['<use href="#v"/>', 600], ['<use href="#v" width="400" height="200"/>', 300], ['<use href="#v" width="800" height="50"/>', 1200], ['<use href="#w"/>', 300]] as const) expect(dpi(aside + use), use).toBeCloseTo(is, 4);
+    }
     // groups that ask for each other, and ones made to be drawn millions of times, end
     expect(dpi(`<defs>${image('id="a" width="200" height="100"')}<g id="p"><use href="#q"/></g><g id="q"><use href="#p"/><use href="#a"/></g></defs><use href="#p"/>`)).toBeCloseTo(600, 5);
     // a chain of more than are followed isn't told; letters used thousands of times are no photos

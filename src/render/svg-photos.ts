@@ -92,12 +92,16 @@ export function photoResolution(svg: string, size: { w: number; h: number } | un
   /** The open elements asked for by name, the outermost first. */
   const wanted: Open[] = [];
   /** The photos by the names they, or what holds them, are asked for, each with its size there; and how many there are in all. */
-  const named = new Map<string, ({ photo: Photo | null; m: M } | { of: string; m: M })[]>();
+  const named = new Map<string, ({ photo: Photo | null; m: M } | { of: string; size: Size; m: M })[]>();
+  /** The width and height a use gives an <svg> it draws, in place of the <svg>'s own (SVG 2, 5.5): 0 when not given. */
+  type Size = [number, number];
+  /** Each <svg> with a name and a viewBox of its own: its size, and its viewBox. */
+  const views = new Map<string, { w: number; h: number; box: { w: number; h: number } }>();
   const kept = { photo: 0, of: 0 };
   /** What some names ask for that there are too many of to keep. */
   const dropped = new Set<string>();
   /** Kept by the names of all that hold it; false: there are too many. */
-  const keep = (what: { photo: Photo | null } | { of: string }, m: M, by: Open[]): boolean => {
+  const keep = (what: { photo: Photo | null } | { of: string; size: Size }, m: M, by: Open[]): boolean => {
     for (const o of by) {
       if (++kept['of' in what ? 'of' : 'photo'] > MOST_USES) return false;
       const list = named.get(o.id!) ?? [];
@@ -108,7 +112,7 @@ export function photoResolution(svg: string, size: { w: number; h: number } | un
     return true;
   };
   /** What is drawn by reference: in the picture itself (one that isn't drawn draws nothing), and by a pattern, mask or marker it fills or draws with. */
-  const uses: { of: string; m: M; pattern: boolean }[] = [];
+  const uses: { of: string; size: Size; m: M; pattern: boolean }[] = [];
   let root = true, least = Infinity, unread = false;
   const see = (photo: Photo | null, m: M): void => {
     const f = photo ? fineness(photo, m) : NaN;
@@ -141,14 +145,15 @@ export function photoResolution(svg: string, size: { w: number; h: number } | un
         // (as large as fits its place, which for a symbol is only known where it is used)
         const w = name === 'svg' ? length('width', up.box.w) || up.box.w : NaN, h = name === 'svg' ? length('height', up.box.h) || up.box.h : NaN, by = Math.min(w / box.w, h / box.h);
         it.m = times(it.m, [by, 0, 0, by]);
+        if (name === 'svg' && id && asked.has(id) && !views.has(id)) views.set(id, { w, h, box });
         it.box = box;
       }
       root = false;
     }
     if (name === 'use' && !it.hidden) {
-      const of = attr(tag, 'href')?.trim().replace(/^#/, '') ?? '';
-      if (!it.apart || it.within) uses.push({ of, m: it.m, pattern: it.within === 'pattern' });
-      if (!keep({ of }, it.m, id && asked.has(id) ? [...wanted, it] : wanted)) dropped.add(of);
+      const of = attr(tag, 'href')?.trim().replace(/^#/, '') ?? '', size: Size = [length('width', it.box.w), length('height', it.box.h)];
+      if (!it.apart || it.within) uses.push({ of, size, m: it.m, pattern: it.within === 'pattern' });
+      if (!keep({ of, size }, it.m, id && asked.has(id) ? [...wanted, it] : wanted)) dropped.add(of);
     }
     if (name.toLowerCase() === 'image' && !it.hidden) {
       const href = attr(tag, 'href') ?? '';
@@ -181,14 +186,16 @@ export function photoResolution(svg: string, size: { w: number; h: number } | un
   for (let id = next.pop(); id !== undefined; id = next.pop()) for (const a of askers.get(id) ?? []) if (!leads.has(a)) { leads.add(a); next.push(a); } // bounded: each name is there once
   for (const of of dropped) if (leads.has(of)) return null;
   let looks = 0;
-  const draw = (u: { of: string; m: M }, inPattern: boolean, round: string[]): boolean => {
+  const draw = (u: { of: string; size: Size; m: M }, inPattern: boolean, round: string[]): boolean => {
     if (!leads.has(u.of) || round.includes(u.of)) return true;
     if (round.length >= MOST_USED_DEEP) return false;
+    const v = views.get(u.of), fit = (w: number, h: number) => Math.min(w / v!.box.w, h / v!.box.h);
+    const by = v && (u.size[0] || u.size[1]) ? fit(u.size[0] || v.w, u.size[1] || v.h) / fit(v.w, v.h) : 1, m = times(u.m, [by, 0, 0, by]);
     for (const p of named.get(u.of) ?? []) {
       if (++looks > MOST_USES) return false;
-      if ('of' in p) { if (!draw({ of: p.of, m: times(u.m, p.m) }, inPattern, [...round, u.of])) return false; }
+      if ('of' in p) { if (!draw({ of: p.of, size: p.size, m: times(m, p.m) }, inPattern, [...round, u.of])) return false; }
       else if (inPattern) unread = true;
-      else see(p.photo, times(u.m, p.m));
+      else see(p.photo, times(m, p.m));
     }
     return true;
   };
