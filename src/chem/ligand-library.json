@@ -269,7 +269,7 @@
 {"id":"taddol","family":"o-donors","abbr":["TADDOL"],"name":"(4R,5R)-2,2-Dimethyl-α,α,α′,α′-tetraphenyl-1,3-dioxolane-4,5-dimethanol (TADDOL)","smiles":"OC(C1=CC=CC=C1)(C1=CC=CC=C1)C1OC(C)(C)OC1C(O)(C1=CC=CC=C1)C1=CC=CC=C1","tpl":"lig-taddol","l":0,"x":2,"drawn":"(R,R)","cid":2725026},
 {"id":"thf","family":"o-neutral","abbr":["THF","thf"],"name":"Tetrahydrofuran","smiles":"O1CCCC1","tpl":"lig-thf","l":1,"x":0,"cid":8028},
 {"id":"et2o","family":"o-neutral","abbr":["Et2O","OEt2"],"name":"Diethyl ether","smiles":"O(CC)CC","tpl":"lig-et2o","l":1,"x":0,"cid":3283},
-{"id":"dme","family":"o-neutral","abbr":["DME","dme"],"name":"1,2-Dimethoxyethane","smiles":"O(C)CCOC","tpl":"lig-dme","l":2,"x":0,"cid":8071},
+{"id":"dme","family":"o-neutral","abbr":["DME","dme","glyme"],"name":"1,2-Dimethoxyethane","smiles":"O(C)CCOC","tpl":"lig-dme","l":2,"x":0,"cid":8071},
 {"id":"diglyme","family":"o-neutral","abbr":["diglyme"],"name":"Bis(2-methoxyethyl) ether (diglyme)","smiles":"O(C)CCOCCOC","tpl":"lig-diglyme","l":3,"x":0,"cid":8150},
 {"id":"dioxane","family":"o-neutral","abbr":["dioxane","1,4-dioxane"],"name":"1,4-Dioxane","smiles":"O1CCOCC1","tpl":"lig-dioxane","l":1,"x":0,"cid":31275,"note":"Often bridges two metals."},
 {"id":"dmso","family":"o-neutral","abbr":["DMSO","dmso"],"name":"Dimethyl sulfoxide (O-bound)","smiles":"O=S(C)C","tpl":"lig-dmso","l":1,"x":0,"cid":679,"note":"Hard metals take DMSO through O; Ru, Pd and Pt often through S."},

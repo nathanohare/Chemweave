@@ -33,6 +33,7 @@ import { isCondition, isStepResult, reagentPieces, type ReagentPiece } from './s
 import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 import { visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
+import { besideSpelled } from './label-respell';
 import { trimEndChars } from '../text/space-runs';
 
 export interface Species {
@@ -754,6 +755,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   // (read again from `body` itself, with its charge written as splitCharge reads it back: `body` is not always
   // part of `raw` (subscripts typed, brackets round it), so patching `raw` could leave it as it was and read on
   // and on. A reading that doesn't change the text is no reading)
+  // (CuSO4.5H2O and [Cu(MeCN)4][B(C6F5)4], as CuSO4·5H2O and [Cu(MeCN)4]BArF20)
+  const beside = written ? body : besideSpelled(body);
+  if (beside !== body) { const read = readSpecies(beside, opts); return read && { ...read, body }; }
   // (what comes out of square brackets, a geometry in them too, [cis-Co(NH3)4Cl3], is all on the metal: outerSphere)
   const boxedText = !!opts.boxed || raw.includes('['), how = boxedText ? { ...opts, boxed: true } : opts;
   const reread = (now: string, as = how): Species | null => {

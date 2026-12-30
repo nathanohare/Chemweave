@@ -14,9 +14,69 @@ const THIOCYANATE = /^NCS(Me|Et|CH3|C2H5|C3H7|Ph|C6H5|Bn|CH2Ph|iPr|nPr|nBu|tBu|S
 /** An organoborate salt with its metal last, PhBF3K. */
 const BORATE_SALT = /^([A-Za-z\d(][A-Za-z\d()=-]{0,40}B(?:F3|\(OH\)3))(Li|Na|K|Cs)$/;
 
+/** A group and a functional group with a hyphen between them, Me-OH, Ph-CHO or OHC-Ph, whose hyphen is the bond. */
+const HYPHENED = /^(?:(Me|Et|Ph|Bn|Bz|Ac|Ts|Ms|Tf|Cy|Mes|Boc|Cbz|TMS|TBS|TIPS|TES|TBDPS|[int]Bu|sBu|[in]Pr|Bu|Pr|CH3|C2H5|CF3|CCl3|C6H5|C6F5|C6H11)-(OH|SH|NH2|NHMe|NMe2|NO2|CN|N3|F|Cl|Br|I|CHO|CO2H|COOH|CO2Me|CO2Et|COCl|CONH2|CONMe2|COMe|SO3H|SO2Cl|SO2NH2|OMe|OEt|OAc|OTf|OTs|OMs|MgBr|MgCl|MgI|Li|B\(OH\)2|Bpin|SiMe3|SnBu3|ZnCl|ZnBr)|(OHC|MeO2C|EtO2C|HO|H2N|NC|O2N)-(Me|Et|Ph|Bn|Cy|Mes|[int]Bu|sBu|[in]Pr|CH3|C2H5|CF3|C6H5|C6F5|C6H11))$/;
+/** A compound and what crystallized with it or its acid, with a full stop for the raised dot: CuSO4.5H2O, Et3N.HCl, Pd2(dba)3.CHCl3. */
+const FULL_STOP = /^([^.·•]*[A-Za-z\d)\]])\.((?:[1-9]\d?)?[A-Z(][A-Za-z\d()]*|dme|glyme|diglyme)$/;
+
+/** An adduct with a full stop, BF3.OEt2 or BH3.THF, which is read as it is, its two parts bonded (BF3.Et2O as BF3·Et2O, side by side). */
+const ADDUCT = /^(?:B(?:H|F|Cl|Br)3|AlCl3|AlMe3)\.(?!(?:Et|Me)2[OS]$)(?:[A-Z][a-z]?\d?|\()/;
+
+/** A complex cation in square brackets and tetrakis(pentafluorophenyl)borate, [Cu(MeCN)4][B(C6F5)4]: its anion by the name the reader has for it. */
+const BORATE_COUNTERION = /^(\[[^[\]]{1,60}\])(?:B\(C6F5\)4|\[B\(C6F5\)4\])$/;
+
+/** A nickel, zinc or other metal halide's dimethoxyethane or diglyme after a raised dot, NiCl2·glyme: on the metal, as in NiCl2(dme) (glyme is dimethoxyethane). */
+const GLYME = /^([A-Z][a-z]?(?:Cl|Br|I|F)[2-5]?)[·•∙⋅](dme|DME|glyme|diglyme)$/;
+/** A label's text with the anion of a complex salt by its short name, [Cu(MeCN)4][B(C6F5)4], and a full stop between two compounds as a raised dot. */
+export function besideSpelled(text: string): string {
+  const salt = BORATE_COUNTERION.exec(text);
+  return salt ? `${salt[1]}BArF20` : solvateDot(text);
+}
+/** A label with a raised dot for a full stop typed between a compound and what crystallized with it, CuSO4.5H2O as CuSO4·5H2O, and with a glyme on its metal; any other label as it is. */
+export function solvateDot(label: string): string {
+  if (label.length > 60) return label;
+  const stop = ADDUCT.test(label) ? null : FULL_STOP.exec(label), t = stop ? `${stop[1]}·${stop[2]}` : label;
+  return t.replace(GLYME, (_t, salt: string, name: string) => `${salt}(${name === 'diglyme' ? name : 'dme'})`);
+}
+
+/** Groups typed in an order or with brackets the label reader does not follow, as it does read them: a peroxy acid CO3H, C(OMe)(=O), a carboxylate OOCMe. Null for any other label. */
+export function respelledGroup(label: string): string | null {
+  if (label.length > 60) return null;
+  // (a peroxy acid and its tert-butyl ester, MeCO3H, CO3H or PhCO3tBu: C(=O)–O–O–, not a carbon with three oxygens. A carbonate's metal is not a carbon: NaHCO3)
+  const peroxy = /^((?:Me|Et|Ph|Bn|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|nPr|[A-Za-z\d()]{0,30}(?:CH2|CH|C6H4(?:Cl|NO2)?))?)CO3(H|tBu|t-Bu|\(tBu\))$/.exec(label);
+  if (peroxy) return `${peroxy[1]}C(O)OO${peroxy[2].replace(/[()]/g, '')}`;
+  if (label === 'HO3C') return 'C(O)OOH';
+  // (the O of a C=O, S=O or the like after the other group, C(OMe)(=O) or P(OEt)2(=O))
+  const oxo = /^(C|S|P)((?:\([A-Za-z\d]{1,12}\)[23]?){1,2})(\(=(?:O|S|NH)\)2?)$/.exec(label);
+  if (oxo) return oxo[1] + oxo[3] + oxo[2];
+  const oxides = /^(N|I)\(=O\)2$/.exec(label);
+  if (oxides) return `${oxides[1]}O2`;
+  if (label === 'N(=O)=O') return 'NO2';
+  // (a guanidine joined by the N it ends with)
+  if (label === 'H2NC(=NH)NH' || label === 'H2N(HN=)CNH') return 'NHC(=NH)NH2';
+  // (a carboxylate from its first oxygen, OOCMe: O2CMe, not a peroxide)
+  const acid = /^OOC(Me|Et|Ph|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|R)$/.exec(label);
+  if (acid) return `O2C${acid[1]}`;
+  const inside = label.replace(/\(OOC(Me|Et|Ph|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|R)\)/g, '(O2C$1)');
+  return inside === label ? null : inside;
+}
+
+/** An acetate or benzoate of a metal, tin or silicon written from its other oxygen, Me3SnOOCMe. */
+const ACETATE_O_FIRST = /^(.{0,40}(?:Sn|Pb|Hg|Tl|Ag|Cu|Zn|Cd|Pd|Pt|Na|K|Li|Si|Cs))OOC(Me|Et|Ph|CH3|CF3|C6H5|tBu)$/;
+
 /** The same compound as the label reader reads it, (COCl)2 for (ClOC)2; null for any other label. */
 export function respelled(label: string): string | null {
   if (label.length > 60) return null;
+  // (two groups in square brackets on an N, [Me3Si]2NLi)
+  const boxed = /^\[(Ph3P|Me3Si|Et3Si)\]2N([+⁺]|Li|Na|K)?$/.exec(label);
+  if (boxed) return `(${boxed[1]})2N${boxed[2] ?? ''}`;
+  const hyphened = HYPHENED.exec(label);
+  if (hyphened) return hyphened[1] ? hyphened[1] + hyphened[2] : hyphened[3] + hyphened[4];
+  // (a glyme after a dot, on its metal; another compound after a dot is beside this one, readSpecies)
+  const dotted = solvateDot(label);
+  if (dotted !== label && !dotted.includes('·')) return dotted;
+  const acetate = ACETATE_O_FIRST.exec(label);
+  if (acetate) return `${acetate[1]}O2C${acetate[2]}`;
   const half = HALF.exec(label);
   if (half) return half[1] ? `(CO${half[1]})2` : half[2] ? `(CO2${half[2].slice(0, -1)})2` : `(CON${half[3] === 'H2N' ? 'H2' : `${half[3].slice(0, 2)}2`})2`;
   const phosphorus = PHOSPHINITE.exec(label);
@@ -37,6 +97,20 @@ export function respelled(label: string): string | null {
   return null;
 }
 
+const PHENYL = 'c1ccccc1', FLUORINATED = 'c1c(F)c(F)c(F)c(F)c1F';
+/** The cations of the salts people name by formula that have no metal and no ammonium: trityl, nitrosonium, nitronium and the trialkyloxoniums (IUPAC Red Book 2005, table IX). */
+const CATIONS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
+  ...Object.fromEntries(['Ph3C', 'CPh3', 'Trt'].map((name) => [name, `[C+](${PHENYL})(${PHENYL})${PHENYL}`])), NO: 'N#[O+]', NO2: 'O=[N+]=O', Me3O: '[O+](C)(C)C', Et3O: '[O+](CC)(CC)CC',
+  ...Object.fromEntries(['PhNMe2H', 'HNMe2Ph', 'PhNHMe2'].map((name) => [name, `[NH+](C)(C)${PHENYL}`])),
+});
+/** Their anions. */
+const ANIONS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
+  BF4: 'F[B-](F)(F)F', PF6: 'F[P-](F)(F)(F)(F)F', SbF6: 'F[Sb-](F)(F)(F)(F)F', AsF6: 'F[As-](F)(F)(F)(F)F', SbCl6: 'Cl[Sb-](Cl)(Cl)(Cl)(Cl)Cl', ClO4: '[O-][Cl+3]([O-])([O-])[O-]',
+  BPh4: `[B-](${PHENYL})(${PHENYL})(${PHENYL})${PHENYL}`, 'B(C6F5)4': `[B-](${FLUORINATED})(${FLUORINATED})(${FLUORINATED})${FLUORINATED}`,
+});
+/** One of those cations and one of those anions, each in square brackets or not: Ph3CBF4, [Ph3C][B(C6F5)4], NOBF4. */
+const CATION_SALT = /^(?:\[(Ph3C|CPh3|Trt|NO2?|Me3O|Et3O|PhNMe2H|HNMe2Ph|PhNHMe2)\]|(Ph3C|CPh3|Trt|NO2?|Me3O|Et3O|PhNMe2H|HNMe2Ph|PhNHMe2))(?:\[(BF4|PF6|SbF6|AsF6|SbCl6|ClO4|BPh4|B\(C6F5\)4)\]|(BF4|PF6|SbF6|AsF6|SbCl6|ClO4|BPh4|B\(C6F5\)4))$/;
+
 /**
  * The ions of a salt that the reader would take for a chain, as SMILES: an acetylide K2C2 or CaC2, a cyanamide Na2CN2 or Ag2CN2 and an
  * alkali metal's sulfide or oxide, K2S, or ethynide, NaC2H. (CaCN2 and MgCN2 are not here: some write a dicyanide so.) Null for any other label.
@@ -47,6 +121,11 @@ export function plainSalt(label: string): string | null {
   if (acetylide) return `[${acetylide[1]}+].[C-]#C`;
   const alkynyl = /^(Li|Na|K|Rb|Cs)(?:CC|C≡C|C#C|C2)(Me|CH3|Et|nBu|tBu|Ph|C6H5|TMS|SiMe3|TIPS|\1)$/.exec(label);
   if (alkynyl) return alkynyl[2] === alkynyl[1] ? `[${alkynyl[1]}+].[${alkynyl[1]}+].[C-]#[C-]` : `[${alkynyl[1]}+].[C-]#C${ALKYNYL[alkynyl[2]]}`;
+  const cationic = CATION_SALT.exec(label);
+  if (cationic) {
+    const [cation, anion] = [cationic[1] ?? cationic[2], cationic[3] ?? cationic[4]];
+    return `${CATIONS[cation]}.${ANIONS[anion]}`;
+  }
   if (!m) return null;
   const metal = m[1] ? `[${m[1]}+].[${m[1]}+]` : m[3] ? `[${m[3]}+2]` : `[${m[5]}+].[${m[5]}+]`;
   const anion = m[6] ? `[${m[6]}-2]` : (m[2] ?? m[4]).includes('N') ? '[N-]=C=[N-]' : '[C-]#[C-]';

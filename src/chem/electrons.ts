@@ -19,6 +19,7 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { chargeAsUsual, numberFirst, chargeDigitAt, isDiazoAnion, plainSigns, raisedCharge } from './typed-charge';
+import { solvateDot } from './label-respell';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, nickelBeside, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
@@ -386,7 +387,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     return parts && { ...parts, counter: [...parts.counter, ...spheres.ions.map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 }))], sealed: true, charge: spheres.charge };
   }
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
-  const named = bareGroups(labelAsRead(label, false));
+  const named = bareGroups(solvateDot(labelAsRead(label, false)));
   if (named === null) return null;
   label = ext ? named : acidInBrackets(named);
   // (square brackets that hold ligands before a metal, [(OAc)4(H2O)2Rh]2+ or [(Cp)2(CO)4Fe]2+: the count has no
@@ -818,7 +819,7 @@ function bracketedComplex(label: string): BoxedComplex | null {
 
 /** A label and the solvent of crystallization written after it, each after a raised dot (the H2O of [Ru(bpy)3]Cl2·6H2O): none where what follows a dot is an anion or a halogen. */
 function splitBeside(label: string): { main: string; beside: string[] } {
-  const [main, ...rest] = label.split(/[·•∙⋅]/);
+  const [main, ...rest] = solvateDot(label).split(/[·•∙⋅]/);
   const beside: string[] = [];
   for (const text of rest) {
     const name = /^(?:\d{1,2}(?:\.\d{1,2})?|\d\/\d|[nx])? ?([A-Za-z][A-Za-z0-9()]{1,19})$/.exec(text.trim())?.[1];

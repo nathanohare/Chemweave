@@ -108,6 +108,8 @@ const IONS: SpeciesEntry[] = [
   // tartrate C4H4O6 2−, PubChem CID 3806114, and citrate C6H5O7 3−, PubChem CID 31348 (their acids without the carboxylic H)
   { names: ['C4H4O6'], smiles: '[O-]C(=O)C(O)C(O)C(=O)[O-]', name: 'tartrate', kind: 'anion', needsSign: true },
   { names: ['C6H5O7'], smiles: '[O-]C(=O)CC(O)(CC(=O)[O-])C(=O)[O-]', name: 'citrate', kind: 'anion', needsSign: true },
+  // iodate IO3−, CHEBI:29226: https://www.ebi.ac.uk/chebi/CHEBI:29226
+  { names: ['IO3'], smiles: '[O-]I(=O)=O', name: 'iodate', kind: 'anion', needsSign: true },
   { names: ['IO4'], smiles: '[O-]I(=O)(=O)=O', name: 'periodate', kind: 'anion' },
   { names: ['IO6'], smiles: '[O-]I(=O)([O-])([O-])([O-])[O-]', name: 'orthoperiodate', kind: 'anion' },
   { names: ['MnO4'], smiles: '[O-][Mn](=O)(=O)=O', name: 'permanganate', kind: 'anion' },
@@ -141,7 +143,7 @@ const IONS: SpeciesEntry[] = [
   { names: ['HPtBu3', 'tBu3PH', 'HP(tBu)3', 'P(tBu)3H'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', name: 'tri-tert-butylphosphonium', kind: 'cation' },
   // (with no + it is a platinum hydride by its letters)
   { names: ['PtBu3H'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', name: 'tri-tert-butylphosphonium', kind: 'cation', needsSign: true },
-  { names: ['PPN', '(Ph3P)2N', 'N(PPh3)2'], smiles: `${PH}P(${PH})(${PH})=[N+]=P(${PH})(${PH})${PH}`, name: 'bis(triphenylphosphine)iminium', kind: 'cation' },
+  { names: ['PPN', '(Ph3P)2N', '[Ph3P]2N', 'N(PPh3)2'], smiles: `${PH}P(${PH})(${PH})=[N+]=P(${PH})(${PH})${PH}`, name: 'bis(triphenylphosphine)iminium', kind: 'cation' },
   { names: ['pyH', 'PyH', 'HPy'], smiles: 'c1cc[nH+]cc1', name: 'pyridinium', kind: 'cation' },
   // (each with its H on the nitrogen that holds no groups: the amidine's N=C, and the ring's)
   { names: ['DBUH', 'HDBU'], smiles: 'C1CCC2=[NH+]CCCN2CC1', name: '1,8-diazabicyclo[5.4.0]undec-7-enium', kind: 'cation' },
