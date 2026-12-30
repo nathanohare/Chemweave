@@ -275,7 +275,7 @@ describe('Save As of a web SI project that became read-only while open', () => {
     const removed: string[] = [];
     const said: string[] = [], wrote = vi.fn(async () => {});
     const save = run<(tab: unknown, how: string, as: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
-      siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, CHEMSI: { extension: 'chemsi' },
+      ...closing, siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, CHEMSI: { extension: 'chemsi' },
       saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'none' } }), siTyped: async () => true, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), webTooBig: async () => null, writeFile: wrote,
       ws: { noteChange: () => {} }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async (k: string) => { removed.push(k); } }),
     });

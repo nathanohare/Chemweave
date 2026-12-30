@@ -158,6 +158,51 @@ describe('a Save As to a slow drive', () => {
     expect(tab).toMatchObject({ name: 'a.cdxml', ref: { path: '/share/a.cdxml' }, dirty: false });
     expect(flashes.join()).not.toContain('when the copy was made');
   });
+  for (const how of ['another Save As', 'Save (Ctrl+S)']) it(`that never ends doesn’t keep AutoSave off after ${how}`, async () => {
+    const w = await onShare(), { ws, tab } = w;
+    vi.useFakeTimers();
+    hold('/dead/new.cdxml');
+    void saveTo(ws, tab, '/dead/new.cdxml');
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(await after(how.startsWith('Save') ? ws.save(tab) : saveTo(ws, tab, '/here/c.cdxml'), 1000)).toBe(true);
+    const file = () => disk.get((tab.ref as { path: string }).path)!.data, old = file();
+    change(w, 60);
+    expect(await after(ws.save(tab, 'autosaved'), 1000)).toBe(true);
+    expect(file()).not.toBe(old);
+  });
+  it('is still known to be going on after AutoSave stood back', async () => {
+    const w = await onShare(), { ws, tab } = w;
+    vi.useFakeTimers();
+    const go = hold('/share/new.cdxml');
+    void saveTo(ws, tab, '/share/new.cdxml');
+    await vi.advanceTimersByTimeAsync(31_000);
+    change(w, 60);
+    await after(ws.save(tab, 'autosaved'), 1000);
+    expect(ws.saving(tab)).toBe(true);
+    go['/share/new.cdxml']();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(ws.saving(tab)).toBe(false);
+  });
+  for (const again of ['Save As', 'Save']) it(`${again} in the window that took the file over is the later one`, async () => {
+    const { ws, tab } = await onShare();
+    vi.useFakeTimers();
+    const go = hold('/share/one.cdxml', '/share/two.cdxml');
+    void saveTo(ws, tab, '/share/one.cdxml');
+    await vi.advanceTimersByTimeAsync(31_000);
+    // (the tab closes: its other window has the file now)
+    const next = { ...tab, id: 99, windowOf: tab } as Tab, inside = ws as unknown as { handOver(t: Tab): Tab; heirs: WeakMap<Tab, Tab> };
+    ws.tabs.push(next);
+    inside.heirs.set(tab, inside.handOver(tab));
+    ws.tabs.splice(ws.tabs.indexOf(tab), 1);
+    void (again === 'Save' ? ws.save(next) : saveTo(ws, next, '/share/two.cdxml'));
+    await vi.advanceTimersByTimeAsync(31_000);
+    go['/share/one.cdxml']();
+    await vi.advanceTimersByTimeAsync(100);
+    go['/share/two.cdxml']?.();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(next.name).toBe(again === 'Save' ? 'a.cdxml' : 'two.cdxml');
+    expect(ws.saving(next)).toBe(false);
+  });
 });
 
 describe('a file in the browser on a drive that stops answering', () => {
@@ -168,6 +213,20 @@ describe('a file in the browser on a drive that stops answering', () => {
     Object.assign(ws.active, { ref, stamp: { modified: 1, size: 1 } });
     vi.useFakeTimers();
     expect(await after(keeper.beforeWrite(ws.active, ref, 'a.cdxml', 'saved'), ANSWER_MS + 1000)).toMatch(/isn’t answering/);
+  });
+  it('AutoSave waits for it, and goes on by itself once it can be read again', async () => {
+    const { ws } = workspace();
+    const keeper = new Keeper({ ws, prefs: () => DEFAULT_KEEP, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
+    let isAway = true;
+    const ref = { kind: 'handle', handle: { name: 'a.cdxml', getFile: async () => (isAway ? never() : { lastModified: 1, size: 1 }) } } as unknown as FileRef, tab = ws.active;
+    Object.assign(tab, { ref, stamp: { modified: 1, size: 1 } });
+    const inside = keeper as unknown as { paused: Set<number>; checkDisk(t: Tab): Promise<void> };
+    vi.useFakeTimers();
+    expect(await after(keeper.beforeWrite(tab, ref, 'a.cdxml', 'autosaved'), ANSWER_MS + 1000)).toBe('stop');
+    expect(inside.paused.has(tab.id)).toBe(true);
+    isAway = false;
+    await inside.checkDisk(tab);
+    expect(inside.paused.has(tab.id)).toBe(false);
   });
   it('nor is an SI project’s', async () => {
     const handle = { getFile: never }, said: string[] = [], p = { readOnly: false }, tab = { si: p, name: 'Example.chemsi' };
@@ -188,7 +247,7 @@ const cut = (name: string): string => { const at = main.indexOf(`async function 
 /** A command of main.ts as it is there, with what it uses made here. */
 function command<T>(name: string, deps: Record<string, unknown>): T {
   const all: Record<string, unknown> = { inTime, ANSWER_MS, ...deps };
-  const own = (main.match(/^const noAnswerFrom = .*$/m)?.[0] ?? '') + '\n' + (name === 'siThere' ? '' : cut('siThere')) + cut(name);
+  const own = (main.match(/^const (?:noAnswerFrom|notRead) = .*$/gm) ?? []).join('\n') + '\n' + (name === 'siThere' ? '' : cut('siThere')) + cut(name);
   return new Function(...Object.keys(all), `${js(own)}; return ${name};`)(...Object.values(all)) as T;
 }
 /** main.ts's webStampSoon. */
@@ -207,6 +266,15 @@ describe('an SI project saved to a drive that stops answering', () => {
     vi.useFakeTimers();
     expect(await after(saveAs(tab), ANSWER_MS + 1000)).toBe(false);
     expect([wrote, said]).toEqual([[], [expect.stringMatching(/^Copy\.chemsi was not saved: the drive it is on isn’t answering\./)]]);
+  });
+  it('Save As writes nothing where what is there can’t be read', async () => {
+    const said: string[] = [], p = { file: null }, wrote: string[] = [];
+    const saveAs = command<(t: unknown) => Promise<boolean>>('saveSiFileAs', {
+      ...base(said), siFileStates: new Map([[p, { counter: {}, saving: null }]]), siWebStates: new Map(), CHEMSI: {}, siGone: () => false, siSettled: async () => {}, unlessStuck: (x: unknown) => x, isStuck: () => false,
+      saveFileDialog: async () => ({ ref: { kind: 'path', path: '/share/Copy.chemsi' } }), siCall: async () => { throw new Error('I/O error'); }, siTarget: async (x: string) => x, saveSiFile: async () => { wrote.push('Copy'); return false; },
+    });
+    expect(await saveAs({ si: p, name: 'Example.chemsi' })).toBe(false);
+    expect([wrote, said]).toEqual([[], [expect.stringMatching(/^Whether Copy\.chemsi is already there could not be read/)]]);
   });
   for (const [what, held, invoke] of [['who has the file open', never, async () => false], ['whether a file is there', async () => null, never]] as const) it(`${what} is not waited for without end`, async () => {
     const said: string[] = [];
