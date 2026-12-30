@@ -30,7 +30,7 @@ function app(native = false): { key: (name: string) => boolean; sheetKey: (name:
     chordOf: (e: { chord?: string }) => e.chord ?? null, keymap: { lookup }, parseAction: (a: string) => ({ verb: a.split(' ')[0], arg: a.split(' ')[1] }),
   };
   // (nothing here before the fix)
-  const held = part('function pasteStaysInWindow(', '\n}\n') + part('const pasteKeyHeld = ', '\n');
+  const held = part('function pasteStaysInWindow(', '\n}\n') + part('function cutStaysInWindow(', '\n}\n') + part('const pasteKeyHeld = ', '\n');
   const code = ts.transpileModule(`${held}${part("window.addEventListener('paste', (e) => {", '\n});\n')}${part('function sheetKey(', '\n}\n')}${part('function docKey(', '\n}\n')}${part('editor.runCommand = (name) => {', '\n};\n')}${part("window.addEventListener('keydown', (e) => {\n  if (!sheetActive()", '\n});\n')}${part("window.addEventListener('keydown', (e) => {\n  if (!docActive()", '\n});\n')}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
   const keys = new Function(...Object.keys(env), `${code}; return { sheetKey, docKey };`)(...Object.values(env)) as { sheetKey: (e: unknown) => boolean; docKey: (e: unknown) => boolean };
   expect(handlers.map((h) => h[0])).toEqual(['paste', 'keydown', 'keydown']);
@@ -76,6 +76,16 @@ describe('a paste while a floating window has the focus', () => {
       expect([m, pasted, said.length]).toEqual([m, [], 1]);
     }
     expect(said[0]).toContain('click where you want to paste');
+  });
+
+  it('nor does a cut take what is selected there', () => {
+    const { key, sheetKey } = app();
+    const { go } = calculator();
+    press(go);
+    expect([key('cut'), sheetKey('cut'), key('copy'), ran]).toEqual([true, true, true, ['copy']]);
+    expect(said).toEqual([expect.stringMatching(/^Nothing was cut/), expect.stringMatching(/^Nothing was cut/)]);
+    press($('page'));
+    expect([key('cut'), ran]).toEqual([true, ['copy', 'cut']]);
   });
 
   it('goes into nothing behind the Find and Replace bar of a document, and into its boxes', () => {
