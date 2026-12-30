@@ -629,6 +629,7 @@ export class SiTableEditor {
     const say = [
       ...(isBoth ? [`Another program saved it, so its rows can’t be matched to yours: the file’s ${below?.includes('part') ? 'changed rows were' : 'table was'} added below yours. Delete the rows you don’t need.`] : []),
       ...(below?.includes('columns') ? ['Its columns are in another order than yours.'] : []),
+      ...(below?.includes('count') ? ['The file’s table has another number of columns than before.'] : []),
       ...(below?.includes('shifted') ? ['Your table has other columns than the file, so the added rows don’t line up with yours.'] : []),
       ...(replaced.length ? [`What you entered was kept in place of ${list(replaced)}.`] : []),
       ...(kept?.length ? [`Your change to the ${list(kept)} was left out, because the file’s rows or columns are different now.`] : []),

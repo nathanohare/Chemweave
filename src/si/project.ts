@@ -2777,7 +2777,7 @@ export class SiProject {
     await this.savedOr([[flags, [key]]], () => {
       if (flagged) {
         const old = isObj(flags[key]) ? flags[key] : {};
-        flags[key] = stamp ? { comment, by: stamp.by, at: stamp.at } : { comment, by: str(old.by) || this.byName, at: str(old.at) || localIso(new Date()) };
+        flags[key] = stamp ? { ...old, comment, by: stamp.by, at: stamp.at } : { ...old, comment, by: str(old.by) || this.byName, at: str(old.at) || localIso(new Date()) };
       } else delete flags[key];
     }, () => this.saveCompound(c)).catch(async (e: unknown) => {
       // (flagged by another program meanwhile: the resolved one is not that flag's)
@@ -3283,11 +3283,8 @@ export class SiProject {
     const items = Array.isArray(values.private_files) ? (values.private_files as Json[]) : (values.private_files = []) as Json[];
     items.push({ file: pick, kind: 'file', note: '' });
     await this.saveFiles(c, 'private_files', had, pick, async (listed) => {
-      const path = join(c.folder, PRIVATE_DIR, pick);
       // (only the one written here: another program can have put its own there since)
-      if (listed) return;
-      const there = await this.folder.readBytes(path).catch(() => null);
-      if (there && sameBytes(there, bytes)) await this.folder.remove(path).catch(() => {});
+      if (!listed) await this.removeMade([[join(c.folder, PRIVATE_DIR, pick), bytes]]);
     });
     return pick;
   }
@@ -3375,7 +3372,7 @@ export class SiProject {
     } catch (e) {
       // (not saved: neither listed nor filled in, and no file is left that nothing names)
       this.putHrmsBack(c, had, e);
-      if (!this.hrmsListed(c, pick)) await this.folder.remove(join(c.folder, 'hrms', pick)).catch(() => {});
+      if (!this.hrmsListed(c, pick)) await this.removeMade([[join(c.folder, 'hrms', pick), bytes]]);
       throw e;
     }
     return pick;

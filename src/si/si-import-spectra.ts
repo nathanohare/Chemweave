@@ -25,17 +25,18 @@ import type { ImportedSpectrum } from './si-import-apply';
 import { drawingLabels, drawingStructures, type StructureTools } from './si-import-structures';
 import { isAxis, linePlain, numberLine, PAGE_NUMBER, stripDigits, toLines, type DocObject, type Line } from './si-import-read';
 import type { PdfPages } from './si-import-pdf';
-import { guarded, notAfter } from '../regex-behind';
+import { guarded } from '../regex-behind';
 import { twoD } from './spectrum-2d';
 
 // a nucleus or another spectrum type named in a header or title
 // (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR"; decoupled nuclei and dashes as si-import.ts NMR_HEAD)
-const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?(?:\s*,\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?)*\s*\})?(?:\s*(?:[-‐‑−]\s*)?|[–—]\s?|\s[–—]\s?(?=(?:NMR|nmr)\s?[(:]))(?:NMR|nmr|Nmr)\b`;
+const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?(?:\s*,\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?)*\s*\})?(?:\s*(?:[-‐‑−]\s*)?|[–—]\s?|\s[–—]\s?(?=(?:NMR|nmr|Nmr)\s?[(:]))(?:NMR|nmr|Nmr)\b`;
 const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY)\b`;
 const HPLC_SRC = String.raw`\b(?:HPLC|SFC|chromatogram)\b`;
 const IR_SRC = String.raw`\bIR\s+spectrum\b|\bFT-?IR\b`;
 // (a nucleus does not start inside a word or a brace)
-const NUCLEUS = notAfter(new RegExp(NUCLEUS_SRC), /[\w{]/);
+// (with a small "nmr" only as one word, "1H nmr": "Table 2 No nmr data" is prose)
+const NUCLEUS = guarded(new RegExp(NUCLEUS_SRC), (m, s) => (m.index === 0 || !/[\w{]/.test(s[m.index - 1])) && (m[0].endsWith('NMR') || /^\S{1,3}[A-Z]/.test(m[0])));
 // (a lowercase "cosy" or "ir spectrum" too, as HEADER finds them; "2d NMR" is compound 2d's)
 const TWO_D = guarded(new RegExp(TWO_D_SRC, 'i'), (m) => !m[0].startsWith('2d'));
 const HPLC = new RegExp(HPLC_SRC, 'i');
@@ -387,7 +388,7 @@ function pairedHeaders(objects: DocObject[], known: Set<string>): Map<DocObject,
 /** "1H NMR (CDCl3, 500 MHz)" from a header's pieces of text (as drawn: their own spaces kept). */
 function titleOf(texts: string[]): string {
   const all = texts.join('');
-  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?[\s\-‐‑–—−]*NMR\s*\([^)]*\)/.exec(all);
+  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?[\s\-‐‑–—−]*(?:NMR|nmr|Nmr)\s*\([^)]*\)/.exec(all);
   if (!m) return '';
   // (to the bracket that closes the header's, after a solvent with brackets of its own: "((CD3)2SO, 500 MHz)")
   const from = m[0].indexOf('('), header = all.slice(m.index, m.index + from + 200), close = headerEnd(header, from);
@@ -481,8 +482,8 @@ export function findId(text: string, ids: string[]): string {
       // not the nucleus itself ("1H", "13C": an ID "1" or "13" must not match there)
       if ((/^[A-Z][a-z]?\b/.test(text.slice(end)) || NUCLEUS_AFTER.test(text.slice(end))) && /^\d+$/.test(cid)) continue;
       if (isNucleus(text, index, end)) continue;
-      // (nor the spectrometer's frequency, "400 MHz", in an SI with that many compounds)
-      if (/^\d+$/.test(cid) && /^\s?MHz\b/i.test(text.slice(end, end + 6))) continue;
+      // (nor the spectrometer's frequency, "400 MHz", "100.6 MHz" or "400/101 MHz", or a temperature, "298 K", in an SI with that many compounds)
+      if (/^\d+$/.test(cid) && (/^(?:\.\d{1,4})?(?:\s?\/\s?\d{1,4}(?:\.\d{1,4})?)?\s{0,3}M\s?Hz\b/i.test(text.slice(end, end + 30)) || (cid.length === 3 && /^\s?K\b/.test(text.slice(end, end + 3))))) continue;
       if (!best || index < best[0] || (index === best[0] && cid.length > best[1].length)) best = [index, cid];
     }
   }

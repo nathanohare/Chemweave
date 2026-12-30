@@ -4115,14 +4115,24 @@ export class SiMode {
     if (!box.el.isConnected) { this.host.flash('The page was drawn again while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
     const id = newId('f');
     const knew = [...box.knew], text = place(parseMarkup(`!figure{${id}}`)[0]);
-    // (the figure gets the focus when the page is drawn again with it, unless the person is typing in another box by now)
-    const at = document.activeElement;
-    if (!at || at === document.body || box.el.contains(at)) this.focusTable = labelKey('figure', id);
-    await this.savePasted(s, keepInline, () => box, { ids: [id], add: async (t, made) => {
+    await this.focusPasted(box, id, () => this.savePasted(s, keepInline, () => box, { ids: [id], add: async (t, made) => {
       if (!parseMarkup(t).some((x) => x.figure === id) || hasFigure(s, id)) return;
       const file = await pics.writePending(rel!, made);
       await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
-    } }, text, knew);
+    } }, text, knew));
+  }
+
+  /** The figure just pasted gets the focus when the page is drawn again with it, unless the person is in another box by then. */
+  private async focusPasted(box: SiRichBox, id: string, save: () => Promise<void>): Promise<void> {
+    const key = labelKey('figure', id), at = document.activeElement;
+    if (!at || at === document.body || box.el.contains(at)) this.focusTable = key;
+    // (by what the person does, a press outside the box or Tab: drawing the page again moves the focus itself)
+    const elsewhere = (e: Event): void => {
+      const left = e instanceof KeyboardEvent ? e.key === 'Tab' : !(e.target instanceof Node && box.el.contains(e.target));
+      if (left && this.focusTable === key) this.focusTable = '';
+    };
+    for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, elsewhere, true);
+    try { await save(); } finally { for (const type of ['pointerdown', 'keydown']) document.removeEventListener(type, elsewhere, true); }
   }
 
   /** Save a box's text with the figures just pasted in it, and with those of earlier pastes that could not be saved: the text alone would name figures that aren't there. */
@@ -4178,8 +4188,8 @@ export class SiMode {
     const p = this.project!;
     // (the copy gets the focus when the page is drawn again with it)
     const last = copies[copies.length - 1];
-    if (last) this.focusTable = labelKey('figure', last.id);
-    void this.savePasted(s, keepInline, box, { ids: copies.map((c) => c.id), add: async (t, made) => {
+    if (!last) return;
+    void this.focusPasted(box(), last.id, () => this.savePasted(s, keepInline, box, { ids: copies.map((c) => c.id), add: async (t, made) => {
       const placed = new Set(parseMarkup(t).map((x) => x.figure));
       for (const c of copies) {
         // (taken out of the text again before it was saved, or saved already)
@@ -4188,7 +4198,7 @@ export class SiMode {
         if (!from) throw new SiProjectError('The copied figure is no longer in the project.');
         await p.copyTextFigure(from, c.from, s, c.id, c.caption, made);
       }
-    } }, text, knew, 'Paste');
+    } }, text, knew, 'Paste'));
   }
 
   /**

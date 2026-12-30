@@ -953,7 +953,7 @@ function basisName(b: string): string {
 
 const solventName = (s: string): string => {
   const l = s.toLowerCase().replace(/["']/g, '');
-  const known: Record<string, string> = { thf: 'THF', tetrahydrofuran: 'THF', water: 'water', h2o: 'water', dichloromethane: 'CH₂Cl₂', ch2cl2: 'CH₂Cl₂', dcm: 'CH₂Cl₂', toluene: 'toluene', 'a,a,a-trifluorotoluene': 'PhCF₃', benzene: 'benzene', acetonitrile: 'MeCN', mecn: 'MeCN', ch3cn: 'MeCN', methanol: 'MeOH', ch3oh: 'MeOH', ethanol: 'EtOH', dmso: 'DMSO', dimethylsulfoxide: 'DMSO', dmf: 'DMF', 'n,n-dimethylformamide': 'DMF', chloroform: 'CHCl₃', chcl3: 'CHCl₃', diethylether: 'Et₂O', hexane: 'hexane', 'n-hexane': 'hexane', '1,4-dioxane': 'dioxane', dioxane: 'dioxane', acetone: 'acetone' };
+  const known: Record<string, string> = { thf: 'THF', tetrahydrofuran: 'THF', water: 'water', h2o: 'water', dichloromethane: 'CH₂Cl₂', ch2cl2: 'CH₂Cl₂', dcm: 'CH₂Cl₂', toluene: 'toluene', 'a,a,a-trifluorotoluene': 'PhCF₃', trifluorotoluene: 'PhCF₃', benzotrifluoride: 'PhCF₃', benzene: 'benzene', acetonitrile: 'MeCN', mecn: 'MeCN', ch3cn: 'MeCN', methanol: 'MeOH', ch3oh: 'MeOH', ethanol: 'EtOH', dmso: 'DMSO', dimethylsulfoxide: 'DMSO', dmf: 'DMF', 'n,n-dimethylformamide': 'DMF', chloroform: 'CHCl₃', chcl3: 'CHCl₃', diethylether: 'Et₂O', hexane: 'hexane', 'n-hexane': 'hexane', '1,4-dioxane': 'dioxane', dioxane: 'dioxane', acetone: 'acetone' };
   return known[l] ?? l;
 };
 
@@ -1010,7 +1010,7 @@ export function gaussianTheory(route: string): string {
   if (scrf !== null) {
     const model = /\bsmd\b/i.test(scrf) ? 'SMD' : /\bcpcm\b/i.test(scrf) ? 'CPCM' : 'PCM';
     // (a name with a comma of its own, n,n-DiMethylFormamide or 1,4-Dioxane)
-    const s = /solvent\s*=\s*((?:n,n|a,a,a|(?:(?:cis|trans|[ez])-)?\d(?:,\d){1,5})-[^,)\s]+|[a-z]{1,40}-s,s-[^,)\s]+|[^,)\s]+)/i.exec(scrf)?.[1];
+    const s = /solvent\s*=\s*["']?((?:n,n|a,a,a|(?:(?:cis|trans|[ez])-)?\d(?:,\d){1,5})-[^,)\s]+|[a-z]{1,40}-s,s-[^,)\s]+|[^,)\s]+)/i.exec(scrf)?.[1];
     // scrf=check (checkpoint, chk) takes the solvent from the checkpoint file and scrf=read from the
     // input after the molecule, so neither is water unless it says so: the model alone (PCM when
     // none is named), so the job doesn't read as gas phase

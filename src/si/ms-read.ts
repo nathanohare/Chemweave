@@ -16,7 +16,7 @@
 
 import { lineStartsIn } from '../io/line-starts';
 import { unzipSync } from 'fflate';
-import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes, zipHas } from '../io/ooxml';
+import { PASSWORD_NOTE, odfWithPassword, partKey, passwordKind, zipEntryBytes, zipHas } from '../io/ooxml';
 import { nestedDeeperThan, partNestingLimit, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
 import { pdfTask } from '../render/pdfjs';
 import { goesOnAsSentence } from './caption-sentence';
@@ -606,12 +606,15 @@ export function wordTable(rows: string[][]): P.Table | null {
 /** A Word paragraph as a "line" for the footnote reader. */
 const fakeLine = (text: string): P.Line => ({ text, bbox: [0, 0, 1, 1], size: 10, bold_parts: [], starts_with_marker: text.startsWith('^') });
 
-/** A part of the .docx that a relationship's target names: by the name as it is, or with its %20 and the like read (a target is a URI, OPC, ISO/IEC 29500-2). */
+/** Each .docx's part names as they are compared (partKey) → the name in the zip file. */
+const partKeys = new WeakMap<object, Map<string, string>>();
+/** A part of the .docx that a relationship's target names: by the name as it is, else one equal to it without its case and with %20 and the like read, as the app's own reader of Word files finds it. */
 export function partNamed(z: Record<string, Uint8Array>, part: string): Uint8Array | null {
   if (Object.hasOwn(z, part)) return z[part];
-  let plain = part;
-  try { plain = decodeURIComponent(part); } catch { /* (a % of its own) */ }
-  return plain !== part && Object.hasOwn(z, plain) ? z[plain] : null;
+  let keys = partKeys.get(z);
+  if (!keys) { keys = new Map(Object.keys(z).map((n) => [partKey(n), n])); partKeys.set(z, keys); }
+  const name = keys.get(partKey(part));
+  return name === undefined ? null : z[name];
 }
 
 /** The zip name of a relationship target of word/document.xml: relative to word/ ("media/image1.emf") or absolute ("/word/media/image1.emf"). */
