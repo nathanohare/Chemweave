@@ -1781,7 +1781,9 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); onto = ws.active; onCanvas = doc.contentsKey; continue; }
       // (a file that only opens isn't kept as text)
       const most = mayBePicture(f.name) ? MOST_KEPT : 1024 * 2 ** 20;
-      if ((f.size ?? 0) > most) { failed.push({ name: f.name, why: tooLarge(most) }); continue; }
+      // (a desktop's own drop says only where the file is)
+      const size = f.size ?? (f.path ? (await stampOf({ kind: 'path', path: f.path }))?.size : undefined) ?? 0;
+      if (size > most) { failed.push({ name: f.name, why: tooLarge(most) }); continue; }
       // (stamped before it is read, as File ▸ Open does)
       const { bytes, stamp } = await readStamped(f.path, () => f.read());
       const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
@@ -3014,7 +3016,7 @@ async function insertMedia(audio: boolean): Promise<void> {
   const here = sameDrawing(audio ? 'The sound' : 'The video');
   let f;
   try {
-    f = await openBytesDialog(audio ? 'Sounds' : 'Videos', [], exts);
+    f = await openBytesDialog(audio ? 'Sounds' : 'Videos', [], exts, [], MOST_KEPT);
   } catch (e) {
     await showError('Could not open the file: ' + String(e));
     return;
@@ -3022,7 +3024,7 @@ async function insertMedia(audio: boolean): Promise<void> {
   if (!f) return;
   const type = mediaMime(f.name);
   if (!type) { flash(`${f.name} isn't a ${audio ? 'sound' : 'video'} file this takes (${exts.join(', ')}).`); return; }
-  if (f.bytes.length > MOST_KEPT) { await showError(`${f.name} was not inserted. ${tooLarge(MOST_KEPT)} Make the ${audio ? 'sound' : 'video'} shorter or save it at a lower quality first.`); return; }
+  if (f.tooLarge) { await showError(`${f.name} was not inserted. ${tooLarge(MOST_KEPT)} Make the ${audio ? 'sound' : 'video'} shorter or save it at a lower quality first.`); return; }
   if (f.bytes.length > 200 * 1024 * 1024) flash('This is a big file: it is kept inside the slide file, which grows by as much.', 8000);
   const src = dataUrl(f.bytes, type.mime);
   let px = { w: 128, h: 128 }, poster = '', length = 0, playable = true;
@@ -11225,10 +11227,10 @@ async function formatPicture(): Promise<void> {
   stylePanel.refresh();
 }
 
-/** Picture > Remove white: near-white pixels become see-through (the picture becomes a PNG). */
 /** The most pixels Remove White Background goes through: a page scanned at 600 dpi has 35 million. */
 const MOST_CLEARED = 100e6;
 
+/** Picture > Remove white: near-white pixels become see-through (the picture becomes a PNG). */
 async function removeWhite(ids: number[]): Promise<void> {
   const here = sameDrawing('Removing the white background', 'done');
   const v = await ask('Remove White Background', [

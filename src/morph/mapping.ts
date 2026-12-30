@@ -32,6 +32,8 @@ export interface Mapping {
   bmap: Map<string, string>;
   shifts: Map<string, Shift>;
   slides: Slide[];
+  /** The structures have too many atoms to be paired automatically: only pairs chosen by hand are in it. */
+  large?: true;
 }
 
 export class MappingError extends Error {}
@@ -370,7 +372,8 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     nmap = unlessMoved(found, notCrossed(P, B, found, forced));
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
-  return withMoves(cfg, A, B, nmap);
+  const large = !(cfg.exact && cfg.pairs) && (!equiv || !nmap.size) && tooManyToPair(P, B);
+  return large ? { ...withMoves(cfg, A, B, nmap), large } : withMoves(cfg, A, B, nmap);
 }
 
 export interface StepSummary {

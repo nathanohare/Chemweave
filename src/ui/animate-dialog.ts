@@ -783,7 +783,6 @@ export class AnimateDialog {
     });
   }
 
-  /** Frames at the chosen width, one at a time. */
   /** Whether pictures this big can be made here; says so when not. */
   private canMake(w: number, h: number): boolean {
     const why = tooBig(w, h);
@@ -791,6 +790,7 @@ export class AnimateDialog {
     return !why;
   }
 
+  /** Frames at the chosen width, one at a time. */
   private frames(): { n: number; w: number; h: number; at: (i: number) => { data: Uint8ClampedArray; width: number; height: number; canvas: HTMLCanvasElement } } | null {
     const clip = this.clip;
     if (!clip) return null;

@@ -10,6 +10,7 @@ import { simplifyPath } from '../src/arrow-path';
 import { StructureNamer } from '../src/chem/namer';
 import { NameReader } from '../src/chem/names';
 import { Editor } from '../src/editor/editor';
+import { openBytesDialog } from '../src/io/files';
 import { Doc, type TableData } from '../src/model';
 import { buildSteps, planOf } from '../src/morph/clip';
 import { resolve } from '../src/morph/mapping';
@@ -225,12 +226,20 @@ describe('a file or picture too large to keep', () => {
   });
   it('is refused as a video before it is copied', async () => {
     const said: string[] = [], copied: number[] = [];
+    let most = NaN;
     const run = runnable('insertMedia', ['MOST_KEPT', 'tooLarge'], {
-      AUDIO_TYPES: {}, VIDEO_TYPES: { mp4: 'video/mp4' }, sameDrawing: () => ({ left: () => true }), openBytesDialog: async () => ({ name: 'talk.mp4', bytes: { length: 400 * 2 ** 20 } }),
+      AUDIO_TYPES: {}, VIDEO_TYPES: { mp4: 'video/mp4' }, sameDrawing: () => ({ left: () => true }), openBytesDialog: async (...a: unknown[]) => { most = Number(a[4]); return { name: 'talk.mp4', bytes: { length: 400 * 2 ** 20 }, ...(most < 400 * 2 ** 20 ? { tooLarge: true } : {}) }; },
       mediaMime: () => ({ mime: 'video/mp4' }), flash: noop, showError: async (t: string) => { said.push(t); }, dataUrl: () => { copied.push(1); return ''; }, probeVideo: async () => null, filmPng: () => '',
     });
     await run(false);
     expect([said.length, copied.length]).toEqual([1, 0]);
     expect(said[0]).toContain('over 350 MB');
+  });
+  it('is not read when it is picked', async () => {
+    const read: number[] = [];
+    vi.stubGlobal('showOpenFilePicker', async () => [{ getFile: async () => ({ name: 'talk.mp4', size: 400 * 2 ** 20, lastModified: 0, arrayBuffer: async () => { read.push(1); return new ArrayBuffer(8); } }) }]);
+    const got = await openBytesDialog('Videos', [], ['mp4'], [], 350 * 2 ** 20);
+    expect([got?.name, got?.tooLarge, read.length]).toEqual(['talk.mp4', true, 0]);
+    expect((await openBytesDialog('Videos', [], ['mp4']))?.bytes.length).toBe(8);
   });
 });

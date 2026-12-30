@@ -129,12 +129,12 @@ function commaValue(s: string): boolean {
   return unit || text.includes('.') || /\d[ \u00a0\u202f]\d{3},/.test(text);
 }
 
-/** Private-use marks that stand in for a quoted cell while the rest of its line is split (never in a pasted line, which is then left alone). */
 /** The most lines of the table a paste makes: a longer list is no reaction profile, and takes seconds to lay out. */
 const MOST_ROWS = 500;
 /** The largest calculation output read, in bytes. */
 const MOST_OUTPUT = 300 * 2 ** 20;
 
+/** Private-use marks that stand in for a quoted cell while the rest of its line is split (never in a pasted line, which is then left alone). */
 const OPEN = '\uE000', CLOSE = '\uE001', NUMBER = '\uE002';
 /** Whether a cell is a number: as written, or the mark of a quoted cell that holds one. */
 const isNumberCell = (cell: string): boolean => cell.includes(NUMBER) || energyNumber(cell) !== null;
@@ -2306,10 +2306,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       } else if (words > wanted || spared.size) {
         note.hidden = false;
         note.textContent = 'Text with no energies beside it was left out of what you pasted: a pathway needs an energy.';
-      } else if (all.length > lines.length) {
+      } else if (all.length <= lines.length && /^(?:A diagram has up to|Text with no energies beside it|Only the first \d+ of the)/.test(note.textContent ?? '')) note.hidden = true;
+      if (all.length > lines.length) {
+        const cut = `Only the first ${lines.length} of the ${all.length} lines you pasted were put in: the table has up to ${MOST_ROWS} species.`;
+        note.textContent = wanted > paths.length || words > wanted || spared.size ? `${cut} ${note.textContent}` : cut;
         note.hidden = false;
-        note.textContent = `Only the first ${lines.length} of the ${all.length} lines you pasted were put in: the table has up to ${MOST_ROWS} species.`;
-      } else if (/^(?:A diagram has up to|Text with no energies beside it|Only the first \d+ of the)/.test(note.textContent ?? '')) note.hidden = true;
+      }
       grid.forEach((cols, rOff) => {
         const rIdx = startRow + rOff;
         if (cols.length === 1) {
@@ -2629,7 +2631,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       try {
         for (const f of list) {
           // (an output of hundreds of megabytes is more than a page holds as text)
-          const r = f.size > MOST_OUTPUT ? null : await f.text().then((text) => readQmOutput(text, f.name), () => null);
+          const r = f.size > MOST_OUTPUT ? null : readQmOutput(await f.text(), f.name);
           if (!r && f.size > MOST_OUTPUT) { huge.push(f.name); inOrder.push(null); continue; }
           const e = r && (r.free ?? r.scf);
           if (r && e !== null) parsed.push(r); else skipped.push(f.name);

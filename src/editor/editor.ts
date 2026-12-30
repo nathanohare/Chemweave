@@ -1994,6 +1994,9 @@ export class Editor {
   private onDown(e: PointerEvent): void {
     // a mouse's Back and Forward buttons are no clicks on the drawing
     if (e.pointerType === 'mouse' && (e.button === 3 || e.button === 4)) return;
+    // (a second pointer, a finger on the screen while the mouse drags, does nothing at all)
+    const busy = this.drag;
+    if (busy && busy.mode !== 'ink' && busy.mode !== 'ink-erase' && busy.pointerId !== undefined && busy.pointerId !== e.pointerId && this.r.overlay.hasPointerCapture?.(busy.pointerId)) return;
     // (a right-button drag before this press says nothing about the menu this press may open)
     this.rightDragged = false;
     // (a touch comes with no move before it)
@@ -2015,13 +2018,8 @@ export class Editor {
       this.drag = null;
       this.inkUp(inking);
     }
-    // (a second pointer, a finger on the screen while the mouse drags, does nothing; where the drag's own is gone, its end was
-    // never told and the drag ends here, or its step would stay open and Undo do nothing)
-    const going = this.drag;
-    if (going) {
-      if (going.pointerId !== undefined && going.pointerId !== e.pointerId && this.r.overlay.hasPointerCapture?.(going.pointerId)) return;
-      this.endPress(going);
-    }
+    // (a drag whose own pointer is gone was never told its end, and ends here, or its step would stay open and Undo do nothing)
+    if (this.drag) this.endPress(this.drag);
     if (this.inkDown(e)) return;
     // picking a focal point: this click names the atom, bond or ring
     if (this.focalPicking && e.button === 0) { this.pickFocalAt(this.docPoint(e)); return; }

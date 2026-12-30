@@ -10,7 +10,7 @@ import { guardedAt, notAfter } from '../regex-behind';
 import { descriptorLetters } from './stereo-descriptors';
 
 /** How long a name, and the start, may take. */
-const NO_ANSWER_MS = 120_000, START_MS = 300_000;
+const NO_ANSWER_MS = 120_000, START_MS = 900_000;
 
 export class StructureNamer {
   private worker: Worker | null = null;

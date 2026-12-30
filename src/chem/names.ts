@@ -91,7 +91,7 @@ export function cxNotes(smiles: string): string[] {
 }
 
 /** How long a name, and the start, may take. */
-const NO_ANSWER_MS = 120_000, START_MS = 300_000;
+const NO_ANSWER_MS = 120_000, START_MS = 900_000;
 
 /** Talks to the name worker, starting it on first use. */
 export class NameReader {

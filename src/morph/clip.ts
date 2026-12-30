@@ -16,7 +16,7 @@ import { resolve, summary, type Mapping, type StepConfig, type StepSummary } fro
 import { frame, type FrameData, type FrameOptions } from './frame';
 import { planSwaps, paintFrame, framesBox, type Swaps } from './paint';
 import { turnPlan, kekuleShift, kekuleTime, reflectionAxis } from './turn';
-import { matchBonds, tooManyToPair } from './match';
+import { matchBonds } from './match';
 import { MIN_POSE_ATOMS, count3d, setupTurn, guideAt, ringOpenness, type TurnNote } from './rotate';
 import { sourceAttr, atomNumbers } from './numbers';
 
@@ -676,7 +676,7 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       if (rest) saved = { kept: true, ...(cfg.exact ? { keptExact: true } : {}) };
     }
     const { B, opt } = flatFit(A, Bdrawn, map);
-    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...(saved ?? keptNote(error)), ...(flat ? { flat: true } : {}), ...(tried ? { solid: tried } : {}), ...(!cfg.exact && tooManyToPair(A, Bdrawn) && (kind !== 'turn' || !map.nmap.size) ? { large: true } : {}) });
+    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...(saved ?? keptNote(error)), ...(flat ? { flat: true } : {}), ...(tried ? { solid: tried } : {}), ...(map.large ? { large: true } : {}) });
     prev = B;
   }
   return out;

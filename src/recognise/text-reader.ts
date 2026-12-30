@@ -49,10 +49,13 @@ function start(): Promise<Worker> {
 
 const MOST_LINES = 500;
 
+/** How much of a line of letters a box is: a short label counts by its height, so rows of specks don't come before it. */
+const lineLike = (b: { w: number; h: number }): number => b.h * Math.min(b.w, 4 * b.h);
+
 /** The lines of text in the picture, each word with its box (the picture's pixels) and how sure the reader is (0 to 100). */
 export async function readText(p: Pixels): Promise<ReadLine[]> {
-  // (the longest where there are more than any page has: the specks of a halftone picture are thousands, each read by itself)
-  const all = textLineBoxes(p), boxes = all.length > MOST_LINES ? [...all].sort((a, b) => b.w - a.w).slice(0, MOST_LINES).sort((a, b) => a.y - b.y || a.x - b.x) : all;
+  // (those most like a line of letters where there are more than any page has: the specks of a halftone picture are thousands, each read by itself)
+  const all = textLineBoxes(p), boxes = all.length > MOST_LINES ? [...all].sort((a, b) => lineLike(b) - lineLike(a)).slice(0, MOST_LINES).sort((a, b) => a.y - b.y || a.x - b.x) : all;
   if (!boxes.length) return [];
   const w = await start();
   const out: ReadLine[] = [];

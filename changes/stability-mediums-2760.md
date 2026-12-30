@@ -1,5 +1,5 @@
 Fixed: Canvas: Labels of thousands of atoms or letters no longer stop a drawing from being saved, counted or drawn.
-Fixed: Canvas: Expand Label on a metal with groups of hundreds of atoms, Clean Up of tangled rings of hundreds of atoms and drawings with thousands of repeat brackets no longer hold up the window.
+Fixed: Canvas: Expand Label on a metal with groups of hundreds of atoms, Clean Up of tangled rings of hundreds of atoms and drawings with thousands of repeat brackets no longer hold up the window. Clean Up leaves ring systems of over 300 atoms as tangled as they were drawn.
 Fixed: Canvas: Structures of tens of thousands of atoms can be drawn in their stacking order, and their axes of chirality are found in a moment.
 Fixed: Files: ChemDraw files cut off inside a comment open as far as they go, with a note that they are damaged. They were refused.
 Fixed: Files: ChemDraw files with thousands of abbreviations, or tens of thousands of kinds of data that Chemweave doesn't know, open in a moment.
