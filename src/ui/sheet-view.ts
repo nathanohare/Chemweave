@@ -7,6 +7,7 @@
 // Structures are drawn as pictures that shrink to fit their cell; rows grow to fit the
 // structures and wrapped text in them unless their height has been set by hand.
 
+import { pushAll } from '../io/min-max';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, shownBorders, countOn } from '../sheet/workbook';
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
@@ -4317,22 +4318,33 @@ export class SheetView {
     const R: Range = h.where === 'col' ? { r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c } : h.where === 'row' ? { r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }
       : s.mergeAt(h.r, h.c) ?? { r1: h.r, c1: h.c, r2: h.r, c2: h.c };
     const areas = this.areasKept();
-    if (!areas.some((a) => inRange(a, R.r1, R.c1) && inRange(a, R.r2, R.c2))) return false;
+    // (all of it is selected, in one block or several, but for merged cells that go on past a row or column: one before it, taken out, took them with it)
+    const past = h.where === 'col' || h.where === 'row' ? s.merges.filter((m) => rangesOverlap(m, R) && !within(m, R)) : [];
+    let unselected = [R];
+    for (const a of [...areas, ...past]) if (rangesOverlap(a, R)) unselected = unselected.flatMap((p) => rangeMinus(p, a));
+    if (unselected.length || !areas.some((a) => rangesOverlap(a, R))) return false;
     let rest = areas.flatMap((a) => rangeMinus(a, R));
     // (a command on a block takes in all of the merged cells it reaches. So those a row or column taken out runs
     // through go with it, and any others the blocks left would cut stay whole, as a block of their own)
     const merges = s.merges.filter((m) => areas.some((a) => rangesOverlap(a, m)));
     for (const m of merges) if (rangesOverlap(m, R)) rest = rest.flatMap((p) => rangeMinus(p, m));
-    let whole = merges.filter((m) => !rangesOverlap(m, R) && areas.some((a) => within(m, a)));
-    for (let cut = true; cut;) { // bounded: each round makes at least one more of the merged cells a block of its own
-      const left = whole.filter((m) => {
-        if (rest.every((p) => !rangesOverlap(p, m) || within(m, p))) return true;
-        rest = [m, ...rest.flatMap((p) => rangeMinus(p, m))];
-        return false;
-      });
-      cut = left.length < whole.length;
-      whole = left;
+    const whole = new Set(merges.filter((m) => !rangesOverlap(m, R) && areas.some((a) => within(m, a))));
+    const cuts = (parts: Range[], m: Range): boolean => parts.some((p) => rangesOverlap(p, m) && !within(m, p));
+    const todo = [...whole].filter((m) => cuts(rest, m)), own: Range[] = [];
+    // (each made a block of its own can cut others of the block it was in, and of that one only)
+    for (let m = todo.pop(); m; m = todo.pop()) { // bounded: each of the merged cells is made a block of its own once at most, and adds others only then
+      if (!whole.delete(m)) continue;
+      own.push(m);
+      const next: Range[] = [];
+      for (const p of rest) {
+        if (!rangesOverlap(p, m)) { next.push(p); continue; }
+        const parts = rangeMinus(p, m);
+        pushAll(next, parts);
+        for (const w of whole) if (rangesOverlap(w, p) && cuts(parts, w)) todo.push(w);
+      }
+      rest = next;
     }
+    rest = [...own.reverse(), ...rest];
     if (!rest.length) return false;
     // (worked in from then on: the block last selected, or what is left of it)
     const on = rest[rest.length - 1], { active } = this.sel;

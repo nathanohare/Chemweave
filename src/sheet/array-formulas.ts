@@ -222,8 +222,9 @@ function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<numb
 }
 
 /** The tokens (by place in `all`) that are names bound by LET or LAMBDA in this formula. */
-export function boundNameTokens(all: Token[]): Set<number> {
-  return boundTokens(all, (n) => BUILT_IN.has(n));
+/** `held`: a call is of such a name only where the name holds a LAMBDA, as it is worked out: Scale(2) in LET(Scale, 3, Scale(2)) is the workbook's Scale. */
+export function boundNameTokens(all: Token[], held = false): Set<number> {
+  return boundTokens(all, (n) => held || BUILT_IN.has(n));
 }
 
 /**

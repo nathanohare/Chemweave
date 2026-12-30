@@ -77,6 +77,27 @@ describe('Ctrl+click among several merged cells', () => {
     const fill = left([R(0, 0, 2, 0)], R(0, 0, 2, MAX_COLS - 1), { where: 'row', r: 1, c: 0 });
     expect([fill(1, 3), fill(1, 500), fill(0, 3), fill(2, 3)]).toEqual([undefined, undefined, '#ffff00', '#ffff00']);
   });
+  it('leaves the next row out too, which the merged cells taken out with the first ran through', () => {
+    const { mode, wb } = rig(), s = wb.sheets[0], take = (r: number) => priv(mode.view).takeOut({ where: 'row', r, c: 0 });
+    wb.edit('merge', () => { s.merge(R(1, 3, 2, 3)); });
+    mode.view.select(R(0, 0, 4, MAX_COLS - 1), { r: 0, c: 0 });
+    expect([take(1), take(2)]).toEqual([true, true]);
+    expect(mode.view.areas().some((a) => a.r1 <= 2 && a.r2 >= 1)).toBe(false);
+    // (and a row that is not selected is still not one to take out)
+    expect(take(2)).toBe(false);
+  });
+  it('is quick beside a long stair of merged cells, and cuts through none', () => {
+    const { mode, wb } = rig(), s = wb.sheets[0], n = 1500;
+    wb.edit('merge', () => { s.setMerges(Array.from({ length: n }, (_, k) => R(2 * k, k % 2 ? 1 : 3, 2 * k + 2, k % 2 ? 2 : 4)).reverse()); });
+    mode.view.select(R(0, 0, 2 * n + 2, 6), { r: 0, c: 0 });
+    const from = performance.now();
+    expect(priv(mode.view).takeOut({ where: 'cell', r: 1, c: 0 })).toBe(true);
+    expect(performance.now() - from).toBeLessThan(3000);
+    const areas = mode.view.areas();
+    expect(s.merges.every((m) => areas.every((a) => a.r1 > m.r2 || a.r2 < m.r1 || a.c1 > m.c2 || a.c2 < m.c1 || (a.r1 <= m.r1 && a.r2 >= m.r2 && a.c1 <= m.c1 && a.c2 >= m.c2)))).toBe(true);
+    // (every cell but the one clicked is in one of them, once)
+    expect(areas.reduce((sum, a) => sum + (a.r2 - a.r1 + 1) * (a.c2 - a.c1 + 1), 0)).toBe((2 * n + 3) * 7 - 1);
+  });
 });
 
 describe('Shift+click before the # of a spilled range', () => {
@@ -113,6 +134,13 @@ describe('LET and LAMBDA names spelled as a defined name', () => {
     expect(book({ B2: '=LAMBDA(Rate,Rate*2)(5)' }, names).sheet.value(1, 1)).toBe(10);
     // (outside its LET, the name is the defined one: still the cell itself)
     expect(code(book({ B2: '=LET(Rate,7,Rate+1)+Rate' }, names).sheet.value(1, 1))).toBe('#CIRC!');
+  });
+  it('called where they hold a number, they are the workbook\'s function, worked out again with its cells', () => {
+    const names = [{ name: 'Scale', formula: '=LAMBDA(x,x*Sheet1!$A$1)' }];
+    const wb = book({ A1: '2', B1: '=LET(Scale,3,Scale(Scale))', B2: '=LET(Scale,LAMBDA(x,x+1),Scale(3))' }, names), s = wb.sheet;
+    expect([s.value(0, 1), s.value(1, 1)]).toEqual([6, 4]);
+    wb.edit('t', () => { s.setInput(0, 0, '5'); });
+    expect([s.value(0, 1), s.value(1, 1)]).toEqual([15, 4]);
   });
 });
 
@@ -218,6 +246,14 @@ describe('Sorting a long block with little in it', () => {
     expect(run(99_999)).toEqual(run(5));
     expect(run(99_999, true)).toEqual(run(5));
     expect(run(5)[3]).toEqual([null, '#ffff00']);
+  });
+  it('is quick in a wide block with many rows filled whole', () => {
+    const wb = new Workbook(['Sheet1']), s = wb.sheet;
+    wb.edit('fill', () => { ['3', '1', '2'].forEach((v, r) => { s.setInput(r, 0, v); }); for (let r = 20_000; r < 30_000; r++) s.setRowStyle(r, { fill: '#ffff00' }); });
+    const from = performance.now();
+    wb.edit('sort', () => { s.sort(R(0, 0, 39_999, 999), [{ col: 0 }]); });
+    expect(performance.now() - from).toBeLessThan(1000);
+    expect([[0, 1, 2].map((r) => s.value(r, 0)), s.cells.size, s.styleAt(20_000, 5)?.fill]).toEqual([[1, 2, 3], 3, '#ffff00']);
   });
 });
 

@@ -3335,14 +3335,17 @@ export class Sheet {
   private sortLines(r: Range, across: boolean): number[] | null {
     const first = across ? r.c1 : r.r1, last = across ? r.c2 : r.r2;
     const hidden = across ? this.hiddenCols : this.hiddenRows, filled = across ? this.colStyles : this.rowStyles;
-    if (last - first + 1 <= 4 * (this.cells.size + this.values.size + this.notes.size + hidden.size + filled.size) + 1000) return null;
+    // (the look of an empty line goes with it as the look of each of its cells: of too many cells to write, it stays where it is)
+    const looks = [...filled.keys()].filter((line) => line >= first && line <= last);
+    const moved = looks.length * (across ? r.r2 - r.r1 + 1 : r.c2 - r.c1 + 1) <= MOST_LOOKS ? looks : [];
+    if (last - first + 1 <= 4 * (this.cells.size + this.values.size + this.notes.size + hidden.size + moved.length) + 1000) return null;
     const held = new Set<number>();
     const add = (k: number) => { const row = rowOf(k), col = colOf(k); if (inRange(r, row, col)) held.add(across ? col : row); };
     for (const k of this.cells.keys()) add(k);
     for (const k of this.values.keys()) add(k);
     for (const k of this.notes.keys()) add(k);
     for (const line of hidden.keys()) if (line >= first && line <= last) held.add(line);
-    for (const line of filled.keys()) if (line >= first && line <= last) held.add(line);
+    for (const line of moved) held.add(line);
     // (and those of a block of empty cells with formatting, where it is not alike all the way down)
     for (const { range: b } of this.rangeStyles) {
       if (!rangesOverlap(b, r)) continue;
@@ -3759,11 +3762,14 @@ function namesUsed(text: string): Set<string> {
   return new Set(toks.flatMap((t, i) => ((t.t === 'name' || t.t === 'fn') && !own.has(i) ? [t.v.toLowerCase()] : [])));
 }
 
+/** The most cells of empty lines filled whole that a sort of a long block with little in it writes to take their look along. */
+const MOST_LOOKS = 500_000;
+
 const NO_TOKENS: ReadonlySet<number> = new Set();
 /** The tokens that are LET's and LAMBDA's own names, which stand for no defined name of the same spelling (none in a formula nested too deep to follow). */
 function ownNames(toks: Token[]): ReadonlySet<number> {
   if (!toks.some((t) => t.t === 'fn' && /^(LET|LAMBDA)$/i.test(t.v))) return NO_TOKENS;
-  try { return boundNameTokens(toks); } catch { return NO_TOKENS; }
+  try { return boundNameTokens(toks, true); } catch { return NO_TOKENS; }
 }
 
 /** The runs of letters, digits, _ and . in a formula: every name in it is one of them. */
