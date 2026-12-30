@@ -7060,8 +7060,8 @@ const joinsLast = (g: MiniGraph): boolean => {
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (label.length > MAX_LABEL_TEXT) return r;
-  // (a hydrogen, a deuterium too, has one bond: C(=H)3, C(=D)3 and C(#H) are mistyped, and not read as a CH3 or CH)
-  if (/[=#≡][HDT]\d*(?=$|[()[\]])/.test(label) && !NICKNAMES[label]) return r;
+  // (a hydrogen, a deuterium too, has one bond: C(=H)3, C(=D)3, C(=HHH) and C(#H) are mistyped, and not read as a CH3 or CH)
+  if (/[=#≡][HDT]\d*(?=$|[()[\]]|[HDT](?![a-z]))/.test(label) && !NICKNAMES[label]) return r;
   // (an acyl group with its double bond written last, CH3C=O or PhC=O, joined by its C as CH3C(=O) is; not a chain that has its bond's place at its start, CH2C=O)
   if (ext === 1 && !charge && !mass && label.length < 40 && /[A-Za-z\d₀-₉)]C=O$/.test(label) && !NICKNAMES[label]) {
     const own = readLabel(`${label.slice(0, -2)}(=O)`, ext, 0, 0, link);
