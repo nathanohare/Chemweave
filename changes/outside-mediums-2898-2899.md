@@ -5,7 +5,7 @@ Fixed: Canvas: A ligand copied as SMILES or a molfile without its metal no longe
 Fixed: Canvas: A phosphorus whose only wedge or hash is on its bond to a metal keeps its configuration when the ligand is copied alone as SMILES or a molfile.
 Fixed: Canvas: A bold, hashed or dashed ring bond that sets a stereocenter on a chair takes the place of the wavy bond there, as a wedge does. The bond stayed wavy beside a configuration.
 Fixed: Canvas: An isotope's ion on its own, such as ¹⁸O²⁺ or ¹⁵N²⁺, gains no hydrogens when it is pasted as SMILES or read from a molfile, CML or CDXML file.
-Fixed: Analysis: The electron count of a metal with two alkylidenes, such as W(CHtBu)₂Cl₂, counts each as two bonds. It gave W(IV) in place of W(VI).
+Fixed: Analysis: The electron count of a metal with two alkylidenes such as CPh₂, CH(Ph) or CHTol, W(CPh₂)₂Cl₂, counts each as two bonds. It gave W(IV) in place of W(VI).
 Fixed: Canvas: A label such as PtCl(CHMe)₂Ph is read as a chain that ends in the phenyl. It was read as two alkylidenes and a phenyl on the metal.
 Fixed: Analysis: The electron count of RuH₂IPr and RuH₂IPr(CO)₃ has the two hydrides that the structure shows, Ru(II). It gave Ru(0).
 Fixed: Canvas: PtIPrH₂Cl₂, RuIMesH₂Cl₂, AuMeIPrH₂ and AuIPrH₂OTMS are read with the saturated carbene, SIPr or SIMes. They were read as IPr or IMes and two hydrides on the metal. The water of PdCl₂IMesH₂O is read as water.

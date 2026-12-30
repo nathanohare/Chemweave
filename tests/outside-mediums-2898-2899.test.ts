@@ -200,7 +200,7 @@ describe('alkylidenes and chains with a count', () => {
   const count = (label: string): string[] => { const { doc, id } = labelled(label); return countElectrons(doc, id).map(countSummary); };
   it('counts two alkylidenes on a metal as X2 each', () => {
     // A Schrock alkylidene is an X2 ligand (Crabtree, The Organometallic Chemistry of the Transition Metals, 6th ed., 2014, ch. 2 and 11): W with two and two Cl is W(VI), d0
-    for (const label of ['W(CHtBu)2Cl2', 'WCl2(CHtBu)2', 'Cl2W(CHtBu)2', '[W(CHtBu)2Cl2]', 'W(=CHtBu)2Cl2']) expect(count(label), label).toEqual(['W(VI), d⁰, 12 electrons · MX₆']);
+    for (const label of ['W(CHtBu)2Cl2', 'WCl2(CHtBu)2', 'Cl2W(CHtBu)2', '[W(CHtBu)2Cl2]', 'W(=CHtBu)2Cl2', 'W(CPh2)2Cl2', 'W(CH(Ph))2Cl2', 'W(CHTol)2Cl2']) expect(count(label), label).toEqual(['W(VI), d⁰, 12 electrons · MX₆']);
     expect(count('Pd(CHPh)2')).toEqual(['Pd(IV), d⁶, 14 electrons · MX₄']);
     // (and one as before)
     expect(count('RuCl2(CHPh)(PCy3)2')).toEqual(['Ru(IV), d⁴, 16 electrons · ML₂X₄']);
