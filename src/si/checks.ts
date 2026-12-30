@@ -633,6 +633,16 @@ function largeJMessage(r: Json, large: nmr.Coupling[], fpAtoms: string[]): strin
   return head + parts.join(' ');
 }
 
+/** Names of the experiments that list some of a nucleus's signals, or other ones, at the start of a label, after a 1D or 2D, up to three nuclei and the usual prefixes: "HSQC", "gHMBC", "1D NOE", "2D-NOESY", "¹H–¹³C HSQC", "selective NOESY". */
+const EXPERIMENT_LABEL = /^\W{0,3}(?:[12]D\W{1,3})?(?:\{?\d{1,3}[A-Z][a-z]?\}?\W{1,3}){0,3}(?:(?:selective|sel|edited|gradient|phase-sensitive)\W{1,3})?(?:g|gs|ed|ps|me|sel|hh|g?dqf?)?(DEPT|COSY|TOCSY|HSQC(?:AD)?|HMQC|HMBC|HSQMBC|NOESY|ROESY|HOESY|NOE|ROE|HOE|DOSY|INADEQUATE|HETCOR|EXSY)(?![A-Za-z])/i;
+
+/** Whether a report's label says that it is a 2-D, NOE or DEPT experiment, not the nucleus's own list ("assigned by HSQC" says no such thing, and "Dept. sample" is no DEPT). */
+function labelTwoD(label: unknown): boolean {
+  const t = plainDigits(typeof label === 'string' ? label.trim() : ''), name = EXPERIMENT_LABEL.exec(t)?.[1];
+  if (!name) return /^2D(?:\W{0,3}NMR)?$/.test(t);
+  return !/^(?:dept|noe|roe|hoe|inadequate)$/i.test(name) || name === name.toUpperCase() || name === 'nOe';
+}
+
 /**
  * Every warning for a compound, dismissed or not. `facts`: its structure's (null: none, or
  * unreadable). `labels` (labels.ts computeLabels, worked out once for all compounds): with them,
@@ -726,7 +736,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   const TWO_D = /DEPT|COSY|TOCSY|HSQC|HMQC|HMBC|NOE|ROE|DOSY|INADEQUATE/i;
   const oneD = ({ nucleus, label }: Json): string => {
     // (nor for one whose label says that it is such a spectrum: 1H with "HSQC")
-    if (/(?:^|[^a-z])(?:1D[\s-]?)?(?:g|ed|ps|me)?(?:DEPT|COSY|TOCSY|HSQC|HMQC|HMBC|NOE|ROE|HOE|DOSY|INADEQUATE)/i.test(String(label ?? ''))) return '';
+    if (labelTwoD(label)) return '';
     const written = plainDigits(String(nucleus ?? '')).replace(/\{[^{}]{0,20}\}|[([]\s?1H\s?[)\]]|(?:(?:broadband|BB)[\s-])?(?:1H|19F|31P)[\s-](?:(?:broadband|BB)[\s-])?dec(?:oupled|oupling|\.)/gi, ''), iso = leadingIsotope(written);
     return TWO_D.test(written) || /\d[A-Z][a-z]?(?![A-Za-z]).*[^\dA-Za-z.](?:[12]H|7Li|1[01]B|13C|1[45]N|17O|19F|29Si|31P|77Se|119Sn|195Pt)(?![A-Za-z])/.test(written) ? '' : iso;
   };
@@ -829,7 +839,8 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   }
 
   // (a report's 1D nucleus, "13C{1H}" and "¹³C" as 13C, but not "1H-13C HSQC" or "13C DEPT-135" (reportNucleus), for checks 6 and 8)
-  const nucleusOf = (r: { nucleus?: unknown }): string | undefined => (typeof r.nucleus === 'string' ? reportNucleus(r.nucleus) : r.nucleus as undefined);
+  // (nor one whose label says it is another experiment)
+  const nucleusOf = (r: { nucleus?: unknown; label?: unknown }): string | undefined => (labelTwoD(r.label) ? undefined : typeof r.nucleus === 'string' ? reportNucleus(r.nucleus) : r.nucleus as undefined);
 
   // 6. spectra present
   if (keys.has('nmr') && keys.has('spectra')) {

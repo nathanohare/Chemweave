@@ -3,9 +3,13 @@
 // Small faults left from earlier batches: bullets pasted from Word, shapes of Word files that are wholly see-through, a 2-D
 // spectrum given the nucleus 1H, and names too long for a file.
 
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 import { readDocx } from '../src/io/docx-read';
+import { replaceFile } from '../src/cli/files';
 import { uniqueName } from '../src/io/batch-convert';
 import { htmlToRich } from '../src/text/html';
 import { SiProject } from '../src/si/project';
@@ -40,14 +44,19 @@ it('a list pasted from Word keeps its bullets', () => {
   expect(bullets(item(1, '–', 'Arial'), item(1, '§', 'Wingdings'), item(2, 'o', '"Courier New"'))).toEqual([['bullet', '–'], ['bullet', '■'], ['bullet', '○']]);
   // (the usual one of the level is not said, nor one that can't be told; a number is none)
   expect(bullets(item(1, '·', 'Symbol'), item(1, 'x', 'Webdings'), item(1, '1.', 'Arial'))).toEqual([['bullet', undefined], ['bullet', undefined], ['number', undefined]]);
+  // (nor the start of a number that isn't read as one)
+  expect(bullets(...['Step 1:', 'Article I', '1', '10', '1:', '一、', 'α', '[lvx]', '[ ]'].map((t) => item(1, t, 'Arial')))).toEqual(Array.from({ length: 9 }, () => ['bullet', undefined]));
+  // (older Word's mark, between the comments alone: its font is the one around it, and a font's letter with none is not kept)
+  const older = (mark: string) => `<p class=MsoNormal style='mso-list:l0 level1 lfo1'><!--[if !supportLists]-->${mark}<!--[endif]-->One</p>`;
+  expect(bullets(older("<span style='font-family:Wingdings'>§</span>"), older('<span>§</span>'), older('<span>·</span>'), older('<span>–</span>'))).toEqual([['bullet', '■'], ['bullet', undefined], ['bullet', undefined], ['bullet', '–']]);
 });
 
 it('a rectangle or text box of Word with a wholly see-through fill has none', async () => {
   const box = (fill: string, text = '') => `<wps:wsp><wps:cNvPr id="5" name="Box 5"/><wps:cNvSpPr/><wps:spPr>${xf(0, 0, 100, 100)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fill}<a:ln w="12700"><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln></wps:spPr>${text}<wps:bodyPr/></wps:wsp>`;
   const color = (alpha: string) => `<a:srgbClr val="FF0000">${alpha}</a:srgbClr>`, clear = '<a:alpha val="0"/>';
   const read = async (fill: string, text?: string) => {
-    const got = await readDocx(wordFile(shapeDrawing(box(fill, text)))), o = Object.values(got.doc.objects).find((x) => x.kind === 'textbox') as { fill?: string };
-    return [o.fill, got.warnings.filter((w) => /fill/i.test(w)).length];
+    const got = await readDocx(wordFile(shapeDrawing(box(fill, text)))), o = Object.values(got.doc.objects).find((x) => x.kind === 'textbox') as { fill?: string; wfill?: string };
+    return [o.fill ?? o.wfill, got.warnings.filter((w) => /fill/i.test(w)).length];
   };
   const grad = (a: string, b: string) => `<a:gradFill><a:gsLst><a:gs pos="0">${color(a)}</a:gs><a:gs pos="100000">${color(b)}</a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>`;
   for (const text of ['', '<wps:txbx><w:txbxContent><w:p><w:r><w:t>One</w:t></w:r></w:p></w:txbxContent></wps:txbx>']) {
@@ -66,8 +75,21 @@ it('a 2-D spectrum entered as 1H with its name as the label is not counted as a 
     (c.data.values as { nmr: unknown[] }).nmr = [{ id: 'h', nucleus: '1H', label, text: '¹H NMR (400 MHz, CDCl₃) δ 4.12 (q, J = 7.1 Hz, 2H), 2.05 (s, 3H).' }];
     return allWarnings(p, c, p.idReport(), { info, generic: [], pieces: [], hTotal: 8, hExch: 0, uniqueCarbons: 4 } as unknown as MolFacts).some((x) => x.check === 'h1');
   };
-  expect(['HSQC', 'gHMBC', '1D NOE', '2D-NOESY'].map(counted)).toEqual([false, false, false, false]);
-  expect(['', 'major rotamer', 'Monroe batch'].map(counted)).toEqual([true, true, true]);
+  expect(['HSQC', 'gHMBC', '1D NOE', '2D-NOESY', '¹H–¹³C HSQC', 'DQFCOSY', 'DEPT-135', '2D'].filter(counted)).toEqual([]);
+  // (a label that only speaks of one, or a word that begins like one, leaves the list a ¹H list)
+  const others = ['', 'major rotamer', 'assigned by HSQC and COSY', 'E isomer, by NOESY', 'Dept. sample', 'Hoechst dye', 'Noel', 'inadequate shimming'];
+  expect(others.filter(counted)).toEqual(others);
+});
+
+it('a file with a long name can be replaced from the command line', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'long-name-'));
+  try {
+    const path = join(folder, `${'化'.repeat(80)}.txt`);
+    await writeFile(path, 'one');
+    await replaceFile(path, 'two');
+    expect(await readFile(path, 'utf8')).toBe('two');
+    expect(await readdir(folder)).toHaveLength(1);
+  } finally { await rm(folder, { recursive: true }); }
 });
 
 it('a converted file\'s name fits in the 255 bytes that Linux gives one', () => {

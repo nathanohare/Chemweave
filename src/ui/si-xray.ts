@@ -10,6 +10,7 @@ import type { CifBlock } from '../chem/cif';
 import type { CrystalSpec } from '../design/xray';
 import { SiRichBox } from './si-rich';
 import { addInfo } from './info-tip';
+import { fitStem } from '../si/ids';
 import { marksHtml, marksPlain } from '../chem/crystal';
 import { svgDataUrl } from '../io/xml';
 
@@ -404,7 +405,7 @@ export class SiXrayPage {
       this.host.flash(await copyPictureItems(crystalItems(spec, w, h), { x1: 0, y1: 0, x2: w, y2: h }, canvas, 300, 'Save as Picture').catch((e: unknown) => `Could not copy: ${String(e)}`));
     } else if (cmd === 'save-picture') {
       const [{ writeFile, SVG, PICTURE }, { saveCopy }] = await Promise.all([import('../io/files'), import('../io/save-copy')]);
-      await saveCopy(`${this.s.name || 'crystal structure'}.svg`, [SVG, PICTURE], async (got) => {
+      await saveCopy(`${fitStem(this.s.name || 'crystal structure', '.svg')}.svg`, [SVG, PICTURE], async (got) => {
         if (/\.png$/i.test(got.name)) {
           const canvas = await svgCanvas(svg, w, h, 300);
           const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/png'));
