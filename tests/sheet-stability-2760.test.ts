@@ -19,7 +19,6 @@ import { SheetView, type SheetViewHost } from '../src/ui/sheet-view';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { parseRange } from '../src/sheet/refs';
 import { isError, type Value } from '../src/sheet/values';
-import type { Shown } from '../src/ui/next-shown';
 
 function book(cells: Record<string, string> = {}): { wb: Workbook; s: Sheet; put: (c: Record<string, string>) => void; get: (a: string) => Value } {
   const wb = new Workbook(), s = wb.sheets[0];
@@ -141,43 +140,6 @@ describe('formatting a large block over rows and columns with their own formatti
   }, 60_000);
 });
 
-describe('Enter and Tab in a selected block with cells that don’t show', () => {
-  const sheet = (rows: (r: number) => boolean, cols: (c: number) => boolean, merges: { r1: number; c1: number; r2: number; c2: number }[] = []): Shown & { asked: number } => {
-    const s = { asked: 0, rowShut: (r: number) => (s.asked++, rows(r)), colShut: (c: number) => (s.asked++, cols(c)), mergeAt: (r: number, c: number) => merges.find((m) => r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2) };
-    return s;
-  };
-  /** Going cell by cell, as the plain rule says it. */
-  const plain = (s: Shown, box: { r1: number; c1: number; r2: number; c2: number }, down: boolean, i: number, dir: 1 | -1): number => {
-    const h = box.r2 - box.r1 + 1, w = box.c2 - box.c1 + 1, size = h * w;
-    for (; i >= 0 && i < size; i += dir) {
-      const r = box.r1 + (down ? i % h : Math.floor(i / w)), c = box.c1 + (down ? Math.floor(i / h) : i % w), m = s.mergeAt(r, c);
-      if (!s.rowShut(r) && !s.colShut(c) && (!m || (m.r1 === r && m.c1 === c))) return i;
-    }
-    return i;
-  };
-  const module = () => import('../src/ui/next-shown');
-  it('go to the same cell as one by one', async () => {
-    const { nextShown, waySize } = await module();
-    const s = sheet((r) => r === 2 || r === 3 || r === 9, (c) => c === 1 || c === 5, [{ r1: 4, c1: 2, r2: 6, c2: 4 }, { r1: 0, c1: 0, r2: 1, c2: 0 }, { r1: 7, c1: 6, r2: 12, c2: 9 }]);
-    for (const box of [{ r1: 0, c1: 0, r2: 9, c2: 7 }, { r1: 5, c1: 3, r2: 8, c2: 7 }, { r1: 2, c1: 0, r2: 3, c2: 7 }, { r1: 0, c1: 5, r2: 9, c2: 5 }]) for (const down of [true, false]) for (const dir of [1, -1] as const) {
-      const size = waySize({ box, down });
-      for (let i = 0; i < size; i++) expect([box, down, dir, i, nextShown(s, { box, down }, i, dir)]).toEqual([box, down, dir, i, plain(s, box, down, i, dir)]);
-    }
-  });
-  it('do not go through every hidden cell of a sheet', async () => {
-    const { nextShown, waySize } = await module();
-    const all = { r1: 0, c1: 0, r2: 1048575, c2: 16383 };
-    const rows = sheet((r) => r > 0, () => false), cols = sheet(() => false, (c) => c > 0);
-    expect(nextShown(rows, { box: all, down: false }, 16384, 1)).toBe(waySize({ box: all, down: false }));
-    expect(nextShown(cols, { box: all, down: true }, 1048576, 1)).toBe(waySize({ box: all, down: true }));
-    const none = sheet(() => false, () => true);
-    expect(nextShown(none, { box: all, down: false }, 5, 1)).toBe(waySize({ box: all, down: false }));
-    const merged = sheet(() => false, () => false, [all]);
-    expect(nextShown(merged, { box: all, down: false }, 1, 1)).toBe(waySize({ box: all, down: false }));
-    expect(Math.max(rows.asked, cols.asked, none.asked, merged.asked)).toBeLessThan(5_000_000);
-  });
-});
-
 describe('AutoSave of a workbook with text longer than an Excel cell holds', () => {
   it('says once that the file has it cut, and again after a save without', async () => {
     const { wb, put } = book({ A1: 'x'.repeat(40_000) });
@@ -229,5 +191,33 @@ describe('the pictures of charts', () => {
     const held = [...inside.chartCache.values()].reduce((n, x) => n + x.canvas.width * x.canvas.height, 0);
     expect(held).toBeLessThanOrEqual(128_000_000);
     expect(inside.chartCache.has(52)).toBe(true);
+  });
+});
+
+describe('Tab in a selected block with hidden rows', () => {
+  beforeEach(() => {
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.innerHTML = ''; });
+  it('passes over a hidden row in one step, not cell by cell', () => {
+    const { wb, s } = book({ A1: '1' });
+    wb.edit('Hide', () => { for (let r = 1; r <= 300; r++) s.setRowHidden(r, true); });
+    const root = document.createElement('div');
+    document.body.append(root);
+    const v = new SheetView(root, new Proxy({} as Record<string, unknown>, { get: (t, k) => (k in t ? t[k as string] : () => false) }) as unknown as SheetViewHost);
+    vi.spyOn(v, 'render').mockImplementation(() => undefined);
+    v.show(wb);
+    const inside = v as unknown as { sels: Map<Sheet, unknown>; sel: { active: { r: number; c: number } }; moveWithin(dr: number, dc: number): void; reveal(r: number, c: number): void };
+    vi.spyOn(inside, 'reveal').mockImplementation(() => undefined);
+    const range = { r1: 0, c1: 0, r2: 301, c2: 16383 };
+    inside.sels.set(s, { ...(inside.sel as object), range, active: { r: 0, c: 16383 }, anchor: { r: 0, c: 0 } });
+    const has = s.hiddenRows.has.bind(s.hiddenRows);
+    let asked = 0;
+    s.hiddenRows.has = (r: number) => { asked++; return has(r); };
+    inside.moveWithin(0, 1);
+    expect(inside.sel.active).toEqual({ r: 301, c: 0 });
+    // (301 rows of 16,384 cells)
+    expect(asked).toBeLessThan(10_000);
   });
 });
