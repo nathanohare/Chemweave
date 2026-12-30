@@ -5,6 +5,7 @@
 // column, with subtotals and grand totals, and can show its numbers as a share of the grand total,
 // of its row or of its column. A PivotChart charts the report and follows it when it refreshes.
 
+import { idAfter } from './file-ids';
 import type { Value } from './values';
 import { ERR, isError, maxOf, minOf } from './values';
 import type { CellStyle } from './workbook';
@@ -134,7 +135,7 @@ export const hiddenItems = (pt: Pick<PivotTable, 'hidden'>, field: string): stri
 
 let nextId = 1;
 export const newPivotId = (): number => nextId++;
-export const seenPivotId = (id: number): void => { if (id >= nextId) nextId = id + 1; };
+export const seenPivotId = (id: number): void => { nextId = idAfter(nextId, id); };
 
 /** A value field's caption: its own name, or "Sum of Yield". */
 export const valueCaption = (v: PivotValueField): string => v.name || `${PIVOT_FN_NAMES[v.fn]} of ${v.field}`;

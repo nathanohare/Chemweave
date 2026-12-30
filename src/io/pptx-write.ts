@@ -38,6 +38,7 @@ import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, OLE
 import { drawingBeside } from './extract-drawing';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
+import { isFigureFrame } from '../editor/frames';
 import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml, MAX_COORD } from './ooxml';
 import { SLIDE_SIZE_TYPES, hasItems, boxFrame, type Frame } from '../deck/deck';
 import { templateName } from '../deck/templates';
@@ -167,6 +168,8 @@ export const TAG = {
    * when saved, so they are joined up again across the slide's pictures, shapes and text.
    */
   links: 'CHEMILLUSTRATOR_LINKS',
+  /** The structures, texts and arrows of the slide's hidden figures that are hidden by themselves too: in PowerPoint everything of a hidden figure is (ownHiddenTag). */
+  ownHidden: 'CHEMILLUSTRATOR_OWN_HIDDEN',
   /**
    * A slide made from a canvas slide's keyframe: which canvas, which of its slides, and a print of
    * what it held (to tell whether PowerPoint changed it). The first also has canvasKeep, the canvas itself.
@@ -1802,7 +1805,7 @@ class Writer {
     }
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
-    const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(whole.size ? { [TAG.wholeGroups]: JSON.stringify([...whole]) } : {}), ...(partly.size ? { [TAG.partGroups]: JSON.stringify([...partly].map((g) => [g, this.pieces.get(g)?.size ?? 0])) } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...(s.hf && (s.hf.dateFormat !== undefined || (s.hf.dateFixed !== undefined && !showsDate(m, s.layout, s.hf))) ? { [TAG.slideDate]: JSON.stringify({ ...(s.hf.dateFormat !== undefined ? { dateFormat: s.hf.dateFormat } : {}), ...(s.hf.dateFixed !== undefined ? { dateFixed: s.hf.dateFixed } : {}) }) } : {}), ...part });
+    const tags = this.addTags(path, { ...ownHiddenTag(doc), [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(whole.size ? { [TAG.wholeGroups]: JSON.stringify([...whole]) } : {}), ...(partly.size ? { [TAG.partGroups]: JSON.stringify([...partly].map((g) => [g, this.pieces.get(g)?.size ?? 0])) } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...(s.hf && (s.hf.dateFormat !== undefined || (s.hf.dateFixed !== undefined && !showsDate(m, s.layout, s.hf))) ? { [TAG.slideDate]: JSON.stringify({ ...(s.hf.dateFormat !== undefined ? { dateFormat: s.hf.dateFormat } : {}), ...(s.hf.dateFixed !== undefined ? { dateFixed: s.hf.dateFixed } : {}) }) } : {}), ...part });
     return `${HEAD}<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}<p:spTree>${GROUP}${out.join('')}</p:spTree><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:cSld>` +
       `<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timing()}` +
       // the slide's creation number, which zooms name it by
@@ -3657,6 +3660,17 @@ export function turnTag(anims: Anim[] | undefined, saved: (a: Anim) => boolean =
   const live = (anims ?? []).filter(saved);
   const turns = [...mainAnims(live), ...[...triggerSeqs(live).values()].flatMap((g) => g.anims)].filter((a) => a.effect === 'turn3d');
   return turns.length ? { [TAG.turn3d]: JSON.stringify(turns.map((a) => a.view ?? null)) } : {};
+}
+
+/**
+ * The structures, texts and arrows hidden by themselves on a slide with a hidden figure (TAG.ownHidden), by the numbers they are saved with.
+ * All of them, not only those the figure lists: it may list a part of a structure, and what lies in it is counted as its own on opening.
+ */
+function ownHiddenTag(doc: Doc): Record<string, string> {
+  if (![...doc.shapes.values()].some((s) => s.hidden && isFigureFrame(s))) return {};
+  const a = [...doc.atoms.values()].flatMap((x) => (x.ole?.plain && x.ole.hidden ? [x.id] : []));
+  const c = [...doc.captions.values()].flatMap((x) => (x.hidden ? [x.id] : [])), r = [...doc.arrows.values()].flatMap((x) => (x.hidden ? [x.id] : []));
+  return a.length || c.length || r.length ? { [TAG.ownHidden]: JSON.stringify({ a, c, r }) } : {};
 }
 
 /**

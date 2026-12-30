@@ -282,13 +282,17 @@ export function flat(a: Arg): Value[] {
   return isBlock(a) ? a.block.flat() : [a];
 }
 
+/** The most numbers listed one by one: more than five whole columns hold (A:E), and few enough to be put in order in a few seconds. */
+const MOST_NUMBERS = 16_000_000;
+
 /** The numbers among the arguments, as SUM sees them: in blocks only numbers count; typed arguments are read as numbers. */
 export function numbers(args: Arg[], skipErrors = false): number[] | CellError {
   const out: number[] = [];
   let over = false;
   const bad = eachNumber(args, (x, n) => {
-    if (n > 1 && out.length + n > MAX_ARRAY) { over = true; return; }
+    if (out.length + n > (n > 1 ? MAX_ARRAY : MOST_NUMBERS)) { over = true; return true; }
     for (let k = 0; k < n; k++) out.push(x);
+    return false;
   }, skipErrors);
   return bad ?? (over ? ERR.num('The array would be too large') : out);
 }
@@ -296,19 +300,20 @@ export function numbers(args: Arg[], skipErrors = false): number[] | CellError {
 /**
  * The same numbers one after another, each with how many times it comes there: once, but for what the
  * empty rows of a whole column worked out give, a million of them at a time (SUM needn't list them).
+ * `each` says true to have no more of them.
  */
-export function eachNumber(args: Arg[], each: (x: number, n: number) => void, skipErrors = false): CellError | null {
+export function eachNumber(args: Arg[], each: (x: number, n: number) => boolean | void, skipErrors = false): CellError | null {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (isBlock(a)) {
       for (const row of a.block) for (const v of row) {
-        if (typeof v === 'number') each(v, 1);
+        if (typeof v === 'number') { if (each(v, 1)) return null; }
         else if (isError(v) && !skipErrors) return v;
       }
       for (const { i: r, j, n } of pastHeld(a)) {
         const v = at(a, r, j);
         if (isError(v) && !skipErrors) return v;
-        if (typeof v === 'number') each(v, n);
+        if (typeof v === 'number' && each(v, n)) return null;
       }
     } else {
       if (a === null) continue;

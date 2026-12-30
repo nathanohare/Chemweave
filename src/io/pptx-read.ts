@@ -16,6 +16,7 @@ import { fillFrameMembers, frameMembers, isFigureFrame } from '../editor/frames'
 import { followIds, READING_IDS, remapField, remapKept, REF_FIELDS, wellFormedField, type RefKind } from './remap-refs';
 import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
+import { patternInk } from '../render/fills';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_REL, readCommentAuthors, readLegacyComments, readModernComments } from './pptx-comments';
 import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFrom, usedStereoGroups, stripBase, takesAction, type TableCell, type TableData, type Pin, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag, type Atom } from '../model';
@@ -30,7 +31,7 @@ import { contentsAlt } from '../accessibility';
 import { PartRefused } from './xml';
 import { sameData, inBoxDy, putInBox, type BoxText } from '../model';
 import { SLIDE_SIZE_TYPES, TEXT_VERTS, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
-import { DAMAGED_KEPT, readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
+import { NO_TYPES_NOTE, readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, linkOnceSaved, officeTarget, slideOfLink, relinkValues } from '../links';
 import { readCdxml, soundOrbitalTag, type ReadStats } from './cdxml';
 import { soundChart, soundStyle, soundTable, storedContents, storedFields } from './clip-check';
@@ -1046,7 +1047,7 @@ class Reader {
     // (PowerPoint's co-authoring history, ppt/changesInfos and ppt/revisionInfo.xml, is left out:
     // it is out of date once the deck is changed here, and PowerPoint starts it again)
     const kept = readKeptParts(this.r, { main, damaged: (note) => this.warnings.add(note) });
-    if (!this.r.typesSound()) this.warnings.add(DAMAGED_KEPT);
+    if (!this.r.typesSound()) this.warnings.add(NO_TYPES_NOTE);
     if (!ours && !this.warnings.has(TAGS_WARNING) && this.tagsLost()) {
       this.warnings.add(this.recovered
         ? 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures were read from their pictures, and some text and shapes may look a little different.'
@@ -1765,7 +1766,8 @@ class Reader {
 
   /** The shapes on a master or layout that aren't placeholders (and that `pick` takes), each with its part. */
   private artShapes(part: Part, pick: (el: Element) => boolean): { part: Part; el: Element }[] {
-    return kids(part.tree).filter((el) => ART_SHAPES.has(el.localName) && !isPlaceholder(el) && pick(el)).map((el) => ({ part, el }));
+    return kids(part.tree).filter((el) => ART_SHAPES.has(el.localName) && !isPlaceholder(el) && pick(el))
+      .flatMap((el) => { const own = el.localName === 'grpSp' || el.localName === 'AlternateContent' ? withoutPlaceholders(el) : el; return own ? [{ part, el: own }] : []; });
   }
 
   /**
@@ -2037,7 +2039,7 @@ class Reader {
       ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds, this.drawn); gluedEnds(doc, this.readEnds, this.geoIds, this.geoCopies, this.flippedGroups, this.geoOriginals); }],
       // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
       // text at its layout's sizes, as it was read)
-      ['frames', null, () => { fillFrameMembers(doc, this.slideMeasure(doc)); figureParts(doc); }],
+      ['frames', null, () => { fillFrameMembers(doc, this.slideMeasure(doc)); figureParts(doc, this.ownHidden(tags[TAG.ownHidden])); }],
     ];
   }
 
@@ -4112,6 +4114,14 @@ class Reader {
    * are joined up again through it.
    */
   private savedIds: Record<RefKind, Map<number, number>> = { a: new Map(), b: new Map(), c: new Map(), r: new Map(), s: new Map() };
+  /** What TAG.ownHidden names, by the ids the things have now. */
+  private ownHidden(tag: string | undefined): OwnHidden {
+    let saved: Record<string, unknown> | null = null;
+    try { saved = tag ? JSON.parse(tag) : null; } catch { /* a damaged tag says nothing */ }
+    const now = (k: keyof OwnHidden) => new Set((Array.isArray(saved?.[k]) ? saved[k] as unknown[] : []).flatMap((x) => (typeof x === 'number' ? this.savedIds[k].get(x) ?? [] : [])));
+    return { a: now('a'), c: now('c'), r: now('r') };
+  }
+
   /**
    * Notes what a thing saved here became. The first one read keeps it: a copy made in PowerPoint
    * (Duplicate) carries the same tag, and is not what the slide's links name. (`own`: this one is known to be no copy.)
@@ -4161,6 +4171,9 @@ class Reader {
       for (const [k, type] of ends) if ((type === 'none') !== (a[k] === 'none')) arrow[k] = type === 'none' ? 'none' : 'full';
       const shown = ends.map(([, type]) => type).filter((type) => type !== 'none');
       if (shown.length && shown.every((type) => (type === 'arrow') !== (a.headType === 'angle'))) arrow.headType = shown[0] === 'arrow' ? 'angle' : 'solid';
+    } else {
+      const now = this.themeColor(kid(spPr, 'ln', 'solidFill'));
+      if (now && now !== (arrow.color ?? '#000000').toLowerCase()) { if (now === '#000000') delete arrow.color; else arrow.color = now; }
     }
     // a straight one moved in PowerPoint goes where it is now
     const box = boxOf(kid(kid(el, 'spPr'), 'xfrm'), t);
@@ -4350,7 +4363,7 @@ class Reader {
         } else if (theirs) {
           const out = sh as Record<string, unknown>, from = theirs as Record<string, unknown>;
           for (const k of GEO_LOOK_KEYS) { delete out[k]; if (from[k] !== undefined) out[k] = from[k]; }
-        }
+        } else this.themedLook(sh, spPr);
         const pf = picFill(sh.picFill);
         if (pf) sh.picFill = pf; else delete sh.picFill;
         if (now !== saved.plain || (typeof pr?.t === 'string' && pr.t !== textPrint(kid(sp, 'txBody')))) {
@@ -4364,6 +4377,9 @@ class Reader {
           // (its words and their look unchanged: links added, changed or taken away in PowerPoint
           // still come from PowerPoint, as a caption's do; a link alone isn't in the text's print)
           sh.text = { ...sh.text, runs: this.relink(sh.text.runs, sp, now) };
+          // (and its words' theme colors, where other ones have been chosen there)
+          const theme = this.themeColorsNow(kid(sp, 'txBody'), sh.text.runs, '#000000'), moved = theme && this.recoloredRuns(sh.text.runs, theirText()?.runs, '#000000', theme);
+          if (moved) sh.text.runs = moved;
         }
         // its link taken away or changed in PowerPoint (or to a slide deleted there), unless PowerPoint has no place for it
         this.ownClick(sh, kid(sp, 'nvSpPr', 'cNvPr'), !!pr);
@@ -4441,13 +4457,36 @@ class Reader {
         const plain = sh.bold ? 2.5 * doc.style.lineWidth : doc.style.lineWidth;
         if (Math.abs(look.width - plain) > 0.01) sh.lineWidth = +look.width.toFixed(2);
       }
-    }
+    } else this.themedLook(sh, spPr);
     // (a link only where a click can go to it)
     if (sh.link && !takesAction(sh as Shape)) delete sh.link;
     if (sh.kind !== 'line') this.ownClick(sh, kid(nv, 'cNvPr'), typeof saved?.pr === 'string');
     const made = doc.addShape(sh);
     if (typeof saved?.sid === 'number') this.thingIs(saved.sid, made.id, isOwn(el, saved));
     return true;
+  }
+
+  /** The color of a fill, an outline or a gradient's stop where it is one of the theme's, as the theme has it now; undefined for any other. */
+  private themeColor(fill: Element | null | undefined): string | undefined {
+    return (kid(fill ?? null, 'schemeClr') && this.color(fill!)?.toLowerCase()) || undefined;
+  }
+
+  /** A shape saved here whose look PowerPoint has not changed, in the theme colors the file has now: other ones may have been chosen there (Design ▸ Variants ▸ Colors). */
+  private themedLook(sh: Omit<Shape, 'id'>, spPr: Element | null): void {
+    const line = this.themeColor(kid(spPr, 'ln', 'solidFill')), was = (sh.color ?? '#000000').toLowerCase();
+    // (ink is written as a line)
+    if (isInk(sh)) { if (line && line !== (sh.fillColor ?? was).toLowerCase()) sh.color = sh.fillColor = line; return; }
+    const stops = gradStops(kid(spPr, 'gradFill')), patt = sh.pattern ? kid(spPr, 'pattFill') : null, ink = this.themeColor(kid(patt, 'fgClr'));
+    const fill = this.themeColor(kid(spPr, 'solidFill') ?? kid(patt, 'bgClr') ?? (sh.fill === 'gradient' ? stops[0] : null));
+    const last = sh.fill === 'gradient' && stops.length > 1 ? this.themeColor(stops[stops.length - 1]) : undefined;
+    if (last && last !== (sh.fill2 ?? '#ffffff').toLowerCase()) sh.fill2 = last;
+    // (a fill with no color of its own has the outline's: each takes its own where they are no longer the same. A box filled in its
+    // outline's own color is written with no outline, which then stays the fill's)
+    const had = (sh.fillColor ?? was).toLowerCase(), outlined = !!kid(spPr, 'ln', 'solidFill'), fillNow = fill ?? had, lineNow = line ?? (outlined || had !== was ? was : fillNow);
+    if (sh.kind !== 'line' && sh.filled && fillNow !== (sh.fillColor === undefined ? lineNow : had)) sh.fillColor = fillNow;
+    if (lineNow !== was) sh.color = lineNow;
+    // (a pattern with no color of its own has the outline's)
+    if (ink && ink !== patternInk(sh).toLowerCase()) sh.patternColor = ink;
   }
 
   /** A gradient fill of two or more stops: its first and last colours, across at its angle or out from the middle; null for any other fill. */
@@ -5164,12 +5203,14 @@ class Reader {
     const theme = new Set<string>(), now: string[] = [], had: string[] = [];
     const next = (list: string[], c: string) => { if (list[list.length - 1] !== c) list.push(c); };
     for (const rPr of Array.from(body?.getElementsByTagNameNS(NS.a, 'rPr') ?? [])) {
-      if (rPr.parentElement?.localName === 'br' || !kid(rPr.parentElement, 't')?.textContent?.trim() || kid(rPr, 'hlinkClick') || kid(rPr, 'noFill')) continue;
-      const fill = kid(rPr, 'solidFill'), hex = fill && this.color(fill)?.toLowerCase();
-      next(now, hex || plain || '');
+      if (rPr.parentElement?.localName === 'br' || !kid(rPr.parentElement, 't')?.textContent?.trim() || kid(rPr, 'hlinkClick')) continue;
+      // (the letters' own outline too: a:ln)
+      const fill = kid(rPr, 'solidFill'), hex = fill && this.color(fill)?.toLowerCase(), round = kid(rPr, 'ln', 'solidFill'), line = round && this.color(round)?.toLowerCase();
+      next(now, `${kid(rPr, 'noFill') ? 'none' : hex || plain || ''} ${line || ''}`);
       if (hex && kid(fill, 'schemeClr')) theme.add(hex);
+      if (line && kid(round, 'schemeClr')) theme.add(line);
     }
-    for (const r of runs) if (!r.link && !r.noFill && r.text.trim()) next(had, (r.color ?? plain ?? '').toLowerCase());
+    for (const r of runs) if (!r.link && r.text.trim()) next(had, `${r.noFill ? 'none' : (r.color ?? plain ?? '').toLowerCase()} ${(r.outline ?? '').toLowerCase()}`);
     return theme.size && now.join() !== had.join() ? theme : null;
   }
 
@@ -5181,11 +5222,14 @@ class Reader {
   private recoloredRuns(saved: TextRun[] | undefined, now: TextRun[] | undefined, plain: string | undefined, theme?: Set<string>): TextRun[] | null {
     if (!Array.isArray(saved) || !now || saved.map((r) => r.text).join('') !== now.map((r) => r.text).join('')) return null;
     let pos = 0;
-    return saved.map((r) => {
-      const at = pos + r.text.search(/\S/);
-      pos += r.text.length;
-      if (r.link || r.noFill || !r.text.trim()) return r;
-      const own = sliceRuns(now, at, at + 1)[0]?.color?.toLowerCase(), c = own ?? plain;
+    return saved.map((kept) => {
+      const at = pos + kept.text.search(/\S/);
+      pos += kept.text.length;
+      if (kept.link || !kept.text.trim()) return kept;
+      const read = sliceRuns(now, at, at + 1)[0], line = read?.outline?.toLowerCase();
+      const r = theme && kept.outline && line && theme.has(line) && line !== kept.outline.toLowerCase() ? { ...kept, outline: line } : kept;
+      if (r.noFill) return r;
+      const own = read?.color?.toLowerCase(), c = own ?? plain;
       if (c === (r.color?.toLowerCase() ?? plain) || (theme && c !== undefined && !theme.has(c))) return r;
       const { color: _, ...rest } = r;
       // (black is written out where words with no color have another, as in the white heading row of a table)
@@ -5840,19 +5884,23 @@ function hideArrows(doc: Doc, from: number, pane: { name?: string; hidden?: bool
   return arrows.length > 0;
 }
 
+/** Atoms, captions and arrows hidden by themselves, by id (TAG.ownHidden). */
+interface OwnHidden { a: Set<number>; c: Set<number>; r: Set<number> }
+
 /**
  * What a hidden figure (an energy diagram, a Newman projection) holds, saved hidden object by object for PowerPoint
- * (split-slide), is hidden by the figure again and not on its own, so showing the figure shows all of it.
+ * (split-slide), is hidden by the figure again and not on its own, so showing the figure shows all of it: but for the texts,
+ * arrows and structures that were hidden by themselves too (`own`, TAG.ownHidden).
  */
-function figureParts(doc: Doc): void {
+function figureParts(doc: Doc, own: OwnHidden): void {
   for (const s of [...doc.shapes.values()]) {
     if (!s.hidden || !isFigureFrame(s)) continue;
     const held = frameMembers(doc, s.frame!);
-    for (const id of held.captions) if (doc.captions.get(id)?.hidden) doc.updateCaption(id, { hidden: undefined });
-    for (const id of held.arrows) if (doc.arrows.get(id)?.hidden) doc.updateArrow(id, { hidden: undefined });
+    for (const id of held.captions) if (doc.captions.get(id)?.hidden && !own.c.has(id)) doc.updateCaption(id, { hidden: undefined });
+    for (const id of held.arrows) if (doc.arrows.get(id)?.hidden && !own.r.has(id)) doc.updateArrow(id, { hidden: undefined });
     for (const id of held.atoms) {
       const ole = doc.atoms.get(id)?.ole;
-      if (ole?.plain && ole.hidden && !ole.name) doc.updateAtom(id, { ole: undefined });
+      if (ole?.plain && ole.hidden && !ole.name && !own.a.has(id)) doc.updateAtom(id, { ole: undefined });
     }
   }
 }
@@ -6057,6 +6105,15 @@ function choosePlaceholders(tree: Element | null): void {
 function isPlaceholder(el: Element): boolean {
   const nv = kids(el).find((k) => /^nv/.test(k.localName)) ?? null;
   return !!kid(nv, 'nvPr', 'ph');
+}
+
+/** A group (or a choice of shapes, mc:AlternateContent) without the placeholders another program put in it (PowerPoint has none in a group): what is written in them is a prompt, not artwork. Null when nothing else is in it. */
+function withoutPlaceholders(group: Element): Element | null {
+  const inside = (g: Element) => Array.from(g.getElementsByTagNameNS(NS.p, 'ph')).flatMap((ph) => (ph.parentElement?.parentElement?.parentElement ?? []));
+  if (!inside(group).length) return group;
+  const own = group.cloneNode(true) as Element;
+  for (const el of inside(own)) el.remove();
+  return Array.from(own.getElementsByTagName('*')).some((el) => el.localName !== 'grpSp' && ART_SHAPES.has(el.localName) && el.localName !== 'AlternateContent') ? own : null;
 }
 
 /** A shape's id (its cNvPr's, a group's own), or -1. */
