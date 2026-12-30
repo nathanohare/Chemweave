@@ -7,11 +7,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { Doc, type MorphStep } from '../src/model';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
-import { buildSteps, planOf, setTurnMorph, type Plan } from '../src/morph/clip';
+import { buildSteps, planOf, savedMorph, setTurnMorph, type Plan } from '../src/morph/clip';
 import { resolve } from '../src/morph/mapping';
 import { frame } from '../src/morph/frame';
 import { sceneOf } from '../src/morph/scene';
-import { AnimateDialog } from '../src/ui/animate-dialog';
+import { AnimateDialog, keepMorph, readTurns, type AnimateHooks } from '../src/ui/animate-dialog';
 
 const none = { getContext: () => null } as unknown as HTMLCanvasElement;
 const arial = (fn: () => void) => () => withMeasure((t, s) => arialWidth(t, s), fn);
@@ -87,6 +87,20 @@ describe('Animate Reaction: a turn measured in 3-D', () => {
     const [p, q] = [from, half].map((m) => [...m].find(([k]) => k === `A:${w}`)![1].at);
     expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeLessThan(1e-6);
   }));
+  it('measures nothing from a by-product that stands in both drawings, as it doesn’t turn', arial(() => {
+    const s = sheet(), zs = [6, 6, 8, 6, 7];
+    const [a, b, beside] = s.doc.edit('scheme', () => [s.chain(0, 0, zs), s.chain(9, 0, zs), s.chain(0, -6, zs)]);
+    const at = (i: number): [number, number, number] => [1.3 * i, i % 2 ? 0.8 : 0, 0.2 * i];
+    s.doc.edit('3-D', () => beside.forEach((id, i) => s.doc.updateAtom(id, { xyz: at(i) })));
+    const plan: Plan = { groups: [[...a, ...beside], [...b, ...beside]], arrows: [null], kinds: ['turn'], poses: [null, null] };
+    expect(buildSteps(s.doc, plan, renderer())[0].turn).toBeUndefined();
+    // (with coordinates of its own, the structure's turn alone is what is measured)
+    const turned = (i: number): [number, number, number] => { const [x, y, z] = at(i); return [x, y * Math.cos(1) - z * Math.sin(1), y * Math.sin(1) + z * Math.cos(1)]; };
+    s.doc.edit('3-D', () => { a.forEach((id, i) => s.doc.updateAtom(id, { xyz: at(i) })); b.forEach((id, i) => s.doc.updateAtom(id, { xyz: turned(i) })); });
+    const { turn } = buildSteps(s.doc, plan, renderer())[0];
+    expect(turn!.degrees).toBeCloseTo(180 / Math.PI, 0);
+    expect(turn!.rmsd).toBeLessThan(0.01);
+  }));
   it('still turns when a saved slide no longer fits, as slides have no part in it', arial(() => {
     const { step } = turned((a, b) => ({ pairs: [[a[0], b[0]]], slides: [[[a[0], a[1]], [a[1], a[2]]]] }));
     expect([step.flat, step.turn?.mode, step.kept]).toEqual([undefined, '3d', true]);
@@ -142,6 +156,55 @@ describe('Animate Reaction: which structures a step takes', () => {
     doc.edit('pairing', () => setTurnMorph(doc, plan.groups[2], { pairs }));
     const back = buildSteps(doc, plan, renderer())[2].map.nmap;
     expect(pairs.map(([, to]) => back.get(String(to)))).toEqual(pairs.map(([from]) => String(from)));
+  }));
+  it('keeps the pairings of the way out and the way back apart, whichever is saved first', arial(() => {
+    const { doc, b: [b, b2], plan } = redrawnThen(2), hooks = { doc: () => doc } as unknown as AnimateHooks;
+    const out = { pairs: [[b[2], b2[3]], [b[3], b2[2]]] as [number, number][] }, back = { pairs: [[b2[2], b[2]], [b2[3], b[3]]] as [number, number][] };
+    const reversed = { pairs: out.pairs.map(([x, y]) => [y, x]) };
+    // (the way back follows the way out at once, in the open window too)
+    const morphs = plan.arrows.map((_, i) => savedMorph(doc, plan, i));
+    keepMorph(hooks, plan, 1, out);
+    readTurns(doc, plan, morphs);
+    expect([morphs[1], morphs[2]]).toEqual([out, reversed]);
+    // (one of its own stays when the way out is saved again)
+    keepMorph(hooks, plan, 2, back);
+    keepMorph(hooks, plan, 1, out);
+    expect([savedMorph(doc, plan, 1), savedMorph(doc, plan, 2)]).toEqual([out, back]);
+  }));
+  it('keeps a pairing for each of two steps that end on the same structure (A → B₀ = B = B′, then B → D)', arial(() => {
+    const { doc, b, plan } = redrawnThen(3), hooks = { doc: () => doc } as unknown as AnimateHooks;
+    // the way out over two signs, and back to a structure that is the end of the turn before
+    const to = (x: number, y: number) => ({ groups: [b[x], b[y]] });
+    const steps = [to(0, 1), to(1, 2), to(2, 1)], three: Plan = { groups: [b[0], b[1], b[2], b[1]], arrows: [null, null, null], kinds: ['turn', 'turn', 'turn'], poses: [null, null, null, null] };
+    const pair = (i: number) => ({ pairs: [[steps[i].groups[0][2], steps[i].groups[1][2]]] as [number, number][] });
+    keepMorph(hooks, three, 0, pair(0));
+    // (the first turn's is no pairing of the way back)
+    expect(savedMorph(doc, three, 2)).toBeUndefined();
+    expect(buildSteps(doc, three, renderer())[2].error).toBeUndefined();
+    keepMorph(hooks, three, 2, pair(2));
+    keepMorph(hooks, three, 1, pair(1));
+    expect([0, 1, 2].map((i) => savedMorph(doc, three, i))).toEqual([pair(0), pair(1), pair(2)]);
+    keepMorph(hooks, three, 2, undefined);
+    expect([0, 1].map((i) => savedMorph(doc, three, i))).toEqual([pair(0), pair(1)]);
+    expect(plan.kinds).toContain('turn');
+  }));
+  it('is worked out quickly for hundreds of structures joined by signs, and for a pairing with thousands of moves', arial(() => {
+    const s = sheet(), n = 400;
+    s.doc.edit('scheme', () => { for (let i = 0; i < n; i++) { s.chain(i * 4, 0, [6, 6, 8]); if (i < n - 1) s.equals(i * 4 + 2.8, 0.25); } });
+    let at = performance.now();
+    expect(planOf(s.doc).kinds.filter((k) => k === 'turn')).toHaveLength(n - 1);
+    expect(performance.now() - at).toBeLessThan(2500);
+    const t = sheet();
+    let a: number[] = [], id = 0;
+    t.doc.edit('scheme', () => { a = t.chain(0, 0, [6, 6, 6, 6], false, [0, 2]); id = t.arrow(4, 0.25, 7, 0.25); t.chain(8, 0, [6, 6, 6, 6], false, [1]); });
+    const good = [[a[0], a[1]], [a[1], a[2]]] as [[number, number], [number, number]], stale = [[a[2], a[3]], [a[0], a[1]]] as [[number, number], [number, number]];
+    t.doc.edit('pairing', () => t.doc.updateArrow(id, { morph: { slides: [good, stale, ...Array.from({ length: 20_000 }, () => good)] } }));
+    const plan = planOf(t.doc);
+    at = performance.now();
+    const step = buildSteps(t.doc, plan, renderer())[0];
+    expect(performance.now() - at).toBeLessThan(2500);
+    expect(step.map.slides.length).toBeGreaterThan(0);
+    expect(step.error).toMatch(/more than 200 shifts and slides/);
   }));
 });
 

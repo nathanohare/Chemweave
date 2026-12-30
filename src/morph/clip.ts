@@ -5,6 +5,7 @@
 // step's pairing, and the timeline of frames, held at the ends and paused between steps.
 
 import type { Doc, MorphStep } from '../model';
+import { startsIn } from './turn-pairing';
 export { setTurnMorph } from './turn-pairing';
 import type { Rect, Vec } from '../geom';
 import type { Renderer } from '../render/renderer';
@@ -292,17 +293,26 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   const shares = (x: number[], y: number[]) => { const ys = new Set(y); return x.some((a) => ys.has(a)); };
   const within = (x: number[], y: number[]) => { const ys = new Set(y); return x.length > 0 && x.every((a) => ys.has(a)); };
   const same = (x: Item[], y: Item[]) => { const a = atomsOf(x), b = atomsOf(y); return a.length === b.length && a.every((v) => b.includes(v)); };
-  /** Every structure that equivalency signs join to this one, over others between them too (B = B′ = B″), and itself. */
-  const redrawings = (a: Item): Set<string> => {
-    const out = new Set([a.ref]);
-    // bounded: each structure is added once, and one is added in every round but the last
-    for (let n = 0; n !== out.size;) { n = out.size; for (const l of links) { const [x, y] = l.split('>'); if (out.has(x) || out.has(y)) out.add(x).add(y); } }
-    return out;
+  /** Each structure's set of redrawings: those that equivalency signs join, over others between them too (B = B′ = B″). Worked out once. */
+  let sets: Map<string, string> | undefined;
+  const redrawingsOf = (a: Item): string => {
+    if (!sets) {
+      const next = new Map<string, string[]>();
+      for (const l of links) { const [x, y] = l.split('>'); for (const [p, q] of [[x, y], [y, x]]) { const at = next.get(p); if (at) at.push(q); else next.set(p, [q]); } }
+      sets = new Map();
+      for (const first of next.keys()) {
+        if (sets.has(first)) continue;
+        sets.set(first, first);
+        // bounded: each structure is put in a set once
+        for (const todo = [first]; todo.length;) for (const x of next.get(todo.pop()!) ?? []) if (!sets.has(x)) { sets.set(x, first); todo.push(x); }
+      }
+    }
+    return sets.get(a.ref) ?? a.ref;
   };
   /** Whether an equivalency sign joins each structure of one group to one of the other. (What stands beside a redrawn structure, the same on both sides of the step, is no part of the turn.) */
   const redrawn = (g: Item[], h: Item[]) => {
     const from = g.filter((it) => !h.includes(it)), to = h.filter((it) => !g.includes(it));
-    return from.length > 0 && from.length === to.length && from.every((a) => to.some((b) => redrawings(a).has(b.ref)));
+    return from.length > 0 && from.length === to.length && from.every((a) => to.some((b) => redrawingsOf(a) === redrawingsOf(b)));
   };
   const done = () => {
     const out: Plan = { groups: groups.map(atomsOf), arrows, kinds, poses: groups.map((g) => (g.length === 1 ? guides.get(g[0].ref) ?? null : null)) };
@@ -560,7 +570,7 @@ export function solidTurn(A: MScene, from: SolidFrom, cfg: StepConfig): { B: MSc
   const map: Mapping = { nmap: setup.pairs, bmap: matchBonds(A, B, setup.pairs), shifts: new Map(), slides: [] };
   const G = setup.guide;
   const opt: FrameOptions = { place: (t) => guideAt(G, t), openness: ringOpenness(A, B, setup.pairs) };
-  const left = movesOf(cfg).map((m) => messageOf(() => withMoves(m, A, B, setup.pairs))).filter((why) => why !== undefined);
+  const moves = movesOf(cfg), left = [...tooManyMoves(cfg, moves.length), ...moves.map((m) => messageOf(() => withMoves(m, A, B, setup.pairs))).filter((why) => why !== undefined)];
   return { B, map, opt, turn: setup.note, left: firstFew(left) };
 }
 
@@ -603,7 +613,9 @@ export function savedMorph(doc: Doc, plan: Plan, i: number): MorphStep | undefin
   const arrow = plan.arrows[i];
   if (arrow !== null) return doc.arrows.get(arrow)?.morph;
   if (plan.kinds[i] !== 'turn') return undefined;
-  for (const id of turnedAtoms(plan, i)) { const m = doc.atoms.get(id)?.turnMorph; if (m) return m; }
+  // (another step's can be kept on the same structure, as in B₀ = B = B′ with a turn back to B: that one starts from atoms this step hasn't)
+  const from = new Set(plan.groups[i]);
+  for (const id of turnedAtoms(plan, i)) { const m = doc.atoms.get(id)?.turnMorph; if (m && startsIn(m, from)) return m; }
   // (a turn back over a sign, B = B′ then B′ → B, goes the way it came unless it has a pairing of its own)
   const same = (g: number[], h: number[]) => g.length === h.length && g.every((a) => h.includes(a));
   for (let j = i - 1; j >= 0; j--) {
@@ -629,8 +641,13 @@ export function flatFit(A: MScene, Bdrawn: MScene, map: Mapping): { B: MScene; o
 /** How many saved shifts and slides that don't fit the pairing made without them are tried with one of their own: that means pairing the step again for each. */
 const TRIED_MOVES = 3;
 
-/** The shifts and slides of a saved pairing, each as settings of its own, and settings put together. */
-const movesOf = (cfg: StepConfig): StepConfig[] => [...(cfg.shifts ?? []).map((s): StepConfig => ({ shifts: [s] })), ...(cfg.slides ?? []).map((s): StepConfig => ({ slides: [s] }))];
+/** How many shifts and slides of a saved pairing that doesn't fit are looked at one by one: far more than a step has, and a damaged file can list any number. */
+const MOST_MOVES = 200;
+
+/** The shifts and slides of a saved pairing, each as settings of its own, no more than MOST_MOVES; and settings put together. */
+const movesOf = (cfg: StepConfig): StepConfig[] => [...(cfg.shifts ?? []).slice(0, MOST_MOVES).map((s): StepConfig => ({ shifts: [s] })), ...(cfg.slides ?? []).slice(0, MOST_MOVES).map((s): StepConfig => ({ slides: [s] }))].slice(0, MOST_MOVES);
+/** What is said when there are more than that. */
+const tooManyMoves = (cfg: StepConfig, tried: number): string[] => (tried >= MOST_MOVES && (cfg.shifts?.length ?? 0) + (cfg.slides?.length ?? 0) > tried ? [`The saved pairing has more than ${MOST_MOVES} shifts and slides: only the first ${MOST_MOVES} are used.`] : []);
 const withMove = (c: StepConfig, m: StepConfig): StepConfig => ({ ...c, shifts: [...(c.shifts ?? []), ...(m.shifts ?? [])], slides: [...(c.slides ?? []), ...(m.slides ?? [])] });
 const messageOf = (run: () => unknown): string | undefined => { try { run(); return undefined; } catch (e) { return (e as Error).message; } };
 
@@ -641,8 +658,8 @@ const messageOf = (run: () => unknown): string | undefined => { try { run(); ret
 function whatFits(cfg: StepConfig, A: MScene, B: MScene, equiv: boolean, failed: Error): { map: Mapping; kept: boolean; notes: string[] } {
   let have: StepConfig = { ...cfg, shifts: undefined, slides: undefined }, map: Mapping;
   try { map = resolve(have, A, B, equiv); } catch { return { map: resolve({}, A, B, equiv), kept: false, notes: [failed.message] }; }
-  const notes: string[] = [], plain = map.nmap, late: { move: StepConfig; why: string }[] = [];
-  for (const move of movesOf(cfg)) {
+  const moves = movesOf(cfg), notes = tooManyMoves(cfg, moves.length), plain = map.nmap, late: { move: StepConfig; why: string }[] = [];
+  for (const move of moves) {
     const why = messageOf(() => withMoves(move, A, B, plain));
     if (why === undefined) have = withMove(have, move); else late.push({ move, why });
   }
@@ -689,7 +706,9 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       // the same molecule redrawn: turned in 3-D when poses say how (or the drawings carry their own
       // coordinates), else carried atom for atom from one drawing to the other
       const SA = poses[i], SB = poses[i + 1];
-      const solid = (SA && SB) || (count3d(A) >= MIN_POSE_ATOMS && count3d(Bdrawn) >= MIN_POSE_ATOMS);
+      // (a structure beside the redrawn one, in both groups, says nothing of the turn)
+      const own = (sc: MScene, other: MScene) => count3d(sc) - [...sc.nodes.values()].filter((n) => n.xyz && other.nodes.has(n.key)).length;
+      const solid = (SA && SB) || (own(A, Bdrawn) >= MIN_POSE_ATOMS && own(Bdrawn, A) >= MIN_POSE_ATOMS);
       if (solid) {
         try {
           const from: SolidFrom = { Bdrawn, SA, SB };

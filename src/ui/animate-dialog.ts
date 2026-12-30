@@ -38,9 +38,15 @@ export function keepMorph(hooks: AnimateHooks, plan: Plan, i: number, m: MorphSt
   // (an atom of a structure beside the redrawn one is itself in both groups: its pair with itself is not one to keep)
   const pairs = m?.pairs?.filter(([a, b]) => a !== b);
   const kept = m && pairs ? { ...m, pairs } : m;
-  // (the structure before the sign holds the step before's pairing when that was a turn step too: not taken off)
-  const holdsEarlier = i > 0 && plan.arrows[i - 1] === null && keepsMorph(plan, i - 1);
-  doc.edit('Animation Pairing', () => setTurnMorph(doc, turnedAtoms(plan, i), kept, holdsEarlier ? [] : plan.groups[i].filter((id) => !plan.groups[i + 1].includes(id))));
+  // (the structure before the sign holds the pairing of another turn step that ends on it, the one before or a turn back to it later: not taken off)
+  const start = new Set(plan.groups[i]);
+  const holdsOther = plan.arrows.some((a, j) => j !== i && a === null && keepsMorph(plan, j) && turnedAtoms(plan, j).some((id) => start.has(id)));
+  doc.edit('Animation Pairing', () => setTurnMorph(doc, turnedAtoms(plan, i), kept, holdsOther ? [] : plan.groups[i].filter((id) => !plan.groups[i + 1].includes(id)), plan.groups[i]));
+}
+
+/** Puts the pairings of the turn steps as the drawing has them now in `morphs`: one can follow from another (a turn back over its sign). */
+export function readTurns(doc: Doc, plan: Plan, morphs: (MorphStep | undefined)[]): void {
+  plan.arrows.forEach((a, i) => { if (a === null && keepsMorph(plan, i)) morphs[i] = savedMorph(doc, plan, i); });
 }
 
 /**
@@ -738,6 +744,7 @@ export class AnimateDialog {
       const empty = !mm.pairs?.length && !mm.shifts?.length && !mm.slides?.length;
       this.morphs[i] = empty ? undefined : mm;
       keepMorph(this.hooks, this.plan, i, this.morphs[i]);
+      readTurns(this.hooks.doc(), this.plan, this.morphs);
       leave();
       this.rebuild();
     });
@@ -767,6 +774,7 @@ export class AnimateDialog {
     this.hooks.doc().edit('Import Animation Pairing', () => {
       morphs.forEach((_, i) => { if (!bad.includes(i)) keepMorph(this.hooks, this.plan, i, this.morphs[i]); });
     });
+    readTurns(this.hooks.doc(), this.plan, this.morphs);
     this.rebuild();
     this.say(bad.length ? `Read ${got.name}, but ${bad.length} step${bad.length > 1 ? 's' : ''} could not use it and kept the pairing there was.` : `Read the pairing from ${got.name}.`, bad.length > 0);
   }
