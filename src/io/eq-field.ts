@@ -173,6 +173,7 @@ class EqReader {
     switch (name) {
       case 'a': {
         const cols = Math.max(1, Math.min(100, Math.round(has('co')?.n ?? 1))), rows: string[] = [];
+        // bounded: cols is at least 1 (above)
         for (let k = 0; k < args.length; k += cols) rows.push(args.slice(k, k + cols).join(' & '));
         return `\\begin{matrix}${rows.join(' \\\\ ')}\\end{matrix}`;
       }
