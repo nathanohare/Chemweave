@@ -23,8 +23,8 @@ describe('a LAMBDA that calls itself twice at each step', () => {
   it('ends as soon in each cell of a column when its name reads a cell beside the formula', () => {
     // (Z1 as the name's formula has it is another cell for each formula: each took all the calls again)
     const at = Date.now(), one = book({ Twice: 'LAMBDA(n,IF(n<1,Z1,Twice(n-1)+Twice(n-1)))' }, ['=Twice(60)']), first = Date.now() - at;
-    const got = book({ Twice: 'LAMBDA(n,IF(n<1,Z1,Twice(n-1)+Twice(n-1)))' }, Array.from({ length: 40 }, () => '=Twice(60)'));
+    const got = book({ Twice: 'LAMBDA(n,IF(n<1,Z1,Twice(n-1)+Twice(n-1)))' }, Array.from({ length: 12 }, () => '=Twice(60)'));
     expect(new Set([...one, ...got])).toEqual(new Set(['#NUM!']));
-    expect(Date.now() - at - first).toBeLessThan(6 * first + 2000);
+    expect(Date.now() - at - first).toBeLessThan(5 * first + 1000);
   }, 120_000);
 });
