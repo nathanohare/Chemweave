@@ -284,6 +284,19 @@ function isCleared(was: Ver, now: Ver): boolean {
 /** What the comment of a resolved thread said, as text ('': it has none). */
 export const flagIn = (resolved: string): string => { const x = parsePyJson(resolved); return isObj(x) && x.flag ? dumpPyJson([x.flag]) : ''; };
 
+/** Tables put together that are far larger than what is said of them. */
+export class TooLargeError extends Error {}
+/** The most cells of a project's tables that only their rows and columns name: put together, 2,000 empty rows of 2,000 columns took 2.6 GB. (Chemweave leaves a blank cell out of a history, so some of its own are unsaid: a table of 5,000 rows and 100 columns may be empty.) */
+export const MOST_UNSAID_CELLS = 1_000_000;
+/** How many more a project may have, by how it starts: those that its own files spell out, however many they are. */
+const spelledOut = new WeakMap<Items, number>();
+/** The project's own files have these tables, each cell written out: whatever is in them is never too large. */
+export function allowTables(s: State, items: Items): void {
+  let n = 0;
+  for (const it of items.values()) if (it.kind === 'rows') n += it.value.length;
+  if (n > (spelledOut.get(s.start) ?? 0)) spelledOut.set(s.start, n);
+}
+
 export class State {
   readonly entries: Entry[] = [];
   /** Every register's versions, in the entries' order. */
@@ -302,6 +315,7 @@ export class State {
     const last = new Map<string, string>();
     for (const [space, ref] of places) { this.tree(space).add(ref, last.get(space) ?? '', 'R', -1); last.set(space, ref); }
     for (const [key, value] of regs) this.#put({ key, value, entry: null, ord: -1, over: [], weak: false });
+    if (!spelledOut.has(start)) allowTables(this, start);
   }
   /** The project as everyone has it, and what waits for a decision. */
   get items(): Items { return this.view(null).items; }
@@ -614,6 +628,8 @@ export class View {
   #where = new Map<string, 'live' | 'trash' | 'gone'>();
   #items: Items | null = null;
   #rename: Map<string, string> | null = null;
+  /** The cells of each table that nothing is said of (MOST_UNSAID_CELLS). */
+  #unsaid = new Map<string, number>();
   constructor(readonly s: State, readonly who: string | null) {
     const everyone = who === null ? null : s.view(null);
     for (const g of s.groups) {
@@ -927,6 +943,11 @@ export class View {
   /** A table's rows and columns, and its cells as they fit together. */
   grid(item: string, p: Partial<Record<Reg['type'], string[]>> = this.s.file(regOf(item)!.file)?.parts.get(item) ?? {}): { rows: string[]; cols: string[]; cells: string[][] } {
     const rows = this.there(p.row), cols = this.there(p.col);
+    this.#unsaid.set(item, Math.max(0, rows.length * cols.length - (p.cell?.length ?? 0)));
+    let unsaid = 0;
+    for (const n of this.#unsaid.values()) unsaid += n;
+    // (a cell written out is two characters at the least)
+    if (unsaid > MOST_UNSAID_CELLS + (spelledOut.get(this.s.start) ?? 0) / 2) throw new TooLargeError('The project’s tables are too large to put together.');
     const cells = rows.map((r) => cols.map((c) => this.val(`${item}@x/${regOf(r)!.part}/${regOf(c)!.part}`) ?? BLANK));
     fit(cells);
     return { rows, cols, cells };
