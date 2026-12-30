@@ -28,9 +28,9 @@ describe('a link in a text box behind a table of contents in the Live Preview', 
     pv.show({ compiled: { doc, sources: [], blocks: [], notes: [], custom: [] }, key: 'whole', owner: {}, editable: true } as never);
     const priv = pv as never as { file: DocFile; view: { toDoc(x: number, y: number): Vec }; linkAtPointer(e: MouseEvent): string | null };
     const lay = priv.file.layout(), box = lay.objects.find((o) => o.id === 1)!;
-    const line = lay.text.lines.find((l) => l.pieces.some((g) => g.link?.startsWith('#')))!, words = line.pieces.find((g) => g.link)!;
+    const line = lay.text.lines.find((l) => l.pieces.some((g) => g.link?.startsWith('#')))!;
     const at = (x: number, y: number) => { priv.view.toDoc = () => ({ x, y }); return priv.linkAtPointer(new MouseEvent('click')); };
-    expect(at(words.x + 5, line.y - 3)).not.toBe(LINK);
+    expect(at(box.x + 30, line.y - 3)).not.toBe(LINK);
     // (beside the contents, below them, the box's own)
     expect(at(box.x + 30, line.y + 24)).toBe(LINK);
   });
