@@ -647,14 +647,18 @@ class OdtReader {
         // (one page number shows in a plain header or footer: a second one keeps its paragraphs)
         if (p && !(p.page && hf.numbers !== 'none')) {
           hf[kind] = p.zones;
+          // (in a font of its own its paragraphs are what shows; its number and prefix are the pages' all the same, as in a Word file)
+          if (p.rich) bodies[kind] = b;
           if (p.page) { hf.numbers = `${kind}-${places[p.page.zone]}` as NumberPlace; hf.prefix = p.page.prefix; at = p.page; }
         } else bodies[kind] = b;
       }
       if (titlePg) {
         // (a first page without its own header or footer of this kind shows the usual one there)
         const fb = shown(`${kind}-first`) ? part(`${kind}-first`) : b;
-        const p = fb ? this.plainHf(fb, size1) : { zones: ['', '', ''] as [string, string, string], page: null };
-        if (p && (!p.page || (at && p.page.zone === at.zone && p.page.prefix === at.prefix))) {
+        const p = fb ? this.plainHf(fb, size1) : { zones: ['', '', ''] as [string, string, string], page: null, rich: false };
+        const same = !!p && (!p.page || (!!at && p.page.zone === at.zone && p.page.prefix === at.prefix));
+        if (p?.rich && p.page && same) numberedFirst = true;
+        if (p && !p.rich && same) {
           first[kind] = p.zones;
           if (p.page) numberedFirst = true;
           if (p.zones.some((z) => z)) firstUsed = true;
@@ -664,9 +668,9 @@ class OdtReader {
       }
       if (shown(`${kind}-left`)) {
         const eb = part(`${kind}-left`);
-        const p = eb ? this.plainHf(eb, size1) : { zones: ['', '', ''] as [string, string, string], page: null };
+        const p = eb ? this.plainHf(eb, size1) : { zones: ['', '', ''] as [string, string, string], page: null, rich: false };
         // (plain, with the page number, if any, on the other side from odd pages')
-        const mirrored = !!p && ((!p.page && !at) || (!!p.page && !!at && p.page.zone === 2 - at.zone && p.page.prefix === at.prefix));
+        const mirrored = !!p && !p.rich && ((!p.page && !at) || (!!p.page && !!at && p.page.zone === 2 - at.zone && p.page.prefix === at.prefix));
         if (p && mirrored) even[kind] = p.zones;
         else if (eb) bodies[`even${Kind}`] = eb;
       } else if (evenUsed && b && !bodyEmpty(b)) {
@@ -690,9 +694,9 @@ class OdtReader {
   /**
    * A header or footer as plain text, when that is all it is: one paragraph of unformatted text in
    * the text's font at Normal's size or 10 pt, the same as those read before it (`size1`), its parts after each tab (or at its alignment, with none), and at most one
-   * page number, at the end of its part after its prefix ("S" for S1). Null when it is more.
+   * page number, at the end of its part after its prefix ("S" for S1). Null when it is more; `rich` when it is more only for its font.
    */
-  private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
+  private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null; rich: boolean } | null {
     if (rt.plainText(b.runs).includes('\n')) return null;
     const ps = b.paras?.[0] ?? {};
     // (nor has a plain one a place for a bookmark: one that starts with _ is a program's own, which nothing shows)
@@ -701,13 +705,13 @@ class OdtReader {
     if (ps.list || ps.border || (ps.shade && ps.shade !== '#ffffff') || ps.indent || ps.indentRight || ps.firstLine) return null;
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
     const texts: [string, string, string] = ['', '', ''];
-    let page: { zone: number; prefix: string } | null = null;
+    let page: { zone: number; prefix: string } | null = null, rich = false;
     const { size: normal, font: ours } = styleOf(this.b.doc, undefined), font = this.resolved('Standard', 'paragraph').text.font ?? ours, mine = new OneSize();
     for (const r of b.runs) {
       const full = r.size && (r.obj !== undefined || r.text.trim()) ? sizeKind(r.size, normal) : undefined;
       if (full === null || !mine.takes(full)) return null;
       // (the three places are in the font of the text, the file's own: words or a page number in another keep their paragraph)
-      if (r.font && (r.obj !== undefined || r.text.trim()) && r.font !== font) return null;
+      if (r.font && (r.obj !== undefined || r.text.trim()) && r.font !== font) rich = true;
       if (r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color.toLowerCase() !== '#000000')) return null;
       if (r.obj !== undefined) {
         const o = this.b.objects[r.obj];
@@ -724,8 +728,8 @@ class OdtReader {
         texts[zone] += ch;
       }
     }
-    if (!size1.takes(mine.full)) return null;
-    return { zones: texts.map((x) => x.trim()) as [string, string, string], page };
+    if (!rich && !size1.takes(mine.full)) return null;
+    return { zones: texts.map((x) => x.trim()) as [string, string, string], page, rich };
   }
 
   /**

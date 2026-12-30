@@ -119,6 +119,13 @@ describe('an OpenDocument text file', () => {
     const got = readOdt(odt('<text:p>Body</text:p>', '<style:header><text:p text:style-name="HF"><text:page-number>1</text:page-number></text:p></style:header>')).doc;
     expect(got.hf?.bodies?.header?.runs.some((r) => r.font === 'Courier New')).toBe(true);
   });
+  it('keeps the page number’s place and prefix in a header in another font', async () => {
+    const got = readOdt(odt('<text:p>Body</text:p>', '<style:footer><text:p text:style-name="HF">Notes S<text:page-number>1</text:page-number></text:p></style:footer>')).doc;
+    for (const d of [got, readOdt(await writeOdt(got)).doc]) {
+      expect(d.hf).toMatchObject({ numbers: 'footer-left', prefix: 'S' });
+      expect(d.hf?.bodies?.footer?.runs.map((r) => r.font)).toContain('Courier New');
+    }
+  });
   it('shows the first of a picture’s formats that is a picture', () => {
     const frame = '<draw:frame text:anchor-type="as-char" svg:width="2cm" svg:height="2cm"><draw:image xlink:href="Pictures/b.png"/><draw:image xlink:href="Pictures/a.png"/></draw:frame>';
     const got = readOdt(odt(`<text:p>${frame}</text:p>`, '', [['Pictures/b.png', strToU8('not a picture'), false], ['Pictures/a.png', png(), false]]));
