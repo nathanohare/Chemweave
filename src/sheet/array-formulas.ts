@@ -120,7 +120,7 @@ export function needsDynamic(text: string): boolean { return isDynamicWith(text,
 /** needsDynamic, in a workbook with these names that stand for blocks, in capitals (=SUM(ROW(data))). */
 export function isDynamicWith(text: string, names: ReadonlySet<string> | undefined): boolean {
   const toks = tokens(text);
-  if (!toks) return false;
+  if (!toks) return hasSingleInCall(text);
   if (toks.all.some((t) => (t.t === 'fn' && DYNAMIC_FUNCTIONS.has(t.v)) || (t.t === 'ref' && t.v.spill))) return true;
   const t = tree(text);
   // (one this program can't take apart, a union in brackets say, may have its @ on a block)
@@ -260,10 +260,9 @@ export function fileFormula(text: string, dynamic: boolean, /** Excel's own func
   const toks = tokens(text);
   const asTyped = () => {
     // a formula that can't even be split into its parts: written as it is, with
-    // @( … ) as Excel spells it (SINGLE in a dynamic array formula, left out in an old-style one),
-    // outside text in quotes and quoted sheet names (a table's [@Column] has no bracket after its @)
-    const raw = text.startsWith('=') ? text.slice(1) : text;
-    return raw.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((p, i) => (i % 2 ? p : p.replace(/@\s*\(/g, dynamic ? '_xlfn.SINGLE(' : '('))).join('');
+    // @ as Excel spells it (SINGLE in a dynamic array formula, left out in an old-style one),
+    // outside text in quotes, quoted sheet names and a table's brackets ([@Column])
+    return singlesTyped(text.startsWith('=') ? text.slice(1) : text, dynamic);
   };
   if (!toks) return asTyped();
   // (one this program can split but not take apart, a union in brackets say, is written from its parts all the same)
@@ -273,6 +272,79 @@ export function fileFormula(text: string, dynamic: boolean, /** Excel's own func
   try { bound = boundTokens(all, (n) => BUILT_IN.has(n) || !!excelOnly?.has(n)); } catch { bound = new Set(); }
   // (nor is one with brackets nested too deep to write)
   try { return written(all, 0, all.length, dynamic, bound, closings(all)); } catch { return asTyped(); }
+}
+
+/** Whether the character at i of a formula that can't be split is an @ of its own: one right after a name, as in an email address, is not. */
+const isSingleAt = (raw: string, i: number): boolean => raw[i] === '@' && !(i > 0 && /[\p{L}\p{N}_.)\]]/u.test(raw[i - 1]));
+
+/** Where each text in quotes, table's bracket, list in braces and ( that is closed ends, by its start, in a formula that can't be split. */
+function closedEnds(raw: string): Map<number, number> {
+  const n = raw.length;
+  const ends = new Map<number, number>(), round: number[] = [];
+  for (let i = 0; i < n;) {
+    const c = raw[i];
+    let e = i + 1;
+    if (c === '"' || c === "'") {
+      for (;;) { const q = raw.indexOf(c, e); if (q < 0) { e = n; break; } e = q + 1; if (raw[e] !== c) break; e++; } // bounded: e goes up to n
+      ends.set(i, e);
+    } else if (c === '[') {
+      // (in it, ' says the next character is one of a column's name)
+      for (let d = 1; e < n && d; e++) { if (raw[e] === "'") e++; else if (raw[e] === '[') d++; else if (raw[e] === ']') d--; }
+      ends.set(i, e = Math.min(e, n));
+    } else if (c === '{') { while (e < n && raw[e] !== '}') { if (raw[e] === '"') { const q = raw.indexOf('"', e + 1); if (q < 0) { e = n; break; } e = q; } e++; }
+      ends.set(i, e = Math.min(e + 1, n));
+    } else if (c === '(') round.push(i);
+    else if (c === ')') { const from = round.pop(); if (from !== undefined) ends.set(from, e); }
+    i = e;
+  }
+  return ends;
+}
+
+/** Whether a formula that can't be split has an @ in brackets, as in SUM(@Table1[Qty]): the old way it would go over the whole column there, not take one value. */
+function hasSingleInCall(raw: string): boolean {
+  if (!raw.includes('@')) return false;
+  const ends = closedEnds(raw);
+  let deep = 0;
+  for (let i = 0; i < raw.length;) {
+    const c = raw[i];
+    if (c === '"' || c === "'" || c === '[' || c === '{') { i = Math.max(i + 1, ends.get(i) ?? raw.length); continue; }
+    if (c === '(') deep++; else if (c === ')') deep--; else if (deep > 0 && isSingleAt(raw, i)) return true;
+    i++;
+  }
+  return false;
+}
+
+/** The text of a formula that can't be split into its parts, with each @ before a bracket, a function, a cell or a table's column written as Excel spells it. */
+function singlesTyped(raw: string, dynamic: boolean): string {
+  const n = raw.length, NAME = /[\p{L}\p{N}_.$!:#\\]/u, ends = closedEnds(raw);
+  const write = (lo: number, hi: number, depth: number): string => {
+    let out = '';
+    for (let i = lo; i < hi;) {
+      const c = raw[i];
+      if (c === '"' || c === "'" || c === '[' || c === '{') { const e = Math.min(ends.get(i) ?? hi, hi); out += raw.slice(i, e); i = e; continue; }
+      if (!isSingleAt(raw, i)) { out += c; i++; continue; }
+      let j = i + 1;
+      while (j < hi && /\s/.test(raw[j])) j++;
+      // (@@A1 is @A1)
+      if (j < hi && raw[j] === '@') { i = j; continue; }
+      if (raw[j] === '(') { out += dynamic ? '_xlfn.SINGLE(' : '('; i = j + 1; continue; }
+      // what it is of: a name, a cell or a range, with its sheet, and a function's or a table's brackets
+      // (signs before it too, @-A1)
+      let from = j, open = false;
+      while (from < hi && /[-+\s]/.test(raw[from])) from++;
+      let e = from;
+      while (e < hi && !open) {
+        if (NAME.test(raw[e])) e++;
+        else if (raw[e] === '(' || raw[e] === '[' || (raw[e] === "'" && (e === from || raw[e - 1] === ':')) || (e === from && (raw[e] === '"' || raw[e] === '{'))) { const to = ends.get(e); if (to === undefined || to > hi) open = true; else e = to; } else if (e > from && /^\s+\(/.test(raw.slice(e, e + 20))) e = raw.indexOf('(', e); else break;
+      }
+      if ((!dynamic && (open || e > from)) || depth >= DEEPEST) { i = j; continue; }
+      if (open || e === from) { out += c; i++; continue; }
+      out += `_xlfn.SINGLE(${write(j, e, depth + 1)})`;
+      i = e;
+    }
+    return out;
+  };
+  return write(0, n, 0);
 }
 
 /** Each ( and { with the place of its ) or }. */

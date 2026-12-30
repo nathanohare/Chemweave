@@ -21,7 +21,7 @@ import { chiralShown } from '../chem/shown-configuration';
 import { groupNumberSource, keptName, MAX_KEPT_NAME } from '../group-numbers';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { listsPart, outsideQuotes, parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
-import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tocSwitches, tofEntries, withAndWithoutEquations } from '../document/toc';
+import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tocSwitches, tofEntries, withAndWithoutEquations, withoutEntryMarks } from '../document/toc';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
 import { readPictureFx, withLayerFx } from './picture-xml';
@@ -185,6 +185,7 @@ const WARN = {
   damagedSettings: 'The settings of this file were damaged, or nested too deeply to be read, and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
   damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
+  damagedLinks: 'The list of links and pictures of a part of this file (notes, a header or a footer) was damaged, so those in it were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the text was read.',
   damagedNotes: 'The footnotes or endnotes of this file were damaged or missing and were left out; the text was read.',
@@ -459,16 +460,21 @@ function readContents(reader: DocxReader, again: (asLines: ReadonlySet<number>) 
 
 /**
  * Whether a text is these pieces in order, with anything between them: from its start to its end. Pieces of only spaces say
- * nothing (one beside a field that shows nothing isn't saved), and with no others any text would do: false.
+ * nothing (one beside a field that shows nothing isn't saved), and with no others any text would do: false. `more`: something
+ * must be between them, as a field there always shows something.
  */
-function hasPieces(text: string, pieces: string[]): boolean {
+function hasPieces(text: string, pieces: string[], more = false): boolean {
   if (!pieces.some((x) => x.trim())) return false;
   const first = pieces[0].trimStart(), last = pieces[pieces.length - 1].trimEnd();
   if (!text.startsWith(first) || !text.endsWith(last)) return false;
   let at = first.length;
   for (const x of pieces.slice(1, -1)) { if (!x.trim()) continue; const i = text.indexOf(x, at); if (i < 0) return false; at = i + x.length; }
-  return at <= text.length - last.length;
+  return more ? at < text.length - last.length : at <= text.length - last.length;
 }
+/** Whether a field always shows something: a page number, a date. */
+const alwaysShows = (o: DocObject | undefined): boolean => o?.kind === 'field' && ['page', 'numpages', 'pageref', 'date', 'time'].includes(o.code);
+/** Whether a field kept as Word has it shows nothing. */
+const showsNothing = (o: DocObject | undefined): boolean => o?.kind === 'field' && o.code === 'word' && !o.text;
 
 /**
  * Word kerns letters only where kerning is set (w:kern) and the text is at least that size, so
@@ -533,6 +539,7 @@ function inCharset(code: number, charset: number): string {
 const round = (v: number, k = 100) => Math.round(v * k) / k;
 /** The widest a table or a column of one is in Word, in points: 22 inches. */
 const WORD_WIDEST = 1584;
+const NO_RELS: ReturnType<PackageReader['rels']> = new Map();
 /** A table's gridSpan or gridBefore: Word allows 63 columns (`most`: a table made here, as wide as it was made), so a damaged count is held to that. */
 const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): number => Math.min(most, Math.max(least, Math.trunc(Number(v ?? least)) || least));
 
@@ -873,6 +880,7 @@ class DocxReader {
     this.keptValidFor(out);
     this.readPageLook(out, root, first);
     keepUsedMarks(out);
+    withoutEntryMarks(out);
     const props = this.readProps();
     if (props) out.props = props;
     for (const n of this.oleNotes.texts()) this.warnings.add(n);
@@ -1022,6 +1030,17 @@ class DocxReader {
   }
   /** The width of the table cell being read (a table inside it is measured by it), or null outside a table. */
   private cellRoom: number | null = null;
+
+  /** The parts and links a part names (its .rels); none when that list is damaged: its text is read, without them. */
+  private partRels(part = this.part): ReturnType<PackageReader['rels']> {
+    try { return this.pkg.rels(part); } catch { this.warn('damagedLinks'); return NO_RELS; }
+  }
+
+  /** A space, an indent or a tab's place in points: no more than Word's own most, 22 inches, either way (a damaged file can say anything). */
+  private space(el: Element | null | undefined, name: string): number | undefined {
+    const v = this.tw(el, name);
+    return v === undefined ? undefined : Math.max(-WORD_WIDEST, Math.min(WORD_WIDEST, v));
+  }
 
   /** A measure in twentieths of a point, in points. */
   private tw(el: Element | null | undefined, name: string): number | undefined {
@@ -1221,21 +1240,21 @@ class DocxReader {
           break;
         }
         case 'spacing': {
-          const b = this.tw(c, 'before'), af = this.tw(c, 'after'), line = this.a(c, 'line');
+          const b = this.space(c, 'before'), af = this.space(c, 'after'), line = this.a(c, 'line');
           // "automatic" spacing (from web pages) is 14 pt
           if (yes(this.a(c, 'beforeAutospacing'))) out.before = 14;
           else if (b !== undefined) out.before = b;
           if (yes(this.a(c, 'afterAutospacing'))) out.after = 14;
           else if (af !== undefined) out.after = af;
-          if (line !== null && Number.isFinite(parseFloat(line))) out.line = { v: parseFloat(line), rule: this.a(c, 'lineRule') ?? 'auto' };
+          if (line !== null && Number.isFinite(parseFloat(line))) out.line = { v: Math.min(20 * WORD_WIDEST, parseFloat(line)), rule: this.a(c, 'lineRule') ?? 'auto' };
           break;
         }
         case 'ind': {
-          const left = this.tw(c, 'left') ?? this.tw(c, 'start');
+          const left = this.space(c, 'left') ?? this.space(c, 'start');
           if (left !== undefined) out.left = left;
-          const right = this.tw(c, 'right') ?? this.tw(c, 'end');
+          const right = this.space(c, 'right') ?? this.space(c, 'end');
           if (right !== undefined) out.right = right;
-          const hang = this.tw(c, 'hanging'), first = this.tw(c, 'firstLine');
+          const hang = this.space(c, 'hanging'), first = this.space(c, 'firstLine');
           if (hang !== undefined) out.first = -hang;
           else if (first !== undefined) out.first = first;
           break;
@@ -1271,7 +1290,7 @@ class DocxReader {
         case 'tabs': {
           const tabs: NonNullable<PProps['tabs']> = [];
           for (const t of kids(c, 'tab')) {
-            const pos = this.tw(t, 'pos');
+            const pos = this.space(t, 'pos');
             const v = this.a(t) ?? 'left';
             if (pos === undefined) continue;
             if (v === 'clear') { tabs.push({ pos, kind: null }); continue; }
@@ -2314,7 +2333,7 @@ class DocxReader {
   private wordInk(part: Element): OfficeInk | null {
     const box = part.closest('anchor'), xfrm = kid(part, 'xfrm'), ext = kid(xfrm, 'ext') ?? kid(box, 'extent'), pr = kid(box, 'docPr');
     const said = { ...(pr?.getAttribute('descr') ? { descr: pr.getAttribute('descr')! } : {}), ...(pr?.getAttribute('title') ? { title: pr.getAttribute('title')! } : {}) };
-    return box ? contentPartInk(this.pkg, this.part, part, { w: fromEmuOr(ext?.getAttribute('cx')), h: fromEmuOr(ext?.getAttribute('cy')), ...xfrmTurn(xfrm), ...said }) : null;
+    return box && this.partRels().size ? contentPartInk(this.pkg, this.part, part, { w: fromEmuOr(ext?.getAttribute('cx')), h: fromEmuOr(ext?.getAttribute('cy')), ...xfrmTurn(xfrm), ...said }) : null;
   }
 
   /**
@@ -3004,7 +3023,7 @@ class DocxReader {
   private hyperlinkOf(el: Element): string | undefined {
     const anchor = this.a(el, 'anchor');
     const id = rAttr(el, 'id');
-    const rel = id ? this.pkg.rels(this.part).get(id) : undefined;
+    const rel = id ? this.partRels().get(id) : undefined;
     if (rel) return linkFromTarget(rel.target, anchor ?? '');
     return anchor ? `#${anchor}` : undefined;
   }
@@ -3327,7 +3346,7 @@ class DocxReader {
     const looks = c.getElementsByTagNameNS(W_NS, 'sym').length > 0 || Array.from(c.getElementsByTagNameNS(W_NS, 'r')).some((r) => kid(r, 't') && kids(kid(r, 'rPr')).some((k) => k.localName !== 'rStyle'));
     if (!looks && !c.getElementsByTagNameNS(W_NS, 'hyperlink').length) return null;
     const out: string[] = [], links: string[] = [];
-    const rels = this.pkg.rels(part);
+    const rels = this.partRels(part);
     for (const b of blocks) {
       const q = b.cloneNode(true) as Element;
       q.removeAttributeNS(W14_NS, 'paraId');
@@ -3927,7 +3946,7 @@ class DocxReader {
     // result in that paragraph: kept in its place as Word had it, showing that result, not made a list
     // of paragraphs of its own (office sampler F-W-016)
     if (/^(TOC|INDEX|TOA)\b/i.test(ins) && !ctx.cell && !f.inner && this.plainResult(f, simple) && this.hasResultText(f, simple) && this.amidText(f, ctx, simple)) {
-      const id = this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text: '' }, f.shown ?? f.props);
+      const id = this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text: '' }, f.shown ?? f.props, true);
       if (id !== null) { f.kept = id; f.swallow = true; }
       return;
     }
@@ -3978,7 +3997,7 @@ class DocxReader {
     // the date, a document property, the file's name, a page number, a bookmark's page: fields of ours
     const fo = /^(PAGE)?REF\b/i.test(ins) ? null : parseFieldInstr(ins);
     if (fo && !ctx.cell) {
-      if (this.emitObject(ctx, fo, f.props) !== null) f.swallow = true;
+      if (this.emitObject(ctx, fo, f.shown ?? f.props, true) !== null) f.swallow = true;
       return;
     }
     // (in a part embedded in another file: a citation and a bibliography stay the text they show there, as their references stay behind)
@@ -4260,7 +4279,7 @@ class DocxReader {
       for (const m of markedInside({ runs, paras: this.out.map((p) => p.ps), objects: this.objects, hf: this.firstHf ?? undefined })) held.push({ marks: [m.mark], runs: m.runs });
     }
     // (read once for each paragraph, however many bookmarks are on it: a copy each took gigabytes)
-    const wordsOf = new Map<TextRun[], string>(), parts = new Map<TextRun[], { pieces: string[]; all: string }>();
+    const wordsOf = new Map<TextRun[], string>(), parts = new Map<TextRun[], { pieces: string[]; all: string; shows: boolean }>();
     for (const p of held) {
       for (const m of p.marks) {
         if (markText.has(m.toLowerCase())) continue;
@@ -4271,26 +4290,29 @@ class DocxReader {
     }
     // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)
     // (`said`: the whole of what one with only other references in it said, with what those did)
-    const between = new Map<string, string[]>(), said = new Map<string, string>(), refText = new Map(this.refs.map((f) => [f.id, f.text]));
+    const between = new Map<string, string[]>(), said = new Map<string, string>(), partly = new Set<string>(), refText = new Map(this.refs.map((f) => [f.id, f.text]));
     for (const p of held) {
       const marks = p.marks.filter((m) => !between.has(m.toLowerCase()));
       if (!marks.length) continue;
       let got = parts.get(p.runs);
       if (!got) {
         const pieces = [''];
-        let whole = true, all: string | null = '';
+        let shows = false, whole = true, all: string | null = '';
         for (const r of p.runs) {
           const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
           if (all !== null) { const text = r.obj === undefined ? r.text : refText.get(r.obj); all = text === undefined ? null : all + text; }
           if (r.obj === undefined) pieces[pieces.length - 1] += r.text;
+          // (Word's field that shows nothing, an index entry's say, leaves its words together)
+          else if (kind === 'field' && showsNothing(this.objects[r.obj])) continue;
           // (another reference too, which is not known yet itself: what it showed is part of what this one did)
-          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') pieces.push('');
+          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') { pieces.push(''); if (kind === 'field') shows ||= alwaysShows(this.objects[r.obj]); }
           else if (kind === 'seq') whole = false;
         }
-        parts.set(p.runs, (got = { pieces: whole && pieces.length > 1 ? pieces : [], all: all?.trim() ?? '' }));
+        parts.set(p.runs, (got = { pieces: whole && pieces.length > 1 ? pieces : [], all: all?.trim() ?? '', shows }));
       }
       for (const m of marks) {
         between.set(m.toLowerCase(), got.pieces);
+        if (got.shows) partly.add(m.toLowerCase());
         if (got.all) said.set(m.toLowerCase(), got.all);
       }
     }
@@ -4304,7 +4326,7 @@ class DocxReader {
       // a bookmark's page, or "above" or "below" it: a field showing it
       else if (marked && (ref.page || ref.above)) this.objects[ref.id] = { kind: 'field', code: ref.page ? 'pageref' : 'abovebelow', target: ref.mark };
       // a bookmark's text, when it is its whole paragraph (else Word's text, as a bookmark here is a paragraph)
-      else if (marked && ref.text.trim() && ([markText, labels.paras, said].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? []))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
+      else if (marked && ref.text.trim() && ([markText, labels.paras, said].some((m) => (m !== markText || !partly.has(ref.mark.toLowerCase())) && m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? [], partly.has(ref.mark.toLowerCase())))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
       else { plain.set(ref.id, ref.text); delete this.objects[ref.id]; }
     }
     // (one showing a paragraph's number, a heading's say: Word's field, showing the number Word last gave it, so Word still updates it)
@@ -5074,7 +5096,7 @@ class DocxReader {
   private relTarget(id: string | null): string | null {
     if (!id) return null;
     // (relative to the part being read: the document, a header or footer, the notes)
-    const rel = this.pkg.rels(this.part).get(id);
+    const rel = this.partRels().get(id);
     return rel && !rel.external ? rel.target : null;
   }
 
@@ -5176,7 +5198,7 @@ class DocxReader {
   private embedded(ole: Element, prog: string): Embedded | null {
     if ((ole.getAttribute('Type') ?? 'Embed') !== 'Embed') return null;
     const id = rAttr(ole, 'id');
-    const rel = id ? this.pkg.rels(this.part).get(id) : undefined;
+    const rel = id ? this.partRels().get(id) : undefined;
     if (!rel || rel.external) return null;
     const bytes = this.pkg.bytes(rel.target);
     if (!bytes?.length) return null;
@@ -5484,7 +5506,7 @@ class DocxReader {
       // print only): Word's text and lines in our table
       // (and content controls put round its text in Word, which the table as made here hasn't, #758)
       const controlled = table.rows.some((row) => row.some((c) => c.runs.some((r) => r.cc) || c.paras?.some((p) => p.cc)));
-      const linkOf = (rid: string) => this.pkg.rels(this.part).get(rid)?.target;
+      const linkOf = (rid: string) => this.partRels().get(rid)?.target;
       const printed = typeof mine.pr === 'string' && !wordTablePrintMatches(mine.pr, tbl, linkOf);
       // (with a print for each cell: only the cells Word changed are Word's, the others stay as made here, with what Word's text lacks)
       // (content controls Word put round text are in the cells they are in: the other cells are Word's only where its print of them changed)
@@ -5824,7 +5846,7 @@ class DocxReader {
     const wide = readTableWidth(tblPr, this.a.bind(this));
     if (wide) table.width = wide;
     const ind = kid(tblPr, 'tblInd');
-    const indent = (this.a(ind, 'type') ?? 'dxa') === 'dxa' ? this.tw(ind, 'w') : undefined;
+    const indent = (this.a(ind, 'type') ?? 'dxa') === 'dxa' ? this.space(ind, 'w') : undefined;
     if (indent && Math.abs(indent) >= 0.05) table.indent = round(indent);
     if (this.autofitOf(tblPr, style)) table.autofit = true;
     // the cell margins, when not the standard ones: the table's own, else its style's (or Word's default table style's, Normal Table: none above and below)
@@ -6398,7 +6420,7 @@ class DocxReader {
     const p = mergeP(this.docDefaults.p, ch.p);
     const r = mergeR(this.docDefaults.r, ch.r);
     const size = r.size ?? WORD_SIZE;
-    const dflt = defaultStyles()[ours];
+    const all = defaultStyles(), dflt = Object.hasOwn(all, ours) ? all[ours] : undefined;
     const next = ws?.next ? this.idMap.get(ws.next) : undefined;
     // the style it is based on (read as a style too: see where the styles are made)
     const parent = ws?.basedOn && this.wstyles.has(`paragraph:${ws.basedOn}`) ? this.idMap.get(ws.basedOn) : undefined;
