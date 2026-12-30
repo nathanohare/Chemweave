@@ -323,8 +323,9 @@ import { parasToPaste } from './text/paragraphs';
 import { htmlToRich, leftOutNote } from './text/html';
 import { showsLaterCentre } from './chem/diatomic-bridge';
 import { LiveStereo } from './chem/live-stereo';
+import { atomSymbol, metalCounted, metalCountedText } from './chem/held-ligand';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, showsStereo, stereoLeftOut, stereoReady, tellStereo } from './chem/off-screen-stereo';
-import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
+import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle, donorStereo, atomStereoText, bareLabel } from './chem/stereo';
 import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
 import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, setPageInput, wheelBy, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
 import { keymap, COMMAND_NAMES, nameNudges, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
@@ -18724,6 +18725,16 @@ function showHelicity(on: boolean): void {
   editor.requestScene();
 }
 
+/** R and S at a donor atom with the metal counted, or as the free ligand's: worked out again. */
+function showDonorStereo(free: boolean): void {
+  if (donorStereo.free === free) return;
+  donorStereo.free = free;
+  // (this drawing's now, and those drawn on slides, pages and sheets as they are painted)
+  doc.allDirty = true;
+  void live.redo();
+  editor.requestScene();
+}
+
 /** Automatic stereo labels with or without parentheses, and their size: every one without a size of its own changes. */
 function showStereoLook(parens: boolean, size: number): void {
   if (stereoLook.parens === parens && stereoLook.size === size) return;
@@ -19315,6 +19326,9 @@ async function drawingPreferences(): Promise<void> {
     { name: 'axial', label: 'Axial chirality written as', value: axialStyle.helicity ? 'PM' : 'RaSa', short: true,
       options: [{ value: 'RaSa', label: 'Ra / Sa' }, { value: 'PM', label: 'P / M (helicity)' }],
       help: 'Labels on biaryls and allenes update immediately. Ra corresponds to M, and Sa to P.' },
+    { name: 'donorStereo', label: 'R/S at a coordinated P or S', value: donorStereo.free ? 'free' : 'metal', short: true,
+      options: [{ value: 'metal', label: 'Metal counted' }, { value: 'free', label: 'Free ligand' }],
+      help: 'For a phosphine, sulfoxide or similar ligand on a metal. Metal counted: the metal is one of the four groups ranked, and the Analysis panel has the free ligand’s label in parentheses. Free ligand: the label the ligand has on its own. The letter is often the opposite, though the shape is the same.' },
     { name: 'stereoParens', label: 'Stereo labels in parentheses', type: 'checkbox', value: String(stereoLook.parens), inline: (_, v) => stereoSample(v),
       help: 'On: (R), (S), (E), (Z). Off: R, S, E, Z. Applies to all automatic labels and those read from files, and drawings are saved that way. Labels typed by hand stay as typed.' },
     { name: 'stereoSize', label: 'Stereo label size', value: String(stereoLook.size), type: 'number', unit: '% of atom labels', min: STEREO_SIZE_MIN, max: STEREO_SIZE_MAX, step: 5,
@@ -19398,6 +19412,7 @@ async function drawingPreferences(): Promise<void> {
   }
   if ((r.haptoDeloc === 'true') !== haptoLook.delocalized) { haptoLook.delocalized = r.haptoDeloc === 'true'; doc.allDirty = true; renderer.invalidate(doc); editor.requestScene(); }
   showHelicity(r.axial === 'PM');
+  showDonorStereo(r.donorStereo === 'free');
   showStereoLook(r.stereoParens === 'true', Number(r.stereoSize) > 0 ? Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(r.stereoSize))) : stereoLook.size);
   chiralPrefs.unflagged = r.unflagged === 'absolute' ? 'absolute' : 'racemic';
   setWarnLook(r.warnLook as Settings['warnLook']);
@@ -20026,6 +20041,7 @@ function currentSettings(): Settings {
     citeOptions: preferredStyle().options,
     methylStyle: editor.options.methylStyle,
     axialStyle: axialStyle.helicity ? 'PM' : 'RaSa',
+    donorStereo: donorStereo.free ? 'free' : 'metal',
     stereoParens: stereoLook.parens,
     stereoSize: stereoLook.size,
     circledCharges: editor.options.circledCharges,
@@ -20357,6 +20373,7 @@ function applySettings(s: Settings): void {
   setPreferredStyle(s.citeStyle, s.citeOptions);
   editor.options.methylStyle = s.methylStyle;
   showHelicity(s.axialStyle === 'PM');
+  showDonorStereo(s.donorStereo === 'free');
   showStereoLook(s.stereoParens, s.stereoSize);
   editor.options.circledCharges = s.circledCharges;
   chargePrefs.clear = s.chargesClear;
@@ -21530,7 +21547,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     return withNotes(analysisHtml(r, i, adductSel.value, {
       textBox: !ids.size,
       prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS,
-      stereo: r.error ? '' : stereoSummary(ids), unknown: ex.unknownLabels, rGroups: ex.names,
+      stereo: r.error ? '' : stereoSummary(ids), metalCounted: [...ids].some((id) => !!live.countsMetal(id)), unknown: ex.unknownLabels, rGroups: ex.names,
       electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids, (extras[i] ?? []).filter((c) => (captionSpecies(doc, c, editor.measure())?.charge ?? 0) < 0).length), genericMetalNotes(doc, ids)) : '',
       name: lookup && nameKey(r) ? nameHtml(nameStates.get(nameKey(r)) ?? { kind: 'idle' }) : '',
       pubchem: lookup && lookupOf(r) ? pubchemHtml(pubchemStates.get(lookupOf(r)) ?? { kind: 'idle' }, i) : '',
@@ -21967,7 +21984,7 @@ function toggleStereoLabels(): void {
 function stereoSummary(frag: Set<number>): string {
   const byPlace = (p: { x: number; y: number }, q: { x: number; y: number }) => p.y - q.y || p.x - q.x;
   // the drawing may have changed while the analysis ran: skip atoms that have gone
-  const centres = [...frag].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && !!live.atom(a.id)).sort(byPlace).map((a) => shownDescriptor(live.atom(a.id)!));
+  const centres = [...frag].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && !!live.atom(a.id)).sort(byPlace).map((a) => shownDescriptor(live.atom(a.id)!) + metalCounted(doc, a.id));
   const dbl: { x: number; y: number; l: string }[] = [];
   for (const id of frag) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid);
@@ -22023,11 +22040,18 @@ const ignoredProblems = (): number => ignoredShown().length;
 function updateWarnings(): void {
   // tip for the atom, bond, text box or bracket under the pointer
   const h = editor.hover;
-  let tip: string[] | undefined;
+  let tip: string[] | undefined, said = '';
   let at: { x: number; y: number } | null = null;
   if (h?.kind === 'atom') {
     const a = doc.atoms.get(h.id);
-    if (a) { tip = checks.forAtom(a); at = a; }
+    if (a) {
+      tip = checks.forAtom(a);
+      at = a;
+      // (an R or S that counts the metal says so, warnings shown or not, where the label is)
+      // (not a label typed by hand, or one from a file that says another)
+      const label = live.atom(a.id), text = atomStereoText(a, live), d = label && (text === null ? renderer.previewStereo : bareLabel(text) === shownDescriptor(label)) ? live.countsMetal(a.id) : undefined, metal = d && doc.atoms.get(d.metal);
+      if (metal) said = metalCountedText(shownDescriptor(label!), atomSymbol(a), d.counted ? atomSymbol(metal) : metal.label?.trim() ?? '', d.free && shownDescriptor(d.free), d.counted);
+    }
   } else if (h?.kind === 'caption') {
     const c = doc.captions.get(h.id);
     const w = c && !c.ignoreWarnings ? captionWarning(c) : null;
@@ -22043,9 +22067,11 @@ function updateWarnings(): void {
     const s = doc.shapes.get(h.id);
     if (s) { tip = checks.forShape(s); at = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }; }
   }
-  if (tip && at && renderer.showWarnings) {
+  const lines = [...(tip && renderer.showWarnings ? tip : []), ...(said ? [said] : [])];
+  if (lines.length && at) {
     const s = renderer.toScreen(at);
-    warnTip.textContent = tip.join(' ');
+    warnTip.textContent = lines.join(' ');
+    warnTip.classList.toggle('note', lines.length === 1 && !!said);
     warnTip.hidden = false;
     const w = warnTip.offsetWidth, ht = warnTip.offsetHeight;
     warnTip.style.left = `${Math.max(4, Math.min(renderer.width - w - 4, s.x + 14))}px`;
@@ -24398,9 +24424,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
+    words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity coordinated donor phosphine ligand metal dative stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'donorStereo', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
