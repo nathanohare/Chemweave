@@ -437,6 +437,8 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     return parts && { ...parts, ligands: [from[1], ...parts.ligands], orders: [1, ...parts.orders], besideS: [] };
   }
   if (startsWithChain(label)) return null;
+  // (an ammonium salt with its cation last, CrO4(NH4)2: as (NH4)2CrO4, not two ligands)
+  if (!charged && !ext && !q && /(?:[A-Za-z\d]NH4|\(NH4\)[2-4]?)$/.test(label)) { const salt = alkaliSaltParts(label); if (salt) return salt; }
   // (halides that the metal has no place for, Co(NH3)5Cl3, as the structure is saved)
   const spheres = charged || ext || q ? null : outerSphere(label);
   if (spheres && spheres !== 'ambiguous') {
@@ -813,7 +815,12 @@ function leadingCations(label: string): { counter: { name: string; minus: number
  * other label: LiNiPr2, K2CO3, LiAlH4, or a solid with no such ion in it (BaTiO3, LiCoO2, LiFePO4).
  */
 function alkaliSaltParts(label: string): LabelParts | null {
-  const { counter, end } = leadingCations(label);
+  // (its cation last, MnO4K, CrO4(NH4)2 or PdCl4K2: read as with it first)
+  const last = /^([A-Z(].*[\dA-Za-z)])((?:Li|Na|K|Rb|Cs)[2-4]?|Mg|Ca|Sr|Ba|\(NH4\)[2-4]?|NH4)$/.exec(label);
+  // (magnesium's and calcium's only after an oxoanion, CrO4Mg)
+  if (last && leadingMetal(last[1]) !== null && (!/^(?:Mg|Ca|Sr|Ba)$/.test(last[2]) || /O4$/.test(last[1]))) return alkaliSaltParts(`${last[2] === '(NH4)' ? 'NH4' : last[2]}${last[1]}`);
+  const ammonium = /^(?:NH4|\(NH4\)([2-4]?))(?=[A-Z])/.exec(label);
+  const { counter, end } = ammonium ? { counter: Array.from({ length: Number(ammonium[1] || 1) }, () => ({ name: 'NH4', minus: -1 })), end: ammonium[0].length } : leadingCations(label);
   const rest = label.slice(end), z = counter.length && !/^\[|[+\-−]$/.test(rest) ? leadingMetal(rest) : null, g = z === null ? null : groupNumber(z);
   if (g === null || g < 3 || g > 12) return null;
   const parts = metalLabelParts(rest);
@@ -1660,7 +1667,7 @@ function keptAnion(a: Atom): number {
 
 /**
  * Whether an atom is a metal to count: one isMetalAtom takes for it, or a label on its own of a complex whose metal is not
- * its first element, after a cation or its ligands in square brackets ((NH4)2[PtCl6], H[AuCl4], [Cp2Fe]PF6) or after its halides (Cl2Pt(NH3)2).
+ * its first element, after a cation or its ligands in square brackets ((NH4)2[PtCl6], (NH4)2CrO4, H[AuCl4], [Cp2Fe]PF6) or after its halides (Cl2Pt(NH3)2).
  */
 function countedMetal(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
@@ -1669,7 +1676,7 @@ function countedMetal(doc: Doc, id: number): boolean {
   // (typed with lowered digits, Cp₂Fe is Cp2Fe)
   if (isMetalAtom(a) || (a?.label && !a.group && /[₀-₉]/.test(a.label) && isMetalAtom({ ...a, label: plainLabel(a.label).text }))) return !(a?.label && (a.group || NICKNAMES[a.label]));
   const text = a?.label ? plainLabel(a.label).text.trim() : '', first = !!groupsFirst(text);
-  if (!a?.label || !(first || a.label.includes('[') || bracketedSalt(text)) || a.group || a.multi || (doc.adj.get(id) ?? []).some((bid) => !outsideValence(doc.bonds.get(bid)!))) return false;
+  if (!a?.label || !(first || a.label.includes('[') || /^(?:NH4|\(NH4\)[2-9]?)(?=[A-Z])/.test(text) || bracketedSalt(text)) || a.group || a.multi || (doc.adj.get(id) ?? []).some((bid) => !outsideValence(doc.bonds.get(bid)!))) return false;
   const parts = metalLabelParts(a.label);
   return !!parts && (parts.sealed || first) && isMetal(parts.z) && parts.ligands.length > 0;
 }

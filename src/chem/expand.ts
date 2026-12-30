@@ -829,7 +829,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     // (a dative bond counts for the atom taking the pair, as the engine states its valence, and not for its donor)
     const used = bonded.reduce((t, [, v, o]) => t + (o === 9 ? (v === i ? 1 : 0) : o === 4 ? 1.5 : o), 0) + (i === f && old && !outsideValence(old) ? old.order : 0);
     const h = Math.round(p.val - used);
-    if (h <= 0 || h > 8) return;
+    if (h <= 0 || h > 9) return; // (nine at most: ReH9 2−)
     const at = doc.atoms.get(ids[i])!;
     const dirs = doc.neighbors(at.id).map((n) => angleOf({ x: n.x - at.x, y: n.y - at.y }));
     if (i === f && nb) dirs.push(angleOf({ x: nb.x - at.x, y: nb.y - at.y }));
@@ -1256,7 +1256,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
     if (ids[i] < 0 || z === undefined || z === 1 || hasImplicitH(z) || !p.val) return;
     const used = raw.bonds.filter(([u, v]) => u === i || v === i).reduce((t, [, v, o]) => t + (o === 9 ? (v === i ? 1 : 0) : o === 4 ? 1.5 : o), 0);
     const h = Math.round(p.val - used);
-    if (h <= 0 || h > 8) return;
+    if (h <= 0 || h > 9) return; // (nine at most: ReH9 2−)
     const at = doc.atoms.get(ids[i])!;
     const dirs = doc.neighbors(at.id).map((n) => angleOf({ x: n.x - at.x, y: n.y - at.y }));
     // (atoms close by with no bond to it take a direction too, as expandWithMolblock does, so no

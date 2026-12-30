@@ -29,7 +29,7 @@ import { expandNumbered, unitOf, groupsRound, visibleRepeatGroups, speciesDrawnO
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
 import { fitsV2000, molCoord, molProgramLine, v30Lines } from './molfile-header';
-import { labelHydrogens, labelWithoutCharge, ruleHydrogens } from './hydrogen-count';
+import { labelHydrogens, labelWithoutCharge, ruleHydrogens, unboxedHydride } from './hydrogen-count';
 
 export { molProgramLine };
 
@@ -1839,7 +1839,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a group label that writes no hydrogens on its first atom, CMe at an allyl's end, takes the anion's valence)
     const typedH = hv === undefined ? null : g.atoms.length > 1
       ? (g.atoms[0].hCount === undefined ? null : g.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? (b.order === 1.5 ? 1 : b.order) : 0), 0) + g.atoms[0].hCount)
-      : a.label !== SYMBOLS[a.z] || bareEnds.has(id) ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
+      : a.label !== SYMBOLS[a.z] || bareEnds.has(id) ? labelHydrogens(unboxedHydride(labelWithoutCharge(a.label!, a.z)), a.z) : null;
     // (another atom of an η-bonded chain or ring written out above, labelled with its hydrogens, CH or
     // CH2: the bonds as written out plus those hydrogens, not its drawn bonds', which the written-out
     // double bond may have changed)
@@ -1847,9 +1847,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // pyrrolyl's, which has none)
     const nOnMiddle = files && [7, 15, 33].includes(a.z) && !a.charge && !!doc.centresOf.get(id)?.length && (labelHydrogens(a.label!, a.z) ?? 0) > 0;
     const inHapto = hv === undefined && g.atoms.length === 1 && (a.label !== SYMBOLS[a.z] || bareEnds.has(id)) && ((doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid)) || nOnMiddle);
-    const haptoH = inHapto ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
+    const haptoH = inHapto ? labelHydrogens(unboxedHydride(labelWithoutCharge(a.label!, a.z)), a.z) : null;
     const cation = !a.group && a.label === SYMBOLS[a.z] ? cationBonds(id, a) : undefined;
-    const val = cation !== undefined ? cation : hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule, oxides) : undefined;
+    const val = cation !== undefined ? cation : hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, unboxedHydride(labelWithoutCharge(a.label!, labelZ(g, a.z)!)), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule, oxides) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)

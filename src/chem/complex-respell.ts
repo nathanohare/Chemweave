@@ -43,7 +43,8 @@ const TRANSITION: readonly [RegExp, string | ((...m: string[]) => string)][] = [
   // (an acetate, a phosphine and a halide with no brackets, PdOAcPPh3Cl: the halide is no phosphorus's)
   [/^()(Pd|Pt|Ni|Rh|Ir|Ru|Cu|Ag|Au)(OAc|OCOMe)(P(?:Ph|Me|Et|Cy|tBu|iPr)3)(Cl|Br|I)$/, '$2(OAc)($4)$5'],
   // (a hydrogen cyanide after a halide or before its metal, PdCl2NCH and HCNPd)
-  [/^((?:Cl|Br|I)2?|)(Pd|Pt|Ni|Rh|Ir|Ru|Cu|Ag|Au)((?:Cl|Br|I)\d?|)NC(H|Me|CH3|Ph|Et|tBu)$/, (_all, before, metal, after, group) => `${metal}${before && before === after ? `${before}2` : before && after ? `(${before})(${after})` : before + after}(NC${group})`],
+  // (the same halide on both sides counted together, Cl2PdCl2NCMe: PdCl4(NCMe))
+  [/^((?:Cl|Br|I)2?|)(Pd|Pt|Ni|Rh|Ir|Ru|Cu|Ag|Au)((?:Cl|Br|I)\d?|)NC(H|Me|CH3|Ph|Et|tBu)$/, (_all, before, metal, after, group) => `${metal}${before && before.replace(/\d/, '') === after.replace(/\d/, '') ? `${before.replace(/\d/, '')}${Number(/\d/.exec(before)?.[0] ?? 1) + Number(/\d/.exec(after)?.[0] ?? 1)}` : before && after ? `(${before})(${after})` : before + after}(NC${group})`],
   // (acetophenone before its metal's halide, (OC(Me)Ph)PdCl2)
   [/^\(OC\((Me|Et|CH3)\)Ph\)([A-Z][a-z]?)((?:Cl|Br|I)\d?)$/, '$2$3(O=C($1)Ph)'],
   [/^HCN()(Pd|Pt|Ni|Rh|Ir|Cu|Ag|Au)((?:Cl|Br|I)\d?|)$/, '$2(NCH)$3'],
@@ -151,7 +152,9 @@ export function clearerComplex(label: string, transition: (symbol: string) => bo
   if (ylidene) return `${ylidene[2]}(=${ylidene[1]})${label.slice(ylidene[0].length)}`;
   // (two halves of a dimer, [RuCl2(C6H6)]2: each as it is read)
   const halves = /^(?:\[(.{8,40})\]|\((.{8,40})\))2$/.exec(label), half = halves && (halves[1] ?? halves[2]);
-  if (half && /C6|benzene|toluene|mesitylene|Ph/.test(half)) { const read = clearerComplex(half, transition); if (read !== half && read.includes('η6')) return `${label[0]}${read}${label[0] === '[' ? ']' : ')'}2`; }
+  if (half && /C6|benzene|toluene|mesitylene|Ph/.test(half)) { const read = clearerComplex(half, transition); if (read !== half && read.includes('η6')) return `[${read}]2`; }
+  // (and with round brackets as with square ones, (RuCl2(p-cymene))2, not two metals bonded to each other)
+  if (half && label[0] === '(' && /^(?:(?:Ru|Os)(?:Cl|Br|I)2\(p-cymene\)|\(p-cymene\)(?:Ru|Os)(?:Cl|Br|I)2)$/.test(half)) return `[${half}]2`;
   // (an arene by its name or its formula in brackets, Cr(C6H6)(CO)3 or (C6H5Me)Cr(CO)3, by the name both readers know, after the metal)
   const arene = /^((?:\(CO\)3)?)\((C6H6|PhH|benzene|C6Me6|C6H5(?:Me|CH3)|PhMe|toluene|C6H3Me3|mesitylene)\)((?:\(CO\)3)?)(Cr|Mo|W|Mn|Re|Ru|Fe)(.*)$/.exec(label)
     ?? /^()()((?:\(CO\)3)?)(Cr|Mo|W|Mn|Re|Ru|Os|Fe|Rh|Ir)((?:\(CO\)3|(?:Cl|Br|I)2|\(P(?:Ph|Me|Cy)3\))?\((?:C6H6|PhH|benzene|C6H5(?:Me|CH3)|PhMe|toluene|C6H3Me3|mesitylene|C6Me6)\).*)$/.exec(label);

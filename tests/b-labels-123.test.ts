@@ -5,9 +5,12 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { countElectrons } from '../src/chem/electrons';
+import { expandInPlace } from '../src/chem/expand';
+import { genericNamesOf } from '../src/chem/markush';
 import { toMolfile } from '../src/chem/molfile';
 import { readSpecies } from '../src/chem/species';
 import { atomWarnings } from '../src/chem/warnings';
+import { addMolfile } from '../src/io/chem-formats';
 import { Doc } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -108,4 +111,46 @@ describe('groups on a structure', () => {
   it('ClZnTHF on two bonds is flagged', () => { expect(warned('ClZnTHF', 0, 2)).toContain('max 2'); });
   // no source needed: ethers and sulfides of ethyne, sulfonyl compounds from their oxygens, and dimethoxyethane
   it.each([['HCCOMe', 'C#COC'], ['HCCSPh', 'C#CSc1ccccc1'], ['HCCNMe2', 'C#CN(C)C'], ['O2SPhNMe2', 'CN(C)S(=O)(=O)c1ccccc1'], ['O2SOMePh', 'COS(=O)(=O)c1ccccc1'], ['GLYME', 'COCCOC'], ['HCCOCH2Ph', 'C#COCc1ccccc1']])('%s on its own', (label, smiles) => { reads(label, smiles); });
+});
+
+describe('what the outside review found', () => {
+  // [ReH9]2−, [FeH6]4−, [PtH4]2− and [AlH6]3−: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 3, 7 and 24 to 27
+  const HYDRIDES = [['ReH9', -2], ['FeH6', -4], ['PtH4', -2], ['AlH6', -3]] as const;
+  it.each(HYDRIDES)('[%s] in square brackets with %i keeps its hydrogens', (label, charge) => { expect(saved(`[${label}]`, charge)).toBe(`[${label}${charge}]`); });
+  // no source needed: the drawing saved and opened again
+  it.each([...HYDRIDES, ['ReH9', 0], ['FeH6', 0]] as [string, number][])('%s with %i keeps its hydrogens when its molfile is opened again', (label, charge) => {
+    const { doc } = drawn(label, charge), again = new Doc();
+    again.edit('Open', () => { addMolfile(again, toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock, { x: 0, y: 0 }); });
+    expect([...again.atoms.values()].map((a) => [a.label, a.charge])).toEqual([[label, charge]]);
+  });
+  // no source needed: a bare metal stays one
+  it.each(['Fe', 'Pd'])('%s opens again with no hydrogens', (label) => {
+    const { doc } = drawn(label), again = new Doc();
+    again.edit('Open', () => { addMolfile(again, toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock, { x: 0, y: 0 }); });
+    expect(canonical(toMolfile(again, again.atoms.keys(), '', {}).molblock)).toBe(`[${label}]`);
+  });
+  // no source needed: nine hydrogens drawn for the nine typed
+  it('Expand Label draws all nine hydrogens of ReH9', () => {
+    const { doc, id } = drawn('ReH9', -2), molblock = toMolfile(doc, doc.atoms.keys(), '', {}).molblock;
+    doc.edit('Expand', () => { expandInPlace(doc, id, molblock); });
+    expect([...doc.atoms.values()].filter((a) => a.z === 1)).toHaveLength(9);
+  });
+  // KMnO4 is manganese(VII), K2CrO4 chromium(VI) and K2PdCl4 palladium(II), whichever ion is typed first: Greenwood and Earnshaw, 2nd ed., ch. 23, 24 and 27
+  it.each([['MnO4K', 'KMnO4', 'Mn(7) 16'], ['CrO4K2', 'K2CrO4', 'Cr(6) 16'], ['CrO4Mg', 'MgCrO4', 'Cr(6) 16'], ['CrO4(NH4)2', '(NH4)2CrO4', 'Cr(6) 16'], ['PdCl4K2', 'K2PdCl4', 'Pd(2) 16'], ['Fe(CN)6K3', 'K3Fe(CN)6', 'Fe(3) 17']])('Electron Count of %s is that of %s', (last, first, state) => {
+    expect(count(last)).toBe(count(first));
+    expect(count(last).startsWith(state)).toBe(true);
+  });
+  // no source needed: a metal bonded to magnesium is no salt of an oxoanion
+  it('Rh(PPh3)3Mg is counted as it is drawn', () => { expect(count('Rh(PPh3)3Mg')).toMatch(/^Rh\(1\) /); });
+  // [RuCl2(arene)]2: each ruthenium holds its arene and shares two chlorides (Elschenbroich, Organometallics, 3rd ed., ch. 15): four coordination bonds in the file
+  it.each(['[RuCl2(C6H6)]2', '[RuCl2(benzene)]2', '[RuCl2(toluene)]2', '[RuCl2(C6Me6)]2', '[(C6Me6)RuCl2]2', '(RuCl2(C6Me6))2', '(RuCl2(C6H6))2', '(RuCl2(p-cymene))2'])('%s has its arenes and bridges in the file', (label) => {
+    const { doc } = drawn(label), text = toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock;
+    expect(text.match(/V30 \d+ 9 /g)).toHaveLength(4);
+    expect(saved(label)).toContain('[Cl][Ru][Cl].[Cl][Ru][Cl]');
+    expect(warned(label)).toBe('');
+  });
+  // no source needed: the halides on both sides counted together
+  it.each([['Cl2PdCl2NCMe', 'PdCl4(NCMe)'], ['Cl2PdClNCMe', 'PdCl3(NCMe)'], ['ClPdCl2NCMe', 'PdCl3(NCMe)']])('%s as %s', (label, full) => { same(label, full); });
+  // no source needed: a compound read whole has no R groups, and an R in a label still is one
+  it.each([['GLYME', []], ['TBA2PdCl4', []], ['TBAOPh', []], ['TBAI3', []], ['TBAReO4', []], ['ROH', ['R']]] as [string, string[]][])('%s names the R groups %j', (label, names) => { const { doc, id } = drawn(label); expect(genericNamesOf(doc, [id])).toEqual(names); });
 });

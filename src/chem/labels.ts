@@ -7189,9 +7189,10 @@ function spelledAgain(label: string, ext: number, charge: number, link: boolean)
     const own = buildLabel(unit, 0), g = own.g, metals = g?.atoms.filter((a) => !a.dummy && isMetal(a.z)) ?? [];
     // (halves with no halide or the like to share are held by a bond between their metals: Co2(CO)8, Mn2(CO)10, [CpFe(CO)2]2)
     const bond = !shares(unit) && !GROUP_13.has(metals[0]?.z);
-    if (g && !own.over.length && g.atoms.length * 2 <= MAX_LABEL_ATOMS && metals.length === 1 && (dBlock(metals[0].z) || (GROUP_13.has(metals[0].z) && !/CO|cod|nbd|NBD/.test(unit))) && g.atoms.length > 1 && g.atoms.every((a) => !a.dummy)) {
+    // (the ring carbon of hexamethylbenzene by which a label joins its arene is not over its valence: the ring's pairs hold the metal)
+    if (g && own.over.every((o) => o.atom !== undefined && g.atoms[o.atom]?.aromatic && unit.includes('η6')) && g.atoms.length * 2 <= MAX_LABEL_ATOMS && metals.length === 1 && (dBlock(metals[0].z) || (GROUP_13.has(metals[0].z) && !/CO|cod|nbd|NBD/.test(unit))) && g.atoms.length > 1 && g.atoms.every((a) => !a.dummy)) {
       const n = g.atoms.length, m = g.atoms.indexOf(metals[0]);
-      return { ...own, g: { atoms: [...g.atoms, ...g.atoms].map((a) => ({ ...a })), bonds: [...g.bonds, ...g.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n })), ...(bond ? [{ a: m, b: m + n, order: 1 as const }] : [])] }, pos: undefined, written: undefined, salt: undefined };
+      return { ...own, g: { atoms: [...g.atoms, ...g.atoms].map((a) => ({ ...a })), bonds: [...g.bonds, ...g.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n })), ...(bond ? [{ a: m, b: m + n, order: 1 as const }] : [])] }, over: [], pos: undefined, written: undefined, salt: undefined };
     }
   }
   // (two cyanides or two azides, one on each side of the metal: NCZnCN and N3PdN3)
@@ -7238,9 +7239,9 @@ export function halfOfDimer(label: string): string | null {
   // (typed as two halves too, (AlCl3)2, (Me2AlCl)2 or (AlEtCl2)2: a metal with three groups)
   if (unit && /^(?:(?:Me|Et|Ph|iBu|\(CH3\)|Cl|Br|I)[23]?)*(?:Al|Ga|In)(?:(?:Me|Et|Ph|iBu|\(CH3\)|Cl|Br|I)[23]?)*$/.test(unit)
     && [...unit.matchAll(/(?:Me|Et|Ph|iBu|\(CH3\)|Cl|Br|I(?!n))([23]?)/g)].reduce((n, m) => n + Number(m[1] || 1), 0) === 3) return unit;
-  if (!unit || !holdsMetal(unit) || !/\(?CO\)?(?!D)|Cp|C\d?H|allyl|cymene|η6|cod|COD|nbd|NBD|^(?:Pd|Cu)\((?:OAc|OPiv|TFA|O2C(?:Me|CH3|CF3|tBu))\)2$/.test(unit) || !inOnePair(label)) return null;
+  if (!unit || !holdsMetal(unit) || !/\(?CO\)?(?!D)|Cp|C\d?H|C6Me6|allyl|cymene|η6|cod|COD|nbd|NBD|^(?:Pd|Cu)\((?:OAc|OPiv|TFA|O2C(?:Me|CH3|CF3|tBu))\)2$/.test(unit) || !inOnePair(label)) return null;
   if (shares(unit)) {
-    if (/Cp|C\d?H/.test(unit) || !/\((?:CO|OC)\)/.test(unit)) return unit;
+    if (/Cp|C\d?H|C6Me6/.test(unit) || !/\((?:CO|OC)\)/.test(unit)) return unit;
     const halides = halidesOnMetal(unit);
     if (halides > 2) return null;
     // (carbonyls and halides alone, each half with one bridge's three electrons: an odd number is an ion short of its sign too, [Rh(CO)2I2]−, 17 where [Rh(CO)2Cl]2 has 16)
