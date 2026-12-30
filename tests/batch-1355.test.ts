@@ -610,6 +610,6 @@ describe('tied descriptors of a structure made generic', () => {
     expect(text(tied!(ethane, ['mw'], '[M+H]+'))).toBe('Mol. Wt.: 30.07');
     const main = readFileSync('src/main.ts', 'utf8');
     const i = main.indexOf('async function refreshDescriptors(');
-    expect(main.slice(i, main.indexOf('\n}\n', i))).toContain('tiedDescriptorRuns(r, now.attach.show');
+    expect(main.slice(i, main.indexOf('\n}\n', i))).toContain('tiedDescriptorRuns(whole ?? r, now.attach.show');
   });
 });

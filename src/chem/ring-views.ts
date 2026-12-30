@@ -909,6 +909,12 @@ function plainH(doc: Doc, id: number): boolean {
 /** Whether an atom is a plain hydrogen bonded to nothing: one that lies in a structure's repeat brackets is no part of what they repeat. */
 export const looseH = (doc: Doc, id: number): boolean => !doc.adj.get(id)?.length && plainH(doc, id);
 
+/** Whether what an atom is bonded to is all among `atoms`: a hydrogen bond only touches another structure, and doesn't count beside a bond of its own. */
+function onAtomsOf(doc: Doc, id: number, atoms: ReadonlySet<number>): boolean {
+  const all = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!), own = all.filter((b) => b.display !== 'hydrogen');
+  return (own.length ? own : all).every((b) => atoms.has(b.a1 === id ? b.a2 : b.a1));
+}
+
 /**
  * The plain hydrogens left out of repeat groups (`inner`: the atoms inside the brackets) that are otherwise whole among
  * `atoms`: the group is there all the same, and a hydrogen not taken is on its atom either way. One bonded to nothing
@@ -918,7 +924,7 @@ export function hydrogensOfGroups(doc: Doc, atoms: ReadonlySet<number>, groups: 
   const out = new Set<number>();
   for (const g of groups) {
     const left = g.inner.filter((id) => !atoms.has(id) && !looseH(doc, id));
-    if (left.length && left.length < g.inner.length && left.every((id) => plainH(doc, id) && doc.neighbors(id).every((n) => atoms.has(n.id)))) for (const id of left) out.add(id);
+    if (left.length && left.length < g.inner.length && left.every((id) => plainH(doc, id) && onAtomsOf(doc, id, atoms))) for (const id of left) out.add(id);
   }
   return [...out];
 }
