@@ -11,5 +11,5 @@ Fixed: SI Project: an ion typed with a raised charge, such as [M+H]⁺, is writt
 Fixed: SI Project: a dr of 1:6 now agrees with 14:86.
 Fixed: SI Project: clicking a compound mentioned in a general procedure's value in the Live Preview no longer opens it as typed text.
 Fixed: SI Project: a structure that can't be saved no longer deletes a structure file that another program put there meanwhile.
-Fixed: SI Project: in a shared project, hidden files are left out on Windows too, however their paths are written.
+Fixed: SI Project: in a shared project, another person's changes can no longer write a hidden file by naming it with backslashes.
 Fixed: SI Project: in a shared project, a change that arrives while the project is being saved is taken in at the next check instead of waiting for another change.

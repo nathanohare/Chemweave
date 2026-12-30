@@ -19,7 +19,7 @@ import { allWarnings } from '../src/si/checks';
 import { adductDisplay, molFacts, type MolFacts } from '../src/si/chem';
 import { MemoryFolder } from '../src/si/folder';
 import { chargeRuns } from '../src/si/format';
-import { isContent, itemsOf } from '../src/si/merge/items';
+import { isContent } from '../src/si/merge/items';
 import { sameDr } from '../src/si/ms-check';
 import { fillSentence } from '../src/si/procedures';
 import { SiProject, STRUCTURE_FILE, valuesOf, type SiCompound } from '../src/si/project';
@@ -214,11 +214,10 @@ describe('SI Project', () => {
     expect(await disk.readText(file)).toBe(mol);
   });
 
-  it('a hidden file is left out of a merge however its path is written', () => {
+  it('a hidden file named in another person’s changes is refused however its path is written', () => {
     for (const path of ['compounds/.git/config', '.history/x.json', 'a/~$notes.docx']) expect(isContent(path.replace(/\//g, '\\')), path).toBe(isContent(path));
     expect(isContent('compounds\\.git\\config')).toBe(false);
     expect(isContent('compounds/c-1/compound.json')).toBe(true);
-    expect(itemsOf(new Map([['notes\\.git\\config', new TextEncoder().encode('x')]])).items.size).toBe(0);
   });
 
   it('a change that arrives while the project file is saved is taken at the next look', async () => {

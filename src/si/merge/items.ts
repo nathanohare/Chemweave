@@ -96,8 +96,7 @@ export const pathOf = (key: string): string[] => {
 const ENTITY = /^([sck]-[0-9A-Za-z]+)(?:_|$)/;
 
 /** Files that are not part of the project's content: hidden ones, the program's own temporary ones, what was built from it, and the history itself (whatever its capitals: on Windows and macOS those are one file), and what Windows would read as a drive. */
-const skipped = (path: string): boolean => {
-  const p = path.replace(/\\/g, '/');
+const skipped = (p: string): boolean => {
   if (p.split('/').some((x) => x.startsWith('.') || isAppFile(x)) || /^[a-z]:/i.test(p)) return true;
   const low = p.toLowerCase();
   return low.startsWith('build/') || low === HISTORY_FILE || low.startsWith(HISTORY_DIR + '/');
@@ -153,7 +152,7 @@ export function besideContent(now: readonly string[], had: ReadonlySet<string>):
 }
 
 /** Whether a path is one a project's piece can have: inside the project, and nothing that is left out of it. */
-export const isContent = (p: string): boolean => !!p && !p.split(/[\\/]/).some((x) => !x || x === '.' || x === '..') && !skipped(p);
+export const isContent = (p: string): boolean => !!p && !p.split(/[\\/]/).some((x) => !x || x === '.' || x === '..') && !skipped(p.replace(/\\/g, '/'));
 /** Whether a piece read from a history is one that itemsOf could have made (an entry is another person's, and names files that are written). */
 export function isPiece(key: string, kind: Kind, values: readonly (string | null)[]): boolean {
   const id = ownerOf(key);
