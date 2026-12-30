@@ -159,11 +159,14 @@ export function watchObjectFile(o: {
   let newer = false;
   // (what of the file was read and is not all of it: not read again until it changes; and what closing gave up on)
   let partial = '', gaveUp = '';
+  // (closing has said that the last save is missing)
+  let told = false;
   const put = (now: string, bytes: Uint8Array, closing = false) => {
     seen = now;
     pending = '';
     failed = '';
     newer = false;
+    told = false;
     const not = (said: boolean): boolean => {
       if (seen === now) failed = now;
       if (!closing && !said) void o.missed?.(false);
@@ -223,13 +226,20 @@ export function watchObjectFile(o: {
     const read = await within(settle(), BRING_IN_MS + BRING_IN_EVERY_MS);
     late = true;
     // (its new picture may take a moment, or never come)
-    if (!(await within(putting, LOOK_LIMIT_MS)) || !read) await o.missed?.(true);
+    if (!(await within(putting, LOOK_LIMIT_MS)) || !read) { told = true; await o.missed?.(true); }
   };
   const watch = { owner: o.owner, bringIn };
   watches.add(watch);
   const stop = () => { clearInterval(timer); watches.delete(watch); };
   let ended = false;
-  const end = () => { stop(); if (!ended) { ended = true; o.gone?.(); } };
+  const end = () => {
+    stop();
+    if (ended) return;
+    ended = true;
+    if (!o.gone) return;
+    // (saved in the moment the document closed: that save is nowhere else, so its file is kept, and said)
+    void o.stamp().then((now) => (!told && seen && now && now !== seen && now !== failed ? o.missed?.(true) : undefined), () => {}).then(() => o.gone?.());
+  };
   const timer = setInterval(() => {
     if (!o.alive()) { end(); return; }
     if (Date.now() > until) { if (!o.gone) stop(); return; }

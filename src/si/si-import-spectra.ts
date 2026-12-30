@@ -14,6 +14,7 @@
 //
 // What can't be matched is listed (cid "") for the user to assign in the review window.
 
+import { maxOf, minOf } from '../io/min-max';
 import { readChemdrawObject } from '../io/chemdraw-object';
 import type { MolFacts } from './chem';
 import { peaks as reportPeaks } from './nmr';
@@ -435,7 +436,7 @@ const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*(?:
 function isNucleus(text: string, at: number, end: number): boolean {
   const cid = text.slice(at, end);
   // (a compound 2D, and "2D NMR of 3A" or "2D 1H–13C HSQC of 3A": two-dimensional)
-  if (/^[1-3]D$/.test(cid) && DIMENSIONS_AFTER.test(text.slice(end, end + 80))) return true;
+  if (/^[1-3]D$/.test(cid) && (DIMENSIONS_AFTER.test(text.slice(end, end + 80)) || DIMENSIONS_OF.test(text.slice(end, end + 80)))) return true;
   if (NUMBER_THEN_NUCLEUS.exec(cid)?.[0] !== cid) return false;
   const before = text.slice(Math.max(0, at - 40), at), after = text.slice(end, end + 60);
   if (/\{[^{}]*$/.test(before) || NMR_AFTER.test(after) || SPECTRUM_AFTER.test(after)) return true;
@@ -445,7 +446,9 @@ function isNucleus(text: string, at: number, end: number): boolean {
   if (next && NUMBER_THEN_NUCLEUS.test(next[2]) && (EXPERIMENT_AFTER.test(after.slice(next[0].length)) || (!SPACED_DASH.test(next[1]) && (next[2] !== cid || DASH.test(next[1]))))) return true;
   return !!last && NUMBER_THEN_NUCLEUS.test(last[1]) && !SPACED_DASH.test(last[2]) && (last[1] !== cid || DASH.test(last[2]));
 }
+/** After "2D", what says that it is two-dimensional: an experiment's name; and, where "of 3A" comes after it too, a comma, two nuclei or DEPT, which a compound 2D has as well ("2D, NMR (400 MHz)", "2D DEPT-135"). */
 const DIMENSIONS_AFTER = /^[\s-](?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE)(?![A-Za-z]))|^\s(?:\d{1,3}[A-Z][^.;]{0,30}|[a-z]{4,14}\s)(?:NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE)[^.;]{0,20}\s(?:of|for)\s/;
+const DIMENSIONS_OF = /^,?[\s-]\s?(?:[([]\s?)?(?:(?:\d{1,3}|[¹³⁵⁹]{1,2})?\s?[HCNFP][\s]?[-‐‑–−,\/]\s?(?:\d{1,3}|[¹³⁵⁹]{1,2})?\s?[HCNFP]\s?[)\]]?[\s-])?(?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:DEPT|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE|HETCOR|HOESY|EXSY)(?![A-Za-z]))[^.;]{0,30}\s(?:of|for)\s(?:compounds?\s)?\(?\d/;
 // (each starts past a decoupling in braces, 13C{1H})
 const NMR_AFTER = /^(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*(?:NMR|nmr|Nmr)\b/;
 const SPECTRUM_AFTER = /^(?:\s*\{[^}]*\})?(?:\s*[-‐‑−]\s*|\s+)[Ss]pectr(?:um|a)\b/;
@@ -535,15 +538,23 @@ function verticalAxis(lines: Line[]): Set<Line> {
   return out;
 }
 
+/** Whether two lines stand one under another: their left ends, right ends or middles at one place. */
+function inColumn(a: Line, b: Line): boolean {
+  const ends = (L: Line): [number, number] => [minOf(L.spans.map((s) => s.x0)), maxOf(L.spans.map((s) => s.x1))];
+  const [a0, a1] = ends(a), [b0, b1] = ends(b);
+  return Math.abs(a0 - b0) <= 2 || Math.abs(a1 - b1) <= 2 || Math.abs(a0 + a1 - b0 - b1) <= 4;
+}
+
 /**
  * Whether the only compound a page still names once an axis's numbers are left out may be one more of the same series:
  * compounds' labels 1, 2 and 3 as far apart as an axis's numbers, and the 4 beside them. The page then names none.
  * More than four numbers are an axis (a 2D spectrum's 1 to 8 ppm), and the label beside them names the spectrum.
  */
-function inSeries(cid: string, ticks: Set<Line>, ids: string[]): boolean {
+function inSeries(cid: string, ticks: Set<Line>, ids: string[], own: Line[]): boolean {
   const values = [...new Set([...ticks].map(linePlain))];
-  // ("4a" goes on after 1, 2 and 3 too)
-  const label = /^(\d+)[a-z]?$/.exec(cid);
+  // ("4a", "4aa", "4A" and "4a′" go on after 1, 2 and 3 too, where they stand under them)
+  const label = /^(\d+)([a-z]{0,3}['’′″]{0,2})$/i.exec(cid);
+  if (label?.[2] && !own.some((L) => [...ticks].some((t) => inColumn(L, t)))) return false;
   if (!label || !values.length || values.length > 4 || !values.every((v) => ids.includes(v))) return false;
   const all = values.map(Number).sort((a, b) => a - b);
   const step = Math.min(...all.slice(1).map((v, i) => v - all[i]));
@@ -604,7 +615,7 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
     const pageIds = new Set(lines.filter((L) => !numbers.has(L) && !ticks.has(L)).map((L) => idOfLine(L, ids)).filter(Boolean));
     // ("Compound 4" or "4 in CDCl3" is a label for certain, a bare 4 may be one of the row)
     const [only] = pageIds;
-    if (pageIds.size === 1 && inSeries(only, ticks, ids) && lines.every((L) => numbers.has(L) || ticks.has(L) || idOfLine(L, ids) !== only || linePlain(L) === only)) pageIds.clear();
+    if (pageIds.size === 1 && inSeries(only, ticks, ids, lines.filter((L) => !numbers.has(L) && !ticks.has(L) && idOfLine(L, ids) === only)) && lines.every((L) => numbers.has(L) || ticks.has(L) || idOfLine(L, ids) !== only || linePlain(L) === only)) pageIds.clear();
     // (page numbers and footers, not the spectrum's own axis, which on a full-page spectrum is as low)
     const around = new Set([before, after].flatMap((p) => (p ? p.lines.filter((L) => L.base > 0.9 * p.height).map((L) => stripDigits(linePlain(L))) : [])));
     const bottomText = lines.filter((L) => L.base > 0.9 * height);
