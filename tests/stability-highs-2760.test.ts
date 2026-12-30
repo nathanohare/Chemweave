@@ -76,6 +76,11 @@ describe('a picture ChemDraw files can not hold', () => {
       expect(pictures(read(writeCdxml(withPicture(src, { px: { w: 640, h: 480 } }), { raster })))).toMatchObject([{ src, px: { w: 640, h: 480 } }]);
     }
   });
+  it('is said to be lost where it has no data to keep, only an address', () => {
+    const notes: string[] = [], xml = writeCdxml(withPicture('https://example.com/a.png'), { raster, notes });
+    expect(xml).not.toContain('example.com');
+    expect(notes).toEqual(['1 picture is a gray box in the file, since its data couldn\'t be read']);
+  });
   it('is kept through later saves of a CDX file, and when its data is too long for one CDX property', () => {
     const long = dataUrl(Uint8Array.from({ length: 200_000 }, (_, i) => (i * 7919) & 255), 'image/tiff');
     let d = withPicture(long);

@@ -505,7 +505,7 @@ import { differentIsomers, leftOutStereo } from './chem/left-out-stereo';
 import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { leftOfSearch, leftOutNotes, noneToSearch, TOO_LONG_LEFT, TOO_LONG_SEARCH } from './library/left-out';
 import { fetchPubmed, parseZoteroLink } from './library/online';
-import { libraryForms, libraryPart, repeatsDrawnOut, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
+import { atomBudget, type AtomBudget, libraryForms, libraryPart, repeatsDrawnOut, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { shownFigure } from './document/shown-figure';
 import { turnOf } from './document/arrange';
 import { FileScans } from './library/file-scan';
@@ -7332,7 +7332,7 @@ const sheetFiles: SheetFileDeps = {
     const d = structureDoc(s.contents, style);
     const pic = recordPicture(d, FIGURE_MARGIN);
     if (!pic) return null;
-    const cdx = cdxmlToCdx(writeCdxml(d, { name: 'Sheet structure.cdxml', textMeasure: measureText, notes }), notes);
+    const cdx = cdxmlToCdx(writeCdxml(d, { name: 'Sheet structure.cdxml', textMeasure: measureText, cdx: true, notes }), notes);
     return { cdx, emf: await pictureEmfWithPictures(pic).catch(() => pictureEmf(pic)), w: pic.box.x2 - pic.box.x1, h: pic.box.y2 - pic.box.y1 };
   },
   readChemdraw: (cdx, style, say) => {
@@ -10050,7 +10050,7 @@ async function foundSmiles(found: Found[]): Promise<string[]> {
 }
 
 /** Structures of a drawing (each fragment's atoms, with its number) ready for the library. */
-async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[], said?: EngineSaid): Promise<StructureIn[]> {
+async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[], said?: EngineSaid, budget?: AtomBudget): Promise<StructureIn[]> {
   // a charged structure's counterions grouped with it, drawn (Br⁻) or typed as text (BF4−), are
   // part of its salt: in its molfile, so in the formula and weight, and in the drawing kept
   const parts = withSalts(d, given);
@@ -10058,7 +10058,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // (`held`: with those of hidden brackets, which the drawing kept has as they are)
   const groups = repeatGroups(d), held = everyRepeatGroup(d);
   // (each drawn out once for everything below)
-  const madeOut = repeatsDrawnOut(d, parts, groups);
+  const madeOut = repeatsDrawnOut(d, parts, groups, budget);
   const mbs = parts.map((p, i) => saltMolfile(d, p, false, undefined, undefined, groups, madeOut[i].x));
   // (the library keeps the molfile written for files, labels and stereo flags and all; the engine's is
   // only weighed. Which chiral flag goes with which structure is worked out once for the drawing.)
@@ -10150,7 +10150,8 @@ async function numberedForLibrary(said: EngineSaid = { stopped: '' }): Promise<S
   else docs.push(ws.docOf(t));
   // (every drawing is read before the first wait: the slide showing is the app's own drawing, which
   // shows another slide or tab if one is picked while the weights are worked out)
-  for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label), said)))) out.push(...got);
+  const budget = atomBudget();
+  for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label), said, budget)))) out.push(...got);
   if (out.length || said.unread || said.long) return withSmiles(out, said);
   return said.stopped || (t.document ? 'No structure in this document has a compound number under it: double-click a structure and type its number under it.'
     : 'No structure in this file has a compound number under it (Chemistry ▸ Labels and Numbers ▸ Number Compounds… adds them).');

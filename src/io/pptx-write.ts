@@ -30,7 +30,7 @@ import { addInkPart, inkAlt, inkXfrmXml, keptInksInOrder, type KeptInk } from '.
 import { layoutTable, cellAlign, spanOf, rowSpanOf, coveringCell, tableText, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, lookOf, slideCellLook, styledRuns, type CellLine, type Side } from '../deck/table-styles';
 import { savedBorders } from './cdxml-table';
-import { writeCdxml } from './cdxml-write';
+import { grayBoxes, grayBoxNote, writeCdxml } from './cdxml-write';
 import { embedDrawingOf } from './picture-embed';
 import { REF_FIELDS, remapField, type RefKind } from './remap-refs';
 import { cdxmlToCdx } from './cdx';
@@ -3167,7 +3167,8 @@ function oleCdxHash(bin: Uint8Array, prog = ''): string {
 
 /** A drawing's CDXML as CDX, ChemDraw's own format, for a ChemDraw object; null when it can't be written. */
 function chemdrawCdxOf(cdxml: string, notes?: string[]): Uint8Array | null {
-  const told: string[] = [];
+  const told: string[] = [], boxes = grayBoxes(cdxml);
+  if (boxes) told.push(grayBoxNote(boxes));
   try {
     const out = cdxmlToCdx(cdxml, told);
     if (notes) for (const n of told) if (!notes.includes(n)) notes.push(n);

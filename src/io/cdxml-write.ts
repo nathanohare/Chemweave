@@ -194,13 +194,17 @@ function stepOwners(steps: Element[], arrowAt: (id: string) => Element | null): 
 /** Said of a CDXML or CDX file's pictures that ChemDraw shows as gray boxes (fillPicture). */
 export const grayBoxNote = (n: number): string => `ChemDraw shows ${n} picture${n === 1 ? ' as a gray box' : 's as gray boxes'}, since it can't hold ${n === 1 ? 'its' : 'their'} kind of picture; Chemweave keeps the original${n === 1 ? '' : 's'}`;
 
+/** How many pictures a CDXML text has as gray boxes, their own data beside them. */
+export const grayBoxes = (cdxml: string): number => cdxml.split(`"${KEPT_PICTURE_TAG}"`).length - 1;
+
 export function writeCdxml(doc: Doc, opts: WriteOptions = {}): string {
   const w = new CdxmlWriter(doc, opts);
   const text = w.write();
   // (the CDX properties kept from a CDX file go on to CDX and our own clipboard only)
   const out = opts.cdx || opts.own ? text : withoutCdxOnly(text, opts.notes);
-  const boxes = opts.notes ? out.split(`"${KEPT_PICTURE_TAG}"`).length - 1 : 0;
+  const boxes = opts.notes ? grayBoxes(out) : 0;
   if (boxes) opts.notes!.push(grayBoxNote(boxes));
+  if (w.picturesLost) opts.notes?.push(`${w.picturesLost} picture${w.picturesLost === 1 ? ' is' : 's are'} a gray box in the file, since ${w.picturesLost === 1 ? 'its' : 'their'} data couldn't be read`);
   // (a file saved, not a copy: only that is adopted. A kept element the clean-up took out after it
   // was written, its atoms gone, is not in the file)
   if (!opts.own && !opts.cdx) lastKept.set(doc, { text: out, els: writtenEls(out, w.keptEls), kept: doc.kept });
@@ -249,6 +253,8 @@ const GRAY_BOX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAAAAAA6
 const PICTURE_FORMATS = [...SHOWN_FORMATS, 'TIFF', 'OLEObject', 'MacPICT', 'CompressedOLEObject'];
 
 class CdxmlWriter {
+  /** Pictures whose data is of no kind a file can keep (an address, not data): a gray box alone. */
+  picturesLost = 0;
   private x!: XMLDocument;
   private root!: Element;
   private page!: Element;
@@ -3505,7 +3511,8 @@ class CdxmlWriter {
       // (our own clipboard has the picture itself, below)
       if (!png && !this.opts.own) {
         put(GRAY_BOX);
-        if (PICTURE_DATA.test(s.src)) e.appendChild(this.el('objecttag', { TagType: 'String', Name: KEPT_PICTURE_TAG, Value: s.src, Visible: 'no' }));
+        if (!PICTURE_DATA.test(s.src)) this.picturesLost++;
+        else e.appendChild(this.el('objecttag', { TagType: 'String', Name: KEPT_PICTURE_TAG, Value: s.src, Visible: 'no' }));
       }
     } else png = exact = SHOWN_FORMATS.some((k) => e.hasAttribute(k));
     for (const c of kids(e)) if (c.nodeName === 'objecttag' && [CHART_TAG, MATH_TAG, PICTURE_FX_TAG, ALT_TAG, PLATE_TAG, PICTURE_TAG].includes(c.getAttribute('Name') ?? '')) e.removeChild(c);
