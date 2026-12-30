@@ -354,9 +354,12 @@ export function fileThereAlready(e: unknown): boolean {
   return String(e instanceof Error ? e.message : e).startsWith(FILE_THERE_ALREADY);
 }
 
-/** Read a file by its path (desktop app only). */
-export async function readPath(path: string): Promise<Uint8Array> {
-  return new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', { path }));
+/** The most a lock or owner file holds: another file of that name isn't read whole. */
+export const LOCK_FILE_MOST = 16_384;
+
+/** Read a file by its path (desktop app only). `max`: only so many bytes from its start. */
+export async function readPath(path: string, max?: number): Promise<Uint8Array> {
+  return new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', max === undefined ? { path } : { path, max }));
 }
 
 /**

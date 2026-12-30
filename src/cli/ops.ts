@@ -19,7 +19,7 @@ import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { visibleRepeatGroups, withoutIons, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
+import { visibleRepeatGroups, withoutIons, withoutStrays, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -983,7 +983,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   };
   const out: StructureInfo[] = [];
   // (as the Analysis panel counts them: brackets marked ‡ or •, or with a charge, repeat nothing)
-  const groups = withoutIons(visibleRepeatGroups(doc));
+  const groups = withoutStrays(doc, withoutIons(visibleRepeatGroups(doc)));
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
   const usedIons = new Set<number>();
   for (const ids of sets) {

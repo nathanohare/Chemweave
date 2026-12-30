@@ -703,7 +703,15 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         if (s0 >= b || x > reach) break;
         // (hidden by a markup view: drawn with no width, a tab too)
         if (s.hide) { if (s.tab) s.w = 0; continue; }
-        if (!s.tab) { x += segWidth(s, Math.max(a, s0) - s0, Math.min(b, s1) - s0); continue; }
+        if (!s.tab) {
+          const from = Math.max(a, s0) - s0, to = Math.min(b, s1) - s0;
+          // (a word far longer than the line is measured only until it is past its end)
+          let past = false;
+          for (let far = 256; reach < Infinity && !past && from + far < to; far *= 2) if (x + segWidth(s, from, from + far) > reach) past = true;
+          if (past) break;
+          x += segWidth(s, from, to);
+          continue;
+        }
         const at = lineLeft + x;
         let stop: TabStop | undefined = stops.find((st) => st.pos > at + 0.01);
         // a hanging indent is a tab stop too (a list's or a reference's number, then a tab)
@@ -717,7 +725,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         }
         // the text after the tab, up to the next tab or the end of the line
         let after = 0, toPoint = -1;
-        for (let j = i + 1; j < pSegs.length; j++) {
+        for (let j = i + 1; stop.kind !== 'left' && j < pSegs.length; j++) {
           const n2 = pSegs[j];
           const t0 = n2.start - paraStart;
           if (t0 >= b) break;
@@ -942,7 +950,10 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         let lo = from, hi = end;
         while (hi - lo > 1) { const m = (lo + hi) >> 1; if (wide + widthOf(from, m) <= room + 1e-6) lo = m; else hi = m; }
         // (never within a letter and its accents, or a pair)
-        const inOne = (k: number) => k < be && /^(?:[\uDC00-\uDFFF\u200D\uFE0F]|\p{M})/u.test(pText.slice(k, k + 2)) || pText[k - 1] === '\u200D';
+        const inOne = (k: number) => k < be && /^(?:[\uDC00-\uDFFF\u200D\uFE0F]|[\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]|\p{M})/u.test(pText.slice(k, k + 2)) || pText[k - 1] === '\u200D' || (k < be && midFlag(k));
+        // (a flag is two regional indicators, counted from the start of their run: UAX #29, GB12)
+        const flag = (k: number) => k >= w.start && /^\uD83C[\uDDE6-\uDDFF]/.test(pText.slice(k, k + 2));
+        const midFlag = (k: number) => { if (!flag(k)) return false; let n = 0; while (flag(k - 2 * (n + 1))) n++; return n % 2 === 1; };
         while (lo > w.start && inOne(lo)) lo--;
         if (lo > w.start) return lo;
         lo = w.start + 1;
@@ -956,7 +967,8 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       let be = w.end;
       while (be > at && pText[be - 1] === ' ') be--;
       // (of one still far longer than a line, only that it is)
-      for (let far = 256; !hasTabs && at + far < be; far *= 2) { const body = widthOf(at, at + far); if (body > widest) return { start: at, end: w.end, body, spaces: w.spaces, more: true }; }
+      // (not past a tab, whose width depends on where it starts)
+      for (let far = 256; at + far < be && !(hasTabs && pText.slice(at, at + far).includes('\t')); far *= 2) { const body = widthOf(at, at + far); if (body > widest) return { start: at, end: w.end, body, spaces: w.spaces, more: true }; }
       return { start: at, end: w.end, body: widthOf(at, be), spaces: w.spaces };
     };
     // (a tab is as wide as where it starts on its line makes it: from each new line's start on, they are fitted again)

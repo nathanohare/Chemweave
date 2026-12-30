@@ -262,6 +262,48 @@ mod win {
         Ok(out)
     }
 
+    /// Read the clipboard on a thread of its own, one read at a time. A program that never hands over what
+    /// it copied keeps that thread, and the clipboard, until it answers or ends: the paste says so after a
+    /// while, and the next ones at once.
+    pub fn aside<T: Send + 'static>(read: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        static READING: AtomicBool = AtomicBool::new(false);
+        // (the read under way was given up on)
+        static STUCK: AtomicBool = AtomicBool::new(false);
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let stuck = || "the program that made the copy is not answering. Try again once it does, or close it.".to_string();
+        while READING.swap(true, SeqCst) {
+            if STUCK.load(SeqCst) || std::time::Instant::now() > limit {
+                return Err(stuck());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        struct Done;
+        impl Drop for Done {
+            fn drop(&mut self) {
+                STUCK.store(false, SeqCst);
+                READING.store(false, SeqCst);
+            }
+        }
+        // (its own time, however long it waited for its turn)
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let (send, got) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _done = Done;
+            // (an object on the clipboard is opened as the OLE library does, which wants its thread set up)
+            let com = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+            let _ = send.send(read());
+            if com.is_ok() {
+                unsafe { windows::Win32::System::Com::CoUninitialize() };
+            }
+        });
+        got.recv_timeout(limit.saturating_duration_since(std::time::Instant::now())).unwrap_or_else(|_| {
+            // (set for a read that ended just now, it is taken back by the next one's end)
+            STUCK.store(READING.load(SeqCst), SeqCst);
+            Err(stuck())
+        })
+    }
+
     pub fn null() -> *mut c_void {
         null_mut()
     }
@@ -288,33 +330,38 @@ pub fn clipboard_write(window: tauri::WebviewWindow, request: tauri::ipc::Reques
     }
 }
 
+/// Wait for a read on a thread meant for waiting, so the other commands go on.
+#[cfg(windows)]
+async fn waited<T: Send + 'static>(read: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(read).await.map_err(|e| e.to_string())?
+}
+
 /// The first of the named formats found on the clipboard, packed as (name, data); empty if none.
+/// (Beside the window: the program that copied it may take its time to make the data, or not answer at
+/// all. Opened for no window, so a copy made meanwhile finds it in use, as it would another program's.)
 #[tauri::command]
-pub fn clipboard_read(window: tauri::WebviewWindow, names: Vec<String>) -> Result<tauri::ipc::Response, String> {
+pub async fn clipboard_read(names: Vec<String>) -> Result<tauri::ipc::Response, String> {
     crate::test_copy::refuse("the clipboard")?;
     #[cfg(windows)]
-    return Ok(tauri::ipc::Response::new(match win::read(owner(&window), &names)? {
+    return Ok(tauri::ipc::Response::new(match waited(move || win::aside(move || win::read(win::null(), &names))).await? {
         Some((name, data)) => pack(&name, &data),
         None => Vec::new(),
     }));
     #[cfg(not(windows))]
     {
-        let _ = (window, names);
+        let _ = names;
         Ok(tauri::ipc::Response::new(Vec::new()))
     }
 }
 
 /// Names of the formats on the clipboard.
 #[tauri::command]
-pub fn clipboard_formats(window: tauri::WebviewWindow) -> Result<Vec<String>, String> {
+pub async fn clipboard_formats() -> Result<Vec<String>, String> {
     crate::test_copy::refuse("the clipboard")?;
     #[cfg(windows)]
-    return win::formats(owner(&window));
+    return waited(|| win::aside(|| win::formats(win::null()))).await;
     #[cfg(not(windows))]
-    {
-        let _ = window;
-        Ok(Vec::new())
-    }
+    Ok(Vec::new())
 }
 
 #[cfg(test)]
