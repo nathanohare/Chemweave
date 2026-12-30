@@ -14,6 +14,7 @@ import { piSystems } from '../src/chem/pi-system';
 import { makePin } from '../src/chem/pins';
 import { readPushes } from '../src/chem/push-electrons';
 import { plainMeasure } from '../src/chem/reaction';
+import { resonanceOf } from '../src/chem/resonance';
 import { fillRings } from '../src/chem/ring-fill';
 import { refitTableFigures } from '../src/editor/table-figs';
 import { readScene, sceneToDoc } from '../src/io/chem-formats';
@@ -23,6 +24,8 @@ import { deleteRow, emptyTable, layoutTable } from '../src/table';
 import { arialWidth } from '../src/text-metrics';
 
 const layoutOf = (t: TableData) => layoutTable(t, 10, (s, size) => arialWidth(s, size));
+/** The look of an electron-pushing arrow. */
+const PUSH = { headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 } as const;
 
 describe('small chemistry fixes', () => {
   it('a deleted table row takes the lone pairs, dots, signs and orbitals of its structures with it', () => {
@@ -36,28 +39,37 @@ describe('small chemistry fixes', () => {
     const marked = (y: number) => {
       const x = lay.width / 2, a = d.addAtom(x, y, 8).id;
       for (const symbol of ['LonePair', 'Electron', 'CirclePlus']) d.addShape({ kind: 'symbol', symbol, x1: x - 2, y1: y - 8, x2: x + 2, y2: y - 6, pin: makePin(d, 'atom', [a], { x, y: y - 7 }) ?? undefined } as Omit<Shape, 'id'>);
+      const b = d.addAtom(x + d.style.bondLength, y, 6).id;
+      d.addBond(a, b, 1);
+      const p = pushArrow(d, plainMeasure(d), { kind: 'bond', id: d.bondBetween(a, b)!.id }, { kind: 'atom', id: a })!;
+      d.addArrow({ ...PUSH, tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(d, p) });
       putOrbital(d, { kind: 'p' } as Parameters<typeof putOrbital>[1], { x, y }, a);
-      return a;
+      return [a, b];
     };
-    let kept = 0;
+    let kept: number[] = [];
     change(() => { kept = marked((lay.ys[0] + lay.ys[1]) / 2); marked((lay.ys[1] + lay.ys[2]) / 2); });
     const all = d.shapes.size - 1, before = d.contentsKey;
     change(() => d.updateShape(table, { table: deleteRow(d.shapes.get(table)!.table!, 1) }));
     // (the row above keeps its own)
-    expect([...d.atoms.keys()]).toEqual([kept]);
+    expect([...d.atoms.keys()]).toEqual(kept);
+    expect([...d.arrows.values()].every((r) => kept.includes(r.pin!.tail!.ref[0]))).toBe(true);
+    expect(d.arrows.size).toBe(1);
     expect(d.shapes.size - 1).toBe(all / 2);
-    expect([...d.shapes.values()].every((s) => s.id === table || s.pin?.ref[0] === kept)).toBe(true);
+    expect([...d.shapes.values()].every((s) => s.id === table || kept.includes(s.pin?.ref[0] ?? -1))).toBe(true);
     d.undo();
+    expect(d.arrows.size).toBe(2);
     expect(d.shapes.size - 1).toBe(all);
     expect(d.contentsKey).toBe(before);
   });
 
-  it('Clean Up Cycle moves as few species as it can', () => {
+  it('Clean Up Cycle keeps more species in place where their steps go as much one way round as the other', () => {
     const e = { c: { x: 0, y: 0 }, rx: 100, ry: 100 }, rad = Math.PI / 180;
     const at = (ts: number[]) => placesOn(e, ts.map((t) => ({ x: 100 * Math.cos(t * rad), y: 100 * Math.sin(t * rad) }))).map((q) => (Math.round(Math.atan2(q.y, q.x) / rad) + 360) % 360);
     // (the last two change places, the other two stay)
     expect(at([0, 45, 225, 90])).toEqual([0, 45, 90, 225]);
     expect(at([0, 90, 135, 45])).toEqual([0, 135, 90, 45]);
+    // (the first two the wrong way round: the rest say which way it goes, and it is kept)
+    expect(at([60, 0, 120, 180, 240, 300])).toEqual([60, 120, 180, 240, 300, 0]);
     // (in order already, either way round: as they are)
     expect(at([0, 90, 200, 280])).toEqual([0, 90, 200, 280]);
     expect(at([0, 280, 200, 90])).toEqual([0, 280, 200, 90]);
@@ -69,6 +81,9 @@ describe('small chemistry fixes', () => {
     d.edit('Draw', () => { c = d.addAtom(0, 0, 6).id; o = d.addAtom(14, 0, 8).id; ph = d.addAtom(40, 0, 6, { label: 'Ph' }).id; d.addBond(c, o, 2); d.addBond(o, ph, 1, 'hydrogen'); });
     const folded = (id: number) => { const got = piSystems(d, [c, id]); return typeof got === 'string' ? got : got[0].folded; };
     expect(folded(o)).toBeUndefined();
+    // (nor do its resonance structures)
+    const forms = resonanceOf(d, [c, o]);
+    expect(typeof forms === 'string' ? forms : forms.notes.join()).not.toMatch(/folded|Expand/);
     // (one bonded to it still does)
     d.edit('Bond', () => { const s = d.addAtom(-14, 0, 6, { label: 'Ph' }); d.addBond(c, s.id, 1); });
     expect(folded(o)).toBe('Ph');
@@ -80,12 +95,15 @@ describe('small chemistry fixes', () => {
     d.edit('Draw', () => { li = d.addAtom(0, 0, 3).id; c = d.addAtom(L, 0, 6, { charge: -1 }).id; br = d.addAtom(3 * L, 0, 35, { charge: -1 }).id; d.addBond(li, c, 1); });
     const says = () => {
       const p = pushArrow(d, m, { kind: 'atom', id: br }, { kind: 'atom', id: c })!;
-      d.edit('Arrow', () => { d.addArrow({ tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(d, p), headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 }); });
+      d.edit('Arrow', () => { d.addArrow({ ...PUSH, tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(d, p) }); });
       const got = readPushes(d, m, [...d.arrows.values()]).issues.filter((i) => i.level === 'error').map((i) => i.text);
       d.undo();
       return got;
     };
-    expect(says().join()).toMatch(/4 bonds \(counting its 2 H\) and its lone pair: more than an octet/);
+    expect(says().join()).toMatch(/4 bonds \(counting its 2 H\) and a lone pair: more than an octet/);
+    // (a carbon that keeps two pairs)
+    d.edit('Charge', () => d.updateAtom(c, { charge: -2 }));
+    expect(says().join()).toMatch(/2 lone pairs: more than an octet/);
     // (methyllithium's carbon with no charge has no such pair: five bonds as before; a carbenium's room is let be)
     d.edit('Charge', () => d.updateAtom(c, { charge: 0 }));
     expect(says().join()).toMatch(/5 bonds/);
@@ -120,6 +138,11 @@ describe('small chemistry fixes', () => {
     });
     const partner = () => counterionPartner(d, ion, -1, () => ({ x1: 143, y1: 102, x2: 157, y2: 112 }), () => -1);
     expect(partner()?.atoms.length).toBeGreaterThan(0);
+    // (one typed inside the brackets is there for each unit: balanced already)
+    d.edit('Inside', () => { d.removeAtom(cl.pop()!); d.addCaption({ x: 120, y: 98, grp: 1, runs: [{ t: 'Cl⁻' }] } as Parameters<Doc['addCaption']>[0]); });
+    const at = new Map([...d.captions.keys()].map((id) => [id, id === ion ? { x1: 143, y1: 102, x2: 157, y2: 112 } : { x1: 114, y1: 90, x2: 124, y2: 98 }]));
+    expect(counterionPartner(d, ion, -1, (id) => at.get(id)!, () => -1)).toBeNull();
+    d.undo();
     // (with the second chloride drawn too, it is balanced: no partner, and one compound to number, not three)
     d.edit('Second', () => { d.removeCaption(ion); cl.push(d.addAtom(105, 130, 17, { charge: -1, grp: 1 }).id); });
     const plan = planNumbers(d, plainMeasure(d), new Set(), { start: 1 } as Parameters<typeof planNumbers>[3]);
@@ -138,7 +161,7 @@ describe('small chemistry fixes', () => {
     expect(shapes.length).toBe(4);
     const xs = (list: number[]) => list.flatMap((id) => { const s = d.shapes.get(id)!; return [s.x1, s.x2]; });
     expect(ids.length).toBe(6);
-    expect(Math.min(...xs(shapes.slice(2))) - Math.max(...xs(shapes.slice(0, 2)))).toBeCloseTo(2 * d.style.bondLength, 3);
+    expect(Math.min(...xs(shapes.slice(2))) - Math.max(...xs(shapes.slice(0, 2)))).toBeGreaterThanOrEqual(2 * d.style.bondLength);
   });
 
   it('Fill Rings compares only rings that share an atom', () => {

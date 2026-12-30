@@ -312,13 +312,6 @@ export function signsOf(doc: Doc, atoms: ReadonlySet<number>): number[] {
   return out;
 }
 
-/** What is stuck to these atoms and says nothing without them: lone pairs, radical dots, signs and orbitals. */
-export function marksOn(doc: Doc, atoms: ReadonlySet<number>): number[] {
-  const out: number[] = [];
-  for (const s of doc.shapes.values()) if (s.pin?.on === 'atom' && atoms.has(s.pin.ref[0]) && (!!s.orb || (s.kind === 'symbol' && ON_ATOM.has(s.symbol ?? '')))) out.push(s.id);
-  return out;
-}
-
 /** Symbols that sit on an atom and go with it. */
 const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'RadicalCation', 'RadicalAnion', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
 

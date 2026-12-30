@@ -6,8 +6,8 @@
 // a carbanion), one when it has an unpaired electron, and none when its shell has six (a cation, boron).
 // The molecule is taken as flat across the whole system, as the method does.
 
-import { isMetalAtom, outsideValence, type Doc } from '../model';
-import { resonanceFrame, elementWord, foldsPi, type Frame, type NoResonance } from './resonance';
+import { isMetalAtom, type Doc } from '../model';
+import { bondedTo, resonanceFrame, elementWord, foldsPi, type Frame, type NoResonance } from './resonance';
 import { hOf, huckel, kOf, piType, MAX_PI_ATOMS, type HuckelResult, type ParameterSet, type PiType } from './huckel';
 import { SYMBOLS } from './elements';
 
@@ -98,7 +98,7 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
   if (typeof got === 'string') return got;
   const f = got.frame, n = f.sites.length;
   // (an atom bonded to a metal is left out, and with it the other end of its π bond: what is left beside it is no whole system)
-  const cut = f.sites.map((s) => s.limit < 8 && doc.neighbors(s.id).some((x) => !f.at.has(x.id) && doc.neighbors(x.id).some(isMetalAtom)));
+  const cut = f.sites.map((s) => s.limit < 8 && bondedTo(doc, s.id).some((x) => !f.at.has(x.id) && doc.neighbors(x.id).some(isMetalAtom)));
   const e = f.sites.map((_, i) => electronsAt(f, i));
   const has = (i: number) => f.sites[i].nbrs.some((x) => f.drawn.pi[x.b] > 0);
   // a lone pair joins in only beside an atom that has room for it (not a second N of a hydrazine)
@@ -119,7 +119,7 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
     if (comp.some((i) => f.sites[i].nbrs.some((x) => cut[x.to] && (!only || want.has(f.sites[x.to].id))))) { why = 'metal'; continue; }
     if (comp.length > MAX_PI_ATOMS) { why = 'large'; continue; }
     const on = new Set(comp);
-    if (comp.some((i) => doc.neighbors(f.sites[i].id).some((x) => triplet(x.id) && (!only || want.has(x.id))))) { why = 'triplet'; continue; }
+    if (comp.some((i) => bondedTo(doc, f.sites[i].id).some((x) => triplet(x.id) && (!only || want.has(x.id))))) { why = 'triplet'; continue; }
     // (two double bonds on one atom, both in the system)
     if (comp.some((i) => f.sites[i].nbrs.filter((x) => on.has(x.to) && f.drawn.pi[x.b] > 0).length > 1)) { why = 'cumulated'; continue; }
     if (comp.some((i) => !piType(f.sites[i].z, e[i]!))) { why = 'element'; continue; }
@@ -130,9 +130,6 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
   }
   return out.length ? out : why;
 }
-
-/** The atoms bonded to this one, those of a hydrogen, ionic or partial bond left out: another molecule's π bonds are none of its own. */
-const bondedTo = (doc: Doc, id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!);
 
 /** The atoms in order: from an end of the system (or the ring atom that isn't carbon), along its bonds. */
 function order(f: Frame, comp: number[], on: ReadonlySet<number>): number[] {

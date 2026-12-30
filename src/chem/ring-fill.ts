@@ -106,9 +106,11 @@ function sideBySide(doc: Doc, rings: number[][]): number[][] {
  */
 export function fillRings(doc: Doc, bonds: Iterable<number>, look: Partial<Shape> = {}): number[] {
   const out: number[] = [];
+  const key = (ring: number[]) => [...ring].sort((a, b) => a - b).join(), had = new Map<string, number>();
+  for (const s of doc.shapes.values()) if (s.kind === 'ring' && s.ring && !had.has(key(s.ring))) had.set(key(s.ring), s.id);
   for (const ring of sideBySide(doc, ringsIn(doc, bonds, FILL_MAX_RING))) {
-    const had = ringFillOf(doc, ring);
-    if (had) { out.push(had.id); continue; }
+    const filled = had.get(key(ring));
+    if (filled !== undefined) { out.push(filled); continue; }
     const s = doc.addShape({ kind: 'ring', ring, ...ringGeometry(doc, ring), filled: true, fillColor: RING_FILL_COLOUR, z: -1000, ...look });
     out.push(s.id);
   }

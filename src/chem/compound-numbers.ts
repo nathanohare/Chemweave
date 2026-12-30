@@ -6,12 +6,12 @@ import { polymerForm, polymerKeyMols, steadyOrder, type PolymerForm } from './po
 import type { Doc } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { isStepArrow, itemFinder, reactionSteps, schemeItems, type Item } from './reaction';
+import { isStepArrow, itemFinder, plainMeasure, reactionSteps, schemeItems, type Item } from './reaction';
 import { compoundLabels, textsUnder, type TextsUnder } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
 import { drawnOutMolfile, toMolfile, type MolfileOptions } from './molfile';
-import { visibleRepeatGroups, type RepeatGroup } from './polymer';
+import { timesIn, visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
 import { flagOwners } from './chiral-flag';
 import { SMALL_FORMULAS } from './small-formulas';
 import { isFormula } from '../text/chemtext';
@@ -218,7 +218,8 @@ function saltLeaders(doc: Doc, structures: Item[]): Map<Item, Item[]> {
   const byGroup = new Map<number, Item[]>();
   const charge = new Map<Item, number>();
   const paths = new Map<Item, number[]>();
-  const repeats = visibleRepeatGroups(doc);
+  let found: RepeatGroup[] | undefined;
+  const repeats = () => (found ??= withoutIons(visibleRepeatGroups(doc)));
   for (const it of structures) {
     // (a numbered repeat group's charges as many times as it says)
     const q = chargeWithRepeats(doc, it.atoms, repeats);
@@ -559,8 +560,8 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   if (!mols.length) return out;
   // (the counterions written as text beside them, read by the engine too: an acetate typed OAc− has
   // the key of one that is drawn, whatever order its atoms are in here)
-  const schemes = schemeGroups(doc), end = mols.length, typed = new Map<Species, number>();
-  const ionsBeside = list.map((f) => textIons(doc, f, schemes));
+  const repeats = withoutIons(groups), schemes = schemeGroups(doc), end = mols.length, typed = new Map<Species, number>();
+  const ionsBeside = list.map((f) => textIons(doc, f, schemes, repeats));
   for (const sp of ionsBeside.flat()) if (!typed.has(sp)) { typed.set(sp, mols.length); mols.push({ molblock: toMolfile(doc, [], '', { species: [{ graph: sp.graph, x: 0, y: 0 }] }).molblock, map: [] }); }
   // (one with many repeat groups has them numbered the same way whatever order they were drawn in; the drawing is read above, before the wait)
   // (no answer from the engine is no key, as below: never one that goes by how it was drawn)
@@ -618,13 +619,12 @@ function schemeGroups(doc: Doc): Set<number> {
  * None for a structure with no charge of its own: a neutral compound grouped with a scheme or a
  * figure keeps its own number, as a drawn ion beside one does (species.ts groupedIonFragments).
  */
-function textIons(doc: Doc, atoms: ReadonlySet<number>, schemes: ReadonlySet<number>): Species[] {
-  let repeats: ReturnType<typeof visibleRepeatGroups> | undefined;
-  const chargeOf = (ids: Iterable<number>): number => chargeWithRepeats(doc, ids, (repeats ??= visibleRepeatGroups(doc)));
+function textIons(doc: Doc, atoms: ReadonlySet<number>, schemes: ReadonlySet<number>, repeats: readonly RepeatGroup[]): Species[] {
+  const chargeOf = (ids: Iterable<number>): number => chargeWithRepeats(doc, ids, repeats);
   const pathOf = (ids: Iterable<number>): number[] => { for (const id of ids) { const a = doc.atoms.get(id); if (a?.grp !== undefined) return groupsOf(a); } return []; };
   const q = chargeOf(atoms);
   if (!q) return [];
-  const typed = groupedIons(doc, atoms).flatMap((c) => { const sp = captionSpecies(doc, c); return sp?.charge ? [{ path: groupsOf(c), q: sp.charge, sp }] : []; });
+  const typed = groupedIons(doc, atoms).flatMap((c) => { const sp = captionSpecies(doc, c); return sp?.charge ? [{ path: groupsOf(c), q: sp.charge * (repeats.length ? timesIn(repeats, plainMeasure(doc).captionBox(c)) : 1), sp }] : []; });
   if (!typed.length) return [];
   const drawn = groupedIonFragments(doc, new Set(atoms)).map((f) => ({ path: pathOf(f), q: chargeOf(f) }));
   for (const g of [...pathOf(atoms)].reverse()) {
