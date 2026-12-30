@@ -729,7 +729,7 @@ export function isSpectrumPage(lines: Line[], { all = lines, drawn = false }: { 
   if (isTablePage(lines, axis, drawn) || (!axis && !drawn && search(DATA_TEXT, text))) return false;
   // (a page with lines of body text is text, whatever it mentions)
   const bodyLines = lines.filter((L) => linePlain(L).length > 90).length;
-  const header = search(rx('\\bNMR\\b|\\bHPLC\\b|\\bSFC\\b|chromatogram|\\bIR\\s+spectr|\\bCOSY\\b|\\bHSQC\\b|\\bHMBC\\b|\\bNOESY\\b', 'i'), text);
+  const header = search(rx('\\bNMR\\b|\\bHPLC\\b|\\bSFC\\b|chromatogram|\\bIR\\s+spectr|\\bCOSY\\b|\\bHSQC\\b|\\bHMBC\\b|\\bNOESY\\b|\\bHOESY\\b', 'i'), text);
   if (numbers >= 0.5 * words.length && words.length >= 12 && bodyLines <= 1 && (header || search(rx('\\bppm\\b|\\bf1\\b'), text)
     // (its axis can be taken off as a running foot, the same on each full-page spectrum)
     || (axis && all.some((L) => search(rx('\\bppm\\b|\\bf1\\b'), linePlain(L)))))) return true;
