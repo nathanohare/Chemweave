@@ -15,7 +15,7 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { TEMPLATES } from '../src/chem/templates';
 import { refFromCsl } from '../src/document/live-cites';
-import { shortLabel } from '../src/document/references';
+import { parseReferenceText, shortLabel } from '../src/document/references';
 import { twoD } from '../src/si/spectrum-2d';
 import { typeFromText } from '../src/si/si-import-spectra';
 import { browserParts, failing } from './c-si-helpers';
@@ -28,7 +28,7 @@ const ethane = (doc: Doc, x: number, y = 0): number => { const a = doc.addAtom(x
 
 describe('a box round a reagent of a Smart Scheme', () => {
   /** Steps between ethanes in a line or a cycle, one with a boxed reagent over its arrow and a name in the box. */
-  const scheme = (n: number, layout: 'line' | 'cycle') => {
+  const scheme = (n: number, layout: 'line' | 'cycle', pad = 0) => {
     const doc = new Doc(), m = plainMeasure(doc);
     let id = 0, first: number[] = [], over = 0, box = 0, name = 0;
     doc.edit('make', () => {
@@ -37,10 +37,10 @@ describe('a box round a reagent of a Smart Scheme', () => {
       const arrows = first.slice(1).map((to, i) => doc.addArrow({ ...LINE, tail: { x: i * 140 + 25, y: 0 }, head: { x: i * 140 + 115, y: 0 }, step: { reactants: ['a' + first[i]], products: ['a' + to], above: i ? [] : ['a' + over], below: [], manual: true } } as Omit<Arrow, 'id'>).id);
       id = makeSmart(doc, m, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(), arrows: new Set(arrows), shapes: new Set() }, { layout: 'line' })!;
     });
-    if (layout === 'cycle') doc.edit('cycle', () => arrangeSmart(doc, m, id, { layout }));
+    if (layout === 'cycle' || pad) doc.edit('cycle', () => arrangeSmart(doc, m, id, { layout }));
     const at = doc.atoms.get(over)!;
     doc.edit('box', () => {
-      box = doc.addShape({ kind: 'rect', x1: at.x - 6, y1: at.y - 10, x2: at.x + 20.4, y2: at.y + 4 }).id;
+      box = doc.addShape({ kind: 'rect', x1: at.x - 6 - pad, y1: at.y - 10 - pad, x2: at.x + 20.4 + pad, y2: at.y + 4 + pad }).id;
       name = doc.addCaption({ x: at.x - 5, y: at.y - 4, runs: [{ text: 'x', size: 5 }], justify: 'left' }).id;
     });
     doc.beforeCommit = (before) => refitSmart(doc, before, m);
@@ -48,8 +48,8 @@ describe('a box round a reagent of a Smart Scheme', () => {
     const drag = (k: number, dx: number, dy: number) => doc.edit('drag', () => { const a = first[k]; for (const i of doc.fragmentOf(a)) { const p = doc.atoms.get(i)!; doc.updateAtom(i, { x: p.x + dx, y: p.y + dy }); } });
     return { doc, m, id, over, place, drag };
   };
-  it.each([[2, 'line'], [4, 'cycle']] as const)('goes with it when a species is dragged (%i species, %s)', (n, layout) => {
-    const { doc, over, place, drag } = scheme(n, layout), was = place(), x = { ...doc.atoms.get(over)! };
+  it.each([[2, 'line', 0], [2, 'line', 4], [2, 'line', 8], [4, 'cycle', 0]] as const)('goes with it when a species is dragged (%i species, %s, %i pt more round it)', (n, layout, pad) => {
+    const { doc, over, place, drag } = scheme(n, layout, pad), was = place(), x = { ...doc.atoms.get(over)! };
     drag(1, 40, 60);
     const now = doc.atoms.get(over)!;
     expect(Math.hypot(now.x - x.x, now.y - x.y)).toBeGreaterThan(5);
@@ -66,17 +66,19 @@ describe('a box round a reagent of a Smart Scheme', () => {
 });
 
 it('a short name over or under a box belongs to the box, and one off to a side or under another structure does not', () => {
-  const beside = (x: number, y: number) => {
+  const beside = (x: number, y: number, text = 'our favorite') => {
     const doc = new Doc(), m = plainMeasure(doc);
     let name = 0;
     doc.edit('make', () => {
       ethane(doc, 0); ethane(doc, 200, 40);
       doc.addShape({ kind: 'rect', x1: -30, y1: -30, x2: 30, y2: 30 });
-      name = doc.addCaption({ x, y, runs: [{ text: 'our favorite', size: 8 }], justify: 'center' }).id;
+      name = doc.addCaption({ x, y, runs: [{ text, size: 8 }], justify: 'center' }).id;
     });
     const items = schemeItems(doc, m);
     return [...textBeside(doc, items, shapesRound(doc, items)).values()].flat().includes(name);
   };
+  // (nor a heading over all of it)
+  expect(beside(0, -34, 'Example of a much longer heading over it')).toBe(false);
   expect([beside(0, 42), beside(0, -34), beside(0, 90), beside(200, 52)]).toEqual([true, true, false, false]);
 });
 
@@ -96,18 +98,31 @@ describe('a grouped value of an energy diagram', () => {
     expect(after([-5, 0, -10])).toEqual(['0.0']);
     expect(after([0, -5, -10], 'AXC')).toEqual(['5.0']);
   });
+  it('is known by its number with two pathways, which write a level they share once', () => {
+    const two = (b: number[]): EnergyData => { const d = data([0, 5, 10]); return { ...d, paths: [d.paths[0], { name: '', color: '#000000', points: b.map((v, k) => ({ label: 'ABC'[k], g: v })) }] } as EnergyData; };
+    const doc = new Doc(), m = plainMeasure(doc), id = doc.edit('Draw', () => putEnergy(doc, m, two([0, 7, 12]), { x: 0, y: 0 }));
+    const text = [...doc.captions.values()].find((c) => /7\.0/.test(words(c)))!, line = [...doc.shapes.values()].find((s) => s.kind === 'line')!;
+    doc.edit('Group', () => groupSelection(doc, { atoms: new Set(), bonds: new Set(), captions: new Set([text.id]), arrows: new Set(), shapes: new Set([line.id]) }));
+    doc.edit('Change', () => { const s = doc.shapes.get(id)!, e = structuredClone(s.energy!), mg = e.margins!; e.paths = two([2, 7, 10]).paths; putEnergy(doc, m, e, { x: s.x1 + mg.l, y: s.y1 + mg.t }, id); });
+    expect([...doc.captions.values()].filter((c) => c.grp !== undefined).map(words)).toEqual([words(text)]);
+  });
 });
 
 it('a selective or gradient 1-D experiment is not 2-D, nor one that names two nuclei; a decoupled nucleus in square brackets is not the one seen', () => {
-  expect(['1D selective NOESY', '1D 19F{1H} DPFGSE NOESY', '1D 1H-19F HOESY', '1D sel. TOCSY'].filter(twoD)).toEqual([]);
+  expect(['1D selective NOESY', '1D 19F{1H} DPFGSE NOESY', '1D 1H-19F HOESY', '1D sel. TOCSY', '1D SELECTIVE NOESY', '1D band-selective TOCSY', '1D PFG NOESY', '1D 1H–19F HOESY'].filter(twoD)).toEqual([]);
   expect(['1D selective HSQC', '1d selective NOESY', 'selective NOESY', '1D and then NOESY'].filter((x) => !twoD(x))).toEqual([]);
-  expect([typeFromText('[1H]19F 1D NOESY'), typeFromText('[19F] 1D NOESY')]).toEqual(['19F', '19F']);
+  expect([typeFromText('[1H]19F 1D NOESY'), typeFromText('[1H]-19F 1D NOESY'), typeFromText('[1H, 31P]19F 1D NOESY'), typeFromText('[19F] 1D NOESY'), typeFromText('[19F] 3B 1D NOESY')]).toEqual(['19F', '19F', '19F', '19F', '19F']);
 });
 
 it('"et al." in a reference from Zotero stands for the other authors', () => {
   const r = refFromCsl({ type: 'article-journal', title: 'An Example', author: [{ family: 'Roe', given: 'Jane' }, { literal: 'et al.' }], issued: { 'date-parts': [[2020]] } });
   expect(r.authors).toEqual(['Roe, Jane', 'et al.']);
   expect(shortLabel(r)).toBe('Roe et al. 2020');
+  // (kept as a family name, alone, and in .ris and .bib files)
+  expect(refFromCsl({ type: 'article-journal', author: [{ family: 'Roe', given: 'Jane' }, { family: 'et al.' }] }).authors).toEqual(['Roe, Jane', 'et al.']);
+  expect(shortLabel(refFromCsl({ type: 'article-journal', author: [{ literal: 'et al.' }], issued: { 'date-parts': [[2020]] } }))).toBe('et al. 2020');
+  expect(parseReferenceText('TY  - JOUR\nAU  - Roe, Jane\nAU  - et al.\nTI  - An Example\nER  - ')[0].authors).toEqual(['Roe, Jane', 'et al.']);
+  expect(parseReferenceText('@article{a, author = {Roe, Jane and et al.}, title = {An Example}}')[0].authors).toEqual(['Roe, Jane', 'et al.']);
 });
 
 it('an X-ray structure under a compound of a scheme page that stayed in the Trash is in the section list', async () => {

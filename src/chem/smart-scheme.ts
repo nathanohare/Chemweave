@@ -1931,6 +1931,9 @@ function moveRound(doc: Doc, rounds: Rounds, it: Item, d: Vec, own: ReadonlySet<
   moveTextBeside(doc, beside, it, d, (ref) => own.has(ref) || !!before?.has(ref));
 }
 
+/** Whether a step has a drawn reagent, which a box can be round. */
+const holdsDrawn = (l: SmartLink): boolean => [...l.above, ...l.below, ...l.inside].some((it) => it.atoms.length > 0);
+
 /** The refs of all a Smart Scheme's species and steps hold, which go where those do. */
 const ownRefs = (read: Pick<SmartRead, 'slots' | 'links'>): Set<string> => new Set([...read.slots.flatMap((sl) => [...sl.items, ...sl.labels]), ...read.links.flatMap((l) => [...l.above, ...l.below, ...l.inside, ...l.plusses])].map((it) => it.ref));
 
@@ -1965,7 +1968,7 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, rounds:
   const next = fwd ? { tail, head } : { tail: head, head: tail };
   if (Math.hypot(next.tail.x - r.tail.x, next.tail.y - r.tail.y) + Math.hypot(next.head.x - r.head.x, next.head.y - r.head.y) < 1e-6) return;
   // (with what is drawn round them as they are now)
-  rounds();
+  if (holdsDrawn(l)) rounds();
   doc.updateArrow(r.id, next);
   const now = arrowMid({ ...r, ...next });
   const d = { x: now.x - was.x, y: now.y - was.y };
@@ -2074,7 +2077,7 @@ function refitCycle(doc: Doc, read: Pick<SmartRead, 'slots' | 'links'>, gap: num
   const curves = cycleCurves(pts, boxes, ellipse, anticlockwise);
   const centre = { x: pts.reduce((a, p) => a + p.x, 0) / n, y: pts.reduce((a, p) => a + p.y, 0) / n };
   const move = structureMover(doc), own = ownRefs(read);
-  rounds();
+  if (read.links.some(holdsDrawn)) rounds();
   read.links.forEach((l, k) => {
     const c = curves[k], r = l.arrow;
     if (!c || r.bent || skip?.has(k)) return;
