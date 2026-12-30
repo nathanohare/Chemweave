@@ -6449,7 +6449,7 @@ function scorpionateSalt(g: MiniGraph): MiniGraph {
   return metals.length === 1 ? { ...g, atoms: g.atoms.map((a, i) => (i === metals[0] ? { ...a, charge: ALKALI.has(SYMBOLS[a.z]) ? borates.length : a.charge + borates.length } : ALKALI.has(SYMBOLS[g.atoms[metals[0]].z]) && freed(a, i) ? { ...a, charge: 0 } : a)) } : g;
 }
 
-/** A germylene, Ge(N(SiMe3)2)2 or Ge(OtBu)2, its germanium with two groups by N, O, S or a CH(SiMe3)2 and no hydrogens, as Sn(N(SiMe3)2)2 is (Davidson, Harris and Lappert, J. Chem. Soc., Dalton Trans. 1976, 2268). */
+/** A germylene, Ge(N(SiMe3)2)2 or Ge(OtBu)2, its germanium with two groups by N, O, S or a CH(SiMe3)2 and no hydrogens, as Sn(N(SiMe3)2)2 is (J. Chem. Soc., Dalton Trans. 1976, 2268). */
 function germylene(g: MiniGraph): MiniGraph {
   const near = (i: number): number[] => g.bonds.flatMap((b) => (b.order !== 1 ? [] : b.a === i ? [b.b] : b.b === i ? [b.a] : []));
   const silylAlkyl = (i: number): boolean => g.atoms[i].z === 6 && near(i).filter((k) => g.atoms[k].z === 14).length === 2;
