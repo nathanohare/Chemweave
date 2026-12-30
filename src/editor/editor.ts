@@ -10939,6 +10939,20 @@ export class Editor {
   private captionEd: CaptionEditor | null = null;
   /** The caption being typed in (null for a new one). */
   private captionEdId: number | null = null;
+  /** The number of the text box being typed in. */
+  get typedCaptionId(): number | null { return this.typingCaption ? this.captionEdId : null; }
+  /** Finish typing in a text box, which is then the thing selected. */
+  pickTypedCaption(): void {
+    const id = this.typedCaptionId;
+    if (id === null) return;
+    // (selected before the typing ends: what shows the selection is told of the text changed first)
+    this.sel = emptySel();
+    if (this.doc.captions.has(id)) this.sel.captions.add(id);
+    this.closeCaption();
+    // (an emptied text box is gone)
+    if (!this.doc.captions.has(id)) this.sel.captions.delete(id);
+  }
+
   /** The text being typed, if any. */
   get typingCaption(): CaptionEditor | null { return this.captionEd?.isOpen ? this.captionEd : null; }
 
