@@ -12120,9 +12120,10 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
   // (the slide and keyframe now: another can be picked while the pictures are waited for)
   const picked = deck && currentSlide ? { slide: deck.slides[deck.index], page: pickedPage(deck) } : null;
-  const zooms = await zoomPicturesReady(tab, deck && currentSlide ? [deck.index] : undefined);
-  await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
-  const drawn = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined), labels = zooms && drawn;
+  const chosen = () => [Math.max(0, deck!.slides.indexOf(picked!.slide))];
+  const zooms = await zoomPicturesReady(tab, picked ? chosen() : undefined);
+  await fxPicturesReady(tabPictures(tab, picked ? chosen() : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
+  const drawn = await drawnLabelsReady(tab, picked ? chosen() : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined), labels = zooms && drawn;
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
   if (focusTab() !== tab) return;
   let pages: PdfPage[];
@@ -12142,7 +12143,8 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     // (not the hidden slides, as PowerPoint's Save as PDF; a design's one page whatever; the current slide when asked)
     const at = picked ? deck.slides.indexOf(picked.slide) : -1;
     if (picked && at < 0) { flash('The slide was deleted while its pictures were loading, so nothing was exported.'); return; }
-    const only = picked ? picked.page : null;
+    // (a keyframe picked that is gone: the last one there is)
+    const only = picked ? Math.min(picked.page, slidePages(deck, at).length - 1) : null;
     const which = picked ? [at] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
     refreshZooms(deck, picked ? at : undefined);
@@ -12485,9 +12487,10 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   if (!v) return;
   // (the slide and keyframe now: another can be picked while the pictures are waited for)
   const picked = deck ? { slide: deck.slides[deck.index], page: pickedPage(deck) } : null;
-  const zooms = await zoomPicturesReady(tab, deck ? [deck.index] : undefined);
-  await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
-  const drawn = await drawnLabelsReady(tab, deck ? [deck.index] : undefined), labels = zooms && drawn;
+  const chosen = () => (picked ? [Math.max(0, deck!.slides.indexOf(picked.slide))] : undefined);
+  const zooms = await zoomPicturesReady(tab, chosen());
+  await fxPicturesReady(tabPictures(tab, chosen()));
+  const drawn = await drawnLabelsReady(tab, chosen()), labels = zooms && drawn;
   if (focusTab() !== tab) return;
   // (what the Save As window below may let change: another tab can come to the front while it is open, and the
   // window's drawing is one object that tabs swap their contents into. So the name, the drawing and the
@@ -12519,7 +12522,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     // a canvas slide: the keyframe picked, as a slide of its own
     // (a keyframe picked that is gone: the last one there is, review F328)
     const split = slidePages(deck, i);
-    const at = split[picked!.page];
+    const at = split[Math.min(picked!.page, split.length - 1)];
     if (!at) { flash('There is nothing to export yet.'); return; }
     const page = clear ? { ...at.page, own: solid(CLEAR) } : at.page;
     ({ w, h } = deck.size);

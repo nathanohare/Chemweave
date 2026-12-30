@@ -847,6 +847,8 @@ const holdsHidden = (doc: Doc): boolean => [...doc.shapes.values()].some(isHidde
 export async function embeddedForWord(doc: Doc, cdxml: string): Promise<{ cdxml: string; picture: Uint8Array }> {
   if (!holdsHidden(doc)) return { cdxml, picture: await embeddedPicture(doc, cdxml) };
   const shown = embedDrawingOf(doc);
+  // (its stereo labels first, so the drawing inside the picture has them as the picture does)
+  await stereoReady([shown]);
   const text = writeCdxml(shown, { name: 'Drawing.cdxml', textMeasure: measureText, own: true });
   return { cdxml, picture: await embeddedPicture(shown, text) };
 }

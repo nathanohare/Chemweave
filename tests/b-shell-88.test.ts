@@ -44,21 +44,22 @@ describe('the slide that Export writes', () => {
   /** An export of the first of two slides, the other picked (or the first deleted) while its pictures are waited for. */
   const run = async (head: string, name: string, args: unknown[], meanwhile: (d: Slides) => void) => {
     const deck: Slides = { slides: [{ n: 1 }, { n: 2 }], index: 0, size: { w: 10, h: 10 } };
-    const first = deck.slides[0], drawn: unknown[] = [], said: string[] = [];
+    const first = deck.slides[0], drawn: unknown[] = [], waited: unknown[] = [], said: string[] = [];
     const tab = { name: 'Presentation 1', mode: 'slides', deck };
     await mainFn(head, name, {
       ws: { active: tab }, focusTab: () => tab, docActive: () => false, preflightPane: { now: () => null },
       ask: async () => ({ format: 'svg', dpi: '300', bg: 'page' }), exportBgPref: 'white', exportDpiPref: 300, keepDrawingInPictures: false,
-      zoomPicturesReady: async () => { meanwhile(deck); return true; }, drawnLabelsReady: async () => true, fxPicturesReady: async () => {},
+      zoomPicturesReady: async () => { meanwhile(deck); return true; }, drawnLabelsReady: async (_t: unknown, of: number[]) => { waited.push(deck.slides[of[0]]); return true; }, tabPictures: (_t: unknown, of: number[]) => { waited.push(deck.slides[of[0]]); return []; }, fxPicturesReady: async () => {},
       pickedPage: () => 0, slidePages: (d: Slides, i: number) => { drawn.push(d.slides[i]); return []; }, shownSlides: () => [0, 1],
       LeftOutPictures: class { count = 0; }, flash: (m: string) => { said.push(m); }, PDF: { extension: 'pdf' }, PICTURE: {}, SVG: { extension: 'svg' }, solid: () => ({}),
     })(...args);
-    return { drawn: drawn.map((s) => s === first), said };
+    return { drawn: [...new Set(drawn)].map((s) => s === first), waited: waited.map((s) => s === first), said };
   };
   const other = (d: Slides) => { d.index = 1; }, deleted = (d: Slides) => { d.slides.splice(0, 1); d.index = 0; };
   it('is the one it was asked for, though another is picked while its pictures load', async () => {
-    expect((await run('async function exportPicture(', 'exportPicture', [], other)).drawn).toEqual([true]);
-    expect((await run('async function exportPdf(', 'exportPdf', [undefined, true], other)).drawn).toEqual([true]);
+    // (its pictures and stereo labels are the ones waited for too)
+    expect(await run('async function exportPicture(', 'exportPicture', [], other)).toMatchObject({ drawn: [true], waited: [true, true] });
+    expect(await run('async function exportPdf(', 'exportPdf', [undefined, true], other)).toMatchObject({ drawn: [true], waited: [true, true] });
   });
   it('is no other when it was deleted meanwhile, and that is said', async () => {
     for (const [head, name, args] of [['async function exportPicture(', 'exportPicture', []], ['async function exportPdf(', 'exportPdf', [undefined, true]]] as const) {
@@ -87,7 +88,7 @@ describe('the pages a large shape is on', () => {
 
 describe('a poster resized in Page Setup', () => {
   const file = (w: number, h: number, across: number, down: number) => `<?xml version="1.0"?><CDXML><page id="1" BoundingBox="0 0 ${w} ${h}" Width="${w}" Height="${h}" DrawingSpace="poster" WidthPages="${across}" HeightPages="${down}"/></CDXML>`;
-  const sheets = (text: string) => ['WidthPages', 'HeightPages'].map((k) => new RegExp(`${k}="(\\d+)"`).exec(text)?.[1]);
+  const sheets = (text: string) => [/WidthPages="(\d+)"/, /HeightPages="(\d+)"/].map((k) => k.exec(text)?.[1]);
   it('is saved with the sheets of paper its new size takes', () => {
     const { doc } = readCdxml(file(1500, 1000, 3, 2));
     doc.edit('Page Setup', () => { doc.page = { w: 1000, h: 1500, grow: false, poster: true }; });
@@ -112,8 +113,11 @@ describe('Mass Fragmentation', () => {
     expect(fragments.crossedBonds(d, line.p, line.q)).toEqual(fragments.brokenBonds(d, p, q));
     // (across one structure: the whole line)
     expect(fragments.brokenLine(d, p, { x: 60, y: 10 })).toEqual({ p, q: { x: 60, y: 10 } });
+    // (and where the two are drawn one on the other)
+    const on = drawn((x) => { for (let k = 0; k < 2; k++) x.addBond(x.addAtom(0, 0).id, x.addAtom(0, 20).id); });
+    expect(fragments.brokenLine(on, p, q)).toEqual({ p, q });
   });
-  it('leaves out a metal’s bond to the middle of a ring, which no line breaks', () => {
+  it('doesn’t show a metal’s bond to the middle of a ring as one that breaks', () => {
     const ids: number[] = [];
     const d = drawn((x) => {
       const ring = [0, 1, 2, 3, 4].map((k) => x.addAtom(20 * Math.cos(k * 1.2566), 20 * Math.sin(k * 1.2566)).id);
@@ -124,9 +128,10 @@ describe('Mass Fragmentation', () => {
     });
     // (across the metal's bond to the ring first, then its bond to a carbon)
     const p = { x: -10, y: 30 }, q = { x: 30, y: 75 };
-    expect(fragments.crossedBonds(d, p, q)).toEqual([ids[1]]);
-    // (alone, it is still named, so that the reason can be said)
-    expect(fragments.crossedBonds(d, { x: -10, y: 40 }, { x: 10, y: 40 })).toEqual([ids[0]]);
+    expect(fragments.brokenBonds(d, p, q)).toEqual([ids[1]]);
+    // (it is still crossed, so that the reason can be said where nothing else is)
+    expect(fragments.crossedBonds(d, p, q)).toEqual(ids);
+    expect(fragments.brokenBonds(d, { x: -10, y: 40 }, { x: 10, y: 40 })).toEqual([]);
   });
 });
 
@@ -193,7 +198,7 @@ describe('text too long to keep whole in Convert Ink with AI', () => {
 describe('Keep Text Only in an SI project', () => {
   it('pastes nowhere when another place is clicked while the clipboard is read', async () => {
     const put: string[] = [], pv = (name: string) => ({ pasteText: (t: string) => { put.push(`${name}: ${t}`); } });
-    const mode = Object.create(SiMode.prototype) as Record<string, unknown> & { pasteTextOnly(): Promise<void> };
+    const mode = Object.create(SiMode.prototype) as Record<string, unknown> & { pasteTextOnly(): Promise<void>; clipboardCommand(cmd: string): Promise<void> };
     let typed: object | null = pv('preview'), project = { readOnly: false };
     Object.defineProperty(mode, 'previewTyped', { get: () => typed });
     Object.defineProperty(mode, 'project', { get: () => project });
@@ -206,6 +211,13 @@ describe('Keep Text Only in an SI project', () => {
     meanwhile = () => { project = { readOnly: false }; };
     typed = pv('preview');
     await mode.pasteTextOnly();
+    // (a plain field clicked, the page's box typed in before left as it was)
+    meanwhile = () => { Object.assign(mode, { plainTyped: () => document.createElement('input') }); };
+    await mode.pasteTextOnly();
+    expect(put).toHaveLength(1);
+    // (and Paste on the ribbon, which keeps the formatting)
+    Object.assign(mode, { plainTyped: () => null, clipboardRich: async () => { typed = null; return { plain: 'δ 7.2' }; } });
+    await mode.clipboardCommand('paste');
     expect(put).toHaveLength(1);
   });
 });
