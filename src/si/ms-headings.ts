@@ -93,6 +93,7 @@ export function provenLabel(before: string, after: string): 'meas' | 'soft' | nu
   const kind = MEAS.has(all[k]) ? 'meas' : 'soft', prior = all[k - 1], at = text.toLowerCase().lastIndexOf(all[k]), lead = text.slice(0, Math.max(0, at)), clause = lead.slice(Math.max(...[';', ',', ':', '|', '\t', '(', '. '].map((mark) => lead.lastIndexOf(mark))) + 1);
   // ("Calculated m/z of observed ion", "Detected ion: [M+H]+, exact mass")
   if (headingWords(clause).some((w) => CALC.has(w)) || /[,;].*\b(?:exact|monoisotopic)\b/i.test(text.slice(at))) return null;
+  if (/\b(?:lit|ref|reported)\.?\s*$/i.test(lead)) return null;
   const marked = at >= 0 && (!clause.trim() || /\s{2}$/.test(lead));
   return marked || prior === undefined || ['mz', 'mass', 'and', 'accurate', 'exact'].includes(prior) || BESIDE.has(prior) ? kind : null;
 }
