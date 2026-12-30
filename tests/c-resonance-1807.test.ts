@@ -262,7 +262,7 @@ describe('the card, Draw and the tooltip', () => {
   it('Lock Structures holds Draw and Practice, and lets the card show', () => {
     const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n'), at = main.indexOf('function lockedCommand(');
     const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    const locked = new Function('editor', 'doc', `${js}; return lockedCommand;`)({ sel: { atoms: new Set(), bonds: new Set() }, hasSelection: () => false }, { atoms: new Set([1]) }) as (n: string) => boolean;
+    const locked = new Function('editor', 'doc', `${js}; return lockedCommand;`)({ sel: { atoms: new Set(), bonds: new Set() }, hasSelection: () => false, wholeDrawingFragments: () => [] }, { atoms: new Set([1]) }) as (n: string) => boolean;
     expect(['draw-resonance', 'practice-resonance', 'resonance-structures'].map(locked)).toEqual([true, true, false]);
     // (and the card's own buttons ask the same)
     const card = main.slice(main.indexOf('function previewResonance('), main.indexOf('function practiceResonance('));
