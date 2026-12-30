@@ -100,7 +100,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
+import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutStrays, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
 import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
@@ -10313,7 +10313,7 @@ const compoundHost = {
     // (drawn out once for the whole file, with one budget over all its records, and the same drawing
     // then weighed: a file of many large repeat groups draws out no more than one structure's worth)
     const budget = { left: REPEAT_FILE_CAP };
-    const groupsOf = docs.map((d) => (d ? withoutIonBrackets(repeatGroups(d)) : []));
+    const groupsOf = docs.map((d) => (d ? withoutStrays(d, withoutIonBrackets(repeatGroups(d))) : []));
     // (one left out below whatever it draws out to takes none of that budget from the others)
     const refused = docs.map((d, i) => !!d && (!!counts[i].queryRepeats || ((!!counts[i].queryJoins || flat[i].failed) && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]))));
     const madeOut = docs.map((d, i) => (d && !refused[i] && groupsOf[i].length ? expandNumbered(d, [...d.atoms.keys()], groupsOf[i], budget) : null));

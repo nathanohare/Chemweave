@@ -559,9 +559,31 @@ function plainTextOf(root: Node, pre = false): string {
   return out;
 }
 
-/** Whether copied HTML has any formatting of its own: a tag that isn't only a wrapper (b, li, td), or a style, class or alignment on one. */
-export const hasFormatting = (html: string): boolean =>
-  !!new DOMParser().parseFromString(html, 'text/html').querySelector('style, body *:not(span):not(p):not(div):not(br), [style], [class], [color], [face], [size], [align], [bgcolor]');
+/**
+ * Whether an element's style is only what a browser writes on any text copied from a page: all its computed
+ * properties at once (-webkit-text-stroke-width among them), here with nothing bold, slanted, underlined, raised
+ * highlighted or colored. The font, size and shade of gray are the page's own.
+ */
+function asCopiedByBrowser(el: Element): boolean {
+  const st = new Map((el.getAttribute('style') ?? '').split(';').map((d) => { const k = d.indexOf(':'); return [d.slice(0, Math.max(0, k)).trim().toLowerCase(), d.slice(k + 1).replace(/!important/i, '').trim().toLowerCase()]; }));
+  if (!st.has('-webkit-text-stroke-width')) return false;
+  const said = (k: string, ...plain: string[]) => { const v = st.get(k)?.split(' ')[0]; return v !== undefined && v !== '' && !['initial', 'none', 'normal', ...plain].includes(v); };
+  // (Chrome gives a color as the page wrote it where that is oklch, its second number the chroma; a color in another form is one)
+  const colored = (k: string) => {
+    const v = st.get(k) ?? '', n = v.slice(v.indexOf('(') + 1).split(/[\s,/)]+/).map(Number);
+    if (!v || v === 'transparent' || v === 'initial' || (v.startsWith('oklch(') && n[1] < 0.06)) return false;
+    return !/^rgba?\(/.test(v) || Math.max(n[0], n[1], n[2]) - Math.min(n[0], n[1], n[2]) > 48;
+  };
+  return !said('font-style') && !said('text-decoration') && !said('text-decoration-line') && !said('vertical-align', 'baseline') && !said('text-transform') && !said('font-variant-caps') && !said('font-variant') && !st.has('font')
+    && !(Number(st.get('font-weight')) >= 600 || /^bold/.test(st.get('font-weight') ?? '')) && !colored('color') && !colored('background-color');
+}
+
+/** Whether copied HTML has any formatting of its own: a tag that isn't only a wrapper (b, li, td), or a style, class or alignment on one (not the style a browser writes on all it copies: asCopiedByBrowser). */
+export function hasFormatting(html: string): boolean {
+  const dom = new DOMParser().parseFromString(html, 'text/html');
+  // (a browser marks the line break and the spaces it adds with a class of its own)
+  return !!dom.querySelector('style, body *:not(span):not(p):not(div):not(br):not(meta), [class]:not(.Apple-interchange-newline):not(.Apple-converted-space), [color], [face], [size], [align], [bgcolor]') || [...dom.querySelectorAll('[style]')].some((el) => !asCopiedByBrowser(el));
+}
 
 /**
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours
