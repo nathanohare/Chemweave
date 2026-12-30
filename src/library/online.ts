@@ -4,7 +4,7 @@
 // brings in what is new or changed there since the last sync, into collections named as
 // Zotero's.
 
-import { cleanRef, familyAlone, groupAuthor, newRefId, untagged, type RefType } from '../document/references';
+import { cleanRef, groupAuthor, newRefId, personAuthor, untagged, type RefType } from '../document/references';
 import { UNKNOWN_LIBRARY, cleanLibRef, zoteroLongId, type LibCollection, type LibraryData, type LibReference } from './library';
 import { trimEndChars } from '../text/space-runs';
 
@@ -251,7 +251,7 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
   const type = ZOTERO_TYPES[str(d.itemType)] ?? 'misc';
   const named = (...kinds: string[]) => (arr(d.creators) as Json[])
     .filter((c) => kinds.includes(str(c.creatorType)))
-    .map((c) => (!str(c.lastName) ? groupAuthor(str(c.name)) : str(c.firstName).trim() ? `${str(c.lastName)}, ${str(c.firstName)}` : familyAlone(str(c.lastName))))
+    .map((c) => (!str(c.lastName) ? groupAuthor(str(c.name)) : personAuthor(str(c.lastName), str(c.firstName))))
     .filter(Boolean);
   // (who made it, by the name Zotero has for that in each type of item; a chapter's editors didn't write it:
   // they, then its contributors, stand in only when it names no author)

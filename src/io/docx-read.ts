@@ -3437,8 +3437,8 @@ class DocxReader {
       if (chiralShown(d)) this.warn('mirrored');
     }
     const { formula: _f, sub, sup, ...style } = this.runStyle(r);
-    // a citation, and a field kept as Word had it, keeps its sub- or superscript; caption numbers and references take the text's position
-    this.piece(ctx).runs.push({ ...style, ...(keepPos ? rt.cleanStyle({ sub, sup }) : {}), ...(this.rev ? { rev: this.rev } : {}), ...this.cmtMark(ctx), ...(this.link ? { link: this.link } : {}), ...this.ccMark(ctx), obj: id, text: OBJECT_CHAR });
+    // a citation, a field kept as Word had it, a page or caption number and a reference keep their sub- or superscript
+    this.piece(ctx).runs.push({ ...style, ...(keepPos || o.kind === 'ref' || o.kind === 'seq' || o.kind === 'field' ? rt.cleanStyle({ sub, sup }) : {}), ...(this.rev ? { rev: this.rev } : {}), ...this.cmtMark(ctx), ...(this.link ? { link: this.link } : {}), ...this.ccMark(ctx), obj: id, text: OBJECT_CHAR });
     return id;
   }
 
@@ -3952,6 +3952,9 @@ class DocxReader {
   }
 
   /** A field's instruction is known: caption numbers and references become ours; other fields keep the text Word showed. */
+  /** A field's look, raised or lowered as its shown result is. */
+  private raisedAs(f: Field): RProps { return f.shown ? { ...f.props, pos: f.shown.pos, raise: f.shown.raise } : f.props; }
+
   private startField(f: Field, ctx: Ctx, simple?: Element): void {
     if (f.done) return;
     f.done = true;
@@ -3967,7 +3970,7 @@ class DocxReader {
     if (seq && !(hid && ctx.cell)) {
       const other = /\\[rs](?![a-z])/i.test(seq[3]) || seqShowsOther(seq[3]);
       if (ctx.cell) return;
-      const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other || hid ? { switches: seq[3].trim(), text: '' } : {}) }, f.props);
+      const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other || hid ? { switches: seq[3].trim(), text: '' } : {}) }, this.raisedAs(f));
       if (id === null) return;
       // (each open bookmark takes the first caption number inside it, once: the set is emptied, so the work is not a bookmark for each caption)
       for (const open of this.markWait) {
@@ -4036,7 +4039,7 @@ class DocxReader {
     // (its bookmark's name in quotes or not, as Word reads either; a name has no quote in it)
     const ref = /^(PAGE)?REF\s+"?([^\s"]+)/i.exec(ins);
     if (ref && !ctx.cell) {
-      const id = this.emitObject(ctx, { kind: 'ref', target: -1 }, f.props);
+      const id = this.emitObject(ctx, { kind: 'ref', target: -1 }, this.raisedAs(f));
       if (id === null) return;
       f.ref = { id, mark: ref[2], text: '', ...(ref[1] ? { page: true } : /\\p\b/i.test(ins) && !/\\[nrw]\b/i.test(ins) ? { above: true } : {}) };
       if (!ref[1] && /\\[nrw](?![a-z])/i.test(ins) && !f.inner && this.plainResult(f, simple)) f.ref.number = f.instr;
