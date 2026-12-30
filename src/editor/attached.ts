@@ -4,18 +4,19 @@
 // the new place (as a gap and a shift from the middle of its side), so it follows from there.
 
 import { maxOf, minOf } from '../io/min-max';
-import type { AttachSide, Attachment, Bond, Caption, Doc, Entity } from '../model';
+import type { AttachSide, Attachment, Bond, Caption, Doc, Entity, Shape } from '../model';
 import type { Rect, Vec } from '../geom';
 import { POINTS, rememberingMeasure, selectionBox, type Measure, type Selection } from './arrange';
 import { alignPoint, focalDefault } from '../chem/focal';
 import { chemText, groupedIonFragments, groupedIons, saltFragment } from '../chem/species';
 import { plainMeasure } from '../chem/reaction';
 import { groupsRound, visibleRepeatGroups, type RepeatGroup } from '../chem/polymer';
+import { isPolymer } from '../chem/polymer-smiles';
 import { labelsSayStereo } from '../chem/lookup-smiles';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 import { flatStandIn } from '../chem/ring-views';
 import { defaultDescriptors } from '../chem/analysis-prefs';
-import { flagsByAtom, isChiralFlag } from '../chem/chiral-flag';
+import { flagOwners, flagsByAtom, isChiralFlag } from '../chem/chiral-flag';
 
 /** The name of the tag that saves a caption's tie in a CDXML file. */
 export const ATTACH_TAG = 'Chem Illustrator attached';
@@ -634,6 +635,8 @@ export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?
     }).sort().join(',');
     more.push(`repeat:${g.text}:${inner}:${crossing}`);
   }
+  // (a polymer's has said so since its box shows its own formula: one saved before, with one unit's formula and masses, matches no older signature either)
+  if (isPolymer(w.atoms, w.groups)) more.push('polymer');
   // (a name says the configuration too, so it is worked out again when a wedge or a geometry changes)
   if (withStereo) more.push(`stereo:${stereoSig(doc, atoms, olderStereo)}`);
   // (and it says rac- and rel-, so a group or a flag changed is a name worked out again: nameSig holds the same)
@@ -1111,5 +1114,13 @@ export function withTiedText(doc: Doc, sel: Selection & { leftOut?: ReadonlySet<
     if (at === undefined || sel.shapes.has(s.id) || !sel.atoms.has(at) || !(isChiralFlag(s) || s.kind === 'symbol') || !doc.atoms.has(at)) continue;
     if (goesWhole(at)) taking().shapes.add(s.id);
   }
+  for (const id of looseFlags(doc, (first) => sel.atoms.has(first) && goesWhole(first))) if (!sel.shapes.has(id)) taking().shapes.add(id);
   return out ?? sel;
+}
+
+/** The chiral flags stuck to no atom that belong (flagOwners) to a structure that `goes`, asked by one of its atoms. */
+export function looseFlags(doc: Doc, goes: (atom: number) => boolean): number[] {
+  const loose = (s: Shape): boolean => isChiralFlag(s) && !s.pin;
+  if (![...doc.shapes.values()].some(loose)) return [];
+  return [...flagOwners(doc)].filter(([first, s]) => loose(s) && goes(first)).map(([, s]) => s.id);
 }

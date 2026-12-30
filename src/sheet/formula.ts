@@ -487,6 +487,8 @@ export const isRelativeRef = (r: RefToken): boolean => !r.broken && [r.a, r.b].s
 
 /** A row or column number gone round the sheet's edges, as often as it takes (a row is far past the last column). */
 const roundEdge = (n: number, size: number): number => ((n % size) + size) % size;
+/** How far one row or column is from another the shorter way, round the sheet's edge where that is nearer. */
+const nearWay = (d: number, size: number): number => (d > size * 0.75 ? d - size : d < -size * 0.75 ? d + size : d);
 
 /**
  * A defined name's reference as the cell at (row, col) reads it. A name's references are kept as an .xlsx file has them, as
@@ -516,7 +518,8 @@ export function transposeFormula(text: string, from: { row: number; col: number 
     if (r.broken) return r;
     const turn = (c: CellRef, wholeCol: boolean): CellRef | null => {
       let row: number, col: number;
-      if (!c.absRow && !c.absCol && !wholeCol) { row = to.row + (c.col - from.col); col = to.col + (c.row - from.row); }
+      // (a rule's cell more than three quarters of a sheet away is the near one the other way round: XFD1 read by A1 is the cell to its left)
+      if (!c.absRow && !c.absCol && !wholeCol) { row = to.row + (round ? nearWay(c.col - from.col, MAX_COLS) : c.col - from.col); col = to.col + (round ? nearWay(c.row - from.row, MAX_ROWS) : c.row - from.row); }
       else { row = c.absRow || wholeCol ? c.row : c.row + to.row - from.row; col = c.absCol ? c.col : c.col + to.col - from.col; }
       if (round) { row = roundEdge(row, MAX_ROWS); col = roundEdge(col, MAX_COLS); }
       if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return null;
@@ -612,7 +615,7 @@ export function adjustRef(r: RefToken, home: string, ch: SheetChange): RefToken 
  * A defined name's reference after rows or columns of a sheet moved (`move`: what becomes of an ordinary reference). As in
  * Excel, only the parts with a $ follow their cells: the others count from the cell using the name.
  */
-export function moveNameRef(r: RefToken, axis: 'row' | 'col', move: (r: RefToken) => RefToken): RefToken {
+export function moveNameRef(r: RefToken, axis: 'row' | 'col', move: (r: RefToken) => RefToken, past: (at: number, step: 1 | -1) => number): RefToken {
   const fixed = (c: CellRef) => (axis === 'row' ? c.absRow : c.absCol);
   if (!isRelativeRef(r) || (r.kind === 'cols' && axis === 'row')) return move(r);
   if (fixed(r.a) && (!r.b || fixed(r.b))) return move(r);
@@ -622,8 +625,8 @@ export function moveNameRef(r: RefToken, axis: 'row' | 'col', move: (r: RefToken
   const end = (c: CellRef, step: 1 | -1): CellRef | null => {
     if (!fixed(c)) return c;
     // (its row taken out: the block shrinks, to the first one left inside it)
-    // bounded: at most the sheet's rows or columns
-    for (let at = c[axis]; at >= 0 && at < size; at += step) {
+    // bounded: a step or more on each time, at most the sheet's rows or columns
+    for (let at = c[axis]; at >= 0 && at < size; at = past(at, step)) {
       const to = move({ ...r, kind: 'cell', a: { ...c, [axis]: at }, b: undefined });
       if (!to.broken) return { ...c, [axis]: to.a[axis] };
     }

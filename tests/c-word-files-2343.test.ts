@@ -83,7 +83,7 @@ describe('An equation field between the rows of a table in an .rtf file', () => 
   const row = (s: string) => `\\trowd\\cellx3000\\pard\\intbl ${s}\\cell\\row`;
 
   it('leaves the table whole', () => {
-    const { doc, warnings } = rtf(`${row('a')}\\pard ${field('EQ \\f(1,2)')}${row('b')}\\pard z\\par`);
+    const { doc, warnings } = rtf(`${row('a')}\\pard ${field('EQ \\f(1')}${row('b')}\\pard z\\par`);
     const tables = Object.values(doc.objects).filter((o) => o.kind === 'table');
     expect(tables.map((o) => o.kind === 'table' && o.table.rows.length)).toEqual([2]);
     expect(warnings).toEqual(['Equations made with Word\'s EQ fields were left out.']);

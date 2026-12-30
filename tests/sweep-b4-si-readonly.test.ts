@@ -243,9 +243,8 @@ describe('the Live Preview’s writes to the project', () => {
     mode.show(tab as never);
     await tick(50);
     const pv = await (mode as unknown as { livePreview(): Promise<{ api: { write(src: string, text: string, owner: unknown): Promise<void> } }> }).livePreview();
-    // (act says what went wrong and goes on; the preview is told it was not saved)
-    await expect(pv.api.write(frontSrc('general'), 'Placeholder text', p)).rejects.toThrow(/Not saved/);
-    expect(flashes.some((m) => /Disk full/.test(m))).toBe(true);
+    // (the preview is told it was not saved, and why: it keeps the text and says so)
+    await expect(pv.api.write(frontSrc('general'), 'Placeholder text', p)).rejects.toMatchObject({ isKept: true, message: 'Disk full' });
   });
 });
 

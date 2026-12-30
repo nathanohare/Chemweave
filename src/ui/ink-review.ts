@@ -12,7 +12,7 @@ import { canvasPngUrl } from '../render/canvas-url';
 import { resultPicture } from './import-review';
 import { Doc, type Contents } from '../model';
 import type { DocStyle } from '../style';
-import { addInfo } from './info-tip';
+import { addInfo, withInfo } from './info-tip';
 import { ask } from './ask';
 
 export interface InkReviewHost {
@@ -57,7 +57,9 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   const go = el('button', { type: 'button', className: 'primary', textContent: 'Send' });
   const all = el('button', { type: 'button', textContent: 'Select All', hidden: true });
   const none = el('button', { type: 'button', textContent: 'Deselect All', hidden: true });
-  d.append(title, status, list, el('p', { className: 'ask-buttons' }, all, none, el('span', { className: 'grow' }), cancel, go));
+  // (shown while a structure is checked and another read from the same ink isn't: that one can be a second reading of it, or a second structure drawn close to it, and only the person can tell)
+  const shared = el('input', { type: 'checkbox' }), sharedRow = el('label', { className: 'ask-row ask-check', hidden: true }, shared, withInfo(el('span', { textContent: 'Remove shared ink' }), 'For ink that a checked and an unchecked structure were both read from. On: it goes with the checked one. Off: it stays on the page.'));
+  d.append(title, status, list, sharedRow, el('p', { className: 'ask-buttons' }, all, none, el('span', { className: 'grow' }), cancel, go));
   let over = () => {};
   const closed = new Promise<void>((done) => { over = () => { asked++; d.remove(); done(); }; });
   // (it closes for a moment too while a result is being changed)
@@ -140,7 +142,7 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     else if (item.kind === 'text' && item.text.trim()) thing = { item, box };
     const cannot = thing ? h.cannot?.(item) ?? null : null;
     if (cannot) { problems.push(cannot); thing = null; }
-    if (rows!.some((r) => r !== row && r.item.kind === 'structure' && item.kind === 'structure' && r.item.marks.some((n) => item.marks.includes(n)))) problems.push('Read from the same ink as another structure: choose one.');
+    if (rows!.some((r) => r !== row && sameInk(r.item, item))) problems.push('Read from the same ink as another structure: check the right one, or both if the ink shows both.');
     if (item.kind === 'text' && rows!.some((r) => r !== row && r.item.kind === 'text' && r.item.marks.some((n) => item.marks.includes(n)))) problems.push('Read from the same ink as another text: check that they are not the same words twice.');
     if (thing && item.kind === 'text' && !made && rows!.some((r) => r.item.kind === 'structure' && r.item.marks.some((n) => item.marks.includes(n)))) problems.push('Written against a structure, so it may be drawn over it: check where it goes.');
     if (!item.sure && item.kind !== 'other' && !made) problems.push(item.note ? `The AI model is unsure: ${item.note}` : 'The AI model is unsure of this one.');
@@ -184,10 +186,14 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     if (got) { row.made = got; say(); await check(row); }
   }
 
+  /** The unchecked structures read from some of a row's ink. */
+  const twinsLeft = (row: Row): InkItem[] => rows!.filter((r) => r !== row && !r.tick.checked && sameInk(r.item, row.item)).map((r) => r.item);
+
   function counted(): void {
     if (!rows) return;
     const n = rows.filter((r) => r.tick.checked).length, waiting = rows.some((r) => r.busy);
     go.textContent = `Replace ${count(n, 'Item')}`;
+    sharedRow.hidden = !rows.some((r) => r.tick.checked && twinsLeft(r).length);
     go.disabled = !n || waiting;
     go.title = waiting ? 'Waiting for a structure to be checked' : n ? '' : 'Check what should replace its ink';
   }
@@ -217,15 +223,24 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     for (const r of rows) void check(r);
   }
 
-  const ticks = (on: boolean) => { for (const r of rows ?? []) { r.tick.checked = on && !r.tick.disabled; r.off = !on; } counted(); };
+  const ticks = (on: boolean) => { 
+    for (const r of rows ?? []) {
+      // (of two structures read from the same ink one is likely wrong: the one checked stays, else the first is; both only by hand)
+      const twin = on && !r.tick.checked && rows!.some((o) => o !== r && o.tick.checked && sameInk(o.item, r.item));
+      r.tick.checked = on && !r.tick.disabled && !twin;
+      r.off = !on;
+    }
+    counted();
+  };
   all.addEventListener('click', () => ticks(true));
   none.addEventListener('click', () => ticks(false));
   cancel.addEventListener('click', () => void leave());
   go.addEventListener('click', () => {
     if (!rows) { void send(); return; }
     const ticked = rows.filter((r) => r.tick.checked && r.thing), chosen = ticked.filter((r) => drawsSomething(r.thing!, h.style));
+    const gone = new Set(shared.checked && !sharedRow.hidden ? chosen.flatMap(twinsLeft) : []);
     // (the window stays open with what was read when it can't go in)
-    const why = !chosen.length && ticked.length ? 'Nothing would be drawn for what is checked, so the ink was left as it was.' : h.convert(chosen.map((r) => r.thing!), replacedInk(chosen.map((r) => r.item), rows.map((r) => r.item), marks));
+    const why = !chosen.length && ticked.length ? 'Nothing would be drawn for what is checked, so the ink was left as it was.' : h.convert(chosen.map((r) => r.thing!), replacedInk(chosen.map((r) => r.item), rows.map((r) => r.item).filter((i) => !gone.has(i)), marks));
     failed = why ?? '';
     if (why) say(); else d.close();
   });
@@ -235,6 +250,9 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   go.focus();
   return closed;
 }
+
+/** Two structures read from some of the same ink. */
+const sameInk = (a: InkItem, b: InkItem): boolean => a.kind === 'structure' && b.kind === 'structure' && a.marks.some((n) => b.marks.includes(n));
 
 /** Why to look at where an arrow goes; `own`: its lines could be told from what is near them. */
 const arrowDoubts = (item: InkItem & { kind: 'arrow' }, own: boolean): string[] => (!own ? ['Drawn too close to something else to tell its line apart: check where it goes.']

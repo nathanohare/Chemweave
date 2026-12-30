@@ -6,7 +6,8 @@
 import { addInfo } from './info-tip';
 import type { ReadResult } from '../recognise/reader';
 import type { Checked } from '../recognise/check';
-import type { Pixels } from '../recognise/picture';
+import { shrinkTo, type Pixels } from '../recognise/picture';
+import { unpacked, type KeptPicture } from './kept-pictures';
 import { recordPicture, pictureSvg } from '../render/picture';
 import type { Doc } from '../model';
 import { svgDataUrl } from '../io/xml';
@@ -15,7 +16,8 @@ import { canvasPngUrl } from '../render/canvas-url';
 export interface FoundPicture {
   /** Where it was found: "Page 3", or the file's name. */
   where: string;
-  pixels: Pixels;
+  /** Its pixels, or packed as a PNG where there are many (pictureKeeper). */
+  pixels: KeptPicture;
   /** For a PDF: the page it is on (from 1), and where on that page (in the page picture's pixels). */
   page?: number;
   box?: { x: number; y: number; w: number; h: number };
@@ -52,6 +54,8 @@ interface Row {
   gen: number;
   /** The newest reading or typed correction that has finished (or failed): when it is below `gen`, one is still running and the row's result is the older one. */
   settled?: number;
+  /** The picture's own reading, once asked for (not after it failed). */
+  first?: Promise<ReadResult>;
   /** A SMILES was typed for it: the background reading leaves it alone. */
   typed?: boolean;
   /** The reading asked for with the row's own button, while it runs: the background reading waits for it rather than taking its place. */
@@ -124,10 +128,19 @@ export function openReview(o: ReviewOptions): void {
   d.append(title, status, list, junkLabel,
     el('p', { className: 'ask-buttons' }, all, none, ...(aiAll ? [aiAll] : []), el('span', { className: 'grow' }), cancel, place));
 
+  const urls: string[] = [];
+  /** A picture as the row shows it, at most 150 pixels tall: not its whole size, which can be 2,000 pixels a side. */
+  const shownPicture = (p: KeptPicture): HTMLElement => {
+    if (!(p instanceof Blob)) return pixelsCanvas(shrinkTo(p, 800));
+    const url = URL.createObjectURL(p);
+    urls.push(url);
+    return el('img', { alt: '', draggable: false, loading: 'lazy', src: url });
+  };
   let closed = false;
-  const close = () => { closed = true; if (d.open) d.close(); d.remove(); };
+  const over = () => { closed = true; d.remove(); for (const u of urls.splice(0)) URL.revokeObjectURL(u); };
+  const close = () => { if (d.open) d.close(); over(); };
   const rows: Row[] = o.found.map((found) => {
-    const img = pixelsCanvas(found.pixels);
+    const img = shownPicture(found.pixels);
     img.className = 'import-picture';
     const tick = el('input', { type: 'checkbox', title: 'Place this structure' });
     tick.disabled = true;
@@ -311,6 +324,12 @@ export function openReview(o: ReviewOptions): void {
     count();
   }
 
+  /** The picture's own reading, asked for once: again while it is still coming (a correction typed and cleared meanwhile) it is the same one, and only a failed one is started afresh. */
+  function firstRead(row: Row): Promise<ReadResult> {
+    row.first ??= unpacked(row.found.pixels).then(o.read).catch((e) => { row.first = undefined; throw e; });
+    return row.first;
+  }
+
   async function readRow(row: Row, read: (p: Pixels) => Promise<ReadResult>): Promise<void> {
     row.out.textContent = 'Reading…';
     if (row.aiButton) row.aiButton.disabled = true;
@@ -323,7 +342,7 @@ export function openReview(o: ReviewOptions): void {
     const gen = ++row.gen;
     count();
     try {
-      const r = await read(row.found.pixels);
+      const r = await (read === o.read ? firstRead(row) : unpacked(row.found.pixels).then(read));
       if (!closed && row.gen === gen) {
         // (a box emptied while it was read holds no typing to keep: it takes the new reading's SMILES)
         const blank = !row.smiles.value.trim();
@@ -366,7 +385,7 @@ export function openReview(o: ReviewOptions): void {
     if (chosen.length) o.place(chosen);
   });
   cancel.addEventListener('click', close);
-  d.addEventListener('close', () => { closed = true; d.remove(); });
+  d.addEventListener('close', over);
   all.addEventListener('click', () => { for (const r of rows) { r.held = false; if (!r.tick.disabled && !r.el.hidden) r.tick.checked = true; } count(); });
   none.addEventListener('click', () => { for (const r of rows) { r.held = true; r.tick.checked = false; } count(); });
   aiAll?.addEventListener('click', async () => {

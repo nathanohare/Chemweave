@@ -137,6 +137,9 @@ export function refuseDropBehindWindow(e: DragEvent, root: ParentNode = document
 const modalWindows = (root: ParentNode): HTMLDialogElement[] =>
   [...root.querySelectorAll<HTMLDialogElement>('dialog[open]')].filter((d) => !d.classList.contains('embedded') && isModal(d));
 
+/** A modal question waits for its answer (not a tool's window that stays open beside the page). */
+export const questionOpen = (root: ParentNode = document): boolean => modalWindows(root).some((d) => d.classList.contains('ask'));
+
 /**
  * A drag is over the page behind the modal windows, or over a window's backdrop or frame, not
  * over what a window holds (where it may be on its way to a drop box): only then is it told that
@@ -167,15 +170,23 @@ export function keyBehindWindow(e: Event, root: ParentNode = document): boolean 
  */
 export function keyNotForPage(e: Event, parts = ''): boolean {
   const t = e.target;
+  // (the File view covers the page: with nothing focused, as after a click on a blank part of the title bar, the key isn't the page's either)
+  if (parts.includes('#backstage') && fileViewOpen()) return true;
   return (t instanceof Element && !!t.closest(parts ? `dialog, .guide-window, ${parts}` : 'dialog, .guide-window')) || keyBehindWindow(e);
+}
+
+/** Whether the File view covers the page. */
+export function fileViewOpen(): boolean {
+  const v = document.getElementById('backstage');
+  return !!v && !v.hidden;
 }
 
 /**
  * What floats over the page and has the keys while it is worked in: windows (each has the dialog role), the two panes that
- * keep their keys to themselves, note cards, notices and a slide show. Toolboxes and menus are not among them: they work on the page.
+ * keep their keys to themselves, note cards, notices, the Find and Replace bar of a document and a slide show. Toolboxes and menus are not among them: they work on the page.
  * tests/window-paste-2767.test.ts asks this of everything the style sheet floats.
  */
-export const FLOATING_WINDOW = 'dialog, [role="dialog"], [role="alertdialog"], .smart-pane:not(.docked), .diagram-pane, .sh-note-card, .op-note, .rb-live-palette, .keep-notices, .update-box, .present';
+export const FLOATING_WINDOW = 'dialog, [role="dialog"], [role="alertdialog"], .smart-pane:not(.docked), .diagram-pane, .sh-note-card, .op-note, .rb-live-palette, .keep-notices, .update-box, .present, .doc-find';
 
 /** Where the person last pressed or put the focus: in which floating window, or null for the page. `press` gave it, `was` is what it replaced. */
 interface WorkedIn { win: Element | null; press?: Event; was?: Element | null }

@@ -550,7 +550,7 @@ export function readMzml(text: string, most = MAX_UNPACKED_BYTES): ReportData {
   for (const g of elements(text, 'referenceableParamGroup')) { const id = attr(g.attrs, 'id'); if (id) groups.set(id, g.inner); }
   // (every array of the file unpacks out of one budget: a file of many arrays can't each take the most)
   const budget: UnpackBudget = { left: most };
-  const withGroups = (part: string): string => part + [...part.matchAll(/<(?:[\w.-]+:)?referenceableParamGroupRef\s[^>]*?\bref\s*=\s*["']([^"']+)["']/g)].map((m) => groups.get(m[1]) ?? '').join('');
+  const withGroups = (part: string): string => part + [...part.matchAll(/<(?:[\w.-]+:)?referenceableParamGroupRef\s[^<>]*?\bref\s*=\s*["']([^"']+)["']/g)].map((m) => groups.get(m[1]) ?? '').join('');
   for (const sp of elements(text, 'spectrum')) {
     const listAt = sp.inner.search(/<(?:[\w.-]+:)?binaryDataArrayList/);
     const own = listAt >= 0 ? sp.inner.slice(0, listAt) : sp.inner;
