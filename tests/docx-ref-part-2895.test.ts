@@ -18,7 +18,7 @@ const bm = (s: string) => `<w:bookmarkStart w:id="1" w:name="Mark"/>${s}<w:bookm
 /** What the reference shows is kept: as text, or as a field showing the whole line. */
 const kept = async (line: string, says: string): Promise<string> => {
   const { doc } = await readDocx(wordFile(`<w:p>${line}</w:p><w:p>${t('See ')}${fld('REF Mark \\h', says)}</w:p>`)), r = doc.runs[doc.runs.length - 1], o = r.obj === undefined ? undefined : doc.objects[r.obj];
-  return o ? `${o.kind} ${o.kind === 'field' ? o.code : ''}` : r.text.trimStart();
+  return o ? `${o.kind} ${o.kind === 'field' ? o.code : ''}` : r.text.split('\n').pop()!;
 };
 const FIELDS: [string, string][] = [['SEQ Appendix \\* ARABIC', '1'], ['STYLEREF 1', '1'], ['DOCPROPERTY Version', '1'], ['TITLE', 'Notes'], ['AUTHOR', 'Researcher'], ['REF Other', '1'], ['PAGE', '1']];
 
