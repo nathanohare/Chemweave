@@ -3347,7 +3347,7 @@ class DocxWriter {
       const text = bullet ? key.slice(1) || BULLETS[i % BULLETS.length] : sc.levels[i].text;
       // bullets that ordinary fonts may lack come from a symbol font; bullets are plain, numbers
       // take the paragraph's bold and italic (its style's, or its mark's: ParaStyle.numLook)
-      const font = bullet && /[✓➢★◆]/.test(text) ? 'Segoe UI Symbol' : normal.font;
+      const font = bullet && /[✓➢★◆❑❒❖☑➔]/.test(text) ? 'Segoe UI Symbol' : normal.font;
       return `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${xml(text)}"/><w:lvlJc w:val="left"/>` +
         `<w:pPr><w:ind w:left="${twips(left)}" w:hanging="${twips(hang)}"/></w:pPr><w:rPr>${fontsXml(font)}${bullet ? '<w:b w:val="0"/><w:i w:val="0"/>' : ''}</w:rPr></w:lvl>`;
     }).join('');

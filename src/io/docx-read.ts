@@ -3925,7 +3925,7 @@ class DocxReader {
     // result in that paragraph: kept in its place as Word had it, showing that result, not made a list
     // of paragraphs of its own (office sampler F-W-016)
     if (/^(TOC|INDEX|TOA)\b/i.test(ins) && !ctx.cell && !f.inner && this.plainResult(f, simple) && this.hasResultText(f, simple) && this.amidText(f, ctx, simple)) {
-      const id = this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text: '' }, f.shown ?? f.props);
+      const id = this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text: '' }, f.shown ?? f.props, true);
       if (id !== null) { f.kept = id; f.swallow = true; }
       return;
     }
@@ -3976,7 +3976,7 @@ class DocxReader {
     // the date, a document property, the file's name, a page number, a bookmark's page: fields of ours
     const fo = /^(PAGE)?REF\b/i.test(ins) ? null : parseFieldInstr(ins);
     if (fo && !ctx.cell) {
-      if (this.emitObject(ctx, fo, f.props) !== null) f.swallow = true;
+      if (this.emitObject(ctx, fo, f.props, true) !== null) f.swallow = true;
       return;
     }
     // (in a part embedded in another file: a citation and a bibliography stay the text they show there, as their references stay behind)

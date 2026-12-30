@@ -1207,19 +1207,24 @@ const signed = (s: string): string => s.replace(/\s+/g, ' ').trim().replace(/^([
 /** The text of a part of an equation, as mathText has it. */
 function flatMath(root: MathNode): string {
   // (a script or limit of more than one term in brackets: x^(n + 1) is not x^n + 1; a sign before or after one, a charge's or a power's, is part of it: Ca^2+, 10^−3)
+  // (and one with scripts of its own: x^(2^3) is not x^2^3)
   const term = (n: MathNode): string => {
     const s = signed(flat(n));
+    if (n.t === 'scr' || (n.t === 'row' && n.kids.some((k) => k.t === 'scr' && (k.sub || k.sup)))) return `(${s})`;
     // (x^(n+1) and e^(−Ea/RT), written with no spaces; not words with a hyphen, in-plane)
     return s.includes(' ') || /[^\s+\-−±/=(][+−=/]\S|[\dA-Z)]-\S|\S-[\dA-Z(]/.test(s) ? `(${s})` : s;
   };
   const limits = (sub?: MathNode, sup?: MathNode): string => `${sub ? `_${term(sub)}` : ''}${sup ? `^${term(sup)}` : ''}`;
+  // (what has scripts of its own, with nothing beside it)
+  const scripted = (n: MathNode): boolean => (n.t === 'row' && n.kids.length === 1 ? scripted(n.kids[0]) : n.t === 'scr' && !!(n.sub || n.sup));
   const flat = (n: MathNode): string => {
     switch (n.t) {
       case 'row': return n.kids.map(flat).join('');
       case 'sym': return n.style === 'op' ? ` ${n.s} ` : n.s;
       case 'space': return n.em >= 0.2 ? ' ' : '';
       case 'frac': return `(${flat(n.num)})/(${flat(n.den)})`;
-      case 'scr': return `${flat(n.base)}${limits(n.sub, n.sup)}`;
+      // (a power of what has scripts, (x^2)^3, in brackets)
+      case 'scr': return `${scripted(n.base) ? `(${flat(n.base)})` : flat(n.base)}${limits(n.sub, n.sup)}`;
       case 'sqrt': return `√${n.index ? `[${flat(n.index).trim()}]` : ''}(${flat(n.body)})`;
       case 'delim': return n.body.t === 'matrix' ? `${n.open}${flat(n.body).slice(1, -1)}${n.close}` : `${n.open}${flat(n.body)}${n.close}`;
       // (a space after limits: what is summed is not part of the upper one)

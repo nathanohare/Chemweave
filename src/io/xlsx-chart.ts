@@ -8,7 +8,7 @@ import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { customDash, dmlFraction } from './dml-color';
 import { COLOR_TURNS, groundScheme } from './chart-theme';
 import { drawingColour } from './xlsx-print';
-import { xml, xmlAttr, hex6, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
+import { xml, xmlAttr, hex6, szOf, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
 import { chartInk, MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, pieShareFormat, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
@@ -83,14 +83,14 @@ function titleParas(text: string, own: readonly TitleRun[] | undefined, sizePt: 
   for (const r of runs) {
     if (r.text === '\n') { paras.push(''); continue; }
     const base = r.sub ? ' baseline="-25000"' : r.sup ? ' baseline="30000"' : '';
-    paras[paras.length - 1] += `<a:r><a:rPr lang="en-US" sz="${Math.round(sizePt * 100)}" b="${(r.bold ?? bold) ? 1 : 0}"${r.italic ? ' i="1"' : ''}${r.underline ? ' u="sng"' : ''}${base}/><a:t>${xml(r.text)}</a:t></a:r>`;
+    paras[paras.length - 1] += `<a:r><a:rPr lang="en-US" sz="${szOf(sizePt)}" b="${(r.bold ?? bold) ? 1 : 0}"${r.italic ? ' i="1"' : ''}${r.underline ? ' u="sng"' : ''}${base}/><a:t>${xml(r.text)}</a:t></a:r>`;
   }
   return paras;
 }
 
 /** Text with k_{obs} and s^{-1} as runs set lower and higher, and a file's own looks kept (titleParas). */
 function richText(text: string, sizePt: number, bold = false, own?: readonly TitleRun[]): string {
-  const def = `<a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}" b="${bold ? 1 : 0}"/></a:pPr>`;
+  const def = `<a:pPr><a:defRPr sz="${szOf(sizePt)}" b="${bold ? 1 : 0}"/></a:pPr>`;
   return `<c:tx><c:rich><a:bodyPr/><a:lstStyle/>${titleParas(text, own, sizePt, bold).map((p) => `<a:p>${def}${p}</a:p>`).join('')}</c:rich></c:tx>`;
 }
 
@@ -353,7 +353,7 @@ export function chartXml(c: Chart, data: SeriesData[], inTheme = false): string 
     `<c:chart>${titleXml(c.title, c.titleSize ? c.titleSize * 0.75 : sizePt * 1.4, false, c.titleRuns)}${autoTitle === 'title' ? '<c:title><c:overlay val="0"/></c:title>' : ''}${v('autoTitleDeleted', !c.title && !autoTitle)}<c:plotArea><c:layout/>${plot}</c:plotArea>${legend}` +
     `${v('plotVisOnly', !c.showHidden)}${v('dispBlanksAs', 'gap')}</c:chart>` +
     `<c:spPr>${bg}${border}</c:spPr>` +
-    `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}">${fill(chartInk(c))}${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>` +
+    `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${szOf(sizePt)}">${fill(chartInk(c))}${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>` +
     `</c:chartSpace>`;
 }
 
@@ -361,7 +361,7 @@ export function chartXml(c: Chart, data: SeriesData[], inTheme = false): string 
 
 /** Text with sub- and superscripts, in a newer chart's own form. */
 function richEx(text: string, sizePt: number, own?: readonly TitleRun[]): string {
-  const def = `<a:pPr algn="ctr"><a:defRPr sz="${Math.round(sizePt * 100)}" b="0"/></a:pPr>`;
+  const def = `<a:pPr algn="ctr"><a:defRPr sz="${szOf(sizePt)}" b="0"/></a:pPr>`;
   return `<cx:tx><cx:rich><a:bodyPr rot="0" spcFirstLastPara="1" vertOverflow="ellipsis" vert="horz" wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr" anchorCtr="1"/><a:lstStyle/>${titleParas(text, own, sizePt, false).map((p) => `<a:p>${def}${p}</a:p>`).join('')}</cx:rich></cx:tx>`;
 }
 
@@ -414,7 +414,7 @@ export function chartExXml(c: Chart, data: SeriesData[], inTheme = false): strin
     `<cx:chartData>${blocks}</cx:chartData>` +
     `<cx:chart>${title(c.title, c.titleSize ? c.titleSize * 0.75 : sizePt * 1.4, c.titleRuns)}<cx:plotArea><cx:plotAreaRegion>${sers}</cx:plotAreaRegion>${axes}</cx:plotArea>${legend}</cx:chart>` +
     `<cx:spPr>${bg}${border}</cx:spPr>` +
-    `<cx:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}">${fill(chartInk(c))}${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></cx:txPr>` +
+    `<cx:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${szOf(sizePt)}">${fill(chartInk(c))}${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></cx:txPr>` +
     `</cx:chartSpace>`;
 }
 
