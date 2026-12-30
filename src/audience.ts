@@ -2,7 +2,7 @@
 // projector, moving on as the presenter clicks. Keys and clicks here go back to the presenter,
 // so the presenter's window always leads.
 
-import { axialStyle } from './chem/stereo';
+import { axialStyle, donorStereo } from './chem/stereo';
 import { stereoLook } from './chem/stereo-look';
 import './old-webkit';
 import { isTauri } from '@tauri-apps/api/core';
@@ -63,6 +63,7 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     // (its own window: the settings that say how stereo labels are written come with the slides)
     if (m.deck.stereo) {
       axialStyle.helicity = m.deck.stereo.helicity;
+      donorStereo.free = m.deck.stereo.freeDonors;
       stereoLook.parens = m.deck.stereo.parens;
       stereoLook.size = m.deck.stereo.size;
     }
