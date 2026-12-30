@@ -69,10 +69,10 @@ export class ColumnRoom {
     let last = c1 - 1 + Math.min(c2 - c1 + 1, Math.floor(this.left / n));
     this.left -= (last - c1 + 1) * n;
     if (last < c2) {
-      this.cut = true;
       const more = Math.max(0, Math.min(Math.min(c2, FIRST_COLS - 1) - last, Math.floor(this.firstLeft / n)));
       this.firstLeft -= more * n;
       last += more;
+      if (last < c2) this.cut = true;
     }
     this.taken += (last - c1 + 1) * n;
     return last;

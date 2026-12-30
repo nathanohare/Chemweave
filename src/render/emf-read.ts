@@ -544,11 +544,29 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   // measure it (their source is a device context); StretchDIBits and SetDIBitsToDevice count a bottom-up bitmap's rows from its bottom
   /** What bitmap records have made of one place, the last thing drawn: another there works on it (raster-op.ts). `at`: how long the picture was then. */
   let ground: (Ground & { place: string; w: number; h: number; clip: string | null; at: number }) | null = null;
+  /** What operations that take no bitmap have made of one place of the white page, before anything is drawn: a bitmap put there next is drawn on it. */
+  let page: (Ground & { place: string; clip: string | null }) | null = null;
   /** The brush's color, for an operation that takes it (a hatched one's as light as fill() shows it on white); null when there is none. */
   const brushColor = (): number[] | null => {
     if (s.brush.color === null) return null;
     const c = parseInt(s.brush.color.slice(1), 16);
     return [c >> 16, (c >> 8) & 255, c & 255].map((v) => Math.round(255 - (255 - v) * s.brush.opacity));
+  };
+  /** An operation that takes no bitmap but works on what is there (what is under it turned over, DSTINVERT; the brush XORed on, PATINVERT): on what the records before it made in the same place. On the white page nothing is drawn, but a bitmap put there next is drawn on what it left; over a drawing, which isn't known here, nothing. */
+  const onWhatIsThere = (place: M, op: number): void => {
+    if (pending) flush();
+    const key = mul(place, T).map(num).join(' ');
+    const under = ground && ground.at === body.length && ground.place === key && ground.clip === s.clip ? ground : null;
+    const r = rasterOp(op, brushColor());
+    if (r.idle || (!under && drawn)) return;
+    if (!under) {
+      if (page?.place !== key || page.clip !== s.clip) page = { rgba: new Uint8Array(4), blank: true, place: key, clip: s.clip };
+      combineAt(page, 0, r, page.rgba);
+      return;
+    }
+    if (!room(under.w * under.h)) return;
+    for (let i = 0; i < under.rgba.length; i += 4) combineAt(under, i, r, under.rgba);
+    body[body.length - 1] = `<image width="1" height="1" preserveAspectRatio="none" transform="matrix(${key})" href="data:image/png;base64,${base64(rgbaToPng(shownPixels(under), under.w, under.h))}"/>`;
   };
   /** Draw the bitmap `rgba` on `on` as a record with a mask does: its own operation where the mask is 1, the mask's where it is 0. False when the mask can't be read: then nothing is drawn, not all of it. */
   const masked = (on: Ground, rgba: Uint8Array, w: number, h: number, op: number, m: BlitMask, off: number, size: number): boolean => {
@@ -600,6 +618,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       else if (op === 0xff) fill(area, { color: '#ffffff', opacity: 1 });
       else if (op === 0xf0) fill(area);
       else if (op === 0x0f) { const c = brushColor(); if (c) fill(area, { color: `#${c.map((v) => (255 - v).toString(16).padStart(2, '0')).join('')}`, opacity: 1 }); }
+      else if (op !== 0xaa && noBitmap(op)) onWhatIsThere(place, op);
       return;
     }
     if (bmiOff + bmiSize > size || bitsOff + bitsSize > size) return;
@@ -664,6 +683,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         const key = mul(place, T).map(num).join(' ');
         const under = ground && ground.at === body.length && ground.place === key && ground.w === w && ground.h === h && ground.clip === s.clip ? ground : null;
         const on = under ?? { rgba: new Uint8Array(rgba.length), blank: !drawn, place: key, w, h, clip: s.clip, at: 0 };
+        if (!under && !drawn && page?.place === key && page.clip === s.clip) for (let i = 0; i < on.rgba.length; i += 4) on.rgba.set(page.rgba, i);
         // (its operation told by its own byte: a flag such as CAPTUREBLT may stand beside it)
         if (mask) { if (!masked(on, rgba, w, h, op, mask, off, size)) return; }
         // (copied over whatever is there: the bitmap itself)

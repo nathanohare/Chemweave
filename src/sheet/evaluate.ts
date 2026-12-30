@@ -225,7 +225,8 @@ function evalNode(n: Node, host: EvalHost): Arg {
     }
     case 'neg': { const a = evalNode(n.x, host), one = oneOfArray(a); return valueFrom(unary(a, (x) => -x), one); }
     case 'pct': { const a = evalNode(n.x, host), one = oneOfArray(a); return valueFrom(unary(a, (x) => x / 100), one); }
-    case 'at': return intersect(evalNode(n.x, host), host);
+    // (one value of an array is a value, no array of one)
+    case 'at': { const a = intersect(evalNode(n.x, host), host); if (given === 'array') given = undefined; return a; }
     case 'arr': return plain(array(n.rows.map((r) => r.map((x) => scalar(evalNode(x, host))))));
     case 'bin': {
       const l = evalNode(n.l, host), one = oneOfArray(l), r = evalNode(n.r, host), either = oneOfArray(r) || one;
@@ -874,9 +875,32 @@ function byLine(args: Arg[], byRow: boolean, host: EvalHost): Arg {
     const b: Block = { block: cells, h, w: wide, at: { r, c }, ...(from.sheet !== undefined ? { sheet: from.sheet } : {}) };
     return lambdaValue(f, [b], [rangeRef(from.sheet, { r1: r, c1: c, r2: r + h - 1, c2: c + wide - 1 })], host);
   };
-  if (byRow) return array(rows.map((r, i) => [part([r], i, 0)]));
   const w = rows[0]?.length ?? 0;
-  return array([Array.from({ length: w }, (_, j) => part(rows.map((r) => [r[j]]), 0, j))]);
+  const got = byRow ? array(rows.map((r, i) => [part([r], i, 0)])) : array([Array.from({ length: w }, (_, j) => part(rows.map((r) => [r[j]]), 0, j))]);
+  // (whole columns, or rows, are gone over as far as the cells in use: the lines after those are worked out when they are asked for)
+  const whole = isBlock(from) && (!from.array || !!from.beyond) && (byRow ? from.h >= MAX_ROWS && from.h > got.h : from.w >= MAX_COLS && from.w > got.w);
+  if (!whole) return got;
+  const known = new Map<number, Value>();
+  const line = (k: number): Value => {
+    let v = known.get(k);
+    if (v === undefined) {
+      v = byRow ? part([Array.from({ length: w }, (_, j) => at(from, k, j))], k, 0) : part(rows.map((_, i) => [at(from, i, k)]), 0, k);
+      if (known.size >= 4096) known.clear();
+      known.set(k, v);
+    }
+    return v;
+  };
+  // (one of those stands for all of them, unless the LAMBDA asks where it is)
+  const outer = placeAsked, held = byRow ? got.h : got.w;
+  let placed = false;
+  placeAsked = (r, axis) => {
+    outer?.(r, axis);
+    if (axis !== (byRow ? 'col' : 'row') && from.at && (byRow ? r.a.row === from.at.r + held : r.a.col === from.at.c + held)) placed = true;
+  };
+  try { line(held); } finally { placeAsked = outer; }
+  // (where it does, each would have to be worked out, a million of them, wide ones and one in another too: only those as far as the cells in use are, for the last row in use and the like)
+  if (placed) return got;
+  return { ...got, ...(byRow ? { h: from.h } : { w: from.w }), beyond: (i, j) => line(byRow ? i : j) };
 }
 
 /** Does argument k (from 0) of a function take one value (rather than a block of cells)? */

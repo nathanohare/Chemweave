@@ -392,7 +392,7 @@ export function parseAdduct(label: string): Adduct {
   if (pos !== mods.length) throw new ChemError(`Could not parse “${mods.slice(pos)}” in adduct “${label}”. Use plain formulas such as “+Na”, “+NH4”, or “-H2O”.`);
   const multimer = m[1] ? Number(m[1]) : 1;
   if (multimer === 0) throw new ChemError(`“${label}”: the number of M can't be 0 (use “[M+H]+” or “[2M+Na]+”).`);
-  const delta: Counts = new Map(), away: Counts = new Map();
+  const delta: Counts = new Map(), away: Counts = new Map(), said: { n: number; counts: Counts }[] = [];
   let lost = 0, others = 0;
   for (const p of pieces) {
     const n = p[2] ? Number(p[2]) : 1;
@@ -412,8 +412,14 @@ export function parseAdduct(label: string): Adduct {
       }
       return `[${superToPlain(mass)}${sym}]`;
     });
-    for (const [k, c] of labeledFormula(formula)) { delta.set(k, (delta.get(k) ?? 0) + n * c); if (n < 0) away.set(k, (away.get(k) ?? 0) - n * c); }
+    const counts = labeledFormula(formula);
+    for (const [k, c] of counts) delta.set(k, (delta.get(k) ?? 0) + n * c);
+    said.push({ n, counts });
   }
+  // (what is taken away but is only what another part brings without a proton, the NH3 of [M+NH4−NH3]+, is that part's own: no atom of
+  // the compound goes with it, as in chem/analysis.ts)
+  const passed = (n: number, bare: Counts): boolean => said.some((q) => q.n >= -n && q.counts.size === bare.size && [...q.counts].every(([k, c]) => c === (bare.get(k) ?? 0) + (k === 'H' ? 1 : 0)));
+  for (const { n, counts } of said) if (n < 0 && !passed(n, counts)) for (const [k, c] of counts) away.set(k, (away.get(k) ?? 0) - n * c);
   const z = (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1);
   if (z === 0) throw new ChemError(`“${label}”: the ion's charge can't be 0. Use e.g. “[M+H]+”, “[M-H]-” or “[M+2H]2+”.`);
   return { label: raisedMassNumbers(label), multimer, delta, lost: away, charge: z, radical: !!(m[3] || m[5] || m[7]) };

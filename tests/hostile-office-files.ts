@@ -26,6 +26,14 @@ export function wordOf(body: string): Uint8Array {
   });
 }
 export const docxBody = (body: string) => readDocx(wordOf(body));
+/** A Word file whose header is `head`. */
+export const docxHeader = (head: string) => readDocx(zipSync({
+  '[Content_Types].xml': u8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'),
+  '_rels/.rels': u8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}officeDocument" Target="word/document.xml"/></Relationships>`),
+  'word/_rels/document.xml.rels': u8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}header" Target="header1.xml"/></Relationships>`),
+  'word/document.xml': u8(`<?xml version="1.0"?><w:document ${W}><w:body><w:p><w:r><w:t>x</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId1"/></w:sectPr></w:body></w:document>`),
+  'word/header1.xml': u8(`<?xml version="1.0"?><w:hdr ${W}>${head}</w:hdr>`),
+}));
 /** The Supporting Information readers of a Word file (a source to check, and one to import): its error, when it has one, as a refusal. */
 export const siSourceDocxBody = (body: string) => { const s = readSourceDocx('example.docx', wordOf(body)); if (s.error) throw new Error(s.error); return s; };
 export const siImportDocxBody = (body: string) => { const s = readSiDocx('example.docx', wordOf(body)); if (s.error) throw new Error(s.error); return s; };
@@ -37,6 +45,10 @@ export function odtOf(body: string): Uint8Array {
   return zipFiles([['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false], ['content.xml', strToU8(content), true]]);
 }
 export const odtBody = (body: string) => readOdt(odtOf(body));
+/** An OpenDocument text whose header is `head`. */
+export const odtHeader = (head: string) => readOdt(zipFiles([['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+  ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${ODF}><office:body><office:text><text:p>x</text:p></office:text></office:body></office:document-content>`), true],
+  ['styles.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${ODF}><office:automatic-styles><style:page-layout style:name="pm1"/></office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1"><style:header>${head}</style:header></style:master-page></office:master-styles></office:document-styles>`), true]]));
 
 export const rtfText = (text: string) => readRtf(u8(text));
 
