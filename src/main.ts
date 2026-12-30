@@ -17947,7 +17947,7 @@ historyKeys.of = (e) => {
 };
 const slidesCovered = () => ws.active.mode === 'slides' && (sorterOn || notesView.shown) && !shows?.presenter.running && !shows?.presenterView.running;
 const inDocFind = (e: KeyboardEvent) => docActive() && !!(e.target as HTMLElement | null)?.closest?.('.doc-find');
-window.addEventListener('keydown', historyKeyHandler({ active: (e) => !keyNotForPage(e, '.menu, #backstage') && (ws.active.mode === 'si' || inDocFind(e) || slidesCovered()), fieldKeeps: (el, redo) => ws.active.mode === 'slides' || fieldKeepsUndo(el, redo), lookup: (c, e) => keymap.lookup('command', c, e), undo: () => undo(), redo: () => redo() }));
+window.addEventListener('keydown', historyKeyHandler({ active: (e) => !keyNotForPage(e, '.menu, #backstage') && (ws.active.mode === 'si' || inDocFind(e) || slidesCovered()), fieldKeeps: (el, redo) => ws.active.mode === 'slides' || fieldKeepsUndo(el, redo), lookup: (c, e) => keymap.lookup('command', c, e), undo: () => { commandRun('undo'); undo(); }, redo: () => { commandRun('redo'); redo(); } }));
 window.addEventListener('keyup', (e) => {
   if (e.key !== 'Alt') return;
   const alone = altAlone;
@@ -19155,7 +19155,7 @@ function appState(): AppState {
 /** Help > Copy Diagnostics: the version, computer and mode, then the newest part of the log, as a report has it (the whole log: Open Log Folder). */
 function diagnosticsText(): string {
   const about = Object.entries(feedback.about()).map(([k, v]) => `${k}: ${v}`).join('\n');
-  const log = forReport(tailOf(diagnostics.logText(), 20_000));
+  const log = tailOf(forReport(diagnostics.logText()), 20_000);
   return `Chemweave diagnostics\n${about}\n\n${log}`;
 }
 
