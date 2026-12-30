@@ -817,18 +817,17 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
     // (a structure's repeat brackets move with it, and so does a box or a pair of brackets drawn round it; outside review of #1285)
     const move = structureMover(doc), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
     const moveBoxes = stepBoxMover(doc, items, round);
-    const held = (it: Item): boolean => it.atoms.some((id) => locked.atoms.has(id)) || (it.caption !== undefined && locked.captions.has(it.caption)) || (it.shape !== undefined && !!doc.shapes.get(it.shape)?.locked);
     for (const [ref, d] of plan.shifts) {
       if (Math.hypot(d.x, d.y) < 1e-9) continue;
       const it = find(ref);
-      if (!it || held(it)) continue;
+      if (!it || isLockedItem(doc, locked, it)) continue;
       moveShapesRound(doc, round, it, d);
       moveTextBeside(doc, beside, it, d, (ref) => plan.shifts.has(ref) || locked.captions.has(Number(ref.slice(1))));
       if (it.atoms.length) move(it.atoms, d, () => atomsShiftedBy(find, plan.shifts, d));
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
     }
-    moveBoxes(plan.shifts, held);
+    moveBoxes(plan.shifts, (it) => isLockedItem(doc, locked, it));
     for (const [id, j] of plan.justify ?? []) if (doc.captions.has(id)) doc.updateCaption(id, { justify: j });
     const added = new Map<number, string[]>();
     for (const p of plan.plusses) {
