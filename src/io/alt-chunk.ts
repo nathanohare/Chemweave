@@ -43,9 +43,12 @@ function hasHtml(text: string, says?: ChunkSays): boolean {
 /** The most tags an embedded web page is read with (some 5 MB of markup). */
 const MAX_TAGS = 500_000;
 
+/** Whether an embedded part is a package (a zip file, by the four bytes one starts with), and not text that starts as one does. */
+export const isZip = (b: Uint8Array): boolean => b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4;
+
 /** An embedded part's text by what it holds (its name and stated type are often wrong), or null for a format not read here. */
 export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, warn: (w: string) => void, partial?: (what: 'pictures' | 'tables') => void, says?: ChunkSays): ChunkText | null {
-  if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4) return docx(bytes);
+  if (isZip(bytes)) return docx(bytes);
   const head = byteText(bytes.subarray(0, 2048)).replace(/^\u00ef\u00bb\u00bf/, '').trimStart();
   if (isRtf(bytes)) {
     const got = readRtf(bytes);

@@ -1716,7 +1716,7 @@ class DocxWriter {
   private bibliography(id: number, ps: ParaStyle, rev?: string): string {
     const t = this.t;
     const st = styleOf(t, undefined);
-    const entries = bibliography(t, this.gone);
+    const entries = bibliography(t, this.gone, id);
     const measure = documentMeasure((s, size, _f, style) => arialWidth(s, size, /bold/.test(style)));
     const hang = bibHang(entries.map((e) => e.label), st.size, st.font, measure);
     const base = runStyleOf(st);

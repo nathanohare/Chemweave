@@ -1863,6 +1863,8 @@ const MOST_IN_LABEL = 5000;
 const MOST_LABEL_WORDS = 2_000_000;
 /** The letters before a caption's number that a reference shows all the same: a label such as "Supplementary Figure S12". */
 const LEAST_IN_LABEL = 100;
+/** How much the references to captions show in all (fieldTexts). */
+interface LabelLimit { most: number; again?: ReadonlyMap<number, number>; reached?: boolean }
 
 /**
  * What each field shows: a caption's number counts the captions of its name before it (the
@@ -1872,10 +1874,11 @@ const LEAST_IN_LABEL = 100;
  * references it cites (in the order references are first cited).
  * Text the markup view leaves out (`gone`: deleted text in No Markup) takes no number, and is given none here;
  * a reference still shown to a caption left out keeps the text it has with everything counted, until the deletion is accepted.
- * `mostShown`: how many letters the references to captions show in all before those with a long text before their number are cut short.
+ * `limit`: how many letters the references to captions show in all before those with a long text before their number are cut short (`most`), and
+ * whether some are, or would be in another order (`reached`, set here); `again` = how many more references there are to the caption of one.
  * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles' | 'hf'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>, mostShown = MOST_LABEL_WORDS): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles' | 'hf'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>, limit: LabelLimit = { most: MOST_LABEL_WORDS }): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs, whole = t;
@@ -1926,7 +1929,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     const labels = new Map<number, string>(), shorts = new Map<number, string>(), lineAt = new Map<number, number>();
     // (each caption number's place, and the one before it)
     const before = new Map<number, number>();
-    let last = -1, line = 0, toShow = mostShown;
+    let last = -1, line = 0, toShow = limit.most, longest = LEAST_IN_LABEL;
     for (const i of places) {
       const x = objAt.get(i);
       if (x === undefined || t.objects[x]?.kind !== 'seq') continue;
@@ -1954,6 +1957,8 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       if (start === undefined) lineAt.set(target, (start = text.lastIndexOf('\n', target - 1) + 1));
       // (a short one is whole, however many there are)
       const short = target - start > Math.max(toShow, LEAST_IN_LABEL), known = short ? shorts : labels;
+      longest = Math.max(longest, target - start);
+      if (short) limit.reached = true;
       let label = known.get(target);
       if (label === undefined) {
         let again = false, room = short || toShow <= 0 ? LEAST_IN_LABEL : MOST_IN_LABEL, from = start;
@@ -1977,9 +1982,10 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
         // (gone through, whatever it shows)
         toShow -= Math.max(0, target - from - label.length);
       }
-      toShow -= label.length;
+      toShow -= label.length * (1 + (limit.again?.get(id) ?? 0));
       shown.set(id, label);
     }
+    if (toShow < longest) limit.reached = true;
   }
   // (citations in footnotes too, as note styles put them)
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
@@ -2003,8 +2009,16 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   return shown;
 }
 
-/** What each field shows, with every reference to a caption far into a long paragraph as it is past the limit, cut short: what a file saved here may say. */
-export const shortLabels = (t: Parameters<typeof fieldTexts>[0]): Map<number, string> => fieldTexts(t, undefined, undefined, undefined, undefined, 0);
+/**
+ * What each field shows, with every reference to a caption far into a long paragraph as it is past the limit, cut short: what a file saved
+ * here may say. Empty where the text does not reach the limit: nothing is cut then, and "Figure 1" is no label of a caption with
+ * a passage before it. `again`: as fieldTexts' limit has it.
+ */
+export function shortLabels(t: Parameters<typeof fieldTexts>[0], again?: ReadonlyMap<number, number>): Map<number, string> {
+  const limit: LabelLimit = { most: MOST_LABEL_WORDS, again };
+  fieldTexts(t, undefined, undefined, undefined, undefined, limit);
+  return limit.reached ? fieldTexts(t, undefined, undefined, undefined, undefined, { most: 0 }) : new Map();
+}
 
 /**
  * What each field shows in a saved file: as fieldTexts in the view shown (`gone`), and for the fields
