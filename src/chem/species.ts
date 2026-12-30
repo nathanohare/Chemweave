@@ -123,6 +123,9 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   // (O2− too, oxide as S2− is sulfide, though O2 is a species: superoxide has its 2 lowered; maintainer, 2026-12-23, #1753)
   m = /^([A-Z][a-z]?)(\d+)([+-])$/.exec(t);
   if (m && elementNumber(m[1]) !== undefined && (m[0] === 'O2-' || !SPECIES_BY_NAME.has(m[1] + m[2])) && !digitsCountAtoms(m[1], m[2] + m[3])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
+  // Ca+2, Fe+3: a metal alone with its sign first (Ac is acetyl)
+  m = /^([A-Z][a-z]?)\+([1-7])$/.exec(t);
+  if (m && m[1] !== 'Ac' && isMetal(elementNumber(m[1]) ?? 0)) return { body: m[1], charge: Number(m[2]) };
   // BF4−, NBu4+, N+ (a sign only; digits before it count atoms)
   const body = trimEndChars(t, '+-');
   if (body && body !== t) { const q = chargeOf(t.slice(body.length)); return Number.isNaN(q) ? null : { body: unbracket(body), charge: q }; }

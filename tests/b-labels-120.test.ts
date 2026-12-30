@@ -108,4 +108,11 @@ describe('warnings', () => {
   it.each(['MgEt3', 'Mg(Et)3', 'Mg(CH2SiMe3)2Cl', '(Me3SiCH2)MgCl2'])('%s has more groups than magnesium can hold', (label) => { expect(warned(label)).toContain('higher oxidation state'); });
   it.each(['MgCl2(THF)2', 'MgBr2(OEt2)', 'Mg(OTf)2', 'Ca(acac)2(THF)2', 'nBu2Mg', 'BaO2', 'Mg(en)2Cl2', 'Ca(en)3', 'Zn(en)3'])('%s has no warning', (label) => { expect(warned(label)).toBe(''); });
   it('three chlorides on magnesium may be an ion', () => { expect(warned('MgCl3')).toContain('add its charge'); });
+  it('a charge set beside the label leaves that warning', () => { expect(warned('Mo(N)2Cl2', -2)).toContain('a halogen is joined to'); });
+});
+
+describe('an ion in text with its sign first', () => {
+  // no source needed: a metal's symbol with the size of its charge after the sign says what Ca2+ says
+  it.each([['Ca+2', 'Ca2+'], ['Fe+3', 'Fe3+'], ['Na+1', 'Na+'], ['Pr+3', 'Pr3+']])('%s is read as %s', (typed, usual) => { const read = readSpecies(typed); expect(read?.charge).toBe(readSpecies(usual)?.charge); expect(read?.charge).toBeGreaterThan(0); expect(read?.body).toBe(readSpecies(usual)?.body); });
+  it.each(['C+2', 'Cl-2', 'Ca+22', 'Ac+1'])('%s is no such ion', (typed) => { expect(readSpecies(typed)).toBeNull(); });
 });

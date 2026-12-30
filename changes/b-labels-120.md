@@ -17,3 +17,4 @@ Fixed: Canvas: TrBF4, DIGLYME and OHC-C6H4-Br are read.
 Fixed: Canvas: PhN2 with a + beside it no longer has a warning about too many bonds.
 Fixed: Canvas: a complex saved with a halogen on a ligand's nitrogen, sulfur or sulfonate, such as Mo(N)2Cl2 or Pd(C6H4-4-SO3)Br, has a warning.
 Fixed: Canvas: magnesium with more groups than it can hold, such as MgEt3, has a warning.
+Fixed: Canvas: an ion typed in a text box with its sign first, Ca+2 or Fe+3, is read as Ca2+ or Fe3+ is.
