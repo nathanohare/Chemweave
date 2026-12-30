@@ -54,7 +54,7 @@ import {
   type FromPicture,
 } from '../document/document';
 import { asLinked, linkedHf, linkedInFile, samePaper, withKeptFirst } from '../document/sections';
-import { OneSize, onlyWithoutNumber, sizeKind } from '../document/hf-bodies';
+import { OneSize, sizeKind, withoutNumberOnce } from '../document/hf-bodies';
 import { markedInside, parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
 import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, CellRoom, TableFit, WORD_MAX_COLS } from '../table';
@@ -6026,7 +6026,7 @@ class DocxReader {
         const moved = !!f.page && (elsewhere(f.page) || f.page.zone !== part.page?.zone || f.page.prefix !== part.page.prefix);
         if (moved) f.rich = true;
         const alike = titlePg && fp && bodies[kind] && !f.page ? bodyOf(fp) : null;
-        if (alike && onlyWithoutNumber(alike, bodies[kind]!, this.objects)) unnumbered.push([`first${Kind}`, alike]);
+        if (alike && this.onlyWithoutNumber(alike, bodies[kind]!, this.objects)) unnumbered.push([`first${Kind}`, alike]);
         else if (fp && f.rich) { bodies[`first${Kind}`] = bodyOf(fp); firstUsed = true; }
         // (the other pages' text without its number, as written here for a first page only without
         // its number: that, not a first page of its own)
@@ -6132,6 +6132,7 @@ class DocxReader {
   }
   private hfParts = new Map<string, HfPart>();
 
+  private onlyWithoutNumber = withoutNumberOnce();
   private readHfPart(root: Element): HfPart {
     const zones: [string, string, string] = ['', '', ''];
     let rich = false;

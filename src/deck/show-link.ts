@@ -9,7 +9,7 @@ import { Deck, type LayoutId, type Master, type SlideSize, type SlideHF } from '
 import type { Anim, Transition } from './animation';
 import type { Background } from './background';
 import type { CanvasData } from './canvas';
-import { axialStyle } from '../chem/stereo';
+import { axialStyle, donorStereo } from '../chem/stereo';
 import { stereoLook } from '../chem/stereo-look';
 import type { Played } from './playback';
 import { docsBehind } from './behind';
@@ -100,7 +100,7 @@ export interface DeckData {
   /** How the show plays, as the presenter's player does (Set Up Show): its slides in order, without animations, by its timings. */
   play?: { order: number[] | null; noAnimation: boolean; useTimings: boolean; noNarration?: boolean };
   /** How stereo labels are written (Settings ▸ Structure Drawing), as in the presenter's window. */
-  stereo?: { helicity: boolean; parens: boolean; size: number };
+  stereo?: { helicity: boolean; freeDonors: boolean; parens: boolean; size: number };
 }
 
 export type ShowMessage =
@@ -135,7 +135,7 @@ export function deckData(deck: Deck, play?: DeckData['play']): DeckData {
     ...(deck.settings.refs ? { refs: structuredClone(deck.settings.refs) } : {}),
     ...(deck.settings.firstNumber !== undefined ? { firstNumber: deck.settings.firstNumber } : {}),
     ...(play ? { play } : {}),
-    stereo: { helicity: axialStyle.helicity, ...stereoLook },
+    stereo: { helicity: axialStyle.helicity, freeDonors: donorStereo.free, ...stereoLook },
   };
 }
 

@@ -999,6 +999,8 @@ export function copyUnderMerge(s: Sheet, f: AdvancedFilter & { copyTo: { row: nu
   return coveredMerges(s, { r1: row, c1: col, r2: row + pass.length, c2: col + f.list.c2 - f.list.c1 }, (i, j) => holds(rows[i], f.list.c1 + j))[0] ?? null;
 }
 
+/** Said when merged cells keep a block from being sorted. */
+export const SORT_MERGED = 'These cells can’t be sorted because some of them are merged. Unmerge them first (Home ▸ Merge).';
 /** What a paste that leaves a merged cell as it is says. */
 export const underMergeText = (m: Range): string => `${rangeName(m)} is merged, so values pasted there would be hidden. Unmerge it first (Home ▸ Merge), or use Paste.`;
 

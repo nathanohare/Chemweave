@@ -1060,6 +1060,9 @@ function readTags(RDKit: any, molblock: string, skip: readonly number[]): Stereo
 
 // ------------------------------------------------------------------ what a label says
 
+/** R and S at a phosphorus, sulfur or the like that gives its lone pair to a metal or boron: with that atom as its fourth group, or `free`, as the ligand's on its own (Edit ▸ Settings). */
+export const donorStereo = { free: false };
+
 /** How axial chirality is written: Ra/Sa, or as helicity P/M (Edit ▸ Settings). */
 export const axialStyle = { helicity: false };
 

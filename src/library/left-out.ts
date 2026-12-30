@@ -20,6 +20,24 @@ export const stoppedBy = (was: string, now: string): string => (!was || (engineI
 /** Why the engine gave no answer for several, from its words for one. */
 export const missedThem = (stopped: string): string => (!engineIsDown(stopped) ? 'the chemistry engine stopped or took too long on them. It was restarted and works for everything else.' : stopped);
 
+/** Why structures of a drawing to search for couldn't be: each reason there is, for they can be different ones. */
+const searchReasons = (x: LeftOut, stopped: string): string[] => [...(x.missed ? [stopped] : []), ...(x.unread ? ['Check the valences.'] : []), ...(x.long ? [TOO_LONG_SEARCH] : [])];
+
+/** What is said when nothing of a drawing to search for could be read. */
+export function noneToSearch(x: LeftOut): string {
+  const why = [...(x.stopped ? [x.stopped] : []), ...(x.long ? [TOO_LONG_SEARCH] : [])];
+  if (!why.length) return 'The structure couldn\'t be read (check its valences).';
+  return [...why, ...(x.unread ? ['The rest couldn\'t be read (check the valences).'] : [])].join(' ');
+}
+
+/** What is said when some of a drawing's structures are searched for and others couldn't be read; undefined when all were. */
+export function leftOfSearch(x: LeftOut): string | undefined {
+  const out = (x.missed ?? 0) + (x.unread ?? 0) + (x.long ?? 0);
+  if (!out) return undefined;
+  const reasons = searchReasons(x, x.stopped && engineIsDown(x.stopped) ? x.stopped : `The chemistry engine stopped or took too long on ${out === 1 ? 'it' : x.missed === 1 ? 'one' : x.missed}. It was restarted and works for everything else.`);
+  return [`${out === 1 ? 'One structure in the drawing' : `${out} structures in the drawing`} couldn't be read, so the search is of the rest.`, ...reasons].join(' ');
+}
+
 /** A sentence for each reason structures were left out; none when all were read. */
 export function leftOutNotes(x: LeftOut): string[] {
   const n = (k: number) => (k === 1 ? '1 structure wasn\'t added' : `${k} structures weren't added`);

@@ -428,7 +428,7 @@ describe('a drawing with something wrong with it', () => {
     const at = main.indexOf('async function doneCellStructure(');
     const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const flash = vi.fn(), finish = vi.fn();
-    const run = (problem: () => string | null) => (new Function('cellEdit', 'place', 'doc', 'flash', 'overlay', 'finishCellStructure', `${js}; return doneCellStructure();`) as (...a: unknown[]) => Promise<void>)({ problem }, null, { contents: () => ({}) }, flash, { focus: () => {} }, finish);
+    const run = (problem: () => string | null) => (new Function('cellEdit', 'place', 'doc', 'flash', 'overlay', 'finishCellStructure', 'labelsAllowDone', 'editor', `${js}; return doneCellStructure();`) as (...a: unknown[]) => Promise<void>)({ problem }, null, { contents: () => ({}) }, flash, { focus: () => {} }, finish, async () => true, { closeCaption: () => {} });
     await run(() => 'Wrong');
     expect([flash.mock.calls[0][0], finish.mock.calls.length]).toEqual(['Wrong', 0]);
     await run(() => null);

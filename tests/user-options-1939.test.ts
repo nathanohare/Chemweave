@@ -374,7 +374,7 @@ describe('stereo labels without parentheses, and their size', () => {
     axialStyle.helicity = true;
     const d = Deck.blank(new Doc());
     d.attach();
-    expect(deckData(d).stereo).toEqual({ helicity: true, parens: false, size: 90 });
+    expect(deckData(d).stereo).toEqual({ helicity: true, freeDonors: false, parens: false, size: 90 });
   });
 });
 
