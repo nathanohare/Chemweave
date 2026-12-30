@@ -5,8 +5,10 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { countElectrons } from '../src/chem/electrons';
+import { oneBondSmiles } from '../src/chem/expand';
 import { labelGraph } from '../src/chem/labels';
 import { toMolfile } from '../src/chem/molfile';
+import { ionCharge } from '../src/chem/species';
 import { atomWarnings } from '../src/chem/warnings';
 import { Doc } from '../src/model';
 
@@ -120,4 +122,36 @@ describe('two halves, germylenes and counts', () => {
   it.each([['((Me3Si)2N)2Ge', 'C[Si](C)(C)N([Ge]N([Si](C)(C)C)[Si](C)(C)C)[Si](C)(C)C'], ['((Me3Si)2CH)2Ge', 'C[Si](C)(C)C([Ge]C([Si](C)(C)C)[Si](C)(C)C)[Si](C)(C)C'], ['Ge(NMe2)2', 'CN(C)[Ge]N(C)C'], ['Ge(OtBu)2', 'CC(C)(C)O[Ge]OC(C)(C)C']])('%s has no hydrogens on its germanium', (label, smiles) => { reads(label, smiles); });
   // Cp2TiCl2 has 16 electrons and Ti(IV); (dppf)PdCl2 16 and Pd(II): Elschenbroich, Organometallics, 3rd ed., the 18-electron rule and its exceptions
   it.each([['Cl2TiCp2', 'Ti(4) 16'], ['Cl2ZrCp2', 'Zr(4) 16'], ['Cl2Pddppf', 'Pd(2) 16'], ['Cl2Nidppp', 'Ni(2) 16'], ['((Me3Si)2N)2Sn', 'Sn(2) 6']])('%s is counted', (label, start) => { expect(count(label).startsWith(start)).toBe(true); });
+});
+
+describe('diphosphines, scorpionates, carbenes and charges', () => {
+  // no source needed: the ligand's own structure, as its text says it
+  it.each([['PdPtBu2CH2PtBu2Cl2', 1], ['Pd(PtBu2CH2PtBu2)Cl2', 1], ['Pd(PtBu2(CH2)3PtBu2)Cl2', 3], ['Pd(tBu2PCH2PtBu2)Cl2', 1], ['Pd(tBu2PCH2CH2PtBu2)Cl2', 2], ['Pd(tBu2P(CH2)3PtBu2)Cl2', 3], ['(tBu2PCH2PtBu2)PdCl2', 1]])('%s has a diphosphine and no platinum', (label, n) => {
+    reads(label, `Cl[Pd]Cl.CC(C)(C)P(${'C'.repeat(n)}P(C(C)(C)C)C(C)(C)C)C(C)(C)C`);
+  });
+  // no source needed: the names of the same ligands
+  it.each([['Pd(Ph2PCH2PPh2)Cl2', 'Pd(dppm)Cl2'], ['[Rh(Ph2PCH2CH2PPh2)2]BF4', '[Rh(dppe)2]BF4'], ['Pd(Cy2PCH2CH2PCy2)Cl2', 'Pd(dcpe)Cl2']])('%s is %s', (label, named) => { same(label, named); });
+  // no source needed: a platinum with two butyls stays one
+  it('PtBu2(PPh3)2 is a platinum', () => { expect(saved('PtBu2(PPh3)2')).toContain('[Pt]'); });
+  // no source needed: the same salt with no brackets, and hydridotris(pyrazolyl)borate beside a cation
+  it('scorpionate salts in square brackets are read', () => {
+    expect(saved('K[TpMo(CO)3]')).toBe(saved('KTpMo(CO)3'));
+    for (const label of ['K[TpMo(CO)3]', 'Na[TpMo(CO)3]', 'K[Tp*Mo(CO)3]', '[TpRu(MeCN)3]PF6', '[Et4N][TpW(CO)3]']) { expect(warned(label)).toBe(''); expect(saved(label)).toMatch(/\[BH-\]/); }
+  });
+  // no source needed: the same carbene with it beside the metal
+  it.each([['RuCl2(PCy3)2(=CPh2)', 'Ru(=CPh2)Cl2(PCy3)2'], ['W(CO)5(=CPh2)', 'W(=CPh2)(CO)5'], ['(CO)5W(=CPh2)', 'W(=CPh2)(CO)5'], ['Cr(CO)5(=C(OMe)Ph)', 'Cr(=C(OMe)Ph)(CO)5']])('%s is %s', (label, full) => { same(label, full); });
+  // no source needed: titanium(IV), as Cp′2TiCl2
+  it("Cl2TiCp'2 is counted", () => { expect(count("Cl2TiCp'2")).toBe(count("Cp'2TiCl2")); });
+  // no source needed: a sulfonic acid is a stronger acid than a phosphine
+  it('a − beside PPh2C6H4SO3 is on its sulfonate', () => { reads('PPh2C6H4SO3', 'c1ccccc1P(c1ccccc1)c1ccc(cc1)S(=O)(=O)[O-]', -1); expect(saved('PPh2C6H4SO3', -1, -46)).toContain('[O-]'); });
+  it('a salt with both charges typed is neutral', () => {
+    for (const label of ['CH3CO2−Na+', 'CH3CO2−NH4+', 'CH3CO2Na']) { const { doc, id } = drawn(label); expect([label, ionCharge(doc.atoms.get(id)!, doc)]).toEqual([label, 0]); }
+    const { doc, id } = drawn('NMe4+'); expect(ionCharge(doc.atoms.get(id)!, doc)).toBe(1);
+  });
+  // no source needed: the + on the ammonium's nitrogen
+  it.each(['N3CH2CH2NH3', 'N3CH2CH2NMe3', 'O2NCH2CH2NH3', 'N3C6H4NH3', 'CH(NO2)CH2NMe3'])('Expand Label puts the + of %s on its ammonium', (label) => {
+    const { doc, id } = drawn(label, 1), out = oneBondSmiles(doc, doc.atoms.get(id)!)!;
+    expect(canonical(out)).toMatch(/\[NH3\+\]|\[N\+\]\(C\)|C\[N\+\]\(/);
+    expect(canonical(out)).not.toBe('refused');
+  });
 });

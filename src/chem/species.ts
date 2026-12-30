@@ -22,7 +22,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { openGroup, atomLabelGraph, isChelated, isDiol, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
+import { cationYlidene, openGroup, atomLabelGraph, isChelated, isDiol, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
 import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
@@ -33,7 +33,7 @@ import { isCondition, isStepResult, reagentPieces, type ReagentPiece } from './s
 import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 import { visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
-import { besideSpelled } from './label-respell';
+import { besideSpelled, wholeByText } from './label-respell';
 import { trimEndChars } from '../text/space-runs';
 
 export interface Species {
@@ -460,12 +460,14 @@ function readFormula(body: string, written: number, complex = false): Species | 
   const label = body + (ion ? '' : written > 0 ? '+' : written < 0 ? '-' : '');
   // (three or four oxides with ligands after them, [MoO3(Cl)2]2−: with its charge, which leaves the metal room for those)
   const oxides = ion ? oxideIon(label, ion) : null;
-  let g = oxides ?? labelGraph(label, 0);
+  let g = oxides ?? labelGraph(ion === 1 ? cationYlidene(label) : label, 0);
   if (g && ion) g = sideOnOxygen(g);
   if (!g || g.atoms.some((a) => a.dummy)) return null;
   // (a complex ion's metal has the bonds its charge gives it, Zn(OH)4 2−)
   // (not the iron of a dppf, which has its own charge; and one metal only: which of two has the charge isn't said)
-  const metals = complex ? g.atoms.flatMap((a, i) => (isMetal(a.z) && !a.charge ? [i] : [])) : [0];
+  // (but the metal beside a tris(pyrazolyl)borate, TpMo(CO)3, has the + of its boron's −)
+  const scorpionate = g.atoms.some((a) => a.z === 5 && a.charge === -1) && !netCharge(g);
+  const metals = complex ? g.atoms.flatMap((a, i) => (isMetal(a.z) && (!a.charge || (scorpionate && a.charge === 1)) ? [i] : [])) : [0];
   if (metals.length !== 1) return null;
   const center = metals[0];
   const over = oxides ? [] : labelOverValent(label, 0).filter((o) => !ion || o.atom !== center);
@@ -1166,7 +1168,11 @@ export function allSpecies(doc: Doc, m: Measure = plainMeasure(doc)): PlacedSpec
 export function ionCharge(a: Atom, doc?: Doc): number {
   if (!a.label) return atomCharge(a);
   if (!a.group) {
-    const g = atomCharge(a) ? null : labelGraph(a.label), alone = !a.isotope && !a.radical && (!doc || onContactsOnly(doc, a.id));
+    const alone = !a.isotope && !a.radical && (!doc || onContactsOnly(doc, a.id));
+    // (a salt with both its charges typed, CH3CO2−Na+, whose last + is not the whole label's)
+    const salt = alone && !a.charge && /[+⁺]$/.test(a.label.trim()) && /[-−⁻]/.test(a.label) && wholeByText(a.label.trim()) ? labelGraph(a.label.trim(), 0) : null;
+    if (salt) return netCharge(salt);
+    const g = atomCharge(a) ? null : labelGraph(a.label);
     // (DBUH and HDMAP with no + typed, the protonated bases)
     const read = alone && !atomCharge(a) && ABBREVIATED_CATIONS.has(a.label.trim()) ? readSpecies(a.label, { fragments: true }) : null;
     if (read && abbreviatedCation(a.label, read)) return netCharge(read.graph);
