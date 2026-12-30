@@ -80,7 +80,7 @@ describe('ROW of a whole column', () => {
 describe('a formula that nests or reaches very far', () => {
   it('with thousands of terms in a SUMIF leaves the other formulas their values', () => {
     const { put, get } = book({ A1: '5', B1: '=A1*2' });
-    put({ C1: `=SUMIF(A1:A3,">0",A1:A3)+SUM(${Array.from({ length: 4000 }, () => '1').join('+')})` });
+    put({ C1: `=SUMIF(A1:A3,">0",A1:A3)+SUM(${Array.from({ length: 20_000 }, () => '1').join('+')})` });
     expect(get('B1')).toBe(10);
     put({ A1: '6' });
     expect(get('B1')).toBe(12);
@@ -106,9 +106,13 @@ describe('a formula that nests or reaches very far', () => {
   it('that can’t spill is told so before its cells are filled out', () => {
     const { put, get } = book({ B1: '1', CV30001: '1' });
     put({ B2: '5' });
-    const t = took(() => put({ A1: '=B1:CV30001' }));
+    // (each row filled out is added to a list of them)
+    const push = vi.spyOn(Array.prototype, 'push');
+    put({ A1: '=B1:CV30001' });
+    const added = push.mock.calls.length;
+    push.mockRestore();
     expect(code(get('A1'))).toBe('#SPILL!');
-    expect(t).toBeLessThan(1500);
+    expect(added).toBeLessThan(10_000);
   }, 30_000);
 });
 
@@ -130,13 +134,14 @@ describe('formatting a large block over rows and columns with their own formatti
   it('goes by the parts that differ', () => {
     const { wb, s } = book();
     wb.edit('Color', () => {
-      for (let i = 0; i < 3000; i++) { s.setRowStyle(i, { bold: true }); s.setColStyle(i, { italic: true }); }
+      for (let i = 0; i < 8000; i++) { s.setRowStyle(i, { bold: true }); s.setColStyle(i, { italic: true }); }
     });
-    const t = took(() => wb.edit('Fill', () => s.patchStyle({ r1: 0, c1: 0, r2: 5000, c2: 5000 }, { fill: '#ffff00' })));
-    expect(t).toBeLessThan(3000);
+    const t = took(() => wb.edit('Fill', () => s.patchStyle({ r1: 0, c1: 0, r2: 9000, c2: 9000 }, { fill: '#ffff00' })));
+    // (72 million cells: under a tenth of a second by parts, seconds one by one)
+    expect(t).toBeLessThan(500);
     expect(s.styleAt(10, 10)).toMatchObject({ bold: true, fill: '#ffff00' });
-    expect(s.styleAt(4000, 10)).toMatchObject({ italic: true, fill: '#ffff00' });
-    expect(s.styleAt(4000, 4000)?.italic).toBeUndefined();
+    expect(s.styleAt(8500, 10)).toMatchObject({ italic: true, fill: '#ffff00' });
+    expect(s.styleAt(8500, 8500)?.italic).toBeUndefined();
   }, 60_000);
 });
 
