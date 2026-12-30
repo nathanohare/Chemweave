@@ -383,8 +383,8 @@ export class SheetCharts {
   async copyPicture(): Promise<void> {
     const c = this.chart;
     if (!c) return;
-    const p = this.pictureOf(c);
-    this.host.flash(await copyPictureItems(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }, p.canvas, p.dpi, 'Save as Picture').catch((e: unknown) => `Could not copy: ${String(e)}`));
+    const p = this.pictureOf(c), fewer = p.dpi < 299 ? ` At ${Math.round(p.dpi)} dpi, the most for a chart this big.` : '';
+    this.host.flash(await copyPictureItems(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }, p.canvas, p.dpi, 'Save as Picture').then((m) => m + fewer).catch((e: unknown) => `Could not copy: ${String(e)}`));
   }
 
   async copySvg(): Promise<void> {
@@ -411,10 +411,10 @@ export class SheetCharts {
     const type = svg ? SVG : PICTURE;
     const name = `${(plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
     await saveCopy(name, type, async (where) => {
-      const asked = Math.max(72, Math.min(1200, Number(got.dpi) || 300)), p = this.pictureOf(c, asked, numbers);
-      const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : pngWithDpi(new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer()), p.dpi);
+      const asked = Math.max(72, Math.min(1200, Number(got.dpi) || 300)), p = svg ? null : this.pictureOf(c, asked, numbers);
+      const data = !p ? itemsToSvg(chartItems(c, numbers), { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : pngWithDpi(new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer()), p.dpi);
       await writeFile(where.ref, where.name, data, type);
-      this.host.flash(`Saved ${where.name}${!svg && p.dpi < asked - 1 ? ` at ${Math.round(p.dpi)} dpi (the most for a chart this big)` : ''}.`);
+      this.host.flash(`Saved ${where.name}${p && p.dpi < asked - 1 ? ` at ${Math.round(p.dpi)} dpi (the most for a chart this big)` : ''}.`);
     }, (e) => { throw e; });
   }
 

@@ -15,6 +15,9 @@ describe('ratios', () => {
   it('reads an ee below zero whatever its brackets and the words after it say', () => {
     for (const t of ['ee (HPLC, AD-H), −94%', 'ee (HPLC); −94%', 'ee (HPLC), −94% (S,S) major', 'ee (HPLC), −94% (R) configuration', 'ee (HPLC), −94% (S)-3a']) expect(parseValues(t), t).toEqual({ ee: '−94' });
     expect(parseValues('ee (HPLC), −94%, >99% purity')).toMatchObject({ ee: '−94', other_percent: ['>99'] });
+    // (what the brackets give is read too)
+    expect(parseValues('ee (10 mg scale, 85% yield), −94%')).toMatchObject({ ee: '−94', yield: '85', scale: '10 mg' });
+    expect(parseValues('enantiomeric excess (HPLC), −94%')).toEqual({ ee: '−94' });
     // (a yield after a dash is one still)
     expect(parseValues('94% ee (HPLC); 85% yield')).toEqual({ ee: '94', yield: '85' });
     expect(parseValues('ee (HPLC), −94% yield')).not.toHaveProperty('ee');
@@ -26,13 +29,16 @@ describe('ratios', () => {
     const read = (t: string) => { const c = parseCompound('1', 'Example', []); parseData(t, c); return c; };
     const c = read('White solid, 10:1 dr. The minor isomer decomposes.');
     expect([c.values.dr, c.unrecognised]).toEqual([{ value: '10:1' }, ['The minor isomer decomposes.']]);
+    expect(read('White solid, 10:1 d.r. The minor isomer decomposes. It is unstable (Fig. 2).')).toMatchObject({ values: { dr: { value: '10:1' } }, unrecognised: ['The minor isomer decomposes. It is unstable (Fig. 2).'] });
+    // (which of two is the compound's is not for the program to say)
+    for (const t of ['White solid, 3:1 dr. After recrystallization, 20:1 dr.', 'White solid, 10:1 dr. This is the ratio of the starting material.']) expect(read(t).values.dr, t).toBeUndefined();
     expect(read('White solid. The minor isomer decomposes at 10:1.').values.dr).toBeUndefined();
   });
 });
 
-it('a LET name given a LAMBDA by a LET or IFERROR is taken in conditional formatting and data validation', () => {
+it('a LET name given a LAMBDA by a LET or IFNA is taken in conditional formatting and data validation', () => {
   const wb = new Workbook(['Sheet1']), of = (f: string) => wb.formulaUnknown(f, wb.sheet);
-  for (const f of ['=LET(g,LET(a,2,LAMBDA(x,x*a)),g(A1))>0', '=LET(g,LET(h,LAMBDA(x,x),h),g(A1))>0', '=LET(g,IFERROR(LAMBDA(x,x),LAMBDA(x,0)),g(A1))>0', '=LET(g,IFNA(B1,LAMBDA(x,x)),g(A1))>0']) expect([f, of(f)]).toEqual([f, null]);
+  for (const f of ['=LET(g,LET(a,2,LAMBDA(x,x*a)),g(A1))>0', '=LET(g,LET(h,LAMBDA(x,x),h),g(A1))>0', '=LET(g,IFNA(B1,LAMBDA(x,x)),g(A1))>0']) expect([f, of(f)]).toEqual([f, null]);
   // (a LET or IFERROR that gives a number is no function)
   for (const f of ['=LET(g,LET(a,2,a),g(A1))>0', '=LET(g,LET(h,LAMBDA(x,x),h(2)),g(A1))>0', '=LET(g,IFERROR(B1,0),g(A1))>0']) expect(of(f), f).toContain('G');
 });

@@ -1802,8 +1802,10 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     if (dr?.value.value && !dr.left) { values.dr = dr.value; pushAll(into.unrecognised, own.parts); }
     else {
       // ("10:1 dr. The minor isomer decomposes.": the sentence after it is kept as text)
-      const said = sentencesOf(strip(rest)), first = said.length > 1 && !('dr' in values) ? withoutAnother(said[0]) : null, alone = first && drNow(first);
-      if (first && alone?.value.value && !alone.left) { values.dr = alone.value; pushAll(into.unrecognised, [...first.parts, said.slice(1).join(' ')]); }
+      // (not where what follows names another ratio, "3:1 dr. After recrystallization, 20:1 dr.": which is the compound's is for the person to say)
+      const all = strip(rest), head = /^[^.]{0,80}(?:\.\d[^.]{0,80}){0,4}\bd\.\s?r\.(?=\s[A-Z])/.exec(all)?.[0] ?? sentencesOf(all)[0], after = lstrip(all.slice(head.length), ' .');
+      const first = after && !('dr' in values) && !/\d\s?:\s?\d|(?:^|[^A-Za-z])(?:dr|d\.\s?r\.|ratio|diastereo[a-z]{0,20})(?![A-Za-z])/i.test(after) ? withoutAnother(head) : null, alone = first && drNow(first);
+      if (first && alone?.value.value && !alone.left) { values.dr = alone.value; pushAll(into.unrecognised, [...first.parts, after]); }
       else if (strip(rest, ' .;,')) into.unrecognised.push(strip(rest));
     }
   }

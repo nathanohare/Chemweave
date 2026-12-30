@@ -73,7 +73,7 @@ const PATTERNS: [string, string, true?][] = [
   ['ee', String.raw`\b${EE}\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   // ("ee (HPLC, AD-H), −94% (S,S) major", as MINUS_AFTER_NOTE leaves it: whatever its brackets and what comes after it say)
   ['ee', String.raw`(?:\b${EE}|enantiomeric\s+excess)\s?\((?:[^()]|\([^()]{0,40}\)){1,160}\)(?:\s?\[[a-h]\])?=(?<v>[<>≥≤]?-${NUM})\s*%${NOT_NAMED}`],
-  ['ee', String.raw`enantiomeric\s+excess(?:\s+of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
+  ['ee', String.raw`enantiomeric\s+excess(?:\s+of|=)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   // (a minus with a space after it, "ee = − 94%", only after "=", ":" or "of": in "ee – 94%" it can be a dash)
   ['ee', String.raw`(?:\b${EE}\s*(?:[=:]|of)|enantiomeric\s+excess\s+of)\s*(?<v>[<>≥≤]?\s*-\s${NUM})\s*%`],
   // (after such a dash the number is the ee's still, never a yield; a true minus, U+2212, is one there too: normalizeValues)
@@ -88,7 +88,7 @@ const PATTERNS: [string, string, true?][] = [
   ['rr', String.raw`(?<v>${RATIO})\s*(?:r\.?r\.?|rr)\b`],
   ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*(?:[=:]|of\b)?\s*(?<v>${RATIO})`],
   ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*/\s*Z|Z\s*/\s*E)\b`],
-  ['ez', String.raw`\b(?:E\s*/\s*Z|Z\s*/\s*E)(?:\s+ratio)?\s*(?:[=:]|of\b)?\s*(?<v>${RATIO})`],
+  ['ez', String.raw`\b(?:E\s*/\s*Z|Z\s*/\s*E)(?:\s+ratios?)?\s*(?:[=:]|of\b)?\s*(?<v>${RATIO})`],
   ['conversion', String.raw`(?<v>${NUM})\s*%\s*conv(?:ersion|\.)?`],
   ['conversion', String.raw`\bconv(?:ersion|\.)?\s*(?:\(%\))?\s*[=:]?\s*(?<v>${NUM})\s*%`],
   // ("85% yield by NMR", "85% yield (19F NMR)": the yield of the reaction mixture, not the isolated one. "By HPLC" alone
@@ -367,7 +367,9 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
       // (only after the first NMR yield, the one kept: a later one, and its bracket, is another product's)
       if (key === 'yield_nmr' && !('yield_nmr' in found)) own = isolated.get(/\s/.test(t[end] ?? '') ? end + 1 : end);
       if (!(key in found)) found[key] = v;
-      take(m.index, m.index + m[0].length);
+      // (what the brackets between an ee's label and its number say is read too: "ee (10 mg scale, 85% yield), −94%")
+      const noted = key === 'ee' ? m[0].lastIndexOf(')=') + 1 : 0;
+      take(m.index + noted, m.index + m[0].length);
     }
   }
   // ("95% NMR yield (85% isolated)": the bracket is the yield, where no other is given)
