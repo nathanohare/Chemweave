@@ -1,0 +1,41 @@
+// A compound's report file on a drive that stopped answering (coordinators #2893): what waits for its reports goes on without
+// it, and the file is there once it has been read. Made-up files.
+import { describe, expect, it, vi } from 'vitest';
+import type { SiFolder } from '../src/si/folder';
+import { forgetReports, readReportFile } from '../src/si/report-files';
+
+describe('a report file that is never read', () => {
+  it('does not keep the others waiting for good, and is used once it has been read', async () => {
+    forgetReports();
+    vi.useFakeTimers();
+    try {
+      let go = (): void => {};
+      const folder = {
+        where: 'x', entries: async () => ['a.csv', 'b.csv'].map((name) => ({ name, folder: false, size: 30, modified: '1' })),
+        readBytes: (path: string) => new Promise<Uint8Array>((done) => { const give = (): void => done(new TextEncoder().encode('m/z,intensity\n100.1,5\n')); if (path.endsWith('a.csv')) go = give; else give(); }),
+      } as unknown as SiFolder;
+      const all = Promise.all(['a.csv', 'b.csv'].map((n) => readReportFile(folder, 'hrms', n)));
+      let ended = false;
+      void all.then(() => { ended = true; });
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(ended).toBe(true);
+      const [a, b] = await all;
+      expect([a.readable, b.readable]).toEqual([false, true]);
+      expect(a.message).toContain('a.csv could not be opened just now');
+      go();
+      await vi.advanceTimersByTimeAsync(10);
+      folder.readBytes = () => new Promise(() => {});
+      expect((await readReportFile(folder, 'hrms', 'a.csv')).readable).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+  it('nor does a folder that never lists its files', async () => {
+    vi.useFakeTimers();
+    try {
+      const folder = { where: 'y', entries: () => new Promise(() => {}), readBytes: async () => null } as unknown as SiFolder;
+      let ended = false;
+      void readReportFile(folder, 'hrms', 'c.csv').then(() => { ended = true; });
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(ended).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+});

@@ -4,6 +4,7 @@
 // read in a background worker; and what was read is remembered until the file changes (its size
 // or time), so the SI page and the compiled SI read each file once.
 
+import { inTime } from '../keep/store';
 import type { SiFolder } from './folder';
 import { notOpened, readReport, readReportBytes, reportWithoutReading, type PdfText, type ReportData, type ReportFileInfo } from './ms-reports';
 import type { ReportRequest, ReportResponse } from '../worker/ms-report-worker';
@@ -84,6 +85,8 @@ const MOST_AT_ONCE = 64 * 1024 * 1024;
 const UNKNOWN_SIZE = 16 * 1024 * 1024;
 /** How long a file keeps others waiting, in ms: one on a drive that stopped answering doesn't hold up the rest for good. */
 const MOST_WAIT = 20_000;
+/** How long a file may take, in ms, before what waits for it goes on without it (a drive that stopped answering never does). It is read to its end all the same, and remembered for the next time. */
+const MOST_READ = 60_000;
 let taken = 0;
 const inLine: { size: number; go: () => void }[] = [];
 
@@ -119,7 +122,7 @@ export function forgetReports(): void { cache.clear(); }
  * gives them); a file that can't be opened just now is tried again next time.
  */
 export async function readReportFile(folder: SiFolder, dir: string, name: string, pdfText?: PdfText): Promise<ReportData> {
-  const listing = await folder.entries(dir).catch(() => []);
+  const listing = await inTime(folder.entries(dir), MOST_READ, '').catch(() => []);
   const entry = listing.find((e) => e.name === name) ?? listing.find((e) => e.name.toLowerCase() === name.toLowerCase());
   // (the file as the folder names it: found whatever its case, it is read by that name)
   const path = dir ? `${dir}/${entry?.name ?? name}` : entry?.name ?? name;
@@ -129,11 +132,11 @@ export async function readReportFile(folder: SiFolder, dir: string, name: string
     const hit = key !== null ? cache.get(key) : undefined;
     if (hit) { cache.delete(key!); cache.set(key!, hit); return hit; }
     const info: ReportFileInfo = { size: entry.size ?? null, folder: entry.folder };
-    if (entry.folder) info.children = (await folder.entries(path).catch(() => [])).map((e) => e.name);
+    if (entry.folder) info.children = (await inTime(folder.entries(path), MOST_READ, '').catch(() => [])).map((e) => e.name);
     const known = reportWithoutReading(name, info);
     if (known) return remember(key, known);
   }
-  return withRoom(entry?.size ?? UNKNOWN_SIZE, () => readNow(folder, path, name, key, !!entry, pdfText));
+  return withRoom(entry?.size ?? UNKNOWN_SIZE, () => inTime(readNow(folder, path, name, key, !!entry, pdfText), MOST_READ, '').catch(() => notOpened(name, 'no answer in a minute')));
 }
 
 async function readNow(folder: SiFolder, path: string, name: string, key: string | null, isListed: boolean, pdfText?: PdfText): Promise<ReportData> {
