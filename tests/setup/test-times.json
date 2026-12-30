@@ -1959,7 +1959,7 @@
   "tests/print-windows.test.ts": 0.1,
   "tests/privacy-check.test.ts": 0,
   "tests/pubchem-record-solutions.test.ts": 0,
-  "tests/pubchem-solution-values.test.ts": 62.3,
+  "tests/pubchem-solution-values.test.ts": 0.5,
   "tests/pubchem.test.ts": 4.6,
   "tests/push-electrons-layout.test.ts": 0.2,
   "tests/push-electrons.test.ts": 0.4,

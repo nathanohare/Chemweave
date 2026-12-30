@@ -119,5 +119,5 @@ export default defineConfig({
   // give the same answer on a computer in any time zone. A test about time zones sets its own.
   // The real-file suites (tests/real-files.ts) are counted when skipped, and the count printed at the end.
   // (vitest.config.ts adds the test sequencer, so the app's builds never load tests/)
-  test: { env: { TZ: 'UTC' }, clearMocks: false, globalSetup: ['tests/setup/real-files-summary.ts'] },
+  test: { env: { TZ: 'UTC' }, clearMocks: false, globalSetup: ['tests/setup/real-files-summary.ts'], setupFiles: ['tests/setup/quiet-spelling.ts'] },
 });
