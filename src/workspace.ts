@@ -282,6 +282,10 @@ export interface WorkspaceHooks {
     flush(tab: Tab): Promise<boolean | void>;
     /** Whether a save of the project waits for a drive that has not answered for a long time. */
     stuck?(tab: Tab): boolean;
+    /** What to say of a save of it that hasn't ended: where its changes are meanwhile. */
+    slowNote?(tab: Tab): string;
+    /** Whether the person is being asked whose version of something in the project stays (another program changed it too). */
+    asking?(tab: Tab): boolean;
     /** The person chose not to save a project's changes as it closes (so they aren't offered for recovery). */
     discarded(tab: Tab): void;
     /** Don't Save was chosen for it as the window closes (the other tabs still to be asked about): an AutoSave under way stops before it replaces the file. */
@@ -1921,7 +1925,7 @@ export class Workspace {
     if (heir) { this.drop(tab, heir); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
     // (or, when its place doesn't answer, nothing says that all of it is saved: asked about; while whose version of something stays is asked, that comes first)
-    if (tab.mode === 'si' && this.hooks.si) { const late = await this.hooks.si.flush(tab); this.noteChange(tab); if (late && questionOpen()) return false; if (late) tab.dirty = true; }
+    if (tab.mode === 'si' && this.hooks.si) { if (!(await this.siWritten(tab))) return false; }
     // (asked again when changed while it was saved: the save keeps the tab marked unsaved then)
     while (tab.dirty && this.tabs.includes(tab)) {
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
@@ -1934,11 +1938,19 @@ export class Workspace {
       if (this.heldTyping()) return false;
       // (a split screen canvas: a caption typed there while it saved is finished there, so it is counted)
       this.leavePaneOf(tab);
-      if (tab.mode === 'si' && this.hooks.si) await this.hooks.si.flush(tab);
-      if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
+      if (tab.mode === 'si' && this.hooks.si) { if (!(await this.siWritten(tab))) return false; } else if (tab === this.active || tab === this.pane) this.noteChange(tab);
     }
     if (!this.tabs.includes(tab)) return true;
     this.drop(tab);
+    return true;
+  }
+
+  /** What is typed in an SI project is written, before its tab closes: one that couldn't be leaves it unsaved. False: a question about it is open, and its answer comes first. */
+  private async siWritten(tab: Tab): Promise<boolean> {
+    const late = await this.hooks.si!.flush(tab);
+    this.noteChange(tab);
+    if (this.hooks.si!.asking?.(tab) || (late && questionOpen())) return false;
+    if (late) tab.dirty = true;
     return true;
   }
 
@@ -2033,11 +2045,16 @@ export class Workspace {
         let asked = false;
         for (const t of [...this.tabs]) {
           if (!t.dirty || t.windowOf || discard.includes(t)) continue;
+          // (a project's own question that is open already is answered first, with its tab in front, where its answer is saved)
+          const held = this.tabs.find((x) => x !== t && !discard.includes(x) && this.hooks.si?.asking?.(x));
+          if (held) { if (held !== this.active) this.activate(held); return false; }
           this.activate(t);
           const answer = await askSaveChanges(t.name);
           asked = true;
           if (answer === 'cancel') return false;
           if (answer === 'save' && !(await this.saveToClose(t))) return false;
+          // (a question that came up in that save is answered first, with its tab in front: no other tab's goes over it)
+          if (answer === 'save' && this.hooks.si?.asking?.(t)) return false;
           if (answer === 'discard') { discard.push(t); this.discardedTabs.add(t); marks.set(t, mark(t)); if (t.mode === 'si') this.hooks.si?.stopAutoSave?.(t); }
         }
         // a save still being written (AutoSave's, or one started just before) is finished before the
@@ -2055,10 +2072,13 @@ export class Workspace {
           for (const t of projects) this.noteChange(t);
           // (what couldn't be written is asked about, as closing the tab does)
           const lacking = projects.filter((t, i) => late[i] && this.tabs.includes(t) && !discard.includes(t));
-          if (lacking.length && questionOpen()) return false;
+          // (a question about one, which came up in its save too, is answered first)
+          const held = projects.find((t) => this.tabs.includes(t) && !discard.includes(t) && si.asking?.(t));
+          if (held && held !== this.active) this.activate(held);
+          if (held || (lacking.length && questionOpen())) return false;
           for (const t of lacking) t.dirty = true;
         }
-        this.noteChange(this.active);
+        if (this.active.mode !== 'si') this.noteChange(this.active);
         // (one changed since Don't Save was chosen for it is asked about again)
         const askAgain = () => {
           for (let i = discard.length - 1; i >= 0; i--) {
@@ -2154,7 +2174,7 @@ export class Workspace {
   private async saveToClose(tab: Tab): Promise<boolean> {
     if (tab.mode !== 'si') return this.save(tab);
     const saved = await unlessStuck(this.save(tab), () => !!this.hooks.si?.stuck?.(tab));
-    if (saved === null) this.hooks.flash(siSlowNote(tab.name), 12000);
+    if (saved === null) this.hooks.flash(this.hooks.si?.slowNote?.(tab) ?? siSlowNote(tab.name), 12000);
     return !!saved;
   }
 
@@ -2549,11 +2569,13 @@ export class Workspace {
         if ((ext === 'xlsx' || ext === 'xlsm') && VALUES_FILES.has(extensionOf(tab.name)) && excelLimitNote(tab.book) && this.hooks.excelLimit && !(await this.hooks.excelLimit(name))) return false;
       }
       const go = (await this.hooks.beforeWrite?.(tab, ref, name, how)) ?? 'go';
-      // (Save Workspace's save of a tab closed with Don't Save meanwhile)
-      if (go === 'stop' || (this.quiet && this.discardedTabs.has(tab))) return false;
+      if (go === 'stop') return false;
       if (go === 'save-as') return 'save-as';
+      // (from here on the file counts as being written, until this save says it is over: writeTo)
       going.on = true;
       going.to = ref;
+      // (Save Workspace's save of a tab closed with Don't Save meanwhile)
+      if (this.quiet && this.discardedTabs.has(tab)) return false;
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       // a drawing on a fixed page is moved back onto it first: that move is saved, so it leaves nothing unsaved
       // (changes made before it are counted first, so only the move itself goes uncounted)

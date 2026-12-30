@@ -86,6 +86,7 @@ import { lookAround } from './si-look';
 import { KEEP_TAGS, SiRichBox, htmlFor, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
+import { asPrinted, pictureMime } from '../render/images';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
 import { SiXrayPage } from './si-xray';
 import { SiAttachmentPage } from './si-attachment';
@@ -2670,8 +2671,12 @@ export class SiMode {
   /** How many changes made to a project could not be written to its folder: more after `saved` than before it, and a save made then lacks one. */
   failures(p: SiProject): number { return this.kept(p).failed; }
 
+  /** Whether something typed in a project's Live Preview could not be written to its folder, and is only on the page. */
+  unwritten(p: SiProject): boolean { return !!this.preview?.unwritten(p); }
+
   /** A project's tab closed: what was kept for it goes. */
   closed(p: SiProject): void {
+    this.preview?.closed(p);
     // (nothing of a project that is closed is reviewed any more: a retry that is waiting its turn gives up)
     this.review?.share(p, null);
     const k = this.keptOf.get(p);
@@ -4853,7 +4858,7 @@ export class SiMode {
         const bytes = await p.folder.readBytes(path).catch(() => null);
         if (!bytes) return null;
         if (mime) {
-          const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
+          const shown = await asPrinted(bytes, pictureMime(path, bytes) ?? mime), url = URL.createObjectURL(new Blob([shown.bytes as BlobPart], { type: shown.mime }));
           // (given back when the project closes, or its files change: forgetThumbs)
           if (this.keptOf.get(p) === k && k.thumbs.get(path) === got) k.urls.push(url); else { URL.revokeObjectURL(url); return null; }
           return url;
@@ -5746,7 +5751,8 @@ export class SiMode {
       hoverSource: (src) => this.lightOnPage(src),
       goToSource: (src) => this.goToSource(src),
       labelOf: (src) => this.sourceLabel(src),
-      read: async (src, owner) => { try { return (await sourceAccess(asProject(owner), src)?.read()) ?? null; } catch (e) { throw stillToSave(e); } },
+      // (read before what was typed is written: one that can't be read leaves the change out of a save made now)
+      read: async (src, owner) => { try { return (await sourceAccess(asProject(owner), src)?.read()) ?? null; } catch (e) { this.kept(asProject(owner)).failed++; throw stillToSave(e); } },
       write: async (src, text, owner, was) => {
         const p = asProject(owner);
         const a = sourceAccess(p, src);
@@ -7106,7 +7112,7 @@ export class SiMode {
         // typed in a box of it that can't be saved now either)
         if (this.triedAgain.has(f)) {
           const later = stillToSave(e);
-          if (later instanceof NotSavedYet) { this.triedAgain.set(f, later); k.stale = true; return; }
+          if (later instanceof NotSavedYet) { this.triedAgain.set(f, later); k.stale = true; k.failed++; return; }
         }
         // (typed in a box, and changed by another program too: the person says whose stays, the page showing what is saved)
         if (e instanceof ChangedOutsideError && this.project === p && p.revision === rev && !p.readOnly && (typed || from || isStructureFile(e.path))) {
@@ -7184,11 +7190,18 @@ export class SiMode {
   }
 
   /** Whether the person is being asked whose version stays (asked once at a time). */
-  private isAsking = false;
+  private asked: SiProject | null = null;
+  /** Whether the person is being asked whose version of something in the project stays. */
+  isAskingOf(p: SiProject): boolean { return this.asked === p; }
   /** Something typed here was changed by another program too, and not saved: whose version stays is the person's to say. Cancel: what was typed in a text stays in its box, unsaved (`isText`); a field shows what is saved. */
   private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void, isText = true): void {
-    if (this.isAsking) { this.host.flash(e.message, 8000); return; }
-    this.isAsking = true;
+    // (said, not answered: the next save of it is refused again, and asks)
+    if (this.asked) {
+      p.asking(e);
+      this.host.flash(`Another program changed ${e.path} too, so your change was not saved. Answer the question that is open first. ${isText ? 'You are asked about this change at the next save.' : 'Then make this change again to be asked about it.'}`, 8000);
+      return;
+    }
+    this.asked = p;
     p.asking(e);
     const cancel = isText ? 'Cancel saves nothing for now; you are asked again at the next save.' : 'Cancel leaves the other version.';
     void (e.unreadable
@@ -7197,8 +7210,7 @@ export class SiMode {
       ], 'cancel', `File: ${e.path}. Replace the File saves it as this project has it, with your change; what the other program changed in it is lost (Undo brings the file back). ${isText ? cancel : 'Cancel saves nothing.'}`)
       : askChoice<'cancel' | 'theirs' | 'mine'>('Changed by Another Program', 'What you changed here was also changed in the project’s folder by another program since it was read. Whose version do you want to keep?', [
         { value: 'cancel', label: 'Cancel' }, { value: 'theirs', label: 'Use the Other Version' }, { value: 'mine', label: 'Keep Mine', primary: true, careful: true },
-      ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).then((pick) => {
-      this.isAsking = false;
+      ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).finally(() => { this.asked = null; }).then((pick) => {
       // (Cancel in a field leaves the other version too)
       if (pick === 'theirs' || (pick === 'cancel' && !isText)) p.takeTheirs(e);
       if (this.project !== p || pick === 'cancel') return;

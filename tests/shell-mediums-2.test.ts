@@ -518,7 +518,7 @@ describe('high-severity app fixes (set app)', () => {
     const wrote = vi.fn();
     const save = run<(tab: unknown, how: string, as: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
       siWebStates: new Map([[p, st]]), flash: () => {}, siWebSaveName: () => st.name, canSaveBack: () => true,
-      mayWrite: () => new Promise<boolean>((r) => { allow = r; }),
+      webStampSoon: async () => ({ now: null, missing: false }), mayWrite: () => new Promise<boolean>((r) => { allow = r; }),
       siMode: { saved: async () => { wrote(); } }, stampOf: async () => { wrote(); return null; },
     });
     const autosave = save(tab, 'autosaved', false);

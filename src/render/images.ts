@@ -414,6 +414,25 @@ export function shownDpi(b: Uint8Array, mime: string): { x: number; y: number } 
 }
 
 /**
+ * A picture to show on the screen with the proportions it is printed with: one whose resolution across and down differ, so its pixels aren't
+ * square, is drawn again with square ones (no longer than 2000); any other, or one that can't be drawn, is given back as it is.
+ */
+export async function asPrinted(bytes: Uint8Array, mime: string): Promise<{ bytes: Uint8Array; mime: string }> {
+  const dpi = shownDpi(bytes, mime), px = dpi && Math.abs(dpi.x / dpi.y - 1) > 0.005 ? imageSize(bytes, mime) : null, as = { bytes, mime };
+  if (!dpi || !px || !(px.w > 0 && px.h > 0)) return as;
+  const least = Math.min(dpi.x, dpi.y), w = (px.w * least) / dpi.x, h = (px.h * least) / dpi.y, k = Math.min(1, 2000 / Math.max(w, h));
+  try {
+    const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }), { imageOrientation: 'from-image' }), canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * k));
+    canvas.height = Math.max(1, Math.round(h * k));
+    canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    bmp.close();
+    const blob = await new Promise<Blob | null>((ok) => { canvas.toBlob(ok, 'image/png'); });
+    return blob ? { bytes: new Uint8Array(await blob.arrayBuffer()), mime: 'image/png' } : as;
+  } catch { return as; }
+}
+
+/**
  * What a picture's header says, read once for each file: a document can show one picture in thousands of places, and finding
  * a PNG's chunks (or the size of an SVG past a long comment) goes through megabytes.
  */
