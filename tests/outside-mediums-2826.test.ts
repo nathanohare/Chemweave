@@ -96,6 +96,7 @@ describe('a vapor pressure’s range', () => {
 describe('a diol or oxalate on boron, silicon or phosphorus', () => {
   it('closes its rings where the charge is set beside the label', () => {
     for (const [label, charge, text] of [['B(cat)2', -1, 'B(cat)2-'], ['PF2(ox)2', -1, 'PF2(ox)2-'], ['P(cat)3', -1, 'P(cat)3-'], ['B(C2O4)2', -1, 'B(C2O4)2-'], ['BF2(ox)', -1, 'BF2(ox)-'], ['PhSi(cat)2', -1, 'PhSi(cat)2-'], ['Si(cat)2Ph', -1, 'PhSi(cat)2-'], ['MeSi(cat)2', -1, 'MeSi(cat)2-']] as const) expect([label, typed(label, charge)]).toEqual([label, typed(text)]);
+    // (no source needed: the label's own formula drawn out, three catecholates each on silicon by both O atoms)
     expect(typed('Si(cat)3', -2)).toBe(canon('[Si-2]123(Oc4ccccc4O1)(Oc1ccccc1O2)Oc1ccccc1O3'));
   });
 });
@@ -111,6 +112,7 @@ describe('a ring written with (CH2CH2)2', () => {
     ]) expect([label, typed(label, 0, true)]).toEqual([label, canon(smiles)]);
   });
   it('is none on a chain or a dialkylamine', () => {
+    // (no source needed: the label's own letters drawn out as the chain they spell)
     expect(typed('H2N(CH2CH2)2N', 0, true)).toBe(canon('NCCCCNCCl'));
     for (const label of ['H2N(CH2CH2)2N', 'CH3(CH2CH2)2N', 'HO(CH2CH2)2N']) expect([label, /\d/.test(typed(label, 0, true))]).toEqual([label, false]);
     // (an isocyanate at the end of a chain stays one: only a ring's NCO is its N and a carbonyl)
