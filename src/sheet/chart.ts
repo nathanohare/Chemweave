@@ -632,12 +632,14 @@ const noCatAxis = (k: ChartKind): boolean => k === 'pie' || hasLevels(k);
 
 /** What a chart's text is drawn in on a light background. */
 export const CHART_TEXT = '#404040';
-/** The color of a chart's text: dark gray, or white where that shows better on its background (by WCAG 2.2's contrast ratio). A see-through one is taken as light. */
+/** The color of a chart's text: dark gray, or white where that shows better on its background (by WCAG 2.2's contrast ratio). A see-through one is taken as it looks on white. */
 export function chartInk(chart: Pick<Chart, 'background'>): string {
   const rgb = colorChannels(chart.background);
   if (!rgb) return CHART_TEXT;
+  // (a partly see-through one as it looks on white)
+  const a = rgb[3] ?? 1, seen = rgb.slice(0, 3).map((v) => v * a + 255 * (1 - a));
   const bright = (c: number[]) => c.reduce((sum, v, i) => sum + [0.2126, 0.7152, 0.0722][i] * (v <= 10.31475 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4), 0) + 0.05;
-  const ground = bright(rgb.slice(0, 3)), dark = bright([64, 64, 64]);
+  const ground = bright(seen), dark = bright([64, 64, 64]);
   return 1.05 / ground > ground / dark ? '#ffffff' : CHART_TEXT;
 }
 

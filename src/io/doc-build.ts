@@ -30,6 +30,9 @@ function shiftJis(code: number): string {
 const MOST_SIZE = 1638;
 /** The longest SYMBOL field instruction read. */
 const MOST_SIGN_CODE = 1000;
+/** Whether a byte is the first of a character of two in Shift-JIS (JIS X 0208, Annex 1). */
+const isLead = (b: number): boolean => (b >= 0x81 && b <= 0x9f) || (b >= 0xe0 && b <= 0xfc);
+
 /**
  * The character a SYMBOL field's instruction gives (its code, decimal or 0x hex, in the font after \\f, else `font`, at the size after \\s; the
  * code is the font's own, Unicode with \\u, or Shift-JIS with \\j), as its font has it (one of the Symbol font by that font's code), or null for any other field.
@@ -47,7 +50,9 @@ export function symbolSign(inst: string, font: string): { ch: string; font?: str
   // (a character of a font of signs can be given from U+F020 too, as Word keeps it)
   if (code >= 0xf020 && code <= 0xf0ff && (SIGN_FONT.test(used) || rt.isSymbolFont(used))) code -= 0xf000;
   const sign = SIGN_FONT.test(used) && code <= 0xff;
-  const kana = code > 0x7f && !sign && !rt.isSymbolFont(used) && /\\j\b/i.test(outsideQuotes(inst)) ? shiftJis(code) : '';
+  const kana = code > 0x7f && !sign && !rt.isSymbolFont(used) && /\\j\b/i.test(outsideQuotes(inst)) ? shiftJis(code) || (code <= 0xffff && isLead(code >> 8) ? null : '') : '';
+  // (two bytes of Shift-JIS that are no character there are not one by their number; 0x0141, which can't be two such bytes, is)
+  if (kana === null) return null;
   if (kana) return { ch: kana, ...(named ? { font: named } : {}), ...(size > 0 ? { size: Math.min(MOST_SIZE, size) } : {}), sign: false };
   const own = code > 0xff || rt.isSymbolFont(used) || /\\u\b/i.test(inst);
   return { ch: sign ? String.fromCharCode(0xf000 + code) : own ? String.fromCodePoint(code) : fromCp1252(code), ...(named ? { font: named } : {}), ...(size > 0 ? { size: Math.min(MOST_SIZE, size) } : {}), sign };
@@ -273,6 +278,13 @@ export class DocBuilder {
   addMarks(at: number, marks: string[]): void {
     const p = this.paras[at];
     if (p && marks.length) p.marks = [...(p.marks ?? []), ...marks];
+  }
+
+  /** Index entries and marked citations of `from` (ParaStyle.xe and ta) added to the paragraph at `at`. */
+  addListed(at: number, from: ParaStyle): void {
+    const p = this.paras[at];
+    if (p && from.xe) p.xe = [...(p.xe ?? []), ...from.xe];
+    if (p && from.ta) p.ta = [...(p.ta ?? []), ...from.ta];
   }
 
   /** A table as a paragraph of its own. */
