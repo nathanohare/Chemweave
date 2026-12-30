@@ -87,7 +87,7 @@ import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fieldPasteNeedsText, fileDropAction, filesTaken, floatingWindowInUse, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, PASTE_IN_WINDOW, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, type DropPlace, watchFloatingWindows, whileNoModalWindow } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -1892,13 +1892,27 @@ function paste(keep = false): void {
   void pasteFrom(nativeClipboard ? readNativeClipboard : readWebMenu, null, keep);
 }
 
+watchFloatingWindows();
+/**
+ * Whether a paste by key was made in a floating window (its button or a blank part of it has the focus), so the page behind
+ * must be left as it is; said, unless the window blocks the page or is the slide show, where it is plain.
+ */
+function pasteStaysInWindow(): boolean {
+  const w = floatingWindowInUse();
+  if (!w) return false;
+  if (!modalWindowOpen() && !w.closest('.present')) flash(PASTE_IN_WINDOW, 5000);
+  return true;
+}
+/** A menu command that pastes, pressed by its key in a floating window: not run. (Paste itself goes on to the paste event, which is refused there too.) */
+const pasteKeyHeld = (name: string): boolean => /^(?:paste-|import-paste$)/.test(name) && pasteStaysInWindow();
+
 stopRefusedPaste(copyWasRefused, (text) => { if (topModalWindow()) sayInTopWindow(text); else flash(text); });
 
 // In a browser, Ctrl+V arrives as a paste event, which carries the clipboard's text.
 window.addEventListener('paste', (e) => {
   // (pasted already by the part of the page it went to, or the SI Project, which pastes for
   // itself: not into the drawing hidden behind it as well, review F019)
-  const to = pasteTarget({ typing: isTyping(e.target), inDialog: keyNotForPage(e), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
+  const to = pasteTarget({ typing: isTyping(e.target), inDialog: modalWindowOpen() || !!floatingWindowInUse(), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
   if (to === 'none') {
     // (after a copied drawing the browser would not put on the clipboard, the text still there is older than that copy: not pasted in its place)
     if (!e.defaultPrevented && isTyping(e.target) && copyWasRefused()) {
@@ -1913,6 +1927,7 @@ window.addEventListener('paste', (e) => {
       e.preventDefault();
       void typeClipboardText(field);
     }
+    if (!e.defaultPrevented && !isTyping(e.target)) pasteStaysInWindow();
     return;
   }
   e.preventDefault();
@@ -12717,8 +12732,8 @@ function sheetKey(e: KeyboardEvent): boolean {
     if (verb !== 'command') continue;
     if ((arg === 'copy' || arg === 'cut') && textSelected()) return false;
     // in a browser, Ctrl+V goes on to the paste event, which can read the clipboard
-    if (arg === 'paste' && !nativeClipboard) return false;
-    if (command(arg)) return true;
+    if (arg === 'paste' && (!nativeClipboard || floatingWindowInUse())) return false;
+    if (pasteKeyHeld(arg) || command(arg)) return true;
   }
   return false;
 }
@@ -13189,7 +13204,8 @@ window.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement | null;
   if (isTyping(t) || keyNotForPage(e, '.menu, .menu-wrap, #backstage, #sheet-pane, select')) return;
   if (sheetKey(e)) { e.preventDefault(); return; }
-  if (!t || t === document.body) sheetMode.focus();
+  // (not from a floating window whose blank part was clicked: the Ctrl of its Ctrl+V would bring the paste here)
+  if ((!t || t === document.body) && !floatingWindowInUse()) sheetMode.focus();
 });
 
 /** Menu commands that work differently while a sheet shows. */
@@ -15829,7 +15845,7 @@ function docKey(e: KeyboardEvent): boolean {
     if (verb !== 'command') continue;
     // the text field copies, cuts and pastes itself
     if (arg === 'copy' || arg === 'cut' || arg === 'paste') return false;
-    if (command(arg)) return true;
+    if (pasteKeyHeld(arg) || command(arg)) return true;
   }
   return false;
 }
@@ -16019,7 +16035,7 @@ window.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement | null;
   if (isTyping(t) || keyNotForPage(e, '.menu, .menu-wrap, #backstage, select, aside, .ribbon')) return;
   if (docKey(e)) { e.preventDefault(); return; }
-  if (!t || t === document.body) docMode.focus();
+  if ((!t || t === document.body) && !floatingWindowInUse()) docMode.focus();
 });
 
 /** Menu commands that work the same whatever shows. */
@@ -17941,8 +17957,8 @@ editor.runCommand = (name) => {
   // with text on the page selected, Ctrl+C and Ctrl+X copy that text
   if ((name === 'copy' || name === 'cut') && textSelected()) return false;
   // in a browser, Ctrl+V goes on to the paste event, which can read the clipboard
-  if (name === 'paste' && !nativeClipboard) return false;
-  return command(name);
+  if (name === 'paste' && (!nativeClipboard || floatingWindowInUse())) return false;
+  return pasteKeyHeld(name) || command(name);
 };
 
 // ---------------------------------------------------------------- split screen
