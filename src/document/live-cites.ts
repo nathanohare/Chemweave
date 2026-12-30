@@ -190,11 +190,24 @@ export function withPeople(was: Reference, now: Reference): Reference {
   if (!was.authors.some((a) => groupName(a)?.includes(',') && !now.authors.includes(a) && now.authors.includes(authorShown(a)))) return now;
   // (the others as the manager has them, with what is not kept here, such as a particle)
   // (a name with no comma of its own may be kept here as it shows, by a file saved before it was read with braces or a comma after it)
-  const had = new Map((Array.isArray(now.live.item.author) ? (now.live.item.author as Json[]) : []).flatMap((a): [string, Json][] => {
-    const name = cslAuthors({ author: [a] })[0] ?? '', shown = authorShown(name);
-    return [...(shown.includes(',') ? [] : [[shown, a] as [string, Json]]), [name, a]];
-  }));
-  return { ...now, live: { ...now.live, item: { ...now.live.item, author: namedAuthors(now.authors).named.map((a) => had.get(a) ?? cslName(a)) } } };
+  const had = (Array.isArray(now.live.item.author) ? (now.live.item.author as Json[]) : []).map((item) => {
+    const name = cslAuthors({ author: [item] })[0] ?? '', shown = authorShown(name);
+    return { item, name, shown: shown.includes(',') ? name : shown };
+  });
+  // (two can show the same, a group van Lee and a person with that particle: the first of a name is the first that had it before, and so on)
+  const { named } = namedAuthors(now.authors), before = namedAuthors(was.authors).named;
+  const aligned = before.length === had.length && had.every((h, i) => h.name === before[i] || h.shown === before[i]);
+  const taken = new Set<(typeof had)[number]>();
+  /** Takes the first not taken yet of those listed under a name. */
+  const from = (names: (h: (typeof had)[number], i: number) => string) => {
+    const lists = new Map<string, typeof had>();
+    had.forEach((h, i) => { const l = lists.get(names(h, i)); if (l) l.push(h); else lists.set(names(h, i), [h]); });
+    return (a: string) => { const h = lists.get(a)?.find((x) => !taken.has(x)); if (h) taken.add(h); return h; };
+  };
+  const found = new Map<number, Json>();
+  for (const take of [from((h, i) => (aligned ? before[i] : h.name)), from((h) => h.name), from((h) => h.shown)]) named.forEach((a, i) => { if (found.has(i)) return; const h = take(a); if (h) found.set(i, h.item); });
+  const author = named.map((a, i) => found.get(i) ?? cslName(a));
+  return { ...now, live: { ...now.live, item: { ...now.live.item, author } } };
 }
 
 /**
@@ -370,7 +383,9 @@ export function endNoteRecord(r: Reference): string {
     const bare = (a: string) => a.replace(/^\{(.*)\}$/, '$1'), here = new Set(r.authors.map(bare));
     const gone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).flatMap(words));
     // (a word shared only as the name's last, which was not the group's last, is a family name, "Jane Example" for Example Chemicals, and so is any after an initial)
-    const lastGone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).map((a) => words(a).pop()));
+    // (nor is the place a university or hospital is named for: Jane Washington for University of Washington; Technology or Medicine is no place)
+    const namedFor = (a: string) => /^(?:The\s{1,8})?(?:Universi\p{L}{0,12}|Uniwersytet|Coll[eè]ge|H[oô]pital|Hospital)\s{1,8}(?:(?:of|de|di|du|do|da|del|della|dos)\s|d['’])/u.test(a) && !/(?:ology|istry|ics|icine|sciences?|arts|engineering|health)[\s,]{0,8}$/i.test(a);
+    const lastGone = new Set([...groups.keys()].filter((a) => !here.has(bare(a)) && !namedFor(bare(a))).map((a) => words(a).pop()));
     /** Whether all the words of a group taken out are among these. */
     const whole = (w: string[]) => [...groups.keys()].some((g) => !here.has(bare(g)) && words(g).length > 1 && words(g).every((x) => w.includes(x)));
     /** A word an institution's name starts with in several languages: Institut de Example, Banco de Example. */
