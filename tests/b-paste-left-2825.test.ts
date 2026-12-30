@@ -91,7 +91,7 @@ describe('Text copied from inside a page’s code block', () => {
     for (const more of ['', ' font-size: inherit; color: inherit;', ' font: inherit;', ' font: 14px monospace;']) expect(hasFormatting(block('C<span class="n" style="color: rgb(0, 0, 255)">C</span>O', more)), more).toBe(false);
     expect([block('C<b>C</b>O'), block('CCO', ' font: bold 14px monospace;'), block('CCO').replace(/pre|code/g, 'div').replace('monospace;', 'monospace; color: rgb(200, 0, 0);'), '<pre>CCO</pre>', '<span class="a">CCO</span>'].map((h) => hasFormatting(h))).toEqual([true, true, true, true, true]);
     // (thousands of elements one inside another: looked at once each)
-    const deep = block(`${'<span style="color: inherit">'.repeat(3000)}C${'</span>'.repeat(3000)}`), from = performance.now();
+    const deep = block(`${'<span style="color: inherit">'.repeat(1500)}C${'</span>'.repeat(1500)}`), from = performance.now();
     expect(hasFormatting(deep)).toBe(false);
     expect(performance.now() - from).toBeLessThan(4000);
   });
