@@ -3,7 +3,6 @@
 // The cards of a row or column that one person of a shared SI project deleted while others typed in it: whose words they are said to be, and
 // what the buttons say they do (coordinators #2886). The texts are made up.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Table } from '../src/model';
 import { Reviewer } from '../src/si/share/review';
 import type { Reviewed } from '../src/si/share/session';
 import { markIds } from '../src/si/table-ids';
@@ -22,7 +21,7 @@ async function deleted(kind: 'row' | 'column', adder: number, typists: readonly 
   const cloud = new Cloud(), pcs = ['ONE', 'TWO', 'THREE'].map((n) => new Computer(cloud, n)), all: Program[] = [];
   pcs[0].put('P.chemsi', fixture()); settle(cloud);
   for (const [i, pc] of pcs.entries()) all.push(await new Program(pc, 'ABC'[i]).open());
-  const edit = async (p: Program, f: (t: Table & Cells) => void): Promise<void> => { const o = JSON.parse((await p.folder.readText(FILE(p)))!); tableIds(o); f(o); markIds(o); await p.folder.writeText(FILE(p), JSON.stringify(o, null, 2) + '\n'); };
+  const edit = async (p: Program, f: (t: Parameters<typeof deleteRow>[0] & Cells) => void): Promise<void> => { const o = JSON.parse((await p.folder.readText(FILE(p)))!); tableIds(o); f(o); markIds(o); await p.folder.writeText(FILE(p), JSON.stringify(o, null, 2) + '\n'); };
   const save = async (l: readonly Program[]): Promise<void> => { for (let i = 0; i < 3; i++) for (const p of l) { await p.live.save(); settle(cloud); } };
   await edit(all[adder], (t) => { if (kind === 'row') insertRow(t, 2); else insertColumn(t, 1); });
   await save(all);
