@@ -427,28 +427,33 @@ function inCarbonList(all: string, at: number, /** Whether a text with no headin
 }
 
 /** The reference of the shifts as an item of a list, "CDCl3 = 77.16 ppm", "residual CDCl3 set to 77.16"; and in brackets, "(CDCl3, 77.16 ppm)". */
-const REFERENCE_ITEM = /([,;]\s{0,3})(?:(?:residual|internal|solvent)\s{1,3}){0,2}(?:CDCl3|CHCl3|CD2Cl2|CDHCl2|CD3OD|CHD2OD|CD3CN|CHD2CN|C6D6|C6HD5|D2O|HDO|HOD|TMS|(?:d6-)?DMSO(?:-d[56])?|acetone(?:-d[56])?)\s{0,3}(?:=|set\s{1,3}(?:to|at))\s{0,3}(?:δ\s{0,3})?\d{1,3}\.\d{1,3}(?:\s{0,3}ppm)?(?=\s{0,3}(?:[,;]|\.?\s{0,3}$|\.\s))/gi;
-const REFERENCE_PAIR = /(\(\s{0,3}(?:CDCl3|CHCl3|CD2Cl2|CDHCl2|CD3OD|CHD2OD|CD3CN|CHD2CN|C6D6|C6HD5|D2O|HDO|HOD|TMS|(?:d6-)?DMSO(?:-d[56])?|acetone(?:-d[56])?))\s{0,3},\s{0,3}(?:δ\s{0,3})?\d{1,3}\.\d{1,3}\s{0,3}ppm\s{0,3}(?=\))/gi;
-/** Items of a list written in less usual ways as the usual ones: a reference's shift taken out, "2-C, 6-C (128.4)" as "C-2, C-6 (128.4)", "2 × 128.4" as "128.4 (2C)", a range with "to" as one with a dash. */
-function plainItems(text: string): string {
-  return text.replace(REFERENCE_ITEM, '$1').replace(REFERENCE_PAIR, '$1')
-    .replace(/([,;δ]\s{0,3})Si\(CH[3₃]\)[4₄](?=\s{0,3}\()/g, '$1SiMe4')
-    // (a relaxation time with nothing that says so, "T1 (12.5)", "T2 (0.8 s)"; an atom called T1 has its peak's details, "T1 (7.26, d, 1H)")
-    .replace(/([,;]\s{0,3})T[12₁₂]\*?\s{0,3}\(\s{0,3}\d{1,3}(?:\.\d{1,3})?\s{0,3}m?s?\s{0,3}\)(?=\s{0,3}(?:[,;.]|$))/g, '$1')
-    // (a minor isomer's list in square brackets, "[170.1, 128.0] (minor)")
-    .replace(/\[\s{0,3}(?:δ\s{0,3})?\d{1,3}\.\d[^[\]]{0,300}\]\s{0,3}\(\s{0,3}minor[^()]{0,30}\)/gi, ' ')
+const REFERENCE_ITEM = /(δ\s{0,3}|[,;]\s{0,3})(?:(?:residual|internal|standard|solvent)\s{1,3}){0,2}(?:CDCl[3₃]|CHCl[3₃]|CD[2₂]Cl[2₂]|CDHCl[2₂]|CD[3₃]OD|MeOD(?:-d[4₄])?|methanol-d[4₄]|CHD[2₂]OD|CD[3₃]CN|CHD[2₂]CN|C[6₆]D[6₆]|C[6₆]HD[5₅]|D[2₂]O|HDO|HOD|TMS|(?:d[6₆]-)?DMSO(?:-d[56₅₆])?|acetone(?:-d[56₅₆])?)\s{0,3}(?:=|(?:set\s{1,3}(?:to|at)|at)(?=\s))\s{0,3}(?:δ\s{0,3})?\d{1,3}\.\d{1,3}(?:\s{0,3}ppm)?(\s{0,3}[,;]\s{0,3}|(?=\s{0,3}(?:\.?\s{0,3}$|\.\s)))/gi;
+const REFERENCE_PAIR = /(\(\s{0,3}(?:CDCl[3₃]|CHCl[3₃]|CD[2₂]Cl[2₂]|CDHCl[2₂]|CD[3₃]OD|MeOD(?:-d[4₄])?|methanol-d[4₄]|CHD[2₂]OD|CD[3₃]CN|CHD[2₂]CN|C[6₆]D[6₆]|C[6₆]HD[5₅]|D[2₂]O|HDO|HOD|TMS|(?:d[6₆]-)?DMSO(?:-d[56₅₆])?|acetone(?:-d[56₅₆])?))\s{0,3}[,:]\s{0,3}(?:δ\s{0,3})?\d{1,3}\.\d{1,3}\s{0,3}ppm\s{0,3}(?=\))/gi;
+/** Numbers before the atom they are of, "2,6-C", "2-C, 6-C", with their atom first: "C-2,6", "C-2, C-6". */
+const atomFirst = (labels: string): string => labels.replace(/(\d{1,2}['′]?(?:,\d{1,2}['′]?){0,5})-C/g, 'C-$1');
+/** Items of a list written in less usual ways as the usual ones: a reference's shift taken out, "2-C, 6-C (128.4)" as "C-2, C-6 (128.4)", "2 × 128.4" as "128.4 (2C)". */
+function plainItems(textIn: string): string {
+  let text = textIn.replace(REFERENCE_ITEM, (_w, pre: string, after: string) => (pre.startsWith('δ') || !after ? pre : after)).replace(REFERENCE_PAIR, '$1')
+    .replace(/([,;δ]\s{0,3})(?:Si\(CH[3₃]\)[4₄]|\(CH[3₃]\)[4₄]Si)(?=\s{0,3}\(?\s{0,3}[-−–]?\d)/g, '$1SiMe4')
+    // (a relaxation time by its unit, "T1 (0.8 s)")
+    .replace(/([,;]\s{0,3})T[12₁₂]\*?\s{0,3}\(\s{0,3}\d{1,4}(?:\.\d{1,3})?\s{0,3}m?s\s{0,3}\)(?=\s{0,3}(?:[,;.]|$))/g, '$1')
+    // (a minor isomer's list in square brackets after the main one, "170.5, 128.4, [170.1, 128.0] (minor)")
+    .replace(/([,;]\s{0,3})\[\s{0,3}(?:δ\s{0,3})?\d{1,3}\.\d[^[\]]{0,300}\]\s{0,3}\(\s{0,3}minor(?![^()]{0,30}(?:omitted|not\s))[^()]{0,30}\)/gi, '$1')
     // (what the signal is before its shift, "C2,6 (br, 128.4)")
-    .replace(/([,;δ]\s{0,3}C-?\d{1,2}[a-z'′]?(?:\s{0,3}[,/]\s{0,3}(?:C-?)?\d{1,2}[a-z'′]?){0,3}\s{0,3}\()\s{0,3}(br\.?(?:\s?s)?|[sdtqm]|C(?:q|H[23₂₃]?)?)\s{0,3},\s{0,3}(\d{2,3}\.\d{1,3})\s{0,3}(?=\))/g, '$1$3, $2')
-    // (a number before its atom, "2-C, 6-C (128.4)", "4-F (−115.2)", "4-F −115.2")
-    .replace(/([,;δ]\s{0,3})((?:\d{1,2}-C\s{0,3}[,/]\s{0,3}){0,5}\d{1,2}-C)(?=\s{0,3}\(\s{0,3}\d{2,3}\.\d)/g, (_w, pre: string, labels: string) => pre + labels.replace(/(\d{1,2})-C/g, 'C-$1'))
-    .replace(/([,;δ]\s{0,3})(\d{1,2})-F(?=\s{0,3}\(?\s{0,3}[-−–]?\d{2,3}\.\d)/g, '$1F-$2')
-    // (a ring named in small letters, "2-thienyl (128.4)", "pyridyl (150.1, 124.0)")
-    .replace(/([,;δ]\s{0,3})(?:\d{1,2}-)?(?:thienyl|furyl|pyridyl|pyrrolyl|indolyl|imidazolyl|naphthyl|phenyl|quinolyl|quinolinyl|pyrimidinyl|pyrazolyl|thiazolyl|oxazolyl)(?=\s{0,3}\(\s{0,3}\d{2,3}\.\d)/g, '$1Ar')
-    // (a count before a whole or decimal carbon shift, "2 × 128"; not before a proton's, nor one with a unit)
-    .replace(/([,;δ:]\s{0,3})(\d{1,2})\s{0,3}[x×]\s{0,3}(\d{2,3}(?:\.\d{1,3})?)(?=\s{0,3}(?:[,;]|\.?\s{0,3}$))/g, '$1$3 ($2C)')
+    .replace(/([,;δ]\s{0,3}C-?\d{1,2}[a-z'′]?(?:\s{0,3}[,/]\s{0,3}(?:C-?)?\d{1,2}[a-z'′]?){0,3}\s{0,3}\()\s{0,3}(br\.?(?:\s?[sd])?|[sdtqm]|C(?:q|H[23₂₃]?)?)\s{0,3},\s{0,3}(\d{2,3}(?:\.\d{1,3})?)\s{0,3}(?=\))/g, '$1$3, $2')
+    // (a ring named in small letters, "2-thienyl (128.4)", "pyridyl (150.1, 124.0)", "thiophen-2-yl (128.4)")
+    .replace(/([,;δ]\s{0,3})(?:(?:\d{1,2}['′]?-)?(?:thi(?:en|ophen)|fur(?:an)?|pyrid(?:in)?|pyrrol|indol|imidazol|naphth(?:alen)?|phen|tol|quinol(?:in)?|pyrimidin|pyrazol|thiazol|oxazol)yl|(?:thiophen|furan|pyridin|naphthalen|pyrimidin|quinolin|pyrrol|indol|pyrazol|thiazol|oxazol)-\d{1,2}-yl)(?=\s{0,3}\(\s{0,3}\d{1,3}\.\d)/gi, '$1Ar')
     .replace(/(\d\.\d{1,3}\s{1,3})TO(?=\s{1,3}\d{1,3}\.\d)/g, '$1to')
     // (a heading's C before a label, "δC C-1 (145.0)")
     .replace(/δ\s{0,3}C\s{1,3}(?=C-?\d{1,2}\s)/g, 'δ ');
+  // (a number before its atom, "2-C, 6-C (128.4)", "2,6-C 128.4", "4-F (−115.2)"; an aryl fluoride's carbon, "4-F (162.5, d, J = 245.0 Hz)", is a carbon's)
+  text = text.replace(/([,;δ:]\s{0,3})((?:\d{1,2}['′]?(?:,|-C\s{0,3}[,/]\s{0,3}|-C\sand\s)){0,5}\d{1,2}['′]?-C)(?=\s{0,3}(?:\(\s{0,3})?\d{2,3}(?:\.\d|\s{0,3}[),]))/g, (_w, pre: string, labels: string) => pre + atomFirst(labels));
+  if (/19\s?F|¹⁹F/.test(text)) text = text.replace(/([,;δ:]\s{0,3})((?:\d{1,2}['′]?(?:,|-F\s{0,3}[,/]\s{0,3}|-F\sand\s)){0,5}\d{1,2}['′]?-F)(?=\s{0,3}(?:\(\s{0,3})?[-−–]?\d{1,3}(?:\.\d|\s{0,3}[),]))/g, (_w, pre: string, labels: string) => `${pre}F-${/(\d{1,2}['′]?)-F$/.exec(labels)![1]}`)
+    // (fluorines that share a shift are one label, as an "F-2,6" would leave its 2 and 6 as shifts)
+    .replace(/([,;δ:]\s{0,3})F-?\d{1,2}(?:(?:,|\s?\/\s?|,\s{0,3}F-|\/F-|\sand\sF-)(?:F-?)?\d{1,2}){0,4}(?:,|\s?\/\s?|,\s{0,3}F-|\/F-|\sand\sF-)(?:F-?)?(\d{1,2})(?=\s{0,3}\(\s{0,3}[-−–]?\d{1,3}\.\d)/g, '$1F-$2');
+  // (a count before a carbon's shift, "2 × 128", "2 × 128.4 (CH)"; not a proton's)
+  return /(?:^|[^\d])1\s?H(?=[\s-]|\{)|¹H/.test(text) && !/13\s?C|¹³C/.test(text) ? text
+    : text.replace(/([,;δ:]\s{0,3})(\d{1,2})\s{0,3}[xX×*]\s{0,3}(\d{2,3}(?:\.\d{1,3})?)(?:\s{0,3}ppm)?(?:\s{0,3}(\()(?!\s{0,3}\d{1,2}\s?C\s?[),])|(?=\s{0,3}(?:[,;]|and\s|\.(?!\d)|$)))/g, (_w, pre: string, n: string, shift: string, open?: string) => `${pre}${shift} (${n}C${open ? ', ' : ')'}`);
 }
 
 /**

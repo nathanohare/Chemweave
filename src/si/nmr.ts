@@ -763,8 +763,8 @@ export function couplings(text: string): Coupling[] {
     // (a number with no Hz after ones that have it is a shift after a bracket never closed, "J = 245.3, 8.1 Hz, 128.9", as in Check NMR Data)
     const lastHz = /^[^()]{0,200}\)/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 201)) ? -1 : m[4].toLowerCase().lastIndexOf('hz');
     // (one in Hz with no J of its own just before it, "(dd, 7.5 Hz, J = 2.0 Hz)", or two, as Check NMR Data reads it)
-    const bareJ = /\(\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(?:(?:br|app)\.?\s)?(?:[dtqsh]{1,5}|quint|sext|sept),\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?((?:\d{1,3}(?:[.,]\d{1,2})?\s{0,3}Hz\s{0,3}[,;]\s{0,3}){1,4})$/.exec(text.slice(Math.max(0, m.index - 90), m.index));
-    for (const [, v] of bareJ?.[1].matchAll(/(\d{1,3}(?:[.,]\d{1,2})?)\s{0,3}Hz/g) ?? []) out.push({ value: Number(v.replace(',', '.')), written: v, which: '' });
+    const bareJ = /\(\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(?:(?:br|app)\.?\s)?(?:[dtqsh]{1,5}|quint|sext|sept),\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?((?:\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:Hz\s{0,3})?[,;]\s{1,3}){0,3}\d{1,3}(?:[.,]\d{1,2})?\s{0,3}Hz\s{0,3}(?:[,;]|and\s)\s{0,3})$/.exec(text.slice(Math.max(0, m.index - 90), m.index));
+    for (const [, v] of bareJ?.[1].matchAll(/(\d{1,3}(?:[.,]\d{1,2})?)(?=\s{0,3}(?:Hz|[,;]\s))/g) ?? []) out.push({ value: Number(v.replace(',', '.')), written: v, which: '' });
     for (const v of m[4].matchAll(J_VALUE)) if (lastHz < 0 || v.index < lastHz) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
   }
   return out;
