@@ -30,7 +30,7 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { sdfPlan } from '../src/io/sdf-plan';
 import { Keeper } from '../src/keep/keeper';
 import { DEFAULT_KEEP } from '../src/keep/prefs';
-import { ANSWER_MS, inTime, memoryStore } from '../src/keep/store';
+import { ANSWER_MS, inTime, memoryStore, within } from '../src/keep/store';
 import { Doc } from '../src/model';
 import { isStuck, onDrive, stillSaving, unlessStuck } from '../src/si/closing';
 import { frontSrc } from '../src/si/source-map';
@@ -107,9 +107,15 @@ describe('an SI project with a change that isn’t in it', () => {
     const { ws, tab } = project({ dirty: () => isDirty, asking: () => isAsked, save: async () => { isDirty = false; isAsked = true; return true; } });
     ws.newDrawing();
     ws.active.dirty = tab.dirty = true;
-    answers.push('Save', 'Don’t Save');
+    answers.push('Save');
     expect(await ws.closeAll()).toBe(false);
     expect([said.length, ws.active === tab]).toEqual([1, true]);
+  });
+  it('closes with Don’t Save while it is still being asked', async () => {
+    const { ws, tab } = project({ dirty: () => tab.dirty, asking: () => true });
+    tab.dirty = true;
+    answers.push("Don't Save");
+    expect(await ws.closeAll()).toBe(true);
   });
   it('asks again when a change could not be written in that save either', async () => {
     let flushed = 0;
@@ -183,9 +189,8 @@ describe('an SI project with a change that isn’t in it', () => {
 });
 
 describe('Save As of an SI project in the browser', () => {
-  const never = () => new Promise<never>(() => {});
   /** saveSiWeb as it is in main.ts; the picks of the Save window empty the file, as Chrome does. */
-  function browser(picks: string[], slow: Map<string, Promise<void>>) {
+  function browser(picks: string[], slow: Map<string, Promise<void>>, choosing: Promise<void> = Promise.resolve()) {
     const files = new Map<string, string>([['Old.chemsi', 'old'], ['Other.chemsi', 'other']]), flashed: string[] = [];
     const handle = (name: string) => ({ kind: 'handle', handle: { name } });
     let changes = 1;
@@ -195,8 +200,8 @@ describe('Save As of an SI project in the browser', () => {
       counter: { saved: 0, get changes() { return changes; }, get dirty() { return this.saved !== changes; } },
     } as { ref: { kind: string; handle: { name: string } }; busySince?: number; counter: { saved: number; dirty: boolean } };
     const deps: Record<string, unknown> = {
-      inTime, ANSWER_MS, unlessStuck, isStuck, onDrive, siWebStates: new Map([[p, st]]), siWebSaveName: () => 'Example.chemsi', canSaveBack: () => true, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI: { extension: 'chemsi' }, keepPrefs: { recoveryMinutes: 0 }, recentFiles: {},
-      saveFileDialog: async () => { const n = picks.shift()!; files.set(n, ''); return { name: n, ref: handle(n) }; }, sameFile: async (a: { name: string }, b: { name: string }) => a.name === b.name, webStampSoon: async () => ({ now: { modified: 1, size: 0 }, missing: false }), stampOf: async () => ({ modified: 1, size: 1 }), webSavedOverCheck: () => null,
+      inTime, within, PICK_WAIT_MS: 2000, ANSWER_MS, unlessStuck, isStuck, onDrive, siWebStates: new Map([[p, st]]), siWebSaveName: () => 'Example.chemsi', canSaveBack: () => true, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI: { extension: 'chemsi' }, keepPrefs: { recoveryMinutes: 0 }, recentFiles: {},
+      saveFileDialog: async () => { await choosing; const n = picks.shift(); if (!n) return null; files.set(n, ''); return { name: n, ref: handle(n) }; }, sameFile: async (a: { name: string }, b: { name: string }) => a.name === b.name, webStampSoon: async () => ({ now: { modified: 1, size: 0 }, missing: false }), stampOf: async () => ({ modified: 1, size: 1 }), webSavedOverCheck: () => null,
       ws: { takeHandle: async () => ({ replaced: [], end: () => {} }), askReplaced: async () => {}, discardChosen: () => false, noteChange: () => {} }, siTyped: async () => true, siNotAll: () => {}, webTooBig: async () => null, siWebKept: async () => ({ remove: () => {} }), canKeepHandles: () => false, renderTabs: () => {}, updateTitle: () => {},
       packWeb: async () => `v${changes}`, writeFile: async (ref: { handle: { name: string } }, _: string, data: string) => { await slow.get(ref.handle.name); files.set(ref.handle.name, data); }, flash: (m: string) => { flashed.push(m); }, webSlowNote: (n: string) => `${n} is slow`, showError: async (m: string) => { flashed.push(m); },
     };
@@ -205,32 +210,44 @@ describe('Save As of an SI project in the browser', () => {
     return { save, tab, st, files, flashed, edit: () => { changes++; } };
   }
   const main = readFileSync('src/main.ts', 'utf8');
-  it('writes the file chosen, though an earlier save’s drive doesn’t answer, and that one ending later changes nothing', async () => {
+  it('empties no file behind a save to a drive that doesn’t answer', async () => {
     vi.useFakeTimers();
     let answer = () => {};
-    const { save, tab, st, files, edit } = browser(['Other.chemsi'], new Map([['Old.chemsi', new Promise<void>((r) => { answer = r; })]]));
+    const { save, tab, st, files, flashed, edit } = browser(['Other.chemsi'], new Map([['Old.chemsi', new Promise<void>((r) => { answer = r; })]]));
     const first = save(tab, 'saved', false);
     await vi.advanceTimersByTimeAsync(5000);
     edit();
     const second = save(tab, 'saved', true);
-    await vi.advanceTimersByTimeAsync(ANSWER_MS + 2000);
-    expect(await second).toBe(true);
-    expect([files.get('Other.chemsi'), st.ref.handle.name, st.counter.dirty]).toEqual(['v2', 'Other.chemsi', false]);
-    edit();
+    await vi.advanceTimersByTimeAsync(ANSWER_MS * 3);
+    expect(await second).toBe(false);
+    expect([files.get('Other.chemsi'), flashed.at(-1)]).toEqual(['other', 'Example.chemsi is slow']);
+    // (and once it has answered, the file can be chosen)
     answer();
     await first;
-    expect([files.get('Old.chemsi'), st.ref.handle.name, st.counter.dirty]).toEqual(['v1', 'Other.chemsi', true]);
+    expect(await save(tab, 'saved', true)).toBe(true);
+    expect([files.get('Old.chemsi'), files.get('Other.chemsi'), st.ref.handle.name, st.counter.dirty]).toEqual(['v1', 'v2', 'Other.chemsi', false]);
   });
-  it('waits when the file chosen is the one still being written', async () => {
+  it('waits a moment for a save that is nearly over', async () => {
     vi.useFakeTimers();
-    const { save, tab, st, flashed } = browser(['Old.chemsi'], new Map([['Old.chemsi', never()]]));
+    const { save, tab, files } = browser(['Other.chemsi'], new Map([['Old.chemsi', new Promise<void>((r) => { setTimeout(r, 1000); })]]));
     void save(tab, 'saved', false);
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(10);
     const second = save(tab, 'saved', true);
-    await vi.advanceTimersByTimeAsync(ANSWER_MS + 2000);
-    expect(await second).toBe(false);
-    expect(flashed.at(-1)).toContain('Old.chemsi is slow');
-    expect(st.counter.dirty).toBe(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await second).toBe(true);
+    expect(files.get('Other.chemsi')).toBe('v1');
+  });
+  it('has no other save begin while its file is chosen', async () => {
+    let choose = () => {};
+    const { save, tab, files, st } = browser([], new Map(), new Promise<void>((r) => { choose = r; }));
+    const as = save(tab, 'saved', true);
+    expect(await save(tab, 'autosaved', false)).toBe(false);
+    expect(files.get('Old.chemsi')).toBe('old');
+    choose();
+    // (none chosen: saving goes on as before)
+    expect(await as).toBe(false);
+    expect(await save(tab, 'autosaved', false)).toBe(true);
+    expect([files.get('Old.chemsi'), st.counter.dirty]).toEqual(['v1', false]);
   });
 });
 
@@ -279,6 +296,7 @@ describe('an embedded object’s file, once its tab is closed', () => {
     expect(await closed([null, 's2'])).toEqual(['missed', 'gone']);
     expect(await closed(['', 's2'])).toEqual(['missed', 'gone']);
     expect(await closed([null])).toEqual(['missed', 'gone']);
+    expect(await closed([null, ''])).toEqual(['missed', 'gone']);
   });
   it('is kept, and said, when its drive doesn’t answer', async () => {
     vi.useFakeTimers();

@@ -5,9 +5,9 @@ export interface Busy { busySince?: number }
 
 /** `work`, on a project file's drive (nothing a person is asked meanwhile), so that what waits behind it can tell a drive that has stopped answering; `slow` is called once if it goes on too long. */
 export async function onDrive<T>(st: Busy, work: Promise<T>, slow?: () => void): Promise<T> {
-  const since = st.busySince = Date.now();
+  st.busySince = Date.now();
   const timer = slow && setTimeout(slow, ANSWER_MS);
-  try { return await work; } finally { clearTimeout(timer); if (st.busySince === since) delete st.busySince; }
+  try { return await work; } finally { clearTimeout(timer); delete st.busySince; }
 }
 
 /** Whether the project's drive has not answered for so long that nothing should wait behind it. */

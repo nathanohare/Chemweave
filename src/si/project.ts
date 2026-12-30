@@ -363,7 +363,7 @@ export class SiProject {
   warnings: string[] = [];
   /** What a change left undone that did not stop it (a file that would not go to the Trash), to say once: the SI page takes them after each change. */
   leftUndone: string[] = [];
-  /** How many changes were not saved: over another program's (ChangedOutsideError), or by a page with saves of its own (Cover Page, tables, figures). */
+  /** How many changes were not saved: over another program's (ChangedOutsideError), or by a page with saves of its own (Cover Page, tables, figures, attachments). */
   refusals = 0;
   /** Warnings attached when the project was opened (such as files renamed on unpack) that stay across reload(). */
   private stickyWarnings: string[] = [];

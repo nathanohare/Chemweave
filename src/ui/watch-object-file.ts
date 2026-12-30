@@ -236,12 +236,14 @@ export function watchObjectFile(o: {
   const stop = () => { clearInterval(timer); watches.delete(watch); };
   /** The file's stamp once its document is gone, looked for a few times ('': not there; null: it can't be told). */
   const lastLook = async (): Promise<string | null> => {
+    let unread = false;
     for (let n = 1; ; n++) { // bounded: LAST_LOOKS
       // (a drive that doesn't answer can't tell)
       let limit: ReturnType<typeof setTimeout> | undefined;
       const now = await Promise.race([o.stamp().catch(() => null), new Promise<null>((r) => { limit = setTimeout(() => r(null), LOOK_LIMIT_MS); })]);
       clearTimeout(limit);
-      if (now || n >= LAST_LOOKS) return now;
+      unread ||= now === null;
+      if (now || n >= LAST_LOOKS) return now || (unread ? null : '');
       await new Promise((r) => { setTimeout(r, WATCH_EVERY_MS); });
     }
   };

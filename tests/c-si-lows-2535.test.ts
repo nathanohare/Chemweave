@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { beforeAll, beforeEach, expect, it, describe } from 'vitest';
-import { ANSWER_MS, inTime } from '../src/keep/store';
+import { ANSWER_MS, inTime, within } from '../src/keep/store';
 import * as closing from '../src/si/closing';
 import { nmrSentence } from '../src/si/blocks';
 import { planNmr } from '../src/si/live-si';
@@ -22,8 +22,8 @@ const main = readFileSync('src/main.ts', 'utf8');
 /** A command of main.ts as it is there, with what it uses made here. */
 const command = <T>(name: string, deps: Record<string, unknown>): T => {
   const cut = (of: string): string => { const at = main.indexOf(`async function ${of}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
-  const js = ts.transpileModule(((main.match(/^const (?:noAnswerFrom|notRead|webStampSoon|webSlowNote) = .*$/gm) ?? []).join('\n') + '\n' + cut('siThere') + cut(name)).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const all: Record<string, unknown> = { inTime, ANSWER_MS, ...closing, ...deps };
+  const js = ts.transpileModule(((main.match(/^const (?:noAnswerFrom|notRead|webStampSoon|webSlowNote|PICK_WAIT_MS) = .*$/gm) ?? []).join('\n') + '\n' + cut('siThere') + cut(name)).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const all: Record<string, unknown> = { inTime, within, ANSWER_MS, ...closing, ...deps };
   return new Function(...Object.keys(all), `${js}; return ${name};`)(...Object.values(all)) as T;
 };
 const nothing = (): void => {};
@@ -37,12 +37,13 @@ describe('Save As in a browser', () => {
     const p = { readOnly: false }, tab = { si: p, name: 'Example.chemsi' };
     const st = { ref: o.isOwn ? { kind: 'handle', handle } : { kind: 'none' }, stamp: null as unknown, counter: { saved: 0, changes: 3, dirty: true }, folder: { files: new Map() }, saving: null as unknown, name: 'Example.chemsi', recoveryId: 'r' };
     if (o.isOwn) st.saving = tick(5).then(async () => { at += 9000; size = 7; st.stamp = await stampOf(); st.saving = null; });
-    if (o.early !== undefined) st.saving = tick(5).then(() => { at += 9000; size = o.early!; st.saving = null; });
+    // (a save that began just before the file was chosen; one under way as Save As is asked for is waited for before its window)
+    const early = (): void => { if (o.early !== undefined) st.saving = tick(5).then(() => { at += 9000; size = o.early!; st.saving = null; }); };
     const save = command<(tab: unknown, how: string, as: boolean) => Promise<boolean>>('saveSiWeb', {
       // (said after a save when the project holds more than this web version could open again: never here)
       webTooBig: async () => null,
       siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, canKeepHandles: () => false, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI: { extension: 'chemsi' }, freeName: (n: string) => n,
-      saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'handle', handle } }), siTyped: async () => true, siMode: { saved: async () => {} }, packWeb: async () => { if (o.comes !== undefined) { at += 9000; size = o.comes; } return new Uint8Array(1); }, writeFile: async (_: unknown, name: string) => { wrote.push(name); }, showError: async (m: string) => { said.push(m); },
+      saveFileDialog: async () => { early(); return { name: 'Copy.chemsi', ref: { kind: 'handle', handle } }; }, siTyped: async () => true, siMode: { saved: async () => {} }, packWeb: async () => { if (o.comes !== undefined) { at += 9000; size = o.comes; } return new Uint8Array(1); }, writeFile: async (_: unknown, name: string) => { wrote.push(name); }, showError: async (m: string) => { said.push(m); },
       stampOf, readWebStamp, webSavedOverCheck, ws: { namesOpen: [], noteChange: nothing, takeHandle: async () => ({ replaced: [], end: nothing }), askReplaced: nothing }, sameFile: async (x: unknown, y: unknown) => x === y, keepPrefs: { recoveryMinutes: 0 }, renderTabs: nothing, updateTitle: nothing, siWebKept: async () => ({ remove: async () => {} }),
     });
     return { isSaved: await save(tab, 'saved', true), wrote, said };

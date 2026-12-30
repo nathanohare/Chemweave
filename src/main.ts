@@ -15129,10 +15129,10 @@ interface SiWebState {
   /** The file as it was when opened or last saved here (to tell when it was changed elsewhere). */
   stamp: FileStamp | null;
   saving: Promise<boolean> | null;
-  /** The files being written now: more than one when a Save As went elsewhere while a drive didn't answer. */
-  writing?: Set<FileRef>;
-  /** The save asked for last: an earlier one that ends after it changes nothing of the project's. */
-  last?: object;
+  /** The name the save under way writes. */
+  savingName?: string;
+  /** A file is being chosen, or was and isn't written yet: the browser empties it as it is chosen, so no other save begins until it is. */
+  isPicking?: boolean;
   discarded: boolean;
   autoPaused: boolean;
   /** Only a save by hand lets AutoSave go on (reopened from a recovery copy), not AutoSave switched off and on. */
@@ -15269,6 +15269,8 @@ function siWebSaveName(tab: Tab, st: SiWebState): string {
   return stem ? `${stem}.${CHEMSI.extension}` : st.name;
 }
 
+/** How long Save As in the browser waits for a save under way before its window: within the few seconds that a click lets a page show one. */
+const PICK_WAIT_MS = 2000;
 /** Said of a web SI project whose save hasn't ended. */
 const webSlowNote = (name: string): string => `${name} is still being saved. If the drive it is on has stopped answering, your changes stay in this tab until it answers.`;
 
@@ -15280,7 +15282,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   const p = tab.si!;
   const st = siWebStates.get(p)!;
   if (p.readOnly && !as) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
-  if (how === 'autosaved' && (st.ref.kind !== 'handle' || !st.counter.dirty || st.saving)) return !st.counter.dirty;
+  if (how === 'autosaved' && (st.ref.kind !== 'handle' || !st.counter.dirty || st.saving || st.isPicking)) return !st.counter.dirty;
+  if (st.isPicking) { flash(webSlowNote(siWebSaveName(tab, st)), 12000); return false; }
   // where it goes (nothing awaited before the dialog or the browser's question: they show only straight after the click)
   let ref = st.ref;
   let name = siWebSaveName(tab, st);
@@ -15291,16 +15294,20 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   let chosen: Awaited<ReturnType<typeof readWebStamp>> | null = null, isOwn = false;
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
   if (as || (ref.kind === 'none' && canSaveBack())) {
+    // (the browser empties a file as it is chosen: none is chosen behind a save that may go on for long, which would leave it empty. A short wait: the browser shows its window only soon after the click)
+    for (const until = Date.now() + PICK_WAIT_MS; st.saving && Date.now() < until;) await within(st.saving, until - Date.now()); // bounded: PICK_WAIT_MS
+    if (st.saving || st.isPicking) { flash(webSlowNote(st.savingName ?? name), 12000); return false; }
+    st.isPicking = true;
     const target = await saveFileDialog((another ? freeName(name, [name, ...ws.namesOpen]) : name).replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
-    if (!target) return false;
+    if (!target) { st.isPicking = false; return false; }
     // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
     if (target.ref.kind === 'handle') {
       const taken = await ws.takeHandle(target.ref.handle, p.readOnly ? undefined : tab).catch(async (e) => { await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`); return null; });
-      if (!taken) return false;
+      if (!taken) { st.isPicking = false; return false; }
       ({ replaced, end } = taken);
       chosen = await webStampSoon(target.ref.handle);
       // (its own file, emptied by now: the project is unsaved if this save fails)
-      if (st.ref.kind === 'handle' && await sameFile(st.ref.handle, target.ref.handle)) {
+      if (st.ref.kind === 'handle' && await sameFile(st.ref.handle, target.ref.handle).catch(() => false)) {
         isOwn = true;
         st.counter.saved = st.counter.changes - 1;
         st.copied = -1;
@@ -15320,12 +15327,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     return false;
   }
   while (st.saving) if (await unlessStuck(st.saving.catch(() => false), () => isStuck(st)) === null) {
-    // (a file chosen just now is empty already: this save goes there, not behind one to a drive that doesn't answer. Not when it is the file that one is writing, which would then end up over it)
-    if (chosen && ref.kind === 'handle') {
-      const at = ref.handle, held = await Promise.all([...st.writing ?? []].map((r) => r.kind === 'handle' && sameFile(r.handle, at)));
-      if (!held.includes(true)) break;
-    }
-    end?.(); flash(webSlowNote(name), 12000); if (replaced.length) await ws.askReplaced(replaced); return false;
+    end?.(); if (asked) st.isPicking = false; flash(webSlowNote(st.savingName ?? name), 12000); if (replaced.length) await ws.askReplaced(replaced); return false;
   }
   // (AutoSave paused while the browser was asked, by Reload Project's question say: nothing is saved)
   if (how === 'autosaved' && st.autoPaused) return !st.counter.dirty;
@@ -15335,7 +15337,6 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   // (its file was replaced by another tab's Save As meanwhile: that asks what to do with this one)
   if (!asked && ref.kind === 'none' && canSaveBack()) return false;
   const fresh = asked;
-  const mine = st.last = {}, isLast = (): boolean => st.last === mine;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // (the project's own file, as it is once its saves under way are over)
     if (isOwn && ref.kind === 'handle') chosen = await webStampSoon(ref.handle);
@@ -15405,13 +15406,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       // (and once more, right before it is written: the reads above waited on the disk, and Don't
       // Save or a tab closed in between means these changes are no longer the person's to save)
       if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
-      const writing = st.writing ??= new Set();
-      writing.add(ref);
-      try { await onDrive(st, writeFile(ref, name, data, CHEMSI), how === 'saved' ? () => flash(webSlowNote(name), 12000) : undefined); } finally { writing.delete(ref); }
-      // (saved somewhere else since, as this one's drive didn't answer: the project is that save's)
-      if (!isLast()) return true;
+      await onDrive(st, writeFile(ref, name, data, CHEMSI), how === 'saved' ? () => flash(webSlowNote(name), 12000) : undefined);
     } catch (e) {
-      if (!isLast()) return false;
       const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
@@ -15459,6 +15455,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   })();
   const plain = run.then((r) => r === true);
   st.saving = plain;
+  st.savingName = name;
+  if (asked) st.isPicking = false;
   let got: boolean | 'save-as';
   try { got = await run; } finally {
     if (st.saving === plain) st.saving = null;

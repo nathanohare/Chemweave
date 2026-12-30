@@ -2037,7 +2037,7 @@ export class Workspace {
           if (answer === 'cancel') return false;
           if (answer === 'save' && !(await this.saveToClose(t))) return false;
           // (a question that came up in that save is answered first, with its tab in front: no other tab's goes over it)
-          if (this.hooks.si?.asking?.(t)) return false;
+          if (answer === 'save' && this.hooks.si?.asking?.(t)) return false;
           if (answer === 'discard') { discard.push(t); this.discardedTabs.add(t); marks.set(t, mark(t)); if (t.mode === 'si') this.hooks.si?.stopAutoSave?.(t); }
         }
         // a save still being written (AutoSave's, or one started just before) is finished before the
