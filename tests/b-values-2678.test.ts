@@ -35,6 +35,8 @@ describe('melting points beside the temperature water is lost at', () => {
     expect(Number(parseMp('mp: loses H2O at 120 °C, 450 K').value)).toBeCloseTo(176.85, 0);
     // (a heating rate is none)
     expect(parseMp('mp: loses H2O at 120 °C, 5 K/min, melts at 210 °C').value).toBe('210');
+    // (the same temperature again in kelvins or °F, 120 °C = 393 K = 248 °F, and a heating rate in brackets)
+    for (const lost of ['120 °C, 393 K', '120 °C, 248 °F', '393 K, 120 °C', '120 °C (TG, 10 °C·min⁻¹)', '120 °C (TG, 10 °C per min)', '120 °C (DTA, 5 °C/min)']) expect(parseMp(`mp: loses water at ${lost}, melts at 210 °C.`).value, lost).toBe('210');
     for (const rate of ['10 K/min', '10 K·min⁻¹', '10 K per min', '10 K h-1', '298 K 1H NMR', '2 K-salt']) {
       expect(parseMp(`mp 120 °C (loses H2O), ${rate}`).value, rate).toBe('120');
       expect(parseMp(`mp: loses H2O at 120 °C, ${rate}, melts at 210 °C`).value, rate).toBe('210');
@@ -66,6 +68,7 @@ describe('densities', () => {
     }
     for (const range of ['1.013–1.05', '1.013-1.05', '1.013 to 1.05']) expect(densityCell(`Density: ${range} bar, 0.98`)?.value ?? null, range).toBeNull();
     // (a pressure further on is what the density was measured at)
+    for (const p of ['1.013–1.05 bar', '1.0 to 1.2 barg', '0.95-1.02 atm']) expect(both(`Specific gravity at 20 °C, ${p}: 0.98`), p).toEqual([0.98, 0.98]);
     for (const at of ['at 20 °C, 5 barg', 'at 20 °C (2 bars)', 'at 1.013 barg']) expect(both(`Density 0.98 ${at}`), at).toEqual([0.98, 0.98]);
     expect(densityCell('Density: 1.013–1.05 g/mL')?.value).toBe('1.013–1.05');
   });
@@ -91,6 +94,9 @@ describe('boiling points and vapor pressures', () => {
   });
   it('keep a pressure’s own sign, not the temperature’s', () => {
     for (const t of ['-10 ℃', '-10 ± 1 °C', '-.5 °C', '-10 to +20 °C', '-10 º C', '-20 to -10 °C']) expect(readPressureAt([`${t}: 2 kPa`])?.kPa, t).toBe(2);
+    // no source needed: the sign written before the pressure itself
+    for (const [t, v] of [['-10 °C, -5 °C: 2 kPa', 2], ['-10 °C: -5 kPa; vapor pressure 5 kPa', 5], ['-10 °C, -5 kPa', -5]] as const) expect(readPressureAt([t])?.kPa, t).toBe(v);
+    expect(readPressureAt(['-40 °C, -40 °F: 1.5 mm Hg'])!.kPa).toBeGreaterThan(0);
     for (const [t, v] of [['-10 °C: -5 kPa', -5], ['-5 kPa', -5], ['-5 to -3 kPa', -3], ['-5e-3 kPa', -0.005], ['-5,000 Pa', -5], ['-5 ± 1 kPa', -5], ['20 °C - 5 kPa', 5], ['10 kPa at 20 °C, -1 kPa', 10], ['20 kPa (−2 kPa)', 20]] as const) expect(readPressureAt([t])?.kPa, t).toBe(v);
   });
 });

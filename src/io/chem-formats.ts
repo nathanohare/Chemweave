@@ -42,7 +42,7 @@ import { allSpecies, captionReading, captionSpecies, contactAtom, isListedCation
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
-import { repeatGroups, expandNumbered, numberedLeft, repeatCount, visibleRepeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons } from '../chem/polymer';
+import { repeatGroups, expandNumbered, numberedLeft, repeatCount, visibleRepeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons, withoutStrays } from '../chem/polymer';
 import { isPolymer } from '../chem/polymer-smiles';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { FLAT_Z, is3D, type Flattened } from './molfile-3d';
@@ -962,7 +962,7 @@ function shownUnits(mol: FMol, sup: SupGroup[], mul: MulGroup[], allUnits = fals
       for (const i of at!.get(k) ?? []) {
         if (i === f.bond) continue;
         const b = bonds[i], o = b.a === k ? b.b : b.a;
-        if (f.units.has(o)) { touches++; continue; }
+        if (f.units.has(o)) { if (!b.hbond) touches++; continue; }
         if (!seen.has(o)) { seen.add(o); todo.push(o); }
       }
     }
@@ -3206,7 +3206,16 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
   if (middle.far) scene.farPlaces = middle.far;
   if (!scene.arrows.length && scene.mols.some((m) => m.role)
     && !(scene.keepPlaces && usablePlaces(scene) && (arrowBetween(scene, unit) || arrowAcross(scene, unit)))) {
+    // (a file whose y goes down, Chem4Word's: laid out the other way up, or its agents would stand below the arrow)
+    const turn = () => {
+      for (const m of scene.mols) {
+        for (const a of m.atoms) a.y = -a.y;
+        for (const r of [...m.repeats ?? [], ...m.groups ?? []]) r.brackets = r.brackets.map(([x1, y1, x2, y2]) => [x1, -y1, x2, -y2]);
+      }
+    };
+    if (scene.yDown) turn();
     layOutReaction(scene, unit);
+    if (scene.yDown) turn();
     // (its molecules set out in a row: the middle is that of where they are now)
     if (middle.far) middle = { ...bringNear(scenePlaces(scene), most), far: middle.far };
   }
@@ -3646,7 +3655,8 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
   // (each structure's chiral flag, worked out once for the whole file; review F1c-R12)
   const owners = flagOwners(doc);
   // (brackets that only mark a transition state, a radical or a charge repeat nothing: no file has a place for them)
-  const repeats = withoutIons(visibleRepeatGroups(doc));
+  // (nor for a loose hydrogen in a group's brackets, or a hydrogen bond across them: withoutStrays)
+  const repeats = withoutStrays(doc, withoutIons(visibleRepeatGroups(doc)));
   // (one budget of atoms drawn out for the whole file, over every structure; outside review of #1285)
   const budget = { left: REPEAT_FILE_CAP };
   const grown: { was: { x1: number; y1: number; x2: number; y2: number }; by: { right: number; left: number; up: number; down: number }; mol: FMol }[] = [];

@@ -324,6 +324,14 @@ const kept = new WeakMap<HTMLElement, Kept>();
 /** How many of a box's last changes are kept. */
 const KEPT = 20;
 
+/** A box was drawn again: what is typed next is compared with what it shows now. `isOther`: with a text that was not typed here, so none of its spaces were. */
+export function boxRedrawn(box: HTMLElement, isOther = false): void {
+  const k = kept.get(box);
+  if (!k) return;
+  k.now = box.innerHTML;
+  if (isOther) { k.changes = []; k.typed.clear(); }
+}
+
 /** What is kept of a box for its Undo, and the one listener that uses it. */
 function keptOf(box: HTMLElement): Kept {
   const had = kept.get(box);
@@ -398,13 +406,21 @@ const spaced = (text: string): string => text.replace(/\u00a0/g, ' ');
 function settleSpaces(box: HTMLElement, k: Kept, how: string, /** The paragraph it is for, or the box as it was before: every one that was changed since. */ since: string | Block): void {
   if (!k.typed.size) return;
   // (only the paragraphs that were changed: the same words in another one can have a non-breaking space someone wants there)
-  const htmlOf = (b: Block): string => b.nodes().map((n) => (n instanceof Element ? n.outerHTML : `#${n.textContent}`)).join('');
+  // (texts beside each other as one: they are, once the HTML is read again)
+  const htmlOf = (b: Block): string => b.nodes().map((n) => (n instanceof Element ? `\n${n.outerHTML}\n` : (n.textContent ?? ''))).join('').replace(/\r\n?/g, '\n');
   let changed: Block[];
   if (typeof since === 'string') {
     const old = document.createElement('template');
     old.innerHTML = `<div>${since}</div>`;
-    const was = new Set(blocksOf(old.content.firstChild as HTMLElement).map(htmlOf));
-    changed = blocksOf(box).filter((b) => !was.has(htmlOf(b)));
+    // (the ones in the middle, between those that are as they were; of these, as many of one kind as there were are not changed)
+    const was = blocksOf(old.content.firstChild as HTMLElement).map(htmlOf), blocks = blocksOf(box), now = blocks.map(htmlOf);
+    let from = 0, end = 0;
+    const most = Math.min(was.length, now.length);
+    while (from < most && was[from] === now[from]) from++; // bounded: from goes up to most
+    while (end < most - from && was[was.length - 1 - end] === now[now.length - 1 - end]) end++; // bounded: end goes up
+    const left = new Map<string, number>();
+    for (const x of was.slice(from, was.length - end)) left.set(x, (left.get(x) ?? 0) + 1);
+    changed = blocks.slice(from, blocks.length - end).filter((_, i) => { const x = now[from + i], n = left.get(x) ?? 0; if (n) left.set(x, n - 1); return !n; });
   } else changed = [since];
   for (const block of changed) {
     const { text, at } = textOf(block), look = lookOf(at, block);

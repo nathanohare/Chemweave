@@ -12,6 +12,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(desktop)]
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Mutex, OnceLock};
 #[cfg(desktop)]
 use std::time::Instant;
@@ -19,9 +21,30 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The diagnostics folder, set once at the start.
 static DIR: OnceLock<PathBuf> = OnceLock::new();
-/// Whether the page loaded last has started (page_back).
+/// How often the page was loaded again, and the last of those that started (page_back): a wait for
+/// one load must not take a later one, still loading, for its own that failed.
 #[cfg(desktop)]
-static BACK: AtomicBool = AtomicBool::new(true);
+static LOADS: Loads = Loads { asked: AtomicUsize::new(0), back: AtomicUsize::new(0) };
+
+#[cfg(desktop)]
+struct Loads {
+    asked: AtomicUsize,
+    back: AtomicUsize,
+}
+
+#[cfg(desktop)]
+impl Loads {
+    fn begin(&self) -> usize {
+        self.asked.fetch_add(1, Ordering::SeqCst) + 1
+    }
+    fn started(&self) {
+        self.back.store(self.asked.load(Ordering::SeqCst), Ordering::SeqCst);
+    }
+    /// Whether load `n` is still the last one asked for, and has not started.
+    fn stuck(&self, n: usize) -> bool {
+        self.asked.load(Ordering::SeqCst) == n && self.back.load(Ordering::SeqCst) < n
+    }
+}
 /// How often the app says it is running (BEAT_MS in src/diagnostics.ts).
 const BEAT: Duration = Duration::from_secs(30);
 /// At most this many notes in a run: a page that keeps failing must not fill the folder.
@@ -41,9 +64,13 @@ fn write_note(dir: &Path, ms: u128, n: usize, text: &str) -> std::io::Result<()>
 /// again and again), and past the most, only the two that say how the app itself ended.
 fn wanted(said: &mut Vec<String>, text: &str) -> bool {
     let last = text == CLOSING || text.starts_with("app fault");
-    // (each page that ended counts: the notes are read, and gone, once the page is loaded again)
+    // (each page that ended counts: the notes are read, and gone, once the page is loaded again. So
+    // they have a limit of their own, which other notes don't use up)
+    let of_page = |t: &str| t.starts_with("page ended") || t.starts_with("browser ended");
+    let page = of_page(text);
     let again = !text.starts_with("page ended") && said.iter().any(|t| t == text);
-    if again || (said.len() >= MOST && !last) {
+    let most = if page { 5 * MOST } else { MOST };
+    if again || (said.iter().filter(|t| of_page(t) == page).count() >= most && !last) {
         return false;
     }
     said.push(text.to_owned());
@@ -112,17 +139,17 @@ pub(crate) fn page_ended(app: &tauri::AppHandle) {
     let more = again(&mut TRIED.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
     let app = app.clone();
     std::thread::spawn(move || {
+        // what the page that ended had open, or had asked to be told of, is the new page's to ask for
+        // (at once: a file opened from here on waits for that page)
+        crate::file_types::page_gone(&app);
+        crate::ole::page_gone();
+        crate::si_file::page_gone();
         std::thread::sleep(Duration::from_millis(300));
-        // (no window: the app is closing)
-        let Some(page) = tauri::Manager::get_webview_window(&app, "main") else { return };
+        let Some(page) = still_open(&app) else { return };
         if !more {
             ask(&app);
             return;
         }
-        // what the page that ended had open, or had asked to be told of, is the new page's to ask for
-        crate::file_types::page_gone(&app);
-        crate::ole::page_gone();
-        crate::si_file::page_gone();
         #[cfg(target_os = "macos")]
         let _ = app.run_on_main_thread(crate::mac_quit::cancelled);
         // (a slide show's audience window has lost the show it follows)
@@ -131,13 +158,13 @@ pub(crate) fn page_ended(app: &tauri::AppHandle) {
                 let _ = other.destroy();
             }
         }
-        BACK.store(false, Ordering::SeqCst);
+        let load = LOADS.begin();
         // (a reload that fails says so only in the log, so the new page's first question is waited for)
         let failed = page.reload().is_err();
         if !failed {
             std::thread::sleep(BACK_IN);
         }
-        if (failed || !BACK.load(Ordering::SeqCst)) && tauri::Manager::get_webview_window(&app, "main").is_some() {
+        if (failed || LOADS.stuck(load)) && tauri::Manager::get_webview_window(&app, "main").is_some() {
             ask(&app);
         }
     });
@@ -150,17 +177,24 @@ const BACK_IN: Duration = Duration::from_secs(90);
 /// The page has started (keep_list).
 pub(crate) fn page_back() {
     #[cfg(desktop)]
-    BACK.store(true, Ordering::SeqCst);
+    LOADS.started();
+}
+
+/// The app's window, unless the app or Windows is closing: then its page ends too, which is no reason to do anything.
+fn still_open(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    if SAID.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|t| t == CLOSING) {
+        return None;
+    }
+    tauri::Manager::get_webview_window(app, "main")
 }
 
 /// WebView2's browser process ended, and the page's view with it: only a new start brings it back.
-/// (Windows ends it too as it closes, which is no reason to ask.)
 #[cfg_attr(not(windows), allow(dead_code))]
 fn browser_ended(app: &tauri::AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(1));
-        if !SAID.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|t| t == CLOSING) {
+        if still_open(&app).is_some() {
             ask(&app);
         }
     });
@@ -438,6 +472,9 @@ mod tests {
         assert!(!wanted(&mut said, "page not answering"));
         // a second crash alike is a crash of its own (its note is read when the page is loaded again)
         assert!(wanted(&mut vec!["page ended: crashed".to_string()], "page ended: crashed"));
+        // a crash is noted however many other notes there are
+        let mut many: Vec<String> = (0..MOST).map(|i| format!("graphics process ended (0x{i:08X})")).collect();
+        assert!(wanted(&mut many, "page ended: out of memory"));
         for i in 0..20 {
             wanted(&mut said, &format!("graphics process ended (0x{i:08X})"));
         }
@@ -467,6 +504,19 @@ mod tests {
         assert!(!again(&mut tried, t + Duration::from_secs(20)));
         // much later is a new trouble
         assert!(again(&mut tried, t + TRIES_IN * 3));
+    }
+
+    #[test]
+    fn a_wait_for_one_load_does_not_take_a_later_one_for_its_own() {
+        let loads = Loads { asked: AtomicUsize::new(0), back: AtomicUsize::new(0) };
+        let first = loads.begin();
+        assert!(loads.stuck(first));
+        loads.started();
+        assert!(!loads.stuck(first));
+        // the page ends again before the first wait is over: that wait says nothing of the second load
+        let second = loads.begin();
+        assert!(!loads.stuck(first));
+        assert!(loads.stuck(second));
     }
 
     #[test]

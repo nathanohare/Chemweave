@@ -192,7 +192,7 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
     await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
   } catch (e) {
     // (the old one, sent to the Trash for it, comes back: the manuscript keeps the file it had)
-    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, first)).catch(() => false);
+    if (trashed) await p.untrashOrSay(trashed, join(MANUSCRIPT_DIR, first), [], e);
     throw e;
   }
   return pick;
@@ -428,6 +428,9 @@ export function resolver(keysIn: Iterable<string>): (label: string) => string {
     const noRac = P.idWithoutRac(label);
     // (the SI's racemate, however each writes it: (RS)-3 is its rac-3, not its 3)
     const same = racemic(key) ? racemates.get(noRac) : undefined;
+    // (but (1RS,2SR)-3 is not its (1RS,2RS)-3, a diastereomer)
+    const hands = same ? [P.racemateHands(key), P.racemateHands(same)] : [];
+    if (hands[0] && hands[1] && hands[0] !== hands[1]) return key;
     if (same) return same;
     if (keys.has(noRac)) return noRac;
     const found = byBase.get(P.idBase(label)) ?? new Set();
@@ -572,6 +575,7 @@ function drRange(text: string): [number, number] {
   const [, as, bs] = ratioText(text)!;
   const a = parseFloat(as), b = parseFloat(bs), ha = half(as), hb = half(bs);
   if (b === 1) return [a - ha, a + ha];
+  if (a === 1) return [1 / (b + hb), 1 / Math.max(b - hb, 1e-9)];
   return [(a - ha) / (b + hb), (a + ha) / Math.max(b - hb, 1e-9)];
 }
 
@@ -610,7 +614,8 @@ export function sameDr(a: string, b: string): boolean {
   if (ra[1] === rb[1] && ra[2] === rb[2]) return true;
   const x = ra[1] / ra[2], y = rb[1] / rb[2];
   // the same format: must be the same ratio (90:10 is 18:2, but 91:9 is not 90:10)
-  if ((ra[2] === 1) === (rb[2] === 1)) return Math.abs(x - y) <= 1e-9 * Math.max(x, y);
+  const toOne = (r: readonly unknown[]): boolean => r[1] === 1 || r[2] === 1;
+  if (toOne(ra) === toOne(rb)) return Math.abs(x - y) <= 1e-9 * Math.max(x, y);
   if (Math.abs(x - y) <= 0.02 * Math.max(x, y)) return true;
   const [loA, hiA] = drRange(a), [loB, hiB] = drRange(b);
   return loA <= hiB && loB <= hiA;

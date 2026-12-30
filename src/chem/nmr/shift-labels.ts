@@ -179,7 +179,7 @@ const SPACED_COUNTED = /^\s+[HC]([−-]?\d{1,3}\s{0,3}\(([^()]{0,60}))/;
 /** A list in the literature's words before the measured one, "lit. δ 7.30, 2.12; found δ 7.26, 2.10", "lit. (ref. 12) δ 7.30, found δ 7.26": what is before "found". */
 const LITERATURE_BEFORE = /(^|[^A-Za-z\d-])(?:[Cc]f\.?\s{0,3})?(?:[Ll]it(?:erature|\.)?:?)\s{0,3}(?:[([]?\s{0,3}(?:[Rr]ef\.?\s{0,3})?[([]?\d{1,3}[)\]]{0,2}:?\s{0,3})?(?:δ|𝛿)(?:(?!(?:[Ff]ound|[Mm]easured|[Oo]bserved|[Oo]bs\.|[Tt]his\swork):?\s{0,3}(?:δ|𝛿))[^\n]){1,600}[;,]\s{0,3}(?=(?:[Ff]ound|[Mm]easured|[Oo]bserved|[Oo]bs\.|[Tt]his\swork):?\s{0,3}(?:δ|𝛿))/gu;
 /** The same with no δ before one of them or with the sample's name between, "lit. 175.0, 61.0; found: 170.5", "; found 170.5", "lit. δ 175.0. Sample found δ 170.5", straight after the header: [1] what is before. */
-const LITERATURE_THEN_FOUND = /((?:MHz(?:[^()]|\([^()]{0,30}\)){0,60}\)|NMR(?:\s{0,3}\([^()]{0,60}\))?)\s{0,3}[:;,]?\s{0,3}(?:δ\s{0,3})?)(?:[Cc]f\.?\s{0,3})?[Ll]it(?:erature|\.)?:?\s{0,3}(?:δ\s{0,3}[HC]?\s{0,3})?(\d{1,3}(?:[.,]\d{1,3})?(?!\d|\.\d)(?:(?![Ff]ound|[Mm]easured|[Oo]bserved|[Cc]alcd|HRMS|m\/z|Anal)[^\nδ]){0,600})[;,.]\s{0,3}(?:(?:[Tt]he\s)?(?:[Ss]ample|[Cc]ompound|[Pp]roduct)\s{1,3})?(?:[Ff]ound|[Mm]easured|[Oo]bserved)(?::\s{0,3}δ?|\s{0,3}δ|(?=\s\d{1,3}[.,]\d))\s{0,3}(?=[HC]?\s?[-−]?\d)/g;
+const LITERATURE_THEN_FOUND = /((?:MHz(?:[^()]|\([^()]{0,30}\)){0,60}\)|NMR(?:\s{0,3}\([^()]{0,60}\))?)\s{0,3}[:;,]?\s{0,3}(?:δ\s{0,3})?)(?:[Cc]f\.?\s{0,3})?[Ll]it(?:erature|\.)?:?\s{0,3}(?:δ\s{0,3}[HC]?\s{0,3})?(\d{1,3}(?:[.,]\d{1,3})?(?!\d|\.\d)(?:(?![Ff]ound|[Mm]easured|[Oo]bserved|[Cc]alc|HRMS|(?:ESI|EI|CI|APCI|MALDI|FAB|LC|LR)[\s-]|MS[\s(]|m\/z|Anal)[^\nδ]){0,600})[;,.]\s{0,3}(?:(?:[Tt]he\s)?(?:[Ss]ample|[Cc]ompound|[Pp]roduct)\s{1,3})?(?:[Ff]ound|[Mm]easured|[Oo]bserved)(?::\s{0,3}δ?|\s{0,3}δ|(?=\s\d{1,3}[.,]\d))\s{0,3}(?=[HC]?\s?[-−]?\d)/g;
 /** A literature's list of whole numbers with semicolons, up to the end of the sentence, after shifts with decimals, "170.5, 60.5; lit. 175; 61": [1] the last shift. */
 const LITERATURE_WHOLES = /(\d\.\d{1,3}\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?)[;.]\s{0,3}(?:[Cc]f\.?\s{0,3})?[Ll]it(?:erature|\.)?:?\s{1,3}\d{1,3}(?:;\s{0,3}\d{1,3}){1,20}(?=\s{0,3}(?:$|\n|\.(?!\d)))/g;
 /** The literature's peak in a peak's own details, with its multiplicity or its own bracket, "7.26 (d, J = 8.0 Hz, lit. 7.30, d, J = 8.1 Hz, 1H)", up to a second J or "found": [1] the
@@ -222,7 +222,7 @@ const LABELS: [RegExp, string][] = [
 /** A range in words outside brackets, "7.26 to 7.20 (m, 2H)", "from 169.0 to 168.0": [1] what is before, [2] and [3] its ends, [4] a multiplet's details, [5] what follows a range with none. */
 const RANGE_IN_WORDS = /([,;:]\s{0,3}|δ[HC]?\s{0,3})(?:[Ff]rom\s{1,3})?(\d{1,3}[.,]\d{1,3})\s{1,3}[Tt]o\s{1,3}(\d{1,3}[.,]\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?(?:(\(\s{0,3}(?:(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(?:br\s{0,3})?m(?![A-Za-z\d])|[^()]{0,30}\sm,))|\(\s{0,3}(?:[A-Za-z][^()\d]{0,24}\s)?(?:\d{1,2}\s?H|br|[sdtqm]{1,4})(?![A-Za-z\d])|([,;]|\.?\s{0,3}$)))/g;
 /** A shift or range with its multiplicity before its bracket, "7.26–7.20 m (2H)": [1] what is before, [2] the shift, [3] the multiplicity. */
-const LETTER_BEFORE_BRACKET = /([,;:]\s{0,3}|δH?\s{0,3})(\d{1,2}[.,]\d{1,3}(?:\s?[-‒–—−]\s?\d{1,2}[.,]\d{1,3})?)\s{1,3}(m|(?:br\s)?[sdtq]{1,4}|quint|sext|sept)\s{0,3}\(\s{0,3}(?=(?:[A-Za-z][A-Za-z\d-]{0,11}\s{0,3},\s{0,3})?(?:\d{1,2}\s?H(?![A-Za-z\d])|[²³⁴\d]?J\s?=))/g;
+const LETTER_BEFORE_BRACKET = /([,;:]\s{0,3}|δH?\s{0,3})(\d{1,2}[.,]\d{1,3}(?:\s?[-‒–—−]\s?\d{1,2}[.,]\d{1,3})?)\s{1,3}(m|(?:br\s)?[sdtq]{1,4}|quint|sext|sept)\s{0,3}\(\s{0,3}(?=(?:[A-Za-z][A-Za-z\d-]{0,11}\s{0,3},\s{0,3})?(?:\d{1,2}\s?H(?![A-Za-z\d])|[²³⁴\d]?J\s?(?:\([A-Za-z\d,\s–-]{1,12}\)|[A-Z]{2})?\s?=))/g;
 /** A range with its multiplicity and no bracket, "7.26–7.20 m, 2.10 (s, 3H)". */
 const BARE_RANGE = /([,;:]\s{0,3}|δH?\s{0,3})(\d{1,2}[.,]\d{1,3}\s?[-‒–—−]\s?\d{1,2}[.,]\d{1,3})\s{1,3}(m|br\ss|s|d|t|q|dd)(?=\s{0,3}(?:[,;]|\.?\s{0,3}$))/g;
 /** A shift alone with its multiplicity and no bracket, "2.10 s", which no reader takes: a list with one is not read in part. */
@@ -264,7 +264,7 @@ const NO_LOW_CARBON = /^(?:O-?Me|MeO|OCH[3₃]|Cp)$/;
 /** An alkyl group whose carbons may be between 5 and 10 ppm, "CH2 (8.5, 7.0)", "Et (14.1, 8.5)": below 5, "CH2 (2.45, 2.31)", they are its protons'. */
 const LOW_ALKYL = /^(?:[Ee]thyl|[ONS]?CH[2₂]CH[3₃]|[ONS]?CH[23₂₃]|[ONS]?(?:[nist]-?|tert-)?(?:Et|Pr|Bu))$/;
 /** The compound's own isomer before its shifts, one or more, "Major (169.5)", "Rotamer A (169.5, 60.4)". */
-const OWN_ISOMER = /^(?:major|rotamer|diastereomer|isomer|conformer)/i;
+const OWN_ISOMER = /^(?:major|mixture\sof\s(?:\w{1,8}\s)?(?:rota|diastereo|iso|confor)mers|rotamer|diastereomer|isomer|conformer)/i;
 /** A methyl or Cp, whose bracket may hold its carbon's shift and its proton's: "OMe (55.3, 3.80)", "methyl carbon (14.1, 0.90)". */
 const WITH_PROTON = /^(?:(?:[ONS]-?)?(?:Me|CH[3₃])|MeO|Cp|[Mm]eth(?:yl|oxy)(?:\s.*)?)$/;
 /** A silyl group, whose carbons may be near or below 0: "SiMe3 (-1.1)", "TBS (25.9, 18.2, -4.5)". */
@@ -287,6 +287,8 @@ const REMARKS = /(?:agreement|agrees?|consistent|accordance|identical|matche?s?|
 /** The start of the literature's own list with its heading, after the measured one: "; cf. lit. 13C NMR", ", lit.[12] ¹H NMR", ". Lit. 13C{1H} NMR". [1] and [2] the nucleus. */
 const LITERATURE_REPORT = /(?:[;,]\s{0,3}(?:cf\.?\s{0,3}(?:lit(?:erature|\.)?)?|lit(?:erature|\.)?)|\.\s{1,3}(?:Cf\.?\s{0,3}(?:lit(?:erature|\.)?)?|Lit(?:erature|\.)?))\s?(?:\[\d{1,3}\]|\(ref\.\s\d{1,3}\))?(?:\s(?:values?|data))?[:\s]{1,3}(13|¹³|1|¹)\s?([CH])(?:\s?\{[^{}]{0,20}\})?[\s-]{0,3}NMR/g;
 const HEADING_OF = /(13|¹³|1|¹)\s?([CH])(?:\s?\{[^{}]{0,20}\})?[\s-]{0,3}NMR/g;
+/** A word that ends with a period inside a sentence: "ref.", "et al." and a journal's name, "J. Org. Chem. 2010, 75, 1234", "Angew. Chem. Int. Ed.". */
+const ABBREVIATED = /(?:^|[^A-Za-z])(?:ref|lit|cf|al|no|J|Org|Chem|Biochem|Biomol|Am|Soc|Lett|Angew|Int|Ed|Engl|Eur|Adv|Synth|Catal|Commun|Acta|Helv|Chim|Bull|Rev|Res|Proc|Natl|Acad|Sci|Inorg|Biol|Med|Bioorg|Phys|Ber|Ann|Nat|Prod|Jpn|Can|Aust|Asian|Mol|Pharm|Heterocycl|Organomet|Polym|Mater|Trans|Perkin|Dalton|Liebigs|Justus|Monatsh|Recl|Trav|Pol|Spectrosc|Magn|Reson|Macromol|Curr|Opin|Theor|Comput|Struct|Technol|Dev|Suppl|vol|pp?)$/i;
 /** A report without the literature's own list of a nucleus whose measured list stands before it, up to the end of its sentence, a blank line, the next heading or other
  *  data; its brackets, with a journal's name or a ";" in them, and a line that goes on belong to it. */
 function withoutLiteratureReport(text: string): string {
@@ -304,13 +306,14 @@ function withoutLiteratureReport(text: string): string {
       if (ch === '(' || ch === '[') depth++;
       else if (ch === ')' || ch === ']') { if (--depth < 0) break; }
       else if (ch === '\n' && /^\n\s{0,3}\n/.test(text.slice(end, end + 6))) break;
-      else if (!depth && ch === '.' && /^\.(?:\s{1,3}[^\sa-z]|\s{0,3}$)/.test(text.slice(end, end + 6)) && !/(?:^|[^A-Za-z])(?:ref|lit|cf|al|no)$/i.test(text.slice(Math.max(0, end - 5), end))) break;
+      else if (!depth && ch === '.' && /^\.(?:\s{1,3}[^\sa-z]|\s{0,3}$)/.test(text.slice(end, end + 6)) && !ABBREVIATED.test(text.slice(Math.max(0, end - 12), end))) break;
     }
     // (the data a paragraph goes on with, "; HRMS …")
     LIST_END.lastIndex = 0;
     const other = text.slice(start, end).search(LIST_END);
     if (other >= 0) end = start + other;
-    out += text.slice(from, m.index);
+    // (what was before it and what goes on after it stay apart, "14.1; lit. …; 1H NMR": not "14.11H NMR")
+    out += text.slice(from, m.index) + (/\n\s{0,3}$/.test(text.slice(Math.max(start, end - 4), end)) ? '\n' : /^\s{0,3}(?:[;.\n)\]]|$)/.test(text.slice(end, end + 5)) ? '' : '; ');
     from = end;
   }
   return from ? out + text.slice(from) : text;

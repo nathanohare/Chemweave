@@ -9,6 +9,7 @@
 
 import { commandRun } from '../last-commands';
 import { savingField } from '../editor/field-keys';
+import { pairInOrder } from '../si/outside-change';
 import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
 import { lastPageBeforeSpectra, pagesTo, siPageCount, withPageCount, writesPageCount, type Laid, type LaidDoc } from '../si/spectra-pages';
@@ -2312,14 +2313,21 @@ export class SiMode {
     return locked;
   }
 
+  /** Asked before the clipboard is read: whether what is typed in is then still the same box or preview of the same project, so that nothing is pasted in another. */
+  private stillThere(): () => boolean {
+    const field = this.plainTyped(), pv = this.previewTyped, box = this.typing, project = this.project;
+    return () => this.plainTyped() === field && this.previewTyped === pv && this.typing === box && this.project === project;
+  }
+
   /** Paste ▸ Keep Text Only (Ctrl+Shift+V): the copied words without their formatting. */
   private async pasteTextOnly(): Promise<void> {
     if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
-    const field = this.plainTyped(), pv = this.previewTyped;
+    const field = this.plainTyped(), pv = this.previewTyped, there = this.stillThere();
     if (field ? this.isLocked(field) : !pv && this.boxLocked()) return;
     const t = await this.clipboardText();
     if (t === null) return;
     if (field) { if (this.plain === field && this.plainTyped()) this.typeInPlain(field, t); return; }
+    if (!there()) return;
     if (pv) { pv.pasteText(t); return; }
     if (!this.restoreTyping()) { this.host.flash('Click in a text box on the SI page, or in the Live Preview, first.'); return; }
     typeInto(this.typing!, t, (m) => this.host.flash(m));
@@ -4116,13 +4124,24 @@ export class SiMode {
     if (!box.el.isConnected) { this.host.flash('The page was drawn again while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
     const id = newId('f');
     const knew = [...box.knew], text = place(parseMarkup(`!figure{${id}}`)[0]);
-    // (the figure gets the focus when the page is drawn again with it)
-    this.focusTable = labelKey('figure', id);
-    await this.savePasted(s, keepInline, () => box, { ids: [id], add: async (t, made) => {
+    await this.focusPasted(box, id, () => this.savePasted(s, keepInline, () => box, { ids: [id], add: async (t, made) => {
       if (!parseMarkup(t).some((x) => x.figure === id) || hasFigure(s, id)) return;
       const file = await pics.writePending(rel!, made);
       await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
-    } }, text, knew);
+    } }, text, knew));
+  }
+
+  /** The figure just pasted gets the focus when the page is drawn again with it, unless the person is in another box by then. */
+  private async focusPasted(box: SiRichBox, id: string, save: () => Promise<void>): Promise<void> {
+    const key = labelKey('figure', id), at = document.activeElement;
+    if (!at || at === document.body || box.el.contains(at)) this.focusTable = key;
+    // (by what the person does, a press outside the box or Tab: drawing the page again moves the focus itself)
+    const elsewhere = (e: Event): void => {
+      const left = e instanceof KeyboardEvent ? e.key === 'Tab' : !(e.target instanceof Node && box.el.contains(e.target));
+      if (left && this.focusTable === key) this.focusTable = '';
+    };
+    for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, elsewhere, true);
+    try { await save(); } finally { for (const type of ['pointerdown', 'keydown']) document.removeEventListener(type, elsewhere, true); }
   }
 
   /** Save a box's text with the figures just pasted in it, and with those of earlier pastes that could not be saved: the text alone would name figures that aren't there. */
@@ -4176,10 +4195,7 @@ export class SiMode {
   /** Figures copied from a text and pasted in one: each a figure of its own, in one step of Undo with the text. */
   private pasteCopies(s: SiSection, text: string, copies: FigureCopy[], keepInline: ReadonlySet<string>, box: () => SiRichBox, knew: readonly string[]): void {
     const p = this.project!;
-    // (the copy gets the focus when the page is drawn again with it)
-    const last = copies[copies.length - 1];
-    if (last) this.focusTable = labelKey('figure', last.id);
-    void this.savePasted(s, keepInline, box, { ids: copies.map((c) => c.id), add: async (t, made) => {
+    const save = (): Promise<void> => this.savePasted(s, keepInline, box, { ids: copies.map((c) => c.id), add: async (t, made) => {
       const placed = new Set(parseMarkup(t).map((x) => x.figure));
       for (const c of copies) {
         // (taken out of the text again before it was saved, or saved already)
@@ -4189,6 +4205,9 @@ export class SiMode {
         await p.copyTextFigure(from, c.from, s, c.id, c.caption, made);
       }
     } }, text, knew, 'Paste');
+    // (the copy gets the focus when the page is drawn again with it; a figure cut and pasted back is no copy, and its text is saved all the same)
+    const last = copies[copies.length - 1];
+    void (last ? this.focusPasted(box(), last.id, save) : save());
   }
 
   /**
@@ -6928,8 +6947,9 @@ export class SiMode {
      * Preview, may have changed the others since the page was drawn), and save it. `was`: what the
      * line shows, to find its report by when others were put in or taken out before it.
      */
-    const change = (at: number, was: { now: string }, f: (list: Json[], i: number) => void): Promise<void> => {
+    const change = (line: number, was: { now: string }, f: (list: Json[], i: number) => void): Promise<void> => {
       const list = cloneJson(reports()) as Json[];
+      const at = placeOf(line);
       // (one that had no id can have got one since, from another program or as it was read again, with a label from the live
       // link and its parts in another order: it is known by the rest of it)
       const then = JSON.parse(was.now) as Json;
@@ -6946,12 +6966,19 @@ export class SiMode {
       const isMoved = list.length !== lines.filter((x) => !x.isGone).length, isOthers = (k: number): boolean => hasTwin && !!partText(list[k].label);
       const only = named.includes(at) && !(isMoved && isOthers(at)) ? at : named.length === 1 && !isOthers(named[0]) ? named[0] : -1;
       // (one that got an ID in its place is this line's, whatever other report says the same)
-      const same = (list[at] && isIt(list[at])) || (only === at && !isMoved) ? at : list.findIndex(isIt), i = same >= 0 ? same : only;
+      // (each line's report by the order they are in, those that read the same first, then those that only got an ID or a label:
+      // so of two that read the same each line has its own, whatever was put in or taken out before them)
+      const live = lines.filter((x) => !x.isGone), texts = list.map((x) => JSON.stringify(x)), its = live.map((x) => { const o = JSON.parse(x.now) as Json; return { x, o, bare: bare(o, true) }; });
+      const bares = list.map((x) => bare(x, true)), plain = list.map((x) => bare(x, false)), pairs = pairInOrder(its, list.map((_, k) => k), ({ x, o, bare: b }, k) => (x.now === texts[k] || (!!partText(o.id) && partText(o.id) === partText(list[k].id)) ? live.length + 1 : !partText(o.id) && b === (partText(o.label) ? bares : plain)[k] ? 1 : 0));
+      const own = pairs[live.findIndex((x) => x === was)] ?? -1, taken = new Set(pairs.filter((k) => k !== own));
+      const same = own >= 0 && isIt(list[own]) ? own : only === at && !isMoved ? at : list.findIndex((x, k) => isIt(x) && !taken.has(k)), i = same >= 0 ? same : only;
       f(list, i);
       return p.setValue(c, 'nmr', list);
     };
     // (what each line of the page shows, to tell a report another line shows from one changed elsewhere)
     const lines: { now: string; isGone: boolean }[] = [];
+    /** The place of a line's report, without those of lines removed before it. */
+    const placeOf = (line: number): number => line - lines.slice(0, line).filter((x) => x.isGone).length;
     reports().forEach((r, at) => {
       const id = partText(r.id), shown = { now: JSON.stringify(r), next: '', isGone: false };
       lines.push(shown);
@@ -6961,8 +6988,9 @@ export class SiMode {
         // (its own text changed too: it is known by its id; without ids the report of its nucleus in its place is the one typed over;
         // none there, one another line shows, or as many as were taken out or put in that its place is not known, it is a new one)
         const byId = id ? list.findIndex((x) => partText(x.id) === id) : -1;
-        const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(list[at]?.id) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
-        const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
+        const own = list[placeOf(at)];
+        const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(own?.id) && partText(own?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && !x.isGone && x.now === JSON.stringify(own));
+        const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? own : null;
         const { id: _id, label, ...rest } = JSON.parse(shown.now) as Json;
         // (its label too, unless a report of the nucleus it has now has it: a label names one)
         const nuc = partText(part.nucleus) || nucleus(shown.now);
@@ -8653,7 +8681,8 @@ export class SiMode {
       if (cmd === 'select-all') { pv.selectAll(); return; }
       if (cmd !== 'paste') { if (!pv.copyOut(cmd === 'cut')) this.host.flash(`Select some text in the Live Preview first, then ${cmd === 'cut' ? 'Cut' : 'Copy'}.`); return; }
       // (Keep Source Formatting, as Ctrl+V: bold, italics, underline, sub- and superscripts kept)
-      const got = await this.clipboardRich();
+      const there = this.stillThere(), got = await this.clipboardRich();
+      if (!there()) return;
       if (got?.html) await pv.pasteFormatted(got.html, got.plain);
       else if (got?.plain) pv.pasteText(got.plain);
       return;
@@ -8670,8 +8699,8 @@ export class SiMode {
     if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
     if (this.boxLocked()) return;
     // (as Ctrl+V: a box that keeps bold, italics, sub- and superscripts gets the copied formatting too)
-    const got = await this.clipboardRich();
-    if (!got || !this.restoreTyping()) return;
+    const there = this.stillThere(), got = await this.clipboardRich();
+    if (!got || !there() || !this.restoreTyping()) return;
     const at = document.activeElement;
     if (got.html && at) {
       const dt = new DataTransfer();

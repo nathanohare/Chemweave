@@ -4,9 +4,11 @@
 // bar, slice, Sankey node or band, treemap box or decomposition tree node filters them the same
 // way, and the chart clicked shows what it picked. The cells themselves never change.
 
+import { idAfter } from './file-ids';
 import type { Sheet, Workbook } from './workbook';
 import type { Range } from './refs';
 import { inRange } from './refs';
+import { tileRows } from './tile-sizes';
 import type { Value } from './values';
 import { isError } from './values';
 import {
@@ -90,7 +92,7 @@ export interface Dashboard {
 export const newDashboard = (): Dashboard => ({ tiles: [], cols: 12, rowH: 60, gap: 10 });
 
 let nextTileId = 1;
-export function seenTileId(id: number): void { if (id >= nextTileId) nextTileId = id + 1; }
+export function seenTileId(id: number): void { nextTileId = idAfter(nextTileId, id); }
 export const newTileId = (): number => nextTileId++;
 
 // ---------------------------------------------------------------- sources
@@ -559,5 +561,5 @@ export const sourceHas = (res: Resolved, s: Sheet, r: number, c: number): boolea
 export function freeSpot(d: Dashboard, w: number, h: number): { x: number; y: number } {
   const taken = (x: number, y: number) => d.tiles.some((t) => x < t.x + t.w && t.x < x + w && y < t.y + t.h && t.y < y + h);
   for (let y = 0; y < 500; y++) for (let x = 0; x + w <= d.cols; x++) if (!taken(x, y)) return { x, y };
-  return { x: 0, y: Math.max(0, ...d.tiles.map((t) => t.y + t.h)) };
+  return { x: 0, y: tileRows(Math.max(0, ...d.tiles.map((t) => t.y + t.h)), 0) };
 }
