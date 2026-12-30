@@ -21137,7 +21137,7 @@ function chosenStructures(): Set<number>[] {
 }
 
 /** A structure's analysis as the Analysis panel takes it, and whether the engine answered that it can't weigh it (not: not loaded yet, or it stopped). */
-async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: LookedUp | null; refused: boolean; ex?: AnalysisExport; why?: string; /** A polymer: `r` is one unit of it with its ends, whose name and SMILES are another compound's. */ polymer?: boolean }> {
+async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: LookedUp | null; refused: boolean; ex?: AnalysisExport; why?: string; /** A polymer: `r` is one unit of it with its ends, whose name and SMILES are another compound's. */ polymer?: boolean; /** The polymer, with its unit in brackets in the formula. */ whole?: LookedUp }> {
   if (!chem.ready || !atoms.size) return { r: null, refused: false };
   // as the Analysis panel takes it: with its drawn counterions, the ion text boxes grouped with it, and its numbered repeat groups drawn out
   // (`groups`: the drawing's repeat groups, when the caller has them already)
@@ -21154,7 +21154,7 @@ async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r:
   // (and no answer about the unit of a repeat group is the same: asked again, not written under it)
   const noAnswer = !!w?.r.engineFailed || w?.r.error === unitMissText('engine', false) || w?.r.error === unitMissText('engine', true);
   if (w?.r.error) return { r: null, refused: !noAnswer, ex, why: noAnswer ? undefined : w.r.error };
-  return { r: !w || (w.polymer && !w.r.partial) ? r : w.r, refused: false, ex, ...(w?.polymer ? { polymer: true } : {}) };
+  return { r: !w || (w.polymer && !w.r.partial) ? r : w.r, refused: false, ex, ...(w?.polymer ? { polymer: true, whole: w.r } : {}) };
 }
 
 /** A structure's molfile for the chemistry engine, and the repeat groups left to count by arithmetic. */
@@ -21193,17 +21193,25 @@ async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boo
   return withLeftUnits(doc, ex.groups, ex, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins), stale);
 }
 
-/** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. */
-async function descriptorName({ ex, r, polymer }: Pick<Awaited<ReturnType<typeof weighed>>, 'ex' | 'r' | 'polymer'>): Promise<string | null> {
+/** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. `failed`: called where the namer gave no answer, which says nothing of the structure. */
+async function descriptorName({ ex, r, polymer }: Pick<Awaited<ReturnType<typeof weighed>>, 'ex' | 'r' | 'polymer'>, failed?: () => void): Promise<string | null> {
   if (!r?.smiles || r.partial || polymer || !ex) return null;
   if (ex.generic.length) return null;
   const key = nameKey(r);
   if (!key) return null;
   if (!namer.ready) flash('Loading the naming engine (first time only)…', 15000);
-  const s = await nameOf(key, ex.molblock).catch(() => null);
+  const s = await nameOf(key, ex.molblock).catch(() => { failed?.(); return null; });
   return s?.kind === 'found' ? s.name : null;
 }
 
+/** Why a structure that was weighed has nothing to attach of what is chosen to be shown. */
+function nothingToAttach(partial: boolean, show: readonly string[], nameFailed: boolean): string {
+  const turnOn = 'Turn on Formula under Attached descriptors in Edit ▸ Settings ▸ Analysis.';
+  if (partial) return `Part of the structure is undefined, so it has only a formula to attach. ${turnOn}`;
+  if (nameFailed) return 'Couldn\'t name that structure. Try Attach Descriptors again.';
+  if (show.length === 1 && show[0] === 'name') return `That structure has no systematic name to attach. ${turnOn}`;
+  return `None of the chosen descriptors has a value for that structure. ${turnOn}`;
+}
 /**
  * Chemistry > Attach Descriptors (and the Analysis panel's button): the formula and masses under
  * each structure, tied to it. They follow it, and are worked out again when it changes; the Style
@@ -21237,32 +21245,33 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
     await addLookups(doc, weighedAll.flatMap((w, i) => { const inp = weighInputs(doc, frags[i], m, groups); return w.r && same[i] ? [{ r: w.r, atoms: inp.atoms, species: placeSpecies(doc, inp.ions, m) }] : []; }), groups, (mols) => chem.analyze(mols));
     if (here.left()) return;
   }
+  const nameFailed = new Set<number>();
   // (only the structures that were looked up: one edited while it was weighed was not, and naming it
   // now would name the one enantiomer drawn under the key of the structure as it was)
-  const names = show.includes('name') ? await Promise.all(weighedAll.map((w, i) => (lookedUp[i] ? descriptorName(w) : null))) : [];
+  const names = show.includes('name') ? await Promise.all(weighedAll.map((w, i) => (lookedUp[i] ? descriptorName(w, () => { nameFailed.add(i); }) : null))) : [];
   if (here.left()) return;
   // (a structure deleted while it was weighed or named gets no descriptors: they would be tied to nothing)
   const kept = frags.map((f) => new Set([...f].filter((id) => doc.atoms.has(id))));
   const gone = kept.filter((f) => !f.size).length;
   if (gone === frags.length) { flash(`The structure${gone === 1 ? ' was' : 's were'} deleted while the masses were being calculated, so nothing was attached.`, 6000); return; }
-  let undefinedOnly = false;
+  let nothing = '';
   doc.edit('Attach Descriptors', () => {
     kept.forEach((f, i) => {
       const r = weighedAll[i].r;
       if (!r || !f.size) return;
       const adduct = adductSel.value;
       const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
-      // (nothing to show: a structure with a group that could be anything has only its formula, and Formula is off)
-      if (!runs.some((x) => x.text.trim())) { undefinedOnly = true; return; }
-      // (the engine or its link failed while it was looked up: no signature is kept, so the text is
+      // (nothing to show: a structure with a group that could be anything has only its formula, and Formula is off; or only a name is asked for, and it has none)
+      if (!runs.some((x) => x.text.trim())) { nothing = nothingToAttach(!!r.partial, show, nameFailed.has(i) || !lookedUp[i] || !!r.lookupFailed); return; }
+      // (the engine, its link or the namer failed: the signature kept matches no structure, so the text is
       // worked out again rather than standing as the structure's with no name in it)
-      const keep = weighedAll[i].r?.lookupFailed ? { show, adduct } : { show, adduct, sig: sigs[i] };
+      const keep = weighedAll[i].r?.lookupFailed || nameFailed.has(i) ? { show, adduct, sig: `${sigs[i]}?` } : { show, adduct, sig: sigs[i] };
       const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, keep, true));
       placeAttached(doc, c, editor.measure());
       made.push(c.id);
     });
   });
-  if (!made.length) { flash(undefinedOnly ? 'Part of the structure is undefined, so it has only a formula to attach. Turn on Formula under Attached descriptors in Edit ▸ Settings ▸ Analysis.' : 'Couldn\'t calculate the formula of that structure.', undefinedOnly ? 7000 : undefined); return; }
+  if (!made.length) { flash(nothing || 'Couldn\'t calculate the formula of that structure.', nothing ? 7000 : undefined); return; }
   editor.clearSelection();
   for (const id of made) editor.sel.captions.add(id);
   editor.changed();
@@ -21304,7 +21313,7 @@ async function refreshDescriptors(): Promise<void> {
         const failKey = `${sig}\u0000${(a.show ?? newDescriptors()).join(',')}\u0000${a.adduct ?? adductSel.value}`;
         if (descriptorFailed.get(drawing)?.get(c.id) === failKey) continue;
         const version = doc.version;
-        const { r, refused, ex, why, polymer } = await weighed(atoms, groups);
+        const { r, refused, ex, why, polymer, whole } = await weighed(atoms, groups);
         // (edited while it was weighed: look again from the start, before it is looked up or named, so no
         // name is kept under the key of a structure the molfile named is no longer of)
         if (doc.version !== version) { descriptorAgain = true; break; }
@@ -21317,7 +21326,8 @@ async function refreshDescriptors(): Promise<void> {
         // (the engine or its link failed while it was looked up: nothing is written down for it, and
         // it is looked at again as one the engine has not answered for is)
         if (r?.lookupFailed) continue;
-        const name = wantsName ? await descriptorName({ ex, r, polymer }) : null;
+        let namerFailed = false;
+        const name = wantsName ? await descriptorName({ ex, r, polymer }, () => { namerFailed = true; }) : null;
         // something else changed meanwhile: look again from the start
         if (doc.version !== version) { descriptorAgain = true; break; }
         const now = doc.captions.get(c.id);
@@ -21341,11 +21351,8 @@ async function refreshDescriptors(): Promise<void> {
           continue;
         }
         if (!now?.attach) continue;
-        // (a structure made undefined with Formula off, whose masses can't be worked out, shows its formula
-        // rather than keeping masses that are no longer its own)
-        // (a box that was showing why it could not be weighed falls back to the formula as a stand-in
-        // one does: what it shows may give no text for a structure that can be weighed again)
-        const runs = tiedDescriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name, now.attach.formulaFallback || now.attach.problem);
+        // (a structure with nothing of what is shown, such as a name, shows its formula rather than keeping the text of the one it was)
+        const runs = tiedDescriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name, whole);
         // (the text is the stand-in formula when what the box shows gives none: marked, so the box
         // doesn't keep it once the structure is whole again)
         const fallback = runs.some((x) => x.text.trim()) && !descriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name).some((x) => x.text.trim());
@@ -21357,9 +21364,11 @@ async function refreshDescriptors(): Promise<void> {
           descriptorFailed.set(drawing, tried);
           continue;
         }
-        descriptorFailed.get(drawing)?.delete(c.id);
+        // (the namer failed, rather than having no name for it: the signature kept matches no structure, so it is named when the drawing is opened again)
+        if (namerFailed) descriptorFailed.set(drawing, (descriptorFailed.get(drawing) ?? new Map<number, string>()).set(c.id, failKey));
+        else descriptorFailed.get(drawing)?.delete(c.id);
         // (worked out from the drawing, not a change of the person's: what Undo took back can still be redone)
-        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig, formulaFallback: fallback || undefined, problem: undefined } }), undefined, true);
+        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig: namerFailed ? `${sig}?` : sig, formulaFallback: fallback || undefined, problem: undefined } }), undefined, true);
         editor.changed();
       }
     } while (descriptorAgain);
