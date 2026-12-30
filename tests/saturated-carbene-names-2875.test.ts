@@ -52,6 +52,7 @@ describe('SIMes and SIPr by their other names', () => {
     for (const two of ['IMesH2IMesH2Pd', 'H2IMesH2IMesPd']) expect(smiles(two), two).toBe(smiles('SIMesSIMesPd'));
   });
   it('have their name in a text box', () => {
+    // (no source needed: a name, the same for both spellings)
     for (const name of ['H2IMes', 'IMesH2']) expect(readSpecies(name)?.name, name).toBe(readSpecies('SIMes')!.name);
     for (const name of ['H2IPr', 'IPrH2']) expect(readSpecies(name)?.name, name).toBe(readSpecies('SIPr')!.name);
     expect(readSpecies('SIMes')!.name).toContain('SIMes');

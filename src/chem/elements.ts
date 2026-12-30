@@ -574,7 +574,7 @@ const OTHER_H2 = /^(?:\d|O(?!s|Ac|Tf|Ts|Ms|Bz|Piv|H(?![a-z\d])|Me|Et|Ph|Bn|C(?![
 const saturatedCarbene = (label: string): string => (!/H2I(?:Mes|Pr)|I(?:Mes|Pr)H2/.test(label) ? label
   : label.replace(/H2I(Mes|Pr)(?![a-z*])|I(Mes|Pr)H2/g, (all: string, after: string | undefined, before: string | undefined, at: number) => {
     const beside = /[A-Za-z]{1,2}$/.exec(label.slice(Math.max(0, at - 2), at))?.[0], atom = beside && (/[A-Z][a-z]?$/.exec(beside)?.[0] ?? beside);
-    return (atom && !BEFORE_CARBENE.has(atom)) || (before && OTHER_H2.test(label.slice(at + all.length, at + all.length + 6))) ? all : `SI${after ?? before}`;
+    return (atom && !BEFORE_CARBENE.has(atom) && !/I(?:Mes|Pr)$/.test(label.slice(Math.max(0, at - 4), at))) || (before && OTHER_H2.test(label.slice(at + all.length, at + all.length + 6))) ? all : `SI${after ?? before}`;
   }));
 
 /** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
