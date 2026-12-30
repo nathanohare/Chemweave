@@ -15296,7 +15296,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   if (as || (ref.kind === 'none' && canSaveBack())) {
     // (the browser empties a file as it is chosen: none is chosen behind a save that may go on for long, which would leave it empty. A short wait: the browser shows its window only soon after the click)
     for (const until = Date.now() + PICK_WAIT_MS; st.saving && Date.now() < until;) await within(st.saving, until - Date.now()); // bounded: PICK_WAIT_MS
-    if (st.saving || st.isPicking) { flash(webSlowNote(st.savingName ?? name), 12000); return false; }
+    if (st.saving || st.isPicking) { flash(isStuck(st) ? webSlowNote(st.savingName ?? name) : `${st.savingName ?? name} is still being saved. Once it is, choose Save As again.`, 12000); return false; }
     st.isPicking = true;
     const target = await saveFileDialog((another ? freeName(name, [name, ...ws.namesOpen]) : name).replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) { st.isPicking = false; return false; }
@@ -15329,6 +15329,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   while (st.saving) if (await unlessStuck(st.saving.catch(() => false), () => isStuck(st)) === null) {
     end?.(); if (asked) st.isPicking = false; flash(webSlowNote(st.savingName ?? name), 12000); if (replaced.length) await ws.askReplaced(replaced); return false;
   }
+  // (a file was chosen while the browser asked about this one: that save goes first, as its file is empty by now)
+  if (!asked && st.isPicking) return false;
   // (AutoSave paused while the browser was asked, by Reload Project's question say: nothing is saved)
   if (how === 'autosaved' && st.autoPaused) return !st.counter.dirty;
   if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;

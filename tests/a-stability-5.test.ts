@@ -220,7 +220,7 @@ describe('Save As of an SI project in the browser', () => {
     const second = save(tab, 'saved', true);
     await vi.advanceTimersByTimeAsync(ANSWER_MS * 3);
     expect(await second).toBe(false);
-    expect([files.get('Other.chemsi'), flashed.at(-1)]).toEqual(['other', 'Example.chemsi is slow']);
+    expect([files.get('Other.chemsi'), flashed.at(-1)]).toEqual(['other', 'Example.chemsi is still being saved. Once it is, choose Save As again.']);
     // (and once it has answered, the file can be chosen)
     answer();
     await first;
