@@ -5,7 +5,7 @@
 // file showing, or an SD file; find one by number, name, formula or tag, or by a drawn
 // substructure; insert it into the drawing, slide, document or cell showing, as it was drawn.
 
-import { repeatCount } from '../chem/polymer';
+import { ionLabel, repeatCount } from '../chem/polymer';
 import { withInfo } from './info-tip';
 import { formulaHtml } from './analysis-panel';
 import { formulaCharacters } from '../chem/formula';
@@ -158,7 +158,7 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
 
 /** The compounds an earlier version kept as one unit of a polymer (CH3–[CH2CH2]n–CH3 as butane): those drawn with brackets that aren't labeled with a count, or imported from a file with a repeat unit (holdsRepeatUnit), and not marked as polymers. */
 export function polymersToMark(lib: LibraryData): LibCompound[] {
-  return lib.compounds.filter((c) => !c.unit && (holdsRepeatUnit(c.molfile) || c.drawing?.shapes?.some((s) => s.kind === 'bracket' && !!s.repeat && repeatCount(s.repeat) === null)));
+  return lib.compounds.filter((c) => !c.unit && (holdsRepeatUnit(c.molfile) || c.drawing?.shapes?.some((s) => s.kind === 'bracket' && !!s.repeat && repeatCount(s.repeat) === null && !ionLabel(s.repeat))));
 }
 
 /** Whether a molfile has a repeat unit (an SRU S-group), which an earlier version may have left out of the drawing it kept. */

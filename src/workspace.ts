@@ -34,6 +34,8 @@ import { chemFormatOf, flattenScene, FOREIGN_EXTENSIONS, queryNotes, readScene, 
 import type { PptxOptions } from './io/pptx-write';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipHas } from './io/ooxml';
 import { pathKey, samePath, sameRef } from './io/same-path';
+import { inTime } from './keep/store';
+import { siSlowNote, unlessStuck } from './si/closing';
 import { askOpen, shownPath } from './ui/confirm';
 import { onOtherComputerThan } from './io/network-place';
 import { isOwnWorkspace, rememberOwnWorkspace } from './io/own-workspaces';
@@ -200,8 +202,10 @@ export interface WorkspaceHooks {
    * drawing: checked again just before the drawing is read for a save (beforeWrite may wait meanwhile).
    */
   drawingLent?(tab: Tab): boolean;
+  /** That drawing of the tab's, set aside meanwhile (for a recovery copy); null when nothing is, or it can't be copied from there. */
+  setAside?(tab: Tab): Doc | null;
   /** The write that beforeWrite answered 'go' to has ended, written or not (after saved or autoSaveFailed). */
-  written?(tab: Tab): void;
+  written?(tab: Tab, ref?: FileRef): void;
   /** Save As has a file name (`name`): anything to ask about saving under it, before it is written. Returns what that has to say, told with the save (one message takes another's place). */
   beforeSaveAs?(tab: Tab, name: string): Promise<string[]>;
   /** A file was written (`was`: where the tab's file was before, which Save As changes). */
@@ -271,8 +275,10 @@ export interface WorkspaceHooks {
     openBytes?(bytes: Uint8Array, name: string, ref: FileRef, stamp?: FileStamp | null): Promise<boolean>;
     /** Whether a zip holds an SI project's folder (the web version: a .zip opened or dropped opens as one). */
     isProjectZip?(bytes: Uint8Array): Promise<boolean>;
-    /** Write what is being typed in the project to its working copy (before asking whether to save it). */
-    flush(tab: Tab): Promise<void>;
+    /** Write what is being typed in the project to its working copy (before asking whether to save it); true when that has still not ended after a while. */
+    flush(tab: Tab): Promise<boolean | void>;
+    /** Whether a save of the project waits for a drive that has not answered for a long time. */
+    stuck?(tab: Tab): boolean;
     /** The person chose not to save a project's changes as it closes (so they aren't offered for recovery). */
     discarded(tab: Tab): void;
     /** Don't Save was chosen for it as the window closes (the other tabs still to be asked about): an AutoSave under way stops before it replaces the file. */
@@ -546,6 +552,12 @@ export const counted = (n: number, noun: string, grouped = false): string => `${
 /** What an opened drawing holds, as the message after Open says it. */
 export const drawingCounts = (s: { atoms: number; bonds: number; captions: number; arrows: number }): string =>
   [counted(s.atoms, 'atom'), counted(s.bonds, 'bond'), counted(s.captions, 'caption'), counted(s.arrows, 'arrow')].join(', ');
+
+/** A save under way: whether it has begun to write (`to`: where), and what to call once the file is taking too long. */
+interface Going { on: boolean; slow: (to: FileRef) => void; to?: FileRef; /** It took too long, and the person was told. */ late?: boolean }
+
+/** Said of a save that has not ended: a drive that stopped answering may keep it for ever. */
+const stillSavingNote = (name: string): string => `${name} is still being saved. If the drive it is on has stopped answering, File ▸ Save As keeps your work somewhere else.`;
 
 /** A save stopped because the drawing area holds a structure being drawn, not the tab's drawing (said by writeOnce). */
 class LentNow extends Error {
@@ -1336,6 +1348,13 @@ export class Workspace {
       while (this.tabs.includes(t) && t.dirty && t.ref.kind === 'none') {
         // (typing held in a cell by a data validation alert would be lost: asked about from where it is then)
         if (t !== this.active && !this.hooks.typingHeld?.(this.active)) this.activate(t);
+        // (a figure being drawn on it goes into it first, as when a tab is closed. A structure that can't: Save As would
+        // refuse, and the question come up again at once with only Discard left; the tab stays, marked unsaved)
+        if (t === this.active) this.hooks.closing?.(t);
+        if (this.hooks.drawingLent?.(t)) {
+          this.hooks.flash(`${t.name} is in no file now: finish the structure being drawn first (Apply or Cancel), then save it under another name.`, 12000);
+          break;
+        }
         const answer = await ask(t.si?.fileName ?? t.name);
         if (!this.tabs.includes(t)) break;
         // (its old name would be offered otherwise: the file just saved)
@@ -1842,13 +1861,14 @@ export class Workspace {
     const heir = this.handOver(tab);
     if (heir) { this.drop(tab, heir); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
-    if (tab.mode === 'si' && this.hooks.si) { await this.hooks.si.flush(tab); this.noteChange(tab); }
+    // (or, when its place doesn't answer, nothing says that all of it is saved: asked about)
+    if (tab.mode === 'si' && this.hooks.si) { const late = await this.hooks.si.flush(tab); this.noteChange(tab); if (late) tab.dirty = true; }
     // (asked again when changed while it was saved: the save keeps the tab marked unsaved then)
     while (tab.dirty && this.tabs.includes(tab)) {
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
       const answer = await askSaveChanges(tab.name);
       if (answer === 'cancel') return false;
-      if (answer === 'save' && !(await this.save(tab))) return false;
+      if (answer === 'save' && !(await this.saveToClose(tab))) return false;
       if (answer === 'discard') { this.discardedTabs.add(tab); this.hooks.si?.discarded(tab); break; }
       // (what was half done or typed while it saved is counted: only in this tab, when it shows; never another tab's figure)
       if (tab === this.active) this.hooks.closing?.(tab);
@@ -1952,7 +1972,7 @@ export class Workspace {
           const answer = await askSaveChanges(t.name);
           asked = true;
           if (answer === 'cancel') return false;
-          if (answer === 'save' && !(await this.save(t))) return false;
+          if (answer === 'save' && !(await this.saveToClose(t))) return false;
           if (answer === 'discard') { discard.push(t); this.discardedTabs.add(t); marks.set(t, mark(t)); if (t.mode === 'si') this.hooks.si?.stopAutoSave?.(t); }
         }
         // a save still being written (AutoSave's, or one started just before) is finished before the
@@ -1965,7 +1985,9 @@ export class Workspace {
         // (and the split screen canvas beside it: a caption still being typed there)
         paneLeave();
         if (this.hooks.si) {
-          for (const t of [...this.tabs]) if (t.mode === 'si') { await this.hooks.si.flush(t); this.noteChange(t); }
+          const si = this.hooks.si, projects = this.tabs.filter((t) => t.mode === 'si');
+          await Promise.all(projects.map((t) => si.flush(t)));
+          for (const t of projects) this.noteChange(t);
         }
         this.noteChange(this.active);
         // (one changed since Don't Save was chosen for it is asked about again)
@@ -2055,6 +2077,23 @@ export class Workspace {
     return this.writeTo(tab, null, null, how);
   }
 
+  /**
+   * Save asked for as the tab or the window closes. An SI project's save to a drive that has stopped answering
+   * never ends: the tab stays open then, said so, instead of the window waiting for ever (other tabs' saves
+   * say so themselves: writeTo). The person's own time, in the Save As window or at a question, doesn't count.
+   */
+  private async saveToClose(tab: Tab): Promise<boolean> {
+    if (tab.mode !== 'si') return this.save(tab);
+    const saved = await unlessStuck(this.save(tab), () => !!this.hooks.si?.stuck?.(tab));
+    if (saved === null) this.hooks.flash(siSlowNote(tab.name), 12000);
+    return !!saved;
+  }
+
+  /** Whether the save writing `ref` has gone on for too long (a drive that stopped answering). */
+  isSlowSave(ref: FileRef): boolean {
+    return this.slowSaves.some((s) => s.ref === ref);
+  }
+
   /** Whether Save writes straight back to the tab's file. */
   savesInPlace(tab: Tab): boolean {
     // a drawing from Word goes back into Word
@@ -2086,12 +2125,18 @@ export class Workspace {
     return tab.mode !== 'si' && extensionOf(tab.name) !== this.fullKind(tab);
   }
 
+  /** The drawing of the tab set aside while the app's drawing area holds a structure drawn for a figure or window; null when it isn't, or can't be told. */
+  setAside(tab: Tab): Doc | null {
+    return tab.book || tab.document ? null : this.hooks.setAside?.(tab) ?? null;
+  }
+
   /** A copy of the tab in its own file type (drawings as .cdxml, sheets as .xlsx), changing nothing. */
-  async copyOf(tab: Tab, whole = true): Promise<{ name: string; data: Uint8Array }> {
+  async copyOf(tab: Tab, whole = true, aside = false): Promise<{ name: string; data: Uint8Array }> {
     const name = withExtension(tab.name, this.fullKind(tab));
     // (`whole` false: as Save would write it, for Round-Trip Check)
-    if (whole) this.notLent(tab);
-    const { data } = await this.encode(tab, name, whole, whole);
+    // (`aside`, a recovery copy: with a structure being drawn in its place, the tab's drawing as it was set aside)
+    if (whole && !(aside && this.setAside(tab))) this.notLent(tab);
+    const { data } = await this.encode(tab, name, whole, whole, undefined, false, aside);
     return { name, data: typeof data === 'string' ? new TextEncoder().encode(data) : data };
   }
 
@@ -2123,24 +2168,28 @@ export class Workspace {
     return stereoReady([this.docOf(tab)]);
   }
 
-  async encode(tab: Tab, name: string, saving = false, copy = false, sheet?: Sheet, keepKind = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
+  async encode(tab: Tab, name: string, saving = false, copy = false, sheet?: Sheet, keepKind = false, aside = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
     const ext = extensionOf(name);
+    // (asked each time: a structure may be begun or finished during any wait below)
+    const docNow = () => (aside ? this.setAside(tab) : null) ?? this.docOf(tab);
+    const notLent = () => { if (saving && !(aside && this.setAside(tab))) this.notLent(tab); };
     if (tab.deck) {
       const deck = tab.deck;
+      const slideDoc = (i: number) => { const d = deck.docOf(i); return d === this.host ? docNow() : d; };
       const { writePptx } = await import('./io/pptx-write');
       // (a Slide Zoom's picture is saved as the slide it shows is now: that slide's own pictures and stereo labels loaded first)
       await this.labelsReady(tab);
       await zoomsReady(deck);
       // (again for what was drawn while the pictures loaded; nothing to wait for otherwise)
       const labels = await this.labelsReady(tab);
-      if (saving) this.notLent(tab);
+      notLent();
       // (each slide's drawing copied as it is now: writing takes a while, and meanwhile the person may go to
       // another slide or tab, which swaps drawings in and out of the app's document)
       // (in Slide Master view, the deck's own slides with the master and layouts as the view has them now)
       const told: string[] = labels ? [] : [STEREO_LEFT_OUT];
-      const bytes = await writePptx(deck.asSaved(() => (refreshZooms(deck), {
+      const bytes = await writePptx(deck.asSaved(() => (aside && this.setAside(tab) ? undefined : refreshZooms(deck), {
         size: deck.size, master: deck.master, design: tab.mode === 'design', sections: deck.sectionCounts(), settings: deck.settings, kept: deck.kept, oleKept: deck.oleKept, picKept: deck.picKept,
-        slides: deck.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: frozenCopy(deck.docOf(i)), notes: s.notes, notesKept: s.notesKept, notesLook: s.notesLook, transition: s.transition, anims: s.anims, comments: s.comments, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, refs: s.refs, refLook: s.refLook, refList: s.refList, zotero: s.zotero, ownItems: s.ownItems })),
+        slides: deck.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: frozenCopy(slideDoc(i)), notes: s.notes, notesKept: s.notesKept, notesLook: s.notesLook, transition: s.transition, anims: s.anims, comments: s.comments, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, refs: s.refs, refLook: s.refLook, refList: s.refList, zotero: s.zotero, ownItems: s.ownItems })),
       })), { ...this.hooks.pptx, title: name.replace(/\.[^.]+$/, ''), notes: told });
       return { data: bytes, type: PPTX, note: saveNoteWith('', told), ...pictureNoteOf(told) };
     }
@@ -2168,16 +2217,16 @@ export class Workspace {
     // (`keepKind`: a copy of the tab under a name of the workspace's choosing is the same file kind,
     // so a Ketcher tab stays Ketcher; without it a Save As to another .json name is ChemDoodle JSON)
     const exchange = ext === 'json' && tab.ketJson && (name === tab.name || copy || keepKind) ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
-    if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);
+    if (exchange) return exchangeFile(docNow(), exchange, name, tab.v3000);
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
-    await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
-    const labels = await this.labelsReady(tab) ? [] : [STEREO_LEFT_OUT];
-    if (saving) this.notLent(tab);
+    await picturesDecoded([...docNow().shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
+    const labels = await (aside && this.setAside(tab) ? stereoReady([docNow()]) : this.labelsReady(tab)) ? [] : [STEREO_LEFT_OUT];
+    notLent();
     const told: string[] = [];
     // (a copy kept for recovery or a restart has what only a CDX file holds too: the drawing may go back to one)
     // (asked before the pages are moved to the first one, which would count as an edit of every structure)
-    const stale = labels.length ? staleStereoLabels(this.docOf(tab)) : undefined;
-    const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' || copy, notes: told, staleStereoOut: stale }));
+    const stale = labels.length ? staleStereoLabels(docNow()) : undefined;
+    const text = atFirstPage(docNow(), () => writeCdxml(docNow(), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' || copy, notes: told, staleStereoOut: stale }));
     if (ext !== 'cdx') return { data: text, type: CDXML, note: saveNoteWith(told.length ? ` (${told.join('; ')})` : '', labels) };
     const data = cdxmlToCdx(text, told);
     return { data, type: CDX, note: saveNoteWith(told.length ? ` (${told.join('; ')})` : '', labels) };
@@ -2293,23 +2342,41 @@ export class Workspace {
     let finished!: () => void;
     const mine = new Promise<void>((r) => { finished = r; });
     this.writing.set(tab, mine);
-    let got: boolean | 'save-as';
-    const going = { on: false };
-    try {
-      if (before) await before;
-      // a Save As that went first moved the tab to another file: Save follows it there, and AutoSave
-      // only when it keeps that file saved (else it is dropped, and the changes stay unsaved)
-      if (ref === null || name === null) {
-        if (how === 'autosaved' && !this.canAutoSave(tab)) got = false;
-        // (Work on a Copy chosen while it waited: the copy has no file, so it is asked where to put it)
-        // (nor is anyone asked about a tab closed meanwhile)
-        else if (!this.savesInPlace(tab)) got = this.tabs.includes(tab) ? 'save-as' : false;
-        else got = await this.writeOnce(tab, tab.ref, tab.name, how, going, [], false, false, showing);
-      } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own, showing, keepKind);
-    } finally {
+    let slowNow!: () => void;
+    const slow = new Promise<'slow'>((r) => { slowNow = () => r('slow'); });
+    this.turnsSlow.set(mine, slow);
+    // (listed before anyone waiting for it is told, so that none of them writes beside it)
+    const going: Going = { on: false, slow: (to) => { going.late = true; this.slowSaves.push({ tab, ref: to, done: mine }); slowNow(); } };
+    /** Whether an earlier save to the same file has still not ended. */
+    const stuck = async () => {
+      const at = ref ?? tab.ref;
+      for (const s of this.slowSaves) {
+        if (s.ref === at || (s.ref.kind === 'path' && at.kind === 'path' && samePath(s.ref.path, at.path))) return s;
+        if (s.ref.kind === 'handle' && at.kind === 'handle' && await sameFile(s.ref.handle, at.handle) && this.slowSaves.includes(s)) return s;
+      }
+      return undefined;
+    };
+    if (before) await Promise.race([before, this.turnsSlow.get(before) ?? before]);
+    const held = this.slowSaves.length ? await stuck() : undefined;
+    if (held) {
+      // (a second write beside it could finish first, and the older contents then go over it)
+      finished();
+      if (this.writing.get(tab) === mine) { if (held.tab === tab) this.writing.set(tab, held.done); else this.writing.delete(tab); }
+      if (how !== 'autosaved') this.hooks.flash(stillSavingNote(name ?? tab.name), 12000);
+      return false;
+    }
+    const writing = this.writeInTurn(tab, ref, name, how, said, asked, own, showing, keepKind, going).finally(() => {
       finished();
       if (this.writing.get(tab) === mine) this.writing.delete(tab);
-      if (going.on) this.hooks.written?.(tab);
+      this.slowSaves = this.slowSaves.filter((s) => s.done !== mine);
+      if (going.on) this.hooks.written?.(tab, going.to);
+    });
+    const got = await Promise.race([writing, slow]);
+    if (got === 'slow') {
+      // (it goes on by itself: done later, the tab is marked saved as any save marks it)
+      writing.catch(() => {});
+      this.hooks.flash(stillSavingNote(name ?? tab.name), 12000);
+      return false;
     }
     // (Save As, asked once this save is over)
     // (this one is over then: that Save As may choose the same file. Another Save As of the tab still waiting keeps its own)
@@ -2317,6 +2384,25 @@ export class Workspace {
     if (got === 'save-as') return said.length ? this.saveAsTelling(tab, said, this.workbookChosen.delete(tab)) : this.saveAs(tab);
     return got || this.tellUnsaved(said);
   }
+
+  /** writeTo's save, once its turn has come. */
+  private async writeInTurn(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow, said: string[], asked: boolean, own: boolean | 'new', showing: Sheet | undefined, keepKind: boolean, going: Going): Promise<boolean | 'save-as'> {
+    if (ref !== null && name !== null) return this.writeOnce(tab, ref, name, how, going, said, asked, own, showing, keepKind);
+    // a Save As that went first moved the tab to another file: Save follows it there, and AutoSave
+    // only when it keeps that file saved (else it is dropped, and the changes stay unsaved)
+    if (how === 'autosaved' && !this.canAutoSave(tab)) return false;
+    // (Work on a Copy chosen while it waited: the copy has no file, so it is asked where to put it)
+    // (nor is anyone asked about a tab closed meanwhile)
+    if (!this.savesInPlace(tab)) return this.tabs.includes(tab) ? 'save-as' : false;
+    return this.writeOnce(tab, tab.ref, tab.name, how, going, [], false, false, showing);
+  }
+
+  /** How long a file may take to be written before the person is told that it is still being saved. */
+  slowAfter = 30_000;
+  /** Resolves once a save being waited for (`writing`) is taking too long. */
+  private turnsSlow = new WeakMap<Promise<unknown>, Promise<'slow'>>();
+  /** The saves that took too long and have not ended, with the file each is writing. */
+  private slowSaves: { tab: Tab; ref: FileRef; done: Promise<unknown> }[] = [];
 
   /** Whether the tab's drawing is in the app's document now (it shows, or is beside the tab showing). */
   private isLive(tab: Tab): boolean {
@@ -2332,7 +2418,7 @@ export class Workspace {
     return tab.changes;
   }
 
-  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own: boolean | 'new' = false, showing = tab.book?.sheet, keepKind = false): Promise<boolean | 'save-as'> {
+  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: Going, said: string[] = [], asked = false, own: boolean | 'new' = false, showing = tab.book?.sheet, keepKind = false): Promise<boolean | 'save-as'> {
     const auto = how === 'autosaved';
     // what the tab holds now: changes made while the file is being written stay unsaved
     const edits = tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
@@ -2341,7 +2427,7 @@ export class Workspace {
     // when the drawing was encoded tells whether it changed since
     const drawing = !tab.deck && !tab.book && !tab.document;
     let changes = 0;
-    const was = tab.ref;
+    const was = tab.ref, savedBefore = tab.savedAt;
     // (Work on a Copy chosen while a save to the tab's own file was under way: that file is someone else's to save now)
     // (also where another window of the document took over from the tab, closed meanwhile: heirOf)
     const moved = (from: FileRef) => {
@@ -2376,6 +2462,7 @@ export class Workspace {
       if (go === 'stop' || (this.quiet && this.discardedTabs.has(tab))) return false;
       if (go === 'save-as') return 'save-as';
       going.on = true;
+      going.to = ref;
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       // a drawing on a fixed page is moved back onto it first: that move is saved, so it leaves nothing unsaved
       // (changes made before it are counted first, so only the move itself goes uncounted)
@@ -2395,7 +2482,8 @@ export class Workspace {
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       if (movedOff()) return false;
-      await writeFile(ref, name, enc.data, enc.type, { own: !!own, ...(own === 'new' ? { createNew: true } : {}) });
+      const slowly = setTimeout(() => going.slow(ref), this.slowAfter);
+      try { await writeFile(ref, name, enc.data, enc.type, { own: !!own, ...(own === 'new' ? { createNew: true } : {}) }); } finally { clearTimeout(slowly); }
       // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
       if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, { ext: extensionOf(name), formats: formatsOf(tab.book, extensionOf(name)) });
       if (!auto) { enc.note = saveNoteWith(enc.note, [...said, this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
@@ -2416,7 +2504,10 @@ export class Workspace {
       return false;
     }
     // (the write had begun by then: the copy stays a copy, unsaved, and what went to the file is said)
-    if (movedOff()) return saidMoved();
+    // (nor is anything said when it took so long that the tab was saved as another file meanwhile)
+    if (movedOff()) return going.late && this.heirOf(tab).ref.kind !== 'none' ? false : saidMoved();
+    // (a Save As that took so long that the tab was saved elsewhere meanwhile: it stays the file it was last saved as)
+    if (going.late && !(ref === was || sameRef(ref, was)) && (moved(was) || tab.savedAt !== savedBefore)) return false;
     if (!drawing) {
       tab.savedEdits = edits;
       tab.dirty = (tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits) !== edits;
@@ -2434,12 +2525,13 @@ export class Workspace {
     delete tab.wordInside;
     const at = tab.savedAt = Date.now();
     tab.savedHow = how;
-    const stamp = await stampOf(ref);
+    // (the file is written: a drive that stops answering now leaves it unchecked, as one that can't tell)
+    const stamp = await inTime(stampOf(ref), this.slowAfter, '').catch(() => null);
     if (ref.kind !== 'none' && moved(ref)) {
       // (nor is the copy said to be saved, or to hold what the file does)
       if (tab.savedAt === at) Object.assign(tab, { savedAt, savedHow });
       Object.assign(tab, { ketJson, wordInside, macrosLeftOut });
-      return saidMoved();
+      return going.late && this.heirOf(tab).ref.kind !== 'none' ? false : saidMoved();
     }
     tab.stamp = stamp;
     // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)

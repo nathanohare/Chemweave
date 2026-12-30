@@ -2,8 +2,9 @@
 
 import type { Atom, Bond, Doc } from '../model';
 import { atomLabelGraph } from './labels';
+import { visibleRepeatGroups } from './polymer';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
-import { alikeIn, elementWord, gradeOne, hash, readLewis, reasonFor, type Lewis, type Resonance } from './resonance';
+import { alikeFlat, alikeIn, elementWord, gradeOne, hash, readLewis, reasonFor, type Lewis, type Resonance } from './resonance';
 import type { Flow } from './resonance';
 import { stereoAnchor, stereoSense } from './stereo';
 
@@ -50,7 +51,7 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
     if (p !== undefined && q !== undefined && !base.bondBetween(p, q)) return no('There is a new single bond. Resonance never joins atoms that weren’t bonded.', [b.a1, b.a2]);
   }
 
-  const turned = [...map].find(([a, b]) => { const was = handOf(base, a, (id) => id), now = handOf(attempt, b, (id) => back.get(id) ?? -1); return was * now < 0; });
+  const turned = [...map].find(([a, b]) => { const was = handOf(base, a, (id) => id), now = handOf(attempt, b, (id) => back.get(id) ?? -1); return was * now < 0 && !twoAlike(r, a); });
   if (turned) return no('This stereocenter now points the other way, which makes it another molecule. Wedges stay as they are in resonance.', [turned[1]]);
 
   // (a bond that is double in the first structure, also where it is single in this one: the atoms stay where they are)
@@ -138,6 +139,31 @@ function madeOf(a: Atom): string | null {
     mark = mark.map((m, i) => hash(`${m}(${around[i].sort().join(' ')})`));
   }
   return heavy.map((i) => mark[i]).sort().join(' ');
+}
+
+/**
+ * Has an atom two groups that are alike and on no ring with it, a CH's two methyls: no stereocenter, so a wedge to one of them says nothing? Not where a
+ * wedge stands on an atom of either group, or one has a double bond that is E or Z: either can make them two forms of one group.
+ */
+function twoAlike(r: Resonance, id: number): boolean {
+  const { base } = r, near = base.neighbors(id).map((n) => n.id);
+  for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
+    if (!alikeFlat(r, near[i], near[j])) continue;
+    const seen = new Set([id, near[i]]), arms = [near[i]];
+    // bounded: each atom is put in the list once
+    for (let k = 0; k < arms.length; k++) for (const n of base.neighbors(arms[k])) if (!seen.has(n.id)) { seen.add(n.id); arms.push(n.id); }
+    if (seen.has(near[j])) continue;
+    const from = arms.length;
+    seen.add(near[j]); arms.push(near[j]);
+    // bounded: as above, for the other group
+    for (let k = from; k < arms.length; k++) for (const n of base.neighbors(arms[k])) if (!seen.has(n.id)) { seen.add(n.id); arms.push(n.id); }
+    // (two chains drawn the same with other numbers on their repeat brackets are two groups: brackets round one part of these atoms and not another)
+    const all = new Set([id, ...arms]);
+    if (visibleRepeatGroups(base).some((g) => { const held = g.inner.filter((x) => all.has(x)).length; return held && held < all.size; })) continue;
+    const sided = (x: number) => (base.adj.get(x) ?? []).some((bid) => { const b = base.bonds.get(bid)!; return holdsSides(base, b) && !!sideOf(base, b.a1, b.a2, (n) => n, (p, q) => alikeFlat(r, p, q)); });
+    if (!arms.some((x) => handOf(base, x, (n) => n) || sided(x))) return true;
+  }
+  return false;
 }
 
 /**

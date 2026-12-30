@@ -7,6 +7,7 @@ import type { ParaStyle, TextRun } from '../model';
 import { fitParas, splitParagraphs } from '../text/paragraphs';
 import { headingLinkPara } from './toc';
 import { innerMapped } from './revisions';
+import { markedInside } from './fields';
 import { fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody } from './document';
 
 type Objects = Record<number, DocObject | undefined>;
@@ -134,8 +135,26 @@ function refsToSplit(t: DocText, from: number[], texts: () => Map<number, string
   const marks = new Set<string>(), out = new Map<number, string>();
   from.forEach((p, i) => { if (i && p === from[i - 1]) for (const m of t.paras[p]?.marks ?? []) marks.add(m.toLowerCase()); });
   if (!marks.size) return out;
-  const ids = Object.entries(t.objects).filter(([, o]) => o?.kind === 'field' && o.code === 'ref' && marks.has((o.target ?? '').toLowerCase())).map(([k]) => Number(k));
-  if (!ids.length) return out;
+  const refs = new Map<string, number[]>();
+  for (const [k, o] of Object.entries(t.objects)) if (o?.kind === 'field' && o.code === 'ref') { const m = (o.target ?? '').toLowerCase(), list = refs.get(m); if (list) list.push(Number(k)); else refs.set(m, [Number(k)]); }
+  if (![...marks].some((m) => refs.has(m))) return out;
+  // (and one to words that hold such a reference, however deep: the bookmarks whose paragraph each reference is in)
+  // (the paragraph's bookmarks are one list for all the fields in it, gone through once: a paragraph can have tens of thousands of both)
+  const around = new Map<number, (readonly string[])[]>(), seen = new Set<string>();
+  const holds = (names: readonly string[] | undefined, runs: () => TextRun[]): void => {
+    const own = (names ?? []).map((m) => m.toLowerCase()).filter((m) => refs.has(m) && !seen.has(m));
+    if (!own.length) return;
+    for (const m of own) seen.add(m);
+    for (const r of runs()) if (r.obj !== undefined) { const at = around.get(r.obj); if (at) at.push(own); else around.set(r.obj, [own]); }
+  };
+  let lines: TextRun[][] | undefined;
+  t.paras.forEach((p, i) => holds(p?.marks, () => (lines ??= splitParagraphs(t.runs))[i] ?? []));
+  for (const m of markedInside(t)) holds([m.mark], () => m.runs);
+  const ids: number[] = [], todo = [...marks], found = new Set(todo), through = new Set<readonly string[]>();
+  for (let m = todo.pop(); m !== undefined; m = todo.pop()) for (const id of refs.get(m) ?? []) {
+    ids.push(id);
+    for (const own of around.get(id) ?? []) if (!through.has(own)) { through.add(own); for (const up of own) if (!found.has(up)) { found.add(up); todo.push(up); } }
+  }
   const shown = texts();
   for (const id of ids) { const s = shown.get(id); if (s !== undefined) out.set(id, s); }
   return out;
