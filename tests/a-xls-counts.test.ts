@@ -157,6 +157,15 @@ describe('An .xls file whose records say more than it holds', () => {
     expect(warnings).toContain('1 defined name with a long formula was left out: the workbook has more long formulas than can be read here.');
   }, 60_000);
 
+  it('gives cells no other value where a sheet\'s own name is left out and the workbook has one of the same words', () => {
+    const ones = (n: number) => [0x1e, 1, 0, ...Array.from({ length: n }, () => [0x1e, 1, 0, 0x03]).flat()];
+    const use = [0x43, ...u16(1), 0, 0], long = [...use, ...Array.from({ length: 150 }, () => [...use, 0x03]).flat()];
+    const { book } = readXls(workbook((at) => [
+      ...BOF(5), ...BOUNDSHEET(at[0], 'Data'), ...NAME('n'.repeat(250), [0x1e, 1, 0]), ...NAME('Rate', [0x1e, 5, 0]), ...NAME('Rate', ones(300), 1), ...EOF,
+    ], [[...BOF(0x10), ...shared(long), ...FORMULA(0, 1, 301, [0x43, ...u16(3), 0, 0]), ...EOF]]));
+    expect([book.sheet.cell(0, 1)?.input, book.sheet.shownText(0, 1)]).toEqual(['=Rate', '#N/A']);
+  }, 60_000);
+
   it('finds the name a formula means without looking through every name for each', () => {
     // (200 sheets, each with its own Rate, and a formula reading it)
     const looks = vi.spyOn(Workbook.prototype, 'liveNames');
