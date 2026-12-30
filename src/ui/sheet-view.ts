@@ -11,7 +11,7 @@ import { pushAll } from '../io/min-max';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, shownBorders, countOn } from '../sheet/workbook';
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
-import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, rangeSize, rangesOverlap, within, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, rangesOverlap, within, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { dateKind, formatValue, TOO_LARGE, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry, isPercent, type Value } from '../sheet/values';
 import { cutPieces, chemPieces, oneBreaks, showsChem, turnedLine } from '../sheet/cell-text';
@@ -26,6 +26,7 @@ import { formulaRefs, normalizeFormula, shiftFormula } from '../sheet/formula';
 import { Chart, chartData } from '../sheet/chart';
 import { drawChart, hitPart, ChartHits, Box } from '../render/chart-draw';
 import { DashboardView } from './dashboard-view';
+import { nextShown, wayCell, wayPlace, waySize, type Shown, type Way } from './next-shown';
 import { newDashboard, Tile } from '../sheet/dashboard';
 import { Validation, passes, invalidCells } from '../sheet/validation';
 import { followLink, linkTip } from './links-ui';
@@ -305,6 +306,10 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 /** Is a row (or column) not shown: hidden, or of height 0 in the file it came from? The arrow keys, Enter and Tab pass it over. */
 export const rowShut = (s: Sheet, r: number): boolean => s.hiddenRows.has(r) || s.rowHeights.get(r) === 0;
 export const colShut = (s: Sheet, c: number): boolean => s.hiddenCols.has(c) || s.colWidths.get(c) === 0;
+const shownIn = (s: Sheet): Shown => ({ rowShut: (r) => rowShut(s, r), colShut: (c) => colShut(s, c), mergeAt: (r, c) => s.mergeAt(r, c) ?? undefined });
+
+/** The longest side of a chart's picture, its most pixels, and the most of all the charts' pictures kept (4 bytes a pixel). */
+const CHART_SIDE = 8192, CHART_PIXELS = 32_000_000, CHARTS_HELD = 128_000_000;
 /** The first row (column) from `from` on that is shown; `from` itself when every one after it is hidden. `n`: how many a sheet has. */
 function shownFrom(n: number, from: number, shut: (i: number) => boolean): number {
   let i = from;
@@ -1413,13 +1418,20 @@ export class SheetView {
   private chartPicture(c: Chart): { canvas: HTMLCanvasElement; hits: ChartHits } {
     const s = this.sheet!;
     const dpr = window.devicePixelRatio || 1;
-    const scale = this.zoom * dpr;
+    // (a chart far larger than the screen is drawn at a lower resolution: a canvas past what the browser can hold stays blank)
+    const scale = Math.min(this.zoom * dpr, CHART_SIDE / Math.max(c.w, c.h, 1), Math.sqrt(CHART_PIXELS / Math.max(c.w * c.h, 1)));
     // (the values of every sheet, as worked out: chemistry answers arriving change them without an edit)
     // (and the unit fits give their energies in, a setting)
     const key = `${s.uid}|${this.wb!.edits}|${scale}|${fitEnergyUnit()}|${this.wb!.sheets.map((x) => `${x.values.size}.${x.valuesGen}`).join(',')}`;
     const got = this.chartCache.get(c.id);
     // (moved, by dragging or an arrow key, it is the same picture somewhere else)
-    if (got && got.key === key && got.hits && samePicture(got.chart, c)) { got.chart = c; return got; }
+    if (got && got.key === key && got.hits && samePicture(got.chart, c)) {
+      got.chart = c;
+      // (the one shown last goes last)
+      this.chartCache.delete(c.id);
+      this.chartCache.set(c.id, got);
+      return got;
+    }
     const canvas = got?.canvas ?? document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(c.w * scale));
     canvas.height = Math.max(1, Math.round(c.h * scale));
@@ -1428,7 +1440,16 @@ export class SheetView {
     ctx.clearRect(0, 0, c.w, c.h);
     const hits = drawChart(ctx, c, chartData(this.wb!, s, c), c.w, c.h);
     const entry = { key, chart: c, canvas, hits };
+    this.chartCache.delete(c.id);
     this.chartCache.set(c.id, entry);
+    // (the pictures drawn longest ago go first once they come to too much memory)
+    let held = 0;
+    for (const x of this.chartCache.values()) held += x.canvas.width * x.canvas.height;
+    for (const [id, x] of this.chartCache) {
+      if (held <= CHARTS_HELD || id === c.id) break;
+      held -= x.canvas.width * x.canvas.height;
+      this.chartCache.delete(id);
+    }
     return entry;
   }
 
@@ -3882,23 +3903,12 @@ export class SheetView {
     let { r, c } = sel.active;
     // (hidden rows and columns and merge interiors are passed over, as in Excel: it moves among the cells shown)
     const s = this.sheet!;
-    const skip = (rr: number, cc: number): boolean => {
-      if (rowShut(s, rr) || colShut(s, cc)) return true;
-      const m = s.mergeAt(rr, cc);
-      return !!m && (m.r1 !== rr || m.c1 !== cc);
-    };
-    for (let guard = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1); guard > 0; guard--) {
-      if (dr) {
-        r += dr;
-        if (r > R.r2) { r = R.r1; c = c + 1 > R.c2 ? R.c1 : c + 1; }
-        if (r < R.r1) { r = R.r2; c = c - 1 < R.c1 ? R.c2 : c - 1; }
-      } else {
-        c += dc;
-        if (c > R.c2) { c = R.c1; r = r + 1 > R.r2 ? R.r1 : r + 1; }
-        if (c < R.c1) { c = R.c2; r = r - 1 < R.r1 ? R.r2 : r - 1; }
-      }
-      if (!skip(r, c)) break;
-    }
+    const shown = shownIn(s);
+    const way: Way = { box: R, down: !!dr }, dir = (dr || dc) > 0 ? 1 : -1, size = waySize(way);
+    let i = nextShown(shown, way, wayPlace(way, r, c) + dir, dir);
+    // (past the last, on from the first; with nothing shown, it stays)
+    if (i < 0 || i >= size) i = nextShown(shown, way, dir > 0 ? 0 : size - 1, dir);
+    if (i >= 0 && i < size) ({ r, c } = wayCell(way, i));
     const m = s.mergeAt(r, c);
     if (m) { r = m.r1; c = m.c1; }
     this.sels.set(this.sheet!, { ...sel, active: { r, c } });
@@ -3911,37 +3921,21 @@ export class SheetView {
   private moveAcrossAreas(dir: number, down: boolean): void {
     const sel = this.sel;
     const R = sel.range, { r, c } = sel.active;
-    // the cells of a block numbered in the order they are gone through, and how many are in each of its lines
-    const lineOf = (box: Range) => (down ? box.r2 - box.r1 : box.c2 - box.c1) + 1;
-    const cellAt = (box: Range, k: number): [number, number] => {
-      const n = lineOf(box), line = Math.floor(k / n), along = k % n;
-      return down ? [box.r1 + along, box.c1 + line] : [box.r1 + line, box.c1 + along];
-    };
-    const size = rangeSize(R);
-    let i = (down ? (c - R.c1) * lineOf(R) + (r - R.r1) : (r - R.r1) * lineOf(R) + (c - R.c1)) + dir;
+    const way: Way = { box: R, down }, size = waySize(way), from = wayPlace(way, r, c), step = dir > 0 ? 1 : -1;
     // (past the hidden rows and columns and merge interiors)
     const s = this.sheet!;
-    const skipAt = (box: Range, k: number): boolean => {
-      const [rr, cc] = cellAt(box, k);
-      if (rowShut(s, rr) || colShut(s, cc)) return true;
-      const m = s.mergeAt(rr, cc);
-      return !!m && (m.r1 !== rr || m.c1 !== cc);
-    };
-    while (i >= 0 && i < size && skipAt(R, i)) i += dir;
+    const shown = shownIn(s), i = nextShown(shown, way, from + step, step);
     if (i >= 0 && i < size) {
-      const [rr, cc] = cellAt(R, i);
-      this.sels.set(this.sheet!, { ...sel, active: { r: rr, c: cc } });
+      this.sels.set(this.sheet!, { ...sel, active: wayCell(way, i) });
     } else {
       // the next block becomes the one worked in, starting at its first cell (or its last, going back)
       const all = [R, ...sel.more!];
       const next = all[(dir > 0 ? 1 : all.length - 1) % all.length];
       const rest = dir > 0 ? [...all.slice(2), R] : [R, ...all.slice(1, -1)];
-      const size2 = rangeSize(next);
-      let j = dir > 0 ? 0 : size2 - 1;
-      while (j >= 0 && j < size2 && skipAt(next, j)) j += dir;
+      const way2: Way = { box: next, down }, size2 = waySize(way2);
+      let j = nextShown(shown, way2, dir > 0 ? 0 : size2 - 1, step);
       if (j < 0 || j >= size2) j = dir > 0 ? 0 : size2 - 1;   // (a block with nothing shown: its corner)
-      const [rr, cc] = cellAt(next, j);
-      const m = s.mergeAt(rr, cc);
+      const { r: rr, c: cc } = wayCell(way2, j), m = s.mergeAt(rr, cc);
       const at = m ? { r: m.r1, c: m.c1 } : { r: rr, c: cc };
       this.sels.set(this.sheet!, { active: at, anchor: at, range: next, more: rest });
     }

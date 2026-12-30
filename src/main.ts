@@ -504,7 +504,7 @@ import { measuredReports } from './library/saved-reports';
 import { type LeftOut } from './library/left-out';
 import { differentIsomers, leftOutStereo } from './chem/left-out-stereo';
 import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
-import { leftOfSearch, leftOutNotes, noneToSearch, TOO_LONG_LEFT, TOO_LONG_SEARCH } from './library/left-out';
+import { leftOfSearch, stoppedBy, leftOutNotes, noneToSearch, TOO_LONG_LEFT, TOO_LONG_SEARCH } from './library/left-out';
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { atomBudget, type AtomBudget, libraryForms, libraryPart, repeatsDrawnOut, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { shownFigure } from './document/shown-figure';
@@ -10086,7 +10086,7 @@ type EngineSaid = LeftOut;
 
 async function weighMolfiles(mbs: string[], said?: EngineSaid): Promise<(FragmentResult | null)[]> {
   if (!mbs.length) return [];
-  const stopped = (why: string, n: number) => { if (said && isEngineMessage(why)) { said.stopped ||= why; said.missed = (said.missed ?? 0) + n; } };
+  const stopped = (why: string, n: number) => { if (said && isEngineMessage(why)) { said.stopped = stoppedBy(said.stopped, why); said.missed = (said.missed ?? 0) + n; } };
   const res = await chem.analyze(mbs.map((molblock) => ({ molblock, map: [] }))).catch((e: unknown) => { stopped(e instanceof Error ? e.message : String(e), mbs.length); return null; });
   for (const x of res?.results ?? []) if (x?.engineFailed) stopped(x.error ?? '', 1); else if (said && x?.tooDeep && !x.error && !x.smiles) said.long = (said.long ?? 0) + 1;
   return mbs.map((_, i) => { const r = res?.results[i]; return r && !r.error && r.smiles ? withoutMasses(r) : null; });
@@ -10134,7 +10134,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   const polymers = await Promise.all(forms.map((f, i) => polymerFrom(f, w[i] ? own : undefined)));
   if (said) {
     const none = parts.filter((_, i) => !w[i] || (forms[i] && !polymers[i])).length, missed = own.missed ?? 0, long = own.long ?? 0;
-    said.stopped ||= own.stopped;
+    said.stopped = stoppedBy(said.stopped, own.stopped);
     if (missed) said.missed = (said.missed ?? 0) + missed;
     if (long) said.long = (said.long ?? 0) + long;
     if (none > missed + long) said.unread = (said.unread ?? 0) + none - missed - long;
@@ -10603,7 +10603,7 @@ const knowledgeBaseHost = {
       const smiles = got.map((g) => g.smiles).join('.');
       // a group: its attachment point joined to the structure it sits on (a benzene ring)
       const joined = joinAttachment(smiles, on);
-      const failed = (e: unknown) => { if (e instanceof Error && isEngineMessage(e.message)) said.stopped ||= e.message; return null; };
+      const failed = (e: unknown) => { if (e instanceof Error && isEngineMessage(e.message)) said.stopped = stoppedBy(said.stopped, e.message); return null; };
       const mb = joined ? await chem.smilesToMol(joined).catch(failed) : null;
       const canon = mb ? await chem.molToSmiles(mb).catch(failed) : null;
       return canon ? { smiles: canon, ...(left ? { left } : {}) } : said.stopped || 'The group couldn\'t be read (check its valences).';
@@ -15235,7 +15235,9 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     if (!target) return false;
     // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
     if (target.ref.kind === 'handle') {
-      ({ replaced, end } = await ws.takeHandle(target.ref.handle, p.readOnly ? undefined : tab));
+      const taken = await ws.takeHandle(target.ref.handle, p.readOnly ? undefined : tab).catch(async (e) => { await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`); return null; });
+      if (!taken) return false;
+      ({ replaced, end } = taken);
       chosen = await readWebStamp(target.ref.handle);
       // (its own file, emptied by now: the project is unsaved if this save fails)
       if (st.ref.kind === 'handle' && await sameFile(st.ref.handle, target.ref.handle)) {

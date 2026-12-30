@@ -10,7 +10,7 @@ import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
 import type { PictureWant } from './docx-write';
 import * as rt from '../richtext';
-import { acceptUnkept, decide, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
+import { acceptUnkept, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, decideAt, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, atFirstColumn, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, samePaper, sectionsOf, withKeptFirst, type Section } from '../document/sections';
@@ -3285,7 +3285,7 @@ function keepSections(t: DocText): DocText {
     if (rev?.kind === 'del' && !rev.over) at.push({ n, move: rev.move });
   }
   // (nor one that was moved: it is where it went)
-  return at.filter((x) => !x.move || !moved.has(x.move)).reduce((d, x) => decide(d, false, x.n, x.n + 1), t);
+  return decideAt(t, false, at.filter((x) => !x.move || !moved.has(x.move)).map((x) => [x.n, x.n + 1] as const));
 }
 
 /** The document as RTF. */
