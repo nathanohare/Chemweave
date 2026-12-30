@@ -2158,7 +2158,8 @@ class CdxmlWriter {
       const shapes = g.other.id === g.label.id ? [g.label] : [g.label, g.other];
       shapes.forEach((sh) => {
         const att = this.el('bracketattachment', { id: '', GraphicID: elId('s', sh.id, ['graphic']) });
-        for (const c of g.crossing.filter((x) => x.spine === (sh.id === g.label.id ? 0 : 1) || shapes.length === 1)) {
+        // (a hydrogen bond only touches another structure: not listed, also where nothing else crosses the brackets)
+        for (const c of g.crossing.filter((x) => this.doc.bonds.get(x.bond)?.display !== 'hydrogen').filter((x) => x.spine === (sh.id === g.label.id ? 0 : 1) || shapes.length === 1)) {
           att.appendChild(this.el('crossingbond', { id: '', BondID: elId('b', c.bond, ['b']), InnerAtomID: this.nodeId(c.inner) }));
         }
         e.appendChild(att);
