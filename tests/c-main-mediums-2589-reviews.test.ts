@@ -119,7 +119,7 @@ describe('Save Workspace copying a Ketcher file under another name', () => {
     const work = readFileSync('src/workspace.ts', 'utf8').replace(/\r\n/g, '\n');
     expect(work).toContain("const exchange = ext === 'json' && tab.ketJson && (name === tab.name || copy || keepKind) ? KET");
     // (the workspace's own copies say so, since the name is the workspace's and not a Save As)
-    expect(work).toContain("'saved', [], tries > 0, 'new', undefined, undefined, true)");
+    expect(work).toContain("'saved', [], asked, 'new', undefined, undefined, true)");
   });
 });
 

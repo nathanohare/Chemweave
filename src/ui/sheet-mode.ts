@@ -2230,7 +2230,9 @@ export class SheetMode {
       list.className = 'fm-values';
       const allowed = cond?.kind === 'values' ? new Set(cond.allowed) : null;
       const boxes: HTMLInputElement[] = [];
-      const everyValue = [...seen.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, undefined, { numeric: true })));
+      // (one collator for them all: localeCompare makes its own for each pair, 16 s for 200,000 texts)
+      const order = new Intl.Collator(undefined, { numeric: true });
+      const everyValue = [...seen.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : order.compare(a, b)));
       // a long list shows its first values; the others have no box: they follow (Select All)
       const sorted = everyValue.slice(0, FILTER_LIST_MAX);
       const listed = new Set(sorted);
