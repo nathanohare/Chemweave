@@ -5,7 +5,7 @@ Fixed: Document: misspelled words in text boxes, footnotes and endnotes are unde
 Fixed: Document: the left border of a table can be dragged, which moves the table in and makes its first column narrower.
 Fixed: Document: Increase Indent, Decrease Indent, Tab and Shift+Tab indent a whole paragraph with line breaks in it, not one of its lines.
 Fixed: Document: Shift+Enter at the start of a paragraph with Track Changes on leaves its bookmarks and index entries on its first line.
-Fixed: Document: a line break pasted by itself at the start of a paragraph leaves the paragraph's bookmarks and index entries with its text.
+Fixed: Document: pasting only a line break at the start of a paragraph leaves the paragraph's bookmarks and index entries with its text.
 Fixed: Document: Suppress for Current Paragraph and Don't Hyphenate This Paragraph no longer change the text beside a table or text box while that is typed in.
 Fixed: Document: turning off the underline of a character style also takes the kind of underline (such as dotted) from the styles based on it.
 Fixed: Document: changing the color of a character style changes its text also where the color is written in capitals in one of the two.
