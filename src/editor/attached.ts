@@ -11,6 +11,7 @@ import { alignPoint, focalDefault } from '../chem/focal';
 import { chemText, groupedIonFragments, groupedIons, saltFragment } from '../chem/species';
 import { plainMeasure } from '../chem/reaction';
 import { groupsRound, visibleRepeatGroups, type RepeatGroup } from '../chem/polymer';
+import { isPolymer } from '../chem/polymer-smiles';
 import { labelsSayStereo } from '../chem/lookup-smiles';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 import { flatStandIn } from '../chem/ring-views';
@@ -634,6 +635,8 @@ export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?
     }).sort().join(',');
     more.push(`repeat:${g.text}:${inner}:${crossing}`);
   }
+  // (a polymer's has said so since its box shows its own formula: one saved before, with one unit's formula and masses, matches no older signature either)
+  if (isPolymer(w.atoms, w.groups)) more.push('polymer');
   // (a name says the configuration too, so it is worked out again when a wedge or a geometry changes)
   if (withStereo) more.push(`stereo:${stereoSig(doc, atoms, olderStereo)}`);
   // (and it says rac- and rel-, so a group or a flag changed is a name worked out again: nameSig holds the same)

@@ -84,9 +84,10 @@ describe('an alkylidene in brackets with no double bond written', () => {
   it('an isopropyl, and a CH2 with a phenyl after it, stay alkyls', () => {
     expect(saved('Pd(CHMe2)Cl')).toBe(canonical('CC(C)[Pd]Cl'));
     expect(saved('Pd(CH2)Ph')).toBe(canonical('[Pd]Cc1ccccc1'));
-    expect(onMetal('Cp2Zr(CHMe)Cl', 'Zr')).toBe(canonical('CC(Cl)[Zr](C1C=CC=C1)C1C=CC=C1'));
     expect(onMetal('FeCp(CO)2(CHMe)OMe', 'Fe')).toBe(canonical('COC(C)[Fe]C1C=CC=C1'));
   });
+  // no source needed: a zirconocene has two bonds to give, not three (as Cp2Zr(CHPh)2 in tests/outside-mediums-2849.test.ts)
+  it('Cp2Zr(CHMe)Cl has no alkylidene, nor a chlorine on its carbon', () => { expect(saved('Cp2Zr(CHMe)Cl')).toBe('*'); });
   // no source needed: an alkylidene is X2 (M. L. H. Green, J. Organomet. Chem. 1995, 500, 127)
   it.each([['Os(CHtBu)2(CH2tBu)2', 'Os(6) 14 2xCH2tBu:X 2xCHtBu:X2'], ['Ta(CHtBu)(CH2tBu)3', 'Ta(5) 10 1xCHtBu:X2 3xCH2tBu:X'], ['Mo(NPh)(CHtBu)(OtBu)2', 'Mo(6) 12 1xCHtBu:X2 1xNPh:X2 2xOtBu:X']])('Electron Count of %s', (label, says) => { expect(count(label)).toBe(says); });
 });
