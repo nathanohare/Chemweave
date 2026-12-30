@@ -27,6 +27,7 @@ import { labelCharge } from './label-charge';
 import { layoutText, ASCENT, PPT_ASCENT, PPT_SINGLE, type Measure } from './text/layout';
 import { arialWidth } from './text-metrics';
 import { cisTrans3d } from './chem/perspective';
+import { stereoAnchor, stereoSense } from './chem/stereo';
 import { drawnHaptoKekule, type HaptoKekule } from './chem/hapto-kekule';
 
 /**
@@ -3512,11 +3513,12 @@ export class Doc {
     // as Bond.faceGuessed says)
     if (next.faceGuessed && ('display' in patch || (next.a1 === b.a2 && next.a2 === b.a1)) && next.order === 1 && !('faceGuessed' in patch)
       && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.saysFace(next)) delete next.faceGuessed;
-    // (and one drawn along the ring says what the wavy bond the chair drew at its atom left open: that bond is plain now, its place still noted as not given)
-    if (('display' in patch || next.a1 !== b.a1) && next.order === 1 && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.ringThroughBond(id)) {
-      for (const bid of this.adj.get(next.a1) ?? []) {
+    // (and one drawn along the ring, a plain bold, hashed or dashed one too, says what the wavy bond the chair drew at the atom it is read for left open: that bond is plain now, its place still noted as not given)
+    if (('display' in patch || next.a1 !== b.a1) && next.order === 1 && next.display !== 'solid' && next.display !== 'wavy' && this.ringThroughBond(id)) {
+      const at = stereoAnchor(this, next);
+      if (at !== null && stereoSense(next) !== 'either') for (const bid of this.adj.get(at) ?? []) {
         const w = this.bonds.get(bid);
-        if (w && bid !== id && w.a1 === next.a1 && w.shapeWavy && w.display === 'wavy') this.updateBond(bid, { display: 'solid', faceGuessed: true });
+        if (w && bid !== id && w.a1 === at && w.shapeWavy && w.display === 'wavy') this.updateBond(bid, { display: 'solid', faceGuessed: true });
       }
     }
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;

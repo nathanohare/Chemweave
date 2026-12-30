@@ -7086,6 +7086,17 @@ const ON_YLIDENE = /^(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|Bn|R[1-9]?|CH3|C6H5|C2H5|C6H4
 /** A bracket with what is in it, the = before that and the count after it. */
 // redos-ok: at most 120 characters (alkylidenes)
 const IN_BRACKET = /\((=?)((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)(\d*)/g;
+/** What ends a chain of counted brackets, the Ph of (CHMe)2Ph or the CH2OMe of (CHMe)2CH2OMe, at the label's end. */
+const CHAIN_CAP = /^(?:CH2){0,20}(?:CH3|CF3|CN|CO2(?:H|Me|Et)|C2H5|C6H5|Me|Et|Ph|[in]?-?Pr|[inst]?-?Bu|Bn|Ar|O(?:H|Me|Et|Ph|Ac)|N(?:H|Me)2|S(?:H|Me|Ph)|SiMe3)(?=\]?$|\()/;
+/** The same before it, the Ph of Ph(CHMe)2PtCl. */
+const CHAIN_HEAD = /^(?:CH3|CF3|NC|C2H5|C6H5|Me|Et|Ph|[in]?-?Pr|[inst]?-?Bu|Bn|Ar|HO|MeO|EtO|PhO|(?:H|Me)2N|(?:H|Me|Ph)S)$/;
+/** The chain a label's text starts with, two or more CHMe, CHPh or the like counted together and what ends it: the (CHMe)2Ph of PtCl(CHMe)2Ph; or ''. */
+export function countedChainAt(text: string): string {
+  const head = /^\(([^()]{3,12}|[^()]{1,6}\([^()]{1,10}\))\)(\d{1,2})/.exec(text);
+  if (!head || Number(head[2]) < 2 || !ylideneIn(head[1])) return '';
+  const cap = CHAIN_CAP.exec(text.slice(head[0].length));
+  return cap ? head[0] + cap[0] : '';
+}
 /** What an alkylidene's bracket writes on its carbon beside the hydrogen or deuterium, `h` (`one`, the Ph of CHPh, CH(Ph) and PhCH), or twice (`two`, that of CPh2 and Ph2C); null for any other. */
 function ylideneIn(text: string): { one?: string; two?: string; h?: string } | null {
   const two = /^(?:C(Ph|Me|Et|Ar|R)2|(Ph|Me|Et|Ar|R)2C)$/.exec(text);
@@ -7095,6 +7106,13 @@ function ylideneIn(text: string): { one?: string; two?: string; h?: string } | n
     if (one) return { one, h };
   }
   return null;
+}
+/** Whether a ligand's text is that of an alkylidene, CHPh, CH(Ph) or CPh2. */
+export const isYlidene = (text: string): boolean => !!ylideneIn(text);
+/** How many carbons a label's metal has on it by a double bond. */
+export function metalYlidenes(label: string, ext: number, charge: number): number {
+  const g = readLabel(label, ext, charge).g, m = g ? g.atoms.findIndex((a) => !a.dummy && isMetal(a.z)) : -1;
+  return m < 0 ? 0 : g!.bonds.filter((b) => b.order === 2 && (b.a === m || b.b === m) && g!.atoms[b.a === m ? b.b : b.a].z === 6).length;
 }
 /** The bonds a label's metal makes with electrons of its own: a ligand that gives a pair, PMe3, CO, an isocyanide, a carbene with two N or an alkene, is not counted. */
 function boundState(g: MiniGraph, m: number): number {
@@ -7121,7 +7139,7 @@ function alkylidenes(label: string, ext: number, charge: number, link: boolean):
   // (beside a deuterium of the label's own, NCCD3, a tritium takes that place)
   const mark = /D(?![a-z])/.test(bases) ? 'T' : 'D';
   if (label.length > 120 || !label.includes('C') || (mark === 'T' && /T(?![a-z])/.test(bases))) return undefined;
-  let bare = false, depth = 0, upTo = 0, joined = false, counted = false, heads = 0;
+  let bare = false, depth = 0, upTo = 0, joined = false, chain = false, unsure = false, counted = false, heads = 0;
   const first = leadingMetal(label), lead = first === null ? -1 : (SYMBOLS[first] ?? '').length;
   const asAlkyl = label.replace(IN_BRACKET, (all: string, line: string, text: string, count: string, at: number) => {
     const on = ylideneIn(text);
@@ -7134,10 +7152,16 @@ function alkylidenes(label: string, ext: number, charge: number, link: boolean):
     heads++;
     // (with a carbon group after it and no bracket between, PdCl(CHMe)Ph, it may be a chain)
     if (!line && !count && /^(?:C(?![a-z])|Me|Et|Ph|[in]?-?Pr|[inst]?-?Bu|Bn|Ar)/.test(after)) joined = true;
+    // (two or more and one group after them, PtCl(CHMe)2Ph: how a chain is written, whatever the metal; Me2, CO or C5H5 after them is on the metal)
+    // (with a ligand after that in brackets, PtCl(CHMe)2Ph(PMe3), the Ph could be either's: not read)
+    const tail = line ? '' : countedChainAt(label.slice(at));
+    if (tail || (!line && Number(count) > 1 && CHAIN_HEAD.test(label.slice(0, at)))) chain = true;
+    if (label[at + tail.length] === '(' && tail) unsure = true;
     if (at === lead && Number(count) > 1 && !after) counted = true;
     return `${on.one ? `(C${on.h}${mark}${on.one})` : `(C${mark}${on.two}2)`}${count}`;
   });
   if (!heads || !holdsMetal(label)) return undefined;
+  if (chain) return unsure ? null : undefined;
   const own = readLabel(asAlkyl, ext, charge, 0, link), g = own.g, metals = g ? g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : [])) : [];
   if (!g || metals.length !== 1) return counted && !g ? null : undefined;
   const [m] = metals, column = groupNumber(g.atoms[m].z) ?? 0;

@@ -24,7 +24,7 @@ import { CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd,
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
 import { isDiimine, outerSphere } from './outer-sphere';
 import { labelBridge } from './diatomic-bridge';
-import { groupBeyondText, countedInBrackets, oxygenIsNext, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
+import { groupBeyondText, countedInBrackets, oxygenIsNext, DIOXO, countedChainAt, isCarbonylLabel, isYlidene, metalYlidenes, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
@@ -550,6 +550,9 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     // (a chain written with its CH2 counted, Cu(CH2)3OH, or its CH2CH2 on a metal of groups 12 to 14, which holds no ethylene, ClHg(C2H4)OH: one alkyl)
     const alkyl = /^(?:\(CH2\)\d{1,2}(?=[A-Z])|\(C2H4\)(?=O[A-Za-z\d]{1,8}\((?:F|Cl|Br|I)\)))(?:O(?:H|Me|Et|Ph|Ac|Bn|CH3|C2H5|[inst]?(?:Pr|Bu)|TMS|TES|TBS|TIPS|SiMe3|SiEt3|Si[int]BuMe2)|N(?:H2|HMe|Me2|Et2)|S(?:H|Me|Ph|O3(?:H|Na|K|Me|Et|Ph)?)|CN|CHO|CO2(?:H|Me|Et|Ph|Na|[int](?:Pr|Bu))|CF3|CH3|PPh2|Me|Ph|F|Cl|Br|I)(?=$|\()/.exec(rest);
     if (alkyl && (rest[2] !== '2' || (groupNumber(z) ?? 0) > 11)) { ligands.push(alkyl[0]); orders.push(1); rest = rest.slice(alkyl[0].length); continue; }
+    // (a chain of counted groups, PtCl(CHMe)2Ph: one alkyl)
+    const counted = countedChainAt(rest);
+    if (counted) { ligands.push(counted); orders.push(1); rest = rest.slice(counted.length); continue; }
     // (calcium cyanamide, CaCN2, and lead's: one NCN²⁻, not two cyanides)
     if (rest === 'CN2' && CYANAMIDES.has(m[1])) { ligands.push('NCN'); orders.push(1); break; }
     const spelled = t[3] !== undefined ? spelledAnionAt(rest) : null;
@@ -599,6 +602,9 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     sulfurs = t[1] === undefined && name !== 'O' && CHALCOGENS.has(name) ? n : 0;
     rest = rest.slice(used);
   }
+  // (several alkylidenes, W(CHtBu)2Cl2: joined by the double bonds the structure of the label has, X2 each)
+  const ylidenes = ligands.flatMap((l, k) => (orders[k] === 1 && isYlidene(l) ? [k] : []));
+  if (ylidenes.length > 1 && metalYlidenes(m[1] + m[2], ext, q) >= ylidenes.length) for (const k of ylidenes) orders[k] = 2;
   // (an N and an O apart may be a nitride and oxides or parts of a group: not read, but for a nitride in brackets, Os(N)(O)Cl2; NO together is the nitrosyl)
   if (ligands.includes('N') && ligands.includes('O') && !(NITRIDO_METALS.has(m[1]) && /\([≡#]?N\)/.test(label))) return null;
   if (boxed) return boxedParts(boxed, { z, ligands, orders, besideS });
