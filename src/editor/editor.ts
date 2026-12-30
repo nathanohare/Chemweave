@@ -8505,7 +8505,7 @@ export class Editor {
     const anySteps = [...this.doc.arrows.values()].some((r) => { const q = !r.sweep && (this.reactionRoles(r.id) ?? this.sequenceRoles(r.id)); return !!q && !isHidden(r) && (q.reactants.length > 0 || q.products.length > 0); });
     if (picked ? steps?.length : anySteps) {
       const m = this.fullMeasure();
-      const plan = planCleanUp(this.doc, m, steps, undefined, locked ? { fixStructures: true } : undefined);
+      const plan = planCleanUp(this.doc, m, steps, undefined, locked ? { fixStructures: this.heldOrAny } : undefined);
       if (!plan) return false;
       if (!this.keepsRepeats((trial) => applySchemePlan(trial, m, plan))) { this.schemeHeld = true; return false; }
       applySchemePlan(this.doc, m, plan, 'Clean Up Structure');

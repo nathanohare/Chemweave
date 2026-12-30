@@ -5499,7 +5499,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   const made: number[] = [], arrows: number[] = [], caps: number[] = [], brackets: number[] = [];
   // (with the atoms' labels, so HO at the end of one structure doesn't run into the next)
   const boxOf = (ids: number[]) => atomsBox(doc, ids, editor.measure());
-  let placed = false, held = false;
+  let placed = false, held = false, kept = false;
   // (a reaction CXSMILES names its and/or groups across the reaction, so one group spanning two
   // species stays one group and two groups stay two, numbered once for the whole paste: each
   // species' molfile numbers its groups from 1, so they are matched to the reaction's by atom; an
@@ -5593,6 +5593,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       for (const id of caps) { const k = doc.captions.get(id)!; doc.updateCaption(id, { x: k.x + dx, y: k.y + dy }); }
       editor.sel = { atoms: new Set(made), bonds: new Set(), captions: new Set(caps), arrows: new Set(arrows), shapes: new Set(brackets) };
       // tidied and moved clear of what is there, in the same undo step
+      kept = editor.structuresLocked && editor.reactionHoldsStructures();
       editor.cleanUpReaction();
       held = editor.schemeHeld;
       editor.placeClear(placingPage(), onto);
@@ -5600,7 +5601,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
     placed = true;
     // (what was left out or narrowed and the Lock Structures notice in one message, so neither replaces the other; said before
     // the wait, so it is about this drawing and never covers the notice that another drawing is showing)
-    const note = pastedReactionNote(told, editor.structuresLocked, held);
+    const note = pastedReactionNote(told, kept, held);
     if (note) flash(note, told.length ? 8000 : 6000);
     // the whole reaction stays selected, its arrow and + signs too, so keeping it on the page and
     // dragging it move all of it (review F020)
@@ -22270,7 +22271,7 @@ const NO_RESONANCE: Record<NoResonance, string> = {
 function pickedResonance(): Resonance | null {
   const atoms = new Set(editor.sel.atoms);
   for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) atoms.add(b.a1).add(b.a2); }
-  if (!atoms.size) { const all = doc.fragments(); if (all.length === 1) for (const id of all[0]) atoms.add(id); }
+  if (!atoms.size) { const all = editor.wholeDrawingFragments(); if (all.length === 1) for (const id of all[0]) atoms.add(id); }
   if (!atoms.size) { flash(WHY.structure); return null; }
   // (a counterion picked with it, Na⁺ say, has nothing to show)
   const more = [...atoms].filter((id) => doc.neighbors(id).length);

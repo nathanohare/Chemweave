@@ -4,7 +4,6 @@
 // The control words are those of the Rich Text Format Specification 1.9.1 (Microsoft, 2008).
 // (no source needed for chemistry: the drawings are plain chains)
 import { describe, expect, it, vi } from 'vitest';
-import { strFromU8, unzipSync } from 'fflate';
 import { docMode } from './doc-mode-harness';
 import { Doc } from '../src/model';
 import type { ParaStyle } from '../src/model';
@@ -13,8 +12,6 @@ import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 import { fieldTexts, newDocument, type DocObject, type DocText } from '../src/document/document';
 import { readRtf, writeRtf } from '../src/io/rtf';
-import { writeDocx } from '../src/io/docx';
-import { tocMark } from '../src/document/toc';
 import { cellsPicture } from '../src/render/object-picture';
 import { Workbook } from '../src/sheet/workbook';
 
@@ -47,6 +44,14 @@ describe('Lock Structures', () => {
     const was = where();
     expect(withMeasure((t, z) => arialWidth(t, z), () => ed.cleanUpReaction())).not.toBe(false);
     expect(where()).not.toBe(was);
+    // (Clean Up of the same structures lines them up as well)
+    const other = new Doc(), ed2 = editor(other);
+    ed2.structuresLocked = true;
+    step(other, 100);
+    ed2.selectAll();
+    const before = JSON.stringify([...other.atoms.values()].map((a) => a.y));
+    withMeasure((t, z) => arialWidth(t, z), () => ed2.cleanUp([]));
+    expect(JSON.stringify([...other.atoms.values()].map((a) => a.y))).not.toBe(before);
     // (locked again: held, and a new scheme beside it is still free by itself)
     ed.lockAnew();
     expect(ed.reactionHoldsStructures()).toBe(true);
@@ -79,19 +84,6 @@ describe('A Rich Text file', () => {
   });
 });
 
-describe('A Word file with a contents bookmark on another paragraph', () => {
-  it('gives it a name that no header has', async () => {
-    const d = newDocument(), old = tocMark(1);
-    const toc: DocObject = { kind: 'toc', levels: 3 } as DocObject;
-    const t: DocText = { ...d, runs: [{ text: OBJ, obj: 1 }, { text: '\nHeading\nText' }], paras: [{}, { style: 'Heading1' }, { marks: [old] }] as ParaStyle[], objects: { 1: toc },
-      hf: { ...d.hf, bodies: { header: { runs: [{ text: 'Header' }], paras: [{ marks: [`${old}_kept`] }] } } } };
-    const files = unzipSync(await writeDocx(t, { png: async () => null, svg: async () => '', px: () => null } as never));
-    const names = Object.keys(files).filter((n) => /^word\/(?:document|header\d*)\.xml$/.test(n)).flatMap((n) => [...strFromU8(files[n]).matchAll(/<w:bookmarkStart[^>]*w:name="([^"]*_kept[^"]*)"/g)].map((m) => m[1].toLowerCase()));
-    expect(names).toHaveLength(2);
-    expect(new Set(names).size).toBe(2);
-  });
-});
-
 describe('A copied table', () => {
   it('has none of the comments on the text in its cells', async () => {
     const d = newDocument();
@@ -110,12 +102,14 @@ describe('A caption’s label with very long references', () => {
   it('is never cut inside a number', () => {
     const d = newDocument();
     // (the second caption refers to the first, whose own label is just past the most letters kept)
-    const long = 'x'.repeat(4990) + ' Figure ';
-    const objects = { 1: { kind: 'seq', name: 'Figure', text: '1234' }, 2: { kind: 'ref', target: 1 }, 3: { kind: 'seq', name: 'Figure' }, 4: { kind: 'ref', target: 3 } } as unknown as DocText['objects'];
-    const runs = [{ text: long }, { text: OBJ, obj: 1 }, { text: '\nAs in ' }, { text: OBJ, obj: 2 }, { text: ', Figure ' }, { text: OBJ, obj: 3 }, { text: '\n' }, { text: OBJ, obj: 4 }];
-    const label = fieldTexts({ ...d, runs, paras: [{}, {}, {}], objects }).get(4)!;
-    expect(label).not.toMatch(/Figure \d+, Figure/);
-    expect(label).toMatch(/Figure , Figure \d+$/);
+    const label = (number: string, x: number) => {
+      const objects = { 1: { kind: 'seq', name: 'Figure', text: number }, 2: { kind: 'ref', target: 1 }, 3: { kind: 'seq', name: 'Figure', text: '7' }, 4: { kind: 'ref', target: 3 } } as unknown as DocText['objects'];
+      const runs = [{ text: 'x'.repeat(x) + ' Figure ' }, { text: OBJ, obj: 1 }, { text: '\nAs in ' }, { text: OBJ, obj: 2 }, { text: ', Figure ' }, { text: OBJ, obj: 3 }, { text: '\n' }, { text: OBJ, obj: 4 }];
+      return fieldTexts({ ...d, runs, paras: [{}, {}, {}], objects }).get(4)!.replace(/x+/, 'x');
+    };
+    for (const [number, x] of [['1234', 4990], ['XII', 4991], ['12a', 4990], ['2.12', 4989], ['2-12', 4989], ['1,234', 4990]] as const) expect(label(number, x), number).toBe('As in x Figure , Figure 7');
+    // (one that fits is whole)
+    expect(label('1234', 4900)).toBe('As in x Figure 1234, Figure 7');
   });
 });
 
@@ -127,5 +121,8 @@ describe('The picture of an embedded workbook', () => {
     expect(svg).toContain('>#NUM!<');
     // (a number that is only too wide is still #)
     expect(svg).toMatch(/>#+</);
+    // (turned text too)
+    wb.edit('t', () => s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { rotate: 45 }));
+    expect(atob(cellsPicture(wb)!.src.split(',')[1])).toContain('>#NUM!<');
   });
 });

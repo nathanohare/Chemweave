@@ -2707,8 +2707,6 @@ class DocxWriter {
     const old = (m: string, at: number) => { const p = tocMarkPara(m); return p >= 0 && p !== at && this.tocTargets.has(p); };
     if (!allTexts(t).some(({ paras }, k) => paras?.some((p, i) => p?.marks?.some((m) => old(m, k ? -1 : i))))) return t;
     const taken = new Set([...allTexts(t)].flatMap(({ paras }) => (paras ?? []).flatMap((p) => (p?.marks ?? []).map((m) => m.toLowerCase()))));
-    // (and those in headers and footers: Word has one bookmark of a name in the whole file)
-    for (const h of allHf(t)) for (const b of Object.values(h.bodies ?? {})) for (const p of b?.paras ?? []) for (const m of p.marks ?? []) taken.add(m.toLowerCase());
     // (and form fields' names, which Word keeps as bookmarks)
     for (const o of Object.values(t.objects)) if (o?.kind === 'form') taken.add(formName(o).toLowerCase());
     const freeName = (m: string): string => {

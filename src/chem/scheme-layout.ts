@@ -439,9 +439,9 @@ export function planCleanUp(doc: Doc, m: Measure, arrowIds?: Iterable<number>, o
 
 /**
  * `held` is set when a step was left as it is because of a locked figure (so "already tidy" would be wrong). `fixStructures`:
- * no structure moves (Lock Structures), so only the arrows, text and + signs between them are laid out again.
+ * the structures that don't move (Lock Structures): those of these atoms, or all (true). The arrows, text and + signs between them are laid out again.
  */
-export interface PlanExtra { held?: boolean; fixStructures?: boolean }
+export interface PlanExtra { held?: boolean; fixStructures?: true | ((atom: number) => boolean) }
 
 const PARTS = ['reactants', 'products', 'above', 'below', 'plusses'] as const;
 
@@ -494,7 +494,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   // ends at one, or has one as its conditions, could only be laid out by moving it, so it is left as it is too, and what it
   // has stays: the steps before a locked structure, and no others)
   const fixed = new Set<Item>();
-  if (extra?.fixStructures) for (const it of items) if (it.atoms.length) fixed.add(it);
+  const fix = extra?.fixStructures, stays = fix === true ? () => true : fix;
+  if (stays) for (const it of items) if (it.atoms.some(stays)) fixed.add(it);
   // (a step that ends at what stays is still laid out when everything it starts from stays too: its arrow is fitted between them)
   const between = (s: Step) => partsOf(s.roles, ['reactants']).length > 0 && partsOf(s.roles, ['reactants']).every((it) => fixed.has(it)) && partsOf(s.roles, ['products']).length > 0 && partsOf(s.roles, ['products']).every((it) => fixed.has(it)) && !partsOf(s.roles, ['above', 'below', 'plusses']).some((it) => fixed.has(it));
   for (let grew = true, k = 0; grew && k <= laid.length; k++) {

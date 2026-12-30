@@ -102,7 +102,6 @@ export interface CommentThread extends CommentNote {
   point?: 'before' | 'after';
 }
 
-/** The ids of the comments on a run. */
 /** An object as a copy of it has it: with no comment's marks on the text in it (a comment stays with the words it is on, and a mark copied along would be another comment's, whose number is given out again). */
 export function withoutCommentMarks(o: DocObject): DocObject {
   const bare = <X extends { runs: TextRun[] }>(x: X): X => (x.runs.some((r) => r.cmt) ? { ...x, runs: x.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; }) } : x);
@@ -111,6 +110,7 @@ export function withoutCommentMarks(o: DocObject): DocObject {
   return { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map(bare)) } };
 }
 
+/** The ids of the comments on a run. */
 export function cmtIds(s: string | undefined): number[] {
   if (!s) return [];
   return s.split(',').map(Number).filter((n) => Number.isInteger(n) && n >= 0);

@@ -201,13 +201,14 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
         clipTo(left, right);
         text = turnedLine(text);
         const cell = { w: cw, h: ch, line: lineH, size, pad, align, valign: st.valign };
-        if (typeof v === 'number') text = turnedNumber(v, text, st.numFmt, st.rotate, cell, widthOf);
+        const isNumber = typeof v === 'number' && text !== TOO_LARGE.text;
+        if (isNumber) text = turnedNumber(v, text, st.numFmt, st.rotate, cell, widthOf);
         const stacked = st.rotate === 255;
         const rows1 = stacked ? [...text] : [text];
         const a = stacked ? 0 : st.rotate, tw = stacked ? lineH : widthOf(text), th = rows1.length * lineH;
         const at = turnedPlace(st.rotate, tw, rows1.length, cell), cx = left + at.x, cy = top + at.y;
         // (nor cut where the picture is drawn in a wider font than was measured: the width it has is said)
-        const fit = typeof v === 'number' && !stacked && tw > 0 ? ` textLength="${tw.toFixed(2)}" lengthAdjust="spacingAndGlyphs"` : '';
+        const fit = isNumber && !stacked && tw > 0 ? ` textLength="${tw.toFixed(2)}" lengthAdjust="spacingAndGlyphs"` : '';
         const words = rows1.map((line, i) => `<text x="${cx}" y="${cy - th / 2 + i * lineH + lineH * 0.78}" ${face} text-anchor="middle"${look}${fit}${a ? ` transform="rotate(${-a} ${cx} ${cy})"` : ''}>${esc(line)}</text>`);
         texts.push(`<g ${clip}>${words.join('')}</g>`);
         continue;
