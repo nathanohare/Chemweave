@@ -31,7 +31,7 @@ import { flippedAsDrawn } from './shown-figure';
 import type { PdfHeading, PdfLink } from '../io/pdf';
 import type { TextRun } from '../model';
 import { linkKind, linkSpans, type LinkSpan } from '../links';
-import { bookmarkPara } from './bookmarks';
+import { bookmarkInner, bookmarkPara } from './bookmarks';
 import { tocEntries } from './toc';
 import { pushAll } from '../io/min-max';
 
@@ -278,7 +278,9 @@ export interface PrintPage { w: number; h: number; items: Item[]; origin: { x: n
 export function pdfTarget(t: DocText, lay: DocLayout, link: string): Pick<PdfLink, 'uri' | 'to'> | null {
   if (link.startsWith('#')) {
     const para = bookmarkPara(t, link.slice(1));
-    const top = para >= 0 ? lay.paraTops[para] : undefined;
+    // (one in a table's cell: at its row, which can be on a later page than the table's start)
+    const inner = para >= 0 ? bookmarkInner(t, link.slice(1)) : null, at = inner?.outer ?? inner;
+    const top = (at?.cell ? lay.tables.get(at.id)?.rows[at.cell.r] : undefined) ?? (para >= 0 ? lay.paraTops[para] : undefined);
     const page = top ? lay.pages[top.page] : undefined;
     return top && page ? { to: { page: top.page, y: Math.max(0, top.y - page.top - 6) } } : null;
   }
