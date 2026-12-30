@@ -923,6 +923,8 @@ function anionsFirst(typed: string): string {
   if (!m || GROUP_LIKE.has(m[9]) || !isMetal(elementNumber(m[9]) ?? 0) || startsAsGroup(label.slice(m[0].length - m[9].length))) return typed;
   const group = m[1] ?? m[3] ?? m[7], count = Number(m[2] ?? m[4] ?? 1) || 1, on = m[5] ?? m[6], column = groupNumber(elementNumber(m[9])!) ?? 0;
   if (group ? !GROUP_BEFORE.test(group) : on !== 'N') return typed;
+  // (an amide, a benzyl or a neopentyl on a bare metal, (iPr2N)Li or (PhCH2)Li, is read as it is typed)
+  if (m[0].length === label.length && (on === 'N' || (on === 'CH2' && !/Si/.test(group ?? '')))) return typed;
   // (an imide, a nitride or an alkylidene only on a metal of groups 4 to 9, which has them)
   const bonds = on === 'CH2' ? 1 : on === 'C' ? 3 : 2;
   if (group && count === bonds ? false : !(count === 1 && (on === 'N' || on === 'CH') && column >= 4 && column <= (on === 'N' ? 8 : 9))) return typed;
