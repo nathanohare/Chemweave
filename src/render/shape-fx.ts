@@ -179,7 +179,7 @@ function strokeArea(s: Shape, polys: Vec[][], area: MP, width: number): MP {
 /** The same of an outline too heavy to clip as polygons (`field`: the distance to it). */
 function heavyStroke(s: Shape, polys: Vec[][], field: EdgeField, width: number): Region {
   if (width <= 0) return [];
-  return isPenId(s.geo) ? new EdgeField(polys.flatMap((p) => flatten(inkOutline(p, width))), 1, true).at(0) : field.band(width / 2, -width / 2);
+  return isPenId(s.geo) ? polys.flatMap((p) => flatten(inkOutline(p, width))) : field.band(width / 2, -width / 2);
 }
 
 /**
@@ -203,7 +203,7 @@ export function shapeFx(s: Shape, polys: Vec[][], colour: string, width = s.line
     // strips as it stands, from its bottom edge up; a point at height y shows at `turn` - y)
     const h = y2 - y1, turn = 2 * y2 + (r.dist ?? 0);
     const filled = !!s.filled || !!s.picFill, ink = filled ? colour : s.color ?? '#000000';
-    const whole = field ? (filled ? field.at(0) : heavyStroke(s, polys, field, width)) : regionOf(filled ? area : strokeArea(s, polys, area, width));
+    const whole = field ? (filled ? polys : heavyStroke(s, polys, field, width)) : regionOf(filled ? area : strokeArea(s, polys, area, width));
     const many = !!s.picFill || !!fillShade(s), paints: FxPaint[] = [];
     const n = 16, reach = h * Math.min(1, r.size);
     for (let i = 0; i < n; i++) {

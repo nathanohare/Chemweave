@@ -296,8 +296,10 @@ export function shapeShadow(polys: Vec[][], look: ShadowLook, cut: boolean, sepa
   if (!polys.length || look.opacity <= 0) return [];
   const a = (look.angle * Math.PI) / 180, d = { x: Math.cos(a) * look.distance, y: Math.sin(a) * look.distance };
   if (heavyOutlines(polys)) {
-    const n = look.blur > 0 ? 10 : 0, B = Math.max(0, look.blur), field = new EdgeField(polys, B / 2 + look.distance + 1, separate), o = { move: d, cut };
-    const paints: FxPaint[] = [];
+    const n = look.blur > 0 ? 10 : 0, B = Math.max(0, look.blur), o = { move: d, cut };
+    // (neither blurred nor cut: the outlines themselves, moved)
+    if (!n && !cut) return [{ region: polys.map((p) => p.map((v) => ({ x: v.x + d.x, y: v.y + d.y }))), colour: rgba(look.colour, look.opacity) }];
+    const paints: FxPaint[] = [], field = new EdgeField(polys, B / 2 + Math.abs(look.distance) + 1, separate);
     for (let i = n; i >= 0; i--) {
       const g = n ? -B / 2 + (B * i) / n : 0, region = i ? field.band(g, -B / 2 + (B * (i - 1)) / n, o) : field.at(g, o);
       if (region.length) paints.push({ region, colour: rgba(look.colour, look.opacity * (i ? 0.5 * (1 + Math.cos((Math.PI * (i - 0.5)) / n)) : 1)) });

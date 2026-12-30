@@ -4,18 +4,38 @@
 // it, so the time goes by the size of the grid and no longer by the outline.
 
 import type { Vec } from '../geom';
-import { outlineHoles, type Region } from './highlight-fx';
+import type { Region } from './highlight-fx';
 
 /** The most points of the grid, and the least distance between two (points): finer than any eye or printer can tell. */
 const GRID = 500_000, FINEST = 0.05;
+/** A drawing too wide for that at this step gets up to so many points, so a thin line in it doesn't break up. */
+const COARSE = 0.7, LARGE_GRID = 1_500_000;
 /** The most steps along the outlines' edges, all together: a tangle of a hundred thousand long lines gets a coarser grid. */
-const STEPS = 3_000_000;
-/** More parts than this in one outline aren't looked at one by one for which are holes: the ways round add up to none in a hole, as the shape's own fill has it. */
-const MANY_PARTS = 200;
+const STEPS = 1_500_000;
 /** How far a contour's points may be from the line through those kept (points). */
 const SMOOTH = 0.03;
-/** An outline is worked out on a grid when its points and its crossings, each as much work as `CROSSING` points, come to more than this: about a second's work as polygons. */
-export const HEAVY = 1200, CROSSING = 8;
+/** The most points of one contour before it is drawn more coarsely, up to half a grid step: a tangle's has a wiggle at every crossing. */
+const CONTOUR_POINTS = 12_000;
+/**
+ * An outline is worked out on a grid when its points, its crossings and its corners, each as much work as so many points, come to more
+ * than this: about a second's work as polygons. Corners count because the outline moved over by a glow or a soft edge crosses itself
+ * there, most at a spike (a turn of more than 100 degrees): a star of 30 thin spikes took over half a minute.
+ */
+export const HEAVY = 1200, CROSSING = 8, CORNER = 12, SPIKE = 30;
+
+/** How many points' work the corners of outlines are (those that turn by more than 30 degrees). */
+export function cornerWork(polys: readonly Vec[][]): number {
+  let n = 0;
+  for (const all of polys) {
+    const p = all.filter((v, i) => { const u = all[(i + all.length - 1) % all.length]; return u.x !== v.x || u.y !== v.y; });
+    p.forEach((v, i) => {
+      const u = p[(i + p.length - 1) % p.length], w = p[(i + 1) % p.length], ax = v.x - u.x, ay = v.y - u.y, bx = w.x - v.x, by = w.y - v.y;
+      const cos = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by));
+      n += cos < -0.174 ? SPIKE : cos < 0.866 ? CORNER : 0;
+    });
+  }
+  return n;
+}
 
 /** How many times outlines cross themselves and each other, counted no further than `most`. */
 export function crossings(polys: readonly Vec[][], most: number): number {
@@ -39,8 +59,8 @@ export function crossings(polys: readonly Vec[][], most: number): number {
 export function heavyOutlines(polys: readonly Vec[][]): boolean {
   let n = 0;
   for (const p of polys) n += p.length;
-  const most = Math.floor((HEAVY - n) / CROSSING);
-  return most < 0 || crossings(polys, most) > most;
+  const left = HEAVY - n - (n > HEAVY ? 0 : cornerWork(polys)), most = Math.floor(left / CROSSING);
+  return left < 0 || crossings(polys, most) > most;
 }
 
 /** The distance to a shape's edge on a grid round it: less than 0 inside. */
@@ -57,41 +77,62 @@ export class EdgeField {
   constructor(polys: readonly Vec[][], reach: number, separate = false) {
     let x1 = Infinity, x2 = -Infinity, y1 = Infinity, y2 = -Infinity;
     for (const p of polys) for (const v of p) { x1 = Math.min(x1, v.x); x2 = Math.max(x2, v.x); y1 = Math.min(y1, v.y); y2 = Math.max(y2, v.y); }
-    const w = x2 - x1 + 2 * reach, t = y2 - y1 + 2 * reach;
+    const past = Number.isFinite(reach) ? Math.max(0, reach) : 0, w = x2 - x1 + 2 * past, t = y2 - y1 + 2 * past;
     // (a long thin shape: no more points along it than the grid may have in all)
-    let h = Math.max(FINEST, Math.sqrt((w * t) / GRID), Math.max(w, t) / (GRID / 50));
+    let h = Math.max(FINEST, Math.min(Math.sqrt((w * t) / GRID), Math.max(COARSE, Math.sqrt((w * t) / LARGE_GRID))), Math.max(w, t) / (GRID / 50));
     let steps = 0;
     for (const p of polys) p.forEach((a, i) => { const b = p[(i + 1) % p.length]; steps += Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) / h; });
     h *= Math.max(1, steps / STEPS);
     // (a damaged shape, at no place or an endless one, has no effects)
     if (!(h < 1e12)) { this.x0 = this.y0 = this.nx = this.ny = 0; this.h = 1; this.d = new Float32Array(0); return; }
     // (off the round numbers most outlines are on, so no grid point lies right on an edge)
-    this.x0 = x1 - reach - 2.37 * h; this.y0 = y1 - reach - 2.41 * h; this.h = h;
+    const x0 = this.x0 = x1 - past - 2.37 * h, y0 = this.y0 = y1 - past - 2.41 * h;
+    this.h = h;
     const nx = this.nx = Math.ceil(w / h) + 6, ny = this.ny = Math.ceil(t / h) + 6;
-    const { x0, y0 } = this, d2 = new Float32Array(nx * ny).fill(Infinity), near = new Int32Array(nx * ny).fill(-1);
-    // the outlines' edges, each looked at first by the grid points beside it, then handed on from point to point
-    const ends: number[] = [];
-    for (const p of polys) p.forEach((a, i) => { const b = p[(i + 1) % p.length]; ends.push(a.x, a.y, b.x, b.y); });
-    const e = Float64Array.from(ends);
-    const to = (k: number, x: number, y: number): number => {
-      const ax = e[k * 4], ay = e[k * 4 + 1], dx = e[k * 4 + 2] - ax, dy = e[k * 4 + 3] - ay, len = dx * dx + dy * dy;
-      const u = len ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len)) : 0, px = x - ax - u * dx, py = y - ay - u * dy;
-      return px * px + py * py;
+
+    // which points are inside, row by row: where the ways round add up to something, as the shape's own fill has it
+    const inside = new Uint8Array(nx * ny);
+    const scan = (list: readonly Vec[][]): void => {
+      const rows = new Map<number, { x: number; way: number }[]>();
+      for (const pts of list) pts.forEach((a, i) => {
+        const b = pts[(i + 1) % pts.length], [lo, hi] = a.y < b.y ? [a, b] : [b, a];
+        for (let j = Math.max(0, Math.ceil((lo.y - y0) / h)); j < ny && y0 + j * h < hi.y; j++) {
+          const at = { x: lo.x + ((y0 + j * h - lo.y) * (hi.x - lo.x)) / (hi.y - lo.y), way: a === lo ? 1 : -1 }, row = rows.get(j);
+          if (row) row.push(at); else rows.set(j, [at]);
+        }
+      });
+      for (const [j, xs] of rows) {
+        let way = 0;
+        xs.sort((p, q) => p.x - q.x).forEach((c, k) => {
+          way += c.way;
+          if (way && k + 1 < xs.length) inside.fill(1, j * nx + Math.max(0, Math.ceil((c.x - x0) / h)), j * nx + Math.max(0, Math.ceil((xs[k + 1].x - x0) / h)));
+        });
+      }
     };
+    if (separate) for (const p of polys) scan([p]); else scan(polys);
+
+    // the outlines in pieces of a grid step, each looked at first by the grid points beside it, then handed on from point to point. Not a
+    // piece with the shape on both sides, where a line crosses itself or two parts overlap: it is no edge of the shape
+    const d2 = new Float32Array(nx * ny).fill(Infinity), near = new Int32Array(nx * ny).fill(-1), e: number[] = [];
     const look = (i: number, j: number, k: number): void => {
       if (i < 0 || j < 0 || i >= nx || j >= ny || k < 0) return;
       const at = j * nx + i;
       if (near[at] === k) return;
-      const v = to(k, x0 + i * h, y0 + j * h);
+      const ax = e[k], ay = e[k + 1], dx = e[k + 2] - ax, dy = e[k + 3] - ay, len = dx * dx + dy * dy;
+      const u = len ? Math.max(0, Math.min(1, ((i - ax) * dx + (j - ay) * dy) / len)) : 0, px = i - ax - u * dx, py = j - ay - u * dy, v = px * px + py * py;
       if (v < d2[at]) { d2[at] = v; near[at] = k; }
     };
-    for (let k = 0; k < e.length / 4; k++) {
-      const ax = (e[k * 4] - x0) / h, ay = (e[k * 4 + 1] - y0) / h, dx = (e[k * 4 + 2] - x0) / h - ax, dy = (e[k * 4 + 3] - y0) / h - ay, m = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))) || 1;
-      for (let s = 0; s <= m; s++) {
-        const ci = Math.floor(ax + (dx * s) / m), cj = Math.floor(ay + (dy * s) / m);
+    for (const p of polys) p.forEach((a, i) => {
+      const b = p[(i + 1) % p.length], ax = (a.x - x0) / h, ay = (a.y - y0) / h, dx = (b.x - x0) / h - ax, dy = (b.y - y0) / h - ay, m = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))) || 1;
+      for (let s = 0; s < m; s++) {
+        const px = ax + (dx * s) / m, py = ay + (dy * s) / m, ci = Math.floor(px + dx / m / 2), cj = Math.floor(py + dy / m / 2);
+        let all = true;
+        for (let j = cj; j <= cj + 1 && all; j++) for (let i = ci; i <= ci + 1 && all; i++) all = !!inside[j * nx + i];
+        if (all) continue;
+        const k = e.push(px, py, px + dx / m, py + dy / m) - 4;
         for (let j = cj - 1; j <= cj + 2; j++) for (let i = ci - 1; i <= ci + 2; i++) look(i, j, k);
       }
-    }
+    });
     for (let pass = 0; pass < 2; pass++) {
       for (let j = 0; j < ny; j++) {
         for (let i = 0; i < nx; i++) { const at = j * nx + i; look(i, j, i ? near[at - 1] : -1); if (j) { look(i, j, near[at - nx]); if (i) look(i, j, near[at - nx - 1]); if (i < nx - 1) look(i, j, near[at - nx + 1]); } }
@@ -102,26 +143,7 @@ export class EdgeField {
         for (let i = 1; i < nx; i++) look(i, j, near[j * nx + i - 1]);
       }
     }
-    // which points are inside: outline by outline, row by row (as outlineArea joins them: a hole clears what is round it)
-    const inside = new Uint8Array(nx * ny);
-    const scan = (list: readonly Vec[][], fill: (row: number, xs: { x: number; way: number }[]) => void): void => {
-      const rows = new Map<number, { x: number; way: number }[]>();
-      for (const pts of list) pts.forEach((a, i) => {
-        const b = pts[(i + 1) % pts.length], [lo, hi] = a.y < b.y ? [a, b] : [b, a];
-        for (let j = Math.max(0, Math.ceil((lo.y - y0) / h)); j < ny && y0 + j * h < hi.y; j++) {
-          const at = { x: lo.x + ((y0 + j * h - lo.y) * (hi.x - lo.x)) / (hi.y - lo.y), way: a === lo ? 1 : -1 }, row = rows.get(j);
-          if (row) row.push(at); else rows.set(j, [at]);
-        }
-      });
-      for (const [j, xs] of rows) fill(j, xs.sort((p, q) => p.x - q.x));
-    };
-    const put = (j: number, a: number, b: number, to: number) => inside.fill(to, j * nx + Math.max(0, Math.ceil((a - x0) / h)), j * nx + Math.max(0, Math.ceil((b - x0) / h)));
-    if (!separate && polys.length > MANY_PARTS) {
-      scan(polys, (j, xs) => { let way = 0; xs.forEach((c, k) => { way += c.way; if (way && k + 1 < xs.length) put(j, c.x, xs[k + 1].x, 1); }); });
-    } else for (const { pts, hole } of separate ? polys.map((p) => ({ pts: p, hole: false })) : outlineHoles([...polys])) {
-      scan([pts], (j, xs) => { for (let k = 0; k + 1 < xs.length; k += 2) put(j, xs[k].x, xs[k + 1].x, hole ? 0 : 1); });
-    }
-    this.d = d2.map((v, i) => (inside[i] ? -Math.sqrt(v) : Math.sqrt(v)));
+    this.d = d2.map((v, i) => (inside[i] ? -h : h) * Math.sqrt(v));
   }
 
   /** The distance at a grid point, moved by `by` (between points, in proportion). */
@@ -150,7 +172,12 @@ export class EdgeField {
       // (nothing at the grid's edge, so every outline closes; and never quite 0, so none runs through a point)
       f[at] = i && j && i < nx - 1 && j < ny - 1 ? v || 1e-9 : Math.max(v, h);
     }
-    const out = contours(f, nx, ny).map((r) => fewer(r.map((p) => ({ x: x0 + p.x * h, y: y0 + p.y * h })))).filter((r) => r.length > 2);
+    let tol = Math.max(SMOOTH, 0.05 * h), out = contours(f, nx, ny).map((r) => fewer(r.map((p) => ({ x: x0 + p.x * h, y: y0 + p.y * h })), tol));
+    for (; tol < h / 2 && out.reduce((t, r) => t + r.length, 0) > CONTOUR_POINTS; ) { // bounded: the tolerance doubles
+      tol = Math.min(h / 2, tol * 2);
+      out = out.map((r) => fewer(r, tol));
+    }
+    out = out.filter((r) => r.length > 2);
     this.kept.set(key, out);
     return out;
   }
@@ -229,8 +256,8 @@ function contours(f: Float32Array, nx: number, ny: number): Vec[][] {
   return out;
 }
 
-/** A closed outline without the points nearer than SMOOTH to the line through those kept: each run as long as it can be, at most 64 points. */
-function fewer(p: Vec[]): Vec[] {
+/** A closed outline without the points nearer than `tol` to the line through those kept: each run as long as it can be, at most 64 points. */
+function fewer(p: Vec[], tol: number): Vec[] {
   const out: Vec[] = [];
   for (let i = 0; i < p.length;) {
     out.push(p[i]);
@@ -238,7 +265,7 @@ function fewer(p: Vec[]): Vec[] {
     for (; j < p.length && j - i < 64; j++) {
       const a = p[i], b = p[(j + 1) % p.length], dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
       let far = false;
-      for (let k = i + 1; k <= j && !far; k++) far = Math.abs((p[k].x - a.x) * dy - (p[k].y - a.y) * dx) / len > SMOOTH;
+      for (let k = i + 1; k <= j && !far; k++) far = Math.abs((p[k].x - a.x) * dy - (p[k].y - a.y) * dx) / len > tol;
       if (far) break;
     }
     i = j;
