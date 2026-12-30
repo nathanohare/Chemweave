@@ -100,11 +100,11 @@ describe('a SYMBOL field with a Japanese code', () => {
     const t = await read(wordFile(sym('0x83BF \\j') + sym('33440 \\j \\f &quot;MS Mincho&quot;') + sym('0x00E9')));
     // (each kept as its field, which shows the character)
     expect(Object.values(t.objects).map((o) => (o.kind === 'field' ? o.text : ''))).toEqual(['α', 'あ', 'é']);
-    // (the same in Rich Text; a code that is no character of Shift-JIS shows the field's last result, here nothing)
+    // (the same in Rich Text; a code that is no character of Shift-JIS is as before)
     const rtf = (inst: string) => readRtf(new TextEncoder().encode(`{\\rtf1\\ansi {\\field{\\*\\fldinst SYMBOL ${inst}}{\\fldrslt }}\\par}`)).doc.runs.map((r) => r.text).join('').trim();
     // (a \j in a font's name is no switch: 0x83BF is then a character of its own)
     expect(rtf('0x83BF \\\\f "Arial\\\\j"')).toBe('\u83bf');
-    expect([rtf('0x83BF \\\\j'), rtf('0x0141 \\\\j')]).toEqual(['α', '']);
+    expect([rtf('0x83BF \\\\j'), rtf('0x0141 \\\\j')]).toEqual(['α', 'Ł']);
   });
 });
 

@@ -197,7 +197,11 @@ export function unitEntry(input: string, numFmt: string | undefined, heading?: s
   if (own === undefined) return { input };
   const cell = own ?? (heading ? unitNamed(heading) : null);
   const pct = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+)(?:e([+\-−]?\d{1,3}))?)(\s*)%$/i.exec(s);
-  if (pct && powerTyped(pct[2], false) !== null && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) return { input: pct[1].replace(/−/g, '-') };
+  if (pct && powerTyped(pct[2], false) !== null && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) {
+    // (written with a power, the number it is: 1e2% is 100, which would show as 1.00E+02 and take the next 85% for 0.85)
+    const typed = pct[1].replace(/−/g, '-');
+    return { input: pct[2] === undefined ? typed : String(Number(typed)) };
+  }
   const t = typedWithUnit(s) ?? (cell !== null ? typedWithUnit(s, MORE) : null);
   if (!t) return { input };
   if (t.u.unit === cell) return own === null || MORE.includes(t.u) ? { input: String(t.value) } : { input };

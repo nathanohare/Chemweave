@@ -898,7 +898,8 @@ function byLine(args: Arg[], byRow: boolean, host: EvalHost): Arg {
     if (axis !== (byRow ? 'col' : 'row') && from.at && (byRow ? r.a.row === from.at.r + held : r.a.col === from.at.c + held)) placed = true;
   };
   try { line(held); } finally { placeAsked = outer; }
-  if (placed) return byRow ? array(Array.from({ length: from.h }, (_, i) => [i < held ? got.block[i][0] : line(i)])) : array([Array.from({ length: from.w }, (_, j) => (j < held ? got.block[0][j] : line(j)))]);
+  // (where it does, each would have to be worked out, a million of them, wide ones and one in another too: only those as far as the cells in use are, for the last row in use and the like)
+  if (placed) return got;
   return { ...got, ...(byRow ? { h: from.h } : { w: from.w }), beyond: (i, j) => line(byRow ? i : j) };
 }
 

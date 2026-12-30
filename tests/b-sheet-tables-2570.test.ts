@@ -29,16 +29,23 @@ describe('BYROW and BYCOL', () => {
     expect(value('=SUM(BYROW(A:B,LAMBDA(r,SUM(r))))')).toBe(3);
     expect(value('=SUM(BYCOL(3:4,LAMBDA(c,1)))')).toBe(16384);
     expect(value('=SUM(BYROW(A1:B3,LAMBDA(r,1)))')).toBe(3);
-    // (a LAMBDA that asks where its line is: 1 + 2 + … + n is n(n+1)/2)
-    expect(value('=SUM(BYROW(A:B,LAMBDA(r,ROW(r))))')).toBe((1048576 * 1048577) / 2);
-    expect(value('=MAX(BYCOL(3:4,LAMBDA(c,COLUMN(c))))')).toBe(16384);
+  });
+  it('go as far as the cells in use where the LAMBDA asks which line it has, not a million times', () => {
+    // (two rows in use: with every line worked out, the second would be 1,048,576 × 16,384 of them)
+    expect(value('=MAX(BYROW(A:A,LAMBDA(r,IF(SUM(r)>0,ROW(r),0))))')).toBe(2);
+    expect(value('=MAX(BYROW(A:A,LAMBDA(x,MAX(BYCOL(2:2,LAMBDA(y,ROW(x)-COLUMN(y)))))))')).toBe(1);
   });
 });
 
 describe('A number typed with a unit', () => {
   it('can have a power of ten before %', () => {
-    expect(unitEntry('1e2%', '0"%"')).toEqual({ input: '1e2' });
-    expect(unitEntry('1e+2%', '0"%"')).toEqual({ input: '1e+2' });
+    expect(unitEntry('1e2%', '0"%"')).toEqual({ input: '100' });
+    expect(unitEntry('1e+2%', '0"%"')).toEqual({ input: '100' });
+    // (so that the 85% typed over it later is 85, as in a column headed Yield (%))
+    const wb = new Workbook(['Sheet1']), s = wb.sheet;
+    wb.edit('Type', () => s.typeInput(0, 0, 'Yield (%)'));
+    for (const t of ['1e2%', '85%']) wb.edit('Type', () => s.typeInput(1, 0, t));
+    expect(s.value(1, 0)).toBe(85);
   });
   it('shows 30 decimal places at most', () => {
     expect(readTyped(`0.${'1'.repeat(60)}%`).format).toMatch(/^0\.0{30}%/);
@@ -75,6 +82,8 @@ describe('A SYMBOL field with a Shift-JIS code', () => {
     // 0x82A0 is あ in Shift-JIS (JIS X 0208 row 4, cell 2); 0x81FF has no second byte 0xFF there
     expect(symbolSign(`SYMBOL ${0x82a0} \\j`, '')?.ch).toBe('あ');
     expect(symbolSign(`SYMBOL ${0x81ff} \\j`, '')).toBeNull();
+    // (and 0x0141 is no two bytes of it at all: the character of that number)
+    expect(symbolSign(`SYMBOL ${0x141} \\j`, '')?.ch).toBe('Ł');
   });
 });
 
