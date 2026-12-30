@@ -100,7 +100,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
+import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutStrays, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
 import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
@@ -5499,7 +5499,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   const made: number[] = [], arrows: number[] = [], caps: number[] = [], brackets: number[] = [];
   // (with the atoms' labels, so HO at the end of one structure doesn't run into the next)
   const boxOf = (ids: number[]) => atomsBox(doc, ids, editor.measure());
-  let placed = false, held = false;
+  let placed = false, held = false, kept = false;
   // (a reaction CXSMILES names its and/or groups across the reaction, so one group spanning two
   // species stays one group and two groups stay two, numbered once for the whole paste: each
   // species' molfile numbers its groups from 1, so they are matched to the reaction's by atom; an
@@ -5593,14 +5593,17 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       for (const id of caps) { const k = doc.captions.get(id)!; doc.updateCaption(id, { x: k.x + dx, y: k.y + dy }); }
       editor.sel = { atoms: new Set(made), bonds: new Set(), captions: new Set(caps), arrows: new Set(arrows), shapes: new Set(brackets) };
       // tidied and moved clear of what is there, in the same undo step
-      editor.cleanUpReaction();
+      // (its own parts only: a structure already there is not a reagent of it, however near the arrow it was put)
+      const own = { atoms: new Set(made), captions: new Set(caps), shapes: new Set(brackets) };
+      kept = editor.structuresLocked && editor.reactionHoldsStructures(own);
+      editor.cleanUpReaction(own);
       held = editor.schemeHeld;
       editor.placeClear(placingPage(), onto);
     });
     placed = true;
     // (what was left out or narrowed and the Lock Structures notice in one message, so neither replaces the other; said before
     // the wait, so it is about this drawing and never covers the notice that another drawing is showing)
-    const note = pastedReactionNote(told, editor.structuresLocked, held);
+    const note = pastedReactionNote(told, kept, held);
     if (note) flash(note, told.length ? 8000 : 6000);
     // the whole reaction stays selected, its arrow and + signs too, so keeping it on the page and
     // dragging it move all of it (review F020)
@@ -5662,7 +5665,9 @@ const pastedElsewhere = (what: 'pasted' | 'inserted'): void => { flash(`The stru
 function otherSlides(src: Doc): Doc[] {
   const deck = ws.active.deck;
   if (!deck || ![...src.captions.values()].some((c) => plainText(c.runs).trim())) return [];
-  return deck.slides.flatMap((_s, i) => { const d = i === deck.index ? null : deck.docOf(i); return d ? [d] : []; });
+  // (in Slide Master view the page showing is a layout: every slide is another one)
+  const pages = deck.slides;
+  return deck.outOfView(() => deck.slides.flatMap((_s, i) => { const d = deck.slides === pages && i === deck.index ? null : deck.docOf(i); return d ? [d] : []; }));
 }
 
 /** Adds to `found` each compound label of `src` that a different compound on another slide (`docs`) has (Settings ▸ Structure Drawing: only when asked for). */
@@ -5682,15 +5687,20 @@ const linkedLabelsRead = (src: Doc): boolean => chem.ready && labelsWarned() && 
 async function linkedLabelsNote(before: Doc | null, src: Doc): Promise<string> {
   if (!before) return '';
   const used = new Set<string>(), tab = ws.active, others = pasteQuestions.allSlides ? otherSlides(src) : [], smiles = readOnce();
+  let here = 0;
   await withinSeconds(5, async (over) => {
-    for (const t of await pastedLabelClashes(before, src, plainMeasure(before), plainMeasure(src), smiles)) used.add(t);
+    for (const t of await pastedLabelClashes(before, src, plainMeasure(before), plainMeasure(src), smiles)) { used.add(t); here = used.size; }
     await clashesOnSlides(others, src, used, over, smiles);
   });
-  const found = [...used];
   // (another file is in front by now: "here" would be that one)
-  if (!found.length || ws.active !== tab) return '';
-  const some = found.slice(0, 5).map((t) => `“${t}”`).join(', ');
-  return found.length === 1 ? ` The label ${some} is already used here by a different compound.` : ` Labels already used here by different compounds: ${some}${found.length > 5 ? ` and ${found.length - 5} more` : ''}.`;
+  if (ws.active !== tab) return '';
+  // (those on this slide first, then those only on others)
+  const say = (found: string[], where: string): string => {
+    if (!found.length) return '';
+    const some = found.slice(0, 5).map((t) => `“${t}”`).join(', ');
+    return found.length === 1 ? ` The label ${some} is already used ${where} by a different compound.` : ` Labels already used ${where} by different compounds: ${some}${found.length > 5 ? ` and ${found.length - 5} more` : ''}.`;
+  };
+  return say([...used].slice(0, here), 'here') + say([...used].slice(here), tab.mode === 'design' ? 'on another page' : 'on another slide');
 }
 
 /** Wait for `work`, but no longer than this many seconds: an engine that doesn't answer doesn't hold up a paste. `over()` says that the time is up. */
@@ -6229,7 +6239,7 @@ function captionTyped(id: number): void {
 function groupCounterion(id: number, charge: number): void {
   const c = doc.captions.get(id)!;
   const m = editor.measure();
-  const best = counterionPartner(doc, id, charge, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null, () => !editor.structuresLocked);
+  const best = counterionPartner(doc, id, charge, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null, (a) => !editor.lockHolds(a));
   if (!best) return;
   if (c.grp !== undefined && (best.caption !== undefined ? doc.captions.get(best.caption)?.grp === c.grp : best.atoms.some((x) => doc.atoms.get(x)?.grp === c.grp))) return;
   const sel = { atoms: new Set(best.atoms), bonds: new Set<number>(), captions: new Set([id, ...(best.caption !== undefined ? [best.caption] : [])]), arrows: new Set<number>(), shapes: new Set<number>() };
@@ -10303,7 +10313,7 @@ const compoundHost = {
     // (drawn out once for the whole file, with one budget over all its records, and the same drawing
     // then weighed: a file of many large repeat groups draws out no more than one structure's worth)
     const budget = { left: REPEAT_FILE_CAP };
-    const groupsOf = docs.map((d) => (d ? withoutIonBrackets(repeatGroups(d)) : []));
+    const groupsOf = docs.map((d) => (d ? withoutStrays(d, withoutIonBrackets(repeatGroups(d))) : []));
     // (one left out below whatever it draws out to takes none of that budget from the others)
     const refused = docs.map((d, i) => !!d && (!!counts[i].queryRepeats || ((!!counts[i].queryJoins || flat[i].failed) && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]))));
     const madeOut = docs.map((d, i) => (d && !refused[i] && groupsOf[i].length ? expandNumbered(d, [...d.atoms.keys()], groupsOf[i], budget) : null));
@@ -16491,8 +16501,8 @@ function lockedCommand(name: string): boolean {
   if (name === 'clean-up-reaction-orient') return true;
   if (editor.sel.atoms.size) return false;
   if (name === 'smart-clean') return !editor.hasSelection();
-  // (with one structure drawn, these take it without its being selected)
-  if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size;
+  // (with one structure drawn, these take it without its being selected: held, unless it was drawn since the lock)
+  if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size && !editor.wholeDrawingFragments().length;
   // (with nothing selected, those drawn since the lock are cleaned up, or gone through)
   return name === 'match-focal-points' || name === 'orient-like'
     || ((name === 'clean-up' || name === 'next-structure' || name === 'prev-structure') && !editor.wholeDrawingFragments().length);
@@ -22277,7 +22287,8 @@ const NO_RESONANCE: Record<NoResonance, string> = {
 function pickedResonance(): Resonance | null {
   const atoms = new Set(editor.sel.atoms);
   for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) atoms.add(b.a1).add(b.a2); }
-  if (!atoms.size) { const all = doc.fragments(); if (all.length === 1) for (const id of all[0]) atoms.add(id); }
+  // (one drawn since Lock Structures was turned on, else the only one there: showing them moves nothing)
+  if (!atoms.size) { const free = editor.wholeDrawingFragments(), all = free.length ? free : shownFragments(doc); if (all.length === 1) for (const id of all[0]) atoms.add(id); }
   if (!atoms.size) { flash(WHY.structure); return null; }
   // (a counterion picked with it, Na⁺ say, has nothing to show)
   const more = [...atoms].filter((id) => doc.neighbors(id).length);
