@@ -256,7 +256,7 @@ export function turnPairs(A: MScene, B: MScene, nmap: NodeMap, tol = 0.45): Node
 }
 
 /** The most steps ringsOf takes along the bonds from one atom, and in all: far more than any molecule needs, and only what the animation of a tangle of bonds leaves out. */
-const RING_STEPS = 4000, ALL_RING_STEPS = 1_000_000;
+const RING_STEPS = 50_000, ALL_RING_STEPS = 1_000_000;
 /**
  * Rings of `size` atoms, each as atom keys in order round it, along the bonds that `along` takes (from an atom, to one, after so many atoms), if given.
  * Only paths that can still come back in time are followed.

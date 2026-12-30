@@ -441,7 +441,7 @@ export function matchEquivalent(A: MScene, B: MScene, limit = 400, forced: NodeM
     return nB.get(m.get(by)!)!.filter((v) => kind(B, v) === key).sort((x, y) => place.get(x)! - place.get(y)!);
   };
   const sols: NodeMap[] = [], most = Math.min(limit, Math.max(1, Math.ceil((limit * 1000) / Math.max(1, ka.length))));
-  let tried = 0;
+  let tried = 0, passed = 0;
   // (one entry for each atom placed so far, not a call inside a call: a chain of thousands of atoms would overflow the stack)
   const at: { from: string[]; next: number }[] = ka.length ? [{ from: choices(ka[0]), next: 0 }] : [];
   // bounded: each round tries one more partner, up to the budget, or goes back to the atom before
@@ -450,7 +450,8 @@ export function matchEquivalent(A: MScene, B: MScene, limit = 400, forced: NodeM
     if (had !== undefined) { m.delete(u); inv.delete(had); }
     const v = top.from[top.next++];
     if (v === undefined) { at.pop(); continue; }
-    if (inv.has(v) || !fitsAt(u, v)) continue;
+    // (those that are taken count for less, but count: many small molecules have as many to pass over for each)
+    if (inv.has(v) || !fitsAt(u, v)) { if (++passed > 20 * budget) break; continue; }
     if (++tried > budget) break;
     if (nA.get(u)!.some((w) => m.has(w) && !nB.get(v)!.includes(m.get(w)!))) continue;
     if (nB.get(v)!.some((x) => inv.has(x) && !nA.get(u)!.includes(inv.get(x)!))) continue;

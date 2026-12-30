@@ -14,7 +14,7 @@ import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-elect
 import { plainMeasure } from '../src/chem/reaction';
 import { anotherDensity, readVaporPressure } from '../src/chem/source-values';
 import { buildSteps, planOf } from '../src/morph/clip';
-import { resolve } from '../src/morph/mapping';
+import { resolve, summary } from '../src/morph/mapping';
 import { sceneOf } from '../src/morph/scene';
 import { bondChanges } from '../src/morph/scheme-clip';
 import { Doc, type Arrow, type Atom } from '../src/model';
@@ -37,8 +37,8 @@ describe('saving frames from Animate Reaction', () => {
     const canvas = { toBlob: (ok: (b: unknown) => void) => { const n = size(at); ok(n === null ? null : { size: n, arrayBuffer: async () => new ArrayBuffer(4) }); } };
     const clip = { length: 3, rate: 25, seconds: 0.12, box: { x1: 0, y1: 0, x2: w, y2: h }, size: () => ({ w, h }), draw: () => {} };
     const fake = {
-      hooks: { name: () => 'scheme.cdxml' }, d: {} as object | null, clip, timing: { width: w, fps: 25, loopGif: true }, pause: () => {}, makeClip: () => clip,
-      say: (t: string) => { said.push(t); }, canMake: proto.canMake, write: proto.write,
+      hooks: { name: () => 'scheme.cdxml', flash: (t: string) => { said.push(t); } }, d: {} as object | null, clip, timing: { width: w, fps: 25, loopGif: true }, pause: () => {}, makeClip: () => clip,
+      say: (t: string) => { said.push(t); }, canMake: proto.canMake, write: proto.write, sayer: proto.sayer, canDraw: proto.canDraw,
       frames: () => (proto.frames as () => object | null).call(fake) && { n: 3, w, h, at: (i: number) => { at = i; return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h, canvas }; } },
     };
     saved.asked = 0; saved.written = [];
@@ -59,6 +59,15 @@ describe('saving frames from Animate Reaction', () => {
     const { fake, run } = windowOf(8, 8, (i) => { if (i === 1) fake.d = null; return 4; });
     await run('savePngs');
     expect([saved.asked, saved.written.length]).toEqual([1, 1]);
+  });
+  it('says so when a frame can’t be drawn after the file was chosen, and asks for none when the first can’t', async () => {
+    drawable();
+    for (const what of ['saveGif', 'savePngs'] as const) for (const bad of [0, 1]) {
+      const { fake, said, run } = windowOf(8, 8), frames = fake.frames as () => { at: (i: number) => object };
+      fake.frames = (() => { const f = frames(); return { ...f, at: (i: number) => { if (i === bad) throw new Error('no memory'); return f.at(i); } }; }) as never;
+      await run(what);
+      expect([what, bad, saved.asked, saved.written.length, said[said.length - 1].includes('not')]).toEqual([what, bad, bad, 0, true]);
+    }
   });
   it('writes the frames that fit in one zip file, and says how many', async () => {
     drawable();
@@ -100,6 +109,9 @@ describe('Animate Reaction', () => {
     const [step] = buildSteps(d, planOf(d), new Renderer(none, none));
     const { breaking, forming } = bondChanges(step);
     expect([breaking.length, forming.length]).toEqual([0, 0]);
+    // (nor in the pairing window)
+    const all = summary(step.A, step.B, step.map);
+    expect([all.breaking.length, all.forming.length]).toEqual([0, 0]);
   }), 120_000);
 });
 
@@ -149,7 +161,7 @@ describe('a vapor pressure’s range that starts with a bare power of ten', () =
     ['10^-7 to 1e-6 mm Hg', 1e-7, 1e-6], ['10^-7 to 3e-7 mm Hg', 1e-7, 3e-7], ['10^-7 - 3e-6 mm Hg', 1e-7, 3e-6], ['10^-3 - 0.01 mm Hg', 1e-3, 0.01], ['10-7 - 1e-6 mm Hg', 1e-7, 1e-6],
   ])('%s', (text, low, v) => { const r = readVaporPressure(text)!; expect([r?.low, r?.v]).toEqual([low, v]); });
   it('leaves a plain range as it was', () => {
-    for (const [text, low, v] of [['10 - 12 mm Hg', 10, 12], ['10 to 12 mm Hg', 10, 12], ['8 - 10 mm Hg', 8, 10]] as [string, number, number][]) { const r = readVaporPressure(text)!; expect([text, r?.low, r?.v]).toEqual([text, low, v]); }
+    for (const [text, low, v] of [['10 - 12 mm Hg', 10, 12], ['10 to 12 mm Hg', 10, 12], ['8 - 10 mm Hg', 8, 10], ['10-12 to 0.5 mm Hg', 0.5, 0.5]] as [string, number, number][]) { const r = readVaporPressure(text)!; expect([text, r?.low, r?.v]).toEqual([text, low, v]); }
   });
 });
 
@@ -162,7 +174,7 @@ describe('two densities of a source in g/cu cm', () => {
 const ARROW: Omit<Arrow, 'id'> = { tail: { x: 0, y: 0 }, head: { x: 1, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 };
 describe('Draw Next Intermediate', () => {
   /** Hydroxide on one end of an alkene that a palladium holds, by its middle or by a line to each end, and an arrow from the double bond into the gap between the other end and the metal. */
-  const product = (hapto: boolean) => {
+  const product = (hapto: boolean, sameEnd = false) => {
     const doc = new Doc();
     const [o, a, b, m, cc] = doc.edit('Draw', () => {
       const ids = [doc.addAtom(80, 100, 8, { charge: -1 } as Partial<Atom>).id, doc.addAtom(100, 100, 6).id, doc.addAtom(100, 114, 6).id, doc.addAtom(130, 107, 46).id];
@@ -172,15 +184,21 @@ describe('Draw Next Intermediate', () => {
       return [...ids, bond];
     });
     doc.edit('Arrows', () => {
-      for (const [from, to] of [[{ kind: 'atom', id: o }, { kind: 'atom', id: a }], [{ kind: 'bond', id: cc }, { kind: 'gap', a1: b, a2: m }]] as [PushEnd, PushEnd][]) {
+      for (const [from, to] of [[{ kind: 'atom', id: o }, { kind: 'atom', id: a }], [{ kind: 'bond', id: cc }, { kind: 'gap', a1: sameEnd ? a : b, a2: m }]] as [PushEnd, PushEnd][]) {
         const p = pushArrow(doc, plainMeasure(doc), from, to, { addPair: true })!;
         doc.addArrow({ ...ARROW, tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p) });
       }
     });
-    const reading = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())), out = productDrawing(doc, reading)!;
+    const reading = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())), out = productDrawing(doc, reading) ?? new Doc();
     return [reading.issues.filter((x) => x.level === 'error').length, [...out.atoms.values()].filter((x) => x.multi).length, out.bondBetween(b, m)?.order, out.bondBetween(a, m)?.order, out.bondBetween(a, b)?.order, out.bondBetween(o, a)?.order];
   };
   it('lets go of the bond to an alkene’s middle where its π bond goes into the gap beside the metal', () => {
     expect(product(true)).toEqual([0, 0, 1, undefined, 1, 1]);
+  });
+  it('and of a line to each of its carbons', () => {
+    expect(product(false)).toEqual([0, 0, 1, undefined, 1, 1]);
+  });
+  it('still says that the carbon is over its octet when both arrows go to it', () => {
+    for (const hapto of [true, false]) expect([hapto, product(hapto, true)[0]]).toEqual([hapto, 1]);
   });
 });

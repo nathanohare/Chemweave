@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+//
 // Drawings that froze Chemweave or used up its memory, found by the outside reviews of earlier fixes (coordinators #2908): in a file of their own,
 // since on the code before the fix they never end. Structures are made-up skeletons, so no source is needed for them.
 import { createRequire } from 'node:module';
@@ -53,6 +55,18 @@ describe('Animate Reaction', () => {
     });
     expect(seconds(() => { expect(buildSteps(d, planOf(d), new Renderer(none, none))).toHaveLength(1); })).toBeLessThan(10);
   }), 120_000);
+  it('opens on atoms all bonded to one another by single and double bonds', measured(() => {
+    const clique = (d: Doc, x0: number) => {
+      const ids = Array.from({ length: 24 }, (_, i) => d.addAtom(x0 + 60 * Math.cos(i), 260 + 60 * Math.sin(i), 6).id);
+      ids.forEach((a, i) => ids.slice(i + 1).forEach((b, j) => d.addBond(a, b, (i + j) % 2 ? 2 : 1)));
+    };
+    const d = drawn((x) => { clique(x, 400); clique(x, 1400); });
+    expect(seconds(() => { expect(buildSteps(d, planOf(d), new Renderer(none, none))).toHaveLength(1); })).toBeLessThan(15);
+  }), 240_000);
+  it('opens on a chain of 6,000 atoms that becomes a short one', measured(() => {
+    const d = drawn((x) => { chain(x, 6000, row(0)); chain(x, 20, row(1200)); });
+    expect(buildSteps(d, planOf(d), new Renderer(none, none))).toHaveLength(1);
+  }), 240_000);
   it('opens on thousands of bonds drawn over one another', measured(() => {
     const d = drawn((x) => { chain(x, 6000, (i) => [(i % 2) * 43 + 700, (i % 2) * 43 + 240 + (i % 7) * 0.1]); chain(x, 200, row(1200)); });
     expect(seconds(() => { expect(buildSteps(d, planOf(d), new Renderer(none, none))).toHaveLength(1); })).toBeLessThan(60);

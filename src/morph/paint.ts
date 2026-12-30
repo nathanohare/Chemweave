@@ -163,6 +163,9 @@ function punch(p0: Vec, p1: Vec, cuts: [number, number][]): [Vec, Vec][] {
   return keep.filter(([a, b]) => b - a > 1e-6).map(([a, b]) => [{ x: p0.x + a * ux, y: p0.y + a * uy }, { x: p0.x + b * ux, y: p0.y + b * uy }]);
 }
 
+/** The widest gaps one bond is tried with, at most: a bond with more bonds over it is under a pile that no gap would sort out. */
+const MOST_CUTS = 200;
+
 /**
  * Cut the crossing gaps, giving a gap up only where the bond would stop reading as one bond (too
  * little left, or diced into too many pieces); the narrowest gap goes first. A piece near the
@@ -183,7 +186,7 @@ function punchSurviving(p0: Vec, p1: Vec, cuts: [number, number][], w: number, l
     }
     return kept;
   };
-  let cs = [...cuts].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
+  let cs = [...cuts].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0])).slice(0, MOST_CUTS);
   while (cs.length) {
     const sg = pieces(cs);
     const tot = sg.reduce((s, [a, b, wt]) => s + Math.hypot(b.x - a.x, b.y - a.y) * wt, 0);

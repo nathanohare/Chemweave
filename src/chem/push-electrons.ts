@@ -310,7 +310,9 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       dest = { bond: h !== null && far !== undefined ? [h, far] : pq };
       // (into the gap, or onto the line, between one end of a double bond and the metal that holds the two: as pointed at the metal)
       const metal = far === undefined ? undefined : doc.atoms.get(far)!, near = pq.find((id) => src.includes(id));
-      if (k === 2 && h === null && from.kind !== 'atom' && metal && isMetalAtom(metal) && near !== undefined) letGo(metal, doc.atoms.get(near)!, doc.atoms.get(src.find((id) => id !== near)!)!);
+      // (but where that end is attacked too, the arrow is wrong and its error says so)
+      const hit = arrows.some((o) => { const e = heads.get(o)!; return o !== r && o.tailStyle === 'none' && e.kind === 'atom' && e.id === near; });
+      if (k === 2 && h === null && !hit && from.kind !== 'atom' && metal && isMetalAtom(metal) && near !== undefined) letGo(metal, doc.atoms.get(near)!, doc.atoms.get(src.find((id) => id !== near)!)!);
     }
     const step: PushStep = { arrow: r.id, k, from, to };
     steps.push(step);

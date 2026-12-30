@@ -277,8 +277,8 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
     let v = sci ? Number(`${sci[1]}e${sci[2].replace('−', '-')}`) : Number(s);
     let at = m.index, low = v;
     // (a first number that is a bare power of ten, before a second with a number of its own: "10^2 - 3x10^2 Pa")
-    // (or before a second written 3e2, or a plain one, "10^2 to 500 Pa"; with its raised digits lost, "10-7 - 5", only where the second is no plain number from 1 up)
-    const power10 = bareBefore(before), bare = power10 && (sci || /e/i.test(s) || power10[1].includes('^') || v < 1) ? power10 : null, least = bare ? bareValue(bare) : NaN;
+    // (or before a second written 3e2, or a plain one, "10^2 to 500 Pa"; with its raised digits lost, "10-7 - 5", only where the second is a plain number below 1 and the power one digit)
+    const power10 = bareBefore(before), bare = power10 && (sci || /e/i.test(s) || power10[1].includes('^') || v < 1 && power10[5].length === 1) ? power10 : null, least = bare ? bareValue(bare) : NaN;
     const power = BEFORE_POWER.exec(before), dash = BEFORE_DASH.exec(before), to = BEFORE_TO.exec(before);
     if (bare && least < v) {
       low = least;
