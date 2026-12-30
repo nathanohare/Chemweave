@@ -3223,9 +3223,17 @@ class Reader {
     const key = partKey(path);
     if (!this.copiesFound.has(key)) {
       let found: string | undefined;
-      for (const p of this.slidePaths) {
+      // (which slides have a relationship to each part, listed once for all the charts)
+      if (!this.slidesWith) {
+        this.slidesWith = new Map();
+        for (const p of this.slidePaths) for (const k of new Set([...this.r.rels(p).values()].map((r) => partKey(r.target)))) {
+          const list = this.slidesWith.get(k);
+          if (list) list.push(p); else this.slidesWith.set(k, [p]);
+        }
+      }
+      for (const p of this.slidesWith.get(key) ?? []) {
+        if (found !== undefined) break;
         const rels = this.r.rels(p);
-        if (found !== undefined || ![...rels.values()].some((r) => partKey(r.target) === key)) continue;
         for (const el of Array.from(this.part(p)?.doc.getElementsByTagNameNS(NS.p, 'graphicFrame') ?? [])) {
           const ref = kid(el, 'graphic', 'graphicData', 'chart'), at = ref && rels.get(rAttr(ref, 'id') ?? '')?.target;
           if (at && partKey(at) === key) found ??= this.tagsOf(p, kid(el, 'nvGraphicFramePr', 'nvPr'), key)[TAG.chart];
@@ -3236,6 +3244,7 @@ class Reader {
     return this.copiesFound.get(key);
   }
   private copiesFound = new Map<string, string | undefined>();
+  private slidesWith: Map<string, string[]> | null = null;
 
   /**
    * A chart: PowerPoint's own (its numbers from what PowerPoint cached), or ours when it charts the
@@ -3612,7 +3621,8 @@ class Reader {
     }
     // (one cut to a shape not drawn here is said by pictureFx)
     const ln = kid(spPr, 'ln');
-    if (ln && !kid(ln, 'noFill')) {
+    // (nor one wholly see-through: a border here has no transparency)
+    if (ln && !kid(ln, 'noFill') && !(fillClear(ln) >= 1 || gradClear(ln) >= 1)) {
       const c = this.lineColor(ln);
       if (c) {
         look.line = +fromEmuOr(ln.getAttribute('w')?.trim() || 9525, 0.75).toFixed(2);
@@ -6353,10 +6363,14 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
     const known = byGroup.get(doc);
     if (known && set.grp !== undefined) noteGroup(known.of, set.grp, id);
   };
-  const to = new Map<number, number>(), named = new Map<number, string>(), apart = new Set<number>(), inApart = new Set<number>();
+  const to = new Map<number, number>(), named = new Map<number, string>(), apart = new Set<number>(), more = new Set<number>(), inApart = new Set<number>();
+  // (the things of each group, listed once, and whether they are one thing)
+  const inGroups = new Map<number, typeof all>();
+  for (const t of things) { const list = inGroups.get(t.x.grp!); if (list) list.push(t); else inGroups.set(t.x.grp!, [t]); }
+  const single = new Map<number, boolean>();
   let saved: unknown = null;
   try { saved = tag && tag.length <= MAX_GROUPS_TAG ? JSON.parse(tag) : null; } catch { /* not told */ }
-  for (const e of Array.isArray(saved) ? saved as ({ k?: unknown; id?: unknown; p?: unknown; name?: unknown; apart?: unknown; on?: unknown; all?: unknown; lone?: unknown } | null)[] : []) {
+  for (const e of Array.isArray(saved) ? saved as ({ k?: unknown; id?: unknown; p?: unknown; name?: unknown; apart?: unknown; on?: unknown; all?: unknown; lone?: unknown; more?: unknown } | null)[] : []) {
     const k = kinds.find((q) => q === e?.k);
     if (!e || !k || typeof e.id !== 'number' || !Array.isArray(e.p) || !e.p.length || e.p.length > MAX_GROUP_NESTING || !e.p.every(savedGroup)) continue;
     const at = now(k, e.id), x = at === undefined ? undefined : maps[k]!.get(at);
@@ -6364,10 +6378,11 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
     const piece = x && e.apart === 1 ? apartPiece(doc, e.p[0], name || undefined, e.on, e.id) : undefined;
     // (a copy of it made in PowerPoint: its groups are its own, and it is in none where it is one thing alone)
     if (piece === 0) {
-      const mine = x?.grp === undefined ? [] : all.filter((t) => t.x.grp === x.grp);
+      const g = x?.grp, mine = g === undefined ? [] : inGroups.get(g) ?? [];
       // (one put in the group there joins it, groupNew: with a ChemDraw object kept as its file had it, all that is in it)
       for (const t of e.all === 1 ? all : mine) apartOf(doc).copies.set(t.x.id, e.p[0]);
-      if (mine.length && oneThing(doc, mine)) for (const t of mine) { put(t.k, t.x.id, { grp: undefined, grpPath: undefined, grpName: undefined }); inApart.add(t.x.id); }
+      if (g !== undefined && mine.length && !single.has(g)) single.set(g, oneThing(doc, mine));
+      if (g !== undefined && single.get(g)) for (const t of mine) { put(t.k, t.x.id, { grp: undefined, grpPath: undefined, grpName: undefined }); inApart.add(t.x.id); }
       continue;
     }
     if (piece && e.all === 1) {
@@ -6390,7 +6405,7 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
     const p: number[] = e.p;
     local.forEach((g, i) => { if (!to.has(g)) to.set(g, p[i]); });
     if (name) named.set(x.grp, name);
-    if (piece) apart.add(x.grp);
+    if (piece) { apart.add(x.grp); if (e.more === 1) more.add(x.grp); }
   }
   things = things.filter((t) => !inApart.has(t.x.id));
   // (those not told of, each with a number of its own: groupsNumbered gives the real one)
@@ -6401,11 +6416,14 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
     if (list) list.push(k + x.id); else untold.set(x.grp!, [k + x.id]);
   }
   for (const [g, list] of untold) to.set(g, provisionalGroup(doc, list));
+  // (each molecule's first atom, for its others, in a group that had more than this drawing: a molecule is one thing, left alone in none)
+  const firstOf = new Map<number, number>();
+  for (const { k, x } of things) if (k === 'a' && more.has(x.grp!) && !firstOf.has(x.id)) for (const id of doc.fragmentOf(x.id)) firstOf.set(id, x.id);
   for (const { k, x } of things) {
     const grp = to.get(x.grp!)!, name = named.get(x.grp!);
     const set = { grp, ...(x.grpPath ? { grpPath: x.grpPath.map((g) => to.get(g) ?? g) } : {}), ...(name ? { grpName: name } : {}) };
     // (each of its things a piece: a group of several in one drawing stays one when the rest of it is gone)
-    if (apart.has(x.grp!)) noteApart(doc, x.id, -x.id, grp);
+    if (apart.has(x.grp!)) noteApart(doc, x.id, -((k === 'a' ? firstOf.get(x.id) : undefined) ?? x.id), grp);
     put(k, x.id, set);
   }
 }
