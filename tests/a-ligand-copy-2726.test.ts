@@ -449,4 +449,63 @@ describe('the SMILES of an ordinary Copy', () => {
       expect(await allWays(doc, own), String(deg)).toEqual([smiles, smiles, smiles, smiles]);
     }
   });
+
+  it('has one hand in the SMILES and the molfile for a sulfoxide with its oxygen drawn S→O', async () => {
+    // (no source needed: the same sulfoxide with its S=O drawn)
+    for (const at of [[90, 210, 330, 270], [90, 180, 0, 270], [0, 90, 270, 180]]) for (const mark of ['wedge', 'hashWedge'] as const) for (const joined of ['dative', 'solid'] as const) {
+      const [double, arrow] = [false, true].map((change) => {
+        const x = ligand(16, at, mark), so = [...x.doc.bonds.values()].find((b) => b.order === 2)!;
+        x.doc.edit('Bond', () => { x.doc.updateBond(x.arrow, { display: joined }); if (change) x.doc.updateBond(so.id, { order: 1, display: 'dative' }); });
+        return x;
+      });
+      const want = said((await both(double.doc, picked(double.own)))[0]);
+      expect(want).toMatch(/[RS]/);
+      expect((await both(arrow.doc, picked(arrow.own))).map(said), `${at} ${mark} ${joined}`).toEqual([want, want]);
+      // (the engine reads no hand beside a bond of type 9, S→O: asked with it as S=O)
+      const from = readAsIn(arrow.doc, copiedDrawing(arrow.doc, picked(arrow.own)));
+      for (const file of [molfileToSave(arrow.doc, arrow.own, ''), molfileToSave(from.doc, arrow.own, '', { held: from.held })]) {
+        expect(file.molblock).toMatch(/^M {2}V30 \d+ 9 /m);
+        expect(said(await engine(file.molblock.replace(/^(M {2}V30 \d+) 9 /m, '$1 2 '))), `${at} ${mark} ${joined}`).toBe(want);
+      }
+    }
+  });
+  /** The R or S of each stereocenter of a SMILES. */
+  const said = (smiles: string | null): string => { const m = RDKit.get_mol(smiles); try { return JSON.parse(m.get_stereo_tags()).CIP_atoms.map(([, l]: [number, string]) => l).join(); } finally { m.delete(); } };
+
+  it('has every unit of numbered brackets that are not selected, the metal bonded to an atom in them or itself in them', async () => {
+    for (const joined of ['dative', 'solid'] as const) {
+      const chain: [number, number, string][] = [[-20, 0, 'C'], [0, 0, 'C'], [20, 0, 'C'], [40, 0, 'C'], [20, 20, 'PMe2']];
+      // (no source needed: the three units written out by hand)
+      const want = RDKit.get_mol('CCC(P(C)C)CC(P(C)C)CC(P(C)C)C').get_smiles();
+      for (const metal of [[20, 60], [22, 38]] as [number, number][]) {
+        const { doc, own } = drawn(chain, [[0, 1], [1, 2], [2, 3], [2, 4]], metal, joined, [-10, 30, '3']), part = copiedDrawing(doc, picked(own));
+        expect(await both(doc, picked(own)), `${joined} ${metal}`).toEqual([want, want]);
+        expect(part.shapes.size).toBe(2);
+        expect(part.atoms.size).toBe(own.length);
+      }
+    }
+  });
+
+  it('keeps a Racemic or Relative flag for each of two ligands on one metal', async () => {
+    // (no source needed: two commands on one selection, and the drawing that is pasted)
+    const groups = async (molblock: string): Promise<string | null> => { const m = RDKit.get_mol(molblock); try { return m.get_cxsmiles(JSON.stringify({ CX_ENHANCEDSTEREO: true })); } finally { m.delete(); } };
+    setSmilesMaker(groups);
+    for (const flag of ['Racemic', 'Relative'] as const) for (const joined of ['dative', 'solid'] as const) {
+      const doc = new Doc(), own: number[] = [];
+      let at = 0;
+      doc.edit('Draw', () => {
+        const pd = doc.addAtom(0, 0, 46).id;
+        for (const side of [-1, 1]) {
+          const [p, f, a, b, o] = [[20, 0, 15], [20, -20, 9], [37, 10, 6], [20, 20, 6], [20, 40, 8]].map(([x, y, z]) => { const { id } = doc.addAtom(side * x, y, z); own.push(id); return id; });
+          doc.addBond(p, f, 1, 'wedge'); doc.addBond(p, a); doc.addBond(p, b); doc.addBond(b, o); doc.addBond(p, pd, 1, joined);
+        }
+        at = addChiralFlag(doc, doc.atoms.keys(), flag)!;
+      });
+      const sel = picked(own, { shapes: new Set([at]) }), copy = (await both(doc, sel))[0];
+      expect(copy).toBe(await groups(smilesMolfile(doc, sel.atoms).molblock));
+      expect(copy).toMatch(flag === 'Racemic' ? /&1:\d+,\d+/ : /o1:\d+,\d+/);
+      const part = copiedDrawing(doc, sel), alone = await groups(smilesMolfile(part, part.atoms.keys()).molblock);
+      expect(alone!.match(flag === 'Racemic' ? /&\d+:/g : /o\d+:/g)).toHaveLength(2);
+    }
+  });
 });

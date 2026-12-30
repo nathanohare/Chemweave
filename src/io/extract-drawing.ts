@@ -1,9 +1,9 @@
 // The selected things of a drawing as a drawing of their own (copy, export and the pictures kept inside files).
 // Apart from the clipboard so that src/io/picture-embed.ts can use it without a circular import.
 
-import { acceptorsOf, hydrogensHeldBy, turnedAsDrawn, type Held } from '../chem/held-ligand';
+import { acceptorsOf, hydrogensHeldBy, turnedAsDrawn, withoutAcceptors, type Held } from '../chem/held-ligand';
 import { sigmaBonds } from '../chem/orbital-follow';
-import { Doc, applyBase, carryStereo } from '../model';
+import { Doc, applyBase, carryStereo, type Shape } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { atomDrawn, figureHeld, frameMembers } from '../editor/frames';
@@ -14,17 +14,17 @@ import { fragmentKey, isHeldKey } from '../design/newman';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
-import { pushAll } from './min-max';
+import { minOf, pushAll } from './min-max';
 import { signsOf } from '../chem/pins';
-import { visibleRepeatGroups, type RepeatGroup } from '../chem/polymer';
-import { flagEachPart } from '../chem/chiral-flag';
+import { keptRepeatGroups, visibleRepeatGroups, type RepeatGroup } from '../chem/polymer';
+import { flagEachPart, flagOwners } from '../chem/chiral-flag';
 import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
 
 /** The same for a copy to be put somewhere else: a resonance hybrid's charge is on its atoms where its brackets, beside which it is written, aren't copied too (only some of its atoms were). */
 export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
   const out = extractDrawing(doc, sel, without);
-  if (sel) out.bulk(() => showLostCharges(out, [...out.atoms.keys()]));
+  if (sel) out.bulk(() => { showLostCharges(out, [...out.atoms.keys()]); flagEachPart(doc, out); });
   return out;
 }
 
@@ -40,9 +40,9 @@ export function drawingBeside(doc: Doc, sel: Selection, without?: Pick<Selection
 
 /**
  * What a copy `part` of some atoms of a drawing (ids kept) is written as text from: it, with its labels turned as they are in the drawing, and where the
- * metals stood that it is without. `leftOut`: bonds taken out of the selection, which count as not there.
+ * metals stood that it is without. `flags`: each structure's chiral flag, one for two ligands of a metal that share it (flagEachPart draws each its own). `leftOut`: bonds taken out of the selection, which count as not there.
  */
-export function readAsIn(doc: Doc, part: Doc, leftOut?: ReadonlySet<number>): { doc: Doc; held?: Held } {
+export function readAsIn(doc: Doc, part: Doc, leftOut?: ReadonlySet<number>): { doc: Doc; held?: Held; flags?: Map<number, Shape> } {
   const held = acceptorsOf(doc, new Set(part.atoms.keys()), leftOut)?.held, turn = turnedAsDrawn(doc, part, part.atoms.keys(), leftOut);
   let out = part;
   if (turn.length) {
@@ -50,7 +50,14 @@ export function readAsIn(doc: Doc, part: Doc, leftOut?: ReadonlySet<number>): { 
     out.loadFrom(part);
     out.bulk(() => { for (const [id, just] of turn) out.updateAtom(id, { just }); });
   }
-  return { doc: out, ...(held?.size ? { held } : {}) };
+  const owners = leftOut?.size ? null : flagOwners(doc), flags = new Map<number, Shape>(), seen = new Set<number>();
+  if (owners?.size) for (const id of out.atoms.keys()) {
+    if (seen.has(id)) continue;
+    const mine = out.fragmentOf(id), flag = owners.get(minOf(doc.fragmentOf(id)));
+    for (const k of mine) seen.add(k);
+    if (flag && out.shapes.has(flag.id)) flags.set(minOf(mine), flag);
+  }
+  return { doc: out, ...(held?.size ? { held } : {}), ...(flags.size ? { flags } : {}) };
 }
 
 /** The atoms that count as selected in each of withoutLeftOut's drawings: those Copy takes, also the ones a selected frame brings. */
@@ -298,6 +305,13 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // so do the repeat brackets of groups copied whole, locked ones too: without them the copy is another
   // compound (CH3-[CH2]4-CH3 would be propane)
   if (sel) for (const id of repeatBracketsOf(doc)(atoms)) shapes.add(id);
+  // (a ligand taken without its metal has the brackets it would have alone: the metal was one of the group's atoms, or inside them.
+  // Not those round all of it, where only the bond to the metal crossed them)
+  if (sel && keptRepeatGroups(doc).length) {
+    const alone = withoutAcceptors(doc, atoms)?.doc;
+    const chain = new Set((alone ? keptRepeatGroups(alone) : []).filter((g) => g.crossing.length).flatMap((g) => [g.label.id, g.other.id]));
+    if (chain.size) for (const id of repeatBracketsOf(alone!)(atoms)) if (chain.has(id)) shapes.add(id);
+  }
   // and the signs that show its atoms' charges, however far from them they were moved: an atom whose charge is
   // hidden would be a cation with nothing to say so
   if (sel) for (const id of signsOf(doc, atoms)) shapes.add(id);
