@@ -539,8 +539,8 @@ export class Diagnostics {
   }
 }
 
-/** Whether only the window's page crashed: the app went on and loaded it again (src-tauri/src/stopped.rs). */
-export const pageCrashed = (c: UnexpectedClose): boolean => !!c.stops?.some((t) => t.startsWith('page ended')) && !c.stops.some((t) => t.startsWith('app fault'));
+/** Whether the window's page or the browser part it runs in crashed, not the app itself, which loaded it again or offered to restart (src-tauri/src/stopped.rs). */
+export const pageCrashed = (c: UnexpectedClose): boolean => !!c.stops?.some((t) => /^(?:page|browser) ended/.test(t)) && !c.stops.some((t) => t.startsWith('app fault'));
 
 /** A problem report, filled in for Send Feedback, about an error or an unexpected close. */
 export function errorReport(d: Diagnostics, about: { entry?: LogEntry; closed?: UnexpectedClose }): Pick<Feedback, 'title' | 'extra'> {

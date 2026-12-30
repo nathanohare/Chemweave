@@ -2327,13 +2327,14 @@ class RtfReader {
       // every such picture of the file takes is kept to one budget: 6 bytes a pixel read, about
       // what it takes while it is worked out, so a file of many large ones can't hold the window
       // for a minute. Past it, those pictures are left out and said once.)
+      let large = false;
       const dib = type === 'wmf' && !emf
-        ? dibInWmf(bytes, Math.min(50e6, Math.max(0, this.wmfBudget.left) / 6), (pixels) => { this.wmfBudget.left -= pixels * 6; }, () => { this.warnings.add(WMF_LARGE_NOTE); })
+        ? dibInWmf(bytes, Math.min(50e6, Math.max(0, this.wmfBudget.left) / 6), (pixels) => { this.wmfBudget.left -= pixels * 6; }, () => { large = true; this.warnings.add(WMF_LARGE_NOTE); })
         : null;
       const got = emf && pictureMime('', emf) === 'image/x-emf' ? { bytes: emf, type: 'image/x-emf' } : dib && bmpOfDib(dib);
       const file = got || type !== 'wmf' ? null : wmfFile(bytes, p.goalW ?? (p.w ?? 100) * unit, p.goalH ?? (p.h ?? 100) * unit);
       if (got) { ({ bytes, type } = got); px = imageSize(bytes, type) ?? undefined; }
-      else if (file) { this.warnings.add(WMF_NOTE); bytes = file; type = 'image/x-wmf'; px = undefined; }
+      else if (file) { if (!large) this.warnings.add(WMF_NOTE); bytes = file; type = 'image/x-wmf'; px = undefined; }
       else { this.warnings.add(older); return; }
     } else if (type === 'dib' || type === 'ddb') {
       const dib = type === 'ddb' ? dibOfDdb(bytes, p) : bytes;
@@ -2782,7 +2783,10 @@ class RtfReader {
     const first = parseRev(this.rows[0]?.rev);
     if (!first || !this.rows.every((r) => parseRev(r.rev)?.kind === first.kind)) return undefined;
     // (the mark on a row's end can be one left on from text before the table: the cells' text is marked too where the table is)
-    if (this.rows.some((row) => row.cells.some((c) => c.runs.some((r) => !r.rev && r.obj === undefined && r.text.trim())))) return undefined;
+    // (a picture or a note with no mark says so only where no text is marked: files saved here before had none on them)
+    const inCells = this.rows.flatMap((row) => row.cells.flatMap((c) => c.runs));
+    const textMarked = inCells.some((r) => r.rev && r.obj === undefined && r.text.trim());
+    if (inCells.some((r) => !r.rev && (r.obj !== undefined ? !textMarked : r.text.trim()))) return undefined;
     // (a row another person put in or deleted keeps that person's mark on its text)
     // (a row put in and then deleted keeps its own mark too, for it goes when the deletion is rejected: the table's is then a row's that was there)
     const whole = this.rows.find((r) => !parseRev(r.rev)?.over)?.rev ?? this.rows[0].rev;
@@ -3687,6 +3691,12 @@ class RtfWriter {
     return (del ? '\\deleted' : '\\revised') + (a ? `\\revauth${del ? 'del' : ''}${a}` : '') + (when !== null ? `\\revdttm${del ? 'del' : ''}${when}` : '');
   }
 
+  /** A picture or a note in a table put in or deleted whole: the group round it says so, as its text's runs do (alone in a text one is accepted, acceptUnkept). */
+  private tracked(r: TextRun, body: string): string {
+    const words = body && this.revWords(r.rev);
+    return words ? `{${words}${body}}` : body;
+  }
+
   /** A paragraph's end (or a line break in it), put in or deleted with Track Changes on where `rev` says so. */
   private end(rev: string | undefined, word: 'par' | 'line' = 'par'): string {
     const words = this.revWords(rev);
@@ -3869,7 +3879,7 @@ class RtfWriter {
         const groups = lineGroups(ps);
         for (let k = 0; k < groups.length; k++) inner += (k ? this.end(ends[groups[k][0] - 1]) : '') + await this.lines(groups[k], paras, ps, at(groups[k][0]), at, ends, false, undefined, k ? '' : `{\\super${mark}} `);
       } finally { this.nested--; }
-      return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}${mark}}{\\footnote${o.end ? '\\ftnalt' : ''}${inner}}`;
+      return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}${mark}}${this.tracked(r, `{\\footnote${o.end ? '\\ftnalt' : ''}${inner}}`)}`;
     }
     if (o.kind === 'textbox') return await this.textBox(o, r);
     if (o.kind === 'picture') {
@@ -3879,7 +3889,7 @@ class RtfWriter {
       // (and drawn whole into its box, as on the page: a crop or settings left on it are not worked into the new picture)
       const shown = o.chart ? { ...o, ...chartPictureAs(o.chart, pw, ph, o.src) } : o;
       const got = await shownSrc(shown, this.deps);
-      return got === null ? '' : await this.picture(got.src, pw, ph, got.worked ? undefined : shown.px, shown.crop, turnOf(o));
+      return got === null ? '' : this.tracked(r, await this.picture(got.src, pw, ph, got.worked ? undefined : shown.px, shown.crop, turnOf(o)));
     }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o) && !emptyContents(o.contents)) this.deps.warn?.(TURN_PICTURE_NOTE);
@@ -3889,7 +3899,7 @@ class RtfWriter {
       try { pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame, { svg: false, emf: false }); } catch { pic = null; }
       // (a drawing with something in it whose picture can't be made: a light gray box in its place, and said so; a figure with nothing in it yet has nothing to show)
       if (!pic && !emptyContents(o.contents)) { this.deps.warn?.(PICTURE_STANDIN_FLAT_NOTE); pic = placeholderPicture(o.contents, o.frame); }
-      if (pic) return this.pictureBytes(pic.png, 'png', pic.w * pictureScale(o.scale), pic.h * pictureScale(o.scale));
+      if (pic) return this.tracked(r, await this.pictureBytes(pic.png, 'png', pic.w * pictureScale(o.scale), pic.h * pictureScale(o.scale)));
     }
     // (a figure with nothing in it yet: nothing to show and nothing left out, so no note)
     if (o.kind === 'drawing' && emptyContents(o.contents)) return '';
@@ -3947,6 +3957,8 @@ class RtfWriter {
   private pictureText = 0;
   private againText = 0;
   private smaller = new Map<string, { of: Uint8Array; small: SmallerCopy | null }>();
+  /** The picture a print was first met with, so the smaller copies of one picture at many sizes hold it once. */
+  private met = new Map<string, Uint8Array>();
 
   /** A picture's bytes as text, or those of a smaller copy (`px`) when there is no room for it whole; null when there is none for either. */
   private async pictureHex(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', w: number, h: number): Promise<{ hex: string; as?: SmallerCopy['kind']; px?: { w: number; h: number } } | null> {
@@ -3957,7 +3969,9 @@ class RtfWriter {
     if (!fits || (again && this.againText + size > room.again)) {
       const px = { w: Math.max(1, Math.round((w * SMALLER_DPI) / 72)), h: Math.max(1, Math.round((h * SMALLER_DPI) / 72)) }, key = `${print} ${px.w}x${px.h}`;
       let made = this.smaller.get(key);
-      if (!made || !sameBytes(made.of, bytes)) this.smaller.set(key, (made = { of: bytes, small: await this.smallerCopy(bytes, kind, px) }));
+      const first = this.met.get(print), of = first && sameBytes(first, bytes) ? first : again ? was.bytes : bytes;
+      if (!first) this.met.set(print, of);
+      if (!made || !sameBytes(made.of, bytes)) this.smaller.set(key, (made = { of, small: await this.smallerCopy(bytes, kind, px) }));
       const { small } = made;
       if (small && small.bytes.length < bytes.length && this.pictureText + small.bytes.length * 2.1 <= room.all) {
         this.deps.warn?.(RTF_SMALLER_NOTE);
