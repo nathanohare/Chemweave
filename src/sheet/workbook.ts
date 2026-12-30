@@ -3707,6 +3707,8 @@ const cellsIn = (R: Range): number => (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1);
 const IDENTITY_CELLS = 5_000_000;
 /** The most running totals (SUM down one column) kept while sheets are worked out. */
 const RUNNING_MAX = 4_000_000;
+/** A block of this many cells or more with few of them filled is read as its filled cells only: a list for each empty row of a whole column took 100 MB. */
+const SPARSE_FROM = 100_000;
 
 /** A value-list condition's values as a set (worked out once per condition, not once per row). */
 const allowedSets = new WeakMap<object, Set<string>>();
@@ -6405,7 +6407,7 @@ export class Workbook {
   private sparseRows(s: Sheet, R: Range): Value[][] | null {
     const size = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1);
     // (where the cells read are noted, each is asked for)
-    if (size < 2_000_000 || size < 8 * (s.cells.size + s.values.size) || this.cellsRead || this.watching) return null;
+    if (size < SPARSE_FROM || size < 8 * (s.cells.size + s.values.size) || this.cellsRead || this.watching) return null;
     const none: Value[] = [], out = new Array<Value[]>(R.r2 - R.r1 + 1).fill(none);
     out[0] = new Array<Value>(R.c2 - R.c1 + 1).fill(null);
     const put = (k: number) => {

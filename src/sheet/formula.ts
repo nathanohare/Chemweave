@@ -536,6 +536,10 @@ export function transposeFormula(text: string, from: { row: number; col: number 
 /** A defined name's formula tree as the cell at (row, col) reads it (nameRefAt), as nameFormulaAt gives its text. */
 export const nameTreeAt = (n: Node, row: number, col: number): Node => (row || col ? mapTree(n, (r) => nameRefAt(r, row, col)) : n);
 
+const bodies = new WeakMap<Node, Node>();
+/** The calculation of a LAMBDA as its name was written: a name with a relative reference has a tree for each cell that uses it (nameTreeAt). */
+export const writtenBody = (body: Node): Node => bodies.get(body) ?? body;
+
 /** A formula's tree with every reference passed through `fn`. */
 function mapTree(n: Node, fn: (r: RefToken) => RefToken): Node {
   switch (n.t) {
@@ -545,7 +549,11 @@ function mapTree(n: Node, fn: (r: RefToken) => RefToken): Node {
     }
     case 'neg': case 'pct': case 'at': return { t: n.t, x: mapTree(n.x, fn) };
     case 'bin': return { t: 'bin', op: n.op, l: mapTree(n.l, fn), r: mapTree(n.r, fn) };
-    case 'fn': return { t: 'fn', name: n.name, args: n.args.map((x) => mapTree(x, fn)) };
+    case 'fn': {
+      const args = n.args.map((x) => mapTree(x, fn)), body = args.at(-1), was = n.args.at(-1);
+      if (n.name === 'LAMBDA' && body && was && body !== was) bodies.set(body, writtenBody(was));
+      return { t: 'fn', name: n.name, args };
+    }
     case 'call': return { t: 'call', f: mapTree(n.f, fn), args: n.args.map((x) => mapTree(x, fn)) };
     default: return n;
   }

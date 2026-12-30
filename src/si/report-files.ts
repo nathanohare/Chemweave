@@ -99,15 +99,17 @@ async function answered<T>(folder: SiFolder, ask: () => Promise<T>, size = 0, la
   let isLate = false;
   // (a damaged folder can give any size: a timer takes no number past 2^31, nor NaN)
   const limit = (left() ? MOST_AFTER : MOST_READ) + Math.min(MOST_FOR_SIZE, (size >= 0 ? size : UNKNOWN_SIZE) / SLOWEST);
-  try { return await inTime(p, limit, 'late').catch((e: unknown) => { if (e instanceof Error && e.message === 'late') { isLate = true; throw new NoAnswer('no answer'); } throw e; }); } finally {
+  try { return await inTime(p, limit, 'late').catch((e: unknown) => { if (e instanceof Error && e.message === 'late') { isLate = true; throw new NoAnswer('the drive it is on gave no answer'); } throw e; }); } finally {
     if (isLate) {
       owed.set(folder, left() + 1);
       p.then((got) => late?.(got), () => undefined).finally(() => owed.set(folder, left() - 1)).catch(() => undefined);
     }
   }
 }
+/** What `ask` reads from the project's folder, or NoAnswer. */
+export const askInTime = <T>(folder: SiFolder, ask: () => Promise<T>): Promise<T> => answered(folder, ask, UNKNOWN_SIZE);
 /** The bytes of a file of the project's folder, or NoAnswer. */
-export const readInTime = (folder: SiFolder, path: string): Promise<Uint8Array | null> => answered(folder, () => folder.readBytes(path), UNKNOWN_SIZE);
+export const readInTime = (folder: SiFolder, path: string, size = UNKNOWN_SIZE): Promise<Uint8Array | null> => answered(folder, () => folder.readBytes(path), size);
 let taken = 0;
 const inLine: { size: number; go: () => void }[] = [];
 

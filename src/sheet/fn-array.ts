@@ -240,12 +240,15 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
       }
       const n = byRow ? h : w;
       // (those after are sorted as one, and stay in their order)
-      const first = Array.from({ length: Math.min(n, ends + 1) }, (_, i) => i).sort((a, b) => {
+      // (rows with no key at all come last in their order: not compared with each other, by every key, a million times)
+      const first: number[] = [], bare: number[] = [];
+      for (let i = 0; i < Math.min(n, ends + 1); i++) (keys.some((k) => k.v(i) !== null) ? first : bare).push(i);
+      first.sort((a, b) => {
         for (const k of keys) { const c = sortCompareIn(k.v(a), k.v(b), k.o); if (c) return c; }
         return a - b;
       });
       const order: number[] = [];
-      for (const i of first) { order.push(i); if (i === ends) for (let j = ends + 1; j < n; j++) order.push(j); }
+      for (const list of [first, bare]) for (const i of list) { order.push(i); if (i === ends) for (let j = ends + 1; j < n; j++) order.push(j); }
       const cell = (i: number, j: number): Value => at(x, i, j);
       return array(byRow ? order.map((i) => Array.from({ length: w }, (_, j) => cell(i, j))) : Array.from({ length: h }, (_, i) => order.map((j) => cell(i, j))));
     },
