@@ -8,7 +8,7 @@ import { carboxylateBeside, oneCharge } from '../label-charge';
 import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, nickelBeside, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isAddedName, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph, halfOfDimer } from './labels';
+import { bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph, halfOfDimer } from './labels';
 import { stereoSense, notCovalent } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
@@ -341,8 +341,8 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   let changed = false;
   const given = new Set<number>();
   // (a contracted group's own SMILES, given with no text, says its hydrogens: the carbon of [Pd]C=O, a formyl, and of [Pd]C=NC has one. So does that of a
-  // custom abbreviation, typed)
-  const says = !body || isAddedName(body), ownHydrogen = (i: number): boolean => says && g.atoms[i].hCount === undefined && onAtom[i].reduce((t, b) => t + b.order, outward(i)) < 4;
+  // custom abbreviation of one, typed alone or inside a longer label, whichever order its atoms are read in: ownH)
+  const ownHydrogen = (i: number): boolean => (!body || !!g.atoms[i].ownH) && g.atoms[i].hCount === undefined && onAtom[i].reduce((t, b) => t + b.order, outward(i)) < 4;
   // carbon monoxide, Fe(CO)5: M←C⁻≡O⁺, as a lone CO label on a metal is to the engine (a file gets
   // the same, with a coordination bond, which any reader takes: M–C≡O with a neutral O is refused)
   const carbonyl = new Set<number>();

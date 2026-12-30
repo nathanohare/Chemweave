@@ -559,6 +559,10 @@ function plainTextOf(root: Node, pre = false): string {
   return out;
 }
 
+/** Whether copied HTML has any formatting of its own: a tag that isn't only a wrapper (b, li, td), or a style, class or alignment on one. */
+export const hasFormatting = (html: string): boolean =>
+  !!new DOMParser().parseFromString(html, 'text/html').querySelector('style, body *:not(span):not(p):not(div):not(br), [style], [class], [color], [face], [size], [align], [bgcolor]');
+
 /**
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours
  * come with the text; with `keepFonts` its fonts and sizes do too (otherwise the text takes
