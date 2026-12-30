@@ -1616,14 +1616,12 @@ export class SiMode {
       const on = v === 'landscape';
       if (!sec || sec.type === 'spectra') { this.host.flash(sec ? 'The Spectra section sets its own pages (each spectrum’s Orientation).' : 'Select a section first.'); this.pageLookState(); return; }
       if (on === this.landscapeOf(sec)) { this.pageLookState(); return; }
-      const before = sec.data.orientation;
       // (the same as its section's: it just follows it again; else its own)
       const parent = ((): SiSection | null => { try { return sec.parentId ? p.section(sec.parentId) : null; } catch { return null; } })();
       const follows = on === (parent ? this.landscapeOf(parent) : false);
-      await this.act(async () => {
+      await this.act(() => this.savedOr(sec.data, () => {
         if (follows) delete sec.data.orientation; else sec.data.orientation = on ? 'landscape' : 'portrait';
-        try { await p.saveSection(sec); } catch (e) { if (before === undefined) delete sec.data.orientation; else sec.data.orientation = before; throw e; }
-      }, false, undefined, undefined, on ? 'Landscape' : 'Portrait');
+      }, () => p.saveSection(sec)), false, undefined, undefined, on ? 'Landscape' : 'Portrait');
       // (an open scheme page draws its scheme again at the new text width)
       void this.schemePage?.drawPreview().catch(() => {});
     } else {
@@ -1631,11 +1629,7 @@ export class SiMode {
       const on = v === 'nextPage';
       if (!item) { this.host.flash('Select a compound or section first.'); this.pageLookState(); return; }
       if (on === startsNewPage(item.data)) { this.pageLookState(); return; }
-      const before = item.data.page_flow;
-      await this.act(async () => {
-        setNewPage(item.data, on);
-        try { await ('kind' in item ? p.saveCompound(item) : p.saveSection(item)); } catch (e) { if (before === undefined) delete item.data.page_flow; else item.data.page_flow = before; throw e; }
-      }, false, undefined, undefined, on ? 'Section Break' : 'Remove Section Break');
+      await this.act(() => this.savedOr(item.data, () => { setNewPage(item.data, on); }, () => ('kind' in item ? p.saveCompound(item) : p.saveSection(item))), false, undefined, undefined, on ? 'Section Break' : 'Remove Section Break');
     }
     this.pageLookState();
   }
@@ -1680,9 +1674,8 @@ export class SiMode {
     if (what === 'orient' || what === 'break') { await this.sectionPageLook(what, v); return; }
     if (!change) { this.pageLookState(); return; }
     const f = change;
-    const before = p.settings.page;
     // (a save that fails puts the settings back, so the Live Preview doesn't show what wasn't saved)
-    await this.act(async () => { f(); try { await p.saveSettings(); } catch (e) { p.settings.page = before; if (before === undefined) delete p.settings.page; throw e; } }, false, undefined, undefined, label);
+    await this.act(() => this.savedOr(p.settings, f, () => p.saveSettings()), false, undefined, undefined, label);
     this.pageLookState();
   }
 
@@ -4051,6 +4044,7 @@ export class SiMode {
   private async newFigure(s: SiSection, how: 'picture' | 'draw' | 'paste' | 'compound' | 'name'): Promise<void> {
     const p = this.project!;
     await this.commitAll();
+    const rev = p.revision;
     // (the picture is written with the figure, in one step of Undo)
     const pics = new SiPictures(this.tableHost(s), true);
     let rel: string | null = null, caption = 'Caption of the figure';
@@ -4070,12 +4064,22 @@ export class SiMode {
     } catch (e) { this.host.flash(`The picture could not be added: ${e instanceof Error ? e.message : String(e)}`); return; }
     if (!rel) return;
     const id = newId('f');
-    await this.act(() => p.addObjects(s, [id], async (made) => {
-      const file = await pics.writePending(rel, made);
-      await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: caption });
-      const text = (await p.readSectionText(s)).trimEnd();
-      await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
-    }), true, undefined, undefined, 'Insert Figure');
+    // (into the project it was drawn for, also when another tab is shown by now: a switch ends the drawing)
+    try {
+      await this.change(p, 'Insert Figure', async () => {
+        if (p.revision !== rev) throw new SiProjectError(READ_AGAIN);
+        await p.addObjects(s, [id], async (made) => {
+          const file = await pics.writePending(rel, made);
+          await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: caption });
+          const text = (await p.readSectionText(s)).trimEnd();
+          await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
+        });
+      });
+    } catch (e) { this.host.flash(e instanceof SiProjectError ? e.message : `Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+    this.kept(p).stale = true;
+    if (this.project !== p) return;
+    this.shownKey = '';
+    this.refresh();
     this.focusTable = labelKey('figure', id);
     // (the name reader's notes once the figure is in)
     if (notes.length && (s.data.figures as Json | undefined)?.[id]) this.nameNotes(notes);
@@ -4347,12 +4351,9 @@ export class SiMode {
     const now = sectionDefaults(s);
     // (a setting that decides whether other controls are there: the page is drawn again, so they follow it)
     const SHOWS_OTHERS: (keyof SpectrumLayout)[] = ['spectrum_frame', 'struct_frame', 'caption', 'link_style'];
-    const save = (key: keyof SpectrumLayout, value: unknown): Promise<void> => this.act(async () => {
+    const save = (key: keyof SpectrumLayout, value: unknown): Promise<void> => this.act(() =>
       // (every setting, in SI Assistant's order and form, so either program reads the file the same; put back when it can't be saved)
-      const had = 'defaults' in s.data, was = s.data.defaults;
-      s.data.defaults = defaultsJson({ ...sectionDefaults(s), [key]: value });
-      try { await p.saveSection(s); } catch (e) { if (had) s.data.defaults = was; else delete s.data.defaults; throw e; }
-    }, SHOWS_OTHERS.includes(key));
+      this.savedOr(s.data, () => { s.data.defaults = defaultsJson({ ...sectionDefaults(s), [key]: value }); }, () => p.saveSection(s)), SHOWS_OTHERS.includes(key));
     const card = el('div', 'si-card');
     const h = el('h3', 'si-sub', 'How spectra are printed');
     addInfo(h, 'Every compound’s spectra (its Spectra field, and Additional files set to “Spectra section”) are printed here, compound by compound, each with its header line and the compound’s structure and ID on it. A spectrum’s own settings, set on its compound’s spectra page (under this section in the list), win over these.');
@@ -4759,6 +4760,8 @@ export class SiMode {
         const hadOrder = 'spectra_order' in c.data, oldOrder = c.data.spectra_order;
         const save = async (): Promise<void> => {
           try { await p.saveCompound(c); } catch (e) {
+            // (refused over another program's change: what is in memory is that program's now)
+            if (e instanceof ChangedOutsideError) throw e;
             if (hadList) values[def.key] = oldList; else delete values[def.key];
             if (hadOrder) c.data.spectra_order = oldOrder; else delete c.data.spectra_order;
             throw e;
@@ -5718,20 +5721,24 @@ export class SiMode {
         if (!a) throw new Error('The field is gone (deleted, or taken back by Undo).');
         // (one step of Undo; the SI page drawn again with the field's new value)
         const c = parseSrc(src)?.owner === 'c' ? p.compounds.find((x) => x.id === parseSrc(src)!.id) : undefined;
-        let done = false;
-        const save = async (): Promise<void> => { await a.write(text, was); done = true; };
-        if (p !== this.project) await this.change(p, 'Edit in Live Preview', save);
+        let done = false, isStorage = false;
+        const save = async (): Promise<void> => { try { await a.write(text, was); done = true; } catch (e) { isStorage = !(e instanceof SiProjectError); throw e; } };
+        if (p !== this.project) await this.change(p, 'Edit in Live Preview', save).catch((e) => { throw Object.assign(e as Error, { isKept: isStorage }); });
         else await this.act(save, true, c);
-        // (act says what went wrong and goes on: the preview must not take the text for saved)
-        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready' });
+        // (act says what went wrong and goes on: the preview must not take the text for saved; on a full disk or a locked file
+        // it keeps what was typed, and tries again)
+        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready', isKept: isStorage });
       },
       writeCustom: async (f, owner, label) => {
         const p = asProject(owner);
-        let done = false;
-        const save = async (): Promise<void> => { await p.folder.writeText(CUSTOM_TEXT_FILE, customTextJson(f(await readCustomTextToChange(p.folder)))); done = true; };
-        if (p !== this.project) await this.change(p, label ?? 'Type in Live Preview', save);
+        let done = false, isStorage = false;
+        const save = async (): Promise<void> => {
+          const all = customTextJson(f(await readCustomTextToChange(p.folder)));
+          try { await p.folder.writeText(CUSTOM_TEXT_FILE, all); done = true; } catch (e) { isStorage = !(e instanceof SiProjectError); throw e; }
+        };
+        if (p !== this.project) await this.change(p, label ?? 'Type in Live Preview', save).catch((e) => { throw Object.assign(e as Error, { isKept: isStorage }); });
         else await this.act(save, false, undefined, undefined, label ?? 'Type in Live Preview');
-        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready' });
+        if (!done) throw Object.assign(new Error('Not saved'), { name: 'SaidAlready', isKept: isStorage });
       },
       writeFormat: async (fields, change, owner, what = 'Format') => {
         const p = asProject(owner);

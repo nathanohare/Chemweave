@@ -351,6 +351,8 @@ export class SiPreview {
       clearTimeout(t);
     }
     if (this.dirty.size || this.fresh.size) await this.writeNow();
+    // (it couldn't be written: said by the write)
+    if (this.stuck) return false;
     if (this.shownGen >= this.editGen || !this.file) return true;
     const owner = this.owner;
     const ok = await new Promise<boolean>((done) => {
@@ -387,6 +389,16 @@ export class SiPreview {
    * write), unless `force` (after a write failed: the stored text again).
    */
   show(s: ShownSi, force = false): void {
+    // (another project's text, while what was typed in this one's still can't be written: said, with its words)
+    if (this.stuck && s.owner !== this.owner && !this.busy) {
+      const typed = [...this.dirty].map((src) => this.spans.filter((x) => x.src === src).map((x) => this.file?.ed.text.slice(x.start, x.end) ?? '').join('')).join(' … ');
+      this.api.flash(`What you typed in the other project’s Live Preview could not be saved: “${typed.length > 300 ? `${typed.slice(0, 300)}…` : typed}”`, 20000);
+      this.stuck = false;
+      this.dirty.clear();
+      this.fresh.clear();
+      this.edits = new EditLog();
+      clearTimeout(this.writeTimer);
+    }
     if (this.dirty.size || this.fresh.size || this.busy || (this.file && this.file.ed.composing !== null)) { this.waiting = s; return; }
     // (`owner`: another project's text, which no typing here is in)
     if (!force && !this.failed && s.owner === this.owner && s.gen !== undefined && s.gen < this.editGen && this.file) return;
@@ -887,7 +899,16 @@ export class SiPreview {
     this.edits = new EditLog();
     this.busy = true;
     let wrote = true;
+    this.stuck = false;
     try { wrote = await this.writeEach(text, spans, srcs, owner, doc, edits); } finally { this.busy = false; }
+    // (what couldn't be written waits, with the text shown as it was typed: tried again with the next letter, or by itself, less and less often)
+    if (this.stuck) {
+      this.retryAfter = Math.min(60_000, this.retryAfter * 2 || 5_000);
+      clearTimeout(this.writeTimer);
+      this.writeTimer = window.setTimeout(() => void this.writeNow(), this.retryAfter);
+      return;
+    }
+    this.retryAfter = 0;
     this.writtenGen = Math.max(this.writtenGen, gen);
     if (this.bumpPending && !this.dirty.size && !this.fresh.size) { this.bumpPending = false; this.writtenGen = this.editGen; }
     // (nothing to write, as a letter typed and taken out again: no compile follows, and the text
@@ -927,6 +948,12 @@ export class SiPreview {
     this.waiting = null;
     this.show(w);
   }
+
+  /** Something typed couldn't be written (a full disk, a locked file): it is kept, and written again later. */
+  private stuck = false;
+  private retryAfter = 0;
+  /** Whether a write's failure is one that may be over when it is tried again. */
+  private mayPass(e: unknown): boolean { return (e as { isKept?: unknown } | null)?.isKept === true; }
 
   /** A write failed since the last compile shown: the next shows the stored text, whenever it was started. */
   private failed = false;
@@ -968,6 +995,7 @@ export class SiPreview {
         await this.api.write(src, next, owner, before.raw);
         this.written.set(src, { printed: now, raw: next });
       } catch (e) {
+        if (this.mayPass(e)) { this.stuck = true; this.dirty.add(src); this.edits.putBack(src, edits.of(src)); continue; }
         failed = true;
         // (a write that was refused has said why already)
         if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
@@ -978,7 +1006,7 @@ export class SiPreview {
       // (the places of the new pieces written now; one typed since waits for its own write)
       const fresh = new Map([...this.fresh].filter(([id]) => customs.some((c) => c.id === id)));
       for (const id of fresh.keys()) this.fresh.delete(id);
-      const label = this.writeLabel ?? undefined;
+      const label = this.writeLabel ?? undefined, gone = new Map(this.gone);
       this.writeLabel = null;
       await this.api.writeCustom((items) => {
         let out = [...items];
@@ -997,7 +1025,16 @@ export class SiPreview {
         }
         // (a note typed after one taken out stays where it is)
         return followGone(out, this.gone);
-      }, owner, label).catch((e) => { failed = true; if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save your text: ${e instanceof Error ? e.message : String(e)}`, 8000); });
+      }, owner, label).catch((e) => {
+        if (this.mayPass(e)) {
+          this.stuck = true;
+          for (const c of customs) this.dirty.add(customSrc(c.id));
+          for (const [id, at] of fresh) if (!this.fresh.has(id)) this.fresh.set(id, at);
+          this.gone = gone;
+          this.writeLabel ??= label ?? null;
+          return;
+        }
+        failed = true; if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save your text: ${e instanceof Error ? e.message : String(e)}`, 8000); });
     }
     // (after a failure: the stored text again, from the compile waiting or a new one)
     if (failed) {
@@ -1598,6 +1635,9 @@ export class SiPreview {
     this.ta.focus();
     const n = got.text.length;
     const go = async (): Promise<void> => {
+      // (another compile may have been shown while the step waited its turn)
+      const ed = this.file?.ed;
+      if (!ed) return;
       const before = ed.text, at = ed.start;
       ed.pastePlain(got.text);
       // (refused: into words Chemweave writes, said why; or the text came out otherwise than pasted)
