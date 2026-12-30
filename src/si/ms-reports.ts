@@ -1209,13 +1209,18 @@ type Doubts = Pick<ReportData, 'unnamed' | 'unsure'>;
 const doubtsOf = (unnamed: Map<number, Unnamed>, unsure: Set<number>): Doubts => ({ ...(unnamed.size ? { unnamed } : {}), ...(unsure.size ? { unsure } : {}) });
 /** A report that shows an ion's isotope pattern as it is simulated: its intensities are no sign of a measured peak. */
 const SIMULATED = /\bisotop\w*\s+(?:pattern|distribution|model|cluster)|\bsimulat/i;
-/** A mass column's name with nothing that says which mass it is. */
-const PLAIN_NAME = /^\s*(?:m\/z|m\.z\.|mass)\s*(?:[([]\s*(?:Da|amu|u|Th|m\/z)\s*[)\]])?\s*$/i;
-/** A name whose other words are those of a measured peak. */
-const PEAK_NAME = /^\s*(?:(?:peak|centroid|precursor|base|observed|ion|sample|calibrated|recalibrated|corrected)\s+)+(?:peak\s+|ion\s+)?(?:m\/z|m\.z\.|mass)\s*(?:[([][^()[\]]{0,10}[)\]])?\s*$/i;
-const isOther = (name: string): boolean => /m\/z|m\.z\.|mass/i.test(name) && !PLAIN_NAME.test(name) && !PEAK_NAME.test(name);
+/** The words of a mass column's name, without its unit ("Peak m/z (Da)"); null when it names no mass. */
+const massWords = (name: string): string[] | null => {
+  const words = name.slice(0, 200).trim().toLowerCase().replace(/[([]\s?(?:da|amu|u|th|m\/z)\s?[)\]]$/, '').split(/\s+/).filter(Boolean);
+  return ['m/z', 'm.z.', 'mass'].includes(words.at(-1) ?? '') ? words.slice(0, -1) : null;
+};
+/** Whether a mass column's name has nothing that says which mass it is. */
+const isPlainName = (name: string): boolean => massWords(name)?.length === 0;
+/** Words in the name of a measured peak's mass. */
+const PEAK_NAMES = new Set(['peak', 'centroid', 'precursor', 'base', 'observed', 'ion', 'sample', 'calibrated', 'recalibrated', 'corrected']);
+const isOther = (name: string): boolean => /m\/z|m\.z\.|mass/i.test(name) && !massWords(name)?.every((w) => PEAK_NAMES.has(w));
 /** Of two columns of nearly equal masses, the one meant: a calibrated mass before a "m/z", and that before one with more to its name ("Centroid", "Lock Mass"). */
-const nameRank = (name: string): number => (/calibrat|correct/i.test(name) ? 2 : PLAIN_NAME.test(name) ? 1 : 0);
+const nameRank = (name: string): number => (/calibrat|correct/i.test(name) ? 2 : isPlainName(name) ? 1 : 0);
 /** Two different masses so near each other that one may be calculated for the other: further apart than any instrument's error, nearer than two ions of one compound. */
 const nearlyEqual = (a: number, b: number): boolean => a !== b && Math.abs(a - b) <= 1e-4 * a;
 
@@ -1554,7 +1559,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
           if (told) named.add(r6(v));
           else {
             // (a "m/z" beside a column with more to its name, "Calibrated m/z" or "Centroid", is the one meant; and an error in ppm is that of a measured one)
-            const name = headRow[c] ?? '', beside = besideOne(row, c, v), isPlain = PLAIN_NAME.test(name), other = isOther(name), isPeak = !simulated && !other && ((inten !== null && inten > 0) || (isPlain && headRow.some((h, k) => k !== c && ERROR_HEADER.test(h))));
+            const name = headRow[c] ?? '', beside = besideOne(row, c, v), isPlain = isPlainName(name), other = isOther(name), isPeak = !simulated && !other && ((inten !== null && inten > 0) || (isPlain && headRow.some((h, k) => k !== c && ERROR_HEADER.test(h))));
             if (!isPeak || beside) unnamed.set(r6(v), { places: decimals(row[c]), other });
             if ((beside && besideOne(row, c, v, nameRank(name))) || (!(inten !== null && inten > 0) && /\bexact\b/i.test(name))) unsure.add(r6(v));
           }
