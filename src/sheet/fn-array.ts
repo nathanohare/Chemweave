@@ -204,31 +204,42 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
   SORTBY: {
     min: 2, max: 255,
     fn: (args) => {
-      let rows = rowsOf(args[0]);
-      // (whole columns of sheets in use to different rows: as far as the longest)
-      for (let i = 1; i < args.length; i += 2) { const [longer] = alikeRows(args[0], args[i]); if (longer.length > rows.length || (longer[0]?.length ?? 0) > (rows[0]?.length ?? 0)) rows = longer; }
-      const h = rows.length, w = rows[0]?.length ?? 0;
-      const keys: { v: Value[]; o: number }[] = [];
+      // (whole columns of sheets in use to different rows: as far as the longest. Only sizes here: a copy for each key took minutes with a value at the foot of a sheet)
+      const x = asBlock(args[0]);
+      let { h, w } = rowSize(args[0]);
+      for (let i = 1; i < args.length; i += 2) {
+        const y = asBlock(args[i]), k = rowSize(args[i]);
+        const n = x.h === y.h ? Math.max(h, k.h) : h, m = x.w === y.w ? Math.max(w, k.w) : w;
+        if (n * m <= MAX_ARRAY) { h = n; w = m; }
+      }
+      const keys: { v: (i: number) => Value; o: number }[] = [];
+      // the rows (or columns) before the ones where every key is past the cells it holds, all alike there
+      let ends = 0;
       let byRow: boolean | null = null;
       for (let i = 1; i < args.length; i += 2) {
-        const b = alikeRows(args[0], args[i], h, w)[1];
-        const rowWise = b[0]?.length === 1 && b.length === h;
-        const colWise = !rowWise && b.length === 1 && b[0].length === w;
+        const y = asBlock(args[i]), k = rowSize(args[i]), kh = x.h === y.h ? Math.max(k.h, h) : k.h, kw = x.w === y.w ? Math.max(k.w, w) : k.w;
+        const rowWise = kw === 1 && kh === h;
+        const colWise = !rowWise && kh === 1 && kw === w;
         if (!rowWise && !colWise) return ERR.value('Each "by" array is one column as tall as the array to sort (or one row as wide)');
-        const v = rowWise ? b.map((r) => r[0]) : b[0];
         if (byRow !== null && byRow !== rowWise) return ERR.value('The "by" arrays must all be rows or all columns');
         byRow = rowWise;
         const o = i + 1 < args.length && !omitted(args, i + 1) ? numArg(args, i + 1) : 1;
         if (isError(o)) return o;
         if (Math.trunc(o) !== 1 && Math.trunc(o) !== -1) return ERR.value('The sort order is 1 (smallest first) or −1 (largest first)');
-        keys.push({ v, o: Math.trunc(o) });
+        const held = Math.min(rowWise ? y.block.length : y.block[0]?.length ?? 0, rowWise ? h : w);
+        ends = Math.max(ends, held);
+        keys.push({ v: rowWise ? (j) => at(y, j, 0) : (j) => at(y, 0, j), o: Math.trunc(o) });
       }
       const n = byRow ? h : w;
-      const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => {
-        for (const k of keys) { const c = sortCompareIn(k.v[a], k.v[b], k.o); if (c) return c; }
+      // (those after are sorted as one, and stay in their order)
+      const first = Array.from({ length: Math.min(n, ends + 1) }, (_, i) => i).sort((a, b) => {
+        for (const k of keys) { const c = sortCompareIn(k.v(a), k.v(b), k.o); if (c) return c; }
         return a - b;
       });
-      return array(byRow ? order.map((i) => rows[i]) : rows.map((r) => order.map((j) => r[j])));
+      const order: number[] = [];
+      for (const i of first) { order.push(i); if (i === ends) for (let j = ends + 1; j < n; j++) order.push(j); }
+      const cell = (i: number, j: number): Value => at(x, i, j);
+      return array(byRow ? order.map((i) => Array.from({ length: w }, (_, j) => cell(i, j))) : Array.from({ length: h }, (_, i) => order.map((j) => cell(i, j))));
     },
   },
   // UNIQUE(array, [by column], [exactly once]): the rows (or columns) without repeats

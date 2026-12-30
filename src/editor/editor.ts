@@ -17,7 +17,7 @@ import { dragPress } from '../ui/drag-press';
 import { fixedText } from '../ui/minus-text';
 import { followLink, linkTip } from '../ui/links-ui';
 import { keepInSlide, stopAtEdge, SlideFlip, type ScrollContent } from '../ui/scrollbars';
-import { keyNotForPage } from '../ui/window-drop';
+import { floatingWindowInUse, keyNotForPage } from '../ui/window-drop';
 
 /** Screen pixels of grey left showing past a fixed page edge when panned as far as it goes. */
 export const WALL_BAND = 14;
@@ -120,7 +120,7 @@ import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
 import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, type GroupSizing, type GroupText } from './group-scale';
 import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
-import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
+import { aromaticBondInRing, circleIn, circleRing, circleRings, ellipseAxes, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { hydrogensHeldBy } from '../chem/held-ligand';
 import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, looseH, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
@@ -4112,7 +4112,8 @@ export class Editor {
       doc.edit('Template', () => this.placeTemplateAt(t.id, h, d.start, p, d.alt, d));
     } else if (t.kind === 'fragment') {
       const line = brokenLine(doc, d.start, p);
-      this.onFragment(line.p, line.q, crossedBonds(doc, line.p, line.q));
+      // (the bonds of the line as it was drawn, as the preview has them: cut short it can pass an atom it goes right through on the other side)
+      this.onFragment(line.p, line.q, crossedBonds(doc, d.start, p));
       this.requestScene();
       return;
     }
@@ -10117,6 +10118,8 @@ export class Editor {
     if ((e.key === 'Delete' || e.key === 'Backspace') && !inOwnDialogHost) {
       const pop = target?.closest?.('[role="dialog"], [role="menu"]');
       if (pop && !pop.contains(this.host)) return;
+      // (nor after a blank part of a floating window was clicked, which leaves the focus on the page)
+      if (floatingWindowInUse()) return;
     }
     const chord = chordOf(e);
     if (!chord) return;
@@ -13115,7 +13118,9 @@ export class Editor {
         const how = { existing: place.existing, bondFrom: place.bondFrom, noMerge: place.noMerge, ok: this.pickableAtom };
         const out = templateBondEndsLeftOut(doc, tp, place.pl, how), { orders, drawn } = templateOrders(doc, tp, place.pl, how);
         // (one line on a bond that is drawn already with the order it will have: its own second line shows under the preview)
-        const shown = tp.bonds.flatMap(([a, b, , display], k): [number, number, number, typeof display][] => (out.has(a) || out.has(b) ? [] : [[a, b, drawn[k] === orders[k] ? 1 : orders[k], display]]));
+        // (nor on the bonds of a ring drawn with a circle, which has none)
+        const sideKey = (a: number, b: number) => (a < b ? `${a} ${b}` : `${b} ${a}`), circled = new Set((tp.circle ?? []).flatMap((ring) => ring.map((a, i) => sideKey(a, ring[(i + 1) % ring.length]))));
+        const shown = tp.bonds.flatMap(([a, b, , display], k): [number, number, number, typeof display][] => (out.has(a) || out.has(b) ? [] : [[a, b, drawn[k] === orders[k] || circled.has(sideKey(a, b)) ? 1 : orders[k], display]]));
         ctx.beginPath();
         // (its double and triple bonds too, each second line on the side of the bond's neighbors)
         const nbrs = (i: number, skip: number) => shown.flatMap(([p, q]) => (p === i && q !== skip ? [pts[q]] : q === i && p !== skip ? [pts[p]] : []));
@@ -13125,6 +13130,13 @@ export class Editor {
           return { a: pts[a], b: pts[b], order: !display || display === 'solid' || display === 'bold' ? order : 1, side };
         }));
         ctx.beginPath();
+        for (const ring of tp.circle ?? []) {
+          // the circle, or the ellipse of a ring seen at an angle, as it will be drawn
+          const c = circleIn(ring.map((i) => pts[i])), ax = c.ellipse && ellipseAxes(c.ellipse);
+          const rx = ax ? Math.hypot(ax.major.x, ax.major.y) : c.radius, ry = ax ? Math.hypot(ax.minor.x, ax.minor.y) : c.radius, turn = ax ? Math.atan2(ax.major.y, ax.major.x) : 0;
+          ctx.moveTo(c.center.x + rx * Math.cos(turn), c.center.y + rx * Math.sin(turn));
+          ctx.ellipse(c.center.x, c.center.y, rx, ry, turn, 0, Math.PI * 2);
+        }
         if (place.bondFrom !== undefined) { const f = doc.atoms.get(place.bondFrom)!; ctx.moveTo(f.x, f.y); ctx.lineTo(pts[tp.attach].x, pts[tp.attach].y); }
         for (const [kind, x1, y1, x2, y2] of tp.shapes ?? []) {
           const a = placePoint(place.pl, x1, y1), b = placePoint(place.pl, x2, y2);
