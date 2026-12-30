@@ -523,10 +523,24 @@ const IONIZED_BY = /^[[({]{0,2}\s?(?:HR-?)?(?:[nμµ]-?)?(?:GC-?)?(?:ESI|EI|CI|N
  * [C10H13O]⁺ 149.0961". One with an adduct, "[M + H]⁺ calcd", stays as it is, and so does an ionization's name, "ESI+ calcd":
  * what stands in round brackets right after "HRMS" is one whatever its name, "HRMS (Q-TOF)+" (parseHrms reads it), but for a formula with a count, "HRMS (C8H9O2)+".
  */
-function ionAfterCalcd(t: string): string {
+function ionAfterCalcd(text: string): string {
+  // ("calc.", "calc.:" and "calc for" are "calcd"; not with the found mass after it, "calc. Found 148.0885")
+  const t = text.replace(/\b([Cc]alc)(?:\.(?=[\s:=,]{0,4}(?:for\b|mass\b|(?!(?:Found|FOUND|Obs|OBS|Meas|MEAS|Exp|EXP))[[({A-Z\d]))|(?=\s(?:for|mass)\b))/g, '$1d');
   const m = /\b(calc(?:ulate)?d\.?)(?:\s?for)?[\s:=,]{0,3}(?=\d{2,5}\.\d{3})/i.exec(t);
-  if (!m || search(ADDUCT, t)) return t;
-  const from = Math.max(0, m.index - 90), ion = /(?:^|[\s:,)])([[{(A-Z][^\s,;:]{1,80}[+⁺\-−⁻])[\s,;:.]{0,3}\(?$/.exec(t.slice(from, m.index));
+  if (!m) return t;
+  const from = Math.max(0, m.index - 90), named = search(ADDUCT, t);
+  if (named) {
+    // (with the adduct before the formula, "[M+H]+ C10H13O calcd 149.0961", or right after it: the formula is what "calcd" is for)
+    const by = /(?:^|[\s:,)])(C[\d₀-₉]{0,3}H[\d₀-₉]{1,3}(?:[A-Z][a-z]?[\d₀-₉]{0,3}){0,8}[+⁺]?)[\s,;:.]{0,3}(?:[[(]\d?M[^\])]{0,30}[\])]\s?\d?[+⁺\-−⁻]?[\s,;:.]{0,3})?$/.exec(t.slice(from, m.index));
+    if (!by || /\b(?:in|from|with)\s*$/i.test(t.slice(from, from + by.index + by[0].indexOf(by[1])))) return t;
+    const at = from + by.index + by[0].indexOf(by[1]);
+    return `${t.slice(0, at)}${t.slice(at + by[1].length, m.index)}${m[1]} for ${by[1]} ${t.slice(m.index + m[0].length)}`;
+  }
+  const ion = /(?:^|[\s:,)])([[{(A-Z][^\s,;:]{1,80}[+⁺\-−⁻])[\s,;:.]{0,3}\(?$/.exec(t.slice(from, m.index));
+  // (a formula with no charge too, "C10H12O calcd 148.0888": one of carbon and hydrogen, no name)
+  const neutral = ion ? null : /(?:^|[\s:,)])(C[\d₀-₉]{0,3}H[\d₀-₉]{1,3}(?:[A-Z][a-z]?[\d₀-₉]{0,3}){0,8})[\s,;:.]{0,3}\(?$/.exec(t.slice(from, m.index));
+  // (not the solvent it was measured in, "in CH2Cl2: calcd")
+  if (neutral && !/\b(?:in|from|with)\s*$/i.test(t.slice(from, from + neutral.index + neutral[0].indexOf(neutral[1])))) { const at = from + neutral.index + neutral[0].indexOf(neutral[1]); return `${t.slice(0, at)}${m[1]} for ${neutral[1]} ${t.slice(m.index + m[0].length)}`; }
   if (!ion || IONIZED_BY.test(ion[1]) || !/[\d₀-₉]/.test(ion[1]) || !balanced(ion[1].replace(/[[{]/g, '(').replace(/[\]}]/g, ')'))) return t;
   const at = from + ion.index + ion[0].indexOf(ion[1]), head = search(KEY.get('hrms')!, t);
   if (head && ion[1].startsWith('(') && !(/[A-Za-z)][\d₀-₉]{1,3}(?![\d₀-₉])/.test(ion[1]) && !/[-‐‑/]./.test(ion[1])) && /^[\s:,-]{0,4}$/.test(t.slice(head.end, at))) return t;
