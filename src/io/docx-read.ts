@@ -21,7 +21,7 @@ import { chiralShown } from '../chem/shown-configuration';
 import { groupNumberSource, keptName, MAX_KEPT_NAME } from '../group-numbers';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { listsPart, outsideQuotes, parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
-import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tocSwitches, tofEntries, withAndWithoutEquations } from '../document/toc';
+import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tocSwitches, tofEntries, withAndWithoutEquations, withoutEntryMarks } from '../document/toc';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
 import { readPictureFx, withLayerFx } from './picture-xml';
@@ -460,16 +460,21 @@ function readContents(reader: DocxReader, again: (asLines: ReadonlySet<number>) 
 
 /**
  * Whether a text is these pieces in order, with anything between them: from its start to its end. Pieces of only spaces say
- * nothing (one beside a field that shows nothing isn't saved), and with no others any text would do: false.
+ * nothing (one beside a field that shows nothing isn't saved), and with no others any text would do: false. `more`: something
+ * must be between them, as a field there always shows something.
  */
-function hasPieces(text: string, pieces: string[]): boolean {
+function hasPieces(text: string, pieces: string[], more = false): boolean {
   if (!pieces.some((x) => x.trim())) return false;
   const first = pieces[0].trimStart(), last = pieces[pieces.length - 1].trimEnd();
   if (!text.startsWith(first) || !text.endsWith(last)) return false;
   let at = first.length;
   for (const x of pieces.slice(1, -1)) { if (!x.trim()) continue; const i = text.indexOf(x, at); if (i < 0) return false; at = i + x.length; }
-  return at <= text.length - last.length;
+  return more ? at < text.length - last.length : at <= text.length - last.length;
 }
+/** Whether a field always shows something: a page number, a date. */
+const alwaysShows = (o: DocObject | undefined): boolean => o?.kind === 'field' && ['page', 'numpages', 'pageref', 'date', 'time'].includes(o.code);
+/** Whether a field kept as Word has it shows nothing. */
+const showsNothing = (o: DocObject | undefined): boolean => o?.kind === 'field' && o.code === 'word' && !o.text;
 
 /**
  * Word kerns letters only where kerning is set (w:kern) and the text is at least that size, so
@@ -875,6 +880,7 @@ class DocxReader {
     this.keptValidFor(out);
     this.readPageLook(out, root, first);
     keepUsedMarks(out);
+    withoutEntryMarks(out);
     const props = this.readProps();
     if (props) out.props = props;
     for (const n of this.oleNotes.texts()) this.warnings.add(n);
@@ -4273,7 +4279,7 @@ class DocxReader {
       for (const m of markedInside({ runs, paras: this.out.map((p) => p.ps), objects: this.objects, hf: this.firstHf ?? undefined })) held.push({ marks: [m.mark], runs: m.runs });
     }
     // (read once for each paragraph, however many bookmarks are on it: a copy each took gigabytes)
-    const wordsOf = new Map<TextRun[], string>(), parts = new Map<TextRun[], { pieces: string[]; all: string }>();
+    const wordsOf = new Map<TextRun[], string>(), parts = new Map<TextRun[], { pieces: string[]; all: string; shows: boolean }>();
     for (const p of held) {
       for (const m of p.marks) {
         if (markText.has(m.toLowerCase())) continue;
@@ -4284,26 +4290,29 @@ class DocxReader {
     }
     // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)
     // (`said`: the whole of what one with only other references in it said, with what those did)
-    const between = new Map<string, string[]>(), said = new Map<string, string>(), refText = new Map(this.refs.map((f) => [f.id, f.text]));
+    const between = new Map<string, string[]>(), said = new Map<string, string>(), partly = new Set<string>(), refText = new Map(this.refs.map((f) => [f.id, f.text]));
     for (const p of held) {
       const marks = p.marks.filter((m) => !between.has(m.toLowerCase()));
       if (!marks.length) continue;
       let got = parts.get(p.runs);
       if (!got) {
         const pieces = [''];
-        let whole = true, all: string | null = '';
+        let shows = false, whole = true, all: string | null = '';
         for (const r of p.runs) {
           const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
           if (all !== null) { const text = r.obj === undefined ? r.text : refText.get(r.obj); all = text === undefined ? null : all + text; }
           if (r.obj === undefined) pieces[pieces.length - 1] += r.text;
+          // (Word's field that shows nothing, an index entry's say, leaves its words together)
+          else if (kind === 'field' && showsNothing(this.objects[r.obj])) continue;
           // (another reference too, which is not known yet itself: what it showed is part of what this one did)
-          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') pieces.push('');
+          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') { pieces.push(''); if (kind === 'field') shows ||= alwaysShows(this.objects[r.obj]); }
           else if (kind === 'seq') whole = false;
         }
-        parts.set(p.runs, (got = { pieces: whole && pieces.length > 1 ? pieces : [], all: all?.trim() ?? '' }));
+        parts.set(p.runs, (got = { pieces: whole && pieces.length > 1 ? pieces : [], all: all?.trim() ?? '', shows }));
       }
       for (const m of marks) {
         between.set(m.toLowerCase(), got.pieces);
+        if (got.shows) partly.add(m.toLowerCase());
         if (got.all) said.set(m.toLowerCase(), got.all);
       }
     }
@@ -4317,7 +4326,7 @@ class DocxReader {
       // a bookmark's page, or "above" or "below" it: a field showing it
       else if (marked && (ref.page || ref.above)) this.objects[ref.id] = { kind: 'field', code: ref.page ? 'pageref' : 'abovebelow', target: ref.mark };
       // a bookmark's text, when it is its whole paragraph (else Word's text, as a bookmark here is a paragraph)
-      else if (marked && ref.text.trim() && ([markText, labels.paras, said].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? []))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
+      else if (marked && ref.text.trim() && ([markText, labels.paras, said].some((m) => (m !== markText || !partly.has(ref.mark.toLowerCase())) && m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? [], partly.has(ref.mark.toLowerCase())))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
       else { plain.set(ref.id, ref.text); delete this.objects[ref.id]; }
     }
     // (one showing a paragraph's number, a heading's say: Word's field, showing the number Word last gave it, so Word still updates it)
