@@ -79,7 +79,7 @@ export function ratioAfterIsOwn(text: string, end: number): boolean {
 }
 
 const COMMA_RATIO = /\d{1,3}(?:,\d{1,3})?(?:\s?:\s?\d{1,3}(?:,\d{1,3})?){1,6}/g;
-const LABEL_LAST = /(?:^|[^A-Za-z])(?:[der]\.?\s?r\.?|[EZ]\s?\/\s?[EZ])\s?[=:]?\s?[<>≥≤]?\s?$/i;
+const LABEL_LAST = /(?:^|[^A-Za-z])(?:[der]\.?\s?r\.?|[EZ]\s?\/\s?[EZ])\s?(?:[=:]|of\s)?\s?[<>≥≤]?\s?$/i;
 
 /**
  * The text with the decimal commas of its ratios as points ("9,5:1 dr" is 9.5:1, "97,5:2,5 er" 97.5:2.5), so that no

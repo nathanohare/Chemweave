@@ -7,6 +7,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { FileStamp } from '../keep/recovery';
 import { wellFormed } from './xml';
 import { baseName } from './path-name';
+import { ANSWER_MS, inTime } from '../keep/store';
 import { DOC_OPEN_ONLY } from './doc-sniff';
 
 /** Where a drawing lives, so Save can write back to it. */
@@ -305,7 +306,10 @@ export async function saveFileDialog(suggestedName: string, type: FileType | Fil
       // the window asked about the name typed, not the one with the extension added: a file of
       // that name is asked about here, as the window would have (No asks for a name again). The
       // system's own question: window.confirm does not wait for an answer in the desktop app
-      if (full !== path && await stampOf({ kind: 'path', path: full })
+      // (a drive that doesn't answer can't tell whether one is there: nothing is saved there, and a name is asked for again)
+      const there = full === path ? null : await inTime(stampOf({ kind: 'path', path: full }), ANSWER_MS, '').catch(() => 'silent' as const);
+      if (there === 'silent') { await showError(`${baseName(full)} was not saved: the drive it is on isn’t answering. Choose another place, or try again.`); start = baseName(full); continue; }
+      if (there
         && !(await ask(`${baseName(full)} already exists. Do you want to replace it?`, { title: 'Confirm Save As', kind: 'warning', okLabel: 'Yes', cancelLabel: 'No' }))) { start = full; continue; }
       return { name: baseName(full), ref: { kind: 'path', path: full } };
     }

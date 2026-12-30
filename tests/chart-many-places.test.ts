@@ -114,6 +114,31 @@ describe('a PowerPoint chart shown in several places', () => {
     expect(readPptx(rezip(f)).warnings.some((w) => LARGE.test(w))).toBe(true);
   });
 
+  it('is limited in how often one large copy is read, whatever the chart parts are named', async () => {
+    const LARGE = /one large piece of Chemweave data/;
+    const base = unzipSync(await shownTimes('column', 40, true)), tag = Object.keys(base).find((k) => TAGS.test(k) && strFromU8(base[k]).includes('&quot;cells&quot;'))!;
+    base[tag] = strToU8(strFromU8(base[tag]).replace(/val="(?=\{)/, () => `val="${' '.repeat(1_500_000)}`));
+    const rel = 'ppt/slides/_rels/slide1.xml.rels', slide = 'ppt/slides/slide1.xml', types = '[Content_Types].xml';
+    const id = /<Relationship\b(?=[^>]*charts\/chart1\.xml)[^>]*\bId="([^"]+)"/.exec(strFromU8(base[rel]))![1];
+    // (the parts at the root of the package, with names that a path is not expected to begin with)
+    for (const name of ['plain', '\u0000slide c', '\u0000chart c', 'ppt/slides/slide']) {
+      const f = { ...base };
+      let n = 0, more = '', named = '';
+      f[slide] = strToU8(strFromU8(f[slide]).replaceAll(`r:id="${id}"`, () => {
+        const k = 100 + n++, part = `${name}${k}.xml`;
+        f[part] = f['ppt/charts/chart1.xml'];
+        more += `<Relationship Id="rIdMore${k}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="/${encodeURI(part)}"/>`;
+        named += `<Override PartName="/${encodeURI(part)}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`;
+        return `r:id="rIdMore${k}"`;
+      }));
+      f[rel] = strToU8(strFromU8(f[rel]).replace('</Relationships>', `${more}</Relationships>`));
+      f[types] = strToU8(strFromU8(f[types]).replace('</Types>', `${named}</Types>`));
+      const got = readPptx(rezip(f));
+      expect(got.slides[0].contents.shapes.filter((s: Shape) => s.chart).length, name).toBeGreaterThanOrEqual(20);
+      expect(got.warnings.some((w) => LARGE.test(w)), name).toBe(true);
+    }
+  });
+
   it('stays two charts where the file has two that are the same', async () => {
     const two = await deckOf([newChartBox('column'), newChartBox('column')]);
     const was = chartsOf(two);
