@@ -4,6 +4,7 @@
 // spelling check knows chemistry words. The panel on the right shows the paragraph's formatting,
 // its style, the page and the figure picked, every value of which can be typed in.
 
+import { focusWhenShown } from './focus-shown';
 import { commandRun } from '../last-commands';
 import { charBefore } from '../regex-behind';
 import { SCALE_MOST, pictureScale } from '../document/picture-scale';
@@ -1725,7 +1726,7 @@ export class DocumentMode {
       this.redraw();
     }, 530);
     this.changed('selection');
-    requestAnimationFrame(() => this.focus());
+    focusWhenShown(() => this.focus());
   }
 
   /** Before another tab shows: keep the zoom and scroll. */
