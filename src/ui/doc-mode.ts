@@ -116,7 +116,7 @@ import { outgrownFrame } from '../document/figures';
 import { docObjectLook, withObjectLook } from '../document/object-look';
 import type { TableData } from '../model';
 import {
-  canMerge, coveringCell, deleteColumn, deleteRow, emptyTable, evenColumns, fillColumns, nearestSide, shadeCells, valignCells, insertColumn, keepWidth, tableFromCells, insertRow, isCovered, mergeDown, mergeRight, nextCell, rowSpanOf, setColumnAlign, setColumnWidth, setPart, splitCell, spanOf,
+  widenForMerged, canMerge, coveringCell, deleteColumn, deleteRow, emptyTable, evenColumns, fillColumns, nearestSide, shadeCells, valignCells, insertColumn, keepWidth, tableFromCells, insertRow, isCovered, mergeDown, mergeRight, nextCell, rowSpanOf, setColumnAlign, setColumnWidth, setPart, splitCell, spanOf,
 } from '../table';
 import { CELL_PAD, PaintDrag, cellMargins, type CellBlock } from '../document/table-styles';
 import { blockOf, canMergeBlock, mergeBlock } from '../document/table-convert';
@@ -3277,7 +3277,7 @@ export class DocumentMode {
         const t0 = tableFromCells(drawn.rows, this.host.measure, N.size, { head: 0 });
         // (as wide as each cell's text in the document's font with its margins, so none of it wraps; a long text is held to a sensible width)
         const least = 2 * N.size + 2 * CELL_PAD.x, most = 40 * N.size + 2 * CELL_PAD.x;
-        t0.cols = fitDocColumns({ ...t0, lines: 'grid' }, f, Infinity).cols.map((w) => Math.max(least, Math.min(most, w)));
+        t0.cols = fitDocColumns({ ...t0, lines: 'grid' }, f, Infinity, room).cols.map((w) => Math.max(least, Math.min(most, w)));
         for (const [k, w] of drawn.width) t0.cols[k] = Math.max(t0.cols[k], w);
         // as wide as its text needs, up to the width of the text
         const wide = t0.cols.reduce((a, b) => a + b, 0);
@@ -8977,7 +8977,7 @@ function runLooks(runs: TextRun[]): CharLook[] {
  * Columns as wide as their widest cell (text unwrapped, structures at their own size), the
  * table no wider than the text: Word's AutoFit to Contents.
  */
-export function fitDocColumns(t: TableData, f: DocFile, textW: number): TableData {
+export function fitDocColumns(t: TableData, f: DocFile, textW: number, room = textW): TableData {
   const cols = t.cols.map((_, c) => {
     let w = 18;
     t.rows.forEach((row, r) => {
@@ -8986,6 +8986,9 @@ export function fitDocColumns(t: TableData, f: DocFile, textW: number): TableDat
     });
     return Math.ceil(w);
   });
+  // (a merged cell takes the room that is left on the page, and wraps in it, as the columns' own texts come first)
+  const own = cols.reduce((a, b) => a + b, 0);
+  widenForMerged(t, cols, (r, c) => f.layouter.naturalCellWidth(f.t, t, r, c), room - own);
   const total = cols.reduce((a, b) => a + b, 0);
   return { ...t, cols: total > textW ? cols.map((w) => (w * textW) / total) : cols };
 }
