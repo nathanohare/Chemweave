@@ -14,7 +14,7 @@ import { drawnCisRing } from './stereo-ring';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, groupBeyondText, isGenericLabel, isOwnName, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph, oxoanionOxygens, wholeNitrate, startsWithOxide } from './labels';
 import { arrowStart, unsaidWedges } from './label-sides';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
-import { markAt, withoutAcceptors, type Held } from './held-ligand';
+import { markAt, withoutAcceptors, type Held, type HeldAt } from './held-ligand';
 import { donorStereo, onContactsOnly, PYRAMIDAL, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { ringsThroughBond } from './rings-through-bond';
@@ -1759,7 +1759,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (and with a double bond from it, =CMe–, whose E or Z the group's place shows)
     // (the metal a phosphine's PMe or a sulfoxide's S(O) was on is one of its sides, where only the ligand is taken: marksWithoutAcceptor)
     const metal = stand?.moves.has(id) ? undefined : opts.held?.get(id);
-    const shown = doc.degree(id) > 1 && (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order === 2 || wedgeEnd(doc, b)?.at === id; });
+    const shown = doc.degree(id) > 1 && (!!metal?.mark || (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order === 2 || wedgeEnd(doc, b)?.at === id; }));
     if (files || marked || shown || bridgeEnd.has(id)) {
       // (not by a hydrogen or an ionic bond, which is no side of the label's own, but for the ionic one of a diazoalkane's N2 to its metal)
       // (nor, where a wedge or double bond is read by it, by a dative bond from its group: sideBonds)
@@ -2424,7 +2424,7 @@ export function bendSide(from: { x: number; y: number }, at: { x: number; y: num
  * the wedge from it (or the one bond unlike the other two) for a reader that goes round the bonds (IUPAC 2006 recommendations, ST-1.1.10). Null where the bonds leave
  * half the page or more free, and the group goes there, or none is a wedge.
  */
-function besideWedge(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: number; y: number }>, metal?: Vec): { x: number; y: number } | null {
+function besideWedge(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: number; y: number }>, metal?: HeldAt): { x: number; y: number } | null {
   const lines = marksAround(doc, id, moves, metal);
   if (!lines) return null;
   const kept = keptMark(lines);
@@ -2484,15 +2484,15 @@ export const sideBonds = (doc: Doc, id: number): number[] => {
 /** A bond at an atom: its direction on the page (y up), and 1 for a wedge from the atom, −1 for a hash, 0 for any other line. */
 interface Mark { bid: number; ang: number; up: number }
 
-/** The three bonds of an atom going round it, hydrogen and ionic ones aside, or null for one with more or fewer. `metal`: which way one that was left out went (Held). */
-function marksAround(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: number; y: number }>, metal?: Vec): Mark[] | null {
+/** The three bonds of an atom going round it, hydrogen and ionic ones aside, or null for one with more or fewer. `metal`: which way one that was left out went, and its wedge or hash (Held). */
+function marksAround(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: number; y: number }>, metal?: HeldAt): Mark[] | null {
   const at = moves?.get(id) ?? doc.atoms.get(id)!, adj = sideBonds(doc, id);
   if (adj.length + (metal ? 1 : 0) !== 3) return null;
   const lines = adj.map((bid): Mark => {
     const b = doc.bonds.get(bid)!, n = b.a1 === id ? b.a2 : b.a1, p = moves?.get(n) ?? doc.atoms.get(n)!, end = wedgeEnd(doc, b);
     return { bid, ang: Math.atan2(at.y - p.y, p.x - at.x), up: end?.at !== id ? 0 : end.up ? 1 : -1 };
   });
-  if (metal) lines.push({ bid: -1, ang: Math.atan2(-metal.y, metal.x), up: 0 });
+  if (metal) lines.push({ bid: -1, ang: Math.atan2(-metal.y, metal.x), up: metal.mark === 1 ? 1 : metal.mark ? -1 : 0 });
   return lines.sort((p, q) => p.ang - q.ang);
 }
 

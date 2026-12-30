@@ -1256,7 +1256,8 @@ function bent(mol: FMol, b: FBond, ...others: (readonly FBond[])[]): boolean {
  */
 function onlyToMetal(atoms: readonly FAtom[], group: readonly number[], head: number, crossing: readonly FBond[], at = head): boolean {
   const metal = (k: number) => isMetal(elementNumber(atoms[k]?.sym ?? '') ?? 0);
-  return metal(head) && crossing.every((b) => b.dative && b.b === at) && group.every((k) => k === head || !metal(k));
+  // (not with an atom map in it, one on the Cl of ClPd: the label takes the metal's alone)
+  return metal(head) && crossing.every((b) => b.dative && b.b === at) && group.every((k) => (k === head || !metal(k)) && !atoms[k]?.map);
 }
 
 /**
