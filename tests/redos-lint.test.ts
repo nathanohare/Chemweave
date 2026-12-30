@@ -31,7 +31,7 @@ export const KNOWN: Record<string, number> = {
   'src/kb/compounds.ts': 4,
   'src/kb/tables.ts': 1,
   'src/model.ts': 1,
-  'src/render/images.ts': 3,
+  'src/render/images.ts': 1,
   'src/si/blocks.ts': 1,
   'src/si/checks.ts': 2,
   'src/si/chem.ts': 1,
