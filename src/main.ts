@@ -2473,7 +2473,13 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     const win = topModalWindow();
     let p: Pasted;
     try { p = nativeClipboard ? await readNativeClipboard() : await readWebMenu(); } catch (e) { return { error: 'Could not read the clipboard: ' + String(e) }; }
-    if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
+    if (p.kind === 'drawing' && !isEmpty(p.doc)) {
+      // (a ChemDraw copy's element lists are said, as a Canvas paste says them)
+      const note = pastedElementListNote(p.doc);
+      if (note) noteOnTop(note, win);
+      fitPasted(p.doc, style());
+      return p.doc.contents();
+    }
     if (p.kind === 'text') {
       let mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
       // (the pasted text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
