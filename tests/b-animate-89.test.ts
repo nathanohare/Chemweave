@@ -237,7 +237,7 @@ describe('Edit Pairing: the atoms of a by-product that stands beside the step', 
     const plan: Plan = { groups: [[...a, ...water], b], arrows: [1], kinds: ['morph'], poses: [null, null], aside: { 0: water } };
     const steps = buildSteps(s.doc, plan, renderer(), [undefined]);
     const pane = document.createElement('div'), colors = new Map<string, string>();
-    const fake = { pause() {}, steps, morphs: [undefined], pairPane: pane, previewPane: document.createElement('div'), side: document.createElement('div'), plan, nums: new Map(), };
+    const fake = { pause() {}, hooks: { doc: () => s.doc }, steps, morphs: [undefined], pairPane: pane, previewPane: document.createElement('div'), side: document.createElement('div'), plan, nums: new Map(), };
     const set: Record<string, unknown> = {};
     const ctx = new Proxy(set, { get: (t, k: string) => (k === 'measureText' ? () => ({ width: 10 }) : k === 'fillText' ? (text: string) => { colors.set(text, String(t.fillStyle)); } : () => undefined), set: (t, k: string, v) => { t[k] = v; return true; } });
     const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);

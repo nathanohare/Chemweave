@@ -27,15 +27,21 @@ export async function keepRehearsal(rec: Rehearsal, shown: ShownDeck, hooks: Kee
   // (the presentation was closed while the show played)
   if (!hooks.isOpen(d)) { hooks.flash(CLOSED, 8000); return; }
   // the recordings read, still by the slides the show played (rec.recordings is by those)
-  const read = new Map<number, { src: string; seconds: number }>();
+  const read = new Map<number, { src: string; seconds: number }>(), unreadable = new Map<number, true>();
   for (const [i, blob] of rec.recordings) {
     try {
       const w = await recordingToWav(blob);
       if (w.seconds > 0.2) read.set(i, { src: dataUrl(w.bytes, 'audio/wav'), seconds: w.seconds });
-    } catch { /* a recording this computer can't read is left out */ }
+    } catch { unreadable.set(i, true); /* (a recording this computer can't read is left out, and said) */ }
   }
   // the presentation was closed while the recordings were read: nothing to keep them in (review F325)
   if (rec.recordings.size && !hooks.isOpen(d)) { hooks.flash(CLOSED, 8000); return; }
+  // (in the presentation's own slides, also when Slide Master view was opened meanwhile, which shows others)
+  d.outOfView(() => keepRead(rec, shown, hooks, read, unreadable));
+}
+
+function keepRead(rec: Rehearsal, shown: ShownDeck, hooks: KeepRehearsalHooks, read: Map<number, { src: string; seconds: number }>, unreadable: Map<number, true>): void {
+  const d = shown.deck;
   // (by the slides' numbers now: slides may have been added or moved while it asked, or while the recordings were read)
   const times = bySlideNow(shown, rec.times);
   const sounds = bySlideNow(shown, read);
@@ -64,7 +70,9 @@ export async function keepRehearsal(rec: Rehearsal, shown: ShownDeck, hooks: Kee
   const whole = d.slides.reduce((n, sl) => n + (sl.hidden ? 0 : sl.transition?.advanceAfter ?? 0), 0);
   // (a recording read but not kept was on a slide deleted while it was read: not the microphone's fault)
   const gone = read.size - narrated;
-  const silent = rec.recordings.size > 0 && !read.size ? ' Nothing was recorded (the microphone gave no sound).'
-    : gone > 0 ? ` The narration of ${gone === 1 ? 'a slide' : `${gone} slides`} deleted since it was recorded was not kept.` : '';
+  const bad = [...bySlideNow(shown, unreadable).keys()].filter((i) => i >= 0 && i < d.slides.length).sort((a, b) => a - b).map((i) => i + 1);
+  const unread = unreadable.size ? ` The narration of ${bad.length > 1 ? `slides ${bad.join(', ')}` : bad.length ? `slide ${bad[0]}` : 'a deleted slide'} could not be read, so it was not kept.` : '';
+  const silent = unread || (rec.recordings.size > 0 && !read.size ? ' Nothing was recorded (the microphone gave no sound).'
+    : gone > 0 ? ` The narration of ${gone === 1 ? 'a slide' : `${gone} slides`} deleted since it was recorded was not kept.` : '');
   hooks.flash(`Kept: the show takes ${clockText(Math.max(whole, rec.total))}${narrated ? ', with narration on the slides' : ''}.${silent} Set Up Show ▸ Advance slides can turn the times off.`, silent ? 10000 : 8000);
 }

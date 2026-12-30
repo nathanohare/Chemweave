@@ -28,8 +28,7 @@ describe('Settings ▸ AI and Online', () => {
     for (let i = 0; i < 100 && !combo; i++) { await tick(10); combo = win.querySelector<HTMLInputElement>('.sw-pane input[data-combo]') ?? undefined; }
     expect(combo).toBeTruthy();
     combo!.focus();
-    await tick(10);
-    expect(document.querySelector('.combo-list')).not.toBeNull();
+    await vi.waitFor(() => { expect(document.querySelector('.combo-list')).not.toBeNull(); });
     combo!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(document.querySelector('.combo-list')).toBeNull();
     expect(settings.isOpen).toBe(true);

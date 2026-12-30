@@ -197,6 +197,21 @@ describe('the list the app carries, and the highlights (a throwaway git reposito
       expect(data('0.1.2').map((v: { version: string; changes: unknown[] }) => [v.version, v.changes.length])).toEqual([['0.1.2', 1], ['0.1.1', 1]]);
     } finally { git('tag', '-d', 'v0.1.3'); }
   });
+  it('a release with highlights and no change file is listed, and its highlights file is kept once released', () => {
+    const at = git('rev-parse', 'HEAD').trim();
+    git('tag', 'v0.1.4');
+    put('highlights/two.md', 'Status: chosen\n\n- Canvas: a highlight on its own.\n');
+    git('tag', 'v0.1.5');
+    try {
+      expect(data('0.1.5')[0]).toMatchObject({ version: '0.1.5', highlights: ['Canvas: a highlight on its own.'], changes: [] });
+      expect(tool('notes', 'notes.md', '0.1.5').status).toBe(0);
+      expect(readFileSync(join(dir, 'notes.md'), 'utf8')).toMatch(/^### Highlights\n\n- Canvas: a highlight on its own\./);
+      git('rm', '-q', 'changes/highlights/two.md'); git('commit', '-q', '-m', 'Take it out');
+      const r = tool('check', 'HEAD^1');
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('changes/highlights/two.md');
+    } finally { git('tag', '-d', 'v0.1.4'); git('tag', '-d', 'v0.1.5'); git('reset', '-q', '--hard', at); }
+  });
   it('is refused in a copy without the history, where every change would seem new', () => {
     execFileSync('git', ['clone', '-q', '--depth', '1', `file://${dir}`, join(dir, 'shallow')]);
     const r = spawnSync('node', ['scripts/changelog.mjs', 'app', 'out.json'], { cwd: join(dir, 'shallow'), encoding: 'utf8' });
@@ -260,6 +275,10 @@ describe('highlights files and the list for the app', () => {
     const v = (version: string, n: number) => ({ version, date: '', entries: Array.from({ length: n }, () => ({ type: 'Fixed', text: 'x' })) });
     expect(appData([v('3', 50), v('2', 1)], 40).versions.map((x: { changes: unknown[] }) => x.changes.length)).toEqual([50]);
     expect(appData([v('3', 10), v('2', 20), v('1', 20)], 40).versions.map((x: { changes: unknown[] }) => x.changes.length)).toEqual([10, 20]);
+  });
+  it('the web version, which has no number, always has the newest numbered one with it, however many changes it has', () => {
+    const v = (version: string, n: number) => ({ version, date: '', entries: Array.from({ length: n }, () => ({ type: 'Fixed', text: 'x' })) });
+    expect(appData([v('Unreleased', 50), v('3', 10), v('2', 1)], 40).versions.map((x: { version: string }) => x.version)).toEqual(['', '3']);
   });
   it('the staging-to-main pull request asks for the highlights', () => {
     const wf = readFileSync('.github/workflows/changelog.yml', 'utf8').split('\n  highlights:')[1];

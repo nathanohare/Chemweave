@@ -17,7 +17,7 @@
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
 import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff, emuPx } from './ooxml';
-import { DAMAGED_KEPT, DEEP_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
+import { DAMAGED_KEPT, NO_TYPES_NOTE, DEEP_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render/upright';
@@ -295,12 +295,19 @@ const MOST_LOST_LINKS = 1000;
 /** Is a relationship of this type the one from a link to its workbook (Excel has a few kinds: a path, a missing one, one in its start folder)? */
 const toWorkbook = (type: string): boolean => type.endsWith('/externalLinkPath') || type.includes('/xlExternalLinkPath/');
 
+/** And of this one: the workbook's path in full, which Excel writes beside the other when it is long. */
+const isLongPath = (type: string): boolean => type.endsWith('/externalLinkLongPath');
+
+/** XML text without its comments (one not closed goes on to the end). */
+const uncommented = (t: string): string => t.split('<!--').map((part, i) => { const end = i ? part.indexOf('-->') : -3; return i && end < 0 ? '' : part.slice(end + 3); }).join('');
+
 /** A link to another workbook with nothing but the workbook it is to, as its relationships say (ECMA-376 part 1, 18.14.7), or a name for one they don't. */
 function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'rels'> & { known: boolean } {
   let to: { type: string; target: string } | undefined;
   try {
-    const out = !path ? [] : [...pkg.rels(path).values()].filter((r) => r.external);
-    to = out.find((r) => toWorkbook(r.type)) ?? out[0];
+    // (one of another kind, a web link say, isn't to a workbook)
+    const out = path ? [...pkg.rels(path).values()].filter((r) => r.external) : [];
+    to = out.find((r) => toWorkbook(r.type)) ?? out.find((r) => isLongPath(r.type));
   } catch { /* damaged too */ }
   return {
     known: !!to,
@@ -311,7 +318,8 @@ function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'r
 
 /** The file an external link points at, by its name ("Inventory.xlsx"; '' when the link doesn't say). */
 function linkedFile(t: KeptTree): string {
-  const target = t.rels.find((r) => r.from === t.path && r.external)?.target ?? '';
+  const out = t.rels.filter((r) => r.from === t.path && r.external);
+  const target = (out.find((r) => toWorkbook(r.type)) ?? out.find((r) => !r.type.endsWith('/hyperlink')))?.target ?? '';
   return linkedName(target);
 }
 
@@ -818,6 +826,8 @@ export interface ModelSheet {
   fitRows?: [number, number][];
   /** Conditional formatting and tables as this program holds them (Excel's own copy can't say everything). */
   condFormats?: CondFormat[];
+  /** (worked out on opening, never saved) Where each of them goes among the sheet's rules, when damaged ones were taken out. */
+  condFormatsAt?: number[];
   /**
    * The conditional formatting rules (by id) and the data validation rules left out of Excel's copy
    * because their formulas use chemistry, which Excel can't work out (a validation rule would turn
@@ -1219,6 +1229,7 @@ export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macr
   // (with what works out chemistry, and the very structures it has answers for: read again they have new ids, whose answers
   // aren't there yet, and the renaming would leave #BUSY! or #VALUE! where the structures' values and the formulas of them were)
   copy.chem = book.chem;
+  const fitted = copy.sheets.map((sh) => [...sh.fittedRows]);
   copy.build(() => {
     copy.sheets.forEach((sh, i) => {
       for (const [k, c] of [...sh.cells]) {
@@ -1227,6 +1238,8 @@ export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macr
       }
     });
     for (const [i, name] of fixes) copy.sheets[i].rename(name);
+    // (setting a cell takes its row's fit off)
+    copy.sheets.forEach((sh, i) => { for (const [r, px] of fitted[i]) sh.setFittedRow(r, px); });
   });
   return writeBook(copy, deps, opts);
 }
@@ -1311,6 +1324,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     return ref;
   };
 
+  // (a function of the workbook's own is no newer one of Excel's, though a formula in the file calls Excel's of its spelling: ANCHORARRAY, that A1# is saved with)
+  const prefixes = new Map(book.excelPrefixes);
+  for (const n of book.names) prefixes.delete(n.name.toUpperCase());
   const chemFormula = chemistryTest(book);
   for (let si = 0; si < book.sheets.length; si++) {
     const own = book.sheets[si];
@@ -1318,7 +1334,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const chemHere = (f: string) => chemFormula(f, own);
     // (a conditional-format or validation formula, without its =, as Excel saves it: LET's and
     // LAMBDA's names with _xlpm., newer functions with _xlfn.; @ is how Excel works these out anyway)
-    const ruleFormula = (f: string) => excelFunctionNames(fileFormula(f, false, EXCEL_FUNCTIONS), book.excelPrefixes);
+    const ruleFormula = (f: string) => excelFunctionNames(fileFormula(f, false, EXCEL_FUNCTIONS), prefixes);
     // a dashboard goes to Excel as a stand-in sheet of charts and cells
     const standIn = own.dashboard ? dashboardStandIn(book, own) : null;
     const s = standIn?.sheet ?? own;
@@ -1516,7 +1532,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           // Excel saved there are kept: with none of its block said, the values it filled would be gone until Excel works it out)
           const unread = !cell?.array && !sp && keptBlockCells(s, k).some((x) => saved(s, x) !== undefined) ? freeBlock(s, k) : null;
           const dynamic = !legacy && (!!unread || spillsIn(s, k, input));
-          formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic, EXCEL_FUNCTIONS), book.excelPrefixes);
+          formula = excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), dynamic, EXCEL_FUNCTIONS), prefixes);
           if (legacy) legacyRef = legacy;
           else if (dynamic) { arrayRef = sp ? rangeName(sp) : unread ? rangeName(unread) : ref; anyDynamic = true; }
         }
@@ -1787,7 +1803,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           // (an array formula in the cell is one here too: totalsRowFormula's array, 18.5.1.6)
           const k = keyOf(R.r2, R.c1 + i), legacy = !!s.cells.get(k)?.array;
           const dynamic = !legacy && spillsIn(s, k, input);
-          return { formula: dynamic ? excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), true, EXCEL_FUNCTIONS), book.excelPrefixes) : ruleFormula(normalizeFormula(input, nameCase)), ...(legacy || dynamic ? { array: true } : {}) };
+          return { formula: dynamic ? excelFunctionNames(fileFormula(normalizeFormula(input, nameCase), true, EXCEL_FUNCTIONS), prefixes) : ruleFormula(normalizeFormula(input, nameCase)), ...(legacy || dynamic ? { array: true } : {}) };
         })
         : null;
       const tpath = `xl/tables/table${tableNo}.xml`;
@@ -2060,7 +2076,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const nameXml = book.liveNames().map((n) => {
     const local = n.sheet ? ` localSheetId="${book.sheets.indexOf(n.sheet)}"` : '';
     const f = n.formula.startsWith('=') ? n.formula : '=' + n.formula;
-    return `<definedName name="${xmlAttr(n.name)}"${local}${n.comment ? ` comment="${xmlAttr(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}>${xml(excelFunctionNames(fileFormula(f, true, EXCEL_FUNCTIONS), book.excelPrefixes))}</definedName>`;
+    return `<definedName name="${xmlAttr(n.name)}"${local}${n.comment ? ` comment="${xmlAttr(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}>${xml(excelFunctionNames(fileFormula(f, true, EXCEL_FUNCTIONS), prefixes))}</definedName>`;
   });
   const allNames = [...filterNames, ...printTitleNames, ...nameXml, ...gridNames];
   pkg.add('xl/workbook.xml',
@@ -2913,7 +2929,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // (its XML names the workbook by a relationship, which may be what is missing; read from the text, as the part can be tens of megabytes)
       const text = tree.parts.find((p) => p.path === path)?.xml;
       if (text !== undefined && !/[<:]externalLink[\s>]/.test(text)) return null; // (another kind of part)
-      const book = /[<:]externalBook\s([^<>]*)/.exec((text ?? '').slice(0, 10_000))?.[1] ?? '', id = /:id\s*=\s*["']([^"']*)["']/.exec(book)?.[1];
+      const book = /[<:]externalBook\s([^<>]*)/.exec(uncommented((text ?? '').slice(0, 10_000)))?.[1] ?? '', id = /:id\s*=\s*["']([^"']*)["']/.exec(book)?.[1];
       if (id && !pkg.rels(path).has(id)) return null;
       return { ...tree, parts: tree.parts.map((p) => (p.type || p.path !== path ? p : { ...p, type: LINK_TYPE })) };
     } catch (e) {
@@ -2942,7 +2958,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     usedLinks.add(partKey(path));
     book.externalLinks.push({ from: 'main', type: r?.type ?? `${RNS}/externalLink`, path, parts: tree.parts, rels: tree.rels });
   }
-  if (!pkg.typesSound()) say(DAMAGED_KEPT);
+  if (!pkg.typesSound()) say(pkg.typesDeep ? DEEP_KEPT : NO_TYPES_NOTE);
   // another program's text is shown as it wrote it (Q1 stays Q1); ours as it was made here
   book.autoChem = !!model && model.autoChem !== false;
 
@@ -3061,7 +3077,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     const isNew = (x: ModelSheet, si: number) => (x.name === book.sheets[si].name ? gridded.size > 0 : keepsNames) && !!x.grid && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
     const ids = () => take((si) => { const x = byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)); return x && !isNew(x, si) ? x : undefined; });
     const names = () => take((si) => { const x = byName.get(book.sheets[si].name); return x && !isNew(x, si) ? x : undefined; });
-    if (/^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
+    // (nor is it known which program saved a file with none, or with properties that can't be read: a sheet with its own name is the likelier)
+    if ((!application && !gridded.size) || /^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
   const savedSheetOf = (_el: Element, si: number): ModelSheet | undefined => savedSheets[si];
@@ -3697,7 +3714,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         // the rules left out of Excel's copy for their chemistry, back in their places
         // (one whose ranges no longer read the same is several rules now, the added ones with new ids)
         for (const x of ms.condFormats) seenCondFormatId(x.id);
-        rules = putBack(rules, ms.condFormats.flatMap((x, i) => (cfOut.has(x.id) ? [{ at: i, rules: movedCondFormats(renamedRule(x), s.name, full) }] : [])));
+        rules = putBack(rules, ms.condFormats.flatMap((x, i) => (cfOut.has(x.id) ? [{ at: ms.condFormatsAt?.[i] ?? i, rules: movedCondFormats(renamedRule(x), s.name, full) }] : [])));
         for (const x of rules) seenCondFormatId(x.id);
       }
       if (rules.length) s.setCondFormats(rules);
@@ -4552,8 +4569,14 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     queries(ms.filter);
     for (const k of Object.keys(ofSheet) as (keyof ModelSheet)[]) if (ms[k] !== undefined && !ofSheet[k]!(ms[k])) delete ms[k];
     // (a damaged rule is left out alone: the others may be kept nowhere else)
+    delete ms.condFormatsAt;
     if (ms.condFormats) {
-      const sound = ms.condFormats.filter(soundCondFormat);
+      const sound = ms.condFormats.filter(soundCondFormat), out = new Set<unknown>(Array.isArray(ms.cfLeftOut) ? ms.cfLeftOut : []);
+      if (sound.length < ms.condFormats.length) {
+        // (a damaged one that Excel has keeps its place there; one Excel never had takes none)
+        let gone = 0;
+        ms.condFormatsAt = ms.condFormats.flatMap((x, i) => { if (soundCondFormat(x)) return [i - gone]; if (out.has((x as CondFormat | null)?.id)) gone++; return []; });
+      }
       rules += ms.condFormats.length - sound.length;
       ms.condFormats = sound;
     }
@@ -4561,7 +4584,13 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
       const sound = ms.validationsLeftOut.map(soundValidation), places = ms.validationsLeftOutAt;
       rules += sound.filter((ok) => !ok).length;
       ms.validationsLeftOut = ms.validationsLeftOut.filter((_, i) => sound[i]);
-      if (places) ms.validationsLeftOutAt = places.filter((_, i) => sound[i]);
+      // (Excel never had the damaged ones, so those after them are that much nearer the start)
+      if (places) {
+        const order = places.map((_, i) => i).sort((a, b) => places[a] - places[b]), nearer = new Map<number, number>();
+        let gone = 0;
+        for (const i of order) if (sound[i]) nearer.set(i, places[i] - gone); else gone++;
+        ms.validationsLeftOutAt = places.flatMap((_, i) => (sound[i] ? [nearer.get(i)!] : []));
+      }
     }
     if (ms.dashboard !== undefined && !soundDashboard(ms.dashboard)) { delete ms.dashboard; dashboards++; }
     if (ms.tileCharts !== undefined) ms.tileCharts = Array.isArray(ms.tileCharts) ? ms.tileCharts.filter(soundSheetChart) : [];

@@ -1024,6 +1024,41 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
 }
 
 /**
+ * How crowded the atoms of two groups are, those nearer than `room` counted by how much, in bond lengths of `L`. Each two sets of places are
+ * compared once, and for large groups each atom only with those near it.
+ */
+function crowding(room: number, L: number): (p: Vec[], q: Vec[]) => number {
+  const known = new Map<Vec[], Map<Vec[], number>>(), grids = new Map<Vec[], Map<string, number[]>>();
+  const cell = (v: number) => Math.floor(v / room);
+  const gridOf = (q: Vec[]): Map<string, number[]> => {
+    let g = grids.get(q);
+    if (g) return g;
+    grids.set(q, g = new Map());
+    q.forEach((v, i) => { const k = `${cell(v.x)},${cell(v.y)}`, at = g.get(k); if (at) at.push(i); else g.set(k, [i]); });
+    return g;
+  };
+  const work = (p: Vec[], q: Vec[]): number => {
+    let c = 0;
+    const count = (u: Vec, v: Vec) => { const r = dist(u, v); if (r < room) c += ((room - r) / L) ** 2; };
+    if (p.length * q.length < 400 || !(room > 0)) { for (const u of p) for (const v of q) count(u, v); return c; }
+    const grid = gridOf(q);
+    for (const u of p) {
+      const x = cell(u.x), y = cell(u.y), near: number[] = [];
+      for (let i = x - 1; i <= x + 1; i++) for (let j = y - 1; j <= y + 1; j++) for (const k of grid.get(`${i},${j}`) ?? []) near.push(k);
+      for (const k of near.sort((a, b) => a - b)) count(u, q[k]);
+    }
+    return c;
+  };
+  return (p, q) => {
+    let of = known.get(p);
+    if (!of) known.set(p, of = new Map());
+    let c = of.get(q);
+    if (c === undefined) of.set(q, c = work(p, q));
+    return c;
+  };
+}
+
+/**
  * Draw out a label with several bonds (PPh2 in BINAP) where it is: the label's atom becomes its
  * head atom (P), keeping all its bonds, and the groups on it go into the room round it. The
  * molfile is laid out from the label's SMILES, its first atom the head. Call inside an edit.
@@ -1104,7 +1139,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
       }
       return { at: best, crowd, flipped };
     }));
-    const between = (p: Vec[], q: Vec[]) => { let c = 0; for (const u of p) for (const v of q) { const r = dist(u, v); if (r < crowdR) c += ((crowdR - r) / L) ** 2; } return c; };
+    const between = crowding(crowdR, L);
     let pick: number[] = groups.map(() => 0), pickScore = Infinity;
     const choose = (g: number, chosen: number[], sc: number) => {
       if (sc >= pickScore) return;
