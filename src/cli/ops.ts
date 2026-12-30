@@ -17,7 +17,7 @@ import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, read
 import { fileLines, splitSmilesList, molblockEnd, smilesNamed, barName, BAR_NAME_NOTE } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
-import { chargedWithRepeats, chargeWithRepeats, groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
+import { chargedWithRepeats, chargeWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
 import { type RepeatGroup, visibleRepeatGroups, withoutIons, withoutStrays, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
