@@ -1209,7 +1209,8 @@ function flatMath(root: MathNode): string {
   // (a script or limit of more than one term in brackets: x^(n + 1) is not x^n + 1; a sign before or after one, a charge's or a power's, is part of it: Ca^2+, 10^−3)
   const term = (n: MathNode): string => {
     const s = signed(flat(n));
-    return s.includes(' ') ? `(${s})` : s;
+    // (x^(n+1) and e^(−Ea/RT), written with no spaces; not words with a hyphen, in-plane)
+    return s.includes(' ') || /[^\s+\-−±/=(][+−=/]\S|[\dA-Z)]-\S|\S-[\dA-Z(]/.test(s) ? `(${s})` : s;
   };
   const limits = (sub?: MathNode, sup?: MathNode): string => `${sub ? `_${term(sub)}` : ''}${sup ? `^${term(sup)}` : ''}`;
   const flat = (n: MathNode): string => {

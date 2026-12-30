@@ -6,16 +6,16 @@ import { polymerForm, polymerKeyMols, steadyOrder, type PolymerForm } from './po
 import type { Doc } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { isStepArrow, itemFinder, reactionSteps, schemeItems, type Item } from './reaction';
+import { isStepArrow, itemFinder, plainMeasure, reactionSteps, schemeItems, type Item } from './reaction';
 import { compoundLabels, textsUnder, type TextsUnder } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
 import { drawnOutMolfile, toMolfile, type MolfileOptions } from './molfile';
-import { visibleRepeatGroups, type RepeatGroup } from './polymer';
+import { REPEAT_ATOM_CAP, timesIn, visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
 import { flagOwners } from './chiral-flag';
 import { SMALL_FORMULAS } from './small-formulas';
 import { isFormula } from '../text/chemtext';
-import { captionSpecies, groupedIonFragments, groupedIons, ionCharge, speciesSmiles, type Species } from './species';
+import { captionSpecies, groupedIonFragments, groupedIons, chargeWithRepeats, speciesSmiles, type Species } from './species';
 import { differentIsomers, leftOutStereo } from './left-out-stereo';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
@@ -218,11 +218,14 @@ function saltLeaders(doc: Doc, structures: Item[]): Map<Item, Item[]> {
   const byGroup = new Map<number, Item[]>();
   const charge = new Map<Item, number>();
   const paths = new Map<Item, number[]>();
+  let found: RepeatGroup[] | undefined;
+  const repeats = () => (found ??= withoutIons(visibleRepeatGroups(doc)));
   for (const it of structures) {
-    let q = 0, path: number[] = [];
+    // (a numbered repeat group's charges as many times as it says)
+    const q = chargeWithRepeats(doc, it.atoms, repeats);
+    let path: number[] = [];
     for (const id of it.atoms) {
       const a = doc.atoms.get(id)!;
-      q += ionCharge(a, doc);
       if (a.grp !== undefined && !path.length) path = a.grpPath?.length ? a.grpPath : [a.grp];
     }
     charge.set(it, q);
@@ -238,8 +241,9 @@ function saltLeaders(doc: Doc, structures: Item[]): Map<Item, Item[]> {
     if (charge.get(it)) for (const g of [...paths.get(it)!].reverse()) {
       const ions = byGroup.get(g)!;
       if (ions.length < 2 || schemes.has(g) || ions.some((x) => seen.has(x))) continue;
-      const plus = ions.filter((x) => charge.get(x)! > 0).length;
-      if (ions.reduce((q, x) => q + charge.get(x)!, 0) !== 0 || (plus !== 1 && ions.length - plus !== 1)) continue;
+      const drawn = ions.map((x) => charge.get(x)!), one = (qs: number[]) => { const plus = qs.filter((q) => q > 0).length; return qs.reduce((t, q) => t + q, 0) === 0 && (plus === 1 || qs.length - plus === 1); };
+      // (with the ions typed beside them, where the drawn ones alone don't add up: a dication with one chloride drawn and one typed)
+      if (!one(drawn) && !one([...drawn, ...typedIons(doc, ions.flatMap((x) => x.atoms), repeats()).filter((x) => x.path.includes(g)).map((x) => x.q)])) continue;
       salt = [...ions].sort((p, q) => q.atoms.length - p.atoms.length);
       break;
     }
@@ -557,8 +561,8 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   if (!mols.length) return out;
   // (the counterions written as text beside them, read by the engine too: an acetate typed OAc− has
   // the key of one that is drawn, whatever order its atoms are in here)
-  const schemes = schemeGroups(doc), end = mols.length, typed = new Map<Species, number>();
-  const ionsBeside = list.map((f) => textIons(doc, f, schemes));
+  const repeats = withoutIons(groups), schemes = schemeGroups(doc), end = mols.length, typed = new Map<Species, number>();
+  const ionsBeside = list.map((f) => textIons(doc, f, schemes, repeats));
   for (const sp of ionsBeside.flat()) if (!typed.has(sp)) { typed.set(sp, mols.length); mols.push({ molblock: toMolfile(doc, [], '', { species: [{ graph: sp.graph, x: 0, y: 0 }] }).molblock, map: [] }); }
   // (one with many repeat groups has them numbered the same way whatever order they were drawn in; the drawing is read above, before the wait)
   // (no answer from the engine is no key, as below: never one that goes by how it was drawn)
@@ -608,6 +612,17 @@ function schemeGroups(doc: Doc): Set<number> {
   return out;
 }
 
+/** An ion typed as a text box in a group: the groups it is in, its charge with each unit of the numbered repeat groups it stands in, and how many of it that is. */
+interface TypedIon { path: number[]; q: number; times: number; sp: Species }
+function typedIons(doc: Doc, atoms: Iterable<number>, repeats: readonly RepeatGroup[]): TypedIon[] {
+  return groupedIons(doc, atoms).flatMap((c) => {
+    const sp = captionSpecies(doc, c);
+    if (!sp?.charge) return [];
+    const times = repeats.length ? timesIn(repeats, plainMeasure(doc).captionBox(c)) : 1;
+    return [{ path: groupsOf(c), q: sp.charge * times, times, sp }];
+  });
+}
+
 /**
  * The counterions of a structure that are written as text boxes grouped with it, by the same rule as
  * drawn ones (saltLeaders): those of the innermost group that holds an ion of the other sign, never of
@@ -616,22 +631,24 @@ function schemeGroups(doc: Doc): Set<number> {
  * None for a structure with no charge of its own: a neutral compound grouped with a scheme or a
  * figure keeps its own number, as a drawn ion beside one does (species.ts groupedIonFragments).
  */
-function textIons(doc: Doc, atoms: ReadonlySet<number>, schemes: ReadonlySet<number>): Species[] {
-  const chargeOf = (ids: Iterable<number>): number => { let n = 0; for (const id of ids) { const a = doc.atoms.get(id); if (a) n += ionCharge(a, doc); } return n; };
+function textIons(doc: Doc, atoms: ReadonlySet<number>, schemes: ReadonlySet<number>, repeats: readonly RepeatGroup[]): Species[] {
+  const chargeOf = (ids: Iterable<number>): number => chargeWithRepeats(doc, ids, repeats);
   const pathOf = (ids: Iterable<number>): number[] => { for (const id of ids) { const a = doc.atoms.get(id); if (a?.grp !== undefined) return groupsOf(a); } return []; };
   const q = chargeOf(atoms);
   if (!q) return [];
-  const typed = groupedIons(doc, atoms).flatMap((c) => { const sp = captionSpecies(doc, c); return sp?.charge ? [{ path: groupsOf(c), q: sp.charge, sp }] : []; });
+  const typed = typedIons(doc, atoms, repeats);
   if (!typed.length) return [];
+  // (one inside a numbered repeat group's brackets is there for each unit: 2 Cl− in a group labeled 2)
+  const each = (texts: TypedIon[]): Species[] => texts.flatMap((x) => Array.from({ length: Math.min(x.times, REPEAT_ATOM_CAP) }, () => x.sp));
   const drawn = groupedIonFragments(doc, new Set(atoms)).map((f) => ({ path: pathOf(f), q: chargeOf(f) }));
   for (const g of [...pathOf(atoms)].reverse()) {
     if (schemes.has(g)) return [];
     const texts = typed.filter((x) => x.path.includes(g)), all = [{ q }, ...drawn.filter((x) => x.path.includes(g)), ...texts];
     const like = all.filter((x) => Math.sign(x.q) === Math.sign(q)).length, others = all.length - like;
     if (!others) continue;
-    if (all.reduce((n, x) => n + x.q, 0) === 0 && (like === 1 || others === 1)) return texts.map((x) => x.sp);
+    if (all.reduce((n, x) => n + x.q, 0) === 0 && (like === 1 || others === 1)) return each(texts);
     // (one structure whose ions don't add up, a dication with one chloride written: they are its own all the same)
-    return like === 1 ? texts.map((x) => x.sp) : [];
+    return like === 1 ? each(texts) : [];
   }
   return [];
 }

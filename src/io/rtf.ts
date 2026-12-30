@@ -17,7 +17,7 @@ import { asLinked, atFirstColumn, hasFirst, hasTitlePg, linkedHf, linkedInFile, 
 import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, ownParagraph, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
-import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
+import { CaptionRefs, DocBuilder, wordsLevel, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
@@ -27,7 +27,8 @@ import { BORDER_SPACE } from '../document/para-borders';
 import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTableNote, CellRoom, TableFit, NOTE_SCALE } from '../table';
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
 import { bytesHash, sameBytes } from './ooxml';
-import { equationText } from './phonetic';
+import { eqLook, eqPos, type EqLook } from './eq-field';
+import { equationText, eqWithin, isEq, plainOfEq } from './phonetic';
 import { MOST_UNPACKED_IN_ALL, unpackBudget } from './inflate-capped';
 import { bmpOfDib, dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
@@ -87,6 +88,8 @@ const refMark = (id: number): string => `_Ref${100000000 + id}`;
 interface PlainHf { zones: [string, string, string]; page: { zone: number; prefix: string } | null; full: boolean | undefined }
 interface CharState {
   bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; dstrike?: boolean; sub?: boolean; sup?: boolean;
+  /** Raised (or lowered, below 0) from the line in points (\\upN, \\dnN): read in an equation field's instruction. */
+  raise?: number;
   /** The underline's kind by Word's name (none for a single line), and its color by number (\\ulcN). */
   ukind?: string; ucolor?: number;
   font?: number; size?: number; color?: number; highlight?: number; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean;
@@ -337,6 +340,12 @@ interface Field {
   quoted?: boolean;
   /** In the instruction of another field (or in that field's result): what it shows belongs to that instruction, not to the text. */
   inCode?: boolean;
+  /** Its instruction starts in text deleted with Track Changes: the field is deleted whole. */
+  gone?: boolean;
+  /** How the text of an EQ field's instruction looks (eqLook). */
+  looks?: EqLook[];
+  /** One in an index entry's own text (\\xe). */
+  entry?: boolean;
   /** A cross-reference to a caption's label and number (a REF field), put in the text with its first words, which it gathers. */
   ref?: { name: string; /** What it shows is all gathered, or can't be. */ over?: boolean };
   /** A drop-down form field's settings (\\formfield): its name, its entries as written, and the one chosen and the one to begin with, by their places. */
@@ -960,8 +969,8 @@ class RtfReader {
       // (one with hidden text in its result, and nothing else, shows nothing)
       if (!this.field.shown && !this.field.hidden) { this.symbolField(this.field.inst); this.overlaidField(this.field.inst); }
       // (blank all through: its spaces wait with those round it)
-      if (!this.field.shown && this.field.lead && this.field.outer && !this.field.outer.shown) this.field.outer.lead = (this.field.outer.lead ?? '') + this.field.lead;
-      if (this.field.shown && this.field.outer) this.field.outer.shown = true;
+      if (!this.field.shown && !this.field.entry && this.field.lead && this.field.outer && !this.field.outer.shown) this.field.outer.lead = (this.field.outer.lead ?? '') + this.field.lead;
+      if (this.field.shown && this.field.outer && !this.field.entry) this.field.outer.shown = true;
       if (this.field.hidden && this.field.outer) this.field.outer.hidden = true;
       // (a contents or an index with no result text)
       this.listField();
@@ -1042,17 +1051,32 @@ class RtfReader {
     this.signFont = undefined;
   }
 
-  /** An EQ field that lays characters over one another, with no result: the text it is on, Word's phonetic guides and enclosed characters; any other EQ field is said to be left out (equationText). */
+  /** An EQ field with no result: the text it is on where it lays characters over one another (Word's phonetic guides and enclosed characters), else its equation; one that can't be read is said to be left out (equationText). */
   private overlaidField(inst: string): void {
-    const within = this.st.dest === 'fldinst' && this.field?.outer && MARK_FIELD.test(this.field.outer.inst) ? this.field.outer : null;
+    const outer = this.st.dest === 'fldinst' ? this.field?.outer : null;
+    if (outer && isEq(outer.inst)) {
+      if (this.field?.gone && !outer.gone) return;
+      const sign = symbolSign(inst, this.fontName());
+      eqWithin({ get inst() { return outer.inst; }, set inst(v) { outer.inst = v; }, looks: (outer.looks ??= []) }, { inst, looks: this.field?.looks ?? [] }, equationText(inst, this.field?.looks), sign && !sign.sign ? (rt.isSymbolFont(sign.font ?? this.fontName()) ? rt.fromSymbolFont(sign.ch) : sign.ch) : undefined);
+      return;
+    }
+    const within = outer && MARK_FIELD.test(outer.inst) ? outer : null;
     // (an index entry is most often hidden text itself)
-    const got = within || (this.st.dest === 'text' && !this.st.hidden) ? equationText(inst) : null;
+    const entry = this.st.dest === 'xe' || this.st.dest === 'txe';
+    const got = within || entry || (this.st.dest === 'text' && !this.st.hidden) ? equationText(inst, this.field?.looks) : null;
     if (!got) return;
     if (this.field) this.field.lead = undefined;
-    this.warnings.add(got.note);
+    // (an entry of an index is text, and a header shows no equations)
+    const plain = within || entry || this.note?.hf, text = plain ? plainOfEq(got) : got.text;
+    if (got.note) this.warnings.add(got.note);
     // (nothing at all is no text: it would end the table before it)
-    if (within) within.inst += this.unSymbol(got.text).replace(/["\\]/g, '\\$&');
-    else if (got.text) this.chars(got.text);
+    if (within) within.inst += this.unSymbol(text).replace(/["\\:]/g, '\\$&');
+    else if (got.tex !== undefined && !plain) this.place({ kind: 'math', tex: got.tex }, this.look());
+    else if (got.parts && !plain) {
+      const was = this.st;
+      for (const p of got.parts) { this.st = { ...was, sup: p.at === 'up', sub: p.at === 'do' }; this.chars(p.text); }
+      this.st = was;
+    } else if (text) this.chars(entry ? text.replace(/:/g, '\\:') : text);
   }
 
   /** The font of the text being read, as the font table names it. */
@@ -1062,6 +1086,15 @@ class RtfReader {
 
   /** More of a field's instruction: in an index entry's or a citation's, its quoted text in the Symbol font is the letters it shows (the field's own words are not). */
   private instruction(f: Field, t: string): void {
+    if (!f.inst) f.gone = this.st.deleted;
+    // (its first words too, which say what the whole field looks like)
+    if (isEq(f.inst) || (f.inst.length < 4 && isEq(f.inst + t))) {
+      // (a part of it deleted with Track Changes is no part of it now)
+      if (this.st.deleted && !f.gone) return;
+      eqLook((f.looks ??= []), f.inst.length, eqPos(this.st.sup, this.st.sub, this.st.raise), rt.isSymbolFont(this.fontName()));
+      f.inst += t;
+      return;
+    }
     if (!rt.isSymbolFont(this.fontName())) {
       for (let k = t.indexOf('"'); k >= 0; k = t.indexOf('"', k + 1)) if ((k ? t[k - 1] : f.inst.slice(-1)) !== '\\') f.quoted = !f.quoted;
       f.inst += t;
@@ -1204,6 +1237,7 @@ class RtfReader {
     if (d === 'leveltxt') { this.levelText += t; return; }
     if (d === 'bkmk' || d === 'bkmkend') { this.bkmkName += t; return; }
     if (d === 'listtxt') { this.listText += mapped ? t : this.unSymbol(t); return; }
+    if ((d === 'xe' || d === 'txe') && this.field?.entry && t.trim()) this.field.shown = true;
     if (d === 'xe') { this.entry.text += (mapped ? t : this.unSymbol(t)); return; }
     if (d === 'txe') { this.entry.see += (mapped ? t : this.unSymbol(t)); return; }
     if (d === 'fonttbl' || d === 'stylesheet') { this.name += t; if (d === 'fonttbl' && t.includes(';') && this.stack[this.stack.length - 1]?.dest !== 'fonttbl') this.endFont(); return; }
@@ -1681,6 +1715,9 @@ class RtfReader {
     }
     if (st.dest === 'xe' || st.dest === 'txe') {
       if (w === 'txe') st.dest = 'txe';
+      // (a field in the entry's text, a phonetic guide's: what it shows is part of it)
+      else if (w === 'field') this.field = { inst: '', at: this.i, depth: this.stack.length, outer: this.field, entry: true };
+      else if (w === 'fldinst' && this.field?.entry) st.dest = 'fldinst';
       else if (w === 'bxe') this.entry.bold = on;
       else if (w === 'ixe') this.entry.italic = on;
       // (the bookmark of a range of pages, and an entry's pronunciation)
@@ -1898,6 +1935,8 @@ class RtfReader {
       case 'sub': st.sub = true; st.sup = undefined; return;
       case 'super': st.sup = true; st.sub = undefined; return;
       case 'nosupersub': st.sub = st.sup = undefined; return;
+      // (in half-points, 6 where it says none)
+      case 'up': case 'dn': st.raise = ((n ?? 6) / 2) * (w === 'up' ? 1 : -1) || undefined; return;
       case 'scaps': st.smallCaps = on || undefined; return;
       case 'caps': st.allCaps = on || undefined; return;
       case 'v': st.hidden = on || undefined; return;
@@ -1911,7 +1950,7 @@ class RtfReader {
       case 'fs': st.size = n !== null && n > 0 ? Math.min(MOST_SIZE, n / 2) : 12; return;
       case 'cf': st.color = n ?? 0; return;
       case 'highlight': case 'cb': case 'chcbpat': st.highlight = n || undefined; return;
-      case 'plain': Object.assign(st, { bold: undefined, italic: undefined, underline: undefined, ukind: undefined, ucolor: undefined, strike: undefined, dstrike: undefined, sub: undefined, sup: undefined, font: undefined, size: undefined, color: undefined, highlight: undefined, smallCaps: undefined, allCaps: undefined, hidden: undefined, deleted: undefined, revised: undefined, authDel: undefined, auth: undefined, dttmDel: undefined, dttm: undefined }); return;
+      case 'plain': Object.assign(st, { bold: undefined, italic: undefined, underline: undefined, ukind: undefined, ucolor: undefined, strike: undefined, dstrike: undefined, sub: undefined, sup: undefined, raise: undefined, font: undefined, size: undefined, color: undefined, highlight: undefined, smallCaps: undefined, allCaps: undefined, hidden: undefined, deleted: undefined, revised: undefined, authDel: undefined, auth: undefined, dttmDel: undefined, dttm: undefined }); return;
       case 'uc': st.uc = n ?? 1; return;
       case 'u': {
         const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0;
@@ -2210,7 +2249,7 @@ class RtfReader {
       case 'listoverridestartat': if (this.listMode === 'over' && this.curOver && this.overLevel >= 0 && !this.curOver.starts.has(this.overLevel)) this.curOver.starts.set(this.overLevel, undefined); return;
       case 'listlevel': if (this.listMode === 'list') this.curLevels.push({ nfc: 0, start: 1, text: '' }); return;
       case 'f': if (this.listMode === 'list' && last) last.font = n ?? 0; return;
-      case 'levelnfc': case 'levelnfcn': if (this.listMode === 'list' && last) last.nfc = n ?? 0; return;
+      case 'levelnfc': case 'levelnfcn': if (this.listMode === 'list' && last) Object.assign(last, wordsLevel(n ?? 0, last.text, this.curLevels.length - 1)); return;
       case 'levelstartat':
         if (this.listMode === 'list' && last) last.start = n ?? 1;
         else if (this.listMode === 'over' && this.curOver && this.overLevel >= 0) this.curOver.starts.set(this.overLevel, n ?? 1);
@@ -2231,7 +2270,7 @@ class RtfReader {
     if (rest.endsWith(';')) rest = rest.slice(0, -1);
     let text = '';
     for (const ch of rest) text += ch.charCodeAt(0) < 9 ? `%${ch.charCodeAt(0) + 1}` : ch;
-    lv.text = text;
+    Object.assign(lv, wordsLevel(lv.nfc, text, this.curLevels.length - 1));
   }
 
   /** The level a paragraph's \lsN and \ilvlN name, with the list's levels. */

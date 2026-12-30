@@ -4,6 +4,7 @@
 // bar, slice, Sankey node or band, treemap box or decomposition tree node filters them the same
 // way, and the chart clicked shows what it picked. The cells themselves never change.
 
+import { idAfter } from './file-ids';
 import type { Sheet, Workbook } from './workbook';
 import type { Range } from './refs';
 import { inRange } from './refs';
@@ -91,7 +92,7 @@ export interface Dashboard {
 export const newDashboard = (): Dashboard => ({ tiles: [], cols: 12, rowH: 60, gap: 10 });
 
 let nextTileId = 1;
-export function seenTileId(id: number): void { if (id >= nextTileId) nextTileId = id + 1; }
+export function seenTileId(id: number): void { nextTileId = idAfter(nextTileId, id); }
 export const newTileId = (): number => nextTileId++;
 
 // ---------------------------------------------------------------- sources

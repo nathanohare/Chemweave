@@ -72,7 +72,7 @@ describe('Word fields kept as Word had them', () => {
   it('keeps a field with no result (an equation field) as one', async () => {
     const eq = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> EQ \\f(1,2) </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>';
     const { doc } = await readDocx(wordFile(`<w:p>${text('Half: ')}${eq}</w:p>`));
-    expect(fields(doc)).toEqual([{ kind: 'field', code: 'word', instr: ' EQ \\f(1,2) ', text: '' }]);
+    expect(fields(doc)).toEqual([{ kind: 'field', code: 'word', instr: ' EQ \\f(1,2) ', text: '(1)/(2)' }]);
     const xml = partOf(await writeDocx(doc, deps), 'word/document.xml');
     expect(xml).toContain('<w:instrText xml:space="preserve"> EQ \\f(1,2) </w:instrText><');
     expect(xml).not.toMatch(/EQ[^<]*<\/w:instrText><\/w:r><w:r><w:fldChar w:fldCharType="separate"/);
