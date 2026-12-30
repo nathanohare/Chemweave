@@ -2,6 +2,8 @@
 //
 // Fixes from a review of stability: one describe per Fixed line of changes/stability-2760.md about the slide show, the
 // library, Find Structure in Files and workspaces. Everything read is made here; no chemistry values.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const disk = new Map<string, Uint8Array>();
@@ -119,6 +121,16 @@ describe('a library on a drive that was away', () => {
     await lib.load();
     expect(p.reads).toBe(n);
     await lib.flush();
+  });
+});
+
+describe('the References window', () => {
+  it('has the library read for it wherever it is opened from', () => {
+    // (main.ts starts the app when imported, so its source is read)
+    const main = readFileSync(join(__dirname, '../src/main.ts'), 'utf8');
+    const opens = [...main.matchAll(/referencesWindow\.open\(/g)].map((m) => main.slice(Math.max(0, m.index - 40), m.index));
+    expect(opens.length).toBeGreaterThan(0);
+    for (const before of opens) expect(before).toContain('void useLibrary();');
   });
 });
 
