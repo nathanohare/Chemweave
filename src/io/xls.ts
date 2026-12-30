@@ -334,7 +334,7 @@ function workbookName(world: FormulaWorld, name: string): string {
 const TOO_LONG = 'too long';
 
 /** Starts the name of a newer function on the stack until it is called: no part of a formula can hold it. */
-const NEWER = '\u0001';
+const NEWER = '\uffff\u0001\uffff';
 const KNOWN = new Set(FUNCTION_NAMES);
 /** The function a name stands for that Excel gives functions newer than the format (_xlfn.STDEV.S), if it is worked out here. */
 function newerFunction(name: string): string | undefined {
@@ -455,7 +455,7 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
         if (code === 255) {
           const [fn] = n > 0 && st.length >= n ? st.splice(st.length - n, 1) : [''];
           if (!fn.startsWith(NEWER)) throw new Unreadable('function');
-          call(fn.slice(1), n - 1);
+          call(fn.slice(NEWER.length), n - 1);
           break;
         }
         const f = FTAB.get(tab);
@@ -704,7 +704,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     taken.add(to.toLowerCase());
     const all = [i];
     given.set(n.name.toLowerCase(), { to, all });
-    renamed.push({ all, says: `${n.name} is ${to}` });
+    renamed.push({ all, says: `${n.name} is now ${to}` });
     return to;
   });
   const world: FormulaWorld = { sheetNames: names, xti, names: usable, scopes: nameRecs.map((n) => (n.itab ? tabs[n.itab - 1] : undefined)), newer };
@@ -1021,7 +1021,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     }
     if (defined.length) book.setNames(defined);
     const kept = renamed.filter((x) => x.all.some((i) => definedAt.has(i)));
-    if (kept.length) warnings.push(`Some names in this file are the names of cells in a sheet of today's size, so they have an underscore before them: ${kept.slice(0, 5).map((x) => x.says).join(', ')}${kept.length > 5 ? `, and ${kept.length - 5} more` : ''}.`);
+    if (kept.length) warnings.push(`Names in this file that are the names of cells in a sheet of today's size were given an underscore: ${kept.slice(0, 5).map((x) => x.says).join(', ')}${kept.length > 5 ? `, and ${kept.length - 5} more` : ''}.`);
   });
   pushAll(warnings, datesNote(keepFileValues(book, fileVals, date1904 ? dates1904 : undefined)));
   const unread = unreadFormulas - longCells;
