@@ -611,7 +611,7 @@ const DIOXO_PORPHYRINS: ReadonlySet<string> = new Set(['Ru', 'Os', 'Mo', 'W']);
  * or with one aryl or methyl between them, FeC6F5TPPO2. After any other ligand, PdCl2TPPO2, or on another metal, ZnTPPO2, it is triphenylphosphine oxide.
  */
 function porphyrinWithO(start: string): boolean {
-  const m = /^(?:\[|\(|(?:Li|Na|K|Rb|Cs)\d?\[)?([A-Z][a-z]?)\(?(?:C6[HF]5|Ph|Me)?\)?$/.exec(start);
+  const m = /^(?:\[|\(|(?:Li|Na|K|Rb|Cs)\d?\[?)?([A-Z][a-z]?)\(?(?:C6[HF]5|Ph|Me)?\)?$/.exec(start);
   return !!m && DIOXYGEN_METALS.has(m[1]);
 }
 /** What a porphyrin named with no brackets may stand after: a metal or a ligand before it, not the T of TTPP. */
@@ -667,7 +667,7 @@ function pseudohalidesBracketed(label: string): string {
  * metal, SCN, N3 or CH3 ([2]), or a permethylcyclopentadienyl or its like before a nitrosyl, C5Me5NO ([3], [4]), up to the metal's next ligand, its
  * charge or the label's end.
  */
-const SPELLED_OUT = /^(?:(OSO3(?:H|Me|Et|CH3|C2H5|Ph|Bn|Tol|R|Ar|(?:[int]-?)?(?:Pr|Bu))|O(?:SO2|S\(=?O\)2)(?:C(?:F2)?F3|CF2CF3|CH2CF3|CH3|C2H5|C4F9|C6H5|C6F5|C6H4(?:-?(?:Me|CH3|NO2|OMe|F|Cl|Br))?|Me|Et|Ph|Tol|Ar|Bn|Mes|F|NMe2|NEt2|OMe|OEt|(?:[int]-?)?(?:Pr|Bu))|OC\(=?O\)(?:CF3|CH3|C2F5|C6H5|Me|Et|Ph|(?:[int]-?)?(?:Pr|Bu))|OCH3|OC2H5|OCH2CH3|OCH2CF3|OCH2Ph|OC6H5|OC6F5|OCHMe2|OCMe3|OCH\(CH3\)2|OC\(CH3\)3|ONO2)|(SCN|NCS|NCO|N3|CH3|C2H5|C6H5|C6F5)|(C5(?:H|D|Me)5)(NO)(?!Ac|H|Me|Et|Ph|Bn|Bz|Piv|T[fsBEIM]|Ms|[int]|Pr|Bu|C[HO]))(?=$|[A-Z([+\-−])/;
+const SPELLED_OUT = /^(?:(OSO3(?:H|CF3|Na|K|Li|Me|Et|CH3|C2H5|Ph|Bn|Tol|R|Ar|(?:[int]-?)?(?:Pr|Bu))|O(?:SO2|S\(=?O\)2)(?:C(?:F2)?F3|CF2CF3|CH2CF3|CH3|C2H5|C4F9|C6H5|C6F5|C6H4(?:-?(?:Me|CH3|NO2|OMe|F|Cl|Br))?|Me|Et|Ph|Tol|Ar|Bn|Mes|F|NMe2|NEt2|OMe|OEt|(?:[int]-?)?(?:Pr|Bu))|OC\(=?O\)(?:CF3|CH3|C2F5|C6H5|Me|Et|Ph|(?:[int]-?)?(?:Pr|Bu))|OCH3|OC2H5|OCH2CH3|OCH2CF3|OCH2Ph|OC6H5|OC6F5|OCHMe2|OCMe3|OCH\(CH3\)2|OC\(CH3\)3|ONO2)|(SCN|NCS|NCO|N3|CH3|C2H5|C6H5|C6F5)|(C5(?:H|D|Me)5)(NO)(?!Ac|H|Me|Et|Ph|Bn|Bz|Piv|T[fsBEIM]|Ms|[int]|Pr|Bu|C[HO]))(?=$|[A-Z([+\-−])/;
 /** Where one of them may start. */
 const SPELLED_START = /O(?=SO[23]|S\(|C[(H26M]|NO2)|(?:SCN|NC[SO]|N3|CH3|C2H5|C6[HF]5)(?!\d)|C5(?:H|D|Me)5NO/g;
 const WHOLE_PHOSPHINE = /P(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu))3$/;
@@ -760,6 +760,13 @@ const oxoDonors = (t: string): string => t.replace(/\(O(?:([CS])(\((?:CH3|C2H5|C
 
 /** What makes a porphyrin's O2 a carboxylate's or a hydroperoxide's: the CMe of FeTPPO2CMe, the H of FeTPPO2H. */
 const PEROXY_REST = /^(?:C(?:H|Me|Et|Ph|C[HF]3|C6H5|[HF]3|[nit]?-?(?:Pr|Bu))|H)(?=$|[\]+\-−⁺⁻\s])/;
+/** A porphyrin's O2 complex with the alkali metal of its salt last, Fe(TPP)(O2)Na, with that first, NaFe(TPP)(O2). Null for any other label. */
+export function alkaliLast(label: string): string | null {
+  const m = /^([A-Z][a-z]?\((?:TPP|OEP|Pc)\)\(O2\))(Li|Na|K|Rb|Cs)$/.exec(label);
+  return m && `${m[2]}${m[1]}`;
+}
+/** What makes it an alkylperoxide's: the Me of FeTPPO2Me. */
+const PEROXO_ALKYL = /^(?:Me|Et|Ph|Bn|CH3|C2H5|[int]-?Pr|[int]-?Bu)(?=$|[\]+\-−⁺⁻\s])/;
 /**
  * A peroxide or dioxygen written before its metal, (O2)Pt(PPh3)2 or [(O2)Co(CN)5]3−, after it as the metal's other ligands are: Pt(O2)(PPh3)2;
  * not before a phosphine or an amine, (O2)PtBu3. And the one after a porphyrin, CoTPPO2, in brackets as the porphyrin is: Co(TPP)(O2).
@@ -773,19 +780,21 @@ export function peroxideAfter(label: string): string {
   label = label.replace(/^(\[?(?:Fe|Co))PcO2(?!\d)/, '$1(Pc)O2');
   const p = /(?:TPP|OEP)O2/.exec(label), start = p ? label.slice(0, p.index) : '', after = p ? label.slice(p.index + 5) : '';
   // (and its carboxylate or hydroperoxide, FeTPPO2CMe and FeTPPO2H, which is no two phosphine oxides on any metal)
-  const acid = p ? PEROXY_REST.exec(after) : null;
+  const acid = p ? PEROXY_REST.exec(after) ?? (porphyrinWithO(start) ? PEROXO_ALKYL.exec(after) : null) : null;
   const metal = /^[[(]?([A-Z][a-z]?)/.exec(start)?.[1];
   if (p && acid && metal && BEFORE_PORPHYRIN.test(start) && isMetal(elementNumber(metal) ?? 0) && !startsAsGroup(label)) return `${start}(${p[0].slice(0, 3)})(O2${acid[0]})${after.slice(acid[0].length)}`;
   if (p && porphyrinWithO(start) && AFTER_O2.test(after)) return `${start}(${p[0].slice(0, 3)})${metal && DIOXO_PORPHYRINS.has(metal) ? 'O2' : '(O2)'}${after}`;
+  const salt = alkaliLast(label);
+  if (salt) return salt;
   // (the porphyrin in brackets of its own, Fe(TPP)O2 and Fe(TPP)(C6F5)O2, as FeTPPO2 and FeC6F5TPPO2 are:
   // the O2 is the metal's dioxygen, not two oxo on an iron porphyrin; and with a ligand on its other side, Fe(TPP)(1-MeIm)O2)
-  const inBox = /^(?:\[|\()?([A-Z][a-z]?)(?=\()/.exec(label)?.[1];
-  const boxed = inBox && (DIOXO_PORPHYRINS.has(inBox) || (!/^(?:Fe|Co)$/.test(inBox) && /\(Pc\)/.test(label))) ? null : /\((?:TPP|OEP|Pc)\)(?:\((?:C6[HF]5|Ph|Me|py|(?:(?:1|N)-?)?(?:Me)?Im|NMI|H2O|OH2|NH3|MeCN|NCMe|CO|NO|THF|P(?:Ph|Me|Et|Cy)3)\))?O2/.exec(label);
+  const inBox = /^(?:\[|\(|(?:Li|Na|K|Rb|Cs)\[?)?([A-Z][a-z]?)(?=\()/.exec(label)?.[1];
+  const boxed = inBox && (DIOXO_PORPHYRINS.has(inBox) || (!/^(?:Fe|Co|Mn)$/.test(inBox) && /\(Pc\)/.test(label))) ? null : /\((?:TPP|OEP|Pc|(?:salen|acacen)(?=\)(?:\([\w-]{1,5}\))?O2))\)(?:\((?:C6[HF]5|Ph|Me|Cl|Br|I|F|py|(?:(?:1|N)-?)?(?:Me)?Im|NMI|H2O|OH2|NH3|MeCN|NCMe|CO|NO|THF|P(?:Ph|Me|Et|Cy)3)\))?O2/.exec(label);
   if (boxed) {
     const front = label.slice(0, boxed.index), rest = label.slice(boxed.index + boxed[0].length);
     if (porphyrinWithO(front) && AFTER_O2.test(rest)) return `${front}${boxed[0].slice(0, -2)}(O2)${rest}`;
     // (its hydroperoxide or carboxylate, Fe(TPP)O2H, as FeTPPO2H is)
-    const own = PEROXY_REST.exec(rest);
+    const own = PEROXY_REST.exec(rest) ?? PEROXO_ALKYL.exec(rest);
     if (own && porphyrinWithO(front)) return `${front}${boxed[0].slice(0, -2)}(O2${own[0]})${rest.slice(own[0].length)}`;
   }
   // (dihydrogen, a disulfide and the like too, (H2)W(CO)3(PCy3)2, (S2)Pt(PPh3)2 and (S5)TiCp2)
@@ -1525,7 +1534,7 @@ export function saturatedOnium(z: number, charge: number, orders: number[], toMe
 export const AROMATIC_CHALCOGENS: ReadonlySet<number> = new Set([8, 16, 34, 52]);
 
 /**
- * Which atom of a group takes a negative charge given to the whole group (a label's charge, kept
+ * Which atom of a group takes a charge given to the whole group, a + the one that is an onium's (oniumSite), a negative one as here (a label's charge, kept
  * apart from its text: CO2 −, SO3 −). The head atom, unless its bonds already fill its valence:
  * then the group's first uncharged O, S or N that carries a hydrogen, which the charge replaces
  * (CO2 − is the carboxylate's O⁻, not C⁻; SO3 − the sulfonate's), an acid's before an alcohol's or a
@@ -1538,6 +1547,7 @@ export const AROMATIC_CHALCOGENS: ReadonlySet<number> = new Set([8, 16, 34, 52])
 export function negativeChargeSite(atoms: readonly { z: number; charge?: number; hCount?: number }[], used: readonly number[], head: number, q: number,
   hasH: ((i: number) => boolean) | undefined, bonds: readonly GroupBond[]): number {
   hasH ??= (i) => (atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), 0)) > 0;
+  if (q === 1) return oniumSite(atoms, used, head);
   if (q >= 0 || atoms.length < 2) return head;
   // (a phosphate's two, already on its oxygens: atomLabelGraph. Not two nitro groups', whose charges cancel)
   const signed = (sign: number): number => atoms.filter((x) => Math.sign(x.charge ?? 0) === sign).length;
@@ -1578,6 +1588,17 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   const open = (z: readonly number[]) => acidSite(atoms, bonds, atoms.flatMap((x, i) => ((i !== head || acidHead) && z.includes(x.z) && !x.charge && hasH(i) ? [i] : [])));
   const acid = open([8, 16, 34]), k = acid >= 0 || u === 2 ? acid : open([7]);
   return k >= 0 ? k : head;
+}
+
+/**
+ * Which atom of a group takes a + set beside its label: the one N, P, O or S that has one bond more than it makes uncharged, the N of CH2NH3 or
+ * CH2CH2NMe3 and the S of CH2SMe2, where the head has no such bond itself; else the head.
+ */
+export function oniumSite(atoms: readonly { z: number; charge?: number; hCount?: number }[], used: readonly number[], head: number): number {
+  const most: Record<number, number> = { 7: 3, 8: 2, 15: 3, 16: 2, 33: 3, 34: 2 };
+  if (atoms.some((x) => x.charge)) return head;
+  const over = atoms.flatMap((x, i) => (Math.ceil(used[i] - 1e-6) + (x.hCount ?? 0) === (most[x.z] ?? -9) + 1 ? [i] : []));
+  return over.length === 1 ? over[0] : head;
 }
 
 /** A bond of a group's atoms, by their place in its list. */

@@ -79,7 +79,7 @@ const IONS: SpeciesEntry[] = [
   { names: ['C7H7'], smiles: '[CH-]1C=CC=CC=C1', name: 'cycloheptatrienyl anion', kind: 'anion', needsSign: true, caution: ANTIAROMATIC(8) },
   { names: ['HSO4'], smiles: 'OS(=O)(=O)[O-]', name: 'hydrogen sulfate', kind: 'anion' },
   { names: ['SO4'], smiles: '[O-]S(=O)(=O)[O-]', name: 'sulfate', kind: 'anion' },
-  { names: ['SO3'], smiles: '[O-]S([O-])=O', name: 'sulfite', kind: 'anion', needsSign: true },
+  { names: ['SO3', 'O3S'], smiles: '[O-]S([O-])=O', name: 'sulfite', kind: 'anion', needsSign: true },
   { names: ['S2O3'], smiles: '[O-]S([O-])(=O)=S', name: 'thiosulfate', kind: 'anion' },
   { names: ['HCO3'], smiles: 'OC([O-])=O', name: 'hydrogen carbonate (bicarbonate)', kind: 'anion' },
   { names: ['CO3'], smiles: '[O-]C([O-])=O', name: 'carbonate', kind: 'anion' },

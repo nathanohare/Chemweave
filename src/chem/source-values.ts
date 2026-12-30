@@ -163,8 +163,8 @@ export function meltsNot(before: string, after: string): boolean {
 // redos-ok: its callers make a run of spaces one space first
 export const TOLERANCE = /\s*(?:±|\+\s*\/?\s*[-−]|\+\s*or\s*[-−]|plus or minus)\s*\d+(?:\.\d+)?/gi;
 
-const MORE = /(?:>|≥|>=|=>|>\/=|\b(?:greater than|above|more than|higher than|over|exceeds|at least))\s*$/;
-const LESS = /(?:<|≤|<=|=<|<\/=|\b(?:less than|below|under|lower than|at most|up to))\s*$/;
+const MORE = /(?:>|≥|>=|=>|>\/=|\b(?:greater than(?: or equal to)?|above|more than|higher than|over|exceed(?:s|ing)|in excess of|at least))\s*$/;
+const LESS = /(?:<|≤|<=|=<|<\/=|\b(?:less than(?: or equal to)?|below|under|lower than|at most|up to))\s*$/;
 /**
  * < > ~ written before a value: "greater than 200 °F", "Approximately 150", "<-10", ">= 280"; "not
  * more than 5" is a value up to 5, <, and "not less than 5" is >.
