@@ -1,0 +1,1 @@
+Fixed: Canvas: Labels with an alkylidene and a deuterium, such as RuCl2(CHPh)(PCy3)2(NCCD3), Pd(CHC6D5)2 and RuCl2(CDPh)(PCy3)2, have the alkylidene on the metal by a double bond. They were saved as one carbon chain, with no warning.
