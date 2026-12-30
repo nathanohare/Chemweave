@@ -142,12 +142,23 @@ describe('Animate Reaction', () => {
     expect(seconds(() => { ring = doubleRing(sc, bond); })).toBeLessThan(1);
     expect(ring).toHaveLength(3);
   }), 120_000);
-  it('leaves two structures of 800 atoms to be paired by hand, and says so', measured(() => {
+  /** Two alike chains of `n` atoms and a reaction arrow between them. */
+  const twoChains = (n: number) => {
     const d = new Doc(), L = 14.4;
-    const chain = (x0: number): number[] => { const ids: number[] = []; for (let i = 0; i < 800; i++) { ids.push(d.addAtom(x0 + (i % 60) * L * 0.87, Math.floor(i / 60) * 40 + (i % 2) * 7, i % 9 === 4 ? 8 : 6).id); if (i) d.addBond(ids[i - 1], ids[i]); } return ids; };
+    const chain = (x0: number): number[] => { const ids: number[] = []; for (let i = 0; i < n; i++) { ids.push(d.addAtom(x0 + (i % 60) * L * 0.87, Math.floor(i / 60) * 40 + (i % 2) * 7, i % 9 === 4 ? 8 : 6).id); if (i) d.addBond(ids[i - 1], ids[i]); } return ids; };
     let a: number[] = [], b: number[] = [];
     d.bulk(() => { a = chain(0); b = chain(1200); d.addArrow({ tail: { x: 800, y: 260 }, head: { x: 1150, y: 260 }, kind: 'reaction' } as never); });
-    const r = new Renderer(none, none), A = sceneOf(d, a, r), B = sceneOf(d, b, r);
+    const r = new Renderer(none, none);
+    return { d, a, b, r, A: sceneOf(d, a, r), B: sceneOf(d, b, r) };
+  };
+  it('pairs two structures of 800 atoms along their bonds', measured(() => {
+    const { a, b, A, B } = twoChains(800);
+    let map = new Map<string, string>();
+    expect(seconds(() => { map = resolve({}, A, B).nmap; })).toBeLessThan(20);
+    expect(a.every((id, i) => map.get(String(id)) === String(b[i]))).toBe(true);
+  }), 120_000);
+  it('leaves two structures of 1,200 atoms to be paired by hand, and says so', measured(() => {
+    const { d, a, b, r, A, B } = twoChains(1200);
     let pairs = -1;
     expect(seconds(() => { pairs = resolve({ pairs: [[String(a[0]), String(b[0])]] }, A, B).nmap.size; })).toBeLessThan(3);
     expect(pairs).toBe(1);

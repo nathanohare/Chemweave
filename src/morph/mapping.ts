@@ -7,7 +7,7 @@
 import { acetal, acylTransfer, eachToItsOwn, isomersApart } from './condense';
 import { rootedKey } from './kind';
 import { linearSumAssignment } from './assign';
-import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, tooManyToPair, type NodeMap } from './match';
+import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import { orderOf, type MNode, type MScene } from './scene';
 
@@ -337,8 +337,9 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     // Four ways to pair, kept as candidates: position over the whole structure, position per
     // drawn fragment, connectivity grown along the bonds, and connectivity per fragment.
     // Whichever carries the most bonds wins.
+    // (position over structures too large for it is the pairing along the bonds, found once)
     let cands = [
-      matchNodes(P, B, forced),
+      ...(tooManyToPlace(P, B) ? [] : [matchNodes(P, B, forced)]),
       matchConnectivity(P, B, forced),
       matchFragments(P, B, forced),
       matchFragments(P, B, forced, matchConnectivity),

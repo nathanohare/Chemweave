@@ -417,6 +417,7 @@ export function simplifyPath(pts: Vec[], tol: number): Vec[] | null {
   // (one of thousands of curves is tidied a part at a time: a part takes a time that grows as its square)
   if (n > MOST_FITTED) {
     const out = [pts[0]], step = n > 5 * MOST_FITTED ? FITTED_OF_MANY : MOST_FITTED;
+    // bounded: step is 10 or 100
     for (let k = 0; k < n; k += step) { const part = pts.slice(3 * k, 3 * Math.min(n, k + step) + 1); pushAll(out, (simplifyPath(part, tol) ?? part).slice(1)); }
     return out.length < pts.length ? out : null;
   }
