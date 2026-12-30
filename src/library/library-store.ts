@@ -9,7 +9,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getChecked, keepStore, putText, type KeepStore } from '../keep/store';
 import { joinPath } from '../io/workspace-file';
 import { isDeviceName } from '../si/ids';
-import { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary, pruneDeleted, type LibReference, type LibraryData } from './library';
+import { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary, pruneDeleted, stampedAfter, type LibReference, type LibraryData } from './library';
 
 /** Where the library's file and its PDFs are read and written. */
 export interface LibraryPlace {
@@ -328,6 +328,8 @@ async function settles(p: Promise<unknown>, ms: number): Promise<boolean> {
 export class Library {
   private data: LibraryData = emptyLibrary();
   private loading: Promise<void> | null = null;
+  /** Something was changed here. */
+  private wasTouched = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private saving: Promise<void> = Promise.resolve();
   /** The move under way, settled either way (null when none is): a PDF attached meanwhile waits for it. */
@@ -395,12 +397,16 @@ export class Library {
     }
   }
 
-  /** Read it from its place, once (later calls wait for the same read). */
+  /** Read it from its place, once (later calls wait for the same read; after one that failed, as a drive that was away, the next reads again). */
   load(): Promise<void> {
     return (this.loading ??= (async () => {
       try {
-        this.data = await this.readThere();
+        const there = await this.readThere();
+        // (with what was changed here while it was read)
+        this.data = !this.wasTouched ? there : mergeLibraries(there, this.data);
+        if (!this.unsaved) this.problem = '';
       } catch (e) {
+        this.loading = null;
         this.problem = `Your library could not be read: ${e instanceof Error ? e.message : String(e)}`;
       }
       this.tell();
@@ -669,7 +675,8 @@ export class Library {
   change(f: (lib: LibraryData) => LibraryData): void {
     const next = f(this.data);
     if (next === this.data) return;
-    this.data = next;
+    this.wasTouched = true;
+    this.data = stampedAfter(this.data, next);
     this.tell();
     this.later();
   }

@@ -214,7 +214,10 @@ export async function searchFiles(files: { path: string; size: number; modified:
       deps.hit?.(h);
     });
   };
+  let rested = performance.now();
   for (const f of files) {
+    // (files that were read before take no time each, but there may be thousands: the window goes on, and Stop is heard)
+    if (performance.now() - rested > 50) { await new Promise((r) => setTimeout(r)); rested = performance.now(); }
     if (deps.stopped?.()) { out.stopped = true; break; }
     let entry = freshEntry(ix, f);
     // (used now: kept in the index ahead of files not searched lately)

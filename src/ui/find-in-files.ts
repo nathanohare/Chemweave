@@ -64,6 +64,9 @@ export function partialNote(listed: Pick<Listing, 'complete' | 'leftOut'>): stri
   return ` (${why.join(' ') || 'Some files were left out.'})`;
 }
 
+/** How many of the structures found are listed at first, and with each Show More. */
+const ROWS_MORE = 1000;
+
 export class FindInFilesWindow {
   private d: HTMLDialogElement | null = null;
   private folder!: HTMLInputElement;
@@ -125,12 +128,15 @@ export class FindInFilesWindow {
     this.status = el('p', { className: 'muted', role: 'status' });
     this.body = el('tbody');
     const table = el('table', { className: 'refs-table find-table' }, el('thead', {}, el('tr', {}, ...['File', 'Where', 'Number', 'Found', 'Folder'].map((h) => el('th', { textContent: h })))), this.body);
-    // (a double-click is told by the click's count: the list is made again after the first click)
+    // (a double-click is told by the click's count)
     this.body.addEventListener('click', (e) => {
       const tr = (e.target as HTMLElement).closest('tr');
+      if (tr && 'more' in tr.dataset) { this.most += ROWS_MORE; this.fill(); return; }
       if (!tr?.dataset.n) return;
       this.picked = Number(tr.dataset.n);
-      if (e.detail === 2) void this.openPicked(); else this.fill();
+      if (e.detail === 2) { void this.openPicked(); return; }
+      for (const x of this.body.querySelectorAll('tr.picked')) x.classList.remove('picked');
+      tr.classList.add('picked');
     });
     this.go = button('Search', 'Search the folder (Enter)', () => void (this.running ? (this.stop = true) : this.search()), true);
     d.append(
@@ -180,23 +186,31 @@ export class FindInFilesWindow {
     return tr;
   }
 
-  /** How many of the hits have a row in the list now. */
+  /** How many of the hits have a row in the list now, and how many may (a folder can hold a hundred thousand: the last row shows more). */
   private rowsShown = 0;
+  private most = ROWS_MORE;
+  private moreRow(): HTMLTableRowElement[] {
+    const left = this.hits.length - this.most;
+    if (left <= 0) return [];
+    const tr = el('tr', {}, el('td', { colSpan: 5 }, button(`Show More (${left.toLocaleString('en-US')} left)`, 'Show more of the structures found', () => {})));
+    tr.dataset.more = '';
+    return [tr];
+  }
 
   /** Make the whole list again (the selection changed, or the search began or ended). */
   private fill(): void {
-    const rows = this.hits.map((h, i) => this.rowFor(h, i));
+    const rows = this.hits.slice(0, this.most).map((h, i) => this.rowFor(h, i));
     if (!rows.length) rows.push(el('tr', {}, el('td', { colSpan: 5, className: 'muted', textContent: this.running ? 'Searching…' : 'Nothing found yet.' })));
-    this.body.replaceChildren(...rows);
-    this.rowsShown = this.hits.length;
+    this.body.replaceChildren(...rows, ...this.moreRow());
+    this.rowsShown = Math.min(this.most, this.hits.length);
   }
 
   /** While searching: add rows for the hits found since the last paint, leaving the rows already there. */
   private addRows(): void {
-    if (this.rowsShown === this.hits.length) return;
+    if (this.rowsShown === Math.min(this.most, this.hits.length)) return;
     if (this.rowsShown === 0) this.body.replaceChildren(); // ("Searching…")
-    this.body.append(...this.hits.slice(this.rowsShown).map((h, k) => this.rowFor(h, this.rowsShown + k)));
-    this.rowsShown = this.hits.length;
+    this.body.append(...this.hits.slice(this.rowsShown, this.most).map((h, k) => this.rowFor(h, this.rowsShown + k)));
+    this.rowsShown = Math.min(this.most, this.hits.length);
   }
 
   private async openPicked(): Promise<void> {
@@ -254,6 +268,7 @@ export class FindInFilesWindow {
     }
     const mode = this.mode.value as SearchMode;
     this.hits = [];
+    this.most = ROWS_MORE;
     this.picked = -1;
     this.status.textContent = 'Listing the files…';
     this.fill();

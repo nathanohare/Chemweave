@@ -506,6 +506,33 @@ export function mergeLibraries(a0: LibraryData, b0: LibraryData): LibraryData {
   };
 }
 
+/**
+ * The library changed from `was` to `next`, each change stamped later than what it changes: another computer whose clock is ahead
+ * may have stamped that with a time still to come here, and the newer stamp wins as two copies are made one.
+ */
+export function stampedAfter(was: LibraryData, next: LibraryData): LibraryData {
+  let out = next;
+  const deleted = (id: string, at: number): void => { if ((out.deleted[id] ?? -Infinity) < at) out = { ...out, deleted: { ...out.deleted, [id]: at } }; };
+  const later = <T extends Stamped>(old: readonly T[], now: readonly T[]): T[] | null => {
+    if (old === now) return null;
+    const had = new Map(old.map((x) => [x.id, x]));
+    let changed = false;
+    const list = now.map((x) => {
+      const o = had.get(x.id), gone = o || !Object.hasOwn(was.deleted, x.id) ? undefined : was.deleted[x.id];
+      // (a stamp left as it was is no change to the item: a compound seen in one more file)
+      const at = o && o !== x && x.modified < o.modified ? o.modified + 1 : gone !== undefined && gone >= x.modified ? gone + 1 : undefined;
+      if (at === undefined) return x;
+      changed = true;
+      return { ...x, modified: at };
+    });
+    for (const x of now) had.delete(x.id);
+    for (const [id, x] of had) if (Object.hasOwn(next.deleted, id)) deleted(id, x.modified);
+    return changed ? list : null;
+  };
+  const references = later(was.references, next.references), compounds = later(was.compounds, next.compounds), collections = later(was.collections, next.collections);
+  return references || compounds || collections ? { ...out, ...(references ? { references } : {}), ...(compounds ? { compounds } : {}), ...(collections ? { collections } : {}) } : out;
+}
+
 /** Deleted marks older than this are let go (every copy has seen them by then). */
 const FORGET_DELETED_MS = 180 * 24 * 3600 * 1000;
 

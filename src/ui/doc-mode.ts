@@ -161,7 +161,8 @@ import {
   type BreakKind, type DocObject, type DocText, type HeaderFooter, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
 } from '../document/document';
 import { trimEndNewlines } from '../text/space-runs';
-import { pushAll } from '../io/min-max';
+import { maxOf, minOf, pushAll } from '../io/min-max';
+import { hashLong } from '../long-hash';
 
 export interface DocModeHost {
   flash(msg: string, ms?: number): void;
@@ -179,6 +180,8 @@ export interface DocModeHost {
   command(name: string): boolean;
   /** The document changed (for the unsaved mark on its tab). */
   changed(): void;
+  /** The document of a tab that isn't showing changed. */
+  changedBehind?(tab: Tab): void;
   /** Settings ▸ Preferences: offer to make structures figures when a document opens (true unless turned off). */
   offerFigures?(): boolean;
   /** Open the drawing tools on a drawing (null to draw a new one); `done` gets it, or null when cancelled. */
@@ -490,7 +493,7 @@ function pastedTarget(target: number, ids: Map<number, number>, objects: Record<
 }
 
 /** What tells one embedded file from another that has taken its object's number: its name and contents. */
-const heldKey = (e: { name?: string; data: string }): string => `${e.name ?? ''}\n${e.data}`;
+const heldKey = (e: { name?: string; data: string }): string => `${e.name ?? ''}\n${hashLong(e.data)}`;
 
 export class DocumentMode {
   /** The pane being worked in: the document's view, or with View > Document > Split Window, the one clicked last. */
@@ -1743,7 +1746,8 @@ export class DocumentMode {
       ...(this.reading ? { readPage: this.readPage } : {}),
     } satisfies DocPlace;
     this.stopReading();
-    t.document.listener = () => {};
+    // (changed behind another tab, as by an embedded file saved in its program: unsaved all the same)
+    t.document.listener = (kind) => { if (kind === 'text') this.host.changedBehind?.(t); };
     clearTimeout(this.numbersTimer);
     this.numbersTimer = 0;
     this.closeMenu();
@@ -5620,7 +5624,7 @@ export class DocumentMode {
     // (no paragraph there to hold it: it goes back to its own page)
     if (this.paraOnPage(lay, page, d.to.y) < 0) return null;
     const { all, dx: x, dy: y } = this.onPageAt(lay, page, boxes.map((b) => boxOnPage(lay, b, pageOfBox(lay, boxes[0]))).map((b) => ({ ...b, x: b.x + dx, y: b.y + dy })));
-    return { x1: Math.min(...all.map((r) => r.x)) + x, y1: Math.min(...all.map((r) => r.y)) + y, x2: Math.max(...all.map((r) => r.x + r.w)) + x, y2: Math.max(...all.map((r) => r.y + r.h)) + y };
+    return { x1: minOf(all.map((r) => r.x)) + x, y1: minOf(all.map((r) => r.y)) + y, x2: maxOf(all.map((r) => r.x + r.w)) + x, y2: maxOf(all.map((r) => r.y + r.h)) + y };
   }
 
   /** Figures' boxes with their sizes, and how far they move, all together, to be kept on a page (text goes round figures only above the bottom margin). */
@@ -5633,8 +5637,8 @@ export class DocumentMode {
       return [{ ...b, w: boxWidth(o, size.w), h: size.h + t + u, beside: (!fl.yFrom || fl.yFrom === 'para') && (fl.wrap === 'square' || fl.wrap === 'topBottom') }];
     });
     const seen = all.filter((b) => !b.unseen);
-    const x1 = Math.min(...seen.map((b) => b.x)), y1 = Math.min(...seen.map((b) => b.y));
-    const x2 = Math.max(...seen.map((b) => b.x + b.w)), y2 = Math.max(...seen.map((b) => b.y + b.h));
+    const x1 = minOf(seen.map((b) => b.x)), y1 = minOf(seen.map((b) => b.y));
+    const x2 = maxOf(seen.map((b) => b.x + b.w)), y2 = maxOf(seen.map((b) => b.y + b.h));
     const foot = pg.top + pg.setup.h - (seen.some((b) => b.beside) ? pg.setup.bottom : 0);
     return { all, dx: Math.max(pg.x - x1, Math.min(0, pg.x + pg.setup.w - x2)), dy: Math.max(pg.top - y1, Math.min(0, foot - y2)) };
   }
