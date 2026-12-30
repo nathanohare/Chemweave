@@ -18,6 +18,9 @@ const DYNAMIC_FUNCTIONS = new Set(['FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUEN
 /** Functions told by a number, or a text made from one, which cell to take. */
 const PLACES = new Set(['INDEX', 'INDIRECT', 'OFFSET', 'ADDRESS']);
 
+/** Functions whose answer can be a block of cells. */
+const GIVE_BLOCKS = new Set(['INDEX', 'INDIRECT', 'OFFSET', 'CHOOSE', 'IF', 'IFS', 'SWITCH', 'IFERROR', 'IFNA']);
+
 const PAIRED = ['SUMPRODUCT', 'SLOPE', 'INTERCEPT', 'RSQ', 'CORREL', 'STEYX', 'COVAR', 'COVARIANCE.P', 'COVARIANCE.S', 'SUMXMY2', 'SUMX2MY2', 'SUMX2PY2', 'F.TEST', 'FTEST', 'CHISQ.TEST', 'CHITEST', 'MODE', 'LINEST', 'LOGEST'];
 /**
  * Does Excel work out argument k (from 0) of a function as an array, however the formula was
@@ -43,7 +46,11 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
       if (value && !inArray && (n.v.kind !== 'cell' || n.v.spill) && n.i !== undefined) out.push(n.i);
       return;
     // (@ on a block takes one cell of it, as the old way did; what else it stands before is worked out as anywhere: =@SUM(A1:A5*B1:B5))
-    case 'at': if (!old) valueBlocks(n.x, false, out, old, inArray, place, among, names); return;
+    // (in an argument that takes a block, the old way would take all of it: =SUM(@A1:A3))
+    case 'at':
+      if (!old && !value && (n.x.t === 'ref' ? n.x.v.kind !== 'cell' || n.x.v.spill : isBlockName(n.x) || (n.x.t === 'fn' && GIVE_BLOCKS.has(n.x.name)))) out.push(0);
+      if (!old) valueBlocks(n.x, false, out, old, inArray, place, among, names);
+      return;
     case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among, names); return;
     case 'bin': valueBlocks(n.l, true, out, old, inArray, place, among, names); valueBlocks(n.r, true, out, old, inArray, place, among, names); return;
     case 'call': valueBlocks(n.f, false, out, old, false, false, false, names); n.args.forEach((a) => valueBlocks(a, false, out, old, false, false, false, names)); return;
@@ -116,7 +123,8 @@ export function isDynamicWith(text: string, names: ReadonlySet<string> | undefin
   if (!toks) return false;
   if (toks.all.some((t) => (t.t === 'fn' && DYNAMIC_FUNCTIONS.has(t.v)) || (t.t === 'ref' && t.v.spill))) return true;
   const t = tree(text);
-  if (!t) return false;
+  // (one this program can't take apart, a union in brackets say, may have its @ on a block)
+  if (!t) return toks.all.some((k, i, all) => k.t === 'op' && k.v === '@' && signAt(all, i, 0, all.length));
   const marks: number[] = [];
   valueBlocks(t, true, marks, false, false, false, false, names);
   return marks.length > 0;
@@ -248,21 +256,27 @@ export function fileFormula(text: string, dynamic: boolean, /** Excel's own func
   let bound: Set<number>;
   try { bound = boundTokens(all, (n) => BUILT_IN.has(n) || !!excelOnly?.has(n)); } catch { bound = new Set(); }
   // (nor is one with brackets nested too deep to write)
-  try { return written(all, 0, all.length, dynamic, bound); } catch { return asTyped(); }
+  try { return written(all, 0, all.length, dynamic, bound, closings(all)); } catch { return asTyped(); }
 }
 
+/** Each ( and { with the place of its ) or }. */
+function closings(all: Token[]): Map<number, number> {
+  const out = new Map<number, number>(), round: number[] = [], curly: number[] = [];
+  all.forEach((k, i) => {
+    if (k.t === '(') round.push(i); else if (k.t === '{') curly.push(i);
+    else if (k.t === ')' || k.t === '}') { const from = (k.t === ')' ? round : curly).pop(); if (from !== undefined) out.set(from, i); }
+  });
+  return out;
+}
+
+/** The most @ one inside another that are written: far more than Excel's 64 levels. */
+const DEEPEST = 256;
+
 /** End index (inclusive) of the operand of @ starting at token j, and whether it is one bare (...) group. A % after it is of @'s one value (@A1:A3% is SINGLE(A1:A3)%), unless a sign comes first (@-A1%). */
-function operandEnd(all: Token[], j: number, hi: number): { end: number; grouped: boolean } {
+function operandEnd(all: Token[], j: number, hi: number, closing: ReadonlyMap<number, number>): { end: number; grouped: boolean } {
   const skipWs = (k: number) => { while (k < hi && all[k].t === 'ws') k++; return k; };
   const isOp = (tok: Token | undefined, ops: string): boolean => tok?.t === 'op' && ops.includes(tok.v);
-  const match = (k: number, open: string, close: string): number => {
-    let depth = 0;
-    for (let p = k; p < hi; p++) {
-      if (all[p].t === open) depth++;
-      else if (all[p].t === close && --depth === 0) return p;
-    }
-    return k;
-  };
+  const match = (k: number): number => { const p = closing.get(k); return p !== undefined && p < hi ? p : k; };
   let cur = skipWs(j);
   let signed = false;
   while (cur < hi && isOp(all[cur], '-+@')) {
@@ -274,16 +288,16 @@ function operandEnd(all: Token[], j: number, hi: number): { end: number; grouped
   let end = cur;
   if (nx.t === 'fn') {
     const lp = skipWs(cur + 1);
-    if (lp < hi && all[lp].t === '(') end = match(lp, '(', ')');
+    if (lp < hi && all[lp].t === '(') end = match(lp);
   } else if (nx.t === '(') {
-    end = match(cur, '(', ')');
+    end = match(cur);
   } else if (nx.t === '{') {
-    end = match(cur, '{', '}');
+    end = match(cur);
   }
   let grouped = cur === j && nx.t === '(' && end > j;
   for (;;) {
     const next = skipWs(end + 1);
-    if (next < hi && all[next].t === '(' && (nx.t === 'fn' || nx.t === '(')) { end = match(next, '(', ')'); grouped = false; continue; }
+    if (next < hi && all[next].t === '(' && (nx.t === 'fn' || nx.t === '(')) { end = match(next); grouped = false; continue; }
     if (signed && next < hi && isOp(all[next], '%')) { end = next; grouped = false; continue; }
     break;
   }
@@ -301,7 +315,8 @@ function signAt(all: Token[], i: number, lo: number, hi: number): boolean {
 }
 
 /** Tokens lo to hi of a formula as Excel saves them (fileFormula); `bound`: LET's and LAMBDA's names among them. */
-function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: ReadonlySet<number>): string {
+function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: ReadonlySet<number>, closing: ReadonlyMap<number, number>, deep = 0): string {
+  if (deep > DEEPEST) throw new Error('nested too deep');
   const out: string[] = [];
   for (let i = lo; i < hi; i++) {
     const tok = all[i];
@@ -312,12 +327,12 @@ function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: 
       // bracketed expression, unary +/-/@, or function call with any postfix call), not to a % after it
       let j = i + 1;
       while (j < hi && all[j]?.t === 'ws') j++;
-      const { end, grouped } = operandEnd(all, j, hi);
+      const { end, grouped } = operandEnd(all, j, hi, closing);
       // (@ on brackets, as SINGLE(x) is read back as @(x): SINGLE's own brackets are enough, so a
       // save doesn't add a pair each time; not round a union, A1,B1, which they would make two arguments)
       const group = grouped ? all.slice(j + 1, end) : null;
       const union = !!group && topLevelComma(group);
-      out.push('_xlfn.SINGLE(' + (group && !union ? written(all, j + 1, end, dynamic, bound) : written(all, j, end + 1, dynamic, bound)) + ')');
+      out.push('_xlfn.SINGLE(' + (group && !union ? written(all, j + 1, end, dynamic, bound, closing, deep + 1) : written(all, j, end + 1, dynamic, bound, closing, deep + 1)) + ')');
       i = end;
       continue;
     }

@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { strToU8 } from 'fflate';
 import { WhatsNewWindow } from '../src/ui/whats-new-window';
-import { parseRf } from '../src/si/si-import';
+import { newCompound, parseData, parseRf } from '../src/si/si-import';
 import { readDocumentFile } from '../src/io/doc-files';
 import { isRtf } from '../src/io/doc-sniff';
 import { readOdt, zipFiles } from '../src/io/odt';
@@ -52,6 +52,13 @@ describe('An Rf value', () => {
   });
   it('leaves what follows it alone when that is no stain', () => {
     for (const t of ['UV (MeOH) λmax 254 nm', 'UV-Vis (CH2Cl2): λmax = 350 nm.', 'uvula']) expect(parseRf(`Rf = 0.35; ${t}`), t).toEqual({ value: '0.35' });
+    expect(parseRf('Rf = 0.35 (hexanes), UV/KMnO4.')).toEqual({ value: '0.35', eluent: 'hexanes', visualization: 'UV/KMnO4' });
+    expect(parseRf('Rf = 0.35 (hexanes); UV 254/366 nm')).toEqual({ value: '0.35', eluent: 'hexanes', visualization: 'UV 254/366 nm' });
+    // (what no box holds is shown with the unrecognized text)
+    const read = (t: string) => { const c = newCompound('1', 'x'); parseData(t, c); return [c.values.rf, c.unrecognised]; };
+    expect(read('Rf = 0.35 (hexanes); UV–vis (MeOH) λmax = 350 nm.')).toEqual([{ value: '0.35', eluent: 'hexanes' }, ['UV–vis (MeOH) λmax = 350 nm']]);
+    expect(read('Rf = 0.35 (hexanes), UV, KMnO4, blue spot.')).toEqual([{ value: '0.35', eluent: 'hexanes', visualization: 'UV, KMnO4' }, ['blue spot']]);
+    expect(read('Rf = 0.35 (hexanes), UV.')).toEqual([{ value: '0.35', eluent: 'hexanes', visualization: 'UV' }, []]);
     expect(parseRf('Rf = 0.35; UV. Colorless oil.')).toEqual({ value: '0.35', visualization: 'UV' });
     expect(parseRf('Rf = 0.35 (hexanes), visualized under UV, white solid')).toEqual({ value: '0.35', eluent: 'hexanes', visualization: 'UV' });
   });

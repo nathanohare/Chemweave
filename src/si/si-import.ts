@@ -1006,14 +1006,17 @@ const STAINS = rx('^(?:UV.*|KMnO.*|(?:CAM|PMA|p-?anisaldehyde|anisaldehyde|vanil
 const UV_LIGHT = rx('^UV(?:[ -]?(?:light|lamp|active))?[ –—-]{0,3}(?:at )?(?:\\(?\\d{3}(?:(?:/| and )\\d{3})?(?: ?nm)?\\)?)?$', 'i');
 /** What a list of stains can begin with ("visualized with UV"). */
 const SEEN_WITH = rx('^(?:and )?(?:then )?(?:(?:visuali[sz](?:ed|ation)|stained|stain(?=:)|detected|detection)\\s*:?\\s*(?:(?:with|by|under|using|in)\\s+)?(?:an? |the )?)?', 'i');
-/** What joins two stains named together ("UV and KMnO4", "UV + CAM"). */
-const TWO_STAINS = rx(' (?:and|then|&|\\+) ');
+/** What joins two stains named together ("UV and KMnO4", "UV + CAM", "UV/KMnO4"; not the wavelengths of "254/366 nm"). */
+const TWO_STAINS = rx(' (?:and|then|&|\\+) | ?/ ?(?=[A-Za-z])');
 
-export function parseRf(textIn: string): Values {
+export const parseRf = (text: string): Values => readRf(text).value;
+
+/** An Rf value with its eluent and stains, and what stands after them, which no box holds. */
+function readRf(textIn: string): { value: Values; left: string } {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
   const text = oneSpace(textIn);
   const m = search(rx('R\\s?f\\s*(?:value)?\\s*[=:]?\\s*(?P<v>\\d?\\.\\d+|\\d(?:\\.\\d+)?)'), text);
-  if (!m) return {};
+  if (!m) return { value: {}, left: '' };
   const value: Values = { value: m.group('v') };
   const after = lstrip(text.slice(m.end));
   const [inside, end] = paren(after, 0);
@@ -1030,14 +1033,16 @@ export function parseRf(textIn: string): Values {
   }
   // the stains may follow the parentheses: "(100% Et2O), UV – 254 nm, KMnO4 stain"
   // (or the value itself: "Rf = 0.35; UV"), up to the end of the sentence or the first thing that is no stain
-  const tail = split(rx('\\. '), strip(inside ? after.slice(end) : after, ' ,;.'))[0];
+  const rest = strip(inside ? after.slice(end) : after, ' ,;.'), tail = split(rx('\\. '), rest)[0];
+  let read = 0;
   for (const part of tail ? split(rx('[,;]\\s*'), tail) : []) {
     const stain = stainOf(strip(part, ' .'), true);
     if (stain === null) break;
     vis.push(stain);
+    read = rest.indexOf(part, read) + part.length;
   }
   if (vis.length) value.visualization = [...new Set(vis)].join(', ');
-  return value;
+  return { value, left: strip(rest.slice(read), ' ,;.') };
 }
 
 const STEPS = rx('^\\s*(?:over|in|for)\\s+(?:\\w+|\\d+)\\s+steps?\\b', 'i');
@@ -2040,6 +2045,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     values[kind] = value;
     // (what was read of it is kept; what no box holds is shown with the unrecognized text)
     if (own && dr) pushAll(into.unrecognised, dr.left ? [...own.parts, dr.left] : own.parts);
+    if (kind === 'rf') { const { left } = readRf(piece); if (left) into.unrecognised.push(left); }
     if (kind === 'mp') { const { left } = readMp(piece); if (left) into.unrecognised.push(left); }
     if (kind === 'rotation') {
       rotationText.set(value, piece);
