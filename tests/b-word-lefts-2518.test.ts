@@ -11,6 +11,7 @@ import { DocLayouter } from '../src/document/doc-layout';
 import { fieldTexts, newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
 import { decideEverywhere, revText } from '../src/document/revisions';
 import { mergeBlock, otherChar, tableToText, textToTable } from '../src/document/table-convert';
+import { tablesApart } from '../src/document/split-tables';
 import * as rt from '../src/richtext';
 import type { ParaStyle, TableCell, TableData, TextRun } from '../src/model';
 
@@ -129,5 +130,20 @@ describe('a Reference to words that hold another to a paragraph with a table in 
     const last = whole.replace(/\s+/g, ' ');
     expect(said(part(await writeDocx(t(), deps as never), 'word/document.xml'))).toMatch(/or see before after$/);
     expect(said(part(await writeOdt(t()), 'content.xml')).endsWith(last)).toBe(true);
+  });
+});
+
+describe('a paragraph split at a table, with very many bookmarks and fields in it', () => {
+  it('is saved in room and time that grow with them, not with their square', async () => {
+    const N = 20_000, runs: TextRun[] = [{ text: 'a ' }, objectRun(0)], objects: Record<number, unknown> = { 0: table([[{ runs: [{ text: 'cell' }] }]]) };
+    for (let i = 1; i <= N; i++) { runs.push(objectRun(i)); objects[i] = { kind: 'field', code: 'page' }; }
+    runs.push({ text: '\n' });
+    for (let i = 1; i <= N; i++) { runs.push(objectRun(N + i)); objects[N + i] = ref(`m${i}`); }
+    const t = make(runs, [{ marks: Array.from({ length: N }, (_, i) => `m${i + 1}`) }, {}], objects);
+    // (a stand-in for what the fields say: working that out is not what is measured)
+    const texts = new Map(Array.from({ length: N }, (_, i) => [N + 1 + i, 'words']));
+    const start = performance.now(), got = tablesApart(t, false, () => texts);
+    expect(got.refs?.size).toBe(N);
+    expect(performance.now() - start).toBeLessThan(1500);
   });
 });
