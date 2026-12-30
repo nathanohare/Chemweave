@@ -61,6 +61,7 @@ import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles, type SpeciesSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
 import { captionSpecies, placeSpecies, stepMembers } from '../chem/species';
+import { makePin, shapeAxis } from '../chem/pins';
 import { smilesMolfile } from '../chem/molfile';
 import { hasStereoGroups, smilesOfPolymer } from '../chem/polymer-smiles';
 import { drawingSpecies, molfileToSave, queryNotes, writeMolFile } from './chem-formats';
@@ -193,6 +194,7 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', 
       // a ring fill sits on the new copies of its ring's atoms
       const ring = rest.ring?.map((a) => ids.get(a));
       if (rest.ring) rest.ring = ring!.every((a) => a !== undefined) ? (ring as number[]) : undefined;
+      const onCopy = rest.pin?.on === 'atom' ? ids.get(rest.pin.ref[0]) : undefined;
       if (rest.pin) {
         const ref = rest.pin.ref.map((x) => ids.get(x));
         // (where it was put goes with it, so it isn't taken as moved by hand: review F1d-R03)
@@ -200,6 +202,8 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', 
       }
       if (rest.poly) rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
       const ns = doc.addShape({ ...rest, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
+      // (its atom copied without the neighbours its place was told by: stuck to the atom as it is now)
+      if (onCopy !== undefined && !rest.pin && !s.orb?.pi) doc.updateShape(ns.id, { pin: makePin(doc, 'atom', [onCopy], { x: (ns.x1 + ns.x2) / 2, y: (ns.y1 + ns.y2) / 2 }, shapeAxis(ns)) ?? undefined });
       maps.shapes.set(sid, ns.id);
       sel.shapes.add(ns.id);
     }

@@ -313,15 +313,32 @@ export function signsOf(doc: Doc, atoms: ReadonlySet<number>): number[] {
   return out;
 }
 
-/** The marks stuck to these atoms that go where the atoms go, when they are deleted or copied: their signs (signsOf), lone pairs, radical dots and orbitals. */
-export function marksOf(doc: Doc, atoms: ReadonlySet<number>): number[] {
+/** Lone pairs and radical dots: symbols that say what is on an atom, and go with it. */
+const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'RadicalCation', 'RadicalAnion']);
+
+/** The lone pairs and radical dots stuck to these atoms (or between two of them), and the signs of their hidden charges: what a copy of the atoms takes along. */
+export function electronsWith(doc: Doc, atoms: ReadonlySet<number>): number[] {
   const out = new Set(signsOf(doc, atoms));
-  for (const s of doc.shapes.values()) if (s.pin?.on === 'atom' && atoms.has(s.pin.ref[0]) && ((s.kind === 'symbol' && ON_ATOM.has(s.symbol ?? '')) || isOrbitalPart(s))) out.add(s.id);
+  for (const s of doc.shapes.values()) if (s.kind === 'symbol' && ON_ATOM.has(s.symbol ?? '') && s.pin && pinAtoms(s.pin).every((id) => atoms.has(id))) out.add(s.id);
   return [...out];
 }
 
-/** Symbols that sit on an atom and go with it. */
-const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'RadicalCation', 'RadicalAnion', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
+/**
+ * The marks stuck to these atoms that go when the atoms are deleted: electronsWith, circled signs and orbitals. (A plain + beside an atom
+ * with no charge may be a reaction's: it stays.) An orbital over several atoms goes only with the last of them: with fewer it is worked out again for
+ * the atoms left (followOrbitals).
+ */
+export function marksOf(doc: Doc, atoms: ReadonlySet<number>): number[] {
+  const out = new Set(electronsWith(doc, atoms)), whole = new Map<number, number[] | null>();
+  for (const s of doc.shapes.values()) {
+    if (s.orb?.pi && s.orb.id !== undefined) {
+      const on = whole.get(s.orb.id);
+      if (on !== null) whole.set(s.orb.id, s.pin && !pinAtoms(s.pin).every((id) => atoms.has(id)) ? null : [...(on ?? []), s.id]);
+    } else if (s.pin && !s.orb?.pi && pinAtoms(s.pin).every((id) => atoms.has(id)) && (isOrbitalPart(s) || (s.kind === 'symbol' && /^Circle(?:Plus|Minus)$/.test(s.symbol ?? '')))) out.add(s.id);
+  }
+  for (const ids of whole.values()) if (ids?.some((id) => doc.shapes.get(id)!.pin)) for (const id of ids) out.add(id);
+  return [...out];
+}
 
 /**
  * The atom a symbol not stuck to any sits on: the nearest within most of a bond length (not a

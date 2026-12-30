@@ -3,8 +3,9 @@
 // Marks on an atom that is deleted or copied, charges in numbered repeat groups in a Stoichiometry Table, and hydrogen
 // bonds to small molecules typed by their formulas.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { factIndexOfSets } from '../src/cli/ops';
-import { makePin } from '../src/chem/pins';
+import { structureRemover } from '../src/chem/move-structure';
+import { makePin, marksOf } from '../src/chem/pins';
+import { insertDrawing } from '../src/io/clipboard';
 import { putOrbital } from '../src/chem/orbitals';
 import { contactAtom, isLoneCompound, readSpecies } from '../src/chem/species';
 import { stoichRows, type StoichAnalyze } from '../src/chem/stoich-rows';
@@ -14,6 +15,8 @@ import { extractDrawing } from '../src/io/extract-drawing';
 import { Doc, type Shape } from '../src/model';
 import { bracketsAround } from '../src/objects';
 import { Renderer } from '../src/render/renderer';
+import { addPi } from './orbital-kit';
+import { factIndexOfSets } from '../src/cli/ops';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 window.requestAnimationFrame = () => 0;
@@ -30,6 +33,14 @@ beforeAll(() => {
 afterEach(() => { document.body.innerHTML = ''; });
 
 const emptySel = () => ({ atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() });
+/** An editor of a drawing. */
+function editorOf(doc: Doc) {
+  const host = document.createElement('div'), scene = document.createElement('canvas'), overlay = document.createElement('canvas');
+  host.append(scene, overlay);
+  document.body.append(host);
+  return new Editor(doc, new Renderer(scene, overlay), host);
+}
+
 /** An oxygen with a lone pair, a radical dot, a circled plus and a p orbital, on a carbon with a lone pair of its own. */
 function marked() {
   const doc = new Doc(), L = doc.style.bondLength;
@@ -39,13 +50,10 @@ function marked() {
     o = doc.addAtom(100, 100, 8).id; c = doc.addAtom(100 + L, 100, 7).id;
     bond = doc.addBond(o, c, 1).id;
     for (const symbol of ['LonePair', 'Electron', 'CirclePlus']) mark(o, symbol);
-    putOrbital(doc, { kind: 'p' } as Parameters<typeof putOrbital>[1], { x: 100, y: 100 }, o);
+    putOrbital(doc, { kind: 'p', look: 'shaded', angle: 90, size: 20 }, { x: 100, y: 100 }, o);
     mark(c, 'LonePair');
   });
-  const host = document.createElement('div'), scene = document.createElement('canvas'), overlay = document.createElement('canvas');
-  host.append(scene, overlay);
-  document.body.append(host);
-  const editor = new Editor(doc, new Renderer(scene, overlay), host);
+  const editor = editorOf(doc);
   return { doc, editor, o, c, bond, on: (id: number) => [...doc.shapes.values()].filter((s) => s.pin?.ref[0] === id).length };
 }
 
@@ -67,12 +75,59 @@ describe('marks on an atom', () => {
     doc.edit('Erase', () => (editor as unknown as { erase(h: { kind: 'atom'; id: number }): void }).erase({ kind: 'atom', id: o }));
     expect(doc.shapes.size).toBe(all - his);
   });
-  it('a copy of the atom has them', () => {
-    const { doc, o, c, bond, on } = marked();
+  it('a copy of the atom has its lone pair and dot, and what Cut takes away it copies', () => {
+    const { doc, editor, o, c, bond, on } = marked();
     const copy = (ids: number[], bonds: number[] = []) => extractDrawing(doc, { ...emptySel(), atoms: new Set(ids), bonds: new Set(bonds) }).shapes.size;
-    expect(copy([o])).toBe(on(o));
+    expect(copy([o])).toBe(2);
     expect(copy([c])).toBe(1);
-    expect(copy([o, c], [bond])).toBe(on(o) + 1);
+    expect(copy([o, c], [bond])).toBe(3);
+    editor.sel = { ...emptySel(), atoms: new Set([o]) };
+    expect(editor.cutTargets().took.shapes.size).toBe(on(o));
+  });
+  it('stuck to the atom again where they are pasted, without the neighbor their place was told by', () => {
+    const { doc, editor, o } = marked(), out = new Doc();
+    editor.sel = { ...emptySel(), atoms: new Set([o]) };
+    insertDrawing(out, extractDrawing(doc, editor.cutTargets().took), { x: 300, y: 300 });
+    const id = [...out.atoms.keys()][0], n = out.shapes.size;
+    expect(n).toBeGreaterThan(3);
+    expect([...out.shapes.values()].filter((s) => s.pin?.ref[0] === id)).toHaveLength(n);
+    out.edit('Delete', () => { for (const s of marksOf(out, new Set([id]))) out.removeShape(s); });
+    expect(out.shapes.size).toBe(0);
+  });
+  it('Clear takes them with a bare carbon, and so does taking a structure out of a reaction', () => {
+    const doc = new Doc();
+    const id = doc.edit('Draw', () => { const a = doc.addAtom(100, 100, 6).id; doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: 98, y1: 92, x2: 102, y2: 92, pin: makePin(doc, 'atom', [a], { x: 100, y: 92 }) ?? undefined } as Omit<Shape, 'id'>); return a; });
+    const kept = doc.contents(), editor = editorOf(doc);
+    editor.atomKey(id, 'clear');
+    expect([doc.atoms.size, doc.shapes.size]).toEqual([0, 0]);
+    const other = new Doc();
+    other.restoreContents(kept);
+    other.edit('Remove', () => { structureRemover(other)([...other.atoms.keys()]); });
+    expect([other.atoms.size, other.shapes.size]).toEqual([0, 0]);
+  });
+  it('a plain + beside an atom with no charge stays', () => {
+    const doc = new Doc();
+    const id = doc.edit('Draw', () => { const a = doc.addAtom(100, 100, 6).id; doc.addShape({ kind: 'symbol', symbol: 'Plus', x1: 108, y1: 88, x2: 114, y2: 94, pin: makePin(doc, 'atom', [a], { x: 111, y: 91 }) ?? undefined } as Omit<Shape, 'id'>); return a; });
+    expect(marksOf(doc, new Set([id]))).toEqual([]);
+  });
+  it('a π orbital is worked out again for the atoms left, and goes with the last of them', () => {
+    // butadiene and allyl: E. Hückel, Z. Phys. 1931, 70, 204. The two atoms of ethylene have 1/√2 each
+    const doc = new Doc(), L = doc.style.bondLength;
+    const ids = doc.edit('Draw', () => {
+      const a = [0, 1, 2, 3].map((i) => doc.addAtom(100 + i * L * 0.866, i % 2 ? 100 - L / 2 : 100, 6).id);
+      doc.addBond(a[0], a[1], 2); doc.addBond(a[1], a[2], 1); doc.addBond(a[2], a[3], 2);
+      return a;
+    });
+    addPi(doc, ids);
+    const on = () => new Set([...doc.shapes.values()].filter((s) => s.orb?.pi && s.pin).map((s) => s.pin!.ref[0]));
+    expect(on().size).toBe(4);
+    const editor = editorOf(doc);
+    editor.sel = { ...emptySel(), atoms: new Set([ids[0]]) };
+    editor.deleteSelection();
+    expect(on()).toEqual(new Set([ids[2], ids[3]]));
+    editor.sel = { ...emptySel(), atoms: new Set(ids.slice(1)), bonds: new Set(doc.bonds.keys()) };
+    editor.deleteSelection();
+    expect(doc.shapes.size).toBe(0);
   });
 });
 
@@ -80,23 +135,30 @@ describe('charges and hydrogen bonds', () => {
   it('a Stoichiometry Table counts a charge once for each unit of a numbered repeat group', async () => {
     // ⁻O–[CH2–NH2⁺]2–CH3 is a cation, though the unit drawn and its end cancel: with a methane beside it, one row, not two molecules
     const analyze: StoichAnalyze = async (mols) => ({ results: mols.map(() => ({ formula: 'read', mw: 1 })) });
-    const rows = async (repeat: string) => {
+    const chain = (repeat: string, beside: [number, { charge?: number }]) => {
       const d = new Doc(), atoms: number[] = [];
       d.edit('Draw', () => {
         const a = [0, 1, 2, 3].map((i) => d.addAtom(100 + i * 12.47, i % 2 ? 92.8 : 100, i === 2 ? 7 : i ? 6 : 8, i === 2 ? { charge: 1 } : i ? {} : { charge: -1 }));
         for (let i = 0; i < 3; i++) d.addBond(a[i].id, a[i + 1].id, 1);
         const [l, r] = bracketsAround({ x1: 106, y1: 84, x2: 131, y2: 108 }, 'square');
         d.addShape({ ...l, grp: 1 }); d.addShape({ ...r, grp: 1, repeat });
-        atoms.push(...a.map((x) => x.id), d.addAtom(200, 100, 6).id);
+        atoms.push(...a.map((x) => x.id), d.addAtom(200, 100, ...beside).id);
       });
+      return { d, atoms };
+    };
+    const rows = async (repeat: string) => {
+      const { d, atoms } = chain(repeat, [6, {}]);
       return (await stoichRows(d, [{ role: 'Reactant', atoms, species: [] } as unknown as Parameters<typeof stoichRows>[1][number]], analyze)).length;
     };
     expect(await rows('2')).toBe(1);
     expect(await rows('1')).toBe(2);
-    expect(factIndexOfSets(new Doc())).toEqual([]);
+    // (grouped with a chloride, the chain has the pair's values: it is the cation)
+    const { d, atoms } = chain('2', [17, { charge: -1 }]);
+    d.edit('Group', () => { for (const id of atoms) d.updateAtom(id, { grp: 5 }); });
+    expect(factIndexOfSets(d)).toEqual([0, -1]);
   });
   // The atoms that take a hydrogen bond, an oxygen of C=O and of NO2 and the nitrogen of an amine: M. H. Abraham et al., J. Chem. Soc., Perkin Trans. 2 1990, 521
-  it.each([['CH3NO2', 8], ['CH3CHO', 8], ['PhCHO', 8], ['CH3NH2', 7], ['HCONH2', 8], ['CH3COCH3', 8], ['(CH3)2CO', 8]])('a hydrogen bond to a typed %s is on the atom that takes it', (label, z) => {
+  it.each([['CH3NO2', 8], ['CH3CHO', 8], ['PhCHO', 8], ['CH3NH2', 7], ['HCONH2', 8], ['CH3COCH3', 8], ['(CH3)2CO', 8], ['PhNO2', 8], ['HCHO', 8], ['EtCHO', 8], ['CH3CONH2', 8], ['PhCOCH3', 8], ['CH3COPh', 8]])('a hydrogen bond to a typed %s is on the atom that takes it', (label, z) => {
     const read = readSpecies(label)!;
     expect(read.graph.atoms[contactAtom(label, read.graph)].z).toBe(z);
     const d = new Doc();

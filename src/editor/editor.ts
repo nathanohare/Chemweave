@@ -9212,6 +9212,7 @@ export class Editor {
       const SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus', 'RadicalCation', 'RadicalAnion', 'Electron', 'LonePair', 'LonePairBar'];
       const gone = new Set<number>();
       for (const id of ids) { const a = doc.atoms.get(id); if (a) for (const s of ownSymbols(doc, a, SIGNS)) gone.add(s.id); }
+      for (const id of marksOf(doc, new Set(ids))) gone.add(id);
       for (const id of gone) doc.removeShape(id);
       for (const id of ids) doc.removeAtom(id);
       // the group's SMILES holds the first atom's charge and isotope already, so the atom keeps
@@ -10426,7 +10427,11 @@ export class Editor {
           ];
           for (const sh of signs) doc.removeShape(sh.id);
           if (a.label || a.z !== 6 || a.charge || a.attach || a.radical || a.isotope) doc.updateAtom(id, { label: null, z: 6, charge: 0, hideCharge: undefined, isotope: 0, fileLabel: false, attach: undefined, attachNum: undefined, group: undefined, radical: undefined, hByRule: undefined });
-          else doc.removeAtom(id);
+          else {
+            // (with its lone pairs and orbitals, as Delete takes them)
+            for (const mark of marksOf(doc, new Set([id]))) doc.removeShape(mark);
+            doc.removeAtom(id);
+          }
         });
         break;
       default: return false;

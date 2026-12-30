@@ -15,7 +15,7 @@ import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { minOf, pushAll } from './min-max';
-import { marksOf } from '../chem/pins';
+import { electronsWith } from '../chem/pins';
 import { keptRepeatGroups, visibleRepeatGroups, type RepeatGroup } from '../chem/polymer';
 import { flagEachPart, flagOwners } from '../chem/chiral-flag';
 import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
@@ -344,8 +344,8 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   if (sel) for (const id of ligandBrackets(doc, atoms)) shapes.add(id);
   if (sel && !leftOut?.size) for (const id of ligandFlags(doc, atoms)) shapes.add(id);
   // and the signs that show its atoms' charges, however far from them they were moved: an atom whose charge is
-  // hidden would be a cation with nothing to say so; its lone pairs, radical dots and orbitals too
-  if (sel) for (const id of marksOf(doc, atoms)) shapes.add(id);
+  // hidden would be a cation with nothing to say so; its lone pairs and radical dots too
+  if (sel) for (const id of electronsWith(doc, atoms)) shapes.add(id);
   const captions = new Set<number>(sel ? sel.captions : doc.captions.keys());
   // and the brackets, charge and δ• of a resonance hybrid
   if (sel) { const own = hybridPartsOf(doc, atoms); for (const id of own.captions) captions.add(id); for (const id of own.shapes) shapes.add(id); }
