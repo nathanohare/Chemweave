@@ -852,7 +852,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       }
     }
     for (const m of pendingMulti.splice(0)) {
-      const atoms = m.ids.map((x) => nodeIds.get(x)).filter((x): x is number => x !== undefined);
+      // (each once, and never another such point, which only a damaged file names: see Doc.updateAtom)
+      const atoms = [...new Set(m.ids.map((x) => nodeIds.get(x)).filter((x): x is number => x !== undefined && !doc.atoms.get(x)?.multi))];
       // (one that can't be shown is no atom of the drawing: it stays in the file as it is)
       if (atoms.length >= 2) { from('a', m.id, m.el); doc.updateAtom(m.id, { multi: atoms }); if (doc.atoms.get(m.id)!.variable) variables.push({ ...m, ring: ringFromTag(m.el, nodeIds) }); }
       else { doc.removeAtom(m.id); nodeIds.delete(m.key); skip('multicenter attachment without its atoms'); }
@@ -1967,19 +1968,24 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           // pictures: ChemDraw keeps a PNG copy of each (with Windows metafiles beside it)
           const bb = pts(ch.getAttribute('BoundingBox'));
           if (bb.length === 4) {
-            const pic = opts.pictures === false ? null : pictureOf(ch, pictureBudget);
             // the picture's other settings, and whether ChemDraw still holds the picture written
             // for its chart, equation or crystal structure (else the picture ChemDraw has wins)
             let extra: Partial<Shape> = {};
-            let trusted = true;
+            let trusted = true, px: Shape['px'];
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === PICTURE_TAG)?.getAttribute('Value');
               const got = tag ? JSON.parse(tag) as Record<string, unknown> : null;
               if (got) {
                 trusted = sameSeen(got.seen, pictureSeen(ch));
                 extra = pictureSettings(got);
+                const size = got.px as { w?: unknown; h?: unknown } | undefined, long = (v: unknown): v is number => typeof v === 'number' && v > 0 && v < 1e6;
+                if (long(size?.w) && long(size?.h)) px = { w: size.w, h: size.h };
               }
             } catch { extra = {}; }
+            // (its own data where the file could only hold a gray box for it, unless another picture has taken the box's place since)
+            const data = trusted ? kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === KEPT_PICTURE_TAG)?.getAttribute('Value') : null;
+            const pic = opts.pictures === false ? null : pictureOf(ch, pictureBudget, data);
+            if (px && data && pic?.src === data) pic.px = px;
             // (the data of a chart or equation saved here, each part of it sound; else it is the picture alone, and that is said)
             const kept = <T>(name: string, sound: (got: T) => boolean): T | undefined => {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === name)?.getAttribute('Value') ?? null;
@@ -2959,7 +2965,8 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
   if (typeof saved !== 'object' || Array.isArray(saved)) return null;
   const out: Record<string, unknown> = {};
   for (const [k, read] of Object.entries(saved)) {
-    if (k === 'id') continue;
+    // (nor its group: the group elements round it say that, and one ungrouped in ChemDraw has none)
+    if (k === 'id' || k === 'grp' || k === 'grpPath') continue;
     // (what an energy diagram's pathways are measured from is left out when it isn't sound, and the diagram kept)
     const v = k === 'energy' ? soundEnergyZeros(read) : read;
     if (k === 'smart') {
@@ -3296,6 +3303,10 @@ export function sameSeen(was: unknown, now: ReturnType<typeof pictureSeen>): boo
 export const ALT_TAG = 'Chem Illustrator alt text';
 /** A picture that is a lab figure (a crystal structure): its data, so it opens in its window again. */
 export const PLATE_TAG = 'Chem Illustrator lab figure';
+/** A picture's own data (a data URL), kept where no picture ChemDraw shows could be made of it (a TIFF): a gray box is beside it. */
+export const KEPT_PICTURE_TAG = 'Chem Illustrator picture data';
+/** A picture's data URL, as that tag keeps it: an image, or bytes of a kind that isn't known. */
+export const PICTURE_DATA = /^data:(?:image\/|application\/octet-stream[;,])/i;
 export const OWN_PICTURE = 'ChemIllustratorPicture';
 export const OWN_CROP = 'ChemIllustratorCrop';
 
@@ -3306,16 +3317,18 @@ const HEX = (() => {
   return t;
 })();
 
-/** The picture in a ChemDraw embedded object, when there is one this program can show. */
-function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: number; h: number }; crop: Shape['crop'] | null } | null {
-  const own = el.getAttribute(OWN_PICTURE);
+/** The picture in a ChemDraw embedded object, when there is one this program can show or keeps there itself (`kept`, KEPT_PICTURE_TAG). */
+function pictureOf(el: Element, budget: UnpackBudget, kept?: string | null): { src: string; px: { w: number; h: number }; crop: Shape['crop'] | null } | null {
+  const own = el.getAttribute(OWN_PICTURE) ?? kept;
   const c = pts(el.getAttribute(OWN_CROP));
   const crop = c.length === 4 && c.every(Number.isFinite) ? { l: c[0], t: c[1], r: c[2], b: c[3] } : null;
-  if (own?.startsWith('data:image/')) {
+  if (own && PICTURE_DATA.test(own)) {
     try {
       const { mime, bytes } = fromDataUrl(own);
       return { src: own, px: imageSize(bytes, mime) ?? { w: 100, h: 100 }, crop };
     } catch {
+      // (text a browser shows though it isn't written quite right, an SVG with width="100%": the box beside it is no picture of it)
+      if (own === kept && !/^[^,]*;\s*base64\s*,/i.test(own)) return { src: own, px: { w: 100, h: 100 }, crop };
       // fall back to the PNG
     }
   }
