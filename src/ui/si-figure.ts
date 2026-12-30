@@ -213,6 +213,8 @@ export class SiFigureEditor {
     } catch (err) {
       if (typeof caption === 'string' && err instanceof ChangedOutsideError && this.captionBox && this.host.whose) { this.host.whose(err, this.captionBox); return false; }
       if ('label' in change && err instanceof ChangedOutsideError) this.labelRefused = true;
+      // (what a save of the project made now lacks: it may have failed before anything was written)
+      this.host.project.refusals++;
       this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
       if (typeof caption === 'string') this.captionBox?.unsaved();
       return false;

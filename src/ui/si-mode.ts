@@ -5746,7 +5746,8 @@ export class SiMode {
       hoverSource: (src) => this.lightOnPage(src),
       goToSource: (src) => this.goToSource(src),
       labelOf: (src) => this.sourceLabel(src),
-      read: async (src, owner) => { try { return (await sourceAccess(asProject(owner), src)?.read()) ?? null; } catch (e) { throw stillToSave(e); } },
+      // (read before what was typed is written: one that can't be read leaves the change out of a save made now)
+      read: async (src, owner) => { try { return (await sourceAccess(asProject(owner), src)?.read()) ?? null; } catch (e) { this.kept(asProject(owner)).failed++; throw stillToSave(e); } },
       write: async (src, text, owner, was) => {
         const p = asProject(owner);
         const a = sourceAccess(p, src);
@@ -7199,8 +7200,7 @@ export class SiMode {
       ], 'cancel', `File: ${e.path}. Replace the File saves it as this project has it, with your change; what the other program changed in it is lost (Undo brings the file back). ${isText ? cancel : 'Cancel saves nothing.'}`)
       : askChoice<'cancel' | 'theirs' | 'mine'>('Changed by Another Program', 'What you changed here was also changed in the project’s folder by another program since it was read. Whose version do you want to keep?', [
         { value: 'cancel', label: 'Cancel' }, { value: 'theirs', label: 'Use the Other Version' }, { value: 'mine', label: 'Keep Mine', primary: true, careful: true },
-      ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).then((pick) => {
-      this.asked = null;
+      ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).finally(() => { this.asked = null; }).then((pick) => {
       // (Cancel in a field leaves the other version too)
       if (pick === 'theirs' || (pick === 'cancel' && !isText)) p.takeTheirs(e);
       if (this.project !== p || pick === 'cancel') return;

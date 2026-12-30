@@ -7481,7 +7481,7 @@ const ws: Workspace = new Workspace(doc, {
     flush: async (t) => {
       if (!t.si || !siMode) return false;
       let all = true;
-      return (await stillSaving([{ name: t.name, done: siTyped(t.si, (typed) => typed).then((got) => { all = got; }) }])).length > 0 || !all;
+      return (await stillSaving([{ name: t.name, done: siTyped(t.si, (typed) => typed).then((got) => { all = got; if (!got) siLacks(t.si!); }) }])).length > 0 || !all;
     },
     asking: (t) => !!t.si && !!siMode?.isAskingOf(t.si),
     stuck: (t) => !!t.si && isStuck(siFileStates.get(t.si) ?? siWebStates.get(t.si)),
@@ -9914,11 +9914,11 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
     alive: () => ws.tabs.includes(ws.heirOf(tab)), owner: () => ws.heirOf(tab),
     emptyOk: TEXT_OBJECT_FILE.test(written.name), whole: (b) => wholeObjectFile(written.name, b), steady: ZIPPED_OFFICE.test(written.name) ? 0 : WATCH_EVERY_MS,
     // (as the tab or the window closes, in a box that waits: a message would go with the window)
-    missed: (closing) => {
+    missed: (closing, isUnsure) => {
       last.miss();
       // (at once: the app may be quit, or stop, before the tab closes)
       void invoke('ole_object_folder_keep', { dir }).catch(() => { /* tidied away in a week, as before */ });
-      const said = `The last changes to ${written.name} could not be brought into the document. They are in ${path}.`;
+      const said = isUnsure ? `The last changes to ${written.name} may not be in the document, because its file could not be read as the tab closed. The file is ${path}.` : `The last changes to ${written.name} could not be brought into the document. They are in ${path}.`;
       return closing ? showError(said) : flash(said, 12000);
     },
   }, await stamp().catch(() => ''));
@@ -14627,6 +14627,11 @@ async function siTyped(p: SiProjectT, wait: (typed: Promise<void>) => Promise<vo
   return lost() === before;
 }
 const siNotAllNote = (name: string): string => `${name} was saved without your latest change, which could not be written (another program may have changed the same thing, or the drive may be full). Look at what you changed last, and save again.`;
+/** A change of a project's could not be written, found with no save going on: the project is unsaved until one has it. One unsaved already stays as it is (a Don't Save answered for it still holds), and one asked about says so itself. */
+function siLacks(p: SiProjectT): void {
+  const c = (siFileStates.get(p) ?? siWebStates.get(p))?.counter;
+  if (c && !c.dirty && !siMode?.isAskingOf(p)) c.touch();
+}
 /** A project was saved without a change (siTyped): its tab stays unsaved, so that closing it asks, and AutoSave stops for it. */
 function siNotAll(p: SiProjectT, st: { counter: { touch(): void }; autoPaused: boolean }, name: string, how: SaveHow): void {
   // (another program's change stands in its way: whose stays is being asked, and the answer is saved as a change of its own)
@@ -15124,6 +15129,10 @@ interface SiWebState {
   /** The file as it was when opened or last saved here (to tell when it was changed elsewhere). */
   stamp: FileStamp | null;
   saving: Promise<boolean> | null;
+  /** The files being written now: more than one when a Save As went elsewhere while a drive didn't answer. */
+  writing?: Set<FileRef>;
+  /** The save asked for last: an earlier one that ends after it changes nothing of the project's. */
+  last?: object;
   discarded: boolean;
   autoPaused: boolean;
   /** Only a save by hand lets AutoSave go on (reopened from a recovery copy), not AutoSave switched off and on. */
@@ -15310,7 +15319,14 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     } else flash(`The browser didn’t allow saving to ${name}. File ▸ Save As saves it elsewhere.`, 8000);
     return false;
   }
-  while (st.saving) if (await unlessStuck(st.saving.catch(() => false), () => isStuck(st)) === null) { end?.(); flash(webSlowNote(name), 12000); if (replaced.length) await ws.askReplaced(replaced); return false; }
+  while (st.saving) if (await unlessStuck(st.saving.catch(() => false), () => isStuck(st)) === null) {
+    // (a file chosen just now is empty already: this save goes there, not behind one to a drive that doesn't answer. Not when it is the file that one is writing, which would then end up over it)
+    if (chosen && ref.kind === 'handle') {
+      const at = ref.handle, held = await Promise.all([...st.writing ?? []].map((r) => r.kind === 'handle' && sameFile(r.handle, at)));
+      if (!held.includes(true)) break;
+    }
+    end?.(); flash(webSlowNote(name), 12000); if (replaced.length) await ws.askReplaced(replaced); return false;
+  }
   // (AutoSave paused while the browser was asked, by Reload Project's question say: nothing is saved)
   if (how === 'autosaved' && st.autoPaused) return !st.counter.dirty;
   if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
@@ -15319,6 +15335,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   // (its file was replaced by another tab's Save As meanwhile: that asks what to do with this one)
   if (!asked && ref.kind === 'none' && canSaveBack()) return false;
   const fresh = asked;
+  const mine = st.last = {}, isLast = (): boolean => st.last === mine;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // (the project's own file, as it is once its saves under way are over)
     if (isOwn && ref.kind === 'handle') chosen = await webStampSoon(ref.handle);
@@ -15388,8 +15405,13 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       // (and once more, right before it is written: the reads above waited on the disk, and Don't
       // Save or a tab closed in between means these changes are no longer the person's to save)
       if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
-      await onDrive(st, writeFile(ref, name, data, CHEMSI), how === 'saved' ? () => flash(webSlowNote(name), 12000) : undefined);
+      const writing = st.writing ??= new Set();
+      writing.add(ref);
+      try { await onDrive(st, writeFile(ref, name, data, CHEMSI), how === 'saved' ? () => flash(webSlowNote(name), 12000) : undefined); } finally { writing.delete(ref); }
+      // (saved somewhere else since, as this one's drive didn't answer: the project is that save's)
+      if (!isLast()) return true;
     } catch (e) {
+      if (!isLast()) return false;
       const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
@@ -16051,7 +16073,7 @@ function siClosed(si: SiProjectT, st: { discarded: boolean; counter: { dirty: bo
 
 /** Every open SI project's changes are in its folder (what is being typed in the one showing too): the names of those still not written after a while. Those with a change that couldn't be written go in `lost`. */
 async function siSavedAll(lost: string[] = []): Promise<string[]> {
-  return stillSaving(ws.tabs.flatMap((t) => (t.si ? [{ name: t.name, done: siTyped(t.si, (typed) => typed).then((all) => { if (!all) lost.push(t.name); }) }] : [])));
+  return stillSaving(ws.tabs.flatMap((t) => (t.si ? [{ name: t.name, done: siTyped(t.si, (typed) => typed).then((all) => { if (!all) { lost.push(t.name); siLacks(t.si!); } }) }] : [])));
 }
 
 /** The window is closing: Chem SI Assistant can open the projects for editing again. */
