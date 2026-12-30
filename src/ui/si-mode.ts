@@ -144,6 +144,7 @@ import { trimEndWhere } from '../text/space-runs';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
+const PASTE_AGAIN = 'The SI project changed while the spectrum was read (Undo, or a change from outside). Nothing was pasted: paste it again.';
 
 /** A save that failed for a reason that may be over when it is tried again (a full disk, a locked file, a drive that is away): `isKept` tells the Live Preview to keep what was typed. */
 class NotSavedYet extends Error { readonly isKept = true; }
@@ -8995,7 +8996,7 @@ export class SiMode {
       // (facts that can't be read leave the formula as worked out, labels dropped: a ¹³C- or
       // D-labeled compound with fluorine still gets its ¹⁹F guess; only a guess, the chemist picks)
       formula = (await this.cachedFacts([mol]))[0]?.info?.formula || formula;
-      if (this.project !== p || !p.compounds.includes(c)) return;
+      if (this.project !== p || !p.compounds.includes(c)) { this.host.flash(PASTE_AGAIN, 7000); return; }
     }
     const guess = guessPastedType(c, hasFluorine(formula));
     const type = await askChoice<string>(`Paste Spectrum into ${this.idOf(c)}`, 'What kind of spectrum is it? (Enter takes the outlined guess.)',
@@ -9005,7 +9006,7 @@ export class SiMode {
     const m = main;
     let saved = false;
     let back = 0;
-    if (p.revision !== rev || this.project !== p || !p.compounds.includes(c)) { this.host.flash('The SI project changed while the spectrum was read (Undo, or a change from outside). Nothing was pasted: paste it again.', 7000); return; }
+    if (p.revision !== rev || this.project !== p || !p.compounds.includes(c)) { this.host.flash(PASTE_AGAIN, 7000); return; }
     await this.act(async () => {
       const def = ALL_FIELDS.get('spectra')!;
       // (a page without the field: adding it brings back the spectra kept from when it was taken off, as adding back

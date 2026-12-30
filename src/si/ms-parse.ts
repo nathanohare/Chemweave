@@ -86,9 +86,9 @@ const PATTERNS: [string, string, true?][] = [
   ['dr', String.raw`(?<v>${DR})\s*(?:d\.\s?r|dr)\.?\b`],
   ['dr', String.raw`\b(?:d\.\s?r|dr)\.?\s*(?:[=:]|of\b)?\s*\(?(?<v>${DR})`],
   ['rr', String.raw`(?<v>${RATIO})\s*(?:r\.?r\.?|rr)\b`],
-  ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*(?:[=:]|of\b)?\s*(?<v>${RATIO})`],
+  ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*(?:[=:]|of\b)?\s*(?<v>${RATIO})(?![\d.]*\s*(?:\d|h\b|hrs?\b|min\b|\(?\s*(?:n-|iso-?)?(?:hex|hept|pentane|[in]?-?PrOH|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|DCM|water)))`],
   ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*/\s*Z|Z\s*/\s*E)\b`],
-  ['ez', String.raw`\b(?:E\s*/\s*Z|Z\s*/\s*E)(?:\s+ratios?)?\s*(?:[=:]|of\b)?\s*(?<v>${RATIO})`],
+  ['ez', String.raw`\b(?:E\s*/\s*Z|Z\s*/\s*E)(?:\s+ratios?)?\s*(?:[=:]|of\b|was\b|is\b)?\s*(?<v>${RATIO})`],
   ['conversion', String.raw`(?<v>${NUM})\s*%\s*conv(?:ersion|\.)?`],
   ['conversion', String.raw`\bconv(?:ersion|\.)?\s*(?:\(%\))?\s*[=:]?\s*(?<v>${NUM})\s*%`],
   // ("85% yield by NMR", "85% yield (19F NMR)": the yield of the reaction mixture, not the isolated one. "By HPLC" alone
