@@ -56,19 +56,31 @@ describe('a text box on a page of an .odt file', () => {
     const toc = (style: string, more = '') => `<text:table-of-content text:name="C"><text:table-of-content-source text:outline-level="1"><text:table-of-content-entry-template text:outline-level="1"><text:index-entry-text/><text:index-entry-page-number/></text:table-of-content-entry-template></text:table-of-content-source><text:index-body><text:p text:style-name="${style}">Intro<text:tab/>1</text:p>${more}</text:index-body></text:table-of-content>`;
     const h = '<text:h text:outline-level="1">Intro</text:h>';
     expect(boxesIn(readOdt(odt(box('third', 3) + P('one') + toc('New') + h + P('three', 'New') + P('four', 'New'), { auto })).doc)).toEqual([['third', 'three']]);
-    expect(boxesIn(readOdt(odt(box('second', 2) + P('one') + toc('', '<text:soft-page-break/>') + h + P('three', 'New'), { auto })).doc)).toEqual([['second', 'Intro']]);
+    // (alone on its page: in a line of its own before it)
+    const over = (inner: string) => boxesIn(readOdt(odt(inner, { auto })).doc);
+    expect(over(box('second', 2) + P('one') + toc('', '<text:soft-page-break/>') + h + P('three', 'New'))).toEqual([['second', 'Intro']]);
+    expect(over(box('second', 2) + P('one') + toc('New') + P('three', 'New') + h)).toEqual([['second', '']]);
+    // (the first thing in the text starts no other page)
+    expect(over(box('second', 2) + toc('New') + h + P('two', 'New'))).toEqual([['second', 'two']]);
   });
   it('is on that page where a column break in the last column starts it', () => {
-    const body = box('second', 2) + P('one') + P('two', 'Col') + P('three', 'Col') + P('four', 'New');
-    expect(boxesIn(readOdt(odt(body, { auto, layout: page(2) })).doc)).toEqual([['second', 'three']]);
-    expect(boxesIn(readOdt(odt(body, { auto, layout: page() })).doc)).toEqual([['second', 'two']]);
+    // (pages as LibreOffice 24.2 lays them out: a column break on a page of one column does nothing, and neither break has a soft one with it)
+    const body = box('second', 2) + P('one') + P('two', 'Col') + P('three', 'Col') + P('four', 'New'), on = (x: string, cols: number) => boxesIn(readOdt(odt(x, { auto, layout: page(cols) })).doc);
+    expect(on(body, 2)).toEqual([['second', 'three']]);
+    expect(on(body, 1)).toEqual([['second', 'four']]);
+    expect(on(body, 6)).toEqual([['second', 'four']]);
+    // (nor does one in a section, which has columns of its own)
+    expect(on(box('second', 2) + P('one') + `<text:section text:name="s">${P('two', 'Col')}${P('three', 'Col')}</text:section>` + P('four', 'New'), 2)).toEqual([['second', 'four']]);
     // (not counted twice where the file says too that the page ends there)
-    expect(boxesIn(readOdt(odt(box('third', 3) + P('one') + '<text:soft-page-break/>' + P('two', 'Col') + P('three', 'New'), { auto, layout: page() })).doc)).toEqual([['third', 'three']]);
+    for (const two of [`<text:soft-page-break/>${P('two', 'New')}`, P('<text:soft-page-break/>two', 'New')]) expect(on(box('third', 3) + P('one') + two + P('three', 'New'), 1), two).toEqual([['third', 'three']]);
   });
   it('is on that page where a table is all there is on it', () => {
     const { doc } = readOdt(odt(box('second', 2) + P('one') + table('TNew') + P('three', 'New'), { auto }));
     expect(boxesIn(doc)).toEqual([['second', '']]);
     expect(breaksOf(doc)).toEqual(['', 'page', '', 'page']);
+    // (also where the next page is said some other way)
+    const list = `<text:list><text:list-item>${P('three', 'New')}</text:list-item></text:list>`;
+    for (const after of [P('<text:soft-page-break/>three'), list, `<text:section text:name="s">${P('three', 'New')}</text:section>`, P('Yields', 'Table_20_Title') + table('TNew')]) expect(boxesIn(readOdt(odt(box('second', 2) + P('one') + table('TNew') + after, { auto, styles: titled })).doc), after).toEqual([['second', '']]);
     // (its line takes no room above the table; and there is none where text on the page can hold it)
     expect(doc.paras[1]).toMatchObject({ linePt: 1, lineRule: 'exact' });
     expect(boxesIn(readOdt(odt(box('second', 2) + P('one') + table('TNew') + P('two'), { auto })).doc)).toEqual([['second', 'two']]);
@@ -98,8 +110,10 @@ describe('numbers of an .odt file that show those of the levels above', () => {
     const item = (s: string, inner = '') => `<text:list-item>${s ? P(s) : ''}${inner ? `<text:list>${inner}</text:list>` : ''}</text:list-item>`;
     const lv = (n: number, fmt: string, prefix: string, shown = 1) => `<text:list-level-style-number text:level="${n}" style:num-prefix="${prefix}" style:num-format="${fmt}" text:display-levels="${shown}"/>`;
     const styles = `<text:list-style style:name="L">${lv(1, '1', '')}${lv(2, '', 'Part')}${lv(3, '1', '', 3)}</text:list-style>`;
-    const { doc } = readOdt(odt(`<text:list text:style-name="L">${item('a', item('b', item('c') + item('d')))}</text:list>`, { styles }));
-    expect(listMarkers(doc.paras)).toEqual(['1', 'Part', '1.1', '1.2']);
+    const markers = (l3: string) => listMarkers(readOdt(odt(`<text:list text:style-name="L">${item('a', item('b', item('c') + item('d')))}</text:list>`, { styles: styles.replace(lv(3, '1', '', 3), l3) })).doc.paras);
+    expect(markers(lv(3, '1', '', 3))).toEqual(['1', 'Part', '1.1', '1.2']);
+    // (LibreOffice 24.2 names that level in its own format too, and passes over it)
+    expect(markers(lv(3, '1', '', 3).replace('/>', ' xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" loext:num-list-format="%1%.%2%.%3%"/>'))).toEqual(['1', 'Part', '1.1', '1.2']);
     // (also after it is saved here, and where the list's own numbers do show that level)
     for (const third of ['%1.%3)', '%1.%2.%3)']) {
       const scheme = ownSchemeId([{ fmt: 'decimal', text: '%1.' }, { fmt: 'decimal', text: 'Part' }, { fmt: 'decimal', text: third }])!;
@@ -113,11 +127,14 @@ describe('numbers of an .odt file that show those of the levels above', () => {
 describe('a reference to a caption in an .odt file', () => {
   const ref = (inner: string) => `<text:sequence-ref text:ref-name="none" text:reference-format="category-and-value">${inner}</text:sequence-ref>`;
   const seq = (n: number) => `<text:sequence text:name="Figure" text:formula="ooow:Figure+1" style:num-format="1">${n}</text:sequence>`;
-  it('counts for nothing itself: the caption after it keeps its number, and the paragraph its own bookmarks', () => {
-    const { doc } = readOdt(odt(P(`See ${ref(`Figure ${seq(1)}<text:bookmark text:name="inside"/>`)}`) + P(`Figure ${seq(1)}`)));
-    expect(Object.values(doc.objects).map((o: DocObject) => o.kind)).toEqual(['seq']);
-    expect(rt.plainText(doc.runs).split('\n')[0]).toBe('See Figure 1');
-    expect(doc.paras[0].marks).toBeUndefined();
+  it('is no caption itself: the one after it keeps its number, however the reference is shown', () => {
+    for (const as of ['category-and-value', 'text', 'page']) {
+      const { doc } = readOdt(odt(P(`See ${ref(`Figure ${seq(1)}<text:bookmark text:name="inside"/>`).replace('category-and-value', as)}`) + P(`Figure ${seq(1)}`)));
+      expect(Object.values(doc.objects).map((o: DocObject) => o.kind), as).toEqual(['seq']);
+      expect(rt.plainText(doc.runs).split('\n'), as).toEqual(['See Figure 1', 'Figure \ufffc']);
+      // (a bookmark in it is the paragraph's: links go there)
+      expect(doc.paras[0].marks, as).toEqual(['inside']);
+    }
   });
   it('gives no link to words whose own link can not be opened', () => {
     const { doc } = readOdt(odt(P(`<text:a xlink:href="https://example.org/">${ref('<text:a xlink:href="javascript:alert(1)">Figure</text:a> 7')}</text:a>`)));
