@@ -1439,8 +1439,9 @@ class OdtReader {
       if (more) this.newPage(more);
     }
     // (a note or text box in it has paragraphs with bookmarks of their own)
-    const outerMarks = this.marks, outerSet = this.markSet, outerEntries = this.entries, outerLine = this.line;
+    const outerMarks = this.marks, outerSet = this.markSet, outerEntries = this.entries, outerLine = this.line, outerLineOf = this.lineOf;
     this.line = 0;
+    this.lineOf = new Map();
     this.marks = [];
     this.entries = [];
     this.markSet = new Set();
@@ -1459,6 +1460,7 @@ class OdtReader {
       return { ...p, ...(m.length ? { marks: m } : {}), ...(e.length ? { xe: e } : {}) };
     };
     this.line = outerLine;
+    this.lineOf = outerLineOf;
     this.marks = outerMarks;
     this.markSet = outerSet;
     this.entries = outerEntries;
@@ -1494,7 +1496,7 @@ class OdtReader {
   private marks: string[] = [];
   /** The lines of the paragraph before the one being read (a line break ends each), and the line each bookmark and index entry met is in. */
   private line = 0;
-  private readonly lineOf = new Map<string | object, number>();
+  private lineOf = new Map<string | object, number>();
   /** The same names, to tell a name met before in the paragraph without walking the list (a paragraph can hold very many). */
   private markSet = new Set<string>();
 
