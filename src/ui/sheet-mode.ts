@@ -1684,8 +1684,14 @@ export class SheetMode {
     // (a sort of these rows, or its Undo or Redo, moves them even where equal values change places; a sort elsewhere after
     // one of these rows doesn't)
     const now = c.sheet.lastSort, was = c.sort;
-    const moved = now === was ? [] : now && now.before === was ? [now] : was && was.before === now ? [was] : [now, was];
-    const sorted = moved.some((x) => !!x && rangesOverlap(x, c.range));
+    const moved = now?.id === was?.id ? [] : now && now.before === (was?.id ?? 0) ? [now] : was && was.before === (now?.id ?? 0) ? [was] : [now, was];
+    const sorted = moved.some((x) => {
+      if (!x || !rangesOverlap(x, c.range)) return false;
+      const [from, to] = x.across ? [c.range.c1, c.range.c2] : [c.range.r1, c.range.r2];
+      if (to - from > x.lines.size) return [...x.lines].some((i) => i >= from && i <= to);
+      for (let i = from; i <= to; i++) if (x.lines.has(i)) return true; // bounded: the lines that moved
+      return false;
+    });
     c.sort = now;
     if (!sorted && c.sheet.wb.sheets.includes(c.sheet) && sameCells(c.cells, cellsIn(c.sheet, c.range))) return;
     this.endCut();
@@ -2525,12 +2531,14 @@ export class SheetMode {
       const d = s.colDefs.get(c);
       return !!d && r >= d.firstRow && r <= (last ??= lastRowBesides(s, R, skip));
     };
+    // (the cells unseen under a merged block hold what they held before)
+    const under = s.underMerge(R);
     scan: for (let r = R.r1; r <= Math.min(R.r2, s.lastRow); r++) {
       // (nothing was pasted in the rows a filter hides)
       if (skip(r)) continue;
       for (let c = R.c1; c <= Math.min(R.c2, s.lastCol); c++) {
         const cell = s.cell(r, c);
-        if (cell?.structure || !cell?.input || calculated(r, c)) continue;
+        if (cell?.structure || !cell?.input || under(r, c) || calculated(r, c)) continue;
         if (!smilesCandidate(cell.input)) continue;
         // (only the first 500 are drawn: the others stay as text)
         if (texts.length >= PASTED_SMILES_MAX) { more = true; break scan; }
@@ -2848,7 +2856,9 @@ export class SheetMode {
       const v = s.values.get(keyOf(r, col));
       if (s.cell(r, col)?.structure || (typeof v === 'string' && r > region.r1)) { first = r; break; }
       // (without a header, the first row's SMILES is the first compound)
-      if (typeof v === 'string' && v && r === region.r1 && !this.hasHeader(s, region) && (region.r2 === region.r1 || writtenAsSmiles(v))) { first = r; break; }
+      // (NO over more SMILES is hydroxylamine: a heading for numbers, No., would stand over numbers)
+      const under = r === region.r1 ? s.values.get(keyOf(r + 1, col)) : undefined;
+      if (typeof v === 'string' && v && r === region.r1 && !this.hasHeader(s, region) && (region.r2 === region.r1 || writtenAsSmiles(v, v.trim() === 'NO' && typeof under === 'string' && writtenAsSmiles(under)))) { first = r; break; }
     }
     if (first < 0) first = region.r1 + (this.hasHeader(s, region) ? 1 : 0);
     // (no title over the cells above when the compounds start where the block does)
@@ -3571,12 +3581,13 @@ export class SheetMode {
     const held = this.clip;
     // (asked about its labels once nothing else is in the way, and looked at again after the answer, as cells may have changed meanwhile)
     if (what !== 'formats' && blockHasStructure(to.b)) {
-      const { target: T, out: hidden, under: below } = to;
+      const { target: T, out: hidden, under: below } = to, ended = cutClip && cutClip !== held ? cutClip : null, was = ended && cellsIn(ended.sheet, ended.range);
       if (!(await this.blockLabelsFree(to.b, fromClip, wb, s, (r, c) => inRange(T, r, c) && !hidden(r) && !below(r, c)))) return;
       // (cut cells changed while the question was open are copied, not moved, as when changed before the paste)
       this.endStaleCut();
       // (and so are those of a cut given up, or followed by another copy, meanwhile)
-      if (cutClip && this.clip !== held) cutClip = null;
+      // (or, where typing had ended the cut before the question, those that are others now)
+      if (cutClip && (this.clip !== held || (ended && was && !sameCells(was, cellsIn(ended.sheet, ended.range))))) cutClip = null;
       to = plan();
       if (!to) return;
     }
