@@ -59,7 +59,6 @@ export type Mode = 'drawing' | 'slides' | 'sheet' | 'document' | 'design' | 'si'
 
 /** How long opening a file waits for the same file's earlier open to finish before opening it anyway. */
 const OPEN_WAIT_MS = 30_000;
-}
 /** Why a file isn't saved over: another save to it doesn't end, and would put its own contents there once it did. */
 const STILL_SAVED = 'Another save to this file has not finished. Try again in a moment, or choose another name.';
 /** Whether `done` came within `ms`. */
