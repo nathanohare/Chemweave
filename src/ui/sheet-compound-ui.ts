@@ -11,7 +11,7 @@ import { fitsOnSheet, colName, cellName, keyOf, rowOf, colOf, sameRange, inRange
 import { isError } from '../sheet/values';
 import { calculatedIn, cellHoldsContent, mergedAcross } from '../sheet/cell-holds';
 import { type CompoundCard, COMPOUND_FIELDS, cardFields } from '../sheet/compound';
-import { foundAsText, pubchemCard, PubChemError, type FoundAs } from '../chem/pubchem';
+import { compoundPage, foundAsText, pubchemCard, PubChemError, type FoundAs } from '../chem/pubchem';
 import { followLink } from './links-ui';
 
 export interface CompoundUiHost {
@@ -268,7 +268,7 @@ export class SheetCompounds {
     box.append(t);
     const row = el('div', 'cp-buttons');
     const btn = (label: string, fn: () => void, title: string) => { const b = el('button', undefined, label); b.type = 'button'; b.title = title; b.addEventListener('click', fn); row.append(b); };
-    btn('Open on PubChem', () => void followLink(String(card.fields['PubChem page'] ?? `https://pubchem.ncbi.nlm.nih.gov/compound/${card.cid}`)), 'The compound\'s page on PubChem, in the browser');
+    btn('Open on PubChem', () => void followLink(compoundPage(card.cid)), 'The compound\'s page on PubChem, in the browser');
     btn('Refresh', () => { this.view.selectCell(r, c); void this.refreshCards(); }, 'Look the card up on PubChem again');
     btn('Convert to Text', () => { this.view.selectCell(r, c); this.toText(); }, 'Keep the name, without the card');
     box.append(row);

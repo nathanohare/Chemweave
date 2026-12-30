@@ -398,9 +398,9 @@ function valuesFileLosses(sheet: Sheet, ext: string): string[] {
   return out;
 }
 
-/** Whether a CSV or SD file (`ext`) of a sheet would leave out something it holds (valuesFileLosses). */
+/** Whether a CSV or SD file (`ext`) of a sheet would leave out something it holds (valuesFileLosses). A file of another kind keeps it all, and isn't looked at. */
 export function valuesFileLoses(sheet: Sheet, ext: string): boolean {
-  return valuesFileLosses(sheet, ext).length > 0;
+  return VALUES_FILES.has(ext) && valuesFileLosses(sheet, ext).length > 0;
 }
 
 /** CSV and SD files, which keep one sheet's values (and an SD file its structures) and nothing else. */
@@ -548,7 +548,9 @@ export const drawingCounts = (s: { atoms: number; bonds: number; captions: numbe
   [counted(s.atoms, 'atom'), counted(s.bonds, 'bond'), counted(s.captions, 'caption'), counted(s.arrows, 'arrow')].join(', ');
 
 /** A save stopped because the drawing area holds a structure being drawn, not the tab's drawing (said by writeOnce). */
-class LentNow extends Error {}
+class LentNow extends Error {
+  constructor() { super('A structure is being drawn in its place.'); }
+}
 
 /** Whether a note's first word is written with its first letter in lower case on purpose, as a name is: "pH", "mRNA", "n-butyl", "cis-2-butene" (a word like "atom-atom" is not). */
 function startsOnPurpose(note: string): boolean {
@@ -1752,15 +1754,19 @@ export class Workspace {
       // the other windows of the document show the new copy (and save to its file)
       // (one of them showing is left first, as on going to another tab: Read Mode, Find and a cell
       // being typed in end on the old copy, so the new one shows afresh)
+      const others: Tab[] = [];
       for (const w of this.tabs) {
         if (w.windowOf !== old) continue;
-        Object.assign(w, { windowOf: t, document: t.document, book: t.book, stamp: t.stamp, sheetState: null });
+        // (the file is of another kind now, put in its place by another program: the window shows that kind, or goes with the old one)
+        if (!t.document && !t.book) { others.push(w); continue; }
+        Object.assign(w, { windowOf: t, mode: t.mode, document: t.document, book: t.book, stamp: t.stamp, sheetState: null });
       }
       this.syncWindows(t);
       this.tabs.splice(this.tabs.indexOf(t), 1);
       this.tabs.splice(this.tabs.indexOf(old), 0, t);
       // (the tab replaced was showing, as when it came to the front while the copy was read: the copy shows)
-      if (old === this.active) this.activate(t, true);
+      if (old === this.active || others.includes(this.active)) this.activate(t, true);
+      for (const w of others) this.drop(w);
       this.drop(old);
       // (another window of the document is the tab showing: it shows the new copy, so what is typed there goes into the file)
       if (shownWindow && this.tabs.includes(this.active)) this.hooks.enter(this.active, false);
@@ -2084,7 +2090,8 @@ export class Workspace {
   async copyOf(tab: Tab, whole = true): Promise<{ name: string; data: Uint8Array }> {
     const name = withExtension(tab.name, this.fullKind(tab));
     // (`whole` false: as Save would write it, for Round-Trip Check)
-    const { data } = await this.encode(tab, name, false, whole);
+    if (whole) this.notLent(tab);
+    const { data } = await this.encode(tab, name, whole, whole);
     return { name, data: typeof data === 'string' ? new TextEncoder().encode(data) : data };
   }
 
@@ -2365,7 +2372,8 @@ export class Workspace {
         if ((ext === 'xlsx' || ext === 'xlsm') && VALUES_FILES.has(extensionOf(tab.name)) && excelLimitNote(tab.book) && this.hooks.excelLimit && !(await this.hooks.excelLimit(name))) return false;
       }
       const go = (await this.hooks.beforeWrite?.(tab, ref, name, how)) ?? 'go';
-      if (go === 'stop') return false;
+      // (Save Workspace's save of a tab closed with Don't Save meanwhile)
+      if (go === 'stop' || (this.quiet && this.discardedTabs.has(tab))) return false;
       if (go === 'save-as') return 'save-as';
       going.on = true;
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
@@ -2478,7 +2486,15 @@ export class Workspace {
       const inFolder = t.ref.kind === 'path' && relativeTo(folder, t.ref.path) !== t.ref.path && !relativeTo(folder, t.ref.path).includes('/');
       if (t.ref.kind === 'path' && inFolder) taken.add(baseName(t.ref.path));
     }
+    // (closed while another was being written, with Don't Save or a save of its own: it isn't written again, nor listed)
+    const gone = (t: Tab) => !this.tabs.includes(t) || this.discardedTabs.has(t);
+    const later = new Set<Tab>();
     for (const t of own) {
+      if (gone(t)) {
+        // (the window closing was answered Don't Save for it, and may yet be cancelled: asked again at the end)
+        if (this.tabs.includes(t) && !later.has(t)) { later.add(t); own.push(t); }
+        continue;
+      }
       const onDisk = t.ref.kind === 'path';
       const outside = onDisk && relativeTo(folder, (t.ref as { path: string }).path) === (t.ref as { path: string }).path;
       if (!onDisk || (opts.copyIn && outside)) {
@@ -2496,7 +2512,7 @@ export class Workspace {
           taken.add(name);
           try {
             // (keepKind: the name is the workspace's, so the file is written as what the tab holds, Ketcher JSON included)
-            if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], tries > 0, 'new', undefined, undefined, true))) return false;
+            if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], tries > 0, 'new', undefined, undefined, true))) { if (gone(t)) break; return false; }
             written = true;
           } catch (e) {
             if (!fileThereAlready(e) || tries >= 100) { await showError(`Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`); return false; }
@@ -2504,12 +2520,12 @@ export class Workspace {
           }
         }
       } else if (t.dirty && opts.saveChanges) {
-        if (!(await this.save(t))) return false;
+        if (!(await this.save(t)) && !gone(t)) return false;
       }
     }
     // (an SI project's file is listed where it is, never copied; a project kept as a folder has no file to open it by)
-    const listed = this.tabs.filter((t) => own.includes(t) || (t.mode === 'si' && t.ref.kind === 'path' && extensionOf(t.ref.path) === CHEMSI.extension));
-    if (opts.saveChanges) for (const t of listed) if (t.mode === 'si' && t.dirty && !(await this.save(t))) return false;
+    const listed = this.tabs.filter((t) => (own.includes(t) && t.ref.kind === 'path') || (t.mode === 'si' && t.ref.kind === 'path' && extensionOf(t.ref.path) === CHEMSI.extension));
+    if (opts.saveChanges) for (const t of listed) if (t.mode === 'si' && !gone(t) && t.dirty && !(await this.save(t)) && !gone(t)) return false;
     const index = new Map(listed.map((t, i) => [t, i]));
     const tabs: WorkspaceEntry[] = listed.map((t) => {
       // (the split screen: the left tab names the right one)
@@ -2668,6 +2684,11 @@ export class Workspace {
    * drawing (with `spareChanges` then) that gives its place to them.
    */
   private showOpened(show: Tab | null | undefined, pair: SplitPair<Tab> | null, last: Tab | null, first: Tab, added: ReadonlySet<Tab>, spare: Tab | null, spareChanges: number): void {
+    // (a structure for a cell or figure is being drawn where the split screen's canvas goes: the tabs stay behind it, as switching would put it into that canvas)
+    if (this.aside) {
+      if (added.size) this.hooks.flash('The files are open in tabs behind the structure being drawn.');
+      return;
+    }
     const showing = this.active;
     if (pair) this.setSplit(pair);
     // (a drawing opened now starts on Select, as any opened file does; one of the split shows beside its tab)
