@@ -13,7 +13,7 @@ import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
 import { cdxmlToCdx, chemDrawText } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { smilesOfPolymer } from '../chem/polymer-smiles';
-import { isDeviceName } from '../si/ids';
+import { cutBytes, isDeviceName } from '../si/ids';
 import { pathKey } from './same-path';
 import { cxLeftOutNote, cxMatch } from '../chem/reaction-io';
 import { addQueryCounts, chemFormatOf, drawingSpecies, flattenScene, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, SOLID_FORMATS, type FScene, type MolNoteSource, type QueryCounts } from './chem-formats';
@@ -23,6 +23,7 @@ import { fxPicturesReady } from '../render/picture-fx';
 import { decodedPictures, unreadFills } from '../render/fx-ready';
 import { picturesDecoded } from '../render/images';
 import { trimEndChars } from '../text/space-runs';
+import { fullTitleTags, sdItems, unguarded } from './sd-text';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -72,14 +73,20 @@ export function molblockEnd(body: string): number {
  * counted as one that can't be read (review F533); only blank text between records is passed over.
  */
 export function splitSdf(text: string): { name: string; molblock: string }[] {
-  const out: { name: string; molblock: string }[] = [];
+  const out: { name: string; molblock: string }[] = [], read: { title: string; data: [string, string][] }[] = [];
+  const named = text.includes('<Full Name');
   // (a record's first line, its name, may be blank, so only the line ending after $$$$ goes)
   for (const body of text.replace(/\r\n?/g, '\n').split(/^\$\$\$\$[ \t]*\n?/m)) {
     const end = molblockEnd(body);
     if (end < 0) { if (body.trim()) out.push({ name: body.split('\n')[0].trim(), molblock: '' }); continue; }
     const molblock = body.slice(0, end) + '\n';
-    out.push({ name: molblock.split('\n')[0].trim(), molblock });
+    const name = molblock.split('\n')[0].trim();
+    out.push({ name, molblock });
+    read.push({ title: name, data: named ? sdItems(body.slice(end).split('\n')).map((x) => [x.name, x.value]) : [] });
   }
+  // (a name cut to fit its title line is whole in an item of its own: sd-text.ts)
+  const tags = fullTitleTags(read), records = out.filter((r) => r.molblock);
+  tags.forEach((tag, k) => { if (tag !== undefined) records[k].name = unguarded(read[k].data.find(([n]) => n === tag)![1]); });
   return out;
 }
 
@@ -110,7 +117,10 @@ const nextNumber = new WeakMap<Set<string>, Map<string, number>>();
 /** A file name safe on Windows and Mac, made different from the ones used already. */
 export function uniqueName(stem: string, ext: string, used: Set<string>): string {
   // (cut to length first, so no dot or space is left at the end; a device name gets a _ before it; review F534)
-  let clean = trimEndChars(stem.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120), '. ') || 'structure';
+  // (and to 220 bytes: a name has room for 255 on Linux, where a letter of some scripts takes three; the rest is for the number and the extension)
+  // (half of a pair cut in two is left out)
+  let clean = trimEndChars(stem.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120).replace(/[\ud800-\udfff]/gu, ''), '. ') || 'structure';
+  clean = cutBytes(clean, 220);
   // (Windows' device names, as an SI project's: CLOCK$, CONIN$, COM¹ and the rest, si/ids.ts)
   if (isDeviceName(clean.trimStart())) clean = `_${clean}`;
   let name = `${clean}.${ext}`;

@@ -38,7 +38,7 @@ export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
 import { arrowHidden, plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { cxLeftOutNote, RD_RECORD, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, captionReading, captionSpecies, contactAtom, isListedCation, isLoneCompound, loneIonAsFiled, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
+import { allSpecies, captionReading, captionSpecies, contactAtom, isListedCation, loneIonAsFiled, placeSpecies, readSpecies, signedCharge, takesContact, type PlacedSpecies, netCharge } from '../chem/species';
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
@@ -1101,7 +1101,7 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
     const was = mol.atoms[head];
     // (an M  SAL naming an atom the file doesn't have: no group; review of PR #1074)
     if (!was || g.atoms.some((k) => !mol.atoms[k])) continue;
-    const headOpt = crossing.length ? head : undefined;
+    const headOpt = crossing.length && !onlyToMetal(mol.atoms, g.atoms, head, crossing) ? head : undefined;
     // (a label written here with the drawn atom's own isotope or radical, a ¹⁸O OMe, has them on its
     // first atom, which the label's text doesn't say: matched without them, and given back below. Null:
     // not this label. The head swapped for its bare copy and put back, not the whole atom list copied
@@ -1140,7 +1140,7 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
     // (only where a file written again has it at that atom too: a listed compound's or cation's, and no atom map, which goes on the label's first atom)
     // (one at another atom, the methyl of CH3CN or the OH of AcOH, is kept there by its letter; with none that says it, the group stays drawn out)
     let letter: number | null = null;
-    if ((!was.map || carried) && crossing.length && crossing.every((b) => b.hbond || b.look === 'ionic') && (isListedCation(g.label) || isLoneCompound({ label: g.label, charge: 0, isotope: 0, radical: undefined }))) {
+    if ((!was.map || carried) && crossing.length && crossing.every((b) => b.hbond || b.look === 'ionic') && (isListedCation(g.label) || takesContact({ label: g.label, charge: 0, isotope: 0, radical: undefined }))) {
       const lone = readSpecies(g.label, { fragments: true }), whole = lone && !lone.expected && !lone.drawn && lone.graph.atoms.length <= MAX_LABEL_ATOMS ? lone.graph : null;
       const usual = whole ? contactAtom(g.label, whole) : 0, met = (k: number) => { const turned = k ? startingAt(whole!, k) : whole!, c = matched(turned, 0); return c && { turned, c }; };
       let got = whole && (usual || carried) ? met(usual) : null;
@@ -1248,6 +1248,16 @@ function bent(mol: FMol, b: FBond, ...others: (readonly FBond[])[]): boolean {
     return Math.abs((n.x - o.x) * dy - (n.y - o.y) * dx) / (l * e) > 0.05;
   });
   return off(b.a, p) && off(b.b, q);
+}
+
+/**
+ * Whether a group is joined only by lone pairs to its one metal, the N of a pyridine to COMn(CO)5: the writer puts them on the metal
+ * wherever the label has it, so the group may be its label joined at another atom than its first. `at`: the group's place in the bonds, when it isn't `head`.
+ */
+function onlyToMetal(atoms: readonly FAtom[], group: readonly number[], head: number, crossing: readonly FBond[], at = head): boolean {
+  const metal = (k: number) => isMetal(elementNumber(atoms[k]?.sym ?? '') ?? 0);
+  // (not with an atom map in it, one on the Cl of ClPd: the label takes the metal's alone)
+  return metal(head) && crossing.every((b) => b.dative && b.b === at) && group.every((k) => (k === head || !metal(k)) && !atoms[k]?.map);
 }
 
 /**
@@ -1999,7 +2009,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     // A group whose head atom has an isotope or radical the label's text doesn't say, a 13CO2, is
     // matched without them and the label given them in a file written here, which writes the label
     // so, as contract does for a molfile's group: another program's 13C group stays drawn out)
-    const hd = crossing.length ? head : undefined;
+    const hd = crossing.length && !onlyToMetal(child.atoms, childIds0, head, crossing, i) ? head : undefined;
     const matched = (rd: MiniGraph, e: number): Pick<FAtom, 'iso' | 'rad'> | null => {
       // (counted first, as the comparison goes through the group's bonds for each placeholder: the
       // label's group has the label's bonds, one for each hydrogen drawn as an atom and at most one
