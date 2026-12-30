@@ -316,7 +316,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
   const beside = standsBeside(A, named);
   const P = beside.size ? A.without(beside) : A;
 
-  let nmap: NodeMap;
+  let nmap: NodeMap, redrawn = false;
   if (cfg.exact && cfg.pairs) nmap = forced;
   else if (equiv) {
     // the pairs chosen by hand pin the search, so the rest of a symmetric molecule's pairing
@@ -332,7 +332,8 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
         iso = keep;
       }
     }
-    nmap = iso.size ? iso : keepWhole(P, B, matchNodes(P, B, forced), forced);
+    redrawn = iso.size > 0;
+    nmap = redrawn ? iso : keepWhole(P, B, matchNodes(P, B, forced), forced);
   } else if (tooManyToPair(P, B)) nmap = forced;
   else {
     // Four ways to pair, kept as candidates: position over the whole structure, position per
@@ -374,7 +375,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     nmap = unlessMoved(found, notCrossed(P, B, found, forced));
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
-  const large = !(cfg.exact && cfg.pairs) && (!equiv || !nmap.size) && tooManyToPair(P, B);
+  const large = !(cfg.exact && cfg.pairs) && !redrawn && tooManyToPair(P, B);
   return large ? { ...withMoves(cfg, A, B, nmap), large } : withMoves(cfg, A, B, nmap);
 }
 
@@ -405,6 +406,8 @@ export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>, 
   const inv = new Set(m.nmap.values());
   // (a by-product standing beside what the step uses is neither paired nor broken up)
   const beside = standsBeside(A, usedAtoms(A, m));
+  // (structures too large to be paired automatically: what an atom with no partner becomes isn't known, so its bonds are neither broken nor made)
+  const known = (b: { b: string; e: string }, has: (k: string) => boolean) => !m.large || (has(b.b) && has(b.e));
   const carriedB = new Set([...m.bmap.values(), ...[...m.shifts.values()].map((s) => s.tgt)]);
   const piLost: [string, string][] = [], piGained: [string, string][] = [];
   const carried: [string, string][] = [...m.bmap, ...[...m.shifts].map(([k, s]) => [k, s.tgt] as [string, string])];
@@ -422,8 +425,8 @@ export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>, 
     piLost, piGained,
     paired: m.nmap.size, startAtoms: A.nodes.size - beside.size, productAtoms: B.nodes.size,
     carried: m.bmap.size, startBonds: [...A.bonds.values()].filter((b) => !beside.has(b.b)).length, productBonds: B.bonds.size,
-    breaking: [...A.bonds].filter(([k, b]) => !m.bmap.has(k) && !m.shifts.has(k) && !beside.has(b.b)).map(([, b]) => [b.b, b.e]),
-    forming: [...B.bonds].filter(([k, b]) => !carriedB.has(k) && !(came.has(b.b) && came.has(b.e))).map(([, b]) => [b.b, b.e]),
+    breaking: [...A.bonds].filter(([k, b]) => !m.bmap.has(k) && !m.shifts.has(k) && !beside.has(b.b) && known(b, (x) => m.nmap.has(x))).map(([, b]) => [b.b, b.e]),
+    forming: [...B.bonds].filter(([k, b]) => !carriedB.has(k) && !(came.has(b.b) && came.has(b.e)) && known(b, (x) => inv.has(x))).map(([, b]) => [b.b, b.e]),
     unpairedStart: [...A.nodes.keys()].filter((k) => !m.nmap.has(k) && !beside.has(k)),
     unpairedProduct: [...B.nodes.keys()].filter((k) => !inv.has(k)),
     mirroredRings: mirroredRings(A, B, m.nmap),

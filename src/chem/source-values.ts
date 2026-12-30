@@ -150,14 +150,23 @@ const NOT_MELTING_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?(?:[-−
 const GLASS_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?Tg(?=\)|, ?(?:DSC|DTA|DMA|TMA|onset|midpoint)\b)([^();,]{0,60})/;
 /** What says that it melts there as well: "(loses water on melting)", "(dehydration with melting)"; not "before melting", nor a glass from a melt. */
 const AS_IT_MELTS = /(?:^|[^a-z])(not )?(?:on|upon|while|when|during|with|and|as it|at|at its|at the) (?:it )?(?:melt(?![a-z]{0,3}[ -]?quench)|fusion|m\.? ?p\b)/i;
-const meltsToo = (a: RegExpExecArray): boolean => { const m = AS_IT_MELTS.exec(a[1]); return !!m && !m[1] && !/glass|Tg\b/i.test(a[0]) && !/^[a-z]{0,3},? (?:later|then|only|at (?:about |ca\.? |~ ?)?\d|at (?:a )?higher|above|after|not|never|(?:is|was) not)(?![a-z])/i.test(a[1].slice(m.index + m[0].length)); };
+/** And in the next words of its brackets: "(loses water, melts)". */
+const THEN_MELTS = /^, ?(?:and )?(?:melts|melting|m\.? ?p\.?) ?\)/i;
+/** Or at another temperature: "(loses water and melts at 180 °C)". */
+const MELTS_ELSEWHERE = /^[^\d]{0,20}\b(?:melts|melting|m\.? ?p\.?) (?:at |of )?(?:about |ca\.? ?|~ ?|≈ ?)?\d/i;
+const thenMelts = (a: RegExpExecArray, after: string): boolean => !/glass|Tg\b/i.test(a[0]) && THEN_MELTS.test(after.slice(a[0].length));
+const meltsToo = (a: RegExpExecArray): boolean => { const m = AS_IT_MELTS.exec(a[1]); return !!m && !m[1] && !/glass|Tg\b/i.test(a[0]) && !/^[a-z]{0,3},? (?:(?:much |shortly |soon |immediately )?(?:later|after(?:wards?)?)|subsequently|thereafter|eventually|on further|then|only|at (?:about |ca\.? |~ ?)?\d|at (?:a )?higher|above|not|never|(?:is|was) not)(?![a-z])/i.test(a[1].slice(m.index + m[0].length)); };
 /** Whether a remark after a temperature says that water is lost as it melts there. */
-export const losesWaterMelting = (after: string): boolean => { const a = NOT_MELTING_AFTER.exec(after); return !!a && meltsToo(a); };
+export const losesWaterMelting = (after: string): boolean => { const a = NOT_MELTING_AFTER.exec(after); return !!a && (meltsToo(a) || thenMelts(a, after)); };
 /** Whether what a source says happens at a temperature is the loss of water or a glass transition, not melting, from the text `before` it in its
  *  own clause ("loses 2H2O at", "Glass transition temperature:") and `after` it; never where it is said to melt or decompose there. */
 export function meltsNot(before: string, after: string): boolean {
-  if (/melt|\bm\.? ?p\b|fusion/i.test(before) || changeAt(before, after)) return false;
+  if (/melt|\bm\.? ?p\b|fusion/i.test(before)) return false;
   const a = NOT_MELTING_AFTER.exec(after) ?? GLASS_AFTER.exec(after);
+  // (it melts at a temperature of its own: "(loses water and melts at 180 °C)")
+  if (a && MELTS_ELSEWHERE.test(a[1])) return true;
+  if (changeAt(before, after)) return false;
+  if (a && thenMelts(a, after)) return false;
   return NOT_MELTING.test(before) || GLASS.test(before) || (!!a && !ITS_OWN.test(a[1]) && !meltsToo(a) && !/dec|^[\s:=]{0,3}(?:(?:is|was) )?(?:not (?:observed|seen|detected|found)|none|absent)\b/i.test(a[1]));
 }
 
@@ -277,12 +286,14 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
     let v = sci ? Number(`${sci[1]}e${sci[2].replace('−', '-')}`) : Number(s);
     let at = m.index, low = v;
     // (a first number that is a bare power of ten, before a second with a number of its own: "10^2 - 3x10^2 Pa")
-    const bare = sci && bareBefore(before), least = bare ? bareValue(bare) : NaN;
+    // (or before a second written 3e2, or a plain one, "10^2 to 500 Pa"; with its raised digits lost, "10-7 - 5", only where the second is a plain number below 1 and the power one digit)
+    const power10 = bareBefore(before), bare = power10 && (sci || /e/i.test(s) || power10[1].includes('^') || v < 1 && power10[5].length === 1) ? power10 : null, least = bare ? bareValue(bare) : NaN;
     const power = BEFORE_POWER.exec(before), dash = BEFORE_DASH.exec(before), to = BEFORE_TO.exec(before);
     if (bare && least < v) {
       low = least;
       at -= bare[0].length - bare[0].indexOf(bare[1]);
-    } else if (power) {
+    } else if (bare && !sci && bare[1].includes('^')) continue;
+    else if (power) {
       const from = Number(`${power[1]}e${power[2].replace('−', '-')}`);
       if (from >= v) continue;
       low = from;
@@ -561,7 +572,7 @@ export function anotherSubstance(after: string, name = ''): boolean {
 }
 
 /** A density of a solution given at one temperature before the next, " g/mL at 20 °C and ", " at 20 °C/4 °C, " or " (20 deg C), and ": its temperature; nothing else may stand there. */
-const STEP_TO_NEXT = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])(?: ?\/ ?\d{1,2} ?(?:°|deg(?:rees?)?\.?)? ?[CF])?\)?(?:, ?(?:and )?| and )(?=(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}(?!\d| ?%))/i;
+const STEP_TO_NEXT = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|cu\.? ?c?m|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])(?: ?\/ ?\d{1,2} ?(?:°|deg(?:rees?)?\.?)? ?[CF])?\)?(?:, ?(?:and )?| and )(?=(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}(?!\d| ?%))/i;
 /**
  * The densities of one solution at several temperatures, "1.18 g/mL at 20 °C and 1.16 g/mL at 40 °C for 37% HCl", with the strength after the last as
  * the first's too: only where each has a temperature of its own, all different, and nothing else, as one said to be the pure compound's or another
@@ -575,7 +586,7 @@ function ofTwo(after: string): string {
     if (!fresh(m[1], m[2])) return after;
     rest = rest.slice(m[0].length).replace(/^(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}/, '');
   }
-  const last = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])\b/i.exec(rest);
+  const last = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|cu\.? ?c?m|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])\b/i.exec(rest);
   return seen.length && last && fresh(last[1], last[2]) ? rest : after;
 }
 
@@ -697,9 +708,9 @@ function unitsDisagree(part: string): boolean {
  */
 export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text)
   // (a minus typed as an en dash, "–18 °C (closed cup)", not a range's, "20–30 °C")
-  .replace(/(^|[;,.:(] ?)–(?= ?\d)/g, '$1-')
-  // (nor one after a word, a bracket or a sign, "Flash point –18 °C", "(closed cup) –18 °C", "<–18 °C": after a temperature it is a range's)
-  .replace(/(\d ?(?:°|deg(?:rees?|\.)?)? ?[CF]?\)? |[a-z)] |[<>≤≥~≈] ?)–(?=\d)/gi, (all, before: string) => (/^\d/.test(before) ? all : `${before}-`))
+  .replace(/(^|[;,.:([] ?)–(?= ?\d)/g, '$1-')
+  // (nor one after a word, a bracket or a sign, "Flash point –18 °C", "(closed cup) –18 °C", "<–18 °C", "= –18 °C": after a temperature it is a range's)
+  .replace(/(\d ?(?:°|deg(?:rees?|\.)?)? ?[CF]?\)? |[a-z)] |[<>≤≥~≈=] ?)–(?=\d)/gi, (all, before: string) => (/^\d/.test(before) ? all : `${before}-`))
   .replace(/(^|[^\d.])(\d{1,4}(?:\.\d)?) (\((?:[-−]?\d{1,4}(?:\.\d)?) ?° ?C\)) ?° ?F\b/g, '$1$2 °F $3')
   .replace(/(\d(?:\.\d)?) ?° ?([CF]) 0C\b/g, (all, n: string, u: string, at: number, t: string) => {
     const whole = /[-−]?\d{1,5}(?:\.\d{1,4})?$/.exec(t.slice(Math.max(0, at - 10), at + n.length))?.[0] ?? n;
