@@ -1338,6 +1338,12 @@ export const PLATINUM_HYDRIDE = /^H\d?Pt-?Bu\((?:P[A-Z(]|CO\)|CN|NC|dpp|dcpe|dmp
 /** [NiBu2Me]− or [NiPr2Cl]−, with brackets or none: nickel's ion with three groups, as [NiMe2Cl]− is. An amine with three has no − to take. */
 export const NICKELATE = /^(?:\[(?=.*\]))?N(?:iPr|iBu)2(?:Me|Et|Ph|Bn|Cy|Cl|Br|I|\((?:Me|Et|Ph|Bn|Cy)\))\]?[-−⁻]$/;
 
+/** A label with its charge typed at its end, where that is what makes it such an ion of nickel ([NiBu2Me] given its − by the Charge tool: its text alone would be an amine's); else null. */
+export const nickelBeside = (a: { label?: string | null; charge?: number; group?: string }): string | null => {
+  const text = a.label && !a.group && Math.abs(a.charge ?? 0) === 1 ? `${a.label.trim()}${a.charge === 1 ? '+' : '−'}` : null;
+  return text && NICKELATE.test(text) ? text : null;
+};
+
 /**
  * Labels whose first letters read like a metal but are a group's: P with tert-butyls (PtBu2, not
  * Pt), N with isopropyls or isobutyls (NiPr2, diisopropylamino, not Ni), and MOM or MEM ethers;
