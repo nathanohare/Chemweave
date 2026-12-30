@@ -6194,7 +6194,7 @@ const WHOLE_ALONE: Record<string, string> = Object.assign(Object.create(null) as
   C4H8NH: '[NH]1CCCC1', HNC4H8: '[NH]1CCCC1', NHC4H8: '[NH]1CCCC1', OC4H8: 'O1CCCC1',
   // (the deuterated solvents by their formulas, and sulfuric acid)
   ...Object.fromEntries(['C5D5N', 'NC5D5'].map((name) => [name, 'N1=C([2H])C([2H])=C([2H])C([2H])=C1[2H]'])), ...Object.fromEntries(['C4D8O', 'OC4D8'].map((name) => [name, 'O1C([2H])([2H])C([2H])([2H])C([2H])([2H])C1([2H])[2H]'])),
-  C7D8: 'C([2H])([2H])([2H])c1c([2H])c([2H])c([2H])c([2H])c1[2H]', D2SO4: 'O([2H])S(=O)(=O)O[2H]', DOOCH: 'C(=O)O[2H]',
+  C7D8: 'C([2H])([2H])([2H])c1c([2H])c([2H])c([2H])c([2H])c1[2H]', D2SO4: 'O([2H])S(=O)(=O)O[2H]', DOOCH: 'C(=O)O[2H]', HCOOD: 'C(=O)O[2H]',
 });
 
 /** Whether a label on its own is such a whole molecule, with no bond to give. */
@@ -6347,16 +6347,22 @@ function ringAnion(r: LabelRead): void {
   r.over = r.over.filter((o) => o.atom !== k);
 }
 
+/** A group that ends in an atom with a bond still to make or in an acid, CH2CH2, CONH or CO2H. */
+const OPEN_END = /(?:CH2?|NH|PH|BH|SiH2?|SeH|[OS][23]?H|PO[23]|SO[23])$/;
 /**
  * A carbon of a cyclopentadienide or another ring with one whole group on it and a − typed at the end of the label, CNMe2−, COMe−, CCO2Me− or CCHO−:
  * the − is the ring carbon's, as the group has every bond it takes. Null for any other label, and for a group that is an acid's or takes the − itself (CCO2H−, COH−).
  */
 function ringCarbanion(label: string): MiniGraph | null {
   const rest = /^C((?!H(?![a-z])|C$)[A-Z(].{0,40})[-−]$/.exec(label)?.[1];
-  // (not a digit before the sign that may be the charge's, CO2−, nor an acid)
-  if (!rest || /^(?:O\d|S\d|C$|CH2$|NH$)|(?:OH|SH|O3H|O2H|COOH|\))$/.test(rest)) return null;
-  const own = groupWritten(rest);
-  if (!own || own.g.atoms.some((a) => a.dummy || isMetal(a.z)) || own.g.atoms.reduce((t, a) => t + a.charge, 0)) return null;
+  // (not a digit before the sign that may be the charge's, CO2−)
+  if (!rest || /^(?:[OS]\d|C$)|\)$/.test(rest)) return null;
+  // (only a group with every hydrogen written, not the CONH or CH2CH2 of an amidate or an open chain, which hold the − themselves)
+  const read = buildLabel(rest, 1), own = groupWritten(rest);
+  if (!own || !read.g || read.over.length || read.doubt || OPEN_END.test(rest) || own.g.atoms.some((a) => a.dummy || isMetal(a.z) || a.z === 2) || own.g.atoms.reduce((t, a) => t + a.charge, 0)) return null;
+  // (nor an acid, by its OH, SH or a sulfonamide's NH)
+  const on = (i: number) => own.g.bonds.filter((b) => b.a === i || b.b === i).map((b) => own.g.atoms[b.a === i ? b.b : b.a]);
+  if (own.g.atoms.some((a, i) => (a.hCount ?? 0) > 0 && (((a.z === 8 || a.z === 16 || a.z === 34) && i > 0) || a.z === 15 || (a.z === 7 && on(i).some((x) => x.z === 16))))) return null;
   return joinedParts({ g: { atoms: [{ z: 6, charge: -1, aromatic: false, dummy: false }], bonds: [] } }, 0, own, 1).g;
 }
 
@@ -7126,7 +7132,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
       if (g) return { ...own, g, pos: undefined, written: undefined };
     }
   }
-  const reordered = mass || NICKNAMES[label] ? null : respelledGroup(label);
+  const reordered = mass || NICKNAMES[label] ? null : respelledGroup(label, ext);
   if (reordered) return { ...readLabel(reordered, ext, charge, 0, link), pos: undefined };
   // (methoxide and methanethiolate with their minus typed, CH3O−: joined by the O, as MeO− is)
   const methoxide = ext <= 1 && !charge && !mass && !NICKNAMES[label] ? /^CH3([OS][-−])$/.exec(label) : null;

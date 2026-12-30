@@ -8,7 +8,7 @@
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
 import { aquaIon, raisedCount, twoCompounds } from './loose-ligands';
-import { chargeDigitAt, oneAtomsCharge, plainSigns, severalAtoms } from './typed-charge';
+import { chargeDigitAt, oneAtomsCharge, plainSigns, severalAtoms, signLast } from './typed-charge';
 import { figureHeld, atomDrawn } from '../editor/frames';
 import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
@@ -743,7 +743,9 @@ export function ionOfOneMass(label: string, bonds: number): MiniAtom | null {
  */
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
   // (a trade name's ® or ™ says nothing about the compound: Oxone®)
-  const read = text.trim().replace(/[®™]$/, '');
+  const own = text.trim().replace(/[®™]$/, '');
+  // (its charge typed first, ⁻NO3)
+  const read = signLast(own) ?? own;
   // (only its sign raised after the bracket's digit or one set apart, [S2]2⁻ and Fe(CN)6 3⁻: the same as [S2]2− and Fe(CN)6 3−)
   const raw = /[\]\s][1-8][⁺⁻]$/.test(read) ? plainSigns(read) : read;
   // (a longer one only where its ions are told apart, as Electron Count tells them)

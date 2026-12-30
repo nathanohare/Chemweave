@@ -16,21 +16,24 @@ const BORATE_SALT = /^([A-Za-z\d(][A-Za-z\d()=-]{0,40}B(?:F3|\(OH\)3))(Li|Na|K|C
 
 /** A group and a functional group with a hyphen between them, Me-OH, Ph-CHO or OHC-Ph, whose hyphen is the bond. */
 const HYPHENED = /^(?:(Me|Et|Ph|Bn|Bz|Ac|Ts|Ms|Tf|Cy|Mes|Boc|Cbz|TMS|TBS|TIPS|TES|TBDPS|[int]Bu|sBu|[in]Pr|Bu|Pr|CH3|C2H5|CF3|CCl3|C6H5|C6F5|C6H11)-(OH|SH|NH2|NHMe|NMe2|NO2|CN|N3|F|Cl|Br|I|CHO|CO2H|COOH|CO2Me|CO2Et|COCl|CONH2|CONMe2|COMe|SO3H|SO2Cl|SO2NH2|OMe|OEt|OAc|OTf|OTs|OMs|MgBr|MgCl|MgI|Li|B\(OH\)2|Bpin|SiMe3|SnBu3|ZnCl|ZnBr)|(OHC|MeO2C|EtO2C|HO|H2N|NC|O2N)-(Me|Et|Ph|Bn|Cy|Mes|[int]Bu|sBu|[in]Pr|CH3|C2H5|CF3|C6H5|C6F5|C6H11))$/;
-/** A compound and what crystallized with it or its acid, with a full stop for the raised dot: CuSO4.5H2O, Et3N.HCl, Pd2(dba)3.CHCl3. */
-const FULL_STOP = /^([^.·•]*[A-Za-z\d)\]])\.((?:[1-9]\d?)?[A-Z(][A-Za-z\d()]*|dme|glyme|diglyme)$/;
+/**
+ * A compound and what crystallized with it or its acid, with a full stop for the raised dot: CuSO4.5H2O, Et3N.HCl, Pd2(dba)3.CHCl3. Only before a molecule that is
+ * known to do so, and not after an element or a group with an open bond (Ph.Me, Pt.C, NH2.HCl), which would be two radicals.
+ */
+const FULL_STOP = /^(?!(?:[A-Z][a-z]?|NH2?|OH|SH|C[HDF][23]?|CO2H|COOH|CHO|CN|NO2|[CB]?OMe|OAc)\.)([^.·•]*[A-Za-z\d)\]])\.((?:[1-9]\d?)?(?:H2O|D2O|HCl|HBr|HI|HF|TFA|TfOH|HOTf|TsOH|MsOH|H2SO4|H3PO4|HNO3|HClO4|HBF4|HPF6|AcOH|HOAc|CF3CO2H|MeOH|EtOH|iPrOH|CH3OH|C2H5OH|CH2Cl2|CHCl3|DCM|THF|Et2O|OEt2|Me2O|MTBE|SMe2|Me2S|DMSO|DMF|DMA|DME|dme|glyme|diglyme|dioxane|acetone|Me2CO|EtOAc|MeCN|NCMe|CH3CN|C6H6|C7H8|PhMe|PhH|toluene|benzene|hexane|C6H14|pentane|NH3|NEt3|Et3N|NMe3|Me3N|py|pyridine|NH2NH2|N2H4|H2O2|BH3|BF3|AlCl3|LiCl|LiBr|NaCl|KCl|TMEDA|tmeda|DABCO|HMPA|\(H2O\)\d?))$/;
 
-/** An adduct with a full stop, BF3.OEt2 or BH3.THF, which is read as it is, its two parts bonded (BF3.Et2O as BF3·Et2O, side by side). */
-const ADDUCT = /^(?:B(?:H|F|Cl|Br)3|AlCl3|AlMe3)\.(?!(?:Et|Me)2[OS]$)(?:[A-Z][a-z]?\d?|\()/;
+/** An adduct with a full stop that the label reader bonds as it is, BF3.OEt2 or BH3.THF (BF3.Et2O and the rest are read side by side, as with a raised dot). */
+const ADDUCT = /^(?:BF3\.OEt2|BH3\.(?:THF|SMe2))$/;
 
 /** A complex cation in square brackets and tetrakis(pentafluorophenyl)borate, [Cu(MeCN)4][B(C6F5)4]: its anion by the name the reader has for it. */
-const BORATE_COUNTERION = /^(\[[^[\]]{1,60}\])(?:B\(C6F5\)4|\[B\(C6F5\)4\])$/;
+const BORATE_COUNTERION = /^(\[[^[\]]{1,60}\])(?:B\(C6F5\)4|\[B\(C6F5\)4\]([2-3]?))$/;
 
-/** A nickel, zinc or other metal halide's dimethoxyethane or diglyme after a raised dot, NiCl2·glyme: on the metal, as in NiCl2(dme) (glyme is dimethoxyethane). */
-const GLYME = /^([A-Z][a-z]?(?:Cl|Br|I|F)[2-5]?)[·•∙⋅](dme|DME|glyme|diglyme)$/;
+/** A transition metal's, magnesium's or lanthanide's halide with dimethoxyethane or diglyme after a raised dot, NiCl2·glyme: on the metal, as in NiCl2(dme) (glyme is dimethoxyethane). */
+const GLYME = /^((?:Ni|Co|Fe|Mn|Cr|V|Ti|Zr|Hf|Nb|Ta|Mo|W|Ru|Rh|Pd|Pt|Cu|Zn|Cd|Mg|Ca|Sr|Ba|Y|La|Ce|Nd|Sm|Eu|Yb|Lu|Sc)(?:Cl|Br|I|F)[2-5]?)[·•∙⋅](dme|DME|glyme|diglyme)$/;
 /** A label's text with the anion of a complex salt by its short name, [Cu(MeCN)4][B(C6F5)4], and a full stop between two compounds as a raised dot. */
 export function besideSpelled(text: string): string {
   const salt = BORATE_COUNTERION.exec(text);
-  return salt ? `${salt[1]}BArF20` : solvateDot(text);
+  return salt ? `${salt[1]}${salt[2] ? `[BArF20]${salt[2]}` : 'BArF20'}` : solvateDot(text);
 }
 /** A label with a raised dot for a full stop typed between a compound and what crystallized with it, CuSO4.5H2O as CuSO4·5H2O, and with a glyme on its metal; any other label as it is. */
 export function solvateDot(label: string): string {
@@ -40,29 +43,30 @@ export function solvateDot(label: string): string {
 }
 
 /** Groups typed in an order or with brackets the label reader does not follow, as it does read them: a peroxy acid CO3H, C(OMe)(=O), a carboxylate OOCMe. Null for any other label. */
-export function respelledGroup(label: string): string | null {
+export function respelledGroup(label: string, ext: number): string | null {
   if (label.length > 60) return null;
   // (a peroxy acid and its tert-butyl ester, MeCO3H, CO3H or PhCO3tBu: C(=O)–O–O–, not a carbon with three oxygens. A carbonate's metal is not a carbon: NaHCO3)
-  const peroxy = /^((?:Me|Et|Ph|Bn|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|nPr|[A-Za-z\d()]{0,30}(?:CH2|CH|C6H4(?:Cl|NO2)?))?)CO3(H|tBu|t-Bu|\(tBu\))$/.exec(label);
-  if (peroxy) return `${peroxy[1]}C(O)OO${peroxy[2].replace(/[()]/g, '')}`;
+  const peroxy = /^((?:Me|Et|Ph|Bn|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|nPr|(?:[2-4omp]-)?[A-Za-z\d()]{0,30}(?:CH2|CH|C6H4(?:Cl|NO2)?))?)CO3(H|tBu|t-Bu|\(tBu\))$/.exec(label);
+  if (peroxy) return `${peroxy[1].replace(/^(\w-)?O2N/, '$1NO2')}C(O)OO${peroxy[2].replace(/[()]/g, '')}`;
   if (label === 'HO3C') return 'C(O)OOH';
   // (the O of a C=O, S=O or the like after the other group, C(OMe)(=O) or P(OEt)2(=O))
   const oxo = /^(C|S|P)((?:\([A-Za-z\d]{1,12}\)[23]?){1,2})(\(=(?:O|S|NH)\)2?)$/.exec(label);
   if (oxo) return oxo[1] + oxo[3] + oxo[2];
   const oxides = /^(N|I)\(=O\)2$/.exec(label);
-  if (oxides) return `${oxides[1]}O2`;
-  if (label === 'N(=O)=O') return 'NO2';
+  // (joined to the structure only: alone, a nitro's or iodyl's text is NO2)
+  if (ext && oxides) return `${oxides[1]}O2`;
+  if (ext && label === 'N(=O)=O') return 'NO2';
   // (a guanidine joined by the N it ends with)
   if (label === 'H2NC(=NH)NH' || label === 'H2N(HN=)CNH') return 'NHC(=NH)NH2';
   // (a carboxylate from its first oxygen, OOCMe: O2CMe, not a peroxide)
-  const acid = /^OOC(Me|Et|Ph|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|R)$/.exec(label);
+  const acid = /^OOC(Me|Et|Ph|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|nPr|nBu|R)$/.exec(label);
   if (acid) return `O2C${acid[1]}`;
-  const inside = label.replace(/\(OOC(Me|Et|Ph|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|R)\)/g, '(O2C$1)');
+  const inside = label.replace(/\(OOC(Me|Et|Ph|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|nPr|nBu|R)\)/g, '(O2C$1)');
   return inside === label ? null : inside;
 }
 
 /** An acetate or benzoate of a metal, tin or silicon written from its other oxygen, Me3SnOOCMe. */
-const ACETATE_O_FIRST = /^(.{0,40}(?:Sn|Pb|Hg|Tl|Ag|Cu|Zn|Cd|Pd|Pt|Na|K|Li|Si|Cs))OOC(Me|Et|Ph|CH3|CF3|C6H5|tBu)$/;
+const ACETATE_O_FIRST = /^(.{0,40}(?:Sn|Pb|Hg|Tl|Ag|Cu|Zn|Cd|Pd|Pt|Na|K|Li|Si|Cs))OOC(Me|Et|Ph|CH3|CF3|C6H5|tBu|iPr|nPr|nBu)$/;
 
 /** The same compound as the label reader reads it, (COCl)2 for (ClOC)2; null for any other label. */
 export function respelled(label: string): string | null {

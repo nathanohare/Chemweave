@@ -40,9 +40,9 @@ const reads = (label: string, smiles: string, bonds = 0) => { expect(saved(label
 
 describe('a charge typed before its group', () => {
   // no source needed: the same group as with its charge typed last
-  it.each([['⁻O2C', 'CC(=O)[O-]'], ['-O2C', 'CC(=O)[O-]'], ['⁻O', 'C[O-]'], ['⁻O3S', 'CS(=O)(=O)[O-]'], ['+H3N', 'C[NH3+]'], ['⁺Me3N', 'C[N+](C)(C)C'], ['⁺Ph3P', 'C[P+](c1ccccc1)(c1ccccc1)c1ccccc1']])('%s on a bond', (label, smiles) => { reads(label, smiles, 1); });
+  it.each([['⁻O2C', 'CC(=O)[O-]'], ['-O2C', 'CC(=O)[O-]'], ['⁻O', 'C[O-]'], ['⁻O3S', 'CS(=O)(=O)[O-]'], ['⁺NHMe2', 'C[NH+](C)C'], ['+H3N', 'C[NH3+]'], ['⁺Me3N', 'C[N+](C)(C)C'], ['⁺Ph3P', 'C[P+](c1ccccc1)(c1ccccc1)c1ccccc1']])('%s on a bond', (label, smiles) => { reads(label, smiles, 1); });
   // no source needed: the ion each names
-  it.each([['⁻OH', '[OH-]'], ['⁺NH4', '[NH4+]'], ['⁻BF4', 'F[B-](F)(F)F'], ['Ca+2', '[Ca+2]'], ['Fe+3', '[Fe+3]'], ['Na+1', '[Na+]']])('%s alone', (label, smiles) => { reads(label, smiles); });
+  it.each([['⁻OH', '[OH-]'], ['⁺NH4', '[NH4+]'], ['⁻BF4', 'F[B-](F)(F)F'], ['Ca+2', '[Ca+2]'], ['Fe+3', '[Fe+3]'], ['Na+1', '[Na+]'], ['⁻NO3', '[O-][N+](=O)[O-]'], ['⁻NO2', 'O=N[O-]'], ['⁻O2CMe', 'CC(=O)[O-]']])('%s alone', (label, smiles) => { reads(label, smiles); });
   // no source needed: a hyphen before a group is a bond, not a charge
   it('a hyphen before OMe is no charge', () => { expect(saved('-OMe', 1)).not.toContain('O-'); });
 });
@@ -56,12 +56,14 @@ describe('a hydrate or solvate typed with a full stop', () => {
   });
   // copper(II) sulfate pentahydrate, CuH10O9S: PubChem CID 24463, https://pubchem.ncbi.nlm.nih.gov/compound/24463
   it('CuSO4.5H2O has five waters', () => { expect(formula('CuSO4.5H2O')).toBe('CuH10O9S'); });
-  // no source needed: a figure's or a number's name, and a decimal, are no compounds
-  it.each(['Fig.S1', 'No.A1', 'CuI.0.5H2O'])('%s stays unread', (label) => { expect(formula(label)).toBe('none'); });
+  // no source needed: a figure's or a number's name, a decimal, and two atoms or groups with a stop between them are no compounds
+  it.each(['Fig.S1', 'No.A1', 'CuI.0.5H2O', 'Pt.C', 'Ph.Me', 'NH2.HCl', 'CH2.Cl', 'CO2H.H2O'])('%s stays unread', (label) => { expect(formula(label)).toBe('none'); });
   // no source needed: an adduct with a full stop keeps its bond
   it('BF3.OEt2 stays bonded', () => { reads('BF3.OEt2', 'CC[O+](CC)[B-](F)(F)F'); });
   // no source needed: glyme is 1,2-dimethoxyethane, COCCOC, and binds by both oxygens
   it.each(['NiCl2·glyme', 'NiCl2.glyme', 'NiCl2·DME', 'NiCl2(glyme)'])('%s', (label) => { reads(label, 'Cl[Ni]Cl.COCCOC'); expect(count(label)).toMatch(/^Ni\(2\) 16 1x(?:dme|glyme):L2 2xCl:X$/); });
+  // no source needed: hydrogen chloride and phosphorus trichloride are no metal halides
+  it('HCl·DME stays side by side', () => { reads('HCl·DME', 'Cl.COCCOC'); expect(formula('PCl3·dme')).toBe('none'); });
   // no source needed: diglyme is COCCOCCOC
   it('NiBr2·diglyme', () => { reads('NiBr2·diglyme', 'Br[Ni]Br.COCCOCCOC'); });
 });
@@ -86,15 +88,20 @@ describe('groups typed in another order', () => {
   // no source needed: the whole molecule each names
   it.each([
     ['MeCO3H', 'CC(=O)OO'], ['PhCO3tBu', 'O=C(OOC(C)(C)C)c1ccccc1'], ['OHC-Ph', 'O=Cc1ccccc1'], ['Ph-CHO', 'O=Cc1ccccc1'], ['Me-OH', 'CO'], ['HO2CcHex', 'OC(=O)C1CCCCC1'], ['PhI(OOCMe)2', 'CC(=O)OI(OC(C)=O)c1ccccc1'], ['PhI(OOCCF3)2', 'O=C(OI(OC(=O)C(F)(F)F)c1ccccc1)C(F)(F)F'],
-    ['Me3SnOOCMe', 'CC(=O)O[Sn](C)(C)C'], ['DOOCH', '[2H]OC=O'], ['D2SO4', '[2H]OS(=O)(=O)O[2H]'], ['C5D5N', '[2H]c1nc([2H])c([2H])c([2H])c1[2H]'], ['C4D8O', '[2H]C1([2H])OC([2H])([2H])C([2H])([2H])C1([2H])[2H]'], ['C7D8', '[2H]c1c([2H])c([2H])c(C([2H])([2H])[2H])c([2H])c1[2H]'],
+    ['m-ClC6H4CO3H', 'O=C(OO)c1cccc(Cl)c1'], ['O2NC6H4CO3H', 'O=C(OO)c1ccc([N+](=O)[O-])cc1'], ['HCOOD', '[2H]OC=O'], ['Me3SnOOCMe', 'CC(=O)O[Sn](C)(C)C'], ['DOOCH', '[2H]OC=O'], ['D2SO4', '[2H]OS(=O)(=O)O[2H]'], ['C5D5N', '[2H]c1nc([2H])c([2H])c([2H])c1[2H]'], ['C4D8O', '[2H]C1([2H])OC([2H])([2H])C([2H])([2H])C1([2H])[2H]'], ['C7D8', '[2H]c1c([2H])c([2H])c(C([2H])([2H])[2H])c([2H])c1[2H]'],
   ])('%s', (label, smiles) => { reads(label, smiles); });
 });
 
 describe('ligands and groups beside a metal', () => {
   // no source needed: the ligands each label writes, as with the metal first; the electrons are each ligand's (M. L. H. Green, J. Organomet. Chem. 1995, 500, 127)
   it.each([
+    ['(acac)(CO)2Rh', 'Rh(acac)(CO)2', 'Rh(1) 16 1xacac:LX 2xCO:L'], ['(CO)(PPh3)2(Cl)Rh', 'RhCl(CO)(PPh3)2', 'Rh(1) 16 1xCO:L 1xCl:X 2xPPh3:L'],
     ['(CO)2(acac)Rh', 'Rh(CO)2(acac)', 'Rh(1) 16 1xacac:LX 2xCO:L'], ['(CO)2(Cp)FeI', 'FeI(Cp)(CO)2', 'Fe(2) 18 1xCp:L2X 1xI:X 2xCO:L'], ['(CO)3(Cp)MoH', 'MoH(Cp)(CO)3', 'Mo(2) 18 1xCp:L2X 1xH:X 3xCO:L'], ['(CO)3(Cp)Mo', 'Mo(Cp)(CO)3', 'Mo(1) 17 1xCp:L2X 3xCO:L'],
   ])('%s', (label, first, says) => { expect(saved(label)).toBe(saved(first)); expect(saved(label)).not.toBe('refused'); expect(warned(label)).toBe(''); expect(formula(label)).toBe(formula(first)); expect(count(label)).toBe(says); });
+  // no source needed: one carbonyl with no count and a methyl is an acetyl, as before; (I) may be an oxidation state
+  it('an acyl stays one, and a Roman numeral is no iodide', () => { expect(saved('(CO)(Me)Pd')).toBe(canonical('CC(=O)[Pd]')); expect(count('(CO)2(acac)Rh(I)')).toBe('none'); });
+  // no source needed: the phosphine is P(tBu)(Me)(CH2Ph)
+  it('ClAuPtBuMeBn', () => { reads('ClAuPtBuMeBn', 'Cl[Au].CP(Cc1ccccc1)C(C)(C)C'); });
   // no source needed: the phosphine is P(tBu)(Me)Ph, C11H17P
   it('ClAuPtBuMePh is a gold phosphine, not platinum', () => { reads('ClAuPtBuMePh', 'Cl[Au].CP(c1ccccc1)C(C)(C)C'); });
 });
@@ -103,7 +110,7 @@ describe('a charge on a ring carbon with its group', () => {
   // no source needed: the ring carbon has the −, as the group has every bond it takes
   it.each([['CNMe2-', 'C[C-](C)N(C)C'], ['COMe-', 'C[C-](C)OC'], ['CCO2Me-', 'C[C-](C)C(=O)OC'], ['CCHO-', 'C[C-](C)C=O'], ['CCD3-', '[2H]C([2H])([2H])[C-](C)C'], ['CSO2Me-', 'C[C-](C)S(C)(=O)=O'], ['CCONH2-', 'C[C-](C)C(N)=O']])('%s', (label, smiles) => { reads(label, smiles, 2); });
   // no source needed: a label with an open bond, or a methylthiolate, still has its warning
-  it.each(['CCH2-', 'CNH-', 'CH3S-', 'CCO2H-'])('%s keeps its warning', (label) => { expect(warned(label, 2)).not.toBe(''); });
+  it.each(['CCH2-', 'CNH-', 'CH3S-', 'CCO2H-', 'CCONH-', 'CCH2NH-', 'CCOCH2-', 'CCH=CH-', 'CCHPh-', 'CSO2NH2-', 'CPO3H2-', 'CC6H4NH-', 'CCH2PO2-'])('%s keeps its warning', (label) => { expect(warned(label, 2)).not.toBe(''); });
 });
 
 describe('a molecular formula on its own', () => {

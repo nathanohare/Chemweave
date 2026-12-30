@@ -16,7 +16,7 @@ export function plainSigns(text: string): string {
 }
 
 /** What a charge may be typed before, as a label at the left of a structure has it, ⁻O2C or ⁺H3N, and a few ions. A minus on the line only before an O, S, O2C or O3S: −OMe may be a bond's line. */
-const SIGN_FIRST = /^(?:[⁻\-−](?:O|S|O2C|O3S|O2S|S2C|OOC)|⁻(?:O(?:H|Me|Et|Ph|[it]Pr|tBu|R|Ac|T[fs]|Ms|Piv)|S(?:H|Me|Et|Ph|R|CN)|CN|N3|NO[23]|NH2|F|Cl|Br|I|BF4|PF6|ClO4)|[⁺+](?:H[23]?N|(?:Me|Et|Ph|Bn|Bu|nBu|Pr|iPr|Cy|R|CH3)3[NP]|(?:Me|Et|Ph|R)2(?:HN|N|S)|(?:Me|R)(?:H2N|HN)|N(?:H[34]|Me[34]|Et[34]|Bu4|nBu4|R[34])|P(?:Ph|Bu|nBu)[34]))$/;
+const SIGN_FIRST = /^(?:[⁻\-−](?:O|S|O2C|O3S|O2S|S2C)|⁻(?:O2C(?:Me|Et|Ph|H|CF3)|O3SCF3|O(?:H|Me|Et|Ph|[it]Pr|tBu|R|Ac|T[fs]|Ms|Piv)|S(?:H|Me|Et|Ph|R|CN)|CN|N3|NO[23]|NH2|F|Cl|Br|I|BF4|PF6|ClO4)|[⁺+](?:H[23]?N|(?:Me|Et|Ph|Bn|Bu|nBu|Pr|iPr|Cy|R|CH3)3[NP]|(?:Me|Et|Ph|R)2(?:HN|N|S)|(?:Me|R)(?:H2N|HN)|NHMe2|NH2Me|N(?:H[34]|Me[34]|Et[34]|Bu4|nBu4|R[34])|P(?:Ph|Bu|nBu)[34]))$/;
 
 /** A label with its one-fold charge typed first, ⁻O2C or +H3N, with it last, O2C− and H3N+; null for any other, and for one with a sign at its end too. */
 export function signLast(text: string): string | null {
