@@ -404,14 +404,13 @@ export class SiXrayPage {
       this.host.flash(await copyPictureItems(crystalItems(spec, w, h), { x1: 0, y1: 0, x2: w, y2: h }, canvas, 300, 'Save as Picture').catch((e: unknown) => `Could not copy: ${String(e)}`));
     } else if (cmd === 'save-picture') {
       const [{ writeFile, SVG, PICTURE }, { saveCopy }] = await Promise.all([import('../io/files'), import('../io/save-copy')]);
-      await saveCopy(`${this.s.name || 'crystal structure'}.svg`, [SVG, PICTURE], async (got) => {
-        if (/\.png$/i.test(got.name)) {
-          const canvas = await svgCanvas(svg, w, h, 300);
-          const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/png'));
-          if (!blob) { this.host.flash('The picture could not be made.'); return; }
-          await writeFile(got.ref, got.name, new Uint8Array(await blob.arrayBuffer()), PICTURE);
-        } else await writeFile(got.ref, got.name, svg, SVG);
-        this.host.flash(`Saved ${got.name}.`);
+      // (made before the file is asked for, whose name says which of the two it is: a browser empties the file as it is chosen, and a PNG that can't be made, which is then not offered, would leave it so)
+      const png = await svgCanvas(svg, w, h, 300).then((canvas) => new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/png'))).then(async (blob) => (blob ? new Uint8Array(await blob.arrayBuffer()) : null)).catch(() => null);
+      await saveCopy(`${this.s.name || 'crystal structure'}.svg`, [SVG, ...(png ? [PICTURE] : [])], async (got) => {
+        if (!png && /\.png$/i.test(got.name)) { this.host.flash('The PNG picture could not be made. Save it as an SVG instead.', 8000); return; }
+        if (png && /\.png$/i.test(got.name)) await writeFile(got.ref, got.name, png, PICTURE);
+        else await writeFile(got.ref, got.name, svg, SVG);
+        this.host.flash(`Saved ${got.name}.${png ? '' : ' A PNG picture could not be made.'}`);
       }).catch((e: unknown) => this.host.flash(`Could not save the picture: ${e instanceof Error ? e.message : String(e)}`, 8000));
     }
   }
