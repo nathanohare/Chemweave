@@ -8,7 +8,7 @@
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
 import { aquaIon, raisedCount, twoCompounds } from './loose-ligands';
-import { chargeDigitAt, oneAtomsCharge, plainSigns, severalAtoms } from './typed-charge';
+import { chargeDigitAt, oneAtomsCharge, plainSigns, severalAtoms, signLast } from './typed-charge';
 import { figureHeld, atomDrawn } from '../editor/frames';
 import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
@@ -22,7 +22,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, isChelated, isDiol, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
+import { openGroup, atomLabelGraph, isChelated, isDiol, chargeOnTheLine, chargedDiatomic, sideOnOxygen, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph, oxideIon } from './labels';
 import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
@@ -33,6 +33,7 @@ import { isCondition, isStepResult, reagentPieces, type ReagentPiece } from './s
 import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 import { visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
+import { besideSpelled } from './label-respell';
 import { trimEndChars } from '../text/space-runs';
 
 export interface Species {
@@ -742,7 +743,9 @@ export function ionOfOneMass(label: string, bonds: number): MiniAtom | null {
  */
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
   // (a trade name's ® or ™ says nothing about the compound: Oxone®)
-  const read = text.trim().replace(/[®™]$/, '');
+  const own = text.trim().replace(/[®™]$/, '');
+  // (its charge typed first, ⁻NO3)
+  const read = signLast(own) ?? own;
   // (only its sign raised after the bracket's digit or one set apart, [S2]2⁻ and Fe(CN)6 3⁻: the same as [S2]2− and Fe(CN)6 3−)
   const raw = /[\]\s][1-8][⁺⁻]$/.test(read) ? plainSigns(read) : read;
   // (a longer one only where its ions are told apart, as Electron Count tells them)
@@ -754,6 +757,12 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   // (read again from `body` itself, with its charge written as splitCharge reads it back: `body` is not always
   // part of `raw` (subscripts typed, brackets round it), so patching `raw` could leave it as it was and read on
   // and on. A reading that doesn't change the text is no reading)
+  // (CuSO4.5H2O and [Cu(MeCN)4][B(C6F5)4], as CuSO4·5H2O and [Cu(MeCN)4]BArF20)
+  const beside = written ? body : besideSpelled(body);
+  // (a group with an open bond before the full stop, NMe2.HCl or tBu.HCl, would be a radical)
+  const before = beside !== body && beside.includes('·') ? body.slice(0, beside.indexOf('·')) : '';
+  if (before && openGroup(before) && !readSpecies(before)) return null;
+  if (beside !== body) { const read = readSpecies(beside, opts); return read && { ...read, body }; }
   // (what comes out of square brackets, a geometry in them too, [cis-Co(NH3)4Cl3], is all on the metal: outerSphere)
   const boxedText = !!opts.boxed || raw.includes('['), how = boxedText ? { ...opts, boxed: true } : opts;
   const reread = (now: string, as = how): Species | null => {
