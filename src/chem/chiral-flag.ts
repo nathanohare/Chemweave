@@ -11,6 +11,7 @@
 // detached) falls back to the nearest structure, one flag to a structure.
 
 import { CHIRAL_FLAGS, type Doc, type Pin, type Shape } from '../model';
+import type { Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
 import { atomDrawn } from '../editor/frames';
 import { maxOf, minOf } from '../io/min-max';
@@ -61,6 +62,17 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
   const id = nearestOf(doc, s, atomIds);
   const pin = id === undefined ? undefined : flagPin(doc, s, id);
   if (pin) doc.updateShape(s.id, { pin });
+}
+
+/** How far each shown flag stuck to no atom goes with its structure when atoms are given new places: as the atom nearest it does. */
+export function looseFlagMoves(doc: Doc, to: ReadonlyMap<number, { x?: number; y?: number }>): [flag: number, by: Vec][] {
+  if (!to.size || ![...doc.shapes.values()].some((s) => isChiralFlag(s) && !s.pin && !s.locked)) return [];
+  const out: [number, Vec][] = [];
+  for (const [first, s] of flagOwners(doc)) {
+    const near = s.pin || s.locked ? undefined : nearestOf(doc, s, doc.fragmentOf(first)), a = near === undefined ? undefined : doc.atoms.get(near), p = near === undefined ? undefined : to.get(near);
+    if (a && p) out.push([s.id, { x: (p.x ?? a.x) - a.x, y: (p.y ?? a.y) - a.y }]);
+  }
+  return out;
 }
 
 /**
