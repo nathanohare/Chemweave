@@ -350,8 +350,8 @@ export class DashboardView {
           td.textContent = res.sheet.shownText(r, c);
           const v = res.sheet.value(r, c);
           if (typeof v === 'number') td.className = 'num';
-          // (a color its number format gives, [Red] for a negative number)
-          const color = formatValue(v, res.sheet.shownStyleAt(r, c)?.numFmt).color;
+          // (a color its number format gives, [Red] for a negative number, before the cell's own font color, as on the sheet)
+          const look = res.sheet.shownStyleAt(r, c), color = formatValue(v, look?.numFmt).color ?? look?.color;
           if (color) td.style.color = safeColor(color) ?? '';
         }
       }

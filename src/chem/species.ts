@@ -763,6 +763,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   const inside = written > 0 ? /^\(([A-Za-z0-9]+)\)$/.exec(body)?.[1] : undefined;
   const entry = GROUP_LIKE.has(body) && Math.abs(written) > 1 ? null : lookUp(inside && CATION_ENTRIES.includes(inside) ? inside : body, written), known = entry && fromEntry(entry, body, written);
   if (known && !known.expected) return known;
+  // (an oxoacid's alkali salt with its metal written last, H2PO4Na or HPO3Na2: as with it first)
+  const first = written ? null : metalFirst(body), turned = first && reread(first);
+  if (turned && !turned.expected && turned.graph && !turned.charge && turned.kind !== 'radical') return { ...turned, body };
   // (chromate, dichromate, manganate, uranyl: the metal's oxo ion with the charge written)
   const metal = oxoMetalate(body, written);
   if (metal) return { body, written, charge: written, graph: metal, kind: 'formula' };
@@ -1383,11 +1386,17 @@ function acceptorOf(g: MiniGraph): number {
     || first((x, k) => amine(x, k) && !shared(x, k) && !cumulated(k)) || first(amine) || first((x, k) => x.z === 8 && !oxo(k)) || first((_, k) => oxo(k));
 }
 
+/** An oxoacid's alkali salt written with its metal last, H2PO4Na or CO3Na2, with it first, NaH2PO4 or Na2CO3; null for any other text. */
+function metalFirst(text: string): string | null {
+  const m = /^((?:H2?)?(?:P|As|S|Se|C|N|Cl)O[2-4])(Li|Na|K|Rb|Cs)([23]?)$/.exec(text);
+  return m && m[2] + m[3] + m[1];
+}
+
 /** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3, or a metal's salt, Pr2(SO4)3: drawn and checked as that (aloneGraph), not atom by atom from its text. */
 export const isLoneCompound = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>): boolean => {
   if (a.charge || !a.label || !aloneGraph(a, 0)) return false;
   const read = readSpecies(a.label, { fragments: true });
-  return read?.kind === 'reagent' || abbreviatedCation(a.label, read) || !!readMetalSalt(a.label.trim());
+  return read?.kind === 'reagent' || abbreviatedCation(a.label, read) || !!readMetalSalt(a.label.trim()) || (!!read && !read.expected && !!metalFirst(read.body));
 };
 
 /**

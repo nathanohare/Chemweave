@@ -254,8 +254,8 @@ function withoutVaporAt(text: string): string {
   }
   return out + text.slice(done);
 }
-/** The "bp" that gives a value's pressure after it, "65 °C (bp10)", "65 °C (212 °F), bp10", "65 °C (bp 10-3)" or "(bp 10^-3)" for 10⁻³ mmHg. */
-const BP_AFTER = /([CFK]\)? ?)[([,/] ?[bB]\.?[pP]\.?(?:(\d{1,3}(?:\.\d{1,3})?(?: ?[-–−] ?\d{1,3}(?:\.\d{1,3})?)?)| ?(?:\d{1,3}(?:\.\d{1,3})? ?[x×*·] ?)?10 ?\^? ?[-−–—] ?0?[1-9]) ?(?:[)\]]|(?=;|$))/g;
+/** The "bp" that gives a value's pressure after it, "65 °C (bp10)", "65 °C (212 °F), bp10", "65 °C (bp 10-3)" or "(bp 10^-3)" for 10⁻³ mmHg, "[bp 1e-3]" as `tidy` writes 1x10-3. */
+const BP_AFTER = /([CFK]\)? ?)[([,/] ?[bB]\.?[pP]\.?(?:(\d{1,3}(?:\.\d{1,3})?(?: ?[-–−] ?\d{1,3}(?:\.\d{1,3})?)?)| ?(?:\d{1,3}(?:\.\d{1,3})? ?[x×*·] ?)?10 ?\^? ?[-−–—] ?0?[1-9]| ?\d{1,3}(?:\.\d{1,3})?e-\d{1,3}) ?(?:[)\]]|(?=;|$))/g;
 /** "VP" or "v.p." before a number, which is a vapor pressure; in a clause of its own, so that a pressure before it, "118 °C, 10 mm Hg, VP 0.1 mm Hg", stays the boiling point's. */
 const VP = /\bv\.? ?p\.?(?= ?(?:is |of |[:=<>~≈])? ?\d)/gi;
 /** What stands between a pressure and the temperature that a colon gives it to: the ": " of ", 10 mm Hg: 120 °C" and " pressure: ". */

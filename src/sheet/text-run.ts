@@ -71,8 +71,12 @@ export function chosenCells(s: Sheet, R: Range, textWidth: TextWidth): Range | n
   const out = s.clip(R);
   if (!out) return out;
   // (a merged block is chosen whole, though only its first cell is in use)
-  const { r2: down, c2: over } = out;
-  for (const m of s.merges) if (m.r1 <= down && m.r2 >= out.r1 && m.c1 <= over && m.c2 >= out.c1) { out.r2 = Math.min(R.r2, Math.max(out.r2, m.r2)); out.c2 = Math.min(R.c2, Math.max(out.c2, m.c2)); }
+  // (and an empty one that this takes a part of: again while the cells grow. bounded: 50 rounds, blocks past that one after another are cut)
+  for (let round = 0, grew = true; grew && round < 50; round++) {
+    const { r2: down, c2: over } = out;
+    for (const m of s.merges) if (m.r1 <= down && m.r2 >= out.r1 && m.c1 <= over && m.c2 >= out.c1) { out.r2 = Math.min(R.r2, Math.max(out.r2, m.r2)); out.c2 = Math.min(R.c2, Math.max(out.c2, m.c2)); }
+    grew = out.r2 > down || out.c2 > over;
+  }
   if (out.c2 >= R.c2) return out;
   const colW = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
   let c2 = out.c2;
