@@ -130,6 +130,25 @@ function mix(c: string, behind: string, t: number): string {
   return '#' + a.map((v, i) => Math.round(v * (1 - t) + b[i] * t).toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * The colors seen at a filled shape over these ones (as "#rrggbb" where they can be read): a fill with no
+ * color of its own is drawn in its outline's, else black, as the renderer's fillInk; a see-through fill
+ * (Transparency) is seen mixed with what is behind it, a faded one as the light tint it is drawn in, and a
+ * shaded or gradient one runs from one color to another: text has to stand out from both ends and from the
+ * color halfway, where gray text on black to white would not show.
+ */
+export function fillOver(s: Shape, under: string[]): string[] {
+  const ink = s.fillColor ?? s.color ?? '#000000', light = (k: number) => tint(ink, k);
+  const run = (from: string, to: string): string[] => { const a = hexOf(from), b = hexOf(to); return a && b ? [from, mix(a, b, 0.5), to] : [from, to]; };
+  const inks = s.fill === 'faded' ? [light(FADE)] : s.fill === 'shaded' ? run(light(SHADE), ink) : s.fill === 'gradient' ? run(ink, s.fill2 ?? '#ffffff') : [ink];
+  const t = Math.max(0, Math.min(1, s.transparency ?? 0));
+  if (!t) return inks;
+  return ends(inks.flatMap((c) => under.map((u) => {
+    const a = hexOf(c), b = hexOf(u);
+    return a && b ? mix(a, b, t) : t < 0.5 ? c : u;
+  })));
+}
+
 // ---------------------------------------------------------------- the checker
 
 /** The most hard-to-read text found listed for one document or sheet (the rest is the same fix, and is only counted). */
@@ -279,23 +298,8 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     if (!structureAlt(all)) out.push(issue('alt-smiles', `Structure ${k}${on}`, at({ atoms: atoms.map((a) => a.id) })));
   }
   // text that doesn't stand out from what is behind it
-  // (a fill with no color of its own is drawn in its outline's, else black, as the renderer's fillInk; a
-  // see-through fill (Transparency) is seen mixed with what is behind it, a faded one as the light tint
-  // it is drawn in, and a shaded or gradient one runs from one color to another: text has to stand out
-  // from both ends and from the color halfway, where gray text on black to white would not show)
   const filled = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden && (s.transparency ?? 0) < 1 && !isInk(s))
     .sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
-  const fillOver = (s: Shape, under: string[]): string[] => {
-    const ink = s.fillColor ?? s.color ?? '#000000', light = (k: number) => tint(ink, k);
-    const run = (from: string, to: string): string[] => { const a = hexOf(from), b = hexOf(to); return a && b ? [from, mix(a, b, 0.5), to] : [from, to]; };
-    const inks = s.fill === 'faded' ? [light(FADE)] : s.fill === 'shaded' ? run(light(SHADE), ink) : s.fill === 'gradient' ? run(ink, s.fill2 ?? '#ffffff') : [ink];
-    const t = Math.max(0, Math.min(1, s.transparency ?? 0));
-    if (!t) return inks;
-    return ends(inks.flatMap((c) => under.map((u) => {
-      const a = hexOf(c), b = hexOf(u);
-      return a && b ? mix(a, b, t) : t < 0.5 ? c : u;
-    })));
-  };
   // (the stacking order: by z, then as added, as drawn)
   const stack = new Map([...doc.shapes.values()].sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).map((s, i) => [s, i]));
   /** What shows at the middle of a box: the background and the fills over it, or (for a shape's own
