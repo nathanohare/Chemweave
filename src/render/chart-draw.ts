@@ -3,7 +3,7 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, hasBubble, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, sliceAngle, doughnutHole, comboAs, onSecondAxis, hasBubble, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
 import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
@@ -1714,7 +1714,7 @@ function drawPie(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, fs: numb
     const total = vals.reduce((a, b) => a + b, 0);
     // on a dashboard, the categories the pick leaves any of (the rest are faded)
     const left = shown?.[i], leftIn = shown && new Set(left?.cats.filter((_, j) => left.ys[j] > 0));
-    let a0 = -Math.PI / 2;
+    let a0 = (sliceAngle(chart.firstSlice) / 180 - 0.5) * Math.PI;
     vals.forEach((v, j) => {
       if (!total || !v) return;
       const a1 = a0 + (v / total) * Math.PI * 2;
