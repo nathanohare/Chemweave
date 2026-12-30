@@ -281,6 +281,10 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
           slipped.set(key(end.id, t.id), 1);
           slipped.set(key(end === x ? y.id : x.id, t.id), 0);
         }
+        // (or on it by one bond to the middle of the two)
+        const middle = k === 2 && isMetalAtom(t) && dest.bond[0] === end.id && (doc.bondBetween(x.id, y.id)?.order ?? 0) >= 2
+          ? doc.neighbors(t.id).find((c) => c.multi?.length === 2 && !c.variable && c.multi.includes(x.id) && c.multi.includes(y.id)) : undefined;
+        if (middle) slipped.set(key(middle.id, t.id), 0);
       }
     } else {
       const pq = pairOf(doc, to);
@@ -603,7 +607,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       else if (b) out.updateBond(b.id, { order, ...(order !== b.order && b.display !== 'solid' && b.display !== 'bold' ? { display: 'solid' } : {}), dpos: 'auto', ...(order === 1 ? { circle: undefined } : {}), showStereo: undefined, stereoLabel: undefined });
       else if (order > 0) formed.push([a1, a2]);
     }
-    for (const [kk, n] of reading.slipped) if (!n) { const b = out.bondBetween(...unkey(kk)); if (b) out.removeBond(b.id); }
+    const letGo = [...reading.slipped].flatMap(([kk, n]) => { const b = n ? undefined : out.bondBetween(...unkey(kk)); return b ? [b] : []; });
+    for (const b of letGo) if (!out.atoms.get(b.a1)!.multi && !out.atoms.get(b.a2)!.multi) out.removeBond(b.id);
     // a new bond to another structure brings it alongside
     for (const [p, q] of formed) {
       if (out.bondBetween(p, q)) continue;
@@ -637,6 +642,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       }
       out.addBond(p, q, order);
     }
+    // (the bond to an alkene's middle once the one in its place is there: until then it is all that holds the two together)
+    for (const b of letGo) if (out.bonds.has(b.id)) { out.removeBond(b.id); for (const id of [b.a1, b.a2]) if (out.atoms.get(id)?.multi && !out.degree(id)) out.removeAtom(id); }
     // a structure that came away moves off a little, so it looks apart
     const away: { moving: Set<number>; d: Vec }[] = [];
     const shift = ({ moving, d }: (typeof away)[number]) => { for (const id of moving) { const a = out.atoms.get(id)!; out.updateAtom(id, { x: a.x + d.x, y: a.y + d.y }); } };

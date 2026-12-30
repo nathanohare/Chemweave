@@ -204,7 +204,9 @@ const BEFORE_DASH = /(\d+(?:\.\d+)?)( ?)(\^? ?[-−–]|\^)( ?)$/;
 /** A range's first number written with "to" ("10 to 12 mm Hg"). */
 const BEFORE_TO = /(?:^|[^\d.,])(\d+(?:\.\d+)?) ?to ?$/i;
 /** A range's first number with a power of ten of its own ("1.0e+2 - 2.0e+3 Pa", "1 x 10^2 to 3 x 10^2 Pa"): the number, then its power. */
-const BEFORE_POWER = /(?:^|[^\d.,])(\d{1,20}(?:\.\d{1,20})?)(?: ?[xX×] ?10 ?\^? ?|e)([-+−]?\d{1,3}) ?(?:[-−–]|to) ?$/i;
+const BEFORE_POWER = /(?:^|[^\d.,]|(?:^|[^\d.,]),)(\d{1,20}(?:\.\d{1,20})?)(?: ?[xX×] ?10 ?\^? ?|e)([-+−]?\d{1,3}) ?(?:[-−–]|to) ?$/i;
+/** The same before a second that is a bare power of ten, "10^-7–10^-6", "10-7 to 10-6" or "5 x 10^-7 - 10^-6": the first's number, if any, and its power. */
+const BEFORE_BARE_POWER = /(?:^|[^\d.,]|(?:^|[^\d.,]),)((?:(\d{1,20}(?:\.\d{1,20})?) ?[xX×] ?)?10 ?(?:\^ ?([-+−–]?)|([-−–]))(\d{1,3})) ?(?:[-−–]|to) ?$/i;
 /** What a unit conversion or a saturated-air figure says before its own pressure ("1 mg/L = 137.2 ppm at 25 °C 760 mm Hg"). */
 const CONVERSION = /\bppm\b|\bmg\/(?:l|cu ?m)\b|saturated air/i;
 /** "VP:" or "Vapor pressure" with no other number between it and the reading. */
@@ -281,8 +283,11 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
         // "10-7 mm Hg" is 10⁻⁷ whose raised digits were lost, not 7
         v = low = Number(`1e-${s}`);
         at -= all.length;
+        const from = BEFORE_BARE_POWER.exec(before.slice(0, dash.index)), first = from ? Number(`${from[2] ?? 1}e${/[-−–]/.test(from[3] || from[4] || '') ? '-' : ''}${from[5]}`) : NaN;
+        if (from && first < v) { low = first; at -= from[0].length - from[0].indexOf(from[1]); }
       } else if (!alone || sign.startsWith('^') || Number(lowText) >= v || (!ranges && lowText === '10' && !gap && v <= 15)) continue; // an exponent, or one that can't be told from a range ("3.0X01-2", "10-12")
-      else {
+      // (the number before the dash is a power of ten's own digits, of a first number that can't be read, "1,5x10^2 - 3x10^2 Pa")
+      else if (!/(?:\^ ?[-+−]?|\d ?e[-+−]?)$/i.test(before.slice(0, dash.index))) {
         // (a range starts at its first number: the temperature or the < before it is the reading's, "at 20 °C: 5-6 mm Hg")
         low = Number(lowText);
         at -= all.length;
@@ -537,17 +542,22 @@ export function anotherSubstance(after: string, name = ''): boolean {
   return false;
 }
 
-/** A temperature of a value, "at 20 °C", and a density's unit: all that may stand after the first of a solution's two densities. */
-const AT_TEMPERATURE = /(?:\bat |@ ?)?-?\d{1,3}(?:\.\d)? ?(?:° ?[CF]|K\b)/, DENSITY_UNIT = /k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3)/;
+/** A density of a solution given at one temperature before the next, " g/mL at 20 °C and ", " at 20 °C/4 °C, " or " (20 deg C), and ": its temperature; nothing else may stand there. */
+const STEP_TO_NEXT = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])(?: ?\/ ?\d{1,2} ?(?:°|deg(?:rees?)?\.?)? ?[CF])?\)?(?:, ?(?:and )?| and )(?=(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}(?!\d| ?%))/i;
 /**
- * Two densities of one solution, "1.18 g/mL at 20 °C and 1.16 g/mL at 40 °C for 37% HCl", with the strength after the second as the first's too: only where
- * each has its temperature and the first nothing else, as one said to be the pure compound's or another strength's has.
+ * The densities of one solution at several temperatures, "1.18 g/mL at 20 °C and 1.16 g/mL at 40 °C for 37% HCl", with the strength after the last as
+ * the first's too: only where each has a temperature of its own, all different, and nothing else, as one said to be the pure compound's or another
+ * strength's has ("0.98 g/mL at 20 °C and 1.18 g/mL at 20 °C for 37%" is the pure compound's and a solution's).
  */
 function ofTwo(after: string): string {
-  const m = /\band (?=(?:[<>~≈] ?)?\d{1,2}\.\d{1,4} ?k?g ?\/)/.exec(after);
-  if (!m) return after;
-  const first = after.slice(0, m.index), rest = after.slice(m.index + 4);
-  return AT_TEMPERATURE.test(first) && !/[a-z%]/i.test(first.replace(AT_TEMPERATURE, '').replace(DENSITY_UNIT, '')) && AT_TEMPERATURE.test(rest) ? `${first}& ${rest}` : after;
+  const seen = new Set<string>(), fresh = (t: string, unit: string) => { const k = `${Number(t)}${unit.slice(-1).toUpperCase()}`; return !seen.has(k) && !!seen.add(k); };
+  let rest = after;
+  for (let m = STEP_TO_NEXT.exec(rest); m; m = STEP_TO_NEXT.exec(rest)) { // bounded: each step takes some of the text
+    if (!fresh(m[1], m[2])) return after;
+    rest = rest.slice(m[0].length).replace(/^(?:[<>~≈] ?)?\d{1,2}\.\d{1,4}/, '');
+  }
+  const last = /^ ?(?:k?g ?\/ ?(?:mL|ml|L|cm³|cm3|cc|m³|m3))? ?\(?(?:at |@ ?)?(-?\d{1,3}(?:\.\d)?) ?((?:°|deg(?:rees?)?\.?)? ?[CFK])\b/i.exec(rest);
+  return seen.size && last && fresh(last[1], last[2]) ? rest : after;
 }
 
 /** The same for a density, which may only name a solution's strength: "1.07 (10% aq.)", "1.07 (1 M)". After a melting point such a remark is what it was recrystallized from, "120 °C (from 50% aq. EtOH)". */

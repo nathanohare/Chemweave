@@ -237,6 +237,15 @@ function nhcCarbon(doc: Doc, a: Atom, metalBonds: Bond[]): boolean {
   return rest.length === 2 && rest.every((b) => b.order === 1 && doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)?.z === 7);
 }
 
+/** The same carbon of a Fischer carbene drawn out, M=C(OMe)Ph: a double bond to one metal, and an O, N or S on it (heteroCarbene is that of a label). */
+function fischerCarbon(doc: Doc, a: Atom, metalBonds: Bond[]): boolean {
+  if (a.z !== 6 || a.charge || a.radical || metalBonds.length !== 1 || metalBonds[0].order !== 2) return false;
+  if (a.label) return heteroCarbene(a.label);
+  const rest = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b !== metalBonds[0]);
+  const z = (x: Atom): number | undefined => (x.label ? atomLabelGraph(x)?.atoms[0]?.z : x.z);
+  return rest.length > 0 && rest.length <= 2 && rest.every((b) => b.order === 1 && !outsideValence(b)) && rest.some((b) => CARBENE_HETERO.has(z(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!) ?? 0));
+}
+
 /** Subscript digits (and n) for the classification and the names. */
 const SUB: Record<string, string> = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '₆', 7: '₇', 8: '₈', 9: '₉' };
 const SUP: Record<string, string> = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻', '−': '⁻' };
@@ -558,9 +567,8 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
       // (its bond to the metal written in its brackets, Ru(=CHPh)Cl2(PCy3)2, Mo(=O)2Cl2 or W(≡CMe)(CO)4Br: the ligand without it, joined by that many bonds)
       order = name[0] === '=' ? 2 : 3;
       name = name.slice(1);
-      // (a carbonyl with its bonds all written, Ni(=C=O)4; and a Fischer carbene's O or N, in brackets or not: C(OMe)Ph is C(Ph)OMe)
+      // (a carbonyl with its bonds all written, Ni(=C=O)4)
       if (name === 'C=O') [name, order] = ['CO', 1];
-      else name = name.replace(/^C\(([ON][^()]*)\)([A-Z][A-Za-z\d]*)$/, 'C($2)$1');
     } else if (n === 1) {
       // (one group in brackets is the same ligand as without them: Pd(CH2) a methylidene, as PdCH2 is. Several,
       // as in Pd(CH2)4, may be the chain of a ring closed on the metal: left one bond each)
@@ -1069,12 +1077,25 @@ function variableRingKind(doc: Doc, ring: number[]): 'aryl' | 'alkenyl' | 'alkyl
   return 'alkenyl';
 }
 
+/** The elements that make a carbene they are on a Fischer one (below). */
+const CARBENE_HETERO: ReadonlySet<number> = new Set([7, 8, 16]);
+/**
+ * Whether a label joined by a double bond is a Fischer carbene, whose carbon has an O, N or S on it, C(OMe)Ph, C(NMe2)H or C(OMe)2: it gives the metal
+ * a pair and leaves its oxidation state, Cr(0) with 18 electrons in Cr(CO)5[C(OCH3)C6H5] (Miessler, Fischer and Tarr, 5th ed., ch. 13.6.2, table 13.7).
+ */
+const heteroCarbene = (label: string): boolean => {
+  if (!/^C(?!l|H\d|=|≡)/.test(label) || !/[NOS]/.test(label)) return false;
+  const g = labelGraph(label, 2), on = g?.bonds.filter((b) => b.a === 0 || b.b === 0) ?? [];
+  return g?.atoms[0]?.z === 6 && !g.atoms[0].charge && on.length + (g.atoms[0].hCount ?? 0) === 2 && on.every((b) => b.order === 1) && on.some((b) => CARBENE_HETERO.has(g.atoms[b.a || b.b].z));
+};
+
 /** The class of a ligand written as a label, bonded to the metal by one bond of `order`. */
 function labelClass(label: string, order: number, others: number): { l: number; x: number; hapto?: number } {
   // (ethylene with deuterium or fluorine, held by its double bond as ethylene is)
   if (label === 'C2D4' || label === 'C2F4') label = 'C2H4';
   const known = namedClass(label);
   if (known) return known;
+  if (order === 2 && !others && heteroCarbene(label)) return { l: 1, x: 0 };
   if (SPELLED_ANIONS[label] !== undefined) return { l: 0, x: SPELLED_ANIONS[label] };
   // a ligand from the Ligand Library: its L and X count (dtbbpy L₂, salen L₂X₂, Cp′ η⁵ L₂X)
   const lig = ligandByAbbr(label);
@@ -1942,14 +1963,15 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (a carbocation, CF3+, has no pair to give: its line is the bond it was drawn as)
       const room = low === undefined || (head!.z === 6 && (head!.charge ?? 0) + q > 0) ? plain.reduce((s, b) => s + b.order, 0) : low > inner + others ? low - inner - others : metalBondRoom(head!.z, inner + others, (head!.charge ?? 0) + q) ?? 0;
       if (a.label === 'N=O' && !a.charge && !a.radical && !others && capsMetals('N=O')) continue;
+      if (fischerCarbon(doc, a, plain)) { add(metalOf(plain[0]), { name: a.label, l: 1, x: 0, z: 0 }); continue; }
       share1(a.label, room, plain);
       if (a.label === 'N=O' && !a.charge && !a.radical && plain.length === 1 && plain[0].order === 1) for (const r of xRows.get(id) ?? []) bentRows.add(r);
       continue;
     }
     // a carbonyl carbon or an N-heterocyclic carbene gives a lone pair
     const carbonyl = a.z === 6 && all.some((b) => b.order === 3 && metalCarbonyl(doc, doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!) !== null);
-    if (carbonyl || nhcCarbon(doc, a, plain)) {
-      for (const b of plain) add(metalOf(b), { name: carbonyl ? 'CO' : 'NHC', l: 1, x: 0, z: 0 });
+    if (carbonyl || nhcCarbon(doc, a, plain) || fischerCarbon(doc, a, plain)) {
+      for (const b of plain) add(metalOf(b), { name: carbonyl ? 'CO' : nhcCarbon(doc, a, plain) ? 'NHC' : 'carbene', l: 1, x: 0, z: 0 });
       continue;
     }
     const off = all.filter((b) => !toMetal.includes(b)), end = off.length === 1 ? doc.atoms.get(off[0].a1 === id ? off[0].a2 : off[0].a1)! : null;

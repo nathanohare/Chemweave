@@ -105,6 +105,7 @@ The first argument is a cell holding a structure, or SMILES in quotes.
 | `=DUPLICATE(B2,B:B)` | Another row with the same compound, or blank |
 | `=ISOMZ(B2,"[M+H]+",2)` | m/z of the M+2 peak of that ion |
 | `=ISOABUND(B2,"[M+H]+",2)` | Height of that peak, as % of the tallest |
+| `=ISOION(B2,"[M+H]+")` | The ion those two use: the one given, or a charged compound's own, such as `[M]2-` |
 | `=SIGMA("NO2","para")` | Hammett substituent constant of a group (0.78 here) |
 | `=HAMMETT(B2,"sigma","wavy")` | Hammett constants of the groups on a drawn aryl ring, added up (Σσ) |
 | `=FIELDVALUE(A2,"Density")` | A field of a compound cell's card (see [The Compound data type](#the-compound-data-type)) |
@@ -341,7 +342,7 @@ The **Page Layout** tab sets how a sheet prints, as in Excel: **Margins**, **Ori
 
 - **Save** (Ctrl+S) writes an Excel workbook (.xlsx). In Excel, structures are pictures with their SMILES in the cell, properties are plain numbers, and charts, trendlines, conditional formatting, tables, notes, comments and data validation are Excel's own. Stick spectra show as sticks in Excel too.
 - Excel has no dashboards, so it gets a plain version: each chart tile becomes a real Excel chart showing what the tile shows, and numbers, tables and text become cells.
-- Excel has no `ISOMZ`, `ISOABUND` or other chemistry functions, so the saved file keeps their values.
+- Excel has no `ISOMZ`, `ISOABUND`, `ISOION` or other chemistry functions, so the saved file keeps their values.
 - Open the .xlsx here again and the structures, chemistry formulas and full dashboard come back, even after Excel has saved the file.
 - Objects from other programs in a workbook (a Word file, or a drawing embedded in Excel) don't show here, but are kept when you save. **Edit ▸ Data Tools ▸ Remove Embedded Objects** takes them out of the sheet.
 - They come back in the right cells after rows or columns were inserted, deleted or sorted in Excel. A structure whose SMILES was changed in Excel stays as Excel left it, with the SMILES showing.

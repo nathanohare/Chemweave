@@ -246,7 +246,7 @@ const MATERIAL_NOTE = /^\(\s?(?:from|SM|(?:the\s)?(?:starting\smaterial|precurso
 /** A label with its value, how it was measured in brackets, and brackets after them: "ee = 99% (HPLC) (starting material 95% ee)". */
 const THEN_NOTE = /((?:^|[^A-Za-z.])((?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)(?![A-Za-z]))\s?[=:]?\s?[<>≥≤]{0,2}\s?[-−–]?\s?\d{1,3}(?:[.,]\d{1,3})?(?:\s?%|(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6})(?:\s?(?:e\.\s?e\.|ee|[ed]\.\s?r\.|[ed]r)(?![A-Za-z]))?\s{0,8}(?:\([^()%:]{0,120}\)\s{0,8})?)(\([^()]{1,120}\))/gi;
 /** What may stand after an ee, er or dr that is its label's: nothing, a mark, or a comma, with no other value after that but a yield, a conversion or a dr, ", 90% yield"; not "80%, 99% after recrystallization". */
-const VALUE_ENDS = /^\s?(?:$|[.;)\]]|,(?!\s?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%(?!\s?(?:(?:isolated|NMR|GC|HPLC)\s)?(?:yield|conv))|:(?!\s?\d{1,3}(?:\.\d{1,3})?\s?d\.?r(?![A-Za-z])))))/;
+const VALUE_ENDS = /^\s?(?:$|[.;)\]]|,(?!\s?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%(?!\s?\(?(?:(?:isolated|(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?NMR|GC|HPLC)\s)?(?:yield|conv)|\s?\(?isolated(?![A-Za-z]))|:(?!\s?\d{1,3}(?:\.\d{1,3})?\s?d\.?r(?![A-Za-z])))))/i;
 /** Which value a label names. */
 const kindOf = (label: string): 'ee' | 'er' | 'dr' => { const l = label.replace(/[^A-Za-z]/g, '').toLowerCase(); return l === 'ee' || l.endsWith('excess') ? 'ee' : l.startsWith('d') ? 'dr' : 'er'; };
 
