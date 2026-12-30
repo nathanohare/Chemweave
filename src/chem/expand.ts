@@ -23,7 +23,7 @@ import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { extraMarks, groupSide, shownValence, sideBonds } from './molfile';
 import { contactBond, onContactsOnly, wedgeEnd } from './stereo';
 import { arrowStart, unsaidWedges } from './label-sides';
-import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound, readSpecies } from './species';
+import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound, readSpecies, takesContact } from './species';
 import { labelWithoutCharge, radicalElectrons } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
@@ -212,7 +212,7 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   if (!smi || !b || !a.label || double) return smi;
   // (a hydrogen bond to a solvent or reagent is to the atom that takes it, the O of THF, as the files have it: contactAtom)
   // (one drawn to a letter of the label, the N of CH3CONH2, goes to that atom, below)
-  if (contactBond(b) && !(b.a1 === a.id ? b.beginAttach : b.endAttach) && isLoneCompound(a)) {
+  if (contactBond(b) && !(b.a1 === a.id ? b.beginAttach : b.endAttach) && takesContact(a)) {
     const lone = readSpecies(a.label, { fragments: true }), k = lone && !lone.drawn ? contactAtom(a.label, lone.graph) : 0;
     if (k) return miniSmiles(fromAtom(lone!.graph, k));
   }

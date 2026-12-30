@@ -1460,6 +1460,17 @@ export const isLoneCompound = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'iso
 };
 
 /**
+ * Whether a hydrogen or ionic bond to a label meets the atom that takes it (contactAtom), not the label's first: a listed compound, THF, or a whole
+ * neutral molecule known by its formula alone that has such an atom, the O of Me2SO, Me3PO or EtCOMe.
+ */
+export const takesContact = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>): boolean => {
+  if (isLoneCompound(a)) return true;
+  if (!a.label || a.charge || a.group || a.isotope || a.radical || isGenericLabel(a.label) || isOwnName(a.label)) return false;
+  const read = readSpecies(a.label, { fragments: true });
+  return read?.kind === 'formula' && !read.expected && !read.drawn && !read.charge && contactAtom(a.label, read.graph) > 0;
+};
+
+/**
  * A label's atoms with their charges, hydrogens and unpaired electrons where it stands on its own (no bond that counts
  * in its valence) and is read as an inorganic molecule or ion: O2 with a −, KO2, Na2O2, ozone, SO4 with a 2−. Expand
  * Label draws these, as the molfile writer writes them. A complex with its charge has its ligands

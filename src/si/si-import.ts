@@ -152,10 +152,30 @@ export function looksLikeName(text: string): boolean {
 /** The numbers ("3", "S4") that `ids` has with capital letters after them (3A, S4B), and its IDs that have a letter ("2a", "Int-4b"): what capitalFits and isIdLabel ask for. */
 export function capitalSeries(ids: Iterable<string>): Set<string> {
   const out = new Set<string>();
-  for (const id of ids) { const m = CAPITALS.exec(id); if (m) out.add(m[1]); if (/[A-Za-z]/.test(id)) out.add(id); }
+  for (const id of ids) { const m = CAPITALS.exec(withoutStereo(id)); if (m) out.add(m[1]); if (/[A-Za-z]/.test(id)) out.add(id); }
   return out;
 }
 const CAPITALS = /^(\D*\d+)([A-Z]+)/;
+const LEADING_STEREO = rx(`^${STEREO}`);
+/** An ID without its stereo prefix, "(M)-3a" → "3a" (ownIds). */
+const withoutStereo = (id: string): string => id.slice(match(LEADING_STEREO, id)?.end ?? 0);
+
+/**
+ * The IDs of these headings ([name, ID, the heading's text]): an ID that two of them have with different stereo prefixes, (M)-3a and (P)-3a or 3a and
+ * ent-3a, with its prefix, so that each compound has its own spectra and structure; any other as it is.
+ */
+function ownIds(heads: readonly (readonly [string, string, string])[]): string[] {
+  const full = heads.map(([name, id, text]) => {
+    const clean = cleanSpace(text), at = clean.indexOf(id, name.length);
+    // (the end of what is before the ID, which its prefix is; the longest prefixes have a few centers)
+    const before = at < 0 ? '' : clean.slice(Math.max(0, at - 80), at);
+    for (let i = 0; i < before.length; i++) { const m = /[\w-]/.test(before[i - 1] ?? ' ') ? null : fullmatch(LEADING_STEREO, before.slice(i)); if (m) return before.slice(i).replace(/[-‐‑–]/g, '-') + id; } // bounded: 80 letters
+    return id;
+  });
+  const forms = new Map<string, Set<string>>();
+  heads.forEach(([, id], k) => { if (!forms.has(id)) forms.set(id, new Set()); forms.get(id)!.add(full[k]); });
+  return heads.map(([, id], k) => (forms.get(id)!.size > 1 ? full[k] : id));
+}
 
 /**
  * Whether an ID with capital letters after its number, written without the word "compound", is one and not a value: "(2H)" and
@@ -2312,6 +2332,8 @@ export function analyse(paras: Para[]): ImportPlan {
   }
   plan.section_name = sectionForCompounds;
   const seenIds = new Map<string, number>();
+  const compounds = blocks.filter((b) => b.kind === 'compound'), ids = ownIds(compounds.map((b) => [b.head[0], b.head[1], b.headingPara ? paraText(b.headingPara) : ''] as const));
+  const idOf = new Map(compounds.map((b, k) => [b, ids[k]]));
   let gpCount = 0;
   for (const blk of blocks) {
     if (blk.kind === 'other') {
@@ -2328,7 +2350,7 @@ export function analyse(paras: Para[]): ImportPlan {
       plan.gps.push(gp);
       plan.sequence.push(['gp', gp]);
     } else {
-      const [name, cid] = blk.head;
+      const name = blk.head[0], cid = idOf.get(blk)!;
       const c = parseCompound(cid, name, blk.paras);
       if (!blk.paras.length) c.warnings.push('No text was found for this compound.');
       if (seenIds.has(cid)) {
@@ -2685,6 +2707,9 @@ const LABEL_OF_SI = rx(`${STEREO}(?P<id>[A-Za-z]{1,4}-?\\d{1,3}[A-Za-z]{0,3}[′
 /** The compound ID of a structure label, without its stereo prefix or what says the same after it, or null for another text. */
 function labelId(textIn: string, series?: ReadonlySet<string>): string | null {
   const text = strip(textIn), m = fullmatch(LABEL, text);
+  // (an ID that the SI has with its prefix, (M)-3a beside (P)-3a: ownIds)
+  const whole = text.replace(/[-‐‑–]/g, '-');
+  if (m && whole !== m.group('id') && series?.has(whole)) return whole;
   if (m) return capitalFits(m.group('id')!, series) ? m.group('id')! : null;
   if (series?.has(text)) return text;
   // (only where the SI has it, or has it without the label's prime, "Int-4b′")
