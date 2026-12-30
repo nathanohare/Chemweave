@@ -156,6 +156,18 @@ describe('donors at a ring\'s end and alkylidenes on 18-electron metals', () => 
     expect(saved(label, 0, -46)).not.toMatch(/\[(?:O|OH|S|C)\][^c]{0,6}->/);
     expect(warned(label, 0, -46)).toBe('');
   });
+  // no source needed: whichever groups the donor atom has, it is on the metal by that atom, never by the oxygen, fluorine or nitrile of its ring
+  const OWN = { P: /\[PH?2?\]/, N: /\[NH?2?\]/, S: /\[SH?\]/, As: /\[As\]/ };
+  it.each(['4-OMe', '4-F', '3-CN'])('any donor after a ring with %s is on palladium by its own atom', (far) => {
+    for (const [donors, atom] of [[['P(o-Tol)2', 'P(p-Tol)2', 'P(OEt)2', 'P(OMe)2', 'PPhMe', 'PPr2', 'PAd2', 'PMes2', 'P(C6F5)2', 'P(NMe2)2', 'PCl2', 'PH2', 'PHPh', 'CH2PPh2', 'P(CF3)2'], 'P'], [['NiPr2', 'NHtBu', 'NHBn', 'N(Bn)2', 'CH2NH2', 'CH2NMe2'], 'N'], [['SEt', 'SBn', 'StBu', 'SH'], 'S'], [['AsEt2'], 'As']] as const)
+      for (const donor of donors) {
+        const label = `${far}-C6H4-${donor}`;
+        expect(saved(label, 0, -46), label).toMatch(OWN[atom]);
+        expect(saved(label, 0, -46), label).not.toMatch(/\[(?:O|F|C)\](?:\([^()]*\))?(?:->|\(->)|#\[N\]->|\*/);
+        expect(warned(label, 0, -46), label).toBe('');
+      }
+  });
+  it.each(['4-OMe-C6H4-NHAc', '4-OMe-C6H4-P(O)Ph2', '4-OMe-C6H4-SeMe', '3-CN-C6H4-SbPh2'])('%s is still not read', (label) => { expect(warned(label, 0, -46)).toContain("can't be read"); });
   // no source needed: a carbonyl typed after an alkylidene is the metal's, as in CpFe(CO)2(CHPh)
   it.each(['CpFe(CHPh)(CO)2', '[CpFe(CHPh)(CO)2]', 'CpRu(CHPh)(CO)2', 'Cp*Fe(CHMe)(CO)2', 'Mn(CHPh)(CO)5', 'Co(CHPh)(CO)4', '(CHPh)CpFe(CO)2', '(PhCH)CpFe(CO)2'])('%s has its alkylidene, and says that its + may be missing', (label) => {
     expect(saved(label)).toMatch(/(?:Fe|Ru|Mn|Co)\]=\[CH\]|\[CH\]=\[(?:Fe|Ru|Mn|Co)\]/);
