@@ -169,15 +169,18 @@ const wordedIn = (cells: Cells, heads: number, at: readonly number[]): boolean[]
 /**
  * The rows that can be headings over each row. Of several that say one thing only, one after another, those are the first and the
  * last, and in between only those that are surely headings (none else: that would be a list of names): one joined over the whole
- * row, or one that starts with the word of a heading that has fuller rows under it ("Method B" where "Method A" has). Over such a row itself: the first of those it is among, and
+ * row, or a label of a kind there are several of, or one with fuller rows under it ("Method B" and "Method A"). Over such a row itself: the first of those it is among, and
  * the last row above with fuller ones under it, unless it has some too. None where all rows say one thing only.
  */
 function headingsOver(a: Read, heads: number, cells: Cells): number[][] {
   const out: number[][] = a.sole.map(() => []), body = a.own.flatMap((r, i) => (i >= heads && r.some((t) => t) ? [i] : [])), isSole = (k: number): boolean => k >= 0 && k < body.length && a.sole[body[k]] >= 0;
   if (body.every((_, k) => isSole(k))) return out;
-  const wordOf = (i: number): string => /^\p{L}{2,}(?=[\s\d:.-])/u.exec(saysOf(cells[i][a.sole[i]]))?.[0] ?? '';
-  // (a row that says one thing only between two that say more, or first of all)
-  const words = new Set(body.filter((_, k) => isSole(k) && !isSole(k - 1) && k + 1 < body.length && !isSole(k + 1)).map(wordOf).filter((w) => w));
+  // (the word of a label, "Method" of "Method B": one letter, number or Roman number after it, not a second word, as names have that start alike)
+  const wordOf = (i: number, c = a.sole[i]): string => /^(\p{L}{2,40})[\s.:-]{1,4}(?:\p{L}|\d{1,3}|[ivx]{2,5})(?![\p{L}\d])/u.exec(saysOf(cells[i][c]))?.[1] ?? '';
+  // (labels of a kind that fuller rows have too, or that stand one after another, are names, as "Compound 4")
+  const labels = body.map((i, k) => (isSole(k) ? wordOf(i) : '')), names = new Set(body.flatMap((i, k) => (isSole(k) ? (labels[k] && labels[k] === labels[k + 1] ? [labels[k]] : []) : cells[i].map((_t, c) => wordOf(i, c)))));
+  // (one over fuller rows, or several of the kind)
+  const words = new Set(labels.filter((w, k) => w && !names.has(w) && ((!isSole(k - 1) && k + 1 < body.length && !isSole(k + 1)) || labels.indexOf(w) !== labels.lastIndexOf(w))));
   const isSure = (i: number): boolean => words.has(wordOf(i)) || (cells[i].length > 1 && coveredIn(cells[i]).filter((x) => x).length === cells[i].length - 1);
   let first = -1, heading = -1, from = -1, end = -1, sure: number[] = [], within: number[] = [];
   body.forEach((i, k) => {

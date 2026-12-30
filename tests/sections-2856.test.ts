@@ -16,22 +16,29 @@ import { Cloud, Computer, settle } from './si-share-cloud';
 import { Program } from './si-share-program';
 
 const N = runStyleOf(newDocument().styles.Normal), who = { author: 'Researcher', date: '2026-01-02T03:04:05Z' };
-/** `n` paragraphs, each after a section break deleted with Track Changes. */
-function many(n: number): DocText {
+type Mark = 'del' | 'ins' | 'both' | 'none';
+const revOf = (m: Mark) => (m === 'none' ? {} : { rev: revisions.revText(m === 'both' ? { kind: 'del', ...who, over: who } : { kind: m, ...who }) });
+/** `n` paragraphs of `words` differently formatted words, each after a section break deleted (or put in, or both) with Track Changes. */
+function many(n: number, mark: Mark = 'del', words = 1): DocText {
   const runs: TextRun[] = [{ ...N, text: 'Start' }], paras: ParaStyle[] = [{}];
-  for (let i = 0; i < n; i++) { runs.push({ ...N, text: '\n', rev: revisions.revText({ kind: 'del', ...who }) }, { ...N, text: `Text ${i}`, bold: i % 2 === 0 }); paras.push({ section: { kind: 'nextPage' } }); }
+  for (let i = 0; i < n; i++) { runs.push({ ...N, text: '\n', ...revOf(mark) }); for (let k = 0; k < words; k++) runs.push({ ...N, text: `Text ${i} `, bold: (i + k) % 2 === 0 }); paras.push({ section: { kind: 'nextPage' } }); }
   return { ...newDocument(), runs, paras };
 }
 
 describe('an RTF file with many section breaks deleted with Track Changes', () => {
-  it('is saved soon, with each break', async () => {
-    const t0 = performance.now(), bytes = await writeRtf(many(1000), {});
-    // (a whole pass over the text for each took over a minute)
-    expect(performance.now() - t0).toBeLessThan(8000);
-    expect((await readRtf(bytes)).doc.paras?.filter((p) => p.section)).toHaveLength(1000);
-  }, 200_000);
-  it('has the same text as with the breaks put back one by one', () => {
-    const all = (revisions as Partial<typeof revisions>).rejectDeletedAt;
+  /** How long saving takes, as a share of how long it does without tracked changes; and the sections in the file. */
+  const saved = async (mark: Mark): Promise<{ share: number; sections: number }> => {
+    const time = async (m: Mark): Promise<[number, Uint8Array]> => { const t0 = performance.now(), bytes = await writeRtf(many(300, m, 40), {}); return [performance.now() - t0, bytes]; };
+    await time('none');
+    const [plain] = await time('none'), [took, bytes] = await time(mark);
+    return { share: took / plain, sections: (await readRtf(bytes)).doc.paras?.filter((p) => p.section).length ?? 0 };
+  };
+  // (a whole pass over the text for each took many times as long)
+  it('is saved about as soon as without them, with each break', async () => { const got = await saved('del'); expect(got.share).toBeLessThan(6); expect(got.sections).toBe(300); }, 200_000);
+  it('is saved as soon where the breaks were put in with Track Changes', async () => { const got = await saved('ins'); expect(got.share).toBeLessThan(6); expect(got.sections).toBe(300); }, 200_000);
+  it('is saved as soon where they were put in and deleted', async () => { expect((await saved('both')).share).toBeLessThan(6); }, 200_000);
+  it('has the same text as with the changes decided one by one', () => {
+    const all = (revisions as Partial<typeof revisions>).decideAt;
     const t = many(6);
     t.runs.splice(3, 0, { ...N, text: 'cut', rev: revisions.revText({ kind: 'del', ...who }) });
     t.runs[5] = { ...t.runs[5], fmt: JSON.stringify({ old: { ...N, italic: true }, ...who }) } as TextRun;
@@ -39,7 +46,7 @@ describe('an RTF file with many section breaks deleted with Track Changes', () =
     let at = 0;
     for (const r of t.runs) { for (const [k, ch] of [...r.text].entries()) if (ch === '\n') places.push(at + k); at += r.text.length; }
     expect(places).toHaveLength(6);
-    for (const some of [places, places.slice(1, 4), places.slice(-1), []]) expect(all!(t, some)).toEqual(some.reduce((d, x) => revisions.decide(d, false, x, x + 1), t));
+    for (const some of [places, places.slice(1, 4), places.slice(-1), []]) for (const accept of [true, false]) expect(all!(t, accept, some.map((x) => [x, x + 1]))).toEqual([...some].reverse().reduce((d, x) => revisions.decide(d, accept, x, x + 1), t));
   });
 });
 
@@ -50,6 +57,12 @@ describe('a row of a table brought back', () => {
     expect(headings('Method A', 'indole|60', 'Method B', 'furan', 'pyrrole', 'Method C', 'thiophene', 'phenol|82').at(-1)).toEqual(['Method B', 'Method C', 'thiophene']);
     // (not the names in between)
     expect(headings('Method A', 'indole|60', 'pyrrole', 'thiazole', 'oxazole', 'furan', 'phenol|82').at(-1)).toEqual(['pyrrole', 'furan']);
+    // (nor names that start alike, or labels that fuller rows have too)
+    expect(headings('indole|60', 'Sodium acetate', 'pyrrole|70', 'Sodium chloride', 'Sodium bromide', 'Sodium iodide', 'furan|80').at(-1)).toEqual(['Sodium chloride', 'Sodium iodide']);
+    expect(headings('Compound 1|60', 'Compound 2', 'Compound 3|70', 'Compound 4', 'Compound 5', 'Compound 6', 'Compound 7|82').at(-1)).toEqual(['Compound 4', 'Compound 6']);
+    expect(headings('indole|60', 'Compound 4', 'Compound 5', 'Compound 6', 'furan|82').at(-1)).toEqual(['Compound 4', 'Compound 6']);
+    // (also where the first heading has a name with no yield yet under it)
+    expect(headings('Method A', 'thiazole', 'indole|60', 'pyrrole', 'Method B', 'furan', 'phenol|82').at(-1)).toEqual(['pyrrole', 'Method B', 'furan']);
   });
 });
 
@@ -69,6 +82,12 @@ describe('a row or column one person deleted while two typed in the same cell', 
         const s = p.live.session, cards = new Reviewer(s.state, s.who, { compound: () => null, isMine: (e) => e.who === s.who }).conflicts();
         const typed = cards.map((x) => [x.otherBy, ...[x.here.text, x.other.text].flatMap((t) => t.match(/typed by [BC]/g) ?? [])]);
         expect(typed.map((x) => x[1]).sort(), `${kind}, ${'ABC'[i]}`).toEqual(['typed by B', 'typed by C']);
+        // (and says whose it is: "Yours" only for one's own)
+        for (const x of cards) {
+          const [text, by] = x.here.text === 'Deleted' ? [x.other.text, x.otherBy] : [x.here.text, x.hereBy || 'ABC'[i]];
+          expect(text, `${kind}, ${'ABC'[i]}`).toContain(`typed by ${by}`);
+          expect(!!x.isHereTheirs, `${kind}, ${'ABC'[i]}`).toBe(x.here.text !== 'Deleted' && by !== 'ABC'[i]);
+        }
       }
     }
   });

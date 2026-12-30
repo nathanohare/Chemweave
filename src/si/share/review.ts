@@ -46,6 +46,8 @@ export interface ConflictCard extends Card {
   kind: Conflict['kind'];
   /** What is on this person's page and whose it is ('' for their own), and the other one. */
   here: Said; hereBy: string; other: Said; otherBy: string;
+  /** What `hereBy` typed in a row or column that is on this person's page too, with other text in it. */
+  isHereTheirs?: true;
   /** What both were made from. */
   base: Said | null;
   accept: ReviewStep[];
@@ -454,13 +456,16 @@ export class Reviewer {
       const card = this.card(place, { by: b?.by ?? '', who: b?.who ?? '', at: b?.at ?? '' }, c.id);
       // (comments written on it while it was decided stay with it, in the order they were written)
       const remarks = [...c.decisions.flatMap((d) => (d.note ? [{ by: d.by, at: d.at, text: d.note }] : [])), ...this.written(c.id, undefined, place.id)].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-      const out = { ...card, remarks, type: 'conflict' as const, kind: c.kind, hereBy: name(a), otherBy: name(b), accept: step(waits ? 'accept' : 'reject'), reject: step(waits ? 'reject' : 'accept') };
+      const isDeletion = c.id.endsWith('|deleted'), first = (l: readonly Put[]): Put | undefined => l.find((p) => p[0] === (c.key.includes('#') || !isDeletion ? l[0]?.[0] : `${place.owner}@in`)) ?? l[0];
+      const out = { ...card, remarks, type: 'conflict' as const, kind: c.kind, hereBy: name(a), otherBy: name(b), accept: step(waits ? 'accept' : 'reject'), reject: step(waits ? 'reject' : 'accept') } as ConflictCard;
+      // (each who typed in a deleted row has a card: one of someone else's is not this person's version)
+      const whose = typedBy(c), typer = whose === null || first(mine) === undefined || this.valueOf(first(mine)!) === null ? undefined : last(this.s.entries, (e) => e.who === whose);
+      if (typer && name(typer)) { out.hereBy = name(typer); out.isHereTheirs = true; }
       if (c.kind === 'check') return { ...out, here: this.check(c), other: { text: '', isNote: true }, base: null, accept: step('accept'), reject: null };
       if (c.kind === 'order') {
         const moved = (c.ids ?? []).map((id) => this.nameOf(id)).join(', ');
         return { ...out, here: { text: 'The order on your page', isNote: true }, other: { text: moved ? `Moved ${moved}` : 'Another order', isNote: true }, base: null };
       }
-      const isDeletion = c.id.endsWith('|deleted'), first = (l: readonly Put[]): Put | undefined => l.find((p) => p[0] === (c.key.includes('#') || !isDeletion ? l[0]?.[0] : `${place.owner}@in`)) ?? l[0];
       const both = isDeletion ? [] : [mine, theirs].map((l) => this.textOf(l[0])), shown = (l: readonly Put[]): Said => (isDeletion ? this.sayDeleted(first(l), [...c.accept, ...c.reject], false, typedBy(c)) : this.sayPut(first(l), both));
       return { ...out, here: safely(() => shown(mine), UNREADABLE), other: safely(() => shown(theirs), UNREADABLE), base: isDeletion || c.base === null ? null : safely(() => this.say(c.accept[0][0], c.base, undefined, both), null) };
     });
@@ -708,7 +713,7 @@ if (threads.has(thread)) continue;
         remarks: inOrder([...c.decisions.flatMap((x) => (x.note ? [{ by: x.by, at: x.at, text: x.note }] : [])), ...onCard(c.id), ...mineOn(place.id)]),
         // (what a comment on it is about: the registers of this card, so that it is shown beside them on the page)
         about: this.aboutOf(c, place),
-        now: c.kind === 'check' ? { text: 'Checked', isNote: true } : c.kind === 'order' ? null : safely(() => (isDeletion ? this.sayDeleted(puts[0], [...c.accept, ...c.reject], true, typedBy(c)) : this.sayPut(puts[0], both)), null), reopen: [{ undo: d.entry, keys: undefined }], ord: ordOf(d.entry),
+        now: c.kind === 'check' ? { text: 'Checked', isNote: true } : c.kind === 'order' ? null : safely(() => (isDeletion ? this.sayDeleted(puts[0], [...c.accept, ...c.reject], true) : this.sayPut(puts[0], both)), null), reopen: [{ undo: d.entry, keys: undefined }], ord: ordOf(d.entry),
       });
     }
     const back = new Map<string, { p: Place; l: Entry[] }>();

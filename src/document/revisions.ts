@@ -342,65 +342,63 @@ export function trackedReplaceAll(runs: TextRun[], places: readonly { start: num
  * keeps inserted text and takes deleted text away; rejecting does the opposite. A change only
  * partly inside the range is decided for the part inside.
  */
-export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, end = Infinity): T {
+export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, end = Infinity): T { return decideAt(t, accept, [[start, end]]); }
+
+/** The runs cut where the places (in order, apart) start and end, each with whether it is in one, and what of it `f` makes. */
+function atPlaces(runs: readonly TextRun[], places: readonly (readonly [number, number])[], f: (r: TextRun, isIn: boolean, start: number, end: number) => void): void {
+  let at = 0, i = 0;
+  for (const r of runs) {
+    const end = at + r.text.length;
+    if (end === at) f(r, false, at, end);
+    for (let from = at; from < end;) {
+      while (i < places.length && places[i][1] <= from) i++;
+      const next = places[i], isIn = !!next && next[0] <= from, to = Math.min(end, !next ? end : isIn ? next[1] : next[0]);
+      f(from === at && to === end ? r : { ...r, text: r.text.slice(from - at, to - at) }, isIn, from, to);
+      from = to;
+    }
+    at = end;
+  }
+}
+
+/** `decide` for many places at once ([start, end) in the text as it is, in order and apart), in one walk over it and not one for each. */
+export function decideAt<T extends Revisable>(t: T, accept: boolean, places: readonly (readonly [number, number])[]): T {
+  if (!places.length) return t;
   const text = rt.plainText(t.runs);
   let paras = fitParas(t.paras, paraCount(text));
   // formatting changes first (they don't move the text)
-  const runs = decideFormatting(t.runs, accept, start, end);
+  let runs = t.runs;
+  if (runs.some((r) => r.fmt)) {
+    const plain: TextRun[] = [];
+    atPlaces(runs, places, (r, isIn) => { if (isIn) for (const x of decideFormatting([r], accept)) plain.push(x); else plain.push(r); });
+    runs = rt.normalizeRuns(plain);
+  }
   if (!runs.some((r) => r.rev)) return { ...t, runs, paras };
   // one walk over the runs: a change kept loses its mark, one decided against goes (deleted text
   // when accepting, inserted text when rejecting); a change only partly inside is cut at the edge
-  const lo = Math.max(0, start), hi = Math.min(text.length, end), all = start <= 0 && end === Infinity;
+  const all = places.length === 1 && places[0][0] <= 0 && places[0][1] === Infinity;
   const out: TextRun[] = [];
   const gone: Cut[] = [];
-  let at = 0, cuts = 0;
-  for (const r of runs) {
-    const len = r.text.length;
-    const a = Math.max(lo, at), b = Math.min(hi, at + len);
-    const rev = b > a ? parseRev(r.rev) : null;
-    if (!rev) { out.push(r); at += len; continue; }
-    if (a > at) out.push({ ...r, text: r.text.slice(0, a - at) });
+  let cuts = 0;
+  atPlaces(runs, places, (r, isIn, a, b) => {
+    const rev = isIn ? parseRev(r.rev) : null;
+    if (!rev) { out.push(r); return; }
     cuts++;
     // (deleted text that was itself put in: gone too once every change is rejected, and put in again when only its deletion is)
     const over = accept ? undefined : rev.over;
     if ((rev.kind === 'del') === accept || (over && all)) gone.push([a, b, !accept]);
-    else if (over) out.push({ ...r, rev: revText({ kind: 'ins', ...over }), text: r.text.slice(a - at, b - at) });
-    else { const { rev: _r, ...rest } = r; out.push({ ...rest, text: r.text.slice(a - at, b - at) }); }
-    if (at + len > b) out.push({ ...r, text: r.text.slice(b - at) });
-    at += len;
-  }
+    else if (over) out.push({ ...r, rev: revText({ kind: 'ins', ...over }) });
+    else { const { rev: _r, ...rest } = r; out.push(rest); }
+  });
   const decided = !out.some((r) => r.rev);
   const heads = paraHeads(runs);
   // (once all of a cell's cut text is gone, its marks go with it, whatever was typed there since; with any of it back, it is as if it was never cut)
   const back = !accept && gone.length < cuts;
   if (back || (accept && !out.some((r) => parseRev(r.rev)?.kind === 'del'))) paras = paras.map((p) => markLists(p, (l) => (!cutLists.has(l) ? l : accept ? undefined : [...l])));
-  if (accept) paras = copiesKept(paras, text, (i, at) => decided || (heads[i] === 'ins' && at >= lo && at < hi));
+  // (the paragraphs are asked about in order)
+  let k = 0;
+  const isIn = (at: number): boolean => { while (k < places.length && places[k][1] <= at) k++; return k < places.length && places[k][0] <= at; };
+  if (accept) paras = copiesKept(paras, text, (i, at) => decided || (heads[i] === 'ins' && isIn(at)));
   return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(paras, text, gone, heads, decided ? { heads, own: ownHeads(runs), put: insertedIn(runs), accept } : undefined) };
-}
-
-/**
- * The document with the characters at these places (in order, each marked deleted) put back: `decide(t, false, at, at + 1)` for each of
- * them, in one walk over the text and not one for each.
- */
-export function rejectDeletedAt<T extends Revisable>(t: T, places: readonly number[]): T {
-  if (!places.length) return t;
-  const out: TextRun[] = [], but = places.length - 1;
-  let at = 0, next = 0;
-  for (const r of t.runs) {
-    const end = at + r.text.length;
-    let from = at;
-    for (; next < but && places[next] < end; next++) {
-      const x = places[next];
-      if (x > from) out.push({ ...r, text: r.text.slice(from - at, x - at) });
-      const { rev: _r, ...rest } = decideFormatting([{ ...r, text: r.text.slice(x - at, x - at + 1) }], false)[0];
-      out.push(rest);
-      from = x + 1;
-    }
-    if (from === at) out.push(r); else if (from < end) out.push({ ...r, text: r.text.slice(from - at) });
-    at = end;
-  }
-  // (the last one as ever: it does for the paragraphs what each would)
-  return decide({ ...t, runs: rt.normalizeRuns(out) }, false, places[but], places[but] + 1);
 }
 
 export function noteCopied(paras: ParaStyle[]): ParaStyle[] {
@@ -749,6 +747,14 @@ function movedApart<T extends WithObjects>(t: T, out: T, accept: boolean): T {
   return own ? { ...next, paras: next.paras!.map((p) => withoutMarks(p, heldOf(own))) } : next;
 }
 
+/** At most this many changes are decided one by one: each takes a walk over the text. */
+const MOST_BY_ONE = 200;
+/** Whether two paragraphs have the same bookmark, index entry or marked citation. */
+function isMarkedTwice(paras: readonly ParaStyle[] | undefined): boolean {
+  const had = new Set<string | object>();
+  return !!paras?.some((p) => { const l = new Set(marksIn(p)); if ([...l].some((x) => had.has(x))) return true; for (const x of l) had.add(x); return false; });
+}
+
 /**
  * Accept the changes a file can't mark, everywhere (as decideEverywhere), and keep the rest as they
  * are: every formatting change, and each inserted or deleted character that `kept(run, character, its
@@ -760,7 +766,7 @@ export function acceptUnkept<T extends WithObjects>(t: T, kept: (r: TextRun, ch:
   const out = everywhere(t, (x) => {
     let y = x;
     if (y.runs.some((r) => r.fmt)) { y = { ...y, runs: decideFormatting(y.runs, true) }; accepted = true; }
-    // the places that can't be written, as ranges; decided from the end back, so those before stay where they are
+    // the places that can't be written, as ranges
     const ranges: [number, number][] = [];
     let at = 0;
     for (const r of y.runs) {
@@ -774,7 +780,9 @@ export function acceptUnkept<T extends WithObjects>(t: T, kept: (r: TextRun, ch:
       }
       at += r.text.length;
     }
-    for (let i = ranges.length - 1; i >= 0; i--) y = decide(y, true, ranges[i][0], ranges[i][1]);
+    // (a bookmark or entry on two paragraphs, as after a tracked move, stays where deciding one by one leaves it: from the end back, so those before stay where they are)
+    if (ranges.length <= MOST_BY_ONE && isMarkedTwice(y.paras)) for (let i = ranges.length - 1; i >= 0; i--) y = decide(y, true, ranges[i][0], ranges[i][1]);
+    else y = decideAt(y, true, ranges);
     if (ranges.length) accepted = true;
     return y;
   });
