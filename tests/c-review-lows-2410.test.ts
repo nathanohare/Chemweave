@@ -211,9 +211,9 @@ describe('a power of ten typed with a unit', () => {
     expect(readWithUnit('1.5e-3 mL')).toEqual({ value: 0.0015, format: '0.0000" mL";"−"0.0000" mL"' });
     expect(readWithUnit('−2E3 mg')).toMatchObject({ value: -2000 });
     expect(readWithUnit('1e-3mL')).toMatchObject({ value: 0.001 });
-    expect(unitEntry('9.5e1 %', undefined, '%').input).toBe('9.5e1');
-    expect(unitEntry('1.5e−2 %', undefined, '%').input).toBe('1.5e-2');
-    expect(unitEntry('2e5%', undefined, '%').input).toBe('2e5%');
+    expect(unitEntry('9.5e1 %', undefined, '%').input).toBe('95');
+    expect(unitEntry('1.5e−2 %', undefined, '%').input).toBe('0.015');
+    expect(unitEntry('2e5%', undefined, '%').input).toBe('200000');
     expect(unitEntry('1e13 %', undefined, '%').input).toBe('1e13 %');
     // (a code, and one no cell shows in full)
     expect(readWithUnit('2E5M')).toBeNull();

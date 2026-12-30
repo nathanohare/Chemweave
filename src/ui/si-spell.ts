@@ -280,10 +280,10 @@ function indexOf(at: At[], node: Node, offset: number): number | null {
 }
 
 /** Where the caret (or selection) is: a paragraph of a box, and the places in its text. */
-interface Place { block: number; from: number; to: number }
+export interface Place { block: number; from: number; to: number }
 
 /** Where the caret (or selection) is in a box; null when it is in none of its paragraphs' text. */
-function caretIn(box: HTMLElement): Place | null {
+export function caretIn(box: HTMLElement): Place | null {
   const sel = getSelection();
   if (!sel?.rangeCount || !box.contains(sel.anchorNode)) return null;
   const r = sel.getRangeAt(0), blocks = blocksOf(box);
@@ -296,11 +296,13 @@ function caretIn(box: HTMLElement): Place | null {
   return from === null || to === null ? null : { block, from, to };
 }
 
-function putCaret(box: HTMLElement, { block, from, to }: Place): void {
+export function putCaret(box: HTMLElement, { block, from, to }: Place): void {
   const b = blocksOf(box)[block], sel = getSelection();
   if (!b || !sel) return;
   const { at } = textOf(b);
-  const place = (k: number): [Text, number] | null => { const p = at[k - 1], q = at[k]; return p?.[0] ? [p[0], p[1] + 1] : q?.[0] ? [q[0], q[1]] : null; };
+  // (beside a mention or a structure with no text next to it: before or after it in what holds it)
+  const byNode = (n: Node | undefined, after: number): [Node, number] | null => (n?.parentNode ? [n.parentNode, [...n.parentNode.childNodes].indexOf(n as ChildNode) + after] : null);
+  const place = (k: number): [Node, number] | null => { const p = at[k - 1], q = at[k]; return p?.[0] ? [p[0], p[1] + 1] : q?.[0] ? [q[0], q[1]] : byNode(p?.[2], 1) ?? byNode(q?.[2], 0); };
   const a = place(from), z = place(to);
   if (a && z) sel.setBaseAndExtent(...a, ...z);
 }

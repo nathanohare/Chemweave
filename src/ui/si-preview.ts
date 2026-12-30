@@ -17,7 +17,7 @@ import { DocFind } from './doc-find';
 import { DocComments } from './doc-comments';
 import type { ThreadActions } from './comment-cards';
 import { DocFile } from '../document/doc-file';
-import { OBJECT_CHAR, equationRun, nextObjectId, styleOf, type DocText } from '../document/document';
+import { OBJECT_CHAR, equationRun, floatOf, nextObjectId, styleOf, type DocText } from '../document/document';
 import { bookmarkPara } from '../document/bookmarks';
 import { askEquation } from './equation-dialog';
 import { askLink, followLink, linkMenuLines, linkTip, type LinkPlace } from './links-ui';
@@ -2277,9 +2277,13 @@ export class SiPreview {
   private boxedLinkAt(e: MouseEvent): string | null {
     const f = this.file;
     if (!f) return null;
-    for (const u of textsUnder(f.t, f.layout(), this.view.toDoc(e.clientX, e.clientY))) {
+    const p = this.view.toDoc(e.clientX, e.clientY);
+    for (const u of textsUnder(f.t, f.layout(), p)) {
       const link = linkAtPoint(u.lay, u.runs, u.x, u.y)?.link;
-      if (link) return link;
+      if (!link) continue;
+      // (a box behind the text: a link of the text drawn over it goes first, as in Document mode)
+      if (floatOf(f.t.objects[u.id])?.wrap === 'behind' && linkAtPoint(f.layout().text, f.t.runs, p.x, p.y)) return null;
+      return link;
     }
     return null;
   }

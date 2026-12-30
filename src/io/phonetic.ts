@@ -275,7 +275,7 @@ function overlaidPart(part: string): { text: string; at: string } | null {
 }
 
 /** What a field's result can show without text. */
-const SHOWS = ['sym', 'drawing', 'pict', 'object'];
+const SHOWS = ['sym', 'drawing', 'pict', 'object', 'noBreakHyphen', 'softHyphen'];
 
 /** Whether an element is in text deleted, or moved from there, with Track Changes (in its paragraph). */
 function takenOut(el: Element): boolean {

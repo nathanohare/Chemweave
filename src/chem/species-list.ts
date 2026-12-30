@@ -170,6 +170,19 @@ const REAGENTS: SpeciesEntry[] = [
   // solvents
   { names: ['THF'], smiles: 'C1CCOC1', name: 'tetrahydrofuran', kind: 'reagent' },
   { names: ['2-MeTHF', 'MeTHF'], smiles: 'CC1CCCO1', name: '2-methyltetrahydrofuran', kind: 'reagent' },
+  // (small molecules typed by their formulas: named here, a hydrogen bond to one meets the atom that takes it: contactAtom)
+  { names: ['CH3NO2', 'MeNO2'], smiles: 'C[N+](=O)[O-]', name: 'nitromethane', kind: 'reagent' },
+  { names: ['PhNO2', 'C6H5NO2'], smiles: 'c1ccccc1[N+](=O)[O-]', name: 'nitrobenzene', kind: 'reagent' },
+  { names: ['HCHO', 'CH2O'], smiles: 'C=O', name: 'formaldehyde', kind: 'reagent' },
+  { names: ['EtCHO', 'CH3CH2CHO'], smiles: 'CCC=O', name: 'propanal', kind: 'reagent' },
+  { names: ['CH3CONH2', 'MeCONH2', 'AcNH2'], smiles: 'CC(=O)N', name: 'acetamide', kind: 'reagent' },
+  { names: ['PhCOCH3', 'PhCOMe'], smiles: 'c1ccccc1C(=O)C', name: 'acetophenone', kind: 'reagent' },
+  { names: ['CH3COPh', 'MeCOPh'], smiles: 'CC(=O)c1ccccc1', name: 'acetophenone', kind: 'reagent' },
+  { names: ['CH3CHO', 'MeCHO'], smiles: 'CC=O', name: 'acetaldehyde', kind: 'reagent' },
+  { names: ['PhCHO', 'C6H5CHO'], smiles: 'c1ccccc1C=O', name: 'benzaldehyde', kind: 'reagent' },
+  { names: ['CH3NH2', 'MeNH2'], smiles: 'CN', name: 'methylamine', kind: 'reagent' },
+  { names: ['HCONH2'], smiles: 'C(=O)N', name: 'formamide', kind: 'reagent' },
+  { names: ['CH3COCH3', '(CH3)2CO', 'Me2CO'], smiles: 'CC(=O)C', name: 'acetone', kind: 'reagent' },
   { names: ['DMF'], smiles: 'CN(C)C=O', name: 'N,N-dimethylformamide', kind: 'reagent' },
   { names: ['DMA', 'DMAc'], smiles: 'CN(C)C(C)=O', name: 'N,N-dimethylacetamide', kind: 'reagent' },
   { names: ['DMSO'], smiles: 'CS(C)=O', name: 'dimethyl sulfoxide', kind: 'reagent' },
@@ -399,8 +412,8 @@ const LIGAND_NAMES: Record<string, string> = {
   'p-cymene': 'p-cymene', C6Me6: 'hexamethylbenzene',
 };
 
-/** Ligands written the way they are written in metal formulas (lower case), as well. */
-const LIGAND_ALIASES: Record<string, string> = { cod: 'COD', nbd: 'NBD' };
+/** Ligands written the way they are written in metal formulas (lower case), or by another name, as well. */
+const LIGAND_ALIASES: Record<string, string> = { cod: 'COD', nbd: 'NBD', H2IMes: 'SIMes', IMesH2: 'SIMes', H2IPr: 'SIPr', IPrH2: 'SIPr' };
 
 const ligandEntries = (): SpeciesEntry[] => {
   const out: SpeciesEntry[] = [];

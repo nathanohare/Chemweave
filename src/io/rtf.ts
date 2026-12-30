@@ -41,7 +41,7 @@ import { linkFromTarget, officeLink } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
-import { TOC_INDENT, captionSwitch, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara, withAndWithoutEquations } from '../document/toc';
+import { TOC_INDENT, captionSwitch, entryMark, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara, withAndWithoutEquations, withEntryMarks, withoutEntryMarks, type TocEntry } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, pageSep, parseIndex, parseTa, parseToa, parseXe, noteTableEntries, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
@@ -336,7 +336,7 @@ interface Field {
   /** Its result showed something (text or an object). */
   shown?: boolean;
   /** Whether it is an EQ field (found once), and the spaces its result starts with, shown once something follows them. */
-  eq?: boolean; lead?: string;
+  eq?: boolean; lead?: { text: string; st: CharState }[];
   /** Its result has hidden text. */
   hidden?: boolean;
   /** Its instruction, read so far, is inside a quoted argument. */
@@ -742,6 +742,7 @@ class RtfReader {
       for (const id of used) if (this.b.objects[id] && !doc.objects[id]) doc.objects[id] = this.b.objects[id];
     }
     this.captionRefs.settle(doc);
+    withoutEntryMarks(doc);
     return { doc, warnings: [...this.warnings] };
   }
 
@@ -868,7 +869,7 @@ class RtfReader {
         // (a comma can be left after the last number)
         const x = line.trimEnd().replace(/,$/, ''), places: number[] = [];
         // (from the end, each piece between two separators read once)
-        let end = x.length, range = false;
+        let end = x.length, range = false, plain = false;
         for (let i = sep ? x.lastIndexOf(sep) : 0; i > 0; i = x.lastIndexOf(sep!, i - 1)) { // bounded: each step goes back in the line
           const piece = x.slice(i + sep!.length, end), whole = end < x.length ? piece.replace(/,$/, '') : piece;
           // (between two spaces a number's comma tells the pages from the entry's own numbers; another separator does by itself: "aspirin; 4; 5")
@@ -877,10 +878,12 @@ class RtfReader {
           // (after another one, a capital that is no page number likely: "vitamin; C")
           // (a range of capital numbers is a page wherever it stands among the commas, "aspirin II,IV-VI" too, but for after what is the entry's own: "vitamin B12,IV-VI")
           const parts = whole.split(',').map((t) => t.trim());
-          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole) || (parts.some(capitals) && (capitals(parts[0]) || amongCapitals(parts[0]))) || (range && parts.every(amongCapitals))) places.push(i);
+          // (nor a letter with a number after it when a plain page number comes after: "vitamin; B12; 4", as pages with a letter come after the plain ones)
+          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) && !(plain && /^\s*[A-RT-Z]\d+\s*$/.test(whole)) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole) || (parts.some(capitals) && (capitals(parts[0]) || amongCapitals(parts[0]))) || (range && parts.every(amongCapitals))) places.push(i);
           // (a capital number before a range of them is a page too: "aspirin II, IV-VI", and so is one further
           // back with pages between, "aspirin II, IV, VI-VIII" or "aspirin II, 1, IV-VI": each ends in a comma)
           // (a range of capital numbers at both its ends, IV-VI: a mixed one, IV-2, is an entry's own numbering)
+          plain ||= parts.some((t) => /^\d/.test(t));
           range = parts.some(capitals) || (range && piece.trimEnd().endsWith(','));
           end = i;
         }
@@ -975,7 +978,7 @@ class RtfReader {
       // (one with hidden text in its result, and nothing else, shows nothing)
       if (!this.field.shown && !this.field.hidden) { this.symbolField(this.field.inst); this.overlaidField(this.field.inst); }
       // (blank all through: its spaces wait with those round it)
-      if (!this.field.shown && !this.field.entry && this.field.lead && this.field.outer && !this.field.outer.shown) this.field.outer.lead = (this.field.outer.lead ?? '') + this.field.lead;
+      if (!this.field.shown && !this.field.entry && this.field.lead && this.field.outer && !this.field.outer.shown) this.field.outer.lead = [...(this.field.outer.lead ?? []), ...this.field.lead];
       if (this.field.shown && this.field.outer && !this.field.entry) this.field.outer.shown = true;
       if (this.field.hidden && this.field.outer) this.field.outer.hidden = true;
       // (a contents or an index with no result text)
@@ -1022,14 +1025,17 @@ class RtfReader {
 
   /** The spaces that this field's result and those of the fields round it start with (Field.lead), now that something follows them: before it. */
   private outerLead(): void {
-    const inner = this.field;
-    let from: Field | null | undefined, lead = '';
-    for (let f = inner; f && !f.shown; f = f.outer) if (f.lead) { lead = f.lead + lead; f.lead = undefined; from = f; }
-    if (!from) return;
-    from.shown = true;
-    this.field = from;
-    this.chars(lead, true);
+    const inner = this.field, st = this.st, waits: { of: Field; lead: NonNullable<Field['lead']> }[] = [];
+    for (let f = inner; f && !f.shown; f = f.outer) if (f.lead) { waits.push({ of: f, lead: f.lead }); f.lead = undefined; }
+    // (each with the look and the tracked change it was read with)
+    for (const { of, lead } of waits.reverse()) for (const x of lead) {
+      of.shown = true;
+      this.field = of;
+      this.st = x.st;
+      this.chars(x.text, true);
+    }
     this.field = inner;
+    this.st = st;
   }
 
   /** Something is shown where the text is read: in the field and the embedded object it is in, if any. */
@@ -1271,7 +1277,12 @@ class RtfReader {
     if (!t.trim() && !this.ownSign && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
     // (an EQ field's too, overlaidField; before other text they are text)
     if (this.field && !this.field.shown) {
-      if (t.trim()) { if (this.field.lead) { t = this.field.lead + t; this.field.lead = undefined; } } else if ((this.field.eq ??= !!equationText(this.field.inst)) || this.field.lead || this.leadWaits(this.field)) { this.field.lead = (this.field.lead ?? '') + t; return; }
+      if (!t.trim() && ((this.field.eq ??= !!equationText(this.field.inst)) || this.field.lead || this.leadWaits(this.field))) {
+        const lead = (this.field.lead ??= []);
+        // (past a thousand pieces, which no program writes, the rest have the look of the last)
+        if (lead.length < 1000) lead.push({ text: t, st: { ...this.st } }); else lead[lead.length - 1].text += t;
+        return;
+      }
     }
     if (t) this.endSeq = null;
     if (t.trim() || (t && this.field)) this.showed();
@@ -3462,10 +3473,12 @@ class RtfWriter {
     for (const [id, s] of refs ?? []) this.fields.set(id, s);
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
     this.font(styleOf(t, {}).font);
+    const inCells: TocEntry[] = [];
     for (const o of Object.values(t.objects)) {
       if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels, this.fields)) this.tocTargets.add(e.para);
-      if (o.kind === 'tof') for (const e of tofEntries(t, o.name, this.fields)) this.tocTargets.add(e.para);
+      if (o.kind === 'tof') for (const e of tofEntries(t, o.name, this.fields)) { if (e.line === undefined) this.tocTargets.add(e.para); else { inCells.push(e); this.usedMarks.add(entryMark(e).toLowerCase()); } }
     }
+    this.t = t = withEntryMarks(t, inCells);
     // (a link to a heading by its paragraph, as the link window picks one: to the same bookmark)
     for (const r of flatRuns(t)) { const p = headingLinkPara(r.link); if (p >= 0) this.tocTargets.add(p); }
     // (the headers and footers of the later sections too, each section's own)
@@ -3635,7 +3648,7 @@ class RtfWriter {
       for (let l = level + 1; l <= 8; l++) fam.low[l] = fam.seq;
       cur.seen.set(level, fam.seq);
       fam.at[level] = cur;
-      kinds[level] = kind; ats[level] = ps.startAt; nums[level] = m.n; kinds.length = level + 1; ats.length = level + 1; nums.length = level + 1;
+      kinds[level] = kind; ats[level] = ps.startAt; nums[level] = m.count; kinds.length = level + 1; ats.length = level + 1; nums.length = level + 1;
       return { no: cur.no, marker: m.marker };
     };
   }
@@ -3845,7 +3858,7 @@ class RtfWriter {
         const runs: TextRun[] = entryRuns(e, base), end = runs[runs.length - 1];
         if (end.sub || end.sup) runs.push({ ...base, text: '\t' }); else end.text += '\t';
         const shown = runs.map((x) => this.run(x)).join('');
-        return { indent: o.kind === 'toc' ? (e.level - 1) * TOC_INDENT : 0, right: true, body: links ? this.hyperlink(`#${tocMark(e.para)}`, shown) : shown };
+        return { indent: o.kind === 'toc' ? (e.level - 1) * TOC_INDENT : 0, right: true, body: links ? this.hyperlink(`#${entryMark(e)}`, shown) : shown };
       })));
     }
     const item = (it: ListItem, right: boolean, sep = ', ', between = ', '): { indent: number; right: boolean; body: string } => {
