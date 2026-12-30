@@ -4658,7 +4658,9 @@ class DocxReader {
     // the line: its own, or the shape style's (wps:style's a:lnRef) when it gives none; a style line of index 0 is no line (20.1.4.2.19 lnRef idx)
     const st = this.shapeStyle(wsp, spPr);
     const ownLine = hasOwnLine(ln);
-    const lineClr = ln && kid(ln, 'noFill') ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
+    // (a wholly see-through one is none)
+    const inkClr = kid(ln, 'solidFill')?.firstElementChild;
+    const lineClr = ln && (kid(ln, 'noFill') || (inkClr && opacityOf(inkClr) === 0)) ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
     // the fill, when the shape gives none of its own: the shape style's (a:fillRef)
     const styleFill = st.fill;
     // (a fill it asks for, its own or the style's, that can't be read here: said where a shape is left unfilled or gone for it)

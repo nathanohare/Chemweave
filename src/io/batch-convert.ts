@@ -23,6 +23,7 @@ import { fxPicturesReady } from '../render/picture-fx';
 import { decodedPictures, unreadFills } from '../render/fx-ready';
 import { picturesDecoded } from '../render/images';
 import { trimEndChars } from '../text/space-runs';
+import { fullTitleTags, sdItems, unguarded } from './sd-text';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -72,14 +73,19 @@ export function molblockEnd(body: string): number {
  * counted as one that can't be read (review F533); only blank text between records is passed over.
  */
 export function splitSdf(text: string): { name: string; molblock: string }[] {
-  const out: { name: string; molblock: string }[] = [];
+  const out: { name: string; molblock: string }[] = [], read: { title: string; data: [string, string][] }[] = [];
   // (a record's first line, its name, may be blank, so only the line ending after $$$$ goes)
   for (const body of text.replace(/\r\n?/g, '\n').split(/^\$\$\$\$[ \t]*\n?/m)) {
     const end = molblockEnd(body);
     if (end < 0) { if (body.trim()) out.push({ name: body.split('\n')[0].trim(), molblock: '' }); continue; }
     const molblock = body.slice(0, end) + '\n';
-    out.push({ name: molblock.split('\n')[0].trim(), molblock });
+    const name = molblock.split('\n')[0].trim();
+    out.push({ name, molblock });
+    read.push({ title: name, data: text.includes('<Full Name') ? sdItems(body.slice(end).split('\n')).map((x) => [x.name, x.value]) : [] });
   }
+  // (a name cut to fit its title line is whole in an item of its own: sd-text.ts)
+  const tags = fullTitleTags(read), records = out.filter((r) => r.molblock);
+  tags.forEach((tag, k) => { if (tag !== undefined) records[k].name = unguarded(read[k].data.find(([n]) => n === tag)![1]); });
   return out;
 }
 

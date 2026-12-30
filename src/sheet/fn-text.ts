@@ -214,7 +214,8 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
         const all = pastText(a);
         if (isError(all)) return all;
         for (const v of all ?? flat(a)) {
-          const t = toText(v);
+          // (once it is too long only an error can change the answer: millions of cells are not all joined)
+          const t = s.length > MAX_TEXT ? (isError(v) ? v : '') : toText(v);
           if (isError(t)) return t;
           s += t;
         }

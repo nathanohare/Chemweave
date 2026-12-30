@@ -49,14 +49,17 @@ function indexList(a: Arg): number[] | CellError {
   return out;
 }
 
-/** CHOOSEROWS's and CHOOSECOLS's picks: 1 is the first, −1 the last. */
-function picks(args: Arg[], from: number, n: number): number[] | CellError {
+/**
+ * CHOOSEROWS's and CHOOSECOLS's picks: 1 is the first, −1 the last of the `n` in use. Counted from the first, whole columns
+ * (or rows) go on to the foot (or side) of the sheet, `full`.
+ */
+function picks(args: Arg[], from: number, n: number, full: number): number[] | CellError {
   const out: number[] = [];
   for (const a of args.slice(from)) {
     const list = indexList(a);
     if (isError(list)) return list;
     for (const k of list) {
-      if (k === 0 || Math.abs(k) > n) return ERR.value(`There are only ${n} to choose from`);
+      if (k === 0 || k > Math.max(n, full) || -k > n) return ERR.value(`There are only ${k > 0 ? Math.max(n, full) : n} to choose from`);
       out.push(k > 0 ? k - 1 : n + k);
     }
   }
@@ -96,11 +99,31 @@ export function partOf(take: boolean, args: Arg[], h: number, w: number): { r1: 
   return r2 <= r1 || c2 <= c1 ? ERR.calc('Nothing is left') : { r1, r2, c1, c2 };
 }
 
+/**
+ * The first rows and columns TAKE gives of an array worked out from whole columns or rows (A:A*2), where they go past the cells
+ * in use: those are values too, unlike a range's empty cells. Null where there is no such array, or none are asked for.
+ */
+function takenPast(args: Arg[]): Arg | null {
+  const a = args[0];
+  if (!isBlock(a) || !a.beyond) return null;
+  const r = omitted(args, 1) ? null : wholeArg(args, 1, 0), c = omitted(args, 2) ? null : wholeArg(args, 2, 0), size = rowSize(a);
+  if (isError(r) || isError(c) || (r !== null && r <= 0) || (c !== null && c <= 0)) return null;
+  const down = r !== null && r < a.h, across = c !== null && c < a.w;
+  const h = down ? r : size.h, w = across ? c : size.w;
+  if (h <= size.h && w <= size.w && down && across) return null;
+  if (h * w > MAX_ARRAY) return ERR.num('The array would be too large');
+  const block = Array.from({ length: h }, (_, i) => Array.from({ length: w }, (__, j) => at(a, i, j)));
+  // (a side not said is all of it: TAKE(A:C*2, , 2) goes on down)
+  return { block, h: down ? h : a.h, w: across ? w : a.w, array: true, beyond: (i, j) => at(a, i, j) };
+}
+
 /** TAKE and DROP: the first (or, counted negative, last) rows and columns, or all but those. */
 const takeDrop = (take: boolean): FnDef => ({
   min: 2, max: 3,
   fn: (args) => {
     const rows = rowsOf(args[0]), of = partOf(take, args, rows.length, rows[0]?.length ?? 0);
+    const more = take ? takenPast(args) : null;
+    if (more) return more;
     return isError(of) ? of : array(rows.slice(of.r1, of.r2).map((row) => row.slice(of.c1, of.c2)));
   },
 });
@@ -120,6 +143,10 @@ function alikeRows(a: Arg, b: Arg, h = 0, w = 0): [Value[][], Value[][]] {
   };
   return [upTo(rx, x), upTo(ry, y)];
 }
+
+/** An array of these rows, which goes on as `beyond` says to `h` rows and `w` columns where the block it is made from (A:A*2) has values past the cells in use. */
+const past = (from: Block, rows: Value[][], h: number, w: number, beyond: (i: number, j: number) => Value): Block =>
+  (from.beyond ? { block: rows, h, w, array: true, beyond } : array(rows));
 
 export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
   // FILTER(array, include, [if empty]): the rows (or columns) whose include value is TRUE
@@ -249,7 +276,13 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
       return array(Array.from({ length: r }, (_, i) => Array.from({ length: c }, (_, j) => start + (i * c + j) * step)));
     },
   },
-  TRANSPOSE: { min: 1, max: 1, fn: (args) => (isBlock(args[0]) ? array(transpose(rowsOf(args[0]))) : args[0]) },
+  TRANSPOSE: {
+    min: 1, max: 1,
+    fn: (args) => {
+      const a = args[0];
+      return isBlock(a) ? past(a, transpose(rowsOf(a)), a.w, a.h, (i, j) => at(a, j, i)) : a;
+    },
+  },
   VSTACK: stack(true),
   HSTACK: stack(false),
   TAKE: takeDrop(true),
@@ -257,17 +290,21 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
   CHOOSEROWS: {
     min: 2, max: 255,
     fn: (args) => {
-      const rows = rowsOf(args[0]);
-      const p = picks(args, 1, rows.length);
-      return isError(p) ? p : p.length * (rows[0]?.length ?? 0) > MAX_ARRAY ? ERR.num('The array would be too large') : array(p.map((i) => rows[i]));
+      const a = asBlock(args[0]), rows = rowsOf(a), w = rows[0]?.length ?? 0;
+      const p = picks(args, 1, rows.length, a.h);
+      if (isError(p)) return p;
+      if (p.length * w > MAX_ARRAY) return ERR.num('The array would be too large');
+      return past(a, p.map((i) => rows[i] ?? Array.from({ length: w }, (_, j) => at(a, i, j))), p.length, a.w, (i, j) => at(a, p[i], j));
     },
   },
   CHOOSECOLS: {
     min: 2, max: 255,
     fn: (args) => {
-      const rows = rowsOf(args[0]);
-      const p = picks(args, 1, rows[0]?.length ?? 0);
-      return isError(p) ? p : p.length * rows.length > MAX_ARRAY ? ERR.num('The array would be too large') : array(rows.map((r) => p.map((j) => r[j])));
+      const a = asBlock(args[0]), rows = rowsOf(a), w = rows[0]?.length ?? 0;
+      const p = picks(args, 1, w, a.w);
+      if (isError(p)) return p;
+      if (p.length * rows.length > MAX_ARRAY) return ERR.num('The array would be too large');
+      return past(a, rows.map((r, i) => p.map((j) => (j < w ? r[j] : at(a, i, j)))), a.h, p.length, (i, j) => at(a, i, p[j]));
     },
   },
   // TOCOL and TOROW(array, [ignore: 0 nothing, 1 blanks, 2 errors, 3 both], [by column])

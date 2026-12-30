@@ -60,8 +60,11 @@ const TRUE_MINUS_BEFORE = /−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%\s*(?:ee\b|e\.
 // (it ends with NOT_NAMED)
 const TRUE_MINUS_AFTER = /(\b(?:ee|e\.\s?e\.|enantiomeric\s+excess)\s*(?:[<>≥≤]\s*)?)−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%(?!\s*(?:(?:isolated|(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR|GC|HPLC)\s+)?(?:yield|conv|pur(?:e|ity)|[de]e\b)))/gi;
 /** An ee's label, its brackets and a true minus, "ee (HPLC) −94%", "ee (by HPLC) of −94%": as a hyphen it could be taken for a dash, but not after "=". */
-const MINUS_AFTER_NOTE = /(\b(?:ee|e\.\s?e\.|enantiomeric\sexcess)\s?(?:[:=]\s?)?\((?:[^()]|\([^()]{0,40}\)){1,160}\)(?:\s?\[[a-h]\])?)\s?(?:of\s|is\s|was\s|[=:]\s?)?([<>≥≤]?)\s?−\s?(?=\d{1,3}(?:[.,]\d+)?\s?%)/gi;
+const MINUS_AFTER_NOTE = /(\b(?:ee|e\.\s?e\.|enantiomeric\sexcess)\s?(?:[:=]\s?)?\((?:[^()]|\([^()]{0,40}\)){1,160}\)(?:\s?\[[a-h]\])?)(?:,(?=\s?−\s?\d{1,3}(?:[.,]\d+)?\s?%(?!\s?(?:isolated|yield|conv|pur|[de]e\b))))?\s?(?:of\s|is\s|was\s|[=:]\s?)?([<>≥≤]?)\s?−\s?(?=\d{1,3}(?:[.,]\d+)?\s?%)/gi;
 const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(TRUE_MINUS_AFTER, '$1-').replace(MINUS_AFTER_NOTE, '$1=$2-'));
+
+/** After a ratio: the solvents of the chromatography it is of, "er 90:10 hexanes/iPrOH" (but not where their own ratio follows, "er 97:3 hexanes/iPrOH 90:10"). */
+const SOLVENTS_AFTER = /^\s?(?:n-)?(?:hexanes?|heptanes?|(?:n|i)-?PrOH|EtOH|MeOH|MeCN|CO2|H2O|isopropanol|ethanol)\s?[/:](?!.{0,40}\d\s?:\s?\d)/i;
 
 // Order matters: specific patterns first, then the generic bare percentage. Units that collide
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
@@ -80,7 +83,7 @@ const PATTERNS: [string, string, true?][] = [
   ['er', String.raw`(?<v>${RATIO})\s?[)\]]\s?(?:e\.?r\.?|er)\b(?!\()`],
   ['er', String.raw`\b(?:e\.?r\.?|er|enantiomeric\s+ratios?)(?![A-Za-z])${ER_GAP}(?<v>${RATIO})`],
   ['dr', String.raw`(?<v>${DR})\s*(?:d\.\s?r|dr)\.?\b`],
-  ['dr', String.raw`\b(?:d\.\s?r|dr)\.?\s*[=:]?\s*\(?(?<v>${DR})`],
+  ['dr', String.raw`\b(?:d\.\s?r|dr)\.?\s*(?:[=:]|of\b)?\s*\(?(?<v>${DR})`],
   ['rr', String.raw`(?<v>${RATIO})\s*(?:r\.?r\.?|rr)\b`],
   ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*[=:]?\s*(?<v>${RATIO})`],
   ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*/\s*Z|Z\s*/\s*E)\b`],
@@ -112,7 +115,7 @@ const compile = ([k, p, own]: (typeof PATTERNS)[number]): [string, RegExp] => {
   // (a ratio between two labels is one's only: "10:1 dr 97:3 er", "d.r. 10:1 e.r. 97:3")
   if (['er', 'dr', 'rr', 'ez'].includes(k)) {
     return [k, guarded(re, (m, s) => (p.startsWith('(?<v>') ? !ratioAfterIsOwn(s, m.index + m[0].length) && (!p.includes('[)') || (aloneInBrackets(s, m.index, m.index + m.groups!.v.length) && !labelHasOwn(s, m.index + m.groups!.v.length)))
-      : /[=:]\s*[([]?$/.test(m[0].slice(0, -m.groups!.v.length)) || ratioAfterIsOwn(s, m.index + m[0].length - m.groups!.v.length)))];
+      : /[=:]\s*[([]?$/.test(m[0].slice(0, -m.groups!.v.length)) || ratioAfterIsOwn(s, m.index + m[0].length - m.groups!.v.length)) && !(k === 'er' && SOLVENTS_AFTER.test(s.slice(m.index + m[0].length, m.index + m[0].length + 80))))];
   }
   return [k, own ? notAfter(re, /[\w.-]/) : re];
 };

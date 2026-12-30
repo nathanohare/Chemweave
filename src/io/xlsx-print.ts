@@ -5,7 +5,7 @@
 // (SpreadsheetML drawing, 20.5).
 
 import { xml, xmlAttr, hex6, kids, kid, rAttr, bareFormula, emuOf } from './ooxml';
-import { applyColorMods, dmlFraction, partsColorHex, systemColorHex } from './dml-color';
+import { applyColorMods, dmlFraction, opacityOf, partsColorHex, systemColorHex } from './dml-color';
 import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
@@ -382,12 +382,12 @@ export function drawingColour(el: Element | null, theme: string[]): string | und
   return applyColorMods(hex, kids(el));
 }
 
-/** The colour of a fill or line element's content (solidFill → colour, noFill → 'none'). */
+/** The colour of a fill or line element's content (solidFill → colour, noFill and a wholly see-through color → 'none'). */
 function fillOf(el: Element | null, theme: string[]): string | undefined {
   if (!el) return undefined;
   if (kid(el, 'noFill')) return 'none';
   const sf = kid(el, 'solidFill');
-  return sf ? drawingColour(sf.firstElementChild, theme) : undefined;
+  return !sf ? undefined : sf.firstElementChild && opacityOf(sf.firstElementChild) === 0 ? 'none' : drawingColour(sf.firstElementChild, theme);
 }
 
 export interface ReadAnchor {

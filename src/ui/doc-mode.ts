@@ -325,7 +325,10 @@ const BOX_COMMANDS = /^(format-painter$|thesaurus$|(insert|remove|open)-link$|in
 const HF_COMMANDS = /^(hf-(?!picture$|close$)|numbers-|page-number-format$)/;
 
 /** Commands that, with table cells chosen by dragging across them, change the text of every one of them. */
-const BLOCK_COMMANDS = /^(doc-(align-|justify$|bold$|italic$|underline$|strike$|small-caps$|all-caps$|sub$|sup$|formula$|stereo-italic$|raise-charges$|highlight$|bullets$|numbering$|indent$|outdent$)|case-|change-case$|clear-(char-)?formatting$|line-|font-(bigger|smaller)$)/;
+const BLOCK_COMMANDS = /^(doc-(align-|justify$|bold$|italic$|underline$|strike$|small-caps$|all-caps$|sub$|sup$|formula$|stereo-italic$|raise-charges$|highlight$|bullets$|numbering$|indent$|outdent$)|case-|change-case$|clear-(char-)?formatting$|line-|font-(bigger|smaller)$|border-|para-border-last$|bulletlib-|multilevel-)/;
+
+/** The keys that type or move the caret: with cells dragged across, it goes on from the one the drag started in. */
+const LETS_CELLS_GO = /^(?:.|Enter|Tab|Dead|Backspace|Delete|Escape|Arrow(?:Up|Down|Left|Right)|Home|End|Page(?:Up|Down))$/u;
 
 /** Commands that, in a table cell, work there too (others leave the cell first). */
 const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|doc-property$|insert-equation$|edit-equation$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|zotero-cite$|mark-entry$|mark-citation$|spelling-grammar$|para-sort$)/;
@@ -2645,7 +2648,7 @@ export class DocumentMode {
     if (!this.file) return;
     e.stopPropagation();
     // (an input method starting: its text goes in the cell the drag started in, as typing does)
-    if (e.isComposing || e.keyCode === 229) { if (this.cellRange) { this.cellRange = null; this.redraw(); } return; }
+    if (e.isComposing || e.keyCode === 229) { if (this.cellRange) { this.cellRange = null; this.cellsShown(); } return; }
     if (this.menu && e.key === 'Escape') { e.preventDefault(); this.closeMenu(); return; }
     this.closeMenu();
     if (e.key === 'Escape' && this.figureOffer.previewing) { e.preventDefault(); this.figureOffer.leave(); return; }
@@ -2669,8 +2672,8 @@ export class DocumentMode {
       if (action && parseAction(action).arg === 'link') return run(() => void this.editLink());
       if (action) return run(() => { const key = parseAction(action).arg as rt.Toggle; if (!this.onBlock((x) => x.toggle(key))) ed.toggle(key); });
     }
-    // (cells dragged across are let go by a key that types or moves, not by one that runs a command on them, as Shift+F3 does)
-    if (this.cellRange && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) && !(e.ctrlKey || e.metaKey)) { this.cellRange = null; this.redraw(); }
+    // (cells dragged across are let go by a key that types or moves, not by one that runs a command on them, as Shift+F3 does, nor by Caps Lock)
+    if (this.cellRange && LETS_CELLS_GO.test(e.key) && !(e.ctrlKey || e.metaKey)) { this.cellRange = null; this.cellsShown(); }
     const shift = e.shiftKey;
     const ctrl = isMac ? e.metaKey : e.ctrlKey;
     const word = isMac ? e.altKey : e.ctrlKey;
@@ -8282,12 +8285,21 @@ export class DocumentMode {
     this.focus();
     if (!got || this.file !== f) return;
     const stops = { tabs: got.stops.length ? got.stops : undefined };
-    if (got.defaultTab === defaultTabOf(f.t)) { ed.setSelectedParas(stops, 'tabs'); return; }
+    // (of every cell dragged across; the document's new default goes in after them, with the cell left while it does)
+    const cells = this.onBlock((x) => x.setSelectedParas(stops, 'tabs'));
+    if (got.defaultTab === defaultTabOf(f.t)) { if (!cells) ed.setSelectedParas(stops, 'tabs'); return; }
     const withDefault = (t: DocText): DocText => {
       const out = { ...t };
       if (Math.abs(got.defaultTab - DEFAULT_TAB) < 1e-6) delete out.defaultTab; else out.defaultTab = got.defaultTab;
       return out;
     };
+    if (cells && f.box?.cell) {
+      const { id, cell } = f.box;
+      this.stopBox();
+      f.ed.update(withDefault(f.t), 'tabs');
+      this.startCell(id, cell.r, cell.c);
+      return;
+    }
     const b = f.box;
     if (!b || ed !== b.ed) {
       // in the document's text: the paragraphs' stops, then the default in the same step of Undo

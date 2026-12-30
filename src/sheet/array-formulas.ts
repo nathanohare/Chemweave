@@ -189,6 +189,13 @@ function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<numb
     return at.length === 1 && all[at[0]].t === 'name' ? at[0] : null;
   };
   const nameOf = (i: number) => (all[i] as { v: string }).v.toUpperCase();
+  /** Whether a LET's value that starts with the function at `at` is a LAMBDA, or one of several a function picks from: IF(A1, LAMBDA(x, x), LAMBDA(x, 2*x)). */
+  const holdsLambda = (at: number, end: number): boolean => {
+    const isLambda = (i: number) => { const t = all[i]; return t?.t === 'fn' && t.v.toUpperCase() === 'LAMBDA'; };
+    const name = (all[at] as { v: string }).v.toUpperCase(), o = next(at + 1);
+    if (isLambda(at)) return true;
+    return end > o && (name === 'IF' || name === 'CHOOSE' || name === 'SWITCH' || name === 'IFS') && (commas.get(o) ?? []).some((c) => isLambda(next(c + 1)));
+  };
   /** `bound`: the names given here, and whether each holds a LAMBDA. */
   const walk = (lo: number, hi: number, bound: ReadonlyMap<string, boolean>): void => {
     for (let i = lo; i < hi; i++) {
@@ -209,8 +216,11 @@ function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<numb
             // (a LET's name counts from the argument after its value)
             if (fn === 'LET' && k % 2 === 1) {
               const n = nameIn(...args[k - 1]);
-              const v = all[next(a)];
-              if (n !== null) scope.set(nameOf(n), v?.t === 'fn' && v.v.toUpperCase() === 'LAMBDA');
+              // (in brackets too, or another name's: LET(f, (LAMBDA(x, x)), g, f, g(1)))
+              let at = next(a);
+              while (at < b && all[at]?.t === '(') at = next(at + 1); // bounded: one token on each time
+              const v = all[at];
+              if (n !== null) scope.set(nameOf(n), v?.t === 'fn' ? holdsLambda(at, b) : v?.t === 'name' && scope.get(v.v.toUpperCase()) === true);
             }
           });
           i = c;

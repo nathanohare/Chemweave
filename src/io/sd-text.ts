@@ -42,14 +42,25 @@ export function fullTitle(headers: ReadonlySet<string>): string {
 /** The names fullTitle gives. */
 const FULL_TITLE = /^Full Name(?: \(\d{1,4}\))?$/;
 
-/** The item of these records (each with its title and its data items) that holds the names cut to fit their title lines, whole, as fullTitle named it; undefined where none does. */
-export function fullTitleTag(records: readonly { title: string; data: readonly [string, string][] }[]): string | undefined {
+/** A record's name whole as such an item (`tag`: fullTitle), or nothing where its title line holds all of it. */
+export const fullTitleItem = (name: string, tag: string): string => (titleCut(name) ? `> <${tag}>\n${sdValue(name)}\n\n` : '');
+
+/**
+ * For each of these records (with its title and its data items), the name of the item that holds its name whole, cut to fit
+ * its title line, as fullTitle named it; undefined for one with none.
+ */
+export function fullTitleTags(records: readonly { title: string; data: readonly [string, string][] }[]): (string | undefined)[] {
   // (one line: a value of more has the next item in it, where the blank line between them is missing)
   const isWhole = (v: string, title: string) => title !== '' && !v.includes('\n') && titleCut(v) && sdTitle(v).trim() === title;
   const tags = new Set(records.flatMap((r) => r.data.map(([k]) => k).filter((k) => FULL_TITLE.test(k))));
   // (of several, the last by number: fullTitle passes the names that columns have)
   const number = (t: string) => Number(/\((\d+)\)$/.exec(t)?.[1] ?? 1);
-  return [...tags].sort((a, b) => number(b) - number(a)).find((t) => records.every((r) => r.data.every(([k, v]) => k !== t || isWhole(v, r.title))));
+  const down = [...tags].sort((a, b) => number(b) - number(a));
+  const first = down.findIndex((t) => records.every((r) => r.data.every(([k, v]) => k !== t || isWhole(v, r.title))));
+  if (first < 0) return records.map(() => undefined);
+  // (a record without it whose name was cut comes from another file joined to this one, where the item had a lower number)
+  const lower = down.slice(first);
+  return records.map((r) => lower.find((t) => r.data.some(([k, v]) => k === t && isWhole(v, r.title))));
 }
 
 /** A value without the space sdValue puts before a line that starts $$$$. */
