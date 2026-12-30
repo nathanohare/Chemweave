@@ -5,7 +5,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbPeek, isCfb } from './cfb';
 import { odfMimetype } from './odf-mime';
 import { ODF_PASSWORD_NOTE } from './sheet-sniff';
-import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused } from './xml';
+import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused, PartTooDeep } from './xml';
 import { cxStereoGroups, stereoAtoms } from '../chem/namer';
 import { colorChannels } from '../render/css-color';
 
@@ -666,6 +666,8 @@ export class PackageReader {
 
   /** Was the list of the parts' types found damaged, or not there? */
   typesDamaged = false;
+  /** Was it there but nested too deep to be read? */
+  typesDeep = false;
   /** Whether the list of the parts' types can be read, for a reader that asks it for few parts or none. */
   typesSound(): boolean {
     this.contentType('');
@@ -678,7 +680,7 @@ export class PackageReader {
     if (!this.types) {
       let doc: Document | null = null;
       // (damaged, or nested too deep and so never parsed: no part's type is known)
-      try { doc = this.xml('[Content_Types].xml'); } catch { /* said below */ }
+      try { doc = this.xml('[Content_Types].xml'); } catch (e) { this.typesDeep = e instanceof PartTooDeep; }
       this.typesDamaged = !doc;
       this.types = { overrides: new Map(), defaults: new Map() };
       for (const el of Array.from(doc?.documentElement.children ?? [])) {

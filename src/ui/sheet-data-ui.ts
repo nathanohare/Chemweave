@@ -9,7 +9,7 @@ import { popupMenu } from './sheet-view';
 import { ask, askChoice } from './ask';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { whyAway } from './sheet-away';
-import { calculatedAt, calculatedIn, contentsIn } from '../sheet/cell-holds';
+import { calculatedAt, calculatedIn, contentsIn, shortText } from '../sheet/cell-holds';
 import { spillText, type SpillHit } from '../sheet/spill-guard';
 import { Range, fitsOnSheet, rangeName, colName, cellName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
@@ -154,7 +154,7 @@ function shownIn(s: Sheet, area: Range | null): string {
     if ((area.r2 - area.r1 + 1) * (area.c2 - area.c1 + 1) > s.values.size) { for (const k of s.values.keys()) if (inRange(area, rowOf(k), colOf(k)) && isShown(k)) keys.push(k); }
     else for (let r = area.r1; r <= area.r2; r++) for (let c = area.c1; c <= area.c2; c++) if (isShown(keyOf(r, c))) keys.push(keyOf(r, c));
   }
-  return JSON.stringify([area, contentsIn(s, area), keys.sort((a, b) => a - b).map((k) => [k, s.values.get(k)])]);
+  return JSON.stringify([area, contentsIn(s, area), keys.sort((a, b) => a - b).map((k) => { const v = s.values.get(k); return [k, typeof v === 'string' ? shortText(v) : v]; })]);
 }
 
 /** A cell or block typed in a window ("B2", "$A$1:$C$9"); null when it isn't one. */
@@ -716,7 +716,7 @@ export class SheetData {
         const lines = splitLines(s, R, o), out = textToColumnsRange(s, R, o, at, lines), under = textToColumnsMerge(s, R, o, at, lines);
         const why = out && !fitsOnSheet(out) ? 'The split columns do not fit on the sheet: choose a destination further up or to the left.'
           : under ? `${rangeName(under)} is merged, so a piece put there would be hidden. Unmerge it first (Home, Merge) or choose another destination.` : undefined;
-        return { why, over: textToColumnsOverwrites(s, R, o, at, lines), split: `${JSON.stringify(lines)} ${contentsIn(s, R)}`, out, isCut: lines.some((x) => x.parts.length > 1) };
+        return { why, over: textToColumnsOverwrites(s, R, o, at, lines), split: `${lines.map((x) => shortText(JSON.stringify(x))).join()} ${contentsIn(s, R)}`, out, isCut: lines.some((x) => x.parts.length > 1) };
       };
       const first = plan();
       if (first.why) return first.why;

@@ -426,6 +426,8 @@ interface CellLook { p: PProps; r: RProps }
 interface WStyle { id: string; type: string; name: string; basedOn?: string; next?: string; isDefault: boolean; p: PProps; r: RProps; el: Element }
 /** A list level: its number format and text, its indents, its start value and the level after which it starts again (lvlRestart, 1-based; 0 never). */
 interface Level { fmt: string; text: string; p: PProps; start: number; restart?: number; /** Its number's or bullet's font, bold and italic (w:lvl/w:rPr). */ font?: string; r?: { bold?: boolean; italic?: boolean } }
+/** The levels of elements in a header's paragraph that are gone through to see if it is plain text. */
+const MAX_HF_DEPTH = 200;
 interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** The tracked change of the break before it. */ rev?: string; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
 interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a point with no character before them in their line, and where they are (cmtSettle). */ pend?: { id: number; piece: Piece; at: number; moved?: boolean }[] }
 /**
@@ -824,7 +826,7 @@ class DocxReader {
         this.warn(restricted ? 'damagedSettings' : e instanceof PartTooDeep ? 'deepPart' : 'damagedPart');
       }
     }
-    if (!pkg.typesSound()) this.warn('damagedTypes');
+    if (!pkg.typesSound()) this.warn(pkg.typesDeep ? 'deepKept' : 'damagedTypes');
     this.readTheme();
     this.readStyles();
     this.readNumbering();
@@ -1334,7 +1336,8 @@ class DocxReader {
     for (const ws of this.wstyles.values()) {
       if (ws.type !== 'paragraph' || this.idMap.has(ws.id)) continue;
       let id = ws.id || 'Style';
-      while (taken.has(id) || otherIds.has(id) || Object.prototype.hasOwnProperty.call(BUILT_IN_IDS, id)) id += '_';
+      // ("__proto__" can't be a key of the document's styles)
+      while (taken.has(id) || otherIds.has(id) || id === '__proto__' || Object.prototype.hasOwnProperty.call(BUILT_IN_IDS, id)) id += '_';
       this.idMap.set(ws.id, id);
       taken.add(id);
     }
@@ -1413,7 +1416,8 @@ class DocxReader {
   /** A character style to keep as one (not Word's working ones, nor those linked to a paragraph style). */
   private keptCharStyle(id: string): boolean {
     const ws = this.wstyles.get(`character:${id}`);
-    return !!ws && !WORD_INNER_CHAR.has(id) && id !== FORMULA_STYLE && ws.name !== 'Chemical Formula' && !kid(ws.el, 'link');
+    // ("__proto__" can't be a key of the document's styles: its look goes on the text)
+    return !!ws && id !== '__proto__' && !WORD_INNER_CHAR.has(id) && id !== FORMULA_STYLE && ws.name !== 'Chemical Formula' && !kid(ws.el, 'link');
   }
 
   /** The character styles met, as styles here: what each sets. */
@@ -1627,9 +1631,11 @@ class DocxReader {
 
   private readFontTable(): void {
     const path = this.pkg.relOfType(this.main, DOCX_REL.fontTable);
-    let root: Element | null | undefined = null;
-    root = this.optionalXml(path, 'damagedFonts')?.documentElement;
+    const root = this.optionalXml(path, 'damagedFonts')?.documentElement;
     if (!root) return;
+    // (its own list of parts damaged: the fonts embedded in the file are left out, and the table with them, as it names them)
+    let parts: ReturnType<typeof this.pkg.rels> | null = null;
+    try { if (path) parts = this.pkg.rels(path); } catch { this.pkg.drop(path!); this.warn('damagedFonts'); }
     for (const f of Array.from(root.getElementsByTagNameNS(W_NS, 'font'))) {
       const name = f.getAttributeNS(W_NS, 'name');
       if (!name) continue;
@@ -1642,13 +1648,13 @@ class DocxReader {
       const cls = wordFontClass(val('family')) ?? (alt ? fontClass(alt) : null);
       if (cls) hintFontClass(name, cls);
       // fonts embedded in the file (obfuscated with their key, ECMA-376 part 1, 17.8.1)
-      if (!this.deps.embeddedFont || !path) continue;
+      if (!this.deps.embeddedFont || !parts) continue;
       const faces: { bold: boolean; italic: boolean; data: Uint8Array }[] = [];
       for (const [tag, bold, italic] of [['embedRegular', false, false], ['embedBold', true, false], ['embedItalic', false, true], ['embedBoldItalic', true, true]] as const) {
         const el = f.getElementsByTagNameNS(W_NS, tag)[0];
         const id = el ? rAttr(el, 'id') : null;
         const key = el?.getAttributeNS(W_NS, 'fontKey');
-        const part = id ? this.pkg.rels(path).get(id) : undefined;
+        const part = id ? parts.get(id) : undefined;
         const file = part && !part.external ? this.pkg.bytes(part.target) : undefined, size = file?.length ?? 0;
         // (one whose key is damaged, or another font's, takes no room from the others)
         if (!part || !key || !FONT_KEY.test(key) || !file || !size || !isObfuscatedWith(file, key) || this.fontsIn.get(`${part.target} ${key}`) === null) continue;
@@ -2425,6 +2431,9 @@ class DocxReader {
     // cell's own: its own controls are read in it, as a cell's are)
     const out = this.out, brk = this.breakNext, was = this.cellLook, page = this.page, textW = this.textW, next = this.cmtNext, room = this.cellRoom;
     const cc = { block: this.ccBlock, run: this.ccRun, c4w: this.c4w };
+    // (nor is a link or a tracked change round a text box its text's: those are the box's own; a note's text is as its reference is)
+    const round = { link: this.link, rev: this.rev, fields: this.fields.length };
+    if (styled && !cell) { this.link = undefined; this.rev = undefined; }
     // (bookmarks and a clearing paragraph waiting for the next paragraph are the text's, not the box's or cell's)
     const wait = { marks: this.pendingMarks, clear: this.clearNext };
     // (and so are a drawn table's notes waiting to be told from the paragraphs after it: a text box's own lines are not them)
@@ -2443,7 +2452,7 @@ class DocxReader {
     let cmtLeft: number[] = [];
     // (bookmarks still waiting for a paragraph at the end of the box: put on its last one, not dropped)
     let unplaced = new Set<string>();
-    try { this.blocks(kids(content)); this.settleNotes(); } finally { this.pendingNotes = notesWait; this.notesLinks = linksWait; this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; unplaced = this.pendingMarks; this.pendingMarks = wait.marks; this.clearNext = wait.clear; }
+    try { this.blocks(kids(content)); this.settleNotes(); } finally { this.pendingNotes = notesWait; this.notesLinks = linksWait; this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; if (styled && !cell) { if (this.fields.length >= round.fields) this.link = round.link; this.rev = round.rev; } this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; unplaced = this.pendingMarks; this.pendingMarks = wait.marks; this.clearNext = wait.clear; }
     const got = this.out;
     if (unplaced.size) {
       const last = got[got.length - 1];
@@ -3358,7 +3367,7 @@ class DocxReader {
       if (chiralShown(d)) this.warn('mirrored');
     }
     const { formula: _f, sub, sup, ...style } = this.runStyle(r);
-    // a citation keeps its superscript; caption numbers and references take the text's position
+    // a citation, and a field kept as Word had it, keeps its sub- or superscript; caption numbers and references take the text's position
     this.piece(ctx).runs.push({ ...style, ...(keepPos ? rt.cleanStyle({ sub, sup }) : {}), ...(this.rev ? { rev: this.rev } : {}), ...this.cmtMark(ctx), ...(this.link ? { link: this.link } : {}), ...this.ccMark(ctx), obj: id, text: OBJECT_CHAR });
     return id;
   }
@@ -4052,14 +4061,14 @@ class DocxReader {
       if (over?.note && ctx.cell) this.warnings.add(over.note);
       if (ctx.cell && over?.parts) pushAll(this.piece(ctx).runs, over.parts.map((p) => ({ ...this.runStyle({ ...look, pos: p.at === 'up' ? 'sup' as const : 'sub' as const }), text: p.text })));
       else if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
-      else this.emitObject(ctx, { kind: 'field', code: 'word', instr: over ? withLooks(f.instr, f.looks ?? []) : f.instr, text }, look);
+      else this.emitObject(ctx, { kind: 'field', code: 'word', instr: over ? withLooks(f.instr, f.looks ?? []) : f.instr, text }, look, true);
       return;
     }
     // any other field (a note's number, a heading's text, a calculation): kept as Word had it,
     // showing its last result, when that result is plain text; else its text is kept
     if (!ctx.cell && !f.inner && this.plainResult(f, simple)) {
       const note = /^NOTEREF\s+"?([^\s"]+)/i.exec(ins)?.[1];
-      const id = this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text: '', ...(note ? { target: note } : {}) }, f.shown ?? f.props);
+      const id = this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text: '', ...(note ? { target: note } : {}) }, f.shown ?? f.props, true);
       if (id !== null) { f.kept = id; f.swallow = true; return; }
     }
     this.warn('fields');
@@ -6279,7 +6288,11 @@ class DocxReader {
         page = { zone, prefix: m ? m[1] : '' };
         texts[zone] = texts[zone].slice(0, texts[zone].length - page.prefix.length);
       };
+      // (nested deeper than any program does it, in a damaged or hostile file: not walked by itself, and read as Word's paragraphs, which say so)
+      let depth = 0;
       const visit = (el: Element) => {
+        if (depth > MAX_HF_DEPTH) { rich = true; return; }
+        depth++;
         for (const c of kids(el)) {
           switch (c.localName) {
             case 'pPr': case 'rPr': break;
@@ -6342,6 +6355,7 @@ class DocxReader {
             default: visit(c);
           }
         }
+        depth--;
       };
       visit(p);
       const field = p.getElementsByTagNameNS(this.W, 'fldChar').length > 0 || p.getElementsByTagNameNS(this.W, 'fldSimple').length > 0;

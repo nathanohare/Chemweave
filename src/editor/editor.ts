@@ -101,7 +101,7 @@ import { sproutGroup, roomForRing, fuseChair, SPROUT_KINDS, SproutKind, nextNumb
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
-import { applySchemePlan, cleanUpMovesStructures, planCleanUp, type PlanExtra, type SchemeParts } from '../chem/scheme-layout';
+import { applySchemePlan, cleanUpMovesStructures, planCleanUp, stepsNotHeld, type PlanExtra, type SchemeParts } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
 import { drawFocalMark, drawLayoutPreview, type FocalLook, type LayoutPreview } from './focal-marks';
@@ -578,7 +578,7 @@ interface Drag {
   fromAny?: Vec[];
   /** The lone pair to draw, once let go, for the arrow whose tail is being dragged onto an atom with none drawn. */
   pairFor?: PushArrow;
-  /** The pointer that draws or erases ink: no other one's moves or release count. */
+  /** The pointer that drags: no other one's moves or release count. */
   pointerId?: number;
   /** Something was selected when the button went down (a marquee rewrites the selection as it goes). */
   hadSel?: boolean;
@@ -1994,6 +1994,9 @@ export class Editor {
   private onDown(e: PointerEvent): void {
     // a mouse's Back and Forward buttons are no clicks on the drawing
     if (e.pointerType === 'mouse' && (e.button === 3 || e.button === 4)) return;
+    // (a second pointer, a finger on the screen while the mouse drags, does nothing at all)
+    const busy = this.drag;
+    if (busy && busy.mode !== 'ink' && busy.mode !== 'ink-erase' && busy.pointerId !== undefined && busy.pointerId !== e.pointerId && this.r.overlay.hasPointerCapture?.(busy.pointerId)) return;
     // (a right-button drag before this press says nothing about the menu this press may open)
     this.rightDragged = false;
     // (a touch comes with no move before it)
@@ -2015,6 +2018,8 @@ export class Editor {
       this.drag = null;
       this.inkUp(inking);
     }
+    // (a drag whose own pointer is gone was never told its end, and ends here, or its step would stay open and Undo do nothing)
+    if (this.drag) this.endPress(this.drag);
     if (this.inkDown(e)) return;
     // picking a focal point: this click names the atom, bond or ring
     if (this.focalPicking && e.button === 0) { this.pickFocalAt(this.docPoint(e)); return; }
@@ -2060,7 +2065,7 @@ export class Editor {
       if (cap.pointerDown(p, e.shiftKey, e.ctrlKey || e.metaKey)) return;
       const rect = this.r.overlay.getBoundingClientRect();
       this.r.overlay.setPointerCapture(e.pointerId);
-      this.drag = { start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, mode: 'text', last: p };
+      this.drag = { pointerId: e.pointerId, start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, mode: 'text', last: p };
       return;
     }
     // a link in a caption: Ctrl+click follows it (or a plain click with the Select tool, when
@@ -2111,7 +2116,7 @@ export class Editor {
     if (e.button === 0 && !this.painter && this.tool.kind === 'pen') {
       this.r.overlay.setPointerCapture(e.pointerId);
       const p = this.wallPoint(this.docPoint(e)), rect = this.r.overlay.getBoundingClientRect();
-      this.drag = { start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'pen', last: p };
+      this.drag = { pointerId: e.pointerId, start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'pen', last: p };
       return;
     }
     this.keyHot = null;
@@ -2122,7 +2127,7 @@ export class Editor {
     if (this.liveRoute() && e.button === 0) {
       if (!this.curvedTool()) this.dropRoute();
       else {
-        this.drag = { start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'route', last: p };
+        this.drag = { pointerId: e.pointerId, start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'route', last: p };
         return;
       }
     }
@@ -2141,7 +2146,7 @@ export class Editor {
     if (handle?.kind === 'arrow' && (handle.which === 'ea' || handle.which === 'eb')) handle = { ...handle, off: sub(p, handle.off ? sub(handle.at, handle.off) : handle.at) };
     const hit = handle || rotating || tilt ? null : this.hitTest(p);
     this.drag = {
-      start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit, button: e.button, moved: false,
+      pointerId: e.pointerId, start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit, button: e.button, moved: false,
       shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, mode: handle ? 'handle' : rotating ? 'rotate' : 'none', last: p, path: [p],
       ...(e.shiftKey ? { pressShift: true } : {}),
       ...(painting ? { paint: true } : {}),
@@ -2632,6 +2637,14 @@ export class Editor {
         // dragging across empty space makes a text box that wide
         return d.hit && d.hit.kind === 'caption' ? 'move' : d.hit ? 'none' : 'draw';
     }
+  }
+
+  /** End a press whose own end was never told where it got to, as if let go there; one that hadn't moved is forgotten. */
+  private endPress(d: Drag): void {
+    if (!d.moved) { this.drag = null; this.relock(); return; }
+    const at = this.lastClient ?? { x: 0, y: 0 };
+    this.relock();
+    this.onUp({ type: 'pointercancel', pointerId: d.pointerId, button: d.button, clientX: at.x, clientY: at.y, shiftKey: d.shift, altKey: d.alt, ctrlKey: d.ctrl, metaKey: false, timeStamp: performance.now(), preventDefault: () => {} } as unknown as PointerEvent);
   }
 
   /**
@@ -4784,6 +4797,9 @@ export class Editor {
    * dropped, as choosing another tool does.
    */
   finishUnfinished(): void {
+    // (a pen or eraser still held down as another slide comes: what it did is this slide's)
+    const inking = this.drag;
+    if (inking?.mode === 'ink' || inking?.mode === 'ink-erase') { this.drag = null; this.inkUp(inking); }
     this.finishPen(false);
     this.dropRoute();
   }
@@ -4800,9 +4816,10 @@ export class Editor {
   /**
    * Drop a freeform or a curved arrow half drawn through points, with no shape and no step (as
    * Esc does): Undo or Redo is taking the drawing away to another slide, and a step made now
-   * would come between it and what Redo can do again.
+   * would come between it and what Redo can do again. A pen or eraser held down is called off too.
    */
   dropUnfinished(): void {
+    if (this.drag?.mode === 'ink' || this.drag?.mode === 'ink-erase') this.abandonPress();
     if (!this.pen && !this.route) return;
     this.pen = null;
     this.route = null;
@@ -7253,7 +7270,7 @@ export class Editor {
     for (const ar of doc.arrows.values()) {
       if (oleHidden(ar) || held.arrows.has(ar.id)) continue;
       const pts = arrowPoints(ar, 24, turnsIn(doc.shapes));
-      const b = { x1: Math.min(...pts.map((q) => q.x)), y1: Math.min(...pts.map((q) => q.y)), x2: Math.max(...pts.map((q) => q.x)), y2: Math.max(...pts.map((q) => q.y)) };
+      const b = { x1: minOf(pts.map((q) => q.x)), y1: minOf(pts.map((q) => q.y)), x2: maxOf(pts.map((q) => q.x)), y2: maxOf(pts.map((q) => q.y)) };
       if (overlaps({ x1: b.x1 - 2, y1: b.y1 - 2, x2: b.x2 + 2, y2: b.y2 + 2 })) sel.arrows.add(ar.id);
     }
     for (const s of doc.shapes.values()) {
@@ -8339,8 +8356,21 @@ export class Editor {
    * Move whole structures by point maps (Orient Like): each is turned, and turned over when
    * `mirror` is set, with its wedges and hashes swapped so its configuration is kept. One undo.
    */
-  reorient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[], name = 'Orient Like'): void {
-    const doc = this.doc;
+  reorient(movesIn: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[], name = 'Orient Like'): void {
+    // (never one whose repeat brackets would then go round other atoms: with an ion in them too, say, they don't turn with it)
+    let moves = movesIn.map((m) => ({ ...m, atoms: [...m.atoms] }));
+    const fits = (some: typeof moves): boolean => this.keepsRepeats((trial) => trial.bulk(() => this.turnEach(trial, some)));
+    if (moves.length && !fits(moves)) { moves = moves.filter((m) => fits([m])); if (!fits(moves)) moves = []; }
+    this.turnHeld = moves.length < movesIn.length;
+    if (!moves.length) return;
+    this.doc.edit(name, () => this.turnEach(this.doc, moves));
+    this.changed();
+  }
+
+  /** The last Orient Like (or Clean Up and Orient Reaction) left a structure as it was drawn, as its repeat brackets would have gone round other atoms. */
+  turnHeld = false;
+
+  private turnEach(doc: Doc, moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[]): void {
     // how each stereo bond is drawn turned over, worked out first (the drawing as it is, once)
     const rule = mirrorRule(doc);
     const plans = moves.map((m) => {
@@ -8353,18 +8383,15 @@ export class Editor {
     // (each as it is before any is turned, with its own repeat brackets round it, those read once for all of them)
     const bracketsOf = repeatBracketsOf(doc);
     const snaps = plans.map(({ atoms, bonds }) => snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure(), bracketsOf));
-    doc.edit(name, () => {
-      for (const [k, { m, atoms, turned }] of plans.entries()) {
-        const snap = snaps[k];
-        transform(doc, snap, m.f, m.mirror);
-        if (m.mirror) {
-          for (const [id, display] of turned) doc.updateBond(id, { display });
-          // (depths turned over too, as Flip, Keeping Configuration turns them)
-          turnDepthsOver(doc, atoms);
-        }
+    for (const [k, { m, atoms, turned }] of plans.entries()) {
+      const snap = snaps[k];
+      transform(doc, snap, m.f, m.mirror);
+      if (m.mirror) {
+        for (const [id, display] of turned) doc.updateBond(id, { display });
+        // (depths turned over too, as Flip, Keeping Configuration turns them)
+        turnDepthsOver(doc, atoms);
       }
-    });
-    this.changed();
+    }
   }
 
   /**
@@ -8373,9 +8400,8 @@ export class Editor {
    * returned (false: nothing to tidy).
    */
   cleanUpAndOrient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[]): false | 'matched' | 'fitted' {
-    this.schemeHeld = false;
-    // (no structure moves through Lock Structures)
-    if (this.structuresLocked) return false;
+    this.schemeHeld = this.turnHeld = false;
+    // (no structure moves through Lock Structures: `moves` are of those drawn since, and Clean Up Reaction lays out their steps only)
     let tidied = false as false | 'matched' | 'fitted';
     this.doc.edit('Clean Up and Orient Reaction', () => {
       if (moves.length) this.reorient(moves);
@@ -8439,7 +8465,7 @@ export class Editor {
   cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | 'brackets' | { k: number; of: number; label: string; only?: true } {
     const doc = this.doc;
     const frags = this.cleanUpTargets();
-    const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
+    const key = frags.map((f) => minOf(f)).sort((a, b) => a - b).join(',');
     // stepping through other ways is for picked structures, not a whole drawing's worth
     const picked = this.sel.atoms.size > 0;
     const c = this.cleanCycle;
@@ -8503,9 +8529,9 @@ export class Editor {
     // arrows and text of its steps are fitted between the structures where they are)
     const locked = this.structuresLocked;
     const picked = this.hasSelection();
-    if (locked && !picked) return false;
+    if (locked && !picked && this.reactionHoldsStructures()) return false;
     if (!this.doc.arrows.size) return locked ? false : this.autoArrange();
-    const steps = picked ? this.selectedSteps() : undefined;
+    const steps = picked ? this.selectedSteps() : this.stepsToLay();
     const anySteps = [...this.doc.arrows.values()].some((r) => { const q = !r.sweep && (this.reactionRoles(r.id) ?? this.sequenceRoles(r.id)); return !!q && !isHidden(r) && (q.reactants.length > 0 || q.products.length > 0); });
     if (picked ? steps?.length : anySteps) {
       const m = this.fullMeasure();
@@ -8523,7 +8549,7 @@ export class Editor {
   cleanUpChoices(seeds: Map<number, Vec>[] = []): { frags: Set<number>[]; options: CleanUpOption[][] } {
     const c = this.cleanCycle;
     const frags = this.cleanUpTargets();
-    const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
+    const key = frags.map((f) => minOf(f)).sort((a, b) => a - b).join(',');
     // straight after a Clean Up, offer the ways worked out from the drawing as it was before it
     if (c && c.version === this.doc.version && c.key === key) return { frags, options: c.options };
     return { frags, options: groupCleanUpOptions(frags.map((f) => cleanUpOptions(this.doc, f, seeds))) };
@@ -8767,6 +8793,14 @@ export class Editor {
     return this.stepsCache.steps;
   }
 
+  /** The reaction arrows a layout works on: the selected ones (selectedSteps); with nothing selected under Lock Structures, those of the steps drawn since, where there are any. */
+  private stepsToLay(): number[] | undefined {
+    const steps = this.selectedSteps();
+    if (steps || !this.structuresLocked) return steps;
+    const free = stepsNotHeld(this.doc, this.fullMeasure(), this.heldOrAny);
+    return free.length ? free : undefined;
+  }
+
   /** The reaction arrows to work on: those selected, those whose steps hold something selected, or all. */
   private selectedSteps(): number[] | undefined {
     const s = this.sel;
@@ -8805,7 +8839,7 @@ export class Editor {
     this.reactionHeld = this.schemeHeld = false;
     if (this.structuresLocked && this.reactionHoldsStructures(only)) return false;
     const m = this.fullMeasure();
-    const steps = this.selectedSteps();
+    const steps = only ? this.selectedSteps() : this.stepsToLay();
     const key = this.stepsKey(steps);
     // pressed again on the same steps: each arrow shrinks to fit its own text (the structures
     // move up to keep the spacing even); again, and they match once more
@@ -8813,7 +8847,8 @@ export class Editor {
     const again = !!c && c.version === this.doc.version && c.key === key;
     const fitted = again ? !c!.fitted : false;
     const same = prefsOf(this.doc).sameLength;
-    const left: PlanExtra = { held: false, only };
+    // (under Lock Structures what was there stays, and what shares a step with it: the rest is laid out round them, as Smart Clean does)
+    const left: PlanExtra = { held: false, only, ...(this.structuresLocked ? { fixStructures: this.heldOrAny } : {}) };
     const plan = planCleanUp(this.doc, m, steps, fitted ? { sameLength: !same, fit: true } : undefined, left);
     this.reactionHeld = !!left.held;
     // (never a structure moved inside another one's repeat brackets, or an empty pair: it would be another compound)
@@ -8829,7 +8864,7 @@ export class Editor {
 
   /** Does a step Clean Up Reaction would lay out (the selected ones, else all) have a structure in it (what Lock Structures holds)? */
   reactionHoldsStructures(only?: SchemeParts): boolean {
-    return cleanUpMovesStructures(this.doc, this.fullMeasure(), this.selectedSteps(), this.heldOrAny, only);
+    return cleanUpMovesStructures(this.doc, this.fullMeasure(), only ? this.selectedSteps() : this.stepsToLay(), this.heldOrAny, only);
   }
 
   /** The last Clean Up Reaction left a step as it is because of a locked figure (what it says when nothing else changed). */
@@ -8855,13 +8890,21 @@ export class Editor {
     });
   }
 
+  /** What Lock Structures holds of what Smart Clean would tidy with no structure selected: 'all' of it, the 'scheme' with structures drawn since left to tidy, or null. */
+  smartCleanHeld(): 'all' | 'scheme' | null {
+    if (!this.structuresLocked || this.sel.atoms.size) return null;
+    const free = this.wholeDrawingFragments().length > 0, scheme = this.schemeInContext();
+    if (scheme && this.reactionHoldsStructures()) return free && !this.hasSelection() ? 'scheme' : 'all';
+    return free || scheme ? null : 'all';
+  }
+
   /**
    * Smart Clean on a scheme: the structures tidied and the scheme laid out (as Clean Up Structure);
    * pressed again straight away, each arrow fits its own text, then they match again (as Clean Up
    * Reaction). 'tidied', the Clean Up Reaction result, or false when there was nothing to change.
    */
   smartCleanScheme(seeds: Map<number, Vec>[] = []): 'tidied' | 'matched' | 'fitted' | false {
-    const key = this.stepsKey(this.selectedSteps());
+    const key = this.stepsKey(this.stepsToLay());
     const c = this.reactionCycle;
     this.bracketsHeld = false;
     if (c && c.version === this.doc.version && c.key === key) return this.cleanUpReaction();
@@ -10057,7 +10100,8 @@ export class Editor {
     if ((chord === 'Tab' || chord === 'Shift+Tab') && this.cycleTemplate(chord === 'Tab' ? 1 : -1)) { e.preventDefault(); return; }
     // in the middle of a drag (its step still open), commands wait: Undo or a tab switch now
     // would act on a half-made change
-    if (this.drag?.moved && chord !== 'Escape' && !/^(Shift|Control|Alt|Meta)$/.test(e.key)) { e.preventDefault(); return; }
+    // (the pen and the ink eraser from the press on: it can be held still)
+    if ((this.drag?.moved || this.drag?.mode === 'ink' || this.drag?.mode === 'ink-erase') && chord !== 'Escape' && !/^(Shift|Control|Alt|Meta)$/.test(e.key)) { e.preventDefault(); return; }
     // Tab moves on through the window's buttons unless the drawing has the keys (or the mouse)
     if (/^(Shift\+)?Tab$/.test(chord) && !this.pointerInside && target !== this.r.overlay) return;
     // drawing a curved arrow through points: Enter ends it, Backspace takes back a point, Esc stops
@@ -10926,6 +10970,20 @@ export class Editor {
   private captionEd: CaptionEditor | null = null;
   /** The caption being typed in (null for a new one). */
   private captionEdId: number | null = null;
+  /** The number of the text box being typed in. */
+  get typedCaptionId(): number | null { return this.typingCaption ? this.captionEdId : null; }
+  /** Finish typing in a text box, which is then the thing selected. */
+  pickTypedCaption(): void {
+    const id = this.typedCaptionId;
+    if (id === null) return;
+    // (selected before the typing ends: what shows the selection is told of the text changed first)
+    this.sel = emptySel();
+    if (this.doc.captions.has(id)) this.sel.captions.add(id);
+    this.closeCaption();
+    // (an emptied text box is gone)
+    if (!this.doc.captions.has(id)) this.sel.captions.delete(id);
+  }
+
   /** The text being typed, if any. */
   get typingCaption(): CaptionEditor | null { return this.captionEd?.isOpen ? this.captionEd : null; }
 
