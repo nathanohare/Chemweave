@@ -500,7 +500,13 @@ class DocxWriter {
   private keptItem(p: ParaStyle): string | undefined {
     if (!p.list || p.cont) return undefined;
     const raw = keptPPr(p), key = p.list === 'bullet' ? `b${p.bullet ?? ''}` : `n${p.scheme ?? ''}`;
-    return raw.num !== undefined && raw.nk === key && raw.nl === JSON.stringify(p.numLook ?? null) && this.keptNumIds.has(raw.num) ? raw.num : undefined;
+    return raw.num !== undefined && raw.nk === key && raw.nl === JSON.stringify(p.numLook ?? null) && this.keptNumIds.has(raw.num) && this.keptHasLevel(raw.num, Math.max(0, Math.min(8, p.level ?? 0))) ? raw.num : undefined;
+  }
+
+  /** Whether the file's own list gives this level a number or bullet: an item moved in to one that it leaves out would have none in Word. (A list that only names a list style's has all of that one's.) */
+  private keptHasLevel(fileId: string, level: number): boolean {
+    const id = this.keptNumIds.get(fileId)!, { start } = this.keptLevels(this.keptAbsOf.get(id)!);
+    return !start.length || start[level] !== undefined || (this.t.kept?.numbering?.nums[Number(id) - 1]?.xml ?? '').split('<w:lvlOverride ').some((x) => x.startsWith(`w:ilvl="${level}"`) && x.includes('<w:lvl '));
   }
 
   /** Word's counts of the lists made here, by their levels (abstractNum): each level's last number, and a list's own start for a level not yet counted in it. */
@@ -585,11 +591,11 @@ class DocxWriter {
     return out;
   }
 
-  /** What `write` writes, with the counts of the lists kept from the file its own: Word counts each header, each footer, each text box, the footnotes and the endnotes apart from the text (as the file reader does). */
+  /** What `write` writes, with the counts of the lists kept from the file, and of those made here, its own: Word counts each header, each footer, each text box, the footnotes and the endnotes apart from the text (as the file reader does). */
   private async story<T>(write: () => Promise<T>): Promise<T> {
-    const { wordCounts, wordUsed, keptRun } = this;
-    Object.assign(this, { wordCounts: new Map(), wordUsed: new Set(), keptRun: new Map() });
-    try { return await write(); } finally { Object.assign(this, { wordCounts, wordUsed, keptRun }); }
+    const { wordCounts, wordUsed, keptRun, ownCounts, ownUsed } = this;
+    Object.assign(this, { wordCounts: new Map(), wordUsed: new Set(), keptRun: new Map(), ownCounts: new Map(), ownUsed: new Set() });
+    try { return await write(); } finally { Object.assign(this, { wordCounts, wordUsed, keptRun, ownCounts, ownUsed }); }
   }
 
   /**
@@ -984,8 +990,9 @@ class DocxWriter {
           // (with the comments on it round it, as a table's: their character counted, so they close here)
           // (and the marks of the moved text it begins or ends)
           const edge = this.moveEdges.get(r);
-          out.push((edge?.before ?? '') + this.cmtRound(r, o?.kind === 'toc' ? this.contents(o.levels, ps, o.look, !o.noLinks) : o?.kind === 'tof' ? this.figureList(o.name, ps)
-            : o?.kind === 'index' ? this.indexField(o, ps) : o?.kind === 'toa' ? this.toaField(o, ps) : this.bibliography(r.obj!, ps)) + (edge?.after ?? ''));
+          const lines = o?.kind === 'toc' ? this.contents(o.levels, ps, o.look, !o.noLinks) : o?.kind === 'tof' ? this.figureList(o.name, ps)
+            : o?.kind === 'index' ? this.indexField(o, ps) : o?.kind === 'toa' ? this.toaField(o, ps) : this.bibliography(r.obj!, ps);
+          out.push((edge?.before ?? '') + this.cmtRound(r, this.trackedLines(lines, r, r === runs[runs.length - 1] ? markRev[p] : undefined)) + (edge?.after ?? ''));
         }
         if (part.some((x) => x.text) || own.xe || own.ta) out.push(await partPara(true));
         lastContent = { at: out.length - 1, table: false };
@@ -1157,6 +1164,17 @@ class DocxWriter {
       .replace(/<w:instrText( [^>]*)?>/g, '<w:delInstrText$1>').replace(/<\/w:instrText>/g, '</w:delInstrText>'));
     const out = `<w:del ${this.revAttrs(rev!)}>${del}</w:del>`;
     return put ? `<w:ins ${this.revAttrs(put)}>${out}</w:ins>` : out;
+  }
+
+  /** The paragraphs of a list (a table of contents, an index, a bibliography) put in, taken out or moved while tracking: each run in the change, and each paragraph's end; the last one's is the text's own (`end`: its change). */
+  private trackedLines(paras: string, r: TextRun, end: string | undefined): string {
+    if (!parseRev(r.rev) && !parseRev(end)) return paras;
+    const all = paras.replace(/<w:r>[\s\S]*?<\/w:r>/g, (x) => this.tracked(r.rev, x, r)).split('</w:p>');
+    for (let i = 0; i < all.length - 1; i++) {
+      const mark = this.revMark(i < all.length - 2 ? r.rev : end, true);
+      if (mark) all[i] = all[i].includes('<w:pPr>') ? all[i].replace('</w:pPr>', () => `<w:rPr>${mark}</w:rPr></w:pPr>`) : all[i].replace('<w:p>', () => `<w:p><w:pPr><w:rPr>${mark}</w:rPr></w:pPr>`);
+    }
+    return all.join('</w:p>');
   }
 
   // ---------------------------------------------------------------- comments

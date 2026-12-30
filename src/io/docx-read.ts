@@ -2540,7 +2540,7 @@ class DocxReader {
    * The tracked change of a paragraph's mark (w:pPr/w:rPr): inserted, deleted, or moved with its text (Word's w:moveFrom and w:moveTo),
    * the move then the one its last text is in. One both inserted and deleted is deleted text that was put in (Revision.over).
    */
-  private markChange(rPr: Element | null, pieces: readonly Piece[]): string | undefined {
+  private markChange(rPr: Element | null, pieces: readonly Pick<Piece, 'runs'>[]): string | undefined {
     const gone = kid(rPr, 'del') ?? kid(rPr, 'moveFrom'), put = kid(rPr, 'ins') ?? kid(rPr, 'moveTo'), el = gone ?? put;
     if (!el) return undefined;
     const who = (e: Element) => ({ author: this.a(e, 'author') ?? '', date: this.a(e, 'date') ?? '' });
@@ -2635,6 +2635,9 @@ class DocxReader {
       popped = true;
     }
     if (inToc && ctx.pieces.every((pc) => !pc.runs.length)) {
+      // (the end of the list's last line is the end of the paragraph the list is in here: the change that end is in, or none)
+      const held = this.out[this.out.length - 1], listed = held?.runs[held.runs.length - 1]?.obj, kind = listed === undefined ? undefined : this.objects[listed]?.kind;
+      if (kind === 'toc' || kind === 'tof' || kind === 'index' || kind === 'toa' || kind === 'bib') held.markRev = this.markChange(kid(pPr, 'rPr'), [held]);
       // (a break after the contents' end in this paragraph: the text after it starts the page or column)
       const ended = !this.capture && !this.nearest((f) => !!f.toc, 'contents');
       const page = popped || !!own.pageBreak || ctx.pieces.some((pc) => pc.pageBreak), column = ctx.pieces.some((pc) => pc.colBreak);
@@ -4131,7 +4134,9 @@ class DocxReader {
       if (mine && text === mine.text) {
         const id = this.nextId++;
         this.objects[id] = { kind: 'bib' };
-        out.push({ ...p, ps: cleanPara(mine.ps ?? {}), runs: [{ ...p.mark, obj: id, text: OBJECT_CHAR }], style: mine.ps?.style ?? 'Normal', bib: undefined });
+        // (put in, taken out or moved while tracking: each of its runs is in the change)
+        const revs = new Set(group.flatMap((g) => g.runs.map((r) => r.rev))), rev = revs.size === 1 ? [...revs][0] : undefined;
+        out.push({ ...p, ps: cleanPara(mine.ps ?? {}), runs: [{ ...p.mark, rev, obj: id, text: OBJECT_CHAR }], style: mine.ps?.style ?? 'Normal', bib: undefined, markRev: group[group.length - 1].markRev });
       } else for (const g of group) out.push(g);
       i = j;
     }
