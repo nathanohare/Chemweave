@@ -524,6 +524,18 @@ function plainFormula(text: string): string {
   return g && (!said || netCharge(g) === charge) ? plain : text;
 }
 
+/**
+ * Whether the charge at a label's end (labelCharge) is all the charge it writes: as it is read joined or on its own (Pr3+ is a
+ * propyl joined, praseodymium's ion alone), or for one read in neither way (SO4 2-, O₂⁻), with no sign before that charge.
+ */
+function saysWholeCharge(text: string, charge: number): boolean {
+  const reads = [labelGraph(text, 1), labelGraph(text, 0)].filter((g) => !!g);
+  if (reads.length) return reads.some((g) => netCharge(g) === charge);
+  // (its text without that charge is a formula: not a word ending in a hyphen)
+  const body = text.trim().replace(/(?:\s\d|[⁰¹²³⁴-⁹])?[+\-−–⁺⁻]{1,9}$/, '').trim();
+  return !!body && !/[+\-−–⁺⁻]/.test(body) && !!labelGraph(plainScripts(body), 0);
+}
+
 /** Whether a name typed as a label is an element, alone or with its hydrogens, as applyLabel reads it: NH₂ and ¹³C too. */
 export const typedElement = (name: string): boolean => isElementName(plainFormula(massAndLabel(name)?.label ?? name));
 
@@ -10625,13 +10637,17 @@ export class Editor {
     // (a mass is an element's: ²²⁵Ac is no acetyl)
     // (and so with its charge: ⁴⁰Ar⁺ and ¹⁴¹Pr⁺ are the element's ions, not an aryl or a propyl cation)
     const sign = heavy && !heavy.charge && /^([A-Z][a-z]?)([+\-−])$/.exec(text), named = !!heavy?.charge || !!sign && (sign[1] === 'Ar' || NICKNAMES[sign[1]] !== undefined);
-    // (another charge typed is the atom's whole charge, as with its own typed again: O⁻ over a nitride's N³⁻ is O⁻ and not O⁴⁻)
+    // (a charge typed is the atom's whole charge, the one it has already too: O⁻ over a nitride's N³⁻ is O⁻ and not O⁴⁻, and S⁻ over O⁻ has one −)
     // (not a salt's last charge, O-Na+, nor the same label typed again; a hybrid's charge is beside its brackets and stays, and an isotope's ion is given its own below)
-    const typed = named || !was?.charge || was.hybrid || text === was.label ? 0 : labelCharge(text), read = typed ? labelGraph(text, 1) ?? labelGraph(text) : null;
-    if (typed && typed !== was?.charge && (read ? netCharge(read) === typed : /^[A-Z][a-z]?\d*[+\-−–]$/.test(text))) applyCharge(this.doc, id, 0, false, (a, size) => this.openSpot(a, size, true).at);
+    // (nor where the label it had wrote that same charge: NH2+ over NH3+)
+    const typed = named || !was?.charge || was.hybrid || text === was.label ? 0 : labelCharge(text);
+    if (typed && !(typed === was!.charge && was!.label && labelCharge(was!.label) === typed) && saysWholeCharge(text, typed)) applyCharge(this.doc, id, 0, false, (a, size) => this.openSpot(a, size, true).at);
     this.labelByRule(id, named && sign ? sign[1] : text, asElement || !!heavy);
     // (a circled sign it has takes the new charge, as one set by hand does)
     if (named) applyCharge(this.doc, id, heavy?.charge ?? (sign && sign[2] === '+' ? 1 : -1), false, (a, size) => this.openSpot(a, size, true).at);
+    // (an ion on its own has no hydrogens but those typed: ¹¹⁹Sn²⁺ is no SnH₂²⁺)
+    const ion = named ? this.doc.atoms.get(id) : undefined;
+    if (ion && ion.label === null && !this.doc.degree(id) && hasImplicitH(ion.z) && implicitHydrogens(ion.z, 0, ion.charge) > 0) this.doc.updateAtom(id, { label: SYMBOLS[ion.z], fileLabel: false, asTyped: true });
     const now = this.doc.atoms.get(id);
     // (an attachment point labeled is that atom or group, a point no more, which would hide the label)
     if (was?.attach) this.doc.updateAtom(id, { attach: undefined, attachNum: undefined });
@@ -13398,6 +13414,8 @@ export function applyCharge(doc: Doc, id: number, charge: number, circled: boole
   if (!a) return;
   // (the atom's own signs: one beside a neighbour, nearer it, is the neighbour's and stays)
   const near = ownSymbols(doc, a, CHARGE_SIGNS);
+  // (an isotope's ion typed on its own shows no hydrogens; with another charge it is an atom as any other, its hydrogens worked out)
+  if (a.asTyped && a.isotope && a.charge && charge !== a.charge && a.label === SYMBOLS[a.z]) doc.updateAtom(id, { label: null, asTyped: undefined });
   // a radical cation's or anion's •+ or •− shows the charge too: with a charge of one it takes the
   // new sign where it is; with any other it gives way to a plain radical dot in the same place
   // (the atom stays a radical) and the charge shows in the label

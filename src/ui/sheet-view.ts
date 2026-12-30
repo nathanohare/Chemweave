@@ -13,7 +13,7 @@ import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, shownBorders
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, rangesOverlap, within, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { dateKind, formatValue, TOO_LARGE, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
-import { readTyped, isError, CellError, percentEntry, isPercent, type Value } from '../sheet/values';
+import { percentToEdit, readTyped, isError, CellError, percentEntry, isPercent, type Value } from '../sheet/values';
 import { cutPieces, chemPieces, oneBreaks, showsChem, turnedLine } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
 import { freeForText, runsAs, textSpan } from '../sheet/text-run';
@@ -3762,7 +3762,10 @@ export class SheetView {
               else {
                 const had = s.styleAt(r, c)?.numFmt, own = had && /^general$/i.test(had) ? undefined : had;
                 // (a date into a percent or text cell as the box shows it: its day number would be 100 times too small, or a text)
-                s.typeInput(r, c, own && (own === '@' || isPercent(own, raw.trim() && Number.isFinite(Number(raw)) ? Number(raw) : undefined)) ? text : raw, runs);
+                // (and that date's number as a percentage, with the part of a second the box leaves out)
+                const number = raw.trim() && Number.isFinite(Number(raw)) ? Number(raw) : undefined, percent = !!own && own !== '@' && isPercent(own, number);
+                const whole = percent && number !== undefined && held !== text ? percentToEdit(raw, own) ?? raw : text;
+                s.typeInput(r, c, own === '@' || percent ? whole : raw, runs);
                 // (the format of the cell it comes from, not the one the typing alone suggests: 95.0%, not 95%)
                 // (95% goes in as 95 under a heading that says %: no percentage any more)
                 const now = s.styleAt(r, c)?.numFmt;
@@ -4757,7 +4760,7 @@ export class SheetView {
       // (two pixels: pairs of letters can be set further apart than their widths say)
       if (sums[i] + 2 <= w) break;
       const x = rows[i], r = x < 0 ? -1 - x : x, own = s.styleAt(r, index);
-      const text = runs.has(x) ? null : `${x < 0}|${this.font(own, 1)}|${own?.chem}|${s.shownText(r, index)}`;
+      const text = runs.has(x) ? null : `${x < 0}|${this.font(own, 1)}|${own?.chem}|${typeof s.value(r, index)}|${s.shownText(r, index)}`;
       if (text !== null && known.has(text)) continue;
       // (a formula is narrower with its numbers lowered than as plain text, so many can come before the widest text: after
       // this many the column is as wide as the next one's letters, which none of the rest is wider than)
