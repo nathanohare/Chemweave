@@ -4,6 +4,7 @@
 // when it changed and each structure's SMILES and place; a file that hasn't changed since is not
 // read again. It is kept on this computer only (in the app's data folder), never in a shared one.
 
+import { pageTurn } from '../page-turn';
 import { PASSWORD_NOTE } from '../io/ooxml';
 import type { PolymerForm, PolymerSmiles } from '../chem/polymer-smiles';
 import type { Found, Spot } from './structures';
@@ -34,8 +35,8 @@ export interface IndexedFile {
   read: number;
   /** Why it couldn't be read. */
   error?: string;
-  /** How many of its structures the chemistry engine stops on, and at how many readings in a row it did. */
-  broke?: { structures: number; times: number };
+  /** How many of its structures the chemistry engine stops on, at how many readings it did (of the one it did at fewest), and at how many for each it ever did, by its place (not kept by earlier versions). */
+  broke?: { structures: number; times: number; each?: Record<number, number> };
   /** Atom lists, query atoms and query bonds narrowed while reading this file. */
   query?: QueryCounts;
 }
@@ -218,7 +219,10 @@ export async function searchFiles(files: { path: string; size: number; modified:
       deps.hit?.(h);
     });
   };
+  let rested = performance.now();
   for (const f of files) {
+    // (files that were read before take no time each, but there may be thousands: the window goes on, and Stop is heard)
+    if (performance.now() - rested > 50) { await pageTurn(); rested = performance.now(); }
     if (deps.stopped?.()) { out.stopped = true; break; }
     let entry = freshEntry(ix, f);
     // (used now: kept in the index ahead of files not searched lately)
@@ -241,10 +245,14 @@ export async function searchFiles(files: { path: string; size: number; modified:
         // (one it stopped on may be read another time, but one it stops on twice in a row does so each
         // time: asked at every search, it would restart the engine at every search)
         // (one kept back was counted already when this file was read since the program started: one stop counts once)
-        const structures = smiles.filter((s) => s === false || s === 0).length;
+        const broken = smiles.flatMap((s, i) => (s === false || s === 0 ? [i] : [])), structures = broken.length;
         const was = ix.files[f.path], known = was && was.size === f.size && was.modified === f.modified ? was.broke : undefined;
-        const again = smiles.includes(false) || !known || was.read < (deps.since ?? 0);
-        if (structures) entry.broke = { structures, times: (known?.times ?? 0) + (again ? 1 : 0) };
+        // (the same structure twice in the file: it stopped on the first, and the other was kept back for that)
+        const stoppedOn = new Set(found.flatMap((x, i) => (smiles[i] === false ? [x.molblock] : [])));
+        const again = (i: number) => stoppedOn.has(found[i].molblock) || !known || was.read < (deps.since ?? 0);
+        // (each counted for itself: another one it stops on may still be read)
+        const each = Object.fromEntries(broken.map((i) => [i, (known ? (known.each ? known.each[i] ?? 0 : known.times) : 0) + (again(i) ? 1 : 0) || 1]));
+        if (structures) entry.broke = { structures, times: Math.min(...Object.values(each)), each: { ...known?.each, ...each } };
         else if (missed && known) entry.broke = known;
         if (missed || entry.broke?.times === 1) entry.error = `The chemistry engine gave no answer for ${ofIts(missed + structures, found.length)}.`;
       } catch (e) {

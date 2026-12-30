@@ -41,6 +41,8 @@ describe('NMR lists', () => {
     bothRead('1H NMR (400 MHz, D2O) δ 2.10 (s, 3H), pH 7 (buffer, 1H)', [2.1]);
   });
   it('the pH of a heading and the shift it was referenced to are no shifts of the list in SI Project', () => {
+    // (with its margin, a second buffer's, or what the buffer is)
+    for (const x of ['7.4 (phosphate buffer)', '7.4 (50 mM phosphate)', '7.4 phosphate buffer', '7.4 ± 0.1', '7.4, 9.0 buffers', '7.4 (phosphate buffer), 298 K']) expect(project(`13C NMR (101 MHz, D2O), pH ${x}: 171.4, 60.5, 14.1`), x).toEqual([171.4, 60.5, 14.1]);
     bothRead('13C NMR (101 MHz, D2O), pH 7.4: 171.4, 60.5, 14.1', [171.4, 60.5, 14.1]);
     for (const x of [', pH 7.4;', ', pH 7.4–7.6:', ', pH 7.4, 298 K:', ', pH 7.4,']) expect(project(`13C NMR (101 MHz, D2O)${x} 171.4, 60.5, 14.1`), x).toEqual([171.4, 60.5, 14.1]);
     // (a shift named by its carbon there is the compound's)
@@ -53,6 +55,11 @@ describe('NMR lists', () => {
     expect(project('1H NMR (CDCl3). 13C NMR (CDCl3, δ 7.26) (101 MHz)')).toEqual([7.26]);
   });
   it('a list in square brackets is read in SI Project, and a long note in them is not, whatever is in it', () => {
+    // (with a peak named after its group or a salt, and with whole numbers or decimal commas)
+    for (const x of ['7.26 (m, 5H), 0.12 (s, 9H, TMS)', '7.26 (m, 5H, lithium salt), 0.12 (s, 9H)', '7.26 (m, 5H), 0.12 (s, 9H) (reflux)', '7,26 (m, 5H), 0,12 (s, 9H)']) expect(project(`${H1} [${x}]`), x).toEqual([7.26, 0.12]);
+    expect([project(`${C13} [170, 128, 21]`), project(`${C13} [170,5, 128,4, 21,0]`)]).toEqual([[170, 128, 21], [170.5, 128.4, 21]]);
+    // (not a reference's shifts or notes with the list after them)
+    for (const x of ['[12, 13]', '[ref 77.16, 77.0]', '[77.16, lit. 77.0]']) expect(project(`${C13} ${x} 170.5, 21.0`), x).toEqual([170.5, 21]);
     const many = Array.from({ length: 202 }, (_, i) => 200 - i * 0.5);
     expect(project(`${C13} [${many.map((x) => x.toFixed(1)).join(', ')}]`)).toEqual(many);
     bothRead(`${C13} [170.5, 128.4, 21.0]`, [170.5, 128.4, 21]);
@@ -108,6 +115,8 @@ describe('melting points, boiling points, densities and flash points', () => {
     for (const f of [(t: string) => readDensity([t]), (t: string) => densityCell(t)!.value]) for (const t of ['(water = 1): 0.98', '[water = 1]: 0.98']) expect(f(`Specific gravity 20/2.00 ${t}`), t).toBe(0.98);
   });
   it('a pure compound’s flash point after a mixture’s is read, below zero, in two units or with the method’s name', () => {
+    // (an en dash is a minus after a word, a bracket or a sign too, and a range's after a temperature)
+    expect(['Flash point –18 °C (closed cup)', 'Flash point (closed cup) –18 °C', '<–18 °C (closed cup)', '20 °C –30 °C', '68 °F (20 °C) –30 °C', '20–30 °C'].map((x) => ownFlash(x).includes('-'))).toEqual([true, true, true, false, false, false]);
     const mix = '132 °C (open cup) for the 80:20 mixture, ';
     for (const [t, c] of [['-18 °C (closed cup)', -18], ['–18 °C (closed cup)', -18], ['127 °C (Tag closed cup)', 127], ['127 °C (ASTM D93)', 127], ['127 °C closed cup', 127], ['127 °C (261 °F) (closed cup)', 127]] as const) expect(tempCell(`${mix}${t} for the pure compound`, 'flash')!.value, t).toBe(c);
     expect([tempCell('–18 °C (closed cup)', 'flash')!.value, readFlashPoint(['–18 °C (closed cup)'].map(ownFlash))]).toEqual([-18, -18]);
@@ -126,7 +135,7 @@ describe('masses', () => {
   });
   it('a second heading of a table of masses may name how they were ionized', () => {
     // (no source needed: made-up numbers in two columns, told apart by their headings)
-    for (const how of ['(EI+)', 'MALDI+', '(CI)', '(APPI+)', '(HR-ESI)', '(EI 70 eV)', '(ESI+ Orbitrap)', '(HRMS)']) {
+    for (const how of ['(EI+)', 'MALDI+', '(CI)', '(APPI+)', '(HR-ESI)', '(EI 70 eV)', '(ESI+ Orbitrap)', '(HRMS)', 'Q-TOF', 'ESI-Q-TOF', 'FT-ICR']) {
       const d = tableValues(`Found m/z,Calculated m/z\n181.0497,181.0495\nCalculated m/z ${how},Found m/z ${how}\n203.0315,203.0321`.split('\n').map((l) => l.split(',')))!;
       expect([d.mz, d.calculated], how).toEqual([[181.0497, 203.0321], [181.0495, 203.0315]]);
     }

@@ -299,7 +299,7 @@ describe('Save a Copy Without History', () => {
     const said: string[] = [], packed: string[] = [], tab = { name: 'Example SI.zip' };
     const st = { counter: { entries: async () => [] }, working: { root: '/w' }, saving: null };
     const deps = {
-      siTabOf: () => tab, siFileStates: { get: () => st }, siWebStates: new Map(), CHEMSI: [], flash: (t: string) => said.push(t), showError: async (t: string) => { said.push(t); }, siMode: null, rememberFile: () => {},
+      siTabOf: () => tab, siFileStates: { get: () => st }, siWebStates: new Map(), CHEMSI: [], flash: (t: string) => said.push(t), showError: async (t: string) => { said.push(t); }, siTyped: async () => true, siMode: null, rememberFile: () => {},
       ws: { tabs: [tab] }, baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, siTarget: async (x: string) => x, siSavesDone: async () => {}, siSettled: async () => {}, ...closing, inTime, ANSWER_MS, siCall: async () => null,
       saveFileDialog: async (name: string) => { said.push(name); return { ref: { kind: 'path', path: '/d/Copy.chemsi' } }; }, siFiles: async () => ({ pack: async () => {} }),
       load: async (m: string) => (m.endsWith('merge/items') ? { HISTORY_FILE } : m.endsWith('merge/history') ? { isEarlier, isHistory } : { asSiFile: (x: string) => x, saveSharedTo: async () => true, hasChangesBeside: async () => false, savePlainTo: async (_w: unknown, _f: unknown, file: string) => { packed.push(file); return true; } }),

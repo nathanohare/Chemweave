@@ -1,6 +1,7 @@
 // A drawing that is only text (a text box copied from a slide), as the cells its words go in.
 
 import type { Contents, TextRun as DrawnRun } from '../model';
+import { cutPieces } from './cell-text';
 import { canHoldRuns, type RunLook, type TextRun } from './rich-text';
 import { readWithUnit } from './units';
 import type { Cell, CellBlock } from './workbook';
@@ -32,8 +33,10 @@ export function splitsNumber(runs: readonly DrawnRun[]): boolean {
  * drawing are a formula. A raised part of the unit alone, as in 1.05 g/cm³, leaves the number one.
  */
 export function lineCell(line: readonly DrawnRun[]): Cell | undefined {
-  const words = line.map((r) => r.text).join('');
-  if (!words.trim()) return undefined;
+  const words = line.map((r) => r.text).join(''), bare = words.trim();
+  // (a measurement with spaces round it is that measurement)
+  if (bare !== words && readWithUnit(bare)) return lineCell(cutPieces(line, words.length - words.trimStart().length, bare.length));
+  if (!bare) return undefined;
   const runs: TextRun[] = line.filter((r) => r.text).map((r) => ({ text: r.text, ...look(r) }));
   // (some of it, that is: a 5 raised as a whole is a 5)
   const moved = new Set(runs.filter((r) => r.text.trim()).map((r) => r.pos)).size > 1;

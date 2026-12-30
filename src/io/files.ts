@@ -184,12 +184,14 @@ export function extensionOf(name: string): string {
 /**
  * Ask for a file and read its bytes. `extensions` lists what may be picked (the first group
  * named `label` holds them all, for "any file this can open"). Null when the user cancels.
+ * One of more than `most` bytes is not read: `tooLarge` says so.
  */
-export async function openBytesDialog(label: string, types: FileType[], extra: string[] = [], pathOnly: readonly string[] = []): Promise<{ name: string; bytes: Uint8Array; ref: FileRef; stamp?: FileStamp | null } | null> {
+export async function openBytesDialog(label: string, types: FileType[], extra: string[] = [], pathOnly: readonly string[] = [], most = Infinity): Promise<{ name: string; bytes: Uint8Array; ref: FileRef; stamp?: FileStamp | null; tooLarge?: true } | null> {
   const exts = [...new Set([...types.map((t) => t.extension), ...extra])];
   if (desktop) {
     const path = await pickPath([{ name: label, extensions: exts }, ...types.map((t) => ({ name: t.description, extensions: [t.extension] }))]);
     if (!path) return null;
+    if (most < Infinity && ((await stampOf({ kind: 'path', path }))?.size ?? 0) > most) return { name: baseName(path), bytes: new Uint8Array(0), ref: { kind: 'path', path }, tooLarge: true };
     return readOpenedPath(path, pathOnly);
   }
   if (pw.showOpenFilePicker) {
@@ -197,6 +199,7 @@ export async function openBytesDialog(label: string, types: FileType[], extra: s
       const accept: Record<string, string[]> = { 'application/octet-stream': exts.map((e) => '.' + e) };
       const [handle] = await pw.showOpenFilePicker({ types: [{ description: label, accept }] });
       const file = await handle.getFile();
+      if (file.size > most) return { name: file.name, bytes: new Uint8Array(0), ref: { kind: 'handle', handle }, tooLarge: true };
       // (the stamp of the same snapshot of the file as the bytes)
       return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), ref: { kind: 'handle', handle }, stamp: { modified: file.lastModified, size: file.size } };
     } catch (e) {
@@ -205,6 +208,7 @@ export async function openBytesDialog(label: string, types: FileType[], extra: s
     }
   }
   const file = await uploadBox(exts.map((e) => ({ description: e, extension: e, mime: '' })));
+  if (file && file.size > most) return { name: file.name, bytes: new Uint8Array(0), ref: { kind: 'none' }, tooLarge: true };
   return file ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), ref: { kind: 'none' } } : null;
 }
 
@@ -381,6 +385,17 @@ export async function stampOf(ref: FileRef): Promise<FileStamp | null> {
     }
   } catch { /* gone, or no way to tell */ }
   return null;
+}
+
+/** How long the desktop app has to say where a file really is. */
+const REAL_PATH_MS = 3000;
+
+/** The desktop app: where a file really is, its links and those of its folders followed. Null when it isn't there, or that can't be told (soon enough). */
+export async function realPath(path: string): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), REAL_PATH_MS); });
+  const asked = Promise.resolve().then(() => invoke<string | null>('file_real_path', { path })).then((p) => (typeof p === 'string' ? p : null), () => null);
+  try { return await Promise.race([asked, late]); } finally { clearTimeout(timer); }
 }
 
 /**

@@ -706,6 +706,8 @@ function unitsDisagree(part: string): boolean {
 export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text)
   // (a minus typed as an en dash, "–18 °C (closed cup)", not a range's, "20–30 °C")
   .replace(/(^|[;,.:(] ?)–(?= ?\d)/g, '$1-')
+  // (nor one after a word, a bracket or a sign, "Flash point –18 °C", "(closed cup) –18 °C", "<–18 °C": after a temperature it is a range's)
+  .replace(/(\d ?(?:°|deg(?:rees?|\.)?)? ?[CF]?\)? |[a-z)] |[<>≤≥~≈] ?)–(?=\d)/gi, (all, before: string) => (/^\d/.test(before) ? all : `${before}-`))
   .replace(/(^|[^\d.])(\d{1,4}(?:\.\d)?) (\((?:[-−]?\d{1,4}(?:\.\d)?) ?° ?C\)) ?° ?F\b/g, '$1$2 °F $3')
   .replace(/(\d(?:\.\d)?) ?° ?([CF]) 0C\b/g, (all, n: string, u: string, at: number, t: string) => {
     const whole = /[-−]?\d{1,5}(?:\.\d{1,4})?$/.exec(t.slice(Math.max(0, at - 10), at + n.length))?.[0] ?? n;

@@ -327,7 +327,11 @@ const NUMBER_UNIT = /^[-+−]?[\d.,]{1,12}\s{0,3}(?:[°º˚]\s{0,3}[CK]?|℃|C|d
 export const solventAssumption = (text: string): string | null => headerSolvent(text)?.note ?? null;
 
 /** What says that the shift in a square bracket is a reference's, "[4.79, HOD]", "[77.16, CDCl3 reference]". */
-const REFERENCE_NOTE = /(?:^|[^A-Za-z])(?:ref|TMS|DSS|TSP|solvent|residual|H[OD]D|D2O|CDCl3|CHCl3|DMSO|(?:1,4-)?dioxane|C6D6|CD[23]|lit)/i;
+const REFERENCE_NOTE = /(?:^|[^A-Za-z])(?:ref(?![a-df-rt-z])|TMS|DSS|TSP|solvent|residual|H[OD]D|D2O|CDCl3|CHCl3|DMSO|(?:1,4-)?dioxane|C6D6|CD[23]|lit(?![a-df-z]))/i;
+/** What stands in round brackets after a peak, with its hydrogens: "(s, 9H, TMS)" names a group there, no reference. */
+const PEAK_NOTE = /\((?=[^()]{0,80}\d\s?H\b)[^()]{0,120}\)/g;
+/** A bracket with shifts and nothing else, whole numbers and decimal commas too: "170, 128, 21", "170,5, 128,4", "7,26 (m, 5H), 3,10 (s, 3H)". */
+const ONLY_SHIFTS = /^\s{0,3}[-−]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}\([^()]{0,120}\))?(?:\s{0,3}(?:;|,(?=\s))\s{0,3}[-−]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}\([^()]{0,120}\))?)+\s{0,3}$/;
 /** A shift or a range of them with a decimal, as an item of a list. */
 const LIST_ITEM = /(?:^|[,;]|\band)\s{0,3}[-−]?\d{1,3}\.\d{1,3}(?:\s{0,3}[-–−]\s{0,3}\d{1,3}\.\d{1,3})?(?=\s{0,3}(?:[,;(]|and\b|$))/g;
 /**
@@ -349,7 +353,9 @@ function withoutLongNotes(text: string): string {
     past = end;
     const inside = text.slice(open + 1, end), long = inside.length > 1000, after = /(?:δ\s{0,3}[HC]?\s{0,3}(?:\(\s?ppm\s?\)|\/?\s?ppm)?\s{0,3}[:=]?|MHz[^()]{0,40}\)\s{0,3}:?|\[[^()]{0,30}MHz[^()]{0,40}\]\s{0,3}:?)\s{0,3}$/.test(text.slice(Math.max(0, open - 60), open));
     // ("δ [170.5, 128.4]" at any length, not "δ [25 °C]" or a reference's shift, "δ [4.79, HOD]")
-    const list = (after && /^\s{0,3}[-−]?\d{1,3}\.\d/.test(inside) && (inside.match(LIST_ITEM)?.length ?? 0) > 1 && !REFERENCE_NOTE.test(inside)) || (long && (/^\s{0,3}(?:δ|(?:13C|1H)[^δ]{0,20}NMR)/.test(inside) || (inside.match(/[\d.,\s]/g)?.length ?? 0) > inside.length * 0.8));
+    // (with no shift right after the bracket, it is the list whatever its notes say, "δ [170.5, 0.1 (TMS)]", and with whole numbers or decimal commas)
+    const alone = after && !/^[^\dA-Za-z]{0,6}\d/.test(text.slice(end + 1, end + 9));
+    const list = (after && /^\s{0,3}[-−]?\d{1,3}\.\d/.test(inside) && (inside.match(LIST_ITEM)?.length ?? 0) > 1 && (alone || !REFERENCE_NOTE.test(inside.replace(PEAK_NOTE, ' ')))) || (alone && ONLY_SHIFTS.test(inside)) || (long && (/^\s{0,3}(?:δ|(?:13C|1H)[^δ]{0,20}NMR)/.test(inside) || (inside.match(/[\d.,\s]/g)?.length ?? 0) > inside.length * 0.8));
     if (!list && !long) continue;
     out += `${text.slice(from, open)} ${list ? inside : ''} `;
     from = end + 1;
@@ -413,8 +419,9 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
     // (a label's bracket that ends the preamble, "C1 (170.5), C2 (60.5)", is read with its label)
     if (text[e] === '(') e -= LABEL_JUST_BEFORE.exec(text.slice(Math.max(0, e - 14), e))?.[0].length ?? 0;
     let start = e < text.length ? e : /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(read)?.[0].length ?? 0;
-    // (nor the pH of a heading, "13C NMR (101 MHz, D2O), pH 7.4: 171.4, 60.5")
-    const acid = /^\d{1,2}(?:\.\d{1,2})?(?:\s?[-–−]\s?\d{1,2}(?:\.\d{1,2})?)?\s{0,3}[)\]]?\s{0,3}(?:,\s{0,3}\d{3}(?:\.\d{1,2})?\s?K\s{0,3})?[:;,]/.exec(text.slice(start, start + 40));
+    // (nor the pH of a heading, "13C NMR (101 MHz, D2O), pH 7.4: 171.4, 60.5", with its margin, another buffer's or a note: "pH 7.4 ± 0.1",
+    // "pH 7.4, 9.0 buffers", "pH 7.4 (50 mM phosphate)", "pH 7.4 phosphate buffer")
+    const acid = /^\d{1,2}(?:\.\d{1,2})?(?:\s?[-–−±]\s?\d{1,2}(?:\.\d{1,2})?)?(?:(?:\s{0,3}(?:,|and|or)\s{0,3}\d{1,2}(?:\.\d{1,2})?){0,3}\s{0,3}buffers?\b)?(?:\s{1,3}[A-Za-z][A-Za-z-]{0,15}){0,2}\s{0,3}(?:\((?![^()]{0,40}\d\s?H\b)[^()]{1,40}\)|[)\]])?\s{0,3}(?:,\s{0,3}\d{3}(?:\.\d{1,2})?\s?K\s{0,3})?[:;,]/.exec(text.slice(start, start + 100));
     if (acid && isAcidity(text, start)) start += acid[0].length;
     data = text.slice(start);
   }

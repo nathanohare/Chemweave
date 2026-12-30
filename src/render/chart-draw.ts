@@ -3,7 +3,7 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, hasBubble, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, sliceAngle, doughnutHole, comboAs, onSecondAxis, hasBubble, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
 import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
@@ -966,21 +966,28 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   // fitted lines reach beyond the data when asked
   // (where no number has a place on a log axis, the curves are all there is)
   const none = { l: lim.l[0] === Infinity, r: lim.r[0] === Infinity };
-  chart.series.forEach((s, i) => {
-    const f = fits[i];
-    if (!f || !s.fit) return;
+  const spans = chart.series.map((s, i): [number, number] | null => {
+    if (!fits[i] || !s.fit) return null;
     const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
-    const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
-    if (xy) { growX(a); growX(b); }
+    return [least(xs) - (s.fit.backward ?? 0), most(xs) + (s.fit.forward ?? 0)];
+  });
+  if (xy) for (const e of spans) e?.forEach(growX);
+  // (a log x axis has no place for a line at 0 or less: from its left end, the power of ten under all that is on it, or its minimum set by hand)
+  const logLeft = Math.min(...(chart.x.min! > 0 ? [chart.x.min!] : []), Math.pow(10, Math.floor(Math.log10(xlo))));
+  chart.series.forEach((_, i) => {
+    const f = fits[i], e = spans[i];
+    if (!f || !e) return;
+    const [a, b] = e, from = xy && chart.x.log && !(a > 0) ? logLeft : a;
+    if (!(from <= b)) return;
     const side = onRight(i) ? 'r' : 'l';
     // (a curve that only touches 0 is no more than rounding above it: no power of ten for a log axis to reach; an exponential or a power only comes near 0)
-    const least0 = logSide[side] && (f.kind === 'linear' || f.kind === 'log' || f.kind.startsWith('poly')) ? 1e-9 * data[i].ys.reduce((m, y, j) => (Number.isFinite(y) && placed(data[i], j) ? Math.max(m, Math.abs(y)) : m), 0) : 0;
-    for (const x of [a, ...turns(i, a, b), b]) { const v = lift(i, x, fitAt(f, x)); if (!(v > 0 && v <= least0)) grow(v, side); }
+    const least0 = logSide[side] && (f.kind === 'linear' || f.kind === 'log' || f.kind.startsWith('poly')) ? (f.kind.startsWith('poly') ? 1e-9 : 1e-12) * data[i].ys.reduce((m, y, j) => (Number.isFinite(y) && placed(data[i], j) ? Math.max(m, Math.abs(y)) : m), 0) : 0;
+    for (const x of [from, ...turns(i, from, b), b]) { const v = lift(i, x, fitAt(f, x)); if (!(v > 0 && v <= least0)) grow(v, side); }
     // (a polynomial can turn between two points, or where it is carried on past them: the axis reaches its peak, unless it runs far away from the rest there)
     // (on a log axis as far away as that on it; on a stacked chart what is under the curve moves its peak: found among points along it)
     const scale = (v: number) => (logSide[side] ? Math.log10(v) : v), low = scale(lim[side][0]), high = scale(lim[side][1]), span = high - low || Math.abs(high) || 1;
     let peak = 0;
-    if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, a, b), ...(bases ? Array.from({ length: 79 }, (_, k) => a + ((b - a) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (!none[side] && at >= low - span && at <= high + span) grow(v, side); else if (none[side] && v > peak && Number.isFinite(v)) peak = v; }
+    if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, from, b), ...(bases ? Array.from({ length: 79 }, (_, k) => from + ((b - from) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (!none[side] && at >= low - span && at <= high + span) grow(v, side); else if (none[side] && v > peak && Number.isFinite(v)) peak = v; }
     if (peak > least0) grow(peak, side);
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
@@ -1504,10 +1511,14 @@ const pathKey = (path: string[]): string => path.slice(path.findIndex((t) => t))
 /** Labels one after another on one line, drawn as their cells show them (a formula's numbers lowered) where one has something to lower or raise. */
 function oneLine(labels: string[], looks: LabelLooks): string {
   const path = labels.filter(Boolean), line = path.join(' ');
-  if (path.length > 1 && !looks.cells.has(line) && path.some((t) => looks.cells.has(t))) {
-    looks.cells.set(line, path.flatMap((t, i): Piece[] => [...(i ? [{ text: ' ', pos: 'base' as const }] : []), ...(looks.cells.get(t) ?? [{ text: t, pos: 'base' as const }])]));
-  }
-  return line;
+  if (path.length < 2 || !looks.cells.size) return line;
+  const pieces = path.flatMap((t, i): Piece[] => [...(i ? [{ text: ' ', pos: 'base' as const }] : []), ...(looks.cells.get(t) ?? [{ text: t, pos: 'base' as const }])]);
+  // (labels that read the same but are drawn differently, 'Run A' 'H₂O' and 'Run' 'A H2O': the second is known by a mark that isn't drawn)
+  const as = JSON.stringify(pieces);
+  let key = line;
+  while (looks.cells.has(key) && JSON.stringify(looks.cells.get(key)) !== as) key += '\u200b'; // bounded: one letter more for each look a line has
+  looks.cells.set(key, pieces);
+  return key;
 }
 
 /** Category labels with their outer levels' labels in front of them on one line (the labels of an axis set to show one level, c:noMultiLvlLbl). */
@@ -1714,7 +1725,7 @@ function drawPie(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, fs: numb
     const total = vals.reduce((a, b) => a + b, 0);
     // on a dashboard, the categories the pick leaves any of (the rest are faded)
     const left = shown?.[i], leftIn = shown && new Set(left?.cats.filter((_, j) => left.ys[j] > 0));
-    let a0 = -Math.PI / 2;
+    let a0 = (sliceAngle(chart.firstSlice) / 180 - 0.5) * Math.PI;
     vals.forEach((v, j) => {
       if (!total || !v) return;
       const a1 = a0 + (v / total) * Math.PI * 2;
@@ -1755,7 +1766,7 @@ function scaleItems(items: Item[], k: number): Item[] {
   const seg = (s: Seg): Seg => (s.k === 'Z' ? s : s.k === 'C' ? { k: 'C', x1: s.x1 * k, y1: s.y1 * k, x2: s.x2 * k, y2: s.y2 * k, x: s.x * k, y: s.y * k } : { k: s.k, x: s.x * k, y: s.y * k });
   return items.map((one) => {
     const c = one.clip;
-    const it = c ? { ...one, clip: { x1: c.x1 * k, y1: c.y1 * k, x2: c.x2 * k, y2: c.y2 * k } } : one;
+    const it = c ? { ...one, clip: { x1: c.x1 * k, y1: c.y1 * k, x2: c.x2 * k, y2: c.y2 * k, ...(c.turned ? { turned: c.turned.map((p) => ({ x: p.x * k, y: p.y * k })) } : {}) } } : one;
     if (it.kind === 'path') return { ...it, segs: it.segs.map(seg), ...(it.stroke ? { stroke: { ...it.stroke, width: it.stroke.width * k } } : {}) };
     if (it.kind === 'text') return { ...it, x: it.x * k, y: it.y * k, size: it.size * k, widths: it.widths.map((w) => w * k), ...(it.stroke ? { stroke: it.stroke * k } : {}) };
     return { ...it, x: it.x * k, y: it.y * k, w: it.w * k, h: it.h * k };

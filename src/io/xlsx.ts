@@ -17,7 +17,7 @@
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
 import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff, emuPx } from './ooxml';
-import { DAMAGED_KEPT, DEEP_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
+import { DAMAGED_KEPT, NO_TYPES_NOTE, DEEP_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render/upright';
@@ -295,12 +295,19 @@ const MOST_LOST_LINKS = 1000;
 /** Is a relationship of this type the one from a link to its workbook (Excel has a few kinds: a path, a missing one, one in its start folder)? */
 const toWorkbook = (type: string): boolean => type.endsWith('/externalLinkPath') || type.includes('/xlExternalLinkPath/');
 
+/** And of this one: the workbook's path in full, which Excel writes beside the other when it is long. */
+const isLongPath = (type: string): boolean => type.endsWith('/externalLinkLongPath');
+
+/** XML text without its comments (one not closed goes on to the end). */
+const uncommented = (t: string): string => t.split('<!--').map((part, i) => { const end = i ? part.indexOf('-->') : -3; return i && end < 0 ? '' : part.slice(end + 3); }).join('');
+
 /** A link to another workbook with nothing but the workbook it is to, as its relationships say (ECMA-376 part 1, 18.14.7), or a name for one they don't. */
 function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'rels'> & { known: boolean } {
   let to: { type: string; target: string } | undefined;
   try {
-    const out = !path ? [] : [...pkg.rels(path).values()].filter((r) => r.external);
-    to = out.find((r) => toWorkbook(r.type)) ?? out[0];
+    // (one of another kind, a web link say, isn't to a workbook)
+    const out = path ? [...pkg.rels(path).values()].filter((r) => r.external) : [];
+    to = out.find((r) => toWorkbook(r.type)) ?? out.find((r) => isLongPath(r.type));
   } catch { /* damaged too */ }
   return {
     known: !!to,
@@ -311,7 +318,8 @@ function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'r
 
 /** The file an external link points at, by its name ("Inventory.xlsx"; '' when the link doesn't say). */
 function linkedFile(t: KeptTree): string {
-  const target = t.rels.find((r) => r.from === t.path && r.external)?.target ?? '';
+  const out = t.rels.filter((r) => r.from === t.path && r.external);
+  const target = (out.find((r) => toWorkbook(r.type)) ?? out.find((r) => !r.type.endsWith('/hyperlink')))?.target ?? '';
   return linkedName(target);
 }
 
@@ -509,6 +517,10 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
     // (a pie made a doughnut, a doughnut a pie, or its hole another size)
     if (excel.kind === 'pie' && given.hole !== excel.hole) {
       if (excel.hole !== undefined) out.hole = excel.hole; else delete out.hole;
+    }
+    // (and where its first slice starts)
+    if (excel.kind === 'pie' && given.firstSlice !== excel.firstSlice) {
+      if (excel.firstSlice !== undefined) out.firstSlice = excel.firstSlice; else delete out.firstSlice;
     }
     // (the data labels: shown or not, what a pie's hold and their number format)
     if (given.kind === excel.kind) {
@@ -2921,7 +2933,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // (its XML names the workbook by a relationship, which may be what is missing; read from the text, as the part can be tens of megabytes)
       const text = tree.parts.find((p) => p.path === path)?.xml;
       if (text !== undefined && !/[<:]externalLink[\s>]/.test(text)) return null; // (another kind of part)
-      const book = /[<:]externalBook\s([^<>]*)/.exec((text ?? '').slice(0, 10_000))?.[1] ?? '', id = /:id\s*=\s*["']([^"']*)["']/.exec(book)?.[1];
+      const book = /[<:]externalBook\s([^<>]*)/.exec(uncommented((text ?? '').slice(0, 10_000)))?.[1] ?? '', id = /:id\s*=\s*["']([^"']*)["']/.exec(book)?.[1];
       if (id && !pkg.rels(path).has(id)) return null;
       return { ...tree, parts: tree.parts.map((p) => (p.type || p.path !== path ? p : { ...p, type: LINK_TYPE })) };
     } catch (e) {
@@ -2950,7 +2962,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     usedLinks.add(partKey(path));
     book.externalLinks.push({ from: 'main', type: r?.type ?? `${RNS}/externalLink`, path, parts: tree.parts, rels: tree.rels });
   }
-  if (!pkg.typesSound()) say(DAMAGED_KEPT);
+  if (!pkg.typesSound()) say(pkg.typesDeep ? DEEP_KEPT : NO_TYPES_NOTE);
   // another program's text is shown as it wrote it (Q1 stays Q1); ours as it was made here
   book.autoChem = !!model && model.autoChem !== false;
 
@@ -4212,13 +4224,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (filters.length) book.build(() => { for (const { s, f } of filters) {
     s.restoreFilter(f);
     // (the rows hidden under its conditions are the filter's, as before saving: they go with a table cut and pasted, and show again with them)
-    // (not where the list has a folded group: its rows would be taken to pass)
-    if (Object.keys(f.conditions).length && !foldedSpans(s, 'row').some((g) => g.from <= f.range.r2 && g.to >= f.range.r1)) markFiltered(s, f.range);
-    // (where a condition that can't be asked marked the rows outside the groups, those in them that fail another are the filter's too)
-    else if ([...s.hiddenRows].some(([r, by]) => by === 'filter' && r > f.range.r1 && r <= f.range.r2)) {
-      const conds = Object.entries(f.conditions);
-      for (const [r, by] of [...s.hiddenRows]) if (by !== 'filter' && r > f.range.r1 && r <= f.range.r2 && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false)) s.setRowHidden(r, true, 'filter');
-    }
+    if (Object.keys(f.conditions).length) filterMarks(s, f);
   } });
   for (const t of foreignTables) t.id = newTableId();
   // conditional formatting and validation rules from Excel's copy were given ids as read, which
@@ -4903,6 +4909,14 @@ function markFiltered(s: Sheet, R: Range): void {
     while (k < folds.length && folds[k].to < r) k++; // bounded: by the folded groups
     if (r > R.r1 && r <= R.r2 && !(k < folds.length && folds[k].from <= r)) s.setRowHidden(r, true, 'filter');
   }
+}
+
+/** Mark a filter's hidden rows as its own: those outside the folded groups, and in the groups those that fail a condition (the others are the group's, and so are those whose value waits for the chemistry engine). */
+function filterMarks(s: Sheet, f: Filter): void {
+  markFiltered(s, f.range);
+  if (!foldedSpans(s, 'row').some((g) => g.from <= f.range.r2 && g.to >= f.range.r1)) return;
+  const conds = Object.entries(f.conditions), waits = (r: number, c: number) => { const v = s.value(r, c); return isError(v) && v.code === '#BUSY!'; };
+  for (const [r, by] of [...s.hiddenRows]) if (by !== 'filter' && r > f.range.r1 && r <= f.range.r2 && conds.some(([c, cond]) => !waits(r, Number(c)) && s.passes(r, Number(c), cond) === false)) s.setRowHidden(r, true, 'filter');
 }
 
 /** Our filter over the rows Excel's has now, where they aren't those it was given (ModelSheet.filterTo): some were added at its end there, or taken off. */

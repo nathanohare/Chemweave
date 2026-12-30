@@ -105,6 +105,8 @@ export function declaresEntities(text: string): boolean {
 
 // (one of the reader's own refusals: a file that declares entities is refused, never read in part)
 const doctypeRefused = () => new PartRefused('This file declares XML entities, which are not allowed.');
+/** Text that ends inside a comment, a CDATA section or a processing instruction, as one cut off while it was copied does. */
+const cutOff = () => new PartCutOff('This file ends inside a comment or a similar part that is never closed.');
 
 /**
  * Where the DOCTYPE starting at `lt` ends (the index of its closing '>'), its internal subset stepped
@@ -146,10 +148,10 @@ function cutDoctypes(text: string, subsets?: string[]): string {
   let from = 0, at = 0;
   for (let lt = text.indexOf('<', at); lt >= 0; lt = text.indexOf('<', at)) {
     const next = text[lt + 1];
-    if (next === '?') { const e = text.indexOf('?>', lt + 2); if (e < 0) throw refuse(); at = e + 2; continue; }
+    if (next === '?') { const e = text.indexOf('?>', lt + 2); if (e < 0) throw cutOff(); at = e + 2; continue; }
     if (next !== '!') { at = lt + 1; continue; }
-    if (text.startsWith('<!--', lt)) { const e = text.indexOf('-->', lt + 4); if (e < 0) throw refuse(); at = e + 3; continue; }
-    if (text.startsWith('<![CDATA[', lt)) { const e = text.indexOf(']]>', lt + 9); if (e < 0) throw refuse(); at = e + 3; continue; }
+    if (text.startsWith('<!--', lt)) { const e = text.indexOf('-->', lt + 4); if (e < 0) throw cutOff(); at = e + 3; continue; }
+    if (text.startsWith('<![CDATA[', lt)) { const e = text.indexOf(']]>', lt + 9); if (e < 0) throw cutOff(); at = e + 3; continue; }
     if (/^entity/i.test(text.slice(lt + 2, lt + 8))) throw refuse();
     if (!/^doctype/i.test(text.slice(lt + 2, lt + 9))) { at = lt + 2; continue; }
     parts.push(text.slice(from, lt));
@@ -309,6 +311,9 @@ export class PartRefused extends Error {}
 
 /** A part refused only for being nested deeper than partNestingLimit(): it may be whole all the same. */
 export class PartTooDeep extends PartRefused {}
+
+/** A part refused only because a comment, a CDATA section or a processing instruction in it is never closed. */
+export class PartCutOff extends PartRefused {}
 
 /** The error for a part nested deeper than partNestingLimit(): `name` cannot be read, it has `what` (parts, objects) nested too deep. */
 export const partTooDeep = (name: string, what = 'parts') => new PartTooDeep(`${name} cannot be read: it has ${what} nested more than ${partNesting.toLocaleString('en-US')} levels deep.${partNesting < MAX_PART_NESTING ? ` (On the command line, --max-nesting sets a deeper limit, up to ${MAX_PART_NESTING.toLocaleString('en-US')}.)` : ''}`);
