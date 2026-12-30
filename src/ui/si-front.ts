@@ -345,6 +345,8 @@ export class SiFrontPage {
           if (!q.waiting) clear();
           over = over.filter((x) => ![...sent].some((t) => x.startsWith(`Another program changed ${t.label} to `)));
         } else clear();
+        // (one that failed before it was written, its file unreadable say, is counted nowhere else)
+        if (!outside) this.p.refusals++;
         this.host.flash([`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, ...over].join(' '), 8000);
         // (the page shows what is saved)
         if (outside) { redraw = true; q.refused = [...sent]; }
