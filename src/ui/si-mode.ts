@@ -2671,8 +2671,12 @@ export class SiMode {
   /** How many changes made to a project could not be written to its folder: more after `saved` than before it, and a save made then lacks one. */
   failures(p: SiProject): number { return this.kept(p).failed; }
 
+  /** Whether something typed in a project's Live Preview could not be written to its folder, and is only on the page. */
+  unwritten(p: SiProject): boolean { return !!this.preview?.unwritten(p); }
+
   /** A project's tab closed: what was kept for it goes. */
   closed(p: SiProject): void {
+    this.preview?.closed(p);
     // (nothing of a project that is closed is reviewed any more: a retry that is waiting its turn gives up)
     this.review?.share(p, null);
     const k = this.keptOf.get(p);
@@ -7191,7 +7195,12 @@ export class SiMode {
   isAskingOf(p: SiProject): boolean { return this.asked === p; }
   /** Something typed here was changed by another program too, and not saved: whose version stays is the person's to say. Cancel: what was typed in a text stays in its box, unsaved (`isText`); a field shows what is saved. */
   private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void, isText = true): void {
-    if (this.asked) { this.host.flash(e.message, 8000); return; }
+    // (said, not answered: the next save of it is refused again, and asks)
+    if (this.asked) {
+      p.asking(e);
+      this.host.flash(`Another program changed ${e.path} too, so your change was not saved. Answer the question that is open first. ${isText ? 'You are asked about this change at the next save.' : 'Then make this change again to be asked about it.'}`, 8000);
+      return;
+    }
     this.asked = p;
     p.asking(e);
     const cancel = isText ? 'Cancel saves nothing for now; you are asked again at the next save.' : 'Cancel leaves the other version.';
