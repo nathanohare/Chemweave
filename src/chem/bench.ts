@@ -167,6 +167,9 @@ function valueAfter(t: string, from: number, first = /^[^:\d([]*:?\s*/): { at: n
     // (a remark between slashes and "/water" are no unit: "2.066 at 15 °C /Disodium phosphate dihydrate/", "1.02 at 20 °C/water")
     const rest = t.slice(end, end + 200).replace(SLASH_REMARK, ' ').replace(/\s\/(?!\s?(?:cu|cubic|c?m[23³]?|dm[3³]?|cc|m?l|lit\w*|gal\w*|ft|mol)\b)[^/]{1,200}\/(?=[\s.,;)]|$)/gi, ' ').replace(/\/\s?(?:water|h₂o|room|ambient)(?![a-z])/i, ' ');
     if (PRESSURE.test(rest)) { end += PRESSURE.exec(rest)![0].length; past = true; continue; }
+    // (nor a range of pressures, "1.013–1.05 bar")
+    const upTo = /^\s?(?:[-–—−]|to)\s?\d[\d.,]{0,12}/.exec(rest)?.[0].length ?? 0;
+    if (upTo && PRESSURE.test(rest.slice(upTo))) { end += upTo + PRESSURE.exec(rest.slice(upTo))![0].length; past = true; continue; }
     // (nor a solution's strength, "Specific gravity @ 17.5 °C: 5% solution, 1.0407", a power of ten or another unit's number)
     if (otherQuantity(rest) || (!/^\s?\/\s?\d/.test(rest) && (unitAfterNumber(rest) ?? 'g/mL') !== 'g/mL')) return null;
     return { at, end, remarks };
@@ -366,10 +369,13 @@ export function readPressure(texts: string[]): number | null {
   return readPressureAt(texts)?.kPa ?? null;
 }
 
-/** The temperature below zero a text starts with, "-10 °C: 2 kPa", "-10 ± 1 ℃", "-.5 °C", "-10 to +20 °C"; not a pressure, "-5 kPa". */
-const COLD_FIRST = /^\s{0,9}[−-]\s?[\d.][\d.,]{0,20}(?:\s?(?:±|\+\s?\/\s?[-−])\s?[\d.]{1,9})?(?:\s?(?:to|[-–−])\s?[−+-]?[\d.,]{1,20})?\s?(?:(?:[°º˚]|deg(?:rees?)?\.?)\s?[CFK]?|[℃℉]|[CFK])(?![A-Za-z])\)?/i;
-/** Whether a text gives its pressure below zero: it starts with the minus, "-5 kPa", also after its temperature, "-10 °C: -5 kPa". */
-const belowZero = (raw: string): boolean => { const cold = COLD_FIRST.exec(raw); return cold ? /^\s?[:,]\s?[−-]\s?[\d.]/.test(raw.slice(cold[0].length)) : /^\s*[−-]/.test(raw); };
+/** A pressure as typed, with a minus before it: "-5 kPa", "-5 to -3 kPa", "-5e-3 kPa". */
+const SIGNED_PRESSURE = /([−-]?)\s?(\d[\d.,]{0,20}|\.\d{1,12})(?:e[-−+]?\d{1,3})?(?:\s?(?:±|\+\s?\/\s?[-−]|to|[-–−])\s?[−-]?[\d.]{1,12}(?:e[-−+]?\d{1,3})?)?\s?(?:atm|[kmµμu]?bar|[hkmM]?Pa|mm|torr|psi)/gi;
+/** Whether a text gives the pressure read from it below zero, "-5 kPa" or "-10 °C: -5 kPa": the sign of the pressure itself, not of a temperature before it, "-40 °C, -40 °F: 1.5 mm Hg". */
+function belowZero(raw: string, low: number): boolean {
+  const read = [...raw.slice(0, 2000).matchAll(SIGNED_PRESSURE)].map((m) => ({ v: Number(m[2].replace(/,/g, '')), minus: !!m[1] && /(?:^|[:,;=(])$/.test(raw.slice(Math.max(0, m.index - 20), m.index).trimEnd()) }));
+  return !!read[0]?.minus && !read.some((x) => !x.minus && x.v === low);
+}
 /**
  * A vapor pressure in kPa, the temperature it was measured at (°C, null when the text doesn't say)
  * and the < > ~ written before it: "20.8 mm Hg at 25 °C", "0.03 atm (20 °C)", "<0.01 mm Hg". A
@@ -383,7 +389,7 @@ export function readPressureAt(texts: string[], smiles = ''): { kPa: number; at:
     const r = readVaporPressure(raw, true);
     if (!r || waterVapor(kPaOf(r.v, r.unit) / 0.133322, smiles)) continue;
     // (a number written negative is kept so, "-5 kPa": it is no pressure, and is not to look like one)
-    const got = { kPa: kPaOf(belowZero(raw) ? -r.low : r.low, r.unit), at: r.atC, q: r.q };
+    const got = { kPa: kPaOf(belowZero(raw, r.low) ? -r.low : r.low, r.unit), at: r.atC, q: r.q };
     if (r.q !== '<' && r.q !== '>') return got;
     limit ??= got;
   }
