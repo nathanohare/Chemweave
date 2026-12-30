@@ -82,7 +82,7 @@ const MAX_ATOMS = 400;
 
 /** Is this a place in a file as the index keeps them? */
 function soundSpot(s: Spot | null | undefined): boolean {
-  const whole = (...n: unknown[]) => n.every((x) => Number.isInteger(x));
+  const whole = (...n: unknown[]) => n.every((x) => Number.isSafeInteger(x) && Number(x) >= 0);
   switch (s?.kind) {
     case 'drawing': return true;
     case 'slide': return whole(s.slide) && (s.first === undefined || whole(s.first));
@@ -93,7 +93,7 @@ function soundSpot(s: Spot | null | undefined): boolean {
 }
 
 /** Is this a structure as the index keeps them, not one of a damaged index? */
-const soundStructure = (s: IndexedStructure | null | undefined): boolean => !!s && soundSpot(s.spot) && Array.isArray(s.atoms) && s.atoms.every((x) => Number.isInteger(x)) && (s.smiles === null || typeof s.smiles === 'string')
+const soundStructure = (s: IndexedStructure | null | undefined): boolean => !!s && soundSpot(s.spot) && Array.isArray(s.atoms) && s.atoms.length <= MAX_ATOMS && s.atoms.every((x) => Number.isSafeInteger(x) && x >= 0) && (s.smiles === null || typeof s.smiles === 'string')
   && [s.label, s.isomer, s.unit, s.parts].every((t) => t === undefined || typeof t === 'string');
 
 export function parseIndex(text: string | null): FileIndex {
@@ -101,7 +101,8 @@ export function parseIndex(text: string | null): FileIndex {
   try {
     const raw = JSON.parse(text) as FileIndex;
     if (!raw || typeof raw !== 'object' || !raw.files || typeof raw.files !== 'object' || raw.version !== INDEX_VERSION) return emptyIndex();
-    const files: Record<string, IndexedFile> = {};
+    // (with no prototype, so that a file or a damaged entry named __proto__ or constructor is only a name)
+    const files = Object.create(null) as Record<string, IndexedFile>;
     for (const [p, f] of Object.entries(raw.files)) {
       if (f && typeof f.size === 'number' && typeof f.modified === 'number' && Array.isArray(f.structures) && f.structures.every(soundStructure) && (f.read === undefined || typeof f.read === 'number') && (f.error === undefined || typeof f.error === 'string')) files[p] = f;
     }

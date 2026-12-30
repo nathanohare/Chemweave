@@ -32,7 +32,7 @@ import { arrowTexts } from './arrow-text';
 import { isCondition, isStepResult, reagentPieces, type ReagentPiece } from './stoichiometry';
 import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
-import { visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
+import { REPEAT_COUNT_MAX, visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
 import { arylPlaces, besideSpelled, wholeByText } from './label-respell';
 import { trimEndChars } from '../text/space-runs';
 
@@ -1251,35 +1251,33 @@ export function saltFragment(doc: Doc, atomId: number): Set<number> {
 
 /**
  * Whether a structure (`atoms`) is charged, as drawn or with each unit of its repeat groups counted: the ends of
- * a chain can balance the one unit drawn, a CO₂⁻ and a [CH2CH2NH2⁺]3, and not the molecule. A polymer's charged
- * unit, repeated n times, is balanced by no end. The repeat groups, or what finds them, are looked at only where the atoms' charges cancel as drawn.
+ * a chain can balance the one unit drawn, a CO₂⁻ and a [CH2CH2NH2⁺]3, and not the molecule, or the molecule and not
+ * the one unit, an end of 2− and a [CH2CH2NH2⁺]2. A polymer's charged unit, repeated n times, is balanced by no end.
  */
-export function chargedWithRepeats(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[] | (() => readonly RepeatGroup[])): boolean {
-  const q = drawnCharges(doc, atoms);
-  let drawn = 0;
-  for (const c of q.values()) drawn += c;
-  return drawn !== 0 || (q.size > 0 && chargeWithRepeats(doc, q.keys(), typeof groups === 'function' ? groups() : groups) !== 0);
+export function chargedWithRepeats(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[] | (() => readonly RepeatGroup[]), charge?: (a: Atom) => number): boolean {
+  return chargeWithRepeats(doc, atoms, groups, charge) !== 0;
 }
 
 /** The charge of each of these atoms that has one, as the molfile writes it (ionCharge). */
-function drawnCharges(doc: Doc, atoms: Iterable<number>): Map<number, number> {
+function drawnCharges(doc: Doc, atoms: Iterable<number>, charge: (a: Atom) => number): Map<number, number> {
   const q = new Map<number, number>();
-  for (const id of atoms) { const a = doc.atoms.get(id), c = a ? ionCharge(a, doc) : 0; if (c) q.set(id, c); }
+  for (const id of atoms) { const a = doc.atoms.get(id), c = a ? charge(a) : 0; if (c) q.set(id, c); }
   return q;
 }
 
 /** A structure's charge with each unit of its numbered repeat groups counted (the one drawn, where it has none), else a polymer unit's; 0 where they cancel. */
-export function chargeWithRepeats(doc: Doc, atoms: Iterable<number>, given: readonly RepeatGroup[] | (() => readonly RepeatGroup[])): number {
-  const q = drawnCharges(doc, atoms);
+export function chargeWithRepeats(doc: Doc, atoms: Iterable<number>, given: readonly RepeatGroup[] | (() => readonly RepeatGroup[]), /** The charge of one atom, where more than the molfile's counts. */ charge: (a: Atom) => number = (a) => ionCharge(a, doc)): number {
+  const q = drawnCharges(doc, atoms, charge);
   if (!q.size) return 0;
-  // (found only where something is charged)
+  // (found only where something is charged. A count past any molecule's, twenty digits, is no number of units to count)
   const groups = typeof given === 'function' ? given() : given;
   let open = 0;
   for (const g of groups) {
     let unit = 0;
     for (const id of g.inner) unit += q.get(id) ?? 0;
-    if (g.count === null) open ||= unit;
-    if (g.count !== null) for (const id of g.inner) { const c = q.get(id); if (c) q.set(id, c * g.count); }
+    const units = g.count !== null && g.count <= REPEAT_COUNT_MAX ? g.count : null;
+    if (units === null) open ||= unit;
+    else for (const id of g.inner) { const c = q.get(id); if (c) q.set(id, c * units); }
   }
   let all = 0;
   for (const c of q.values()) all += c;
@@ -1422,7 +1420,7 @@ function letterAtom(label: string, g: MiniGraph, at: number): number | null {
 }
 
 /**
- * The best hydrogen-bond acceptor of one neutral molecule whose label is read from a carbon, or from an ester's or ether's oxygen: a nitroxide's,
+ * The best hydrogen-bond acceptor of one neutral molecule whose label is read from a carbon, an ester's or ether's oxygen, or an oxide's S or P: a nitroxide's,
  * C=O's, S=O's or P=O's oxygen, else a nitrogen with its lone pair free (pyridine's before the NMe2 of DMAP), else another oxygen, the first of
  * them. By hydrogen-bond basicity: M. H. Abraham et al., J. Chem. Soc., Perkin Trans. 2 1990, 521 (amides and sulfoxides above amines, amines
  * and pyridine above ethers and alcohols). 0 for an ion, a salt or a metal's compound, for carbon monoxide or a carbene, whose carbon has
@@ -1433,14 +1431,17 @@ function acceptorOf(g: MiniGraph): number {
   if (atoms.length < 2 || atoms.some((x) => x.dummy || isMetal(x.z)) || atoms.reduce((t, x) => t + x.charge, 0)) return 0;
   const next = atoms.map((): { to: number; order: number }[] => []);
   for (const b of bonds) { next[b.a].push({ to: b.b, order: b.order }); next[b.b].push({ to: b.a, order: b.order }); }
-  const head = atoms[0];
-  if (head.z !== 6 ? head.z !== 8 || next[0].length !== 2 : head.charge || head.rad || (head.hCount === 0 && next[0].reduce((t, n) => t + n.order, 0) <= 3)) return 0;
+  // (a deuterated one, CD3CN, by its carbon, not the first deuterium)
+  const lead = Math.max(0, atoms.findIndex((x) => x.z !== 1)), head = atoms[lead];
   const seen = new Set([0]);
   for (const k of seen) for (const n of next[k]) seen.add(n.to);
   if (seen.size < atoms.length) return 0;
   const first = (is: (x: MiniAtom, k: number) => boolean) => Math.max(0, atoms.findIndex((x, k) => k > 0 && is(x, k)));
   // (an oxide's O drawn O− beside the + of its S, N or P is its double-bonded O)
   const oxo = (k: number) => atoms[k].z === 8 && next[k].length === 1 && (next[k][0].order === 2 || (atoms[k].charge === -1 && atoms[next[k][0].to].charge === 1));
+  // (a sulfoxide's, a sulfone's or a phosphine oxide's S or P read first, Me2SO: by its oxygen; not an acid's, whose own H the bond may be)
+  const oxide = (head.z === 15 || head.z === 16 || head.z === 34) && next[lead].some((n) => oxo(n.to)) && !atoms.some((x) => x.z === 8 && x.hCount);
+  if (!oxide && (head.z !== 6 ? head.z !== 8 || next[lead].length !== 2 : head.charge || head.rad || (head.hCount === 0 && next[lead].reduce((t, n) => t + n.order, 0) <= 3))) return 0;
   const nitro = (k: number) => atoms[k].z === 7 && next[k].filter((n) => oxo(n.to)).length > 1;
   const amine = (x: MiniAtom, k: number) => x.z === 7 && !x.charge && !next[k].some((n) => next[n.to].some((m) => oxo(m.to)));
   // (an N with only single bonds beside a double or aromatic bond, or a pyrrole's: its pair is part of the π system)
@@ -1474,6 +1475,17 @@ export const isLoneCompound = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'iso
   if (a.charge || !a.label || !aloneGraph(a, 0)) return false;
   const read = readSpecies(a.label, { fragments: true });
   return read?.kind === 'reagent' || abbreviatedCation(a.label, read) || !!readMetalSalt(a.label.trim()) || !!metalLastSalt(a.label.trim());
+};
+
+/**
+ * Whether a hydrogen or ionic bond to a label meets the atom that takes it (contactAtom), not the label's first: a listed compound, THF, or a whole
+ * neutral molecule known by its formula alone that has such an atom, the O of Me2SO, Me3PO or EtCOMe.
+ */
+export const takesContact = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>): boolean => {
+  if (isLoneCompound(a)) return true;
+  if (!a.label || a.charge || a.group || a.isotope || a.radical || isGenericLabel(a.label) || isOwnName(a.label)) return false;
+  const read = readSpecies(a.label, { fragments: true });
+  return read?.kind === 'formula' && !read.expected && !read.drawn && !read.charge && contactAtom(a.label, read.graph) > 0;
 };
 
 /**
