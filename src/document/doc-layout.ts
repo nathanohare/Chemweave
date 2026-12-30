@@ -1767,11 +1767,13 @@ export class DocLayouter {
       if (!paras[p].keepNext) continue;
       const first = p;
       while (p + 1 < n && paras[p].keepNext && !startsAnew(p + 1)) p++;
-      if (p === first || starts.has(first) || atTop.has(first)) continue;
+      if (p === first || (atTop.has(first) && !starts.has(first))) continue;
       // (on their own section's page, which can be another size than the last one's)
       useSection(secOf[first] ?? 0);
       const chain = Array.from({ length: p - first + 1 }, (_, i) => first + i), reach = chain.map(floatsBelow);
       if (!reach.some(Boolean) || !chain.slice(1).some((q) => endIn[q - 1] !== undefined && setIn[q] !== undefined && parted(endIn[q - 1]!, setIn[q]!))) continue;
+      // (started on a page of their own, and still not with the text: that was no help, and is taken back)
+      if (starts.has(first)) { this.parted.push(first); continue; }
       // (not those no page can hold: the headings, and the start of the text or the figures beside them)
       let at = 0, low = 0;
       chain.forEach((q, i) => {

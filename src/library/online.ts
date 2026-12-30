@@ -41,10 +41,13 @@ function unnumbered(text: string, goesOn = false): string {
 /** A list's number alone before a mark: only spaces, marks or "and" before it. */
 const LONE_NUMBER = /^(?:\s|[,;]|\band\b|&)(?:[\s,;&]|\band\b)*\d+$/i;
 
-/** The ids listed in a line from `at` on, and whether the line has nothing else after `at`. */
-function idsFrom(line: string, at: number, goesOn = false): { ids: string[]; whole: boolean } {
+/**
+ * The ids listed in a line from `at` on, and whether the line has nothing else after `at`. `many`: marked as several
+ * ("PMIDs"), so one of 3 or 4 digits is an id as well, where a list of records seldom gets that far.
+ */
+function idsFrom(line: string, at: number, goesOn = false, many = false): { ids: string[]; whole: boolean } {
   const plain = unnumbered(line.slice(at), goesOn);
-  if (plain !== line.slice(at)) return idsFrom(plain, 0);
+  if (plain !== line.slice(at)) return idsFrom(plain, 0, false, many);
   const ids: string[] = [];
   let long = false;
   // (a number short enough to be a list's, with a full stop and more text after it, is the next record's: "2. J Am Chem Soc")
@@ -55,9 +58,13 @@ function idsFrom(line: string, at: number, goesOn = false): { ids: string[]; who
     if (ids.length && m[1].length <= 4 && line[next.lastIndex] === ')' && LONE_NUMBER.test(m[0]) && line.lastIndexOf('(', at - 1) <= line.lastIndexOf(')', at - 1)) break;
     // (a number followed by a colon is one only after ids too long to be a list's: "PMIDs: 123 456: notes")
     // (and one with a colon and more text after it: "31234567 2: Doe J")
-    if (long && m[1].length <= 4 && LONE_NUMBER.test(m[0]) && (m[1].length < 4 || !/and|&/i.test(m[0])) && /^:\s*[\p{L}\p{N}]/u.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    const inList = many && m[1].length > 2;
+    // (in a list marked so, one after a comma is an id with a note, but not a year, nor before an author: "2019: a review", "300: Doe J", "300: Doe, Jane")
+    const after = line.slice(next.lastIndex, next.lastIndex + 80);
+    // redos-ok: 80 characters at most (cut above)
+    if (long && !(inList && /[,;]/.test(m[0]) && !/^(?:19|20)\d\d$/.test(m[1]) && !/^:\s*(?:\p{Ll}{2,4}\s+)?\p{Lu}[\p{L}'’-]*(?:\s+\p{L}[\p{L}'’-]*)?(?:,?\s+\p{Lu}{1,3}(?![\p{L}])|,\s+\p{Lu})/u.test(after)) && m[1].length <= 4 && LONE_NUMBER.test(m[0]) && (m[1].length < 4 || !/and|&/i.test(m[0])) && /^:\s*[\p{L}\p{N}]/u.test(after)) break;
     // (and one with a full stop or colon that ends the line, only a space before it: "PMID: 31234567 2.")
-    if (ids.length && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    if (ids.length && !(inList && !long) && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(after)) break;
     long = m[1].length > 4 && (long || !ids.length);
     ids.push(m[1]);
     at = next.lastIndex;
@@ -88,16 +95,16 @@ export function parsePmids(textIn: string): string[] {
   const out = new Set<string>();
   const add = (id: string) => out.add(id);
   /** Whether the ids after a mark can go on in the next line. */
-  let open = false;
+  let open = false, many = false;
   for (const line of text.split(/\r\n?|\n/)) {
     if (open) {
-      const { ids, whole } = idsFrom(line, 0, true);
+      const { ids, whole } = idsFrom(line, 0, true, many);
       // (a list number alone on its line, its record on the next, ends them)
       open = whole && !/^\s*\d{1,4}[.:)]\s*$/.test(line);
       if (open) { ids.forEach(add); continue; }
     }
     for (const m of line.matchAll(PMID_MARK)) {
-      const { ids, whole } = idsFrom(line, m.index + m[0].length);
+      const { ids, whole } = idsFrom(line, m.index + m[0].length, false, many = /^(?:PMIDs|PubMed\s+IDs)/i.test(m[0]));
       ids.forEach(add);
       open = whole;
     }

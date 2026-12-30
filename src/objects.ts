@@ -8,6 +8,7 @@ import { Vec, Rect, add, sub, mul, perp, dist, dot, len, norm, angleOf, fromAngl
 import { inkLine, lineNear } from './design/ink';
 import { flatten, isInkId, moveSteps, shapeOutline, insideOutline, distToOutline, ports } from './design/geo';
 import { cropFraction } from './render/crop';
+import { pathPoints } from './arrow-path';
 
 // ------------------------------------------------------------------ arrows
 
@@ -492,9 +493,19 @@ function onBarbs(r: Arrow, p: Vec, tol: number): boolean {
   });
 }
 
+/** Whether `p` is on one of the two arms of a retrosynthetic arrow's open head, which reach past its shafts by the head's width. */
+function onArms(r: Arrow, p: Vec, tol: number): boolean {
+  const l = dist(r.head, r.tail);
+  if (l < 0.1) return false;
+  const path = isCurved(r) ? pathPoints(r) : null, back = sub(r.head, path ? bezPathAt(path, bezHeadBack(path, r.headLength, false)) : r.tail);
+  const d = norm(back), hl = Math.min(r.headLength, path ? len(back) : 0.6 * l), out = mul(perp(d), shaftOffset(r) + r.headWidth), base = sub(r.head, mul(d, hl));
+  return [out, mul(out, -1)].some((x) => distToSegment(p, add(base, x), r.head) <= tol);
+}
+
 /** Whether a click at `p` is on the arrow. `lineWidth`: the drawing's own, for an arrow with none. */
 export function arrowHit(r: Arrow, p: Vec, tol: number, turnOf?: TurnOf, lineWidth = 0): boolean {
   if (r.equilibrium && !isElbow(r) && onBarbs(r, p, tol)) return true;
+  if (r.shaftSpacing && !r.equilibrium && onArms(r, p, tol)) return true;
   tol += waveReach(r, lineWidth);
   if (isElbow(r)) {
     const pts = elbowRoute(r, turnOf);
