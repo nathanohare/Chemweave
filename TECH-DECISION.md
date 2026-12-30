@@ -8,11 +8,11 @@
 |---|---|---|
 | Drawing engine | TypeScript, drawing on an HTML canvas | Full control over every line and letter (ChemDraw's ACS 1996 look), and the same code runs on the desktop and in a browser. |
 | Desktop app | Tauri (a small Rust shell around the system's web view) | On Windows the web view is Microsoft WebView2, which is the same engine as Chrome, so the speeds below carry over. The Windows installer is under 4 MB with the chemistry engine included, unlike Electron, which ships a whole browser (100+ MB). |
-| Chemistry | RDKit (free, BSD licence) compiled to WebAssembly, running in a background worker | Formula, masses, R/S and E/Z, SMILES in and out. Running it off the drawing thread means drawing never waits for chemistry. |
+| Chemistry | RDKit (free, BSD license) compiled to WebAssembly, running in a background worker | Formula, masses, R/S and E/Z, SMILES in and out. Running it off the drawing thread means drawing never waits for chemistry. |
 | Files | CDXML read directly (ChemDraw's XML format) | Your existing files open as they are. |
 | Web version | Same code, published as a web page | Comes almost free; nothing in the desktop app is slowed down to allow it. |
 
-Licences of everything used so far: TypeScript (Apache-2.0), Vite (MIT), Vitest (MIT), Playwright (Apache-2.0, testing only), RDKit (BSD-3-Clause), Tauri (MIT/Apache-2.0). All free and open source.
+Licenses of everything used so far: TypeScript (Apache-2.0), Vite (MIT), Vitest (MIT), Playwright (Apache-2.0, testing only), RDKit (BSD-3-Clause), Tauri (MIT/Apache-2.0). All free and open source.
 
 ## Measured speed
 

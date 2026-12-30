@@ -151,6 +151,8 @@ function bothOf(base: Json, mine: Json, theirs: Json, room: number): Merged {
     if (isTurned(base, theirs) || kept.some((c, i) => i > 0 && c < kept[i - 1])) below.push('columns');
     // (where the file had the same done to its columns, they are under each other)
     else if (own && (isPlaced || n !== colCount(mine)) && own.cols.some((c, i) => c !== i && i < colCount(base))) below.push('shifted');
+    // (only the file got or lost a column, and no heading says which)
+    if (!heads(theirs) && !below.length && n !== colCount(base) && n !== colCount(mine)) below.push('count');
     for (const r of more) while (r.length < colCount(t)) r.push({ text: '' });
     const at = rowsOf(t).length;
     insertRows(t, more.map(() => at));
