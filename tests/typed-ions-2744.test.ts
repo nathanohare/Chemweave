@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { countElectrons } from '../src/chem/electrons';
 import { labelSmiles } from '../src/chem/expand';
-import { addNicknames, removeNickname } from '../src/chem/labels';
+import { addFileNicknames, addNicknames, removeNickname } from '../src/chem/labels';
 import { smilesMolfile, toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
 import { Editor } from '../src/editor/editor';
@@ -35,6 +35,13 @@ describe('an ion typed with its mass number and more than one charge', () => {
     ] as const) {
       const got = typed(text);
       expect([got.a.z, got.a.isotope, got.charge, got.a.label], text).toEqual([z, mass, charge, null]);
+    }
+  });
+
+  it('is not looked for in a count of hydrogens before the sign', () => {
+    // (ammonium and a methyl cation, labeled: nitrogen 7 and carbon 6, IUPAC Periodic Table of the Elements)
+    for (const [text, z, mass, label] of [['¹⁵NH4+', 7, 15, 'NH4+'], ['¹³CH3+', 6, 13, 'CH3+'], ['¹³CD3+', 6, 13, 'CD3+'], ['¹⁵ND4+', 7, 15, 'ND4+']] as const) {
+      expect([typed(text).a, typed(text).charge], text).toMatchObject([{ z, isotope: mass, label }, 1]);
     }
   });
 
@@ -76,6 +83,12 @@ describe('a person’s own abbreviation of a formyl on a metal', () => {
       expect(read[0], smiles).not.toContain('M  CHG');
       expect(read[0], smiles).toBe(read[1]);
     }
+    // (and one that an opened file brings)
+    removeNickname('PdX');
+    addFileNicknames({ PdX: '[Pd]C=O' });
+    const fromFile = new Doc();
+    fromFile.edit('Draw', () => { fromFile.addBond(fromFile.addAtom(-20, 0, 6).id, fromFile.addAtom(0, 0, 6, { label: 'PdX' }).id); });
+    expect(toMolfile(fromFile, fromFile.atoms.keys()).molblock).not.toContain('M  CHG');
     // (a carbon with no hydrogen left is still carbon monoxide's)
     addNicknames({ PdX: '[Pd]=C=O' });
     const doc = new Doc();

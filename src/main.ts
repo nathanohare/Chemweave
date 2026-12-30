@@ -21187,6 +21187,14 @@ async function descriptorName({ ex, r, polymer }: Pick<Awaited<ReturnType<typeof
   return s?.kind === 'found' ? s.name : null;
 }
 
+/** Why a structure that was weighed has nothing to attach of what is chosen to be shown. */
+function nothingToAttach(partial: boolean, show: readonly string[], nameFailed: boolean): string {
+  const turnOn = 'Turn on Formula under Attached descriptors in Edit ▸ Settings ▸ Analysis.';
+  if (partial) return `Part of the structure is undefined, so it has only a formula to attach. ${turnOn}`;
+  if (nameFailed) return 'Couldn\'t name that structure. Try Attach Descriptors again.';
+  if (show.length === 1 && show[0] === 'name') return `That structure has no systematic name to attach. ${turnOn}`;
+  return `None of the chosen descriptors has a value for that structure. ${turnOn}`;
+}
 /**
  * Chemistry > Attach Descriptors (and the Analysis panel's button): the formula and masses under
  * each structure, tied to it. They follow it, and are worked out again when it changes; the Style
@@ -21229,7 +21237,7 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
   const kept = frags.map((f) => new Set([...f].filter((id) => doc.atoms.has(id))));
   const gone = kept.filter((f) => !f.size).length;
   if (gone === frags.length) { flash(`The structure${gone === 1 ? ' was' : 's were'} deleted while the masses were being calculated, so nothing was attached.`, 6000); return; }
-  let undefinedOnly = false, nameless = false;
+  let nothing = '';
   doc.edit('Attach Descriptors', () => {
     kept.forEach((f, i) => {
       const r = weighedAll[i].r;
@@ -21237,7 +21245,7 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
       const adduct = adductSel.value;
       const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
       // (nothing to show: a structure with a group that could be anything has only its formula, and Formula is off; or only a name is asked for, and it has none)
-      if (!runs.some((x) => x.text.trim())) { if (r.partial) undefinedOnly = true; else nameless = true; return; }
+      if (!runs.some((x) => x.text.trim())) { nothing = nothingToAttach(!!r.partial, show, nameFailed.has(i)); return; }
       // (the engine, its link or the namer failed: the signature kept matches no structure, so the text is
       // worked out again rather than standing as the structure's with no name in it)
       const keep = weighedAll[i].r?.lookupFailed || nameFailed.has(i) ? { show, adduct, sig: `${sigs[i]}?` } : { show, adduct, sig: sigs[i] };
@@ -21246,7 +21254,7 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
       made.push(c.id);
     });
   });
-  if (!made.length) { flash(undefinedOnly ? 'Part of the structure is undefined, so it has only a formula to attach. Turn on Formula under Attached descriptors in Edit ▸ Settings ▸ Analysis.' : nameless ? 'That structure has no systematic name to attach. Turn on Formula under Attached descriptors in Edit ▸ Settings ▸ Analysis.' : 'Couldn\'t calculate the formula of that structure.', undefinedOnly || nameless ? 7000 : undefined); return; }
+  if (!made.length) { flash(nothing || 'Couldn\'t calculate the formula of that structure.', nothing ? 7000 : undefined); return; }
   editor.clearSelection();
   for (const id of made) editor.sel.captions.add(id);
   editor.changed();

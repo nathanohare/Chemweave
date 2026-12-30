@@ -1340,7 +1340,7 @@ export const NICKELATE = /^(?:\[(?=.*\]))?N(?:iPr|iBu)2(?:Me|Et|Ph|Bn|Cy|Cl|Br|I
 
 /** A label with its charge typed at its end, where that is what makes it such an ion of nickel ([NiBu2Me] given its − by the Charge tool: its text alone would be an amine's); else null. */
 export const nickelBeside = (a: { label?: string | null; charge?: number; group?: string }): string | null => {
-  const text = a.label && !a.group && Math.abs(a.charge ?? 0) === 1 ? `${a.label.trim()}${a.charge === 1 ? '+' : '−'}` : null;
+  const text = a.label && !a.group && !OWN_NAMES.has(a.label.trim()) && Math.abs(a.charge ?? 0) === 1 ? `${a.label.trim()}${a.charge === 1 ? '+' : '−'}` : null;
   return text && NICKELATE.test(text) ? text : null;
 };
 

@@ -54,4 +54,13 @@ describe('a name attached to a structure', () => {
     await got.again();
     expect(got.asked).toBe(1);
   });
+
+  it('says why there is nothing to attach', () => {
+    const at = main.indexOf('function nothingToAttach('), js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const why = new Function(`${js}; return nothingToAttach;`)() as (partial: boolean, show: string[], failed: boolean) => string;
+    expect(why(true, ['name'], false)).toContain('Part of the structure is undefined');
+    expect(why(false, ['name'], true)).toContain('Couldn\'t name');
+    expect(why(false, ['name'], false)).toContain('no systematic name');
+    expect(why(false, ['mz'], false)).toContain('None of the chosen descriptors');
+  });
 });

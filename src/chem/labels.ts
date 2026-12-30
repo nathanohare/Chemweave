@@ -6889,6 +6889,8 @@ export const withoutTypedCharge = (label: string): string => {
   return /^\[([^[\]]+)\]$/.exec(name)?.[1].trim() ?? name;
 };
 /** Whether a label is a name a person has defined, DMP for a group of their own, with a charge typed after it or none. */
+/** Whether a label is a custom abbreviation, the person's own or an opened file's, with or without a charge typed after it. */
+export const isAddedName = (label: string): boolean => [label.trim(), withoutTypedCharge(label)].some((n) => !!NICKNAMES[n] && !BUILT_IN.has(n));
 export const isOwnName = (label: string): boolean => isTheirs(label.trim()) || isTheirs(withoutTypedCharge(label));
 /** Whether a name a person has defined starts at this character of a label. */
 const ownNameAt = (label: string, at: number): boolean => !!NICK_NAMES.get(label[at])?.some((n) => isTheirs(n) && label.startsWith(n, at) && !/[a-z]/.test(label[at + n.length] ?? ''));
