@@ -316,7 +316,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
   const beside = standsBeside(A, named);
   const P = beside.size ? A.without(beside) : A;
 
-  let nmap: NodeMap;
+  let nmap: NodeMap, redrawn = false;
   if (cfg.exact && cfg.pairs) nmap = forced;
   else if (equiv) {
     // the pairs chosen by hand pin the search, so the rest of a symmetric molecule's pairing
@@ -332,7 +332,8 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
         iso = keep;
       }
     }
-    nmap = iso.size ? iso : keepWhole(P, B, matchNodes(P, B, forced), forced);
+    redrawn = iso.size > 0;
+    nmap = redrawn ? iso : keepWhole(P, B, matchNodes(P, B, forced), forced);
   } else if (tooManyToPair(P, B)) nmap = forced;
   else {
     // Four ways to pair, kept as candidates: position over the whole structure, position per
@@ -374,7 +375,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     nmap = unlessMoved(found, notCrossed(P, B, found, forced));
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
-  const large = !(cfg.exact && cfg.pairs) && (!equiv || !nmap.size) && tooManyToPair(P, B);
+  const large = !(cfg.exact && cfg.pairs) && !redrawn && tooManyToPair(P, B);
   return large ? { ...withMoves(cfg, A, B, nmap), large } : withMoves(cfg, A, B, nmap);
 }
 

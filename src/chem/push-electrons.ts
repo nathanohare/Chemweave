@@ -231,6 +231,19 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     if (hs.length !== 1 || src.length !== 2) return null;
     return k === 2 && arrows.some((o) => o !== r && ends.get(o)!.includes(hs[0])) ? src.find((id) => id !== hs[0])! : hs[0];
   };
+  /** The double bond `end`=`other` gives metal `t` its pair as a bond from `end`: what held it there before goes, a line to each of the two or one to their middle. */
+  const letGo = (t: Atom, end: Atom, other: Atom): void => {
+    if ((doc.bondBetween(end.id, other.id)?.order ?? 0) < 2) return;
+    // (a double bond on the metal by a line to each end, an alkene or part of an allyl: it is held by one end after)
+    const line = (a: Atom) => { const b = doc.bondBetween(a.id, t.id); return !!b && b.order === 1 && !outsideValence(b); };
+    if (line(end) && line(other)) {
+      slipped.set(key(end.id, t.id), 1);
+      slipped.set(key(other.id, t.id), 0);
+    }
+    // (or on it by one bond to the middle of the two)
+    const middle = doc.neighbors(t.id).find((c) => c.multi?.length === 2 && !c.variable && c.multi.includes(end.id) && c.multi.includes(other.id));
+    if (middle) slipped.set(key(middle.id, t.id), 0);
+  };
   for (const r of arrows) {
     const k = r.headStyle === 'full' ? 2 : 1;
     if (r.tailStyle !== 'none') { say('warning', 'A double-headed curved arrow doesn\'t show electron direction, so it was skipped.', { arrows: [r.id] }); continue; }
@@ -281,16 +294,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
         const hit = isMetalAtom(t) ? [x, y].filter((a) => arrows.some((o) => { const e = heads.get(o)!; return o !== r && o.tailStyle === 'none' && e.kind === 'atom' && e.id === a.id; })) : [];
         const end = hit.length === 1 ? (hit[0] === x ? y : x) : dist(x, t) <= dist(y, t) ? x : y;
         dest = { bond: [goes(r, k, src) ?? end.id, to.id] };
-        // (a double bond on the metal by a line to each end, an alkene or part of an allyl: it is held by one end after)
-        const line = (a: Atom) => { const b = doc.bondBetween(a.id, t.id); return !!b && b.order === 1 && !outsideValence(b); };
-        if (k === 2 && isMetalAtom(t) && dest.bond[0] === end.id && (doc.bondBetween(x.id, y.id)?.order ?? 0) >= 2 && line(x) && line(y)) {
-          slipped.set(key(end.id, t.id), 1);
-          slipped.set(key(end === x ? y.id : x.id, t.id), 0);
-        }
-        // (or on it by one bond to the middle of the two)
-        const middle = k === 2 && isMetalAtom(t) && dest.bond[0] === end.id && (doc.bondBetween(x.id, y.id)?.order ?? 0) >= 2
-          ? doc.neighbors(t.id).find((c) => c.multi?.length === 2 && !c.variable && c.multi.includes(x.id) && c.multi.includes(y.id)) : undefined;
-        if (middle) slipped.set(key(middle.id, t.id), 0);
+        if (k === 2 && isMetalAtom(t) && dest.bond[0] === end.id) letGo(t, end, end === x ? y : x);
       }
     } else {
       const pq = pairOf(doc, to);
@@ -304,6 +308,9 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       // (the gap from the boron of a B–H bond to a carbon: the hydrogen goes there all the same)
       const h = to.kind === 'gap' ? goes(r, k, src) : null, far = pq.find((id) => !src.includes(id));
       dest = { bond: h !== null && far !== undefined ? [h, far] : pq };
+      // (into the gap, or onto the line, between one end of a double bond and the metal that holds the two: as pointed at the metal)
+      const metal = far === undefined ? undefined : doc.atoms.get(far)!, near = pq.find((id) => src.includes(id));
+      if (k === 2 && h === null && from.kind !== 'atom' && metal && isMetalAtom(metal) && near !== undefined) letGo(metal, doc.atoms.get(near)!, doc.atoms.get(src.find((id) => id !== near)!)!);
     }
     const step: PushStep = { arrow: r.id, k, from, to };
     steps.push(step);

@@ -830,14 +830,14 @@ export class AnimateDialog {
 
   private async saveGif(): Promise<void> {
     this.pause();
+    // GIFs keep delays in hundredths of a second: count frames at the rate they will really play at
+    const keep = this.clip;
+    this.clip = this.makeClip(true);
+    const f = this.frames();
+    this.clip = keep;
+    // (before the file is asked for: a browser has emptied the one chosen by the time it is known, so nothing may be refused after)
+    if (!f) return;
     await saveCopy(withExtension(this.hooks.name(), 'gif'), GIF, async (target) => {
-      // GIFs keep delays in hundredths of a second: count frames at the rate they will really play at
-      const clip = this.makeClip(true);
-      const keep = this.clip;
-      this.clip = clip;
-      const f = this.frames();
-      this.clip = keep;
-      if (!f) return;
       this.say('Making the GIF…');
       const bytes = await encodeGif(f.n, paced((i) => f.at(i), tick), gifDelayMs(this.timing.fps), this.timing.loopGif ? 0 : null);
       if (await this.write(target, bytes, GIF)) this.say(`Saved ${target.name} (${f.w} × ${f.h}, ${(bytes.length / 1024).toFixed(0)} KB).`);
@@ -892,9 +892,9 @@ export class AnimateDialog {
     this.pause();
     if (!this.clip) return;
     const scale = this.timing.width / (this.clip.box.x2 - this.clip.box.x1);
-    const { w, h } = this.clip.size(scale);
+    const size = this.clip.size(scale), w = size.w + (size.w % 2), h = size.h + (size.h % 2);
     if (!this.canMake(w, h)) return;
-    if (!(await mp4Codec(w + (w % 2), h + (h % 2), this.clip.rate))) {
+    if (!(await mp4Codec(w, h, this.clip.rate))) {
       this.say('This computer can\'t make MP4 videos (it has no H.264 video encoder). Save a GIF instead; PowerPoint, Keynote and Word play those too.', true);
       return;
     }
@@ -959,28 +959,28 @@ export class AnimateDialog {
 
   private async savePngs(): Promise<void> {
     this.pause();
-    const d = this.d;
+    // (before the file is asked for, as for a GIF; and once it is chosen the frames are saved, even if this window is closed meanwhile)
+    const f = this.frames();
+    if (!f) return;
+    if (!(await new Promise<Blob | null>((r) => f.at(0).canvas.toBlob(r, 'image/png')))) { this.say('None of the frames could be made, so nothing was saved.', true); return; }
     await saveCopy(withExtension(this.hooks.name(), 'zip'), ZIP, async (target) => {
-      const f = this.frames();
-      if (!f) return;
       this.say('Making the frames…');
       const files: Record<string, [Uint8Array, { level: 0 }]> = {};
       const stem = this.hooks.name().replace(/\.[^.]+$/, '') || 'frame';
-      let bytesMade = 0;
+      let bytesMade = 0, full = false;
       for (let i = 0; i < f.n; i++) {
-        // (the window closed: nobody waits for them)
-        if (this.d !== d) return;
         const { canvas } = f.at(i);
         const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
         if (!blob) continue;
+        // (those that fit are saved: the file chosen is empty by now)
+        if (bytesMade + blob.size > MOST_ZIPPED) { full = true; break; }
         bytesMade += blob.size;
-        if (bytesMade > MOST_ZIPPED) { this.say(`The frames are more than ${MOST_ZIPPED / 2 ** 20} MB together, too many for one zip file. Choose a smaller width, fewer frames a second or a shorter time.`, true); return; }
         files[`${stem}_${String(i).padStart(4, '0')}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
       }
       const saved = Object.keys(files).length;
       if (!saved) { this.say('None of the frames could be made, so nothing was saved.', true); return; }
       const bytes = zipSync(files);
-      if (await this.write(target, bytes, ZIP)) this.say(framesSavedText(saved, f.n, target.name), saved < f.n);
+      if (await this.write(target, bytes, ZIP)) this.say(full ? `Saved the first ${saved} of ${f.n} frames in ${target.name}: all of them are more than ${MOST_ZIPPED / 2 ** 20} MB, too many for one zip file. Choose a smaller width, fewer frames a second or a shorter time.` : framesSavedText(saved, f.n, target.name), saved < f.n);
     });
   }
 

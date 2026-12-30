@@ -1037,7 +1037,9 @@ function crowding(room: number, L: number): (p: Vec[], q: Vec[]) => number {
     const grid = gridOf(q);
     for (const u of p) {
       const x = cell(u.x), y = cell(u.y), near: number[] = [];
-      for (let i = x - 1; i <= x + 1; i++) for (let j = y - 1; j <= y + 1; j++) for (const k of grid.get(`${i},${j}`) ?? []) near.push(k);
+      // (by steps from it: past 2^53 a cell's number plus one is itself, for a label far smaller than its place in the drawing, and each cell is looked in once)
+      const cells = new Set([-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => `${x + i},${y + j}`)));
+      for (const at of cells) for (const k of grid.get(at) ?? []) near.push(k);
       for (const k of near.sort((a, b) => a - b)) count(u, q[k]);
     }
     return c;
