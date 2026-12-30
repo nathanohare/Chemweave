@@ -14,6 +14,8 @@ export interface DocNavHost {
   text(): DocText | null;
   /** Which document is shown (anything that tells one from another), so what is kept for one isn't shown for the next. */
   file?(): unknown;
+  /** What the document's fields show on its pages as laid out now. */
+  fields?(): Map<number, string>;
   /** The paragraph the caret is in (the document's text). */
   caretPara(): number;
   /** Put the caret at the start of a paragraph and scroll it to the top. */
@@ -118,9 +120,16 @@ export class DocNav {
       if (this.unlit) { this.unlit = false; if (q.trim()) this.host.showFound(q); }
       // the words are looked for again only when the text changed (not for the caret moving)
       if (q.trim() && (t !== this.searchedT || q !== this.searchedQ)) { this.runSearch(false); return; }
-      if (t === this.shownT && file === this.shownFile && this.tab === this.shownTab) { this.markHere(); return; }
+      // (what a heading's fields show can change with the text as it is: pages laid out anew, another markup view)
+      if (t === this.shownT && file === this.shownFile && this.tab === this.shownTab && !(t && this.fieldsChanged(t))) { this.markHere(); return; }
       this.render();
     });
+  }
+
+  /** Whether a heading with fields in it reads otherwise than its row does. */
+  private fieldsChanged(t: DocText): boolean {
+    if (this.tab !== 'headings' || !this.heads.some((h) => h.words !== undefined)) return false;
+    return headingsOf(t, this.host.fields?.bind(this.host)).some((h, i) => h.text !== this.heads[i]?.text);
   }
 
   /** Only the caret moved: the heading it is under is marked, and nothing is built again. */
@@ -177,7 +186,7 @@ export class DocNav {
     this.shownTab = this.tab;
     if (!t) return;
     if (this.tab === 'results') { this.renderResults(); return; }
-    const heads = headingsOf(t);
+    const heads = headingsOf(t, this.host.fields?.bind(this.host));
     this.heads = heads;
     const keys = this.foldKeys(heads);
     const index = new Map(heads.map((h, k) => [h, k]));
