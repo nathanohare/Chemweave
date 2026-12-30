@@ -9,6 +9,7 @@
 
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error a plain JavaScript script
+import { TARGETS as APPLE } from '../scripts/check-apple.mjs';
 import { parseArgs, run } from '../scripts/retry.mjs';
 import { readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -699,5 +700,14 @@ const job = text('ci.yml').split(`\n  ${id}:\n`)[1].split('\n    steps:')[0];
     expect(merged).toEqual([{ name: 'KWin window check (after a merge)', runs: true }]);
     const onDraft = [...checks('ci.yml', { ...pr(true), base: 'main', head: 'staging' }), ...checks('linux-desktop.yml', { ...pr(true), base: 'main', head: 'staging' })].map((x) => x.name);
     for (const n of [...SLOW, 'KWin window check']) expect(onDraft, n).not.toContain(n);
+  });
+});
+
+describe('the iPad and Mac code on pull requests (rust.yml)', () => {
+  it('is checked for the systems scripts/check-apple.mjs checks, the one the iPad app is built for among them', () => {
+    const job = text('rust.yml').split('\n  apple-check:\n')[1] ?? '';
+    expect(/targets: (.*)/.exec(job)?.[1].split(',')).toEqual(APPLE);
+    expect(job).toContain('node scripts/check-apple.mjs');
+    expect(APPLE).toContain(/cargo build --lib --target (\S+)/.exec(text('ios.yml'))?.[1]);
   });
 });
