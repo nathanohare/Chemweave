@@ -9844,7 +9844,7 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   // (its temporary copy goes with the tab: the file may be private. One its program still holds open may stay, on Windows)
   // (nor does one with a save in it that the document didn't get)
   const last = lastSave(changed);
-  const discard = () => { if (dir && !last.missed()) void invoke('ole_object_folder_remove', { dir }).catch(() => { /* left for the system's own clean-up */ }); };
+  const discard = () => { if (dir) void (last.missed() ? invoke('ole_object_folder_keep', { dir }) : invoke('ole_object_folder_remove', { dir })).catch(() => { /* left for the system's own clean-up */ }); };
   try {
     dir = await invoke<string>('ole_object_folder');
     path = joinPath(dir, written.name);
@@ -9866,6 +9866,8 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
     // (as the tab or the window closes, in a box that waits: a message would go with the window)
     missed: (closing) => {
       last.miss();
+      // (at once: the app may be quit, or stop, before the tab closes)
+      void invoke('ole_object_folder_keep', { dir }).catch(() => { /* tidied away in a week, as before */ });
       const said = `The last changes to ${written.name} could not be brought into the document. They are in ${path}.`;
       return closing ? showError(said) : flash(said, 12000);
     },

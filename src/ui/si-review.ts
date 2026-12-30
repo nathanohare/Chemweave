@@ -8,7 +8,7 @@ import { MENTION, parseMarkup, type Run } from '../si/markup';
 import type { SiProject } from '../si/project';
 import type { LiveProject } from '../si/share/live';
 import { isSameComputer, type Reviewed, type ReviewStep } from '../si/share/session';
-import { markSeen, mergeSeen, readSeen, Reviewer, seenAll, takenOff, undoSteps, type ConflictCard, type DoneCard, type Remark, type ReviewCard, type Said, type Seen, type UpdateCard } from '../si/share/review';
+import { markSeen, mergeSeen, readSeen, Reviewer, foldSeen, seenAll, takenOff, undoSteps, type ConflictCard, type DoneCard, type Remark, type ReviewCard, type Said, type Seen, type UpdateCard } from '../si/share/review';
 import { ActGone, type Act } from '../si/journal';
 import { authorColour } from './comment-cards';
 import { paneEdge } from './pane-edge';
@@ -100,8 +100,12 @@ class Shared {
   constructor(readonly p: SiProject, readonly live: LiveProject, private readonly host: ReviewHost, before?: Seen) {
     this.seen = loadSeen(live, before);
     // (all of it seen: what was noted card by card is one count for each person again)
-    if (!this.cards.open.some((c) => c.type === 'update')) this.seen = seenAll(live.session.state);
-    this.keep();
+    if (!this.cards.open.some((c) => c.type === 'update')) {
+      this.seen = foldSeen(this.seen, live.session.state);
+      this.seenAt++;
+      // (written as it is: what is stored has just been read, and merged with it the cards would be back)
+      keepSeen(seenKey(live.session.historyId), this.seen);
+    } else this.keep();
   }
 
   /** What another window of the same project has marked as seen since, taken in here as well. */
