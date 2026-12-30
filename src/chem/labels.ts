@@ -1,6 +1,7 @@
 // Atom labels: reading label text ("OMe", "CO2Et", "NHBoc"), choosing which way it runs
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
+import { maxOf, minOf } from '../io/min-max';
 import { trimEndChars } from '../text/space-runs';
 import { chargeAsUsual, chargeDigitAt, isDiazoAnion, numberFirst, oneAtomsCharge, plainSigns, raisedCharge, severalAtoms, signLast } from './typed-charge';
 import { strangeMetalSalt } from './metal-charges';
@@ -551,9 +552,19 @@ const DT_FORMULA = (k: string): boolean => {
 };
 /** The names by their first character, so that a label isn't tried against every name at every letter of it (slow for a very long one). */
 const byFirstLetter = (names: string[]): Map<string, string[]> => { const m = new Map<string, string[]>(); for (const n of names) { const at = m.get(n[0]); if (at) at.push(n); else m.set(n[0], [n]); } return m; };
-const nickNames = () => byFirstLetter(Object.keys(NICKNAMES)
-  .filter((k) => !(/^[CNOSB][A-Z0-9]/.test(k) && formulaLike(k)) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k))
-  .sort((a, b) => b.length - a.length));
+const splitsLabels = (k: string): boolean => !(/^[CNOSB][A-Z0-9]/.test(k) && formulaLike(k)) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k);
+const nickNames = () => byFirstLetter(Object.keys(NICKNAMES).filter(splitsLabels).sort((a, b) => b.length - a.length));
+/** `names`, new ones, put among NICK_NAMES where nickNames would have them, after those as long: a file of thousands of names adds them one at a time. */
+const withNames = (names: readonly string[]): void => {
+  for (const k of names) {
+    if (!splitsLabels(k)) continue;
+    let at = NICK_NAMES.get(k[0]);
+    if (!at) NICK_NAMES.set(k[0], at = []);
+    let lo = 0, hi = at.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (at[m].length >= k.length) lo = m + 1; else hi = m; }
+    at.splice(lo, 0, k);
+  }
+};
 const GENERIC_NAMES = byFirstLetter([...GENERIC].sort((a, b) => b.length - a.length));
 let NICK_NAMES = nickNames();
 
@@ -663,7 +674,7 @@ export function groupBeyondText(a: { label?: string | null; group?: string }): s
 }
 
 function putNicknames(more: Record<string, string>, fromFile: boolean): { added: string[]; kept: string[] } {
-  const added: string[] = [], kept: string[] = [];
+  const added: string[] = [], kept: string[] = [], fresh: string[] = [];
   for (const [name, smi] of Object.entries(more)) {
     if (!name || BUILT_IN.has(name) || RESERVED.has(name) || typeof smi !== 'string' || !smi) continue;
     if (fromFile && onlyThisGroup(name, smi)) continue;
@@ -676,11 +687,12 @@ function putNicknames(more: Record<string, string>, fromFile: boolean): { added:
     // (the same name, group and source again, as a file gives on every atom that carries it: nothing changes)
     if (NICKNAMES[name] === smi && FROM_FILE.has(name) === fromFile) continue;
     if (fromFile) FROM_FILE.add(name); else { FROM_FILE.delete(name); ownName(name, true); }
+    if (!(name in NICKNAMES)) fresh.push(name);
     NICKNAMES[name] = smi;
     nickCache.delete(name);
     added.push(name);
   }
-  if (added.length) { NICK_NAMES = nickNames(); graphCache.clear(); linkReads.clear(); SAME_READING.clear(); nicknameVersion++; }
+  if (added.length) { withNames(fresh); graphCache.clear(); linkReads.clear(); SAME_READING.clear(); nicknameVersion++; }
   return { added, kept };
 }
 
@@ -1681,7 +1693,7 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
   // a centred label: the middle of its letters on the atom
   const centred = !!spec.centred && charge === undefined && runs.length && runs.every((r) => Math.abs(r.dy - runs[0].dy) < size);
   if (centred) {
-    const x1 = Math.min(...boxes.map((b) => b.x1)), x2 = Math.max(...boxes.map((b) => b.x2));
+    const x1 = minOf(boxes.map((b) => b.x1)), x2 = maxOf(boxes.map((b) => b.x2));
     const dx = -(x1 + x2) / 2;
     for (const r of runs) r.dx += dx;
     for (const b of boxes) { b.x1 += dx; b.x2 += dx; }
@@ -1841,7 +1853,7 @@ export const CHARGE_ROOM = 0.1;
  */
 function chargeAround(text: string, home: { x: number; dy: number }, boxes: Rect[], size: number, measure: Measure, touches: (p: { x: number; dy: number }) => boolean, rings: Vec[][] = []): { x: number; dy: number } | null {
   const ink = chargeInk(text, 0, 0, size * SUB_SCALE, measure);
-  const x1 = Math.min(...ink.map((r) => r.x1)), x2 = Math.max(...ink.map((r) => r.x2)), y1 = Math.min(...ink.map((r) => r.y1)), y2 = Math.max(...ink.map((r) => r.y2));
+  const x1 = minOf(ink.map((r) => r.x1)), x2 = maxOf(ink.map((r) => r.x2)), y1 = minOf(ink.map((r) => r.y1)), y2 = maxOf(ink.map((r) => r.y2));
   const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, half = (x2 - x1) / 2, gap = 0.1 * size;
   // (a minus takes some height too, or over a letter it would read as a bar on it)
   const tall = Math.max((y2 - y1) / 2, 0.3 * (x2 - x1));
@@ -1861,7 +1873,7 @@ function chargeAround(text: string, home: { x: number; dy: number }, boxes: Rect
     // beside the atom or below it only when no place above is clear, and then best at a corner
     let far = y < -0.2 * size ? Math.abs(k) : 100 + Math.abs(Math.atan2(v, Math.abs(c)) - Math.PI / 4) / step + (c < 0 ? 1 : 0);
     // (next to another letter it would read as that one's: H⁺)
-    const mine = Math.min(...own.map((b) => apart(b, x, y)));
+    const mine = minOf(own.map((b) => apart(b, x, y)));
     if (others.some((b) => apart(b, x, y) < mine + 0.05 * size)) far += 200;
     if (far < least - 1e-9) { least = far; best = p; }
   }
@@ -2868,6 +2880,15 @@ function countedLigand(items: Item[], i: number, metal: string, given: number): 
  * complex's charge where the text doesn't have it: the ligands are the same wherever the charge is written.
  */
 export function countedInBrackets(label: string, ext = 0, charge = 0): string {
+  try {
+    return bracketsCounted(label, ext, charge);
+  } catch (e) {
+    // (a label of thousands of atoms, ZrO(CH2)3000Me, is not read)
+    if (!(e instanceof TooBig)) throw e;
+    return label;
+  }
+}
+function bracketsCounted(label: string, ext: number, charge: number): string {
   if (label.length > MAX_LABEL_TEXT || !/[OS][^()]*\d|O(?:R|Ar)/.test(label)) return label;
   const items = groupItems(formulaGroups(tokenize(label))), read = items && metalAnions(items, ext, charge);
   if (!items || !read) return label;

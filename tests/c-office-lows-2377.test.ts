@@ -9,7 +9,7 @@ import { Deck } from '../src/deck/deck';
 import { badW14, W14_NS } from '../src/io/docx-base';
 import { newDocument } from '../src/document/document';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
-import { DAMAGED_KEPT } from '../src/io/kept-parts';
+import { NO_TYPES_NOTE } from '../src/io/kept-parts';
 import { runKept } from '../src/io/pptx-keep';
 import { readPptx } from '../src/io/pptx-read';
 import { writePptx } from '../src/io/pptx-write';
@@ -141,10 +141,10 @@ describe('what is said of an Office file\'s parts', () => {
   });
   it('a file with no list of its parts\' types says so', async () => {
     const got = await book(rel('s1', 'worksheet', 'worksheets/sheet1.xml'), false);
-    expect([got.warnings, got.book.sheets[0].value(0, 0)]).toEqual([[DAMAGED_KEPT], 7]);
-    expect((await readDocx(zip({ '_rels/.rels': rels(rel('r1', 'officeDocument', 'word/document.xml')), 'word/document.xml': `<w:document xmlns:w="${W}"><w:body><w:p><w:r><w:t>Text</w:t></w:r></w:p></w:body></w:document>` }))).warnings).toEqual([DAMAGED_KEPT]);
+    expect([got.warnings, got.book.sheets[0].value(0, 0)]).toEqual([[NO_TYPES_NOTE], 7]);
+    expect((await readDocx(zip({ '_rels/.rels': rels(rel('r1', 'officeDocument', 'word/document.xml')), 'word/document.xml': `<w:document xmlns:w="${W}"><w:body><w:p><w:r><w:t>Text</w:t></w:r></w:p></w:body></w:document>` }))).warnings).toEqual([NO_TYPES_NOTE]);
     const { '[Content_Types].xml': _, ...rest } = await deck();
-    expect(readPptx(zipSync(rest)).warnings).toEqual([DAMAGED_KEPT]);
+    expect(readPptx(zipSync(rest)).warnings).toEqual([NO_TYPES_NOTE]);
   });
   it('a link to slide data outside the file is not called missing', async () => {
     const f = await deck();

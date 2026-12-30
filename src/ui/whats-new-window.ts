@@ -5,7 +5,7 @@
 
 import { CHANGE_TYPES, UNDER_THE_HOOD, bundledVersions, groupChanges, listChanges, mergeVersions, plainText, publishedVersions, versionsSince, type Change, type ChangeGroup, type ChangeType, type VersionNotes } from '../whats-new';
 import { compareVersions } from '../updates';
-import { dragByHead, keepOnScreen } from './window-drag';
+import { dragByHead, keepOnScreen, listByRoom } from './window-drag';
 import { onFootChange } from './float-box';
 import { scrollToItem } from './motion';
 import { windowOpened } from './window-open';
@@ -222,6 +222,7 @@ export class WhatsNewWindow {
       e.stopPropagation();
     });
     dragByHead(head, d, LEAST_H);
+    listByRoom(d);
     document.body.append(d);
     // (once for the window's life: it is made again only if something took it off the page)
     if (!this.el) onFootChange(() => this.keepAboveBar());

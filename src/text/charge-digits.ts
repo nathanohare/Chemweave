@@ -273,6 +273,9 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
 /** An ion left as typed: its text, where its last digits and sign are, and whether it is of C, H, D and T alone. */
 interface Unsure { start: number; end: number; text: string; organic: boolean }
 
+/** Whether a formula is one metal's symbol and nothing else: a digit after it may count it, as in Rh2. */
+const loneMetal = (formula: string): boolean => elementNumber(formula) !== undefined && !NON_METALS.has(formula);
+
 /** What chargeDigitEdits changes, and the ions it leaves; nothing is said. */
 function readCharges(text: string, isUp: (i: number) => boolean, from = 0, to = text.length, isDown: (i: number) => boolean = () => false): { edits: FixEdit[]; unsure: Unsure[] } {
   const out: FixEdit[] = [], unsure: Unsure[] = [];
@@ -314,6 +317,8 @@ function readCharges(text: string, isUp: (i: number) => boolean, from = 0, to = 
       else if (NON_METALS.has(formula) || elementNumber(formula) === undefined) { leave(); continue; }
       else n = 1;
     } else continue;
+    // (inside a bracket that goes on after it, a count and a bond: [Rh2-(cod)2])
+    if (n && m[2] !== '+' && digits.length === 1 && loneMetal(text.slice(formulaStart(text, at), at)) && text[formulaStart(text, at) - 1] === '[' && /^[([]/.test(text.slice(sign + 1, sign + 2))) continue;
     if (n === 0 || /^0+$/.test(digits.slice(digits.length - n)) || digits[digits.length - n] === '0') continue;
     for (let i = sign - n; i < sign; i++) if (i >= from) raise(i);
     raise(sign);
