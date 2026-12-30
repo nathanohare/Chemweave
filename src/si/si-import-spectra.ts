@@ -14,6 +14,7 @@
 //
 // What can't be matched is listed (cid "") for the user to assign in the review window.
 
+import { maxOf, minOf } from '../io/min-max';
 import { readChemdrawObject } from '../io/chemdraw-object';
 import type { MolFacts } from './chem';
 import { peaks as reportPeaks } from './nmr';
@@ -529,15 +530,23 @@ function verticalAxis(lines: Line[]): Set<Line> {
   return out;
 }
 
+/** Whether two lines stand one under another: their left ends, right ends or middles at one place. */
+function inColumn(a: Line, b: Line): boolean {
+  const ends = (L: Line): [number, number] => [minOf(L.spans.map((s) => s.x0)), maxOf(L.spans.map((s) => s.x1))];
+  const [a0, a1] = ends(a), [b0, b1] = ends(b);
+  return Math.abs(a0 - b0) <= 2 || Math.abs(a1 - b1) <= 2 || Math.abs(a0 + a1 - b0 - b1) <= 4;
+}
+
 /**
  * Whether the only compound a page still names once an axis's numbers are left out may be one more of the same series:
  * compounds' labels 1, 2 and 3 as far apart as an axis's numbers, and the 4 beside them. The page then names none.
  * More than four numbers are an axis (a 2D spectrum's 1 to 8 ppm), and the label beside them names the spectrum.
  */
-function inSeries(cid: string, ticks: Set<Line>, ids: string[]): boolean {
+function inSeries(cid: string, ticks: Set<Line>, ids: string[], own: Line[]): boolean {
   const values = [...new Set([...ticks].map(linePlain))];
-  // ("4a" goes on after 1, 2 and 3 too)
-  const label = /^(\d+)[a-z]?$/.exec(cid);
+  // ("4a", "4aa", "4A" and "4a′" go on after 1, 2 and 3 too, where they stand under them)
+  const label = /^(\d+)([a-z]{0,3}['’′″]{0,2})$/i.exec(cid);
+  if (label?.[2] && !own.some((L) => [...ticks].some((t) => inColumn(L, t)))) return false;
   if (!label || !values.length || values.length > 4 || !values.every((v) => ids.includes(v))) return false;
   const all = values.map(Number).sort((a, b) => a - b);
   const step = Math.min(...all.slice(1).map((v, i) => v - all[i]));
@@ -598,7 +607,7 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
     const pageIds = new Set(lines.filter((L) => !numbers.has(L) && !ticks.has(L)).map((L) => idOfLine(L, ids)).filter(Boolean));
     // ("Compound 4" or "4 in CDCl3" is a label for certain, a bare 4 may be one of the row)
     const [only] = pageIds;
-    if (pageIds.size === 1 && inSeries(only, ticks, ids) && lines.every((L) => numbers.has(L) || ticks.has(L) || idOfLine(L, ids) !== only || linePlain(L) === only)) pageIds.clear();
+    if (pageIds.size === 1 && inSeries(only, ticks, ids, lines.filter((L) => !numbers.has(L) && !ticks.has(L) && idOfLine(L, ids) === only)) && lines.every((L) => numbers.has(L) || ticks.has(L) || idOfLine(L, ids) !== only || linePlain(L) === only)) pageIds.clear();
     // (page numbers and footers, not the spectrum's own axis, which on a full-page spectrum is as low)
     const around = new Set([before, after].flatMap((p) => (p ? p.lines.filter((L) => L.base > 0.9 * p.height).map((L) => stripDigits(linePlain(L))) : [])));
     const bottomText = lines.filter((L) => L.base > 0.9 * height);

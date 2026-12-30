@@ -483,9 +483,26 @@ export class SheetView {
 
   // ---------------------------------------------------------------- the workbook shown
 
+  /** A drag under way ends with nothing done: its button may be let go over another workbook. */
+  private dropDrag(): void {
+    const d = this.drag, p = this.sizePreview;
+    this.drag = null;
+    if (d && this.scroller.hasPointerCapture?.(d.pointer)) this.scroller.releasePointerCapture(d.pointer);
+    // a size shown while dragging goes back to what it was (nothing was recorded for it)
+    if (p && d && (d.kind === 'resize-col' || d.kind === 'resize-row')) {
+      const map = p.kind === 'col' ? this.sheet!.colWidths : this.sheet!.rowHeights;
+      if (d.orig === undefined) map.delete(p.index);
+      else map.set(p.index, d.orig);
+    }
+    this.sizePreview = this.splitPreview = this.breakPreview = this.chartPreview = this.objPreview = null;
+    this.autoDrag = null;
+    this.metricsKey = '';
+  }
+
   /** Show a workbook (a sheet tab came to the front), with its selection and scroll if kept. */
   show(wb: Workbook | null, state?: ViewState | null): void {
     this.cancelEdit();
+    this.dropDrag();
     this.finishRename();
     this.chartSel = null;
     this.objSel = null;
@@ -509,7 +526,6 @@ export class SheetView {
     this.extentRows = 200;
     this.extentCols = 40;
     this.revealed = { r: 0, c: 0 };
-    this.autoDrag = null;
     this.renderTabs();
     this.restoreScroll();
     this.render();
@@ -547,6 +563,7 @@ export class SheetView {
     this.commitEdit();
     // typing that broke its cell's rule stays until its alert is answered
     if (this.editing) return;
+    this.dropDrag();
     this.chartSel = null;
     this.saveScroll();
     wb.active = i;
@@ -4526,22 +4543,7 @@ export class SheetView {
   private onCancel(e: PointerEvent): void {
     const d = this.drag;
     if (!d || e.pointerId !== d.pointer) return;
-    this.drag = null;
-    if (this.scroller.hasPointerCapture?.(e.pointerId)) this.scroller.releasePointerCapture(e.pointerId);
-    // a size shown while dragging goes back to what it was (nothing was recorded for it)
-    const p = this.sizePreview;
-    if (p && (d.kind === 'resize-col' || d.kind === 'resize-row')) {
-      const map = p.kind === 'col' ? this.sheet!.colWidths : this.sheet!.rowHeights;
-      if (d.orig === undefined) map.delete(p.index);
-      else map.set(p.index, d.orig);
-    }
-    this.sizePreview = null;
-    this.autoDrag = null;
-    this.chartPreview = null;
-    this.objPreview = null;
-    this.breakPreview = null;
-    this.splitPreview = null;
-    this.metricsKey = '';
+    this.dropDrag();
     this.render();
   }
 

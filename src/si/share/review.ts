@@ -110,6 +110,11 @@ const own = (o: Record<string, number> | undefined, k: string): number => (o && 
 const seqOf = (id: string): number => Number(id.slice(id.lastIndexOf('.') + 1));
 const whoOf = (id: string): string => id.slice(0, id.lastIndexOf('.'));
 export const seenAll = (s: State): Seen => ({ base: { ...seenIn(s) }, cards: {} });
+/** The same marks with those of single cards that the counts for each person cover taken off, once there is nothing left to see: what another window has seen that has not come in here yet stays. */
+export function foldSeen(seen: Seen, s: State): Seen {
+  const { base } = mergeSeen({ base: seen.base, cards: {} }, seenAll(s));
+  return { base, cards: Object.fromEntries(Object.entries(seen.cards).filter(([, x]) => Object.keys(x).some((who) => own(x, who) > own(base, who)))) };
+}
 export const isSeen = (seen: Seen, card: string, e: Pick<Entry, 'id' | 'who'>): boolean => seqOf(e.id) <= Math.max(own(seen.base, e.who), own(Object.hasOwn(seen.cards, card) ? seen.cards[card] : undefined, e.who));
 /** Mark a card's entries as seen. */
 export function markSeen(seen: Seen, card: Pick<UpdateCard, 'id' | 'entries'>): void {
@@ -173,6 +178,13 @@ const COMPOUND: Record<string, string> = { id_override: 'Manual ID', fields: 'Fi
 
 /** The thing a register belongs to: one card's worth. */
 interface Place { id: string; owner: string; field: string; what: string }
+
+/** The versions of a register that were taken back (what takes one back comes after it: so from the last one). */
+function takenBack(l: readonly Ver[]): Set<Ver> {
+  const back = new Set<Ver>();
+  for (const v of [...l].reverse()) if (v.undo && !back.has(v)) back.add(v.undo);
+  return back;
+}
 
 export class Reviewer {
   readonly view: View;
@@ -334,10 +346,8 @@ export class Reviewer {
   }
   /** The last version made before the entry in this place that had not been taken back by then (nor what took it back been taken back…), and that `is` one looked for. */
   private stood(key: string, ord = Infinity, is: (value: string | null) => boolean = () => true): string | null {
-    const all = this.s.versions(key).filter((v) => v.ord < ord), back = new Map<Ver, boolean>();
-    // (what takes something back comes after it: so from the last one)
-    for (const v of [...all].reverse()) if (v.undo && !back.get(v)) back.set(v.undo, true);
-    return last(all, (v) => !v.undo && !back.get(v) && is(v.value))?.value ?? null;
+    const all = this.s.versions(key).filter((v) => v.ord < ord), back = takenBack(all);
+    return last(all, (v) => !v.undo && !back.has(v) && is(v.value))?.value ?? null;
   }
   /**
    * Whether a comment was resolved or opened again since the entry in this place, or deleted once it was resolved. A thread
@@ -385,8 +395,13 @@ export class Reviewer {
     const across = this.view.sorted((isRow ? parts?.col : parts?.row) ?? []), at = new Map(across.map((k, i) => [regOf(k)!.part, i])), of = (k: string): string => { const c = regOf(k)!; return (isRow ? c.col : c.part) ?? ''; };
     const open = new Set(this.s.conflicts.flatMap((c) => (c.state === 'open' && c.id.endsWith('|deleted') ? [...c.accept, ...c.reject].map((p) => p[0]) : [])));
     // (a column taken out in the same save as the row: the cell where they met is told with both)
-    const goneBy = (k: string): Entry | null => last(this.s.versions(k), (v) => !v.undo && v.value === null)?.entry ?? null, by = goneBy(key);
-    const shown = there.size ? l.filter((k) => { const i = at.get(of(k)); return i !== undefined && (there.has(across[i]) || open.has(across[i]) || (by !== null && goneBy(across[i]) === by)); }).sort((a, b) => at.get(of(a))! - at.get(of(b))!) : l;
+    // (or in one of the saves that took them out: someone else can have taken one of them out as well)
+    const goneBy = (k: string): Entry[] => {
+      const l = this.s.versions(k), back = takenBack(l), its = l.filter((v) => !v.undo && !back.has(v));
+      // (not one from before it was put in again)
+      return its.slice(its.map((v) => v.value !== null).lastIndexOf(true) + 1).flatMap((v) => (v.entry ? [v.entry] : []));
+    }, by = new Set(goneBy(key));
+    const shown = there.size ? l.filter((k) => { const i = at.get(of(k)); return i !== undefined && (there.has(across[i]) || open.has(across[i]) || goneBy(across[i]).some((e) => by.has(e))); }).sort((a, b) => at.get(of(a))! - at.get(of(b))!) : l;
     const own = whose === null ? null : this.s.view(whose), is = (v: string | null | undefined): v is string => typeof v === 'string' && v !== '-';
     return shown.flatMap((k) => { const v = own?.val(k); return is(v) ? v : this.stood(k, undefined, is) ?? []; });
   }
@@ -673,13 +688,13 @@ if (threads.has(thread)) continue;
     const onCard = (id: string): Remark[] => noted.flatMap((e) => (e.note!.on === id ? [{ by: e.by, at: e.at, text: e.note!.text }] : []));
     // (one written by an older Chemweave says only what it is about: it goes on the first card of that place, and on no other)
     const myNotes = noted.filter((e) => this.names.isMine(e) && !e.note!.on);
-    const left = new Set(myNotes);
-    const mineOn = (place: string, not?: Entry): Remark[] =>
-      myNotes.flatMap((e) => {
-        if (e === not || !left.has(e) || this.placeOfKeys(e.note!.about)?.id !== place) return [];
-        left.delete(e);
-        return [{ by: e.by, at: e.at, text: e.note!.text }];
-      });
+    const left = new Map<string, Entry[]>();
+    for (const e of myNotes) { const id = this.placeOfKeys(e.note!.about)?.id; if (id !== undefined) { const l = left.get(id); if (l) l.push(e); else left.set(id, [e]); } }
+    const mineOn = (place: string, not?: Entry): Remark[] => {
+      const its = left.get(place) ?? [];
+      left.set(place, its.filter((e) => e === not));
+      return its.flatMap((e) => (e === not ? [] : [{ by: e.by, at: e.at, text: e.note!.text }]));
+    };
     const inOrder = (l: Remark[]): Remark[] => l.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     for (const c of this.s.conflicts) {
       const d = c.decisions.at(-1);
