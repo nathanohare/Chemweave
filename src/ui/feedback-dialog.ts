@@ -366,15 +366,18 @@ export class FeedbackDialog {
     const done = (r: Sent, f: Feedback): void => {
       // (changed while it was being sent: that isn't in the report, so it is kept as a draft)
       const parts = ['title', 'details', 'steps'] as const;
-      const now = !gone && !swapped && !late() ? read() : null, moreExtra = !!now?.extra && now.extra !== f.extra ? now.extra : '', changed = !!now && (!!moreExtra || parts.some((k) => (now[k] ?? '').trim() !== (f[k] ?? '').trim()));
+      const now = !gone && !swapped && !late() ? read() : null, moreExtra = !!now && this.extra !== extraSent ? this.extra : '', changed = !!now && (!!moreExtra || parts.some((k) => (now[k] ?? '').trim() !== (f[k] ?? '').trim()));
       // (an earlier draft waits behind this report: what was typed is put after what it says)
-      const kept = held && this.held === held ? held.draft : null;
-      if (now && changed && kept) held!.draft = { ...kept, details: [kept.details.trim(), ...parts.map((k) => (now[k] ?? '').trim()), moreExtra.trim()].filter(Boolean).join('\n\n') };
+      const extraLines = new Set(extraSent.split('\n')), kept = held && this.held === held ? held.draft : null;
+      if (now && changed && kept) held!.draft = { ...kept, details: [kept.details.trim(), ...parts.map((k) => (now[k] ?? '').trim()).filter((t, i) => t !== (f[parts[i]] ?? '').trim()), (this.withExtra ? moreExtra.split('\n').filter((l) => !extraLines.has(l)).join('\n').trim() : '')].filter(Boolean).join('\n\n') };
       // (nor does an earlier draft for everyone take the text of a private one with it: it is private from now on)
       const nowPrivate = changed && !!kept && held!.visibility === 'public' && (r.visibility === 'private' || this.visibility === 'private');
       if (nowPrivate) held!.visibility = 'private';
       sent();
-      if (now && changed) this.draft = { kind: now.kind, title: now.title, details: now.details, steps: now.steps }, this.extra = moreExtra;
+      if (now && changed) {
+        this.draft = { kind: now.kind, title: now.title, details: now.details, steps: now.steps };
+        this.extra = moreExtra;
+      }
       for (const el of [...form.children]) if (el !== h) el.remove();
       const ok = document.createElement('p');
       ok.className = 'feedback-sent';
@@ -405,7 +408,7 @@ export class FeedbackDialog {
       shut.addEventListener('click', () => d.close());
       shut.focus();
     };
-    let sending = false;
+    let sending = false, extraSent = '';
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       if (sending) return;
@@ -414,6 +417,7 @@ export class FeedbackDialog {
       if (!relay) { openOnGitHub(f); return; }
       if (email.value.trim() && !email.checkValidity()) { say('Enter a valid email address.', true); email.focus(); return; }
       sending = true;
+      extraSent = this.extra;
       send.disabled = true;
       send.textContent = 'Sending…';
       say('');

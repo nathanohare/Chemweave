@@ -178,9 +178,10 @@ describe('how it stopped, and what it was doing', () => {
     expect((await begin()).found?.version).toBe('Version 0.9');
   });
   it('offers a report of a failure before the page had started, and not of one as it was closing', async () => {
-    const start = async (log: string | null) => {
+    const start = async (log: string | null, began?: number) => {
       const store = memoryStore(() => at);
       if (log) await putText(store, 'diagnostics/log.txt', log);
+      if (began) await putText(store, 'diagnostics/last-start.txt', String(began));
       await putText(store, 'diagnostics/shell-last.txt', `${at + 9_000} ${at}`);
       await putText(store, `diagnostics/stop-${at + 9_000}-1.txt`, 'app fault: 0xC0000005 in My Name.exe+0x10');
       const d = new Diagnostics({ store, markers: true, oneCopy: true, now: () => at + 60_000 });
@@ -189,13 +190,16 @@ describe('how it stopped, and what it was doing', () => {
     };
     expect(await start(null)).toContain('app fault: 0xC0000005 in the app+0x10');
     expect(await start(`=== Started ${stamp(at + 2_000)} ===`)).toBeNull();
+    // (by the clock's own count, whatever the headings say after a time zone change)
+    expect(await start(`=== Started ${stamp(at + 5 * 3_600_000)} ===`, at - 90_000)).toContain('app fault');
+    expect(await start(`=== Started ${stamp(at - 5 * 3_600_000)} ===`, at + 2_000)).toBeNull();
   });
   it('does not call a window whose browser process ended frozen, and finds its log in another time zone', async () => {
     const { closed } = await crashed({ 'shell-last.txt': `${at + 9 * FROZEN_MS} ${at - 1_000}`, [`stop-${at + 9_000}-0.txt`]: 'browser ended: crashed' });
     expect(closed!.frozen).toBeUndefined();
     const store = memoryStore(() => at);
     await putText(store, 'diagnostics/log.txt', `=== Started ${stamp(at - 5 * 3_600_000)} ===\nRangeError: too deep`);
-    await putText(store, 'diagnostics/sessions/a.json', JSON.stringify({ session: 'a', started: at, beat: at + 1 }));
+    await putText(store, 'diagnostics/sessions/a.json', JSON.stringify({ session: 'a', started: at, at: stamp(at - 5 * 3_600_000), beat: at + 1 }));
     expect((await new Diagnostics({ store, markers: true, oneCopy: true }).start())!.log).toContain('too deep');
   });
   it('writes the marker as a command starts, and never after closing', async () => {
@@ -234,6 +238,35 @@ describe('the report', () => {
     const r = errorReport(d, { entry: d.record('error', 'Error: Could not open My new route.cdxml') });
     expect(r.title).toBe('Error: Could not open ….cdxml');
     expect(r.extra).not.toContain('route');
+  });
+  it('leaves out a name on a later line of the message, wherever the text is cut', () => {
+    const d = new Diagnostics({ store: memoryStore() });
+    const r = errorReport(d, { entry: d.recordError(new Error(`No style "${'x '.repeat(700)}\nDesign code" is missing\nDesign`)) });
+    expect(`${r.title}\n${r.extra}`).not.toMatch(/Design|code/);
+  });
+  it('finds its log when the time zone changed while it ran', async () => {
+    const zone = process.env.TZ, store = memoryStore();
+    try {
+      process.env.TZ = 'America/New_York';
+      const d = new Diagnostics({ store, markers: true, oneCopy: true });
+      await d.start();
+      d.record('error', 'too deep');
+      await d.write();
+      process.env.TZ = 'America/Chicago';
+      d.did('save');
+      await new Promise((r) => setTimeout(r, 5));
+      expect((await new Diagnostics({ store, markers: true, oneCopy: true }).start())!.log).toContain('too deep');
+    } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+  });
+  it('leaves no marker behind when one is being written as the app closes', async () => {
+    const store = memoryStore(), put = store.put.bind(store);
+    const d = new Diagnostics({ store, markers: true });
+    await d.start();
+    store.put = async (key, data) => { if (key.includes('sessions/')) await new Promise((r) => setTimeout(r, 20)); return put(key, data); };
+    d.did('save');
+    await d.end();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(await store.list('diagnostics/sessions')).toEqual([]);
   });
   it('fills in a problem report with the error and the entries before it', async () => {
     const d = new Diagnostics({ store: memoryStore() });

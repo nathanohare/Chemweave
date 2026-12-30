@@ -32,18 +32,42 @@ describe('what a report leaves out', () => {
       'Could not open C:\\Users\\jdoe\\Process Design\\Project Code 48217.chemsi: access denied', 'Could not open ~/Process Design/Project Code 48217.chemsi', 'Could not open Process Design/Project Code 48217.chemsi',
       'Could not save Project Design Code 48217.cdxml', 'Cannot read /home/jdoe/Project Design', 'no folder Process Design/Code 48217 here', 'No sheet named "Project Design 48217"', 'No style ‘Project Design’',
       "No style 'Project Design'", "No style 'Project's Design'", 'bad text "Project\nDesign code 48217\nDesign" here', 'No style "Project Design', 'file://server/Process Design/a', '\\\\server\\Project Design\\a.xlsx gone',
-      'Could not copy a.cdxml to Project Design.cdxml',
-    ]) expect(forReport(t), t).not.toMatch(/Design|Project|Process|48217/);
-    expect(forReport('Project Code 48217')).toBe('Project Code …');
+      'Could not copy a.cdxml to Project Design.cdxml', 'Could not copy Process Design.chemsi to Project Code',
+      // every way of ending a file's name, and of quoting one
+      'Could not open Project Design.chemsi.', 'Project Code.chemsi.bak: access denied', 'could not rename project design.chemsi_old', 'Could not open Process Design.ppsx', 'Reaction Design Notes.key', 'Could not open Import Design.cdxml',
+      'No style »Process Design«', 'No style ”Process Design”', 'No style ’Process Design’', 'No style ‚Process Design‘', 'No style 「Process Design」', "No style 'Students' Design Project' here", 'bad "3" Design Project" here',
+      "Sheet 'Process\nDesign Project' is missing", 'Sheet ‘Process\nDesign Project’ is missing', '"Process\n    at a (b.js:1:2)\nDesign code"', 'No such file or directory: Process Design', 'No sheet called Process Design',
+      // small letters too, where a name shows
+      'Could not open project design.cdxml', 'Failed to find Design/a', 'Process Design: TypeError: x is not a function',
+    ]) expect(forReport(t), t).not.toMatch(/Design|Code|48217|project design/);
+    expect(forReport('Project Code 48217')).toBe('Project …');
     expect(forReport('Could not open C:\\Process Design\\Project Code 48217.chemsi: access denied')).toBe('Could not open ….chemsi: access denied');
+    expect(forReport("Version 0.1.0, thread 'main' panicked at C:\\\\Users\\\\jdoe\\\\src\\\\main.rs:12:5:\nindex out of range: the length is 3 but Design")).toBe('panicked at main.rs:12:5:\nindex out of range: the length is …');
+    // what looks like a step, a heading or a panic's place
+    expect(forReport('Failed\nDesign.Code@example.com/Project.js:1:2')).not.toMatch(/Design|Project/);
+    expect(forReport('=== Started 2026-01-05 12:00:00, Version Project Design 48217 ===')).not.toMatch(/Design|Project/);
+    expect(forReport('project design: Error: could not open C:\\x.chemsi')).not.toContain('design');
+    expect(forReport('=== Started 2026-01-05 12:00:00, Version design ===')).not.toContain('design');
+    expect(forReport('Could not open Office Settings.cdxml: access denied')).toBe('Could not open ….cdxml: access denied');
+    expect(forReport('panicked at src/lib.rs:4:5:\nDesign Project 48217')).toBe('panicked at lib.rs:4:5:\n…');
+    expect(forReport("Failed to execute 'writeText' on 'Clipboard': Project Design")).not.toMatch(/Project|Design/);
+    expect(() => forReport("Failed to execute 'writeText' on 'Clipboard': ".repeat(4000))).not.toThrow();
+    expect(forReport('app fault: 0xC0000005 in Project Design.dll+0x10')).not.toContain('Design');
+    // a log cut at its start, in the middle of a message
+    expect(forReport('Design code" is missing\n2026-01-05 12:00:00 ERROR could not save')).not.toContain('Design');
+    // messages known whole
+    for (const t of ['app fault: 0xC0000005 in ntdll.dll+0x10', 'app fault: 0xC0000005 in the app+0x1A2B', 'called `Option::unwrap()` on a `None` value', 'index out of bounds: the len is 3 but the index is 5',
+      'save: NotFoundError: A requested file or directory could not be found at the time an operation was processed.', 'This is not an Excel workbook (or it is damaged).', 'NMR prediction stopped unexpectedly.', 'SyntaxError: JSON Parse error: Unexpected EOF']) expect(forReport(t)).toBe(t);
+    expect(forReport("NotAllowedError: Failed to execute 'writeText' on 'Clipboard': Document is not focused.")).toContain("'writeText' on 'Clipboard'");
+    expect(forReport('RangeError: a\n    Editor/this.run/<@https://x.io/assets/main-a.js:1:2')).toContain('at Editor/this.run/< (main-a.js:1:2)');
     // (a quote with no end stops at the log's next line)
-    expect(forReport('No style "Project\n2026-01-05 12:00:00 ERROR RangeError: Invalid array length')).toBe('No style …\n2026-01-05 12:00:00 ERROR RangeError: Invalid array length');
+    expect(forReport('2026-01-05 11:59:59 ERROR No style "Project\n2026-01-05 12:00:00 ERROR RangeError: Invalid array length')).toBe('2026-01-05 11:59:59 ERROR No …\n2026-01-05 12:00:00 ERROR RangeError: Invalid array length');
   });
   it('keeps a name in the program\'s code only where the browser speaks of it, and never one read at the time', () => {
     for (const t of ["TypeError: Cannot read properties of undefined (reading 'mySecretKey')", "TypeError: Cannot set properties of undefined (setting 'c1ccccc1')", 'kinetics.secret is not a function TypeError', 'the TypeError in secret is not defined', "bad (evaluating 'secret.x') TypeError"]) {
       expect(forReport(t), t).not.toMatch(/secret|c1ccc/i);
     }
-    for (const t of ['Uncaught (in promise) TypeError: a.b is not iterable', 'open files: TypeError: this.x is not a function', 'ReferenceError: drawAll is not defined', "TypeError: Cannot read properties of undefined (reading 'fileName')", 'exit code 3221225477', 'HTTP 503', 'denied (os error 5)', '=== Started 2026-01-05 12:00:00, Web version (beta) ===']) expect(forReport(t)).toBe(t);
+    for (const t of ['Uncaught (in promise) TypeError: a.b is not iterable', 'open files: TypeError: this.x is not a function', 'ReferenceError: drawAll is not defined', "TypeError: Cannot read properties of undefined (reading 'fileName')", 'exit code 3221225477', 'HTTP 503', 'denied (os error 5)', 'failed to read/write: permission denied', "TypeError: Cannot read properties of undefined (reading '0')", '=== Started 2026-01-05 12:00:00, Web version (beta) ===']) expect(forReport(t)).toBe(t);
   });
   it('keeps what says where the fault is', () => {
     for (const t of [
@@ -54,9 +78,9 @@ describe('what a report leaves out', () => {
       '=== Started 2026-01-05 12:00:00, Version 0.1.0 beta ===',
       'RangeError: Invalid array length',
       'Unexpected end of input at position 1000',
-      'RuntimeError: memory access out of bounds'.replace('bounds', 'range'),
+      'RuntimeError: memory access out of bounds',
     ]) expect(forReport(t)).toBe(t);
-    expect(forReport("thread 'main' panicked at src/lib.rs:4:5:")).toContain('panicked at …lib.rs:4:5');
+    expect(forReport("thread 'main' panicked at src/lib.rs:4:5:")).toBe('panicked at lib.rs:4:5:');
     // the page's address goes, the place stays, as each browser writes it
     expect(forReport('    at new Drawing (http://tauri.localhost/assets/main-abc.js:1:2)')).toBe('    at Drawing (main-abc.js:1:2)');
     expect(forReport('at async http://tauri.localhost/assets/main.js:10:20')).toBe('    at (function) (main.js:10:20)');
@@ -64,7 +88,7 @@ describe('what a report leaves out', () => {
   });
   it('is quick on a long line of anything', () => {
     const t = performance.now();
-    for (const piece of ['a', '(', "'", 'a.', '1', '…, ', 'at x', 'reading ', '/a', '"', 'a.pdf ', 'open ', 'a: ', '‘']) forReport(piece.repeat(50_000));
+    for (const piece of ['a', '(', "'", 'a.', '1', '…, ', 'at x', 'reading ', '/a', '"', 'a.pdf ', 'open ', 'a: ', '‘', ':', '/·', '. ', '1 ', 'at x (']) forReport(piece.repeat(50_000));
     expect(performance.now() - t).toBeLessThan(5000);
   });
   it('keeps a command\'s own name and nothing given to it', () => {

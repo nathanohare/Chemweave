@@ -3,7 +3,7 @@
 //! part of a problem report. Nothing is sent anywhere, and no note holds a file's name, a path or
 //! anything from a document: only what kind of stop it was, and numbers.
 //!
-//! - "stop-<time>.txt": the page's process ended or stopped answering, Windows was closing, or
+//! - "stop-<time>-<n>.txt": the page's process ended or stopped answering, Windows was closing, or
 //!   the app's own code hit a fault (the exception's number, and where in which module).
 //! - "shell.txt": when the app itself (not the page) was last running, every half minute, and when it
 //!   started. The page keeps a time of its own, so the two together tell a frozen page from an app that ended.
@@ -377,6 +377,10 @@ mod imp {
 
     /// The file name (never the folder) of the module holding an address, and where it starts.
     fn module_at(at: usize) -> (String, usize) {
+        // (a call through nothing: Windows would take address 0 for the app itself)
+        if at == 0 {
+            return ("unknown".into(), 0);
+        }
         let mut m = HMODULE::default();
         let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
         if unsafe { GetModuleHandleExW(flags, windows::core::PCWSTR(at as *const u16), &mut m) }.is_err() {

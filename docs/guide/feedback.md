@@ -35,7 +35,7 @@ If the desktop app closed unexpectedly last time, the next start says so in a no
 - the names of the last commands you ran, such as *clean-up* or *paste*, and how long before the end each one was;
 - the errors Chemweave noted in that session.
 
-An error message can repeat what you typed or opened. So a report keeps only words Chemweave knows from its own error messages, the kind of error and the place in the program, and puts "…" for everything else: anything in quotes, file and folder names, structures, names you gave things and text from your files. **Help ▸ Copy Diagnostics** does the same. Your drawings and documents are never included. Click **Show them** to read the details, and change or delete anything there, before you send them.
+An error message can repeat what you typed or opened. So a report keeps the kind of error, the place in the program and the start of the message, as far as its words are ones error messages are written in, and puts "…" for the rest: file and folder names, structures, names you gave things and text from your files. **Help ▸ Copy Diagnostics** does the same. Your drawings and documents are never included. Click **Show them** to read the details, and change or delete anything there, before you send them.
 
 Chemweave keeps a small error log **on your computer only**, and never sends it anywhere automatically. File paths in it have your user name replaced with `~`.
 

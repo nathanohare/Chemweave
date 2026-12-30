@@ -148,7 +148,8 @@ export function joinTails(texts: readonly string[], max: number): string {
   return list.map((t) => tail(t, most)).filter(Boolean).join('\n');
 }
 
-interface Marker { session: string; started: number; beat: number; version: string; state?: AppState; commands?: { id: string; at: number }[] }
+/** `at`: when it started as its log's heading has it (the computer's time zone may change before it is read). */
+interface Marker { session: string; started: number; at?: string; beat: number; version: string; state?: AppState; commands?: { id: string; at: number }[] }
 
 /** A marker's state: short words and numbers, whatever else the file holds. */
 function readState(v: unknown): AppState | undefined {
@@ -168,14 +169,8 @@ function readCommands(v: unknown): Marker['commands'] {
 }
 
 /** A session's part of a log, without its heading: from "=== Started <time>" to the next heading. */
-function sessionPart(log: string, started: number): string {
-  let at = log.lastIndexOf(`=== Started ${stamp(started)}`);
-  // (the computer's time zone has changed since: the same time, some quarter hours off)
-  if (at < 0) for (const m of log.matchAll(/^=== Started (\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)/gm)) {
-    const [y, mo, d, h, mi, s] = m.slice(1).map(Number);
-    const off = Math.abs(new Date(y, mo - 1, d, h, mi, s).getTime() - Math.floor(started / 1000) * 1000);
-    if (off <= 26 * 3_600_000 && off % 900_000 === 0) at = m.index;
-  }
+function sessionPart(log: string, started: string): string {
+  const at = log.lastIndexOf(`=== Started ${started}`);
   // (a long log keeps only its end: with its heading gone, the newest session's is what comes before any other)
   if (at < 0) return /^=== /m.test(log) ? '' : log.trim();
   const from = log.indexOf('\n', at);
@@ -188,7 +183,7 @@ function parseMarker(text: string | null): Marker | null {
   if (!text) return null;
   try {
     const o = JSON.parse(text) as Partial<Marker>;
-    return typeof o.beat === 'number' ? { session: String(o.session ?? ''), started: Number(o.started) || o.beat, beat: o.beat, version: String(o.version ?? ''), state: readState(o.state), commands: readCommands(o.commands) } : null;
+    return typeof o.beat === 'number' ? { session: String(o.session ?? ''), started: Number(o.started) || o.beat, at: typeof o.at === 'string' ? o.at.slice(0, 19) : undefined, beat: o.beat, version: String(o.version ?? ''), state: readState(o.state), commands: readCommands(o.commands) } : null;
   } catch { return null; }
 }
 
@@ -218,6 +213,8 @@ export function logOptions(where: { app: boolean; iPad: boolean }): Pick<Diagnos
   return { markers: where.app && !where.iPad, oneCopy: where.app };
 }
 
+/** When the last session started: the clock's own count, as a log's headings change with the time zone. */
+const LAST_START = `${FOLDER}/last-start.txt`;
 /** What the desktop app notes when it or its page failed. */
 const FAILED = /^(?:page ended|browser ended|app fault)/;
 
@@ -228,6 +225,8 @@ export class Diagnostics {
   private earlier = '';
   readonly session: string;
   readonly started: number;
+  /** That time as the log's heading and the marker have it: worked out once, as the time zone may change while it runs. */
+  private readonly startedAt: string;
   private readonly now: () => number;
   private writeTimer: ReturnType<typeof setTimeout> | null = null;
   private beatTimer: ReturnType<typeof setInterval> | null = null;
@@ -251,6 +250,7 @@ export class Diagnostics {
   constructor(private opts: DiagnosticsOptions) {
     this.now = opts.now ?? Date.now;
     this.started = this.now();
+    this.startedAt = stamp(this.started);
     this.session = keyPart(`${this.started.toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
     this.version = opts.version ?? '';
   }
@@ -317,7 +317,7 @@ export class Diagnostics {
   }
 
   private sessionHeader(): string {
-    return `=== Started ${stamp(this.started)}${this.version ? `, ${this.version}` : ''} ===`;
+    return `=== Started ${this.startedAt}${this.version ? `, ${this.version}` : ''} ===`;
   }
 
   /** This session's log as text. */
@@ -357,10 +357,18 @@ export class Diagnostics {
     try { await putText(this.opts.store, key, tail(this.logText(), MAX_LOG_CHARS + 50_000)); return true; } catch { return false; /* nowhere to keep it: the log stays in memory */ }
   }
 
-  private async writeMarker(state?: AppState): Promise<void> {
+  /** The markers being written (each begun at once, as a command may hang the page): closing waits for them, or one could land after it is taken away. */
+  private readonly marking = new Set<Promise<void>>();
+  private writeMarker(state?: AppState): Promise<void> {
+    const put = this.putMarker(state);
+    this.marking.add(put);
+    void put.finally(() => this.marking.delete(put));
+    return put;
+  }
+  private async putMarker(state?: AppState): Promise<void> {
     if (this.ended) return;
     if (!state) { try { state = this.lastState = this.opts.state?.(); } catch { /* the page is still starting: the time alone */ } }
-    const m: Marker = { session: this.session, started: this.started, beat: this.now(), version: this.version, state, commands: this.commands };
+    const m: Marker = { session: this.session, started: this.started, at: this.startedAt, beat: this.now(), version: this.version, state, commands: this.commands };
     try { await putText(this.opts.store, `${SESSIONS}/${this.session}.json`, JSON.stringify(m)); } catch { /* as above */ }
   }
 
@@ -377,7 +385,9 @@ export class Diagnostics {
         let b: Uint8Array | null;
         try { b = await getChecked(store, `${FOLDER}/${e.name}`); } catch { continue; } // (kept until it can be read)
         const text = b ? new TextDecoder().decode(b).trim() : '';
-        if (stop) { if (text) notes.push({ time: Number(stop[1]), n: Number(stop[2]), text: text.slice(0, 300) }); }
+        if (stop) { if (text) notes.push({ time: Number(stop[1]), n: Number(stop[2]), 
+          // (a library's name says whose fault it was; a program's is the app's own, which may have been renamed)
+          text: text.slice(0, 300).replace(/ in [^\\/]*\.exe\+/i, ' in the app+') }); }
         else if (/^\d+ \d+$/.test(text)) { const [on, from] = text.split(' ').map(Number); shell = { on, from }; }
         await store.remove(`${FOLDER}/${e.name}`);
       }
@@ -399,7 +409,7 @@ export class Diagnostics {
     } catch { this.earlier = ''; this.unread = true; }
     const { texts, gone: beside } = await this.sideLogs();
     this.loaded = true;
-    let found: UnexpectedClose | null = null;
+    let found: UnexpectedClose | null = null, heading = '';
     const stops = await this.stopNotes();
     // what the Rust side wrote when it panicked
     const panics: { time: number; text: string }[] = [];
@@ -428,7 +438,7 @@ export class Diagnostics {
           const beat = m?.beat ?? e.modified;
           if (!this.opts.oneCopy && now - beat < STALE_MS) continue; // another copy of the app, still running
           await store.remove(key);
-          if (!found || beat > found.beat) found = {
+          if (!found || beat > found.beat) heading = m?.at || stamp(m?.started ?? beat), found = {
             started: m?.started ?? beat, beat, version: m?.version ?? '', panics: [], state: m?.state,
             commands: m?.commands?.map((c) => ({ id: c.id, ago: Math.max(0, Math.round((beat - c.at) / 1000)) })),
           };
@@ -441,17 +451,23 @@ export class Diagnostics {
       found.panics = panics.map((p) => p.text);
       last += `\n${panics.map((p) => `${stamp(p.time)} ERROR (desktop app) ${p.text}`).join('\n')}`;
     }
-    // (the app or its page failed before the page had written its first marker)
-    // (not one that failed as it was closing: the log then has a session of that run)
-    const run = stops.shell?.from, headings = [...this.earlier.matchAll(/^=== Started ([\d-]{10} [\d:]{8})/gm)];
-    if (run && stops.notes.some((n) => FAILED.test(n.text)) && !headings.some((h) => h[1] >= stamp(run))) {
-      found ??= { started: Math.min(run, stops.notes[0].time), beat: stops.notes[stops.notes.length - 1].time, version: '', panics: [] };
+    // (the app failed before its page had started: not one that failed as it was closing, whose page had)
+    const run = stops.shell?.from;
+    let began = 0;
+    if (this.opts.markers) {
+      try { began = Number(new TextDecoder().decode(await getChecked(store, LAST_START) ?? new Uint8Array())) || 0; } catch { began = Infinity; /* unknown: nothing is offered */ }
+      try { await putText(store, LAST_START, String(this.started)); } catch { /* nowhere to keep it */ }
+    }
+    // (an earlier version kept no such time: its headings tell)
+    const started = began || [this.earlier, ...texts].some((t) => [...t.matchAll(/^=== Started ([\d-]{10} [\d:]{8})/gm)].some((h) => h[1] >= stamp(run ?? 0)));
+    if (run && !this.unread && stops.notes.some((n) => FAILED.test(n.text)) && !(typeof started === 'number' ? started >= run : started)) {
+      found ??= { started: Math.min(run, stops.notes[0].time), beat: Math.max(stops.shell!.on, stops.notes[stops.notes.length - 1].time), version: '', panics: [] };
     }
     let byWindows = false;
     if (stops.notes.length) last += `\n${stops.notes.map((n) => `${stamp(n.time)} NOTE (desktop app) ${n.text}`).join('\n')}`;
     if (found) {
       // (kept beside the main log, when that one couldn't be read)
-      for (const t of [this.earlier, ...texts]) found.log ||= sessionPart(t, found.started);
+      for (const t of [this.earlier, ...texts]) if (heading) found.log ||= sessionPart(t, heading);
       const from = found.started;
       const said = found.stops = stops.notes.filter((n) => n.time >= from).map((n) => n.text);
       // the page went quiet long before the app did. (Not one that ended, nor a hidden window's, whose timers the
@@ -517,6 +533,7 @@ export class Diagnostics {
     if (this.markerTimer) { clearTimeout(this.markerTimer); this.markerTimer = null; }
     await this.write();
     if (this.opts.markers) {
+      await Promise.all(this.marking);
       try { await this.opts.store.remove(`${SESSIONS}/${this.session}.json`); } catch { /* it will look like a crash next time; harmless */ }
     }
   }
@@ -530,19 +547,18 @@ export function errorReport(d: Diagnostics, about: { entry?: LogEntry; closed?: 
   if (about.closed) {
     const c = about.closed;
     const lines = [`Stopped without closing; last heard from at ${stamp(c.beat)} (started ${stamp(c.started)}${c.version ? `, ${c.version}` : ''}).`];
-    // (a library's name says whose fault it was; a program's is the app's own, which may have been renamed)
-    for (const t of c.stops ?? []) lines.push(`Noted by the desktop app: ${t.replace(/ in [^\\/]*\.exe\+/i, ' in the app+')}.`);
+    for (const t of c.stops ?? []) lines.push(`Noted by the desktop app: ${t}.`);
     if (c.frozen) lines.push(`The window had stopped answering: the app went on for ${shortTime(c.frozen / 1000)} after it.`);
     const state = Object.entries(c.state ?? {});
     if (state.length) lines.push(`At that time: ${state.map(([k, v]) => `${k} ${v}`).join(', ')}.`);
     if (c.commands?.length) lines.push(`Last commands: ${c.commands.map((x) => `${x.id} (${shortTime(x.ago)} before)`).join(', ')}.`);
-    for (const p of c.panics) lines.push('', forReport(tail(p, 1500)));
-    if (c.log) lines.push('', 'Log of that session:', forReport(tail(c.log, 2500)));
+    for (const p of c.panics) lines.push('', tail(forReport(p), 1500));
+    if (c.log) lines.push('', 'Log of that session:', tail(forReport(c.log), 2500));
     return { title: pageCrashed(c) ? 'Chemweave’s window crashed' : 'Chemweave closed unexpectedly', extra: lines.join('\n') };
   }
   const e = about.entry;
-  const msg = forReport(e?.message.split('\n')[0] ?? '').replace(/^(?:Uncaught )?Error:\s*/, '') || 'Error';
-  return { title: `Error: ${msg.length > 80 ? `${cutAt(msg, 79)}…` : msg}`, extra: forReport(d.reportText(2500, e)) };
+  const msg = forReport(e?.message ?? '').split('\n')[0].replace(/^(?:Uncaught )?Error:\s*/, '') || 'Error';
+  return { title: `Error: ${msg.length > 80 ? `${cutAt(msg, 79)}…` : msg}`, extra: tail(forReport(d.reportText(Infinity, e)), 2500) };
 }
 
 /** A length of time in seconds, in short words. */
