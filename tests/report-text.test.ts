@@ -43,6 +43,10 @@ describe('what a report leaves out', () => {
     expect(forReport('Project Code 48217')).toBe('Project …');
     expect(forReport('Could not open C:\\Process Design\\Project Code 48217.chemsi: access denied')).toBe('Could not open ….chemsi: access denied');
     expect(forReport("Version 0.1.0, thread 'main' panicked at C:\\\\Users\\\\jdoe\\\\src\\\\main.rs:12:5:\nindex out of range: the length is 3 but Design")).toBe('panicked at main.rs:12:5:\nindex out of range: the length is …');
+    // a name in small letters, after the word that says one comes, or one read at the time
+    expect(forReport('no sheet called project data')).toBe('no sheet called …');
+    expect(forReport('Compound code 12345')).toBe('Compound code …');
+    expect(forReport("TypeError: Cannot read properties of undefined (reading 'project')")).not.toContain('project');
     // what looks like a step, a heading or a panic's place
     expect(forReport('Failed\nDesign.Code@example.com/Project.js:1:2')).not.toMatch(/Design|Project/);
     expect(forReport('=== Started 2026-01-05 12:00:00, Version Project Design 48217 ===')).not.toMatch(/Design|Project/);
@@ -67,7 +71,7 @@ describe('what a report leaves out', () => {
     for (const t of ["TypeError: Cannot read properties of undefined (reading 'mySecretKey')", "TypeError: Cannot set properties of undefined (setting 'c1ccccc1')", 'kinetics.secret is not a function TypeError', 'the TypeError in secret is not defined', "bad (evaluating 'secret.x') TypeError"]) {
       expect(forReport(t), t).not.toMatch(/secret|c1ccc/i);
     }
-    for (const t of ['Uncaught (in promise) TypeError: a.b is not iterable', 'open files: TypeError: this.x is not a function', 'ReferenceError: drawAll is not defined', "TypeError: Cannot read properties of undefined (reading 'fileName')", 'exit code 3221225477', 'HTTP 503', 'denied (os error 5)', 'failed to read/write: permission denied', "TypeError: Cannot read properties of undefined (reading '0')", '=== Started 2026-01-05 12:00:00, Web version (beta) ===']) expect(forReport(t)).toBe(t);
+    for (const t of ['Uncaught (in promise) TypeError: a.b is not iterable', 'open files: TypeError: this.x is not a function', 'ReferenceError: drawAll is not defined', "TypeError: Cannot read properties of undefined (reading 'dataset')", 'exit code 3221225477', 'HTTP 503', 'denied (os error 5)', 'failed to read/write: permission denied', "TypeError: Cannot read properties of undefined (reading '0')", '=== Started 2026-01-05 12:00:00, Web version (beta) ===']) expect(forReport(t)).toBe(t);
   });
   it('keeps what says where the fault is', () => {
     for (const t of [

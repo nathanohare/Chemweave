@@ -102,6 +102,10 @@ const KIND = /^((?:Uncaught |\(in promise\) )*)((?:[A-Za-z]{1,30})?(?:Error|Exce
 const SPOKEN = /^(?:([a-z_$][\w$.]{0,60} is not (?:a function|defined|iterable|a constructor))(?![\w$])|((?:undefined|null) is not (?:an object|a function) \(evaluating '[a-z_$][\w$.]{0,60}'\)))/;
 /** The property it was reading or setting: that is the name as it was then, which can be one a person gave. */
 const PROPERTY = /^(Cannot (?:read|set) propert(?:y|ies) of (?:undefined|null) \((?:reading|setting) ')([^']{1,60})('\))/;
+/** The commonest of the program's own, which say nothing if they are a person's. */
+const PROPERTIES = new Set('0 1 2 id x y z w h r width height length size type kind value get set has map keys values push style classList dataset children parentElement atoms bonds cells rows columns items pages slides shapes doc target next then'.split(' '));
+/** What comes after one of these is a name. */
+const CALLS = /^(?:called|named)$/i;
 /** The end of a message that says why, in fixed words. */
 const WHY = /(?:: (?:(?:access|permission)(?: is)? denied|no such file or directory)\.?| is not valid JSON| \(os error \d{1,5}\))$/i;
 
@@ -133,6 +137,7 @@ function unnamed(text: string, first: boolean): string {
         : KINDS.test(word) || (CAPITALS.test(word) && (!named || /^(?:JSON|SMILES|Parse|I)$/.test(word))) || ((first || word === word.toLowerCase()) && (named ? LEAD.has(word.toLowerCase()) : WORDS.has(plain)));
       if (!mine) break;
       first = false;
+      if (CALLS.test(word)) { at = PIECE.lastIndex; break; }
     }
     at = PIECE.lastIndex;
   }
@@ -162,8 +167,7 @@ function message(line: string, first = true): string {
     if (spoken) return `${before}${spoken[0]}${rest.length > spoken[0].length ? ' …' : ''}`;
     const property = PROPERTY.exec(rest);
     if (property) {
-      const words = property[2].split(/(?=[A-Z])|[_$.]/).filter(Boolean);
-      const own = /^(?:[a-z_$]|\d{1,3}$)/.test(property[2]) && words.every((w) => /^\d{1,3}$/.test(w) || WORDS.has(w.toLowerCase()));
+      const own = PROPERTIES.has(property[2]);
       return `${before}${property[1]}${own ? property[2] : '…'}${property[3]}${rest.length > property[0].length ? ' …' : ''}`;
     }
   }
