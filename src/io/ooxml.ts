@@ -630,7 +630,9 @@ export class PackageReader {
       throw e;
     }
     if (doc) {
-      for (const r of Array.from(doc.getElementsByTagNameNS(NS.rels, 'Relationship'))) {
+      // (the elements gone through one after another: the command line's page takes a time for a list of n of them that grows with n × n)
+      for (const r of kids(doc.documentElement, 'Relationship')) {
+        if (r.namespaceURI !== NS.rels) continue;
         const external = r.getAttribute('TargetMode') === 'External';
         const target = r.getAttribute('Target') ?? '';
         m.set(r.getAttribute('Id') ?? '', { type: r.getAttribute('Type') ?? '', target: external ? target : this.named(resolvePath(from || 'x', target)), external });
