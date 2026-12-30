@@ -542,7 +542,9 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   }
   // (a pyridine is named as the label has it, NC5H5, though the reading writes it (py))
   const pyridine = /\((NC5H5|C5H5N)\)/.exec(label), typed = typedNames(label);
-  if (!NICKNAMES[label]) label = metalFormula(wholeComplex(label) ?? label);
+  // (an amine with its group first, PtCl3PhNH2−, is one or a phenyl and an amide by the metal's charge, so the label is spelled with it, as for its structure)
+  const signs = q && Math.abs(q) <= 3 && /N(?:H2|H?(?:Me|Et)2?)$/.test(label) ? `${['', '', '²', '³'][Math.abs(q)]}${q > 0 ? '+' : '-'}` : '';
+  if (!NICKNAMES[label]) label = metalFormula((wholeComplex(label) ?? label) + signs).slice(0, signs ? -signs.length : undefined);
   if (pyridine && !NICKNAMES[label]) label = label.replace(/\(py\)/g, pyridine[0]);
   const first = groupsFirst(label);
   // (each in brackets: the Me3 of Me3Pt(C2H4)I is not on the I it comes after)
