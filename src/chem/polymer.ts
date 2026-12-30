@@ -94,6 +94,8 @@ function bondsAcross(doc: Doc, s: Shape): Across {
   for (const b of doc.bondsNear({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, Math.hypot(x2 - x1, y2 - y1) / 2 + 1)) {
     const u = doc.atoms.get(b.a1)!, v = doc.atoms.get(b.a2)!;
     if ((u.x < x1 && v.x < x1) || (u.x > x2 && v.x > x2) || (u.y < y1 && v.y < y1) || (u.y > y2 && v.y > y2) || !crosses(u, v, p, q)) continue;
+    // (a hidden one is not seen to run through a bracket that shows)
+    if (!isHidden(s) && (isHidden(u) || isHidden(v))) continue;
     bonds.add(b.id);
     if (!memo.roots.has(b.a1)) for (const id of doc.fragmentOf(b.a1)) memo.roots.set(id, b.a1);
     structures.add(memo.roots.get(b.a1)!);
@@ -336,6 +338,8 @@ export function unpairedRepeats(doc: Doc): Shape[] {
 /** What the Warnings panel and the Analysis panel say about a bracket of unpairedRepeats. */
 export function unpairedRepeatText(s: Shape): string {
   const t = (s.repeat ?? '').trim();
+  // (one marked ‡, • or 2+ repeats nothing: it has no count to miss, but its charge)
+  if (ionLabel(t)) return `The bracket labeled ${t} has no partner facing it${isStateLabel(t) ? '' : ', so its charge isn\'t counted'}.`;
   return `The repeat bracket labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t} has no partner facing it, so it isn't counted.`;
 }
 
