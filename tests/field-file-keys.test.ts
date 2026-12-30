@@ -5,6 +5,7 @@
 // text typed on the drawing, through one handler (editor/field-keys.ts).
 
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_KEYS } from '../src/editor/keymap';
 import { FIELD_FILE_KEYS, fieldFileCommand, fieldKeyHandler, fileKeyAction, isTypingField, type FieldKeyMode } from '../src/editor/field-keys';
 import { threadCard, type ThreadActions } from '../src/ui/comment-cards';
 import { OutlineView } from '../src/ui/outline-view';
@@ -164,5 +165,13 @@ describe('the window\'s handler for the file keys (what is typed goes in first)'
     expect(fileKeyAction('Ctrl+N', null, look)).toBe('command new');
     expect(fileKeyAction('Ctrl+S', 'sheet', look)).toBe('command save');
     expect(fileKeyAction('Ctrl+D', 'sheet', look)).toBeNull();
+  });
+
+  it('in the File view, the keys that paste into, edit or zoom what is behind it do nothing', () => {
+    const look = (ctx: FieldKeyMode | 'command', c: string) => DEFAULT_KEYS[ctx][c];
+    for (const mode of [null, 'slides', 'sheet', 'document'] as const) {
+      expect(['Ctrl+V', 'Ctrl+X', 'Ctrl+C', 'Ctrl+Z', 'Ctrl+Y', 'Ctrl+A', 'Ctrl+Alt+P', 'Ctrl+J', 'Ctrl+=', 'Ctrl+ArrowLeft'].map((c) => fileKeyAction(c, mode, look))).toEqual(Array(10).fill(null));
+      expect(['Ctrl+S', 'Ctrl+P', 'Ctrl+W', 'Ctrl+,', 'Ctrl+Alt+='].map((c) => fileKeyAction(c, mode, look))).toEqual(['command save', 'command print', 'command close-tab', 'command preferences', 'command ui-scale-in']);
+    }
   });
 });

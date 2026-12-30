@@ -1,0 +1,1 @@
+Fixed: App and Settings: Ctrl+V in the File view, or on a button or blank part of a document's Find and Replace bar, no longer pastes into the document, sheet or drawing behind it. Other keys that edit or zoom what is behind the File view do nothing there either.

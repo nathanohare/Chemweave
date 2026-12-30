@@ -4,10 +4,15 @@
 // not in a document's text or a sheet's cells, whose own keys already send them (Excel ignores
 // Ctrl+S while a cell is being typed in).
 
-import { chordOf } from './keymap';
+import { chordOf, DEFAULT_KEYS } from './keymap';
 
 /** The commands the file keys run from a text box. */
 export const FIELD_FILE_KEYS: ReadonlySet<string> = new Set(['save', 'save-as', 'open', 'new', 'new-slides', 'new-document', 'new-sheet', 'print', 'close-tab', 'next-tab', 'prev-tab', 'autosave']);
+
+/** The commands of keys for anywhere that a key runs from the File view too: the file's, and those of the app's window. */
+const FILE_VIEW_KEYS: ReadonlySet<string> = new Set([...FIELD_FILE_KEYS, 'command-search', 'assistant', 'help-here', 'focus-view', 'preferences', 'next-region', 'prev-region', 'fold-side', 'inspect-element', 'annotate-window', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset']);
+/** The others that have a key at first: they paste into, edit or show what is behind the File view. */
+const BEHIND_FILE_VIEW: ReadonlySet<string> = new Set(Object.values(DEFAULT_KEYS.command).filter((a) => a.startsWith('command ') && !FILE_VIEW_KEYS.has(a.slice(8))));
 
 /** Places whose text boxes keep the file keys to themselves (or send them on their own). */
 const NOT_FROM = 'dialog, .menu, .menu-wrap, #backstage, #sheet-pane, .doc-input';
@@ -51,11 +56,12 @@ export function fieldFileCommand(target: EventTarget | null, chord: string | nul
 /** The key maps of the files that have one of their own, before the keys for anywhere. */
 export type FieldKeyMode = 'slides' | 'sheet' | 'document';
 
-/** The action a chord runs in the File view or a text box: a file command from the showing file's own keys, else the one for anywhere. */
+/** The action a chord runs in the File view or a text box: a file command from the showing file's own keys, else the one for anywhere, unless it is for what is behind the view (Paste, Undo, the arrows). */
 export function fileKeyAction(chord: string, mode: FieldKeyMode | null, lookup: (ctx: FieldKeyMode | 'command', chord: string) => string | undefined | null): string | null {
   const own = mode ? lookup(mode, chord) : null;
   if (own?.startsWith('command ') && FIELD_FILE_KEYS.has(own.slice(8))) return own;
-  return lookup('command', chord) ?? null;
+  const any = lookup('command', chord) ?? null;
+  return any && BEHIND_FILE_VIEW.has(any) ? null : any;
 }
 
 /** Text boxes left alone when a tab is left: a window's, the File page's, and a document's text, which its own mode puts away. */
