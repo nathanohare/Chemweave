@@ -18,7 +18,7 @@ import {
   type PivotTable, type PivotFn, type ShowAs, type PivotValueField, type PivotSource,
   fieldItems, hiddenList, hidesItem, itemKey, newPivotId, valueCaption, valueNames,
 } from '../sheet/pivot';
-import { isTableOnSheet, reportOf, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
+import { isTableOnSheet, reportOf, sheetName, sourceRange, blockValues, headsWrong, tooLarge } from '../sheet/pivot-sheet';
 import { sourceOf, hiddenItems } from '../sheet/pivot';
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -77,7 +77,8 @@ export function readDataTable(f: Element): DataTable | null {
 /** The records a PivotTable reads, and where Excel is told they are. */
 function sourceFor(wb: Workbook, s: Sheet, pt: PivotTable): { src: PivotSource; xml: string; end?: number } | null {
   const at = sourceRange(wb, pt.source, s);
-  if (typeof at === 'string') return null;
+  // (too large to read, as here: the parts it came with are kept)
+  if (typeof at === 'string' || tooLarge(at.sheet, at.range) || headsWrong(at.sheet, at.range)) return null;
   const src = sourceOf(blockValues(at.sheet, at.range));
   if (typeof src === 'string') return null;
   const text = pt.source.trim().replace(/^=/, '');
