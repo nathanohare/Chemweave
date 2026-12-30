@@ -1101,7 +1101,7 @@ function contract(mol: FMol, groups: SupGroup[], ours = false, placed = true): F
     const was = mol.atoms[head];
     // (an M  SAL naming an atom the file doesn't have: no group; review of PR #1074)
     if (!was || g.atoms.some((k) => !mol.atoms[k])) continue;
-    const headOpt = crossing.length ? head : undefined;
+    const headOpt = crossing.length && !onlyToMetal(mol.atoms, g.atoms, head, crossing) ? head : undefined;
     // (a label written here with the drawn atom's own isotope or radical, a ¹⁸O OMe, has them on its
     // first atom, which the label's text doesn't say: matched without them, and given back below. Null:
     // not this label. The head swapped for its bare copy and put back, not the whole atom list copied
@@ -1248,6 +1248,15 @@ function bent(mol: FMol, b: FBond, ...others: (readonly FBond[])[]): boolean {
     return Math.abs((n.x - o.x) * dy - (n.y - o.y) * dx) / (l * e) > 0.05;
   });
   return off(b.a, p) && off(b.b, q);
+}
+
+/**
+ * Whether a group is joined only by lone pairs to its one metal, the N of a pyridine to COMn(CO)5: the writer puts them on the metal
+ * wherever the label has it, so the group may be its label joined at another atom than its first. `at`: the group's place in the bonds, when it isn't `head`.
+ */
+function onlyToMetal(atoms: readonly FAtom[], group: readonly number[], head: number, crossing: readonly FBond[], at = head): boolean {
+  const metal = (k: number) => isMetal(elementNumber(atoms[k]?.sym ?? '') ?? 0);
+  return metal(head) && crossing.every((b) => b.dative && b.b === at) && group.every((k) => k === head || !metal(k));
 }
 
 /**
@@ -1999,7 +2008,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     // A group whose head atom has an isotope or radical the label's text doesn't say, a 13CO2, is
     // matched without them and the label given them in a file written here, which writes the label
     // so, as contract does for a molfile's group: another program's 13C group stays drawn out)
-    const hd = crossing.length ? head : undefined;
+    const hd = crossing.length && !onlyToMetal(child.atoms, childIds0, head, crossing, i) ? head : undefined;
     const matched = (rd: MiniGraph, e: number): Pick<FAtom, 'iso' | 'rad'> | null => {
       // (counted first, as the comparison goes through the group's bonds for each placeholder: the
       // label's group has the label's bonds, one for each hydrogen drawn as an atom and at most one
