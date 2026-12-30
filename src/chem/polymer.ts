@@ -4,7 +4,7 @@
 // are worked out from where things are drawn, so moving atoms in or out changes the unit.
 
 import { Doc, isMetalAtom, isWedge, outsideValence, type Shape, type Bond, type BondDisplay } from '../model';
-import type { Vec } from '../geom';
+import type { Rect, Vec } from '../geom';
 import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '../geom';
 import { labelGraph } from './labels';
 import { det3, type V3 } from './perspective';
@@ -94,6 +94,8 @@ function bondsAcross(doc: Doc, s: Shape): Across {
   for (const b of doc.bondsNear({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, Math.hypot(x2 - x1, y2 - y1) / 2 + 1)) {
     const u = doc.atoms.get(b.a1)!, v = doc.atoms.get(b.a2)!;
     if ((u.x < x1 && v.x < x1) || (u.x > x2 && v.x > x2) || (u.y < y1 && v.y < y1) || (u.y > y2 && v.y > y2) || !crosses(u, v, p, q)) continue;
+    // (a hidden one is not seen to run through a bracket that shows)
+    if (!isHidden(s) && (isHidden(u) || isHidden(v))) continue;
     bonds.add(b.id);
     if (!memo.roots.has(b.a1)) for (const id of doc.fragmentOf(b.a1)) memo.roots.set(id, b.a1);
     structures.add(memo.roots.get(b.a1)!);
@@ -336,6 +338,8 @@ export function unpairedRepeats(doc: Doc): Shape[] {
 /** What the Warnings panel and the Analysis panel say about a bracket of unpairedRepeats. */
 export function unpairedRepeatText(s: Shape): string {
   const t = (s.repeat ?? '').trim();
+  // (one marked ‡, • or 2+ repeats nothing: it has no count to miss, but its charge)
+  if (ionLabel(t)) return `The bracket labeled ${t} has no partner facing it${isStateLabel(t) ? '' : ', so its charge isn\'t counted'}.`;
   return `The repeat bracket labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t} has no partner facing it, so it isn't counted.`;
 }
 
@@ -467,6 +471,10 @@ export function groupsRound(groups: readonly RepeatGroup[], p: Vec): RepeatGroup
   const own = inmost.reduce((a, b) => (far(b) < far(a) ? b : a));
   return at.filter((g) => g === own || holds(g, own));
 }
+
+/** How many of a text with this box a structure with these groups stands for: one for each unit of the numbered groups round its middle. */
+export const timesIn = (groups: readonly RepeatGroup[], b: Rect): number =>
+  (groups.length ? groupsRound(groups, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }).reduce((n, g) => n * (g.count ?? 1), 1) : 1);
 
 /** Where a bracket's label goes: by its lower end, outside the brackets. Returns the text's left baseline point. */
 export function repeatLabelPlace(s: Shape, size: number, width: number): Vec {

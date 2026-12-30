@@ -50,7 +50,7 @@ import { cmdSel, htmlText } from './ui/escape';
 import { QUICK_ACCESS_FROM, buttonFor, buttonsFor, commandAt, commandOf, onDropArrow, setCommandTip, under } from './ui/command-button';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
-import { Doc, Atom, Bond, carryStereo, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction } from './model';
+import { fileOrderShown, Doc, Atom, Bond, carryStereo, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { addInk } from './editor/stacking';
 import { Editor, TOOLS, typedElement, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
@@ -161,13 +161,13 @@ import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
-import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, firstSlideNumber } from './deck/deck';
+import { pageFills, Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, firstSlideNumber } from './deck/deck';
 import { bulletEdits, enterOnBullet, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
 import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
 import type { TextFormat } from './text/format';
 import { shapeMathPicture, changedMathBox, shapeMathSize } from './deck/equation';
-import { solid } from './deck/background';
+import { backgroundColour, solid } from './deck/background';
 import { applyPictureFormat, pictureFormat } from './ui/picture-dialog';
 import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
 import { deckDrawings, deckIssues } from './deck/deck-checks';
@@ -7822,6 +7822,11 @@ function enterTab(tab: Tab, opened: boolean): void {
 
 /** The slide's background, logo, number and footer, drawn under its drawing. */
 const slidePage = {
+  fills: () => { const d = deckNow(); return d?.current ? pageFills(d.page(d.index)) : []; },
+  ground: () => {
+    const d = deckNow(), p = d?.current && d.page(d.index), bg = p && slideBackground(p.master, p.layout, p.own);
+    return bg?.kind === 'gradient' && bg.stops.length ? bg.stops.map((s) => backgroundColour({ ...bg, stops: [s] })) : undefined;
+  },
   draw(ctx: CanvasRenderingContext2D): void {
     const d = deckNow();
     if (!d?.current) return;
@@ -22774,7 +22779,7 @@ function bondMenu(): MenuItem[] {
   if (!bonds.length) return [];
   const all = (f: (b: Bond) => boolean) => bonds.every(f);
   const as = (order: number, display: BondDisplay, label: string): MenuItem =>
-    ({ cmd: `bond-as:${order}:${display}`, label, checked: all((b) => b.order === order && b.display === display) });
+    ({ cmd: `bond-as:${order}:${display}`, label, checked: all((b) => b.order === order && b.display === display && !(b.fileOrder && fileOrderShown(b.fileOrder) === b.order)) });
   const doubles = all((b) => b.order === 2 && b.display !== 'wavy');
   return [
     { label: 'Single', items: [

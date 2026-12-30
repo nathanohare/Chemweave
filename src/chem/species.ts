@@ -1232,9 +1232,11 @@ function drawnCharges(doc: Doc, atoms: Iterable<number>): Map<number, number> {
 }
 
 /** A structure's charge with each unit of its numbered repeat groups counted (the one drawn, where it has none), else a polymer unit's; 0 where they cancel. */
-export function chargeWithRepeats(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[]): number {
+export function chargeWithRepeats(doc: Doc, atoms: Iterable<number>, given: readonly RepeatGroup[] | (() => readonly RepeatGroup[])): number {
   const q = drawnCharges(doc, atoms);
   if (!q.size) return 0;
+  // (found only where something is charged)
+  const groups = typeof given === 'function' ? given() : given;
   let open = 0;
   for (const g of groups) {
     let unit = 0;

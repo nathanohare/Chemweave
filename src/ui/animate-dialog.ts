@@ -12,7 +12,7 @@ import { frame, framesSavedText, type FrameOptions } from '../morph/frame';
 import { paintFrame, framesBox } from '../morph/paint';
 import type { MScene } from '../morph/scene';
 import { atomNumbers, readMapping, writeMapping, MappingFileError } from '../morph/numbers';
-import { resolve, MappingError, type Mapping } from '../morph/mapping';
+import { resolve, standsBeside, usedAtoms, MappingError, type Mapping } from '../morph/mapping';
 import { TurnError } from '../morph/rotate';
 import { configOf, flatFit, keptText, solidTurn } from '../morph/clip';
 import { encodeGif } from '../morph/gif';
@@ -38,9 +38,15 @@ export function keepMorph(hooks: AnimateHooks, plan: Plan, i: number, m: MorphSt
   // (an atom of a structure beside the redrawn one is itself in both groups: its pair with itself is not one to keep)
   const pairs = m?.pairs?.filter(([a, b]) => a !== b);
   const kept = m && pairs ? { ...m, pairs } : m;
-  // (the structure before the sign holds the step before's pairing when that was a turn step too: not taken off)
-  const holdsEarlier = i > 0 && plan.arrows[i - 1] === null && keepsMorph(plan, i - 1);
-  doc.edit('Animation Pairing', () => setTurnMorph(doc, turnedAtoms(plan, i), kept, holdsEarlier ? [] : plan.groups[i].filter((id) => !plan.groups[i + 1].includes(id))));
+  // (the structure before the sign holds the pairing of another turn step that ends on it, the one before or a turn back to it later: not taken off)
+  const start = new Set(plan.groups[i]);
+  const holdsOther = plan.arrows.some((a, j) => j !== i && a === null && keepsMorph(plan, j) && turnedAtoms(plan, j).some((id) => start.has(id)));
+  doc.edit('Animation Pairing', () => setTurnMorph(doc, turnedAtoms(plan, i), kept, holdsOther ? [] : plan.groups[i].filter((id) => !plan.groups[i + 1].includes(id)), plan.groups[i]));
+}
+
+/** Puts the pairings of the turn steps as the drawing has them now in `morphs`: one can follow from another (a turn back over its sign). */
+export function readTurns(doc: Doc, plan: Plan, morphs: (MorphStep | undefined)[]): void {
+  plan.arrows.forEach((a, i) => { if (a === null && keepsMorph(plan, i)) morphs[i] = savedMorph(doc, plan, i); });
 }
 
 /**
@@ -497,7 +503,7 @@ export class AnimateDialog {
     let hover: { side: 'A' | 'B'; key: string } | null = null;
     const pane = this.pairPane;
     pane.replaceChildren();
-    const introText = 'Click an atom on the left, then its match on the right; click a paired atom again to unpair it. Unpaired atoms are matched automatically unless you check the box. Red bonds break, green bonds form. Blue: your pairs; gray: automatic; orange: unmatched.';
+    const introText = 'Click an atom on the left, then its match on the right; click a paired atom again to unpair it. Unpaired atoms are matched automatically unless you check the box. Red bonds break, green bonds form. Blue: your pairs; gray: automatic; orange: unmatched; light gray: a by-product that fades out.';
     const row = el('div', 'animate-pair-canvases');
     const cA = el('canvas', 'animate-pair-canvas');
     const cB = el('canvas', 'animate-pair-canvas');
@@ -578,7 +584,7 @@ export class AnimateDialog {
      * measured again. Throws MappingError (the pairing doesn't fit) or TurnError (the turn can't be
      * measured with it); anything else is a fault, not the pairing's, and is not caught here.
      */
-    const measure = (mm: MorphStep): { B: MScene; map: Mapping; opt: FrameOptions; flat?: string } => {
+    const measure = (mm: MorphStep): { B: MScene; map: Mapping; opt: FrameOptions; flat?: string; left?: string[] } => {
       if (base.solid) {
         const Bd = base.solid.Bdrawn;
         try {
@@ -604,6 +610,7 @@ export class AnimateDialog {
       try {
         const got = measure(current());
         B = got.B; map = got.map; opt = got.opt;
+        if (got.left?.length) err.textContent = `${got.left.join(' ')} A turn measured in 3-D uses only the pairs.`;
         if (got.flat !== undefined) err.textContent = unmeasured(got.flat, !!m.pairs?.length, ', so the atoms move across the page instead');
       } catch (e) {
         const say = problem(e);
@@ -627,6 +634,7 @@ export class AnimateDialog {
       const unA = new Set(sm.unpairedStart), unB = new Set(sm.unpairedProduct);
       const mine = forced();
       const mineB = new Set(mine.values());
+      const fades = standsBeside(A, usedAtoms(A, map));
       for (const side of ['A', 'B'] as const) {
         const v = views[side];
         const sc = side === 'A' ? A : B;
@@ -668,8 +676,8 @@ export class AnimateDialog {
           if ((side === 'A' ? unA : unB).has(key)) ring(ctx, p, r, 'rgba(235, 130, 0, 0.9)');
           if (pending === key && side === 'A') ring(ctx, p, r * 1.5, 'rgba(40, 90, 220, 1)');
           if (lit) ring(ctx, p, r * 1.5, 'rgba(120, 60, 200, 0.9)');
-          // numbers: orange with no partner, blue for a pair you chose, grey for one matched automatically
-          ctx.fillStyle = (side === 'A' ? unA : unB).has(key) ? 'rgba(235, 130, 0, 1)' : (side === 'A' ? mine.has(key) : mineB.has(key)) ? 'rgba(40, 90, 220, 1)' : 'rgba(110, 110, 110, 1)';
+          // numbers: orange with no partner, blue for a pair you chose, gray for one matched automatically, light gray for one of a by-product that stands beside the step
+          ctx.fillStyle = (side === 'A' ? unA : unB).has(key) ? 'rgba(235, 130, 0, 1)' : (side === 'A' ? mine.has(key) : mineB.has(key)) ? 'rgba(40, 90, 220, 1)' : side === 'A' && fades.has(key) ? 'rgba(155, 155, 155, 1)' : 'rgba(110, 110, 110, 1)';
           ctx.fillText(nn(Number(key)), p.x + r * 0.9, p.y - r * 1.1);
         }
       }
@@ -736,6 +744,7 @@ export class AnimateDialog {
       const empty = !mm.pairs?.length && !mm.shifts?.length && !mm.slides?.length;
       this.morphs[i] = empty ? undefined : mm;
       keepMorph(this.hooks, this.plan, i, this.morphs[i]);
+      readTurns(this.hooks.doc(), this.plan, this.morphs);
       leave();
       this.rebuild();
     });
@@ -765,6 +774,7 @@ export class AnimateDialog {
     this.hooks.doc().edit('Import Animation Pairing', () => {
       morphs.forEach((_, i) => { if (!bad.includes(i)) keepMorph(this.hooks, this.plan, i, this.morphs[i]); });
     });
+    readTurns(this.hooks.doc(), this.plan, this.morphs);
     this.rebuild();
     this.say(bad.length ? `Read ${got.name}, but ${bad.length} step${bad.length > 1 ? 's' : ''} could not use it and kept the pairing there was.` : `Read the pairing from ${got.name}.`, bad.length > 0);
   }
