@@ -23,6 +23,7 @@ import { fp, pyF, pyG, pyRepr, PyTuple, pySigned1 } from './pyrepr';
 import { sha } from '../sha';
 import { isFloat } from './pyjson';
 import { type IdReport } from './compound-ids';
+import { labelTwoD } from './spectrum-2d';
 import { type SiCompound, type SiProject, fieldKeys, fieldsOf, valuesOf } from './project';
 import { differsMessage, r6, type Match } from './ms-reports';
 import { reportItems, isProtiatedReport, leadingIsotope } from './spectra';
@@ -631,16 +632,6 @@ function largeJMessage(r: Json, large: nmr.Coupling[], fpAtoms: string[]): strin
     parts.push(`${listed(het)} ${be(het)} ${limit}, which may be correct: ${one ? 'it is labeled as an' : 'they are labeled as'} ${kinds} coupling${one ? '' : 's'}, and these can be this large.`);
   }
   return head + parts.join(' ');
-}
-
-/** Names of the experiments that list some of a nucleus's signals, or other ones, at the start of a label, after a 1D or 2D, up to three nuclei and the usual prefixes: "HSQC", "gHMBC", "1D NOE", "2D-NOESY", "¹H–¹³C HSQC", "selective NOESY". */
-const EXPERIMENT_LABEL = /^\W{0,3}(?:[12]D\W{1,3})?(?:\{?\d{1,3}[A-Z][a-z]?\}?\W{1,3}){0,3}(?:(?:selective|sel|edited|gradient|phase-sensitive)\W{1,3})?(?:g|gs|ed|ps|me|sel|hh|g?dqf?)?(DEPT|COSY|TOCSY|HSQC(?:AD)?|HMQC|HMBC|HSQMBC|NOESY|ROESY|HOESY|NOE|ROE|HOE|DOSY|INADEQUATE|HETCOR|EXSY)(?![A-Za-z])/i;
-
-/** Whether a report's label says that it is a 2-D, NOE or DEPT experiment, not the nucleus's own list ("assigned by HSQC" says no such thing, and "Dept. sample" is no DEPT). */
-function labelTwoD(label: unknown): boolean {
-  const t = plainDigits(typeof label === 'string' ? label.trim() : ''), name = EXPERIMENT_LABEL.exec(t)?.[1];
-  if (!name) return /^2D(?:\W{0,3}NMR)?$/.test(t);
-  return !/^(?:dept|noe|roe|hoe|inadequate)$/i.test(name) || name === name.toUpperCase() || name === 'nOe';
 }
 
 /**

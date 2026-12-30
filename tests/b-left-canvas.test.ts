@@ -14,6 +14,7 @@ import { uniqueName } from '../src/io/batch-convert';
 import { htmlToRich } from '../src/text/html';
 import { SiProject } from '../src/si/project';
 import { allWarnings } from '../src/si/checks';
+import { buildRows, projectScope } from '../src/si/dashboard';
 import type { MolFacts } from '../src/si/chem';
 import { exampleFolder } from './review-batch06-helpers';
 
@@ -75,10 +76,21 @@ it('a 2-D spectrum entered as 1H with its name as the label is not counted as a 
     (c.data.values as { nmr: unknown[] }).nmr = [{ id: 'h', nucleus: '1H', label, text: '¹H NMR (400 MHz, CDCl₃) δ 4.12 (q, J = 7.1 Hz, 2H), 2.05 (s, 3H).' }];
     return allWarnings(p, c, p.idReport(), { info, generic: [], pieces: [], hTotal: 8, hExch: 0, uniqueCarbons: 4 } as unknown as MolFacts).some((x) => x.check === 'h1');
   };
-  expect(['HSQC', 'gHMBC', '1D NOE', '2D-NOESY', '¹H–¹³C HSQC', 'DQFCOSY', 'DEPT-135', '2D'].filter(counted)).toEqual([]);
+  expect(['HSQC', 'gHMBC', '1D NOE', '2D-NOESY', '¹H–¹³C HSQC', 'DQFCOSY', 'DEPT-135', '2D', 'DQF-COSY', 'g-HSQC', 'selective 1D NOE', 'multiplicity-edited HSQC', '2D NMR (HSQC)', 'hsqc', 'dept-135', '1d noe', '2d nmr', 'HSQC (CDCl₃)', 'COSY and HSQC', 'HSQC 500 MHz', 'NOESY spectrum'].filter(counted)).toEqual([]);
   // (a label that only speaks of one, or a word that begins like one, leaves the list a ¹H list)
-  const others = ['', 'major rotamer', 'assigned by HSQC and COSY', 'E isomer, by NOESY', 'Dept. sample', 'Hoechst dye', 'Noel', 'inadequate shimming'];
+  const others = ['', 'major rotamer', 'assigned by HSQC and COSY', 'E isomer, by NOESY', 'Dept. sample', 'Hoechst dye', 'Noel', 'inadequate shimming', 'inadequate', 'HSQC-assisted assignments', '2D NMR-assisted assignments', 'NOESY confirms E', 'DEPT-Q', '2d'];
   expect(others.filter(counted)).toEqual(others);
+});
+
+it('the SI Dashboard asks for no 1H spectrum for a report whose label names a 2-D experiment', async () => {
+  const p = await SiProject.open(exampleFolder()), c = p.compounds.find((x) => Array.isArray((x.data.values as { nmr?: unknown[] })?.nmr))!;
+  const state = (label: string) => {
+    Object.assign(c.data.values as object, { nmr: [{ id: 'h', nucleus: '1H', label, text: '¹H NMR (400 MHz, CDCl₃) δ 2.05 (s, 3H).' }], spectra: [] });
+    const scope = { ...projectScope(p), view: { split_nuclei: true } };
+    return buildRows(p, scope, { idOf: (x) => x.id, warnings: () => [], label: (r) => r, formula: () => ({ formula: '', generic: [] }), hrmsPpm: () => 0 }).find((r) => r.compound === c)!.cells.get('spectra:1H')?.state;
+  };
+  expect(state('HSQC')).toBe('not_used');
+  expect(state('major rotamer')).not.toBe('not_used');
 });
 
 it('a file with a long name can be replaced from the command line', async () => {
