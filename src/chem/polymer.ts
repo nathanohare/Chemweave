@@ -187,12 +187,12 @@ const structureOf = (doc: Doc, s: Shape): number | undefined => { const on = bon
 
 /** Where each bracket's middle is, which way its lips point and its structure, worked out once for all that look for a partner among them (kept by their drawnPairs). */
 interface Place { o: Shape; x: number; y: number; lip: Vec; structure: number | undefined }
-const places = new WeakMap<ReadonlyMap<number, Shape>, { stamp: string; list: Place[] }>();
+const places = new WeakMap<ReadonlyMap<number, Shape>, { stamp: string; among: Iterable<Shape> | null; list: Place[] }>();
 function placesOf(doc: Doc, drawn: ReadonlyMap<number, Shape>, among: Iterable<Shape>): Place[] {
-  const known = places.get(drawn);
-  if (known?.stamp === doc.stamp) return known.list;
+  const known = places.get(drawn), of = Array.isArray(among) ? among : null;
+  if (known?.stamp === doc.stamp && known.among === of) return known.list;
   const list = [...among].filter((o) => o.kind === 'bracket').map((o): Place => ({ o, x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2, lip: lipDirection(o), structure: structureOf(doc, o) }));
-  places.set(drawn, { stamp: doc.stamp, list });
+  places.set(drawn, { stamp: doc.stamp, among: of, list });
   return list;
 }
 
@@ -448,7 +448,9 @@ export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pair
   if (!pr) return null;
   const a = spineOf(s), b = pr.spine;
   const poly = regionOf(a, b);
-  const inner = [...doc.atoms.values()].filter((at) => inPolygon(at, poly)).map((at) => at.id);
+  const x1 = Math.min(...poly.map((v) => v.x)), x2 = Math.max(...poly.map((v) => v.x)), y1 = Math.min(...poly.map((v) => v.y)), y2 = Math.max(...poly.map((v) => v.y));
+  const inner: number[] = [];
+  for (const at of doc.atoms.values()) if (at.x >= x1 && at.x <= x2 && at.y >= y1 && at.y <= y2 && inPolygon(at, poly)) inner.push(at.id);
   const inSet = new Set(inner);
   const crossing: RepeatGroup['crossing'] = [];
   const seen = new Set<number>();

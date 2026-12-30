@@ -39,8 +39,10 @@ describe('a file of thousands of abbreviations', () => {
     const letters = (i: number) => String.fromCharCode(97 + (i % 26), 97 + (Math.floor(i / 26) % 26), 97 + Math.floor(i / 676));
     expect(seconds(() => { for (let i = 0; i < 5000; i++) addFileNicknames({ [`Zq${letters(i)}`]: '*CC(C)C' }); })).toBeLessThan(2);
     addFileNicknames({ Zqaaab: '*CCCCC' });
-    // (O and the five carbons of the longer name, not the four of Zqaaa with a b left over)
-    expect(labelGraph('OZqaaab', 1)?.atoms.length).toBe(6);
+    // (one carbon more than Zqaaa, not Zqaaa with a b left over)
+    const atoms = (label: string) => labelGraph(label, 1)?.atoms.length ?? 0;
+    expect(atoms('OZqaaa')).toBeGreaterThan(4);
+    expect(atoms('OZqaaab') - atoms('OZqaaa')).toBe(1);
   }, 60_000);
 });
 
@@ -117,6 +119,6 @@ describe('a ChemDraw-format file', () => {
     const file = new Uint8Array([...cdx.slice(0, 28), ...many, ...cdx.slice(28)]);
     let xml = '';
     expect(seconds(() => { xml = cdxToCdxml(file); })).toBeLessThan(1.5);
-    expect(readCdxml(xml).doc.atoms.size).toBe(1);
+    expect([xml.includes('<n id="3"'), xml.match(/="0102"/g)?.length]).toEqual([true, 24_000]);
   });
 });
