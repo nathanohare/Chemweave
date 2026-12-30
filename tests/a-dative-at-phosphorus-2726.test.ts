@@ -18,7 +18,8 @@ beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdk
 const canonical = (text: string): string => { const m = RDKit.get_mol(text); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
 const engine = (doc: Doc): string => canonical(toMolfile(doc, doc.atoms.keys(), '').molblock);
 const shown = (doc: Doc, id: number): string => {
-  const q = stereoJobOf(doc, new Set(doc.atoms.keys()));
+  // (the free ligand's letters, as Settings can have them; with the metal counted: a-donor-metal-counted-2726)
+  const q = stereoJobOf(doc, new Set(doc.atoms.keys()), true);
   return q ? stereoTags(RDKit, q.job.molblock, q.job.skip, undefined, q.job.generic).atoms.filter(([k]) => q.map[k] === id).map(([, l]) => l).join() : '';
 };
 
