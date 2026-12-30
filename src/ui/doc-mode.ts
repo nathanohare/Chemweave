@@ -1746,6 +1746,10 @@ export class DocumentMode {
       ...(this.reading ? { readPage: this.readPage } : {}),
     } satisfies DocPlace;
     this.stopReading();
+    // (a drag under way ends with nothing done: its button may be let go over another document, whose objects have the same numbers)
+    if (this.dragging?.kind === 'offer') this.figureOffer.up();
+    this.dragging = null;
+    this.view.sketch = null;
     // (changed behind another tab, as by an embedded file saved in its program: unsaved all the same)
     t.document.listener = (kind) => { if (kind === 'text') this.host.changedBehind?.(t); };
     clearTimeout(this.numbersTimer);
