@@ -156,7 +156,7 @@ import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRe
 import { refitHybridBrackets } from './hybrid-brackets';
 import { keptRepeatGroups, repeatLoss } from '../chem/polymer';
 import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, othersBrackets, readRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
-import { copiedIds, withFrameMembers } from '../io/extract-drawing';
+import { copiedIds, ligandBrackets, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
 import { FIXED_CATIONS } from '../chem/metal-charges';
@@ -7597,7 +7597,8 @@ export class Editor {
       }
     }
     // (and the signs of charges that go, moved away from their atoms and not picked: the copy of a Cut has them)
-    return [...repeatBracketsOf(doc)(gone), ...signsOf(doc, gone)];
+    // (and a ligand's own brackets with its metal in them, which its copy has: left behind, they would say the metal is there three times)
+    return [...new Set([...repeatBracketsOf(doc)(gone), ...ligandBrackets(doc, gone), ...signsOf(doc, gone)])];
   }
 
   /** The atoms Delete keeps of `s` (`picked` with its compound parts): those of a bond Shift+clicked out of the selection, unless picked on their own. */
