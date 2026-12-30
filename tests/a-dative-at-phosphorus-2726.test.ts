@@ -4,7 +4,7 @@
 // fourth group, wherever that stands.
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { stereoJobOf } from '../src/chem/live-stereo';
+import { answerTo, questionsOf, stereoJobOf } from '../src/chem/live-stereo';
 import { toMolfile } from '../src/chem/molfile';
 import { stereoTags } from '../src/chem/stereo';
 import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
@@ -20,7 +20,9 @@ const engine = (doc: Doc): string => canonical(toMolfile(doc, doc.atoms.keys(), 
 const shown = (doc: Doc, id: number): string => {
   // (the free ligand's letters, as Settings can have them; with the metal counted: a-donor-metal-counted-2726)
   const q = stereoJobOf(doc, new Set(doc.atoms.keys()), true);
-  return q ? stereoTags(RDKit, q.job.molblock, q.job.skip, undefined, q.job.generic).atoms.filter(([k]) => q.map[k] === id).map(([, l]) => l).join() : '';
+  if (!q) return '';
+  const got = new Map(questionsOf(q).map(({ key, job }) => [key, stereoTags(RDKit, job.molblock, job.skip, undefined, job.generic)]));
+  return answerTo(q, (key) => got.get(key))!.atoms.filter(([k]) => q.map[k] === id).map(([, l]) => l).join();
 };
 
 /** A group on the center: an element, a label, or O double bonded; the wedge or hash on its bond; the direction it stands in, in degrees from the right, counterclockwise. */

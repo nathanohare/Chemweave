@@ -8,7 +8,7 @@
 import { Doc, type Atom, type Bond, type Contents, type StereoInfo, firstKey } from '../model';
 import type { DocStyle } from '../style';
 import { structureDoc } from '../sheet/structure-doc';
-import { LiveStereo, STEREO_BATCH, stereoJobOf, stereoKey, type StereoJob, type StereoRunner } from './live-stereo';
+import { answerTo, LiveStereo, questionsOf, STEREO_BATCH, stereoJobOf, stereoKey, type StereoAsk, type StereoJob, type StereoRunner } from './live-stereo';
 import { donorStereo, type StereoTags } from './stereo';
 
 const KNOWN_MAX = 20000;
@@ -145,7 +145,7 @@ class OffScreenStereo implements StereoInfo {
   private atoms = new Map<number, string | null>();
   private bonds = new Map<number, string | null>();
   /** Questions with no answer yet. */
-  private open: { key: string; map: number[]; frag: Set<number>; job: StereoJob }[] = [];
+  private open: (StereoAsk & { frag: Set<number> })[] = [];
   private got = 0;
   /** What `version` counts from: another number after each change of the setting, as the same number of answers can then give other letters. */
   private from = 0;
@@ -202,14 +202,14 @@ class OffScreenStereo implements StereoInfo {
   get version(): number { this.look(); return this.from + this.got; }
   get settled(): boolean { this.look(); return !this.open.length; }
   /** Not merely still being worked out: the engine failed on some, or has kept a file waiting its whole time (stereoReady) and said nothing since. */
-  get gaveUp(): boolean { this.look(); return this.open.length > 0 && (stalled || this.open.some((o) => failed.has(o.key))); }
+  get gaveUp(): boolean { this.look(); return this.open.length > 0 && (stalled || this.open.some((o) => questionsOf(o).some((q) => failed.has(q.key)))); }
 
   get unreadable(): ReadonlySet<number> { this.look(); return this.unread; }
 
   /** Resolves when nothing is left to answer, asking again what failed; false when some could not be. */
   async ready(): Promise<boolean> {
     this.look();
-    await Promise.all(this.open.map((o) => ask(o.key, o.job)));
+    await Promise.all(this.open.flatMap(questionsOf).filter((q) => !known.has(q.key)).map((q) => ask(q.key, q.job)));
     return this.settled;
   }
 
@@ -243,11 +243,12 @@ class OffScreenStereo implements StereoInfo {
     if (!this.open.length || this.lookedAt === answers) return;
     this.lookedAt = answers;
     this.open = this.open.filter((o) => {
-      const r = known.get(o.key);
+      const all = questionsOf(o);
       // (used now: the last to be forgotten)
-      if (r) { known.delete(o.key); known.set(o.key, r); used.add(o.key); }
+      for (const { key } of all) { const r = known.get(key); if (r) { known.delete(key); known.set(key, r); used.add(key); } }
+      const r = answerTo(o, (key) => known.get(key));
       if (r) { this.apply(o.frag, o.map, r); this.got++; return false; }
-      if (!failed.has(o.key)) void ask(o.key, o.job);
+      for (const q of all) if (!known.has(q.key) && !failed.has(q.key)) void ask(q.key, q.job);
       return true;
     });
   }
