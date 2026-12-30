@@ -10589,8 +10589,9 @@ export class Editor {
     const sign = heavy && !heavy.charge && /^([A-Z][a-z]?)([+\-−])$/.exec(text), named = !!heavy?.charge || !!sign && (sign[1] === 'Ar' || NICKNAMES[sign[1]] !== undefined);
     // (a charge typed is the atom's whole charge, the one it has already too: O⁻ over a nitride's N³⁻ is O⁻ and not O⁴⁻, and S⁻ over O⁻ has one −)
     // (not a salt's last charge, O-Na+, nor the same label typed again; a hybrid's charge is beside its brackets and stays, and an isotope's ion is given its own below)
+    // (nor where the label it had wrote that same charge: NH2+ over NH3+)
     const typed = named || !was?.charge || was.hybrid || text === was.label ? 0 : labelCharge(text);
-    if (typed && saysWholeCharge(text, typed)) applyCharge(this.doc, id, 0, false, (a, size) => this.openSpot(a, size, true).at);
+    if (typed && !(typed === was!.charge && was!.label && labelCharge(was!.label) === typed) && saysWholeCharge(text, typed)) applyCharge(this.doc, id, 0, false, (a, size) => this.openSpot(a, size, true).at);
     this.labelByRule(id, named && sign ? sign[1] : text, asElement || !!heavy);
     // (a circled sign it has takes the new charge, as one set by hand does)
     if (named) applyCharge(this.doc, id, heavy?.charge ?? (sign && sign[2] === '+' ? 1 : -1), false, (a, size) => this.openSpot(a, size, true).at);

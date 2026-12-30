@@ -7079,8 +7079,16 @@ const joinsLast = (g: MiniGraph): boolean => {
 };
 
 /** The groups an alkylidene's carbon has beside its hydrogen, by their usual names. */
-const ON_YLIDENE = String.raw`(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|Bn|R[1-9]?|CH3|C6H5|C2H5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2|NMe2)|CO2(?:Me|Et|tBu)|(?:[inst]-?)?(?:Pr|Bu)|CMe3|C\(CH3\)3|CMe2Ph|Si(?:Me|Et)3|NMe2|F|Cl|Br|I)`;
-const YLIDENE = new RegExp(String.raw`\((=?)(?:CH(${ON_YLIDENE})|CH\((${ON_YLIDENE})\)|(${ON_YLIDENE})CH|C(Ph|Me|Et|Ar|R)2|(Ph|Me|Et|Ar|R)2C)\)(\d*)`, 'g');
+const ON_YLIDENE = /^(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|Bn|R[1-9]?|CH3|C6H5|C2H5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2|NMe2)|CO2(?:Me|Et|tBu)|(?:[inst]-?)?(?:Pr|Bu)|CMe3|C\(CH3\)3|CMe2Ph|Si(?:Me|Et)3|NMe2|F|Cl|Br|I)$/;
+/** A bracket with what is in it, the = before that and the count after it. */
+const IN_BRACKET = /\((=?)((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)(\d*)/g;
+/** What an alkylidene's bracket writes on its carbon beside the hydrogen (`one`, the Ph of CHPh, CH(Ph) and PhCH) or twice (`two`, that of CPh2 and Ph2C); null for any other. */
+function ylideneIn(text: string): { one?: string; two?: string } | null {
+  const two = /^(?:C(Ph|Me|Et|Ar|R)2|(Ph|Me|Et|Ar|R)2C)$/.exec(text);
+  if (two) return { two: two[1] ?? two[2] };
+  const one = [text.startsWith('CH(') && text.endsWith(')') ? text.slice(3, -1) : '', text.startsWith('CH') ? text.slice(2) : '', text.endsWith('CH') ? text.slice(0, -2) : ''].find((x) => ON_YLIDENE.test(x));
+  return one ? { one } : null;
+}
 /** The bonds a label's metal makes with electrons of its own: a ligand that gives a pair, PMe3, CO, an isocyanide, a carbene with two N or an alkene, is not counted. */
 function boundState(g: MiniGraph, m: number): number {
   const on = (i: number) => g.bonds.filter((b) => b.a === i || b.b === i);
@@ -7105,18 +7113,19 @@ function alkylidenes(label: string, ext: number, charge: number, link: boolean):
   if (label.length > 120 || !label.includes('C') || /D(?![a-z])/.test(label.replace(/[A-Z]{3,20}/g, (run) => (/CD|HD|DH/.test(run) ? run : '')))) return undefined;
   let bare = false, depth = 0, upTo = 0, joined = false, counted = false, heads = 0;
   const first = leadingMetal(label), lead = first === null ? -1 : (SYMBOLS[first] ?? '').length;
-  const asAlkyl = label.replace(YLIDENE, (all: string, line: string, one?: string, boxed?: string, first?: string, two?: string, before?: string, count?: string, at?: number) => {
+  const asAlkyl = label.replace(IN_BRACKET, (all: string, line: string, text: string, count: string, at: number) => {
+    const on = ylideneIn(text);
+    if (!on) return all;
     // (one in a ligand's own brackets is that ligand's)
-    for (; upTo < at!; upTo++) depth += label[upTo] === '(' ? 1 : label[upTo] === ')' ? -1 : 0;
+    for (; upTo < at; upTo++) depth += label[upTo] === '(' ? 1 : label[upTo] === ')' ? -1 : 0;
     if (depth > 0) return all;
-    const after = label.slice(at! + all.length);
+    const after = label.slice(at + all.length);
     if (!line) bare = true;
     heads++;
     // (with a carbon group after it and no bracket between, PdCl(CHMe)Ph, it may be a chain)
     if (!line && !count && /^(?:C(?![a-z])|Me|Et|Ph|[in]?-?Pr|[inst]?-?Bu|Bn|Ar)/.test(after)) joined = true;
     if (at === lead && Number(count) > 1 && !after) counted = true;
-    const on = one ?? boxed ?? first;
-    return `${on ? `(CHD${on})` : `(CD${two ?? before}2)`}${count ?? ''}`;
+    return `${on.one ? `(CHD${on.one})` : `(CD${on.two}2)`}${count}`;
   });
   if (!heads || !holdsMetal(label)) return undefined;
   const own = readLabel(asAlkyl, ext, charge, 0, link), g = own.g, metals = g ? g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : [])) : [];
