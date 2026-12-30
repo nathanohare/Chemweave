@@ -36,17 +36,10 @@ function setFolded(s: Sheet, axis: Axis, g: { button: number; level: number }, o
 
 /**
  * The hidden rows a filter leaves out: they stay hidden when the outline shows its rows, as only the filter has a way back for
- * them. Rows a filter hid here are marked so; for a file's, which says only that a row is hidden, its conditions are asked.
- * (Asked before any row goes: the values shown are worked out again only after the whole edit.)
+ * them. Rows a filter hides are marked so, and those of a file as it opens (filterMarks in xlsx.ts, readFilters in ods.ts, the filter's range in xls.ts): asking its
+ * conditions here would hide a row changed since it was filtered.
  */
-function leftOut(s: Sheet, axis: Axis): (i: number) => boolean {
-  if (axis === 'col') return () => false;
-  const list = s.filter && s.filterRows(), conds = Object.entries(s.filter?.conditions ?? {});
-  // (as typed, not as far as the last row in use: another list can be below)
-  let marked = !list || !conds.length;
-  if (!marked) for (const [r, by] of s.hiddenRows) if (by === 'filter' && r >= list!.r1 && r <= s.filter!.range.r2) { marked = true; break; }
-  return (r) => s.hiddenRows.get(r) === 'filter' || (!marked && r >= list!.r1 && r <= list!.r2 && s.hiddenRows.has(r) && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false));
-}
+const leftOut = (s: Sheet, axis: Axis) => (i: number): boolean => axis === 'row' && s.hiddenRows.get(i) === 'filter';
 
 /** A summary row (column) marked collapsed in a file, before it is known which of its groups that is (see settleFolded). */
 export const FOLDED_ANY = 0xff;

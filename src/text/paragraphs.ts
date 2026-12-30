@@ -339,11 +339,11 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   }
   // (less only what the paragraph it ends in brings: one that says the same in another of them is of other text)
   if (tail) mid[breaks] = withMarksOf(mid[breaks], all[b]);
-  // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word)
+  // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word; a line that goes on in an item, with no number or bullet, is none)
   const item = insertedParas?.[0];
-  if (item?.list && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {
-    const { list, level, bullet, scheme, numType, startAt, restart } = item;
-    mid[0] = cleanPara({ ...mid[0], list, level, bullet, scheme, numType, startAt, restart });
+  if (item?.list && !item.cont && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {
+    const { list, level, bullet, scheme, numType, numLook, startAt, restart } = item;
+    mid[0] = cleanPara({ ...mid[0], list, level, bullet, scheme, numType, numLook, startAt, restart });
   }
   return [...all.slice(0, a), ...mid, ...all.slice(b + 1)];
 }

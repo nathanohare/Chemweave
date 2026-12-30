@@ -1879,6 +1879,9 @@ export class Deck {
   detach(): void {
     if (!this.attached || !this.current) return;
     this.onLeave();
+    // (a step still open ends while it is still counted; in the middle of Undo or Redo it is taken back,
+    // as a new step there would come between it and what Redo can do again)
+    if (this.inHistory) this.host.abandon(); else this.host.commit();
     this.host.onCommit = null;
     this.host.onAmend = null;
     this.host.onDrop = null;
