@@ -215,13 +215,16 @@ export function sourceOf(block: Value[][], formats?: (string | undefined)[]): Pi
   return { fields, records: block.slice(1), ...(formats?.some(Boolean) ? { formats } : {}) };
 }
 
+/** (one for all the items: localeCompare with options makes its own for each pair) */
+const ITEM_ORDER = new Intl.Collator(undefined, { sensitivity: 'accent' });
+
 /** Sort items as Excel does: numbers, then text (ignoring case), then TRUE/FALSE, then errors, with blanks last. */
 export function compareItems(a: Value, b: Value): number {
   const rank = (v: Value) => (v === null || v === '' ? 5 : typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : typeof v === 'boolean' ? 2 : 3);
   const ra = rank(a), rb = rank(b);
   if (ra !== rb) return ra - rb;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
-  if (typeof a === 'string' && typeof b === 'string') return a.localeCompare(b, undefined, { sensitivity: 'accent' });
+  if (typeof a === 'string' && typeof b === 'string') return ITEM_ORDER.compare(a, b);
   return itemText(a).localeCompare(itemText(b));
 }
 

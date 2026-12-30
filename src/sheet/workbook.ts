@@ -3649,22 +3649,22 @@ class Readers {
       if (list) list.push(r1, r2, i); else this.cols.set(k, [r1, r2, i]);
     }
   }
-  /** The references into a column (sheet × READER_COLS + column). */
-  get(k: number): readonly number[] | undefined {
+  /** Tell `each` the formulas that read any of the rows r1 to r2 of a column (sheet × READER_COLS + column). */
+  into(k: number, r1: number, r2: number, each: (i: number) => void): void {
     const own = this.cols.get(k), wide = this.wide.get(Math.floor(k / READER_COLS)), col = k % READER_COLS;
-    if (!wide) return own;
-    const out = own ? own.slice() : [];
-    for (let j = 0; j < wide.length; j += 5) if (wide[j] <= col && wide[j + 1] >= col) out.push(wide[j + 2], wide[j + 3], wide[j + 4]);
-    return out.length ? out : undefined;
+    if (own) for (let j = 0; j < own.length; j += 3) if (own[j] <= r2 && r1 <= own[j + 1]) each(own[j + 2]);
+    if (wide) for (let j = 0; j < wide.length; j += 5) if (wide[j + 2] <= r2 && r1 <= wide[j + 3] && wide[j] <= col && col <= wide[j + 1]) each(wide[j + 4]);
   }
 }
 
 /** The most changes (a cell's, a column's width…) the undo steps kept hold between them: sorting 100,000 cells twenty times over. */
 const UNDO_CHANGES = 2_000_000;
+/** The steps kept whatever they hold. */
+const UNDO_KEPT = 5;
 
 const cellsIn = (R: Range): number => (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1);
 
-/** The most cells whose molecules are kept while the sheets are worked out (identityCache). */
+/** The most cells whose molecules are kept while the sheets are worked out (identityCache), unless one block alone holds more. */
 const IDENTITY_CELLS = 5_000_000;
 /** The most running totals (SUM down one column) kept while sheets are worked out. */
 const RUNNING_MAX = 4_000_000;
@@ -4116,13 +4116,13 @@ export class Workbook {
     return result!;
   }
 
-  /** Keep the last 500 steps, and of those only as many as hold UNDO_CHANGES changes between them (the last one always). */
+  /** Keep the last 500 steps, and of those only as many as hold UNDO_CHANGES changes between them (the last UNDO_KEPT always, so a large sort can still be undone after a few cells are typed). */
   private trimUndo(): void {
     const list = this.undoList;
     let from = Math.max(0, list.length - 500), held = 0;
     for (let i = list.length - 1; i >= from; i--) {
       held += list[i].changes.length;
-      if (held > UNDO_CHANGES && i < list.length - 1) from = i + 1;
+      if (held > UNDO_CHANGES && i < list.length - UNDO_KEPT) from = i + 1;
     }
     if (from) list.splice(0, from);
   }
@@ -5385,10 +5385,8 @@ export class Workbook {
     // the formulas that read the changed cells
     const start = new Set<number>();
     for (const t of typed) {
-      const list = g.readers.get(t.si * READER_COLS + colOf(t.key));
-      if (!list) continue;
       const r = rowOf(t.key);
-      for (let j = 0; j < list.length; j += 3) if (list[j] <= r && r <= list[j + 1]) start.add(list[j + 2]);
+      g.readers.into(t.si * READER_COLS + colOf(t.key), r, r, (i) => start.add(i));
     }
     // formulas using INDIRECT or OFFSET might read any cell
     this.takeSizedSums(g);
@@ -5535,8 +5533,7 @@ export class Workbook {
       const col = colOf(inp.key), r = rowOf(inp.key);
       // the index of readers covers the columns in use; anything further out could be read by any formula
       if (si < 0 || col > g.bounds[si].lastCol) { all = true; break; }
-      const list = g.readers.get(si * READER_COLS + col);
-      if (list) for (let j = 0; j < list.length; j += 3) if (list[j] <= r && r <= list[j + 1]) start.add(list[j + 2]);
+      g.readers.into(si * READER_COLS + col, r, r, (i) => start.add(i));
     }
     const inputKeys = new Set(inputs.map((i) => `${i.s.uid}|${i.key}`));
     const todo = new Set<number>();
@@ -5568,10 +5565,7 @@ export class Workbook {
       for (const R of ranges) {
         if (!R) continue;
         if (si < 0 || R.c2 > g.bounds[si].lastCol) { all = true; break; }
-        for (let col = R.c1; col <= R.c2; col++) {
-          const list = g.readers.get(si * READER_COLS + col);
-          if (list) for (let j = 0; j < list.length; j += 3) if (list[j] <= R.r2 && R.r1 <= list[j + 1]) start.push(list[j + 2]);
-        }
+        for (let col = R.c1; col <= R.c2; col++) g.readers.into(si * READER_COLS + col, R.r1, R.r2, (i) => start.push(i));
       }
       if (all) break;
     }
@@ -5794,14 +5788,7 @@ export class Workbook {
       // computed references, which are evaluated again after each table is filled.
       const readers = new Set<number>();
       const offset = sheetIndex.get(s)! * READER_COLS;
-      for (let c = R.c1; c <= R.c2; c++) {
-        const list = g.readers.get(offset + c);
-        if (!list) continue;
-        for (let j = 0; j < list.length; j += 3) {
-          const reader = list[j + 2];
-          if (list[j] <= R.r2 && list[j + 1] >= R.r1 && !g.loop[reader]) readers.add(reader);
-        }
-      }
+      for (let c = R.c1; c <= R.c2; c++) g.readers.into(offset + c, R.r1, R.r2, (reader) => { if (!g.loop[reader]) readers.add(reader); });
       for (const reader of readers) needs[count + reader].push(i);
     });
 
@@ -5935,10 +5922,8 @@ export class Workbook {
     const start = new Set<number>();
     for (const t of cells) {
       const si = g.sheets.indexOf(t.s);
-      const list = si < 0 ? undefined : g.readers.get(si * READER_COLS + colOf(t.key));
-      if (!list) continue;
       const r = rowOf(t.key);
-      for (let j = 0; j < list.length; j += 3) if (list[j] <= r && r <= list[j + 1]) start.add(list[j + 2]);
+      if (si >= 0) g.readers.into(si * READER_COLS + colOf(t.key), r, r, (i) => start.add(i));
     }
     const stack = [...start];
     while (stack.length) {
@@ -6525,7 +6510,7 @@ export class Workbook {
         }
         const R: Range = { r1: r.r1, c1: r.c1, r2, c2 };
         if (this.identityCells + cellsIn(R) > IDENTITY_CELLS) this.forgetAllIdentities();
-        this.identityCells += cellsIn(R);
+        if (!this.identityCache.has(key)) this.identityCells += cellsIn(R);
         this.identityCache.set(key, { s, R, rows: out, failure });
         let cols = this.identityCols.get(s);
         if (!cols) this.identityCols.set(s, (cols = new Map()));

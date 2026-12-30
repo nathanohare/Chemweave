@@ -104,8 +104,11 @@ export function evaluate(n: Node, host: EvalHost): Value {
 
 /** A formula's tree worked out, or the error that it reads a range of more cells than can be gone through. */
 function withinReach(n: Node, host: EvalHost): Arg {
+  const was = adding;
+  adding = false;
   try { return evalNode(n, host); }
   catch (e) { if (e instanceof TooManyCells) return plain(ERR.num('The formula reads a range with too many cells to calculate with')); throw e; }
+  finally { adding = was; }
 }
 
 /** Work out a formula's tree, keeping an array (or block of cells) whole, to spill. */
@@ -116,8 +119,10 @@ export function evaluateArg(n: Node, host: EvalHost): Arg {
 
 /** The same for a part of a formula, a defined name: a range too large to read ends the whole formula, which could take an error in its place for a value (COUNT, IFERROR). */
 export function evaluatePart(n: Node, host: EvalHost): Arg {
-  const a = evalNode(n, host);
-  return isBlock(a) ? a : tidyValue(a);
+  // (a name's answer is kept for wherever else the formula uses it)
+  const was = adding;
+  adding = false;
+  try { const a = evalNode(n, host); return isBlock(a) ? a : tidyValue(a); } finally { adding = was; }
 }
 
 export function refRange(r: RefToken): Range {
@@ -221,14 +226,18 @@ function evalNode(n: Node, host: EvalHost): Arg {
     case 'arr': return plain(array(n.rows.map((r) => r.map((x) => scalar(evalNode(x, host))))));
     case 'bin': {
       const l = evalNode(n.l, host), one = oneOfArray(l), r = evalNode(n.r, host), either = oneOfArray(r) || one;
-      if (isMulti(l) || isMulti(r)) return plain(lift(n.op === '*' ? timesZeroCut(l, r) : [l, r], ([a, b]) => binary(n.op, a, b)));
+      if (isMulti(l) || isMulti(r)) return plain(lift(n.op === '*' && adding ? timesZeroCut(l, r) : [l, r], ([a, b]) => binary(n.op, a, b)));
       return valueFrom(binary(n.op, scalar(l), scalar(r)), either);
     }
     case 'fn': return call(n.name, n.args, host);
     case 'call': {
-      const f = evalNode(n.f, host);
-      if (!(f instanceof LambdaValue)) return plain(isError(f) ? f : ERR.value('Only a LAMBDA can be called like this'));
-      return callLambda(f, n.args, host);
+      const was = adding;
+      adding = false;
+      try {
+        const f = evalNode(n.f, host);
+        if (!(f instanceof LambdaValue)) return plain(isError(f) ? f : ERR.value('Only a LAMBDA can be called like this'));
+        return callLambda(f, n.args, host);
+      } finally { adding = was; }
     }
   }
 }
@@ -297,13 +306,19 @@ const cellIn = (b: Arg, i: number, j: number): RefToken | undefined =>
 
 let lambdaDepth = 0;
 
-/** The most times the LAMBDAs of one formula may call themselves, and those of all formulas worked out together, past which each stops at RECURSIONS_LATE. */
-const RECURSIONS = 500_000, RECURSIONS_ALL = 1_000_000, RECURSIONS_LATE = 10_000;
-/** How often each LAMBDA is being called now (by its calculation), and the calls inside themselves counted so far. */
+/** The most times LAMBDAs may call themselves for one answer (the 28th Fibonacci number, worked out the longest way, takes 830,000). */
+const RECURSIONS = 1_500_000;
+/** The least of those left to a LAMBDA that has already gone past them in other formulas: each time leaves it a tenth, so a column of formulas that never end ends too. */
+const RECURSIONS_LEFT = 1000;
+/** How often each LAMBDA is being called now (by its calculation), and how many calls inside themselves the answer has taken so far. */
 const lambdasIn = new Map<Node, number>();
-let recursions = 0, recursionsAll = 0;
+let recursions = 0;
+/** How often each LAMBDA has gone past RECURSIONS since the sheets were last worked out. */
+let ranOn = new Map<Node, number>();
 /** The sheets are worked out again: their formulas may call as often as before. */
-export function resetLambdaCalls(): void { recursionsAll = 0; }
+export function resetLambdaCalls(): void { ranOn = new Map(); }
+/** Thrown where a LAMBDA goes past RECURSIONS, to end the whole call (IFERROR inside it would take an error for an answer, and give a wrong one). */
+class RanOn extends Error {}
 
 /** Call a LAMBDA with the arguments written in a formula. */
 function callLambda(f: LambdaValue, argNodes: Node[], host: EvalHost): Arg {
@@ -323,9 +338,8 @@ function applyLambda(f: LambdaValue, args: Arg[], refs: Given[] | undefined, cal
   const inside1 = lambdasIn.get(f.body) ?? 0;
   if (!lambdaDepth) recursions = 0;
   if (inside1) {
-    if (recursions >= RECURSIONS || (recursionsAll >= RECURSIONS_ALL && recursions >= RECURSIONS_LATE)) return plain(ERR.num('Too many LAMBDA calls (one that calls itself more than once at each step?)'));
-    recursions++;
-    recursionsAll++;
+    const times = ranOn.get(f.body) ?? 0;
+    if (++recursions > (times ? Math.max(RECURSIONS_LEFT, RECURSIONS / 10 ** times) : RECURSIONS)) { ranOn.set(f.body, times + 1); throw new RanOn(); }
   }
   const here = caller.sheetName, there = f.host.sheetName, across = here !== undefined && there !== undefined && here !== there;
   if (across) { args = args.map((a) => blockOnSheet(a, here)); refs = refs?.map((r) => refOnSheet(r, here)); }
@@ -340,6 +354,9 @@ function applyLambda(f: LambdaValue, args: Arg[], refs: Given[] | undefined, cal
     if (!across) return v;
     given = refOnSheet(given, there);
     return blockOnSheet(v, there);
+  } catch (e) {
+    if (e instanceof RanOn && lambdaDepth === 1) return plain(ERR.num('Too many LAMBDA calls (one that calls itself more than once at each step?)'));
+    throw e;
   } finally {
     base.home = was;
     lambdaDepth--;
@@ -882,7 +899,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
     if (isMulti(test)) {
       // a test for each value of an array: both answers are needed
       const t = answer(1), f = argNodes.length > 2 ? answer(2) : false;
-      return plain(lift([test, ...unusedCut(test, [t, f])], ([c, x, y]) => { const b = toBool(c); return isError(b) ? b : b ? x : y; }));
+      return plain(lift([test, ...(adding ? unusedCut(test, [t, f]) : [t, f])], ([c, x, y]) => { const b = toBool(c); return isError(b) ? b : b ? x : y; }));
     }
     const c = toBool(scalar(test));
     if (isError(c)) return plain(c);
@@ -1057,6 +1074,11 @@ function rowNumbers(r1: number, r2: number): Block {
   if (r2 - r1 >= 10_000) rowsMade = { r1, r2, of: new WeakRef(made) };
   return made;
 }
+
+/** The functions that give the same whether the rows past those in use are held or only counted (FILTER, TAKE, UNIQUE and a spill go by the rows held). */
+const ADDS_UP = new Set(['MAX', 'MIN', 'SUM', 'COUNT', 'AVERAGE', 'SUMPRODUCT']);
+/** Is what is worked out now only for one of those, or for an IF in one? */
+let adding = false;
 
 /** An array as tall as the sheet cut to its first `n` rows, where what it holds past them isn't used. */
 const cutTo = (a: Arg, n: number): Arg => (isBlock(a) && a.h >= MAX_ROWS && a.block.length > n ? { block: a.block.slice(0, n), h: a.h, w: a.w, array: true, beyond: () => null } : a);
@@ -1267,6 +1289,12 @@ function worked(def: FnDef, args: Arg[], host: EvalHost): Arg {
 }
 
 function call(name: string, argNodes: Node[], host: EvalHost): Arg {
+  const was = adding;
+  adding = ADDS_UP.has(name) || (was && name === 'IF');
+  try { return callNamed(name, argNodes, host); } finally { adding = was; }
+}
+
+function callNamed(name: string, argNodes: Node[], host: EvalHost): Arg {
   // a LAMBDA named by LET
   const local = host.vars?.get(name.toUpperCase());
   if (local instanceof LambdaValue) return callLambda(local, argNodes, host);

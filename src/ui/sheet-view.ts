@@ -1398,7 +1398,13 @@ export class SheetView {
     const key = `${s.uid}|${this.wb!.edits}|${scale}|${fitEnergyUnit()}|${this.wb!.sheets.map((x) => `${x.values.size}.${x.valuesGen}`).join(',')}`;
     const got = this.chartCache.get(c.id);
     // (moved, by dragging or an arrow key, it is the same picture somewhere else)
-    if (got && got.key === key && got.hits && samePicture(got.chart, c)) { got.chart = c; return got; }
+    if (got && got.key === key && got.hits && samePicture(got.chart, c)) {
+      got.chart = c;
+      // (the one shown last goes last)
+      this.chartCache.delete(c.id);
+      this.chartCache.set(c.id, got);
+      return got;
+    }
     const canvas = got?.canvas ?? document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(c.w * scale));
     canvas.height = Math.max(1, Math.round(c.h * scale));

@@ -5,7 +5,7 @@ Fixed: Spreadsheet: a thousand formulas that each read whole rows no longer take
 Fixed: Spreadsheet: a formula for a very large range that can't spill says so at once, without filling out its millions of cells first.
 Fixed: Spreadsheet: Enter and Tab in a selected block pass over large hidden or merged areas at once.
 Fixed: Spreadsheet: formatting a large block over thousands of rows and columns with the same formatting no longer takes long.
-Fixed: Spreadsheet: Undo keeps fewer steps after many very large sorts or pastes, so they no longer fill the memory. The last step can always be undone.
+Fixed: Spreadsheet: Undo keeps fewer steps after many very large sorts or pastes, so they no longer fill the memory. The last five can always be undone.
 Fixed: Spreadsheet: a very large chart shows instead of a blank space, and the pictures of many large charts no longer fill the memory.
 Fixed: Spreadsheet: AutoSave says when it cut text to the 32,767 characters that an Excel cell holds.
-Under the hood: the filter list and the validation list sort long columns with one collator, and DUPLICATE keeps the molecules of at most 5 million cells.
+Under the hood: the filter list, the validation list and PivotTable items sort with one collator, and DUPLICATE keeps the molecules of at most 5 million cells, or of one larger block.

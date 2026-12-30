@@ -19,7 +19,7 @@ import { SheetView, type SheetViewHost } from '../src/ui/sheet-view';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { parseRange } from '../src/sheet/refs';
 import { isError, type Value } from '../src/sheet/values';
-import { nextShown, waySize, type Shown } from '../src/ui/next-shown';
+import type { Shown } from '../src/ui/next-shown';
 
 function book(cells: Record<string, string> = {}): { wb: Workbook; s: Sheet; put: (c: Record<string, string>) => void; get: (a: string) => Value } {
   const wb = new Workbook(), s = wb.sheets[0];
@@ -38,18 +38,19 @@ describe('a LAMBDA that calls itself more than once at each step', () => {
     b.wb.edit('Names', () => b.wb.setNames([{ name: 'Twice', formula: 'LAMBDA(n,IF(n<1,1,Twice(n-1)+Twice(n-1)))' }]));
     return b;
   };
-  it('ends in #NUM! instead of going on without end, however many formulas call it', () => {
+  // (one that never ends is in sheet-lambda-limit.test.ts: this one takes two million calls)
+  it('ends in #NUM! past a million and a half calls', () => {
     const b = named();
-    expect(took(() => b.put({ A1: twice(60), A2: twice(61), A3: twice(62), A4: twice(63), A5: twice(64), A6: twice(65) }))).toBeLessThan(60_000);
-    for (const a of ['A1', 'A3', 'A6']) expect(code(b.get(a))).toBe('#NUM!');
+    b.put({ A1: twice(20) });
+    expect(code(b.get('A1'))).toBe('#NUM!');
   }, 90_000);
   it('gives its answer where it stops by itself, in many formulas', () => {
     const b = named();
     b.put(Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`B${i + 1}`, twice(10)])));
     expect(b.get('B1')).toBe(1024);
     expect(b.get('B200')).toBe(1024);
-    b.put({ C1: twice(16) });
-    expect(b.get('C1')).toBe(65536);
+    b.put(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`C${i + 1}`, twice(16)])));
+    expect([b.get('C1'), b.get('C12')]).toEqual([65536, 65536]);
   }, 60_000);
 });
 
@@ -60,6 +61,15 @@ describe('ROW of a whole column', () => {
     // (the sheet has 1,048,576 rows; those with something are 2, 5 and 7)
     expect(['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9'].map(get)).toEqual([7, 7, 1048576, 1, 1048576, 5, 8, 3, 1048576]);
   }, 60_000);
+  it('reaches FILTER, TAKE, UNIQUE, TOCOL, SCAN and TEXTJOIN with every row', () => {
+    const { get } = book({
+      A1: 'x', A2: 'y', A3: 'z',
+      C1: '=ROWS(FILTER((A:A<>"")*ROW(A:A),(A:A<>"")*ROW(A:A)=0))', C2: '=TAKE(IF(A:A<>"",ROW(A:A),"-"),-1)', C3: '=ROWS(UNIQUE((A:A<>"")*ROW(A:A)))',
+      C4: '=ROWS(TOCOL((A:A<>"")*ROW(A:A)))', C5: '=MAX(SCAN(0,(A:A<>"")*ROW(A:A),LAMBDA(a,b,a+1)))', C6: '=TEXTJOIN(",",TRUE,TAKE((A:A<>"")*ROW(A:A),5))',
+      C7: '=MAX(LAMBDA(x,ROWS(UNIQUE(x)))((A:A<>"")*ROW(A:A)))', C8: '=AVERAGE((A:A<>"")*ROW(A:A))', C9: '=MIN((A:A<>"")*ROW(A:A))',
+    });
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => get(`C${i}`))).toEqual([1048573, '-', 4, 1048576, 1048576, '1,2,3,0,0', 4, 6 / 1048576, 0]);
+  }, 90_000);
   it('in a test for the rows in use is quick, twenty times over', () => {
     const { put, get } = book({ A2: 'x', A7: 'y' });
     const t = took(() => put(Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`C${i + 1}`, i % 2 ? '=MAX(IF(A:A<>"",ROW(A:A)))' : '=MAX((A:A<>"")*ROW(A:A))']))));
@@ -87,6 +97,13 @@ describe('a formula that nests or reaches very far', () => {
     put({ C2999: '9' });
     expect(get('A1000')).toBe(9);
   }, 60_000);
+  it('that reads many columns in each of thousands of rows follows a change to all of them soon', () => {
+    const { put, get } = book({ CZ1: '0' });
+    put(Object.fromEntries(Array.from({ length: 6000 }, (_, i) => [`A${i + 1}`, `=SUM(B${i + 1}:CZ${i + 1})`])));
+    const t = took(() => put(Object.fromEntries(Array.from({ length: 6000 }, (_, i) => [`D${i + 1}`, '2']))));
+    expect([get('A1'), get('A6000')]).toEqual([2, 2]);
+    expect(t).toBeLessThan(5000);
+  }, 60_000);
   it('that can’t spill is told so before its cells are filled out', () => {
     const { put, get } = book({ B1: '1', CV30001: '1' });
     put({ B2: '5' });
@@ -97,15 +114,16 @@ describe('a formula that nests or reaches very far', () => {
 });
 
 describe('the steps Undo keeps', () => {
-  it('are fewer when each holds very many changes, and the last is always kept', () => {
+  it('are fewer when each holds very many changes, and the last five are always kept', () => {
     const { wb, put } = book();
     const list = (wb as unknown as { undoList: { label: string; changes: unknown[] }[] }).undoList;
-    for (let i = 0; i < 5; i++) list.push({ label: `Sort ${i}`, changes: new Array(900_000) });
+    for (let i = 0; i < 9; i++) list.push({ label: `Sort ${i}`, changes: new Array(900_000) });
     put({ A1: '1' });
-    expect(list.map((e) => e.label)).toEqual(['Sort 3', 'Sort 4', 'Type']);
-    list.push({ label: 'Huge', changes: new Array(3_000_000) });
-    (wb as unknown as { trimUndo(): void }).trimUndo();
-    expect(list.map((e) => e.label)).toEqual(['Huge']);
+    expect(list.map((e) => e.label)).toEqual(['Sort 5', 'Sort 6', 'Sort 7', 'Sort 8', 'Type']);
+    // (one very large step can still be undone after a few cells are typed)
+    list.splice(0, list.length, { label: 'Huge', changes: new Array(3_000_000) });
+    for (const v of ['2', '3', '4', '5']) put({ A1: v });
+    expect(list[0].label).toBe('Huge');
   });
 });
 
@@ -137,14 +155,17 @@ describe('Enter and Tab in a selected block with cells that don’t show', () =>
     }
     return i;
   };
-  it('go to the same cell as one by one', () => {
+  const module = () => import('../src/ui/next-shown');
+  it('go to the same cell as one by one', async () => {
+    const { nextShown, waySize } = await module();
     const s = sheet((r) => r === 2 || r === 3 || r === 9, (c) => c === 1 || c === 5, [{ r1: 4, c1: 2, r2: 6, c2: 4 }, { r1: 0, c1: 0, r2: 1, c2: 0 }, { r1: 7, c1: 6, r2: 12, c2: 9 }]);
     for (const box of [{ r1: 0, c1: 0, r2: 9, c2: 7 }, { r1: 5, c1: 3, r2: 8, c2: 7 }, { r1: 2, c1: 0, r2: 3, c2: 7 }, { r1: 0, c1: 5, r2: 9, c2: 5 }]) for (const down of [true, false]) for (const dir of [1, -1] as const) {
       const size = waySize({ box, down });
       for (let i = 0; i < size; i++) expect([box, down, dir, i, nextShown(s, { box, down }, i, dir)]).toEqual([box, down, dir, i, plain(s, box, down, i, dir)]);
     }
   });
-  it('do not go through every hidden cell of a sheet', () => {
+  it('do not go through every hidden cell of a sheet', async () => {
+    const { nextShown, waySize } = await module();
     const all = { r1: 0, c1: 0, r2: 1048575, c2: 16383 };
     const rows = sheet((r) => r > 0, () => false), cols = sheet(() => false, (c) => c > 0);
     expect(nextShown(rows, { box: all, down: false }, 16384, 1)).toBe(waySize({ box: all, down: false }));
