@@ -174,6 +174,7 @@ export class FindInFilesWindow {
       el('td', { textContent: h.exact ? 'the same' : 'containing it' }),
       el('td', { className: 'muted', textContent: folder }));
     tr.dataset.n = String(i);
+    tr.dataset.ownNames = '';
     tr.title = `${h.path}\n${h.structure.smiles ?? ''}`;
     if (i === this.picked) tr.classList.add('picked');
     return tr;
