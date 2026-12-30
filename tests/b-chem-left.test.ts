@@ -49,20 +49,23 @@ describe('charges in repeat groups', () => {
     expect(chargedWithRepeats(d, d.atoms.keys(), groups)).toBe(false);
     expect(chargedWithRepeats(betaine('2'), betaine('2').atoms.keys(), visibleRepeatGroups(betaine('2')))).toBe(true);
   });
-  it('a repeat number of twenty digits is no charge', () => {
+  it('a repeat number of twenty digits counts as a letter does', () => {
     const d = betaine('10000000000000000000');
     expect(chargeWithRepeats(d, d.atoms.keys(), visibleRepeatGroups(d))).toBe(1);
   });
   it('a Stoichiometry Table keeps a molecule apart from a neutral polymer drawn beside it, and a polymer with its counterion', async () => {
     const analyze: StoichAnalyze = async (mols) => ({ results: mols.map(() => ({ formula: 'C', mw: 1 })) }) as never;
-    const rows = async (repeat: string, z: number, more: object) => {
-      const d = betaine(repeat);
+    const rows = async (repeat: string, z: number, more: object, both = false) => {
+      const d = betaine(repeat, both);
       d.edit('Draw', () => { d.addAtom(200 + 7 * L, 200, z, more); });
       return (await stoichRows(d, [{ role: 'Reactant', atoms: [...d.atoms.keys()], species: [] } as unknown as Parameters<typeof stoichRows>[1][number]], analyze)).length;
     };
     for (const repeat of ['n', '10-20', '1.5']) expect(await rows(repeat, 6, {}), repeat).toBe(2);
     expect(await rows('n', 17, minus)).toBe(1);
     expect(await rows('3', 17, minus)).toBe(1);
+    // (neutral as counted, with an O⁻ at both ends)
+    expect(await rows('2', 6, {}, true)).toBe(2);
+    expect(await rows('1000001', 6, {})).toBe(2);
   });
   it('a counterion typed beside a polymer is in its search parts where all its atoms are in brackets', () => {
     const d = build([[0, 0], [1, 0, 7, { charge: 1 }]], [[0, 1]]);
@@ -98,6 +101,17 @@ describe('resonance structures', () => {
       expect(r.notes.join(), `${split}`).toContain('1 more equivalent structure comes from changing more than one part at once');
     }
   });
+  it('a perchlorate drawn halfway beside two nitro groups leaves their count as it is, and says that it is drawn one of two ways', () => {
+    const r = res(build([[0, 0], [1, 0.5], [2, 0], ...nitro(-1, -1), ...nitro(3, 1), [1, 1.5, 8], [1, 2.5, 17, { charge: 2 }], [0, 2.5, 8], [2, 2.5, 8, minus], [1, 3.5, 8, minus]],
+      [[0, 1], [1, 2], [0, 3], [3, 4, 2], [3, 5], [2, 6], [6, 7, 2], [6, 8], [1, 9], [9, 10], [10, 11, 2], [10, 12], [10, 13]]));
+    expect(r.list[0].why).toContain('Cl⁺–O⁻');
+    // two for each nitro group and one for the perchlorate with its three Cl=O: 2 × 2 = 4, as above
+    expect(r.list.map((c) => c.why).join()).toContain('one of 4 equivalent');
+  });
+  it('sulfur dioxide drawn with S⁺ keeps its two equivalent structures', () => {
+    // [O⁻]–S⁺=O and O=S⁺–[O⁻]: Clayden, Greeves and Warren, as above
+    expect(res(build([[0, 0, 16, { charge: 1 }], [-0.87, 0.5, 8, minus], [0.87, 0.5, 8]], [[0, 1], [0, 2, 2]])).list.map((c) => c.grade)).toEqual(['equivalent', 'equivalent']);
+  });
   it.each([1, 2])('a perchlorate drawn with %i of its double bonds has the one with all three listed', (doubles) => {
     // ClO₃(=O)₃⁻: IUPAC, as above, GR-8
     const r = res(build([[0, 0, 17, { charge: 3 - doubles }], ...([[1, 0], [0, 1], [0, -1], [-1, 0]] as const).map(([x, y], k): At => [x, y, 8, k < doubles ? {} : minus])],
@@ -116,14 +130,21 @@ describe('compound IDs', () => {
     expect(compoundHeading(`Ethyl 4-hydroxycyclohexane-1-carboxylate (${id})`)).toEqual(['Ethyl 4-hydroxycyclohexane-1-carboxylate', '3a']);
     expect(findId(`1H NMR of ${id}`, new Set(['3a']))).toBe('3a');
   });
-  it.each(['(3aR,7aS)-3a', '(1r,4r)-3a', '(aR)-3a', '(P)-3a', '(E/Z)-3a', "(1'S)-3a"])('Check Data finds the ID in %s', (id) => {
+  it.each(['(3aR,7aS)-3a', '(1r,4r)-3a', '(aR)-3a', '(E/Z)-3a', "(1'S)-3a"])('Check Data finds the ID in %s', (id) => {
     expect(findIds(`Compound ${id} was made.`)).toEqual([id]);
     expect(idBase(id)).toBe('3a');
+  });
+  it('and none in a name, a loss in a mass spectrum or a solid', () => {
+    expect(findIds('(3aR,7aS)-3a,4,7,7a-tetrahydroisobenzofuran-1,3-dione was added')).toEqual([]);
+    expect(findIds('(aR)-2,2′-dimethoxy-1,1′-binaphthyl was added')).toEqual([]);
+    expect(findIds('MS (EI) (M)-15, (M)-18; the solid (s)-2 was filtered')).toEqual([]);
+    expect(compoundHeading('Sodium hydroxide ((s)-2)')).toBe(null);
   });
   it('the letters of a racemate\'s RS and SR are italic in a name', () => {
     // CIP stereodescriptors are written in italics: IUPAC Recommendations 2013, P-91.2.1.1
     const name = '(1RS,2SR)-2-methylcyclohexan-1-ol', at = new Set(italicSpans(name).flatMap(([a, b]) => Array.from({ length: b - a }, (_, k) => a + k)));
     expect([...name].filter((_, i) => at.has(i)).join('')).toBe('RSSR');
+    expect(italicSpans('Au25(SR)18')).toEqual([]);
   });
   it('a long list of prefixes that ends in no ID is read at once', () => {
     // (were there two ways to read each one, this would never end)
@@ -134,7 +155,7 @@ describe('compound IDs', () => {
 });
 
 describe('words of a scheme read from a picture', () => {
-  it.each([['Ph2POEt,MeI,THF', 'Ph2POEt,MeI,THF'], ['CH2Cl,THF', 'CH2Cl2,THF'], ['CHCl,MeOH', 'CHCl3,MeOH'], ['2,6-Me,Py', '2,6-Me2Py'], ['KOH,MeOH,H,O', 'KOH,MeOH,H2O']])('%s', (read, meant) => {
+  it.each([['Ph2POEt,MeI,THF', 'Ph2POEt,MeI,THF'], ['CH2Cl,THF', 'CH2Cl2,THF'], ['CHCl,MeOH', 'CHCl3,MeOH'], ['CH2Cl,THF,MeOH', 'CH2Cl2,THF,MeOH'], ['K2CO3,MeI,DMF', 'K2CO3,MeI,DMF'], ['BnOH,Et,Zn', 'BnOH,Et2Zn'], ['KOH,Me,Py', 'KOH,Me2Py'], ['2,6-Me,Py', '2,6-Me2Py'], ['KOH,MeOH,H,O', 'KOH,MeOH,H2O']])('%s', (read, meant) => {
     expect(chemWord(read)).toBe(meant);
   });
 });

@@ -32,7 +32,7 @@ import { arrowTexts } from './arrow-text';
 import { isCondition, isStepResult, reagentPieces, type ReagentPiece } from './stoichiometry';
 import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
-import { visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
+import { REPEAT_COUNT_MAX, visibleRepeatGroups, withoutIons, type RepeatGroup } from './polymer';
 import { trimEndChars } from '../text/space-runs';
 
 export interface Species {
@@ -1217,23 +1217,20 @@ export function saltFragment(doc: Doc, atomId: number): Set<number> {
  * a chain can balance the one unit drawn, a CO₂⁻ and a [CH2CH2NH2⁺]3, and not the molecule, or the molecule and not
  * the one unit, an end of 2− and a [CH2CH2NH2⁺]2. A polymer's charged unit, repeated n times, is balanced by no end.
  */
-export function chargedWithRepeats(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[] | (() => readonly RepeatGroup[])): boolean {
-  return chargeWithRepeats(doc, atoms, groups) !== 0;
+export function chargedWithRepeats(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[] | (() => readonly RepeatGroup[]), charge?: (a: Atom) => number): boolean {
+  return chargeWithRepeats(doc, atoms, groups, charge) !== 0;
 }
 
 /** The charge of each of these atoms that has one, as the molfile writes it (ionCharge). */
-function drawnCharges(doc: Doc, atoms: Iterable<number>): Map<number, number> {
+function drawnCharges(doc: Doc, atoms: Iterable<number>, charge: (a: Atom) => number): Map<number, number> {
   const q = new Map<number, number>();
-  for (const id of atoms) { const a = doc.atoms.get(id), c = a ? ionCharge(a, doc) : 0; if (c) q.set(id, c); }
+  for (const id of atoms) { const a = doc.atoms.get(id), c = a ? charge(a) : 0; if (c) q.set(id, c); }
   return q;
 }
 
-/** The largest repeat number that is read as a count of units: far more than any drawn chain has. */
-const MOST_UNITS = 1e6;
-
 /** A structure's charge with each unit of its numbered repeat groups counted (the one drawn, where it has none), else a polymer unit's; 0 where they cancel. */
-export function chargeWithRepeats(doc: Doc, atoms: Iterable<number>, given: readonly RepeatGroup[] | (() => readonly RepeatGroup[])): number {
-  const q = drawnCharges(doc, atoms);
+export function chargeWithRepeats(doc: Doc, atoms: Iterable<number>, given: readonly RepeatGroup[] | (() => readonly RepeatGroup[]), /** The charge of one atom, where more than the molfile's counts. */ charge: (a: Atom) => number = (a) => ionCharge(a, doc)): number {
+  const q = drawnCharges(doc, atoms, charge);
   if (!q.size) return 0;
   // (found only where something is charged. A count past any molecule's, twenty digits, is no number of units to count)
   const groups = typeof given === 'function' ? given() : given;
@@ -1241,7 +1238,7 @@ export function chargeWithRepeats(doc: Doc, atoms: Iterable<number>, given: read
   for (const g of groups) {
     let unit = 0;
     for (const id of g.inner) unit += q.get(id) ?? 0;
-    const units = g.count !== null && g.count <= MOST_UNITS ? g.count : null;
+    const units = g.count !== null && g.count <= REPEAT_COUNT_MAX ? g.count : null;
     if (units === null) open ||= unit;
     else for (const id of g.inner) { const c = q.get(id); if (c) q.set(id, c * units); }
   }
@@ -1406,7 +1403,7 @@ function acceptorOf(g: MiniGraph): number {
   // (an oxide's O drawn O− beside the + of its S, N or P is its double-bonded O)
   const oxo = (k: number) => atoms[k].z === 8 && next[k].length === 1 && (next[k][0].order === 2 || (atoms[k].charge === -1 && atoms[next[k][0].to].charge === 1));
   // (a sulfoxide's, a sulfone's or a phosphine oxide's S or P read first, Me2SO: by its oxygen; not an acid's, whose own H the bond may be)
-  const oxide = (head.z === 16 || head.z === 15) && next[lead].some((n) => oxo(n.to)) && !atoms.some((x) => x.z === 8 && x.hCount);
+  const oxide = (head.z === 15 || head.z === 16 || head.z === 34) && next[lead].some((n) => oxo(n.to)) && !atoms.some((x) => x.z === 8 && x.hCount);
   if (!oxide && (head.z !== 6 ? head.z !== 8 || next[lead].length !== 2 : head.charge || head.rad || (head.hCount === 0 && next[lead].reduce((t, n) => t + n.order, 0) <= 3))) return 0;
   const nitro = (k: number) => atoms[k].z === 7 && next[k].filter((n) => oxo(n.to)).length > 1;
   const amine = (x: MiniAtom, k: number) => x.z === 7 && !x.charge && !next[k].some((n) => next[n.to].some((m) => oxo(m.to)));

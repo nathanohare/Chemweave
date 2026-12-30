@@ -18,7 +18,7 @@ export function descriptorLetters(inner: string, bareLower = false): number[] {
     if (t[i] === '*') i--;
     const c = t[i] ?? '';
     // (a racemate's pair, 1RS and 2SR: both letters)
-    if (/^(?:\d+[a-z]?[′″']*)?(?:RS|SR)$/.test(t)) { out.push(from + i - 1, from + i); from += item.length + 1; continue; }
+    if (/^\s*(?:\d+[a-z]?[′″']*)?(?:RS|SR)$/.test(t)) { out.push(from + i - 1, from + i); from += item.length + 1; continue; }
     const locant = t.slice(0, i).trim();
     if (/^[RSEZ]$/.test(c) && /^(?:\d+[a-z]?[′″']*)?$/.test(locant)) out.push(from + i);
     else if (/^[rs]$/.test(c) && (/^\d+[a-z]?[′″']*$/.test(locant) || (bareLower && !locant))) out.push(from + i);

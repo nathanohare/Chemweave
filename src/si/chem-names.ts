@@ -42,6 +42,8 @@ export function italicSpans(name: string): [number, number][] {
   }
   for (const m of name.matchAll(STEREO)) {
     const inner = m.index! + 1;
+    // (Au25(SR)18 is a thiolate's formula)
+    if (/^(?:RS|SR)$/.test(m[1]) && !/^[-‐‑–]/.test(name.slice(m.index! + m[0].length))) continue;
     for (const i of descriptorLetters(m[1])) spans.push([inner + i, inner + i + 1]);
   }
   spans.sort((a, b) => a[0] - b[0]);
