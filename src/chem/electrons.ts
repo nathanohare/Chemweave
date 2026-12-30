@@ -220,7 +220,7 @@ function formulaRing(label: string): { l: number; x: number; hapto?: number } | 
  */
 const DIANION_NAMES: ReadonlySet<string> = new Set(['mal', 'cbdca', 'mnt', 'CBDCA', 'MNT', 'malonate', 'malonato', 'Malonate', 'Malonato']);
 /** A chelate of two phosphorus atoms, or of a phosphorus or nitrogen and a phosphorus, nitrogen or sulfur two or more CH2 apart, written out, PiPr2CH2PiPr2, P(tBu)2CH2CH2NMe2 or PPh2CH2CH2SMe: both donors, as dppm. */
-const CHELATE_WRITTEN = /^(?:P(?:Ph|Cy|Me|Et|[it](?:Pr|Bu)|\([it](?:Pr|Bu)\))2(?:CH2|CH2CH2|\(CH2\)[1-6])P(?:Ph|Cy|Me|Et|[it](?:Pr|Bu)|\([it](?:Pr|Bu)\))2|[PN](?:Ph|Cy|Me|Et|[it](?:Pr|Bu)|\([it](?:Pr|Bu)\))2(?:CH2CH2|\(CH2\)[23])(?:[PN](?:Ph|Cy|Me|Et|[it](?:Pr|Bu)|\([it](?:Pr|Bu)\))2|NH2|S(?:Me|Et|Ph)))$/;
+const CHELATE_WRITTEN = /^(?:P(?:Ph|Cy|Me|Et|Bn|[int](?:Pr|Bu)|\([int](?:Pr|Bu)\))2(?:(?:CH2){1,6}|\(?(?:C2H4|C3H6|C4H8)\)?|\(CH2\)[1-6])P(?:Ph|Cy|Me|Et|Bn|[int](?:Pr|Bu)|\([int](?:Pr|Bu)\))2|(?:[PN](?:Ph|Cy|Me|Et|Bn|[int](?:Pr|Bu)|\([int](?:Pr|Bu)\))2|H2N)(?:(?:CH2){2,3}|\(?(?:C2H4|C3H6)\)?|\(CH2\)[23])(?:[PN](?:Ph|Cy|Me|Et|Bn|[int](?:Pr|Bu)|\([int](?:Pr|Bu)\))2|NH2|S(?:Me|Et|Ph|[int](?:Pr|Bu)|\([int](?:Pr|Bu)\))))$/;
 /** The class of a ligand known by its name or formula. */
 const namedClass = (label: string): { l: number; x: number; hapto?: number } | undefined => LABEL_CLASS[label] ?? (CHELATE_WRITTEN.test(label) ? { l: 2, x: 0 } : undefined) ?? (DIANION_NAMES.has(label) ? { l: 0, x: 2 } : formulaRing(label));
 

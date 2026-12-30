@@ -97,6 +97,8 @@ function donorBefore(donor: string): string | null {
 }
 /** Whether a ring's group begins with a donor atom, P(OEt)2, SH or CH2NMe2, not a sulfone, a nitro group, a diazonium or a silyl. */
 const DONOR_AFTER = /^(?:CH2)?(?:P|As|Sb|Se|S(?![iO])|N(?![Oa2]))/;
+/** A ring's group that begins with a carbon or an oxygen and is joined by its far end, C6H4-CH2 or C6H4-CO. */
+const OPEN_AFTER = /^(?:O|CO|COO|CO2|C\(=?O\)O?|C|CH|CHOH|(?:CH2){1,4}|C2H4|\(CH2\)\d|C6H4|O(?:CH2){1,3}|OC2H4|OCO|OC\(=?O\)|CH2(?:O|S|NH|CO|CO2|C\(=?O\)O?)|C(?:O|\(=?O\))(?:NH|CH2)|CH=(?:CH|N)|C[≡#]C)$/;
 /** One such group with its position and no hyphen after it, 4-OMeC6H4NH. */
 const DONOR_FIRST = /^([2-4]|[omp])[-‐‑–](OMe|OCH3|OEt|OH|NH2|NMe2|SMe|OCF3|CF3O)(?=C6H4[A-Z(])/;
 /** The same as a metal's ligand that is on it by what comes after its ring ([3]): (4-MeC6H4NH) or (4-Me-C6H4-PPh2). */
@@ -124,6 +126,8 @@ export function arylPlaces(label: string, metal: boolean): string {
     const donor = /^(?:CH2)?S[be]/.test(far[3]) && !/^(?:[FI]|Cl|Br)/.test(ARYL_GROUPS[far[2]]) ? null : donorBefore(far[3]);
     return donor ? `${donor}C6H4-${PLACES[far[1]] ?? far[1]}-${ARYL_GROUPS[far[2]]}` : label;
   }
+  // (and one whose ring has a carbon chain or an oxygen that goes on to another group, 4-MeO-C6H4-CH2CH2PPh2, stays unread too: which of its atoms is on the metal isn't told)
+  if (far && /^(?:[ONSFI]|Cl|Br|CN)/.test(ARYL_GROUPS[far[2]] ?? '') && /^(?:C(?![Nl]$)|O)/.test(far[3]) && !OPEN_AFTER.test(far[3])) return label;
   if (!metal) own = own.replace(DONOR_FIRST, (_all, place: string, group: string) => `${place}-${BEFORE_RING[group]}`);
   // (the ring alone in its brackets)
   const alone = /^\(C6H4-(\d)-([A-Za-z\d-]{1,6})\)$/.exec(own);

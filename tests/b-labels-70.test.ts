@@ -195,5 +195,13 @@ describe('donors at a ring\'s end and alkylidenes on 18-electron metals', () => 
     reads(label, smiles);
     expect(count(label)).toMatch(/^Pd\(2\) 16 1x\S+:L2 2xCl:X$/);
   });
+  // no source needed: both donors of each give the metal their pair, as those above
+  it.each(['Pd(Bn2PCH2CH2PPh2)Cl2', 'Pd(nBu2PCH2CH2PPh2)Cl2', 'Pd(nPr2PCH2CH2PPh2)Cl2', 'Pd(Ph2PC2H4NMe2)Cl2', 'Pd(Ph2P(C2H4)NMe2)Cl2', 'Pd(Ph2PC3H6PPh2)Cl2', 'Pd(Ph2PCH2CH2CH2CH2PPh2)Cl2', 'Pd(Ph2PCH2CH2NBn2)Cl2', 'Pd(Ph2PCH2CH2StBu)Cl2', 'Pd(Ph2PCH2CH2PnBu2)Cl2', 'Pd(H2NCH2CH2PPh2)Cl2'])('%s counts both donors', (label) => {
+    expect(count(label)).toMatch(/^Pd\(2\) 16 1x\S+:L2 2xCl:X$/);
+  });
   it('an aminoalkoxide is on aluminum by its oxygen still', () => { expect(count('Al(Me2NCH2CH2O)3')).toContain(':X'); expect(saved('Al(Me2NCH2CH2O)3')).toBe(canonical('CN(C)CC[O][Al]([O]CCN(C)C)[O]CCN(C)C')); });
+  // no source needed: which of its atoms is on the metal isn't told, so it is said to be unread, never drawn on the methoxy oxygen
+  it.each(['4-MeO-C6H4-CH2CH2PPh2', '4-MeO-C6H4-CH2CH2NH2', '4-MeO-C6H4-CH(PPh2)2', '4-MeO-C6H4-CH2OH', '4-MeO-C6H4-CH2CN', '4-MeO-C6H4-C(O)NH2', '4-MeO-C6H4-CO2H', '4-MeO-C6H4-OPPh2'])('%s on palladium is not joined by its far oxygen', (label) => {
+    expect(warned(label, 0, -46)).toContain('can\'t be read');
+  });
 });
