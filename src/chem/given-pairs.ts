@@ -5,7 +5,7 @@
 import { numberFirst } from './typed-charge';
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { carboxylateBeside, oneCharge } from '../label-charge';
-import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, valenceOfBonds } from './elements';
+import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, nickelBeside, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
 import { bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph, halfOfDimer } from './labels';
@@ -148,8 +148,9 @@ const HIGHER_VALENCE: ReadonlySet<number> = new Set([15, 16, 33, 34, 52]);
  * An atom's element, a labelled metal's by the metal its label starts with (LnTi, AlMe2) or, for a
  * label written with the metal last (Me2Al), by the metal it is bonded by, as isMetalAtom reads it.
  */
-export const metalZ = (a: { z: number; label?: string | null; group?: string }): number => {
+export const metalZ = (a: { z: number; label?: string | null; group?: string; charge?: number }): number => {
   if (!a.label) return a.z;
+  if (nickelBeside(a) && !NICKNAMES[a.label!.trim()]) return 28;
   const bondedBy = () => { const head = atomLabelGraph(a, 1)?.atoms[0]; return head && !head.dummy && isMetal(head.z) ? head.z : null; };
   // (a contracted group's or an abbreviation's by the atom it is bonded by first, whatever its name)
   const named = !!a.group || !!NICKNAMES[a.label];
@@ -339,8 +340,9 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   const d: MiniGraph = { atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) };
   let changed = false;
   const given = new Set<number>();
-  // (a contracted group's own SMILES, given with no text, says its hydrogens: the carbon of [Pd]C=O, a formyl, and of [Pd]C=NC has one)
-  const ownHydrogen = (i: number): boolean => !body && g.atoms[i].hCount === undefined && onAtom[i].reduce((t, b) => t + b.order, outward(i)) < 4;
+  // (a contracted group's own SMILES, given with no text, says its hydrogens: the carbon of [Pd]C=O, a formyl, and of [Pd]C=NC has one. So does that of a
+  // custom abbreviation of one, typed alone or inside a longer label, whichever order its atoms are read in: ownH)
+  const ownHydrogen = (i: number): boolean => (!body || !!g.atoms[i].ownH) && g.atoms[i].hCount === undefined && onAtom[i].reduce((t, b) => t + b.order, outward(i)) < 4;
   // carbon monoxide, Fe(CO)5: M←C⁻≡O⁺, as a lone CO label on a metal is to the engine (a file gets
   // the same, with a coordination bond, which any reader takes: M–C≡O with a neutral O is refused)
   const carbonyl = new Set<number>();

@@ -6094,6 +6094,7 @@ export class SiMode {
       const file = partText(it.file);
       const row = el('div', 'si-report');
       const name = el('span', 'si-report-name', it.kind === 'folder' ? `${file}/` : file);
+      name.dataset.ownNames = '';
       name.title = it.kind === 'folder' ? `Folder: ${file}` : file;
       void p.folder.exists(`${c.folder}/${PRIVATE_DIR}/${file}`).then((there) => { if (!there) { name.textContent = `⚠ ${file} (missing)`; name.classList.add('si-bad'); } }, () => {});
       const note = el('input');

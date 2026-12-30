@@ -156,7 +156,7 @@ import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRe
 import { refitHybridBrackets } from './hybrid-brackets';
 import { keptRepeatGroups, repeatLoss } from '../chem/polymer';
 import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, othersBrackets, readRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
-import { copiedIds, withFrameMembers } from '../io/extract-drawing';
+import { copiedIds, ligandBrackets, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
 import { FIXED_CATIONS } from '../chem/metal-charges';
@@ -470,13 +470,19 @@ function isAtomText(text: string): boolean {
 
 /** Small Unicode digits and signs as they are on the line. */
 const plainScripts = (t: string): string => t.replace(/[₀-₉⁰¹²³⁴-⁹⁺⁻]/g, (c) => '01234567890123456789+-'[SMALL.indexOf(c)]);
-/** An element with its mass number raised before it, its hydrogens or deuteriums and its charge (¹³CH₃, ¹³CD₃, ¹⁸O⁻, ⁵⁷Fe³⁺): that number and the rest; null for any other text. */
-function massAndLabel(text: string): { mass: number; label: string } | null {
-  const m = /^([⁰¹²³⁴-⁹]{1,3})((?:[A-Z][a-z]?)(?:H[₂-₉2-9]?(?:D[₂-₉2-9]?)?|D[₂-₉2-9]?(?:H[₂-₉2-9]?)?)?(?:[²³⁴-⁹]?[⁺⁻]|[+\-−])?)$/.exec(text.trim());
+/**
+ * An element with its mass number raised before it, its hydrogens or deuteriums and its charge (¹³CH₃, ¹³CD₃, ¹⁸O⁻, ⁵⁷Fe³⁺): that number and the rest; null
+ * for any other text. `charge`: that of an ion whose text on the line would be a group's, for which a mass number says that it is the element: ²²⁵Ac³⁺ is
+ * actinium's and no acetyl (Ac3+), ¹⁵N³⁻ a nitride and no azide (N3-).
+ */
+function massAndLabel(text: string): { mass: number; label: string; charge?: number } | null {
+  const m = /^([⁰¹²³⁴-⁹]{1,3})((?:[A-Z][a-z]?)(?:H[₂-₉2-9]?(?:D[₂-₉2-9]?)?|D[₂-₉2-9]?(?:H[₂-₉2-9]?)?)?(?:[²³⁴-⁹]?[⁺⁻]|[+\-−]|[2-9]\+)?)$/.exec(text.trim());
   if (!m) return null;
-  // (a charge of more than one only where it is read on the line: Pr3+ is a propyl, N3- azide)
-  if (/[²³⁴-⁹][⁺⁻]$/.test(m[2]) && plainFormula(m[2]) === m[2]) return null;
-  return { mass: Number(plainScripts(m[1])), label: plainScripts(m[2]) };
+  const mass = Number(plainScripts(m[1])), ion = /^([A-Z][a-z]?)(?:([²³⁴-⁹])([⁺⁻])|([2-9])\+)$/.exec(m[2]);
+  // (with the number on the line only a metal's, ¹⁴¹Pr3+: ¹⁵N3- may be azide, and ¹⁸O2+ two atoms)
+  if (ion && (ion[4] ? isMetal(elementNumber(ion[1]) ?? 0) : plainFormula(m[2]) === m[2] || ion[1] === 'Ar')) return { mass, label: ion[1], charge: Number(plainScripts(ion[2] ?? ion[4])) * (ion[3] === '⁻' ? -1 : 1) };
+  if (/[²³⁴-⁹][⁺⁻]$/.test(m[2]) && plainFormula(m[2]) === m[2] || ion?.[4] || /[2-9]{2}\+$/.test(m[2])) return null;
+  return { mass, label: plainScripts(m[2]) };
 }
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**
@@ -7597,7 +7603,8 @@ export class Editor {
       }
     }
     // (and the signs of charges that go, moved away from their atoms and not picked: the copy of a Cut has them)
-    return [...repeatBracketsOf(doc)(gone), ...signsOf(doc, gone)];
+    // (and a ligand's own brackets with its metal in them, which its copy has: left behind, they would say the metal is there three times)
+    return [...new Set([...repeatBracketsOf(doc)(gone), ...ligandBrackets(doc, gone), ...signsOf(doc, gone)])];
   }
 
   /** The atoms Delete keeps of `s` (`picked` with its compound parts): those of a bond Shift+clicked out of the selection, unless picked on their own. */
@@ -10548,10 +10555,14 @@ export class Editor {
     text = plainFormula(heavy?.label ?? text);
     // (a mass is an element's: ²²⁵Ac is no acetyl)
     // (and so with its charge: ⁴⁰Ar⁺ and ¹⁴¹Pr⁺ are the element's ions, not an aryl or a propyl cation)
-    const ion = heavy && /^([A-Z][a-z]?)([+\-−])$/.exec(text), named = !!ion && (ion[1] === 'Ar' || NICKNAMES[ion[1]] !== undefined);
-    this.labelByRule(id, named ? ion[1] : text, asElement || !!heavy);
+    const sign = heavy && !heavy.charge && /^([A-Z][a-z]?)([+\-−])$/.exec(text), named = !!heavy?.charge || !!sign && (sign[1] === 'Ar' || NICKNAMES[sign[1]] !== undefined);
+    // (another charge typed is the atom's whole charge, as with its own typed again: O⁻ over a nitride's N³⁻ is O⁻ and not O⁴⁻)
+    // (not a salt's last charge, O-Na+, nor the same label typed again; a hybrid's charge is beside its brackets and stays, and an isotope's ion is given its own below)
+    const typed = named || !was?.charge || was.hybrid || text === was.label ? 0 : labelCharge(text), read = typed ? labelGraph(text, 1) ?? labelGraph(text) : null;
+    if (typed && typed !== was?.charge && (read ? netCharge(read) === typed : /^[A-Z][a-z]?\d*[+\-−–]$/.test(text))) applyCharge(this.doc, id, 0, false, (a, size) => this.openSpot(a, size, true).at);
+    this.labelByRule(id, named && sign ? sign[1] : text, asElement || !!heavy);
     // (a circled sign it has takes the new charge, as one set by hand does)
-    if (named) applyCharge(this.doc, id, ion[2] === '+' ? 1 : -1, false, (a, size) => this.openSpot(a, size, true).at);
+    if (named) applyCharge(this.doc, id, heavy?.charge ?? (sign && sign[2] === '+' ? 1 : -1), false, (a, size) => this.openSpot(a, size, true).at);
     const now = this.doc.atoms.get(id);
     // (an attachment point labeled is that atom or group, a point no more, which would hide the label)
     if (was?.attach) this.doc.updateAtom(id, { attach: undefined, attachNum: undefined });
