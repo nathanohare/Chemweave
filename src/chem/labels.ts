@@ -7146,8 +7146,10 @@ function alkylidenes(label: string, ext: number, charge: number, link: boolean):
   // (and no more bonds than the metal has electrons for)
   if (boundState({ atoms: g.atoms, bonds: doubled.filter((b) => !spare.has(b.a) && !spare.has(b.b)) }, m) + ext + g.atoms[m].charge + charge > (HIGHEST_STATE[SYMBOLS[g.atoms[m].z]] ?? column)) return none;
   const kept = g.atoms.flatMap((_a, i) => (spare.has(i) ? [] : [i])), place = new Map(kept.map((i, k) => [i, k]));
+  // (all that names atoms by their numbers, numbered as they are without the deuteriums)
+  const moved = (set?: Set<number>) => set && new Set([...set].flatMap((i) => place.get(i) ?? []));
   return {
-    ...own, pos: undefined, ...(own.salt ? { salt: new Set([...own.salt].flatMap((i) => place.get(i) ?? [])) } : {}),
+    ...own, pos: undefined, written: moved(own.written), salt: moved(own.salt), over: own.over.flatMap((o) => (place.has(o.atom) ? [{ ...o, atom: place.get(o.atom)! }] : [])),
     g: { ...g, atoms: kept.map((i) => ({ ...g.atoms[i] })), bonds: doubled.filter((b) => !spare.has(b.a) && !spare.has(b.b)).map((b) => ({ ...b, a: place.get(b.a)!, b: place.get(b.b)! })) },
   };
 }
