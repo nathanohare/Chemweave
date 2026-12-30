@@ -206,9 +206,9 @@ export function unitEntry(input: string, numFmt: string | undefined, heading?: s
   if (!from || !to || from.of !== to.of) return { input: `'${input}` };
   if (from.size === to.size) return { input: String(t.value) };
   const value = Number(((t.value * from.size) / to.size).toPrecision(15));
-  // places enough to show the converted number (5 µL is 0.005 mL), or two figures of it, at most 6
+  // places enough to show the converted number (5 µL is 0.005 mL), or two figures of it: a smaller one than the places shown would read as 0
   let need = 0;
-  while (need < 6) {
+  while (need < 20) {
     const shown = Number(value.toFixed(need));
     if (shown === value || (shown !== 0 && Math.abs(shown - value) < 0.05 * Math.abs(value))) break;
     need++;
