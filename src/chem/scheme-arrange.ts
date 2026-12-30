@@ -12,7 +12,7 @@ import type { Measure } from '../editor/arrange';
 import { ROLE_LISTS } from './gone-atoms';
 import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, itemFinder, schemeItems, type Item, isShownStep, rowBelow } from './reaction';
 import { arrowTextRefs, isLockedItem, labelsOf, lockedParts, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
-import { moveShapesRound, moveTextBeside, mostRoom, mostStackRoom, outerBox, reachRound, shapesRound, textBeside } from './scheme-shapes';
+import { moveShapesRound, moveTextBeside, mostRoom, mostStackRoom, outerBox, reachRound, shapesRound, stepBoxMover, textBeside } from './scheme-shapes';
 import { focalPoint } from './focal';
 import { smallHead } from './mechanism';
 import { figureHeld } from '../editor/frames';
@@ -1144,6 +1144,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
     const find = itemFinder(items);
     // (each structure with its repeat brackets, and with the brackets or box drawn round it)
     const move = structureMover(doc), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
+    const moveBoxes = stepBoxMover(doc, items, round);
     // (text beside a box goes where the box goes, not to a place of its own as a loose thing of the scheme)
     const withBox = new Set([...beside].flatMap(([ref, ids]) => (plan.shifts.has(ref) ? ids.map((id) => 'c' + id) : [])));
     for (const [ref, d] of plan.shifts) {
@@ -1157,6 +1158,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
     }
+    moveBoxes(plan.shifts);
     const lw = doc.style.lineWidth;
     const first = plan.like !== undefined ? doc.arrows.get(plan.like) : undefined;
     // (an equilibrium's two shafts too, and pointing forward even when the first arrow was drawn

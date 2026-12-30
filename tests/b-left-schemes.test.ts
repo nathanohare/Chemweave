@@ -7,6 +7,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
+import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
 import { arrangeSmart, makeSmart, refitSmart } from '../src/chem/smart-scheme';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { groupSelection } from '../src/editor/groups';
@@ -50,7 +51,7 @@ describe('a box round what a step of a Smart Scheme has over its arrow', () => {
     doc.beforeCommit = (before) => refitSmart(doc, before, m);
     const place = (b: number) => { const s = doc.shapes.get(b)!, h = held(); return [s.x1 - h.x1, s.y1 - h.y1, s.x2 - h.x2, s.y2 - h.y2].map((v) => Math.round(v * 10) / 10 + 0); };
     const drag = (k = 1, dx = 40, dy = 60) => doc.edit('drag', () => { for (const i of doc.fragmentOf(first[k])) { const p = doc.atoms.get(i)!; doc.updateAtom(i, { x: p.x + dx, y: p.y + dy }); } });
-    return { doc, held, box, place, drag, drawn, typed, first };
+    return { doc, m, id, arrows: [...doc.arrows.keys()], held, box, place, drag, drawn, typed, first };
   };
   /** Whether the box is where it was round them after a species is dragged, and they went at all. */
   const goes = (s: ReturnType<typeof scheme>, b: number): boolean => {
@@ -81,6 +82,35 @@ describe('a box round what a step of a Smart Scheme has over its arrow', () => {
     expect(goes(s, b)).toBe(true);
     expect(off()).toEqual(was);
   });
+  it('goes with a typed reagent when the scheme is laid out again', () => {
+    for (const layout of [{ layout: 'cycle' }, { layout: 'line', perRow: 2 }] as const) {
+      const s = scheme('typed', { n: 4 }), b = s.box(8, 6), was = s.place(b), x = s.held();
+      s.doc.edit('lay out', () => arrangeSmart(s.doc, s.m, s.id, layout));
+      expect(Math.hypot(s.held().x1 - x.x1, s.held().y1 - x.y1)).toBeGreaterThan(3);
+      s.place(b).forEach((v, i) => expect(Math.abs(v - was[i])).toBeLessThan(0.15));
+    }
+  });
+  it('goes with a typed reagent in Clean Up Reaction', () => {
+    const doc = new Doc(), m = plainMeasure(doc);
+    let text = 0, box = 0;
+    doc.edit('make', () => {
+      ethane(doc, 0); ethane(doc, 230, 5);
+      doc.addArrow({ ...LINE, tail: { x: 25, y: 0 }, head: { x: 205, y: 0 } } as Omit<Arrow, 'id'>);
+      text = doc.addCaption({ x: 90, y: -8, runs: [{ text: 'Pd/C', size: 8 }], justify: 'left' }).id;
+      const b = m.captionBox(doc.captions.get(text)!);
+      box = doc.addShape({ kind: 'rect', x1: b.x1 - 4, y1: b.y1 - 3, x2: b.x2 + 4, y2: b.y2 + 3 }).id;
+    });
+    const off = () => { const s = doc.shapes.get(box)!, b = m.captionBox(doc.captions.get(text)!); return [s.x1 - b.x1, s.y1 - b.y1].map((v) => Math.round(v * 10) / 10); }, x = doc.captions.get(text)!.x;
+    applySchemePlan(doc, m, planCleanUp(doc, m)!);
+    expect(Math.abs(doc.captions.get(text)!.x - x)).toBeGreaterThan(1);
+    expect(off()).toEqual([-4, -3]);
+  });
+  it('takes a line drawn in it along', () => {
+    const s = scheme('typed'), b = s.box(4, 6), line = s.doc.edit('line', () => s.doc.addShape({ kind: 'line', x1: s.held().x1, y1: s.held().y2 + 2, x2: s.held().x2, y2: s.held().y2 + 2 }).id);
+    const off = () => s.doc.shapes.get(line)!.x1 - s.doc.shapes.get(b)!.x1, was = off();
+    expect(goes(s, b)).toBe(true);
+    expect(off()).toBeCloseTo(was);
+  });
   it('stays where it is round something else too, is locked, or is a panel behind the scheme', () => {
     const stays = (make: (s: ReturnType<typeof scheme>) => number) => { const s = scheme('typed'), b = make(s), was = { ...s.doc.shapes.get(b)! }; s.drag(); const now = s.doc.shapes.get(b)!; return now.x1 === was.x1 && now.y1 === was.y1; };
     expect(stays((s) => { const b = s.box(4, 20); s.doc.edit('other', () => ethane(s.doc, (s.held().x1 + s.held().x2) / 2, s.held().y1 - 12)); return b; })).toBe(true);
@@ -101,6 +131,25 @@ it('a grouped value of an energy diagram with several pathways stays in its grou
     return [...doc.captions.values()].filter((c) => c.grp !== undefined).map(words);
   };
   expect(after([0, 5, 10], [0, 8, 12])).toEqual(['8.0']);
+  // (pathways that change places take their values with them)
+  const swap = (() => {
+    const doc = new Doc(), m = plainMeasure(doc), named = (d: EnergyData): EnergyData => ({ ...d, paths: d.paths.map((p, i) => ({ ...p, name: ['Catalyzed', 'Uncatalyzed'][i] })) }), first = named(data([0, 5, 10], [0, 7, 12])), id = doc.edit('Draw', () => putEnergy(doc, m, first, { x: 0, y: 0 }));
+    const text = [...doc.captions.values()].find((c) => /7\.0/.test(words(c)))!, line = [...doc.shapes.values()].find((s) => s.kind === 'line')!;
+    doc.edit('Group', () => groupSelection(doc, { ...none(), captions: new Set([text.id]), shapes: new Set([line.id]) }));
+    doc.edit('Change', () => { const s = doc.shapes.get(id)!, e = structuredClone(s.energy!), mg = e.margins!; e.paths.reverse(); putEnergy(doc, m, e, { x: s.x1 + mg.l, y: s.y1 + mg.t }, id); });
+    return [...doc.captions.values()].filter((c) => c.grp !== undefined).map(words);
+  })();
+  expect(swap).toEqual(['7.0']);
+  // (species named by numbers: a name written as a value is written isn't taken for it)
+  const numbered = (() => {
+    const doc = new Doc(), m = plainMeasure(doc), of = (a: number[], b: number[]): EnergyData => ({ ...data(a, b), digits: 0, paths: [a, b].map((g) => ({ name: '', color: '#000000', points: g.map((v, k) => ({ label: '123'[k], g: v })) })) } as EnergyData);
+    const id = doc.edit('Draw', () => putEnergy(doc, m, of([0, 1, 5], [0, 3, 7]), { x: 0, y: 0 }));
+    const text = [...doc.captions.values()].filter((c) => words(c) === '3').pop()!, line = [...doc.shapes.values()].find((s) => s.kind === 'line')!;
+    doc.edit('Group', () => groupSelection(doc, { ...none(), captions: new Set([text.id]), shapes: new Set([line.id]) }));
+    doc.edit('Change', () => { const s = doc.shapes.get(id)!, e = structuredClone(s.energy!), mg = e.margins!; e.paths = of([0, 1, 5], [0, 4, 7]).paths; putEnergy(doc, m, e, { x: s.x1 + mg.l, y: s.y1 + mg.t }, id); });
+    return [...doc.captions.values()].filter((c) => c.grp !== undefined).map(words);
+  })();
+  expect(numbered).toEqual([]);
   // (two that trade numbers)
   expect(after([0, 7, 10], [0, 5, 12])).toEqual(['5.0']);
 });
@@ -136,13 +185,15 @@ it('Align Conditions keeps a selection over several lines', async () => {
   const texts: Text[] = [];
   for (let w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), n = w.nextNode(); n; n = w.nextNode()) if (/line/.test(n.textContent ?? '')) texts.push(n as Text);
   expect(texts).toHaveLength(2);
+  // (a space typed at the end of a line, which the browser keeps as a non-breaking one)
+  texts[0].data += '\u00a0';
   getSelection()!.setBaseAndExtent(texts[0], 2, texts[1], 6);
   x.picked = { kind: 'step', id: step.id, which: 'top' };
   await x.command('align', 'center');
   await new Promise((r) => setTimeout(r, 40));
   focus.mockRestore();
   const s = getSelection()!;
-  expect([conds() === box, conds().contains(s.anchorNode), s.anchorNode?.textContent, s.anchorOffset, s.focusNode?.textContent, s.focusOffset]).toEqual([false, true, 'first line', 2, 'second line', 6]);
+  expect([conds() === box, conds().contains(s.anchorNode), s.anchorNode?.textContent?.trim(), s.anchorOffset, s.focusNode?.textContent, s.focusOffset]).toEqual([false, true, 'first line', 2, 'second line', 6]);
 });
 
 it('the note about too many atoms goes when only the pairs chosen are used', () => withMeasure((t, z) => arialWidth(t, z), () => {
@@ -160,5 +211,9 @@ it('the note about too many atoms goes when only the pairs chosen are used', () 
   const note = () => [...document.querySelectorAll<HTMLElement>('p.animate-error')].some((e) => !e.hidden && /too many atoms to be paired automatically\. Only the pairs you choose here/.test(e.textContent ?? ''));
   const exact = [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Use only my pairs'))!.querySelector('input')!, check = (on: boolean) => { exact.checked = on; exact.dispatchEvent(new Event('change')); return note(); };
   expect([note(), check(true), check(false)]).toEqual([true, false, true]);
+  // (and while something typed can't be read)
+  const shift = document.querySelector<HTMLInputElement>('input[aria-label="Group shifts"]')!;
+  shift.value = 'zz'; shift.dispatchEvent(new Event('input')); shift.dispatchEvent(new Event('change'));
+  expect([check(true), check(false)]).toEqual([false, true]);
   dlg.close();
 }));
