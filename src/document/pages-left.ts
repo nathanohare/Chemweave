@@ -16,6 +16,18 @@ function fromLabels(pages: readonly string[], starts: readonly number[], end: nu
   return at.map((from, i) => [[from, at[i + 1] ?? end] as const]);
 }
 
+/** Whether the document has an endnote left when the deleted text is taken out. */
+function endnotesLeft(t: DocText, kept: (r: TextRun, ch: string, at: number) => boolean): boolean {
+  let at = 0;
+  return t.runs.some((r) => {
+    const from = at, o = r.obj !== undefined ? t.objects[r.obj] : undefined;
+    at += r.text.length;
+    if (o === undefined || (parseRev(r.rev)?.kind === 'del' && !kept(r, r.text[0], from))) return false;
+    // (one in a table's cell or a text box is taken to be left: nothing says here which are deleted)
+    return o.kind === 'note' ? !!o.end : o.kind === 'table' || o.kind === 'textbox';
+  });
+}
+
 /**
  * The total (pageTotalOf) of a document less the pages that have none of its text left when the deleted text is taken out (each deleted character
  * that `kept` doesn't say stays). `text` says what is on each page; without it `pages`, each paragraph's page label, does. Where a break that
@@ -36,7 +48,8 @@ export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: nu
   let at = 0, p = 0, head = 0, open = false, cut = false, whole = true;
   const stays = (end = false) => {
     if (!open) {
-      own.add(head);
+      // (a section of the one the text left starts in takes the place of the first's, an odd page's say)
+      if (!whole || p === head || !t.paras[p]?.section) own.add(head);
       if (whole || (!end && breaks(head))) own.add(p);
       const place = end && !(whole && breaks(p)) ? starts[head] : at;
       if (end) empty.add(place);
@@ -84,5 +97,7 @@ export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: nu
     if (has && !(lost && some)) { some = true; blank = 0; } else { gone++; if (!held) { gone += blank; blank = 0; } }
     if (has) lost = held = false;
   }
+  // (the last pages with none of the text are the endnotes', which go once none is left)
+  if (text && blank && !endnotesLeft(t, kept)) gone += blank;
   return Math.max(1, all - gone);
 }
