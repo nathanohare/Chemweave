@@ -86,7 +86,7 @@ import { citeRefs } from '../document/live-cites';
 import { citeSuper, formatOf, refsAsHere, shownTextFor } from '../document/references';
 import { breakBeside, replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
 import { choose } from './keep-ui';
-import { croppedPixels, dataUrl, fromDataUrl, imageSize, turnedPixels } from '../render/images';
+import { croppedPixels, dataUrl, fromDataUrl, imageSize, turnedPixels, turnedSize } from '../render/images';
 import { fxSrcAsync, showsFx } from '../render/picture-fx';
 import { CompareCard } from './doc-compare-card';
 import { canMakeEditable, drawingStyleOf, figureFor, isConvertedFigure, keptPicture, madeFrom, makeEditable as makeEditablePicture, measurePicture, pictureBack, readPicture, restyle, withLook, type Made, type MakeEditableHost } from './doc-make-editable';
@@ -761,6 +761,7 @@ export class DocumentMode {
     this.nav = new DocNav($('#doc-pane'), {
       text: () => this.file?.t ?? null,
       file: () => this.file,
+      fields: () => this.file!.layout().fields,
       caretPara: () => { const f = this.file; return f ? paraAt(f.ed.text, f.ed.start) : 0; },
       goToPara: (p) => this.goToPara(p),
       goToHit: (hit) => this.goToHit(hit),
@@ -2377,7 +2378,7 @@ export class DocumentMode {
     return { spell: checked.spell.filter((s) => !typing(s)), issues: checked.issues.filter((i) => !typing([i.start, i.end])) };
   }
 
-  private contextMenu(offset: number, clientX: number, clientY: number): boolean {
+  private contextMenu(offset: number, clientX: number, clientY: number, /** The point of the page clicked, with the mouse. */ point?: { x: number; y: number }): boolean {
     this.closeMenu();
     // (the spelling and chemistry checks are about the document's text or a table cell's, and tracked changes and comments about the document's: not offered in another box's)
     const inBox = !!this.file?.box;
@@ -2418,7 +2419,8 @@ export class DocumentMode {
       item('Ignore', () => { ignored.add(text.toLowerCase()); this.speller?.ignore(text); this.checkCache.clear(); this.checked = null; this.redraw(); }, 'Accept this word until Chemweave is closed');
     }
     // a link here
-    const links = linkSpans(ed.t.runs), under = links.find((s) => s.start <= offset && s.end > offset) ?? links.find((s) => s.end === offset);
+    // (the one the character clicked is of: on the right half of a link's last character the nearest place in the text is the start of the link after it)
+    const links = linkSpans(ed.t.runs), under = (point && offset >= 0 ? linkAtPoint(ed.layout(), ed.t.runs, point.x, point.y) : null) ?? links.find((s) => s.start <= offset && s.end > offset) ?? links.find((s) => s.end === offset);
     const linkHere = under?.link;
     if (under) {
       if (word || issue) line();
@@ -4360,7 +4362,7 @@ export class DocumentMode {
       if (e.target !== this.ta) this.stayPut(() => this.pointMenuAt(this.file?.box?.hf ? this.figureInHf(e) : this.figureInBox(e.clientX, e.clientY) ?? hit, p)); // (a picture in a text box or note too)
       // (under a picture or filled shape the text can't be seen: the menu is not about a word or link there)
       const hidden = e.target !== this.ta && !this.file?.box && !!this.coveredBy(e.clientX, e.clientY);
-      if (this.contextMenu(hidden ? -1 : o, e.clientX, e.clientY)) e.preventDefault();
+      if (this.contextMenu(hidden ? -1 : o, e.clientX, e.clientY, hidden || e.target === this.ta ? undefined : p)) e.preventDefault();
     });
   }
 
@@ -4400,10 +4402,10 @@ export class DocumentMode {
   }
 
   /** A figure, picture or text box of the document's own text floating on the page, not behind the text: over a table, it is what is clicked, not the cell. */
-  private floatsOver(id: number): boolean {
+  private floatsOver(id: number, /** Where the text's objects are, when many are asked about. */ at?: () => ReadonlyMap<number, number>): boolean {
     const f = this.file!;
     const fl = floatOf(f.t.objects[id]);
-    return !!fl && fl.wrap !== 'behind' && objectOffsets(f.t.runs).has(id);
+    return !!fl && fl.wrap !== 'behind' && (at?.() ?? objectOffsets(f.t.runs)).has(id);
   }
 
   /**
@@ -4415,8 +4417,10 @@ export class DocumentMode {
     const f = this.file;
     if (!f) return null;
     const p = this.view.toDoc(clientX, clientY), over: number[] = [];
+    let offsets: ReadonlyMap<number, number> | undefined;
+    const inText = () => (offsets ??= objectOffsets(f.t.runs));
     for (const at of this.objectsAt(clientX, clientY).reverse()) {
-      if (!this.floatsOver(at.id)) continue;
+      if (!this.floatsOver(at.id, inText)) continue;
       const o = f.t.objects[at.id];
       if (o?.kind !== 'textbox') return over;
       over.push(at.id);
@@ -4884,7 +4888,9 @@ export class DocumentMode {
       // (one step of Undo for the drag: told by the drag itself, as a move that leaves the size as it
       // was, or one back to the first size, would otherwise start a step again)
       if (cur.frame?.w === r(w) && cur.frame?.h === r(h)) return;
-      const float = d.turned ? { float: this.turnedFloat(d.turned, w * d.k, h * d.k) } : {};
+      // (as wide as it shows, which is no wider than its text)
+      const room = f.layout().rooms?.get(d.id), at = room ? shownSize({ w: r(w), h: r(h) }, cur.scale ?? 1, room) : { w: w * d.k, h: h * d.k };
+      const float = d.turned ? { float: this.turnedFloat(d.turned, at.w, at.h) } : {};
       f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: { ...cur, frame: { ...d.frame, w: r(w), h: r(h) }, ...float } } } as DocText, d.stepped ? null : 'Resize Figure');
       if (!d.stepped) this.typingAgain();
       d.stepped = true;
@@ -5660,7 +5666,12 @@ export class DocumentMode {
     // (no paragraph there to hold it: it goes back to its own page)
     if (this.paraOnPage(lay, page, d.to.y) < 0) return null;
     const { all, dx: x, dy: y } = this.onPageAt(lay, page, boxes.map((b) => boxOnPage(lay, b, pageOfBox(lay, boxes[0]))).map((b) => ({ ...b, x: b.x + dx, y: b.y + dy })));
-    return { x1: minOf(all.map((r) => r.x)) + x, y1: minOf(all.map((r) => r.y)) + y, x2: maxOf(all.map((r) => r.x + r.w)) + x, y2: maxOf(all.map((r) => r.y + r.h)) + y };
+    // (a turned one: the box round it as it shows, about the same middle)
+    const seen = all.map((r) => {
+      const { w, h } = turnedSize(r.w, r.h, turnOf(f.t.objects[r.id])?.rot ?? 0);
+      return { x1: r.x + (r.w - w) / 2, y1: r.y + (r.h - h) / 2, x2: r.x + (r.w + w) / 2, y2: r.y + (r.h + h) / 2 };
+    });
+    return { x1: minOf(seen.map((r) => r.x1)) + x, y1: minOf(seen.map((r) => r.y1)) + y, x2: maxOf(seen.map((r) => r.x2)) + x, y2: maxOf(seen.map((r) => r.y2)) + y };
   }
 
   /** Figures' boxes with their sizes, and how far they move, all together, to be kept on a page (text goes round figures only above the bottom margin). */
