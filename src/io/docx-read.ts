@@ -34,7 +34,7 @@ import * as rt from '../richtext';
 import { NS, PackageReader, REL, type EmbeddedRoom, bytesHash, isMadeAlt, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
 import { descendants, PartTooDeep } from './xml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
-import { embeddable, obfuscate } from './font-embed';
+import { embeddable, isObfuscatedWith, obfuscate } from './font-embed';
 import { dataUrl, fromDataUrl, imageSize, pictureDataUrl, pictureMime } from '../render/images';
 import { placedSrc } from '../render/upright';
 import { rasterSize } from '../render/image-header';
@@ -46,7 +46,7 @@ import { arialWidth } from '../text-metrics';
 import { documentMeasure } from '../text/font-measure';
 import { fontClass, hintFontClass, wordFontClass } from '../text/font-standins';
 import {
-  OBJECT_CHAR, COMPOUND, compoundSeqs, fieldTexts, defaultCharStyles, defaultHeaderFooter, defaultPage, defaultStyles,
+  OBJECT_CHAR, COMPOUND, compoundSeqs, fieldTexts, shortLabels, defaultCharStyles, defaultHeaderFooter, defaultPage, defaultStyles,
   COL_GAP, FLOAT_GAP, columnsOf, contentsPrint, lookExtent, usedObjects,
   type WordLook, type BreakKind, type CharStyle, type DocObject, type DocText, type Embedded, type TocLook, type PageBorder, type Watermark, type FigureLook, type Float, type HeaderFooter, type HfBody, type HfZones, type LineNumbers, type NamedStyle, type NoteFormat, type NoteFormats, type NumberPlace, type PageNumFormat, type PageSetup, type SectionBreak,
   samePageBorder, roomyPage, MIN_PAPER, MOST_PAPER, MOST_SIZE,
@@ -54,7 +54,7 @@ import {
   type FromPicture,
 } from '../document/document';
 import { asLinked, linkedHf, linkedInFile, samePaper, withKeptFirst } from '../document/sections';
-import { OneSize, onlyWithoutNumber, sizeKind } from '../document/hf-bodies';
+import { OneSize, sizeKind, withoutNumberOnce } from '../document/hf-bodies';
 import { markedInside, parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
 import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, CellRoom, TableFit, WORD_MAX_COLS } from '../table';
@@ -431,7 +431,7 @@ interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a 
  * text only, whether it asks for other styles or marked entries, whether its lines have Word's styles (toc 1 to toc 9) and one is past the third level, and its lines as Word last wrote them.
  */
 interface ContentsLines { at: number; levels: number; part: boolean; others: boolean; styled: boolean; deep: boolean; lines: string[]; /** The label of a table of figures ('' for every caption); left out for a table of contents. */ figures?: string }
-interface Field { /** The part of its instruction deleted with Track Changes. */ lost?: string; /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ list?: ContentsLines; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
+interface Field { /** What it is inside of (openField): text not shown, the innermost table of contents (`toc`: with its object), and the innermost whose lines are gathered. */ around?: { swallowed: boolean; toc?: Field; contents?: Field; list?: Field }; /** The part of its instruction deleted with Track Changes. */ lost?: string; /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ list?: ContentsLines; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** Word's lists as counted so far in one text: the number each level has reached, start overrides still to come, and the lists met. */
 interface WordCount { counters: Map<string, (number | undefined)[]>; pending: Map<string, (number | undefined)[]>; used: Set<string> }
 const wordCount = (): WordCount => ({ counters: new Map(), pending: new Map(), used: new Set() });
@@ -573,6 +573,11 @@ const RESULT_BESIDE = new Set(['bookmarkStart', 'bookmarkEnd', 'proofErr', 'perm
  * is shown, or hidden, before the next end of a field; and the first run with text, for how the result looks (its own run, or one before another mark).
  */
 interface ResultAfter { plain: boolean; text: boolean; hidden: boolean; look?: Element }
+
+/** The most bytes of a web page, Rich Text or plain text embedded in a file that are read (some with pictures in them are large; no text is). */
+const MOST_CHUNK_TEXT = 50_000_000;
+/** An embedded font's key (w:fontKey), a GUID. */
+const FONT_KEY = /^\{?[0-9A-F]{8}(-?[0-9A-F]{4}){3}-?[0-9A-F]{12}\}?$/i;
 
 class DocxReader {
   private pkg: PackageReader;
@@ -1639,8 +1644,9 @@ class DocxReader {
         const id = el ? rAttr(el, 'id') : null;
         const key = el?.getAttributeNS(W_NS, 'fontKey');
         const part = id ? this.pkg.rels(path).get(id) : undefined;
-        const size = (part && !part.external && this.pkg.bytes(part.target)?.length) || 0;
-        if (!part || !key || !size || this.fontsIn.get(`${part.target} ${key}`) === null) continue;
+        const file = part && !part.external ? this.pkg.bytes(part.target) : undefined, size = file?.length ?? 0;
+        // (one whose key is damaged, or another font's, takes no room from the others)
+        if (!part || !key || !FONT_KEY.test(key) || !file || !size || !isObfuscatedWith(file, key) || this.fontsIn.get(`${part.target} ${key}`) === null) continue;
         // (any number of names may use one font file, each with a key of its own, and each is unpacked and loaded for itself: counted before it is)
         if (size > this.fontRoom.left || !this.fontsAgain.may(part.target, () => size)) { this.warn('fontsMany'); continue; }
         this.fontRoom.left -= size;
@@ -1659,7 +1665,7 @@ class DocxReader {
     let ttf = this.fontsIn.get(at);
     if (ttf === undefined) {
       ttf = null;
-      const bytes = /^\{?[0-9A-F]{8}(-?[0-9A-F]{4}){3}-?[0-9A-F]{12}\}?$/i.test(key) ? this.pkg.bytes(part) : null;
+      const bytes = this.pkg.bytes(part);
       try { if (bytes) { const got = obfuscate(bytes, key); if (embeddable(got)) ttf = got; } } catch { /* a damaged font is skipped */ }
       this.fontsIn.set(at, ttf);
     }
@@ -2110,11 +2116,14 @@ class DocxReader {
     let t = this.chunks.get(path);
     if (t === undefined) {
       const bytes = this.pkg.bytes(path);
+      // (a small file can hold hundreds of megabytes of blanks as a web page or plain text, which take minutes to read: kept as it is)
+      if (bytes && bytes.length > MOST_CHUNK_TEXT && !(bytes[0] === 0x50 && bytes[1] === 0x4b)) { this.keepChunk(el, path); return; }
       try {
         t = bytes && chunkText(bytes, (b) => {
           let last = this as DocxReader;
-          // (the second reading of the same file, for its contents' lines, unpacks no more than the first)
-          const chunk = (asLines?: ReadonlySet<number>) => (last = Object.assign(new DocxReader(b, this.deps, asLines, asLines ? undefined : this.embeddedRoom), { isChunk: true, fontRoom: this.fontRoom, fontsAgain: this.fontsAgain.shared(), again: this.again.shared(), headersAgain: this.headersAgain.shared(), againRoom: this.againRoom, originalsRoom: this.originalsRoom }));
+          // (the second reading of the same file, for its contents' lines, takes the place of the first: it unpacks no more, and has the room the first had)
+          const rooms = [this.fontRoom, this.fontsAgain.room, this.again.room, this.headersAgain.room, this.againRoom, this.originalsRoom], had = rooms.map((x) => x.left);
+          const chunk = (asLines?: ReadonlySet<number>) => (rooms.forEach((x, i) => { x.left = had[i]; }), last = Object.assign(new DocxReader(b, this.deps, asLines, asLines ? undefined : this.embeddedRoom), { isChunk: true, fontRoom: this.fontRoom, fontsAgain: this.fontsAgain.shared(), again: this.again.shared(), headersAgain: this.headersAgain.shared(), againRoom: this.againRoom, originalsRoom: this.originalsRoom }));
           const got = readContents(chunk(), chunk);
           Object.assign(this.chunksKept, last.chunksKept);
           for (const w of got.warnings) this.warnings.add(w);
@@ -2556,7 +2565,7 @@ class DocxReader {
    * table is updated there).
    */
   private tocLook(text: string, r: RProps, para: RProps): void {
-    const f = [...this.fields].reverse().find((x) => x.tocId !== undefined);
+    const f = this.nearest((x) => x.tocId !== undefined, 'toc');
     const level = this.tocLevel();
     const o = f ? this.objects[f.tocId!] : undefined;
     const seen = `${f?.tocId}:${level}`;
@@ -2602,8 +2611,8 @@ class DocxReader {
     this.bibMet = null;
     // a kept bibliography's paragraph: its text goes to the bibliography's entries
     if (this.capture) this.capture.paras.push([]);
-    const inToc = this.fields.some((f) => f.toc) || !!this.capture;
-    for (const f of this.fields) f.list?.lines.push('');
+    const inToc = !!this.nearest((f) => !!f.toc, 'contents') || !!this.capture;
+    for (const f of this.listed()) f.list!.lines.push('');
     this.displayMath = false;
     if (this.cmtNext.length) { ctx.pend = this.cmtNext.map((id) => ({ id, piece: ctx.pieces[0], at: 0, moved: true })); this.cmtNext = []; }
     this.inline(kids(el), ctx);
@@ -2627,7 +2636,7 @@ class DocxReader {
     }
     if (inToc && ctx.pieces.every((pc) => !pc.runs.length)) {
       // (a break after the contents' end in this paragraph: the text after it starts the page or column)
-      const ended = !this.capture && !this.fields.some((f) => f.toc);
+      const ended = !this.capture && !this.nearest((f) => !!f.toc, 'contents');
       const page = popped || !!own.pageBreak || ctx.pieces.some((pc) => pc.pageBreak), column = ctx.pieces.some((pc) => pc.colBreak);
       if (!ended || !(page || column)) { sectionBreak(); return; }
       if (nextBlock(el)?.localName === 'p') { this.pageNext = page ? 'pageBreak' : 'colBreak'; sectionBreak(); return; }
@@ -2883,9 +2892,27 @@ class DocxReader {
 
   /** Inside a field's instruction, or the result of a caption number or reference (which are worked out here). */
   private swallowing(skipTop = false): boolean {
-    const n = this.fields.length - (skipTop ? 1 : 0);
-    for (let i = 0; i < n; i++) if (this.fields[i].phase === 'instr' || this.fields[i].swallow) return true;
-    return false;
+    const top = this.fields[this.fields.length - 1];
+    return !!top && ((!skipTop && (top.phase === 'instr' || top.swallow)) || !!top.around?.swallowed);
+  }
+
+  /** Open a field inside those open now. What it is inside is kept with it, as only the field opened last changes: a file can leave tens of thousands of them open. */
+  private openField(f: Field): void {
+    if (this.fields.length) f.around = { swallowed: this.swallowing(), toc: this.nearest((x) => x.tocId !== undefined, 'toc'), contents: this.nearest((x) => !!x.toc, 'contents'), list: this.nearest((x) => !!x.list, 'list') };
+    this.fields.push(f);
+  }
+
+  /** The innermost open field that is one of these. */
+  private nearest(is: (f: Field) => boolean, kind: 'toc' | 'contents' | 'list'): Field | undefined {
+    const top = this.fields[this.fields.length - 1];
+    return top && (is(top) ? top : top.around?.[kind]);
+  }
+
+  /** The open tables of contents whose lines are gathered, the innermost first. */
+  private listed(): Field[] {
+    const out: Field[] = [];
+    for (let f = this.nearest((x) => !!x.list, 'list'); f; f = f.around?.list) out.push(f);
+    return out;
   }
 
   /** Whether text read now is deleted text (Word's w:del or w:moveFrom while it tracked changes). */
@@ -2917,7 +2944,7 @@ class DocxReader {
       else if (shown && /\S/.test(text)) top.visSeen = true;
     }
     if (this.swallowing()) {
-      if (shown) for (const { list } of this.fields) if (list) { list.lines[list.lines.length - 1] += text; if (text.trim()) { list.styled ||= this.tocLevel() > 0; list.deep ||= this.tocLevel() > 3; } }
+      if (shown) for (const { list } of this.listed()) if (list) { list.lines[list.lines.length - 1] += text; if (text.trim()) { list.styled ||= this.tocLevel() > 0; list.deep ||= this.tocLevel() > 3; } }
       this.tocLook(text, r, ctx.base);
       return;
     }
@@ -3624,7 +3651,7 @@ class DocxReader {
       const ff = kid(c, 'ffData');
       const outer = this.fields[this.fields.length - 1];
       if (outer?.phase === 'instr') outer.inner = true;
-      this.fields.push({ instr: '', phase: 'instr', swallow: false, text: '', props: r, done: false, ...(this.revDeleted() ? { gone: true } : {}), ...(data ? { data } : {}), ...(ff ? { ff } : {}) });
+      this.openField({ instr: '', phase: 'instr', swallow: false, text: '', props: r, done: false, ...(this.revDeleted() ? { gone: true } : {}), ...(data ? { data } : {}), ...(ff ? { ff } : {}) });
     }
     else if (type === 'separate') {
       const f = this.fields[this.fields.length - 1];
@@ -3796,7 +3823,7 @@ class DocxReader {
     const firstRun = kid(el, 'r');
     const props = mergeR(ctx.base, this.readRPr(kid(firstRun, 'rPr')));
     const f: Field = { instr: this.a(el, 'instr') ?? '', phase: 'result', swallow: false, text: '', props, done: false, ...(this.revDeleted() ? { gone: true } : {}) };
-    this.fields.push(f);
+    this.openField(f);
     this.startField(f, ctx, el);
     this.inline(kids(el), ctx);
     this.fields.pop();
@@ -4136,17 +4163,19 @@ class DocxReader {
       if (text !== null) for (const m of p.marks) if (!paras.has(m.toLowerCase())) paras.set(m.toLowerCase(), text);
     }
     const words = (s: string) => s.replace(/\s+/g, ' ').trim();
-    // (each caption's label is read once: thousands of references can point to one long one)
-    const labelled = new Map<number, string>();
-    const labelOf = (seq: number) => {
-      let l = labelled.get(seq);
-      if (l === undefined) labelled.set(seq, (l = words(shown.get(at.get(seq)!) ?? '')));
+    // (each caption's label is read once: thousands of references can point to one long one; and as it is shown short, past a limit, if any is not the whole one)
+    const labelled = new Map<string, string>();
+    let short: Map<number, string> | undefined;
+    const labelOf = (seq: number, cut: boolean) => {
+      const key = `${seq}${cut ? ' short' : ''}`;
+      let l = labelled.get(key);
+      if (l === undefined) labelled.set(key, (l = words((cut ? (short ??= shortLabels({ runs, objects })) : shown).get(at.get(seq)!) ?? '')));
       return l;
     };
     return {
       paras,
-      is: (seq, text) => {
-        const label = labelOf(seq), num = words(shown.get(seq) ?? ''), was = words(text);
+      is: (seq, text) => [false, true].some((cut) => {
+        const label = labelOf(seq, cut), num = words(shown.get(seq) ?? ''), was = words(text);
         // (no text, or Word's own error, says nothing of what it was to show)
         if (!was || was === label || /^Error!/.test(was)) return true;
         // (another number of the same kind: Word had not brought it up to date)
@@ -4157,7 +4186,7 @@ class DocxReader {
         const lead = label.slice(0, -num.length), wasLead = was.slice(0, -end.length);
         // (after another caption number in its paragraph: the label since that one)
         return lead === wasLead || (!!wasLead && lead.endsWith(wasLead) && /\d/.test(lead.charAt(lead.length - wasLead.length - 1)));
-      },
+      }),
     };
   }
 
@@ -6029,7 +6058,7 @@ class DocxReader {
         const moved = !!f.page && (elsewhere(f.page) || f.page.zone !== part.page?.zone || f.page.prefix !== part.page.prefix);
         if (moved) f.rich = true;
         const alike = titlePg && fp && bodies[kind] && !f.page ? bodyOf(fp) : null;
-        if (alike && onlyWithoutNumber(alike, bodies[kind]!, this.objects)) unnumbered.push([`first${Kind}`, alike]);
+        if (alike && this.onlyWithoutNumber(alike, bodies[kind]!, this.objects)) unnumbered.push([`first${Kind}`, alike]);
         else if (fp && f.rich) { bodies[`first${Kind}`] = bodyOf(fp); firstUsed = true; }
         // (the other pages' text without its number, as written here for a first page only without
         // its number: that, not a first page of its own)
@@ -6135,6 +6164,7 @@ class DocxReader {
   }
   private hfParts = new Map<string, HfPart>();
 
+  private onlyWithoutNumber = withoutNumberOnce();
   private readHfPart(root: Element): HfPart {
     const zones: [string, string, string] = ['', '', ''];
     let rich = false;

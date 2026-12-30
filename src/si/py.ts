@@ -267,19 +267,22 @@ export const isUpper = (s: string): boolean => [...s].some(cased) && [...s].ever
 export function matchingBlocks<T>(a: readonly T[], b: readonly T[]): [number, number, number][] {
   const b2j = new Map<T, number[]>();
   b.forEach((x, j) => { const l = b2j.get(x); if (l) l.push(j); else b2j.set(x, [j]); });
+  const places = a.map((x) => b2j.get(x) ?? []);
+  // (the length of the run that ends before each place of b, and the place of a it was found at: no list made anew at each step, as a long sentence has hundreds of spaces, each like all the others)
+  const run = new Int32Array(b.length + 1), at = new Int32Array(b.length + 1);
   const longest = (alo: number, ahi: number, blo: number, bhi: number): [number, number, number] => {
     let besti = alo, bestj = blo, bestsize = 0;
-    let j2len = new Map<number, number>();
+    at.fill(-1, blo, bhi + 1);
     for (let i = alo; i < ahi; i++) {
-      const next = new Map<number, number>();
-      for (const j of b2j.get(a[i]) ?? []) {
-        if (j < blo) continue;
-        if (j >= bhi) break;
-        const k = (j2len.get(j - 1) ?? 0) + 1;
-        next.set(j, k);
-        if (k > bestsize) { besti = i - k + 1; bestj = j - k + 1; bestsize = k; }
+      const l = places[i];
+      let n = 0;
+      for (let hi = l.length; n < hi;) { const mid = (n + hi) >> 1; if (l[mid] < bhi) n = mid + 1; else hi = mid; }
+      // (from the last place to the first: what the step before found is still there to read. Of equal ones the first counts)
+      for (let x = n - 1, isHere = false; x >= 0 && l[x] >= blo; x--) {
+        const j = l[x], k = i > alo && at[j] === i - 1 ? run[j] + 1 : 1;
+        run[j + 1] = k; at[j + 1] = i;
+        if (k > bestsize || (isHere && k === bestsize)) { besti = i - k + 1; bestj = j - k + 1; bestsize = k; isHere = true; }
       }
-      j2len = next;
     }
     while (besti > alo && bestj > blo && a[besti - 1] === b[bestj - 1]) { besti--; bestj--; bestsize++; }
     while (besti + bestsize < ahi && bestj + bestsize < bhi && a[besti + bestsize] === b[bestj + bestsize]) bestsize++;
