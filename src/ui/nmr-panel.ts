@@ -504,6 +504,8 @@ interface CheckState {
   checked?: string;
   /** The solvent the prediction was for when the results were made. */
   solvent?: string;
+  /** Counts the checks started, to know the last. */
+  run?: number;
   /** The molfile the results were made for (an atom moved since: matched again). */
   mol?: string;
 }
@@ -1005,8 +1007,12 @@ export class NmrPanel {
     const ta = d.querySelector<HTMLTextAreaElement>('.ck-box textarea');
     if (ta) st.text = ta.value;
     if (!s) return;
-    const text = st.text, { lists, leftOut } = parsePeakReport(text);
+    // (the paste box is open: what is in it is checked when Check is pressed or the box closed)
+    if (again && st.editing) return;
+    const text = st.text, { lists, leftOut, leftOutOf } = parsePeakReport(text);
     if (!lists.length) { if (!again) this.host.flash(leftOut.length ? `No peaks found. ${leftOut.join(' ')}` : 'No peaks found. Paste a list such as ¹H NMR (400 MHz, CDCl₃) δ 7.26 (s, 1H).'); return; }
+    // (the last check started is the one that counts, whichever is ready first)
+    const run = st.run = (st.run ?? 0) + 1;
     const made = new Map<CheckNucleus, CheckEntry>();
     const imported = await importedForCheck(this.host.importedTables?.bind(this.host));
     for (const list of lists) {
@@ -1020,6 +1026,12 @@ export class NmrPanel {
       const note = solventNote(list.solvent, s.solvent);
       made.set(list.nuc, { list, res, pred: rows, rowIdx, basis, note });
     }
+    // (what another list of the report left out, where that one had no peak to show it with)
+    leftOut.forEach((note, k) => made.values().next().value?.res.findings.push({ severity: 'info', text: `${leftOutOf?.[k] === '1H' ? '¹H' : '¹³C'} list: ${note}` }));
+    if (st.run !== run) return;
+    // (Check was pressed, and the prediction changed while the list was compared: compared with the one shown now)
+    const now = this.shown.get(i);
+    if (!again && now && now !== s && this.checkState(i, false) === st) return this.runCheck(i, d);
     // (a newer prediction of this structure came meanwhile: its own check follows)
     // (or the paste box was opened: it stays open, with what is typed in it; and a list checked since stays)
     if (again && (this.shown.get(i) !== s || st.editing || st.checked !== was)) return;

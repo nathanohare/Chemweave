@@ -18,7 +18,7 @@ const PROJECT_FILE = 'project.json';
 /** The most folders and file a zipped name may have (as src-tauri/src/si_file.rs MAX_NAME_PARTS). */
 const MAX_NAME_PARTS = 64;
 /** The folder paths planning an unpack may hold, all files together, in characters (as si_file.rs). */
-const MAX_PLAN_CHARS = 64_000_000;
+const MAX_PLAN_CHARS = 24_000_000;
 
 /** The most files a project file may hold (one with more is not an SI project), as the desktop app. */
 export const MAX_ENTRIES = 200_000;

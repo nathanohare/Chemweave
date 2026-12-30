@@ -16,6 +16,25 @@ function fromLabels(pages: readonly string[], starts: readonly number[], end: nu
   return at.map((from, i) => [[from, at[i + 1] ?? end] as const]);
 }
 
+/** Whether the document has an endnote left when the deleted text is taken out, in the text or in what a table or text box there holds. */
+function endnotesLeft(t: DocText, kept: (r: TextRun, ch: string, at: number) => boolean): boolean {
+  const stack: number[] = [], seen = new Set<number>();
+  let at = 0;
+  for (const r of t.runs) {
+    if (r.obj !== undefined && (parseRev(r.rev)?.kind !== 'del' || kept(r, r.text[0], at))) stack.push(r.obj);
+    at += r.text.length;
+  }
+  // (each once: a damaged file's table can hold itself)
+  for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const o = t.objects[id];
+    if (o?.kind === 'note' && o.end) return true;
+    for (const runs of o?.kind === 'table' ? o.table.rows.flatMap((row) => row.map((c) => c.runs)) : o?.kind === 'textbox' ? [o.runs] : []) for (const r of runs) if (r.obj !== undefined && parseRev(r.rev)?.kind !== 'del') stack.push(r.obj);
+  }
+  return false;
+}
+
 /**
  * The total (pageTotalOf) of a document less the pages that have none of its text left when the deleted text is taken out (each deleted character
  * that `kept` doesn't say stays). `text` says what is on each page; without it `pages`, each paragraph's page label, does. Where a break that
@@ -37,9 +56,8 @@ export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: nu
   let at = 0, p = 0, head = 0, open = false, cut = false, whole = true, lead = -1;
   const stays = (end = false) => {
     if (!open) {
-      // (of two sections the later one's break counts)
-      const h = t.paras[head];
-      if (!(whole && p > head && t.paras[p]?.section && h?.section && !h.pageBreak && !h.colBreak)) own.add(head);
+      // (a section of the one the text left starts in takes the place of the first's, an odd page's say; the first's page or column break stays)
+      if (!whole || p === head || !t.paras[p]?.section || t.paras[head]?.pageBreak || t.paras[head]?.colBreak) own.add(head);
       if (whole || (!end && breaks(head))) own.add(p);
       if (lead < 0) lead = own.has(p) ? p : head;
       const place = end && !(whole && breaks(p)) ? starts[head] : at;
@@ -107,5 +125,7 @@ export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: nu
     const end = page[0][1];
     for (; w < within.length && starts[within[w].first] < end; w++) again = within[w].restart; // bounded: on through the sections
   }
+  // (the last pages with none of the text are the endnotes', which go once none is left)
+  if (text && blank && !endnotesLeft(t, kept)) gone += blank;
   return Math.max(1, all - gone);
 }

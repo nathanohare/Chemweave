@@ -4,6 +4,7 @@
 // spelling check knows chemistry words. The panel on the right shows the paragraph's formatting,
 // its style, the page and the figure picked, every value of which can be typed in.
 
+import { focusWhenShown } from './focus-shown';
 import { commandRun } from '../last-commands';
 import { charBefore } from '../regex-behind';
 import { SCALE_MOST, pictureScale } from '../document/picture-scale';
@@ -33,6 +34,7 @@ import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import { turnAbout, type Rect, type Vec } from '../geom';
 import { hasOwnText, htmlToRich, leftOutNote, markLeftOut, richToHtml, richToPlain, type LeftOutCounts } from '../text/html';
+import { withoutCommentMarks } from '../document/comments';
 import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishTyped, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
@@ -736,6 +738,7 @@ export class DocumentMode {
       focus: () => this.focus(),
       insertObject: (o, kind) => this.insertObject(o, kind),
       goToCell: (x) => { if (x) this.startCell(x.id, x.r, x.c); else this.stopBox(); },
+      goToBox: (id) => { this.startBox(id); },
     });
     this.tables = new DocTablesUI({
       file: () => this.file,
@@ -1736,7 +1739,7 @@ export class DocumentMode {
       this.redraw();
     }, 530);
     this.changed('selection');
-    requestAnimationFrame(() => this.focus());
+    focusWhenShown(() => this.focus());
   }
 
   /** Before another tab shows: keep the zoom and scroll. */
@@ -1752,6 +1755,10 @@ export class DocumentMode {
       ...(this.reading ? { readPage: this.readPage } : {}),
     } satisfies DocPlace;
     this.stopReading();
+    // (a drag under way ends with nothing done: its button may be let go over another document, whose objects have the same numbers)
+    if (this.dragging?.kind === 'offer') this.figureOffer.up();
+    this.dragging = null;
+    this.view.sketch = null;
     t.document.listener = () => {};
     clearTimeout(this.numbersTimer);
     this.numbersTimer = 0;
@@ -2839,7 +2846,7 @@ export class DocumentMode {
     const add = (id: number) => {
       const o = made[id] ?? f.t.objects[id];
       if (!o || objects[id]) return;
-      objects[id] = o;
+      objects[id] = withoutCommentMarks(o);
       for (const x of innerObjects(o)) add(x);
     };
     for (const r of sel.runs) if (r.obj !== undefined) add(r.obj);
@@ -4615,17 +4622,27 @@ export class DocumentMode {
       return;
     }
     // a document protected for filling in forms: a click on a form field fills it in
-    if (f.t.protect?.edit === 'forms' && (!f.box || f.box.cell) && !e.shiftKey) {
-      // (one in a table's cell too)
+    if (f.t.protect?.edit === 'forms' && !e.shiftKey) {
+      // (one in a table's cell or a text box too, also with another text box or a note open)
       const over = this.objectAt(e.clientX, e.clientY), c = over !== null && this.floatsOver(over) ? null : this.cellAt(p), table = c ? f.t.objects[c.id] : undefined, runs = c && table?.kind === 'table' ? table.table.rows[c.r]?.[c.c]?.runs : undefined;
       if (c && runs?.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startCell(c.id, c.r, c.c) && f.box) {
         const ed = f.box.ed, o = offsetAt(ed.layout(), p.x, p.y);
         const obj = this.formAt(f, ed, p, o);
         if (obj !== undefined) { void this.indexes.fill(obj); return; }
       }
-      if (f.box && !c) this.stopBox();
+      const box = over !== null && !c ? f.t.objects[over] : undefined, held = box?.kind === 'textbox' ? objectOffsets(f.t.runs).get(over!) : undefined;
+      const mark = held !== undefined ? rt.sliceRuns(f.t.runs, held, held + 1)[0] : undefined, hidden = !!this.coveredBy(e.clientX, e.clientY);
+      // (not in one that is deleted)
+      if (box?.kind === 'textbox' && !(mark && (parseRev(mark.rev)?.kind === 'del' || f.gone?.(mark))) && box.runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startBox(over!) && f.box) {
+        const ed = f.box.ed, obj = this.formAt(f, ed, p, offsetAt(ed.layout(), p.x, p.y));
+        if (obj !== undefined) { void this.indexes.fill(obj); return; }
+        // (elsewhere in a shape, a click picks it)
+        if (box.geo) this.stopBox();
+      }
+      if (f.box?.cell && !c) this.stopBox();
+      else if (f.box && !c && !hidden && over !== f.box.id && this.formAt(f, f.ed, p, offsetAt(f.layout().text, p.x, p.y)) !== undefined) this.stopBox();
     }
-    if (f.t.protect?.edit === 'forms' && !f.box && !e.shiftKey) {
+    if (f.t.protect?.edit === 'forms' && !f.box && !e.shiftKey && !this.coveredBy(e.clientX, e.clientY)) {
       const o = offsetAt(f.layout().text, p.x, p.y);
       for (const at of [o, o - 1]) {
         const run: TextRun | undefined = at >= 0 ? rt.sliceRuns(f.t.runs, at, at + 1)[0] : undefined, obj = run?.obj;

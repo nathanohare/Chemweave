@@ -297,7 +297,8 @@ describe('Smart Clean ▸ with an arrow selected under Lock Structures it says t
     expect((await run(false)).calls).toEqual(['scheme', 'structures']);
   });
   it('a reaction pasted under Lock Structures says it was not tidied', () => {
-    expect(mainBody('async function pasteReaction(')).toContain('pastedReactionNote(told, editor.structuresLocked, held)');
+    // (`kept`: it was not tidied for the lock, which holds the structures there before it and not those just pasted)
+    expect(mainBody('async function pasteReaction(')).toContain('pastedReactionNote(told, kept, held)');
   });
 });
 

@@ -5,7 +5,7 @@
 import { outsideQuotes } from '../document/index-toa';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
-import { OBJECT_CHAR, fieldTexts, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle, type SectionBreak } from '../document/document';
+import { OBJECT_CHAR, fieldTexts, shortLabels, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle, type SectionBreak } from '../document/document';
 
 /** The longest custom mark a note can have (Word takes ten characters at most). */
 export const MAX_NOTE_MARK = 10;
@@ -96,9 +96,9 @@ export class CaptionRefs {
   private numbers = new Map<string, DocObject>();
   private refs = new Map<DocObject, RefText>();
 
-  /** A caption number with a name references give (the first of a name counts). */
-  number(name: string, seq: DocObject): void {
-    if (!this.numbers.has(name)) this.numbers.set(name, seq);
+  /** A caption number with a name references give (the first of a name counts, but for one the name ends right after: `last`). */
+  number(name: string, seq: DocObject, last = false): void {
+    if (last || !this.numbers.has(name)) this.numbers.set(name, seq);
   }
 
   /** A reference to a name: the object to put in the text for it, and where the text it shows is gathered, each piece in its own look. */
@@ -145,6 +145,9 @@ export class CaptionRefs {
       if (w === undefined) found.set(label, (w = refWords(label)));
       return w;
     };
+    // (past a limit a label is shown, and saved, cut short)
+    let short: Map<number, string> | undefined;
+    const says = (id: number, words: string): boolean => nowWords(now.get(id) ?? '') === words || nowWords((short ??= shortLabels(doc)).get(id) ?? '') === words;
     const plain = new Map<number, TextRun[]>();
     // the spaces a live one's text had round it in the file, kept as text before and after it
     const round = new Map<number, [string, string]>();
@@ -152,7 +155,7 @@ export class CaptionRefs {
       const o = doc.objects[id];
       // (one with a tracked change in a part of it can't be one object)
       const whole = !ref.split && ref.runs.every((r) => r.rev === ref.runs[0].rev);
-      if (whole && o.kind === 'ref' && o.target >= 0 && nowWords(now.get(id) ?? '') === refWords(ref.runs.map((r) => r.text).join(''))) {
+      if (whole && o.kind === 'ref' && o.target >= 0 && says(id, refWords(ref.runs.map((r) => r.text).join('')))) {
         const text = ref.runs.map((r) => r.text).join(''), a = text.length - text.trimStart().length, b = text.trimEnd().length;
         if (a || b < text.length) round.set(id, [text.slice(0, a), text.slice(b)]);
         continue;
