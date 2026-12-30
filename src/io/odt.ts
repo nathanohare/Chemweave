@@ -647,14 +647,18 @@ class OdtReader {
         // (one page number shows in a plain header or footer: a second one keeps its paragraphs)
         if (p && !(p.page && hf.numbers !== 'none')) {
           hf[kind] = p.zones;
+          // (in a font of its own its paragraphs are what shows; its number and prefix are the pages' all the same, as in a Word file)
+          if (p.rich) bodies[kind] = b;
           if (p.page) { hf.numbers = `${kind}-${places[p.page.zone]}` as NumberPlace; hf.prefix = p.page.prefix; at = p.page; }
         } else bodies[kind] = b;
       }
       if (titlePg) {
         // (a first page without its own header or footer of this kind shows the usual one there)
         const fb = shown(`${kind}-first`) ? part(`${kind}-first`) : b;
-        const p = fb ? this.plainHf(fb, size1) : { zones: ['', '', ''] as [string, string, string], page: null };
-        if (p && (!p.page || (at && p.page.zone === at.zone && p.page.prefix === at.prefix))) {
+        const p = fb ? this.plainHf(fb, size1) : { zones: ['', '', ''] as [string, string, string], page: null, rich: false };
+        const same = !!p && (!p.page || (!!at && p.page.zone === at.zone && p.page.prefix === at.prefix));
+        if (p?.rich && p.page && same) numberedFirst = true;
+        if (p && !p.rich && same) {
           first[kind] = p.zones;
           if (p.page) numberedFirst = true;
           if (p.zones.some((z) => z)) firstUsed = true;
@@ -664,9 +668,9 @@ class OdtReader {
       }
       if (shown(`${kind}-left`)) {
         const eb = part(`${kind}-left`);
-        const p = eb ? this.plainHf(eb, size1) : { zones: ['', '', ''] as [string, string, string], page: null };
+        const p = eb ? this.plainHf(eb, size1) : { zones: ['', '', ''] as [string, string, string], page: null, rich: false };
         // (plain, with the page number, if any, on the other side from odd pages')
-        const mirrored = !!p && ((!p.page && !at) || (!!p.page && !!at && p.page.zone === 2 - at.zone && p.page.prefix === at.prefix));
+        const mirrored = !!p && !p.rich && ((!p.page && !at) || (!!p.page && !!at && p.page.zone === 2 - at.zone && p.page.prefix === at.prefix));
         if (p && mirrored) even[kind] = p.zones;
         else if (eb) bodies[`even${Kind}`] = eb;
       } else if (evenUsed && b && !bodyEmpty(b)) {
@@ -688,11 +692,11 @@ class OdtReader {
   }
 
   /**
-   * A header or footer as plain text, when that is all it is: one paragraph of unformatted text (its
-   * font aside) at Normal's size or 10 pt, the same as those read before it (`size1`), its parts after each tab (or at its alignment, with none), and at most one
-   * page number, at the end of its part after its prefix ("S" for S1). Null when it is more.
+   * A header or footer as plain text, when that is all it is: one paragraph of unformatted text in
+   * the text's font at Normal's size or 10 pt, the same as those read before it (`size1`), its parts after each tab (or at its alignment, with none), and at most one
+   * page number, at the end of its part after its prefix ("S" for S1). Null when it is more; `rich` when it is more only for its font.
    */
-  private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
+  private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null; rich: boolean } | null {
     if (rt.plainText(b.runs).includes('\n')) return null;
     const ps = b.paras?.[0] ?? {};
     // (nor has a plain one a place for a bookmark: one that starts with _ is a program's own, which nothing shows)
@@ -701,11 +705,13 @@ class OdtReader {
     if (ps.list || ps.border || (ps.shade && ps.shade !== '#ffffff') || ps.indent || ps.indentRight || ps.firstLine) return null;
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
     const texts: [string, string, string] = ['', '', ''];
-    let page: { zone: number; prefix: string } | null = null;
-    const normal = styleOf(this.b.doc, undefined).size, mine = new OneSize();
+    let page: { zone: number; prefix: string } | null = null, rich = false;
+    const { size: normal, font: ours } = styleOf(this.b.doc, undefined), font = this.resolved('Standard', 'paragraph').text.font ?? ours, mine = new OneSize();
     for (const r of b.runs) {
       const full = r.size && (r.obj !== undefined || r.text.trim()) ? sizeKind(r.size, normal) : undefined;
       if (full === null || !mine.takes(full)) return null;
+      // (the three places are in the font of the text, the file's own: words or a page number in another keep their paragraph)
+      if (r.font && (r.obj !== undefined || r.text.trim()) && r.font !== font) rich = true;
       if (r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color.toLowerCase() !== '#000000')) return null;
       if (r.obj !== undefined) {
         const o = this.b.objects[r.obj];
@@ -722,8 +728,8 @@ class OdtReader {
         texts[zone] += ch;
       }
     }
-    if (!size1.takes(mine.full)) return null;
-    return { zones: texts.map((x) => x.trim()) as [string, string, string], page };
+    if (!rich && !size1.takes(mine.full)) return null;
+    return { zones: texts.map((x) => x.trim()) as [string, string, string], page, rich };
   }
 
   /**
@@ -1678,22 +1684,25 @@ class OdtReader {
 
   /** A frame (draw:frame, ODF 1.3 Part 3, 10.4.2): a picture (draw:image) or a text box (draw:text-box). */
   private frame(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string, onPage = false, group?: Element): void {
-    const img = kid(c, 'image');
-    const href = attr(img, 'xlink', 'href');
-    const raw = href?.replace(/^\.\//, '');
-    let path = raw;
-    let bytes = raw ? this.part(raw) : undefined;
-    if (raw && !bytes) {
-      try {
-        const decoded = decodeURIComponent(raw);
-        const got = this.part(decoded);
-        if (got) { path = decoded; bytes = got; }
-      } catch { /* malformed percent-encoding */ }
+    // (the same picture can be there in more than one format, the preferred one first: the first of them that can be shown here)
+    let img: Element | null = null, path: string | undefined, bytes: Uint8Array | undefined, mime: string | null = null;
+    for (const one of kids(c, 'image').slice(0, MAX_FORMATS)) {
+      const raw = attr(one, 'xlink', 'href')?.replace(/^\.\//, '');
+      let at = raw, got = raw ? this.part(raw) : undefined;
+      if (raw && !got) {
+        try {
+          const decoded = decodeURIComponent(raw);
+          got = this.part(decoded);
+          if (got) at = decoded;
+        } catch { /* malformed percent-encoding */ }
+      }
+      const kind = at ? pictureMime(at, got) : null, shown = !!(got && kind) && (kind === 'image/svg+xml' || !!imageSize(got, kind));
+      if (!img || shown) { img = one; path = at; bytes = got; mime = kind; }
+      if (shown) break;
     }
     // (a picture's size kept within a page's, as a text box's is: a damaged file can give any)
     const size = (v: number | null) => (v && v > 0 ? boxLen(v, 1, 0) : null);
     const w = size(points(attr(c, 'svg', 'width'))), h = size(points(attr(c, 'svg', 'height')));
-    const mime = path ? pictureMime(path, bytes) : null;
     if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell, link, onPage, group); return; }
     if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); return; }
     const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
@@ -2190,6 +2199,9 @@ function pictureMime(name: string, b?: Uint8Array): string | null {
   if (got === 'image/bmp' && !(b && looksBmp(b))) return null;
   return got && PICTURE_TYPES.has(got) ? got : null;
 }
+
+/** The formats of one picture that are tried: LibreOffice writes two. */
+const MAX_FORMATS = 4;
 
 /** A picture's own size in points: its pixels at the resolution its file gives, else at 96 an inch; an SVG's own size (CSS pixels, 96 an inch). */
 function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | null {
