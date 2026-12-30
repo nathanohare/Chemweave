@@ -389,6 +389,23 @@ describe('a structure the chemistry engine can’t read, in a Knowledge Base sea
   }, 60000);
 });
 
+it('a structure that a Knowledge Base search could not read is tried again at the next search', async () => {
+  let isBack = false;
+  const { host } = kbHost({ contains: async () => [], canonical: async (s) => (s !== 'OCCCCCCl' ? s : isBack ? 'C1CC1C(=O)OCC1CC1' : null) });
+  const w = new KnowledgeBaseWindow(host);
+  await w.open();
+  const d = document.querySelector('dialog.kb-window')!, box = d.querySelector<HTMLInputElement>('input[type=search]')!;
+  const own = { id: 'user-odd', title: 'Odd', about: '', columns: [{ key: 'smiles', label: 'SMILES' }], rows: [{ smiles: 'OCCCCCCl' }], personal: true, sources: [] };
+  Object.assign(w as unknown as object, { tables: [...w.allTables, own], current: own });
+  const search = async (q: string): Promise<boolean> => { box.value = q; box.dispatchEvent(new Event('input')); await tick(1500); Object.assign(w as unknown as object, { current: own }); (w as unknown as { showTable(): void }).showTable(); return /could not be read/.test(d.querySelector('.kb-table-wrap')!.textContent!); };
+  expect(await search('C1CC1C(=O)OCC1CC1')).toBe(true);
+  isBack = true;
+  // (the same search again, which finds it now: it is taken here for another writing of the structure searched for)
+  expect(await search('C1CC1C(=O)OCC1CC1')).toBe(false);
+  expect(d.querySelector('.kb-table-wrap')!.textContent).toContain('This compound (1)');
+  closeWindow(w);
+}, 60000);
+
 describe('F723: "Looking for compounds containing it" is added once', () => {
   it('does not stack another row each time the table is scrolled', async () => {
     let release!: (v: number[]) => void;

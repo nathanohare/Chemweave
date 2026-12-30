@@ -618,6 +618,13 @@ export class PackageReader {
     return doc;
   }
 
+  /** Take a part's relationships, whose own list is damaged, to be these: each a type and the part, those that are in the file. */
+  relsAre(from: string, parts: readonly (readonly [type: string, target: string])[]): void {
+    this.relFaults.delete(from);
+    // (ids that no text of a file names, so a link or a picture isn't taken for one of them)
+    this.relCache.set(from, new Map(parts.filter(([, target]) => this.has(target)).map(([type, target], k) => [`(found ${k + 1})`, { type, target: this.named(target), external: false }])));
+  }
+
   /** The relationships of a part, by id, with targets as package paths. */
   rels(from: string): Map<string, { type: string; target: string; external: boolean }> {
     let m = this.relCache.get(from);
@@ -792,9 +799,3 @@ export function structureAltText(smiles: string | null): string {
 
 /** A text size (points) as PowerPoint and Excel take one in a drawing: hundredths of a point from 100 to 400000 (ST_TextFontSize, ECMA-376 Part 1, 20.1.10.68), 18 pt where it is no number. */
 export const szOf = (pt: number): number => (Number.isFinite(pt) ? Math.max(100, Math.min(400_000, Math.round(pt * 100))) : 1800);
-/** A space between lines or paragraphs in points as DrawingML's spcPts, 0 to 158400 hundredths of a point (ST_TextSpacingPoint, ECMA-376 Part 1, 20.1.10.78). */
-export const spcPtsOf = (pt: number): number => (Number.isFinite(pt) ? Math.max(0, Math.min(158_400, Math.round(pt * 100))) : 0);
-/** Line spacing as so many lines as DrawingML's spcPct, 0 to 13200000 thousandths of a percent (ST_TextSpacingPercent, 20.1.10.77). */
-export const spcPctOf = (lines: number): number => (Number.isFinite(lines) ? Math.max(0, Math.min(13_200_000, Math.round(lines * 100_000))) : 100_000);
-/** Character spacing in points as DrawingML's spc, -400000 to 400000 hundredths of a point (ST_TextPoint, 20.1.10.74). */
-export const spcOf = (pt: number): number => (Number.isFinite(pt) ? Math.max(-400_000, Math.min(400_000, Math.round(pt * 100))) : 0);

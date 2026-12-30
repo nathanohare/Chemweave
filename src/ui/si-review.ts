@@ -533,7 +533,9 @@ export class SiReview {
     const btn = (text: string, title: string, key: string, f: () => void): HTMLButtonElement => { const b = el('button', 'si-btn', text); b.type = 'button'; b.title = title; b.disabled = isFixed; b.dataset.key = `${key} ${c.id}`; b.addEventListener('click', f); return b; };
     const say = (): string => s.asked?.text ?? '';
     if (asks) row.append(this.whyBox(s, c, isFixed, by));
-    const [yes, no] = c.type === 'conflict' ? [isCheck ? 'Mark as checked: it belongs together' : `Use ${c.otherBy ? `${c.otherBy}’s` : 'your other'} version`, c.isHereTheirs ? `Keep ${c.hereBy}’s version` : c.hereBy ? `Keep the version on your page (${c.hereBy}’s)` : 'Keep your version'] : c.reject.length ? ['Mark as seen', c.did === 'added' ? 'Take it out again' : 'Put the old version back'] : ['Mark as seen', ''];
+    // (a row or column is there or not: a cell of it that two typed in has a card of its own, so no one's version of it is promised here)
+    const line = c.type === 'conflict' ? c.line : undefined, kept = 'with what everyone typed in it', whose = c.type === 'conflict' && c.hereBy ? `${c.hereBy}’s` : 'your';
+    const [yes, no] = line ? (line.isHere ? [line.hasMore ? `Let ${whose} text in it go: the ${line.what} is deleted when no one keeps it` : `Delete the ${line.what}`, `Keep the ${line.what}, ${kept}`] : [`Put the ${line.what} back, ${kept}`, `Leave the ${line.what} deleted`]) : c.type === 'conflict' ? [isCheck ? 'Mark as checked: it belongs together' : `Use ${c.otherBy ? `${c.otherBy}’s` : 'your other'} version`, c.isHereTheirs ? `Keep ${c.hereBy}’s version` : c.hereBy ? `Keep the version on your page (${c.hereBy}’s)` : 'Keep your version'] : c.reject.length ? ['Mark as seen', c.did === 'added' ? 'Take it out again' : 'Put the old version back'] : ['Mark as seen', ''];
     const more = asks ? ' with Comment' : '';
     row.append(btn(`Accept${more}`, yes, 'accept', () => void this.decide(s, [c], true, asks ? say() : '')));
     if (this.canReject(c)) row.append(btn(`Reject${more}`, no, 'reject', () => void this.decide(s, [c], false, asks ? say() : '')));
