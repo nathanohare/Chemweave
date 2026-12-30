@@ -118,6 +118,7 @@ export function estimatePka(json: string): PkaSite[] {
   const oxo = (a: number, el = 8) => nb[a].filter(([b, bo]) => bo === 2 && z[b] === el && deg(b) === 1).map(([b]) => b);
   const isCarbonyl = (c: number) => z[c] === 6 && !arom.has(c) && oxo(c).length === 1;
   const isSulfonyl = (s: number) => z[s] === 16 && oxo(s).length === 2;
+  const isSulfinyl = (s: number) => z[s] === 16 && oxo(s).length === 1;
   /** A nitro or nitroso N (N=O, either form of NO2), not an N with an O single-bonded to it (R-O-N). */
   const nitroOrNitroso = (b: number) => z[b] === 7 && oxo(b).length > 0;
   const sp3C = (c: number) => z[c] === 6 && !arom.has(c) && nb[c].every(([, bo]) => bo === 1);
@@ -348,7 +349,7 @@ export function estimatePka(json: string): PkaSite[] {
         if (heavy(c).find((b) => z[b] === 8 && hs[b] && deg(b) === 1) !== a) continue;
         const esters = heavy(c).filter((b) => z[b] === 8 && deg(b) === 2).length;
         const carbons = heavy(c).filter((b) => z[b] === 6).length;
-        add(a, 'acid', carbons >= 2 ? 3.1 : carbons === 1 ? 2.4 : esters ? 1.5 : 2.1, carbons && carbons + hs[c] >= 2 ? 'phosphinic acid' : carbons ? 'phosphonic acid' : 'phosphoric acid');
+        add(a, 'acid', carbons >= 2 ? 3.1 : carbons === 1 ? 2.4 : esters ? 1.5 : 2.1, carbons && carbons + hs[c] >= 2 ? 'phosphinic acid' : carbons ? 'phosphonic acid' : hs[c] >= 2 ? 'hypophosphorous acid' : hs[c] ? 'phosphorous acid' : 'phosphoric acid');
         continue;
       }
       if (z[c] === 5) {
@@ -504,7 +505,8 @@ export function estimatePka(json: string): PkaSite[] {
         if (heavy(a).some((b) => z[b] === 8)) add(a, 'base', 5.9, 'hydroxylamine N');
         // nor is the NH2 on such an N (CN(N)N=O), any more than an acyl or sulfonyl hydrazide's (the N=O draws
         // on the other N as a C=O does); an N-alkoxy one (R-O-N-NH2) still is a hydrazine N
-        else if (heavy(a).some((b) => z[b] === 7 && !arom.has(b) && !heavy(b).some((d) => isCarbonyl(d) || isSulfonyl(d) || nitroOrNitroso(d)) && !nitroOrNitroso(b))) add(a, 'base', 8.1, 'hydrazine N');
+        // (nor a sulfinyl one's, R-S(=O)-NH-NH2: the rules have no value for either of its N)
+        else if (!heavy(a).some(isSulfinyl) && heavy(a).some((b) => z[b] === 7 && !arom.has(b) && !heavy(b).some((d) => isCarbonyl(d) || isSulfonyl(d) || isSulfinyl(d) || nitroOrNitroso(d)) && !nitroOrNitroso(b))) add(a, 'base', 8.1, 'hydrazine N');
       }
     }
     // aromatic N with a lone pair in the ring's plane (pyridine-type)

@@ -2876,7 +2876,9 @@ export class SiProject {
     if (at.kind !== 'compound') return this.flagFile.notes[anchor] ?? null;
     const c = this.compoundById(at.id);
     const r = c && isObj(c.data.flags) ? flagRecord(c.data.flags[at.field]) : null;
-    return r ? { comment: r.comment, by: r.by, at: r.at } : null;
+    if (!r) return null;
+    const { flag: _flag, ...open } = r;
+    return open;
   }
 
   /**
@@ -2974,7 +2976,7 @@ export class SiProject {
       const c = this.compoundById(at.id);
       if (!c) throw new SiProjectError('Its compound is gone, so the flag can’t be reopened.');
       const flags = flagsOf(c), before = cloneJson(flags);
-      await this.savedOr([[flags, [at.field]]], () => { flags[at.field] = { comment: was.flag.comment, by: was.flag.by, at: was.flag.at }; }, () => this.saveCompound(c));
+      await this.savedOr([[flags, [at.field]]], () => { const { flag: _flag, ...open } = was.flag; flags[at.field] = open; }, () => this.saveCompound(c));
       await this.flagFileOr(c, at.field, before, (f) => { delete threadOf(f, anchor).resolved; });
     } else {
       if (at.kind === 'section') this.section(at.id); else this.compound(at.id);
@@ -3280,7 +3282,13 @@ export class SiProject {
     const values = valuesOf(c), had = cloneJson(values.private_files);
     const items = Array.isArray(values.private_files) ? (values.private_files as Json[]) : (values.private_files = []) as Json[];
     items.push({ file: pick, kind: 'file', note: '' });
-    await this.saveFiles(c, 'private_files', had, pick, async (listed) => { if (!listed) await this.folder.remove(join(c.folder, PRIVATE_DIR, pick)).catch(() => {}); });
+    await this.saveFiles(c, 'private_files', had, pick, async (listed) => {
+      const path = join(c.folder, PRIVATE_DIR, pick);
+      // (only the one written here: another program can have put its own there since)
+      if (listed) return;
+      const there = await this.folder.readBytes(path).catch(() => null);
+      if (there && sameBytes(there, bytes)) await this.folder.remove(path).catch(() => {});
+    });
     return pick;
   }
 

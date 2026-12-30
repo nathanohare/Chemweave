@@ -19,9 +19,9 @@ import type { Json } from './project';
 /**
  * In words for a message ("“85”", "a deleted row"), `replaced`: what gave way to what the editor
  * has; `kept`: what the file has instead of the editor's. `isBoth`: the whole table is, the file's
- * below the editor's; `below`: what of it, when that is not all, or its columns are in another order.
+ * below the editor's; `below`: what of it, when that is not all, or its columns are in another order, or not under the editor's (`shifted`: a column was added or deleted there).
  */
-export interface Told { replaced: string[]; kept?: string[]; isBoth: boolean; below?: ('part' | 'columns')[] }
+export interface Told { replaced: string[]; kept?: string[]; isBoth: boolean; below?: ('part' | 'columns' | 'shifted')[] }
 export interface Merged extends Told { table: Json }
 
 /** Two versions that together would be more cells than a table may have (rows added in one, columns in the other): said before they are made. */
@@ -106,6 +106,7 @@ function changedRows(base: Json, theirs: Json, most: number): { rows: number[]; 
   let added = 0;
   T.forEach((r, i) => { const k = left.get(all(r))?.pop(); if (k === undefined) added++; else was.push(k); if (k === undefined || !isSame(joinsWere[k], joinsAre[i])) take.add(i); });
   const other = [...(was.length < rowsOf(base).length && added < rowsOf(base).length - was.length ? ['deleted rows'] : []), ...(was.some((k, i) => i > 0 && k < was[i - 1]) ? ['another order of the rows'] : [])];
+  if (colCount(theirs) !== colCount(base)) other.push('another number of columns');
   if (!take.size) return { rows: [], other };
   // (each with the name above it and the rows that are under the same one, where there is room for them)
   // (by the row its group starts at, with the name)
@@ -146,7 +147,10 @@ function bothOf(base: Json, mine: Json, theirs: Json, room: number): Merged {
     checkCells(rowsOf(t).length + more.length, Math.max(n, colCount(t)), 2 * MAX_EDITED_CELLS);
     padColumns(t, n);
     const own = heads(theirs) ? null : linesOf(base, mine);
-    if (isTurned(base, theirs) || (own && own.cols.some((c, i) => c !== i && i < colCount(base)))) below.push('columns');
+    // (a column that was only put in or taken out leaves the others in their order)
+    const kept = own ? own.cols.filter((c): c is number => c !== null) : [];
+    if (isTurned(base, theirs) || kept.some((c, i) => i > 0 && c < kept[i - 1])) below.push('columns');
+    else if (own && own.cols.some((c, i) => c !== i && i < colCount(base))) below.push('shifted');
     for (const r of more) while (r.length < colCount(t)) r.push({ text: '' });
     const at = rowsOf(t).length;
     insertRows(t, more.map(() => at));

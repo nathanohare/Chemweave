@@ -23,6 +23,7 @@ const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /** A flag as SI Assistant keeps it: what to check, who flagged it and when (`flag` false: a comment only, Chemweave's). */
+// (what else the file says of one, from a newer Chemweave or a file changed by hand, stays with it and is written back)
 export interface FlagRecord { comment: string; by: string; at: string; flag?: false }
 export interface FlagNote { text: string; by: string; at: string; to?: string }
 export interface FlagThread {
@@ -57,12 +58,14 @@ export const emptyFlagFile = (): FlagFile => ({ threads: {}, notes: {} });
 
 export function flagRecord(v: unknown): FlagRecord | null {
   if (!isObj(v)) return null;
-  return { comment: str(v.comment), by: str(v.by), at: str(v.at), ...(v.flag === false ? { flag: false as const } : {}) };
+  const { flag, ...more } = v;
+  return { ...more, comment: str(v.comment), by: str(v.by), at: str(v.at), ...(flag === false ? { flag: false as const } : {}) };
 }
 
 function note(v: unknown): FlagNote | null {
   if (!isObj(v) || !str(v.text).trim()) return null;
-  return { text: str(v.text), by: str(v.by), at: str(v.at), ...(str(v.to) ? { to: str(v.to) } : {}) };
+  const { to, ...more } = v;
+  return { ...more, text: str(v.text), by: str(v.by), at: str(v.at), ...(str(to) ? { to: str(to) } : {}) };
 }
 
 /** Set `o[k]`, also for a key such as "__proto__" (from the file). */
@@ -85,8 +88,9 @@ export function parseFlagFile(raw: string | null | undefined): FlagFile | null {
       const replies = Array.isArray(t.replies) ? t.replies.map(note).filter((n): n is FlagNote => !!n) : [];
       const r = isObj(t.resolved) ? t.resolved : null;
       const flag = r ? flagRecord(r.flag) : null;
-      const thread: FlagThread = { replies };
-      if (r && flag) thread.resolved = { by: str(r.by), at: str(r.at), flag };
+      const { replies: _replies, resolved: _resolved, ...more } = t;
+      const thread: FlagThread = { ...more, replies };
+      if (r && flag) thread.resolved = { ...r, by: str(r.by), at: str(r.at), flag };
       if (thread.replies.length || thread.resolved) out.threads[a] = thread;
     }
   }
@@ -147,7 +151,8 @@ export function setOlderApart(f: FlagFile, open: (compound: string, field: strin
     const there = again !== undefined ? threadOf(f, again) : notes.get(main)?.find((x) => isOne(x.resolved!.flag, old.flag) && x.resolved!.flag.comment === old.flag.comment) ?? threadOf(f, own);
     for (const r of answers) if (!there.replies.some((x) => x.text === r.text && x.by === r.by && x.at === r.at)) there.replies.push({ ...r });
     if (again === undefined) there.resolved ??= old;
-    if (left.length) f.threads[main] = { replies: left }; else delete f.threads[main];
+    const { resolved: _apart, ...rest } = t;
+    if (left.length) f.threads[main] = { ...rest, replies: left }; else delete f.threads[main];
   }
   return any;
 }

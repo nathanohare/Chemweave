@@ -4115,8 +4115,9 @@ export class SiMode {
     if (!box.el.isConnected) { this.host.flash('The page was drawn again while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
     const id = newId('f');
     const knew = [...box.knew], text = place(parseMarkup(`!figure{${id}}`)[0]);
-    // (the figure gets the focus when the page is drawn again with it)
-    this.focusTable = labelKey('figure', id);
+    // (the figure gets the focus when the page is drawn again with it, unless the person is typing in another box by now)
+    const at = document.activeElement;
+    if (!at || at === document.body || box.el.contains(at)) this.focusTable = labelKey('figure', id);
     await this.savePasted(s, keepInline, () => box, { ids: [id], add: async (t, made) => {
       if (!parseMarkup(t).some((x) => x.figure === id) || hasFigure(s, id)) return;
       const file = await pics.writePending(rel!, made);

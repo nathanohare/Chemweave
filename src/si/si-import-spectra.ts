@@ -30,7 +30,7 @@ import { twoD } from './spectrum-2d';
 
 // a nucleus or another spectrum type named in a header or title
 // (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR"; decoupled nuclei and dashes as si-import.ts NMR_HEAD)
-const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?(?:\s*,\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?)*\s*\})?(?:\s*(?:[-‐‑−]\s*)?|[–—]\s?|\s[–—]\s?(?=NMR\s?[(:]))NMR\b`;
+const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?(?:\s*,\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?)*\s*\})?(?:\s*(?:[-‐‑−]\s*)?|[–—]\s?|\s[–—]\s?(?=(?:NMR|nmr)\s?[(:]))(?:NMR|nmr|Nmr)\b`;
 const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY)\b`;
 const HPLC_SRC = String.raw`\b(?:HPLC|SFC|chromatogram)\b`;
 const IR_SRC = String.raw`\bIR\s+spectrum\b|\bFT-?IR\b`;
@@ -419,11 +419,11 @@ const WORDLIKE = /[\w-]/;
 const STEREO_AFTER_ID = /^(?:[-\s]?\((?:rac|rel|RS|±)\)|-(?:rac|rel))(?![\w-])/;
 const ID_THEN_NUCLEUS = /^\d{1,3}[A-Z]/;
 // (after an ID that is a number only a nucleus that is measured, so that the "3C" of 13C NMR after a 1, or the "00M" of 500 MHz after a 5, is none)
-const NUMBER_THEN_NUCLEUS = /^(?:[123]H|[67]Li|9Be|1[01]B|13C|1[45]N|17O|19F|23Na|27Al|29Si|31P|33S|3[57]Cl|51V|55Mn|57Fe|59Co|63Cu|77Se|79Br|81Br|89Y|9[35](?:Nb|Mo)|103Rh|10[79]Ag|11[13]Cd|11[79]Sn|125Te|127I|129Xe|183W|195Pt|199Hg|20[357](?:Tl|Pb))(?![a-z])/;
+const NUMBER_THEN_NUCLEUS = /^(?:[123]H|[67]Li|9Be|1[01]B|13C|1[45]N|17O|19F|23Na|27Al|29Si|31P|33S|3[57]Cl|45Sc|51V|55Mn|57Fe|59Co|6[35]Cu|77Se|79Br|81Br|89Y|9[35](?:Nb|Mo)|103Rh|10[79]Ag|11[13]Cd|11[79]Sn|125Te|127I|129Xe|133Cs|183W|195Pt|199Hg|20[357](?:Tl|Pb))(?![a-z])/;
 // a figure's, scheme's, table's or page's number written before the place ("Figure S1", "Fig. 2", "page S5"): not an ID
 const NUMBERED_BEFORE = /(?:^|[^\w])(?:Figures?|Figs?\.?|Schemes?|Tables?|Charts?|Pages?|pp?\.)\s*$/i;
 // a nucleus after a number ID, perhaps with a space ("1H NMR", "1 H NMR", "13 C{1H} NMR"): the number is its mass, not an ID
-const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
+const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*(?:NMR|nmr|Nmr)\b/;
 
 /**
  * Whether what is at `at`…`end` of a header, a compound's ID written as a nucleus is ("1H" of compounds 1A to 1H, "13C"),
@@ -446,7 +446,7 @@ function isNucleus(text: string, at: number, end: number): boolean {
 }
 const DIMENSIONS_AFTER = /^[\s-](?:NMR|[Ss]pectr|(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE)(?![A-Za-z]))|^\s(?:\d{1,3}[A-Z][^.;]{0,30}|[a-z]{4,14}\s)(?:NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE)[^.;]{0,20}\s(?:of|for)\s/;
 // (each starts past a decoupling in braces, 13C{1H})
-const NMR_AFTER = /^(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
+const NMR_AFTER = /^(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*(?:NMR|nmr|Nmr)\b/;
 const SPECTRUM_AFTER = /^(?:\s*\{[^}]*\})?(?:\s*[-‐‑−]\s*|\s+)[Ss]pectr(?:um|a)\b/;
 const EXPERIMENT_AFTER = /^(?:\s*\{[^}]*\})?(?:[-‐‑–−]|\s+)?(?:[a-z]{1,3}|DQF-?)?(?:COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY|DOSY|INADEQUATE|NOE|DEPT|APT)(?![A-Za-z])/;
 const PAIR_AFTER = /^(?:\{[^}]*\})?(\s*(?:[-‐‑–—−,/×&]|\band\b)\s*)(\d{1,3}[A-Z][a-z]?)(?!\w)/;
@@ -481,6 +481,8 @@ export function findId(text: string, ids: string[]): string {
       // not the nucleus itself ("1H", "13C": an ID "1" or "13" must not match there)
       if ((/^[A-Z][a-z]?\b/.test(text.slice(end)) || NUCLEUS_AFTER.test(text.slice(end))) && /^\d+$/.test(cid)) continue;
       if (isNucleus(text, index, end)) continue;
+      // (nor the spectrometer's frequency, "400 MHz", in an SI with that many compounds)
+      if (/^\d+$/.test(cid) && /^\s?MHz\b/i.test(text.slice(end, end + 6))) continue;
       if (!best || index < best[0] || (index === best[0] && cid.length > best[1].length)) best = [index, cid];
     }
   }

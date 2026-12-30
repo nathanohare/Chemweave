@@ -606,6 +606,14 @@ export function wordTable(rows: string[][]): P.Table | null {
 /** A Word paragraph as a "line" for the footnote reader. */
 const fakeLine = (text: string): P.Line => ({ text, bbox: [0, 0, 1, 1], size: 10, bold_parts: [], starts_with_marker: text.startsWith('^') });
 
+/** A part of the .docx that a relationship's target names: by the name as it is, or with its %20 and the like read (a target is a URI, OPC, ISO/IEC 29500-2). */
+export function partNamed(z: Record<string, Uint8Array>, part: string): Uint8Array | null {
+  if (Object.hasOwn(z, part)) return z[part];
+  let plain = part;
+  try { plain = decodeURIComponent(part); } catch { /* (a % of its own) */ }
+  return plain !== part && Object.hasOwn(z, plain) ? z[plain] : null;
+}
+
 /** The zip name of a relationship target of word/document.xml: relative to word/ ("media/image1.emf") or absolute ("/word/media/image1.emf"). */
 export function partName(targetIn: string): string {
   const target = targetIn.replace(/\\/g, '/');
@@ -760,7 +768,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
       const where = captionNear(i) || `figure ${figures}`;
       if (suffix(target.split('/').pop() ?? '') !== '.emf') continue;
       emfFigures++;
-      const data = z[part];
+      const data = partNamed(z, part);
       if (!data) continue;
       const spans = emfSpans(data);
       for (const t of P.allTokens(spans.map((s) => s.text).join(' '))) tokens.add(t);

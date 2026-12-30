@@ -625,10 +625,11 @@ export class SiTableEditor {
 
   /** What the person is told where both changed one thing. */
   private tell({ replaced, kept, isBoth, below }: Told): void {
-    const list = (l: string[]): string => { const said = [...new Set(l)], shown = said.slice(0, 5); return `${shown.join(', ')}${said.length > shown.length ? ` and ${said.length - shown.length} more` : ''}`; };
+    const list = (l: string[]): string => { const said = [...new Set(l)], shown = said.length > 6 ? [...said.slice(0, 5), `${said.length - 5} more`] : said; return shown.length < 2 ? shown.join('') : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`; };
     const say = [
       ...(isBoth ? [`Another program saved it, so its rows can’t be matched to yours: the file’s ${below?.includes('part') ? 'changed rows were' : 'table was'} added below yours. Delete the rows you don’t need.`] : []),
       ...(below?.includes('columns') ? ['Its columns are in another order than yours.'] : []),
+      ...(below?.includes('shifted') ? ['Your table has other columns than the file, so the added rows don’t line up with yours.'] : []),
       ...(replaced.length ? [`What you entered was kept in place of ${list(replaced)}.`] : []),
       ...(kept?.length ? [`Your change to the ${list(kept)} was left out, because the file’s rows or columns are different now.`] : []),
     ];
