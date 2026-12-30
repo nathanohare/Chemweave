@@ -264,7 +264,7 @@ function singlesTyped(raw: string, dynamic: boolean): string {
     const c = raw[i];
     let e = i + 1;
     if (c === '"' || c === "'") {
-      for (;;) { const q = raw.indexOf(c, e); if (q < 0) { e = n; break; } e = q + 1; if (raw[e] !== c) break; e++; }
+      for (;;) { const q = raw.indexOf(c, e); if (q < 0) { e = n; break; } e = q + 1; if (raw[e] !== c) break; e++; } // bounded: e goes up to n
       ends.set(i, e);
     } else if (c === '[') {
       // (in it, ' says the next character is one of a column's name)

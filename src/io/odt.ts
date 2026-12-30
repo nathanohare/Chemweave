@@ -935,14 +935,14 @@ class OdtReader {
       if (isPara(k)) {
         // (a picture or text box in the line makes it as tall)
         const inLine = this.inLine(k).map((f) => points(attr(f, 'svg', 'height')) ?? points(attr(kid(f, 'text-box'), 'fo', 'min-height')) ?? 0);
-        tall += Math.max(1.15 * (this.resolved(attr(k, 'text', 'style-name'), 'paragraph').text.size ?? 12), ...inLine);
+        tall += maxOf([1.15 * (this.resolved(attr(k, 'text', 'style-name'), 'paragraph').text.size ?? 12), ...inLine]);
       } else if (k.localName === 'table-row') {
         const style = (family: string, of: Element) => this.styles.get(styleKey(family, attr(of, 'table', 'style-name') ?? ''));
         const cells = kids(k).filter((c) => c.localName === 'table-cell').slice(0, 20).map((c) => {
           const pad = style('table-cell', c)?.cell?.pad;
           return ((pad?.top ?? 0) + (pad?.bottom ?? 0) + this.linesTall(c, depth + 1, true)) / Math.max(1, Number(attr(c, 'table', 'number-rows-spanned')) || 1);
         });
-        tall += Math.max(style('table-row', k)?.tall ?? 0, ...cells) * Math.max(1, Math.min(100, Number(attr(k, 'table', 'number-rows-repeated')) || 1));
+        tall += maxOf([style('table-row', k)?.tall ?? 0, ...cells]) * Math.max(1, Math.min(100, Number(attr(k, 'table', 'number-rows-repeated')) || 1));
       }
       else tall += this.linesTall(k, depth + 1, inCell);
     }
