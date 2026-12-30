@@ -87,7 +87,7 @@ import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fieldPasteNeedsText, fileDropAction, filesTaken, floatingWindowInUse, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, PASTE_IN_WINDOW, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, type DropPlace, watchFloatingWindows, whileNoModalWindow } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -323,8 +323,9 @@ import { parasToPaste } from './text/paragraphs';
 import { htmlToRich, leftOutNote } from './text/html';
 import { showsLaterCentre } from './chem/diatomic-bridge';
 import { LiveStereo } from './chem/live-stereo';
+import { atomSymbol, metalCounted, metalCountedText } from './chem/held-ligand';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, showsStereo, stereoLeftOut, stereoReady, tellStereo } from './chem/off-screen-stereo';
-import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
+import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle, donorStereo, atomStereoText, bareLabel } from './chem/stereo';
 import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
 import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, setPageInput, wheelBy, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
 import { keymap, COMMAND_NAMES, nameNudges, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
@@ -1892,13 +1893,27 @@ function paste(keep = false): void {
   void pasteFrom(nativeClipboard ? readNativeClipboard : readWebMenu, null, keep);
 }
 
+watchFloatingWindows();
+/**
+ * Whether a paste by key was made in a floating window (its button or a blank part of it has the focus), so the page behind
+ * must be left as it is; said, unless the window blocks the page or is the slide show, where it is plain.
+ */
+function pasteStaysInWindow(): boolean {
+  const w = floatingWindowInUse();
+  if (!w) return false;
+  if (!modalWindowOpen() && !w.closest('.present')) flash(PASTE_IN_WINDOW, 5000);
+  return true;
+}
+/** A menu command that pastes, pressed by its key in a floating window: not run. (Paste itself goes on to the paste event, which is refused there too.) */
+const pasteKeyHeld = (name: string): boolean => /^(?:paste-|import-paste$)/.test(name) && pasteStaysInWindow();
+
 stopRefusedPaste(copyWasRefused, (text) => { if (topModalWindow()) sayInTopWindow(text); else flash(text); });
 
 // In a browser, Ctrl+V arrives as a paste event, which carries the clipboard's text.
 window.addEventListener('paste', (e) => {
   // (pasted already by the part of the page it went to, or the SI Project, which pastes for
   // itself: not into the drawing hidden behind it as well, review F019)
-  const to = pasteTarget({ typing: isTyping(e.target), inDialog: keyNotForPage(e), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
+  const to = pasteTarget({ typing: isTyping(e.target), inDialog: modalWindowOpen() || !!floatingWindowInUse(), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
   if (to === 'none') {
     // (after a copied drawing the browser would not put on the clipboard, the text still there is older than that copy: not pasted in its place)
     if (!e.defaultPrevented && isTyping(e.target) && copyWasRefused()) {
@@ -1913,6 +1928,7 @@ window.addEventListener('paste', (e) => {
       e.preventDefault();
       void typeClipboardText(field);
     }
+    if (!e.defaultPrevented && !isTyping(e.target)) pasteStaysInWindow();
     return;
   }
   e.preventDefault();
@@ -12717,8 +12733,8 @@ function sheetKey(e: KeyboardEvent): boolean {
     if (verb !== 'command') continue;
     if ((arg === 'copy' || arg === 'cut') && textSelected()) return false;
     // in a browser, Ctrl+V goes on to the paste event, which can read the clipboard
-    if (arg === 'paste' && !nativeClipboard) return false;
-    if (command(arg)) return true;
+    if (arg === 'paste' && (!nativeClipboard || floatingWindowInUse())) return false;
+    if (pasteKeyHeld(arg) || command(arg)) return true;
   }
   return false;
 }
@@ -13189,7 +13205,8 @@ window.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement | null;
   if (isTyping(t) || keyNotForPage(e, '.menu, .menu-wrap, #backstage, #sheet-pane, select')) return;
   if (sheetKey(e)) { e.preventDefault(); return; }
-  if (!t || t === document.body) sheetMode.focus();
+  // (not from a floating window whose blank part was clicked: the Ctrl of its Ctrl+V would bring the paste here)
+  if ((!t || t === document.body) && !floatingWindowInUse()) sheetMode.focus();
 });
 
 /** Menu commands that work differently while a sheet shows. */
@@ -15829,7 +15846,7 @@ function docKey(e: KeyboardEvent): boolean {
     if (verb !== 'command') continue;
     // the text field copies, cuts and pastes itself
     if (arg === 'copy' || arg === 'cut' || arg === 'paste') return false;
-    if (command(arg)) return true;
+    if (pasteKeyHeld(arg) || command(arg)) return true;
   }
   return false;
 }
@@ -16019,7 +16036,7 @@ window.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement | null;
   if (isTyping(t) || keyNotForPage(e, '.menu, .menu-wrap, #backstage, select, aside, .ribbon')) return;
   if (docKey(e)) { e.preventDefault(); return; }
-  if (!t || t === document.body) docMode.focus();
+  if ((!t || t === document.body) && !floatingWindowInUse()) docMode.focus();
 });
 
 /** Menu commands that work the same whatever shows. */
@@ -17941,8 +17958,8 @@ editor.runCommand = (name) => {
   // with text on the page selected, Ctrl+C and Ctrl+X copy that text
   if ((name === 'copy' || name === 'cut') && textSelected()) return false;
   // in a browser, Ctrl+V goes on to the paste event, which can read the clipboard
-  if (name === 'paste' && !nativeClipboard) return false;
-  return command(name);
+  if (name === 'paste' && (!nativeClipboard || floatingWindowInUse())) return false;
+  return pasteKeyHeld(name) || command(name);
 };
 
 // ---------------------------------------------------------------- split screen
@@ -18708,6 +18725,16 @@ function showHelicity(on: boolean): void {
   editor.requestScene();
 }
 
+/** R and S at a donor atom with the metal counted, or as the free ligand's: worked out again. */
+function showDonorStereo(free: boolean): void {
+  if (donorStereo.free === free) return;
+  donorStereo.free = free;
+  // (this drawing's now, and those drawn on slides, pages and sheets as they are painted)
+  doc.allDirty = true;
+  void live.redo();
+  editor.requestScene();
+}
+
 /** Automatic stereo labels with or without parentheses, and their size: every one without a size of its own changes. */
 function showStereoLook(parens: boolean, size: number): void {
   if (stereoLook.parens === parens && stereoLook.size === size) return;
@@ -19299,6 +19326,9 @@ async function drawingPreferences(): Promise<void> {
     { name: 'axial', label: 'Axial chirality written as', value: axialStyle.helicity ? 'PM' : 'RaSa', short: true,
       options: [{ value: 'RaSa', label: 'Ra / Sa' }, { value: 'PM', label: 'P / M (helicity)' }],
       help: 'Labels on biaryls and allenes update immediately. Ra corresponds to M, and Sa to P.' },
+    { name: 'donorStereo', label: 'R/S at a coordinated P or S', value: donorStereo.free ? 'free' : 'metal', short: true,
+      options: [{ value: 'metal', label: 'Metal counted' }, { value: 'free', label: 'Free ligand' }],
+      help: 'For a phosphine, sulfoxide or similar ligand on a metal. Metal counted: the metal is one of the four groups ranked, and the Analysis panel has the free ligand’s label in parentheses. Free ligand: the label the ligand has on its own. The letter is often the opposite, though the shape is the same.' },
     { name: 'stereoParens', label: 'Stereo labels in parentheses', type: 'checkbox', value: String(stereoLook.parens), inline: (_, v) => stereoSample(v),
       help: 'On: (R), (S), (E), (Z). Off: R, S, E, Z. Applies to all automatic labels and those read from files, and drawings are saved that way. Labels typed by hand stay as typed.' },
     { name: 'stereoSize', label: 'Stereo label size', value: String(stereoLook.size), type: 'number', unit: '% of atom labels', min: STEREO_SIZE_MIN, max: STEREO_SIZE_MAX, step: 5,
@@ -19382,6 +19412,7 @@ async function drawingPreferences(): Promise<void> {
   }
   if ((r.haptoDeloc === 'true') !== haptoLook.delocalized) { haptoLook.delocalized = r.haptoDeloc === 'true'; doc.allDirty = true; renderer.invalidate(doc); editor.requestScene(); }
   showHelicity(r.axial === 'PM');
+  showDonorStereo(r.donorStereo === 'free');
   showStereoLook(r.stereoParens === 'true', Number(r.stereoSize) > 0 ? Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(r.stereoSize))) : stereoLook.size);
   chiralPrefs.unflagged = r.unflagged === 'absolute' ? 'absolute' : 'racemic';
   setWarnLook(r.warnLook as Settings['warnLook']);
@@ -20010,6 +20041,7 @@ function currentSettings(): Settings {
     citeOptions: preferredStyle().options,
     methylStyle: editor.options.methylStyle,
     axialStyle: axialStyle.helicity ? 'PM' : 'RaSa',
+    donorStereo: donorStereo.free ? 'free' : 'metal',
     stereoParens: stereoLook.parens,
     stereoSize: stereoLook.size,
     circledCharges: editor.options.circledCharges,
@@ -20341,6 +20373,7 @@ function applySettings(s: Settings): void {
   setPreferredStyle(s.citeStyle, s.citeOptions);
   editor.options.methylStyle = s.methylStyle;
   showHelicity(s.axialStyle === 'PM');
+  showDonorStereo(s.donorStereo === 'free');
   showStereoLook(s.stereoParens, s.stereoSize);
   editor.options.circledCharges = s.circledCharges;
   chargePrefs.clear = s.chargesClear;
@@ -21104,7 +21137,7 @@ function chosenStructures(): Set<number>[] {
 }
 
 /** A structure's analysis as the Analysis panel takes it, and whether the engine answered that it can't weigh it (not: not loaded yet, or it stopped). */
-async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: LookedUp | null; refused: boolean; ex?: AnalysisExport; why?: string; /** A polymer: `r` is one unit of it with its ends, whose name and SMILES are another compound's. */ polymer?: boolean }> {
+async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: LookedUp | null; refused: boolean; ex?: AnalysisExport; why?: string; /** A polymer: `r` is one unit of it with its ends, whose name and SMILES are another compound's. */ polymer?: boolean; /** The polymer, with its unit in brackets in the formula. */ whole?: LookedUp }> {
   if (!chem.ready || !atoms.size) return { r: null, refused: false };
   // as the Analysis panel takes it: with its drawn counterions, the ion text boxes grouped with it, and its numbered repeat groups drawn out
   // (`groups`: the drawing's repeat groups, when the caller has them already)
@@ -21121,7 +21154,7 @@ async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r:
   // (and no answer about the unit of a repeat group is the same: asked again, not written under it)
   const noAnswer = !!w?.r.engineFailed || w?.r.error === unitMissText('engine', false) || w?.r.error === unitMissText('engine', true);
   if (w?.r.error) return { r: null, refused: !noAnswer, ex, why: noAnswer ? undefined : w.r.error };
-  return { r: !w || (w.polymer && !w.r.partial) ? r : w.r, refused: false, ex, ...(w?.polymer ? { polymer: true } : {}) };
+  return { r: !w || (w.polymer && !w.r.partial) ? r : w.r, refused: false, ex, ...(w?.polymer ? { polymer: true, whole: w.r } : {}) };
 }
 
 /** A structure's molfile for the chemistry engine, and the repeat groups left to count by arithmetic. */
@@ -21160,17 +21193,25 @@ async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boo
   return withLeftUnits(doc, ex.groups, ex, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins), stale);
 }
 
-/** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. */
-async function descriptorName({ ex, r, polymer }: Pick<Awaited<ReturnType<typeof weighed>>, 'ex' | 'r' | 'polymer'>): Promise<string | null> {
+/** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. `failed`: called where the namer gave no answer, which says nothing of the structure. */
+async function descriptorName({ ex, r, polymer }: Pick<Awaited<ReturnType<typeof weighed>>, 'ex' | 'r' | 'polymer'>, failed?: () => void): Promise<string | null> {
   if (!r?.smiles || r.partial || polymer || !ex) return null;
   if (ex.generic.length) return null;
   const key = nameKey(r);
   if (!key) return null;
   if (!namer.ready) flash('Loading the naming engine (first time only)…', 15000);
-  const s = await nameOf(key, ex.molblock).catch(() => null);
+  const s = await nameOf(key, ex.molblock).catch(() => { failed?.(); return null; });
   return s?.kind === 'found' ? s.name : null;
 }
 
+/** Why a structure that was weighed has nothing to attach of what is chosen to be shown. */
+function nothingToAttach(partial: boolean, show: readonly string[], nameFailed: boolean): string {
+  const turnOn = 'Turn on Formula under Attached descriptors in Edit ▸ Settings ▸ Analysis.';
+  if (partial) return `Part of the structure is undefined, so it has only a formula to attach. ${turnOn}`;
+  if (nameFailed) return 'Couldn\'t name that structure. Try Attach Descriptors again.';
+  if (show.length === 1 && show[0] === 'name') return `That structure has no systematic name to attach. ${turnOn}`;
+  return `None of the chosen descriptors has a value for that structure. ${turnOn}`;
+}
 /**
  * Chemistry > Attach Descriptors (and the Analysis panel's button): the formula and masses under
  * each structure, tied to it. They follow it, and are worked out again when it changes; the Style
@@ -21204,32 +21245,33 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
     await addLookups(doc, weighedAll.flatMap((w, i) => { const inp = weighInputs(doc, frags[i], m, groups); return w.r && same[i] ? [{ r: w.r, atoms: inp.atoms, species: placeSpecies(doc, inp.ions, m) }] : []; }), groups, (mols) => chem.analyze(mols));
     if (here.left()) return;
   }
+  const nameFailed = new Set<number>();
   // (only the structures that were looked up: one edited while it was weighed was not, and naming it
   // now would name the one enantiomer drawn under the key of the structure as it was)
-  const names = show.includes('name') ? await Promise.all(weighedAll.map((w, i) => (lookedUp[i] ? descriptorName(w) : null))) : [];
+  const names = show.includes('name') ? await Promise.all(weighedAll.map((w, i) => (lookedUp[i] ? descriptorName(w, () => { nameFailed.add(i); }) : null))) : [];
   if (here.left()) return;
   // (a structure deleted while it was weighed or named gets no descriptors: they would be tied to nothing)
   const kept = frags.map((f) => new Set([...f].filter((id) => doc.atoms.has(id))));
   const gone = kept.filter((f) => !f.size).length;
   if (gone === frags.length) { flash(`The structure${gone === 1 ? ' was' : 's were'} deleted while the masses were being calculated, so nothing was attached.`, 6000); return; }
-  let undefinedOnly = false;
+  let nothing = '';
   doc.edit('Attach Descriptors', () => {
     kept.forEach((f, i) => {
       const r = weighedAll[i].r;
       if (!r || !f.size) return;
       const adduct = adductSel.value;
       const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
-      // (nothing to show: a structure with a group that could be anything has only its formula, and Formula is off)
-      if (!runs.some((x) => x.text.trim())) { undefinedOnly = true; return; }
-      // (the engine or its link failed while it was looked up: no signature is kept, so the text is
+      // (nothing to show: a structure with a group that could be anything has only its formula, and Formula is off; or only a name is asked for, and it has none)
+      if (!runs.some((x) => x.text.trim())) { nothing = nothingToAttach(!!r.partial, show, nameFailed.has(i) || !lookedUp[i] || !!r.lookupFailed); return; }
+      // (the engine, its link or the namer failed: the signature kept matches no structure, so the text is
       // worked out again rather than standing as the structure's with no name in it)
-      const keep = weighedAll[i].r?.lookupFailed ? { show, adduct } : { show, adduct, sig: sigs[i] };
+      const keep = weighedAll[i].r?.lookupFailed || nameFailed.has(i) ? { show, adduct, sig: `${sigs[i]}?` } : { show, adduct, sig: sigs[i] };
       const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, keep, true));
       placeAttached(doc, c, editor.measure());
       made.push(c.id);
     });
   });
-  if (!made.length) { flash(undefinedOnly ? 'Part of the structure is undefined, so it has only a formula to attach. Turn on Formula under Attached descriptors in Edit ▸ Settings ▸ Analysis.' : 'Couldn\'t calculate the formula of that structure.', undefinedOnly ? 7000 : undefined); return; }
+  if (!made.length) { flash(nothing || 'Couldn\'t calculate the formula of that structure.', nothing ? 7000 : undefined); return; }
   editor.clearSelection();
   for (const id of made) editor.sel.captions.add(id);
   editor.changed();
@@ -21271,7 +21313,7 @@ async function refreshDescriptors(): Promise<void> {
         const failKey = `${sig}\u0000${(a.show ?? newDescriptors()).join(',')}\u0000${a.adduct ?? adductSel.value}`;
         if (descriptorFailed.get(drawing)?.get(c.id) === failKey) continue;
         const version = doc.version;
-        const { r, refused, ex, why, polymer } = await weighed(atoms, groups);
+        const { r, refused, ex, why, polymer, whole } = await weighed(atoms, groups);
         // (edited while it was weighed: look again from the start, before it is looked up or named, so no
         // name is kept under the key of a structure the molfile named is no longer of)
         if (doc.version !== version) { descriptorAgain = true; break; }
@@ -21284,7 +21326,8 @@ async function refreshDescriptors(): Promise<void> {
         // (the engine or its link failed while it was looked up: nothing is written down for it, and
         // it is looked at again as one the engine has not answered for is)
         if (r?.lookupFailed) continue;
-        const name = wantsName ? await descriptorName({ ex, r, polymer }) : null;
+        let namerFailed = false;
+        const name = wantsName ? await descriptorName({ ex, r, polymer }, () => { namerFailed = true; }) : null;
         // something else changed meanwhile: look again from the start
         if (doc.version !== version) { descriptorAgain = true; break; }
         const now = doc.captions.get(c.id);
@@ -21308,11 +21351,8 @@ async function refreshDescriptors(): Promise<void> {
           continue;
         }
         if (!now?.attach) continue;
-        // (a structure made undefined with Formula off, whose masses can't be worked out, shows its formula
-        // rather than keeping masses that are no longer its own)
-        // (a box that was showing why it could not be weighed falls back to the formula as a stand-in
-        // one does: what it shows may give no text for a structure that can be weighed again)
-        const runs = tiedDescriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name, now.attach.formulaFallback || now.attach.problem);
+        // (a structure with nothing of what is shown, such as a name, shows its formula rather than keeping the text of the one it was)
+        const runs = tiedDescriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name, whole);
         // (the text is the stand-in formula when what the box shows gives none: marked, so the box
         // doesn't keep it once the structure is whole again)
         const fallback = runs.some((x) => x.text.trim()) && !descriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name).some((x) => x.text.trim());
@@ -21324,9 +21364,11 @@ async function refreshDescriptors(): Promise<void> {
           descriptorFailed.set(drawing, tried);
           continue;
         }
-        descriptorFailed.get(drawing)?.delete(c.id);
+        // (the namer failed, rather than having no name for it: the signature kept matches no structure, so it is named when the drawing is opened again)
+        if (namerFailed) descriptorFailed.set(drawing, (descriptorFailed.get(drawing) ?? new Map<number, string>()).set(c.id, failKey));
+        else descriptorFailed.get(drawing)?.delete(c.id);
         // (worked out from the drawing, not a change of the person's: what Undo took back can still be redone)
-        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig, formulaFallback: fallback || undefined, problem: undefined } }), undefined, true);
+        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig: namerFailed ? `${sig}?` : sig, formulaFallback: fallback || undefined, problem: undefined } }), undefined, true);
         editor.changed();
       }
     } while (descriptorAgain);
@@ -21504,7 +21546,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     return withNotes(analysisHtml(r, i, adductSel.value, {
       textBox: !ids.size,
       prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS,
-      stereo: r.error ? '' : stereoSummary(ids), unknown: ex.unknownLabels, rGroups: ex.names,
+      stereo: r.error ? '' : stereoSummary(ids), metalCounted: [...ids].some((id) => !!live.countsMetal(id)), unknown: ex.unknownLabels, rGroups: ex.names,
       electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids, (extras[i] ?? []).filter((c) => (captionSpecies(doc, c, editor.measure())?.charge ?? 0) < 0).length), genericMetalNotes(doc, ids)) : '',
       name: lookup && nameKey(r) ? nameHtml(nameStates.get(nameKey(r)) ?? { kind: 'idle' }) : '',
       pubchem: lookup && lookupOf(r) ? pubchemHtml(pubchemStates.get(lookupOf(r)) ?? { kind: 'idle' }, i) : '',
@@ -21941,7 +21983,7 @@ function toggleStereoLabels(): void {
 function stereoSummary(frag: Set<number>): string {
   const byPlace = (p: { x: number; y: number }, q: { x: number; y: number }) => p.y - q.y || p.x - q.x;
   // the drawing may have changed while the analysis ran: skip atoms that have gone
-  const centres = [...frag].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && !!live.atom(a.id)).sort(byPlace).map((a) => shownDescriptor(live.atom(a.id)!));
+  const centres = [...frag].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && !!live.atom(a.id)).sort(byPlace).map((a) => shownDescriptor(live.atom(a.id)!) + metalCounted(doc, a.id));
   const dbl: { x: number; y: number; l: string }[] = [];
   for (const id of frag) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid);
@@ -21997,11 +22039,18 @@ const ignoredProblems = (): number => ignoredShown().length;
 function updateWarnings(): void {
   // tip for the atom, bond, text box or bracket under the pointer
   const h = editor.hover;
-  let tip: string[] | undefined;
+  let tip: string[] | undefined, said = '';
   let at: { x: number; y: number } | null = null;
   if (h?.kind === 'atom') {
     const a = doc.atoms.get(h.id);
-    if (a) { tip = checks.forAtom(a); at = a; }
+    if (a) {
+      tip = checks.forAtom(a);
+      at = a;
+      // (an R or S that counts the metal says so, warnings shown or not, where the label is)
+      // (not a label typed by hand, or one from a file that says another)
+      const label = live.atom(a.id), text = atomStereoText(a, live), d = label && (text === null ? renderer.previewStereo : bareLabel(text) === shownDescriptor(label)) ? live.countsMetal(a.id) : undefined, metal = d && doc.atoms.get(d.metal);
+      if (metal) said = metalCountedText(shownDescriptor(label!), atomSymbol(a), d.counted ? atomSymbol(metal) : metal.label?.trim() ?? '', d.free && shownDescriptor(d.free), d.counted);
+    }
   } else if (h?.kind === 'caption') {
     const c = doc.captions.get(h.id);
     const w = c && !c.ignoreWarnings ? captionWarning(c) : null;
@@ -22017,9 +22066,11 @@ function updateWarnings(): void {
     const s = doc.shapes.get(h.id);
     if (s) { tip = checks.forShape(s); at = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }; }
   }
-  if (tip && at && renderer.showWarnings) {
+  const lines = [...(tip && renderer.showWarnings ? tip : []), ...(said ? [said] : [])];
+  if (lines.length && at) {
     const s = renderer.toScreen(at);
-    warnTip.textContent = tip.join(' ');
+    warnTip.textContent = lines.join(' ');
+    warnTip.classList.toggle('note', lines.length === 1 && !!said);
     warnTip.hidden = false;
     const w = warnTip.offsetWidth, ht = warnTip.offsetHeight;
     warnTip.style.left = `${Math.max(4, Math.min(renderer.width - w - 4, s.x + 14))}px`;
@@ -24372,9 +24423,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
+    words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity coordinated donor phosphine ligand metal dative stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'donorStereo', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },

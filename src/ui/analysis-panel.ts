@@ -1,6 +1,7 @@
 // The Analysis panel's contents for one structure, and the journal-style text it can put in the
 // drawing (HRMS and elemental analysis lines, as ACS journals write them).
 
+import { METAL_COUNTED_INFO } from '../chem/held-ligand';
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
@@ -465,6 +466,8 @@ function control(key: string, on: boolean, name: string): string {
 export interface PanelExtras {
   ions?: readonly string[];
   stereo?: string;
+  /** An R or S among them counts a metal the atom is on: the row says what that means. */
+  metalCounted?: boolean;
   unknown?: string[];
   pubchem?: string;
   electrons?: string;
@@ -527,7 +530,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         if (!ea) return '';
         eaPlaced = true;
         return row('Elemental', reported(ea).map((x) => `${x.el}, ${x.pct.toFixed(prefs.dp.ea)}`).join('; '), eaBtn);
-      case 'stereo': return extras.stereo ? row('Stereo', esc(extras.stereo)) : '';
+      case 'stereo': return extras.stereo ? row(extras.metalCounted ? `<span data-info="${esc(METAL_COUNTED_INFO)}">Stereo</span>` : 'Stereo', esc(extras.stereo)) : '';
       case 'cas': return extras.cas && !core ? extras.cas.row.replace(/<tr( class="([^"]*)")?/, (_m, _c, cls = '') => `<tr data-row="cas" class="${cls}${on.get('cas') === false ? ' an-off' : ''}"`).replace(/<th([^>]*)>/, (m) => (edit ? m + control('cas', on.get('cas') !== false, 'CAS RN') : m)) : '';
       case 'density': case 'bp': case 'mp': case 'vp': case 'flash': case 'ri': {
         if (core) return '';
@@ -738,18 +741,15 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
 }
 
 /**
- * A tied descriptor text box's text for a structure as it is now: as `descriptorRuns` gives it,
- * but for a structure with a group that could be anything (an R), whose masses and the rest can't
- * be worked out, its formula when nothing that is shown is left: the old masses would be wrong for
- * it, and the box keeps what it shows (`show`) for when the structure is whole again. `wasFallback`:
- * the box's text is that stand-in formula (Attachment.formulaFallback), so once the structure is
- * whole a box that still has nothing of its own to show (its name not found) shows the whole
- * structure's formula, rather than keeping the formula with the R.
+ * A tied descriptor text box's text for a structure as it is now: as `descriptorRuns` gives it, but its formula where nothing that
+ * is shown is left, since the text of the structure as it was would be wrong for it: a name after an edit to one that can't be named
+ * (a polymer), or masses after one to a group that could be anything (an R). The box keeps what it shows (`show`) for when there is
+ * something again. `whole`: a polymer with its unit in brackets, where `r` is one unit of it.
  */
-export function tiedDescriptorRuns(r: FragmentResult, show: DescriptorKey[], adductText: string, prefs: AnalysisPrefs = analysisPrefs(), bench?: Bench, name?: string | null, wasFallback = false): TextRun[] {
+export function tiedDescriptorRuns(r: FragmentResult, show: DescriptorKey[], adductText: string, prefs: AnalysisPrefs = analysisPrefs(), bench?: Bench, name?: string | null, whole: FragmentResult = r): TextRun[] {
   const runs = descriptorRuns(r, show, adductText, prefs, bench, name);
   // (only when something is chosen to show: a box set to show nothing stays empty)
-  return (r.partial || wasFallback) && show.length && !runs.some((x) => x.text.trim()) ? descriptorRuns(r, ['formula'], adductText, prefs, bench, name) : runs;
+  return show.length && !runs.some((x) => x.text.trim()) ? descriptorRuns(whole, ['formula'], adductText, prefs, bench, name) : runs;
 }
 
 /** A repeat group's unit, as the chemistry engine weighed it. */
