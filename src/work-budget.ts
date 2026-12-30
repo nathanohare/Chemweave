@@ -13,6 +13,12 @@ export class WorkBudget {
   /** `within`: a larger budget this one is a share of, which pays for the same work. */
   constructor(steps: number, private readonly within?: WorkBudget) { this.left = steps; }
 
+  /** Throws TooMuchWork at once when there aren't `steps` left, for work that can be counted before any of it is done. */
+  need(steps: number): void {
+    if (!(steps <= this.left)) this.spend(Infinity);
+    this.within?.need(steps);
+  }
+
   /** Takes `steps` off, before the work is done; throws TooMuchWork when there aren't so many (then and from then on). */
   spend(steps: number): void {
     // (written so that NaN is too much)

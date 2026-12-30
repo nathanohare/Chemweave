@@ -49,7 +49,7 @@ export interface ConflictCard extends Card {
   /** What `hereBy` typed in a row or column that is on this person's page too, with other text in it. */
   isHereTheirs?: true;
   /** A row or column that one person deleted and someone else changed: which it is, and whether it is on this person's page. */
-  line?: { what: 'row' | 'column'; isHere: boolean };
+  line?: { what: 'row' | 'column'; isHere: boolean; /** Others who typed in it have open cards of their own: it stays until each is answered. */ hasMore: boolean };
   /** What both were made from. */
   base: Said | null;
   accept: ReviewStep[];
@@ -432,10 +432,10 @@ export class Reviewer {
   }
   /** Who changed something in a folder that `e` deleted, without having seen that. */
   private changedIn(owner: string, e: Entry | undefined): Entry | null { return (e && last(this.s.entries, (x) => x.who !== e.who && !hasSeen(x, e) && x.changes.some((c) => regOf(c.key)?.owner === owner))) || null; }
-  /** Who typed last what is in a row or column now, without having seen that `e` deleted it: this person, if they did. */
+  /** Who typed last what is in a row or column now, neither they nor `e`, which deleted it, having seen the other: this person, if they did. */
   private typedIn(r: Reg, e: Entry | undefined): Entry | null {
     if (!e) return null;
-    const typed = this.cellsOf(r).flatMap((k) => { const v = this.view.shown(k); return v?.entry && v.value !== null && !v.undo && v.entry.who !== e.who && !hasSeen(v.entry, e) ? [v] : []; }).sort((x, y) => x.ord - y.ord);
+    const typed = this.cellsOf(r).flatMap((k) => { const v = this.view.shown(k); return v?.entry && v.value !== null && !v.undo && v.entry.who !== e.who && !hasSeen(v.entry, e) && !hasSeen(e, v.entry) ? [v] : []; }).sort((x, y) => x.ord - y.ord);
     return (last(typed, (v) => this.names.isMine(v.entry!)) ?? typed.at(-1))?.entry ?? null;
   }
   private byId = new Map<string, Entry>();
@@ -474,7 +474,7 @@ export class Reviewer {
       const remarks = [...c.decisions.flatMap((d) => (d.note ? [{ by: d.by, at: d.at, text: d.note }] : [])), ...this.written(c.id, undefined, place.id)].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
       const isDeletion = c.id.endsWith('|deleted'), first = (l: readonly Put[]): Put | undefined => l.find((p) => p[0] === (c.key.includes('#') || !isDeletion ? l[0]?.[0] : `${place.owner}@in`)) ?? l[0];
       const out = { ...card, remarks, type: 'conflict' as const, kind: c.kind, hereBy: name(a), otherBy: name(b), accept: step(waits ? 'accept' : 'reject'), reject: step(waits ? 'reject' : 'accept') } as ConflictCard;
-      if (line) out.line = { what: line.type === 'row' ? 'row' : 'column', isHere };
+      if (line) out.line = { what: line.type === 'row' ? 'row' : 'column', isHere, hasMore: this.s.conflicts.some((o) => o !== c && o.state === 'open' && o.key === c.key && o.part === c.part && lineOf(o)?.type === line.type) };
       // (each who typed in a deleted row has a card: one of someone else's is not this person's version)
       if (whose !== null && isHere && out.hereBy) out.isHereTheirs = true;
       if (c.kind === 'check') return { ...out, here: this.check(c), other: { text: '', isNote: true }, base: null, accept: step('accept'), reject: null };

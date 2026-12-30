@@ -813,9 +813,10 @@ class DocxReader {
     const root = this.pkg.xml(main)?.documentElement;
     if (!root) return null;
     // a field's instruction can be split over runs: all of them joined, each field's apart
-    // (and of one deleted with Track Changes, which is still there until the change is accepted)
-    const instr = ['instrText', 'delInstrText'].map((name) => Array.from(root.getElementsByTagNameNS('*', name)).map((e) => e.textContent ?? '').join('')).join(' ')
-      + Array.from(root.getElementsByTagNameNS('*', 'fldSimple')).map((e) => ` ${e.getAttributeNS(this.W, 'instr') ?? e.getAttribute('w:instr') ?? ''} `).join('');
+    const joined = (name: string): string => Array.from(root.getElementsByTagNameNS('*', name)).map((e) => e.textContent ?? '').join('');
+    // (then that of one deleted with Track Changes, which is still there until the change is accepted)
+    const instr = joined('instrText')
+      + Array.from(root.getElementsByTagNameNS('*', 'fldSimple')).map((e) => ` ${e.getAttributeNS(this.W, 'instr') ?? e.getAttribute('w:instr') ?? ''} `).join('') + ` ${joined('delInstrText')}`;
     for (const m of instr.matchAll(/ADDIN\s+(?:EN\.REFLIST|ZOTERO_BIBL|Mendeley\s+Bibliography)\b/gi)) {
       const app = bibFieldApp(m[0]);
       if (app) return app;

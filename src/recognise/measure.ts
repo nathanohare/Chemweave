@@ -40,11 +40,15 @@ export function bondLengthPx(pts: [number, number][], bonds: MeasureBond[]): num
   return median(bonds.map((b) => Math.hypot(pts[b.a][0] - pts[b.b][0], pts[b.a][1] - pts[b.b][1])).filter((l) => l > 0));
 }
 
+const lineLooks = (len: number): number => Math.max(4, Math.round(len / 1.5));
+/** What lineInk costs, in looks at the picture. */
+const lineSteps = (len: number, multiple: boolean): number => (multiple ? 6 : 2) * (lineLooks(len) + 1);
+
 /** How much ink lies along the line from a (an atom being placed) to b, short of b (which may be a label): 0 to 1. */
 function lineInk(p: Pixels, a: [number, number], b: [number, number], multiple: boolean, budget?: WorkBudget): number {
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  const n = Math.max(4, Math.round(len / 1.5));
-  budget?.spend((multiple ? 6 : 2) * (n + 1));
+  const n = lineLooks(len);
+  budget?.spend(lineSteps(len, multiple));
   // a double bond's two lines lie either side of the atoms' line, or one on it and one inside a
   // ring (18% of the bond apart): the arrangement with the most ink
   const nx = len ? -(b[1] - a[1]) / len : 0, ny = len ? (b[0] - a[0]) / len : 0;
@@ -84,6 +88,12 @@ export function refineAtoms(p: Pixels, start: [number, number][], bonds: Measure
   const step = Math.max(0.5, reach / 8);
   for (let round = 0; round < 3; round++) {
     let moved = false;
+    if (budget) {
+      // (what this round takes, less what the atoms' moves add to it: too much is known before it is begun)
+      let steps = 0;
+      for (let i = 0; i < pts.length; i++) if (!labelled[i]) for (const j of nb[i]) steps += lineSteps(Math.max(0, Math.hypot(pts[j][0] - start[i][0], pts[j][1] - start[i][1]) - 4 * reach), multiple.has(`${i},${j}`));
+      budget.need(steps * (2 * Math.floor(reach / step)) ** 2);
+    }
     for (let i = 0; i < pts.length; i++) {
       if (labelled[i] || !nb[i].length) continue;
       // a chain's end: where its line stops, so ink just beyond it counts against

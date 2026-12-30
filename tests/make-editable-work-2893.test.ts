@@ -51,6 +51,13 @@ describe('Make Editable on a reading that asks for much work', () => {
     const dense = make([read(many(n, () => 'c'), at, many(n, (i) => many(30, (j): [number, number, number] => [i, (i + j + 1) % n, 4])).flat(), p)], p);
     expect([dense.e.contents.atoms.length, dense.e.problems]).toEqual([0, [TOO_MUCH]]);
     expect(dense.ms).toBeLessThan(8000);
+    // (nor is a small picture gone through first where it is known to be too much; its atoms with no label and no bond cost nothing)
+    const small = picture(300, 300, (x, y) => (x + y) % 3 === 0);
+    const long = make([read(many(2000, () => 'C'), many(2000, (i): [number, number] => [(i % 50) / 50, Math.floor(i / 50) / 40]), many(8000, (i): [number, number, number] => [i % 2000, (i + 997 * (Math.floor(i / 2000) + 1)) % 2000, 1]), small)], small);
+    expect(long.e.problems).toEqual([TOO_MUCH]);
+    expect(long.ms).toBeLessThan(2000);
+    const wide = picture(1200, 1200, () => true), loose = make(many(5, () => read(many(2000, () => 'C'), many(2000, (i): [number, number] => [(i % 50) / 50, Math.floor(i / 50) / 40]), [], wide)), wide);
+    expect(loose.ms).toBeLessThan(5000);
     // (labels have no places to try, so this one is measured, and is too much only as its ink is rubbed out)
     const dark = make([read(many(n, () => 'N'), at, many(n - 1, (i): [number, number, number] => [i, i + 1, 2]), p)], p);
     expect([dark.e.contents.atoms.length, dark.e.problems]).toEqual([0, [TOO_MUCH]]);

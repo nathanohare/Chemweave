@@ -17,8 +17,8 @@ afterEach(() => { vi.restoreAllMocks(); document.body.replaceChildren(); });
 const T = 's-c1aa3466', TABLE = 'tables/t-1ece4eb2.json', FILE = (p: Program): string => `${p.project.section(T).folder}/${TABLE}`;
 type Cells = { rows: { text: string }[][] };
 
-/** A, B and C share a project; `adder` adds a row or column, A deletes it, and `typists` type in it meanwhile. `order`: who saves first. */
-async function deleted(kind: 'row' | 'column', adder: number, typists: readonly number[], order: readonly number[]): Promise<Program[]> {
+/** A, B and C share a project; `adder` adds a row or column, A deletes it, and `typists` type in it meanwhile. `order`: who saves first. `before`: who typed in it where everyone saw it, before that. */
+async function deleted(kind: 'row' | 'column', adder: number, typists: readonly number[], order: readonly number[], before: readonly number[] = []): Promise<Program[]> {
   const cloud = new Cloud(), pcs = ['ONE', 'TWO', 'THREE'].map((n) => new Computer(cloud, n)), all: Program[] = [];
   pcs[0].put('P.chemsi', fixture()); settle(cloud);
   for (const [i, pc] of pcs.entries()) all.push(await new Program(pc, 'ABC'[i]).open());
@@ -26,6 +26,7 @@ async function deleted(kind: 'row' | 'column', adder: number, typists: readonly 
   const save = async (l: readonly Program[]): Promise<void> => { for (let i = 0; i < 3; i++) for (const p of l) { await p.live.save(); settle(cloud); } };
   await edit(all[adder], (t) => { if (kind === 'row') insertRow(t, 2); else insertColumn(t, 1); });
   await save(all);
+  for (const n of before) { await edit(all[n], (t) => { t.rows[2][0].text = `old by ${'ABC'[n]}`; }); await save(all); }
   await edit(all[0], (t) => { if (kind === 'row') deleteRow(t, 2); else deleteColumn(t, 1); });
   for (const n of typists) await edit(all[n], (t) => { t.rows[2][1].text = `typed by ${'ABC'[n]}`; });
   await save(order.map((n) => all[n]));
@@ -47,9 +48,16 @@ describe('a row or column deleted while others typed in it', () => {
     }
   }, 120_000);
 
+  it('does not say it of someone whose text was there for everyone before', async () => {
+    for (const [typed, was] of [[2, 1], [1, 2]]) for (const order of [[0, 1, 2], [2, 1, 0]]) for (const [i, p] of (await deleted('row', 0, [typed], order, [was])).entries()) {
+      const c = cardsOf(p).find((x) => [x.here, x.other].some((y) => y.text === 'Deleted'))!;
+      expect((c.here.text === 'Deleted' ? c.otherBy : c.hereBy) || 'ABC'[i], `typed in by ${typed}, saved in order ${order}, seen by ${i}`).toBe('ABC'[typed]);
+    }
+  }, 120_000);
+
   it('has buttons that say what happens to the row, and none that says whose version of it stays', async () => {
-    const [a, b] = await deleted('row', 1, [1, 2], [0, 1, 2]), titles: string[][] = [];
-    for (const p of [a, b]) {
+    const [a, b] = await deleted('row', 1, [1, 2], [0, 1, 2]), [, alone] = await deleted('row', 1, [1], [0, 1, 2]), titles: string[][] = [];
+    for (const p of [a, b, alone]) {
       document.body.innerHTML = '<div id="work"></div>';
       const host: Record<string, unknown> = { contentsOf: () => null, pictureOf: () => '', smiles: async () => null, siFacts: async (m: string[]) => m.map(() => null), sizeOf: () => null, siStyle: () => ({}), openDocuments: () => [], drawingFiles: () => null, contentsOfCdxml: () => null };
       const m = new SiMode(new Proxy(host, { get: (t, k: string) => (k in t ? t[k] : () => undefined) }) as never);
@@ -61,6 +69,8 @@ describe('a row or column deleted while others typed in it', () => {
     }
     expect(titles).toEqual([
       ['Leave the row deleted', 'Put the row back, with what everyone typed in it'],
+      // (it stays while someone else's card about it is open)
+      ['Keep the row, with what everyone typed in it', 'Let C’s text in it go: the row is deleted when no one keeps it', 'Let your text in it go: the row is deleted when no one keeps it'],
       ['Delete the row', 'Keep the row, with what everyone typed in it'],
     ]);
   }, 60_000);

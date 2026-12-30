@@ -169,7 +169,7 @@ export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = [], bud
     const xs = r.atoms.map((a) => a[0]), ys = r.atoms.map((a) => a[1]), m = 0.4 * r.bondPx;
     return { x1: Math.min(...xs) - m, y1: Math.min(...ys) - m, x2: Math.max(...xs) + m, y2: Math.max(...ys) + m };
   });
-  const about = read.map((r) => r.bonds.length + r.labelled.reduce((n, x) => n + (x ? 1 : 0), 0));
+  const labels = read.map((r) => r.atoms.filter((_, i) => r.labelled[i])), about = read.map((r, i) => r.bonds.length + labels[i].length);
   for (let mi = 0; mi < marks.length; mi++) {
     const m = marks[mi];
     budget?.spend(m.pixels.length * (read.length + whole.length));
@@ -188,9 +188,8 @@ export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = [], bud
           if (segDist2(x, y, a[0], a[1], b[0], b[1]) <= d * d) { hit = true; break; }
         }
         if (hit) break;
-        for (let i = 0; i < r.atoms.length; i++) {
-          if (!r.labelled[i]) continue;
-          if ((x - r.atoms[i][0]) ** 2 + (y - r.atoms[i][1]) ** 2 <= (0.34 * L) ** 2) { hit = true; byLabel++; break; }
+        for (const [ax, ay] of labels[ri]) {
+          if ((x - ax) ** 2 + (y - ay) ** 2 <= (0.34 * L) ** 2) { hit = true; byLabel++; break; }
         }
       }
       if (hit) on++;

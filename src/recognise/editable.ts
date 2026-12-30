@@ -213,7 +213,7 @@ function touchesLines(c: FoundText, marks: Mark[]): boolean {
 }
 
 /** The looks at the picture that measuring one structure read may take, and all of them, some seconds at most (refineAtoms, glyphAt); a page-wide scheme of 800 atoms takes about 3e8. */
-const PART_STEPS = 5e8, ALL_STEPS = 6e8;
+const PART_STEPS = 5e8, ALL_STEPS = 5e8;
 /** The pixels of a picture compared with a bond or a label, to rub out what was read (leftover), and the words with the marks left. */
 const REST_STEPS = 4e8;
 /** The most atoms one structure read can have, and all of them, the most structures, and the longest molfile: far more than a picture shows. */

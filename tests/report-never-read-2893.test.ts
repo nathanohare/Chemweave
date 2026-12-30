@@ -28,6 +28,20 @@ describe('a report file that is never read', () => {
       expect((await readReportFile(folder, 'hrms', 'a.csv')).readable).toBe(true);
     } finally { vi.useRealTimers(); }
   });
+  it('is not waited for a minute each time, and a large one has longer', async () => {
+    forgetReports();
+    vi.useFakeTimers();
+    try {
+      const dead = { where: 'dead', entries: () => new Promise(() => {}), readBytes: () => new Promise(() => {}) } as unknown as SiFolder;
+      const t0 = Date.now(), all = (async () => { for (const n of ['a.csv', 'b.csv', 'c.csv']) await readReportFile(dead, 'hrms', n); return Date.now() - t0; })();
+      await vi.advanceTimersByTimeAsync(400_000);
+      expect(await all).toBeLessThan(80_000);
+      const slow = { where: 'slow', entries: async () => [{ name: 'a.csv', folder: false, size: 60_000_000, modified: '1' }], readBytes: () => new Promise((done) => { setTimeout(() => done(new TextEncoder().encode('m/z,intensity\n100.1,5\n')), 100_000); }) } as unknown as SiFolder;
+      const got = readReportFile(slow, 'hrms', 'a.csv');
+      await vi.advanceTimersByTimeAsync(110_000);
+      expect((await got).readable).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
   it('nor does a folder that never lists its files', async () => {
     vi.useFakeTimers();
     try {
