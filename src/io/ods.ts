@@ -567,7 +567,7 @@ const FILTER_OPS = new Map<string, CompareOp>([['<', '<'], ['<=', '<='], ['>', '
  * very rows the file has hidden. The rows of `filtered` whose filter is kept are taken off it.
  */
 function readFilters(sheet: Element, book: Workbook, names: string[], renamed: ReadonlyMap<string, string>, filtered: Map<Sheet, Set<number>>): void {
-  const kept: [Sheet, Filter][] = [];
+  const kept: [Sheet, Filter, number[]][] = [];
   let room = FILTER_CELLS;
   for (const list of kids(sheet, 'database-ranges')) for (const el of kids(list, 'database-range')) {
     const test = kid(el, 'filter'), at = tAttr(el, 'target-range-address');
@@ -599,10 +599,11 @@ function readFilters(sheet: Element, book: Workbook, names: string[], renamed: R
     let same = tried.length > 0;
     for (let r = range.r1 + 1; r <= range.r2 && same; r++) same = (hid.has(r) || s.hiddenRows.has(r)) ? !hid.has(r) || tried.some(([c, cond]) => s.passes(r, c, cond) === false) : tried.every(([c, cond]) => s.passes(r, c, cond) !== false);
     if (!same) continue;
-    kept.push([s, { range, conditions }]);
-    for (const r of [...hid]) if (r > range.r1 && r <= range.r2) hid.delete(r);
+    const own = [...hid].filter((r) => r > range.r1 && r <= range.r2);
+    kept.push([s, { range, conditions }, own]);
+    for (const r of own) hid.delete(r);
   }
-  if (kept.length) book.build(() => { for (const [s, f] of kept) s.restoreFilter(f); });
+  if (kept.length) book.build(() => { for (const [s, f, own] of kept) { s.restoreFilter(f); for (const r of own) s.setRowHidden(r, true, 'filter'); } });
 }
 
 /** Open an OpenDocument spreadsheet. */
