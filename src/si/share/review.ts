@@ -332,9 +332,11 @@ export class Reviewer {
     for (const [k, x] of Object.entries(v)) if (!same(k)) define(out, k, isObj(x) && isObj(a[k]) && isObj(b[k]) ? Object.fromEntries(Object.entries(x).filter(([j]) => JSON.stringify((a[k] as Record<string, unknown>)[j]) !== JSON.stringify((b[k] as Record<string, unknown>)[j]))) : x);
     return Object.keys(out).length ? out : v;
   }
-  /** A row or column by its cells, as they are now or were when it was last there (as `whose` page had it, if given). */
+  /** A row or column by its cells, as they are now or were when it was last there (as `whose` page has it or had it, if given). */
   private rowOf(key: string, whose: string | null = null): Said {
-    const r = regOf(key)!, g = this.view.grid(r.item), i = (r.type === 'row' ? g.rows : g.cols).indexOf(key), cells = i < 0 ? this.lastCells(r, key, whose) : r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i]);
+    const r = regOf(key)!, at = (v: { grid(item: string): { rows: string[]; cols: string[]; cells: string[][] } }) => { const g = v.grid(r.item); return { g, i: (r.type === 'row' ? g.rows : g.cols).indexOf(key) }; };
+    // (their page has what they typed there; the one looked at can have someone else's)
+    const theirs = whose === null ? null : at(this.s.view(whose)), { g, i } = theirs && theirs.i >= 0 ? theirs : at(this.view), cells = i < 0 ? this.lastCells(r, key, whose) : r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i]);
     const text = cells.map((c) => this.said(c)).filter(Boolean).join(' | ');
     return text ? { text } : { text: 'Empty', isNote: true };
   }

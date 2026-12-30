@@ -378,6 +378,31 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
   return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(paras, text, gone, heads, decided ? { heads, own: ownHeads(runs), put: insertedIn(runs), accept } : undefined) };
 }
 
+/**
+ * The document with the characters at these places (in order, each marked deleted) put back: `decide(t, false, at, at + 1)` for each of
+ * them, in one walk over the text and not one for each.
+ */
+export function rejectDeletedAt<T extends Revisable>(t: T, places: readonly number[]): T {
+  if (!places.length) return t;
+  const out: TextRun[] = [], but = places.length - 1;
+  let at = 0, next = 0;
+  for (const r of t.runs) {
+    const end = at + r.text.length;
+    let from = at;
+    for (; next < but && places[next] < end; next++) {
+      const x = places[next];
+      if (x > from) out.push({ ...r, text: r.text.slice(from - at, x - at) });
+      const { rev: _r, ...rest } = decideFormatting([{ ...r, text: r.text.slice(x - at, x - at + 1) }], false)[0];
+      out.push(rest);
+      from = x + 1;
+    }
+    if (from === at) out.push(r); else if (from < end) out.push({ ...r, text: r.text.slice(from - at) });
+    at = end;
+  }
+  // (the last one as ever: it does for the paragraphs what each would)
+  return decide({ ...t, runs: rt.normalizeRuns(out) }, false, places[but], places[but] + 1);
+}
+
 export function noteCopied(paras: ParaStyle[]): ParaStyle[] {
   for (const x of marksOf(paras).entries) copiedEntries.add(x);
   return paras;

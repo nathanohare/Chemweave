@@ -168,18 +168,26 @@ const wordedIn = (cells: Cells, heads: number, at: readonly number[]): boolean[]
 
 /**
  * The rows that can be headings over each row. Of several that say one thing only, one after another, those are the first and the
- * last (none in between: that would be a list of names). Over such a row itself: the first of those it is among, and
+ * last, and in between only those that are surely headings (none else: that would be a list of names): one joined over the whole
+ * row, or one that starts with the word of a heading that has fuller rows under it ("Method B" where "Method A" has). Over such a row itself: the first of those it is among, and
  * the last row above with fuller ones under it, unless it has some too. None where all rows say one thing only.
  */
-function headingsOver(a: Read, heads: number): number[][] {
+function headingsOver(a: Read, heads: number, cells: Cells): number[][] {
   const out: number[][] = a.sole.map(() => []), body = a.own.flatMap((r, i) => (i >= heads && r.some((t) => t) ? [i] : [])), isSole = (k: number): boolean => k >= 0 && k < body.length && a.sole[body[k]] >= 0;
   if (body.every((_, k) => isSole(k))) return out;
-  let first = -1, heading = -1, from = -1, end = -1;
+  const wordOf = (i: number): string => /^\p{L}{2,}(?=[\s\d:.-])/u.exec(saysOf(cells[i][a.sole[i]]))?.[0] ?? '';
+  // (a row that says one thing only between two that say more, or first of all)
+  const words = new Set(body.filter((_, k) => isSole(k) && !isSole(k - 1) && k + 1 < body.length && !isSole(k + 1)).map(wordOf).filter((w) => w));
+  const isSure = (i: number): boolean => words.has(wordOf(i)) || (cells[i].length > 1 && coveredIn(cells[i]).filter((x) => x).length === cells[i].length - 1);
+  let first = -1, heading = -1, from = -1, end = -1, sure: number[] = [], within: number[] = [];
   body.forEach((i, k) => {
-    if (!isSole(k)) { if (heading >= 0) out[i] = [...new Set([from, heading])]; return; }
-    if (!isSole(k - 1)) { first = i; for (end = k; isSole(end + 1);) end++; }
-    out[i] = [...(first === i ? [] : [first]), ...(end + 1 < body.length || heading < 0 ? [] : [heading])];
-    if (k === end && end + 1 < body.length) { heading = i; from = first; }
+    if (!isSole(k)) { if (heading >= 0) out[i] = [...new Set([from, ...within, heading])]; return; }
+    if (!isSole(k - 1)) { first = i; sure = []; for (end = k; isSole(end + 1);) end++; }
+    // (the nearest one: those before it are over other rows)
+    const near = sure.slice(-1);
+    out[i] = [...new Set([...(first === i ? [] : [first]), ...near, ...(end + 1 < body.length || heading < 0 ? [] : [heading])])];
+    if (k === end && end + 1 < body.length) { heading = i; from = first; within = near; }
+    if (isSure(i)) sure.push(i);
   });
   return out;
 }
@@ -187,7 +195,7 @@ function headingsOver(a: Read, heads: number): number[][] {
 /** What the rows of a table are known by: for one, what it is about besides what it says itself in the columns `isThere` (cells as texts, for the reader), and the rows and columns that say so. */
 export function knownBy(cells: Cells, heads: number, isThere: (c: number) => boolean): (i: number) => { about: string[]; rows: number[]; cols: number[] } {
   const n = cells[0]?.length ?? 0, all = Array.from({ length: n }, (_, c) => c), a = readOf(cells, heads, all, wordedIn(cells, heads, all));
-  const under = headingsOver(a, heads);
+  const under = headingsOver(a, heads, cells);
   return (i) => {
     const above = a.sources[i].filter((x) => x.isName), said = all.filter((c) => a.own[i][c] && !isThere(c)), over = a.over[i], isUnder = over >= 0 && a.sole[i] < 0;
     return {
