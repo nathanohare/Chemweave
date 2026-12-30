@@ -408,13 +408,14 @@ export function atFirstPage<T>(doc: Doc, fn: () => T): T {
   const n = pageCount(e);
   p.across = Math.max(across ?? 1, n.across);
   p.down = Math.max(down ?? 1, n.down);
-  doc.begin('Save');
-  shiftDrawing(doc, d.x, d.y);
-  // (the guides are saved with the drawing, so they move with it)
   const guides = doc.guides;
-  if (guides) doc.guides = { ...guides, list: guides.list.map((g) => ({ ...g, x: g.x + d.x, y: g.y + d.y })) };
-  if (p.grow) p.walls = shiftWalls(wallsOf(p), Math.round(d.x / p.w), Math.round(d.y / p.h));
+  doc.begin('Save');
+  // (put back whatever fails, the move too: a step left open would take every later save and change with it)
   try {
+    shiftDrawing(doc, d.x, d.y);
+    // (the guides are saved with the drawing, so they move with it)
+    if (guides) doc.guides = { ...guides, list: guides.list.map((g) => ({ ...g, x: g.x + d.x, y: g.y + d.y })) };
+    if (p.grow) p.walls = shiftWalls(wallsOf(p), Math.round(d.x / p.w), Math.round(d.y / p.h));
     return fn();
   } finally {
     doc.abandon();
