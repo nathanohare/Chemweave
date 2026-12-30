@@ -751,7 +751,11 @@ function sameEndGroup(doc: Doc, e: number, x: number, y: number, far: number): b
     // (a methyl typed Me is the one drawn as a line's end)
     return `(${a.z}|${/^(?:Me|CH3|H3C)$/.test(a.label ?? '') ? '' : a.label ?? ''}|${a.group ?? ''}|${a.charge ?? 0}|${a.isotope ?? 0}|${a.radical ?? 0}${kids.sort().join('')})`;
   };
-  return key(x, e, new Set([x])) === key(y, e, new Set([y]));
+  // (each group its own number of atoms, so two alike are told so whichever is read first)
+  const first = key(x, e, new Set([x]));
+  if (left < 0) return false;
+  left = END_ATOMS;
+  return first === key(y, e, new Set([y]));
 }
 
 /** The fewest atoms in a ring through the bond between atoms i and j (Infinity when it is in none). */

@@ -815,10 +815,10 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   const needAtoms = () => { if (!doc.atoms.size) throw new Error(`${d.name}: the drawing has no structure for a ${format} file.`); };
   switch (format) {
     case 'cdxml': case 'cdx': {
-      const { raster, left } = await pngsForChemDraw(doc);
-      const notes = left ? [`${left} picture${left === 1 ? ' was' : 's were'} left out of the ${format.toUpperCase()} file, which can't hold ${left === 1 ? 'its' : 'their'} kind of picture`] : [];
+      const { raster } = await pngsForChemDraw(doc);
+      const notes: string[] = [];
       if (format === 'cdxml') return { data: writeCdxml(doc, { raster, notes }), notes };
-      return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true, raster }), notes), notes };
+      return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true, raster, notes }), notes), notes };
     }
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
     case 'sdf': needAtoms(); return holds(await sdFile(d.each ?? [d], v3000));

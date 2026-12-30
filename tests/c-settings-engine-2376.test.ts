@@ -188,7 +188,7 @@ describe('structures left out as others are added to the Compound Library', () =
     const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
     const none = () => null, each = [{ atoms: [1] }, { atoms: [2] }, { atoms: [3] }];
     const deps: Record<string, unknown> = {
-      withSalts: () => each, repeatGroups: none, everyRepeatGroup: none, saltMolfile: () => '', flagOwners: none, copiedDrawing: () => ({ contents: none }), libraryPart: none, numberedLeft: none, genericNamesOf: () => [],
+      withSalts: () => each, repeatGroups: none, everyRepeatGroup: none, saltMolfile: () => '', flagOwners: none, copiedDrawing: () => ({ contents: none }), libraryPart: none, repeatsDrawnOut: () => each.map(() => ({ x: null, left: false })), genericNamesOf: () => [],
       polymerForm: none, placeSpecies: none, polymerFrom: async () => null, stoppedBy,
       weighMolfiles: async (_: string[], said: { stopped: string; missed?: number }) => { Object.assign(said, { stopped: 'It stopped.', missed: 1 }); return [{ smiles: 'C', formula: 'CH4', mw: 16.04 }, null, null]; },
     };
