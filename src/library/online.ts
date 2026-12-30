@@ -137,8 +137,8 @@ export function parsePmids(textIn: string): string[] {
       const { ids, whole } = idsFrom(part, endOf(m) - from, false, many = /^(?:PMIDs|PubMed\s+IDs)/i.test(m[0]));
       ids.forEach(add);
       open = whole;
-      hasComma = /[,;]\s*$/.test(line);
     }
+    if (marks.length) hasComma = /[,;]\s*$/.test(line);
   }
   if (out.size) return [...out];
   // no marks: ids alone, separated by commas, semicolons, "and", spaces or new lines
