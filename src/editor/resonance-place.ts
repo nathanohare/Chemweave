@@ -81,9 +81,9 @@ export function placePracticeCopy(doc: Doc, r: Resonance, measure: MeasureOf): P
 /** An arrow's look, its curve and length and what it is stuck to: the same once it has moved or turned with its structure. */
 function arrowAsMade(a: Arrow | undefined): string {
   if (!a) return '';
-  // (a curve's points are measured from its tail to its head)
-  const { tail, head, pin, bez, ...rest } = a, round = (n: number) => Math.round(100 * n);
-  return JSON.stringify([rest, bez?.map((p) => [round(p.x), round(p.y)]), Math.round(Math.hypot(head.x - tail.x, head.y - tail.y)), pin?.tail?.ref, pin?.head?.ref]);
+  // (a curve's points are measured from its tail to its head, and in its length: the same after its structure is made larger or smaller)
+  const { tail, head, pin, bez, ...rest } = a, long = Math.hypot(head.x - tail.x, head.y - tail.y) || 1, round = (n: number) => Math.round((25 * n) / long);
+  return JSON.stringify([rest, bez?.map((p) => [round(p.x), round(p.y)]), pin?.tail?.ref, pin?.head?.ref]);
 }
 
 /** A lone pair's look and the atom it is on: the same wherever its structure has gone. */
@@ -98,7 +98,8 @@ function inPlace(p: Pin | undefined, q: Pin | undefined, length: number): boolea
   if (!p || !q) return !p === !q;
   // (on a bond, a part of its length)
   const u = p.len ?? length, v = q.len ?? length;
-  return Math.hypot(p.at.x * u - q.at.x * v, p.at.y * u - q.at.y * v) < 0.05 && (!p.dir || !q.dir || Math.abs(p.dir.x * q.dir.y - p.dir.y * q.dir.x) < 0.1);
+  // (or the same part of its bond, where its structure was made larger or smaller)
+  return (Math.hypot(p.at.x * u - q.at.x * v, p.at.y * u - q.at.y * v) < 0.05 || Math.hypot(p.at.x - q.at.x, p.at.y - q.at.y) < 0.005) && (!p.dir || !q.dir || Math.abs(p.dir.x * q.dir.y - p.dir.y * q.dir.x) < 0.1);
 }
 
 /** What a hint drew: its curved arrows, and the lone pairs they start at where none was drawn. */

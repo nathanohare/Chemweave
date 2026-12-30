@@ -274,7 +274,7 @@ export function faultOf(f: Frame, s: Lewis, /** Only these sites and bonds can d
   for (const i of part.sites) {
     if (s.nb[i] < 0) return { rule: 'negative', sites: [i] };
     const x = sites[i], shell = shellOf(f, s, i), was = shellOf(f, drawn, i);
-    if (shell > x.limit && !(expands(f, s, i) && shell <= 12)) return { rule: 'octet', sites: [i] };
+    if (shell > x.limit && !(expands(f, s, i) && shell <= (HALOGENS.has(x.z) ? 14 : 12))) return { rule: 'octet', sites: [i] };
     // (four electrons on a carbon: a second pair taken from one already short, as in C⁺–O⁻ from carbon monoxide)
     if (shell <= 6 && shell < was && (KEEPS_OCTET.has(x.z) || shell < 6)) return { rule: 'six', sites: [i] };
     const q = chargeOf(f, s, i), q0 = chargeOf(f, drawn, i);
@@ -296,10 +296,10 @@ function azideEnd(f: Frame, s: Lewis, i: number): boolean {
   return x.z === 7 && x.nbrs.length === 1 && x.sigma === 2 && f.sites[n.to].z === 7 && s.pi[n.b] === 0 && piAt(f, s, n.to) === 2 && chargeOf(f, s, n.to) === 1;
 }
 
-/** Phosphorus or sulfur drawn with a plus charge and only single bonds, some of that charge now gone into double bonds (Ph3P=CH2, Me2S=O; a sulfonate drawn S²⁺ takes two). */
+/** Phosphorus, sulfur, selenium or a halogen drawn with a plus charge and only single bonds, some of that charge now gone into double bonds (Ph3P=CH2, Me2S=O; a sulfonate drawn S²⁺ takes two, a perchlorate drawn Cl³⁺ three). */
 function expands(f: Frame, s: Lewis, i: number): boolean {
   const q = chargeOf(f, s, i);
-  return (f.sites[i].z === 15 || f.sites[i].z === 16) && q >= 0 && q < chargeOf(f, f.drawn, i) && piAt(f, f.drawn, i) === 0;
+  return EITHER.has(f.sites[i].z) && q >= 0 && q < chargeOf(f, f.drawn, i) && piAt(f, f.drawn, i) === 0;
 }
 
 /** How many atoms are short of an octet (boron, content with six, aside). */
@@ -339,7 +339,7 @@ function moves(f: Frame, s: Lewis, part: Part): Lewis[] {
       // bonds, as pyridine's: it can only make its own double bond a triple one)
       const free = pi === 0 || s.pi[n.b] > 0;
       if (s.nb[i] >= 2 && free) {
-        if (shellOf(f, s, y) <= 6 || (Y.z === 15 || Y.z === 16) && chargeOf(f, s, i) < 0 && chargeOf(f, s, y) > 0 && piAt(f, f.drawn, y) === 0) next([[i, -2]], [[n.b, 1]]);
+        if (shellOf(f, s, y) <= 6 || EITHER.has(Y.z) && chargeOf(f, s, i) < 0 && chargeOf(f, s, y) > 0 && piAt(f, f.drawn, y) === 0) next([[i, -2]], [[n.b, 1]]);
         for (const m of Y.nbrs) {
           if (m.to === i || !s.pi[m.b]) continue;
           // (a sulfonamide's N doesn't make S=N: only a minus charge is spread over S=O and P=O)
@@ -588,7 +588,7 @@ function whyMajor(f: Frame, best: Lewis, others: Lewis[]): string {
 // ------------------------------------------------------------------ finding them
 
 /** Can a site take part: it has a π bond, a lone pair, an odd electron or an empty orbital? */
-const live = (f: Frame, i: number): boolean => piAt(f, f.drawn, i) > 0 || f.drawn.nb[i] > 0 || shellOf(f, f.drawn, i) <= 6 || (f.sites[i].z === 15 || f.sites[i].z === 16) && chargeOf(f, f.drawn, i) > 0;
+const live = (f: Frame, i: number): boolean => piAt(f, f.drawn, i) > 0 || f.drawn.nb[i] > 0 || shellOf(f, f.drawn, i) <= 6 || EITHER.has(f.sites[i].z) && chargeOf(f, f.drawn, i) > 0;
 /** The groups of sites that are conjugated with each other: next to one another, each with a π bond, a lone pair, an odd electron or an empty orbital. */
 export function systems(f: Frame): Set<number>[] {
   const on = f.sites.map((_x, i) => live(f, i));
@@ -689,6 +689,9 @@ export function resonanceOf(doc: Doc, atoms: Iterable<number>, /** Nothing for a
   const folded = [...base.atoms.values()].filter((a) => a.label && !f.at.has(a.id) && foldsPi(a) && bondedTo(base, a.id).some((n) => { const i = f.at.get(n.id); return i !== undefined && live(f, i); }));
   if (!parts.length) return folded.length ? 'folded' : free.length < (on.length ? on : all).length || [...base.atoms.values()].some((a) => isMetalAtom(a)) ? 'metal' : 'none';
   const { drawn, rest } = together(f, parts);
+  // (the parts change one at a time, so a structure with two of them changed is counted in "one of 4" and isn't there)
+  const equal = Number(/^It is one of (\d+) equivalent/.exec(drawn.why)?.[1] ?? 0), shown = 1 + rest.filter((c) => c.grade !== 'minor').length;
+  if (parts.length > 1 && equal > shown) notes.push(`Each separate part changes on its own here: ${equal - shown} more equivalent structure${equal - shown > 1 ? 's come' : ' comes'} from changing more than one part at once.`);
   if (rest.length >= MAX_SHOWN) {
     // (the drawn one's other ring alternations, but for one, are the first to go)
     const again = rest.filter((c) => c.nb.every((n, i) => n === drawn.nb[i] && piAt(f, c, i) === piAt(f, drawn, i))).slice(1);
@@ -795,11 +798,11 @@ function twinKey(f: Frame, s: Lewis): string {
 }
 
 /** The elements drawn with more than an octet or with a + and a − for a double bond: which is the better drawing is still argued about. */
-const EITHER: ReadonlySet<number> = new Set([15, 16, 17, 34]);
+const EITHER: ReadonlySet<number> = new Set([15, 16, 17, 34, 35, 53]);
 /** How the pairs of charges that `s` has and `best` hasn't are named: S⁺–O⁻ or P⁺–O⁻, Se⁺–O⁻, Cl⁺–O⁻. */
 const splitPairs = (f: Frame, s: Lewis, best: Lewis): string => {
   const on = new Set(f.sites.flatMap((x, i) => (EITHER.has(x.z) && chargeOf(f, s, i) > chargeOf(f, best, i) ? [x.z] : [])));
-  return [...(on.has(34) ? ['Se⁺–O⁻'] : []), ...(on.has(17) ? ['Cl⁺–O⁻'] : []), ...(on.has(15) || on.has(16) ? ['S⁺–O⁻', 'P⁺–O⁻'] : [])].join(' or ');
+  return [...(on.has(34) ? ['Se⁺–O⁻'] : []), ...(on.has(17) ? ['Cl⁺–O⁻'] : []), ...(on.has(35) ? ['Br⁺–O⁻'] : []), ...(on.has(53) ? ['I⁺–O⁻'] : []), ...(on.has(15) || on.has(16) ? ['S⁺–O⁻', 'P⁺–O⁻'] : [])].join(' or ');
 };
 const splitWords = (f: Frame, s: Lewis, best: Lewis): string => `It has ${splitPairs(f, s, best)} where the other has a double bond. Which is the better drawing is still argued about.`;
 /** Does `s` differ from `best` only by S⁺–O⁻ or P⁺–O⁻ (or Se⁺–O⁻ or Cl⁺–O⁻) for a double bond to the S or P, the new minus charges on atoms as good for them as oxygen? */
@@ -812,9 +815,9 @@ function splitOnly(f: Frame, s: Lewis, best: Lewis): boolean {
 
 const splitBack = (f: Frame, s: Lewis, other: Lewis): string => `It has a double bond where the other has ${splitPairs(f, other, s)}. Which is the better drawing is still argued about.`;
 /** The charge an atom of a sulfate, selenate or perchlorate has drawn with single bonds alone, S²⁺, Se²⁺ and Cl³⁺. */
-const SINGLE_BONDED: Readonly<Record<number, number>> = { 16: 2, 17: 3, 34: 2 };
+const SINGLE_BONDED: Readonly<Record<number, number>> = { 16: 2, 17: 3, 34: 2, 35: 3, 53: 3 };
 /** Is this the sulfur of a sulfonate, sulfate or sulfonamide drawn S²⁺ (or a selenate's Se²⁺, a perchlorate's Cl³⁺ or Cl²⁺), with single bonds and an octet (chlorine also with some of its double bonds left), where the first structure has S=O: as good a drawing as that one (splitWords)? */
-const splitTwice = (f: Frame, s: Lewis, i: number): boolean => chargeOf(f, s, i) >= 2 && chargeOf(f, s, i) <= (SINGLE_BONDED[f.sites[i].z] ?? 0) && (shellOf(f, s, i) === 8 && piAt(f, s, i) === 0 || f.sites[i].z === 17) && piAt(f, f.drawn, i) > piAt(f, s, i)
+const splitTwice = (f: Frame, s: Lewis, i: number): boolean => chargeOf(f, s, i) >= 2 && chargeOf(f, s, i) <= (SINGLE_BONDED[f.sites[i].z] ?? 0) && (shellOf(f, s, i) === 8 && piAt(f, s, i) === 0 || HALOGENS.has(f.sites[i].z)) && piAt(f, f.drawn, i) > piAt(f, s, i)
   && f.sites[i].nbrs.every((n) => chargeOf(f, s, n.to) >= chargeOf(f, f.drawn, n.to) || holds(f.sites[n.to].z) >= holds(8));
 
 /** The structures found, graded. `every`: all there are, those not listed too (choose), so that the equivalent ones are counted right; null where not all were looked at. */

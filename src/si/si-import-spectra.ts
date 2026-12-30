@@ -415,7 +415,7 @@ function settle(spectra: ImportedSpectrum[]): void {
 // ---------------------------------------------------------------------- PDF
 
 // STEREO (si-import.ts) without its "?", ending the text before the ID, itself not inside a word
-const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:[RSEZ](?:,\s*[RSEZ])*|rac|RS|DL|D,L|rel|ent|±|[+−-])\)-|(?:rac|rel|ent|DL|D,L)-|\(±\)-)$/;
+const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:(?:\d{1,2}[a-z]?[′']?)?(?:RS|SR|[RSEZ])\*?(?:,\s*(?:\d{1,2}[a-z]?[′']?)?(?:RS|SR|[RSEZ])\*?)*|rac|DL|D,L|rel|ent|±|[+−-])\)-|(?:rac|rel|ent|DL|D,L)-|\(±\)-)$/;
 const WORDLIKE = /[\w-]/;
 // What says the ID's structure is racemic, written after it (STEREO_AFTER in si-import.ts)
 const STEREO_AFTER_ID = /^(?:[-\s]?\((?:rac|rel|RS|±)\)|-(?:rac|rel))(?![\w-])/;

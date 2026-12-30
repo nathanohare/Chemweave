@@ -466,6 +466,8 @@ export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pair
       const outer = bond.a1 === id ? bond.a2 : bond.a1;
       if (inSet.has(outer)) continue;
       const p = doc.atoms.get(id)!, q = doc.atoms.get(outer)!;
+      // (a hidden one is not seen to run through a bracket that shows, as in bondsAcross)
+      if (!isHidden(s) && (isHidden(p) || isHidden(q))) continue;
       const spine = crosses(p, q, a[0], a[1]) ? 0 : crosses(p, q, b[0], b[1]) ? 1 : 0;
       crossing.push({ bond: bid, inner: id, spine });
     }

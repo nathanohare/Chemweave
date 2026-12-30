@@ -142,7 +142,7 @@ function madeOf(a: Atom): string | null {
 }
 
 /**
- * Has an atom two groups that are alike and on no ring with it, a CH's two methyls: no stereocenter, so a wedge to one of them says nothing? Not where a
+ * Has an atom two groups that are alike, a CH's two methyls or the two ways round a cyclohexyl ring: no stereocenter, so a wedge to one of them says nothing? Not where a
  * wedge stands on an atom of either group, or one has a double bond that is E or Z: either can make them two forms of one group.
  */
 function twoAlike(r: Resonance, id: number): boolean {
@@ -152,9 +152,9 @@ function twoAlike(r: Resonance, id: number): boolean {
     const seen = new Set([id, near[i]]), arms = [near[i]];
     // bounded: each atom is put in the list once
     for (let k = 0; k < arms.length; k++) for (const n of base.neighbors(arms[k])) if (!seen.has(n.id)) { seen.add(n.id); arms.push(n.id); }
-    if (seen.has(near[j])) continue;
+    // (a ring that is the same both ways round, a cyclohexanecarboxylate's: its atoms are the arms of both)
     const from = arms.length;
-    seen.add(near[j]); arms.push(near[j]);
+    if (!seen.has(near[j])) { seen.add(near[j]); arms.push(near[j]); }
     // bounded: as above, for the other group
     for (let k = from; k < arms.length; k++) for (const n of base.neighbors(arms[k])) if (!seen.has(n.id)) { seen.add(n.id); arms.push(n.id); }
     // (two chains drawn the same with other numbers on their repeat brackets are two groups: brackets round one part of these atoms and not another)
