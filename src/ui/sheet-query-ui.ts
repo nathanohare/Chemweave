@@ -160,7 +160,7 @@ const SENT_ON = 'sent-on:';
 export async function fetchWebSource(url: string, wb?: Workbook): Promise<Uint8Array> {
   const asks = wb && !typed.get(wb)?.has(url) ? wb : undefined;
   if (desktop) {
-    for (let at = url, hops = 0; ; hops++) {
+    for (let at = url, hops = 0; ; hops++) { // bounded: stops at ten hops, below
       try {
         return new Uint8Array(await invoke<ArrayBuffer>('web_get', { url: at, ...(asks ? { stay: true } : {}) }));
       } catch (e) {
