@@ -21,6 +21,15 @@ describe('ratios', () => {
     // (a yield after a dash is one still)
     expect(parseValues('94% ee (HPLC); 85% yield')).toEqual({ ee: '94', yield: '85' });
     expect(parseValues('ee (HPLC), −94% yield')).not.toHaveProperty('ee');
+<<<<<<< HEAD
+=======
+    // (another material's ee is not the compound's)
+    for (const of of ['starting material', 'SM', 'the substrate']) {
+      expect(parseValues(`ee (${of}) = −94%, ee (product) = −62%`)).toMatchObject({ ee: '−62' });
+      for (const m of ['-', '−']) expect(parseValues(`ee (${of}), ${m}94%`)).not.toHaveProperty('ee');
+    }
+    expect(parseValues('ee (starting material 95% ee) = −99%')).toMatchObject({ ee: '−99' });
+>>>>>>> origin/staging
   });
   it('reads "rr of 10:1" and "E/Z ratio of 10:1"', () => {
     expect(['an rr of 10:1', 'E/Z ratio of 10:1', 'an E/Z of 10:1', 'E/Z = 10:1'].map((t) => { const v = parseValues(t); return v.rr ?? v.ez; })).toEqual(Array(4).fill('10:1'));
@@ -32,6 +41,10 @@ describe('ratios', () => {
     expect(read('White solid, 10:1 d.r. The minor isomer decomposes. It is unstable (Fig. 2).')).toMatchObject({ values: { dr: { value: '10:1' } }, unrecognised: ['The minor isomer decomposes. It is unstable (Fig. 2).'] });
     // (which of two is the compound's is not for the program to say)
     for (const t of ['White solid, 3:1 dr. After recrystallization, 20:1 dr.', 'White solid, 10:1 dr. This is the ratio of the starting material.']) expect(read(t).values.dr, t).toBeUndefined();
+<<<<<<< HEAD
+=======
+    for (const t of ['dr = 20:1.', 'the dr was 20:1.', 'dr 20:1.']) expect(read(`White solid, 3:1 dr. After recrystallization, ${t}`).values.dr, t).toMatchObject({ value: '20:1' });
+>>>>>>> origin/staging
     expect(read('White solid. The minor isomer decomposes at 10:1.').values.dr).toBeUndefined();
   });
 });

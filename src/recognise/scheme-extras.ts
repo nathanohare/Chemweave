@@ -464,6 +464,8 @@ const ON_P = /^(?:(?:Cl|Br|I|F)(?![A-Za-z\d+\-−–⁻])|H$|N(?:H2|Me2|Et2|iPr2
 const SILYL_HALIDE = /(?:[a-z]3|[a-z]2(?:Me|Et|Ph|[ist]?Bu|i?Pr)|(?:Me|Et|Ph|[ist]?Bu|i?Pr)(?:Me|Et|Ph|i?Pr)2|\(CH3\)3)Si(?:Cl|Br|I)$|(?:TMS|TES|TBS|TIPS|TBDPS)(?:Cl|Br|I)$/;
 /** A solvent, a halide ion or a copper salt after an alkoxide on P or Si: the next reagent, Ph2POEt,THF and Ph2POMe,Cl−, not one more group on it. */
 const NEXT_REAGENT = /^(?:(?:Cl|Br|I|F)[-−–⁻](?![A-Za-z])|(?:THF|DMF|DMSO|DMA|DME|DCM|DCE|NMP|MeCN|MeOH|EtOH|H2O|CH2Cl2|CHCl3|Et2O|EtOAc|PhMe|Et3N|NEt3|DIPEA|DMAP|K2CO3|MeI|EtI|BnBr|AcOH|TFA|HCl|HBr|NaH|KH|LDA|LiHMDS|NaHMDS|KHMDS|BuLi|DBU|TBAF|TMEDA|Py|Mg|Zn|NaI|KI|LiI|NaN3|NaCN|KCN|NaOH|KOH|LiOH|NaOMe|NaOEt|KOtBu|NaHCO3|Na2CO3|Cs2CO3|Pd\(OAc\)2|Cu(?:Cl2?|Br2?|I|CN))(?![A-Za-z\d]))/;
+/** Whether a text is one of those reagents and no more. */
+const isReagent = (text: string): boolean => NEXT_REAGENT.exec(text)?.[0].length === text.length;
 /**
  * A word read as a chemist wrote it. The text reader knows English, not formulas: it reads a
  * subscript as a comma (CO,Me, Et,O), chlorine's l as I (HCI, CICO,Et) and O beside a subscript as
@@ -485,7 +487,8 @@ export function chemWord(w: string): string {
     // a comma between a letter (or bracket) and a capital, digit or bracket, with no space: a subscript
     // (not after a hydroxide's, an alkoxide's or an acetate's own group, or the metal after one, which take none: NaOEt;NH4Cl, KOH,MeOH and
     // tBuOK,THF are two reagents. On P or Si there can be more than one: POPh,Cl is Ph2P(O)Cl; not on the Si of three groups, Me3SiOH,THF and PhMe2SiOH,THF)
-    const inner = /[A-Za-z)\]]$/.test(before) && /^[A-Z0-9(]/.test(after) && !(SILYL_HALIDE.test(before) && NEXT_REAGENT.test(after)) && (!/[A-Za-z0-9)]O(?:H|Me|Et|[in]?Pr|[istn]?Bu|Ph|Bn|Bz|Ac|Piv|Tf|Ts|Ms|Li|Na|K|Cs)$/.test(before) || ((/(?:P|Si)O[A-Z][a-z]?$/.test(before) && !NEXT_REAGENT.test(after) || (/(?:P|Si)O[inst][A-Z][a-z]?$/.test(before) && ON_P.test(after))) && !THREE_ON_SI.test(before)));
+    // (nor between two known reagents: Ph2POEt,MeI,THF and THF,MeOH, but Et2Zn after BnOH)
+    const inner = /[A-Za-z)\]]$/.test(before) && /^[A-Z0-9(]/.test(after) && !(NEXT_REAGENT.test(after) && isReagent(before.slice(before.lastIndexOf(',') + 1))) && !(SILYL_HALIDE.test(before) && NEXT_REAGENT.test(after)) && (!/[A-Za-z0-9)]O(?:H|Me|Et|[in]?Pr|[istn]?Bu|Ph|Bn|Bz|Ac|Piv|Tf|Ts|Ms|Li|Na|K|Cs)$/.test(before) || ((/(?:P|Si)O[A-Z][a-z]?$/.test(before) && !NEXT_REAGENT.test(after) || (/(?:P|Si)O[inst][A-Z][a-z]?$/.test(before) && ON_P.test(after))) && !THREE_ON_SI.test(before)));
     // ...or ending a formula's group (LiBH, CH,Cl, (OMe), Cs,CO, but not THF, or 23,)
     // (a real comma may follow it: CH,Cl,, rt and Br,, Ph3P). CH2Cl, CD2Cl, CH3CHCl and a carbonate only as the
     // whole word (the first two in brackets or before a slash too: (CH2Cl2), CH2Cl2/MeOH): a formula read right that ends so keeps its comma (ClCH2CH2Cl, PhCH2Cl, Me2CO, (CD3)2CO,)
@@ -497,7 +500,10 @@ export function chemWord(w: string): string {
     // chloroform, whose formula CHCl alone is no molecule: CDCl3, CHCl3
     const chloroform = /^\(?C[HD]Cl$/.test(before) && (!after ? !listed : /^[,)/]/.test(after));
     const last = (!after || after === ',' || (/^\(?C[HD]2Cl$/.test(before) && /^[)/]/.test(after))) && (carbonate || /(BH|AlH|^\(?C[HD]2Cl|^CH3CHCl|\((OMe|OEt)\)|^Br|^I)$/.test(before)) && /[A-Z]/.test(before);
-    if (c === ',' && (methyl || chloroform)) out += '3';
+    // (dichloromethane's or chloroform's last count, whose own comma is lost before the next reagent: CH2Cl,THF is CH2Cl2,THF)
+    const parted = c === ',' && NEXT_REAGENT.test(after) ? /(?:^|[,(])C[HD](2?)Cl$/.exec(before) : null;
+    if (parted) out += parted[1] ? '2,' : '3,';
+    else if (c === ',' && (methyl || chloroform)) out += '3';
     else if (c === ',' && (inner || (last && !listed))) out += /\dCO$/.test(before) ? '3' : sub(before, after);
     // a semicolon ending a formula is mostly the caption's own (H2O; then HCl, DMSO;): it is a subscript
     // 3 only where the formula is nothing without one (CrO;, K2CO;, NaHCO;, PPh;, also in Pd(PPh;)4)
