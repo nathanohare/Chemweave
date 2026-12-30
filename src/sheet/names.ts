@@ -65,6 +65,21 @@ export function resolveName(list: readonly DefinedName[], name: string, home: Sh
   return (home && findName(list, name, home)) || findName(list, name, undefined);
 }
 
+/** resolveName over one list of names, for many formulas: the names are put in order once. */
+export function nameFinder(list: readonly DefinedName[]): (name: string, home: Sheet | undefined) => DefinedName | undefined {
+  const at = new Map<Sheet | undefined, Map<string, DefinedName>>();
+  for (const n of list) {
+    let own = at.get(n.sheet);
+    if (!own) at.set(n.sheet, (own = new Map()));
+    const low = n.name.toLowerCase();
+    if (!own.has(low)) own.set(low, n);
+  }
+  return (name, home) => {
+    const low = name.toLowerCase();
+    return (home && at.get(home)?.get(low)) || at.get(undefined)?.get(low);
+  };
+}
+
 /** The cells a name stands for, when it is just a block of cells (=Sheet1!$C$2:$C$40); null otherwise. */
 export function nameTarget(formula: string): { sheet: string | null; range: Range } | null {
   // the sheet and its ! are one optional unit, so AB5 is read as column AB, not as sheet A with B5
@@ -91,7 +106,7 @@ export function refersTo(sheet: string, r: Range): string {
   return `=${quoteSheet(sheet)}!${a === b ? a : `${a}:${b}`}`;
 }
 
-/** A formula with a name changed (renaming in the Name Manager): LAMBDA names called as functions too (`calls`; off for a name that isn't a LAMBDA, so a built-in function of the same spelling keeps its name). */
+/** A formula with a name changed (renaming in the Name Manager): LAMBDA names called as functions too (`calls`; off for a name spelled like a built-in function, which a call with no sheet before it means). */
 export function renameInFormula(formula: string, from: string, to: string, calls = true, means: (sheet: string | undefined) => boolean = (sheet) => sheet === undefined): string {
   let toks;
   try { toks = tokenize(formula.startsWith('=') ? formula.slice(1) : formula); } catch { return formula; }
@@ -100,13 +115,36 @@ export function renameInFormula(formula: string, from: string, to: string, calls
   const low = from.toLowerCase();
   let changed = false;
   const out = toks.map((t, i) => {
-    if (!bound.has(i) && (t.t === 'name' || (calls && t.t === 'fn'))) {
+    if (!bound.has(i) && (t.t === 'name' || (t.t === 'fn' && (calls || t.v.includes('!'))))) {
       const { sheet, name } = nameParts(t.v);
       if (name.toLowerCase() === low && means(sheet)) { changed = true; return sheet === undefined ? to : `${quoteSheet(sheet)}!${to}`; }
     }
     return t.t === 'ref' ? untokenize([t]) : t.s;
   });
   return changed ? (formula.startsWith('=') ? '=' : '') + out.join('') : formula;
+}
+
+/** Which names of a list are LAMBDAs, called as functions: one written in the name, or that of another name it stands for (=Moles). Each name is read once, however many are asked about. */
+export function lambdaFinder(list: readonly DefinedName[]): (n: DefinedName) => boolean {
+  const known = new Map<DefinedName, boolean>(), named = nameFinder(list), sheets = new Map<string, Sheet>();
+  for (const { sheet } of list) if (sheet && !sheets.has(sheet.name.toLowerCase())) sheets.set(sheet.name.toLowerCase(), sheet);
+  /** What a name says of itself: a LAMBDA, none, or as the name it stands for. */
+  const read = (n: DefinedName): boolean | DefinedName => {
+    let toks: Token[];
+    try { toks = tokenize(n.formula.replace(/^=/, '')); } catch { return false; }
+    if (toks[0]?.t === 'fn') return /^LAMBDA$/i.test(toks[0].v);
+    if (toks.length !== 1 || toks[0].t !== 'name') return false;
+    const { sheet, name } = nameParts(toks[0].v);
+    return named(name, sheet === undefined ? n.sheet : sheets.get(sheet.toLowerCase())) ?? false;
+  };
+  return (n) => {
+    const way = new Set<DefinedName>();
+    let at: boolean | DefinedName = n;
+    // bounded: each name once (names that stand for one another in a ring are none)
+    while (typeof at !== 'boolean') { if (way.has(at)) { at = false; break; } way.add(at); at = known.get(at) ?? read(at); }
+    for (const x of way) known.set(x, at);
+    return at;
+  };
 }
 
 /** A formula with this sheet written before the names that need it (`needs`), but for LET's and LAMBDA's own and those with a sheet already: Loc as Data!Loc. */

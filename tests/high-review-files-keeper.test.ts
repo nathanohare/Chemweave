@@ -227,7 +227,7 @@ describe('recovery copies while a structure is drawn in the tab\'s place', () =>
     let token = 1;
     const ws = {
       tabs: [tab], fileTabs: [tab], token: () => token, canAutoSave: () => true,
-      copyOf: async () => ({ name: 'a.cdxml', data: new TextEncoder().encode(holds) }),
+      setAside: () => null, copyOf: async () => ({ name: 'a.cdxml', data: new TextEncoder().encode(holds) }),
     } as unknown as Workspace;
     const store = memoryStore();
     const keeper = new Keeper({ ws, prefs: () => ({ ...DEFAULT_KEEP }), setPrefs: () => {}, flash: () => {}, refresh: () => {}, lent: () => lent }, store);
@@ -262,7 +262,7 @@ describe('a recovery copy waiting its turn', () => {
     let gate: (() => void) | null = null;
     const ws = {
       tabs: [tab], fileTabs: [tab], token: () => token, canAutoSave: () => true,
-      copyOf: async () => {
+      setAside: () => null, copyOf: async () => {
         const now = holds;
         if (!gate) await new Promise<void>((r) => { gate = r; });
         return { name: 'a.cdxml', data: new TextEncoder().encode(now) };

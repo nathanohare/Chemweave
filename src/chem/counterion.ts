@@ -6,8 +6,8 @@ import type { Atom, Caption, Doc } from '../model';
 import type { Rect } from '../geom';
 import { drawnAtomIds, figureHeld } from '../editor/frames';
 import { isHidden } from '../live/visible';
-import { expandNumbered, visibleRepeatGroups, unitsAt } from './polymer';
-import { ionCharge, signedCharge } from './species';
+import { expandNumbered, timesIn, visibleRepeatGroups, unitsAt, withoutIons, type RepeatGroup } from './polymer';
+import { chargeWithRepeats, ionCharge, signedCharge } from './species';
 
 export interface CounterionPartner { atoms: number[]; caption?: number }
 
@@ -55,6 +55,10 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
   // too: what a partner in it has been given already; a grouped atom counts its whole structure, as an atom added to it
   // after grouping has no group; each fragment and each text box once)
   const charges = new Map<number, number>();
+  // (a numbered repeat group's charges as many times as it says)
+  let found: RepeatGroup[] | undefined;
+  const repeats = () => (found ??= withoutIons(visibleRepeatGroups(doc)));
+  const chargeOfAll = (f: Iterable<number>) => chargeWithRepeats(doc, f, repeats);
   const groupCharge = (grp: number): number => {
     const r = root(grp);
     let q = charges.get(r);
@@ -65,9 +69,11 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
       const g = members.get(k);
       for (const at of g?.atoms ?? []) {
         if (counted.has(at)) continue;
-        for (const x of doc.fragmentOf(at)) { counted.add(x); q += ionCharge(doc.atoms.get(x)!, doc); }
+        const f = doc.fragmentOf(at);
+        for (const x of f) counted.add(x);
+        q += chargeOfAll(f);
       }
-      for (const n of g?.captions ?? []) if (!caps.has(n)) { caps.add(n); q += chargeOf(n) ?? 0; }
+      for (const n of g?.captions ?? []) if (!caps.has(n)) { caps.add(n); const own = chargeOf(n); if (own) q += own * timesIn(repeats(), box(n)); }
     }
     charges.set(r, q);
     return q;
@@ -85,14 +91,13 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
     if (seen.has(a.id)) continue;
     const f = doc.fragmentOf(a.id);
     for (const x of f) seen.add(x);
-    let q = 0, d = Infinity, hidden = false;
+    let d = Infinity, hidden = false;
     for (const x of f) {
       const at = doc.atoms.get(x)!;
       if (gone(at)) hidden = true;
-      q += ionCharge(at, doc);
       d = Math.min(d, gap(at));
     }
-    if (hidden || q * charge >= 0 || d > reach || (best && d >= best.d)) continue;
+    if (hidden || d > reach || (best && d >= best.d) || chargeOfAll(f) * charge >= 0) continue;
     // (the group of the whole structure: an atom added after grouping has none of its own, so any member's is read; each
     // group once)
     const grps = new Set<number | undefined>();

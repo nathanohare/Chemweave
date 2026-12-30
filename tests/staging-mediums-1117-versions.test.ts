@@ -104,7 +104,7 @@ describe('Restart copies and backups ▸ what is never taken for gone', () => {
   it('keeps all earlier versions when restoring a version with Version History switched off', async () => {
     const tab = { id: 1, name: 'a.cdxml', mode: 'drawing', ref: { kind: 'path', path: '/w/a.cdxml' }, stamp: null, dirty: true } as unknown as Tab;
     const ws = {
-      tabs: [tab], fileTabs: [tab], token: () => 1, canAutoSave: () => false,
+      tabs: [tab], fileTabs: [tab], canAutoSave: () => false,
       copyOf: async () => ({ name: 'a.cdxml', data: bytes('current') }), token: () => 0,
       openAs: async () => tab,
     } as unknown as Workspace;

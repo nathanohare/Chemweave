@@ -438,10 +438,11 @@ fn refuse_device(path: &str, refuse_devices: bool) -> Result<(), String> {
 
 /// The write itself, at `target`; `path` is the name a failure is said with.
 fn write_at(path: &str, target: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    // (a rename a sync program or antivirus holds up for a moment is tried again)
+    // (a rename a sync program or antivirus holds up for a moment is tried again, while the file is still as it was)
+    let was = folders::size_and_time(target);
     write_temp(target, bytes)
         .and_then(|tmp| {
-            folders::rename_retrying(&tmp, target).inspect_err(|_| {
+            folders::rename_over_unchanged(&tmp, target, was).inspect_err(|_| {
                 let _ = std::fs::remove_file(&tmp);
             })
         })
@@ -816,6 +817,29 @@ mod tests {
     // (their tests make pipes and links, which only Unix has)
     #[cfg(unix)]
     use super::{read_user_file, user_file_size};
+
+    #[test]
+    fn file_commands_that_never_end_leave_threads_for_the_others() {
+        let rt = super::many_workers().unwrap();
+        // (more of them than most computers have processors, each held as by a share that doesn't answer)
+        let (hold, held) = (std::sync::Arc::new(std::sync::Barrier::new(41)), std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        for _ in 0..40 {
+            let (hold, held) = (hold.clone(), held.clone());
+            rt.spawn(async move {
+                held.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                hold.wait();
+            });
+        }
+        let (send, answer) = std::sync::mpsc::channel();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        rt.spawn(async move {
+            let _ = send.send(());
+        });
+        let answered = answer.recv_timeout(std::time::Duration::from_secs(10)).is_ok();
+        assert_eq!(held.load(std::sync::atomic::Ordering::SeqCst), 40);
+        hold.wait();
+        assert!(answered);
+    }
 
     /// Windows reports pipes and devices as files: they are known by their paths and names instead.
     #[test]
@@ -1279,12 +1303,30 @@ fn open_inspector(window: tauri::WebviewWindow) -> Result<(), String> {
     }
 }
 
+/// The file commands run on Tauri's worker threads, as many as the computer has processors, and one
+/// asking a share that has stopped answering keeps its thread until the system gives up, or for ever:
+/// a few of those (each open tab's file is looked at every few seconds) and no command is answered any
+/// more, saving to another drive too. So there are many more (a thread with nothing to do costs next to nothing).
+fn many_workers() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(64).enable_all().build()
+}
+
+/// Have Tauri use them; before anything else asks it for a thread.
+fn more_workers() {
+    // (where they can't be made, Tauri makes its own)
+    let Ok(rt) = many_workers() else { return };
+    tauri::async_runtime::set(rt.handle().clone());
+    // (it is there until the app ends)
+    std::mem::forget(rt);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if test_copy::misplaced() {
         eprintln!("{} needs a writable \"{}\" folder beside the app.", test_copy::VAR, portable::FOLDER);
         std::process::exit(3);
     }
+    more_workers();
     let mut context = tauri::generate_context!();
     if test_copy::on() {
         test_copy::keep_behind(&mut context.config_mut().app.windows);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Batch 1053, the app shell's low-severity fixes: the error log kept when it can't be read, the
-// Apps and System page's "Open with", copies of menu commands in a group of your own, a tip shown by
+// File Types and Explorer Integration's "Open with", copies of menu commands in a group of your own, a tip shown by
 // pointing at an "i" and a click outside a window, the User Guide's search, files dropped behind a
 // window, the Document panel's tip, and Paste after a refused copy.
 //
@@ -100,7 +100,7 @@ describe('Diagnostics ▸ an error log or crash report that could not be read', 
   });
 });
 
-describe('Settings ▸ Apps and System ▸ the File Types help', () => {
+describe('File Types and Explorer Integration ▸ the File Types help', () => {
   const host = (platform: 'windows' | 'mac' | 'linux') => ({
     platform, get: async () => ['cdxml'], set: async () => {}, openDefaults: async () => {},
     objects: { get: async () => false, set: async () => {} }, figures: { get: () => true, set: () => {} }, flash: () => {},

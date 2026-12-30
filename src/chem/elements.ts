@@ -1385,8 +1385,11 @@ export function bracketedComplex(label: string): string | null {
 /** A platinum hydride with a butyl and its other ligands in brackets, HPtBu(PMe3)2 or HPtBu(CO)(PPh3): no phosphine, which holds no whole phosphine or CO. */
 export const PLATINUM_HYDRIDE = /^H\d?Pt-?Bu\((?:P[A-Z(]|CO\)|CN|NC|dpp|dcpe|dmpe|cod|COD|bpy|bipy|phen|C2H4\)|AsPh3|SMe2|(?:[A-Za-z]{1,8})?[Pp]hos\)|BINAP|SEGPHOS|nbd|NBD|tmeda|TMEDA|NH[23]|NMe3|NEt3|NCMe|MeCN|py\)|THF|thf|dtbpy|S?IMes|S?IPr)/;
 
-/** [NiBu2Me]− or [NiPr2Cl]−, with brackets or none: nickel's ion with three groups, as [NiMe2Cl]− is. An amine with three has no − to take. */
-export const NICKELATE = /^(?:\[(?=.*\]))?N(?:iPr|iBu)2(?:Me|Et|Ph|Bn|Cy|Cl|Br|I|\((?:Me|Et|Ph|Bn|Cy)\))\]?[-−⁻]$/;
+/**
+ * [NiBu2Me]− or [NiPr2Cl]−, with brackets or none: nickel's ion with three groups, as [NiMe2Cl]− is, and [NiBu3]−, [NiBu2OMe]− and [NiBu2(PPh3)]−. An
+ * amine with three has no − to take; nor has a chloroamine a + without a hydrogen more, so [NiPr2Cl]+ is nickel's too (NiPr2Cl2+ is not: its 2 may be of either).
+ */
+export const NICKELATE = /^(?:\[(?=.*\]))?N(?:iPr|iBu)(?:(?:3|2(?:Me|Et|Ph|Bn|Cy|Cl|Br|I|\((?:Me|Et|Ph|Bn|Cy)\)|O(?:Me|Et|Ph)|\((?:OMe|OEt|OPh|P(?:Me|Et|Ph|Cy)3)\)))\]?[-−⁻]|2(?:Cl|Br|I)\]?[+⁺])$/;
 
 /** A label with its charge typed at its end, where that is what makes it such an ion of nickel ([NiBu2Me] given its − by the Charge tool: its text alone would be an amine's); else null. */
 export const nickelBeside = (a: { label?: string | null; charge?: number; group?: string }): string | null => {
@@ -1521,6 +1524,18 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
       && (near(i).some((k) => near(k, 2).some((o) => o !== i && chalcogen(o))) || (x.z !== 8 && near(i, 2).filter((o) => atoms[o].z === 8).length === 2)) ? [i] : [])));
     if (oh >= 0) return oh;
   }
+  // (a carbanion with its hydrogens written, MeO2CCHCO2Me − and MeCOCHCO2Et −: on the one carbon a bond short of its four, not on the
+  // group written first, which has all its bonds. Not where an O, N, P or S has a hydrogen, HOC(=O)CH2 − or MeOCHCO2H −: any of those is the
+  // stronger acid, and which bond the text left out isn't told)
+  const lacks = (i: number): boolean => atoms[i].z === 6 && !atoms[i].charge && atoms[i].hCount !== undefined && Math.ceil(used[i] - 1e-6) + atoms[i].hCount! === 3;
+  // (an amide's N–H beside it, MeO2CCHCONH2 −, is the weaker acid of the two; and with a bond on a carbon written first, R–CH2CHCN −, too)
+  const amide = (i: number): boolean => atoms[i].z === 7 && near(i).some((k) => atoms[k].z === 6 && near(k, 2).some((o) => atoms[o].z === 8));
+  // (where the one written first is a bond short as well: the one beside a C=O, C≡N, NO2 or SO2, the CH of CH2CHCN −)
+  const stable = (i: number): boolean => near(i).some((k) => [...near(k, 2), ...near(k, 3)].some((o) => [7, 8].includes(atoms[o].z)));
+  if (q === -1 && !metal && (used[head] <= own + 1e-6 || atoms[head].z === 6) && !atoms.some((x, i) => [7, 8, 15, 16, 34].includes(x.z) && !x.charge && hasH!(i) && (i === head || !amide(i)))) {
+    const short = atoms.flatMap((_, i) => (i !== head && lacks(i) ? [i] : []));
+    if (short.length === 1 && (!lacks(head) || (stable(short[0]) && !stable(head)))) return short[0];
+  }
   const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && (u === 4 || ((u === 2 || (u === 3 && atoms[head].hCount === 1 && used[head] > own + 1e-6)) && q === -1));
   if ((atoms[head].hCount === undefined && implicitHydrogens(atoms[head].z, u, 0) > 0) || most === undefined || (u <= most && !oxoS)) return head;
   // (an O or S before an N: the acid of CH(NH2)CO2H, not its amine)
@@ -1577,12 +1592,14 @@ export function negativeChargeSites(atoms: readonly { z: number; charge?: number
   return out;
 }
 
+/** How many bonds an atom has when it takes a − for one more than it has uncharged. */
+const ATE_BONDS: Record<number, number | undefined> = { 5: 4, 13: 4, 14: 5, 15: 6, 33: 6 };
 /**
- * The boron or aluminum of a group that has four bonds with no charge (BF3 or CH2BH3 on a carbon), so
- * takes the group's −, or -1. `used` is each atom's bond total without its written hydrogens (`hCount`).
+ * The boron or aluminum of a group that has four bonds with no charge (BF3 or CH2BH3 on a carbon), the silicon that has five or
+ * the phosphorus or arsenic that has six (PhSi(cat)2), so takes the group's −, or -1. `used` is each atom's bond total without its written hydrogens (`hCount`).
  */
 export function ateAtom(atoms: readonly { z: number; charge?: number; hCount?: number }[], used: readonly number[]): number {
-  return atoms.findIndex((x, i) => (x.z === 5 || x.z === 13) && !x.charge && Math.ceil(used[i] - 1e-6) + (x.hCount ?? 0) === 4);
+  return atoms.findIndex((x, i) => !x.charge && Math.ceil(used[i] - 1e-6) + (x.hCount ?? 0) === ATE_BONDS[x.z]);
 }
 
 /** The group number of a d-block (or s- or p-block) metal; f-block metals aren't counted. */

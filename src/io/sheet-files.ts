@@ -21,7 +21,7 @@ import { readOds, isOds } from './ods';
 import { ODF_PASSWORD_NOTE } from './sheet-sniff';
 import { baseName } from './path-name';
 import { PASSWORD_NOTE, passwordKind, odfWithPassword } from './ooxml';
-import { sdHeader, sdTitle, sdValue, titleCut } from './sd-text';
+import { fullTitle, sdHeader, sdTitle, sdValue, titleCut } from './sd-text';
 import { TITLE, TITLE_HEAD, cellText, sdfPlan, structureColumn } from './sdf-plan';
 import { withoutBom } from '../text/bom';
 import { guessCodePage } from '../text/code-page';
@@ -348,13 +348,8 @@ export function readSdRecords(text: string): { records: SdRecord[]; truncated: n
   return { records: out, truncated };
 }
 
-/** The data item a name too long for a record's title line is written to whole: Full Name, or Full Name (2) beside a column of that name. */
+/** The names fullTitle gives. */
 const FULL_TITLE = /^Full Name(?: \(\d{1,4}\))?$/;
-function fullTitle(headers: ReadonlySet<string>): string {
-  let tag = 'Full Name';
-  for (let n = 2; headers.has(tag); n++) tag = `Full Name (${n})`;
-  return tag;
-}
 
 /** The note for SD records left out because they were cut short. */
 export function truncatedNote(n: number): string {
