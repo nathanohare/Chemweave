@@ -150,6 +150,14 @@ pub fn open_files(app: &tauri::AppHandle, files: Vec<String>) {
     }
 }
 
+/// The page is being loaded again: files opened meanwhile wait until it asks.
+#[cfg(desktop)]
+pub fn page_gone(app: &tauri::AppHandle) {
+    if let Some(waiting) = app.try_state::<Waiting>() {
+        waiting.0.lock().unwrap_or_else(|e| e.into_inner()).0 = false;
+    }
+}
+
 /// The files waiting to be opened. The page asks once, after it starts listening for more.
 #[tauri::command]
 pub fn launch_files(waiting: tauri::State<'_, Waiting>) -> Vec<String> {

@@ -1119,13 +1119,13 @@ function readMp(textIn: string): { value: Values; left: string } {
   // 2H2O at 120 °C, melts at 210 °C", nor is the 2 of "2H2O": what was read past stays with the text no box holds)
   const start = /^\s?(?:m\.?\s?p\.?|melting\s+point)?[\s:=.,]*/i.exec(text)![0].length;
   const pattern = rx('(?:(?P<limit>[<>]=|[<>≤≥])\\s?)?(?P<s1>[-−–])?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–](?=\\d))?(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?');
-  let m = search(pattern, text), from = start, seen = start, denied = false, lost = false;
+  let m = search(pattern, text), from = start, seen = start, denied = false, lost = false, last: { v: string; unit: string; end: number } | null = null;
   for (let k = 0; m && k < 40; k++) { // bounded: 40 numbers
     const before = text.slice(Math.max(from, m.index - 200), m.index), scale = otherUnit(m[0], text.slice(m.end, m.end + 4)), after = text.slice(m.end, m.end + 80).replace(scale ? /^\s?[FK]/ : /^(?!)/, ''), unit = m[0].includes('°') || (scale !== '' && MELTS_NEXT_K.test(text.slice(m.index)) && !/\b(?:at|to|under|below|above)\s?$/i.test(before));
     // (the numbers of "2H2O", "2 molecules of water" and "1/2 H2O")
     const water = !unit && ((/los|water|dehydr/i.test(before) && /^\s?(?:\/\s?\d\s?)?(?:H[2₂]O|mol(?:es?|ecules?)?\b|equiv|water)/i.test(after)) || /^\s?(?:\/\s?\d\s?)?(?:(?:mol(?:es?|ecules?)?|equiv(?:alents?|\.)?) (?:of )?)?(?:H[2₂]O|water) (?:(?:is|was|are|were) )?(?:lost|loss)/i.test(after) || (/H$/.test(before) && after.startsWith('O')));
     denied = !water && ((/[a-z]{4}/i.test(before) && deniedAt(before)) || (denied && WITH_DENIED.test(before)));
-    lost = !water && (/[(,;]\s?[-−–]\s?\d{0,2}(?:\.5)?\s?H[2₂]O (?:at|above|by|from) (?:(?:ca\.?|about|approx\.?|~) ?)?$/.test(before) || (/[a-z]{2}/i.test(before) && meltsNot(before, '')) || (lost && WITH_DENIED.test(before)));
+    lost = !water && (/[(,;]\s?[-−–]\s?\d{0,2}(?:\.5)?\s?H[2₂]O (?:at|above|by|from) (?:(?:ca\.?|about|approx\.?|~) ?)?$/.test(before) || (/[a-z]{2}/i.test(before) && meltsNot(before, '')) || (lost && WITH_DENIED.test(before)) || (!!last && sameAgain(last.v, last.unit, text.slice(last.end)) && !/[a-z]{3}/i.test(text.slice(last.end, m.index))));
     // (said after a temperature, only where the melting point comes right after it, "105 °C (Tg), 210 °C", or it is the glass transition's
     // name alone: "mp 150 °C (−H2O)" and "150 °C (loses H2O), lit. 148 °C" stay melting points)
     const remark = /^\s?(?:\([^()]{1,20}°\s?[CFK]\)\s?)?\([^()]{0,60}\)/.exec(after)?.[0] ?? '', passedTo = m.end + (scale ? text.slice(m.end).indexOf(scale) + 1 : 0) + remark.length;
@@ -1134,11 +1134,13 @@ function readMp(textIn: string): { value: Values; left: string } {
     // (what a bracket after the temperature before says, "(DSC)" or "(ref. 5)", is of that one)
     // (said in its own clause where that one says it melts: "loses 2H2O at 120 °C (DSC, 10 °C/min), melts at 210 °C")
     const melting = /melt|\bm\.?\s?p\b/i.test(clauseEnd(before));
-    const other = from > start && ((!unit && !melting) || /^\s?(?:\/\s?min|min|\(lit[.a-z]{0,8}\s?(?:\[\d{1,3}\]\s?)?\)|\(ref(?![a-z]{3})[^()°]{0,20}\))/i.test(after) || NOT_ITS_MELTING.test(melting ? clauseEnd(before) : before.replace(/\([^()]*\)/g, ' ')));
+    const other = from > start && ((!unit && !melting) || /^\s?(?:(?:\/|[·⋅*]|per)\s?min|min|\(lit[.a-z]{0,8}\s?(?:\[\d{1,3}\]\s?)?\)|\(ref(?![a-z]{3})[^()°]{0,20}\))/i.test(after) || NOT_ITS_MELTING.test(melting ? clauseEnd(before) : before.replace(/\([^()]*\)/g, ' ')));
     if (!water && !denied && !lost && !passes && !other) break;
     // (with the rest of its bracket, "(248 °F)", and of a heating rate)
     // (not past the temperature the water of "(loses 2H2O at 120 °C)" is lost at)
-    const next = m.end + (water && (/los[ets]|dehydr|[(,;]\s?[-−–]\s?\d{0,2}(?:\.5)?\s?H?$/i.test(before) || /^[^(),;]{0,30}\blos[ts]/i.test(after)) ? 0 : passes ? passedTo - m.end : /^(?:\s?(?:\/\s?min|min\s?(?:[-−⁻][1¹])?))?(?:[^(),;]{0,40}\))?/.exec(after)![0].length + passedTo - m.end - remark.length), more = water ? '' : /^\s?\([^()°]{0,40}\)/.exec(text.slice(next))?.[0] ?? '';
+    const next = m.end + (water && (/los[ets]|dehydr|[(,;]\s?[-−–]\s?\d{0,2}(?:\.5)?\s?H?$/i.test(before) || /^[^(),;]{0,30}\blos[ts]/i.test(after)) ? 0 : passes ? passedTo - m.end : /^(?:\s?(?:(?:\/|per)\s?min|[·⋅*]?\s?min\s?(?:[-−⁻][1¹])?))?(?:[^(),;]{0,40}\))?/.exec(after)![0].length + passedTo - m.end - remark.length), more = water ? '' : /^\s?\([^()°]{0,40}\)/.exec(text.slice(next))?.[0] ?? '';
+    // (the same temperature given again in another unit, "loses water at 120 °C, 393 K", is that one)
+    last = !water && (denied || lost) ? { v: (m.group('s1') ? '-' : '') + m.group('lo')!, unit: scale, end: m.end + (scale ? text.slice(m.end).indexOf(scale) + 1 : 0) } : null;
     // (with a bracket on it, "(DSC)" or "(ref. 5)")
     if (!water) { seen = next + more.length; if (!other) from = next; }
     m = search(pattern, text, next);
@@ -1501,11 +1503,18 @@ const DONE_WITH_IT = /\b(?:stored?|kept|dried|stirred|heated|cooled|warmed|reflu
 const RETENTION = /\bRt\b|\bRT(?=\s?[=:]\s?\d)/;
 const saysHow = (t: string): boolean => search(EE_METHOD, t) !== null || RETENTION.test(t) || (EE_SETTING.test(t) && !DONE_WITH_IT.test(t));
 /** Elements (and "medium", "equilibrium") whose names end like a cation's: an "iridium complex" or a "selenium derivative" is neutral, a sodium or lithium compound a salt. */
-const ELEMENT_IUM = /\b(?:beryllium|alumini?um|scandium|titanium|vanadium|chromium|gallium|germanium|selenium|yttrium|zirconium|niobium|technetium|ruthenium|rhodium|palladium|cadmium|indium|tellurium|hafnium|rhenium|osmium|iridium|thallium|cerium|praseodymium|neodymium|samarium|europium|gadolinium|terbium|dysprosium|holmium|erbium|thulium|ytterbium|lutetium|thorium|uranium|deuterium|tritium|medium|equilibrium)\b/gi;
+const ELEMENT_IUM = /(?:\b|(?:organo|di|bi|aryl|alkyl|phenyl|benzyl|methyl|ethyl|butyl|vinyl|silyl|fluoro))(?:beryllium|alumini?um|scandium|titanium|vanadium|chromium|gallium|germanium|selenium|yttrium|zirconium|niobium|technetium|ruthenium|rhodium|palladium|cadmium|indium|tellurium|hafnium|rhenium|osmium|iridium|thallium|cerium|praseodymium|neodymium|samarium|europium|gadolinium|terbium|dysprosium|holmium|erbium|thulium|ytterbium|lutetium|thorium|uranium|deuterium|tritium|medium|equilibrium)\b/gi;
 /** An anion in a name, "iridium(III) hexafluorophosphate", "ruthenium(II) chloride", "iridium(III) PF6": right after the metal, or one no neutral compound's name ends with (not the "amide" of a "selenium-containing amide"). */
 const NAMED_ANION = /(?:ium|\((?:0|[IV]{1,4})\)|\]) [\w(),'′’[\]-]{0,60}(?:ate|ide|ite)\b|hexafluoro(?:phosphate|antimonate|arsenate)\b|(?:borate|perchlorate)\b(?! ester)|\b(?:PF6|BF4|SbF6|AsF6|BArF\w*|OTf|NTf2|ClO4)\b|\]\s?(?:PF6|BF4|SbF6|OTf|NTf2|ClO4|Cl|Br|I)/;
+/** A permanent cation whose name doesn't end like one, with its counterion and maybe its deuterium count: "choline chloride-d9", "deuterium-labeled acetylcholine bromide"; phosphocholine is a zwitterion. */
+const namesCation = (name: string): boolean => {
+  if (!/(?:choline|viologen|paraquat|diquat|thiamine)\b|\btri\w*(?:selen|tellur)ium\b/i.test(name.replace(/phosph\w*choline/gi, ''))) return false;
+  // (up to its counterion; after that, the labels: "choline chloride-trimethyl-d9", "choline iodide-13C", "choline chloride-d9 (99% D)")
+  const m = /^.*?(?:ide|ate)\b(?! \w)/i.exec(name.trim().slice(0, 300).replace(/hydro(?=chloride|bromide)/gi, '')), rest = m ? name.trim().slice(0, 300).replace(/hydro(?=chloride|bromide)/gi, '').slice(m[0].length) : '';
+  return !!m && ENDS_COUNTERION.test(m[0]) && (!rest || /d_?\{?\d|1[35]_?\}?[CN]/i.test(rest) || /^\W*$/.test(rest));
+};
 /** Those of them whose compounds are no salts of a cation of theirs. */
-const NO_CATION = /^(?:selenium|tellurium|germanium|deuterium|tritium|medium|equilibrium)$/i;
+const NO_CATION = /^[a-z]*?(?:selenium|tellurium|germanium|deuterium|tritium|medium|equilibrium)$/i;
 /** A name that ends with a common counterion. */
 const ENDS_COUNTERION = /(?:^|[\s(])(?:mono|di|tri|tetra|bis\(?)?(?:chloride|bromide|iodide|fluoride|cyanide|azide|(?:thio|iso|isothio)?cyanate|(?:trifluoro)?acetate|benzoate|formate|propionate|pivalate|(?:hydrogen)?(?:carbonate|sulfate|phosphate)|oxalate|nitrate|triflate|tosylate|mesylate|(?:trifluoromethane|methane|(?:p-|4-)?toluene)sulfonate|triflimide|bistriflimide|triflimidate|hydroxide|perchlorate|perrhenate|tetraphenylborate|tetrafluoroborate|hexafluoro(?:phosphate|antimonate|arsenate))\)?(?: (?:(?:hemi|sesqui|mono|di|tri|tetra|penta|hexa|hepta|octa|nona|deca)?hydrate|\(?(?:\d{1,2}|[1-9]\/\d)(?::\d{1,2}|[- ]?hydrate)\)?)|\s?[·•∙⋅]\s?(?:\d{0,2}|x|n)\s?H[2₂]O)?(?: \(?\d{1,3}[a-z]?\)?)?[.,]?$/i;
 /** Metals without a name in -ium, right before words that end with a counterion: "copper bis(phenanthroline) chloride", "zinc acetate dihydrate"; not a "tributyltin chloride". */
@@ -1889,7 +1898,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     const plainM = protonated(line) && !/\bhydrid[eo]|\bsalt\b|(?:phosph|bor|trifl|nitr|perchlor)ate\b/i.test(into.name);
     const complexIon = (COMPLEX_ION.test(line) || complexFormula(line)) && hasMetal(printed);
     // (a negative ion of an "iridium complex" is that of a neutral compound, as with no charge printed)
-    const ofSalt = (sign: string) => !plainM && (complexIon || (chargedByGroups(line, sign, charges, into.name, HALVES.test(piece)) && !(sign === '−' && baseOnBoron(line, into.name))) || /\bate\b/i.test(into.name) || (sign === '−' ? namesSalt(into.name) : /ium\b|\bsalt\b/i.test(into.name.replace(ELEMENT_IUM, (m) => (NO_CATION.test(m) ? '' : m)))));
+    const ofSalt = (sign: string) => !plainM && (complexIon || (chargedByGroups(line, sign, charges, into.name, HALVES.test(piece)) && !(sign === '−' && baseOnBoron(line, into.name))) || /\bate\b/i.test(into.name) || (sign === '−' ? namesSalt(into.name) : namesCation(into.name) || /ium\b|\bsalt\b/i.test(into.name.replace(ELEMENT_IUM, (m) => (NO_CATION.test(m) ? '' : m)))));
     const charges = Number(superToPlain(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(printed)?.[1] ?? '')) || 1;
     const shown = (f: string) => chem.hillFormula(chem.labeledFormula(f)).replace(/\d/g, (d) => String.fromCharCode(0x2080 + Number(d)));
     // (a formula alone can't tell a protonated compound from a quaternary ion, so it is said)
@@ -2386,6 +2395,17 @@ const reversed = (s: string): string => [...s].reverse().join('');
 
 /** The most tokens of a sentence compared with others, about 500 words: the time grows with the square of them, and with how often they repeat, and one so long is no sentence (a bracket never closed, say). */
 const MOST_TOKENS = 1000;
+/** From how many on they are compared by their words alone: half of the tokens are spaces, each like all the others, which made nearly all of the work. */
+const LONG_TOKENS = 200;
+
+/** The tokens that two long sentences share: their words, each with the space after it where both have one. */
+function sharedWords(a: string[], b: string[]): string[] {
+  const wordsOf = (l: string[]): number[] => l.flatMap((x, i) => (strip(x) ? [i] : [])), at = [wordsOf(a), wordsOf(b)];
+  return matchingBlocks(at[0].map((i) => a[i]), at[1].map((j) => b[j])).flatMap(([x, y, size]) => Array.from({ length: size }, (_, k) => {
+    const i = at[0][x + k], j = at[1][y + k], space = a[i + 1];
+    return space !== undefined && !strip(space) && space === b[j + 1] ? [a[i], space] : [a[i]];
+  }).flat());
+}
 
 /**
  * What a general procedure's sentences in several compounds share: [the template's pieces —
@@ -2396,7 +2416,12 @@ export function induceTemplate(texts: string[]): [(string | null)[], string[][]]
   const seqs = texts.map(tokens);
   if (seqs.some((s) => s.length > MOST_TOKENS)) return null;
   let common = seqs[0];
-  for (const s of seqs.slice(1)) common = matchingBlocks(common, s).flatMap(([a, , size]) => common.slice(a, a + size));
+  const avgLen = texts.reduce((s, t) => s + t.length, 0) / texts.length;
+  for (const s of seqs.slice(1)) {
+    common = Math.max(common.length, s.length) > LONG_TOKENS ? sharedWords(common, s) : matchingBlocks(common, s).flatMap(([a, , size]) => common.slice(a, a + size));
+    // (nearly nothing in common, as the last check here asks: known before many more long ones are compared)
+    if (s.length > LONG_TOKENS && common.join('').length < 0.1 * avgLen) return null;
+  }
   const alignments: number[][] = [];
   for (const s of seqs) {
     const al = alignTokens(common, s);

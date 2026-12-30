@@ -3432,6 +3432,8 @@ export class SheetView {
 
   /** One cell on, skipping hidden rows and columns and the rest of a merged block. */
   private step(from: Cursor, dr: number, dc: number): Cursor {
+    // (Page Up on the first row, Page Down on the last: no way to pass over the cell's own hidden row or column)
+    if (!dr && !dc) return { r: from.r, c: from.c };
     const s = this.sheet!;
     let { r, c } = from;
     const m = s.mergeAt(r, c);

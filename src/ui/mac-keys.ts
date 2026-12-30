@@ -14,12 +14,14 @@ export const macKeys = (text: string, mac = isMacComputer): string => (mac ? tex
 
 /**
  * On a Mac, put right the tool tips of what the pointer or the focus comes to, and of what holds it,
- * just before the browser shows them: tips are made (and made again) all over the app after it starts.
+ * just before the browser shows them: tips are made (and made again) all over the app after it starts. Not of one
+ * marked data-own-names: a file's tab or a recent file, whose name or folder can have "Ctrl+Z" in it.
  */
 export function watchMacTips(root: Document | HTMLElement, mac = isMacComputer): void {
   if (!mac) return;
   const fix = (e: Event) => {
     for (let el = e.target instanceof Element ? e.target : null; el; el = el.parentElement) {
+      if (el instanceof HTMLElement && el.dataset.ownNames !== undefined) continue;
       for (const name of ['title', 'aria-label']) {
         const text = el.getAttribute(name);
         if (text?.includes('Ctrl+')) el.setAttribute(name, macKeys(text, true));

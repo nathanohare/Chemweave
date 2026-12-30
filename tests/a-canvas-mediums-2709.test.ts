@@ -164,7 +164,7 @@ describe('Show Stereo Labels and locked structures', () => {
       doc.addShape({ kind: 'rect', x1: -10, y1: -10, x2: 50, y2: 30, energy: {} as never, locked: true, frame: { atoms: [a], captions: [], arrows: [], shapes: [], padX: 4, padY: 4, fit: false } } as never);
     });
     expect(new Editor(doc, new Renderer(document.createElement('canvas'), document.createElement('canvas')), document.createElement('div')).shownAtoms()).toEqual([free]);
-    expect(main).toMatch(/function toggleStereoLabels\(\)[\s\S]{0,300}editor\.structuresLocked\) \{ flash\(LOCKED_WHY[\s\S]{0,500}: editor\.shownAtoms\(\);/);
+    expect(main).toMatch(/function toggleStereoLabels\(\)[\s\S]{0,300}editor\.structuresLocked && !editor\.shownAtoms\(\)\.length\) \{ flash\(LOCKED_WHY[\s\S]{0,500}: editor\.shownAtoms\(\);/);
   });
 });
 
