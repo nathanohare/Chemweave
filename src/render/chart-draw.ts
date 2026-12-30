@@ -602,7 +602,8 @@ function pairedXs(d: SeriesData): number[] {
 export function chartFits(chart: Chart, data: SeriesData[]): (Fit | null)[] {
   return chart.series.map((s, i) => {
     const d = data[i];
-    if (!s.fit || !d || !FITTED.has(chart.kind)) return null;
+    // (x values that are words, digits typed as text too, stand at 1, 2, 3: a rate or a slope of those would be of no value in the cells)
+    if (!s.fit || !d || d.words || !FITTED.has(chart.kind)) return null;
     const xs = isXY(chart.kind) ? d.xs : d.ys.map((_, j) => j + 1);
     // (a bubble that isn't drawn is no point of the line, so the line shown is that of the bubbles shown)
     const ys = d.sizes ? d.ys.map((y, j) => (hasBubble(d, j) ? y : NaN)) : d.ys;
