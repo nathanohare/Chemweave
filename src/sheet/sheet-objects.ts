@@ -2,6 +2,7 @@
 // Shapes and Text Box). Each sits at a cell corner plus an offset, like a chart, and is saved in
 // .xlsx as Excel's own drawing objects.
 
+import { idAfter } from './file-ids';
 import type { Chart } from './chart';
 import { safeColor } from '../render/css-string';
 import { cropFraction, cropKeeps } from '../render/crop';
@@ -76,7 +77,7 @@ export interface SheetObject {
 
 let nextId = 1;
 export function newObjectId(): number { return nextId++; }
-export function seenObjectId(id: number): void { if (id >= nextId) nextId = id + 1; }
+export function seenObjectId(id: number): void { nextId = idAfter(nextId, id); }
 
 /** Office's default look for new shapes (blue with a darker outline) and text boxes (white, thin black). */
 export function objectLook(o: SheetObject): { fill: string; line: string; lineW: number; color: string } {

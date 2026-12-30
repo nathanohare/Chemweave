@@ -6,7 +6,9 @@ import { INK_WIDEST } from './geo';
 
 const MARK = 'data-chemweave-ink';
 /** More than any copy made here holds: a page's own, made up or damaged. */
-const MOST_LINES = 5000, MOST_POINTS = 200_000, MOST_TEXT = 20_000_000, FAR = 1e6;
+const MOST_LINES = 5000, MOST_POINTS = 200_000, MOST_TEXT = 20_000_000;
+/** How far down ink can be, in points: past the last row of a sheet whose rows are all as tall as rows go (1,048,576 of 409.5 pt, Excel's tallest). */
+const FAR = 5e8;
 
 /** Lines of ink as clipboard HTML. */
 export function inkClipHtml(strokes: Stroke[]): string {

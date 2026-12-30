@@ -5,6 +5,7 @@
 // column, with subtotals and grand totals, and can show its numbers as a share of the grand total,
 // of its row or of its column. A PivotChart charts the report and follows it when it refreshes.
 
+import { idAfter } from './file-ids';
 import type { Value } from './values';
 import { ERR, isError, maxOf, minOf } from './values';
 import type { CellStyle } from './workbook';
@@ -134,7 +135,7 @@ export const hiddenItems = (pt: Pick<PivotTable, 'hidden'>, field: string): stri
 
 let nextId = 1;
 export const newPivotId = (): number => nextId++;
-export const seenPivotId = (id: number): void => { if (id >= nextId) nextId = id + 1; };
+export const seenPivotId = (id: number): void => { nextId = idAfter(nextId, id); };
 
 /** A value field's caption: its own name, or "Sum of Yield". */
 export const valueCaption = (v: PivotValueField): string => v.name || `${PIVOT_FN_NAMES[v.fn]} of ${v.field}`;
@@ -215,13 +216,16 @@ export function sourceOf(block: Value[][], formats?: (string | undefined)[]): Pi
   return { fields, records: block.slice(1), ...(formats?.some(Boolean) ? { formats } : {}) };
 }
 
+/** (one for all the items: localeCompare with options makes its own for each pair) */
+const ITEM_ORDER = new Intl.Collator(undefined, { sensitivity: 'accent' });
+
 /** Sort items as Excel does: numbers, then text (ignoring case), then TRUE/FALSE, then errors, with blanks last. */
 export function compareItems(a: Value, b: Value): number {
   const rank = (v: Value) => (v === null || v === '' ? 5 : typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : typeof v === 'boolean' ? 2 : 3);
   const ra = rank(a), rb = rank(b);
   if (ra !== rb) return ra - rb;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
-  if (typeof a === 'string' && typeof b === 'string') return a.localeCompare(b, undefined, { sensitivity: 'accent' });
+  if (typeof a === 'string' && typeof b === 'string') return ITEM_ORDER.compare(a, b);
   return itemText(a).localeCompare(itemText(b));
 }
 

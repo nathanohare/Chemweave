@@ -452,6 +452,8 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
       }
       const cell = deps.cellHtml(s, r, c);
       const run = runs?.at.get(c);
+      // (of a cell that shows text from the page before or after, only its fill and borders: the text has its own cell's formatting)
+      const over = !!run && run.from !== c, attrs = over ? (cell.paint ? ` style="${cell.paint}"` : '') : cell.attrs;
       const css: string[] = runs?.joined.has(c) ? ['border-right:hidden'] : [];
       if (run?.as) {
         css.unshift('overflow:visible');
@@ -473,7 +475,7 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
         cell.body = `<div class="sp-run" style="position:relative;overflow:hidden;width:${Math.max(0, run.w - (run.from === c ? 4 + (cell.indent ?? 0) : 1))}px${run.from === c ? '' : ';margin-left:-3px'}">${text}</div>`;
         if (run.from !== c) css.push('text-align:left');
       }
-      tds.push(`<td${withCss(cell.attrs, css)}>${cell.body}</td>`);
+      tds.push(`<td${withCss(attrs, css)}>${cell.body}</td>`);
     }
     out.push(`<tr style="height:${sizes.rowH(r)}px">${tds.join('')}</tr>`);
   }

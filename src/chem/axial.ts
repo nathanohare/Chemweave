@@ -502,24 +502,7 @@ function axisTurn(m: Mol, a: End, b: End, ta: [number, number], tb: [number, num
 // ------------------------------------------------------------------ finding axes
 
 /** Bonds that are part of a ring. */
-function ringBonds(m: Mol): Set<number> {
-  const out = new Set<number>();
-  m.bonds.forEach((b, i) => {
-    // is there another path from b.a to b.b?
-    const seen = new Set([b.a]);
-    const stack = [b.a];
-    while (stack.length) {
-      const x = stack.pop()!;
-      for (const n of m.nbrs[x]) {
-        if (n.bond === i || seen.has(n.to)) continue;
-        if (n.to === b.b) { out.add(i); stack.length = 0; break; }
-        seen.add(n.to);
-        stack.push(n.to);
-      }
-    }
-  });
-  return out;
-}
+const ringBonds = (m: Mol): Set<number> => new Set(inRing(m.atoms.length, m.bonds.map((b): [number, number] => [b.a, b.b])).flatMap((r, i) => (r ? [i] : [])));
 
 /** The two groups on `atom` other than `not` (−1 for one implicit hydrogen), or null when it doesn't have exactly two. */
 function twoGroups(m: Mol, atom: number, not: number[]): [number, number] | null {
