@@ -1187,7 +1187,8 @@ function labelOxo({ z, ligands, besideS }: LabelParts, charge: number, drawn: bo
   if (kinds.size > 1 && !(nitrido && kinds.size === 2 && kinds.has('O')) && (![...kinds].every((l) => CHALCOGENS.has(l)) || chalcogenInGroup(g, ligands, besideS, drawn))) return false;
   // (the X of the ligands beside them: one for each halide or alkyl, and an anion's own, the two of a sulfate)
   // (on a metal whose oxo complexes hold any ligand, MoO2(acac)2 or VO(cat)2, each by its class: a catecholate two, a THF none)
-  const oxoMetal = kinds.has('O') && (DIOXO.has(SYMBOLS[z]) || z === 22 || z === 40 || z === 72 || z === 41 || z === 73);
+  // (or molybdenum's and tungsten's sulfides beside a disulfide, Mo(S)(S2)(dtc)2; not where the S may be of the next group, the dithiolate of Mo(S2)S2C2H4)
+  const oxoMetal = (g === 6 && z !== 24 && ligands.some((l) => POLYCHALCOGENIDE.test(l)) && !chalcogenInGroup(g, ligands, besideS, drawn)) || kinds.has('O') && (DIOXO.has(SYMBOLS[z]) || z === 22 || z === 40 || z === 72 || z === 41 || z === 73);
   // (and a peroxide beside sulfides alone, MoS2(O2))
   const pair = (l: string) => POLYCHALCOGENIDE.test(l) || (l === 'O2' && [...kinds].every((k) => k !== 'O' && CHALCOGENS.has(k)));
   const xOf = (l: string) => (pair(l) ? 2 : undefined) ?? SPELLED_ANIONS[l] ?? ((oxoMetal || nitrido) && !HALOGENS.has(elementNumber(l) ?? 0) ? (isImido(SYMBOLS[z], l) ? 2 : labelClass(l, 1, 0).x) : 1);
@@ -1781,12 +1782,16 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const caps = !a.charge && new Set(toMetal.filter((b) => b.display !== 'ionic' && b.display !== 'hydrogen').map(metalOf)).size > 2
       && (a.label ? a.label === 'NO' || a.label === 'N=O' : a.z === 7 && all.some((b) => { const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!; return b.order === 2 && o.z === 8 && !o.label && !o.charge; }));
     const plain = toMetal.filter((b) => !outsideValence(b) || (caps && b.display === 'dative' && b.a1 === id));
+    // (asked once for the atom, not for each of its bonds)
+    const gives = a.label && plain.length < toMetal.length ? labelBridge(doc, a)?.gives : undefined;
     for (const b of toMetal) {
-      if (b.display !== 'dative' || plain.includes(b)) continue;
+      if ((b.display !== 'dative' && b.display !== 'ionic') || plain.includes(b)) continue;
+      // (a diazoalkane's N2 or N2O gives the metal its pair whichever way the arrow is drawn, or with an ionic bond, as it is saved and warned of: diatomicBridge)
+      const given = gives === b.id;
+      if (b.display === 'ionic' && !given) continue;
       const m = metalOf(b);
       const name = a.label ?? SYMBOLS[a.z] ?? '?';
-      // (a diazoalkane's N2 or N2O gives the metal its pair whichever way the arrow is drawn, as it is saved and warned of: diatomicBridge)
-      if (b.a2 === m || (a.label && labelBridge(doc, a)?.gives === b.id)) pair(id, m, name);
+      if (b.a2 === m || given) pair(id, m, name);
       else add(m, { name: `${name} (acceptor)`, l: 0, x: 0, z: 1 });
     }
     if (!plain.length) continue;

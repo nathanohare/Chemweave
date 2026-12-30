@@ -716,7 +716,8 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
   const dpOf = (k: DescriptorKey, d: number) => fmt(k)?.dp ?? d;
   const label = (k: DescriptorKey) => fmt(k)?.label ?? DESC_LABELS[k] ?? '';
   for (const k of keys) {
-    if (r.partial && k !== 'formula') continue;
+    // (nor has a polymer a mass: one unit's, with its ends, is another compound's)
+    if ((r.partial || r.polymer) && k !== 'formula') continue;
     // (a polymer's formula has each part's charge in it: none for the whole at its end)
     if (k === 'formula') line([...labelRuns(label(k)), ...fc(r.formula, r.polymer ? 0 : r.charge)]);
     else if (k === 'name') { if (name) line([...labelRuns(label(k)), ...nameRuns(name)]); }
@@ -744,12 +745,12 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
  * A tied descriptor text box's text for a structure as it is now: as `descriptorRuns` gives it, but its formula where nothing that
  * is shown is left, since the text of the structure as it was would be wrong for it: a name after an edit to one that can't be named
  * (a polymer), or masses after one to a group that could be anything (an R). The box keeps what it shows (`show`) for when there is
- * something again. `whole`: a polymer with its unit in brackets, where `r` is one unit of it.
+ * something again.
  */
-export function tiedDescriptorRuns(r: FragmentResult, show: DescriptorKey[], adductText: string, prefs: AnalysisPrefs = analysisPrefs(), bench?: Bench, name?: string | null, whole: FragmentResult = r): TextRun[] {
+export function tiedDescriptorRuns(r: FragmentResult, show: DescriptorKey[], adductText: string, prefs: AnalysisPrefs = analysisPrefs(), bench?: Bench, name?: string | null): TextRun[] {
   const runs = descriptorRuns(r, show, adductText, prefs, bench, name);
   // (only when something is chosen to show: a box set to show nothing stays empty)
-  return show.length && !runs.some((x) => x.text.trim()) ? descriptorRuns(whole, ['formula'], adductText, prefs, bench, name) : runs;
+  return show.length && !runs.some((x) => x.text.trim()) ? descriptorRuns(r, ['formula'], adductText, prefs, bench, name) : runs;
 }
 
 /** A repeat group's unit, as the chemistry engine weighed it. */
