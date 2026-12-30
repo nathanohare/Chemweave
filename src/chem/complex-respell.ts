@@ -5,6 +5,15 @@
 
 /** The names of the diphosphines with two CH2 between their phosphorus atoms, by the group on them. */
 const DIPHOSPHINES: Record<string, string> = { Cy: 'dcpe', Me: 'dmpe', Et: 'depe', iPr: 'dippe', tBu: 'dtbpe' };
+/** A diphosphine in brackets: the group first ([1]) or last ([2]) on its first phosphorus, what is between them ([3]) and the group on the second ([4]). */
+const CHELATE = /\((?:(Ph|Cy|Me|Et|iPr|tBu)2P|P\(?(Ph|Cy|Me|Et|iPr|tBu)\)?2)(\(C2H4\)|C2H4|CH2|CH2CH2|\(CH2\)[1-6])P\(?(Ph|Cy|Me|Et|iPr|tBu)\)?2\)/g;
+/** The diphosphine with this group on both phosphorus atoms, by its name where it has one that both readers know. */
+const diphosphine = (group: string, link: string): string => {
+  const n = /C2H4|CH2CH2/.test(link) ? 2 : Number(/\d$/.exec(link.slice(3))?.[0] ?? 1);
+  const name = group === 'Ph' ? n < 5 && `dpp${'mepb'[n - 1]}` : n === 2 && DIPHOSPHINES[group];
+  const own = group === 'tBu' ? '(tBu)' : group;
+  return name || `P${own}2${n === 1 ? 'CH2' : `(CH2)${n}`}P${own}2`;
+};
 /** Each spelling, and what it stands for; the first group is all before the metal and the second the metal, a transition metal. */
 const TRANSITION: readonly [RegExp, string | ((...m: string[]) => string)][] = [
   // (a cyanide or hydrogen cyanide on each side of the metal or after it, PdNCH; NCCuLi is respelled in label-respell.ts)
@@ -27,9 +36,7 @@ const TRANSITION: readonly [RegExp, string | ((...m: string[]) => string)][] = [
   // (a diphosphine with no brackets of its own, by its name)
   [/^()([A-Z][a-z]?)((?:Cl2|Br2|I2)?)P(Ph|Cy|Me|Et|iPr|tBu)2(\(C2H4\)|C2H4|CH2|CH2CH2|\(CH2\)[1-6])P(Ph|Cy|Me|Et|iPr|tBu)2((?:Cl2|Br2|I2|Me2|\(OAc\)2)?)$/, (all, _f, metal, before, one, link, other, after) => {
     if (one !== other || (before && (after || link === '(C2H4)'))) return all;
-    const n = /C2H4|CH2CH2/.test(link) ? 2 : Number(/\d$/.exec(link.slice(3))?.[0] ?? 1);
-    const name = one === 'Ph' ? n < 5 && `dpp${'mepb'[n - 1]}` : n === 2 && DIPHOSPHINES[one];
-    return `${metal}(${name || `P${one}2${n === 1 ? 'CH2' : `(CH2)${n}`}P${one}2`})${before}${after}`;
+    return `${metal}(${diphosphine(one, link)})${before}${after}`;
   }],
   // (acetophenone, acetic acid and benzoic acid as ligands of a metal's halide or acetate)
   [/^((?:Cl\d?|Br\d?)?)([A-Z][a-z]?)([A-Za-z\d()]{0,12})\(OC\((Me|Et|CH3)\)Ph\)/, (all, before, metal, between, alkyl) => (/Cl|Br|I(?![a-z])/.test(before + between) ? `${before}${metal}${between}(O=C(${alkyl})Ph)` : all)],
@@ -48,6 +55,12 @@ const apart = (rest: string): string => {
 /** The complex as both readers read it; any other label as it is. `transition`: whether a symbol is a transition metal's. */
 export function clearerComplex(label: string, transition: (symbol: string) => boolean): string {
   if (label.length > 60) return label;
+  // (a diphosphine in brackets with the groups of either phosphorus first or last, (tBu2PCH2PtBu2), (Ph2PCH2PPh2) or (PtBu2(CH2)3PtBu2): never a platinum with butyls)
+  const metal = /^(?:Cp\*?|\[)?([A-Z][a-z]?)(?=[(A-Z])/.exec(label) ?? /^\((?:[A-Z][a-z]?|[it](?:Pr|Bu))2P[^()]{2,12}2\)2?([A-Z][a-z]?)/.exec(label);
+  if (metal && transition(metal[1])) label = label.replace(CHELATE, (all, a: string | undefined, b: string | undefined, link: string, c: string) => ((a ?? b) === c && (a || c === 'tBu') ? `(${diphosphine(c, link)})` : all));
+  // (a carbene with two groups after the metal's other ligands, RuCl2(PCy3)2(=CPh2), read beside its metal)
+  const carbene = /^(Cp\*?|(?:\([A-Za-z\d]{1,8}\)\d?){1,3}|)([A-Z][a-z]?)([A-Z(].{1,40}?|)\(=(C(?:(?:Ph|Me|Et)2|\(O(?:Me|Et)\)(?:Me|Ph|Et|nBu)|\((?:Me|Ph)\)O(?:Me|Et)))\)(.{0,30})$/.exec(label);
+  if (carbene && (carbene[1] || carbene[3]) && transition(carbene[2]) && !carbene[3].includes('=')) return `${carbene[2]}(=${carbene[4]})${carbene[1].startsWith('Cp') ? `(${carbene[1]})` : carbene[1]}${carbene[3]}${carbene[5]}`;
   for (const [form, to] of TRANSITION) {
     const m = form.exec(label);
     if (m && transition(m[2])) return typeof to === 'string' ? label.replace(form, to) : label.replace(form, to as (...a: string[]) => string);
@@ -59,7 +72,7 @@ export function clearerComplex(label: string, transition: (symbol: string) => bo
     return `${acid[1]}${acid[2]}${groups}(O2C${acid[4].replace('-', '')})${apart(acid[5])}`;
   }
   // (halides before a metal with its rings or its chelate after it, Cl2TiCp2 or Cl2Pddppf)
-  const halides = /^((?:Cl|Br|I|F)[2-4]?)([A-Z][a-z]?)(?:(Cp\*?)(2?)|(dppf|dppe|dppm|dppp|dppb|dmpe|bpy|phen|cod))$/.exec(label);
+  const halides = /^((?:Cl|Br|I|F)[2-4]?)([A-Z][a-z]?)(?:(Cp[*′]?)(2?)|(dppf|dppe|dppm|dppp|dppb|dmpe|bpy|phen|cod))$/.exec(label);
   if (halides && transition(halides[2])) return halides[3] ? `${halides[3]}${halides[4]}${halides[2]}${halides[1]}` : `${halides[2]}(${halides[5]})${halides[1]}`;
   // (amides and alkyls of germanium, tin and lead before it, ((Me3Si)2N)2Sn: Sn(N(SiMe3)2)2)
   const heavy = /^\(\((Me|Et|Ph)3Si\)2(N|CH)\)([2-4])(Ge|Sn|Pb)$/.exec(label);

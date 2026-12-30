@@ -1579,6 +1579,11 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
     const acid = atoms.findIndex((x, i) => chalcogen(i) && !x.charge && hasH(i) && near(i).some((k) => k !== head && !on.includes(k) && near(k, 2).some(chalcogen)));
     if (acid >= 0) return acid;
   }
+  // (a phosphine with an acid on one of its groups, PPh2C6H4SO3 −: the acid's oxygen, not the phosphorus on its metal)
+  if (q === -1 && [15, 33].includes(atoms[head].z) && on.length === 3) {
+    const acid = acidSite(atoms, bonds, atoms.flatMap((x, i) => (chalcogen(i) && !x.charge && hasH!(i) && near(i).some((k) => near(k, 2).some(chalcogen)) ? [i] : [])));
+    if (acid >= 0) return acid;
+  }
   const u = Math.ceil(used[head] - 1e-6) + (atoms[head].hCount ?? 0);
   const most = maxValence(atoms[head].z, q);
   // (only when the charge would break that atom's valence: B of B(OH)3 − takes it with its four bonds)
