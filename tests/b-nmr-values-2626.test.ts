@@ -4,10 +4,11 @@
 // #2614, #2626, #2674). The lists, masses, energies, coordinates, temperatures and densities are made up: each test is of how a text is read, not of a compound.
 import { describe, expect, it, vi } from 'vitest';
 import { ionCounts } from '../src/chem/analysis';
-import { readDensity, readMeltingPoint } from '../src/chem/bench';
+import { readDensity, readFlashPoint, readMeltingPoint } from '../src/chem/bench';
 import { readBoilingPoint } from '../src/chem/boiling-point';
 import { parseAdduct as parsePanelAdduct } from '../src/chem/hrms';
 import { parsePeakReport } from '../src/chem/nmr/check';
+import { ownFlash } from '../src/chem/source-values';
 import { readQmOutput } from '../src/chem/qm-output';
 import { densityCell, tempCell } from '../src/kb/compounds';
 import type { Structure } from '../src/sheet/workbook';
@@ -109,6 +110,7 @@ describe('melting points, boiling points, densities and flash points', () => {
   it('a pure compound’s flash point after a mixture’s is read, below zero, in two units or with the method’s name', () => {
     const mix = '132 °C (open cup) for the 80:20 mixture, ';
     for (const [t, c] of [['-18 °C (closed cup)', -18], ['–18 °C (closed cup)', -18], ['127 °C (Tag closed cup)', 127], ['127 °C (ASTM D93)', 127], ['127 °C closed cup', 127], ['127 °C (261 °F) (closed cup)', 127]] as const) expect(tempCell(`${mix}${t} for the pure compound`, 'flash')!.value, t).toBe(c);
+    expect([tempCell('–18 °C (closed cup)', 'flash')!.value, readFlashPoint(['–18 °C (closed cup)'].map(ownFlash))]).toEqual([-18, -18]);
   });
 });
 
