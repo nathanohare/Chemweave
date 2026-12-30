@@ -15,7 +15,7 @@ import { parseMarkup, type Run } from './markup';
 import { newId } from './ids';
 import { eiIonization, negativeEsi, negativeIonization, rotationWavelength } from './fields';
 import * as chem from './chem';
-import { countedSigns, parseAdduct as hrmsAdduct, raisedMassNumbers } from '../chem/hrms';
+import { parseAdduct as hrmsAdduct, raisedMassNumbers } from '../chem/hrms';
 import { labelDonates, wholeLabel } from '../chem/labels';
 import { deniedAt, meltsNot, losesWaterMelting, toCelsius, WITH_DENIED } from '../chem/source-values';
 import { ligandByAbbr } from '../chem/ligands';
@@ -358,7 +358,7 @@ const plainToSuper = (s: string): string => s.replace(/\d/g, (d) => '⁰¹²³�
  * ("M−H" is [M−H]−), an added H, Na, K, NH4 or Li a cation.
  */
 export function adductText(raw: string): string {
-  let t = countedSigns(raw.replace(/\s+/g, '').replace(/^\((.*)\)(?=[+⁺\-−–⁻]{2,4}$)/, '[$1]').replaceAll('–', '−').replaceAll('·', '•'));
+  let t = raw.replace(/\s+/g, '').replaceAll('–', '−').replaceAll('·', '•');
   if (t.startsWith('(')) t = '[' + t.slice(1).replace(')', ']');
   if (!t.startsWith('[')) {
     if (fullmatch(rx('M[+•]'), t)) return t === 'M+' ? '[M]+' : '[M]+•';
