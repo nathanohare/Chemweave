@@ -284,6 +284,31 @@ export function racemateHands(label: string): string {
   return each.map((d) => `${d.slice(0, -2)}${d.slice(-2) === first ? '=' : '!'}`).join();
 }
 
+/** What a stereo prefix says, by its kind: its centers, double bonds, axes and planes, each with its locant, or its word, cis or syn. */
+function stereoParts(label: string): Map<string, string[]> {
+  const out = new Map<string, string[]>(), key = idKey(label), prefix = key.slice(0, Math.max(0, key.lastIndexOf(idBase(label))));
+  const add = (kind: string, what: string): void => { if (!out.has(kind)) out.set(kind, []); out.get(kind)!.push(what); };
+  if (/^(?:cis|trans|syn|anti)-$/.test(prefix)) add(/^(?:cis|trans)/.test(prefix) ? 'cis' : 'syn', ` ${prefix}`);
+  if (/^\((?!rac|rel|dl|d,l|rs\))/.test(prefix)) for (const d of prefix.slice(1, -2).split(',')) {
+    const p = /^(\d+[a-z]?'*)?(e\/z|z\/e|a[rs]|[rs]a|p[rs]|[rs]p|[rsezmp])\*?$/.exec(d.trim());
+    if (p) add(/[ez]/.test(p[2]) ? 'bond' : p[2].includes('a') ? 'axis' : /^(?:p[rs]|[rs]p)$/.test(p[2]) ? 'plane' : /[mp]/.test(p[2]) ? 'helix' : 'center', `${p[1] ?? ''} ${p[2] === 'z/e' ? 'e/z' : p[2]}`);
+  }
+  return out;
+}
+
+/** Whether the stereo prefixes of two IDs say different things, (aR)-3a and (aS)-3a, or (3aS,7aR)-6a and (3aR,7aS)-6a: two compounds. Not where one says less, or leaves its locants out. */
+export function stereoDiffers(a: string, b: string): boolean {
+  const x = stereoParts(a), y = stereoParts(b);
+  for (const [kind, p] of x) {
+    const q = y.get(kind);
+    if (!q || p.length !== q.length) continue;
+    const said = (d: readonly string[]) => d.map((s) => s.slice(s.indexOf(' ') + 1));
+    const placed = [...p, ...q].every((s) => /^\d/.test(s));
+    if (placed ? [...p].sort().join() !== [...q].sort().join() : said(p).join() !== said(q).join()) return true;
+  }
+  return false;
+}
+
 /** Remove footnote markers: [clean text, markers]. */
 export function splitFootnotes(text: string): [string, string[]] {
   const notes: string[] = [];
@@ -418,7 +443,7 @@ export function findIds(text: string): string[] {
   // (commas inside a stereo prefix such as "(S,S)-3b", or the slash of "(E/Z)-3b", don't split it)
   const t = normalize(text).replace(new RegExp(String.raw`\((?:${DESCRIPTOR}(?:\s*,\s*${DESCRIPTOR})*|D,L)\)-|\bD,L-(?=S?\d)`, 'g'), (m) => m.replace(/\s*,\s*/g, '\x00').replace(/\//g, '\x01'))
     // (nor do those of a name after one: (2R,3S)-2,3-dibromobutane is no compound 2)
-    .replace(/\)-\d{1,2}[a-z]?'{0,3}(?:,\d{1,2}[a-z]?'{0,3}){1,12}(?=-[a-z(])/g, (m) => m.replace(/,/g, '\x00'));
+    .replace(/\)-\d{1,2}[a-z]?'{0,3}(?:,\d{1,2}[a-z]?'{0,3}){1,12}(?=-(?:[a-z(]|[A-Z][a-z]))/g, (m) => m.replace(/,/g, '\x00'));
   const toks = t.split(/[\s,;/]+/).filter(Boolean).map((x) => x.replace(/\x00/g, ',').replace(/\x01/g, '/'));
   toks.forEach((raw, n) => {
     if (n && NOT_ID_BEFORE.test(toks[n - 1])) return;

@@ -79,7 +79,7 @@ const IONS: SpeciesEntry[] = [
   { names: ['C7H7'], smiles: '[CH-]1C=CC=CC=C1', name: 'cycloheptatrienyl anion', kind: 'anion', needsSign: true, caution: ANTIAROMATIC(8) },
   { names: ['HSO4'], smiles: 'OS(=O)(=O)[O-]', name: 'hydrogen sulfate', kind: 'anion' },
   { names: ['SO4'], smiles: '[O-]S(=O)(=O)[O-]', name: 'sulfate', kind: 'anion' },
-  { names: ['SO3'], smiles: '[O-]S([O-])=O', name: 'sulfite', kind: 'anion', needsSign: true },
+  { names: ['SO3', 'O3S'], smiles: '[O-]S([O-])=O', name: 'sulfite', kind: 'anion', needsSign: true },
   { names: ['S2O3'], smiles: '[O-]S([O-])(=O)=S', name: 'thiosulfate', kind: 'anion' },
   { names: ['HCO3'], smiles: 'OC([O-])=O', name: 'hydrogen carbonate (bicarbonate)', kind: 'anion' },
   { names: ['CO3'], smiles: '[O-]C([O-])=O', name: 'carbonate', kind: 'anion' },
@@ -138,6 +138,9 @@ const IONS: SpeciesEntry[] = [
   { names: ['NMe4', 'Me4N'], smiles: 'C[N+](C)(C)C', name: 'tetramethylammonium', kind: 'cation' },
   { names: ['NEt4', 'Et4N'], smiles: 'CC[N+](CC)(CC)CC', name: 'tetraethylammonium', kind: 'cation' },
   { names: ['NBu4', 'Bu4N', 'nBu4N', 'n-Bu4N', 'N(nBu)4', 'TBA'], smiles: 'CCCC[N+](CCCC)(CCCC)CCCC', name: 'tetrabutylammonium', kind: 'cation' },
+  // Ph2I⁺, IUPAC Recommendations 2013, P-73.1.1.1 ((C6H5)2I+, diphenyliodonium or diphenyliodanium)
+  { names: ['Ph2I', '(C6H5)2I', '(Ph)2I'], smiles: `${PH}[I+]${PH}`, name: 'diphenyliodonium', kind: 'cation', needsSign: true },
+  { names: ['Mes2I', '(Mes)2I'], smiles: 'Cc1cc(C)cc(C)c1[I+]c1c(C)cc(C)cc1C', name: 'dimesityliodonium', kind: 'cation', needsSign: true },
   { names: ['HNEt3', 'Et3NH', 'NHEt3'], smiles: 'CC[NH+](CC)CC', name: 'triethylammonium', kind: 'cation' },
   { names: ['PPh4', 'Ph4P'], smiles: `[P+](${PH})(${PH})(${PH})${PH}`, name: 'tetraphenylphosphonium', kind: 'cation' },
   { names: ['HPtBu3', 'tBu3PH', 'HP(tBu)3', 'P(tBu)3H'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', name: 'tri-tert-butylphosphonium', kind: 'cation' },

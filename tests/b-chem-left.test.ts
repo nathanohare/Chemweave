@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Charges in repeat groups, hydrogen bonds to oxides and deuterated solvents, resonance structures of two unlike parts and of a perchlorate drawn
 // halfway, the number of structures that share an ID, a typed counterion in a polymer's end groups, stereo prefixes before an ID, commas in a scheme read
 // from a picture, and a damaged index of Find Structure in Files.
@@ -14,7 +15,11 @@ import { bracketsAround } from '../src/objects';
 import { chemWord } from '../src/recognise/scheme-extras';
 import { italicSpans } from '../src/si/chem-names';
 import { findIds, idBase } from '../src/si/ms-parse';
-import { compoundHeading } from '../src/si/si-import';
+import { analyse, bareId, capitalSeries, compoundHeading, type Para } from '../src/si/si-import';
+import { resolver } from '../src/si/ms-check';
+import { oneBondSmiles } from '../src/chem/expand';
+import { toMolfile } from '../src/chem/molfile';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { findId } from '../src/si/si-import-spectra';
 
 const L = new Doc().style.bondLength, minus = { charge: -1 };
@@ -82,6 +87,24 @@ describe('hydrogen bonds to small molecules', () => {
   it.each([['Me2SO', 8], ['(CH3)2SO', 8], ['(CD3)2SO', 8], ['CD3CN', 7], ['CD3OD', 8], ['CD3NO2', 8]])('%s takes one by the right atom', (label, z) => {
     const g = readSpecies(label, { fragments: true })!.graph;
     expect(g.atoms[contactAtom(label, g)].z).toBe(z);
+  });
+  // (what Expand Label draws, and the atom of a saved file that the bond meets)
+  it.each([['Me2SO', 'O=S(C)C'], ['Et2SO', 'O=S(CC)CC'], ['Me2SO2', 'O=S(C)(C)=O'], ['Me3PO', 'O=P(C)(C)C'], ['EtCOMe', 'O=C(CC)C']])('in Expand Label and in files, %s by its O', (label, smiles) => {
+    const d = new Doc();
+    let id = 0;
+    d.edit('Draw', () => { const o = d.addAtom(0, 0, 8).id; id = d.addAtom(30, 0, 6, { label }).id; d.updateBond(d.addBond(o, id, 1).id, { display: 'hydrogen' }); });
+    expect(oneBondSmiles(d, d.atoms.get(id)!)).toBe(smiles);
+    const lines = toMolfile(d, d.atoms.keys(), '', { files: true } as Parameters<typeof toMolfile>[3]).molblock.split('\n');
+    const z = new Map(lines.flatMap((l) => { const m = /^M {2}V30 (\d+) ([A-Z][a-z]?) /.exec(l); return m ? [[m[1], m[2]] as const] : []; })), bond = lines.map((l) => /^M {2}V30 \d+ 10 (\d+) (\d+)/.exec(l)).find(Boolean)!;
+    expect([z.get(bond[1]), z.get(bond[2])]).toEqual(['O', 'O']);
+    const label2 = new DOMParser().parseFromString(writeCdxml(d), 'text/xml').querySelector('n[NodeType="Fragment"]')!, nodes = [...label2.querySelectorAll('n')];
+    const out = nodes.find((n) => n.getAttribute('NodeType') === 'ExternalConnectionPoint')!.getAttribute('id'), b = [...label2.querySelectorAll('b')].find((x) => x.getAttribute('B') === out || x.getAttribute('E') === out)!;
+    const met = b.getAttribute('B') === out ? b.getAttribute('E') : b.getAttribute('B');
+    expect(nodes.find((n) => n.getAttribute('id') === met)!.getAttribute('Element')).toBe('8');
+  });
+  it('one to PMe3 or Me2S is to its P or S still', () => {
+    // no source needed: neither has an oxygen
+    for (const label of ['PMe3', 'Me2S', 'PCl3']) { const g = readSpecies(label, { fragments: true })!.graph; expect(contactAtom(label, g)).toBe(0); }
   });
   it('chloroform-d gives its deuterium', () => {
     const g = readSpecies('CDCl3', { fragments: true })!.graph;
@@ -167,5 +190,45 @@ describe('a damaged index of Find Structure in Files', () => {
     const text = `{"version":${INDEX_VERSION},"files":{"__proto__":${file(good)},"/good":${file(good)},"/slide":${file({ ...good, spot: { kind: 'slide', slide: -1 } })},"/atoms":${file({ ...good, atoms: Array.from({ length: 5000 }, (_, k) => k) })}}}`;
     const files = parseIndex(text).files;
     expect(Object.keys(files)).toEqual(['__proto__', '/good']);
+  });
+});
+
+describe('compounds that differ by their stereo prefix only', () => {
+  // no source needed: opposite descriptors are opposite hands (IUPAC Recommendations 2013, P-93)
+  it.each([['(aR)-3a', '(aS)-3a'], ['(R)-3a', '(S)-3a'], ['(3aR,7aS)-6a', '(3aS,7aR)-6a'], ['(Rp)-4', '(Sp)-4'], ['(E)-4b', '(Z)-4b'], ['(E)-4b', '(E/Z)-4b'], ['cis-5a', 'trans-5a'], ['syn-5a', 'anti-5a'], ['(R,S)-5', '(R,R)-5']])('Check Manuscript: the SI’s %s is not %s', (si, ms) => {
+    const find = resolver([si]);
+    expect(find(ms)).toBe(ms.toLowerCase());
+    expect(find(si)).toBe(si);
+  });
+  it.each([['(R)-3a', '3a'], ['(1R)-3a', '(R)-3a'], ['(1R,2S)-5', '(R,S)-5'], ['(1R,2S)-5', '(2S,1R)-5'], ['(1R,2S)-5', 'cis-5'], ['(1R,2S)-5', '(R)-5'], ['(3R*)-5', '(3R)-5'], ['(R)-3a', 'rac-3a']])('Check Manuscript: the SI’s %s is %s still', (si, ms) => {
+    expect(resolver([si])(ms)).toBe(si);
+  });
+  const para = (text: string): Para => ({ runs: [{ text }], page: 1, size: 10, objects: [] } as unknown as Para);
+  const ids = (...heads: string[]) => analyse(heads.flatMap((h) => [para(h), para('White solid.')])).compounds.map((c) => c.cid);
+  it('Import SI: two headings that differ in it keep it', () => {
+    expect(ids('Heptahelicene ((M)-3a)', 'Heptahelicene ((P)-3a)', 'Benzophenone (4)')).toEqual(['(M)-3a', '(P)-3a', '4']);
+    expect(ids('Carvone ((R)–2)', 'Carvone ((S)–2)')).toEqual(['(R)-2', '(S)-2']);
+    expect(ids('Carvone (2)', 'Carvone (ent-2)')).toEqual(['2', 'ent-2']);
+    expect(ids('Compound (R)-3A', 'Compound (S)-3A', 'Compound 3B')).toEqual(['(R)-3A', '(S)-3A', '3B']);
+  });
+  it('Import SI: one heading alone has the number, and so have two that are written the same', () => {
+    expect(ids('Carvone ((R)-2)', 'Benzophenone (4)')).toEqual(['2', '4']);
+    expect(ids('Carvone ((R)-2)', 'Carvone ((R)-2)')).toEqual(['2', '2']);
+    expect(ids('2-Methylbutan-1-ol ((S)-2)', 'Pentane (5)')).toEqual(['2', '5']);
+  });
+  it('Import SI: a spectrum and a drawing’s label go to the one they name', () => {
+    const cids = ['(M)-3a', '(P)-3a'], series = capitalSeries(cids);
+    expect(findId('1H NMR of (P)-3a', cids)).toBe('(P)-3a');
+    expect(findId('(M)-3a 13C NMR', cids)).toBe('(M)-3a');
+    expect(findId('1H NMR of 3a', cids)).toBe('');
+    expect(bareId('(P)–3a', series)).toBe('(P)-3a');
+    expect(bareId('(P)-3a', capitalSeries(['3a']))).toBe('3a');
+    expect(capitalSeries(['(1R,2S)-3A']).has('3')).toBe(true);
+  });
+  it('a name with a capital letter after its numbers is no compound', () => {
+    expect(findIds('(aR)-2,2′-Bis(diphenylphosphino)-1,1′-binaphthyl, 78% yield')).toEqual([]);
+    expect(findIds('(R)-2,2′-Bis(diphenylphosphino)-1,1′-binaphthyl')).toEqual([]);
+    expect(findIds('(3aR,7aS)-3a,4,7,7a-Tetrahydroisobenzofuran-1,3-dione')).toEqual([]);
+    expect(findIds('(R)-3a, 78% yield')).toEqual(['(R)-3a']);
   });
 });
