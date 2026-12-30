@@ -7476,7 +7476,7 @@ const ws: Workspace = new Workspace(doc, {
       let all = true;
       return (await stillSaving([{ name: t.name, done: siTyped(t.si, (typed) => typed).then((got) => { all = got; }) }])).length > 0 || !all;
     },
-    stuck: (t) => !!t.si && isStuck(siFileStates.get(t.si)),
+    stuck: (t) => !!t.si && isStuck(siFileStates.get(t.si) ?? siWebStates.get(t.si)),
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
   leave: (tab) => {
@@ -15349,7 +15349,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       const look = (checked || wasMissing) && ref.kind === 'handle' ? await webStampSoon(ref.handle) : null, since = look?.now ?? null;
       // (exactly as it was, time and size: two files of one size written within a second of each
       // other are not the same file, and the one found now is not this save's to replace)
-      const same = checked && since ? checked.size === since.size && checked.modified === since.modified : !checked && !since;
+      const same = checked && since ? checked.size === since.size && checked.modified === since.modified : !checked && !since && look?.missing !== false;
       if ((checked || wasMissing) && ref.kind === 'handle' && !same) {
         const msg = wasMissing && since ? `${name} was written by something else while it was being saved, so nothing was saved over it.`
           : !since ? look?.missing === false ? `${name} could not be read just now, so nothing was saved over it.` : `${name} was deleted or moved while it was being saved, so nothing was saved there.`

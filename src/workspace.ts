@@ -2419,7 +2419,7 @@ export class Workspace {
     if (held) {
       // (a second write beside it could finish first, and the older contents then go over it)
       finished();
-      if (this.writing.get(tab) === mine) { if (held.tab === tab) this.writing.set(tab, held.done); else this.writing.delete(tab); }
+      if (this.writing.get(tab) === mine) { if (held.tab === tab || this.heirOf(held.tab) === tab) this.waitFor(tab, held.done); else this.writing.delete(tab); }
       if (how !== 'autosaved') this.hooks.flash(stillSavingNote(name ?? tab.name), 12000);
       return false;
     }

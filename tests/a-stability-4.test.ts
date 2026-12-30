@@ -205,6 +205,25 @@ describe('a Save As to a slow drive', () => {
   });
 });
 
+describe('a Save to a slow drive', () => {
+  it('is still waited for after another Save in the window that took the file over', async () => {
+    const { ws, tab } = await onShare();
+    vi.useFakeTimers();
+    const go = hold('/share/a.cdxml');
+    void ws.save(tab);
+    await vi.advanceTimersByTimeAsync(31_000);
+    const next = { ...tab, id: 99, windowOf: tab } as Tab, inside = ws as unknown as { handOver(t: Tab): Tab; heirs: WeakMap<Tab, Tab> };
+    ws.tabs.push(next);
+    inside.heirs.set(tab, inside.handOver(tab));
+    ws.tabs.splice(ws.tabs.indexOf(tab), 1);
+    expect(await after(ws.save(next), 1000)).toBe(false);
+    expect(ws.saving(next)).toBe(true);
+    go['/share/a.cdxml']();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(ws.saving(next)).toBe(false);
+  });
+});
+
 describe('a file in the browser on a drive that stops answering', () => {
   it('is not waited for without end before a save', async () => {
     const { ws } = workspace();
