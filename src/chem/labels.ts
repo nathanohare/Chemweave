@@ -5323,7 +5323,8 @@ function readBackwards(items: Item[], ext: number): Item[] | null {
     const back = flip([...units.slice(lead)].reverse().flat()).concat(nick);
     const b = new LabelBuilder(ext);
     b.seq(back);
-    if (b.finish() && !b.overValent().length) return back;
+    // (nor is an ammonium at that end over its bonds once it has its + beside the label: N3CH2CH2NH3 is no chain of nitrogens)
+    if (b.finish() && b.overValent().every((o) => o.atom === 0 && o.z === 7)) return back;
   }
   // A bare C written before an O, with one other group on it (H3CCO, MeCO, H2NCO, H3CCONH):
   // the C=O of an acyl group, so read backwards it is C then O (COCH3), not an ether's O–C. A C
@@ -6327,11 +6328,29 @@ function scorpionateSalt(g: MiniGraph): MiniGraph {
   return metals.length === 1 ? { ...g, atoms: g.atoms.map((a, i) => (i === metals[0] ? { ...a, charge: ALKALI.has(SYMBOLS[a.z]) ? borates.length : a.charge + borates.length } : ALKALI.has(SYMBOLS[g.atoms[metals[0]].z]) && freed(a, i) ? { ...a, charge: 0 } : a)) } : g;
 }
 
+/** An azide, a nitrile or a nitro group at one end and an ammonium at the other, N3CH2CH2NH3 or NCCH2NMe3. */
+const FAR_AMMONIUM = /^(?:N3|NC|O2N)(?=C|\()[\w()]{1,40}N(?:H3|H2(?:Me|Et|CH3)|H(?:Me2|Et2|\(CH3\)2)|(?:Me|Et|Bu|nBu|Bn)3|\((?:CH3|Me|Et)\)3)$/;
+/**
+ * Such a label with its + beside it, or not given one yet, read as it is with the + typed at its end, N3CH2CH2NH3+: the nitrogen has four bonds,
+ * and the azide is never a chain of nitrogens. The + is the caller's to add, and without one the four bonds are told. Null for any other label.
+ */
+function farAmmonium(label: string, ext: number, charge: number): LabelRead | null {
+  if (!FAR_AMMONIUM.test(label)) return null;
+  const r = buildLabel(`${label}+`, 0), g = r.g, at = g ? g.atoms.findIndex((a, i) => a.z === 7 && a.charge === 1 && g.bonds.every((b) => (b.a !== i && b.b !== i) || (b.order === 1 && !g.atoms[b.a + b.b - i].charge))) : -1;
+  if (!g || at < 0 || netCharge(g) !== 1) return null;
+  const used = (a: number) => valenceOfBonds(g.bonds.filter((b) => b.a === a || b.b === a).map((b) => b.order), 7) + (g.atoms[a].hCount ?? 0);
+  // (on a bond there is no room for it: told on the ammonium's nitrogen)
+  const n = used(at) + ext;
+  return { ...r, g: { ...g, atoms: g.atoms.map((a, i) => (i === at ? { ...a, charge: 0 } : a)) }, over: n > (charge === 1 ? 4 : 3) ? [{ atom: at, z: 7, used: n, max: charge === 1 ? 4 : 3, h: g.atoms[at].hCount ?? 0 }] : [] };
+}
+
 function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = false): LabelRead {
   // (its charge typed first, ⁻O2C or ⁺H3N, as with it last: each character one place further on)
   const lead = NICKNAMES[label] ? null : signLast(label);
   if (lead) { const own = buildLabel(lead, ext, charge, mass, link); return { ...own, ...(own.pos ? { pos: new Map([...own.pos].map(([at, k]) => [at + 1, k])) } : {}) }; }
   if (!NICKNAMES[label]) label = chargeAsUsual(label);
+  const ammonium = !link && !mass && ext < 2 && !NICKNAMES[label] ? farAmmonium(label, ext, charge) : null;
+  if (ammonium) return ammonium;
   const key = (link ? 'link|' : '') + ext + '|' + charge + '|' + mass + '|' + label;
   let r = graphCache.get(key);
   if (r) return r;
@@ -7107,9 +7126,9 @@ const carbenesOn = (z: number): boolean => { const n = groupNumber(z) ?? 0; retu
 /** The electrons of the ligands a carbonyl or cyclopentadienyl complex may have beside its alkylidene, each a covalent count (M. L. H. Green, J. Organomet. Chem. 1995, 500, 127). */
 const COUNTED: readonly [RegExp, number][] = [
   [/^\(?(?:Cp\*?|C5H5|C5Me5|Tp\*?)\)?/, 5], [/^\(?(?:CO|PPh3|PMe3|PEt3|PCy3|PBu3|py|MeCN|NCMe|THF|NH3|IMes|IPr|SIMes)\)?/, 2], [/^\(?(?:dppe|dppm|dppp|dmpe|bpy|phen)\)?/, 4], [/^\(?NO\)?/, 3],
-  [/^\(?(?:Cl|Br|I|F|H|Me|CH3|Et|Ph|C6H5|Bn|tBu|OMe|OEt|OPh|OtBu|SMe|SPh|NMe2|SnMe3|SiMe3|SnPh3|OTf|OAc|CN)\)?/, 1],
+  [/^\(?(?:Cl|Br|I|F|H|Me|CH3|Et|Ph|C6H5|Bn|tBu|OMe|OCH3|OEt|OPh|OtBu|OiPr|OH|CF3|CH2tBu|SMe|SPh|NMe2|SnMe3|SiMe3|SnPh3|OTf|OAc|CN)\)?/, 1],
 ];
-/** The metal's electrons with a complex's CHR as an alkylidene, 2 each; 0 where one of its ligands isn't in the list, or it writes a charge. */
+/** The metal's electrons with a complex's CHR as an alkylidene, 2 each, the least there can be with ligands that aren't in the list; 0 where it writes a charge. */
 function electronsWith(label: string, ylidene: RegExpExecArray): number {
   const typed = label.slice(0, ylidene.index) + label.slice(ylidene.index + ylidene[0].length);
   // (its ligands before the metal, Cp(CO)2FeBr: from the metal)
@@ -7119,6 +7138,9 @@ function electronsWith(label: string, ylidene: RegExpExecArray): number {
   let sum = own + (rings[1] ? 5 * (Number(rings[2]) || 1) : 0) + 2 * (Number(ylidene[3]) || 1), rest = whole.slice(rings[0].length);
   while (rest) {
     const hit = COUNTED.find(([x]) => x.test(rest));
+    // (any other ligand gives one electron at least)
+    const other = hit ? null : /^(?:\((?:[^()]|\([^()]{0,20}\)){1,40}\)|[A-Z][^()]{0,20})(\d?)/.exec(rest);
+    if (other) { sum += Number(other[1]) || 1; rest = rest.slice(other[0].length); continue; }
     if (!hit) return 0;
     rest = rest.slice(hit[0].exec(rest)![0].length);
     const n = /^\d/.exec(rest)?.[0] ?? '';

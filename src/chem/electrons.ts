@@ -31,7 +31,7 @@ import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
 import { ionCharge, typedIonCharge } from './species';
 import { carboxylateOnMetal, ionOnMetal, isOxyanion } from './given-pairs';
-import { labelCharge } from '../label-charge';
+import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS } from './metal-charges';
 import { labelWithoutCharge } from './hydrogen-count';
 import { metalEnds } from './later-joins';
@@ -377,12 +377,17 @@ function groupsFirst(label: string): [string, string] | null {
   return m && leadingMetal(m[2]) !== null ? [m[1], whole ? `${phosphine[1]}(${phosphine[2]})` : m[2]] : null;
 }
 
+/** How many double bonds a label's structure has between a metal and a carbon, its alkylidenes'. */
+function carbonDoubles(label: string): number {
+  const g = labelGraph(label, 0);
+  return g?.bonds.filter((b) => b.order === 2 && [[b.a, b.b], [b.b, b.a]].some(([m, c]) => isMetal(g.atoms[m].z) && g.atoms[c].z === 6)).length ?? 0;
+}
 /** A CHR in brackets and the group after it that ends the label, (CHPh)Br, which the label reader may have on that carbon. */
-const CHR_LAST = /\(CH(Ph|Me|CH3|Et|C6H5|Cy|Bn|Mes|tBu|SiMe3)\)(Cl|Br|I|F|Me|Ph|Et|OMe|OEt|OPh)$/;
+const CHR_LAST = /\(CH(Ph|Me|CH3|Et|C6H5|Cy|Bn|Mes|tBu|SiMe3)\)(Cl|Br|I|F|Me|CH3|Ph|Et|OMe|OCH3|OEt|OPh|OH|CF3)$/;
 /** A label whose CHR has the group after it, CpFe(CO)2(CHPh)Br where the iron has no room for a double bond, with the two as one alkyl, (CH(Ph)Br), as the saved structure has them. */
 function joinedAlkyl(label: string | null): string | null {
   const last = label && CHR_LAST.exec(label), g = last ? labelGraph(label, 0) : null;
-  if (!last || !g || g.bonds.some((b) => b.order === 2 && [[b.a, b.b], [b.b, b.a]].some(([m, c]) => isMetal(g.atoms[m].z) && g.atoms[c].z === 6))) return label;
+  if (!last || !g || carbonDoubles(label)) return label;
   // (from its metal, Cp(CO)2Fe(CHMe)Br as Fe(Cp)(CO)2: brackets in brackets are read after it only)
   const own = `${last[1]})${last[2]}`, spelled = metalFormula(label);
   return `${(spelled.endsWith(`(CH${own}`) ? spelled : label).slice(0, -own.length - 3)}(CH(${own})`;
@@ -595,7 +600,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
       // as in Pd(CH2)4, may be the chain of a ring closed on the metal: left one bond each)
       const chain = chainGroupAt(name);
       if (chain?.name === name) order = chain.order;
-    } else if (n === 2 && /^CH(?:Me|CH3|Et|Ph|C6H5|Cy|Mes|t-?Bu|CMe3|CMe2Ph|SiMe3)$/.test(name)) order = 2; // (two alkylidenes, Os(CHtBu)2(CH2tBu)2)
+    } else if (n === 2 && /^CH(?:Me|CH3|Et|Ph|C6H5|Cy|Mes|t-?Bu|CMe3|CMe2Ph|SiMe3)$/.test(name) && carbonDoubles(label) === 2) order = 2; // (two alkylidenes, Os(CHtBu)2(CH2tBu)2)
     // (no real complex holds more than a few dozen ligands: a label that says so isn't read for them, rather
     // than one entry each for a typed count of millions; a count of 0, as in PdCl0, is no formula either,
     // as a formula is read elsewhere, and isn't taken as the ligand left out)
@@ -1536,6 +1541,17 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
   return minus === 1 && kept.atoms[0]?.charge === -1 && (!cls?.hapto || kept.bonds.every((b) => b.order === 1) || (sameHeavyAtoms(labelGraph(a.label), kept) && !asUnsaturated(labelGraph(a.label), kept))) ? { l: 0, x: 1 } : undefined;
 }
 
+/** Whether a label on one line to a metal has a − typed at its end that is another atom's than the one on the metal: the carboxylate's of OCH2CO2−, the sulfonate's of PPh2C6H4SO3−. */
+function typedAway(doc: Doc, a: Atom): boolean {
+  if (a.charge || a.group || !a.label || a.label.length > 40 || !/[^\d⁰¹²³⁴⁵⁶⁷⁸⁹+\-−⁺⁻][₀-₉\d]*[-−⁻]$/.test(a.label.trim())) return false;
+  const own = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) || b.display === 'dative');
+  if (own.length !== 1 || own[0].beginAttach || own[0].endAttach || !isMetalAtom(doc.atoms.get(own[0].a1 === a.id ? own[0].a2 : own[0].a1)!)) return false;
+  const g = atomLabelGraph(a, 1), bare = a.label.trim().replace(/[-−⁻]$/, '');
+  if (!g || g.atoms.length < 2 || g.atoms[0].charge || g.atoms.some((x) => isMetal(x.z)) || netCharge(g) !== -1) return false;
+  // (as with the − beside it, or on a phosphine or amine that gives its pair: not OCH2CO2Me−, whose − is the oxygen's on the metal)
+  return chargeAway(doc, { ...a, label: bare, charge: -1 }) || isOxyanion(bare) || labelDonates(bare, 0);
+}
+
 /** Whether the − beside a label on one single line to a metal is another atom's than the one on the metal: the carboxylate's of CH2CO2, the boron's of CH2BF3. */
 function chargeAway(doc: Doc, a: Atom): boolean {
   if (a.charge !== -1 || a.group || !a.label || a.label.length > 40) return false;
@@ -1613,7 +1629,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const ionOn = (id: number): Atom | null => { const a = doc.atoms.get(id); return a && !isMetalId.has(id) ? ionOnMetal(doc, a) : null; };
   const typedCharge = (id: number, a: Atom) => (!a.label ? 0 : bareLabelElement(a) !== null ? ionCharge(a) : inRingOn(id) ? ringCarbonCharge(a) : 0);
   // (and a − beside a label whose far end takes it, CH2CO2 or CH2BF3, is that end's, away from the metal)
-  const away = new Set([...frag].filter((id) => !isMetalId.has(id) && chargeAway(doc, doc.atoms.get(id)!)));
+  const away = new Set([...frag].filter((id) => !isMetalId.has(id) && (chargeAway(doc, doc.atoms.get(id)!) || (typedAway(doc, doc.atoms.get(id)!) && !carboxylateOnMetal(doc, doc.atoms.get(id)!)))));
   const chargeAt = (id: number) => { const a = doc.atoms.get(id); const ion = ionOn(id); return ion ? ion.charge : metalCharge.get(id) ?? (!a || away.has(id) || carboxylateOnMetal(doc, a) ? 0 : (a.charge || typedCharge(id, a)) + (keptAnions.get(id) ?? 0)); };
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
