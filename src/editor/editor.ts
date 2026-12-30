@@ -101,7 +101,7 @@ import { sproutGroup, roomForRing, fuseChair, SPROUT_KINDS, SproutKind, nextNumb
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
-import { applySchemePlan, cleanUpMovesStructures, planCleanUp, type PlanExtra } from '../chem/scheme-layout';
+import { applySchemePlan, cleanUpMovesStructures, planCleanUp, type PlanExtra, type SchemeParts } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
 import { drawFocalMark, drawLayoutPreview, type FocalLook, type LayoutPreview } from './focal-marks';
@@ -123,7 +123,7 @@ import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBrack
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { hydrogensHeldBy } from '../chem/held-ligand';
-import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, looseH, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
@@ -179,7 +179,7 @@ import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHandwriting, isHig
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
 import { isEmptyText, placeholderRect, scaleShapeData } from '../deck/deck';
-import { brokenBonds, crossedBonds, lineAcross } from '../chem/fragments';
+import { brokenBonds, brokenLine, crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
 import { gridOffsets, inferGrid, sharedAnchors, usualGap, withLabels, type GridHow } from './grid-arrange';
@@ -1055,7 +1055,7 @@ export class Editor {
       const inItems = !diagrams ? none : refitDiagramStructures(this.doc, before, this.measure());
       if (was) markLoose(this.doc, was, { table: inCells, diagram: inItems }, over);
       // a Smart Scheme's species moved by hand: its arrows and their conditions follow
-      if (smart) { fillHoldersDrawn(this.doc, before, this.measure()); refitSmart(this.doc, before, this.measure(), this.structuresLocked); }
+      if (smart) { fillHoldersDrawn(this.doc, before, this.measure()); refitSmart(this.doc, before, this.measure(), this.structuresLocked ? this.heldOrAny : null); }
       // (with the labels measured however many atoms are selected, or a frame just put round them would be cut back)
       if (frames) refitFrames(this.doc, before, this.fullMeasure());
       // mechanism arrows the change left running into something find their own way round again
@@ -1859,7 +1859,9 @@ export class Editor {
   private pickableAtom = (id: number): boolean => !this.lockHolds(id) && atomPickable(this.doc, id);
 
   /** Does Lock Structures hold this atom? (Not one of a structure drawn since it was turned on.) */
-  private lockHolds(id: number): boolean { return this.structuresLocked && !this.drawnSinceLock().has(id); }
+  lockHolds(id: number): boolean { return this.structuresLocked && !this.drawnSinceLock().has(id); }
+  /** An atom that a scheme's layout may not move while Lock Structures is on: one the lock holds (with the lock off, any atom counts as a structure in the scheme). */
+  private readonly heldOrAny = (id: number): boolean => !this.structuresLocked || this.lockHolds(id);
   /**
    * Those of these atoms whose whole structure can be picked, for a command that moves structures it was not given by a
    * selection of them: a structure with any atom that Lock Structures or a locked figure holds is left out whole.
@@ -4057,7 +4059,8 @@ export class Editor {
     } else if (t.kind === 'template') {
       doc.edit('Template', () => this.placeTemplateAt(t.id, h, d.start, p, d.alt, d));
     } else if (t.kind === 'fragment') {
-      this.onFragment(d.start, p, crossedBonds(doc, d.start, p));
+      const line = brokenLine(doc, d.start, p);
+      this.onFragment(line.p, line.q, crossedBonds(doc, line.p, line.q));
       this.requestScene();
       return;
     }
@@ -4560,7 +4563,7 @@ export class Editor {
         const to = drawnEnd(doc, m, r, 'head');
         const side = bendSide(r);
         // snapped where it is drawn between things; between free points the same two ends
-        const push = !sameEnd(from, to) && (from.kind !== 'point' || to.kind !== 'point') ? pushArrow(doc, m, from, to, { side, s, arcOnly: !s, self: r.id, lineWidth: r.lineWidth ?? doc.style.lineWidth, ...(halfHead(r) ? { fishhook: true } : {}) }) : null;
+        const push = !sameEnd(from, to) && (from.kind !== 'point' || to.kind !== 'point') ? pushArrow(doc, m, from, to, { side, s, arcOnly: !s, self: r.id, lineWidth: r.lineWidth ?? doc.style.lineWidth, fishhook: halfHead(r) }) : null;
         const patch: Partial<Arrow> = push
           ? { ...this.pushPatch(r, push), ...(r.pin ? { pin: pushPins(doc, push) } : {}) }
           : s ? { sweep: 0, bez: [{ x: 0.25, y: 0.8 * side }, { x: 0.75, y: -0.8 * side }] } : { bez: undefined, sweep: -side * 120 * DEG };
@@ -5879,7 +5882,7 @@ export class Editor {
 
   /** Does Smart Scheme `id` have a structure in it (what Lock Structures holds)? */
   smartHoldsStructures(id: number | null): boolean {
-    return id !== null && smartHoldsStructures(this.doc, this.fullMeasure(), id);
+    return id !== null && smartHoldsStructures(this.doc, this.fullMeasure(), id, this.heldOrAny);
   }
 
   /** Lock Structures is on and Smart Scheme `id` has a structure: typing in it does not lay it out again. */
@@ -8503,7 +8506,7 @@ export class Editor {
     const anySteps = [...this.doc.arrows.values()].some((r) => { const q = !r.sweep && (this.reactionRoles(r.id) ?? this.sequenceRoles(r.id)); return !!q && !isHidden(r) && (q.reactants.length > 0 || q.products.length > 0); });
     if (picked ? steps?.length : anySteps) {
       const m = this.fullMeasure();
-      const plan = planCleanUp(this.doc, m, steps, undefined, locked ? { fixStructures: true } : undefined);
+      const plan = planCleanUp(this.doc, m, steps, undefined, locked ? { fixStructures: this.heldOrAny } : undefined);
       if (!plan) return false;
       if (!this.keepsRepeats((trial) => applySchemePlan(trial, m, plan))) { this.schemeHeld = true; return false; }
       applySchemePlan(this.doc, m, plan, 'Clean Up Structure');
@@ -8794,10 +8797,10 @@ export class Editor {
    * Clean Up Reaction: space the selected steps (or every step) evenly, add missing + signs,
    * centre the conditions and fit the arrows to them. False when there is no step to tidy.
    */
-  cleanUpReaction(): false | 'matched' | 'fitted' {
+  cleanUpReaction(only?: SchemeParts): false | 'matched' | 'fitted' {
     // (the scheme's layout moves structures: none moves through Lock Structures; a reaction of text alone has none to move)
     this.reactionHeld = this.schemeHeld = false;
-    if (this.structuresLocked && this.reactionHoldsStructures()) return false;
+    if (this.structuresLocked && this.reactionHoldsStructures(only)) return false;
     const m = this.fullMeasure();
     const steps = this.selectedSteps();
     const key = this.stepsKey(steps);
@@ -8807,7 +8810,7 @@ export class Editor {
     const again = !!c && c.version === this.doc.version && c.key === key;
     const fitted = again ? !c!.fitted : false;
     const same = prefsOf(this.doc).sameLength;
-    const left: PlanExtra = { held: false };
+    const left: PlanExtra = { held: false, only };
     const plan = planCleanUp(this.doc, m, steps, fitted ? { sameLength: !same, fit: true } : undefined, left);
     this.reactionHeld = !!left.held;
     // (never a structure moved inside another one's repeat brackets, or an empty pair: it would be another compound)
@@ -8822,8 +8825,8 @@ export class Editor {
   }
 
   /** Does a step Clean Up Reaction would lay out (the selected ones, else all) have a structure in it (what Lock Structures holds)? */
-  reactionHoldsStructures(): boolean {
-    return cleanUpMovesStructures(this.doc, this.fullMeasure(), this.selectedSteps());
+  reactionHoldsStructures(only?: SchemeParts): boolean {
+    return cleanUpMovesStructures(this.doc, this.fullMeasure(), this.selectedSteps(), this.heldOrAny, only);
   }
 
   /** The last Clean Up Reaction left a step as it is because of a locked figure (what it says when nothing else changed). */
@@ -8898,7 +8901,7 @@ export class Editor {
   arrangeHoldsStructures(): boolean {
     const s = this.sel;
     const { nodes, links } = readScheme(this.doc, this.fullMeasure(), { atoms: s.atoms, captions: s.captions, shapes: s.shapes, arrows: s.arrows });
-    return [...nodes.flatMap((n) => n.items), ...links.flatMap((l) => [...l.above, ...l.below, ...l.inside])].some((it) => it.atoms.length > 0);
+    return [...nodes.flatMap((n) => n.items), ...links.flatMap((l) => [...l.above, ...l.below, ...l.inside])].some((it) => it.atoms.some(this.heldOrAny));
   }
 
   /** The selected structures (any atom of one picks it all), in reading order: the species for a new catalytic cycle. */
@@ -9839,8 +9842,8 @@ export class Editor {
     const beside: Doc[] = [], seen = new Set<number>();
     let read: ReturnType<typeof readRepeats> | undefined;
     if (s.atoms.size && doc.shapes.size > shapes.size) for (const g of keptRepeatGroups(doc)) {
-      if (!g.inner.length || shapes.has(g.label.id) || shapes.has(g.other.id) || seen.has(g.inner[0])) continue;
-      const whole = doc.fragmentOf(g.inner[0]), copy = bracketedCopy(doc, whole, read ??= readRepeats(doc));
+      if (!g.inner.length || shapes.has(g.label.id) || shapes.has(g.other.id) || g.inner.every((id) => seen.has(id) || looseH(doc, id))) continue;
+      const whole = doc.fragmentOf(g.inner.find((id) => !seen.has(id) && !looseH(doc, id))!), copy = bracketedCopy(doc, whole, read ??= readRepeats(doc));
       for (const id of whole) seen.add(id);
       if (copy) beside.push(copy);
     }
@@ -10138,8 +10141,8 @@ export class Editor {
 
   /** Do what a key is bound to. False when it doesn't apply here (the key then does nothing). */
   runAction(action: string, hs: Hit = this.hotspot()): boolean {
-    commandRun(action);
     const { verb, arg } = parseAction(action);
+    commandRun(verb === 'command' ? arg : action);
     switch (verb) {
       case 'label':
       case 'atom':
@@ -10556,6 +10559,10 @@ export class Editor {
     // (a mass is an element's: ²²⁵Ac is no acetyl)
     // (and so with its charge: ⁴⁰Ar⁺ and ¹⁴¹Pr⁺ are the element's ions, not an aryl or a propyl cation)
     const sign = heavy && !heavy.charge && /^([A-Z][a-z]?)([+\-−])$/.exec(text), named = !!heavy?.charge || !!sign && (sign[1] === 'Ar' || NICKNAMES[sign[1]] !== undefined);
+    // (another charge typed is the atom's whole charge, as with its own typed again: O⁻ over a nitride's N³⁻ is O⁻ and not O⁴⁻)
+    // (not a salt's last charge, O-Na+, nor the same label typed again; a hybrid's charge is beside its brackets and stays, and an isotope's ion is given its own below)
+    const typed = named || !was?.charge || was.hybrid || text === was.label ? 0 : labelCharge(text), read = typed ? labelGraph(text, 1) ?? labelGraph(text) : null;
+    if (typed && typed !== was?.charge && (read ? netCharge(read) === typed : /^[A-Z][a-z]?\d*[+\-−–]$/.test(text))) applyCharge(this.doc, id, 0, false, (a, size) => this.openSpot(a, size, true).at);
     this.labelByRule(id, named && sign ? sign[1] : text, asElement || !!heavy);
     // (a circled sign it has takes the new charge, as one set by hand does)
     if (named) applyCharge(this.doc, id, heavy?.charge ?? (sign && sign[2] === '+' ? 1 : -1), false, (a, size) => this.openSpot(a, size, true).at);
@@ -12984,7 +12991,9 @@ export class Editor {
       const g = this.shapeGeometry(t, d.start, d.last, d.shift, d.alt);
       if (g) outlineShape(ctx, { id: 0, ...t.shape, ...g });
     } else if (t.kind === 'fragment') {
-      outlineShape(ctx, { id: 0, kind: 'line', dashed: true, x1: d.start.x, y1: d.start.y, x2: d.last.x, y2: d.last.y });
+      // (as far as it will be drawn: across the structure it breaks, not on over the next)
+      const line = brokenLine(doc, d.start, d.last);
+      outlineShape(ctx, { id: 0, kind: 'line', dashed: true, x1: line.p.x, y1: line.p.y, x2: line.q.x, y2: line.q.y });
       // the bonds that will break
       ctx.save();
       ctx.lineWidth = Math.max(ctx.lineWidth, 3 / this.r.view.scale);

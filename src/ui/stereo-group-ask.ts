@@ -87,16 +87,17 @@ export async function askStereoGroups(doc: Doc, src: Doc | Iterable<Atom>, what 
 
 /**
  * Say that the compound labels `texts` (pastedLabelClashes) are already used in this drawing by
- * different compounds: true to paste anyway, false to cancel (also Esc). Nothing asked for none.
+ * different compounds: true to paste (or insert, or keep what was drawn) anyway, false to cancel (also Esc). Nothing asked for none.
  */
 export async function askLabelClash(texts: string[], what = 'pasted'): Promise<boolean> {
   if (!texts.length) return true;
   if (!labelsWarned()) return true;
+  const verb = what === 'pasted' ? 'Paste' : what === 'kept' ? 'Keep' : 'Insert';
   const one = texts.length === 1, mode = pasteQuestions.mode(), here = mode === 'document' || mode === 'sheet' || (pasteQuestions.allSlides && (mode === 'slides' || mode === 'design')) ? FILE_WORD[mode] : 'drawing';
   const pick = await askChoice<'paste' | 'cancel'>(
     'Compound Label Already Used',
-    `${one ? `A different compound in this ${here} is already labeled` : `Different compounds in this ${here} already have the labels`} ${listed(texts.map((t) => `“${t}”`))}. ${what === 'pasted' ? 'Paste' : 'Insert'} anyway?`,
-    [{ value: 'paste', label: what === 'pasted' ? 'Paste Anyway' : 'Insert Anyway', primary: true }, { value: 'cancel', label: 'Cancel' }],
+    `${one ? `A different compound in this ${here} is already labeled` : `Different compounds in this ${here} already have the labels`} ${listed(texts.map((t) => `“${t}”`))}. ${verb} ${what === 'kept' ? 'it ' : ''}anyway?`,
+    [{ value: 'paste', label: `${verb} Anyway`, primary: true }, { value: 'cancel', label: 'Cancel' }],
     'cancel',
     `The same compound may share a label; different compounds shouldn’t. ${one ? 'The label' : 'Each label'} can be changed afterward ${mode !== 'document' && mode !== 'sheet' ? 'by double-clicking it, or the structures numbered again with Number Compounds' : 'in the structure: double-click the structure, then its label'}.`,
     forFile((file) => `Don’t ask again for this ${file}`, () => remember({ labels: false })),

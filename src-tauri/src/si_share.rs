@@ -82,7 +82,11 @@ fn files_in(dir: &Path) -> Result<Vec<(String, String)>, String> {
     for x in list {
         let x = x.map_err(unread)?;
         // (one that goes while the folder is read, or a link, is not one of these)
-        let Ok(m) = x.metadata() else { continue };
+        let m = match x.metadata() {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(unread(e)),
+        };
         if let (true, Ok(name)) = (m.is_file(), x.file_name().into_string()) {
             out.push((name, stamp(&m)));
         }
@@ -192,6 +196,16 @@ fn replace(project: &Path, over: Option<&str>, bytes: &[u8], before: impl FnOnce
 
 /// Move a second version of the project into the Changes folder, under a name that is free there.
 fn put_away(project: &Path, rest: &str) -> Result<(), String> {
+    put_away_by(project, rest, crate::folders::rename_new_retrying)
+}
+
+/// Whether a rename that replaces nothing failed because this disk has none: EINVAL, ENOSYS or ENOTSUP (45 on macOS, 95 on Linux).
+fn cannot_refuse(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported) || (cfg!(unix) && matches!(e.raw_os_error(), Some(22 | 38 | 45 | 95)))
+}
+
+/// `put_away` with the rename that replaces nothing given, so the tests can make it fail.
+fn put_away_by(project: &Path, rest: &str, rename_new: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), String> {
     let (from, dir) = (copy_at(project, rest)?, changes_of(project)?);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not make the folder {}: {e}", dir.display()))?;
     let stem = format!("{}{rest}", stem_of(project)?);
@@ -200,7 +214,11 @@ fn put_away(project: &Path, rest: &str) -> Result<(), String> {
         if std::fs::symlink_metadata(&to).is_ok() {
             continue;
         }
-        match crate::folders::rename_new_retrying(&from, &to) {
+        // (a disk without such a rename, as some network folders are: the name is taken first, then renamed over)
+        let moved = rename_new(&from, &to).or_else(|e| {
+            if cannot_refuse(&e) { crate::rename_onto_held_name(&from, &to, crate::folders::rename_retrying) } else { Err(e) }
+        });
+        match moved {
             Ok(()) => return Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(format!("Could not move {}: {e}", from.display())),
@@ -421,6 +439,25 @@ mod tests {
         assert!(put_away(&p, "-LAPTOP").is_err());
         assert!(put_away(&p, "").is_err());
         assert!(put_away(&p, "/../x").is_err());
+    }
+
+    #[test]
+    fn a_version_is_put_away_on_a_disk_that_cannot_refuse_a_taken_name() {
+        let d = Dir::new("away-any-disk");
+        let p = d.project();
+        // (what such a disk answers: renameat2's EINVAL, or ENOTSUP)
+        let no_flag = |_: &Path, _: &Path| -> std::io::Result<()> { Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)) };
+        for text in ["one", "two"] {
+            std::fs::write(d.0.join("My SI-LAPTOP.chemsi"), text).unwrap();
+            put_away_by(&p, "-LAPTOP", no_flag).unwrap();
+            assert!(!d.0.join("My SI-LAPTOP.chemsi").exists());
+        }
+        let c = changes_of(&p).unwrap();
+        assert_eq!(std::fs::read(c.join("My SI-LAPTOP.chemsi")).unwrap(), b"one");
+        assert_eq!(std::fs::read(c.join("My SI-LAPTOP (2).chemsi")).unwrap(), b"two");
+        // (nothing there to move: no empty file is left)
+        assert!(put_away_by(&p, "-LAPTOP", no_flag).is_err());
+        assert!(!c.join("My SI-LAPTOP (3).chemsi").exists());
     }
 
     #[test]
