@@ -8959,6 +8959,12 @@ export function fitDocColumns(t: TableData, f: DocFile, textW: number): TableDat
     });
     return Math.ceil(w);
   });
+  // (a merged cell wider than its columns widens them all alike; those over the fewest columns first)
+  const merged = t.rows.flatMap((row, r) => row.flatMap((_c, c) => { const n = isCovered(t, r, c) ? 1 : Math.min(spanOf(t, r, c), cols.length - c); return n > 1 ? [{ r, c, n }] : []; })).sort((a, b) => a.n - b.n);
+  for (const { r, c, n } of merged) {
+    const more = f.layouter.naturalCellWidth(f.t, t, r, c) - cols.slice(c, c + n).reduce((a, b) => a + b, 0);
+    if (more > 0) for (let k = c; k < c + n; k++) cols[k] += Math.ceil(more / n);
+  }
   const total = cols.reduce((a, b) => a + b, 0);
   return { ...t, cols: total > textW ? cols.map((w) => (w * textW) / total) : cols };
 }

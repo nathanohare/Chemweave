@@ -2,6 +2,8 @@
 // Chinese), as Word's Phonetic Guide makes them. Documents here have none, so a file's text is read without its guides:
 // the characters under them are text like any other.
 
+import { mathText } from '../document/math';
+import { eqFieldTex } from './eq-field';
 import { pushAll } from './min-max';
 
 /** Said when phonetic guides are left out of a file opened. */
@@ -126,7 +128,15 @@ function splitRun(run: Element, room: { left: number }): Node[] {
 }
 
 /** What an EQ field that lays characters over one another shows: the text under a guide, what a sign is drawn round, or all of it. */
-export interface Overlaid { text: string; note: string }
+export interface Overlaid {
+  text: string;
+  /** Said when it is read; '' where nothing of the field is lost. */
+  note: string;
+  /** The text in its parts, where it is an index under a charge: each lowered or raised. */
+  parts?: { text: string; at: 'do' | 'up' }[];
+  /** The equation it shows, as LaTeX, where it is more than text. */
+  tex?: string;
+}
 
 /** The signs Word's Enclose Characters draws round a character: circles, squares, triangles and diamonds. */
 const ENCLOSING = /^[○〇◯□△▲◇]$/u;
@@ -169,12 +179,29 @@ export function overlaidText(inst: string): Overlaid | null {
   const all = read as { text: string; at: string }[], last = all[all.length - 1];
   if (all.length === 2 && ENCLOSING.test(all[0].text.trim())) return { text: last.text, note: ENCLOSED_NOTE };
   if (guided && all.length === 2 && all[0].at === 'up') return { text: last.text, note: GUIDES_NOTE };
-  return { text: ['', 'do', 'up'].flatMap((at) => all.filter((x) => x.at === at)).map((x) => x.text).join(''), note: LAID_OVER_NOTE };
+  const inOrder = ['', 'do', 'up'].flatMap((at) => all.filter((x) => x.at === at)), text = inOrder.map((x) => x.text).join('');
+  // (a raised and a lowered part and nothing else: a subscript and a superscript)
+  const scripts = all.every((x) => x.at) && inOrder[0].at !== inOrder[inOrder.length - 1].at;
+  return { text, note: LAID_OVER_NOTE, ...(scripts ? { parts: inOrder.map((x) => ({ text: x.text, at: x.at as 'do' | 'up' })) } : {}) };
 }
 
-/** What a field with this instruction and no result shows instead (overlaidText), or for any other EQ field nothing but a note that it was left out; null for other fields. */
+/** What a field with this instruction and no result shows instead: text (overlaidText), or for any other EQ field its equation, or nothing but a note that it was left out where it can't be read; null for other fields. */
 export function equationText(inst: string): Overlaid | null {
-  return overlaidText(inst) ?? (/^\s*EQ\s/i.test(inst) ? { text: '', note: EQUATION_NOTE } : null);
+  const over = overlaidText(inst);
+  if (over || !/^\s*EQ\s/i.test(inst)) return over;
+  const tex = eqFieldTex(inst);
+  return { text: '', note: tex ? '' : EQUATION_NOTE, ...(tex ? { tex } : {}) };
+}
+
+/** The text an EQ field shows where it can be shown as text only: overlaidText's, or its equation in one line. */
+export function shownOfEq(inst: string): Overlaid | null {
+  const got = equationText(inst);
+  return got?.tex !== undefined ? { text: mathText(got.tex), note: '' } : got?.text ? got : null;
+}
+
+/** What an EQ field in another EQ field's instruction is there: its own switches, or the text of one that lays characters over one another, whose brackets, commas and backslashes are text. */
+export function eqWithin(inst: string, got: Overlaid): string {
+  return got.tex !== undefined ? inst.replace(/^\s*EQ\s+/i, '').trimEnd() : got.text.replace(/[\\(),;]/g, '\\$&');
 }
 
 /** Where a field's instruction goes on after white space and the switches any field can have (\* MERGEFORMAT, \* "Font:MS Mincho"). */
@@ -213,7 +240,7 @@ const SHOWS = ['sym', 'drawing', 'pict', 'object'];
  */
 export function withOverlaidText(doc: Document): void {
   for (const el of elementsNamed(doc, 'fldSimple')) {
-    const got = overlaidText(el.getAttributeNS(el.namespaceURI, 'instr') ?? '');
+    const got = shownOfEq(el.getAttributeNS(el.namespaceURI, 'instr') ?? '');
     // (a result of nothing but spaces is none, as docx-read has it; one with a field in it is that field's)
     if (!got || ['fldSimple', 'tab', 'br', ...SHOWS].some((n) => el.getElementsByTagNameNS('*', n).length) || (el.textContent ?? '').trim()) continue;
     for (const blank of Array.from(el.getElementsByTagNameNS('*', 't'))) blank.textContent = '';
@@ -235,7 +262,7 @@ export function withOverlaidText(doc: Document): void {
     else if (type === 'separate') { if (top) top.inCode = false; } else if (type === 'end' && top) {
       open.pop();
       const outer = open[open.length - 1];
-      const got = !top.shown && !outer?.inCode && top.code.length ? overlaidText(top.code.map((c) => c.textContent ?? '').join('')) : null;
+      const got = !top.shown && !outer?.inCode && top.code.length ? shownOfEq(top.code.map((c) => c.textContent ?? '').join('')) : null;
       if (got) {
         const t = doc.createElementNS(top.code[0].namespaceURI, 'w:t');
         t.textContent = got.text;
