@@ -81,7 +81,7 @@ describe('HRMS reports: the calculated m/z is never the Found value', () => {
   });
   it('ordinary peak lists fill in a value equal to the calculated one', async () => {
     for (const [text, name] of [[`${c}    900\n167.0896    90\n`, 'a.txt'], [`${c},1.2E6\n167.0896,1.2E5\n`, 'a.csv'], [`m/z;I\n${c};900\n`, 'a.csv'], [`Mass    RA\n${c}    100\n`, 'a.txt'], [`m/z    Rel. Int.\n${c}    100\n`, 'a.txt'], [`m/z    %\n${c}    100\n`, 'a.txt'], [`m/z,Formula,ppm\n${c},C9H12NO2,0.2\n`, 'a.csv'], [`${c},1.00\n167.0896,0.10\n168.0921,0.01\n`, 'a.csv'], [`m/z ${c} (100%)\n`, 'a.txt']]) expect(await filled(text, name), JSON.stringify(text)).toBe(c);
-    // (a value written with a 0 at its end is not one with fewer decimals)
+    // (a value written with a 0 at its end is not one with fewer decimals; no source needed: a made-up measured value, 2 ppm below the calculated one)
     expect(await filled('[M+H]+ 166.0860\n')).toBe('166.0860');
   });
   it('a second column of nearly equal masses with more to its name does not hide the "m/z"', async () => {
