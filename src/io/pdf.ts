@@ -586,7 +586,7 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
       return { v: `${num(k.r / 255)} ${num(k.g / 255)} ${num(k.b / 255)}`, a: k.a };
     };
     // what an item is cut off by (a table row of exact height), inside its own q … Q
-    const clipOps = (c: ClipBox | undefined) => { if (c) ops.push(`${num(c.x1)} ${num(c.y1)} ${num(c.x2 - c.x1)} ${num(c.y2 - c.y1)} re W n`); };
+    const clipOps = (c: ClipBox | undefined) => { if (c?.turned) ops.push(`${c.turned.map((p, i) => `${num(p.x)} ${num(p.y)} ${i ? 'l' : 'm'}`).join(' ')} h W n`); else if (c) ops.push(`${num(c.x1)} ${num(c.y1)} ${num(c.x2 - c.x1)} ${num(c.y2 - c.y1)} re W n`); };
     for (const it of page.items) {
       if (it.kind === 'path') {
         if (!it.segs.some((s) => s.k !== 'M')) continue;

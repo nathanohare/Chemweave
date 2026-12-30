@@ -3,6 +3,7 @@
 // person's AI model, or asks to download the first), then opens the review screen.
 
 import { ask } from './ask';
+import { pictureKeeper } from './kept-pictures';
 import { openReview, pixelsPng, type FoundPicture } from './import-review';
 import { pickDrawings, type PagePreview } from './import-pick';
 import { canReadHere, cancelPack, downloadPack, localReader, packReady, readWithAi, PACK_MB, type ReadResult } from '../recognise/reader';
@@ -267,12 +268,12 @@ export function pastedPictureToRead(p: Pasted | null): { bytes: Uint8Array; mime
 /** File > Import > Import Structures from Picture (or Paste Picture as Structure): the pictures read, and the review screen. */
 export async function importPictureFiles(host: ImportHost, pics: PictureFile[]): Promise<void> {
   if (!pics.length) return;
-  const found: FoundPicture[] = [];
+  const found: FoundPicture[] = [], keep = pictureKeeper();
   host.flash(pics.length === 1 ? 'Reading the picture…' : 'Reading the pictures…');
   for (const p of pics) {
     const px = await picturePixels(p);
     if (px === 'too large') host.flash(`${p.name} is too large to read as it is cropped; crop it closer to the drawing.`);
-    else if (px) found.push({ where: p.name, pixels: px });
+    else if (px) found.push({ where: p.name, pixels: await keep(px) });
     else if (p.mime === 'image/x-emf') host.flash(`${p.name} is a Windows metafile (EMF) whose drawing can't be shown here. Save or copy it as a PNG picture and try again.`, 8000);
     else host.flash(`${p.name} can't be read as a picture.`);
   }
@@ -329,7 +330,7 @@ export async function pdfDrawings(bytes: Uint8Array, pick: (pages: number) => Pr
     const pdf = await task.promise;
     const range = pdf.numPages > 1 ? await pick(pdf.numPages) : [1, 1] as [number, number];
     if (!range) return null;
-    const found: FoundPicture[] = [];
+    const found: FoundPicture[] = [], keep = pictureKeeper();
     const leftOut: number[] = [];
     for (let n = range[0]; n <= range[1]; n++) {
       progress(`Looking for structures on page ${n} of ${range[1]}…`);
@@ -356,12 +357,12 @@ export async function pdfDrawings(bytes: Uint8Array, pick: (pages: number) => Pr
       const w = canvas.width, h = canvas.height;
       const ink = pageInkOf(ctx.getImageData(0, 0, w, h), gap);
       const boxes = findDrawings(ink, w, h, prose, gap, labels);
-      boxes.forEach((b, k) => {
+      for (const [k, b] of boxes.entries()) {
         const pad = 6;
         const x = Math.max(0, b.x - pad), y = Math.max(0, b.y - pad), bw = Math.min(w - x, b.w + 2 * pad), bh = Math.min(h - y, b.h + 2 * pad);
         const d = ctx.getImageData(x, y, bw, bh);
-        found.push({ where: boxes.length > 1 ? `Page ${n}, ${k + 1}` : `Page ${n}`, pixels: whitePaper({ width: d.width, height: d.height, data: d.data }), page: n, box: { x, y, w: bw, h: bh } });
-      });
+        found.push({ where: boxes.length > 1 ? `Page ${n}, ${k + 1}` : `Page ${n}`, pixels: await keep(whitePaper({ width: d.width, height: d.height, data: d.data })), page: n, box: { x, y, w: bw, h: bh } });
+      }
       if (boxes.length) pages.push({ n, url: await pagePicture(canvas), width: w, height: h });
       page.cleanup();
     }

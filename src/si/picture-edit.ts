@@ -130,7 +130,7 @@ const num = (s: string): number => Number.parseFloat(s);
 /** CSS's pixels in an SVG length (its user units when it has no view box); NaN for a percentage. */
 const PX: Record<string, number> = { '': 1, px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6 };
 function px(v: string): number {
-  const m = /^\s*([-+]?[\d.]+(?:[eE][-+]?\d+)?)\s*([a-z%]*)\s*$/i.exec(v);
+  const m = /^([-+]?[\d.]+(?:[eE][-+]?\d+)?)\s*([a-z%]*)$/i.exec(v.trim());
   const k = m ? PX[m[2].toLowerCase()] : undefined;
   return m && k ? Number(m[1]) * k : NaN;
 }
@@ -237,7 +237,7 @@ export function editSvg(text: string, e: PictureEdit): string | null {
   // percentages and stretching inside it work as before)
   const pAR = attr('preserveAspectRatio');
   let root = tag.replace(/\s(width|height|viewBox|preserveAspectRatio)\s*=\s*(["']).*?\2/gi, '');
-  root = root.replace(/\s*\/?>$/, '') + `${nw ? ` width="${nw}"` : ''}${nh ? ` height="${nh}"` : ''} viewBox="${fmt(cut.x)} ${fmt(cut.y)} ${fmt(cut.w)} ${fmt(cut.h)}">`;
+  root = root.slice(0, root.endsWith('/>') ? -2 : -1).trimEnd() + `${nw ? ` width="${nw}"` : ''}${nh ? ` height="${nh}"` : ''} viewBox="${fmt(cut.x)} ${fmt(cut.y)} ${fmt(cut.w)} ${fmt(cut.h)}">`;
   const inner = `<svg x="0" y="0" width="${fmt(box.w)}" height="${fmt(box.h)}"${hasVb ? ` viewBox="${vbAttr}"` : ''}${pAR ? ` preserveAspectRatio="${pAR}"` : ''} overflow="visible">`;
   const g = `<g transform="matrix(${o.m.map(fmt).join(' ')})">`;
   return text.slice(0, open.index) + root + g + inner + text.slice(open.index + tag.length, close) + '</svg></g>' + text.slice(close);
