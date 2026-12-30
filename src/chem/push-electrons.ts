@@ -308,24 +308,25 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
 
   // bonds: whole numbers of pairs, none below nothing, none past a triple bond
   const arrowsAt = (ids: number[]) => steps.filter((s) => [s.from, s.to].some((e) => endAtoms(doc, e).some((id) => ids.includes(id)))).map((s) => s.arrow);
-  // (an arrow into or out of a bond that can't be read moves nothing in the counts, neither there nor at its other end)
-  const unread = (kk: string): void => {
-    for (const s of steps) {
-      const goal = goals.get(s)!, out = s.from.kind === 'atom' ? null : key(...pairOf(doc, s.from)), into = 'atom' in goal ? null : key(goal.bond[0], goal.bond[1]);
-      if ((out === kk) === (into === kk)) continue;
-      if (into === kk) { if (s.from.kind === 'atom') bump(dn, s.from.id, s.k); else bump(de, out!, s.k); } else if ('atom' in goal) bump(dn, goal.atom, -s.k); else bump(de, into!, -s.k);
-    }
-    for (const [id, n] of dn) if (!n) dn.delete(id);
-    de.delete(kk);
-  };
-  // (those first, before the bonds they leave their mark on are counted)
-  for (const [kk, d] of [...de]) {
+  // (the bonds that can't be read first: an arrow into or out of one moves nothing in the counts, neither there nor at its other end)
+  const unread = new Set<string>();
+  for (const [kk, d] of de) {
     if (!d) continue;
     const [a1, a2] = unkey(kk), b = doc.bondBetween(a1, a2);
     if (!b || (b.order !== 1.5 && !outsideValence(b) && b.display !== 'dative')) continue;
+    unread.add(kk);
     say('error', b.order === 1.5 ? 'Arrows can\'t be read around an aromatic ring drawn with a circle or dashed bonds. Draw it with alternating single and double bonds.'
       : 'Arrows into or out of a partial, dative, hydrogen or ionic bond can\'t be read.', { arrows: arrowsAt([a1, a2]), atoms: [a1, a2], bonds: [b.id] });
-    unread(kk);
+  }
+  if (unread.size) {
+    for (const s of steps) {
+      const goal = goals.get(s)!, out = s.from.kind === 'atom' ? null : key(...pairOf(doc, s.from)), into = 'atom' in goal ? null : key(goal.bond[0], goal.bond[1]);
+      if (!(out && unread.has(out)) && !(into && unread.has(into))) continue;
+      if (s.from.kind === 'atom') bump(dn, s.from.id, s.k); else bump(de, out!, s.k);
+      if ('atom' in goal) bump(dn, goal.atom, -s.k); else bump(de, into!, -s.k);
+    }
+    for (const [id, n] of dn) if (!n) dn.delete(id);
+    for (const kk of unread) de.delete(kk);
   }
   for (const [kk, d] of de) {
     if (!d) continue;

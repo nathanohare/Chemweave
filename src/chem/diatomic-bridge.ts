@@ -110,9 +110,10 @@ export function laterCentre({ graph, at, later }: LabelBridge): number | undefin
   const on = (k: number) => graph.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ order: b.order, k: b.a === k ? b.b : b.a, to: graph.atoms[b.a === k ? b.b : b.a] })).filter((x) => x.to.z !== 1 || !!x.to.iso);
   const first = on(0), told = (k: number) => { const said = on(k).map((x) => groupText(graph, k, x.k, x.order)); return new Set(said).size === said.length; };
   if (!at || on(at).length !== 2 || !told(at)) return undefined;
-  // (a carbon with a double bond and a nitrogen with three bonds hold no configuration of their own)
-  if ((graph.atoms[at].z === 6 && on(at).some((x) => x.order !== 1)) || (graph.atoms[at].z === 7 && !graph.atoms[at].charge)) return undefined;
-  return later || first.length < 2 || (graph.atoms[0].z === 6 && first.some((x) => x.order !== 1)) || !told(0) ? at : undefined;
+  // (a carbon with a double bond, a nitrogen with three bonds and a flat boron hold no configuration of their own)
+  const flat = (k: number): boolean => { const { z, charge } = graph.atoms[k]; return z === 6 ? on(k).some((x) => x.order !== 1) : (z === 7 || z === 5) && !charge; };
+  if (flat(at)) return undefined;
+  return later || first.length < 2 || flat(0) || !told(0) ? at : undefined;
 }
 
 /** Whether an atom's R or S is that of a later atom of its label. */

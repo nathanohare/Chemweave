@@ -1520,7 +1520,7 @@ export function cleanUpArrow(doc: Doc, m: Measure, r: Pick<Arrow, 'tail' | 'head
   let to = drawnEnd(doc, m, r, 'head');
   if (sameEnd(from, to)) to = { kind: 'point', p: r.head };
   if (from.kind === 'point' && to.kind === 'point') return freeArc(doc, m, r);
-  return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id, lineWidth: r.lineWidth || doc.style.lineWidth, ...(addPair ? { addPair, fishhook: halfHead(r) } : halfHead(r) ? { fishhook: true } : {}) });
+  return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id, lineWidth: r.lineWidth || doc.style.lineWidth, fishhook: halfHead(r), ...(addPair ? { addPair } : {}) });
 }
 
 /**

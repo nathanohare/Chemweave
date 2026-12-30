@@ -8,7 +8,7 @@ import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Doc, type Shape } from '../src/model';
 import { laterCentre, labelBridge } from '../src/chem/diatomic-bridge';
-import { handStart, pushArrow } from '../src/chem/mechanism';
+import { cleanUpArrow, handStart, pushArrow } from '../src/chem/mechanism';
 import { readPushes } from '../src/chem/push-electrons';
 import { plainMeasure } from '../src/chem/reaction';
 import { parseRxn } from '../src/chem/reaction-io';
@@ -19,7 +19,7 @@ import { allWarnings } from '../src/si/checks';
 import { adductDisplay, molFacts, type MolFacts } from '../src/si/chem';
 import { MemoryFolder } from '../src/si/folder';
 import { chargeRuns } from '../src/si/format';
-import { isContent } from '../src/si/merge/items';
+import { isContent, itemsOf } from '../src/si/merge/items';
 import { sameDr } from '../src/si/ms-check';
 import { fillSentence } from '../src/si/procedures';
 import { SiProject, STRUCTURE_FILE, valuesOf, type SiCompound } from '../src/si/project';
@@ -89,8 +89,8 @@ describe('labels', () => {
       return laterCentre(link!);
     };
     // no source needed: a stereocenter has four different groups on single bonds
-    for (const label of ['CH2C(O)', 'CH2C(=O)', 'CMe2C(O)', 'CH2NMe']) expect(centre(label), label).toBeUndefined();
-    expect(centre('CH2CH(OH)')).toBeDefined();
+    for (const label of ['CH2C(O)', 'CH2C(=O)', 'CMe2C(O)', 'CH2NMe', 'CH2B(OH)']) expect(centre(label), label).toBeUndefined();
+    for (const label of ['CH2CH(OH)', 'NMeCH(OH)']) expect(centre(label), label).toBeDefined();
   });
 });
 
@@ -106,6 +106,19 @@ describe('curved arrows', () => {
     expect(ends(false)).toEqual([]);
     const from = (fishhook: boolean) => pushArrow(doc, plainMeasure(doc), { kind: 'atom', id: n }, { kind: 'atom', id: c }, { fishhook })!.tail;
     expect(from(false)).not.toEqual(from(true));
+    // (nor does Clean Up Arrow put it back there)
+    const { tail, head, sweep } = pushArrow(doc, plainMeasure(doc), { kind: 'atom', id: n }, { kind: 'atom', id: c }, { fishhook: false })!;
+    const tidy = (headStyle: 'full' | 'halfLeft') => cleanUpArrow(doc, plainMeasure(doc), { tail, head, sweep, headStyle })!.tail;
+    expect(tidy('full')).not.toEqual(tidy('halfLeft'));
+  });
+
+  it('an arrow between two bonds that can’t be read gives only their messages', () => {
+    const { doc, ids } = build(Array.from({ length: 6 }, (_, k): A => [Math.cos(k * Math.PI / 3), Math.sin(k * Math.PI / 3)]), Array.from({ length: 6 }, (_, k): B => [k, (k + 1) % 6, 1.5]));
+    const m = plainMeasure(doc), bond = (k: number) => ({ kind: 'bond' as const, id: doc.bondBetween(ids[k], ids[k + 1])!.id }), p = pushArrow(doc, m, bond(0), bond(1))!;
+    const r = doc.edit('Arrow', () => doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5, tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}) } as never));
+    const said = readPushes(doc, m, [r]).issues.map((i) => i.text);
+    expect(said.length).toBeGreaterThan(0);
+    expect(said.filter((t) => !t.startsWith('Arrows can\'t be read around an aromatic ring'))).toEqual([]);
   });
 
   it('a bond that can’t be read gives one message, not a second one about its atoms', () => {
@@ -138,6 +151,9 @@ describe('resonance practice', () => {
     const { doc } = build([[0, 0, 16, { charge: 2 }], [-1, 0], [1, 0, 8, { charge: -1 }], [0, 1, 8, { charge: -1 }], [0, -1, 8, { charge: -1 }]], [[0, 1], [0, 2], [0, 3], [0, 4]]);
     const equal = JSON.stringify(res(doc)).match(/[^"]*contribute equally[^"]*/g) ?? [];
     expect(equal.length).toBeGreaterThan(0);
+    // sulfate with two S=O, no structure with an octet beside it
+    const { doc: sulfate } = build([[0, 0, 16], [-1, 0, 8, { charge: -1 }], [1, 0, 8, { charge: -1 }], [0, 1, 8], [0, -1, 8]], [[0, 1], [0, 2], [0, 3, 2], [0, 4, 2]]);
+    equal.push(...(JSON.stringify(res(sulfate)).match(/[^"]*contribute equally[^"]*/g) ?? ['none']));
     expect(equal.filter((t) => !t.includes('more than an octet on phosphorus or sulfur'))).toEqual([]);
     const { doc: ion } = build([[0, 0], [0.87, -0.5], [0.87, -1.5, 8], [1.73, 0, 8, { charge: -1 }]], [[0, 1], [1, 2, 2], [1, 3]]);
     expect(JSON.stringify(res(ion))).not.toContain('more than an octet on');
@@ -164,10 +180,10 @@ describe('SI Project', () => {
     };
     // no source needed: methyl benzoate has six kinds of carbon and eight hydrogens; two signals and 2 H are too few of either
     const c13 = '(101 MHz, CDCl3) δ 133.0, 52.1.', h1 = '(400 MHz, CDCl3) δ 7.55 (d, J = 90.0 Hz, 1H), 3.90 (s, 1H).';
-    for (const n of ['13C', '13C{1H}', '13C NMR']) expect(said(n, `13C NMR ${c13}`), n).not.toEqual([]);
+    for (const n of ['13C', '13C{1H}', '13C NMR', '13C-NMR', '¹³C{¹H}{¹⁹F}', '13C (101 MHz)', '13C APT']) expect(said(n, `13C NMR ${c13}`), n).not.toEqual([]);
     expect(said('1H', `1H NMR ${h1}`).length).toBeGreaterThan(1);
     expect(said('13C DEPT-135', `13C DEPT-135 ${c13}`)).toEqual([]);
-    expect(said('1H-13C HSQC', `1H-13C HSQC ${h1}`)).toEqual([]);
+    for (const n of ['1H-13C HSQC', '1H-1H COSY', '1H,13C 2D']) expect(said(n, `${n} ${h1}`), n).toEqual([]);
   });
 
   it('an ion’s charge typed raised is shown as one typed plain', () => {
@@ -202,6 +218,7 @@ describe('SI Project', () => {
     for (const path of ['compounds/.git/config', '.history/x.json', 'a/~$notes.docx']) expect(isContent(path.replace(/\//g, '\\')), path).toBe(isContent(path));
     expect(isContent('compounds\\.git\\config')).toBe(false);
     expect(isContent('compounds/c-1/compound.json')).toBe(true);
+    expect(itemsOf(new Map([['notes\\.git\\config', new TextEncoder().encode('x')]])).items.size).toBe(0);
   });
 
   it('a change that arrives while the project file is saved is taken at the next look', async () => {
