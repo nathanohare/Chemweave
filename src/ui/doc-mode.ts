@@ -320,17 +320,17 @@ const BOX_COMMANDS = /^(format-painter$|thesaurus$|(insert|remove|open)-link$|in
 const HF_COMMANDS = /^(hf-(?!picture$|close$)|numbers-|page-number-format$)/;
 
 /** Commands that, with table cells chosen by dragging across them, change the text of every one of them. */
-const BLOCK_COMMANDS = /^(doc-(align-|justify$|bold$|italic$|underline$|strike$|small-caps$|all-caps$|sub$|sup$|formula$|stereo-italic$|raise-charges$|highlight$|bullets$|numbering$|indent$|outdent$)|case-|change-case$|clear-(char-)?formatting$|line-|font-(bigger|smaller)$)/;
+const BLOCK_COMMANDS = /^(doc-(align-|justify$|bold$|italic$|underline$|strike$|small-caps$|all-caps$|sub$|sup$|formula$|stereo-italic$|raise-charges$|highlight$|bullets$|numbering$|indent$|outdent$)|case-|change-case$|clear-(char-)?formatting$|line-|font-(bigger|smaller)$|bulletlib-|multilevel-)/;
 
 /** Commands that, in a table cell, work there too (others leave the cell first). */
-const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|doc-property$|insert-equation$|edit-equation$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|zotero-cite$|mark-entry$|mark-citation$|spelling-grammar$|para-sort$)/;
+const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|doc-property$|insert-equation$|edit-equation$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|zotero-cite$|insert-form-|mark-entry$|mark-citation$|spelling-grammar$|para-sort$)/;
 
 /**
  * Commands that put a number, field, reference or citation into the text, and what they put there:
  * a table cell takes any of them, a text box or note what BOX_TAKES says (in a header, a field; the
  * others leave it first).
  */
-const TEXT_INSERTS = new Map([['compound-number', 'seq'], ['si-compound', 'seq'], ['cross-reference', 'ref'], ['insert-citation', 'cite'], ['si-reference', 'si'], ['insert-field', 'field'], ['doc-property', 'field'], ['insert-date', 'field']]);
+const TEXT_INSERTS = new Map([['insert-equation', 'math'], ['compound-number', 'seq'], ['si-compound', 'seq'], ['cross-reference', 'ref'], ['insert-citation', 'cite'], ['si-reference', 'si'], ['insert-field', 'field'], ['doc-property', 'field'], ['insert-date', 'field']]);
 
 /** Commands that work on the marks of the paragraph typed in, in a table cell, a text box or a note (not a header or footer, whose marks are not listed). */
 const MARK_COMMANDS = /^mark-(entry|citation)$/;
@@ -421,6 +421,7 @@ const NOTHING_TO_PASTE = 'There is nothing to paste here.';
 /** The commands that set a paragraph's style or level, or fold a heading: for the document's own text. */
 const STYLE_COMMANDS = /^(style-(id:|normal$|title$|h\d$|caption$)|outline-(promote|demote|heading1|body|up|down|expand|collapse)$)/;
 const SORT_IN_BOX = 'Sort is for the text of the document and its tables: click there first (not inside a text box, note, header or footer)';
+const LINES_IN_BOX = 'Line numbers and hyphenation are for the text of the document: click it first (not inside a table cell, text box, note, header or footer)';
 const STYLE_IN_BOX = 'Styles and levels are for the text of the document: click it first (not inside a table cell, text box or note)';
 
 /** Where an offset in a text is once numbers typed in it were made fields (one character each, however many digits). */
@@ -2323,8 +2324,17 @@ export class DocumentMode {
     return !all && b?.cell && b.id === id && b.cell.r === r && b.cell.c === c ? this.typedOut(got, b.ed) : got;
   }
 
-  /** The wavy underlines of the text and of the tables' cells. */
-  private squiggles(f: DocFile): Pick<Overlay, 'squiggles' | 'cellSquiggles'> {
+  /** The misspelled words and chemistry slips in a text box, footnote or endnote, the word being typed in it left out (`all`: with it). */
+  private boxChecks(id: number, all = false): { spell: [number, number][]; issues: Issue[] } {
+    const f = this.file!, o = f.t.objects[id], b = f.box;
+    if (o?.kind !== 'textbox' && o?.kind !== 'note') return { spell: [], issues: [] };
+    let got = this.cellsSeen.get(o.runs);
+    if (!got) this.cellsSeen.set(o.runs, (got = this.checkText(o.runs)));
+    return !all && b && !b.cell && !b.hf && b.id === id ? this.typedOut(got, b.ed) : got;
+  }
+
+  /** The wavy underlines of the text, of the tables' cells, and of text boxes and notes. */
+  private squiggles(f: DocFile): Pick<Overlay, 'squiggles' | 'cellSquiggles' | 'boxSquiggles'> {
     const squiggles: Overlay['squiggles'] = [], cellSquiggles: NonNullable<Overlay['cellSquiggles']> = [];
     if (!typingPrefs.spelling && typingPrefs.chemCheck === false) return { squiggles };
     const marks = (ch: { spell: [number, number][]; issues: Issue[] }) => [
@@ -2341,7 +2351,9 @@ export class DocumentMode {
         for (const m of marks(this.cellChecks({ id, r, c }))) cellSquiggles.push({ id, r, c, ...m });
       }));
     }
-    return { squiggles, cellSquiggles };
+    const boxSquiggles: NonNullable<Overlay['boxSquiggles']> = [];
+    for (const id of [...f.layout().boxes.keys(), ...f.layout().notes.keys()]) for (const m of marks(this.boxChecks(id))) boxSquiggles.push({ id, ...m });
+    return { squiggles, cellSquiggles, boxSquiggles };
   }
 
   /** The checks of the document's words with those in its tables' cells (flat-text's places), kept while the text is the same. */
@@ -2366,12 +2378,12 @@ export class DocumentMode {
 
   private contextMenu(offset: number, clientX: number, clientY: number, /** The point of the page clicked, with the mouse. */ point?: { x: number; y: number }): boolean {
     this.closeMenu();
-    // (the spelling and chemistry checks are about the document's text or a table cell's, and tracked changes and comments about the document's: not offered in another box's)
+    // (the spelling and chemistry checks are not made in headers and footers, and tracked changes and comments about the document's: not offered in another box's)
     const inBox = !!this.file?.box;
     const b0 = this.file?.box;
     // (the checks first: a word just added to the dictionary, or a setting changed, is seen there)
     const inText = this.checks();
-    const c = b0?.cell ? this.cellChecks({ id: b0.id, ...b0.cell }, true) : b0 ? { spell: [] as [number, number][], issues: [] as Issue[] } : inText;
+    const c = b0?.cell ? this.cellChecks({ id: b0.id, ...b0.cell }, true) : b0?.hf ? { spell: [] as [number, number][], issues: [] as Issue[] } : b0 ? this.boxChecks(b0.id, true) : inText;
     const near = (a: number, b: number) => offset >= a && offset <= b;
     const word = c.spell.find(([a, b]) => near(a, b));
     const issue = c.issues.find((i) => near(i.start, i.end));
@@ -4713,7 +4725,7 @@ export class DocumentMode {
     const edged = edge ? f.t.objects[edge.id] : undefined;
     if (edge && edged?.kind === 'table') {
       const last = edge.c + 1 >= edged.table.cols.length, by = last && this.tableAlign(f, edge.id) === 'center' ? 2 : 1;
-      const [a, b] = columnReach(edged.table, edge.c, this.tableRoom(f, edge.id));
+      const [a, b] = columnReach(edged.table, edge.c, this.tableRoom(f, edge.id), f.layout().tables.get(edge.id)?.indent);
       this.dragging = { kind: 'column', edge, press: e, from: p.x, dx: 0, reach: [a / by, b / by], by, moved: false };
       s.setPointerCapture(e.pointerId);
       return;
@@ -4975,6 +4987,8 @@ export class DocumentMode {
     // (the right edge of a table at the right margin stays there: nothing to drag)
     const o = f.t.objects[edge.id];
     if (o?.kind === 'table' && edge.c + 1 >= o.table.cols.length && this.tableAlign(f, edge.id) === 'right') return null;
+    // (nor the left edge of one that isn't at the left: its place follows from its width)
+    if (edge.c < 0 && /^(right|center)$/.test(this.tableAlign(f, edge.id) ?? '')) return null;
     const over = this.objectAt(e.clientX, e.clientY);
     return over !== null && floatOf(f.t.objects[over]) ? null : edge;
   }
@@ -5015,7 +5029,9 @@ export class DocumentMode {
     const spot = this.cellSpot(), b = f.box;
     const inBox = b && !b.cell && !b.hf ? { id: b.id, anchor: b.ed.anchor, focus: b.ed.focus } : null;
     if (cols.every((w, i) => w === o.table.cols[i])) { this.redraw(); return; }
-    this.setTable(edge.id, { ...o.table, cols }, 'Column Width');
+    // (the left edge: the table is moved in as much as its first column gets narrower, so the other borders stay)
+    const indent = edge.c < 0 ? Math.round(((f.layout().tables.get(edge.id)?.indent ?? 0) + dx) * 100) / 100 : o.table.indent;
+    this.setTable(edge.id, { ...o.table, cols, indent: indent || undefined }, 'Column Width');
     if (inBox) { if (this.startBox(inBox.id)) f.box?.ed.select(inBox.anchor, inBox.focus); } else if (spot?.id === edge.id) f.box?.ed.select(spot.start, spot.end); else this.backToCell(spot);
   }
 
@@ -5952,6 +5968,8 @@ export class DocumentMode {
   cannotRun(cmd: string): string | null | undefined {
     const b = this.file?.box;
     if (cmd === 'para-sort' && b && !b.cell) return SORT_IN_BOX;
+    // (only the document's own lines are numbered and hyphenated)
+    if (b && (cmd === 'linenums-suppress' || cmd === 'hyphen-para')) return LINES_IN_BOX;
     // (Position and Wrap Text: a figure in a cell, header, note or text box stays in its line)
     if (/^(arrange-position|wrap-(square|topBottom|behind|front))$/.test(cmd)) {
       const stays = this.placeRefused();
@@ -7966,21 +7984,21 @@ export class DocumentMode {
    */
   private async insertEquation(): Promise<void> {
     const f = this.file!;
-    const cell = f.box?.cell ? f.box : null;
+    const cell = f.box?.cell || this.boxTakes(f, 'math') ? f.box : null;
     const ed = cell?.ed ?? f.ed;
     const style = ed.typingStyle();
     const font = style.font ?? styleOf(f.t, undefined).font;
     const text0 = ed.text;
     const r0 = paraRange(text0, paraAt(text0, ed.focus));
     const got = await askEquation({ tex: '', display: (!cell && r0.start === r0.end) || /[:：]\s*$/.test(text0.slice(r0.start, ed.focus)), font, ok: 'Insert' });
-    // (the tab, or the cell, was left while the equation was typed)
+    // (the tab, or the cell or box, was left while the equation was typed)
     if (!got || this.file !== f || (cell && f.box !== cell)) return;
     const id = nextObjectId(f.t), was = f.t;
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Insert Equation');
     if (f.t === was) return;
-    // (in a cell, its text joins the step of Undo just made)
+    // (in a cell or text box, its text joins the step of Undo just made)
     f.joinBox(() => this.placeEquation(ed, id, style, got.display));
-    if (cell) { cell.recorded = false; this.cellAgain(); }
+    if (cell) { cell.recorded = false; this.typingAgain(f); }
   }
 
   /** An equation's character put at the caret, or with `display` in a centered paragraph of its own; the caret goes after it. */

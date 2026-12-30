@@ -3,6 +3,7 @@
 import type { Chart } from '../sheet/chart';
 import { SCHEME_ELEMENTS } from '../sheet/themes';
 import { applyColorMods, themeColorHex } from './dml-color';
+import { kids } from './ooxml';
 
 /** How Office changes the six accents each time it has given all of them: how much of the brightness is kept, and what is added, in thousandths of a percent. */
 export const COLOR_TURNS: readonly (readonly number[])[] = [[], [60000], [80000, 20000], [80000], [60000, 40000], [50000]];
@@ -75,4 +76,13 @@ export function chartInTheme(chart: Chart, colors: readonly string[]): Chart {
   const next: Chart = { ...chart, series: chart.series.map((s) => (s.fit ? { ...s, fit: { ...s.fit } } : { ...s })) };
   rethemed(next, theme, undefined, true);
   return JSON.stringify(next) === JSON.stringify(chart) ? chart : next;
+}
+
+/** A chart's own color map (c:clrMapOvr > a:overrideClrMapping), when it has one. */
+export function chartColorMap(doc: Document): Record<string, string> | undefined {
+  const o = kids(kids(doc.documentElement, 'clrMapOvr')[0] ?? null, 'overrideClrMapping')[0];
+  if (!o) return undefined;
+  const map: Record<string, string> = {};
+  for (const a of Array.from(o.attributes)) if (!a.name.includes(':') && a.name !== 'xmlns') map[a.name] = a.value;
+  return Object.keys(map).length ? map : undefined;
 }

@@ -6,7 +6,7 @@
 import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } from './ooxml';
 import { themeSlotHex } from './dml-color';
 import { cappedLabels, chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
-import { rethemed, themeLook } from './chart-theme';
+import { chartColorMap, rethemed, themeLook } from './chart-theme';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, amountsRef, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, cacheCells, MAX_BOX_PADDING, PX_PER_PT, sameBoxData, sizedBox, noteShared, sharedLook, type ChartCache, type SharedChart, type SharedLook } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
@@ -551,15 +551,6 @@ function sourceFormats(chart: Chart, doc: Document): void {
 
 /** What is said on opening of a part of a chart that isn't shown here (readChart's `lost`; the Excel reader lists it with its own). */
 export const chartLostWarning = (what: string): string => `Not shown here in some charts, and left out when the file is saved: ${what}.`;
-
-/** A chart's own color map (c:clrMapOvr > a:overrideClrMapping), when it has one. */
-function chartColorMap(doc: Document): Record<string, string> | undefined {
-  const o = kids(kids(doc.documentElement, 'clrMapOvr')[0] ?? null, 'overrideClrMapping')[0];
-  if (!o) return undefined;
-  const map: Record<string, string> = {};
-  for (const a of Array.from(o.attributes)) if (!a.name.includes(':') && a.name !== 'xmlns') map[a.name] = a.value;
-  return Object.keys(map).length ? map : undefined;
-}
 
 /** A Word or PowerPoint file's theme colours (accent1…, dk1…, hex without #), from the theme part `from` relates to; null without one. */
 export function themeColorsOf(pkg: PackageReader, from: string): Record<string, string> | null {
