@@ -79,7 +79,7 @@ import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { effectsIn } from './pptx-effects';
 import { chartLostWarning, ownChart, readChart, sameAsPart, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, customDash, dmlFraction, opacityOf, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
+import { applyColorMods, customDash, dmlFraction, opacityOf, whollyClear, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
 import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -178,18 +178,16 @@ const MAX_STYLE_LEVELS = 100;
  */
 const MAX_READ_NESTING = 200;
 
-/** Whether the fill of a shape or a line (its a:spPr or a:ln) is a single color or a gradient that is wholly see-through: it shows nothing. */
-function seeThroughFill(el: Element | null): boolean {
-  const one = kid(el, 'solidFill'), stops = one ? [one] : kids(kid(el, 'gradFill', 'gsLst'));
-  return stops.length > 0 && stops.every((s) => !!s.firstElementChild && opacityOf(s.firstElementChild) === 0);
-}
-
 /** The parts of a document that are found by what they are, and the names Word gives them. */
 const USUAL_PARTS: readonly (readonly [type: string, name: string])[] = [
   [DOCX_REL.styles, 'styles.xml'], [DOCX_REL.settings, 'settings.xml'], [DOCX_REL.numbering, 'numbering.xml'], [DOCX_REL.theme, 'theme/theme1.xml'], [DOCX_REL.fontTable, 'fontTable.xml'],
   [DOCX_REL.footnotes, 'footnotes.xml'], [DOCX_REL.endnotes, 'endnotes.xml'], [DOCX_REL.comments, 'comments.xml'], [DOCX_REL.commentsExtended, 'commentsExtended.xml'], [DOCX_REL.commentsIds, 'commentsIds.xml'],
   [DOCX_REL.commentsExtensible, 'commentsExtensible.xml'], [REL.vbaProject, 'vbaProject.bin'],
 ];
+/** The parts the package's own list names, by the names Word gives them. */
+const PACKAGE_PARTS: readonly (readonly [type: string, name: string])[] = [[REL.officeDocument, 'word/document.xml'], [REL.coreProps, 'docProps/core.xml'], [REL.extendedProps, 'docProps/app.xml'], [REL.customProps, 'docProps/custom.xml']];
+/** The largest number line numbers start at or count by: a signed 16-bit whole number, as Word keeps short counts. */
+const MOST_NUMBER = 32767;
 
 const WARN = {
   links: 'Links were kept as plain text.',
@@ -198,6 +196,7 @@ const WARN = {
   damagedSettings: 'The settings of this file were damaged, or nested too deeply to be read, and were left out; the text was read. If the document had an editing restriction (Restrict Editing), it has none now.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
   damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
+  damagedParts: 'The list of the parts of this file was damaged, so its text and properties were found by their usual names.',
   damagedLinks: 'The list of links and pictures of this file, or of a part of it (notes, a header or a footer), was damaged, so those in it were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the text was read.',
@@ -821,7 +820,7 @@ class DocxReader {
 
   /** The reference manager whose bibliography the document has (EndNote, Mendeley, Zotero), or null. */
   bibliographyApp(): CiteManager | null {
-    const main = this.pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
+    const main = this.mainPart();
     const root = this.pkg.xml(main)?.documentElement;
     if (!root) return null;
     // a field's instruction can be split over runs: all of them joined, each field's apart
@@ -837,9 +836,15 @@ class DocxReader {
     return tagged ? 'mendeley-cite' : null;
   }
 
+  /** The document's own part. Where the package's list is damaged, it and the file's properties are found by the names Word gives them. */
+  private mainPart(): string {
+    try { this.pkg.rels(''); } catch { this.pkg.relsAre('', PACKAGE_PARTS); this.warn('damagedParts'); }
+    return this.pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
+  }
+
   read(): { doc: DocText; warnings: string[] } {
     const pkg = this.pkg;
-    this.main = pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
+    this.main = this.mainPart();
     this.part = this.main;
     // (its list of parts and links is damaged: the text is read without the links and pictures, with the styles, settings, notes and comments found by the names Word gives them)
     // (one that lists nothing where such parts are there, or that is not there itself, is damaged too)
@@ -1876,14 +1881,14 @@ class DocxReader {
     return v === 'lowerRoman' || v === 'upperRoman' || v === 'lowerLetter' || v === 'upperLetter' ? v : 'decimal';
   }
 
-  /** A section's line numbers: Word counts its start from 0 (start="4" is numbered from 5). */
+  /** A section's line numbers (at most Word's own largest start, 32,767, in a damaged file): Word counts its start from 0 (start="4" is numbered from 5). */
   private lineNumbersOf(sect: Element | null): LineNumbers | undefined {
     const el = kid(sect, 'lnNumType');
     const by = Number(this.a(el, 'countBy') ?? 0);
     if (!el || !(by >= 1)) return undefined;
     const start = Number(this.a(el, 'start') ?? 0);
     const r = this.a(el, 'restart');
-    const out: LineNumbers = { start: Number.isFinite(start) ? Math.max(0, Math.round(start)) + 1 : 1, countBy: Math.round(by), restart: r === 'continuous' ? 'continuous' : r === 'newSection' ? 'section' : 'page' };
+    const out: LineNumbers = { start: Number.isFinite(start) ? Math.min(MOST_NUMBER, Math.max(0, Math.round(start)) + 1) : 1, countBy: Math.min(MOST_NUMBER, Math.round(by)), restart: r === 'continuous' ? 'continuous' : r === 'newSection' ? 'section' : 'page' };
     const d = this.tw(el, 'distance');
     if (d !== undefined && d > 0) out.distance = round(atMost(d));
     return out;
@@ -4607,7 +4612,7 @@ class DocxReader {
       const fillClr = this.solidFillOf(spPr);
       const grad = gradOf(kid(spPr, 'gradFill'));
       // (its own solid fill with no color that can be read: none, as a freeform's has it, rather than white over what is behind it; said, fillUnread)
-      const fill = seeThroughFill(spPr) ? undefined : fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
+      const fill = whollyClear(spPr) ? undefined : fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
       // (a fill it asks for that can't be read here, its own or its style's: the box comes in unfilled, and that is said)
       if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
       const float = place(look);
@@ -4649,7 +4654,7 @@ class DocxReader {
       // a box in a group (a diagram's, opened as Word has it): its height kept, and its text in
       // the middle when Word has it there, rather than the box shrinking to its text
       if (!geo && inGroup && kid(wsp, 'bodyPr')?.getAttribute('anchor') === 'ctr') geo = 'rect';
-      const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : inGroup ? { h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad && !seeThroughFill(spPr) ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
+      const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : inGroup ? { h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad && !whollyClear(spPr) ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
       this.emitObject(ctx, o, r);
       for (const id of ends) if (this.cmtOpen.delete(id)) this.cmtSide.delete(id); else this.cmtEnds?.add(id);
       // (one that begins in it and ends further on goes on over the text up to there)
@@ -4670,7 +4675,7 @@ class DocxReader {
     const fillClr = this.solidFillOf(spPr);
     const grad = gradOf(kid(spPr, 'gradFill'));
     // (its own solid fill with no color that can be read: none, as in a text box)
-    const fill = seeThroughFill(spPr) ? undefined : fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
+    const fill = whollyClear(spPr) ? undefined : fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
     if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
     const float = place(look);
     // (a box in a group turned other than by half turns stays upright, and one that points a way stays as it was: said)
@@ -4678,7 +4683,7 @@ class DocxReader {
       const flipped = groupTurn ? bareGeo : flippedArrow(bareGeo, own);
       if (flipped === bareGeo) this.warn('upright'); else bareGeo = flipped;
     }
-    this.emitObject(ctx, { kind: 'textbox', geo: bareGeo, runs: [], w: round(shown.w), h: round(shown.h), float, ...(grad && !seeThroughFill(spPr) ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) }, r);
+    this.emitObject(ctx, { kind: 'textbox', geo: bareGeo, runs: [], w: round(shown.w), h: round(shown.h), float, ...(grad && !whollyClear(spPr) ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) }, r);
     return true;
   }
 
@@ -4734,7 +4739,7 @@ class DocxReader {
   /** Whether a shape that is kept came in without the fill it asks for (asksFill): its own solid fill whose color could not be read included. */
   private fillUnread(spPr: Element | null, st: { fillLost: boolean }, fill: string | null | undefined, fillClr: string | null): boolean {
     // (one that is wholly see-through is none)
-    if (seeThroughFill(spPr)) return false;
+    if (whollyClear(spPr)) return false;
     return (!fill && this.asksFill(spPr, st)) || (!fillClr && !kid(spPr, 'noFill') && !!kid(spPr, 'solidFill'));
   }
 
@@ -4752,9 +4757,8 @@ class DocxReader {
     const st = this.shapeStyle(wsp, spPr);
     const ownLine = hasOwnLine(ln);
     // (a wholly see-through one is none, as is such a fill)
-    const clear = seeThroughFill;
-    const clearFill = clear(spPr);
-    const lineClr = ln && (kid(ln, 'noFill') || clear(ln)) ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
+    const clearFill = whollyClear(spPr);
+    const lineClr = ln && (kid(ln, 'noFill') || whollyClear(ln)) ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
     // the fill, when the shape gives none of its own: the shape style's (a:fillRef)
     const styleFill = st.fill;
     // (a fill it asks for, its own or the style's, that can't be read here: said where a shape is left unfilled or gone for it)
