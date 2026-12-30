@@ -12,7 +12,7 @@ import type { CellBlock } from './table-styles';
 import { parseRev, revText } from './revisions';
 import { asLinked, linkedHf, sectionsOf } from './sections';
 import { pushAll } from '../io/min-max';
-import { charStarts } from '../text/clusters';
+import { charStarts, separatorPlaces } from '../text/clusters';
 
 /** What separates the cells in the text: tabs, commas, semicolons, each paragraph its own cell, or another character. */
 export type Separator = 'tab' | 'comma' | 'semicolon' | 'para' | { other: string };
@@ -40,20 +40,9 @@ export const MAX_COLUMNS = 63;
 
 /** A paragraph's runs cut at each separator character (the separators left out), into `most` cells at most: the last one keeps the rest of the text, separators and all. */
 function cutRuns(runs: TextRun[], ch: string, most: number): TextRun[][] {
-  // (é is one character or an e and an accent, however it was typed, the two in different looks too; and an e is not the start of an é)
-  const text = rt.plainText(runs), forms = [...new Set([ch, ch.normalize('NFC'), ch.normalize('NFD')])], out: TextRun[][] = [];
-  const next = forms.map((f) => text.indexOf(f));
-  let from = 0, at = 0;
-  while (out.length < most - 1) {
-    let best = -1;
-    forms.forEach((f, i) => { if (next[i] >= 0 && next[i] < at) next[i] = text.indexOf(f, at); if (next[i] >= 0 && (best < 0 || next[i] < next[best])) best = i; });
-    if (best < 0) break;
-    const place = next[best], end = place + forms[best].length;
-    at = end;
-    if (/^\p{M}/u.test(text.slice(end, end + 2)) && /\p{L}/u.test(ch)) continue;
-    out.push(rt.sliceRuns(runs, from, place));
-    from = end;
-  }
+  const text = rt.plainText(runs), out: TextRun[][] = [];
+  let from = 0;
+  for (const [start, end] of separatorPlaces(text, ch, most - 1)) { out.push(rt.sliceRuns(runs, from, start)); from = end; }
   out.push(rt.sliceRuns(runs, from, text.length));
   return out.map((cell) => rt.normalizeRuns(cell).filter((r) => r.text));
 }
@@ -284,8 +273,9 @@ function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle, co
     if (inner?.kind === 'table') {
       const rev = para[0].rev;
       // (one deleted in a table only put in is in neither the text before nor the one after: trackedAs)
-      if (put && parseRev(rev)?.kind === 'del') return;
-      const lines = tableParas(t, inner.table, sep, N, put);
+      if (put && parseRev(rev)?.kind === 'del' && !own.xe && !own.ta) return;
+      if (put && parseRev(rev)?.kind === 'del') { out.push({ runs: [], paras: [N], marks: own }); return; }
+      const lines = tableParas(t, inner.table, sep, N, put || parseRev(rev)?.kind === 'ins');
       lines.forEach((l, i) => out.push({ runs: rev ? l.runs.map((r) => trackedAs(r, rev)) : l.runs, paras: l.paras, marks: i === 0 ? withMarks(own, l.marks) : l.marks ?? {}, ...(rev && i ? { rev } : l.rev ? { rev: l.rev } : {}) }));
       if (!lines.length && (own.xe || own.ta)) out.push({ runs: [], paras: [N], marks: own });
     } else {

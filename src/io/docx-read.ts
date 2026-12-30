@@ -1025,10 +1025,9 @@ class DocxReader {
   /** The width of the table cell being read (a table inside it is measured by it), or null outside a table. */
   private cellRoom: number | null = null;
 
-  /** A measure in twentieths of a point, in points. */
-  /** The parts and links the part being read names (its .rels); none when that list is damaged: its text is read, without them. */
-  private partRels(): ReturnType<PackageReader['rels']> {
-    try { return this.pkg.rels(this.part); } catch { this.warn('damagedLinks'); return NO_RELS; }
+  /** The parts and links a part names (its .rels); none when that list is damaged: its text is read, without them. */
+  private partRels(part = this.part): ReturnType<PackageReader['rels']> {
+    try { return this.pkg.rels(part); } catch { this.warn('damagedLinks'); return NO_RELS; }
   }
 
   /** A space, an indent or a tab's place in points: no more than Word's own most, 22 inches, either way (a damaged file can say anything). */
@@ -1037,6 +1036,7 @@ class DocxReader {
     return v === undefined ? undefined : Math.max(-WORD_WIDEST, Math.min(WORD_WIDEST, v));
   }
 
+  /** A measure in twentieths of a point, in points. */
   private tw(el: Element | null | undefined, name: string): number | undefined {
     const v = this.a(el, name);
     if (v === null) return undefined;
@@ -2325,7 +2325,7 @@ class DocxReader {
   private wordInk(part: Element): OfficeInk | null {
     const box = part.closest('anchor'), xfrm = kid(part, 'xfrm'), ext = kid(xfrm, 'ext') ?? kid(box, 'extent'), pr = kid(box, 'docPr');
     const said = { ...(pr?.getAttribute('descr') ? { descr: pr.getAttribute('descr')! } : {}), ...(pr?.getAttribute('title') ? { title: pr.getAttribute('title')! } : {}) };
-    return box ? contentPartInk(this.pkg, this.part, part, { w: fromEmuOr(ext?.getAttribute('cx')), h: fromEmuOr(ext?.getAttribute('cy')), ...xfrmTurn(xfrm), ...said }) : null;
+    return box && this.partRels().size ? contentPartInk(this.pkg, this.part, part, { w: fromEmuOr(ext?.getAttribute('cx')), h: fromEmuOr(ext?.getAttribute('cy')), ...xfrmTurn(xfrm), ...said }) : null;
   }
 
   /**
@@ -3338,7 +3338,7 @@ class DocxReader {
     const looks = c.getElementsByTagNameNS(W_NS, 'sym').length > 0 || Array.from(c.getElementsByTagNameNS(W_NS, 'r')).some((r) => kid(r, 't') && kids(kid(r, 'rPr')).some((k) => k.localName !== 'rStyle'));
     if (!looks && !c.getElementsByTagNameNS(W_NS, 'hyperlink').length) return null;
     const out: string[] = [], links: string[] = [];
-    const rels = this.pkg.rels(part);
+    const rels = this.partRels(part);
     for (const b of blocks) {
       const q = b.cloneNode(true) as Element;
       q.removeAttributeNS(W14_NS, 'paraId');

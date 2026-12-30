@@ -269,6 +269,8 @@ function singlesTyped(raw: string, dynamic: boolean): string {
       // (in it, ' says the next character is one of a column's name)
       for (let d = 1; e < n && d; e++) { if (raw[e] === "'") e++; else if (raw[e] === '[') d++; else if (raw[e] === ']') d--; }
       ends.set(i, e = Math.min(e, n));
+    } else if (c === '{') { while (e < n && raw[e] !== '}') { if (raw[e] === '"') { const q = raw.indexOf('"', e + 1); if (q < 0) { e = n; break; } e = q; } e++; }
+      ends.set(i, e = Math.min(e + 1, n));
     } else if (c === '(') round.push(i);
     else if (c === ')') { const from = round.pop(); if (from !== undefined) ends.set(from, e); }
     i = e;
@@ -278,18 +280,24 @@ function singlesTyped(raw: string, dynamic: boolean): string {
     for (let i = lo; i < hi;) {
       const c = raw[i];
       if (c === '"' || c === "'" || c === '[') { const e = Math.min(ends.get(i) ?? hi, hi); out += raw.slice(i, e); i = e; continue; }
-      if (c !== '@') { out += c; i++; continue; }
+      // (one right after a name, as in an email address, is not the operator)
+      if (c !== '@' || (i > 0 && /[\p{L}\p{N}_.)\]]/u.test(raw[i - 1]))) { out += c; i++; continue; }
       let j = i + 1;
       while (j < hi && /\s/.test(raw[j])) j++;
+      // (@@A1 is @A1)
+      if (j < hi && raw[j] === '@') { i = j; continue; }
       if (raw[j] === '(') { out += dynamic ? '_xlfn.SINGLE(' : '('; i = j + 1; continue; }
       // what it is of: a name, a cell or a range, with its sheet, and a function's or a table's brackets
-      let e = j, open = false;
+      // (signs before it too, @-A1)
+      let from = j, open = false;
+      while (from < hi && /[-+\s]/.test(raw[from])) from++;
+      let e = from;
       while (e < hi && !open) {
         if (NAME.test(raw[e])) e++;
-        else if (raw[e] === '(' || raw[e] === '[' || (raw[e] === "'" && e === j)) { const to = ends.get(e); if (to === undefined || to > hi) open = true; else e = to; } else break;
+        else if (raw[e] === '(' || raw[e] === '[' || (raw[e] === "'" && (e === from || raw[e - 1] === ':')) || (e === from && (raw[e] === '"' || raw[e] === '{'))) { const to = ends.get(e); if (to === undefined || to > hi) open = true; else e = to; } else if (e > from && /^\s+\(/.test(raw.slice(e, e + 20))) e = raw.indexOf('(', e); else break;
       }
-      if (!dynamic && (open || e > j)) { i = j; continue; }
-      if (open || e === j || depth >= DEEPEST) { out += c; i++; continue; }
+      if ((!dynamic && (open || e > from)) || depth >= DEEPEST) { i = j; continue; }
+      if (open || e === from) { out += c; i++; continue; }
       out += `_xlfn.SINGLE(${write(j, e, depth + 1)})`;
       i = e;
     }

@@ -25,7 +25,6 @@ import { readPptx } from '../src/io/pptx-read';
 import { readOdt, zipFiles } from '../src/io/odt';
 import { readDocx } from '../src/io/docx';
 import { fileFormula } from '../src/sheet/array-formulas';
-import { SettingsWindow } from '../src/ui/settings-window';
 import { splitText } from '../src/sheet/data-tools';
 
 const words = (t: { runs: { text: string }[] }) => t.runs.map((r) => r.text).join('');
@@ -41,20 +40,6 @@ const word = (body: string, parts: [type: string, name: string, xml: string][] =
   ...Object.fromEntries(parts.map(([, name, xml]) => [`word/${name}`, u8(xml)])), ...Object.fromEntries(Object.entries(more).map(([k, v]) => [k, u8(v)])),
 }));
 
-it('the Settings window narrows its list of pages when the window is narrow, not the screen', () => {
-  const seen: (() => void)[] = [];
-  vi.stubGlobal('ResizeObserver', class { constructor(fn: () => void) { seen.push(fn); } observe() {} disconnect() {} unobserve() {} });
-  const show = HTMLDialogElement.prototype.showModal;
-  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.open = true; };
-  try {
-    new SettingsWindow([{ id: 'one', title: 'One', words: '', open: () => Promise.resolve(null) }] as never, null).open();
-    const el = document.querySelector<HTMLElement>('dialog.settings-window')!;
-    const at = (width: number) => { Object.defineProperty(el, 'clientWidth', { value: width, configurable: true }); for (const f of seen) f(); return el.classList.contains('narrow'); };
-    expect([at(400), at(900), at(380)]).toEqual([true, false, true]);
-    el.remove();
-  } finally { vi.unstubAllGlobals(); HTMLDialogElement.prototype.showModal = show; }
-});
-
 describe('a Word file', () => {
   it('opens when the list of the links in its footnotes is damaged', async () => {
     const note = `<w:footnotes ${W}><w:footnote w:id="2"><w:p><w:hyperlink r:id="rId7"><w:r><w:t>a note</w:t></w:r></w:hyperlink></w:p></w:footnote></w:footnotes>`;
@@ -63,6 +48,10 @@ describe('a Word file', () => {
     const kept = Object.values(got.doc.objects).find((o) => o.kind === 'note') as { runs: TextRun[] };
     expect(words(kept)).toContain('a note');
     expect(got.warnings.join()).toMatch(/links and pictures/);
+    // (a comment's too)
+    const about = `<w:comments ${W}><w:comment w:id="1" w:author="Researcher"><w:p><w:hyperlink r:id="rId7"><w:r><w:rPr><w:b/></w:rPr><w:t>a comment</w:t></w:r></w:hyperlink></w:p></w:comment></w:comments>`;
+    const two = await readDocx(word('<w:p><w:commentRangeStart w:id="1"/><w:r><w:t>Text</w:t></w:r><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r></w:p>', [['comments', 'comments.xml', about]], { 'word/_rels/comments.xml.rels': '<Relationships><broken' }));
+    expect(words(two.doc)).toContain('Text');
   });
   it('has no space, indent or tab larger than 22 inches', async () => {
     const ppr = '<w:tabs><w:tab w:val="left" w:pos="99999999"/></w:tabs><w:spacing w:before="99999999" w:after="2147483647"/><w:ind w:left="-99999999" w:right="99999999" w:firstLine="99999999"/>';
@@ -93,6 +82,16 @@ describe('the header of an OpenDocument file', () => {
     expect(top('<text:p><draw:frame text:anchor-type="as-char" svg:width="80pt" svg:height="70pt"><draw:image/></draw:frame></text:p>')).toBe(36 + 70);
     // (one placed on the page beside the text takes no room in the line)
     expect(top('<text:p>Head<draw:frame text:anchor-type="paragraph" svg:width="80pt" svg:height="70pt"><draw:image/></draw:frame></text:p>') - 36).toBe(line);
+    // (nor what is in a box beside the text; and a link round the picture is in the line)
+    expect(top('<text:p>Head<draw:frame text:anchor-type="paragraph" svg:height="10pt"><draw:text-box><text:p><draw:frame text:anchor-type="as-char" svg:height="70pt"><draw:image/></draw:frame></text:p></draw:text-box></draw:frame></text:p>') - 36).toBe(line);
+    expect(top('<text:p><text:span>a</text:span><draw:a><draw:frame text:anchor-type="as-char" svg:height="70pt"><draw:image/></draw:frame></draw:a></text:p>')).toBe(36 + 70);
+    // (25 rows, however they are written)
+    const row = '<table:table-row><table:table-cell><text:p>Head</text:p></table:table-cell></table:table-row>';
+    for (const rows of [row.repeat(25), row.replace('<table:table-row', '<table:table-row table:number-rows-repeated="25"')]) expect(top(`<table:table>${rows}</table:table>`)).toBeCloseTo(36 + 25 * line, 1);
+    // (time does not grow with the square of the pictures)
+    const start = performance.now();
+    top(`<text:p>${'<draw:frame text:anchor-type="as-char" svg:height="5pt"><draw:image/></draw:frame>'.repeat(8000)}</text:p>`);
+    expect(performance.now() - start).toBeLessThan(2000);
     const cell = '<table:table-cell table:style-name="c"><text:p>Head</text:p></table:table-cell>', styles = '<style:style style:name="c" style:family="table-cell"><style:table-cell-properties fo:padding="5pt"/></style:style><style:style style:name="r" style:family="table-row"><style:table-row-properties style:min-row-height="40pt"/></style:style>';
     expect(top(`<table:table><table:table-row>${cell}</table:table-row></table:table>`, styles) - 36).toBeCloseTo(line + 10, 1);
     expect(top(`<table:table><table:table-row table:style-name="r" table:number-rows-repeated="3">${cell}</table:table-row></table:table>`, styles)).toBe(36 + 120);
@@ -115,11 +114,20 @@ describe('a separator typed as several characters', () => {
     expect(otherChar(family + 'x')).toBe(family);
     expect([otherChar('--'), otherChar('e\u0301x'), otherChar('')]).toEqual(['-', 'e\u0301', '']);
     expect(cells(text([{ text: `a${family}b` }]), family)).toEqual([['a', 'b']]);
-    const split = (t: string, delimiters: string, consecutive = false) => splitText(t, { mode: 'delimited', delimiters, consecutive });
+    const split = (t: string, delimiters: string | string[], consecutive = false) => splitText(t, { mode: 'delimited', delimiters, consecutive });
     // (two emoji that start with the same half)
     expect(split('a\u{1f600}b\u{1f601}c', '\u{1f600}')).toEqual(['a', 'b\u{1f601}c']);
     expect(split('\u{1f600}a\u{1f600}\u{1f600}b', '\u{1f600}', true)).toEqual(['a', 'b']);
     expect(split('a, b;c', ',; ', true)).toEqual(['a', 'b', 'c']);
+    // (é either way, an e that is not the start of one, and a part of an emoji)
+    for (const [t, d] of [['a\u00e9b', 'e\u0301'], ['ae\u0301b', '\u00e9']]) { expect(split(t, [d])).toEqual(['a', 'b']); expect(cells(text([{ text: t }]), d)).toEqual([['a', 'b']]); }
+    for (const [t, d] of [['ae\u0301b', 'e'], [`a${family}b`, '\u{1f468}'], ['a\u{1f44d}\u{1f3fd}b', '\u{1f44d}']]) { expect(split(t, [d])).toEqual([t]); expect(cells(text([{ text: t }]), d)).toEqual([[t]]); }
+    expect(split('a\u2764b\u2764\ufe0fc', ['\u2764\ufe0f'])).toEqual(['a', 'b', 'c']);
+    // (a mark on its own beside a ticked one)
+    expect(split('a b\u0301c', [' ', '\u0301'])).toEqual(['a', 'b', 'c']);
+    // (a picture's place in the text is no separator)
+    const held = textToTable({ ...text([{ text: 'a' }, objectRun(5), { text: 'b' }]), objects: { 5: cellsWith(['x']) } } as DocText, 0, 0, { sep: { other: '\ufffc' }, width: 400 });
+    expect((held.t.objects[held.id] as { table: TableData }).table.rows[0][0]!.runs.some((r) => r.obj === 5)).toBe(true);
   });
 });
 
@@ -129,6 +137,9 @@ it('Convert Table to Text leaves no empty lines for a deleted table in a cell of
   const made = (rev?: string) => ({ ...text([{ text: 'Before' }], [{ ...objectRun(1), rev: put }], [{ text: 'After' }]), objects: { 1: table([[{ text: 'One\n' }, { ...objectRun(2), ...(rev ? { rev } : {}) }, { text: '\nTwo' }]]), 2: table([[{ text: 'a' }]], [[{ text: 'b' }]], [[{ text: 'c' }]]) } }) as DocText;
   expect(words(tableToText(made(cut), 1, 'tab')!.t).split('\n')).toEqual(['Before', 'One', 'Two', 'After']);
   expect(words(tableToText(made(), 1, 'tab')!.t).split('\n')).toEqual(['Before', 'One', 'a', 'b', 'c', 'Two', 'After']);
+  // (the one put in is itself in a table)
+  const t = made(cut), outer = { ...t, runs: [{ text: 'Before\n' }, objectRun(4), { text: '\nAfter' }], objects: { ...t.objects, 4: table([[{ ...objectRun(1), rev: put }]]) } } as DocText;
+  expect(words(tableToText(outer, 4, 'tab')!.t).split('\n')).toEqual(['Before', 'One', 'Two', 'After']);
 });
 
 it('a form field in a text box in a table\'s cell is filled in with a click', async () => {
@@ -158,6 +169,11 @@ it('a formula that can\'t be split has no @ left in front of a function or a col
   expect(one('@SUM(@A1:A3,"a@b")', true)).toBe('_xlfn.SINGLE(SUM(_xlfn.SINGLE(A1:A3),"a@b"))');
   // (a column of the same row, and a bracket, as before)
   expect(one('Table1[@Col]+@(A1:A3)', true)).toBe('Table1[@Col]+_xlfn.SINGLE(A1:A3)');
+  expect([one('@@SUM(A1)', true), one('@@SUM(A1)', false), one('@SUM (A1)', true), one('@-A1', true), one('@"x"', true), one('@{1,2}', true)])
+    .toEqual(['_xlfn.SINGLE(SUM(A1))', 'SUM(A1)', '_xlfn.SINGLE(SUM (A1))', '_xlfn.SINGLE(-A1)', '_xlfn.SINGLE("x")', '_xlfn.SINGLE({1,2})']);
+  expect(one("@'My Sheet'!A1:'My Sheet'!A3", true)).toBe("_xlfn.SINGLE('My Sheet'!A1:'My Sheet'!A3)");
+  expect([one('jdoe@example.com', true), one('jdoe@example.com', false)]).toEqual(['jdoe@example.com', 'jdoe@example.com']);
+  expect(one('@SUM('.repeat(300) + '1' + ')'.repeat(300), true)).not.toContain('@');
   const start = performance.now();
   fileFormula(`=${'@SUM('.repeat(50_000)}${odd}`, true);
   fileFormula(`=${'@SUM('.repeat(2_000)}1${')'.repeat(2_000)}${odd}`, true);

@@ -10,7 +10,6 @@
 
 import { hostNextDialog, setPreviewSlot } from './dialog-host';
 import { fadeContent } from './motion';
-import { listByRoom } from './window-drag';
 
 export interface SettingsPage {
   id: string;
@@ -175,7 +174,6 @@ export class SettingsWindow {
       + `<div class="sw-body"><nav class="sw-list" aria-label="Pages"></nav><div class="sw-pane"></div><div class="sw-aside" role="complementary" aria-label="Preview" hidden></div></div>`
       + `<div class="sw-foot"><button type="button" class="sw-reset" title="Restore the settings on this page to Chemweave defaults" hidden>Reset Page</button><span class="sw-note muted"></span><button type="button" class="sw-close-btn" title="Close (Esc)">Close</button><button type="button" class="sw-default" title="Use these settings now and keep them: for next time, and for new files">Set as Default</button><button type="button" class="primary sw-apply" title="Use these settings now and keep them for next time">Apply</button></div>`;
     this.list = d.querySelector('.sw-list')!;
-    listByRoom(d);
     this.pane = d.querySelector('.sw-pane')!;
     this.aside = d.querySelector('.sw-aside')!;
     this.foot = d.querySelector('.sw-foot')!;

@@ -20,7 +20,7 @@ import { criteriaNumber, wildcardFinder, wildcardSource } from './fn-criteria';
 import { blockExtras, pasteExtras } from './paste-extras';
 import { pushAll } from '../io/min-max';
 import { calculatedAt, calculatedIn, cellHoldsContent } from './cell-holds';
-import { wholeChars } from '../text/clusters';
+import { separatorAt, separatorForms } from '../text/clusters';
 import { plainScripts } from '../text/plain-scripts';
 
 // ---------------------------------------------------------------- areas
@@ -1022,8 +1022,8 @@ function cut(a: Range, b: Range): Range[] {
 
 export interface SplitOptions {
   mode: 'delimited' | 'fixed';
-  /** The characters that separate the pieces (delimited). */
-  delimiters?: string;
+  /** The characters that separate the pieces (delimited): each of a text's, or a list where one can be several units (an emoji, a letter and its accent). */
+  delimiters?: string | readonly string[];
   /** Several separators in a row count as one. */
   consecutive?: boolean;
   /** Text inside these quotes is kept whole, separators and all ('' for none). */
@@ -1044,8 +1044,8 @@ export function splitText(text: string, o: SplitOptions): string[] {
     out.push(text.slice(from).trim());
     return out;
   }
-  // (each whole as people see it: an emoji, or a letter and its accent)
-  const seps = wholeChars(o.delimiters ?? '\t');
+  const seps = [...(o.delimiters ?? '\t')].map(separatorForms);
+  const sepAt = (i: number): string | undefined => { for (const forms of seps) { const at = separatorAt(text, i, forms); if (at) return at; } return undefined; };
   const q = o.qualifier ?? '';
   const out: string[] = [];
   let cur = '', inQuote = false, quoted = false, afterSep = -1;
@@ -1061,7 +1061,7 @@ export function splitText(text: string, o: SplitOptions): string[] {
       // (5" pipe) it is an ordinary character
       if (cur === '' && !quoted) { inQuote = true; quoted = true; continue; }
     }
-    const sep = inQuote ? undefined : seps.find((x) => text.startsWith(x, i));
+    const sep = inQuote ? undefined : sepAt(i);
     if (sep !== undefined) {
       const after = afterSep === i;
       i += sep.length - 1;
@@ -1076,7 +1076,7 @@ export function splitText(text: string, o: SplitOptions): string[] {
   }
   out.push(cur);
   // a separator at the very start counts once even with Treat Consecutive as One
-  return o.consecutive && out.length > 1 && out[0] === '' && seps.some((x) => text.startsWith(x)) ? out.slice(1) : out;
+  return o.consecutive && out.length > 1 && out[0] === '' && sepAt(0) ? out.slice(1) : out;
 }
 
 /**

@@ -663,7 +663,7 @@ export class SheetData {
     let formats: SplitOptions['formats'] = [];
     const options = (): SplitOptions => ({
       mode: mode.value(),
-      delimiters: (ds.tab.box.checked ? '\t' : '') + (ds.semi.box.checked ? ';' : '') + (ds.comma.box.checked ? ',' : '') + (ds.space.box.checked ? ' ' : '') + (otherBox.checked ? wholeChars(other.value)[0] ?? '' : ''),
+      delimiters: [ds.tab.box.checked ? '\t' : '', ds.semi.box.checked ? ';' : '', ds.comma.box.checked ? ',' : '', ds.space.box.checked ? ' ' : '', otherBox.checked ? wholeChars(other.value)[0] ?? '' : ''].filter(Boolean),
       consecutive: consecutive.box.checked,
       qualifier: qual.value,
       breaks: breaks.value.split(/[,;\s]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0),
@@ -709,7 +709,7 @@ export class SheetData {
     update();
     w.onOk(() => {
       const o = options();
-      if (o.mode === 'delimited' && !o.delimiters) return 'Select at least one delimiter.';
+      if (o.mode === 'delimited' && !o.delimiters?.length) return 'Select at least one delimiter.';
       if (o.mode === 'fixed' && !o.breaks!.length) return 'Enter where to break each line (character positions from the start, such as 10, 18).';
       const at = readCell(dest.value);
       if (!at) return `"${dest.value}" isn't a cell (for example $B$2).`;

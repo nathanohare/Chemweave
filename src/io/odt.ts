@@ -931,10 +931,10 @@ class OdtReader {
     // (a header has a few lines: no more are counted, nor any nested deeper than a table in a list in a section)
     if (depth > 8) return 0;
     let tall = 0;
-    for (const k of kids(e).filter((x) => isPara(x) || x.localName === 'table-row' || (LINES_IN.has(x.localName) && !(inCell && x.localName === 'table'))).slice(0, 20)) {
+    for (const k of kids(e).filter((x) => isPara(x) || x.localName === 'table-row' || (LINES_IN.has(x.localName) && !(inCell && x.localName === 'table'))).slice(0, 100)) {
       if (isPara(k)) {
         // (a picture or text box in the line makes it as tall)
-        const inLine = Array.from(k.getElementsByTagNameNS(NS.draw, 'frame')).slice(0, 20).filter((f) => attr(f, 'text', 'anchor-type') === 'as-char').map((f) => points(attr(f, 'svg', 'height')) ?? points(attr(kid(f, 'text-box'), 'fo', 'min-height')) ?? 0);
+        const inLine = this.inLine(k).map((f) => points(attr(f, 'svg', 'height')) ?? points(attr(kid(f, 'text-box'), 'fo', 'min-height')) ?? 0);
         tall += Math.max(1.15 * (this.resolved(attr(k, 'text', 'style-name'), 'paragraph').text.size ?? 12), ...inLine);
       } else if (k.localName === 'table-row') {
         const style = (family: string, of: Element) => this.styles.get(styleKey(family, attr(of, 'table', 'style-name') ?? ''));
@@ -942,11 +942,26 @@ class OdtReader {
           const pad = style('table-cell', c)?.cell?.pad;
           return ((pad?.top ?? 0) + (pad?.bottom ?? 0) + this.linesTall(c, depth + 1, true)) / Math.max(1, Number(attr(c, 'table', 'number-rows-spanned')) || 1);
         });
-        tall += Math.max(style('table-row', k)?.tall ?? 0, ...cells) * Math.max(1, Math.min(20, Number(attr(k, 'table', 'number-rows-repeated')) || 1));
+        tall += Math.max(style('table-row', k)?.tall ?? 0, ...cells) * Math.max(1, Math.min(100, Number(attr(k, 'table', 'number-rows-repeated')) || 1));
       }
       else tall += this.linesTall(k, depth + 1, inCell);
     }
     return tall;
+  }
+
+  /** The pictures, text boxes and shapes in the line of a paragraph: not what is inside one of them, nor one that floats. */
+  private inLine(p: Element): Element[] {
+    const out: Element[] = [];
+    let at = p.firstElementChild;
+    // (a damaged file can have any number: the first of them say how tall the line is)
+    for (let n = 0; at && n < 1000; n++) {
+      const shape = at.namespaceURI === NS.draw && at.localName !== 'a';
+      if (shape && attr(at, 'text', 'anchor-type') === 'as-char') out.push(at);
+      let next: Element | null = shape ? null : at.firstElementChild;
+      while (!next && at && at !== p) { next = at.nextElementSibling; if (!next) at = at.parentElement; }
+      at = next;
+    }
+    return out;
   }
 
   /** A style's look with what it inherits (its parents', nearest last). */
