@@ -3194,8 +3194,11 @@ export class SiProject {
    * Without `save` its compound.json is not touched: one that refused the structure (partly synced) still has them.
    */
   async dropStructure(c: SiCompound, was: Json | undefined, save = true): Promise<void> {
-    await this.folder.remove(join(c.folder, STRUCTURE_FILE));
-    this.present.delete(join(c.folder, STRUCTURE_FILE));
+    // (refused, setStructure has put the folder back already: a file there now is another program's)
+    if (save) {
+      await this.folder.remove(join(c.folder, STRUCTURE_FILE));
+      this.present.delete(join(c.folder, STRUCTURE_FILE));
+    }
     const values = valuesOf(c);
     if (was) values.structure = was; else delete values.structure;
     if (save) await this.saveCompound(c);
