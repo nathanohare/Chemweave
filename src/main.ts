@@ -1289,6 +1289,7 @@ const pagePens: InkPens = {
     const item = (await navigator.clipboard.read()).find((it) => it.types.includes('text/html'));
     return item ? (await item.getType('text/html')).text() : '';
   },
+  reads: () => nativeClipboard,
 };
 /** Whether an AI model is linked (its settings are read after the Draw tab is first shown). */
 let aiLinked = (): boolean => false;
@@ -10388,7 +10389,7 @@ const compoundHost = {
   insert: (c) => insertCompound(c),
   insertsInto: () => compoundInsertsInto(),
   picture: (c) => compoundPicture(c),
-  contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
+  contains: async (q, smiles) => { const got = await chem.substructure(q, smiles); if (got.error) throw new Error(got.error); return got.results; },
   openFile: async (path, c) => {
     if (!isTauri()) { flash('Files can be opened from here in the desktop app (File ▸ Open finds it in a browser).'); return; }
     await openRecent(path);

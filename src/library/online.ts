@@ -291,6 +291,7 @@ const ZOTERO_MOST = 1_000_000;
 /** Read every page of a Zotero list (it gives at most 100 at a time). */
 async function zoteroAll(base: string, link: ZoteroLink, query: string, get: WebGet): Promise<Json[]> {
   const out: Json[] = [];
+  const had = new Set<string>();
   // (up to and with the page after the last: a library of just so many items is read whole)
   for (let start = 0; start <= ZOTERO_MOST; start += 100) {
     // (the key goes in Zotero's own header, so it is never part of an address shown in a message or kept in a log)
@@ -304,6 +305,10 @@ async function zoteroAll(base: string, link: ZoteroLink, query: string, get: Web
     }
     if (!Array.isArray(page)) throw new Error('Zotero sent something other than a list of items. Try again later.');
     const items = page as Json[];
+    // (a server that gives the same pages again and again would be asked ten thousand times)
+    const keys = items.flatMap((x) => { const k = (x as { key?: unknown } | null)?.key; return typeof k === 'string' ? [k] : []; }), before = had.size;
+    for (const k of keys) had.add(k);
+    if (items.length >= 100 && keys.length === items.length && had.size === before) throw new Error('Zotero sent the same page of its list twice, so nothing was brought in. Try again later.');
     out.push(...items);
     if (items.length < 100) return out;
   }
