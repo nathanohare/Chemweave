@@ -21,7 +21,7 @@ import { readOds, isOds } from './ods';
 import { ODF_PASSWORD_NOTE } from './sheet-sniff';
 import { baseName } from './path-name';
 import { PASSWORD_NOTE, passwordKind, odfWithPassword } from './ooxml';
-import { fullTitle, fullTitleTag, sdHeader, sdItems, sdTitle, sdValue, titleCut, unguarded } from './sd-text';
+import { fullTitle, fullTitleTags, sdHeader, sdItems, sdTitle, sdValue, titleCut, unguarded } from './sd-text';
 import { TITLE, TITLE_HEAD, cellText, sdfPlan, structureColumn } from './sdf-plan';
 import { withoutBom } from '../text/bom';
 import { guessCodePage } from '../text/code-page';
@@ -337,8 +337,8 @@ export function readSdRecords(text: string): { records: SdRecord[]; truncated: n
     out.push({ molblock, title: lines[0].trim(), data });
   }
   // (a name cut to fit the title line is whole in an item of its own: sdfText. Another program's item of that name stays one)
-  const tag = fullTitleTag(out);
-  if (tag !== undefined) for (const r of out) { const i = r.data.findIndex(([k]) => k === tag); if (i >= 0) r.title = unguarded(r.data.splice(i, 1)[0][1]); }
+  const tags = fullTitleTags(out);
+  out.forEach((r, n) => { const i = r.data.findIndex(([k]) => k === tags[n]); if (i >= 0) r.title = unguarded(r.data.splice(i, 1)[0][1]); });
   return { records: out, truncated };
 }
 

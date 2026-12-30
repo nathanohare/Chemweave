@@ -4723,7 +4723,10 @@ class DocxReader {
     // the line: its own, or the shape style's (wps:style's a:lnRef) when it gives none; a style line of index 0 is no line (20.1.4.2.19 lnRef idx)
     const st = this.shapeStyle(wsp, spPr);
     const ownLine = hasOwnLine(ln);
-    const lineClr = ln && kid(ln, 'noFill') ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
+    // (a wholly see-through one is none, as is such a fill)
+    const clear = (el: Element | null) => { const c = kid(el, 'solidFill')?.firstElementChild; return !!c && opacityOf(c) === 0; };
+    const clearFill = clear(spPr);
+    const lineClr = ln && (kid(ln, 'noFill') || clear(ln)) ? null : this.solidFillOf(ln) ?? (!ownLine && st.line === null ? null : st.line ?? (ln ? '#000000' : null));
     // the fill, when the shape gives none of its own: the shape style's (a:fillRef)
     const styleFill = st.fill;
     // (a fill it asks for, its own or the style's, that can't be read here: said where a shape is left unfilled or gone for it)
@@ -4749,9 +4752,9 @@ class DocxReader {
         // a freeform shape (an open one that ends where it starts: its outline only)
         // (one with no height or no width is no shape here: said, as in a group of cy="0")
         if (box.x2 - box.x1 < 0.01 || box.y2 - box.y1 < 0.01) { if (closed && (box.x2 - box.x1 > 0.01 || box.y2 - box.y1 > 0.01)) this.warn('shapes'); continue; }
-        const fill = closed && p.filled ? this.solidFillOf(spPr) ?? (kid(spPr, 'gradFill') ? gradOf(kid(spPr, 'gradFill'))?.fill : undefined) ?? styleFill ?? undefined : undefined;
+        const fill = closed && p.filled && !clearFill ? this.solidFillOf(spPr) ?? (kid(spPr, 'gradFill') ? gradOf(kid(spPr, 'gradFill'))?.fill : undefined) ?? styleFill ?? undefined : undefined;
         // (one kept for its outline is unfilled, and said so; one left out for having nothing else to show is said to be left out)
-        if (closed && p.filled && !fill && asksFill) this.warn(lineClr ? 'fills' : 'shapes');
+        if (closed && p.filled && !fill && asksFill && !clearFill) this.warn(lineClr ? 'fills' : 'shapes');
         if (!fill && !lineClr) continue;
         const look: FigureLook = { ...(lineClr ? { frame: round(width) } : {}), ...(lineClr && lineClr !== '#000000' ? { frameColor: lineClr } : {}), ...(shadow ? { shadow } : {}) };
         const fl = place(look);
