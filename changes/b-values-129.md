@@ -1,4 +1,4 @@
-Fixed: Check NMR Data and SI Project: the shift a list is referenced to is left out written "CDCl₃: 77.16", "CDCl₃ = 77.16 (t)" or "CDCl₃ = 77" too.
+Fixed: Check NMR Data and SI Project: the shift a list is referenced to is left out when written "CDCl₃: 77.16", "CDCl₃ = 77.16 (t)" or "CDCl₃ = 77" too.
 Fixed: Check NMR Data: a minor isomer's list in brackets of its own, "[170.1, 128.0] minor" or "minor: [170.1, 20.8]", is not added to the main one.
 Fixed: SI Project: "Ar (br, 128.4)", "Cq (br, 128.4)" and "128.4 × 2" are read as the shift 128.4.
 Fixed: SI Project: the numbers of labels, "2-H, 6-H (7.10)" or "C-2, C-6 (128)", are not taken for shifts.

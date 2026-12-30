@@ -11,6 +11,7 @@
 // text outside the compounds and procedures is kept as `other`. Values are kept as printed
 // (significant figures, dashes) so that the SI prints them as before; only spacing is evened out.
 
+import { withoutOuterSquares } from '../chem/nmr/shift-labels';
 import { findSolvent, isSolventName } from '../chem/nmr/solvents';
 import { parseMarkup, type Run } from './markup';
 import { newId } from './ids';
@@ -763,7 +764,7 @@ function complexAt(text: string): boolean {
 }
 const CALCD_GROUPS = rx(String.raw`(${CALCD_FOR})((?:\[\d{1,3}[A-Z][a-z]?\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?=[A-Z])|[A-Za-z0-9*()]){2,120})`, 'i');
 /** "calcd for" with a condensed formula whose bonds to a carbon are written, CH3CH=CH2, or CH3CHF-CH3 after a halogen; not a loss, C10H12O-CH3, M-CH3. */
-const CALCD_BONDS = rx(String.raw`(${CALCD_FOR})((?!M(?![a-z]))(?=[A-Za-z0-9()]{0,60}(?:(?:[=≡]|[FI][-–]|H\d?[-–]CH?[=≡])C|[FI][-–]OH(?![a-z])))[A-Z][A-Za-z0-9()]{0,60}(?:[-–=≡](?:C(?=[HNFI0-9(=≡]|$|\s)|OH(?![a-z]))[A-Za-z0-9()]{0,60}){1,12})`, 'i');
+const CALCD_BONDS = rx(String.raw`(${CALCD_FOR})((?!M(?![a-z]))(?=[A-Za-z0-9()]{0,60}(?:(?:[=≡]|[FI][-–]|H\d?[-–]CH?[=≡])C|[FI][-–]OH(?![a-z])|(?:C6H5|CH3|CF3|CH2)[-–=]C(?:H[2₂]?|\([FI]\))[-–=](?:C|OH)))[A-Z][A-Za-z0-9()]{0,60}(?:[-–=≡](?:C(?=[HNFI0-9(=≡]|$|\s)|OH(?![a-z]))[A-Za-z0-9()]{0,60}){1,12})`, 'i');
 /** The same with the formula printed after it. */
 const CALCD_PRINTED = rx(String.raw`${CALCD_FOR}[^\s;,]*`, 'i');
 /** Groups in brackets that say how they are bound or which isomer they are, with only their atoms: (η5-C5H5) → (C5H5), (t-Bu) → (Bu), (p-Tol) → (Tol). */
@@ -788,7 +789,7 @@ function ionCharges(textIn: string, adduct: string): string {
     // (three times, as up to three may stand side by side, CH3C(F)(F)(F))
     .replace(HALOGEN_ON_CARBON, '$1$2').replace(HALOGEN_ON_CARBON, '$1$2').replace(HALOGEN_ON_CARBON, '$1$2')
     // (the bonds of a condensed formula, CH3CHF-CH3 and CH3CI=CH2, are not written in one; not the hyphen of "C10H12O-H")
-    .replace(CALCD_BONDS, (all, before: string, f: string, _at: number, whole: string) => (/M\s?[-−–]\s?C/.test(whole) || /C\d{2}/.test(f) ? all : before + f.replace(/[-–=≡](?=C(?![a-z])|OH)/g, '')))
+    .replace(CALCD_BONDS, (all, before: string, f: string, _at: number, whole: string) => (/M\s?[-−–]\s?(?:C|OH)/.test(whole) || /C\d{2}/.test(f) || !/C.*C|[=≡]/.test(f) ? all : before + f.replace(/[-–=≡](?=C(?![a-z])|OH)/g, '')))
     .replace(HYPHEN_GROUP, '$1')
     // (braces round an ion are its brackets, {Ru(bpy)3}2+ and [{Ru(bpy)3}]2+)
     .replace(/(?:\[\{|\{)(?!\d?M(?![a-z]))([A-Z(][A-Za-z0-9*()-]{1,120})(?:\}\]|\})(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹]|\d{0,2}[+\-−–⁺⁻](?![A-Za-z0-9({[])|\d[•·]))/g, '[$1]')
@@ -1810,9 +1811,9 @@ function asPrinted(raw: string, at: number, own: string): string {
 export function parseData(textIn: string, into: ImportedCompound): void {
   const values = into.values;
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
-  const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(textIn))));
+  const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(withoutOuterSquares(textIn)))));
   // (an er or ee in brackets after a dr is a value of its own, "10:1 dr (97:3 er)", "10:1 dr (94% ee)"; as many characters)
-  const text = ratioPoints(plainRatios(valuesFirst(raw))).replace(/(\d\s?(?:dr|d\.\s?r\.)|(?:dr|d\.\s?r\.)\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3})(\s{1,8})[([](\s{0,8}(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))|(?:er|e\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?)\s{0,8})(?:,\s?(?:major|minor)(?:\s(?:isomer|diastereomer))?\s?)?[)\]]/g, (w: string, a: string, sp: string, value: string) => `${a},${sp}${value}`.padEnd(w.length)), kept = into.unrecognised.length;
+  const text = ratioPoints(plainRatios(valuesFirst(raw))).replace(/(\d\s?(?:dr|d\.\s?r\.)|(?:dr|d\.\s?r\.)\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3})(\s{1,8})[([](\s{0,8}(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))|(?:er|e\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?)\s{0,8})(?:,?\s?major(?:\s(?:isomer|diastereomer))?\s?)?[)\]]/g, (w: string, a: string, sp: string, value: string) => `${a},${sp}${value}`.padEnd(w.length)), kept = into.unrecognised.length;
   const spans = itemSpans(text);
   const prefix = spans.length ? text.slice(0, spans[0][1]) : text;
   let labelNext = '';

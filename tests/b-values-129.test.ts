@@ -20,17 +20,20 @@ describe('NMR lists', () => {
     for (const t of ['CDCl3: 77.16, 170.5, 21.0', 'CDCl3 = 77.16 (t), 170.5, 21.0', 'CDCl3 = 77, 170.5, 21.0', '170.5, 21.0; CDCl3: 77.2']) same(t, [170.5, 21]);
     // (a list in that solvent, not its reference)
     same('CDCl3: 170.5, 21.0', [170.5, 21]);
+    same('CDCl3: 77.3, 75.1, 72.0', [77.3, 75.1, 72]);
+    same('CDCl3 = 77.16 (t, J = 32.0 Hz), 21.0', [21]);
   });
 
   it('leaves out a minor isomer\'s list in brackets of its own', () => {
     for (const t of ['170.5, 21.0; [170.1, 128.0] minor', '170.5, 21.0; minor: [170.1, 20.8]', '170.5, 21.0; (170.1, 128.0) (minor)']) same(t, [170.5, 21]);
+    for (const t of ['major: [170.5, 21.0]; minor: [170.1, 20.8]', '[170.5, 21.0] major, [170.1, 20.8] minor', '170.5, 21.0. minor: [170.1, 20.8]', '[170.1, 128.0] minor; 170.5, 21.0', '170.5 (2C), [170.1, 128.0] minor, 21.0']) same(t, [170.5, 21]);
     same('170.5 (major), 170.1 (minor), 21.0', [170.5, 170.1, 21]);
   });
 
   it('reads a broad signal\'s shift after what it is, and a count after a shift', () => {
     same('Ar (br, 128.4), 21.0', [128.4, 21]);
     same('Cq (br, 128.4), 21.0', [128.4, 21]);
-    same('128.4 × 2, 21.0', [128.4, 21]);
+    for (const t of ['128.4 × 2, 21.0', '128.4 X 2, 21.0', '128.4 × 2 (CH), 21.0', '128.4 (CH) × 2, 21.0']) same(t, [128.4, 21]);
   });
 
   it('takes no number of a label for a shift', () => {
@@ -42,12 +45,14 @@ describe('NMR lists', () => {
     const t = `${H}7.30 (2H, d)–7.26 (2H, d), 2.10 (s, 3H)`;
     expect(checked(t).map((x) => Number(x.toFixed(2)))).toEqual([7.28, 2.1]);
     expect(peaks(t).map((p) => [p.shift, p.end])).toEqual([[7.3, 7.26], [2.1, null]]);
+    for (const [one, two] of [['d, 2H', 'd, 2H'], ['2H, br s', '2H, br s'], ['2H, d, J = 8.0 Hz', '2H, d, J = 8.0 Hz'], ['2H', '2H']]) expect(imported(`${H}7.30 (${one})–7.26 (${two})`), one).toEqual([7.3]);
+    expect(imported(`${H}3.80 (3H, s) - 3.75 (3H, s)`)).toEqual([3.8, 3.75]);
     // (two signals far apart, or a silyl group's below zero, are no range)
     expect(imported(`${H}7.30 (2H, d), 0.30 (9H, s)`)).toEqual([7.3, 0.3]);
   });
 
   it('reads the shift of a fluorine or CF3 told by its place', () => {
-    for (const [t, x] of [['4-CF3 (−62.5)', -62.5], ['p-F (−115.2)', -115.2], ['4-F: −115.2', -115.2], ['ArF (−115.2, m)', -115.2]] as const) expect(imported(F + t), t).toEqual([x]);
+    for (const [t, x] of [['4-CF3 (−62.5)', -62.5], ['p-F (−115.2)', -115.2], ['4-F: −115.2', -115.2], ['ArF (−115.2, m)', -115.2], ['4-CF3 (s, −62.5)', -62.5], ['4-CF3: −62.5', -62.5], ['3,5-(CF3)2 (−63.0)', -63]] as const) expect(imported(F + t), t).toEqual([x]);
   });
 
   it('reads the couplings of a peak with no J', () => {
@@ -59,12 +64,15 @@ describe('NMR lists', () => {
 
   it('reads a whole report in square brackets', () => {
     expect(imported(`[${C}170.5 (C=O), 21.0]`)).toEqual([170.5, 21]);
+    expect(imported(`[${C}170.5, 21.0 [2C]]`)).toEqual([170.5, 21]);
+    const c = read(`[${C}170.5, 21.0].`);
+    expect([c.values.nmr?.[0].text, c.unrecognised]).toEqual([`${C}170.5, 21.0.`, []]);
   });
 });
 
 describe('temperatures', () => {
   it('takes no temperature at which water is lost for a boiling point', () => {
-    for (const t of ['120 °C / 248 °F (loses H2O)', '120 °C (with loss of water)', '120 °C (lit.) (loses H2O)']) {
+    for (const t of ['120 °C / 248 °F (loses H2O)', '120 °C (with loss of water)', '120 °C (lit.) (loses H2O)', '120 °C / 393 K (loses H2O)', '120 °C (loses 0.5 H2O; remelts 200 °C)']) {
       expect(readBoilingPoint([t]), t).toBeNull();
       expect(tempCell(t, 'bp')?.value, t).toBeNull();
     }
@@ -76,10 +84,13 @@ describe('temperatures', () => {
     expect(readBoilingPoint([t])).toBeNull();
     expect(tempCell(t, 'bp')?.value ?? null).toBeNull();
     expect(readBoilingPoint(['vapor pressure: 20 °C, 5 mm Hg\nBoiling point: 118 °C at 760 mm Hg'])?.c).toBe(118);
+    expect(readBoilingPoint(['vapor pressure: 20 °C, 5 mm Hg\n25 °C: 10 mm Hg; 30 °C (14 mm Hg)'])).toBeNull();
+    expect(readBoilingPoint(['vapor pressure: 20 °C, 5 mm Hg\n118 °C, 760 mm Hg'])?.c).toBe(118);
   });
 
   it('keeps the sign of a melting point that is only a limit', () => {
     expect(readMeltingPoint(['>300 °C'])).toEqual({ c: 300, q: '>' });
+    expect(readMeltingPoint(['>300 °C (sublimes)'])).toEqual({ c: 300, how: 'sublimes', q: '>' });
     expect(readMeltingPoint(['300 °C'])).toEqual({ c: 300 });
   });
 
@@ -101,13 +112,17 @@ describe('densities, ratios and HRMS formulas', () => {
       const c = read(t);
       expect([c.values.dr?.value, c.values.ee?.value, c.unrecognised], t).toEqual(['10:1', '97:3 er', []]);
     }
+    // (the minor isomer's is not the compound's)
+    expect(read('10:1 dr (98:2 er, minor)').values.ee).toBeUndefined();
   });
 
   it('counts the atoms of a condensed formula across its bonds', () => {
     // (no source needed: the formulas read are counted from the text; the m/z only picks the ion)
-    for (const [f, mz, formula] of [['C6H5-CH=CH2', '105.0699', 'C8H8'], ['CH3CH(F)–CH3', '63.0605', 'C3H7F'], ['CH3CH(F)-OH', '65.0397', 'C2H5FO']]) {
+    for (const [f, mz, formula] of [['C6H5-CH=CH2', '105.0699', 'C8H8'], ['CH3CH(F)–CH3', '63.0605', 'C3H7F'], ['CH3CH(F)-OH', '65.0397', 'C2H5FO'], ['C6H5-CH2-CH=CH2', '119.0855', 'C9H10']]) {
       const c = read(`HRMS (ESI) calcd for ${f} [M+H]+ ${mz}, found ${mz}`);
       expect([c.values.hrms?.formula, c.warnings], f).toEqual([formula, []]);
     }
+    // (a loss after the formula of the whole molecule stays one)
+    expect(read('HRMS (ESI) m/z [M-OH]+ calcd for C7H7OF-OH 109.0448, found 109.0450').values.hrms?.formula).toBe('C7H7FO');
   });
 });

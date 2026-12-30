@@ -232,7 +232,7 @@ function celsiusOf(m: RegExpExecArray): number {
  * melts, "250 °C (decomposes)".
  */
 export function readMeltingPoint(texts: string[]): { c: number; how?: Change; q?: '<' | '>' } | null {
-  let other: { c: number; how: Change } | null = null;
+  let other: { c: number; how: Change; q?: '<' | '>' } | null = null;
   for (const raw of texts) {
     const t = joinedMinus(plainDegrees(withLeadingZero(oneSpace(raw))));
     let last = 0, denied = false, kept = 0, skipped: { c: number; f: boolean } | null = null;
@@ -258,13 +258,11 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change; q?
       if (skipped && skipped.f !== here.f && /^\s*\($/.test(before) && Math.abs(skipped.c - here.c) <= 1.5) continue;
       kept++;
       const change = changeAt(before, t.slice(end, end + 80)), { c } = here;
+      // (">300 °C": it had not melted there)
+      const sign = qualifier(before), q = sign === '<' || sign === '>' ? { q: sign } as const : {};
       // (nor is "100 °C (sublimes)" taken before one another source gives)
-      if (!change?.only && change?.how !== 'sublimes') {
-        // (">300 °C": it had not melted there)
-        const q = qualifier(before);
-        return { c, ...(change ? { how: change.how } : {}), ...(q === '<' || q === '>' ? { q } : {}) };
-      }
-      other ??= { c, how: change.how };
+      if (!change?.only && change?.how !== 'sublimes') return { c, ...(change ? { how: change.how } : {}), ...q };
+      other ??= { c, how: change.how, ...q };
     }
   }
   return other;
