@@ -370,7 +370,7 @@ describe('an SI project whose changes could not be written', () => {
     let failed = 0;
     const deps = {
       siWebStates: new Map(), siFileStates: new Map([[tab.si, st]]), isStuck: () => false, unlessStuck: (p: unknown) => p, onDrive: (_: unknown, p: unknown) => p, inTime,
-      siMode: { saved: async () => { failed += fails; }, failures: () => failed, unwritten: () => false }, questionOpen, ANSWER_MS: 1000, saveQuestionOpen: () => false, savedOverCheck: () => null, stampOf: async () => ({ modified: 1, size: 1 }), fileMissing: async () => false,
+      siMode: { saved: async () => { failed += fails; }, failures: () => failed, isAskingOf: () => questionOpen(), unwritten: () => false }, questionOpen, ANSWER_MS: 1000, saveQuestionOpen: () => false, savedOverCheck: () => null, stampOf: async () => ({ modified: 1, size: 1 }), fileMissing: async () => false,
       load: async () => ({ asSiFile: (f: string) => f, packSkips: () => [] }), siCall: async () => 'x', siFiles: async () => ({ pack: async () => 1 }), noteSiSource: async () => true, baseName: (p: string) => p.slice(p.lastIndexOf('/') + 1),
       flash: (m: string) => flashes.push(m), showError: async (m: string) => { errors.push(m); }, ws: { discardChosen: () => false, noteChange: () => {} }, renderTabs: () => {}, updateTitle: () => {}, siSlowNote: () => '',
     };

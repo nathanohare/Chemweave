@@ -3,6 +3,7 @@
 // SI Projects, NMR lists and HRMS lines: small faults in reading typed data, and in Formula Style, Fix All, Spelling and Crop on SI text and
 // pictures. Masses are sums of the atoms' (NIST Atomic Weights and Isotopic Compositions with Relative Atomic Masses: 1H 1.00782503, 12C 12,
 // 16O 15.99491462, 35Cl 34.96885268, 103Rh 102.905498) less an electron's (CODATA, 0.00054858): C10H13O+ 149.0961, Rh2C16H24Cl2+ 491.9360.
+import { crc32 } from '../src/render/image-header';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -242,7 +243,7 @@ it('Spelling stays off a page gone to while its words were loading', async () =>
 });
 
 describe('pictures whose resolution across and down differ', () => {
-  const chunk = (name: string, ...data: number[]): number[] => [0, 0, 0, data.length, ...[...name].map((c) => c.charCodeAt(0)), ...data, 0, 0, 0, 0];
+  const chunk = (name: string, ...data: number[]): number[] => [0, 0, 0, data.length, ...[...name].map((c) => c.charCodeAt(0)), ...data, ...four(crc32(Uint8Array.from([...[...name].map((c) => c.charCodeAt(0)), ...data])))];
   const four = (n: number): number[] => [n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255];
   /** A PNG of 600 by 300 pixels at 300 by 150 dots per inch: 2 by 2 inches. */
   const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, ...chunk('IHDR', ...four(600), ...four(300), 8, 2, 0, 0, 0), ...chunk('pHYs', ...four(11811), ...four(5906), 1), ...chunk('IDAT'), ...chunk('IEND')]);

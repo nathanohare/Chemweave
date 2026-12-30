@@ -57,8 +57,9 @@ export function sdfPlan(s: Sheet): { records: { r: number; st: Structured; data:
   const use = (k: number) => { const r = rowOf(k), c = colOf(k); used.add(c); const row = byRow.get(r); if (row) row.add(c); else byRow.set(r, new Set([c])); };
   for (const keys of [s.cells.keys(), s.values.keys(), s.spillOwner.keys()]) for (const k of keys) use(k);
   const cols = [...used].filter((c) => c <= s.lastCol).sort((a, b) => a - b);
-  // (a property column has values where no cell is)
-  const inUse = (r: number, c: number) => s.colDefs.has(c) || !!byRow.get(r)?.has(c);
+  // (a wide row and a long column of values make a grid of mostly nothing: a row's own columns are looked at, not every one.
+  // A property column has values where no cell is)
+  const colsOf = (r: number) => [...new Set([...(byRow.get(r) ?? []), ...s.colDefs.keys()])].filter((c) => c <= s.lastCol).sort((a, b) => a - b);
   const isHead = (r: number, c: number) => /^structures?$/i.test(s.shownText(r, c).trim());
   let col = structureColumn(s);
   // (records with no atoms only: the column headed Structure, as an SD file opens)
@@ -71,7 +72,7 @@ export function sdfPlan(s: Sheet): { records: { r: number; st: Structured; data:
   while (first <= s.lastRow && !s.cell(first, col)?.structure) first++;
   // (a row with nothing in it, and no property column)
   const blank = (r: number) => !byRow.has(r) && !s.colDefs.size;
-  const hasText = (r: number) => { if (blank(r)) return false; for (const c of cols) if (c !== col && inUse(r, c) && s.shownText(r, c).trim()) return true; return false; };
+  const hasText = (r: number) => { if (blank(r)) return false; for (const c of colsOf(r)) if (c !== col && s.shownText(r, c).trim()) return true; return false; };
   let headRow = first - 1;
   while (headRow >= 0 && !isHead(headRow, col)) headRow--;
   // (a first record with no atoms has no structure, and must not be taken for the header, so the
@@ -111,14 +112,19 @@ export function sdfPlan(s: Sheet): { records: { r: number; st: Structured; data:
   for (let r = 0; r < headRow && !leavesText; r++) if (hasText(r) || s.shownText(r, col).trim()) leavesText = true;
   const last = Math.max(s.lastRow, s.lastDataRow);
   // (from under the header: records with no structure above the first drawn one are records too)
-  const items = (r: number) => (blank(r) ? [] : names).filter(([c]) => inUse(r, c)).map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
+  const place = new Map(names.map(([c], i) => [c, i]));
+  const namesOf = (r: number) => colsOf(r).filter((c) => c !== col).map((c) => names[place.get(c)!]);
+  const items = (r: number) => (blank(r) ? [] : namesOf(r)).map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
   // (two columns of one header are told apart by their order in the record, so an empty one with a filled one after it is written, empty)
   const repeated = new Set<string>(), once = new Set<string>();
   for (const [c, h] of names) if (c !== titleCol) { const k = sdHeader(h); if (once.has(k)) repeated.add(k); once.add(k); }
+  const twice = repeated.size ? names.flatMap(([c, h], i) => (c !== titleCol && repeated.has(sdHeader(h)) ? [i] : [])) : [];
   const placed = (r: number, had: ReturnType<typeof items>): ReturnType<typeof items> => {
     if (!repeated.size || !had.some(([h]) => h !== TITLE && repeated.has(sdHeader(h)))) return had;
     const later = new Set<string>(), out: (readonly [string | typeof TITLE, string])[] = [];
-    for (let i = names.length - 1; i >= 0; i--) {
+    // (its own columns, and those of a header that is there twice up to the last one filled)
+    const own = namesOf(r).map(([c]) => place.get(c)!), at = [...new Set([...own, ...twice.filter((i) => i < own[own.length - 1])])].sort((a, b) => b - a);
+    for (const i of at) {
       const [c, h] = names[i], v = sdfItemText(s, r, c), k = sdHeader(h);
       if (c === titleCol) { if (v !== '') out.push([TITLE, v]); continue; }
       if (sdValue(v) === '' && !later.has(k)) continue;

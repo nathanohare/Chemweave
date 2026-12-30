@@ -360,7 +360,7 @@ export function centered(n: number, at: (i: number) => number): { mean: number; 
   const m = d / n;
   for (let i = 0; i < n; i++) off[i] -= m;
   // (from -1E308 to 1E308, a difference is past the largest number where the mean isn't)
-  if (!off.every(Number.isFinite)) { let s = 0; for (let i = 0; i < n; i++) s += at(i); for (let i = 0; i < n; i++) off[i] = at(i) - s / n; return { mean: s / n, off }; }
+  if (!off.every(Number.isFinite)) { let mean = 0; for (let i = 0; i < n; i++) mean += at(i) / n; for (let i = 0; i < n; i++) off[i] = at(i) - mean; return { mean, off }; }
   return { mean: first + m, off };
 }
 
