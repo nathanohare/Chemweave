@@ -256,9 +256,10 @@ function authorLine(p: Para): boolean {
   return names.length >= 1 && capital >= Math.max(1, 0.7 * names.length) && (names.length >= 2 || sup);
 }
 
+// (an author can be called Hospital: one after an initial, "J. Hospital", is no place's name)
 function affiliationLike(p: Para): boolean {
   const first = p.runs.find((r) => strip(r.text));
-  return (!!first && isSuper(first)) || !!search(rx('\\b(?:Universit\\w*|Department|Dept\\.|Institut\\w*|Laborator\\w*|School|College|Cent(?:er|re)|Faculty|Hospital|Academy|Inc\\.|Ltd|GmbH|Street|Road|Avenue|Building|\\d{5})\\b'), paraText(p));
+  return (!!first && isSuper(first)) || !!search(rx('\\b(?:Universit\\w*|Department|Dept\\.|Institut\\w*|Laborator\\w*|School|College|Cent(?:er|re)|Faculty|Academy|Inc\\.|Ltd|GmbH|Street|Road|Avenue|Building|\\d{5})\\b|(?:^|[^A-Z.]\\.? |[A-Z]{2}\\.? |[^. ]{2}\\. )Hospital\\b'), paraText(p));
 }
 
 function markerAndText(runsIn: Run[]): [string, string] {

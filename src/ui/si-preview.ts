@@ -21,7 +21,7 @@ import { OBJECT_CHAR, equationRun, floatOf, nextObjectId, styleOf, type DocText 
 import { bookmarkPara } from '../document/bookmarks';
 import { askEquation } from './equation-dialog';
 import { askLink, followLink, linkMenuLines, linkTip, type LinkPlace } from './links-ui';
-import { LINK_COLOUR, linkAt, linkAtPoint } from '../links';
+import { LINK_COLOUR, linkAt, linkAtPoint, shownLinkAt } from '../links';
 import { textsUnder } from '../document/text-under';
 import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
@@ -2270,7 +2270,8 @@ export class SiPreview {
     const f = this.file;
     if (!f) return null;
     const p = this.view.toDoc(e.clientX, e.clientY);
-    return this.boxedLinkAt(e) ?? linkAtPoint(f.layout().text, f.t.runs, p.x, p.y)?.link ?? null;
+    const lay = f.layout().text;
+    return this.boxedLinkAt(e) ?? linkAtPoint(lay, f.t.runs, p.x, p.y)?.link ?? shownLinkAt(lay, p.x, p.y);
   }
 
   /** The link under a pointer in a table's cell, a text box or a note, which are not typed in here, or null. */
@@ -2282,7 +2283,7 @@ export class SiPreview {
       const link = linkAtPoint(u.lay, u.runs, u.x, u.y)?.link;
       if (!link) continue;
       // (a box behind the text: a link of the text drawn over it goes first, as in Document mode)
-      if (floatOf(f.t.objects[u.id])?.wrap === 'behind' && linkAtPoint(f.layout().text, f.t.runs, p.x, p.y)) return null;
+      if (floatOf(f.t.objects[u.id])?.wrap === 'behind') { const lay = f.layout().text; if (linkAtPoint(lay, f.t.runs, p.x, p.y) || shownLinkAt(lay, p.x, p.y)) return null; }
       return link;
     }
     return null;
