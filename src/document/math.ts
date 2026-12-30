@@ -1212,19 +1212,29 @@ export function mathParts(src: string): MathPart[] {
 /** The text of a script: one sign before or after it, a charge's or a power's, is part of it (2+, −3). */
 const signed = (s: string): string => s.replace(/\s+/g, ' ').trim().replace(/^([+−±∓]) /, '$1').replace(/ ([+−])$/, '$1');
 
+/** What a part of an equation is without the boxes round it, which its text doesn't say. */
+function unboxed(n: MathNode): MathNode {
+  for (;;) {
+    if (n.t === 'acc' && n.mark === 'box') n = n.body;
+    else if (n.t === 'row' && n.kids.length === 1) n = n.kids[0];
+    else return n;
+  }
+}
+
 /** The text of a part of an equation, as mathText has it. */
 function flatMath(root: MathNode): string {
   // (a script or limit of more than one term in brackets: x^(n + 1) is not x^n + 1; a sign before or after one, a charge's or a power's, is part of it: Ca^2+, 10^−3)
   // (and one with scripts of its own: x^(2^3) is not x^2^3)
-  const term = (n: MathNode): string => {
-    const s = signed(flat(n));
+  const term = (whole: MathNode): string => {
+    const n = unboxed(whole), s = signed(flat(n));
     if (n.t === 'scr' || (n.t === 'row' && n.kids.some((k) => k.t === 'scr' && (k.sub || k.sup)))) return `(${s})`;
     // (x^(n+1) and e^(−Ea/RT), written with no spaces; not words with a hyphen, in-plane)
     return s.includes(' ') || /[^\s+\-−±/=(][+−=/]\S|[\dA-Z)]-\S|\S-[\dA-Z(]/.test(s) ? `(${s})` : s;
   };
   const limits = (sub?: MathNode, sup?: MathNode): string => `${sub ? `_${term(sub)}` : ''}${sup ? `^${term(sup)}` : ''}`;
   // (what ends in scripts of its own, a spaced sign or a fraction in it: a power of it is of the whole)
-  const many = (n: MathNode): boolean => {
+  const many = (whole: MathNode): boolean => {
+    const n = unboxed(whole);
     if (n.t !== 'row') return n.t === 'frac' || (n.t === 'scr' && !!(n.sub || n.sup));
     const said = n.kids.filter((k) => flat(k).trim());
     return said.length > 0 && (said.some((k, i) => k.t === 'sym' && k.style === 'op' && i > 0) || many(said[said.length - 1]));
@@ -1257,7 +1267,7 @@ function flatMath(root: MathNode): string {
         return [...s].length === 1 ? s + ACCENT_CHARS[n.mark] : `${n.mark}(${s})`;
       }
       case 'over': {
-        const one = n.body.t === 'row' && n.body.kids.length === 1 ? n.body.kids[0] : n.body;
+        const one = unboxed(n.body);
         const s = flat(one).trimEnd();
         // (over or under more than one term: in brackets, or it reads as the last one's)
         const many = one.t === 'frac' || (one.t !== 'delim' && s.trim().includes(' '));

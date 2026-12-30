@@ -2521,6 +2521,8 @@ class ListState {
   /** What each open list has open: an item, or a header (no number or bullet). */
   private items: ('list-item' | 'list-header')[] = [];
   private nat: (number | undefined)[] = [];
+  /** The lists open where a section of the text began, which go on in it. */
+  private held: { open: ListState['open']; nat: ListState['nat'] } | null = null;
   /** `styleOfList`: the list style a list paragraph's bullet or numbering is in. */
   constructor(private info: ListInfo[], private styleOfList: (ps: ParaStyle) => string) {}
 
@@ -2532,7 +2534,14 @@ class ListState {
   }
 
   /** Every list closed. */
-  close(): string { return this.closeTo(0); }
+  close(): string { this.held = null; return this.closeTo(0); }
+
+  /** Every list closed at the start of a section, which no list can go across: they go on after it (enter). */
+  pause(): string {
+    const held = { open: this.open.slice(), nat: this.nat.slice() }, out = this.close();
+    this.held = held;
+    return out;
+  }
 
   /** What goes before paragraph `p` (`ps`): lists closed, and lists and items opened for it. */
   enter(ps: ParaStyle, p: number): string {
@@ -2540,6 +2549,8 @@ class ListState {
     const { open, nat } = this;
     const depth = Math.max(0, Math.min(8, ps.level ?? 0)) + 1;
     let out = this.closeTo(depth);
+    const held = this.held;
+    this.held = null;
     // a list of another kind at this level starts a new list there
     // (or of another bullet or numbering; a line that goes on in the item above has none of its own to tell by)
     const style = this.styleOfList(ps), at = open[depth - 1];
@@ -2553,8 +2564,11 @@ class ListState {
     // between them, which a list can't hold) it is in a list header, which has no number or bullet (ODF 1.3 Part 3, 5.3.4)
     if (open.length === depth && !ps.cont) { out += `</text:${this.items.pop()}>${item}`; this.items.push('list-item'); }
     while (open.length < depth) {
-      const k = open.length === depth - 1 ? { kind: ps.list, style } : open[open.length - 1] ?? { kind: ps.list, style };
-      out += `<text:list text:style-name="${k.style}">${open.length < depth - 1 ? '<text:list-item>' : ps.cont ? '<text:list-header>' : item}`;
+      // (a level above the item's that was open before a section goes on with its number, for 2.1 under it: text:continue-numbering, ODF 1.3 Part 3, 5.3.1)
+      const at = open.length, on = at < depth - 1 ? held?.open[at] : undefined;
+      const k = at === depth - 1 ? { kind: ps.list, style } : on ?? open[at - 1] ?? { kind: ps.list, style };
+      if (on) nat[at] = held!.nat[at];
+      out += `<text:list text:style-name="${k.style}"${on ? ' text:continue-numbering="true"' : ''}>${open.length < depth - 1 ? '<text:list-item>' : ps.cont ? '<text:list-header>' : item}`;
       this.items.push(open.length === depth - 1 && ps.cont ? 'list-header' : 'list-item');
       open.push(k);
     }
@@ -2657,7 +2671,7 @@ class OdtWriter {
       for (let i = 0; i < 9; i++) {
         const left = pt(LIST_STEP * (i + 1));
         const place = `<style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${left}" fo:text-indent="${pt(-LIST_STEP)}" fo:margin-left="${left}"/></style:list-level-properties>`;
-        if (key[0] === 'b') { out += `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${esc([...rest][0] ?? defaultBullet(i))}"${[...rest].length > 1 ? ` style:num-suffix="${esc(rest)}" loext:num-list-format="${esc(rest)}"` : ''}>${place}</text:list-level-style-bullet>`; continue; }
+        if (key[0] === 'b') { out += `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${esc([...rest][0] ?? defaultBullet(i))}"${[...rest].length > 1 ? ` style:num-suffix="${esc([...rest].slice(1).join(''))}" loext:num-list-format="${esc(rest)}"` : ''}>${place}</text:list-level-style-bullet>`; continue; }
         const all = key[0] === 't' ? [] : schemeOf(rest).levels, own = all[i] ?? numTypeLevels(rest)[i], l = levelLabel(own, i + 1, all);
         out += `<text:list-level-style-number text:level="${i + 1}"${l.before ? ` style:num-prefix="${esc(l.before)}"` : ''}${l.after ? ` style:num-suffix="${esc(l.after)}"` : ''} style:num-format="${l.fmt}"${/a/i.test(l.fmt) ? LETTER_SYNC : ''}${l.shown > 1 ? ` text:display-levels="${l.shown}"` : ''}${levelFormat(own, i + 1, all)}>${place}</text:list-level-style-number>`;
       }
@@ -3260,7 +3274,7 @@ class OdtWriter {
       const p = g[0];
       // (a section with columns: what it holds, in a section of its own there)
       const starts = apart && g.find((k) => apart.has(k));
-      if (starts !== undefined && starts !== null) { out += lists.close() + within; const s = apart!.get(starts)!; out += s; within = s && '</text:section>'; }
+      if (starts !== undefined && starts !== null) { out += lists.pause() + within; const s = apart!.get(starts)!; out += s; within = s && '</text:section>'; }
       const rs = runsOf[p] ?? [];
       const only = rs.filter((r) => r.text);
       const tb = blockAt(p);

@@ -121,3 +121,29 @@ it('a change made while the library is moved goes over a copy there from a compu
   const got = parseLibrary(to.text!).references[0];
   expect([got.title, files.get(got.pdf!), files.get('r-1.pdf')]).toEqual(['Changed here', pdf(1), pdf(2)]);
 });
+
+it('a list that goes on in a section with columns keeps the numbers of its levels in an OpenDocument file', async () => {
+  const page = newDocument().page, n = (level = 0) => ({ list: 'number' as const, level, scheme: 'outline' });
+  const make = (at: number, levels: number[]): DocText => ({ ...newDocument(), runs: [{ text: levels.map((_, i) => `s${i}`).join('\n') }], paras: levels.map((l, i) => ({ ...n(l), ...(i === at ? { section: { kind: 'continuous' as const, page: { ...page, cols: 2, colGap: 30 } } } : {}) })) });
+  for (const levels of [[0, 0, 1, 1, 0], [0, 1, 1, 2, 2, 2, 1, 0], [0, 0, 2, 1]]) {
+    for (let at = 1; at < levels.length; at++) {
+      const doc = make(at, levels), again = readOdt(await writeOdt(doc)).doc;
+      expect([at, listMarkers(again.paras)]).toEqual([at, listMarkers(doc.paras)]);
+    }
+  }
+});
+
+it('a power of a boxed fraction or sum has its brackets in the text of an equation', () => {
+  expect(mathText('\\boxed{\\frac{6}{2}}^2')).toBe('((6)/(2))^2');
+  expect(mathText('\\boxed{x^2}^3')).toBe(mathText('{x^2}^3'));
+  expect(mathText('x^{\\boxed{2^3}}')).toBe(mathText('x^{2^3}'));
+  expect(mathText('\\boxed{5}^2')).toBe('5^2');
+});
+
+// (text:bullet-char is one character, and style:num-suffix what comes after it: ODF 1.3 Part 3)
+it('a bullet of more than one character is said once in an OpenDocument file', async () => {
+  const doc: DocText = { ...newDocument(), runs: [{ text: 'one' }], paras: [{ list: 'bullet', bullet: '=>' }] };
+  const file = await writeOdt(doc), xml = strFromU8(unzipSync(file)['styles.xml']);
+  expect(xml).toMatch(/text:bullet-char="=" style:num-suffix="&gt;"/);
+  expect(readOdt(file).doc.paras[0].bullet).toBe('=>');
+});
