@@ -1190,6 +1190,8 @@ function readMp(textIn: string): { value: Values; left: string } {
     const rate = m.end > start && HEATING_RATE.exec(after);
     if (rate && (scale === 'K' || /°\s?C?$/.test(m[0].trimEnd()))) {
       from = m.end + text.slice(m.end).indexOf(rate[0].trim()) + rate[0].trim().length;
+      // (with the end of its bracket, "(DSC, 10 °C/min), melts at 210 °C")
+      if (text[from] === ')') from++;
       seen = from;
       last = null;
       m = search(pattern, text, from);
