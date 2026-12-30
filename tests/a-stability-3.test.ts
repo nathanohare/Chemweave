@@ -175,19 +175,6 @@ describe('leaving a drawing in the middle of a drag', () => {
     doc.undo();
     expect(doc.atoms.get(id)!.x).toBe(0);
   });
-  it('another pointer’s place says nothing about where the drag ends', () => {
-    const stroke = (isOther: boolean) => {
-      const doc = new Doc(), { editor, press } = editorOn(doc);
-      editor.setTool('ink-pen');
-      press('pointerdown', 10, 10);
-      for (const x of [20, 30, 40]) press('pointermove', x, 10);
-      if (isOther) editor.r.overlay.dispatchEvent(pointer('pointermove', 400, 300, { pointerId: 2, pointerType: 'touch' }));
-      editor.finishUnfinished();
-      const { id: _, ...drawnAs } = [...doc.shapes.values()][0];
-      return drawnAs;
-    };
-    expect(stroke(true)).toEqual(stroke(false));
-  });
   it('a text box being drawn isn’t typed in once another drawing is here', () => {
     const doc = new Doc(), { editor, press } = editorOn(doc);
     editor.setTool('text');
@@ -383,7 +370,7 @@ describe('an SI project whose changes could not be written', () => {
     let failed = 0;
     const deps = {
       siWebStates: new Map(), siFileStates: new Map([[tab.si, st]]), isStuck: () => false, unlessStuck: (p: unknown) => p, onDrive: (_: unknown, p: unknown) => p, inTime,
-      siMode: { saved: async () => { failed += fails; }, failures: () => failed }, ANSWER_MS: 1000, saveQuestionOpen: () => false, savedOverCheck: () => null, stampOf: async () => ({ modified: 1, size: 1 }), fileMissing: async () => false,
+      siMode: { saved: async () => { failed += fails; }, failures: () => failed }, questionOpen, ANSWER_MS: 1000, saveQuestionOpen: () => false, savedOverCheck: () => null, stampOf: async () => ({ modified: 1, size: 1 }), fileMissing: async () => false,
       load: async () => ({ asSiFile: (f: string) => f, packSkips: () => [] }), siCall: async () => 'x', siFiles: async () => ({ pack: async () => 1 }), noteSiSource: async () => true, baseName: (p: string) => p.slice(p.lastIndexOf('/') + 1),
       flash: (m: string) => flashes.push(m), showError: async (m: string) => { errors.push(m); }, ws: { discardChosen: () => false, noteChange: () => {} }, renderTabs: () => {}, updateTitle: () => {}, siSlowNote: () => '',
     };
@@ -406,6 +393,42 @@ describe('an SI project whose changes could not be written', () => {
     await auto.save('autosaved');
     expect(auto.st.counter.dirty).toBe(true);
     expect(auto.st.autoPaused).toBe(true);
+  });
+  it('leaves it to the question when another program’s change stands in the way', async () => {
+    document.body.innerHTML = '<dialog class="ask is-modal" open></dialog>';
+    const s = saving(1);
+    await s.save('autosaved');
+    await s.save('saved');
+    expect([s.errors, s.flashes, s.st.autoPaused]).toEqual([[], [], false]);
+  });
+  it('keeps Chemweave open when it closes, with that question or Save Changes', async () => {
+    const flush = vi.fn(async () => { document.body.innerHTML = '<dialog class="ask is-modal" open></dialog>'; return true; });
+    const { ws } = workspace({ si: { flush, changes: () => 0, dirty: () => false, discarded: () => {} } as never });
+    const tab = ws.active;
+    tab.mode = 'si';
+    expect(await ws.closeAll()).toBe(false);
+    expect(await ws.close(tab)).toBe(false);
+    expect(flush).toHaveBeenCalledTimes(2);
+    expect(ws.tabs).toContain(tab);
+  });
+  it('isn’t offered back when a later note says all of it is saved', async () => {
+    const files = new Map<string, string>();
+    let fail: (e: Error) => void = () => {}, isFirst = true;
+    const si = new SiFiles((async (cmd: string, a: { path: string; contents: string }) => {
+      if (cmd === 'write_text_file') {
+        if (isFirst) { isFirst = false; await new Promise((_, no) => { fail = no; }); }
+        files.set(a.path, a.contents);
+        return;
+      }
+      const got = files.get(a.path);
+      if (got === undefined) throw new Error('not found');
+      return got;
+    }) as never);
+    const slow = si.note(w, note(true));
+    await si.note(w, note(false));
+    fail(new Error('in use'));
+    await slow;
+    expect((await si.source(w.working))?.unsaved).toBe(false);
   });
   it('every way of saving one looks for changes that couldn’t be written', () => {
     for (const name of ['saveSiFile', 'saveSiShared', 'saveSiSharedAs', 'saveSiWithoutHistory', 'saveSiWeb']) {

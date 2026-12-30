@@ -246,13 +246,13 @@ export class SiFiles {
    * beside it: the older one says nothing is unsaved, and recovery would delete the copy for it.
    */
   async note(w: SiWorking, src: SiSource): Promise<void> {
-    const at = this.notedAt = Math.max(Date.now(), this.notedAt + 1);
-    const put = (name: string) => this.invoke('write_text_file', { path: joinPath(w.working, name), contents: JSON.stringify({ ...src, at: this.notedAt }, null, 1) });
+    let at = this.notedAt = Math.max(Date.now(), this.notedAt + 1);
+    const put = (name: string) => this.invoke('write_text_file', { path: joinPath(w.working, name), contents: JSON.stringify({ ...src, at }, null, 1) });
     try { await put('source.json'); } catch (e) {
       if (!src.unsaved) throw e;
-      // (the computer's clock may be behind what it was when that one was written)
+      // (the computer's clock may be behind what it was when that one was written; a note begun after this one is the newer one still)
       const had = (await this.noteIn(w.working, 'source.json'))?.at ?? 0;
-      if (had >= at) this.notedAt = had + 1;
+      if (had >= at && this.notedAt === at) at = this.notedAt = had + 1;
       await put('source-unsaved.json');
     }
   }

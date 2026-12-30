@@ -2673,14 +2673,14 @@ export class Editor {
    * which the rest of the press would otherwise go on in.
    */
   private endPress(): void {
-    const d = this.drag, e = this.lastPointer;
+    const d = this.drag, e = this.lastPointer, typing = this.captionEd;
     if (!d) return;
     d.pointerId = undefined;
     if (e) this.takePress(new (e.constructor as typeof PointerEvent)('pointercancel', e));
     else this.abandonPress();
     this.relock();
     // (a text box drawn with the press isn't typed in once another drawing is here)
-    this.closeCaption();
+    if (this.captionEd !== typing) this.closeCaption();
   }
 
   /**

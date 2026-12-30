@@ -14557,6 +14557,8 @@ async function siTyped(p: SiProjectT, wait: (typed: Promise<void>) => Promise<vo
 const siNotAllNote = (name: string): string => `${name} was saved without your latest change, which could not be written (another program may have changed the same thing, or the drive may be full). Look at what you changed last, and save again.`;
 /** A project was saved without a change (siTyped): its tab stays unsaved, so that closing it asks, and AutoSave stops for it. */
 function siNotAll(st: { counter: { touch(): void }; autoPaused: boolean }, name: string, how: SaveHow): void {
+  // (another program's change stands in its way: whose stays is being asked, and the answer is saved as a change of its own)
+  if (questionOpen()) return;
   st.counter.touch();
   if (how === 'saved') { void showError(siNotAllNote(name)); return; }
   flash(`${siNotAllNote(name)} AutoSave stopped for it until then.`, 12000);

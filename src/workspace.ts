@@ -51,6 +51,7 @@ import type { OpenFiles } from './io/save-copy';
 import type { FileStamp } from './keep/recovery';
 import { WORKSPACE, workspaceText, parseWorkspace, folderOf, joinPath, relativeTo, resolveIn, freeName, safeFileName, type WorkspaceEntry } from './io/workspace-file';
 import { besideIn, bothLive, type SplitPair } from './ui/split-screen';
+import { questionOpen } from './ui/window-drop';
 import { pushAll } from './io/min-max';
 
 /** Design is a deck of one page (a TOC graphic, poster or diagram) with design tools. */
@@ -1871,8 +1872,8 @@ export class Workspace {
     const heir = this.handOver(tab);
     if (heir) { this.drop(tab, heir); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
-    // (or, when its place doesn't answer, nothing says that all of it is saved: asked about)
-    if (tab.mode === 'si' && this.hooks.si) { const late = await this.hooks.si.flush(tab); this.noteChange(tab); if (late) tab.dirty = true; }
+    // (or, when its place doesn't answer, nothing says that all of it is saved: asked about; while whose version of something stays is asked, that comes first)
+    if (tab.mode === 'si' && this.hooks.si) { const late = await this.hooks.si.flush(tab); this.noteChange(tab); if (late && questionOpen()) return false; if (late) tab.dirty = true; }
     // (asked again when changed while it was saved: the save keeps the tab marked unsaved then)
     while (tab.dirty && this.tabs.includes(tab)) {
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
@@ -2002,8 +2003,12 @@ export class Workspace {
         paneLeave();
         if (this.hooks.si) {
           const si = this.hooks.si, projects = this.tabs.filter((t) => t.mode === 'si');
-          await Promise.all(projects.map((t) => si.flush(t)));
+          const late = await Promise.all(projects.map((t) => si.flush(t)));
           for (const t of projects) this.noteChange(t);
+          // (what couldn't be written is asked about, as closing the tab does)
+          const lacking = projects.filter((t, i) => late[i] && this.tabs.includes(t) && !discard.includes(t));
+          if (lacking.length && questionOpen()) return false;
+          for (const t of lacking) t.dirty = true;
         }
         this.noteChange(this.active);
         // (one changed since Don't Save was chosen for it is asked about again)

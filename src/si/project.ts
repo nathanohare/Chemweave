@@ -1048,7 +1048,8 @@ export class SiProject {
     const told = this.told.get(rel);
     this.told.delete(rel);
     try { await save(); return true; } catch (e) {
-      if (e instanceof ChangedOutsideError) this.asking(e);
+      // (no change of the person's: nothing of theirs is missing from a save)
+      if (e instanceof ChangedOutsideError) { this.refusals--; this.asking(e); }
       if (told) this.told.set(rel, told); else this.told.delete(rel);
       return false;
     }
