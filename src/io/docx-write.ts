@@ -929,7 +929,7 @@ class DocxWriter {
     const starts = (p: number): boolean => !!paras[p]?.clear || emptyBreak(paras[p] ?? {}, runsOf[p] ?? []) || parted(p);
     this.markRev = this.endRevs(markRev, runsOf, paras, alone, starts);
     // (the lines after line breaks go into one Word paragraph: its mark is the one its last line ends with, or, at the end of the text, as its last words are)
-    for (let i = Math.min(markRuns.length, n - 1) - 1; i >= 0; i--) if (joins(paras[i], paras[i + 1]) && !alone(i) && !starts(i + 1)) markRuns[i] = markRuns[i + 1] ?? runsOf[i + 1]?.filter((r) => r.text && r.obj === undefined).pop() ?? markRuns[i];
+    for (let i = Math.min(this.markRuns.length, n - 1) - 1; i >= 0; i--) if (joins(paras[i], paras[i + 1]) && !alone(i) && !starts(i + 1)) this.markRuns[i] = this.markRuns[i + 1] ?? runsOf[i + 1]?.filter((r) => r.text && r.obj === undefined).pop() ?? this.markRuns[i];
     for (let p = 0; p < n; p++) {
       const runs = runsOf[p] ?? [];
       const ps = paras[p];
