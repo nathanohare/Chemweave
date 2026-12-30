@@ -69,6 +69,19 @@ describe('ions typed as one label', () => {
       expect(ion.map((x) => [x.z, x.charge, x.radical ?? null, doc.degree(x.id)]), label).toEqual([[6, -1, null, 2]]);
     }
   });
+  it('a nitrile’s, ester’s or amide’s CH has it, bonded or alone, before and after Expand Label', () => {
+    // no source needed: the CH beside the C=O or C≡N of the text, whose carbanion is a stabilized one, not the CH2 before it or the amide's N
+    for (const [label, bonded] of [['CH2CHCN', false], ['CH2CHCN', true], ['CH2CHCO2Me', true], ['MeO2CCHCONH2', false]] as const) {
+      const { doc, ids } = drawing([[0, 0, 6, { label, charge: -1 }], ...(bonded ? [[-1, 0, 6] as [number, number, number]] : [])], bonded ? [[1, 0]] : []);
+      const at = (): number[] => { const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys(), '', {}).molblock); return [m, RDKit.get_qmol('[CX3H1-;!$([CH2])](C)[$(C#N),$(C=O)]')].reduce((mol, q) => JSON.parse(mol.get_substruct_match(q)).atoms ?? []); };
+      expect(at(), label).toHaveLength(3);
+      const mb = RDKit.get_mol(expandSmiles(doc, ids[0], oneBondSmiles(doc, doc.atoms.get(ids[0])!)!)).get_molblock();
+      doc.edit('Expand Label', () => { expandWithMolblock(doc, ids[0], mb); });
+      expect(at(), label).toHaveLength(3);
+    }
+    // (the amide written first keeps its own)
+    expect(chargedAtom('NHCOCH2', -1)).toBe('N(C)');
+  });
   it('nickel’s with three groups, and its halide cation, are nickel’s', () => {
     for (const [label, charge] of [['[NiBu3]-', -1], ['[NiBu2OMe]-', -1], ['[NiBu2(PPh3)]-', -1], ['[NiPr2Cl]+', 1], ['[NiPr2Br]+', 1]] as const) {
       const { doc, ids } = drawing([[0, 0, 28, { label }]]);
@@ -127,6 +140,8 @@ describe('compound IDs in Manuscript Check', () => {
     for (const t of ['3A(rac)', '3A-rac', '3A(±)']) expect(findIds(`The alcohol ${t} was isolated.`), t).toEqual([t]);
     const find = resolver(['3A', '5']);
     expect(find('3A(rac)')).toBe(find('rac-3A'));
+    expect(findIds('Compounds 3A(rac) and 3B')).toEqual(['3A(rac)', '3B']);
+    expect(findIds('3C(rac) was isolated.')).toEqual(['3C(rac)']);
     for (const t of ['over 4A MS', 'over 4A(rac) MS', 'The 1H(rac) signal', 'See 13C(±) spectrum', 'in 1M(rac) HCl']) expect(findIds(t), t).toEqual([]);
   });
   it('(1RS,2SR)-3 is one ID, the racemate’s', () => {

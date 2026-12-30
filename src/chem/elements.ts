@@ -1481,9 +1481,13 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   // group written first, which has all its bonds. Not where an O, N, P or S has a hydrogen, HOC(=O)CH2 − or MeOCHCO2H −: any of those is the
   // stronger acid, and which bond the text left out isn't told)
   const lacks = (i: number): boolean => atoms[i].z === 6 && !atoms[i].charge && atoms[i].hCount !== undefined && Math.ceil(used[i] - 1e-6) + atoms[i].hCount! === 3;
-  if (q === -1 && !metal && used[head] <= own + 1e-6 && !lacks(head) && !atoms.some((x, i) => [7, 8, 15, 16, 34].includes(x.z) && !x.charge && hasH!(i))) {
+  // (an amide's N–H beside it, MeO2CCHCONH2 −, is the weaker acid of the two; and with a bond on a carbon written first, R–CH2CHCN −, too)
+  const amide = (i: number): boolean => atoms[i].z === 7 && near(i).some((k) => atoms[k].z === 6 && near(k, 2).some((o) => atoms[o].z === 8));
+  // (where the one written first is a bond short as well: the one beside a C=O, C≡N, NO2 or SO2, the CH of CH2CHCN −)
+  const stable = (i: number): boolean => near(i).some((k) => [...near(k, 2), ...near(k, 3)].some((o) => [7, 8].includes(atoms[o].z)));
+  if (q === -1 && !metal && (used[head] <= own + 1e-6 || atoms[head].z === 6) && !atoms.some((x, i) => [7, 8, 15, 16, 34].includes(x.z) && !x.charge && hasH!(i) && (i === head || !amide(i)))) {
     const short = atoms.flatMap((_, i) => (i !== head && lacks(i) ? [i] : []));
-    if (short.length === 1) return short[0];
+    if (short.length === 1 && (!lacks(head) || (stable(short[0]) && !stable(head)))) return short[0];
   }
   const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && (u === 4 || ((u === 2 || (u === 3 && atoms[head].hCount === 1 && used[head] > own + 1e-6)) && q === -1));
   if ((atoms[head].hCount === undefined && implicitHydrogens(atoms[head].z, u, 0) > 0) || most === undefined || (u <= most && !oxoS)) return head;

@@ -647,7 +647,7 @@ function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, ou
     if (zs[i].z === 1 && j !== dummy) hOn[j] = i;
   }
   // (a carbon the engine left an electron on, the CH of MeO2CCHCO2Me, has the hydrogens its text writes and no more: the charge is its)
-  raw.atoms.forEach((p, i) => { if (p.rad && i !== head && zs[i].z === 6) zs[i].hCount = Math.max(0, 3 - Math.ceil(used[i] - 1e-6)); });
+  raw.atoms.forEach((p, i) => { if (p.rad && (i !== head || !outside) && zs[i].z === 6) zs[i].hCount = Math.max(0, 3 - Math.ceil(used[i] - 1e-6)); });
   used[head] += outside;
   // (the * stands for the atom the label hangs from: not an atom of the group)
   const atoms = dummy >= 0 ? zs.map((x, i) => (i === dummy ? { z: 0 } : x)) : zs;

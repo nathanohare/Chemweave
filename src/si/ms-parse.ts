@@ -174,14 +174,16 @@ const NOT_ONLY_LETTER = /^[HCFNPMKVWD]$/, UNIT_LETTERS = /^(?:[MK]G|ML|[MN]M|HZ|
  */
 function capitalIdFits(toks: readonly string[], at: number): boolean {
   const bare = (t: string | undefined): string => trimChars(t ?? '', '()[].,;:');
-  const own = bare(toks[at]).replace(/^(?=[^()]{0,30}\)-)/, '('), m = capitalId(/\((?:rac|rel|RS|±)$/.test(own) ? `${own})` : own);
+  // (3A(rac) keeps its last bracket)
+  const idIn = (t: string | undefined): string => { const own = bare(t).replace(/^(?=[^()]{0,30}\)-)/, '('); return /\((?:rac|rel|RS|±)$/.test(own) ? `${own})` : own; };
+  const m = capitalId(idIn(toks[at]));
   if (!m || UNIT_LETTERS.test(m[3])) return false;
   // (up to three words after it, no mark between them: "4A activated molecular sieves")
   for (let n = 1; n <= 3 && at + n < toks.length && !/[.,;:)]$/.test(n === 1 && m[4] && toks[at].endsWith(m[4]) ? m[2] : toks[at + n - 1]); n++) if (NO_COMPOUND_AFTER.test(toks[at + n])) return false;
   let k = at - 1, next = false;
   // bounded: each pass goes one word back over the other IDs of the list, 30 at most
-  while (k >= 0 && at - k < 30 && (/^(?:and|or|to|through|&|-)$/i.test(toks[k]) || ID_RE.test(bare(toks[k])) || capitalId(bare(toks[k])))) {
-    const other = capitalId(bare(toks[k]));
+  while (k >= 0 && at - k < 30 && (/^(?:and|or|to|through|&|-)$/i.test(toks[k]) || ID_RE.test(bare(toks[k])) || capitalId(idIn(toks[k])))) {
+    const other = capitalId(idIn(toks[k]));
     next ||= !!other && other[2] === m[2] && other[3].charCodeAt(0) === m[3].charCodeAt(0) - 1;
     k--;
   }
@@ -193,7 +195,7 @@ function capitalIdFits(toks: readonly string[], at: number): boolean {
   if (toks.length === 1) return !/^[HMKNVW]$/.test(m[3]) && !/^(?:[1-3]D|13C|1[57]N|19F|31P)$/.test(m[2] + m[3]);
   if (/^[HMNKVW]$/.test(m[3])) return next && LABEL_VALUE.test(toks[at + 1] ?? '');
   if (LABEL_VALUE.test(toks[at + 1] ?? '') || (toks[at + 1] === 'in' && LABEL_VALUE.test(toks[at + 2] ?? ''))) return !/^(?:of|a|in|with)$/i.test(last);
-  return ID_DOES.test(toks[at + 1] ?? '') && !/[)]$/.test(toks[at]) && !/^(?:of|the|a)$/i.test(last) && !/^(?:[1-3]D|13C|19F|31P)$/.test(m[2] + m[3]);
+  return ID_DOES.test(toks[at + 1] ?? '') && (!!m[4] || !/[)]$/.test(toks[at])) && !/^(?:of|the|a)$/i.test(last) && !/^(?:[1-3]D|13C|19F|31P)$/.test(m[2] + m[3]);
 }
 /** Whether an ID has a letter after its number, "3c" or "3C": more of a label than a bare number. */
 const LETTERED = /\d[A-Za-z]/;
