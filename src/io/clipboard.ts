@@ -847,6 +847,8 @@ const holdsHidden = (doc: Doc): boolean => [...doc.shapes.values()].some(isHidde
 export async function embeddedForWord(doc: Doc, cdxml: string): Promise<{ cdxml: string; picture: Uint8Array }> {
   if (!holdsHidden(doc)) return { cdxml, picture: await embeddedPicture(doc, cdxml) };
   const shown = embedDrawingOf(doc);
+  // (its stereo labels first, so the drawing inside the picture has them as the picture does)
+  await stereoReady([shown]);
   const text = writeCdxml(shown, { name: 'Drawing.cdxml', textMeasure: measureText, own: true });
   return { cdxml, picture: await embeddedPicture(shown, text) };
 }
@@ -931,7 +933,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // embeddedPicture does those with effects, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
   if (nativeClipboard) {
     await fxDrawingReady(part, true);
-    labels = await stereoReady([part]);
+    // (the drawing kept inside the picture, without what is hidden, has labels of its own to wait for)
+    labels = await stereoReady(hiddenOut ? [part, hiddenOut] : [part]);
     if (await overtaken(turn)) { taken(false); return COPIED_SINCE; }
     if (!settled || unlabeled) pic = recordPicture(part);
   }

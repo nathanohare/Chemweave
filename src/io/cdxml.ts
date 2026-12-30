@@ -2955,7 +2955,8 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
   if (typeof saved !== 'object' || Array.isArray(saved)) return null;
   const out: Record<string, unknown> = {};
   for (const [k, read] of Object.entries(saved)) {
-    if (k === 'id') continue;
+    // (nor its group: the group elements round it say that, and one ungrouped in ChemDraw has none)
+    if (k === 'id' || k === 'grp' || k === 'grpPath') continue;
     // (what an energy diagram's pathways are measured from is left out when it isn't sound, and the diagram kept)
     const v = k === 'energy' ? soundEnergyZeros(read) : read;
     if (k === 'smart') {
