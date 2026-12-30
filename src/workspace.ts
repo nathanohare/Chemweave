@@ -51,6 +51,7 @@ import type { OpenFiles } from './io/save-copy';
 import type { FileStamp } from './keep/recovery';
 import { WORKSPACE, workspaceText, parseWorkspace, folderOf, joinPath, relativeTo, resolveIn, freeName, safeFileName, type WorkspaceEntry } from './io/workspace-file';
 import { besideIn, bothLive, type SplitPair } from './ui/split-screen';
+import { questionOpen } from './ui/window-drop';
 import { pushAll } from './io/min-max';
 
 /** Design is a deck of one page (a TOC graphic, poster or diagram) with design tools. */
@@ -694,6 +695,8 @@ export class Workspace {
   private putAway(tab: Tab): void {
     const before = this.host.version;
     this.hooks.leave(tab);
+    // (a step still open ends in this tab, and counts as its change)
+    this.host.commit();
     // (leaving commits the cell or text being typed, which can be the first change to a new
     // workbook, document, deck or drawing: counted now, so opening a file doesn't drop it as
     // untouched. A drawing is counted only when leaving changed it, and a new one only when
@@ -718,9 +721,10 @@ export class Workspace {
     const p = this.pane;
     if (!p) return;
     this.hooks.paneLeave?.(p);
+    this.host.commit();
     this.noteChange(p);
-    this.pane = null;
     this.host.swap(p.stash);
+    this.pane = null;
   }
 
   /**
@@ -1503,6 +1507,13 @@ export class Workspace {
       }
       return ok;
     } catch (e) {
+      // (its tab was made, but could not be shown: it is the file's all the same, and a save of it
+      // still has to see that another program changed the file)
+      const t = at.made;
+      if (t && this.tabs.includes(t) && !t.stamp && (t.ref.kind === 'path' || t.ref.kind === 'handle')) {
+        t.stamp = stamp ?? null;
+        t.stampUnknown = !t.stamp;
+      }
       await showError(`Could not open ${name}: ${e instanceof Error ? e.message : String(e)}`);
       return false;
     }
@@ -1892,8 +1903,8 @@ export class Workspace {
     const heir = this.handOver(tab);
     if (heir) { this.drop(tab, heir); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
-    // (or, when its place doesn't answer, nothing says that all of it is saved: asked about)
-    if (tab.mode === 'si' && this.hooks.si) { const late = await this.hooks.si.flush(tab); this.noteChange(tab); if (late) tab.dirty = true; }
+    // (or, when its place doesn't answer, nothing says that all of it is saved: asked about; while whose version of something stays is asked, that comes first)
+    if (tab.mode === 'si' && this.hooks.si) { const late = await this.hooks.si.flush(tab); this.noteChange(tab); if (late && questionOpen()) return false; if (late) tab.dirty = true; }
     // (asked again when changed while it was saved: the save keeps the tab marked unsaved then)
     while (tab.dirty && this.tabs.includes(tab)) {
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
@@ -1963,6 +1974,13 @@ export class Workspace {
     return true;
   }
 
+  /** What was just saved in the programs that embedded objects are open in goes into their documents, before the window closes or restarts. */
+  async bringInSaves(): Promise<void> {
+    if (!this.hooks.bringIn) return;
+    await this.hooks.bringIn();
+    for (const t of this.tabs) if (t.document) this.noteChange(t);
+  }
+
   /** Before the window closes: offer to save each tab with changes. False to keep the window open. */
   closeAll(): Promise<boolean> {
     if (this.closingAll) return this.closingAll;
@@ -1992,10 +2010,9 @@ export class Workspace {
       // about it would drop that typing; and a caption being typed in the split screen canvas is finished there)
       if (this.heldTyping()) return false;
       const paneLeave = () => { if (this.pane && this.pane !== this.active && this.tabs.includes(this.pane)) { this.hooks.paneLeave?.(this.pane); this.noteChange(this.pane); } };
-      const bringIn = async () => { if (this.hooks.bringIn) { await this.hooks.bringIn(); for (const t of this.tabs) if (t.document) this.noteChange(t); } };
       paneLeave();
       for (;;) {
-        await bringIn();
+        await this.bringInSaves();
         let asked = false;
         for (const t of [...this.tabs]) {
           if (!t.dirty || t.windowOf || discard.includes(t)) continue;
@@ -2017,8 +2034,12 @@ export class Workspace {
         paneLeave();
         if (this.hooks.si) {
           const si = this.hooks.si, projects = this.tabs.filter((t) => t.mode === 'si');
-          await Promise.all(projects.map((t) => si.flush(t)));
+          const late = await Promise.all(projects.map((t) => si.flush(t)));
           for (const t of projects) this.noteChange(t);
+          // (what couldn't be written is asked about, as closing the tab does)
+          const lacking = projects.filter((t, i) => late[i] && this.tabs.includes(t) && !discard.includes(t));
+          if (lacking.length && questionOpen()) return false;
+          for (const t of lacking) t.dirty = true;
         }
         this.noteChange(this.active);
         // (one changed since Don't Save was chosen for it is asked about again)
@@ -2036,7 +2057,7 @@ export class Workspace {
         if (!discard.includes(this.mainOf(this.active)) && this.heldTyping()) return false;
         const left = () => this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t));
         // (an embedded object saved in its program while a question was up)
-        if (asked && !left()) { await bringIn(); askAgain(); }
+        if (asked && !left()) { await this.bringInSaves(); askAgain(); }
         if (!left()) break;
       }
       for (const t of discard) this.hooks.si?.discarded(t);

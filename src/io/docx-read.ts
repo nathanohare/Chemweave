@@ -79,7 +79,7 @@ import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { effectsIn } from './pptx-effects';
 import { chartLostWarning, ownChart, readChart, sameAsPart, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, customDash, dmlFraction, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
+import { applyColorMods, customDash, dmlFraction, opacityOf, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
 import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -6775,7 +6775,8 @@ export function readLook(spPr: Element | null, colour?: (ln: Element) => string 
   if (ln && !kid(ln, 'noFill')) {
     const w = fromEmu(ln.getAttribute('w') ?? '9525');
     const clr = (colour?.(ln) ?? kid(ln, 'solidFill', 'srgbClr')?.getAttribute('val'))?.replace('#', '');
-    if (kid(ln, 'solidFill') && w > 0) {
+    // (a line that is wholly see-through is none)
+    if (kid(ln, 'solidFill') && w > 0 && opacityOf(kid(ln, 'solidFill')!.firstElementChild) > 0) {
       look.frame = Math.round(w * 100) / 100;
       if (clr && /^[0-9a-f]{6}$/i.test(clr) && clr.toLowerCase() !== '000000') look.frameColor = `#${clr.toLowerCase()}`;
     }

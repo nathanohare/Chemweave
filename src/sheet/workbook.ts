@@ -459,7 +459,8 @@ type ValueField = 'merges' | 'extracts' | 'filter' | 'frozen' | 'split' | 'name'
 const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'excel', 'rangeStyles', 'lastSort']);
 
 /** A sort made: its block and the sort before it. */
-export interface SortMade extends Range { before: SortMade | null }
+export interface SortMade extends Range { /** The rows (columns, sorted left to right) that moved, all within the range. */ lines: ReadonlySet<number>; across: boolean; id: number; /** The id of the sort before it (0: none). */ before: number }
+let sortsMade = 0;
 
 interface Change {
   sheet: Sheet | null; // null: the workbook's list of sheets, its names, theme or custom views
@@ -1445,7 +1446,7 @@ export class Sheet {
    * it with it, so the change shows there too (the cells in use keep theirs).
    */
   patchColumn(col: number, patch: Partial<CellStyle>): void {
-    this.put('colStyles', this.colStyles, col, patchStyleWith(this.colStyles.get(col), patch));
+    this.put('colStyles', this.colStyles, col, this.lineLook(this.colStyles.get(col), (st) => patchStyleWith(st, patch)));
     // where it crosses rows with their own formatting, the cells there take the change on the row's, as in patchStyle
     this.keepCrossings([...this.rowStyles.keys()], [col], (st) => patchStyleWith(st, patch));
     this.layRange({ r1: 0, c1: col, r2: MAX_ROWS - 1, c2: col }, (st) => patchStyleWith(st, patch), true);
@@ -2987,7 +2988,7 @@ export class Sheet {
     };
     for (const p of this.followed) {
       if (p.column && axis === 'row') continue;
-      if (p.at) then.set(p, p.at); else then.delete(p);
+      if (p.at) { then.set(p, p.at); p.last = p.at; } else then.delete(p);
       p.at = was.has(p) ? was.get(p)! : p.at && back(p.at);
     }
   }
@@ -3457,7 +3458,9 @@ export class Sheet {
     const keyedLines = sparse ? keyed.filter((x) => !x.k.every(isEmpty)).map((x) => x.line).sort((a, b) => a - b) : [];
     const dest = keyed.map((x, i) => slot(!sparse || i < keyedLines.length ? i : keyedLines.length + rank(x.line) - under(keyedLines, x.line)));
     if (keyed.every((x, i) => x.line === dest[i])) return;
-    this.assign('lastSort', { ...r, before: this.lastSort });
+    // (with the lines that move: one that stays where it is can still be cut)
+    const moved = new Set(keyed.flatMap((x, i) => (x.line === dest[i] ? [] : [x.line, dest[i]])));
+    this.assign('lastSort', { ...r, lines: moved, across, id: ++sortsMade, before: this.lastSort?.id ?? 0 });
     const width = across ? r.r2 - r.r1 + 1 : r.c2 - r.c1 + 1;
     const at = (line: number, j: number): [number, number] => (across ? [r.r1 + j, line] : [line, r.c1 + j]);
     const blocks = keyed.map(({ line }) => {
