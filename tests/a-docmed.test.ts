@@ -397,7 +397,7 @@ describe('commands in a table cell', () => {
     dm.run('undo');
     expect(f.ed.text).toBe('Alpha\nbeta\n\ufffc');
   });
-  it('an equation goes in beside the text box or note left for it, and in the table cell typed in, also of a table in a cell', async () => {
+  it('an equation goes in beside the note left for it, and in the text box or table cell typed in, also of a table in a cell', async () => {
     const holders: [string, DocObject, (p: any) => void][] = [
       ['cell', tableOf([[{ text: 'Entry' }]]), (p) => p.startCell(2, 0, 0)],
       ['text box', { kind: 'textbox', runs: [{ text: 'Box' }], w: 100 } as unknown as DocObject, (p) => p.startBox(2)],
@@ -411,8 +411,8 @@ describe('commands in a table cell', () => {
       expect(f.box, what).toBeTruthy();
       equation = { tex: 'E = mc^2', display: false };
       dm.run('insert-equation');
-      if (what.includes('cell')) {
-        // (a cell holds one itself)
+      if (what !== 'note') {
+        // (a cell or text box holds one itself)
         await vi.waitFor(() => expect(f.box!.ed.text, what).toContain('\ufffc'));
         expect(f.t.objects[f.box!.ed.t.runs.find((r) => r.obj !== undefined)!.obj!].kind, what).toBe('math');
         expect(f.ed.text, what).toBe('Alpha\n\ufffc\nbeta');

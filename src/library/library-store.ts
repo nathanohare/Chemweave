@@ -285,7 +285,8 @@ async function writeMerged(place: LibraryPlace, mine: LibraryData, overBlank = f
     // (a file this version must not write over took this one's place: what was saved here isn't in it, so this save failed)
     const problem = libraryTextProblem(back);
     if (problem) throw new Error(problem);
-    merged = pruneDeleted(mergeLibraries(parseLibrary(back), merged));
+    const there = parseLibrary(back);
+    merged = pruneDeleted(mergeLibraries(there, stampedPast(merged, there, changed)));
     const again = libraryText(merged);
     if (again === back) { text2 = again; break; }
     text2 = again;
@@ -408,7 +409,7 @@ export class Library {
       try {
         const there = await this.readThere();
         // (with what was changed here while it was read)
-        this.data = !this.wasTouched ? there : mergeLibraries(there, this.data);
+        this.data = !this.wasTouched ? there : mergeLibraries(there, stampedPast(this.data, there, this.changed));
         if (!this.unsaved) this.problem = '';
       } catch (e) {
         this.loading = null;
@@ -427,7 +428,7 @@ export class Library {
     await this.load();
     try {
       const there = await this.readThere();
-      this.data = mergeLibraries(there, this.data);
+      this.data = mergeLibraries(there, stampedPast(this.data, there, this.changed));
       if (!this.unsaved) this.problem = '';
     } catch (e) {
       if (!this.unsaved) this.problem = `Your library could not be read: ${e instanceof Error ? e.message : String(e)}`;
@@ -655,7 +656,7 @@ export class Library {
         this.wasRead = true;
         this.readWhy = '';
         // (changes made while it was written, whose own save waits its turn, go there with it)
-        this.data = this.data === mine ? merged : mergeLibraries(asMoved(this.data), merged);
+        this.data = this.data === mine ? merged : mergeLibraries(stampedPast(asMoved(this.data), merged, this.changed), merged);
       } catch (e) {
         why = e instanceof Error ? e.message : String(e);
       }
@@ -706,8 +707,9 @@ export class Library {
         const { merged, text } = await writeMerged(this.place, mine, overBlank, changed);
         // what came from elsewhere shows here too: new items, and items changed on another computer
         const came = text !== libraryText(pruneDeleted(mine));
-        // a change made while the file was written stays (its own save, queued by change(), writes it)
-        this.data = this.data === mine ? merged : mergeLibraries(this.data, merged);
+        // a change made while the file was written stays (its own save, queued by change(), writes it), also over one stamped
+        // by a computer whose clock is ahead
+        this.data = this.data === mine ? merged : mergeLibraries(stampedPast(this.data, merged, this.changed), merged);
         const hadProblem = this.problem !== '';
         this.problem = '';
         this.unsaved = false;

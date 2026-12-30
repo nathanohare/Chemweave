@@ -10,6 +10,7 @@ import { ChangedOutsideError, isSectionAttachment, SiProjectError, type SiProjec
 import { fileFingerprint, type PdfPageReader } from '../render/pdf-page';
 import { sniffPicture } from '../io/picture-parts';
 import { addInfo } from './info-tip';
+import { asPrinted } from '../render/images';
 
 /**
  * The pages of the PDFs shown last (picture URLs by page, drawn when first scrolled to), so
@@ -189,6 +190,8 @@ export class SiAttachmentPage {
         if (this.s.data[key] === value) { if (had) this.s.data[key] = before; else delete this.s.data[key]; }
         // (refused over another program's text: saved again only once it is typed in again)
         if (e instanceof ChangedOutsideError) this.refused.add(key); else unsaved();
+        // (what a save of the project made now lacks)
+        this.host.project.refusals++;
         this.host.flash(`Could not save: ${e instanceof Error ? e.message : String(e)}`, 6000);
       }
       // (never run, the project read again meanwhile: the same text can be asked for again)
@@ -329,7 +332,7 @@ export class SiAttachmentPage {
     // (its kind by what is in it, whatever its name)
     const own = sniffPicture(bytes), tiff = own === 'image/tiff', type = own && SHOWN.has(own) ? own : MIME[ext];
     if (type && !tiff) {
-      const u = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
+      const shown = await asPrinted(bytes, type), u = URL.createObjectURL(new Blob([shown.bytes as BlobPart], { type: shown.mime }));
       this.urls.push(u);
       pages = [{ src: u }];
     }
