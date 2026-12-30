@@ -389,6 +389,17 @@ function oneGroupFirst(label: string): string {
   return `${m[2]}(${after})${label.slice(g.length + m[2].length)}`;
 }
 
+/** A CHR in brackets and the group after it that ends the label, (CHPh)Br, which the label reader may have on that carbon. */
+const CHR_LAST = /\(CH(Ph|Me|CH3|Et|C6H5|Cy|Bn|Mes|tBu|SiMe3)\)(Cl|Br|I|F|Me|Ph|Et|OMe|OEt|OPh)$/;
+/** A label whose CHR has the group after it, CpFe(CO)2(CHPh)Br where the iron has no room for a double bond, with the two as one alkyl, (CH(Ph)Br), as the saved structure has them. */
+function joinedAlkyl(label: string | null): string | null {
+  const last = label && CHR_LAST.exec(label), g = last ? labelGraph(label, 0) : null;
+  if (!last || !g || g.bonds.some((b) => b.order === 2 && [[b.a, b.b], [b.b, b.a]].some(([m, c]) => isMetal(g.atoms[m].z) && g.atoms[c].z === 6))) return label;
+  // (from its metal, Cp(CO)2Fe(CHMe)Br as Fe(Cp)(CO)2: brackets in brackets are read after it only)
+  const own = `${last[1]})${last[2]}`, spelled = metalFormula(label);
+  return `${(spelled.endsWith(`(CH${own}`) ? spelled : label).slice(0, -own.length - 3)}(CH(${own})`;
+}
+
 /**
  * Formula-style metal labels with their ligands written in (PdCl2, Pd(PPh3)4, RhCl(PPh3)3): the
  * metal and its ligands, or null when the label isn't one metal followed by ligands. (A charge typed at
@@ -403,7 +414,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     return parts && { ...parts, counter: [...parts.counter, ...spheres.ions.map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 }))], sealed: true, charge: spheres.charge };
   }
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
-  const named = bareGroups(solvateDot(labelAsRead(label, false)));
+  const named = joinedAlkyl(bareGroups(solvateDot(labelAsRead(label, false))));
   if (named === null) return null;
   label = oneGroupFirst(ext ? named : acidInBrackets(named));
   // (square brackets that hold ligands before a metal, [(OAc)4(H2O)2Rh]2+ or [(Cp)2(CO)4Fe]2+: the count has no
@@ -1519,7 +1530,7 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
   if (!a.label) return undefined;
   // (these names have no structure to compare a kept group with, so the group itself is read, by the last rule here)
   const asClass = a.group && DIANION_NAMES.has(a.label) ? undefined : namedClass(a.label);
-  const lib = asClass ? undefined : ligandByAbbr(a.label);
+  const lib = asClass ? undefined : ligandByAbbr(namedBipyridine(a.label));
   const cls = asClass ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
   const minus = a.group ? -ionCharge({ ...a, charge: 0 }) : 0;
   // (one kept with fewer charges than its X, salen with one OH left, gives that many X; the OH gives a lone pair)

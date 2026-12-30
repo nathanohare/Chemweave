@@ -123,7 +123,7 @@ import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBrack
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { hydrogensHeldBy } from '../chem/held-ligand';
-import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, looseH, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
@@ -179,7 +179,7 @@ import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHandwriting, isHig
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
 import { isEmptyText, placeholderRect, scaleShapeData } from '../deck/deck';
-import { brokenBonds, crossedBonds, lineAcross } from '../chem/fragments';
+import { brokenBonds, brokenLine, crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
 import { gridOffsets, inferGrid, sharedAnchors, usualGap, withLabels, type GridHow } from './grid-arrange';
@@ -4059,7 +4059,8 @@ export class Editor {
     } else if (t.kind === 'template') {
       doc.edit('Template', () => this.placeTemplateAt(t.id, h, d.start, p, d.alt, d));
     } else if (t.kind === 'fragment') {
-      this.onFragment(d.start, p, crossedBonds(doc, d.start, p));
+      const line = brokenLine(doc, d.start, p);
+      this.onFragment(line.p, line.q, crossedBonds(doc, line.p, line.q));
       this.requestScene();
       return;
     }
@@ -4562,7 +4563,7 @@ export class Editor {
         const to = drawnEnd(doc, m, r, 'head');
         const side = bendSide(r);
         // snapped where it is drawn between things; between free points the same two ends
-        const push = !sameEnd(from, to) && (from.kind !== 'point' || to.kind !== 'point') ? pushArrow(doc, m, from, to, { side, s, arcOnly: !s, self: r.id, lineWidth: r.lineWidth ?? doc.style.lineWidth, ...(halfHead(r) ? { fishhook: true } : {}) }) : null;
+        const push = !sameEnd(from, to) && (from.kind !== 'point' || to.kind !== 'point') ? pushArrow(doc, m, from, to, { side, s, arcOnly: !s, self: r.id, lineWidth: r.lineWidth ?? doc.style.lineWidth, fishhook: halfHead(r) }) : null;
         const patch: Partial<Arrow> = push
           ? { ...this.pushPatch(r, push), ...(r.pin ? { pin: pushPins(doc, push) } : {}) }
           : s ? { sweep: 0, bez: [{ x: 0.25, y: 0.8 * side }, { x: 0.75, y: -0.8 * side }] } : { bez: undefined, sweep: -side * 120 * DEG };
@@ -9841,8 +9842,8 @@ export class Editor {
     const beside: Doc[] = [], seen = new Set<number>();
     let read: ReturnType<typeof readRepeats> | undefined;
     if (s.atoms.size && doc.shapes.size > shapes.size) for (const g of keptRepeatGroups(doc)) {
-      if (!g.inner.length || shapes.has(g.label.id) || shapes.has(g.other.id) || seen.has(g.inner[0])) continue;
-      const whole = doc.fragmentOf(g.inner[0]), copy = bracketedCopy(doc, whole, read ??= readRepeats(doc));
+      if (!g.inner.length || shapes.has(g.label.id) || shapes.has(g.other.id) || g.inner.every((id) => seen.has(id) || looseH(doc, id))) continue;
+      const whole = doc.fragmentOf(g.inner.find((id) => !seen.has(id) && !looseH(doc, id))!), copy = bracketedCopy(doc, whole, read ??= readRepeats(doc));
       for (const id of whole) seen.add(id);
       if (copy) beside.push(copy);
     }
@@ -12990,7 +12991,9 @@ export class Editor {
       const g = this.shapeGeometry(t, d.start, d.last, d.shift, d.alt);
       if (g) outlineShape(ctx, { id: 0, ...t.shape, ...g });
     } else if (t.kind === 'fragment') {
-      outlineShape(ctx, { id: 0, kind: 'line', dashed: true, x1: d.start.x, y1: d.start.y, x2: d.last.x, y2: d.last.y });
+      // (as far as it will be drawn: across the structure it breaks, not on over the next)
+      const line = brokenLine(doc, d.start, d.last);
+      outlineShape(ctx, { id: 0, kind: 'line', dashed: true, x1: line.p.x, y1: line.p.y, x2: line.q.x, y2: line.q.y });
       // the bonds that will break
       ctx.save();
       ctx.lineWidth = Math.max(ctx.lineWidth, 3 / this.r.view.scale);

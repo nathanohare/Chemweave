@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { countElectrons } from '../src/chem/electrons';
 import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
+import { addFileNicknames, addNicknames, isBuiltInNickname, removeNickname } from '../src/chem/labels';
 import { labelTip } from '../src/chem/label-tip';
 import { toMolfile } from '../src/chem/molfile';
 import { qualifier } from '../src/chem/source-values';
@@ -39,8 +40,10 @@ const count = (label: string, charge = 0, on = 0): string => {
   return m ? `${m.symbol}(${m.oxidation}) ${m.electrons} ${m.ligands.map((l) => `${l.count}x${l.name}:${l.type}`).sort().join(' ')}`.trim() : 'none';
 };
 /** The saved structure after Expand Label. */
-const expanded = (label: string, on = 1): string => {
-  const { doc, id } = drawn(label, 1, on), smiles = oneBondSmiles(doc, doc.atoms.get(id)!);
+const expanded = (label: string, on = 1, order: 1 | 2 = 1): string => {
+  const { doc, id } = drawn(label, 1, on);
+  if (order === 2) doc.edit('Double', () => { for (const b of doc.bonds.values()) doc.updateBond(b.id, { order }); });
+  const smiles = oneBondSmiles(doc, doc.atoms.get(id)!);
   if (!smiles) return 'none';
   doc.edit('Expand Label', () => { expandWithMolblock(doc, id, RDKit.get_mol(expandSmiles(doc, id, smiles)).get_molblock()); });
   return canonical(toMolfile(doc, doc.atoms.keys(), '', {}).molblock);
@@ -55,6 +58,8 @@ describe('a + beside a label', () => {
   it.each([['CH3NH3', 'C[NH3+]'], ['PhCH2NMe3', 'C[N+](C)(C)Cc1ccccc1'], ['Ph2PCH2PPh3', `C([P+]${PH3})P(c1ccccc1)c1ccccc1`]])('%s alone', (label, smiles) => { reads(label, smiles, 1); });
   // no source needed: Expand Label draws the same ion
   it.each([['CH2NH3', 'CC[NH3+]'], ['CH2NMe3', 'CC[N+](C)(C)C'], ['CH2PPh3', `CC[P+]${PH3}`], ['CH2SMe2', 'CC[S+](C)C']])('%s after Expand Label', (label, smiles) => { expect(expanded(label)).toBe(canonical(smiles)); });
+  // no source needed: the same atoms with the double bond drawn
+  it.each([['CHPPh3', `C=C[P+]${PH3}`], ['CHSMe2', 'C=C[S+](C)C'], ['CHNMe3', 'C=C[N+](C)(C)C'], ['CHNH3', 'C=C[NH3+]'], ['C(NMe3)Me', 'C=C(C)[N+](C)(C)C']])('%s on a double bond after Expand Label', (label, smiles) => { expect(expanded(label, 1, 2)).toBe(canonical(smiles)); });
   it('CH3NH3 after Expand Label', () => { expect(expanded('CH3NH3', 0)).toBe(canonical('C[NH3+]')); });
   // methylammonium, CH6N+: CHEBI:59338, https://www.ebi.ac.uk/chebi/CHEBI:59338
   it('the label tooltip keeps the hydrogens', () => { expect(labelTip('CH3NH3', [], undefined, undefined, 1)?.formula).toBe('CH6N+'); });
@@ -67,6 +72,15 @@ describe('a + beside a label', () => {
 });
 
 describe('TMP', () => {
+  // no source needed: a name the person has given is theirs
+  it("the person's own replaces it, and it is back once that is deleted", () => {
+    expect(isBuiltInNickname('TMP')).toBe(false);
+    expect(addFileNicknames({ TMP: 'c1c(OC)c(OC)c(OC)cc1' })).toEqual({ added: [], kept: [] });
+    expect(addNicknames({ TMP: 'c1cc(OC)c(OC)c(OC)c1' })).toEqual(['TMP']);
+    try { expect(saved('TMP', 0, 1)).toBe(canonical('Cc1cc(OC)c(OC)c(OC)c1')); expect(addFileNicknames({ TMP: 'N1C(C)(C)CCCC1(C)C' }).kept).toEqual(['TMP']); } finally { removeNickname('TMP'); }
+    expect(saved('LiTMP')).toBe(canonical('CC1(C)CCCC(C)(C)[N-]1.[Li+]'));
+    expect(warned('Zn(TMP)')).toContain("can't be read");
+  });
   // 2,2,6,6-tetramethylpiperidine, C9H19N: PubChem CID 13035, https://pubchem.ncbi.nlm.nih.gov/compound/13035
   it.each([['TMPH', 'CC1(C)CCCC(C)(C)N1'], ['LiTMP', 'CC1(C)CCCC(C)(C)[N-]1.[Li+]'], ['TMPMgCl', 'CC1(C)CCCC(C)(C)N1[Mg]Cl'], ['Zn(TMP)2', 'CC1(C)CCCC(C)(C)N1[Zn]N1C(C)(C)CCCC1(C)C'], ['(TMP)2Mg', 'CC1(C)CCCC(C)(C)N1[Mg]N1C(C)(C)CCCC1(C)C']])('%s is the tetramethylpiperidide', (label, smiles) => { reads(label, smiles); });
   // no source needed: an amide is one X
@@ -79,16 +93,26 @@ describe('TMP', () => {
   it.each(['Fe(TMP)2', 'iBu2Al(TMP)', 'LiZn(TMP)3', 'Mg(TMP)Cl', 'TMPZnCl'])('%s is an amide', (label) => { expect(warned(label)).toBe(''); expect(saved(label)).toMatch(/CC1\(C\)CCCC\(C\)\(C\)|N\]1C\(C\)\(C\)CCCC1\(C\)C/); });
 });
 
+describe('a + beside a label with an aromatic ring', () => {
+  // no source needed: a furan's oxygen has all its bonds, so the + is the carbon's the label starts with
+  it.each([['CH(2-Fur)', 'C[CH+]c1ccco1'], ['CH(2-Fur)Me', 'C[C+](C)c1ccco1']])('%s is a carbocation', (label, smiles) => { expect(saved(label, 1, 1)).toBe(canonical(smiles)); });
+});
+
 describe("an acid's − at the far end", () => {
   // no source needed: the first oxygen or sulfur has the bond the label starts with
   it.each([['OCH2CO2−', '[Pd]OCC(=O)[O-]'], ['OCO2−', '[Pd]OC(=O)[O-]'], ['OC6H4CO2−', '[Pd]Oc1ccc(C(=O)[O-])cc1'], ['SCH2CO2−', '[Pd]SCC(=O)[O-]']])('%s on palladium', (label, smiles) => { reads(label, smiles, 0, PD); expect(count(label, 0, PD)).toBe(`Pd(1) 11 1x${label}:X`); });
   // no source needed: a carboxylate still joins by its oxygen, and a label alone is the hydroxy acid's anion
   it('acetate and a label alone stay', () => { expect(count('CH3CO2−', 0, PD)).toBe('Pd(0) 12 1xCH3CO2−:L'); expect(saved('OCH2CO2−')).toBe(canonical('OCC(=O)[O-]')); });
-  // no source needed: between two metals it has a structure all the same
-  it('on two metals', () => {
-    const doc = new Doc();
-    doc.edit('Draw', () => { const l = doc.addAtom(0, 0, 6, { label: 'OCH2CO2−' }).id; for (const x of [-20, 20]) doc.addBond(doc.addAtom(x, 0, 46).id, l); });
-    expect(canonical(toMolfile(doc, doc.atoms.keys(), '', {}).molblock)).not.toBe('refused');
+  // no source needed: a bridging alkoxide or thiolate shares a bond with one metal and gives the other a pair, and gains no hydrogen
+  it.each([['OCH2CO2−', 'OCC(=O)[O-]'], ['SCH2CO2−', 'SCC(=O)[O-]'], ['OCO2−', 'OC(=O)[O-]']])('%s on two metals keeps the bond of its first atom', (label, rest) => {
+    for (const second of [undefined, 'dative'] as const) {
+      const doc = new Doc();
+      const l = doc.edit('Draw', () => { const at = doc.addAtom(0, 0, 6, { label }).id; doc.addBond(doc.addAtom(-20, 0, 46).id, at); const m = doc.addAtom(20, 0, 46).id; if (second) doc.addBond(at, m, 1, second); else doc.addBond(m, at); return at; });
+      expect(doc.atoms.has(l)).toBe(true);
+      const mol = canonical(toMolfile(doc, doc.atoms.keys(), '', {}).molblock);
+      const m = RDKit.get_mol(mol), q = RDKit.get_qmol(`[Pd]${rest}`);
+      expect(m.get_substruct_match(q), mol).not.toBe('{}');
+    }
   });
 });
 
@@ -135,7 +159,22 @@ describe('sulfite written oxygen first', () => {
   it('O3S²⁻', () => { reads('O3S²⁻', '[O-]S([O-])=O'); });
 });
 
+describe('an iron or molybdenum complex with a CHR and another group', () => {
+  // no source needed: 18 electrons, with the group on the carbon as the saved structure has it
+  it.each(['CpFe(CO)2(CHPh)Br', 'Cp(CO)2Fe(CHMe)Br', '(CO)2CpFe(CHMe)Br', 'CpMo(CO)3(CHPh)OMe', 'Mn(CO)5(CHPh)OMe'])('Electron Count of %s has one alkyl', (label) => { expect(count(label)).toMatch(/^[A-Z][a-z]\([12]\) 18 .*1xCH\((?:Ph|Me)\)(?:Br|OMe):X/); expect(saved(label)).not.toMatch(/=\[?CH?\]?\(?\[?(?:Fe|Mo|Mn)|(?:Fe|Mo|Mn)[^.]*\]=\[?C/); });
+  it('RuCl2(PCy3)2(CHPh) keeps its alkylidene', () => { expect(count('RuCl2(PCy3)2(CHPh)')).toMatch(/^Ru\(4\) 16 1xCHPh:X2/); });
+  // no source needed: the same complex, whichever ligand is first
+  it.each([['(CO)2CpFeBr', 'CpFe(CO)2Br'], ['(CO)3CpMoH', 'CpMo(CO)3H']])('%s is %s', (label, same) => { expect(saved(label)).toBe(saved(same)); expect(warned(label)).toBe(''); });
+});
+
+describe('an aryl with a full stop and an acid or water after it', () => {
+  // no source needed: a group with a bond to make is no compound
+  it.each(['4-MeC6H4.HCl', 'C6H4Cl.H2O', 'PhC6H4.HCl'])('%s is not read', (label) => { expect(warned(label)).toContain("can't be read"); });
+  // no source needed: the compound beside its acid
+  it('4-MeC6H4NH2.HCl is', () => { expect(saved('4-MeC6H4NH2.HCl')).toBe(canonical('Cc1ccc(N)cc1.Cl')); });
+});
+
 describe('a limit in words', () => {
   // no source needed: what the words mean
-  it.each([['in excess of ', '>'], ['greater than or equal to ', '>'], ['exceeding ', '>'], ['less than or equal to ', '<'], ['not less than or equal to ', '>'], ['greater than ', '>'], ['more than or equal to ', '>'], ['not to exceed ', '<'], ['without exceeding ', '<'], ['does not exceed ', '<'], ['equal to ', '']])('%s', (words, sign) => { expect(qualifier(words)).toBe(sign); });
+  it.each([['in excess of ', '>'], ['greater than or equal to ', '>'], ['exceeding ', '>'], ['less than or equal to ', '<'], ['not less than or equal to ', '>'], ['greater than ', '>'], ['more than or equal to ', '>'], ['not to exceed ', '<'], ['without exceeding ', '<'], ['does not exceed ', '<'], ['equal to ', ''], ['prevented from exceeding ', '<'], ['from above ', '>'], ['from over ', '>'], ['from below ', '<'], ['from under ', '<']])('%s', (words, sign) => { expect(qualifier(words)).toBe(sign); });
 });
