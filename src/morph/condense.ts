@@ -287,6 +287,9 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
     const others = of.filter(([f]) => f !== product);
     return others.length ? others.reduce((n, [, off]) => Math.min(n, off), Infinity) : 0;
   };
+  // (by their sizes: a drawing of many molecules isn't gone through for each group that leaves)
+  const bySize = new Map<number, Set<string>[]>();
+  for (const f of A.frags.values()) { const of = bySize.get(f.size); if (of) of.push(f); else bySize.set(f.size, [f]); }
   let best: [cost: Cost, m: NodeMap, group: Keys, product: Keys] | null = null;
   for (const product of B.frags.values()) {
     const made = kinds(B, product);
@@ -300,7 +303,7 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
       for (const g of leaving) {
         if (g.tertiary !== tertiary) continue;
         // the other reactant: a molecule of its own, or the same one where a ring closes
-        for (const other of open ? [new Set<string>()] : [...A.frags.values()].filter((f) => f !== g.frag)) {
+        for (const other of open ? [new Set<string>()] : (bySize.get(product.size - g.frag.size + g.group.size) ?? []).filter((f) => f !== g.frag)) {
           if (g.frag.size - g.group.size + other.size !== product.size) continue;
           // (a tertiary alcohol with an acid: the acid stays whole, whichever of the two is asked about)
           if (g.tertiary ? !isAcid(other) : g.group.size === 1 && isAcid(g.frag) && [...other].some((o) => A.z(o) === '8' && A.nbr(o).length === 1 && A.nbr(o).some((q) => A.tertiary(q)))) continue;

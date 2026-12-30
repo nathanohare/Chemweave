@@ -471,6 +471,16 @@ export function templateBondEndsLeftOut(doc: Doc, t: Template, pl: Placement, op
   return bondEndsLeftOut(doc, t, at, opts, templatePoints(t, pl));
 }
 
+/**
+ * The order of each of the template's bonds as placing it draws them (placedOrders), for the hover preview: benzene's double bonds move round
+ * where the drawn ring has its own. `drawn`: the order now of the drawn bond each is put on, if there is one.
+ */
+export function templateOrders(doc: Doc, t: Template, pl: Placement, opts: PlaceOptions = {}): { orders: number[]; drawn: (number | undefined)[] } {
+  const pts = templatePoints(t, pl), at = landingAtoms(doc, t, pts, pl.scale * MERGE_FRACTION, new Set<number>(opts.existing?.values() ?? []), opts);
+  const drawn = t.bonds.map(([i, j]) => { const a = at[i], b = at[j]; return a === undefined || b === undefined || a === b ? undefined : doc.bondBetween(a, b)?.order; });
+  return { orders: placedOrders(doc, t, at, bondEndsLeftOut(doc, t, at, opts, pts)), drawn };
+}
+
 function bondEndsLeftOut(doc: Doc, t: Template, at: readonly (number | undefined)[], opts: PlaceOptions, pts: readonly Vec[]): Set<number> {
   // A template's plain bond end (an axial or equatorial bond of a chair) on a shared atom with no
   // room for it is left out: fused at a ring N, a chair's bond end there would give a neutral N

@@ -13,7 +13,7 @@
 // says what went wrong in plain words.
 
 import { writeMarkup, type Run, type VAlign } from './markup';
-import { docxProblem, errName, isWordPackage, lockedDoc, parseXml, partName, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
+import { docxProblem, errName, isWordPackage, lockedDoc, parseXml, partName, partNamed, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
 import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
 import { passwordKind } from '../io/ooxml';
@@ -324,7 +324,7 @@ function member(z: Record<string, Uint8Array>, name: string): Uint8Array | null 
   if (!name || name.includes('://')) return null;
   // ("/word/media/image1.png" from the top, and "./media/image1.png" and "../word/media/image1.png" from word/; one from
   // the top that starts with no "/", "word/media/image1.png", too)
-  const n = name.replace(/\\/g, '/').replace(/^\.?\/+/, ''), at = (part: string): Uint8Array | null => (Object.hasOwn(z, part) ? z[part] : null);
+  const n = name.replace(/\\/g, '/').replace(/^\.?\/+/, ''), at = (part: string): Uint8Array | null => partNamed(z, part);
   return at(partName(name)) ?? at(partName(n.startsWith('word/') ? `/${n}` : n));
 }
 
