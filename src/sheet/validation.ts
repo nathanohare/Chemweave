@@ -6,6 +6,7 @@
 // The rule is kept as Excel's dialog shows it: the limits as typed ("10", "=B1", "2026-01-31"),
 // and a list as its items ("Pd(OAc)2,PdCl2") or a reference to cells holding them ("=$H$2:$H$9").
 
+import { idAfter } from './file-ids';
 import type { Sheet } from './workbook';
 import { Range, MAX_COLS, MAX_ROWS, colIndex, colOf, rowOf, inRange, normRange, parseCellRef, rangeName } from './refs';
 import { Value, isError, readTyped, sigFigs15, toText } from './values';
@@ -55,8 +56,7 @@ export function newValidation(ranges: Range[], rule: Omit<Validation, 'id' | 'ra
 }
 /** Ids read from a file are kept, so new rules don't reuse them. */
 export function seenValidationId(id: number): void {
-  // (a damaged file's 1e308 would leave every new rule with the same id, and one near 2^53 those made after a few more)
-  if (id >= nextId && Number.isInteger(id) && id < 2 ** 52) nextId = id + 1;
+  nextId = idAfter(nextId, id);
 }
 
 /**

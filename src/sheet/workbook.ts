@@ -2474,7 +2474,9 @@ export class Sheet {
     if (!moveFits(from, at)) return { r1: from.r1, c1: from.c1, r2: from.r1 - 1, c2: from.c1 - 1 };
     const far = dest !== this;
     // (names that mean another one on the other sheet take their sheet with them: a sheet's own, or the workbook's where the other sheet has its own)
-    const resolve = nameFinder(this.wb.names), other = (n: string) => { const was = resolve(n, this); return !!was && was !== resolve(n, dest); };
+    const names = this.wb.names;
+    let find: ReturnType<typeof nameFinder> | null = null;
+    const resolve = (n: string, on: Sheet) => (find ??= nameFinder(names))(n, on), other = (n: string) => { const was = resolve(n, this); return !!was && was !== resolve(n, dest); };
     const mv: BlockMove = { sheet: this.name, from, dr, dc, ...(far ? { to: dest.name, names: other } : {}) };
     const block = this.copy(from);
     const unfilter = whole ? this.liftFilter(from, dest, dr, dc) : null;
@@ -2548,7 +2550,7 @@ export class Sheet {
     if (dest !== this) return null;
     const onto = shifted(from, dr, dc);
     for (const t of this.dataTablesIn(from)) for (const f of [t.rowInput, t.colInput]) {
-      const under = f ? formulaRefs(f).find((r) => !r.broken && inRange(onto, r.a.row, r.a.col) && !inRange(from, r.a.row, r.a.col)) : undefined;
+      const under = f ? formulaRefs(f).find((r) => !r.broken && (!r.sheet || r.sheet.toLowerCase() === this.name.toLowerCase()) && inRange(onto, r.a.row, r.a.col) && !inRange(from, r.a.row, r.a.col)) : undefined;
       if (under) return { r1: under.a.row, c1: under.a.col, r2: under.a.row, c2: under.a.col };
     }
     return null;
@@ -3672,9 +3674,9 @@ export function sumRangesFrom(criteria: RefToken | Node, sum: Node, named?: (nam
 
 /**
  * The sum ranges SUMIF and AVERAGEIF read, sized to the range tested (see sumRangeSized).
- * `other`: told of each one whose size or place isn't written, with the range tested when that is.
+ * `other`: told of each one whose size or place isn't written, with the range tested when that is, and what a name stands for there (LET's own go first).
  */
-export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined, other?: (criteria: RefToken | Node, sum: Node) => void): RefToken[] {
+export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined, other?: (criteria: RefToken | Node, sum: Node, named: (name: string) => RefToken | undefined) => void): RefToken[] {
   const out: RefToken[] = [];
   let locals = new Map<string, RefToken | undefined>();
   const ref = (a: Node): RefToken | undefined => {
@@ -3713,7 +3715,7 @@ export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefin
           const criteria = ref(x.args[0]), target = ref(x.args[2]);
           const sized = criteria && target && sumRangeSized(criteria, target);
           if (sized) out.push(sized);
-          else if (!criteria || !target) other?.(criteria ?? x.args[0], x.args[2]);
+          else if (!criteria || !target) other?.(criteria ?? x.args[0], x.args[2], (v) => ref({ t: 'name', v }));
         }
         x.args.forEach((a) => walk(a));
         break;

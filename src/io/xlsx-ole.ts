@@ -70,6 +70,8 @@ function placeholders(texts: (string | undefined)[], at: [number, number, number
         .replace(/(<((?:\w+:)?)row\b[^<>]*>)(\d+)(<\/\2row>)/, (m, o: string, _q: string, v: string, c: string) => (Number(v) === at[k + 1] ? `${o}@@${names[k + 1]}@@${c}` : m));
       return `${open}${got}${close}`;
     });
+    // (an anchor with a place that wasn't found stays whole where it was, and so do the others: half of it moved would stretch the object)
+    if (/<(?:\w+:)?from\b[^<>]*>/.test(t) && !names.every((n) => s.includes(`@@${n}@@`))) ok = false;
     // VML's x:Anchor: from column, offset, from row, offset, to column, offset, to row, offset
     s = s.replace(/<x:Anchor>([^<]*)<\/x:Anchor>/, (all, v: string) => {
       const n = v.split(',').map((x) => x.trim());

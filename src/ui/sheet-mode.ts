@@ -3221,7 +3221,7 @@ export class SheetMode {
       shown = `<span class="sp-turned" style="${own.join(';')}">${stacked ? [...line].map(esc).join('<br>') : esc(line)}</span>`;
     }
     // (printing: the text's own look, without the cell's fill, marks and borders, for the part of it over another cell)
-    const own = fit ? { look: quoted(css.filter((x) => !/^(?:background|border|padding)/.test(x))), ...(pad ? { indent: Math.max(0, pad - 3) } : {}), paint: quoted(css.filter((x) => /^(?:background:|border-)/.test(x))) } : {};
+    const own = fit ? { look: quoted(css.filter((x) => !/^(?:background|border|padding)/.test(x))), ...(pad ? { indent: Math.max(0, pad - 3) } : {}), paint: quoted(css.filter((x) => /^(?:background(?:-[a-z]+)?:|border-)/.test(x))) } : {};
     return { ...own, attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${quoted(css)}"` : ''}`, body: drawn ?? shown };
   }
 
@@ -3501,8 +3501,12 @@ export class SheetMode {
       const merge = block.rows * block.cols > 1 ? s.mergeAt(R.r1, R.c1) : null;
       const oneCell = !!merge && merge.r1 === R.r1 && merge.c1 === R.c1 && merge.r2 === R.r2 && merge.c2 === R.c2;
       const selRows = oneCell ? 1 : R.r2 - R.r1 + 1, selCols = oneCell ? 1 : R.c2 - R.c1 + 1;
-      const timesR = !once && selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
-      const timesC = !once && selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
+      let timesR = !once && selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
+      let timesC = !once && selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
+      // (whole columns are read as far as the cells in use: pasted on as many whole columns, they go in once)
+      const F = block.extras?.full;
+      if (F && F.r1 === 0 && F.r2 >= MAX_ROWS - 1 && selRows >= MAX_ROWS && selCols === F.c2 - F.c1 + 1) timesC = 1;
+      if (F && F.c1 === 0 && F.c2 >= MAX_COLS - 1 && selCols >= MAX_COLS && selRows === F.r2 - F.r1 + 1) timesR = 1;
       // (as many cells as a copy takes at most, a block alone or repeated: more would keep the sheet busy for minutes)
       if (timesR * timesC * block.rows * block.cols > MAX_BLOCK_CELLS) { this.host.flash('That is too many cells to paste at once. Copy fewer cells, or select fewer to fill.'); return null; }
       const top = R.r1, left = R.c1;
@@ -3923,6 +3927,8 @@ export class SheetMode {
     this.schedulePanel();
   }
 
+  /** The panel's parts are being put in: what leaves it then isn't left by the person. */
+  private panelBuilding = false;
   private schedulePanel(): void {
     if (this.panelQueued) return;
     this.panelQueued = true;
@@ -4222,7 +4228,7 @@ export class SheetMode {
     fmtRow.className = 'cp-row';
     const fmt = document.createElement('input');
     fmt.className = 'cp-format';
-    fmt.value = st?.numFmt ?? 'General';
+    fmt.defaultValue = fmt.value = st?.numFmt ?? 'General';
     fmt.spellcheck = false;
     fmt.title = 'An Excel number format: 0.00, 0.0%, 0.00E+00, #,##0, or a number with a unit such as 0.0" mg/mL" (General for none)';
     // (for the cells selected when it was built: a click on another cell may select that one before the box hears it was left)
@@ -4246,9 +4252,19 @@ export class SheetMode {
     // (found again by what it is, as answers that come in put more buttons above it)
     const same = (x: HTMLElement) => `${x.tagName} ${x.className} ${x.textContent} ${x.title}`;
     const old = shown === String(k) ? controls() : [], at = old.indexOf(document.activeElement as HTMLElement);
+    // (what is being typed in the Format box stays in it: put in when the box is left, as before)
+    const typing = document.activeElement;
+    if (at >= 0 && typing instanceof HTMLInputElement && typing.className === 'cp-format' && typing.value !== typing.defaultValue) {
+      const { value, selectionStart, selectionEnd } = typing;
+      fmt.value = value;
+      fmt.setSelectionRange(selectionStart, selectionEnd);
+      fmt.addEventListener('blur', () => { if (fmt.isConnected && !this.panelBuilding && fmt.value !== was) apply(); });
+    }
     const kind = at >= 0 ? same(old[at]) : '', nth = at >= 0 ? old.slice(0, at).filter((x) => same(x) === kind).length : 0;
     p.dataset.cell = String(k);
+    this.panelBuilding = true;
     p.replaceChildren(...parts);
+    this.panelBuilding = false;
     if (at >= 0) (controls().filter((x) => same(x) === kind)[nth] ?? controls()[at])?.focus({ preventScroll: true });
   }
 

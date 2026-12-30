@@ -1221,17 +1221,17 @@ export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macr
   // (with what works out chemistry, and the very structures it has answers for: read again they have new ids, whose answers
   // aren't there yet, and the renaming would leave #BUSY! or #VALUE! where the structures' values and the formulas of them were)
   copy.chem = book.chem;
+  const fitted = copy.sheets.map((sh) => [...sh.fittedRows]);
   copy.build(() => {
     copy.sheets.forEach((sh, i) => {
-      const fitted = [...sh.fittedRows];
       for (const [k, c] of [...sh.cells]) {
         const own = c.structure && book.sheets[i].cells.get(k)?.structure;
         if (own) sh.setCell(rowOf(k), colOf(k), { ...c, structure: own });
       }
-      // (setting a cell takes its row's fit off)
-      for (const [r, px] of fitted) sh.setFittedRow(r, px);
     });
     for (const [i, name] of fixes) copy.sheets[i].rename(name);
+    // (setting a cell takes its row's fit off)
+    copy.sheets.forEach((sh, i) => { for (const [r, px] of fitted[i]) sh.setFittedRow(r, px); });
   });
   return writeBook(copy, deps, opts);
 }
@@ -3058,16 +3058,16 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names; and
     // so is one of the same name, where another sheet still has its hidden name, as Excel's Document Inspector takes all of them out)
     const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME && /^\s*\d+\s*$/.test(d.getAttribute('localSheetId') ?? '')).map((d) => Number(d.getAttribute('localSheetId'))));
-    let app: Element | null = null, appLost = false;
+    let app: Element | null = null;
     // (its note is readKeptParts', or is given here for one no relationship names)
-    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch (e) { appLost = true; const note = e instanceof PartTooDeep ? DEEP_KEPT : DAMAGED_KEPT; if (!warnings.includes(note)) warnings.push(note); }
+    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch (e) { const note = e instanceof PartTooDeep ? DEEP_KEPT : DAMAGED_KEPT; if (!warnings.includes(note)) warnings.push(note); }
     const application = kid(app, 'Application')?.textContent?.trim() ?? '';
     const keepsNames = gridded.size > 0 || /^Microsoft/i.test(application);
     const isNew = (x: ModelSheet, si: number) => (x.name === book.sheets[si].name ? gridded.size > 0 : keepsNames) && !!x.grid && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
     const ids = () => take((si) => { const x = byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)); return x && !isNew(x, si) ? x : undefined; });
     const names = () => take((si) => { const x = byName.get(book.sheets[si].name); return x && !isNew(x, si) ? x : undefined; });
-    // (nor is it known which program saved a file whose properties can't be read: a sheet with its own name is the likelier)
-    if (appLost || /^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
+    // (nor is it known which program saved a file with none, or with properties that can't be read: a sheet with its own name is the likelier)
+    if ((!application && !gridded.size) || /^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
   const savedSheetOf = (_el: Element, si: number): ModelSheet | undefined => savedSheets[si];

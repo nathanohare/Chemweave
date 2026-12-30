@@ -280,12 +280,15 @@ export function flat(a: Arg): Value[] {
   return isBlock(a) ? a.block.flat() : [a];
 }
 
+/** The most numbers listed one by one: more than five whole columns hold (A:E), and few enough to be put in order in a few seconds. */
+const MOST_NUMBERS = 16_000_000;
+
 /** The numbers among the arguments, as SUM sees them: in blocks only numbers count; typed arguments are read as numbers. */
 export function numbers(args: Arg[], skipErrors = false): number[] | CellError {
   const out: number[] = [];
   let over = false;
   const bad = eachNumber(args, (x, n) => {
-    if (out.length + n > MAX_ARRAY) { over = true; return true; }
+    if (out.length + n > (n > 1 ? MAX_ARRAY : MOST_NUMBERS)) { over = true; return true; }
     for (let k = 0; k < n; k++) out.push(x);
     return false;
   }, skipErrors);

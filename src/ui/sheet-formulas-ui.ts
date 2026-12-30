@@ -15,6 +15,7 @@ import { isBlock, type Arg } from '../sheet/args';
 import { Range, sameRange, rangeName, keyOf } from '../sheet/refs';
 import { CATEGORIES, type Category, type FnHelp, functionHelp, searchFunctions, syntaxOf } from '../sheet/fn-help';
 import { nameFormulaAt } from '../sheet/formula';
+import { BUILT_IN } from '../sheet/array-formulas';
 import {
   type DefinedName, nameProblem, findName, resolveName, isBuiltInName, isRelativeName, nameBlock, namesLambda, refersTo, renameInFormula, nameFromLabel,
 } from '../sheet/names';
@@ -453,7 +454,7 @@ export class SheetFormulas {
       // spelling are two names, and a formula follows the one it resolves to
       for (const { from, to, was } of renames) {
         // (which name a sheet's formulas mean, found once for the sheet)
-        const means = new Map<string, boolean>(), calls = namesLambda(before, was);
+        const means = new Map<string, boolean>(), calls = namesLambda(before, was) || !BUILT_IN.has(from.toUpperCase());
         wb.rewriteAllFormulas((f, home) => {
           let mine = means.get(home);
           if (mine === undefined) means.set(home, (mine = resolveName(before, from, wb.sheetNamed(home)) === was));
@@ -607,7 +608,7 @@ export class SheetFormulas {
         const shown = this.shownFormula(n);
         let val = '';
         try { val = previewText(wb.formulaArg(home, shown, v.sel.active.r, v.sel.active.c)); } catch { val = ''; }
-        if (/^=\s*LAMBDA\(/i.test(n.formula)) val = '(a function)';
+        if (namesLambda(wb.names, n)) val = '(a function)';
         for (const t of [n.name, val, shown, n.sheet?.name ?? 'Workbook', n.comment ?? '']) tr.append(el('td', undefined, t));
         tr.tabIndex = 0;
         tr.setAttribute('aria-selected', String(n === picked));
@@ -657,7 +658,7 @@ export class SheetFormulas {
     const v = this.view;
     const names = this.shownNames().filter((n) => !n.sheet || n.sheet === v.sheet);
     const items: ([string, () => void] | null)[] = names.sort((a, b) => a.name.localeCompare(b.name)).map((n) => {
-      const fn = /^=\s*LAMBDA\(/i.test(n.formula);
+      const fn = namesLambda(v.wb?.names ?? [], n);
       return [fn ? `${n.name}(…)` : n.name, () => this.put(fn ? `${n.name}()` : n.name, fn ? 1 : 0)] as [string, () => void];
     });
     if (!items.length) items.push(['(no names yet)', () => {}]);

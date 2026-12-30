@@ -359,7 +359,7 @@ function sameSheetRefs(s: Sheet, r: number, c: number): Range[] {
   const refs = [...s.wb.refsAt(f, s, r, c)];
   if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(f)) try {
     const named = (name: string) => s.wb.nameReference(name, s, { row: r, col: c });
-    sumRangesIn(parseFormula(f.slice(1)), named, (criteria, sum) => pushAll(refs, sumRangesFrom(criteria, sum, named) ?? []));
+    sumRangesIn(parseFormula(f.slice(1)), named, (criteria, sum, there) => pushAll(refs, sumRangesFrom(criteria, sum, there) ?? []));
   } catch { /* not a formula that can be read */ }
   return refs.filter((x) => !x.broken && (!x.sheet || x.sheet.toLowerCase() === s.name.toLowerCase())).map((x) => refRange(x, s));
 }
