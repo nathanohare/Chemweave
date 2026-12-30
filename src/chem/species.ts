@@ -764,7 +764,7 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   const entry = GROUP_LIKE.has(body) && Math.abs(written) > 1 ? null : lookUp(inside && CATION_ENTRIES.includes(inside) ? inside : body, written), known = entry && fromEntry(entry, body, written);
   if (known && !known.expected) return known;
   // (an oxoacid's alkali salt with its metal written last, H2PO4Na or HPO3Na2: as with it first)
-  const turned = written || body !== raw ? null : metalLastSalt(body);
+  const turned = written || body !== plainSubs(raw) ? null : metalLastSalt(body);
   if (turned) return turned;
   // (chromate, dichromate, manganate, uranyl: the metal's oxo ion with the charge written)
   const metal = oxoMetalate(body, written);
@@ -1386,12 +1386,15 @@ function acceptorOf(g: MiniGraph): number {
     || first((x, k) => amine(x, k) && !shared(x, k) && !cumulated(k)) || first(amine) || first((x, k) => x.z === 8 && !oxo(k)) || first((_, k) => oxo(k));
 }
 
+/** A text with its lowered digits as plain ones, HPO₄Na₂ as HPO4Na2: as arrow text and text boxes write a formula. */
+const plainSubs = (t: string): string => t.replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050));
+
 /**
  * An oxoacid's alkali salt written with its metal last, H2PO4Na or CO3Na2, read as with it first, NaH2PO4 or Na2CO3. Null for any
  * other text, and where the metals' charges are not the anion's (NO3Na2): that is no salt, and its label is checked as it is written.
  */
 function metalLastSalt(text: string): Species | null {
-  const m = /^((?:H2?)?(?:P|As|S|Se|C|N|Cl)O[2-4])(Li|Na|K|Rb|Cs)([23]?)$/.exec(text);
+  const m = /^((?:H2?)?(?:P|As|S|Se|C|N|Cl)O[2-4])(Li|Na|K|Rb|Cs)([23]?)$/.exec(plainSubs(text));
   const salt = m && readSpecies(m[2] + m[3] + m[1], { fragments: true });
   if (!m || !salt || salt.expected || salt.charge || salt.kind === 'radical' || !salt.graph) return null;
   const { atoms, bonds } = salt.graph, z = elementNumber(m[2]), metals = atoms.flatMap((x, i) => (x.z === z ? [i] : []));

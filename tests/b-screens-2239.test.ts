@@ -20,7 +20,7 @@ const priv = (m: unknown): any => m;
 describe('values as sources write them', () => {
   it('a boiling point with its pressure as a power of ten after "bp" in square brackets is one under vacuum', () => {
     // (10⁻³ mmHg is no normal pressure, however the bracket is written)
-    for (const t of ['65 °C [bp 1x10-3]', '65 °C [bp 2.5×10-3]', '65 °C (bp 1x10-3)', '65 °C [bp 10-3]', '65 °C [bp: 1x10-3]', '65 °C [bp 1E-3]', '65 °C (bp 1x10-10)', '65 °C (bp 0.5)']) expect(readBoilingPoint([t]), t).toBeNull();
+    for (const t of ['65 °C [bp 1x10-3]', '65 °C [bp 2.5×10-3]', '65 °C (bp 1x10-3)', '65 °C [bp 10-3]', '65 °C [bp: 1x10-3]', '65 °C [bp 1E-3]', '65 °C (bp 1x10-10)', '65 °C (bp 0.5)', '65 °C [bp 1e−3]', '65 °C (bp 10-12)', '65 °C, bp 1x10-10', '65 °C, bp 1X10-3; colorless']) expect(readBoilingPoint([t]), t).toBeNull();
     // (a pressure set apart from the bp is the same as one beside it)
     expect(readBoilingPoint(['65 °C (bp 10)'])).toEqual(readBoilingPoint(['65 °C (bp10)']));
     expect(readBoilingPoint(['65 °C'])?.c).toBe(65);
@@ -37,7 +37,7 @@ describe('values as sources write them', () => {
     const own = ['1.18 for 37% HCl - Denser than water; will sink', '1.18 for 37% HCl; sinks in water at 20 °C', '1.18 for 37% HCl; heavier than water (NTP, 1992)'];
     expect(await ofSolution(own)).toEqual(own);
     // (its own with a remark, and one of each, stay the compound's)
-    expect(await ofSolution(['1.18 at 20 °C; will sink', '1.18 for 37% HCl; 0.79 at 20 °C'])).toEqual([]);
+    expect(await ofSolution(['1.18 at 20 °C; will sink', '1.18 for 37% HCl; 0.79 at 20 °C', '1.639 g/L at 0 °C;', '1.64 g/L (gas); 1.18 for 37% HCl'])).toEqual([]);
   }, 20000);   // (each request waits its turn, a fifth of a second apart)
 });
 
@@ -138,6 +138,9 @@ describe('a table on a dashboard', () => {
       return [td.style.color, td.style.background];
     };
     expect(looks({ color: '#ffffff', fill: '#203040' })).toEqual(['rgb(255, 255, 255)', 'rgb(32, 48, 64)']);
+    // (also where the number format gives the white; a color that shows on the tile needs no fill, which one column alone would have)
+    expect(looks({ numFmt: '[White]0', fill: '#203040' })).toEqual(['rgb(255, 255, 255)', 'rgb(32, 48, 64)']);
+    expect(looks({ numFmt: '0', color: '#2f6fdf', fill: '#eef3fb' })).toEqual(['rgb(47, 111, 223)', '']);
     wb.edit('t', () => s.setTables(s.tables.map((t) => ({ ...t, bandRows: false }))));
     expect(looks({ color: '#ffffff', fill: undefined })).toEqual(['', '']);
   });

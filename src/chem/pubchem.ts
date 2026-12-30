@@ -296,9 +296,9 @@ function densityTexts(view: unknown, title: string): string[] {
 const ownMelting = (t: string): boolean => !!ownTemperature(t).trim();
 // (a density's may name only the strength after the value, "1.23 for 70% solution")
 const ownDensity = (t: string): boolean => {
-  const all = t.split(';'), own = all.filter((part) => !!part.trim() && isOwnDensity(part));
-  // (nor is a remark beside a solution's a density, "1.18 for 37% HCl; will sink at 20 °C")
-  return own.length === all.length ? own.length > 0 : own.some((part) => readDensity([part]) !== null);
+  const all = t.split(';').filter((part) => part.trim()), own = all.filter(isOwnDensity);
+  // (nor is a remark beside a solution's a density, "1.18 for 37% HCl; will sink at 20 °C"; a gas's in g/L is one, though not read as a number here)
+  return own.length === all.length ? own.length > 0 : own.some((part) => readDensity([part]) !== null || /\d ?[mk]?g ?\/ ?(?:L|dm|m|cu)/i.test(part));
 };
 const isOwnDensity = (t: string): boolean => withoutSolutions(t).split(';').some((part) => !!part.trim() && !anotherDensity(part) && !anotherDensity(part.replace(/^\D{0,40}\d{1,4}(?:\.\d{1,8})?/, '')));
 

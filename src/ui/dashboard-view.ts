@@ -353,8 +353,8 @@ export class DashboardView {
           if (typeof v === 'number') td.className = 'num';
           // (a color its number format gives, [Red] for a negative number, before the cell's own font color, as on the sheet)
           const look = res.sheet.shownStyleAt(r, c), own = formatValue(v, look?.numFmt).color, color = safeColor(own ?? look?.color), fill = safeColor(look?.fill);
-          // (with the fill it was chosen for: white words on a dark one. White on none is left to the tile's own color, as nothing would show)
-          if (color && (own || fill || !paleColor(color))) { td.style.color = color; if (!own && fill) td.style.background = fill; }
+          // (white words with the dark fill they were chosen for. White on none is left to the tile's own color, as nothing would show)
+          if (color && (own || fill || !paleColor(color))) { td.style.color = color; if (fill && paleColor(color)) td.style.background = fill; }
         }
       }
     }

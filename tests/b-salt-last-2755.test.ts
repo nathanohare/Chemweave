@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { smilesMolfile } from '../src/chem/molfile';
+import { readSpecies } from '../src/chem/species';
 import { atomWarnings } from '../src/chem/warnings';
 import { Doc } from '../src/model';
 
@@ -25,6 +26,8 @@ describe('an oxoacid’s salt with its metal written last', () => {
       ['CO3Na2', '[Na+].[Na+].O=C([O-])[O-]'], ['CO3K2', '[K+].[K+].O=C([O-])[O-]'], ['SO4Na2', '[Na+].[Na+].O=S(=O)([O-])[O-]'], ['SO3Na2', '[Na+].[Na+].O=S([O-])[O-]'], ['NO3Na', '[Na+].O=[N+]([O-])[O-]'],
     ];
     for (const [label, smiles] of cases) expect([label, ...typed(label)]).toEqual([label, canon(smiles), []]);
+    // (with its digits lowered, as arrow text and text boxes write it)
+    for (const [label, smiles] of cases) { const low = label.replace(/\d/g, (d) => '₀₁₂₃₄₅₆₇₈₉'[Number(d)]); expect([low, ...typed(low)]).toEqual([low, canon(smiles), []]); expect(readSpecies(low)?.graph.atoms.length, low).toBe(readSpecies(label)!.graph.atoms.length); }
   });
   // (no source needed: as above)
   it('gets no false warning of too many bonds on its phosphorus or arsenic', () => {
