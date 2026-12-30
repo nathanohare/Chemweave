@@ -167,7 +167,15 @@ export function keyBehindWindow(e: Event, root: ParentNode = document): boolean 
  */
 export function keyNotForPage(e: Event, parts = ''): boolean {
   const t = e.target;
+  // (the File view covers the page: with nothing focused, as after a click on a blank part of the title bar, the key isn't the page's either)
+  if (parts.includes('#backstage') && fileViewOpen()) return true;
   return (t instanceof Element && !!t.closest(parts ? `dialog, .guide-window, ${parts}` : 'dialog, .guide-window')) || keyBehindWindow(e);
+}
+
+/** Whether the File view covers the page. */
+export function fileViewOpen(): boolean {
+  const v = document.getElementById('backstage');
+  return !!v && !v.hidden;
 }
 
 /**

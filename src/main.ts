@@ -87,7 +87,7 @@ import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fieldPasteNeedsText, fileDropAction, filesTaken, floatingWindowInUse, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, PASTE_IN_WINDOW, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, type DropPlace, watchFloatingWindows, whileNoModalWindow } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fieldPasteNeedsText, fileDropAction, filesTaken, fileViewOpen, floatingWindowInUse, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, PASTE_IN_WINDOW, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, type DropPlace, watchFloatingWindows, whileNoModalWindow } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -329,7 +329,7 @@ import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle, don
 import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
 import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, setPageInput, wheelBy, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
 import { keymap, COMMAND_NAMES, nameNudges, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
-import { fieldKeepsUndo, fieldKeyHandler, fieldsSaved, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
+import { fieldKeepsUndo, fieldKeyHandler, fieldsSaved, fileViewKey, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsInUse, settingsSet, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, autoArrowGap, ARROW_GAP_MAX, arrowRules } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
@@ -1914,7 +1914,7 @@ stopRefusedPaste(copyWasRefused, (text) => { if (topModalWindow()) sayInTopWindo
 window.addEventListener('paste', (e) => {
   // (pasted already by the part of the page it went to, or the SI Project, which pastes for
   // itself: not into the drawing hidden behind it as well, review F019)
-  const to = pasteTarget({ typing: isTyping(e.target), inDialog: modalWindowOpen() || !!floatingWindowInUse(), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
+  const to = pasteTarget({ typing: isTyping(e.target), inDialog: modalWindowOpen() || fileViewOpen() || !!floatingWindowInUse(), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
   if (to === 'none') {
     // (after a copied drawing the browser would not put on the clipboard, the text still there is older than that copy: not pasted in its place)
     if (!e.defaultPrevented && isTyping(e.target) && copyWasRefused()) {
@@ -17774,14 +17774,8 @@ function openBackstage(target?: Menu | number, focusPage = false): void {
       if (!document.activeElement || document.activeElement === document.body) focusWork();
     });
     bs.pane.addEventListener('keydown', (e) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) {
-        const chord = chordOf(e);
-        // (Ctrl+N is New Document beside a document, as the menu says; the file's editing keys do nothing here)
-        const action = chord ? fileKeyAction(chord, fileKeyMap(), (ctx, c) => keymap.lookup(ctx, c, e)) : null;
-        const a = action ? parseAction(action) : null;
-        if (a?.verb === 'command') { e.preventDefault(); e.stopPropagation(); command(a.arg); }
-        return;
-      }
+      // (keys with Ctrl or Alt: the window's own handler, below, which has them wherever the focus is)
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const list = bs.pane.querySelector<HTMLElement>('.menu.bs-page') ?? bs.pane;
       const items = pageItems(list);
       const idx = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -17974,6 +17968,17 @@ window.addEventListener('keydown', (e) => {
     if (m && menusInFile) { e.preventDefault(); e.stopImmediatePropagation(); openBackstage(m, true); }
     else if (m) { e.preventDefault(); e.stopImmediatePropagation(); if (!inMenuBar()) beforeMenus = document.activeElement as HTMLElement | null; showMenu(m); }
   }
+}, true);
+// Keys with Ctrl or Alt while the File view is open, wherever the focus is: the file's and the app's commands run (Ctrl+N is New Document
+// beside a document, as the menu says), and those for what is behind the view do nothing
+window.addEventListener('keydown', (e) => {
+  if (!backstage?.isOpen || e.defaultPrevented || !(e.ctrlKey || e.metaKey || e.altKey) || keyNotForPage(e)) return;
+  const typing = isTyping(e.target);
+  if (typing && !(e.target as Element).closest('#backstage')) return;
+  const chord = chordOf(e), does = chord ? fileViewKey(chord, fileKeyMap(), (ctx, c) => keymap.lookup(ctx, c, e)) : null;
+  if (!does || (does === 'held' && typing)) return;
+  e.preventDefault(); e.stopPropagation();
+  if (does !== 'held') command(does.run);
 }, true);
 // F5, Ctrl+R, Ctrl+P and Ctrl+S behind a modal window: not the browser's either
 window.addEventListener('keydown', (e) => holdPageKeys(e), true);

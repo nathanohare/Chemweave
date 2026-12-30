@@ -93,6 +93,25 @@ describe('a paste while a floating window has the focus', () => {
     expect([pasted, said]).toEqual([[], []]);
     press($('page')); paste();
     expect(pasted).toEqual(['document']);
+    // a blank part pressed from the document: the keys go to the Find box, not nowhere
+    press(bar.el.querySelector('.df-opts')!);
+    expect((document.activeElement as HTMLElement).className).toContain('df-find');
+  });
+
+  it('goes into nothing behind the File view, wherever the focus is', () => {
+    app();
+    const view = document.createElement('div');
+    view.id = 'backstage'; view.innerHTML = '<button>Save</button>';
+    document.body.append(view);
+    for (mode of ['drawing', 'sheet', 'document']) {
+      press(view.querySelector('button')!); paste();
+      // (a blank part of the title bar, which stays in view above it)
+      press($('blank')); paste();
+      expect([mode, pasted, document.activeElement === document.body]).toEqual([mode, [], true]);
+    }
+    view.hidden = true;
+    paste();
+    expect(pasted).toEqual(['document']);
   });
 
   it('goes into the page again once the page is pressed, or the window is closed', () => {
