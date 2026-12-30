@@ -8,11 +8,17 @@ import { rig, stubBrowser } from './review-batch12-harness';
 import { docMode } from './doc-mode-harness';
 import { checkDocument } from '../src/accessibility';
 import { parseAdduct } from '../src/chem/hrms';
+import { resonanceOf } from '../src/chem/resonance';
+import { checkAttempt } from '../src/chem/resonance-check';
 import { newDocument, objectRun, type DocText } from '../src/document/document';
 import { setReviewAuthor } from '../src/document/revisions';
 import { newCondFormat } from '../src/sheet/conditional';
 import { MAX_ROWS } from '../src/sheet/refs';
+import { Doc, type Atom, type Bond } from '../src/model';
 import { adductDisplay } from '../src/si/chem';
+import { allWarnings } from '../src/si/checks';
+import { MemoryFolder } from '../src/si/folder';
+import { SiProject, valuesOf } from '../src/si/project';
 import { chargeRuns } from '../src/si/format';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { graySvgUrl } from '../src/ui/print-pictures';
@@ -91,7 +97,7 @@ describe('the charge of an ion', () => {
 describe('the accessibility check', () => {
   it('names a heading by the page number it shows', () => {
     const t = { ...newDocument(), runs: [{ text: 'Page ' }, objectRun(1, {}), { text: '\nEnd' }], paras: [{ style: 'Heading2' }, {}], objects: { 1: { kind: 'field', field: 'page' } } } as unknown as DocText;
-    const said = (checkDocument as (...a: unknown[]) => { rule: string; what: string }[])(t, '#ffffff', undefined, () => new Map([[1, '7']]));
+    const said = (checkDocument as unknown as (...a: unknown[]) => { rule: string; what: string }[])(t, '#ffffff', undefined, () => new Map([[1, '7']]));
     expect(JSON.stringify(said.filter((x) => x.rule === 'heading-order'))).toContain('Page 7');
   });
 });
@@ -117,5 +123,37 @@ const [before, link, after] = line.pieces;
     // (on its first letter, and on the half of the space before it and of the one after it that is nearer to it)
     expect([link.x + 2, link.x - 1, after.x + 1].map(offered)).toEqual([true, false, false]);
     expect([before.text, link.text, after.text]).toEqual(['See ', 'this page', ' for more']);
+  });
+});
+
+describe('Practice Resonance Structures', () => {
+  const allyl = (more: Partial<Atom> = {}, display: Bond['display'] = 'solid'): Doc => {
+    const d = new Doc(), L = d.style.bondLength;
+    d.edit('Draw', () => {
+      const [a, b, c, x] = ([[0, 0, 0], [1, 0.5, 0], [2, 0, 1], [3, 0.5, 0]] as const).map(([u, v, q], i) => d.addAtom(200 + u * L, 200 + v * L, 6, i === 2 ? { charge: q, ...more } : {}).id);
+      d.addBond(a, b, 2); d.addBond(b, c, 1); d.addBond(c, x, 1, display);
+    });
+    return d;
+  };
+  it('says what it can’t read of a carbene or an atom with a dative bond, not that its bonds and charge are wrong', () => {
+    // (the 1-methylallyl cation; the attempts are drawn wrong on purpose)
+    const from = allyl(), r = resonanceOf(from, from.atoms.keys());
+    if (typeof r === 'string') throw new Error(r);
+    const said = (to: Doc) => checkAttempt(r, to, new Map([...from.atoms.keys()].map((id, k) => [id, [...to.atoms.keys()][k]]))).text;
+    expect(said(allyl({ charge: 0, radical: 'triplet' }))).toContain('two unpaired electrons');
+    expect(said(allyl({}, 'dative'))).toContain('dative or ionic bond');
+  });
+});
+
+describe('the report of a 2D spectrum', () => {
+  it('is not checked as a ¹H spectrum’s', async () => {
+    const p = await SiProject.create(new MemoryFolder('Example'), 'Example'), sec = await p.addSection('data', 'Data'), c = await p.addCompound(sec.id, undefined, 'Example');
+    const said = (nucleus: string, text: string) => {
+      valuesOf(c).nmr = [{ id: 'r-1', nucleus, label: '', text }, { id: 'r-2', nucleus: '13C', label: '', text: '13C NMR (101 MHz, CDCl3) δ 133.0.' }];
+      return allWarnings(p, c, p.idReport(), null as never).map((w) => w.check).filter((x) => x === 'impurity' || x === 'frequency');
+    };
+    // (δ 7.26 is where CHCl3 is in CDCl3: Fulmer et al., Organometallics 2010, 29, 2176; and 13C at 101 MHz is not with 1H at 600 MHz)
+    expect(said('1H', '1H NMR (600 MHz, CDCl3) δ 7.26 (s, 1H).').sort()).toEqual(['frequency', 'impurity']);
+    expect(said('1H-13C HSQC', '1H-13C HSQC (600 MHz, CDCl3) δ 7.26 (s, 1H).')).toEqual([]);
   });
 });
