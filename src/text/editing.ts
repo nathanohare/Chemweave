@@ -333,7 +333,7 @@ export class TextEditing {
     return this.replace(this.start, this.end, runs, paras, kind);
   }
 
-  /** The line being put in is Shift+Enter's (enter). */
+  /** The line being put in is Shift+Enter's, at the start of a paragraph (enter). */
   private softLine = false;
 
   /** Put runs in place of the text between two places, leaving the caret after them (kind null: part of the change before). False when it was refused (commit). */
@@ -450,7 +450,8 @@ export class TextEditing {
     const before = this.t;
     // (Enter there moves the paragraph down whole; Shift+Enter's line stays part of it, and the marks at its start)
     const down = soft ? null : this.goesDown();
-    this.softLine = soft;
+    // (after new words typed there they go down with the paragraph's own text: withMarksBelow)
+    this.softLine = soft && this.collapsed && this.start <= this.pastAnchors(range.start, 1);
     try { this.replace(this.start, this.end, [{ ...style, text: '\n' }], undefined, 'line'); } finally { this.softLine = false; }
     if (this.t === before) return;
     if (down !== null) this.marksDown(down);
