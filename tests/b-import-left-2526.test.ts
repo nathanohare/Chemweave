@@ -14,9 +14,12 @@ import { Doc } from '../src/model';
 import type { Selection } from '../src/editor/editor';
 import { chartData, chartFromRange } from '../src/sheet/chart';
 import { chartOfColumns, newDashboard, resolveSource } from '../src/sheet/dashboard';
+import { newChartBox, sameBoxData } from '../src/sheet/chart-box';
 import { newTable } from '../src/sheet/table-styles';
 import { Workbook } from '../src/sheet/workbook';
 import { parseValues, sentenceRecords } from '../src/si/ms-parse';
+import { eeValue } from '../src/si/ms-check';
+import { chartFits } from '../src/render/chart-draw';
 import { findId } from '../src/si/si-import-spectra';
 import { StylePanel } from '../src/ui/style-panel';
 
@@ -153,5 +156,65 @@ describe('a scatter chart whose x values are all words', () => {
     const { xs, xml } = made(['1', 'n/a', '4']);
     expect(xs).toEqual([1, NaN, 4]);
     expect(xml).toContain('<c:numRef>');
+  });
+});
+
+// What the outside reviews found in the fixes above.
+describe('sentences in brackets with values', () => {
+  it('are read one at a time', () => {
+    expect(sentenceRecords('(Compound 3a was obtained in 90% yield. Compound 3b gave 10:1 dr.)').map((r) => [r.ids[0], r.yield, r.dr])).toEqual([['3a', '90', undefined], ['3b', undefined, '10:1']]);
+    expect(sentenceRecords('(Compound 3a was obtained in 90% yield. The reaction was run on 1 mmol scale.)').map((r) => [r.ids[0], r.yield])).toEqual([['3a', '90']]);
+  });
+});
+
+describe('an er’s method beside an eluent', () => {
+  it('leaves the eluent’s ratio, with (v/v) after it or in brackets', () => {
+    expect(parseValues('er (HPLC), 90:10 (v/v) hexanes/iPrOH, er = 97:3')).toMatchObject({ er: '97:3', ee_from_er: 94 });
+    expect(parseValues('er (HPLC), (90:10 hexanes/iPrOH)').er).toBeUndefined();
+    expect(parseValues('er (HPLC), (90/10 hexanes/iPrOH)').er).toBeUndefined();
+  });
+  it('reads the er before the eluent', () => {
+    expect(parseValues('er [HPLC] 97:3, hexanes')).toMatchObject({ er: '97:3', ee_from_er: 94 });
+    expect(parseValues('er [HPLC] 97/3, hexanes')).toMatchObject({ er: '97:3', ee_from_er: 94 });
+  });
+  it.each(['er (HPLC) – 97/3', 'er (HPLC) — 97 to 3', 'er (HPLC) - 97/3', 'er [HPLC] 97/3, hexanes'])('gives the ee of %s', (text) => {
+    // (no source needed: 97 − 3)
+    expect(eeValue(text)).toEqual(['', 94, true]);
+  });
+});
+
+describe('x values that are words', () => {
+  const times = () => {
+    const wb = new Workbook();
+    wb.edit('fill', () => [['t', 'A'], ["'0", '100'], ["'10", '50'], ["'20", '25']].forEach((row, i) => row.forEach((v, j) => wb.sheet.setInput(i, j, v))));
+    const c = chartFromRange(wb.sheet, { r1: 0, c1: 0, r2: 3, c2: 1 }, 'scatter');
+    c.series = c.series.slice(-1).map((s) => ({ ...s, x: '=A2:A4', y: '=B2:B4', fit: { kind: 'order1' as const } }));
+    return { wb, c };
+  };
+  it('have no fitted line, as their places 1, 2 and 3 are no times', () => {
+    const { wb, c } = times();
+    expect(chartFits(c, chartData(wb, wb.sheet, c))).toEqual([null]);
+    // (typed as numbers they have: k = ln 2 / 10; no source needed: 100, 50, 25 halve every 10)
+    wb.edit('fill', () => ['0', '10', '20'].forEach((v, i) => wb.sheet.setInput(i + 1, 0, v)));
+    expect(chartFits(c, chartData(wb, wb.sheet, c))[0]).not.toBeNull();
+  });
+  it('changed in Word or PowerPoint are not the same chart', () => {
+    const box = (x: string) => newChartBox('scatter', 360, 216, [['x', 'y'], [x, '1'], ['DMF', '2']]);
+    expect(sameBoxData(box('THF'), box('MeCN'))).toBe(false);
+    expect(sameBoxData(box('THF'), box('THF'))).toBe(true);
+  });
+  it('of two series each keep their own column in a dashboard’s saved chart', async () => {
+    const wb = new Workbook(['Screen', 'Board']), sheet = wb.sheets[0];
+    wb.edit('fill', () => {
+      [['Solvent', 'Base', 'Yield', 'Again'], ['THF', 'NaH', '80', '70'], ['DMF', 'Et3N', '81', '71'], ['MeCN', 'DBU', '82', '72']].forEach((row, i) => row.forEach((v, j) => sheet.setInput(i, j, v)));
+      sheet.setTables([{ ...newTable({ r1: 0, c1: 0, r2: 3, c2: 3 }, []), name: 'Screen1' }]);
+    });
+    const chart = chartOfColumns(resolveSource(wb, { table: 'Screen1' })!, 'scatter', 'Solvent', ['Yield', 'Again'], 11);
+    chart.series[1].x = chart.series[0].x!.replace(/A/g, 'B');
+    wb.sheets[1].dashboard = { ...newDashboard(), tiles: [{ id: 1, kind: 'chart', x: 0, y: 0, w: 6, h: 6, chart }] };
+    const files = unzipSync(await writeXlsx(wb, { box: () => ({ w: 60, h: 40 }), picture: async () => null }));
+    const saved = [...strFromU8(files['xl/charts/chart1.xml']).matchAll(/<c:xVal>.*?<\/c:xVal>/g)].map((m) => m[0]);
+    expect(saved.map((x) => [...x.matchAll(/<c:v>([^<]*)</g)].map((m) => m[1]))).toEqual([['THF', 'DMF', 'MeCN'], ['NaH', 'Et3N', 'DBU']]);
+    expect(new Set(saved.map((x) => /<c:f>([^<]*)</.exec(x)![1])).size).toBe(2);
   });
 });

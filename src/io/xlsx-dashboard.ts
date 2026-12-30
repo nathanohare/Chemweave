@@ -117,7 +117,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           // (bars both ways of different sizes: a column for each way)
           const uneven = (d: SeriesData) => !d.dir && !!d.plus && !!d.minus && d.minus.some((m, j) => !Object.is(m, d.plus![j]));
           // series whose x values differ each get an x column of their own (the first series' stays the shared one)
-          const ownX = scatter && shown.some((d) => Array.from({ length: n }, (_, j) => !Object.is(d.xs[j], shown[0].xs[j])).some(Boolean));
+          const ownX = scatter && shown.some((d) => !!d.words !== !!shown[0].words || Array.from({ length: n }, (_, j) => (d.words ? d.cats[j] !== shown[0].cats[j] : !Object.is(d.xs[j], shown[0].xs[j]))).some(Boolean));
           const need = 1 + (ownX ? shown.length - 1 : 0) + shown.length + shown.filter((d) => d.plus).length + shown.filter(uneven).length + (bubble ? shown.length : 0);
           const fits = n + 1 <= rows && need <= Math.max(1, Math.floor(b.w / DEFAULT_COL_W));
           const dc = fits ? c0 : spare;

@@ -1218,7 +1218,9 @@ export function namesWithIds(text: string): [string, string][] {
 const NOT_SCOPE_SENTENCE = /\b(?:without|controls?|scale[ds]?|scale-up|mmol|grams?|gram-scale|entry|entries)\b|\d\s*g\s+scale/i;
 
 /** Brackets left open at the end of a piece, and their end soon after it with no value before it: "(Dr. | J. Example)", "(Example et al. | Tetrahedron)". */
-const LEFT_OPEN = /\([^()]*$/, SOON_CLOSED = /^[^()%]*\)/;
+const LEFT_OPEN = /\([^()%]*$/, SOON_CLOSED = /^[^()%]*\)/;
+/** A title, an initial or another short word that a point shortens, before that point: "(Prof. Dr", "(J", "J. Am", "et al"; not the end of a sentence in brackets, "(3a was obtained in 90% yield", "(See SI". */
+const SHORTENED = /(?:^|[^A-Za-z\d])(?:[A-Z][a-z]{0,5}|al|cf|refs?|no|vs|figs?|eqs?|vol|pp?|eds?)$/;
 
 /** A text's sentences, and the parts of one after a semicolon. A point inside short brackets ("(Dr. Example)") ends none. */
 function sentencesOf(t: string): string[] {
@@ -1228,7 +1230,7 @@ function sentencesOf(t: string): string[] {
     const next = m.index + m[0].length;
     // (a compound's number starts a sentence after one with such brackets; elsewhere it isn't known to, "cf. 3b")
     if (/\d/.test(t[next]) && !inBrackets) continue;
-    if (m[1] === '.' && LEFT_OPEN.test(t.slice(Math.max(from, m.index - 60), m.index)) && SOON_CLOSED.test(t.slice(next, next + 60))) { inBrackets = true; continue; }
+    if (m[1] === '.' && SHORTENED.test(t.slice(Math.max(from, m.index - 8), m.index)) && LEFT_OPEN.test(t.slice(Math.max(from, m.index - 60), m.index)) && SOON_CLOSED.test(t.slice(next, next + 60))) { inBrackets = true; continue; }
     out.push(t.slice(from, m.index + 1));
     from = next;
     inBrackets = false;
