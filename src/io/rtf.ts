@@ -639,10 +639,16 @@ class RtfReader {
   private captionRefs = new CaptionRefs();
   private captionMarks: Set<string>;
   private openCaptions = new Set<string>();
+  /** Those begun and not ended yet, whether a caption number came or not, and all begun so far. */
+  private captionsNow = new Set<string>();
+  private captionsBegun = new Set<string>();
+  /** The caption number right before what is read next, if one is. */
+  private endSeq: DocObject | null = null;
   /** The cross-reference whose text is being gathered, and that text. */
   private openRef: { field: Field; shown: { runs: TextRun[] } } | null = null;
   /** Something else follows in the text (an object, a paragraph's or cell's end, a note, another field's text): what the reference shows after it stays there, as text. */
   private splitRef(): void {
+    this.endSeq = null;
     if (!this.openRef) return;
     this.openRef.field.ref!.over = true;
     this.captionRefs.split(this.openRef.shown);
@@ -927,8 +933,13 @@ class RtfReader {
     const parent = this.stack[this.stack.length - 1]?.dest;
     if (d === 'leveltxt' && parent !== 'leveltxt') this.endLevelText();
     if (d === 'fonttbl' && parent === 'fonttbl' && this.name) this.endFont();
-    if (d === 'bkmk' && parent !== 'bkmk') { const nm = this.bkmkName.trim(); if (nm) { addUnique(this.marks, nm); if (this.captionMarks.has(nm.toLowerCase())) this.openCaptions.add(nm.toLowerCase()); } }
-    if (d === 'bkmkend' && parent !== 'bkmkend') this.openCaptions.delete(this.bkmkName.trim().toLowerCase());
+    if (d === 'bkmk' && parent !== 'bkmk') { const nm = this.bkmkName.trim(); if (nm) { addUnique(this.marks, nm); const name = nm.toLowerCase(); if (this.captionMarks.has(name)) { this.openCaptions.add(name); if (!this.captionsBegun.has(name)) this.captionsNow.add(name); this.captionsBegun.add(name); } } }
+    if (d === 'bkmkend' && parent !== 'bkmkend') {
+      const name = this.bkmkName.trim().toLowerCase();
+      this.openCaptions.delete(name);
+      // (a bookmark that ends right after a caption number, which others in the paragraph began with it, is that number's, as docx-read reads Word's)
+      if (this.captionsNow.delete(name) && this.endSeq) this.captionRefs.number(name, this.endSeq, true);
+    }
     if (d === 'listtxt' && parent !== 'listtxt') this.pendingText = this.listText;
     if (d === 'colortbl') return;
     // (a style's entry ends at its own group's end, not at a group inside it)
@@ -1203,6 +1214,7 @@ class RtfReader {
     if (this.field && !this.field.shown) {
       if (t.trim()) { if (this.field.lead) { t = this.field.lead + t; this.field.lead = undefined; } } else if ((this.field.eq ??= !!equationText(this.field.inst))) { this.field.lead = (this.field.lead ?? '') + t; return; }
     }
+    if (t) this.endSeq = null;
     if (t.trim() || (t && this.field)) this.showed();
     // (a drop-down's choice is its own, from its entries, not the text it showed)
     if (this.field?.drop && this.isDropDown(this.field)) return;
@@ -2360,7 +2372,7 @@ class RtfReader {
   private place(o: DocObject, look: rt.RunStyle): void {
     this.splitRef();
     this.showed(o.kind === 'picture');
-    if (o.kind === 'seq') { for (const name of this.openCaptions) this.captionRefs.number(name, o); this.openCaptions.clear(); }
+    if (o.kind === 'seq') { for (const name of this.openCaptions) this.captionRefs.number(name, o); this.openCaptions.clear(); this.endSeq = o; }
     const outer = this.hfCell() ? null : this.note;
     if (outer) { this.flushHfTable(); outer.runs.push({ ...look, obj: this.b.reserve(o), text: '￼' }); return; }
     if (this.ps.intbl) { this.cell.runs.push({ ...look, obj: this.b.reserve(o), text: '￼' }); return; }
