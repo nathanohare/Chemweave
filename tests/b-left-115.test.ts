@@ -10,6 +10,8 @@ import { putOrbital } from '../src/chem/orbitals';
 import { contactAtom, isLoneCompound, readSpecies } from '../src/chem/species';
 import { stoichRows, type StoichAnalyze } from '../src/chem/stoich-rows';
 import { toMolfile } from '../src/chem/molfile';
+import { plainMeasure } from '../src/chem/reaction';
+import { makeSmart } from '../src/chem/smart-scheme';
 import { Editor } from '../src/editor/editor';
 import { extractDrawing } from '../src/io/extract-drawing';
 import { Doc, type Shape } from '../src/model';
@@ -128,6 +130,44 @@ describe('marks on an atom', () => {
     editor.sel = { ...emptySel(), atoms: new Set(ids.slice(1)), bonds: new Set(doc.bonds.keys()) };
     editor.deleteSelection();
     expect(doc.shapes.size).toBe(0);
+  });
+  it.each([['propene', [2, 1], [0, 1]], ['butadiene, its first double bond', [2, 1, 2], [0, 1]], ['butadiene, all of it', [2, 1, 2], [0, 1, 2, 3]]] as const)('a π orbital of %s, cut and pasted, is stuck to its atoms', (_name, orders, on) => {
+    // no source needed: what the orbital is stuck to
+    const doc = new Doc(), L = doc.style.bondLength;
+    const ids = doc.edit('Draw', () => { const a = [0, ...orders].map((_o, i) => doc.addAtom(100 + i * L * 0.866, i % 2 ? 100 - L / 2 : 100, 6).id); orders.forEach((o, i) => doc.addBond(a[i], a[i + 1], o)); return a; });
+    addPi(doc, on.map((k) => ids[k]), {}, true);
+    const editor = editorOf(doc), took = new Set(on.map((k) => ids[k]));
+    editor.sel = { ...emptySel(), atoms: took, bonds: new Set([...doc.bonds.values()].filter((b) => took.has(b.a1) && took.has(b.a2)).map((b) => b.id)) };
+    const out = new Doc();
+    out.edit('Draw', () => { insertDrawing(out, extractDrawing(doc, editor.cutTargets().took), { x: 300, y: 300 }); });
+    const parts = [...out.shapes.values()].filter((s) => s.orb?.pi);
+    expect(parts.length).toBe(2 * on.length);
+    expect(new Set(parts.map((s) => s.pin?.ref[0]))).toEqual(new Set(out.atoms.keys()));
+    out.edit('Move', () => { for (const x of [...out.atoms.values()]) out.updateAtom(x.id, { x: x.x + 50 }); });
+    expect(new Set([...out.shapes.values()].map((s) => s.pin?.ref[0]))).toEqual(new Set(out.atoms.keys()));
+    expect(marksOf(out, new Set(out.atoms.keys())).length).toBe(out.shapes.size);
+  });
+  it('a species of a Smart Scheme edited in its box keeps its orbitals and lone pairs', () => {
+    // no source needed: what is kept
+    const doc = new Doc(), editor = editorOf(doc);
+    const frame = doc.edit('Setup', () => {
+      const cap = (x: number, text: string) => doc.addCaption({ x, y: 100, runs: [{ text }], justify: 'center' }).id, a = cap(40, 'A'), b = cap(200, 'B');
+      const arrow = doc.addArrow({ tail: { x: 70, y: 100 }, head: { x: 170, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 8, headWidth: 2.5,
+        step: { reactants: [`c${a}`], products: [`c${b}`], above: [], below: [], plusses: [], manual: true } }).id;
+      return makeSmart(doc, plainMeasure(doc), { ...emptySel(), captions: new Set([a, b]), arrows: new Set([arrow]) })!;
+    });
+    const water = marked().doc, held = () => [...doc.shapes.values()].filter((s) => s.pin?.on === 'atom' && doc.atoms.has(s.pin.ref[0])).length;
+    expect(editor.smartPutSlotStructure(frame, 0, water)).toBe(true);
+    const first = held();
+    expect(first).toBeGreaterThan(4);
+    const again = new Doc();
+    again.restoreContents(editor.smartSlotContents(frame, 0)!);
+    expect(again.shapes.size).toBe(water.shapes.size);
+    expect(editor.smartPutSlotStructure(frame, 0, again)).toBe(true);
+    expect(held()).toBe(first);
+    expect(editor.smartStepToHolder(frame, 0, 'above')).toBe(true);
+    expect(editor.smartPutStepStructure(frame, 0, 'above', marked().doc)).toBe(true);
+    expect(editor.smartStepContents(frame, 0, 'above')!.shapes.length).toBe(water.shapes.size);
   });
 });
 

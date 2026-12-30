@@ -5991,7 +5991,7 @@ export class Editor {
     if (!atoms.size) return null;
     const bonds = new Set([...this.doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
     const captions = new Set([...this.doc.captions.values()].filter((c) => c.attach?.atoms.some((a) => atoms.has(a))).map((c) => c.id));
-    return copiedDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
+    return copiedDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set(marksOf(this.doc, atoms)) }).contents();
   }
   /** The existing 2-D structure held on step k (above or below) of Smart Scheme `id` (null when text-only or empty). */
   smartStepContents(id: number, k: number, part: 'above' | 'below'): Contents | null {
@@ -6002,7 +6002,7 @@ export class Editor {
     if (!atoms.size) return null;
     const bonds = new Set([...this.doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
     const captions = new Set([...this.doc.captions.values()].filter((c) => c.attach?.atoms.some((a) => atoms.has(a))).map((c) => c.id));
-    return copiedDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
+    return copiedDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set(marksOf(this.doc, atoms)) }).contents();
   }
   /** Place a drawn 2-D structure directly into species k of Smart Scheme `id` in one atomic step (no placeholder box left on canvas). */
   smartPutSlotStructure(id: number, k: number, drawing: Doc): boolean {

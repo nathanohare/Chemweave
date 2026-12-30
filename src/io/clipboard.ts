@@ -203,7 +203,7 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', 
       if (rest.poly) rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
       const ns = doc.addShape({ ...rest, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
       // (its atom copied without the neighbours its place was told by: stuck to the atom as it is now)
-      if (onCopy !== undefined && !rest.pin && !s.orb?.pi) doc.updateShape(ns.id, { pin: makePin(doc, 'atom', [onCopy], { x: (ns.x1 + ns.x2) / 2, y: (ns.y1 + ns.y2) / 2 }, shapeAxis(ns)) ?? undefined });
+      if (onCopy !== undefined && !rest.pin) doc.updateShape(ns.id, { pin: makePin(doc, 'atom', [onCopy], { x: (ns.x1 + ns.x2) / 2, y: (ns.y1 + ns.y2) / 2 }, shapeAxis(ns)) ?? undefined });
       maps.shapes.set(sid, ns.id);
       sel.shapes.add(ns.id);
     }
