@@ -611,7 +611,7 @@ const DIOXO_PORPHYRINS: ReadonlySet<string> = new Set(['Ru', 'Os', 'Mo', 'W']);
  * or with one aryl or methyl between them, FeC6F5TPPO2. After any other ligand, PdCl2TPPO2, or on another metal, ZnTPPO2, it is triphenylphosphine oxide.
  */
 function porphyrinWithO(start: string): boolean {
-  const m = /^(?:\[|\(|(?:Li|Na|K|Rb|Cs)\d?\[?)?([A-Z][a-z]?)\(?(?:C6[HF]5|Ph|Me)?\)?$/.exec(start);
+  const m = /^(?:\[|\(|(?:Li|Na|K|Rb|Cs)(?:\d?\[)?)?([A-Z][a-z]?)\(?(?:C6[HF]5|Ph|Me)?\)?$/.exec(start);
   return !!m && DIOXYGEN_METALS.has(m[1]);
 }
 /** What a porphyrin named with no brackets may stand after: a metal or a ligand before it, not the T of TTPP. */
@@ -667,7 +667,7 @@ function pseudohalidesBracketed(label: string): string {
  * metal, SCN, N3 or CH3 ([2]), or a permethylcyclopentadienyl or its like before a nitrosyl, C5Me5NO ([3], [4]), up to the metal's next ligand, its
  * charge or the label's end.
  */
-const SPELLED_OUT = /^(?:(OSO3(?:H|CF3|Na|K|Li|Me|Et|CH3|C2H5|Ph|Bn|Tol|R|Ar|(?:[int]-?)?(?:Pr|Bu))|O(?:SO2|S\(=?O\)2)(?:C(?:F2)?F3|CF2CF3|CH2CF3|CH3|C2H5|C4F9|C6H5|C6F5|C6H4(?:-?(?:Me|CH3|NO2|OMe|F|Cl|Br))?|Me|Et|Ph|Tol|Ar|Bn|Mes|F|NMe2|NEt2|OMe|OEt|(?:[int]-?)?(?:Pr|Bu))|OC\(=?O\)(?:CF3|CH3|C2F5|C6H5|Me|Et|Ph|(?:[int]-?)?(?:Pr|Bu))|OCH3|OC2H5|OCH2CH3|OCH2CF3|OCH2Ph|OC6H5|OC6F5|OCHMe2|OCMe3|OCH\(CH3\)2|OC\(CH3\)3|ONO2)|(SCN|NCS|NCO|N3|CH3|C2H5|C6H5|C6F5)|(C5(?:H|D|Me)5)(NO)(?!Ac|H|Me|Et|Ph|Bn|Bz|Piv|T[fsBEIM]|Ms|[int]|Pr|Bu|C[HO]))(?=$|[A-Z([+\-−])/;
+const SPELLED_OUT = /^(?:(OSO3(?:H|C(?:F2)?F3|CCl3|C4F9|(?:Li|Na|K|Rb|Cs)(?=$|[)\]])|Me|Et|CH3|C2H5|Ph|Bn|Tol|R|Ar|(?:[int]-?)?(?:Pr|Bu))|O(?:SO2|S\(=?O\)2)(?:C(?:F2)?F3|CF2CF3|CH2CF3|CH3|C2H5|C4F9|C6H5|C6F5|C6H4(?:-?(?:Me|CH3|NO2|OMe|F|Cl|Br))?|Me|Et|Ph|Tol|Ar|Bn|Mes|F|NMe2|NEt2|OMe|OEt|(?:[int]-?)?(?:Pr|Bu))|OC\(=?O\)(?:CF3|CH3|C2F5|C6H5|Me|Et|Ph|(?:[int]-?)?(?:Pr|Bu))|OCH3|OC2H5|OCH2CH3|OCH2CF3|OCH2Ph|OC6H5|OC6F5|OCHMe2|OCMe3|OCH\(CH3\)2|OC\(CH3\)3|ONO2)|(SCN|NCS|NCO|N3|CH3|C2H5|C6H5|C6F5)|(C5(?:H|D|Me)5)(NO)(?!Ac|H|Me|Et|Ph|Bn|Bz|Piv|T[fsBEIM]|Ms|[int]|Pr|Bu|C[HO]))(?=$|[A-Z([+\-−])/;
 /** Where one of them may start. */
 const SPELLED_START = /O(?=SO[23]|S\(|C[(H26M]|NO2)|(?:SCN|NC[SO]|N3|CH3|C2H5|C6[HF]5)(?!\d)|C5(?:H|D|Me)5NO/g;
 const WHOLE_PHOSPHINE = /P(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu))3$/;
@@ -762,11 +762,11 @@ const oxoDonors = (t: string): string => t.replace(/\(O(?:([CS])(\((?:CH3|C2H5|C
 const PEROXY_REST = /^(?:C(?:H|Me|Et|Ph|C[HF]3|C6H5|[HF]3|[nit]?-?(?:Pr|Bu))|H)(?=$|[\]+\-−⁺⁻\s])/;
 /** A porphyrin's O2 complex with the alkali metal of its salt last, Fe(TPP)(O2)Na, with that first, NaFe(TPP)(O2). Null for any other label. */
 export function alkaliLast(label: string): string | null {
-  const m = /^([A-Z][a-z]?\((?:TPP|OEP|Pc)\)\(O2\))(Li|Na|K|Rb|Cs)$/.exec(label);
-  return m && `${m[2]}${m[1]}`;
+  const m = /^(([A-Z][a-z]?)\((?:TPP|OEP|Pc)\))(?:\(O2\)|O2)(Li|Na|K|Rb|Cs)$/.exec(label);
+  return m && DIOXYGEN_METALS.has(m[2]) ? `${m[3]}${m[1]}(O2)` : null;
 }
 /** What makes it an alkylperoxide's: the Me of FeTPPO2Me. */
-const PEROXO_ALKYL = /^(?:Me|Et|Ph|Bn|CH3|C2H5|[int]-?Pr|[int]-?Bu)(?=$|[\]+\-−⁺⁻\s])/;
+const PEROXO_ALKYL = /^(?:Me|Et|Ph|Bn|Mes|CH3|C2H5|C6H5|CH2Ph|(?:[int]-?)?(?:Pr|Bu))(?=$|[\]+\-−⁺⁻\s])/;
 /**
  * A peroxide or dioxygen written before its metal, (O2)Pt(PPh3)2 or [(O2)Co(CN)5]3−, after it as the metal's other ligands are: Pt(O2)(PPh3)2;
  * not before a phosphine or an amine, (O2)PtBu3. And the one after a porphyrin, CoTPPO2, in brackets as the porphyrin is: Co(TPP)(O2).
@@ -777,7 +777,7 @@ export function peroxideAfter(label: string): string {
   // (with another ligand between a bare name and the O2, FeTPP(H2O)O2: as Fe(TPP)(H2O)O2)
   if (/O2/.test(label)) label = label.replace(/^(\[?[A-Z][a-z]?)(TPP|OEP|Pc)(?=\([A-Za-z\d-]{1,6}\)O2)/, '$1($2)');
   // (and an iron or cobalt phthalocyanine's, FePcO2)
-  label = label.replace(/^(\[?(?:Fe|Co))PcO2(?!\d)/, '$1(Pc)O2');
+  label = label.replace(/^(\[?(?:Fe|Co|Mn))PcO2(?!\d)/, '$1(Pc)O2');
   const p = /(?:TPP|OEP)O2/.exec(label), start = p ? label.slice(0, p.index) : '', after = p ? label.slice(p.index + 5) : '';
   // (and its carboxylate or hydroperoxide, FeTPPO2CMe and FeTPPO2H, which is no two phosphine oxides on any metal)
   const acid = p ? PEROXY_REST.exec(after) ?? (porphyrinWithO(start) ? PEROXO_ALKYL.exec(after) : null) : null;
@@ -789,8 +789,10 @@ export function peroxideAfter(label: string): string {
   // (the porphyrin in brackets of its own, Fe(TPP)O2 and Fe(TPP)(C6F5)O2, as FeTPPO2 and FeC6F5TPPO2 are:
   // the O2 is the metal's dioxygen, not two oxo on an iron porphyrin; and with a ligand on its other side, Fe(TPP)(1-MeIm)O2)
   const inBox = /^(?:\[|\(|(?:Li|Na|K|Rb|Cs)\[?)?([A-Z][a-z]?)(?=\()/.exec(label)?.[1];
-  const boxed = inBox && (DIOXO_PORPHYRINS.has(inBox) || (!/^(?:Fe|Co|Mn)$/.test(inBox) && /\(Pc\)/.test(label))) ? null : /\((?:TPP|OEP|Pc|(?:salen|acacen)(?=\)(?:\([\w-]{1,5}\))?O2))\)(?:\((?:C6[HF]5|Ph|Me|Cl|Br|I|F|py|(?:(?:1|N)-?)?(?:Me)?Im|NMI|H2O|OH2|NH3|MeCN|NCMe|CO|NO|THF|P(?:Ph|Me|Et|Cy)3)\))?O2/.exec(label);
-  if (boxed) {
+  const boxed = inBox && (DIOXO_PORPHYRINS.has(inBox) || (!/^(?:Fe|Co|Mn)$/.test(inBox) && /\(Pc\)/.test(label))) ? null : /\((?:TPP|OEP|Pc|salen)\)(?:\((?:C6[HF]5|Ph|Me|Cl|Br|I|F|py|(?:(?:1|N)-?)?(?:Me)?Im|NMI|H2O|OH2|NH3|MeCN|NCMe|CO|NO|THF|P(?:Ph|Me|Et|Cy)3)\))?O2/.exec(label);
+  // (salen's only on cobalt, and with a halide only on iron and manganese: a cobalt(III) halide binds none)
+  const held = boxed && !(inBox !== 'Co' && /\(salen\)/.test(boxed[0])) && !(!/^(?:Fe|Mn)$/.test(inBox ?? '') && /\((?:Cl|Br|I|F)\)/.test(boxed[0]));
+  if (boxed && held) {
     const front = label.slice(0, boxed.index), rest = label.slice(boxed.index + boxed[0].length);
     if (porphyrinWithO(front) && AFTER_O2.test(rest)) return `${front}${boxed[0].slice(0, -2)}(O2)${rest}`;
     // (its hydroperoxide or carboxylate, Fe(TPP)O2H, as FeTPPO2H is)

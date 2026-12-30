@@ -155,7 +155,7 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
 }
 
 /** Whether a label starts with an O, S or Se that has a bond to give and ends with a carboxylate's −: OCH2CO2−, OC6H4CO2−, OCO2−. */
-const acidAtFarEnd = (label: string): boolean => label.length <= 40 && /^(?:O|S|Se)(?=[A-Z(])(?!O|C?[-−⁻]|CO[-−⁻]).*(?:CO2|COO|CS2)[-−⁻]$/.test(label);
+export const acidAtFarEnd = (label: string): boolean => label.length <= 80 && /^(?:O|S|Se)(?=[A-Z(])(?!O|C?[-−⁻]|CO[-−⁻]).*(?:CO2|COO|CS2)[-−⁻]$/.test(label);
 
 /**
  * A label's graph read from the atom it joins a metal by (labelDonates, the electron count): as
@@ -3491,9 +3491,9 @@ class LabelBuilder {
       // (nor is a nitrosyl counted, NO+ on most metals; a nitro is)
       if (o.z === 7 && this.g.bonds.filter((x) => x.a === other || x.b === other).length === 2 && this.g.bonds.some((x) => x.order === 2 && (x.a === other || x.b === other) && this.g.atoms[x.a === other ? x.b : x.a].z === 8)) return t;
       // (a halide in brackets, Ag(Cl)4, is a halide)
-      // (and an alkyl or aryl in brackets, Al(Et)3Cl or Al(C6F5)3Cl, is one; not a carbene between two nitrogens)
+      // (and an alkyl or aryl in brackets, Al(Et)3Cl or Al(C6F5)3Cl, is one; not a carbene between two nitrogens or an ylide's carbon)
       const near = this.g.bonds.filter((x) => x.a === other || x.b === other);
-      const alkyl = o.z === 6 && !o.charge && near.every((x) => (x.order === 1 || (o.aromatic && x.order < 9)) && this.g.atoms[x.a === other ? x.b : x.a].z !== 7);
+      const alkyl = o.z === 6 && !o.charge && near.every((x) => (x.order === 1 || (o.aromatic && x.order < 9)) && ![7, 15, 16].includes(this.g.atoms[x.a === other ? x.b : x.a].z));
       return (given ? !o.charge && !o.dummy && given.includes(this.used(other)) : this.ligands.has(other) && !alkyl && ![9, 17, 35, 53].includes(o.z)) ? t : t + b.order;
     }, 0);
     return own + (m.hCount ?? 0) > top;
@@ -7115,6 +7115,22 @@ function withYlidenes(g: MiniGraph | null, count: number): MiniGraph | null {
   return { ...g, atoms: g.atoms.filter((_, i) => now.has(i)), bonds: bonds.map((b) => ({ ...b, a: now.get(b.a)!, b: now.get(b.b)! })) };
 }
 
+/**
+ * Whether a label's TMP isn't the 2,2,6,6-tetramethylpiperidide of a reagent, TMPMgCl, LiTMP or Zn(TMP)2: a longer name, TMPA, TMPP or PTMP, or
+ * one alone on a metal that has a tetramesitylporphyrin of that name, Zn(TMP), Fe(TMP)Cl or Ru(CO)(TMP), which no list has.
+ */
+function otherTmp(label: string): boolean {
+  if (!label.includes('TMP') || NICKNAMES[label]) return false;
+  if (/[PT]TMP|TMP(?:[ADPSOTEVNRFGW](?![a-z])|Y)/.test(label)) return true;
+  // (its salts, and those with two or written first, are amides)
+  if (/^\(?TMP|TMP\)?[2-4]|(?:Bu|Et|Me|Pr)2Al\(?TMP/.test(label)) return false;
+  const metals = [...label.matchAll(/[A-Z][a-z]?/g)].map((m) => elementNumber(m[0]) ?? 0).filter((z) => isMetal(z));
+  const alkali = metals.some((z) => [3, 11, 19, 37, 55].includes(z)), rest = metals.filter((z) => ![3, 11, 19, 37, 55].includes(z));
+  if (alkali && rest.every((z) => [12, 13, 30, 48].includes(z))) return false;
+  // (one on magnesium with a halide or an alkyl)
+  return rest.length > 0 && !(rest.every((z) => z === 12) && /Cl|Br|I(?![a-z])|Me|Et|Bu|Pr/.test(label));
+}
+
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (label.length > MAX_LABEL_TEXT) return r;
@@ -7143,8 +7159,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   }
   const byIon = porphyrinSalt(label);
   if (byIon) return { ...readLabel(byIon, ext, charge, mass, link), pos: undefined };
-  // (on these metals (TMP) is a tetramesitylporphyrin, which no list has, not the tetramethylpiperidide of lithium, magnesium or zinc)
-  if (/^[[(]?(?:[A-Z][a-z]?)?(?:Fe|Mn|Ru|Cr|Co|Os|Rh|Ir|V|Mo|Ni)\(?TMP(?![a-z])/.test(label)) return r;
+  if (otherTmp(label)) return r;
   const reordered = mass || NICKNAMES[label] ? null : respelledGroup(label, ext);
   if (reordered) return { ...readLabel(reordered, ext, charge, 0, link), pos: undefined };
   // (methoxide and methanethiolate with their minus typed, CH3O−: joined by the O, as MeO− is)
@@ -8490,13 +8505,19 @@ export const isCarbonylLabel = (label: string) => label === 'CO' || label === 'O
 export const CARBONYL_AS_DRAWN: MiniGraph = parseSmiles('C#O');
 
 /** A peroxide written as one (tBuOOH, AcO2H, Bz2O2, tBuO2tBu, Pt(O2)(PPh3)2, KO2) and the elements (O2, O=O, O3). */
-const PEROXIDE = /O[-–=]?O|\(O2\)|2O2$|^H?O[23]H?[-−]?$|^(?!Li|Na|K|Rb|Cs)(?:.{0,40}[a-z)])?O2H$|^(?:Li|Na|K|Rb|Cs)O2$|(?:Bu|Pr|Me|Et|Ac|Bz|Bn|Ph)O2(?:[tisn]-?)?(?:Bu|Pr|Me|Et|Ac|Bz|Bn|Ph)$|\(O2(?:(?:[tisn]-?)?(?:Bu|Pr|Me|Et|Ph|Bn)|CH3|C2H5)\)|\((?:TPP|OEP|Pc)\)(?:\([^()]{1,8}\))?\(O2H\)/;
+const PEROXIDE = /O[-–=]?O|\(O2\)|2O2$|^H?O[23]H?[-−]?$|^(?!Li|Na|K|Rb|Cs)(?:.{0,40}[a-z)])?O2H$|^(?:Li|Na|K|Rb|Cs)O2$|(?:Bu|Pr|Me|Et|Ac|Bz|Bn|Ph)O2(?:[tisn]-?)?(?:Bu|Pr|Me|Et|Ac|Bz|Bn|Ph)$|\(O2(?:[tisn]-?)?(?:Bu|Pr|Me|Et)\)|\((?:TPP|OEP|Pc)\)(?:\([^()]{1,8}\))?\(O2(?:H|Ph|Bn|Mes|CH3|C2H5|C6H5|CH2Ph)\)/;
+
+/** Whether a label's graph has three atoms or more of one metal in a row. */
+function inChain(g: MiniGraph): boolean {
+  const joined = g.bonds.filter((b) => isMetal(g.atoms[b.a].z) && g.atoms[b.a].z === g.atoms[b.b].z);
+  return joined.length > 1 && joined.some((b, i) => joined.some((c, k) => k !== i && (c.a === b.a || c.a === b.b || c.b === b.a || c.b === b.b)));
+}
 
 /** What makes a reading doubtful (LabelDoubt), whatever way the label was taken apart. A label of one element with its hydrogens, NH or P, has its own check. */
 function doubtOf(label: string, b: LabelBuilder, g: MiniGraph, ext: number): LabelDoubt | undefined {
   if (g.atoms.length < 2) return undefined;
-  // (several atoms of one metal, Au25 or Al13: joined in a chain, as their text tells no shape)
-  if (g.atoms.length > 2 && isMetal(g.atoms[0].z) && g.atoms.every((a) => a.z === g.atoms[0].z)) return 'cluster';
+  // (three atoms or more of one metal, Au25, Al13 or Ru3(CO)12: joined in a chain, as their text tells no shape)
+  if (inChain(g)) return 'cluster';
   if (b.joinsOxygens() && !PEROXIDE.test(label) && (ext || !/SO5$/.test(label))) return 'oxygens';
   // (an Me with two bonds, the chain MeO–Me–O of ((MeO)2S)2O, has lost a hydrogen of its own)
   const own = b.written(), middle = g.atoms.some((a, i) => {

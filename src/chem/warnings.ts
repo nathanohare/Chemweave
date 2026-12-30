@@ -243,8 +243,9 @@ function doubtful(a: Atom, ext: number, toMetal: number, alone: boolean): LabelD
   // (a listed compound on its own, H2CrO4, or a reagent by its name, DCM or PCC, is read as that, not as its text is built)
   // (nor is a complex ion's cyanide or thiocyanate, FeSCN2+, read as the text alone is: its charge digit is told apart)
   if (alone && (isLoneCompound(a) || (doubt === 'hydrogens' && /CN[2-6]?\d?[+\-−]$/.test(a.label!) && holdsMetal(a.label!)))) return undefined;
+  if (doubt === 'cluster') return doubt;
   if (a.charge || a.radical) return undefined;
-  if (doubt === 'state' || doubt === 'ion' || doubt === 'cluster') return doubt;
+  if (doubt === 'state' || doubt === 'ion') return doubt;
   for (let k = 1; k < Math.min(toMetal, 6) && ext - k > 0; k++) if (!labelDoubt(label, ext - k)) return undefined;
   return doubt;
 }

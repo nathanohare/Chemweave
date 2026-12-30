@@ -5,10 +5,10 @@
 import { numberFirst } from './typed-charge';
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { carboxylateBeside, oneCharge } from '../label-charge';
-import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, nickelBeside, valenceOfBonds } from './elements';
+import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, nickelBeside, oniumSite, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph, halfOfDimer } from './labels';
+import { acidAtFarEnd, bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph, halfOfDimer } from './labels';
 import { stereoSense, notCovalent } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
@@ -110,6 +110,14 @@ export function carboxylateOnMetal(doc: Doc, a: Atom): boolean {
   return !!b && b.order === 1 && !outsideValence(b) && otherIsMetal(doc, b, a.id);
 }
 
+/** Whether the + beside a label is a later atom's than its first, the ammonium's of H2NCH2CH2NH3, so that the first still has its pair to give. */
+function plusAway(a: Atom): boolean {
+  const g = a.charge === 1 && !a.group ? atomLabelGraph(a, 0) : null;
+  if (!g || g.atoms.some((x) => x.charge || x.dummy || isMetal(x.z))) return false;
+  const used = g.atoms.map((_, k) => valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order)));
+  return oniumSite(g.atoms, used, 0) > 0;
+}
+
 /**
  * Does the label on `a` give the metal at the other end of its ordinary line `b` a lone pair (PPh3 or
  * NH3 on Pt)? One rule for the molfile writer, CDXML files, the label's tooltip and Contract, so they
@@ -127,7 +135,7 @@ export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: b
   // (OH− with a charge of −1 too has one charge, and O2− with it is superoxide: oneCharge)
   if (!drawn.label || outsideValence(b) || !otherIsMetal(doc, b, drawn.id)) return false;
   const ion = ionOnMetal(doc, drawn), a = ion ?? labelOnMetal(doc, drawn);
-  if (!a.label || a.charge > 0 || isMetalAtom(a)) return false;
+  if (!a.label || (a.charge > 0 && !plusAway(a)) || isMetalAtom(a)) return false;
   // (a peroxide or disulfide gives its pair along a wedge too, as CO does: with an ordinary bond it would be another ion)
   if (ion?.charge === 0) return true;
   if (a.charge < 0 && !a.group && diatomicOrder(a.label)) return false;
@@ -136,6 +144,8 @@ export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: b
   if (bridge) return bridge.gives === b.id;
   if ((!a.group && noPairWithBond(a.label, b.order)) || carboxylateOnMetal(doc, a)) return false;
   if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
+  // (a hydroxy acid's anion on two metals or more, OCH2CO2−, by its carboxylate)
+  if (!a.group && acidAtFarEnd(a.label) && bridgesMetal(doc, a)) return true;
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
     .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + (opts.kekule?.get(o.id) ?? o.order), 0);
   return labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
