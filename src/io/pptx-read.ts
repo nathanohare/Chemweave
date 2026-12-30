@@ -1685,7 +1685,7 @@ class Reader {
   /** The shapes on a master or layout that aren't placeholders (and that `pick` takes), each with its part. */
   private artShapes(part: Part, pick: (el: Element) => boolean): { part: Part; el: Element }[] {
     return kids(part.tree).filter((el) => ART_SHAPES.has(el.localName) && !isPlaceholder(el) && pick(el))
-      .flatMap((el) => { const own = el.localName === 'grpSp' ? withoutPlaceholders(el) : el; return own ? [{ part, el: own }] : []; });
+      .flatMap((el) => { const own = el.localName === 'grpSp' || el.localName === 'AlternateContent' ? withoutPlaceholders(el) : el; return own ? [{ part, el: own }] : []; });
   }
 
   /**
@@ -4021,17 +4021,18 @@ class Reader {
    * are joined up again through it.
    */
   private savedIds: Record<RefKind, Map<number, number>> = { a: new Map(), b: new Map(), c: new Map(), r: new Map(), s: new Map() };
+  /** What TAG.ownHidden names, by the ids the things have now. */
+  private ownHidden(tag: string | undefined): OwnHidden {
+    let saved: Record<string, unknown> | null = null;
+    try { saved = tag ? JSON.parse(tag) : null; } catch { /* a damaged tag says nothing */ }
+    const now = (k: keyof OwnHidden) => new Set((Array.isArray(saved?.[k]) ? saved[k] as unknown[] : []).flatMap((x) => (typeof x === 'number' ? this.savedIds[k].get(x) ?? [] : [])));
+    return { a: now('a'), c: now('c'), r: now('r') };
+  }
+
   /**
    * Notes what a thing saved here became. The first one read keeps it: a copy made in PowerPoint
    * (Duplicate) carries the same tag, and is not what the slide's links name. (`own`: this one is known to be no copy.)
    */
-  private ownHidden(tag: string | undefined): { c: Set<number>; r: Set<number> } {
-    let saved: Record<string, unknown> | null = null;
-    try { saved = tag ? JSON.parse(tag) : null; } catch { /* a damaged tag says nothing */ }
-    const now = (k: 'c' | 'r') => new Set((Array.isArray(saved?.[k]) ? saved[k] as unknown[] : []).flatMap((x) => (typeof x === 'number' ? this.savedIds[k].get(x) ?? [] : [])));
-    return { c: now('c'), r: now('r') };
-  }
-
   private saveId(kind: RefKind, sid: number, id: number, own?: boolean): void {
     if (own || !this.savedIds[kind].has(sid)) this.savedIds[kind].set(sid, id);
   }
@@ -4386,8 +4387,9 @@ class Reader {
     const fill = this.themeColor(kid(spPr, 'solidFill') ?? kid(patt, 'bgClr') ?? (sh.fill === 'gradient' ? stops[0] : null));
     const last = sh.fill === 'gradient' && stops.length > 1 ? this.themeColor(stops[stops.length - 1]) : undefined;
     if (last && last !== (sh.fill2 ?? '#ffffff').toLowerCase()) sh.fill2 = last;
-    // (a fill with no color of its own has the outline's: each takes its own where they are no longer the same)
-    const had = (sh.fillColor ?? was).toLowerCase(), outlined = !!kid(spPr, 'ln', 'solidFill'), fillNow = fill ?? had, lineNow = line ?? (outlined || sh.fillColor !== undefined ? was : fillNow);
+    // (a fill with no color of its own has the outline's: each takes its own where they are no longer the same. A box filled in its
+    // outline's own color is written with no outline, which then stays the fill's)
+    const had = (sh.fillColor ?? was).toLowerCase(), outlined = !!kid(spPr, 'ln', 'solidFill'), fillNow = fill ?? had, lineNow = line ?? (outlined || had !== was ? was : fillNow);
     if (sh.kind !== 'line' && sh.filled && fillNow !== (sh.fillColor === undefined ? lineNow : had)) sh.fillColor = fillNow;
     if (lineNow !== was) sh.color = lineNow;
     // (a pattern with no color of its own has the outline's)
@@ -5105,12 +5107,14 @@ class Reader {
     const theme = new Set<string>(), now: string[] = [], had: string[] = [];
     const next = (list: string[], c: string) => { if (list[list.length - 1] !== c) list.push(c); };
     for (const rPr of Array.from(body?.getElementsByTagNameNS(NS.a, 'rPr') ?? [])) {
-      if (rPr.parentElement?.localName === 'br' || !kid(rPr.parentElement, 't')?.textContent?.trim() || kid(rPr, 'hlinkClick') || kid(rPr, 'noFill')) continue;
-      const fill = kid(rPr, 'solidFill'), hex = fill && this.color(fill)?.toLowerCase();
-      next(now, hex || plain || '');
+      if (rPr.parentElement?.localName === 'br' || !kid(rPr.parentElement, 't')?.textContent?.trim() || kid(rPr, 'hlinkClick')) continue;
+      // (the letters' own outline too: a:ln)
+      const fill = kid(rPr, 'solidFill'), hex = fill && this.color(fill)?.toLowerCase(), round = kid(rPr, 'ln', 'solidFill'), line = round && this.color(round)?.toLowerCase();
+      next(now, `${kid(rPr, 'noFill') ? 'none' : hex || plain || ''} ${line || ''}`);
       if (hex && kid(fill, 'schemeClr')) theme.add(hex);
+      if (line && kid(round, 'schemeClr')) theme.add(line);
     }
-    for (const r of runs) if (!r.link && !r.noFill && r.text.trim()) next(had, (r.color ?? plain ?? '').toLowerCase());
+    for (const r of runs) if (!r.link && r.text.trim()) next(had, `${r.noFill ? 'none' : (r.color ?? plain ?? '').toLowerCase()} ${(r.outline ?? '').toLowerCase()}`);
     return theme.size && now.join() !== had.join() ? theme : null;
   }
 
@@ -5122,11 +5126,14 @@ class Reader {
   private recoloredRuns(saved: TextRun[] | undefined, now: TextRun[] | undefined, plain: string | undefined, theme?: Set<string>): TextRun[] | null {
     if (!Array.isArray(saved) || !now || saved.map((r) => r.text).join('') !== now.map((r) => r.text).join('')) return null;
     let pos = 0;
-    return saved.map((r) => {
-      const at = pos + r.text.search(/\S/);
-      pos += r.text.length;
-      if (r.link || r.noFill || !r.text.trim()) return r;
-      const own = sliceRuns(now, at, at + 1)[0]?.color?.toLowerCase(), c = own ?? plain;
+    return saved.map((kept) => {
+      const at = pos + kept.text.search(/\S/);
+      pos += kept.text.length;
+      if (kept.link || !kept.text.trim()) return kept;
+      const read = sliceRuns(now, at, at + 1)[0], line = read?.outline?.toLowerCase();
+      const r = theme && kept.outline && line && theme.has(line) && line !== kept.outline.toLowerCase() ? { ...kept, outline: line } : kept;
+      if (r.noFill) return r;
+      const own = read?.color?.toLowerCase(), c = own ?? plain;
       if (c === (r.color?.toLowerCase() ?? plain) || (theme && c !== undefined && !theme.has(c))) return r;
       const { color: _, ...rest } = r;
       // (black is written out where words with no color have another, as in the white heading row of a table)
@@ -5781,12 +5788,15 @@ function hideArrows(doc: Doc, from: number, pane: { name?: string; hidden?: bool
   return arrows.length > 0;
 }
 
+/** Atoms, captions and arrows hidden by themselves, by id (TAG.ownHidden). */
+interface OwnHidden { a: Set<number>; c: Set<number>; r: Set<number> }
+
 /**
  * What a hidden figure (an energy diagram, a Newman projection) holds, saved hidden object by object for PowerPoint
- * (split-slide), is hidden by the figure again and not on its own, so showing the figure shows all of it: but for the texts and
- * arrows that were hidden by themselves too (`own`, TAG.ownHidden).
+ * (split-slide), is hidden by the figure again and not on its own, so showing the figure shows all of it: but for the texts,
+ * arrows and structures that were hidden by themselves too (`own`, TAG.ownHidden).
  */
-function figureParts(doc: Doc, own: { c: Set<number>; r: Set<number> }): void {
+function figureParts(doc: Doc, own: OwnHidden): void {
   for (const s of [...doc.shapes.values()]) {
     if (!s.hidden || !isFigureFrame(s)) continue;
     const held = frameMembers(doc, s.frame!);
@@ -5794,7 +5804,7 @@ function figureParts(doc: Doc, own: { c: Set<number>; r: Set<number> }): void {
     for (const id of held.arrows) if (doc.arrows.get(id)?.hidden && !own.r.has(id)) doc.updateArrow(id, { hidden: undefined });
     for (const id of held.atoms) {
       const ole = doc.atoms.get(id)?.ole;
-      if (ole?.plain && ole.hidden && !ole.name) doc.updateAtom(id, { ole: undefined });
+      if (ole?.plain && ole.hidden && !ole.name && !own.a.has(id)) doc.updateAtom(id, { ole: undefined });
     }
   }
 }
@@ -6000,7 +6010,7 @@ function isPlaceholder(el: Element): boolean {
   return !!kid(nv, 'nvPr', 'ph');
 }
 
-/** A group without the placeholders another program put in it (PowerPoint has none in a group): what is written in them is a prompt, not artwork. Null when nothing else is in it. */
+/** A group (or a choice of shapes, mc:AlternateContent) without the placeholders another program put in it (PowerPoint has none in a group): what is written in them is a prompt, not artwork. Null when nothing else is in it. */
 function withoutPlaceholders(group: Element): Element | null {
   const inside = (g: Element) => Array.from(g.getElementsByTagNameNS(NS.p, 'ph')).flatMap((ph) => (ph.parentElement?.parentElement?.parentElement ?? []));
   if (!inside(group).length) return group;

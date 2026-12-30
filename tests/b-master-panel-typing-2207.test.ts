@@ -64,4 +64,18 @@ describe('a press in the Slide Master panel while a placeholder is typed in', ()
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((s) => s.join() === String(id))).toBe(true);
   });
+  it('an emptied text box, which is then gone, is not left selected', () => {
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    const doc = new Doc(), ed = new Editor(doc, new Renderer(scene, overlay), host);
+    last = ed;
+    ed.setTool('select');
+    const id = doc.edit('Text', () => doc.addCaption({ x: 50, y: 50, runs: [{ text: 'Note' }], justify: 'left' })).id;
+    ed.typeInto(id);
+    ed.typingCaption!.ed.selectAll();
+    ed.typingCaption!.ed.backspace();
+    ed.pickTypedCaption();
+    expect([doc.captions.has(id), [...ed.sel.captions]]).toEqual([false, []]);
+  });
 });

@@ -10910,7 +10910,6 @@ export class Editor {
   private captionEd: CaptionEditor | null = null;
   /** The caption being typed in (null for a new one). */
   private captionEdId: number | null = null;
-  /** The text being typed, if any. */
   /** The number of the text box being typed in. */
   get typedCaptionId(): number | null { return this.typingCaption ? this.captionEdId : null; }
   /** Finish typing in a text box, which is then the thing selected. */
@@ -10921,8 +10920,11 @@ export class Editor {
     this.sel = emptySel();
     if (this.doc.captions.has(id)) this.sel.captions.add(id);
     this.closeCaption();
+    // (an emptied text box is gone)
+    if (!this.doc.captions.has(id)) this.sel.captions.delete(id);
   }
 
+  /** The text being typed, if any. */
   get typingCaption(): CaptionEditor | null { return this.captionEd?.isOpen ? this.captionEd : null; }
 
   /** Finish typing in a caption or an atom's label, if one is open (before a save, Undo or tab change). */

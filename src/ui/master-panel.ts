@@ -135,8 +135,7 @@ export class MasterPanel {
   }
 
   /**
-   * A press on a button doesn't end typing in the placeholder, which would draw this panel again under the pointer and lose
-   * the click. (A value typed in one of the panel's own boxes is taken first, as any press elsewhere takes it.)
+   * A press on a button leaves the keyboard where it is, on the page. (A value typed in one of the panel's own boxes is taken first, as any press elsewhere takes it.)
    */
   private keepTyping(b: HTMLElement): void {
     b.addEventListener('mousedown', (e) => { if (!this.el.contains(document.activeElement)) e.preventDefault(); });

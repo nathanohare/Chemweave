@@ -168,7 +168,7 @@ export const TAG = {
    * when saved, so they are joined up again across the slide's pictures, shapes and text.
    */
   links: 'CHEMILLUSTRATOR_LINKS',
-  /** The texts and arrows of the slide's hidden figures that are hidden by themselves too: in PowerPoint everything of a hidden figure is (ownHiddenTag). */
+  /** The structures, texts and arrows of the slide's hidden figures that are hidden by themselves too: in PowerPoint everything of a hidden figure is (ownHiddenTag). */
   ownHidden: 'CHEMILLUSTRATOR_OWN_HIDDEN',
   /**
    * A slide made from a canvas slide's keyframe: which canvas, which of its slides, and a print of
@@ -3615,15 +3615,16 @@ export function turnTag(anims: Anim[] | undefined, saved: (a: Anim) => boolean =
   return turns.length ? { [TAG.turn3d]: JSON.stringify(turns.map((a) => a.view ?? null)) } : {};
 }
 
-/** The texts and arrows hidden by themselves inside a hidden figure (TAG.ownHidden), by the numbers they are saved with. */
+/** The structures, texts and arrows hidden by themselves inside a hidden figure (TAG.ownHidden), by the numbers they are saved with. */
 function ownHiddenTag(doc: Doc): Record<string, string> {
-  const c = new Set<number>(), r = new Set<number>();
+  const a = new Set<number>(), c = new Set<number>(), r = new Set<number>();
   for (const s of doc.shapes.values()) {
     if (!s.hidden || !isFigureFrame(s)) continue;
+    for (const id of s.frame!.atoms) { const ole = doc.atoms.get(id)?.ole; if (ole?.plain && ole.hidden) a.add(id); }
     for (const id of s.frame!.captions) if (doc.captions.get(id)?.hidden) c.add(id);
     for (const id of s.frame!.arrows) if (doc.arrows.get(id)?.hidden) r.add(id);
   }
-  return c.size || r.size ? { [TAG.ownHidden]: JSON.stringify({ c: [...c], r: [...r] }) } : {};
+  return a.size || c.size || r.size ? { [TAG.ownHidden]: JSON.stringify({ a: [...a], c: [...c], r: [...r] }) } : {};
 }
 
 /**

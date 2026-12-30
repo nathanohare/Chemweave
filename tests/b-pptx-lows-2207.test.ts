@@ -57,6 +57,9 @@ describe('shapes and lines in theme colors', () => {
   it('a box all of one color stays so, and one with only an outline gets no fill', async () => {
     const one = read(recolor(await file(shape({ fillColor: undefined, color: RED })))).shapes[0];
     expect([one.fillColor ?? one.color, one.color]).toEqual(['#123456', '#123456']);
+    // (its outline named as well)
+    const both = read(recolor(await file(shape({ fillColor: RED, color: RED })))).shapes[0];
+    expect([both.fillColor ?? both.color, both.color]).toEqual(['#123456', '#123456']);
     const open = read(recolor(await file(shape({ filled: undefined, fillColor: undefined })))).shapes[0];
     expect([open.color, open.filled, open.fillColor]).toEqual(['#654321', undefined, undefined]);
   });
@@ -73,13 +76,13 @@ describe('shapes and lines in theme colors', () => {
   });
   it('a connector and the words in a shape do too', async () => {
     const saved = await file((d) => {
-      const a = d.addShape({ kind: 'geo', geo: 'hexagon', x1: 60, y1: 60, x2: 160, y2: 160, filled: true, fillColor: '#ffffff', color: '#777777', text: { runs: [{ text: 'Step ' }, { text: 'one', color: RED }] } } as Omit<Shape, 'id'>);
+      const a = d.addShape({ kind: 'geo', geo: 'hexagon', x1: 60, y1: 60, x2: 160, y2: 160, filled: true, fillColor: '#ffffff', color: '#777777', text: { runs: [{ text: 'Step ' }, { text: 'one', color: RED }, { text: ' two', outline: GREEN }, { text: ' three', noFill: true, outline: GREEN }] } } as Omit<Shape, 'id'>);
       const b = d.addShape({ kind: 'geo', geo: 'hexagon', x1: 300, y1: 60, x2: 400, y2: 160, filled: true, fillColor: '#ffffff', color: '#777777' } as Omit<Shape, 'id'>);
       d.addArrow({ tail: { x: 160, y: 110 }, head: { x: 300, y: 110 }, sweep: 0, color: GREEN, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', from: { shape: a.id, port: 1 }, to: { shape: b.id, port: 3 } } as unknown as Omit<Arrow, 'id'>);
     });
     const c = read(recolor(saved));
     expect(c.arrows.map((r) => r.color)).toEqual(['#654321']);
-    expect(c.shapes[0].text!.runs.map((r) => [r.text, r.color])).toEqual([['Step ', undefined], ['one', '#123456']]);
+    expect(c.shapes[0].text!.runs.map((r) => [r.text, r.color, r.outline, r.noFill])).toEqual([['Step ', undefined, undefined, undefined], ['one', '#123456', undefined, undefined], [' two', undefined, '#654321', undefined], [' three', undefined, '#654321', true]]);
   });
 });
 
@@ -94,6 +97,11 @@ describe('a placeholder in a group on a layout, as another program can write it'
   const art = (got: PptxRead) => Object.values(got.master.art?.layouts ?? {}).flatMap((l) => [...l!.contents.captions.map((c) => c.runs.map((r) => r.text).join('')), ...l!.contents.shapes.map((s) => s.kind)]);
   it('is not drawn on its slides', async () => {
     expect(art(readPptx(await grouped()))).toEqual([]);
+  });
+  it('nor where the group is written in two versions', async () => {
+    const file = await grouped(), layout = Object.entries(unzipSync(file)).find(([p, b]) => /slideLayout\d+\.xml$/.test(p) && strFromU8(b).includes('Group 90'))![0];
+    const two = edited(file, layout, (x) => x.replace(/<p:grpSp>[\s\S]*<\/p:grpSp>/, (g) => `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" Requires="p14">${g}</mc:Choice><mc:Fallback>${g}</mc:Fallback></mc:AlternateContent>`));
+    expect(art(readPptx(two))).toEqual([]);
   });
   it('and what else is in the group is', async () => {
     const box = '<p:sp><p:nvSpPr><p:cNvPr id="91" name="Bar"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="127000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="336699"/></a:solidFill></p:spPr></p:sp>';
@@ -114,5 +122,15 @@ describe('a text and an arrow hidden by themselves inside a figure that is hidde
     const c = readPptx(file).slides[0].contents;
     expect(c.captions.map((x) => [x.runs[0].text, !!x.hidden]).sort()).toEqual([['Hidden', true], ['Shown', false]]);
     expect(c.arrows.map((x) => [Math.round(x.tail.y), !!x.hidden]).sort()).toEqual([[40, false], [60, true]]);
+  });
+  it('a structure does too', async () => {
+    const file = await made((d) => {
+      // (hidden as its picture is in PowerPoint's Selection Pane)
+      const pair = (y: number, hidden: boolean) => { const a = d.addAtom(20, y), b = d.addAtom(45, y); d.addBond(a.id, b.id, 1); if (hidden) for (const x of [a, b]) d.updateAtom(x.id, { ole: { id: 900, prog: '', plain: true, hidden: true } as never }); return [a.id, b.id]; };
+      const atoms = [...pair(40, false), ...pair(100, true)];
+      d.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 200, y2: 150, energy: { paths: [] } as never, hidden: true, frame: { atoms, captions: [], arrows: [], shapes: [], padX: 4, padY: 4, fit: false } } as never);
+    });
+    const c = readPptx(file).slides[0].contents;
+    expect(c.atoms.map((x) => [Math.round(x.y), !!x.ole?.hidden]).sort((p, q) => Number(p[0]) - Number(q[0]))).toEqual([[40, false], [40, false], [100, true], [100, true]]);
   });
 });
