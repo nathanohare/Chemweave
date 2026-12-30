@@ -3619,9 +3619,12 @@ export class Doc {
    * slide deck keeps each slide in a document of its own and swaps the one being edited into
    * this one, so the editor, the checks and the chemistry engine always work on this document.
    * Watchers, live stereo labels and the commit hook stay with this document.
+   * A step still open here (a drag going on) ends first, in the drawing it was made in: refusing it
+   * would leave the caller partway, with a tab or slide that no longer has its drawing.
    */
   swap(other: Doc): void {
-    if (this.tx || other.tx) throw new Error('Cannot swap documents in the middle of an edit');
+    this.commit();
+    if (other.tx) throw new Error('Cannot swap documents in the middle of an edit');
     // (the labels as first read go with their drawing: a slide swapped out would otherwise trust a file's
     // (S) again after its wedge was changed)
     // (those of things deleted or labelled by hand since stay: undo brings them back)

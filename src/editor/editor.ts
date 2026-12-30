@@ -979,9 +979,7 @@ export class Editor {
       if (!this.drag) { this.relock(); return; }
       // (another pointer's, such as a palm's beside a stylus)
       if (this.drag.pointerId !== undefined && e.pointerId !== this.drag.pointerId) return;
-      // (an eraser press has its step open already, moved or not)
-      if (this.drag.moved || this.drag.mode === 'ink-erase') this.onUp(e);
-      else { this.drag = null; this.relock(); }
+      this.takePress(e);
     };
     el.addEventListener('pointercancel', cancel);
     el.addEventListener('lostpointercapture', cancel);
@@ -1991,7 +1989,11 @@ export class Editor {
     return this.r.toDoc(e.clientX - rect.left, e.clientY - rect.top);
   }
 
+  /** Where the pointer was last seen, for a press that ends without being let go (endPress). */
+  private lastPointer: PointerEvent | null = null;
+
   private onDown(e: PointerEvent): void {
+    this.lastPointer = e;
     // a mouse's Back and Forward buttons are no clicks on the drawing
     if (e.pointerType === 'mouse' && (e.button === 3 || e.button === 4)) return;
     // (a right-button drag before this press says nothing about the menu this press may open)
@@ -2219,6 +2221,7 @@ export class Editor {
   }
 
   private onMove(e: PointerEvent): void {
+    if (this.drag) this.lastPointer = e;
     // (a mouse or another touch moving while a pen draws ink is no part of the line)
     if (this.drag?.pointerId !== undefined && e.pointerId !== this.drag.pointerId) return;
     const p = this.wallPoint(this.docPoint(e));
@@ -2652,6 +2655,27 @@ export class Editor {
       this.afterUndo();
     }
     this.requestScene();
+  }
+
+  /** The press is taken away: it ends where it got to, as if let go; one that hadn't moved is forgotten. */
+  private takePress(e: PointerEvent): void {
+    // (an eraser press has its step open already, moved or not)
+    if (this.drag && (this.drag.moved || this.drag.mode === 'ink-erase')) this.onUp(e);
+    else { this.drag = null; this.relock(); }
+  }
+
+  /**
+   * End the press going on, as when the system takes the pointer away: what is drawn, moved or
+   * erased so far stays in this drawing, as one step. Before another drawing comes into the editor,
+   * which the rest of the press would otherwise go on in.
+   */
+  private endPress(): void {
+    const d = this.drag, e = this.lastPointer;
+    if (!d) return;
+    d.pointerId = undefined;
+    if (e) this.takePress(new (e.constructor as typeof PointerEvent)('pointercancel', e));
+    else this.abandonPress();
+    this.relock();
   }
 
   /**
@@ -4781,9 +4805,10 @@ export class Editor {
    * Before the drawing is put away (another tab or slide comes to the front, and the editor's
    * drawing is filled with that one's): a freeform being drawn ends where it got to, in this
    * drawing, and a curved arrow half drawn through points, which points at this drawing's atoms, is
-   * dropped, as choosing another tool does.
+   * dropped, as choosing another tool does. A drag or stroke still held ends there too (endPress).
    */
   finishUnfinished(): void {
+    this.endPress();
     this.finishPen(false);
     this.dropRoute();
   }
@@ -4800,9 +4825,10 @@ export class Editor {
   /**
    * Drop a freeform or a curved arrow half drawn through points, with no shape and no step (as
    * Esc does): Undo or Redo is taking the drawing away to another slide, and a step made now
-   * would come between it and what Redo can do again.
+   * would come between it and what Redo can do again. A press still held is forgotten too.
    */
   dropUnfinished(): void {
+    this.abandonPress();
     if (!this.pen && !this.route) return;
     this.pen = null;
     this.route = null;

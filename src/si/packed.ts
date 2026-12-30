@@ -211,7 +211,7 @@ export interface SiWorking {
  * yet), its title, whether it has changes not saved to the file, the file as it was when last
  * opened or saved (to tell whether it changed elsewhere since), and where the project's folder is.
  */
-export interface SiSource { file: string | null; title: string; opened: string; unsaved: boolean; stamp: { modified: number; size: number } | null; root: string; renamed?: string[] }
+export interface SiSource { file: string | null; title: string; opened: string; unsaved: boolean; stamp: { modified: number; size: number } | null; root: string; renamed?: string[]; /** When it was written (ms since 1970, later for each one of a run): which of a folder's two notes is the newer (SiFiles.note). */ at?: number }
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -235,20 +235,35 @@ export class SiFiles {
   /** Working copies left from before (a crash): for recovery. */
   leftOver(): Promise<LeftOver[]> { return this.invoke('si_list_working'); }
 
-  /** Note in the working copy which file it is (for recovery after a crash). */
+  private notedAt = 0;
+  /**
+   * Note in the working copy which file it is (for recovery after a crash). When a note of unsaved
+   * changes can't be written over the one there (another program holds that file), it goes in a file
+   * beside it: the older one says nothing is unsaved, and recovery would delete the copy for it.
+   */
   async note(w: SiWorking, src: SiSource): Promise<void> {
-    await this.invoke('write_text_file', { path: joinPath(w.working, 'source.json'), contents: JSON.stringify(src, null, 1) });
+    const at = this.notedAt = Math.max(Date.now(), this.notedAt + 1), contents = JSON.stringify({ ...src, at }, null, 1);
+    const put = (name: string) => this.invoke('write_text_file', { path: joinPath(w.working, name), contents });
+    try { await put('source.json'); } catch (e) {
+      if (!src.unsaved) throw e;
+      await put('source-unsaved.json');
+    }
   }
+  /** What the newer of a working folder's notes says (note); null when neither can be read. */
   async source(working: string): Promise<SiSource | null> {
+    const [one, two] = await Promise.all([this.noteIn(working, 'source.json'), this.noteIn(working, 'source-unsaved.json')]);
+    return two && (two.at ?? 0) > (one?.at ?? 0) ? two : one;
+  }
+  private async noteIn(working: string, name: string): Promise<SiSource | null> {
     try {
-      const got = JSON.parse(await this.invoke<string>('read_text_file', { path: joinPath(working, 'source.json') })) as Partial<SiSource>;
+      const got = JSON.parse(await this.invoke<string>('read_text_file', { path: joinPath(working, name) })) as Partial<SiSource>;
       const st = got.stamp && typeof got.stamp === 'object' && typeof got.stamp.modified === 'number' && typeof got.stamp.size === 'number' ? { modified: got.stamp.modified, size: got.stamp.size } : null;
       const renamed = Array.isArray(got.renamed) ? got.renamed.filter((x): x is string => typeof x === 'string' && !!x) : undefined;
       return {
         file: typeof got.file === 'string' ? got.file : null, title: typeof got.title === 'string' ? got.title : '', opened: typeof got.opened === 'string' ? got.opened : '',
         // (only a note that says so in as many words has nothing unsaved: one without the word may hold the only copy of changes, and is offered)
         unsaved: got.unsaved !== false, stamp: st, root: typeof got.root === 'string' ? got.root : '',
-        ...(renamed?.length ? { renamed } : {}),
+        ...(renamed?.length ? { renamed } : {}), ...(typeof got.at === 'number' ? { at: got.at } : {}),
       };
     } catch {
       return null;
