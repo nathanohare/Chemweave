@@ -974,7 +974,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (xy) for (const e of spans) e?.forEach(growX);
   // (a log x axis has no place for a line at 0 or less: from its left end, the power of ten under all that is on it, or its minimum set by hand)
   const logLeft = Math.min(...(chart.x.min! > 0 ? [chart.x.min!] : []), Math.pow(10, Math.floor(Math.log10(xlo))));
-  chart.series.forEach((s, i) => {
+  chart.series.forEach((_, i) => {
     const f = fits[i], e = spans[i];
     if (!f || !e) return;
     const [a, b] = e, from = xy && chart.x.log && !(a > 0) ? logLeft : a;
