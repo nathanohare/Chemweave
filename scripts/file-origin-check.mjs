@@ -253,12 +253,14 @@ function packedProblems(b, name, depth) {
   for (const packed of parts) {
     let data = packed;
     try { data = (binary ? inflateRawSync : inflateSync)(packed, { maxOutputLength: Math.max(1, left) }); } catch (e) {
+      // (a PDF's own pages and pictures may be any size)
+      if (e?.code === 'ERR_BUFFER_TOO_LARGE' && page) continue;
       if (e?.code === 'ERR_BUFFER_TOO_LARGE') { out.push(`${name}: what is packed inside is too large to be read`); break; }
       // (a file attached to a PDF may stand as it is; other data that can't be unpacked is damaged)
       if (!page) continue;
     }
-    if (data !== packed) left -= data.length;
     const kind = kindOf(data);
+    if (data !== packed && !page) left -= data.length;
     if (kind) {
       if (depth <= 0) return [`${name}: packed inside too many other files to be read`];
       out.push(...originProblems(data, `${name}!inside${kind}`, depth - 1));

@@ -170,6 +170,9 @@ describe('file origin check', () => {
     // the real writer's text, with blank lines before it, and a drawing kept escaped in a slide's tags
     expect(await attached('application/xml', strToU8(`${'\n'.repeat(20)}${writeCdxml(new Doc())}`))).toEqual([]);
     expect(made(zipSync({ 'ppt/tags/tag1.xml': strToU8(`<p:tag val="${cdxml(DRAW).replace(/</g, '&lt;').replace(/"/g, '&quot;')}"/>`) }), 'a.pptx')).toHaveLength(1);
+    // a PDF of large pictures passes
+    const page = Buffer.concat([Buffer.from('1 0 obj\n<<>>\nstream\n'), deflateSync(Buffer.alloc(30 << 20)), Buffer.from('\nendstream\n')]);
+    expect(made(Buffer.concat([Buffer.from('%PDF-1.7\n'), page, page, page]), 'a.pdf')).toEqual([]);
     // too much packed in one picture is said, not passed over
     const zeros = [...Buffer.from('Comment\0\0', 'latin1'), ...deflateSync(Buffer.alloc(65 << 20))];
     expect(made(Uint8Array.from([...signature, ...size, ...chunk('zTXt', zeros), ...chunk('IEND', [])]), 'a.png')[0]).toContain('too large to be read');
