@@ -466,6 +466,11 @@ export function convertTypedUnit(t: string, to: string): string | null {
   return `${Object.is(n, -0) ? 0 : n} ${to}`;
 }
 
+/** How many decimals a number is written with. */
+const decimalsOf = (v: number): number => { const [digits, e] = String(v).split('e'); return Math.max(0, (digits.split('.')[1]?.length ?? 0) - Number(e ?? 0)); };
+/** An energy moved by an arrow key: every decimal it was given stays (12.3456 up by 0.5 is 12.8456), without the last digits a computer's sum adds. */
+export const nudgedEnergy = (v: number, by: number): number => Number((v + by).toFixed(Math.min(100, Math.max(decimalsOf(v), decimalsOf(by)))));
+
 /**
  * An energy as typed, in `unit`: a value typed with another of the units the window reads ("52 kJ/mol"
  * in a diagram in kcal/mol) is converted, so that it is drawn and kept rather than dropped; null for
@@ -1592,7 +1597,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         e.preventDefault();
         const curVal = energy(selEnergyInput.value) ?? 0;
         const step = e.shiftKey ? 0.1 : 0.5;
-        const nextVal = Math.round((curVal + (e.key === 'ArrowUp' ? step : -step)) * 1000) / 1000;
+        const nextVal = nudgedEnergy(curVal, e.key === 'ArrowUp' ? step : -step);
         selEnergyInput.value = String(nextVal);
         selEnergyInput.dispatchEvent(new Event('input', { bubbles: true }));
       }
@@ -1974,7 +1979,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             lastJ = pt.path;
             activeCol = pt.col;
             const step = e.shiftKey ? 0.1 : 0.5;
-            const nextG = Math.round((pt.g + (e.key === 'ArrowUp' ? step : -step)) * 1000) / 1000;
+            const nextG = nudgedEnergy(pt.g, e.key === 'ArrowUp' ? step : -step);
             rows[pt.col][pt.path].g = String(nextG);
             delete rows[pt.col][pt.path].eh;
             const gi = table.tBodies[0]?.rows[pt.col]?.querySelector<HTMLInputElement>(`input[data-g="${pt.path}"]`);

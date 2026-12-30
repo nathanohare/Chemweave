@@ -74,6 +74,20 @@ export class RowMoves {
     return s ? { ...r, a: { ...r.a, row: s[0] }, b: { ...r.b, row: s[1] } } : { ...r, broken: true };
   }
 
+  /** From a row taken out, the next one that way (`step`) that isn't: past the whole run it is in at once. */
+  past(i: number, step: 1 | -1): number {
+    const n = this.upTo(i) - 1;
+    if (this.inserting || n < 0 || this.at[n] !== i) return i + step;
+    // (in a run, each row is as many past the first as its place is)
+    const inRun = (k: number) => this.at[k] - k === i - n;
+    let lo = n, hi = step > 0 ? this.at.length - 1 : 0;
+    while (lo !== hi) { // bounded: what is left is halved each time
+      const mid = step > 0 ? (lo + hi + 1) >> 1 : (lo + hi) >> 1;
+      if (inRun(mid)) lo = mid; else hi = mid - step;
+    }
+    return this.at[lo] + step;
+  }
+
   /** The rows from which on what is there moves another way than what is above. */
   cuts(): number[] { return [...new Set(this.inserting ? this.at : this.at.flatMap((r) => [r, r + 1]))]; }
 }

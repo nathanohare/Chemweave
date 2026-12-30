@@ -188,7 +188,7 @@ export const LIBRARY_FIELDS: readonly FieldDef[] = [
     // (empty: the sodium D line, 589 nm, printed [α]D, as every project saved before had it)
     num('wavelength', 'λ', { placeholder: 'D line', suffix: 'nm', info: 'The wavelength the rotation was measured at, such as 546: it prints as [α]₅₄₆. Leave it empty for the sodium D line (589 nm), which prints as [α]D. Versions of Chemweave from before this box print every value as [α]D.' }),
     num('temperature', 'T', { placeholder: '20', suffix: '°C' }),
-    num('c', 'c', { placeholder: '1.0' }), text('solvent', 'Solvent', { placeholder: 'CHCl₃' }),
+    num('c', 'c', { placeholder: '1.0', info: 'The concentration in g per 100 mL, as optical rotations are given: 10 mg/mL is 1.0. Import SI converts other units to it.' }), text('solvent', 'Solvent', { placeholder: 'CHCl₃' }),
   ], filledParts: ['value', 'c', 'solvent'] },
   { key: 'ee', label: 'Enantiomeric excess / ratio', kind: 'parts', parts: [
     text('value', 'ee or er', { placeholder: '94% ee  or  97:3 er' }),

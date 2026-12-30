@@ -1186,7 +1186,12 @@ export function mathParts(src: string): MathPart[] {
     const inside = (open: string, body: MathNode, close: string): MathPart[] => [{ text: open }, ...parts(body), { text: close }];
     switch (n.t) {
       case 'row': return n.kids.flatMap(parts);
-      case 'scr': return [...parts(n.base), ...([[n.sub, 'sub'], [n.sup, 'sup']] as const).flatMap(([at, pos]): MathPart[] => (at ? [{ text: signed(flatMath(at)), pos }] : []))];
+      case 'scr': {
+        const base = parts(n.base), scripts = ([[n.sub, 'sub'], [n.sup, 'sup']] as const).flatMap(([at, pos]): MathPart[] => (at && flatMath(at).trim() ? [{ text: signed(flatMath(at)), pos }] : []));
+        // ({x^2}^3 is (x²)³: side by side the two would read as one, x²³)
+        const last = base.filter((p) => p.text.trim()).pop()?.pos;
+        return last && last === scripts[0]?.pos ? [{ text: '(' }, ...base, { text: ')' }, ...scripts] : [...base, ...scripts];
+      }
       case 'delim': return n.body.t === 'matrix' ? [{ text: flatMath(n) }] : inside(n.open, n.body, n.close);
       case 'frac': return [...inside('(', n.num, ')/('), ...parts(n.den), { text: ')' }];
       case 'sqrt': return n.index ? [{ text: flatMath(n) }] : inside('√(', n.body, ')');

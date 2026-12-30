@@ -4,7 +4,7 @@
 
 import type { Contents, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
-import { fillOf, htmlToRich, leftOutNote, paleColor, parasHtml, runsHtml, styleDecl } from '../text/html';
+import { AS_AROUND, fillOf, htmlToRich, leftOutNote, paleColor, parasHtml, runsHtml, styleDecl } from '../text/html';
 import { fitParas, lineGroups, listMarkers, splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
@@ -105,17 +105,28 @@ export function rowsLeftOutNote(rows: PastedRows): string {
   return [cut, objects].filter(Boolean).join(' ');
 }
 
+/** The properties of its text a cell has from its row, its section or its table where it says none itself, and the others that set them too. */
+const FROM_ROW: readonly (readonly string[])[] = [['font-weight'], ['font-style'], ['text-transform'], ['font-variant', 'font-variant-caps']];
+
 /**
  * What a cell holds, in the bold, italic, underline, capitals and color set on the cell itself (Google Sheets
- * puts them there).
+ * puts them there); bold, italic and capitals from its row, section or table where it says none.
  */
-function cellHtml(td: Element): string {
+function cellHtml(td: Element, over: Map<Element, (string | null)[]>): string {
   const box = td.ownerDocument.createElement('span');
-  for (const prop of ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'color', 'text-transform', 'font-variant', 'font-variant-caps']) {
+  for (const prop of ['text-decoration', 'text-decoration-line', 'color']) {
     const v = styleDecl(td, prop);
-    if (!v) continue;
-    box.style.setProperty(prop, v);
+    if (v) box.style.setProperty(prop, v);
   }
+  // (said once for a row, a section and a table, whose style a browser writes in full)
+  const saysOf = (e: Element): (string | null)[] => FROM_ROW.map((props) => { const v = styleDecl(e, ...props); return v && !AS_AROUND.test(v) && !/^var\(/i.test(v) ? v : null; });
+  const own = saysOf(td);
+  for (let e = td.tagName === 'TABLE' ? null : td.parentElement; e && own.includes(null); e = e.tagName === 'TABLE' ? null : e.parentElement) {
+    let says = over.get(e);
+    if (!says) over.set(e, (says = saysOf(e)));
+    own.forEach((v, k) => { own[k] = v ?? says[k]; });
+  }
+  own.forEach((v, k) => { if (v) box.style.setProperty(FROM_ROW[k][0], v); });
   box.innerHTML = td.innerHTML;
   return box.outerHTML;
 }
@@ -158,6 +169,8 @@ export function parseHtmlTable(html: string): PastedRows | null {
   if (!table) return null;
   const rows: PastedRows = [];
   const cols = columnsOf(table);
+  // (what each row, section and the table say of the text in their cells: cellHtml)
+  const over = new Map<Element, (string | null)[]>();
   // (the nearest fill round the table is the one behind it)
   let behind: 'dark' | 'pale' | null = null;
   for (let e = table.parentElement; e && !behind; e = e.parentElement) behind = fillOf(e);
@@ -195,7 +208,7 @@ export function parseHtmlTable(html: string): PastedRows | null {
       const down = Math.min(rs === 0 ? left : Math.max(1, rs), 65534, left, 1 + Math.floor(coverLeft / span));
       coverLeft -= span * (down - 1);
       // line breaks inside a cell stay; the text is read with its styles
-      const rich: { runs: TextRun[]; paras?: ParaStyle[] } = htmlToRich(cellHtml(td)) ?? { runs: [] };
+      const rich: { runs: TextRun[]; paras?: ParaStyle[] } = htmlToRich(cellHtml(td, over)) ?? { runs: [] };
       const runs = plainRuns(behind === 'dark' || filled(td, cols.slice(c, c + span)) ? readable(rich.runs) : rich.runs);
       const paras = rich.paras?.some((p) => p.list) ? rich.paras : undefined;
       row.push({ runs, ...(paras ? { paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
