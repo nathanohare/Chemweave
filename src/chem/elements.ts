@@ -571,9 +571,12 @@ const onOneMetal = (ligands: string, after: string): boolean => /\((?:Cp|C5|C6|p
 /** What may stand right before a carbene's name with no bracket between: a halide, or a metal that seldom has two hydrides, whose H2 is the carbene's: AuClH2IMes and PdH2IMes, but not CH2IMes or RuH2IPr. */
 const BEFORE_CARBENE: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'Ni', 'Pd', 'Cu', 'Ag', 'Au']);
 /** The hydrogens of a water, an amine or hydrogen sulfide after IMes or IPr, IMesH2O or IMesH2NPh, not those of its ring; IPrH2OTf, IPrH2NMe2, IMesH2OH2 and IMesH2NiCl2 have the ligand or the metal after it. */
-const OTHER_H2 = /^(?:\d|O(?!s|Ac|T[A-Z]|Tf|Ts|Ms|Bz|Piv|H(?![a-z\d])|H2|Me|Et|Ph|Bn|Cy|Ar|Mes|Si|2C(?![a-z])|\(|C(?![a-z])|[inst]?-?(?:Pr|Bu))|N(?![abd]|p(?!-)|i(?!-?(?:Pr|Bu))|Tf|C(?![a-z]|[26][HF]|H[23])|O(?![a-z])|3|H(?![a-z])|\((?:[^()]|\([^()]{1,12}\)){1,24}\)2|(?:Me|Et|Ph|Cy|Bn|Ar|TMS|[inst]?-?(?:Pr|Bu))2)|S(?:$|[^A-Za-z]))/;
+const OTHER_H2 = /^(?:\d|O(?!s|Ac|T[A-Z]|Tf|Ts|Ms|Bz|Piv|SO2|NO2|ClO\d|H(?![a-z\d])|H2|Me|Et|Ph|Bn|Cy|Ar|Mes|Si|2C(?![a-z])|\(|C(?![a-z])|[inst]?-?(?:Pr|Bu))|N(?![abd]|p(?!-)|i(?!-?(?:Pr|Bu))|Tf|C(?![a-z]|[26][HF]|H[23])|O(?![a-z])|3|H(?![a-z])|H[inst]-?(?:Pr|Bu)|(?:Me|Et|Ph|Cy|Bn|Ar|TMS|SiMe3|T[sf]|Ms|[inst]?-?(?:Pr|Bu)|\([A-Za-z\d]{1,12}\)){2}(?![a-z\d])|\([A-Za-z\d]{1,12}\)H(?![a-z\d])|\((?:[^()]|\([^()]{1,12}\)){1,24}\)2|(?:Me|Et|Ph|Cy|Bn|Ar|TMS|[inst]?-?(?:Pr|Bu))2)|S(?:$|[^A-Za-z]))/;
 /** A metal of groups 7 to 10 with IPrH2 or IMesH2 and only ligands that give a pair, in brackets. */
-const HYDRIDE_COMPLEX = /^\[?(?:Mn|Re|Fe|Ru|Os|Co|Rh|Ir|Pt)I(?:Pr|Mes)H2(?:\((?:CO|P(?:Me|Et|Ph|Cy|[in]Pr|tBu)3|NH3|MeCN|NCMe|py|THF|dpp[empbf]|cod|COD|C2H4|S?I(?:Pr|Mes))\)\d?){0,6}\]?$/;
+const HYDRIDE_COMPLEX = /^\[?(?:Mn|Re|Fe|Ru|Os|Co|Rh|Ir|Pt)I(?:Pr|Mes)H2(?:\((?:CO|P(?:Me|Et|Ph|Cy|[in]Pr|tBu)3|NH3|MeCN|NCMe|py|THF|dpp[empbf]|cod|COD|C2H4|CH3CN|NCCH3|S?I(?:Pr|Mes))\)\d?){0,6}\]?(?:\d?[+\-−⁺⁻]|[²³][⁺⁻])?$/;
+/** A saturated carbene with an alkoxide or amide after it that ends the label: one bracket on its O or N, but a ligand's of its own. */
+// redos-ok: at most 40 characters in the bracket, each read one way
+const CARBENE_THEN = /(SI(?:Pr|Mes))(O\((?!acac|py|bpy|OAc|OTf|O2|OH)(?:[^()]|\([^()]{1,12}\)\d?){1,40}\)|N\([A-Za-z\d]{1,12}\)H)(?=\]?(?:\d?[+\-−⁺⁻])?$)/;
 /** A methyl or phenyl of a coinage metal, nickel or palladium right before H2IPr, AuMeH2IPr. */
 const ALKYL_ON_LATE = /^\[?(?:Ni|Pd|Cu|Ag|Au)(?:Cl|Br|I|F)?(?:Me|Et|Ph|Bn)$/;
 /**
@@ -582,12 +585,15 @@ const ALKYL_ON_LATE = /^\[?(?:Ni|Pd|Cu|Ag|Au)(?:Cl|Br|I|F)?(?:Me|Et|Ph|Bn)$/;
  */
 const saturatedCarbene = (label: string): string => (!/H2I(?:Mes|Pr)|I(?:Mes|Pr)H2/.test(label) ? label
   // (the water of PdCl2IMesH2O, in brackets of its own)
-  : label.replace(/(I(?:Mes|Pr))H2O(?=$|[()\]+·.])/g, '$1(H2O)').replace(/H2I(Mes|Pr)(?![a-z*])|I(Mes|Pr)H2/g, (all: string, after: string | undefined, before: string | undefined, at: number, whole: string) => {
+  // (and that of (IMesH2O), a ligand beside it; not the hydrogens of SIPr before an alkoxide, IPrH2O(tBu), so only before a bracket that starts as a ligand of its own does)
+  : label.replace(/\((I(?:Mes|Pr))H2O\)(?!\d)/g, '($1)(H2O)').replace(/(I(?:Mes|Pr))H2O(?=$|[)\]+·.]|(?:Cl(?!O\d)|Br|[IF])(?![a-z])|\((?=C[lO](?![a-z\d])|CN|CH3CN|C2H4|C6H6|Cp|Br|[IF](?![a-z])|H[)2]|N(?!p)|O|P(?![a-z]|h\)|h[12-]|r|iv)|S(?!i)|(?:Me|Et|Ph|Cy|[inst]?-?(?:Pr|Bu))(?:CN|OH|\d?[PNS](?![a-z]))|py|bpy|phen|d[mp]|D[Mm]|[Tt][Hh][Ff]|[Cc][Oo][Dd]|nbd|acac))/g, '$1(H2O)').replace(/H2I(Mes|Pr)(?![a-z*])|I(Mes|Pr)H2/g, (all: string, after: string | undefined, before: string | undefined, at: number, whole: string) => {
     // (two hydrides after the carbene, RuIPrH2(CO)3, on a metal of groups 7 to 10 that nothing else in its label has a bond with)
     if (before && HYDRIDE_COMPLEX.test(whole)) return all;
     const beside = /[A-Za-z]{1,2}$/.exec(whole.slice(Math.max(0, at - 2), at))?.[0], atom = beside && (/[A-Z][a-z]?$/.exec(beside)?.[0] ?? beside);
     return (atom && !(before ? !/^[CNOPSBH]$/.test(atom) : BEFORE_CARBENE.has(atom) || ALKYL_ON_LATE.test(whole.slice(0, at))) && !/I(?:Mes|Pr)$/.test(whole.slice(Math.max(0, at - 4), at))) || (before && OTHER_H2.test(whole.slice(at + all.length, at + all.length + 30))) ? all : `SI${after ?? before}`;
-  }));
+  })
+  // (the alkoxide or amide right after it, SIPrO(C6F5) or SIPrN(Dipp)H, in brackets of its own: an O before a bracket is otherwise the metal's oxide)
+  .replace(CARBENE_THEN, '$1($2)'));
 
 /** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
 export function metalFormula(label: string): string {
@@ -596,6 +602,9 @@ export function metalFormula(label: string): string {
   if (t === undefined) {
     // (a substituted Cp with a typewriter's apostrophe, Cp'Mn(CO)3, is Cp′)
     t = spellMetal(looseLigands(saturatedCarbene(namedBipyridine(label.length < 200 ? clearerComplex(label.replace(/Cp['’](?![a-z])/g, 'Cp′'), namesTransition) : label))));
+    // (and one seen as such only when what is before it has its brackets, the cyanide of AuCNIPrH2)
+    const again = saturatedCarbene(t);
+    if (again !== t) t = spellMetal(again);
     if (spelled.size >= 5000) spelled.clear();
     if (label.length > 200) { for (const long of spelled.keys()) if (long.length > 200) { spelled.delete(long); break; } }
     spelled.set(label, t);
@@ -986,9 +995,9 @@ const SULFINATE_LAST = /^([A-Z][a-z]?(?:(?:Cl|Br|I|H|Me|Ph)(?![a-z])\d?)?)(\(P[A
 const SIMPLE_LIGAND = /(?:Cl|Br|I(?!Pr|Mes|Cy|Ad|t-?Bu)|F|Me|Et|Ph|Cp\*?|H(?!2?[NO]))(?![a-z])[2-6]?|(S?I(?:Pr|Mes)\*?|I(?:Cy|Ad|t-?Bu)|(?:X|S|Ru|John|Dave|Brett)Phos|(?:P|As)(?:Ph|Me|Et|Cy|[int]?Bu|iPr)3|P(?:Ph2Me|MePh2|Me2Ph|PhMe2))(?:(?![a-z])|(?=(?:py|bpy|bipy|phen|cod|nbd|thf|dmso|dmf)\d?(?:$|[^A-Za-z])))/y;
 /** An acid's anion or an alkoxide joined by its O (a sulfinate by its S), whole. */
 // redos-ok: at most 80 characters, and each part starts with letters of its own
-const ACID_WHOLE = /^(?:O(?:H|Ac|Tf|Ts|Ms|Bz|Piv|TMS|TBS|TIPS|Si(?:Me|Et|Ph|iPr)3|CHO|CO2H|NO2|ClO3|SO2(?:F|NMe2)|3SCF3|P\(O\)(?:(?:Ph|Me|Et)2|\((?:OPh|OMe|OEt)\)2))|OCH2(?:CF3|t-?Bu)|(?:O|OSO[23]|SO[23]|OCO2?|O2C)(?:CH3|CF3|CCl3|C2H5|C2F5|C6H5|C6F5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2CF3|CH2Ph|CHMe2|CMe3|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|OC\(=?O\)(?:CH3|CF3|CCl3|C2H5|C2F5|C6H5|C6F5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2CF3|CH2Ph|CHMe2|CMe3|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|(?:OSO3|SO3|O2C|OCO)H)$/;
+const ACID_WHOLE = /^(?:O(?:H|Ac|Tf|Ts|Ms|Bz|Piv|TMS|TBS|TIPS|Si(?:Me|Et|Ph|iPr)3|CHO|CO2H|NO2|ClO3|SO2(?:F|NMe2)|3SCF3|P\(O\)(?:(?:Ph|Me|Et)2|\((?:OPh|OMe|OEt)\)2))|OCH2(?:CF3|t-?Bu)|O\((?:Me|Et|Ph|Bn|Cy|Ar|Mes|Tol|[inst]?-?(?:Pr|Bu)|CH3|CH2Ph|C2H5|C6H5|SiMe3)\)|(?:O|OSO[23]|SO[23]|OCO2?|O2C)(?:CH3|CF3|CCl3|C2H5|C2F5|C6H5|C6F5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2CF3|CH2Ph|CHMe2|CMe3|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|OC\(=?O\)(?:CH3|CF3|CCl3|C2H5|C2F5|C6H5|C6F5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2CF3|CH2Ph|CHMe2|CMe3|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|(?:OSO3|SO3|O2C|OCO)H)$/;
 /** An alkyl, acyl, silyl or amide last in a label, whole. */
-const ALKYL_LAST = /^(?:CH3|CF3|C2H5|C6H5|C6F5|CH2(?:Ph|CN|SiMe3|CMe3|t-?Bu|CO2Me|CO2Et|CH3|CH2Ph|CH2CH3)|CHMe2|CHPh2?|CPh2|CMe3|C\(?O\)?(?:Me|Et|Ph|CH3)|CH=CH2|CCPh|CN|SiMe3|SiPh3|SnMe3|SnBu3|SPh|SMe|SEt|NTf2|N(?:Me|Et|Ph)2|N\(SiMe3\)2)$/;
+const ALKYL_LAST = /^(?:CH3|CF3|C2H5|C6H5|C6F5|CH2(?:Ph|CN|SiMe3|CMe3|t-?Bu|CO2Me|CO2Et|CH3|CH2Ph|CH2CH3)|CHMe2|CHPh2?|CPh2|CMe3|C\(?O\)?(?:Me|Et|Ph|CH3)|CH=CH2|CCPh|CN|SiMe3|SiPh3|SnMe3|SnBu3|SPh|SMe|SEt|NTf2|N(?:Me|Et|Ph)2|N\((?:SiMe3|CH3|C2H5|C6H5|Me|Et|Ph|[in]?-?Pr)\)2|N(?:H|\(H\))?(?:Me|Et|Ph|Cy|Bn|Ar|Tol|Mes|TMS|SiMe3|[inst]?-?(?:Pr|Bu)|\((?:Me|Et|Ph|SiMe3|[inst]?-?(?:Pr|Bu))\)){1,2})$/;
 /** An amine written from its hydrogens or with its group after the N; or another neutral ligand. */
 const AMINE_WHOLE = /^(?:H2N(?:CH3|C2H5|C6H5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2Ph|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|NH2(?:CH3|C2H5|C6H5|C6H4(?:Me|CH3|OMe|NO2|Br|Cl|F|CF3)|CH2Ph|Me|Et|Ph|Bn|Cy|Ad|Ar|(?:p-?)?Tol|Mes|[int]-?(?:Pr|Bu)|Pr|Bu)|HN(?:Me|Et|Ph|iPr|Cy|Bn)2|NH(?:Me|Et|Ph|iPr|Cy|Bn)2|(?:Me|Et|iPr)2NH|NH(?:Me|Et)Ph|(?:Me|Et)3N)$/;
 /** An amine with its group first, PhNH2, which may also be that group and an amide. */
