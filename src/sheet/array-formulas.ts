@@ -6,7 +6,7 @@
 // spellings are used for A1# (ANCHORARRAY), @ (SINGLE) and LET's and LAMBDA's names (_xlpm.).
 
 import { nameParts, parseFormula, tokenize, untokenize, type Node, type Token } from './formula';
-import { takesOneValue, FUNCTION_NAMES } from './evaluate';
+import { takesOneValue, FUNCTION_NAMES, HAND_BACK } from './evaluate';
 import { notAfter } from '../regex-behind';
 import { maskParts } from './formula-parts';
 
@@ -17,9 +17,6 @@ const DYNAMIC_FUNCTIONS = new Set(['FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUEN
 
 /** Functions told by a number, or a text made from one, which cell to take. */
 const PLACES = new Set(['INDEX', 'INDIRECT', 'OFFSET', 'ADDRESS']);
-
-/** Functions whose answer can be a block of cells. */
-const GIVE_BLOCKS = new Set(['INDEX', 'INDIRECT', 'OFFSET', 'CHOOSE', 'IF', 'IFS', 'SWITCH', 'IFERROR', 'IFNA']);
 
 const PAIRED = ['SUMPRODUCT', 'SLOPE', 'INTERCEPT', 'RSQ', 'CORREL', 'STEYX', 'COVAR', 'COVARIANCE.P', 'COVARIANCE.S', 'SUMXMY2', 'SUMX2MY2', 'SUMX2PY2', 'F.TEST', 'FTEST', 'CHISQ.TEST', 'CHITEST', 'MODE', 'LINEST', 'LOGEST'];
 /**
@@ -48,7 +45,7 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
     // (@ on a block takes one cell of it, as the old way did; what else it stands before is worked out as anywhere: =@SUM(A1:A5*B1:B5))
     // (in an argument that takes a block, the old way would take all of it: =SUM(@A1:A3))
     case 'at':
-      if (!old && !value && (n.x.t === 'ref' ? n.x.v.kind !== 'cell' || n.x.v.spill : isBlockName(n.x) || (n.x.t === 'fn' && GIVE_BLOCKS.has(n.x.name)))) out.push(0);
+      if (!old && !value && (n.x.t === 'ref' ? n.x.v.kind !== 'cell' || n.x.v.spill : isBlockName(n.x) || (n.x.t === 'fn' && (n.x.name === 'INDEX' || HAND_BACK.has(n.x.name))))) out.push(0);
       if (!old) valueBlocks(n.x, false, out, old, inArray, place, among, names);
       return;
     case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among, names); return;
