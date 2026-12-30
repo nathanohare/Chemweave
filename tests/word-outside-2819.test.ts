@@ -54,11 +54,10 @@ describe('Word files, after the outside review of their stalls', () => {
     for (const f of files) expect(await took(() => readDocx(f))).toBeLessThan(base * 2 + 1500);
   }, 180_000);
 
-  for (const [name, body, more] of [
-    ['in a table cell', p(control) + `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc>${p(control)}</w:tc></w:tr></w:tbl>${p(t('End'))}`, ''],
-    ['past the limit of copies', p(control).repeat(40), 'x'.repeat(640_000)],
-  ]) it(`a Chem4Word copy left as a picture, ${name}, keeps its own chemistry when another copy is changed`, async () => {
-    const { doc } = await readDocx(chemFile(body, more), readDeps);
+  for (const n of [2, 40]) it(`one of ${n} Chem4Word copies left as a picture past the limit of copies, keeps its own chemistry when another copy is changed`, async () => {
+    // (the first copy that is changed is the only one that opened as a drawing, of two)
+    const more = 'x'.repeat(n === 2 ? 7_000_000 : 640_000), { doc } = await readDocx(chemFile(p(control).repeat(n), more), readDeps);
+    expect(Object.values(doc.objects).some((o) => o.kind === 'picture')).toBe(true);
     const one = drawings(doc)[0], count = drawings(doc).length;
     if (one?.kind !== 'drawing') throw new Error('no drawing');
     expect(one.c4w?.guid).toBe(GUID);
