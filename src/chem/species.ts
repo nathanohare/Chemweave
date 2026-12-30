@@ -461,7 +461,7 @@ function readFormula(body: string, written: number, complex = false): Species | 
   // (three or four oxides with ligands after them, [MoO3(Cl)2]2−: with its charge, which leaves the metal room for those)
   const oxides = ion ? oxideIon(label, ion) : null;
   // (the alkylidene of a cation, [CpFe(CO)2(CHOMe)]PF6, on its metal by a double bond)
-  const read = ion === 1 ? cationYlidene(label) : label;
+  const read = ion > 0 ? cationYlidene(label) : label;
   let g = oxides ?? labelGraph(read, 0);
   if (g && ion) g = sideOnOxygen(g);
   if (!g || g.atoms.some((a) => a.dummy)) return null;
