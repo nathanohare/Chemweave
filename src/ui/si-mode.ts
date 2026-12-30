@@ -250,6 +250,8 @@ interface Kept {
   urls: string[];
   /** Its changes, one after another (never rejected). */
   queue: Promise<void>;
+  /** How many changes could not be written to its folder (each said as it failed). */
+  failed: number;
   /** Its figure, table and scheme labels as last worked out (null: not yet), for mentions of ones that are gone. */
   labels: SiLabels | null;
   /** The warnings about the project as a whole (duplicate labels, broken mentions in section texts…), as last worked out. */
@@ -1056,7 +1058,7 @@ export class SiMode {
   private kept(p: SiProject): Kept {
     let k = this.keptOf.get(p);
     if (!k) {
-      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), labels: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
+      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), failed: 0, labels: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
       this.keptOf.set(p, k);
       // pages of an attached PDF found to be undrawable (or drawable again) when it was compiled or
       // previewed: the compounds' warnings again, once the compile is done with them (a section's
@@ -2664,6 +2666,9 @@ export class SiMode {
     if (!p) return Promise.resolve();
     return p === this.project ? this.commitAll() : this.kept(p).queue;
   }
+
+  /** How many changes made to a project could not be written to its folder: more after `saved` than before it, and a save made then lacks one. */
+  failures(p: SiProject): number { return this.kept(p).failed; }
 
   /** A project's tab closed: what was kept for it goes. */
   closed(p: SiProject): void {
@@ -7116,6 +7121,7 @@ export class SiMode {
           }
           return;
         }
+        k.failed++;
         this.host.flash(e instanceof SiProjectError ? e.message : `Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
         // (a text box's save: the page is not drawn again from the folder, which would take away what was typed;
         // the text stays in its box, to be saved again when the box is left, or copied when the project is read-only now)
@@ -7150,7 +7156,7 @@ export class SiMode {
       const j = journalOf(p.folder);
       let got: T;
       // (what a step that failed left undone isn't said with a later one)
-      try { got = await (j ? j.step(label, f) : f()); } catch (e) { p.leftUndone.length = 0; throw e; }
+      try { got = await (j ? j.step(label, f) : f()); } catch (e) { p.leftUndone.length = 0; this.kept(p).failed++; throw e; }
       this.sayLeftUndone(p);
       // (once the caller has shown its own change)
       if (p.tookOutside()) setTimeout(() => this.showOutside(p));
