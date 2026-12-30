@@ -54,6 +54,10 @@ describe('a rule that reads the cell above, written for the first row', () => {
     const both = ruled(['Sheet1'], 0, '=SUM(A1048576:A1)>0');
     both.wb.edit('Insert', () => both.s.insertRows(5, 1));
     expect(formulas(both.s)[0][1]).toBe('=SUM(A1048576:A1)>0');
+    both.wb.edit('Delete', () => both.s.deleteRows(0, 1));
+    expect(formulas(both.s)).toEqual([[[[0, 99]], '=SUM(A1048576:A1)>0']]);
+    both.wb.edit('Delete', () => both.s.deleteRows(0, 3));
+    expect(formulas(both.s)).toEqual([[[[0, 96]], '=SUM(A1048576:A1)>0']]);
   });
   it('and where it reads another sheet', () => {
     const { wb, s } = ruled(['Data', 'Other'], 1, '=Data!A1048576>0');

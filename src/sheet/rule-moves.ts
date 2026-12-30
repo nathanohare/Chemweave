@@ -212,7 +212,9 @@ export function adjustTemplate(text: string, on: string, ch: SheetChange, first:
       const moved = (c: CellRef): CellRef => ({ ...c, [key]: c[key] - (round1(c) ? limit + 1 : 0) + here - first });
       return wrapped({ ...r, a: moved(r.a), ...(r.b ? { b: moved(r.b) } : {}) });
     }
-    if (ch.count > 0 || !a.broken || r.broken || corners.some((c) => c[abs])) return a;
+    // (a rule's rolling range that has lost an end for the first of them has it still for the others: =SUM(A1:A2) of A2 with row 1 deleted)
+    const short = round && !!r.b && corners.some((c) => now(c[key]) === null);
+    if (ch.count > 0 || !(a.broken || short) || r.broken || corners.some((c) => c[abs])) return a;
     const far = Math.min(last - first, limit - Math.max(...corners.map((c) => c[key])));
     const there = now(first + far), here = now(first);
     if (far <= 0 || there === null || here === null) return a;

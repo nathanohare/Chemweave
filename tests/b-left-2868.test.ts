@@ -15,6 +15,8 @@ describe('Raise Charge Digits', () => {
   it('raises an ion with water after it inside a bracket in a label', () => {
     expect([...sureCharges('[SO42-(H2O)]')].sort((a, b) => a - b)).toEqual([4, 5]);
     expect(['[CO32-(H2O)2]', '[Rh2-(cod)2]', '[Co2-(CO)8]'].map((t) => sureCharges(t).size)).toEqual([2, 0, 0]);
+    // (a chain's count before a hyphen is no charge)
+    expect(sureCharges('[CH3O(CH2CH2O)24-(CH2)3NH2]').size).toBe(0);
   });
 });
 
