@@ -6359,7 +6359,7 @@ function ringCarbanion(label: string): MiniGraph | null {
   if (!rest || /^(?:[OS]\d|C$)|\)$/.test(rest)) return null;
   // (only a group with every hydrogen written, not the CONH or CH2CH2 of an amidate or an open chain, which hold the − themselves)
   const read = buildLabel(rest, 1), own = groupWritten(rest);
-  if (!own || !read.g || read.over.length || read.doubt || OPEN_END.test(rest) || own.g.atoms.some((a) => a.dummy || isMetal(a.z) || a.z === 2) || own.g.atoms.reduce((t, a) => t + a.charge, 0)) return null;
+  if (!own || !read.g || read.over.length || read.doubt || OPEN_END.test(rest) || own.g.atoms.some((a) => a.dummy || isMetal(a.z) || a.z === 2) || netCharge(own.g)) return null;
   // (nor an acid, by its OH, SH or a sulfonamide's NH)
   const on = (i: number) => own.g.bonds.filter((b) => b.a === i || b.b === i).map((b) => own.g.atoms[b.a === i ? b.b : b.a]);
   if (own.g.atoms.some((a, i) => (a.hCount ?? 0) > 0 && (((a.z === 8 || a.z === 16 || a.z === 34) && i > 0) || a.z === 15 || (a.z === 7 && on(i).some((x) => x.z === 16))))) return null;
