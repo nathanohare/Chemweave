@@ -280,10 +280,10 @@ function indexOf(at: At[], node: Node, offset: number): number | null {
 }
 
 /** Where the caret (or selection) is: a paragraph of a box, and the places in its text. */
-interface Place { block: number; from: number; to: number }
+export interface Place { block: number; from: number; to: number }
 
 /** Where the caret (or selection) is in a box; null when it is in none of its paragraphs' text. */
-function caretIn(box: HTMLElement): Place | null {
+export function caretIn(box: HTMLElement): Place | null {
   const sel = getSelection();
   if (!sel?.rangeCount || !box.contains(sel.anchorNode)) return null;
   const r = sel.getRangeAt(0), blocks = blocksOf(box);
@@ -296,7 +296,7 @@ function caretIn(box: HTMLElement): Place | null {
   return from === null || to === null ? null : { block, from, to };
 }
 
-function putCaret(box: HTMLElement, { block, from, to }: Place): void {
+export function putCaret(box: HTMLElement, { block, from, to }: Place): void {
   const b = blocksOf(box)[block], sel = getSelection();
   if (!b || !sel) return;
   const { at } = textOf(b);

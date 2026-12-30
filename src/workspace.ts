@@ -1125,6 +1125,12 @@ export class Workspace {
   async openPath(path: string): Promise<boolean> {
     const name = baseName(path);
     if (this.tabs.some((t) => t.ref.kind === 'path' && samePath(t.ref.path, path))) return this.openBytes(new Uint8Array(0), name, { kind: 'path', path });
+    // (the same file through a link to it or to its folder: its own tab)
+    const open = this.tabs.flatMap((t) => (t.ref.kind === 'path' ? [t.ref.path] : [])), to = open.length ? await realPath(path) : null;
+    if (to !== null) {
+      const real = await Promise.all(open.map((p) => realPath(p))), at = real.findIndex((p) => p !== null && samePath(p, to));
+      if (at >= 0 && this.tabs.some((t) => t.ref.kind === 'path' && samePath(t.ref.path, open[at]))) return this.openBytes(new Uint8Array(0), baseName(open[at]), { kind: 'path', path: open[at] });
+    }
     const f = await readOpenedPath(path, this.pathOnly());
     return this.openBytes(f.bytes, f.name, f.ref, f.name, f.stamp);
   }

@@ -1036,6 +1036,9 @@ export class KnowledgeBaseWindow {
     const body = el('tbody');
     let next = 0;
     let looking = false;
+    // (one the chemistry engine could not read is in neither list)
+    const missed = this.queryCanon ? t.rows.filter((r) => typeof r.smiles === 'string' && this.canon.get(r.smiles) === null).length : 0;
+    const unread = missed ? `${missed === 1 ? 'The structure of 1 compound' : `The structures of ${missed} compounds`} could not be searched: the chemistry engine can’t read ${missed === 1 ? 'it' : 'them'}.` : '';
     this.moreRows = (n = MORE_ROWS) => {
       const end = Math.min(items.length, next + n);
       for (; next < end; next++) {
@@ -1049,13 +1052,14 @@ export class KnowledgeBaseWindow {
       // (once: scrolling asks for more rows again and again)
       if (structure && next === rows.length && this.lookingInside && !looking) { looking = true; body.append(this.groupRow(span, 'Looking for compounds containing it…')); }
       if (structure && next === rows.length && this.insideFailed && !looking) { looking = true; body.append(this.groupRow(span, 'Compounds containing it could not be looked for.')); }
+      else if (structure && next === rows.length && unread && !this.lookingInside && !looking) { looking = true; body.append(this.groupRow(span, unread)); }
     };
     this.moreRows(FIRST_ROWS);
     const table = el('table', { className: 'refs-table kb-table' + (t.picture && !this.compact ? ' kb-pictures' : '') + (t.fit ? ' kb-fit' : '') + (this.compact ? ' kb-compact' : '') }, el('thead', {}, el('tr', {}, ...cols.map((c) => this.header(c, id, cols.map((x) => x.key))))), body);
     if (!rows.length) {
       const q = this.search.value.trim();
       const absent = this.absentSolvent(t);
-      const empty = el('p', { className: 'muted kb-empty', textContent: absent ? absent : this.lookingInside ? `Looking for compounds containing ${q}…` : this.queryCanon && this.insideFailed ? `Nothing in ${prettyChem(t.title)} matches ${q}. Compounds containing it could not be looked for. Search again to try once more.` : this.queryCanon ? `Nothing in ${prettyChem(t.title)} matches or contains ${q}.` : q ? `Nothing in ${prettyChem(t.title)} matches “${q}”.` : 'This table is empty.' });
+      const empty = el('p', { className: 'muted kb-empty', textContent: absent ? absent : this.lookingInside ? `Looking for compounds containing ${q}…` : this.queryCanon && this.insideFailed ? `Nothing in ${prettyChem(t.title)} matches ${q}. Compounds containing it could not be looked for. Search again to try once more.` : this.queryCanon ? `Nothing in ${prettyChem(t.title)} matches or contains ${q}.${unread ? ` ${unread}` : ''}` : q ? `Nothing in ${prettyChem(t.title)} matches “${q}”.` : 'This table is empty.' });
       this.wrap.replaceChildren(empty);
     } else if (t.matrix) this.wrap.replaceChildren(this.matrixEl(t, rows));
     else if (t.parts) this.wrap.replaceChildren(...this.partsEl(t, rows));

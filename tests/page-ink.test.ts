@@ -443,6 +443,18 @@ describe('the pen, eraser and lasso on a page', () => {
     expect(ink.paste(clipboard('paste', '<p>text</p>'))).toBe(false);
   });
 
+  it('leaves ink that is more than a paste takes where it is, and says so', () => {
+    const { host, pens, drag, el } = setup('lasso');
+    const say = ((pens as { say?: (t: string) => void }).say = vi.fn());
+    const pts = Array.from({ length: 200_001 }, (_, i) => ({ x: 10 + (i % 50), y: 10 }));
+    host.lines = () => [{ id: 1, pts, width: 2 }];
+    drag([[0, 0], [100, 0], [100, 30], [0, 30]]);
+    const cut = clipboard('cut');
+    el.dispatchEvent(cut);
+    expect([host.remove.mock.calls.length, cut.defaultPrevented, cut.clipboardData!.getData('text/html')]).toEqual([0, true, '']);
+    expect(say).toHaveBeenCalledWith(expect.stringMatching(/^Nothing was copied/));
+  });
+
   it('copies and pastes from a menu, and cuts only what the clipboard took', async () => {
     const { host, ink, pens, drag } = setup('lasso');
     let held = '';

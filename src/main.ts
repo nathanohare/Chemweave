@@ -1273,6 +1273,7 @@ const pagePens: InkPens = {
   snap: () => editor.inkSnap,
   stop: () => pickTool('select'),
   changed: () => showInk(),
+  say: (text) => flash(text, 6000),
   menu: (x, y) => void popupMenu(x, y, [
     ...(inkHost.canConvert() ? [['Convert Ink with AI…', inkHost.convert] as [string, () => void], null] : []),
     ['Cut', () => void command('cut')], ['Copy', () => void command('copy')], ['Delete', () => void pageInkNow()?.erase()],
@@ -12567,7 +12568,7 @@ function printSource(tab: Tab): PrintSource | null {
         if (o.which === 'current' && !list.some(isAt)) list.splice(0, list.length, ...pagesToPrint(e, pagesInUse(pg), false).filter(isAt));
         if (!list.length) return { error: o.which === 'current' ? 'The page in view is not one of the drawing’s pages: scroll to the page to print.' : 'There is nothing on the pages to print.' };
         const current = Math.max(0, list.findIndex(isAt));
-        return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ html: itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }, true), w: pg.w, h: pg.h })), setupPaper, note: [limit, missedNote(missed, pic.missed)].filter(Boolean).join('; ') };
+        return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ get html() { return itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }, true); }, w: pg.w, h: pg.h })), setupPaper, note: [limit, missedNote(missed, pic.missed)].filter(Boolean).join('; ') };
       }
       const b = pic.box;
       return { pages: [{ html: itemsToSvg(items, b, true), w: b.x2 - b.x1, h: b.y2 - b.y1 }], setupPaper: PAPERS[defaultPaper(navigator.language)], note: missedNote(missed, pic.missed) };

@@ -6,7 +6,7 @@ import { pageNudge } from '../editor/input-prefs';
 import { inPolygon, type Rect, type Vec } from '../geom';
 import { lineNear, thinLine, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { alongStroke } from '../design/ink-snap';
-import { inkClipHtml, inkFromClip } from '../design/ink-clip';
+import { inkClipHtml, inkFromClip, TOO_MUCH_INK, tooMuchInk } from '../design/ink-clip';
 import { countCopy } from '../io/clipboard';
 import { inkCursor } from '../editor/cursors';
 
@@ -27,6 +27,8 @@ export interface InkPens {
   changed(): void;
   /** The menu for a right-click on the ink selected. */
   menu?(clientX: number, clientY: number): void;
+  /** Says why something was not done. */
+  say?(text: string): void;
   /** Ink copied, for a copy with no event of its own (a menu or a button). */
   write(html: string): Promise<void>;
   /** The clipboard's HTML, for a paste with no event of its own. */
@@ -393,6 +395,8 @@ export class PageInk {
     if (!this.selected.size || !this.host.ready()) return false;
     const ids = [...this.selected];
     const strokes = this.host.lines().flatMap((l): Stroke[] => { const k = this.selected.has(l.id) ? this.host.lookOf(l.id) : null; return k ? [{ tool: k.pen, ...k.look, pts: l.pts }] : []; });
+    // (more than a paste takes: left where it is, not taken off the page for good)
+    if (tooMuchInk(strokes)) { e?.preventDefault(); this.pens.say?.(TOO_MUCH_INK); return true; }
     const html = inkClipHtml(strokes);
     // (cut lines go back where they were; copied ones beside themselves)
     this.pens.clip = { html, times: cut ? 0 : 1 };

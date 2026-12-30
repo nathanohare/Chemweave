@@ -185,6 +185,15 @@ it('Align leaves the box that was clicked while it was being saved selected', as
     await done; await tick(40);
     expect(x.picked).toMatchObject(isClicked ? box : { kind: 'step', id: step.id, which: 'top' });
   }
+  // (the insertion point too, where the page is drawn again meanwhile)
+  const conds = () => (x as never as { conds: Map<string, { el: HTMLElement }> }).conds.get(`${step.id}:top`)!.el;
+  const text = document.createTreeWalker(conds(), NodeFilter.SHOW_TEXT).nextNode() as Text;
+  getSelection()!.collapse(text, 1);
+  x.picked = { kind: 'step', id: step.id, which: 'top' };
+  await x.command('align', 'center'); await tick(40);
+  expect(getSelection()!.anchorNode).not.toBe(text);
+  expect([conds().contains(getSelection()!.anchorNode), getSelection()!.anchorOffset]).toEqual([true, 1]);
+  await x.command('align', 'right');
   focus.mockRestore();
   expect(step.top_align ?? schemeEdit.editorData(scheme).steps[0].top_align).toBe('right');
 });

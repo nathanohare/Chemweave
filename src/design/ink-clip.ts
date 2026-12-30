@@ -10,6 +10,10 @@ const MOST_LINES = 5000, MOST_POINTS = 200_000, MOST_TEXT = 20_000_000;
 /** How far down ink can be, in points: past the last row of a sheet whose rows are all as tall as rows go (1,048,576 of 409.5 pt, Excel's tallest). */
 const FAR = 5e8;
 
+/** Whether lines of ink are more than a paste takes (inkFromClip). */
+export const tooMuchInk = (strokes: readonly Stroke[]): boolean => strokes.length > MOST_LINES || strokes.reduce((n, s) => n + s.pts.length, 0) > MOST_POINTS;
+export const TOO_MUCH_INK = `Nothing was copied: ink can be copied or cut up to ${MOST_LINES.toLocaleString('en-US')} lines at a time. Select less of it.`;
+
 /** Lines of ink as clipboard HTML. */
 export function inkClipHtml(strokes: Stroke[]): string {
   const rd = (x: number) => Math.round(x * 100) / 100;

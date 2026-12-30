@@ -370,6 +370,25 @@ describe('F160: typing a SMILES works out each row\'s structure once', () => {
   }, 60000);
 });
 
+describe('a structure the chemistry engine can’t read, in a Knowledge Base search', () => {
+  it('is counted under what the search found', async () => {
+    const { host } = kbHost({ contains: async () => [], canonical: async (s) => (s === 'OCCCCCCl' ? null : s) });
+    const w = new KnowledgeBaseWindow(host);
+    await w.open();
+    const d = document.querySelector('dialog.kb-window')!, box = d.querySelector<HTMLInputElement>('input[type=search]')!;
+    const own = { id: 'user-odd', title: 'Odd', about: '', columns: [{ key: 'smiles', label: 'SMILES' }], rows: [{ smiles: 'OCCCCCCl' }, { smiles: 'C1CC1C(=O)OCC1CC1' }], personal: true, sources: [] };
+    Object.assign(w as unknown as object, { tables: [...w.allTables, own], current: own });
+    for (const [q, found] of [['C1CC1C(=O)OCC1CC1', 1], ['C1CC1C(=O)OCC1CCC1', 0]] as const) {
+      box.value = q; box.dispatchEvent(new Event('input')); await tick(1500);
+      Object.assign(w as unknown as object, { current: own });
+      (w as unknown as { showTable(): void }).showTable();
+      const text = d.querySelector('.kb-table-wrap')!.textContent!;
+      expect([q, text.includes('This compound (1)'), text.match(/The structure of 1 compound could not be searched/g)?.length]).toEqual([q, !!found, 1]);
+    }
+    closeWindow(w);
+  }, 60000);
+});
+
 describe('F723: "Looking for compounds containing it" is added once', () => {
   it('does not stack another row each time the table is scrolled', async () => {
     let release!: (v: number[]) => void;

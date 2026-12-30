@@ -124,6 +124,15 @@ describe('a copy saved over a file of the desktop app', () => {
     ws.tabs.find((t) => t.name === 'a.cdxml')!.ref = path('/links/a.cdxml');
     expect(await ws.openFiles.take(path('/w/a.cdxml'))).toBeNull();
   });
+  it('is not a second tab when it is opened through a link', async () => {
+    const { ws } = setUp();
+    sys.disk.set('/w/a.cdxml', enc(cdxml(2)));
+    sys.links.set('/links/a.cdxml', '/w/a.cdxml');
+    await ws.openBytes(sys.disk.get('/w/a.cdxml')!, 'a.cdxml', path('/w/a.cdxml'), 'a.cdxml');
+    const tab = ws.tabs.find((t) => t.name === 'a.cdxml')!, n = ws.tabs.length;
+    ws.newDrawing();
+    expect([await ws.openPath('/links/a.cdxml'), ws.tabs.length, ws.active === tab]).toEqual([true, n + 1, true]);
+  });
   it('leaves the tab unsaved where it is another name of the tab’s own file', async () => {
     const { ws } = setUp();
     sys.disk.set('/w/a.cdxml', enc(cdxml(2)));

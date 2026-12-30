@@ -119,8 +119,11 @@ export function parsePmids(textIn: string): string[] {
       open = whole && !/^\s*\d{1,4}[.:)]\s*$/.test(line);
       if (open) { ids.forEach(add); continue; }
     }
-    for (const m of line.matchAll(PMID_MARK)) {
-      const { ids, whole } = idsFrom(line, m.index + m[0].length, false, many = /^(?:PMIDs|PubMed\s+IDs)/i.test(m[0]));
+    const marks = [...line.matchAll(PMID_MARK)], endOf = (m: RegExpExecArray) => m.index + m[0].length;
+    for (const [i, m] of marks.entries()) {
+      // (from the mark before to the next: what is past those says nothing of this one's ids, and a line of very many marks is read once)
+      const from = i ? endOf(marks[i - 1]) : 0, part = line.slice(from, marks[i + 1] ? endOf(marks[i + 1]) : undefined);
+      const { ids, whole } = idsFrom(part, endOf(m) - from, false, many = /^(?:PMIDs|PubMed\s+IDs)/i.test(m[0]));
       ids.forEach(add);
       open = whole;
     }
