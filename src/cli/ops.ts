@@ -4,7 +4,7 @@
 // made here is the same as one saved from the app.
 
 import { setStereoShown } from '../chem/stereo';
-import { sdTitle } from '../io/sd-text';
+import { fullTitle, sdTitle, sdValue, titleCut } from '../io/sd-text';
 import { Doc, shiftDrawing, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, pushAll } from '../io/min-max';
@@ -666,6 +666,7 @@ export async function withNumbering(ds: Drawing[]): Promise<Drawing[]> {
  */
 export async function sdFile(all: Drawing[], v3000 = false): Promise<Written> {
   const drawings = await withNumbering(all);
+  const tag = fullTitle(new Set(drawings.flatMap((d) => (d.fields ?? '').split('\n').map((l) => /^>.*?<([^>]+)>/.exec(l)?.[1].trim() ?? ''))));
   let text = '';
   const notes: string[] = [];
   for (const d of drawings) {
@@ -691,10 +692,11 @@ export async function sdFile(all: Drawing[], v3000 = false): Promise<Written> {
     const recs = d.record || d.doc.fragments().length === 1 ? [w.text] : w.text.split(/^\$\$\$\$\n/m).filter((r) => r.trim());
     recs.forEach((r, i) => {
       // (the record's first line is its name: BIOVIA CTfile Formats, molfile header block)
-      const name = sdTitle(partName(d, i, recs.length));
+      const whole = partName(d, i, recs.length), name = sdTitle(whole);
       // (a function, so a $ in the name is not a pattern for replace)
       const named = r.replace(/^[^\n]*/, () => name);
-      text += named + (d.fields ? d.fields + '\n\n' : '') + '$$$$\n';
+      // (it holds 80 characters: a longer name is whole in an item of its own, as the spreadsheet writes it)
+      text += named + (titleCut(whole) ? `> <${tag}>\n${sdValue(whole)}\n\n` : '') + (d.fields ? d.fields + '\n\n' : '') + '$$$$\n';
     });
   }
   return { data: text, notes };

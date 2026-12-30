@@ -14,7 +14,7 @@ import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
 import { safeColor } from '../render/css-string';
-import { cardWidth, textSize, tileGrid } from '../sheet/tile-sizes';
+import { cardWidth, textSize, tileGrid, tileRows } from '../sheet/tile-sizes';
 import { dragPress } from './drag-press';
 
 /** Shown when a bar or slice of a chart with no label column is clicked. */
@@ -518,8 +518,8 @@ export class DashboardView {
     const g = this.grid(dash);
     const dx = Math.round((e.clientX - d.x0) / (g.colW + g.gap)), dy = Math.round((e.clientY - d.y0) / (g.rowH + g.gap));
     const o = d.orig;
-    if (d.how === 'move') return { ...o, x: Math.max(0, Math.min(dash.cols - o.w, o.x + dx)), y: Math.max(0, o.y + dy) };
-    return { ...o, w: Math.max(1, Math.min(dash.cols - o.x, o.w + dx)), h: Math.max(1, o.h + dy) };
+    if (d.how === 'move') return { ...o, x: Math.max(0, Math.min(dash.cols - o.w, o.x + dx)), y: tileRows(o.y + dy, 0) };
+    return { ...o, w: Math.max(1, Math.min(dash.cols - o.x, o.w + dx)), h: tileRows(o.h + dy, 1) };
   }
 
   private onMove(e: PointerEvent): void {
@@ -572,8 +572,8 @@ export class DashboardView {
       e.preventDefault();
       const [dx, dy] = arrows[k];
       const dash = this.dashboard!;
-      if (e.shiftKey) this.update(t.id, { w: Math.max(1, Math.min(dash.cols - t.x, t.w + dx)), h: Math.max(1, t.h + dy) }, 'Resize Tile');
-      else this.update(t.id, { x: Math.max(0, Math.min(dash.cols - t.w, t.x + dx)), y: Math.max(0, t.y + dy) }, 'Move Tile');
+      if (e.shiftKey) this.update(t.id, { w: Math.max(1, Math.min(dash.cols - t.x, t.w + dx)), h: tileRows(t.h + dy, 1) }, 'Resize Tile');
+      else this.update(t.id, { x: Math.max(0, Math.min(dash.cols - t.w, t.x + dx)), y: tileRows(t.y + dy, 0) }, 'Move Tile');
     }
   }
 }

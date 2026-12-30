@@ -4,7 +4,7 @@
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import type { SheetCharts } from './sheet-chart-ui';
-import { cardWidth, shownSize, textSize, tileGap, tileRow } from '../sheet/tile-sizes';
+import { cardWidth, shownSize, textSize, tileGap, tileRow, tileRows } from '../sheet/tile-sizes';
 import { ask, Field } from './ask';
 import { addInfo, withInfo } from './info-tip';
 import { refText, readRef, nameIsRef, CHART_NAMES, ChartKind, hasLevels, isXY, mapChartRefs, type Chart } from '../sheet/chart';
@@ -401,8 +401,8 @@ export class DashboardUi {
 
     out.push(head(TILE_NAMES[t.kind]));
     out.push(row('Title', text(t.title ?? '', (v) => this.update(t.id, { title: v || undefined }, 'Tile Title'), t.kind === 'chart' ? 'none (the chart has its own)' : 'automatic')));
-    out.push(row('Place', numberBox(t.x + 1, (v) => v && this.update(t.id, { x: Math.max(0, Math.min(d.cols - t.w, Math.round(v) - 1)) }, 'Move Tile'), '', 'across'), numberBox(t.y + 1, (v) => v && this.update(t.id, { y: Math.max(0, Math.round(v) - 1) }, 'Move Tile'), '', 'down')));
-    out.push(row('Size', numberBox(t.w, (v) => v && this.update(t.id, { w: Math.max(1, Math.min(d.cols - t.x, Math.round(v))) }, 'Resize Tile'), '', 'wide'), numberBox(t.h, (v) => v && this.update(t.id, { h: Math.max(1, Math.round(v)) }, 'Resize Tile'), '', 'high')));
+    out.push(row('Place', numberBox(t.x + 1, (v) => v && this.update(t.id, { x: Math.max(0, Math.min(d.cols - t.w, Math.round(v) - 1)) }, 'Move Tile'), '', 'across'), numberBox(t.y + 1, (v) => v && this.update(t.id, { y: tileRows(v - 1, 0) }, 'Move Tile'), '', 'down')));
+    out.push(row('Size', numberBox(t.w, (v) => v && this.update(t.id, { w: Math.max(1, Math.min(d.cols - t.x, Math.round(v))) }, 'Resize Tile'), '', 'wide'), numberBox(t.h, (v) => v && this.update(t.id, { h: tileRows(v, 1) }, 'Resize Tile'), '', 'high')));
     out.push(row('Fill', colour(t.fill ?? '#ffffff', (v) => this.update(t.id, { fill: v === '#ffffff' ? undefined : v }, 'Tile Fill'))));
 
     const sourceRow = (src: Source | undefined, set: (s: Source) => void) => {

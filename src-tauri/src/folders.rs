@@ -459,13 +459,18 @@ pub(crate) fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
 /// by any try made after the stop; a try already under way when the stop comes (one rename, not the
 /// wait between tries) can still finish.
 pub(crate) fn rename_retrying_unless(from: &Path, to: &Path, stopped: impl Fn() -> bool) -> Option<std::io::Result<()>> {
+    retrying_unless(|| std::fs::rename(from, to), stopped)
+}
+
+/// (`rename` is given, so the tests can make it fail.)
+fn retrying_unless(rename: impl Fn() -> std::io::Result<()>, stopped: impl Fn() -> bool) -> Option<std::io::Result<()>> {
     const ATTEMPTS: u32 = 10;
     let mut attempt = 1;
     loop {
         if stopped() {
             return None;
         }
-        match std::fs::rename(from, to) {
+        match rename() {
             Ok(()) => return Some(Ok(())),
             Err(e) if attempt < ATTEMPTS && held_for_a_moment(&e) => {
                 attempt += 1;
@@ -474,6 +479,43 @@ pub(crate) fn rename_retrying_unless(from: &Path, to: &Path, stopped: impl Fn() 
             Err(e) => return Some(Err(e)),
         }
     }
+}
+
+/// A file's size and time, to tell whether it changed; None when it isn't there or can't be read.
+pub(crate) fn size_and_time(p: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
+/// `rename_retrying`, for a save over `to`, whose size and time were `was` as the save began. A file
+/// another program holds is often one it is writing: each try after the first is made only while the
+/// file is as it was, so what that program just wrote is not replaced unasked.
+pub(crate) fn rename_over_unchanged(from: &Path, to: &Path, was: Option<(u64, std::time::SystemTime)>) -> std::io::Result<()> {
+    over_unchanged(to, was, || std::fs::rename(from, to))
+}
+
+fn over_unchanged(to: &Path, was: Option<(u64, std::time::SystemTime)>, rename: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    let first = std::cell::Cell::new(true);
+    retrying_unless(rename, || !first.replace(false) && matches!((was, size_and_time(to)), (Some(a), Some(b)) if a != b))
+        .unwrap_or_else(|| Err(std::io::Error::other("another program changed the file while it was being saved, so it was left as it is. Save again to choose what to do")))
+}
+
+/// Where a file or folder really is, links followed. Some virtual and encrypted drives can't say:
+/// there, the path as it is given (made whole, its "." and ".." taken out), but only when nothing on
+/// the way is a link, or can't be looked at.
+pub(crate) fn real_path(p: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(p).or_else(|e| plain_path(p).ok_or(e))
+}
+
+/// `real_path`'s second way, for something that is there.
+fn plain_path(p: &Path) -> Option<PathBuf> {
+    let whole = std::path::absolute(p).ok()?;
+    if whole.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return None;
+    }
+    // (the top of a disk or share isn't a link, and may not be looked at by itself)
+    let clear = whole.ancestors().filter(|a| a.parent().is_some()).all(|a| std::fs::symlink_metadata(a).is_ok_and(|m| !m.file_type().is_symlink()));
+    clear.then_some(whole)
 }
 
 /// Give `from` the name `to` only when nothing has that name (AlreadyExists otherwise), in one step
@@ -594,8 +636,8 @@ fn project_of_move<'a>(from: &'a Path, to: &Path, root: Option<&'a Path>) -> Opt
 /// there) is really inside `project` once links are followed: a link or junction inside the
 /// project (a trash folder linked elsewhere) does not take a move out of it.
 fn really_inside(project: &Path, p: &Path) -> bool {
-    let Ok(top) = std::fs::canonicalize(project) else { return false };
-    p.ancestors().find(|a| a.symlink_metadata().is_ok()).and_then(|a| std::fs::canonicalize(a).ok()).is_some_and(|a| a.starts_with(&top))
+    let Ok(top) = real_path(project) else { return false };
+    p.ancestors().find(|a| a.symlink_metadata().is_ok()).and_then(|a| real_path(a).ok()).is_some_and(|a| a.starts_with(&top))
 }
 
 /// SI projects (Chem SI Assistant's folders): move a file or folder, such as a deleted compound
@@ -790,7 +832,7 @@ fn in_place(x: &Path) -> bool {
         return false;
     }
     // (the name compared without case: on Windows and macOS a folder made as "Trash" is "trash")
-    match (std::fs::canonicalize(x), std::fs::canonicalize(parent)) {
+    match (real_path(x), real_path(parent)) {
         (Ok(full), Ok(up)) => full.parent() == Some(up.as_path()) && full.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name)),
         _ => false,
     }
@@ -948,6 +990,46 @@ mod tests {
         assert!(matches!(rename_retrying_unless(&from, &to, || false), Some(Ok(()))));
         assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
         assert!(!from.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_save_tried_again_leaves_a_file_changed_meanwhile() {
+        let root = std::env::temp_dir().join(format!("ci-over-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (from, to) = (root.join("new"), root.join("a.cdxml"));
+        let held = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        // held once, by a program that only reads it: saved at the next try
+        std::fs::write(&from, "ours").unwrap();
+        std::fs::write(&to, "old").unwrap();
+        let tries = std::cell::Cell::new(0);
+        let once = || { tries.set(tries.get() + 1); if tries.get() == 1 { Err(held()) } else { std::fs::rename(&from, &to) } };
+        over_unchanged(&to, size_and_time(&to), once).unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "ours");
+        // held by one that writes it: its change stays, and the save says so
+        std::fs::write(&from, "ours again").unwrap();
+        let was = size_and_time(&to);
+        tries.set(0);
+        let writes = || { tries.set(tries.get() + 1); if tries.get() == 1 { std::fs::write(&to, "another program's").unwrap(); Err(held()) } else { std::fs::rename(&from, &to) } };
+        assert!(over_unchanged(&to, was, writes).unwrap_err().to_string().contains("another program changed the file"));
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "another program's");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_drive_that_cannot_say_where_a_folder_is_goes_by_its_path() {
+        let root = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("ci-plain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("project/trash")).unwrap();
+        // (plain_path is what real_path uses there: the same place, when nothing on the way is a link)
+        assert_eq!(plain_path(&root.join("project/./trash")).unwrap(), root.join("project/trash"));
+        assert!(plain_path(&root.join("project/../project/trash")).is_none());
+        assert!(plain_path(&root.join("not there")).is_none());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("project"), root.join("link")).unwrap();
+            assert!(plain_path(&root.join("link/trash")).is_none());
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
