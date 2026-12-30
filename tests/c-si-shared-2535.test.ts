@@ -16,6 +16,8 @@ import { Program, two } from './si-share-program';
 import * as closing from '../src/si/closing';
 import { ANSWER_MS, inTime } from '../src/keep/store';
 
+/** A molfile of one carbon. */
+const MOL = '\n  Test\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\nM  END\n';
 const text = (b: Uint8Array | undefined): string => new TextDecoder().decode(b);
 const checks = (u: Program): number => u.live.session.state.conflicts.filter((c) => c.kind === 'check' && c.state === 'open').length;
 /** Go on in another project file just saved to, as Save As does; `saved`: what the save had. */
@@ -226,6 +228,24 @@ describe('A shared project file', () => {
       for (const p of [...a.disk.files.keys()].filter((x) => x.startsWith(at))) await a.folder.writeBytes(p, enc(text(a.disk.files.get(p)) + '\n'));
       await a.live.save(); settle(cloud); await b.live.save(); settle(cloud); await a.live.sync();
       expect([field, checks(a)]).toEqual([field, 1]);
+    }
+  });
+
+  it('asks nothing about a field that someone only added, and asks once it is filled in or was emptied', async () => {
+    for (const [field, steps, open] of [['mp', [''], 0], ['hrms', [''], 0], ['nmr', [''], 0], ['mp', ['102–104'], 1], ['mp', ['102–104', ''], 1], ['mp', ['102–104', '', ' '], 1], ['mp', [' ', ''], 0]] as const) {
+      const { cloud, a, b } = await two(), id = (await a.project.addCompound(a.project.compound(C).sectionId, undefined, 'Test')).id;
+      await a.project.setStructure(a.project.compound(id), MOL); await a.live.save(); settle(cloud); await b.live.sync();
+      const c = b.project.compound(id), values = c.data.values as Record<string, unknown>;
+      for (const key of ['mp', 'hrms', 'nmr']) delete values[key];
+      c.data.fields = (c.data.fields as { key: string }[]).filter((x) => !['mp', 'hrms', 'nmr'].includes(x.key));
+      await b.project.saveCompound(c); await b.live.save(); settle(cloud); await a.live.sync();
+      // (added as Add Field adds it, with its ready-made choices)
+      await b.project.addField(c, { key: field });
+      for (const value of steps) { if (value || steps.length > 1) { values[field] = { value }; await b.project.saveCompound(c); } await b.live.save(); settle(cloud); }
+      expect(Object.keys(values)).toContain(field);
+      await a.project.setStructure(a.project.compound(id), MOL.replace(' C   0', ' N   0'));
+      await a.live.save(); settle(cloud); await a.live.sync();
+      expect([field, steps, checks(a)]).toEqual([field, steps, open]);
     }
   });
 
