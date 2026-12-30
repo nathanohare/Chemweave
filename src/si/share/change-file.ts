@@ -40,7 +40,7 @@ function hasHugeTables(entries: readonly Entry[]): boolean {
     let t = tables.get(r.item);
     if (!t) tables.set(r.item, t = { row: new Set(), col: new Set(), cells: new Set() });
     // (a row or column taken out again is none)
-    if (r.type === 'cell') { if (c.after !== null) t.cells.add(c.key); } else if (c.after === null) t[r.type].delete(r.part!); else t[r.type].add(r.part!);
+    if (r.type === 'cell') { if (c.after !== null) t.cells.add(c.key); else t.cells.delete(c.key); } else if (c.after === null) t[r.type].delete(r.part!); else t[r.type].add(r.part!);
   }
   return [...tables.values()].reduce((n, t) => n + Math.max(0, t.row.size * t.col.size - t.cells.size), 0) > MOST_UNSAID_CELLS;
 }

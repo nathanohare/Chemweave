@@ -63,6 +63,36 @@ describe('HRMS reports: the calculated m/z is never the Found value', () => {
   it('calculated headings of a table, whatever the word', async () => {
     for (const word of ['Theor.', 'Theoretical', 'Tgt', 'Target', 'Expected', 'Pred.', 'Computed', 'Required', 'Calcd']) for (const mass of ['m/z', 'Mass']) for (const [text, name] of layouts([`${word} ${mass}`, 'Intensity'], [c, '900'])) expect(await filled(text, name), JSON.stringify(text)).toBe('');
   });
+  it('"accurate mass" after a word for the calculated one, and "Exp." beside a measured one', async () => {
+    for (const text of [`Calcd for [M+H]+ accurate mass ${c}, found ${f}`, `Theoretical [M+H]+ accurate mass: ${c}\nFound: ${f}`, `Calcd exact mass ${c}; found accurate mass ${f}`, `Found exact mass: ${f}`, `Exp. m/z ${c}, obs. m/z ${f}`]) expect(await filled(`${text}\n`), text).toBe(f);
+    for (const text of [`Calculated (accurate mass): ${c}`, `Calculated: accurate m/z ${c}`, `Calcd monoisotopic accurate mass ${c}`, 'Exact m/z: 166.0868', 'Exact m/z,Formula\n166.0868,C9H12NO2']) expect(await filled(`${text}\n`, text.includes(',') ? 'a.csv' : 'a.txt'), text).toBe('');
+    for (const [a, b] of [['Exp. m/z', 'Obs. m/z'], ['Exp. Mass', 'Meas. Mass'], ['Calculated accurate m/z', 'Measured accurate m/z'], ['Calc. m/z', 'Measured accurate m/z'], ['Monoisotopic mass', 'Exp. exact mass'], ['Ref. m/z', 'm/z'], ['Simulated m/z', 'm/z']]) for (const [text, name] of layouts([a, b], [c, f])) expect(await filled(text, name), JSON.stringify(text)).toBe(f);
+  });
+  it('a simulated isotope pattern is no list of measured peaks', async () => {
+    expect(await filled(`Isotope pattern for C9H12NO2+\nm/z    Abundance\n${c}    100.0\n167.0896    10.2\n`)).toBe('');
+    for (const head of ['Simulated m/z', 'Ref. m/z']) expect(await filled(`${head},Rel. Intensity\n${c},100\n167.0896,10.2\n`, 'a.csv'), head).toBe('');
+  });
+  it('ordinary peak lists fill in a value equal to the calculated one', async () => {
+    for (const [text, name] of [[`${c}    900\n167.0896    90\n`, 'a.txt'], [`${c},1.2E6\n167.0896,1.2E5\n`, 'a.csv'], [`m/z;I\n${c};900\n`, 'a.csv'], [`Mass    RA\n${c}    100\n`, 'a.txt'], [`m/z    Rel. Int.\n${c}    100\n`, 'a.txt'], [`m/z    %\n${c}    100\n`, 'a.txt'], [`m/z,Formula,ppm\n${c},C9H12NO2,0.2\n`, 'a.csv']]) expect(await filled(text, name), JSON.stringify(text)).toBe(c);
+    // (a value written with a 0 at its end is not one with fewer decimals)
+    expect(await filled('[M+H]+ 166.0860\n')).toBe('166.0860');
+  });
+  it('a second column of nearly equal masses with more to its name does not hide the "m/z"', async () => {
+    for (const other of ['Centroid', 'Lock Mass', 'Calibrated m/z', 'Average m/z', 'm/z_min']) expect(await filled(`m/z,${other},Intensity\n${f},166.0899,900\n`, 'a.csv'), other).toBe(f);
+    expect(await filled(`Precursor m/z,m/z,Intensity\n166.0899,${f},900\n`, 'a.csv')).toBe(f);
+    expect(await filled(`Peaks: ${f} (100), 166.0990 (12)\n`)).toBe(f);
+    expect(await filled(`Exp    Exact m/z    Intensity\n1    ${f}    900\n`)).toBe(f);
+  });
+  it('many masses on a line or in two sheets take no longer than before', async () => {
+    const from = performance.now(), many = Array.from({ length: 20_000 }, (_, i) => (100 + i / 50).toFixed(4));
+    await readReport(bytes(many.join(' ')), 'a.txt');
+    expect(performance.now() - from).toBeLessThan(2000);
+  });
+  it('a typed value is not said to differ from one that may be the calculated one', async () => {
+    const m = chooseMatch([await readReport(bytes(`${c}    ${f}\n`), 'a.txt')], peaks, 10)!;
+    expect(m.unsure).toBe(true);
+    expect(differsMessage({ found: '166.0950' }, m, 10)).toBe('');
+  });
   it('a value filled in before that was known stays, with a warning', async () => {
     const m = chooseMatch([await readReport(bytes(`Ref. ion    Ion\n${c}    ${f}\n`), 'a.txt')], peaks, 10)!;
     const value: Record<string, unknown> = { found: m.mz.toFixed(4), found_from: { file: m.file, mz: m.mz, measured: false } };
@@ -85,7 +115,7 @@ describe('Import SI', () => {
   it('a labeled permanent cation keeps its ion', () => {
     // choline C5H14NO+ 104.1070 with nine D for H (2.01410178, NIST): 113.1635
     const choline = 'C5H5D9NO+ 113.1635; found 113.1639';
-    for (const name of ['Choline chloride-d9', 'Deuterium-labelled choline chloride', 'Deuterium-labeled acetylcholine bromide']) expect(ion(name, choline), name).toBe('[M]+');
+    for (const name of ['Choline chloride-d9', 'Choline chloride-trimethyl-d9', 'Choline chloride-1,1,2,2-d4', 'Choline chloride-d9 (99% D)', 'Choline iodide-13C', 'Trimethylselenium iodide', 'Deuterium-labelled choline chloride', 'Deuterium-labeled acetylcholine bromide']) expect(ion(name, choline), name).toBe('[M]+');
     expect(ion('Deuterium-labeled phosphocholine')).toBe('[M+H]+');
     expect(ion('Deuterium-labeled benzoyl chloride')).toBe('[M+H]+');
   });
@@ -142,13 +172,15 @@ describe('spectra read from their files', () => {
     const vars = { mass_values: [100.5, 200.5], intensity_values: [100, 300] };
     const good = readNetcdf(netcdf({ ...vars, scan_index: [0], point_count: [2] })), bad = readNetcdf(netcdf({ ...vars, scan_index: [0, NaN], point_count: [2, 2] }));
     expect(bad.intensity).toEqual(good.intensity);
+    // (nor does one that starts where another did)
+    expect(readNetcdf(netcdf({ ...vars, scan_index: [0, 0], point_count: [2, 2] })).intensity).toEqual(good.intensity);
   });
   it('netCDF: a damaged file whose scans name the same points over and over is refused', () => {
     const mz = Array.from({ length: 3000 }, (_, i) => 100 + i / 10), inten = mz.map(() => 1);
     const from = performance.now();
     // (no counts, and every other start past the end; and few masses with many intensities)
     const starts = Array.from({ length: 3000 }, (_, i) => (i % 2 ? Infinity : 0));
-    expect(() => readNetcdf(netcdf({ mass_values: mz, intensity_values: inten, scan_index: starts }))).toThrow(/damaged/);
+    expect(Math.max(...readNetcdf(netcdf({ mass_values: mz, intensity_values: inten, scan_index: starts })).intensity)).toBe(1);
     const few = readNetcdf(netcdf({ mass_values: [100.5], intensity_values: inten, scan_index: Array(2).fill(0), point_count: Array(2).fill(3000) }));
     expect(few.mz).toEqual([100.5]);
     expect(() => readNetcdf(netcdf({ mass_values: [100.5], intensity_values: inten, scan_index: Array(3000).fill(0), point_count: Array(3000).fill(3000) }))).toThrow(/damaged/);
@@ -168,7 +200,10 @@ describe('yields with something else in brackets', () => {
   };
   const view: SiView = { title: 'SI', targets: [{ key: '2a', kind: 'compound', label: '2a', caption: '', mark: '' }], pages: new Map(), data: new Map<string, SiData>([['2a', { yield: '82' }]]) };
   const found = (value: string) => checkAgainstSi(table(value), view).filter((x) => x.what === 'yield');
+  const put = (value: string): string | null => { const t = table(value), x = found(value)[0], got = x?.at ? useSiValue(t, x) : null, o = got && Object.values(got.objects).find((y) => y.kind === 'table'); return o?.kind === 'table' ? o.table.rows[1][1].runs.map((r) => r.text).join('') : null; };
   it('Use SI Value never takes the place of an ee named before its bracket', () => {
+    expect(put('n.d. (24 h) (95% isolated yield)')).toBe('n.d. (24 h) (82% isolated yield)');
+    expect(put('n.d. (95,5%)')).toBe('n.d. (82%)');
     for (const value of ['n.d.; ee (95%)', 'n.d., ee: (95%)', 'trace; conv. (95%)']) { const t = table(value), x = found(value)[0]; expect(x ? useSiValue(t, x) : null, value).toBeNull(); }
   });
   it('a different yield is flagged after another bracket, with a decimal comma, or with "ca."', () => {
@@ -176,7 +211,8 @@ describe('yields with something else in brackets', () => {
     for (const value of ['n.d. (24 h) (82% isolated yield)', 'n.d. (24 h) (95% ee)', 'n.d. (82,0% isolated yield)']) expect(found(value), value).toEqual([]);
   });
   it('Manuscript Check reads no time or ee in brackets as the yield', () => {
+    for (const words of ['single diastereomer (95%)', 'combined diastereomers (95%)', 'mixture of regioisomers (95%)', 'major regioisomer (95%, 2 steps)']) { expect(rowFields({ 'Yield (%)': words }).yield, words).toBe('95'); expect(found(words), words).toHaveLength(1); }
     const read = (v: string) => rowFields({ 'Yield (%)': v }).yield;
-    expect(['n.d. (24 h)', 'trace (95% ee)', 'quant. (95% ee)', 'n.d. (95%)', 'n.d. (24 h) (95% isolated yield)', '85 (24 h)', '85 (92 brsm)'].map(read)).toEqual(['n.d.', 'trace', 'quant.', '95', '95', '85', '85']);
+    expect(['n.d. (24 h)', 'trace (95% ee)', 'quant. (95% ee)', 'n.d. (95%)', 'n.d. (24 h) (95% isolated yield)', '85 (24 h)', '85 (92 brsm)', 'n.d.; ee (95%)', 'n.d. (95%, 24 h)', 'n.d. (rt, 24 h; 95% NMR yield)'].map(read)).toEqual(['n.d.', 'trace', 'quant.', '95', '95', '85', '85', 'n.d.', '95', '95']);
   });
 });

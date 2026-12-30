@@ -6227,6 +6227,7 @@ export class SiMode {
         const found = parseNumber(partText(value.found));
         if (found === null && m.unsure) text = `The report ${m.file} gives ${m.mz.toFixed(4)}, but it may be the calculated value: nothing there says that it was measured. Type the measured value.`;
         else if (found === null) text = `The reports give ${m.mz.toFixed(4)} (${m.file}).`;
+        else if (m.unsure) text = `Your value; the report ${m.file} gives ${m.mz.toFixed(4)}, which may be the calculated value.`;
         else text = Math.abs(((found - m.mz) / m.mz) * 1e6) > tol ? `Your value is kept; the report ${m.file} gives ${m.mz.toFixed(4)}.` : `Your value; the report ${m.file} gives ${m.mz.toFixed(4)}.`;
       }
       note.textContent = text;

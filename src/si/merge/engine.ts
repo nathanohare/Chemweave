@@ -293,7 +293,11 @@ const spelledOut = new WeakMap<Items, number>();
 /** The project's own files have these tables, each cell written out: whatever is in them is never too large. */
 export function allowTables(s: State, items: Items): void {
   let n = 0;
-  for (const it of items.values()) if (it.kind === 'rows') n += it.value.length;
+  // (its cells are counted, not its letters; a text too short for many has none to count)
+  for (const it of items.values()) if (it.kind === 'rows' && it.value.length > MOST_UNSAID_CELLS) {
+    const { rows } = jsonValue(it.value).holder as { rows?: unknown };
+    if (Array.isArray(rows)) for (const r of rows as unknown[]) if (Array.isArray(r)) n += r.length;
+  }
   if (n > (spelledOut.get(s.start) ?? 0)) spelledOut.set(s.start, n);
 }
 
@@ -943,11 +947,12 @@ export class View {
   /** A table's rows and columns, and its cells as they fit together. */
   grid(item: string, p: Partial<Record<Reg['type'], string[]>> = this.s.file(regOf(item)!.file)?.parts.get(item) ?? {}): { rows: string[]; cols: string[]; cells: string[][] } {
     const rows = this.there(p.row), cols = this.there(p.col);
-    this.#unsaid.set(item, Math.max(0, rows.length * cols.length - (p.cell?.length ?? 0)));
+    const size = rows.length * cols.length;
+    // (cells that were deleted again say nothing: looked at only where there are many)
+    this.#unsaid.set(item, Math.max(0, size - (size > MOST_UNSAID_CELLS / 10 ? (p.cell ?? []).filter((k) => this.val(k) !== null) : p.cell ?? []).length));
     let unsaid = 0;
     for (const n of this.#unsaid.values()) unsaid += n;
-    // (a cell written out is two characters at the least)
-    if (unsaid > MOST_UNSAID_CELLS + (spelledOut.get(this.s.start) ?? 0) / 2) throw new TooLargeError('The project’s tables are too large to put together.');
+    if (unsaid > MOST_UNSAID_CELLS + (spelledOut.get(this.s.start) ?? 0)) throw new TooLargeError('The project’s tables are too large to put together.');
     const cells = rows.map((r) => cols.map((c) => this.val(`${item}@x/${regOf(r)!.part}/${regOf(c)!.part}`) ?? BLANK));
     fit(cells);
     return { rows, cols, cells };

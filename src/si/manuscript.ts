@@ -831,8 +831,9 @@ function valueAt(cell: TableCell, c: Ctx, col: Col, table: number, row: number, 
   if (col !== 'yield' || cell.runs.some((r) => r.obj !== undefined)) return undefined;
   const text = textOf(cell.runs, c);
   // (with its sign and % sign: the SI's value comes with its own sign, or is "quant.")
-  const m = /(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?/.exec(text);
-  if (!m || /\d/.test(text.slice(m.index + m[0].length)) || noYield(text, m.index, m.index + m[0].length)) return undefined;
+  // (of "n.d. (24 h) (95% isolated yield)" the second, as nothing else there is a yield; a cell with a number before its brackets has only that)
+  const all = [...text.matchAll(CELL_NUMBER)], own = all.filter((x) => !noYield(text, x.index, x.index + x[0].length)), m = own[0];
+  if (!m || own.length > 1 || (all.length > 1 && /\d/.test(text.replace(/[([][^)\]]*[)\]]/g, ' ')))) return undefined;
   return { table, row, col: column, start: m.index, end: m.index + m[0].length };
 }
 
@@ -905,7 +906,7 @@ export function useSiValue(t: DocText, f: SiFinding): DocText | null {
   if (noYield(cellText, at.start, at.end)) return null;
   // (the text the check recorded may hold more than the value at this place: "quant. (99%)" has the place of 99%, so the value there is one of those it recorded, not only its first)
   const was = yieldValues(f.manuscript);
-  if (!/^(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?$/.test(here) || (was.length > 0 && !was.includes(yieldValues(here)[0]))) return null;
+  if (!/^(?:[<>≥≤]\s*)?\d+(?:[.,]\d+)?(?:\s*%)?$/.test(here) || (was.length > 0 && !was.includes(yieldValues(here)[0]))) return null;
   // (the cell's % sign kept after a number; "quant." takes its place)
   const pct = /\s*%$/.exec(here)?.[0] ?? '';
   const value = found === 'quant.' ? found : found + pct;
