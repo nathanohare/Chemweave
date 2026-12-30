@@ -22,6 +22,7 @@ import { ISOLATED_ONLY, headerField, isQuant, isRacemic, parseValues, yieldKinds
 import { notAfter } from '../regex-behind';
 import { oneSpace } from '../text/space-runs';
 import { letterId } from '../chem/compound-numbers';
+import { paraCount } from '../text/paragraphs';
 
 /** What the manuscript needs from the SI: its targets (compounds and labels) and the page each is on. */
 export interface SiView {
@@ -604,7 +605,7 @@ function objectParas(runs: readonly TextRun[]): Map<number, number> {
   let para = 0;
   for (const r of runs) {
     if (r.obj !== undefined) out.set(r.obj, para);
-    for (const ch of r.text) if (ch === '\n') para++;
+    para += paraCount(r.text) - 1;
   }
   return out;
 }
