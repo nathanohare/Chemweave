@@ -65,6 +65,24 @@ describe('a Smart Scheme in rows', () => {
     expect(three.doc.arrows.get(wrap.id)!.tail).toEqual(tail);
   });
 
+  it('takes the arrow along with a species drawn at the start of a row', () => {
+    const doc = new Doc(), m = plainMeasure(doc), s = sel();
+    let id = 0;
+    doc.edit('make', () => {
+      const caps = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => doc.addCaption({ x: (i % 3) * 120, y: Math.floor(i / 3) * 100, runs: [{ text: `S${i + 1}` }], justify: 'center' }));
+      for (const c of caps) s.captions.add(c.id);
+      for (let i = 0; i < 8; i++) {
+        const a = caps[i], b = caps[i + 1], over = b.x > a.x;
+        s.arrows.add(doc.addArrow({ ...look, tail: over ? { x: a.x + 35, y: a.y } : { x: a.x - 20, y: a.y + 20 }, head: over ? { x: b.x - 35, y: b.y } : { x: b.x + 20, y: b.y - 20 }, step: { reactants: ['c' + a.id], products: ['c' + b.id], above: [], below: [], manual: true } }).id);
+      }
+      id = makeSmart(doc, m, s, { layout: 'rows', perRow: 2 })!;
+    });
+    doc.beforeCommit = (before) => refitSmart(doc, before, m);
+    const read = readSmart(doc, m, id)!, arrow = read.links[6].arrow, y = arrow.tail.y;
+    drag(doc, read.slots[6].caption!, 0, 60);
+    expect(doc.arrows.get(arrow.id)!.tail.y - y).toBeGreaterThan(30);
+  });
+
   it('still runs the other arrows between their species', () => {
     const { doc, m, id } = rows(), read = readSmart(doc, m, id)!, second = read.links[1].arrow, was = { ...second.head };
     drag(doc, read.slots[2].caption!, 30, 0);
@@ -185,6 +203,28 @@ describe('a wedge drawn at the S=O or P=O of a chair or boat', () => {
         expect(smiles(doc), `${smi} ${shape} ${mark} ${which} ${next}`).toBe(given);
       }
     }
+  });
+});
+
+describe('a chair whose P has two wedges that disagree', () => {
+  it('keeps the one on its group through Flipped Chair', async () => {
+    const RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(), doc = new Doc();
+    const smiles = (): string => { const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys()).molblock); try { return m.get_smiles(); } finally { m.delete(); } };
+    const m = RDKit.get_mol('O=P1(C=O)CCCCC1C');
+    m.set_new_coords(true);
+    doc.bulk(() => addMolfile(doc, m.get_molblock(), 200, 200));
+    m.delete();
+    const p = [...doc.atoms.values()].find((a) => a.z === 15)!.id;
+    const turn = (step: RingStep) => doc.edit('Ring', () => { const v = viewRingOf(doc, [p]); if (!('ring' in v)) throw new Error(v.why); stepRing(doc, v.ring, step); });
+    turn('chair');
+    const v = viewRingOf(doc, [p]), ring = new Set('ring' in v ? v.ring.ring : []);
+    const at = [...doc.adj.get(p)!].map((id) => doc.bonds.get(id)!).filter((b) => b.order === 1), far = (b: (typeof at)[number]) => (b.a1 === p ? b.a2 : b.a1);
+    const mark = (b: (typeof at)[number], display: 'wedge' | 'hashWedge') => doc.edit('Wedge', () => doc.updateBond(b.id, { display, a1: p, a2: far(b) }));
+    mark(at.find((b) => ring.has(far(b)) && doc.degree(far(b)) === 3)!, 'hashWedge');
+    mark(at.find((b) => !ring.has(far(b)))!, 'wedge');
+    const given = smiles();
+    expect(given).toMatch(/P@/);
+    for (const step of ['flip', 'flat'] as RingStep[]) { turn(step); expect(smiles(), step).toBe(given); }
   });
 });
 

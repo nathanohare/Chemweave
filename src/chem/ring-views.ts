@@ -374,7 +374,7 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
       for (const x of here) {
         const b = doc.bonds.get(x.bond)!;
         if (unknownFrom(doc, b, vr.ring[i])) { out.set(x.first, 0); continue; }
-        // (nor that of a ring S=O the shape was given with none, unless a wedge drawn on a ring bond since says it)
+        // (nor that of a ring S=O, or of a vinyl or acyl group, the shape was given with none, unless a wedge drawn on a ring bond since says it)
         if (unsaid(doc, b, vr.ring[i])) { out.set(x.first, (saidSince(doc, vr.ring[i], here) * (out.get(x.first) ?? 0)) as Face); continue; }
         // a group starting with a double bond (vinyl, acyl, carboxyl), whose place the chair took
         // with no face given, given its face by a wedge drawn on its bond since: the wedge says the
@@ -440,10 +440,13 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
  * gives the hand those places show (1) or the other one (−1); 0 with no such wedge, or one that can't be read.
  */
 function saidSince(doc: Doc, at: number, here: ViewRing['subs']): 1 | -1 | 0 {
-  const own = here.map((x) => x.bond);
-  if (own.some((id) => unknownFrom(doc, doc.bonds.get(id)!, at))) return 0;
-  const b = (doc.adj.get(at) ?? []).map((id) => doc.bonds.get(id)!).find((x) => !own.includes(x.id) && wedgeFrom(doc, x, at) !== 0);
-  if (!b) return 0;
+  // (nor where a group's own bond says it, or says it is not known)
+  const own = here.map((x) => doc.bonds.get(x.bond)!);
+  if (own.some((b) => unknownFrom(doc, b, at) || wedgeFrom(doc, b, at) !== 0)) return 0;
+  const along = (doc.adj.get(at) ?? []).map((id) => doc.bonds.get(id)!).filter((x) => !own.includes(x) && wedgeFrom(doc, x, at) !== 0);
+  // (one on each ring bond may say two things)
+  if (along.length !== 1) return 0;
+  const b = along[0];
   const drawnAs = drawnHand(doc, at, b.id, wedgeFrom(doc, b, at) > 0), deep = depthHand(doc, at);
   return !drawnAs || !deep ? 0 : drawnAs === deep ? 1 : -1;
 }

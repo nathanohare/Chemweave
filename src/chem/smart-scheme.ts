@@ -1936,8 +1936,8 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
   // an arc keeps its bend: its ends move to the boxes' edges facing each other
   const fwd = r.headStyle !== 'none' || r.tailStyle === 'none';
   const start = fwd ? r.tail : r.head, end = fwd ? r.head : r.tail;
-  // (where it does come from there, left of the species before last, and was not run by hand from the last one)
-  const edge = rowStart && !curved && end.x > start.x && start.x < mid(read.slots[l.from - 1].box).x;
+  // (where it does come from there, left of every other species: not one run from the last one, nor from a species that itself starts a row)
+  const edge = rowStart && !curved && end.x > start.x && read.slots.every((x, i) => i === l.from || i === l.to || start.x < mid(x.box).x);
   if (edge && !slotTouched(b, before)) return;
   const tail = edge ? { ...start } : leave(pa, pb, a.box, gap), head = leave(pb, edge ? start : pa, b.box, gap);
   const was = arrowMid(r);
