@@ -275,6 +275,13 @@ export class DocBuilder {
     if (p && marks.length) p.marks = [...(p.marks ?? []), ...marks];
   }
 
+  /** Index entries and marked citations of `from` (ParaStyle.xe and ta) added to the paragraph at `at`. */
+  addListed(at: number, from: ParaStyle): void {
+    const p = this.paras[at];
+    if (p && from.xe) p.xe = [...(p.xe ?? []), ...from.xe];
+    if (p && from.ta) p.ta = [...(p.ta ?? []), ...from.ta];
+  }
+
   /** A table as a paragraph of its own. */
   table(o: Extract<DocObject, { kind: 'table' }>, ps: ParaStyle = {}, look: rt.RunStyle = {}): number {
     if (this.open) this.endPara({});

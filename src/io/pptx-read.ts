@@ -25,7 +25,7 @@ import { PPT_STYLE_IDS, slideCellLook, themeStyleColor, unstyledRuns } from '../
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
-import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
+import { BULLETS, autoNumLabel, ListCounter, WINGDINGS_SIGNS } from '../text/paragraphs';
 import { partKey, PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf, isMadeAlt } from './ooxml';
 import { contentsAlt } from '../accessibility';
 import { PartRefused } from './xml';
@@ -113,6 +113,8 @@ interface PartRead {
   look?: string; lookNow?: string;
   /** A picture was put in another's place since (pictureReplaced). */
   repictured?: boolean;
+  /** Other theme colors were chosen since, and the slide uses one of them. */
+  recolored?: boolean;
 }
 
 /**
@@ -959,7 +961,12 @@ class Reader {
       } catch { /* use PowerPoint's master */ }
     }
     const rels = this.r.rels(main);
-    const slidePaths = kids(kid(root, 'sldIdLst'), 'sldId').map((s) => rels.get(rAttr(s, 'id') ?? '')).map((r) => (r?.external ? undefined : r?.target)).filter((p): p is string => !!p && this.r.has(p) && this.mayReadAgain(p));
+    // (each slide read, with its entry in the list: one left out, as a slide listed too many times is, has no place in a section either)
+    const listed = kids(kid(root, 'sldIdLst'), 'sldId').flatMap((s) => {
+      const r = rels.get(rAttr(s, 'id') ?? '');
+      return r?.target && !r.external && this.r.has(r.target) && this.mayReadAgain(r.target) ? [{ path: r.target, id: s.getAttribute('id') ?? '' }] : [];
+    });
+    const slidePaths = listed.map((x) => x.path);
     const missing = kids(kid(root, 'sldIdLst'), 'sldId').map((s) => rels.get(rAttr(s, 'id') ?? '')).filter((r) => !r?.external && (!r?.target || !this.r.has(r.target))).length;
     // (one whose entry leads out of the file is not missing from it)
     const away = kids(kid(root, 'sldIdLst'), 'sldId').filter((s) => rels.get(rAttr(s, 'id') ?? '')?.external).length;
@@ -1013,9 +1020,8 @@ class Reader {
     slides = joined.slides;
     const place = (k: number) => (k < 0 ? k : joined.place[k] ?? k);
     placeSlideLinks(slides, new Map([...this.slideIds].map(([id, k]) => [id, place(k)])), place);
-    // the slides' ids in the file (as PowerPoint's sections name them)
-    const sldIds = kids(kid(root, 'sldIdLst'), 'sldId').filter((x) => { const r = rels.get(rAttr(x, 'id') ?? ''); return !!r?.target && !r.external && this.r.has(r.target); }).map((x) => x.getAttribute('id') ?? '');
-    let sections = readSections(root, sldIds);
+    // (PowerPoint's sections name the slides by their ids in the file)
+    let sections = readSections(root, listed.map((x) => x.id));
     if (sections && joined.edited + joined.joined > 0) {
       // the sections count the canvases' slides as one each
       let at = 0;
@@ -2098,7 +2104,7 @@ class Reader {
     }, undefined, legacy), () => this.warnings.add(DAMAGED_WARNING), (id) => {
       const t = this.r.rels(path).get(id)?.target;
       return t ? this.r.hash(t) : null;
-    });
+    }, (name) => themeColorHex(this.theme.colors, name, this.clrMap));
     if (tags[TAG.slideId]) this.slideIds.set(Number(tags[TAG.slideId]), this.slidePaths.indexOf(path));
     doc.style = { ...this.masterOut.drawing };
     // a slide saved here: read with ids of its own, each thing given the id it was saved with
@@ -5984,7 +5990,7 @@ function cleanMaster(given: Record<string, unknown>): boolean {
 const DAMAGED_WARNING = 'Some charts, tables, text or canvas slides saved in this file are damaged, so they came in as PowerPoint shows them.';
 
 /** A slide's mark as a keyframe's slide (its tags), with the print of what it holds now. */
-function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: (legacy: boolean) => string, damaged: () => void, picture: (id: string) => string | null): PartRead | null {
+function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: (legacy: boolean) => string, damaged: () => void, picture: (id: string) => string | null, themeColor: (name: string) => string | null): PartRead | null {
   if (!tag) return null;
   try {
     const o = JSON.parse(tag) as Partial<PartRead>;
@@ -6005,7 +6011,9 @@ function readPart(tag: string | undefined, keep: string | undefined, tree: Eleme
       }
     }
     const look = typeof o.look === 'string' ? { look: o.look, lookNow: lookNow(!o.look.startsWith('v2.')) } : {};
-    return { uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree, !o.print.startsWith('v2.')) : '', ...look, ...(tree && pictureReplaced(tree, (o as { pics?: unknown }).pics, picture) ? { repictured: true } : {}), ...(k ? { keep: k } : {}) };
+    const theme = (o as { theme?: unknown }).theme;
+    const recolored = !!theme && typeof theme === 'object' && Object.entries(theme).some(([name, was]) => { const now = themeColor(name); return typeof was === 'string' && now !== null && now.toLowerCase() !== was; });
+    return { ...(recolored ? { recolored } : {}), uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree, !o.print.startsWith('v2.')) : '', ...look, ...(tree && pictureReplaced(tree, (o as { pics?: unknown }).pics, picture) ? { repictured: true } : {}), ...(k ? { keep: k } : {}) };
   } catch {
     return null;
   }
@@ -6029,7 +6037,7 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
     while (j < slides.length && parts[j]?.uid === first.uid && !parts[j]?.keep) j++;
     const run = parts.slice(i, j) as PartRead[];
     // (its background, transition or Hide Slide changed counts too, in files that print them: coordinators #710)
-    const changed = run.length !== first.count || run.some((p, k) => p.index !== k || p.print !== p.now || (p.look !== undefined && p.look !== p.lookNow) || p.repictured)
+    const changed = run.length !== first.count || run.some((p, k) => p.index !== k || p.print !== p.now || (p.look !== undefined && p.look !== p.lookNow) || p.repictured || p.recolored)
       // (only the first keyframe's slide is saved with notes: any on a later one were put there in PowerPoint)
       || slides.slice(i + 1, j).some((s) => !!s.notes || !!s.notesKept?.shapes?.length);
     if (changed) edited++;
@@ -6217,12 +6225,12 @@ function poseNew(doc: Doc, mark: number, box: Rect & { rot: number; flipH: boole
  * A bullet as text: the character, or for a symbol font's (Wingdings, Symbol) the character it
  * shows there; empty for one with no such character.
  */
-const signOf = (signs: Record<string, string>, ch: string): string => (Object.hasOwn(signs, ch) ? signs[ch] : '');
+const signOf = (signs: Readonly<Record<string, string>>, ch: string): string => (Object.hasOwn(signs, ch) ? signs[ch] : '');
 function bulletChar(ch: string, font: string): string {
   if (!ch) return '';
   // (symbol fonts' characters may be written in the private use area, at F000 on)
   const c = ch.codePointAt(0)! >= 0xf000 && ch.codePointAt(0)! <= 0xf0ff ? String.fromCodePoint(ch.codePointAt(0)! - 0xf000) : ch;
-  if (/^wingdings$/i.test(font)) return signOf({ '§': '■', n: '■', l: '●', q: '❑', v: '❖', Ø: '➢', ü: '✓', þ: '☑', è: '➔', w: '◆', u: '◆', o: '□' }, c);
+  if (/^wingdings$/i.test(font)) return signOf(WINGDINGS_SIGNS, c);
   if (/^symbol$/i.test(font)) return signOf({ '·': '•', '-': '–', '®': '→', '¨': '♦', 'Þ': '⇒' }, c);
   if (/^(wingdings 2|wingdings 3|webdings|marlett)$/i.test(font)) return '';
   if (/^courier new$/i.test(font) && c === 'o') return '○';
