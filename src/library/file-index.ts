@@ -80,8 +80,20 @@ const CONTAINS_BATCH = 500;
 /** Atoms remembered for each structure (enough to select it; a polymer drawn huge is cut). */
 const MAX_ATOMS = 400;
 
+/** Is this a place in a file as the index keeps them? */
+function soundSpot(s: Spot | null | undefined): boolean {
+  const whole = (...n: unknown[]) => n.every((x) => Number.isInteger(x));
+  switch (s?.kind) {
+    case 'drawing': return true;
+    case 'slide': return whole(s.slide) && (s.first === undefined || whole(s.first));
+    case 'figure': return whole(s.object, s.n);
+    case 'cell': return whole(s.sheet, s.row, s.col) && typeof s.sheetName === 'string';
+    default: return false;
+  }
+}
+
 /** Is this a structure as the index keeps them, not one of a damaged index? */
-const soundStructure = (s: IndexedStructure | null | undefined): boolean => !!s && !!s.spot && Array.isArray(s.atoms) && (s.smiles === null || typeof s.smiles === 'string')
+const soundStructure = (s: IndexedStructure | null | undefined): boolean => !!s && soundSpot(s.spot) && Array.isArray(s.atoms) && s.atoms.every((x) => Number.isInteger(x)) && (s.smiles === null || typeof s.smiles === 'string')
   && [s.label, s.isomer, s.unit, s.parts].every((t) => t === undefined || typeof t === 'string');
 
 export function parseIndex(text: string | null): FileIndex {
@@ -91,7 +103,7 @@ export function parseIndex(text: string | null): FileIndex {
     if (!raw || typeof raw !== 'object' || !raw.files || typeof raw.files !== 'object' || raw.version !== INDEX_VERSION) return emptyIndex();
     const files: Record<string, IndexedFile> = {};
     for (const [p, f] of Object.entries(raw.files)) {
-      if (f && typeof f.size === 'number' && typeof f.modified === 'number' && Array.isArray(f.structures) && f.structures.every(soundStructure)) files[p] = f;
+      if (f && typeof f.size === 'number' && typeof f.modified === 'number' && Array.isArray(f.structures) && f.structures.every(soundStructure) && (f.read === undefined || typeof f.read === 'number') && (f.error === undefined || typeof f.error === 'string')) files[p] = f;
     }
     return { version: INDEX_VERSION, files };
   } catch {
