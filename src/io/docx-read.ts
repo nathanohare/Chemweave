@@ -240,6 +240,7 @@ const WARN = {
   drawingOriginalDamaged: 'The picture some drawings were made from is damaged in this file, so those drawings came in without it.',
   drawingOriginal: 'Some drawings made from a picture are shown many times in this file. Their last copies came in without the picture they were made from.',
   drawingChanged: 'Some structures were changed in Word (Change Picture) or copied in from another file, so they came in as pictures.',
+  drawingUnsure: 'Some structures may have been changed in Word (Change Picture). Their pictures could not be read, so they came in as they were before that: check them.',
   diagramChanged: 'Some diagrams were changed in Word (a shape\'s fill, outline or geometry, or a shape added or taken out), so they came in as text boxes and shapes, as Word has them.',
   mirrored: 'Some structures are flipped in Word, so they are shown mirrored, as Word shows them: where one is chiral, the picture shows the other enantiomer of the structure it holds.',
   drawingCrop: 'Cropping and color changes made in Word to some structures aren\'t shown here (the structures stay editable). They are saved back to Word while those structures are unchanged.',
@@ -822,11 +823,13 @@ class DocxReader {
     this.main = pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
     this.part = this.main;
     // (its list of parts and links is damaged: the text is read without the links and pictures, with the styles, settings, notes and comments found by the names Word gives them)
+    // (one that lists nothing where such parts are there, or that is not there itself, is damaged too)
     let damaged = false;
-    try { pkg.rels(this.main); } catch {
-      damaged = true;
-      const dir = this.main.slice(0, this.main.lastIndexOf('/') + 1);
-      pkg.relsAre(this.main, USUAL_PARTS.map(([type, name]) => [type, dir + name]));
+    const dir = this.main.slice(0, this.main.lastIndexOf('/') + 1), usual = USUAL_PARTS.map(([type, name]): [string, string] => [type, dir + name]);
+    try { damaged = !pkg.rels(this.main).size && usual.some(([, path]) => pkg.has(path)); } catch { damaged = true; }
+    if (damaged) {
+      this.listLost = true;
+      pkg.relsAre(this.main, usual);
       this.warn('damagedLinks');
     }
     const doc = this.textPart(pkg.xml(this.main));
@@ -4967,6 +4970,11 @@ class DocxReader {
     return { ...(cropped ? { crop } : {}), ...(fx ? { fx } : {}), w: m.w, h: m.h };
   }
 
+  /** Whether the document's list of its parts and links could not be read (relsAre). */
+  private listLost = false;
+  /** The prints of the file's pictures, once they are needed. */
+  private mediaPrints: Set<string | null> | null = null;
+
   private isOurDrawing(m: DocxModel['drawings'][number], pic: Element | null, descr: string, group: Element | null = null): boolean {
     if (m.png === undefined && m.alt === undefined && m.svg === undefined) return true;
     // a diagram written as a group of its shapes (Word reads that, not the picture): ours while the
@@ -4984,6 +4992,13 @@ class DocxReader {
         if (want.some((n, i) => !sameShapeLook(n, have[i]))) return false;
         if (want.every((n, i) => n === have[i])) return true;
       }
+    }
+    // (which picture is shown isn't known without the document's list of parts: ours while the file still has the one written with it, as
+    // Word takes out a picture that was replaced; else the structure is still read, as no picture could be, and it is said)
+    if (this.listLost && pic) {
+      this.mediaPrints ??= new Set(this.pkg.names().filter((n) => n.includes('/media/')).map((n) => this.pkg.hash(n)));
+      if (![m.png, m.svg].some((print) => print !== undefined && this.mediaPrints!.has(print))) this.warn('drawingUnsure');
+      return true;
     }
     const blip = kid(pic, 'blipFill', 'blip');
     const path = this.relTarget(rAttr(blip, 'embed'));

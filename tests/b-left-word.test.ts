@@ -4,7 +4,7 @@
 // with changes tracked, a table in an OpenDocument header, and form fields in the cell of a deleted table.
 // no source needed: no chemistry values
 
-import { strToU8, zipSync } from 'fflate';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/ui/ask', async (orig) => ({
@@ -23,6 +23,8 @@ import { htmlToRich } from '../src/text/html';
 import { parseHtmlTable } from '../src/io/table-clip';
 import { tablesIn } from '../src/ui/doc-mode';
 import { readDocx } from '../src/io/docx';
+import { writeDocx } from '../src/io/docx-write';
+import { Doc } from '../src/model';
 import type { TableData, TextRun } from '../src/model';
 
 const words = (t: { runs: { text: string }[] }) => t.runs.map((r) => r.text).join('');
@@ -57,6 +59,28 @@ describe('a damaged Word file', () => {
     expect(JSON.stringify(got.doc)).toContain('Note text');
     expect(JSON.stringify(got.doc.styles)).toContain('Big');
     expect(got.warnings.join()).not.toMatch(/settings of this file are missing/);
+  });
+  it('has them too when that list says nothing that can be read, and is told so', async () => {
+    const settings = { 'word/settings.xml': u8(`<w:settings ${W}><w:documentProtection w:edit="readOnly" w:enforcement="1"/></w:settings>`) };
+    const got = await readDocx(word('<w:p/><w:sectPr/>', `<Relationships><Relationship Id="rId1" Type="${REL}/settings" Target="settings.xml"/></Relationships>`, settings));
+    expect(got.doc.protect?.edit).toBe('readOnly');
+    expect(got.warnings.join()).toMatch(/links and pictures of this file/);
+    // (a file with nothing to list is whole)
+    expect((await readDocx(word('<w:p/><w:sectPr/>'))).warnings).toEqual([]);
+  });
+  it('says that a structure may have been changed in Word when its picture is no longer in the file', async () => {
+    const c = new Doc();
+    c.edit('Draw', () => c.addBond(c.addAtom(0, 0).id, c.addAtom(14, 0).id));
+    const t = { ...newDocument(), runs: [objectRun(1)], paras: [{}], objects: { 1: { kind: 'drawing', contents: c.contents(), w: 20, h: 20 } } } as never as DocText;
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const files = unzipSync(await writeDocx(t, { picture: async () => ({ png, w: 20, h: 20 }), svgToPng: async () => png, smiles: async () => 'CC' } as never));
+    files['word/_rels/document.xml.rels'] = u8('<Relationships><broken');
+    const same = await readDocx(new Uint8Array(zipSync(files)));
+    expect(Object.values(same.doc.objects).map((o) => o.kind)).toEqual(['drawing']);
+    expect(same.warnings.join()).not.toMatch(/may have been changed in Word/);
+    for (const k of Object.keys(files)) if (k.includes('/media/')) files[k] = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 9, 9]);
+    const other = await readDocx(new Uint8Array(zipSync(files)));
+    expect(other.warnings.join()).toMatch(/may have been changed in Word/);
   });
   it('has a page border of a width when its own is no number', async () => {
     const { doc } = await readDocx(word('<w:p/><w:sectPr><w:pgBorders><w:top w:val="single" w:sz="abc"/></w:pgBorders></w:sectPr>'));
@@ -98,7 +122,7 @@ it('Convert Table to Text leaves no empty line for a deleted paragraph in a cell
   expect(joined([{}, {}, { soft: true }], [{ text: 'One\nTwo' }, { text: '\n', rev: cut }, { text: 'Three' }]).map((p) => !!p.soft)).toEqual([false, false]);
   // (thousands of them: gone through once)
   const many = Array.from({ length: 8000 }, () => [{ text: 'x' , rev: cut }, { text: '\n', rev: cut }]).flat(), from = performance.now();
-  joined([], many);
+  expect(joined(Array.from({ length: 8000 }, (_, k) => ({ xe: [{ text: `Entry ${k}` }] })), many).flatMap((p) => p.xe ?? [])).toHaveLength(8000);
   expect(performance.now() - from).toBeLessThan(4000);
   // (only its text deleted: the empty paragraph is still there; and in a table that is not new, the deletion stays tracked)
   expect(lines([{ text: 'One\n' }, { text: 'gone', rev: cut }, { text: '\nTwo' }]).text).toEqual(['One', '', 'Two']);

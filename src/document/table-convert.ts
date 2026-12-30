@@ -271,21 +271,35 @@ function paragraphsLeft(cell: TableCell, put: boolean, isTable: (para: TextRun[]
   const out: { runs: TextRun[]; ps: ParaStyle | undefined; marks: Marks }[] = [], breaks = put ? paragraphMarks(cell.runs) : [];
   const gone = (r: TextRun | undefined): boolean => parseRev(r?.rev)?.kind === 'del';
   let joins = false, kept = false;
+  // (what a joined paragraph's parts have of these, put together once at the end: there can be thousands)
+  let parts: { xe: NonNullable<ParaStyle['xe']>; ta: NonNullable<ParaStyle['ta']>; names: string[] } | null = null;
+  const settle = () => {
+    const last = out[out.length - 1];
+    if (!parts || !last) return;
+    last.marks = withMarks({}, parts);
+    if (parts.names.length) last.ps = { ...last.ps, marks: parts.names };
+    parts = null;
+  };
   splitParagraphs(cell.runs).forEach((runs, k) => {
     const ps = cell.paras?.[k], marks = withMarks({}, ps), last = out[out.length - 1];
     if (joins && last && !isTable(runs) && !isTable(last.runs)) {
       // (what is left of one of them alone keeps its settings; the first's place, a line's start or a paragraph's, is that of both, and their bookmarks are)
-      const names = [...(last.ps?.marks ?? []), ...(ps?.marks ?? [])], soft = last.ps?.soft, { marks: _m, soft: _s, ...own } = (kept && runs.every(gone) ? last.ps : ps) ?? {};
+      const soft = last.ps?.soft, { marks: _m, soft: _s, ...own } = (kept && runs.every(gone) ? last.ps : ps) ?? {};
+      parts ??= { xe: [...(last.marks.xe ?? [])], ta: [...(last.marks.ta ?? [])], names: [...(last.ps?.marks ?? [])] };
+      pushAll(parts.xe, marks.xe ?? []);
+      pushAll(parts.ta, marks.ta ?? []);
+      pushAll(parts.names, ps?.marks ?? []);
       for (const r of runs) last.runs.push(r);
-      last.ps = { ...own, ...(soft ? { soft } : {}), ...(names.length ? { marks: names } : {}) };
-      last.marks = withMarks(last.marks, marks);
+      last.ps = { ...own, ...(soft ? { soft } : {}) };
       kept ||= !runs.every(gone);
     } else {
+      settle();
       out.push({ runs: [...runs], ps, marks });
       kept = !runs.every(gone);
     }
     joins = gone(breaks[k]);
   });
+  settle();
   return out;
 }
 
