@@ -237,8 +237,16 @@ fn older_than(p: &Path, after: std::time::Duration) -> bool {
     }
 }
 
+/// A lock file, as far as one can be long: another file of that name isn't read whole.
+fn read_lock(p: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    std::fs::File::open(p)?.take(16 << 10).read_to_end(&mut out)?;
+    Ok(out)
+}
+
 fn read_text(p: &Path) -> String {
-    std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+    read_lock(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
 /// Whether a lock file read as `read` names no one, so it may be debris. A file that can't be
@@ -304,7 +312,7 @@ fn new_lock_file_after(p: &Path, contents: &str, debris_after: std::time::Durati
         Ok(f) => write(f),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             // a lock file that names no one and has sat there a while is debris
-            let debris = || names_no_one(std::fs::read(p)) && older_than(p, debris_after);
+            let debris = || names_no_one(read_lock(p)) && older_than(p, debris_after);
             if !debris() {
                 return held();
             }
@@ -386,6 +394,14 @@ fn remove_own_lock(p: &Path, session: Option<&str>) -> Result<(), String> {
 mod tests {
     use super::{is_lock_file, key_path_in, list_kept, lock_session, ok_part_on, read_error, names_a_holder, names_no_one, new_lock_file, new_lock_file_after, remove_own_lock};
     use std::path::Path;
+
+    #[test]
+    fn a_lock_file_far_too_large_is_read_in_part() {
+        let p = std::env::temp_dir().join(format!("large lock {:x}", std::process::id()));
+        std::fs::write(&p, vec![b'x'; 1 << 20]).unwrap();
+        assert_eq!(super::read_lock(&p).unwrap().len(), 16 << 10);
+        std::fs::remove_file(&p).unwrap();
+    }
 
     #[test]
     fn a_copy_not_there_is_told_from_one_that_could_not_be_read() {

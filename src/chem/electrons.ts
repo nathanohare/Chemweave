@@ -20,7 +20,7 @@
 
 import { chargeAsUsual, numberFirst, chargeDigitAt, isDiazoAnion, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { CYANAMIDES, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, nickelBeside, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
+import { CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, nickelBeside, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
 import { isDiimine, outerSphere } from './outer-sphere';
 import { labelBridge } from './diatomic-bridge';
@@ -357,10 +357,19 @@ function bareGroups(label: string): string | null {
   return other ? null : ahead ? named : moved;
 }
 
+/** An acid of a metal halide, HAuCl4 or H2PtCl6, with its anion in brackets, as the label is read; any other label as it is. */
+function acidInBrackets(label: string): string {
+  const acid = /^(?:(H)(Au(?:Cl|Br)4|(?:Nb|Ta)F6)|(H2)(PtCl[46]|PdCl4|IrCl6|(?:Ti|Zr|Hf|Sn)F6))$/.exec(label.replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)));
+  return acid ? `${acid[1] ?? acid[3]}[${acid[2] ?? acid[4]}]` : label;
+}
+
 /** Halides, a hydride or alkyls and aryls written before a metal, ClFe(TPP), ClBrPd(PPh3)2, HRh(CO)(PPh3)3 or PhPd(PPh3)2Br, and the rest, which is the same complex with them after it. */
 function groupsFirst(label: string): [string, string] | null {
-  const m = /^((?:(?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\d?|\((?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\)\d?){1,6})([A-Z][a-z]?\(.+)$/.exec(label);
-  return m && leadingMetal(m[2]) !== null ? [m[1], m[2]] : null;
+  const m = /^((?:(?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\d?|\((?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\)\d?){1,6})([A-Z][a-z]?\(.+)$/.exec(label)
+    // (one halide or hydride, whatever comes after the metal, ClAuPPh3 or HPtMe(PCy3)2)
+    ?? /^(Cl|Br|I|F|H)([A-Z][a-z]?(?![a-z]).+)$/.exec(label);
+  // (a phosphine at the end with its groups in brackets, ClAuP(tBu)3, is one ligand)
+  return m && leadingMetal(m[2]) !== null ? [m[1], m[2].replace(/^([A-Z][a-z]?)(P\((?:Me|Et|Ph|Cy|[int]-?(?:Pr|Bu))\)3)$/, '$1($2)')] : null;
 }
 
 /**
@@ -379,7 +388,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
   const named = bareGroups(labelAsRead(label, false));
   if (named === null) return null;
-  label = named;
+  label = ext ? named : acidInBrackets(named);
   // (square brackets that hold ligands before a metal, [(OAc)4(H2O)2Rh]2+ or [(Cp)2(CO)4Fe]2+: the count has no
   // rule of its own for them, so they are read as the label without them, (OAc)4(H2O)2Rh2+)
   const ligandsFirst = /^\[(\([^[\]]+)\]([2-8]?[+\-−])$/.exec(plainSigns(label.trim()));
@@ -482,7 +491,9 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   if (pyridine && !NICKNAMES[label]) label = label.replace(/\(py\)/g, pyridine[0]);
   const first = groupsFirst(label);
   // (each in brackets: the Me3 of Me3Pt(C2H4)I is not on the I it comes after)
-  if (first) label = first[1] + first[0].replace(/\(?([A-Z][a-z]*)\)?/g, '($1)');
+  // (before a ligand with no brackets, the I of IPr would be an iodide's beside it: ClAuIPr is Au(Cl)IPr)
+  if (first && !first[1].includes('(')) label = first[1].replace(/^[A-Z][a-z]?/, (m) => `${m}(${first[0]})`);
+  else if (first) label = first[1] + first[0].replace(/\(?([A-Z][a-z]*)\)?/g, '($1)');
   // (methoxide or ethoxide written from its far end, Ti(CH3CH2O)4)
   // (before the metal, (C2H5O)4Ti, too)
   const alkoxides = /^(\((?:CH3|CH3CH2|C2H5|Me|Et|Ph|Bn|Cy|[in]?-?Pr|[inst]?-?Bu)O\)\d?)([A-Z][a-z]?)$/.exec(label);
@@ -595,6 +606,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
 /** The molecules in brackets whose reading spells them another way, CH3OH as HO(Me), each by the name it is typed with: the count names it so. */
 function typedNames(label: string): Map<string, string> {
   const names = new Map<string, string>();
+  for (const [, name] of label.matchAll(/\((4,4['′’]-?[A-Za-z()\d-]{3,8}2-?bpy|t-?Bu2-?bpy)\)/g)) names.set(namedBipyridine(name), name);
   for (const [g, name] of label.matchAll(/\(([A-Za-z][A-Za-z\d-]{1,15})\)/g)) {
     const spelled = metalLigand(g).slice(1, -1);
     // (one the reader writes with brackets inside; a name it knows, MeCN for CH3CN, says itself what it is)
@@ -1080,6 +1092,8 @@ function labelClass(label: string, order: number, others: number): { l: number; 
   const lig = ligandByAbbr(label);
   // (one written with its two acid hydrogens, H2salen, is the neutral molecule)
   if (lig && lig.x === 2 && /^H2/.test(label)) return { l: lig.l, x: 0 };
+  // (a bipyridine or phenanthroline with two groups, 4,4'-(MeO)2bpy or 4,7-Ph2phen, is its two pairs as bpy is)
+  if (!lig && /^(?:\d,\d['′’]?-?)?(?:\([A-Za-z\d-]{1,6}\)|[A-Z][A-Za-z]{0,3}|t-?Bu|CO)2-?(?:bpy|bipy|phen)$/.test(label)) return { l: 2, x: 0 };
   if (lig) return { l: lig.l, x: lig.x, ...(lig.hapto ? { hapto: lig.hapto } : {}) };
   if (labelDonates(label, others) && (others || !joinsByLaterAtom(label))) return { l: 1, x: 0 };
   return { l: 0, x: order };
@@ -1482,7 +1496,7 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
   if (!a.label) return undefined;
   // (these names have no structure to compare a kept group with, so the group itself is read, by the last rule here)
   const asClass = a.group && DIANION_NAMES.has(a.label) ? undefined : namedClass(a.label);
-  const lib = asClass ? undefined : ligandByAbbr(a.label);
+  const lib = asClass ? undefined : ligandByAbbr(namedBipyridine(a.label));
   const cls = asClass ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
   const minus = a.group ? -ionCharge({ ...a, charge: 0 }) : 0;
   // (one kept with fewer charges than its X, salen with one OH left, gives that many X; the OH gives a lone pair)
@@ -2249,6 +2263,11 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const gives = new Set(rows.get(m)!.flatMap((r) => (r.auto === 'L' ? [r.name] : [])));
     // (nor one whose type was set as an X's, while an acetate that gave L was there)
     for (const r of rows.get(m)!) if (r.setBy && ((r.setBy === 'L' && gives.has(r.name)) || (settings.types && settings.types[typeKey(r.name, r.setBy)] === undefined && settings.types[typeKey(r.name, r.auto)] !== undefined))) delete r.setBy;
+    // (a sulfide, selenide or telluride beside an oxide in a label was an X before it was read as X2: a type set then still holds)
+    if (settings.types) for (const r of rows.get(m)!) {
+      if (!r.mm && !r.setBy && r.auto === 'X2' && r.name !== 'O' && CHALCOGENS.has(r.name) && settings.types[ligandKey(r)] === undefined && settings.types[typeKey(r.name, 'X')] !== undefined
+        && rows.get(m)!.some((o) => o.name === 'O') && !rows.get(m)!.some((o) => o.name === r.name && o.auto === 'X')) r.setBy = 'X';
+    }
     // (nor by its present name where one set by the name it had before is all there is, and no ligand has that name)
     if (settings.types) for (const r of rows.get(m)!) {
       const was = r.mm || settings.types[ligandKey(r)] !== undefined ? null : formerName(r.name);
