@@ -40,6 +40,7 @@ describe('a ligand with no brackets last in a complex’s label', () => {
   });
   it('is an alkyl, a halide or a second phosphine, on the metal and not on the phosphine before it', () => {
     same('PdBrPPh3CH3', 'PdBr(PPh3)(CH3)'); same('PdClPPh3CH2SiMe3', 'PdCl(PPh3)(CH2SiMe3)'); same('PtIPPh3COMe', 'PtI(PPh3)(COMe)');
+    same('RuCl2IMesPCy3CHPh', 'RuCl2(IMes)(PCy3)(CHPh)');
     same('PdMePCy3Cl-', 'PdMe(PCy3)(Cl)-'); same('PtCl2PPh3PMe3', 'PtCl2(PPh3)(PMe3)'); same('PtMe2IMesCF3', 'PtMe2(IMes)(CF3)');
   });
   it('is an amine written from its hydrogens or its group, H2NPh, HNEt2 or PhNH2', () => {
