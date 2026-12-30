@@ -195,8 +195,10 @@ it('reads a ligand written before its metal only where it splits whole', () => {
   expect(count('Cl(Ph3P)2Rh')).toMatchObject({ symbol: 'Rh', electrons: 14, l: 2, x: 1 });
   expect(count('Cl(Ph3P)Pd')).toMatchObject({ symbol: 'Pd', electrons: 13, l: 1, x: 1 });
   expect(count('ClHPd')).toMatchObject({ symbol: 'Pd', electrons: 12, x: 2 });
-  // (a methoxide written from its far end isn't Me and O; PhI may be iodobenzene, ClPh a chlorophenyl)
-  for (const label of ['PhIPd', 'MeClPd', 'ClPhPd', 'PhMePd', 'MeOPd', 'F3CPd', 'HOPd', 'Cl0Pd', 'O2Pd']) {
+  // (a methoxide or hydroxide written from its far end is that ligand, one X, not Me and O)
+  for (const label of ['MeOPd', 'HOPd']) expect(count(label), label).toMatchObject({ symbol: 'Pd', electrons: 11, x: 1 });
+  // (PhI may be iodobenzene, ClPh a chlorophenyl)
+  for (const label of ['PhIPd', 'MeClPd', 'ClPhPd', 'PhMePd', 'F3CPd', 'Cl0Pd', 'O2Pd']) {
     expect(count(label), label).toMatchObject({ electrons: 10, ligands: [] });
     expect(count(label).notes.join(' '), label).toContain(`The label ${label} isn't read for its ligands.`);
   }

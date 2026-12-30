@@ -392,6 +392,18 @@ function groupsFirst(label: string): [string, string] | null {
   return m && leadingMetal(m[2]) !== null ? [m[1], whole ? `${phosphine[1]}(${phosphine[2]})` : m[2]] : null;
 }
 
+/** A group with one bond as it is written before a transition metal; its name after the metal is worked out from it (oneGroupFirst). */
+const GROUP_BEFORE = /^(HC≡C|(?:Ph|Me|Et|tBu|TMS|TIPS|TES|Me3Si)C≡C|CH2=CH|H2C=CH|(?:Ph|Me|Et|tBu|CF3|CH3)CO2|(?:Me|Et|iPr|tBu|Ph|H|Ac|Piv|Bz|Tf|Ms|Ts)O|(?:Me|Et|tBu|Ph)S|(?:Me|Et|Ph)2N|N3|NC|Ac|Bz|Me|Et|Ph|Bn|Mes)([A-Z][a-z]?)(?![a-z\d])/;
+
+/** A transition metal's label with one group written before it, HC≡CAuPPh3, MeOPd(PPh3)2Cl or AcOPdCl(PPh3)2, with that group in brackets after the metal; any other label as it is. */
+function oneGroupFirst(label: string): string {
+  const m = GROUP_BEFORE.exec(label), column = m && (groupNumber(elementNumber(m[2]) ?? 0) ?? 0);
+  if (!m || !column || column < 3 || column > 12 || NICKNAMES[label] || groupsFirst(label)) return label;
+  const g = m[1], end = (tail: string) => g.slice(0, -tail.length);
+  const after = g.endsWith('≡C') ? `C≡C${g === 'Me3SiC≡C' ? 'SiMe3' : end('C≡C')}` : g.endsWith('=CH') ? 'CH=CH2' : g.endsWith('CO2') ? `O2C${end('CO2')}` : g.endsWith('O') ? `O${end('O')}` : g.endsWith('S') ? `S${end('S')}` : g.endsWith('2N') ? `N${end('N')}` : g === 'NC' ? 'CN' : g;
+  return `${m[2]}(${after})${label.slice(g.length + m[2].length)}`;
+}
+
 /** How many double bonds a label's structure has between a metal and a carbon, its alkylidenes'. */
 function carbonDoubles(label: string): number {
   const g = labelGraph(label, 0);
@@ -431,7 +443,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
   const named = joinedAlkyl(bareGroups(solvateDot(labelAsRead(label, false))));
   if (named === null) return null;
-  label = ext ? named : acidInBrackets(named);
+  label = oneGroupFirst(ext ? named : acidInBrackets(named));
   // (square brackets that hold ligands before a metal, [(OAc)4(H2O)2Rh]2+ or [(Cp)2(CO)4Fe]2+: the count has no
   // rule of its own for them, so they are read as the label without them, (OAc)4(H2O)2Rh2+)
   const ligandsFirst = /^\[(\([^[\]]+)\]([2-8]?[+\-−])$/.exec(plainSigns(label.trim()));
