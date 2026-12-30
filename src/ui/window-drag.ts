@@ -37,3 +37,12 @@ export function dragByHead(head: HTMLElement, el: HTMLElement, least: number): v
     head.addEventListener('pointercancel', up);
   });
 }
+
+/** With less than this, in pixels, a guide window's list of contents is a row over its page. */
+export const NARROW = 620;
+
+/** Puts the list of a guide window (its width is changed from its corner) over the page while there is no room beside it. */
+export function listByRoom(el: HTMLElement): void {
+  if (typeof ResizeObserver === 'undefined') return;
+  new ResizeObserver(() => { if (el.clientWidth) el.classList.toggle('narrow', el.clientWidth < NARROW); }).observe(el);
+}

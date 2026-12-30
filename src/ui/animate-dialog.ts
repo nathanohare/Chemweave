@@ -14,9 +14,9 @@ import type { MScene } from '../morph/scene';
 import { atomNumbers, readMapping, writeMapping, MappingFileError } from '../morph/numbers';
 import { resolve, standsBeside, usedAtoms, MappingError, type Mapping } from '../morph/mapping';
 import { TurnError } from '../morph/rotate';
-import { configOf, flatFit, keptText, solidTurn } from '../morph/clip';
+import { configOf, flatFit, keptText, MOST_ZIPPED, solidTurn, tooBig } from '../morph/clip';
 import { encodeGif } from '../morph/gif';
-import { SchemeClip, DEFAULT_CHANGE_COLORS } from '../morph/scheme-clip';
+import { SchemeClip, DEFAULT_CHANGE_COLORS, newReagents } from '../morph/scheme-clip';
 import { Renderer } from '../render/renderer';
 import { cssFamily } from '../text/layout';
 import { addInfo, infoIcon, withInfo } from './info-tip';
@@ -456,8 +456,9 @@ export class AnimateDialog {
     this.stepsList.replaceChildren();
     const n = (k: string) => this.nums.get(Number(k)) ?? k;
     const bondText = (l: [string, string][]) => (l.length ? l.map(([a, b]) => `${n(a)}–${n(b)}`).join(', ') : 'none');
+    const came = newReagents(this.hooks.doc(), this.plan, this.steps);
     this.steps.forEach((s, i) => {
-      const sm = stepSummary(s);
+      const sm = stepSummary(s, came[i]);
       const row = el('div', 'animate-step');
       const head = el('div', 'animate-step-head');
       const title = el('strong', undefined, (this.steps.length > 1 ? `Step ${i + 1}` : 'The step') + (s.kind === 'turn' ? ' (rotation)' : s.kind === 'next' ? ' (next reaction)' : ''));
@@ -485,6 +486,7 @@ export class AnimateDialog {
       }
       row.append(head, facts);
       if (s.error) row.append(el('div', 'animate-error', s.flat && !s.turn ? unmeasured(s.error, false, ', so the atoms move across the page instead') : s.kept ? keptText(s) : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
+      if (s.large) row.append(el('div', 'animate-error', 'These structures have too many atoms to be paired automatically. Only the pairs you choose in Edit Pairing move; the other atoms fade.'));
       this.stepsList.append(row);
     });
   }
@@ -605,7 +607,14 @@ export class AnimateDialog {
     /** What is wrong with the pairing, in words; null for a fault that is not the pairing's. */
     const problem = (e: unknown): string | null =>
       e instanceof MappingError ? e.message : e instanceof TurnError ? unmeasured(e.message, !!m.pairs?.length) : null;
+    /** What the pairing as it is now does, with a new reagent's own bonds left out as in the animation. */
+    let did: ReturnType<typeof stepSummary> | null = null;
+    const paired = () => {
+      const now: Step = { ...base, B, map, opt };
+      return did ??= stepSummary(now, newReagents(this.hooks.doc(), this.plan, this.steps.map((s, j) => (j === i ? now : s)))[i]);
+    };
     const refresh = () => {
+      did = null;
       err.textContent = '';
       try {
         const got = measure(current());
@@ -617,7 +626,7 @@ export class AnimateDialog {
         if (say === null) throw e;
         err.textContent = say;
       }
-      const sm = stepSummary({ ...base, B, map, opt });
+      const sm = paired();
       const n = (k: string) => nn(Number(k));
       const bt = (l: [string, string][]) => (l.length ? l.map(([a, b]) => `${n(a)}–${n(b)}`).join(', ') : 'none');
       facts.textContent = `${sm.paired} of ${sm.startAtoms} atoms paired (${m.pairs?.length ?? 0} by you). Breaking: ${bt(sm.breaking)}. Forming: ${bt(sm.forming)}.${piText(sm, n)}`;
@@ -628,7 +637,7 @@ export class AnimateDialog {
     const views = { A: { c: cA, box: null as Rect | null, k: 1, ox: 0, oy: 0 }, B: { c: cB, box: null as Rect | null, k: 1, ox: 0, oy: 0 } };
     const draw = () => {
       const breaking = new Set<string>(), forming = new Set<string>();
-      const sm = stepSummary({ ...base, B, map, opt });
+      const sm = paired();
       for (const [a, b] of sm.breaking) breaking.add(A.bondBetween(a, b) ?? '');
       for (const [a, b] of sm.forming) forming.add(B.bondBetween(a, b) ?? '');
       const unA = new Set(sm.unpairedStart), unB = new Set(sm.unpairedProduct);
@@ -792,12 +801,20 @@ export class AnimateDialog {
     });
   }
 
+  /** Whether pictures this big can be made here; says so when not. */
+  private canMake(w: number, h: number): boolean {
+    const why = tooBig(w, h);
+    if (why) this.say(why, true);
+    return !why;
+  }
+
   /** Frames at the chosen width, one at a time. */
   private frames(): { n: number; w: number; h: number; at: (i: number) => { data: Uint8ClampedArray; width: number; height: number; canvas: HTMLCanvasElement } } | null {
     const clip = this.clip;
     if (!clip) return null;
     const scale = this.timing.width / (clip.box.x2 - clip.box.x1);
     const { w, h } = clip.size(scale);
+    if (!this.canMake(w, h)) return null;
     const c = el('canvas');
     c.width = w; c.height = h;
     const ctx = c.getContext('2d', { willReadFrequently: true });
@@ -850,6 +867,8 @@ export class AnimateDialog {
     const scale = this.timing.width / (clip.box.x2 - clip.box.x1);
     const size = clip.size(scale);
     const w = size.w + (size.w % 2), h = size.h + (size.h % 2);
+    const why = tooBig(w, h);
+    if (why) throw new Error(why);
     if (!(await mp4Codec(w, h, clip.rate))) return null;
     const c = el('canvas');
     c.width = w; c.height = h;
@@ -874,6 +893,7 @@ export class AnimateDialog {
     if (!this.clip) return;
     const scale = this.timing.width / (this.clip.box.x2 - this.clip.box.x1);
     const { w, h } = this.clip.size(scale);
+    if (!this.canMake(w, h)) return;
     if (!(await mp4Codec(w + (w % 2), h + (h % 2), this.clip.rate))) {
       this.say('This computer can\'t make MP4 videos (it has no H.264 video encoder). Save a GIF instead; PowerPoint, Keynote and Word play those too.', true);
       return;
@@ -939,16 +959,22 @@ export class AnimateDialog {
 
   private async savePngs(): Promise<void> {
     this.pause();
+    const d = this.d;
     await saveCopy(withExtension(this.hooks.name(), 'zip'), ZIP, async (target) => {
       const f = this.frames();
       if (!f) return;
       this.say('Making the frames…');
       const files: Record<string, [Uint8Array, { level: 0 }]> = {};
       const stem = this.hooks.name().replace(/\.[^.]+$/, '') || 'frame';
+      let bytesMade = 0;
       for (let i = 0; i < f.n; i++) {
+        // (the window closed: nobody waits for them)
+        if (this.d !== d) return;
         const { canvas } = f.at(i);
         const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
         if (!blob) continue;
+        bytesMade += blob.size;
+        if (bytesMade > MOST_ZIPPED) { this.say(`The frames are more than ${MOST_ZIPPED / 2 ** 20} MB together, too many for one zip file. Choose a smaller width, fewer frames a second or a shorter time.`, true); return; }
         files[`${stem}_${String(i).padStart(4, '0')}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
       }
       const saved = Object.keys(files).length;

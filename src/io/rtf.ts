@@ -16,7 +16,7 @@ import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../docum
 import { asLinked, atFirstColumn, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, samePaper, sectionsOf, withKeptFirst, type Section } from '../document/sections';
 import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, ownParagraph, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
-import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
+import { fitParas, laidParas, lineGroups, paraCount, paragraphMarks, splitParagraphs } from '../text/paragraphs';
 import { CaptionRefs, DocBuilder, wordsLevel, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
@@ -54,6 +54,7 @@ import { keepDirectBorders, wordKind } from './docx-table-styles';
 import { PAGE_SWITCHES, pageNumberAs, pageSwitchFormat, seqShowsOther, type FieldObj } from '../document/fields';
 import { lookBudget, rowAheadIn } from './rtf-look';
 import { linePoints } from '../text/line-spacing';
+import { isRtf } from './doc-sniff';
 import { chunkLostNote, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
 
 const TWIP = 20;
@@ -232,14 +233,16 @@ export function readRtf(bytes: Uint8Array): { doc: DocText; warnings: string[] }
   let src = '';
   const CH = 0x8000;
   for (let i = 0; i < bytes.length; i += CH) src += String.fromCharCode(...bytes.subarray(i, i + CH));
-  if (!/^\s*\{\\rtf/.test(src)) throw new Error('Not an RTF file');
+  if (!isRtf(bytes)) throw new Error('Not an RTF file');
+  // (what stands before its first brace, a UTF-8 mark say, is no text)
+  src = src.slice(src.indexOf('{'));
   const reader = new RtfReader(src), got = reader.read();
   // (read again with the lists that can be worked out here in place of their lines: which ones is known only with the whole text read)
   const live = reader.liveLists(got.doc);
   return live.size ? new RtfReader(src, live).read() : got;
 }
 
-export { isRtf } from './doc-sniff';
+export { isRtf };
 
 /** A note's or text box's paragraphs with the index entries and citations read in it (`cut`: how many paragraphs were taken off its start). */
 function withListed(paras: ParaStyle[], listed: NoteState['listed'], cut = 0): ParaStyle[] {
@@ -501,6 +504,9 @@ function pendingBytes(bytes: number[], cp: number): number {
   for (const b of bytes) need = need > 0 ? need - 1 : charLen(cp, Number.isNaN(b) ? 0x3f : b) - 1;
   return need;
 }
+
+/** A space or an indent in points, from twips: no more than Word's own most, 22 inches (a damaged file can say anything). */
+const spaceOf = (twips: number): number => Math.max(-31680, Math.min(31680, twips)) / TWIP;
 
 class RtfReader {
   private i = 0;
@@ -1139,7 +1145,8 @@ class RtfReader {
     let k = j;
     // (a minus sign with no digits after it is no number: it ends the word and is text, as in {\super-})
     if (/\d/.test(s[s[k] === '-' ? k + 1 : k] ?? '')) { k++; while (k < s.length && /\d/.test(s[k])) k++; }
-    const num = k > j ? Number(s.slice(j, k)) : null;
+    // (no more than a 32-bit number, which some programs write unsigned: a damaged one of hundreds of digits would be Infinity)
+    const num = k > j ? Math.max(-0x80000000, Math.min(0xffffffff, Number(s.slice(j, k)))) : null;
     if (s[k] === ' ') k++;
     this.i = k;
     this.word(word, num);
@@ -1994,11 +2001,11 @@ class RtfReader {
       case 'qc': this.ps.align = 'center'; return;
       case 'qr': this.ps.align = 'right'; return;
       case 'qj': this.ps.align = 'justify'; return;
-      case 'sb': this.ps.spaceBefore = (n ?? 0) / TWIP; return;
-      case 'sa': this.ps.spaceAfter = (n ?? 0) / TWIP; return;
-      case 'li': this.ps.indent = (n ?? 0) / TWIP; return;
-      case 'ri': this.ps.indentRight = (n ?? 0) / TWIP; return;
-      case 'fi': this.ps.firstLine = (n ?? 0) / TWIP; return;
+      case 'sb': this.ps.spaceBefore = spaceOf(n ?? 0); return;
+      case 'sa': this.ps.spaceAfter = spaceOf(n ?? 0); return;
+      case 'li': this.ps.indent = spaceOf(n ?? 0); return;
+      case 'ri': this.ps.indentRight = spaceOf(n ?? 0); return;
+      case 'fi': this.ps.firstLine = spaceOf(n ?? 0); return;
       case 'keepn': this.ps.keepNext = true; return;
       // the paragraph's lines (their kind, width and color follow: borderWord) and its shading
       case 'brdrt': case 'brdrb': case 'brdrl': case 'brdrr': case 'brdrbtw':
@@ -2315,6 +2322,8 @@ class RtfReader {
         // (the box's own paragraphs: nothing carried in from the one the shape is in)
         this.ps = {};
         this.soft = false;
+        // (nor a tracked change round the shape, which is the box's own)
+        this.st.deleted = undefined; this.st.revised = undefined;
         this.st.dest = 'text';
         return;
       case 'bin': this.skipBin(n); return;
@@ -3245,9 +3254,7 @@ function markedTables(t: DocText): ReadonlySet<number> {
 
 /** The tracked change of each paragraph's end in a text. */
 function endRevs(runs: TextRun[]): (string | undefined)[] {
-  const out: (string | undefined)[] = [];
-  for (const r of runs) for (const ch of r.text) if (ch === '\n') out.push(r.rev);
-  return out;
+  return paragraphMarks(runs).slice(0, -1).map((r) => r?.rev);
 }
 
 /** The paragraph marks of a text that RTF has no \par for: beside a table, whose rows end it, and before a section's start (\sect). */

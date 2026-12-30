@@ -623,16 +623,18 @@ const heldOf = (marks: (string | object)[]): HeldMarks => ({ names: new Set(mark
 function marksOnOne(ps: (ParaStyle | null)[], was: ParaStyle[], { heads, own, put, accept }: Decided, only: (x: string | object) => boolean = () => true): void {
   const on = new Map<string | object, number[]>();
   ps.forEach((p, i) => { for (const x of marksIn(p)) { const at = on.get(x); if (!at) on.set(x, [i]); else if (at[at.length - 1] !== i) at.push(i); } });
-  const drop = new Map<number, (string | object)[]>();
+  const drop = new Map<number, (string | object)[]>(), sets = new Map<number, Set<string | object>>();
+  /** Whether a paragraph had a mark before the decision (its marks looked at once, not for each of them). */
+  const had = (q: number, x: string | object): boolean => { let s = sets.get(q); if (!s) sets.set(q, (s = new Set(marksIn(was[q])))); return s.has(x); };
   for (const [x, at] of on) {
     if (at.length < 2 || !only(x)) continue;
     const rank = (i: number): number => {
       let best = 0;
-      for (let q = i; q < was.length && (q === i || !ps[q]); q++) if (marksIn(was[q]).includes(x)) best = Math.max(best, (accept ? { ins: 4, del: 0, no: 2 }[heads[q] ?? 'no'] : { ins: 0, del: 4, no: 2 }[own[q] ?? 'no']) + (put.has(q) === accept ? 1 : 0));
+      for (let q = i; q < was.length && (q === i || !ps[q]); q++) if (had(q, x)) best = Math.max(best, (accept ? { ins: 4, del: 0, no: 2 }[heads[q] ?? 'no'] : { ins: 0, del: 4, no: 2 }[own[q] ?? 'no']) + (put.has(q) === accept ? 1 : 0));
       return best;
     };
     const ranks = at.map(rank), stays = at[ranks.indexOf(ranks.reduce((a, b) => Math.max(a, b)))];
-    for (const i of at) if (i !== stays) drop.set(i, [...(drop.get(i) ?? []), x]);
+    for (const i of at) if (i !== stays) { const list = drop.get(i); if (list) list.push(x); else drop.set(i, [x]); }
   }
   for (const [i, marks] of drop) ps[i] = withoutMarks(ps[i]!, heldOf(marks));
 }

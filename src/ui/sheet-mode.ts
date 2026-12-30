@@ -1727,7 +1727,7 @@ export class SheetMode {
     // (above or left of each block selected, as many as it has)
     const lines = selectedLines(lineAreas(v.areas(), kind), kind, (a) => (kind === 'row' ? a.r2 - a.r1 : a.c2 - a.c1) + 1);
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
-    if (v.sheet?.insertLosesData(kind, lines[lines.length - 1].at, lines.reduce((a, x) => a + x.n, 0))) {
+    if (v.sheet?.insertsLoseData(kind, [...lines].reverse())) {
       this.host.flash(SHIFT_OFF_SHEET, 8000);
       return;
     }
@@ -3467,12 +3467,12 @@ export class SheetMode {
     const s = v.sheet;
     const wb = this.book;
     if (!s || !wb || !this.finishTyping()) return;
-    const ink = what === 'all' ? this.pageInk?.paste(e) ?? false : false;
-    if (ink === true || (ink && await ink)) { if (!this.canInk()) this.host.flash('Ink is drawn on a sheet, not on a dashboard.'); return; }
-    if (v.sheet !== s) return;
     // (the cell and range asked for: reading the clipboard can take a while, and another sheet be showing by then)
     const at = { ...v.sel.active };
     const R = { ...v.sel.range };
+    const ink = what === 'all' ? this.pageInk?.paste(e) ?? false : false;
+    if (ink === true || (ink && await ink)) { if (!this.canInk()) this.host.flash('Ink is drawn on a sheet, not on a dashboard.'); return; }
+    if (v.sheet !== s) return;
     const read = await this.readBlock(e, wb);
     if (!read) return;
     const { got, fromClip, block } = read;

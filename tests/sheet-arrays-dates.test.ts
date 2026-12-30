@@ -471,11 +471,30 @@ describe('implicit intersection: the review\'s cases', () => {
     for (const f of ['_xlfn.SINGLE((A1:A3))', '_xlfn.SINGLE(_xlfn.SINGLE(A1:A3))', '-_xlfn.SINGLE(A1:A3)^2', 'SUM(_xlfn.SINGLE(A1:A3),2)']) expect(thrice(f), f).toBe(f);
     expect(fileFormula('=@ (A1:A3)', true)).toBe('_xlfn.SINGLE(A1:A3)');
   });
+  it('keeps @ on a block in an argument that would take all of it', () => {
+    // (saved the old way, SUM(A1:A3) would add all three)
+    for (const f of ['=SUM(@A1:A3,B1)', '=SUM(@A1:A3,(B1,C1))', '=SUM(@INDEX(A1:B2,1,0))']) expect(needsDynamic(f), f).toBe(true);
+    expect(fileFormula('=SUM(@A1:A3,(B1,C1))', true)).toBe('SUM(_xlfn.SINGLE(A1:A3),(B1,C1))');
+    // (where one value is asked for, the old way takes the same one)
+    for (const f of ['=@A1:A3', '=SUM(@A1)', '=A1*@B1:B3', '=user@example.com']) expect(needsDynamic(f), f).toBe(false);
+  });
   it('keeps LET\'s names inside @ as Excel spells them', () => {
     expect(fileFormula('=LET(x,A1:A3,@(x))', true)).toBe('LET(_xlpm.x,A1:A3,_xlfn.SINGLE(_xlpm.x))');
   });
   it('writes @ as SINGLE in a formula this program can\'t take apart (a union in brackets)', () => {
+    // (a function's too, and nothing where the formula is old-style: a bare @ is no formula of a file)
+    expect(fileFormula('=@SUM((A1,B1))', true)).toBe('_xlfn.SINGLE(SUM((A1,B1)))');
+    expect(fileFormula('=@SUM((A1,B1))', false)).toBe('SUM((A1,B1))');
     expect(thrice('_xlfn.SINGLE((A1:A3,B1:B3))')).toBe('_xlfn.SINGLE((A1:A3,B1:B3))');
+    for (const f of ['_xlfn.SINGLE(SUM((A1,B1)))', 'SUM(_xlfn.SINGLE((A1,B1)))']) expect(thrice(f), f).toBe(f);
+    // (an @ that is no sign before a value stays as typed)
+    for (const f of ['user@example.com', '@', '1+@', 'SUM(@)', 'SUM(@']) for (const dynamic of [true, false]) expect(fileFormula(`=${f}`, dynamic), f).toBe(f);
+    // (nested too deep to take apart: still written)
+    expect(fileFormula(`=${'@('.repeat(6000)}(A1,B1)${')'.repeat(6000)}`, true)).toContain('(A1,B1)');
+    // (thousands of brackets, closed or not: gone through once)
+    const from = performance.now();
+    for (const f of [`${'@('.repeat(3000)}A1${'+1'.repeat(30000)}${')'.repeat(3000)}`, '@('.repeat(30000), `${'@-'.repeat(20000)}1`]) expect(fileFormula(`=${f}`, true).length).toBeGreaterThan(20000);
+    expect(performance.now() - from).toBeLessThan(5000);
     // (text in quotes left alone)
     expect(fileFormula('=@((A1,B1))&"@("', true)).toBe('_xlfn.SINGLE((A1,B1))&"@("');
   });

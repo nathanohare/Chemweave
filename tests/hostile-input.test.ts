@@ -160,7 +160,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
   'wraps another registered reader or the browser parser': ['src/document/references.ts#parseReferenceText', 'src/si/ms-read.ts#parseXml', 'src/io/xml.ts#parseNoDoctype'],
   'one piece of an SI paragraph, already cut from the file': [
     'src/si/si-import.ts#parseHrms', 'src/si/si-import.ts#parseIr', 'src/si/si-import.ts#parseRf', 'src/si/si-import.ts#parseYield', 'src/si/si-import.ts#parseMp',
-    'src/si/si-import.ts#parseRotation', 'src/si/si-import.ts#parseEa', 'src/si/si-import.ts#parseDr', 'src/si/si-import.ts#parseEe', 'src/si/si-import.ts#parseCcdc',
+    'src/si/si-import.ts#parseRotation', 'src/si/rotation-text.ts#readRotationBrackets', 'src/si/si-import.ts#parseEa', 'src/si/si-import.ts#parseDr', 'src/si/si-import.ts#parseEe', 'src/si/si-import.ts#parseCcdc',
     'src/si/si-import.ts#parseData', 'src/si/si-import.ts#parseCompound', 'src/si/si-import-refs.ts#parseReference', 'src/si/ms-parse.ts#parseValues',
     'src/si/chem.ts#parseFormula', 'src/si/chem.ts#parseMFormulaAndCharge', 'src/si/chem.ts#parseAdduct', 'src/si/source-map.ts#parseSrc', 'src/si/markup.ts#parseMarkup',
   ],
