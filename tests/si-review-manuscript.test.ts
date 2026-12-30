@@ -102,7 +102,7 @@ describe('bold numbers that are not compounds', () => {
     expect(r.typed).toEqual(['3', '1', '2a']);
     // (18 K is a temperature, 18 K salt a compound)
     const salt = (after: string) => { const x = new DocBuilder(); x.text('We used ', {}); x.text('18', bold); x.text(after, {}); x.endPara({}); return linkTypedIds(x.finish({}), view).typed; };
-    expect([' K salt was dried.', ' K-salt', ' K was the lowest.', ' K salt bath'].map(salt)).toEqual([['18'], ['18'], [], []]);
+    expect([' K salt was dried.', ' K-salt', ' K was the lowest.', ' K salt bath', ' K complex', ' K enolate', ' K adduct', ' K carboxylate'].map(salt)).toEqual([['18'], ['18'], [], [], ['18'], ['18'], ['18'], ['18']]);
     expect(show(r.t)).toBe('2.1 Synthesis of ketones\n2. Results\nKetone 1 and 2 (1.5 equiv, 3 h, 80 °C, 5 mol%) gave 3a.\nReferences\nJ. Org. Chem., 2015, 80, 1234.\n'.slice(0, show(r.t).length));
     expect(show(r.t)).toContain('J. Org. Chem., 2015, 80, 1234.');
     expect(r.changed).toEqual([{ from: '3', to: '1' }, { from: '1', to: '2' }, { from: '2', to: '3' }]);
