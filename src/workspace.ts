@@ -1934,8 +1934,10 @@ export class Workspace {
       if (this.heldTyping()) return false;
       // (a split screen canvas: a caption typed there while it saved is finished there, so it is counted)
       this.leavePaneOf(tab);
-      if (tab.mode === 'si' && this.hooks.si) await this.hooks.si.flush(tab);
+      const lacks = tab.mode === 'si' && !!this.hooks.si && await this.hooks.si.flush(tab);
       if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
+      // (what still couldn't be written, as before the question)
+      if (lacks) tab.dirty = true;
     }
     if (!this.tabs.includes(tab)) return true;
     this.drop(tab);
