@@ -91,13 +91,13 @@ import { pagePenField } from '../design/ink';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
 import { chordLocal } from '../objects';
 import { maxOf, minOf, pushAll } from './min-max';
-import { equationText, eqWithin, GUIDES_NOTE, isEq, overlaidText, shownOfEq, withoutGuides } from './phonetic';
+import { equationText, eqWithin, GUIDES_NOTE, isEq, overlaidText, plainOfEq, shownOfEq, withoutGuides } from './phonetic';
 import { presetColorHex } from '../css-colors';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { trimEndWhere } from '../text/space-runs';
 import { hashOf } from '../text/hash';
 import { linePoints } from '../text/line-spacing';
-import { eqLook, withLooks, type EqLook } from './eq-field';
+import { eqLook, eqPos, withLooks, type EqLook } from './eq-field';
 import { fromCp1252, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, wordsLevel, shortMark, symbolSign } from './doc-build';
 import { chunkCopy, chunkPieces, chunkSays, chunkText, type ChunkText } from './alt-chunk';
 
@@ -3651,7 +3651,7 @@ class DocxReader {
 
   /** More of a field's instruction, in a run with look `r`. */
   private toCode(f: Field, text: string, r: RProps): void {
-    eqLook((f.looks ??= []), f.instr.length, r.pos === 'sup' ? 'up' : r.pos === 'sub' ? 'do' : undefined, rt.isSymbolFont(r.font ?? ''));
+    eqLook((f.looks ??= []), f.instr.length, eqPos(r.pos === 'sup', r.pos === 'sub', r.raise), rt.isSymbolFont(r.font ?? ''));
     f.instr += text;
   }
 
@@ -3665,7 +3665,7 @@ class DocxReader {
       const code = { inst: outer.instr, looks: (outer.looks ??= []) };
       eqWithin(code, { inst: f.instr, looks: f.looks ?? [] }, got, sign ? (rt.isSymbolFont(sign.font ?? f.props.font ?? '') ? rt.fromSymbolFont(sign.ch) : sign.ch) : undefined);
       outer.instr = code.inst;
-    } else outer.instr += (got!.tex !== undefined ? mathText(got!.tex) : got!.text).replace(/["\\:]/g, '\\$&');
+    } else outer.instr += plainOfEq(got!).replace(/["\\:]/g, '\\$&');
     if (got?.note) this.warnings.add(got.note);
     // (it is no longer a field in that one's instruction)
     if (eq && f.firstInner) outer.inner = false;
@@ -4011,7 +4011,8 @@ class DocxReader {
       f.swallow = true;
       // (kept as its field, but for one in a cell, which holds text only)
       if (over?.note && ctx.cell) this.warnings.add(over.note);
-      if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
+      if (ctx.cell && over?.parts) this.piece(ctx).runs.push(...over.parts.map((p) => ({ ...this.runStyle({ ...look, pos: p.at === 'up' ? 'sup' as const : 'sub' as const }), text: p.text })));
+      else if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
       else this.emitObject(ctx, { kind: 'field', code: 'word', instr: over ? withLooks(f.instr, f.looks ?? []) : f.instr, text }, look);
       return;
     }

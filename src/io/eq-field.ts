@@ -36,15 +36,32 @@ export function ownLooks(looks: readonly EqLook[]): readonly EqLook[] {
   return base ? looks.map(({ pos, ...l }) => (pos && pos !== base ? { ...l, pos } : l)) : looks;
 }
 
+/** How raised or lowered a run of an instruction is: by its script, or by its position in points where that is no nudge of the baseline (2 pt or more). */
+export const eqPos = (up: boolean | undefined, down: boolean | undefined, raise = 0): EqLook['pos'] => (up ? 'up' : down ? 'do' : raise >= 2 ? 'up' : raise <= -2 ? 'do' : undefined);
+
+/** What of an instruction is no text, whatever font it is in: EQ itself, the switches of any field (\\* MERGEFORMAT), and an equation's own. */
+const CODE = /^\s*EQ\s|\\\*\s*(?:"[^"]*"|[^\s\\"()]+)|\\(?:[a-z]+|[\s\S])/gi;
+/** An instruction with its Symbol letters, those from `from` to `to`, as the characters they show. */
+function symbolText(inst: string, from: number, to: number, code: readonly (readonly [number, number])[], at: { k: number }): string {
+  let out = '', i = from;
+  // bounded: each pass goes on past one piece of code, or ends
+  for (;;) {
+    while (at.k < code.length && code[at.k][1] <= i) at.k++; // bounded: past one piece of code each time
+    const next = code[at.k], start = Math.min(to, Math.max(i, next?.[0] ?? to)), end = Math.min(to, next?.[1] ?? to);
+    out += fromSymbolFont(inst.slice(i, start)) + inst.slice(start, end);
+    if (end >= to) return out;
+    i = end;
+  }
+}
+
 /** An EQ field's instruction with the looks of its text in it, for a file that is saved with the instruction in one look: raised and lowered text with \s, a Symbol letter as the character it shows. */
 export function withLooks(inst: string, looks: readonly EqLook[]): string {
   if (!looks.length) return inst;
-  const own = ownLooks(looks);
+  const own = ownLooks(looks), code = looks.some((l) => l.symbol) ? Array.from(inst.matchAll(CODE), (m) => [m.index, m.index + m[0].length] as const) : [], at = { k: 0 };
   let out = inst.slice(0, own[0].at);
   own.forEach((l, k) => {
     const part = inst.slice(l.at, own[k + 1]?.at);
-    // (a switch's own letters are not text)
-    const text = l.symbol ? part.replace(/\\(?:[a-z]+|[\s\S])|[^\\]/gi, (c) => (c.length > 1 ? c : fromSymbolFont(c))) : part;
+    const text = l.symbol ? symbolText(inst, l.at, own[k + 1]?.at ?? inst.length, code, at) : part;
     out += l.pos && text.trim() && !/[\\(),;]/.test(text) ? `\\s\\${l.pos}${l.pos === 'up' ? 5 : 3}(${text})` : text;
   });
   return out;
@@ -55,8 +72,10 @@ class NoEquation extends Error {}
 
 class EqReader {
   private i = 0;
+  /** The sign between the arguments of its switches: a semicolon in a field that has one there, as a comma is the decimal sign then (it is so for all of them: \f(1;\b(1,5)) is 1 over 1,5). */
+  private readonly sep: ',' | ';';
 
-  constructor(private readonly src: string, private readonly looks: readonly EqLook[]) {}
+  constructor(private readonly src: string, private readonly looks: readonly EqLook[]) { this.sep = EqReader.separator(src); }
 
   /** The look of the place read, the last of `looks` that starts at or before it (the reading only goes on). */
   private near = -1;
@@ -137,7 +156,8 @@ class EqReader {
   private args(level: number): string[] {
     this.space();
     if (this.src[this.i] !== '(') throw new NoEquation();
-    const sep = this.separator(++this.i), out: string[] = [];
+    const sep = this.sep, out: string[] = [];
+    this.i++;
     for (;;) { // bounded: each pass reads one argument, and goes on past the separator after it
       out.push(this.piece(sep, level + 1));
       const c = this.src[this.i++];
@@ -146,14 +166,16 @@ class EqReader {
     }
   }
 
-  /** The sign between the arguments that start at `from`: a semicolon if there is one between them, as a comma is the decimal sign then. */
-  private separator(from: number): string {
-    let depth = 0;
-    for (let k = from; k < this.src.length; k++) {
-      const c = this.src[k];
-      if (c === '\\') k++;
-      else if (c === '(') depth++;
-      else if (c === ')') { if (depth-- === 0) break; } else if (c === ';' && depth === 0) return ';';
+  private static separator(src: string): ',' | ';' {
+    // (for each bracket open, whether a switch opened it; `command`: after a switch's name, before its bracket)
+    const open: boolean[] = [];
+    let command = false;
+    for (let k = 0; k < src.length; k++) {
+      const c = src[k];
+      if (c === '\\') { command = /[a-z]/i.test(src[k + 1] ?? '') || (command && !/[\s*]/.test(src[k + 1] ?? '')); k++; }
+      else if (c === '(') { open.push(command); command = false; }
+      else if (c === ')') open.pop();
+      else if (c === ';' && open[open.length - 1]) return ';';
     }
     return ',';
   }
@@ -170,6 +192,8 @@ class EqReader {
     this.i += 2;
     const opts = this.options(), has = (n: string): Option | undefined => opts.find((o) => o.name === n);
     const args = this.args(level), all = args.join('');
+    // (one that takes a single argument shows a comma in it: \b(1,5))
+    const one = args.join(words(this.sep));
     switch (name) {
       case 'a': {
         const cols = Math.max(1, Math.min(100, Math.round(has('co')?.n ?? 1))), rows: string[] = [];
@@ -182,7 +206,7 @@ class EqReader {
         const open = both ?? (l !== undefined || r !== undefined ? l ?? '' : '('), close = both !== undefined ? CLOSING[both] ?? both : r ?? (l !== undefined ? '' : ')');
         const sign = (c: string): string => (Object.hasOwn(BRACKET, c) ? BRACKET[c] : '.');
         const odd = (c: string): string => (sign(c) === '.' ? words(c) : '');
-        return `\\left${sign(open)}${odd(open)}${all}${odd(close)}\\right${sign(close)}`;
+        return `\\left${sign(open)}${odd(open)}${one}${odd(close)}\\right${sign(close)}`;
       }
       // (a gap to the next character: one that goes forward is a space)
       case 'd': return (has('fo')?.n ?? 0) > 0 ? '\\quad ' : '';
@@ -204,7 +228,7 @@ class EqReader {
       // a border: a line over or under it as a bar, one beside it as an upright bracket; a whole box is left out, what is in it kept
       default: {
         const top = !!has('to'), bottom = !!has('bo'), left = !!has('le'), right = !!has('ri');
-        const barred = top && !(bottom && left && right) ? `\\overline{${all}}` : all, under = bottom && !(top && left && right) ? `\\underline{${barred}}` : barred;
+        const barred = top && !(bottom && left && right) ? `\\overline{${one}}` : one, under = bottom && !(top && left && right) ? `\\underline{${barred}}` : barred;
         return left !== right || (left && !top && !bottom) ? `\\left${left ? '|' : '.'}${under}\\right${right ? '|' : '.'}` : under;
       }
     }

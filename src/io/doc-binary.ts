@@ -11,9 +11,8 @@ import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../doc
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, symbolSign, wordsLevel, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
-import { mathText } from '../document/math';
-import { eqLook, type EqLook } from './eq-field';
-import { equationText, eqWithin, isEq, type Overlaid } from './phonetic';
+import { eqLook, eqPos, type EqLook } from './eq-field';
+import { equationText, eqWithin, isEq, plainOfEq, type Overlaid } from './phonetic';
 import { hyperlinkParts } from './field-link';
 import { linkFromTarget } from '../links';
 import { tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
@@ -37,7 +36,7 @@ const KUL: Record<number, string> = {
 
 /** The toggles a run or style can set to the opposite of its style's ([MS-DOC] ToggleOperand 0x81). */
 type Toggle = 'bold' | 'italic' | 'strike' | 'dstrike' | 'smallCaps' | 'allCaps' | 'hidden';
-interface Chp { flip?: Toggle[]; bold?: boolean; italic?: boolean; strike?: boolean; dstrike?: boolean; underline?: boolean; /** The underline's kind by Word's name, '' for a single line. */ ukind?: string; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean; size?: number; sub?: boolean; sup?: boolean; color?: string; font?: number; highlight?: string; deleted?: boolean; special?: boolean; istd?: number; /** A symbol put in with Insert > Symbol: its font and its character there. */ symbol?: { font: number; ch: number }; /** The paragraph style's font (chpAt sets it): what a Symbol character is shown in. */ plain?: number }
+interface Chp { flip?: Toggle[]; bold?: boolean; italic?: boolean; strike?: boolean; dstrike?: boolean; underline?: boolean; /** The underline's kind by Word's name, '' for a single line. */ ukind?: string; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean; size?: number; sub?: boolean; sup?: boolean; /** Raised (or lowered, below 0) from the line, in points. */ raise?: number; color?: string; font?: number; highlight?: string; deleted?: boolean; special?: boolean; istd?: number; /** A symbol put in with Insert > Symbol: its font and its character there. */ symbol?: { font: number; ch: number }; /** The paragraph style's font (chpAt sets it): what a Symbol character is shown in. */ plain?: number }
 interface Pap { istd?: number; align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; inTable?: boolean; rowEnd?: boolean; pageBreak?: boolean; outline?: number; list?: boolean; ilfo?: number; level?: number; row?: RowDef }
 /** A table row's cells ([MS-DOC] 2.9.321 TDefTableOperand): their edges in twips (one more than there are cells) and how each is merged across and down (2.9.317 TCGRF). */
 interface RowDef { edges: number[]; across: number[]; down: number[] }
@@ -112,6 +111,8 @@ function readChp(b: Uint8Array, from: number, to: number): Chp {
       // (sprmCKul, [MS-DOC] 2.9.127 Kul: a style's kind goes with a line given again)
       case 0x2a3e: c.underline = b[at] !== 0; c.ukind = KUL[b[at]] ?? ''; break;
       case 0x4a43: c.size = (b[at] | (b[at + 1] << 8)) / 2; break;
+      // (sprmCHpsPos: half-points)
+      case 0x4845: c.raise = i16(at) / 2; break;
       case 0x2a48: c.sup = b[at] === 1; c.sub = b[at] === 2; break;
       // (Automatic is a color of its own, black here, so it takes the place of a style's; lookOf leaves it out)
       case 0x2a42: c.color = b[at] ? ICO[b[at]] : AUTO_COLOR; break;
@@ -1135,7 +1136,7 @@ class DocReader {
     }
     if (!got) return null;
     if (outer) {
-      const text = got.tex !== undefined ? mathText(got.tex) : got.text;
+      const text = plainOfEq(got);
       outer.code += text;
       outer.seen += text;
       return null;
@@ -1155,7 +1156,8 @@ class DocReader {
   /** The next character of a field's instruction, onto what is read of it (codeChar). */
   private readCode(c: Chp, ch: string, field: { seen: string; looks?: EqLook[]; sw?: CodeAt; open?: boolean[] }): void {
     // (raised and lowered text of an equation; a Symbol letter is read as the character it shows)
-    if (c.sup || c.sub || field.looks) eqLook((field.looks ??= []), field.seen.length, c.sup ? 'up' : c.sub ? 'do' : undefined);
+    const pos = eqPos(c.sup, c.sub, c.raise);
+    if (pos || field.looks) eqLook((field.looks ??= []), field.seen.length, pos);
     // (a character put in with Insert > Symbol, which the text has as a "(": the sign it shows, but for one of a font such as Wingdings)
     const sign = c.special && ch === '(' && c.symbol ? this.shownChar(c, ch).text : null;
     if (sign === null) {

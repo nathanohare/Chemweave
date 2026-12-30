@@ -16,6 +16,10 @@ describe('A Word EQ field', () => {
     // (what can't be read as one, and other fields)
     for (const no of ['EQ \\f(1)', 'EQ \\f(1,2', 'EQ \\q(1)', `EQ ${'\\r('.repeat(60)}x${')'.repeat(60)}`, `EQ \\r(${'x'.repeat(30_000)})`, 'PAGE', '']) expect(eqFieldTex(no), no.slice(0, 20)).toBe('');
   });
+  it('has a comma as the decimal sign throughout where semicolons part its arguments', () => {
+    const of = (s: string) => mathText(eqFieldTex(s));
+    expect(['EQ \\f(1;\\b(1,5))', 'EQ \\r(\\f(1,5;2,5))', 'EQ \\b(1,5)', 'EQ \\f(f(x;y),2)'].map(of)).toEqual(['(1)/((1,5))', '√((1,5)/(2,5))', '(1,5)', '(f(x;y))/(2)']);
+  });
   it('has its raised text as a superscript', () => {
     expect(withLooks('EQ \\f(1,10-3)', [{ at: 10, pos: 'up' }, { at: 12 }])).toBe('EQ \\f(1,10\\s\\up5(-3))');
   });

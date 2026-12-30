@@ -86,6 +86,59 @@ describe('An equation made with Word\'s EQ field', () => {
     expect(readSiDocx('a.docx', file).paras[0].runs.map((r) => r.text).join('')).toContain(POWER);
   });
 
+  const inst = (t: string, look = '') => `<w:r><w:rPr>${look}</w:rPr><w:instrText xml:space="preserve">${t}</w:instrText></w:r>`, SYMBOL = '<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>';
+  const si = (body: string) => readSiDocx('a.docx', wordFile(`<w:p>${body}</w:p>`)).paras[0].runs;
+  const fieldText = async (body: string) => { const { doc } = await readDocx(wordFile(`<w:p>${body}</w:p>`)); return Object.values(doc.objects).flatMap((o) => (o.kind === 'field' ? [o.text] : [])); };
+
+  it('that is raised or lowered text only shows as a superscript or a subscript in a .docx file', async () => {
+    const power = run('10') + code('EQ \\s\\up 6(3)') + run(' mM');
+    expect(await fieldText(power)).toEqual(['³']);
+    expect(await fieldText(code(SULFATE))).toEqual(['₄²⁻']);
+    expect(si(power).map((r) => [r.text, r.valign])).toEqual([['10', 'normal'], ['3', 'super'], [' mM', 'normal']]);
+    // (an exponent of more than one term keeps together)
+    expect(await fieldText(code('EQ x\\s\\up 6(n+1)'))).toEqual(['x^(n+1)']);
+    expect(await fieldText(run('x') + code('EQ \\s\\up 6(n+1)'))).toEqual(['ⁿ⁺¹']);
+    expect(await fieldText(code('EQ e\\s\\up 6(-Ea/RT)'))).toEqual(['e^(-Ea/RT)']);
+    expect(si(code('EQ e\\s\\up 6(-Ea/RT)')).map((r) => r.text).join('')).toBe('e^(-Ea/RT)');
+    // (in a table's cell too)
+    const { doc } = await readDocx(wordFile(`<w:tbl><w:tr><w:tc><w:p>${power}</w:p></w:tc></w:tr></w:tbl><w:p/>`)), table = Object.values(doc.objects).find((o) => o.kind === 'table');
+    expect(table?.kind === 'table' && table.table.rows[0][0].runs.map((r) => { const o = r.obj === undefined ? null : doc.objects[r.obj]; return o?.kind === 'field' ? o.text : r.text; }).join('')).toBe('10³ mM');
+  });
+
+  it('has a superscript raised by hand (Font, Position)', async () => {
+    const raised = inst('EQ \\f(1,10') + inst('3', '<w:position w:val="6"/>') + inst(')'), CUBE = '(1)/(10^3)';
+    expect(await fieldText(code(raised))).toEqual([CUBE]);
+    expect(si(code(raised)).map((r) => r.text).join('')).toBe(CUBE);
+    expect(equations(rtf('{\\field{\\*\\fldinst EQ \\\\f(1,10{\\up6 3})}{\\fldrslt }}\\par').doc)).toEqual([CUBE]);
+    // sprmCHpsPos ([MS-DOC] 2.6.1), 0x4845: half-points
+    const power = 'EQ \\f(1,103)', at = 2 + power.indexOf('3)');
+    expect(equations(readDoc(makeDoc([{ text: `\x13 ${power}\x15\r`, runs: [[at, at + 1, [0x45, 0x48, 6, 0]]] }])).doc)).toEqual([CUBE]);
+    // (a nudge of a point is none)
+    expect(await fieldText(code(inst('EQ \\f(1,10') + inst('3', '<w:position w:val="2"/>') + inst(')')))).toEqual(['(1)/(103)']);
+  });
+
+  it('has its signs in Import SI, however they were put in', () => {
+    const text = (...parts: string[]) => si(run('a ') + code(...parts) + run(' z')).map((r) => r.text).join('');
+    expect(text('EQ \\f(', code('SYMBOL 68 \\f Symbol'), 'G,RT)')).toBe(`a ${DELTA} z`);
+    expect(text('EQ \\f(', '<w:r><w:sym w:font="Symbol" w:char="F044"/></w:r>', 'G,RT)')).toBe(`a ${DELTA} z`);
+    expect(text('EQ \\f(1,', code('EQ', ' \\r(2)'), ')')).toBe('a (1)/(√(2)) z');
+    // (a part that has no letter here, or was deleted with Track Changes)
+    expect(text('EQ \\f(', '<w:r><w:sym w:font="Wingdings" w:char="F04A"/></w:r>', 'G,RT)')).toBe('a  z');
+    expect(text('EQ \\f(', `<w:del>${code('SYMBOL 68 \\f Symbol')}</w:del>`, 'G,RT)')).toBe('a (G)/(RT) z');
+  });
+
+  it('all in the Symbol font is saved as the field it was', async () => {
+    const { doc } = await readDocx(wordFile(`<w:p>${code(inst(' EQ \\f(D,2) \\* MERGEFORMAT ', SYMBOL))}</w:p>`));
+    expect(strFromU8(unzipSync(await writeDocx(doc, deps))['word/document.xml'])).toContain(' EQ \\f(Δ,2) \\* MERGEFORMAT ');
+  });
+
+  it('is without what was deleted from it with Track Changes in an .rtf file', () => {
+    expect(equations(rtf('{\\field{\\*\\fldinst EQ \\\\f(1,{\\deleted 2}{\\revised 3})}{\\fldrslt }}\\par').doc)).toEqual(['(1)/(3)']);
+    expect(equations(rtf(`{\\field{\\*\\fldinst EQ \\\\f(1,{\\deleted ${field('EQ \\r(2)')}}3)}{\\fldrslt }}\\par`).doc)).toEqual(['(1)/(3)']);
+    // (one deleted whole is still there, as deleted)
+    expect(equations(rtf(`a{\\deleted ${field(HALF)}}\\par`).doc)).toEqual([half]);
+  });
+
   it('is left out where a part of it can not be read', () => {
     const note = [expect.stringContaining('were left out')];
     for (const inner of ['EQ \\q(2)', 'PAGE']) {

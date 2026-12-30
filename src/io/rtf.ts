@@ -27,9 +27,8 @@ import { BORDER_SPACE } from '../document/para-borders';
 import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTableNote, CellRoom, TableFit, NOTE_SCALE } from '../table';
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
 import { bytesHash, sameBytes } from './ooxml';
-import { mathText } from '../document/math';
-import { eqLook, type EqLook } from './eq-field';
-import { equationText, eqWithin, isEq } from './phonetic';
+import { eqLook, eqPos, type EqLook } from './eq-field';
+import { equationText, eqWithin, isEq, plainOfEq } from './phonetic';
 import { MOST_UNPACKED_IN_ALL, unpackBudget } from './inflate-capped';
 import { bmpOfDib, dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
@@ -89,6 +88,8 @@ const refMark = (id: number): string => `_Ref${100000000 + id}`;
 interface PlainHf { zones: [string, string, string]; page: { zone: number; prefix: string } | null; full: boolean | undefined }
 interface CharState {
   bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; dstrike?: boolean; sub?: boolean; sup?: boolean;
+  /** Raised (or lowered, below 0) from the line in points (\\upN, \\dnN): read in an equation field's instruction. */
+  raise?: number;
   /** The underline's kind by Word's name (none for a single line), and its color by number (\\ulcN). */
   ukind?: string; ucolor?: number;
   font?: number; size?: number; color?: number; highlight?: number; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean;
@@ -339,6 +340,8 @@ interface Field {
   quoted?: boolean;
   /** In the instruction of another field (or in that field's result): what it shows belongs to that instruction, not to the text. */
   inCode?: boolean;
+  /** Its instruction starts in text deleted with Track Changes: the field is deleted whole. */
+  gone?: boolean;
   /** How the text of an EQ field's instruction looks (eqLook). */
   looks?: EqLook[];
   /** One in an index entry's own text (\\xe). */
@@ -1019,6 +1022,7 @@ class RtfReader {
   private overlaidField(inst: string): void {
     const outer = this.st.dest === 'fldinst' ? this.field?.outer : null;
     if (outer && isEq(outer.inst)) {
+      if (this.field?.gone && !outer.gone) return;
       const sign = symbolSign(inst, this.fontName());
       eqWithin({ get inst() { return outer.inst; }, set inst(v) { outer.inst = v; }, looks: (outer.looks ??= []) }, { inst, looks: this.field?.looks ?? [] }, equationText(inst, this.field?.looks), sign && !sign.sign ? (rt.isSymbolFont(sign.font ?? this.fontName()) ? rt.fromSymbolFont(sign.ch) : sign.ch) : undefined);
       return;
@@ -1030,12 +1034,12 @@ class RtfReader {
     if (!got) return;
     if (this.field) this.field.lead = undefined;
     // (an entry of an index is text, and a header shows no equations)
-    const plain = within || entry || this.note?.hf, text = got.tex !== undefined && plain ? mathText(got.tex) : got.text;
+    const plain = within || entry || this.note?.hf, text = plain ? plainOfEq(got) : got.text;
     if (got.note) this.warnings.add(got.note);
     // (nothing at all is no text: it would end the table before it)
     if (within) within.inst += this.unSymbol(text).replace(/["\\:]/g, '\\$&');
     else if (got.tex !== undefined && !plain) this.place({ kind: 'math', tex: got.tex }, this.look());
-    else if (got.parts && !entry) {
+    else if (got.parts && !plain) {
       const was = this.st;
       for (const p of got.parts) { this.st = { ...was, sup: p.at === 'up', sub: p.at === 'do' }; this.chars(p.text); }
       this.st = was;
@@ -1049,8 +1053,15 @@ class RtfReader {
 
   /** More of a field's instruction: in an index entry's or a citation's, its quoted text in the Symbol font is the letters it shows (the field's own words are not). */
   private instruction(f: Field, t: string): void {
+    if (!f.inst) f.gone = this.st.deleted;
     // (its first words too, which say what the whole field looks like)
-    if (isEq(f.inst) || (f.inst.length < 4 && isEq(f.inst + t))) { eqLook((f.looks ??= []), f.inst.length, this.st.sup ? 'up' : this.st.sub ? 'do' : undefined, rt.isSymbolFont(this.fontName())); f.inst += t; return; }
+    if (isEq(f.inst) || (f.inst.length < 4 && isEq(f.inst + t))) {
+      // (a part of it deleted with Track Changes is no part of it now)
+      if (this.st.deleted && !f.gone) return;
+      eqLook((f.looks ??= []), f.inst.length, eqPos(this.st.sup, this.st.sub, this.st.raise), rt.isSymbolFont(this.fontName()));
+      f.inst += t;
+      return;
+    }
     if (!rt.isSymbolFont(this.fontName())) {
       for (let k = t.indexOf('"'); k >= 0; k = t.indexOf('"', k + 1)) if ((k ? t[k - 1] : f.inst.slice(-1)) !== '\\') f.quoted = !f.quoted;
       f.inst += t;
@@ -1890,6 +1901,8 @@ class RtfReader {
       case 'sub': st.sub = true; st.sup = undefined; return;
       case 'super': st.sup = true; st.sub = undefined; return;
       case 'nosupersub': st.sub = st.sup = undefined; return;
+      // (in half-points, 6 where it says none)
+      case 'up': case 'dn': st.raise = ((n ?? 6) / 2) * (w === 'up' ? 1 : -1) || undefined; return;
       case 'scaps': st.smallCaps = on || undefined; return;
       case 'caps': st.allCaps = on || undefined; return;
       case 'v': st.hidden = on || undefined; return;
@@ -1903,7 +1916,7 @@ class RtfReader {
       case 'fs': st.size = n !== null && n > 0 ? Math.min(MOST_SIZE, n / 2) : 12; return;
       case 'cf': st.color = n ?? 0; return;
       case 'highlight': case 'cb': case 'chcbpat': st.highlight = n || undefined; return;
-      case 'plain': Object.assign(st, { bold: undefined, italic: undefined, underline: undefined, ukind: undefined, ucolor: undefined, strike: undefined, dstrike: undefined, sub: undefined, sup: undefined, font: undefined, size: undefined, color: undefined, highlight: undefined, smallCaps: undefined, allCaps: undefined, hidden: undefined, deleted: undefined, revised: undefined, authDel: undefined, auth: undefined, dttmDel: undefined, dttm: undefined }); return;
+      case 'plain': Object.assign(st, { bold: undefined, italic: undefined, underline: undefined, ukind: undefined, ucolor: undefined, strike: undefined, dstrike: undefined, sub: undefined, sup: undefined, raise: undefined, font: undefined, size: undefined, color: undefined, highlight: undefined, smallCaps: undefined, allCaps: undefined, hidden: undefined, deleted: undefined, revised: undefined, authDel: undefined, auth: undefined, dttmDel: undefined, dttm: undefined }); return;
       case 'uc': st.uc = n ?? 1; return;
       case 'u': {
         const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0;
