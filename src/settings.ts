@@ -721,12 +721,20 @@ export interface SettingsStore {
   setAside(): Promise<string>;
 }
 
+/** The desktop app's settings commands, one after another: each runs beside the window, and a later write must not be passed by an earlier one. */
+let lastCommand: Promise<unknown> = Promise.resolve();
+function inTurn<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const run = () => invoke<T>(command, args), p = lastCommand.then(run, run);
+  lastCommand = p.catch(() => {});
+  return p;
+}
+
 const desktopSettings: SettingsStore = {
-  read: () => invoke<string | null>('settings_read'),
-  readBackup: () => invoke<string | null>('settings_backup_read'),
-  writeBackup: (text) => invoke('settings_backup_write', { contents: text }),
-  write: (text) => invoke('settings_write', { contents: wellFormed(text) }),
-  setAside: () => invoke<string>('settings_set_aside'),
+  read: () => inTurn<string | null>('settings_read'),
+  readBackup: () => inTurn<string | null>('settings_backup_read'),
+  writeBackup: (text) => inTurn('settings_backup_write', { contents: text }),
+  write: (text) => inTurn('settings_write', { contents: wellFormed(text) }),
+  setAside: () => inTurn<string>('settings_set_aside'),
 };
 
 const browserSettings: SettingsStore = {
@@ -986,10 +994,13 @@ export function saveSettings(s: Settings, onError: (msg: string) => void = () =>
 /** Write settings waiting to be saved now (the window or page is going). */
 export async function flushSettings(): Promise<void> {
   const p = pending;
-  if (!p) return;
-  clearTimeout(p.timer);
-  pending = null;
-  await p.write();
+  if (p) {
+    clearTimeout(p.timer);
+    pending = null;
+    await p.write();
+  }
+  // (and one that has begun, which the closing window would cut short: not for ever, on a disk that doesn't answer)
+  await Promise.race([lastCommand, new Promise((r) => { setTimeout(r, 3000); })]);
 }
 
 /** Where the settings live, for the Hotkeys window. */

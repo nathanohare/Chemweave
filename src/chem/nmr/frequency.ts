@@ -896,8 +896,19 @@ export function isCited(text: string, at: number): boolean {
   if (!m[1] && falling && Number(falling[1]) >= Number(falling[2]) && Number(falling[2]) >= Number(falling[3]) && Number(falling[1]) > Number(falling[3]) && /(?:^\s{0,3}|[^A-Za-z\s]\s{0,3})(?:compound|cmpd\.?|product)\s{1,3}$/i.test(before)) return false;
   return !/\d[a-z]?\s{0,3},\s{0,3}$/i.test(m[1]) || CITED_LIST.test(before);
 }
-/** A report without the times of its pulses, "d1 = 2.0 s", "relaxation delay 2.0 s", "2.0 s delay", which are no shifts (as many characters). */
+/** "Product" before a number, at the start of a list's part. */
+const PRODUCTS = /(?:^|[,;.)])\s{0,3}(?:[Pp]roducts?|[Cc]ompound)\s{1,3}$/;
+/** Whether the number from `at` to `end` is one the text turns to (isCited) and no shift of the product's with its details, "Product 4.25 (s, 1H)", "Product 4.25 (ArH, 2H)"; "Product 101.5 (mp 90 °C)" is none. */
+export function isCitedPeak(text: string, at: number, end: number): boolean {
+  if (!isCited(text, at)) return false;
+  if (text[end] !== '(' || !/^\d{1,3}\.\d/.test(text.slice(at, at + 6)) || !PRODUCTS.test(text.slice(Math.max(0, at - 24), at))) return true;
+  const details = text.slice(end + 1, end + 90);
+  return !(PEAK_DETAILS_START.test(details) || /^[A-Za-z\d][A-Za-z\d=-]{0,12}H\d?\)|^[^(),;]{1,40}[,;]\s{0,3}(?:br\s{0,3}[sdtqm]{1,4}\s{0,3},\s{0,3}|[sdtqm]{1,4}\s{0,3},\s{0,3})?\d{1,2}\s?H\s{0,3}[,;)]/.test(details)) || /^\s{0,3}[mbd]\.?\s?p\b/i.test(details);
+}
+/** A report without the times of its pulses, "d1 = 2.0 s", "relaxation delay 2.0 s", "2.0 s delay", nor a relaxation time in brackets after its symbol, "T1 (2.50, inversion recovery)", or after an equals sign, "T1 = 2.5 s", which are no shifts (as many characters); not the shift of an atom called T1, "T1 (7.26, d, 1H)". */
 export const withoutDelays = (text: string): string => text
+  .replace(/(^|[^\w-])T-?[12₁₂]\s{0,3}\([^()]{0,60}(?:recover|CPMG|relax|spin[-‐–\s](?:lattice|spin|echo)|satura|\d\s?ms\b)[^()]{0,60}\)(?:\s{0,3}[=:]?\s{0,3}\d{1,4}(?:\.\d{1,3})?\s?m?s(?![A-Za-z]))?/gi, (m, before: string) => (/\d\s?H(?![A-Za-z])|J\s?=/.test(m) ? m : before.padEnd(m.length)))
+  .replace(/(^|[^\w-])T-?[12₁₂]\s{0,3}=\s{0,3}\d{1,4}(?:\.\d{1,3})?\s?m?s(?![A-Za-z]|\s{0,3},\s{0,3}\d{1,2}\s?H)/g, (m, before: string) => before.padEnd(m.length))
   .replace(/\b(?:[Dd]1|(?:(?:relaxation|recycle|pulse)\s{1,3})?delay)\s{0,3}(?:[=:]|of)?\s{0,3}\d{1,3}(?:[.,]\d{1,3})?\s{0,3}m?s(?:ec(?:s|onds?)?)?(?![A-Za-z])/gi, (m) => ' '.repeat(m.length))
   .replace(/(^|[^\w.])\d{1,4}(?:[.,]\d{1,3})?\s{0,3}-?m?s(?:ec(?:onds?)?\.?)?\s{1,3}(?:(?:relaxation|acquisition|recovery|recycl(?:e|ing)|pulse|interpulse)\s{1,3})?delay(?![A-Za-z])/gi, (m, before: string) => before.padEnd(m.length));
 /** Whether a list of shifts goes on from here, within 400 characters and before another spectrum: a number that is no unit's, "101 MHz",
@@ -924,11 +935,12 @@ export function shiftsAfter(text: string): boolean {
   }
   return false;
 }
-/** Whether a number after a comma is a second pH that ends the same bracket or names the buffers, "(D2O, pH 7.4, 9.0)", "pH 7.4, 9.0 buffers": after any other pH it can be a shift, "pH 7.4, 4.79 (s, 1H)". */
+/** Whether a number after a comma is a second pH that ends the same bracket or names the buffers, "(D2O, pH 7.4, 9.0)", "pH 7.4, 9.0 buffers", "in buffers of pH 7.4, 9.0": after any other pH it can be a shift, "pH 7.4, 4.79 (s, 1H)". */
 const secondOf = (before: string, from: string): boolean => (/\([^()]{0,80}(?:^|[^A-Za-z])pH\s{0,3}[=:]?\s{0,3}\d{1,2}(?:\.\d{1,2})?\s{0,3},\s{1,3}$/.test(before) && /^\d{1,2}(?:\.\d{1,2})?\s{0,3}\)/.test(from))
-  || (/(?:^|[^A-Za-z])pH\s{0,3}[=:]?\s{0,3}\d{1,2}(?:\.\d{1,2})?\s{0,3},\s{1,3}$/.test(before) && /^\d{1,2}(?:\.\d{1,2})?\s{1,3}buffers?(?![A-Za-z])/i.test(from));
+  || (/(?:^|[^A-Za-z])pH\s{0,3}[=:]?\s{0,3}\d{1,2}(?:\.\d{1,2})?\s{0,3},\s{1,3}$/.test(before) && /^\d{1,2}(?:\.\d{1,2})?\s{1,3}buffers?(?![A-Za-z])/i.test(from))
+  || (/(?:^|[^A-Za-z])buffers\s(?:(?:of|at|with)\s)?pH\s{0,3}[=:]?\s{0,3}\d{1,2}(?:\.\d{1,2})?\s{0,3},\s{1,3}$/i.test(before) && /^\d{1,2}(?:\.\d{1,2})?(?![\d.]\d)\s{0,3}(?:$|[;)]|\.(?!\d))/.test(from));
 /** Whether the number at `at` is a pH, a pD or a pKa and no shift, "δ 2.1, pH 7.4", "pH of ca. 7.4 (phosphate buffer)", also the second of two, "pH 7.4 ± 0.1",
- *  "pH 7.4 and 9.0"; not a proton's label with its peak, "pH 7.20 (t, J = 7.4 Hz, 1H)", or beside another's, "oH 7.45, mH 7.20, pH 7.05", "pH 7.05, mH 7.20". */
+ *  "pH 7.4 and 9.0"; not a proton's label with its peak, "pH 7.20 (t, J = 7.4 Hz, 1H)", or beside another's before its shift, "oH 7.45, mH 7.20, pH 7.05", "pH 7.05, mH 7.20". */
 export function isAcidity(text: string, at: number): boolean {
   const before = text.slice(Math.max(0, at - 240), at);
   if (!/p[HDK]/.test(before)) return false;
@@ -936,7 +948,7 @@ export function isAcidity(text: string, at: number): boolean {
   const ends = [...before.matchAll(/\.\s/g)].filter((m) => !/\b(?:br|ca|approx|app|c)$/i.test(before.slice(Math.max(0, m.index - 7), m.index))), here = before.slice(ends.length ? ends[ends.length - 1].index + 1 : 0);
   const next = text.slice(at, at + 60).split(/\.\s/)[0];
   // (only a bare "pH 7.05" can be a proton's: not a pKa, "pH of 7.4" or "pH 7.4 buffer")
-  const labels = /(?:^|[^A-Za-z])[om]H\s{0,3}[=:(]?\s{0,3}\d|\d\s{0,3}\([^()]{0,40}[om]H\)/, peak = /^\d{1,2}[.,]\d{1,3}(?:\s?[-–−]\s?\d{1,2}[.,]\d{1,3})?\s{0,3}\((?:br\.?\s?)?(?:\d{1,2}H\b|[^()]{0,60}[,;]\s?\d{1,2}H\b|(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?),\s?(?:3|4)?J)/,
+  const labels = /(?:^|[^A-Za-z])[om]H\s{0,3}[=:(]?\s{0,3}\d/, peak = /^\d{1,2}[.,]\d{1,3}(?:\s?[-–−]\s?\d{1,2}[.,]\d{1,3})?\s{0,3}\((?:br\.?\s?)?(?:\d{1,2}H\b|[^()]{0,60}[,;]\s?\d{1,2}H\b|(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?)\s?[,)]|br\.?(?:\ss)?\s?[,)])/,
     // (a whole number only with its multiplicity and count, "pH 7 (t, 1H)")
     wholePeak = /^\d{1,2}\s{0,3}\(\s{0,3}(?:(?:br\.?\s?)?(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?)\s{0,3},\s{0,3}\d{1,2}\s?H|\d{1,2}\s?H\s{0,3},\s{0,3}(?:br\.?\s?)?(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?))\s{0,3}[,)]/, proton = /(?:^|[^A-Za-z])pH\s{0,3}[=:(]?\s{0,3}$/.test(before)
     && !/^[\d.,]{1,6}\s{0,3}\(?(?:[A-Za-z0-9]{1,12}\s{1,3})?(?:buffer|phosphate|D2O|D₂O|H2O|H₂O)/.test(text.slice(at, at + 40)) && (labels.test(here) || labels.test(next) || peak.test(text.slice(at, at + 100)) || wholePeak.test(text.slice(at, at + 60)));

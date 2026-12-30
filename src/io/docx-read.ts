@@ -3529,7 +3529,7 @@ class DocxReader {
       if (!all || outer) return;
       const who = (m: Element) => ({ author: this.a(m, 'author') ?? '', date: this.a(m, 'date') ?? '' });
       this.rev = revText({ kind: 'del', ...who(del[0]), over: who(ins[0]) });
-      try { emit(all); } finally { this.rev = saved; }
+      try { emit(all, el, 'del'); } finally { this.rev = saved; }
       return;
     }
     if (outer) { const shown = outer.kind === 'del' ? was : tex; if (shown) emit(shown); return; }
@@ -3551,8 +3551,11 @@ class DocxReader {
     // each character's change, as read
     const chars: string[] = [];
     for (const r of Array.from(from.getElementsByTagNameNS('*', 'r'))) {
-      const m = Array.from(r.getElementsByTagNameNS(this.W, kind)).find((x) => (x.parentNode as Element | null)?.localName === 'rPr');
-      const rev = m ? revText({ kind, author: this.a(m, 'author') ?? '', date: this.a(m, 'date') ?? '' }) : '';
+      const markOf = (k: 'ins' | 'del') => Array.from(r.getElementsByTagNameNS(this.W, k)).find((x) => (x.parentNode as Element | null)?.localName === 'rPr');
+      const who = (x: Element) => ({ author: this.a(x, 'author') ?? '', date: this.a(x, 'date') ?? '' });
+      // (one put in and then deleted keeps both)
+      const m = markOf(kind), put = kind === 'del' ? markOf('ins') : undefined;
+      const rev = m ? revText({ kind, ...who(m), ...(put ? { over: who(put) } : {}) }) : '';
       const text = Array.from(r.childNodes).filter((k): k is Element => k.nodeType === 1 && (k as Element).localName === 't').map((t) => t.textContent ?? '').join('');
       for (const _ of text) chars.push(rev);
     }

@@ -1,4 +1,4 @@
-// Settings ▸ Apps and System: how the app works with the computer and other programs. Which kinds
+// File Types and Explorer Integration (Settings ▸ Documents, Sheets and Export): how the app works with the computer and other programs. Which kinds
 // of file it offers to open from Explorer ("Open with"), and a button to Windows' Default apps
 // page, where the person can make it the default (Windows keeps that choice for the person: no
 // app can make itself the default). On macOS and Linux the installer lists the types, and the page
@@ -43,15 +43,15 @@ export function typeList(): string {
   return exts.length > 1 ? `${exts.slice(0, -1).join(', ')} and ${exts[exts.length - 1]}` : exts.join('');
 }
 
-/** The page's title, and its name in the Settings window's list. */
-export const APPS_PAGE_TITLE = 'Apps and System';
+/** The window's title: the name of the button that opens it, at the bottom of Settings ▸ Documents, Sheets and Export. */
+export const FILE_TYPES_TITLE = 'File Types and Explorer Integration';
 
 export async function fileTypesPage(host: FileTypesHost): Promise<void> {
   const d = document.createElement('dialog');
   d.className = 'ask file-types';
   const form = document.createElement('form');
   const h = document.createElement('h2');
-  h.textContent = APPS_PAGE_TITLE;
+  h.textContent = FILE_TYPES_TITLE;
   form.append(h);
   const subhead = (text: string, help?: string) => {
     const sub = document.createElement('h3');

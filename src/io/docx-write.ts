@@ -1617,9 +1617,10 @@ class DocxWriter {
         let k = 0;
         const revOf = () => { const own = runs?.[k++]; return own && parseRev(own)?.kind === v!.kind ? own : r.rev!; };
         // (one put in and then deleted has both marks, the deletion inside in a structure's)
-        const put = v?.over ? revText({ kind: 'ins', ...v.over }) : undefined;
+        const insOf = (over: { author: string; date: string } | undefined) => (over ? revText({ kind: 'ins', ...over }) : undefined);
+        const put = insOf(v?.over);
         const omml = v ? plain
-          .replace(/<m:r>(<m:rPr>[\s\S]*?<\/m:rPr>)?/g, (all) => `${all}<w:rPr>${put ? `<w:ins ${this.revAttrs(put)}/>` : ''}<w:${v.kind} ${this.revAttrs(revOf())}/></w:rPr>`)
+          .replace(/<m:r>(<m:rPr>[\s\S]*?<\/m:rPr>)?/g, (all) => { const own = revOf(), by = put && (insOf(parseRev(own)?.over) ?? put); return `${all}<w:rPr>${by ? `<w:ins ${this.revAttrs(by)}/>` : ''}<w:${v.kind} ${this.revAttrs(own)}/></w:rPr>`; })
           // (an element's start, with its properties if it has them: each structure's marked)
           .replace(/<m:([A-Za-z]+)>(?:<m:\1Pr>([\s\S]*?)<\/m:\1Pr>)?/g, (all, name: string, pr: string | undefined) => !STRUCTURES.has(name) ? all
             : `<m:${name}><m:${name}Pr>${pr ?? ''}<m:ctrlPr>${put ? `<w:ins ${this.revAttrs(put)}>` : ''}<w:${v.kind} ${this.revAttrs(r.rev!)}><w:rPr/></w:${v.kind}>${put ? '</w:ins>' : ''}</m:ctrlPr></m:${name}Pr>`) : plain;
