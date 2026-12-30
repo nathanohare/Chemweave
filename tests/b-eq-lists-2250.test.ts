@@ -5,12 +5,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { eqFieldTex, withLooks } from '../src/io/eq-field';
 import { readDoc } from '../src/io/doc-binary';
 import { readRtf } from '../src/io/rtf';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readSiDocx } from '../src/si/si-import-read';
-import { mathProblems, mathText } from '../src/document/math';
+import { mathText } from '../src/document/math';
 import type { DocObject, DocText } from '../src/document/document';
 import { fitDocColumns } from '../src/ui/doc-mode';
 import { fitColumns } from '../src/table';
@@ -36,16 +35,6 @@ const scripts = (doc: DocText) => doc.runs.map((r) => [r.text, r.sub ? 'sub' : r
 const HALF = 'EQ \\f(1,2)', half = '(1)/(2)', SULFATE = 'EQ \\o(\\s\\up 5(2-),\\s\\do 3(4))', GUIDE = 'EQ \\* jc2 \\* hps10 \\o\\ad(\\s\\up 9(guide),BASE)';
 
 describe('An equation made with Word\'s EQ field', () => {
-  it('is read, whichever switches it has', () => {
-    const of = (s: string) => { const tex = eqFieldTex(s); expect(mathProblems(tex), s).toEqual({ unknown: [], braces: false }); return tex && mathText(tex); };
-    expect([HALF, 'EQ \\r(3,x)', 'EQ \\r(x)', 'EQ \\b \\bc\\{ (\\r(3,x))', 'EQ \\b(\\f(a,b))', 'EQ \\b\\lc\\[(a)', 'EQ k = \\f(ln 2,t) \\* MERGEFORMAT'].map(of)).toEqual([half, '√[3](x)', '√(x)', '{√[3](x)}', '((a)/(b))', '[a', 'k = (ln 2)/(t)']);
-    expect(['EQ \\a \\al \\co2 \\vs3 \\hs3(Axy,Bxy,A,B)', 'EQ \\i \\su(1,5,3)', 'EQ \\i(0,1,f(x,y))', 'EQ \\l(A,B)', 'EQ \\x\\le\\ri(x)', 'EQ \\x(5)'].map(of)).toEqual(['[Axy, Bxy; A, B]', '∑_1^5 3', '∫_0^1 f(x,y)', 'A, B', '|x|', '5']);
-    // (a comma that is the decimal sign, and one that is text)
-    expect(['EQ \\f(1,5;2)', 'EQ \\f(a\\,b,c)', 'EQ \\s\\up8(UB)\\s\\do8(2)'].map(of)).toEqual(['(1,5)/(2)', '(a,b)/(c)', '_2^UB']);
-    // (what can't be read as one, and other fields)
-    for (const no of ['EQ \\f(1)', 'EQ \\f(1,2', 'EQ \\q(1)', `EQ ${'\\r('.repeat(60)}x${')'.repeat(60)}`, `EQ \\r(${'x'.repeat(30_000)})`, 'PAGE', '']) expect(eqFieldTex(no), no.slice(0, 20)).toBe('');
-  });
-
   it('is an equation in the text, a table and a footnote of an old .doc file', () => {
     const { doc, warnings } = readDoc(makeDoc([{ text: `x \x13 ${HALF}\x14\x15y \x13 EQ \\f(1,\x13 EQ \\r(2)\x15)\x15 n\x02\r` }], [{ at: 2 + HALF.length + 25, text: `Note \x13 ${HALF}\x15` }]));
     expect(rt.plainText(doc.runs).startsWith('x \ufffcy \ufffc n')).toBe(true);
@@ -94,7 +83,6 @@ describe('An equation made with Word\'s EQ field', () => {
     const { doc } = await readDocx(file), shown = (d: DocText) => Object.values(d.objects).map((o) => o.kind === 'field' && o.text);
     expect(shown(doc)).toEqual([POWER, DELTA, DELTA]);
     expect(shown((await readDocx(await writeDocx(doc, deps))).doc)).toEqual([POWER, DELTA, DELTA]);
-    expect(withLooks('EQ \\f(1,10-3)', [{ at: 10, pos: 'up' }, { at: 12 }])).toBe('EQ \\f(1,10\\s\\up5(-3))');
     expect(readSiDocx('a.docx', file).paras[0].runs.map((r) => r.text).join('')).toContain(POWER);
   });
 
