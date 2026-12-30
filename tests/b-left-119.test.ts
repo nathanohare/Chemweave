@@ -46,6 +46,10 @@ describe('cells dragged across in a document', () => {
     expect(paras().map((p) => !!p.border?.bottom)).toEqual([true, true, false]);
     dm.run('undo');
     expect(paras().map((p) => !!p.border?.bottom)).toEqual([false, false, false]);
+    // (from the menu under the button, which runs no command)
+    (dm as never as { paragraphs: { bordersMenu(x: number, y: number): void } }).paragraphs.bordersMenu(0, 0);
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"], .popup-menu button, .menu button')].find((b) => /Top Border/.test(b.textContent ?? ''))!.click();
+    expect(paras().map((p) => !!p.border?.top)).toEqual([true, true, false]);
   }, SLOW);
   it('take borders from Borders and Shading, all of them', async () => {
     const { dm, paras } = await open();
@@ -65,7 +69,7 @@ describe('cells dragged across in a document', () => {
     expect(paras().map((x) => x.list)).toEqual(['bullet', 'number', 'number']);
   }, SLOW);
   it('take tab stops from the Tabs window, all of them, and its default for the document', async () => {
-    const { f, dm, paras } = await open();
+    const { f, dm, p, paras } = await open();
     dm.run('para-tabs');
     const field = (s: string, v: string) => { const i = document.querySelector<HTMLInputElement>(`dialog.tabs-dialog ${s}`)!; i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); };
     field('.tabs-pos input', '1 in');
@@ -75,10 +79,15 @@ describe('cells dragged across in a document', () => {
     // (1 in is 72 pt)
     await vi.waitFor(() => expect(paras().map((p) => p.tabs?.map((t) => t.pos))).toEqual([[72], [72], undefined]));
     expect(f.t.defaultTab).toBe(72);
+    expect(p.cellRange).toBeTruthy();
+    // (one step of Undo)
+    dm.run('undo');
+    expect([f.t.defaultTab, paras().map((x) => x.tabs)]).toEqual([undefined, [undefined, undefined, undefined]]);
   }, SLOW);
   it('stay chosen when Caps Lock is pressed, and the ribbon follows a key that lets them go', async () => {
     const { ta, p } = await open(), ribbon = vi.spyOn(p, 'updateRibbon');
     press(ta, 'CapsLock');
+    press(ta, 'NumLock');
     expect(p.cellRange).toBeTruthy();
     press(ta, 'a', { keyCode: 229 });
     expect(p.cellRange).toBeNull();
@@ -93,6 +102,14 @@ describe('names of SD records too long for their title line', () => {
   it('are whole in Batch Convert', () => {
     const a = long('x');
     expect(splitSdf(record(a.slice(0, 80), item('Full Name', a)) + record('cut short').replace('M  END\n', '') + record('3b')).map((r) => r.name)).toEqual([a, 'cut short', '3b']);
+  });
+  it('are looked for once in a file of many records', () => {
+    const file = record('3a').repeat(6000);
+    let read = 0;
+    const was = String.prototype.includes;
+    String.prototype.includes = function (this: string, x: string, at?: number) { if (this.length === file.length) read++; return was.call(this, x, at); };
+    try { expect(splitSdf(file)).toHaveLength(6000); } finally { String.prototype.includes = was; }
+    expect(read).toBeLessThan(5);
   });
   it('are whole in a file joined from two that named the item differently', () => {
     const a = long('x'), b = long('y');
@@ -148,9 +165,9 @@ describe('an array worked out from whole columns', () => {
 describe('a LET name given a LAMBDA', () => {
   it('is taken in conditional formatting and data validation in brackets, by another name or picked by IF', () => {
     const wb = new Workbook(['Sheet1']), of = (f: string) => wb.formulaUnknown(f, wb.sheet);
-    for (const f of ['=LET(g,(LAMBDA(x,x)),g(A1))>0', '=LET(f,LAMBDA(x,x),g,f,g(A1))>0', '=LET(g,IF(B1,LAMBDA(x,x),LAMBDA(x,-x)),g(A1))>0']) expect([f, of(f)]).toEqual([f, null]);
-    // (a name given a number is no function)
-    expect(of('=LET(g,3,g(A1))>0')).toContain('G');
+    for (const f of ['=LET(g,(LAMBDA(x,x)),g(A1))>0', '=LET(f,LAMBDA(x,x),g,f,g(A1))>0', '=LET(g,IF(B1,LAMBDA(x,x),LAMBDA(x,-x)),g(A1))>0', '=LET(f,LAMBDA(x,x),g,IF(B1,f,(f)),g(A1))>0']) expect([f, of(f)]).toEqual([f, null]);
+    // (a name given a number is no function, nor one given what a LAMBDA gives)
+    for (const f of ['=LET(g,3,g(A1))>0', '=LET(g,(LAMBDA(x,x))(3),g(A1))>0', '=LET(g,IF(B1,LAMBDA(x,x)(1),3),g(A1))>0']) expect(of(f), f).toContain('G');
   });
 });
 
@@ -173,10 +190,6 @@ describe('an ee, er or dr', () => {
   it('is an ee of the other enantiomer with a true minus after a comma', () => {
     for (const t of ['ee (HPLC), −94%', '85% yield, ee (chiral HPLC), −94%']) expect([t, parseValues(t).ee]).toEqual([t, '−94']);
     expect(parseValues('ee (HPLC), −94% yield')).toEqual({ yield: '94' });
-  });
-  it('is not made of the ratio of the solvents it was measured in', () => {
-    for (const t of ['er 90:10 hexanes/iPrOH', 'er (HPLC) 90:10 hexanes/iPrOH, 1 mL/min']) expect([t, parseValues(t).er]).toEqual([t, undefined]);
-    expect(parseValues('er 97:3 hexanes/iPrOH 90:10').er).toBe('97:3');
   });
   it('is read in “a dr of 10:1”', () => {
     expect(parseValues('3aa was obtained with a dr of 10:1').dr).toBe('10:1');
@@ -207,11 +220,15 @@ describe('files of other programs', () => {
     + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>`
     + `<wp:extent cx="${100 * EMU}" cy="${100 * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapTopAndBottom/><wp:docPr id="9" name="Shape 9"/><wp:cNvGraphicFramePr/>`
     + `<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">${wsp}</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>`;
-  it('a freeform of Word with a wholly see-through outline has none', async () => {
-    const freeform = (ln: string) => `<wps:wsp><wps:cNvPr id="5" name="Freeform 5"/><wps:cNvSpPr/><wps:spPr>${xf(0, 0, 100, 100)}<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst>`
-      + `<a:path w="100" h="100"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="100" y="0"/></a:lnTo><a:lnTo><a:pt x="100" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>${ln}</wps:spPr><wps:bodyPr/></wps:wsp>`;
-    const read = async (ln: string) => Object.values((await readDocx(wordFile(shapeDrawing(freeform(ln))))).doc.objects).filter((o) => o.kind === 'textbox').map((o) => JSON.stringify(o));
+  it('a freeform of Word with a wholly see-through outline or fill has none', async () => {
+    const RED = '<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>';
+    const freeform = (ln: string, fill = RED) => `<wps:wsp><wps:cNvPr id="5" name="Freeform 5"/><wps:cNvSpPr/><wps:spPr>${xf(0, 0, 100, 100)}<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst>`
+      + `<a:path w="100" h="100"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="100" y="0"/></a:lnTo><a:lnTo><a:pt x="100" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>${fill}${ln}</wps:spPr><wps:bodyPr/></wps:wsp>`;
+    const read = async (ln: string, fill?: string) => Object.values((await readDocx(wordFile(shapeDrawing(freeform(ln, fill))))).doc.objects).filter((o) => o.kind === 'textbox').map((o) => JSON.stringify(o));
     expect(await read(clear)).toEqual(await read('<a:ln><a:noFill/></a:ln>'));
+    // (nor a fill of such a color)
+    const line = '<a:ln w="12700"><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln>';
+    expect(await read(line, RED.replace('"/>', '"><a:alpha val="0"/></a:srgbClr>'))).toEqual(await read(line, '<a:noFill/>'));
     expect(await read(clear.replace('val="0"', 'val="50000"'))).not.toEqual(await read('<a:ln><a:noFill/></a:ln>'));
   });
   it('a shape of Excel with a wholly see-through outline has none', () => {

@@ -55,6 +55,8 @@ export class DocParagraphUI {
   border(choice: BorderChoice): void {
     if (!this.host.file()) return;
     if (choice !== 'none') this.last = choice;
+    // (to every cell dragged across, from the button's menu too)
+    if (this.host.onBlock?.(() => this.border(choice))) return;
     const ed = this.host.ed();
     const [a, b] = ed.wholeSelected();
     const paras = fitParas(ed.result().paras ?? [], paraCount(ed.text));

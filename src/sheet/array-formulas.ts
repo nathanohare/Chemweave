@@ -189,12 +189,21 @@ function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<numb
     return at.length === 1 && all[at[0]].t === 'name' ? at[0] : null;
   };
   const nameOf = (i: number) => (all[i] as { v: string }).v.toUpperCase();
-  /** Whether a LET's value that starts with the function at `at` is a LAMBDA, or one of several a function picks from: IF(A1, LAMBDA(x, x), LAMBDA(x, 2*x)). */
-  const holdsLambda = (at: number, end: number): boolean => {
-    const isLambda = (i: number) => { const t = all[i]; return t?.t === 'fn' && t.v.toUpperCase() === 'LAMBDA'; };
-    const name = (all[at] as { v: string }).v.toUpperCase(), o = next(at + 1);
-    if (isLambda(at)) return true;
-    return end > o && (name === 'IF' || name === 'CHOOSE' || name === 'SWITCH' || name === 'IFS') && (commas.get(o) ?? []).some((c) => isLambda(next(c + 1)));
+  /** Whether these tokens are a LAMBDA not called there, a name of one, or IF, IFS, CHOOSE or SWITCH picking from such: IF(A1, LAMBDA(x, x), f). */
+  const isLambda = (from: number, to: number, bound: ReadonlyMap<string, boolean>): boolean => {
+    let lo = next(from), hi = to;
+    const shrink = () => { while (hi > lo && all[hi - 1].t === 'ws') hi--; }; // bounded: one token less each time
+    shrink();
+    while (all[lo]?.t === '(' && close.get(lo) === hi - 1) { lo = next(lo + 1); hi--; shrink(); } // bounded: one pair of brackets less each time
+    const t = all[lo];
+    if (t?.t === 'name') return hi === lo + 1 && bound.get(t.v.toUpperCase()) === true;
+    if (t?.t !== 'fn') return false;
+    const name = t.v.toUpperCase(), o = next(lo + 1);
+    if (close.get(o) !== hi - 1) return false;
+    if (name === 'LAMBDA') return true;
+    if (name !== 'IF' && name !== 'IFS' && name !== 'CHOOSE' && name !== 'SWITCH') return false;
+    const cuts = [...commas.get(o)!, hi - 1];
+    return cuts.slice(1).some((e, k) => isLambda(cuts[k] + 1, e, bound));
   };
   /** `bound`: the names given here, and whether each holds a LAMBDA. */
   const walk = (lo: number, hi: number, bound: ReadonlyMap<string, boolean>): void => {
@@ -216,11 +225,7 @@ function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<numb
             // (a LET's name counts from the argument after its value)
             if (fn === 'LET' && k % 2 === 1) {
               const n = nameIn(...args[k - 1]);
-              // (in brackets too, or another name's: LET(f, (LAMBDA(x, x)), g, f, g(1)))
-              let at = next(a);
-              while (at < b && all[at]?.t === '(') at = next(at + 1); // bounded: one token on each time
-              const v = all[at];
-              if (n !== null) scope.set(nameOf(n), v?.t === 'fn' ? holdsLambda(at, b) : v?.t === 'name' && scope.get(v.v.toUpperCase()) === true);
+              if (n !== null) scope.set(nameOf(n), isLambda(a, b, scope));
             }
           });
           i = c;

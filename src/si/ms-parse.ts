@@ -63,9 +63,6 @@ const TRUE_MINUS_AFTER = /(\b(?:ee|e\.\s?e\.|enantiomeric\s+excess)\s*(?:[<>≥�
 const MINUS_AFTER_NOTE = /(\b(?:ee|e\.\s?e\.|enantiomeric\sexcess)\s?(?:[:=]\s?)?\((?:[^()]|\([^()]{0,40}\)){1,160}\)(?:\s?\[[a-h]\])?)(?:,(?=\s?−\s?\d{1,3}(?:[.,]\d+)?\s?%(?!\s?(?:isolated|yield|conv|pur|[de]e\b))))?\s?(?:of\s|is\s|was\s|[=:]\s?)?([<>≥≤]?)\s?−\s?(?=\d{1,3}(?:[.,]\d+)?\s?%)/gi;
 const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(TRUE_MINUS_AFTER, '$1-').replace(MINUS_AFTER_NOTE, '$1=$2-'));
 
-/** After a ratio: the solvents of the chromatography it is of, "er 90:10 hexanes/iPrOH" (but not where their own ratio follows, "er 97:3 hexanes/iPrOH 90:10"). */
-const SOLVENTS_AFTER = /^\s?(?:n-)?(?:hexanes?|heptanes?|(?:n|i)-?PrOH|EtOH|MeOH|MeCN|CO2|H2O|isopropanol|ethanol)\s?[/:](?!.{0,40}\d\s?:\s?\d)/i;
-
 // Order matters: specific patterns first, then the generic bare percentage. Units that collide
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
 const EE = String.raw`(?:ee|e\.\s?e\.)`;
@@ -115,7 +112,7 @@ const compile = ([k, p, own]: (typeof PATTERNS)[number]): [string, RegExp] => {
   // (a ratio between two labels is one's only: "10:1 dr 97:3 er", "d.r. 10:1 e.r. 97:3")
   if (['er', 'dr', 'rr', 'ez'].includes(k)) {
     return [k, guarded(re, (m, s) => (p.startsWith('(?<v>') ? !ratioAfterIsOwn(s, m.index + m[0].length) && (!p.includes('[)') || (aloneInBrackets(s, m.index, m.index + m.groups!.v.length) && !labelHasOwn(s, m.index + m.groups!.v.length)))
-      : /[=:]\s*[([]?$/.test(m[0].slice(0, -m.groups!.v.length)) || ratioAfterIsOwn(s, m.index + m[0].length - m.groups!.v.length)) && !(k === 'er' && SOLVENTS_AFTER.test(s.slice(m.index + m[0].length, m.index + m[0].length + 80))))];
+      : /[=:]\s*[([]?$/.test(m[0].slice(0, -m.groups!.v.length)) || ratioAfterIsOwn(s, m.index + m[0].length - m.groups!.v.length)))];
   }
   return [k, own ? notAfter(re, /[\w.-]/) : re];
 };

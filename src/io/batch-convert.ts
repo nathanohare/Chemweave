@@ -74,6 +74,7 @@ export function molblockEnd(body: string): number {
  */
 export function splitSdf(text: string): { name: string; molblock: string }[] {
   const out: { name: string; molblock: string }[] = [], read: { title: string; data: [string, string][] }[] = [];
+  const named = text.includes('<Full Name');
   // (a record's first line, its name, may be blank, so only the line ending after $$$$ goes)
   for (const body of text.replace(/\r\n?/g, '\n').split(/^\$\$\$\$[ \t]*\n?/m)) {
     const end = molblockEnd(body);
@@ -81,7 +82,7 @@ export function splitSdf(text: string): { name: string; molblock: string }[] {
     const molblock = body.slice(0, end) + '\n';
     const name = molblock.split('\n')[0].trim();
     out.push({ name, molblock });
-    read.push({ title: name, data: text.includes('<Full Name') ? sdItems(body.slice(end).split('\n')).map((x) => [x.name, x.value]) : [] });
+    read.push({ title: name, data: named ? sdItems(body.slice(end).split('\n')).map((x) => [x.name, x.value]) : [] });
   }
   // (a name cut to fit its title line is whole in an item of its own: sd-text.ts)
   const tags = fullTitleTags(read), records = out.filter((r) => r.molblock);

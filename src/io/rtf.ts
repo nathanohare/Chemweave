@@ -2828,7 +2828,7 @@ class RtfReader {
     // (a picture or a note with no mark says so only where no text is marked: files saved here before had none on them)
     const inCells = this.rows.flatMap((row) => row.cells.flatMap((c) => c.runs));
     // (a non-breaking space typed alone in a cell is text of it: trim would take it for none)
-    const textMarked = inCells.some((r) => r.rev && r.obj === undefined && r.text.trim());
+    const textMarked = inCells.some((r) => r.rev && r.obj === undefined && /[^ \t\n\r]/.test(r.text));
     if (inCells.some((r) => !r.rev && (r.obj !== undefined ? !textMarked : /[^ \t\n\r]/.test(r.text)))) return undefined;
     // (a row another person put in or deleted keeps that person's mark on its text)
     // (a row put in and then deleted keeps its own mark too, for it goes when the deletion is rejected: the table's is then a row's that was there)
