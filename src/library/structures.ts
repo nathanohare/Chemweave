@@ -10,7 +10,7 @@ import { plainMeasure, schemeItems } from '../chem/reaction';
 import { compoundLabels } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { expandNumbered, numberedLeft as leftInDrawing, keptRepeatGroups, visibleRepeatGroups, speciesDrawnOut, withoutIons, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft as leftInDrawing, keptRepeatGroups, visibleRepeatGroups, speciesDrawnOut, withoutIons, withoutStrays, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
@@ -198,7 +198,8 @@ export function libraryPart(doc: Doc, part: { atoms: number[]; ions: Caption[] }
   const atoms = new Set(part.atoms);
   const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
   const shapes = new Set([...owners].filter(([first]) => atoms.has(first)).map(([, s]) => s.id));
-  for (const g of groups) if (g.inner.some((id) => atoms.has(id))) { shapes.add(g.label.id); shapes.add(g.other.id); }
+  // (not a neighbor's brackets round a loose hydrogen or deuterium of it, which they don't repeat)
+  for (const g of withoutStrays(doc, groups)) if (g.inner.some((id) => atoms.has(id))) { shapes.add(g.label.id); shapes.add(g.other.id); }
   return { atoms, bonds, captions: new Set(part.ions.map((c) => c.id)), arrows: new Set(), shapes };
 }
 
@@ -207,9 +208,9 @@ export function libraryPart(doc: Doc, part: { atoms: number[]; ions: Caption[] }
 export function foundIn(doc: Doc, spot: Spot): Found[] {
   // (not one with a numbered repeat group that can't be drawn out: its molfile is one unit of it,
   // another compound, which would be found for that one)
-  const groups = visibleRepeatGroups(doc), owners = flagOwnersOf(doc);
+  const groups = visibleRepeatGroups(doc), repeated = withoutStrays(doc, groups), owners = flagOwnersOf(doc);
   return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => {
-    const counted = groups.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => s.atoms.includes(id)));
+    const counted = repeated.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => s.atoms.includes(id)));
     const marked = s.atoms.some((id) => owners.has(id) || doc.atoms.get(id)?.enhStereo);
     const metal = s.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isMetalAtom(a); });
     const polymer = polymerForm(doc, s.atoms, placeSpecies(doc, s.ions), groups, owners);

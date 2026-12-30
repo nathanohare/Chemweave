@@ -968,8 +968,8 @@ function farSideAlong(tmp: Doc, from: number, units: ReadonlySet<number>, by: Ve
       if (!seen.has(o)) { seen.add(o); todo.push(o); }
     }
   }
-  // (the far bond itself, from the last unit, is the one bond to the units allowed)
-  if (touches !== 1) return;
+  // (the far bond itself, from the last unit, is the one bond to the units allowed: none is counted where it is a hydrogen bond, as all that cross such a group are)
+  if (touches > 1) return;
   tmp.moveAtoms(seen, by.x, by.y);
 }
 
