@@ -13142,6 +13142,13 @@ export class Editor {
           ctx.moveTo(c.center.x + rx * Math.cos(turn), c.center.y + rx * Math.sin(turn));
           ctx.ellipse(c.center.x, c.center.y, rx, ry, turn, 0, Math.PI * 2);
         }
+        // (a metal's bond to the middle of its ring or π-bond, and a group's to the middle of the ring it may be anywhere on)
+        for (const [from, over, ring] of [...(tp.hapto ?? []), ...(tp.variable ?? [])] as (readonly [number, readonly number[], unknown?])[]) {
+          const on = Array.isArray(ring) && ring.length > 2 ? ring as number[] : over;
+          if (out.has(from) || !on.length) continue;
+          ctx.moveTo(pts[from].x, pts[from].y);
+          ctx.lineTo(on.reduce((s, i) => s + pts[i].x, 0) / on.length, on.reduce((s, i) => s + pts[i].y, 0) / on.length);
+        }
         if (place.bondFrom !== undefined) { const f = doc.atoms.get(place.bondFrom)!; ctx.moveTo(f.x, f.y); ctx.lineTo(pts[tp.attach].x, pts[tp.attach].y); }
         for (const [kind, x1, y1, x2, y2] of tp.shapes ?? []) {
           const a = placePoint(place.pl, x1, y1), b = placePoint(place.pl, x2, y2);

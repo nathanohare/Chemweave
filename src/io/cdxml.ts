@@ -1176,7 +1176,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           if (side && side in borders) {
             borders[side] = num(ch, 'LineWidth', st.lineWidth);
             listed.add(side);
-            if (borders[side] > 0) lineColors.add(color(ch) ?? '');
+            if (borders[side] > 0) lineColors.add((ch.hasAttribute('color') ? color(ch) : color(tbl)) ?? '');
           }
         } else if (ch.nodeName === 't') addText(cell, ch);
         else if (ch.nodeName === 'fragment') {
@@ -1200,7 +1200,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         } else if (ch.nodeName !== 'objecttag' && ch.nodeName !== CDX_OBJECT) skip(`${ch.nodeName} in a table cell`);
       }
       // (one left out is the drawing's plain line)
-      if (listed.size < 4) lineColors.add('');
+      if (listed.size < 4) lineColors.add(color(tbl) ?? '');
       read.push({ x1, y1, x2, y2, cell, borders });
     }
     const grid = gridOf(read);
@@ -1271,7 +1271,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     const lay = layoutTable(table, st.captionSize, (t, size, _f, style) => arialWidth(t, size, /bold/.test(style)));
     const x1 = grid.rows[0][0].x1, y1 = grid.rows[0][0].y1 - lay.ys[0];
     // (its lines are one color here: the one its tag says, or the one all its borders are in)
-    const lineColor = tag?.color ?? (lineColors.size === 1 ? [...lineColors][0] : undefined);
+    const lineColor = tag?.color ?? (lineColors.size > 1 ? undefined : lineColors.size ? [...lineColors][0] : color(tbl));
     const sh = doc.addShape({ id: idFor(outer ?? tbl), kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table, ...(lineColor ? { color: lineColor } : {}), ...(tag?.alt ? { alt: tag.alt } : {}), z: tbl.hasAttribute('Z') ? num(tbl, 'Z') : undefined });
     from('s', sh.id, outer ?? tbl);
     stats.shapes++;

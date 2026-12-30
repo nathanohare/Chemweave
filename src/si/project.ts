@@ -363,7 +363,7 @@ export class SiProject {
   warnings: string[] = [];
   /** What a change left undone that did not stop it (a file that would not go to the Trash), to say once: the SI page takes them after each change. */
   leftUndone: string[] = [];
-  /** How many changes were not saved over another program's (ChangedOutsideError). */
+  /** How many changes were not saved: over another program's (ChangedOutsideError), or by a page with saves of its own (Cover Page, tables, figures, attachments). */
   refusals = 0;
   /** Warnings attached when the project was opened (such as files renamed on unpack) that stay across reload(). */
   private stickyWarnings: string[] = [];
@@ -1766,7 +1766,7 @@ export class SiProject {
       if (!entry || await this.untrash(entry, s.folder, all.slice(1).map((x) => x.folder), true)) {
         if (index >= 0) list.splice(index, 0, s);
         if (anchoredTo) this.anchored.set(anchoredTo, list);
-        await this.backFromTrash(pages, e);
+        await this.backFromTrash(pages, e, s);
       } else {
         this.stillInTrash([s.name], e);
         // (as below: they aren't in the Trash with it)
@@ -1801,13 +1801,16 @@ export class SiProject {
   }
 
   /** Pages that came back out of the Trash can be saved again; one whose folder is still there (a file in it is open) can't, or it would be made anew without its files. The error `e` then says that it is still in the Trash. */
-  private async backFromTrash(pages: readonly (SiSection | SiScheme | SiCompound)[], e: unknown): Promise<void> {
-    const left: string[] = [];
+  private async backFromTrash(pages: readonly (SiSection | SiScheme | SiCompound)[], e: unknown, after: SiSection): Promise<void> {
+    const left: string[] = [], stuck: string[] = [];
     for (const x of pages) {
-      if (await this.folder.exists(x.folder)) this.gone.delete(x);
+      if (await this.folder.exists(x.folder)) { this.gone.delete(x); continue; }
+      if ('kind' in x && x.kind === 'compound') stuck.push(x.id);
       // (one with a folder of its own beside the main one's: a compound inside a section's stayed with it)
-      else if (!pages.some((y) => y !== x && x.folder.startsWith(`${y.folder}/`))) left.push('type' in x ? x.name : x.kind === 'compound' ? compoundName(x) || 'unnamed compound' : str(x.data.name) || 'Scheme');
+      if (!pages.some((y) => y !== x && x.folder.startsWith(`${y.folder}/`))) left.push('type' in x ? x.name : x.kind === 'compound' ? compoundName(x) || 'unnamed compound' : str(x.data.name) || 'Scheme');
     }
+    // (an X-ray structure under a compound that stayed there is in the tree, as after a deletion)
+    await this.freeAnchored(stuck, after).catch(() => {});
     this.stillInTrash(left, e);
   }
 
@@ -1849,7 +1852,7 @@ export class SiProject {
       // (the saved section still has it: it comes back out of the Trash)
       if (!entry || await this.untrash(entry, k.folder, folders, true)) {
         this.pagesBack(s, had, order, e);
-        await this.backFromTrash([k, ...k.children], e);
+        await this.backFromTrash([k, ...k.children], e, s);
       } else {
         this.stillInTrash([str(k.data.name) || 'Scheme'], e);
         // (the X-ray structures under its compounds aren't in the Trash with them)
