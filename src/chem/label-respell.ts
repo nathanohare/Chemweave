@@ -72,16 +72,18 @@ export function respelledGroup(label: string, ext: number): string | null {
 const ACETATE_O_FIRST = /^(.{0,40}(?:Sn|Pb|Hg|Tl|Ag|Cu|Zn|Cd|Pd|Pt|Na|K|Li|Si|Cs))OOC(Me|Et|Ph|CH3|CF3|C6H5|tBu|iPr|nPr|nBu)$/;
 
 /** A phenylene's ring with its other group's position after a hyphen, inside brackets: (C6H4Me-4). */
-const GROUP_THEN_PLACE = /\(C6H4((?:Me|CH3|Et|Ph|OMe|OCH3|OEt|OH|NH2|NMe2|NO2|CN|CF3|OCF3|F|Cl|Br|I|SMe|CO2Me|CO2H|SO3H|SO3Na|[inst]-?Pr|[inst]-?Bu|SiMe3))[-‐‑–]([2-4]|[omp])\)/g;
+const GROUP_THEN_PLACE = /\((O|S|NH|O2C|)C6H4((?:Me|CH3|Et|Ph|OMe|OCH3|OEt|OH|NH2|NMe2|NO2|CN|CF3|OCF3|F|Cl|Br|I|SMe|CO2Me|CO2H|SO3H|SO3Na|[inst]-?Pr|[inst]-?Bu|SiMe3))[-‐‑–]([2-4]|[omp])\)/g;
 /** The groups a phenylene may have, as written before the ring, and as written after it. */
 const ARYL_GROUPS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
-  Me: 'Me', CH3: 'CH3', Et: 'Et', Ph: 'Ph', MeO: 'OMe', CH3O: 'OCH3', EtO: 'OEt', HO: 'OH', H2N: 'NH2', Me2N: 'NMe2', O2N: 'NO2', NO2: 'NO2', NC: 'CN', CN: 'CN', CF3: 'CF3', F3C: 'CF3', CF3O: 'OCF3',
+  Me: 'Me', CH3: 'CH3', Et: 'Et', Ph: 'Ph', MeO: 'OMe', CH3O: 'OCH3', EtO: 'OEt', HO: 'OH', OHC: 'CHO', H2N: 'NH2', Me2N: 'NMe2', O2N: 'NO2', NO2: 'NO2', NC: 'CN', CN: 'CN', CF3: 'CF3', F3C: 'CF3', CF3O: 'OCF3',
   F: 'F', Cl: 'Cl', Br: 'Br', I: 'I', MeS: 'SMe', Me3Si: 'SiMe3', iPr: 'iPr', nPr: 'nPr', tBu: 'tBu', nBu: 'nBu', 'i-Pr': 'iPr', 'n-Pr': 'nPr', 't-Bu': 'tBu', 'n-Bu': 'nBu', OMe: 'OMe', OCH3: 'OCH3', OEt: 'OEt', OH: 'OH', NH2: 'NH2', NMe2: 'NMe2', OCF3: 'OCF3', SMe: 'SMe',
 });
 /** One group, a position before it and hyphens on both sides of the ring, with more of the label ([4]) after it: 4-Me-C6H4-SO2. */
 const HYPHENED_RING = /(^|\()([2-4]|[omp])[-‐‑–]([A-Z][A-Za-z\d]{0,4}|[int]-?(?:Pr|Bu))[-‐‑–]C6H4[-‐‑–](?=([A-Z][A-Za-z\d]{0,3}))/g;
 /** Groups written with the atom that joins them first, OMe, as written before a ring, where that atom would be the label's own: MeO. */
 const BEFORE_RING: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { OMe: 'MeO', OCH3: 'CH3O', OEt: 'EtO', OH: 'HO', NH2: 'H2N', NMe2: 'Me2N', SMe: 'MeS', OCF3: 'F3CO', CF3O: 'F3CO', NO2: 'O2N', CN: 'NC' });
+/** An aldehyde's or alkyl's aryl halide with no position given, OHC-C6H4-Br: as OHCC6H4Br. */
+const PLAIN_RING = /^(OHC|Me|MeO|HO|H2N|O2N|NC|F3C|tBu|Et)[-‐‑–]C6H4[-‐‑–](F|Cl|Br|I|OH|NH2|CHO|NO2|CN)$/;
 /** One such group with its position and no hyphen after it, 4-OMeC6H4NH. */
 const DONOR_FIRST = /^([2-4]|[omp])[-‐‑–](OMe|OCH3|OEt|OH|NH2|NMe2|SMe|OCF3|CF3O)(?=C6H4[A-Z(])/;
 /** The same as a metal's ligand that is on it by what comes after its ring ([3]): (4-MeC6H4NH) or (4-Me-C6H4-PPh2). */
@@ -95,7 +97,11 @@ export function arylPlaces(label: string, metal: boolean): string {
   if (label.length > 100 || !label.includes('C6H4')) return label;
   const ester = ESTER_FIRST.exec(label);
   if (ester) return `${ester[4]}C6H4-${ester[1]}-CO2${ester[2] ?? ester[3]}`;
-  let own = label.replace(GROUP_THEN_PLACE, (all, group: string, place: string) => (metal && group === 'SO3Na' ? all : `(C6H4-${PLACES[place] ?? place}-${group})`));
+  const plain = PLAIN_RING.exec(label);
+  if (plain) return `${plain[1]}C6H4${plain[2]}`;
+  let own = label.replace(GROUP_THEN_PLACE, (all, donor: string, group: string, place: string) => (metal && group === 'SO3Na' ? all : `(${donor}C6H4-${PLACES[place] ?? place}-${group})`));
+  // (an ether, amine or acid group typed with its other end first after the ring's position, OC6H4-4-MeO: joined by its O or N)
+  own = own.replace(/C6H4-([2-4])-(MeO|CH3O|EtO|HO|H2N|Me2N|O2N|NC|MeS|F3C|CF3O)(?=\)|$)/g, (_all, place: string, group: string) => `C6H4-${place}-${ARYL_GROUPS[group]}`);
   // (as a metal's ligand, only one whose atom on the metal is told)
   if (metal) own = own.replace(RING_THEN_DONOR, (all, place: string, group: string, donor: string) => (ARYL_GROUPS[group] ? `(${donor === 'CO2' || donor === 'COO' ? 'O2C' : donor}C6H4-${PLACES[place] ?? place}-${ARYL_GROUPS[group]})` : all));
   own = own.replace(HYPHENED_RING, (all, open: string, place: string, group: string, after: string) => (!ARYL_GROUPS[group] || (metal && !/^SO[23]/.test(after)) ? all : `${open}${place}-${BEFORE_RING[group] ?? group}C6H4`));
@@ -144,8 +150,15 @@ export function respelled(label: string): string | null {
   if (diphosphine) return `tBu2P${diphosphine[1]}PtBu2`;
   // (an ammonium salt: NH4Ac, the acetate and no acetamide; CH3CO2−NH4+ and CH3CO2−Na+ with both charges typed; and CH2(CO2NH4)2)
   if (label === 'NH4Ac') return 'CH3CO2NH4';
-  const charged = /^((?:CH3|Me|Et|Ph|CF3|H|C6H5|C2H5)CO2|HCOO|AcO|TfO|TsO|MsO)[-−⁻](NH4|Li|Na|K|Cs)[+⁺]$/.exec(label);
+  const charged = /^((?:CH3|Me|Et|Ph|CF3|H|C6H5|C2H5)(?:CO2|COO)|AcO|BzO|PivO|TfO|TsO|MsO|MeO|EtO|tBuO|PhO)[-−⁻](NH4|Li|Na|K|Cs)[+⁺]$/.exec(label);
   if (charged) return `${charged[1]}${charged[2]}`;
+  // (the acetate by its short name, NaAc: no acetyl anion)
+  const acetateSalt = /^(Li|Na|K|Cs)Ac$/.exec(label);
+  if (acetateSalt) return `${acetateSalt[1]}OAc`;
+  if (/^DI?GLYME$|^Diglyme$/.test(label)) return 'diglyme';
+  // (a sulfone or sulfonyl halide with its oxygens first and two groups, O2SMePh or O2SPhCl)
+  const sulfone = /^O2S(?:(R|Ar|[int]Bu|[in]Pr|Bu|Pr|Bn|Cy|CF3)2|\(?(Me|Et|Ph|Bn|Ar|R|Tol|CF3|[int]Bu|[in]Pr|Cy)\)?\(?(Me|Et|Ph|Bn|Ar|R|Tol|CF3|[int]Bu|[in]Pr|Cy|Cl|F|Br|NH2|OH|OMe|OEt)\)?|\(?(Cl|F|Br)\)?\(?(Me|Et|Ph|Bn|Ar|R|Tol|CF3|[int]Bu|[in]Pr|Cy)\)?)$/.exec(label);
+  if (sulfone) { const [, two, one, other, halide, group] = sulfone; return two ? `${two}SO2${two}` : halide ? `${group}SO2${halide}` : `${one}SO2${other}`; }
   const malonate = /^(CH2|\(CH2\)\d)\(CO2NH4\)2$/.exec(label);
   if (malonate) return `NH4O2C${malonate[1]}CO2NH4`;
   // (a silyl or germyl nitrate, joined by an O)
@@ -165,7 +178,7 @@ export function respelled(label: string): string | null {
 const PHENYL = 'c1ccccc1', FLUORINATED = 'c1c(F)c(F)c(F)c(F)c1F';
 /** The cations of the salts people name by formula that have no metal and no ammonium: trityl, nitrosonium, nitronium and the trialkyloxoniums (IUPAC Red Book 2005, table IX). */
 const CATIONS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
-  ...Object.fromEntries(['Ph3C', 'CPh3', 'Trt'].map((name) => [name, `[C+](${PHENYL})(${PHENYL})${PHENYL}`])), NO: 'N#[O+]', NO2: 'O=[N+]=O', Me3O: '[O+](C)(C)C', Et3O: '[O+](CC)(CC)CC',
+  ...Object.fromEntries(['Ph3C', 'CPh3', 'Trt', 'Tr'].map((name) => [name, `[C+](${PHENYL})(${PHENYL})${PHENYL}`])), NO: 'N#[O+]', NO2: 'O=[N+]=O', Me3O: '[O+](C)(C)C', Et3O: '[O+](CC)(CC)CC',
   ...Object.fromEntries(['PhNMe2H', 'HNMe2Ph', 'PhNHMe2'].map((name) => [name, `[NH+](C)(C)${PHENYL}`])),
 });
 /** Their anions. */
@@ -187,8 +200,15 @@ export function oniumOxide(label: string): string {
   return m ? `[${m[9] ?? `${m[1] ?? m[4] ?? m[7]}${(m[2] ?? m[3] ?? m[8]).replace('n', '')}4`}][${m[5] ?? m[6]}O4]` : label;
 }
 
+/** A diaryliodonium salt with its aryls in brackets or after the iodine, (Ph)2ICl, IPh2OTf or (4-MeC6H4)2IOTf; Ph2ICl and Mes2IOTf are listed. */
+const IODONIUM = /^\[?(?:\(([^()]{2,9})\)2I|(Tol|[mp]-?Tol|C6F5)2I|I(Ph|Mes|Tol)2|I\(([^()]{2,9})\)2)\]?\(?(Cl|Br|I|OTf|OTs|BF4|PF6|SbF6|AsF6)\)?$/;
+const tolyl = (group: string): string => `c1ccc(${group})cc1`;
+const IODONIUM_ARYLS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
+  Ph: PHENYL, C6H5: PHENYL, C6F5: FLUORINATED, Mes: 'c1c(C)cc(C)cc1C', Tol: tolyl('C'), 'p-Tol': tolyl('C'), pTol: tolyl('C'), 'm-Tol': 'c1cccc(C)c1', mTol: 'c1cccc(C)c1', ...Object.fromEntries(['4', 'p'].flatMap((at) => [['Me', 'C'], ['CH3', 'C'], ['MeO', 'OC'], ['tBu', 'C(C)(C)C'], ['F', 'F'], ['Cl', 'Cl'], ['Br', 'Br']].map(([name, smiles]) => [`${at}-${name}C6H4`, tolyl(smiles)]))),
+});
+
 /** One of those cations and one of those anions, each in square brackets or not: Ph3CBF4, [Ph3C][B(C6F5)4], NOBF4. */
-const CATION_SALT = /^(?:\[(Ph3C|CPh3|Trt|NO2?|Me3O|Et3O|PhNMe2H|HNMe2Ph|PhNHMe2)\]|(Ph3C|CPh3|Trt|NO2?|Me3O|Et3O|PhNMe2H|HNMe2Ph|PhNHMe2))(?:\[(BF4|PF6|SbF6|AsF6|SbCl6|ClO4|BPh4|B\(C6F5\)4)\]|(BF4|PF6|SbF6|AsF6|SbCl6|ClO4|BPh4|B\(C6F5\)4))$/;
+const CATION_SALT = /^(?:\[(Ph3C|CPh3|Trt?|NO2?|Me3O|Et3O|PhNMe2H|HNMe2Ph|PhNHMe2)\]|(Ph3C|CPh3|Trt?|NO2?|Me3O|Et3O|PhNMe2H|HNMe2Ph|PhNHMe2))(?:\[(BF4|PF6|SbF6|AsF6|SbCl6|ClO4|BPh4|B\(C6F5\)4)\]|(BF4|PF6|SbF6|AsF6|SbCl6|ClO4|BPh4|B\(C6F5\)4))$/;
 
 /**
  * The ions of a salt that the reader would take for a chain, as SMILES: an acetylide K2C2 or CaC2, a cyanamide Na2CN2 or Ag2CN2 and an
@@ -204,6 +224,11 @@ export function plainSalt(label: string): string | null {
   if (cationic) {
     const [cation, anion] = [cationic[1] ?? cationic[2], cationic[3] ?? cationic[4]];
     return `${CATIONS[cation]}.${ANIONS[anion]}`;
+  }
+  const iodonium = IODONIUM.exec(label), aryl = iodonium && IODONIUM_ARYLS[iodonium[1] ?? iodonium[2] ?? iodonium[3] ?? iodonium[4]];
+  if (iodonium && aryl) {
+    const anion = iodonium[5], sulfonate = anion === 'OTf' ? 'C(F)(F)F' : anion === 'OTs' ? tolyl('C') : null;
+    return `[I+](${aryl})${aryl}.${sulfonate ? `[O-]S(=O)(=O)${sulfonate}` : ANIONS[anion] ?? `[${anion}-]`}`;
   }
   const onium = ONIUM_OXIDE.exec(label);
   if (onium) {
