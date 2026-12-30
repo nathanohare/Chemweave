@@ -85,9 +85,9 @@ import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } fr
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
-import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
+import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, TURN_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fieldPasteNeedsText, fileDropAction, filesTaken, floatingWindowInUse, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, PASTE_IN_WINDOW, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, type DropPlace, watchFloatingWindows, whileNoModalWindow } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fieldPasteNeedsText, fileDropAction, filesTaken, fileViewOpen, floatingWindowInUse, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, PASTE_IN_WINDOW, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, type DropPlace, watchFloatingWindows, whileNoModalWindow } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -329,7 +329,7 @@ import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle, don
 import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
 import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, setPageInput, wheelBy, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
 import { keymap, COMMAND_NAMES, nameNudges, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
-import { fieldKeepsUndo, fieldKeyHandler, fieldsSaved, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
+import { fieldKeepsUndo, fieldKeyHandler, fieldsSaved, fileViewKey, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsInUse, settingsSet, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, autoArrowGap, ARROW_GAP_MAX, arrowRules } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
@@ -504,7 +504,7 @@ import { measuredReports } from './library/saved-reports';
 import { type LeftOut } from './library/left-out';
 import { differentIsomers, leftOutStereo } from './chem/left-out-stereo';
 import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
-import { leftOfSearch, leftOutNotes, noneToSearch, TOO_LONG_LEFT, TOO_LONG_SEARCH } from './library/left-out';
+import { leftOfSearch, stoppedBy, leftOutNotes, noneToSearch, TOO_LONG_LEFT, TOO_LONG_SEARCH } from './library/left-out';
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { atomBudget, type AtomBudget, libraryForms, libraryPart, repeatsDrawnOut, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { shownFigure } from './document/shown-figure';
@@ -1289,6 +1289,7 @@ const pagePens: InkPens = {
     const item = (await navigator.clipboard.read()).find((it) => it.types.includes('text/html'));
     return item ? (await item.getType('text/html')).text() : '';
   },
+  reads: () => nativeClipboard,
 };
 /** Whether an AI model is linked (its settings are read after the Draw tab is first shown). */
 let aiLinked = (): boolean => false;
@@ -1681,7 +1682,7 @@ window.addEventListener('drop', (e) => {
   // and attachments): not opened or placed a second time (review F018)
   if (filesTaken(e)) return;
   const files = [...(e.dataTransfer?.files ?? [])], at = { x: e.clientX, y: e.clientY };
-  void workOnSideDropped(at).then(() => dropFiles(files.map((f) => ({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) })), at));
+  void workOnSideDropped(at).then(() => dropFiles(files.map((f) => ({ name: f.name, size: f.size, read: async () => new Uint8Array(await f.arrayBuffer()) })), at));
 });
 
 // On Linux, WebKitGTK gives the page a dropped file only as a link it may not read (no files,
@@ -1729,7 +1730,7 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
 }
 
 /** A dropped file: its name, its bytes when asked for, and on the desktop where it is. */
-interface DroppedFile { name: string; read(): Promise<Uint8Array>; path?: string }
+interface DroppedFile { name: string; read(): Promise<Uint8Array>; path?: string; /** In bytes, where it is known before it is read. */ size?: number }
 
 /** In a split screen, files dropped on a side go to that side: it is worked on first, as after a click on it. */
 async function workOnSideDropped(at: { x: number; y: number }): Promise<void> {
@@ -1749,6 +1750,10 @@ async function workOnSideDropped(at: { x: number; y: number }): Promise<void> {
   // (its drawing takes up its place on the screen before the point dropped on is read in it)
   await nextFrame();
 }
+
+/** The largest file taken in whole, in bytes: past it the text a file is kept as is longer than a page can hold. */
+const MOST_KEPT = 350 * 2 ** 20;
+const tooLarge = (most: number) => `It is over ${most / 2 ** 20} MB, too large to open or keep here.`;
 
 async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Promise<void> {
   // (nothing behind a modal window takes a drop, as it takes no click)
@@ -1775,6 +1780,11 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       // File ▸ Open opens it (Save writes back to it, Recent Files, its own tab when it is open already;
       // an SI project file is never read whole here)
       if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); onto = ws.active; onCanvas = doc.contentsKey; continue; }
+      // (a file that only opens isn't kept as text)
+      const most = mayBePicture(f.name) ? MOST_KEPT : 1024 * 2 ** 20;
+      // (a desktop's own drop says only where the file is)
+      const size = f.size ?? (f.path ? (await stampOf({ kind: 'path', path: f.path }))?.size : undefined) ?? 0;
+      if (size > most) { failed.push({ name: f.name, why: tooLarge(most) }); continue; }
       // (stamped before it is read, as File ▸ Open does)
       const { bytes, stamp } = await readStamped(f.path, () => f.read());
       const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
@@ -1914,7 +1924,7 @@ stopRefusedPaste(copyWasRefused, (text) => { if (topModalWindow()) sayInTopWindo
 window.addEventListener('paste', (e) => {
   // (pasted already by the part of the page it went to, or the SI Project, which pastes for
   // itself: not into the drawing hidden behind it as well, review F019)
-  const to = pasteTarget({ typing: isTyping(e.target), inDialog: modalWindowOpen() || !!floatingWindowInUse(), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
+  const to = pasteTarget({ typing: isTyping(e.target), inDialog: modalWindowOpen() || fileViewOpen() || !!floatingWindowInUse(), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
   if (to === 'none') {
     // (after a copied drawing the browser would not put on the clipboard, the text still there is older than that copy: not pasted in its place)
     if (!e.defaultPrevented && isTyping(e.target) && copyWasRefused()) {
@@ -2473,7 +2483,13 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     const win = topModalWindow();
     let p: Pasted;
     try { p = nativeClipboard ? await readNativeClipboard() : await readWebMenu(); } catch (e) { return { error: 'Could not read the clipboard: ' + String(e) }; }
-    if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
+    if (p.kind === 'drawing' && !isEmpty(p.doc)) {
+      // (a ChemDraw copy's element lists are said, as a Canvas paste says them)
+      const note = pastedElementListNote(p.doc);
+      if (note) noteOnTop(note, win);
+      fitPasted(p.doc, style());
+      return p.doc.contents();
+    }
     if (p.kind === 'text') {
       let mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
       // (the pasted text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
@@ -3007,7 +3023,7 @@ async function insertMedia(audio: boolean): Promise<void> {
   const here = sameDrawing(audio ? 'The sound' : 'The video');
   let f;
   try {
-    f = await openBytesDialog(audio ? 'Sounds' : 'Videos', [], exts);
+    f = await openBytesDialog(audio ? 'Sounds' : 'Videos', [], exts, [], MOST_KEPT);
   } catch (e) {
     await showError('Could not open the file: ' + String(e));
     return;
@@ -3015,6 +3031,7 @@ async function insertMedia(audio: boolean): Promise<void> {
   if (!f) return;
   const type = mediaMime(f.name);
   if (!type) { flash(`${f.name} isn't a ${audio ? 'sound' : 'video'} file this takes (${exts.join(', ')}).`); return; }
+  if (f.tooLarge) { await showError(`${f.name} was not inserted. ${tooLarge(MOST_KEPT)} Make the ${audio ? 'sound' : 'video'} shorter or save it at a lower quality first.`); return; }
   if (f.bytes.length > 200 * 1024 * 1024) flash('This is a big file: it is kept inside the slide file, which grows by as much.', 8000);
   const src = dataUrl(f.bytes, type.mime);
   let px = { w: 128, h: 128 }, poster = '', length = 0, playable = true;
@@ -5908,9 +5925,10 @@ async function smartClean(): Promise<void> {
   const s = editor.sel;
   const arrows = [...s.arrows].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r);
   if (arrows.length && !s.atoms.size && !s.captions.size && !s.shapes.size && arrows.every((r) => isCurved(r) && !r.step)) { COMMANDS['clean-up-arrow'](); return; }
-  // (a scheme, or a structure with an arrow beside it, is structures: Lock Structures leaves them as they are, and says so)
-  if (editor.structuresLocked && !s.atoms.size) { flash(LOCKED_WHY, 6000); return; }
-  if (!editor.schemeInContext()) { await cleanUpStructures(); return; }
+  // (a scheme, or a structure with an arrow beside it, is structures: Lock Structures leaves them as they are, and says so; those drawn since are tidied)
+  const hold = editor.structuresLocked ? editor.smartCleanHeld() : null;
+  if (hold === 'all') { flash(LOCKED_WHY, 6000); return; }
+  if (hold === 'scheme' || !editor.schemeInContext()) { await cleanUpStructures(); return; }
   const here = sameDrawing('The clean-up', 'done'), picked = sameSelection();
   const seeds = await engineLayouts();
   if (here.left() || picked.changed()) return;
@@ -9909,7 +9927,9 @@ const desktopFolders = isTauri() && !iPadApp;
 const library = new Library(storePlace(keepStore()));
 let libraryReady: Promise<Library> | null = null;
 function useLibrary(): Promise<Library> {
-  return (libraryReady ??= (async () => {
+  // (one that couldn't be read then, as on a drive that was away, is read again)
+  if (libraryReady) return libraryReady.then(async (l) => { await l.load(); return l; });
+  return (libraryReady = (async () => {
     // this computer may keep it in a folder of its own choosing (OneDrive, a lab drive)
     // (a choice that can't be read: read again at each read and save, nothing written to the app's
     // own folder meanwhile, as if the library were kept there)
@@ -10052,7 +10072,7 @@ type EngineSaid = LeftOut;
 
 async function weighMolfiles(mbs: string[], said?: EngineSaid): Promise<(FragmentResult | null)[]> {
   if (!mbs.length) return [];
-  const stopped = (why: string, n: number) => { if (said && isEngineMessage(why)) { said.stopped ||= why; said.missed = (said.missed ?? 0) + n; } };
+  const stopped = (why: string, n: number) => { if (said && isEngineMessage(why)) { said.stopped = stoppedBy(said.stopped, why); said.missed = (said.missed ?? 0) + n; } };
   const res = await chem.analyze(mbs.map((molblock) => ({ molblock, map: [] }))).catch((e: unknown) => { stopped(e instanceof Error ? e.message : String(e), mbs.length); return null; });
   for (const x of res?.results ?? []) if (x?.engineFailed) stopped(x.error ?? '', 1); else if (said && x?.tooDeep && !x.error && !x.smiles) said.long = (said.long ?? 0) + 1;
   return mbs.map((_, i) => { const r = res?.results[i]; return r && !r.error && r.smiles ? withoutMasses(r) : null; });
@@ -10100,7 +10120,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   const polymers = await Promise.all(forms.map((f, i) => polymerFrom(f, w[i] ? own : undefined)));
   if (said) {
     const none = parts.filter((_, i) => !w[i] || (forms[i] && !polymers[i])).length, missed = own.missed ?? 0, long = own.long ?? 0;
-    said.stopped ||= own.stopped;
+    said.stopped = stoppedBy(said.stopped, own.stopped);
     if (missed) said.missed = (said.missed ?? 0) + missed;
     if (long) said.long = (said.long ?? 0) + long;
     if (none > missed + long) said.unread = (said.unread ?? 0) + none - missed - long;
@@ -10370,7 +10390,7 @@ const compoundHost = {
   insert: (c) => insertCompound(c),
   insertsInto: () => compoundInsertsInto(),
   picture: (c) => compoundPicture(c),
-  contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
+  contains: async (q, smiles) => { const got = await chem.substructure(q, smiles); if (got.error) throw new Error(got.error); return got.results; },
   openFile: async (path, c) => {
     if (!isTauri()) { flash('Files can be opened from here in the desktop app (File ▸ Open finds it in a browser).'); return; }
     await openRecent(path);
@@ -10569,7 +10589,7 @@ const knowledgeBaseHost = {
       const smiles = got.map((g) => g.smiles).join('.');
       // a group: its attachment point joined to the structure it sits on (a benzene ring)
       const joined = joinAttachment(smiles, on);
-      const failed = (e: unknown) => { if (e instanceof Error && isEngineMessage(e.message)) said.stopped ||= e.message; return null; };
+      const failed = (e: unknown) => { if (e instanceof Error && isEngineMessage(e.message)) said.stopped = stoppedBy(said.stopped, e.message); return null; };
       const mb = joined ? await chem.smilesToMol(joined).catch(failed) : null;
       const canon = mb ? await chem.molToSmiles(mb).catch(failed) : null;
       return canon ? { smiles: canon, ...(left ? { left } : {}) } : said.stopped || 'The group couldn\'t be read (check its valences).';
@@ -10702,6 +10722,10 @@ const referencesWindow = new ReferencesDialog({
 
 function openReferences(): Promise<void> {
   finishTyping();
+  return openReferencesWindow();
+}
+/** The References window, with your library read for it: wherever it is opened from, what it adds goes in the library this computer chose. */
+function openReferencesWindow(): Promise<void> {
   void useLibrary();
   return referencesWindow.open();
 }
@@ -10721,7 +10745,7 @@ async function slideReferences(): Promise<void> {
     look: refLook(d.settings.refs, cur.refLook),
     footerColor: d.master.footerColor,
     picked: ix.length,
-    manage: () => referencesWindow.open(),
+    manage: () => openReferencesWindow(),
     labels: (ids, l) => {
       const slides = d.slides.map((s, k) => (ix.includes(k) ? { ...s, refs: ids, refLook: l, refList: undefined } : s));
       return slideRefBlock(d.settings.refs, slides, d.index)?.entries.map((e) => e.label) ?? [];
@@ -10750,7 +10774,7 @@ const refsBox = new RefsBox({
   tick: (ref, on) => { const d = deckNow(); if (d?.current) d.tickRef(d.index, ref, on); },
   cite: (ref) => citeHere(ref),
   setStyle: (style) => { const d = deckNow(); d?.setCiteStyle(style); },
-  addFromLibrary: () => void referencesWindow.open(),
+  addFromLibrary: () => void openReferencesWindow(),
   addWithZotero: () => void zoteroSlides('addEditCitation'),
   look: () => void slideReferences(),
 });
@@ -10914,7 +10938,7 @@ async function insertReference(): Promise<void> {
     let found: Reference;
     try { found = await fetchDoi(asked.doi); } catch (e) { flash(e instanceof Error ? e.message : String(e), 8000); return null; }
     return editReference(found, 'Check the Reference', citeFormatOf(preferredCiteStyle().style, preferredCiteStyle().options), (x) => fetchDoi(x));
-  }, async () => { await referencesWindow.open(); return groups(); });
+  }, async () => { await openReferencesWindow(); return groups(); });
   if (!got || here.left()) return;
   const f = citeFormatOf(got.style, got.style === preferredCiteStyle().style ? preferredCiteStyle().options : undefined);
   const runs = referenceRuns(got.refs, got.form, f, got.numbered);
@@ -11222,6 +11246,9 @@ async function formatPicture(): Promise<void> {
   stylePanel.refresh();
 }
 
+/** The most pixels Remove White Background goes through: a page scanned at 600 dpi has 35 million. */
+const MOST_CLEARED = 100e6;
+
 /** Picture > Remove white: near-white pixels become see-through (the picture becomes a PNG). */
 async function removeWhite(ids: number[]): Promise<void> {
   const here = sameDrawing('Removing the white background', 'done');
@@ -11242,6 +11269,8 @@ async function removeWhite(ids: number[]): Promise<void> {
     looked++;
     try {
       const img = await loadImage(s.src);
+      const many = img.naturalWidth * img.naturalHeight;
+      if (many > MOST_CLEARED) throw new Error(`it is ${img.naturalWidth.toLocaleString('en-US')} × ${img.naturalHeight.toLocaleString('en-US')} pixels, more than can be worked on at once (${MOST_CLEARED / 1e6} million). Make the picture smaller in another program first.`);
       const c = document.createElement('canvas');
       c.width = img.naturalWidth; c.height = img.naturalHeight;
       const g = c.getContext('2d')!;
@@ -11482,7 +11511,9 @@ function showMasterView(opened = false): void {
   masterPanel ??= new MasterPanel($('#master-panel'), {
     deck: () => masterViewNow(),
     doc: () => doc,
-    picked: () => [...editor.sel.captions].map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c?.ph),
+    // (the placeholder being typed in too, as PowerPoint formats the one the cursor is in)
+    picked: () => (editor.typedCaptionId !== null ? [editor.typedCaptionId] : [...editor.sel.captions]).map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c?.ph),
+    pickTyped: () => editor.pickTypedCaption(),
     finishTyping,
     pickPicture: async () => {
       const p = await pickPicture();
@@ -11950,6 +11981,9 @@ function customShowMenu(anchor: HTMLElement): void {
 
 // ---------------------------------------------------------------- export
 
+/** The most bytes of converted files put in one zip file. */
+const MOST_ZIP = 1024 * 2 ** 20;
+
 /** File > Export > Batch Convert: many structure files to one format, in a zip or a folder. */
 async function batchConvert(): Promise<void> {
   // (the drawing it was asked in, whichever is showing once it is answered)
@@ -11982,6 +12016,7 @@ async function batchConvert(): Promise<void> {
     // (a folder that can't be checked stops the save, with why, rather than risk writing over a file)
     const taken = (name: string) => pathExists(inFolder(name));
     const out: { stem: string; bytes: Uint8Array }[] = [];
+    let kept = 0;
     const lines: string[] = [];
     let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, leftOut = 0, smiName = 'converted.smi';
     // (what had to change for a format to hold a drawing, each said once with the structures it happened to)
@@ -12022,7 +12057,15 @@ async function batchConvert(): Promise<void> {
           // into a folder, each file is written as it is made: a big batch of high-resolution pictures is never all in memory
           try { await writeNewBatchFile(it.name, format, used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true, createNew: true }), fileThereAlready); }
           catch (e) { await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`); return; }
-        } else out.push({ stem: it.name, bytes });
+        } else {
+          // (one zip is made from all of them in memory)
+          if ((kept += bytes.length) > MOST_ZIP) {
+            endSdProgress();
+            await showError(`The converted files are over ${MOST_ZIP / 2 ** 20} MB, too much for one zip file, so nothing was saved. Convert fewer files at a time${format === 'png' ? ', or at a lower resolution' : ''}${desktopApp ? ', or save them in a folder' : ''}.`);
+            return;
+          }
+          out.push({ stem: it.name, bytes });
+        }
         done++;
       }
     }
@@ -13429,6 +13472,7 @@ function loadDocMode(): Promise<DocumentMode> {
       key: (e) => docKey(e),
       command: (name) => command(name),
       changed: () => ws.noteChange(),
+      changedBehind: (t) => { if (ws.tabs.includes(t)) ws.noteChange(t); },
       offerFigures: () => offerFigures,
       editDrawing: (contents, title, done) => editCellStructure(contents, title, done, docStyle()),
       editInPlace: (contents, p, done) => editCellStructure(contents, p.title, done, p.style ?? docStyle(), p),
@@ -13463,7 +13507,7 @@ function loadDocMode(): Promise<DocumentMode> {
       },
       clipboardObject: nativeClipboard ? () => clipboardObject() : undefined,
       pickReferenceFile: () => pickReferenceFile(),
-      openReferences: () => referencesWindow.open(),
+      openReferences: () => openReferencesWindow(),
       // Zotero on this computer (the desktop app: Zotero turns away requests from a web page)
       zoteroPost: isTauri() && !iPadApp ? async (endpoint, body) => {
         const got = await invoke<{ status: number; body: string }>('zotero_post', { endpoint, body });
@@ -15147,7 +15191,9 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     if (!target) return false;
     // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
     if (target.ref.kind === 'handle') {
-      ({ replaced, end } = await ws.takeHandle(target.ref.handle, p.readOnly ? undefined : tab));
+      const taken = await ws.takeHandle(target.ref.handle, p.readOnly ? undefined : tab).catch(async (e) => { await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`); return null; });
+      if (!taken) return false;
+      ({ replaced, end } = taken);
       chosen = await readWebStamp(target.ref.handle);
       // (its own file, emptied by now: the project is unsaved if this save fails)
       if (st.ref.kind === 'handle' && await sameFile(st.ref.handle, target.ref.handle)) {
@@ -16528,12 +16574,13 @@ function lockedCommand(name: string): boolean {
   if (!doc.atoms.size) return false;
   // (a cycle drawn as text alone has no structure to hold; with no Smart Scheme selected the command says what it needs itself)
   if (name === 'clean-up-cycle') { const id = editor.selectedSmart(); return id !== null && editor.smartHoldsStructures(id); }
-  // (a reaction of text alone has none either; Clean Up and Orient turns every structure on the page, so it is always held)
+  // (a reaction of text alone has none either)
   if (name === 'clean-up-reaction') return editor.reactionHoldsStructures();
   if (name === 'arrange-scheme') return editor.arrangeHoldsStructures();
-  if (name === 'clean-up-reaction-orient') return true;
+  // (Clean Up and Orient turns the structures of the whole page, those drawn since the lock)
+  if (name === 'clean-up-reaction-orient') return !editor.wholeDrawingFragments().length && (editor.reactionHoldsStructures() || !editor.schemeInContext());
   if (editor.sel.atoms.size) return false;
-  if (name === 'smart-clean') return !editor.hasSelection();
+  if (name === 'smart-clean') return !editor.hasSelection() && editor.smartCleanHeld() === 'all';
   // (with one structure drawn, these take it without its being selected: held, unless it was drawn since the lock)
   if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size && !editor.wholeDrawingFragments().length;
   // (with nothing selected, those drawn since the lock are cleaned up, or gone through)
@@ -17356,7 +17403,7 @@ const COMMANDS: Record<string, () => unknown> = {
     if (m === 'failed' || m === 'left') return;
     if (m === null) flash(WHY.orient, 6000);
     else if (!m.length) flash('Nothing to rotate: the structures already match the first one, or share too little with it.');
-    else editor.reorient(m);
+    else { editor.reorient(m); if (editor.turnHeld) flash(TURN_BRACKETS_WHY, 6000); }
   },
   'clean-up-reaction-orient': async () => {
     const m = await orientLikeFirst(true);
@@ -17365,8 +17412,10 @@ const COMMANDS: Record<string, () => unknown> = {
     const turned = moves.length > 0;
     // turned and tidied in one undo step (review F321)
     const tidied = editor.cleanUpAndOrient(moves);
-    if (!tidied && editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
+    if (editor.turnHeld) flash(TURN_BRACKETS_WHY, 6000);
+    else if (!tidied && editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
     else if (!tidied && !turned && m !== 'failed' && editor.reactionHeld) flash(LOCKED_FIG_WHY, 6000);
+    else if (!tidied && !turned && m !== 'failed' && editor.structuresLocked && editor.reactionHoldsStructures()) flash(LOCKED_WHY, 6000);
     else if (!tidied && !turned && m !== 'failed') flash('Nothing to clean up: draw starting materials, an arrow and products, or the scheme is already tidy.', 6000);
     else if (tidied === 'fitted') flash('Each arrow fitted to its own text. Clean Up Reaction again to make them all the same length.', 4000);
   },
@@ -17779,14 +17828,8 @@ function openBackstage(target?: Menu | number, focusPage = false): void {
       if (!document.activeElement || document.activeElement === document.body) focusWork();
     });
     bs.pane.addEventListener('keydown', (e) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) {
-        const chord = chordOf(e);
-        // (Ctrl+N is New Document beside a document, as the menu says; the file's editing keys do nothing here)
-        const action = chord ? fileKeyAction(chord, fileKeyMap(), (ctx, c) => keymap.lookup(ctx, c, e)) : null;
-        const a = action ? parseAction(action) : null;
-        if (a?.verb === 'command') { e.preventDefault(); e.stopPropagation(); command(a.arg); }
-        return;
-      }
+      // (keys with Ctrl or Alt: the window's own handler, below, which has them wherever the focus is)
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const list = bs.pane.querySelector<HTMLElement>('.menu.bs-page') ?? bs.pane;
       const items = pageItems(list);
       const idx = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -17979,6 +18022,17 @@ window.addEventListener('keydown', (e) => {
     if (m && menusInFile) { e.preventDefault(); e.stopImmediatePropagation(); openBackstage(m, true); }
     else if (m) { e.preventDefault(); e.stopImmediatePropagation(); if (!inMenuBar()) beforeMenus = document.activeElement as HTMLElement | null; showMenu(m); }
   }
+}, true);
+// Keys with Ctrl or Alt while the File view is open, wherever the focus is: the file's and the app's commands run (Ctrl+N is New Document
+// beside a document, as the menu says), and those for what is behind the view do nothing
+window.addEventListener('keydown', (e) => {
+  if (!backstage?.isOpen || e.defaultPrevented || !(e.ctrlKey || e.metaKey || e.altKey) || keyNotForPage(e)) return;
+  const typing = isTyping(e.target);
+  if (typing && !(e.target as Element).closest('#backstage')) return;
+  const chord = chordOf(e), does = chord ? fileViewKey(chord, fileKeyMap(), (ctx, c) => keymap.lookup(ctx, c, e)) : null;
+  if (!does || (does === 'held' && typing)) return;
+  e.preventDefault(); e.stopPropagation();
+  if (does !== 'held') command(does.run);
 }, true);
 // F5, Ctrl+R, Ctrl+P and Ctrl+S behind a modal window: not the browser's either
 window.addEventListener('keydown', (e) => holdPageKeys(e), true);
@@ -21781,7 +21835,8 @@ async function setRepeatGroup(): Promise<void> {
   doc.edit('Repeat Brackets', () => { on = labelBrackets(doc, br.map((s) => s.id), text); });
   editor.changed();
   if (!text) return;
-  const groups = everyRepeatGroup(doc).filter((x, i, all) => on.includes(x.label.id) && all.findIndex((y) => y.label === x.label) === i);
+  // (no hydrogen that is bonded to nothing, and no hydrogen bond, is part of what is repeated)
+  const groups = withoutStrays(doc, everyRepeatGroup(doc)).filter((x, i, all) => on.includes(x.label.id) && all.findIndex((y) => y.label === x.label) === i);
   if (groups.length < on.length) flash('Couldn\'t find the bracket facing this one. Draw both brackets, facing each other, around the repeat unit.');
   else if (groups.some((g) => !g.inner.length)) flash('There are no atoms between these brackets.');
   else if (groups.length > 1) flash(`Labeled ${groups.length} repeat units.`);
@@ -25460,7 +25515,7 @@ const textRibbonNow = () => (ws.active.mode === 'slides' ? slideText : ws.active
 // Paragraph groups: with either showing, the bar above the text hides (with the ribbon collapsed or on
 // another tab, it shows as before)
 CaptionEditor.barElsewhere = () => toolboxes.isShown('text') || (!canvasRibbon.el.hidden && !ribbonCollapsed() && canvasRibbon.tab === 'home');
-CaptionEditor.onState = () => { textRibbonNow()?.refresh(); textToolbox?.refresh(); canvasFont?.refresh(); };
+CaptionEditor.onState = () => { textRibbonNow()?.refresh(); textToolbox?.refresh(); canvasFont?.refresh(); if (document.body.classList.contains('master-view')) masterPanel?.refresh(); };
 // the Smart Scheme pane: the selected scheme's species, beside it
 const smartPane = new SmartPane({
   doc: () => editor.doc,

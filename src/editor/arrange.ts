@@ -5,6 +5,7 @@
 import { Doc, Atom, Caption, Bond, Arrow, Shape, flipsFreely, turnsFreely } from '../model';
 import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
+import { maxOf, minOf } from '../io/min-max';
 import { mapArrowPins, mapCurve, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect, turnsIn } from '../objects';
 import { frameMembers } from './frames';
@@ -600,7 +601,7 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
       // mirrored with the drawing, and its box is round it again
       const poly = s.poly.map(f);
       const xs = poly.map((p) => p.x), ys = poly.map((p) => p.y);
-      doc.updateShape(s.id, { poly, x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys), ...pinned(s) });
+      doc.updateShape(s.id, { poly, x1: minOf(xs), y1: minOf(ys), x2: maxOf(xs), y2: maxOf(ys), ...pinned(s) });
     } else {
       const mid = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
       const d = sub(f(mid), mid);

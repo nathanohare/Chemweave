@@ -739,13 +739,21 @@ export function ionOfOneMass(label: string, bonds: number): MiniAtom | null {
   return elementNumber(/^[A-Z][a-z]?/.exec(label.slice(mass[0].length))![0]) === at.z ? { ...at, iso } : null;
 }
 
+/** A cation's typed alkylidene without its =, [CpFe(CO)2(=CHPh)]BF4, where reading gives it back (cationYlidene); any other keeps it, [PdCl(PPh3)2(=CHPh)]+. */
+function plainYlidene(text: string): string {
+  const typed = /^\[([^=[\]]{1,40}\()=(CH[A-Z][^=[\]]{0,40})\]/.exec(text);
+  if (!typed) return text;
+  const plain = typed[1] + typed[2];
+  return cationYlidene(plain) === plain ? text : `[${plain}]${text.slice(typed[0].length)}`;
+}
+
 /**
  * What a text box's whole text is, as chemistry, or null when it is ordinary text. One line,
  * one species; BF4 without its charge is still tetrafluoroborate (with `expected` set).
  */
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
-  // (a trade name's ® or ™ says nothing about the compound: Oxone®; and an alkylidene's double bond may be left out, [CpFe(CO)2(=CHPh)]BF4)
-  const own = text.trim().replace(/[®™]$/, '').replace(/^(\[[^=[\]]{1,40}\()=(?=CH[A-Z])/, '$1');
+  // (a trade name's ® or ™ says nothing about the compound: Oxone®)
+  const own = plainYlidene(text.trim().replace(/[®™]$/, ''));
   // (its charge typed first, ⁻NO3)
   const read = signLast(own) ?? own;
   // (only its sign raised after the bracket's digit or one set apart, [S2]2⁻ and Fe(CN)6 3⁻: the same as [S2]2− and Fe(CN)6 3−)

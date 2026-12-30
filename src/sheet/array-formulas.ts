@@ -6,8 +6,7 @@
 // spellings are used for A1# (ANCHORARRAY), @ (SINGLE) and LET's and LAMBDA's names (_xlpm.).
 
 import { nameParts, parseFormula, tokenize, untokenize, type Node, type Token } from './formula';
-import { takesOneValue, FUNCTION_NAMES } from './evaluate';
-import { notAfter } from '../regex-behind';
+import { takesOneValue, FUNCTION_NAMES, HAND_BACK } from './evaluate';
 import { maskParts } from './formula-parts';
 
 /** Functions that only work in Excel with dynamic arrays. */
@@ -43,7 +42,11 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
       if (value && !inArray && (n.v.kind !== 'cell' || n.v.spill) && n.i !== undefined) out.push(n.i);
       return;
     // (@ on a block takes one cell of it, as the old way did; what else it stands before is worked out as anywhere: =@SUM(A1:A5*B1:B5))
-    case 'at': if (!old) valueBlocks(n.x, false, out, old, inArray, place, among, names); return;
+    // (in an argument that takes a block, the old way would take all of it: =SUM(@A1:A3))
+    case 'at':
+      if (!old && !value && (n.x.t === 'ref' ? n.x.v.kind !== 'cell' || n.x.v.spill : isBlockName(n.x) || (n.x.t === 'fn' && (n.x.name === 'INDEX' || HAND_BACK.has(n.x.name))))) out.push(0);
+      if (!old) valueBlocks(n.x, false, out, old, inArray, place, among, names);
+      return;
     case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among, names); return;
     case 'bin': valueBlocks(n.l, true, out, old, inArray, place, among, names); valueBlocks(n.r, true, out, old, inArray, place, among, names); return;
     case 'call': valueBlocks(n.f, false, out, old, false, false, false, names); n.args.forEach((a) => valueBlocks(a, false, out, old, false, false, false, names)); return;
@@ -116,7 +119,8 @@ export function isDynamicWith(text: string, names: ReadonlySet<string> | undefin
   if (!toks) return false;
   if (toks.all.some((t) => (t.t === 'fn' && DYNAMIC_FUNCTIONS.has(t.v)) || (t.t === 'ref' && t.v.spill))) return true;
   const t = tree(text);
-  if (!t) return false;
+  // (one this program can't take apart, a union in brackets say, may have its @ on a block)
+  if (!t) return toks.all.some((k, i, all) => k.t === 'op' && k.v === '@' && signAt(all, i, 0, all.length));
   const marks: number[] = [];
   valueBlocks(t, true, marks, false, false, false, false, names);
   return marks.length > 0;
@@ -222,8 +226,9 @@ function boundTokens(all: Token[], builtIn: (name: string) => boolean): Set<numb
 }
 
 /** The tokens (by place in `all`) that are names bound by LET or LAMBDA in this formula. */
-export function boundNameTokens(all: Token[]): Set<number> {
-  return boundTokens(all, (n) => BUILT_IN.has(n));
+/** `held`: a call is of such a name only where the name holds a LAMBDA, as it is worked out: Scale(2) in LET(Scale, 3, Scale(2)) is the workbook's Scale. */
+export function boundNameTokens(all: Token[], held = false): Set<number> {
+  return boundTokens(all, (n) => held || BUILT_IN.has(n));
 }
 
 /**
@@ -234,33 +239,41 @@ export function boundNameTokens(all: Token[]): Set<number> {
  */
 export function fileFormula(text: string, dynamic: boolean, /** Excel's own functions this program doesn't have (capitals). */ excelOnly?: ReadonlySet<string>): string {
   const toks = tokens(text);
-  const t = tree(text);
-  if (!toks || !t) {
-    // a formula this program can't take apart (a union in brackets, say): written as it is, with
+  const asTyped = () => {
+    // a formula that can't even be split into its parts: written as it is, with
     // @( … ) as Excel spells it (SINGLE in a dynamic array formula, left out in an old-style one),
     // outside text in quotes and quoted sheet names (a table's [@Column] has no bracket after its @)
-    const raw = toks ? toks.all.map((x) => (x.t === ',' ? ',' : x.s)).join('') : text.startsWith('=') ? text.slice(1) : text;
+    const raw = text.startsWith('=') ? text.slice(1) : text;
     return raw.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((p, i) => (i % 2 ? p : p.replace(/@\s*\(/g, dynamic ? '_xlfn.SINGLE(' : '('))).join('');
-  }
+  };
+  if (!toks) return asTyped();
+  // (one this program can split but not take apart, a union in brackets say, is written from its parts all the same)
   const all = toks.all;
   // (the names LET and LAMBDA give, where they hold; none for a formula nested too deep to follow, which Excel's limit of 64 levels never reaches)
   let bound: Set<number>;
   try { bound = boundTokens(all, (n) => BUILT_IN.has(n) || !!excelOnly?.has(n)); } catch { bound = new Set(); }
-  return written(all, 0, all.length, dynamic, bound);
+  // (nor is one with brackets nested too deep to write)
+  try { return written(all, 0, all.length, dynamic, bound, closings(all)); } catch { return asTyped(); }
 }
 
+/** Each ( and { with the place of its ) or }. */
+function closings(all: Token[]): Map<number, number> {
+  const out = new Map<number, number>(), round: number[] = [], curly: number[] = [];
+  all.forEach((k, i) => {
+    if (k.t === '(') round.push(i); else if (k.t === '{') curly.push(i);
+    else if (k.t === ')' || k.t === '}') { const from = (k.t === ')' ? round : curly).pop(); if (from !== undefined) out.set(from, i); }
+  });
+  return out;
+}
+
+/** The most @ one inside another that are written: far more than Excel's 64 levels. */
+const DEEPEST = 256;
+
 /** End index (inclusive) of the operand of @ starting at token j, and whether it is one bare (...) group. A % after it is of @'s one value (@A1:A3% is SINGLE(A1:A3)%), unless a sign comes first (@-A1%). */
-function operandEnd(all: Token[], j: number, hi: number): { end: number; grouped: boolean } {
+function operandEnd(all: Token[], j: number, hi: number, closing: ReadonlyMap<number, number>): { end: number; grouped: boolean } {
   const skipWs = (k: number) => { while (k < hi && all[k].t === 'ws') k++; return k; };
   const isOp = (tok: Token | undefined, ops: string): boolean => tok?.t === 'op' && ops.includes(tok.v);
-  const match = (k: number, open: string, close: string): number => {
-    let depth = 0;
-    for (let p = k; p < hi; p++) {
-      if (all[p].t === open) depth++;
-      else if (all[p].t === close && --depth === 0) return p;
-    }
-    return k;
-  };
+  const match = (k: number): number => { const p = closing.get(k); return p !== undefined && p < hi ? p : k; };
   let cur = skipWs(j);
   let signed = false;
   while (cur < hi && isOp(all[cur], '-+@')) {
@@ -272,41 +285,51 @@ function operandEnd(all: Token[], j: number, hi: number): { end: number; grouped
   let end = cur;
   if (nx.t === 'fn') {
     const lp = skipWs(cur + 1);
-    if (lp < hi && all[lp].t === '(') end = match(lp, '(', ')');
+    if (lp < hi && all[lp].t === '(') end = match(lp);
   } else if (nx.t === '(') {
-    end = match(cur, '(', ')');
+    end = match(cur);
   } else if (nx.t === '{') {
-    end = match(cur, '{', '}');
+    end = match(cur);
   }
   let grouped = cur === j && nx.t === '(' && end > j;
   for (;;) {
     const next = skipWs(end + 1);
-    if (next < hi && all[next].t === '(' && (nx.t === 'fn' || nx.t === '(')) { end = match(next, '(', ')'); grouped = false; continue; }
+    if (next < hi && all[next].t === '(' && (nx.t === 'fn' || nx.t === '(')) { end = match(next); grouped = false; continue; }
     if (signed && next < hi && isOp(all[next], '%')) { end = next; grouped = false; continue; }
     break;
   }
   return { end, grouped };
 }
 
+/** Whether the @ at i is a sign before a value: right after no other value ("user@example.com"), and with one after it. */
+function signAt(all: Token[], i: number, lo: number, hi: number): boolean {
+  let n = i + 1;
+  while (n < hi && all[n].t === 'ws') n++;
+  if (n >= hi) return false;
+  const before = i > lo ? all[i - 1] : undefined, after = all[n];
+  if (before && (before.t === 'op' ? before.v === '%' : !['ws', '(', '{', ',', ';'].includes(before.t))) return false;
+  return after.t === 'op' ? '-+@'.includes(after.v) : ![')', '}', ',', ';'].includes(after.t);
+}
+
 /** Tokens lo to hi of a formula as Excel saves them (fileFormula); `bound`: LET's and LAMBDA's names among them. */
-function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: ReadonlySet<number>): string {
+function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: ReadonlySet<number>, closing: ReadonlyMap<number, number>, deep = 0): string {
+  if (deep > DEEPEST) throw new Error('nested too deep');
   const out: string[] = [];
   for (let i = lo; i < hi; i++) {
     const tok = all[i];
-    if (tok.t === 'op' && tok.v === '@') {
+    // (an @ between two things, as in an email address, or with nothing after it is no operator: kept as typed)
+    if (tok.t === 'op' && tok.v === '@' && signAt(all, i, lo, hi)) {
       if (!dynamic) continue;
       // @ applies to the full unary operand that follows (a reference, name, array constant,
       // bracketed expression, unary +/-/@, or function call with any postfix call), not to a % after it
       let j = i + 1;
       while (j < hi && all[j]?.t === 'ws') j++;
-      const nx = j < hi ? all[j] : undefined;
-      if (!nx) continue;
-      const { end, grouped } = operandEnd(all, j, hi);
+      const { end, grouped } = operandEnd(all, j, hi, closing);
       // (@ on brackets, as SINGLE(x) is read back as @(x): SINGLE's own brackets are enough, so a
       // save doesn't add a pair each time; not round a union, A1,B1, which they would make two arguments)
       const group = grouped ? all.slice(j + 1, end) : null;
       const union = !!group && topLevelComma(group);
-      out.push('_xlfn.SINGLE(' + (group && !union ? written(all, j + 1, end, dynamic, bound) : written(all, j, end + 1, dynamic, bound)) + ')');
+      out.push('_xlfn.SINGLE(' + (group && !union ? written(all, j + 1, end, dynamic, bound, closing, deep + 1) : written(all, j, end + 1, dynamic, bound, closing, deep + 1)) + ')');
       i = end;
       continue;
     }
@@ -336,10 +359,9 @@ function topLevelComma(toks: { t: string; v?: unknown }[]): boolean {
  */
 export function readFileFormula(text: string): string {
   const { masked, unmask } = maskParts(text);
-  let f = masked.replace(/_xlfn\.|_xlws\.|_xlpm\./g, '');
+  // (only as Excel writes them, with _xlfn.: a LAMBDA of the workbook's own can be named SINGLE or ANCHORARRAY)
   // (what the brackets hold, then whether it is a cell, so no character is tried in two places)
-  f = f.replace(/\bANCHORARRAY\(([^()]*)\)/gi, (all, inside: string) => (/^(?:\u0001\d+\u0002!?|[\p{L}\p{M}\p{Nd}_.]+!)?\$?[A-Za-z]{1,3}\$?\d+$/u.test(inside.trim()) ? `${inside.trim()}#` : all));
-  // (SINGLE itself, not a name ending in it: A.SINGLE(1) stays)
-  f = f.replace(notAfter(/SINGLE\(/gi, /[\p{L}\p{M}\p{Nd}_.]/u), '@(');
+  let f = masked.replace(/_xlfn\.ANCHORARRAY\(([^()]*)\)/gi, (all, inside: string) => (/^(?:\u0001\d+\u0002!?|[\p{L}\p{M}\p{Nd}_.]+!)?\$?[A-Za-z]{1,3}\$?\d+$/u.test(inside.trim()) ? `${inside.trim()}#` : all));
+  f = f.replace(/_xlfn\.SINGLE\(/gi, '@(').replace(/_xlfn\.|_xlws\.|_xlpm\./g, '');
   return '=' + unmask(f);
 }

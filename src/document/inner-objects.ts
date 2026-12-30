@@ -2,6 +2,7 @@
 // paragraphs: one walk, in the order of the text, shared by links (bookmarks.ts) and fields (fields.ts), so both find the same place.
 
 import type { ParaStyle, TextRun } from '../model';
+import { paraCount } from '../text/paragraphs';
 import type { DocObject } from './document';
 import type { PageText } from './pages-left';
 import { pushAll } from '../io/min-max';
@@ -87,7 +88,7 @@ export const pageOfPlace = (pages: readonly string[], inner?: InnerPages): PageO
 export function placeInside(objects: Record<number, DocObject>, id: number): InnerPlace | null {
   const paraOf = (runs: TextRun[]): number => {
     let para = 0;
-    for (const r of runs) { if (r.obj === id) return para; for (const ch of r.text) if (ch === '\n') para++; }
+    for (const r of runs) { if (r.obj === id) return para; para += paraCount(r.text) - 1; }
     return -1;
   };
   for (const [k, o] of Object.entries(objects)) {
@@ -145,7 +146,7 @@ export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObje
     marks(0);
     for (const r of runs) {
       if (r.obj !== undefined) { visit(r.obj, at, off || !!gone?.(r), outer ?? { ...here, para: k }, note); continue; }
-      for (const ch of r.text) if (ch === '\n') marks(++k);
+      for (let n = paraCount(r.text); n > 1; n--) marks(++k);
     }
     for (let i = k + 1; i < (paras?.length ?? 0); i++) marks(i);
   };
@@ -159,7 +160,7 @@ export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObje
   let para = 0;
   for (const r of t.runs) {
     if (r.obj !== undefined) visit(r.obj, para, !!gone?.(r));
-    else for (const ch of r.text) if (ch === '\n') para++;
+    else para += paraCount(r.text) - 1;
   }
   return out;
 }

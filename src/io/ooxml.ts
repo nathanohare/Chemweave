@@ -5,7 +5,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbPeek, isCfb } from './cfb';
 import { odfMimetype } from './odf-mime';
 import { ODF_PASSWORD_NOTE } from './sheet-sniff';
-import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused } from './xml';
+import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused, PartTooDeep } from './xml';
 import { cxStereoGroups, stereoAtoms } from '../chem/namer';
 import { colorChannels } from '../render/css-color';
 
@@ -395,10 +395,14 @@ export interface EmbeddedRoom { unpacked: number; xml: number }
 
 /** Whether a part starts as XML does, whatever its name: with "<", after a byte order mark or blanks. */
 function startsAsXml(b: Uint8Array): boolean {
-  // (looked up, as a small zip can hold hundreds of megabytes of blanks)
+  // (a small zip can hold hundreds of megabytes of blanks: where the first "<" is, if there is one, is looked for only after a few of them, all at once)
+  const few = Math.min(b.length, 64);
   let i = 0;
-  while (i < b.length && BEFORE_XML[b[i]]) i++;
-  return b[i] === 0x3c;
+  while (i < few && BEFORE_XML[b[i]]) i++;
+  if (i < few || few === b.length) return b[i] === 0x3c;
+  const at = b.indexOf(0x3c, few);
+  while (i < at && BEFORE_XML[b[i]]) i++;
+  return at >= 0 && i === at;
 }
 /** The bytes that may stand before the "<" of XML. */
 const BEFORE_XML = new Uint8Array(256);
@@ -662,6 +666,8 @@ export class PackageReader {
 
   /** Was the list of the parts' types found damaged, or not there? */
   typesDamaged = false;
+  /** Was it there but nested too deep to be read? */
+  typesDeep = false;
   /** Whether the list of the parts' types can be read, for a reader that asks it for few parts or none. */
   typesSound(): boolean {
     this.contentType('');
@@ -674,7 +680,7 @@ export class PackageReader {
     if (!this.types) {
       let doc: Document | null = null;
       // (damaged, or nested too deep and so never parsed: no part's type is known)
-      try { doc = this.xml('[Content_Types].xml'); } catch { /* said below */ }
+      try { doc = this.xml('[Content_Types].xml'); } catch (e) { this.typesDeep = e instanceof PartTooDeep; }
       this.typesDamaged = !doc;
       this.types = { overrides: new Map(), defaults: new Map() };
       for (const el of Array.from(doc?.documentElement.children ?? [])) {

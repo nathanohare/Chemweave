@@ -13,7 +13,7 @@ import { Workbook, Sheet, makeStructure } from '../sheet/workbook';
 import { molProgramLine } from '../chem/molfile-header';
 import { keyOf, colOf, fixSheetName, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { ChemistryEngineError, readTyped } from '../sheet/values';
-import { detectSeparator, parseDelimited, toDelimited } from '../sheet/csv';
+import { detectSeparator, SEPARATOR_HEAD, parseDelimited, toDelimited } from '../sheet/csv';
 import { structureDoc, structurePrint } from '../sheet/structure-doc';
 import { writeXlsx, readXlsx, XlsxPictures } from './xlsx';
 import { readXls, isXls } from './xls';
@@ -217,19 +217,24 @@ export function bookFromText(text: string, sheetName: string, sep: ',' | '\t' | 
 export function csvText(s: Sheet, sep: ',' | ';' | '\t' = CSV_SEPARATORS[sheetPrefs.csv]): string {
   const rows = sheetRows(s);
   if (!rows.length) return '';
-  const text = csvRows(s, rows, sep, sep !== ',');
-  return sep === ',' && /[;\t]/.test(text) && detectSeparator(text) !== ',' ? csvRows(s, rows, sep, true) : text;
+  // (how it would be read back is told from its first lines alone, detectSeparator, so the rest is written once)
+  let n = 0, head = '';
+  const most = SEPARATOR_HEAD * 2 + (sep === ',' ? csvRows(s, rows.slice(0, 1), sep, false).length : 0);
+  // bounded: one step for each 50 rows
+  for (; sep === ',' && n < rows.length && head.length <= most; n += 50) head += csvRows(s, rows.slice(n, n + 50), sep, false, n);
+  if (sep !== ',' || (/[;\t]/.test(head) && detectSeparator(head) !== ',')) return csvRows(s, rows, sep, true);
+  return n < rows.length ? head + csvRows(s, rows.slice(n), sep, false, n) : head;
 }
 
-/** csvText's lines; `quoteAll`: a field that holds any of the three separators is quoted. */
-function csvRows(s: Sheet, rows: string[][], sep: ',' | ';' | '\t', quoteAll: boolean): string {
+/** csvText's lines (`rows` start at the sheet's row `from`); `quoteAll`: a field that holds any of the three separators is quoted. */
+function csvRows(s: Sheet, rows: string[][], sep: ',' | ';' | '\t', quoteAll: boolean, from = 0): string {
   // an empty row is written once and repeated (the file is as big as the used rectangle, as
   // Excel's is, but no field of it is looked at)
   const done = new Map<string[], string>();
   return rows.map((line, r) => {
     const was = done.get(line);
     if (was !== undefined) return was;
-    const out = toDelimited([line.map((f, c) => (f && formulaLike(s, r, c, f) ? `'${f}` : f))], sep, (f) => (f.startsWith("'") && FORMULA_START.test(f.slice(1))) || (quoteAll && /[,;\t]/.test(f)));
+    const out = toDelimited([line.map((f, c) => (f && formulaLike(s, r + from, c, f) ? `'${f}` : f))], sep, (f) => (f.startsWith("'") && FORMULA_START.test(f.slice(1))) || (quoteAll && /[,;\t]/.test(f)));
     done.set(line, out);
     return out;
   }).join('');

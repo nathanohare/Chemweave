@@ -79,5 +79,7 @@ export function chosenCells(s: Sheet, R: Range, textWidth: TextWidth): Range | n
   const colW = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
   let c2 = out.c2;
   for (const [r, c] of lastTexts(s)) if (r >= out.r1 && r <= out.r2 && c >= R.c1 && c <= R.c2 && !s.hiddenRows.has(r)) c2 = Math.max(c2, textRun(s, r, c, colW, textWidth));
-  return { ...out, c2: Math.min(c2, R.c2) };
+  // (an empty merged block that the text reaches is whole as well)
+  const grown = growToMerges(s, { ...out, c2: Math.min(c2, R.c2) });
+  return { ...out, r2: Math.min(grown.r2, R.r2), c2: Math.min(grown.c2, R.c2) };
 }

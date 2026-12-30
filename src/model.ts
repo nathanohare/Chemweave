@@ -3995,26 +3995,31 @@ export class Doc {
   }
 }
 
-/** Whether a finished step leaves everything it touched as it was. */
 /**
  * The same data, whatever order their fields were set in (a run's { text, bold } and { bold, text }),
  * a field set to undefined counting as left out.
  */
 export function sameData(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
+  if (a === b || (a !== a && b !== b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
-  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((x, i) => sameData(x, (b as unknown[])[i]));
+  if (Array.isArray(a)) {
+    // (by its indexes: every() passes over an array's holes)
+    if (a.length !== (b as unknown[]).length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameData(a[i], (b as unknown[])[i])) return false;
+    return true;
+  }
   const ka = Object.keys(a).filter((k) => (a as Record<string, unknown>)[k] !== undefined);
   const kb = Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined);
   return ka.length === kb.length && ka.every((k) => sameData((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
+/** Whether a finished step leaves everything it touched as it was. (Compared field by field: written out as text, a video on a slide would be copied twice at every move.) */
 function unchanged(tx: UndoEntry): boolean {
   for (const [key, was] of tx.before) {
     const now = tx.after.get(key) ?? null;
     if (was === now) continue;
-    if (!was || !now || JSON.stringify(was) !== JSON.stringify(now)) return false;
+    if (!was || !now || !sameData(was, now)) return false;
   }
   return true;
 }
