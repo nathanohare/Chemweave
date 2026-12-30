@@ -169,10 +169,11 @@ const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Ob
   Cp: { l: 2, x: 1, hapto: 5 }, C5H5: { l: 2, x: 1, hapto: 5 }, 'Cp*': { l: 2, x: 1, hapto: 5 }, C5Me5: { l: 2, x: 1, hapto: 5 },
   Ind: { l: 2, x: 1, hapto: 5 }, C9H7: { l: 2, x: 1, hapto: 5 },
   COD: { l: 2, x: 0 }, cod: { l: 2, x: 0 }, NBD: { l: 2, x: 0 }, nbd: { l: 2, x: 0 },
-  C6H6: { l: 3, x: 0, hapto: 6 }, 'p-cymene': { l: 3, x: 0, hapto: 6 }, C6Me6: { l: 3, x: 0, hapto: 6 },
+  C6H6: { l: 3, x: 0, hapto: 6 }, 'p-cymene': { l: 3, x: 0, hapto: 6 }, C6Me6: { l: 3, x: 0, hapto: 6 }, 'η6-benzene': { l: 3, x: 0, hapto: 6 }, 'η6-toluene': { l: 3, x: 0, hapto: 6 }, 'η6-mesitylene': { l: 3, x: 0, hapto: 6 }, 'η6-HMB': { l: 3, x: 0, hapto: 6 },
   dppm: { l: 2, x: 0 }, dppe: { l: 2, x: 0 }, dppp: { l: 2, x: 0 }, dppb: { l: 2, x: 0 }, dppf: { l: 2, x: 0 },
   BINAP: { l: 2, x: 0 }, binap: { l: 2, x: 0 }, Xantphos: { l: 2, x: 0 }, bpy: { l: 2, x: 0 }, bipy: { l: 2, x: 0 }, phen: { l: 2, x: 0 },
   tmeda: { l: 2, x: 0 }, TMEDA: { l: 2, x: 0 }, en: { l: 2, x: 0 }, DME: { l: 2, x: 0 }, dme: { l: 2, x: 0 },
+  IO3: { l: 0, x: 1 }, ClO3: { l: 0, x: 1 }, BrO3: { l: 0, x: 1 },
   acac: { l: 1, x: 1 }, hfac: { l: 1, x: 1 },
   // ethylenediamine written out: both its nitrogens, as en
   NH2CH2CH2NH2: { l: 2, x: 0 }, H2NCH2CH2NH2: { l: 2, x: 0 },

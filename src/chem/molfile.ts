@@ -534,10 +534,11 @@ function asGroup(g: MiniGraph, label: string, z: number | undefined, bonded = fa
 
 /**
  * The element a one-atom label stands for: the atom's own, or the label's element when the label
- * was typed hydrogen first (HN, H2C), which gives the atom the first letter's element, H.
+ * was typed hydrogen first (HN, H2C), which gives the atom the first letter's element, H, and the metal
+ * of a hydride ion, ReH9 with its charge beside it.
  */
 function labelZ(g: MiniGraph, z: number | undefined): number | undefined {
-  return z === 1 && g.atoms.length === 1 && g.atoms[0].z !== 1 ? g.atoms[0].z : z;
+  return (z === 1 || (isMetal(g.atoms[0]?.z ?? 0) && (g.atoms[0].hCount ?? 0) > (hasImplicitH(g.atoms[0].z) || GROUP_13.has(g.atoms[0].z) ? 4 : 0))) && g.atoms.length === 1 && g.atoms[0].z !== 1 ? g.atoms[0].z : z;
 }
 
 const STATED_H = statedH;
