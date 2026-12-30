@@ -6004,6 +6004,7 @@ export class SiMode {
       const mol = p.hasStructure(c) ? this.kept(p).mols.get(c.id) : null;
       return mol === '' || (mol && (this.factsFailed.has(mol) || this.facts.get(mol)?.error)) ? undefined : null;
     }
+    // (readReportFile holds only so much of them at once)
     const reports = await Promise.all(items.map((i) => this.readReportFile(c, String(i.file), p)));
     return chooseMatch(withFilledFrom(reports, value), peaks, hrmsTolerance(p.settings), charge);
   }

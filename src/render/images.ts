@@ -511,17 +511,24 @@ function svgRootTag(t: string): string | null {
 export function svgSize(t: string): { w: number; h: number } | null {
   const tag = svgRootTag(t);
   if (!tag) return null;
-  const length = (m: RegExpExecArray | null): number | null => {
+  // (each attribute read once, and its value by itself: a damaged file can have a million spaces in it)
+  const attrs = new Map<string, string>();
+  for (const m of tag.matchAll(/\s([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    const k = m[1].toLowerCase();
+    if (!attrs.has(k)) attrs.set(k, (m[2] ?? m[3] ?? '').trim());
+  }
+  const length = (v: string | undefined): number | null => {
+    const m = /^([\d.]+(?:e[-+]?\d+)?)\s*([a-z%]*)$/i.exec(v ?? '');
     if (!m) return null;
     const k = PX_PER[m[2].toLowerCase()];
-    const v = Number(m[1]) * (k ?? NaN);
-    return Number.isFinite(v) && v > 0 ? v : null;
+    const px = Number(m[1]) * (k ?? NaN);
+    return Number.isFinite(px) && px > 0 ? px : null;
   };
-  const vb = /viewBox\s*=\s*["']\s*[-\d.e]+[\s,]+[-\d.e]+[\s,]+([\d.e]+)[\s,]+([\d.e]+)/i.exec(tag);
+  const vb = /^[-\d.e]+[\s,]+[-\d.e]+[\s,]+([\d.e]+)[\s,]+([\d.e]+)/i.exec(attrs.get('viewbox') ?? '');
   const vw = vb ? Number(vb[1]) : NaN, vh = vb ? Number(vb[2]) : NaN;
   const shape = vw > 0 && vh > 0 ? vh / vw : NaN;
-  const w = length(/\swidth\s*=\s*["']\s*([\d.]+(?:e[-+]?\d+)?)\s*([a-z%]*)\s*["']/i.exec(tag));
-  const h = length(/\sheight\s*=\s*["']\s*([\d.]+(?:e[-+]?\d+)?)\s*([a-z%]*)\s*["']/i.exec(tag));
+  const w = length(attrs.get('width'));
+  const h = length(attrs.get('height'));
   if (w && h) return { w, h };
   if (w && shape) return { w, h: w * shape };
   if (h && shape) return { w: h / shape, h };
