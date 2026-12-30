@@ -1871,6 +1871,8 @@ export interface MiniAtom {
   hCount?: number;
   /** Mass number (2 for D, 3 for T); 0 or undefined = natural. */
   iso?: number;
+  /** A carbon of a custom abbreviation with a metal of its own ([Pd]C=O) whose bonds there leave it hydrogens: what the abbreviation says, so no carbon monoxide's. */
+  ownH?: true;
   /** Radical, as a molfile's (1 singlet, 2 doublet, 3 triplet), where it is compared (sameGroupGraph); 0 or undefined = none. */
   rad?: number;
   /**
@@ -2441,6 +2443,11 @@ function nickGraph(name: string): MiniGraph {
     // (its undefined group is the one it names: the R of CO2R, Ar, Het)
     const generic = /R\d*'*$/.exec(name)?.[0] ?? /^=\S+ (\w+)=$/.exec(name)?.[1] ?? name;
     for (const a of g.atoms) if (a.dummy) a.generic = generic;
+    if (!BUILT_IN.has(name) && g.atoms.some((a) => isMetal(a.z) && !a.dummy)) {
+      const used = g.atoms.map(() => 0);
+      for (const b of g.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+      g.atoms.forEach((a, i) => { if (a.z === 6 && !a.dummy && !a.aromatic && !a.charge && a.hCount === undefined && used[i] < 4) a.ownH = true; });
+    }
     nickCache.set(name, g);
   }
   return g;
@@ -6890,8 +6897,6 @@ export const withoutTypedCharge = (label: string): string => {
 };
 /** Whether a label is a name a person has defined, DMP for a group of their own, with a charge typed after it or none. */
 export const isOwnName = (label: string): boolean => isTheirs(label.trim()) || isTheirs(withoutTypedCharge(label));
-/** Whether a label is a custom abbreviation, the person's own or an opened file's, with or without a charge typed after it. */
-export const isAddedName = (label: string): boolean => [label.trim(), withoutTypedCharge(label)].some((n) => !!NICKNAMES[n] && !BUILT_IN.has(n));
 /** Whether a name a person has defined starts at this character of a label. */
 const ownNameAt = (label: string, at: number): boolean => !!NICK_NAMES.get(label[at])?.some((n) => isTheirs(n) && label.startsWith(n, at) && !/[a-z]/.test(label[at + n.length] ?? ''));
 
