@@ -5324,7 +5324,7 @@ function readBackwards(items: Item[], ext: number): Item[] | null {
     const b = new LabelBuilder(ext);
     b.seq(back);
     // (nor is an ammonium at that end over its bonds once it has its + beside the label: N3CH2CH2NH3 is no chain of nitrogens)
-    if (b.finish() && b.overValent().every((o) => o.atom === 0 && o.z === 7)) return back;
+    if (b.finish() && b.overValent().every((o) => lead === 1 && o.atom === 0 && o.z === 7)) return back;
   }
   // A bare C written before an O, with one other group on it (H3CCO, MeCO, H2NCO, H3CCONH):
   // the C=O of an acyl group, so read backwards it is C then O (COCH3), not an ether's O–C. A C
