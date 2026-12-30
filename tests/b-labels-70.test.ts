@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { countElectrons } from '../src/chem/electrons';
 import { toMolfile } from '../src/chem/molfile';
+import { readSpecies } from '../src/chem/species';
 import { atomWarnings } from '../src/chem/warnings';
 import { Doc } from '../src/model';
 
@@ -98,4 +99,37 @@ describe('Electron Count and warnings', () => {
   it('WO4 with 2− and OsO4 are counted', () => { expect(count('WO4', -2)).toMatch(/^W\(6\)/); expect(count('OsO4')).toMatch(/^Os\(8\)/); });
   // no source needed: a germanium with four methyls has no lone pair
   it('tetramethylgermane on a metal has the warning of tetramethylsilane', () => { expect(warned('GeMe4', 0, -46)).toBe(warned('SiMe4', 0, -46).replace('SiMe4', 'GeMe4')); expect(warned('GeMe4', 0, -46)).not.toBe(''); });
+});
+
+describe('aryl ligands, phosphines before their metal and acids in brackets', () => {
+  // no source needed: the ligand by the atom written after its ring, as with that atom first
+  it.each([['Cu(4-Cl-C6H4-NH)', 'Cu(NHC6H4-4-Cl)'], ['Cu(4-ClC6H4NH)', 'Cu(NHC6H4-4-Cl)'], ['Ti(4-MeC6H4O)4', 'Ti(OC6H4-4-Me)4'], ['Pd(4-F-C6H4-CH2)(PPh3)2Cl', 'Pd(CH2C6H4-4-F)(PPh3)2Cl'], ['Pd(4-Me-C6H4-CO2)2', 'Pd(O2CC6H4-4-Me)2'], ['Pd(4-Me-C6H4-PPh2)2Cl2', 'Pd(PPh2C6H4-4-Me)2Cl2'], ['Pd(4-MeC6H4NH2)2Cl2', 'Pd(NH2C6H4-4-Me)2Cl2']])('%s is %s', (label, full) => {
+    expect(saved(label)).toBe(saved(full)); expect(saved(label)).not.toBe('refused'); expect(warned(label)).toBe('');
+    const plain = (text: string) => text.replace(/x[^ ]*?:/g, 'x:'); expect(plain(count(label))).toBe(plain(count(full)));
+  });
+  // no source needed: two phosphines on the metal, with no bond between them
+  it.each([['(P(C6H5)3)2PdCl2', '(PPh3)2PdCl2'], ['(P(C6H4Me-4)3)2PdCl2', 'Pd(P(4-MeC6H4)3)2Cl2'], ['(P(4-MeC6H4)3)2PdCl2', 'Pd(P(4-MeC6H4)3)2Cl2'], ['(PPh2(C6H4Me))2PdCl2', 'Pd(PPh2(C6H4Me))2Cl2'], ['(P(C6H5)3)4Pd', 'Pd(PPh3)4']])('%s is %s', (label, full) => { expect(saved(label)).toBe(saved(full)); expect(saved(label)).not.toBe('refused'); expect(warned(label)).toBe(''); });
+  // no source needed: a sulfonate whose charge or cation has no place isn't read, and an aniline by nothing said is left
+  it.each(['Pd(C6H4SO3-4)Br', 'P(C6H4SO3-4)3', 'Pd(P(C6H4SO3Na-3)3)2Cl2'])('%s is not read', (label) => { expect(warned(label)).toContain("can't be read"); });
+  // no source needed: the acid's anion on its metal by an oxygen
+  it.each([['(PPh3)2Pd(SO4Me)2', 'Pd(OSO3Me)2(PPh3)2'], ['Al(SO4Me)3', 'Al(OSO3Me)3'], ['Cu(SO4tBu)2', 'Cu(OSO3tBu)2'], ['(CO3H)2Cu', 'Cu(HCO3)2'], ['(SO3NH2)2Ni', 'Ni(OSO2NH2)2'], ['(SO4Me)2Cu', 'Cu(OSO3Me)2']])('%s is %s', (label, full) => { same(label, full); });
+  // no source needed: a sulfonamide on a ring isn't on the metal
+  it('Pd(C6H4(SO3NH2))Cl keeps its ring on the group as before', () => { expect(count('Pd(C6H4(SO3NH2))Cl')).toContain('C6H4(SO3NH2):X'); });
+  // no source needed: Rf is a perfluoroalkyl group
+  it.each(['RfSO3H', 'RfCO3H', 'RfSO3K'])('%s has a warning', (label) => { expect(warned(label)).not.toBe(''); });
+  // no source needed: the ester's own structure
+  it.each([['4-MeO2C-C6H4-Br', 'COC(=O)c1ccc(Br)cc1'], ['4-HO2C-C6H4-Br', 'OC(=O)c1ccc(Br)cc1'], ['4-MeO2CC6H4Br', 'COC(=O)c1ccc(Br)cc1'], ['4\u2013Me\u2013C6H4\u2013Br', 'Cc1ccc(Br)cc1'], ['4-OCF3-C6H4-Br', 'FC(F)(F)Oc1ccc(Br)cc1'], ['4-OMe-C6H4-Br', 'COc1ccc(Br)cc1'], ['P(C6H4CH3-4)3', 'Cc1ccc(cc1)P(c1ccc(C)cc1)c1ccc(C)cc1']])('%s is read', (label, smiles) => { reads(label, smiles); });
+  // no source needed: a zinc amide has two bonds; and the count of a tungstate with its charge typed
+  it('((Me3Si)2N)2Zn on a methyl has a bond too many', () => { expect(warned('((Me3Si)2N)2Zn', 0, 1)).toContain('3 bonds'); });
+  it('WO4 is counted with its charge typed, never without', () => {
+    expect(count('WO4^2-')).toMatch(/^W\(6\) 16/);
+    for (const label of ['WO4', '[WO4]']) expect(count(label)).not.toContain('O:X');
+    expect(count('WO4', 0, 1)).not.toContain('O:X');
+  });
+  // no source needed: an ion pair can't have a charge that neither ion has
+  it.each(['NaCl-', 'NaCl+', 'NaOAc-', 'KOtBu-'])('%s is not read', (label) => { expect(warned(label)).toContain("can't be read"); });
+  // no source needed: ligands and compounds in text, as in a label
+  it('the same in text', () => {
+    for (const [text, full] of [['P(C6H4Me-4)3', 'P(4-MeC6H4)3'], ['H2(TPP)', 'H2TPP']]) expect([text, readSpecies(text)?.graph?.atoms.length]).toEqual([text, readSpecies(full)?.graph?.atoms.length ?? 'none']);
+  });
 });

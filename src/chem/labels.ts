@@ -6262,6 +6262,9 @@ function phenylenePosition(toks: Token[]): Token[] {
   return toks.map((t, i) => (i === c ? { ...t, far: at(k) } : t)).filter((_, i) => !drop.has(i));
 }
 
+/** The sign typed at a label's end after a letter, as 1 or -1, NaCl−; 0 for none. */
+const typedSign = (label: string): number => (/[A-Za-z\d)][-−⁻]$/.test(label) ? -1 : /[A-Za-z\d)][+⁺]$/.test(label) ? 1 : 0);
+
 /** A label read: its graph, atoms with too many bonds, and the atom each element token made (LabelBuilder.pos). */
 /** `dianion`: the graph has a phosphate's 2− on its oxygens (phosphateDianion). `oxyanion`: it is read from the O or S that takes a − beside it (chargedOxyanion). */
 interface LabelRead { g: MiniGraph | null; over: OverValent[]; dianion?: true; oxyanion?: true; /** Rings of diols or oxalates closed on an atom that has the charge set beside the label. */ chelated?: true; /** An alkali metal's salt with a charge beside it, which could be of either ion. */ chargedSalt?: true; pos?: Map<number, number>; written?: Set<number>; doubt?: LabelDoubt; salt?: Set<number>; /** A carbon on the label's metal is given hydrogens the text doesn't have. */ carbon?: boolean }
@@ -7402,10 +7405,10 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     // (a ring with three groups or more and no positions for them, C6H3Me2, C6HMe4 or C6(Me)5: not read, never as a chain of six carbons)
     if (/(?:C6(?:H[23]?(?![\da-z])|\()|.C6(?:(?:Me|Et|Cl|Br|I|OMe)[45]|F[2-4](?!\d)))/.test(label) && !/C6(?:H[23]?)?\($/.test(label)) return r;
   }
-  const placed = NICKNAMES[label] ? label : arylPlaces(label);
+  const placed = NICKNAMES[label] ? label : arylPlaces(label, holdsMetal(label));
   if (placed !== label) return { ...readLabel(placed, ext, charge, mass, link), pos: undefined };
   // (a silyl isocyanate's isomer on a structure, (Me3Si)2NCO as (iPr)2NCO: the carbamoyl group, joined by its C)
-  const carbamoyl = ext === 1 && !charge && !mass && !NICKNAMES[label] ? /^\((Me3Si|Et3Si|TMS|TES)\)2N(CO|C\(O\)|CS)$/.exec(label) : null;
+  const carbamoyl = ext === 1 && !charge && !mass && !NICKNAMES[label] ? /^\((Me3Si|Et3Si|Ph3Si|TMS|TES|TBS|TIPS)\)2N(CO|C\(O\)|CS)$/.exec(label) : null;
   if (carbamoyl) return { ...readLabel(`C(=${carbamoyl[2] === 'CS' ? 'S' : 'O'})N(${carbamoyl[1]})2`, ext, 0, 0, link), pos: undefined };
   // (the anion of an ester's or acid's carbonyl on its own, EtO2C−: its − on the C, as in CO2Et−)
   const carbonyl = ext || mass || NICKNAMES[label] ? null : /^(?:(Me|Et|Ph|Bn|[int]?-?Pr|[inst]?-?Bu|H)O2C|CO2(Me|Et|Ph|Bn|[int]?-?Pr|[inst]?-?Bu|H))([-−]?)$/.exec(label);
@@ -7589,7 +7592,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     // a salt written as one label (NaBH4, KOtBu, LiAlH4): the metal cation and the anion, not bonded
     salt = alkaliSalt(items[0], items.slice(1), false, label.slice(itemText(items[0]).length));
     // (a salt with a charge beside it: whose it is isn't told, and it is not the metal's, NaH with Cl−)
-    if (salt && charge) return { ...r, chargedSalt: true };
+    if (salt && (charge || (typedSign(label) && salt.g && netCharge(salt.g) !== typedSign(label)))) return { ...r, chargedSalt: true };
     if (salt) { r.g = salt.g; r.over = salt.over; r.salt = salt.own ?? new Set(); if (r.g) alkaliIons(r.g); }
     items = null;
   } else if (!nick && ext === 0 && !mass && items && items.length > 2 && (salt = alkaliLast(items))) {
@@ -8530,6 +8533,9 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
     }
     return g.atoms.length ? g : null;
   }
+  // (an aryl group with its position after a hyphen and a charge beside it, 4-Me-C6H4-N2: as 4-MeC6H4N2)
+  const placed = a.label && a.charge && !NICKNAMES[a.label] ? arylPlaces(a.label, holdsMetal(a.label)) : a.label;
+  if (placed !== a.label) return atomLabelGraph({ ...a, label: placed }, ext, bonds);
   // (nickel's ion with its charge beside it, as with it typed, [NiBu2Me]−: the charge is the caller's to add)
   const nickel = nickelBeside(a);
   if (nickel && !NICKNAMES[a.label!.trim()]) {

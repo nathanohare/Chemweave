@@ -364,7 +364,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       const giving = {};
       const over = a.group || lone ? [] : ate ? [ate] : stated ?? (metal
         // (and a zinc, cadmium or mercury with a group before it, ClHgPPh3 between two atoms, which has one bond for the structure)
-        ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && (o.h > 0 || (ext > 0 && /^(?!Tp).*(?:Zn|Cd|Hg)/.test(a.label!) && leadingMetal(a.label!) === null)) && o.used - o.max > toMetal)
+        ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && (o.h > 0 || (ext > 0 && /^(?!Tp).*(?:Zn|Cd|Hg)/.test(a.label!) && (leadingMetal(a.label!) === null || /^\(\(.{4,12}\)2(?:N|CH)\)2[A-Z]/.test(a.label!)))) && o.used - o.max > toMetal)
         // (a C has no lone pair for a metal: COPh on a carbon and Pd is over its valence; nor has a P with five bonds of its own)
         : [...labelOverValent(a.label, headExt, a.charge).filter((o) => (o.atom !== 0 || o.used - o.max > ((o.z === 15 && o.used - headExt >= o.max) || ((o.z === 6 || o.z === 14 || (o.z === 7 && o.max > 3) || (o.z === 16 && o.max > 5)) && ((ext === bonds && realBonds.length === 1) || bonds > toMetal || realBonds.some((x) => x.order > 1) || noPairWithBond(a.label!, 1))) ? 0 : toMetal)) && !givesInLabel(a.label!, headExt, o, giving)), ...(later?.over ?? []),
           // (an isocyanide, MeNC or tBuNC, is a whole molecule: its C⁻ of R–N⁺≡C⁻ has a lone pair for a metal

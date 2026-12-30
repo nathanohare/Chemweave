@@ -43,7 +43,7 @@ const TRANSITION: readonly [RegExp, string | ((...m: string[]) => string)][] = [
     return `${metal}(${diphosphine(one, link)})${before}${after}`;
   }],
   // (acids' anions with their hydrogen, group or sodium last, CuSO4H, PdSO3NHMe and CuSO3Na, after pyridines too, Pdpy2SO3Me; and a sulfite after a ring or diene, RuCpSO3)
-  [/^()([A-Z][a-z]?)((?:py[2-4]?)?)(CO3H|SO3H|SO4(?:H|Me|Et|Ph)|SO3(?:Na|K|Li)|SO3N(?:H2|H(?:Me|Et|Ph|\((?:Me|Et|Ph)\))|Me2|Et2))$/, (_all, _f, metal, py, acid) => `${metal}${pyridines(py)}(${anionLast(acid)})`],
+  [/^()([A-Z][a-z]?)((?:py[2-4]?)?)(CO3H|SO3H|SO4(?:H|Me|Et|Ph|Bn|tBu|iPr|nBu)|SO3(?:Na|K|Li)|SO3N(?:H2|H(?:Me|Et|Ph|\((?:Me|Et|Ph)\))|Me2|Et2))$/, (_all, _f, metal, py, acid) => `${metal}${pyridines(py)}(${anionLast(acid)})`],
   [/^()([A-Z][a-z]?)(py[2-4]?)((?:O?SO[23]|O)(?:Me|Et|Ph|CF3|Tol)|OTf|OMs|OTs|OAc)$/, (_all, _f, metal, py, acid) => `${metal}${pyridines(py)}(${acid})`],
   [/^()([A-Z][a-z]?)(Cp\*?|COD|cod|NBD|nbd)SO3$/, '$2($3)(SO3)'],
   // (acetophenone, acetic acid and benzoic acid as ligands of a metal's halide or acetate)
@@ -60,12 +60,34 @@ const apart = (rest: string): string => {
   return donor ? `(${donor[1]})${donor[2]}` : rest.replace(/^O\((Me|SiMe3)\)$/, '(O$1)');
 };
 
+/** Main-group metals that take acids' anions. */
+const MAIN = /^(?:Mg|Ca|Sr|Ba|Al|Zn|Cd|Hg|Sn|Pb|Bi|Ga|In|Tl)$/;
+/** A label without its brackets, what they hold and the counts after them. */
+const outsideBrackets = (label: string): string => {
+  let depth = 0, out = '';
+  for (let i = 0; i < label.length; i++) {
+    if (label[i] === '(') depth++;
+    else if (label[i] === ')') { depth--; if (!depth && /\d/.test(label[i + 1] ?? '')) i++; }
+    else if (!depth) out += label[i];
+  }
+  return out;
+};
+/** Whether a place in a label is inside another pair of brackets. */
+const inBrackets = (label: string, at: number): boolean => { let depth = 0; for (let i = 0; i < at; i++) depth += label[i] === '(' ? 1 : label[i] === ')' ? -1 : 0; return depth > 0; };
+
 /** The complex as both readers read it; any other label as it is. `transition`: whether a symbol is a transition metal's. */
 export function clearerComplex(label: string, transition: (symbol: string) => boolean): string {
-  if (label.length > 60) return label;
-  // (the same anions already in brackets, Cu(SO4Me)2)
-  const boxed = /^([A-Z][a-z]?)(?=[(A-Z])/.exec(label);
-  if (boxed && transition(boxed[1])) label = label.replace(/\((CO3H|SO4(?:Me|Et|Ph)|SO3N(?:H2|H(?:Me|Et|Ph)|Me2|Et2))\)/g, (_all, acid: string) => `(${anionLast(acid)})`);
+  // (Rf is a perfluoroalkyl group, not rutherfordium)
+  if (label.length > 60 || label.includes('Rf')) return label;
+  // (the same anions already in brackets, Cu(SO4Me)2, (CO3H)2Cu or (PPh3)2Pd(SO4Me)2, on a metal with nothing else but halides and rings outside its brackets)
+  const outside = label.includes('(') ? outsideBrackets(label) : '', boxed = /^(?:Cp\*?2?)?([A-Z][a-z]?)(?:(?:Cl|Br|I|F)\d?)?$/.exec(outside);
+  if (boxed && (transition(boxed[1]) || MAIN.test(boxed[1]))) label = label.replace(/\((CO3H|SO4(?:Me|Et|Ph|Bn|tBu|iPr|nBu)|SO3N(?:H2|H(?:Me|Et|Ph)|Me2|Et2))\)/g, (all, acid: string, at: number) => (inBrackets(label, at) ? all : `(${anionLast(acid)})`));
+  // (such an anion before its metal, (HCO3)2Cu)
+  const acidFirst = /^\((HCO3|HSO4|OSO3(?:Me|Et|Ph|Bn|tBu|iPr|nBu)|OSO2N[A-Za-z\d]{1,5})\)(2?)([A-Z][a-z]?)$/.exec(label);
+  if (boxed && acidFirst) return `${acidFirst[3]}(${acidFirst[1]})${acidFirst[2]}`;
+  // (phosphines with brackets of their own before the metal, (P(C6H5)3)2PdCl2: after it, as Pd(P(C6H5)3)2Cl2)
+  const phosphine = /^\((P(?:\((?:[^()]|\([^()]{1,12}\)){2,24}\)3|(?:Ph|Me|Et|Cy)2\([^()]{2,24}\)))\)([2-4]?)([A-Z][a-z]?)((?:Cl|Br|I|F|Me|H)?\d?)$/.exec(label);
+  if (phosphine && transition(phosphine[3])) return `${phosphine[3]}(${phosphine[1]})${phosphine[2]}${phosphine[4]}`;
   // (a diphosphine in brackets with the groups of either phosphorus first or last, (tBu2PCH2PtBu2), (Ph2PCH2PPh2) or (PtBu2(CH2)3PtBu2): never a platinum with butyls)
   const metal = /^(?:Cp\*?|\[)?([A-Z][a-z]?)(?=[(A-Z])/.exec(label) ?? /^\((?:[A-Z][a-z]?|[it](?:Pr|Bu))2P[^()]{2,12}2\)2?([A-Z][a-z]?)/.exec(label);
   if (metal && transition(metal[1])) label = label.replace(CHELATE, (all, a: string | undefined, b: string | undefined, link: string, c: string) => ((a ?? b) === c && (a || c === 'tBu') ? `(${diphosphine(c, link)})` : all));
@@ -87,8 +109,8 @@ export function clearerComplex(label: string, transition: (symbol: string) => bo
   if (halides && transition(halides[2])) return halides[3] ? `${halides[3]}${halides[4]}${halides[2]}${halides[1]}` : `${halides[2]}(${halides[5]})${halides[1]}`;
   // (amides and alkyls of a metal before it, ((Me3Si)2N)2Sn or ((Me3Si)2N)2Mg: Sn(N(SiMe3)2)2)
   const heavy = /^\(\((Me|Et|Ph)3Si\)2(N|CH)\)([2-4]?)([A-Z][a-z]?)$/.exec(label);
-  // (one amide on germanium, tin or lead leaves room for hydrogens, which is flagged as it is typed)
-  if (heavy && (heavy[3] || !/^(?:Ge|Sn|Pb)$/.test(heavy[4])) && (/^(?:Ge|Sn|Pb|Mg|Ca|Sr|Ba|Al|Ga|In|Tl|Bi|La|Ce|Pr|Nd|Sm|Eu|Gd|Tb|Dy|Ho|Er|Tm|Yb|Lu|Th|U)$/.test(heavy[4]) || transition(heavy[4]))) return `${heavy[4]}(${heavy[2]}(Si${heavy[1]}3)2)${heavy[3]}`;
+  // (one amide on a metal of two bonds or more, germanium or magnesium, leaves room for hydrogens, which is flagged as it is typed)
+  if (heavy && (heavy[3] || /^(?:Cu|Ag|Au|Tl)$/.test(heavy[4])) && heavy[4] !== 'Pr' && (/^(?:Ge|Sn|Pb|Mg|Ca|Sr|Ba|Al|Ga|In|Tl|Bi|La|Ce|Nd|Sm|Eu|Gd|Tb|Dy|Ho|Er|Tm|Yb|Lu|Th|U)$/.test(heavy[4]) || transition(heavy[4]))) return `${heavy[4]}(${heavy[2]}(Si${heavy[1]}3)2)${heavy[3]}`;
   // (carboxylates, carbamates and phosphinates before their metal)
   const carbamate = /^\(((?:Me|Et|iPr)2N|NCCH2)CO2\)(2?)(Mg|Zn|Ca|Cu)(Cl|Br|I|)$/.exec(label) ?? /^(NCCH2)CO2()(Mg|Zn|Ca|Cu)(Cl|Br|I|)$/.exec(label);
   if (carbamate) return `${carbamate[3]}(O2C${carbamate[1] === 'NCCH2' ? 'CH2CN' : `N${carbamate[1].slice(0, -1)}`})${carbamate[2]}${carbamate[4]}`;

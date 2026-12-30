@@ -19,7 +19,7 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { chargeAsUsual, numberFirst, chargeDigitAt, isDiazoAnion, plainSigns, raisedCharge } from './typed-charge';
-import { oniumOxide, solvateDot } from './label-respell';
+import { arylPlaces, oniumOxide, solvateDot } from './label-respell';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { negativeChargeSite, CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, nickelBeside, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
@@ -532,6 +532,8 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   }
   // (a pyridine is named as the label has it, NC5H5, though the reading writes it (py))
   const pyridine = /\((NC5H5|C5H5N)\)/.exec(label), typed = typedNames(label);
+  // (an amine or phosphine written after its ring, (4-MeC6H4NH2) or (4-Me-C6H4-PPh2), gives its pair as (NH2C6H4-4-Me) does)
+  if (/C6H4[-‐‑–]?(?:PPh2|NH2|NMe2)\)/.test(label)) label = arylPlaces(label, true);
   if (!NICKNAMES[label]) label = metalFormula(wholeComplex(label) ?? label);
   if (pyridine && !NICKNAMES[label]) label = label.replace(/\(py\)/g, pyridine[0]);
   const first = groupsFirst(label);
@@ -1360,9 +1362,9 @@ export function countSaltElectrons(doc: Doc, atoms: Iterable<number>, typedIons 
   return out;
 }
 
+/** A metal's oxide with four oxygens or more, WO4 or [WO4]. */
+const BARE_OXIDE = /^\[?[A-Z][a-z]?O[4-9]\]?$/;
 /** Said of a metal whose label the count and the structure take apart differently (countedAsDrawn). */
-/** A metal's oxide with four oxygens or more, WO4. */
-const BARE_OXIDE = /^[A-Z][a-z]?O[4-9]$/;
 const READ_TWO_WAYS = 'The ligands of this label can be read in more than one way. Put each ligand in parentheses.';
 /** Said of a metal that a nitrosyl over four or more gives no electron. */
 const NO_ELECTRON_HERE = 'A nitrosyl over more than three metals gives its three electrons to three of them, and none here.';
@@ -1409,7 +1411,7 @@ function countedAsDrawn(a: Atom, parts: LabelParts, drawnBonds: number): boolean
   if (parts.ligands.includes('OT') && /[^(]OT[A-Z]/.test(text)) return false;
   if (parts.ligands.filter((x) => x === 'TPPO').length > (text.match(/\(TPPO\)/g) ?? []).length && /TPPO2(?:H(?!\d)|C(?:Me|Et|Ph|Bn|[nist]?(?:Bu|Pr)|Br|[HCFI\d(]))/.test(text)) return false;
   // (an oxide of a metal that has no such oxide, WO4 or FeO4 without its charge: not read as a structure, so with no count either)
-  if (!a.charge && !drawnBonds && BARE_OXIDE.test(text) && !labelGraph(text, 0)) return false;
+  if (!a.charge && !/[-−+⁺⁻]/.test(a.label) && BARE_OXIDE.test(text) && !labelGraph(text, 0)) return false;
   if (!SPLIT_OTHERWISE.test(text)) return true;
   let label = a.label.replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)); // (lowered counts as plain digits)
   if (parts.counter.length) {
