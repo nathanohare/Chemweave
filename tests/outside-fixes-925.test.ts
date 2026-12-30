@@ -199,6 +199,9 @@ describe('Spectrum file names: the nucleus', () => {
   });
   it('a formula\'s count before the nucleus is no nucleus: CF2=CHCO2H_19F is 19F', () => {
     expect(guessSpectrum('CF2=CHCO2H_19F.pdf')).toBe('19F');
+    // (decoupled in square brackets, as in braces)
+    for (const f of ['[1H]19F 1D NOESY.pdf', '[1H]19F 1D selective NOESY.pdf', '3a_[1H]_19F.pdf', '{1H}19F.pdf']) expect(guessSpectrum(f), f).toBe('19F');
+    expect(guessSpectrum('3a_[13C].pdf')).toBe('13C');
     // (after a word made of element symbols, a nucleus other than hydrogen is still read)
     for (const [f, want] of [['BOC13C.pdf', '13C'], ['POCl31P.pdf', '31P']] as const) expect(guessSpectrum(f), f).toBe(want);
   });

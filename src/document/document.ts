@@ -950,7 +950,8 @@ export function restyleRun(r: TextRun, from: NamedStyle, to: NamedStyle): TextRu
   if ((r.size ?? from.size) === from.size) out.size = to.size;
   if (!!r.bold === from.bold) out.bold = to.bold || undefined;
   if (!!r.italic === from.italic) out.italic = to.italic || undefined;
-  if ((r.color ?? undefined) === (from.color ?? undefined)) out.color = to.color;
+  // (a color is the same in either case)
+  if (r.color?.toLowerCase() === from.color?.toLowerCase()) out.color = to.color;
   return out;
 }
 
@@ -1333,10 +1334,11 @@ function modifyCharStyles(t: DocText, all: CharStyle[]): DocText {
       for (const k of CHAR_KEYS) {
         if (s[k] === old[k]) continue;
         // what the style gave changes, or, where it gave nothing, what the paragraph's style gives; what was changed by hand stays
-        const had = r[k] ?? undefined;
+        // (a color is the same in either case)
+        const same = (v: unknown): unknown => (k === 'color' && typeof v === 'string' ? v.toLowerCase() : v) ?? undefined, had = same(r[k]);
         // (a cell's size and font can be the table style's, which its runs say as if set by hand: they are by hand where the cell's other text has another)
         const table = !!cell && (k === 'size' || k === 'font') && [...cell[k]].every((v) => v === r[k]);
-        if (had === (old[k] || undefined) || (old[k] === undefined && (table || had === (para[k as keyof typeof para] || undefined)))) out[k] = s[k] === false ? undefined : s[k];
+        if (had === same(old[k] || undefined) || (old[k] === undefined && (table || had === same(para[k as keyof typeof para] || undefined)))) out[k] = s[k] === false ? undefined : s[k];
       }
       return out as unknown as TextRun;
     });
@@ -1352,7 +1354,7 @@ export function changeCharStyle(t: DocText, s: CharStyle): DocText {
   s = settled(s, old);
   if (!old) return modifyCharStyle(t, s);
   // (a color is the same in either case)
-  return modifyCharStyles(t, [s, ...passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, CHAR_KEYS, (z, k) => (k === 'color' ? z.color?.toLowerCase() : z[k])))]);
+  return modifyCharStyles(t, [s, ...passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, CHAR_KEYS, (z, k) => (k === 'color' ? z.color?.toLowerCase() : z[k]))).map((x) => (!x.underline && x.ukind ? { ...x, ukind: undefined } : x))]);
 }
 
 /** Styles pane > New Style (character): a character style with the look of the selected text, given to it. */
