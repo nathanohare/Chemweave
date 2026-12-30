@@ -135,7 +135,7 @@ export function withoutGroupLabels(list: string, element: 'H' | 'C'): string {
 
 /** A range of carbon shifts with the same label after each end, "14.1 C to 14.3 C" or "14.1 (C) to 14.3 (C)", as one with none, "14.1–14.3": as an item of the list, with ends at
  *  most 1 ppm apart, as a range of temperatures is wider. A minus glued to the second number, "1.2 CH3 −0.5 CH3", joins none. */
-export const withoutRangeLabels = (list: string): string => (!/\d\s{0,3}\(?\s?C/.test(list) ? list : list.replace(/(\d{1,3}\.\d{1,3})\s{0,3}(?:C(q|H[23₂₃]?)?|\(\s?C(q|H[23₂₃]?)?\s?\))(?:\s{0,3}(?:[‐‑‒–—]\s{0,3}|to\s{1,3})|\s{1,3}[-−]\s{1,3}|[-−])(\d{1,3}\.\d{1,3})\s{0,3}(?:C(q|H[23₂₃]?)?|\(\s?C(q|H[23₂₃]?)?\s?\))(?=\s{0,3}(?:[,;(]|\.?\s{0,3}$|\.\s)|\s{1,3}\d)/g,
+export const withoutRangeLabels = (list: string): string => (!/\d\s{0,3}\(?\s?(?:\d\s?)?C/.test(list) ? list : list.replace(/(\d{1,3}\.\d{1,3})\s{0,3}(?:C(q|H[23₂₃]?)?|\(\s?(?:\d\s?)?C(q|H[23₂₃]?)?\s?\))(?:\s{0,3}(?:[‐‑‒–—]\s{0,3}|to\s{1,3})|\s{1,3}[-−]\s{1,3}|[-−])(\d{1,3}\.\d{1,3})\s{0,3}(?:C(q|H[23₂₃]?)?|\(\s?(?:\d\s?)?C(q|H[23₂₃]?)?\s?\))(?=\s{0,3}(?:[,;(]|\.?\s{0,3}$|\.\s)|\s{1,3}\d)/g,
   (w: string, a: string, one: string | undefined, oneIn: string | undefined, b: string, two: string | undefined, twoIn: string | undefined, at: number, all: string) =>
     ((one ?? oneIn) === (two ?? twoIn) && Math.abs(Number(a) - Number(b)) <= 1 && /(?:^\s{0,3}(?:δ\s{0,3})?(?:C(?=[\s:=]))?\s{0,3}(?:\(\s?ppm\s?\)|ppm(?=[\s:=]))?\s{0,3}[:=]?|\d[^\d,;]{0,80}[,;])\s{0,3}(?:and\s{1,3})?$/.test(all.slice(Math.max(0, at - 90), at)) ? `${a}–${b}` : w)));
 

@@ -347,7 +347,7 @@ function withoutLongNotes(text: string): string {
     // (only the outermost)
     if (open < past) continue;
     past = end;
-    const inside = text.slice(open + 1, end), long = inside.length > 1000, after = /(?:δ\s{0,3}[HC]?\s{0,3}(?:\(\s?ppm\s?\)|\/?\s?ppm)?\s{0,3}[:=]?|MHz[^()]{0,40}\)\s{0,3}:?)\s{0,3}$/.test(text.slice(Math.max(0, open - 60), open));
+    const inside = text.slice(open + 1, end), long = inside.length > 1000, after = /(?:δ\s{0,3}[HC]?\s{0,3}(?:\(\s?ppm\s?\)|\/?\s?ppm)?\s{0,3}[:=]?|MHz[^()[\]]{0,40}[)\]]\s{0,3}:?)\s{0,3}$/.test(text.slice(Math.max(0, open - 60), open));
     // ("δ [170.5, 128.4]" at any length, not "δ [25 °C]" or a reference's shift, "δ [4.79, HOD]")
     const list = (after && /^\s{0,3}[-−]?\d{1,3}\.\d/.test(inside) && (inside.match(LIST_ITEM)?.length ?? 0) > 1 && !REFERENCE_NOTE.test(inside)) || (long && (/^\s{0,3}(?:δ|(?:13C|1H)[^δ]{0,20}NMR)/.test(inside) || (inside.match(/[\d.,\s]/g)?.length ?? 0) > inside.length * 0.8));
     if (!list && !long) continue;
