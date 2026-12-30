@@ -7391,16 +7391,16 @@ function otherTmp(label: string): boolean {
 }
 
 /** The groups an alkylidene's carbon has beside its hydrogen, by their usual names. */
-const ON_YLIDENE = /^(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|Bn|R[1-9]?|CH3|C6H5|C2H5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2|NMe2)|C6D5|CD3|CO2(?:Me|Et|tBu)|(?:[inst]-?)?(?:Pr|Bu)|CMe3|C\(CH3\)3|CMe2Ph|Si(?:Me|Et)3|NMe2|CH=C(?:Ph2|Me2|HPh|HMe)|F|Cl|Br|I)$/;
+const ON_YLIDENE = /^(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|Bn|R[1-9]?|CH3|C6H5|C2H5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2|NMe2)|C6D5|CD3|CO2(?:Me|Et|tBu)|(?:[inst]-?)?(?:Pr|Bu)|CMe3|C\(C[HD]3\)3|CMe2Ph|Si(?:Me|Et)3|NMe2|CH=C(?:Ph2|Me2|HPh|HMe)|F|Cl|Br|I)$/;
 /** A bracket with what is in it, the = before that and the count after it. */
 // redos-ok: at most 120 characters (alkylidenes)
 const IN_BRACKET = /\((=?)((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)(\d*)/g;
 /** What ends a chain of counted brackets, the Ph of (CHMe)2Ph or the CH2OMe of (CHMe)2CH2OMe, at the label's end, with its charge; or with a ligand in brackets after it. */
 const CHAIN_CAP = /^(?:CH2){0,20}(?:CH3|CF3|CN|CO2(?:H|Me|Et|Bn|[it]-?(?:Pr|Bu))|CO(?:Me|Ph|NH2)|CHO|C2H5|C6H5|C6H11|C6F5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2)|Me(?!s)|Et|Ph|Cy|Tol|Mes|Np|[in]?-?Pr|[inst]?-?Bu|Bn|Ar|O(?:H|Me|Et|Ph|Ac|Bn|TMS|TBS)|N(?:H|Me|Et|Ph)2|NH(?:Me|Et|Ph|Ac|Boc|Ts|[inst]?-?(?:Pr|Bu))|P(?:Me|Et|Ph|Cy)2|S(?:H|Me|Et|Ph)|SiMe3|SnMe3)(?=(?:\](?:[2-4²³⁴]?[+\-−⁺⁻])?|[+\-−⁺⁻])?$|\()/;
 /** The same before it, the Ph of Ph(CHMe)2PtCl. */
-const CHAIN_HEAD = /^(?:CH3|CF3|NC|C2H5|C6H5|Me|Et|Ph|[in]?-?Pr|[inst]?-?Bu|Bn|Ar|HO|MeO|EtO|PhO|(?:H|Me)2N|(?:H|Me|Ph)S)$/;
+const CHAIN_HEAD = /^(?:CH3|CF3|NC|C2H5|C6H5|Me|Et|Ph|(?:p-?)?Tol|[in]?-?Pr|[inst]?-?Bu|Bn|Ar|HO|MeO|EtO|PhO|(?:H|Me)2N|(?:H|Me|Ph)S)$/;
 /** Alkylidenes with no hydrogen beside their carbon to lose, which metals of groups 5 to 9 keep: CHtBu, CHPh, CHCMe2Ph, CHSiMe3, CPh2. */
-const STABLE_YLIDENE = /^C(?:H\(?(?:t-?Bu|CMe3|C\(CH3\)3|CMe2Ph|Ph|Ar|Mes|Tol|TMS|SiMe3|C6[HF]\w{1,8})\)?|D\(?(?:t-?Bu|Ph)\)?|Ph2|Ar2)$/;
+const STABLE_YLIDENE = /^C(?:[HD]\(?(?:t-?Bu|CMe3|C\(C[HD]3\)3|CMe2Ph|Ph|Ar|Mes|Tol|TMS|SiMe3|C6[HDF]\w{1,8})\)?|Ph2|Ar2)$/;
 /**
  * Whether two or more bracketed groups counted together, the (CHMe)2 of PtCl(CHMe)2Ph, are how a chain is written: `text` the group's, `metal` what it
  * is on. Not the CHtBu or CHPh of a metal of groups 5 to 9, W(CHtBu)2Ph, nor one written from its other end, MeCH.
@@ -7460,7 +7460,8 @@ function alkylidenes(label: string, ext: number, charge: number, link: boolean):
   if (label.length > 120 || !label.includes('C') || /At(?![a-z])/.test(label)) return undefined;
   let bare = false, depth = 0, upTo = 0, joined = false, counted = false, heads = 0;
   const first = leadingMetal(label), lead = first === null ? -1 : (SYMBOLS[first] ?? '').length;
-  const held = first ?? elementNumber([...label.matchAll(/[A-Z][a-z]?/g)].map((x) => x[0]).find((x) => isMetal(elementNumber(x) ?? 0)) ?? '') ?? 0;
+  // (not the Ac or Pr of an acetate or isopropyl before the metal, (AcO)W(CHtBu)2Ph)
+  const held = first ?? elementNumber([...label.matchAll(/[A-Z][a-z]?/g)].map((x) => x[0]).find((x) => !/^(?:Ac|Pr|Np|Th)$/.test(x) && isMetal(elementNumber(x) ?? 0)) ?? '') ?? 0;
   let chain: string | null | undefined = startsWithChain(label) ? label : undefined;
   const asAlkyl = label.replace(IN_BRACKET, (all: string, line: string, text: string, count: string, at: number) => {
     const on = ylideneIn(text);
