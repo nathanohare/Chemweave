@@ -587,6 +587,8 @@ export function invalidCells(sheet: Sheet, host: ValidationHost): { row: number;
         if (!passes(v, val, sheet.shownText(r, c), sheet, host, r, c, lists)) out.push({ row: r, col: c });
       };
       const r2 = Math.min(R.r2, sheet.lastRow), c2 = Math.min(R.c2, sheet.lastCol);
+      // (one wholly past the cells in use has none)
+      if (r2 < R.r1 || c2 < R.c1) continue;
       // (a large block, whole columns of a sheet with one cell far out say: only the cells that hold something)
       if ((r2 - R.r1 + 1) * (c2 - R.c1 + 1) > sheet.values.size) {
         const held = [...sheet.values.keys()].filter((k) => { const r = rowOf(k), c = colOf(k); return r >= R.r1 && r <= r2 && c >= R.c1 && c <= c2; });
