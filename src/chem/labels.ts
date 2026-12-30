@@ -2543,6 +2543,7 @@ const DIANIONS = new Set(LIGANDS.filter((l) => l.x === 2 && !l.hapto).flatMap((l
 /** Does an abbreviation's ligand bond a metal by two atoms that each give up a hydrogen (closeDiol)? */
 export const twoAcidH = (name: string): boolean => DIOLS.has(name) || DIANIONS.has(name);
 /** Metals whose dioxo complexes are written MO2 before their other ligands: MoO2(acac)2, UO2(THF)2. */
+// duplicate-ok: the metals with two terminal oxides; the one in elements.ts is the metals with a nitride, manganese, iron and iridium among them
 export const DIOXO: ReadonlySet<string> = new Set(['V', 'Nb', 'Ta', 'Cr', 'Mo', 'W', 'Tc', 'Re', 'Ru', 'Os', 'U', 'Np', 'Pu']);
 
 /**
