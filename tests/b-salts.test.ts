@@ -126,9 +126,9 @@ describe('labels that must not be read as something else', () => {
   // no source needed: whole molecules, by their names or formulas
   it.each(['py.HCl', 'DMAP.HCl', 'Me2NH.HCl', 'NH2OH.HCl', 'B(OH)3.H2O', 'TsOH.H2O', 'PCy3.HBF4'])('%s is read', (label) => { expect(warned(label)).toBe(''); expect(formula(label)).not.toBe('none'); });
   // no source needed: an acid's hydrogen is on its oxygen or a proton, no hydride
-  it.each(['HMnO4', 'HReO4', 'HCrO4-', 'HVO3', 'HFeCl4', 'HCuCl2'])('%s has no hydride', (label) => { expect(count(label)).not.toContain('H:X'); });
+  it.each(['HMnO4', 'HReO4', 'HCrO4-', 'HVO3', 'HFeCl4', 'HCuCl2', 'HAlCl4', 'HSnCl5'])('%s has no hydride', (label) => { expect(count(label)).not.toContain('H:X'); });
   // no source needed: hydrides, as each formula says
-  it.each(['HCo(CO)4', 'HRh(CO)(PPh3)3', 'HRuCl(CO)(PPh3)3'])('%s has one', (label) => { expect(count(label)).toContain('1xH:X'); });
+  it.each(['HAlCl2', 'HGaCl2', 'HSnCl3', 'HCo(CO)4', 'HRh(CO)(PPh3)3', 'HRuCl(CO)(PPh3)3'])('%s has one', (label) => { expect(count(label)).toContain('1xH:X'); });
   // 18 electrons, the most a carbonyl complex of these metals has: M. L. H. Green, J. Organomet. Chem. 1995, 500, 127
   it.each(['CpMo(CO)3(CHPh)OMe', 'Mn(CO)5(CHPh)OMe', 'CpFe(CO)2(CHMe)Br', 'CpFe(CO)2(CHPh)Ph'])('%s is an alkyl, not a 20-electron alkylidene', (label) => { expect(saved(label)).not.toMatch(/=\[(?:Mo|Mn|Fe)|\[(?:Mo|Mn|Fe)\]\(?=/); });
   it.each(['CpMn(CO)2(CHPh)', 'W(CO)5(CHPh)', 'RuCl2(PCy3)2(CHPh)', 'Cp2Ta(CHPh)Me'])('%s is an alkylidene', (label) => { expect(saved(label)).toMatch(/=\[(?:Mn|W|Ru|Ta)|\[(?:Mn|W|Ru|Ta)\](?:\([^=]*\))*\(?=/); });
