@@ -47,6 +47,8 @@ describe('spectra', () => {
       expect(shifts(a), a).toEqual(shifts(b));
       expect(shifts(a).length, a).toBeGreaterThan(1);
     }
+    // (references cited after a frequency are none, in an SI Project's reports too)
+    for (const [t, n] of [[`${C}δ 170.5, 21.0. Spectra agree with those reported (CDCl3, 101 MHz) [23, 24].`, 2], [`${H}δ 7.26 (s, 5H). Data match the literature (400 MHz) [3, 5].`, 1], [`${C}δ 170.5, 21.0 (CDCl3, 101 MHz) [12, 14–16].`, 2], [`${C}[170.5, 128.4, 21.0]`, 3], [`${C}[170,5; 128,4; 21,0]`, 3]] as const) expect([readPeaks(t).peaks.length, shifts(t).length], t).toEqual([n, n]);
     // (a reference's shift before the list is none of it)
     expect(shifts(`${C}δ [77, 78] 170.5, 21.0`)).toEqual(shifts(`${C}δ 170.5, 21.0`));
   });
