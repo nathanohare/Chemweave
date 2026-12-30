@@ -1,20 +1,22 @@
 // @vitest-environment jsdom
 //
 // Queries that came with a workbook's file: a web page or another computer they name is read only once the person says so.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const app = vi.hoisted(() => ({ calls: [] as string[], asked: [] as string[], answer: false }));
+const app = vi.hoisted(() => ({ calls: [] as string[], asked: [] as string[], answer: false as boolean | boolean[], sendsOn: {} as Record<string, string> }));
 vi.mock('@tauri-apps/api/core', async (orig) => ({
   ...(await orig<typeof import('@tauri-apps/api/core')>()),
   isTauri: () => true,
-  invoke: async (cmd: string, args: { path?: string; url?: string }) => {
+  invoke: async (cmd: string, args: { path?: string; url?: string; stay?: boolean }) => {
     // (a mapped drive, Z:, which only the desktop app can tell)
-    if (cmd === 'path_on_network') return /^z:/i.test(args.path!);
+    if (cmd === 'path_on_network') return /^z:|^\/Volumes\/(?:one|two)(?:\/|$)/i.test(args.path!) || args.path!.startsWith('//');
     app.calls.push(args.url ?? args.path ?? cmd);
+    // (as web.rs answers: only where it is told to stay on the site)
+    if (args.stay && app.sendsOn[args.url!]) throw `sent-on:${app.sendsOn[args.url!]}`;
     return new TextEncoder().encode('Name,Yield\nAspirin,85\n').buffer;
   },
 }));
-vi.mock('../src/ui/confirm', async (orig) => ({ ...(await orig<typeof import('../src/ui/confirm')>()), askOpen: async (_title: string, message: string) => { app.asked.push(message); return app.answer; } }));
+vi.mock('../src/ui/confirm', async (orig) => ({ ...(await orig<typeof import('../src/ui/confirm')>()), askOpen: async (_title: string, message: string) => { app.asked.push(message); return Array.isArray(app.answer) ? app.answer.shift()! : app.answer; } }));
 
 import { Workbook } from '../src/sheet/workbook';
 import type { Query, QuerySource } from '../src/sheet/query';
@@ -36,7 +38,10 @@ function made(...sources: QuerySource[]) {
 }
 
 describe('the sources of a workbook\'s queries', () => {
-  beforeEach(() => { app.calls = []; app.asked = []; app.answer = false; });
+  // (on Windows, but where a test says)
+  beforeEach(() => { vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0)'); });
+  afterEach(() => { vi.restoreAllMocks(); });
+  beforeEach(() => { app.calls = []; app.asked = []; app.answer = false; app.sendsOn = {}; });
 
   it('on the web or on another computer are not read when the person says no', async () => {
     const far = [text('\\\\server\\share\\a.csv'), text('//server/share/b.csv'), text('Z:\\c.csv'), text('https://example.org/d.csv'), { kind: 'json', url: 'https://example.com/e.json?key=secret', path: '' } as QuerySource,
@@ -88,6 +93,33 @@ describe('the sources of a workbook\'s queries', () => {
     await Promise.all([ui.readQueries(), ui.readQueries(), ui.refresh(wb.queries[0])]);
     expect(app.asked).toHaveLength(1);
     expect(app.calls).toEqual([]);
+  });
+
+  it('a site that sends on to another one: that one is asked about too, and once', async () => {
+    app.sendsOn = { 'https://example.org/a.csv': 'https://files.example.net/a.csv?key=secret' };
+    app.answer = [true, false, true];
+    const { ui, wb } = made(text('https://example.org/a.csv'));
+    expect(await ui.refresh(wb.queries[0])).toMatch(/example\.org sends on to files\.example\.net, which was not read/);
+    expect(app.calls).toEqual(['https://example.org/a.csv']);
+    expect(await ui.refresh(wb.queries[0])).toBeNull();
+    expect(await ui.refresh(wb.queries[0])).toBeNull();
+    expect(app.asked.map((m) => m.split('\n')[2])).toEqual(['example.org', 'files.example.net', 'files.example.net']);
+    expect(app.asked.join()).not.toContain('secret');
+    expect(app.calls.filter((c) => c.includes('files.example.net'))).toHaveLength(2);
+    // (one that sends on without end)
+    app.answer = true;
+    app.sendsOn = { 'https://example.org/a.csv': 'https://files.example.net/b', 'https://files.example.net/b': 'https://example.org/a.csv' };
+    expect(await ui.refresh(wb.queries[0])).toMatch(/without end/);
+  });
+
+  it('a "//" path on Mac and Linux is a folder of this computer, and each share mounted is asked about', async () => {
+    app.answer = [true, false];
+    const { ui, wb } = made(text('//Volumes/one/a.csv'), text('//Volumes/one/b.csv'), text('//Volumes/two/c.csv'), text('//Users/jdoe/d.csv'));
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh)');
+    const got = [];
+    for (const q of wb.queries) got.push(await ui.refresh(q) === null);
+    expect(got).toEqual([true, true, false, true]);
+    expect(app.asked.map((m) => m.split('\n')[2])).toEqual(['/Volumes/one', '/Volumes/two']);
   });
 
   it('a damaged query stops no other', async () => {
