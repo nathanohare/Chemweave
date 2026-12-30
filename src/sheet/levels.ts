@@ -28,7 +28,8 @@ export function levelRows(data: SeriesData[]): LevelRow[] {
       if (cat === '') break;
       cats.push(cat);
     }
-    rows.push({ cats, weight });
+    // (one with no category at the first level is in none of them, and so not in their total either)
+    if (cats.length) rows.push({ cats, weight });
   }
   return rows;
 }
