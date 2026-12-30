@@ -657,7 +657,9 @@ export class SiSchemePage {
         const pk = this.picked;
         if (pk?.kind !== 'step') { this.host.flash('Click in the conditions above or under an arrow first.'); return; }
         await this.act('Align Conditions', () => E.setConditionsAlign(p, k, pk.id, pk.which, (arg as '' | 'left' | 'center' | 'right')));
-        this.conds.get(`${pk.id}:${pk.which}`)?.el.focus();
+        // (not when something else was clicked meanwhile: that stays selected)
+        const at = this.picked;
+        if (at?.kind === 'step' && at.id === pk.id && at.which === pk.which) this.conds.get(`${pk.id}:${pk.which}`)?.el.focus();
         return;
       }
       case 'layout': await this.layoutWindow(); return;

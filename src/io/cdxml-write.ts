@@ -41,7 +41,7 @@ import { flagOwners } from '../chem/chiral-flag';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
-import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG, KEKULE_TAG, HYBRID_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, MAX_STEP_ARROWS, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, DASH_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, isOwnFile, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
+import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG, KEKULE_TAG, HYBRID_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, KEPT_PICTURE_TAG, PICTURE_DATA, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, MAX_STEP_ARROWS, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, DASH_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, isOwnFile, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { atomDrawn, frameTag } from '../editor/frames';
 import { structuresOver, tableContents } from '../editor/table-figs';
@@ -191,11 +191,20 @@ function stepOwners(steps: Element[], arrowAt: (id: string) => Element | null): 
 }
 
 
+/** Said of a CDXML or CDX file's pictures that ChemDraw shows as gray boxes (fillPicture). */
+export const grayBoxNote = (n: number): string => `ChemDraw shows ${n} picture${n === 1 ? ' as a gray box' : 's as gray boxes'}, since it can't hold ${n === 1 ? 'its' : 'their'} kind of picture; Chemweave keeps the original${n === 1 ? '' : 's'}`;
+
+/** How many pictures a CDXML text has as gray boxes, their own data beside them. */
+export const grayBoxes = (cdxml: string): number => cdxml.split(`"${KEPT_PICTURE_TAG}"`).length - 1;
+
 export function writeCdxml(doc: Doc, opts: WriteOptions = {}): string {
   const w = new CdxmlWriter(doc, opts);
   const text = w.write();
   // (the CDX properties kept from a CDX file go on to CDX and our own clipboard only)
   const out = opts.cdx || opts.own ? text : withoutCdxOnly(text, opts.notes);
+  const boxes = opts.notes ? grayBoxes(out) : 0;
+  if (boxes) opts.notes!.push(grayBoxNote(boxes));
+  if (w.picturesLost) opts.notes?.push(`${w.picturesLost} picture${w.picturesLost === 1 ? ' is' : 's are'} a gray box in the file, since ${w.picturesLost === 1 ? 'its' : 'their'} data couldn't be read`);
   // (a file saved, not a copy: only that is adopted. A kept element the clean-up took out after it
   // was written, its atoms gone, is not in the file)
   if (!opts.own && !opts.cdx) lastKept.set(doc, { text: out, els: writtenEls(out, w.keptEls), kept: doc.kept });
@@ -225,6 +234,9 @@ export function keptWritten(doc: Doc, text: string): (string | null | undefined)
 }
 const lastKept = new WeakMap<Doc, { text: string; els: (string | null | undefined)[]; kept: Doc['kept'] }>();
 
+/** The tag with a picture's own data, on an element that holds a gray box for it (fillPicture). */
+const keptPicture = (e: Element): Element | undefined => kids(e).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === KEPT_PICTURE_TAG);
+
 /** Whether `e` is where the CDXML reader keeps a ChemDraw object it doesn't show (Doc.kept): on a page (any of the file's), or in a group on one. */
 function keptPlace(e: Element, root: Element): boolean {
   for (let p = e.parentElement; p; p = p.parentElement) {
@@ -236,9 +248,13 @@ function keptPlace(e: Element, root: Element): boolean {
 
 /** The attributes of an embedded object that hold a picture Chemweave can show, and all that can hold one. */
 const SHOWN_FORMATS = ['PNG', 'JPEG', 'GIF', 'BMP', 'EnhancedMetafile', 'WindowsMetafile', 'CompressedEnhancedMetafile', 'CompressedWindowsMetafile'];
+/** A gray box, 16 pixels square, for a picture no PNG can be made of (fillPicture). */
+const GRAY_BOX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAAAAAA6mKC9AAAAFUlEQVR42mOYhQYYZj1FAcNdAA0AAFkA020bspkhAAAAAElFTkSuQmCC';
 const PICTURE_FORMATS = [...SHOWN_FORMATS, 'TIFF', 'OLEObject', 'MacPICT', 'CompressedOLEObject'];
 
 class CdxmlWriter {
+  /** Pictures whose data is of no kind a file can keep (an address, not data): a gray box alone. */
+  picturesLost = 0;
   private x!: XMLDocument;
   private root!: Element;
   private page!: Element;
@@ -530,11 +546,16 @@ class CdxmlWriter {
     const W = p?.w ?? 540, H = p?.h ?? 720;
     if (p?.poster) {
       // ChemDraw's poster: one sheet of its own size (Width, Height); WidthPages and HeightPages only
-      // say how many sheets of paper it prints on (the file's own, else US Letter's)
-      const own = (k: string) => Number(this.page.getAttribute(k)) || 0;
+      // say how many sheets of paper it prints on (the file's own while the poster is the size it was, else as many of the paper it names as it takes, with half-inch margins; US Letter when it names none)
+      const attr = (k: string) => Number(this.page.getAttribute(k)) || 0;
+      const box = nums(this.page.getAttribute('BoundingBox'));
+      const same = (k: string, i: number, v: number) => Math.abs((attr(k) > 10 ? attr(k) : (box[i + 2] ?? 0) - (box[i] ?? 0)) - v) <= 0.5;
+      const kept = same('Width', 0, W) && same('Height', 1, H);
+      const own = (k: string) => (kept ? attr(k) : 0);
+      const paper = paperOf(this.root.getAttribute('MacPrintInfo')), sheet = paper && paper.w > 144 && paper.h > 144 ? { w: paper.w - 72, h: paper.h - 72 } : { w: 540, h: 720 };
       return {
         BoundingBox: `0 0 ${f2(W)} ${f2(H)}`, Width: f2(W), Height: f2(H), DrawingSpace: 'poster', HeaderPosition: '36', FooterPosition: '36',
-        WidthPages: String(own('WidthPages') || Math.max(1, Math.ceil(W / 540))), HeightPages: String(own('HeightPages') || Math.max(1, Math.ceil(H / 720))),
+        WidthPages: String(own('WidthPages') || Math.max(1, Math.ceil((W - 0.5) / sheet.w))), HeightPages: String(own('HeightPages') || Math.max(1, Math.ceil((H - 0.5) / sheet.h))),
       };
     }
     let wp: number, hp: number;
@@ -2894,8 +2915,14 @@ class CdxmlWriter {
     if (e && o) {
       // (a lone pair's pin is worked out again when the file is opened)
       // (a picture the file holds only in this program's own form: a CDX file, which can't, gets a PNG of it)
-      if (this.opts.cdx && s.kind === 'picture' && s.src && !PICTURE_FORMATS.some((k) => e.hasAttribute(k)) && this.fillPicture(e, s, true)) { this.changed = true; return; }
+      if (this.opts.cdx && s.kind === 'picture' && s.src && !PICTURE_FORMATS.some((k) => e.hasAttribute(k))) { this.fillPicture(e, s, true); this.changed = true; return; }
       if (s.kind === 'oval') this.mendBox(e, o);
+      // (the data of a picture that another program has put its own in the place of goes: left, it would say a gray box is
+      // there, and the old picture would come back once this one is moved)
+      let data = s.kind === 'picture' && o.src ? keptPicture(e) : undefined;
+      if (data && data.getAttribute('Value') !== o.src) { e.removeChild(data); data = undefined; this.changed = true; }
+      // (a picture saved as a gray box while it was still loading: its PNG goes in once there is one)
+      if (s.kind === 'picture' && s.src && s.src === o.src && data && this.pngOf(s)) { this.fillPicture(e, s, true); this.changed = true; return; }
       if (sameExcept(s, o, ['pin'])) return;
       const dx = s.x1 - o.x1, dy = s.y1 - o.y1;
       if (sameExcept(s, { ...o, x1: o.x1 + dx, y1: o.y1 + dy, x2: o.x2 + dx, y2: o.y2 + dy }, ['pin'])) shift(e, dx, dy);
@@ -2905,7 +2932,7 @@ class CdxmlWriter {
       // a copied stand-in for a picture this program can't show has no picture to write
       if (s.picture || !s.src) return;
       const g = this.el('embeddedobject', { id: s.id });
-      if (!this.fillPicture(g, s, true)) return;
+      this.fillPicture(g, s, true);
       this.page.appendChild(g);
     } else {
       const g = this.el('graphic', { id: s.id });
@@ -3428,12 +3455,24 @@ class CdxmlWriter {
   }
 
   /**
+   * An SVG or WebP picture as a PNG at about 300 dpi, or null: one of a kind the browser can't show
+   * (a TIFF), a damaged one, or one still loading.
+   */
+  private pngOf(s: Shape): string | null {
+    if (!s.src || !/^data:image\//i.test(s.src)) return null;
+    const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1), k = Math.min(300 / 72, 4000 / Math.max(w, h, 1));
+    // (on white: ChemDraw shows a PNG's see-through parts as black)
+    return (this.opts.raster ?? ((src, pw, ph) => rasterPng(src, pw, ph, '#ffffff')))(s.src, Math.max(1, w * k), Math.max(1, h * k));
+  }
+
+  /**
    * A picture as ChemDraw keeps it: its place, and the picture itself (PNG, JPEG, GIF, BMP or a
    * Windows metafile; when the picture changed, the copies ChemDraw kept beside the old one go).
-   * ChemDraw has no cropping, so files show the whole picture. False when there is nothing
-   * ChemDraw could show.
+   * ChemDraw has no cropping, so files show the whole picture. One no PNG can be made of (a TIFF, or
+   * an SVG still loading) is never left out: ChemDraw gets a gray box in its place, and the picture's own
+   * data goes in a tag beside it, so it opens here as it was.
    */
-  private fillPicture(e: Element, s: Shape, replace: boolean): boolean {
+  private fillPicture(e: Element, s: Shape, replace: boolean): void {
     // the unturned frame, and the turn as ChemDraw keeps it (degrees × 65536)
     this.set(e, 'BoundingBox', box({ x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) }));
     const turn = (((s.rot ?? 0) % 360) + 360) % 360;
@@ -3467,20 +3506,29 @@ class CdxmlWriter {
       }
       // an equation or SVG or WebP picture: ChemDraw gets a PNG of it, at about 300 dpi (the
       // equation itself rides along in its tag, and our own clipboard keeps the original)
-      if (!png && /^data:image\//.test(s.src)) {
-        const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1), k = Math.min(300 / 72, 4000 / Math.max(w, h, 1));
-        // (on white: ChemDraw shows a PNG's see-through parts as black)
-        const made = (this.opts.raster ?? ((src, pw, ph) => rasterPng(src, pw, ph, '#ffffff')))(s.src, Math.max(1, w * k), Math.max(1, h * k));
+      if (!png) {
+        const made = this.pngOf(s);
         png = !!made && put(made);
       }
       png ||= emf;
+      const old = keptPicture(e);
+      if (old) e.removeChild(old);
+      // (our own clipboard has the picture itself, below)
+      if (!png && !this.opts.own) {
+        put(GRAY_BOX);
+        if (!PICTURE_DATA.test(s.src)) this.picturesLost++;
+        else e.appendChild(this.el('objecttag', { TagType: 'String', Name: KEPT_PICTURE_TAG, Value: s.src, Visible: 'no' }));
+      }
     } else png = exact = SHOWN_FORMATS.some((k) => e.hasAttribute(k));
     for (const c of kids(e)) if (c.nodeName === 'objecttag' && [CHART_TAG, MATH_TAG, PICTURE_FX_TAG, ALT_TAG, PLATE_TAG, PICTURE_TAG].includes(c.getAttribute('Name') ?? '')) e.removeChild(c);
     // its frame look, see-through amount, name, hidden, locked and link, and what picture was
     // written (G1-10, G1-14)
     const settings: Record<string, unknown> = {};
     for (const k of PICTURE_TAG_FIELDS) if (s[k] !== undefined && s[k] !== false) settings[k] = s[k];
-    if (Object.keys(settings).length || s.chart || s.math || s.plate) {
+    // (and the size in pixels of one kept as its own data, which a gray box doesn't say)
+    const boxed = !!keptPicture(e);
+    if (boxed && s.px) settings.px = { w: s.px.w, h: s.px.h };
+    if (Object.keys(settings).length || s.chart || s.math || s.plate || boxed) {
       const seen = pictureSeen(e);
       e.appendChild(this.el('objecttag', { TagType: 'String', Name: PICTURE_TAG, Value: JSON.stringify(seen ? { ...settings, seen } : settings), Visible: 'no' }));
     }
@@ -3494,7 +3542,6 @@ class CdxmlWriter {
       const c = s.crop;
       this.set(e, OWN_CROP, c && (c.l || c.t || c.r || c.b) ? [c.l, c.t, c.r, c.b].map((v) => +v.toFixed(5)).join(' ') : null);
     }
-    return png || (!!this.opts.own && !!s.src);
   }
 
   /** ChemDraw's FadePercent for a box or oval filled with a white tint of its own colour, or null. */

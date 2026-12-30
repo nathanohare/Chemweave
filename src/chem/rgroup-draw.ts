@@ -120,7 +120,7 @@ function labelOverfull(a: Atom, orders: number, multiple: boolean, drawn: number
   const sum = (g: MiniGraph) => own(g).reduce((t, b) => t + b.order, 0);
   const g = atomLabelGraph(a), c = g?.atoms[0];
   if (!g || !c || c.dummy) return false;
-  if (c.z === 6) return (c.aromatic ? 3 : sum(g)) + (c.hCount ?? 0) + Math.abs(c.charge) + orders > 4;
+  if (c.z === 6) return (c.aromatic ? 3 : sum(g)) + (c.hCount ?? 0) + Math.abs(c.charge) + orders + drawn > 4;
   orders += drawn;
   // (read with those bonds, as N2 and NH are: =N2 is a diazo group's, and =NH an imine's)
   const h = atomLabelGraph(a, orders), x = h?.atoms[0], most = x && BONDS_OF[x.z];

@@ -4,6 +4,7 @@
 // by a part of a structure drawn as a query. The panel on the right shows what the selected
 // cell holds and how its value was worked out.
 
+import { focusWhenShown } from './focus-shown';
 import { commandRun } from '../last-commands';
 import { cssEscape, tickMenuItems } from './escape';
 import { buttonFor, under } from './command-button';
@@ -531,7 +532,8 @@ export class SheetMode {
     this.view.show(wb, (tab?.sheetState as ReturnType<SheetView['state']>) ?? null);
     if (wb) {
       this.selectionChanged();
-      requestAnimationFrame(() => this.view.focus());
+      // (a box someone went to while the sheet was first drawn, as in the window of templates, keeps the keyboard)
+      focusWhenShown(() => { if (this.tab === tab) this.view.focus(); });
     }
   }
 
@@ -3212,6 +3214,8 @@ export class SheetMode {
     // (moved in from the side it is set to, as in the grid; wrapped text keeps that room on both sides, so its lines break where the grid's do)
     const side = st?.align ?? formatValue(v ?? null, st?.numFmt).align;
     const pad = fit && st?.indent && !st.rotate && side !== 'center' && drawn === null && text ? Math.min(textPad(st, side), Math.floor(fit.w / (st.wrap && !num ? 2 : 1))) : 0;
+    // (copied: as Excel's own HTML says it, in characters and as room)
+    if (!fit && st?.indent && st.indent > 0 && st.indent <= 250 && !st.rotate && side !== 'center') css.push(`padding-${side === 'right' ? 'right' : 'left'}:${textPad(st, side) - 3}px`, `mso-char-indent-count:${Math.round(st.indent)}`);
     if (pad) css.push(st?.wrap && !num ? `padding:0 ${pad}px` : `padding-${side === 'right' ? 'right' : 'left'}:${pad}px`);
     if (fit && st?.rotate && drawn === null && text) {
       // turned text, where the grid has it: its middle placed in the cell, then turned about it
