@@ -133,4 +133,13 @@ describe('a text and an arrow hidden by themselves inside a figure that is hidde
     const c = readPptx(file).slides[0].contents;
     expect(c.atoms.map((x) => [Math.round(x.y), !!x.ole?.hidden]).sort((p, q) => Number(p[0]) - Number(q[0]))).toEqual([[40, false], [40, false], [100, true], [100, true]]);
   });
+  it('and so does the whole of a structure the figure lists only a part of', async () => {
+    const file = await made((d) => {
+      const [a, b, e] = [20, 45, 70].map((x) => d.addAtom(x, 100).id);
+      d.addBond(a, b, 1); d.addBond(b, e, 1);
+      for (const id of [a, b, e]) d.updateAtom(id, { ole: { id: 900, prog: '', plain: true, hidden: true } as never });
+      d.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 200, y2: 150, energy: { paths: [] } as never, hidden: true, frame: { atoms: [a, b], captions: [], arrows: [], shapes: [], padX: 4, padY: 4, fit: false } } as never);
+    });
+    expect(readPptx(file).slides[0].contents.atoms.map((x) => !!x.ole?.hidden)).toEqual([true, true, true]);
+  });
 });

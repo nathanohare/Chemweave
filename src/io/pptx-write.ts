@@ -3615,16 +3615,15 @@ export function turnTag(anims: Anim[] | undefined, saved: (a: Anim) => boolean =
   return turns.length ? { [TAG.turn3d]: JSON.stringify(turns.map((a) => a.view ?? null)) } : {};
 }
 
-/** The structures, texts and arrows hidden by themselves inside a hidden figure (TAG.ownHidden), by the numbers they are saved with. */
+/**
+ * The structures, texts and arrows hidden by themselves on a slide with a hidden figure (TAG.ownHidden), by the numbers they are saved with.
+ * All of them, not only those the figure lists: it may list a part of a structure, and what lies in it is counted as its own on opening.
+ */
 function ownHiddenTag(doc: Doc): Record<string, string> {
-  const a = new Set<number>(), c = new Set<number>(), r = new Set<number>();
-  for (const s of doc.shapes.values()) {
-    if (!s.hidden || !isFigureFrame(s)) continue;
-    for (const id of s.frame!.atoms) { const ole = doc.atoms.get(id)?.ole; if (ole?.plain && ole.hidden) a.add(id); }
-    for (const id of s.frame!.captions) if (doc.captions.get(id)?.hidden) c.add(id);
-    for (const id of s.frame!.arrows) if (doc.arrows.get(id)?.hidden) r.add(id);
-  }
-  return a.size || c.size || r.size ? { [TAG.ownHidden]: JSON.stringify({ a: [...a], c: [...c], r: [...r] }) } : {};
+  if (![...doc.shapes.values()].some((s) => s.hidden && isFigureFrame(s))) return {};
+  const a = [...doc.atoms.values()].flatMap((x) => (x.ole?.plain && x.ole.hidden ? [x.id] : []));
+  const c = [...doc.captions.values()].flatMap((x) => (x.hidden ? [x.id] : [])), r = [...doc.arrows.values()].flatMap((x) => (x.hidden ? [x.id] : []));
+  return a.length || c.length || r.length ? { [TAG.ownHidden]: JSON.stringify({ a, c, r }) } : {};
 }
 
 /**
