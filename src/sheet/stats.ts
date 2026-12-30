@@ -166,6 +166,9 @@ export function fPdf(f: number, d1: number, d2: number): number {
   if (Math.min(d1, d2) < 1e60) { d1 = most(d1); d2 = most(d2); }
   // (chi-square's with d2 without end, where the ratio below is too small to hold)
   if (d1 < 1000 && d2 >= 1e30) return chiPdf(d1 * f, d1) * d1;
+  // (next to 0 it goes as a power of f, d1/2 − 1: from a place where the curve is not too small to hold)
+  const near = 2 ** -60 / (d1 * (1 + d1 / d2));
+  if (f < near && near > 0) return fPdf(near, d1, d2) * Math.pow(f / near, d1 / 2 - 1);
   // (by their ratio: their sum can be too large to hold)
   const q = (d1 / d2) * f;
   return q === Infinity ? 0 : betaFront(q / (1 + q), 1 / (1 + q), d1 / 2, d2 / 2) / f;
@@ -255,6 +258,8 @@ export function chiPdf(x: number, df: number): number {
 
 /** The chi-square with a chance p of a value at or below it (`right`: above it), 0 < p < 1. */
 export function chiInv(p: number, df: number, right = false): number {
+  // (from the nearer end, whose chance has all its digits)
+  if (p > 0.5) return chiInv(1 - p, df, !right);
   /** Is x short of the value looked for? */
   const short = (x: number) => (right ? chiTail(x, df) > p : chiCdf(x, df) < p);
   let lo = 0, hi = df;
