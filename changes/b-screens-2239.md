@@ -6,4 +6,4 @@ Fixed: Document: text pasted from a web page that shows it in capitals or small 
 Fixed: Spreadsheets: cells copied to Word or Excel keep their indent.
 Fixed: Spreadsheets: printing a selection takes an empty merged block whole when another merged block reaches it.
 Fixed: Spreadsheets: a table on a dashboard shows the font colors of its cells.
-Fixed: Spreadsheets: opening a workbook no longer takes the keyboard from a box clicked while it was being drawn, such as one in the New window.
+Fixed: Spreadsheets and documents: opening one no longer takes the keyboard from a box clicked while it is being drawn, or from an open window.
