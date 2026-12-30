@@ -1,6 +1,6 @@
 Fixed: Document: a border, Borders and Shading, tab stops, a Bullet Library bullet or a Multilevel List goes to every table cell dragged across. Only the first one took it.
 Fixed: Document: table cells dragged across stay selected when Caps Lock is pressed, and the ribbon and Side Panel follow a key that ends the selection.
-Fixed: Files: a structure's name longer than 80 characters is kept whole when Batch Convert reads an SD file, and in an SD file joined from two.
+Fixed: Files: a structure's name longer than 80 characters is kept whole when Batch Convert reads an SD file.
 Fixed: Spreadsheet: the first rows that TAKE gives of an array made from whole columns, such as A:A*2, go on past the last cell in use, as in Excel, and so do CHOOSEROWS, CHOOSECOLS and TRANSPOSE.
 Fixed: Spreadsheet: conditional formatting and data validation take a formula with a LET name for a LAMBDA in parentheses, or for one chosen by IF or CHOOSE. It was refused.
 Fixed: Spreadsheet: whole columns pasted lower down keep a merged cell that is taller than the cells in use.

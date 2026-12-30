@@ -100,21 +100,28 @@ export function partOf(take: boolean, args: Arg[], h: number, w: number): { r1: 
 }
 
 /**
- * The first rows and columns TAKE gives of an array worked out from whole columns or rows (A:A*2), where they go past the cells
- * in use: those are values too, unlike a range's empty cells. Null where there is no such array, or none are asked for.
+ * The rows and columns TAKE gives of an array worked out from whole columns or rows (A:A*2), where they go past the cells
+ * in use: those are values too, unlike a range's empty cells. A negative count is from the last cell in use. Null where there
+ * is no such array, or none are asked for.
  */
 function takenPast(args: Arg[]): Arg | null {
   const a = args[0];
   if (!isBlock(a) || !a.beyond) return null;
   const r = omitted(args, 1) ? null : wholeArg(args, 1, 0), c = omitted(args, 2) ? null : wholeArg(args, 2, 0), size = rowSize(a);
-  if (isError(r) || isError(c) || (r !== null && r <= 0) || (c !== null && c <= 0)) return null;
-  const down = r !== null && r < a.h, across = c !== null && c < a.w;
-  const h = down ? r : size.h, w = across ? c : size.w;
-  if (h <= size.h && w <= size.w && down && across) return null;
-  if (h * w > MAX_ARRAY) return ERR.num('The array would be too large');
-  const block = Array.from({ length: h }, (_, i) => Array.from({ length: w }, (__, j) => at(a, i, j)));
+  if (isError(r) || isError(c) || r === 0 || c === 0) return null;
+  /** Along one side: from where, how many are worked out here, and how many there are. */
+  const side = (n: number | null, held: number, full: number) => {
+    if (n !== null && n < 0) { const k = Math.min(-n, held); return { from: held - k, n: k, all: k }; }
+    const k = n !== null && n < full ? n : null;
+    return { from: 0, n: k ?? held, all: k ?? full };
+  };
+  const down = side(r, size.h, a.h), across = side(c, size.w, a.w);
+  if (down.from + down.all <= size.h && across.from + across.all <= size.w) return null;
+  if (down.n * across.n > MAX_ARRAY) return ERR.num('The array would be too large');
+  const get = (i: number, j: number) => at(a, down.from + i, across.from + j);
+  const block = Array.from({ length: down.n }, (_, i) => Array.from({ length: across.n }, (__, j) => get(i, j)));
   // (a side not said is all of it: TAKE(A:C*2, , 2) goes on down)
-  return { block, h: down ? h : a.h, w: across ? w : a.w, array: true, beyond: (i, j) => at(a, i, j) };
+  return { block, h: down.all, w: across.all, array: true, beyond: get };
 }
 
 /** TAKE and DROP: the first (or, counted negative, last) rows and columns, or all but those. */

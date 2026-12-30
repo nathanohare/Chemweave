@@ -111,12 +111,11 @@ describe('names of SD records too long for their title line', () => {
     try { expect(splitSdf(file)).toHaveLength(6000); } finally { String.prototype.includes = was; }
     expect(read).toBeLessThan(5);
   });
-  it('are whole in a file joined from two that named the item differently', () => {
+  it('do not take the value of a column called Full Name for the name', () => {
+    // (3a's Name is the first 80 characters of its Full Name; 3b's Name was cut, so it is whole in an item named after the column)
     const a = long('x'), b = long('y');
-    // (the second file has a column of its own called Full Name)
-    const joined = record(a.slice(0, 80), item('Full Name', a)) + record(b.slice(0, 80), item('Full Name', 'mine') + item('Full Name (2)', b)) + record('3c', item('Full Name', 'mine too'));
-    expect(parseSdf(joined).map((r) => [r.title, r.data])).toEqual([[a, []], [b, [['Full Name', 'mine']]], ['3c', [['Full Name', 'mine too']]]]);
-    expect(sdRecords(joined).map((r) => r.name)).toEqual([a, b, '3c']);
+    const file = record(a.slice(0, 80), item('Full Name', a)) + record(b.slice(0, 80), item('Full Name', 'mine') + item('Full Name (2)', b));
+    expect(parseSdf(file).map((r) => [r.title, r.data])).toEqual([[a.slice(0, 80), [['Full Name', a]]], [b, [['Full Name', 'mine']]]]);
   });
   it('leave another program’s item of that name where only some of its values are a title in full', () => {
     const a = long('x'), other = record(a.slice(0, 80), item('Full Name', a)) + record('3b', item('Full Name', 'Example'));
@@ -144,6 +143,18 @@ describe('an array worked out from whole columns', () => {
   it('goes on past them in TRANSPOSE', () => {
     const { gives } = sheet();
     expect([gives('COUNT(TRANSPOSE(A:A+1))'), gives('INDEX(TRANSPOSE(A:A+1),1,100)')]).toEqual([1048576, 1]);
+    expect([gives('COUNT(TRANSPOSE(A:A+1)+0)'), gives('SUM(TRANSPOSE(A:A+1)*2)')]).toEqual([1048576, 2 * (4 + 2 + 3 + 1048573)]);
+  });
+  it('goes on past them where a whole row turned into a column spills', () => {
+    const { wb, s, gives } = sheet();
+    // (1:1+1 is 4, 6 and then 1 in each of the empty columns, 16,384 in all)
+    wb.edit('t', () => { s.setInput(0, 7, ''); s.setInput(4, 3, '=TRANSPOSE(1:1+1)'); });
+    wb.recalc();
+    expect([4, 5, 6, 60, 16387].map((r) => s.value(r, 3))).toEqual([4, 6, 1, 1, 1]);
+    wb.edit('t', () => s.setInput(4, 3, '=CHOOSEROWS(TRANSPOSE(1:1+1),50)'));
+    expect(s.value(4, 3)).toBe(1);
+    wb.edit('t', () => s.setInput(4, 3, ''));
+    expect([gives('SUM(TAKE(A:B+1,5,-1))'), gives('COUNT(TAKE(A:B+1,,-1))')]).toEqual([10, 1048576]);
   });
   it('is joined by CONCAT only as far as a cell can hold, with an error after that still found', () => {
     const { wb, s, gives } = sheet();
@@ -188,11 +199,12 @@ describe('whole columns pasted lower down', () => {
 
 describe('an ee, er or dr', () => {
   it('is an ee of the other enantiomer with a true minus after a comma', () => {
-    for (const t of ['ee (HPLC), −94%', '85% yield, ee (chiral HPLC), −94%']) expect([t, parseValues(t).ee]).toEqual([t, '−94']);
+    for (const t of ['ee (HPLC), −94%', '85% yield, ee (chiral HPLC), −94%', 'ee (HPLC), −94% (R)', 'ee (HPLC) −94% (S)']) expect([t, parseValues(t).ee]).toEqual([t, '−94']);
     expect(parseValues('ee (HPLC), −94% yield')).toEqual({ yield: '94' });
   });
   it('is read in “a dr of 10:1”', () => {
     expect(parseValues('3aa was obtained with a dr of 10:1').dr).toBe('10:1');
+    expect(parseValues('3aa was obtained with a dr of 1:2,5.').dr).toBe('1:2.5');
   });
 });
 

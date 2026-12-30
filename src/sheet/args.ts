@@ -75,11 +75,18 @@ export function rowSize(a: Arg): { h: number; w: number } {
 export function rowsOf(a: Arg): Value[][] {
   if (!isBlock(a)) return [[a]];
   const { h, w } = rowSize(a);
-  const out: Value[][] = [];
+  const out: Value[][] = [], held = a.block.length, wide = a.beyond ? maxOf(a.block.map((r) => r.length), 0) : 0;
+  // (past the cells an array of whole columns or rows holds, one value stands for the rest of its column or row: pastHeld)
+  const below: Value[] = [];
+  if (a.beyond && h > held) for (let j = 0; j < w; j++) below.push(j > wide ? below[j - 1] : at(a, held, j));
   for (let i = 0; i < h; i++) {
     const src = a.block[i];
     const row: Value[] = new Array<Value>(w);
-    for (let j = 0; j < w; j++) row[j] = src?.[j] ?? null;
+    if (!src && a.beyond) for (let j = 0; j < w; j++) row[j] = below[j];
+    else {
+      const rest = a.beyond && src && src.length < w ? at(a, i, src.length) : null;
+      for (let j = 0; j < w; j++) row[j] = src && j < src.length ? src[j] ?? null : rest;
+    }
     out.push(row);
   }
   return out;
@@ -145,7 +152,7 @@ export function lift(args: Arg[], f: (vals: Value[], i: number, j: number) => Va
     }
     return v;
   };
-  return { block: rows, h: tall ? Math.max(MAX_ROWS, H) : H, w: wide ? Math.max(MAX_COLS, W) : W, array: true, beyond };
+  return { block: rows, h: tall ? Math.max(MAX_ROWS, H) : H, w: wide ? across : W, array: true, beyond };
 }
 
 /** An array worked out by a function, from its rows. */

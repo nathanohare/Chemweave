@@ -56,11 +56,9 @@ export function fullTitleTags(records: readonly { title: string; data: readonly 
   // (of several, the last by number: fullTitle passes the names that columns have)
   const number = (t: string) => Number(/\((\d+)\)$/.exec(t)?.[1] ?? 1);
   const down = [...tags].sort((a, b) => number(b) - number(a));
-  const first = down.findIndex((t) => records.every((r) => r.data.every(([k, v]) => k !== t || isWhole(v, r.title))));
-  if (first < 0) return records.map(() => undefined);
-  // (a record without it whose name was cut comes from another file joined to this one, where the item had a lower number)
-  const lower = down.slice(first);
-  return records.map((r) => lower.find((t) => r.data.some(([k, v]) => k === t && isWhole(v, r.title))));
+  // (one that every record with it has its cut name in: a column of that name, or another file joined to this one, stays as it is, as a value could be lost)
+  const tag = down.find((t) => records.every((r) => r.data.every(([k, v]) => k !== t || isWhole(v, r.title))));
+  return records.map((r) => (r.data.some(([k]) => k === tag) ? tag : undefined));
 }
 
 /** A value without the space sdValue puts before a line that starts $$$$. */
