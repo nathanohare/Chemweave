@@ -19,7 +19,7 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { chargeAsUsual, numberFirst, chargeDigitAt, isDiazoAnion, plainSigns, raisedCharge } from './typed-charge';
-import { solvateDot } from './label-respell';
+import { oniumOxide, solvateDot } from './label-respell';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { negativeChargeSite, CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, nickelBeside, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
@@ -219,8 +219,10 @@ function formulaRing(label: string): { l: number; x: number; hapto?: number } | 
  * ChEBI 31355, carboplatin; [Ni(mnt)2]− is Ni(III): Acta Crystallogr. 2011, E67, doi 10.1107/S1600536811042103).
  */
 const DIANION_NAMES: ReadonlySet<string> = new Set(['mal', 'cbdca', 'mnt', 'CBDCA', 'MNT', 'malonate', 'malonato', 'Malonate', 'Malonato']);
+/** A chelate of two phosphorus atoms, or of a phosphorus or nitrogen and a nitrogen two or more CH2 apart, written out, PiPr2CH2PiPr2 or P(tBu)2CH2CH2NMe2: both donors, as dppm. */
+const CHELATE_WRITTEN = /^(?:P(?:Ph|Cy|Me|Et|[it](?:Pr|Bu)|\([it](?:Pr|Bu)\))2(?:CH2|CH2CH2|\(CH2\)[1-6])P|[PN](?:Ph|Cy|Me|Et|[it](?:Pr|Bu)|\([it](?:Pr|Bu)\))2(?:CH2CH2|\(CH2\)[23])N)(?:Ph|Cy|Me|Et|[it](?:Pr|Bu)|\([it](?:Pr|Bu)\))2$/;
 /** The class of a ligand known by its name or formula. */
-const namedClass = (label: string): { l: number; x: number; hapto?: number } | undefined => LABEL_CLASS[label] ?? (DIANION_NAMES.has(label) ? { l: 0, x: 2 } : formulaRing(label));
+const namedClass = (label: string): { l: number; x: number; hapto?: number } | undefined => LABEL_CLASS[label] ?? (CHELATE_WRITTEN.test(label) ? { l: 2, x: 0 } : undefined) ?? (DIANION_NAMES.has(label) ? { l: 0, x: 2 } : formulaRing(label));
 
 /** The atoms bonded to `id` (through ordinary bonds and through a ring's middle). */
 function neighbours(doc: Doc, id: number): number[] {
@@ -441,7 +443,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     return parts && { ...parts, counter: [...parts.counter, ...spheres.ions.map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 }))], sealed: true, charge: spheres.charge };
   }
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
-  const named = joinedAlkyl(bareGroups(solvateDot(labelAsRead(label, false))));
+  const named = joinedAlkyl(bareGroups(oniumOxide(solvateDot(labelAsRead(label, false)))));
   if (named === null) return null;
   label = oneGroupFirst(ext ? named : acidInBrackets(named));
   // (square brackets that hold ligands before a metal, [(OAc)4(H2O)2Rh]2+ or [(Cp)2(CO)4Fe]2+: the count has no

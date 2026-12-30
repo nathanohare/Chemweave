@@ -6291,7 +6291,7 @@ function phenylenePosition(toks: Token[]): Token[] {
 interface LabelRead { g: MiniGraph | null; over: OverValent[]; dianion?: true; oxyanion?: true; /** Rings of diols or oxalates closed on an atom that has the charge set beside the label. */ chelated?: true; pos?: Map<number, number>; written?: Set<number>; doubt?: LabelDoubt; salt?: Set<number>; /** A carbon on the label's metal is given hydrogens the text doesn't have. */ carbon?: boolean }
 
 /** What says that a label may have been read wrongly: hydrogens it doesn't write (Me2CHX joined by its X), or two of its oxygens joined to each other. */
-export type LabelDoubt = 'hydrogens' | 'oxygens' | 'open' | 'state' | 'ion' | 'cluster';
+export type LabelDoubt = 'hydrogens' | 'oxygens' | 'open' | 'state' | 'ion' | 'cluster' | 'halogen';
 
 const graphCache = new Map<string, LabelRead>();
 
@@ -6446,6 +6446,15 @@ function scorpionateSalt(g: MiniGraph): MiniGraph {
   return metals.length === 1 ? { ...g, atoms: g.atoms.map((a, i) => (i === metals[0] ? { ...a, charge: ALKALI.has(SYMBOLS[a.z]) ? borates.length : a.charge + borates.length } : ALKALI.has(SYMBOLS[g.atoms[metals[0]].z]) && freed(a, i) ? { ...a, charge: 0 } : a)) } : g;
 }
 
+/** A germylene, Ge(N(SiMe3)2)2 or Ge(OtBu)2, its germanium with two groups by N, O, S or a CH(SiMe3)2 and no hydrogens, as Sn(N(SiMe3)2)2 is (J. Chem. Soc., Dalton Trans. 1976, 2268). */
+function germylene(g: MiniGraph): MiniGraph {
+  const near = (i: number): number[] => g.bonds.flatMap((b) => (b.order !== 1 ? [] : b.a === i ? [b.b] : b.b === i ? [b.a] : []));
+  const silylAlkyl = (i: number): boolean => g.atoms[i].z === 6 && near(i).filter((k) => g.atoms[k].z === 14).length === 2;
+  const at = g.atoms.findIndex((a, i) => a.z === 32 && a.hCount === undefined && !a.charge && g.bonds.filter((b) => b.a === i || b.b === i).length === 2
+    && near(i).length === 2 && near(i).every((k) => [7, 8, 16].includes(g.atoms[k].z) || silylAlkyl(k)));
+  return at < 0 ? g : { ...g, atoms: g.atoms.map((a, i) => (i === at ? { ...a, hCount: 0 } : a)) };
+}
+
 /** The bonds an atom has when it is full, so that a − typed after it isn't its own: the carbon of CH3−, the O of CH2OMe−, the F of CF3−. */
 const FULL: Record<number, number> = { 6: 4, 7: 3, 8: 2, 9: 1, 14: 4, 15: 3, 16: 2, 17: 1, 35: 1, 53: 1 };
 /**
@@ -6515,6 +6524,7 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = fal
   }
   if (r.g && brokenEthyleneSalt(label, r.g)) r = { g: null, over: [] };
   if (r.g) r = { ...r, g: scorpionateSalt(r.g) };
+  if (r.g && !ext && /Ge(?![a-z])/.test(label)) r = { ...r, g: germylene(r.g) };
   if (r.g) r = complexCharge(label, r);
   if (graphCache.size > 2000) graphCache.clear();
   graphCache.set(key, r);
@@ -7052,6 +7062,8 @@ function runAfterRing(rest: string): { groups: { name: string; count: number }[]
  * written before it, F5C6CO2, keep the reading they had, whatever it is: this leaves them alone.
  */
 function ringWithoutPlaces(label: string): boolean {
+  // (a substituted cyclopentadienyl ring's formula on an alkoxide's O, NaOC5H3Me2, or a phenoxide's with a group too many, NaOC6F5Me)
+  if (/^(?:Li|Na|K|Rb|Cs)OC(?:5H[1-4](?:Me|Et|Ph|tBu|\()|6[FD]5[A-Z])/.test(label)) return true;
   const named = (text: string): boolean => FORMULA_GROUPS.includes(text) || !!NICKNAMES[text];
   for (const m of label.matchAll(/C6(?![0-9])/g)) {
     // (groups written before the ring, F5C6, H5C6 or Me3C6, say where the rest of its places have gone;
@@ -7210,7 +7222,7 @@ export function halfOfDimer(label: string): string | null {
   // (typed as two halves too, (AlCl3)2, (Me2AlCl)2 or (AlEtCl2)2: a metal with three groups)
   if (unit && /^(?:(?:Me|Et|Ph|iBu|\(CH3\)|Cl|Br|I)[23]?)*(?:Al|Ga|In)(?:(?:Me|Et|Ph|iBu|\(CH3\)|Cl|Br|I)[23]?)*$/.test(unit)
     && [...unit.matchAll(/(?:Me|Et|Ph|iBu|\(CH3\)|Cl|Br|I(?!n))([23]?)/g)].reduce((n, m) => n + Number(m[1] || 1), 0) === 3) return unit;
-  if (!unit || !holdsMetal(unit) || !/\(?CO\)?(?!D)|Cp|C\d?H|allyl|cod|COD|nbd|NBD/.test(unit) || !inOnePair(label)) return null;
+  if (!unit || !holdsMetal(unit) || !/\(?CO\)?(?!D)|Cp|C\d?H|allyl|cymene|cod|COD|nbd|NBD|^(?:Pd|Cu)\((?:OAc|OPiv|TFA|O2C(?:Me|CH3|CF3|tBu))\)2$/.test(unit) || !inOnePair(label)) return null;
   if (shares(unit)) {
     if (/Cp|C\d?H/.test(unit) || !/\((?:CO|OC)\)/.test(unit)) return unit;
     const halides = halidesOnMetal(unit);
@@ -8893,6 +8905,13 @@ function inChain(g: MiniGraph): boolean {
   return joined.length > 1 && joined.some((b, i) => joined.some((c, k) => k !== i && (c.a === b.a || c.a === b.b || c.b === b.a || c.b === b.b)));
 }
 
+const HALOGENS_ON_O = new Set([9, 17, 35, 53]);
+/** Whether an oxygen of a metal complex has a halogen on it that the label doesn't write as a hypohalite, CrO3Cl or CpNbO2Cl, or two. */
+const haloOxide = (label: string, g: MiniGraph): boolean => g.atoms.some((a) => isMetal(a.z)) && !/O(?:Cl|Br|I)|(?:Cl|Br|I)O/.test(label.replace(/O\d(?=Cl|Br|I)/g, '')) && g.atoms.some((o, i) => {
+  const on = o.z === 8 ? g.bonds.flatMap((b) => (b.a === i ? [g.atoms[b.b].z] : b.b === i ? [g.atoms[b.a].z] : [])) : [];
+  return on.length > 1 && on.some((z) => HALOGENS_ON_O.has(z)) && on.every((z) => isMetal(z) || HALOGENS_ON_O.has(z));
+});
+
 /** What makes a reading doubtful (LabelDoubt), whatever way the label was taken apart. A label of one element with its hydrogens, NH or P, has its own check. */
 function doubtOf(label: string, b: LabelBuilder, g: MiniGraph, ext: number): LabelDoubt | undefined {
   if (g.atoms.length < 2) return undefined;
@@ -8908,6 +8927,7 @@ function doubtOf(label: string, b: LabelBuilder, g: MiniGraph, ext: number): Lab
   if (middle) return 'hydrogens';
   // (dinitrogen on a double bond is a diazo group, C=N⁺=N⁻)
   if (ext && b.overHighestState()) return 'state';
+  if (haloOxide(label, g)) return 'halogen';
   if (ext) return label !== 'N2' && (b.fillsAny(true) || b.fillsWritten()) ? 'hydrogens' : b.fillsOnMetal() ? 'hydrogens' : undefined;
   // (on its own it is saved as it is written, with a bond left over: Bu3SnO)
   if (b.fillsOnMetal()) return 'open';
@@ -8960,7 +8980,7 @@ export function labelDoubt(label: string, ext = 1, charge = 0, alone = false): L
   // (two oxygens joined are said even where another atom has too many bonds, which a metal may take; so is a metal over its highest state)
   // (nor do the bonds of a metal's label, which Check Structure counts only on the metal, for its written hydrogens)
   const said = r.g?.atoms[0] && isMetal(r.g.atoms[0].z) ? r.over.filter((o) => o.atom === 0 && o.h > 0) : r.over;
-  return r.g && (!said.length || r.doubt === 'oxygens' || r.doubt === 'state' || r.doubt === 'ion' || r.doubt === 'cluster') ? r.doubt : undefined;
+  return r.g && (!said.length || r.doubt === 'oxygens' || r.doubt === 'state' || r.doubt === 'halogen' || r.doubt === 'ion' || r.doubt === 'cluster') ? r.doubt : undefined;
 }
 
 /**
