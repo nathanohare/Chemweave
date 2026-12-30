@@ -261,11 +261,17 @@ export class MemoryFolder implements SiFolder {
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>, opts?: { headers: Record<string, string> }) => Promise<T>;
 
 /** A folder on this computer (the desktop app). */
+/** What a file command of the desktop app refused, reading as the plain text it was. */
+class DiskError extends Error { override toString(): string { return this.message; } }
+
 export class DiskFolder implements SiFolder {
   private sep: string;
   beforeChange: ((rel: string) => Promise<void>) | null = null;
   private async ask(rel: string): Promise<void> { const r = norm(rel); if (this.beforeChange && !unguarded(r)) await this.beforeChange(r); }
-  constructor(readonly where: string, private invoke: Invoke) {
+  private invoke: Invoke;
+  constructor(readonly where: string, invoke: Invoke) {
+    // (Tauri gives a command's error as plain text; as an Error, what a refused change leaves can be added to it)
+    this.invoke = (...a) => invoke(...a).catch((e: unknown) => { throw typeof e === 'string' ? new DiskError(e) : e; }) as never;
     this.sep = where.includes('\\') && !where.includes('/') ? '\\' : '/';
   }
   private abs(rel: string): string {

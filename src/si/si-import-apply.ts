@@ -14,6 +14,7 @@
 //
 // New sections go before the Spectra section, so they print before the spectra.
 
+import { sameBytes } from './journal';
 import { ALL_FIELDS, typedPart, type FieldDef, type FieldEntry } from './fields';
 import { journalOf } from './journal';
 import { clean as cleanLayout } from './spectra';
@@ -611,7 +612,12 @@ async function setStructureImage(project: SiProject, comp: SiCompound, bytes: Ui
   } catch (err) {
     // (not saved: no picture is left that the compound doesn't name, and one it had is there again)
     await project.removeMade(files.filter((_, i) => i < had.length && !had[i][1]));
-    for (const [path, b] of had) if (b) await project.folder.writeBytes(path, b).catch(() => {});
+    // (one that another program has written since is that program's: it stays)
+    for (const [i, [path, b]] of had.entries()) {
+      if (!b) continue;
+      const now = await project.folder.readBytes(path).catch(() => b);
+      if (!now || sameBytes(now, files[i][1])) await project.folder.writeBytes(path, b).catch(() => {});
+    }
     throw err;
   }
 }

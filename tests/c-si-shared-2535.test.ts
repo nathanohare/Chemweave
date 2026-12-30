@@ -230,7 +230,7 @@ describe('A shared project file', () => {
   });
 
   it('asks nothing about a field that someone only added, and asks once it is filled in or was emptied', async () => {
-    for (const [field, steps, open] of [['mp', [''], 0], ['hrms', [''], 0], ['nmr', [''], 0], ['mp', ['102–104'], 1], ['mp', ['102–104', ''], 1]] as const) {
+    for (const [field, steps, open] of [['mp', [''], 0], ['hrms', [''], 0], ['nmr', [''], 0], ['mp', ['102–104'], 1], ['mp', ['102–104', ''], 1], ['mp', ['102–104', '', ' '], 1], ['mp', [' ', ''], 0]] as const) {
       const { cloud, a, b } = await two(), id = (await a.project.addCompound(a.project.compound(C).sectionId, undefined, 'Test')).id;
       await a.project.setStructure(a.project.compound(id), MOL); await a.live.save(); settle(cloud); await b.live.sync();
       const c = b.project.compound(id), values = c.data.values as Record<string, unknown>;
