@@ -20,7 +20,7 @@
 
 import { chargeAsUsual, numberFirst, chargeDigitAt, isDiazoAnion, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
+import { CYANAMIDES, namedBipyridine, isImido, CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, nickelBeside, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
 import { isDiimine, outerSphere } from './outer-sphere';
 import { labelBridge } from './diatomic-bridge';
@@ -1633,7 +1633,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (only a label that starts with a metal: ClPd or ClAlEt2 is the metal written last, below, not a
       // chlorine with a Pd or Al ligand; outside review of PR #1318)
       const drawnBonds = (doc.adj.get(m) ?? []).reduce((t, id) => { const b = doc.bonds.get(id); return b && !outsideValence(b) ? t + joinValence(b) : t; }, 0);
-      const read = metalLabelParts(a.label, !!a.charge || sanitizeEcount(a.ecount)?.charge !== undefined, drawnBonds, a.charge);
+      const read = metalLabelParts(nickelBeside(a) ?? a.label, !!a.charge || sanitizeEcount(a.ecount)?.charge !== undefined, drawnBonds, a.charge);
       const own = read && isMetal(read.z) ? read : metalLastParts(a.label);
       // (one counted otherwise than it is drawn is left as unread: no count that says something else than the structure)
       const parts = own && countedAsDrawn(a, own, drawnBonds) ? own : null;

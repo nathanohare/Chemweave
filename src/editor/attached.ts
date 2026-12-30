@@ -672,6 +672,8 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
   const named = showsName(a);
   const sig = descriptorSig(doc, atoms, m, groups, named);
   if (sig === a.sig) return { sig, current: true };
+  // (a signature kept as no structure's, its name or lookup having failed (main.ts): no older one either)
+  if (a.sig?.endsWith('?')) return { sig, current: false };
   // (every signature below is worked out the older way, without the and/or stereo groups and the chiral flags)
   const older = (withStereo: boolean, legacy = false, olderStereo: boolean | 'v2' = false, withDistances: Distances = !legacy): string =>
     descriptorSig(doc, atoms, m, groups, withStereo, legacy, olderStereo, withDistances, true);
