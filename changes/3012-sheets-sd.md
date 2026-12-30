@@ -12,7 +12,7 @@ Changed: Excel files: a sheet with thousands of folded groups and filtered rows 
 Fixed: Excel files: a chart in a file whose series take their x and y values from more than 255 sheets in all keeps the values of every one.
 Changed: Excel files: an Excel 97-2003 file with a very long formula shared by thousands of cells opens much faster.
 Fixed: Spreadsheet: a formula that refers to its own cell through INDIRECT no longer makes the sheet count as many more rows in use.
-Fixed: Spreadsheet: formulas that refer to their own cells through INDIRECT all show #CIRC!, also when there are more than 100. They showed 0.
+Fixed: Spreadsheet: formulas that each refer to their own cell through INDIRECT all show #CIRC!, also when there are more than 100. They showed 0.
 Fixed: Spreadsheet: =F.DIST() gives the density for x next to 0, where it gave 0.
 Fixed: Spreadsheet: =CHISQ.INV.RT() keeps its precision for a probability next to 1.
 Changed: Spreadsheet: Circle Invalid Data is faster in a sheet with many rules on empty cells.

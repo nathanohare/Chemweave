@@ -188,8 +188,9 @@ export function textCellKey(s: Sheet, cells: readonly (readonly [number, number]
     else if (r < at.top) at.top = r;
     if (s.cell(r, c)?.structure) { drawn = true; at.col.drawing(); } else at.col.text(text(r, c).trim());
   }
-  for (const [c, at] of cols) for (const R of over) if (c >= R.c1 && c <= R.c2 && R.r1 < at.top) at.top = R.r1;
-  const explicit = [...cols].some(([c, { top }]) => CHEMICAL_HEADING.test(text(top, c)) || (top > 0 && CHEMICAL_HEADING.test(text(top - 1, c))));
+  const headed = (r: number, c: number) => r >= 0 && CHEMICAL_HEADING.test(text(r, c));
+  // (the first text of a column, or what is above it or above the block: blank cells or numbers may come first)
+  const explicit = [...cols].some(([c, { top }]) => headed(top, c) || headed(top - 1, c) || over.some((R) => c >= R.c1 && c <= R.c2 && headed(R.r1 - 1, c)));
   const chemical = explicit || drawn || [...cols.values()].some(({ col }) => col.chemical);
   return keyOfCell(s, reads, () => chemical, () => explicit, text);
 }

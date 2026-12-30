@@ -413,9 +413,15 @@ export function boxFromCaches(chart: Chart, caches: ChartCache[], cut?: { values
       if (out.size >= MAX_BOX_SHEETS) { out.set(key, null); continue; }
       const [left, right] = reach(key, bs);
       const w = right - left;
-      const at = !taken.length || clear(left, right) ? left : [0, ...taken.map(([, r]) => r + 2)].sort((x, y) => x - y).find((a) => clear(a, a + w));
-      if (at === undefined) { out.set(key, null); continue; }
-      taken.push([at, at + w]);
+      let at = left;
+      if (taken.length && !clear(left, right)) {
+        // (the first gap wide enough, a column clear on each side: `taken` is in order)
+        at = 0;
+        for (const [l, r] of taken) { if (at + w < l - 1) break; at = Math.max(at, r + 2); }
+        if (at + w >= MAX_COLS) { out.set(key, null); continue; }
+      }
+      const after = taken.findIndex(([l]) => l > at);
+      taken.splice(after < 0 ? taken.length : after, 0, [at, at + w]);
       const by = at - left;
       // (a reference farther out than the room kept stops in the empty column on its side, never reaching another sheet's columns)
       out.set(key, { col: (c) => (bySheet.size > 1 ? Math.min(Math.max(c, left - 1), right + 1) : c) + by, row: (r) => r });

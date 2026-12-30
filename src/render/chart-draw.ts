@@ -513,7 +513,7 @@ const SMOOTHED_AT_ONCE = 5000;
 function smoothLine(ctx: Ctx, pts: [number, number][], dashed: boolean): [number, number][] {
   if (pts.length <= SMOOTHED_AT_ONCE) return smoothPoints(pts);
   const out: [number, number][] = [];
-  for (let from = 0; from < pts.length - 1; from += SMOOTHED_AT_ONCE) {
+  for (let from = 0; from < pts.length - 1; from += SMOOTHED_AT_ONCE) { // bounded: by the number of points, SMOOTHED_AT_ONCE at a time
     // (each part starts on the point the one before it ended on)
     if (from) out.pop();
     pushAll(out, thinned(ctx, smoothPoints(pts, from, Math.min(pts.length - 1, from + SMOOTHED_AT_ONCE)), dashed));

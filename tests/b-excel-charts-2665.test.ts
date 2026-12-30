@@ -13,10 +13,10 @@ import { readXls } from '../src/io/xls';
 import { writeCfb } from '../src/io/cfb';
 import { chartItems } from '../src/render/chart-draw';
 import { VectorContext } from '../src/render/vector';
-import { boxFromCaches, boxSeriesNames, newChartBox } from '../src/sheet/chart-box';
+import { boxData, boxFromCaches, boxSeriesNames, newChartBox } from '../src/sheet/chart-box';
 import type { Chart, SeriesData } from '../src/sheet/chart';
 import { newCondFormat } from '../src/sheet/conditional';
-import { newDashboard } from '../src/sheet/dashboard';
+import { freeSpot, newDashboard } from '../src/sheet/dashboard';
 import { group, outlineGroups, setCollapsed } from '../src/sheet/outline';
 import { unitEntry } from '../src/sheet/units';
 import { invalidCells } from '../src/sheet/validation';
@@ -113,6 +113,15 @@ describe('formulas that read their own cell through INDIRECT', () => {
   });
 });
 
+describe('a chart naming a thousand sheets', () => {
+  it('has each sheet\'s column clear of the others', () => {
+    const b = newChartBox('line'), refs = Array.from({ length: 900 }, (_, i) => `S${i}!$${i % 3 ? 'B' : 'A'}$1`);
+    const back = boxFromCaches({ ...b.chart, series: refs.map((y) => ({ ...b.chart.series[0], name: undefined, x: undefined, y: `=${y}` })) } as Chart, refs.map((ref, i) => ({ ref, values: [String(i)] })));
+    const values = boxData(back).map((x) => x.ys[0]);
+    expect(values).toEqual(refs.map((_, i) => i));
+  });
+});
+
 describe('distributions far out', () => {
   // (F density next to 0 for d1 = d2 = 4: Γ(4)/(Γ(2)Γ(2)) f = 6f, Abramowitz and Stegun 26.6.1; the chi-square tail for 2 degrees of
   // freedom is exp(−x/2), 26.4.4 with ν = 2, so x is −2 ln p: 2 · 2^−53 here)
@@ -158,6 +167,10 @@ describe('Circle Invalid Data', () => {
 });
 
 describe('a dashboard\'s tile', () => {
+  it('added below one that reaches the last row is placed on it', () => {
+    const d = { ...newDashboard(), tiles: [{ id: 1, kind: 'text', text: 'a', x: 0, y: 0, w: newDashboard().cols, h: 10_000 }, { id: 2, kind: 'text', text: 'b', x: 0, y: 10_000, w: 2, h: 4 }] } as never;
+    expect(freeSpot(d, 2, 2).y).toBe(10_000);
+  });
   it('moved down past 10,000 rows stops there, and the file keeps the dashboard', async () => {
     const wb = new Workbook(), s = wb.sheet, tile = { id: 1, kind: 'text', text: 'a', x: 0, y: 10_000, w: 2, h: 10_000 };
     wb.edit('dash', () => s.setDashboard({ ...newDashboard(), tiles: [tile] } as never));
@@ -216,6 +229,13 @@ describe('a tiny amount typed into a cell of another unit', () => {
 });
 
 describe('Highlight Duplicate Values under a Formula heading', () => {
+  it('finds the heading further down in a rule on a whole column', () => {
+    for (const first of ['', 5]) {
+      const { wb, s } = filled([[first], ['Formula'], ['CO'], ['Co']]);
+      wb.edit('Rule', () => s.setCondFormats([newCondFormat([{ r1: 0, c1: 0, r2: 1048575, c2: 0 }], { kind: 'duplicates', look: { fill: '#ff0000' } } as never)]));
+      expect([2, 3].map((r) => s.condLook(r, 0)?.fill), String(first)).toEqual([undefined, undefined]);
+    }
+  });
   it('reads the heading above a blank or a number that comes first', () => {
     for (const first of ['', 5]) {
       const { wb, s } = filled([['Formula'], [first], ['CO'], ['Co']]);

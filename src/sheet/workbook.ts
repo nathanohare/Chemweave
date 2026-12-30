@@ -3776,7 +3776,7 @@ const MADE_LINKS = 4_000_000;
 /** The longest ring of formulas looked through for ones that show their own result (ownReaders): each is worked out as often as the ring is long. */
 const OWN_RING = 100;
 /** The most formulas in rings looked through so in one go. */
-const MOST_OWN = 2000;
+const MOST_OWN = 100_000;
 /** Formulas in rings, each ring with those it is joined to by reading (`readers`: by each formula, those that read it). */
 function ringsApart(ring: readonly number[], readers: ReadonlyMap<number, readonly number[]>): number[][] {
   const near = new Map<number, number[]>(ring.map((i) => [i, []]));

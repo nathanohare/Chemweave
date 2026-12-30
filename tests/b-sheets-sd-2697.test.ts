@@ -11,7 +11,7 @@ import { sdFile } from '../src/cli/ops';
 import { ionLabel, isStateLabel } from '../src/chem/polymer';
 import { Doc } from '../src/model';
 import { emptyLibrary } from '../src/library/library';
-import { addStructures } from '../src/ui/compound-library';
+import { addStructures, polymersToMark } from '../src/ui/compound-library';
 import { measuredReports } from '../src/library/saved-reports';
 import { SHEET_TEMPLATES } from '../src/sheet/templates';
 import { Workbook } from '../src/sheet/workbook';
@@ -56,6 +56,10 @@ describe('a measured report kept with both of two entries of one compound', () =
 
 describe('a bracket\'s charge', () => {
   it('written sign first, circled or raised is a charge', () => { for (const t of ['+2', '−2', '-1', '⊕', '⊖', '²⁺', '⁺', '²⁻', '•⁺', '+2•']) expect([ionLabel(t), isStateLabel(t)], t).toEqual([true, false]); });
+  it('is no polymer\'s in the Compound Library', () => {
+    const c = (repeat: string) => ({ id: repeat, molfile: '', drawing: { shapes: [{ kind: 'bracket', repeat }] } }) as never;
+    expect(polymersToMark({ ...emptyLibrary(), compounds: ['n', '2+', '+2', '²⁺', '‡', '3'].map(c) }).map((x) => x.id)).toEqual(['n']);
+  });
   it('a count, a range or a letter is none', () => { for (const t of ['n', '2', '²', '10-20', '10–20', '+n', '']) expect(ionLabel(t), t).toBe(false); });
 });
 
