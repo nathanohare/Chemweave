@@ -1,6 +1,7 @@
 // A drawing that is only text (a text box copied from a slide), as the cells its words go in.
 
 import type { Contents, TextRun as DrawnRun } from '../model';
+import { cutPieces } from './cell-text';
 import { canHoldRuns, type RunLook, type TextRun } from './rich-text';
 import { readWithUnit } from './units';
 import type { Cell, CellBlock } from './workbook';
@@ -26,18 +27,6 @@ export function splitsNumber(runs: readonly DrawnRun[]): boolean {
   return false;
 }
 
-/** `length` letters of a line from the one at `from` on, each with its look. */
-function cut(line: readonly DrawnRun[], from: number, length: number): DrawnRun[] {
-  const out: DrawnRun[] = [];
-  let at = 0;
-  for (const r of line) {
-    const text = r.text.slice(Math.max(0, from - at), Math.max(0, from + length - at));
-    if (text) out.push({ ...r, text });
-    at += r.text.length;
-  }
-  return out;
-}
-
 /**
  * One line's runs as a cell (undefined for an empty line). The cell is text where typing the words would be something
  * else: with a number partly raised or lowered, as 10⁵ is not the number 105 (nor 10⁵ mg one of 105 mg), and starting with =, as no words of a
@@ -46,7 +35,7 @@ function cut(line: readonly DrawnRun[], from: number, length: number): DrawnRun[
 export function lineCell(line: readonly DrawnRun[]): Cell | undefined {
   const words = line.map((r) => r.text).join(''), bare = words.trim();
   // (a measurement with spaces round it is that measurement)
-  if (bare !== words && readWithUnit(bare)) return lineCell(cut(line, words.length - words.trimStart().length, bare.length));
+  if (bare !== words && readWithUnit(bare)) return lineCell(cutPieces(line, words.length - words.trimStart().length, bare.length));
   if (!bare) return undefined;
   const runs: TextRun[] = line.filter((r) => r.text).map((r) => ({ text: r.text, ...look(r) }));
   // (some of it, that is: a 5 raised as a whole is a 5)
