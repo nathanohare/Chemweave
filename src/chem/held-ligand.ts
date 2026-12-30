@@ -89,12 +89,14 @@ export function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut
  * or across them: without the metal the group is one of a chain. Not where only bonds to metals cross the brackets, round all of the ligand.
  */
 function metalsAtGroups(doc: Doc, ids: ReadonlySet<number>): number[] {
-  if (![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return [];
-  const out = new Set<number>(), left = (id: number) => !ids.has(id) && isMetalAtom(doc.atoms.get(id));
+  const beside = new Set<number>();
+  for (const id of ids) for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!, far = b.a1 === id ? b.a2 : b.a1; if (!ids.has(far) && isMetalAtom(doc.atoms.get(far))) beside.add(far); }
+  // (the groups looked for only then: every structure of a drawing is asked this)
+  if (!beside.size || ![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return [];
+  const out = new Set<number>();
   for (const g of keptRepeatGroups(doc)) {
     const across = g.crossing.map((c) => { const b = doc.bonds.get(c.bond)!; return b.a1 === c.inner ? b.a2 : b.a1; });
-    if (!across.some((id) => ids.has(id))) continue;
-    for (const id of [...g.inner, ...across]) if (left(id) && (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return ids.has(b.a1 === id ? b.a2 : b.a1); })) out.add(id);
+    if (across.some((id) => ids.has(id))) for (const id of [...g.inner, ...across]) if (beside.has(id)) out.add(id);
   }
   return [...out];
 }
