@@ -228,7 +228,14 @@ export class SheetNotes {
         const add = () => change('Reply', (n) => ({ ...n, replies: [...(n.replies ?? []), { ...now(), text }] }));
         // (at once when there is a name: the tab may be about to be left or closed)
         if (reviewAuthor()) { add(); return true; }
-        return this.host.askName().then((ok) => { if (ok) add(); return ok; });
+        // (a sort that ends while the name is asked for takes the comment along: the reply goes where it is then)
+        const was = this.noteOn(s, r, c), same = (n: CellNote | undefined) => !!was && !!n && n.text === was.text && n.author === was.author && n.date === was.date;
+        return this.host.askName().then((ok) => {
+          if (!ok || same(this.noteOn(s, r, c))) { if (ok) add(); return ok; }
+          const at = [...s.notes].find(([, n]) => same(n))?.[0];
+          if (at !== undefined) void this.actions(s, rowOf(at), colOf(at)).reply(text);
+          return at !== undefined;
+        });
       },
       // (the ids the file gave the replies and their people go with the reply, so the ones after it keep their own)
       removeReply: (i) => change('Delete Reply', (n) => {

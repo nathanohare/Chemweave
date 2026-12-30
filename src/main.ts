@@ -87,7 +87,7 @@ import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, TURN_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fieldPasteNeedsText, fileDropAction, filesTaken, fileViewOpen, floatingWindowInUse, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, CUT_IN_WINDOW, PASTE_IN_WINDOW, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, type DropPlace, watchFloatingWindows, whileNoModalWindow } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fieldPasteNeedsText, fileDropAction, filesTaken, fileViewOpen, floatingWindowInUse, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, CUT_IN_WINDOW, PASTE_IN_WINDOW, pasteTarget, pointIn, questionOpen, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, type DropPlace, watchFloatingWindows, whileNoModalWindow } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -7477,11 +7477,17 @@ const ws: Workspace = new Workspace(doc, {
       if (t.si!.readOnly) t.si!.stoppedSaving = true;
     },
     stopAutoSave: (t) => { const st = t.si ? siFileStates.get(t.si) : undefined; if (st) stopSiAutoSave(st); },
-    flush: async (t) => (t.si && siMode ? (await stillSaving([{ name: t.name, done: siMode.saved(t.si) }])).length > 0 : false),
+    // (what couldn't be written is no more in it than what is still being written)
+    flush: async (t) => {
+      if (!t.si || !siMode) return false;
+      let all = true;
+      return (await stillSaving([{ name: t.name, done: siTyped(t.si, (typed) => typed).then((got) => { all = got; }) }])).length > 0 || !all;
+    },
     stuck: (t) => !!t.si && isStuck(siFileStates.get(t.si)),
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
   leave: (tab) => {
+    dropSlideDrags();
     // what is typed in a ribbon or panel box, or in Outline View, goes into this tab while it still shows
     leaveTypedBox();
     if (outlineView.shown) outlineView.show(false);
@@ -7801,7 +7807,7 @@ function enterTab(tab: Tab, opened: boolean): void {
     // the app's document holds that structure, not the slide's drawing
     // (a freeform half drawn when Undo or Redo goes to another slide is dropped, as Esc drops it: finished, it would be a
     // new step in the middle of the Undo or Redo; otherwise it ends where it got to, on its own slide)
-    deck.onLeave = () => { if (deck.inHistory) editor.dropUnfinished(); else editor.finishUnfinished(); finishCellStructure(true); closeChartPaneNow(); };
+    deck.onLeave = () => { dropSlideDrags(); if (deck.inHistory) editor.dropUnfinished(); else editor.finishUnfinished(); finishCellStructure(true); closeChartPaneNow(); };
     listKey = slideListKey(deck);
     masterSeen = deck.master;
     // (the slide the list below marks: the last presentation's number would hide the first move to that number here)
@@ -8433,6 +8439,14 @@ function slideViewOf(d: Deck): SlideView {
 }
 
 
+/** Calls off the guide drag going on, if one is. */
+let dropGuideDrag: (() => void) | null = null;
+/** A guide or a canvas keyframe being dragged stays where it was: its slide or presentation is being put away. */
+function dropSlideDrags(): void {
+  dropGuideDrag?.();
+  canvasKeys.drop();
+}
+
 /**
  * Drag a guide (or a copy of it): its place shown by the pointer; let go off the slide to take it away. One undo step.
  * A press let go where it was moves nothing, and neither that nor a new guide let go off the slide is a step.
@@ -8463,25 +8477,24 @@ function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: n
     editor.requestScene();
   };
   // the system took the pointer (a gesture of its own): the guide stays where it was, nothing is kept
-  const cancel = (ev: PointerEvent) => {
-    if (ev.pointerId !== e.pointerId) return;
+  const end = () => {
     removeEventListener('pointermove', move, true);
     removeEventListener('pointerup', up, true);
     removeEventListener('pointercancel', cancel, true);
+    dropGuideDrag = null;
     el.style.cursor = '';
     guideTip.hide();
     guideDrag = null;
+  };
+  const drop = () => {
+    end();
     renderer.repaintAll();
     editor.requestScene();
   };
+  const cancel = (ev: PointerEvent) => { if (ev.pointerId === e.pointerId) drop(); };
   const up = (ev: PointerEvent) => {
     if (ev.pointerId !== e.pointerId) return;
-    removeEventListener('pointermove', move, true);
-    removeEventListener('pointerup', up, true);
-    removeEventListener('pointercancel', cancel, true);
-    el.style.cursor = '';
-    guideTip.hide();
-    guideDrag = null;
+    end();
     const v = view.guides[which.axis][which.i];
     const off = v < 0 || v > (which.axis === 'x' ? d.size.w : d.size.h);
     // (nothing dragged, or a guide or copy that was not there before let go off the slide: all stays as it was)
@@ -8495,6 +8508,7 @@ function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: n
   addEventListener('pointermove', move, true);
   addEventListener('pointerup', up, true);
   addEventListener('pointercancel', cancel, true);
+  dropGuideDrag = drop;
 }
 
 // on the slide, a guide is picked up where nothing else is: a drag moves it, Ctrl+drag copies it
@@ -13227,6 +13241,8 @@ function finishCellStructure(keep: boolean): void {
   editor.closeCaption();
   // (a freeform still being drawn ends in this drawing, not in the one that comes back)
   editor.finishUnfinished();
+  // (nor is a step left open: it ends here, before anything of this drawing is let go)
+  doc.commit();
   cellEdit = null;
   // (the Draw window's drawing counts whether or not it changed: it may have opened with the one searched for last)
   const result = keep && (doc.canUndo() || !!kbArea) ? doc.contents() : null;
@@ -14222,11 +14238,11 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
   const file = p.file!, isOver = (): boolean => how === 'autosaved' && (!!st.discarded || ws.discardChosen(tab) || saveQuestionOpen());
   if (isOver()) return false;
   const run = (async (): Promise<boolean> => {
-    let changes = 0, got: SiSavedT;
+    let changes = 0, all = true, got: SiSavedT;
     const once = async (): Promise<SiSavedT | null> => {
       // what is being typed is written to the working copy first
       const slow = how === 'saved' ? () => flash(siSlowNote(tab.name), 12000) : undefined;
-      if (siMode) await onDrive(st, siMode.saved(p), slow).catch(() => {});
+      all = (await siTyped(p, (typed) => onDrive(st, typed, slow))) && all;
       if (isOver()) return null;
       changes = st.counter.changes;
       return onDrive(st, how === 'autosaved' ? live.sync(isOver) : live.save(), slow);
@@ -14260,12 +14276,13 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
     if (!isApart) st.counter.saved = changes;
     st.notedDirty = st.counter.dirty;
     if (!isApart) { tab.savedAt = Date.now(); tab.savedHow = how; }
+    if (!all) siNotAll(st, baseName(file), how);
     ws.noteChange(tab);
     renderTabs();
     updateTitle();
     void noteSiSource(p, st, st.counter.dirty);
     const lasting = await tellSiShared(p, st, got, got.sawCopies);
-    if (how === 'saved' && got.saved && !lasting.length) flash(`Saved ${baseName(file)}`, 3500);
+    if (how === 'saved' && all && got.saved && !lasting.length) flash(`Saved ${baseName(file)}`, 3500);
     if (isApart) {
       if (how === 'saved') await showError(`${lasting.join('\n')}\n\nYour changes are kept in the folder “${baseName(file).replace(/\.chemsi$/i, '')} Changes” beside it.`);
       else st.autoPaused = true;
@@ -14290,7 +14307,7 @@ async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: Li
   let as: SiSavedAsT | null = null;
   const slow = () => flash(siSlowNote(tab.name), 12000);
   const run = (async (): Promise<boolean> => {
-    if (siMode) await onDrive(st, siMode.saved(p), slow).catch(() => {});
+    const all = await siTyped(p, (typed) => onDrive(st, typed, slow));
     const changes = st.counter.changes;
     try {
       if (!(await onDrive(st, saveSharedTo(live, file, siCall, false, over), slow))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
@@ -14307,8 +14324,9 @@ async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: Li
     st.autoPaused = st.untilSaved = false;
     tab.savedAt = Date.now();
     tab.savedHow = 'saved';
+    if (!all) siNotAll(st, baseName(file), 'saved');
     ws.noteChange(tab);
-    flash(`Saved ${baseName(file)}`, 3500);
+    if (all) flash(`Saved ${baseName(file)}`, 3500);
     return true;
   })();
   st.saving = run;
@@ -14360,14 +14378,14 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
   const { live } = st;
   const run = (async (): Promise<boolean> => {
     const slow = () => flash(`${baseName(file)} is still being saved. If its drive has stopped answering, the project itself is safe where it is.`, 12000);
-    if (siMode) await onDrive(st, siMode.saved(p), slow).catch(() => {});
+    const all = await siTyped(p, (typed) => onDrive(st, typed, slow));
     try {
       const files = await siFiles();
       if (!(await mayBe())) return false;
       if (await onDrive(st, siStampOf(file), slow) !== over || !(await onDrive(st, live ? saveSharedTo(live, file, siCall, true, over) : savePlainTo(st.working, st.counter, file, siCall, (root, to, skip, was) => files.pack(root, to, skip, undefined, was), over), slow))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
     } catch (e) { await showError(`${baseName(file)} could not be saved: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`); return false; }
     rememberFile(file);
-    flash(`Saved a copy without its history as ${baseName(file)}.`, 5000);
+    if (all) flash(`Saved a copy without its history as ${baseName(file)}.`, 5000); else void showError(siNotAllNote(baseName(file)));
     return true;
   })();
   st.saving = run;
@@ -14565,6 +14583,30 @@ async function convertSiFolder(dir: string): Promise<SiProjectT | null> {
 /** Why an SI project with no file of its own can't be saved: kept in memory for trying the tab. */
 const siNoSaveWhy = (): string => SI_NO_SAVE_WHY;
 
+/**
+ * Before an SI project is saved: what is typed in it is written to its folder first (`wait`: how it is waited for).
+ * False when a change could not be written there (the page said so): the file saved now lacks it.
+ */
+async function siTyped(p: SiProjectT, wait: (typed: Promise<void>) => Promise<void>): Promise<boolean> {
+  const mode = siMode;
+  if (!mode) return true;
+  // (the page's own changes that failed, files that couldn't be written, and changes another program's save stands in the way of)
+  const lost = (): number => mode.failures(p) + p.refusals + ((siFileStates.get(p) ?? siWebStates.get(p))?.counter.failed ?? 0);
+  const before = lost();
+  await wait(mode.saved(p)).catch(() => {});
+  return lost() === before;
+}
+const siNotAllNote = (name: string): string => `${name} was saved without your latest change, which could not be written (another program may have changed the same thing, or the drive may be full). Look at what you changed last, and save again.`;
+/** A project was saved without a change (siTyped): its tab stays unsaved, so that closing it asks, and AutoSave stops for it. */
+function siNotAll(st: { counter: { touch(): void }; autoPaused: boolean }, name: string, how: SaveHow): void {
+  // (another program's change stands in its way: whose stays is being asked, and the answer is saved as a change of its own)
+  if (questionOpen()) return;
+  st.counter.touch();
+  if (how === 'saved') { void showError(siNotAllNote(name)); return; }
+  flash(`${siNotAllNote(name)} AutoSave stopped for it until then.`, 12000);
+  st.autoPaused = true;
+}
+
 /** `over`, with `to`: the stamp of what was there when it was chosen; another file there by then is not written over. */
 async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, over?: string | null): Promise<boolean> {
   const p = tab.si;
@@ -14587,7 +14629,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, ov
   if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the working copy first
-    if (siMode) await onDrive(st, siMode.saved(p), slow).catch(() => {});
+    const all = await siTyped(p, (typed) => onDrive(st, typed, slow));
     // (an AutoSave already running when the Save Changes question opened or Don't Save was chosen stops before writing)
     if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
     const packed = await import('./si/packed');
@@ -14674,11 +14716,12 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, ov
     st.notedDirty = st.counter.dirty;
     tab.savedAt = Date.now();
     tab.savedHow = how;
+    if (!all) siNotAll(st, baseName(file), how);
     ws.noteChange(tab);
     renderTabs();
     updateTitle();
     void noteSiSource(p, st, st.counter.dirty);
-    if (how === 'saved') flash(`Saved ${baseName(file)}`, 3500);
+    if (how === 'saved' && all) flash(`Saved ${baseName(file)}`, 3500);
     return true;
   })();
   const plain = run.then((r) => r === true);
@@ -14847,8 +14890,9 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   if (p.readOnly) {
     // (a project open read-only stays as it is: the copy is the person's own, to open and edit)
     // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
+    // (one written without the latest change has said so, and leaves the tab unsaved: siNotAll)
     const ok = await saveSiFile(tab, 'saved', true, file, over);
-    if (ok) { rememberFile(file); flash(`Saved a copy as ${baseName(file)}. Open it to edit it (this tab stays read-only).`, 8000); }
+    if (ok) { rememberFile(file); if (!st.counter.dirty) flash(`Saved a copy as ${baseName(file)}. Open it to edit it (this tab stays read-only).`, 8000); }
     return ok;
   }
   let as: SiSavedAsT | null = null;
@@ -15239,7 +15283,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     // (the project's own file, as it is once its saves under way are over)
     if (isOwn && ref.kind === 'handle') chosen = await readWebStamp(ref.handle);
     // what is being typed is written to the project first
-    await siMode?.saved(p).catch(() => {});
+    const all = await siTyped(p, (typed) => typed);
     if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
     // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
     // (what the file was as this save looked at it, to look at again before it is written: the pack
@@ -15320,7 +15364,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       ws.noteChange(tab);
       renderTabs();
       updateTitle();
-      flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
+      if (!all) siNotAll(st, name, how);
+      else flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
       // (the copy is a project file like any other: said when this web version could not open it again)
       if (how === 'saved') { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }
       return true;
@@ -15340,10 +15385,11 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     st.stamp = await stampOf(ref);
     tab.savedAt = Date.now();
     tab.savedHow = how;
+    if (!all) siNotAll(st, name, how);
     ws.noteChange(tab);
     renderTabs();
     updateTitle();
-    if (how === 'saved') flash(ref.kind === 'none' ? `Downloaded ${name}: the browser put it in its downloads folder. Each Save downloads it again.` : `Saved ${name}`, ref.kind === 'none' ? 8000 : 3500);
+    if (how === 'saved' && all) flash(ref.kind === 'none' ? `Downloaded ${name}: the browser put it in its downloads folder. Each Save downloads it again.` : `Saved ${name}`, ref.kind === 'none' ? 8000 : 3500);
     // (the project holds more than this web version can open again, though the desktop app can:
     // said after a save the person asked for, never after each AutoSave, as unpack-memory has it)
     if (how === 'saved') { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }
@@ -15963,11 +16009,9 @@ function siClosed(si: SiProjectT, st: { discarded: boolean; counter: { dirty: bo
   siBump(si.key);
 }
 
-/** Every open SI project's changes are in its folder (what is being typed in the one showing too): the names of those still not written after a while. */
-async function siSavedAll(): Promise<string[]> {
-  if (!siMode) return [];
-  const mode = siMode;
-  return stillSaving(ws.tabs.flatMap((t) => (t.si ? [{ name: t.name, done: mode.saved(t.si) }] : [])));
+/** Every open SI project's changes are in its folder (what is being typed in the one showing too): the names of those still not written after a while. Those with a change that couldn't be written go in `lost`. */
+async function siSavedAll(lost: string[] = []): Promise<string[]> {
+  return stillSaving(ws.tabs.flatMap((t) => (t.si ? [{ name: t.name, done: siTyped(t.si, (typed) => typed).then((all) => { if (!all) lost.push(t.name); }) }] : [])));
 }
 
 /** The window is closing: Chem SI Assistant can open the projects for editing again. */
@@ -19144,14 +19188,23 @@ const updates = new UpdateUI({
     unblockUpdate = blockWindowInput(window, document, 'dialog.update-restart');
     try {
       finishTab();
+      // (nothing can be answered while the window takes no input, and what waits on the answer is in no copy yet)
+      const asked = () => new Error('a question in Chemweave needs an answer first. Answer it, then install again');
+      const isAsking = () => ws.typingWaits || saveQuestionOpen() || questionOpen();
+      if (isAsking()) throw asked();
       // (each step has a limit: nothing can be done in the window meanwhile, and one held up by a drive
       // that doesn't answer calls the update off, which says so)
-      const late = await siSavedAll();
+      const unwritten: string[] = [], late = await siSavedAll(unwritten);
       if (late.length) throw new Error(`${late.join(', ')} ${late.length === 1 ? 'is' : 'are'} still being saved, and the place ${late.length === 1 ? 'it is' : 'they are'} kept in does not answer`);
+      if (isAsking()) throw asked();
+      if (unwritten.length) throw new Error(`the latest change to ${unwritten.join(', ')} could not be written, and would be lost`);
+      // (saved a moment ago in the program an embedded object is open in: into its document, as closing does)
+      await inTime(ws.bringInSaves(), ANSWER_MS, 'a file open in another program can’t be read just now');
       await ws.finishWrites();
       await finishForUpdate(library);
       // (an SI project's save under way finishes first: it decides whether its working copy stays)
-      await inTime(Promise.all(ws.tabs.map((t) => (t.si ? siFileStates.get(t.si)?.saving : null)).filter((p) => p).map((p) => p!.catch(() => false))), ANSWER_MS, 'an SI project is still being saved, and the drive it is on does not answer');
+      await inTime(Promise.all(ws.tabs.map((t) => (t.si ? siFileStates.get(t.si)?.saving : null)).filter((p) => p).map((p) => p!.catch(() => false))), ANSWER_MS, 'an SI project is still being saved, and the drive it is on does not answer').catch((e) => { throw isAsking() ? asked() : e; });
+      if (isAsking()) throw asked();
       // every tab, unsaved changes and all, is kept for the start after the update; the files on disk aren't touched
       const { keepForRestart } = await import('./keep/restart');
       const agreed = new Set(updates.unkeptAgreed);

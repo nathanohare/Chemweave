@@ -207,9 +207,9 @@ export function turnItems(items: Item[], o: { x: number; y: number; w: number; h
   };
   const mirrored = turn.flipH !== turn.flipV;
   return items.map((one): Item => {
-    // a clip rectangle turned with it: the box round its turned corners (the same rectangle when turned a quarter at a time)
-    const c = one.clip;
-    const it = c ? { ...one, clip: boxOf([at(c.x1, c.y1), at(c.x2, c.y1), at(c.x2, c.y2), at(c.x1, c.y2)]) } : one;
+    // a clip rectangle turned with it: its turned corners, and the box round them (which is the same rectangle when turned a quarter at a time)
+    const c = one.clip, to = c && (c.turned ?? [{ x: c.x1, y: c.y1 }, { x: c.x2, y: c.y1 }, { x: c.x2, y: c.y2 }, { x: c.x1, y: c.y2 }]).map((p) => at(p.x, p.y));
+    const it = to ? { ...one, clip: { ...boxOf(to), ...(c.turned || Math.abs(Math.sin(2 * a)) > 1e-9 ? { turned: to } : {}) } } : one;
     if (it.kind === 'path') {
       const turned = (segs: Seg[]) => segs.map((s): Seg => {
         if (s.k === 'Z') return s;
@@ -563,7 +563,7 @@ export function placeItems(pic: Picture, at: { x: number; y: number; w: number; 
   const Y = (y: number) => at.y + (y - b.y1) * ky;
   return pic.items.map((one): Item => {
     const c = one.clip;
-    const it = c ? { ...one, clip: { x1: X(c.x1), y1: Y(c.y1), x2: X(c.x2), y2: Y(c.y2) } } : one;
+    const it = c ? { ...one, clip: { x1: X(c.x1), y1: Y(c.y1), x2: X(c.x2), y2: Y(c.y2), ...(c.turned ? { turned: c.turned.map((p) => ({ x: X(p.x), y: Y(p.y) })) } : {}) } } : one;
     if (it.kind === 'text') return { ...it, x: X(it.x), y: Y(it.y), size: it.size * k, widths: it.widths.map((w) => w * k), ...(it.stroke ? { stroke: it.stroke * k } : {}) };
     if (it.kind === 'image') return { ...it, x: X(it.x), y: Y(it.y), w: it.w * kx, h: it.h * ky };
     const put = (segs: Seg[]) => segs.map((s): Seg => (s.k === 'Z' ? s : s.k === 'C'
