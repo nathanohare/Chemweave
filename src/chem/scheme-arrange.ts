@@ -267,7 +267,8 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     for (const l of links) for (const [its, gap] of [[l.above, sp.conditions], [l.below, sp.conditionsBelow]] as const) for (const it of its) {
       const past = reach.get(it.ref);
       if (!past || nodeOf.has(it)) continue;
-      const b = it.box, most = mostStackRoom(bond, gap), y = Math.min(most, Math.max(past.t, past.b)), x = Math.min(most, Math.max(past.l, past.r));
+      // (two in one stack share the space between them)
+      const b = it.box, most = its.length > 1 ? Math.min(mostStackRoom(bond, gap), mostStackRoom(bond, sp.stack) / 2) : mostStackRoom(bond, gap), y = Math.min(most, Math.max(past.t, past.b)), x = Math.min(most, Math.max(past.l, past.r));
       it.box = { x1: b.x1 - x, y1: b.y1 - y, x2: b.x2 + x, y2: b.y2 + y };
     }
   }

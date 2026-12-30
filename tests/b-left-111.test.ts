@@ -78,6 +78,22 @@ describe('a box round a structure with a name in it', () => {
     expect(b.y1).toBeLessThan(doc.atoms.get(over)!.y);
     expect(roles()).toEqual([[1, 1, 1]]);
   });
+  it.each([[2, 6], [2, 13], [3, 10], [3, 13]])('stay with the arrow when %i boxed ones with a margin of %i pt are over it', (count, margin) => {
+    const doc = new Doc(), m = plainMeasure(doc);
+    doc.edit('make', () => {
+      ethane(doc, 0); ethane(doc, 220);
+      doc.addArrow({ ...LINE, tail: { x: 40, y: 0 }, head: { x: 180, y: 0 }} as Omit<Arrow, 'id'>);
+      for (let k = 0, y = -18; k < count; k++, y -= 20) {
+        const id = ethane(doc, 110, y), one = schemeItems(doc, m).find((it) => it.ref === `a${id}`)!.box;
+        doc.addShape({ kind: 'rect', x1: one.x1 - margin, y1: one.y1 - margin, x2: one.x2 + margin, y2: one.y2 + margin });
+      }
+    });
+    const all = { atoms: new Set(doc.atoms.keys()), arrows: new Set(doc.arrows.keys()), captions: new Set<number>(), shapes: new Set<number>() };
+    const above = () => reactionSteps(doc, schemeItems(doc, m)).map((s) => s.roles.above.length);
+    expect(above()).toEqual([count]);
+    applyArrange(doc, m, planArrange(doc, m, all, { kind: 'line' })!);
+    expect(above()).toEqual([count]);
+  });
 });
 
 describe('the groups of an energy diagram', () => {
