@@ -3,7 +3,7 @@ Fixed: Spreadsheet: a reply sent while Chemweave asks for your name goes to its 
 Fixed: App and Settings: a picture in an SVG file prints in shades of gray, not in color, when Grayscale is on and a style in it has the text "image(" followed by !important, a comment or attr().
 Fixed: Document: a right-click on the space beside a link, or past the end of its line, no longer offers the link's commands.
 Fixed: Document: Check Accessibility names a heading with a page number in it by the number that the page has, not 1.
-Fixed: Analysis: an ion's charge typed as two signs, as in “[M+2H]++”, or with a full-width sign is read as its charge, also in an SI Project.
+Fixed: Analysis: an ion's charge typed with a full-width sign, “[M+H]＋”, is read, also in an SI Project, where a charge typed as two signs, “[M+2H]++”, is shown as [M+2H]²⁺.
 Fixed: SI Project: the report of a 2D spectrum, such as ¹H–¹³C HSQC, is not checked for solvent peaks and frequency as a ¹H spectrum's.
 Fixed: Canvas: Practice Resonance Structures says that it can't read a triplet carbene or a dative or ionic bond, not that the atom's bonds and charge are wrong.
 Fixed: SI Project: in the Live Preview a click on a table of contents no longer follows a link of a text box behind it.
