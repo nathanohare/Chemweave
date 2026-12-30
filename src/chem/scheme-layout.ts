@@ -467,10 +467,10 @@ function stepsRead(doc: Doc, items: Item[]): Step[] {
 /** Whether a step is one Clean Up Reaction lays out: with something on both sides, or conditions. */
 const isLaid = ({ roles }: Step): boolean => isStep(roles) || roles.above.length > 0 || roles.below.length > 0;
 
-/** Does a step Clean Up Reaction would lay out (of `arrowIds`, else any) have a structure in it? */
-export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable<number>): boolean {
+/** Does a step Clean Up Reaction would lay out (of `arrowIds`, else any) have a structure in it, one with an atom `held` says yes to? */
+export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable<number>, held: (atom: number) => boolean = () => true): boolean {
   const items = schemeItems(doc, m), find = itemFinder(items), ids = arrowIds ? new Set(arrowIds) : null;
-  return stepsRead(doc, items).some((s) => isLaid(s) && (!ids || ids.has(s.arrow.id)) && PARTS.some((k) => (s.roles[k] ?? []).some((ref) => (find(ref)?.atoms.length ?? 0) > 0)));
+  return stepsRead(doc, items).some((s) => isLaid(s) && (!ids || ids.has(s.arrow.id)) && PARTS.some((k) => (s.roles[k] ?? []).some((ref) => find(ref)?.atoms.some(held))));
 }
 
 function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanExtra): SchemePlan | null {

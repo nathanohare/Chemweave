@@ -1902,6 +1902,8 @@ class RtfReader {
           this.flushTable();
           // (first on a new page, it leaves the page's first column empty: a paragraph there with nothing of the text's own, as Word's files are read)
           if (this.b.pendingBreak || (!begun && (top || this.sectOnNewPage()))) this.b.endPara(top ? { pageBreak: true } : {});
+          // (one right after another passes over a column: an empty paragraph has the first of them)
+          else if (!begun && this.b.pendingColumn) this.b.endPara({});
           this.pageTaken = true;
           this.b.pendingColumn = true;
         }
@@ -2669,7 +2671,7 @@ class RtfReader {
 
   private endRow(rev?: string): void {
     // (a last cell with no \\cell: one with only a bookmark or index entry too, or that would go on to the paragraph after the table)
-    if (this.cell.runs.length || (!this.note && (this.marks.length || this.xe.length || this.ta.length) && this.row.length < (this.def?.cells?.length ?? 0))) this.endCell();
+    if (this.cell.runs.length || ((this.marks.length || this.xe.length || this.ta.length) && this.row.length < (this.def?.cells?.length ?? 0))) this.endCell();
     this.rows.push({ cells: this.row, def: this.def, rev });
     this.row = [];
     // (the row is over in the groups round this one too: a \\row in a group of its own, {\\row}, ends it there)

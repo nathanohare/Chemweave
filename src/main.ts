@@ -5642,7 +5642,9 @@ const pastedElsewhere = (what: 'pasted' | 'inserted'): void => { flash(`The stru
 function otherSlides(src: Doc): Doc[] {
   const deck = ws.active.deck;
   if (!deck || ![...src.captions.values()].some((c) => plainText(c.runs).trim())) return [];
-  return deck.slides.flatMap((_s, i) => { const d = i === deck.index ? null : deck.docOf(i); return d ? [d] : []; });
+  // (in Slide Master view the page showing is a layout: every slide is another one)
+  const pages = deck.slides;
+  return deck.outOfView(() => deck.slides.flatMap((_s, i) => { const d = deck.slides === pages && i === deck.index ? null : deck.docOf(i); return d ? [d] : []; }));
 }
 
 /** Adds to `found` each compound label of `src` that a different compound on another slide (`docs`) has (Settings ▸ Structure Drawing: only when asked for). */
@@ -5662,15 +5664,20 @@ const linkedLabelsRead = (src: Doc): boolean => chem.ready && labelsWarned() && 
 async function linkedLabelsNote(before: Doc | null, src: Doc): Promise<string> {
   if (!before) return '';
   const used = new Set<string>(), tab = ws.active, others = pasteQuestions.allSlides ? otherSlides(src) : [], smiles = readOnce();
+  let here = 0;
   await withinSeconds(5, async (over) => {
-    for (const t of await pastedLabelClashes(before, src, plainMeasure(before), plainMeasure(src), smiles)) used.add(t);
+    for (const t of await pastedLabelClashes(before, src, plainMeasure(before), plainMeasure(src), smiles)) { used.add(t); here = used.size; }
     await clashesOnSlides(others, src, used, over, smiles);
   });
-  const found = [...used];
   // (another file is in front by now: "here" would be that one)
-  if (!found.length || ws.active !== tab) return '';
-  const some = found.slice(0, 5).map((t) => `“${t}”`).join(', ');
-  return found.length === 1 ? ` The label ${some} is already used here by a different compound.` : ` Labels already used here by different compounds: ${some}${found.length > 5 ? ` and ${found.length - 5} more` : ''}.`;
+  if (ws.active !== tab) return '';
+  // (those on this slide first, then those only on others)
+  const say = (found: string[], where: string): string => {
+    if (!found.length) return '';
+    const some = found.slice(0, 5).map((t) => `“${t}”`).join(', ');
+    return found.length === 1 ? ` The label ${some} is already used ${where} by a different compound.` : ` Labels already used ${where} by different compounds: ${some}${found.length > 5 ? ` and ${found.length - 5} more` : ''}.`;
+  };
+  return say([...used].slice(0, here), 'here') + say([...used].slice(here), tab.mode === 'design' ? 'on another page' : 'on another slide');
 }
 
 /** Wait for `work`, but no longer than this many seconds: an engine that doesn't answer doesn't hold up a paste. `over()` says that the time is up. */
@@ -6207,7 +6214,7 @@ function captionTyped(id: number): void {
 function groupCounterion(id: number, charge: number): void {
   const c = doc.captions.get(id)!;
   const m = editor.measure();
-  const best = counterionPartner(doc, id, charge, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null, () => !editor.structuresLocked);
+  const best = counterionPartner(doc, id, charge, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null, (a) => !editor.lockHolds(a));
   if (!best) return;
   if (c.grp !== undefined && (best.caption !== undefined ? doc.captions.get(best.caption)?.grp === c.grp : best.atoms.some((x) => doc.atoms.get(x)?.grp === c.grp))) return;
   const sel = { atoms: new Set(best.atoms), bonds: new Set<number>(), captions: new Set([id, ...(best.caption !== undefined ? [best.caption] : [])]), arrows: new Set<number>(), shapes: new Set<number>() };
@@ -16415,8 +16422,8 @@ function lockedCommand(name: string): boolean {
   if (name === 'clean-up-reaction-orient') return true;
   if (editor.sel.atoms.size) return false;
   if (name === 'smart-clean') return !editor.hasSelection();
-  // (with one structure drawn, these take it without its being selected)
-  if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size;
+  // (with one structure drawn, these take it without its being selected: held, unless it was drawn since the lock)
+  if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size && !editor.wholeDrawingFragments().length;
   // (with nothing selected, those drawn since the lock are cleaned up, or gone through)
   return name === 'match-focal-points' || name === 'orient-like'
     || ((name === 'clean-up' || name === 'next-structure' || name === 'prev-structure') && !editor.wholeDrawingFragments().length);

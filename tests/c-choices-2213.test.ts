@@ -141,7 +141,7 @@ describe('Lock Structures', () => {
 describe('A pasted compound label', () => {
   const clashes = async (here: Doc, src: Doc) => { const words = (d: Doc) => [...d.captions.values()].map((c) => plainText(c.runs)); return words(src).filter((t) => words(here).includes(t)); };
   it('is compared with every slide when asked for', async () => {
-    const slides = [labeled('1'), labeled('2'), labeled('3')], deck = { index: 0, slides, docOf: (i: number) => slides[i] };
+    const slides = [labeled('1'), labeled('2'), labeled('3')], deck = { index: 0, slides, docOf: (i: number) => slides[i], outOfView: <T>(f: () => T) => f() };
     const active: { deck: typeof deck | null } = { deck }, others = fromMain<(src: Doc) => Doc[]>('otherSlides', { ws: { active }, plainText });
     const run = fromMain<(docs: Doc[], src: Doc, found: Set<string>, over: () => boolean) => Promise<void>>('clashesOnSlides', { plainText, plainMeasure, pastedLabelClashes: clashes });
     const found = new Set<string>(), src = labeled('3'), docs = others(src);
@@ -181,7 +181,7 @@ describe('A pasted compound label', () => {
     // (no drawing as it was: labels are not looked at)
     expect(await note()(null, labeled('1'))).toBe('');
     pasteQuestions.allSlides = true;
-    expect(await note()(labeled('1'), labeled('1'))).toBe(' Labels already used here by different compounds: “1”, “9”.');
+    expect(await note()(labeled('1'), labeled('1'))).toBe(' The label “1” is already used here by a different compound. The label “9” is already used on another slide by a different compound.');
   });
 });
 

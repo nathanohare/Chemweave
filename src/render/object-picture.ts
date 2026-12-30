@@ -9,7 +9,7 @@ import { cutPieces, showsChem, turnedLine } from '../sheet/cell-text';
 import { looksOf, lookPieces, runsOf, type RunLook } from '../sheet/rich-text';
 import type { Value } from '../sheet/values';
 import { shownBorders, type CellStyle, type Workbook } from '../sheet/workbook';
-import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords } from '../sheet/numfmt';
+import { formatValue, numberFitting, numberWrapping, TOO_LARGE, turnedNumber, turnedPlace, wrapWords } from '../sheet/numfmt';
 import { themeOf } from '../sheet/themes';
 import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
 import { documentMeasure } from '../text/font-measure';
@@ -252,7 +252,8 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       }
       // a number too wide for its column: fewer decimals (General), else #### as in Excel, never cut
       let fit = '';
-      if (typeof v === 'number') {
+      // (an error a number shows as, too large for its percent format, is no number: cut where it doesn't fit, as in the grid)
+      if (typeof v === 'number' && text !== TOO_LARGE.text) {
         const room = cw - 2 * pad;
         text = numberFitting(v, text, st?.numFmt, room, widthOf);
         // (nor cut where the picture is drawn in a wider font than was measured: the width it has is said)

@@ -1055,7 +1055,7 @@ export class Editor {
       const inItems = !diagrams ? none : refitDiagramStructures(this.doc, before, this.measure());
       if (was) markLoose(this.doc, was, { table: inCells, diagram: inItems }, over);
       // a Smart Scheme's species moved by hand: its arrows and their conditions follow
-      if (smart) { fillHoldersDrawn(this.doc, before, this.measure()); refitSmart(this.doc, before, this.measure(), this.structuresLocked); }
+      if (smart) { fillHoldersDrawn(this.doc, before, this.measure()); refitSmart(this.doc, before, this.measure(), this.structuresLocked ? this.heldOrAny : null); }
       // (with the labels measured however many atoms are selected, or a frame just put round them would be cut back)
       if (frames) refitFrames(this.doc, before, this.fullMeasure());
       // mechanism arrows the change left running into something find their own way round again
@@ -1859,7 +1859,9 @@ export class Editor {
   private pickableAtom = (id: number): boolean => !this.lockHolds(id) && atomPickable(this.doc, id);
 
   /** Does Lock Structures hold this atom? (Not one of a structure drawn since it was turned on.) */
-  private lockHolds(id: number): boolean { return this.structuresLocked && !this.drawnSinceLock().has(id); }
+  lockHolds(id: number): boolean { return this.structuresLocked && !this.drawnSinceLock().has(id); }
+  /** An atom that a scheme's layout may not move while Lock Structures is on: one the lock holds (with the lock off, any atom counts as a structure in the scheme). */
+  private readonly heldOrAny = (id: number): boolean => !this.structuresLocked || this.lockHolds(id);
   /**
    * Those of these atoms whose whole structure can be picked, for a command that moves structures it was not given by a
    * selection of them: a structure with any atom that Lock Structures or a locked figure holds is left out whole.
@@ -5879,7 +5881,7 @@ export class Editor {
 
   /** Does Smart Scheme `id` have a structure in it (what Lock Structures holds)? */
   smartHoldsStructures(id: number | null): boolean {
-    return id !== null && smartHoldsStructures(this.doc, this.fullMeasure(), id);
+    return id !== null && smartHoldsStructures(this.doc, this.fullMeasure(), id, this.heldOrAny);
   }
 
   /** Lock Structures is on and Smart Scheme `id` has a structure: typing in it does not lay it out again. */
@@ -8823,7 +8825,7 @@ export class Editor {
 
   /** Does a step Clean Up Reaction would lay out (the selected ones, else all) have a structure in it (what Lock Structures holds)? */
   reactionHoldsStructures(): boolean {
-    return cleanUpMovesStructures(this.doc, this.fullMeasure(), this.selectedSteps());
+    return cleanUpMovesStructures(this.doc, this.fullMeasure(), this.selectedSteps(), this.heldOrAny);
   }
 
   /** The last Clean Up Reaction left a step as it is because of a locked figure (what it says when nothing else changed). */
@@ -8898,7 +8900,7 @@ export class Editor {
   arrangeHoldsStructures(): boolean {
     const s = this.sel;
     const { nodes, links } = readScheme(this.doc, this.fullMeasure(), { atoms: s.atoms, captions: s.captions, shapes: s.shapes, arrows: s.arrows });
-    return [...nodes.flatMap((n) => n.items), ...links.flatMap((l) => [...l.above, ...l.below, ...l.inside])].some((it) => it.atoms.length > 0);
+    return [...nodes.flatMap((n) => n.items), ...links.flatMap((l) => [...l.above, ...l.below, ...l.inside])].some((it) => it.atoms.some(this.heldOrAny));
   }
 
   /** The selected structures (any atom of one picks it all), in reading order: the species for a new catalytic cycle. */

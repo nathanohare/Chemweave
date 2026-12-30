@@ -33,6 +33,7 @@ import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import { turnAbout, type Rect, type Vec } from '../geom';
 import { hasOwnText, htmlToRich, leftOutNote, markLeftOut, richToHtml, richToPlain, type LeftOutCounts } from '../text/html';
+import { withoutCommentMarks } from '../document/comments';
 import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishTyped, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
@@ -2827,7 +2828,7 @@ export class DocumentMode {
     const add = (id: number) => {
       const o = made[id] ?? f.t.objects[id];
       if (!o || objects[id]) return;
-      objects[id] = o;
+      objects[id] = withoutCommentMarks(o);
       for (const x of innerObjects(o)) add(x);
     };
     for (const r of sel.runs) if (r.obj !== undefined) add(r.obj);
