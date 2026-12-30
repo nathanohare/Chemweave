@@ -781,9 +781,10 @@ export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<Molf
  * stereo groups, so the SMILES keeps them ([CH3:1], and CXSMILES |&1:…| from the engine).
  * `drawing`: the drawing, when `doc` is a copy of a structure of it with its numbered repeat groups
  * drawn out (expandNumbered): the copy has no shapes, so its Rac or Rel flag is the drawing's.
+ * `flags`: each structure's chiral flag, for a copy of ligands that share one (readAsIn).
  */
-export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: MolfileOptions['species'], drawing?: Doc, held?: Held): MolExport {
-  return drawnOutMolfile(doc, atomIds, { ...(held ? { held } : {}), ...(species?.length ? { species } : {}), maps: true, enhanced: true, ...(drawing ? { flagOwners: flagOwners(drawing), drawing } : {}) });
+export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: MolfileOptions['species'], drawing?: Doc, held?: Held, flags?: Map<number, Shape>): MolExport {
+  return drawnOutMolfile(doc, atomIds, { ...(held ? { held } : {}), ...(flags ? { flagOwners: flags } : {}), ...(species?.length ? { species } : {}), maps: true, enhanced: true, ...(drawing ? { flagOwners: flagOwners(drawing), drawing } : {}) });
 }
 
 /**
@@ -1117,7 +1118,8 @@ function marksWithoutAcceptor(doc: Doc, ids: readonly number[], inSet: ReadonlyS
   for (const b of bonds) { at.get(b.a)?.push(b); at.get(b.b)?.push(b); }
   for (const { k, toward } of given) {
     const mine = at.get(k)!, marks = mine.filter((b) => b.a === k && b.stereo);
-    if (mine.length !== 3 || mine.some((b) => b.order > 3 || b.endpts) || !marks.length || marks.some((b) => b.stereo !== 1 && b.stereo !== 6)) continue;
+    // (an S→O is one of the three, as an S=O is; so is no bond to a metal)
+    if (mine.length !== 3 || mine.some((b) => (b.order > 3 && !(b.order === 9 && b.a === k && !isMetal(elementNumber(atoms[b.b].sym) ?? 0))) || b.endpts) || !marks.length || marks.some((b) => b.stereo !== 1 && b.stereo !== 6)) continue;
     const unit = ({ x, y }: { x: number; y: number }) => { const l = Math.hypot(x, y); return { x: x / l, y: y / l }; };
     const way = (j: number) => unit({ x: atoms[j].x - atoms[k].x, y: atoms[j].y - atoms[k].y });
     const metal = unit(toward), may = besideGap(atoms, k, mine);

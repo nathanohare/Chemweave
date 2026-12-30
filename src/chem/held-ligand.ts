@@ -9,6 +9,7 @@ import { metalZ } from './given-pairs';
 import { shownTurned } from './diatomic-bridge';
 import { atomLabelGraph } from './labels';
 import { sideBonds } from './molfile';
+import { keptRepeatGroups } from './polymer';
 import { contactBond, PYRAMIDAL, shownDescriptor } from './stereo';
 
 /**
@@ -109,13 +110,40 @@ export function metalCountedText(label: string, donor: string, metal: string, fr
 }
 
 /**
+ * The metals not among `ids`, bonded to one of them (an amine's N, an ether's O or a carbon too), that a repeat group of theirs has for an atom, in the brackets
+ * or across them, with what else is on such a metal in the brackets: without them the group is one of a chain. Not where the chain ends at the metal, one of its
+ * two bonds across the brackets going there: with that one gone the group would be read as branches of one atom.
+ */
+function metalsAtGroups(doc: Doc, ids: ReadonlySet<number>): number[] {
+  const beside = new Set<number>(), far = (b: Bond, id: number) => (b.a1 === id ? b.a2 : b.a1);
+  for (const id of ids) for (const bid of doc.adj.get(id) ?? []) { const m = far(doc.bonds.get(bid)!, id); if (!ids.has(m) && isMetalAtom(doc.atoms.get(m))) beside.add(m); }
+  // (the groups looked for only then: every structure of a drawing is asked this)
+  if (!beside.size || ![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return [];
+  const out = new Set<number>();
+  for (const g of keptRepeatGroups(doc)) {
+    const across = g.crossing.map((c) => far(doc.bonds.get(c.bond)!, c.inner)), taken = across.filter((id) => ids.has(id)).length;
+    if (!taken || (taken === 1 && across.length > 1)) continue;
+    const inner = new Set(g.inner), next = [...g.inner, ...across].filter((id) => beside.has(id));
+    for (const id of next) out.add(id);
+    // (the Cl of an AuCl in the brackets, but nothing that is bonded to the ligand itself)
+    for (let id = next.pop(); id !== undefined; id = next.pop()) for (const o of doc.neighbors(id).map((n) => n.id)) {
+      if (ids.has(o) || out.has(o) || !inner.has(o) || doc.neighbors(o).some((n) => ids.has(n.id))) continue;
+      out.add(o);
+      next.push(o);
+    }
+  }
+  return [...out];
+}
+
+/**
  * The drawing without the metals that the atoms `ids` are taken without, and where they stood; null where there are none. A ligand is written from this,
  * as a copy of it is, so that a label is read (S(NH) from its S or its N) and a repeat group drawn out as in the ligand alone. `owners`: each structure's
  * chiral flag, as flagOwners has them for the drawing, or `given`. `ids`: the atoms to write, with the hydrogens they are read by (hydrogensHeldBy).
  */
 export function withoutAcceptors(doc: Doc, ids: ReadonlySet<number>, given?: ReadonlyMap<number, Shape>): { doc: Doc; ids: number[]; held: Held; owners: Map<number, Shape> } | null {
-  const found = acceptorsOf(doc, ids);
-  if (!found) return null;
+  const pairs = acceptorsOf(doc, ids), lines = metalsAtGroups(doc, pairs?.ids ?? ids);
+  if (!pairs && !lines.length) return null;
+  const found = { ids: pairs?.ids ?? ids, held: pairs?.held ?? new Map<number, Vec>(), outside: new Set([...(pairs?.outside ?? []), ...lines]) };
   ids = found.ids;
   const out = new Doc();
   out.loadFrom(doc);

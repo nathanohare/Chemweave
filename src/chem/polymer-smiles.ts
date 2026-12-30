@@ -330,8 +330,8 @@ export async function polymerSmiles(form: PolymerForm, toSmiles: (mol: string) =
  * written as any structure is, and null for a polymer that can't be written. For Copy as SMILES, the clipboard, a picture's
  * alt text and a SMILES list, where one unit with its ends would be another compound. `mapped`: with the atoms' map numbers.
  */
-export async function smilesOfPolymer(doc: Doc, atoms: Iterable<number>, species: readonly PlacedSpecies[] | undefined, toSmiles: (mol: string) => Promise<string | null>, mapped = false, held?: Held): Promise<string | null | undefined> {
-  const form = polymerForm(doc, [...atoms], species ?? [], undefined, undefined, { mapped, ...(held ? { held } : {}) });
+export async function smilesOfPolymer(doc: Doc, atoms: Iterable<number>, species: readonly PlacedSpecies[] | undefined, toSmiles: (mol: string) => Promise<string | null>, mapped = false, held?: Held, flags?: Map<number, Shape>): Promise<string | null | undefined> {
+  const form = polymerForm(doc, [...atoms], species ?? [], undefined, flags, { mapped, ...(held ? { held } : {}) });
   return form ? (await polymerSmiles(form, toSmiles))?.smiles ?? null : undefined;
 }
 

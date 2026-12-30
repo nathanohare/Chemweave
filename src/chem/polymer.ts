@@ -3,10 +3,11 @@
 // times, ChemDraw's "Multiple Group"). Which atoms are inside and which bonds cross the brackets
 // are worked out from where things are drawn, so moving atoms in or out changes the unit.
 
-import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
+import { Doc, isMetalAtom, isWedge, outsideValence, type Shape, type Bond, type BondDisplay } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '../geom';
 import { labelGraph } from './labels';
+import { det3, type V3 } from './perspective';
 import type { Held } from './held-ligand';
 import { ENGINE_SKIPPED } from './client';
 import { isHidden } from '../live/visible';
@@ -564,6 +565,75 @@ export function leftNumbered(x: RepeatExpansion | null, groups: readonly RepeatG
   return left.some((g) => g.count !== null && g.count !== 1);
 }
 
+/** Whether a bond's look says how its narrow end is arranged: a wedge or hash, or a wavy one (not known). */
+const marked = (d: BondDisplay): boolean => isWedge(d) || d === 'wavy';
+const isWavy = (d: BondDisplay): boolean => d === 'wavy' || d === 'wavyWedge';
+
+/** An atom's neighbors, and what its own marks (its narrow ends) say: its hand, by the neighbors in this order (0: nothing, or it can't be read), and a wavy bond of its own. */
+interface Marks { hand: number; wavy?: BondDisplay; metal?: Vec }
+
+/**
+ * The hand that the marks at an atom's three or four bonds give it, as the chemistry engine reads them: +1 or -1, 0 where they say nothing.
+ * `up`: each neighbor's own mark, +1 for a wedge and -1 for a hash. `metal`: which way the metal of a ligand taken without it went, one of the four.
+ * Marks that contradict each other count by the first of them (null for `sure`: only by the order the bonds were drawn in), or not at all round three bonds that are open on every side.
+ */
+function handOf(doc: Doc, c: number, to: readonly number[], up: (id: number) => number, metal?: Vec, sure = false): number | null {
+  const o = doc.atoms.get(c)!, flat = to.map((id): [number, number] => { const a = doc.atoms.get(id)!, dx = a.x - o.x, dy = a.y - o.y, l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; });
+  if (metal) { const l = Math.hypot(metal.x, metal.y) || 1; flat.push([metal.x / l, metal.y / l]); }
+  if (flat.length < 3 || flat.length > 4) return 0;
+  const minus = (p: V3, q: V3): V3 => [p[0] - q[0], p[1] - q[1], p[2] - q[2]], sign = (d: number, least: number) => (Math.abs(d) < least ? 0 : Math.sign(d));
+  // (one mark by itself. On the middle bond of a T it is read as if the other two were bent toward it)
+  const hand = (i: number, z: number): number => {
+    const v = (bend: number) => flat.map(([x, y], k): V3 => (k === i ? [x, y, z] : [x + bend * flat[i][0], y + bend * flat[i][1], 0]));
+    const three = (w: V3[]) => sign(det3(w[0], w[1], w[2]), 0.035), v0 = v(0);
+    return flat.length === 4 ? sign(det3(minus(v0[1], v0[0]), minus(v0[2], v0[0]), minus(v0[3], v0[0])), 0.01) : three(v0) || three(v(0.2));
+  };
+  const marks = to.map((id, i) => ({ i, z: up(id), bond: doc.bondBetween(c, id)!.id })).filter((m) => m.z).sort((p, q) => p.bond - q.bond).map((m) => ({ ...m, hand: hand(m.i, m.z) }));
+  if (!marks.length || marks.every((m) => m.hand === marks[0].hand)) return marks[0]?.hand ?? 0;
+  if (sure) return null;
+  if (flat.length === 3) {
+    // (three bonds all on one side of a line have a middle one, whose mark says the opposite of the same mark on the others)
+    const cross = (p: number, q: number) => flat[p][0] * flat[q][1] - flat[p][1] * flat[q][0];
+    const middle = [0, 1, 2].find((i) => { const [p, q] = [0, 1, 2].filter((k) => k !== i); return cross(p, i) * cross(i, q) > 0 && cross(p, i) * cross(p, q) > -0.01; });
+    const ends = marks.filter((m) => m.i !== middle);
+    if (middle === undefined || ends.some((m) => m.hand !== ends[0].hand)) return 0;
+  }
+  return marks[0].hand;
+}
+
+/** The bond from `c` to `id`. */
+const bondTo = (doc: Doc, c: number, id: number): Bond => doc.bondBetween(c, id)!;
+/** Which way a bond's own mark lifts its far end from atom `c`. */
+const lift = (b: Bond, c: number): number => (b.a1 !== c || !marked(b.display) || isWavy(b.display) ? 0 : b.display === 'hashWedge' ? -1 : 1);
+
+function marksOf(doc: Doc, c: number, to: readonly number[], metal?: Vec): Marks {
+  const bonds = to.map((id) => bondTo(doc, c, id));
+  return { hand: handOf(doc, c, to, (id) => lift(bondTo(doc, c, id), c), metal)!, wavy: bonds.find((b) => b.a1 === c && isWavy(b.display))?.display, metal };
+}
+
+/**
+ * An atom at the end of a unit reads as `was`, where the bond into the next unit shows the other atom's wedge or lies another way
+ * than the drawn one did: its wedge goes on the bond that says so. `to`: its neighbors now, each in its old one's place.
+ */
+function keepMarks(doc: Doc, c: number, was: Marks, to: readonly number[]): void {
+  const own = to.map((id) => bondTo(doc, c, id)), free = own.filter((b) => b.order === 1 && (b.display === 'solid' || marked(b.display) && b.a1 === c));
+  if (!was.wavy && !was.hand) {
+    // (marks that say nothing as drawn say nothing in a copy either)
+    if (marksOf(doc, c, to, was.metal).hand) for (const b of free) if (marked(b.display)) doc.updateBond(b.id, { display: 'solid' });
+    return;
+  }
+  if (was.wavy ? marksOf(doc, c, to, was.metal).wavy : handOf(doc, c, to, (id) => lift(bondTo(doc, c, id), c), was.metal, true) === was.hand) return;
+  const from = (b: Bond) => (b.a1 === c ? b.a2 : b.a1);
+  // (a bond that has a mark already, first)
+  for (const b of free.sort((p, q) => Number(marked(q.display)) - Number(marked(p.display)))) {
+    const display = was.wavy ?? ([1, -1] as const).filter((z) => handOf(doc, c, to, (id) => (id === from(b) ? z : 0), was.metal) === was.hand).map((z): BondDisplay => (z > 0 ? 'wedge' : 'hashWedge'))[0];
+    if (!display) continue;
+    for (const x of free) if (x !== b && marked(x.display)) doc.updateBond(x.id, { display: 'solid' });
+    doc.updateBond(b.id, { display, ...(b.a1 === c ? {} : { a1: b.a2, a2: b.a1 }) });
+    return;
+  }
+}
+
 /**
  * A structure with each numbered repeat group (a Multiple Group, labeled 3) drawn out in full, so
  * that the molecule is the one the label says and every property of it (formula, mass, SMILES,
@@ -734,13 +804,25 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       // the same bond as drawn, from an atom of the unit to the atom outside (or the next unit): the inner end where it was
       // (`toUnit`: `to` is the next unit's end of the other crossing bond, met where that bond meets it, not where this one meets the atom outside)
       const join = (c: RepeatGroup['crossing'][number], from: number, to: number, toUnit?: RepeatGroup['crossing'][number]) => {
-        const { id: _id, a1, a2: _a2, order: o, display, ...rest } = bondOf(c);
+        const { id: _id, a1, a2: _a2, order: o, ...rest } = bondOf(c);
+        let { display } = rest;
         if (toUnit) {
-          const t = bondOf(toUnit), meets = t.a1 === toUnit.inner ? t.beginAttach : t.endAttach, key = a1 === c.inner ? 'endAttach' : 'beginAttach';
+          const t = bondOf(toUnit);
+          // (a wedge is read at its narrow end: one on the bond into the next unit is that unit's, where this bond has none of its own unit's; one from an atom outside is of neither)
+          const own = marked(display) && a1 === c.inner, theirs = marked(t.display) && t.a1 === toUnit.inner;
+          if (theirs && !own) return join(toUnit, to, from, c);
+          if (!own && marked(display)) display = 'solid';
+          const meets = t.a1 === toUnit.inner ? t.beginAttach : t.endAttach, key = a1 === c.inner ? 'endAttach' : 'beginAttach';
           if (meets === undefined) delete rest[key]; else rest[key] = meets;
         }
-        return a1 === c.inner ? tmp.addBond(from, to, o, display, rest) : tmp.addBond(to, from, o, display, rest);
+        return a1 === c.inner ? tmp.addBond(from, to, o, display, { ...rest, display }) : tmp.addBond(to, from, o, display, { ...rest, display });
       };
+      // (what the wedges of the unit's end atoms say, and those of an atom of a ring the group is in, for each copy to say too)
+      const read = (c: number) => {
+        const bonds = (tmp.adj.get(c) ?? []).map((id) => tmp.bonds.get(id)!).filter((b) => !outsideValence(b)), other = (b: Bond) => (b.a1 === c ? b.a2 : b.a1);
+        return { c, bonds: bonds.map((b) => ({ id: b.id, to: other(b) })), was: marksOf(tmp, c, bonds.map(other), held?.get(copyOf.get(c) ?? c)) };
+      };
+      const ends = [...new Set([left0.inner, right0.inner])].map(read);
       if (chelate) {
         // (both bonds go to the same metal outside (an element or a label for one: M, [Pd], L2PdCl2),
         // and either end is a donor (see donor): a chelating ligand's two. Each copy
@@ -751,8 +833,8 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       } else if (chain) {
         // the outside bond at the far end moves to the last unit, and each unit joins the next
         // (from where it now ends: a group beside this one, drawn out before, may have moved its other end)
-        const far = tmp.bonds.get(movedBond.get(right0.bond) ?? right0.bond)!;
-        const beyond = far.a1 === right0.inner ? far.a2 : far.a1, end = unit[unit.length - 1].get(right0.inner)!;
+        const far = tmp.bonds.get(movedBond.get(right0.bond) ?? right0.bond)!, near = movedBond.get(left0.bond) ?? left0.bond;
+        const beyond = far.a1 === right0.inner ? far.a2 : far.a1, end = unit[unit.length - 1].get(right0.inner)!, after = read(beyond);
         tmp.removeBond(far.id);
         movedBond.set(right0.bond, join(right0, end, beyond).id);
         moved.set(right0.bond, [end, beyond]);
@@ -762,9 +844,16 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         // (CH3-CH=CH-[CH2]4-CH3 drawn trans stays (E), never (Z) from a bond drawn back across it).
         // Not when the far side joins the group again (the group in a ring): then nothing moves
         if (unit.length > 1) farSideAlong(tmp, beyond, new Set(unit.flatMap((u) => [...u.values()])), { x: step.x * (unit.length - 1), y: step.y * (unit.length - 1) });
+        for (const { c, bonds, was } of ends) unit.forEach((map, k) => {
+          const to = bonds.map((b) => (b.id === far.id && k < unit.length - 1 ? unit[k + 1].get(left0.inner)! : b.id === near && k ? unit[k - 1].get(right0.inner)! : map.get(b.to) ?? b.to));
+          keepMarks(tmp, map.get(c)!, was, to);
+        });
+        keepMarks(tmp, beyond, after.was, after.bonds.map((b) => (b.id === far.id ? end : b.to)));
       } else {
         for (let k = 1; k < unit.length; k++) join(g.crossing[0], unit[k].get(g.crossing[0].inner)!, outer(g.crossing[0]));
       }
+      // (a copy on the same atom outside stands on another side of it than the drawn one)
+      if (chelate || !chain) for (const { c, bonds, was } of ends) for (const map of unit.slice(1)) keepMarks(tmp, map.get(c)!, was, bonds.map((b) => map.get(b.to) ?? b.to));
       madeBy.set(g, [...members.filter((id) => !g.inner.includes(id)), ...made]);
       drawn.push({ group: g, units: unit, nested: nestedIn(g) });
     }
