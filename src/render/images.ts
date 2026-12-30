@@ -387,6 +387,12 @@ export function shownDpi(b: Uint8Array, mime: string): { x: number; y: number } 
   return readOnce(b, `dpi ${mime}`, () => readDpi(b, mime));
 }
 
+/** The width over the height a picture is printed with, for CSS (aspect-ratio), where its resolution across and down differ, so its pixels aren't square; '' where they are. */
+export function printedAspect(b: Uint8Array, mime: string): string {
+  const dpi = shownDpi(b, mime), px = dpi && Math.abs(dpi.x / dpi.y - 1) > 0.005 ? imageSize(b, mime) : null;
+  return dpi && px && px.w > 0 && px.h > 0 ? `${px.w / dpi.x} / ${px.h / dpi.y}` : '';
+}
+
 /**
  * What a picture's header says, read once for each file: a document can show one picture in thousands of places, and finding
  * a PNG's chunks (or the size of an SVG past a long comment) goes through megabytes.

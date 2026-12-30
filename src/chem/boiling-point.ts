@@ -235,7 +235,7 @@ const MEASURED_AT = /^(?: ?,(?= ?(?:at\b|@)))? ?(?:(?:at|@) ?|\( ?(?:(?:at|@) ?)
 /** What stands between a temperature and the pressure it has of its own: ": ", " = ", ": <", " - ", " -> about ". */
 const OWN_AFTER = /^ ?(?:[-–—=]>|→|[,(/[:=–—-])? ?(?:(?:ca\.?|about|approx\.?|[~≈<>≤≥]) ?)?/i;
 /** The same with "VP" before it, as onePressureEach has written that; after ", at 25 °C" only, as "40 mm Hg at 25 °C; vapor pressure 5 mm Hg" gives two of the same kind. */
-const OWN_VAPOR = /^ ?[,:(]? ?(?:; ?vapor pressure|v\.? ?p\.?|vapou?r pressure) ?(?:is |of |[:=])? ?(?:(?:ca\.?|about|approx\.?|[~≈<>≤≥]) ?)?/i;
+const OWN_VAPOR = /^ ?(?:[,:(;.]|--|=>|[⇒→–—-]|with\b)? ?(?:; ?vapor pressure|v\.? ?p\.?|P(?= ?=)|vapou?r pressure) ?(?:is |of |[:=])? ?(?:(?:ca\.?|about|approx\.?|[~≈<>≤≥]) ?)?/i;
 /**
  * The text without vapor pressures given beside a boiling point, ", 10 mm Hg at 25 °C" and any after it, ", 20 mm Hg at 30 °C": a
  * pressure after a comma with room temperature or less (to 30 °C) after it, well below the boiling point. Not where that

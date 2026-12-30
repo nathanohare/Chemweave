@@ -85,7 +85,8 @@ import { lookAround } from './si-look';
 import { KEEP_TAGS, SiRichBox, htmlFor, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
-import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
+import { pictureMime, printedAspect } from '../render/images';
+import { SiPictures, PICTURE_MIME, showAspect, toPng as pngOf } from './si-picture';
 import { SiXrayPage } from './si-xray';
 import { SiAttachmentPage } from './si-attachment';
 import { SiManuscriptPage, newManuscriptState, type ManuscriptState } from './si-manuscript';
@@ -231,6 +232,8 @@ export interface SiCard {
   hrms: string;
 }
 
+/** A small picture, and the proportions it is printed with where its pixels aren't square (printedAspect). */
+interface Thumb { src: string; aspect: string }
 /** What is kept for one open project: its structures as read, its warnings, its report files as read, its thumbnails, and its saves in order. */
 interface Kept {
   mols: Map<string, string>;
@@ -240,7 +243,7 @@ interface Kept {
   /** Its structures are being read. */
   loading: boolean;
   /** Small pictures of attached files by path, and the object URLs made for them. */
-  thumbs: Map<string, Promise<string | null>>;
+  thumbs: Map<string, Promise<Thumb | null>>;
   urls: string[];
   /** Its changes, one after another (never rejected). */
   queue: Promise<void>;
@@ -4700,8 +4703,8 @@ export class SiMode {
       const file = partText(it.file);
       const row = el('div', 'si-att');
       const thumb = el('div', 'si-att-thumb');
-      void this.thumbnail(p.attachmentPath(c, def, file)).catch(() => null).then((src) => {
-        if (src) { const img = el('img'); img.src = src; img.alt = file; thumb.append(img); }
+      void this.thumbnail(p.attachmentPath(c, def, file)).catch(() => null).then((got) => {
+        if (got) { const img = el('img'); img.src = got.src; img.alt = file; showAspect(img, got.aspect); thumb.append(img); }
         else thumb.textContent = file.slice(file.lastIndexOf('.') + 1).toUpperCase() || 'FILE';
       });
       const info = el('div', 'si-att-info');
@@ -4806,7 +4809,7 @@ export class SiMode {
   }
 
   /** A small picture of an attached file (a PDF's first page, a picture), kept while the project is open; null for other files. */
-  private thumbnail(path: string): Promise<string | null> {
+  private thumbnail(path: string): Promise<Thumb | null> {
     const p = this.project!;
     const k = this.kept(p);
     let got = k.thumbs.get(path);
@@ -4821,10 +4824,10 @@ export class SiMode {
           const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
           // (given back when the project closes, or its files change: forgetThumbs)
           if (this.keptOf.get(p) === k && k.thumbs.get(path) === got) k.urls.push(url); else { URL.revokeObjectURL(url); return null; }
-          return url;
+          return { src: url, aspect: printedAspect(bytes, pictureMime(path, bytes) ?? mime) };
         }
-        const { pdfFirstPage } = await import('../render/pdf-page');
-        return (await pdfFirstPage(bytes))?.src ?? null;
+        const { pdfFirstPage } = await import('../render/pdf-page'), src = (await pdfFirstPage(bytes))?.src;
+        return src ? { src, aspect: '' } : null;
       })();
       // (one that failed, a PDF page that couldn't be made or its code that didn't load, is not kept: it is tried again next time)
       got = made.catch(() => { if (k.thumbs.get(path) === got) k.thumbs.delete(path); return null; });
