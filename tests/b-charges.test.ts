@@ -119,8 +119,23 @@ describe("an acid's − at the far end", () => {
 describe('a charge counted against the metal', () => {
   // no source needed: one X ligand and a charge on another atom than the one on the metal leave Pd(I), d9 and two electrons
   it.each(['CH2CO2', 'CH2BF3', 'OCO2', 'OCH2CO2', 'CH2CH2SO3', 'C6H4SO3', 'OSO3'])('%s with a − is an X', (label) => { expect(count(label, -1, PD)).toBe(`Pd(1) 11 1x${label}:X`); });
+  /** The Charge box of Electron Count. */
+  const box = (label: string, charge = 0) => { const { doc, metal } = drawn(label, charge, PD); return countElectrons(doc, metal)[0].charge; };
+  // no source needed: the same − typed at the end of the label
+  it.each(['CH2CO2', 'CH2BF3', 'OCO2', 'OCH2CO2', 'CH2CH2SO3', 'C6H4SO3', 'OSO3'])('%s with its − typed is the same', (label) => { expect(count(`${label}−`, 0, PD)).toBe(`Pd(1) 11 1x${label}−:X`); expect(box(`${label}−`)).toBe(-1); expect(box(label, -1)).toBe(-1); });
+  // no source needed: a neutral phosphine with a sulfonate at its far end
+  it('PPh2C6H4SO3−', () => { expect(count('PPh2C6H4SO3−', 0, PD)).toBe('Pd(0) 12 1xPPh2C6H4SO3−:L'); expect(box('PPh2C6H4SO3−')).toBe(-1); });
   // no source needed: the − of an atom on the metal is the metal complex's
   it.each(['Cl', 'OH', 'CH3', 'OAc', 'CN'])('%s with a − is counted against it', (label) => { expect(count(label, -1, PD)).toBe(`Pd(0) 12 1x${label}:X`); });
+});
+
+describe('an ammonium with an azide, a nitrile or a nitro group first', () => {
+  // no source needed: the groups each label writes out, with the + beside it on the ammonium
+  it.each([['N3CH2CH2NH3', '[N-]=[N+]=NCC[NH3+]'], ['N3CH2CH2NMe3', '[N-]=[N+]=NCC[N+](C)(C)C'], ['N3C6H4NH3', '[N-]=[N+]=Nc1ccc([NH3+])cc1'], ['NCCH2CH2NH3', 'N#CCC[NH3+]'], ['NCCH2NEt3', 'N#CC[N+](CC)(CC)CC'], ['O2NCH2CH2NH3', '[O-][N+](=O)CC[NH3+]']])('%s', (label, smiles) => {
+    reads(label, smiles, 1);
+    expect(warned(label)).toContain('4 bonds');
+    expect(warned(label, 1, 1)).toContain('5 bonds');
+  });
 });
 
 describe('clusters', () => {
@@ -161,7 +176,9 @@ describe('sulfite written oxygen first', () => {
 
 describe('an iron or molybdenum complex with a CHR and another group', () => {
   // no source needed: 18 electrons, with the group on the carbon as the saved structure has it
-  it.each(['CpFe(CO)2(CHPh)Br', 'Cp(CO)2Fe(CHMe)Br', '(CO)2CpFe(CHMe)Br', 'CpMo(CO)3(CHPh)OMe', 'Mn(CO)5(CHPh)OMe'])('Electron Count of %s has one alkyl', (label) => { expect(count(label)).toMatch(/^[A-Z][a-z]\([12]\) 18 .*1xCH\((?:Ph|Me)\)(?:Br|OMe):X/); expect(saved(label)).not.toMatch(/=\[?CH?\]?\(?\[?(?:Fe|Mo|Mn)|(?:Fe|Mo|Mn)[^.]*\]=\[?C/); });
+  it.each(['CpFe(CO)2(CHPh)Br', 'Cp(CO)2Fe(CHMe)Br', '(CO)2CpFe(CHMe)Br', 'CpMo(CO)3(CHPh)OMe', 'Mn(CO)5(CHPh)OMe', 'Mn(CO)5(CHPh)OCH3', 'CpFe(CO)2(CHPh)OH', 'CpFe(CO)2(CHPh)CF3'])('Electron Count of %s has one alkyl', (label) => { expect(count(label)).toMatch(/^[A-Z][a-z]\([12]\) 18 .*1xCH\((?:Ph|Me)\)(?:Br|OMe|OCH3|OH|CF3):X/); expect(saved(label)).not.toMatch(/=\[?CH?\]?\(?\[?(?:Fe|Mo|Mn)|(?:Fe|Mo|Mn)[^.]*\]=\[?C/); });
+  // no source needed: two alkyls in the saved structure, two alkylidenes in the other
+  it('Pd(CHPh)2 has two X and Os(CHtBu)2(CH2tBu)2 two X2', () => { expect(count('Pd(CHPh)2')).toBe('Pd(2) 12 2xCHPh:X'); expect(count('Os(CHtBu)2(CH2tBu)2')).toContain('2xCHtBu:X2'); });
   it('RuCl2(PCy3)2(CHPh) keeps its alkylidene', () => { expect(count('RuCl2(PCy3)2(CHPh)')).toMatch(/^Ru\(4\) 16 1xCHPh:X2/); });
   // no source needed: the same complex, whichever ligand is first
   it.each([['(CO)2CpFeBr', 'CpFe(CO)2Br'], ['(CO)3CpMoH', 'CpMo(CO)3H']])('%s is %s', (label, same) => { expect(saved(label)).toBe(saved(same)); expect(warned(label)).toBe(''); });
@@ -176,5 +193,5 @@ describe('an aryl with a full stop and an acid or water after it', () => {
 
 describe('a limit in words', () => {
   // no source needed: what the words mean
-  it.each([['in excess of ', '>'], ['greater than or equal to ', '>'], ['exceeding ', '>'], ['less than or equal to ', '<'], ['not less than or equal to ', '>'], ['greater than ', '>'], ['more than or equal to ', '>'], ['not to exceed ', '<'], ['without exceeding ', '<'], ['does not exceed ', '<'], ['equal to ', ''], ['prevented from exceeding ', '<'], ['from above ', '>'], ['from over ', '>'], ['from below ', '<'], ['from under ', '<']])('%s', (words, sign) => { expect(qualifier(words)).toBe(sign); });
+  it.each([['in excess of ', '>'], ['greater than or equal to ', '>'], ['exceeding ', '>'], ['less than or equal to ', '<'], ['not less than or equal to ', '>'], ['greater than ', '>'], ['more than or equal to ', '>'], ['not to exceed ', '<'], ['never to exceed ', '<'], ['without exceeding ', '<'], ['does not exceed ', '<'], ['equal to ', ''], ['prevented from exceeding ', '<'], ['from above ', '>'], ['from over ', '>'], ['from below ', '<'], ['from under ', '<']])('%s', (words, sign) => { expect(qualifier(words)).toBe(sign); });
 });
