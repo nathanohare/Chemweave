@@ -129,6 +129,19 @@ describe('diphosphines, scorpionates, carbenes and charges', () => {
   it.each([['PdPtBu2CH2PtBu2Cl2', 1], ['Pd(PtBu2CH2PtBu2)Cl2', 1], ['Pd(PtBu2(CH2)3PtBu2)Cl2', 3], ['Pd(tBu2PCH2PtBu2)Cl2', 1], ['Pd(tBu2PCH2CH2PtBu2)Cl2', 2], ['Pd(tBu2P(CH2)3PtBu2)Cl2', 3], ['(tBu2PCH2PtBu2)PdCl2', 1]])('%s has a diphosphine and no platinum', (label, n) => {
     reads(label, `Cl[Pd]Cl.CC(C)(C)P(${'C'.repeat(n)}P(C(C)(C)C)C(C)(C)C)C(C)(C)C`);
   });
+  // no source needed: the ligand's own structure, as its text says it
+  it.each([['(PtBu2CH2PtBu2)PdCl2', 'Pd(tBu2PCH2PtBu2)Cl2'], ['(PtBu2CH2CH2PtBu2)PtCl2', 'Pt(dtbpe)Cl2'], ['(PtBu2CH2PtBu2)Pd(OAc)2', 'Pd(tBu2PCH2PtBu2)(OAc)2'], ['Me2Pd(PtBu2CH2PtBu2)', 'Pd(tBu2PCH2PtBu2)Me2'],
+    ['(OAc)2Pd(PtBu2CH2CH2PtBu2)', 'Pd(OAc)2(dtbpe)'], ['PhPd(PtBu2CH2CH2PtBu2)Br', 'Pd(dtbpe)PhBr'], ['(cod)Ni(PtBu2CH2CH2PtBu2)', 'Ni(cod)(dtbpe)'], ['Cp(PtBu2CH2CH2PtBu2)RuCl', 'CpRu(dtbpe)Cl'],
+    ['[(PtBu2CH2CH2PtBu2)Rh(cod)]BF4', '[Rh(cod)(dtbpe)]BF4']])('%s is %s', (label, named) => { same(label, named); });
+  // no source needed: a platinum or nickel would be a metal that the ligand does not have
+  it.each(['H2Pd(PtBu2(CH2)3PtBu2)', '(AuCl)2(PtBu2CH2PtBu2)', '(PtBu2CH2CH2PPh2)PdCl2', '(PtBu2CH2C6H4CH2PtBu2)PdCl2', 'SnCl2(PtBu2CH2CH2PtBu2)', '(NiPr2CH2CH2NiPr2)PdCl2'])('%s has no platinum or nickel in its ligand', (label) => {
+    expect(saved(label)).not.toMatch(/Pt|Ni/);
+    expect(saved(label)).toMatch(/P\(|N\(/);
+  });
+  // two electrons from each phosphorus or nitrogen: C. Elschenbroich, Organometallics, 3rd ed., Wiley-VCH 2006
+  it.each(['(dtbpe)PdCl2', '(depe)PdCl2', '(dippe)PdCl2', '(tBu2PCH2CH2PtBu2)PdCl2', '(PEt2CH2CH2PEt2)PdCl2', '(iPr2PCH2PiPr2)PdCl2', '(PtBu2CH2PtBu2)PdCl2', '(OAc)2Pd(dppe)', 'Pd(PPh2CH2CH2NMe2)Cl2', '[(dtbpe)PdCl2]'])('%s is a palladium(II) with 16 electrons', (label) => {
+    expect(count(label).startsWith('Pd(2) 16')).toBe(true);
+  });
   // no source needed: the names of the same ligands
   it.each([['Pd(Ph2PCH2PPh2)Cl2', 'Pd(dppm)Cl2'], ['[Rh(Ph2PCH2CH2PPh2)2]BF4', '[Rh(dppe)2]BF4'], ['Pd(Cy2PCH2CH2PCy2)Cl2', 'Pd(dcpe)Cl2']])('%s is %s', (label, named) => { same(label, named); });
   // no source needed: a platinum with two butyls stays one

@@ -219,8 +219,10 @@ function formulaRing(label: string): { l: number; x: number; hapto?: number } | 
  * ChEBI 31355, carboplatin; [Ni(mnt)2]− is Ni(III): Acta Crystallogr. 2011, E67, doi 10.1107/S1600536811042103).
  */
 const DIANION_NAMES: ReadonlySet<string> = new Set(['mal', 'cbdca', 'mnt', 'CBDCA', 'MNT', 'malonate', 'malonato', 'Malonate', 'Malonato']);
+/** A chelate of two phosphorus atoms, or of a phosphorus or nitrogen and a nitrogen two or more CH2 apart, written out, PiPr2CH2PiPr2 or P(tBu)2CH2CH2NMe2: both donors, as dppm. */
+const CHELATE_WRITTEN = /^(?:P(?:Ph|Cy|Me|Et|[it](?:Pr|Bu)|\([it](?:Pr|Bu)\))2(?:CH2|CH2CH2|\(CH2\)[1-6])P|[PN](?:Ph|Cy|Me|Et|[it](?:Pr|Bu)|\([it](?:Pr|Bu)\))2(?:CH2CH2|\(CH2\)[23])N)(?:Ph|Cy|Me|Et|[it](?:Pr|Bu)|\([it](?:Pr|Bu)\))2$/;
 /** The class of a ligand known by its name or formula. */
-const namedClass = (label: string): { l: number; x: number; hapto?: number } | undefined => LABEL_CLASS[label] ?? (DIANION_NAMES.has(label) ? { l: 0, x: 2 } : formulaRing(label));
+const namedClass = (label: string): { l: number; x: number; hapto?: number } | undefined => LABEL_CLASS[label] ?? (CHELATE_WRITTEN.test(label) ? { l: 2, x: 0 } : undefined) ?? (DIANION_NAMES.has(label) ? { l: 0, x: 2 } : formulaRing(label));
 
 /** The atoms bonded to `id` (through ordinary bonds and through a ring's middle). */
 function neighbours(doc: Doc, id: number): number[] {
