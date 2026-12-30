@@ -640,13 +640,21 @@ function onlyReference(before: string, after: string, /** The report's nucleus w
 }
 /** A report without the 0.00 of what it says it was referenced to, "referenced to TMS (0.00)", not a compound's own "C–TMS (0.0)" (as many characters). */
 const withoutTmsZero = (text: string): string => text.replace(/(\b(?:[Rr]ef(?![A-Za-df-z])[a-z]{0,8}\.?|[Cc]alibrated|[Rr]elative|[Ss]tandard|vs\.?|against)[^()\d;]{0,30}[^\w\-‐-―](?:TMS|DSS|TSP|Me4Si|SiMe4|[Tt]etramethylsilane)\s{0,3})(\(\s{0,3}(?:δ\s{0,3}[CH]?\s{0,3}=?\s{0,3})?0[.,]0{1,8}(?:\s{0,3}ppm)?\s{0,3}\))/g, (_m, words: string, shift: string) => words + ' '.repeat(shift.length));
+/** A heading's reference with its shift, where the list has a δ of its own after it: "ref. δ 77.16; δ", "(ref. δ 77.16) δ", "referenced to CDCl3 (δ 77.16); δ". */
+const HEAD_REFERENCE = /(NMR[^δ]{0,120}?[\s,;(])((?:ref(?:\.|erenced?)?|calibrated|internal\s{1,3}standard)[\s:]{1,3}(?:[^\s,;:δ()[\]]{1,20}\s{1,3}){0,6}\(?)δ\s{0,3}(?:[HC]\s{0,3})?(?:=\s{0,3})?(\d{1,3}\.\d{1,3})(?:\s{0,3}ppm)?\s{0,3}(?:\)|\([^()δ]{1,20}\))?\s{0,3}[;,:.)]?\s{0,3}(?=δ)/gi;
+/** A report without the shift its heading says it was referenced to: a solvent's own, or a standard's 0 (as many characters). */
+const withoutHeadReference = (text: string): string => text.replace(HEAD_REFERENCE, (all, before: string, words: string, shift: string) => {
+  const v = Number(shift), zero = /(?:^|[^A-Za-z])(?:TMS|DSS|TSP|Me4Si|SiMe4|tetramethylsilane|H3PO4|CFCl3)(?![A-Za-z])/i.test(words), named = preferredSolvent(words);
+  const own = (solvent: string): boolean => residualPeaks(solvent, '13C').some((x) => Math.abs(x - v) <= 0.3) || residualPeaks(solvent, '1H').some((x) => Math.abs(x - v) <= 0.03);
+  return (zero ? v <= 0.05 : named ? own(named.name) : v <= 0.05 || Object.keys(SOLVENT_PEAKS).some(own)) ? before + ' '.repeat(all.length - before.length) : all;
+});
 /**
  * A report without a reference's or literature's shift in a bracket before its header's, "13C NMR (CDCl3, δ 77.16) (101 MHz)",
  * and without the literature value beside a measured one there, "(δ 25.6, lit. 25.4)" (as many characters). One reader for
  * Check NMR Data and the SI Project.
  */
 export function withoutEarlyReference(report: string): string {
-  const text = withoutTmsZero(report);
+  const text = withoutHeadReference(withoutTmsZero(report));
   // The remaining rule needs a δ and its closing parenthesis before the header.
   if (!/δ[^()δ]{0,300}\)/.test(text)) return text;
   const head = reportHeader(text);

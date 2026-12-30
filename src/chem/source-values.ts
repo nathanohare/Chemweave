@@ -502,7 +502,7 @@ export function distillsWith(before: string): boolean {
 /** The same said after its temperature: "distills at 98 °C with steam". */
 export const WITH_STEAM = /^ ?(?:\([^()]{1,30}\) ?)?(?:\(?with |as an? |in |\()(?:steam|water|azeotrop)/i;
 /** Right after a temperature, what makes it how fast something was heated, no temperature of its own: "10 °C/min", "10 K min-1", "2 °C per minute". */
-export const HEATING_RATE = /^ {0,3}(?:(?:\/|per) {0,3}(?:(?:[Mm]in(?:ute)?|MIN(?:UTE)?|[Ss]ec(?:ond)?|SEC(?:OND)?|[Hh](?:ou)?r|H(?:OU)?R)[Ss]?|[hsHS])(?![A-Za-z\d]|-(?!1\b)|\.[A-Za-z])|(?:[·⋅] ?|\.(?=min))?(?:[Mm]in|MIN|s|h) ?(?:\^? ?[-−–] ?1(?!\d)|⁻¹))/;
+export const HEATING_RATE = /^ {0,3}(?:(?:\/|per) {0,3}(?:(?:[Mm]in(?:ute)?|MIN(?:UTE)?|[Ss]ec(?:ond)?|SEC(?:OND)?|[Hh](?:ou)?r|H(?:OU)?R)[Ss]?|[hsHS])(?![A-Za-z\d₀-₉]|-(?!1\b)|\.[A-Za-z])|(?:[·⋅] ?|\.(?=min))?(?:[Mm]in|MIN|s|h) ?(?:\^? ?[-−–] ?1(?!\d)|⁻¹))/;
 
 /**
  * A density's text as both readers take it apart: degrees written plainly, a

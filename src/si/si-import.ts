@@ -745,7 +745,7 @@ const plainGroups = (t: string): string => t.replace(/\((?:[ημκ][\d⁰¹²³�
 /** A counted or charged group whose atoms aren't known, (Unknown)+ or (13CH3)2, or with a mass number, (79Br): not an adduct's, (M+H)+ or (Na)+, an oxidation state or a method. */
 const UNKNOWN_GROUP = /\((?!M(?![a-z])|(?:H|Na|K|Li|NH4|[IVX]{1,5}|ESI|EI|CI|FAB|APCI|APPI|MALDI|DART|TOF)\))(?:\d{1,3}[A-Z][^()]*\)|[A-Za-z[][^()]*\)(?:\d|(?:[A-Z][a-z]?){0,4}(?:\d|(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z]))))/;
 /** An iodine or fluorine in brackets on a carbon: the "CH(I)" of CH3CH(I)CH2NH3+, [ClCH(I)CH2NH3]+ and (CH3CH(I))2. */
-const HALOGEN_ON_CARBON = /((?:^|[^A-Za-z]|[A-Z)\]\d]|Cl|Br|Si|Me|Et|Ph|Bn)C(?:H[2₂]?|[FI])?)\(([FI])\)(?=[A-Z(\])+⁺\s,;:]|$)/g;
+const HALOGEN_ON_CARBON = /((?:^|[^A-Za-z]|[A-Z)\]\d]|Cl|Br|Si|Me|Et|Ph|Bn)C(?:H[2₂]?)?[FI]{0,2})\(([FI])\)(?=[A-Z(\])+⁺\s,;:]|$)/g;
 /** The same with a hyphen in its name, C10H12(t-bu)+, which no group of a formula has once its prefix is off (plainGroups). */
 const HYPHEN_GROUP = rx(String.raw`(${CALCD_FOR})(?:[A-Z][a-z]?\d{0,3}){1,20}\((?!\d?M(?![a-z]))[A-Za-z0-9]{1,20}-[A-Za-z0-9-]{1,20}\)[A-Za-z0-9]{0,40}(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z0-9])`, 'i');
 
@@ -759,8 +759,8 @@ function ionCharges(textIn: string, adduct: string): string {
   const text = !n ? textIn : textIn.replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{0,60}[A-Za-z]\d{1,3})([2-9])([+⁺\-−⁻–])(?![A-Za-z0-9+\-−⁺⁻])/g, (all, ion: string, q: string, sign: string, at: number) => (q !== n || !chargeNotCount((/(?:(?:[A-Z][a-z]?\d{0,3}){0,8}\[\d{1,3}[A-Z][a-z]?\]\d{0,3}){1,4}$/.exec(textIn.slice(Math.max(0, at - 40), at))?.[0] ?? '') + ion, q, textIn.slice(at + all.length, at + all.length + 60)) ? all : `${ion}${plainToSuper(q)}${/[+⁺]/.test(sign) ? '+' : '−'}`));
   return plainGroups(text)
     // (an iodine or fluorine on a carbon, CH3CH(I)CH2NH3+: neither a note nor an oxidation state)
-    // (twice, as two may stand side by side, CH3CH(I)CH(I)CH3)
-    .replace(HALOGEN_ON_CARBON, '$1$2').replace(HALOGEN_ON_CARBON, '$1$2')
+    // (three times, as up to three may stand side by side, CH3C(F)(F)(F))
+    .replace(HALOGEN_ON_CARBON, '$1$2').replace(HALOGEN_ON_CARBON, '$1$2').replace(HALOGEN_ON_CARBON, '$1$2')
     .replace(HYPHEN_GROUP, '$1')
     // (braces round an ion are its brackets, {Ru(bpy)3}2+ and [{Ru(bpy)3}]2+)
     .replace(/(?:\[\{|\{)(?!\d?M(?![a-z]))([A-Z(][A-Za-z0-9*()-]{1,120})(?:\}\]|\})(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹]|\d{0,2}[+\-−–⁺⁻](?![A-Za-z0-9({[])|\d[•·]))/g, '[$1]')
@@ -1170,7 +1170,7 @@ function readMp(textIn: string): { value: Values; left: string } {
     const [inside, end] = square ? [square[1], square[0].length] : paren(tail, 0);
     // (nor how it was measured)
     // (nor what happens at it, "(loses H2O)")
-    if (!value.solvent && !meltsNot('', `(${inside})`) && !losesWaterMelting(`(${inside})`) && !MEASURED_BY.test(`(${inside})`) && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) { const { solvent, said } = solventOnly(strip(inside)); value.solvent = solvent; if (said) left.push(said); }
+    if (!value.solvent && !meltsNot('', `(${inside})`) && !losesWaterMelting(`(${inside})`) && !MEASURED_BY.test(`(${inside})`) && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) { const { solvent, said } = solventOnly(strip(inside)); if (solvent) value.solvent = solvent; if (said) left.push(said); }
     else if (strip(inside)) left.push(strip(tail.slice(0, end)));
     tail = lstrip(tail.slice(end), ' .,;');
   }
@@ -1178,10 +1178,12 @@ function readMp(textIn: string): { value: Values; left: string } {
   return { value, left: left.join(passed ? '; ' : ' ') };
 }
 
-/** What stands in the brackets after a melting point without what it says of the melting, "from EtOH, melts to a red oil": the solvent, and that. */
+/** What the brackets after a melting point say of the melting, "melts to a red oil", with the comma or "and" before it. */
+const SAYS_MELTS = /(?:^|\s?[,;]\s?|\s)(?:(?:and|then|and then)\s)?(?:softens\s(?:and|then|and then)\s)?(?:melts|melting|melted)(?![A-Za-z])[^,;]{0,200}/i;
+/** What stands in those brackets without that: the solvent (none in "melts to a red oil" alone), and what is said. */
 function solventOnly(inside: string): { solvent: string; said: string } {
-  const parts = inside.split(/\s?[,;]\s/), says = (p: string) => /^(?:and\s)?(?:melts|melting|melted)\b/i.test(p), solvent = parts.filter((p) => !says(p));
-  return solvent.length && solvent.length < parts.length ? { solvent: solvent.join(', '), said: parts.filter(says).join(', ') } : { solvent: inside, said: '' };
+  const m = SAYS_MELTS.exec(inside);
+  return m ? { solvent: strip(inside.slice(0, m.index) + inside.slice(m.index + m[0].length), ' ,;'), said: strip(m[0], ' ,;') } : { solvent: inside, said: '' };
 }
 
 export const parseRotation = (text: string): Values => readRotation(text).value;
@@ -1318,7 +1320,7 @@ function columnIn(text: string): { name: string; end: number } | null {
   return null;
 }
 const COLUMN_NEXT = /^\s?(?:chiral(?:pak|cel)|lux|whelk|cyclobond)/i;
-const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?[nA-Za-z][\\w-]*|\\s+and\\s+\\d+(?:\\.\\d+)?\\s*%\\s*[nA-Za-z][\\w-]*)*');
+const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?[nA-Za-z][\\w-]*|\\s+and\\s+\\d+(?:\\.\\d+)?\\s*%\\s*(?!recovery|isolated|overall|crude)[nA-Za-z][\\w-]*(?=\\s*(?:$|[,;)\\]]|\\.(?!\\d)|\\d)))*');
 
 /** An er written after its ratio: "97:3 er", "97:3 e.r.". */
 const RATIO_ER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?)\\s?(?:er\\b|e\\.\\s?r\\.)', '', ownEr, false);

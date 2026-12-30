@@ -267,8 +267,8 @@ const besideIts = (text: string): { 0: string; index: number }[] => [...text.mat
 const BP_AFTER = /([CFK]\)? ?)[([,/] ?[bB]\.?[pP]\.?(?:(\d{1,3}(?:\.\d{1,3})?(?: ?[-–−] ?\d{1,3}(?:\.\d{1,3})?)?)| ?(?:\d{1,3}(?:\.\d{1,3})? ?[x×*·] ?)?10 ?\^? ?[-−–—] ?0?[1-9]) ?(?:[)\]]|(?=;|$))/g;
 /** "VP" or "v.p." before a number, which is a vapor pressure; in a clause of its own, so that a pressure before it, "118 °C, 10 mm Hg, VP 0.1 mm Hg", stays the boiling point's. */
 const VP = /\bv\.? ?p\.?(?= ?(?:is |of |[:=<>~≈])? ?\d)/gi;
-/** A vapor pressure given with its temperature first, "vapor pressure: 25 °C, 10 mm Hg": [1] what is before the temperature. */
-const VAPOR_AT_FIRST = /((?:^|[^A-Za-z])vapou?r pressure ?[:=]? ?)[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:°|deg[a-z.]{0,5})? ?[CFK](?: ?\([^()]{0,20}\))?(?= ?[,:=(] ?(?:(?:ca\.?|about|approx\.?|[~≈<>≤≥]) ?)?\d{1,6}(?:\.\d{1,8})?(?:e[-+]?\d{1,3})? ?(?:mm|m?torr|m?bar|[hkM]?Pa|atm|psi|cm ?Hg|in\.? ?Hg|microns?)(?![A-Za-z]))/gi;
+/** A vapor pressure given with its temperature first, "vapor pressure: 25 °C, 10 mm Hg", "vapor pressure (20-25 °C): 10 mmHg": [1] what is before the temperature. */
+const VAPOR_AT_FIRST = /((?:^|[^A-Za-z])vapou?r pressure ?[:=,(]? ?(?:at )?)[-−]?\d{1,4}(?:\.\d{1,3})?(?: ?(?:to|[-–−]) ?[-−]?\d{1,4}(?:\.\d{1,3})?)? ?(?:°|deg[a-z.]{0,5})? ?[CFK](?: ?\([^()]{0,20}\))?\)?(?: ?[;,:=(])?(?= ?(?:(?:ca\.?|about|approx\.?|[~≈<>≤≥]) ?)?\d{1,6}(?:\.\d{1,8})?(?:e[-+]?\d{1,3})? ?(?:mm(?: ?Hg)?|m?torr|m?bar|[hkM]?Pa|atm|psi|cm ?Hg|in\.? ?Hg|microns?)(?![A-Za-z]))/gi;
 /** What stands between a pressure and the temperature that a colon gives it to: the ": " of ", 10 mm Hg: 120 °C" and " pressure: ". */
 const FOR_NEXT = /^\)?(?: ?pressure\)?)? ?: ?$/i;
 /**

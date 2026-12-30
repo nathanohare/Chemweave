@@ -335,7 +335,8 @@ function measuredAt(text: string): number {
   if (!m) return 0;
   const [all, first, range, degrees, over, closed, sign] = m;
   // (one under 4 is a density, "0.98,20 °C, 1.5 (GAS)", unless it is over another)
-  if (Number(first) < 4 && !over) return 0;
+  if (Number(first) < 4 && !over && !(/^[-−]/.test(first) && degrees)) return 0;
+  // ("-20 °C: 1.05": below zero it is no density)
   // (one without degrees starts at 10 at least; over 23 nothing is a density)
   if (!degrees && Number(first) <= 23 && !over?.match(/[°CFK]|deg/) && (Number(first) < 10 || !(range || over || closed || sign === ':'))) return 0;
   const next = /^(?:[<>~≈≤≥]|(?:about|approx\w*\.?|ca\.?|circa|greater than|less than)\s)?\s*(\d+(?:\.\d+)?)(?![\d.]|\s*(?:°|deg|[CFK]\b|%|\/\s*\d))/i.exec(text.slice(all.length));
