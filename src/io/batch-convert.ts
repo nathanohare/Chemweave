@@ -335,7 +335,7 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
 export const BAR_NAME_NOTE = 'names that start with “|”, which some programs read as the structure’s stereochemistry rather than the name';
 
 /** Whether a name in a SMILES file would be read as stereochemistry by a program that goes by the bar alone. */
-export const barName = (name: string): boolean => name.startsWith('|');
+export const barName = (name: string): boolean => name.trimStart().startsWith('|');
 
 /**
  * A line of a SMILES file: the SMILES, a tab and the name. A name that would be read as a CXSMILES

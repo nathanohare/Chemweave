@@ -2311,14 +2311,21 @@ export class SiMode {
     return locked;
   }
 
+  /** Asked before the clipboard is read: whether what is typed in is then still the same box or preview of the same project, so that nothing is pasted in another. */
+  private stillThere(): () => boolean {
+    const field = this.plainTyped(), pv = this.previewTyped, box = this.typing, project = this.project;
+    return () => this.plainTyped() === field && this.previewTyped === pv && this.typing === box && this.project === project;
+  }
+
   /** Paste ▸ Keep Text Only (Ctrl+Shift+V): the copied words without their formatting. */
   private async pasteTextOnly(): Promise<void> {
     if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
-    const field = this.plainTyped(), pv = this.previewTyped;
+    const field = this.plainTyped(), pv = this.previewTyped, there = this.stillThere();
     if (field ? this.isLocked(field) : !pv && this.boxLocked()) return;
     const t = await this.clipboardText();
     if (t === null) return;
     if (field) { if (this.plain === field && this.plainTyped()) this.typeInPlain(field, t); return; }
+    if (!there()) return;
     if (pv) { pv.pasteText(t); return; }
     if (!this.restoreTyping()) { this.host.flash('Click in a text box on the SI page, or in the Live Preview, first.'); return; }
     typeInto(this.typing!, t, (m) => this.host.flash(m));
@@ -8652,7 +8659,8 @@ export class SiMode {
       if (cmd === 'select-all') { pv.selectAll(); return; }
       if (cmd !== 'paste') { if (!pv.copyOut(cmd === 'cut')) this.host.flash(`Select some text in the Live Preview first, then ${cmd === 'cut' ? 'Cut' : 'Copy'}.`); return; }
       // (Keep Source Formatting, as Ctrl+V: bold, italics, underline, sub- and superscripts kept)
-      const got = await this.clipboardRich();
+      const there = this.stillThere(), got = await this.clipboardRich();
+      if (!there()) return;
       if (got?.html) await pv.pasteFormatted(got.html, got.plain);
       else if (got?.plain) pv.pasteText(got.plain);
       return;
@@ -8669,8 +8677,8 @@ export class SiMode {
     if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
     if (this.boxLocked()) return;
     // (as Ctrl+V: a box that keeps bold, italics, sub- and superscripts gets the copied formatting too)
-    const got = await this.clipboardRich();
-    if (!got || !this.restoreTyping()) return;
+    const there = this.stillThere(), got = await this.clipboardRich();
+    if (!got || !there() || !this.restoreTyping()) return;
     const at = document.activeElement;
     if (got.html && at) {
       const dt = new DataTransfer();

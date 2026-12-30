@@ -15,6 +15,12 @@ vi.mock('../src/io/picture-embed', async (orig) => {
   return { ...real, embedDrawingOf: (...a: Parameters<typeof real.embedDrawingOf>) => { const d = real.embedDrawingOf(...a); held.push([...d.captions.values()].map((c) => c.runs.map((r) => r.text).join('')).sort()); return d; } };
 });
 
+const asked = vi.hoisted(() => [] as unknown[][]);
+vi.mock('../src/chem/off-screen-stereo', async (orig) => {
+  const real = await orig<typeof import('../src/chem/off-screen-stereo')>();
+  return { ...real, stereoReady: (docs: Iterable<import('../src/model').Doc>, most?: number) => { asked.push([...docs].map((d) => d.captions.size)); return real.stereoReady(docs, most); } };
+});
+
 import { Doc } from '../src/model';
 import { copyDrawing, nativeClipboard } from '../src/io/clipboard';
 
@@ -50,6 +56,12 @@ describe('Copy of a drawing with something hidden, changed while the copy waits'
     const said = await copyDrawing(drawing().d, null).catch(() => 'went on to the bitmap, which jsdom draws none of');
     expect(await later).toMatch(/nothing/i);
     expect(said).not.toMatch(/something else was copied/i);
+  });
+  it('waits for the stereo labels of the drawing inside its picture too', async () => {
+    asked.length = 0;
+    await copyDrawing(drawing().d, null).catch(() => undefined); // (jsdom draws no bitmap)
+    // (the copy with the hidden caption, and the one without it)
+    expect(asked[0]).toEqual([2, 1]);
   });
   it('copies nothing from an empty drawing', async () => {
     held.length = 0;
