@@ -1,6 +1,7 @@
 // The Analysis panel's contents for one structure, and the journal-style text it can put in the
 // drawing (HRMS and elemental analysis lines, as ACS journals write them).
 
+import { METAL_COUNTED_INFO } from '../chem/held-ligand';
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
@@ -465,6 +466,8 @@ function control(key: string, on: boolean, name: string): string {
 export interface PanelExtras {
   ions?: readonly string[];
   stereo?: string;
+  /** An R or S among them counts a metal the atom is on: the row says what that means. */
+  metalCounted?: boolean;
   unknown?: string[];
   pubchem?: string;
   electrons?: string;
@@ -527,7 +530,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         if (!ea) return '';
         eaPlaced = true;
         return row('Elemental', reported(ea).map((x) => `${x.el}, ${x.pct.toFixed(prefs.dp.ea)}`).join('; '), eaBtn);
-      case 'stereo': return extras.stereo ? row('Stereo', esc(extras.stereo)) : '';
+      case 'stereo': return extras.stereo ? row(extras.metalCounted ? `<span data-info="${esc(METAL_COUNTED_INFO)}">Stereo</span>` : 'Stereo', esc(extras.stereo)) : '';
       case 'cas': return extras.cas && !core ? extras.cas.row.replace(/<tr( class="([^"]*)")?/, (_m, _c, cls = '') => `<tr data-row="cas" class="${cls}${on.get('cas') === false ? ' an-off' : ''}"`).replace(/<th([^>]*)>/, (m) => (edit ? m + control('cas', on.get('cas') !== false, 'CAS RN') : m)) : '';
       case 'density': case 'bp': case 'mp': case 'vp': case 'flash': case 'ri': {
         if (core) return '';
