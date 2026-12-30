@@ -1,4 +1,4 @@
-Fixed: Files: in an OpenDocument file, a Continuous section on another paper size starts on a new page, as it does here.
+Fixed: Files: in an OpenDocument file, a Continuous section on another paper size starts on a new page there too.
 Fixed: Files: the number of pages saved in an OpenDocument or Rich Text file no longer counts the pages of deleted endnotes, or the blank page before a deleted section.
 Fixed: Files: a cross-reference to text that has another cross-reference in it, to a paragraph with a table beside its words, is saved with all of its words.
 Fixed: Document: in No Markup, a cross-reference to a bookmark in a deleted table no longer shows the deleted words.

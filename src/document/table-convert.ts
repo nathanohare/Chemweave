@@ -19,7 +19,7 @@ export type Separator = 'tab' | 'comma' | 'semicolon' | 'para' | { other: string
 export const SEPARATOR_NAMES: [string, string][] = [['tab', 'Tabs'], ['comma', 'Commas'], ['semicolon', 'Semicolons'], ['para', 'Paragraphs'], ['other', 'Other']];
 
 /** The first character typed as another separator, whole (one past U+FFFF is two code units), with the accents typed as characters of their own after it. */
-export const otherChar = (typed: string): string => /^[^]\p{M}{0,8}/u.exec(typed)?.[0] ?? '';
+export const otherChar = (typed: string): string => /^[^]\p{M}*/u.exec(typed)?.[0] ?? '';
 const sepChar = (s: Separator): string => (s === 'tab' ? '\t' : s === 'comma' ? ',' : s === 'semicolon' ? ';' : s === 'para' ? '\n' : otherChar(s.other) || '\t');
 
 function allParas(t: Pick<DocText, 'runs' | 'paras'>): ParaStyle[] {

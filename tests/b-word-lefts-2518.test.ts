@@ -49,6 +49,10 @@ describe('the count of pages without the deleted text', () => {
     const note = { kind: 'note', end: true, runs: [{ text: LONG }] };
     const gone = await counts([{ text: 'one' }, { ...objectRun(1), rev: cut }], [{}], { 1: note });
     expect(gone).toEqual({ file: 1, real: 1 });
+    // (with a table and a text box in the text; and one left in a cell)
+    const cell = (...runs: TextRun[]) => table([[{ runs }]]);
+    expect(await counts([{ text: 'one' }, { ...objectRun(1), rev: cut }, { text: '\n' }, objectRun(2)], [{}, {}], { 1: note, 2: cell({ text: 'cell' }) })).toEqual({ file: 1, real: 1 });
+    expect((await counts([{ text: 'one' }, { ...objectRun(1), rev: cut }, { text: '\n' }, objectRun(2)], [{}, {}], { 1: note, 2: cell({ text: 'cell' }, objectRun(3)), 3: { ...note } })).file).toBeGreaterThan(1);
     const left = await counts([{ text: 'one' }, objectRun(1), { ...objectRun(2), rev: cut }], [{}], { 1: { ...note, runs: [{ text: LONG.slice(0, 7000) }] }, 2: { ...note, runs: [{ text: 'short' }] } });
     expect(left.real).toBeGreaterThan(1);
     expect(left.file).toBeGreaterThanOrEqual(left.real);
@@ -60,6 +64,9 @@ describe('the count of pages without the deleted text', () => {
       // (its break stays where the paragraph after it has no section of its own)
       const kept = await counts([{ text: 'one\n' }, { text: 'two\n', rev: cut }, { text: 'three' }], [{}, { section: { kind } }, {}]);
       expect(kept.file).toBe(kept.real);
+      // (as does a page break of its own, before a Continuous section)
+      const page = await counts([{ text: 'one\n' }, { text: 'two\n', rev: cut }, { text: 'three\nfour' }], [{}, { pageBreak: true }, { section: { kind: 'continuous' } }, {}]);
+      expect(page).toEqual({ file: 2, real: 2 });
     }
   });
 });

@@ -16,16 +16,23 @@ function fromLabels(pages: readonly string[], starts: readonly number[], end: nu
   return at.map((from, i) => [[from, at[i + 1] ?? end] as const]);
 }
 
-/** Whether the document has an endnote left when the deleted text is taken out. */
+/** Whether the document has an endnote left when the deleted text is taken out, in the text or in what a table or text box there holds. */
 function endnotesLeft(t: DocText, kept: (r: TextRun, ch: string, at: number) => boolean): boolean {
+  const stack: number[] = [], seen = new Set<number>();
   let at = 0;
-  return t.runs.some((r) => {
-    const from = at, o = r.obj !== undefined ? t.objects[r.obj] : undefined;
+  for (const r of t.runs) {
+    if (r.obj !== undefined && (parseRev(r.rev)?.kind !== 'del' || kept(r, r.text[0], at))) stack.push(r.obj);
     at += r.text.length;
-    if (o === undefined || (parseRev(r.rev)?.kind === 'del' && !kept(r, r.text[0], from))) return false;
-    // (one in a table's cell or a text box is taken to be left: nothing says here which are deleted)
-    return o.kind === 'note' ? !!o.end : o.kind === 'table' || o.kind === 'textbox';
-  });
+  }
+  // (each once: a damaged file's table can hold itself)
+  for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const o = t.objects[id];
+    if (o?.kind === 'note' && o.end) return true;
+    for (const runs of o?.kind === 'table' ? o.table.rows.flatMap((row) => row.map((c) => c.runs)) : o?.kind === 'textbox' ? [o.runs] : []) for (const r of runs) if (r.obj !== undefined && parseRev(r.rev)?.kind !== 'del') stack.push(r.obj);
+  }
+  return false;
 }
 
 /**
@@ -48,8 +55,8 @@ export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: nu
   let at = 0, p = 0, head = 0, open = false, cut = false, whole = true;
   const stays = (end = false) => {
     if (!open) {
-      // (a section of the one the text left starts in takes the place of the first's, an odd page's say)
-      if (!whole || p === head || !t.paras[p]?.section) own.add(head);
+      // (a section of the one the text left starts in takes the place of the first's, an odd page's say; the first's page or column break stays)
+      if (!whole || p === head || !t.paras[p]?.section || t.paras[head]?.pageBreak || t.paras[head]?.colBreak) own.add(head);
       if (whole || (!end && breaks(head))) own.add(p);
       const place = end && !(whole && breaks(p)) ? starts[head] : at;
       if (end) empty.add(place);

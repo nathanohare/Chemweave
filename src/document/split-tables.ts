@@ -148,7 +148,7 @@ function refsToSplit(t: DocText, from: number[], texts: () => Map<number, string
     for (const r of runs()) if (r.obj !== undefined) { const at = around.get(r.obj); if (at) pushAll(at, own); else around.set(r.obj, [...own]); }
   };
   let lines: TextRun[][] | undefined;
-  t.paras.forEach((p, i) => holds(p.marks, () => (lines ??= splitParagraphs(t.runs))[i] ?? []));
+  t.paras.forEach((p, i) => holds(p?.marks, () => (lines ??= splitParagraphs(t.runs))[i] ?? []));
   for (const m of markedInside(t)) holds([m.mark], () => m.runs);
   const ids: number[] = [], todo = [...marks], found = new Set(todo);
   for (let m = todo.pop(); m !== undefined; m = todo.pop()) for (const id of refs.get(m) ?? []) {

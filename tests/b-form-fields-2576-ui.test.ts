@@ -58,7 +58,7 @@ describe('Tab in a document protected for forms', () => {
     expect(picked(dm)).toBe(2);
   }, 60000);
   it('goes on from a cell of a deleted table, not from the start', async () => {
-    const { dm, ta } = await docMode(forms({ runs: [objectRun(4), { text: '\n' }, { ...objectRun(1), rev: cut }, { text: '\n' }, objectRun(5)], paras: [{}, {}, {}],
+    const { dm, ta } = await docMode(forms({ runs: [{ text: 'Some words ' }, objectRun(4), { text: '\n' }, { ...objectRun(1), rev: cut }, { text: '\n' }, objectRun(5)], paras: [{}, {}, {}],
       objects: { 1: cellWith(objectRun(2)), 2: field('Gone'), 4: field('First'), 5: field('Last') } }));
     const go = () => (dm as never as { startCell(id: number, r: number, c: number): boolean }).startCell(1, 0, 0);
     expect(go()).toBe(true);
@@ -81,6 +81,15 @@ describe('a click on a form field while a text box is open', () => {
       await settle();
       expect([id, value(f, id)]).toEqual([id, 'Researcher']);
     }
+    // (nor is one under a filled box filled in, nor one in a deleted box)
+    const hide = await docMode(forms({ runs: [{ ...objectRun(8), rev: cut }, objectRun(6), objectRun(7), objectRun(4), { text: '\nend' }], paras: [{}, {}],
+      objects: { 4: field('Text'), 6: box(300, { text: 'Open' }), 7: { kind: 'textbox', w: 300, h: 60, runs: [{ text: 'Over' }], paras: [{}], fill: '#ffffff', float: { x: -10, y: -10, wrap: 'front' } } as never, 8: box(400, objectRun(9)), 9: field('Box') } }));
+    const press2 = clicker(hide.dm), l2 = hide.f.layout(), line2 = l2.text.lines[0], gone = l2.objects.find((o) => o.id === 8);
+    (hide.dm as never as { startBox(id: number): boolean }).startBox(6);
+    press2(line2.x + 4, line2.y - 3);
+    if (gone) press2(gone.x + 12, gone.y + 12);
+    await settle();
+    expect([value(hide.f, 4), value(hide.f, 9)]).toEqual([undefined, undefined]);
     // (a click in the open one itself leaves it open)
     open();
     const own = lay.objects.find((o) => o.id === 6)!;
