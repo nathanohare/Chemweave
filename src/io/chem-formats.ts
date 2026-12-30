@@ -25,7 +25,7 @@
 // ACD/ChemSketch's .sk2 has no published description, so it isn't read (ChemSketch saves MOL).
 
 import { sdTitle } from './sd-text';
-import { C4W_NS, c4wBondLook, cmlBondOrder, cmlLabel, MAX_CML_LABEL, saidLabel } from './cml';
+import { C4W_NS, c4wBondLook, cmlBondOrder, cmlLabel, MAX_CML_LABEL, saidLabel, stereoMark } from './cml';
 import { Doc, PARTIAL, pairsToGive, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { graphSmilesOf } from '../chem/group-smiles';
@@ -42,7 +42,7 @@ import { allSpecies, captionReading, captionSpecies, contactAtom, isListedCation
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
-import { repeatGroups, expandNumbered, numberedLeft, repeatCount, visibleRepeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons } from '../chem/polymer';
+import { repeatGroups, expandNumbered, numberedLeft, repeatCount, visibleRepeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons, withoutStrays } from '../chem/polymer';
 import { isPolymer } from '../chem/polymer-smiles';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { FLAT_Z, is3D, type Flattened } from './molfile-3d';
@@ -962,7 +962,7 @@ function shownUnits(mol: FMol, sup: SupGroup[], mul: MulGroup[], allUnits = fals
       for (const i of at!.get(k) ?? []) {
         if (i === f.bond) continue;
         const b = bonds[i], o = b.a === k ? b.b : b.a;
-        if (f.units.has(o)) { touches++; continue; }
+        if (f.units.has(o)) { if (!b.hbond) touches++; continue; }
         if (!seen.has(o)) { seen.add(o); todo.push(o); }
       }
     }
@@ -1879,19 +1879,11 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         if (mrv && queryType) { f.order = 1; f.query = true; }
         if (convention === 'cxn:coord') f.dative = true;
         const st = b ? kids(b, 'bondStereo')[0] : undefined;
-        // (the mark as text, W or H, or as a dictRef, cml:W or cml:H, as the CML schema has it; or as
-        // MDL convention values, BIOVIA CTfile Formats' bond stereo: 1 wedge, 6 hash, 4 either, as
-        // RDKit's Marvin reader reads them)
-        const sv = (st?.textContent ?? '').trim() || (st?.getAttribute('dictRef') ?? '').replace(/^cml:/, '') || st?.getAttribute('convention') || '';
-        const mdl = st?.getAttribute('convention') === 'MDL' ? st.getAttribute('conventionValue')?.trim() : undefined;
-        const single = f.order === 1 || f.order === 1.5;
-        if (single && (sv === 'W' || mdl === '1')) f.stereo = 'wedge';
-        else if (single && (sv === 'H' || mdl === '6')) f.stereo = 'hash';
-        else if (single && (sv === 'S' || mdl === '4')) f.stereo = 'wavy';
-        // (a crossed (either) double bond: MDL conventionValue 3, as Marvin writes it; coordinators #1078;
-        // or S, as Chem4Word writes and reads its indeterminate bond of any order: Chem4Word Version3-2
-        // source, Chem4Word.Model2 Bond.StereoFromString)
-        else if (f.order === 2 && (mdl === '3' || sv === 'S')) f.stereo = 'wavy';
+        // (as readCml reads it: text, W, H or S, or a dictRef, before a MDL convention value, 1 wedge, 6 hash, 4 either, and
+        // 3 a crossed, either, double bond as Marvin writes it, coordinators #1078)
+        const mark = stereoMark(st, f.order);
+        if (f.order === 1 || f.order === 1.5) { if (mark === 'W') f.stereo = 'wedge'; else if (mark === 'H') f.stereo = 'hash'; else if (mark === 'S') f.stereo = 'wavy'; }
+        else if (f.order === 2 && mark === 'S') f.stereo = 'wavy';
         // (this program's own looks, and Chem4Word's thick bond, as a Word file's structure is read)
         const said = b && !mrv ? c4wBondLook(b, f.order) : {};
         if (said.display === 'dative') f.dative = true;
@@ -3654,7 +3646,8 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
   // (each structure's chiral flag, worked out once for the whole file; review F1c-R12)
   const owners = flagOwners(doc);
   // (brackets that only mark a transition state, a radical or a charge repeat nothing: no file has a place for them)
-  const repeats = withoutIons(visibleRepeatGroups(doc));
+  // (nor for a loose hydrogen in a group's brackets, or a hydrogen bond across them: withoutStrays)
+  const repeats = withoutStrays(doc, withoutIons(visibleRepeatGroups(doc)));
   // (one budget of atoms drawn out for the whole file, over every structure; outside review of #1285)
   const budget = { left: REPEAT_FILE_CAP };
   const grown: { was: { x1: number; y1: number; x2: number; y2: number }; by: { right: number; left: number; up: number; down: number }; mol: FMol }[] = [];

@@ -1,0 +1,3 @@
+Added: Analysis: the Stereo row says when an R or S at a phosphine, sulfoxide or similar ligand counts the metal it is on, with the free ligand's R or S in parentheses. The Style panel, and pointing at the atom, say so too.
+Added: Settings: Structure Drawing has a choice for R and S at a phosphorus, sulfur or similar atom on a metal, Metal counted or Free ligand.
+Changed: Stereochemistry: R or S at a phosphorus, sulfur or similar atom with a dative bond to a metal now counts the metal as one of the four groups, as with a plain bond. The letter is often the opposite of the one shown before, though the shape is the same.
