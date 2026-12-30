@@ -45,7 +45,8 @@ describe('timed split of the test files', () => {
 
   it("splits this repository's own tests into the Checks workflow's parts within a tenth of each other", () => {
     const times = readTimes(ROOT);
-    const paths = readdirSync(join(ROOT, 'tests')).filter((f) => /\.test\.tsx?$/.test(f)).map((f) => `tests/${f}`);
+    // (the growth check has a job of its own)
+    const paths = readdirSync(join(ROOT, 'tests')).filter((f) => /\.test\.tsx?$/.test(f) && !f.startsWith('growth-')).map((f) => `tests/${f}`);
     expect(Object.keys(times).length).toBeGreaterThan(100);
     const part = /^        part: \[([\d, ]+)\]$/m.exec(readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8'))![1].split(', ').map(Number);
     // the parts count up from 1, and the job's name says how many there are
