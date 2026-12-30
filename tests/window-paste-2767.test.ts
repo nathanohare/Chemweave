@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isTypingField } from '../src/editor/field-keys';
+import { DocFind } from '../src/ui/doc-find';
 import { FloatBox } from '../src/ui/float-box';
 import * as drop from '../src/ui/window-drop';
 
@@ -75,6 +76,42 @@ describe('a paste while a floating window has the focus', () => {
       expect([m, pasted, said.length]).toEqual([m, [], 1]);
     }
     expect(said[0]).toContain('click where you want to paste');
+  });
+
+  it('goes into nothing behind the Find and Replace bar of a document, and into its boxes', () => {
+    app();
+    mode = 'document';
+    const bar = new DocFind($('page').parentElement!, { flash: () => {} } as never);
+    bar.el.hidden = false;
+    for (const at of ['.df-case', '[data-act="next"]', '.df-opts']) {
+      said = [];
+      press(bar.el.querySelector(at)!); paste();
+      expect([at, pasted, said.length]).toEqual([at, [], 1]);
+    }
+    said = [];
+    press(bar.el.querySelector('.df-find')!); paste();
+    expect([pasted, said]).toEqual([[], []]);
+    press($('page')); paste();
+    expect(pasted).toEqual(['document']);
+    // a blank part pressed from the document: the keys go to the Find box, not nowhere
+    press(bar.el.querySelector('.df-opts')!);
+    expect((document.activeElement as HTMLElement).className).toContain('df-find');
+  });
+
+  it('goes into nothing behind the File view, wherever the focus is', () => {
+    app();
+    const view = document.createElement('div');
+    view.id = 'backstage'; view.innerHTML = '<button>Save</button>';
+    document.body.append(view);
+    for (mode of ['drawing', 'sheet', 'document']) {
+      press(view.querySelector('button')!); paste();
+      // (a blank part of the title bar, which stays in view above it)
+      press($('blank')); paste();
+      expect([mode, pasted, document.activeElement === document.body]).toEqual([mode, [], true]);
+    }
+    view.hidden = true;
+    paste();
+    expect(pasted).toEqual(['document']);
   });
 
   it('goes into the page again once the page is pressed, or the window is closed', () => {
