@@ -68,19 +68,16 @@ describe('a damaged Word file', () => {
     // (a file with nothing to list is whole)
     expect((await readDocx(word('<w:p/><w:sectPr/>'))).warnings).toEqual([]);
   });
-  it('says that a structure may have been changed in Word when its picture is no longer in the file', async () => {
+  it('says that a structure may have been changed in Word when which picture it shows can\'t be read', async () => {
     const c = new Doc();
     c.edit('Draw', () => c.addBond(c.addAtom(0, 0).id, c.addAtom(14, 0).id));
     const t = { ...newDocument(), runs: [objectRun(1)], paras: [{}], objects: { 1: { kind: 'drawing', contents: c.contents(), w: 20, h: 20 } } } as never as DocText;
     const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
     const files = unzipSync(await writeDocx(t, { picture: async () => ({ png, w: 20, h: 20 }), svgToPng: async () => png, smiles: async () => 'CC' } as never));
     files['word/_rels/document.xml.rels'] = u8('<Relationships><broken');
-    const same = await readDocx(new Uint8Array(zipSync(files)));
-    expect(Object.values(same.doc.objects).map((o) => o.kind)).toEqual(['drawing']);
-    expect(same.warnings.join()).not.toMatch(/may have been changed in Word/);
-    for (const k of Object.keys(files)) if (k.includes('/media/')) files[k] = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 9, 9]);
-    const other = await readDocx(new Uint8Array(zipSync(files)));
-    expect(other.warnings.join()).toMatch(/may have been changed in Word/);
+    const got = await readDocx(new Uint8Array(zipSync(files)));
+    expect(Object.values(got.doc.objects).map((o) => o.kind)).toEqual(['drawing']);
+    expect(got.warnings.join()).toMatch(/may have been changed in Word/);
   });
   it('has a page border of a width when its own is no number', async () => {
     const { doc } = await readDocx(word('<w:p/><w:sectPr><w:pgBorders><w:top w:val="single" w:sz="abc"/></w:pgBorders></w:sectPr>'));

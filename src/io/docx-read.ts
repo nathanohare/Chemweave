@@ -4981,8 +4981,6 @@ class DocxReader {
 
   /** Whether the document's list of its parts and links could not be read (relsAre). */
   private listLost = false;
-  /** The prints of the file's pictures, once they are needed. */
-  private mediaPrints: Set<string | null> | null = null;
 
   private isOurDrawing(m: DocxModel['drawings'][number], pic: Element | null, descr: string, group: Element | null = null): boolean {
     if (m.png === undefined && m.alt === undefined && m.svg === undefined) return true;
@@ -5002,13 +5000,9 @@ class DocxReader {
         if (want.every((n, i) => n === have[i])) return true;
       }
     }
-    // (which picture is shown isn't known without the document's list of parts: ours while the file still has the one written with it, as
-    // Word takes out a picture that was replaced; else the structure is still read, as no picture could be, and it is said)
-    if (this.listLost && pic) {
-      this.mediaPrints ??= new Set(this.pkg.names().filter((n) => n.includes('/media/')).map((n) => this.pkg.hash(n)));
-      if (![m.png, m.svg].some((print) => print !== undefined && this.mediaPrints!.has(print))) this.warn('drawingUnsure');
-      return true;
-    }
+    // (which picture is shown isn't known without the list of parts: the structure is still read, as no picture could be, and it is said.
+    // That its own picture is in the file says nothing: a copy of the structure can be what shows it)
+    if (this.listLost && pic && this.part === this.main) { this.warn('drawingUnsure'); return true; }
     const blip = kid(pic, 'blipFill', 'blip');
     const path = this.relTarget(rAttr(blip, 'embed'));
     const bytes = path ? this.pkg.bytes(path) : null;
