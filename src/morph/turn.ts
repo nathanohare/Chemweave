@@ -255,14 +255,24 @@ export function turnPairs(A: MScene, B: MScene, nmap: NodeMap, tol = 0.45): Node
   return out;
 }
 
-/** Rings of `size` atoms, each as atom keys in order round it. */
-export function ringsOf(sc: MScene, size = 6): string[][] {
+/** The most steps ringsOf takes along the bonds from one atom, and in all: far more than any molecule needs, and only what the animation of a tangle of bonds leaves out. */
+const RING_STEPS = 50_000, ALL_RING_STEPS = 1_000_000;
+/**
+ * Rings of `size` atoms, each as atom keys in order round it, along the bonds that `along` takes (from an atom, to one, after so many atoms), if given.
+ * Only paths that can still come back in time are followed.
+ */
+export function ringsOf(sc: MScene, size = 6, along: (from: string, to: string, n: number) => boolean = () => true): string[][] {
   const nb = sc.nbr;
   const seen = new Set<string>();
   const out: string[][] = [];
+  let all = 0;
   for (const start of sc.nodes.keys()) {
+    // (how far each atom is from the first, by the atoms a ring from it may have, as far as half the ring)
+    const far = new Map([[start, 0]]), half = Math.floor(size / 2);
+    for (let edge = [start], d = 1; d <= half; d++) edge = edge.flatMap((k) => nb.get(k)!.filter((n) => n >= start && !far.has(n) && far.set(n, d)));
     const stack: [string, string[]][] = [[start, [start]]];
-    while (stack.length) {
+    let steps = 0;
+    while (stack.length && steps < RING_STEPS && all < ALL_RING_STEPS) {
       const [node, path] = stack.pop()!;
       if (path.length === size) {
         if (nb.get(node)!.includes(path[0])) {
@@ -272,7 +282,8 @@ export function ringsOf(sc: MScene, size = 6): string[][] {
         continue;
       }
       for (const nxt of nb.get(node)!) {
-        if (path.includes(nxt) || nxt < start) continue;
+        steps++; all++;
+        if (nxt < start || (far.get(nxt) ?? Infinity) > size - path.length || path.includes(nxt) || !along(node, nxt, path.length)) continue;
         stack.push([nxt, [...path, nxt]]);
       }
     }
@@ -305,7 +316,15 @@ export function mirroredRings(A: MScene, B: MScene, nmap: NodeMap): string[][] {
  */
 export function kekuleShift(A: MScene, B: MScene, nmap: NodeMap, bmap: Map<string, string>): Set<string> {
   const out = new Set<string>();
-  for (const ring of ringsOf(A, 6)) {
+  // (only rings whose bonds are double and single in turn, carried through, are looked for: a tangle of bonds has any number of others)
+  const order = (u: string, v: string) => { const id = A.bondBetween(u, v); return id !== undefined && bmap.has(id) ? A.bonds.get(id)!.order : 0; };
+  const turnAbout = (u: string, v: string, n: number): boolean => {
+    const o = order(u, v);
+    if (o !== 1 && o !== 2) return false;
+    // (starting along the double bond, so each ring is met once from each of its atoms)
+    return (o === 2) === (n % 2 === 1);
+  };
+  for (const ring of ringsOf(A, 6, turnAbout)) {
     const ids: string[] = [], oa: number[] = [], ob: number[] = [];
     let ok = true;
     for (let i = 0; i < 6; i++) {
