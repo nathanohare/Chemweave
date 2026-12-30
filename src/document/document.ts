@@ -1874,9 +1874,10 @@ const LEAST_IN_LABEL = 100;
  * references it cites (in the order references are first cited).
  * Text the markup view leaves out (`gone`: deleted text in No Markup) takes no number, and is given none here;
  * a reference still shown to a caption left out keeps the text it has with everything counted, until the deletion is accepted.
+ * `mostShown`: how many letters the references to captions show in all before those with a long text before their number are cut short.
  * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles' | 'hf'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles' | 'hf'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>, mostShown = MOST_LABEL_WORDS): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs, whole = t;
@@ -1927,8 +1928,17 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     const labels = new Map<number, string>(), shorts = new Map<number, string>(), lineAt = new Map<number, number>();
     // (each caption number's place, and the one before it)
     const before = new Map<number, number>();
-    let last = -1, toShow = MOST_LABEL_WORDS;
-    for (const i of places) { const x = objAt.get(i); if (x !== undefined && t.objects[x]?.kind === 'seq') { before.set(i, last); last = i; } }
+    let last = -1, line = 0, toShow = mostShown;
+    for (const i of places) {
+      const x = objAt.get(i);
+      if (x === undefined || t.objects[x]?.kind !== 'seq') continue;
+      before.set(i, last);
+      // (where its paragraph starts: looked for back to the caption before it only, as thousands can follow one very long paragraph)
+      const end = text.slice(last + 1, i).lastIndexOf('\n');
+      if (end >= 0) line = last + 1 + end + 1;
+      lineAt.set(i, line);
+      last = i;
+    }
     for (const id of order) {
       const o = t.objects[id];
       if (o?.kind !== 'ref') continue;
@@ -1943,12 +1953,12 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       const seq = t.objects[o.target];
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
       let start = lineAt.get(target);
-      if (start === undefined) lineAt.set(target, start = text.lastIndexOf('\n', target - 1) + 1);
+      if (start === undefined) lineAt.set(target, (start = text.lastIndexOf('\n', target - 1) + 1));
       // (a short one is whole, however many there are)
       const short = target - start > Math.max(toShow, LEAST_IN_LABEL), known = short ? shorts : labels;
       let label = known.get(target);
       if (label === undefined) {
-        let again = false, room = toShow > 0 ? MOST_IN_LABEL : LEAST_IN_LABEL, from = start;
+        let again = false, room = short || toShow <= 0 ? LEAST_IN_LABEL : MOST_IN_LABEL, from = start;
         if (short) {
           from = Math.max(from, (before.get(target) ?? -1) + 1, target - LEAST_IN_LABEL);
           if (/[\uDC00-\uDFFF]/.test(text[from])) from++;
@@ -1964,7 +1974,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
         }).split(SEQ_HIDDEN_TEXT).join('').trim();
         if (!again) known.set(target, label);
         // (gone through, whatever it shows)
-        toShow -= target - from;
+        toShow -= Math.max(0, target - from - label.length);
       }
       toShow -= label.length;
       shown.set(id, label);
@@ -1991,6 +2001,9 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   }
   return shown;
 }
+
+/** What each field shows, with every reference to a caption far into a long paragraph as it is past the limit, cut short: what a file saved here may say. */
+export const shortLabels = (t: Parameters<typeof fieldTexts>[0]): Map<number, string> => fieldTexts(t, undefined, undefined, undefined, undefined, 0);
 
 /**
  * What each field shows in a saved file: as fieldTexts in the view shown (`gone`), and for the fields
