@@ -527,6 +527,9 @@ export function boxFromCaches(chart: Chart, caches: ChartCache[], cut?: { values
 function sameAsTyped(a: ChartBox, b: ChartBox): boolean {
   const refs = chartRefs(a.chart);
   if (a.chart.kind !== b.chart.kind || boxSheetName(a) !== boxSheetName(b) || JSON.stringify(refs) !== JSON.stringify(chartRefs(b.chart))) return false;
+  // (a name typed in is in no cell: one renamed in Word or PowerPoint is a name of its own)
+  const typed = (c: Chart) => JSON.stringify(c.series.map((s) => (s.nameText || !s.name?.startsWith('=') ? s.name ?? '' : null)));
+  if (typed(a.chart) !== typed(b.chart)) return false;
   if (!refs.every((f) => /^=?[^!]+!\$?[A-Z]+\$?\d+(:\$?[A-Z]+\$?\d+)?$/i.test(f))) return false;
   const charted = refs.flatMap((f) => formulaRefs(f)).map(refRange);
   // (few cells differ but aren't charted: with more, the series tell)

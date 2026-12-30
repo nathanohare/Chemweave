@@ -1,13 +1,16 @@
 // A phosphine, sulfoxide or the like taken without the metal it is on: which way the metal stands is how its wedge is read.
 
 import type { Vec } from '../geom';
-import { Doc, isMetalAtom, isWedge, type Bond, type Shape } from '../model';
+import { Doc, isMetalAtom, isWedge, type Atom, type Bond, type Shape } from '../model';
 import { minOf } from '../io/min-max';
 import { flagOwners } from './chiral-flag';
+import { SYMBOLS } from './elements';
+import { metalZ } from './given-pairs';
 import { shownTurned } from './diatomic-bridge';
 import { atomLabelGraph } from './labels';
 import { sideBonds } from './molfile';
-import { contactBond, PYRAMIDAL } from './stereo';
+import { keptRepeatGroups } from './polymer';
+import { contactBond, PYRAMIDAL, shownDescriptor } from './stereo';
 
 /**
  * Which way from a phosphorus or sulfur the metal its lone pair goes to is drawn, for each one taken without it (its atom id): all that is
@@ -83,14 +86,64 @@ export function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut
   return turn;
 }
 
+/** An atom's symbol, in a label that of the metal or the atom it is bonded by: the Pt of PtCl2, the B of BH3, the P of PMe. */
+export function atomSymbol(a: Atom): string {
+  const z = isMetalAtom(a) || !a.label ? metalZ(a) : atomLabelGraph(a, 1)?.atoms[0]?.z ?? a.z;
+  return SYMBOLS[z] ?? a.label ?? '';
+}
+
+/** Said beside an R or S that counts a metal, in the Analysis and Style panels. */
+export const METAL_COUNTED_INFO = 'An R or S at a phosphorus, sulfur or similar atom on a metal is found with the metal as one of its four groups. The free ligand’s is in parentheses: it is often the opposite letter, though the shape is the same. A metal written without its element, M or MLn, can’t be ranked, so the free ligand’s is shown. Settings ▸ Structure Drawing can show the free ligand’s instead.';
+
+/** What the Analysis and Style panels add to an R or S at an atom on a metal: " (Pd counted; free ligand R)", " (free ligand; M not counted)", or '' for any other. */
+export function metalCounted(doc: Doc, id: number): string {
+  const at = doc.stereo?.countsMetal?.(id), metal = at && doc.atoms.get(at.metal);
+  if (metal && !at.counted) return ` (free ligand; ${metal.label?.trim()} not counted)`;
+  return metal ? ` (${atomSymbol(metal)} counted${at.free === undefined ? '' : `; free ligand ${at.free ? shownDescriptor(at.free) : 'none'}`})` : '';
+}
+
+/** What is said of an R or S at an atom on a metal (or boron), where it is pointed at: `metal`, its symbol; `free`: the free ligand's, null for none, undefined where it isn't known; `counted`: false for a metal whose element isn't given. */
+export function metalCountedText(label: string, donor: string, metal: string, free: string | null | undefined, counted = true): string {
+  if (!counted) return `${label} at ${donor} is the free ligand’s: ${metal} doesn’t say which metal to count.`;
+  const alone = free === undefined ? '' : free === null ? ` The free ligand has no R or S at ${donor}.` : ` The free ligand is ${free}${free === label ? ' too' : ', with the same shape'}.`;
+  return `${label} at ${donor} counts ${metal} as one of the four groups.${alone}`;
+}
+
+/**
+ * The metals not among `ids`, bonded to one of them (an amine's N, an ether's O or a carbon too), that a repeat group of theirs has for an atom, in the brackets
+ * or across them, with what else is on such a metal in the brackets: without them the group is one of a chain. Not where the chain ends at the metal, one of its
+ * two bonds across the brackets going there: with that one gone the group would be read as branches of one atom.
+ */
+function metalsAtGroups(doc: Doc, ids: ReadonlySet<number>): number[] {
+  const beside = new Set<number>(), far = (b: Bond, id: number) => (b.a1 === id ? b.a2 : b.a1);
+  for (const id of ids) for (const bid of doc.adj.get(id) ?? []) { const m = far(doc.bonds.get(bid)!, id); if (!ids.has(m) && isMetalAtom(doc.atoms.get(m))) beside.add(m); }
+  // (the groups looked for only then: every structure of a drawing is asked this)
+  if (!beside.size || ![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return [];
+  const out = new Set<number>();
+  for (const g of keptRepeatGroups(doc)) {
+    const across = g.crossing.map((c) => far(doc.bonds.get(c.bond)!, c.inner)), taken = across.filter((id) => ids.has(id)).length;
+    if (!taken || (taken === 1 && across.length > 1)) continue;
+    const inner = new Set(g.inner), next = [...g.inner, ...across].filter((id) => beside.has(id));
+    for (const id of next) out.add(id);
+    // (the Cl of an AuCl in the brackets, but nothing that is bonded to the ligand itself)
+    for (let id = next.pop(); id !== undefined; id = next.pop()) for (const o of doc.neighbors(id).map((n) => n.id)) {
+      if (ids.has(o) || out.has(o) || !inner.has(o) || doc.neighbors(o).some((n) => ids.has(n.id))) continue;
+      out.add(o);
+      next.push(o);
+    }
+  }
+  return [...out];
+}
+
 /**
  * The drawing without the metals that the atoms `ids` are taken without, and where they stood; null where there are none. A ligand is written from this,
  * as a copy of it is, so that a label is read (S(NH) from its S or its N) and a repeat group drawn out as in the ligand alone. `owners`: each structure's
  * chiral flag, as flagOwners has them for the drawing, or `given`. `ids`: the atoms to write, with the hydrogens they are read by (hydrogensHeldBy).
  */
 export function withoutAcceptors(doc: Doc, ids: ReadonlySet<number>, given?: ReadonlyMap<number, Shape>): { doc: Doc; ids: number[]; held: Held; owners: Map<number, Shape> } | null {
-  const found = acceptorsOf(doc, ids);
-  if (!found) return null;
+  const pairs = acceptorsOf(doc, ids), lines = metalsAtGroups(doc, pairs?.ids ?? ids);
+  if (!pairs && !lines.length) return null;
+  const found = { ids: pairs?.ids ?? ids, held: pairs?.held ?? new Map<number, Vec>(), outside: new Set([...(pairs?.outside ?? []), ...lines]) };
   ids = found.ids;
   const out = new Doc();
   out.loadFrom(doc);

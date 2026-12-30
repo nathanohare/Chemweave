@@ -885,6 +885,9 @@ function spellMetal(label: string): string {
     label = label.replace(/\(((?:Ph|Cy|Me|Et)2PO)\((Me|Et|iPr|tBu|nBu|Ph|Bn)\)\)/g, '($1$2)').replace(/\((Ph|Cy|Me|Et)2P\(=?O\)(Me|Et|iPr|tBu|nBu|Ph|Bn)\)/g, '(O=P$2$12)').replace(/\(OP((?:(?:Ph|Cy|Me|Et|iPr|tBu|nBu|Bu|Oct)[23]?){1,3})\)/g, (t, groups: string) => (/^(?:Ph|Me|Et|Bu|Cy)3$/.test(groups) ? t : `(O=P${groups})`))
       .replace(/(Au|Ag|Cu)SH$/, '$1(SH)');
   }
+  // (a chain of sulfur beside two cyclopentadienyls with no brackets, Cp2TiS5 or TiS5Cp2, holds the metal by its two ends: Greenwood and Earnshaw, 2nd ed.,
+  // 1997, section 15.2.1; and an oxide after the sulfides beside a disulfide, [MoS2O(S2)]2−, is on the metal, no sulfoxide)
+  if (/S/.test(label)) label = label.replace(/^(\(?Cp\*?\)?2|\(C5(?:H|Me)5\)2)(Ti|Zr|Hf|V|Nb|Ta|Mo|W)(Se?[3-6])$/, '$1$2($3)').replace(/^(Ti|Zr|Hf|V|Nb|Ta|Mo|W)(Se?[3-6])(\(?Cp\*?\)?2|\(C5(?:H|Me)5\)2)$/, '$3$1($2)').replace(/^(\[?(?:Mo|W))(S2?)O(?=\(S[2-6]\))/, '$1O$2');
   // (its butyl apart from the ligand after it, whose own name may start with one, HPtBu(tBuXPhos))
   if (PLATINUM_HYDRIDE.test(label)) label = label.replace(/^H(\d?)Pt-?Bu(?=\()/, 'PtH$1(Bu)');
   // (a tert-butylphosphorus amide in brackets of its own, PdCl2(PtBu2NMe2)2, is no platinum)
@@ -1340,6 +1343,12 @@ export const PLATINUM_HYDRIDE = /^H\d?Pt-?Bu\((?:P[A-Z(]|CO\)|CN|NC|dpp|dcpe|dmp
  * amine with three has no − to take; nor has a chloroamine a + without a hydrogen more, so [NiPr2Cl]+ is nickel's too (NiPr2Cl2+ is not: its 2 may be of either).
  */
 export const NICKELATE = /^(?:\[(?=.*\]))?N(?:iPr|iBu)(?:(?:3|2(?:Me|Et|Ph|Bn|Cy|Cl|Br|I|\((?:Me|Et|Ph|Bn|Cy)\)|O(?:Me|Et|Ph)|\((?:OMe|OEt|OPh|P(?:Me|Et|Ph|Cy)3)\)))\]?[-−⁻]|2(?:Cl|Br|I)\]?[+⁺])$/;
+
+/** A label with its charge typed at its end, where that is what makes it such an ion of nickel ([NiBu2Me] given its − by the Charge tool: its text alone would be an amine's); else null. */
+export const nickelBeside = (a: { label?: string | null; charge?: number; group?: string }): string | null => {
+  const text = a.label && !a.group && !OWN_NAMES.has(a.label.trim()) && Math.abs(a.charge ?? 0) === 1 ? `${a.label.trim()}${a.charge === 1 ? '+' : '−'}` : null;
+  return text && NICKELATE.test(text) ? text : null;
+};
 
 /**
  * Labels whose first letters read like a metal but are a group's: P with tert-butyls (PtBu2, not
