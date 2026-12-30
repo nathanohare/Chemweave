@@ -4,6 +4,7 @@
 // spelling check knows chemistry words. The panel on the right shows the paragraph's formatting,
 // its style, the page and the figure picked, every value of which can be typed in.
 
+import { focusWhenShown } from './focus-shown';
 import { commandRun } from '../last-commands';
 import { charBefore } from '../regex-behind';
 import { SCALE_MOST, pictureScale } from '../document/picture-scale';
@@ -33,6 +34,7 @@ import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import { turnAbout, type Rect, type Vec } from '../geom';
 import { hasOwnText, htmlToRich, leftOutNote, markLeftOut, richToHtml, richToPlain, type LeftOutCounts } from '../text/html';
+import { withoutCommentMarks } from '../document/comments';
 import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishTyped, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
@@ -466,8 +468,8 @@ const LEFT_OUT_NAMES: Partial<Record<DocObject['kind'], string>> = {
 };
 const BOX_NAMES: Record<OwnBox | 'cell', string> = { hf: 'a header or footer', note: 'a note', textbox: 'a text box', cell: 'a table cell' };
 
-/** What the paragraphs' styles show their text in, for a paste elsewhere that keeps the source's formatting. */
-const looksOf = (t: DocText, paras: ParaStyle[] | undefined): rt.RunStyle[] => (paras?.length ? paras : [{}]).map((p) => runStyleOf(styleOf(t, p)));
+/** What the paragraphs' styles show their text in, for a paste elsewhere that keeps the source's formatting: the font and size (bold, italic and color are each run's own, so text whose bold was turned off has none). */
+const looksOf = (t: DocText, paras: ParaStyle[] | undefined): rt.RunStyle[] => (paras?.length ? paras : [{}]).map((p) => { const { font, size } = runStyleOf(styleOf(t, p)); return { font, size }; });
 
 /** Where an object put in goes (DocumentMode.pasteSpot): the caret, and the rows of the table typed in, by which a row or column put in or taken out is seen. */
 export interface DocSpot { where: string; table: { rows: TableData['rows']; r: number; c: number } | null }
@@ -675,6 +677,7 @@ export class DocumentMode {
       styleChange: (change) => this.styleChange(change),
       editFigure: (id) => this.editFigure(id),
       pickedParas: () => this.pickedParas(),
+      onBlock: (change) => this.onBlock(change),
       block: () => {
         const b = this.file?.box?.cell ? this.rangeNow() : null, o = b ? this.file!.t.objects[this.cellRange!.id] : undefined;
         return b && o?.kind === 'table' ? { id: this.cellRange!.id, cells: blockCells(o.table, b) } : null;
@@ -807,6 +810,7 @@ export class DocumentMode {
     this.paragraphs = new DocParagraphUI({
       file: () => this.file,
       ed: () => this.ed,
+      onBlock: (change) => this.onBlock(change),
       table: () => { const tg = this.tableTarget(); return tg ? { id: tg.id, t: tg.t } : null; },
       setTable: (id, t, kind) => this.setTable(id, t, kind),
       flash: (msg, ms) => this.host.flash(msg, ms),
@@ -1276,6 +1280,14 @@ export class DocumentMode {
     return true;
   }
 
+  /** Other cells are dragged across now, or none: the page, the ribbon, the Side Panel and the status bar show it. */
+  private cellsShown(): void {
+    this.updateRibbon();
+    this.panel.update();
+    this.redraw();
+    this.updateStatus();
+  }
+
   /** Delete the text of every cell dragged across, in one step of Undo (the cells stay, and stay chosen). `cut`: their index entries, citations and bookmarks go with it, as the copy has them (once that is accepted, where Track Changes keeps the text). */
   private clearBlock(cut = false): boolean {
     const f = this.file, b = f?.box?.cell ? this.rangeNow() : null;
@@ -1726,7 +1738,7 @@ export class DocumentMode {
       this.redraw();
     }, 530);
     this.changed('selection');
-    requestAnimationFrame(() => this.focus());
+    focusWhenShown(() => this.focus());
   }
 
   /** Before another tab shows: keep the zoom and scroll. */
@@ -1742,6 +1754,10 @@ export class DocumentMode {
       ...(this.reading ? { readPage: this.readPage } : {}),
     } satisfies DocPlace;
     this.stopReading();
+    // (a drag under way ends with nothing done: its button may be let go over another document, whose objects have the same numbers)
+    if (this.dragging?.kind === 'offer') this.figureOffer.up();
+    this.dragging = null;
+    this.view.sketch = null;
     t.document.listener = () => {};
     clearTimeout(this.numbersTimer);
     this.numbersTimer = 0;
@@ -2632,7 +2648,7 @@ export class DocumentMode {
     if (e.key === 'Escape' && this.placeNext) { e.preventDefault(); this.placeNext = null; this.view.scroller.style.cursor = ''; return; }
     if (e.key === 'Escape' && this.dragging?.kind === 'column') { e.preventDefault(); this.dragging = null; this.redraw(); return; }
     if (e.key === 'Escape' && this.tables.painting) { e.preventDefault(); this.tables.setPainting(false); return; }
-    if (e.key === 'Escape' && this.cellRange) { e.preventDefault(); this.cellRange = null; this.redraw(); this.updateStatus(); return; }
+    if (e.key === 'Escape' && this.cellRange) { e.preventDefault(); this.cellRange = null; this.cellsShown(); return; }
     if (this.cellRange && (e.key === 'Delete' || e.key === 'Backspace') && !this.reading && this.clearBlock()) { e.preventDefault(); return; }
     if (this.reading) { this.cellRange = null; this.readingKey(e); return; }
     const ed = this.ed;
@@ -2828,7 +2844,7 @@ export class DocumentMode {
     const add = (id: number) => {
       const o = made[id] ?? f.t.objects[id];
       if (!o || objects[id]) return;
-      objects[id] = o;
+      objects[id] = withoutCommentMarks(o);
       for (const x of innerObjects(o)) add(x);
     };
     for (const r of sel.runs) if (r.obj !== undefined) add(r.obj);
@@ -4930,10 +4946,10 @@ export class DocumentMode {
         const b = blockOf(o.table, a, here);
         const was = this.cellRange;
         this.cellRange = { id: a.id, ...b };
-        if (!was || was.r0 !== b.r0 || was.r1 !== b.r1 || was.c0 !== b.c0 || was.c1 !== b.c1) { this.updateRibbon(); this.redraw(); this.updateStatus(); }
+        if (!was || was.r0 !== b.r0 || was.r1 !== b.r1 || was.c0 !== b.c0 || was.c1 !== b.c1) this.cellsShown();
         return;
       }
-      if (this.cellRange && here && a && here.r === a.r && here.c === a.c) { this.cellRange = null; this.redraw(); }
+      if (this.cellRange && here && a && here.r === a.r && here.c === a.c) { this.cellRange = null; this.cellsShown(); }
       f.box.ed.setCaret(placeAt(f.box.ed.layout(), p.x, p.y), true);
       return;
     }
