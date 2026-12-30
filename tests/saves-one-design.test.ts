@@ -12,9 +12,9 @@ interface Tab { file: string; holds: number }
 function drive() {
   const saves = new Saves(), going: { path: string; what: number; end: () => void; fail: () => void }[] = [], disk = new Map<string, number>(), said: string[] = [];
   let most = 0;
-  const save = (tab: Tab, path: string, what: number, o: { turn?: number; stop?: boolean } = {}) => saves.save({
-    owner: tab, ref: at(path), turn: o.turn, ms: MS,
-    prepare: () => (o.stop ? null : what),
+  const save = (tab: Tab, path: string, what: number) => saves.save({
+    owner: tab, ref: at(path), ms: MS,
+    prepare: () => what,
     write: (w) => new Promise<number>((ok, no) => {
       const over = () => { going.splice(going.indexOf(one), 1); };
       const one = { path, what: w, end: () => { over(); disk.set(path, w); ok(w); }, fail: () => { over(); no(new Error('gone')); } };
@@ -36,7 +36,7 @@ describe('one place for every save', () => {
     expect([await first, tab.file, d.saves.isLate(at('/share/a'))]).toEqual(['late', '', true]);
     d.going[0].end();
     await settle();
-    expect([tab, d.saves.isWriting(at('/share/a'))]).toEqual([{ file: '/share/a', holds: 1 }, false]);
+    expect([tab, d.saves.isSaving(tab)]).toEqual([{ file: '/share/a', holds: 1 }, false]);
   });
   it('starts no second write to a file whose write has not ended, and says so at once', async () => {
     const d = drive(), tab = { file: '', holds: 0 };
@@ -57,17 +57,18 @@ describe('one place for every save', () => {
     await settle();
     expect(tab).toEqual({ file: '/home/b', holds: 2 });
   });
-  it('lets the save asked for last decide, not the Save window closed last', async () => {
-    const d = drive(), tab = { file: '', holds: 0 }, turn = d.saves.turn();
-    const later = d.save(tab, '/b', 2);
+  it('writes to the file an earlier save of the tab gave it, and not at all to one given up meanwhile', async () => {
+    const d = drive(), tab = { file: '/a', holds: 0 }, wrote: string[] = [];
+    const first = d.save(tab, '/b', 1), own = () => d.saves.save({ owner: tab, ref: () => at(tab.file), ms: MS, prepare: () => 1, write: async (_, ref) => { wrote.push((ref as { path: string }).path); }, apply: () => {}, failed: () => {} });
+    const second = own();
     await settle();
     d.going[0].end();
-    await later;
-    const earlier = d.save(tab, '/a', 1, { turn });
+    expect([await first, await second, wrote]).toEqual(['saved', 'saved', ['/b']]);
+    const held = d.save(tab, '/b', 2);
     await settle();
-    d.going[0]?.end();
-    expect(await earlier).toBe('stopped');
-    expect(tab.file).toBe('/b');
+    d.saves.letGo(tab);
+    d.going[0].end();
+    expect([await held, tab.holds]).toEqual(['passed over', 1]);
   });
   it('writes to a file in turn, the last contents last', async () => {
     const d = drive(), tab = { file: '', holds: 0 }, all = [1, 2, 3].map((n) => d.save(tab, '/a', n));
@@ -97,18 +98,22 @@ describe('one place for every save', () => {
     await settle();
     expect(tab.file).toBe('/a');
   });
-  it('waits for the writes under way as Chemweave closes, and names what is left', async () => {
-    const d = drive(), quick = { file: '', holds: 0 }, slow = { file: '', holds: 0 };
+  it('waits for the writes under way as Chemweave closes, and for one that has not ended only once', async () => {
+    const d = drive(), quick = { file: '', holds: 0 }, slow = { file: '', holds: 0 }, skip = new Set<object>();
     void d.save(quick, '/a', 1);
     void d.save(slow, '/share/b', 1);
     await settle();
-    const left = d.saves.finish(10_000);
+    let done = 0;
+    const wait = () => { void d.saves.finish(10_000, undefined, skip).then(() => { done++; }); };
+    wait();
     d.going[0].end();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(await left).toEqual([slow]);
-    await past();
-    // (late already: not waited for again)
-    expect(await d.saves.finish(10_000)).toEqual([slow]);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(done).toBe(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([done, quick.holds, d.saves.isSaving(quick), d.saves.isSaving(slow)]).toEqual([1, 1, false, true]);
+    wait();
+    await settle();
+    expect(done).toBe(2);
   });
   it('takes two of a browser’s handles for one file as one', async () => {
     const saves = new Saves(), handle = () => ({ name: 'a', isSameEntry: async () => true }) as unknown as FileHandle, started: number[] = [];
@@ -141,8 +146,8 @@ describe('any order of saves, slow drives, closing and other windows', () => {
         await settle();
       }
       const shut = tabs.map((t) => (t.gone ? t.file : null));
-      await past();
-      // (every save has told its caller something by now, whatever the drive does)
+      // (every save tells its caller something, each no later than its turn, whatever the drive does)
+      for (let i = 0; i < ends.length; i++) await past();
       expect((await Promise.all(ends)).length).toBe(ends.length);
       for (let i = 0; d.going.length && i < 60; i++) { d.going[0].end(); await settle(); }
       expect([d.going.length, d.saves.isSaving(tabs[0]), d.saves.isSaving(tabs[1]), d.most() <= 1], `seed ${seed}: ${log.join(' ')}`).toEqual([0, false, false, true]);
