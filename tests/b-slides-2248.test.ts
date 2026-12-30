@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Doc, type Shape, type TableData } from '../src/model';
 import { Deck, layoutDef, placeholderRect, type Master } from '../src/deck/deck';
+import { layoutPageDoc, readLayoutPage } from '../src/deck/master-view';
 import { SlideComparePane } from '../src/ui/slide-compare';
 import { duplicateFinder, findDuplicate, type Reference } from '../src/document/references';
 import { stackItems } from '../src/editor/stacking';
@@ -51,6 +52,14 @@ describe('a reference with no title or DOI', () => {
     const blank = { authors: [], journal: '', year: '', volume: '', pages: '' };
     expect(has(ref('r-cccccc', blank), [ref('r-aaaaaa', blank)])).toEqual([false, false]);
     expect(has(ref('r-cccccc'), [ref('r-aaaaaa', { doi: '10.1000/x' })])).toEqual([false, false]);
+    // (two papers in press: the year alone says too little)
+    const inPress = { volume: '', pages: '' };
+    expect(has(ref('r-cccccc', inPress), [ref('r-aaaaaa', inPress)])).toEqual([false, false]);
+  });
+  it('is the same as one typed the same; one with a title still finds the one that has its DOI too', () => {
+    const typed = { authors: [], journal: '', year: '', volume: '', pages: '', typed: 'Notebook 3, page 12' };
+    expect(findDuplicate([ref('r-aaaaaa', typed)], ref('r-cccccc', typed))?.id).toBe('r-aaaaaa');
+    expect(findDuplicate([ref('r-aaaaaa', { title: 'A study', doi: '10.1000/x' })], ref('r-cccccc', { title: 'A study' }))?.id).toBe('r-aaaaaa');
   });
 });
 
@@ -129,7 +138,7 @@ describe('Unlock Layout Items', () => {
 });
 
 describe('the words in an empty placeholder', () => {
-  const show = (change: (d: Doc, title: ReturnType<typeof placeholderRect>) => void, band?: string) => {
+  const show = (change: (d: Doc, title: ReturnType<typeof placeholderRect>) => void, band?: string, ground?: string[]) => {
     const doc = new Doc(), deck = Deck.blank(doc);
     deck.attach();
     if (deck.current!.layout !== 'title-content') deck.setLayout('title-content');
@@ -139,7 +148,7 @@ describe('the words in an empty placeholder', () => {
     const r = new Renderer(document.createElement('canvas'), document.createElement('canvas'));
     r.screen = true;
     // (what the template draws behind the slide's things: a band under the title)
-    r.page = { draw: noop, fills: () => (band ? [{ id: 0, kind: 'rect', x1: 0, y1: 0, x2: 960, y2: box.y2 + 10, filled: true, fillColor: band } as Shape] : []) };
+    r.page = { draw: noop, ground: () => ground, fills: () => (band ? [{ id: 0, kind: 'rect', x1: 0, y1: 0, x2: 960, y2: box.y2 + 10, filled: true, fillColor: band } as Shape] : []) };
     drawn = [];
     (r as unknown as { drawContent(ctx: unknown, doc: Doc, vis: unknown): void }).drawContent(document.createElement('canvas').getContext('2d'), doc, { x1: -50, y1: -50, x2: 1000, y2: 600 });
     return drawn.filter((x) => /[A-Za-z]/.test(x.text));
@@ -150,7 +159,28 @@ describe('the words in an empty placeholder', () => {
     expect(inkOf(show(noop))).toBe('#8a909b');
     expect(inkOf(show(noop, '#1f3864'))).toBe('#dde1e7');
     expect(inkOf(show(noop, '#8a909b'))).toBe('#3c424c');
+    // (a gradient background, black to white: the one that shows on both)
+    expect(inkOf(show(noop, undefined, ['#000000', '#ffffff']))).toBe('#8a909b');
+    // (a faded fill is drawn as a light tint of its color)
+    expect(inkOf(show((d, b) => { d.addShape({ kind: 'rect', x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2, filled: true, fillColor: '#1f3864', fill: 'faded' }); }))).not.toBe('#dde1e7');
     expect(inkOf(show((d) => { d.background = '#000000'; }))).toBe('#dde1e7');
+  });
+  it('are painted again when a change puts something under or over them, not at every change in their box', () => {
+    const doc = new Doc(), deck = Deck.blank(doc);
+    deck.attach();
+    deck.setLayout('title-content');
+    const body = [...doc.captions.values()].find((c) => c.ph === 'body')!, box = placeholderRect(body, doc.textStyles?.body);
+    const r = new Renderer(document.createElement('canvas'), document.createElement('canvas'));
+    r.screen = true;
+    const inner = r as unknown as { drawContent(ctx: unknown, doc: Doc, vis: unknown): void; dropTiles(doc: Doc, rects: { x1: number; x2: number }[]): void; invalidate(doc: Doc): void };
+    const paint = () => inner.drawContent(document.createElement('canvas').getContext('2d'), doc, { x1: -50, y1: -50, x2: 1000, y2: 600 });
+    let widest = 0;
+    inner.dropTiles = (_doc, rects) => { widest = rects.reduce((w, x) => Math.max(w, x.x2 - x.x1), 0); };
+    const change = (f: () => void) => { doc.allDirty = false; widest = 0; doc.edit('Change', f); inner.invalidate(doc); paint(); return widest; };
+    paint();
+    const low = { x: box.x2 - 20, y: box.y2 - 20 };
+    expect(change(() => { doc.addAtom(low.x, low.y); })).toBeLessThan(100);
+    expect(change(() => { doc.addAtom(body.x + 5, body.y - 3); })).toBeGreaterThan(box.x2 - box.x1 - 1);
   });
   it('are not drawn over a table or a structure put there, and are over a picture', () => {
     const table: TableData = { cols: [200, 200], rows: [[{ runs: [{ text: '1' }] }, { runs: [{ text: '2' }] }]], head: 0, lines: 'grid' };
@@ -212,6 +242,13 @@ describe('a table changed in PowerPoint keeps the room for its structures', () =
     expect(t.rows.map((r) => r[0].runs.map((y) => y.text).join(''))).toEqual(['Entry', '1', '2', '2b', '3']);
     expect(rooms(t)).toEqual(['0,0,0', '0,41,0', '0,42,0', '0,0,0', '0,43,0']);
   });
+  it('when one row is deleted and another added, or a word is changed, the number of rows the same', async () => {
+    const p = await made();
+    const t = changed(p, (x) => { const r = rowsOf(x); return x.replace(r[1], '').replace(r[3], r[3] + r[3].replace('75%', '60%').replace('>3<', '>9<')); });
+    expect(t.rows.map((r) => r[0].runs.map((y) => y.text).join(''))).toEqual(['Entry', '2', '3', '9']);
+    expect(rooms(t)).toEqual(['0,0,0', '0,42,0', '0,43,0', '0,0,0']);
+    expect(rooms(changed(p, (x) => x.replace('82%', '12%').replace('>1<', '>1a<')))).toEqual(['0,0,0', '0,41,0', '0,42,0', '0,43,0']);
+  });
   it('when a column is deleted or added', async () => {
     const p = await made();
     const drop = (x: string, k: number) => rowsOf(x).reduce((y, row) => y.replace(row, row.replace([...row.matchAll(/<a:tc[ >][\s\S]*?<\/a:tc>/g)][k][0], '')), x).replace([...x.matchAll(/<a:gridCol [\s\S]*?(?:\/>|<\/a:gridCol>)/g)][k][0], '');
@@ -240,8 +277,44 @@ describe('a layout from PowerPoint whose title runs down (Vertical Title and Tex
     const read = readPptx(rezip(p));
     expect(read.slides[0].contents.captions.find((c) => c.ph === 'title')).toMatchObject({ dir: 'vert', rot: 90 });
     const again = unzipSync(await writePptx(dataOf(read), opts));
+    expect(readPptx(rezip(again)).master.layouts).toEqual(read.master.layouts);
     expect(Object.entries(again).filter(([k]) => /slideLayouts\/slideLayout\d+\.xml$/.test(k)).filter(([, v]) => strFromU8(v).includes('vert="eaVert"')).length).toBeGreaterThan(0);
     const third = readPptx(rezip(again)).slides[0].contents.captions.find((c) => c.ph === 'title');
     expect(third).toMatchObject({ dir: 'vert', rot: 90 });
+  });
+  const titleIn = (x: Record<string, Uint8Array>, k = 1) => /<p:sp>(?:(?!<\/p:sp>)[\s\S])*?type="title"[\s\S]*?<\/p:sp>/.exec(strFromU8(x[`ppt/slides/slide${k}.xml`]))![0];
+  const open = async () => {
+    const read = readPptx(rezip((await file()).p));
+    const host = new Doc(), d = Deck.blank(host);
+    d.size = read.size;
+    d.master = read.master;
+    d.attach();
+    return { host, d, layout: read.slides[0].layout };
+  };
+  const title = (doc: Doc) => [...doc.captions.values()].find((c) => c.ph === 'title')!;
+
+  it('a new slide with it has its title run down too, and an ordinary layout sets it across again', async () => {
+    const { host, d, layout } = await open();
+    const frame = d.master.layouts!.find((l) => l.id === layout)!.boxes.find((b) => b.ph === 'title')!;
+    d.addSlide(layout);
+    expect(title(host)).toMatchObject({ dir: 'vert', rot: 90, wrap: frame.h * d.size.h, boxH: frame.w * d.size.w });
+    const made = unzipSync(await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: i + 1, layout: s.layout, doc: d.docOf(i), notes: '' })) }, opts));
+    // (it takes its layout's direction: eaVert, which sets East Asian letters upright)
+    expect(titleIn(made, 2)).not.toContain(' vert=');
+    expect(readPptx(rezip(made)).slides[1].contents.captions.find((c) => c.ph === 'title')).toMatchObject({ dir: 'vert', rot: 90 });
+    d.setLayout('two-content');
+    expect(title(host).dir).toBeUndefined();
+    expect(title(host).rot).toBeUndefined();
+    expect(titleIn(await saved(d), 2)).not.toMatch(/ vert="(?!horz)/);
+    d.undo();
+    expect(title(host)).toMatchObject({ dir: 'vert', rot: 90 });
+  });
+  it('Slide Master shows it so, and keeps its box and direction', async () => {
+    const { d, layout } = await open(), def = d.master.layouts!.find((l) => l.id === layout)!;
+    const { doc, wrote, boxOfId } = layoutPageDoc(d.master, def, d.size);
+    expect(title(doc)).toMatchObject({ dir: 'vert', rot: 90 });
+    const back = readLayoutPage(doc, def, d.master, wrote, d.size, boxOfId);
+    expect(back.boxes.map(({ ph, x, y, w, h, vert }) => ({ ph, x, y, w, h, vert }))).toEqual(def.boxes.map(({ ph, x, y, w, h, vert }) => ({ ph, x, y, w, h, vert })));
+    expect(back.boxes.find((b) => b.ph === 'title')!.vert).toBe('eaVert');
   });
 });

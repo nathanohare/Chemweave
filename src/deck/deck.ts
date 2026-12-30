@@ -18,6 +18,7 @@ import { copyPinned, type PinnedComment } from '../document/comments';
 import { scaleFigure } from '../design/figure-scale';
 import { scaleTableGeometry } from '../table';
 import { Doc, enhancedCenters, enhancedGroupsFor, sameData, type Atom, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
+import { turnAbout } from '../geom';
 import { ANSWERS_STEP, DocStyle, keepAnswers, type PasteAnswers, ACS_1996, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
@@ -139,6 +140,10 @@ export interface PlaceholderBox {
 }
 /** The directions a PowerPoint box's text can run in, but for the usual one. */
 export const TEXT_VERTS: readonly string[] = ['vert', 'vert270', 'wordArtVert', 'eaVert', 'mongolianVert', 'wordArtVertRtl'];
+/** The direction text in a box with this one runs here: down, up, or (undefined) across, also for the stacked ones, which aren't drawn so here. */
+export const dirOf = (vert: string | null | undefined): Caption['dir'] => (vert === 'vert' || vert === 'eaVert' ? 'vert' : vert === 'vert270' ? 'vert270' : undefined);
+/** How far text running this way is turned, in degrees. */
+export const quarterOf = (dir: Caption['dir']): number => (dir === 'vert' ? 90 : dir === 'vert270' ? -90 : 0);
 
 /**
  * How a kind of placeholder's text looks (Slide Master view): its font, size, color, bold and
@@ -820,7 +825,7 @@ export function dateText(m: Pick<Master, 'dateFixed' | 'dateFormat'>, now = new 
 }
 
 /** A box on a slide that a layout fills with a placeholder. */
-export interface Frame { ph: Placeholder; x: number; y: number; w: number; h: number; justify: Caption['justify']; /** Its margins and up-and-down alignment, from a PowerPoint file. */ text?: BoxText; /** Long text is made smaller to fit it. */ shrink?: boolean }
+export interface Frame { ph: Placeholder; x: number; y: number; w: number; h: number; justify: Caption['justify']; /** Its margins and up-and-down alignment, from a PowerPoint file. */ text?: BoxText; /** Long text is made smaller to fit it. */ shrink?: boolean; /** The direction its text runs in (PlaceholderBox.vert). */ vert?: string }
 
 /**
  * Where each built-in layout puts its title and text, as fractions of the slide so they suit both
@@ -919,7 +924,7 @@ export function layoutFrames(layout: LayoutId, size: SlideSize, m?: Master): Fra
 
 /** A layout's or the master's box in slide points. */
 export const boxFrame = (b: PlaceholderBox, size: SlideSize): Frame =>
-  ({ ph: b.ph, x: b.x * size.w, y: b.y * size.h, w: b.w * size.w, h: b.h * size.h, justify: b.justify, ...(b.text ? { text: b.text } : {}) });
+  ({ ph: b.ph, x: b.x * size.w, y: b.y * size.h, w: b.w * size.w, h: b.h * size.h, justify: b.justify, ...(b.text ? { text: b.text } : {}), ...(b.vert ? { vert: b.vert } : {}) });
 
 /** Does the design template put titles on a band of color (in a title color that can't be read off it)? Long titles are then made smaller to stay on it. */
 export const titleOnBand = (m: Pick<Master, 'decor'>): boolean => m.decor === 'title-band';
@@ -939,9 +944,15 @@ function startFields(m: Master, layout: LayoutId, ph: Placeholder): Pick<Caption
 /**
  * Caption fields that put a placeholder in a frame (its first baseline sits one ascent below the
  * top, or, in a box of a PowerPoint file's, where PowerPoint puts an empty one's: text given with
- * these fields to Doc.updateCaption is put in its place in the box).
+ * these fields to Doc.updateCaption is put in its place in the box). In a box whose text runs down or up, turned with it.
  */
-export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pick<Caption, 'x' | 'y' | 'wrap' | 'boxH' | 'justify' | 'ph' | 'inBox' | 'fit'> {
+export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pick<Caption, 'x' | 'y' | 'wrap' | 'boxH' | 'justify' | 'ph' | 'inBox' | 'fit' | 'rot' | 'dir'> {
+  const dir = dirOf(f.vert);
+  if (dir) {
+    const { vert: _v, ...across } = f, mid = { x: f.x + f.w / 2, y: f.y + f.h / 2 }, rot = quarterOf(dir);
+    const c = frameFields({ ...across, x: mid.x - f.h / 2, y: mid.y - f.w / 2, w: f.h, h: f.w }, styles);
+    return { ...c, ...turnAbout(c, mid, rot), rot, dir };
+  }
   const size = styles[f.ph].size ?? 18;
   const at = { ph: f.ph, boxH: f.h, justify: f.justify, fit: f.shrink ? 'shrink' as const : undefined };
   if (!f.text) return { ...at, x: f.x, y: f.y + ASCENT * size, wrap: f.w, inBox: undefined };
@@ -956,8 +967,12 @@ const boxTextOf = (c: Caption): BoxText | undefined => c.inBox && (({ dy: _d, ..
 /** The frame a placeholder standing in `from` goes to, with what it was given on its slide: text lined up otherwise, and its own margins and alignment in the box. */
 function frameFor(c: Caption, from: Frame, to: Frame): Frame {
   const own = boxTextOf(c);
-  return { ...to, justify: c.justify === from.justify ? to.justify : c.justify, text: own && !sameData(own, from.text) ? own : to.text };
+  // (one whose text was given another direction than its layout's keeps it)
+  return { ...to, justify: c.justify === from.justify ? to.justify : c.justify, text: own && !sameData(own, from.text) ? own : to.text, vert: c.dir === dirOf(from.vert) ? to.vert : undefined };
 }
+
+/** The fields that take a placeholder out of the direction its old layout gave it, where the new one has text run across. */
+const straight = (c: Caption, was: string | undefined, now: string | undefined): Partial<Caption> => (c.dir && dirOf(was) === c.dir && !dirOf(now) ? { rot: undefined, dir: undefined } : {});
 
 /** A placeholder put in a frame, as Doc.updateCaption takes it: only what isn't so already. */
 const newFields = (c: Caption, patch: Partial<Caption>): Partial<Caption> =>
@@ -965,8 +980,8 @@ const newFields = (c: Caption, patch: Partial<Caption>): Partial<Caption> =>
 
 /** Is a placeholder where a layout's box puts it (within a point, as its place is read from a file)? */
 function inFrame(c: Caption, f: Frame, base: TextBase): boolean {
-  if (c.rot) return false;
-  const r = placeholderRect(c, base), near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  if ((c.rot ?? 0) !== quarterOf(dirOf(f.vert))) return false;
+  const r = turnedRect(c, base), near = (a: number, b: number) => Math.abs(a - b) <= 1;
   return near(r.x1, f.x) && near(r.y1, f.y) && near(r.x2, f.x + f.w) && near(r.y2, f.y + f.h);
 }
 
@@ -976,6 +991,14 @@ export function placeholderRect(c: Caption, base: TextBase | undefined): Rect {
   const size = base?.size ?? 18;
   const top = c.y - ASCENT * size;
   return { x1: c.x, y1: top, x2: c.x + (c.wrap ?? 0), y2: top + (c.boxH ?? 0) };
+}
+
+/** A placeholder's box as it stands on the slide: that of text running down or up is the other way round (turned a quarter about where the text starts). */
+export function turnedRect(c: Caption, base: TextBase | undefined): Rect {
+  const r = placeholderRect(c, base);
+  if (!c.dir || (c.rot ?? 0) !== quarterOf(c.dir)) return r;
+  const mid = turnAbout({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 }, c, c.rot ?? 0), hw = (r.y2 - r.y1) / 2, hh = (r.x2 - r.x1) / 2;
+  return { x1: mid.x - hw, y1: mid.y - hh, x2: mid.x + hw, y2: mid.y + hh };
 }
 
 export const isEmptyText = (c: Caption): boolean => !c.runs.some((r) => r.text.trim());
@@ -1670,8 +1693,8 @@ function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: La
     const ph = c.ph!;
     const old = phFmt(was.master, was.layout, ph), next = phFmt(now.master, now.layout, ph);
     const patch: Partial<Caption> = FMT_PARA.some((k) => old[k] !== next[k]) ? refitParas(c, old, next) : {};
-    const r = placeholderRect(c, wasStyles[ph]);
-    const sized = (f: Frame) => f.ph === ph && !used.has(f) && c.boxH !== undefined && close(c.boxH, f.h, 0.5);
+    const r = turnedRect(c, wasStyles[ph]);
+    const sized = (f: Frame) => f.ph === ph && !used.has(f) && c.boxH !== undefined && close(r.y2 - r.y1, f.h, 0.5) && c.dir === dirOf(f.vert);
     const exact = from.find((f) => sized(f) && close(r.x1, f.x, 0.5) && close(r.x2, f.x + f.w, 0.5) && close(r.y1, f.y, 0.5));
     // (text read from a PowerPoint file starts inside its box's margins, and as far down it as it is anchored)
     // (one whose box is known, or that has the box's very sides, is where it was put)
@@ -1682,8 +1705,8 @@ function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: La
       const g = to.filter((q) => q.ph === ph)[from.filter((q) => q.ph === ph).indexOf(f)];
       const same = !!g && close(g.x, f.x, 0.01) && close(g.y, f.y, 0.01) && close(g.w, f.w, 0.01) && close(g.h, f.h, 0.01);
       // (the same box and text: exactly where it was)
-      const alike = same && g.justify === f.justify && sameData(g.text, f.text) && wasStyles[ph].size === nowStyles[ph].size;
-      if (g && !alike && (exact || !same)) Object.assign(patch, frameFields(frameFor(c, f, g), nowStyles));
+      const alike = same && g.justify === f.justify && g.vert === f.vert && sameData(g.text, f.text) && wasStyles[ph].size === nowStyles[ph].size;
+      if (g && !alike && (exact || !same)) Object.assign(patch, straight(c, f.vert, g.vert), frameFields(frameFor(c, f, g), nowStyles));
     }
     const news = newFields(c, patch);
     if (Object.keys(news).length) d.updateCaption(c.id, news);
@@ -2696,6 +2719,9 @@ export class Deck {
       const fields = frameFields(own && !texts.some((x) => x.ph === c!.ph && sameData(x.text, own)) ? { ...f, text: own } : f, styles);
       if (c) {
         if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
+        // (out of the direction the old layout gave it)
+        const old = texts.find((x) => x.ph === c.ph && dirOf(x.vert) === c.dir && c.dir);
+        if (old) Object.assign(fields, { rot: undefined, dir: undefined, ...fields });
         // its paragraphs follow the layout's look where they had the old one's
         const look = was ? refitParas(c, phFmt(was.master, was.layout, c.ph!), phFmt(master, layout, f.ph)) : {};
         d.updateCaption(c.id, { ...fields, ...look });
@@ -2724,7 +2750,7 @@ export class Deck {
       if (k >= 0) {
         used.add(k);
         const f = to[k];
-        Object.assign(patch, frameFields(frameFor(c, from[k], f), now));
+        Object.assign(patch, straight(c, from[k].vert, f.vert), frameFields(frameFor(c, from[k], f), now));
         // (a box that hasn't moved: the text exactly where it was)
         if (sameData({ ...f, justify: '' }, { ...from[k], justify: '' }) && old[c.ph].size === now[c.ph].size) { delete patch.x; delete patch.y; delete patch.wrap; delete patch.boxH; delete patch.inBox; }
       } else if (!c.inBox) patch.y = c.y + ASCENT * ((now[c.ph].size ?? 18) - (old[c.ph].size ?? 18));
@@ -4036,14 +4062,14 @@ export class Deck {
           if (Math.abs(dy) > 1e-9) patch.y = c.y + dy;
           // where the master's box was, it follows it
           if (boxMoved && ph !== 'subtitle') {
-            const r = placeholderRect(c, oldBase[ph]);
+            const r = turnedRect(c, oldBase[ph]);
             const ob = oldBoxes.find((b) => b.ph === ph), nb = newBoxes.find((b) => b.ph === ph);
             const at = (b: PlaceholderBox) => ({ x1: b.x * this.size.w, y1: b.y * this.size.h, x2: (b.x + b.w) * this.size.w, y2: (b.y + b.h) * this.size.h });
             const nf = nb && boxFrame(nb, this.size);
             if (ob && nb) {
               const o = at(ob);
               if (Math.abs(r.x1 - o.x1) + Math.abs(r.y1 - o.y1) + Math.abs(r.x2 - o.x2) + Math.abs(r.y2 - o.y2) < 0.5) {
-                Object.assign(patch, frameFields({ ...nf!, justify: c.justify }, newBase));
+                Object.assign(patch, frameFields({ ...nf!, justify: c.justify, vert: c.dir === dirOf(ob.vert) ? nf!.vert : undefined }, newBase));
                 delete patch.justify;
               }
             }

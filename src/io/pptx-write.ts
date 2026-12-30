@@ -61,7 +61,7 @@ import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
 import { printPrXml } from '../deck/print-settings';
 import {
-  Master, SlideSize, LayoutId, firstSlideNumber, type KeptRel, type KeptXmlPart, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
+  Master, SlideSize, LayoutId, firstSlideNumber, dirOf, type KeptRel, type KeptXmlPart, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
 } from '../deck/deck';
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
 import { sameBackground, type Background } from '../deck/background';
@@ -715,6 +715,13 @@ function ownColour(click: string, color: string | undefined): string {
 }
 
 const NUMBER_TYPES = ['arabicPeriod', 'alphaLcPeriod', 'romanLcPeriod'];
+
+/** A kept text body's properties with its text running as it does now: its own direction where it is still that, else `vert` (an attribute, or none). */
+function withVert(bodyPr: string, dir: Caption['dir'], vert: string): string {
+  const own = /^(<a:bodyPr\b[^>]*?)\svert="([^"]*)"/.exec(bodyPr);
+  if (own) return dirOf(own[2]) === dir ? bodyPr : own[1] + vert + bodyPr.slice(own[0].length);
+  return bodyPr.replace('<a:bodyPr', () => `<a:bodyPr${vert}`);
+}
 
 /** A box turned a quarter about its middle: as wide as it was high. */
 export function swapBox(b: Rect): Rect {
@@ -2586,12 +2593,13 @@ class Writer {
     const b = c.boxH !== undefined ? c.inBox : undefined;
     if (b) box = { x1: c.x - b.l, y1: c.y - b.dy, x2: c.x + Math.max(width, 1) + b.r, y2: c.y - b.dy + c.boxH! };
     // a PowerPoint text box: its own frame (size, anchor, margins), moved with its text and resized as it was here
-    let ph = '';
+    let ph = '', layoutVert: string | undefined;
     if (c.ph) {
       const k = c.ph === 'title' ? 'title' : 'body';
       const i = (this.phAt.get(c) ?? (phCount[k] = (phCount[k] ?? 0) + 1)) - 1;
-      const forms = layoutPh(layoutDef(this.deck.master, layout));
+      const def = layoutDef(this.deck.master, layout), forms = layoutPh(def);
       ph = k === 'title' ? (i === 0 && forms.title) || '<p:ph type="title"/>' : forms.bodies[i] ?? ''; // more text boxes than the layout has: plain text boxes
+      if (ph) layoutVert = def.boxes.filter((x) => (x.ph === 'title') === (k === 'title'))[k === 'title' ? 0 : i]?.vert;
     }
     // (a placeholder written as a plain text box, with no layout placeholder to take what its frame
     // leaves to it, is placed afresh)
@@ -2634,9 +2642,11 @@ class Writer {
       : c.fit === 'shrink' ? `<a:normAutofit${lay.fontScale && lay.fontScale < 1 ? ` fontScale="${Math.round(lay.fontScale * 100000)}"` : ''}/>`
       : '<a:spAutoFit/>';
     const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap !== undefined ? ` spcCol="${emu(c.colGap)}"` : ''}` : '';
-    // (text running across says so in a placeholder whose layout has it run down or up)
-    const vert = c.dir ? ` vert="${c.dir}"` : ph && layoutDef(this.deck.master, layout).boxes.some((x) => x.vert) ? ' vert="horz"' : '';
-    const bodyPr = (frame && c.ph ? noShrink(frame.bodyPr) : frame?.bodyPr) ?? `<a:bodyPr wrap="${wrap}"${vert} ${boxAttrs(b, cols)}>${fit}</a:bodyPr>`;
+    // (a placeholder takes its layout's direction, and says so only where its own is another: 19.3.1.36 ph)
+    const vert = c.dir === dirOf(layoutVert) ? '' : ` vert="${c.dir ?? 'horz'}"`;
+    const kept = c.ph && frame ? noShrink(frame.bodyPr) : frame?.bodyPr;
+    // (in the frame it came with, whose direction may have been that of the layout it came with)
+    const bodyPr = kept === undefined ? `<a:bodyPr wrap="${wrap}"${vert} ${boxAttrs(b, cols)}>${fit}</a:bodyPr>` : withVert(kept, c.dir, vert);
     // the caption's exact settings, used when it comes back unchanged from PowerPoint
     const plain = c.runs.map((r) => r.text).join('');
     const at = [box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1].map((v) => +v.toFixed(2));

@@ -167,7 +167,7 @@ import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
 import type { TextFormat } from './text/format';
 import { shapeMathPicture, changedMathBox, shapeMathSize } from './deck/equation';
-import { solid } from './deck/background';
+import { backgroundColour, solid } from './deck/background';
 import { applyPictureFormat, pictureFormat } from './ui/picture-dialog';
 import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
 import { deckDrawings, deckIssues } from './deck/deck-checks';
@@ -7756,6 +7756,10 @@ function enterTab(tab: Tab, opened: boolean): void {
 /** The slide's background, logo, number and footer, drawn under its drawing. */
 const slidePage = {
   fills: () => { const d = deckNow(); return d?.current ? pageFills(d.page(d.index)) : []; },
+  ground: () => {
+    const d = deckNow(), p = d?.current && d.page(d.index), bg = p && slideBackground(p.master, p.layout, p.own);
+    return bg?.kind === 'gradient' && bg.stops.length ? bg.stops.map((s) => backgroundColour({ ...bg, stops: [s] })) : undefined;
+  },
   draw(ctx: CanvasRenderingContext2D): void {
     const d = deckNow();
     if (!d?.current) return;

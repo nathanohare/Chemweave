@@ -563,8 +563,22 @@ type Chain = (Element | null)[];
 /**
  * Which of a saved table's rows (or columns: `sets`, each its words in any order) each one now is, in the order they were
  * (undefined for a new one): one with the same words, or, some of them changed, with at least half of them. The most words matched.
+ * As many as there were: ones between the same two others, as many as were there, are those (their words all changed).
  */
 function sameLines(was: readonly string[][], now: readonly string[][], sets = false): (number | undefined)[] {
+  const out = likeLines(was, now, sets);
+  if (was.length !== now.length) return out;
+  for (let j = 0, i = 0; j <= out.length;) {
+    let end = j;
+    while (end < out.length && out[end] === undefined) end++;
+    const next = end < out.length ? out[end]! : was.length;
+    if (next - i === end - j) for (; j < end; j++, i++) out[j] = i;
+    j = end + 1;
+    i = next + 1;
+  }
+  return out;
+}
+function likeLines(was: readonly string[][], now: readonly string[][], sets: boolean): (number | undefined)[] {
   const n = was.length, m = now.length, out = Array<number | undefined>(m).fill(undefined);
   const keys = was.map((x) => JSON.stringify(x)), nowKeys = now.map((x) => JSON.stringify(x));
   // (a huge table: only the rows with the same words, one after another)
@@ -4625,6 +4639,18 @@ class Reader {
       const sound = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 10_000;
       return fig && !c.fig && sound(fig.w) && sound(fig.h) ? { ...c, fig: { w: fig.w, h: fig.h } } : c;
     })) });
+    // (and with rows or columns added, deleted or moved up since: each row with the words it was saved with, or half of them, in the
+    // order they were, is that row, and so a column)
+    const refig = (tb: TableData): TableData => {
+      if (!saved?.plain?.length || !Array.isArray(saved.plain) || !saved.plain.every((x) => Array.isArray(x) && x.every((w) => typeof w === 'string')) || !saved.table.rows.some((row) => row.some((c) => c.fig))) return tb;
+      const had = saved.plain, now = rows.map((row) => row.map((c) => c.runs.map((x) => x.text).join('')));
+      const n = saved.table.cols.length;
+      const turned = (lines: string[][], k: number) => Array.from({ length: k }, (_, c) => lines.map((l) => l[c] ?? '').filter((w) => w.trim()).sort());
+      const cols = sameLines(turned(had, n), turned(now, m), true);
+      // (compared by the columns both have)
+      const both = cols.flatMap((was, c) => (was === undefined ? [] : [{ was, c }]));
+      return both.length ? withFigs(tb, sameLines(had.map((l) => both.map((x) => l[x.was] ?? '')), now.map((l) => both.map((x) => l[x.c]))), cols) : tb;
+    };
     // a table changed in PowerPoint: a column with no words keeps the alignment saved for it, and a cell in it the one saved for it
     // unless PowerPoint wrote another (the cells read tell a column's alignment by those with words)
     const usual = (c: number): Justify => (c === 0 ? 'left' : 'center');
@@ -4704,23 +4730,13 @@ class Reader {
       if (!same) table = alignSaved({ ...table, align: colAlign ?? undefined });
       else table = alignNow(table);
       // text changed in PowerPoint carries the style's colours written out on it
-      this.tables.push({ key: String(saved.key), table: withRows(same ? table : withFigs(unstyle(table, textColor, oldBlack))), frame, color, ...lineOwn, ...shown });
+      this.tables.push({ key: String(saved.key), table: withRows(same ? table : refig(unstyle(table, textColor, oldBlack))), frame, color, ...lineOwn, ...shown });
       return;
     }
     // a table made in PowerPoint (or one of ours whose rows were added or taken away there): each
     // row at least as tall as PowerPoint has it, as a row's height is in PowerPoint (a:tr h, its
     // least height, 21.1.3.18; the maintainer, matching Office)
-    // (a row of ours with the words it was saved with, or half of them, in the order they were, is that row: it keeps its
-    // structures' room; and so a column, where columns were added or deleted)
-    if (saved && saved.plain?.length && Array.isArray(saved.plain) && saved.plain.every((x) => Array.isArray(x) && x.every((w) => typeof w === 'string')) && saved.table.rows.some((row) => row.some((c) => c.fig))) {
-      const had = saved.plain, now = rows.map((row) => row.map((c) => c.runs.map((x) => x.text).join('')));
-      const n = saved.table.cols.length;
-      const turned = (lines: string[][], k: number) => Array.from({ length: k }, (_, c) => lines.map((l) => l[c] ?? '').filter((w) => w.trim()).sort());
-      const cols = n === m ? undefined : sameLines(turned(had, n), turned(now, m), true);
-      // (compared by the columns both have)
-      const both = (cols ?? Array.from({ length: m }, (_, c) => c)).flatMap((was, c) => (was === undefined ? [] : [{ was, c }]));
-      if (both.length) read = withFigs(read, sameLines(had.map((l) => both.map((x) => l[x.was] ?? '')), now.map((l) => both.map((x) => l[x.c]))), cols);
-    }
+    read = refig(read);
     const least = trH.length === read.rows.length && trH.some((h) => h !== null) ? trH.map((h) => (h !== null ? { h: fromEmu(h) * t.sy } : null)) : null;
     this.tables.push({ key, table: least ? { ...read, rowH: least } : read, frame, color, ...lineOwn, ...shown });
   }

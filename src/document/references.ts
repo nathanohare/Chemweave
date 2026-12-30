@@ -256,11 +256,11 @@ const titleKey = (r: Pick<Reference, 'title'>) => r.title.trim().toLowerCase();
 const doiKey = (r: Pick<Reference, 'doi'>) => normaliseDoi(r.doi).toLowerCase();
 /**
  * What tells a reference with no title and no DOI from others: all it says ('' for one that says too little
- * to know it by: at least a journal, book or publisher with a year, a volume or pages, or an address).
+ * to know it by: at least a journal or publisher with a volume or pages, an address, or its text as typed).
  */
 const untitledKey = (r: Reference): string => {
   const k = (t: string | undefined) => (t ?? '').trim().toLowerCase();
-  if (!k(r.url) && !((k(r.journal) || k(r.publisher)) && (k(r.year) || k(r.volume) || k(r.pages)))) return '';
+  if (!k(r.url) && !k(r.typed) && !((k(r.journal) || k(r.publisher)) && (k(r.volume) || k(r.pages)))) return '';
   return JSON.stringify([r.type, r.authors.map(k), ...[r.journal, r.year, r.volume, r.issue, r.pages, r.url, r.publisher, r.note, r.typed].map(k)]);
 };
 
@@ -316,17 +316,12 @@ function otherPlace(a: Reference, b: Reference): boolean {
 class RefIndex {
   private readonly dois = new Map<string, Reference>();
   private readonly titles = new Map<string, { r: Reference; author: NameRead[] }[]>();
-  private readonly untitled = new Map<string, Reference>();
   constructor(refs: Reference[] = []) { refs.forEach((r) => this.add(r)); }
   private key(r: Reference): string { return `${titleKey(r)}\u0000${r.year}`; }
   add(r: Reference): void {
     const d = doiKey(r);
     if (d && !this.dois.has(d)) this.dois.set(d, r);
-    if (!r.title.trim()) {
-      const u = d ? '' : untitledKey(r);
-      if (u && !this.untitled.has(u)) this.untitled.set(u, r);
-      return;
-    }
+    if (!r.title.trim()) return;
     const k = this.key(r), list = this.titles.get(k), one = { r, author: firstAuthor(r) };
     if (list) list.push(one); else this.titles.set(k, [one]);
   }
@@ -334,7 +329,7 @@ class RefIndex {
   byDoi(r: Reference): Reference | null { return this.dois.get(doiKey(r)) ?? null; }
   find(r: Reference): Reference | null {
     if (doiKey(r)) return this.byDoi(r);
-    if (!r.title.trim()) return this.untitled.get(untitledKey(r)) ?? null;
+    if (!r.title.trim()) return null;
     const author = firstAuthor(r);
     return this.titles.get(this.key(r))?.find((x) => !otherPerson(x.author, author) && !otherPlace(x.r, r))?.r ?? null;
   }
@@ -350,13 +345,16 @@ export function findDuplicate(refs: Reference[], r: Reference): Reference | null
   const doi = doiKey(r);
   if (doi) return refs.find((x) => doiKey(x) === doi) ?? null;
   const title = titleKey(r);
-  return new RefIndex(refs.filter((x) => titleKey(x) === title && (!title || !doiKey(x)) && x.year.trim() === r.year.trim())).find(r);
+  if (title) return new RefIndex(refs.filter((x) => titleKey(x) === title && x.year === r.year)).find(r);
+  const all = untitledKey(r);
+  return (all && refs.find((x) => x.year === r.year && !titleKey(x) && !doiKey(x) && untitledKey(x) === all)) || null;
 }
 
 /** `findDuplicate` against one list, made quicker for asking about many references: true when a reference is already in `refs`. */
 export function duplicateFinder(refs: Reference[]): (r: Reference) => boolean {
   const index = new RefIndex(refs);
-  return (r) => !!index.find(r);
+  const untitled = new Set(refs.flatMap((r) => (titleKey(r) || doiKey(r) ? [] : [untitledKey(r)])).filter((k) => k));
+  return (r) => (titleKey(r) || doiKey(r) ? !!index.find(r) : untitled.has(untitledKey(r)));
 }
 
 /** Each reference's id mapped to that of the first in the list that is the same work (its own when none is). */

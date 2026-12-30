@@ -12,7 +12,7 @@ import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionO
 import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
-import { dist, Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, normAngle, DEG, keepSome } from '../geom';
+import { turnAbout, dist, Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, normAngle, DEG, keepSome } from '../geom';
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, meetBeside, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
@@ -68,6 +68,8 @@ export interface PageDecor {
   draw(ctx: CanvasRenderingContext2D): void;
   /** The filled shapes it draws, back to front, for text that has to stand out from them. */
   fills?(): readonly Shape[];
+  /** The colors its background runs between, when that is a gradient. */
+  ground?(): readonly string[] | undefined;
 }
 
 /** Words shown in an empty placeholder on screen. */
@@ -422,8 +424,8 @@ export class Renderer {
     if (rects.length && this.screen) {
       for (const c of doc.captions.values()) {
         if (!c.ph || !isEmptyText(c)) continue;
-        const b = this.captionBox(c);
-        if (rects.some((r) => r.x1 <= b.x2 && r.x2 >= b.x1 && r.y1 <= b.y2 && r.y2 >= b.y1)) rects.push(b);
+        const b = this.captionBox(c), was = this.prompts.get(c);
+        if (was !== undefined && rects.some((r) => r.x1 <= b.x2 && r.x2 >= b.x1 && r.y1 <= b.y2 && r.y2 >= b.y1) && this.promptNow(doc, c).ink !== was) rects.push(b);
       }
     }
     if (rects.length) this.dropTiles(doc, rects);
@@ -3622,16 +3624,24 @@ export class Renderer {
     ctx.setLineDash([4 * lw, 3 * lw]);
     ctx.strokeRect(f.x1, f.y1, f.x2 - f.x1, f.y2 - f.y1);
     ctx.setLineDash([]);
-    const text = PROMPTS[c.ph!];
-    const words = (color: string) => layoutText({ runs: applyBase([{ text, color, bold: false }], base), justify: c.justify, wrap: c.wrap, paras: c.paras, ...this.slideLines() }, base?.size ?? this.captionSize, (t, s, family, style) => measureText(t, s, family, style));
-    let lay = words(PROMPT_INK);
-    // (where the words are: a turned one's, roughly)
-    const box = c.rot ? this.captionBox(c) : { x1: c.x + lay.box.x1, y1: c.y + lay.box.y1, x2: c.x + lay.box.x2, y2: c.y + lay.box.y2 };
-    if (promptCovered(doc, box)) { ctx.restore(); return; }
-    const ink = promptInk(doc, box, this.page?.fills?.() ?? []);
-    if (ink !== PROMPT_INK) lay = words(ink);
-    drawLayout(ctx, lay, c.x, c.y);
+    const { ink, words } = this.promptNow(doc, c);
+    this.prompts.set(c, ink);
+    if (ink) drawLayout(ctx, words(ink), c.x, c.y);
     ctx.restore();
+  }
+
+  /** The color each empty placeholder's words were last painted in ('' for none), so a change under them that changes it paints them again. */
+  private prompts = new WeakMap<Caption, string>();
+
+  /** An empty placeholder's words, and the color they show in now ('' when something put there covers them). */
+  private promptNow(doc: Doc, c: Caption): { ink: string; words: (color: string) => ReturnType<typeof layoutText> } {
+    const base = this.baseOf(c), text = PROMPTS[c.ph!];
+    const words = (color: string) => layoutText({ runs: applyBase([{ text, color, bold: false }], base), justify: c.justify, wrap: c.wrap, paras: c.paras, ...this.slideLines() }, base?.size ?? this.captionSize, (t, s, family, style) => measureText(t, s, family, style));
+    // (where the words are, a turned one's turned with it)
+    const { x1, y1, x2, y2 } = words(PROMPT_INK).box;
+    const at = [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }].map((p) => turnAbout({ x: c.x + p.x, y: c.y + p.y }, c, c.rot ?? 0));
+    const box = { x1: Math.min(...at.map((p) => p.x)), y1: Math.min(...at.map((p) => p.y)), x2: Math.max(...at.map((p) => p.x)), y2: Math.max(...at.map((p) => p.y)) };
+    return { ink: promptCovered(doc, box) ? '' : promptInk(doc, box, this.page?.fills?.() ?? [], this.page?.ground?.()), words };
   }
 
   // ------------------------------------------------------------------ overlay
