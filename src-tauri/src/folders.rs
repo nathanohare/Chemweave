@@ -384,8 +384,8 @@ fn links_to_folder(link: &Path, _kind: std::fs::FileType) -> bool {
 /// Where a file the person chose, or has open, really is, its links and those of its folders followed, so that
 /// two names of one file are known as one. None when it isn't there or can't be told.
 #[tauri::command(async)]
-pub fn real_path(path: String) -> Option<String> {
-    std::fs::canonicalize(path).ok().map(|p| p.to_string_lossy().into_owned())
+pub fn file_real_path(path: String) -> Option<String> {
+    real_path(Path::new(&path)).ok().map(|p| p.to_string_lossy().into_owned())
 }
 
 /// Where a save of `path` writes. A save puts a new file in the old one's place, so for a symbolic
@@ -1196,7 +1196,7 @@ mod tests {
         std::fs::write(&file, "old").unwrap();
         // a plain file, and one not there yet: themselves
         assert_eq!(save_target(&file).unwrap(), file);
-        let real = |p: &Path| real_path(p.to_string_lossy().into_owned());
+        let real = |p: &Path| file_real_path(p.to_string_lossy().into_owned());
         assert_eq!(real(&base.join("new.cdxml")), None);
         assert_eq!(save_target(&base.join("new.cdxml")).unwrap(), base.join("new.cdxml"));
         // a link, a relative one, and a link to a link: the file at the end

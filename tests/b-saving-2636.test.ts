@@ -10,7 +10,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => false,
   invoke: async (cmd: string, args: unknown, opts?: { headers: Record<string, string> }) => {
     const a = args as Record<string, string>;
-    if (cmd === 'real_path') return sys.links.get(a.path) ?? (sys.disk.has(a.path) ? a.path : null);
+    if (cmd === 'file_real_path') return sys.links.get(a.path) ?? (sys.disk.has(a.path) ? a.path : null);
     if (cmd === 'file_stamp') { const f = sys.disk.get(a.path); return f ? { modified: 1, size: f.length } : null; }
     if (cmd === 'path_found' || cmd === 'path_exists') return sys.disk.has(a.path);
     if (cmd === 'write_text_file') { sys.onWrite?.(a.path); sys.disk.set(a.path, new TextEncoder().encode(a.contents)); return; }

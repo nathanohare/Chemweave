@@ -390,7 +390,7 @@ const REAL_PATH_MS = 3000;
 export async function realPath(path: string): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), REAL_PATH_MS); });
-  const asked = Promise.resolve().then(() => invoke<string | null>('real_path', { path })).then((p) => (typeof p === 'string' ? p : null), () => null);
+  const asked = Promise.resolve().then(() => invoke<string | null>('file_real_path', { path })).then((p) => (typeof p === 'string' ? p : null), () => null);
   try { return await Promise.race([asked, late]); } finally { clearTimeout(timer); }
 }
 
