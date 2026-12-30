@@ -41,6 +41,8 @@ import * as marks from '../src/si/folder-marks';
 import { libraryHolder, type LibraryRefsHost } from '../src/ui/library-refs';
 import * as wait from '../src/ui/message-wait';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
+import * as closing from '../src/si/closing';
+import { ANSWER_MS, inTime } from '../src/keep/store';
 
 const { applyZotero } = online;
 const { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary } = lib;
@@ -291,7 +293,7 @@ describe('Save As of a web SI project that became read-only while open', () => {
     const p = { readOnly: true, stoppedSaving: true, file: '/w/Example.chemsi' }, tab = { si: p, name: 'Example.chemsi' };
     const st = { counter: { saved: 0, changes: 3 } };
     const as = run<(tab: unknown) => Promise<boolean>>(body('async function saveSiFileAs(').replaceAll(/import\('[^']*'\)/g, 'Promise.resolve({ SI_FILE_EXT: "chemsi", asSiFile: (f) => f })'), {
-      siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'path', path: '/w/Copy.chemsi' } }), siTarget: async (f: string) => f, siSettled: async () => {},
+      siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'path', path: '/w/Copy.chemsi' } }), siTarget: async (f: string) => f, siSettled: async () => {}, ...closing, inTime, ANSWER_MS,
       saveSiFile: async () => { st.counter.saved = st.counter.changes; return true; }, rememberFile: () => {}, flash: () => {}, baseName: (f: string) => f,
       samePath: (a: string, b: string) => a === b, siCall: async () => null, siGone: () => false,
     });

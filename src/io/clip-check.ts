@@ -27,6 +27,7 @@ import { soundPlateDSplit } from '../design/dsplit';
 import { cleanSmart } from '../chem/smart-scheme';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { newDiagram } from '../design/diagrams';
+import { MAX_TILE_ROWS } from '../sheet/tile-sizes';
 import type { ChartBox } from '../sheet/chart-box';
 import type { ChartTile, Dashboard, GalleryTile, KpiTile, SlicerTile, Source, TableTile, TextTile, TileKind } from '../sheet/dashboard';
 import type { Bins, BoxOptions, CategoryPick, Chart, ChartAxis, ErrorBars, Series, SeriesFit, TitleRun } from '../sheet/chart';
@@ -225,7 +226,7 @@ const chart = {
 const pick = [{ level: 0, value: '' }] satisfies Record<keyof CategoryPick[number], Spec>[];
 const source = { table: '', range: '' } satisfies Record<keyof Source, Spec>;
 // (a tile's place and size are in grid squares: across, no more than a grid has; down, far more than anyone scrolls)
-const GRID_COLS = 100, GRID_ROWS = 10_000;
+const GRID_COLS = 100, GRID_ROWS = MAX_TILE_ROWS;
 const upTo = (most: number): Check => (v) => amount(v) && (v as number) >= 0 && (v as number) <= most;
 const tileBase = { id: 0, x: upTo(GRID_COLS), y: upTo(GRID_ROWS), w: upTo(GRID_COLS), h: upTo(GRID_ROWS), title: '', fill: '' };
 const tiles = {
