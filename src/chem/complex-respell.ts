@@ -110,7 +110,7 @@ export function clearerComplex(label: string, transition: (symbol: string) => bo
   // (amides and alkyls of a metal before it, ((Me3Si)2N)2Sn or ((Me3Si)2N)2Mg: Sn(N(SiMe3)2)2)
   const heavy = /^\(\((Me|Et|Ph)3Si\)2(N|CH)\)([2-4]?)([A-Z][a-z]?)$/.exec(label);
   // (one amide on a metal of two bonds or more, germanium or magnesium, leaves room for hydrogens, which is flagged as it is typed)
-  if (heavy && (heavy[3] || /^(?:Cu|Ag|Au|Tl)$/.test(heavy[4])) && heavy[4] !== 'Pr' && (/^(?:Ge|Sn|Pb|Mg|Ca|Sr|Ba|Al|Ga|In|Tl|Bi|La|Ce|Nd|Sm|Eu|Gd|Tb|Dy|Ho|Er|Tm|Yb|Lu|Th|U)$/.test(heavy[4]) || transition(heavy[4]))) return `${heavy[4]}(${heavy[2]}(Si${heavy[1]}3)2)${heavy[3]}`;
+  if (heavy && (heavy[3] || heavy[4] === 'Tl' || transition(heavy[4])) && heavy[4] !== 'Pr' && (/^(?:Ge|Sn|Pb|Mg|Ca|Sr|Ba|Al|Ga|In|Tl|Bi|La|Ce|Nd|Sm|Eu|Gd|Tb|Dy|Ho|Er|Tm|Yb|Lu|Th|U)$/.test(heavy[4]) || transition(heavy[4]))) return `${heavy[4]}(${heavy[2]}(Si${heavy[1]}3)2)${heavy[3]}`;
   // (carboxylates, carbamates and phosphinates before their metal)
   const carbamate = /^\(((?:Me|Et|iPr)2N|NCCH2)CO2\)(2?)(Mg|Zn|Ca|Cu)(Cl|Br|I|)$/.exec(label) ?? /^(NCCH2)CO2()(Mg|Zn|Ca|Cu)(Cl|Br|I|)$/.exec(label);
   if (carbamate) return `${carbamate[3]}(O2C${carbamate[1] === 'NCCH2' ? 'CH2CN' : `N${carbamate[1].slice(0, -1)}`})${carbamate[2]}${carbamate[4]}`;
