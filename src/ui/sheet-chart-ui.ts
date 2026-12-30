@@ -563,7 +563,12 @@ export class SheetCharts {
     if (c.kind === 'pie') {
       const hole = doughnutHole(c), setHole = (v: number | undefined) => this.patch((x) => clean({ ...x, hole: v }), 'Doughnut');
       out.push(row('Doughnut', check(hole !== undefined, (v) => setHole(v ? DOUGHNUT_HOLE : undefined))));
-      out.push(row('Angle of First Slice', numberBox(sliceAngle(c.firstSlice), (v) => this.patch((x) => clean({ ...x, firstSlice: sliceAngle(v) || undefined }), 'Angle of First Slice'), '0', '°', 1)));
+      // (past a whole turn, and turned the other way, it is the same angle from 0 to 359)
+      const turnTo = (v = 0): false | void => {
+        const firstSlice = sliceAngle(((v % 360) + 360) % 360) || undefined;
+        return firstSlice === this.chart?.firstSlice ? false : this.patch((x) => clean({ ...x, firstSlice }), 'Angle of First Slice');
+      };
+      out.push(row('Angle of First Slice', numberBox(sliceAngle(c.firstSlice), turnTo, '0', '°')));
       if (hole !== undefined) out.push(row('Doughnut Hole Size', numberBox(hole, (v) => setHole(holeSize(v ?? DOUGHNUT_HOLE)), String(DOUGHNUT_HOLE), '%', 1)));
     }
     if (c.kind === 'radar') out.push(row('Filled', check(!!c.filled, (v) => this.patch((x) => clean({ ...x, filled: v || undefined }), 'Filled Radar'), 'Shapes filled in')));

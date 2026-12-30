@@ -1220,10 +1220,12 @@ const NOT_SCOPE_SENTENCE = /\b(?:without|controls?|scale[ds]?|scale-up|mmol|gram
 /** Brackets left open at the end of a piece, and their end soon after it with no value before it: "(Dr. | J. Example)", "(Example et al. | Tetrahedron)". */
 const LEFT_OPEN = /\([^()%]*$/, SOON_CLOSED = /^[^()%]*\)/;
 /** A title, an initial or another short word that a point shortens, before that point: "(Prof. Dr", "(J", "J. Am", "et al"; not the end of a sentence in brackets, "(3a was obtained in 90% yield", "(See SI". */
-const SHORTENED = /(?:^|[^A-Za-z\d])(?:[A-Z][a-z]{0,5}|al|cf|e\.\s?g|i\.\s?e|refs?|no|vs|figs?|eqs?|vol|pp?|eds?)$/;
+const SHORTENED = /(?:^|[^A-Za-z\d])(?:[A-Z][a-z]{0,5}|al|cf|etc|approx|ca|[eE]\.\s?g|[iI]\.\s?e|refs?|no|vs|figs?|eqs?|vol|pp?|eds?)$/;
 
 /** The end of a sentence that gave a yield, ee, er or dr. */
-const ENDS_RESULT = /(?:%|[\d\s](?:ee|er|dr|e\.[er]|d\.r|yield))$/;
+const ENDS_RESULT = /(?:%|[\d\s](?:ee|er|dr|e\.[er]|d\.r|yield)|\d\s?:\s?\d{1,3})(?:\s?\([^()]{0,40}\))?$/;
+/** A compound's number, or more of them, and a verb: the start of a sentence of its own. */
+const STARTS_RESULT = /^\d{1,3}[a-z]{1,2}(?:(?:, and|,| and) \d{1,3}[a-z]{1,2}){0,6} (?:was|were|is|are|gave|had|has|showed|formed|could|afforded|furnished|provided)\b/;
 /** A text's sentences, and the parts of one after a semicolon. A point inside short brackets ("(Dr. Example)") ends none. */
 function sentencesOf(t: string): string[] {
   const out: string[] = [];
@@ -1232,7 +1234,7 @@ function sentencesOf(t: string): string[] {
     const next = m.index + m[0].length;
     // (a compound's number starts a sentence after one with such brackets; elsewhere it isn't known to, "cf. 3b")
     // (and after a result, "… 94% ee. 3b was …")
-    if (/\d/.test(t[next]) && !inBrackets && !(ENDS_RESULT.test(t.slice(Math.max(from, m.index - 12), m.index)) && /^\d{1,3}[a-z] (?:was|is|gave|had|formed|could)\b/.test(t.slice(next, next + 14)))) continue;
+    if (/\d/.test(t[next]) && !inBrackets && !(ENDS_RESULT.test(t.slice(Math.max(from, m.index - 60), m.index)) && STARTS_RESULT.test(t.slice(next, next + 80)))) continue;
     if (m[1] === '.' && SHORTENED.test(t.slice(Math.max(from, m.index - 8), m.index)) && LEFT_OPEN.test(t.slice(Math.max(from, m.index - 60), m.index)) && SOON_CLOSED.test(t.slice(next, next + 60))) { inBrackets = true; continue; }
     out.push(t.slice(from, m.index + 1));
     from = next;

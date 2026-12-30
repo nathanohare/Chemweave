@@ -22,6 +22,7 @@ import { SiProject, valuesOf } from '../src/si/project';
 import { sentenceRecords, parseValues } from '../src/si/ms-parse';
 import { parseCompound, parseDr, parseEe } from '../src/si/si-import';
 import { chartData, chartFromRange } from '../src/sheet/chart';
+import { wrapWords } from '../src/sheet/numfmt';
 import { Workbook } from '../src/sheet/workbook';
 import { layoutText } from '../src/text/layout';
 import { rig, stubBrowser } from './review-batch12-harness';
@@ -61,13 +62,11 @@ describe('a pie chart', () => {
     r.mode.view.pickChart(chart.id);
     const box = (r.mode as unknown as { charts: { panel(c: typeof chart): HTMLElement[] } }).charts.panel(r.wb.sheet.charts[0])
       .flatMap((el) => [el, ...el.querySelectorAll('label')]).find((el) => el.textContent!.includes('Angle of First Slice'))!.querySelector('input')!;
-    box.value = '450';
-    box.dispatchEvent(new Event('change'));
-    // (past a whole turn there is none)
-    expect(r.wb.sheet.charts[0].firstSlice).toBeUndefined();
-    box.value = '45';
-    box.dispatchEvent(new Event('change'));
-    expect(r.wb.sheet.charts[0].firstSlice).toBe(45);
+    const typed = (v: string) => { box.value = v; box.dispatchEvent(new Event('change')); return r.wb.sheet.charts[0].firstSlice; };
+    expect(['45', '-90', '450'].map(typed)).toEqual([45, 270, 90]);
+    expect(typed('0')).toBeUndefined();
+    typed('360');
+    expect(box.value).toBe('0');
   });
 });
 
@@ -79,6 +78,9 @@ describe('the names of an SD file', () => {
     expect(got.map((r) => r.name)).toEqual([long, '3b']);
     expect(got.map((r) => r.fields)).toEqual(['> <Yield>\n85', '> <Yield>\n80']);
   });
+  it('leave the item after it, where no blank line stands between them', () => {
+    expect(sdRecords(record(long.slice(0, 80), `> <Full Name>\n${long}\n> <Yield>\n85\n\n`))[0].fields).toContain('> <Yield>\n85');
+  });
   it('are left as they are beside another program’s item of that name', () => {
     const got = sdRecords(record('3a', '> <Full Name>\nExample compound\n\n'));
     expect(got).toMatchObject([{ name: '3a', fields: '> <Full Name>\nExample compound' }]);
@@ -87,16 +89,22 @@ describe('the names of an SD file', () => {
 
 describe('an ee, er or dr', () => {
   it('is read after its method in brackets', () => {
-    for (const t of ['ee (HPLC), 94%', 'ee [HPLC] 94%', 'ee (chiral HPLC), 94% ee']) expect([t, parseValues(t).ee, parseEe(t).value]).toEqual([t, '94', '94% ee']);
+    for (const t of ['ee (HPLC), 94%', 'ee [HPLC] 94%', 'ee [HPLC]: 94%', 'ee (HPLC), 94% (major)', 'ee (HPLC), 94% after recrystallization', 'ee (chiral HPLC), 94% ee']) expect([t, parseValues(t).ee, parseEe(t).value]).toEqual([t, '94', '94% ee']);
     for (const t of ['er (HPLC),97:3', 'er (HPLC)-97:3', 'er (HPLC); 97:3', 'er [HPLC] 97:3']) expect([t, parseValues(t).er, parseEe(t).value]).toEqual([t, '97:3', '97:3 er']);
     for (const t of ['dr (NMR), 10:1', 'dr [NMR] 10:1', 'd.r. (1H NMR), 10:1']) expect([t, parseValues(t).dr, parseDr(t).value]).toEqual([t, '10:1', '10:1']);
     expect(parseValues('rr (NMR), 10:1').rr).toBe('10:1');
+    expect(parseDr('dr (NMR), 10:1 (crude)').method).toBe('NMR, crude');
     expect(parseDr('d.r. (1H NMR), 10:1').method).toBe('1H NMR');
     const c = imported('White solid. er [HPLC] 97:3. dr [NMR] 10:1. mp 101-103 °C.');
     expect(c.values).toMatchObject({ ee: { value: '97:3 er', method: 'HPLC' }, dr: { value: '10:1', method: 'NMR' } });
     expect(c.unrecognised).toEqual([]);
   });
+  it('that differs from the one before it leaves its text to see', () => {
+    for (const t of ['ee (HPLC), 97%; ee (HPLC), 80%.', 'er (HPLC), 97:3, er = 80:20.']) expect(imported(`White solid. ${t}`).unrecognised).toEqual([t]);
+  });
   it('is not taken from what is another value', () => {
+    expect(parseEe('the er (GC), 12:30 h later').value).toBeUndefined();
+    expect(parseEe('Er (NMR), 1:1').value).toBeUndefined();
     expect(parseValues('ee (HPLC), 85% yield')).toEqual({ yield: '85' });
     expect(parseEe('ee (HPLC), 85% yield').value).toBeUndefined();
     expect(parseEe('ee (HPLC) – 94%').value).toBeUndefined();
@@ -104,7 +112,8 @@ describe('an ee, er or dr', () => {
     expect(parseValues('10:1 dr (NMR), 97:3 er')).toMatchObject({ er: '97:3', dr: '10:1' });
   });
   it('is not the ratio of an eluent', () => {
-    expect(parseValues('er (HPLC) 90:10 hexanes/iPrOH').er).toBeUndefined();
+    for (const t of ['er (HPLC) 90:10 hexanes/iPrOH', 'er (HPLC): 90:10 hexanes/iPrOH', 'er (HPLC) 90:10 (heptane/EtOH)', 'er (HPLC) 90:10 scCO2/MeOH']) expect([t, parseValues(t).er, imported(`White solid. ${t}.`).values.ee]).toEqual([t, undefined, undefined]);
+    for (const t of ['er (HPLC) 97:3 THF adduct', 'er (HPLC) 97:3']) expect([t, parseValues(t).er, imported(`White solid. ${t}.`).values.ee]).toMatchObject([t, '97:3', { value: '97:3 er' }]);
     expect(parseValues('er (HPLC) 97:3, hexanes/iPrOH 90:10').er).toBe('97:3');
   });
 });
@@ -112,6 +121,8 @@ describe('an ee, er or dr', () => {
 describe('sentences', () => {
   it('that each start with a compound’s number are read one by one', () => {
     expect(sentenceRecords('3a was obtained in 85% yield and 94% ee. 3b was obtained in 80% yield.')).toMatchObject([{ ids: ['3a'], yield: '85', ee: '94' }, { ids: ['3b'], yield: '80' }]);
+    expect(sentenceRecords('3a gave 94% ee (HPLC). 3b afforded 80% ee.')).toMatchObject([{ ids: ['3a'], ee: '94' }, { ids: ['3b'], ee: '80' }]);
+    expect(sentenceRecords('3a was obtained in 85% yield. 3b and 3c were obtained in 80% yield.')).toMatchObject([{ ids: ['3a'], yield: '85' }]);
     // (the point of a shortened word ends none)
     expect(sentenceRecords('As in ref. 3b was used, 3a had 94% ee.')).toMatchObject([{ ids: ['3a'], ee: '94' }]);
   });
@@ -138,7 +149,7 @@ describe('a word too long for its line', () => {
     for (const one of ['\u1112\u1161\u11ab', '\u0915\u094d\u0937']) {
       const got = lines(one);
       expect(got.length).toBeGreaterThan(3);
-      for (const l of got) expect([l, l.length % 3]).toEqual([l, 0]);
+      for (const l of [...got, ...wrapWords(one.repeat(12), 50, (t) => 10 * t.length, true)]) expect([l, l.length % 3]).toEqual([l, 0]);
     }
   });
 });
@@ -167,7 +178,7 @@ describe('the check of the number of carbons', () => {
       return allWarnings(p, c, p.idReport(), molFacts(RDKit, mol)!).filter((w) => /signals/.test(w.message)).length;
     };
     expect(said('13C')).toBe(1);
-    expect(said('13C (1H decoupled)')).toBe(1);
+    for (const n of ['13C (1H decoupled)', '13C (101 MHz, 1H decoupled)', '13C [broadband 1H-decoupled]']) expect([n, said(n)]).toEqual([n, 1]);
     expect(said('1H-13C HSQC')).toBe(0);
   });
 });

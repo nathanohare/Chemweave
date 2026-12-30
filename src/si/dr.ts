@@ -133,16 +133,20 @@ export function unclearRatios(text: string): string {
 const OTHER_NEXT = /^\s?(?:(?:\(?v\/v\)?|(?:inseparable\s)?mixture\sof|of)\s){0,2}(?:(?:amide\s|carbamate\s)?(?:rotamer|rotational|conform|tautomer|regioisomer)|E\s?\/\s?Z|Z\s?\/\s?E|(?:cis|trans|syn|anti|endo|exo)\s?[/:]|[\w-]{0,8}(?:hex|hept|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|MeCN|acetonitrile|CH3CN|CH2Cl2|DCM|MTBE|TBME|CO2|water|H2O|THF|dioxane|acetone|toluene|CHCl3|Et2O|\bether|petrol|PE\s?[/:]\s?EA|solvent|eluent))/i;
 /** Words in brackets after a label that say no method: the eluent, whose ratio may come next, "er (hexanes) 90:10". */
 const NOT_HOW = String.raw`[^()[\]]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent)`;
+/** A solvent pair after a ratio, which makes it the eluent's: "90:10 hexanes/iPrOH", "90:10 (scCO2/MeOH)". */
+const ELUENT_PAIR = /^\s?(?:v\/v\s?)?[([]?\s?[\w-]{0,8}(?:hexanes?|heptanes?|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|MeCN|acetonitrile|CO2|MTBE|water|H2O)\s?[/:–-]\s?[A-Za-z]/i;
 /** What may stand between an er's label and its ratio: how it was measured or which way round it is, in brackets (not Er(III)'s charge), with a comma or a dash after a method or none; "=", ":", "of", "was" or "is"; and an opened bracket with "S/R =" in it. */
 const HOW_IN = (not: string): string => String.raw`(?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?[)\]])(?!${NOT_HOW})[^${not}\d\/:]{1,24})`;
 const HOW = String.raw`(?:\(${HOW_IN('()')}\)|\[${HOW_IN(String.raw`()[\]`)}\])`;
 /** Brackets that name a method, which may have a comma or a dash after them, "er (HPLC), 97:3"; not "er (crude), 80:20". */
 const BY_METHOD = String.raw`(?=[([][^()[\]]{0,20}(?:HPLC|UPLC|SFC|GC|NMR)(?![A-Za-z]))`;
-export const ER_GAP = String.raw`\s?(?:(?:${BY_METHOD}${HOW}\s?[,–—-]\s|${HOW}\s?)(?!\s?[([]?\s?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?(?:[:\/]|to)\s?\d{1,3}(?:[.,]\d{1,3})?${OTHER_NEXT.source.replace('^', '')}))?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?`;
+export const ER_GAP = String.raw`\s?(?:(?:${BY_METHOD}${HOW}\s?[,–—-]\s(?!\s?[([]?\s?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?(?:[:\/]|to)\s?\d{1,3}(?:[.,]\d{1,3})?${OTHER_NEXT.source.replace('^', '')})|${HOW}(?!\s?(?:[=:]\s?)?\s?[([]?\s?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?(?:[:\/]|to)\s?\d{1,3}(?:[.,]\d{1,3})?${ELUENT_PAIR.source.replace('^', '')}))\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?`;
 /** A label with the method that gave its value in brackets before the value: "ee (HPLC), 94%", "dr [1H NMR] 10:1", "er (HPLC); 97:3". */
-const METHOD_ASIDE = /(^|[^A-Za-z])((?:ee|er|dr|rr|[edr]\.\s?r\.?|e\.\s?e\.?)(?![A-Za-z]))(\.?\s?(?:\((?=[^()[\]%:\/]{0,40}(?:HPLC|UPLC|SFC|GC|NMR)(?![A-Za-z]))[^()[\]%:\/]{1,60}\)\s?[,;–—-]|\[(?=[^()[\]%:\/]{0,40}(?:HPLC|UPLC|SFC|GC|NMR)(?![A-Za-z]))[^()[\]%:\/]{1,60}\]\s?[,;–—-]?)\s?)(?=([<>≥≤]?\s?(?:\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?(\s?%)))(?![\d:]))/gi;
-/** What may come after an ee whose label stands so far before it: the end, or the ee again; not "ee (HPLC), 85% yield". */
-const EE_ENDS = /^\s?(?:$|[.,;)\]]|e\.?\s?e(?![A-Za-z]))/i;
+const METHOD_ASIDE = /(^|[^A-Za-z])((?:ee|er|dr|rr|[edr]\.\s?r\.?|e\.\s?e\.?)(?![A-Za-z]))(\.?\s?(?:\((?=[^()[\]%:\/]{0,40}(?:HPLC|UPLC|SFC|GC|NMR)(?![A-Za-z]))[^()[\]%:\/]{1,60}\)\s?[,;–—-]|\[(?=[^()[\]%:\/]{0,40}(?:HPLC|UPLC|SFC|GC|NMR)(?![A-Za-z]))[^()[\]%:\/]{1,60}\]\s?[,;:–—-]?)\s?)(?=([<>≥≤]?\s?(?:\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?(\s?%)))(?![\d:]))/gi;
+/** What may come after an ee whose label stands so far before it: the end, brackets, the next words, or the ee again; not "ee (HPLC), 85% yield". */
+const EE_ENDS = /^\s?(?:$|[.,;()[\]]|e\.?\s?e(?![A-Za-z])|(?:and|after|before|for|with)(?![\w-]))/i;
+/** The time of a day after a ratio: "12:30 h". */
+const CLOCK = /^\s?(?:h|hr|hrs|a\.?m|p\.?m)(?![A-Za-z])/i;
 /** A ratio that ends right here: the label after it is its own. */
 const HAS_RATIO = /\d\s?:\s?\d{1,3}(?:\.\d{1,3})?[)\]]?\s?$/;
 /**
@@ -152,7 +156,7 @@ const HAS_RATIO = /\d\s?:\s?\d{1,3}(?:\.\d{1,3})?[)\]]?\s?$/;
  */
 export const methodAside = (text: string): string => text.replace(METHOD_ASIDE, (all: string, before: string, label: string, aside: string, value: string, percent: string | undefined, at: number) => {
   const from = at + all.length, next = text.slice(from + value.length, from + value.length + 60), isEe = /^e\.?\s?e/i.test(label);
-  if (!!percent !== isEe || (percent ? !EE_ENDS.test(next) || /[–—-]\s?$/.test(aside) : OTHER_NEXT.test(next))) return all;
+  if (!!percent !== isEe || (percent ? !EE_ENDS.test(next) || /[–—-]\s?$/.test(aside) : OTHER_NEXT.test(next) || CLOCK.test(next) || label === 'Er')) return all;
   if (!percent && (HAS_RATIO.test(text.slice(Math.max(0, at - 12), at + before.length)) || !ratioAfterIsOwn(`dr ${text.slice(from, from + 200)}`, 2))) return all;
   return `${before}${label}=${' '.repeat(aside.length - 1)}`;
 });
@@ -336,7 +340,7 @@ export function plainRatios(textIn: string): string {
     return !!own && !LABEL_LAST.test(own[1].replace(/[([]\s?$/, ''));
   };
   return text
-    .replace(HOW_FIRST, (m, label: string, how: string | undefined, ratio: string, at: number, all: string) => ((how && NOT_NOW.test(how)) || valued(all, at, label) || LABEL_NEXT.test(all.slice(at + m.length, at + m.length + 12)) ? m : put(m, label, ratio, how ? ` ${how}` : '')))
+    .replace(HOW_FIRST, (m, label: string, how: string | undefined, ratio: string, at: number, all: string) => ((how && (NOT_NOW.test(how) || ELUENT_PAIR.test(all.slice(at + m.length, at + m.length + 60)))) || valued(all, at, label) || LABEL_NEXT.test(all.slice(at + m.length, at + m.length + 12)) ? m : put(m, label, ratio, how ? ` ${how}` : '')))
     .replace(IN_BRACKETS, (m, label: string, order: string | undefined, ratio: string, more: string | undefined, by: string | undefined, at: number, all: string) => {
       const rest = (more ?? by ?? '').trim();
       if (valued(all, at, label) || NOT_NOW.test(rest) || /\d\s?:\s?\d/.test(rest)) return m;

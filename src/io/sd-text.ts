@@ -44,7 +44,8 @@ const FULL_TITLE = /^Full Name(?: \(\d{1,4}\))?$/;
 
 /** The item of these records (each with its title and its data items) that holds the names cut to fit their title lines, whole, as fullTitle named it; undefined where none does. */
 export function fullTitleTag(records: readonly { title: string; data: readonly [string, string][] }[]): string | undefined {
-  const isWhole = (v: string, title: string) => title !== '' && titleCut(v) && sdTitle(v).trim() === title;
+  // (one line: a value of more has the next item in it, where the blank line between them is missing)
+  const isWhole = (v: string, title: string) => title !== '' && !v.includes('\n') && titleCut(v) && sdTitle(v).trim() === title;
   const tags = new Set(records.flatMap((r) => r.data.map(([k]) => k).filter((k) => FULL_TITLE.test(k))));
   // (of several, the last by number: fullTitle passes the names that columns have)
   const number = (t: string) => Number(/\((\d+)\)$/.exec(t)?.[1] ?? 1);
