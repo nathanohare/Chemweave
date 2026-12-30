@@ -16,7 +16,7 @@ import { resolve, standsBeside, usedAtoms, MappingError, type Mapping } from '..
 import { TurnError } from '../morph/rotate';
 import { configOf, flatFit, keptText, MOST_ZIPPED, solidTurn, tooBig } from '../morph/clip';
 import { encodeGif } from '../morph/gif';
-import { SchemeClip, DEFAULT_CHANGE_COLORS } from '../morph/scheme-clip';
+import { SchemeClip, DEFAULT_CHANGE_COLORS, newReagents } from '../morph/scheme-clip';
 import { Renderer } from '../render/renderer';
 import { cssFamily } from '../text/layout';
 import { addInfo, infoIcon, withInfo } from './info-tip';
@@ -456,8 +456,9 @@ export class AnimateDialog {
     this.stepsList.replaceChildren();
     const n = (k: string) => this.nums.get(Number(k)) ?? k;
     const bondText = (l: [string, string][]) => (l.length ? l.map(([a, b]) => `${n(a)}–${n(b)}`).join(', ') : 'none');
+    const came = newReagents(this.hooks.doc(), this.plan, this.steps);
     this.steps.forEach((s, i) => {
-      const sm = stepSummary(s);
+      const sm = stepSummary(s, came[i]);
       const row = el('div', 'animate-step');
       const head = el('div', 'animate-step-head');
       const title = el('strong', undefined, (this.steps.length > 1 ? `Step ${i + 1}` : 'The step') + (s.kind === 'turn' ? ' (rotation)' : s.kind === 'next' ? ' (next reaction)' : ''));
@@ -606,7 +607,14 @@ export class AnimateDialog {
     /** What is wrong with the pairing, in words; null for a fault that is not the pairing's. */
     const problem = (e: unknown): string | null =>
       e instanceof MappingError ? e.message : e instanceof TurnError ? unmeasured(e.message, !!m.pairs?.length) : null;
+    /** What the pairing as it is now does, with a new reagent's own bonds left out as in the animation. */
+    let did: ReturnType<typeof stepSummary> | null = null;
+    const paired = () => {
+      const now: Step = { ...base, B, map, opt };
+      return did ??= stepSummary(now, newReagents(this.hooks.doc(), this.plan, this.steps.map((s, j) => (j === i ? now : s)))[i]);
+    };
     const refresh = () => {
+      did = null;
       err.textContent = '';
       try {
         const got = measure(current());
@@ -618,7 +626,7 @@ export class AnimateDialog {
         if (say === null) throw e;
         err.textContent = say;
       }
-      const sm = stepSummary({ ...base, B, map, opt });
+      const sm = paired();
       const n = (k: string) => nn(Number(k));
       const bt = (l: [string, string][]) => (l.length ? l.map(([a, b]) => `${n(a)}–${n(b)}`).join(', ') : 'none');
       facts.textContent = `${sm.paired} of ${sm.startAtoms} atoms paired (${m.pairs?.length ?? 0} by you). Breaking: ${bt(sm.breaking)}. Forming: ${bt(sm.forming)}.${piText(sm, n)}`;
@@ -629,7 +637,7 @@ export class AnimateDialog {
     const views = { A: { c: cA, box: null as Rect | null, k: 1, ox: 0, oy: 0 }, B: { c: cB, box: null as Rect | null, k: 1, ox: 0, oy: 0 } };
     const draw = () => {
       const breaking = new Set<string>(), forming = new Set<string>();
-      const sm = stepSummary({ ...base, B, map, opt });
+      const sm = paired();
       for (const [a, b] of sm.breaking) breaking.add(A.bondBetween(a, b) ?? '');
       for (const [a, b] of sm.forming) forming.add(B.bondBetween(a, b) ?? '');
       const unA = new Set(sm.unpairedStart), unB = new Set(sm.unpairedProduct);

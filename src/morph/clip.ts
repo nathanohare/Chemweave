@@ -769,8 +769,8 @@ export function tooBig(w: number, h: number): string | null {
 export const keptText = (s: Pick<Step, 'error' | 'keptExact'>): string =>
   `${s.error} The rest of the saved pairing is kept, and ${s.keptExact ? 'the other atoms stay unpaired' : 'the other atoms are paired automatically'}.`;
 
-/** What each step does (for the pairing editor and the tests). */
-export const stepSummary = (s: Step): StepSummary => summary(s.A, s.B, s.map, s.opt.kekule?.[0]);
+/** What each step does (for the pairing editor and the tests). `came`: the atoms that come in with it as a new reagent (scheme-clip.ts, newReagents). */
+export const stepSummary = (s: Step, came: readonly number[] = []): StepSummary => summary(s.A, s.B, s.map, s.opt.kekule?.[0], new Set(came.map(String)));
 
 export class Clip {
   readonly frames: [number, number][];

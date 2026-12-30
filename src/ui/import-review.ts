@@ -54,6 +54,8 @@ interface Row {
   gen: number;
   /** The newest reading or typed correction that has finished (or failed): when it is below `gen`, one is still running and the row's result is the older one. */
   settled?: number;
+  /** The picture's own reading, once asked for (not after it failed). */
+  first?: Promise<ReadResult>;
   /** A SMILES was typed for it: the background reading leaves it alone. */
   typed?: boolean;
   /** The reading asked for with the row's own button, while it runs: the background reading waits for it rather than taking its place. */
@@ -322,6 +324,12 @@ export function openReview(o: ReviewOptions): void {
     count();
   }
 
+  /** The picture's own reading, asked for once: again while it is still coming (a correction typed and cleared meanwhile) it is the same one, and only a failed one is started afresh. */
+  function firstRead(row: Row): Promise<ReadResult> {
+    row.first ??= unpacked(row.found.pixels).then(o.read).catch((e) => { row.first = undefined; throw e; });
+    return row.first;
+  }
+
   async function readRow(row: Row, read: (p: Pixels) => Promise<ReadResult>): Promise<void> {
     row.out.textContent = 'Reading…';
     if (row.aiButton) row.aiButton.disabled = true;
@@ -334,7 +342,7 @@ export function openReview(o: ReviewOptions): void {
     const gen = ++row.gen;
     count();
     try {
-      const r = await read(await unpacked(row.found.pixels));
+      const r = await (read === o.read ? firstRead(row) : unpacked(row.found.pixels).then(read));
       if (!closed && row.gen === gen) {
         // (a box emptied while it was read holds no typing to keep: it takes the new reading's SMILES)
         const blank = !row.smiles.value.trim();

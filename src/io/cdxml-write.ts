@@ -59,7 +59,7 @@ import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelS
 import { TABLE_TAG, TABLE_PART_TAG, cellLabelText, cellPageBox, gridOf, isTableGroup, savedBorders, tableMarks, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { chargeShown } from '../chem/pins';
-import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
+import { repeatGroups, repeatCount, repeatLabelPlace, withoutStrays } from '../chem/polymer';
 import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
 import { newmanForFile } from '../design/newman';
 import { bondWidths, cleanAnswers, docMapLook, labelBold, type DocStyle } from '../style';
@@ -2147,7 +2147,8 @@ class CdxmlWriter {
     const ours = (g: Element) => ['SRU', 'MultipleGroup'].includes(g.getAttribute('BracketUsage') ?? '');
     const old = [...this.page.getElementsByTagName('bracketedgroup')].filter(ours);
     const elId = (kind: Kind, id: number, names: string[]) => this.source(kind, id, names)?.getAttribute('id') ?? String(id);
-    const made = repeatGroups(this.doc).filter((g) => g.inner.length).map((g) => {
+    const groups = repeatGroups(this.doc).filter((g) => g.inner.length);
+    const made = withoutStrays(this.doc, groups).map((g) => {
       // (a count of 0, which no Multiple Group has, is kept as the label it is)
       const count = g.count || null;
       const e = this.el('bracketedgroup', {
@@ -2164,19 +2165,23 @@ class CdxmlWriter {
       });
       return e;
     });
+    const objects = (e: Element) => (e.getAttribute('BracketedObjectIDs') ?? '').trim().split(/\s+/).sort().join(' ');
     // the same groups as before: leave the file as it was. Compared in any order (ChemDraw often
     // lists the closing bracket first), with the bonds crossing the brackets taken together, and a
     // file's group that lists only some of the crossing bonds counted as the same
-    const attrs = (e: Element) => [e.getAttribute('BracketUsage'), e.getAttribute('SRULabel'), e.getAttribute('RepeatCount'),
-      (e.getAttribute('BracketedObjectIDs') ?? '').trim().split(/\s+/).sort().join(' ')].join('|');
+    // (with a hydrogen that is bonded to nothing or a hydrogen bond listed too, which is no part of the group: that says the same)
+    const extra = made.map((e, i) => ({ e, ids: new Set(groups[i].inner.map((id) => this.nodeId(id))), bonds: groups[i].crossing.map((c) => `${elId('b', c.bond, ['b'])}:${this.nodeId(c.inner)}`) }));
+    const attrs = (e: Element, m?: Element) => {
+      const all = m && extra.find((x) => x.e === m)!.ids, own = new Set(m ? objects(m).split(' ') : []);
+      return [e.getAttribute('BracketUsage'), e.getAttribute('SRULabel'), e.getAttribute('RepeatCount'), objects(e).split(' ').filter((id) => own.has(id) || !all?.has(id)).join(' ')].join('|');
+    };
     const graphics = (e: Element) => [...e.getElementsByTagName('bracketattachment')].map((x) => x.getAttribute('GraphicID')).sort().join(' ');
     const crossings = (e: Element) => new Set([...e.getElementsByTagName('crossingbond')].map((x) => `${x.getAttribute('BondID')}:${x.getAttribute('InnerAtomID')}`));
-    const same = (o: Element, m: Element) => attrs(o) === attrs(m) && graphics(o) === graphics(m) && [...crossings(o)].every((c) => crossings(m).has(c));
+    const same = (o: Element, m: Element) => attrs(o, m) === attrs(m) && graphics(o) === graphics(m) && [...crossings(o)].every((c) => crossings(m).has(c) || extra.find((x) => x.e === m)!.bonds.includes(c));
     const left = [...made];
     if (old.length === made.length && old.every((o) => { const i = left.findIndex((m) => same(o, m)); if (i < 0) return false; left.splice(i, 1); return true; })) return;
     // (what ChemDraw keeps on a group that isn't edited here, its head-to-tail or head-to-head pattern
     // and flip type, carried over from the file's group with the same brackets or the same atoms)
-    const objects = (e: Element) => (e.getAttribute('BracketedObjectIDs') ?? '').trim().split(/\s+/).sort().join(' ');
     const sharesGraphic = (o: Element, m: Element) => { const g = new Set(graphics(o).split(' ').filter(Boolean)); return graphics(m).split(' ').some((x) => g.has(x)); };
     // (a file's group with the same atoms first; one sharing a bracket only while it also shares an
     // atom, so a bracket moved onto another chain doesn't take its old group's pattern there; each
