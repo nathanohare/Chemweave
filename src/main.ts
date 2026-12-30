@@ -158,7 +158,7 @@ import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
-import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
+import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, stillWritten, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
 import { pageFills, Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, firstSlideNumber } from './deck/deck';
@@ -15447,6 +15447,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       return false;
     }
     const written = st.lastWrite = {};
+    st.silentAt = undefined;
     st.autoPaused = st.untilSaved = false;
     // (a read-only project's copy is the person's own: this tab stays as it is)
     // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
@@ -15469,17 +15470,15 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       // (the tab keeps the project's title when one was typed; one still showing the file's name follows it)
       if (tab.name === st.name) tab.name = name;
       st.ref = ref;
-      st.silentAt = undefined;
       st.name = name;
       tab.ref = ref;
       p.fileName = name;
       if (ref.kind === 'handle' && canKeepHandles()) void keepHandle(ref.handle, recentFiles).then(rememberFile, () => {});
     }
-    const stamped = stampOf(ref);
     let isLate = false;
-    st.stamp = await inTime(stamped, ANSWER_MS, '').catch(() => { isLate = true; return null; });
-    // (a drive that answers later still says what this save wrote, as long as the file is the size written: without it the next save asks whether the file was changed, and AutoSave stops)
-    if (isLate) void stamped.then((s) => { if (s && s.size === data.length && st.ref === ref && !st.stamp && st.lastWrite === written) st.stamp = s; }).catch(() => {});
+    st.stamp = await inTime(stampOf(ref), ANSWER_MS, '').catch(() => { isLate = true; return null; });
+    // (a drive that answers later is asked whether the file is still what this save wrote: without that the next save asks whether it was changed, and AutoSave stops)
+    if (isLate && ref.kind === 'handle') void stillWritten(ref.handle, data).then((s) => { if (s && st.ref === ref && !st.stamp && st.lastWrite === written) st.stamp = s; }, () => {});
     tab.savedAt = Date.now();
     tab.savedHow = how;
     if (!all) siNotAll(p, st, name, how);

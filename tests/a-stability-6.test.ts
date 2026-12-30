@@ -18,16 +18,20 @@ import { AutoSaveClock } from '../src/keep/autosave';
 import { ANSWER_MS, inTime, within } from '../src/keep/store';
 import { saveFileDialog, CHEMSI } from '../src/io/files';
 import { Doc } from '../src/model';
+import { ChangedOutsideError } from '../src/si/project';
+import { frontSrc } from '../src/si/source-map';
+import type { SiMode } from '../src/ui/si-mode';
 import { isStuck, onDrive, siSlowNote, unlessStuck } from '../src/si/closing';
-import { readWebStamp, webSavedOverCheck } from '../src/ui/shell-guards';
+import { readWebStamp, stillWritten, webSavedOverCheck } from '../src/ui/shell-guards';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
+import { makeMode, openProject, show, tabOf } from './review-batch06-helpers';
 
 afterEach(() => { vi.useRealTimers(); picked.length = shown.length = starts.length = 0; });
 const main = readFileSync('src/main.ts', 'utf8');
 const js = (code: string) => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 describe('an SI project in the browser whose drive stops answering', () => {
-  function browser(stamped: () => Promise<unknown> = async () => ({ modified: 1, size: 2 })) {
+  function browser(stamped: () => Promise<unknown> = async () => ({ modified: 1, size: 2 }), later: () => Promise<unknown> = never) {
     let isAway = true, asked = 0, answer = (_: unknown) => {};
     const wrote: string[] = [], flashed: string[] = [];
     const handle = { name: 'Example.chemsi', getFile: () => { asked++; return isAway ? new Promise((r) => { answer = r; }) : Promise.resolve({ lastModified: 1, size: 2 }); } };
@@ -37,7 +41,7 @@ describe('an SI project in the browser whose drive stops answering', () => {
       counter: { saved: 0, changes: 1, get dirty() { return this.saved !== this.changes; } },
     };
     const deps: Record<string, unknown> = {
-      inTime, within, ANSWER_MS, unlessStuck, isStuck, onDrive, readWebStamp, webSavedOverCheck, siWebStates: new Map([[p, st]]), siWebSaveName: () => 'Example.chemsi', canSaveBack: () => true, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI,
+      inTime, within, ANSWER_MS, unlessStuck, isStuck, onDrive, readWebStamp, stillWritten: later, webSavedOverCheck, siWebStates: new Map([[p, st]]), siWebSaveName: () => 'Example.chemsi', canSaveBack: () => true, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI,
       stampOf: () => stamped(), ws: { discardChosen: () => false, noteChange: () => {} }, siTyped: async () => true, siNotAll: () => {}, siWebKept: async () => ({ remove: async () => {} }), canKeepHandles: () => false, renderTabs: () => {}, updateTitle: () => {},
       packWeb: async () => 'v1', writeFile: async (_: unknown, name: string) => { wrote.push(name); }, flash: (m: string) => { flashed.push(m); }, showError: async (m: string) => { flashed.push(m); }, webTooBig: async () => null,
     };
@@ -81,12 +85,11 @@ describe('an SI project in the browser whose drive stops answering', () => {
   it('is saved by AutoSave after a save whose file could not be looked at until later', async () => {
     vi.useFakeTimers();
     let answer = (_: unknown) => {};
-    const { save, tab, st, wrote, back } = browser(() => new Promise((r) => { answer = r; }));
+    const { save, tab, st, wrote, back } = browser(never, () => new Promise((r) => { answer = r; }));
     back();
     const first = save(tab, 'saved', false);
     await vi.advanceTimersByTimeAsync(ANSWER_MS + 100);
     expect([await first, st.stamp]).toEqual([true, null]);
-    // (the size of what was written)
     answer({ modified: 1, size: 2 });
     await vi.advanceTimersByTimeAsync(1);
     expect(st.stamp).toEqual({ modified: 1, size: 2 });
@@ -95,6 +98,12 @@ describe('an SI project in the browser whose drive stops answering', () => {
     await vi.advanceTimersByTimeAsync(ANSWER_MS + 100);
     expect(await auto).toBe(true);
     expect([wrote.length, st.autoPaused]).toEqual([2, false]);
+  });
+  it('is asked about when another program wrote as many bytes there since', async () => {
+    const of = (text: string) => new TextEncoder().encode(text), file = (text: string) => ({ getFile: async () => ({ lastModified: 7, size: text.length, arrayBuffer: async () => of(text).slice().buffer }) });
+    expect(await stillWritten(file('mine 1'), of('mine 1'))).toEqual({ modified: 7, size: 6 });
+    expect(await stillWritten(file('mine 2'), of('mine 1'))).toBeNull();
+    expect(await stillWritten(file('mine 12'), of('mine 1'))).toBeNull();
   });
   it('is copied for recovery while its save doesn’t end', () => {
     const at = main.indexOf('const siWebCopyClock'), end = main.indexOf('}, 2000);', at) + 9;
@@ -133,5 +142,37 @@ describe('the Save window', () => {
     expect(await got).toMatchObject({ ref: { kind: 'path', path: '/home/Copy.chemsi' } });
     expect(shown).toEqual([expect.stringMatching(/^Copy\.chemsi was not saved: the drive it is on isn’t answering\./)]);
     expect(starts).toEqual(['Example.chemsi', 'Copy.chemsi']);
+  });
+});
+
+describe('an SI project another program changed too', () => {
+  it('has its open question answered before another tab’s Save Changes is asked as Chemweave closes', async () => {
+    const ws = new Workspace(new Doc(), { leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {}, measure: () => 1, si: { asking: (t: unknown) => t === project, dirty: () => false, flush: async () => false, discarded: () => {} } } as unknown as WorkspaceHooks);
+    const project = ws.active;
+    project.mode = 'si';
+    ws.newDrawing();
+    ws.active.dirty = true;
+    expect(await ws.closeAll()).toBe(false);
+    expect([shown, ws.active === project]).toEqual([[], true]);
+  });
+  it('asks again after Cancel, also when it was saved once more while the question was open', async () => {
+    const { p } = await openProject(), mode = makeMode() as unknown as { asked: unknown; whose(p: unknown, e: unknown, mine: () => void, theirs: () => void): void };
+    const asking = vi.spyOn(p, 'asking'), e = new ChangedOutsideError('a.json', 'Changed.', null, new Map([['text', 'theirs']]), false, ['text']);
+    mode.asked = p;
+    mode.whose(p, e, () => {}, () => {});
+    // (what makes the next save of it be refused again)
+    expect(asking).toHaveBeenCalledWith(e);
+  });
+  for (const which of ['cover', 'general'] as const) it(`counts ${which === 'cover' ? 'Extra text' : 'General Information'} that could not be saved`, async () => {
+    const { p } = await openProject(), mode = makeMode() as SiMode;
+    show(mode, tabOf(p));
+    vi.spyOn(p, 'writeFrontText').mockRejectedValue(new Error('EBUSY'));
+    const front = (mode as unknown as { front: { boxes: { el: HTMLElement; commit(): void }[] } }).front, box = front.boxes.find((b) => b.el.dataset.src === frontSrc(which))!;
+    await vi.waitFor(() => expect(box.el.contentEditable).toBe('true'));
+    const before = p.refusals;
+    box.el.textContent = 'Typed just now';
+    box.el.dispatchEvent(new Event('input', { bubbles: true }));
+    box.commit();
+    await vi.waitFor(() => expect(p.refusals).toBeGreaterThan(before));
   });
 });

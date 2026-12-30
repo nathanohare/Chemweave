@@ -2045,6 +2045,9 @@ export class Workspace {
         let asked = false;
         for (const t of [...this.tabs]) {
           if (!t.dirty || t.windowOf || discard.includes(t)) continue;
+          // (a project's own question that is open already is answered first, with its tab in front, where its answer is saved)
+          const held = this.tabs.find((x) => x !== t && !discard.includes(x) && this.hooks.si?.asking?.(x));
+          if (held) { if (held !== this.active) this.activate(held); return false; }
           this.activate(t);
           const answer = await askSaveChanges(t.name);
           asked = true;
