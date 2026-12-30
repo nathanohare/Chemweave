@@ -82,7 +82,11 @@ fn files_in(dir: &Path) -> Result<Vec<(String, String)>, String> {
     for x in list {
         let x = x.map_err(unread)?;
         // (one that goes while the folder is read, or a link, is not one of these)
-        let Ok(m) = x.metadata() else { continue };
+        let m = match x.metadata() {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(unread(e)),
+        };
         if let (true, Ok(name)) = (m.is_file(), x.file_name().into_string()) {
             out.push((name, stamp(&m)));
         }

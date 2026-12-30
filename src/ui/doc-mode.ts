@@ -1741,6 +1741,10 @@ export class DocumentMode {
       ...(this.reading ? { readPage: this.readPage } : {}),
     } satisfies DocPlace;
     this.stopReading();
+    // (a drag under way ends with nothing done: its button may be let go over another document, whose objects have the same numbers)
+    if (this.dragging?.kind === 'offer') this.figureOffer.up();
+    this.dragging = null;
+    this.view.sketch = null;
     t.document.listener = () => {};
     clearTimeout(this.numbersTimer);
     this.numbersTimer = 0;
