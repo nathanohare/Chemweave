@@ -5791,6 +5791,12 @@ export class DocumentMode {
       this.floatOnPage(pageOfBox(lay, own), dragged ?? boxes);
       return;
     }
+    // (a group let go past the page's edge: moved back onto it as one, where the edge would stop each figure by itself and close the space between them)
+    // (not where no pages show: that would change their places on the printed page, unseen; nor ink, which may hang off the page)
+    if (own && others.length && dragged && !continuous(f.view.kind) && ![id, ...others].some((x) => isInkObject(f.t.objects[x]))) {
+      const back = this.onPageAt(lay, pageOfBox(lay, own), dragged);
+      if ((Math.abs(back.dx) > 0.01 || Math.abs(back.dy) > 0.01) && this.floatOnPage(pageOfBox(lay, own), dragged, true)) return;
+    }
     const members = [...others, id].flatMap((x) => {
       const fl = floatOf(f.t.objects[x]);
       const placed = boxes.find((b) => b.id === x);
