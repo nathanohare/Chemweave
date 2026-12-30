@@ -5,7 +5,7 @@
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cmtIds, cmtString } from './comments';
-import { ListCounter, cleanPara, onceEach, fitParas, lineGroups, listInfo, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { ListCounter, cleanPara, onceEach, fitParas, lineGroups, listInfo, paraCount, paraRange, paragraphMarks, splitParagraphs } from '../text/paragraphs';
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
 import { nextObjectId, objectOffsets, objectRun, ownParagraph, paraFromStyle, PARA_KEYS, styleOf, type DocObject, type DocText, type NamedStyle } from './document';
 import type { CellBlock } from './table-styles';
@@ -95,8 +95,7 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   const line = (p: number): ParaStyle => ({ soft: true, xe: paras[p].xe, ta: paras[p].ta });
   const cut = (r: TextRun[]) => rt.normalizeRuns(r).filter((x) => x.text);
   // (the line breaks kept in a cell keep their tracked change: rejecting one put in takes it out again)
-  const breaks: TextRun[] = [];
-  for (const r of t.runs) for (const ch of r.text) if (ch === '\n') breaks.push({ ...r, text: ch });
+  const breaks = paragraphMarks(t.runs).flatMap((r): TextRun[] => (r ? [{ ...r, text: '\n' }] : []));
   if (ch === '\n') {
     const cells = whole.map((ps): Cut => ({ runs: cut(ps.flatMap((p, i) => [...(i ? [breaks[p - 1]] : []), ...parts[p]])), ps: paras[ps[0]], more: ps.slice(1).map(line) }));
     const n = Math.max(1, Math.min(MAX_COLUMNS, Math.floor(opts.cols ?? 1) || 1));
