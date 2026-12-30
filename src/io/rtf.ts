@@ -2741,7 +2741,10 @@ class RtfReader {
     const first = parseRev(this.rows[0]?.rev);
     if (!first || !this.rows.every((r) => parseRev(r.rev)?.kind === first.kind)) return undefined;
     // (the mark on a row's end can be one left on from text before the table: the cells' text is marked too where the table is)
-    if (this.rows.some((row) => row.cells.some((c) => c.runs.some((r) => !r.rev && (r.obj !== undefined || r.text.trim()))))) return undefined;
+    // (a picture or a note with no mark says so only where no text is marked: files saved here before had none on them)
+    const inCells = this.rows.flatMap((row) => row.cells.flatMap((c) => c.runs));
+    const textMarked = inCells.some((r) => r.rev && r.obj === undefined && r.text.trim());
+    if (inCells.some((r) => !r.rev && (r.obj !== undefined ? !textMarked : r.text.trim()))) return undefined;
     // (a row another person put in or deleted keeps that person's mark on its text)
     // (a row put in and then deleted keeps its own mark too, for it goes when the deletion is rejected: the table's is then a row's that was there)
     const whole = this.rows.find((r) => !parseRev(r.rev)?.over)?.rev ?? this.rows[0].rev;
@@ -3623,6 +3626,12 @@ class RtfWriter {
     return (del ? '\\deleted' : '\\revised') + (a ? `\\revauth${del ? 'del' : ''}${a}` : '') + (when !== null ? `\\revdttm${del ? 'del' : ''}${when}` : '');
   }
 
+  /** A picture or a note in a table put in or deleted whole: the group round it says so, as its text's runs do (alone in a text one is accepted, acceptUnkept). */
+  private tracked(r: TextRun, body: string): string {
+    const words = body && this.revWords(r.rev);
+    return words ? `{${words}${body}}` : body;
+  }
+
   /** A paragraph's end (or a line break in it), put in or deleted with Track Changes on where `rev` says so. */
   private end(rev: string | undefined, word: 'par' | 'line' = 'par'): string {
     const words = this.revWords(rev);
@@ -3805,7 +3814,7 @@ class RtfWriter {
         const groups = lineGroups(ps);
         for (let k = 0; k < groups.length; k++) inner += (k ? this.end(ends[groups[k][0] - 1]) : '') + await this.lines(groups[k], paras, ps, at(groups[k][0]), at, ends, false, undefined, k ? '' : `{\\super${mark}} `);
       } finally { this.nested--; }
-      return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}${mark}}{\\footnote${o.end ? '\\ftnalt' : ''}${inner}}`;
+      return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}${mark}}${this.tracked(r, `{\\footnote${o.end ? '\\ftnalt' : ''}${inner}}`)}`;
     }
     if (o.kind === 'textbox') return await this.textBox(o, r);
     if (o.kind === 'picture') {
@@ -3815,7 +3824,7 @@ class RtfWriter {
       // (and drawn whole into its box, as on the page: a crop or settings left on it are not worked into the new picture)
       const shown = o.chart ? { ...o, ...chartPictureAs(o.chart, pw, ph, o.src) } : o;
       const got = await shownSrc(shown, this.deps);
-      return got === null ? '' : await this.picture(got.src, pw, ph, got.worked ? undefined : shown.px, shown.crop, turnOf(o));
+      return got === null ? '' : this.tracked(r, await this.picture(got.src, pw, ph, got.worked ? undefined : shown.px, shown.crop, turnOf(o)));
     }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o) && !emptyContents(o.contents)) this.deps.warn?.(TURN_PICTURE_NOTE);
@@ -3825,7 +3834,7 @@ class RtfWriter {
       try { pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame, { svg: false, emf: false }); } catch { pic = null; }
       // (a drawing with something in it whose picture can't be made: a light gray box in its place, and said so; a figure with nothing in it yet has nothing to show)
       if (!pic && !emptyContents(o.contents)) { this.deps.warn?.(PICTURE_STANDIN_FLAT_NOTE); pic = placeholderPicture(o.contents, o.frame); }
-      if (pic) return this.pictureBytes(pic.png, 'png', pic.w * pictureScale(o.scale), pic.h * pictureScale(o.scale));
+      if (pic) return this.tracked(r, await this.pictureBytes(pic.png, 'png', pic.w * pictureScale(o.scale), pic.h * pictureScale(o.scale)));
     }
     // (a figure with nothing in it yet: nothing to show and nothing left out, so no note)
     if (o.kind === 'drawing' && emptyContents(o.contents)) return '';
