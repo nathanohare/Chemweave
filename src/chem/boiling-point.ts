@@ -133,7 +133,8 @@ function raisedBefore(before: string): number | null {
   // ("10-12 Torr" alone is a range, "1.0×10-3 Torr" a power of ten)
   if (!m || (m[4] && !m[1])) return null;
   // (nor from inside a longer number)
-  if (m[1] && /[\d.,]$/.test(before.slice(-80).slice(0, m.index))) return NaN;
+  // (nor what the point of ".5×10³ Pa" stands before; "b.p.1.0×10³ Pa" and "20 °C,1.013×10⁵ Pa" are read)
+  if (m[1] && /\d[.,]?$|(?:^|[^A-Za-z])\.$/.test(before.slice(-80).slice(0, m.index))) return NaN;
   if (/gauge|gage|\bg\b/i.test(m[6]) || /^[µμu]bar$/i.test(m[5])) return NaN;
   const power = (m[2] ?? m[4] ?? [...m[3]].map((c) => (c === '⁻' ? '-' : c === '⁺' ? '' : String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)))).join('')).replace(/[−–]/, '-');
   return Number(m[1] ?? 1) * 10 ** Number(power) * mmHgPer(m[5]);
