@@ -8,9 +8,9 @@ Fixed: Canvas: An isotope's ion on its own, such as ¹⁸O²⁺ or ¹⁵N²⁺, 
 Fixed: Analysis: The electron count of a metal with two alkylidenes, such as W(CHtBu)₂Cl₂, counts each as two bonds. It gave W(IV) in place of W(VI).
 Fixed: Canvas: A label such as PtCl(CHMe)₂Ph is read as a chain that ends in the phenyl. It was read as two alkylidenes and a phenyl on the metal.
 Fixed: Analysis: The electron count of RuH₂IPr and RuH₂IPr(CO)₃ has the two hydrides that the structure shows, Ru(II). It gave Ru(0).
-Fixed: Canvas: PtIPrH₂Cl₂, RuIMesH₂Cl₂, AuMeIPrH₂ and AuIPrH₂OTMS are read with the saturated carbene, SIPr or SIMes. They were read as IPr or IMes and two hydrides on the metal.
+Fixed: Canvas: PtIPrH₂Cl₂, RuIMesH₂Cl₂, AuMeIPrH₂ and AuIPrH₂OTMS are read with the saturated carbene, SIPr or SIMes. They were read as IPr or IMes and two hydrides on the metal. The water of PdCl₂IMesH₂O is read as water.
 Fixed: Analysis: PtIPrCl₂ and PtSIPrCl₂ are counted with two chlorides, Pt(II). They were counted as Pt(0).
-Fixed: Canvas: A silyloxide after IPr or IMes, as in AuIPrOSiMe₃, is bonded to the metal by its oxygen. The silicon was put on the metal, beside an oxo.
+Fixed: Canvas: A silyloxide or OCH₃ after IPr or IMes, as in AuIPrOSiMe₃, is bonded to the metal by its oxygen. The silicon or carbon was put on the metal, beside an oxo.
 Fixed: Analysis: The electron count of Rh(H₂IMes)(MeCN)₃OTf and CpRu(H₂IMes)(MeCN)₂PF₆ leaves the anion off the metal, as it does with SIMes.
 Fixed: Canvas: Alkylidenes beside deuterium, THF, THT, THP or TMS in a label, such as RuCl₂(CDPh)(PCy₃)(THF) and Cp₂Ta(CDtBu)Cl, stay on the metal by a double bond. Their ligands were chained on the carbon.
 Fixed: Canvas: Changing a ring to a chair or boat keeps the axial isomer of an allene on it whose wedge is drawn straight along the allene. It could turn into the other isomer.

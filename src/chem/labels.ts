@@ -7087,7 +7087,7 @@ const ON_YLIDENE = /^(?:Ph|Me|Et|Ar|Cy|Mes|Tol|TMS|Bn|R[1-9]?|CH3|C6H5|C2H5|C6H4
 // redos-ok: at most 120 characters (alkylidenes)
 const IN_BRACKET = /\((=?)((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)(\d*)/g;
 /** What ends a chain of counted brackets, the Ph of (CHMe)2Ph or the CH2OMe of (CHMe)2CH2OMe, at the label's end, with its charge; or with a ligand in brackets after it. */
-const CHAIN_CAP = /^(?:CH2){0,20}(?:CH3|CF3|CN|CO2(?:H|Me|Et)|C2H5|C6H5|C6F5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2)|Me|Et|Ph|Cy|[in]?-?Pr|[inst]?-?Bu|Bn|Ar|O(?:H|Me|Et|Ph|Ac)|N(?:H|Me)2|S(?:H|Me|Ph)|SiMe3)(?=(?:\](?:[2-4²³⁴]?[+\-−⁺⁻])?|[+\-−⁺⁻])?$|\()/;
+const CHAIN_CAP = /^(?:CH2){0,20}(?:CH3|CF3|CN|CO2(?:H|Me|Et|Bn|[it]-?(?:Pr|Bu))|CO(?:Me|Ph|NH2)|CHO|C2H5|C6H5|C6H11|C6F5|C6H4(?:Me|OMe|F|Cl|Br|CF3|NO2)|Me(?!s)|Et|Ph|Cy|Tol|Mes|Np|[in]?-?Pr|[inst]?-?Bu|Bn|Ar|O(?:H|Me|Et|Ph|Ac|Bn|TMS|TBS)|N(?:H|Me|Et|Ph)2|NH(?:Me|Et|Ph|Ac|Boc|Ts|[inst]?-?(?:Pr|Bu))|P(?:Me|Et|Ph|Cy)2|S(?:H|Me|Et|Ph)|SiMe3|SnMe3)(?=(?:\](?:[2-4²³⁴]?[+\-−⁺⁻])?|[+\-−⁺⁻])?$|\()/;
 /** The same before it, the Ph of Ph(CHMe)2PtCl. */
 const CHAIN_HEAD = /^(?:CH3|CF3|NC|C2H5|C6H5|Me|Et|Ph|[in]?-?Pr|[inst]?-?Bu|Bn|Ar|HO|MeO|EtO|PhO|(?:H|Me)2N|(?:H|Me|Ph)S)$/;
 /** Alkylidenes with no hydrogen beside their carbon to lose, which metals of groups 5 to 9 keep: CHtBu, CHPh, CHCMe2Ph, CHSiMe3, CPh2. */
@@ -7098,13 +7098,13 @@ const STABLE_YLIDENE = /^C(?:H\(?(?:t-?Bu|CMe3|C\(CH3\)3|CMe2Ph|Ph|Ar|Mes|Tol|TM
  */
 const counted2 = (text: string, count: string, metal: number): boolean => Number(count) > 1 && /^C[HD\dA-Z(]/.test(text) && !!ylideneIn(text) && !/^C[DH]?$/.test(text)
   && !/2C$|C[HD]$/.test(text) && !(STABLE_YLIDENE.test(text) && (groupNumber(metal) ?? 0) >= 5 && (groupNumber(metal) ?? 0) <= 9);
-/** The chain a label's text starts with on a metal, counted groups and what ends it, the (CHMe)2Ph of PtCl(CHMe)2Ph; or ''. Null where a ligand in brackets after it, PtCl(CHMe)2Ph(PMe3), leaves the Ph either's. */
+/** The chain a label's text starts with on a metal, counted groups and what ends it, the (CHMe)2Ph of PtCl(CHMe)2Ph; or ''. Null where a ligand in brackets after it, PtCl(CHMe)2Ph(PMe3), leaves the Ph either's, or where the label has a charge, whose place a chain leaves open. */
 export function countedChainAt(text: string, metal: number): string | null {
   const head = /^\(([^()]{3,12}|[^()]{1,6}\([^()]{1,10}\))\)(\d{1,2})/.exec(text);
   if (!head || !counted2(head[1], head[2], metal)) return '';
   const cap = CHAIN_CAP.exec(text.slice(head[0].length));
   if (!cap) return '';
-  return text[head[0].length + cap[0].length] === '(' ? null : head[0] + cap[0];
+  return /^(?:\(|\]?[\d²³⁴]?[+\-−⁺⁻])/.test(text.slice(head[0].length + cap[0].length)) ? null : head[0] + cap[0];
 }
 /** Whether a label is a chain of counted groups from its far end to its metal, Ph(CHMe)2PtCl. */
 export function startsWithChain(label: string): boolean {
@@ -7170,7 +7170,7 @@ function alkylidenes(label: string, ext: number, charge: number, link: boolean):
     return `${on.one ? `(C${on.h}At(${on.one}))` : `(CAt(${on.two})2)`}${count}`;
   });
   if (!heads || !holdsMetal(label)) return undefined;
-  if (chain !== undefined) return chain === null ? null : undefined;
+  if (chain !== undefined) return chain === null || charge ? null : undefined;
   const own = readLabel(asAlkyl, ext, charge, 0, link), g = own.g, metals = g ? g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : [])) : [];
   if (!g || metals.length !== 1) return counted && !g ? null : undefined;
   const [m] = metals, column = groupNumber(g.atoms[m].z) ?? 0;

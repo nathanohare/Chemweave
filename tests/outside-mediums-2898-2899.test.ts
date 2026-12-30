@@ -52,6 +52,19 @@ describe('a dative bond to a metal written last in its label', () => {
   });
 });
 
+describe('a dative bond from a letter of a metal’s label', () => {
+  it('starts from the atom it is drawn from, the N of Fe(CO)4CN, in a molfile', () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const fe = doc.addAtom(0, 0, 6, { label: 'Fe(CO)4CN' }).id, b = doc.addAtom(60, 0, 6, { label: 'B(C6F5)3' }).id;
+      doc.updateBond(doc.addBond(fe, b, 1, 'dative')!.id, { beginAttach: 8 });
+    });
+    const mol = molfileToSave(doc, [...doc.atoms.keys()]).molblock, sym = new Map([...mol.matchAll(/^M {2}V30 (\d+) ([A-Z][a-z]?) /gm)].map((m) => [m[1], m[2]]));
+    // (no source needed: the letter the bond is attached to)
+    expect([...mol.matchAll(/^M {2}V30 \d+ 9 (\d+) (\d+)/gm)].map((m) => `${sym.get(m[1])}>${sym.get(m[2])}`).filter((x) => x.endsWith('>B'))).toEqual(['N>B']);
+  });
+});
+
 describe('a wavy double bond that crosses a numbered bracket', () => {
   /** CH3–CH=[CH–CH(Cl)–CH]3=CH–CH3, or without the CH(Cl), its crossing double bonds wavy or not, each drawn from either end. */
   const chain = (chlorine: boolean, wavy: [boolean, boolean], turned: [boolean, boolean]): Doc => {
@@ -189,6 +202,10 @@ describe('alkylidenes and chains with a count', () => {
     expect(smiles(labelled('Ph(CHMe)2PtCl').doc)).toBe(want('Pt', 'c1ccccc1'));
     expect(smiles(labelled('PtCl(CHMe)2CH2Ph').doc)).toBe(want('Pt', 'Cc1ccccc1'));
     expect(smiles(labelled('PtCl(CHMe)2OMe').doc)).toBe(want('Pt', 'OC'));
+    for (const [end, spelled] of [['Tol', 'c1ccc(C)cc1'], ['CO2tBu', 'C(=O)OC(C)(C)C'], ['NHPh', 'Nc1ccccc1'], ['C6H11', 'C1CCCCC1']]) expect(smiles(labelled(`PtCl(CHMe)2${end}`).doc), end).toBe(want('Pt', spelled));
+    for (const label of ['Ph(CHMe)2PtCl', 'PtCl(CHMe)2Tol']) expect(count(label), label).toEqual(['Pt(II), d⁸, 12 electrons · MX₂']);
+    // (a charge has no sure place on a chain: not read)
+    expect(smiles(labelled('[PtCl(CHMe)2Ph]-').doc)).toBe('*');
     expect(count('PtCl(CHMe)2Ph')).toEqual(['Pt(II), d⁸, 12 electrons · MX₂']);
   });
   it('still reads two alkylidenes where what follows is on the metal, or the = is written', () => {
@@ -210,15 +227,16 @@ describe('labels of carbenes and alkylidenes', () => {
     same('RuH2IPr', 'RuH2(IPr)');
     same('RuH2IPr(CO)3', 'RuH2(IPr)(CO)3');
     expect(of('RuH2IPr').count).toBe('Ru(II), d⁶, 12 electrons · MLX₂');
-    expect(of('PdCl2IMesH2O').count).toBe(of('PdCl2(IMes)(H2O)').count);
+    same('RuIPrH2(CO)3', 'Ru(IPr)H2(CO)3');
+    same('PdCl2IMesH2O', 'PdCl2(IMes)(H2O)');
   });
   it('reads IPrH2 and IMesH2 after any metal or group as the saturated carbene, with no hydrides', () => {
     // (no source needed: each compared with its label under the ligand's own name, SIPr or SIMes, the IPr or IMes with two more hydrogens on its ring)
     for (const [label, plain] of [['PtIPrH2Cl2', 'Pt(SIPr)Cl2'], ['RuIMesH2Cl2', 'Ru(SIMes)Cl2'], ['RhIPrH2Cl(COD)', 'Rh(SIPr)Cl(COD)'], ['AuMeIPrH2', 'AuMe(SIPr)'], ['AuMeH2IPr', 'AuMe(SIPr)'], ['RuIMesH2Cl2(CHPh)(PCy3)', 'Ru(SIMes)Cl2(CHPh)(PCy3)']]) same(label, plain);
-    for (const x of ['OSiMe3', 'OTMS', 'OCy', 'OTFA', 'NMe2', 'N(SiMe3)2', 'NH2']) same(`AuIPrH2${x}`, `Au(SIPr)(${x})`);
+    for (const x of ['OSiMe3', 'OTMS', 'OCy', 'OTFA', 'NMe2', 'N(SiMe3)2', 'NH2', 'NHPh']) same(`AuIPrH2${x}`, `Au(SIPr)(${x})`);
     same('AuIPrH2OH2+', 'Au(SIPr)(OH2)+');
     // (and SIPr by that name)
-    same('PtSIPrCl2', 'Pt(SIPr)Cl2'); same('PtIPrCl2', 'Pt(IPr)Cl2'); same('AuIPrOSiMe3', 'Au(IPr)(OSiMe3)');
+    same('PtSIPrCl2', 'Pt(SIPr)Cl2'); same('PtIPrCl2', 'Pt(IPr)Cl2'); same('AuIPrOSiMe3', 'Au(IPr)(OSiMe3)'); same('AuIPrOCH3', 'Au(IPr)(OCH3)');
   });
   it('takes the anion of an unbracketed salt with H2IMes off the metal, as with SIMes', () => {
     same('Rh(H2IMes)(MeCN)3OTf', 'Rh(SIMes)(MeCN)3OTf');
@@ -243,7 +261,7 @@ describe('labels of carbenes and alkylidenes', () => {
     for (const label of ['W(CHtBu)(CHPh)Cl2', 'W(CHtBu)Cl4']) expect(of(label).count, label).toBe('W(VI), d⁰, 12 electrons · MX₆');
     expect(of('Ta(CHtBu)(CH2tBu)3').count).toBe('Ta(V), d⁰, 10 electrons · MX₅');
     // (one its structure has in a chain is not counted as one)
-    expect(of('PdCl(CHMe)Ph').count).not.toContain('MX₄');
+    for (const label of ['PdCl(CHMe)Ph', 'PdCl(CHPh)Me']) expect(of(label).count, label).toBe('Pd(II), d⁸, 12 electrons · MX₂');
   });
   it('still reads the stable alkylidenes of W and those written MeCH as such beside a phenyl', () => {
     // Schrock's neopentylidenes: Schrock, Chem. Rev. 2002, 102, 145
@@ -255,7 +273,7 @@ describe('labels of carbenes and alkylidenes', () => {
 describe('a side chain on a ring that is drawn in another shape', () => {
   const step = (doc: Doc, s: RingStep): void => { const r = viewRingOf(doc, [...doc.atoms.keys()].slice(0, 6)); if ('why' in r) throw new Error(r.why); doc.edit('Turn', () => stepRing(doc, r.ring, s)); };
   /** A cyclohexylidene drawn flat with =CH–CH=C=CH–Cl on ring atom `place`, its C–Cl along the allene, and a methyl or not. */
-  const allene = (place: number, side: 1 | -1, display: BondDisplay, methyl: boolean): Doc => {
+  const allene = (place: number, side: 1 | -1 | 0, display: BondDisplay, methyl: boolean): Doc => {
     const doc = new Doc(), L = doc.style.bondLength, dir = (d: number) => ({ x: L * Math.cos((d * Math.PI) / 180), y: L * Math.sin((d * Math.PI) / 180) });
     doc.edit('Draw', () => {
       const ring = Array.from({ length: 6 }, (_, i) => { const d = dir(60 * i + 30); return doc.addAtom(d.x, d.y, 6).id; });
@@ -263,7 +281,10 @@ describe('a side chain on a ring that is drawn in another shape', () => {
       const out = 60 * place + 30;
       let at = ring[place];
       const go = (d: number, order: 1 | 2, z = 6): number => { const a = doc.atoms.get(at)!, v = dir(d), n = doc.addAtom(a.x + v.x, a.y + v.y, z).id, b = doc.addBond(at, n, order)!; at = n; return b.id; };
-      go(out, 2); go(out + side * 60, 1); go(out, 2); go(out, 2);
+      go(out, 2);
+      // (or straight on the ring: C=C=CH–Cl)
+      if (side) { go(out + side * 60, 1); go(out, 2); }
+      go(out, 2);
       doc.updateBond(go(out, 1, 17), { display });
       if (methyl) { const r = ring[(place + 2) % 6], a = doc.atoms.get(r)!, v = dir(60 * ((place + 2) % 6) + 30); doc.addBond(r, doc.addAtom(a.x + v.x, a.y + v.y, 6).id); }
     });
@@ -272,8 +293,10 @@ describe('a side chain on a ring that is drawn in another shape', () => {
   const axis = (doc: Doc): string => { const t = axialTags(toMolfile(doc, doc.atoms.keys()).molblock); return [...t.atoms, ...t.bonds].map((x) => x[1]).join(); };
   it('keeps the axial isomer of an allene whose wedge is drawn straight along it, and has it back when the ring is flat again', () => {
     const wrong: string[] = [];
-    for (let place = 0; place < 6; place++) for (const side of [1, -1] as const) for (const display of ['wedge', 'hashWedge'] as const) for (const methyl of [false, true]) for (const shape of ['chair', 'chair-flip', 'boat'] as const) {
+    for (let place = 0; place < 6; place++) for (const side of [1, -1, 0] as const) for (const display of ['wedge', 'hashWedge'] as const) for (const methyl of [false, true]) for (const shape of ['chair', 'chair-flip', 'boat'] as const) {
       const doc = allene(place, side, display, methyl), was = axis(doc);
+      // (the ring's two sides alike: no axis)
+      if (!side && !methyl) continue;
       expect(was).toMatch(/^\(?[RSMP]a?\)?$/i);
       step(doc, shape);
       const there = axis(doc);

@@ -391,7 +391,12 @@ function groupsFirst(label: string): [string, string] | null {
  * `q` the charge beside it.
  */
 function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelParts | null {
-  // (a chain written from its far end, Ph(CHMe)2PtCl: read for its structure alone)
+  // (a chain written from its far end, Ph(CHMe)2PtCl: its metal with the rest, and the chain as one alkyl)
+  const from = startsWithChain(label) ? /^([^()[\]]+\([^()]+\)\d+)([A-Z].*)$/.exec(label) : null;
+  if (from) {
+    const parts = metalLabelParts(from[2], charged, ext, q);
+    return parts && { ...parts, ligands: [from[1], ...parts.ligands], orders: [1, ...parts.orders], besideS: [] };
+  }
   if (startsWithChain(label)) return null;
   // (halides that the metal has no place for, Co(NH3)5Cl3, as the structure is saved)
   const spheres = charged || ext || q ? null : outerSphere(label);
@@ -554,7 +559,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     if (alkyl && (rest[2] !== '2' || (groupNumber(z) ?? 0) > 11)) { ligands.push(alkyl[0]); orders.push(1); rest = rest.slice(alkyl[0].length); continue; }
     // (a chain of counted groups, PtCl(CHMe)2Ph: one alkyl)
     const counted = countedChainAt(rest, z);
-    if (counted === null) return null;
+    if (counted === null || (counted && q)) return null;
     if (counted) { ligands.push(counted); orders.push(1); rest = rest.slice(counted.length); continue; }
     // (calcium cyanamide, CaCN2, and lead's: one NCN²⁻, not two cyanides)
     if (rest === 'CN2' && CYANAMIDES.has(m[1])) { ligands.push('NCN'); orders.push(1); break; }
@@ -608,8 +613,12 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   }
   // (alkylidenes, W(CHtBu)2Cl2 or W(CHtBu)(CHPh)Cl2: joined by the double bonds the structure of the label has, X2 each)
   const single = ligands.flatMap((l, k) => (orders[k] === 1 && isYlidene(l) ? [k] : []));
-  // (one CHR that its structure has in a chain instead, PdCl(CHMe)Ph or BrZn(CHMe)CO2Et: left unread rather than counted as an alkylidene)
-  if (!charged && ligands.some((l, k) => orders[k] === 2 && isYlidene(l)) && !label.includes('(=') && !metalYlidenes(m[1] + m[2], ext, q)) return null;
+  // (one CHR that its structure has in a chain instead, PdCl(CHMe)Ph or BrZn(CHMe)CO2Et: one alkyl with the group after it, never an alkylidene)
+  const bridge = !charged && !label.includes('(=') ? ligands.findIndex((l, k) => orders[k] === 2 && isYlidene(l)) : -1;
+  if (bridge >= 0 && !metalYlidenes(m[1] + m[2], ext, q)) {
+    if (orders[bridge + 1] !== 1 || !/^(?:C(?![a-z])|Me|Et|Ph|Bn|Ar|[inst]?-?(?:Pr|Bu))/.test(ligands[bridge + 1])) return null;
+    ligands.splice(bridge, 2, `(${ligands[bridge]})${ligands[bridge + 1]}`); orders.splice(bridge, 2, 1);
+  }
   if (single.length && metalYlidenes(m[1] + m[2], ext, q) >= single.length + orders.filter((o, k) => o === 2 && ligands[k].includes('C')).length) for (const k of single) orders[k] = 2;
   // (an N and an O apart may be a nitride and oxides or parts of a group: not read, but for a nitride in brackets, Os(N)(O)Cl2; NO together is the nitrosyl)
   if (ligands.includes('N') && ligands.includes('O') && !(NITRIDO_METALS.has(m[1]) && /\([≡#]?N\)/.test(label))) return null;

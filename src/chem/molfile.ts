@@ -1211,10 +1211,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
     if (L && id === b.a1 && !b.beginAttach && isOxideBond(doc, b)) return L.base + Math.min(oxideStart(doc, b), L.n - 1);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
-    // (a lone pair drawn to a metal's label is the metal's wherever that is written, ClPd, [ClPd]+ or OTfAg, and whichever end the bond starts from; but its Cl can give one to a boron)
-    if (L?.metal !== undefined && (dative.has(b.id) || b.display === 'dative')) {
+    // (a lone pair drawn to a metal's label is the metal's wherever that is written, ClPd, [ClPd]+ or OTfAg, and whichever end the bond starts from; not one with a letter of its own, the N of Fe(CO)4CN, nor to a boron or aluminium, which its Cl gives one)
+    if (!i && L?.metal !== undefined && (dative.has(b.id) || b.display === 'dative')) {
       const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1);
-      if (o && !isMetalAtom(o) && !(i && ATE.has(o.z)) && (isMetalAtom(doc.atoms.get(id)) || (!i && b.display === 'dative' && b.a2 === id))) return L.base + L.metal;
+      if (o && !isMetalAtom(o) && !ATE.has(metalZ(o)) && (isMetalAtom(doc.atoms.get(id)) || (b.display === 'dative' && b.a2 === id))) return L.base + L.metal;
     }
     // (an oxoanion's coordination bond meets one of its oxygens, not the atom they all stand on, and
     // two metals on one sulfate take a charged oxygen each, in the order the bonds were drawn)

@@ -880,8 +880,8 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         // (seen from its other face, a part of the branch is its own mirror image on the page: what is toward the reader there is now away; read from the bonds as
         // they are drawn, before and after; outside review of #2107)
         // (the sum over pairs of neighbors of their cross products before and after, as one determinant; where all of them lie on one line, the Cl of an allene drawn
-        // straight along it, by the atoms next to those, whose side of that line the wedge is read with; outside review of #2149)
-        const piece = new Set([x.at, ...x.branch]), seen = new Map<number, boolean>();
+        // straight along it, by the atoms next to those, whose side of that line the wedge is read with, the ring's too where the whole branch is straight; outside review of #2149)
+        const piece = new Set([x.at, next, prev, ...x.branch]), seen = new Map<number, boolean>();
         const mirrored = (id: number): boolean => {
           const known = seen.get(id);
           if (known !== undefined) return known;
