@@ -12291,7 +12291,7 @@ async function printNow(): Promise<void> {
   // (a canvas live beside another tab in split screen, once clicked, is the one printed: focusTab)
   const tab = focusTab();
   // (the slide now: another can be chosen while the pictures and labels are waited for)
-  const slide = tab.deck?.slides[tab.deck.index];
+  const slide = tab.deck?.slides[tab.deck.index], picked = tab.deck ? pickedSlides().map((i) => tab.deck!.slides[i]) : [];
   let zooms = true;
   if (!sheetActive()) {
     await fxPicturesReady(tabPictures(tab));
@@ -12300,7 +12300,7 @@ async function printNow(): Promise<void> {
   const drawn = await drawnLabelsReady(tab), labels = zooms && drawn;
   if (focusTab() !== tab) return;
   if (!labels) flash(STEREO_LEFT_OUT, 8000);
-  const src = printSource(tab, slide);
+  const src = printSource(tab, slide, picked);
   if (!src) return;
   openPrintScreen(src, {
     print: (what, device) => {
@@ -12319,8 +12319,8 @@ const sheetPages = (got: { count: number; page(i: number): string; cells(i: numb
 /** The way up the outline and handouts are laid out: as chosen, when each has a sheet to itself (several to a sheet: the choice is the sheet's). */
 const printedWay = (o: PrintOptions) => (o.perSheet === 1 ? o.orientation : 'auto');
 
-/** How the pages of a tab are made for the Print screen, by its mode. `slide`: the current slide of a presentation when Print was chosen. */
-function printSource(tab: Tab, slide?: Deck['slides'][number]): PrintSource | null {
+/** How the pages of a tab are made for the Print screen, by its mode. `slide`, `picked`: the current slide of a presentation, and those selected, when Print was chosen. */
+function printSource(tab: Tab, slide?: Deck['slides'][number], picked: Deck['slides'] = []): PrintSource | null {
   const deck = tab.deck;
   // cropped pictures cut down to the part shown, as Export to PDF has them: under a clip the cropped-away
   // part would still be in a PDF printed from here for anyone to take out (one that can't be read is left out)
@@ -12422,13 +12422,14 @@ function printSource(tab: Tab, slide?: Deck['slides'][number]): PrintSource | nu
       return { svgs: got.lists.map((items) => itemsToSvg(items, { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }, true)), missed: got.missed, unmade: lost.count };
     };
     const W = deck.size.w, H = deck.size.h;
+    const now = (): number => (slide && deck.slides.includes(slide) ? deck.slides.indexOf(slide) : deck.index);
     if (tab.mode === 'design') {
       return {
         mode: 'design', title: tab.name,
         makeKey: () => '',
         make: async () => {
           const got = await slides(deck.slides.map((_s, i): [number, number] => [i, 0]));
-          return { pages: got.svgs.map((html) => ({ html, w: W, h: H })), current: deck.index, note: missedNote(got.missed, got.unmade) };
+          return { pages: got.svgs.map((html) => ({ html, w: W, h: H })), current: now(), note: missedNote(got.missed, got.unmade) };
         },
       };
     }
@@ -12438,10 +12439,10 @@ function printSource(tab: Tab, slide?: Deck['slides'][number]): PrintSource | nu
     const bodyFont = m.bodyFont || 'Arial', measureBody = (t: string, k: number) => measureText(t, k, bodyFont);
     const handout = handoutSetup(m.handout);
     const commentsOf = (i: number) => deck.slides[i].comments ?? [];
-    const chosen = deck === ws.active.deck ? [...new Set(pickedSlides())].filter((i) => i >= 0 && i < deck.slides.length).sort((a, b) => a - b) : [];
+    const chosen = deck === ws.active.deck ? [...new Set(picked.map((x) => deck.slides.indexOf(x)))].filter((i) => i >= 0).sort((a, b) => a - b) : [];
     return {
       mode: 'slides', title: tab.name,
-      slides: { count: deck.slides.length, current: slide && deck.slides.includes(slide) ? deck.slides.indexOf(slide) : deck.index, hidden: deck.slides.filter((x) => x.hidden).length, comments: deck.slides.reduce((n, x) => n + (x.comments?.length ?? 0), 0), selected: chosen },
+      slides: { count: deck.slides.length, current: now(), hidden: deck.slides.filter((x) => x.hidden).length, comments: deck.slides.reduce((n, x) => n + (x.comments?.length ?? 0), 0), selected: chosen },
       // the settings saved with the presentation, as PowerPoint keeps them
       fileOptions: deck.settings.print ? printOptionsOf(deck.settings.print, handout.perPage) : undefined,
       keep: (o) => {

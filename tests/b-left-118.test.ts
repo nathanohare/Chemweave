@@ -8,19 +8,21 @@ import ts from 'typescript';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as fragments from '../src/chem/fragments';
 import { cslFromRef, refFromCsl, withPeople } from '../src/document/live-cites';
-import { surname } from '../src/document/references';
+import { nameParts, surname } from '../src/document/references';
 import { Editor } from '../src/editor/editor';
 import { parsePmids } from '../src/library/online';
 import { Doc } from '../src/model';
 import { Renderer } from '../src/render/renderer';
 import { IDS_KEY } from '../src/si/ids';
 import type { Json } from '../src/si/project';
-import { findId } from '../src/si/si-import-spectra';
+import { findId, typeFromText } from '../src/si/si-import-spectra';
 import { twoD } from '../src/si/spectrum-2d';
 import { mergeTables } from '../src/si/table-merge';
 import { deleteColumn, insertColumn, squareUp, tableIds } from '../src/si/tables';
 import { AnalysisBox } from '../src/ui/canvas-ribbon-boxes';
+import { FloatBox } from '../src/ui/float-box';
 import { RibbonLive, type RibbonLiveHooks } from '../src/ui/ribbon-live';
+import { watchFloatingWindows } from '../src/ui/window-drop';
 import { browserParts, failing } from './c-si-helpers';
 import './doc-mode-harness';
 import { openProject } from './review-batch06-helpers';
@@ -48,6 +50,23 @@ describe('Mass Fragmentation along a line right through an atom', () => {
     (ed as unknown as { finishDraw(d: unknown, p: unknown): void }).finishDraw({ kind: 'draw', start: p, last: q, hit: null, moved: true }, q);
     expect(fragments.brokenBonds(doc, p, q)).toHaveLength(1);
     expect(got).toEqual([fragments.brokenBonds(doc, p, q)]);
+  });
+});
+
+describe('Delete after a click on a blank part of a floating window', () => {
+  it('leaves what is selected in the drawing', () => {
+    const doc = new Doc(), host = document.createElement('div'), [scene, overlay] = [document.createElement('canvas'), document.createElement('canvas')];
+    host.append(scene, overlay); document.body.append(host);
+    const ed = new Editor(doc, new Renderer(scene, overlay), host), off = watchFloatingWindows();
+    doc.edit('Draw', () => { doc.addAtom(0, 0); });
+    const box = new FloatBox('Lab Calculator', () => {}), blank = document.createElement('p');
+    box.body.append(blank); box.show();
+    const del = () => { ed.selectAll(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', code: 'Delete', bubbles: true, cancelable: true })); return doc.atoms.size; };
+    blank.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(del()).toBe(1);
+    host.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(del()).toBe(0);
+    box.close(); off(); ed.paused = true;
   });
 });
 
@@ -92,7 +111,7 @@ describe('ribbon menus in a short window', () => {
   });
   it('keep a height limit of their own', () => {
     const css = src('app.css'), rule = (s: string): string => { const i = css.indexOf(`\n${s} {`); return css.slice(i, css.indexOf('}', i)); };
-    for (const s of ['.cr-fly-menu', '.cell-styles-menu', '.rb-gal-menu']) expect(rule(s)).toContain('max-height');
+    for (const s of ['.cell-styles-menu', '.rb-gal-menu']) expect(rule(s)).toContain('max-height');
     // (a rule of the same weight further down would win over them)
     expect(rule('.rb-fly-menu')).not.toContain('max-height');
     expect(rule(':where(.rb-fly-menu)')).toContain('max-height: calc(100vh - 8px)');
@@ -116,12 +135,13 @@ describe('a table with no headings that another program gave another column', ()
 
 describe('Import SI', () => {
   it('takes a 1-D NOESY with its decoupled nucleus in other brackets, or first, for a 1-D spectrum', () => {
-    for (const s of ['1D 19F[1H] NOESY', '1D 19F(1H) NOESY', '1D {1H}19F NOESY', '1D {1H} 19F NOESY']) expect([s, twoD(s)]).toEqual([s, false]);
+    for (const s of ['1D 19F[1H] NOESY', '1D 19F(1H) NOESY', '1D {1H}19F NOESY', '1D {1H} 19F NOESY']) expect([s, twoD(s), typeFromText(s)]).toEqual([s, false, '19F']);
     for (const s of ['2D 19F NOESY', '11D {1H}19F NOESY', '{1H}19F NOESY']) expect([s, twoD(s)]).toEqual([s, true]);
   });
   it('finds a compound’s number before “K salt”, and still no temperature', () => {
     expect(findId('1H NMR of 18 K salt', ['2', '18'])).toBe('18');
-    expect(findId('1H NMR, 298 K, 2', ['2', '298'])).toBe('2');
+    for (const s of ['18 K Salt, 1H NMR', '1H NMR of 18 K⁺ salt']) expect(findId(s, ['2', '18'])).toBe('18');
+    for (const s of ['1H NMR, 298 K, 2', '1H NMR at 298 K salt 2', '400 MHz, 298 K complex 2']) expect(findId(s, ['2', '298'])).toBe('2');
   });
 });
 
@@ -147,8 +167,9 @@ describe('X-ray structures under the compounds of a page that stays in the Trash
 describe('PubMed IDs in a list marked PMIDs', () => {
   it('has a short one with a note after a space or “and”, or on the next line of the list', () => {
     // no source needed: numbers made up for the test
-    for (const s of ['PMIDs: 31234567 300: a review', 'PMIDs: 31234567 and 300: a review', 'PMIDs: 31234567 300.', 'PMIDs: 31234567,\n300: a review']) expect([s, parsePmids(s)]).toEqual([s, ['31234567', '300']]);
-    for (const s of ['PMIDs: 31234567 300: Doe J, Roe K. Title.', 'PMIDs: 31234567 2019: a review', 'PMIDs: 31234567 2019.', 'PMIDs: 31234567 2: a review', 'PMIDs: 31234567\n300: a review', 'PMIDs: 31234567,\n2019: a review']) expect([s, parsePmids(s)]).toEqual([s, ['31234567']]);
+    for (const s of ['PMIDs: 31234567 300: a review', 'PMIDs: 31234567 and 300: a review', 'PMIDs: 31234567,\n300: a review']) expect([s, parsePmids(s)]).toEqual([s, ['31234567', '300']]);
+    for (const s of ['PMIDs: 31234567 300: Doe J, Roe K. Title.', 'PMIDs: 31234567 2019: a review', 'PMIDs: 31234567 2019.', 'PMIDs: 31234567 2: a review', 'PMIDs: 31234567\n300: a review', 'PMIDs: 31234567,\n2019: a review', 'PMIDs: 31234567 300: Doe et al. 2019', 'PMIDs: 31234567 141: 123', 'PMIDs: 31234567 101.', 'PMIDs: 31234567,\n150 patients took part', 'PMIDs: 31234567,\n300: Doe J, Roe K. Title.', 'PMIDs: 31234567,\n100-52-7 benzaldehyde']) expect([s, parsePmids(s)]).toEqual([s, ['31234567']]);
+    expect(parsePmids('PMIDs: 31234567,\n300: a review,\n301: another')).toEqual(['31234567', '300', '301']);
   });
 });
 
@@ -161,13 +182,16 @@ describe('a live citation whose authors end in et al.', () => {
     const added = (authors: string[]) => (cslFromRef({ ...r, authors }).author as Json[]).map((a) => a.literal ?? a.family);
     expect(added(['Roe, J.', 'Doe, J.', 'et al.'])).toEqual(['Roe', 'Doe', 'et al.']);
     expect(added(['Roe, J.', 'Doe, J.'])).toEqual(['Roe', 'Doe']);
+    item.author = [{ family: 'Roe', given: 'J.' }, { family: 'al.', given: 'et' }];
+    expect(added(['Doe, J.', 'et al.'])).toEqual(['Doe', 'al.']);
   });
 });
 
 describe('a person called Hospital', () => {
   it('is one with a suffix after a comma, or a no-break space between initials', () => {
     for (const s of ['Hospital F, Jr', 'Hospital F., Jr.', 'Hospital F.\u00a0G.', 'Hospital F. G.']) expect([s, surname(s)]).toEqual([s, 'Hospital']);
-    expect(surname('Smith JA, Jr.')).toBe('Smith');
+    for (const s of ['Smith JA, Jr.', 'Smith JA, 3rd', 'SMITH JA, JR.']) expect(surname(s)).toMatch(/^smith$/i);
+    expect([nameParts('Smith JA, Jr.'), nameParts('Smith, Jr.')]).toEqual([{ family: 'Smith', given: 'J. A.', suffix: 'Jr.', literal: false }, { family: 'Smith', given: 'Jr.', suffix: '', literal: false }]);
     for (const s of ['Hospital Clinic', 'Hospital Example, Inc.']) expect(surname(s)).toMatch(/^Hospital (?:Clinic|Example)/);
   });
 });

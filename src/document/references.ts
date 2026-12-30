@@ -206,11 +206,11 @@ const INSTITUTION = /^(?:[Ll]['’])?(?:Institut|Instituto|Istituto|Instytut|Uni
 /** The same words that are also family names, before initials with no points: Banco MJ, Escola J A Jr., L'Hospital G (Banco BCP is a bank). */
 const PERSON_LIKE = /^(?:Banco|Escuela|Escola|Scuola|(?:[Ll]['’])?H(?:os|ô)pital) \p{Lu}(?:[ -]?\p{Lu}| \p{Lu} \p{Lu})?(?: (?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$/u;
 /** A suffix after a comma at the end of a name. */
-const SUFFIX_AFTER = /, ?(?:Jr|Sr|II|III|IV)\.?$/;
+const SUFFIX_AFTER = /, ?(?:Jr|Sr|II|III|IV|2nd|3rd|\dth)\.?$/i;
 /** Whether a name is an institution's by its first word. */
 function isInstitution(nameIn: string): boolean {
   // (a no-break space between initials, and a suffix after a comma: Hospital F. G., Hospital F, Jr.)
-  const name = nameIn.replace(/\u00a0/g, ' ').replace(SUFFIX_AFTER, '');
+  const name = nameIn.replace(/[\u00a0\u2009\u202f]/g, ' ').replace(SUFFIX_AFTER, '');
   return INSTITUTION.test(name) && !PERSON_LIKE.test(name);
 }
 
@@ -1321,6 +1321,13 @@ export function nameParts(a: string): Name {
   const group = groupName(a);
   if (group !== null) return { family: group, given: '', suffix: '', literal: true };
   const parts = a.split(',').map((s) => s.trim());
+  // ("Smith JA, Jr.": the initials after the family name, as surname reads it)
+  if (parts.length === 2 && NAME_SUFFIX.test(parts[1])) {
+    const words = parts[0].split(/\s+/);
+    let n = words.length;
+    while (n > 1 && areInitials(words[n - 1])) n--; // bounded: n goes down to 1
+    if (n < words.length) return { family: words.slice(0, n).join(' '), given: words.slice(n).map((w) => (/^\p{Lu}{1,3}$/u.test(w) ? [...w].map((c) => `${c}.`).join(' ') : w)).join(' '), suffix: parts[1], literal: false };
+  }
   if (parts.length < 2) return { family: a.trim(), given: '', suffix: '', literal: true };
   // (family, given, suffix: how EndNote, RIS files and Zotero's given names have it)
   if (parts.length === 3 && NAME_SUFFIX.test(parts[2]) && !NAME_SUFFIX.test(parts[1])) return { family: parts[0], suffix: parts[2], given: parts[1], literal: false };

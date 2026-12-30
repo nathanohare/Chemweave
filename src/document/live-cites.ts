@@ -180,10 +180,10 @@ function cslName(a: string): Json {
   return n.literal ? { literal: n.family } : { family: n.family, given: n.given, ...(n.suffix ? { suffix: n.suffix } : {}) };
 }
 
-/** The "et al." its manager has as a last author, where the names here end with one too: not a name, and still part of the list. */
+/** The "et al." (or "others") its manager has as a last author, where the names here end with one too: not a name, and still part of the list. (One typed here is not sent.) */
 function restOf(authors: string[], had: unknown): Json[] {
   const last = Array.isArray(had) ? (had[had.length - 1] as Json | null | undefined) : null;
-  return namedAuthors(authors).more && last && /^et al\.?$/i.test(str(last.literal).trim()) ? [last] : [];
+  return namedAuthors(authors).more && last && /^(?:et al\.?|others)$/i.test([str(last.given), str(last.family), str(last.literal)].filter(Boolean).join(' ').trim()) ? [last] : [];
 }
 
 /**

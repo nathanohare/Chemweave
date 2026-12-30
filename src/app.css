@@ -2310,7 +2310,7 @@ body:not(.mode-window) .rb-tabs > .si-mode-info:hover, body:not(.mode-window) .r
 .canvas-ribbon .rb-group.rb-compact .cr-fly > button.cr-major { flex-direction: row; gap: 0; }
 .canvas-ribbon .rb-group.rb-compact .cr-fly > button.cr-major::after { content: '▾'; font-size: 8px; color: var(--muted); }
 .canvas-ribbon .rb-fly-btn[aria-expanded='true'] { border-color: var(--line); background: var(--accent-soft); }
-.cr-fly-menu { max-height: calc(100vh - 140px); overflow-y: auto; overscroll-behavior: contain; }
+.cr-fly-menu { overflow-y: auto; overscroll-behavior: contain; }
 .ribbon .cr-fly-menu > button { white-space: nowrap; }
 .cr-fly-menu .rb-icon svg { width: 18px; height: 18px; color: var(--accent); }
 .ribbon .cr-fly-menu > button.cr-has-drop { width: 100%; padding-right: 2px; }

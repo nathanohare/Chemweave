@@ -17,7 +17,7 @@ import { dragPress } from '../ui/drag-press';
 import { fixedText } from '../ui/minus-text';
 import { followLink, linkTip } from '../ui/links-ui';
 import { keepInSlide, stopAtEdge, SlideFlip, type ScrollContent } from '../ui/scrollbars';
-import { keyNotForPage } from '../ui/window-drop';
+import { floatingWindowInUse, keyNotForPage } from '../ui/window-drop';
 
 /** Screen pixels of grey left showing past a fixed page edge when panned as far as it goes. */
 export const WALL_BAND = 14;
@@ -10042,6 +10042,8 @@ export class Editor {
     if ((e.key === 'Delete' || e.key === 'Backspace') && !inOwnDialogHost) {
       const pop = target?.closest?.('[role="dialog"], [role="menu"]');
       if (pop && !pop.contains(this.host)) return;
+      // (nor after a blank part of a floating window was clicked, which leaves the focus on the page)
+      if (floatingWindowInUse()) return;
     }
     const chord = chordOf(e);
     if (!chord) return;

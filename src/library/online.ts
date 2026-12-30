@@ -41,6 +41,11 @@ function unnumbered(text: string, goesOn = false): string {
 /** A list's number alone before a mark: only spaces, marks or "and" before it. */
 const LONE_NUMBER = /^(?:\s|[,;]|\band\b|&)(?:[\s,;&]|\band\b)*\d+$/i;
 
+/** Whether a number is an id with a note after it ("300: a review"): not a year, nor a record's number before its authors ("300: Doe J", "300: Doe, Jane", "300: Doe et al.", "300: Doe and Roe"). */
+const hasNote = (id: string, after: string): boolean => !/^(?:19|20)\d\d$/.test(id) && /^:\s*\p{L}/u.test(after)
+  // redos-ok: 80 characters at most (cut by the caller)
+  && !/^:\s*(?:\p{Ll}{2,4}\s+)?\p{Lu}[\p{L}'’-]*(?:\s+\p{L}[\p{L}'’-]*)?(?:,?\s+\p{Lu}{1,3}(?![\p{L}])|,\s+\p{Lu}|\s+et\s+al\b|\s+(?:and|&)\s+\p{Lu})/u.test(after);
+
 /**
  * The ids listed in a line from `at` on, and whether the line has nothing else after `at`. `many`: marked as several
  * ("PMIDs"), so one of 3 or 4 digits is an id as well, where a list of records seldom gets that far.
@@ -62,9 +67,9 @@ function idsFrom(line: string, at: number, goesOn = false, many = false): { ids:
     // (in a list marked so, one of three digits or more is an id with a note, but not a year, nor before an author: "2019: a review", "300: Doe J", "300: Doe, Jane")
     const after = line.slice(next.lastIndex, next.lastIndex + 80);
     // redos-ok: 80 characters at most (cut above)
-    if (long && !(inList && !/^(?:19|20)\d\d$/.test(m[1]) && !/^:\s*(?:\p{Ll}{2,4}\s+)?\p{Lu}[\p{L}'’-]*(?:\s+\p{L}[\p{L}'’-]*)?(?:,?\s+\p{Lu}{1,3}(?![\p{L}])|,\s+\p{Lu})/u.test(after)) && m[1].length <= 4 && LONE_NUMBER.test(m[0]) && (m[1].length < 4 || !/and|&/i.test(m[0])) && /^:\s*[\p{L}\p{N}]/u.test(after)) break;
+    if (long && !(inList && hasNote(m[1], after)) && m[1].length <= 4 && LONE_NUMBER.test(m[0]) && (m[1].length < 4 || !/and|&/i.test(m[0])) && /^:\s*[\p{L}\p{N}]/u.test(after)) break;
     // (and one with a full stop or colon that ends the line, only a space before it: "PMID: 31234567 2.")
-    if (ids.length && !(inList && (!long || !/^(?:19|20)\d\d$/.test(m[1]))) && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(after)) break;
+    if (ids.length && !(inList && !long) && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(after)) break;
     long = m[1].length > 4 && (long || !ids.length);
     ids.push(m[1]);
     at = next.lastIndex;
@@ -102,8 +107,9 @@ export function parsePmids(textIn: string): string[] {
       // (a list number alone on its line, its record on the next, ends them)
       open = whole && !/^\s*\d{1,4}[.:)]\s*$/.test(line);
       if (open) { hasComma = /[,;]\s*$/.test(line); ids.forEach(add); continue; }
-      // (a line that goes on with a list marked so, after a comma, with a note after its ids; a year is none)
-      if (many && hasComma) ids.filter((id) => id.length > 2 && !/^(?:19|20)\d\d$/.test(id)).forEach(add);
+      // (a line that goes on with a list marked so, after a comma, with a note after its first ID)
+      const noted = many && hasComma ? /^\s*(\d{3,9})(?=:)/.exec(line) : null;
+      if (noted && hasNote(noted[1], line.slice(noted[0].length, noted[0].length + 80))) { add(noted[1]); hasComma = open = /[,;]\s*$/.test(line); continue; }
     }
     for (const m of line.matchAll(PMID_MARK)) {
       const { ids, whole } = idsFrom(line, m.index + m[0].length, false, many = /^(?:PMIDs|PubMed\s+IDs)/i.test(m[0]));

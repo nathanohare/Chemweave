@@ -476,7 +476,9 @@ function idPlaces(text: string, cid: string): number[] {
 }
 
 /** What follows a number that is a spectrometer's frequency, or one of several for its nuclei; and one that is a temperature. */
-const FREQUENCY_REST = /^(?:\.\d{1,4})?(?:\s?\/\s?\d{1,4}(?:\.\d{1,4})?){0,4}\s{0,3}M\s?Hz\b/i, TEMPERATURE_REST = /^(?:\.\d{1,3})?\s{0,2}(?:K\b(?!-|\s{1,2}(?:salt|complex|adduct|enolate|alkoxide|carboxylate|phosphate)s?\b)|[°º]\s?C\b|℃)/;
+const FREQUENCY_REST = /^(?:\.\d{1,4})?(?:\s?\/\s?\d{1,4}(?:\.\d{1,4})?){0,4}\s{0,3}M\s?Hz\b/i, TEMPERATURE_REST = /^(?:\.\d{1,3})?\s{0,2}(?:K\b(?!-)|[°º]\s?C\b|℃)/;
+/** A potassium salt's name after a number ("18 K salt", "18 K⁺ salt"), and what comes before a temperature all the same ("at 298 K salt 2", "400 MHz, 298 K complex 2"). */
+const K_SALT = /^\s{0,2}K[+⁺]?\s{1,2}(?:salts?|complex(?:es)?|adducts?|enolates?|alkoxides?|phenoxides?|carboxylates?)\b/i, BEFORE_TEMPERATURE = /(?:\bat|=|M\s?Hz\W{0,3})\s*$/i;
 
 /** The first compound ID in a header ("2a — 1H NMR…", "1H NMR of 2", "9a13C NMR"). */
 export function findId(text: string, ids: string[]): string {
@@ -489,7 +491,7 @@ export function findId(text: string, ids: string[]): string {
       if ((/^[A-Z][a-z]?\b/.test(text.slice(end)) || NUCLEUS_AFTER.test(text.slice(end))) && /^\d+$/.test(cid)) continue;
       if (isNucleus(text, index, end)) continue;
       // (nor the spectrometer's frequency, "400 MHz", "100.6 MHz" or "400/101/376 MHz", or a temperature, "298 K", "298.15 K" or "25 °C", in an SI with that many compounds; "18 K salt" is a compound's)
-      if (/^\d+$/.test(cid) && (FREQUENCY_REST.test(text.slice(end, end + 60)) || (cid.length > 1 && TEMPERATURE_REST.test(text.slice(end, end + 24))))) continue;
+      if (/^\d+$/.test(cid) && (FREQUENCY_REST.test(text.slice(end, end + 60)) || (cid.length > 1 && TEMPERATURE_REST.test(text.slice(end, end + 12)) && !(K_SALT.test(text.slice(end, end + 24)) && !BEFORE_TEMPERATURE.test(text.slice(Math.max(0, index - 12), index)))))) continue;
       if (!best || index < best[0] || (index === best[0] && cid.length > best[1].length)) best = [index, cid];
     }
   }
