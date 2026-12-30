@@ -4,6 +4,7 @@
 // hydrogens on the carbon that the metal is on.
 import { describe, expect, it, vi } from 'vitest';
 import { countElectrons, countSummary } from '../src/chem/electrons';
+import { metalFormula } from '../src/chem/elements';
 import { graphSmiles } from '../src/chem/group-smiles';
 import { labelGraph, labelPieces } from '../src/chem/labels';
 import { searchLigands } from '../src/chem/ligands';
@@ -42,11 +43,26 @@ describe('SIMes and SIPr by their other names', () => {
       }
     }
   });
+  it('are read with no brackets round them, beside a halide, a metal or another ligand', () => {
+    // (no source needed: each compared with the same label with the ligand's other name)
+    for (const label of ['PdH2IMesCl2', 'AuClH2IMes', 'ClAuH2IPr', 'AuIPrH2OTf', 'AuIPrH2NTf2', 'AuIPrH2OH', 'AuIMesH2NCMe', 'IMesH2NiCl2', 'IMesH2OsCl2', 'IPrH2NbCl3', 'IMesH2Ni(CO)3', 'CuIMesH2OtBu']) {
+      const same = label.replace(/H2I(Mes|Pr)/g, 'SI$1').replace(/I(Mes|Pr)H2/g, 'SI$1');
+      expect([label, smiles(label)]).toEqual([label, smiles(same)]);
+    }
+    for (const two of ['IMesH2IMesH2Pd', 'H2IMesH2IMesPd']) expect(smiles(two), two).toBe(smiles('SIMesSIMesPd'));
+  });
+  it('have their name in a text box', () => {
+    for (const name of ['H2IMes', 'IMesH2']) expect(readSpecies(name)?.name, name).toBe(readSpecies('SIMes')!.name);
+    for (const name of ['H2IPr', 'IPrH2']) expect(readSpecies(name)?.name, name).toBe(readSpecies('SIPr')!.name);
+    expect(readSpecies('SIMes')!.name).toContain('SIMes');
+  });
   it('are not read in a hydrogen of another atom', () => {
     // (no source needed: the H2 is the carbon's, the nitrogen's or the water's)
     for (const [label, carbene] of [['CH2IMes', 'CH2(IMes)'], ['NH2IPr', 'NH2(IPr)']]) expect(smiles(label), label).toBe(smiles(carbene));
     expect(smiles('Pd(IMes)(H2O)Cl2')).toContain('C=CN');
     expect(smiles('CH2I')).toBe('[CH2]I');
+    // (a ruthenium with two hydrides, and water or aniline after the ligand)
+    for (const label of ['RuH2IPr', 'PdCl2IMesH2O', 'PdCl2IMesH2NPh', 'SIMesH2']) expect(metalFormula(label), label).not.toMatch(/SI(?:Mes|Pr)(?!H2)/);
   });
   it('have the 2 as a subscript, and are found in the Ligand Library', () => {
     for (const label of ['H2IMes', 'Pd(H2IMes)Cl2', '(H2IPr)AuCl', 'Pd(IMesH2)Cl2']) expect(labelPieces(label, undefined).some((p) => p.sub && p.text === '2'), label).toBe(true);

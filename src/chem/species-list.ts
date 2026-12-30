@@ -394,8 +394,8 @@ const LIGAND_NAMES: Record<string, string> = {
   'p-cymene': 'p-cymene', C6Me6: 'hexamethylbenzene',
 };
 
-/** Ligands written the way they are written in metal formulas (lower case), as well. */
-const LIGAND_ALIASES: Record<string, string> = { cod: 'COD', nbd: 'NBD' };
+/** Ligands written the way they are written in metal formulas (lower case), or by another name, as well. */
+const LIGAND_ALIASES: Record<string, string> = { cod: 'COD', nbd: 'NBD', H2IMes: 'SIMes', IMesH2: 'SIMes', H2IPr: 'SIPr', IPrH2: 'SIPr' };
 
 const ligandEntries = (): SpeciesEntry[] => {
   const out: SpeciesEntry[] = [];
