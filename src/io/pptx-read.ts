@@ -650,8 +650,8 @@ function inheritEl(own: Element | null, chain: Chain, lvl: number, names: string
 
 /** The slides and notes pages kept as they are in the file while it is read (each is asked for a few times): 2,000 at once took over 700 MB. */
 const SLIDES_KEPT = 100;
-/** What a slide itself, as the holder of its tags, is named by before its path (no part's path begins so). */
-const SLIDE_HOLDER = '\u0000slide ';
+/** What makes things of a part's tags: a shape, or a slide or a chart part by its path (each kind apart: a file names its parts as it likes, so a path can't say which it is). */
+type TagHolder = Element | { slide: string } | { chart: string } | null;
 /** What the part of a slide with a footer, a number or a date has in it. */
 const FOOTER_TEXT = /type\s*=\s*["'](?:sldNum|ftr|dt|[A-Za-z]{0,9}&)/;
 /** The most characters of the tags parts given to more than one shape, all those after the first together (each tag counts as TAG_COST more). */
@@ -837,7 +837,7 @@ class Reader {
   /** Each tags part's tags, read once (a shape's are asked for several times). */
   private tagParts = new Map<string, Record<string, string> | null>();
   /** What has each tags part (for our copy of a chart, the chart parts it is a copy of), and the characters that may still be given to more than the first of them. */
-  private tagHolders = new Map<string, { named: Set<string | null>; shapes: WeakSet<Element> }>();
+  private tagHolders = new Map<string, { slides: Set<string>; charts: Set<string>; shapes: WeakSet<Element>; none: boolean }>();
   private tagRoom = SHARED_TAG_CHARS;
   /** What one more holder of each takes of that room. */
   private tagSizes = new Map<string, number>();
@@ -855,17 +855,16 @@ class Reader {
 
   /**
    * Whether `holder` may have a part's tags: the first always, then others while there is room (each makes objects of its own of them).
-   * Our copy of a chart is read once for all the places that show the same chart part, so it counts for each chart part (`holder` its
-   * path), not for each shape.
+   * Our copy of a chart is read once for all the places that show the same chart part, so it counts for each chart part (`holder` says
+   * which), not for each shape.
    */
-  private mayHaveTags(part: string, holder: Element | string | null, tags: Record<string, string>): boolean {
-    const ofChart = typeof holder === 'string' && !holder.startsWith(SLIDE_HOLDER), key = ofChart ? `chart ${part}` : part;
+  private mayHaveTags(part: string, holder: TagHolder, tags: Record<string, string>): boolean {
+    const ofChart = !!holder && 'chart' in holder, key = ofChart ? `chart ${part}` : part;
     let has = this.tagHolders.get(key);
     const known = !!has;
-    if (!has) this.tagHolders.set(key, (has = { named: new Set(), shapes: new WeakSet() }));
-    const shape = typeof holder === 'object' ? holder : null, name = typeof holder === 'string' ? holder : null;
-    if (shape ? has.shapes.has(shape) : has.named.has(name)) return true;
-    const add = (): void => { if (shape) has.shapes.add(shape); else has.named.add(name); };
+    if (!has) this.tagHolders.set(key, (has = { slides: new Set(), charts: new Set(), shapes: new WeakSet(), none: false }));
+    if (!holder ? has.none : 'slide' in holder ? has.slides.has(holder.slide) : 'chart' in holder ? has.charts.has(holder.chart) : has.shapes.has(holder)) return true;
+    const add = (): void => { if (!holder) has.none = true; else if ('slide' in holder) has.slides.add(holder.slide); else if ('chart' in holder) has.charts.add(holder.chart); else has.shapes.add(holder); };
     if (!known) { add(); return true; }
     let size = this.tagSizes.get(key);
     if (size === undefined) this.tagSizes.set(key, (size = Object.entries(tags).reduce((n, [k, v]) => n + TAG_COST + k.length + (k === TAG.chart && !ofChart ? 0 : v.length), 0)));
@@ -879,7 +878,7 @@ class Reader {
   private tagsMissing = false;
   /** The tags of `holder`; `user`: what makes things of them, where several places share those (a chart part). */
   // (a slide's own by its path: the slide may be read again, SLIDES_KEPT)
-  private tagsOf(from: string, holder: Element | null, user: Element | string | null = holder?.localName === 'cSld' ? `${SLIDE_HOLDER}${from}` : holder): Record<string, string> {
+  private tagsOf(from: string, holder: Element | null, user: TagHolder = holder?.localName === 'cSld' ? { slide: from } : holder): Record<string, string> {
     const out: Record<string, string> = {}, met = new Set<string>();
     for (const t of kids(kid(holder, 'custDataLst'), 'tags')) {
       const rel = this.r.rels(from).get(rAttr(t, 'id') ?? '');
@@ -3278,7 +3277,7 @@ class Reader {
         const rels = this.r.rels(p);
         for (const el of Array.from(this.part(p, true)?.doc.getElementsByTagNameNS(NS.p, 'graphicFrame') ?? [])) {
           const ref = kid(el, 'graphic', 'graphicData', 'chart'), at = ref && rels.get(rAttr(ref, 'id') ?? '')?.target;
-          if (at && partKey(at) === key) found ??= this.tagsOf(p, kid(el, 'nvGraphicFramePr', 'nvPr'), key)[TAG.chart];
+          if (at && partKey(at) === key) found ??= this.tagsOf(p, kid(el, 'nvGraphicFramePr', 'nvPr'), { chart: key })[TAG.chart];
         }
       }
       this.copiesFound.set(key, found);
@@ -3306,7 +3305,7 @@ class Reader {
     if (!got) { this.warnings.add('Some charts could not be read and were left out.'); return; }
     // (one with more points than are read of a chart is compared with our copy whole: sameAsPart; a deck with many copies of long ones has none beside the last of them)
     // (our copy is read once for all the places that show the same part with it, so they count as one)
-    const tag = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'), partKey(path))[TAG.chart] ?? (got.cut || got.box.cells.length > MAX_POINTS ? this.copyElsewhere(path) : undefined);
+    const tag = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'), { chart: partKey(path) })[TAG.chart] ?? (got.cut || got.box.cells.length > MAX_POINTS ? this.copyElsewhere(path) : undefined);
     const mine = tag ? ownChart(this.r, path, tag, () => {
       let kept: (ChartBox & { pr?: unknown }) | null;
       try { kept = JSON.parse(tag) as ChartBox; } catch { return null; }

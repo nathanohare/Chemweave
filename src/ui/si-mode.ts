@@ -2671,8 +2671,12 @@ export class SiMode {
   /** How many changes made to a project could not be written to its folder: more after `saved` than before it, and a save made then lacks one. */
   failures(p: SiProject): number { return this.kept(p).failed; }
 
+  /** Whether something typed in a project's Live Preview could not be written to its folder, and is only on the page. */
+  unwritten(p: SiProject): boolean { return !!this.preview?.unwritten(p); }
+
   /** A project's tab closed: what was kept for it goes. */
   closed(p: SiProject): void {
+    this.preview?.closed(p);
     // (nothing of a project that is closed is reviewed any more: a retry that is waiting its turn gives up)
     this.review?.share(p, null);
     const k = this.keptOf.get(p);
