@@ -23,7 +23,7 @@ import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
 import { shapeOrder } from '../objects';
 import type { Selection } from '../editor/arrange';
-import { restack, usesStacking } from '../editor/stacking';
+import { restack, stackItems, usesStacking } from '../editor/stacking';
 import { mapArrowPins, mapPin } from '../chem/pins';
 import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '../io/remap-refs';
 import type { Rect } from '../geom';
@@ -132,7 +132,13 @@ export const isBuiltinLayout = (id: string): id is BuiltinLayout => LAYOUTS.some
  * levels as XML), so its text, and its prompt while empty, look as they did in PowerPoint, and
  * the box's margins and which way its text is lined up in it (`text`).
  */
-export interface PlaceholderBox { ph: Placeholder; x: number; y: number; w: number; h: number; justify: Caption['justify']; pptType?: 'body'; lst?: string; text?: BoxText }
+export interface PlaceholderBox {
+  ph: Placeholder; x: number; y: number; w: number; h: number; justify: Caption['justify']; pptType?: 'body'; lst?: string; text?: BoxText;
+  /** From a PowerPoint layout (Vertical Title and Text): the direction its text runs in, written back (20.1.10.82 ST_TextVerticalType). */
+  vert?: string;
+}
+/** The directions a PowerPoint box's text can run in, but for the usual one. */
+export const TEXT_VERTS: readonly string[] = ['vert', 'vert270', 'wordArtVert', 'eaVert', 'mongolianVert', 'wordArtVertRtl'];
 
 /**
  * How a kind of placeholder's text looks (Slide Master view): its font, size, color, bold and
@@ -1291,6 +1297,8 @@ const lowestZ = (shapes: Iterable<Shape>): number => { let z = 0; for (const x o
  */
 function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void {
   const lists = [masterToo ? m.items : undefined, layoutDef(m, layout).items].filter((c): c is Contents => !!c);
+  // (the master's copies that are behind everything of the slide's own, by their places in the stack: they go back there)
+  const atBack = !masterToo && m.items && lists.length ? backCopies(d, m.items) : null;
   if (!masterToo && m.items && lists.some((c) => c.shapes.length)) {
     const own = new Map(d.shapes);
     const copies: Shape[] = [];
@@ -1302,10 +1310,24 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     if (down > 0) for (const x of behind) d.updateShape(x.id, { z: (x.z ?? 0) - down });
     copyContents(d, lists, lowestZ(own.values()));
     // (with places in the stack: the master's copies stay at the very back, the layout's in front of them)
-    if (behind.length && usesStacking(d)) sendToBack(d, { shapes: new Set(behind.map((x) => x.id)) });
+    if (usesStacking(d)) sendToBack(d, atBack ?? { shapes: new Set(behind.map((x) => x.id)) });
     return;
   }
   copyContents(d, lists, lowestZ(d.shapes.values()));
+  if (atBack && usesStacking(d)) sendToBack(d, atBack);
+}
+
+/** The copies of the master's items on a slide's drawing that are behind everything else there, null when none is. */
+function backCopies(d: Doc, items: Contents): Partial<Selection> | null {
+  const copies = itemCopies(d, items), out: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+  let any = false;
+  for (const { kind, ids } of stackItems(d)) {
+    const which = kind === 'structure' ? 'atoms' : `${kind}s` as const;
+    if (!ids.every((id) => copies[which].has(id))) break;
+    for (const id of ids) out[which].add(id);
+    any = true;
+  }
+  return any ? out : null;
 }
 
 /** These things of a drawing sent behind the rest, in the order they are in (as Send to Back). */
@@ -1483,73 +1505,85 @@ function dropRegrouped(d: Doc, items: readonly Atom[], copies: ReadonlyMap<numbe
  * ones moved, or given other content, on the slide stay as its own.
  */
 function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void {
-  const near = nearly;
   for (const c of [masterToo ? m.items : undefined, layoutDef(m, layout).items]) {
     if (!c) continue;
-    // a copy is the same thing in the same place: a slide's own picture that happens to have the
-    // same bounds (a full-slide picture over a full-slide background) is not one
-    for (const x of c.shapes) { const y = copyOf(d.shapes.values(), x); if (y) d.removeShape(y.id); }
-    for (const x of c.captions) { const y = [...d.captions.values()].find((s) => !s.ph && near(s.x, x.x) && near(s.y, x.y) && s.runs.map((r) => r.text).join('') === x.runs.map((r) => r.text).join('')); if (y) d.removeCaption(y.id); }
-    for (const x of c.arrows) { const y = [...d.arrows.values()].find((s) => near(s.tail.x, x.tail.x) && near(s.tail.y, x.tail.y) && near(s.head.x, x.head.x) && near(s.head.y, x.head.y) && sameArrowLook(s, x, d.style)); if (y) d.removeArrow(y.id); }
-    // Match atoms and bonds before removing anything. A structure is removed as a whole.
-    const slideAtoms = [...d.atoms.values()];
-    const copies = new Map<number, number>();
-    const matchedAtoms = new Set<number>();
-    for (const x of c.atoms) {
-      const like = slideAtoms.filter((s) => !matchedAtoms.has(s.id) && s.z === x.z
-        && (s.label ?? '') === (x.label ?? '') && (s.isotope || 0) === (x.isotope || 0)
-        && (s.charge || 0) === (x.charge || 0) && (s.radical ?? '') === (x.radical ?? '')
-        && (s.attach ?? '') === (x.attach ?? '') && (s.attachNum ?? 0) === (x.attachNum ?? 0)
-        && (s.hDot ?? '') === (x.hDot ?? '') && !!s.variable === !!x.variable
-        && (s.group ?? '') === (x.group ?? '') && (s.mapNo ?? 0) === (x.mapNo ?? 0)
-        && s.enhStereo?.type === x.enhStereo?.type
-        && near(s.x, x.x) && near(s.y, x.y));
-      // (a structure of the slide's own can be right under it, in a group of another number: the copy is the one put there last)
-      const y = like[like.length - 1];
-      if (y) { copies.set(x.id, y.id); matchedAtoms.add(y.id); }
-    }
-    dropRegrouped(d, c.atoms, copies, matchedAtoms);
-    const matchedBonds = new Set<number>();
-    for (const b of c.bonds) {
-      const a1 = copies.get(b.a1), a2 = copies.get(b.a2);
-      const y = a1 !== undefined && a2 !== undefined ? d.bondBetween(a1, a2) : undefined;
-      if (y && y.order === b.order && y.display === b.display && y.line2 === b.line2 && y.hybrid === b.hybrid
-        && (y.a1 === a1 ? (y.beginAttach ?? 0) === (b.beginAttach ?? 0) && (y.endAttach ?? 0) === (b.endAttach ?? 0) : (y.beginAttach ?? 0) === (b.endAttach ?? 0) && (y.endAttach ?? 0) === (b.beginAttach ?? 0))
-        && (y.a1 === a1 || (!isWedge(b.display) && b.display !== 'dative'))) {
-        matchedBonds.add(y.id);
-      } else {
-        if (a1 !== undefined) matchedAtoms.delete(a1);
-        if (a2 !== undefined) matchedAtoms.delete(a2);
-      }
-    }
-    // A layout atom taken off the slide (or a multicenter point dropped with its last bond) leaves
-    // its structure edited: the atoms it was bonded to, and a point's ring, are the slide's own.
-    for (const b of c.bonds) {
-      const a1 = copies.get(b.a1), a2 = copies.get(b.a2);
-      if (a1 === undefined && a2 !== undefined) matchedAtoms.delete(a2);
-      if (a2 === undefined && a1 !== undefined) matchedAtoms.delete(a1);
-    }
-    // Multicenter bonds link atoms through a separate point as well as through regular ends.
-    for (const x of c.atoms) {
-      const id = copies.get(x.id);
-      if (id === undefined) {
-        for (const member of x.multi ?? []) { const m = copies.get(member); if (m !== undefined) matchedAtoms.delete(m); }
-        continue;
-      }
-      const members = x.multi?.map((member) => copies.get(member));
-      if (sameData(members, d.atoms.get(id)?.multi)) continue;
-      matchedAtoms.delete(id);
-      for (const member of members ?? []) if (member !== undefined) matchedAtoms.delete(member);
-    }
-    for (const id of copies.values()) {
-      if (!matchedAtoms.has(id)) continue;
-      const frag = [...d.fragmentOf(id)];
-      const unchanged = frag.every((a) => matchedAtoms.has(a)
-        && [...(d.adj.get(a) ?? [])].every((b) => matchedBonds.has(b)));
-      for (const a of frag) matchedAtoms.delete(a);
-      if (unchanged) for (const a of frag) d.removeAtom(a);
+    const copies = itemCopies(d, c);
+    for (const id of copies.shapes) d.removeShape(id);
+    for (const id of copies.captions) d.removeCaption(id);
+    for (const id of copies.arrows) d.removeArrow(id);
+    for (const id of copies.atoms) d.removeAtom(id);
+  }
+}
+
+/** The copies of the items `c` that are on a slide's drawing, unchanged and where the items are (a structure as a whole: its atoms). */
+function itemCopies(d: Doc, c: Contents): Selection {
+  const near = nearly;
+  const out: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+  // a copy is the same thing in the same place: a slide's own picture that happens to have the
+  // same bounds (a full-slide picture over a full-slide background) is not one
+  const shapes = new Map(d.shapes);
+  for (const x of c.shapes) { const y = copyOf(shapes.values(), x); if (y) { shapes.delete(y.id); out.shapes.add(y.id); } }
+  for (const x of c.captions) { const y = [...d.captions.values()].find((s) => !s.ph && !out.captions.has(s.id) && near(s.x, x.x) && near(s.y, x.y) && s.runs.map((r) => r.text).join('') === x.runs.map((r) => r.text).join('')); if (y) out.captions.add(y.id); }
+  for (const x of c.arrows) { const y = [...d.arrows.values()].find((s) => !out.arrows.has(s.id) && near(s.tail.x, x.tail.x) && near(s.tail.y, x.tail.y) && near(s.head.x, x.head.x) && near(s.head.y, x.head.y) && sameArrowLook(s, x, d.style)); if (y) out.arrows.add(y.id); }
+  // Match atoms and bonds before removing anything. A structure is removed as a whole.
+  const slideAtoms = [...d.atoms.values()];
+  const copies = new Map<number, number>();
+  const matchedAtoms = new Set<number>();
+  for (const x of c.atoms) {
+    const like = slideAtoms.filter((s) => !matchedAtoms.has(s.id) && s.z === x.z
+      && (s.label ?? '') === (x.label ?? '') && (s.isotope || 0) === (x.isotope || 0)
+      && (s.charge || 0) === (x.charge || 0) && (s.radical ?? '') === (x.radical ?? '')
+      && (s.attach ?? '') === (x.attach ?? '') && (s.attachNum ?? 0) === (x.attachNum ?? 0)
+      && (s.hDot ?? '') === (x.hDot ?? '') && !!s.variable === !!x.variable
+      && (s.group ?? '') === (x.group ?? '') && (s.mapNo ?? 0) === (x.mapNo ?? 0)
+      && s.enhStereo?.type === x.enhStereo?.type
+      && near(s.x, x.x) && near(s.y, x.y));
+    // (a structure of the slide's own can be right under it, in a group of another number: the copy is the one put there last)
+    const y = like[like.length - 1];
+    if (y) { copies.set(x.id, y.id); matchedAtoms.add(y.id); }
+  }
+  dropRegrouped(d, c.atoms, copies, matchedAtoms);
+  const matchedBonds = new Set<number>();
+  for (const b of c.bonds) {
+    const a1 = copies.get(b.a1), a2 = copies.get(b.a2);
+    const y = a1 !== undefined && a2 !== undefined ? d.bondBetween(a1, a2) : undefined;
+    if (y && y.order === b.order && y.display === b.display && y.line2 === b.line2 && y.hybrid === b.hybrid
+      && (y.a1 === a1 ? (y.beginAttach ?? 0) === (b.beginAttach ?? 0) && (y.endAttach ?? 0) === (b.endAttach ?? 0) : (y.beginAttach ?? 0) === (b.endAttach ?? 0) && (y.endAttach ?? 0) === (b.beginAttach ?? 0))
+      && (y.a1 === a1 || (!isWedge(b.display) && b.display !== 'dative'))) {
+      matchedBonds.add(y.id);
+    } else {
+      if (a1 !== undefined) matchedAtoms.delete(a1);
+      if (a2 !== undefined) matchedAtoms.delete(a2);
     }
   }
+  // A layout atom taken off the slide (or a multicenter point dropped with its last bond) leaves
+  // its structure edited: the atoms it was bonded to, and a point's ring, are the slide's own.
+  for (const b of c.bonds) {
+    const a1 = copies.get(b.a1), a2 = copies.get(b.a2);
+    if (a1 === undefined && a2 !== undefined) matchedAtoms.delete(a2);
+    if (a2 === undefined && a1 !== undefined) matchedAtoms.delete(a1);
+  }
+  // Multicenter bonds link atoms through a separate point as well as through regular ends.
+  for (const x of c.atoms) {
+    const id = copies.get(x.id);
+    if (id === undefined) {
+      for (const member of x.multi ?? []) { const m = copies.get(member); if (m !== undefined) matchedAtoms.delete(m); }
+      continue;
+    }
+    const members = x.multi?.map((member) => copies.get(member));
+    if (sameData(members, d.atoms.get(id)?.multi)) continue;
+    matchedAtoms.delete(id);
+    for (const member of members ?? []) if (member !== undefined) matchedAtoms.delete(member);
+  }
+  for (const id of copies.values()) {
+    if (!matchedAtoms.has(id)) continue;
+    const frag = [...d.fragmentOf(id)];
+    const unchanged = frag.every((a) => matchedAtoms.has(a)
+      && [...(d.adj.get(a) ?? [])].every((b) => matchedBonds.has(b)));
+    for (const a of frag) matchedAtoms.delete(a);
+    if (unchanged) for (const a of frag) out.atoms.add(a);
+  }
+  return out;
 }
 
 /** A drawing style picked, and how the drawings already there take it. */
@@ -3142,7 +3176,7 @@ export class Deck {
     if (!from.slides.length) return 0;
     const { slides, master } = this.adopt(from, keep);
     const at = Math.max(0, Math.min(this.slides.length, after + 1));
-    this.insert(at, slides, slides.length > 1 ? 'Paste Slides' : 'Paste Slide', master, this.adoptRefs(from, slides).refs);
+    this.insert(at, slides, slides.length > 1 ? 'Paste Slides' : 'Paste Slide', master, slides.length === 1 ? this.wholeList(from, slides[0], undefined, this.adoptRefs(from, slides)) : this.adoptRefs(from, slides).refs);
     return slides.length;
   }
 
@@ -4088,15 +4122,36 @@ export class Deck {
   private takenFrom = new WeakMap<Slide, number>();
 
   /**
+   * After Compare's Accept took slide `old` out of this deck (or put the other version's in its place), when a References slide
+   * accepted before lists every reference: those only `old` still showed that the other version (`from`: its deck's uid and its
+   * references) took out go from the list, as they would have had the References slide been accepted last. One undo step.
+   */
+  dropTakenOut(old: Slide, from: { uid: number; refs: readonly Reference[] }, label = 'Accept Change'): void {
+    const refs = this.settings.refs, lists = this.slides.filter((s) => s !== old && s.refList?.which === 'all');
+    if (!refs?.list.length || !lists.length || lists.some((s) => this.takenFrom.get(s) !== from.uid)) return;
+    const cited = [...old.doc.captions.values()].flatMap((c) => c.runs.flatMap((r) => r.cite ?? []));
+    const gone = new Set([...(old.refs ?? []), ...cited]);
+    this.slides.forEach((s, i) => { for (const id of [...(s.refs ?? []), ...this.citedOn(i)]) gone.delete(id); });
+    if (!gone.size) return;
+    const shared = new Set(mergeReferences(refs.list, [...from.refs], true).ids.values());
+    // (as in wholeList: one after the last they share may have been added here since, and stays)
+    let last = -1;
+    refs.list.forEach((r, k) => { if (shared.has(r.id)) last = k; });
+    const list = refs.list.filter((r, k) => !gone.has(r.id) || shared.has(r.id) || k > last);
+    if (list.length < refs.list.length) this.setRefState({ ...refs, list }, new Map(), label);
+  }
+
+  /**
    * Compare's Accept on a References slide that lists every reference: the deck's list as the other
    * version has it, in its order, without those it took out. A reference is one it took out only when
    * the two versions share one listed after it: new references go in at the end of the list, so one
    * after the last they share may as well have been added here since, and stays. So does any that
    * another slide here cites, or lists on a References slide of its own that lists them all.
+   * `old`: the slide `made` goes in place of (none for one put in).
    * `refs` and `ids`: what adoptRefs gave (not merged a second time here: a reference with no title or DOI
    * is not found again by either). Any other slide: `refs` as it is.
    */
-  private wholeList(from: SlideSource, made: Slide, old: Slide, { refs, ids }: { refs?: DeckRefs; ids: ReadonlyMap<string, string> }): DeckRefs | undefined {
+  private wholeList(from: SlideSource, made: Slide, old: Slide | undefined, { refs, ids }: { refs?: DeckRefs; ids: ReadonlyMap<string, string> }): DeckRefs | undefined {
     if (!from.version || made.refList?.which !== 'all') return refs;
     const had = this.settings.refs?.list ?? [];
     const list = refs?.list ?? had;

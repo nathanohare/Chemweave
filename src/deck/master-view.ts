@@ -188,7 +188,7 @@ export function readMasterPage(d: Doc, m: Master, base: Record<Placeholder, Text
   const had = masterBoxes(m);
   const boxes = caps.filter((c) => c.ph === 'title' || c.ph === 'body').map((c) => {
     const was = had.find((b) => b.ph === c.ph);
-    return { ...unmoved(boxOf(c, base[c.ph!], size), was), ...(was?.lst ? { lst: was.lst } : {}) };
+    return { ...unmoved(boxOf(c, base[c.ph!], size), was), ...(was?.lst ? { lst: was.lst } : {}), ...(was?.vert ? { vert: was.vert } : {}) };
   });
   const usual = builtinLayout('title-content').boxes;
   // (both boxes: one deleted from the page keeps its place)
@@ -221,7 +221,7 @@ export function readLayoutPage(d: Doc, meta: LayoutDef, m: Master, wrote: Partia
   }
   const boxes = [...caps].sort((a, b) => (at.get(a) ?? meta.boxes.length) - (at.get(b) ?? meta.boxes.length)).map((c) => {
     const was = meta.boxes[at.get(c) ?? -1];
-    return { ...unmoved(boxOf(c, base[c.ph!], size), was), ...(was?.pptType ? { pptType: was.pptType } : {}), ...(was?.lst ? { lst: was.lst } : {}) };
+    return { ...unmoved(boxOf(c, base[c.ph!], size), was), ...(was?.pptType ? { pptType: was.pptType } : {}), ...(was?.lst ? { lst: was.lst } : {}), ...(was?.vert ? { vert: was.vert } : {}) };
   });
   const fmt: NonNullable<LayoutDef['fmt']> = {};
   for (const ph of ['title', 'subtitle', 'body'] as const) {

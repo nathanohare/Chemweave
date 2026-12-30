@@ -29,7 +29,7 @@ import { partKey, PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEm
 import { contentsAlt } from '../accessibility';
 import { PartRefused } from './xml';
 import { sameData, inBoxDy, putInBox, type BoxText } from '../model';
-import { SLIDE_SIZE_TYPES, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
+import { SLIDE_SIZE_TYPES, TEXT_VERTS, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
 import { DAMAGED_KEPT, readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, linkOnceSaved, officeTarget, slideOfLink, relinkValues } from '../links';
 import { readCdxml, soundOrbitalTag, type ReadStats } from './cdxml';
@@ -560,6 +560,40 @@ function unstyle(t: TableData, plain: string, oldBlack = false): TableData {
 /** List styles to look through, most specific first (the shape's own, its layout's, its master's, the defaults). */
 type Chain = (Element | null)[];
 
+/**
+ * Which of a saved table's rows (or columns: `sets`, each its words in any order) each one now is, in the order they were
+ * (undefined for a new one): one with the same words, or, some of them changed, with at least half of them. The most words matched.
+ */
+function sameLines(was: readonly string[][], now: readonly string[][], sets = false): (number | undefined)[] {
+  const n = was.length, m = now.length, out = Array<number | undefined>(m).fill(undefined);
+  const keys = was.map((x) => JSON.stringify(x)), nowKeys = now.map((x) => JSON.stringify(x));
+  // (a huge table: only the rows with the same words, one after another)
+  if (n * m > 250_000) {
+    let next = 0;
+    nowKeys.forEach((key, j) => { const k = keys.indexOf(key, next); if (k >= 0) { out[j] = k; next = k + 1; } });
+    return out;
+  }
+  const words = (x: readonly string[]) => x.reduce((k, w) => k + (w.trim() ? 1 : 0), 0);
+  const wasWords = was.map(words), nowWords = now.map(words);
+  const like = (i: number, j: number): number => {
+    const most = Math.max(wasWords[i], nowWords[j]);
+    if (keys[i] === nowKeys[j]) return 2 * most + 1;
+    let same = 0;
+    if (sets) for (let a = 0, b = 0; a < was[i].length && b < now[j].length;) { if (was[i][a] === now[j][b]) { same++; a++; b++; } else if (was[i][a] < now[j][b]) a++; else b++; }
+    else for (let k = 0; k < now[j].length; k++) if (now[j][k].trim() && now[j][k] === was[i][k]) same++;
+    return same * 2 >= most ? same : 0;
+  };
+  // (best[i][j]: the most that the rows from i and from j on can match)
+  const best = Array.from({ length: n + 1 }, () => new Float64Array(m + 1)), at = Array.from({ length: n }, () => new Float64Array(m));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    const k = (at[i][j] = like(i, j));
+    best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], k ? k + best[i + 1][j + 1] : 0);
+  }
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (at[i][j] && best[i][j] === at[i][j] + best[i + 1][j + 1]) { out[j] = i; i++; j++; } else if (best[i][j] === best[i + 1][j]) i++; else j++;
+  }
+  return out;
+}
 const lvlOf = (lst: Element | null, lvl: number) => (lst?.localName === 'pPr' ? lst : kid(lst, `lvl${lvl + 1}pPr`));
 
 /** The first value an attribute has along the chain (the run or paragraph first, then each level). */
@@ -1279,13 +1313,13 @@ class Reader {
       inherit(null, [...from.slice(1).map((e) => kid(e, 'txBody', 'lstStyle')), this.txStyle(kind)], 0, (e) => e.getAttribute('algn'));
     const bp = (k: string) => from.map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute(k) ?? null).find((v) => v !== null) ?? null;
     const ins = (k: string, d: number) => { const v = bp(k); return v === null ? d : fromEmuOr(v, d); };
-    const anchor = bp('anchor');
+    const anchor = bp('anchor'), vert = bp('vert') ?? '';
     // (a text placeholder's kind, and the layout's text styles for it, kept)
     const lst = lstXml(sp);
     return {
       ph: kind, x: r(b.x1 / this.size.w), y: r(b.y1 / this.size.h), w: r((b.x2 - b.x1) / this.size.w), h: r((b.y2 - b.y1) / this.size.h),
       justify: algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' || algn === 'dist' ? 'justify' : 'left',
-      ...(ph.type === 'body' && !onMaster ? { pptType: 'body' as const } : {}), ...(lst ? { lst } : {}),
+      ...(ph.type === 'body' && !onMaster ? { pptType: 'body' as const } : {}), ...(lst ? { lst } : {}), ...(TEXT_VERTS.includes(vert) ? { vert } : {}),
       text: { l: ins('lIns', 7.2), t: ins('tIns', 3.6), r: ins('rIns', 7.2), b: ins('bIns', 3.6), ...(anchor === 'ctr' || anchor === 'b' ? { anchor } : {}) },
     };
   }
@@ -3957,7 +3991,8 @@ class Reader {
     }
     const tags = this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'));
     // text running down or up: read as text in the box the other way round, turned a quarter more
-    const vert = kid(sp, 'txBody', 'bodyPr')?.getAttribute('vert');
+    // (a placeholder's own, or its layout's: 19.3.1.36 ph)
+    const vert = [sp, ...(ph ? from : [])].map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute('vert')).find((v) => v);
     const quarter = vert === 'vert' || vert === 'eaVert' ? 90 : vert === 'vert270' ? -90 : 0;
     const tbox = quarter ? { ...box, ...swapBox(box), rot: box.rot + quarter } : box;
     const ours = this.ourText(tags[TAG.text], sp, tbox, ph, from);
@@ -4584,9 +4619,9 @@ class Reader {
       return out.some(Boolean) ? out : undefined;
     };
     // the room kept in a cell for a structure, which PowerPoint has no place for: as saved, cell by cell, while the
-    // table has its columns (`was`: the saved row each row is, where rows were added or deleted)
-    const withFigs = (tb: TableData, was?: (number | undefined)[]): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((c, k) => {
-      const fig = saved?.table.rows[was ? was[r] ?? -1 : r]?.[k]?.fig;
+    // table has its columns (`was` and `cols`: the saved row and column each is, where some were added or deleted)
+    const withFigs = (tb: TableData, was?: (number | undefined)[], cols?: (number | undefined)[]): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((c, k) => {
+      const fig = saved?.table.rows[was ? was[r] ?? -1 : r]?.[cols ? cols[k] ?? -1 : k]?.fig;
       const sound = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 10_000;
       return fig && !c.fig && sound(fig.w) && sound(fig.h) ? { ...c, fig: { w: fig.w, h: fig.h } } : c;
     })) });
@@ -4675,16 +4710,16 @@ class Reader {
     // a table made in PowerPoint (or one of ours whose rows were added or taken away there): each
     // row at least as tall as PowerPoint has it, as a row's height is in PowerPoint (a:tr h, its
     // least height, 21.1.3.18; the maintainer, matching Office)
-    // (a row of ours with the words it was saved with, in the order they were, is that row: it keeps its structures' room)
-    if (saved && saved.table.cols.length === m && Array.isArray(saved.plain)) {
-      const words = saved.plain.map((row) => JSON.stringify(row));
-      let next = 0;
-      read = withFigs(read, rows.map((row) => {
-        const k = words.indexOf(JSON.stringify(row.map((c) => c.runs.map((r) => r.text).join(''))), next);
-        if (k < 0) return undefined;
-        next = k + 1;
-        return k;
-      }));
+    // (a row of ours with the words it was saved with, or half of them, in the order they were, is that row: it keeps its
+    // structures' room; and so a column, where columns were added or deleted)
+    if (saved && saved.plain?.length && Array.isArray(saved.plain) && saved.plain.every((x) => Array.isArray(x) && x.every((w) => typeof w === 'string')) && saved.table.rows.some((row) => row.some((c) => c.fig))) {
+      const had = saved.plain, now = rows.map((row) => row.map((c) => c.runs.map((x) => x.text).join('')));
+      const n = saved.table.cols.length;
+      const turned = (lines: string[][], k: number) => Array.from({ length: k }, (_, c) => lines.map((l) => l[c] ?? '').filter((w) => w.trim()).sort());
+      const cols = n === m ? undefined : sameLines(turned(had, n), turned(now, m), true);
+      // (compared by the columns both have)
+      const both = (cols ?? Array.from({ length: m }, (_, c) => c)).flatMap((was, c) => (was === undefined ? [] : [{ was, c }]));
+      if (both.length) read = withFigs(read, sameLines(had.map((l) => both.map((x) => l[x.was] ?? '')), now.map((l) => both.map((x) => l[x.c]))), cols);
     }
     const least = trH.length === read.rows.length && trH.some((h) => h !== null) ? trH.map((h) => (h !== null ? { h: fromEmu(h) * t.sy } : null)) : null;
     this.tables.push({ key, table: least ? { ...read, rowH: least } : read, frame, color, ...lineOwn, ...shown });
@@ -5786,6 +5821,7 @@ function cleanMaster(given: Record<string, unknown>): boolean {
   // (a box's text styles and margins go into the saved master or layout as they are, so only sound ones are kept: the box itself stays)
   const styled = (v: unknown) => { if (Array.isArray(v)) for (const b of v) if (thing(b)) {
     if (b.lst !== undefined && !soundLevels(b.lst)) delete b.lst;
+    if (b.vert !== undefined && !TEXT_VERTS.includes(b.vert as string)) delete b.vert;
     const t = b.text;
     if (t === undefined) continue;
     if (!thing(t) || !['l', 't', 'r', 'b'].every((k) => typeof t[k] === 'number' && Math.abs(t[k]) < 1e5)) delete b.text;

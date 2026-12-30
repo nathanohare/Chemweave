@@ -37,6 +37,7 @@ import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoSte
 import { inkLine, inkSteps, plainInk } from '../design/ink';
 import { cutCorners, fillInk, fillShade, flatInk, shadeStops, lineClear, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, shadowPieces, insetPolygon, dotCentres, gradientBands, hatchLines, linearSpan, radialSpan, type GradientBox, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
+import { promptCovered, promptInk, PROMPT_INK } from '../deck/prompt';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
 import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, picFillFx, shapeDef, traceShape, type FxPicture } from './picture-fx';
@@ -65,6 +66,8 @@ const PREVIEW_COLOR = '#b4232a';
 /** Something drawn under the drawing in document coordinates, such as a slide and its master. */
 export interface PageDecor {
   draw(ctx: CanvasRenderingContext2D): void;
+  /** The filled shapes it draws, back to front, for text that has to stand out from them. */
+  fills?(): readonly Shape[];
 }
 
 /** Words shown in an empty placeholder on screen. */
@@ -414,6 +417,14 @@ export class Renderer {
       this.wholeFxRects(doc, seen, rects);
       doc.dirtyAtoms.clear();
       doc.dirtyBonds.clear();
+    }
+    // (an empty placeholder's words go, or change color, with what is put on them: painted again whole)
+    if (rects.length && this.screen) {
+      for (const c of doc.captions.values()) {
+        if (!c.ph || !isEmptyText(c)) continue;
+        const b = this.captionBox(c);
+        if (rects.some((r) => r.x1 <= b.x2 && r.x2 >= b.x1 && r.y1 <= b.y2 && r.y2 >= b.y1)) rects.push(b);
+      }
     }
     if (rects.length) this.dropTiles(doc, rects);
   }
@@ -1373,7 +1384,7 @@ export class Renderer {
       if (c.id === this.hiddenCaption || c.hidden || c.ole?.hidden || held.has(c.id)) continue;
       const r = this.captionBox(c);
       if (r.x1 > vis.x2 || r.x2 < vis.x1 || r.y1 > vis.y2 || r.y2 < vis.y1) continue;
-      if (c.ph && isEmptyText(c)) { if (this.screen) this.drawPrompt(ctx, c); continue; }
+      if (c.ph && isEmptyText(c)) { if (this.screen) this.drawPrompt(ctx, doc, c); continue; }
       this.drawCaption(ctx, c);
       if ((c.ph || c.refsBox) && this.screen && this.outlinePlaceholders) this.drawPhBox(ctx, c);
       const mark = this.chemMarks?.(c);
@@ -3600,7 +3611,7 @@ export class Renderer {
   }
 
   /** An empty placeholder on screen: a dashed box with a prompt in grey. */
-  private drawPrompt(ctx: CanvasRenderingContext2D, c: Caption): void {
+  private drawPrompt(ctx: CanvasRenderingContext2D, doc: Doc, c: Caption): void {
     const base = this.baseOf(c);
     const f = placeholderRect(c, base);
     const lw = 1 / this.view.scale;
@@ -3612,7 +3623,13 @@ export class Renderer {
     ctx.strokeRect(f.x1, f.y1, f.x2 - f.x1, f.y2 - f.y1);
     ctx.setLineDash([]);
     const text = PROMPTS[c.ph!];
-    const lay = layoutText({ runs: applyBase([{ text, color: '#8a909b', bold: false }], base), justify: c.justify, wrap: c.wrap, paras: c.paras, ...this.slideLines() }, base?.size ?? this.captionSize, (t, s, family, style) => measureText(t, s, family, style));
+    const words = (color: string) => layoutText({ runs: applyBase([{ text, color, bold: false }], base), justify: c.justify, wrap: c.wrap, paras: c.paras, ...this.slideLines() }, base?.size ?? this.captionSize, (t, s, family, style) => measureText(t, s, family, style));
+    let lay = words(PROMPT_INK);
+    // (where the words are: a turned one's, roughly)
+    const box = c.rot ? this.captionBox(c) : { x1: c.x + lay.box.x1, y1: c.y + lay.box.y1, x2: c.x + lay.box.x2, y2: c.y + lay.box.y2 };
+    if (promptCovered(doc, box)) { ctx.restore(); return; }
+    const ink = promptInk(doc, box, this.page?.fills?.() ?? []);
+    if (ink !== PROMPT_INK) lay = words(ink);
     drawLayout(ctx, lay, c.x, c.y);
     ctx.restore();
   }
