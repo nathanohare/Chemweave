@@ -160,6 +160,12 @@ describe('two items of one ID in a library file', () => {
     const lib = parseLibrary(JSON.stringify({ version: 1, references: [], compounds: [seen('/w/a.cdxml', 1), seen('/w/b.cdxml', 2)], collections: [] }));
     expect(lib.compounds.map((c) => c.files.map((f) => f.path).sort())).toEqual([['/w/a.cdxml', '/w/b.cdxml']]);
   });
+  it('are read quickly where thousands have it', () => {
+    const many = Array.from({ length: 12_000 }, (_, i) => ({ id: 'c1', name: 'ethane', smiles: 'CC', molfile: '', added: 1, modified: i + 1, files: [{ path: `/w/${i}.cdxml`, seen: i + 1 }] }));
+    const from = performance.now();
+    expect(parseLibrary(JSON.stringify({ version: 1, references: [], compounds: many, collections: [] })).compounds.map((c) => c.modified)).toEqual([12_000]);
+    expect(performance.now() - from).toBeLessThan(4000);
+  });
 });
 
 describe('a Zotero collection deleted while a paper in it was changed on another computer', () => {
@@ -223,6 +229,8 @@ describe('a formula with raised digits searched for in the Compound Library', ()
     expect(find('N₃⁻')).toEqual(['azide']);
     expect(find('N³⁻')).toEqual(['nitride']);
     expect(find('C₈H₂₂N₂²⁺')).toEqual(['diammonium']);
+    // (its sign typed on the line)
+    expect([find('O²-'), find('O²−'), find('C₈H₂₂N₂²+')]).toEqual([['oxide'], ['oxide'], ['diammonium']]);
     // (its sign not typed yet)
     expect(find('N³')).toEqual(['nitride']);
     // (typed plain it can be either)
@@ -253,6 +261,9 @@ describe('a CSV file whose first field is longer than what is looked at', () => 
     const wide = Array.from({ length: 4000 }, (_, i) => (i ? `column ${i}` : 'a\tb')).join(','), row = Array.from({ length: 4000 }, (_, i) => i).join(',');
     expect(detectSeparator([wide, row, row, ''].join('\r\n'))).toBe(',');
     expect(detectSeparator(['one, two and three '.repeat(1200), 'a;b;c', 'd;e;f', 'g;h;i', ''].join('\r\n'))).toBe(';');
+    // (a short header with a tab in one name, over rows longer than what is looked at)
+    const long = ['a\tb,c,d', `1,${'x'.repeat(30_000)},3`, `4,${'y'.repeat(30_000)},6`, ''].join('\r\n');
+    expect(detectSeparator(long)).toBe(',');
     expect(detectSeparator(['a title '.repeat(3000), 'a;b;c', 'd;e;f', ''].join('\r\n'))).toBe(';');
   });
   it('is written as before where semicolons could be taken for its separator', () => {

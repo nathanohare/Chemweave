@@ -314,13 +314,15 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
     for (const x0 of xs) {
       if (!counted(x0)) continue;
       if (!shared.has(x0.id)) { out.push(x0); continue; }
-      const x = asNew(x0), keeper = first.get(x.id)!;
-      const held = met.get(x.id) ?? new Set([holds(keeper)]);
-      met.set(x.id, held);
-      if (x0 === keeper) { out.push(x); continue; }
+      const keeper = first.get(x0.id)!;
+      const held = met.get(x0.id) ?? new Set([holds(keeper)]);
+      met.set(x0.id, held);
+      if (x0 === keeper) { out.push(asNew(x0)); continue; }
       const own = holds(x0);
       if (held.has(own)) continue;
       held.add(own);
+      // (once for each that is kept, not for each that holds the same: the files of all of them are put in order there)
+      const x = asNew(x0);
       // (one deleted since under the id it had stays deleted)
       if (Object.hasOwn(deleted, x.id) && deleted[x.id] >= x.modified) continue;
       const id = stableId(x.id.slice(0, 1) || 'x', own);

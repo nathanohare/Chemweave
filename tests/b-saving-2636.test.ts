@@ -124,6 +124,23 @@ describe('a copy saved over a file of the desktop app', () => {
     ws.tabs.find((t) => t.name === 'a.cdxml')!.ref = path('/links/a.cdxml');
     expect(await ws.openFiles.take(path('/w/a.cdxml'))).toBeNull();
   });
+  it('leaves the tab unsaved where it is another name of the tab’s own file', async () => {
+    const { ws } = setUp();
+    sys.disk.set('/w/a.cdxml', enc(cdxml(2)));
+    sys.links.set('/links/a.cdxml', '/w/a.cdxml');
+    await ws.openBytes(sys.disk.get('/w/a.cdxml')!, 'a.cdxml', path('/w/a.cdxml'), 'a.cdxml');
+    const tab = ws.tabs.find((t) => t.name === 'a.cdxml')!;
+    ws.activate(tab);
+    let atoms = 2;
+    for (const [own, to] of [['/w/a.cdxml', '/links/a.cdxml'], ['/links/a.cdxml', '/w/a.cdxml']]) {
+      tab.ref = path(own);
+      tab.dirty = false;
+      const written = (await ws.openFiles.take(path(to)))!;
+      sys.disk.set('/w/a.cdxml', enc(cdxml(++atoms)));
+      await written();
+      expect(tab.dirty, to).toBe(true);
+    }
+  });
   it('is refused where the file is just being opened', async () => {
     let read!: () => void;
     const { ws } = setUp({ documents: { read: () => new Promise((r) => { read = () => r({ doc: newDocument(), warnings: [] }); }), write: async () => new Uint8Array() } });

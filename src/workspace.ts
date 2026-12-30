@@ -1330,6 +1330,8 @@ export class Workspace {
       // (the tab worked in is not always the one in front: a canvas beside it may be)
       const from = this.mainOf(this.hooks.focused?.() ?? this.active);
       if (await this.openElsewhereNow(from, ref.path)) return null;
+      // (its own file, by that name or another: a symbolic link to it, which is written through)
+      const own = async (path: string): Promise<boolean> => { if (samePath(path, ref.path)) return true; const [a, b] = await Promise.all([realPath(path), realPath(ref.path)]); return a !== null && b !== null && samePath(a, b); };
       const before = await stampOf(ref);
       return async () => {
         // (an export that failed or was given up leaves the file as it was, and the tab too. Compared to the
@@ -1337,7 +1339,8 @@ export class Workspace {
         // seconds only can't tell, and the file counts as written)
         const now = await stampOf(ref);
         if (before && now && before.modified === now.modified && before.size === now.size && now.modified % 1000) return;
-        if (from.ref.kind !== 'path' || !samePath(from.ref.path, ref.path) || !this.tabs.includes(from)) return;
+        const at = from.ref;
+        if (at.kind !== 'path' || !(await own(at.path)) || from.ref !== at || !this.tabs.includes(from)) return;
         // (its own file holds the export now, perhaps only what was selected)
         this.countUnsaved(from);
         this.syncWindows(from);

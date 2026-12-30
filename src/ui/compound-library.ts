@@ -365,8 +365,8 @@ export class CompoundLibraryWindow {
     // finds C6H16N2 2+)
     const find = (t: string) => t.normalize('NFKC').toLowerCase().replaceAll('−', '-');
     const q = find(this.search.value.trim());
-    // (with raised or lowered digits typed, O₂⁻ is not O²⁻: a charge's size is kept apart from the count before it, as the formula has it)
-    const typed = this.search.value.trim(), exact = /[₀-₉⁰-⁹²³¹⁺⁻]/.test(typed), apart = (t: string) => find(t.replace(/\s*([⁰¹²³⁴-⁹]+(?:[⁺⁻]|$))/g, ' $1'));
+    // (with raised or lowered digits typed, O₂⁻ is not O²⁻: a charge's size is kept apart from the count before it, as the formula has it, also with its sign typed on the line: O²-)
+    const typed = this.search.value.trim(), exact = /[₀-₉⁰-⁹²³¹⁺⁻]/.test(typed), apart = (t: string) => find(t.replace(/\s*([⁰¹²³⁴-⁹]+(?:[⁺⁻+−-]|$))/g, ' $1'));
     const formula = (c: LibCompound) => (exact ? apart(formulaCharacters(c.formula)).includes(apart(typed)) : find(formulaCharacters(c.formula)).includes(q));
     return this.lib.now.compounds
       .filter((c) => (!q || formula(c) || find(compoundText(exact ? { ...c, formula: '' } : c)).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))

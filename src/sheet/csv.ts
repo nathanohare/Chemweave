@@ -70,9 +70,10 @@ export function detectSeparator(text: string): ',' | '\t' | ';' {
     const lines: number[] = [];
     let count = 0, total = 0, quoted = false, atStart = true, hasText = false, decimal = true;
     const endLine = () => { if (hasText) lines.push(count); count = 0; hasText = false; atStart = true; };
-    // (what is counted: the head, or where its first line is longer, that line and as much again after it)
+    // (what is counted: the head, or where its first line is longer, that line and as much again after it; two lines at least, as the names
+    // over the columns alone can have a separator the rows below don't)
     let i = 0, stop = SEPARATOR_HEAD;
-    for (; i < text.length && (i < stop || !lines.length); i++) {
+    for (; i < text.length && (i < stop || lines.length < 2); i++) {
       const ch = text[i];
       if (quoted) {
         hasText = true;
