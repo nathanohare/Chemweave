@@ -192,7 +192,7 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
     await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
   } catch (e) {
     // (the old one, sent to the Trash for it, comes back: the manuscript keeps the file it had)
-    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, first)).catch(() => false);
+    if (trashed) await p.untrashOrSay(trashed, join(MANUSCRIPT_DIR, first), [], e);
     throw e;
   }
   return pick;
