@@ -12,6 +12,7 @@ import { add, dist, dot, len, mul, normDegrees, perp, sub } from '../geom';
 import { atomPickable } from '../editor/frames';
 import { intoFrame } from './atom-frame';
 import { followOrbitals } from './orbital-follow';
+import { isOrbitalPart } from './orbitals';
 import type { V3 } from './perspective';
 
 /** How far (in bond lengths) from what it is stuck to a pinned point may be moved by hand and stay stuck. */
@@ -310,6 +311,13 @@ export function signsOf(doc: Doc, atoms: ReadonlySet<number>): number[] {
     if (a?.hideCharge && Math.sign(a.charge) === sign) out.push(s.id);
   }
   return out;
+}
+
+/** The marks stuck to these atoms that go where the atoms go, when they are deleted or copied: their signs (signsOf), lone pairs, radical dots and orbitals. */
+export function marksOf(doc: Doc, atoms: ReadonlySet<number>): number[] {
+  const out = new Set(signsOf(doc, atoms));
+  for (const s of doc.shapes.values()) if (s.pin?.on === 'atom' && atoms.has(s.pin.ref[0]) && ((s.kind === 'symbol' && ON_ATOM.has(s.symbol ?? '')) || isOrbitalPart(s))) out.add(s.id);
+  return [...out];
 }
 
 /** Symbols that sit on an atom and go with it. */

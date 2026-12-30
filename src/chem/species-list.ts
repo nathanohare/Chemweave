@@ -165,6 +165,13 @@ const REAGENTS: SpeciesEntry[] = [
   // solvents
   { names: ['THF'], smiles: 'C1CCOC1', name: 'tetrahydrofuran', kind: 'reagent' },
   { names: ['2-MeTHF', 'MeTHF'], smiles: 'CC1CCCO1', name: '2-methyltetrahydrofuran', kind: 'reagent' },
+  // (small molecules typed by their formulas: named here, a hydrogen bond to one meets the atom that takes it: contactAtom)
+  { names: ['CH3NO2', 'MeNO2'], smiles: 'C[N+](=O)[O-]', name: 'nitromethane', kind: 'reagent' },
+  { names: ['CH3CHO', 'MeCHO'], smiles: 'CC=O', name: 'acetaldehyde', kind: 'reagent' },
+  { names: ['PhCHO', 'C6H5CHO'], smiles: 'O=Cc1ccccc1', name: 'benzaldehyde', kind: 'reagent' },
+  { names: ['CH3NH2', 'MeNH2'], smiles: 'CN', name: 'methylamine', kind: 'reagent' },
+  { names: ['HCONH2'], smiles: 'C(=O)N', name: 'formamide', kind: 'reagent' },
+  { names: ['CH3COCH3', '(CH3)2CO', 'Me2CO', 'Me2C=O', '(CH3)2C=O'], smiles: 'CC(C)=O', name: 'acetone', kind: 'reagent' },
   { names: ['DMF'], smiles: 'CN(C)C=O', name: 'N,N-dimethylformamide', kind: 'reagent' },
   { names: ['DMA', 'DMAc'], smiles: 'CN(C)C(C)=O', name: 'N,N-dimethylacetamide', kind: 'reagent' },
   { names: ['DMSO'], smiles: 'CS(C)=O', name: 'dimethyl sulfoxide', kind: 'reagent' },

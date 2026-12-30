@@ -16,6 +16,7 @@ import { writeNew, FileExists, extensionNote } from './files';
 import { type PngOptions } from './png';
 import { addFigure, setStereo, isFigureType, figureKind, FIGURE_TYPES, type Added, type FigureType } from './figures';
 import { figureAtoms } from './figure-kind';
+import { marksOf } from '../chem/pins';
 import { structureDoc } from '../sheet/structure-doc';
 import { installDom } from './engine';
 import { drawingObjects, compareDrawings, type CompareResult } from './compare';
@@ -70,7 +71,8 @@ async function addTo(d: Drawing, type: FigureType, settings: Args): Promise<Adde
   const added = await addFigure(d.doc, type, settings);
   const doc = structureDoc(d.doc.contents(), d.doc.style);
   // (nor the first compound's chiral flag, which would be taken for this one's)
-  doc.bulk(() => { for (const id of shapes) if (doc.shapes.has(id)) doc.removeShape(id); for (const id of [...figureAtoms(doc), ...had]) if (doc.atoms.has(id)) doc.removeAtom(id); });
+  const gone = new Set([...figureAtoms(doc), ...had]);
+  doc.bulk(() => { for (const id of [...shapes, ...marksOf(doc, gone)]) if (doc.shapes.has(id)) doc.removeShape(id); for (const id of [...figureAtoms(doc), ...had]) if (doc.atoms.has(id)) doc.removeAtom(id); });
   for (const k of ['record', 'fields', 'numbered', 'numbering'] as const) delete d[k];
   d.each = doc.atoms.size ? [record, { name: `${type === 'newman' ? 'Newman projection' : 'Torsion chart'} structure`, doc, record: true }] : [record];
   return added;

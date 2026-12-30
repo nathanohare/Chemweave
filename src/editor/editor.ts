@@ -131,7 +131,7 @@ import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnE
 import { electronsOf } from '../chem/atom-electrons';
 import { arrowFromPair, drawPairs, loosePairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
 import { chargesBack, chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
-import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, signsOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
+import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, marksOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { markLoose, settleLoose, type Over } from './loose';
@@ -7621,9 +7621,9 @@ export class Editor {
         if (a && !a.label && a.z === 6 && (doc.adj.get(id) ?? []).every((x) => s.bonds.has(x))) gone.add(id);
       }
     }
-    // (and the signs of charges that go, moved away from their atoms and not picked: the copy of a Cut has them)
+    // (and the signs of charges, lone pairs, radical dots and orbitals of atoms that go, not picked: the copy of a Cut has them)
     // (and a ligand's own brackets with its metal in them, which its copy has: left behind, they would say the metal is there three times)
-    return [...new Set([...repeatBracketsOf(doc)(gone), ...ligandBrackets(doc, gone), ...signsOf(doc, gone)])];
+    return [...new Set([...repeatBracketsOf(doc)(gone), ...ligandBrackets(doc, gone), ...marksOf(doc, gone)])];
   }
 
   /** The atoms Delete keeps of `s` (`picked` with its compound parts): those of a bond Shift+clicked out of the selection, unless picked on their own. */
@@ -7775,8 +7775,8 @@ export class Editor {
   private erase(h: NonNullable<Hit>): void {
     const doc = this.doc;
     if (h.kind === 'atom') {
-      // (with the signs that show its charge, as Delete takes them)
-      for (const id of signsOf(doc, new Set([h.id]))) doc.removeShape(id);
+      // (with the signs, lone pairs and orbitals on it, as Delete takes them)
+      for (const id of marksOf(doc, new Set([h.id]))) doc.removeShape(id);
       doc.removeAtom(h.id);
     } else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
     else if (h.kind === 'caption') doc.removeCaption(h.id);
@@ -7810,8 +7810,8 @@ export class Editor {
       const a = doc.atoms.get(aid);
       if (point && !a?.multi) continue;
       if (!a || doc.degree(aid) !== 0 || a.label || a.z !== 6) continue;
-      // (with its charge sign, wherever that was moved to)
-      for (const s of signsOf(doc, new Set([aid]))) doc.removeShape(s);
+      // (with its charge sign, wherever that was moved to, and its other marks)
+      for (const s of marksOf(doc, new Set([aid]))) doc.removeShape(s);
       doc.removeAtom(aid);
     }
   }
