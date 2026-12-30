@@ -12,7 +12,7 @@ import { mostlyWater, ratioAsOrder } from './exchange';
 import { preferredSolvent, plainChars } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, standsAsShift, type LongNumber } from './long-numbers';
 import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, isCitedPeak, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios, isAcidity, shiftsAfter, withoutDelays } from './frequency';
-import { bareNumbers, otherBrackets, withoutRangeLabels, holdsAnotherShift, LABELED_CARBON_BRACKET, outsideBrackets, plainReport, RELAXATION, unreadGroups, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from './shift-labels';
+import { bareNumbers, otherBrackets, withoutRangeLabels, holdsAnotherShift, LABELED_CARBON_BRACKET, outsideBrackets, withBracketedLists, plainReport, RELAXATION, unreadGroups, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from './shift-labels';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -185,7 +185,8 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
   // (and a solvent ratio's decimals, "CDCl3/CD3OD 9.5/0.5", are no shifts; one of D2O and water says first which there is more of)
   // (and a literature's shifts after the measured ones, "; lit. δH 7.30", are left out)
   // (and a label with a space before its number, "C 1 (170.5)", is read as "C1 (170.5)")
-  const t = withJoinedLabels(withRoundBrackets(withoutLiteratureShifts(withoutRatios(withoutDecimalRatios(ratioAsOrder(plainReport(plainHeading(plainDigits(plainMinus(plainSpaces(plainDelta(text)))))))))
+  // (and a list in square brackets, "δ [170, 128, 21]", without them)
+  const t = withJoinedLabels(withRoundBrackets(withBracketedLists(withoutLiteratureShifts(withoutRatios(withoutDecimalRatios(ratioAsOrder(plainReport(plainHeading(plainDigits(plainMinus(plainSpaces(plainDelta(text)))))))))
     // (a heading joined by hyphens or dashes, "1H-NMR", "13C–NMR", "13C{1H}-NMR", "13C-{1H} NMR", with a space
     // instead, as Import SI reads it, so every pattern below knows it)
     // (a line may break at the hyphen, "1H-\nNMR", and APT come between, "13C APT-NMR": it shows every carbon,
@@ -198,7 +199,7 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
     // (and one with a dash before NMR, "1H-NMR", "13C{1H}–NMR", as printing and Import SI read it)
     .replace(/(\d[A-Z][a-z]?(?:\s?\{[^{}]{0,40}\})?)\s{0,3}[-\u2012-\u2014]\s{0,3}(?=NMR\b)/g, '$1 ')
     // (nor are a literature's shifts in square brackets, "171.4 [lit. δ 171.5]", as the SI Project leaves out every square bracket)
-    .replace(LITERATURE_SQUARE, ' '))))
+    .replace(LITERATURE_SQUARE, ' ')))))
     .replace(DEPTQ_LIST, (all, at: number, whole: string) => (HEADS_ITS_LIST.test(whole.slice(Math.max(0, at - 4), at)) && !GOES_ON.test(whole.slice(Math.max(0, at - 9), at)) ? '13C NMR' : all));
   const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
   // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too,

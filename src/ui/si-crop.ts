@@ -267,7 +267,8 @@ export async function renderEdited(rel: string, bytes: Uint8Array, e: PictureEdi
   const blob = await new Promise<Blob | null>((ok) => out.toBlob(ok, jpeg ? 'image/jpeg' : 'image/png', jpeg ? 0.95 : undefined));
   if (!blob) return null;
   const made = new Uint8Array(await blob.arrayBuffer());
-  const own = maxSide ? null : shownDpi(bytes, mime);
+  // (for the SI page's preview only where its two differ, which its proportions need)
+  const dpi = shownDpi(bytes, mime), own = maxSide && dpi?.x === dpi?.y ? null : dpi;
   if (!own) return { bytes: made, svg: false, mime: jpeg ? 'image/jpeg' : 'image/png' };
   // (turned a quarter by hand, its two resolutions change places too)
   const [across, down] = e.rotate % 2 ? [own.y, own.x] : [own.x, own.y];
