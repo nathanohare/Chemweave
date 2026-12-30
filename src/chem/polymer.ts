@@ -537,7 +537,8 @@ export const POLYMER_NAME = 'The structure is a polymer (a repeat group labeled 
 /** Whether a structure has a numbered repeat group, only one of whose units is drawn. */
 export function hasNumbered(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[] = visibleRepeatGroups(doc)): boolean {
   const ids = new Set(atoms);
-  return groups.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id)));
+  // (a loose hydrogen in the brackets has none: withoutStrays)
+  return withoutStrays(doc, groups).some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id)));
 }
 
 /** Said when a 3-D model or a Newman projection is asked for of a structure with a numbered repeat group that can't be drawn out. */
@@ -552,7 +553,7 @@ export const REPEAT_LEFT_SHAPE = 'The structure has a numbered repeat group that
  */
 export function numberedLeft(doc: Doc, atoms: number[], groups: readonly RepeatGroup[] = visibleRepeatGroups(doc), species: Parameters<typeof expandNumbered>[4] = []): boolean {
   if (!groups.length) return false;
-  return leftNumbered(expandNumbered(doc, atoms, groups, undefined, species), groups, atoms);
+  return leftNumbered(expandNumbered(doc, atoms, groups, undefined, species), withoutStrays(doc, groups), atoms);
 }
 
 /**
@@ -1102,7 +1103,7 @@ export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly 
   const why = (s: string, isNumbered: boolean) => `This structure has a ${isNumbered ? 'numbered ' : ''}repeat group ${s}, so its formula, mass and SMILES aren't given.`;
   const huge = numbered.find((g) => !Number.isSafeInteger(g.count) || g.count! > REPEAT_COUNT_MAX);
   if (huge) { const t = huge.text.trim(); return why(`labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t}, more than ${REPEAT_COUNT_MAX.toLocaleString('en-US')} units, too many to count`, true); }
-  const full = doc && numbered.find((g) => crowded(doc, g));
+  const full = doc && numbered.find((g) => crowded(doc, withoutStrays(doc, [g])[0]));
   if (full) return why(`labeled ${full.text.trim()} that puts more units on one atom than it can hold`, true);
   if (numbered.some((g) => g.count === 0)) return why('labeled 0 (no units at all)', true);
   const sets = new Map(groups.map((g) => [g, new Set(g.inner)]));

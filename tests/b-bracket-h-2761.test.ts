@@ -4,7 +4,8 @@
 // from the code under test: atoms are counted by hand, butane with its two middle carbons repeated three times having eight carbons.
 import { describe, expect, it } from 'vitest';
 import { repeatBracketsOf } from '../src/chem/move-structure';
-import { expandNumbered, visibleRepeatGroups, weighLeftUnits } from '../src/chem/polymer';
+import { expandNumbered, hasNumbered, numberedLeft, visibleRepeatGroups, weighLeftUnits } from '../src/chem/polymer';
+import { drawingMolfileToKeep, keptMolfileDoc, writeSdfFile } from '../src/io/chem-formats';
 import { copiedIds } from '../src/io/extract-drawing';
 import { saltMolfile } from '../src/library/structures';
 import { Doc, type Atom } from '../src/model';
@@ -40,6 +41,10 @@ describe('a repeat group with a hydrogen bond across its brackets', () => {
     expect(x.doc.atoms.size).toBe(8);
     // (two units of 25 further out, at one end or the other)
     expect(Math.max(by(chain[0]), by(chain[3]))).toBeCloseTo(50, 0);
+    // (and it is back in its place when the file kept of it is opened)
+    const back = [...keptMolfileDoc(drawingMolfileToKeep(doc), doc.style)!.atoms.values()].map((a) => a.x).sort((p, q) => p - q);
+    expect(back.length).toBe(4);
+    for (const k of [1, 2, 3]) expect(back[k] - back[k - 1]).toBeCloseTo(12.5, 0);
   });
 });
 
@@ -61,6 +66,18 @@ describe('a loose hydrogen inside repeat brackets', () => {
     const { doc } = chainInBrackets((d) => { d.addAtom(18, -10, 1); });
     const x = expandNumbered(doc, doc.atoms.keys(), visibleRepeatGroups(doc))!;
     expect([hydrogens(x.doc), x.doc.atoms.size]).toEqual([1, 9]);
+    const h = [...doc.atoms.values()].find((a) => a.z === 1)!.id;
+    expect([numberedLeft(doc, [h]), hasNumbered(doc, [h]), writeSdfFile(doc).notes?.some((n) => /one unit/.test(n)) ?? false]).toEqual([false, false, false]);
+  });
+  it('that is typed D is there once after the kept file of it is opened too', () => {
+    const { doc } = chainInBrackets((d) => { d.addAtom(18, -10, 1, { label: 'D' }); });
+    const back = keptMolfileDoc(drawingMolfileToKeep(doc), doc.style)!;
+    expect(expandNumbered(back, back.atoms.keys(), visibleRepeatGroups(back))!.doc.atoms.size).toBe(9);
+  });
+  it('is asked of a drawing changed meanwhile without a fault', async () => {
+    const { doc, chain } = chainInBrackets(() => {}, 'n'), groups = visibleRepeatGroups(doc);
+    doc.edit('Delete', () => doc.removeAtom(chain[1]));
+    expect(await weighLeftUnits(doc, { molblock: '', map: chain, bondAt: new Map() }, groups, async () => null)).toEqual([null]);
   });
   it('still leaves a hydrogen ion there in every unit, as a counterion is', () => {
     const { doc } = chainInBrackets((d) => { d.addAtom(18, -10, 1, { charge: 1 }); });
@@ -81,6 +98,9 @@ describe('text copied from a page', () => {
   it('has no formatting of its own in the style a browser writes on all it copies', () => {
     expect(hasFormatting(chrome(''))).toBe(false);
     expect(['font-weight: 700;', 'font-style: italic;', 'color: rgb(200, 0, 0);', 'text-decoration: underline;'].map((s) => hasFormatting(chrome(s)))).toEqual([true, true, true, true]);
+    expect(['background-color: rgb(255, 255, 0);', 'color: color(srgb 0.8 0 0);', 'color: oklch(0.6 0.25 29);', 'font-weight: bolder;'].map((s) => hasFormatting(chrome(s)))).toEqual([true, true, true, true]);
+    // (a dark gray as a page may write it, and the line break a triple click takes along)
+    expect(hasFormatting(`${chrome('color: oklch(0.278 0.033 256.848);')}<br class="Apple-interchange-newline">`)).toBe(false);
     expect(hasFormatting('<span style="font-size: 20px">CCO</span>')).toBe(true);
   });
 });

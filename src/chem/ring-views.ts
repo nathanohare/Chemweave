@@ -906,10 +906,11 @@ function plainH(doc: Doc, id: number): boolean {
   return a.z === 1 && (!a.label || a.label === 'H') && !a.isotope && !a.charge && !a.radical;
 }
 
-/** Whether an atom is a hydrogen (deuterium or tritium too) bonded to nothing, or only touching others by hydrogen bonds: one that lies in a structure's repeat brackets is no part of what they repeat. */
+/** Whether an atom is a hydrogen (deuterium or tritium too, and as a file written here gives a typed one, a doublet) bonded to nothing, or only touching others by hydrogen bonds: one that lies in a structure's repeat brackets is no part of what they repeat. */
 export function looseH(doc: Doc, id: number): boolean {
-  const a = doc.atoms.get(id)!;
-  return a.z === 1 && (!a.label || /^[HDT]$/.test(a.label)) && !a.charge && !a.radical && (doc.adj.get(id) ?? []).every((b) => doc.bonds.get(b)!.display === 'hydrogen');
+  // (an atom deleted while the engine worked is none)
+  const a = doc.atoms.get(id);
+  return a?.z === 1 && (!a.label || /^[HDT]$/.test(a.label)) && !a.charge && (!a.radical || a.radical === 'doublet') && (doc.adj.get(id) ?? []).every((b) => doc.bonds.get(b)?.display === 'hydrogen');
 }
 
 /** Whether what an atom is bonded to is all among `atoms`: a hydrogen bond only touches another structure, and doesn't count beside a bond of its own. */
