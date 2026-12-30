@@ -16510,7 +16510,7 @@ function lockedCommand(name: string): boolean {
   if (name === 'clean-up-reaction') return editor.reactionHoldsStructures();
   if (name === 'arrange-scheme') return editor.arrangeHoldsStructures();
   // (Clean Up and Orient turns the structures of the whole page, those drawn since the lock)
-  if (name === 'clean-up-reaction-orient') return editor.reactionHoldsStructures() || (!editor.wholeDrawingFragments().length && !editor.schemeInContext());
+  if (name === 'clean-up-reaction-orient') return !editor.wholeDrawingFragments().length && (editor.reactionHoldsStructures() || !editor.schemeInContext());
   if (editor.sel.atoms.size) return false;
   if (name === 'smart-clean') return !editor.hasSelection() && editor.smartCleanHeld() === 'all';
   // (with one structure drawn, these take it without its being selected: held, unless it was drawn since the lock)
@@ -17346,6 +17346,7 @@ const COMMANDS: Record<string, () => unknown> = {
     const tidied = editor.cleanUpAndOrient(moves);
     if (!tidied && editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
     else if (!tidied && !turned && m !== 'failed' && editor.reactionHeld) flash(LOCKED_FIG_WHY, 6000);
+    else if (!tidied && !turned && m !== 'failed' && editor.structuresLocked && editor.reactionHoldsStructures()) flash(LOCKED_WHY, 6000);
     else if (!tidied && !turned && m !== 'failed') flash('Nothing to clean up: draw starting materials, an arrow and products, or the scheme is already tidy.', 6000);
     else if (tidied === 'fitted') flash('Each arrow fitted to its own text. Clean Up Reaction again to make them all the same length.', 4000);
   },

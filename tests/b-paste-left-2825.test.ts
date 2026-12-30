@@ -54,12 +54,17 @@ describe('Pasted text', () => {
     expect(run('<p style="font-variant: \'small-caps\'">a</p>')).toEqual({});
     expect(run('<p style="font: small-caps 16px Arial">a</p>')).toEqual({ smallCaps: true });
     expect(run('<div style="text-transform: uppercase"><p style="text-transform: shout">a</p></div>')).toEqual({ allCaps: true });
+    expect(run('<div style="font-variant: small-caps"><p style="font-variant: shout">a</p></div>')).toEqual({ smallCaps: true });
     expect(run('<div style="text-transform: uppercase"><p style="text-transform: none">a</p></div>')).toEqual({});
   });
   it('keeps the bold, italic, size and font that font: says, the later of it and its parts counting', () => {
     expect(run('<p style="font: italic bold 12pt/1.2 \'Times New Roman\', serif">a</p>')).toEqual({ bold: true, italic: true });
     expect(htmlToRich('<p style="font: 12pt / 1.5 \'Times New Roman\', serif">a</p>', { keepFonts: true })!.runs[0]).toMatchObject({ size: 12, font: 'Times New Roman' });
     expect([run('<p style="font-weight: bold; font: 12px Arial">a</p>'), run('<p style="font: 12px Arial; font-weight: bold">a</p>')]).toEqual([{}, { bold: true }]);
+    // (as the text around it is, which a page's reset often says)
+    for (const word of ['inherit', 'unset']) expect(htmlToRich(`<b><i><span style="font: ${word}; text-transform: ${word}">a</span></i></b>`, { keepFonts: true })!.runs[0]).toEqual({ text: 'a', bold: true, italic: true });
+    expect(htmlToRich('<p style="font: bold 12px/calc(1em + 2px) Arial">a</p>', { keepFonts: true })!.runs[0]).toMatchObject({ bold: true, font: 'Arial' });
+    expect(htmlToRich('<p style="font: bold 12px var(--f, Arial)">a</p>', { keepFonts: true })!.runs[0].font).toBeUndefined();
     // (what CSS can't read says nothing)
     expect(run('<b style="font: 700 Arial">a</b>')).toEqual({ bold: true });
   });
@@ -72,6 +77,7 @@ describe('Pasted cells', () => {
       .toEqual([[{ bold: true }, {}, { smallCaps: true }]]);
   });
   it('have the capitals, bold and italic set on their row or table, unless they say otherwise', () => {
+    expect(looks('<table><tr style="font-weight: bold"><td style="font: inherit"><span style="font: inherit">a</span></td></tr></table>')).toEqual([[{ bold: true }]]);
     expect(looks('<table style="text-transform: uppercase"><tr style="font-weight: bold"><td>a</td><td style="font-weight: normal; text-transform: none">b</td></tr><tr><td style="font-style: italic">c</td></tr></table>'))
       .toEqual([[{ bold: true, allCaps: true }, {}], [{ italic: true, allCaps: true }]]);
   });
@@ -79,10 +85,15 @@ describe('Pasted cells', () => {
 
 describe('Text copied from inside a page’s code block', () => {
   // (as Chromium writes it: the block with all its computed style, and what is in it with its own)
-  const block = (inside: string) => `<pre id="x" style="font-weight: 400; text-transform: none; -webkit-text-stroke-width: 0px; white-space: pre;"><code class="lang smi" style="font-family: monospace;">${inside}</code></pre>`;
+  const block = (inside: string, more = '') => `<pre id="x" style="font-weight: 400; text-transform: none; -webkit-text-stroke-width: 0px; white-space: pre;"><code class="lang smi" style="font-family: monospace;${more}">${inside}</code></pre>`;
   it('has no formatting of its own, and has it once a part of it looks another way', () => {
-    expect(hasFormatting(block('CCO'))).toBe(false);
-    expect([block('C<b>C</b>O'), block('C<span class="k" style="color: rgb(200, 0, 0)">C</span>O'), '<pre>CCO</pre>', '<span class="a">CCO</span>'].map(hasFormatting)).toEqual([true, true, true, true]);
+    // (the page's own reset, and the colors it gives the parts of code)
+    for (const more of ['', ' font-size: inherit; color: inherit;', ' font: inherit;', ' font: 14px monospace;']) expect(hasFormatting(block('C<span class="n" style="color: rgb(0, 0, 255)">C</span>O', more)), more).toBe(false);
+    expect([block('C<b>C</b>O'), block('CCO', ' font: bold 14px monospace;'), block('CCO').replace(/pre|code/g, 'div').replace('monospace;', 'monospace; color: rgb(200, 0, 0);'), '<pre>CCO</pre>', '<span class="a">CCO</span>'].map((h) => hasFormatting(h))).toEqual([true, true, true, true, true]);
+    // (thousands of elements one inside another: looked at once each)
+    const deep = block(`${'<span style="color: inherit">'.repeat(3000)}C${'</span>'.repeat(3000)}`), from = performance.now();
+    expect(hasFormatting(deep)).toBe(false);
+    expect(performance.now() - from).toBeLessThan(4000);
   });
 });
 
@@ -111,6 +122,13 @@ describe('Lock Structures', () => {
     expect([command(doc, ed)('smart-clean'), ed.smartCleanHeld()]).toEqual([false, 'scheme']);
     tidy(() => ed.cleanUp([]));
     expect(at(doc).slice(0, was.length)).toEqual(was);
+    // (and a whole scheme drawn since is laid out beside it, at the first press)
+    draw(doc, 700);
+    const arrows = () => [...doc.arrows.values()].map((a) => [a.tail.x, a.head.x]), stood = arrows();
+    expect([command(doc, ed)('clean-up-reaction-orient'), ed.smartCleanHeld()]).toEqual([false, null]);
+    expect(tidy(() => ed.smartCleanScheme([]))).toBe('tidied');
+    expect([arrows()[0], at(doc).slice(0, was.length)]).toEqual([stood[0], was]);
+    expect(arrows()[1]).not.toEqual(stood[1]);
   });
 });
 
@@ -137,6 +155,8 @@ describe('Repeat brackets with a loose hydrogen in them and a hydrogen bond acro
     expect(h).toBeTruthy();
     const listed = xml.replace(/BracketedObjectIDs="([^"]*)"/, `BracketedObjectIDs="$1 ${id}"`), back = readCdxml(listed).doc;
     expect(group(writeCdxml(back)).getAttribute('BracketedObjectIDs')).toBe(group(listed).getAttribute('BracketedObjectIDs'));
+    // (and one written here is read and saved again the same)
+    expect(group(writeCdxml(doc)).outerHTML).toBe(group(xml).outerHTML);
   });
   it('are told by Polymer or Repeat Brackets with those only', async () => {
     const doc = drawn(), said: string[] = [];

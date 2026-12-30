@@ -101,7 +101,7 @@ import { sproutGroup, roomForRing, fuseChair, SPROUT_KINDS, SproutKind, nextNumb
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
-import { applySchemePlan, cleanUpMovesStructures, planCleanUp, type PlanExtra, type SchemeParts } from '../chem/scheme-layout';
+import { applySchemePlan, cleanUpMovesStructures, planCleanUp, stepsNotHeld, type PlanExtra, type SchemeParts } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
 import { drawFocalMark, drawLayoutPreview, type FocalLook, type LayoutPreview } from './focal-marks';
@@ -8371,8 +8371,7 @@ export class Editor {
    */
   cleanUpAndOrient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[]): false | 'matched' | 'fitted' {
     this.schemeHeld = false;
-    // (no structure moves through Lock Structures: `moves` are of those drawn since)
-    if (this.structuresLocked && this.reactionHoldsStructures()) return false;
+    // (no structure moves through Lock Structures: `moves` are of those drawn since, and Clean Up Reaction lays out their steps only)
     let tidied = false as false | 'matched' | 'fitted';
     this.doc.edit('Clean Up and Orient Reaction', () => {
       if (moves.length) this.reorient(moves);
@@ -8500,9 +8499,9 @@ export class Editor {
     // arrows and text of its steps are fitted between the structures where they are)
     const locked = this.structuresLocked;
     const picked = this.hasSelection();
-    if (locked && !picked) return false;
+    if (locked && !picked && this.reactionHoldsStructures()) return false;
     if (!this.doc.arrows.size) return locked ? false : this.autoArrange();
-    const steps = picked ? this.selectedSteps() : undefined;
+    const steps = picked ? this.selectedSteps() : this.stepsToLay();
     const anySteps = [...this.doc.arrows.values()].some((r) => { const q = !r.sweep && (this.reactionRoles(r.id) ?? this.sequenceRoles(r.id)); return !!q && !isHidden(r) && (q.reactants.length > 0 || q.products.length > 0); });
     if (picked ? steps?.length : anySteps) {
       const m = this.fullMeasure();
@@ -8764,6 +8763,14 @@ export class Editor {
     return this.stepsCache.steps;
   }
 
+  /** The reaction arrows a layout works on: the selected ones (selectedSteps); with nothing selected under Lock Structures, those of the steps drawn since, where there are any. */
+  private stepsToLay(): number[] | undefined {
+    const steps = this.selectedSteps();
+    if (steps || !this.structuresLocked) return steps;
+    const free = stepsNotHeld(this.doc, this.fullMeasure(), this.heldOrAny);
+    return free.length ? free : undefined;
+  }
+
   /** The reaction arrows to work on: those selected, those whose steps hold something selected, or all. */
   private selectedSteps(): number[] | undefined {
     const s = this.sel;
@@ -8802,7 +8809,7 @@ export class Editor {
     this.reactionHeld = this.schemeHeld = false;
     if (this.structuresLocked && this.reactionHoldsStructures(only)) return false;
     const m = this.fullMeasure();
-    const steps = this.selectedSteps();
+    const steps = only ? this.selectedSteps() : this.stepsToLay();
     const key = this.stepsKey(steps);
     // pressed again on the same steps: each arrow shrinks to fit its own text (the structures
     // move up to keep the spacing even); again, and they match once more
@@ -8826,7 +8833,7 @@ export class Editor {
 
   /** Does a step Clean Up Reaction would lay out (the selected ones, else all) have a structure in it (what Lock Structures holds)? */
   reactionHoldsStructures(only?: SchemeParts): boolean {
-    return cleanUpMovesStructures(this.doc, this.fullMeasure(), this.selectedSteps(), this.heldOrAny, only);
+    return cleanUpMovesStructures(this.doc, this.fullMeasure(), only ? this.selectedSteps() : this.stepsToLay(), this.heldOrAny, only);
   }
 
   /** The last Clean Up Reaction left a step as it is because of a locked figure (what it says when nothing else changed). */
@@ -8866,7 +8873,7 @@ export class Editor {
    * Reaction). 'tidied', the Clean Up Reaction result, or false when there was nothing to change.
    */
   smartCleanScheme(seeds: Map<number, Vec>[] = []): 'tidied' | 'matched' | 'fitted' | false {
-    const key = this.stepsKey(this.selectedSteps());
+    const key = this.stepsKey(this.stepsToLay());
     const c = this.reactionCycle;
     this.bracketsHeld = false;
     if (c && c.version === this.doc.version && c.key === key) return this.cleanUpReaction();

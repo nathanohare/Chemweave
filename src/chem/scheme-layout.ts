@@ -481,6 +481,12 @@ export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable
   return stepsRead(doc, items).some((s) => isLaid(s) && (!ids || ids.has(s.arrow.id)) && PARTS.some((k) => (s.roles[k] ?? []).some((ref) => find(ref)?.atoms.some(held))));
 }
 
+/** The steps Clean Up Reaction would lay out with no atom that `held` says yes to: their arrows. */
+export function stepsNotHeld(doc: Doc, m: Measure, held: (atom: number) => boolean): number[] {
+  const items = itemsOf(doc, m), find = itemFinder(items);
+  return stepsRead(doc, items).filter((s) => isLaid(s) && !PARTS.some((k) => (s.roles[k] ?? []).some((ref) => find(ref)?.atoms.some(held)))).map((s) => s.arrow.id);
+}
+
 function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanExtra): SchemePlan | null {
   const bond = doc.style.bondLength;
   const items = itemsOf(doc, m, extra?.only);
