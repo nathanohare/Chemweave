@@ -415,7 +415,9 @@ function settle(spectra: ImportedSpectrum[]): void {
 // ---------------------------------------------------------------------- PDF
 
 // STEREO (si-import.ts) without its "?", ending the text before the ID, itself not inside a word
-const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:[RSEZ](?:,\s*[RSEZ])*|rac|RS|DL|D,L|rel|ent|±|[+−-])\)-|(?:rac|rel|ent|DL|D,L)-|\(±\)-)$/;
+const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:(?:\d{1,2}[a-z]?[′']?)?(?:RS|SR|[RSEZ])\*?(?:,\s*(?:\d{1,2}[a-z]?[′']?)?(?:RS|SR|[RSEZ])\*?)*|rac|DL|D,L|rel|ent|±|[+−-])\)-|(?:rac|rel|ent|DL|D,L)-|\(±\)-){1,2}$/;
+// what follows such a prefix's number where it is a name's own locant: "(2R)-2,3-dihydroxypropanal"
+const NAME_AFTER = /^(?:,\s?\d{1,2}[a-z]?[′']?){1,9}-[A-Za-z([]/;
 const WORDLIKE = /[\w-]/;
 // What says the ID's structure is racemic, written after it (STEREO_AFTER in si-import.ts)
 const STEREO_AFTER_ID = /^(?:[-\s]?\((?:rac|rel|RS|±)\)|-(?:rac|rel))(?![\w-])/;
@@ -469,7 +471,7 @@ function idPlaces(text: string, cid: string): number[] {
   for (let at = text.indexOf(cid); at >= 0; at = text.indexOf(cid, at + 1)) {
     const end = at + cid.length;
     const after = end >= text.length || !WORDLIKE.test(text[end]) || (number ? NUMBER_THEN_NUCLEUS : ID_THEN_NUCLEUS).test(text.slice(end)) || STEREO_AFTER_ID.test(text.slice(end));
-    const before = at === 0 || !WORDLIKE.test(text[at - 1]) || STEREO_BEFORE.test(text.slice(Math.max(0, at - 40), at));
+    const before = at === 0 || !WORDLIKE.test(text[at - 1]) || STEREO_BEFORE.test(text.slice(Math.max(0, at - 40), at)) && !NAME_AFTER.test(text.slice(end, end + 60));
     if (after && before && !NUMBERED_BEFORE.test(text.slice(Math.max(0, at - 12), at))) out.push(at);
   }
   return out;
