@@ -2,18 +2,25 @@
 //
 // Resonance structures of perhalates and of rings, Show Hint after a change of size, hidden bonds at repeat brackets, racemate IDs in Import SI, the
 // colors of a table in a CDXML file, commas in a scheme read from a picture, a retrosynthetic arrow's head and the index of Find Structure in Files.
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { visibleRepeatGroups } from '../src/chem/polymer';
 import { plainMeasure } from '../src/chem/reaction';
 import { resonanceOf, type Flow, type Resonance } from '../src/chem/resonance';
 import { checkAttempt } from '../src/chem/resonance-check';
+import { Editor } from '../src/editor/editor';
 import { drawHint } from '../src/editor/resonance-place';
 import { readCdxml } from '../src/io/cdxml';
 import { INDEX_VERSION, parseIndex } from '../src/library/file-index';
 import { Doc, type Arrow, type Bond } from '../src/model';
 import { arrowBox, bracketsAround } from '../src/objects';
+import { Renderer } from '../src/render/renderer';
 import { chemWord } from '../src/recognise/scheme-extras';
 import { compoundHeading } from '../src/si/si-import';
+import { findId } from '../src/si/si-import-spectra';
+
+const ctx: unknown = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: t.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 }) : k === 'getTransform' ? () => new DOMMatrix() : () => undefined), set: () => true });
+beforeAll(() => { vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never); window.requestAnimationFrame = () => 0; });
+afterAll(() => { vi.restoreAllMocks(); });
 
 const L = new Doc().style.bondLength, minus = { charge: -1 };
 type At = [x: number, y: number, z?: number, more?: object];
@@ -67,6 +74,27 @@ describe('resonance structures', () => {
     // (with a chlorine beside it on a plain bond the CH is a stereocenter)
     expect(check(ring(true, 'wedge', 'ortho', 'solid'), ring(false, 'hashWedge', 'ortho', 'solid')).text).toContain('points the other way');
   });
+  it('a wedge on a ring across from a double bond or an H-dot is kept', () => {
+    // 4-methylcyclohexylideneacetate has an axis of chirality (IUPAC Recommendations 2013, P-92.1.2.1.2.1)
+    const ylidene = (first: boolean, way: 'wedge' | 'hashWedge', end: At[]) => build([[0, 0], [0.87, 0.5], [0.87, 1.5], [0, 2], [-0.87, 1.5], [-0.87, 0.5], [0, -1], [-0.87, -1.5, 8, first ? {} : minus], [0.87, -1.5, 8, first ? minus : {}], ...end],
+      [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [0, 6, 1, way], [6, 7, first ? 2 : 1], [6, 8, first ? 1 : 2], [3, 9, 2], ...end.slice(1).map((_, k): [number, number] => [9, 10 + k])]);
+    const says = (end: At[]) => check(ylidene(true, 'wedge', end), ylidene(false, 'hashWedge', end));
+    expect(says([[0, 3], [0.87, 3.5]]).text).toContain('points the other way');
+    // (not with two methyls, or an oxygen, at its far end)
+    expect(says([[0, 3], [0.87, 3.5], [-0.87, 3.5]])).toMatchObject({ ok: true });
+    expect(says([[0, 3, 8]])).toMatchObject({ ok: true });
+    const dotted = (first: boolean, way: 'wedge' | 'hashWedge') => { const doc = ylidene(first, way, [[0, 3, 8]]), ids = [...doc.atoms.keys()]; doc.edit('Dot', () => { doc.updateBond(doc.bondBetween(ids[3], ids[9])!.id, { order: 1 }); doc.updateAtom(ids[3], { hDot: 'dot' }); }); return doc; };
+    expect(check(dotted(true, 'wedge'), dotted(false, 'hashWedge')).text).toContain('points the other way');
+  });
+  it('an iodonium phenolate or ylide has no double bond from carbon to iodine', () => {
+    // no source needed: as those drawn with no iodine beside them are graded, a phenolate over its ring carbanions
+    const phenolate = (z: number) => build([[0, 0], [0.87, 0.5], [0.87, 1.5], [0, 2], [-0.87, 1.5], [-0.87, 0.5], [0, -1, 8, minus], [0, 3, z, { charge: 1 }], [0.87, 3.5]], [[0, 1, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, 2], [5, 0], [0, 6], [3, 7], [7, 8]]);
+    const ylide = (z: number) => build([[0, 0, z, { charge: 1 }], [-1, 0], [0.87, 0.5, 6, minus], [1.74, 0], [1.74, -1, 8], [2.6, 0.5], [0.87, 1.5], ...(z === 34 ? [[0, -1] as At] : [])], [[0, 1], [0, 2], [2, 3], [3, 4, 2], [3, 5], [2, 6], ...(z === 34 ? [[0, 7] as [number, number]] : [])]);
+    for (const doc of [phenolate(53), phenolate(35), ylide(53), ylide(17), ylide(34)]) for (const c of res(doc).list) {
+      expect(c.why).not.toMatch(/⁺–O⁻/);
+      expect(c.pi.filter((n, b) => n && [...res(doc).base.bonds.values()][b] && [17, 34, 35, 53].some((z) => { const bd = [...res(doc).base.bonds.values()][b]; return doc.atoms.get(bd.a1)?.z === z || doc.atoms.get(bd.a2)?.z === z; }))).toEqual([]);
+    }
+  });
   it('Show Hint takes its arrow away after the structure was made larger', () => {
     // no source needed: where an arrow is
     const made = () => {
@@ -74,25 +102,19 @@ describe('resonance structures', () => {
       const flows: Flow[] = [{ from: { kind: 'atom', id: ids[3] }, to: { kind: 'bond', id: doc.bondBetween(ids[1], ids[3])!.id }, k: 2 }];
       return { doc, flows, first: drawHint(doc, flows, plainMeasure) };
     };
-    const larger = (doc: Doc, k: number) => doc.edit('Scale', () => {
-      for (const a of [...doc.atoms.values()]) doc.updateAtom(a.id, { x: 200 + (a.x - 200) * k, y: 200 + (a.y - 200) * k });
-      for (const r of [...doc.arrows.values()]) {
-        const at = (p: { x: number; y: number }) => ({ x: 200 + (p.x - 200) * k, y: 200 + (p.y - 200) * k });
-        const pin = structuredClone(r.pin);
-        for (const end of ['tail', 'head'] as const) if (pin?.[end]?.len) pin[end]!.len! *= k;
-        doc.updateArrow(r.id, { tail: at(r.tail), head: at(r.head), ...(r.bez ? { bez: r.bez.map((p) => ({ x: p.x * k, y: p.y * k })) as typeof r.bez } : {}), pin });
-      }
+    const left = (change: (doc: Doc, id: number) => void) => { const { doc, flows, first } = made(), id = first.arrows[0].id; change(doc, id); drawHint(doc, flows, plainMeasure, [first]); return [doc.arrows.has(id), doc.arrows.size, doc.shapes.size]; };
+    const shapes = made().doc.shapes.size, scale = (f: number, alone = false) => left((doc, id) => {
+      const host = document.createElement('div'), scene = document.createElement('canvas'), over = document.createElement('canvas');
+      host.append(scene, over);
+      const ed = new Editor(doc, new Renderer(scene, over), host);
+      if (alone) ed.setSelection({ atoms: new Set(doc.atoms.keys()) }); else ed.selectAll();
+      ed.scaleSelection(f);
+      expect(doc.arrows.get(id)!.headLength === made().first.arrows[0].headLength).toBe(alone);
     });
-    const { doc, flows, first } = made();
-    larger(doc, 1.6);
-    drawHint(doc, flows, plainMeasure, [first]);
-    expect(doc.arrows.has(first.arrows[0].id)).toBe(false);
-    expect(doc.arrows.size).toBe(1);
-    // (one bent by hand stays)
-    const other = made(), id = other.first.arrows[0].id, r = other.doc.arrows.get(id)!;
-    if (r.bez) other.doc.edit('Bend', () => other.doc.updateArrow(id, { bez: r.bez!.map((p) => ({ x: p.x, y: p.y + 6 })) as typeof r.bez }));
-    drawHint(other.doc, other.flows, plainMeasure, [other.first]);
-    expect(other.doc.arrows.has(id)).toBe(!!r.bez);
+    for (const f of [0.5, 1.05, 1.6, 3]) expect(scale(f), `${f}`).toEqual([false, 1, shapes]);
+    // (one changed by hand stays)
+    expect(left((doc, id) => doc.edit('Bend', () => { const r = doc.arrows.get(id)!; doc.updateArrow(id, r.bez ? { bez: r.bez.map((p) => ({ x: p.x, y: p.y + 0.02 })) } : { sweep: r.sweep + 5 }); })).slice(0, 2)).toEqual([true, 2]);
+    expect(left((doc, id) => doc.edit('Head', () => doc.updateArrow(id, { headLength: 9 }))).slice(0, 2)).toEqual([true, 2]);
   });
 });
 
@@ -107,8 +129,12 @@ describe('repeat brackets, files and schemes', () => {
     expect([crossing(false), crossing(true)]).toEqual([3, 2]);
   });
   // no source needed: the text of a heading; the prefixes are IUPAC Recommendations 2013, P-93.1.3
-  it.each(['(1RS,2SR)-3a', '(1R,2S)-3a', '(3R*,4S*)-3a', '(2E)-3a', '(RS)-3a', '(1R*,2S*)-3a', '(R)-3a', '(2E,4aS)-3a'])('Import SI reads %s in a heading as compound 3a', (id) => {
+  it.each(['(1RS,2SR)-3a', '(1R,2S)-3a', '(3R*,4S*)-3a', '(2E)-3a', '(RS)-3a', '(1R*,2S*)-3a', '(R)-3a', '(2E,4aS)-3a', '(±)-(1R,2S)-3a', '(1R,2S)-rel-3a', 'rac-(1R,2S)-3a'])('Import SI reads %s in a heading as compound 3a', (id) => {
     expect(compoundHeading(`Ethyl 2-hydroxycyclohexane-1-carboxylate (${id})`)).toEqual(['Ethyl 2-hydroxycyclohexane-1-carboxylate', '3a']);
+  });
+  it('a spectrum’s compound is not a locant of its name', () => {
+    // no source needed: which number is the compound's
+    for (const [text, id] of [['1H NMR of (2R)-2,3-dihydroxypropanal (4b)', '4b'], ['1H NMR of (2S,3R)-2,3-dibromobutane (7)', '7'], ['(4S)-4,5-Dihydrooxazole 9a, 13C NMR', '9a'], ['(S)-2-Methylbutanol (7)', '7'], ['1H NMR of (1R,2S)-3', '3'], ['(1RS,2SR)-3, 13C NMR', '3'], ['(R)-3-rac', '3']]) expect(findId(text, ['1', '2', '3', '4', '7', '4b', '9a']), text).toBe(id);
   });
   it('a color on a table of a CDXML file is its lines’ color', () => {
     // no source needed: colors
@@ -122,10 +148,11 @@ describe('repeat brackets, files and schemes', () => {
     const sides = (list: string[]) => list.map((s) => `<border Side="${s}" LineWidth="1" color="5"/>`).join('');
     expect(read('color="4" ', sides(['top', 'left', 'bottom', 'right']))).toBe('#0000ff');
     expect(read('color="4" ', sides(['top']))).toBeUndefined();
+    expect(read('color="4" ', sides(['top', 'left', 'bottom', 'right']).replaceAll('"5"', '"0"'))).toBeUndefined();
     expect(read('', '')).toBeUndefined();
   });
   // no source needed: two reagents are two
-  it.each(['Ph2POEt,MeI', 'Ph2POEt,AcOH', 'Ph2POMe,HCl', 'Ph2POEt,NaH', 'Me3SiCl,THF', 'tBuMe2SiCl,DMF', 'Ph3SiCl,Et3N'])('a scheme read from a picture keeps the comma of %s', (t) => { expect(chemWord(t)).toBe(t); });
+  it.each(['Ph2POEt,MeI', 'Ph2POEt,AcOH', 'Ph2POMe,HCl', 'Ph2POEt,NaH', 'Me3SiCl,THF', 'tBuMe2SiCl,DMF', 'Ph3SiCl,Et3N', 'Me3SiCl,DBU', 'TMSCl,Et3N', 'Ph2POEt,NaHCO3', '(CH3)3SiCl,THF'])('a scheme read from a picture keeps the comma of %s', (t) => { expect(chemWord(t)).toBe(t); });
   it('and reads a subscript where the formula needs one', () => { expect([chemWord('Me2SiCl,'), chemWord('Ph2SiCl,'), chemWord('PhSiCl,H'), chemWord('Me,SiCl')]).toEqual(['Me2SiCl,', 'Ph2SiCl,', 'PhSiCl2H', 'Me2SiCl']); });
   it('the box of a retrosynthetic arrow holds the arms of its head', () => {
     // no source needed: geometry. The arms reach the head's width past the shafts, half of shaftSpacing from the middle

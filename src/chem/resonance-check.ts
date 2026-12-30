@@ -141,9 +141,17 @@ function madeOf(a: Atom): string | null {
   return heavy.map((i) => mark[i]).sort().join(' ');
 }
 
+/** Are two neighbors of an atom on one ring with it: joined by a way round that isn't through it? */
+function linked(d: Doc, at: number, p: number, q: number): boolean {
+  const seen = new Set([at, p]), todo = [p];
+  // bounded: each atom is put in the list once
+  for (let k = 0; k < todo.length; k++) for (const n of d.neighbors(todo[k])) if (!seen.has(n.id)) { if (n.id === q) return true; seen.add(n.id); todo.push(n.id); }
+  return false;
+}
+
 /**
  * Has an atom two groups that are alike, a CH's two methyls or the two ways round a cyclohexyl ring: no stereocenter, so a wedge to one of them says nothing? Not where a
- * wedge stands on an atom of either group, or one has a double bond that is E or Z: either can make them two forms of one group.
+ * wedge or an H-dot stands on an atom of either group, or one has a double bond that is E or Z: either can make them two forms of one group.
  */
 function twoAlike(r: Resonance, id: number): boolean {
   const { base } = r, near = base.neighbors(id).map((n) => n.id);
@@ -154,14 +162,17 @@ function twoAlike(r: Resonance, id: number): boolean {
     for (let k = 0; k < arms.length; k++) for (const n of base.neighbors(arms[k])) if (!seen.has(n.id)) { seen.add(n.id); arms.push(n.id); }
     // (a ring that is the same both ways round, a cyclohexanecarboxylate's: its atoms are the arms of both)
     const from = arms.length;
-    if (!seen.has(near[j])) { seen.add(near[j]); arms.push(near[j]); }
+    const ring = seen.has(near[j]);
+    if (!ring) { seen.add(near[j]); arms.push(near[j]); }
     // bounded: as above, for the other group
     for (let k = from; k < arms.length; k++) for (const n of base.neighbors(arms[k])) if (!seen.has(n.id)) { seen.add(n.id); arms.push(n.id); }
     // (two chains drawn the same with other numbers on their repeat brackets are two groups: brackets round one part of these atoms and not another)
     const all = new Set([id, ...arms]);
     if (visibleRepeatGroups(base).some((g) => { const held = g.inner.filter((x) => all.has(x)).length; return held && held < all.size; })) continue;
-    const sided = (x: number) => (base.adj.get(x) ?? []).some((bid) => { const b = base.bonds.get(bid)!; return holdsSides(base, b) && !!sideOf(base, b.a1, b.a2, (n) => n, (p, q) => alikeFlat(r, p, q)); });
-    if (!arms.some((x) => handOf(base, x, (n) => n) || sided(x))) return true;
+    // (round a ring, a double bond or a spiro atom across it holds the mirror image: 4-methylcyclohexylideneacetate, whose ring carbons there are alike)
+    const spiro = (x: number) => { const n = base.neighbors(x).map((m) => m.id); return n.length === 4 && n.every((p) => n.some((q) => q !== p && linked(base, x, p, q))); };
+    const sided = (x: number) => (base.adj.get(x) ?? []).some((bid) => { const b = base.bonds.get(bid)!; return holdsSides(base, b) && !!sideOf(base, b.a1, b.a2, (n) => n, (p, q) => alikeFlat(r, p, q) && !(ring && linked(base, base.bondBetween(b.a1, p) ? b.a1 : b.a2, p, q))); });
+    if (!arms.some((x) => base.atoms.get(x)!.hDot || handOf(base, x, (n) => n) || sided(x) || ring && spiro(x))) return true;
   }
   return false;
 }

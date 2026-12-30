@@ -1176,7 +1176,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           if (side && side in borders) {
             borders[side] = num(ch, 'LineWidth', st.lineWidth);
             listed.add(side);
-            if (borders[side] > 0) lineColors.add(color(ch) ?? color(tbl) ?? '');
+            if (borders[side] > 0) lineColors.add((ch.hasAttribute('color') ? color(ch) : color(tbl)) ?? '');
           }
         } else if (ch.nodeName === 't') addText(cell, ch);
         else if (ch.nodeName === 'fragment') {

@@ -296,10 +296,13 @@ function azideEnd(f: Frame, s: Lewis, i: number): boolean {
   return x.z === 7 && x.nbrs.length === 1 && x.sigma === 2 && f.sites[n.to].z === 7 && s.pi[n.b] === 0 && piAt(f, s, n.to) === 2 && chargeOf(f, s, n.to) === 1;
 }
 
+/** Can an atom of EITHER have a double bond to this neighbor for its + and −? Phosphorus and sulfur to any, as in their ylides; selenium and a halogen to oxygen only (an iodonium ylide keeps its I⁺–C⁻). */
+const takesFrom = (f: Frame, i: number, from: number): boolean => f.sites[i].z === 15 || f.sites[i].z === 16 || EITHER.has(f.sites[i].z) && f.sites[from].z === 8;
+
 /** Phosphorus, sulfur, selenium or a halogen drawn with a plus charge and only single bonds, some of that charge now gone into double bonds (Ph3P=CH2, Me2S=O; a sulfonate drawn S²⁺ takes two, a perchlorate drawn Cl³⁺ three). */
 function expands(f: Frame, s: Lewis, i: number): boolean {
   const q = chargeOf(f, s, i);
-  return EITHER.has(f.sites[i].z) && q >= 0 && q < chargeOf(f, f.drawn, i) && piAt(f, f.drawn, i) === 0;
+  return EITHER.has(f.sites[i].z) && q >= 0 && q < chargeOf(f, f.drawn, i) && piAt(f, f.drawn, i) === 0 && f.sites[i].nbrs.every((n) => !s.pi[n.b] || takesFrom(f, i, n.to));
 }
 
 /** How many atoms are short of an octet (boron, content with six, aside). */
@@ -339,11 +342,11 @@ function moves(f: Frame, s: Lewis, part: Part): Lewis[] {
       // bonds, as pyridine's: it can only make its own double bond a triple one)
       const free = pi === 0 || s.pi[n.b] > 0;
       if (s.nb[i] >= 2 && free) {
-        if (shellOf(f, s, y) <= 6 || EITHER.has(Y.z) && chargeOf(f, s, i) < 0 && chargeOf(f, s, y) > 0 && piAt(f, f.drawn, y) === 0) next([[i, -2]], [[n.b, 1]]);
+        if (shellOf(f, s, y) <= 6 || takesFrom(f, y, i) && chargeOf(f, s, i) < 0 && chargeOf(f, s, y) > 0 && piAt(f, f.drawn, y) === 0) next([[i, -2]], [[n.b, 1]]);
         for (const m of Y.nbrs) {
           if (m.to === i || !s.pi[m.b]) continue;
           // (a sulfonamide's N doesn't make S=N: only a minus charge is spread over S=O and P=O)
-          if ((Y.z === 15 || Y.z === 16) && chargeOf(f, s, i) >= 0 && (Y.limit > 8 || shellOf(f, s, y) > 8)) continue;
+          if ((Y.z === 15 || Y.z === 16 ? Y.limit > 8 || shellOf(f, s, y) > 8 : expands(f, s, y)) && (chargeOf(f, s, i) >= 0 || !takesFrom(f, y, i))) continue;
           next([[i, -2], [m.to, 2]], [[n.b, 1], [m.b, -1]]);
         }
       }
@@ -588,7 +591,7 @@ function whyMajor(f: Frame, best: Lewis, others: Lewis[]): string {
 // ------------------------------------------------------------------ finding them
 
 /** Can a site take part: it has a π bond, a lone pair, an odd electron or an empty orbital? */
-const live = (f: Frame, i: number): boolean => piAt(f, f.drawn, i) > 0 || f.drawn.nb[i] > 0 || shellOf(f, f.drawn, i) <= 6 || EITHER.has(f.sites[i].z) && chargeOf(f, f.drawn, i) > 0;
+const live = (f: Frame, i: number): boolean => piAt(f, f.drawn, i) > 0 || f.drawn.nb[i] > 0 || shellOf(f, f.drawn, i) <= 6 || chargeOf(f, f.drawn, i) > 0 && f.sites[i].nbrs.some((n) => takesFrom(f, i, n.to));
 /** The groups of sites that are conjugated with each other: next to one another, each with a π bond, a lone pair, an odd electron or an empty orbital. */
 export function systems(f: Frame): Set<number>[] {
   const on = f.sites.map((_x, i) => live(f, i));
