@@ -180,10 +180,13 @@ function cslName(a: string): Json {
   return n.literal ? { literal: n.family } : { family: n.family, given: n.given, ...(n.suffix ? { suffix: n.suffix } : {}) };
 }
 
+/** What a manager's last author can say for the authors left out. */
+const LEFT_OUT = /^(?:et\.? al\.?|(?:and )?others)$/i;
+
 /** The "et al." (or "others") its manager has as a last author, where the names here end with one too: not a name, and still part of the list. (One typed here is not sent.) */
 function restOf(authors: string[], had: unknown): Json[] {
   const last = Array.isArray(had) ? (had[had.length - 1] as Json | null | undefined) : null;
-  return namedAuthors(authors).more && last && /^(?:et al\.?|others)$/i.test([str(last.given), str(last.family), str(last.literal)].filter(Boolean).join(' ').trim()) ? [last] : [];
+  return namedAuthors(authors).more && last && LEFT_OUT.test([str(last.given).trim(), str(last.family).trim(), str(last.literal).trim()].filter(Boolean).join(' ')) ? [last] : [];
 }
 
 /**
@@ -373,11 +376,14 @@ export function endNoteRecord(r: Reference): string {
   const groups = new Map<string, string>();
   /** Whether an author with no comma, which has nothing of its own to say so, is a new name for one of EndNote's groups. */
   let renamed = (_a: string): boolean => false;
+  // (EndNote's own last author for those left out, "al., et": not a name here)
+  let rest: string[] = [];
   if (link?.record) {
     const rec = parseNoDoctype(link.record).documentElement;
     const had = endNoteAuthors(rec);
     // (one with no comma is that group without its braces too, as a file saved before it was read with them has it)
-    const plain = new Map<string, string>();
+    const plain = new Map<string, string>(), last = had[had.length - 1];
+    if (namedAuthors(r.authors).more && last && LEFT_OUT.test(last.replace(/^([^,]*),(.*)$/, '$2 $1').trim())) rest = [last];
     for (const a of had) if (isGroupInEndNote(a)) {
       const group = authorOfEndNote(a), shown = authorShown(group);
       groups.set(group, a);
@@ -414,7 +420,7 @@ export function endNoteRecord(r: Reference): string {
   return '<record>' + (num ? `<rec-number>${esc(num)}</rec-number>` : '') +
     (num ? `<foreign-keys><key app="EN"${link?.db ? ` db-id="${esc(link.db)}"` : ''}>${esc(num)}</key></foreign-keys>` : '') +
     `<ref-type name="${tname}">${tn}</ref-type>` +
-    (r.authors.length ? `<contributors><authors>${namedAuthors(r.authors).named.map((a) => tag('author', groups.get(a) ?? (renamed(a) ? `${a},` : endNoteName(a)))).join('')}</authors></contributors>` : '') +
+    (r.authors.length ? `<contributors><authors>${namedAuthors(r.authors).named.map((a) => tag('author', groups.get(a) ?? (renamed(a) ? `${a},` : endNoteName(a)))).join('')}${rest.map((a) => tag('author', a)).join('')}</authors></contributors>` : '') +
     `<titles>${tag('title', r.title)}${tag('secondary-title', r.journal)}</titles>` +
     (r.journal ? `<periodical>${tag('full-title', r.journal)}</periodical>` : '') +
     tag('pages', r.pages.replace(/–/g, '-')) + tag('volume', r.volume) + tag('number', r.issue) +

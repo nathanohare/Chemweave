@@ -136,7 +136,7 @@ export function structureMover(doc: Doc): (atoms: Iterable<number>, d: Vec, toge
   const moved = new Set<number>();
   // (a chiral flag stuck to no atom goes with the structure it is read as belonging to, as one stuck to an atom does)
   const flags = new Map<number, number>();
-  if ([...doc.shapes.values()].some((s) => isChiralFlag(s) && !s.pin)) for (const [first, s] of flagOwners(doc, true)) if (!s.pin && !s.locked) flags.set(first, s.id);
+  if ([...doc.shapes.values()].some((s) => isChiralFlag(s) && !s.pin)) for (const [first, s] of flagOwners(doc)) if (!s.pin && !s.locked) flags.set(first, s.id);
   return (atoms, d, together, skip) => {
     const ids = [...atoms];
     if (!ids.length) return;

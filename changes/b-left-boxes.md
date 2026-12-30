@@ -1,6 +1,6 @@
-Fixed: Canvas: a chiral flag that is stuck to no atom goes along with its structure in Clean Up, Clean Up Reaction and Arrange Scheme.
+Fixed: Canvas: a chiral flag that is stuck to no atom goes along with its structure in Clean Up Structure, Clean Up Reaction and Arrange Scheme.
 Fixed: References: "et al." or "and others" that another program saved as an author's first and last names is cited as "et al.".
-Fixed: SI Project: linking typed compound numbers links "18 K complex" and "18 K enolate" too, which were taken for temperatures.
+Fixed: SI Project: linking typed compound numbers links "18 K complex", "18 K enolate" and the like too, which were taken for temperatures.
 Fixed: SI Project: Import SI knows a spectrum titled "HOESY".
 Fixed: SI Project: Import SI no longer takes a line of authors with the name "J. Hospital" for an affiliation.
 Fixed: SI Project: in the Live Preview, a link in the table of contents works where a text box lies behind it.

@@ -5,15 +5,16 @@
 // no source needed: no chemistry values
 
 import './doc-mode-harness';
-import { strFromU8, strToU8, unzipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { addChiralFlag } from '../src/chem/chiral-flag';
 import { structureMover } from '../src/chem/move-structure';
 import { Deck } from '../src/deck/deck';
 import { newDocument, objectRun, type DocText } from '../src/document/document';
 import type { DocFile } from '../src/document/doc-file';
-import { refFromCsl } from '../src/document/live-cites';
-import { fromCrossref, parseReferenceText } from '../src/document/references';
+import { cslFromRef, refFromCsl } from '../src/document/live-cites';
+import { cleanRef, fromCrossref, parseReferenceText, type Reference } from '../src/document/references';
+import { Editor } from '../src/editor/editor';
 import type { Vec } from '../src/geom';
 import { readDocx } from '../src/io/docx-read';
 import { writeDocx } from '../src/io/docx-write';
@@ -21,6 +22,7 @@ import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write
 import { readRtf } from '../src/io/rtf';
 import { fromZotero } from '../src/library/online';
 import { Doc } from '../src/model';
+import { Renderer } from '../src/render/renderer';
 import { newPara, R } from '../src/si/si-import-read';
 import { typeFromText } from '../src/si/si-import-spectra';
 import { readCover } from '../src/si/si-import-text';
@@ -41,6 +43,16 @@ it('a chiral flag stuck to no atom goes with its structure when that is laid out
   expect(flags.map((s) => s.pin)).toEqual([undefined, undefined]);
   doc.bulk(() => structureMover(doc)([a, b], { x: 0, y: 50 }));
   expect(flags.map((s) => doc.shapes.get(s.id)!.y1)).toEqual([flags[0].y1 + 50, flags[1].y1]);
+  // (and Clean Up Structure, which gives each atom a place of its own, takes it as far as the atom nearest it)
+  const host = document.createElement('div');
+  document.body.append(host);
+  const ed = new Editor(doc, new Renderer(document.createElement('canvas'), document.createElement('canvas')), host), at = doc.shapes.get(flags[0].id)!;
+  const pos = new Map([a, b].map((id) => [id, { x: doc.atoms.get(id)!.x + 30, y: doc.atoms.get(id)!.y + 7 }]));
+  expect(ed.applyCleanUp([{ label: '', pos, displays: new Map() } as never])).toBe(true);
+  const now = doc.shapes.get(flags[0].id)!;
+  expect([now.x1 - at.x1, now.y1 - at.y1].map(Math.round)).toEqual([30, 7]);
+  doc.undo();
+  expect(doc.shapes.get(flags[0].id)!.x1).toBe(at.x1);
 });
 
 it('"et al." is the authors left out when another program keeps it as a person\'s two names', () => {
@@ -49,6 +61,14 @@ it('"et al." is the authors left out when another program keeps it as a person\'
   expect(fromCrossref({ type: 'journal-article', author: [{ family: 'Roe', given: 'Jane' }, { family: 'others', given: 'and' }] }).authors).toEqual(roe);
   expect(fromZotero({ data: { itemType: 'journalArticle', creators: [{ creatorType: 'author', lastName: 'Roe', firstName: 'Jane' }, { creatorType: 'author', lastName: 'al', firstName: 'et' }] } }, new Map()).authors).toEqual(roe);
   expect(parseReferenceText('TY  - JOUR\nAU  - Roe, Jane\nAU  - al., et\nTI  - An Example\nER  - ')[0].authors).toEqual(roe);
+  expect(parseReferenceText('@article{a, author = {Roe, Jane and al., et}, title = {An Example}}')[0].authors).toEqual(roe);
+  // (an author changed here leaves the manager's own entry for the others)
+  const rest = { family: 'others', given: 'and' }, item = { type: 'article-journal', author: [{ family: 'Roe', given: 'Jane' }, rest] };
+  const ref = { ...refFromCsl(item), live: { app: 'zotero', id: '1', item } } as Reference;
+  expect(cslFromRef({ ...ref, authors: ['Doe, John', 'et al.'] }).author).toEqual([{ family: 'Doe', given: 'John' }, rest]);
+  // (a file saved when it was not read so has what is the manager's own)
+  expect(cslFromRef(cleanRef({ ...ref, authors: ['Roe, Jane', 'others, and'] })).author).toEqual(item.author);
+  expect(refFromCsl({ type: 'article-journal', author: [{ family: 'Roe', given: 'Jane,' }] }).authors).toEqual(['Roe, Jane']);
   // (names that only look so)
   expect(refFromCsl({ type: 'article-journal', author: [{ family: 'Al', given: 'Etta' }, { family: 'Others' }] }).authors).toEqual(['Al, Etta', 'Others']);
 });
@@ -61,6 +81,8 @@ it('an author called Hospital is no affiliation', () => {
   const p = (text: string, bold = false) => newPara([R(text, bold)], { size: bold ? 14 : 10 });
   const cover = (...lines: string[]) => { const c = readCover([p('Synthesis of an Example', true), p('Jane Roe,* John Doe,'), ...lines.map((l) => p(l))], new Map()); return [c.authors.map((a) => a.name), c.affiliations.map((a) => a.text)]; };
   expect(cover('A. Hospital and J. Sample', 'Example General Hospital, Example City')).toEqual([['Jane Roe', 'John Doe', 'A. Hospital', 'J. Sample'], ['Example General Hospital, Example City']]);
+  expect(cover('J.-P. Hospital and J. Sample')[1]).toEqual([]);
+  for (const place of ['King George V Hospital', 'Sector B Hospital', 'Example-Hospital', '†Hospital of Example', 'St. Example Hospital']) expect(cover(place)[1]).toHaveLength(1);
 });
 
 it('a line of a contents over a text box behind the text gives its own link in the Live Preview', () => {
@@ -76,6 +98,11 @@ it('a line of a contents over a text box behind the text gives its own link in t
   const line = priv.file.layout().text.lines.find((l) => l.pieces.some((g) => g.link))!, g = line.pieces.find((x) => x.link)!;
   priv.view.toDoc = () => ({ x: g.x + g.w / 2, y: line.y - 3 });
   expect(priv.linkAtPointer(new MouseEvent('click'))).toBe(g.link);
+  // (its menu opens and copies the link, and offers no change of a link that no text here has)
+  (pv as never as { textMenu(e: MouseEvent): void }).textMenu(new MouseEvent('contextmenu'));
+  const menu = document.body.textContent!;
+  expect(menu).toContain('Copy Link');
+  expect(menu).not.toMatch(/Edit Link|Remove Link/);
 });
 
 it('no spacing in a PowerPoint file is more than PowerPoint takes', async () => {
@@ -98,6 +125,14 @@ describe('a cross-reference, a caption number and a page reference raised in Wor
     const { doc } = await readDocx(await writeDocx(t, {} as never));
     const look = doc.runs.filter((r) => r.obj !== undefined).map((r) => [doc.objects[r.obj!].kind, r.sup ? 'sup' : r.sub ? 'sub' : '']);
     expect(look).toEqual([['seq', 'sup'], ['ref', 'sup'], ['field', 'sub']]);
+    // (and where Word has raised only the number that it shows)
+    const files = unzipSync(await writeDocx({ ...t, runs: t.runs.map((r) => ({ ...r, sup: undefined, sub: undefined })) } as DocText, {} as never));
+    const xml = strFromU8(files['word/document.xml']), up = '<w:vertAlign w:val="superscript"/>';
+    const raised = xml.replace(/(fldCharType="separate"\/><\/w:r>)<w:r>(?:<w:rPr>([^]*?)<\/w:rPr>)?/g, (_m, sep: string, props?: string) => `${sep}<w:r><w:rPr>${props ?? ''}${up}</w:rPr>`).replace(/<w:r>(?:<w:rPr>([^]*?)<\/w:rPr>)?(<w:fldChar w:fldCharType="separate"\/>)/g, (_m, props: string | undefined, sep: string) => `<w:r><w:rPr>${props ?? ''}${up}</w:rPr>${sep}`);
+    expect(raised).not.toBe(xml);
+    files['word/document.xml'] = strToU8(raised);
+    const got = (await readDocx(zipSync(files))).doc;
+    expect(got.runs.filter((r) => ['seq', 'ref'].includes(got.objects[r.obj!]?.kind)).map((r) => !!r.sup)).toEqual([true, true]);
   });
 });
 

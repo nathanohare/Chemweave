@@ -2326,7 +2326,8 @@ export class SiPreview {
       const ed = this.file.ed;
       const here = linkAt(this.file.t.runs, at);
       if (here && (ed.collapsed || ed.start > here.start || ed.end < here.end)) ed.select(here.start, here.end);
-      items.push(...linkMenuLines(link, () => void this.editLink(), () => void this.removeLink()));
+      // (one that is only shown, a line of a contents, has no words of its own to change)
+      items.push(...(here ? linkMenuLines(link, () => void this.editLink(), () => void this.removeLink()) : linkMenuLines(link)));
     }
     if (eq !== null) items.push(...(items.length ? [null] : []), { label: 'Edit Equation…', run: () => void this.editEquation(eq), title: 'Change it in the equation window (or double-click it)' });
     showContextMenu(e.clientX, e.clientY, items, { run: () => {} });
