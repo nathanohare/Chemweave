@@ -152,6 +152,9 @@ export function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigm
   return { z: head.z, nb: v - a.charge - order - inner.length - h, sigma: 2 * sigma, room: v - sigma };
 }
 
+/** The atoms bonded to this one, those of a hydrogen, ionic or partial bond left out: another molecule's π bonds are none of its own. */
+export const bondedTo = (doc: Doc, id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!);
+
 /** A label that hides a multiple bond (NO2, CO2Et, CN), which could join in if it were expanded. */
 export function foldsPi(a: Atom): boolean {
   const g = a.label ? atomLabelGraph(a, 1) : null;
@@ -683,7 +686,7 @@ export function resonanceOf(doc: Doc, atoms: Iterable<number>, /** Nothing for a
     if (graded.length) parts.push(graded);
   }
   if (free.length > MAX_PARTS) notes.push(`This structure has ${free.length} separate conjugated parts, and ${MAX_PARTS} were looked at. Select a part to see its own.`);
-  const folded = [...base.atoms.values()].filter((a) => a.label && !f.at.has(a.id) && foldsPi(a) && base.neighbors(a.id).some((n) => { const i = f.at.get(n.id); return i !== undefined && live(f, i); }));
+  const folded = [...base.atoms.values()].filter((a) => a.label && !f.at.has(a.id) && foldsPi(a) && bondedTo(base, a.id).some((n) => { const i = f.at.get(n.id); return i !== undefined && live(f, i); }));
   if (!parts.length) return folded.length ? 'folded' : free.length < (on.length ? on : all).length || [...base.atoms.values()].some((a) => isMetalAtom(a)) ? 'metal' : 'none';
   const { drawn, rest } = together(f, parts);
   if (rest.length >= MAX_SHOWN) {
