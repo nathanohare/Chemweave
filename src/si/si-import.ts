@@ -1755,7 +1755,8 @@ export function parseData(textIn: string, into: ImportedCompound): void {
   const values = into.values;
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
   const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(textIn))));
-  const text = ratioPoints(plainRatios(valuesFirst(raw))), kept = into.unrecognised.length;
+  // (an er or ee in brackets after a dr is a value of its own, "10:1 dr (97:3 er)", "10:1 dr (94% ee)"; as many characters)
+  const text = ratioPoints(plainRatios(valuesFirst(raw))).replace(/(\d\s?(?:dr|d\.\s?r\.))(\s{1,8})\((\s{0,8}[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))\s{0,8})\)/g, '$1,$2$3 '), kept = into.unrecognised.length;
   const spans = itemSpans(text);
   const prefix = spans.length ? text.slice(0, spans[0][1]) : text;
   let labelNext = '';
