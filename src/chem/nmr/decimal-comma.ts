@@ -136,7 +136,7 @@ function listCommas(text: string, inside: Uint8Array, from: number, to: number):
     // decimals or more and lie within 1 ppm, so they are no list of whole numbers)
     if (start >= 0 && proton && digits >= 2 && digits <= 3 && previous.end - start > 2 && previous.end - start < 5 && Math.abs(decimal(text.slice(previous.start, previous.end)) - decimal(m[0])) <= 1) certain.push(start, i + comma);
     // (nine digits or more after a comma are decimals, in any list, as is what follows a number padded with zeros, "0000128,4" or "000128,400", but not another padded one, "0000170,0000128", "000000170,000000128": shortenLongNumbers rounds them)
-    if ((digits > 8 && !(m[0].startsWith('0000') && /^0{4,20}[1-9]\d{1,2}$/.test(m[0].slice(comma + 1)))) || (comma > 3 && m[0].startsWith('000') && !m[0].startsWith('00', comma + 1))) { at.push(i + comma); certain.push(i + comma); last.comma = i + comma; sure = true; continue; }
+    if ((digits > 8 && !(m[0].startsWith('0000') && /^0{4,20}[1-9]\d{0,2}$/.test(m[0].slice(comma + 1)))) || (comma > 3 && m[0].startsWith('000') && !m[0].startsWith('00', comma + 1))) { at.push(i + comma); certain.push(i + comma); last.comma = i + comma; sure = true; continue; }
     // (three decimals only on a 1H shift, "7,263": "128,127" is two carbons)
     if (comma > 3 || digits > 3 || (digits === 3 && !proton)) { whole += 2; continue; }
     at.push(i + comma);
