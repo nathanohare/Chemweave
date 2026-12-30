@@ -143,7 +143,7 @@ describe('spectra of an imported SI', () => {
     expect(findId('Compound 400, 400 MHz', ['400'])).toBe('400');
   });
   it('finds a compound’s number run on to scandium-45, copper-65 or cesium-133', () => {
-    // (Source of the NMR nuclei: R. K. Harris et al., Pure Appl. Chem. 2001, 73, 1795)
+    // (Source of the NMR nuclei: IUPAC Recommendations 2001, Pure Appl. Chem. 73, 1795)
     expect([findId('345Sc NMR', ['3']), findId('365Cu NMR', ['3']), findId('2133Cs NMR', ['2'])]).toEqual(['3', '3', '2']);
   });
   it('finds a picture whose name has a space, written %20 in the document', () => {
