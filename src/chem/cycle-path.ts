@@ -146,7 +146,10 @@ const paramOf = (e: Ellipse, p: Vec) => Math.atan2((p.y - e.c.y) / e.ry, (p.x - 
  * Which way round points at these angles go, 1 or −1: the way that takes fewer turns to come back to the first (one step
  * may be more than half way round), or, for two points, the way most steps go.
  */
-function wayRound(ts: number[]): 1 | -1 {
+const wayRound = (ts: number[]): 1 | -1 => wayAndSure(ts).dir;
+
+/** wayRound's answer, and whether the other way round takes more turns. */
+function wayAndSure(ts: number[]): { dir: 1 | -1; sure: boolean } {
   const n = ts.length, full = 2 * Math.PI;
   let on = 0, turn = 0;
   for (let k = 0; k < n; k++) {
@@ -155,22 +158,24 @@ function wayRound(ts: number[]): 1 | -1 {
     on += Math.abs(short) < 1e-9 ? 0 : short > 0 ? short : short + full;
   }
   const turns = Math.round(on / full), other = ts.filter((t, k) => Math.abs(Math.sin((ts[(k + 1) % n] - t) / 2)) > 1e-9).length - turns;
-  return turns !== other ? (turns < other ? 1 : -1) : turn >= -1e-9 ? 1 : -1;
+  return turns !== other ? { dir: turns < other ? 1 : -1, sure: true } : { dir: turn >= -1e-9 ? 1 : -1, sure: false };
 }
 
 /**
  * Where a cycle's species, their middles `pts` in the order of its steps, go on the ellipse: each along the line from its
  * middle, but when that isn't the order of the steps round it, they change places so that it is, or the
- * arrow from one to the next would run through another. The first keeps its place.
+ * arrow from one to the next would run through another. The first keeps its place. Where the steps
+ * go as much one way round as the other, the way is the one that moves fewer of the others.
  */
 export function placesOn(e: Ellipse, pts: Vec[]): Vec[] {
   const at = pts.map((p) => ontoEllipse(e, p)), ts = at.map((p) => paramOf(e, p));
-  const dir = wayRound(ts);
   // (all the way round once, whatever the size of each step)
-  const on = (t: number) => { const d = dir * (t - ts[0]); return d - 2 * Math.PI * Math.floor(d / (2 * Math.PI)); };
-  if (ts.every((t, k) => !k || on(t) > on(ts[k - 1]))) return at;
-  const order = ts.map((_, k) => k).sort((a, b) => (a && b ? on(ts[a]) - on(ts[b]) : a - b));
-  return order.map((k) => at[k]);
+  const round = (dir: 1 | -1): number[] => {
+    const on = (t: number) => { const d = dir * (t - ts[0]); return d - 2 * Math.PI * Math.floor(d / (2 * Math.PI)); };
+    return ts.map((_, k) => k).sort((a, b) => (a && b ? on(ts[a]) - on(ts[b]) : a - b));
+  };
+  const { dir, sure } = wayAndSure(ts), one = round(dir), other = round(dir === 1 ? -1 : 1), moved = (order: number[]) => order.filter((k, i) => k !== i).length;
+  return (!sure && moved(other) < moved(one) ? other : one).map((k) => at[k]);
 }
 
 /** The ellipse from angle t0 to t1 (either way round), as cubic pieces of a quarter turn at most. */
