@@ -381,13 +381,14 @@ function notes(version) {
   for (const f of added) {
     for (const e of readEntries(f)) entries.push({ pr: by.get(f)?.pr, ...e });
   }
-  if (entries.length) return fitNotes(entries, `\n\nEvery version: [CHANGELOG.md](https://github.com/${REPO}/blob/main/CHANGELOG.md)`, NOTES_LIMIT, renderHighlights(chosenHighlights(addedSince(prev, highlightFiles))));
+  const highlights = renderHighlights(chosenHighlights(addedSince(prev, highlightFiles)));
+  if (entries.length) return fitNotes(entries, `\n\nEvery version: [CHANGELOG.md](https://github.com/${REPO}/blob/main/CHANGELOG.md)`, NOTES_LIMIT, highlights);
   // no change files: the pull requests' titles, never a merge commit's template text
   const titles = lines(git('log', '--format=%s', range)).filter((s) => prOf(s) && !isRollUp(s) && !/^Merge pull request\b/.test(s));
-  if (!titles.length) return 'Small changes; see the commits for this version.';
+  if (!titles.length) return highlights.trimEnd() || 'Small changes; see the commits for this version.';
   // (held to the same limit: a line of its own says how many titles are left out)
   const shown = [];
-  let size = 0;
+  let size = Buffer.byteLength(highlights, 'utf8');
   for (const t of titles) {
     const line = Buffer.byteLength(`- ${t}\n`, 'utf8');
     if (size + line > NOTES_LIMIT - 60) break;
@@ -395,7 +396,7 @@ function notes(version) {
     size += line;
   }
   if (shown.length < titles.length) shown.push(`- …and ${titles.length - shown.length} more`);
-  return shown.join('\n');
+  return highlights + shown.join('\n');
 }
 
 /**
@@ -435,6 +436,8 @@ function versions(headVersion, { prs = true } = {}) {
   for (const f of highlightFiles(folder).sort()) {
     const version = first.get(f)?.slice(1) ?? headVersion;
     highlights.set(version, [...(highlights.get(version) ?? []), ...chosenHighlights([f])]);
+    // (a release with highlights and no change file is listed too)
+    if (highlights.get(version).length && !byVersion.has(version)) byVersion.set(version, []);
   }
   const dated = (v) => tags.includes(`v${v}`) ? git('log', '-1', '--format=%ad', '--date=short', `v${v}`) : v === 'Unreleased' ? '' : new Date().toISOString().slice(0, 10);
   const num = (v) => /^\d+\.\d+\.\d+$/.test(v) ? v.split('.').map(Number) : [Infinity, Infinity, Infinity];
@@ -455,7 +458,8 @@ export function appData(list, most = APP_CHANGES) {
   const out = [];
   let n = 0;
   for (const v of list) {
-    if (out.length && n + v.entries.length > most) break;
+    // (one with a number always comes with the web version's own list, which has none: its changes are told from the older ones by it)
+    if (out.some((o) => o.version) && n + v.entries.length > most) break;
     n += v.entries.length;
     out.push({
       // (a build no version was given for, the web version's: it has no number of its own)
@@ -550,8 +554,8 @@ function check(base, labels = '') {
   // a change file that a release already holds stays (CHANGELOG.md is made from it); one not
   // released yet can still be taken out
   const released = (f) => !!git('log', '--tags=v*', '-1', '--format=%H', '--', f);
-  const removed = changeFiles(diff('D')).filter(released);
-  if (removed.length) errors.push(`Change files are kept once released (they make CHANGELOG.md); put these back: ${removed.join(', ')}`);
+  const gone = diff('D'), removed = [...changeFiles(gone), ...highlightFiles(gone)].filter(released);
+  if (removed.length) errors.push(`Change and highlights files are kept once released (they make CHANGELOG.md); put these back: ${removed.join(', ')}`);
   const skip = labels.split(',').map((l) => l.trim().toLowerCase()).includes(SKIP_LABEL);
   if (needsEntry(files) && !added.length && !skip) {
     errors.push(

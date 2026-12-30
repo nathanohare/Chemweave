@@ -3,6 +3,7 @@
 // and head in the frame of the line from one to the other (see chordPoint), so everything here
 // works on the page points and turns them back into that frame at the end.
 
+import { pushAll } from './io/min-max';
 import type { Arrow } from './model';
 import { type Vec, add, sub, mul, dot, dist, norm, perp, angleOf, fromAngle, snapAngle, arcCenter, boundSweep, DEG } from './geom';
 import { bezPoints, chordLocal, splitBez, bezAt, bezPathAt } from './objects';
@@ -48,7 +49,8 @@ export function pathPoints(r: Path): Vec[] {
  * shafts. Beside an arc it is an arc round the same center.
  */
 export function besidePath(pts: Vec[], off: number): Vec[] {
-  const n = (pts.length - 1) / 3, per = 6;
+  // (one of thousands of curves, each short, in fewer pieces)
+  const n = (pts.length - 1) / 3, per = n > 1000 ? 1 : n > 300 ? 2 : 6;
   const out: Vec[] = [];
   let last: Vec = norm(sub(pts[pts.length - 1], pts[0]));
   // the way a curve leaves its first point (where its control point sits on it, the way to the next one)
@@ -402,6 +404,9 @@ export function smoothPath(pts: Vec[]): Vec[] {
   return out;
 }
 
+/** The most curves simplifyPath fits at once, and in each part of a path of more than five times as many. */
+const MOST_FITTED = 100, FITTED_OF_MANY = 10;
+
 /**
  * A path drawn again with as few curves as keep within `tol` of it (a path built up bend by bend,
  * or drawn freehand, tidied). Null when it can't be done with fewer.
@@ -409,6 +414,13 @@ export function smoothPath(pts: Vec[]): Vec[] {
 export function simplifyPath(pts: Vec[], tol: number): Vec[] | null {
   const n = (pts.length - 1) / 3;
   if (n < 2) return null;
+  // (one of thousands of curves is tidied a part at a time: a part takes a time that grows as its square)
+  if (n > MOST_FITTED) {
+    const out = [pts[0]], step = n > 5 * MOST_FITTED ? FITTED_OF_MANY : MOST_FITTED;
+    // bounded: step is 10 or 100
+    for (let k = 0; k < n; k += step) { const part = pts.slice(3 * k, 3 * Math.min(n, k + step) + 1); pushAll(out, (simplifyPath(part, tol) ?? part).slice(1)); }
+    return out.length < pts.length ? out : null;
+  }
   const along: Vec[] = [];
   for (let s = 0; s <= 40 * n; s++) along.push(bezPathAt(pts, s / 40));
   const fit = fitPath(along, tol);

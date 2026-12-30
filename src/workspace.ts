@@ -2650,7 +2650,7 @@ export class Workspace {
       this.hooks.flash(`${baseName(path)} lists a workspace that is already being opened, so it was not opened again.`, 8000);
       return;
     }
-    if (!this.workspacesOpening.length) { this.listedNotOpened = false; this.workspacesDone.clear(); }
+    if (!this.workspacesOpening.length) { this.listedNotOpened = false; this.workspacesDone.clear(); this.listedDone.clear(); }
     // (nor one opened already, listed again, which is not the same as one opened again by hand: its files are open, and many lists of lists would read them over and over)
     const done = listedBy && this.workspacesDone.get(here);
     if (done) { listedBy.shown = done.shown; return; }
@@ -2660,13 +2660,15 @@ export class Workspace {
     try { await this.quietly(() => this.openWorkspaceFiles(text, path, into, mine, !!listedBy)); } finally {
       this.workspacesOpening.splice(this.workspacesOpening.indexOf(here), 1);
       // (nothing of them is needed once the outermost is open, and closed tabs would be kept by it)
-      if (!this.workspacesOpening.length) this.workspacesDone.clear();
+      if (!this.workspacesOpening.length) { this.workspacesDone.clear(); this.listedDone.clear(); }
     }
   }
   /** The workspaces being opened now, outermost first (where each came from). */
   private workspacesOpening: string[] = [];
   /** The workspaces opened since the outermost one began, each with the tab it was showing. */
   private workspacesDone = new Map<string, Listing>();
+  /** The other files opened since then, each with its tab (null: none): one listed again, as a picture listed a thousand times, is not opened again. */
+  private listedDone = new Map<string, Tab | null>();
   /** Files listed by the workspace being opened, or by one it lists, were not opened: left closed (on another computer), not found, or not readable. */
   private listedNotOpened = false;
   /**
@@ -2711,6 +2713,10 @@ export class Workspace {
     const inner = new Map<number, NonNullable<Listing['shown']>>();
     for (const [i, e] of list.tabs.entries()) {
       const full = resolveIn(folder, e.file);
+      const key = extensionOf(baseName(full)) === WORKSPACE.extension ? null : pathKey(full);
+      const again = key === null ? undefined : this.listedDone.get(key);
+      if (again !== undefined) { opened.push(again); continue; }
+      if (key !== null) this.listedDone.set(key, null);
       if (!farOk && farSet.has(full)) { leftClosed.push(e.file); opened.push(null); continue; }
       let bytes: Uint8Array;
       // (stamped before it is read, so a change written meanwhile is seen at the next save)
@@ -2734,6 +2740,7 @@ export class Workspace {
       // of its own: the files it lists are counted as it is opened)
       if (ok && !own && extensionOf(baseName(full)) !== WORKSPACE.extension) copies.push(e.file);
       opened.push(own);
+      if (key !== null) this.listedDone.set(key, own);
       // (only the tabs made for this file, in their order, and still open: the person may open and close others meanwhile)
       const made = this.tabs.filter((t) => got.includes(t));
       for (const t of made) { added.add(t); into.push(t); }

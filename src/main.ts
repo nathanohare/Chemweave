@@ -1681,7 +1681,7 @@ window.addEventListener('drop', (e) => {
   // and attachments): not opened or placed a second time (review F018)
   if (filesTaken(e)) return;
   const files = [...(e.dataTransfer?.files ?? [])], at = { x: e.clientX, y: e.clientY };
-  void workOnSideDropped(at).then(() => dropFiles(files.map((f) => ({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) })), at));
+  void workOnSideDropped(at).then(() => dropFiles(files.map((f) => ({ name: f.name, size: f.size, read: async () => new Uint8Array(await f.arrayBuffer()) })), at));
 });
 
 // On Linux, WebKitGTK gives the page a dropped file only as a link it may not read (no files,
@@ -1729,7 +1729,7 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
 }
 
 /** A dropped file: its name, its bytes when asked for, and on the desktop where it is. */
-interface DroppedFile { name: string; read(): Promise<Uint8Array>; path?: string }
+interface DroppedFile { name: string; read(): Promise<Uint8Array>; path?: string; /** In bytes, where it is known before it is read. */ size?: number }
 
 /** In a split screen, files dropped on a side go to that side: it is worked on first, as after a click on it. */
 async function workOnSideDropped(at: { x: number; y: number }): Promise<void> {
@@ -1749,6 +1749,10 @@ async function workOnSideDropped(at: { x: number; y: number }): Promise<void> {
   // (its drawing takes up its place on the screen before the point dropped on is read in it)
   await nextFrame();
 }
+
+/** The largest file taken in whole, in bytes: past it the text a file is kept as is longer than a page can hold. */
+const MOST_KEPT = 350 * 2 ** 20;
+const tooLarge = (most: number) => `It is over ${most / 2 ** 20} MB, too large to open or keep here.`;
 
 async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Promise<void> {
   // (nothing behind a modal window takes a drop, as it takes no click)
@@ -1775,6 +1779,11 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       // File ▸ Open opens it (Save writes back to it, Recent Files, its own tab when it is open already;
       // an SI project file is never read whole here)
       if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); onto = ws.active; onCanvas = doc.contentsKey; continue; }
+      // (a file that only opens isn't kept as text)
+      const most = mayBePicture(f.name) ? MOST_KEPT : 1024 * 2 ** 20;
+      // (a desktop's own drop says only where the file is)
+      const size = f.size ?? (f.path ? (await stampOf({ kind: 'path', path: f.path }))?.size : undefined) ?? 0;
+      if (size > most) { failed.push({ name: f.name, why: tooLarge(most) }); continue; }
       // (stamped before it is read, as File ▸ Open does)
       const { bytes, stamp } = await readStamped(f.path, () => f.read());
       const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
@@ -2480,7 +2489,13 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     const win = topModalWindow();
     let p: Pasted;
     try { p = nativeClipboard ? await readNativeClipboard() : await readWebMenu(); } catch (e) { return { error: 'Could not read the clipboard: ' + String(e) }; }
-    if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
+    if (p.kind === 'drawing' && !isEmpty(p.doc)) {
+      // (a ChemDraw copy's element lists are said, as a Canvas paste says them)
+      const note = pastedElementListNote(p.doc);
+      if (note) noteOnTop(note, win);
+      fitPasted(p.doc, style());
+      return p.doc.contents();
+    }
     if (p.kind === 'text') {
       let mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
       // (the pasted text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
@@ -3014,7 +3029,7 @@ async function insertMedia(audio: boolean): Promise<void> {
   const here = sameDrawing(audio ? 'The sound' : 'The video');
   let f;
   try {
-    f = await openBytesDialog(audio ? 'Sounds' : 'Videos', [], exts);
+    f = await openBytesDialog(audio ? 'Sounds' : 'Videos', [], exts, [], MOST_KEPT);
   } catch (e) {
     await showError('Could not open the file: ' + String(e));
     return;
@@ -3022,6 +3037,7 @@ async function insertMedia(audio: boolean): Promise<void> {
   if (!f) return;
   const type = mediaMime(f.name);
   if (!type) { flash(`${f.name} isn't a ${audio ? 'sound' : 'video'} file this takes (${exts.join(', ')}).`); return; }
+  if (f.tooLarge) { await showError(`${f.name} was not inserted. ${tooLarge(MOST_KEPT)} Make the ${audio ? 'sound' : 'video'} shorter or save it at a lower quality first.`); return; }
   if (f.bytes.length > 200 * 1024 * 1024) flash('This is a big file: it is kept inside the slide file, which grows by as much.', 8000);
   const src = dataUrl(f.bytes, type.mime);
   let px = { w: 128, h: 128 }, poster = '', length = 0, playable = true;
@@ -9916,7 +9932,9 @@ const desktopFolders = isTauri() && !iPadApp;
 const library = new Library(storePlace(keepStore()));
 let libraryReady: Promise<Library> | null = null;
 function useLibrary(): Promise<Library> {
-  return (libraryReady ??= (async () => {
+  // (one that couldn't be read then, as on a drive that was away, is read again)
+  if (libraryReady) return libraryReady.then(async (l) => { await l.load(); return l; });
+  return (libraryReady = (async () => {
     // this computer may keep it in a folder of its own choosing (OneDrive, a lab drive)
     // (a choice that can't be read: read again at each read and save, nothing written to the app's
     // own folder meanwhile, as if the library were kept there)
@@ -10709,6 +10727,10 @@ const referencesWindow = new ReferencesDialog({
 
 function openReferences(): Promise<void> {
   finishTyping();
+  return openReferencesWindow();
+}
+/** The References window, with your library read for it: wherever it is opened from, what it adds goes in the library this computer chose. */
+function openReferencesWindow(): Promise<void> {
   void useLibrary();
   return referencesWindow.open();
 }
@@ -10728,7 +10750,7 @@ async function slideReferences(): Promise<void> {
     look: refLook(d.settings.refs, cur.refLook),
     footerColor: d.master.footerColor,
     picked: ix.length,
-    manage: () => referencesWindow.open(),
+    manage: () => openReferencesWindow(),
     labels: (ids, l) => {
       const slides = d.slides.map((s, k) => (ix.includes(k) ? { ...s, refs: ids, refLook: l, refList: undefined } : s));
       return slideRefBlock(d.settings.refs, slides, d.index)?.entries.map((e) => e.label) ?? [];
@@ -10757,7 +10779,7 @@ const refsBox = new RefsBox({
   tick: (ref, on) => { const d = deckNow(); if (d?.current) d.tickRef(d.index, ref, on); },
   cite: (ref) => citeHere(ref),
   setStyle: (style) => { const d = deckNow(); d?.setCiteStyle(style); },
-  addFromLibrary: () => void referencesWindow.open(),
+  addFromLibrary: () => void openReferencesWindow(),
   addWithZotero: () => void zoteroSlides('addEditCitation'),
   look: () => void slideReferences(),
 });
@@ -10921,7 +10943,7 @@ async function insertReference(): Promise<void> {
     let found: Reference;
     try { found = await fetchDoi(asked.doi); } catch (e) { flash(e instanceof Error ? e.message : String(e), 8000); return null; }
     return editReference(found, 'Check the Reference', citeFormatOf(preferredCiteStyle().style, preferredCiteStyle().options), (x) => fetchDoi(x));
-  }, async () => { await referencesWindow.open(); return groups(); });
+  }, async () => { await openReferencesWindow(); return groups(); });
   if (!got || here.left()) return;
   const f = citeFormatOf(got.style, got.style === preferredCiteStyle().style ? preferredCiteStyle().options : undefined);
   const runs = referenceRuns(got.refs, got.form, f, got.numbered);
@@ -11229,6 +11251,9 @@ async function formatPicture(): Promise<void> {
   stylePanel.refresh();
 }
 
+/** The most pixels Remove White Background goes through: a page scanned at 600 dpi has 35 million. */
+const MOST_CLEARED = 100e6;
+
 /** Picture > Remove white: near-white pixels become see-through (the picture becomes a PNG). */
 async function removeWhite(ids: number[]): Promise<void> {
   const here = sameDrawing('Removing the white background', 'done');
@@ -11249,6 +11274,8 @@ async function removeWhite(ids: number[]): Promise<void> {
     looked++;
     try {
       const img = await loadImage(s.src);
+      const many = img.naturalWidth * img.naturalHeight;
+      if (many > MOST_CLEARED) throw new Error(`it is ${img.naturalWidth.toLocaleString('en-US')} × ${img.naturalHeight.toLocaleString('en-US')} pixels, more than can be worked on at once (${MOST_CLEARED / 1e6} million). Make the picture smaller in another program first.`);
       const c = document.createElement('canvas');
       c.width = img.naturalWidth; c.height = img.naturalHeight;
       const g = c.getContext('2d')!;
@@ -11957,6 +11984,9 @@ function customShowMenu(anchor: HTMLElement): void {
 
 // ---------------------------------------------------------------- export
 
+/** The most bytes of converted files put in one zip file. */
+const MOST_ZIP = 1024 * 2 ** 20;
+
 /** File > Export > Batch Convert: many structure files to one format, in a zip or a folder. */
 async function batchConvert(): Promise<void> {
   // (the drawing it was asked in, whichever is showing once it is answered)
@@ -11989,6 +12019,7 @@ async function batchConvert(): Promise<void> {
     // (a folder that can't be checked stops the save, with why, rather than risk writing over a file)
     const taken = (name: string) => pathExists(inFolder(name));
     const out: { stem: string; bytes: Uint8Array }[] = [];
+    let kept = 0;
     const lines: string[] = [];
     let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, leftOut = 0, smiName = 'converted.smi';
     // (what had to change for a format to hold a drawing, each said once with the structures it happened to)
@@ -12029,7 +12060,15 @@ async function batchConvert(): Promise<void> {
           // into a folder, each file is written as it is made: a big batch of high-resolution pictures is never all in memory
           try { await writeNewBatchFile(it.name, format, used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true, createNew: true }), fileThereAlready); }
           catch (e) { await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`); return; }
-        } else out.push({ stem: it.name, bytes });
+        } else {
+          // (one zip is made from all of them in memory)
+          if ((kept += bytes.length) > MOST_ZIP) {
+            endSdProgress();
+            await showError(`The converted files are over ${MOST_ZIP / 2 ** 20} MB, too much for one zip file, so nothing was saved. Convert fewer files at a time${format === 'png' ? ', or at a lower resolution' : ''}${desktopApp ? ', or save them in a folder' : ''}.`);
+            return;
+          }
+          out.push({ stem: it.name, bytes });
+        }
         done++;
       }
     }
@@ -13440,6 +13479,7 @@ function loadDocMode(): Promise<DocumentMode> {
       key: (e) => docKey(e),
       command: (name) => command(name),
       changed: () => ws.noteChange(),
+      changedBehind: (t) => { if (ws.tabs.includes(t)) ws.noteChange(t); },
       offerFigures: () => offerFigures,
       editDrawing: (contents, title, done) => editCellStructure(contents, title, done, docStyle()),
       editInPlace: (contents, p, done) => editCellStructure(contents, p.title, done, p.style ?? docStyle(), p),
@@ -13474,7 +13514,7 @@ function loadDocMode(): Promise<DocumentMode> {
       },
       clipboardObject: nativeClipboard ? () => clipboardObject() : undefined,
       pickReferenceFile: () => pickReferenceFile(),
-      openReferences: () => referencesWindow.open(),
+      openReferences: () => openReferencesWindow(),
       // Zotero on this computer (the desktop app: Zotero turns away requests from a web page)
       zoteroPost: isTauri() && !iPadApp ? async (endpoint, body) => {
         const got = await invoke<{ status: number; body: string }>('zotero_post', { endpoint, body });
