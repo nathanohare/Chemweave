@@ -31,7 +31,7 @@ import { allowedLink } from '../text/own-copy';
 import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
-import { atFirstColumn, pagedSections, sameHf, sectionsOf } from '../document/sections';
+import { atFirstColumn, hasTitlePg, pagedSections, sameHf, sectionsOf } from '../document/sections';
 import { asPictureFile, brokenBitmap, canonicalPicture } from './picture-parts';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
@@ -391,7 +391,9 @@ function odLevel(el: Element, level: number): OdLevel {
   const left = within(points(attr(align, 'fo', 'margin-left')));
   const out: OdLevel = left !== null ? { left } : {};
   if (el.localName === 'list-level-style-bullet') {
-    const got = bulletIn(attr(el, 'text', 'bullet-char'), attr(kid(el, 'text-properties'), 'fo', 'font-family') ?? attr(kid(el, 'text-properties'), 'style', 'font-name') ?? undefined);
+    // (text:bullet-char is one character: LibreOffice writes a longer bullet beside it)
+    const more = attr(el, 'loext', 'num-list-format');
+    const got = bulletIn(more && more.length > 1 && !more.includes('%') ? more : attr(el, 'text', 'bullet-char'), attr(kid(el, 'text-properties'), 'fo', 'font-family') ?? attr(kid(el, 'text-properties'), 'style', 'font-name') ?? undefined);
     if (got) out.bullet = got;
   } else if (el.localName === 'list-level-style-number' || el.localName === 'outline-level-style') {
     const f = attr(el, 'style', 'num-format');
@@ -1562,12 +1564,14 @@ class OdtReader {
     if (!this.inColumns.length) return doc;
     const paras = doc.paras.slice(), one = doc.page;
     let page = one;
+    // (its page numbers are written as the document's, and its first page is none of its own)
+    const own = { ...(doc.numFormat && doc.numFormat !== 'decimal' ? { format: doc.numFormat } : {}), ...(hasTitlePg(doc.hf) ? { titlePg: false } : {}) };
     const start = (p: number, its: DocText['page']) => {
       if (p === 0) page = its;
       else if (p < paras.length) {
         // (one whose first paragraph starts a page is a section on a new page)
         const { pageBreak, ...ps } = paras[p];
-        paras[p] = { ...ps, section: { kind: pageBreak ? 'nextPage' : 'continuous', ...ps.section, page: its } };
+        paras[p] = { ...ps, section: { kind: pageBreak ? 'nextPage' : 'continuous', ...own, ...ps.section, page: its } };
       }
     };
     for (const { at, to, cols, colGap } of this.inColumns) { start(at, { ...one, cols, colGap }); start(to, one); }
@@ -2653,7 +2657,7 @@ class OdtWriter {
       for (let i = 0; i < 9; i++) {
         const left = pt(LIST_STEP * (i + 1));
         const place = `<style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${left}" fo:text-indent="${pt(-LIST_STEP)}" fo:margin-left="${left}"/></style:list-level-properties>`;
-        if (key[0] === 'b') { out += `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${esc([...rest][0] ?? defaultBullet(i))}">${place}</text:list-level-style-bullet>`; continue; }
+        if (key[0] === 'b') { out += `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${esc([...rest][0] ?? defaultBullet(i))}"${[...rest].length > 1 ? ` style:num-suffix="${esc(rest)}" loext:num-list-format="${esc(rest)}"` : ''}>${place}</text:list-level-style-bullet>`; continue; }
         const all = key[0] === 't' ? [] : schemeOf(rest).levels, own = all[i] ?? numTypeLevels(rest)[i], l = levelLabel(own, i + 1, all);
         out += `<text:list-level-style-number text:level="${i + 1}"${l.before ? ` style:num-prefix="${esc(l.before)}"` : ''}${l.after ? ` style:num-suffix="${esc(l.after)}"` : ''} style:num-format="${l.fmt}"${/a/i.test(l.fmt) ? LETTER_SYNC : ''}${l.shown > 1 ? ` text:display-levels="${l.shown}"` : ''}${levelFormat(own, i + 1, all)}>${place}</text:list-level-style-number>`;
       }
@@ -3294,11 +3298,11 @@ class OdtWriter {
    * style of its columns (ODF 1.3 Part 3, 5.4 and 17.11), nothing for one of a single column. The page itself has one then.
    */
   private columnsApart(): Map<number, string> | null {
-    const secs = sectionsOf(this.t).map((s) => ({ first: s.first, last: s.end >= this.t.paras.length, ...columnsOf(s.page, s.page.w - s.page.left - s.page.right) }));
+    const all = sectionsOf(this.t), secs = all.map((s, k) => ({ first: s.first, last: all[k + 1]?.kind !== 'continuous', ...columnsOf(s.page, s.page.w - s.page.left - s.page.right) }));
     if (secs.every((s) => s.n === secs[0].n && s.gap === secs[0].gap)) return null;
     return new Map(secs.map((s, k) => {
       if (s.n < 2) return [s.first, ''];
-      // (the columns of the text's last section are filled one after another, as a page's are)
+      // (columns are made even only before a section on the same page: others are filled one after another, as a page's are)
       const props = `${s.last ? ' text:dont-balance-text-columns="true"' : ''}><style:columns fo:column-count="${s.n}" fo:column-gap="${pt(s.gap)}"/>`;
       let name = this.sectionStyles.get(props);
       if (!name) this.sectionStyles.set(props, (name = `Sect${this.sectionStyles.size + 1}`));

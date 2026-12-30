@@ -16,7 +16,7 @@ import { readRtf, writeRtf } from '../src/io/rtf';
 import { emptyLibrary, libraryText, parseLibrary, type LibReference } from '../src/library/library';
 import { Library, type LibraryPlace } from '../src/library/library-store';
 import { blankRef } from '../src/document/references';
-import { listMarkers } from '../src/text/paragraphs';
+import { bulletIn, listMarkers } from '../src/text/paragraphs';
 import * as rt from '../src/richtext';
 
 const NS = `${'office style text table drawing:draw xsl-fo-compatible:fo svg-compatible:svg'.split(' ').map((k) => { const [n, p] = k.split(':'); return `xmlns:${p ?? n}="urn:oasis:names:tc:opendocument:xmlns:${n}:1.0"`; }).join(' ')} xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"`;
@@ -29,6 +29,8 @@ function odt(body: string, auto = '', columns = ''): Uint8Array {
 const section = (name: string, inner: string) => `<text:section text:style-name="${name}" text:name="S">${inner}</text:section>`;
 const cols = (name: string, n: number, gap = 20) => `<style:style style:name="${name}" style:family="section"><style:section-properties><style:columns fo:column-count="${n}" fo:column-gap="${gap}pt"/></style:section-properties></style:style>`;
 const shape = (d: DocText) => sectionsOf(d).map((s) => [s.first, s.end, s.page.cols ?? 1, s.page.cols ? s.page.colGap : 0, s.kind]);
+
+const t0 = (): DocText => ({ ...newDocument(), runs: [{ text: 'Title\none\ntwo' }], paras: [{}, { section: { kind: 'continuous', page: { ...newDocument().page, cols: 2, colGap: 30 } } }, {}] });
 
 // (style:section-properties 17.11 and style:columns 17.12)
 it('the columns of a section in an OpenDocument file are read, and saved again', async () => {
@@ -46,9 +48,12 @@ it('the columns of a section in an OpenDocument file are read, and saved again',
   expect(shape(readOdt(kept).doc)).toEqual(shape(first));
   expect(strFromU8(unzipSync(kept)['styles.xml'])).not.toContain('column-count');
   expect(shape(readOdt(odt(section('Two', P('one')) + P('after'), cols('Two', 3), '<style:columns fo:column-count="2" fo:column-gap="9pt"/>')).doc)).toEqual([[0, 2, 2, 9, 'nextPage']]);
+  // (the page numbers of the document go on through them, i, ii, iii; its first page's header is not theirs)
+  const roman: DocText = { ...t0(), numFormat: 'lowerRoman', hf: { ...newDocument().hf, numbers: 'footer-center', onFirst: false } };
+  const parts = sectionsOf(readOdt(await writeOdt(roman)).doc);
+  expect(parts.map((s) => [s.format, s.index ? s.hf.onFirst : false])).toEqual([['lowerRoman', false], ['lowerRoman', true]]);
   // (a document whose text has columns to its end)
-  const t: DocText = { ...newDocument(), runs: [{ text: 'Title\none\ntwo' }], paras: [{}, { section: { kind: 'continuous', page: { ...newDocument().page, cols: 2, colGap: 30 } } }, {}] };
-  expect(shape(readOdt(await writeOdt(t)).doc)).toEqual([[0, 1, 1, 0, 'nextPage'], [1, 3, 2, 30, 'continuous']]);
+  expect(shape(readOdt(await writeOdt(t0())).doc)).toEqual([[0, 1, 1, 0, 'nextPage'], [1, 3, 2, 30, 'continuous']]);
 });
 
 it('the signs between the numbers of a list\'s levels are read from an OpenDocument file', async () => {
@@ -83,6 +88,9 @@ it('a bullet of several characters is read whole from Word and Rich Text files',
   const t: DocText = { ...newDocument(), runs: [{ text: 'one\ntwo' }], paras: [{ list: 'bullet', bullet: '->' }, { list: 'bullet', bullet: '->' }] };
   expect(listMarkers((await readDocx(await writeDocx(t, {} as never))).doc.paras)).toEqual(['->', '->']);
   expect(listMarkers(readRtf(await writeRtf(t)).doc.paras)).toEqual(['->', '->']);
+  expect(listMarkers(readOdt(await writeOdt(t)).doc.paras)).toEqual(['->', '->']);
+  // (not signs that show nothing or turn the text round)
+  expect(['»»', ' - ', '\u202e\u202e', 'a\u2028b', '--------------'].map((s) => bulletIn(s))).toEqual(['»»', '-', undefined, 'a', '-']);
 });
 
 it('a change made while the library is moved goes over a copy there from a computer whose clock is ahead', async () => {
@@ -100,4 +108,16 @@ it('a change made while the library is moved goes over a copy there from a compu
   there.read = async () => { there.read = read; lib.change((l) => ({ ...l, references: [{ ...l.references[0], title: 'Changed here', modified: Date.now() }] })); return read(); };
   await lib.moveTo(there);
   expect(parseLibrary(there.text!).references.map((r) => r.title)).toEqual(['Changed here']);
+  // (also one saved in the old place while the PDFs are copied, and its PDF is kept beside the one there)
+  const pdf = (n: number) => new Uint8Array([37, 80, 68, 70, n]), withPdf = (title: string, at: number) => libraryText({ ...emptyLibrary(), references: [{ ...ref(title, at), pdf: 'r-1.pdf' }] });
+  const from = place(withPdf('Old', 1)), to = place(withPdf('There', Date.now() + 86_400_000)), files = new Map([['r-1.pdf', pdf(2)]]);
+  from.readFile = async () => pdf(1);
+  const slow = new Library(from, 1, 1e9);
+  await slow.load();
+  slow.change((l) => ({ ...l, references: [{ ...l.references[0], title: 'Changed here', modified: Date.now() }] }));
+  to.readFile = async (name: string) => { await new Promise((r) => setTimeout(r, 30)); return files.get(name) ?? null; };
+  to.writeFile = async (name: string, bytes: Uint8Array) => { files.set(name, bytes); };
+  await slow.moveTo(to);
+  const got = parseLibrary(to.text!).references[0];
+  expect([got.title, files.get(got.pdf!), files.get('r-1.pdf')]).toEqual(['Changed here', pdf(1), pdf(2)]);
 });
