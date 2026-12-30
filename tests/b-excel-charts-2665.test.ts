@@ -111,6 +111,23 @@ describe('formulas that read their own cell through INDIRECT', () => {
     const { s } = filled(Array.from({ length: 150 }, (_, r) => [`=INDIRECT("A${r + 1}")`]));
     expect(new Set(Array.from({ length: 150 }, (_, r) => s.shownText(r, 0)))).toEqual(new Set(['#CIRC!']));
   });
+  it('are circular where each reads the ones above it too', () => {
+    const { s } = filled(Array.from({ length: 150 }, () => ['=SUM(INDIRECT("A1:A"&ROW()))']));
+    expect(new Set(Array.from({ length: 150 }, (_, r) => s.shownText(r, 0)))).toEqual(new Set(['#CIRC!']));
+  });
+  it('leave alone a formula that only reads a ring', () => {
+    // (B reads A, a ring of its own, and has no part in it: it shows the error it reads, and C, which counts, a number)
+    const { s } = filled(Array.from({ length: 120 }, (_, r) => [`=INDIRECT("A${r + 1}")`, '', `=COUNTA(INDIRECT("A${r + 1}"))`]));
+    expect(new Set(Array.from({ length: 120 }, (_, r) => s.shownText(r, 2)))).toEqual(new Set(['1']));
+  });
+  it('are found in little time where trying them makes arrays of a million cells', () => {
+    for (const own of ['INDIRECT("A#")', 'INDEX(INDIRECT("A#"),1)']) {
+      const t = performance.now(), { s } = filled(Array.from({ length: 120 }, (_, r) => [`=IF(${own.replace('#', String(r + 1))}=1,SEQUENCE(1000000),0)`]));
+      if (!own.startsWith('INDEX')) expect(new Set(Array.from({ length: 120 }, (_, r) => s.shownText(r, 0)))).toEqual(new Set(['#CIRC!']));
+      expect(s.lastRow).toBe(119);
+      expect(performance.now() - t, own).toBeLessThan(20_000);
+    }
+  }, 60_000);
 });
 
 describe('a chart naming a thousand sheets', () => {
