@@ -1,5 +1,6 @@
 // Element symbols and the default valences used to work out implicit hydrogens.
 
+import { clearerComplex } from './complex-respell';
 import { looseLigands } from './loose-ligands';
 
 export const SYMBOLS = [
@@ -574,7 +575,7 @@ export function metalFormula(label: string): string {
   let t = spelled.get(label);
   if (t === undefined) {
     // (a substituted Cp with a typewriter's apostrophe, Cp'Mn(CO)3, is Cp′)
-    t = spellMetal(looseLigands(namedBipyridine(label.length < 200 ? label.replace(/Cp['’](?![a-z])/g, 'Cp′') : label)));
+    t = spellMetal(looseLigands(namedBipyridine(label.length < 200 ? clearerComplex(label.replace(/Cp['’](?![a-z])/g, 'Cp′'), namesTransition) : label)));
     if (spelled.size >= 5000) spelled.clear();
     if (label.length > 200) { for (const long of spelled.keys()) if (long.length > 200) { spelled.delete(long); break; } }
     spelled.set(label, t);
@@ -880,7 +881,7 @@ export function besideOxides(ligands: readonly { name: string; count: number }[]
     // (an imido, =NR, takes two places and a nitride three: OsO3(NtBu) and [OsO3(N)]−)
     if (/^[=#]N/.test(name)) { places += (name[0] === '=' ? 2 : 3) * count; imido = true; continue; }
     if (name === 'TPPO' || neutralLigand(name)) continue;
-    if (!/^(?:O(?:H|Me|Et|Ph|Ac|Tf|CH3|C2H5|[int]-?(?:Pr|Bu)|Si(?:Me|Et|Ph)3|TMS|TBS|TES|TIPS)|O2C(?:Me|Et|Ph|CF3|CH3|H)|OCO(?:Me|Et|Ph|CF3|CH3)|OC\((?:Me|Et|Ph|CF3|CH3|H)\)O|OCHO|TFA|Cl|Br|I|F|CN|Me|Et|Ph|CH3)$/.test(name)) return false;
+    if (!/^(?:O(?:H|Me|Et|Ph|Bn|Bz|Piv|CF3|CMe3|Ac|Tf|CH3|C2H5|[inst]-?(?:Pr|Bu)|Si(?:Me|Et|Ph)3|SiMe2(?:Ph|t-?Bu)|TMS|TBS|TES|TIPS)|O2C(?:Me|Et|Ph|CF3|CH3|H|t-?Bu|CMe3|C6H5)|OCO(?:Me|Et|Ph|CF3|CH3|t-?Bu|CMe3|C6H5)|OC\((?:Me|Et|Ph|CF3|CH3|H|t-?Bu|CMe3|C6H5)\)O|OCHO|TFA|Cl|Br|I|F|CN|Me|Et|Ph|CH3)$/.test(name)) return false;
     places += count;
   }
   // (an imido or a nitride is on the metal whatever its state would be, ReO3(NtBu), which is said to be too high)

@@ -38,6 +38,9 @@ export function besideSpelled(text: string): string {
 /** A label with a raised dot for a full stop typed between a compound and what crystallized with it, CuSO4.5H2O as CuSO4·5H2O, and with a glyme on its metal; any other label as it is. */
 export function solvateDot(label: string): string {
   if (label.length > 60) return label;
+  // (an acid of a metal's chloride in brackets, or with its water in brackets, HAuCl4(H2O)3: no hydride)
+  const acid = /^\(?(H\d?(?:Au|Pt|Pd|Ir)(?:Cl|Br)\d)\)?(?:\(H2O\)([2-9]))?$/.exec(label);
+  if (acid && acid[0] !== acid[1]) return acid[2] ? `${acid[1]}·${acid[2]}H2O` : acid[1];
   const stop = ADDUCT.test(label) ? null : FULL_STOP.exec(label), t = stop ? `${stop[1]}·${stop[2]}` : label;
   return t.replace(GLYME, (_t, salt: string, name: string) => `${salt}(${name === 'diglyme' ? name : 'dme'})`);
 }
@@ -59,9 +62,9 @@ export function respelledGroup(label: string, ext: number): string | null {
   // (a guanidine joined by the N it ends with)
   if (label === 'H2NC(=NH)NH' || label === 'H2N(HN=)CNH') return 'NHC(=NH)NH2';
   // (a carboxylate from its first oxygen, OOCMe: O2CMe, not a peroxide)
-  const acid = /^OOC(Me|Et|Ph|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|nPr|nBu|R)$/.exec(label);
+  const acid = /^OOC(Me|Et|Ph|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|nPr|nBu|R|CH2(?:Cl|Br|F|I|CN|OMe|Ph)|CH(?:Cl|F)2)$/.exec(label);
   if (acid) return `O2C${acid[1]}`;
-  const inside = label.replace(/\(OOC(Me|Et|Ph|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|nPr|nBu|R)\)/g, '(O2C$1)');
+  const inside = label.replace(/\(OOC(Me|Et|Ph|CH3|C2H5|C6H5|CF3|CCl3|tBu|iPr|nPr|nBu|R|CH2(?:Cl|Br|F|I|CN|OMe|Ph)|CH(?:Cl|F)2)\)/g, '(O2C$1)');
   return inside === label ? null : inside;
 }
 
@@ -94,6 +97,22 @@ export function respelled(label: string): string | null {
   // (a phosphine's tert-butyls, not a platinum with two butyls)
   const amine = /^PtBu2(N(?:Me|Et)2|NH2|NHMe|NHEt|Cl|Br|I|F|OH|Li|Na|K)$/.exec(label) ?? /^(Cl|Br|I|F|Li|Na|K)PtBu2$/.exec(label);
   if (amine) return `tBu2P${amine[1]}`;
+  // (a diphosphine from its P, PtBu2(C2H4)PtBu2)
+  const diphosphine = /^PtBu2(\(C2H4\)|CH2CH2|CH2|\(CH2\)[1-6])PtBu2$/.exec(label);
+  if (diphosphine) return `tBu2P${diphosphine[1]}PtBu2`;
+  // (an ammonium salt: NH4Ac, the acetate and no acetamide; CH3CO2−NH4+ and CH3CO2−Na+ with both charges typed; and CH2(CO2NH4)2)
+  if (label === 'NH4Ac') return 'CH3CO2NH4';
+  const charged = /^((?:CH3|Me|Et|Ph|CF3|H|C6H5|C2H5)CO2|HCOO|AcO|TfO|TsO|MsO)[-−⁻](NH4|Li|Na|K|Cs)[+⁺]$/.exec(label);
+  if (charged) return `${charged[1]}${charged[2]}`;
+  const malonate = /^(CH2|\(CH2\)\d)\(CO2NH4\)2$/.exec(label);
+  if (malonate) return `NH4O2C${malonate[1]}CO2NH4`;
+  // (a silyl or germyl nitrate, joined by an O)
+  const nitrate = /^((?:(?:Me|Et|Ph|[it]Pr|tBu)\d?){1,3}(?:Si|Ge))NO3$/.exec(label);
+  if (nitrate) return `${nitrate[1]}ONO2`;
+  // (a cyanide from its N before its metal: NCPdNC and NCCuLi)
+  const cyanide = /^NC(Pd|Ni|Pt|Zn|Hg|Cd)(?:NC|CN)$/.exec(label);
+  if (cyanide) return `${cyanide[1]}(CN)2`;
+  if (label === 'NCCuLi' || label === 'CuCNLi') return 'LiCuCN';
   if (label === 'PtBu2SMe') return 'P(tBu)2(SMe)';
   if (/^\((?:MeCO|CH3CO|MeOC)\)2$/.test(label)) return '(COMe)2';
   const sulfonic = /^\(HO3S\)2(CH2|NH)$/.exec(label);
@@ -112,6 +131,14 @@ const ANIONS: Record<string, string> = Object.assign(Object.create(null) as Reco
   BF4: 'F[B-](F)(F)F', PF6: 'F[P-](F)(F)(F)(F)F', SbF6: 'F[Sb-](F)(F)(F)(F)F', AsF6: 'F[As-](F)(F)(F)(F)F', SbCl6: 'Cl[Sb-](Cl)(Cl)(Cl)(Cl)Cl', ClO4: '[O-][Cl+3]([O-])([O-])[O-]',
   BPh4: `[B-](${PHENYL})(${PHENYL})(${PHENYL})${PHENYL}`, 'B(C6F5)4': `[B-](${FLUORINATED})(${FLUORINATED})(${FLUORINATED})${FLUORINATED}`,
 });
+/** An alkali or alkaline earth metal's phosphonate, Na2O3PMe, Na2PO3Me, MePO3Na2, CaO3PMe, Ca(O3PMe) or (MePO3)Ca: its metal and its group. */
+const PHOSPHONATE_SALT = /^(?:((?:Li|Na|K|Cs)2|Mg|Ca|Ba)(?:\(?(?:O3P|PO3)(Me|CH3|Et|Ph|C6H5)\)?|\((Me|CH3|Et|Ph|C6H5)PO3\))|\(?(Me|CH3|Et|Ph|C6H5)PO3\)?((?:Li|Na|K|Cs)2|Mg|Ca|Ba))$/;
+const PHOSPHONATES: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { Me: 'C', CH3: 'C', Et: 'CC', Ph: PHENYL, C6H5: PHENYL });
+
+/** An onium salt of a metal's tetroxide, PPh4RuO4, NPr4RuO4, Pr4NRuO4 or RuO4(NBu4): the P or N with its four groups, and the metal. NH4ReO4 is read as an ammonium salt is. */
+const ONIUM_OXIDE = /^(?:\(?(?:([NP])(Me|Et|n?Pr|n?Bu|Ph)4|(Me|Et|n?Pr|n?Bu|Ph)4([NP]))\)?(Ru|Re|Tc|Mn)O4|(Ru|Re|Tc|Mn)O4\((?:([NP])(Me|Et|n?Pr|n?Bu|Ph)4|(NH4))\))$/;
+const ONIUM_GROUPS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { Me: 'C', Et: 'CC', Pr: 'CCC', nPr: 'CCC', Bu: 'CCCC', nBu: 'CCCC', Ph: PHENYL });
+
 /** One of those cations and one of those anions, each in square brackets or not: Ph3CBF4, [Ph3C][B(C6F5)4], NOBF4. */
 const CATION_SALT = /^(?:\[(Ph3C|CPh3|Trt|NO2?|Me3O|Et3O|PhNMe2H|HNMe2Ph|PhNHMe2)\]|(Ph3C|CPh3|Trt|NO2?|Me3O|Et3O|PhNMe2H|HNMe2Ph|PhNHMe2))(?:\[(BF4|PF6|SbF6|AsF6|SbCl6|ClO4|BPh4|B\(C6F5\)4)\]|(BF4|PF6|SbF6|AsF6|SbCl6|ClO4|BPh4|B\(C6F5\)4))$/;
 
@@ -129,6 +156,16 @@ export function plainSalt(label: string): string | null {
   if (cationic) {
     const [cation, anion] = [cationic[1] ?? cationic[2], cationic[3] ?? cationic[4]];
     return `${CATIONS[cation]}.${ANIONS[anion]}`;
+  }
+  const onium = ONIUM_OXIDE.exec(label);
+  if (onium) {
+    const group = ONIUM_GROUPS[onium[2] ?? onium[3] ?? onium[8]], cation = onium[9] ? '[NH4+]' : `[${onium[1] ?? onium[4] ?? onium[7]}+](${group})(${group})(${group})${group}`;
+    return `${cation}.[O-][${onium[5] ?? onium[6]}](=O)(=O)=O`;
+  }
+  const phosphonate = PHOSPHONATE_SALT.exec(label);
+  if (phosphonate) {
+    const sym = (phosphonate[1] ?? phosphonate[5]).replace('2', '');
+    return `${/^(?:Mg|Ca|Ba)$/.test(sym) ? `[${sym}+2]` : `[${sym}+].[${sym}+]`}.${PHOSPHONATES[phosphonate[2] ?? phosphonate[3] ?? phosphonate[4]]}P(=O)([O-])[O-]`;
   }
   if (!m) return null;
   const metal = m[1] ? `[${m[1]}+].[${m[1]}+]` : m[3] ? `[${m[3]}+2]` : `[${m[5]}+].[${m[5]}+]`;
