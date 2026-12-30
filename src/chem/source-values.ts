@@ -196,7 +196,7 @@ const MULTIPLES: Record<string, string> = { micro: 'µ', milli: 'm', hecto: 'h',
 /** Bars and pascals after a number as their symbols: "5 bars" as "5 bar", "0.5 millibars" as "0.5 mbar", "2 kilopascals" as "2 kPa". */
 export const pressureUnits = (text: string): string => text
   // (the property's name cut short, "vap. pressure", "vap. press.")
-  .replace(/\bvap(?:\. ?|\s)press(?:ure\b|\.|\b)/gi, 'vapor pressure')
+  .replace(/\bvap(?:\. ?|\s)press(ures\b|ure\b|\.|\b)/gi, (_m, end: string) => `vapor pressure${end.toLowerCase() === 'ures' ? 's' : ''}`)
   // (megabars, "5 Mbars", are left as they are written: no millibars)
   .replace(/(\d ?\[?)(mbars|bars|(micro|milli)bars?)\b/gi, (all, n: string, unit: string, of: string | undefined) => unit === 'Mbars' ? all : `${n}${of ? MULTIPLES[of.toLowerCase()] : /^m/i.test(unit) ? 'm' : ''}bar`)
   .replace(/(\d ?\[?)(milli|hecto|kilo|mega)?pascals?\b/gi, (_m, n: string, of: string | undefined) => `${n}${of ? MULTIPLES[of.toLowerCase()] : ''}Pa`)
