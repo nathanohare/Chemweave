@@ -72,15 +72,13 @@ pub fn keep_folder(app: tauri::AppHandle) -> Result<String, String> {
 /// Keep bytes under a key (sent raw, with the key in a "key" header), making folders as needed.
 #[tauri::command(async)]
 pub fn keep_put(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("expected the copy's bytes".into());
-    };
+    let bytes = crate::payload::bytes(request.body(), "expected the copy's bytes")?;
     let key = request.headers().get("key").and_then(|v| v.to_str().ok()).ok_or("no key given")?;
     let path = key_path(&app, key)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("Could not make {}: {e}", dir.display()))?;
     }
-    crate::write_bytes(&path.to_string_lossy(), bytes)
+    crate::write_bytes(&path.to_string_lossy(), &bytes)
 }
 
 #[tauri::command(async)]
@@ -100,6 +98,9 @@ fn read_error(key: &str, e: &std::io::Error) -> String {
 /// copies only when a folder lists none, so a folder it couldn't read must not look empty.
 #[tauri::command(async)]
 pub fn keep_list(app: tauri::AppHandle, key: String) -> Result<Vec<serde_json::Value>, String> {
+    // (one of the first things a page does)
+    #[cfg(desktop)]
+    crate::stopped::page_back();
     let path = key_path(&app, &key)?;
     list_kept(&path).map_err(|e| format!("Could not list {key}: {e}"))
 }
@@ -236,8 +237,16 @@ fn older_than(p: &Path, after: std::time::Duration) -> bool {
     }
 }
 
+/// A lock file, as far as one can be long: another file of that name isn't read whole.
+fn read_lock(p: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    std::fs::File::open(p)?.take(16 << 10).read_to_end(&mut out)?;
+    Ok(out)
+}
+
 fn read_text(p: &Path) -> String {
-    std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+    read_lock(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
 /// Whether a lock file read as `read` names no one, so it may be debris. A file that can't be
@@ -303,7 +312,7 @@ fn new_lock_file_after(p: &Path, contents: &str, debris_after: std::time::Durati
         Ok(f) => write(f),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             // a lock file that names no one and has sat there a while is debris
-            let debris = || names_no_one(std::fs::read(p)) && older_than(p, debris_after);
+            let debris = || names_no_one(read_lock(p)) && older_than(p, debris_after);
             if !debris() {
                 return held();
             }
@@ -385,6 +394,14 @@ fn remove_own_lock(p: &Path, session: Option<&str>) -> Result<(), String> {
 mod tests {
     use super::{is_lock_file, key_path_in, list_kept, lock_session, ok_part_on, read_error, names_a_holder, names_no_one, new_lock_file, new_lock_file_after, remove_own_lock};
     use std::path::Path;
+
+    #[test]
+    fn a_lock_file_far_too_large_is_read_in_part() {
+        let p = std::env::temp_dir().join(format!("large lock {:x}", std::process::id()));
+        std::fs::write(&p, vec![b'x'; 1 << 20]).unwrap();
+        assert_eq!(super::read_lock(&p).unwrap().len(), 16 << 10);
+        std::fs::remove_file(&p).unwrap();
+    }
 
     #[test]
     fn a_copy_not_there_is_told_from_one_that_could_not_be_read() {

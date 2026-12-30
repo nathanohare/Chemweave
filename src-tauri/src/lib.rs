@@ -16,6 +16,7 @@ mod ole;
 mod ole_pres;
 mod on_path;
 mod open_dialog;
+mod payload;
 mod portable;
 mod print;
 mod recognise;
@@ -131,11 +132,16 @@ fn file_held(path: String) -> bool {
     }
 }
 
-/// Read a file the user chose, as bytes (PowerPoint files, CDX drawings, pictures).
+/// Read a file the user chose, as bytes (PowerPoint files, CDX drawings, pictures). `max`: only so many bytes from its start (a lock file).
 #[tauri::command(async)]
-fn read_binary_file(app: tauri::AppHandle, path: String) -> Result<tauri::ipc::Response, String> {
+fn read_binary_file(app: tauri::AppHandle, path: String, max: Option<u64>) -> Result<tauri::ipc::Response, String> {
     ai::guard_key_file(&app, &path)?;
-    read_user_file(std::path::Path::new(&path), MAX_READ).map(tauri::ipc::Response::new)
+    let path = std::path::Path::new(&path);
+    match max {
+        Some(max) => read_start(path, max.min(MAX_READ)),
+        None => read_user_file(path, MAX_READ),
+    }
+    .map(tauri::ipc::Response::new)
 }
 
 /// Read a file of an SI project (`root` is its folder), as read_binary_file does, unless the way to
@@ -147,7 +153,7 @@ fn si_read_file(app: tauri::AppHandle, root: String, path: String) -> Result<tau
     if folders::through_link(std::path::Path::new(&root), std::path::Path::new(&path)) {
         return Err(format!("{path} is reached through a link to another place, so it isn't read as part of the project (through a link)."));
     }
-    read_binary_file(app, path)
+    read_binary_file(app, path, None)
 }
 
 /// The size of a file dropped on the page, for a drop zone to judge before it reads it (as it does
@@ -169,9 +175,10 @@ pub(crate) fn user_file_size(path: &std::path::Path, max: u64) -> Result<u64, St
     Ok(meta.len())
 }
 
-/// The most a file the user chose is read whole to hand to the page: 2 GB, about the most the
-/// page can hold in one piece (WebKit's and WebView2's largest array).
-pub(crate) const MAX_READ: u64 = 2 << 30;
+/// The most a file the user chose is read whole to hand to the page: 1 GB. (An answer of nearly 2 GB,
+/// the most WebView2 can hold in one piece, fails on its way, and Tauri then sends every later message
+/// the slow way: payload.rs.)
+pub(crate) const MAX_READ: u64 = 1 << 30;
 
 /// Read a whole file the user chose, dropped, or that a workspace or project lists, refusing (with
 /// a plain message, and before reading any of it) anything that is not an ordinary file once links
@@ -195,6 +202,21 @@ pub(crate) fn read_user_file(path: &std::path::Path, max: u64) -> Result<Vec<u8>
     if out.len() as u64 > max {
         return Err(too_large(path, max));
     }
+    Ok(out)
+}
+
+/// The first `most` bytes of an ordinary file, whatever its size.
+fn read_start(path: &std::path::Path, most: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    if cfg!(windows) && windows_device_path(&path.to_string_lossy()) {
+        return Err(not_ordinary(path));
+    }
+    let could_not = |e: std::io::Error| format!("Could not read {}: {e}", path.display());
+    ordinary_file(&std::fs::metadata(path).map_err(could_not)?, path, u64::MAX)?;
+    let f = open_without_waiting(path).map_err(could_not)?;
+    ordinary_file(&f.metadata().map_err(could_not)?, path, u64::MAX)?;
+    let mut out = Vec::new();
+    f.take(most).read_to_end(&mut out).map_err(could_not)?;
     Ok(out)
 }
 
@@ -282,9 +304,7 @@ pub(crate) fn open_without_waiting(path: &std::path::Path) -> std::io::Result<st
 /// says the person chose the file, as in write_text_file.
 #[tauri::command(async)]
 fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("expected the file's bytes".into());
-    };
+    let bytes = crate::payload::bytes(request.body(), "expected the file's bytes")?;
     let raw = request
         .headers()
         .get("path")
@@ -296,7 +316,7 @@ fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) ->
     // (an SI project's folder, when the file is one of its own)
     let root = request.headers().get("root").map(|v| v.to_str().map_err(|_| "the project folder's name can't be read".to_string()).and_then(percent_decode)).transpose()?;
     let create_new = request.headers().get("create-new").is_some_and(|v| v.as_bytes() == b"1");
-    save_file(&path, bytes, request.headers().contains_key("chosen"), create_new, root.as_deref())
+    save_file(&path, &bytes, request.headers().contains_key("chosen"), create_new, root.as_deref())
 }
 
 fn percent_decode(s: &str) -> Result<String, String> {
@@ -371,23 +391,30 @@ fn put_in_place_new(
     rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let put = match link(tmp, target) {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
-            std::fs::OpenOptions::new().write(true).create_new(true).open(target).map(drop).and_then(|_| {
-                rename(tmp, target).map_err(|e| {
-                    // (the empty file that held the name goes again, tried again while another program holds it, so a
-                    // failed save leaves nothing behind; where it won't go, that is said)
-                    if std::fs::metadata(target).is_ok_and(|m| m.len() == 0) && folders::remove_retrying(target).is_err() {
-                        return std::io::Error::new(e.kind(), format!("{e} (an empty file of that name was left there)"));
-                    }
-                    e
-                })
-            })
-        }
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => rename_onto_held_name(tmp, target, rename),
         linked => linked,
     };
     // (after the rename it is gone already; the save is made, or has failed, whatever comes of this)
     let _ = folders::remove_retrying(tmp);
     put
+}
+
+/// The last way of `put_in_place_new`: the name is taken with a create-new open, and `from` renamed over it. Where the
+/// rename fails, `from` is still there.
+fn rename_onto_held_name(
+    from: &std::path::Path,
+    target: &std::path::Path,
+    rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).create_new(true).open(target).map(drop)?;
+    rename(from, target).map_err(|e| {
+        // (the empty file that held the name goes again, tried again while another program holds it, so a
+        // failed save leaves nothing behind; where it won't go, that is said)
+        if std::fs::metadata(target).is_ok_and(|m| m.len() == 0) && folders::remove_retrying(target).is_err() {
+            return std::io::Error::new(e.kind(), format!("{e} (an empty file of that name was left there)"));
+        }
+        e
+    })
 }
 
 /// The first two ways of `put_in_place_new`, each in one step that never replaces a file: a hard
@@ -421,13 +448,25 @@ fn write_at(path: &str, target: &std::path::Path, bytes: &[u8]) -> Result<(), St
         .map_err(|e| format!("Could not save {path}: {e}"))
 }
 
+/// Have what was written reach the disk before the file takes the old one's place: without it a power
+/// cut just after a save could leave an empty file. A disk that can't be asked to (some shared and
+/// virtual ones) saves as before; one that fails says so while the old file is still there.
+pub(crate) fn flushed(f: &std::fs::File) -> std::io::Result<()> {
+    use std::io::ErrorKind::{InvalidInput, Unsupported};
+    match f.sync_all() {
+        // (Windows' "incorrect function", "not supported" and "incorrect parameter"; a Mac's "inappropriate ioctl" and "not supported")
+        Err(e) if matches!(e.kind(), InvalidInput | Unsupported) || (cfg!(windows) && matches!(e.raw_os_error(), Some(1 | 50 | 87))) || (cfg!(target_os = "macos") && matches!(e.raw_os_error(), Some(25 | 45))) => Ok(()),
+        other => other,
+    }
+}
+
 /// Write a save's temporary file, next to its target; none is left when writing fails.
 /// (made with the target's permissions, so a private file stays private)
 fn write_temp(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let tmp = temp_beside(target, NEXT.fetch_add(1, Ordering::Relaxed));
-    match folders::create_replacing(&tmp, target).and_then(|mut f| std::io::Write::write_all(&mut f, bytes)) {
+    match folders::create_replacing(&tmp, target).and_then(|mut f| std::io::Write::write_all(&mut f, bytes).and_then(|()| flushed(&f))) {
         Ok(()) => Ok(tmp),
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);
@@ -667,13 +706,13 @@ fn portable_download_update() -> Result<(), String> {
 #[tauri::command]
 fn portable_forget_download() {}
 
-#[tauri::command]
+#[tauri::command(async)]
 fn settings_path(app: tauri::AppHandle) -> Result<String, String> {
     Ok(settings_file(&app)?.to_string_lossy().into_owned())
 }
 
 /// The saved settings, or nothing before the first change.
-#[tauri::command]
+#[tauri::command(async)]
 fn settings_read(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let path = settings_file(&app)?;
     match std::fs::read_to_string(&path) {
@@ -689,7 +728,7 @@ fn settings_backup_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(settings_file(app)?.with_extension("bak"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn settings_backup_read(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let path = settings_backup_file(&app)?;
     match std::fs::read_to_string(&path) {
@@ -699,14 +738,14 @@ fn settings_backup_read(app: tauri::AppHandle) -> Result<Option<String>, String>
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn settings_backup_write(app: tauri::AppHandle, contents: String) -> Result<(), String> {
     write_bytes(&settings_backup_file(&app)?.to_string_lossy(), contents.as_bytes())
 }
 
 /// A settings.json that can't be read is moved aside (settings.damaged-<seconds>.json), never
 /// written over, so it can still be looked at. Returns where it went.
-#[tauri::command]
+#[tauri::command(async)]
 fn settings_set_aside(app: tauri::AppHandle) -> Result<String, String> {
     let path = settings_file(&app)?;
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -715,7 +754,7 @@ fn settings_set_aside(app: tauri::AppHandle) -> Result<String, String> {
     Ok(aside.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn settings_write(app: tauri::AppHandle, contents: String) -> Result<(), String> {
     let path = settings_file(&app)?;
     if let Some(dir) = path.parent() {
@@ -1261,7 +1300,9 @@ pub fn run() {
         builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             // (started again with no file, from the Start menu say: the window still comes forward)
             file_types::show_window(app);
-            file_types::open_files(app, file_types::files_in(args, Some(std::path::Path::new(&cwd))));
+            // (looked for beside the window: one on a drive that doesn't answer would hold it up)
+            let app = app.clone();
+            std::thread::spawn(move || file_types::open_files(&app, file_types::files_in(args, Some(std::path::Path::new(&cwd)))));
         }))
     };
     // Help > Check for Updates: fetches the newest release from GitHub, checks its signature
@@ -1280,9 +1321,13 @@ pub fn run() {
     };
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|w| {
+        // (a slide show's audience window is only loaded again: the main one is well)
+        if w.label() != "main" {
+            let _ = w.reload();
+            return;
+        }
         stopped::note("page ended");
-        // (as Tauri does when nothing is set here: the window would stay blank)
-        let _ = w.reload();
+        stopped::page_ended(tauri::Manager::app_handle(w));
     });
     builder
         .manage(file_types::Waiting::default())
@@ -1298,7 +1343,8 @@ pub fn run() {
             std::thread::spawn(ole::tidy_objects);
             // the files the app was opened with (double-clicked, or "Open with")
             // (a name given relative to the folder it was started in is made whole, as for a second start)
-            file_types::open_files(app.handle(), file_types::files_in(file_types::readable_args(std::env::args_os()), std::env::current_dir().ok().as_deref()));
+            #[cfg(desktop)]
+            file_types::open_first(app.handle());
             file_types::refresh();
             // Word and PowerPoint reach the app here to edit drawings embedded in their documents
             if !test_copy::on() {
@@ -1412,6 +1458,7 @@ pub fn run() {
             ole::ole_refresh,
             ole::ole_object_folder,
             ole::ole_object_folder_remove,
+            ole::ole_object_folder_keep,
             ole::chemdraw_prog_id,
             web::web_get,
             zotero::zotero_post,

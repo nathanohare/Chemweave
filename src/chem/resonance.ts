@@ -132,7 +132,7 @@ export function structureCopy(doc: Doc, atoms: ReadonlySet<number>): Doc {
 const lonelyDouble = (doc: Doc, a: Atom): boolean => { const on = doc.adj.get(a.id) ?? []; return !a.charge && on.length === 1 && doc.bonds.get(on[0])!.order === 2 && doc.neighbors(a.id)[0].z !== 6; };
 
 /** An atom's electrons where a label can be read: OMe, NMe2 and NH2 as their O or N, CH2 as its C. */
-function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigma: number; room: number } | null {
+export function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigma: number; room: number } | null {
   const g = atomLabelGraph(a, Math.max(1, Math.round(doc.bondOrderSum(a.id))));
   const head = g?.atoms[0];
   if (!g || !head || head.dummy || head.charge || head.aromatic || a.radical === 'singlet' || a.radical === 'triplet') return null;
@@ -832,7 +832,7 @@ function gradeAll(f: Frame, base: Doc, found: Lewis[], every: readonly Lewis[] |
     // (S⁺–O⁻ for one of several S=O, a sulfonate's: that pair of charges is all it differs by)
     if (splitOnly(f, s, best[0])) return { ...s, grade: 'either', why: splitWords(f, s, best[0]) };
     if (!best.includes(s)) return { ...s, grade: 'minor', why: whyMinor(f, s, best[0]) + (aromaticRings(f, s) > aromaticRings(f, best[0]) ? ' It makes a ring aromatic, so it matters more than most minor structures.' : '') };
-    return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${every ? same : 'many'} equivalent${others.length ? ' major' : ''} structures, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
+    return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${every ? same : 'many'} equivalent${others.length ? ' major' : ''} structures${expanded(s) ? ' with more than an octet on phosphorus or sulfur, as many books draw them' : ''}, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
   });
   const octets = plain.map((s) => ({ s, score: scoreOf(f, s) })).sort((a, b) => compare(a.score, b.score));
   pushAll(graded, octets.map(({ s, score }): Contributor => compare(score, octets[0].score) ? { ...s, grade: 'minor', why: whyMinor(f, s, octets[0].s) }

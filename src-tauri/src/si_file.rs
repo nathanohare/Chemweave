@@ -681,9 +681,12 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     // (the hidden files the project file had, other than the app's own: only these are saved back,
     // never one made in the working copy since, as an editor's swap file or a .env)
     // (a list that came in the file is not the app's: it is replaced, so a file can't say what is kept)
-    let list = project.join(KEPT_HIDDEN);
-    if list.is_dir() {
-        std::fs::remove_dir_all(&list).map_err(|e| format!("Could not remove {}: {e}", list.display()))?;
+    // (nor is a folder of either name: it would make every save fail)
+    for own in [KEPT_HIDDEN, KEPT_HIDDEN_MOVED] {
+        let at = project.join(own);
+        if at.is_dir() {
+            std::fs::remove_dir_all(&at).map_err(|e| format!("Could not remove {}: {e}", at.display()))?;
+        }
     }
     let kept: Vec<String> = files_of(&project, &[], Some(&ALL_HIDDEN))?.into_iter().map(|(rel, _)| rel).filter(|rel| is_hidden(rel)).collect();
     write_kept_hidden(&project, &kept)?;
@@ -1692,6 +1695,12 @@ fn working_id() -> String {
     let id = fresh_id();
     MADE_HERE.lock().unwrap_or_else(|e| e.into_inner()).push(id.clone());
     id
+}
+
+/// The page that opened this run's working folders has gone: they are left over now, and offered back.
+#[cfg(desktop)]
+pub(crate) fn page_gone() {
+    MADE_HERE.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// Whether this run of the app made a working folder, by its name. The process id at the end of the
@@ -2759,6 +2768,18 @@ mod tests {
         let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
         let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
         assert_eq!(names, vec!["project.json"]);
+        // (nor are folders of the lists' names, which would make every save fail)
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            for name in ["project.json", ".~hidden-kept/a.txt", ".~hidden-kept.moved/a.txt"] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                std::io::Write::write_all(&mut z, b"{}").unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let (w, _, _left) = unpack(&file, &base.join("w2"), false).unwrap();
+        assert!(w.join(KEPT_HIDDEN).is_file() && !w.join(KEPT_HIDDEN_MOVED).exists());
+        pack_working(&w, &file, &[]).unwrap();
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -3041,12 +3062,16 @@ mod tests {
 
     #[test]
     fn knows_its_own_working_folders() {
-        assert!(made_by_me(&working_id()));
+        let made = working_id();
+        assert!(made_by_me(&made));
         assert!(!made_by_me("1795557452-12-1"));
         assert!(!made_by_me("x"));
         // (a copy left by an earlier run whose process id this run was given: not this run's own)
         assert!(!made_by_me(&format!("1795557452-12-{}", std::process::id())));
         assert!(!made_by_me(&fresh_id()));
+        // the page crashed and was loaded again: its projects are left over, as after a crash of the app
+        page_gone();
+        assert!(!made_by_me(&made));
     }
 
     #[test]

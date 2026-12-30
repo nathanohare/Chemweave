@@ -19,7 +19,7 @@ import { inPerspective } from '../src/chem/atom-frame';
 import { showsStereo } from '../src/chem/off-screen-stereo';
 import { looksLikeChemistry, readPasteEvent } from '../src/io/clipboard';
 import { linkOfRecord } from '../src/io/xls-links';
-import { htmlToRich } from '../src/text/html';
+import { hasFormatting, htmlToRich } from '../src/text/html';
 import { checkCompounds, type CheckDeps } from '../src/library/check';
 import { cleanCompound } from '../src/library/library';
 import { Doc, type Contents, type ParaStyle } from '../src/model';
@@ -57,7 +57,7 @@ describe('Paste ▸ Keep Source Formatting on a word that could be a SMILES', ()
     const run = async (text: string, keep: boolean, from: string | undefined = html) => {
       const put: string[] = [];
       const pasteText = made<(text: string, html?: string, plain?: boolean, keep?: boolean) => Promise<void>>(part('async function pasteText(', "  if (left) flash(note = [note, left]").replace(/ {2}if \(left\) flash\(note = \[note, left\]$/, '}'), 'pasteText', {
-        sameDrawing: () => ({ left: () => false }), looksLikeChemistry, htmlToRich, chem: { ready: true }, pasteChemistry: async () => { put.push('structure'); return true; }, leftOutNote: () => '', flash: () => {},
+        sameDrawing: () => ({ left: () => false }), looksLikeChemistry, htmlToRich, hasFormatting, chem: { ready: true }, pasteChemistry: async () => { put.push('structure'); return true; }, leftOutNote: () => '', flash: () => {},
         engineDownText: () => '', isRxn: () => false, isReactionSmiles, cxSmiles, parasToPaste: () => undefined, finishTyping: () => {}, pastePoint: () => ({ x: 0, y: 0 }), slideContentArea: () => null, placingPage: () => null,
         renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, x2: 1, y1: 0, y2: 1 }) }, editor: { placeClear: () => {}, changed: () => {} },
         doc: { style: { bondLength: 14.4 }, edit: (_l: string, f: () => void) => f(), addCaption: (c: { runs: { text: string; bold?: boolean }[] }) => { put.push(c.runs.map((r) => `${r.text}${r.bold ? ' bold' : ''}`).join('')); return { id: 1 }; } },

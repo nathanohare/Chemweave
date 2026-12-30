@@ -2,6 +2,7 @@
 // writes straight to the chosen file. In a browser, Chrome and Edge can also save back to
 // the file that was opened; other browsers open through an upload box and save as a download.
 
+import { rawBytes } from './raw-bytes';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { FileStamp } from '../keep/recovery';
 import { wellFormed } from './xml';
@@ -327,7 +328,7 @@ export async function writeFile(ref: FileRef, name: string, data: string | Uint8
   if (ref.kind === 'path') {
     // (createNew: only as a new file, the file system's own test; fails with FILE_THERE_ALREADY when one is there)
     if (typeof data === 'string') await invoke('write_text_file', { path: ref.path, contents: data, chosen: !o.own, ...(o.createNew ? { createNew: true } : {}) });
-    else await invoke('write_binary_file', data, { headers: { path: encodeURIComponent(ref.path), ...(o.own ? {} : { chosen: '1' }), ...(o.createNew ? { 'create-new': '1' } : {}) } });
+    else await invoke('write_binary_file', rawBytes(data), { headers: { path: encodeURIComponent(ref.path), ...(o.own ? {} : { chosen: '1' }), ...(o.createNew ? { 'create-new': '1' } : {}) } });
   } else if (ref.kind === 'embedded') {
     if (!embeddedWriter) throw new Error('drawings in other programs can only be edited in the Windows app');
     await embeddedWriter(ref, typeof data === 'string' ? data : new TextDecoder().decode(data));
@@ -353,9 +354,12 @@ export function fileThereAlready(e: unknown): boolean {
   return String(e instanceof Error ? e.message : e).startsWith(FILE_THERE_ALREADY);
 }
 
-/** Read a file by its path (desktop app only). */
-export async function readPath(path: string): Promise<Uint8Array> {
-  return new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', { path }));
+/** The most a lock or owner file holds: another file of that name isn't read whole. */
+export const LOCK_FILE_MOST = 16_384;
+
+/** Read a file by its path (desktop app only). `max`: only so many bytes from its start. */
+export async function readPath(path: string, max?: number): Promise<Uint8Array> {
+  return new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', max === undefined ? { path } : { path, max }));
 }
 
 /**

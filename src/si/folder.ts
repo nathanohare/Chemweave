@@ -1,6 +1,7 @@
 // Where an SI project's files are: a folder on this computer (the desktop app), or, for the
 // tests, a folder kept in memory. Paths inside it are relative and use "/".
 
+import { rawBytes } from '../io/raw-bytes';
 import { trimEndChars } from '../text/space-runs';
 import { decodeUnmarked } from '../text/code-page';
 
@@ -140,9 +141,12 @@ const LEGACY_SI_TEMP_BASES = new Set([
   'chemweave-styles.json', 'dictionary.txt', 'source.json',
 ]);
 
+/** The AI keys file by any name the system may open it by, or a kept damaged copy (matches ai.rs is_key_file_name): one of a longer name, "ai-keys.jsonl", is the person's own. */
+export const isKeyFileName = (name: string): boolean => /^ai-keys\.json(?![a-z0-9])/i.test(name);
+
 /** A file the app or the system makes in a project folder for itself, never part of the project (matches src-tauri/src/si_file.rs app_file and ai.rs is_key_file_name). */
 export function isAppFile(name: string): boolean {
-  if (name.toLowerCase().startsWith('ai-keys.json')) return true;
+  if (isKeyFileName(name)) return true;
   if (name === '.lock' || name === '.DS_Store' || name === '.~hidden-kept' || name === '.~hidden-kept.moved' || (name.startsWith('.~hidden-kept.') && name.endsWith('.writing')) || name.startsWith('.~lock.') || name.startsWith('.~sweep.')) return true;
   if (name.startsWith('.') && name.includes('.saving-')) return true;
   const m = /^(.+)\.\d+-\d+\.saving$/.exec(name);
@@ -315,7 +319,7 @@ export class DiskFolder implements SiFolder {
   async writeBytes(rel: string, bytes: Uint8Array): Promise<void> {
     await this.ask(rel);
     await this.parentOf(rel);
-    await this.invoke('write_binary_file', bytes as unknown as Record<string, unknown>, { headers: { path: encodeURIComponent(this.abs(rel)), root: encodeURIComponent(this.where) } });
+    await this.invoke('write_binary_file', rawBytes(bytes) as unknown as Record<string, unknown>, { headers: { path: encodeURIComponent(this.abs(rel)), root: encodeURIComponent(this.where) } });
   }
   async exists(rel: string): Promise<boolean> { return inside(rel) !== null && this.invoke<boolean>('path_exists', { path: this.abs(rel) }); }
   async list(rel: string, extensions: readonly string[], leftOut?: (why: readonly string[]) => void): Promise<string[]> {
