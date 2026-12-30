@@ -1,0 +1,4 @@
+Fixed: Canvas: Turning a chair or boat, or walking it round, no longer draws a stereocenter on its C=C or C=N side chain as the mirror image, however its stereo bonds are drawn. A drawing saved while it showed the mirror image now reads as what it shows, so check chairs saved with such a side chain.
+Fixed: Files: A picture that ChemDraw files can't hold, such as a TIFF, is no longer lost when a drawing is saved or copied as CDXML or CDX. ChemDraw shows a gray box in its place, and Chemweave opens the picture as it was.
+Fixed: Canvas: A damaged file no longer freezes Chemweave when it has multicenter points that name each other, a bond length near zero, or an abbreviation with the same bonds drawn many times.
+Fixed: Compound Library: Saving a drawing with hundreds of structures that have large repeat groups no longer freezes the window while the library looks for its compounds.
