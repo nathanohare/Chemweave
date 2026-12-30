@@ -126,6 +126,15 @@ describe('Electron Count of a group that ends in a donor', () => {
   ])('%s', (label, says) => { expect(count(label)).toBe(says); });
 });
 
+describe('a ring, a borate or an acrylate beside other ligands', () => {
+  // no source needed: a carbonyl is on the iron, whichever side of it the label has it
+  it("Cp'(CO)2FeI is Cp'Fe(CO)2I", () => { expect(saved("Cp'(CO)2FeI")).toBe(saved("Cp'Fe(CO)2I")); expect(count("Cp'(CO)2FeI")).toMatch(/^Fe\(2\) 18 .*2xCO:L/); });
+  // no source needed: a ferrocenylphosphine has no charge, so the ruthenium is as in TpRuCl(dppe)
+  it.each(['TpRuCl(dppf)', 'TpRu(dppf)Cl'])('%s is ruthenium(II)', (label) => { expect(count(label)).toMatch(/^Ru\(2\) 18 /); expect(formula(label)).not.toMatch(/[−-]$/); });
+  // no source needed: the acid is on the metal by its oxygen
+  it.each([['IPrCuO2CCH=CH2', 'Cu', 'C=CC(=O)O[Cu]'], ['Ph3PAuO2CCH=CH2', 'Au', 'C=CC(=O)O[Au]'], ['(PPh3)AuO2CCH=CH2', 'Au', 'C=CC(=O)O[Au]']])('%s holds an acrylate', (label, metal, smiles) => { expect(onMetal(label, metal)).toBe(canonical(smiles)); });
+});
+
 describe('an adduct with its charge written as signs', () => {
   // no source needed: which charge the text writes
   it.each([['[M+2H]++', 2], ['[M+2H]⁺⁺', 2], ['[M-2H]--', -2], ['[M+2H]²+', 2], ['[M+H]+', 1], ['[M-H]-', -1]])('%s', (text, z) => { expect(parseAdduct(text).z).toBe(z); expect(siAdduct(text).charge).toBe(z); });

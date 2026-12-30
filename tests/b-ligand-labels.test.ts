@@ -59,6 +59,12 @@ describe('an acid or a phenol on a metal with its group in brackets', () => {
   ])('Electron Count of %s names it as it is typed', (label, says) => { expect(count(label)).toBe(says); });
 });
 
+describe('a thiolate or an ester with its group in brackets', () => {
+  // no source needed: n and i belong to the alkyl, not to tin or silicon
+  it.each([['IPrCuS(nBu)', 'C31H45CuN2S', 'S(nBu)'], ['(PPh3)AuS(iPr)', 'C21H22AuPS', 'S(iPr)']])('%s holds a thiolate', (label, formula, ligand) => { expect(labelTip(label, [])?.formula.replace(/[₀-₉]/g, (d) => String('₀₁₂₃₄₅₆₇₈₉'.indexOf(d)))).toBe(formula); expect(count(label)).toContain(`1x${ligand}:X`); });
+  it.each(['Cu(CH2)3CO2Ph', 'Cu(CH2)3S(Me)', 'Cu(CH2)3S(nBu)', 'Cu(CH2)3SO3(4-MeC6H4)', 'Cu(CH2)3O2C(4-MeC6H4)', 'CuCH2CO2(4-MeC6H4)'])('%s is one alkyl on copper(I)', (label) => { expect(count(label)).toMatch(/^Cu\(1\) 12 1x/); });
+});
+
 describe('a ligand or an oxo written before the metal', () => {
   // no source needed: the bonds the label writes ((IPr)CuOtBu is made in Mankad, Laitar and Sadighi, Organometallics 2004, 23, 3369)
   it.each([
@@ -119,6 +125,18 @@ describe('the dioxygen of an iron porphyrin', () => {
 });
 
 describe('a bipyridine with two groups', () => {
+  // no source needed: three of them leave no place for a chloride, as three dmbpy do (18 electrons with six N)
+  it.each(["Ru(4,4'-Me2bpy)3Cl2", "Ru(4,4'-tBu2bpy)3Cl2"])('%s has its chlorides beside it', (label) => { expect(saved(label).match(/\[Cl-\]/g)).toHaveLength(2); });
+  it("4,4'-tBu2bpy drawn on palladium gives its two pairs, as dtbbpy does", () => {
+    const drawnOn = (label: string): string => {
+      const doc = new Doc();
+      const pd = doc.edit('Draw', () => { const m = doc.addAtom(0, 0, 46).id; doc.addBond(m, doc.addAtom(20, 0, 6, { label }).id); return m; });
+      const c = countElectrons(doc, pd)[0]!;
+      return `${c.oxidation} ${c.electrons} ${c.ligands.map((l) => l.type).join()}`;
+    };
+    expect(drawnOn("4,4'-tBu2bpy")).toBe('0 14 L2');
+    expect(drawnOn('dtbbpy')).toBe('0 14 L2');
+  });
   // no source needed: a bipyridine gives two pairs, whatever is on its rings
   it.each(["Pd(4,4'-(MeO)2bpy)Cl2", "Pd(5,5'-Me2bpy)Cl2", 'Pd(4,7-Ph2phen)Cl2'])('Electron Count of %s is palladium(II)', (label) => { expect(count(label)).toMatch(/^Pd\(2\) 16 .*:L2/); });
   // 4,4'-di-tert-butyl- and 4,4'-dimethyl-2,2'-bipyridine by name in PubChem
