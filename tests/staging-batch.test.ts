@@ -89,8 +89,8 @@ describe('the workflow', () => {
     .filter((l) => /^\(?(cd|cp|for|npx|npm|node|done)\b/.test(l));
 
   it('runs the same commands as the checks on the pull request into main', () => {
-    for (const id of ['speed', 'speed-startup', 'essentials']) {
-      expect(commands('ci.yml', id).length, id).toBeGreaterThan(3);
+    for (const id of ['speed', 'speed-startup', 'essentials', 'growth']) {
+      expect(commands('ci.yml', id).length, id).toBeGreaterThan(id === 'growth' ? 1 : 3);
       expect(commands('staging-checks.yml', id), id).toEqual(commands('ci.yml', id));
     }
     expect(job('staging-checks.yml', 'kwin').join('\n')).toContain('uses: ./.github/workflows/linux-desktop.yml');
@@ -106,7 +106,7 @@ describe('the workflow', () => {
 
   it('records a batch once every check has finished, never from a pull request or a run stopped by hand', () => {
     const j = job('staging-checks.yml', 'finish').join('\n');
-    expect(j).toContain('needs: [batch, speed, speed-startup, essentials, kwin]');
+    expect(j).toContain('needs: [batch, speed, speed-startup, essentials, growth, kwin]');
     // (a job over its time limit is "cancelled": reported like a failure, not left out)
     expect(j).toContain("\n    if: github.event_name != 'pull_request' && !cancelled() && needs.batch.outputs.run == 'true'\n".trimStart());
     expect(j.match(/if: contains\(needs\.\*\.result, 'failure'\) \|\| contains\(needs\.\*\.result, 'cancelled'\)/g)).toHaveLength(2);
@@ -120,7 +120,7 @@ describe('the workflow', () => {
     // every other job waits for batch, and runs only when batch ran and said so (or not at all)
     const batch = job('staging-checks.yml', 'batch').join('\n');
     expect(batch).toContain("&& (github.event_name == 'pull_request' || github.ref == 'refs/heads/staging') }}");
-    for (const id of ['speed', 'speed-startup', 'essentials', 'kwin', 'finish']) {
+    for (const id of ['speed', 'speed-startup', 'essentials', 'growth', 'kwin', 'finish']) {
       const j = job('staging-checks.yml', id).join('\n');
       expect(j, id).toMatch(/\n? {4}needs: (batch|\[batch, .*\])\n/);
       expect(j, id).toMatch(/ {4}if: .*needs\.batch\.outputs\.run == 'true'\n/);
@@ -131,7 +131,7 @@ describe('the workflow', () => {
     expect(nightly).toMatch(/dispatches" -f ref=staging$/m);
     expect(nightly).not.toContain('uses:');
     const ids = [...text('staging-checks.yml').split('\njobs:\n')[1].matchAll(/^ {2}([a-z][\w-]*):$/gm)].map((m) => m[1]);
-    expect(ids).toEqual(['nightly', 'batch', 'speed', 'speed-startup', 'essentials', 'kwin', 'finish']);
+    expect(ids).toEqual(['nightly', 'batch', 'speed', 'speed-startup', 'essentials', 'growth', 'kwin', 'finish']);
   });
 
   it('prints the last commit under the name the jobs read', () => {

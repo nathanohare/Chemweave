@@ -122,14 +122,14 @@ async function readJobs(api, repo, jobs) {
     // a gate job only repeats other jobs' result (the required "tests (1/2)" and "tests (2/2)" pass
     // when every part of the tests passed), so it would count the same failure twice
     if ((job.steps ?? []).some((s) => GATE_STEP.test(s.name))) continue;
-    const jobName = job.name.replace(/ \(\d+\/\d+\)$/, '');
+    const jobName = job.name.replace(/ \(\d+(\/\d+)?\)$/, '');
     const jobFailed = job.conclusion === 'failure' || job.conclusion === 'timed_out';
     let sawFailure = false;
     for (const s of job.steps ?? []) {
       if (SKIP_STEP.test(s.name)) continue;
       // the shard number stays out of a name, so all parts of the unit tests are one check
       const name = `${jobName}: ${s.name.replace(/ --shard=\d+\/\d+/, '')}`;
-      const isTests = /^tests\b/.test(jobName) && /vitest run/.test(s.name);
+      const isTests = /^(tests|growth)\b/.test(jobName) && /vitest run/.test(s.name);
       if (s.conclusion === 'skipped' || s.conclusion == null) continue; // it never ran
       const bad = s.conclusion === 'failure' || ((s.conclusion === 'cancelled' || s.conclusion === 'timed_out') && jobFailed);
       if (!isTests) steps.push(name);
