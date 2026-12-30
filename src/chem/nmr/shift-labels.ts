@@ -264,7 +264,7 @@ const NO_LOW_CARBON = /^(?:O-?Me|MeO|OCH[3₃]|Cp)$/;
 /** An alkyl group whose carbons may be between 5 and 10 ppm, "CH2 (8.5, 7.0)", "Et (14.1, 8.5)": below 5, "CH2 (2.45, 2.31)", they are its protons'. */
 const LOW_ALKYL = /^(?:[Ee]thyl|[ONS]?CH[2₂]CH[3₃]|[ONS]?CH[23₂₃]|[ONS]?(?:[nist]-?|tert-)?(?:Et|Pr|Bu))$/;
 /** The compound's own isomer before its shifts, one or more, "Major (169.5)", "Rotamer A (169.5, 60.4)". */
-const OWN_ISOMER = /^(?:major|rotamer|diastereomer|isomer|conformer)/i;
+const OWN_ISOMER = /^(?:major|mixture\sof\s(?:\w{1,8}\s)?(?:rota|diastereo|iso|confor)mers|rotamer|diastereomer|isomer|conformer)/i;
 /** A methyl or Cp, whose bracket may hold its carbon's shift and its proton's: "OMe (55.3, 3.80)", "methyl carbon (14.1, 0.90)". */
 const WITH_PROTON = /^(?:(?:[ONS]-?)?(?:Me|CH[3₃])|MeO|Cp|[Mm]eth(?:yl|oxy)(?:\s.*)?)$/;
 /** A silyl group, whose carbons may be near or below 0: "SiMe3 (-1.1)", "TBS (25.9, 18.2, -4.5)". */
@@ -287,6 +287,8 @@ const REMARKS = /(?:agreement|agrees?|consistent|accordance|identical|matche?s?|
 /** The start of the literature's own list with its heading, after the measured one: "; cf. lit. 13C NMR", ", lit.[12] ¹H NMR", ". Lit. 13C{1H} NMR". [1] and [2] the nucleus. */
 const LITERATURE_REPORT = /(?:[;,]\s{0,3}(?:cf\.?\s{0,3}(?:lit(?:erature|\.)?)?|lit(?:erature|\.)?)|\.\s{1,3}(?:Cf\.?\s{0,3}(?:lit(?:erature|\.)?)?|Lit(?:erature|\.)?))\s?(?:\[\d{1,3}\]|\(ref\.\s\d{1,3}\))?(?:\s(?:values?|data))?[:\s]{1,3}(13|¹³|1|¹)\s?([CH])(?:\s?\{[^{}]{0,20}\})?[\s-]{0,3}NMR/g;
 const HEADING_OF = /(13|¹³|1|¹)\s?([CH])(?:\s?\{[^{}]{0,20}\})?[\s-]{0,3}NMR/g;
+/** A word that ends with a period inside a sentence: "ref.", "et al." and a journal's name, "J. Org. Chem. 2010, 75, 1234", "Angew. Chem. Int. Ed.". */
+const ABBREVIATED = /(?:^|[^A-Za-z])(?:ref|lit|cf|al|no|J|Org|Chem|Biochem|Biomol|Am|Soc|Lett|Angew|Int|Ed|Engl|Eur|Adv|Synth|Catal|Commun|Acta|Helv|Chim|Bull|Rev|Res|Proc|Natl|Acad|Sci|Inorg|Biol|Med|Bioorg|Phys|Ber|Ann|Nat|Prod|Jpn|Can|Aust|Asian|Mol|Pharm|Heterocycl|Organomet|Polym|Mater|Trans|Perkin|Dalton|Liebigs|Justus|Monatsh|Recl|Trav|Pol|Spectrosc|Magn|Reson|Macromol|Curr|Opin|Theor|Comput|Struct|Technol|Dev|Suppl|vol|pp?)$/i;
 /** A report without the literature's own list of a nucleus whose measured list stands before it, up to the end of its sentence, a blank line, the next heading or other
  *  data; its brackets, with a journal's name or a ";" in them, and a line that goes on belong to it. */
 function withoutLiteratureReport(text: string): string {
@@ -304,13 +306,14 @@ function withoutLiteratureReport(text: string): string {
       if (ch === '(' || ch === '[') depth++;
       else if (ch === ')' || ch === ']') { if (--depth < 0) break; }
       else if (ch === '\n' && /^\n\s{0,3}\n/.test(text.slice(end, end + 6))) break;
-      else if (!depth && ch === '.' && /^\.(?:\s{1,3}[^\sa-z]|\s{0,3}$)/.test(text.slice(end, end + 6)) && !/(?:^|[^A-Za-z])(?:ref|lit|cf|al|no)$/i.test(text.slice(Math.max(0, end - 5), end))) break;
+      else if (!depth && ch === '.' && /^\.(?:\s{1,3}[^\sa-z]|\s{0,3}$)/.test(text.slice(end, end + 6)) && !ABBREVIATED.test(text.slice(Math.max(0, end - 12), end))) break;
     }
     // (the data a paragraph goes on with, "; HRMS …")
     LIST_END.lastIndex = 0;
     const other = text.slice(start, end).search(LIST_END);
     if (other >= 0) end = start + other;
-    out += text.slice(from, m.index);
+    // (what was before it and what goes on after it stay apart, "14.1; lit. …; 1H NMR": not "14.11H NMR")
+    out += text.slice(from, m.index) + (/\n\s{0,3}$/.test(text.slice(Math.max(start, end - 4), end)) ? '\n' : /^\s{0,3}(?:[;.\n)\]]|$)/.test(text.slice(end, end + 5)) ? '' : '; ');
     from = end;
   }
   return from ? out + text.slice(from) : text;

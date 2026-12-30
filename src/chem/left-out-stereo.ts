@@ -80,7 +80,15 @@ function squarePlanar(m: Mol, metal: number): boolean {
     const x = m.atoms[to].z;
     // (no carbonyl, isocyanide or carbene, also one drawn with a single bond between its two nitrogens: an N-heterocyclic carbene gives a pair)
     if (x === 6 && m.nbrs[to].filter((n) => n.to !== metal && m.atoms[n.to].z === 7).length === 2) return false;
-    return order === 1 && !givesPair(m, metal, to) && ([1, 8, 9, 16, 17, 34, 35, 53].includes(x) || (x === 6 && m.nbrs[to].every((n) => n.to === metal || n.order !== 3) && !(m.nbrs[to].length === 2 && m.nbrs[to].some((n) => n.order === 2))));
+    if (order !== 1 || givesPair(m, metal, to)) return false;
+    if ([1, 8, 9, 16, 17, 34, 35, 53].includes(x)) return true;
+    if (x !== 6) return false;
+    // (a cyanide, whose N has nothing else on it, an alkynyl and a vinyl with no other group on its carbon take one electron too; CO and CNR give a pair)
+    const pi = m.nbrs[to].find((n) => n.to !== metal && (n.order === 3 || n.order === 2)), far = pi && m.atoms[pi.to];
+    if (!pi || !far) return true;
+    if (far.z === 6) return m.atoms[to].charge === 0;
+    if (pi.order === 3) return far.z === 7 && far.charge === 0 && m.atoms[to].charge === 0 && m.nbrs[pi.to].length === 1;
+    return m.nbrs[to].length !== 2;
   }).map(({ to }) => to));
   // (a pair given to the metal may be drawn as a pair of charges instead of a line: the plus on a
   // ligand says it gave the pair, whether the minus is on the metal, Pt2−(NH3+)2Cl2, or the complex

@@ -559,6 +559,10 @@ function plainTextOf(root: Node, pre = false): string {
   return out;
 }
 
+/** Whether copied HTML has any formatting of its own: a tag that isn't only a wrapper (b, li, td), or a style, class or alignment on one. */
+export const hasFormatting = (html: string): boolean =>
+  !!new DOMParser().parseFromString(html, 'text/html').querySelector('style, body *:not(span):not(p):not(div):not(br), [style], [class], [color], [face], [size], [align], [bgcolor]');
+
 /**
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours
  * come with the text; with `keepFonts` its fonts and sizes do too (otherwise the text takes
@@ -646,6 +650,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     if (cellTab) { runs.push({ text: '\t' }); cellTab = false; }
     const r: TextRun = { text: t };
     if (c.bold) r.bold = true;
+    if (c.allCaps) r.allCaps = true;
+    if (c.smallCaps) r.smallCaps = true;
     if (c.italic) r.italic = true;
     if (c.underline) r.underline = true;
     // (pale text on a dark fill, a table's heading or a dark box: the fill is not pasted, and the text would not show without it)
@@ -696,6 +702,10 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     if (fw) n.bold = fw === 'bold' || fw === 'bolder' || Number(fw) >= 600;
     const fs = styleDecl(el, 'font-style')?.toLowerCase();
     if (fs) n.italic = fs === 'italic' || fs === 'oblique';
+    // (letters shown as capitals: their own case stays in the text)
+    const tt = styleDecl(el, 'text-transform')?.toLowerCase(), fv = styleDecl(el, 'font-variant', 'font-variant-caps', 'font')?.toLowerCase();
+    if (tt && tt !== 'inherit') n.allCaps = tt === 'uppercase' || undefined;
+    if (fv && fv !== 'inherit') n.smallCaps = /\bsmall-caps\b/.test(fv) || undefined;
     const td = styleDecl(el, 'text-decoration') ?? styleDecl(el, 'text-decoration-line') ?? styleDecl(el, 'text-underline');
     if (td) n.underline = /underline|single/i.test(td);
     const va = styleDecl(el, 'vertical-align')?.toLowerCase();

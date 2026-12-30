@@ -2,6 +2,7 @@
 // its own data folder ("Kept"); a browser keeps them in the page's IndexedDB storage. Keys are
 // short paths of plain names: "recovery/<session>/<file>" and "versions/<file id>/<file>".
 
+import { rawBytes } from '../io/raw-bytes';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { idbOpener } from '../idb-open';
 import { pathKey } from '../io/same-path';
@@ -114,7 +115,7 @@ export function inOrder(store: KeepStore): OrderedStore {
 
 /** The desktop app: files in the app's data folder. */
 export const desktopStore: OrderedStore = inOrder({
-  put: (key, data) => invoke('keep_put', data, { headers: { key } }),
+  put: (key, data) => invoke('keep_put', rawBytes(data), { headers: { key } }),
   async get(key) {
     try { return new Uint8Array(await invoke<ArrayBuffer>('keep_get', { key })); } catch { return null; }
   },

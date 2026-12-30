@@ -3,7 +3,7 @@
 //! part of a problem report. Nothing is sent anywhere, and no note holds a file's name, a path or
 //! anything from a document: only what kind of stop it was, and numbers.
 //!
-//! - "stop-<time>.txt": the page's process ended or stopped answering, Windows was closing, or
+//! - "stop-<time>-<n>.txt": the page's process ended or stopped answering, Windows was closing, or
 //!   the app's own code hit a fault (the exception's number, and where in which module).
 //! - "shell.txt": when the app itself (not the page) was last running, every half minute, and when it
 //!   started. The page keeps a time of its own, so the two together tell a frozen page from an app that ended.
@@ -11,11 +11,17 @@
 //! A Rust panic has a file of its own (catch_panics in lib.rs).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+#[cfg(desktop)]
+use std::time::Instant;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The diagnostics folder, set once at the start.
 static DIR: OnceLock<PathBuf> = OnceLock::new();
+/// Whether the page loaded last has started (page_back).
+#[cfg(desktop)]
+static BACK: AtomicBool = AtomicBool::new(true);
 /// How often the app says it is running (BEAT_MS in src/diagnostics.ts).
 const BEAT: Duration = Duration::from_secs(30);
 /// At most this many notes in a run: a page that keeps failing must not fill the folder.
@@ -35,7 +41,9 @@ fn write_note(dir: &Path, ms: u128, n: usize, text: &str) -> std::io::Result<()>
 /// again and again), and past the most, only the two that say how the app itself ended.
 fn wanted(said: &mut Vec<String>, text: &str) -> bool {
     let last = text == CLOSING || text.starts_with("app fault");
-    if said.iter().any(|t| t == text) || (said.len() >= MOST && !last) {
+    // (each page that ended counts: the notes are read, and gone, once the page is loaded again)
+    let again = !text.starts_with("page ended") && said.iter().any(|t| t == text);
+    if again || (said.len() >= MOST && !last) {
         return false;
     }
     said.push(text.to_owned());
@@ -79,6 +87,111 @@ fn keep_last(dir: &Path) {
     let _ = std::fs::rename(dir.join("shell.txt"), last);
 }
 
+/// How often the page may be loaded again before the person is asked: a page that ends each time it
+/// is loaded must not go round for ever.
+#[cfg(desktop)]
+const TRIES: usize = 2;
+#[cfg(desktop)]
+const TRIES_IN: Duration = Duration::from_secs(5 * 60);
+
+/// Whether to try once more, given when it was tried before (`now` joins them).
+#[cfg(desktop)]
+fn again(tried: &mut Vec<Instant>, now: Instant) -> bool {
+    tried.retain(|t| now.duration_since(*t) < TRIES_IN);
+    tried.push(now);
+    tried.len() <= TRIES
+}
+
+/// The page's process ended: the window shows nothing that works, and its closing question can't be
+/// asked, so not even the X closes it. The page is loaded again, and offers the recovery copies as it
+/// does after any stop. (From a thread of its own: this is called from inside the page's own event.
+/// Not on an iPad, where nothing says that the page ended.)
+#[cfg(desktop)]
+pub(crate) fn page_ended(app: &tauri::AppHandle) {
+    static TRIED: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+    let more = again(&mut TRIED.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        // (no window: the app is closing)
+        let Some(page) = tauri::Manager::get_webview_window(&app, "main") else { return };
+        if !more {
+            ask(&app);
+            return;
+        }
+        // what the page that ended had open, or had asked to be told of, is the new page's to ask for
+        crate::file_types::page_gone(&app);
+        crate::ole::page_gone();
+        crate::si_file::page_gone();
+        #[cfg(target_os = "macos")]
+        let _ = app.run_on_main_thread(crate::mac_quit::cancelled);
+        // (a slide show's audience window has lost the show it follows)
+        for (label, other) in tauri::Manager::webview_windows(&app) {
+            if label != "main" {
+                let _ = other.destroy();
+            }
+        }
+        BACK.store(false, Ordering::SeqCst);
+        // (a reload that fails says so only in the log, so the new page's first question is waited for)
+        let failed = page.reload().is_err();
+        if !failed {
+            std::thread::sleep(BACK_IN);
+        }
+        if (failed || !BACK.load(Ordering::SeqCst)) && tauri::Manager::get_webview_window(&app, "main").is_some() {
+            ask(&app);
+        }
+    });
+}
+
+/// How long a page loaded again may take to start.
+#[cfg(desktop)]
+const BACK_IN: Duration = Duration::from_secs(90);
+
+/// The page has started (keep_list).
+pub(crate) fn page_back() {
+    #[cfg(desktop)]
+    BACK.store(true, Ordering::SeqCst);
+}
+
+/// WebView2's browser process ended, and the page's view with it: only a new start brings it back.
+/// (Windows ends it too as it closes, which is no reason to ask.)
+#[cfg_attr(not(windows), allow(dead_code))]
+fn browser_ended(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        if !SAID.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|t| t == CLOSING) {
+            ask(&app);
+        }
+    });
+}
+
+/// The window can't be brought back by itself: a message of the system's own says so.
+fn ask(app: &tauri::AppHandle) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    // (a test copy has no dialogs: nobody is there to answer)
+    if crate::test_copy::on() {
+        app.exit(1);
+        return;
+    }
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if ASKED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let restart = app
+        .dialog()
+        .message("Chemweave’s window stopped working and couldn’t be shown again. Unsaved work that has a recovery copy is offered when Chemweave next starts.")
+        .title("Chemweave Stopped Working")
+        .kind(MessageDialogKind::Error)
+        .buttons(MessageDialogButtons::OkCancelCustom("Restart".to_string(), "Close".to_string()))
+        .blocking_show();
+    if restart {
+        app.restart();
+    } else {
+        app.exit(1);
+    }
+}
+
 /// Start watching, from the app's setup.
 pub(crate) fn watch(app: &tauri::AppHandle) {
     let Ok(dir) = crate::keep::root(app).map(|r| r.join("diagnostics")) else { return };
@@ -107,13 +220,15 @@ mod imp {
     use webkit2gtk::{WebProcessTerminationReason, WebViewExt};
 
     pub fn watch_page(window: &tauri::WebviewWindow) {
-        let _ = window.with_webview(|wv| {
-            wv.inner().connect_web_process_terminated(|_, why| {
+        let app = tauri::Manager::app_handle(window).clone();
+        let _ = window.with_webview(move |wv| {
+            wv.inner().connect_web_process_terminated(move |_, why| {
                 super::note(match why {
                     WebProcessTerminationReason::Crashed => "page ended: crashed",
                     WebProcessTerminationReason::ExceededMemoryLimit => "page ended: out of memory",
                     _ => "page ended: stopped by the app",
                 });
+                super::page_ended(&app);
             });
         });
     }
@@ -150,7 +265,7 @@ fn failed_reason(reason: i32) -> &'static str {
 
 #[cfg(windows)]
 mod imp {
-    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::SeqCst};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst};
     use std::sync::OnceLock;
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2ProcessFailedEventArgs2, COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_REASON};
     use webview2_com::ProcessFailedEventHandler;
@@ -167,8 +282,9 @@ mod imp {
         if let Ok(hwnd) = window.hwnd() {
             let _ = unsafe { SetWindowSubclass(HWND(hwnd.0 as _), Some(session_end), 1, 0) };
         }
-        let _ = window.with_webview(|wv| {
-            let handler = ProcessFailedEventHandler::create(Box::new(|_, args| {
+        let app = tauri::Manager::app_handle(window).clone();
+        let _ = window.with_webview(move |wv| {
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
                 let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
                 unsafe { args.ProcessFailedKind(&mut kind)? };
@@ -185,6 +301,12 @@ mod imp {
                     }
                 }
                 super::note(&text);
+                match kind.0 {
+                    0 => super::browser_ended(&app),
+                    1 => super::page_ended(&app),
+                    // (the others WebView2 starts again itself, and a page that doesn't answer may yet)
+                    _ => {}
+                }
                 Ok(())
             }));
             if let Ok(core) = unsafe { wv.controller().CoreWebView2() } {
@@ -211,6 +333,7 @@ mod imp {
 
     /// The fault: its number and address, for the thread that writes it down.
     static CODE: AtomicU32 = AtomicU32::new(0);
+    static FAULTED: AtomicBool = AtomicBool::new(false);
     static AT: AtomicUsize = AtomicUsize::new(0);
     /// 0: none yet; 1: to be written; 2: written.
     static STAGE: AtomicU32 = AtomicU32::new(0);
@@ -242,7 +365,8 @@ mod imp {
         let record = unsafe { info.as_ref().and_then(|i| i.ExceptionRecord.as_ref()) };
         if let (Some(r), Some(writer)) = (record, WRITER.get()) {
             // (only the first fault: one while it is being written goes straight on)
-            if AT.compare_exchange(0, r.ExceptionAddress as usize, SeqCst, SeqCst).is_ok() {
+            if !FAULTED.swap(true, SeqCst) {
+                AT.store(r.ExceptionAddress as usize, SeqCst);
                 CODE.store(r.ExceptionCode.0 as u32, SeqCst);
                 STAGE.store(1, SeqCst);
                 writer.unpark();
@@ -263,6 +387,10 @@ mod imp {
 
     /// The file name (never the folder) of the module holding an address, and where it starts.
     fn module_at(at: usize) -> (String, usize) {
+        // (a call through nothing: Windows would take address 0 for the app itself)
+        if at == 0 {
+            return ("unknown".into(), 0);
+        }
         let mut m = HMODULE::default();
         let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
         if unsafe { GetModuleHandleExW(flags, windows::core::PCWSTR(at as *const u16), &mut m) }.is_err() {
@@ -271,7 +399,8 @@ mod imp {
         let mut buf = [0u16; 520];
         let n = unsafe { GetModuleFileNameW(Some(m), &mut buf) } as usize;
         let path = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
-        (path.rsplit(['\\', '/']).next().unwrap_or("unknown").to_owned(), m.0 as usize)
+        let name = path.rsplit(['\\', '/']).next().filter(|n| !n.is_empty()).unwrap_or("unknown");
+        (name.to_owned(), m.0 as usize)
     }
 }
 
@@ -307,6 +436,8 @@ mod tests {
         let mut said = Vec::new();
         assert!(wanted(&mut said, "page not answering"));
         assert!(!wanted(&mut said, "page not answering"));
+        // a second crash alike is a crash of its own (its note is read when the page is loaded again)
+        assert!(wanted(&mut vec!["page ended: crashed".to_string()], "page ended: crashed"));
         for i in 0..20 {
             wanted(&mut said, &format!("graphics process ended (0x{i:08X})"));
         }
@@ -325,6 +456,17 @@ mod tests {
         assert!(dir.join("stop-7-0.txt").exists());
         assert!(!dir.join("stop-8-1.txt").exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_page_that_keeps_ending_is_loaded_again_twice_then_asked_about() {
+        let t = Instant::now();
+        let mut tried = Vec::new();
+        assert!(again(&mut tried, t));
+        assert!(again(&mut tried, t + Duration::from_secs(10)));
+        assert!(!again(&mut tried, t + Duration::from_secs(20)));
+        // much later is a new trouble
+        assert!(again(&mut tried, t + TRIES_IN * 3));
     }
 
     #[test]

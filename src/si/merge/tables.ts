@@ -166,15 +166,34 @@ const NAMES = /\b(compounds?|cpds?|names?|numbers?|no|substrates?|products?|reag
 /** Which columns have names in them, one at least, or can have (any, in a table without headings). */
 const wordedIn = (cells: Cells, heads: number, at: readonly number[]): boolean[] => at.map((j) => j >= 0 && (!heads || cells.slice(0, heads).some((r) => NAMES.test(saysOf(r[j]))) || cells.slice(heads).some((r) => isWorded(r[j]))));
 
+/**
+ * The rows that can be headings over each row. Of several that say one thing only, one after another, those are the first and the
+ * last (none in between: that would be a list of names). Over such a row itself: the first of those it is among, and
+ * the last row above with fuller ones under it, unless it has some too. None where all rows say one thing only.
+ */
+function headingsOver(a: Read, heads: number): number[][] {
+  const out: number[][] = a.sole.map(() => []), body = a.own.flatMap((r, i) => (i >= heads && r.some((t) => t) ? [i] : [])), isSole = (k: number): boolean => k >= 0 && k < body.length && a.sole[body[k]] >= 0;
+  if (body.every((_, k) => isSole(k))) return out;
+  let first = -1, heading = -1, from = -1, end = -1;
+  body.forEach((i, k) => {
+    if (!isSole(k)) { if (heading >= 0) out[i] = [...new Set([from, heading])]; return; }
+    if (!isSole(k - 1)) { first = i; for (end = k; isSole(end + 1);) end++; }
+    out[i] = [...(first === i ? [] : [first]), ...(end + 1 < body.length || heading < 0 ? [] : [heading])];
+    if (k === end && end + 1 < body.length) { heading = i; from = first; }
+  });
+  return out;
+}
+
 /** What the rows of a table are known by: for one, what it is about besides what it says itself in the columns `isThere` (cells as texts, for the reader), and the rows and columns that say so. */
 export function knownBy(cells: Cells, heads: number, isThere: (c: number) => boolean): (i: number) => { about: string[]; rows: number[]; cols: number[] } {
   const n = cells[0]?.length ?? 0, all = Array.from({ length: n }, (_, c) => c), a = readOf(cells, heads, all, wordedIn(cells, heads, all));
+  const under = headingsOver(a, heads);
   return (i) => {
     const above = a.sources[i].filter((x) => x.isName), said = all.filter((c) => a.own[i][c] && !isThere(c)), over = a.over[i], isUnder = over >= 0 && a.sole[i] < 0;
     return {
       about: [...(!isUnder ? [] : [cells[over][a.sole[over]]]), ...above.map((x) => cells[x.row][x.col]), ...said.map((c) => cells[i][c])],
-      rows: [...new Set([...(over < 0 ? [] : [over]), ...above.map((x) => x.row)])],
-      cols: [...new Set([...said, ...above.map((x) => x.col).filter((c) => !isThere(c)), ...(over < 0 || isThere(a.sole[over]) ? [] : [a.sole[over]])])],
+      rows: [...new Set([...under[i], ...above.map((x) => x.row)])],
+      cols: [...new Set([...said, ...above.map((x) => x.col).filter((c) => !isThere(c)), ...under[i].map((r) => a.sole[r]).filter((c) => !isThere(c))])],
     };
   };
 }

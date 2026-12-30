@@ -3,6 +3,7 @@
 // grid. Slicer buttons filter every tile fed by the same table, and so does a click on a chart's
 // bar, slice, Sankey node or band, or treemap box (the chart clicked keeps it lit, the rest faded).
 
+import { paleColor } from '../text/html';
 import type { Sheet, Workbook, Structure } from '../sheet/workbook';
 import {
   Dashboard, Tile, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
@@ -350,9 +351,10 @@ export class DashboardView {
           td.textContent = res.sheet.shownText(r, c);
           const v = res.sheet.value(r, c);
           if (typeof v === 'number') td.className = 'num';
-          // (a color its number format gives, [Red] for a negative number)
-          const color = formatValue(v, res.sheet.shownStyleAt(r, c)?.numFmt).color;
-          if (color) td.style.color = safeColor(color) ?? '';
+          // (a color its number format gives, [Red] for a negative number, before the cell's own font color, as on the sheet)
+          const look = res.sheet.shownStyleAt(r, c), own = formatValue(v, look?.numFmt).color, color = safeColor(own ?? look?.color), fill = safeColor(look?.fill);
+          // (white words with the dark fill they were chosen for. White on none is left to the tile's own color, as nothing would show)
+          if (color && (own || fill || !paleColor(color))) { td.style.color = color; if (fill && paleColor(color)) td.style.background = fill; }
         }
       }
     }

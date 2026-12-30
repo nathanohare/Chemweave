@@ -110,7 +110,8 @@ export function placeGroupText(doc: Doc, texts: GroupText[], fx: number, fy: num
     if (c.wrap !== undefined) patch.wrap = Math.max(12, (c.wrap + room) * (side ? fy : fx) - room);
     if (c.boxH !== undefined) patch.boxH = Math.max(6, c.boxH * (side ? fx : fy));
     doc.updateCaption(c.id, patch);
+    // (from where it is now: text in the middle or at the bottom of its box went with the new height)
     const now = doc.captions.get(c.id)!, got = middle(now, frameOf(now));
-    doc.updateCaption(c.id, { x: c.x + about.x + (m.x - about.x) * fx - got.x, y: c.y + about.y + (m.y - about.y) * fy - got.y });
+    doc.updateCaption(c.id, { x: now.x + about.x + (m.x - about.x) * fx - got.x, y: now.y + about.y + (m.y - about.y) * fy - got.y });
   }
 }

@@ -406,6 +406,7 @@ describe('the settings file', () => {
       live: { on: true, allowed: ['Claude Code'] },
       rgroupColumns: [{ kind: 'custom' as const, name: 'ee (%)', on: true }, { kind: 'mw' as const, on: true }, { kind: 'formula' as const, on: false }, { kind: 'exact' as const, on: true }],
       straightenLinear: false,
+      donorStereo: 'free' as const,
       cursorAids: { angle: false, length: true, hints: false, units: 'mm' as const, look: 'solid' as const },
       haptoDelocalized: false,
       electronMethod: 'ionic' as const,
